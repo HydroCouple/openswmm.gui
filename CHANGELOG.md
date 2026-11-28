@@ -20,6 +20,13 @@ and `6.0.0-alpha.4` covers everything from that bump onward. No
 
 ### Added
 
+- **Editors for the engine's `RUNOFF_ODE_SOLVER`, `LAZY_SOURCE_LANDING` and `INFIL_MEMORY`
+  options.** Simulation Options → Models gains the runoff ODE solver (LEGACY, the legacy
+  Cash-Karp step, or EXACT, the ponded-depth equation's exact solution), and the 2D page the
+  lazy source landing (STEP or REBUILD, in the marcher group) and the infiltration memory
+  (APPLIED or OFFER, beside the infiltration destination). Each editor is enabled only when the
+  installed engine reports the key and is written only then, so an older engine's model files
+  are untouched; the manual's simulation options chapter documents the three rows.
 - **Restart from a saved state.** Simulation Options → Files gains a *Restart from a saved state*
   group for the engine's `[RESTART]` section: choose a GeoPackage or HDF5 file, a run and a saved
   state from the file's list, and whether it gives initial conditions or continues the original
