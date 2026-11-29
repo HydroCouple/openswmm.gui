@@ -328,6 +328,12 @@ making the receiving water read younger, clamped so that age never falls below
 zero. The dialog therefore accepts negative values rather than validating them
 away.
 
+Water ages are saved with a companion configuration file. The first accepted
+edit creates a unique relative file reference (`water-age-<id>.age`) when the
+project has none; the file is written beside the model when you save. Keep it
+with the model when copying the project. Existing configuration paths are
+retained.
+
 Water age can also be given as an inflow constituent on a node (choose **Water
 age (hours)** in the node's *Inflows* editor); its value column is hours, never
 mg/L, and the `MASS` inflow type is not offered for it.

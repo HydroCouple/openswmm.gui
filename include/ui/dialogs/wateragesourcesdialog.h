@@ -18,7 +18,11 @@
  *
  *          The engine handle IS the model (GUI plan §2): edits are read
  *          from and written to `openswmm_water_age.h` directly, with no
- *          intermediate registry. The dialog is deliberately
+ *          intermediate registry. The ages persist only through the
+ *          `org.hydrocouple.openswmm.waterage` component, so an accept that
+ *          wrote anything registers it (a relative `water-age-<UUID>.age`,
+ *          as ensureHeatConfigurationFile does for heat) when the model has
+ *          none; the native writer publishes that file at save time. The dialog is deliberately
  *          **dependency-light** — Qt Widgets plus that one engine ABI —
  *          which is what lets a test link and drive it (the
  *          `ClimatologyDialog` precedent; contrast

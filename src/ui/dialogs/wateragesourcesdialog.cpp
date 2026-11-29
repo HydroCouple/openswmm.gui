@@ -13,6 +13,7 @@
 #include "ui/util/tableclipboard.h"
 
 #include <openswmm/engine/openswmm_nodes.h>
+#include <openswmm/engine/openswmm_process_components.h>
 #include <openswmm/engine/openswmm_water_age.h>
 
 #include <QComboBox>
@@ -25,6 +26,7 @@
 #include <QLabel>
 #include <QPushButton>
 #include <QTableWidget>
+#include <QUuid>
 #include <QVBoxLayout>
 
 namespace OpenSWMMVis
@@ -32,6 +34,25 @@ namespace OpenSWMMVis
 
 namespace
 {
+
+/*! The water-age component; without its registration the native writer saves no
+ *  [WATER_AGE_SOURCES], so edited source ages are lost on save. */
+constexpr auto kWaterAgeComponent = "org.hydrocouple.openswmm.waterage";
+
+/**
+ * @brief Ensure edited water-age sources have a registered persistent component asset name.
+ * @param[in] engine Borrowed live engine.
+ * @return SWMM_OK for an existing water-age component, otherwise the registration status.
+ * @note As ensureHeatConfigurationFile: registers a relative UUID-based water-age-*.age name only
+ * when absent; the native writer publishes the file at save time. Existing authored paths are kept.
+ */
+int ensureWaterAgeComponent(SWMM_Engine engine)
+{
+    if (swmm_process_component_find(engine, kWaterAgeComponent) >= 0)
+        return SWMM_OK;
+    const auto name = "water-age-" + QUuid::createUuid().toString(QUuid::WithoutBraces) + ".age";
+    return swmm_process_component_register(engine, kWaterAgeComponent, name.toUtf8().constData());
+}
 
 /*! The seven pathways, in the engine's storage order — the same order
  *  `SWMM_WaterAgeSource` declares, so a row index IS the source code. */
@@ -435,6 +456,15 @@ void WaterAgeSourcesDialog::onAccept()
         return;
     m_writeFailed = false;
     m_lastWriteCount = writeToEngine();
+    // Applied ages persist only through a registered component (earlier successful writes
+    // remain applied even when a later one failed, so register for those too).
+    if (m_lastWriteCount > 0 && ensureWaterAgeComponent(m_engine) != SWMM_OK) {
+        m_writeFailed = true;
+        m_validationError->setText(
+            tr("The water age sources could not be prepared for saving (registering the water "
+               "age component failed)."));
+        m_validationError->show();
+    }
     if (m_lastWriteCount > 0) {
         m_wroteAnyChanges = true;
         emit changesApplied();

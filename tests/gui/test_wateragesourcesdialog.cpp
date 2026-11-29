@@ -31,11 +31,14 @@
 #include "ui/dialogs/wateragesourcesdialog.h"
 
 #include <openswmm/engine/openswmm_engine.h>
+#include <openswmm/engine/openswmm_model.h>
 #include <openswmm/engine/openswmm_nodes.h>
+#include <openswmm/engine/openswmm_process_components.h>
 #include <openswmm/engine/openswmm_water_age.h>
 
 #include <QAccessible>
 #include <QComboBox>
+#include <QDir>
 #include <QDialogButtonBox>
 #include <QDoubleSpinBox>
 #include <QLabel>
@@ -118,6 +121,7 @@ private slots:
     void constructsWithNullEngine();
     void hydratesGlobalsIncludingNegatives();
     void writesEditedGlobalOnOk();
+    void acceptedAgesSurviveSaveAndReopen();
     void noOpOkWritesNothing();
     void overridesAddUpdateAndRemove();
     void overrideSourcesAreParserScoped();
@@ -177,6 +181,54 @@ void TestWaterAgeSourcesDialog::writesEditedGlobalOnOk()
     QCOMPARE(h, 6.0);
 
     swmm_engine_destroy(e);
+}
+
+/**
+ * @brief Require accepted ages to survive a save: the accept registers the water-age component
+ * (absent from the deck), the native writer publishes its file, and a reopened model reads the age.
+ * Without the registration the writer saved no [WATER_AGE_SOURCES] and the age reopened as 0 h.
+ * Files are retained under SWMMVIS_GUI_TEST_DATA/output_wateragesources.
+ */
+void TestWaterAgeSourcesDialog::acceptedAgesSurviveSaveAndReopen()
+{
+    const auto input = QFINDTESTDATA("data/mini_2d.inp");
+    QVERIFY(!input.isEmpty());
+    QDir out(QDir(qEnvironmentVariable("SWMMVIS_GUI_TEST_DATA", QStringLiteral(".")))
+                 .filePath(QStringLiteral("output_wateragesources")));
+    QVERIFY(out.removeRecursively() || !out.exists());
+    QVERIFY(QDir().mkpath(out.path()));
+    SWMM_Engine e = swmm_engine_create();
+    QVERIFY(e);
+    QCOMPARE(swmm_engine_open(e, input.toUtf8().constData(),
+                              out.filePath("before.rpt").toUtf8().constData(),
+                              out.filePath("before.out").toUtf8().constData(), nullptr),
+             SWMM_OK);
+    QVERIFY(swmm_process_component_find(e, "org.hydrocouple.openswmm.waterage") < 0);
+    {
+        WaterAgeSourcesDialog dlg(e, nullptr);
+        auto *gw = globalSpin(dlg, SWMM_AGE_SRC_GW);
+        QVERIFY(gw);
+        gw->setValue(6.0);
+        clickOk(dlg);
+        QVERIFY(dlg.wroteAnyChanges());
+    }
+    const int component = swmm_process_component_find(e, "org.hydrocouple.openswmm.waterage");
+    QVERIFY(component >= 0);
+    const auto saved = out.filePath("saved.inp").toUtf8();
+    QCOMPARE(swmm_model_write(e, saved.constData()), SWMM_OK);
+    QCOMPARE(out.entryList({QStringLiteral("water-age-*.age")}, QDir::Files).size(), 1);
+    swmm_engine_destroy(e);
+
+    SWMM_Engine reopened = swmm_engine_create();
+    QVERIFY(reopened);
+    QCOMPARE(swmm_engine_open(reopened, saved.constData(),
+                              out.filePath("reopened.rpt").toUtf8().constData(),
+                              out.filePath("reopened.out").toUtf8().constData(), nullptr),
+             SWMM_OK);
+    double h = 0.0;
+    QCOMPARE(swmm_water_age_get_global_source(reopened, SWMM_AGE_SRC_GW, &h), SWMM_OK);
+    QCOMPARE(h, 6.0);
+    swmm_engine_destroy(reopened);
 }
 
 /** @brief Verify accepting an untouched editor performs zero writes and preserves the existing DWF source age. */
