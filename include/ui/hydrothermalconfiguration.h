@@ -23,7 +23,7 @@ namespace OpenSWMM::Ui
  * @brief Ensure configured heat authoring has a registered persistent component asset name.
  * @param[in] engine Borrowed live engine.
  * @return Authoring-flags query status when it fails or no configured flag is set; SWMM_OK for an existing heat component, otherwise the registration status.
- * @note Registers org.hydrocouple.openswmm.heat with a relative UUID-based heat-*.cfg name only when absent. Does not write a file; native save publishes it later. Existing authored paths are preserved.
+ * @note Registers org.hydrocouple.openswmm.heat with a relative UUID-based heat-*.heat name only when absent. Does not write a file; native save publishes it later. Existing authored paths are preserved.
  */
 inline int ensureHeatConfigurationFile(SWMM_Engine engine)
 {
@@ -34,7 +34,7 @@ inline int ensureHeatConfigurationFile(SWMM_Engine engine)
     constexpr auto id = "org.hydrocouple.openswmm.heat";
     if (swmm_process_component_find(engine, id) >= 0)
         return SWMM_OK;
-    const auto name = "heat-" + QUuid::createUuid().toString(QUuid::WithoutBraces) + ".cfg";
+    const auto name = "heat-" + QUuid::createUuid().toString(QUuid::WithoutBraces) + ".heat";
     return swmm_process_component_register(engine, id, name.toUtf8().constData());
 }
 

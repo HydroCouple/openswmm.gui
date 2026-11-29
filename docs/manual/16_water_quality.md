@@ -379,13 +379,20 @@ temperature can use a constant or time series. Initial bed temperature inherits
 ground temperature unless explicitly set. All these parameters use SI units.
 A zero hyporheic velocity gives conduction without hyporheic advection.
 
-**Spatial properties** — adds radiative and sediment overrides for named links
-or tags; nodes accept radiative properties only. Removing a row restores
-inheritance. A global ground-temperature series takes precedence over local
+**Spatial properties** — overrides one heat property for one target. The
+*Scope* is a **Network tag**, **Node**, **Link**, **Mesh region tag** or **2D
+cell** (its one-based mesh cell ID); network tags and mesh region tags are
+separate. The properties are the radiative ones (water albedo, shade factor,
+sky view, water and land-cover emissivity, land-cover temperature), the bed
+ones (thermal and solute diffusivity, bed thickness, deep-ground depth, ground
+temperature, hyporheic velocity, sediment density and specific heat, mesh-bed
+porosity) and the ground heat source mode. Nodes accept radiative properties
+only; the ground heat source mode applies to network tags and links only.
+Removing a row restores inheritance. A global ground-temperature series takes precedence over local
 constant ground temperatures. Invalid or duplicate overrides are refused.
 
 Heat settings are saved with a companion configuration file. The first heat edit
-creates a unique relative file reference when the project has none; the file is
+creates a unique relative file reference (`heat-<id>.heat`) when the project has none; the file is
 written beside the model when you save. Keep it with the model when copying the
 project. Existing configuration paths are retained. Clearing the last override
 saves defaults rather than restoring obsolete values from the previous file.
@@ -410,7 +417,8 @@ three modes:
 The *Radiative parameters* group holds seven fractions, all 0–1: **Water albedo
 Rs**, **Shade factor fs**, **Sky view fsky**, **Water emissivity**,
 **Land-cover emissivity**, **Brunt atmospheric coeff.** and **Longwave
-reflection RL**.
+reflection RL**; and **Land-cover temperature (°C)**, used when **Set
+land-cover temperature (otherwise use air temperature)** is checked.
 
 **Solar** tab — writes `[SOLAR_RADIATION]`; consulted only under the
 **Computed** shortwave mode. *Site*: **Latitude (°, +N)**, **Longitude (°, +E)**,
@@ -432,10 +440,9 @@ fraction drives both the shortwave and the longwave path.
 Air temperature, wind and the standalone solar-radiation series are climate
 data, not heat configuration — see \ref manual_climate.
 
-**Known gap.** The engine reports the shortwave and cloud time-series *mode*
-but not the bound series *name*, so those two combos rebind rather than display
-what is bound. The `(keep current series)` entry is the no-op position: leave it
-selected and the existing binding is untouched.
+The shortwave and cloud **Timeseries** combos show the bound series by name.
+The `(none bound)` entry appears only while no series is bound; **OK** writes a
+series only when the selection moved off the bound one.
 
 ### Species as result attributes
 

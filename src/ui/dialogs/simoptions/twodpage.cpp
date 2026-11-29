@@ -963,8 +963,8 @@ void TwoDPage::buildUi()
          "falls back to a coarser cell-average reconstruction."},
         {"SPECIES", "Water quality (per cell × species)",
          "Mesh2_face_species_conc — per-cell concentrations for enabled "
-         "species, written for external post-processing. Rendering and plotting "
-         "this dataset are not yet available in the GUI. Use the species list "
+         "species; each written species is a mesh result variable for 2D "
+         "symbology, the results tables and export. Use the species list "
          "below to select which species are written."},
         {"RAINFALL", "Rainfall (per cell)",
          "Mesh2_face_rainfall / Mesh2_face_rain_cum — cell rainfall intensity "
@@ -978,6 +978,11 @@ void TwoDPage::buildUi()
          "exchange is averaged over the last completed surface interval."},
         {"GRADIENTS", "Reconstruction gradients (diagnostic)",
          "Mesh2_face_grad_* (4 fields) — solver diagnostics only."},
+        {"HEAT", "Heat (per cell)",
+         "Mesh2_face_water_temperature and, for the mesh bed and ground column "
+         "processes that run, the bed and soil temperatures, energies and heat "
+         "budgets (Mesh2_face_bed_*, Mesh2_face_soil_*) — mesh result variables "
+         "for 2D symbology and the results tables."},
         {"TURBULENCE", "Turbulent viscosity and strain",
          "Horizontal eddy viscosity (background plus closure) and strain-rate maps; "
          "written when mixing is enabled."},
