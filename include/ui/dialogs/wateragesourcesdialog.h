@@ -76,24 +76,24 @@ public:
     /*! \brief True once OK has written at least one change to the engine.
      *  \details Lets the caller mark the project dirty without diffing —
      *           and lets a test assert that a no-op OK writes nothing.
-     * @return Cumulative true after ANY successful engine write in an onAccept attempt, even if a
-     *   later operation fails. Never reset by no-op attempts, reload or invalidation; no live query
-     *   or dirty-flag mutation.
+     * @return Cumulative true after an onAccept attempt that kept its writes (a failed attempt
+     *   puts them back, unless that restore fails too). Never reset by no-op attempts, reload or
+     *   invalidation; no live query or dirty-flag mutation.
  */
     [[nodiscard]] bool wroteAnyChanges() const { return m_wroteAnyChanges; }
 
     /*! \brief Number of engine writes the last OK performed (0 when the
      *         dialog was accepted with no edits). Test-facing.
      * @return Successful engine mutation-call count in most recent onAccept attempt, reset to zero
-     *   before validation. Includes partial writes on failure; zero also covers validation/no-op.
-     *   Not number of cells changed or a guarantee dialog accepted.
+     *   before validation. Zero after a failed attempt (its writes were put back), validation
+     *   failure or no-op. Not number of cells changed or a guarantee dialog accepted.
  */
     [[nodiscard]] int lastWriteCount() const { return m_lastWriteCount; }
 
 signals:
     /**
-     * @brief Notify a positive successful-write count from an acceptance attempt, including
-     *   partially failing attempts that keep dialog open.
+     * @brief Notify a positive successful-write count from an acceptance attempt that kept its
+     *   writes, or a failed attempt whose restore failed too (the dialog stays open).
      * @note Emitted before possible accept, after marker/count update. Zero-write/no-op/validation
      *   failure emit nothing. Caller marks project dirty/refreshes; no undo command or owned engine
      *   is conveyed.
@@ -125,12 +125,14 @@ private slots:
      */
     void onRemoveOverride();
     /**
-     * @brief Reset last count, validate all override identities/uniqueness, then attempt sequential
-     *   engine diff.
-     * @note Validation runs BEFORE global writes/removals. For positive successful-call count,
-     *   permanently mark wroteAnyChanges and emit changesApplied even when a later call failed.
-     *   Accept only when writeToEngine reported no failure; error keeps staged form open with
-     *   inline diagnostic. No rollback/undo or direct project dirty flag.
+     * @brief Reset last count, validate all override identities/uniqueness, then apply the
+     *   engine diff all or nothing.
+     * @note Validation runs BEFORE global writes/removals. The global ages and overrides are read
+     *   first; a failed write or a failed water-age component registration puts them back, leaves
+     *   lastWriteCount zero, emits nothing and keeps the staged form open with an inline
+     *   diagnostic. Only if that restore fails too are wroteAnyChanges and changesApplied set for
+     *   the partial state. On success, a positive write count marks wroteAnyChanges, emits
+     *   changesApplied and accepts. No undo entry or direct project dirty flag.
      */
     void onAccept();
 
@@ -181,8 +183,8 @@ private:
      *   keys use source enum and zero-based node index.
      * @note Remove engine keys absent from draft, then reread current override list for every
      *   staged row and set only missing/different values. First failing read/write sets
-     *   m_writeFailed, inline diagnostic and field focus, preserving earlier successful changes. No
-     *   transaction/rollback, signal, marker update or accept within helper itself.
+     *   m_writeFailed, inline diagnostic and field focus; onAccept puts back the earlier
+     *   successful changes. No signal, marker update or accept within helper itself.
      */
     int writeToEngine(); ///< returns the number of writes made
 

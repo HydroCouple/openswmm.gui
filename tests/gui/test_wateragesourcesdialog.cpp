@@ -44,6 +44,7 @@
 #include <QLabel>
 #include <QObject>
 #include <QPushButton>
+#include <QSignalSpy>
 #include <QTableWidget>
 #include <QTest>
 #include <QStringList>
@@ -122,6 +123,7 @@ private slots:
     void hydratesGlobalsIncludingNegatives();
     void writesEditedGlobalOnOk();
     void acceptedAgesSurviveSaveAndReopen();
+    void refusedRegistrationPutsBackEveryAge();
     void noOpOkWritesNothing();
     void overridesAddUpdateAndRemove();
     void overrideSourcesAreParserScoped();
@@ -229,6 +231,58 @@ void TestWaterAgeSourcesDialog::acceptedAgesSurviveSaveAndReopen()
     QCOMPARE(swmm_water_age_get_global_source(reopened, SWMM_AGE_SRC_GW, &h), SWMM_OK);
     QCOMPARE(h, 6.0);
     swmm_engine_destroy(reopened);
+}
+
+/**
+ * @brief Require OK to be all or nothing: an initialized engine takes water-age writes but refuses
+ * the component registration (lifecycle), so the edited global and the removed override come back,
+ * nothing is emitted and the dialog stays open saying no changes were applied.
+ * Files are retained under SWMMVIS_GUI_TEST_DATA/output_wateragesources_rollback.
+ */
+void TestWaterAgeSourcesDialog::refusedRegistrationPutsBackEveryAge()
+{
+    const auto input = QFINDTESTDATA("data/mini_2d.inp");
+    QVERIFY(!input.isEmpty());
+    QDir out(QDir(qEnvironmentVariable("SWMMVIS_GUI_TEST_DATA", QStringLiteral(".")))
+                 .filePath(QStringLiteral("output_wateragesources_rollback")));
+    QVERIFY(out.removeRecursively() || !out.exists());
+    QVERIFY(QDir().mkpath(out.path()));
+    SWMM_Engine e = swmm_engine_create();
+    QVERIFY(e);
+    QCOMPARE(swmm_engine_open(e, input.toUtf8().constData(),
+                              out.filePath("rollback.rpt").toUtf8().constData(),
+                              out.filePath("rollback.out").toUtf8().constData(), nullptr),
+             SWMM_OK);
+    QCOMPARE(swmm_water_age_set_global_source(e, SWMM_AGE_SRC_GW, 2.5), SWMM_OK);
+    QCOMPARE(swmm_water_age_set_override(e, SWMM_AGE_SRC_DWF, 0, 4.0), SWMM_OK);
+    QCOMPARE(swmm_engine_initialize(e), SWMM_OK);
+    QVERIFY(swmm_process_component_find(e, "org.hydrocouple.openswmm.waterage") < 0);
+    const QStringList before = engineAgeState(e);
+    {
+        WaterAgeSourcesDialog dlg(e, nullptr);
+        QSignalSpy applied(&dlg, &WaterAgeSourcesDialog::changesApplied);
+        QSignalSpy accepted(&dlg, &QDialog::accepted);
+        auto *gw = globalSpin(dlg, SWMM_AGE_SRC_GW);
+        QVERIFY(gw);
+        gw->setValue(6.0);
+        auto *tbl = dlg.findChild<QTableWidget *>(QStringLiteral("wa_overrideTable"));
+        QVERIFY(tbl);
+        QCOMPARE(tbl->rowCount(), 1);
+        tbl->setCurrentCell(0, 0);
+        dlg.findChild<QPushButton *>(QStringLiteral("wa_removeBtn"))->click();
+        clickOk(dlg);
+        QCOMPARE(engineAgeState(e), before);
+        QCOMPARE(dlg.lastWriteCount(), 0);
+        QVERIFY(!dlg.wroteAnyChanges());
+        QCOMPARE(applied.count(), 0);
+        QCOMPARE(accepted.count(), 0);
+        auto *error = dlg.findChild<QLabel *>(QStringLiteral("wa_validationError"));
+        QVERIFY(error);
+        QVERIFY2(error->text().contains(QStringLiteral("No changes were applied")),
+                 qPrintable(error->text()));
+    }
+    QVERIFY(swmm_process_component_find(e, "org.hydrocouple.openswmm.waterage") < 0);
+    swmm_engine_destroy(e);
 }
 
 /** @brief Verify accepting an untouched editor performs zero writes and preserves the existing DWF source age. */

@@ -28,6 +28,9 @@
 #include <QTableWidget>
 #include <QUuid>
 #include <QVBoxLayout>
+#include <QVector>
+
+#include <algorithm>
 
 namespace OpenSWMMVis
 {
@@ -71,6 +74,74 @@ const SourceRow kSources[] = {
     {SWMM_AGE_SRC_INITIAL_STATE, QT_TRANSLATE_NOOP("WaterAge", "Initial network state")},
 };
 constexpr int kSourceCount = int(sizeof(kSources) / sizeof(kSources[0]));
+
+/*! The water ages an OK may change, read before it writes so a failed OK puts them back. */
+struct AgeOverride {
+    int source;
+    int node;
+    double hours;
+};
+struct WaterAgeState {
+    double global[kSourceCount] = {};
+    QVector<AgeOverride> overrides;
+};
+
+/**
+ * @brief Read the seven global source ages and the ordered per-node overrides.
+ * @param[in] engine Borrowed live engine.
+ * @param[out] state Filled in hours; meaningful only on SWMM_OK.
+ * @return SWMM_OK, or the first failing getter's status.
+ */
+int readWaterAgeState(SWMM_Engine engine, WaterAgeState &state)
+{
+    for (int r = 0; r < kSourceCount; ++r)
+        if (const int rc =
+                swmm_water_age_get_global_source(engine, kSources[r].code, &state.global[r]);
+            rc != SWMM_OK)
+            return rc;
+    int count = 0;
+    if (const int rc = swmm_water_age_override_count(engine, &count); rc != SWMM_OK)
+        return rc;
+    state.overrides.clear();
+    for (int i = 0; i < count; ++i) {
+        AgeOverride o{};
+        if (const int rc = swmm_water_age_get_override(engine, i, &o.source, &o.node, &o.hours);
+            rc != SWMM_OK)
+            return rc;
+        state.overrides.append(o);
+    }
+    return SWMM_OK;
+}
+
+/**
+ * @brief Put back ages read by readWaterAgeState: globals that differ, and the override list in
+ * its earlier order when it differs.
+ * @param[in] engine Borrowed live engine.
+ * @param[in] before State read before the writes.
+ * @return True when every restoring call succeeded.
+ */
+bool restoreWaterAgeState(SWMM_Engine engine, const WaterAgeState &before)
+{
+    WaterAgeState now;
+    if (readWaterAgeState(engine, now) != SWMM_OK)
+        return false;
+    bool ok = true;
+    for (int r = 0; r < kSourceCount; ++r)
+        if (now.global[r] != before.global[r])
+            ok &= swmm_water_age_set_global_source(engine, kSources[r].code, before.global[r]) ==
+                  SWMM_OK;
+    const auto same = [](const AgeOverride &a, const AgeOverride &b) {
+        return a.source == b.source && a.node == b.node && a.hours == b.hours;
+    };
+    if (!std::equal(now.overrides.begin(), now.overrides.end(), before.overrides.begin(),
+                    before.overrides.end(), same)) {
+        for (const auto &o : now.overrides)
+            ok &= swmm_water_age_remove_override(engine, o.source, o.node) == SWMM_OK;
+        for (const auto &o : before.overrides)
+            ok &= swmm_water_age_set_override(engine, o.source, o.node, o.hours) == SWMM_OK;
+    }
+    return ok;
+}
 
 /*! Only these two pathways accept per-node overrides — the engine parser's
  *  A1a scope rule, which `swmm_water_age_set_override` refuses to break.
@@ -359,7 +430,7 @@ int WaterAgeSourcesDialog::writeToEngine()
             return true;
         m_writeFailed = true;
         const QString message =
-            tr("%1 failed (engine error %2). Earlier successful changes remain applied; correct the draft and try again.")
+            tr("%1 failed (engine error %2). No changes were applied; correct the draft and try again.")
                 .arg(action)
                 .arg(status);
         m_validationError->setText(message);
@@ -455,15 +526,35 @@ void WaterAgeSourcesDialog::onAccept()
     if (!validateOverrides())
         return;
     m_writeFailed = false;
+    // All or nothing: a failed write, or a failed registration (applied ages persist only through
+    // a registered component), puts back the ages read here.
+    WaterAgeState before;
+    if (const int rc = readWaterAgeState(m_engine, before); rc != SWMM_OK) {
+        m_validationError->setText(
+            tr("Reading the water age sources failed (engine error %1). No changes were applied.")
+                .arg(rc));
+        m_validationError->show();
+        return;
+    }
     m_lastWriteCount = writeToEngine();
-    // Applied ages persist only through a registered component (earlier successful writes
-    // remain applied even when a later one failed, so register for those too).
-    if (m_lastWriteCount > 0 && ensureWaterAgeComponent(m_engine) != SWMM_OK) {
+    if (!m_writeFailed && m_lastWriteCount > 0 && ensureWaterAgeComponent(m_engine) != SWMM_OK) {
         m_writeFailed = true;
         m_validationError->setText(
             tr("The water age sources could not be prepared for saving (registering the water "
-               "age component failed)."));
+               "age component failed). No changes were applied."));
         m_validationError->show();
+    }
+    if (m_writeFailed && m_lastWriteCount > 0) {
+        m_lastWriteCount = 0;
+        if (!restoreWaterAgeState(m_engine, before)) {
+            m_validationError->setText(
+                tr("%1 Restoring the earlier water age sources also failed; review them before "
+                   "saving.")
+                    .arg(m_validationError->text()));
+            m_wroteAnyChanges = true;
+            emit changesApplied();
+        }
+        return;
     }
     if (m_lastWriteCount > 0) {
         m_wroteAnyChanges = true;
