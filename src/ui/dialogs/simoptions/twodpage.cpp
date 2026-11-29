@@ -793,13 +793,13 @@ void TwoDPage::buildUi()
     m_gw2DEtCombo->setObjectName(QStringLiteral("gw2DEtCombo"));
     m_gw2DEtCombo->addItem(tr("Automatic (depends on aquifer mode)"), QStringLiteral("AUTO"));
     m_gw2DEtCombo->addItem(tr("None"), QStringLiteral("NONE"));
-    m_gw2DEtCombo->addItem(tr("Capillary rise (from the water table)"),
+    m_gw2DEtCombo->addItem(tr("Capillary rise (accepted; the same as None)"),
                            QStringLiteral("CAPILLARY_RISE"));
     m_gw2DEtCombo->addItem(tr("Boundary ET (from the unsaturated column)"),
                            QStringLiteral("BOUNDARY_ET"));
     m_gw2DEtCombo->addItem(tr("Both"), QStringLiteral("BOTH"));
     m_gw2DEtCombo->setToolTip(tr(
-        "One atmospheric demand is shared by each mesh cell: actual surface evaporation spends it first, and soil ET spends the remainder with one moisture-stress factor. Capillary rise transfers water internally. Climate or explicit evaporation forcing supplies demand. This shared setting is stored in [2D_AQUIFER_OPTIONS]."));
+        "One atmospheric demand is shared by each mesh cell: actual surface evaporation spends it first, and soil ET spends the remainder with one moisture-stress factor. The choice decides only whether soil ET is taken at the top of the unsaturated column (Boundary ET, Both); capillary rise is part of the recharge law under every choice (engine 2026-11-29). Climate or explicit evaporation forcing supplies demand. This shared setting is stored in [2D_AQUIFER_OPTIONS]."));
     gwForm->addRow(tr("Evapotranspiration:"), m_gw2DEtCombo);
 
     m_gwLinkCombo = new QComboBox(m_gw2DGroup);

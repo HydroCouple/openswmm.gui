@@ -620,11 +620,13 @@ QWidget *Mesh2DGroundwaterDialog::buildOptionsPage()
     m_gwEtCombo->addItem(tr("Capillary rise"), "CAPILLARY_RISE");
     m_gwEtCombo->addItem(tr("Boundary ET"), "BOUNDARY_ET");
     m_gwEtCombo->addItem(tr("Both"), "BOTH");
-    m_gwEtCombo->setToolTip(tr("CAPILLARY_RISE lets recharge run upward when the column is drier "
-                               "than its equilibrium. BOUNDARY_ET takes evaporation from the top "
-                               "of the column with a smooth Feddes stress rather than an on/off "
-                               "gate. A SIGMA cell with capillary flow in the column exchanges "
-                               "water with the table both ways under every choice."));
+    m_gwEtCombo->setToolTip(tr("Whether the subsurface meets evaporative demand at the top of "
+                               "the unsaturated column: BOUNDARY_ET and BOTH take it with a "
+                               "smooth Feddes stress rather than an on/off gate; NONE and "
+                               "CAPILLARY_RISE do not. Capillary rise is part of the recharge "
+                               "law: every closure's water-table face runs both ways under "
+                               "every choice (engine 2026-11-29), so CAPILLARY_RISE is accepted "
+                               "and means NONE."));
     form->addRow(tr("Groundwater &ET:"), m_gwEtCombo);
     auto *etStatus = new QLabel(page);
     etStatus->setWordWrap(true);

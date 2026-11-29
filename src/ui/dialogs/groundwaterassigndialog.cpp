@@ -624,7 +624,7 @@ GroundwaterAssignDialog::GroundwaterAssignDialog(SWMMModelLayer *model, SWMM2DMe
     for (const auto &pair : QList<QPair<QString, QString>>{{tr("Automatic"), "AUTO"},
                                                            {tr("None"), "NONE"},
                                                            {tr("Boundary ET"), "BOUNDARY_ET"},
-                                                           {tr("Capillary rise"), "CAPILLARY_RISE"},
+                                                           {tr("Capillary rise (same as None)"), "CAPILLARY_RISE"},
                                                            {tr("Both"), "BOTH"}})
         m_processEt->addItem(pair.first, pair.second);
     processForm->addRow(tr("Groundwater ET:"), m_processEt);
