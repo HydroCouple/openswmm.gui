@@ -30,7 +30,7 @@ provides the illustrated report, all 36 steady comparisons and the exchange
 formulation. The ZIP also includes the reference tables and comparison CSV.
 Experimental qualification remains incomplete.
 
-Open the [interactive results viewer](rubinato2017_results.html) to inspect
+Open the [interactive results viewer](https://www.hydrocouple.org/openswmm.gui/rubinato2017_results.html) to inspect
 the measured/simulated comparisons by regime and play the synthetic T9
 surface results with a shared hydrograph cursor. It works offline. A
 [printable four-figure supplement](rubinato2017_visual_supplement.pdf) and
@@ -76,7 +76,7 @@ available for review and reuse.
 The maps use a fixed 0–25 mm color scale; the orange ring marks the manhole.
 The vertical markers identify their times on the hydrograph. Surface inflow
 continues throughout the run, so the map includes both inflow and surcharge
-water. In the [viewer](rubinato2017_results.html), use **Play**, **Restart**,
+water. In the [viewer](https://www.hydrocouple.org/openswmm.gui/rubinato2017_results.html), use **Play**, **Restart**,
 the speed selector and the frame slider to inspect the saved states. Gross
 spill and gross drainback update alongside the displayed time. The depth
 fields are saved every 10 s and are not interpolated; their maximum is
