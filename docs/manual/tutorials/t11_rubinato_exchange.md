@@ -19,7 +19,7 @@ head/depth plots, continuity reporting, and model save/reload.
 Open **Rubinato 2017: Sewer-Surface Exchange** from the Welcome page and
 choose a working folder. The example opens `model.inp`, the synthetic T9
 demonstration. Alternatively, download and extract
-[rubinato2017_examples.zip](rubinato2017_examples.zip), then open `model.inp`. Use
+[rubinato2017_examples.zip](https://www.hydrocouple.org/openswmm.gui/rubinato2017_examples.zip), then open `model.inp`. Use
 `steady_s1.inp` through `steady_s4.inp` for the
 four flow regimes. Copy the inputs and reference CSV files into a working
 folder before running. The included README records every modeling
@@ -33,8 +33,8 @@ Experimental qualification remains incomplete.
 Open the [interactive results viewer](https://www.hydrocouple.org/openswmm.gui/rubinato2017_results.html) to inspect
 the measured/simulated comparisons by regime and play the synthetic T9
 surface results with a shared hydrograph cursor. It works offline. A
-[printable four-figure supplement](rubinato2017_visual_supplement.pdf) and
-[PNG/SVG figures with the plotted data](rubinato2017_visuals.zip) are
+[printable four-figure supplement](https://www.hydrocouple.org/openswmm.gui/rubinato2017_visual_supplement.pdf) and
+[PNG/SVG figures with the plotted data](https://www.hydrocouple.org/openswmm.gui/rubinato2017_visuals.zip) are
 available for review and reuse.
 
 ## Steps
@@ -167,9 +167,9 @@ Orange triangles show 0.0125 → 0.00625 s and blue circles 0.00625 → 0.003125
 Green shading is below the 1% comparison criterion; the ordinate is logarithmic.
 The single-cell delivery and spatial-convergence limitations remain.
 
-Download the [follow-up report and reusable figures](rubinato2017_momentum.zip),
-[36-case comparison table](rubinato2017_momentum_comparison.csv), and
-[plotted data, heads and separate volume ledgers](rubinato2017_momentum_data.json).
+Download the [follow-up report and reusable figures](https://www.hydrocouple.org/openswmm.gui/rubinato2017_momentum.zip),
+[36-case comparison table](https://www.hydrocouple.org/openswmm.gui/rubinato2017_momentum_comparison.csv), and
+[plotted data, heads and separate volume ledgers](https://www.hydrocouple.org/openswmm.gui/rubinato2017_momentum_data.json).
 The original transient viewer retains its original settings; no measured
 transient validation is added by this steady refinement study. Positive reference
 intervals require compatible engine support and surface GPU plugins at ABI 9.
