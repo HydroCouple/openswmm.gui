@@ -18,8 +18,10 @@
 #include "assignment/rasterfluxintegration.h"
 #include "assignment/spatialassignment.h"
 
+#include <openswmm/engine/openswmm_2d.h>
 #include <openswmm/engine/openswmm_engine.h>
 #include <openswmm/engine/openswmm_gw2d.h>
+#include <openswmm/engine/openswmm_gw_transport.h>
 #include <openswmm/engine/openswmm_model.h>
 #include <openswmm/engine/openswmm_sq2d.h>
 
@@ -746,6 +748,67 @@ private slots:
         QVERIFY(mixed.notes.join(' ').contains("differ"));
         r.strategy = AquiferWriteStrategy::TagRow;
         QVERIFY(previewAquiferAssignment(r).error.contains("differ"));
+    }
+
+    /**
+     * A retag that would leave PAD (its only cell moving) on no cell while a [GW_SORPTION] row
+     * uses it is refused on every TAG path, and Automatic falls back to CELL rows: the engine
+     * refuses to open a model whose groundwater TAG row matches no cell. Bed-quality TAG rows
+     * count as uses too.
+     */
+    void orphanedStrictTagIsRefused()
+    {
+        Engine en;
+        QVERIFY(en.open());
+        QCOMPARE(swmm_gw_sorption_set(en.e, 1, "PAD", -1, "TSS", .5, -1), SWMM_OK);
+        QVERIFY(tagReferences(en.e).value("PAD").contains("[GW_SORPTION]"));
+        const QString why = "moving these cells would leave tag PAD on no cell, and the engine "
+                            "refuses [GW_SORPTION] rows whose tag no cell carries";
+        RowAssignmentRequest rows;
+        QVERIFY(readRowAssignmentSnapshot(en.e, Section::CurbLength, &rows.before));
+        rows.cells = {kTri, kPad};
+        rows.values = {12.5, 12.5};
+        rows.tagUsage = tagReferences(en.e);
+        rows.allowRetag = true;
+        rows.strategy = RowWriteStrategy::TagRow;
+        QCOMPARE(previewRowAssignment(rows).error, "One TAG row cannot be written: " + why + ".");
+        rows.strategy = RowWriteStrategy::Automatic;
+        const auto automatic = previewRowAssignment(rows);
+        QVERIFY2(automatic.error.isEmpty(), qPrintable(automatic.error));
+        QVERIFY(!automatic.tagRow);
+        QCOMPARE(automatic.notes.value(0),
+                 "Automatic: one CELL row per cell, because " + why + ".");
+        AquiferRequest aquifer;
+        QVERIFY(readAquiferSnapshot(en.e, &aquifer.before, nullptr));
+        aquifer.cells = {kPad};
+        aquifer.cellTags = {"PAD"};
+        aquifer.target = "KS";
+        aquifer.values = {40};
+        aquifer.strategy = AquiferWriteStrategy::TagRow;
+        aquifer.tag = "WET";
+        aquifer.allowRetag = true;
+        aquifer.allCellTags = engineCellTags(en.e);
+        aquifer.tagUsage = tagReferences(en.e);
+        QCOMPARE(previewAquiferAssignment(aquifer).error,
+                 "One TAG row cannot be written: " + why + ".");
+        GroundwaterTransportRequest source;
+        QVERIFY(readGroundwaterTransportSnapshot(en.e, &source.before));
+        source.target = GroundwaterTransportTarget::Source;
+        source.cells = {kPad, kQuad};
+        source.values = {-.003, -.003};
+        source.distribution = GroundwaterSourceDistribution::RegionTotal;
+        source.areaWeights = {2, 4};
+        source.sourceName = "Wellfield";
+        source.tag = "WELLS";
+        source.allowRetag = true;
+        source.tagUsage = tagReferences(en.e);
+        QCOMPARE(previewGroundwaterTransport(source).error,
+                 "One TAG source cannot be written: " + why + ".");
+        // Bed-quality TAG rows are named among PAD's uses.
+        QCOMPARE(swmm_2d_set_initial_bed_quality(en.e, SWMM_2D_QUAL_SCOPE_TAG, "PAD", -1, "TSS", 1),
+                 SWMM_OK);
+        QVERIFY(tagReferences(en.e).value("PAD").contains("[2D_INITIAL_BED_QUALITY]"));
+        QCOMPARE(engineCellTags(en.e), QStringList({QString(), "PAD", QString()}));
     }
 
     /**

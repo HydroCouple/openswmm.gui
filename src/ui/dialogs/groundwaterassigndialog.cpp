@@ -1603,6 +1603,14 @@ void GroundwaterAssignDialog::preview()
     m_meshPath = m_mesh->sourcePath();
     m_meshCrs = m_mesh->srs() ? m_mesh->srs()->toWkt() : QString();
     const auto &meshData = m_mesh->mesh();
+    // What uses each tag: the retag texts, and the refusal of a retag that orphans a strict tag.
+    const auto tagUsage = [&] {
+        auto refs = tagReferences(m_engine);
+        for (const auto &row : meshData.infilDefaults)
+            if (!refs.value(row.tag).contains("[2D_INFILTRATION_DEFAULTS]"))
+                refs[row.tag] << QStringLiteral("[2D_INFILTRATION_DEFAULTS]");
+        return refs;
+    };
     MeshAssignmentSampling::Job job;
     job.strictCrs = true;
     job.rejectOverlaps = true;
@@ -1701,6 +1709,7 @@ void GroundwaterAssignDialog::preview()
                     if (!layerTags.contains(QStringLiteral("SOURCE_%1").arg(n)))
                         transport.tag = QStringLiteral("SOURCE_%1").arg(n);
                 transport.allowRetag = m_allowRetag->isChecked();
+                transport.tagUsage = tagUsage();
             }
         }
     }
@@ -1722,6 +1731,7 @@ void GroundwaterAssignDialog::preview()
                                                  : AquiferWriteStrategy::Automatic;
             request.tag = m_tagName->text().trimmed();
             request.allowRetag = m_allowRetag->isChecked();
+            request.tagUsage = tagUsage();
         }
     }
     if (isRows) {
@@ -1762,10 +1772,7 @@ void GroundwaterAssignDialog::preview()
                 strategyNotes << tr("Automatic: one CELL row per cell, because %1.").arg(refuse);
                 isRows = !gwQuality; // groundwater CELL rows use the per-cell transport path
             } else {
-                rowRequest.tagUsage = tagReferences(m_engine);
-                for (const auto &row : meshData.infilDefaults)
-                    if (!rowRequest.tagUsage.value(row.tag).contains("[2D_INFILTRATION_DEFAULTS]"))
-                        rowRequest.tagUsage[row.tag] << QStringLiteral("[2D_INFILTRATION_DEFAULTS]");
+                rowRequest.tagUsage = tagUsage();
             }
         }
     }

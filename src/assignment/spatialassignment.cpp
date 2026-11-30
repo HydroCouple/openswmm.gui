@@ -12,6 +12,7 @@
 
 #include "assignment/groundwaterassignment.h"
 #include "assignment/groundwatertransportassignment.h"
+#include "assignment/tagorphans.h"
 #include "mesh/meshcellgeom.h"
 
 #include <openswmm/engine/openswmm_2d.h>
@@ -299,6 +300,18 @@ QMap<QString, QStringList> tagReferences(SWMM_Engine engine)
             if (row.scope == SWMM_SQ2D_SCOPE_TAG)
                 add(row.tag, model.sectionName());
     }
+    // [2D_INITIAL_BED_QUALITY] has its own dialog; the engine refuses its unmatched TAG rows too.
+    int bedRows = 0;
+    if (swmm_2d_initial_bed_quality_count(engine, &bedRows) == SWMM_OK)
+        for (int i = 0; i < bedRows; ++i) {
+            int scope = SWMM_2D_QUAL_SCOPE_GLOBAL, cell = -1;
+            char tag[4096]{}, species[4096]{};
+            double value = 0.0;
+            if (swmm_2d_get_initial_bed_quality(engine, i, &scope, tag, sizeof tag, &cell, species,
+                                                sizeof species, &value) == SWMM_OK &&
+                scope == SWMM_2D_QUAL_SCOPE_TAG)
+                add(QString::fromUtf8(tag), QStringLiteral("[2D_INITIAL_BED_QUALITY]"));
+        }
     QVector<GroundwaterSourceRow> sources;
     if (readGroundwaterSources(engine, &sources))
         for (const auto &row : sources)
@@ -526,6 +539,12 @@ RowAssignmentPreview previewRowAssignment(const RowAssignmentRequest &r,
     if (why.isEmpty() && !leaving.isEmpty() && !r.allowRetag)
         why = QObject::tr("cells would be moved out of another tag (%1)")
                   .arg(leavingText.join(QStringLiteral("; ")));
+    if (why.isEmpty()) {
+        QVector<int> moved;
+        for (const Item &item : items)
+            moved << item.cell;
+        why = orphanedTagReason(r.before.cellTags, moved, tag, r.tagUsage);
+    }
     bool useTag = false;
     if (r.strategy == RowWriteStrategy::TagRow) {
         if (!why.isEmpty())

@@ -145,6 +145,7 @@ struct AquiferRequest {
     QString tag;              // TAG name; empty = a generated unused name
     bool allowRetag = false;  // allow moving cells out of another tag
     QStringList allCellTags;  // engine tag of every cell (TagRow / Automatic)
+    QMap<QString, QStringList> tagUsage; // tagReferences(): no strict tag left on no cell
 };
 struct AquiferPreview {
     AquiferSnapshot before;

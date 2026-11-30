@@ -8,6 +8,7 @@
  */
 
 #include "assignment/groundwatertransportassignment.h"
+#include "assignment/tagorphans.h"
 #include <openswmm/engine/openswmm_2d.h>
 #include <openswmm/engine/openswmm_gw_transport.h>
 #include <openswmm/engine/openswmm_model.h>
@@ -831,6 +832,10 @@ GroundwaterTransportPreview previewGroundwaterTransport(const GroundwaterTranspo
                 return reject(QString("Selected cells carry other tags (%1). Allow retagging to "
                                       "move them, or write CELL rows.")
                                   .arg(leaving.join(", ")));
+            const QString orphan = orphanedTagReason(
+                r.before.cellTags, QVector<int>(scope.cbegin(), scope.cend()), r.tag, r.tagUsage);
+            if (!orphan.isEmpty())
+                return reject("One TAG source cannot be written: " + orphan + ".");
             for (int c : scope)
                 p.after.cellTags[c] = r.tag;
             p.after.activeCells = activeCellsFor(p.after.aquifers, p.after.cellTags);

@@ -160,6 +160,7 @@ struct GroundwaterTransportRequest {
     // out of another tag.
     QString tag;
     bool allowRetag = false;
+    QMap<QString, QStringList> tagUsage;  // tagReferences(): no strict tag left on no cell
     QVector<GroundwaterSourceRow> points; // PointSources: scope CELL (or byXy) rows to append
 };
 struct GroundwaterTransportPreview {

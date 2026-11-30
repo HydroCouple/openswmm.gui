@@ -8,6 +8,7 @@
  */
 
 #include "assignment/groundwaterassignment.h"
+#include "assignment/tagorphans.h"
 #include <openswmm/engine/openswmm_gw2d.h>
 #include <openswmm/engine/openswmm_climate.h>
 #include <openswmm/engine/openswmm_model.h>
@@ -413,6 +414,12 @@ AquiferPreview previewAquiferAssignment(const AquiferRequest &r, std::function<b
     if (why.isEmpty() && !leaving.isEmpty() && !r.allowRetag)
         why = QString("cells would be moved out of tag(s) %1, whose rows they would stop inheriting")
                   .arg(leaving.join(", "));
+    if (why.isEmpty()) {
+        QVector<int> moved;
+        for (const auto &a : assigned)
+            moved << a.cell;
+        why = orphanedTagReason(r.allCellTags, moved, tag, r.tagUsage);
+    }
     if (r.strategy == AquiferWriteStrategy::TagRow && !why.isEmpty())
         return reject("One TAG row cannot be written: " + why + ".");
     if (r.strategy == AquiferWriteStrategy::Automatic && (!why.isEmpty() || assigned.size() < 2)) {
