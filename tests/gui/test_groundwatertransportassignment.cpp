@@ -461,6 +461,48 @@ private slots:
     }
     /**
      *
+     * @brief Require a negative initial water age to pass the per-cell path and reach the engine,
+     * as the engine and the TAG-row path accept, while a negative water-age source concentration
+     * and a negative TSS initial value stay refused.
+     *
+     */
+    void negativeInitialAgeFollowsTheEngine()
+    {
+        Engine e;
+        QVERIFY(openFixture(e, "age-seconds"));
+        QCOMPARE(swmm_options_set(e.value, "WATER_AGE", "YES"), SWMM_OK);
+        QCOMPARE(swmm_gw_transport_option_set(e.value, "TRANSPORT_AGE", "YES"), SWMM_OK);
+        QString error;
+        GroundwaterTransportSnapshot before;
+        QVERIFY2(readGroundwaterTransportSnapshot(e.value, &before, &error), qPrintable(error));
+        auto initial = request();
+        initial.before = before;
+        initial.species = "__WATER_AGE__";
+        initial.values = {-3600, -3600};
+        const auto preview = previewGroundwaterTransport(initial);
+        QVERIFY2(preview.error.isEmpty(), qPrintable(preview.error));
+        const auto applied = applyGroundwaterTransport(e.value, preview);
+        QVERIFY2(applied.success, qPrintable(applied.error));
+        GroundwaterTransportSnapshot seeded;
+        QVERIFY2(readGroundwaterTransportSnapshot(e.value, &seeded, &error), qPrintable(error));
+        QCOMPARE(seeded.quality.size(), 2);
+        for (const auto &row : seeded.quality)
+            QCOMPARE(row.value, -3600.0);
+        auto source = request();
+        source.before = seeded;
+        source.target = GroundwaterTransportTarget::Source;
+        source.terms = {{"__WATER_AGE__", "CONC", {}, -3600}};
+        QCOMPARE(previewGroundwaterTransport(source).error,
+                 QString("A species term has a nonfinite or disallowed negative value."));
+        auto tss = request();
+        tss.values = {-1, -1};
+        QCOMPARE(previewGroundwaterTransport(tss).error,
+                 QString("This species does not accept negative initial concentrations."));
+        const auto undone = undoGroundwaterTransport(e.value, preview);
+        QVERIFY2(undone.success, qPrintable(undone.error));
+    }
+    /**
+     *
      * @brief Require layer-specific quality to need layered transport/SIGMA closure, retain
      * another layer key and refuse a layer beyond M_LAYERS.
      *

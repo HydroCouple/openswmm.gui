@@ -89,6 +89,17 @@ bool sameKey(const GroundwaterQualityRow &a, const GroundwaterQualityRow &b)
            a.layer == b.layer && a.species == b.species;
 }
 /**
+ * @brief Apply the engine's sign rule for an initial groundwater value.
+ * @param[in] species Exact species ID.
+ * @return True for __TEMPERATURE__ and __WATER_AGE__, which may start negative, as the engine's
+ * resolveGwTransport accepts; a concentration may not. Source terms keep the catalog's
+ * signedConcentration, under which only temperature is signed.
+ */
+bool signedInitialValue(const QString &species)
+{
+    return species == QLatin1String("__TEMPERATURE__") || species == QLatin1String("__WATER_AGE__");
+}
+/**
  * @brief Resolve inherited closure/layer count and check a requested SIGMA layer.
  * @param[in] s Snapshot containing aquifers, cell tags and transport mode.
  * @param[in] cell Nonnegative engine cell ID used for per-cell and tag precedence.
@@ -714,7 +725,7 @@ GroundwaterTransportPreview previewGroundwaterTransport(const GroundwaterTranspo
         for (int i : valid) {
             if (cancelled && cancelled())
                 return reject("Canceled.");
-            if (r.values[i] < 0 && !metadata->signedConcentration)
+            if (r.values[i] < 0 && !signedInitialValue(r.species))
                 return reject("This species does not accept negative initial concentrations.");
             GroundwaterQualityRow row;
             row.scope = 2;
@@ -906,7 +917,7 @@ QString previewError(const GroundwaterTransportPreview &p)
                 ((row.zone == 2) ? !validLayer(p.before, row.cell, row.layer)
                                  : ((row.zone != 0 && row.zone != 1) || row.layer != -1)) ||
                 !s || s->nativeConcUnits.isEmpty() || !std::isfinite(row.value) ||
-                (!s->signedConcentration && row.value < 0))
+                (!signedInitialValue(row.species) && row.value < 0))
                 return "Invalid initial-quality cell, zone, species or value in preview.";
         }
     } else if (p.target == GroundwaterTransportTarget::Source) {
