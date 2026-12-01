@@ -67,6 +67,7 @@ namespace swmmunits = openswmmvis::core::units;
 #include "mesh/quadblocks.h"
 #include "project/meshcorridorrecipe.h"
 
+#include <openswmm/engine/openswmm_infil2d.h>
 #include <openswmm/engine/openswmm_links.h>
 #include <openswmm/engine/openswmm_nodes.h>
 #include <openswmm/engine/openswmm_subcatchments.h>
@@ -268,6 +269,19 @@ static bool transformCheckedPt(OGRCoordinateTransformation *ct, double &x, doubl
  * Writes sizes/tolerances/area limits/refinement/terrain/reference/caps; zero optional maximum
  * means unbounded. Does not open files or validate scales itself.
  */
+/**
+ * @brief The length unit the engine reads a generated mesh's elevations in.
+ * @param[in] meshLinearUnitName The mesh CRS's linear unit name (empty when unknown).
+ * @param[in] projectSI Whether the project's flow units are SI.
+ * @return 1 (meters) when the mesh is written under `;; UNITS: SI (m)` (a meter CRS: the engine
+ * then scales nothing), else the project's length unit in meters (feet for US flow units: the
+ * engine scales a project-unit mesh, elevations included, by FLOW_UNITS).
+ */
+static double engineVerticalUnitToSI(const QString &meshLinearUnitName, bool projectSI)
+{
+    return mesh::unitsHeaderIsSI(meshLinearUnitName) || projectSI ? 1.0 : swmmunits::kFtToM;
+}
+
 static void applyResolution(MeshGenerationDialog::PipelineInputs &in)
 {
     if (!in.resolution)
@@ -3145,6 +3159,8 @@ static void runMeshPipelineImpl(QPromise<MeshGenerationDialog::PipelineResult> &
     // inheritance and freeze the assignment. result.infilOverrides stays
     // untouched — mesh generation authors no per-cell infiltration at all.
     result.infilDefaults = in.infilDefaults;
+    // The model's infiltration step (collectInputs), so a save keeps it.
+    result.infilOptions.infilStep = in.infilStep;
 
     // One bit per output cell avoids a multi-million-entry hash table. Keep
     // total counts exact while bounding the eventual GUI selection payload.
@@ -3980,10 +3996,12 @@ void MeshGenerationDialog::buildUi()
         m_meshVertCRSCombo = new QComboBox(g);
         m_meshVertCRSCombo->setToolTip(
             tr("Vertical unit for Z values written to the output mesh.\n"
-               "Choose to match the SWMM model's unit system so that node invert\n"
-               "elevations, crown elevations, and mesh Z values are consistent.\n"
-               "'Match flow units' converts automatically from the DTM vertical unit."));
-        m_meshVertCRSCombo->addItem(tr("Match flow units (auto-convert)"), QStringLiteral("auto"));
+               "It must be the unit the engine reads the mesh in: meters when the\n"
+               "model's coordinate system is in meters (the mesh is written as SI),\n"
+               "else the model's length unit (feet for US flow units).\n"
+               "'Automatic' picks that unit and converts the DTM to it."));
+        m_meshVertCRSCombo->addItem(tr("Automatic (as the engine reads the mesh)"),
+                                    QStringLiteral("auto"));
         m_meshVertCRSCombo->addItem(tr("Meters (m)"), QStringLiteral("m"));
         m_meshVertCRSCombo->addItem(tr("Feet (ft)"), QStringLiteral("ft"));
         f->addRow(tr("Mesh vertical unit:"), m_meshVertCRSCombo);
@@ -4822,7 +4840,12 @@ void MeshGenerationDialog::updateZFactor()
         m_meshVertCRSCombo ? m_meshVertCRSCombo->currentData().toString() : QStringLiteral("auto");
     double outToSI = 1.0;
     if (outSel == QLatin1String("auto")) {
-        outToSI = (m_pw && m_pw->unitSystem() && !m_pw->unitSystem()->isSI()) ? swmmunits::kFtToM : 1.0;
+        // As the engine reads the mesh: meters under the SI header a meter CRS gets, else the
+        // project's length unit.
+        const auto *srs = m_pw && m_pw->modelLayer() ? m_pw->modelLayer()->srs() : nullptr;
+        outToSI =
+            engineVerticalUnitToSI(srs ? srs->planarLinearUnit().name : QString(),
+                                   !(m_pw && m_pw->unitSystem() && !m_pw->unitSystem()->isSI()));
     } else if (outSel == QLatin1String("ft")) {
         outToSI = swmmunits::kFtToM;
     }
@@ -6094,14 +6117,44 @@ bool MeshGenerationDialog::collectInputs(PipelineInputs *out, QString *errOut, b
         }
     }
 
+    // ── Infiltration step ────────────────────────────────────────────
+    // [2D_INFILTRATION_OPTIONS] belongs to the mesh a generated one replaces, so the generated mesh
+    // carries the model's current step and a save writes it back.
+    SWMM_Infil2DOptions infilOptions{};
+    if (swmm_infil2d_get_options(layer->engine(), &infilOptions) == SWMM_OK)
+        out->infilStep = infilOptions.infil_step;
+
     // ── Vertical Z conversion factor ─────────────────────────────────
+    // Elevations are written in the unit the engine reads the mesh in: under the SI header a meter
+    // CRS gets it scales nothing, else it scales the mesh by FLOW_UNITS. Another unit would put the
+    // surface at the wrong height (feet read as meters).
     out->zConversionFactor = m_zFactorSpin ? m_zFactorSpin->value() : 1.0;
     const QString verticalUnit = m_meshVertCRSCombo->currentData().toString();
-    out->verticalUnitToSI =
-        verticalUnit == QLatin1String("ft") ||
-                (verticalUnit == QLatin1String("auto") && !UnitSystem::instance()->isSI())
-            ? .3048
-            : 1.0;
+    const bool projectSI = UnitSystem::instance()->isSI();
+    out->verticalUnitToSI = engineVerticalUnitToSI(out->meshLinearUnitName, projectSI);
+    if (verticalUnit != QLatin1String("auto") &&
+        (verticalUnit == QLatin1String("ft") ? swmmunits::kFtToM : 1.0) != out->verticalUnitToSI)
+        return fail(tr("The engine reads this mesh's elevations in %1 (%2), so the mesh vertical "
+                       "unit must be %1 or Automatic.")
+                        .arg(out->verticalUnitToSI == 1.0 ? tr("meters") : tr("feet"),
+                             mesh::unitsHeaderIsSI(out->meshLinearUnitName)
+                                 ? tr("the coordinate system is in meters")
+                                 : tr("the project's length unit")));
+    // Heights authored in the project's length unit (node rims, feature Z, the initial depth or
+    // water surface, region depths) are written in that unit too.
+    const double projectToMesh = (projectSI ? 1.0 : swmmunits::kFtToM) / out->verticalUnitToSI;
+    if (projectToMesh != 1.0) {
+        for (auto &node : out->candidateNodes)
+            node.rimZ *= projectToMesh;
+        for (auto &point : out->auxPoints)
+            point.z *= projectToMesh;
+        for (auto &line : out->auxLines)
+            for (double &z : line.z)
+                z *= projectToMesh;
+        out->initDepth *= projectToMesh;
+        for (auto &region : out->regionHydraulics)
+            region.initDepth *= projectToMesh;
+    }
     // The tolerance control is labeled in the model's length unit. Compare
     // it in the same output vertical unit as the generated vertex heights.
     out->terrainTolerance *= (UnitSystem::instance()->isSI() ? 1.0 : .3048) / out->verticalUnitToSI;

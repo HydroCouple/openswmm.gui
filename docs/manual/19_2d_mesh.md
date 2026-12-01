@@ -119,7 +119,7 @@ generation leaves the dialog open for review; **Close** returns to the map.
 | --- | --- |
 | **DTM raster** | The raster sampled for elevations; **(none)** falls back to interpolating from junction rim elevations |
 | **DTM vertical unit** | Read-only, auto-detected from the raster CRS |
-| **Mesh vertical unit** | **Match flow units (auto-convert)**, **Meters (m)** or **Feet (ft)** |
+| **Mesh vertical unit** | **Automatic (as the engine reads the mesh)**, **Meters (m)** or **Feet (ft)**. The engine reads elevations in meters when the model's coordinate system is in meters (the mesh is written as SI), else in the model's length unit; another choice is refused. Rims and the initial depth are converted to it |
 | **Z conversion (×)** | Multiplier applied to every raw DTM Z before it is written to the mesh; recomputed from the two units above, editable |
 | **Domain** | Read-only summary of the meshing domain (the model extent when no boundary layer is chosen) |
 

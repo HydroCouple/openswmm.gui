@@ -1926,6 +1926,128 @@ NODE C interior
         QVERIFY(nearLow > 0 && nearHigh > 0);
     }
 
+    void generatedElevationsFollowTheEngineUnits_data()
+    {
+        QTest::addColumn<QString>("flowUnits");
+        QTest::addColumn<int>("epsg");
+        QTest::addColumn<double>("verticalUnitToSI");
+        QTest::newRow("meter-crs-us") << "CFS" << 32618 << 1.0;
+        QTest::newRow("foot-crs-us") << "CFS" << 2263 << .3048;
+        QTest::newRow("meter-crs-si") << "CMS" << 32618 << 1.0;
+    }
+
+    /**
+     * @brief Generated elevations are in the unit the engine reads the mesh in: meters under the
+     * SI header a meter CRS gets (rims and the initial depth converted from feet for US flow
+     * units), else the project's length unit; an explicit mesh vertical unit that differs is
+     * refused.
+     * @note Two junctions (rims 15 and 17 project units), no DTM; writes only its own deck.
+     */
+    void generatedElevationsFollowTheEngineUnits()
+    {
+        QFETCH(QString, flowUnits);
+        QFETCH(int, epsg);
+        QFETCH(double, verticalUnitToSI);
+        const QString root = qEnvironmentVariable(
+            "SWMMVIS_TERRAIN_PIPELINE_OUTPUT", QDir::current().filePath("terrain_pipeline_output"));
+        const QDir dir(root + "/engine_units_" + QString::fromLatin1(QTest::currentDataTag()));
+        QVERIFY(QDir().mkpath(dir.path()));
+        const QString path = dir.filePath("model.inp");
+        QVERIFY(writeBytes(path,
+                           QStringLiteral("[TITLE]\nUnits\n[OPTIONS]\nFLOW_UNITS %1\nCRS EPSG:%2\n"
+                                          "[JUNCTIONS]\nJ1 10 5 0 0 0\nJ2 12 5 0 0 0\n"
+                                          "[COORDINATES]\nJ1 0 0\nJ2 100 100\n")
+                               .arg(flowUnits)
+                               .arg(epsg)
+                               .toUtf8()));
+        auto workspace = std::unique_ptr<OpenSWMMVisWorkspace>(
+            OpenSWMMVisWorkspace::newInstance(QString(), nullptr));
+        auto window = std::make_unique<SWMMVisProjectWindow>(workspace.get(), path, nullptr);
+        QList<QString> warnings, errors;
+        QVERIFY2(window->loadModel(warnings, errors), qPrintable(errors.join('\n')));
+        UnitSystem::setActiveProject(window->unitSystem());
+        const auto inactive = qScopeGuard([] { UnitSystem::setActiveProject(nullptr); });
+        MeshGenerationDialog dialog(window.get(), nullptr);
+        dialog.m_meshVertCRSCombo->setCurrentIndex(dialog.m_meshVertCRSCombo->findData("auto"));
+        dialog.m_initDepthSpin->setValue(1.0);
+        Inputs in;
+        QString err;
+        QVERIFY2(dialog.collectInputs(&in, &err), qPrintable(err));
+        QCOMPARE(in.verticalUnitToSI, verticalUnitToSI);
+        const double f = (flowUnits == "CMS" ? 1.0 : .3048) / verticalUnitToSI;
+        QCOMPARE(in.candidateNodes.size(), 2);
+        QVERIFY(qFuzzyCompare(in.candidateNodes[0].rimZ, 15 * f));
+        QVERIFY(qFuzzyCompare(in.initDepth, f));
+        const auto r = run(in);
+        QVERIFY2(r.ok, qPrintable(r.errorMsg));
+        bool found = false;
+        for (const auto &v : r.meshResult.vertices)
+            if (v.xy == QPointF(0, 0)) {
+                QVERIFY(qFuzzyCompare(v.z, 15 * f));
+                found = true;
+            }
+        QVERIFY(found);
+        // The other unit would be misread: refused.
+        dialog.m_meshVertCRSCombo->setCurrentIndex(
+            dialog.m_meshVertCRSCombo->findData(verticalUnitToSI == 1.0 ? "ft" : "m"));
+        Inputs other;
+        QVERIFY(!dialog.collectInputs(&other, &err));
+        QVERIFY2(err.contains(verticalUnitToSI == 1.0 ? "in meters" : "in feet"), qPrintable(err));
+        dialog.m_meshVertCRSCombo->setCurrentIndex(
+            dialog.m_meshVertCRSCombo->findData(verticalUnitToSI == 1.0 ? "m" : "ft"));
+        QVERIFY2(dialog.collectInputs(&other, &err), qPrintable(err));
+    }
+
+    void generatedMeshKeepsTheInfiltrationStep_data()
+    {
+        QTest::addColumn<QByteArray>("options");
+        QTest::addColumn<double>("step");
+        QTest::newRow("five-minutes")
+            << QByteArray("[2D_INFILTRATION_OPTIONS]\nINFIL_STEP 0:05:00\n") << 300.0;
+        QTest::newRow("none") << QByteArray() << 0.0;
+    }
+
+    /**
+     * @brief A generated mesh carries the model's infiltration step, which the save writes back
+     * with the mesh ([2D_INFILTRATION_OPTIONS] is replaced with the mesh's own); without one it
+     * writes no such section.
+     */
+    void generatedMeshKeepsTheInfiltrationStep()
+    {
+        QFETCH(QByteArray, options);
+        QFETCH(double, step);
+        const QString root = qEnvironmentVariable(
+            "SWMMVIS_TERRAIN_PIPELINE_OUTPUT", QDir::current().filePath("terrain_pipeline_output"));
+        const QDir dir(root + "/infil_step_" + QString::fromLatin1(QTest::currentDataTag()));
+        QVERIFY(QDir().mkpath(dir.path()));
+        const QString path = dir.filePath("model.inp");
+        QVERIFY(writeBytes(
+            path, "[TITLE]\nStep\n[OPTIONS]\nFLOW_UNITS CMS\nCRS EPSG:32618\n"
+                  "[JUNCTIONS]\nJ1 10 5 0 0 0\nJ2 10 5 0 0 0\n[COORDINATES]\nJ1 2 2\nJ2 20 20\n"
+                  "[2D_VERTICES]\n0 0 10\n10 0 10\n0 10 10\n"
+                  "[2D_TRIANGLES]\n0 1 2 0.03\n" +
+                      options));
+        auto workspace = std::unique_ptr<OpenSWMMVisWorkspace>(
+            OpenSWMMVisWorkspace::newInstance(QString(), nullptr));
+        auto window = std::make_unique<SWMMVisProjectWindow>(workspace.get(), path, nullptr);
+        QList<QString> warnings, errors;
+        QVERIFY2(window->loadModel(warnings, errors), qPrintable(errors.join('\n')));
+        UnitSystem::setActiveProject(window->unitSystem());
+        const auto inactive = qScopeGuard([] { UnitSystem::setActiveProject(nullptr); });
+        MeshGenerationDialog dialog(window.get(), nullptr);
+        Inputs in;
+        QString err;
+        QVERIFY2(dialog.collectInputs(&in, &err), qPrintable(err));
+        QCOMPARE(in.infilStep, step);
+        const auto r = run(in);
+        QVERIFY2(r.ok, qPrintable(r.errorMsg));
+        QCOMPARE(r.meshResult.infilOptions.infilStep, step);
+        const QString text = mesh::InpMeshWriter::buildSectionText(r.meshResult, r.coupling, .035);
+        QCOMPARE(text.contains("[2D_INFILTRATION_OPTIONS]"), step > 0);
+        if (step > 0)
+            QVERIFY2(text.contains(QRegularExpression("INFIL_STEP\\s+0:05:00")), qPrintable(text));
+    }
+
     /**
      * @brief Run opt-in large terrain generation with optional separate channel burn and report
      * resource use.

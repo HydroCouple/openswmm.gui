@@ -329,6 +329,10 @@ public:
         // built on. Empty unless a row names a method, so an untouched dialog
         // emits no [2D_INFILTRATION*] section at all.
         QVector<mesh::InfilDefaultRow> infilDefaults;
+        /*! The model's infiltration step ([2D_INFILTRATION_OPTIONS] INFIL_STEP, seconds; <= 0 is
+         *  the wet step), carried into the generated mesh: a save replaces that section with the
+         *  mesh's own. */
+        double infilStep = 0.0;
 
         // Manning's n / initial depth are per-TRIANGLE data (MeshTriangle
         // carries the fields), so region values for them are stamped onto the

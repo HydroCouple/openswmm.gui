@@ -175,7 +175,7 @@ On **Sources**:
 | ------- | ---- |
 | **DTM raster:** | `(none — use junction rim elevations)` or any loaded raster — pick `terrain_bowl.asc` |
 | **DTM vertical unit:** | read-only, derived from the raster |
-| **Mesh vertical unit:** | **Match flow units (auto-convert)**, **Meters (m)** or **Feet (ft)** |
+| **Mesh vertical unit:** | **Automatic (as the engine reads the mesh)**, **Meters (m)** or **Feet (ft)** |
 | **Z conversion (×):** | a manual scale on top of that |
 | **Domain:** | read-only — always the model extent |
 | **Boundary polygon:** | `(none)`, **Use SWMM subcatchment polygons**, or any loaded polygon layer |
