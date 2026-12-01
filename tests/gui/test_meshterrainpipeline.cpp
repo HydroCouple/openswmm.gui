@@ -1998,6 +1998,51 @@ NODE C interior
         QVERIFY2(dialog.collectInputs(&other, &err), qPrintable(err));
     }
 
+    void projectUnitMeshInAnotherLengthUnitIsRefused_data()
+    {
+        QTest::addColumn<QString>("flowUnits");
+        QTest::addColumn<int>("epsg");
+        QTest::addColumn<QString>("read");
+        QTest::newRow("foot-crs-si") << "CMS" << 2263 << "meters (SI flow units)";
+    }
+
+    /**
+     * @brief A coordinate system in neither meters nor the project's length unit is refused: the
+     * engine would read the mesh's coordinates and heights in the project's length unit.
+     */
+    void projectUnitMeshInAnotherLengthUnitIsRefused()
+    {
+        QFETCH(QString, flowUnits);
+        QFETCH(int, epsg);
+        QFETCH(QString, read);
+        const QString root = qEnvironmentVariable(
+            "SWMMVIS_TERRAIN_PIPELINE_OUTPUT", QDir::current().filePath("terrain_pipeline_output"));
+        const QDir dir(root + "/misread_units_" + QString::fromLatin1(QTest::currentDataTag()));
+        QVERIFY(QDir().mkpath(dir.path()));
+        const QString path = dir.filePath("model.inp");
+        QVERIFY(writeBytes(path,
+                           QStringLiteral("[TITLE]\nUnits\n[OPTIONS]\nFLOW_UNITS %1\nCRS EPSG:%2\n"
+                                          "[JUNCTIONS]\nJ1 10 5 0 0 0\nJ2 12 5 0 0 0\n"
+                                          "[COORDINATES]\nJ1 0 0\nJ2 1 1\n")
+                               .arg(flowUnits)
+                               .arg(epsg)
+                               .toUtf8()));
+        auto workspace = std::unique_ptr<OpenSWMMVisWorkspace>(
+            OpenSWMMVisWorkspace::newInstance(QString(), nullptr));
+        auto window = std::make_unique<SWMMVisProjectWindow>(workspace.get(), path, nullptr);
+        QList<QString> warnings, errors;
+        QVERIFY2(window->loadModel(warnings, errors), qPrintable(errors.join('\n')));
+        QVERIFY(window->modelLayer()->srs());
+        UnitSystem::setActiveProject(window->unitSystem());
+        const auto inactive = qScopeGuard([] { UnitSystem::setActiveProject(nullptr); });
+        MeshGenerationDialog dialog(window.get(), nullptr);
+        Inputs in;
+        QString err;
+        QVERIFY(!dialog.collectInputs(&in, &err));
+        QVERIFY2(err.contains("the engine reads a mesh in project units as " + read),
+                 qPrintable(err));
+    }
+
     void generatedMeshKeepsTheInfiltrationStep_data()
     {
         QTest::addColumn<QByteArray>("options");

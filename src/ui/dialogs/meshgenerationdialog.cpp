@@ -6131,6 +6131,16 @@ bool MeshGenerationDialog::collectInputs(PipelineInputs *out, QString *errOut, b
     out->zConversionFactor = m_zFactorSpin ? m_zFactorSpin->value() : 1.0;
     const QString verticalUnit = m_meshVertCRSCombo->currentData().toString();
     const bool projectSI = UnitSystem::instance()->isSI();
+    // A mesh written in project units is read in the project's length unit, coordinates included:
+    // a coordinate system in another unit would be misread (feet read as meters).
+    if (!mesh::unitsHeaderIsSI(out->meshLinearUnitName) &&
+        std::abs(out->meshLinearUnitToSI / (projectSI ? 1.0 : swmmunits::kFtToM) - 1.0) > 1e-5)
+        return fail(
+            tr("The coordinate system is in %1, but the engine reads a mesh in project units "
+               "as %2. Choose a coordinate system in %3.")
+                .arg(out->meshLinearUnitName,
+                     projectSI ? tr("meters (SI flow units)") : tr("feet (US flow units)"),
+                     projectSI ? tr("meters") : tr("meters or feet")));
     out->verticalUnitToSI = engineVerticalUnitToSI(out->meshLinearUnitName, projectSI);
     if (verticalUnit != QLatin1String("auto") &&
         (verticalUnit == QLatin1String("ft") ? swmmunits::kFtToM : 1.0) != out->verticalUnitToSI)
