@@ -2849,9 +2849,10 @@ static void runMeshPipelineImpl(QPromise<MeshGenerationDialog::PipelineResult> &
             // Seeds are rim / feature elevations — model units.
             zInModelUnits[i] = true;
 
-            // Flatten override (in case a node is in range here too).
+            // The flatten radius lowers the interpolated surface to a nearby rim, never raises it
+            // (as the DTM branches do).
             const double fz = flattenZ(vx, vy);
-            if (std::isfinite(fz))
+            if (std::isfinite(fz) && (!std::isfinite(zval) || zval > fz))
                 result.vertices[i].z = fz;
 
             if ((i & 0x3FFF) == 0 && promise.isCanceled()) {
@@ -3077,13 +3078,13 @@ static void runMeshPipelineImpl(QPromise<MeshGenerationDialog::PipelineResult> &
             // Mirror onto the vertex now so the mapper's preserve-existing
             // check sees marker-coupled vertices.
             result.vertices[i].coupledNode = tag;
+            // CD and AREA as the mapper authors them: omitted when the coupling law computes them.
+            result.vertices[i].couplingCdSet = in.authorCouplingCdArea;
+            result.vertices[i].couplingAreaSet = in.authorCouplingCdArea;
         }
     }
-    for (int i = 0; i < result.triangles.size(); ++i) {
-        const QString &tag = result.triangles[i].tag;
-        if (!tag.isEmpty() && tag.startsWith(QStringLiteral("subcatch_")))
-            coupling.triangleToNode.insert(i, tag.mid(int(qstrlen("subcatch_"))));
-    }
+    // subcatch_<ID> cell tags stay region tags: a subcatchment is not a node, and a
+    // [2D_TRIANGLE_NODE_MAP] row naming it stops the engine ("coupled to unknown node").
 
     // ── Node→mesh mapping (Plan Part B/C) ────────────────────────────
     // Coincident nodes → vertex coupling; interior nodes → containing cell

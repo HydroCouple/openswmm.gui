@@ -1863,6 +1863,70 @@ NODE C interior
     }
 
     /**
+     * @brief Register a coupling law that computes CD/AREA and one that needs them authored.
+     */
+    void noDtmFlattenLowersAndPinnedVerticesFollowTheMapper_data()
+    {
+        QTest::addColumn<bool>("author");
+        QTest::newRow("computed") << false;
+        QTest::newRow("authored") << true;
+    }
+
+    /**
+     * @brief Without a DTM, rim nodes seed the elevations and pin their vertices: the flatten
+     * radius lowers the interpolated surface to a rim but never raises it (as with a DTM), and a
+     * pinned node vertex authors CD/AREA only when the coupling law needs them (as the mapper).
+     * @note 100 m square, rims LOW 8 at (30,50) and HIGH 12 at (70,50), flatten radius 15 m.
+     */
+    void noDtmFlattenLowersAndPinnedVerticesFollowTheMapper()
+    {
+        QFETCH(bool, author);
+        const QString root = qEnvironmentVariable(
+            "SWMMVIS_TERRAIN_PIPELINE_OUTPUT", QDir::current().filePath("terrain_pipeline_output"));
+        const QDir dir(root + "/no_dtm_flatten_" + QString::fromLatin1(QTest::currentDataTag()));
+        QVERIFY(QDir().mkpath(dir.path()));
+        Inputs in;
+        in.inpPath = dir.filePath("model.inp");
+        QVERIFY(writeBytes(in.inpPath, "[TITLE]\nNo DTM\n[OPTIONS]\nFLOW_UNITS CMS\n"));
+        in.modelExtent = MapExtent(0, 0, 100, 100);
+        in.domains = {QPolygonF(QVector<QPointF>{{0, 0}, {100, 0}, {100, 100}, {0, 100}})};
+        in.meshLinearUnitName = "metre";
+        in.cellSize = 10;
+        in.minCellSize = 2.5;
+        in.coarsenFactor = 1;
+        in.genOpts.minCellSize = in.minCellSize;
+        in.genOpts.maxArea = .4330127018922193 * 100;
+        in.terrainAdaptive = false;
+        in.terrainBreaklines = false;
+        in.mapNodesAfterGen = false;
+        in.includeJunctions = true;
+        in.nodesUseRim = true;
+        in.nodeFlattenRadius = 15;
+        in.authorCouplingCdArea = author;
+        in.candidateNodes = {{"LOW", {30, 50}, 8, true}, {"HIGH", {70, 50}, 12, true}};
+        const auto r = run(in);
+        QVERIFY2(r.ok, qPrintable(r.errorMsg));
+        int nearLow = 0, nearHigh = 0;
+        for (const auto &v : r.meshResult.vertices) {
+            const double dLow = QLineF(v.xy, QPointF(30, 50)).length(),
+                         dHigh = QLineF(v.xy, QPointF(70, 50)).length();
+            if (dLow < 1e-6 || dHigh < 1e-6) {
+                QCOMPARE(v.z, dLow < 1e-6 ? 8.0 : 12.0);
+                QCOMPARE(v.coupledNode, QString(dLow < 1e-6 ? "LOW" : "HIGH"));
+                QCOMPARE(v.couplingCdSet, author);
+                QCOMPARE(v.couplingAreaSet, author);
+            } else if (dLow < 15) {
+                QCOMPARE(v.z, 8.0); // interpolated above the rim: lowered to it
+                ++nearLow;
+            } else if (dHigh < 15) {
+                QVERIFY2(v.z < 12.0, qPrintable(QString::number(v.z, 'g', 17))); // never raised
+                ++nearHigh;
+            }
+        }
+        QVERIFY(nearLow > 0 && nearHigh > 0);
+    }
+
+    /**
      * @brief Run opt-in large terrain generation with optional separate channel burn and report
      * resource use.
      * @note Skips SWMMVIS_TERRAIN_SCALE_CELLS<100000, requires review output root; writes
@@ -3187,7 +3251,8 @@ NODE C interior
     /**
      * @brief Verify ordinary generation returns draft geometry/coupling/material settings
      * without publishing model or mesh.
-     * @note 32-square domain, every cell coupled once to J1, Manning.045/depth.7 copied; model
+     * @note 32-square domain, every cell tagged subcatch_J1 and none coupled (a subcatchment is
+     * not a node), Manning.045/depth.7 copied; model
      * sentinel exact, existing mesh sentinel exact or new target absent. Logical meshPath equals
      * external target or empty inline. Writes/replaces owned setup sentinel files and may create
      * caches, no Save invoked.
@@ -3240,14 +3305,11 @@ NODE C interior
         QVERIFY2(generated.ok, qPrintable(generated.errorMsg));
         QVERIFY(!generated.meshResult.vertices.isEmpty());
         QVERIFY(!generated.meshResult.triangles.isEmpty());
-        QCOMPARE(generated.meshResult.cellCouplings.size(), generated.meshResult.triangles.size());
+        // The subcatchment seed tags the cells; it couples none of them to a node.
+        QVERIFY(generated.meshResult.cellCouplings.isEmpty());
         QVERIFY(generated.coupling.triangleToNode.isEmpty());
-        QSet<int> coupledCells;
-        for (const auto &coupling : generated.meshResult.cellCouplings) {
-            QCOMPARE(coupling.nodeId, QString("J1"));
-            QVERIFY(!coupledCells.contains(coupling.tri));
-            coupledCells.insert(coupling.tri);
-        }
+        for (const auto &cell : generated.meshResult.triangles)
+            QCOMPARE(cell.tag, QString("subcatch_J1"));
         for (const auto &cell : generated.meshResult.triangles) {
             QCOMPARE(cell.mannings, inputs.manningsN);
             if (inputs.initIsHgl) {
