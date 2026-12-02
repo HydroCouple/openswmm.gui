@@ -16,11 +16,13 @@
  *
  * Four mapping modes (GUI plan §3.4, phase GG0e):
  *
- *  - **Single numeric target** — the original behavior: one band / one field
- *    → one mesh::cellParamSpecs() target, sampled at the cell centroid.
- *  - **Multiple numeric targets** — N bands / N fields → N parameters in one
- *    pass (Horton's f0 / fmin / decay together), still one undo entry.
- *  - **Classified infiltration lookup** — a categorical key field (landuse
+ *  - **One parameter** (Mode::SingleNumeric) — the original behavior: one band
+ *    / one field → one mesh::cellParamSpecs() target, sampled at the cell
+ *    centroid.
+ *  - **Several parameters** (Mode::MultiNumeric) — N bands / N fields → N
+ *    parameters in one pass (Horton's f0 / fmin / decay together), still one
+ *    undo entry.
+ *  - **Infiltration by class** (Mode::ClassifiedInfil) — a categorical key field (landuse
  *    code, hydrologic soil group), optionally a second key (Curve Number is
  *    assigned by landuse × HSG), mapped through an editable, CSV-round-tripped
  *    mesh::InfilLookupTable to a whole mesh::InfilRow.
@@ -28,6 +30,19 @@
  *    than coverages; a *sampling* choice rather than a target choice, so it
  *    composes with the numeric modes. Same mesh::NaturalNeighbourInterpolator
  *    and the same wording the mesh generation dialog uses for elevation.
+ *
+ * Layout, top to bottom: Source (raster or vector page) → Assign (mode and the
+ * page it needs: parameter and band / field, parameter table, or class keys
+ * and lookup table) → Sampling → Write as (classified only) → Apply to.
+ * Controls that do not apply to the chosen source or mode are hidden rather
+ * than grayed, so the dialog reads as a sequence of choices.
+ *
+ * The lookup table's first row says what cells with an unlisted key receive:
+ * nothing (left unchanged), an explicit None (infiltration off) or a method;
+ * mesh::InfilLookupTable::applyFallback carries that choice to the worker and
+ * the CSV. Parameter columns are named after the method while every row uses
+ * the same one, and fall back to ordinal names plus per-cell placeholders in a
+ * mixed table.
  *
  * Sampling is orthogonal to the mode: cell centroid (point sample),
  * area-weighted mean, majority (largest covering share), or natural
@@ -77,6 +92,7 @@ class QProgressBar;
 class QPushButton;
 class QRadioButton;
 class QSpinBox;
+class QStackedWidget;
 class QCheckBox;
 class QTableWidget;
 class SelectionManager;
@@ -135,11 +151,12 @@ public slots:
 
 private slots:
     /**
-     * @brief Gate source-specific controls and rebuild multi-target band/field editors.
-     * @details Raster uses one-based bands and scale/offset for numeric modes; vector uses
-     * copied field names and optional selected IDs. Replacing each row editor resets its prior
-     * band/field choice. Rebuilds classified key labels/visibility and button gates without
-     * opening datasets or writing mesh values.
+     * @brief Show the page and value controls that apply to the chosen source.
+     * @details Raster shows the band spin and the scale/offset row (numeric modes only);
+     * vector shows the field combo. Classified key labels switch between band and field.
+     * Multi-target row editors are rebuilt, which resets their prior band/field choice.
+     * Sampling choices are refreshed and buttons regated; no dataset is opened and no mesh
+     * value written. No-op until buildUi() has finished.
      */
     void onSourceChanged();
     /**
@@ -149,19 +166,16 @@ private slots:
      */
     void onTargetChanged();
     /**
-     * @brief Show the selected mapping controls and restrict meaningless classified sampling
-     * modes.
-     * @details Seeds one numeric target row when needed, disables natural-neighbor/area-mean
-     * for classified keys and changes an incompatible current method to centroid. Reapplies
-     * source/sampling gates and can reset target source editors; all changes are local draft
-     * state.
+     * @brief Show the selected mode's page and the classified-only write group.
+     * @details Seeds one numeric target row when needed, then runs onSourceChanged(), which
+     * regates the value controls and the sampling choices; all changes are local draft state.
      */
     void onModeChanged();
     /**
-     * @brief Toggle interpolation-variant controls and require a vector source for natural
-     * neighbor.
-     * @details Natural neighbor selected with Raster switches the radio to Vector, then
-     * refreshes availability. Does not validate vector geometry type or execute interpolation.
+     * @brief Toggle the interpolation-variant controls and regate the buttons.
+     * @details Which sampling entries are offered is decided by refreshSamplingChoices(); this
+     * slot only reacts to the current choice. Does not validate vector geometry type or execute
+     * interpolation.
      */
     void onSamplingChanged();
     /**
@@ -215,10 +229,13 @@ private slots:
     // Classified lookup table
     /**
      * @brief Append an infiltration lookup row with method/parameter/destination editors.
-     * @details First row is a noneditable unmatched-key fallback; later key cells begin empty.
-     * Method changes locate their widget's current row to survive earlier removals. All
-     * destination choices remain available with prerequisites in tooltips, and unused parameter
-     * cells are masked. Does not validate/publish complete row values.
+     * @details Row 0 is the noneditable unmatched-keys row; its method combo starts with a
+     * "Leave unchanged" entry (invalid item data) ahead of the methods. Later rows begin with
+     * an empty key and the previous row's method. Method and destination combos carry the enum
+     * value in item data. Method changes locate their widget's current row to survive earlier
+     * removals; unused parameter cells are masked and the column headers refreshed. All
+     * destination choices remain available with prerequisites in tooltips. Does not
+     * validate/publish complete row values.
      */
     void onAddLookupRow();
     /**
@@ -289,6 +306,22 @@ private:
      * payload lifetime is caller-managed.
      */
     void refreshVectorFields();
+    /**
+     * @brief Offer only the sampling entries the current source and mode can use.
+     * @details Natural neighbor needs scattered points, so it is disabled for a raster source
+     * and for classified mode; area-weighted mean is disabled for classified mode (a mean of
+     * class codes is meaningless). A disabled current choice reverts to centroid. Ends in
+     * onSamplingChanged().
+     */
+    void refreshSamplingChoices();
+    /**
+     * @brief Follow the visible pages' height after a page or row was shown or hidden.
+     * @details Refreshes the cached size hints of the stacks and of every top-level section
+     * (a hidden widget does not propagate its own change), re-activates the layout and resizes
+     * to the new height, keeping the current width. Runs at the end of onSamplingChanged(), which
+     * every source and mode change reaches. No-op before buildUi() has finished.
+     */
+    void fitHeightToContents();
     /**
      * @brief Enable Preview/Apply from basic current target/source/mesh presence.
      * @details Ignores incomplete UI and a running watcher. Single mode requires an enabled
@@ -443,6 +476,32 @@ private:
      */
     void rebuildLookupColumns();
     /**
+     * @brief Read one lookup row's method from its combo's item data.
+     * @param[in] row Existing table row; a missing combo reads as None.
+     * @param[out] unchanged Optional; true when the row chose "Leave unchanged" (row 0 only).
+     * @return The method, or None when the row leaves cells unchanged.
+     */
+    [[nodiscard]] mesh::InfilMethod lookupRowMethod(int row, bool *unchanged) const;
+    /**
+     * @brief True when row 0 assigns its row (possibly an explicit None) to unmatched keys.
+     */
+    [[nodiscard]] bool fallbackApplies() const;
+    /**
+     * @brief Refuse parameter text that is not a number before a run starts.
+     * @param[out] err Non-null; receives the first offending row and parameter name.
+     * @return False when a used, non-empty parameter cell does not parse as a number. Empty
+     * cells stay "unset" and are not reported.
+     */
+    [[nodiscard]] bool lookupParamsNumeric(QString *err) const;
+    /**
+     * @brief Name the parameter columns after the methods the table uses and hide unused ones.
+     * @details One method across all rows: its infilParamLabel() per column. Several: ordinal
+     * "Parameter n" headers whose tooltips list each method's meaning, with the per-cell
+     * placeholder (kParamHintRole) saying what the row expects. Columns no present method uses
+     * are hidden. Called after every method change, row add/remove and table load.
+     */
+    void refreshLookupHeaders();
+    /**
      * @brief Enable used infiltration parameter cells and blank unused slots with an em dash.
      * @param[in] row Existing table row whose method widget is queried; absent combo is ignored.
      * @details Uses infilUsesParam()/infilParamLabel(). Re-enabling an em-dash cell makes it
@@ -519,13 +578,16 @@ private:
     QPointer<SelectionManager> m_selection;
 
     QComboBox *m_modeCombo = nullptr;
-    QComboBox *m_targetCombo = nullptr; // SingleNumeric
-    QGroupBox *m_singleGroup = nullptr;
-    QGroupBox *m_multiGroup = nullptr;
-    QTableWidget *m_targetTable = nullptr; // MultiNumeric
+    QStackedWidget *m_assignStack = nullptr; // one page per Mode
+    QWidget *m_singlePage = nullptr;         // SingleNumeric
+    QComboBox *m_targetCombo = nullptr;
+    QLabel *m_bandLbl = nullptr;
+    QLabel *m_fieldLbl = nullptr;
+    QWidget *m_multiPage = nullptr; // MultiNumeric
+    QTableWidget *m_targetTable = nullptr;
     QPushButton *m_addTargetBtn = nullptr;
     QPushButton *m_delTargetBtn = nullptr;
-    QGroupBox *m_lookupGroup = nullptr; // ClassifiedInfil
+    QWidget *m_lookupPage = nullptr; // ClassifiedInfil
     QTableWidget *m_lookupTable = nullptr;
     QComboBox *m_key1Combo = nullptr;
     QComboBox *m_key2Combo = nullptr;
@@ -537,9 +599,11 @@ private:
 
     QRadioButton *m_srcRaster = nullptr;
     QRadioButton *m_srcVector = nullptr;
+    QStackedWidget *m_sourceStack = nullptr; // raster page, vector page
     QComboBox *m_rasterCombo = nullptr;
     QPushButton *m_browseBtn = nullptr;
     QSpinBox *m_bandSpin = nullptr;
+    QWidget *m_rasterValuesRow = nullptr; // scale + offset; raster and numeric modes only
     QDoubleSpinBox *m_scaleSpin = nullptr;
     QDoubleSpinBox *m_offsetSpin = nullptr;
     QComboBox *m_vectorCombo = nullptr;
@@ -578,6 +642,8 @@ private:
     Job m_runJob;
     /*! True when the running pass should write its result to the mesh. */
     bool m_applyPending = false;
+    /*! Set at the end of buildUi(); the slots it wires re-enter before then. */
+    bool m_uiReady = false;
 };
 
 } // namespace openswmmvis::ui

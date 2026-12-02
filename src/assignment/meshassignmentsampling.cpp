@@ -280,6 +280,26 @@ QString rasterKeyText(double v)
     return QString::number(static_cast<qlonglong>(std::llround(v)));
 }
 
+/*! Resolve one cell's class key(s) through the job's lookup table.
+ * @param[in] job Borrowed job carrying the table.
+ * @param[in] k1 First key text; \p k2 the second, empty for single-key tables.
+ * @param[in,out] r Result whose unmatched-key counter is advanced for a key no entry lists.
+ * @param[out] row The row to assign when the function returns true.
+ * @return False when the cell is left unchanged: its key matched no entry and the table
+ * does not apply its fallback. A None row — keyed or fallback — is a real assignment: an
+ * explicit per-cell NONE override that switches infiltration off and stops tag inheritance,
+ * so it is returned like any other row. */
+bool lookupClassRow(const Job &job, const QString &k1, const QString &k2, SampleResult *r,
+                    mesh::InfilRow *row)
+{
+    bool matched = false;
+    *row = job.table.lookup(k1, k2, &matched);
+    if (matched)
+        return true;
+    ++r->unmatchedKeys;
+    return job.table.applyFallback;
+}
+
 /*! Per-cell accumulator shared by the area-weighted and majority overlays. */
 struct Overlay {
     double sum = 0.0;   //!< Σ weight · value
@@ -388,14 +408,9 @@ void sampleRasterCentroid(SamplingProgress &promise, const Job &job, const QVect
                 r.keys.append(k1);
                 continue;
             }
-            bool matched = false;
-            const mesh::InfilRow row = job.table.lookup(k1, k2, &matched);
-            if (!matched)
-                ++r.unmatchedKeys;
-            if (row.isNone()) {
-                ++r.skippedNoData;
-                continue;
-            }
+            mesh::InfilRow row;
+            if (!lookupClassRow(job, k1, k2, &r, &row))
+                continue; // unmatched key, and the table leaves those cells alone
             r.triangles.append(job.triangles[i]);
             r.rows.append(row);
             r.keys.append(job.table.twoKey ? (k1 + QLatin1Char('/') + k2) : k1);
@@ -666,14 +681,9 @@ void sampleRasterOverlay(SamplingProgress &promise, const Job &job, const QVecto
                 r.keys.append(k1);
                 continue;
             }
-            bool matched = false;
-            const mesh::InfilRow row = job.table.lookup(k1, k2, &matched);
-            if (!matched)
-                ++r.unmatchedKeys;
-            if (row.isNone()) {
-                ++r.skippedNoData;
-                continue;
-            }
+            mesh::InfilRow row;
+            if (!lookupClassRow(job, k1, k2, &r, &row))
+                continue; // unmatched key, and the table leaves those cells alone
             r.triangles.append(job.triangles[i]);
             r.rows.append(row);
             r.keys.append(job.table.twoKey ? (k1 + QLatin1Char('/') + k2) : k1);
@@ -1106,14 +1116,9 @@ void sampleVectorCoverage(SamplingProgress &promise, const Job &job, OGRLayer *o
                 r.keys.append(k1);
                 continue;
             }
-            bool matched = false;
-            const mesh::InfilRow row = job.table.lookup(k1, k2, &matched);
-            if (!matched)
-                ++r.unmatchedKeys;
-            if (row.isNone()) {
-                ++r.skippedNoData;
-                continue;
-            }
+            mesh::InfilRow row;
+            if (!lookupClassRow(job, k1, k2, &r, &row))
+                continue; // unmatched key, and the table leaves those cells alone
             r.triangles.append(job.triangles[i]);
             r.rows.append(row);
             r.keys.append(job.table.twoKey ? (k1 + QLatin1Char('/') + k2) : k1);

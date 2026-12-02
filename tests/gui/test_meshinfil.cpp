@@ -24,6 +24,7 @@
  */
 
 #include <QtTest>
+#include <QDir>
 #include <QTemporaryDir>
 
 #include "layers/swmm2dmeshlayer.h"
@@ -514,6 +515,53 @@ private slots:
         QVERIFY2(back >= 0, "undo erased a LAWN default row that existed before");
         QVERIFY(sameRow(layer.mesh().infilDefaults[back].row, before));
         QCOMPARE(resolveInfil(layer.mesh(), 0).provenance, InfilProvenance::Tag);
+    }
+
+    // -----------------------------------------------------------------
+    // Classified lookup CSV — the unmatched-keys choice must survive.
+    // -----------------------------------------------------------------
+
+    /*! A None fallback that APPLIES (switch infiltration off for unmatched keys)
+     *  is written as a '*' row and read back as applying; a table that leaves
+     *  unmatched keys unchanged writes no '*' row and reads back that way. */
+    void lookupCsv_roundTripsTheUnmatchedKeysChoice()
+    {
+        const QString dir = qEnvironmentVariable("SWMMVIS_MESH_ASSIGN_TEST_OUTPUT",
+                                                 QDir::currentPath() +
+                                                     "/tests/gui/data/output_meshattributeassign") +
+                            "/lookupCsv_roundTrips";
+        QVERIFY(QDir().mkpath(dir));
+
+        InfilLookupTable t;
+        t.name = QStringLiteral("classes");
+        t.key1Label = QStringLiteral("LU");
+        t.entries.append({QStringLiteral("LAWN"), QString(),
+                          row(InfilMethod::Horton, 3.0, 0.5, 4.14, 7.0, 0.0)});
+        t.entries.append({QStringLiteral("ROAD"), QString(), InfilRow{}}); // explicit None
+        t.fallback = InfilRow{};
+        t.applyFallback = true;
+
+        QString err;
+        const QString applying = dir + "/unmatched_none.csv";
+        QVERIFY2(saveLookupTableCsv(t, applying, &err), qPrintable(err));
+        QVERIFY2(readAll(applying).contains(QStringLiteral("\n*,NONE,")),
+                 "an applying None fallback must be written as a '*' row");
+
+        InfilLookupTable back;
+        QVERIFY2(loadLookupTableCsv(&back, applying, &err), qPrintable(err));
+        QCOMPARE(back.entries.size(), 2);
+        QVERIFY(sameRow(back.entries[1].row, InfilRow{}));
+        QVERIFY2(back.applyFallback, "the '*' row says unmatched keys receive the fallback");
+        QVERIFY(back.fallback.isNone());
+
+        t.applyFallback = false;
+        const QString unchanged = dir + "/unmatched_unchanged.csv";
+        QVERIFY2(saveLookupTableCsv(t, unchanged, &err), qPrintable(err));
+        QVERIFY(!readAll(unchanged).contains(QStringLiteral("\n*,")));
+        InfilLookupTable back2;
+        QVERIFY2(loadLookupTableCsv(&back2, unchanged, &err), qPrintable(err));
+        QVERIFY2(!back2.applyFallback, "no '*' row: unmatched keys are left unchanged");
+        QCOMPARE(back2.entries.size(), 2);
     }
 
 private:

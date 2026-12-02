@@ -32,6 +32,7 @@
 #include <QButtonGroup>
 #include <QCheckBox>
 #include <QComboBox>
+#include <QCoreApplication>
 #include <QDialogButtonBox>
 #include <QDoubleSpinBox>
 #include <QFileDialog>
@@ -44,12 +45,17 @@
 #include <QHash>
 #include <QHeaderView>
 #include <QLabel>
+#include <QLineEdit>
+#include <QPainter>
 #include <QProgressBar>
 #include <QPromise>
 #include <QPushButton>
 #include <QRadioButton>
 #include <QSpinBox>
+#include <QStackedWidget>
 #include <QStandardItemModel>
+#include <QStyledItemDelegate>
+#include <QStyleOptionViewItem>
 #include <QTableWidget>
 #include <QVBoxLayout>
 #include <QtConcurrent/QtConcurrentRun>
@@ -80,6 +86,94 @@ constexpr int kColP0 = 3;
 constexpr int kColDest = 8;
 constexpr int kLookupCols = 9;
 
+/*! Item-data role on a parameter cell: the name its row's method gives the slot. */
+constexpr int kParamHintRole = Qt::UserRole;
+
+/*! Pages of the source stack, in insertion order. */
+constexpr int kPageRaster = 0;
+constexpr int kPageVector = 1;
+
+/**
+ * @brief Paint a parameter cell's method-specific name while the cell is empty.
+ * @details The column header names the parameter only while every row uses the same
+ * method; in a mixed table each empty cell says what its own row expects, and the editor
+ * opens with the same placeholder.
+ */
+class LookupParamDelegate : public QStyledItemDelegate
+{
+public:
+    using QStyledItemDelegate::QStyledItemDelegate;
+
+    void paint(QPainter *painter, const QStyleOptionViewItem &option,
+               const QModelIndex &index) const override
+    {
+        QStyledItemDelegate::paint(painter, option, index);
+        if (!index.data(Qt::DisplayRole).toString().isEmpty() ||
+            !(index.flags() & Qt::ItemIsEnabled))
+            return;
+        const QString hint = index.data(kParamHintRole).toString();
+        if (hint.isEmpty())
+            return;
+        QStyleOptionViewItem opt = option;
+        initStyleOption(&opt, index);
+        const QRect rect = opt.rect.adjusted(4, 0, -4, 0);
+        painter->save();
+        painter->setPen(opt.palette.color(QPalette::PlaceholderText));
+        painter->drawText(rect, Qt::AlignLeft | Qt::AlignVCenter,
+                          opt.fontMetrics.elidedText(hint, Qt::ElideRight, rect.width()));
+        painter->restore();
+    }
+
+    QWidget *createEditor(QWidget *parent, const QStyleOptionViewItem &option,
+                          const QModelIndex &index) const override
+    {
+        QWidget *editor = QStyledItemDelegate::createEditor(parent, option, index);
+        if (auto *line = qobject_cast<QLineEdit *>(editor))
+            line->setPlaceholderText(index.data(kParamHintRole).toString());
+        return editor;
+    }
+};
+
+/*! Break a long column label at the space nearest its middle, so five named
+ *  parameter columns fit beside Key, Method and Destination without a scroll
+ *  bar; the full label stays in the header tooltip. */
+QString wrapHeaderLabel(const QString &label)
+{
+    if (label.size() <= 14)
+        return label;
+    const qsizetype mid = label.size() / 2;
+    qsizetype best = -1;
+    for (qsizetype i = label.indexOf(QLatin1Char(' ')); i >= 0;
+         i = label.indexOf(QLatin1Char(' '), i + 1))
+        if (best < 0 || std::abs(i - mid) < std::abs(best - mid))
+            best = i;
+    if (best <= 0)
+        return label;
+    return label.left(best) + QLatin1Char('\n') + label.mid(best + 1);
+}
+
+/*! Let a stack take the height of its current page only: QStackedWidget
+ *  otherwise reserves the tallest page's height for every page, which leaves
+ *  the one-parameter page floating in the lookup table's empty space. */
+void fitStackToCurrentPage(QStackedWidget *stack)
+{
+    for (int i = 0; i < stack->count(); ++i) {
+        QWidget *page = stack->widget(i);
+        const QSizePolicy::Policy policy =
+            page == stack->currentWidget() ? QSizePolicy::Preferred : QSizePolicy::Ignored;
+        page->setSizePolicy(policy, policy);
+    }
+    stack->adjustSize();
+}
+
+/*! Method label as the lookup table offers it: None says what it does to a cell. */
+QString methodChoiceLabel(mesh::InfilMethod m)
+{
+    if (m == mesh::InfilMethod::None)
+        return QCoreApplication::translate("MeshAttributeAssignDialog", "None (no infiltration)");
+    return mesh::infilMethodLabel(m);
+}
+
 } // namespace
 
 // ===========================================================================
@@ -93,12 +187,13 @@ MeshAttributeAssignDialog::MeshAttributeAssignDialog(SWMM2DMeshLayer *meshLayer,
     : QDialog(parent), m_mesh(meshLayer), m_canvas(canvas), m_selection(selection),
       m_depthUnitLabel(depthUnitLabel)
 {
+    setObjectName(QStringLiteral("MeshAttributeAssignDialog"));
     setWindowTitle(tr("Assign 2D Cell Data"));
     buildUi(initialSource, depthUnitLabel);
     populateLayerCombos();
+    // Shows the mode's page, then gates the value controls and sampling
+    // choices on the source and refreshes the buttons.
     onModeChanged();
-    onSourceChanged();
-    updateButtons();
 }
 
 void MeshAttributeAssignDialog::fillParamCombo(QComboBox *combo,
@@ -122,24 +217,44 @@ void MeshAttributeAssignDialog::fillParamCombo(QComboBox *combo,
 
 void MeshAttributeAssignDialog::buildTargetGroup(const QString &depthUnitLabel)
 {
-    // ---- Single numeric target (the original control) --------------------
-    m_singleGroup = new QGroupBox(tr("Target parameter"), this);
+    // ---- One parameter ---------------------------------------------------
+    m_singlePage = new QWidget(this);
     {
-        auto *form = new QFormLayout(m_singleGroup);
-        m_targetCombo = new QComboBox(m_singleGroup);
+        auto *form = new QFormLayout(m_singlePage);
+        form->setContentsMargins(0, 0, 0, 0);
+        m_targetCombo = new QComboBox(m_singlePage);
+        m_targetCombo->setObjectName(QStringLiteral("meshAssignTarget"));
         fillParamCombo(m_targetCombo, depthUnitLabel);
         connect(m_targetCombo, qOverload<int>(&QComboBox::currentIndexChanged), this,
                 &MeshAttributeAssignDialog::onTargetChanged);
-        form->addRow(tr("Assign to:"), m_targetCombo);
+        form->addRow(tr("Parameter:"), m_targetCombo);
+
+        // The value comes from one raster band or one vector field; only the
+        // control for the chosen source is shown (onSourceChanged).
+        m_bandSpin = new QSpinBox(m_singlePage);
+        m_bandSpin->setObjectName(QStringLiteral("meshAssignBand"));
+        m_bandSpin->setRange(1, 512);
+        m_bandLbl = new QLabel(tr("From band:"), m_singlePage);
+        form->addRow(m_bandLbl, m_bandSpin);
+
+        m_fieldCombo = new QComboBox(m_singlePage);
+        m_fieldCombo->setObjectName(QStringLiteral("meshAssignField"));
+        m_fieldCombo->setMinimumWidth(220);
+        connect(m_fieldCombo, qOverload<int>(&QComboBox::currentIndexChanged), this,
+                [this](int) { updateButtons(); });
+        m_fieldLbl = new QLabel(tr("From field:"), m_singlePage);
+        form->addRow(m_fieldLbl, m_fieldCombo);
     }
 
-    // ---- Multiple numeric targets ----------------------------------------
-    m_multiGroup = new QGroupBox(tr("Target parameters"), this);
+    // ---- Several parameters ----------------------------------------------
+    m_multiPage = new QWidget(this);
     {
-        auto *v = new QVBoxLayout(m_multiGroup);
-        m_targetTable = new QTableWidget(0, 2, m_multiGroup);
-        m_targetTable->setHorizontalHeaderLabels({tr("Parameter"), tr("Band / Field")});
-        m_targetTable->horizontalHeader()->setStretchLastSection(false);
+        auto *v = new QVBoxLayout(m_multiPage);
+        v->setContentsMargins(0, 0, 0, 0);
+        m_targetTable = new QTableWidget(0, 2, m_multiPage);
+        m_targetTable->setObjectName(QStringLiteral("meshAssignTargetTable"));
+        m_targetTable->setHorizontalHeaderLabels({tr("Parameter"), tr("Band")});
+        m_targetTable->horizontalHeader()->setSectionResizeMode(QHeaderView::Stretch);
         m_targetTable->verticalHeader()->setVisible(false);
         m_targetTable->setSelectionBehavior(QAbstractItemView::SelectRows);
         m_targetTable->setMinimumHeight(110);
@@ -156,8 +271,10 @@ void MeshAttributeAssignDialog::buildTargetGroup(const QString &depthUnitLabel)
         v->addWidget(m_targetTable);
 
         auto *row = new QHBoxLayout;
-        m_addTargetBtn = new QPushButton(tr("Add"), m_multiGroup);
-        m_delTargetBtn = new QPushButton(tr("Remove"), m_multiGroup);
+        m_addTargetBtn = new QPushButton(tr("Add"), m_multiPage);
+        m_addTargetBtn->setObjectName(QStringLiteral("meshAssignAddTarget"));
+        m_delTargetBtn = new QPushButton(tr("Remove"), m_multiPage);
+        m_delTargetBtn->setObjectName(QStringLiteral("meshAssignRemoveTarget"));
         connect(m_addTargetBtn, &QPushButton::clicked, this,
                 &MeshAttributeAssignDialog::onAddTargetRow);
         connect(m_delTargetBtn, &QPushButton::clicked, this,
@@ -171,47 +288,60 @@ void MeshAttributeAssignDialog::buildTargetGroup(const QString &depthUnitLabel)
 
 void MeshAttributeAssignDialog::buildLookupGroup()
 {
-    m_lookupGroup = new QGroupBox(tr("Classified infiltration lookup"), this);
-    auto *v = new QVBoxLayout(m_lookupGroup);
+    m_lookupPage = new QWidget(this);
+    auto *v = new QVBoxLayout(m_lookupPage);
+    v->setContentsMargins(0, 0, 0, 0);
 
     auto *keys = new QFormLayout;
     auto *k1Row = new QHBoxLayout;
-    m_key1Combo = new QComboBox(m_lookupGroup);
-    m_key1BandSpin = new QSpinBox(m_lookupGroup);
+    m_key1Combo = new QComboBox(m_lookupPage);
+    m_key1Combo->setObjectName(QStringLiteral("meshAssignKey1Field"));
+    connect(m_key1Combo, qOverload<int>(&QComboBox::currentIndexChanged), this,
+            [this](int) { updateButtons(); });
+    m_key1BandSpin = new QSpinBox(m_lookupPage);
+    m_key1BandSpin->setObjectName(QStringLiteral("meshAssignKey1Band"));
     m_key1BandSpin->setRange(1, 512);
     k1Row->addWidget(m_key1Combo, 1);
     k1Row->addWidget(m_key1BandSpin);
-    m_key1Label = new QLabel(tr("Key field:"), m_lookupGroup);
+    m_key1Label = new QLabel(tr("Key field:"), m_lookupPage);
     keys->addRow(m_key1Label, k1Row);
 
     m_twoKeyCheck = new QCheckBox(
-        tr("Second key (e.g. Curve Number by landuse × hydrologic soil group)"), m_lookupGroup);
+        tr("Second key (e.g. Curve Number by land use × hydrologic soil group)"), m_lookupPage);
+    m_twoKeyCheck->setObjectName(QStringLiteral("meshAssignTwoKey"));
     connect(m_twoKeyCheck, &QCheckBox::toggled, this, &MeshAttributeAssignDialog::onTwoKeyToggled);
     keys->addRow(QString(), m_twoKeyCheck);
 
     auto *k2Row = new QHBoxLayout;
-    m_key2Combo = new QComboBox(m_lookupGroup);
-    m_key2BandSpin = new QSpinBox(m_lookupGroup);
+    m_key2Combo = new QComboBox(m_lookupPage);
+    m_key2Combo->setObjectName(QStringLiteral("meshAssignKey2Field"));
+    m_key2BandSpin = new QSpinBox(m_lookupPage);
+    m_key2BandSpin->setObjectName(QStringLiteral("meshAssignKey2Band"));
     m_key2BandSpin->setRange(1, 512);
     m_key2BandSpin->setValue(2);
     k2Row->addWidget(m_key2Combo, 1);
     k2Row->addWidget(m_key2BandSpin);
-    m_key2Label = new QLabel(tr("Second key field:"), m_lookupGroup);
+    m_key2Label = new QLabel(tr("Second key field:"), m_lookupPage);
     keys->addRow(m_key2Label, k2Row);
     v->addLayout(keys);
 
-    m_lookupTable = new QTableWidget(0, kLookupCols, m_lookupGroup);
-    m_lookupTable->setHorizontalHeaderLabels({tr("Key"), tr("Key 2"), tr("Method"), tr("P1"),
-                                              tr("P2"), tr("P3"), tr("P4"), tr("P5"),
-                                              tr("Destination")});
+    m_lookupTable = new QTableWidget(0, kLookupCols, m_lookupPage);
+    m_lookupTable->setObjectName(QStringLiteral("meshAssignLookupTable"));
+    // Parameter headers are placeholders: refreshLookupHeaders() names them
+    // after the methods in use.
+    m_lookupTable->setHorizontalHeaderLabels(
+        {tr("Key"), tr("Key 2"), tr("Method"), tr("Parameter 1"), tr("Parameter 2"),
+         tr("Parameter 3"), tr("Parameter 4"), tr("Parameter 5"), tr("Destination")});
+    m_lookupTable->setItemDelegate(new LookupParamDelegate(m_lookupTable));
     m_lookupTable->verticalHeader()->setVisible(false);
     m_lookupTable->setSelectionBehavior(QAbstractItemView::SelectRows);
-    m_lookupTable->setMinimumHeight(150);
+    m_lookupTable->setMinimumHeight(180);
     m_lookupTable->setToolTip(
-        tr("Each row maps a key value to a complete infiltration row: method, "
-           "its positional parameters (in project units, exactly as in "
-           "[INFILTRATION]) and destination. The first row is the fallback "
-           "applied to keys the table does not list."));
+        tr("Each row maps a key value to a complete infiltration row: method, its "
+           "parameters (project units, exactly as in [INFILTRATION]) and destination. "
+           "Parameter columns are named after the method once every row uses the same "
+           "one. The first row decides what cells with an unlisted key receive: nothing "
+           "(left unchanged), no infiltration (None), or a method."));
     openswmmvis::ui::TableClipboardOptions lookupClip;
     lookupClip.appendRow = [this] {
         onAddLookupRow();
@@ -221,10 +351,14 @@ void MeshAttributeAssignDialog::buildLookupGroup()
     v->addWidget(m_lookupTable);
 
     auto *row = new QHBoxLayout;
-    auto *addBtn = new QPushButton(tr("Add Row"), m_lookupGroup);
-    auto *delBtn = new QPushButton(tr("Remove Row"), m_lookupGroup);
-    auto *loadBtn = new QPushButton(tr("Load CSV…"), m_lookupGroup);
-    auto *saveBtn = new QPushButton(tr("Save CSV…"), m_lookupGroup);
+    auto *addBtn = new QPushButton(tr("Add Row"), m_lookupPage);
+    addBtn->setObjectName(QStringLiteral("meshAssignLookupAdd"));
+    auto *delBtn = new QPushButton(tr("Remove Row"), m_lookupPage);
+    delBtn->setObjectName(QStringLiteral("meshAssignLookupRemove"));
+    auto *loadBtn = new QPushButton(tr("Load CSV…"), m_lookupPage);
+    loadBtn->setObjectName(QStringLiteral("meshAssignLookupLoad"));
+    auto *saveBtn = new QPushButton(tr("Save CSV…"), m_lookupPage);
+    saveBtn->setObjectName(QStringLiteral("meshAssignLookupSave"));
     loadBtn->setToolTip(tr("Load an agency standard lookup table."));
     connect(addBtn, &QPushButton::clicked, this, &MeshAttributeAssignDialog::onAddLookupRow);
     connect(delBtn, &QPushButton::clicked, this, &MeshAttributeAssignDialog::onRemoveLookupRow);
@@ -237,7 +371,8 @@ void MeshAttributeAssignDialog::buildLookupGroup()
     row->addWidget(saveBtn);
     v->addLayout(row);
 
-    // Seed with the fallback row (row 0) so the table is never empty.
+    // Seed with the unmatched-keys row (row 0) and one empty class row so the
+    // table is never empty.
     mesh::InfilLookupTable seed;
     seed.entries.append(mesh::InfilLookupEntry{});
     applyLookupTable(seed);
@@ -247,121 +382,178 @@ void MeshAttributeAssignDialog::buildUi(Source initialSource, const QString &dep
 {
     auto *outer = new QVBoxLayout(this);
 
-    // ---- Mapping mode ----------------------------------------------------
+    // ---- 1. Source -------------------------------------------------------
+    auto *srcGroup = new QGroupBox(tr("Source"), this);
+    srcGroup->setObjectName(QStringLiteral("meshAssignSourceGroup"));
     {
-        auto *form = new QFormLayout;
-        m_modeCombo = new QComboBox(this);
-        m_modeCombo->addItem(tr("Single numeric target"), int(Mode::SingleNumeric));
-        m_modeCombo->addItem(tr("Multiple numeric targets"), int(Mode::MultiNumeric));
-        m_modeCombo->addItem(tr("Classified infiltration lookup"), int(Mode::ClassifiedInfil));
-        m_modeCombo->setToolTip(tr("A single numeric field cannot express an infiltration method "
-                                   "plus its parameters — that is what the classified lookup is "
-                                   "for."));
+        auto *v = new QVBoxLayout(srcGroup);
+        auto *kind = new QHBoxLayout;
+        m_srcRaster = new QRadioButton(tr("Raster"), srcGroup);
+        m_srcRaster->setObjectName(QStringLiteral("meshAssignSourceRaster"));
+        m_srcVector = new QRadioButton(tr("Vector layer"), srcGroup);
+        m_srcVector->setObjectName(QStringLiteral("meshAssignSourceVector"));
+        auto *srcButtons = new QButtonGroup(srcGroup);
+        srcButtons->addButton(m_srcRaster);
+        srcButtons->addButton(m_srcVector);
+        kind->addWidget(m_srcRaster);
+        kind->addWidget(m_srcVector);
+        kind->addStretch();
+        v->addLayout(kind);
+
+        // One page per source kind; the other is hidden rather than grayed.
+        m_sourceStack = new QStackedWidget(srcGroup);
+        m_sourceStack->setObjectName(QStringLiteral("meshAssignSourceStack"));
+        {
+            auto *page = new QWidget(m_sourceStack);
+            auto *form = new QFormLayout(page);
+            form->setContentsMargins(0, 0, 0, 0);
+            auto *rasterRow = new QHBoxLayout;
+            m_rasterCombo = new QComboBox(page);
+            m_rasterCombo->setObjectName(QStringLiteral("meshAssignRasterCombo"));
+            m_rasterCombo->setMinimumWidth(220);
+            connect(m_rasterCombo, qOverload<int>(&QComboBox::currentIndexChanged), this,
+                    [this](int) { updateButtons(); });
+            m_browseBtn = new QPushButton(tr("Browse…"), page);
+            m_browseBtn->setObjectName(QStringLiteral("meshAssignBrowse"));
+            connect(m_browseBtn, &QPushButton::clicked, this,
+                    &MeshAttributeAssignDialog::onBrowseRaster);
+            rasterRow->addWidget(m_rasterCombo, 1);
+            rasterRow->addWidget(m_browseBtn);
+            form->addRow(tr("Raster:"), rasterRow);
+            m_sourceStack->addWidget(page); // kPageRaster
+        }
+        {
+            auto *page = new QWidget(m_sourceStack);
+            auto *form = new QFormLayout(page);
+            form->setContentsMargins(0, 0, 0, 0);
+            m_vectorCombo = new QComboBox(page);
+            m_vectorCombo->setObjectName(QStringLiteral("meshAssignVectorCombo"));
+            m_vectorCombo->setMinimumWidth(220);
+            connect(m_vectorCombo, qOverload<int>(&QComboBox::currentIndexChanged), this,
+                    [this](int) {
+                        refreshVectorFields();
+                        updateButtons();
+                    });
+            form->addRow(tr("Layer:"), m_vectorCombo);
+
+            m_selectedOnly = new QCheckBox(tr("Use selected features only"), page);
+            m_selectedOnly->setObjectName(QStringLiteral("meshAssignSelectedOnly"));
+            form->addRow(QString(), m_selectedOnly);
+            m_sourceStack->addWidget(page); // kPageVector
+        }
+        v->addWidget(m_sourceStack);
+    }
+    outer->addWidget(srcGroup);
+
+    // ---- 2. What to assign -----------------------------------------------
+    auto *assignGroup = new QGroupBox(tr("Assign"), this);
+    assignGroup->setObjectName(QStringLiteral("meshAssignAssignGroup"));
+    {
+        auto *v = new QVBoxLayout(assignGroup);
+        auto *modeForm = new QFormLayout;
+        m_modeCombo = new QComboBox(assignGroup);
+        m_modeCombo->setObjectName(QStringLiteral("meshAssignMode"));
+        m_modeCombo->addItem(tr("One parameter"), int(Mode::SingleNumeric));
+        m_modeCombo->setItemData(0, tr("One raster band or vector field fills one cell parameter."),
+                                 Qt::ToolTipRole);
+        m_modeCombo->addItem(tr("Several parameters"), int(Mode::MultiNumeric));
+        m_modeCombo->setItemData(1,
+                                 tr("One band or field per parameter (Horton's f0, fmin and "
+                                    "decay together), written as a single undo step."),
+                                 Qt::ToolTipRole);
+        m_modeCombo->addItem(tr("Infiltration by class (lookup table)"),
+                             int(Mode::ClassifiedInfil));
+        m_modeCombo->setItemData(2,
+                                 tr("A class key (land use, hydrologic soil group) picks a "
+                                    "whole infiltration row from a lookup table. A single "
+                                    "number cannot carry a method and its parameters."),
+                                 Qt::ToolTipRole);
+        m_modeCombo->setToolTip(tr("What the source fills: one parameter, several, or a "
+                                   "complete infiltration row per class."));
         connect(m_modeCombo, qOverload<int>(&QComboBox::currentIndexChanged), this,
                 &MeshAttributeAssignDialog::onModeChanged);
-        form->addRow(tr("Mapping mode:"), m_modeCombo);
-        outer->addLayout(form);
-    }
+        modeForm->addRow(tr("Mode:"), m_modeCombo);
+        v->addLayout(modeForm);
 
-    buildTargetGroup(depthUnitLabel);
-    outer->addWidget(m_singleGroup);
-    outer->addWidget(m_multiGroup);
-    buildLookupGroup();
-    outer->addWidget(m_lookupGroup);
+        buildTargetGroup(depthUnitLabel);
+        buildLookupGroup();
+        m_assignStack = new QStackedWidget(assignGroup);
+        m_assignStack->setObjectName(QStringLiteral("meshAssignStack"));
+        m_assignStack->addWidget(m_singlePage);
+        m_assignStack->addWidget(m_multiPage);
+        m_assignStack->addWidget(m_lookupPage);
+        v->addWidget(m_assignStack);
 
-    // ---- Source ----------------------------------------------------------
-    auto *srcGroup = new QGroupBox(tr("Source"), this);
-    auto *srcVBox = new QVBoxLayout(srcGroup);
-    auto *srcButtons = new QButtonGroup(srcGroup);
-
-    m_srcRaster = new QRadioButton(tr("Raster"), srcGroup);
-    m_srcVector = new QRadioButton(tr("Vector layer"), srcGroup);
-    srcButtons->addButton(m_srcRaster);
-    srcButtons->addButton(m_srcVector);
-    srcVBox->addWidget(m_srcRaster);
-
-    {
-        auto *form = new QFormLayout;
-        form->setContentsMargins(20, 0, 0, 0);
-        auto *rasterRow = new QHBoxLayout;
-        m_rasterCombo = new QComboBox(srcGroup);
-        m_rasterCombo->setMinimumWidth(220);
-        m_browseBtn = new QPushButton(tr("Browse…"), srcGroup);
-        connect(m_browseBtn, &QPushButton::clicked, this,
-                &MeshAttributeAssignDialog::onBrowseRaster);
-        rasterRow->addWidget(m_rasterCombo, 1);
-        rasterRow->addWidget(m_browseBtn);
-        form->addRow(tr("Raster:"), rasterRow);
-
-        m_bandSpin = new QSpinBox(srcGroup);
-        m_bandSpin->setRange(1, 512);
-        form->addRow(tr("Band:"), m_bandSpin);
-
-        m_scaleSpin = new QDoubleSpinBox(srcGroup);
+        // Raster value conversion — numeric modes only. Class keys are matched
+        // verbatim and vector fields are already in project units.
+        m_rasterValuesRow = new QWidget(assignGroup);
+        m_rasterValuesRow->setObjectName(QStringLiteral("meshAssignRasterValues"));
+        auto *conv = new QHBoxLayout(m_rasterValuesRow);
+        conv->setContentsMargins(0, 0, 0, 0);
+        m_scaleSpin = new QDoubleSpinBox(m_rasterValuesRow);
+        m_scaleSpin->setObjectName(QStringLiteral("meshAssignScale"));
         m_scaleSpin->setRange(-1e6, 1e6);
         m_scaleSpin->setDecimals(6);
         m_scaleSpin->setValue(1.0);
         m_scaleSpin->setToolTip(tr("Sampled value is multiplied by this before assignment "
-                                   "(e.g. 0.01 for a depth raster stored in centimeters). "
-                                   "Not applied to classified key values."));
-        form->addRow(tr("Scale:"), m_scaleSpin);
-
-        m_offsetSpin = new QDoubleSpinBox(srcGroup);
+                                   "(e.g. 0.01 for a depth raster stored in centimeters)."));
+        m_offsetSpin = new QDoubleSpinBox(m_rasterValuesRow);
+        m_offsetSpin->setObjectName(QStringLiteral("meshAssignOffset"));
         m_offsetSpin->setRange(-1e6, 1e6);
         m_offsetSpin->setDecimals(6);
         m_offsetSpin->setValue(0.0);
         m_offsetSpin->setToolTip(tr("Added after scaling."));
-        form->addRow(tr("Offset:"), m_offsetSpin);
-        srcVBox->addLayout(form);
+        conv->addWidget(new QLabel(tr("Raster values:"), m_rasterValuesRow));
+        conv->addSpacing(8);
+        conv->addWidget(new QLabel(tr("Scale"), m_rasterValuesRow));
+        conv->addWidget(m_scaleSpin);
+        conv->addSpacing(12);
+        conv->addWidget(new QLabel(tr("Offset"), m_rasterValuesRow));
+        conv->addWidget(m_offsetSpin);
+        conv->addStretch();
+        v->addWidget(m_rasterValuesRow);
     }
+    outer->addWidget(assignGroup);
 
-    srcVBox->addWidget(m_srcVector);
+    // ---- 3. Sampling -----------------------------------------------------
+    auto *samplingGroup = new QGroupBox(tr("Sampling"), this);
+    samplingGroup->setObjectName(QStringLiteral("meshAssignSamplingGroup"));
     {
-        auto *form = new QFormLayout;
-        form->setContentsMargins(20, 0, 0, 0);
-        m_vectorCombo = new QComboBox(srcGroup);
-        m_vectorCombo->setMinimumWidth(220);
-        connect(m_vectorCombo, qOverload<int>(&QComboBox::currentIndexChanged), this, [this](int) {
-            refreshVectorFields();
-            updateButtons();
-        });
-        form->addRow(tr("Layer:"), m_vectorCombo);
-
-        m_fieldCombo = new QComboBox(srcGroup);
-        m_fieldCombo->setMinimumWidth(220);
-        form->addRow(tr("Field:"), m_fieldCombo);
-
-        m_selectedOnly = new QCheckBox(tr("Use selected features only"), srcGroup);
-        form->addRow(QString(), m_selectedOnly);
-        srcVBox->addLayout(form);
-    }
-    connect(m_srcRaster, &QRadioButton::toggled, this, &MeshAttributeAssignDialog::onSourceChanged);
-
-    // ---- Sampling --------------------------------------------------------
-    {
-        auto *form = new QFormLayout;
-        m_samplingCombo = new QComboBox(srcGroup);
-        m_samplingCombo->addItem(tr("Cell centroid (point sample)"), int(Sampling::Centroid));
-        m_samplingCombo->addItem(tr("Overlay — automatic (by source type)"),
-                                 int(Sampling::OverlayAuto));
-        m_samplingCombo->addItem(tr("Overlay — area-weighted mean"),
-                                 int(Sampling::AreaWeightedMean));
-        m_samplingCombo->addItem(tr("Overlay — majority (largest share)"), int(Sampling::Majority));
-        m_samplingCombo->addItem(tr("Natural neighbor"), int(Sampling::NaturalNeighbour));
-        m_samplingCombo->setToolTip(
-            tr("Centroid: one point sample per cell — fastest, and what earlier "
-               "versions did.\n"
-               "Overlay: reads the whole cell footprint. Majority is correct for "
-               "categorical sources, area-weighted mean for continuous ones; "
-               "\"automatic\" picks by the band / field type and reports what it "
-               "chose.\n"
-               "Natural neighbor: for scattered point sources (soil samples, "
-               "borehole logs) rather than coverages."));
+        auto *form = new QFormLayout(samplingGroup);
+        m_samplingCombo = new QComboBox(samplingGroup);
+        m_samplingCombo->setObjectName(QStringLiteral("meshAssignSampling"));
+        const struct {
+            Sampling s;
+            QString label;
+            QString hint;
+        } choices[] = {
+            {Sampling::Centroid, tr("Cell centroid (point sample)"),
+             tr("One point sample per cell — fastest, and what earlier versions did.")},
+            {Sampling::OverlayAuto, tr("Overlay — automatic (by source type)"),
+             tr("Reads the whole cell footprint: majority for a categorical band or field, "
+                "area-weighted mean for a continuous one. Reports what it chose.")},
+            {Sampling::AreaWeightedMean, tr("Overlay — area-weighted mean"),
+             tr("Whole footprint, mean weighted by covered area. Continuous values only.")},
+            {Sampling::Majority, tr("Overlay — majority (largest share)"),
+             tr("Whole footprint, the class covering the largest share wins. For "
+                "categorical values.")},
+            {Sampling::NaturalNeighbour, tr("Natural neighbor"),
+             tr("For scattered point layers (soil samples, borehole logs) rather than "
+                "coverages. Needs a vector source and a numeric parameter.")},
+        };
+        for (const auto &c : choices) {
+            m_samplingCombo->addItem(c.label, int(c.s));
+            m_samplingCombo->setItemData(m_samplingCombo->count() - 1, c.hint, Qt::ToolTipRole);
+        }
+        m_samplingCombo->setToolTip(tr("How each cell's value is read from the source. "
+                                       "Choices the current source or mode cannot use are "
+                                       "disabled."));
         connect(m_samplingCombo, qOverload<int>(&QComboBox::currentIndexChanged), this,
                 &MeshAttributeAssignDialog::onSamplingChanged);
-        form->addRow(tr("Sampling:"), m_samplingCombo);
+        form->addRow(tr("Method:"), m_samplingCombo);
 
-        m_nnVariantCombo = new QComboBox(srcGroup);
+        m_nnVariantCombo = new QComboBox(samplingGroup);
+        m_nnVariantCombo->setObjectName(QStringLiteral("meshAssignNnVariant"));
         m_nnVariantCombo->addItem(tr("Sibson (area-stealing)"), 0);
         m_nnVariantCombo->addItem(tr("Laplace (edge-ratio)"), 1);
         m_nnVariantCombo->setToolTip(
@@ -369,18 +561,20 @@ void MeshAttributeAssignDialog::buildUi(Source initialSource, const QString &dep
                "Laplace: faster non-Sibsonian edge/distance ratio.\n"
                "Both are undefined outside the seed convex hull; cells out there "
                "are left unchanged."));
-        m_nnVariantLbl = new QLabel(tr("NN variant:"), srcGroup);
+        m_nnVariantLbl = new QLabel(tr("NN variant:"), samplingGroup);
         form->addRow(m_nnVariantLbl, m_nnVariantCombo);
-        srcVBox->addLayout(form);
     }
-    outer->addWidget(srcGroup);
+    outer->addWidget(samplingGroup);
 
-    // ---- Write target ----------------------------------------------------
+    // ---- 4. Write target (classified only) -------------------------------
     m_writeGroup = new QGroupBox(tr("Write as"), this);
+    m_writeGroup->setObjectName(QStringLiteral("meshAssignWriteGroup"));
     {
         auto *v = new QVBoxLayout(m_writeGroup);
         m_writeOverrides = new QRadioButton(tr("Per-cell overrides"), m_writeGroup);
+        m_writeOverrides->setObjectName(QStringLiteral("meshAssignWriteOverrides"));
         m_writeDefaults = new QRadioButton(tr("Region defaults (by tag)"), m_writeGroup);
+        m_writeDefaults->setObjectName(QStringLiteral("meshAssignWriteDefaults"));
         auto *grp = new QButtonGroup(m_writeGroup);
         grp->addButton(m_writeOverrides);
         grp->addButton(m_writeDefaults);
@@ -400,6 +594,7 @@ void MeshAttributeAssignDialog::buildUi(Source initialSource, const QString &dep
 
         m_keepInherited = new QCheckBox(
             tr("Leave cells that already inherit these values unchanged"), m_writeGroup);
+        m_keepInherited->setObjectName(QStringLiteral("meshAssignKeepInherited"));
         m_keepInherited->setChecked(true);
         m_keepInherited->setToolTip(
             tr("Preserves tag inheritance (engine D-I3): a cell whose region "
@@ -415,12 +610,15 @@ void MeshAttributeAssignDialog::buildUi(Source initialSource, const QString &dep
     }
     outer->addWidget(m_writeGroup);
 
-    // ---- Scope -----------------------------------------------------------
+    // ---- 5. Scope --------------------------------------------------------
     {
         auto *scopeGroup = new QGroupBox(tr("Apply to"), this);
+        scopeGroup->setObjectName(QStringLiteral("meshAssignScopeGroup"));
         auto *row = new QHBoxLayout(scopeGroup);
         m_scopeAll = new QRadioButton(tr("All cells"), scopeGroup);
+        m_scopeAll->setObjectName(QStringLiteral("meshAssignScopeAll"));
         m_scopeSelected = new QRadioButton(tr("Selected cells"), scopeGroup);
+        m_scopeSelected->setObjectName(QStringLiteral("meshAssignScopeSelected"));
         auto *grp = new QButtonGroup(scopeGroup);
         grp->addButton(m_scopeAll);
         grp->addButton(m_scopeSelected);
@@ -442,7 +640,8 @@ void MeshAttributeAssignDialog::buildUi(Source initialSource, const QString &dep
         outer->addWidget(scopeGroup);
     }
 
-    m_statusLbl = new QLabel(tr("Choose a source, then Preview."), this);
+    m_statusLbl = new QLabel(tr("Choose a source and what to assign, then Preview."), this);
+    m_statusLbl->setObjectName(QStringLiteral("meshAssignStatus"));
     m_statusLbl->setWordWrap(true);
     outer->addWidget(m_statusLbl);
 
@@ -452,8 +651,11 @@ void MeshAttributeAssignDialog::buildUi(Source initialSource, const QString &dep
 
     auto *buttons = new QDialogButtonBox(this);
     m_previewBtn = buttons->addButton(tr("Preview"), QDialogButtonBox::ActionRole);
+    m_previewBtn->setObjectName(QStringLiteral("meshAssignPreview"));
     m_applyBtn = buttons->addButton(tr("Apply"), QDialogButtonBox::AcceptRole);
+    m_applyBtn->setObjectName(QStringLiteral("meshAssignApply"));
     m_closeBtn = buttons->addButton(QDialogButtonBox::Close);
+    m_closeBtn->setObjectName(QStringLiteral("meshAssignClose"));
     connect(m_previewBtn, &QPushButton::clicked, this, &MeshAttributeAssignDialog::onPreview);
     connect(m_applyBtn, &QPushButton::clicked, this, &MeshAttributeAssignDialog::onApply);
     connect(buttons, &QDialogButtonBox::rejected, this,
@@ -462,7 +664,10 @@ void MeshAttributeAssignDialog::buildUi(Source initialSource, const QString &dep
 
     m_srcRaster->setChecked(initialSource == Source::Raster);
     m_srcVector->setChecked(initialSource == Source::Vector);
-    resize(760, 700);
+    // Wired last: every control the slot touches exists now.
+    connect(m_srcRaster, &QRadioButton::toggled, this, &MeshAttributeAssignDialog::onSourceChanged);
+    m_uiReady = true;
+    resize(920, sizeHint().height());
 }
 
 void MeshAttributeAssignDialog::populateLayerCombos()
@@ -482,9 +687,9 @@ void MeshAttributeAssignDialog::populateLayerCombos()
 
 void MeshAttributeAssignDialog::refreshVectorFields()
 {
-    // Reachable from m_vectorCombo's currentIndexChanged, which is connected
-    // before the rest of the source group exists.
-    if (!m_fieldCombo || !m_key1Combo || !m_targetTable)
+    // Reachable from m_vectorCombo's currentIndexChanged while buildUi() is
+    // still creating the controls this fills.
+    if (!m_uiReady)
         return;
     const QString prevField = m_fieldCombo->currentText();
     const QString prevKey1 = m_key1Combo->currentText();
@@ -537,35 +742,46 @@ MeshAttributeAssignDialog::Sampling MeshAttributeAssignDialog::currentSampling()
 void MeshAttributeAssignDialog::onModeChanged()
 {
     const Mode m = currentMode();
-    m_singleGroup->setVisible(m == Mode::SingleNumeric);
-    m_multiGroup->setVisible(m == Mode::MultiNumeric);
-    m_lookupGroup->setVisible(m == Mode::ClassifiedInfil);
+    m_assignStack->setCurrentWidget(m == Mode::SingleNumeric  ? m_singlePage
+                                    : m == Mode::MultiNumeric ? m_multiPage
+                                                              : m_lookupPage);
+    fitStackToCurrentPage(m_assignStack);
     m_writeGroup->setVisible(m == Mode::ClassifiedInfil);
 
     if (m == Mode::MultiNumeric && m_targetTable->rowCount() == 0)
         onAddTargetRow();
 
-    // Natural neighbor interpolates a continuous surface; interpolating a
-    // class code is meaningless, so it is not offered for the lookup mode.
-    if (auto *model = qobject_cast<QStandardItemModel *>(m_samplingCombo->model())) {
-        const int nnRow = m_samplingCombo->findData(int(Sampling::NaturalNeighbour));
-        const int awRow = m_samplingCombo->findData(int(Sampling::AreaWeightedMean));
-        const bool allow = m != Mode::ClassifiedInfil;
-        for (int row : {nnRow, awRow}) {
-            if (row < 0)
-                continue;
-            if (QStandardItem *item = model->item(row))
-                item->setFlags(allow ? (item->flags() | Qt::ItemIsEnabled)
-                                     : (item->flags() & ~Qt::ItemIsEnabled));
-        }
-        if (!allow && (currentSampling() == Sampling::NaturalNeighbour ||
-                       currentSampling() == Sampling::AreaWeightedMean))
+    // The band / field / scale controls and the sampling choices are gated on
+    // the source as well as the mode.
+    onSourceChanged();
+}
+
+void MeshAttributeAssignDialog::refreshSamplingChoices()
+{
+    auto *model = qobject_cast<QStandardItemModel *>(m_samplingCombo->model());
+    if (!model)
+        return;
+    const bool classified = currentMode() == Mode::ClassifiedInfil;
+    const bool raster = m_srcRaster->isChecked();
+    // Natural neighbor interpolates a continuous surface from scattered
+    // points: it needs a vector source and a numeric target. An area-weighted
+    // mean of a class code is meaningless.
+    const struct {
+        Sampling sampling;
+        bool allowed;
+    } rules[] = {
+        {Sampling::NaturalNeighbour, !classified && !raster},
+        {Sampling::AreaWeightedMean, !classified},
+    };
+    for (const auto &rule : rules) {
+        const int row = m_samplingCombo->findData(int(rule.sampling));
+        if (QStandardItem *item = row >= 0 ? model->item(row) : nullptr)
+            item->setFlags(rule.allowed ? (item->flags() | Qt::ItemIsEnabled)
+                                        : (item->flags() & ~Qt::ItemIsEnabled));
+        if (!rule.allowed && currentSampling() == rule.sampling)
             m_samplingCombo->setCurrentIndex(m_samplingCombo->findData(int(Sampling::Centroid)));
     }
     onSamplingChanged();
-    // The band / scale / field controls are gated on the mode too.
-    if (m_srcRaster)
-        onSourceChanged();
 }
 
 void MeshAttributeAssignDialog::onSamplingChanged()
@@ -573,26 +789,27 @@ void MeshAttributeAssignDialog::onSamplingChanged()
     const bool nn = currentSampling() == Sampling::NaturalNeighbour;
     m_nnVariantCombo->setVisible(nn);
     m_nnVariantLbl->setVisible(nn);
-    if (nn && m_srcRaster->isChecked()) {
-        // Natural neighbor needs scattered points, which only a vector layer
-        // can supply; fall back rather than silently sampling something else.
-        m_srcVector->setChecked(true);
-    }
+    fitHeightToContents();
     updateButtons();
 }
 
 void MeshAttributeAssignDialog::onSourceChanged()
 {
+    if (!m_uiReady)
+        return;
     const bool raster = m_srcRaster->isChecked();
     const Mode mode = currentMode();
-    m_rasterCombo->setEnabled(raster);
-    m_browseBtn->setEnabled(raster);
-    m_bandSpin->setEnabled(raster && mode != Mode::ClassifiedInfil);
-    m_scaleSpin->setEnabled(raster && mode != Mode::ClassifiedInfil);
-    m_offsetSpin->setEnabled(raster && mode != Mode::ClassifiedInfil);
-    m_vectorCombo->setEnabled(!raster);
-    m_fieldCombo->setEnabled(!raster && mode == Mode::SingleNumeric);
-    m_selectedOnly->setEnabled(!raster);
+    const bool numeric = mode != Mode::ClassifiedInfil;
+    m_sourceStack->setCurrentIndex(raster ? kPageRaster : kPageVector);
+    fitStackToCurrentPage(m_sourceStack);
+
+    // One parameter: the value comes from a band or from a field.
+    m_bandLbl->setVisible(raster);
+    m_bandSpin->setVisible(raster);
+    m_fieldLbl->setVisible(!raster);
+    m_fieldCombo->setVisible(!raster);
+    // Scale / offset convert raster numbers; class keys are matched verbatim.
+    m_rasterValuesRow->setVisible(raster && numeric);
 
     // The classified key comes from a field for vectors and from a band for
     // rasters — show only the control that applies.
@@ -603,11 +820,35 @@ void MeshAttributeAssignDialog::onSourceChanged()
     m_key1Label->setText(raster ? tr("Key band:") : tr("Key field:"));
     m_key2Label->setText(raster ? tr("Second key band:") : tr("Second key field:"));
 
-    // Multi-target rows pair with a band (raster) or a field (vector), so the
-    // second column's editor changes with the source.
+    // Several parameters: each row pairs its parameter with a band (raster)
+    // or a field (vector), so the second column's editor changes with the
+    // source.
+    if (QTableWidgetItem *header = m_targetTable->horizontalHeaderItem(1))
+        header->setText(raster ? tr("Band") : tr("Field"));
     for (int row = 0; row < m_targetTable->rowCount(); ++row)
         setTargetRowSourceWidget(row);
-    updateButtons();
+
+    refreshSamplingChoices(); // ends in onSamplingChanged() → fitHeightToContents()
+}
+
+void MeshAttributeAssignDialog::fitHeightToContents()
+{
+    if (!m_uiReady)
+        return;
+    // Pages and rows were just shown or hidden, often while the dialog itself
+    // is still hidden. A hidden widget does not report such a change upward
+    // (updateGeometry() is a no-op on it), so the stacks and every top-level
+    // section refresh their cached hints by hand; otherwise the dialog keeps
+    // the tallest page's height as its minimum and the sections stretch into
+    // the leftover space.
+    for (QStackedWidget *stack : {m_sourceStack, m_assignStack})
+        stack->updateGeometry();
+    for (int i = 0; i < layout()->count(); ++i)
+        if (QWidget *section = layout()->itemAt(i)->widget())
+            section->updateGeometry();
+    layout()->invalidate();
+    layout()->activate();
+    resize(width(), sizeHint().height()); // the width the user chose is kept
 }
 
 void MeshAttributeAssignDialog::onTargetChanged()
@@ -630,15 +871,15 @@ void MeshAttributeAssignDialog::onBrowseRaster()
 
 void MeshAttributeAssignDialog::updateButtons()
 {
-    // The lookup-table editor is seeded during buildUi(), before the source
-    // radios and the button box exist; it re-enters here through
-    // onAddLookupRow(), so answer nothing until the UI is complete.
-    if (!m_previewBtn || !m_srcRaster)
+    // The lookup-table editor is seeded during buildUi(), before the button
+    // box exists; it re-enters here through onAddLookupRow().
+    if (!m_uiReady)
         return;
     if (m_watcher && m_watcher->isRunning())
         return;
 
     const Mode mode = currentMode();
+    const bool raster = m_srcRaster->isChecked();
     bool targetOk = false;
     if (mode == Mode::SingleNumeric) {
         const QByteArray key = m_targetCombo->currentData().toByteArray();
@@ -649,11 +890,13 @@ void MeshAttributeAssignDialog::updateButtons()
     } else if (mode == Mode::MultiNumeric) {
         targetOk = !collectTargetKeys().isEmpty();
     } else {
-        targetOk = m_lookupTable->rowCount() > 1 &&
-                   (m_srcRaster->isChecked() || m_key1Combo->currentIndex() >= 0);
+        // A table assigns something when it has a class row or when its
+        // unmatched-keys row assigns (possibly an explicit None).
+        targetOk = (m_lookupTable->rowCount() > 1 || fallbackApplies()) &&
+                   (raster || m_key1Combo->currentIndex() >= 0);
     }
 
-    const bool srcOk = m_srcRaster->isChecked()
+    const bool srcOk = raster
                            ? m_rasterCombo->currentIndex() >= 0
                            : (m_vectorCombo->currentIndex() >= 0 &&
                               (mode != Mode::SingleNumeric || m_fieldCombo->currentIndex() >= 0));
@@ -743,29 +986,100 @@ void MeshAttributeAssignDialog::onTwoKeyToggled()
     updateButtons();
 }
 
+mesh::InfilMethod MeshAttributeAssignDialog::lookupRowMethod(int row, bool *unchanged) const
+{
+    auto *combo = qobject_cast<QComboBox *>(m_lookupTable->cellWidget(row, kColMethod));
+    const QVariant data = combo ? combo->currentData() : QVariant();
+    if (unchanged)
+        *unchanged = !data.isValid();
+    return data.isValid() ? mesh::InfilMethod(data.toInt()) : mesh::InfilMethod::None;
+}
+
+bool MeshAttributeAssignDialog::fallbackApplies() const
+{
+    bool unchanged = true;
+    if (m_lookupTable->rowCount() > 0)
+        static_cast<void>(lookupRowMethod(0, &unchanged));
+    return !unchanged;
+}
+
+void MeshAttributeAssignDialog::refreshLookupHeaders()
+{
+    // Which methods carry parameters right now? None and "leave unchanged"
+    // rows have nothing to name.
+    QSet<int> methods;
+    for (int row = 0; row < m_lookupTable->rowCount(); ++row) {
+        bool unchanged = false;
+        const mesh::InfilMethod m = lookupRowMethod(row, &unchanged);
+        if (!unchanged && m != mesh::InfilMethod::None)
+            methods.insert(int(m));
+    }
+    const bool uniform = methods.size() == 1;
+    const auto only = uniform ? mesh::InfilMethod(*methods.cbegin()) : mesh::InfilMethod::None;
+
+    for (int slot = 0; slot < mesh::kInfilMaxParams; ++slot) {
+        const int col = kColP0 + slot;
+        bool used = false;
+        QStringList meanings;
+        for (int m : std::as_const(methods)) {
+            const auto method = mesh::InfilMethod(m);
+            if (!mesh::infilUsesParam(method, slot))
+                continue;
+            used = true;
+            meanings << QStringLiteral("%1: %2").arg(mesh::infilMethodLabel(method),
+                                                     mesh::infilParamLabel(method, slot));
+        }
+        QTableWidgetItem *header = m_lookupTable->horizontalHeaderItem(col);
+        if (!header)
+            continue;
+        if (uniform) {
+            // Every row reads this column the same way: say so in the header.
+            const QString label = mesh::infilParamLabel(only, slot);
+            header->setText(wrapHeaderLabel(label));
+            header->setToolTip(label.isEmpty()
+                                   ? QString()
+                                   : tr("%1 — in project units, as in [INFILTRATION].").arg(label));
+        } else {
+            // Methods differ: the header stays ordinal, the tooltip lists what
+            // each method reads here and every empty cell hints at its own.
+            header->setText(tr("Parameter %1").arg(slot + 1));
+            header->setToolTip(meanings.join(QLatin1Char('\n')));
+        }
+        m_lookupTable->setColumnHidden(col, !used);
+    }
+    // Named columns take the width they need; Destination absorbs the rest.
+    m_lookupTable->horizontalHeader()->resizeSections(QHeaderView::ResizeToContents);
+    m_lookupTable->horizontalHeader()->setStretchLastSection(true);
+}
+
 void MeshAttributeAssignDialog::maskLookupRow(int row)
 {
-    auto *methodCombo = qobject_cast<QComboBox *>(m_lookupTable->cellWidget(row, kColMethod));
-    if (!methodCombo)
-        return;
-    const auto method =
-        mesh::InfilMethod(methodCombo->currentIndex() + int(mesh::InfilMethod::None));
+    bool unchanged = false;
+    const mesh::InfilMethod method = lookupRowMethod(row, &unchanged);
     for (int slot = 0; slot < mesh::kInfilMaxParams; ++slot) {
         QTableWidgetItem *item = m_lookupTable->item(row, kColP0 + slot);
         if (!item)
             continue;
-        const bool used = mesh::infilUsesParam(method, slot);
+        const bool used = !unchanged && mesh::infilUsesParam(method, slot);
         if (used) {
+            const QString label = mesh::infilParamLabel(method, slot);
             item->setFlags(item->flags() | Qt::ItemIsEnabled | Qt::ItemIsEditable);
-            item->setToolTip(mesh::infilParamLabel(method, slot));
+            item->setToolTip(label);
+            item->setData(kParamHintRole, label);
             if (item->text() == QStringLiteral("—"))
                 item->setText(QString());
         } else {
             item->setFlags(item->flags() & ~(Qt::ItemIsEnabled | Qt::ItemIsEditable));
             item->setText(QStringLiteral("—"));
             item->setToolTip(QString());
+            item->setData(kParamHintRole, QVariant());
         }
     }
+    // A None row routes no water and an unchanged row writes nothing, so the
+    // destination has no say.
+    if (auto *dest = qobject_cast<QComboBox *>(m_lookupTable->cellWidget(row, kColDest)))
+        dest->setEnabled(!unchanged && method != mesh::InfilMethod::None);
+    refreshLookupHeaders();
 }
 
 void MeshAttributeAssignDialog::onAddLookupRow()
@@ -775,17 +1089,44 @@ void MeshAttributeAssignDialog::onAddLookupRow()
     const bool fallback = row == 0;
 
     for (int col : {kColKey1, kColKey2}) {
-        auto *item = new QTableWidgetItem(fallback ? tr("(unmatched)") : QString());
+        auto *item = new QTableWidgetItem(fallback ? tr("(unmatched keys)") : QString());
         if (fallback)
             item->setFlags(item->flags() & ~Qt::ItemIsEditable);
         m_lookupTable->setItem(row, col, item);
     }
     if (fallback)
         m_lookupTable->item(row, kColKey1)
-            ->setToolTip(tr("Applied to every key the table does not list."));
+            ->setToolTip(tr("Every key the table does not list. Its method decides whether "
+                            "those cells are left unchanged, switched to no infiltration, "
+                            "or assigned a method."));
 
     auto *method = new QComboBox(m_lookupTable);
-    method->addItems(mesh::infilMethodLabels());
+    if (fallback) {
+        // Invalid item data = "write nothing to these cells".
+        method->addItem(tr("Leave unchanged"), QVariant());
+        method->setItemData(0,
+                            tr("Cells whose key the table does not list keep their "
+                               "current infiltration."),
+                            Qt::ToolTipRole);
+    }
+    for (int m = int(mesh::InfilMethod::None); m <= int(mesh::InfilMethod::Constant); ++m) {
+        method->addItem(methodChoiceLabel(mesh::InfilMethod(m)), m);
+        if (m == int(mesh::InfilMethod::None))
+            method->setItemData(method->count() - 1,
+                                tr("Switches infiltration off for these cells: an explicit "
+                                   "NONE row that also stops tag inheritance."),
+                                Qt::ToolTipRole);
+    }
+    method->setToolTip(fallback ? tr("What cells with an unlisted key receive.")
+                                : tr("Infiltration method assigned to cells carrying this key."));
+    // A new class row starts with the previous row's method — tables are
+    // usually uniform, and the parameter columns are already named for it.
+    if (!fallback) {
+        bool unchanged = false;
+        const mesh::InfilMethod prev = lookupRowMethod(row - 1, &unchanged);
+        if (!unchanged)
+            method->setCurrentIndex(method->findData(int(prev)));
+    }
     // Look the row up through the widget rather than capturing the index —
     // removing a row above this one would make a captured index point at the
     // wrong row's parameter cells.
@@ -793,6 +1134,7 @@ void MeshAttributeAssignDialog::onAddLookupRow()
         for (int rr = 0; rr < m_lookupTable->rowCount(); ++rr)
             if (m_lookupTable->cellWidget(rr, kColMethod) == method) {
                 maskLookupRow(rr);
+                updateButtons();
                 return;
             }
     });
@@ -802,14 +1144,14 @@ void MeshAttributeAssignDialog::onAddLookupRow()
         m_lookupTable->setItem(row, kColP0 + slot, new QTableWidgetItem(QString()));
 
     auto *dest = new QComboBox(m_lookupTable);
-    dest->addItems(mesh::infilDestLabels());
     // Every destination is routed by the engine now; AQUIFER_2D additionally
     // needs a [2D_AQUIFER] in the model, and the engine says so by name at
     // resolve. The entries carry their hint instead of being disabled.
-    if (auto *model = qobject_cast<QStandardItemModel *>(dest->model()))
-        for (int d = int(mesh::InfilDest::Lost); d <= int(mesh::InfilDest::Aquifer2D); ++d)
-            if (QStandardItem *item = model->item(d))
-                item->setToolTip(mesh::infilDestHint(mesh::InfilDest(d)));
+    for (int d = int(mesh::InfilDest::Lost); d <= int(mesh::InfilDest::Aquifer2D); ++d) {
+        dest->addItem(mesh::infilDestLabel(mesh::InfilDest(d)), d);
+        dest->setItemData(dest->count() - 1, mesh::infilDestHint(mesh::InfilDest(d)),
+                          Qt::ToolTipRole);
+    }
     m_lookupTable->setCellWidget(row, kColDest, dest);
 
     maskLookupRow(row);
@@ -820,9 +1162,39 @@ void MeshAttributeAssignDialog::onRemoveLookupRow()
 {
     const int row = m_lookupTable->currentRow();
     if (row <= 0)
-        return; // row 0 is the fallback and always exists
+        return; // row 0 is the unmatched-keys row and always exists
     m_lookupTable->removeRow(row);
+    refreshLookupHeaders();
     updateButtons();
+}
+
+bool MeshAttributeAssignDialog::lookupParamsNumeric(QString *err) const
+{
+    for (int row = 0; row < m_lookupTable->rowCount(); ++row) {
+        bool unchanged = false;
+        const mesh::InfilMethod method = lookupRowMethod(row, &unchanged);
+        if (unchanged)
+            continue;
+        for (int slot = 0; slot < mesh::kInfilMaxParams; ++slot) {
+            if (!mesh::infilUsesParam(method, slot))
+                continue;
+            QTableWidgetItem *item = m_lookupTable->item(row, kColP0 + slot);
+            const QString text = item ? item->text().trimmed() : QString();
+            if (text.isEmpty())
+                continue; // unset: the writer emits "-"
+            bool ok = false;
+            text.toDouble(&ok);
+            if (!ok) {
+                const QTableWidgetItem *key = m_lookupTable->item(row, kColKey1);
+                *err = tr("Lookup row %1 (%2), %3: \"%4\" is not a number.")
+                           .arg(row + 1)
+                           .arg(key ? key->text() : QString(), mesh::infilParamLabel(method, slot),
+                                text);
+                return false;
+            }
+        }
+    }
+    return true;
 }
 
 mesh::InfilLookupTable MeshAttributeAssignDialog::collectLookupTable() const
@@ -834,11 +1206,11 @@ mesh::InfilLookupTable MeshAttributeAssignDialog::collectLookupTable() const
     if (t.twoKey)
         t.key2Label = m_srcRaster->isChecked() ? tr("Band %1").arg(m_key2BandSpin->value())
                                                : m_key2Combo->currentText();
+    t.applyFallback = fallbackApplies();
 
     auto readRow = [this](int row) {
         mesh::InfilRow r;
-        if (auto *cb = qobject_cast<QComboBox *>(m_lookupTable->cellWidget(row, kColMethod)))
-            r.method = mesh::InfilMethod(cb->currentIndex() + int(mesh::InfilMethod::None));
+        r.method = lookupRowMethod(row, nullptr);
         for (int slot = 0; slot < mesh::kInfilMaxParams; ++slot) {
             if (!mesh::infilUsesParam(r.method, slot))
                 continue;
@@ -850,13 +1222,16 @@ mesh::InfilLookupTable MeshAttributeAssignDialog::collectLookupTable() const
             }
         }
         if (auto *cb = qobject_cast<QComboBox *>(m_lookupTable->cellWidget(row, kColDest)))
-            r.dest = mesh::InfilDest(cb->currentIndex());
+            r.dest = mesh::InfilDest(cb->currentData().toInt());
+        if (r.isNone())
+            r.dest = mesh::InfilDest::Lost; // routes nothing: keep the row canonical
         return r;
     };
 
     for (int row = 0; row < m_lookupTable->rowCount(); ++row) {
         if (row == 0) {
-            t.fallback = readRow(0);
+            if (t.applyFallback)
+                t.fallback = readRow(0);
             continue;
         }
         mesh::InfilLookupEntry e;
@@ -879,19 +1254,23 @@ void MeshAttributeAssignDialog::applyLookupTable(const mesh::InfilLookupTable &t
     m_twoKeyCheck->setChecked(t.twoKey);
     rebuildLookupColumns();
 
-    auto writeRow = [this](int row, const mesh::InfilRow &r) {
-        if (auto *cb = qobject_cast<QComboBox *>(m_lookupTable->cellWidget(row, kColMethod)))
-            cb->setCurrentIndex(int(r.method) - int(mesh::InfilMethod::None));
+    auto writeRow = [this](int row, const mesh::InfilRow &r, bool assigns) {
+        if (auto *cb = qobject_cast<QComboBox *>(m_lookupTable->cellWidget(row, kColMethod))) {
+            // Row 0's first entry is "Leave unchanged" (invalid data); every
+            // method entry carries its enum value.
+            const int idx = assigns ? cb->findData(int(r.method)) : 0;
+            cb->setCurrentIndex(std::max(0, idx));
+        }
         for (int slot = 0; slot < mesh::kInfilMaxParams; ++slot)
             if (QTableWidgetItem *item = m_lookupTable->item(row, kColP0 + slot))
                 item->setText(std::isfinite(r.p[slot]) ? QString::number(r.p[slot]) : QString());
         if (auto *cb = qobject_cast<QComboBox *>(m_lookupTable->cellWidget(row, kColDest)))
-            cb->setCurrentIndex(int(r.dest));
+            cb->setCurrentIndex(std::max(0, cb->findData(int(r.dest))));
         maskLookupRow(row);
     };
 
-    onAddLookupRow(); // row 0 — fallback
-    writeRow(0, t.fallback);
+    onAddLookupRow(); // row 0 — unmatched keys
+    writeRow(0, t.fallback, t.applyFallback);
     for (const mesh::InfilLookupEntry &e : t.entries) {
         const int row = m_lookupTable->rowCount();
         onAddLookupRow();
@@ -899,7 +1278,7 @@ void MeshAttributeAssignDialog::applyLookupTable(const mesh::InfilLookupTable &t
             item->setText(e.key1);
         if (QTableWidgetItem *item = m_lookupTable->item(row, kColKey2))
             item->setText(e.key2);
-        writeRow(row, e.row);
+        writeRow(row, e.row, true);
     }
     updateButtons();
 }
@@ -1126,10 +1505,13 @@ bool MeshAttributeAssignDialog::collectJob(Job *job, QString *err) const
     }
 
     if (job->mode == Mode::ClassifiedInfil) {
+        if (!lookupParamsNumeric(err))
+            return false;
         job->table = collectLookupTable();
-        if (job->table.entries.isEmpty() && job->table.fallback.isNone()) {
-            *err = tr("The lookup table is empty — add at least one row, or "
-                      "load a CSV.");
+        if (job->table.entries.isEmpty() && !job->table.applyFallback) {
+            *err = tr("The lookup table has no class rows and leaves unmatched keys "
+                      "unchanged, so nothing would be assigned. Add a row, choose what "
+                      "unmatched keys receive, or load a CSV.");
             return false;
         }
     }
@@ -1280,7 +1662,11 @@ QString MeshAttributeAssignDialog::summarise(const SampleResult &r) const
     }
     if (r.unmatchedKeys) {
         text += QLatin1Char(' ');
-        text += tr("%n cell(s) fell through to the unmatched row.", nullptr, r.unmatchedKeys);
+        text += m_runJob.table.applyFallback
+                    ? tr("%n cell(s) matched no key and received the unmatched-keys row.", nullptr,
+                         r.unmatchedKeys)
+                    : tr("%n cell(s) matched no key and were left unchanged.", nullptr,
+                         r.unmatchedKeys);
     }
 
     // Tag correspondence — the signal that this assignment could be expressed

@@ -715,16 +715,24 @@ the whole mesh or the current selection, in one undoable step.
 
 \figtodo{19_assign_cell_data.png, The Assign 2D Cell Data dialog in classified infiltration lookup mode}
 
-**Mapping mode**
+The dialog reads top to bottom as a sequence of choices; controls that do not
+apply to the chosen source or mode are hidden rather than grayed.
+
+**Source** — **Raster** (a loaded raster layer, or **Browse…** for a file) or
+**Vector layer** (a loaded layer; **Use selected features only** limits the
+sample to its selected features).
+
+**Assign** — the **Mode** decides what the source fills:
 
 | Mode | What it does |
 | --- | --- |
-| **Single numeric target** | One band or field → one cell parameter |
-| **Multiple numeric targets** | N bands or fields → N parameters in one pass (Horton's f0, fmin and decay together), still one undo entry |
-| **Classified infiltration lookup** | A categorical key field (land-use code, hydrologic soil group), optionally a second key, mapped through an editable lookup table to a complete infiltration row. Curve Number by land use × hydrologic soil group is the canonical two-key case |
+| **One parameter** | One band (**From band**) or one field (**From field**) → one cell parameter |
+| **Several parameters** | One band or field per parameter (Horton's f0, fmin and decay together), still one undo entry |
+| **Infiltration by class (lookup table)** | A categorical key band or field (land-use code, hydrologic soil group), optionally a second key, mapped through an editable lookup table to a complete infiltration row. Curve Number by land use × hydrologic soil group is the canonical two-key case |
 
-**Source** — **Raster** (with **Band**, **Scale** and **Offset**) or **Vector
-layer** (with **Layer**, **Field** and **Use selected features only**).
+For a raster source in the numeric modes, **Scale** and **Offset** convert the
+sampled numbers (`value × scale + offset`) before assignment; class keys are
+matched verbatim.
 
 **Sampling** is orthogonal to the mode:
 
@@ -738,9 +746,11 @@ layer** (with **Layer**, **Field** and **Use selected features only**).
 
 Offering the wrong overlay statistic for a source type produces plausible
 nonsense, which is why the automatic choice is bound to the source's declared
-type and the override is explicit.
+type and the override is explicit. Choices the current source or mode cannot
+use are disabled: natural neighbor needs a vector point source and a numeric
+parameter, and the area-weighted mean is not offered for class keys.
 
-**Write as** (infiltration modes) — **Per-cell overrides** writes one
+**Write as** (infiltration mode) — **Per-cell overrides** writes one
 `[2D_INFILTRATION]` row per cell, correct when the source really does vary
 cell by cell; **Region defaults (by tag)** writes one
 `[2D_INFILTRATION_DEFAULTS]` row per source key, preserving tag inheritance. A
@@ -749,13 +759,26 @@ inheriting cells inheriting.
 
 **Apply to** — **All cells** or **Selected cells** (the count is shown).
 
-The lookup table has **Add Row**, **Remove Row**, **Load CSV…** and **Save
-CSV…**, so an agency standard table can be reused across projects. A trailing
-`(unmatched)` row applies to every key the table does not list.
+**The lookup table.** Each row maps a key to a method, its parameters and a
+destination. The first row, `(unmatched keys)`, decides what cells carrying a
+key the table does not list receive: **Leave unchanged** writes nothing to
+them; **None (no infiltration)** writes an explicit `NONE` row, which switches
+infiltration off and stops tag inheritance; or a method with its parameters.
+**None** is also available for class rows, so a class such as open water can
+be given no infiltration. Parameter columns are named after the method (for
+example **Max. Infil. Rate (f0)**) while every row uses the same one, and the
+columns that method does not read are hidden. When rows use different
+methods the columns read **Parameter 1** to **Parameter 5**, each empty cell
+shows the name its own row expects, and the header tooltip lists what each
+method reads there. **Add Row**, **Remove Row**, **Load CSV…** and **Save
+CSV…** let an agency standard table be reused across projects; the CSV
+records the unmatched-keys choice as the presence of a `*` row.
 
-**Preview** samples without writing and reports what it found; **Apply** writes.
-Sampling runs in the background and the mesh is untouched until it finishes
-successfully, so canceling mid-run leaves the mesh exactly as it was.
+**Preview** samples without writing and reports what it found, including how
+many cells matched no key and whether they were left unchanged or received the
+unmatched-keys row; **Apply** writes. Sampling runs in the background and the
+mesh is untouched until it finishes successfully, so canceling mid-run leaves
+the mesh exactly as it was.
 
 ### Boundary conditions
 

@@ -154,6 +154,7 @@ Testing/
 
 # Test-written outputs that land next to tracked fixtures
 tests/gui/data/output_simstatus2derr/
+tests/gui/data/output_meshattributeassign/
 tests/gui/data/profile_crown_out/
 tests/gui/data/typed_selection_fixture.oswp
 tests/gui/data/typed_selection_fixture.out

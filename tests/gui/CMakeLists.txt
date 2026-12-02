@@ -3793,6 +3793,22 @@ add_swmmvis_gui_test(test_meshinfil
     ${SWMMVIS_TEST_EXTRA_SOURCES}
 )
 swmmvis_link_full_app_deps(test_meshinfil)
+set_property(TEST test_meshinfil APPEND PROPERTY ENVIRONMENT
+    "SWMMVIS_MESH_ASSIGN_TEST_OUTPUT=${CMAKE_SOURCE_DIR}/tests/gui/data/output_meshattributeassign")
+
+# Assign 2D Cell Data dialog (redesign 2026-12-01): Source first, one page per
+# mode, parameter columns named after the method in use, and the explicit
+# "Leave unchanged" / "None (no infiltration)" choice for unmatched keys. The
+# gate that discriminates: a None lookup row must reach the mesh as an explicit
+# NONE override instead of being dropped as "no data".
+add_swmmvis_gui_test(test_meshattributeassigndialog
+    test_meshattributeassigndialog.cpp
+    ${SWMMVIS_TEST_SOURCES}
+    ${SWMMVIS_TEST_EXTRA_SOURCES}
+)
+swmmvis_link_full_app_deps(test_meshattributeassigndialog)
+set_property(TEST test_meshattributeassigndialog APPEND PROPERTY ENVIRONMENT
+    "SWMMVIS_MESH_ASSIGN_TEST_OUTPUT=${CMAKE_SOURCE_DIR}/tests/gui/data/output_meshattributeassign")
 
 # Attribute Table's 2D mesh source — row identity (interior edges collapse to
 # one row), read-only derived columns, edit → layer → single-row dataChanged,

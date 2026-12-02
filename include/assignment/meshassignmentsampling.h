@@ -124,8 +124,10 @@ struct MeshAssignmentSampling {
         int skippedNoData = 0;     ///< NoData / outside the source.
         int skippedNonNumeric = 0; ///< Field value not a number.
         int skippedRange = 0;      ///< Outside the parameter's range.
-        int unmatchedKeys = 0;     ///< Classified: fell through to the fallback row.
-        int scanned = 0;           ///< Cells considered.
+        /*! Classified: cells whose key no table entry lists. They received the fallback
+         *  row when the table applies one, otherwise they were left unchanged. */
+        int unmatchedKeys = 0;
+        int scanned = 0; ///< Cells considered.
         bool cancelled = false;
         /*! What Sampling::OverlayAuto resolved to, and why — reported so the
          *  user can see that a categorical source got majority rather than a
