@@ -215,7 +215,7 @@ void Test2DVfrOptionsContract::backendRoundTripsAndRejectsUnknown()
         0);
 
     QCOMPARE(getExt(e, "BACKEND"), QStringLiteral("AUTO"));
-    QVERIFY(swmm_options_set_ext(e, "BACKEND", "METAL") != 0);
+    QVERIFY(swmm_options_set_ext(e, "BACKEND", "OPENCL") != 0);
     QCOMPARE(getExt(e, "BACKEND"), QStringLiteral("AUTO")); // untouched
 
     // Exactly what write2DToEngine() does when the user pins the CPU marcher.

@@ -710,7 +710,7 @@ void TestOptionsHydrationContract::fvOptions_rejectBadEnumTokens()
     QVERIFY(swmm_options_set(e, "FV_SCALAR_SCHEME", "WENO") != 0);
     QVERIFY(swmm_options_set(e, "FV_TIME_INTEGRATION", "RK4") != 0);
     QVERIFY(swmm_options_set(e, "FV_STRUCTURE_COUPLING", "NEVER") != 0);
-    QVERIFY(swmm_options_set(e, "FV_BACKEND", "METAL") != 0);
+    QVERIFY(swmm_options_set(e, "FV_BACKEND", "OPENCL") != 0);
 
     // ...and a rejected set must leave the previous value untouched.
     QCOMPARE(swmm_options_set(e, "FV_RIEMANN", "HLL"), 0);
