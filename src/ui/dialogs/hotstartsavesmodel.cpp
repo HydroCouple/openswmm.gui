@@ -50,11 +50,14 @@ QVariant HotstartSavesModel::data(const QModelIndex &index, int role) const
         }
     }
     if (role == Qt::ToolTipRole && index.column() == ColFormat)
-        return tr("Auto: SWMM 5 file, or native when storage nodes carry LIDs.\n"
-                  "Legacy: always the SWMM 5 file; OpenSWMM restores its\n"
-                  "node, link and subcatchment state.\n"
-                  "Native: OpenSWMM file; also keeps water age, reaction\n"
-                  "species, the aquifer, storage-node LIDs and snow.\n"
+        return tr("Auto: SWMM 5 file, or the native file when the model needs it:\n"
+                  "a 2D surface (its water is saved and resumed), water age, heat\n"
+                  "or storage-node LIDs.\n"
+                  "Legacy: always the SWMM 5 file; OpenSWMM restores its node,\n"
+                  "link and subcatchment state. Refused when the model has a\n"
+                  "2D surface, which that file cannot hold.\n"
+                  "Native: OpenSWMM file; also keeps water age, reaction species,\n"
+                  "the aquifer, the 2D surface water, storage-node LIDs and snow.\n"
                   "SWMM 5 cannot read it.");
     return {};
 }
