@@ -30,9 +30,9 @@ own enumerations — do not edit it by hand.
 | | |
 |---|---|
 | Source | `openswmm.engine` `src/engine/core/ErrorCodes.hpp` |
-| Engine revision | `swmm6_rel` @ `62644090` |
-| Generated | 2026-09-19 |
-| Codes | 128 Engine errors · 21 Engine warnings · 15 API error codes · 7 API warning codes |
+| Engine revision | `swmm6_rel` @ `86c1d842` |
+| Generated | 2026-12-01 |
+| Codes | 128 Engine errors · 24 Engine warnings · 15 API error codes · 7 API warning codes |
 
 `scripts/gen_error_catalogue.py --check` fails when the engine has gained a
 code this page does not list; it runs in CI against the engine checkout that
@@ -192,6 +192,7 @@ The run continues. Warnings are worth reading — several of them mean the engin
 | 11 | `WARN_CONTROL_RULE_ATTR` | non-matching attributes in Control Rule %s |
 | 12 | `WARN_INLET_REMOVED` | inlet removed due to unsupported shape for Conduit %s |
 | 13 | `WARN_UH_PARAMS_REPEATED` | parameters for same month provided more than once for Unit Hydrograph %s |
+| 14 | `WARN_LINK_ABOVE_STORAGE` | link opening extends above maximum depth of Storage Node %s |
 | 101 | `WARN_TIMESERIES_DUPLICATE_X` | Time Series %s has duplicate x values |
 | 102 | `WARN_BOUNDARY_OVERLAP` | boundary regions overlap for %s |
 | 103 | `WARN_FILES_SLOT_UNSUPPORTED` | [FILES] %s is not supported and was ignored |
@@ -200,6 +201,8 @@ The run continues. Warnings are worth reading — several of them mean the engin
 | 106 | `WARN_DW_OPTION_UNDER_FV` | %s is a dynamic wave option and does not apply under FLOW_ROUTING FV |
 | 107 | `WARN_RAIN_CSV_ROWS_SKIPPED` | unreadable row(s) skipped in rainfall CSV for Rain Gage %s |
 | 108 | `WARN_FV_SLOT_CAP` | slot width cap (5% of top width) overrides FV_SLOT_CELERITY for %s |
+| 109 | `WARN_REPORT_OBJECT_UNDEFINED` | undefined object %s in [REPORT] was ignored |
+| 110 | `WARN_COVERAGE_OVER_100` | land use coverages of Subcatchment %s exceed 100 percent |
 
 ### API error codes
 
