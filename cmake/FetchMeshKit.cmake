@@ -31,7 +31,7 @@ set(MESHKIT_SOURCE_DIR "" CACHE PATH
     "Optional path to a local MeshKit checkout (overrides the GitHub fetch).")
 set(MESHKIT_GIT_REPOSITORY "https://github.com/HydroCouple/Meshkit.git" CACHE STRING
     "Git URL to fetch MeshKit from.")
-set(MESHKIT_GIT_TAG "v0.2.0" CACHE STRING
+set(MESHKIT_GIT_TAG "v0.3.0" CACHE STRING
     "MeshKit release tag (vX.Y.Z) to build against, or a branch / commit SHA.")
 option(MESHKIT_REQUIRE_PINNED
     "Release and CI builds: ignore local MeshKit checkouts and fetch MESHKIT_GIT_TAG" OFF)
