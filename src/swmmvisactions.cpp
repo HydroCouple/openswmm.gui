@@ -422,6 +422,7 @@ void SWMMVis::initializeCompactToolbar()
         // Home — large faces
         {"actionZoomToSelection", QT_TR_NOOP("Zoom to\nSelection")},
         {"actionInvertSelection", QT_TR_NOOP("Invert")},
+        {"actionSelectByLocation", QT_TR_NOOP("By\nLocation")},
         {"actionSelectUpstream", QT_TR_NOOP("Upstream")},
         {"actionSelectDownstream", QT_TR_NOOP("Downstream")},
         // Map tools (icon-only there; the label still names the menu entry)
@@ -549,9 +550,10 @@ void SWMMVis::initializeCompactToolbar()
               {{"actionSaveAs", "actionExportMap", "actionCopy"}});
     addGroup(mToolBarHome, tr("Navigate"),
              {"actionZoomIn", "actionZoomOut", "actionZoomToSelection", "actionMeasure"});
-    addGroup(mToolBarHome, tr("Selection"),
-             {"actionInvertSelection", "actionSelectUpstream", "actionSelectDownstream",
-              "actionSearch"});
+    // Select by Location and Search keep large faces; the three one-click commands share a
+    // stack so the group fits the Home row at common widths.
+    addStacks(addGroup(mToolBarHome, tr("Selection"), {"actionSelectByLocation", "actionSearch"}),
+              {{"actionInvertSelection", "actionSelectUpstream", "actionSelectDownstream"}});
     addStacks(addGroup(mToolBarHome, tr("Import"), {}),
               {{"actionAddSWMMOutput", "actionAdd2DResults", "actionAddMesh2D"},
                {"actionAddVectorData", "actionAddRasterData", "actionAddDelimeteredData"},

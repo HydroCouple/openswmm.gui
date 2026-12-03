@@ -15,10 +15,11 @@ trace the network from them, or delete them in bulk.
 |---|---|---|---|
 | **Select** | **Edit → Select** | Home ▸ Select; Model ▸ Select | — |
 | **Select by Polygon** | **Edit → Select by Polygon** | Home ▸ Select | — |
-| **Invert Selection** | **Edit → Invert Selection** | Home ▸ Select | — |
-| **Select Upstream** | **Edit → Select Upstream** | Home ▸ Select | — |
-| **Select Downstream** | **Edit → Select Downstream** | Home ▸ Select | — |
-| **Search** | **Edit → Search** | Home ▸ Inspect | `Ctrl+F` |
+| **Select by Location** | **Edit → Select by Location…** | Home ▸ Selection | — |
+| **Invert Selection** | **Edit → Invert Selection** | Home ▸ Selection (stack) | — |
+| **Select Upstream** | **Edit → Select Upstream** | Home ▸ Selection (stack) | — |
+| **Select Downstream** | **Edit → Select Downstream** | Home ▸ Selection (stack) | — |
+| **Search** | **Edit → Search** | Home ▸ Selection | `Ctrl+F` |
 | **Copy** | **Edit → Copy** | Home ▸ Inspect | `Ctrl+C` |
 | **Edit Existing** | **Edit → Edit Existing** | Model ▸ Edit | `Ctrl+E` |
 | **Zoom To Selection** | **View → Zoom To Selection** | Home ▸ Navigate | `Ctrl+Shift+J` |
@@ -111,6 +112,42 @@ them; no modifier replaces. Only visible layers participate, and feature
 highlights and Attribute Table row selections follow the same selection.
 
 \figtodo{09_select_by_polygon.png, A lasso being drawn across a sewer network with the enclosed objects highlighted}
+
+### Select by Location
+
+**Edit → Select by Location…** (Home ▸ Selection ▸ **By Location**) selects
+objects by where they are relative to the features of another layer, the way
+GIS packages do. The dialog stays open, so you can run one query after another.
+
+1. **Select objects from** — check what may be selected: the model's
+   **Nodes**, **Links**, **Subcatchments** and **Rain gages**; each 2D mesh's
+   **cells**, **vertices** and **edges**; each imported vector or drawn feature
+   layer's **features**. Several at once are fine.
+2. **Where the objects** — the relation to a source feature:
+
+   | Relation | Selects an object that |
+   |---|---|
+   | **intersect** | shares any point with a source feature |
+   | **are within** | lies entirely inside a source feature |
+   | **contain** | entirely contains a source feature |
+   | **are within a distance of** | lies within the given distance of a source feature; the distance is in the map's units (degrees on a geographic map) |
+
+   An object is selected when **any** source feature satisfies the relation.
+3. **Compared to the features from** — the source: a vector or feature layer,
+   the model objects (choose which kinds), or a mesh's cells. **Selected
+   features only** limits the source to what is currently selected on that
+   layer, which is the usual workflow: select a few polygons, then select the
+   nodes within them.
+4. **Modify current selection by** — create a new selection, add to it, remove
+   from it, or keep only the objects already selected (**selecting within**).
+5. **Run**. The status line counts what was selected by kind; the map, the
+   Object Browser and the Attribute Table follow. **Close** while a query is
+   running cancels it without changing the selection.
+
+Everything is compared in the map's coordinate system; a layer that declares
+no CRS is taken to be in it, and the status says so.
+
+\figtodo{09_select_by_location.png, The Select by Location dialog choosing mesh cells that intersect selected land-use polygons}
 
 ### Selecting in the Object Browser and the Attribute Table
 
@@ -392,6 +429,7 @@ are described in \ref manual_map_editing.
 
 - \ref manual_object_browser — the Object Browser tree and the Properties panel that follow the selection
 - \ref manual_attribute_tables — the query bar; the selection-mode radios and mesh element tables
+- \ref manual_feature_layers — drawn polygons as the source of a Select by Location
 - \ref manual_map_editing — the Select tool's inline edit mode and geometry editing
 - \ref manual_map_navigation — zooming and panning around a selection
 - \ref manual_2d_mesh — 2D mesh boundary conditions the edge selection feeds

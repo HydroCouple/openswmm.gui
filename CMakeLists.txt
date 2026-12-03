@@ -208,6 +208,7 @@ set(
         include/core/swmmdatetimeformat.h
         include/selection/selectionmanager.h
         include/selection/gisselectionbridge.h
+        include/selection/selectbylocation.h
         include/selection/selectionops.h
 
         # ── Animation ────────────────────────────────────────────────────────
@@ -932,6 +933,7 @@ set(
         include/ui/dialogs/mesh2dboundaryqualitymodel.h
         include/ui/dialogs/assignraingagesdialog.h
         include/ui/dialogs/meshattributeassigndialog.h
+        include/ui/dialogs/selectbylocationdialog.h
         include/ui/dialogs/infilassigntoselectiondialog.h
         include/ui/dialogs/meshgenerationdialog.h
         include/ui/dialogs/remap1d2ddialog.h
@@ -1094,6 +1096,7 @@ set(
         # Selection
         src/selection/selectionmanager.cpp
         src/selection/gisselectionbridge.cpp
+        src/selection/selectbylocation.cpp
         src/selection/selectionops.cpp
 
         # Animation
@@ -1741,6 +1744,7 @@ set(
         src/ui/dialogs/mesh2dboundaryqualitymodel.cpp
         src/ui/dialogs/assignraingagesdialog.cpp
         src/ui/dialogs/meshattributeassigndialog.cpp
+        src/ui/dialogs/selectbylocationdialog.cpp
         src/ui/dialogs/infilassigntoselectiondialog.cpp
         src/ui/dialogs/meshgenerationdialog.cpp
         src/ui/dialogs/remap1d2ddialog.cpp

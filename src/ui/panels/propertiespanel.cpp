@@ -1820,16 +1820,23 @@ void PropertiesPanel::showMeshSelection(MapCanvas *canvas, const QList<SWMMObjec
                             source->editBoundaryCondition(aggregate->rows(), this);
                         });
             } else if (group->name() == tr("Infiltration")) {
-                int editable = 0;
-                for (int row : rows)
+                int editable = 0, off = 0;
+                for (int row : rows) {
                     if (layer->surfaceInfiltrationEditable(row))
                         ++editable;
+                    if (layer->surfaceInfiltrationOff(row))
+                        ++off;
+                }
                 button = new QPushButton(tr("Edit infiltration…"), m_treeView);
                 button->setObjectName("editMeshInfiltration");
                 button->setEnabled(editable > 0);
-                button->setToolTip(tr("Opens the infiltration form on the %1 selected cells "
-                                      "with editable surface infiltration.")
-                                       .arg(editable));
+                QString tip = tr("Opens the infiltration form on the %1 selected cells "
+                                 "with editable surface infiltration.")
+                                  .arg(editable);
+                if (off)
+                    tip += QLatin1Char(' ') + tr("Infiltration is Off in Simulation Options ▸ "
+                                                 "2D: rows are kept, not used.");
+                button->setToolTip(tip);
                 connect(button, &QPushButton::clicked, source, [this, aggregate, source] {
                     source->editInfiltration(aggregate->rows(), this);
                 });
@@ -1966,11 +1973,15 @@ void PropertiesPanel::showMeshObject(MapCanvas *canvas, const SWMMObjectRef &ref
             } else if (group->name() == tr("Infiltration")) {
                 button = new QPushButton(tr("Edit infiltration…"), m_treeView);
                 button->setObjectName("editMeshInfiltration");
-                button->setEnabled(layer->surfaceInfiltrationEditable(row));
-                button->setToolTip(tr("Available for cells with editable surface infiltration."));
-                connect(source, &QAbstractItemModel::dataChanged, button, [layer, row, button] {
+                const auto sync = [layer, row, button] {
                     button->setEnabled(layer->surfaceInfiltrationEditable(row));
-                });
+                    button->setToolTip(
+                        layer->surfaceInfiltrationOff(row)
+                            ? tr("Kept, not used: infiltration is Off in Simulation Options ▸ 2D.")
+                            : tr("Available for cells with editable surface infiltration."));
+                };
+                sync();
+                connect(source, &QAbstractItemModel::dataChanged, button, sync);
                 connect(button, &QPushButton::clicked, source,
                         [this, source, row] { source->editInfiltration({row}, this); });
             } else if (group->name() == tr("Groundwater")) {

@@ -98,6 +98,8 @@ inline constexpr ActionCatalogEntry kActionCatalog[] = {
      NoTags},
     {"select.invert", "actionInvertSelection", "Edit", "", "InvertSelection", "home", "Edit",
      NoTags},
+    {"select.byLocation", "actionSelectByLocation", "Edit", "", "SelectByLocation", "home", "Edit",
+     RequiresProject},
     {"select.upstream", "actionSelectUpstream", "Edit", "", "SelectUpstream", "home", "Edit",
      NoTags},
     {"select.downstream", "actionSelectDownstream", "Edit", "", "SelectDownstream", "home", "Edit",

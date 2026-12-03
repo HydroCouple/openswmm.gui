@@ -10,6 +10,7 @@
 #include "assignment/meshassignmentsampling.h"
 #include "mesh/dtmsampler.h"
 #include <gdal_priv.h>
+#include <gdal_rat.h>
 #include <ogr_geometry.h>
 #include <ogr_spatialref.h>
 #include <ogrsf_frmts.h>
@@ -269,16 +270,6 @@ QString fieldAsKey(OGRFeature *f, int idx)
  *  feature is being chosen. ASCII unit separator — it cannot occur in an OGR
  *  field value that a human typed. */
 const QChar kKeySep = QChar(0x1f);
-
-/*! A categorical raster value formatted the way a lookup table spells it. * @param[in] v Categorical sample; finite values must round into qlonglong range.
- * @return Nearest-integer decimal text (llround), or empty for a nonfinite value.
- */
-QString rasterKeyText(double v)
-{
-    if (!std::isfinite(v))
-        return {};
-    return QString::number(static_cast<qlonglong>(std::llround(v)));
-}
 
 /*! Resolve one cell's class key(s) through the job's lookup table.
  * @param[in] job Borrowed job carrying the table.
@@ -1274,6 +1265,151 @@ SampleResult runSampling(SamplingProgress &promise, const Job &job)
 }
 
 } // namespace
+
+QString rasterKeyText(double v)
+{
+    if (!std::isfinite(v))
+        return {};
+    return QString::number(static_cast<qlonglong>(std::llround(v)));
+}
+
+namespace
+{
+void sortKeys(QStringList &values)
+{
+    std::sort(values.begin(), values.end(), [](const QString &a, const QString &b) {
+        const int c = a.compare(b, Qt::CaseInsensitive);
+        return c != 0 ? c < 0 : a < b;
+    });
+}
+} // namespace
+
+KeyValues listVectorKeys(const MeshAssignmentSampling::Job &job, const QString &field, int cap,
+                         const std::function<bool()> &cancelled)
+{
+    KeyValues out;
+    DatasetGuard g;
+    OGRLayer *ol = openVectorLayer(job, g, &out.error);
+    if (!ol)
+        return out;
+    const int idx = ol->GetLayerDefn()->GetFieldIndex(field.toUtf8().constData());
+    if (idx < 0) {
+        out.error = QObject::tr("Field \"%1\" not found in %2.")
+                        .arg(field, QFileInfo(job.vectorPath).fileName());
+        return out;
+    }
+    QSet<QString> seen;
+    ol->SetSpatialFilter(nullptr);
+    ol->ResetReading();
+    OGRFeature *f = nullptr;
+    qsizetype count = 0;
+    while ((f = ol->GetNextFeature()) != nullptr) {
+        const bool keep =
+            !job.filterBySelection || job.selectedIds.contains(static_cast<long long>(f->GetFID()));
+        const QString key = keep ? fieldAsKey(f, idx) : QString();
+        OGRFeature::DestroyFeature(f);
+        if (!key.isEmpty() && !seen.contains(key)) {
+            if (seen.size() >= cap) {
+                out.truncated = true;
+                break;
+            }
+            seen.insert(key);
+        }
+        if (++count % 1000 == 0 && cancelled && cancelled())
+            break;
+    }
+    out.values = QStringList(seen.cbegin(), seen.cend());
+    sortKeys(out.values);
+    return out;
+}
+
+KeyValues listRasterKeys(const QString &rasterPath, int band, int cap,
+                         const std::function<bool()> &cancelled)
+{
+    KeyValues out;
+    DatasetGuard g;
+    g.ds = GDALDataset::Open(rasterPath.toUtf8().constData(), GDAL_OF_RASTER | GDAL_OF_READONLY);
+    if (!g.ds) {
+        out.error = QObject::tr("Could not open %1.").arg(QFileInfo(rasterPath).fileName());
+        return out;
+    }
+    GDALRasterBand *rb =
+        band >= 1 && band <= g.ds->GetRasterCount() ? g.ds->GetRasterBand(band) : nullptr;
+    if (!rb) {
+        out.error =
+            QObject::tr("%1 has no band %2.").arg(QFileInfo(rasterPath).fileName()).arg(band);
+        return out;
+    }
+    int hasNoData = 0;
+    const double noData = rb->GetNoDataValue(&hasNoData);
+    int bx = 0, by = 0;
+    rb->GetBlockSize(&bx, &by);
+    bx = std::max(1, bx);
+    by = std::max(1, by);
+    const int width = rb->GetXSize(), height = rb->GetYSize();
+    std::vector<double> buf(static_cast<size_t>(bx) * static_cast<size_t>(by));
+    QSet<QString> seen;
+    for (int y0 = 0; y0 < height && !out.truncated; y0 += by) {
+        const int h = std::min(by, height - y0);
+        for (int x0 = 0; x0 < width && !out.truncated; x0 += bx) {
+            const int w = std::min(bx, width - x0);
+            if (rb->RasterIO(GF_Read, x0, y0, w, h, buf.data(), w, h, GDT_Float64, 0, 0) !=
+                CE_None) {
+                out.error = QObject::tr("Could not read band %1 of %2.")
+                                .arg(band)
+                                .arg(QFileInfo(rasterPath).fileName());
+                return out;
+            }
+            const size_t n = static_cast<size_t>(w) * static_cast<size_t>(h);
+            for (size_t i = 0; i < n; ++i) {
+                const double v = buf[i];
+                if (!std::isfinite(v) || (hasNoData && v == noData))
+                    continue;
+                const QString key = rasterKeyText(v);
+                if (seen.contains(key))
+                    continue;
+                if (seen.size() >= cap) {
+                    out.truncated = true;
+                    break;
+                }
+                seen.insert(key);
+            }
+            if (cancelled && cancelled())
+                return out;
+        }
+    }
+    out.values = QStringList(seen.cbegin(), seen.cend());
+    sortKeys(out.values);
+    // Class names, when the band carries a raster attribute table.
+    if (const GDALRasterAttributeTable *rat = rb->GetDefaultRAT()) {
+        int valueCol = rat->GetColOfUsage(GFU_MinMax);
+        if (valueCol < 0)
+            valueCol = rat->GetColOfUsage(GFU_Min);
+        const int nameCol = rat->GetColOfUsage(GFU_Name);
+        if (valueCol >= 0 && nameCol >= 0)
+            for (int row = 0; row < rat->GetRowCount(); ++row) {
+                const QString key = rasterKeyText(rat->GetValueAsDouble(row, valueCol));
+                const QString name =
+                    QString::fromUtf8(rat->GetValueAsString(row, nameCol)).trimmed();
+                if (!key.isEmpty() && !name.isEmpty() && seen.contains(key))
+                    out.labels.insert(key, name);
+            }
+    }
+    return out;
+}
+
+void runListVectorKeys(QPromise<KeyValues> &promise, MeshAssignmentSampling::Job job, QString field,
+                       int cap)
+{
+    promise.addResult(listVectorKeys(job, field, cap, [&promise] { return promise.isCanceled(); }));
+}
+
+void runListRasterKeys(QPromise<KeyValues> &promise, QString rasterPath, int band, int cap)
+{
+    promise.addResult(
+        listRasterKeys(rasterPath, band, cap, [&promise] { return promise.isCanceled(); }));
+}
+
 MeshAssignmentSampling::SampleResult sampleMeshAssignment(const MeshAssignmentSampling::Job &job,
                                                           std::function<bool()> cancelled,
                                                           std::function<void(int, int)> progress)

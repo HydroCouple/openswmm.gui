@@ -4184,6 +4184,18 @@ add_swmmvis_gui_test(test_selectionops
 )
 swmmvis_link_full_app_deps(test_selectionops)
 
+# Select by Location (2026-12-03): the engine's relations against every target kind, selected-
+# only sources (layer-side, not the bus), model and mesh sources, distance, reprojection, cancel,
+# the bus modes incl. the new Intersect, and the modeless dialog.
+add_swmmvis_gui_test(test_selectbylocation
+    test_selectbylocation.cpp
+    ${SWMMVIS_TEST_SOURCES}
+    ${SWMMVIS_TEST_EXTRA_SOURCES}
+)
+swmmvis_link_full_app_deps(test_selectbylocation)
+set_property(TEST test_selectbylocation APPEND PROPERTY ENVIRONMENT
+    "SWMMVIS_SELECT_BY_LOCATION_TEST_OUTPUT=${CMAKE_SOURCE_DIR}/tests/gui/data/output_selectbylocation")
+
 # LOAD_PERF Phase 3 — batched OGR/PROJ transform equivalence + timing.
 # Needs GDAL/OGR for a real OGRCoordinateTransformation, so it links the
 # full app deps rather than a lean source list.

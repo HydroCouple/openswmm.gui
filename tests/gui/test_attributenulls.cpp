@@ -263,7 +263,14 @@ private slots:
                     QCOMPARE(value.isValid(), applicable);
                     if (applicable && spec.key != "infil.method")
                         QCOMPARE(value.toDouble(), row.p[mesh::infilSlotForKey(method, spec.key)]);
-                    QVERIFY(!model.index(1, col).data(kAttributeValueRole).isValid());
+                    // Owner 0 (infiltration Off) keeps and shows its rows, with a note; only
+                    // the aquifer-owned cell (owner 2) hides them.
+                    QCOMPARE(model.index(1, col).data(kAttributeValueRole).isValid(), applicable);
+                    if (applicable)
+                        QVERIFY(model.index(1, col)
+                                    .data(Qt::ToolTipRole)
+                                    .toString()
+                                    .contains(QStringLiteral("Kept, not used")));
                     QVERIFY(!model.index(2, col).data(kAttributeValueRole).isValid());
                 } else
                     QVERIFY2(value.isValid(), spec.key.constData());

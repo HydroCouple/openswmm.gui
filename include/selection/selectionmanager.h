@@ -129,12 +129,13 @@ Q_DECLARE_METATYPE(SWMMObjectRef)
  * \class SelectionManager
  * \brief Owner of the canonical selection set for one SWMM project.
  *
- * The four selection modes follow the QGIS / ArcGIS Pro vocabulary:
+ * The selection modes follow the QGIS / ArcGIS Pro vocabulary:
  *
  *  - **Replace** — discard the current selection and use \p refs as the new one.
  *  - **Add**     — union with the current selection.
  *  - **Toggle**  — flip each ref's membership (selected ↔ unselected).
  *  - **Subtract** — remove each ref from the current selection.
+ *  - **Intersect** — keep only the current refs that are also in \p refs.
  *
  * `selectionChanged(current, added, removed)` is emitted whenever the set
  * changes; the *added* and *removed* sets let subscribers do incremental
@@ -150,6 +151,7 @@ public:
         Add = 1,
         Toggle = 2,
         Subtract = 3,
+        Intersect = 4,
     };
 
     /**

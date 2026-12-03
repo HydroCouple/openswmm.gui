@@ -1783,6 +1783,13 @@ void GISVectorLayer::closeDataset()
     }
 }
 
+OGRCoordinateTransformation *
+GISVectorLayer::layerToCanvasTransform(const SpatialReferenceSystem *canvasSRS) const
+{
+    ensureTransform(canvasSRS);
+    return m_transform;
+}
+
 void GISVectorLayer::ensureTransform(const SpatialReferenceSystem *canvasSRS) const
 {
     if (!m_ogrLayer)

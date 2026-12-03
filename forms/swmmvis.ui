@@ -619,6 +619,7 @@
     <addaction name="separator"/>
     <addaction name="actionSelect"/>
     <addaction name="actionSelectByPolygon"/>
+    <addaction name="actionSelectByLocation"/>
     <addaction name="actionInvertSelection"/>
     <addaction name="actionSelectUpstream"/>
     <addaction name="actionSelectDownstream"/>
@@ -1050,6 +1051,21 @@
    </property>
    <property name="shortcut">
     <string>Ctrl+F</string>
+   </property>
+  </action>
+  <action name="actionSelectByLocation">
+   <property name="icon">
+    <iconset resource="../resources/swmmvis.qrc">
+     <normaloff>:/swmmvis/SelectByLocation</normaloff>:/swmmvis/SelectByLocation</iconset>
+   </property>
+   <property name="text">
+    <string>Select by &amp;Location…</string>
+   </property>
+   <property name="statusTip">
+    <string>Select objects by their spatial relation to the features of another layer</string>
+   </property>
+   <property name="whatsThis">
+    <string>Select by Location</string>
    </property>
   </action>
   <action name="actionInvertSelection">

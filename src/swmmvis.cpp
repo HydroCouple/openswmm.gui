@@ -221,6 +221,7 @@
 #include "ui/widgets/legendoverlay.h"
 #include "ui/widgets/maptoolsoverlay.h"
 #include "ui/widgets/playbackstrip.h"
+#include "ui/dialogs/selectbylocationdialog.h"
 #include "ui/widgets/timeoverlay.h"
 #include "ui/panels/layertreepanel.h"
 #include "ui/panels/legenddock.h"
@@ -1246,6 +1247,7 @@ void SWMMVis::applyProjectOpenToActions(bool open)
     // omitted — it produces a separate .2dm artifact and is reachable
     // even before a project is bound.
     static const QStringList kProjectOnlyActions = {
+        QStringLiteral("actionSelectByLocation"),
         QStringLiteral("actionAddJunction"),
         QStringLiteral("actionAddVirtualJunction"),
         QStringLiteral("actionAddInletJunction"),
@@ -5851,6 +5853,9 @@ void SWMMVis::initializeMenus()
         connect(ui->actionPrint, &QAction::triggered, this, &SWMMVis::onPrintActiveView);
     if (ui->actionInvertSelection)
         connect(ui->actionInvertSelection, &QAction::triggered, this, &SWMMVis::onInvertSelection);
+    if (ui->actionSelectByLocation)
+        connect(ui->actionSelectByLocation, &QAction::triggered, this,
+                &SWMMVis::onSelectByLocation);
 
     // Network analysis (Phase 3). Mass balance lives in the status report
     // (legacy parity); flow balance / travel time analyze the up/down subnet.
@@ -9457,6 +9462,12 @@ void SWMMVis::onSimulationOptions()
         // Some option changes (e.g. FLOW_UNITS via this dialog later) want
         // status-bar widgets re-synced — re-run the activate handler.
         onActiveSubWindowChanged(pw);
+        // [2D_OPTIONS] INFILTRATION decides the engine's cell ownership, which the
+        // mesh panels read; refetch it now rather than at the next model edit.
+        if (pw->canvas())
+            for (OpenSWMMVisLayer *layer : pw->canvas()->layers())
+                if (auto *mesh = qobject_cast<SWMM2DMeshLayer *>(layer))
+                    mesh->refreshInfiltrationOwnership();
     }
 }
 
@@ -10393,6 +10404,29 @@ void SWMMVis::onPrintActiveView()
     const QPixmap scaled = pm.scaled(vp.size(), Qt::KeepAspectRatio, Qt::SmoothTransformation);
     painter.drawPixmap(vp.topLeft(), scaled);
     onLogMessage(tr("Printed map view."));
+}
+
+void SWMMVis::onSelectByLocation()
+{
+    auto *pw = activeProjectWindow();
+    if (!pw || !pw->canvas() || !pw->selectionManager()) {
+        onLogMessage(tr("Select by Location: open a project first."),
+                     OpenSWMMVisLogMessage::Warning);
+        return;
+    }
+    // One dialog per session; it follows whichever project it was opened for.
+    if (mSelectByLocationDialog && mSelectByLocationDialog->parentWidget() == pw) {
+        mSelectByLocationDialog->show();
+        mSelectByLocationDialog->raise();
+        mSelectByLocationDialog->activateWindow();
+        return;
+    }
+    if (mSelectByLocationDialog)
+        mSelectByLocationDialog->close();
+    mSelectByLocationDialog = new openswmmvis::ui::SelectByLocationDialog(
+        pw->canvas(), pw->selectionManager(), pw->modelLayer(), pw);
+    mSelectByLocationDialog->setWindowFlag(Qt::Tool);
+    mSelectByLocationDialog->show();
 }
 
 void SWMMVis::onInvertSelection()

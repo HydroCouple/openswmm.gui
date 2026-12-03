@@ -1275,11 +1275,13 @@ QVariant MeshAttributeTableModel::data(const QModelIndex &index, int role) const
         if (!cs->enabled && !diagnostic)
             return missing(cs->tooltip);
         if (!diagnostic && key.startsWith("infil.") && !m_layer->surfaceInfiltrationEditable(row))
-            return missing(m.infiltrationOwner.value(row) == 0
-                               ? tr("Not applicable: infiltration is disabled.")
-                               : tr("Not applicable: infiltration is computed by the aquifer."));
+            return missing(tr("Not applicable: infiltration is computed by the aquifer."));
         if (!diagnostic && key.startsWith("infil.") && !cellInfilParamApplies(row, key))
             return missing(tr("Not used by this infiltration method."));
+        // Infiltration Off is a run-time switch: the authored row stays, shown with a note.
+        if (role == Qt::ToolTipRole && !diagnostic && key.startsWith("infil.") &&
+            m_layer->surfaceInfiltrationOff(row))
+            return tr("Kept, not used: infiltration is Off in Simulation Options ▸ 2D.");
         const double value = mesh::cellParamValue(m, row, key);
         if (diagnostic && !std::isfinite(value))
             return missing(tr("Resolved ownership data is not available."));
@@ -2029,9 +2031,16 @@ QVariant MeshAttributeTableModel::headerData(int section, Qt::Orientation orient
         const ColumnSpec &spec = m_columnSpecs[section];
         const QString u = unitLabel(spec.unit);
         if (role == Qt::ToolTipRole) {
-            if (!spec.tooltip.isEmpty())
-                return spec.tooltip;
-            return u.isEmpty() ? QVariant() : QVariant(tr("Units: %1").arg(u));
+            QString tip = spec.tooltip.isEmpty()
+                              ? (u.isEmpty() ? QString() : tr("Units: %1").arg(u))
+                              : spec.tooltip;
+            if (m_kind == Kind::Cell && m_layer && spec.key.startsWith(QLatin1String("infil.")) &&
+                m_layer->mesh().infiltrationOwner.contains(0)) {
+                if (!tip.isEmpty())
+                    tip += QLatin1Char(' ');
+                tip += tr("Kept, not used: infiltration is Off in Simulation Options ▸ 2D.");
+            }
+            return tip.isEmpty() ? QVariant() : QVariant(tip);
         }
         if (role == Qt::DisplayRole)
             return u.isEmpty() ? spec.label : tr("%1 (%2)").arg(spec.label, u);

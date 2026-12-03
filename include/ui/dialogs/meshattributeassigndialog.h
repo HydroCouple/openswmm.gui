@@ -95,6 +95,7 @@ class QSpinBox;
 class QStackedWidget;
 class QCheckBox;
 class QTableWidget;
+class QTimer;
 class SelectionManager;
 class SWMM2DMeshLayer;
 
@@ -112,6 +113,10 @@ public:
     using WriteTarget = assignment::MeshAssignmentSampling::WriteTarget;
     using Job = assignment::MeshAssignmentSampling::Job;
     using SampleResult = assignment::MeshAssignmentSampling::SampleResult;
+    using KeyValues = assignment::KeyValues;
+
+    /*! \brief Where the key combos of the lookup table stand for one key column. */
+    enum class KeyState { Idle, Loading, Ready };
 
     /**
      * @brief Build a GIS-to-mesh sampling draft over guarded borrowed GUI objects.
@@ -377,6 +382,33 @@ private:
      * @details Triangle indices in scope (all cells, or the selected ones).
      */
     [[nodiscard]] QVector<int> scopeTriangles() const;
+    /*! @return Whether the current mode writes infiltration (the classified table, or a numeric
+     *  target under infil.*), which is what the engine's cell ownership gates. */
+    [[nodiscard]] bool targetsInfiltration() const;
+    /*! @return How many of @p triangles the engine assigns to the aquifer, which never take a
+     *  per-cell infiltration row. */
+    [[nodiscard]] int aquiferOwnedCount(const QVector<int> &triangles) const;
+    /*! @brief Show, in the Apply to group, what the engine's ownership means for the scope:
+     *  aquifer-owned cells will be skipped; with infiltration Off the rows are kept, not used. */
+    void refreshOwnershipNote();
+
+    /*! @brief Fill the source part of @p job (paths, layer, filters) from the Source group;
+     *  shared by collectJob() and the key enumeration so both read the same features. */
+    bool collectSourceJob(Job *job, QString *err) const;
+    /*! @brief The key values a key column offers: the source's distinct values once read.
+     *  @param column 0 = Key, 1 = Key 2. Null while loading, unavailable or truncated. */
+    [[nodiscard]] const KeyValues *keyValuesFor(int column) const;
+    /*! @brief Schedule a re-read of the key values (coalesced; classified mode only). */
+    void requestKeyValues();
+    /*! @brief Read the key values of the current source now, in the background. */
+    void startKeyValues();
+    void onKeyValuesReady(int column);
+    /*! @brief Flag every class key the source does not carry (kKeyUnknownRole + tooltip). */
+    void markUnknownKeys();
+    /*! @brief The first source value no class row uses as its key (empty when none). */
+    [[nodiscard]] QString firstUnusedKey() const;
+    void onFillLookupRows();
+    void refreshKeyValuesLabel();
 
     /**
      * @brief Copy area centroids for a supplied cell-index sequence in mesh CRS coordinates.
@@ -589,6 +621,14 @@ private:
     QPushButton *m_delTargetBtn = nullptr;
     QWidget *m_lookupPage = nullptr; // ClassifiedInfil
     QTableWidget *m_lookupTable = nullptr;
+    QLabel *m_keyValuesLbl = nullptr;
+    QPushButton *m_fillBtn = nullptr;
+    /*! Key values per key column (0 = Key, 1 = Key 2), their state and the reader. */
+    KeyValues m_keyValues[2];
+    KeyState m_keyState[2] = {KeyState::Idle, KeyState::Idle};
+    QFutureWatcher<KeyValues> *m_keyWatcher[2] = {nullptr, nullptr};
+    QTimer *m_keyRefresh = nullptr;
+    bool m_markingKeys = false;
     QComboBox *m_key1Combo = nullptr;
     QComboBox *m_key2Combo = nullptr;
     QSpinBox *m_key1BandSpin = nullptr;
@@ -621,6 +661,7 @@ private:
 
     QRadioButton *m_scopeAll = nullptr;
     QRadioButton *m_scopeSelected = nullptr;
+    QLabel *m_ownershipNote = nullptr;
     QLabel *m_statusLbl = nullptr;
     QProgressBar *m_progress = nullptr;
     QPushButton *m_previewBtn = nullptr;

@@ -396,6 +396,14 @@
       "lane": "offscreen"
     },
     {
+      "name": "09_select_by_location.png",
+      "action": "select.byLocation",
+      "size": "1200x900",
+      "_model": "examples/bellinge_2d/BellingeSWMM_v021_nopervious.inp",
+      "_note": "lane:human — open the Bellinge 2D example with its mesh and a land-use polygon layer; select two polygons; Edit → Select by Location…; check the mesh cells target, relation intersect, source the polygon layer with Selected features only; Run; capture the dialog over the map with the matched cells highlighted.",
+      "lane": "human"
+    },
+    {
       "name": "a05_message_logs.png",
       "widget": "dockWidgetLogs",
       "lane": "human",

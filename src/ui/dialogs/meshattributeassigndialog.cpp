@@ -23,6 +23,8 @@
 #include "mesh/meshcellparams.h"
 #include "mesh/meshobjectref.h"
 #include "selection/selectionmanager.h"
+#include "ui/theme/thememanager.h"
+#include "ui/theme/themetokens.h"
 
 #include <gdal_priv.h>
 #include <ogr_geometry.h>
@@ -57,6 +59,7 @@
 #include <QStyledItemDelegate>
 #include <QStyleOptionViewItem>
 #include <QTableWidget>
+#include <QTimer>
 #include <QVBoxLayout>
 #include <QtConcurrent/QtConcurrentRun>
 
@@ -88,6 +91,8 @@ constexpr int kLookupCols = 9;
 
 /*! Item-data role on a parameter cell: the name its row's method gives the slot. */
 constexpr int kParamHintRole = Qt::UserRole;
+/*! Item-data role on a key cell: true when the source does not carry this key. */
+constexpr int kKeyUnknownRole = Qt::UserRole + 1;
 
 /*! Pages of the source stack, in insertion order. */
 constexpr int kPageRaster = 0;
@@ -132,6 +137,88 @@ public:
             line->setPlaceholderText(index.data(kParamHintRole).toString());
         return editor;
     }
+};
+
+/**
+ * @brief Key cells pick from the values the source carries.
+ * @details While the source's key values are known (and not truncated) the editor is a
+ * combobox over them, spelled exactly as the sampling worker spells the key; otherwise the
+ * cell is typed. A key the source does not carry is painted with a warning mark.
+ */
+class LookupKeyDelegate : public QStyledItemDelegate
+{
+public:
+    using Provider = std::function<const openswmmvis::assignment::KeyValues *(int column)>;
+
+    LookupKeyDelegate(Provider provider, QObject *parent)
+        : QStyledItemDelegate(parent), m_provider(std::move(provider))
+    {
+    }
+
+    void paint(QPainter *painter, const QStyleOptionViewItem &option,
+               const QModelIndex &index) const override
+    {
+        if (!index.data(kKeyUnknownRole).toBool()) {
+            QStyledItemDelegate::paint(painter, option, index);
+            return;
+        }
+        QStyleOptionViewItem opt = option;
+        initStyleOption(&opt, index);
+        opt.text = QStringLiteral("\u26A0 ") + opt.text;
+        opt.palette.setColor(QPalette::Text, ThemeManager::instance()->colors().warning);
+        opt.palette.setColor(QPalette::HighlightedText, ThemeManager::instance()->colors().warning);
+        QStyledItemDelegate::paint(painter, opt, index);
+    }
+
+    QWidget *createEditor(QWidget *parent, const QStyleOptionViewItem &option,
+                          const QModelIndex &index) const override
+    {
+        const auto *values = m_provider ? m_provider(index.column()) : nullptr;
+        if (!values || values->values.isEmpty())
+            return QStyledItemDelegate::createEditor(parent, option, index);
+        auto *combo = new QComboBox(parent);
+        combo->setObjectName(QStringLiteral("meshAssignKeyEditor"));
+        // The cell's own key, when the source lacks it, stays choosable: opening the editor
+        // must not silently change the row.
+        const QString current = index.data(Qt::DisplayRole).toString().trimmed();
+        if (!current.isEmpty() && !values->values.contains(current, Qt::CaseInsensitive))
+            combo->addItem(QStringLiteral("\u26A0 ") + current, current);
+        for (const QString &v : values->values) {
+            const QString label = values->labels.value(v);
+            combo->addItem(label.isEmpty() ? v : QStringLiteral("%1 \u2014 %2").arg(v, label), v);
+        }
+        return combo;
+    }
+
+    void setEditorData(QWidget *editor, const QModelIndex &index) const override
+    {
+        auto *combo = qobject_cast<QComboBox *>(editor);
+        if (!combo) {
+            QStyledItemDelegate::setEditorData(editor, index);
+            return;
+        }
+        const QString current = index.data(Qt::DisplayRole).toString().trimmed();
+        for (int i = 0; i < combo->count(); ++i)
+            if (combo->itemData(i).toString().compare(current, Qt::CaseInsensitive) == 0) {
+                combo->setCurrentIndex(i);
+                return;
+            }
+        combo->setCurrentIndex(0);
+    }
+
+    void setModelData(QWidget *editor, QAbstractItemModel *model,
+                      const QModelIndex &index) const override
+    {
+        auto *combo = qobject_cast<QComboBox *>(editor);
+        if (!combo) {
+            QStyledItemDelegate::setModelData(editor, model, index);
+            return;
+        }
+        model->setData(index, combo->currentData().toString(), Qt::EditRole);
+    }
+
+private:
+    Provider m_provider;
 };
 
 /*! Break a long column label at the space nearest its middle, so five named
@@ -190,6 +277,10 @@ MeshAttributeAssignDialog::MeshAttributeAssignDialog(SWMM2DMeshLayer *meshLayer,
     setObjectName(QStringLiteral("MeshAttributeAssignDialog"));
     setWindowTitle(tr("Assign 2D Cell Data"));
     buildUi(initialSource, depthUnitLabel);
+    // The engine's cell ownership decides which cells can take infiltration; it is only
+    // refreshed on model edits, so a Simulation Options change made since would be stale here.
+    if (m_mesh)
+        m_mesh->refreshInfiltrationOwnership();
     populateLayerCombos();
     // Shows the mode's page, then gates the value controls and sampling
     // choices on the source and refreshes the buttons.
@@ -296,11 +387,15 @@ void MeshAttributeAssignDialog::buildLookupGroup()
     auto *k1Row = new QHBoxLayout;
     m_key1Combo = new QComboBox(m_lookupPage);
     m_key1Combo->setObjectName(QStringLiteral("meshAssignKey1Field"));
-    connect(m_key1Combo, qOverload<int>(&QComboBox::currentIndexChanged), this,
-            [this](int) { updateButtons(); });
+    connect(m_key1Combo, qOverload<int>(&QComboBox::currentIndexChanged), this, [this](int) {
+        requestKeyValues();
+        updateButtons();
+    });
     m_key1BandSpin = new QSpinBox(m_lookupPage);
     m_key1BandSpin->setObjectName(QStringLiteral("meshAssignKey1Band"));
     m_key1BandSpin->setRange(1, 512);
+    connect(m_key1BandSpin, qOverload<int>(&QSpinBox::valueChanged), this,
+            &MeshAttributeAssignDialog::requestKeyValues);
     k1Row->addWidget(m_key1Combo, 1);
     k1Row->addWidget(m_key1BandSpin);
     m_key1Label = new QLabel(tr("Key field:"), m_lookupPage);
@@ -315,15 +410,28 @@ void MeshAttributeAssignDialog::buildLookupGroup()
     auto *k2Row = new QHBoxLayout;
     m_key2Combo = new QComboBox(m_lookupPage);
     m_key2Combo->setObjectName(QStringLiteral("meshAssignKey2Field"));
+    connect(m_key2Combo, qOverload<int>(&QComboBox::currentIndexChanged), this,
+            &MeshAttributeAssignDialog::requestKeyValues);
     m_key2BandSpin = new QSpinBox(m_lookupPage);
     m_key2BandSpin->setObjectName(QStringLiteral("meshAssignKey2Band"));
     m_key2BandSpin->setRange(1, 512);
     m_key2BandSpin->setValue(2);
+    connect(m_key2BandSpin, qOverload<int>(&QSpinBox::valueChanged), this,
+            &MeshAttributeAssignDialog::requestKeyValues);
     k2Row->addWidget(m_key2Combo, 1);
     k2Row->addWidget(m_key2BandSpin);
     m_key2Label = new QLabel(tr("Second key field:"), m_lookupPage);
     keys->addRow(m_key2Label, k2Row);
+    // What the key combos offer: read from the source in the background.
+    m_keyValuesLbl = new QLabel(m_lookupPage);
+    m_keyValuesLbl->setObjectName(QStringLiteral("meshAssignKeyValues"));
+    m_keyValuesLbl->setWordWrap(true);
+    keys->addRow(QString(), m_keyValuesLbl);
     v->addLayout(keys);
+    m_keyRefresh = new QTimer(this);
+    m_keyRefresh->setSingleShot(true);
+    m_keyRefresh->setInterval(0);
+    connect(m_keyRefresh, &QTimer::timeout, this, &MeshAttributeAssignDialog::startKeyValues);
 
     m_lookupTable = new QTableWidget(0, kLookupCols, m_lookupPage);
     m_lookupTable->setObjectName(QStringLiteral("meshAssignLookupTable"));
@@ -333,6 +441,14 @@ void MeshAttributeAssignDialog::buildLookupGroup()
         {tr("Key"), tr("Key 2"), tr("Method"), tr("Parameter 1"), tr("Parameter 2"),
          tr("Parameter 3"), tr("Parameter 4"), tr("Parameter 5"), tr("Destination")});
     m_lookupTable->setItemDelegate(new LookupParamDelegate(m_lookupTable));
+    auto *keyDelegate = new LookupKeyDelegate(
+        [this](int column) { return keyValuesFor(column == kColKey2 ? 1 : 0); }, m_lookupTable);
+    m_lookupTable->setItemDelegateForColumn(kColKey1, keyDelegate);
+    m_lookupTable->setItemDelegateForColumn(kColKey2, keyDelegate);
+    connect(m_lookupTable, &QTableWidget::itemChanged, this, [this](QTableWidgetItem *item) {
+        if (!m_markingKeys && item && (item->column() == kColKey1 || item->column() == kColKey2))
+            markUnknownKeys();
+    });
     m_lookupTable->verticalHeader()->setVisible(false);
     m_lookupTable->setSelectionBehavior(QAbstractItemView::SelectRows);
     m_lookupTable->setMinimumHeight(180);
@@ -353,6 +469,12 @@ void MeshAttributeAssignDialog::buildLookupGroup()
     auto *row = new QHBoxLayout;
     auto *addBtn = new QPushButton(tr("Add Row"), m_lookupPage);
     addBtn->setObjectName(QStringLiteral("meshAssignLookupAdd"));
+    m_fillBtn = new QPushButton(tr("Add Rows for Every Value"), m_lookupPage);
+    m_fillBtn->setObjectName(QStringLiteral("meshAssignLookupFill"));
+    m_fillBtn->setToolTip(tr("One row per value the source carries that the table does not "
+                             "list yet; each takes the previous row's method."));
+    m_fillBtn->hide();
+    connect(m_fillBtn, &QPushButton::clicked, this, &MeshAttributeAssignDialog::onFillLookupRows);
     auto *delBtn = new QPushButton(tr("Remove Row"), m_lookupPage);
     delBtn->setObjectName(QStringLiteral("meshAssignLookupRemove"));
     auto *loadBtn = new QPushButton(tr("Load CSV…"), m_lookupPage);
@@ -365,6 +487,7 @@ void MeshAttributeAssignDialog::buildLookupGroup()
     connect(loadBtn, &QPushButton::clicked, this, &MeshAttributeAssignDialog::onLoadLookupCsv);
     connect(saveBtn, &QPushButton::clicked, this, &MeshAttributeAssignDialog::onSaveLookupCsv);
     row->addWidget(addBtn);
+    row->addWidget(m_fillBtn);
     row->addWidget(delBtn);
     row->addStretch();
     row->addWidget(loadBtn);
@@ -412,7 +535,10 @@ void MeshAttributeAssignDialog::buildUi(Source initialSource, const QString &dep
             m_rasterCombo->setObjectName(QStringLiteral("meshAssignRasterCombo"));
             m_rasterCombo->setMinimumWidth(220);
             connect(m_rasterCombo, qOverload<int>(&QComboBox::currentIndexChanged), this,
-                    [this](int) { updateButtons(); });
+                    [this](int) {
+                        requestKeyValues();
+                        updateButtons();
+                    });
             m_browseBtn = new QPushButton(tr("Browse…"), page);
             m_browseBtn->setObjectName(QStringLiteral("meshAssignBrowse"));
             connect(m_browseBtn, &QPushButton::clicked, this,
@@ -432,12 +558,15 @@ void MeshAttributeAssignDialog::buildUi(Source initialSource, const QString &dep
             connect(m_vectorCombo, qOverload<int>(&QComboBox::currentIndexChanged), this,
                     [this](int) {
                         refreshVectorFields();
+                        requestKeyValues();
                         updateButtons();
                     });
             form->addRow(tr("Layer:"), m_vectorCombo);
 
             m_selectedOnly = new QCheckBox(tr("Use selected features only"), page);
             m_selectedOnly->setObjectName(QStringLiteral("meshAssignSelectedOnly"));
+            connect(m_selectedOnly, &QCheckBox::toggled, this,
+                    &MeshAttributeAssignDialog::requestKeyValues);
             form->addRow(QString(), m_selectedOnly);
             m_sourceStack->addWidget(page); // kPageVector
         }
@@ -614,7 +743,9 @@ void MeshAttributeAssignDialog::buildUi(Source initialSource, const QString &dep
     {
         auto *scopeGroup = new QGroupBox(tr("Apply to"), this);
         scopeGroup->setObjectName(QStringLiteral("meshAssignScopeGroup"));
-        auto *row = new QHBoxLayout(scopeGroup);
+        auto *column = new QVBoxLayout(scopeGroup);
+        auto *row = new QHBoxLayout();
+        column->addLayout(row);
         m_scopeAll = new QRadioButton(tr("All cells"), scopeGroup);
         m_scopeAll->setObjectName(QStringLiteral("meshAssignScopeAll"));
         m_scopeSelected = new QRadioButton(tr("Selected cells"), scopeGroup);
@@ -637,6 +768,16 @@ void MeshAttributeAssignDialog::buildUi(Source initialSource, const QString &dep
         }
         m_scopeSelected->setEnabled(nSelected > 0);
         m_scopeSelected->setText(tr("Selected cells (%1)").arg(nSelected));
+        // What the engine's cell ownership means for this scope (refreshOwnershipNote).
+        m_ownershipNote = new QLabel(scopeGroup);
+        m_ownershipNote->setObjectName(QStringLiteral("meshAssignOwnershipNote"));
+        m_ownershipNote->setWordWrap(true);
+        m_ownershipNote->hide();
+        column->addWidget(m_ownershipNote);
+        connect(m_scopeAll, &QRadioButton::toggled, this,
+                &MeshAttributeAssignDialog::refreshOwnershipNote);
+        connect(m_scopeSelected, &QRadioButton::toggled, this,
+                &MeshAttributeAssignDialog::refreshOwnershipNote);
         outer->addWidget(scopeGroup);
     }
 
@@ -797,6 +938,7 @@ void MeshAttributeAssignDialog::onSourceChanged()
 {
     if (!m_uiReady)
         return;
+    requestKeyValues(); // the key combos follow the source (and the mode, which lands here)
     const bool raster = m_srcRaster->isChecked();
     const Mode mode = currentMode();
     const bool numeric = mode != Mode::ClassifiedInfil;
@@ -903,6 +1045,7 @@ void MeshAttributeAssignDialog::updateButtons()
     const bool ok = m_mesh && targetOk && srcOk;
     m_previewBtn->setEnabled(ok);
     m_applyBtn->setEnabled(ok);
+    refreshOwnershipNote();
 }
 
 // ===========================================================================
@@ -980,9 +1123,169 @@ void MeshAttributeAssignDialog::rebuildLookupColumns()
     m_key2Label->setEnabled(two);
 }
 
+const MeshAttributeAssignDialog::KeyValues *
+MeshAttributeAssignDialog::keyValuesFor(int column) const
+{
+    if (column < 0 || column > 1 || m_keyState[column] != KeyState::Ready ||
+        m_keyValues[column].truncated || !m_keyValues[column].error.isEmpty())
+        return nullptr;
+    return &m_keyValues[column];
+}
+
+void MeshAttributeAssignDialog::requestKeyValues()
+{
+    if (!m_uiReady || !m_keyRefresh)
+        return;
+    m_keyRefresh->start(); // coalesces the bursts a source change produces
+}
+
+void MeshAttributeAssignDialog::startKeyValues()
+{
+    for (int column = 0; column < 2; ++column) {
+        if (m_keyWatcher[column]) {
+            m_keyWatcher[column]->cancel();
+            m_keyWatcher[column]->disconnect(this);
+            m_keyWatcher[column]->deleteLater();
+            m_keyWatcher[column] = nullptr;
+        }
+        m_keyState[column] = KeyState::Idle;
+        m_keyValues[column] = KeyValues();
+    }
+    const bool classified = currentMode() == Mode::ClassifiedInfil;
+    Job job;
+    QString err;
+    const bool sourceOk = classified && collectSourceJob(&job, &err);
+    if (sourceOk) {
+        const bool raster = job.source == Source::Raster;
+        for (int column = 0; column < (m_twoKeyCheck->isChecked() ? 2 : 1); ++column) {
+            QFuture<KeyValues> future;
+            if (raster) {
+                const int band = column == 0 ? m_key1BandSpin->value() : m_key2BandSpin->value();
+                future = QtConcurrent::run(assignment::runListRasterKeys, job.rasterPath, band,
+                                           assignment::kKeyValueCap);
+            } else {
+                const QString field =
+                    column == 0 ? m_key1Combo->currentText() : m_key2Combo->currentText();
+                if (field.isEmpty())
+                    continue;
+                future = QtConcurrent::run(assignment::runListVectorKeys, job, field,
+                                           assignment::kKeyValueCap);
+            }
+            m_keyState[column] = KeyState::Loading;
+            auto *watcher = new QFutureWatcher<KeyValues>(this);
+            m_keyWatcher[column] = watcher;
+            connect(watcher, &QFutureWatcher<KeyValues>::finished, this,
+                    [this, column] { onKeyValuesReady(column); });
+            watcher->setFuture(future);
+        }
+    }
+    markUnknownKeys();
+    refreshKeyValuesLabel();
+}
+
+void MeshAttributeAssignDialog::onKeyValuesReady(int column)
+{
+    QFutureWatcher<KeyValues> *watcher = m_keyWatcher[column];
+    if (!watcher || watcher->isCanceled())
+        return;
+    m_keyValues[column] = watcher->result();
+    m_keyState[column] = KeyState::Ready;
+    watcher->deleteLater();
+    m_keyWatcher[column] = nullptr;
+    markUnknownKeys();
+    refreshKeyValuesLabel();
+}
+
+void MeshAttributeAssignDialog::refreshKeyValuesLabel()
+{
+    if (!m_keyValuesLbl || !m_fillBtn)
+        return;
+    QString text;
+    const KeyValues &k1 = m_keyValues[0];
+    switch (m_keyState[0]) {
+    case KeyState::Idle:
+        break;
+    case KeyState::Loading:
+        text = tr("Reading key values from the source…");
+        break;
+    case KeyState::Ready:
+        if (!k1.error.isEmpty())
+            text = k1.error;
+        else if (k1.truncated)
+            text =
+                tr("More than %1 distinct values — keys are typed.").arg(assignment::kKeyValueCap);
+        else
+            text = tr("%n distinct key value(s) in the source.", nullptr, int(k1.values.size()));
+        break;
+    }
+    m_keyValuesLbl->setText(text);
+    m_keyValuesLbl->setVisible(!text.isEmpty());
+    const KeyValues *ready = keyValuesFor(0);
+    m_fillBtn->setVisible(ready && !ready->values.isEmpty());
+}
+
+void MeshAttributeAssignDialog::markUnknownKeys()
+{
+    if (!m_lookupTable)
+        return;
+    m_markingKeys = true;
+    const QSignalBlocker block(m_lookupTable);
+    for (int row = 1; row < m_lookupTable->rowCount(); ++row) {
+        for (int col : {kColKey1, kColKey2}) {
+            QTableWidgetItem *item = m_lookupTable->item(row, col);
+            if (!item)
+                continue;
+            const KeyValues *values = keyValuesFor(col == kColKey2 ? 1 : 0);
+            const QString key = item->text().trimmed();
+            const bool unknown = values && !key.isEmpty() &&
+                                 (col == kColKey1 || m_twoKeyCheck->isChecked()) &&
+                                 !values->values.contains(key, Qt::CaseInsensitive);
+            item->setData(kKeyUnknownRole, unknown);
+            item->setToolTip(unknown ? tr("Not present in the source: no cell will match this row.")
+                                     : QString());
+        }
+    }
+    m_markingKeys = false;
+    m_lookupTable->viewport()->update();
+}
+
+QString MeshAttributeAssignDialog::firstUnusedKey() const
+{
+    const KeyValues *values = keyValuesFor(0);
+    if (!values)
+        return {};
+    QSet<QString> used;
+    for (int row = 1; row < m_lookupTable->rowCount(); ++row)
+        if (QTableWidgetItem *item = m_lookupTable->item(row, kColKey1))
+            used.insert(item->text().trimmed().toLower());
+    for (const QString &v : values->values)
+        if (!used.contains(v.toLower()))
+            return v;
+    return {};
+}
+
+void MeshAttributeAssignDialog::onFillLookupRows()
+{
+    const KeyValues *values = keyValuesFor(0);
+    if (!values)
+        return;
+    // An empty seed row takes the first value instead of leaving a blank row behind.
+    for (int row = 1; row < m_lookupTable->rowCount(); ++row)
+        if (QTableWidgetItem *item = m_lookupTable->item(row, kColKey1);
+            item && item->text().trimmed().isEmpty())
+            item->setText(firstUnusedKey());
+    int added = 0;
+    while (!firstUnusedKey().isEmpty()) {
+        onAddLookupRow(); // the new row's key defaults to the first unused value
+        ++added;
+    }
+    m_statusLbl->setText(tr("Added %n row(s) for the source's values.", nullptr, added));
+}
+
 void MeshAttributeAssignDialog::onTwoKeyToggled()
 {
     rebuildLookupColumns();
+    requestKeyValues();
     updateButtons();
 }
 
@@ -1089,7 +1392,15 @@ void MeshAttributeAssignDialog::onAddLookupRow()
     const bool fallback = row == 0;
 
     for (int col : {kColKey1, kColKey2}) {
-        auto *item = new QTableWidgetItem(fallback ? tr("(unmatched keys)") : QString());
+        // A class row starts on a key the table does not list yet (Key 2: the first value).
+        QString text;
+        if (!fallback) {
+            if (col == kColKey1)
+                text = firstUnusedKey();
+            else if (const KeyValues *values = keyValuesFor(1); values && !values->values.isEmpty())
+                text = values->values.first();
+        }
+        auto *item = new QTableWidgetItem(fallback ? tr("(unmatched keys)") : text);
         if (fallback)
             item->setFlags(item->flags() & ~Qt::ItemIsEditable);
         m_lookupTable->setItem(row, col, item);
@@ -1280,6 +1591,7 @@ void MeshAttributeAssignDialog::applyLookupTable(const mesh::InfilLookupTable &t
             item->setText(e.key2);
         writeRow(row, e.row, true);
     }
+    markUnknownKeys();
     updateButtons();
 }
 
@@ -1297,8 +1609,21 @@ void MeshAttributeAssignDialog::onLoadLookupCsv()
         return;
     }
     applyLookupTable(t);
-    m_statusLbl->setText(tr("Loaded %n lookup row(s) from %1.", nullptr, int(t.entries.size()))
-                             .arg(QFileInfo(path).fileName()));
+    QString text = tr("Loaded %n lookup row(s) from %1.", nullptr, int(t.entries.size()))
+                       .arg(QFileInfo(path).fileName());
+    if (const KeyValues *values = keyValuesFor(0)) {
+        int unknown = 0;
+        for (const mesh::InfilLookupEntry &e : t.entries)
+            if (!values->values.contains(e.key1, Qt::CaseInsensitive))
+                ++unknown;
+        if (unknown) {
+            text += QLatin1Char(' ');
+            text += tr("%1 of %2 loaded keys are not present in the source.")
+                        .arg(unknown)
+                        .arg(t.entries.size());
+        }
+    }
+    m_statusLbl->setText(text);
 }
 
 void MeshAttributeAssignDialog::onSaveLookupCsv()
@@ -1321,6 +1646,63 @@ void MeshAttributeAssignDialog::onSaveLookupCsv()
 // ===========================================================================
 // Scope / job collection
 // ===========================================================================
+
+bool MeshAttributeAssignDialog::targetsInfiltration() const
+{
+    switch (currentMode()) {
+    case Mode::ClassifiedInfil:
+        return true;
+    case Mode::SingleNumeric:
+        return m_targetCombo->currentData().toByteArray().startsWith("infil.");
+    case Mode::MultiNumeric:
+        for (const QByteArray &key : collectTargetKeys())
+            if (key.startsWith("infil."))
+                return true;
+        return false;
+    }
+    return false;
+}
+
+int MeshAttributeAssignDialog::aquiferOwnedCount(const QVector<int> &triangles) const
+{
+    int n = 0;
+    if (m_mesh)
+        for (int t : triangles)
+            if (!m_mesh->surfaceInfiltrationEditable(t))
+                ++n;
+    return n;
+}
+
+void MeshAttributeAssignDialog::refreshOwnershipNote()
+{
+    if (!m_ownershipNote || !m_uiReady)
+        return;
+    QString text;
+    if (m_mesh && targetsInfiltration()) {
+        const QVector<int> scope = scopeTriangles();
+        const int aquifer = aquiferOwnedCount(scope);
+        int off = 0;
+        for (int t : scope)
+            if (m_mesh->surfaceInfiltrationOff(t))
+                ++off;
+        if (aquifer)
+            text = tr("%1 of %2 cells in scope are aquifer-owned and will be skipped.")
+                       .arg(aquifer)
+                       .arg(scope.size());
+        if (off) {
+            if (!text.isEmpty())
+                text += QLatin1Char(' ');
+            text += tr("Infiltration is Off in Simulation Options ▸ 2D: rows are written and "
+                       "kept, not used until it is On or Automatic.");
+        }
+    }
+    const bool show = !text.isEmpty();
+    m_ownershipNote->setText(text);
+    if (show != m_ownershipNote->isVisibleTo(this)) {
+        m_ownershipNote->setVisible(show);
+        fitHeightToContents();
+    }
+}
 
 QVector<int> MeshAttributeAssignDialog::scopeTriangles() const
 {
@@ -1364,6 +1746,40 @@ QVector<QPointF> MeshAttributeAssignDialog::centroidsFor(const QVector<int> &tri
     for (int t : tris)
         out.append(mesh::cellCentroid(m, t)); // area centroid (cellGeom)
     return out;
+}
+
+bool MeshAttributeAssignDialog::collectSourceJob(Job *job, QString *err) const
+{
+    job->source = m_srcRaster->isChecked() ? Source::Raster : Source::Vector;
+    if (job->source == Source::Raster) {
+        const QVariant data = m_rasterCombo->currentData();
+        if (data.typeId() == QMetaType::QString) {
+            job->rasterPath = data.toString();
+        } else if (auto *layer = reinterpret_cast<GISRasterLayer *>(data.value<quintptr>())) {
+            job->rasterPath = layer->filePath();
+        }
+        if (job->rasterPath.isEmpty()) {
+            *err = tr("The selected raster has no readable file path.");
+            return false;
+        }
+        return true;
+    }
+    auto *vec = reinterpret_cast<GISVectorLayer *>(m_vectorCombo->currentData().value<quintptr>());
+    if (!vec) {
+        *err = tr("Select a vector layer to read the field from.");
+        return false;
+    }
+    job->vectorPath = vec->filePath();
+    job->vectorLayerName = vec->ogrLayerName();
+    job->vectorFilterExpr = vec->filterExpression();
+    if (job->vectorPath.isEmpty()) {
+        *err = tr("The selected vector layer has no readable file path.");
+        return false;
+    }
+    job->filterBySelection = m_selectedOnly->isChecked();
+    if (job->filterBySelection)
+        job->selectedIds = vec->selectedFeatureIds();
+    return true;
 }
 
 bool MeshAttributeAssignDialog::collectJob(Job *job, QString *err) const
@@ -1421,17 +1837,9 @@ bool MeshAttributeAssignDialog::collectJob(Job *job, QString *err) const
     }
 
     // ---- Source ----------------------------------------------------------
+    if (!collectSourceJob(job, err))
+        return false;
     if (job->source == Source::Raster) {
-        const QVariant data = m_rasterCombo->currentData();
-        if (data.typeId() == QMetaType::QString) {
-            job->rasterPath = data.toString();
-        } else if (auto *layer = reinterpret_cast<GISRasterLayer *>(data.value<quintptr>())) {
-            job->rasterPath = layer->filePath();
-        }
-        if (job->rasterPath.isEmpty()) {
-            *err = tr("The selected raster has no readable file path.");
-            return false;
-        }
         job->scale = m_scaleSpin->value();
         job->offset = m_offsetSpin->value();
         if (job->mode == Mode::SingleNumeric) {
@@ -1451,23 +1859,6 @@ bool MeshAttributeAssignDialog::collectJob(Job *job, QString *err) const
             job->keyBand2 = m_twoKeyCheck->isChecked() ? m_key2BandSpin->value() : 0;
         }
     } else {
-        auto *vec =
-            reinterpret_cast<GISVectorLayer *>(m_vectorCombo->currentData().value<quintptr>());
-        if (!vec) {
-            *err = tr("Select a vector layer to read the field from.");
-            return false;
-        }
-        job->vectorPath = vec->filePath();
-        job->vectorLayerName = vec->ogrLayerName();
-        job->vectorFilterExpr = vec->filterExpression();
-        if (job->vectorPath.isEmpty()) {
-            *err = tr("The selected vector layer has no readable file path.");
-            return false;
-        }
-        job->filterBySelection = m_selectedOnly->isChecked();
-        if (job->filterBySelection)
-            job->selectedIds = vec->selectedFeatureIds();
-
         if (job->mode == Mode::SingleNumeric) {
             job->fields << m_fieldCombo->currentText();
             if (job->fields.first().isEmpty()) {
@@ -1546,6 +1937,11 @@ void MeshAttributeAssignDialog::startSampling(bool apply)
     QString err;
     if (!collectJob(&job, &err)) {
         m_statusLbl->setText(err);
+        return;
+    }
+    if (apply && targetsInfiltration() && !job.triangles.isEmpty() &&
+        aquiferOwnedCount(job.triangles) == job.triangles.size()) {
+        m_statusLbl->setText(tr("Nothing to assign: every cell in scope is aquifer-owned."));
         return;
     }
     m_runJob = job;
@@ -1668,6 +2064,14 @@ QString MeshAttributeAssignDialog::summarise(const SampleResult &r) const
                     : tr("%n cell(s) matched no key and were left unchanged.", nullptr,
                          r.unmatchedKeys);
     }
+    if (targetsInfiltration()) {
+        if (const int aquifer = aquiferOwnedCount(r.triangles)) {
+            text += QLatin1Char(' ');
+            text += tr("%n cell(s) would be skipped: infiltration is computed by the aquifer "
+                       "there.",
+                       nullptr, aquifer);
+        }
+    }
 
     // Tag correspondence — the signal that this assignment could be expressed
     // as region defaults instead of per-cell rows (GUI plan §3.4 "Write as").
@@ -1710,12 +2114,20 @@ void MeshAttributeAssignDialog::applyNumericResult(const SampleResult &r)
         QVector<double> vals;
     };
     QVector<Pending> pending;
+    int aquiferSkipped = 0;
     for (int k = 0; k < m_runJob.targetKeys.size() && k < r.values.size(); ++k) {
         Pending p;
         p.key = m_runJob.targetKeys[k];
+        const bool infil = p.key.startsWith("infil.");
         for (int i = 0; i < r.triangles.size() && i < r.values[k].size(); ++i) {
             if (!std::isfinite(r.values[k][i]))
                 continue;
+            // Aquifer-owned cells never take infiltration; count them rather than letting
+            // the command funnel drop them silently.
+            if (infil && !m_mesh->surfaceInfiltrationEditable(r.triangles[i])) {
+                ++aquiferSkipped;
+                continue;
+            }
             p.tris.append(r.triangles[i]);
             p.vals.append(r.values[k][i]);
         }
@@ -1723,7 +2135,10 @@ void MeshAttributeAssignDialog::applyNumericResult(const SampleResult &r)
             pending.append(p);
     }
     if (pending.isEmpty()) {
-        m_statusLbl->setText(tr("No cell received a value — nothing applied."));
+        m_statusLbl->setText(aquiferSkipped
+                                 ? tr("Nothing applied: infiltration is computed by the aquifer "
+                                      "on every cell that received a value.")
+                                 : tr("No cell received a value — nothing applied."));
         return;
     }
 
@@ -1743,8 +2158,14 @@ void MeshAttributeAssignDialog::applyNumericResult(const SampleResult &r)
     if (macro)
         stack->endMacro();
 
-    m_statusLbl->setText(
-        tr("Applied %n value(s) across %1 cell(s).", nullptr, changed).arg(r.triangles.size()));
+    QString text =
+        tr("Applied %n value(s) across %1 cell(s).", nullptr, changed).arg(r.triangles.size());
+    if (aquiferSkipped) {
+        text += QLatin1Char(' ');
+        text += tr("%n value(s) skipped: infiltration is computed by the aquifer there.", nullptr,
+                   aquiferSkipped);
+    }
+    m_statusLbl->setText(text);
 }
 
 void MeshAttributeAssignDialog::applyInfilDefaultsResult(const SampleResult &r)
@@ -1815,9 +2236,15 @@ void MeshAttributeAssignDialog::applyInfilResult(const SampleResult &r)
     QVector<mesh::InfilRow> distinct;
     QVector<QVector<int>> groups;
     int inheritedSkipped = 0;
+    int aquiferSkipped = 0;
 
     for (int i = 0; i < r.triangles.size() && i < r.rows.size(); ++i) {
         const mesh::InfilRow &row = r.rows[i];
+        // pushCellInfilEdit would drop these silently; count them here so the status says why.
+        if (!m_mesh->surfaceInfiltrationEditable(r.triangles[i])) {
+            ++aquiferSkipped;
+            continue;
+        }
         if (keepInherited) {
             // Engine D-I3: a cell whose region default already resolves to
             // this row keeps tracking its region rather than being frozen
@@ -1843,9 +2270,13 @@ void MeshAttributeAssignDialog::applyInfilResult(const SampleResult &r)
     }
 
     if (groups.isEmpty()) {
-        m_statusLbl->setText(tr("Every cell already resolves to the assigned infiltration row "
-                                "— nothing applied (%n kept inheriting from its region).",
-                                nullptr, inheritedSkipped));
+        m_statusLbl->setText(
+            aquiferSkipped && !inheritedSkipped
+                ? tr("Nothing applied: infiltration is computed by the aquifer on every "
+                     "sampled cell.")
+                : tr("Every cell already resolves to the assigned infiltration row "
+                     "— nothing applied (%n kept inheriting from its region).",
+                     nullptr, inheritedSkipped));
         return;
     }
 
@@ -1864,6 +2295,11 @@ void MeshAttributeAssignDialog::applyInfilResult(const SampleResult &r)
     if (inheritedSkipped) {
         text += QLatin1Char(' ');
         text += tr("%n cell(s) kept inheriting from their region.", nullptr, inheritedSkipped);
+    }
+    if (aquiferSkipped) {
+        text += QLatin1Char(' ');
+        text += tr("%n cell(s) skipped: infiltration is computed by the aquifer there.", nullptr,
+                   aquiferSkipped);
     }
     m_statusLbl->setText(text);
 }

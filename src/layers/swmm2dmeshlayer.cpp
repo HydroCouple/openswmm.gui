@@ -3875,8 +3875,17 @@ void SWMM2DMeshLayer::refreshInfiltrationOwnership()
 }
 bool SWMM2DMeshLayer::surfaceInfiltrationEditable(int cell) const
 {
+    // Owner 2 is the aquifer's: the engine computes infiltration there and ignores per-cell
+    // rows. Owner 0 only says [2D_OPTIONS] INFILTRATION is Off for this run ("keep rows, run
+    // without infiltration"), so the rows stay authorable and shown.
     return cell < 0 || cell >= m_mesh.infiltrationOwner.size() ||
-           m_mesh.infiltrationOwner[cell] == 1;
+           m_mesh.infiltrationOwner[cell] != 2;
+}
+
+bool SWMM2DMeshLayer::surfaceInfiltrationOff(int cell) const
+{
+    return cell >= 0 && cell < m_mesh.infiltrationOwner.size() &&
+           m_mesh.infiltrationOwner[cell] == 0;
 }
 
 void SWMM2DMeshLayer::replaceInfiltrationRows(const QVector<mesh::InfilDefaultRow> &defaults,

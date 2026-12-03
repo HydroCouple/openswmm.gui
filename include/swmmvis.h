@@ -55,6 +55,7 @@ namespace openswmmvis::ui
 class CompactToolbarController;
 class MapToolsModel;
 class PlaybackStrip;
+class SelectByLocationDialog;
 }
 namespace openswmmvis::ui
 {
@@ -1228,6 +1229,8 @@ private slots:
      * add an undo step, include arbitrary feature-layer IDs or preserve existing selection mode.
      */
     void onInvertSelection();
+    /*! @brief Open (or raise) the modeless Select by Location dialog for the active project. */
+    void onSelectByLocation();
 
     // ── Network analysis (Phase 3) ──────────────────────────────────────────
     /**
@@ -1939,6 +1942,8 @@ private:
     openswmmvis::ui::CompactToolbarController *mCompactToolbar = nullptr;
     /*! Shared state of the floating Map tools bar shown on every project window's map. */
     openswmmvis::ui::MapToolsModel *mMapTools = nullptr;
+    /*! The one Select by Location dialog (modeless, deleted on close). */
+    QPointer<openswmmvis::ui::SelectByLocationDialog> mSelectByLocationDialog;
     /** @brief Initialize native GUI extensions after host controls exist and before startup model restore.
      * @note GUI thread only. Builds scoped SDK hosts and UI bridges; safe mode skips plugin code.
      * @see gui_extension_sdk */

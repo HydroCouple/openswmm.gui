@@ -673,6 +673,8 @@ edges**: the shortest chain between them by geometric length.
 ### Cell parameters
 
 Select cells with **Cells** — single-click selects (Shift adds, Ctrl toggles),
+or by geometry with **Edit → Select by Location…** (cells that intersect or lie
+within polygons of another layer, see \ref manual_selection) —
 drag a box or press **L** to lasso, **Esc** clears — then edit them in
 **Properties** (one cell) or with **Edit in Table** (many). Under the
 **Infiltration** process, **Infiltration to Selection…** opens the whole-row
@@ -698,6 +700,14 @@ Values read back **resolved**, not raw: a cell with no override reads its region
 tag's numbers (or the `*` row's), which is what the engine will run. Editing one
 creates a per-cell override; undoing that edit puts the cell back to
 *inheriting*, not to an override carrying the same numbers.
+
+Who owns a cell's infiltration decides what you can edit. A cell the engine
+assigns to an **aquifer** (groundwater on, aquifer rows covering it) is
+read-only here: the aquifer computes its infiltration and per-cell rows are
+ignored. With **Simulation Options → 2D → Processes → Infiltration** set to
+**Off**, every cell keeps its rows and still shows them, with the tooltip
+*Kept, not used: infiltration is Off*; set it to **Automatic** or **On** for
+the run to use them.
 
 The groundwater fields in the cell table are read-only.
 Choose **Edit…** beside **Groundwater** in Properties, or **Edit groundwater parameters…** in the cell table’s context menu, to open the assignment for those cells. **Model → Assign Groundwater…** also provides aquifer properties, initial water state,
@@ -758,10 +768,23 @@ cell by cell; **Region defaults (by tag)** writes one
 **Leave cells that already inherit these values unchanged** option keeps
 inheriting cells inheriting.
 
-**Apply to** — **All cells** or **Selected cells** (the count is shown).
+**Apply to** — **All cells** or **Selected cells** (the count is shown). A
+note under the choice says what the engine's cell ownership means for that
+scope: aquifer-owned cells are skipped and counted in the status after Preview
+and Apply, and with **Infiltration** set to **Off** in Simulation Options the
+rows are written and kept, not used until it is **On** or **Automatic**.
 
 **The lookup table.** Each row maps a key to a method, its parameters and a
-destination. The first row, `(unmatched keys)`, decides what cells carrying a
+destination. The **Key** cells list the values the source actually carries —
+the band's integer classes, or the field's distinct values (only the selected
+features' values when **Use selected features only** is checked) — so a key
+always matches the cells it came from; a raster attribute table's class names
+show beside the numbers. **Add Rows for Every Value** fills the table with one
+row per value the table does not list yet. A key the source does not contain
+(for example one loaded from a CSV) stays in the table marked with ⚠ and a
+tooltip, so you can see that no cell will match it. A source with more than
+2,000 distinct values is treated as continuous and keys are typed instead.
+The first row, `(unmatched keys)`, decides what cells carrying a
 key the table does not list receive: **Leave unchanged** writes nothing to
 them; **None (no infiltration)** writes an explicit `NONE` row, which switches
 infiltration off and stops tag inheritance; or a method with its parameters.

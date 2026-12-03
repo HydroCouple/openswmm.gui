@@ -3911,17 +3911,9 @@ void AttributeTablePanel::onSelectionApplyClicked()
     case SelSubtract:
         m_selMgr->select(matchedRefs(), SelectionManager::Subtract);
         return;
-    case SelIntersect: {
-        // SelectionManager has no Intersect mode, so we compute
-        // (current ∩ matched) here and push the result as Replace.
-        const QSet<SWMMObjectRef> matched = matchedRefs();
-        QSet<SWMMObjectRef> result;
-        for (const auto &r : m_selMgr->selection())
-            if (matched.contains(r))
-                result.insert(r);
-        m_selMgr->select(result, SelectionManager::Replace);
+    case SelIntersect:
+        m_selMgr->select(matchedRefs(), SelectionManager::Intersect);
         return;
-    }
     case SelInvert: {
         // Invert ignores the query — it flips the current selection
         // set within this category, not the matched set.

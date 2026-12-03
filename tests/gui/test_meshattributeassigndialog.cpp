@@ -31,16 +31,22 @@
 #include "mesh/meshinfil.h"
 #include "mesh/meshresult.h"
 #include "ui/dialogs/meshattributeassigndialog.h"
+#include "ui/panels/meshattributetablemodel.h"
+#include "mesh/inpmeshreader.h"
+#include "mesh/inpmeshwriter.h"
 
 #include "dialog_a11y_checks.h"
 
 #include <gdal_priv.h>
+#include <gdal_rat.h>
 #include <ogr_geometry.h>
 #include <ogrsf_frmts.h>
 
+#include <QCheckBox>
 #include <QComboBox>
 #include <QDialog>
 #include <QDir>
+#include <QFile>
 #include <QGroupBox>
 #include <QLabel>
 #include <QLayout>
@@ -239,6 +245,77 @@ void configureClassified(MeshAttributeAssignDialog &dlg, InfilMethod unmatched,
 
     QVERIFY2(child<QPushButton>(dlg, "meshAssignApply")->isEnabled(),
              qPrintable(child<QLabel>(dlg, "meshAssignStatus")->text()));
+}
+
+/** Classified mode over the fixture's LU field, leaving the seeded table alone. */
+void configureClassifiedSource(MeshAttributeAssignDialog &dlg)
+{
+    auto *mode = child<QComboBox>(dlg, "meshAssignMode");
+    QVERIFY(mode);
+    mode->setCurrentIndex(mode->findData(int(S::Mode::ClassifiedInfil)));
+    child<QRadioButton>(dlg, "meshAssignSourceVector")->setChecked(true);
+    auto *key = child<QComboBox>(dlg, "meshAssignKey1Field");
+    QVERIFY(key);
+    key->setCurrentIndex(key->findText(QStringLiteral("LU")));
+}
+
+/** Wait until the dialog has read the source's key values. */
+bool waitForKeyValues(MeshAttributeAssignDialog &dlg, const QString &prefix)
+{
+    auto *label = child<QLabel>(dlg, "meshAssignKeyValues");
+    return label &&
+           QTest::qWaitFor([label, prefix] { return label->text().startsWith(prefix); }, 15000);
+}
+
+/** The feature id carrying @p lu in the classes layer at @p path. */
+qint64 fidOf(const QString &path, const QString &lu)
+{
+    GDALDataset *ds =
+        GDALDataset::Open(path.toUtf8().constData(), GDAL_OF_VECTOR | GDAL_OF_READONLY);
+    if (!ds)
+        return -1;
+    qint64 fid = -1;
+    if (OGRLayer *layer = ds->GetLayer(0)) {
+        const int idx = layer->GetLayerDefn()->GetFieldIndex("LU");
+        layer->ResetReading();
+        while (OGRFeature *f = layer->GetNextFeature()) {
+            if (QString::fromUtf8(f->GetFieldAsString(idx)) == lu)
+                fid = f->GetFID();
+            OGRFeature::DestroyFeature(f);
+        }
+    }
+    GDALClose(ds);
+    return fid;
+}
+
+/** A 64×64 class raster: 1 on the left, 2 on the right, one pixel of class 7, a nodata strip,
+ *  and a raster attribute table naming class 7. */
+QString writeClassRaster(const QString &path)
+{
+    GDALDriver *drv = GetGDALDriverManager()->GetDriverByName("GTiff");
+    if (!drv)
+        return {};
+    GDALDataset *ds = drv->Create(path.toUtf8().constData(), 64, 64, 1, GDT_Int16, nullptr);
+    if (!ds)
+        return {};
+    std::vector<qint16> px(64 * 64);
+    for (int y = 0; y < 64; ++y)
+        for (int x = 0; x < 64; ++x)
+            px[y * 64 + x] = y < 4 ? 255 : (x < 32 ? 1 : 2);
+    px[40 * 64 + 40] = 7;
+    GDALRasterBand *band = ds->GetRasterBand(1);
+    band->SetNoDataValue(255);
+    const bool ok =
+        band->RasterIO(GF_Write, 0, 0, 64, 64, px.data(), 64, 64, GDT_Int16, 0, 0) == CE_None;
+    GDALDefaultRasterAttributeTable rat;
+    rat.CreateColumn("VALUE", GFT_Integer, GFU_MinMax);
+    rat.CreateColumn("CLASS", GFT_String, GFU_Name);
+    rat.SetRowCount(1);
+    rat.SetValue(0, 0, 7);
+    rat.SetValue(0, 1, "Residential");
+    band->SetDefaultRAT(&rat);
+    GDALClose(ds);
+    return ok ? path : QString();
 }
 
 } // namespace
@@ -471,6 +548,328 @@ private slots:
         QVERIFY2(water.isOverride() && water.row.isNone(),
                  "unmatched WATER → the None unmatched-keys row, as an explicit override");
         QCOMPARE(f.canvas.undoStack()->count(), 1); // one Ctrl+Z for the whole assignment
+    }
+
+    /*! [2D_OPTIONS] INFILTRATION Off (engine owner 0 on every cell) is a run-time switch: the
+     *  dialog says so, the rows are written, the status counts them, and the cell table shows
+     *  them with the "kept, not used" note. */
+    void apply_writesRowsWhenInfiltrationIsOff()
+    {
+        Fixture f;
+        QVERIFY(f.open());
+        MeshAttributeAssignDialog dlg(&f.mesh, &f.canvas, nullptr, S::Source::Vector,
+                                      QStringLiteral("m"));
+        // After construction: opening the dialog refetches ownership, which clears it here.
+        auto &resolved = const_cast<MeshResult &>(f.mesh.mesh());
+        resolved.infiltrationOwner = {0, 0, 0, 0};
+        configureClassified(dlg, InfilMethod::None, true);
+        if (QTest::currentTestFailed())
+            return;
+        auto *note = child<QLabel>(dlg, "meshAssignOwnershipNote");
+        QVERIFY(note);
+        QVERIFY2(note->isVisibleTo(&dlg) &&
+                     note->text().contains(QStringLiteral("Infiltration is Off")),
+                 qPrintable(note->text()));
+        snapshot(dlg, "infiltration_off_note");
+
+        child<QPushButton>(dlg, "meshAssignApply")->click();
+        QVERIFY2(QTest::qWaitFor([&f] { return f.mesh.mesh().infilOverrides.size() == 3; }, 15000),
+                 qPrintable(child<QLabel>(dlg, "meshAssignStatus")->text()));
+        const QString status = child<QLabel>(dlg, "meshAssignStatus")->text();
+        QVERIFY2(status.startsWith(QStringLiteral("Applied 3 infiltration row(s)")),
+                 qPrintable(status));
+        const MeshResult &m = f.mesh.mesh();
+        QVERIFY(resolveInfil(m, 0).isOverride());
+        QCOMPARE(resolveInfil(m, 0).row.method, InfilMethod::Horton);
+
+        MeshAttributeTableModel model;
+        model.setSource(&f.mesh, MeshAttributeTableModel::Kind::Cell);
+        resolved.infiltrationOwner = {0, 0, 0, 0}; // binding clears diagnostics without an engine
+        int col = -1;
+        const auto specs = model.columnSpecs();
+        for (int c = 0; c < specs.size(); ++c)
+            if (specs[c].key == QLatin1String("infil.method"))
+                col = c;
+        QVERIFY(col >= 0);
+        QVERIFY2(
+            model.index(0, col).data(Qt::DisplayRole).toString().contains(QStringLiteral("Horton")),
+            qPrintable(model.index(0, col).data(Qt::DisplayRole).toString()));
+        QVERIFY(model.index(0, col)
+                    .data(Qt::ToolTipRole)
+                    .toString()
+                    .contains(QStringLiteral("Kept, not used")));
+        QVERIFY(model.headerData(col, Qt::Horizontal, Qt::ToolTipRole)
+                    .toString()
+                    .contains(QStringLiteral("Kept, not used")));
+    }
+
+    /*! An aquifer-owned cell (engine owner 2) never takes a per-cell row: the note counts it
+     *  before Apply, the status counts it after, and the cell is left alone. */
+    void apply_skipsAquiferOwnedCellsAndSaysSo()
+    {
+        Fixture f;
+        QVERIFY(f.open());
+        MeshAttributeAssignDialog dlg(&f.mesh, &f.canvas, nullptr, S::Source::Vector,
+                                      QStringLiteral("m"));
+        const_cast<MeshResult &>(f.mesh.mesh()).infiltrationOwner = {2, 1, 1, 1};
+        configureClassified(dlg, InfilMethod::None, true);
+        if (QTest::currentTestFailed())
+            return;
+        auto *note = child<QLabel>(dlg, "meshAssignOwnershipNote");
+        QVERIFY(note && note->isVisibleTo(&dlg));
+        QVERIFY2(note->text().contains(QStringLiteral("1 of 4")), qPrintable(note->text()));
+
+        auto *preview = child<QPushButton>(dlg, "meshAssignPreview");
+        preview->click();
+        QVERIFY(QTest::qWaitFor([preview] { return preview->isEnabled(); }, 15000));
+        QString status = child<QLabel>(dlg, "meshAssignStatus")->text();
+        QVERIFY2(status.contains(QStringLiteral("1 cell(s) would be skipped")), qPrintable(status));
+
+        child<QPushButton>(dlg, "meshAssignApply")->click();
+        QVERIFY2(QTest::qWaitFor([&f] { return f.mesh.mesh().infilOverrides.size() == 2; }, 15000),
+                 qPrintable(child<QLabel>(dlg, "meshAssignStatus")->text()));
+        status = child<QLabel>(dlg, "meshAssignStatus")->text();
+        QVERIFY2(status.contains(QStringLiteral("1 cell(s) skipped")) &&
+                     status.contains(QStringLiteral("aquifer")),
+                 qPrintable(status));
+        const MeshResult &m = f.mesh.mesh();
+        QVERIFY2(!m.infilOverrides.contains(0), "the aquifer-owned LAWN cell was left alone");
+        QCOMPARE(resolveInfil(m, 1).row.method, InfilMethod::Horton);
+        QVERIFY(resolveInfil(m, 2).row.isNone());
+    }
+
+    /*! Every cell in scope aquifer-owned: Apply refuses up front, without sampling. */
+    void apply_refusesWhenEveryScopeCellIsAquiferOwned()
+    {
+        Fixture f;
+        QVERIFY(f.open());
+        MeshAttributeAssignDialog dlg(&f.mesh, &f.canvas, nullptr, S::Source::Vector,
+                                      QStringLiteral("m"));
+        const_cast<MeshResult &>(f.mesh.mesh()).infiltrationOwner = {2, 2, 2, 2};
+        configureClassified(dlg, InfilMethod::None, true);
+        if (QTest::currentTestFailed())
+            return;
+        auto *apply = child<QPushButton>(dlg, "meshAssignApply");
+        apply->click();
+        QCOMPARE(child<QLabel>(dlg, "meshAssignStatus")->text(),
+                 QStringLiteral("Nothing to assign: every cell in scope is aquifer-owned."));
+        QVERIFY2(apply->isEnabled(), "no sampling run was started");
+        QVERIFY(f.mesh.mesh().infilOverrides.isEmpty());
+    }
+
+    /*! The rows an assignment wrote survive the project's own save path and a reload. */
+    void saveReload_roundTripKeepsRows()
+    {
+        Fixture f;
+        QVERIFY(f.open());
+        MeshAttributeAssignDialog dlg(&f.mesh, &f.canvas, nullptr, S::Source::Vector,
+                                      QStringLiteral("m"));
+        const_cast<MeshResult &>(f.mesh.mesh()).infiltrationOwner = {0, 0, 0, 0};
+        configureClassified(dlg, InfilMethod::None, true);
+        if (QTest::currentTestFailed())
+            return;
+        child<QPushButton>(dlg, "meshAssignApply")->click();
+        QVERIFY(QTest::qWaitFor([&f] { return f.mesh.mesh().infilOverrides.size() == 3; }, 15000));
+
+        // A minimal .inp that receives the mesh sections the way a project save writes a mesh
+        // the GUI owns (replaceMeshSections), then is read back like a project open.
+        const QString inp = outputDir() + "/roundtrip.inp";
+        {
+            QFile file(inp);
+            QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Text));
+            file.write("[TITLE]\nround trip\n\n[OPTIONS]\nFLOW_UNITS CMS\n\n");
+        }
+        QString err;
+        QVERIFY2(InpMeshWriter::replaceMeshSections(inp, f.mesh.mesh(), f.mesh.edgeBCs(), &err),
+                 qPrintable(err));
+        const InpMeshReadResult back = InpMeshReader::read(inp);
+        QVERIFY2(back.hasMesh, qPrintable(back.errorMsg));
+        QCOMPARE(back.mesh.infilOverrides.size(), 3);
+        const InfilRow h = hortonRow();
+        for (int cell : {0, 1}) {
+            QVERIFY2(back.mesh.infilOverrides.contains(cell), qPrintable(QString::number(cell)));
+            QCOMPARE(back.mesh.infilOverrides[cell].method, InfilMethod::Horton);
+            QCOMPARE(back.mesh.infilOverrides[cell].p[0], h.p[0]);
+        }
+        QVERIFY(back.mesh.infilOverrides.contains(2) && back.mesh.infilOverrides[2].isNone());
+    }
+
+    /*! The Key cell's editor is a combobox over the field's distinct values, spelled as the
+     *  worker keys them, and nothing else. */
+    void keyCombo_offersSourceValuesOnly()
+    {
+        Fixture f;
+        QVERIFY(f.open());
+        MeshAttributeAssignDialog dlg(&f.mesh, &f.canvas, nullptr, S::Source::Vector,
+                                      QStringLiteral("m"));
+        configureClassified(dlg, InfilMethod::None, true);
+        if (QTest::currentTestFailed())
+            return;
+        QVERIFY2(waitForKeyValues(dlg, QStringLiteral("3 distinct")),
+                 qPrintable(child<QLabel>(dlg, "meshAssignKeyValues")->text()));
+        auto *table = child<QTableWidget>(dlg, "meshAssignLookupTable");
+        table->openPersistentEditor(table->item(1, kColKey1));
+        auto *combo = table->findChild<QComboBox *>(QStringLiteral("meshAssignKeyEditor"));
+        QVERIFY2(combo, "the Key cell did not open a combobox");
+        QStringList offered;
+        for (int i = 0; i < combo->count(); ++i)
+            offered << combo->itemData(i).toString();
+        QCOMPARE(offered, (QStringList{"LAWN", "ROAD", "WATER"}));
+        QCOMPARE(combo->currentData().toString(), QStringLiteral("LAWN"));
+        QVERIFY(child<QPushButton>(dlg, "meshAssignLookupFill")->isVisibleTo(&dlg));
+        snapshot(dlg, "key_combo_open");
+        table->closePersistentEditor(table->item(1, kColKey1));
+        QCOMPARE(table->item(1, kColKey1)->text(), QStringLiteral("LAWN"));
+    }
+
+    /*! "Use selected features only" narrows the offered keys to the selected features'. */
+    void keyCombo_selectedOnlyNarrowsValues()
+    {
+        Fixture f;
+        QVERIFY(f.open());
+        const qint64 lawn = fidOf(f.path, QStringLiteral("LAWN"));
+        const qint64 road = fidOf(f.path, QStringLiteral("ROAD"));
+        QVERIFY(lawn >= 0 && road >= 0);
+        f.classes->setSelectedFeatureIds({lawn, road});
+        MeshAttributeAssignDialog dlg(&f.mesh, &f.canvas, nullptr, S::Source::Vector,
+                                      QStringLiteral("m"));
+        configureClassifiedSource(dlg);
+        if (QTest::currentTestFailed())
+            return;
+        QVERIFY(waitForKeyValues(dlg, QStringLiteral("3 distinct")));
+        child<QCheckBox>(dlg, "meshAssignSelectedOnly")->setChecked(true);
+        QVERIFY2(waitForKeyValues(dlg, QStringLiteral("2 distinct")),
+                 qPrintable(child<QLabel>(dlg, "meshAssignKeyValues")->text()));
+        auto *table = child<QTableWidget>(dlg, "meshAssignLookupTable");
+        table->openPersistentEditor(table->item(1, kColKey1));
+        auto *combo = table->findChild<QComboBox *>(QStringLiteral("meshAssignKeyEditor"));
+        QVERIFY(combo);
+        QStringList offered;
+        for (int i = 0; i < combo->count(); ++i)
+            offered << combo->itemData(i).toString();
+        QCOMPARE(offered, (QStringList{"LAWN", "ROAD"}));
+        table->closePersistentEditor(table->item(1, kColKey1));
+    }
+
+    /*! A raster's keys come from an exact scan of the band — a single-pixel class and a class
+     *  named by the raster attribute table are both listed; nodata is not. */
+    void keyCombo_rasterUsesExactIntegerScan()
+    {
+        const QString raster = writeClassRaster(outputDir() + "/classes.tif");
+        QVERIFY(!raster.isEmpty());
+        const openswmmvis::assignment::KeyValues keys =
+            openswmmvis::assignment::listRasterKeys(raster, 1);
+        QVERIFY2(keys.error.isEmpty(), qPrintable(keys.error));
+        QVERIFY(!keys.truncated);
+        QCOMPARE(keys.values, (QStringList{"1", "2", "7"}));
+        QCOMPARE(keys.labels.value(QStringLiteral("7")), QStringLiteral("Residential"));
+        QVERIFY(!keys.labels.contains(QStringLiteral("1")));
+        const openswmmvis::assignment::KeyValues none =
+            openswmmvis::assignment::listRasterKeys(raster, 2);
+        QVERIFY(!none.error.isEmpty());
+    }
+
+    /*! A key the source lacks (typed, or loaded from a CSV) stays in the table, flagged. */
+    void keyCombo_csvKeysAbsentFromSourceStayFlagged()
+    {
+        Fixture f;
+        QVERIFY(f.open());
+        MeshAttributeAssignDialog dlg(&f.mesh, &f.canvas, nullptr, S::Source::Vector,
+                                      QStringLiteral("m"));
+        configureClassified(dlg, InfilMethod::None, true);
+        if (QTest::currentTestFailed())
+            return;
+        QVERIFY(waitForKeyValues(dlg, QStringLiteral("3 distinct")));
+        auto *table = child<QTableWidget>(dlg, "meshAssignLookupTable");
+        constexpr int kUnknownRole = Qt::UserRole + 1;
+        QVERIFY(!table->item(1, kColKey1)->data(kUnknownRole).toBool());
+        table->item(2, kColKey1)->setText(QStringLiteral("FOREST"));
+        QVERIFY2(table->item(2, kColKey1)->data(kUnknownRole).toBool(),
+                 "a key the source lacks must be flagged");
+        QVERIFY(table->item(2, kColKey1)->toolTip().contains(QStringLiteral("Not present")));
+        QCOMPARE(table->rowCount(), 3); // kept, not dropped
+        // A lowercase spelling of a real key is still a match (the worker compares that way).
+        table->item(2, kColKey1)->setText(QStringLiteral("road"));
+        QVERIFY(!table->item(2, kColKey1)->data(kUnknownRole).toBool());
+        snapshot(dlg, "key_unknown_flag");
+    }
+
+    /*! Above the cap the enumeration stops, reports truncation, and the dialog types keys. */
+    void keyCombo_fallsBackToTextAboveCap()
+    {
+        Fixture f;
+        QVERIFY(f.open());
+        S::Job job;
+        job.source = S::Source::Vector;
+        job.vectorPath = f.path;
+        job.vectorLayerName = QStringLiteral("classes");
+        const openswmmvis::assignment::KeyValues keys =
+            openswmmvis::assignment::listVectorKeys(job, QStringLiteral("LU"), 2);
+        QVERIFY2(keys.error.isEmpty(), qPrintable(keys.error));
+        QVERIFY(keys.truncated);
+        QCOMPARE(keys.values.size(), 2);
+        const openswmmvis::assignment::KeyValues missing =
+            openswmmvis::assignment::listVectorKeys(job, QStringLiteral("NOPE"), 2);
+        QVERIFY(missing.error.contains(QStringLiteral("NOPE")));
+    }
+
+    /*! A new row takes the first value no row lists; "Add Rows for Every Value" lists the rest. */
+    void keyCombo_newRowDefaultsToFirstUnusedValue()
+    {
+        Fixture f;
+        QVERIFY(f.open());
+        MeshAttributeAssignDialog dlg(&f.mesh, &f.canvas, nullptr, S::Source::Vector,
+                                      QStringLiteral("m"));
+        configureClassifiedSource(dlg);
+        if (QTest::currentTestFailed())
+            return;
+        QVERIFY(waitForKeyValues(dlg, QStringLiteral("3 distinct")));
+        auto *table = child<QTableWidget>(dlg, "meshAssignLookupTable");
+        QCOMPARE(table->rowCount(), 2); // the seeded empty class row predates the values
+        child<QPushButton>(dlg, "meshAssignLookupAdd")->click();
+        QCOMPARE(table->item(2, kColKey1)->text(), QStringLiteral("LAWN"));
+        child<QPushButton>(dlg, "meshAssignLookupFill")->click();
+        QCOMPARE(table->rowCount(), 4);
+        QStringList keys;
+        for (int row = 1; row < table->rowCount(); ++row)
+            keys << table->item(row, kColKey1)->text();
+        keys.sort();
+        QCOMPARE(keys, (QStringList{"LAWN", "ROAD", "WATER"}));
+        QVERIFY(child<QLabel>(dlg, "meshAssignStatus")
+                    ->text()
+                    .startsWith(QStringLiteral("Added 1 row")));
+        child<QPushButton>(dlg, "meshAssignLookupFill")->click(); // nothing left to add
+        QCOMPARE(table->rowCount(), 4);
+    }
+
+    /*! Every key the sampling worker resolves is one the enumeration offered: the combo can
+     *  only list what will match. */
+    void providerKeysMatchWorkerKeys()
+    {
+        Fixture f;
+        QVERIFY(f.open());
+        S::Job job;
+        job.mode = S::Mode::ClassifiedInfil;
+        job.source = S::Source::Vector;
+        job.sampling = S::Sampling::Centroid;
+        job.vectorPath = f.path;
+        job.vectorLayerName = QStringLiteral("classes");
+        job.keyField1 = QStringLiteral("LU");
+        const MeshResult &m = f.mesh.mesh();
+        for (int t = 0; t < m.triangles.size(); ++t) {
+            const MeshTriangle &tri = m.triangles[t];
+            job.triangles.append(t);
+            job.centroids.append(
+                (m.vertices[tri.v0].xy + m.vertices[tri.v1].xy + m.vertices[tri.v2].xy) / 3.0);
+        }
+        job.table.applyFallback = true; // every cell resolves, so every key is reported
+        const S::SampleResult r = openswmmvis::assignment::sampleMeshAssignment(job);
+        QVERIFY2(r.error.isEmpty(), qPrintable(r.error));
+        QCOMPARE(r.keys.size(), 4);
+        const openswmmvis::assignment::KeyValues keys =
+            openswmmvis::assignment::listVectorKeys(job, QStringLiteral("LU"));
+        for (const QString &k : r.keys)
+            QVERIFY2(keys.values.contains(k), qPrintable(k));
     }
 
     /*! "Leave unchanged" for unmatched keys: the WATER cell is not touched, the preview

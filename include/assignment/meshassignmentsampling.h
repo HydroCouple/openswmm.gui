@@ -11,6 +11,7 @@
 #define OPENSWMMVIS_MESHASSIGNMENTSAMPLING_H
 #include "mesh/meshinfil.h"
 #include "mesh/naturalnbinterpolator.h"
+#include <QHash>
 #include <QMap>
 #include <QPointF>
 #include <QSet>
@@ -157,5 +158,40 @@ MeshAssignmentSampling::
  */
 void runMeshAssignmentSampling(QPromise<MeshAssignmentSampling::SampleResult> &promise,
                                MeshAssignmentSampling::Job job);
+
+/*! \brief A categorical raster value spelled the way a lookup table key spells it (the worker's
+ *  own formatting: nearest integer; empty for a nonfinite value). */
+QString rasterKeyText(double v);
+
+/*! \brief The distinct key values a classified source carries, for the lookup table's key
+ *  combos: every string is formatted exactly as the sampling worker formats the key, so a value
+ *  picked here matches the cell it came from. */
+struct KeyValues {
+    QStringList values;             ///< Distinct keys, sorted case-insensitively.
+    QHash<QString, QString> labels; ///< Display name per key, when the source names its classes.
+    bool truncated = false;         ///< More than the cap: the list is incomplete.
+    QString error;                  ///< Non-empty when the source could not be read.
+};
+
+/*! \brief Above this many distinct values a source is not categorical enough for a combo. */
+constexpr int kKeyValueCap = 2000;
+
+/*! \brief Distinct values of @p field in the job's vector source (path, layer, attribute filter
+ *  and selected-features filter as the worker applies them). Stops after @p cap values with
+ *  truncated set; @p cancelled is polled every 1000 features. */
+KeyValues listVectorKeys(const MeshAssignmentSampling::Job &job, const QString &field,
+                         int cap = kKeyValueCap, const std::function<bool()> &cancelled = {});
+
+/*! \brief Distinct integer classes of @p band in the raster at @p rasterPath, read block by block
+ *  (nodata skipped), exactly as the worker keys them; class names come from the band's raster
+ *  attribute table when it has one. @p cancelled is polled every block. */
+KeyValues listRasterKeys(const QString &rasterPath, int band, int cap = kKeyValueCap,
+                         const std::function<bool()> &cancelled = {});
+
+/*! \brief QtConcurrent entry points for the two enumerations: the promise carries cancellation
+ *  and receives the one result. */
+void runListVectorKeys(QPromise<KeyValues> &promise, MeshAssignmentSampling::Job job, QString field,
+                       int cap);
+void runListRasterKeys(QPromise<KeyValues> &promise, QString rasterPath, int band, int cap);
 }
 #endif

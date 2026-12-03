@@ -820,7 +820,7 @@ public:
      * @param[in] triIdx Original zero-based cell index, including quads.
      * @param[in] row Whole per-cell authoring override in project infiltration units, copied without method/numeric/ownership validation.
      * @return False invalid cell, true matching existing override or after insertion.
-     * @note Effective change bumps attribute revision, queues legend refresh and emits cell attribute/repaint. Bypasses surfaceInfiltrationEditable() UI policy and does not refresh engine-resolved ownership immediately.
+     * @note Effective change bumps attribute revision, queues legend refresh and emits cell attribute/repaint. Bypasses surfaceInfiltrationEditable() UI policy (which only refuses aquifer-owned cells) and does not refresh engine-resolved ownership immediately.
      */
     bool applyMeshTriangleInfil(int triIdx, const mesh::InfilRow &row);
     /**
@@ -852,9 +852,18 @@ public:
                                  const QHash<int, mesh::InfilRow> &overrides);
     /**
      * @param[in] cell Original cell index queried against available ownership preview.
-     * @return True for owner1Surface bank, missing preview or any out-of-range index (including negative); false for other resolved owners. This is UI policy, not cell-index validation or apply-method enforcement.
+     * @return False only for an aquifer-owned cell (owner 2), where the engine computes
+     * infiltration and ignores per-cell rows; true for the surface bank (1), for infiltration Off
+     * (0: rows are kept, not used this run), a missing preview or any out-of-range index. This is
+     * UI policy, not cell-index validation or apply-method enforcement.
      */
     bool surfaceInfiltrationEditable(int cell) const;
+    /**
+     * @param[in] cell Original cell index queried against available ownership preview.
+     * @return True when the engine reports owner 0: [2D_OPTIONS] INFILTRATION is Off, so authored
+     * rows are kept but not used this run. False for a missing preview or an out-of-range index.
+     */
+    bool surfaceInfiltrationOff(int cell) const;
 
     /*! \brief Erase the per-cell infiltration override, so the cell resolves
      *  through its region tag / the '*' default again.

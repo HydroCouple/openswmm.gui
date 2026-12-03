@@ -353,6 +353,15 @@ public:
          */
     [[nodiscard]] QSet<long long> selectedFeatureIds() const;
 
+    /*!
+     * @brief The layer CRS → canvas CRS transformation this layer uses to draw, built or reused
+     * for @p canvasSRS; null when the file declares no CRS (its coordinates are taken to be in
+     * the canvas CRS) or when there is no canvas CRS. Borrowed; valid until the canvas CRS
+     * changes. GUI thread only, like every OGR access on the layer.
+     */
+    [[nodiscard]] OGRCoordinateTransformation *
+    layerToCanvasTransform(const SpatialReferenceSystem *canvasSRS) const;
+
     /**
          * @brief Replace selection state and request item reconstruction.
          * @param[in] ids Raw feature IDs copied without source lookup/validation.

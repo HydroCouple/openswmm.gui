@@ -21,6 +21,7 @@
         <file alias="PlaybackLive">images/playback_live.svg</file>
         <file alias="PlaybackWindow">images/playback_window.svg</file>
         <file alias="WheelClose">images/wheel_close.svg</file>
+        <file alias="SelectByLocation">images/select_by_location.svg</file>
         <file alias="SkipBack">images/skip_back.svg</file>
         <file alias="SkipForward">images/skip_forward.svg</file>
         <file alias="Stop">images/stop.svg</file>

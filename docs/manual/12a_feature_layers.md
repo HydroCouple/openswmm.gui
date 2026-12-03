@@ -168,4 +168,5 @@ GeoPackage. Removing a map layer and deleting its features are different actions
 - \ref manual_layers — GIS sources and layer management
 - \ref manual_crs — coordinate systems and transformations
 - \ref manual_2d_mesh — mesh domains; breaklines; regions; corridors and assignments
+- \ref manual_selection — Select by Location: select model objects or mesh cells from drawn features
 - \ref manual_projects — project storage and portability

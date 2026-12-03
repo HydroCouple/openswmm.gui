@@ -38,6 +38,9 @@ void SelectionManager::select(const QSet<SWMMObjectRef> &refs, Mode mode)
     case Subtract:
         next.subtract(refs);
         break;
+    case Intersect:
+        next.intersect(refs);
+        break;
     case Toggle:
         for (const SWMMObjectRef &r : refs) {
             if (next.contains(r))

@@ -24,6 +24,7 @@ private slots:
     void addMode();
     void toggleMode();
     void subtractMode();
+    void intersectMode();
     void clearEmpties();
     void noopWhenSetUnchanged();
     void signalPayloadCarriesAddedAndRemoved();
@@ -170,6 +171,22 @@ void TestSelectionManager::subtractMode()
     // Only J1 remains; subtracting non-members is fine.
     QCOMPARE(m.size(), 1);
     QVERIFY(m.contains(N("J1")));
+}
+
+/**
+ * @brief Require Intersect to keep only the current refs the operand also names, and an
+ * operand with nothing in common to clear the selection.
+ */
+void TestSelectionManager::intersectMode()
+{
+    SelectionManager m;
+    m.select(set({N("J1"), N("J2"), L("C1")}), SelectionManager::Replace);
+    m.select(set({N("J2"), L("C1"), S("X1")}), SelectionManager::Intersect);
+    QCOMPARE(m.size(), 2);
+    QVERIFY(m.contains(N("J2")) && m.contains(L("C1")));
+    QVERIFY(!m.contains(S("X1"))); // never selected, so not added
+    m.select(set({S("X1")}), SelectionManager::Intersect);
+    QVERIFY(m.isEmpty());
 }
 
 /**
