@@ -23,6 +23,7 @@
 #include "mesh/meshcellgeom.h"
 #include "mesh/meshcellparams.h"
 #include "mesh/meshcellstats.h"
+#include "render/meshcellattributes.h"
 #include "mesh/meshobjectref.h"
 
 #include "map/mapextent.h"
@@ -72,6 +73,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <functional>
 #include <limits>
 
 // ---------------------------------------------------------------------------
@@ -356,8 +358,20 @@ public:
             if (std::isfinite(floor) && fillColorRange.second > floor)
                 fillRampStart = std::max(fillRampStart, floor);
         }
+        // Quantile / natural-breaks / std-dev edges need the data; the strided
+        // sample is capped, so this stays cheap even on a huge mesh.
+        const bool fillEdgesNeedSamples =
+            fillClassified && (fillScheme.method() == OpenSWMM::Render::BinMethod::Quantile ||
+                               fillScheme.method() == OpenSWMM::Render::BinMethod::NaturalBreaks ||
+                               fillScheme.method() == OpenSWMM::Render::BinMethod::StdDev);
         const QVector<double> fillClassEdges =
-            fillClassified ? fillScheme.levelEdges(cMin, cMax, {}) : QVector<double>{};
+            fillClassified
+                ? fillScheme.levelEdges(cMin, cMax,
+                                        fillEdgesNeedSamples
+                                            ? (attrMode ? m_layer->cellAttributeSamples(attrKey)
+                                                        : m_layer->elevationSamples())
+                                            : QVector<double>{})
+                : QVector<double>{};
 
         // \p ca — the class color's own alpha (255 for continuous ramps and
         // the flat fill): a fully transparent classified class must vanish.
@@ -387,7 +401,10 @@ public:
                     cg = nc.green();
                     cb = nc.blue();
                 } else if (catMode) {
-                    const QColor cc = fillStyleQ->categoryColorForValue(int(std::lround(cVal)));
+                    const int category = int(std::lround(cVal));
+                    if (!fillStyleQ->categoryVisible(category))
+                        return false; // a hidden category is not painted
+                    const QColor cc = fillStyleQ->categoryColorForValue(category);
                     cr = cc.red();
                     cg = cc.green();
                     cb = cc.blue();
@@ -2149,33 +2166,50 @@ void SWMM2DMeshLayer::refreshSublayerLegendInputs()
 
     if (m_meshFillSublayer) {
         const auto *st = m_meshFillSublayer->fillStyle();
+        const QByteArray key = st ? st->colorByAttributeKey() : QByteArray();
         bool hasData = true;
-        if (st && !st->colorsByElevation()) {
-            double lo = 0.0, hi = 0.0;
-            hasData = cellAttributeRange(st->colorByAttributeKey(), &lo, &hi);
-        }
+        double lo = 0.0, hi = 0.0;
+        if (st && !st->colorsByElevation())
+            hasData = cellAttributeRange(key, &lo, &hi);
         m_meshFillSublayer->setAttributeHasData(hasData);
 
-        // Categorical fill (the infiltration method): the legend emits one row
-        // per value actually present, so the model has to supply that set —
-        // legendSymbolItems() is const and context-free. cellAttributeValues()
-        // was just primed for this very key by cellAttributeRange() above, so
-        // the scan runs over a warm cache.
+        // The legend and the style panel are const and context-free, so the
+        // model supplies what they list: the categories actually present (one
+        // row each, with cell counts) for a categorical attribute, or the
+        // observed span and a strided sample (quantile / natural-breaks edges)
+        // for a numeric one. cellAttributeValues() was just primed for this key
+        // by cellAttributeRange() above, so the scans run over a warm cache.
         QVector<int> present;
+        QHash<int, int> counts;
+        QStringList names;
         if (st && st->colorsByCategory()) {
-            const QVector<float> &vals = cellAttributeValues(st->colorByAttributeKey());
-            QSet<int> seen;
-            for (float f : vals)
-                if (std::isfinite(f))
-                    seen.insert(int(std::lround(f)));
-            present = QVector<int>(seen.cbegin(), seen.cend());
+            const QVector<float> &vals = cellAttributeValues(key);
+            for (int i = 0; i < vals.size(); ++i) {
+                // One count per CELL: a quad is two fan entries with the same cell.
+                if (i > 0 && m_sceneTris[i].cell == m_sceneTris[i - 1].cell)
+                    continue;
+                if (std::isfinite(vals[i]))
+                    counts[int(std::lround(vals[i]))] += 1;
+            }
+            present = QVector<int>(counts.keyBegin(), counts.keyEnd());
             std::sort(present.begin(), present.end());
+            names = cellAttributeCategoryNames(key);
+            m_meshFillSublayer->setAttributeRange(0.0, 0.0, false);
+            m_meshFillSublayer->setAttributeSamples({});
+        } else if (st && st->colorsByElevation()) {
+            const bool hasElev = !m_sceneTris.isEmpty() && std::isfinite(zMin()) &&
+                                 std::isfinite(zMax()) && zMax() >= zMin();
+            m_meshFillSublayer->setAttributeRange(zMin(), zMax(), hasElev);
+            m_meshFillSublayer->setAttributeSamples(hasElev ? elevationSamples()
+                                                            : QVector<double>{});
+        } else if (st) {
+            m_meshFillSublayer->setAttributeRange(lo, hi, hasData);
+            m_meshFillSublayer->setAttributeSamples(hasData ? cellAttributeSamples(key)
+                                                            : QVector<double>{});
         }
         m_meshFillSublayer->setCategoriesPresent(present);
-        m_meshFillSublayer->setCategoryNames(
-            st && st->colorByAttribute() == OpenSWMM::Render::MeshFillStyle::CellAttribute::Tag
-                ? cellTagCategories()
-                : QStringList());
+        m_meshFillSublayer->setCategoryNames(names);
+        m_meshFillSublayer->setCategoryCounts(counts);
 
         if (auto *us = UnitSystem::instance())
             m_meshFillSublayer->setDepthUnitLabel(us->depthLabel());
@@ -2202,23 +2236,34 @@ const QVector<float> &SWMM2DMeshLayer::cellAttributeValues(const QByteArray &key
     m_attrCacheMin = 0.0;
     m_attrCacheMax = 0.0;
 
-    // R7: the cell TAG as categories (index into cellTagCategories()).
-    if (key == "tag") {
-        const QStringList tags = cellTagCategories();
+    // The value of one cell, for every catalog key: a registry parameter, a
+    // derived cell-table column (Area, Vertices, coupledCount) or a collected
+    // string category (tag, ownership text, …), where category i is index i of
+    // cellAttributeCategoryNames(key) and an empty text is NaN.
+    std::function<double(int)> valueOf;
+    const double nan = std::numeric_limits<double>::quiet_NaN();
+    if (isCollectedCategoryKey(key)) {
+        const QStringList names = cellAttributeCategoryNames(key);
         QHash<QString, int> index;
-        for (int i = 0; i < tags.size(); ++i)
-            index.insert(tags[i], i);
-        m_attrCacheVals.reserve(m_sceneTris.size());
-        for (const SceneTri &st : m_sceneTris) {
-            const int i = index.value(m_mesh.triangles[st.cell].tag, -1);
-            m_attrCacheVals.append(i < 0 ? std::numeric_limits<float>::quiet_NaN() : float(i));
-        }
-        m_attrCacheHasData = !tags.isEmpty();
-        m_attrCacheMax = std::max(0, int(tags.size()) - 1);
-        return m_attrCacheVals;
-    }
-    if (!mesh::cellParamSpec(key))
+        for (int i = 0; i < names.size(); ++i)
+            index.insert(names[i], i);
+        valueOf = [this, key, index, nan](int cell) {
+            const int i = index.value(cellCategoryText(key, cell), -1);
+            return i < 0 ? nan : double(i);
+        };
+    } else if (key == "Area") {
+        valueOf = [this](int cell) { return mesh::triangleArea(m_mesh, cell); };
+    } else if (key == "coupledCount") {
+        QHash<int, int> counts;
+        for (const mesh::CellCoupling &c : m_mesh.cellCouplings)
+            if (c.tri >= 0 && !c.nodeId.isEmpty())
+                counts[c.tri] += 1;
+        valueOf = [counts](int cell) { return double(counts.value(cell, 0)); };
+    } else if (mesh::cellParamSpec(key)) {
+        valueOf = [this, key](int cell) { return mesh::cellParamValue(m_mesh, cell, key); };
+    } else {
         return m_attrCacheVals; // unknown key
+    }
 
     // Parallel to m_sceneTris — the sub-triangle fan, which skips degenerate
     // cells and holds two entries per quad. Each fan entry carries its
@@ -2230,13 +2275,16 @@ const QVector<float> &SWMM2DMeshLayer::cellAttributeValues(const QByteArray &key
     double hi = -std::numeric_limits<double>::max();
 
     for (const SceneTri &st : m_sceneTris) {
-        const double v = mesh::cellParamValue(m_mesh, st.cell, key);
-        m_attrCacheVals.append(float(v));
+        // The range is taken from the stored float, not the double it came
+        // from: the renderer compares the float against the range, and a
+        // double minimum would leave its own smallest cell below the range.
+        const float v = float(valueOf(st.cell));
+        m_attrCacheVals.append(v);
         if (std::isfinite(v)) {
-            if (v < lo)
-                lo = v;
-            if (v > hi)
-                hi = v;
+            if (double(v) < lo)
+                lo = double(v);
+            if (double(v) > hi)
+                hi = double(v);
             m_attrCacheHasData = true;
         }
     }
@@ -2257,6 +2305,50 @@ QStringList SWMM2DMeshLayer::cellTagCategories() const
     QStringList tags(seen.cbegin(), seen.cend());
     tags.sort();
     return tags;
+}
+
+bool SWMM2DMeshLayer::isCollectedCategoryKey(const QByteArray &key)
+{
+    return key == "tag" || key == "Vertices" || key == "ownerSource" || key == "infilOrigin" ||
+           key == "infilDestination";
+}
+
+QString SWMM2DMeshLayer::cellCategoryText(const QByteArray &key, int cell) const
+{
+    if (cell < 0 || cell >= m_mesh.triangles.size())
+        return {};
+    if (key == "tag")
+        return m_mesh.triangles[cell].tag;
+    if (key == "Vertices")
+        return m_mesh.triangles[cell].vertexCount() == 4 ? tr("Quad") : tr("Triangle");
+    if (key == "ownerSource")
+        return OpenSWMM::Render::cellOwnerSourceText(m_mesh, cell);
+    if (key == "infilOrigin")
+        return OpenSWMM::Render::cellInfilOriginText(m_mesh, cell);
+    if (key == "infilDestination")
+        return OpenSWMM::Render::cellInfilDestinationText(m_mesh, cell);
+    return {};
+}
+
+QStringList SWMM2DMeshLayer::cellAttributeCategoryNames(const QByteArray &key) const
+{
+    if (const mesh::CellParamSpec *spec = mesh::cellParamSpec(key))
+        return spec->kind == mesh::CellParamSpec::Kind::Enum ? spec->enumLabels : QStringList();
+    if (key == "tag")
+        return cellTagCategories();
+    if (key == "Vertices")
+        return {tr("Triangle"), tr("Quad")}; // fixed order: 0 = triangle, 1 = quad
+    if (!isCollectedCategoryKey(key))
+        return {};
+    QSet<QString> seen;
+    for (int cell = 0; cell < m_mesh.triangles.size(); ++cell) {
+        const QString text = cellCategoryText(key, cell);
+        if (!text.isEmpty())
+            seen.insert(text);
+    }
+    QStringList names(seen.cbegin(), seen.cend());
+    names.sort();
+    return names;
 }
 
 bool SWMM2DMeshLayer::cellAttributeRange(const QByteArray &key, double *vMin, double *vMax) const
@@ -3441,8 +3533,7 @@ void SWMM2DMeshLayer::buildRuleListLazy() const
          [self, optionalColor] {
              const auto *st = self->m_meshFillSublayer->fillStyle();
              const auto &sc = st->scheme();
-             return Props{{QStringLiteral("attribute"),
-                           QString::fromLatin1(MeshFillStyle::attributeKey(st->colorByAttribute()))},
+             return Props{{QStringLiteral("attribute"), st->colorByAttribute()},
                           {QStringLiteral("lowColor"), sc.lowColor()},
                           {QStringLiteral("highColor"), sc.highColor()},
                           {QStringLiteral("minValue"), sc.rangeMin()},
@@ -3455,8 +3546,7 @@ void SWMM2DMeshLayer::buildRuleListLazy() const
              auto *st = self->m_meshFillSublayer->fillStyle();
              if (key == QLatin1String("attribute")) {
                  // The cell attribute the fill colors by (elevation, mannings, initDepth, …).
-                 st->setColorByAttribute(
-                     MeshFillStyle::attributeFromKey(v.toString().trimmed().toLatin1()));
+                 st->setColorByAttributeKey(v.toString().trimmed().toUtf8());
                  return;
              }
              auto sc = st->scheme();

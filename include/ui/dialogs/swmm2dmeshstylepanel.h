@@ -10,7 +10,7 @@
  *         which bundled display toggles, terrain fill, hillshade, contour
  *         lines, and filled bands into a single page while the sublayers
  *         underneath were already distinct. Tabs:
- *           Terrain Fill · Elevation Bands · Elevation Isolines ·
+ *           Cell Fill · Elevation Bands · Elevation Isolines ·
  *           Mesh Edges · Mesh Vertices · Boundary Conditions ·
  *           Coupled Nodes
  *         Every control writes live into the owning sublayer / its style
@@ -48,7 +48,7 @@ public:
 
 private:
     /**
-     * @brief Build the live terrain attribute/no-data/category classification and sun-lighting
+     * @brief Build the live cell-fill attribute/no-data/classification-or-category, labels and sun-lighting
      * page.
      * Uses mesh elevation samples/range for classification, degree-valued azimuth/altitude and
      * dimensionless exaggeration/shadow controls; callbacks keep sliders/thumb in sync.

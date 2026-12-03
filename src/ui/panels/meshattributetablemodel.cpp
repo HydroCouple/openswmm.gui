@@ -21,6 +21,7 @@
 #include "mesh/meshcellgeom.h"
 #include "mesh/meshcellparams.h"
 #include "mesh/meshcellstats.h"
+#include "render/meshcellattributes.h"
 #include "mesh/meshinfil.h"
 #include "mesh/meshobjectref.h"
 #include "ui/properties/dataobjectref.h"
@@ -1253,16 +1254,17 @@ QVariant MeshAttributeTableModel::data(const QModelIndex &index, int role) const
             return corners.join(QStringLiteral(", "));
         }
         if (spec.key == QLatin1String("ownerSource"))
-            return m.infiltrationSource.value(row);
+            return OpenSWMM::Render::cellOwnerSourceText(m, row);
         if (spec.key == QLatin1String("infilOrigin") ||
             spec.key == QLatin1String("infilDestination")) {
-            const auto resolved = mesh::resolveInfil(m, row);
-            if (resolved.provenance == mesh::InfilProvenance::None)
+            // Shared with the mesh layer's cell-data categories (render/meshcellattributes.h),
+            // so the fill legend and this column always carry the same text.
+            const QString text = spec.key == QLatin1String("infilDestination")
+                                     ? OpenSWMM::Render::cellInfilDestinationText(m, row)
+                                     : OpenSWMM::Render::cellInfilOriginText(m, row);
+            if (text.isEmpty())
                 return missing(tr("No surface infiltration assignment."));
-            if (spec.key == QLatin1String("infilDestination"))
-                return mesh::infilDestLabel(resolved.row.dest);
-            return resolved.isOverride() ? tr("Cell override")
-                                         : tr("Inherited from %1").arg(resolved.sourceTag);
+            return text;
         }
         // Per-cell parameter: unset reads back as the registry default, which
         // is what the engine would use; engine-pending keys have no value.

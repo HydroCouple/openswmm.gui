@@ -385,7 +385,7 @@ private slots:
         SWMM2DMeshLayer layer(squareMesh(), "nodata.2dm"); // Manning's n unset: no data
         showOnly(layer, {layer.meshFillSublayer()});
         auto *st = layer.meshFillSublayer()->fillStyle();
-        st->setColorByAttribute(MeshFillStyle::CellAttribute::Mannings);
+        st->setColorByAttributeKey("mannings");
         const QColor first(10, 200, 10), second(200, 10, 10);
         st->setNoDataColor(first);
         MeshRenderer renderer;
@@ -671,7 +671,7 @@ private slots:
         SWMM2DMeshLayer layer(mesh, "fill-below.2dm");
         showOnly(layer, {layer.meshFillSublayer()});
         auto *st = layer.meshFillSublayer()->fillStyle();
-        st->setColorByAttribute(MeshFillStyle::CellAttribute::Mannings);
+        st->setColorByAttributeKey("mannings");
         auto sc = st->scheme();
         sc.setMode(ClassificationScheme::ClassMode::Continuous);
         sc.setUseCustomRange(true);
@@ -804,13 +804,15 @@ private slots:
             SymbolStyleAdapter::createFor(ruleNamed(mesh.ruleList(), "Mesh fill")));
         auto *ramp = qobject_cast<RasterColorRampSymbolStyleAdapter *>(adapter.get());
         QVERIFY(ramp);
+        // The classification belongs to the attribute (each one remembers its
+        // own), so the rule picks the attribute before editing its scheme.
+        ramp->setAttribute("mannings");
         ramp->setUseLogScale(true);
         ramp->setBelowMinColor(QColor(0, 220, 0));
-        ramp->setAttribute("mannings");
         auto *fill = mesh.meshFillSublayer()->fillStyle();
         QVERIFY(fill->scheme().logScale());
         QCOMPARE(fill->scheme().belowColor(), QColor(0, 220, 0));
-        QCOMPARE(fill->colorByAttribute(), MeshFillStyle::CellAttribute::Mannings);
+        QCOMPARE(fill->colorByAttributeKey(), QByteArray("mannings"));
         ramp->setBelowMinColor(QColor(0, 0, 0, 0)); // transparent: none
         QVERIFY(!fill->scheme().belowColor().isValid());
 
@@ -902,15 +904,19 @@ private slots:
         QCOMPARE(rows.last().label, "> " + sc.formatValue(3));
         QCOMPARE(colourOf(rows.last()), QColor(200, 0, 0));
 
-        // Mesh fill (automatic range): a summary row plus the below row.
+        // Mesh fill (automatic range, pushed by the layer): six ramp samples
+        // plus the below row, which names the range minimum.
         SWMM2DMeshLayer mesh(squareMesh(), "legend-outside.2dm");
         auto *fill = mesh.meshFillSublayer()->fillStyle();
         auto fillScheme = fill->scheme();
         fillScheme.setBelowColor(QColor(0, 200, 0));
         fill->setScheme(fillScheme);
         const auto fillRows = mesh.meshFillSublayer()->legendSymbolItems();
-        QCOMPARE(int(fillRows.size()), 2);
-        QCOMPARE(fillRows.first().label, QStringLiteral("Below range"));
+        QCOMPARE(int(fillRows.size()), 7);
+        QVERIFY2(fillRows.first().label.endsWith("< " + fillScheme.formatValue(mesh.zMin())),
+                 qPrintable(fillRows.first().label));
+        QVERIFY(fillRows.first().classKey.isEmpty());
+        QCOMPARE(colourOf(fillRows.first()), QColor(0, 200, 0));
         QCOMPARE(fillRows.first().sublayerId, mesh.meshFillSublayer()->id());
 
         // Mesh bands: the above row last.

@@ -262,11 +262,9 @@ private slots:
         SWMM2DMeshLayer mesh{geometry(), QStringLiteral("tags.2dm")};
         auto *fill = mesh.meshFillSublayer();
         auto *style = fill->fillStyle();
-        style->setColorByAttribute(OpenSWMM::Render::MeshFillStyle::CellAttribute::Tag);
+        style->setColorByAttributeKey("tag");
         QVERIFY(style->colorsByCategory());
-        QCOMPARE(OpenSWMM::Render::MeshFillStyle::attributeKey(
-                     OpenSWMM::Render::MeshFillStyle::CellAttribute::Tag),
-                 QByteArray("tag"));
+        QCOMPARE(style->colorByAttributeKey(), QByteArray("tag"));
         QCOMPARE(mesh.cellTagCategories(), (QStringList{"LAWN", "PAD"}));
         const auto &values = mesh.cellAttributeValues("tag");
         QCOMPARE(values.size(), 4);

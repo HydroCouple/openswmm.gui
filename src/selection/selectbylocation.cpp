@@ -546,6 +546,7 @@ SelectByLocationResult SelectByLocationEngine::run(const SelectByLocationSnapsho
     }
 
     QVector<std::shared_ptr<OGRGeometry>> targetGeoms(snap.targets.size());
+    QVector<std::shared_ptr<OGRGeometry>> targetCentroids(snap.targets.size());
     QVector<bool> matched(snap.targets.size(), false);
     const int total = int(snap.targets.size());
     int tests = 0;
@@ -575,6 +576,18 @@ SelectByLocationResult SelectByLocationEngine::run(const SelectByLocationSnapsho
             case Query::Predicate::Within:
                 hit = contains(prepared, sourceGeom.get(), tg);
                 break;
+            case Query::Predicate::CentroidWithin: {
+                // A cell or link straddling the source's edge counts only when its
+                // center is inside; a point target is its own centroid.
+                if (!targetCentroids[i]) {
+                    auto centroid = std::make_shared<OGRPoint>();
+                    if (tg->Centroid(centroid.get()) == OGRERR_NONE && !centroid->IsEmpty())
+                        targetCentroids[i] = centroid;
+                }
+                hit = targetCentroids[i] &&
+                      contains(prepared, sourceGeom.get(), targetCentroids[i].get());
+                break;
+            }
             case Query::Predicate::Contains:
                 hit = tg->Contains(sourceGeom.get());
                 break;

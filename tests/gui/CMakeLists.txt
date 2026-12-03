@@ -926,6 +926,9 @@ add_swmmvis_gui_test(test_2d_sublayers
     ${CMAKE_SOURCE_DIR}/src/render/symbolstyle.cpp
     ${CMAKE_SOURCE_DIR}/src/render/legendsymbolitem.cpp
     ${CMAKE_SOURCE_DIR}/src/render/sublayers/meshfillsublayer.cpp
+    # MeshFillStyle resolves its attribute through the cell-data catalog.
+    ${CMAKE_SOURCE_DIR}/src/render/meshcellattributes.cpp
+    ${CMAKE_SOURCE_DIR}/include/render/meshcellattributes.h
     ${CMAKE_SOURCE_DIR}/src/render/sublayers/meshedgesublayer.cpp
     ${CMAKE_SOURCE_DIR}/src/render/sublayers/velocityvectorsublayer.cpp
     ${CMAKE_SOURCE_DIR}/src/render/sublayers/isolinesublayer.cpp
@@ -5291,6 +5294,19 @@ add_swmmvis_gui_test(test_2dstyle_render_gaps
 swmmvis_link_full_app_deps(test_2dstyle_render_gaps)
 target_compile_definitions(test_2dstyle_render_gaps PRIVATE
     SWMMVIS_STYLE_GAPS_OUTPUT="${CMAKE_SOURCE_DIR}/tests/output/style_render_gaps_2026-11-13")
+
+# Mesh cell-data styling (workplans/MESH_CELL_DATA_STYLING_AND_CENTROID_RELATION_2026-12-03.md):
+# the attribute catalog mirrors the cell table, category overrides and hidden categories reach
+# the renderer, quantile edges use the attribute's samples, the legend lists the fill rows,
+# cell labels appear at close zoom, and the Cell Fill tab writes the style.
+add_swmmvis_gui_test(test_meshcellstyling
+    test_meshcellstyling.cpp
+    ${SWMMVIS_TEST_SOURCES}
+    ${SWMMVIS_TEST_EXTRA_SOURCES}
+)
+swmmvis_link_full_app_deps(test_meshcellstyling)
+set_property(TEST test_meshcellstyling APPEND PROPERTY ENVIRONMENT
+    "SWMMVIS_MESH_CELL_STYLING_OUTPUT=${CMAKE_SOURCE_DIR}/tests/gui/data/output_meshcellstyling")
 
 # Review E-05 (workplans/GUI_COMPREHENSIVE_REVIEW_2026-11-12.md): renaming a
 # pollutant must keep the co-pollutant links that name it through the next

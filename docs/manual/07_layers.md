@@ -456,7 +456,7 @@ its own visibility and its own symbology: **Junctions**, **Outfalls**,
 the tree, or from the kind row's context menu. Results layers expose the same
 kind structure for the objects they carry.
 
-2D mesh and 2D results layers instead expose *display sublayers* — terrain fill,
+2D mesh and 2D results layers instead expose *display sublayers* — cell fill,
 elevation bands, isolines, mesh edges, mesh vertices, boundary conditions,
 coupled nodes for a mesh; depth fills, contour bands, isolines and velocity
 vectors for results. Each is independently visible, reorderable and styleable

@@ -117,6 +117,14 @@ private slots:
      *
      */
     void meshFill_default_names_terrain_ramp();
+    /** @brief The pre-catalog JSON key still loads; an unknown key falls back to elevation. */
+    void meshFill_legacyJsonKeyLoads();
+    /** @brief Switching attribute A -> B -> A restores A's classes, palette and overrides. */
+    void meshFill_switchRestoresRememberedStyle();
+    /** @brief Category color/label overrides and hidden categories round-trip and resolve. */
+    void meshFill_categoryOverridesAndHidden();
+    /** @brief Categorical legend rows follow the present categories, labels and hidden set. */
+    void meshFill_categoryLegendRows();
 
     // MeshEdge (static)
     /**
@@ -298,12 +306,162 @@ void Test2DSublayers::meshFill_json_roundTrip()
     a.setFillColor(QColor(123, 45, 67, 200));
     a.setHillshadeStrength(0.7);
     a.setUseElevationRamp(false);
+    // A categorical attribute with overrides, then a numeric one with labels on:
+    // both bundles must survive the trip (the active one top-level, the other
+    // under "perAttribute").
+    a.setColorByAttributeKey("tag");
+    a.setCategoryPalette(QStringLiteral("Plotly"));
+    a.setCategoryColor(1, QColor(1, 2, 3));
+    a.setCategoryLabel(1, QStringLiteral("Lawn"));
+    a.setCategoryHidden(2, true);
+    a.setColorByAttributeKey("mannings");
+    a.setShowLabels(true);
+    a.setLabelDecimals(4);
+    a.setLabelFontPt(12);
+    a.setLabelColor(QColor(9, 8, 7));
+    a.setLabelHalo(false);
+    a.setNoDataColor(QColor(4, 5, 6, 7));
 
     MeshFillStyle b;
     b.fromJson(a.toJson());
     QCOMPARE(b.fillColor(), QColor(123, 45, 67, 200));
     QCOMPARE(b.hillshadeStrength(), 0.7);
     QCOMPARE(b.useElevationRamp(), false);
+    QCOMPARE(b.colorByAttributeKey(), QByteArray("mannings"));
+    QCOMPARE(b.noDataColor(), QColor(4, 5, 6, 7));
+    QVERIFY(b.showLabels());
+    QCOMPARE(b.labelDecimals(), 4);
+    QCOMPARE(b.labelFontPt(), 12);
+    QCOMPARE(b.labelColor(), QColor(9, 8, 7));
+    QVERIFY(!b.labelHalo());
+    QVERIFY(b.rememberedAttributeKeys().contains(QByteArray("tag")));
+
+    b.setColorByAttributeKey("tag");
+    QCOMPARE(b.categoryPalette(), QStringLiteral("Plotly"));
+    QCOMPARE(b.categoryColorOverride(1), QColor(1, 2, 3));
+    QCOMPARE(b.categoryLabel(1, QStringLiteral("x")), QStringLiteral("Lawn"));
+    QVERIFY(!b.categoryVisible(2));
+    QVERIFY(b.categoryVisible(1));
+}
+
+void Test2DSublayers::meshFill_legacyJsonKeyLoads()
+{
+    MeshFillStyle st;
+    QJsonObject legacy;
+    legacy.insert(QStringLiteral("colorByAttribute"), QStringLiteral("mannings"));
+    st.fromJson(legacy);
+    QCOMPARE(st.colorByAttributeKey(), QByteArray("mannings"));
+    QVERIFY(!st.colorsByElevation());
+    QVERIFY(!st.colorsByCategory());
+
+    QJsonObject unknown;
+    unknown.insert(QStringLiteral("colorByAttribute"), QStringLiteral("no.such.key"));
+    st.fromJson(unknown);
+    QCOMPARE(st.colorByAttributeKey(), QByteArray("elevation"));
+    QVERIFY(st.colorsByElevation());
+
+    // The elevation default keeps the Terrain ramp; a numeric attribute starts on Viridis.
+    QCOMPARE(st.scheme().rampName(), QStringLiteral("Terrain"));
+    st.setColorByAttributeKey("mannings");
+    QCOMPARE(st.scheme().rampName(), QStringLiteral("Viridis"));
+}
+
+void Test2DSublayers::meshFill_switchRestoresRememberedStyle()
+{
+    MeshFillStyle st;
+    const quint64 rev0 = st.revision();
+    st.setColorByAttributeKey("mannings");
+    QVERIFY(st.revision() > rev0);
+    auto sc = st.scheme();
+    sc.setMode(ClassificationScheme::ClassMode::Classified);
+    sc.setClassCount(7);
+    sc.setUseCustomRange(true);
+    sc.setRangeMin(.01);
+    sc.setRangeMax(.09);
+    st.setScheme(sc);
+    st.setShowLabels(true);
+
+    st.setColorByAttributeKey("infil.method");
+    QVERIFY(st.colorsByCategory());
+    st.setCategoryColor(0, QColor(10, 20, 30));
+    st.setCategoryHidden(1, true);
+    // Label settings carry over to the new attribute's default bundle.
+    QVERIFY(st.showLabels());
+
+    st.setColorByAttributeKey("mannings");
+    QCOMPARE(st.scheme().mode(), ClassificationScheme::ClassMode::Classified);
+    QCOMPARE(st.scheme().classCount(), 7);
+    QVERIFY(st.scheme().useCustomRange());
+    QCOMPARE(st.scheme().rangeMax(), .09);
+    QVERIFY(st.categoryColors().isEmpty());
+    QVERIFY(st.hiddenCategories().isEmpty());
+
+    st.setColorByAttributeKey("infil.method");
+    QCOMPARE(st.categoryColorOverride(0), QColor(10, 20, 30));
+    QVERIFY(!st.categoryVisible(1));
+
+    // Same key again: no churn.
+    const quint64 rev1 = st.revision();
+    st.setColorByAttributeKey("infil.method");
+    QCOMPARE(st.revision(), rev1);
+    st.setColorByAttributeKey(QByteArray());
+    QCOMPARE(st.colorByAttributeKey(), QByteArray("infil.method"));
+}
+
+void Test2DSublayers::meshFill_categoryOverridesAndHidden()
+{
+    MeshFillStyle st;
+    st.setColorByAttributeKey("tag");
+    const QColor palette0 = st.categoryColorForValue(0);
+    const QColor palette1 = st.categoryColorForValue(1);
+    QVERIFY(palette0 != palette1);
+
+    st.setCategoryColor(0, QColor(200, 0, 0));
+    QCOMPARE(st.categoryColorForValue(0), QColor(200, 0, 0));
+    QCOMPARE(st.categoryColorForValue(1), palette1);
+    st.setCategoryColor(0, QColor()); // invalid clears the override
+    QCOMPARE(st.categoryColorForValue(0), palette0);
+    st.setCategoryColor(1, QColor(0, 0, 200));
+    st.resetCategoryColors();
+    QCOMPARE(st.categoryColorForValue(1), palette1);
+
+    QCOMPARE(st.categoryLabel(3, QStringLiteral("fallback")), QStringLiteral("fallback"));
+    st.setCategoryLabel(3, QStringLiteral("Roof"));
+    QCOMPARE(st.categoryLabel(3, QStringLiteral("fallback")), QStringLiteral("Roof"));
+    st.setCategoryLabel(3, QString());
+    QCOMPARE(st.categoryLabel(3, QStringLiteral("fallback")), QStringLiteral("fallback"));
+
+    QSignalSpy spy(&st, &SublayerStyle::styleChanged);
+    st.setCategoryHidden(2, true);
+    QVERIFY(!st.categoryVisible(2));
+    st.setCategoryHidden(2, true); // already hidden: silent
+    st.setCategoryHidden(2, false);
+    QVERIFY(st.categoryVisible(2));
+    QCOMPARE(spy.count(), 2);
+}
+
+void Test2DSublayers::meshFill_categoryLegendRows()
+{
+    MeshFillSublayer s(QStringLiteral("m"));
+    auto *st = s.fillStyle();
+    st->setColorByAttributeKey("tag");
+    s.setCategoryNames({QStringLiteral("LAWN"), QStringLiteral("PAD"), QStringLiteral("ROOF")});
+    s.setCategoriesPresent({0, 2});
+    s.setAttributeHasData(true);
+    st->setCategoryLabel(2, QStringLiteral("Rooftops"));
+
+    auto rows = s.legendSymbolItems();
+    QCOMPARE(rows.size(), 2);
+    QCOMPARE(rows[0].label, QStringLiteral("LAWN"));
+    QCOMPARE(rows[1].label, QStringLiteral("Rooftops"));
+    QCOMPARE(rows[0].sublayerId, QStringLiteral("m"));
+    QCOMPARE(rows[0].sortIndex, 0);
+    QCOMPARE(rows[1].sortIndex, 2);
+
+    st->setCategoryHidden(0, true);
+    rows = s.legendSymbolItems();
+    QCOMPARE(rows.size(), 1);
+    QCOMPARE(rows[0].label, QStringLiteral("Rooftops"));
 }
 
 void Test2DSublayers::meshFill_legend_one_row()

@@ -15,9 +15,8 @@
 #include "ui/dialogs/swmm2dmeshstylepanel.h"
 
 #include "layers/swmm2dmeshlayer.h"
+#include "render/meshcellattributes.h"
 #include "mesh/meshbctype.h"
-#include "mesh/meshcellparams.h"
-#include "render/categoricalpalette.h"
 #include "render/sublayers/contourbandsublayer.h"
 #include "render/sublayers/couplednodesublayer.h"
 #include "render/sublayers/coupledcellsublayer.h"
@@ -32,6 +31,7 @@
 #include "ui/widgets/classificationeditor.h"
 #include "ui/widgets/colorbutton.h"
 #include "ui/widgets/dashstylecombo.h"
+#include "ui/widgets/meshcategoryclasseditor.h"
 #include "ui/widgets/sunpositionthumb.h"
 
 #include <QCheckBox>
@@ -42,11 +42,11 @@
 #include <QGroupBox>
 #include <QHBoxLayout>
 #include <QLabel>
-#include <QMetaEnum>
 #include <QScrollArea>
 #include <QSignalBlocker>
 #include <QSlider>
 #include <QSpinBox>
+#include <QStackedWidget>
 #include <QTabWidget>
 #include <QVBoxLayout>
 
@@ -94,26 +94,6 @@ ClassificationEditor *makeMeshClassEditor(SWMM2DMeshLayer *layer,
     return new ClassificationEditor(binding, /*ownBinding=*/true, parent);
 }
 
-/*! Display label for a CellAttribute — the cell-parameter registry's own
- *  label where one exists; Elevation is the one non-registry source. */
-/**
- * @brief Resolve a mesh color-by-attribute UI label.
- * @param[in] a Attribute enum converted to its registry key unless Elevation.
- * @return Translated Bed elevation, registry label for a matching key, or Latin-1 key fallback.
- */
-QString cellAttributeLabel(MeshFillStyle::CellAttribute a)
-{
-    if (a == MeshFillStyle::CellAttribute::Elevation)
-        return QObject::tr("Bed elevation");
-    if (a == MeshFillStyle::CellAttribute::Tag)
-        return QObject::tr("Cell tag (categories)");
-    const QByteArray key = MeshFillStyle::attributeKey(a);
-    for (const auto &spec : mesh::cellParamSpecs())
-        if (spec.key == key)
-            return spec.label;
-    return QString::fromLatin1(key);
-}
-
 } // namespace
 
 Swmm2DMeshStylePanel::Swmm2DMeshStylePanel(SWMM2DMeshLayer *layer, QWidget *parent)
@@ -155,7 +135,7 @@ Swmm2DMeshStylePanel::Swmm2DMeshStylePanel(SWMM2DMeshLayer *layer, QWidget *pare
             tabs->setTabToolTip(idx, sub->id());
     };
 
-    addTab(buildTerrainFillTab(tabs), tr("&Terrain Fill"), m_layer->meshFillSublayer());
+    addTab(buildTerrainFillTab(tabs), tr("&Cell Fill"), m_layer->meshFillSublayer());
     addTab(buildBandTab(tabs), tr("Elevation &Bands"), m_layer->contourBandSublayer());
     addTab(buildIsolineTab(tabs), tr("Elevation &Isolines"), m_layer->isolineSublayer());
     addTab(buildMeshEdgeTab(tabs), tr("&Mesh Edges"), m_layer->meshEdgeSublayer());
@@ -167,10 +147,12 @@ Swmm2DMeshStylePanel::Swmm2DMeshStylePanel(SWMM2DMeshLayer *layer, QWidget *pare
            m_layer->groundwaterMarkerSublayer());
 }
 
-// ─── Terrain fill (ramp + attribute coloring + hillshade) ──────────────────
+// ─── Cell fill (attribute coloring + classification + labels + hillshade) ──
 
 QWidget *Swmm2DMeshStylePanel::buildTerrainFillTab(QWidget *parent)
 {
+    using OpenSWMM::Render::MeshCellAttribute;
+
     auto *page = new QWidget(parent);
     auto *lay = new QVBoxLayout(page);
 
@@ -178,71 +160,158 @@ QWidget *Swmm2DMeshStylePanel::buildTerrainFillTab(QWidget *parent)
     MeshFillStyle *st = sub ? sub->fillStyle() : nullptr;
     auto *L = m_layer.data();
 
-    lay->addWidget(makeSublayerHeader(page, sub, tr("Show terrain fill")));
+    lay->addWidget(makeSublayerHeader(page, sub, tr("Show cell fill")));
 
     if (st) {
         // ── Color by attribute ─────────────────────────────────────────
-        // Bed elevation is the default; any registry cell parameter
-        // (Manning's n, init depth, infiltration …) can drive the fill.
-        // Previously colorByAttribute / noDataColor / categoryPalette had
-        // no UI at all.
+        // Every value column of the cell attribute table can drive the
+        // fill; the style remembers a classification (or category table)
+        // per attribute, so switching back restores what was set up.
         auto *attrBox = new QGroupBox(tr("Color by"), page);
         auto *attrForm = new QFormLayout(attrBox);
 
         auto *attr = new QComboBox(attrBox);
-        const QMetaEnum me = QMetaEnum::fromType<MeshFillStyle::CellAttribute>();
-        for (int i = 0; i < me.keyCount(); ++i) {
-            const auto a = MeshFillStyle::CellAttribute(me.value(i));
-            attr->addItem(cellAttributeLabel(a), me.value(i));
+        attr->setObjectName(QStringLiteral("meshFillAttribute"));
+        attr->setAccessibleName(tr("Color by attribute"));
+        for (const MeshCellAttribute &a : OpenSWMM::Render::meshCellAttributes()) {
+            attr->addItem(a.label, QString::fromUtf8(a.key));
+            const int row = attr->count() - 1;
+            QString tip = a.tooltip;
+            if (!a.live) {
+                if (!tip.isEmpty())
+                    tip += QLatin1Char('\n');
+                tip += tr("No data yet: the engine does not write this parameter. Cells "
+                          "paint with the no-data color.");
+            }
+            if (!tip.isEmpty())
+                attr->setItemData(row, tip, Qt::ToolTipRole);
         }
-        attr->setCurrentIndex(attr->findData(int(st->colorByAttribute())));
+        attr->setCurrentIndex(attr->findData(st->colorByAttribute()));
         attr->setMinimumWidth(kComboMinWidthPx);
         attrForm->addRow(tr("&Attribute:"), attr);
 
         auto *noData = new ColorButton(attrBox);
+        noData->setObjectName(QStringLiteral("meshFillNoDataColor"));
+        noData->setAccessibleName(tr("No-data color"));
         noData->setShowAlpha(true);
         noData->setColor(st->noDataColor());
         noData->setToolTip(tr("Color for cells whose selected attribute is "
                               "unset (no data)."));
         attrForm->addRow(tr("No-data color:"), noData);
-
-        auto *palette = new QComboBox(attrBox);
-        palette->addItems(CategoricalPalette::builtinNames());
-        {
-            const int pi = palette->findText(st->categoryPalette(), Qt::MatchFixedString);
-            palette->setCurrentIndex(pi >= 0 ? pi : 0);
-        }
-        palette->setMinimumWidth(kComboMinWidthPx);
-        palette->setToolTip(tr("Palette for categorical attributes (the "
-                               "infiltration method)."));
-        attrForm->addRow(tr("Category palette:"), palette);
         lay->addWidget(attrBox);
 
-        /**
-         * @brief Enable the palette chooser exactly when the borrowed fill style uses categorical
-         * colors. Takes no arguments and returns no value; writes only control enabled state.
-         */
-        auto applyCategorical = [st, palette]() { palette->setEnabled(st->colorsByCategory()); };
-        applyCategorical();
+        // ── Classification (numeric) / category table (categorical) ────
+        // The classification editor's sample and range providers read the
+        // fill's CURRENT attribute, so Auto-classify (quantile, natural
+        // breaks, std-dev) and the range hint follow the chosen column.
+        auto *binding = new SublayerSchemeBinding(
+            [st] { return st->scheme(); },
+            [st](const OpenSWMM::Render::ClassificationScheme &s) { st->setScheme(s); },
+            [L, st] {
+                return st->colorsByElevation() ? L->elevationSamples()
+                                               : L->cellAttributeSamples(st->colorByAttributeKey());
+            },
+            [L, st] {
+                if (st->colorsByElevation())
+                    return qMakePair(L->zMin(), L->zMax());
+                double lo = 0.0, hi = 0.0;
+                if (!L->cellAttributeRange(st->colorByAttributeKey(), &lo, &hi))
+                    return qMakePair(0.0, 0.0);
+                return qMakePair(lo, hi);
+            },
+            /*supportsContinuousMode=*/true,
+            /*supportsRangeModes=*/false);
+        auto *fillEditor = new ClassificationEditor(binding, /*ownBinding=*/true, page);
+        fillEditor->setObjectName(QStringLiteral("meshFillClassEditor"));
+        fillEditor->setOutsideRangeControlsVisible(true); // both fill renderers draw them
+
+        auto *catEditor = new MeshCategoryClassEditor(sub, page);
+        catEditor->setObjectName(QStringLiteral("meshFillCategoryEditor"));
+
+        // Unnamed on purpose: DialogLayoutWatcher restores the current index
+        // of NAMED stacks on first show, and this one follows the data.
+        auto *stack = new QStackedWidget(page);
+        stack->addWidget(fillEditor);
+        stack->addWidget(catEditor);
+        stack->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Maximum);
+        stack->setCurrentIndex(st->colorsByCategory() ? 1 : 0);
+        lay->addWidget(stack);
 
         connect(attr, qOverload<int>(&QComboBox::currentIndexChanged), this,
-                [st, attr, applyCategorical](int idx) {
-                    st->setColorByAttribute(
-                        MeshFillStyle::CellAttribute(attr->itemData(idx).toInt()));
-                    applyCategorical();
+                [st, attr, fillEditor, catEditor, stack](int idx) {
+                    st->setColorByAttribute(attr->itemData(idx).toString());
+                    // The scheme object was swapped for the remembered one:
+                    // re-read it, then let the class rows follow the data.
+                    fillEditor->refresh();
+                    fillEditor->refreshFromData();
+                    catEditor->refresh();
+                    stack->setCurrentIndex(st->colorsByCategory() ? 1 : 0);
                 });
         connect(noData, &ColorButton::colorChanged, this,
                 [st](const QColor &c) { st->setNoDataColor(c); });
-        connect(palette, &QComboBox::currentTextChanged, this,
-                [st](const QString &name) { st->setCategoryPalette(name); });
 
-        // ── Classification (ramp / method / class table) ────────────────
-        auto *fillEditor = makeMeshClassEditor(
-            L, [st] { return st->scheme(); },
-            [st](const OpenSWMM::Render::ClassificationScheme &s) { st->setScheme(s); },
-            /*continuous=*/true, page);
-        fillEditor->setOutsideRangeControlsVisible(true); // both fill renderers draw them
-        lay->addWidget(fillEditor);
+        // ── Labels (value at the cell center) ──────────────────────────
+        auto *lblBox = new QGroupBox(tr("Labels"), page);
+        auto *lblForm = new QFormLayout(lblBox);
+
+        auto *showLabels = new QCheckBox(tr("Show &labels"), lblBox);
+        showLabels->setObjectName(QStringLiteral("meshFillShowLabels"));
+        showLabels->setAccessibleName(tr("Show cell labels"));
+        showLabels->setChecked(st->showLabels());
+        showLabels->setToolTip(tr("Draw the attribute's value (or category name) at the "
+                                  "center of every cell large enough to hold it. Hidden "
+                                  "when zoomed far out."));
+        lblForm->addRow(showLabels);
+
+        auto *decimals = makeSpin(lblBox, 0, 6, st->labelDecimals());
+        decimals->setObjectName(QStringLiteral("meshFillLabelDecimals"));
+        decimals->setAccessibleName(tr("Label decimals"));
+        lblForm->addRow(tr("&Decimals:"), decimals);
+
+        auto *fontPt = makeSpin(lblBox, 6, 24, st->labelFontPt());
+        fontPt->setObjectName(QStringLiteral("meshFillLabelFontPt"));
+        fontPt->setAccessibleName(tr("Label font size"));
+        fontPt->setSuffix(tr(" pt"));
+        lblForm->addRow(tr("&Font size:"), fontPt);
+
+        auto *lblColor = new ColorButton(lblBox);
+        lblColor->setObjectName(QStringLiteral("meshFillLabelColor"));
+        lblColor->setAccessibleName(tr("Label color"));
+        lblColor->setColor(st->labelColor());
+        lblForm->addRow(tr("Colo&r:"), lblColor);
+
+        auto *halo = new QCheckBox(tr("&Halo"), lblBox);
+        halo->setObjectName(QStringLiteral("meshFillLabelHalo"));
+        halo->setAccessibleName(tr("Label halo"));
+        halo->setChecked(st->labelHalo());
+        halo->setToolTip(tr("Light outline behind the text so it stays readable on any fill."));
+        lblForm->addRow(halo);
+        lay->addWidget(lblBox);
+
+        /**
+         * @brief Enable the label detail controls exactly while labels are shown.
+         * Takes no arguments and returns no value; writes only control enabled state.
+         */
+        auto applyLabelsEnabled = [st, decimals, fontPt, lblColor, halo] {
+            const bool on = st->showLabels();
+            decimals->setEnabled(on);
+            fontPt->setEnabled(on);
+            lblColor->setEnabled(on);
+            halo->setEnabled(on);
+        };
+        applyLabelsEnabled();
+
+        connect(showLabels, &QCheckBox::toggled, this, [st, applyLabelsEnabled](bool on) {
+            st->setShowLabels(on);
+            applyLabelsEnabled();
+        });
+        connect(decimals, qOverload<int>(&QSpinBox::valueChanged), this,
+                [st](int v) { st->setLabelDecimals(v); });
+        connect(fontPt, qOverload<int>(&QSpinBox::valueChanged), this,
+                [st](int v) { st->setLabelFontPt(v); });
+        connect(lblColor, &ColorButton::colorChanged, this,
+                [st](const QColor &c) { st->setLabelColor(c); });
+        connect(halo, &QCheckBox::toggled, this, [st](bool on) { st->setLabelHalo(on); });
 
         // ── Hillshade (sun lighting) ────────────────────────────────────
         // The sun parameters live on the LAYER's Q_PROPERTYs (the renderer

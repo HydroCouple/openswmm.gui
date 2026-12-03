@@ -58,10 +58,11 @@ struct SelectByLocationQuery {
         QString layerId; ///< Mesh or feature layer id; empty for the model kinds.
     };
     enum class Predicate {
-        Intersects,    ///< The target and a source feature share any point.
-        Within,        ///< The target lies entirely inside a source feature.
-        Contains,      ///< The target entirely contains a source feature.
-        WithinDistance ///< The target is within @ref distance of a source feature.
+        Intersects,     ///< The target and a source feature share any point.
+        Within,         ///< The target lies entirely inside a source feature.
+        CentroidWithin, ///< The target's centroid lies inside a source feature.
+        Contains,       ///< The target entirely contains a source feature.
+        WithinDistance  ///< The target is within @ref distance of a source feature.
     };
     enum class SourceKind { FeatureLayer, ModelObjects, MeshCells };
 

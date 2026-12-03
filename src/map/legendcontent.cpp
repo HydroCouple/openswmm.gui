@@ -63,6 +63,10 @@ QList<OpenSWMM::Render::LegendSymbolItem> legendItemsFor(OpenSWMMVisLayer *layer
         return rl->legendSymbolItems();
     if (auto *l = qobject_cast<SWMM2DResultsLayer *>(layer))
         return l->sublayerLegendItems();
+    // The mesh paints through its sublayers (cell fill classes or categories,
+    // edges, boundary conditions, …); its layer-level renderer is a placeholder.
+    if (auto *l = qobject_cast<SWMM2DMeshLayer *>(layer))
+        return ISublayerHost::aggregatedLegendSymbolItems(*l);
 
     if (auto *r = featureRendererFor(layer))
         return r->legendSymbolItems();

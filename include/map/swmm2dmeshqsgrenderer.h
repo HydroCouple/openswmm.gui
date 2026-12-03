@@ -182,6 +182,7 @@ private:
         QSGGeometryNode *edgeBc[6] = {}; // non-Wall BC types
         QSGGeometryNode *contour = nullptr;
         QSGNode *contourLabels = nullptr;
+        QSGNode *cellLabels = nullptr; // Pass 3c: cell value labels (MeshFillStyle::showLabels)
         QSGGeometryNode *nodeMark = nullptr;
         QSGGeometryNode *coupledMark = nullptr;
         QSGGeometryNode *coupledCellFill = nullptr;
@@ -228,6 +229,11 @@ private:
     mutable QHash<QString, QSGTexture *> m_labelTextureCache;
     /// Color and opacity the cached label textures were drawn with; a change empties the cache.
     QString m_labelTextureStyle;
+    // ── Cell-label texture cache (Pass 3c) ─────────────────────────────
+    // Keyed by the label text; drawn with the fill style's label color, font
+    // size, halo and the fill sublayer's opacity (m_cellLabelTextureStyle).
+    mutable QHash<QString, QSGTexture *> m_cellLabelTextureCache;
+    QString m_cellLabelTextureStyle;
 
     /**
      * @brief Call deleteLater on every cached nonnull label texture, then discard cache entries

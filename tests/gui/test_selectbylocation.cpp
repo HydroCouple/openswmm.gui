@@ -368,6 +368,43 @@ private slots:
         QCOMPARE(names(water, SWMMObjectRef::Subcatchment), (QSet<QString>{"S2"}));
     }
 
+    /*! Centroid within: the target's center must lie in a source feature, whatever its edges
+     *  do. A box over 200..1100 × -50..400 touches cells 0, 1 and 3 but holds only cell 1's
+     *  centroid (333, 167); for nodes it agrees with Within. */
+    void centroidWithin_selectsByCentroid()
+    {
+        Fixture f;
+        QVERIFY(f.open());
+        const QString boxPath = writeBoxes(outputDir() + "/centroid_box.gpkg",
+                                           {{"MID", 200, -50, 1100, 400}}, nullptr, nullptr);
+        QVERIFY(!boxPath.isEmpty());
+        auto *box = new GISVectorLayer(boxPath, QStringLiteral("classes")); // the OGR layer name
+        f.canvas.addLayer(box, false);
+        const auto run = [&](Predicate p) {
+            return f.run(f.query({Kind::Nodes, Kind::MeshCells}, p, SourceKind::FeatureLayer,
+                                 box->layerId(), false));
+        };
+        const SelectByLocationResult intersects = run(Predicate::Intersects);
+        QCOMPARE(cells(intersects), (QSet<int>{0, 1, 3}));
+        const SelectByLocationResult within = run(Predicate::Within);
+        QVERIFY2(cells(within).isEmpty(), "every touched cell crosses the box edge");
+        QCOMPARE(names(within, SWMMObjectRef::Node), (QSet<QString>{"J2"}));
+        const SelectByLocationResult centroid = run(Predicate::CentroidWithin);
+        QCOMPARE(cells(centroid), (QSet<int>{1}));
+        QCOMPARE(names(centroid, SWMMObjectRef::Node), (QSet<QString>{"J2"}));
+
+        SelectByLocationDialog dlg(&f.canvas, &f.selection, f.model.get(), nullptr);
+        auto *predicate = child<QComboBox>(dlg, "selectByLocationPredicate");
+        QVERIFY(predicate);
+        const int idx = predicate->findData(int(Predicate::CentroidWithin));
+        QVERIFY(idx >= 0);
+        QVERIFY2(predicate->itemText(idx).contains(QStringLiteral("centroid")),
+                 qPrintable(predicate->itemText(idx)));
+
+        f.canvas.takeLayer(f.canvas.layers().indexOf(box), false);
+        delete box;
+    }
+
     /*! Contains: the target must enclose a source feature (the pins). */
     void contains_targetContainsSource()
     {

@@ -123,6 +123,8 @@ void SelectByLocationDialog::buildUi()
     m_predicate->setAccessibleName(tr("Spatial relation"));
     m_predicate->addItem(tr("intersect a source feature"), int(Predicate::Intersects));
     m_predicate->addItem(tr("are within a source feature"), int(Predicate::Within));
+    m_predicate->addItem(tr("have their centroid in a source feature"),
+                         int(Predicate::CentroidWithin));
     m_predicate->addItem(tr("contain a source feature"), int(Predicate::Contains));
     m_predicate->addItem(tr("are within a distance of a source feature"),
                          int(Predicate::WithinDistance));

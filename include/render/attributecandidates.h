@@ -52,9 +52,9 @@ namespace OpenSWMM::Render::AttributeCandidates
  * NumCategories or unknown nonnegative values. Does not check whether results are loaded. */
 [[nodiscard]] QStringList resultsLayerNumeric(int kindOrdinal);
 
-// NB 2D mesh cells are deliberately absent here: MeshFillStyle exposes its
-// color source as a Q_ENUM (CellAttribute), so the generic property editor
-// builds the combo itself — the same mechanism dashPattern already uses.
+// NB 2D mesh cells are deliberately absent here: the mesh style panel builds
+// its "Color by" list from the cell-data catalog (render/meshcellattributes.h),
+// which mirrors the cell attribute table; MeshFillStyle stores the catalog key.
 
 } // namespace OpenSWMM::Render::AttributeCandidates
 

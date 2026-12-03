@@ -393,10 +393,11 @@ void setFlatColor(QSGGeometryNode *node, QColor c)
  *   facilities synchronously; no GPU texture creation or cache mutation. Empty/allocation-failed
  *   images have no separate error channel.
  */
-QImage rasteriseLabel(const QString &text, const QColor &color, double dpr, qreal opacity = 1.0)
+QImage rasteriseLabel(const QString &text, const QColor &color, double dpr, qreal opacity = 1.0,
+                      double fontPt = 9.0, bool halo = true)
 {
     QFont f;
-    f.setPointSizeF(9.0);
+    f.setPointSizeF(fontPt);
     f.setBold(true);
     const QFontMetricsF fm(f);
     const QRectF br = fm.boundingRect(text);
@@ -418,13 +419,15 @@ QImage rasteriseLabel(const QString &text, const QColor &color, double dpr, qrea
     QPainterPath path;
     path.addText(pad - br.left(), pad - br.top(), f, text);
 
-    QPen halo(QColor(255, 255, 255, 230));
-    halo.setWidthF(3.0);
-    halo.setJoinStyle(Qt::RoundJoin);
-    halo.setCapStyle(Qt::RoundCap);
-    p.setPen(halo);
-    p.setBrush(Qt::NoBrush);
-    p.drawPath(path);
+    if (halo) {
+        QPen haloPen(QColor(255, 255, 255, 230));
+        haloPen.setWidthF(3.0);
+        haloPen.setJoinStyle(Qt::RoundJoin);
+        haloPen.setCapStyle(Qt::RoundCap);
+        p.setPen(haloPen);
+        p.setBrush(Qt::NoBrush);
+        p.drawPath(path);
+    }
 
     // Fill the glyph with the user-configured color.
     p.setPen(Qt::NoPen);
@@ -457,6 +460,10 @@ void SWMM2DMeshQSGRenderer::clearLabelTextureCache()
         if (t)
             t->deleteLater();
     m_labelTextureCache.clear();
+    for (QSGTexture *t : std::as_const(m_cellLabelTextureCache))
+        if (t)
+            t->deleteLater();
+    m_cellLabelTextureCache.clear();
 }
 
 void SWMM2DMeshQSGRenderer::setLayer(SWMM2DMeshLayer *layer)
@@ -541,6 +548,8 @@ QSGNode *SWMM2DMeshQSGRenderer::updatePaintNode(QSGNode *oldNode, UpdatePaintNod
     //        m_nodes.coupledCellFill/Outline (direct node-to-cell footprints)
     //        m_nodes.gwMark    (Pass 5c: groundwater markers — GroundwaterMarkerSublayer)
     //        m_nodes.selTri/selEdge/selVert (§V selection overlay — cyan)
+    //        m_nodes.cellLabels (Pass 3c: cell value labels — MeshFillStyle::showLabels;
+    //                          last so they read over markers and the selection tint)
     //
     // Named member handles replace the old positional nextSibling() re-walk
     // (which silently static_cast a plain QSGNode to QSGGeometryNode on any
@@ -576,6 +585,7 @@ QSGNode *SWMM2DMeshQSGRenderer::updatePaintNode(QSGNode *oldNode, UpdatePaintNod
             m_nodes.edgeBc[i] = makeFlatNode(QColor(0, 0, 0, 0));
         m_nodes.contour = makeFlatNode(QColor(0x1a, 0x1a, 0x1a, 200));
         m_nodes.contourLabels = new QSGNode(); // parent for QSGSimpleTextureNode labels
+        m_nodes.cellLabels = new QSGNode();    // parent for the cell value labels
         m_nodes.nodeMark = makeColoredNode();
         m_nodes.coupledMark = makeColoredNode();
         m_nodes.coupledCellFill = makeFlatNode(Qt::transparent);
@@ -601,6 +611,9 @@ QSGNode *SWMM2DMeshQSGRenderer::updatePaintNode(QSGNode *oldNode, UpdatePaintNod
         root->appendChildNode(m_nodes.selTri);
         root->appendChildNode(m_nodes.selEdge);
         root->appendChildNode(m_nodes.selVert);
+        // Last on purpose: labels read over markers and the selection tint,
+        // and the passes before keep their sibling positions.
+        root->appendChildNode(m_nodes.cellLabels);
         m_sceneRoot = root;
     }
 
@@ -612,6 +625,7 @@ QSGNode *SWMM2DMeshQSGRenderer::updatePaintNode(QSGNode *oldNode, UpdatePaintNod
     QSGGeometryNode **edgeBcNode = m_nodes.edgeBc;
     QSGGeometryNode *contourNode = m_nodes.contour;
     QSGNode *contourLabels = m_nodes.contourLabels;
+    QSGNode *cellLabels = m_nodes.cellLabels;
     QSGGeometryNode *nodeMarkNode = m_nodes.nodeMark;
     QSGGeometryNode *coupledMarkNode = m_nodes.coupledMark;
     QSGGeometryNode *gwMarkNode = m_nodes.gwMark;
@@ -987,8 +1001,22 @@ QSGNode *SWMM2DMeshQSGRenderer::updatePaintNode(QSGNode *oldNode, UpdatePaintNod
                     if (std::isfinite(floor) && colorRange.second > floor)
                         rampStart = std::max(rampStart, floor);
                 }
+                // Quantile / natural-breaks / std-dev edges need the data. The
+                // strided sample is capped (200k) and this runs only on a static
+                // rebuild, so no memo is needed.
+                const bool edgesNeedSamples =
+                    schemeClassified &&
+                    (scheme.method() == OpenSWMM::Render::BinMethod::Quantile ||
+                     scheme.method() == OpenSWMM::Render::BinMethod::NaturalBreaks ||
+                     scheme.method() == OpenSWMM::Render::BinMethod::StdDev);
                 const QVector<double> classEdges =
-                    schemeClassified ? scheme.levelEdges(cMin, cMax, {}) : QVector<double>{};
+                    schemeClassified
+                        ? scheme.levelEdges(cMin, cMax,
+                                            edgesNeedSamples
+                                                ? (attrMode ? m_layer->cellAttributeSamples(attrKey)
+                                                            : m_layer->elevationSamples())
+                                                : QVector<double>{})
+                        : QVector<double>{};
 
                 // Per-class alpha (classified schemes only): a class color's
                 // own alpha scales the fill alpha so a fully transparent
@@ -1020,14 +1048,15 @@ QSGNode *SWMM2DMeshQSGRenderer::updatePaintNode(QSGNode *oldNode, UpdatePaintNod
                     // because switching attributes changes nothing else.
                     // ZMin/ZMax fields hold the *classification* range (cMin/
                     // cMax), which is the elevation span in elevation mode.
-                    // The categorical palette lives outside the scheme, so its
-                    // revision does not move when the user switches palettes —
-                    // fold the name in or the cache serves the old colors.
-                    // The no-data color is baked into cells without a value: fold it in too.
-                    const quint64 curRev =
-                        m_layer->geomRevision() ^ scheme.revision() ^ m_layer->attrRevision() ^
-                        (catMode ? quint64(qHash(fillStyle->categoryPalette())) : 0ull) ^
-                        (quint64(noDataColor.rgba()) << 17);
+                    // The style's own revision moves on every setter — palette,
+                    // a category override, a hidden category, a remembered-style
+                    // swap — so folding it in keeps the cache honest for all of
+                    // them. The no-data color is baked into cells without a
+                    // value: fold it in too.
+                    const quint64 curRev = m_layer->geomRevision() ^ scheme.revision() ^
+                                           m_layer->attrRevision() ^
+                                           (fillStyle ? (fillStyle->revision() << 1) : 0ull) ^
+                                           (quint64(noDataColor.rgba()) << 17);
                     const bool fillCacheHit = m_fillCacheValid && m_fillCacheRev == curRev &&
                                               m_fillCacheAttrKey == attrKey &&
                                               m_fillCacheZMin == cMin && m_fillCacheZMax == cMax &&
@@ -1080,6 +1109,9 @@ QSGNode *SWMM2DMeshQSGRenderer::updatePaintNode(QSGNode *oldNode, UpdatePaintNod
                     // Below the ramp: the scheme's below color when set, otherwise not drawn.
                     if (!catMode && cValOk &&
                         (!std::isfinite(cVal) || (cVal < rampStart && !belowColor.isValid())))
+                        return;
+                    // A hidden category is not painted.
+                    if (catMode && cValOk && !fillStyle->categoryVisible(int(std::lround(cVal))))
                         return;
                     quint32 packed = cacheSlot ? *cacheSlot : 0u;
                     if (packed == 0u) {
@@ -1706,6 +1738,153 @@ QSGNode *SWMM2DMeshQSGRenderer::updatePaintNode(QSGNode *oldNode, UpdatePaintNod
                 contourLabels->removeChildNode(c);
                 delete c;
             }
+        }
+
+        // ---- Pass 3c: cell value labels (MeshFillStyle::showLabels) --------
+        // The fill attribute's value — or category name — at each cell's
+        // center, largest cells first, only while a cell covers a readable
+        // area on screen and within a fixed budget: a label per cell of a
+        // 1M-cell mesh at full extent would be solid noise. Textures are
+        // cached by text and redrawn when the label style changes.
+        while (auto *c = cellLabels->firstChild()) {
+            cellLabels->removeChildNode(c);
+            delete c;
+        }
+        const bool wantCellLabels = fillVisible && fillStyle && fillStyle->showLabels() &&
+                                    lod.bucket != Qsg2DLodDecision::Far && window();
+        if (wantCellLabels) {
+            constexpr double kCellLabelMinAreaPx2 = 1600.0; // ~40 × 40 px on screen
+            constexpr int kMaxCellLabels = 400;
+            constexpr int kMaxCellLabelTextures = 2000;
+            const bool byElevation = fillStyle->colorsByElevation();
+            const bool byCategory = !byElevation && fillStyle->colorsByCategory();
+            const QVector<float> &labelVals =
+                byElevation ? kEmptyAttrVals
+                            : m_layer->cellAttributeValues(fillStyle->colorByAttributeKey());
+            const int decimals = fillStyle->labelDecimals();
+            const double dpr = window()->effectiveDevicePixelRatio();
+            const qreal labelOpacity = fillSub ? fillSub->opacity() : 1.0;
+            const QString labelStyle =
+                fillStyle->labelColor().name(QColor::HexArgb) + QLatin1Char('|') +
+                QString::number(fillStyle->labelFontPt()) + QLatin1Char('|') +
+                (fillStyle->labelHalo() ? QLatin1String("halo") : QLatin1String("plain")) +
+                QLatin1Char('|') + QString::number(labelOpacity);
+            if (labelStyle != m_cellLabelTextureStyle) {
+                // No label node holds a texture: they were all deleted above.
+                for (QSGTexture *t : std::as_const(m_cellLabelTextureCache))
+                    if (t)
+                        t->deleteLater();
+                m_cellLabelTextureCache.clear();
+                m_cellLabelTextureStyle = labelStyle;
+            }
+            const double pxArea = double(sx_r) * double(sx_r);
+            const double minAreaScene = pxArea > 0.0 ? kCellLabelMinAreaPx2 / pxArea
+                                                     : std::numeric_limits<double>::infinity();
+            const auto &native = m_layer->m_sceneTris;
+            const auto triArea = [](const SWMM2DMeshLayer::SceneTri &t) {
+                const double ux = t.b.x() - t.a.x(), uy = t.b.y() - t.a.y();
+                const double vx = t.c.x() - t.a.x(), vy = t.c.y() - t.a.y();
+                return 0.5 * std::abs(ux * vy - uy * vx);
+            };
+            QSet<int> labeled;
+            int budget = kMaxCellLabels;
+            // Largest cells first when the size-sorted index is ready (it is
+            // baked with the overview); otherwise walk the fan in order.
+            const QVector<int> &bySize = m_layer->m_trisBySizeDesc;
+            const bool sorted = bySize.size() == native.size();
+            for (int k = 0; k < native.size(); ++k) {
+                const int idx = sorted ? bySize[k] : k;
+                if (budget <= 0 || idx < 0 || idx >= native.size())
+                    break;
+                const auto &t = native[idx];
+                const double a1 = triArea(t);
+                // Sorted by sub-triangle area, descending: a cell is at most two
+                // of them, so once a half drops under half the threshold no
+                // whole cell below can reach it.
+                if (a1 < 0.5 * minAreaScene) {
+                    if (sorted)
+                        break;
+                    continue;
+                }
+                if (labeled.contains(t.cell))
+                    continue;
+                // A quad is this fan entry and its neighbor with the same cell.
+                int sib = -1;
+                if (idx + 1 < native.size() && native[idx + 1].cell == t.cell)
+                    sib = idx + 1;
+                else if (idx > 0 && native[idx - 1].cell == t.cell)
+                    sib = idx - 1;
+                const double a2 = sib >= 0 ? triArea(native[sib]) : 0.0;
+                if (a1 + a2 < minAreaScene)
+                    continue;
+                // Area-weighted center of the whole cell, in scene coordinates.
+                double cx = (t.a.x() + t.b.x() + t.c.x()) / 3.0 * a1;
+                double cy = (t.a.y() + t.b.y() + t.c.y()) / 3.0 * a1;
+                double zCell = double(t.zAvg);
+                if (sib >= 0) {
+                    const auto &u = native[sib];
+                    cx += (u.a.x() + u.b.x() + u.c.x()) / 3.0 * a2;
+                    cy += (u.a.y() + u.b.y() + u.c.y()) / 3.0 * a2;
+                    zCell = 0.5 * (zCell + double(u.zAvg));
+                }
+                cx /= (a1 + a2);
+                cy /= (a1 + a2);
+                if (cx < cullX0 || cx > cullX1 || cy < cullY0 || cy > cullY1)
+                    continue;
+
+                QString text;
+                if (byElevation) {
+                    if (!std::isfinite(zCell))
+                        continue;
+                    text = QString::number(zCell, 'f', decimals);
+                } else {
+                    if (idx >= labelVals.size() || !std::isfinite(labelVals[idx]))
+                        continue; // no value: nothing to say
+                    const double v = double(labelVals[idx]);
+                    if (byCategory) {
+                        const int category = int(std::lround(v));
+                        if (!fillStyle->categoryVisible(category))
+                            continue;
+                        text = fillStyle->categoryLabel(category,
+                                                        fillSub ? fillSub->categoryName(category)
+                                                                : QString::number(category));
+                    } else {
+                        text = QString::number(v, 'f', decimals);
+                    }
+                }
+                if (text.isEmpty())
+                    continue;
+                labeled.insert(t.cell);
+
+                QSGTexture *tex = m_cellLabelTextureCache.value(text, nullptr);
+                if (!tex) {
+                    // Textures referenced by this pass's nodes must outlive the
+                    // pass, so a full cache ends labeling rather than evicting.
+                    if (m_cellLabelTextureCache.size() >= kMaxCellLabelTextures)
+                        break;
+                    const QImage img =
+                        rasteriseLabel(text, fillStyle->labelColor(), dpr, labelOpacity,
+                                       double(fillStyle->labelFontPt()), fillStyle->labelHalo());
+                    tex =
+                        window()->createTextureFromImage(img, QQuickWindow::TextureHasAlphaChannel);
+                    if (tex)
+                        m_cellLabelTextureCache.insert(text, tex);
+                }
+                if (!tex)
+                    continue;
+                const QSizeF sz = tex->textureSize() / dpr;
+                const float w = float(sz.width()) * invView;
+                const float h = float(sz.height()) * invView;
+                auto *tn = new QSGSimpleTextureNode();
+                tn->setTexture(tex);
+                tn->setOwnsTexture(false); // cache owns it
+                tn->setRect(QRectF(cx - ox - 0.5 * w, cy - oy - 0.5 * h, w, h));
+                tn->setFiltering(QSGTexture::Linear);
+                cellLabels->appendChildNode(tn);
+                --budget;
+            }
+            if (statsOn)
+                stats.addPass(QStringLiteral("cellLabels"), qint64(kMaxCellLabels - budget), 0);
         }
 
         // ---- Pass 5: mesh-vertex markers (MeshNodeSublayer) + ------------

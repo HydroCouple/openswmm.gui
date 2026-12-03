@@ -293,6 +293,7 @@ set(
         include/render/sublayers/feature/featuresublayerstyle.h
         include/render/sublayers/feature/featuresublayer.h
         # Slice S5 — five 2D sublayer classes for the SWMM2DResultsLayer mix.
+        include/render/meshcellattributes.h
         include/render/sublayers/meshfillsublayer.h
         include/render/sublayers/meshedgesublayer.h
         include/render/sublayers/meshnodesublayer.h
@@ -899,6 +900,8 @@ set(
         # Color-swatch table cell shared by the classification editor and
         # the raster paletted class table.
         include/ui/widgets/colorcelldelegate.h
+        # Category class table of the mesh Cell Fill tab (show / color / value / label / count).
+        include/ui/widgets/meshcategoryclasseditor.h
         # Slice D1-a — ClassificationScheme property-grid cell editor + the
         # style-grid delegate factory (MESH_SUBLAYER_CLASSIFICATION_UI_PLAN).
         include/ui/widgets/classificationschemecelleditor.h
@@ -1201,6 +1204,8 @@ set(
         # the four legacy sublayer .cpps.
         src/render/sublayers/feature/featuresublayer.cpp
         # Slice S5 — five 2D sublayer .cpp impls.
+        # Cell-data catalog the mesh fill colors by (2026-12-03).
+        src/render/meshcellattributes.cpp
         src/render/sublayers/meshfillsublayer.cpp
         src/render/sublayers/meshedgesublayer.cpp
         src/render/sublayers/meshnodesublayer.cpp
@@ -1909,6 +1914,8 @@ set(
         # Slice US.1 — shared classification editor impl (UNIFIED_STYLING plan S1).
         src/ui/widgets/classificationeditor.cpp
         src/ui/widgets/colorcelldelegate.cpp
+        # Cell-data styling (2026-12-03) — category class table for the mesh cell fill.
+        src/ui/widgets/meshcategoryclasseditor.cpp
         # Slice D1-a — ClassificationScheme cell editor + style-grid delegate impl.
         src/ui/widgets/classificationschemecelleditor.cpp
         src/ui/widgets/stylepropertydelegate.cpp

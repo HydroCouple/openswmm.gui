@@ -129,6 +129,7 @@ GIS packages do. The dialog stays open, so you can run one query after another.
    |---|---|
    | **intersect** | shares any point with a source feature |
    | **are within** | lies entirely inside a source feature |
+   | **have their centroid in** | has its center inside a source feature; a cell or link that straddles the source's edge counts only when its center is inside, and a point is its own center |
    | **contain** | entirely contains a source feature |
    | **are within a distance of** | lies within the given distance of a source feature; the distance is in the map's units (degrees on a geographic map) |
 

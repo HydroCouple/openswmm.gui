@@ -726,7 +726,14 @@ the whole mesh or the current selection, in one undoable step.
 
 \figtodo{19_assign_cell_data.png, The Assign 2D Cell Data dialog in classified infiltration lookup mode}
 
-The dialog reads top to bottom as a sequence of choices; controls that do not
+The dialog has two resizable panels. The upper one holds the choices in two
+columns — **Source** and **Assign** on the left; **Sampling**, **Write as** and
+**Apply to** on the right — and the lower one holds the mode's table (the
+lookup table, or the parameters to fill), which takes any extra height when the
+dialog is enlarged. Drag the divider up to give the table more room (the
+choices then scroll), or drag the divider between the two columns to widen
+either side; the dialog remembers its size and both dividers. **One
+parameter** has no table, so the lower panel is hidden. Controls that do not
 apply to the chosen source or mode are hidden rather than grayed.
 
 **Source** — **Raster** (a loaded raster layer, or **Browse…** for a file) or
@@ -1266,12 +1273,51 @@ Runtime rain/quality, evaporation demand and paired infiltration also share the 
 ### Styling the mesh
 
 A mesh layer's appearance is edited in its style panel, which has one tab per
-sublayer: **Terrain Fill**, **Elevation Bands**, **Elevation Isolines**, **Mesh
+sublayer: **Cell Fill**, **Elevation Bands**, **Elevation Isolines**, **Mesh
 Edges**, **Mesh Vertices**, **Boundary Conditions** and **Coupled Nodes**.
 Right-clicking a sublayer in the Layers panel and choosing **Edit Sublayer
 Style…** opens the matching tab directly. See \ref manual_styling.
 
-\fig{19_mesh_style_panel.png, The 2D mesh style panel showing the terrain fill and isoline tabs}
+\fig{19_mesh_style_panel.png, The 2D mesh style panel showing the cell fill and isoline tabs}
+
+#### Visualizing cell data
+
+The **Cell Fill** tab colors the mesh by any value column of the cell attribute
+table, the way the 2D results layer colors by a result variable. **Color by ▸
+Attribute** lists bed elevation first, then the table's columns in order: area,
+vertex count, tag, coupled node count, every per-cell parameter in the registry
+(Manning's n, initial depth, the infiltration method and its parameters, surface
+and snow parameters), and the ownership, infiltration-assignment and
+infiltration-destination columns. Parameters the engine does not write yet are
+listed too; their cells paint with the **No-data color** until it does.
+
+- **Numeric attributes** use the classification editor. Its ramp, class count,
+  method and custom range work as for the results layer, and **Auto-classify**
+  (quantile, natural breaks, standard deviation) samples the chosen attribute's
+  own values, not the bed elevation.
+- **Categorical attributes** (tag, vertex count, infiltration method and other
+  enumerated parameters, ownership source, infiltration assignment and
+  destination) show one row per category present in the mesh with a **Show**
+  checkbox, a **Color** swatch (double-click to pick; the **Category palette**
+  colors the rest), the **Value**, an editable **Label** used by the legend and
+  the cell labels, and the number of **Cells**. **Reset Colors** drops the
+  picked colors. Unchecking **Show** leaves those cells unpainted, so the
+  layers underneath show through.
+- **Each attribute remembers its own setup.** Switching from Manning's n to the
+  tag and back restores the Manning's classes; the per-attribute styles are
+  saved with the project and in exported `.swmm-style.json` files, and
+  **Cancel** in the style dialog reverts them together.
+- **Labels** draws the attribute's value (or the category label) at the center
+  of every cell large enough to hold it, with **Decimals**, **Font size**,
+  **Color** and a **Halo** for contrast. Labels disappear as you zoom out; at
+  most a few hundred are drawn per view.
+
+The legend overlay and the Legend panel list the fill's classes (or a color
+ramp for a continuous attribute) and, for a categorical attribute, one row per
+visible category with its label. **Elevation Bands** and **Elevation Isolines**
+always follow the bed elevation.
+
+\figtodo{19_cell_fill_categories.png, The Cell Fill tab coloring the Bellinge mesh by infiltration method with the category table and the legend}
 
 ### Saving
 

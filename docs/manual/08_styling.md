@@ -310,7 +310,7 @@ sublayer.
 
 | Tab | Controls |
 |-----|----------|
-| **Terrain Fill** | **Color by** — attribute (bed elevation and any per-cell attribute), **No-data color**, **Category palette** for categorical attributes; the classification editor for the color mapping; a **Hillshade (sun lighting)** group with **Azimuth** (°), **Altitude** (°), **Vertical exaggeration** (×) and **Shadow floor**. |
+| **Cell Fill** | **Color by** — **Attribute** (bed elevation or any value column of the cell attribute table: tag, area, Manning's n, infiltration method, ownership source, …) and **No-data color**; for a numeric attribute the classification editor (its Auto-classify samples that attribute's values), for a categorical one a class table with **Show**, **Color**, **Value**, **Label** and **Cells** columns, a **Category palette** and **Reset Colors**; each attribute keeps its own classes, so switching back restores them; a **Labels** group (**Show labels**, **Decimals**, **Font size**, **Color**, **Halo**) draws the value or category name at the cell centers at close zoom; a **Hillshade (sun lighting)** group with **Azimuth** (°), **Altitude** (°), **Vertical exaggeration** (×) and **Shadow floor**. |
 | **Elevation Bands** | Classification editor plus **Interpolate band boundaries (marching triangles)** — on, class boundaries are interpolated through the triangles; off, each cell is flat-filled. |
 | **Elevation Isolines** | **Line count**, **Line color**, **Line width** (px), **Show elevation labels**. |
 | **Mesh Edges** | **Color**, **Width** (px), **Stroke style**, **Show edges at** (minimum on-screen pixels per cell before the wireframe appears); a **Slope emphasis** group with **Widen steep edges**, **Slope break**, **Wide width** and **Wide color**. |
@@ -325,7 +325,7 @@ enabled, steep edges use **Wide width** and **Wide color**. While the
 overrides the wireframe colors; turn that row off to use the **Mesh Edges**
 colors. The wireframe widths still come from **Mesh Edges**.
 
-\fig{08_mesh_style_panel.png, The 2D mesh style panel on the Terrain Fill tab with the hillshade group}
+\fig{08_mesh_style_panel.png, The 2D mesh style panel on the Cell Fill tab with the hillshade group}
 
 ### The 2D results style panel
 

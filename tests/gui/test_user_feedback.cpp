@@ -1372,7 +1372,7 @@ private slots:
         layer.setActiveMesh(true);
         layer.coupledNodeSublayer()->setVisible(true);
         auto *style = layer.meshFillSublayer()->fillStyle();
-        style->setColorByAttribute(OpenSWMM::Render::MeshFillStyle::CellAttribute::Mannings);
+        style->setColorByAttributeKey("mannings");
         style->setHillshadeStrength(0);
         auto scheme = style->scheme();
         scheme.setUseCustomRange(true);

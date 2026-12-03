@@ -1196,7 +1196,9 @@ public:
      *  skips degenerate triangles, so it is not the mesh triangle order).
      *  NaN marks an unset attribute. Cached; recomputed when the mesh
      *  geometry or attribute revision moves. Empty for an unknown key.
-     * @param[in] key Exact mesh::cellParamSpec registry key.
+     * @param[in] key A render/meshcellattributes.h catalog key: a registry parameter, a
+     *            derived cell-table column (Area, Vertices, coupledCount) or a collected
+     *            category (tag, ownerSource, infilOrigin, infilDestination).
      * @return Borrowed single-slot cache parallel to display fan triangles; quad cell values repeat twice. Unknown key empty, missing numeric values retained as NaN/other registry sentinel; range cache considers finite double originals before float narrowing.
      * @note Recomputed on key/geometry/attribute revision and can resolve inherited/ownership values. A later different-key call overwrites the same buffer; copy if retaining independently. No locking/notifications.
      */
@@ -1205,6 +1207,14 @@ public:
     /*! \brief Distinct non-empty cell tags, sorted: category i of the "tag" fill attribute
      *  (cellAttributeValues("tag") holds i per cell, NaN for an untagged cell). */
     [[nodiscard]] QStringList cellTagCategories() const;
+
+    /*! \brief Default names of the categories of a CATEGORICAL fill attribute (a
+     *  render/meshcellattributes.h catalog key): a registry enumeration's labels in value
+     *  order (value - spec.min), or the distinct texts present in the mesh, sorted, for the
+     *  collected columns (tag, ownership source, infiltration assignment/destination;
+     *  Vertices is the fixed pair Triangle, Quad). cellAttributeValues() holds the index
+     *  into this list per cell. Empty for a numeric or unknown key. */
+    [[nodiscard]] QStringList cellAttributeCategoryNames(const QByteArray &key) const;
 
     /*! \brief Strided sample of \p key for data-driven classification
      *  (quantile / natural-breaks / std-dev), NaNs excluded. Empty when the
@@ -1399,6 +1409,11 @@ public:
     // render faithfully and tiny sub-pixel cells are skipped, in O(kept) rather
     // than O(all). Built alongside the overview for meshes past the threshold.
     QVector<int> m_trisBySizeDesc;
+
+    /*! True for the catalog keys whose categories are collected from cell text. */
+    [[nodiscard]] static bool isCollectedCategoryKey(const QByteArray &key);
+    /*! The text of \p cell under a collected category key; empty = none (NaN). */
+    [[nodiscard]] QString cellCategoryText(const QByteArray &key, int cell) const;
 
     /*! \brief True when an LOD overview has been built and is worth using.
      * @return Whether coarse fill geometry is currently nonempty, not whether a build is running or up to date with latest incremental Z edits.
