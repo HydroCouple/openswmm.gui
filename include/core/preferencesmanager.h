@@ -934,20 +934,6 @@ public:
     void setTerrainDefaultLinkOffset(double offset);
 
     // ── Application defaults applied on project creation ─────────────────
-    /*! Whether the auto-length policy is enabled by default when a project
-     *  opens. The Status-bar checkbox in SWMMVis still surfaces the
-     *  per-project override. Default true.
-     * @brief Whether projects initially enable automatic link-length policy.
-     * @return Saved preference or its compiled fallback; read access does not apply the setting to existing objects.
-     */
-    [[nodiscard]] bool autoLengthEnabled() const;
-    /**
-     * @brief Persist the autoLengthEnabled preference and notify consumers when changed.
-     * @param[in] enabled True enables the initial project policy; existing per-project overrides remain consumer-owned.
-     * @details Unchanged accepted values are ignored. Writes use per-user QSettings and emit preferenceChanged for the affected group/key; persistence errors are not returned.
-     */
-    void setAutoLengthEnabled(bool enabled);
-
     /**
      * @brief Last preferred directory for opening a project, or empty when unset.
      * @return Saved preference or its compiled fallback; read access does not apply the setting to existing objects.

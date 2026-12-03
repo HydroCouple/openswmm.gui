@@ -69,7 +69,6 @@ immediately, a shortcut rebind is live on the next keypress.
 | Control | What it does |
 |---|---|
 | **Show license agreement on startup** | Re-arms the startup License Agreement dialog. *(The tooltip on this control says "MIT license"; the dialog it controls actually presents the GNU GPL v3 notice.)* |
-| **Auto-length conduits on edit** | Default for the status-bar **Auto-Length** switch: conduit lengths recompute from geometry whenever their endpoints move |
 | **Project Open folder** | Preferred directory for File → Open. An existing configured folder takes precedence over the remembered model folder; clear it to use the last model/project directory. Other import dialogs retain their own directories |
 | **Default engine mode** | Which engine a newly opened project starts on — *OpenSWMM 6.0.0-alpha.4 (refactored)* or *SWMM 5.3.0 (legacy)*. The status-bar picker still overrides per project |
 | **Max profile candidate paths** | How many candidate paths the profile tool enumerates between two picked nodes before truncating. Results are sorted shortest first; raising this exposes longer detours through loops. Enumeration is worst-case exponential — very high values can briefly freeze the UI on heavily meshed networks |
@@ -210,8 +209,8 @@ The page is a four-tab form:
 | Tab | Groups and the properties in each |
 |---|---|
 | **Nodes** | **Junctions** — Max depth (0 = highest crown); Initial depth; Surcharge depth; Storage area (0 = legacy behavior); Ponded area. **Outfalls** — Type; Flap gate. **Storage units** — Max depth; Area coefficient (a); Area exponent (b); Area constant (c); Seepage rate. **Dividers** — Type |
-| **Links** | **Conduits** — Cross-section shape; Geom1 (diameter / height); Geom2; Geom3; Geom4; Roughness (Manning n); Length (when auto-length is off); Barrels; Entry loss coefficient; Exit loss coefficient; Flap gate. **Pumps (ideal — no curve)** — Initially on; Startup depth; Shutoff depth. **Orifices** — Type; Diameter; Discharge coefficient; Flap gate; Open/close rate (hr). **Weirs** — Type; Height (geom1); Length (geom2); Discharge coefficient; End contractions; Flap gate. **Outlets (rating Q = C·hⁿ)** — Rating basis; Coefficient (C); Exponent (n); Flap gate |
-| **Subcatchments** | **Surface** — Area (when auto-area is off); Width; Slope (%); Imperviousness (%); N imperv; N perv; Depression storage imperv and perv; Zero-storage imperv (%). **Infiltration** — Horton max rate; Horton min rate; Horton decay (1/hr); Horton drying time (days); Green-Ampt suction head; Green-Ampt conductivity; Green-Ampt initial deficit; Curve number; Curve number drying time (days) |
+| **Links** | **Conduits** — Cross-section shape; Geom1 (diameter / height); Geom2; Geom3; Geom4; Roughness (Manning n); Length (when drawn with no length); Barrels; Entry loss coefficient; Exit loss coefficient; Flap gate. **Pumps (ideal — no curve)** — Initially on; Startup depth; Shutoff depth. **Orifices** — Type; Diameter; Discharge coefficient; Flap gate; Open/close rate (hr). **Weirs** — Type; Height (geom1); Length (geom2); Discharge coefficient; End contractions; Flap gate. **Outlets (rating Q = C·hⁿ)** — Rating basis; Coefficient (C); Exponent (n); Flap gate |
+| **Subcatchments** | **Surface** — Area (when drawn with no area); Width; Slope (%); Imperviousness (%); N imperv; N perv; Depression storage imperv and perv; Zero-storage imperv (%). **Infiltration** — Horton max rate; Horton min rate; Horton decay (1/hr); Horton drying time (days); Green-Ampt suction head; Green-Ampt conductivity; Green-Ampt initial deficit; Curve number; Curve number drying time (days) |
 | **Rain Gages** | Rain format; Recording interval (min); Snow catch factor |
 
 **Reset to defaults** restores both sets to the compiled-in seeds — you still have
@@ -309,7 +308,8 @@ symbology of map layers stay as they are.
 **Reduce motion** keeps the map still. Selecting objects shows the steady
 selection marker without its expanding flash, and 2D flow streaks are drawn
 without moving; each layer's **Animate** setting is kept for when motion is
-allowed. Playback that you start on the Animation tab still runs.
+allowed. Playback that you start on the playback strip still runs. The map tool wheel
+opens and folds without its fly-out.
 
 **Automatic** reads the settings in macOS (**System Settings → Accessibility →
 Display**: *Increase contrast*, *Reduce motion*) and Windows (*High contrast*,

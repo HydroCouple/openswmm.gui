@@ -890,14 +890,12 @@
       "tabIn": "compactToolbarTabBar"
     },
     {
-      "name": "21_results_ribbon_tab.png",
-      "widget": "toolBarAnimation",
-      "tab": "Results",
+      "name": "21_playback_strip.png",
+      "widget": "playbackStrip",
       "hostSize": "1600x900",
       "_model": "examples/site_drainage/site_drainage_model.inp",
-      "_note": "Completed site-drainage run; Results/Analysis controls captured at 1600 px window width. Display group capture isolates Live 1D/2D toggles; unavailable 2D state is visible.",
+      "_note": "Completed site-drainage run, so the strip is shown; captured at 1600 px window width.",
       "lane": "live",
-      "tabIn": "compactToolbarTabBar",
       "maxWidth": 1400
     },
     {

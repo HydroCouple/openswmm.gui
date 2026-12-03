@@ -24,6 +24,7 @@
  * @license   GPL-3.0-or-later
  */
 
+#include <QColor>
 #include <QIcon>
 #include <QString>
 
@@ -41,6 +42,10 @@ public:
      * @note QIcon owns the custom engine. Uses unsynchronized static/QPixmapCache state and must run on the GUI thread; no resource bytes are modified.
      */
     static QIcon icon(const QString &alias);
+
+    /*! @return @p icon drawn at @p size (logical pixels, @p dpr scale) in one flat @p color, for
+     *  glyphs on an accent fill or a tinted toggle. A null icon gives a transparent pixmap. */
+    static QPixmap tinted(const QIcon &icon, const QSize &size, qreal dpr, const QColor &color);
 };
 
 } // namespace openswmmvis::ui

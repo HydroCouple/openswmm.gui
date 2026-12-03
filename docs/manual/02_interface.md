@@ -13,8 +13,11 @@ The whole main window. Commands live in three places at once:
 - the **menu bar**, where every capability has a menu home, including every
   Mesh 2D tab command under **Model → Mesh ▸**;
 - the **ribbon**, a tabbed compact toolbar with captioned groups (Home, Model,
-  Terrain, Mesh 2D, Features, Analysis, Animation), with a permanent **Quick Access**
-  group (Select, Pan, Full Extent, Undo, Redo) at the left of the tools row below the tabs;
+  Terrain, Mesh 2D, Features, Analysis), with **Undo**, **Redo** and the
+  Command Palette launcher at the right end of the tab strip;
+- the **tool wheel** on every map: selection and navigation tools on every tab,
+  plus the current tab's map modes;
+- the **playback strip** under the map, while the map has results;
 - the **Command Palette** (`Ctrl+Shift+P`), which searches all of them by name.
 
 Keyboard shortcuts listed here are the defaults; rebind any of them in
@@ -48,9 +51,9 @@ tabbed together, so a saved workspace may have a different arrangement.
 
 | Region | How to recognize it | What to do there |
 |---|---|---|
-| **1. Ribbon tabs and command row** | Home; Model; Features and Analysis across the top, plus Terrain, Mesh 2D and Animation when the project has that content; Quick Access stays at the left of the command row below | Choose a task family; then use its labeled command groups |
+| **1. Ribbon tabs and command row** | Home; Model; Features and Analysis across the top, plus Terrain and Mesh 2D when the project has that content; Undo, Redo and the Command Palette at the right end of the tabs | Choose a task family; then use its labeled command groups |
 | **2. Project tabs** | Welcome and the model name immediately above the map | Switch projects or return to the Welcome page |
-| **3. Map canvas** | The network and subcatchment polygons in the center | Navigate; select; draw; inspect layers and results |
+| **3. Map canvas** | The network and subcatchment polygons in the center, with the round tool wheel button near one edge | Navigate; select; draw; inspect layers and results |
 | **4. Layers and Object Browser** | Dock tabs listing map layers or SWMM object categories | Choose a layer or find an object by name |
 | **5. Properties and Section View** | Values and cross-sections for the selected object | Inspect and edit the model; check the selected object's geometry |
 | **6. Bottom panels** | Message Logs; Attribute Table and Simulation Status | Read messages; edit/query tables; inspect simulation progress |
@@ -64,8 +67,9 @@ when the active project has a raster. Import a mesh or raster to reveal them.
 
 On macOS the **menu bar** is at the top of the display, outside the captured
 application client area. On Windows and Linux it normally belongs to the window.
-The **Terrain**, **Mesh 2D** and **Animation** tabs appear when the project has the
-corresponding layers.
+The **Terrain** and **Mesh 2D** tabs appear when the project has the
+corresponding layers; the playback strip appears under the map when it has
+results.
 
 Docks may be nested, tabbed together, dragged as a group, or floated; the layout is
 saved on exit and restored at the next launch. Right-clicking an empty part of the
@@ -74,8 +78,8 @@ are managed by the tab strip and cannot be hidden individually.
 
 ### The ribbon
 
-The ribbon is one row of buttons under a tab strip. Quick Access stays visible at
-the left while the remaining tools follow the selected tab. The tab you were last
+The ribbon is one row of buttons under a tab strip; the tools follow the selected
+tab. The tab you were last
 on is restored at the next launch
 (`SWMMVis::MainWindow/CompactToolbarTab`).
 
@@ -86,16 +90,89 @@ have large faces (a 32 px icon over its label). Related families sit in
 Every row is its own button, so nothing in a stack is hidden behind a dropdown.
 
 Each command has exactly one place on the ribbon. The menu bar still lists every
-command, and the **Command Palette** finds any of them by name.
+command, and the **Command Palette** finds any of them by name. The tool wheel
+repeats a tab's map modes next to the map; those items are the same commands, so
+their checked state matches the ribbon.
 
-#### Quick Access
+#### Undo, Redo and the Command Palette
 
-The left end of the tools row below the tabs holds the commands every tab needs: **Select ▾**
-(Select / Select by Polygon), **Pan**, **Full Extent**, **Undo** and **Redo**.
-They stay visible whichever tab is current, so returning to plain selection after
-a drawing tool never costs a tab switch. These five controls have 44 px click
-targets and standard 32 px ribbon icons; Select reserves additional width for its dropdown arrow.
-The larger controls do not increase the height of the tab strip.
+The right end of the tab strip holds **Undo**, **Redo** and the Command Palette
+launcher. They stay visible whichever tab is current and do not make the tab strip
+taller.
+
+#### The tool wheel
+
+Every map has a round **tool wheel** button (the hub), on the right edge a quarter
+of the way down to start. The hub shows the current tool. Click it and the wheel
+springs open: the core tools fly out to an inner ring that opens toward the middle
+of the map, and the current tab's map modes sit on an outer ring under a
+"*Tab* tools" label. The current tool is filled with the accent color and ringed.
+Pick a tool and the wheel folds back into the hub, which then shows that tool.
+The hub lies flat on the map and lifts (shows a shadow) only while you point at it.
+Point at an item for its name; keep pointing for its shortcut and how to use it.
+
+| Ring | Tools |
+|---|---|
+| Inner (every tab) | **Select**, **Select by Polygon**, **Pan**, **Zoom In**, **Zoom Out**, **Full Extent**, **Zoom to Selection**, **Measure** |
+| Outer, Model tab | **Edit Network**; **Add Node** (Junction, Outfall, Storage, Flow Divider, Virtual Junction, Inlet Junction, LID Node); **Add Link** (Conduit, Pump, Orifice, Weir, Outlet); **Add Catchment** (Subcatchment, Rain Gage) |
+| Outer, Terrain tab | **Terrain Profile** |
+| Outer, Mesh 2D tab | **Select Cells**, **Select Vertices**, **Select Edges**, **Mesh Profile** |
+| Outer, Features tab | **Edit Features**, **Edit Vertices**, **Move**; **Draw** (Point, Line, Polygon) |
+| Outer, Analysis tab | **Profile**, **2D Profile** |
+
+Home adds no outer ring. **Add Node**, **Add Link**, **Add Catchment** and **Draw**
+are families: a small corner mark shows they hold more than one tool. The item
+shows the member you used last; clicking it lists all of them.
+
+- **Move:** drag the hub anywhere on the map. When the wheel opens near an edge or
+  a corner, it slides inward so every tool stays on the map, and it folds back to
+  where you left the hub.
+- **Fixed positions without dragging:** the hub's context menu, or
+  **View → Map Tools Position ▸**, offers the four corners and the middle of each
+  edge.
+- **Close without picking:** click anywhere off the tools, click the hub again, or
+  press `Esc`.
+- **Hide:** **Hide Map Tools** in the hub's context menu, or uncheck
+  **View → Map Tools**. Every tool stays in its menu and the Command Palette.
+- **Keyboard:** `F6` moves focus to the hub (and shows it if hidden); `F6` again
+  returns to the map. `Enter` or `Space` opens the wheel on the current tool; the
+  arrow keys move around the rings, `Home`/`End` jump to the first or last tool,
+  `Enter` or `Space` picks, and `Esc` folds the wheel back to the hub (`Esc` again
+  returns to the map).
+- **Reduced motion:** with **Reduce motion** on in Preferences (or the operating
+  system), the wheel opens and folds without the fly-out.
+
+The wheel is left out of **Export Map** and **Copy View**. Its position and
+visibility apply to every project window and persist under `SWMMVis::MapTools`.
+
+#### The playback strip
+
+When the active map has a 1D or 2D results layer (including the live layer of a
+running simulation), a strip of playback controls appears directly under the map
+(below the project tabs' area, above the bottom panels), where HydroCouple
+Composer keeps its time bar. It replaced the Animation ribbon tab and keeps every
+one of its options, left to right:
+
+| Control | What it does |
+|---|---|
+| **Skip Back** | Step back one output time |
+| **Play** | Start playback; while frames advance — timed playback or a live run being followed — it shows the pause symbol and pauses (**Pause** stays in the menu) |
+| **Stop** | Stop and return to the start |
+| **Skip Forward** | Step forward one output time |
+| **Cycle** | Restart from the beginning at the end (highlighted while on) |
+| Timeline | Drag the thumb or click the track; the shaded band behind the thumb is the look-back window |
+| Animation time | The current date and time; type one and press `Enter` to jump to it |
+| **Window** | The look-back window in minutes |
+| **Speed** | 0.25×, 0.5×, 1×, 2×, 4× or 8× |
+| **Show Legend** | The legend box on the map |
+| **Show date/time** | The date and time box on the map |
+| **Live rendering** | Follow the incoming results of a running simulation |
+| **Set Style** | The style dialog for the selected results layer |
+
+Icon buttons stay muted until you point at them; toggles are tinted while on.
+Uncheck **View → Playback Controls** to hide the strip even when there are
+results; check it to bring it back. The choice persists under
+`SWMMVis::Playback/Visible`.
 
 #### Ribbon tabs and groups
 
@@ -107,7 +184,6 @@ The larger controls do not increase the height of the tab strip.
 | **Mesh 2D** *(contextual)* | **Mesh** (active-mesh picker; stack: Auto-couple Nodes, Remap 1D↔2D; Burn Channels) · **Process** (Surface Flow, Infiltration, Groundwater, Surface Quality, Snow or Heat) · **Select** (Cells; Edges; Vertices; stack: Clear Selection, Edit in Table) · *the picked process's group* · **Cell Data** (From Raster; From Shapefile) · **Profile** (Mesh Profile) — see \ref manual_2d_mesh |
 | **Features** | **Layer** (New Layer) · **Edit** (Edit Features; Delete) · **Draw** (Point; Line; Polygon) · **Modify** (stacks: Add Part, Add Hole, Edit Vertices; Move) — see \ref manual_feature_layers |
 | **Analysis** | **Results Layers** (the 1D and 2D results pickers) · **Report** (Summarize; Report; Tabular View; Tabular Results) · **Plots** (Time Series; Profile; 2D Profile; stack: Rainfall Visualization, Saved 2D Sections) · **Network** (stacks: Flow Balance Downstream, Flow Balance Upstream; Travel Time Downstream, Travel Time Upstream) · **Export** (Export 2D Results) · **Toolbox** (Analysis Toolbox) |
-| **Animation** *(contextual)* | **Playback** (Skip Back; Skip Forward; Play; Pause; Stop) · **Timeline** (scrubber; **Window:** look-back; time cursor; **Speed:**; **Cycle**) · **Display** (Show Legend; Set Style; **Show date/time**; **Live 2D**; **Live 1D**) |
 | **Extension tabs** | Each loaded GUI extension can add its own named tabs, such as **Data** for USGS monitoring sites and elevation footprints |
 
 \fig{02_ribbon_home_tab.png, The Home tab with its Project; Navigate; Selection; Import; Run and Window groups}
@@ -122,20 +198,20 @@ The larger controls do not increase the height of the tab strip.
 |---|---|
 | **Terrain** | The active project's canvas holds at least one raster layer |
 | **Mesh 2D** | The active project's canvas holds a 2D mesh layer or a 2D results layer |
-| **Animation** | The active project's canvas holds a 1D or 2D results layer, including the live layer of a running simulation |
 
-All three are hidden again as soon as the last qualifying layer is removed, and they
-follow the active project tab.
+Both are hidden again as soon as the last qualifying layer is removed, and they
+follow the active project tab. The playback strip follows the same rule for
+results layers.
 
 GUI extensions can add their own named ribbon tabs and command groups. An
 extension can provide multiple tabs, each with independent visibility and commands.
 
 #### Split buttons
 
-Two commands use **last-used split buttons**: **Select** in Quick Access (Select /
-Select by Polygon) and **Climate** on the Model tab. The button's face mirrors the
-member you used last — including its checked state, so pressing `Esc` to fall back
-to the Select tool is visible on the ribbon — and the arrow opens the family menu.
+**Climate** on the Model tab is a **last-used split button**. The button's face
+mirrors the member you used last, including its checked state, and the arrow opens
+the family menu. The tool wheel's families (**Add Node**, **Add Link**, **Add
+Catchment**, **Draw**) remember their last-used member the same way.
 The remembered member persists under `SWMMVis::Ribbon/LastUsed/<family>`.
 
 #### Compact mode
@@ -250,6 +326,10 @@ See \ref manual_selection and \ref manual_map_editing.
 | **Pan** | | Pan tool (checkable) |
 | **Measure** | `Ctrl+Shift+M` | Measures distances and areas on the canvas |
 | **Show Legend** | | Toggles the draggable legend overlay on the active canvas |
+| **Map Tools** | | Shows or hides the tool wheel on every map |
+| **Map Tools Position ▸** | | Puts the tool wheel in a corner or at the middle of an edge of the map |
+| **Move Focus to Map Tools** | `F6` | Moves keyboard focus to the tool wheel's hub; again returns to the map |
+| **Playback Controls** | | Shows or hides the playback strip under the map; it appears only while the map has results |
 | **Panels ▸** | | The dock toggles, including Time Series, 1D Profiles and 2D Profiles — see the table below |
 | **Layer Styling Dock** | `Ctrl+8` | Shows or hides the live layer-styling editor; opening it loads the layer selected in **Layers** |
 | **Appearance ▸** | | **System** / **Light** / **Dark**; mirrors the Preferences Appearance page |
@@ -460,12 +540,11 @@ bar; transient messages (*Opening &lt;file&gt;…*, tool hints) appear on the le
 | **Flow Units:** | `CFS` · `GPM` · `MGD` · `CMS` · `LPS` · `MLD`. Changing it re-labels every unit suffix in the whole UI | `[OPTIONS] FLOW_UNITS` |
 | *progress* | A stage label plus a bar; arbitrated between simulation runs; project opens and the plain busy spinner |  |
 | **Offset Mode:** | `Depth [toggle] Elevation` — the active side is bold. Flipping it offers to convert existing link offsets, exactly as EPA SWMM does; the prompt is skipped for a model with no links | `[OPTIONS] LINK_OFFSETS` |
-| **Auto-Length:** | `On` / `Off`. When on; conduit lengths recompute from the polyline on every node move or vertex edit | `[CONDUITS]` length |
 | **Coordinates:** | Live cursor position in canvas CRS units; with a `Z:` suffix when a terrain raster can be sampled |  |
 | **Map Scale:** | Editable combo — pick a preset or type `1:N` |  |
 | **Coordinate Reference System:** | A button showing the canvas CRS authority code; click to open the CRS picker | Project CRS — see \ref manual_crs |
 
-\fig{02_status_bar.png, The status bar with the Engine; Flow Units; Offset Mode; Auto-Length; Coordinates; Map Scale and CRS widgets}
+\fig{02_status_bar.png, The status bar with the Engine; Flow Units; Offset Mode; Coordinates; Map Scale and CRS widgets}
 
 ### Command Palette
 
@@ -568,8 +647,7 @@ explanatory tooltip. See \ref manual_object_browser.
   design, and every ribbon command also has a menu entry.
 - **A grayed command usually means "no project" or "no edit session."** Add-feature
   tools need an open project; move, reshape and delete need **Edit Existing** on.
-- **`Esc` returns to the Select tool** and the Select split button in Quick Access shows
-  it, because the split button mirrors its member's checked state.
+- **`Esc` returns to the Select tool**, and the tool wheel's hub then shows Select.
 - **Pause and Stop act on the run selected in Simulation Status.** With several
   runs in flight and no selection, they refuse and tell you to pick one.
 - **Dock layout is saved with a version stamp.** After an upgrade that changes the
@@ -589,4 +667,4 @@ explanatory tooltip. See \ref manual_object_browser.
 - \ref manual_layers — the Layers panel and every data source
 - \ref manual_object_browser — the Object Browser; Properties and Section View
 - \ref manual_running — the Simulation Status and Message Logs docks in use
-- \ref manual_results — the Animation tab and map animation
+- \ref manual_results — the playback strip and map animation

@@ -32,8 +32,9 @@ Everything lives on the **Model** menu and the **Model** ribbon tab.
 | **Assign Rain Gages…** | **Model → Assign Rain Gages…** | Model ▸ Tools |
 | **Undo** / **Redo** | **Edit → Undo / Redo** | Home ▸ History |
 
-Two per-project switches sit in the **status bar**: the **Offset** mode
-(Depth ↔ Elevation) and the **Auto-Length** toggle.
+The **Offset** mode (Depth ↔ Elevation) is a per-project switch in the
+**status bar**. Conduit lengths and subcatchment areas always follow the map
+geometry (see Auto-Length and Auto-Area below).
 
 The add-object tools are enabled whenever a project is open. Editing objects
 that already exist additionally requires the **Edit Existing** session.
@@ -118,8 +119,8 @@ handle. Both commit through the undo stack, and consecutive drags of the same
 object merge into one undoable step, so a single `Ctrl+Z` returns to the
 pre-drag position rather than replaying fifty drag frames.
 
-When **Auto-Length** is on, moving a node also recomputes the length of every
-conduit attached to it, as part of the same command. Rain gages have no
+Moving a node also recomputes the length of every conduit attached to it, as
+part of the same command. Rain gages have no
 attached links, so there is no auto-length leg for them.
 
 A gage can also be repositioned by typing coordinates into its Properties rows.
@@ -340,16 +341,16 @@ system, and **Apply** writes both.
 
 Defaults are applied immediately after the object is created and **before**
 geometry-derived values, so auto-length and terrain-derived inverts win over a
-default. The conduit length default and the subcatchment area default are
-skipped entirely when auto-length is on. Undoing a delete restores the deleted
+default. The conduit length default applies only to a conduit drawn with no
+length (both ends on one point), and the subcatchment area default only to a
+polygon with no area. Undoing a delete restores the deleted
 object's captured properties, never these defaults.
 
 \fig{12_object_defaults_page.png, The Object Defaults preferences page on the Links tab}
 
 ### Auto-Length and Auto-Area
 
-The status bar's **Auto-Length** switch is per project, persisted in
-preferences, and drives two behaviors:
+Lengths and areas always follow the map geometry. There is no switch:
 
 - **Auto-Length** — a conduit's length is computed from its polyline whenever it
   is created, whenever a node it touches is moved, and whenever its vertices are
@@ -359,8 +360,9 @@ preferences, and drives two behaviors:
   creation, converted from square map units to the SWMM area unit (hectares for
   SI flow units, acres for US customary).
 
-Turn it off to keep hand-entered lengths and areas — the conventional SWMM GUI
-default.
+A length or area you type in **Properties** stays until the object's geometry
+is next edited. Models opened from an `.inp` keep their stored lengths and areas
+until then too.
 
 ### Import Feature Layer
 
@@ -434,7 +436,6 @@ What is undoable:
   it for a vertex.
 - Object defaults are unit-set specific. Editing the US set does not change the
   SI set; **Apply** writes whichever values each page currently holds for both.
-- Auto-Length also governs Auto-Area. There is one switch, not two.
 - On very large models, prefer selecting and deleting in one batch over
   repeated single deletes — a batch is one operation and one repaint. See
   \ref manual_performance.

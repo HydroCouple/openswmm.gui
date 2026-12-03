@@ -218,4 +218,19 @@ QIcon IconFactory::icon(const QString &alias)
     return icon;
 }
 
+QPixmap IconFactory::tinted(const QIcon &icon, const QSize &size, qreal dpr, const QColor &color)
+{
+    QPixmap pixmap(size * dpr);
+    pixmap.setDevicePixelRatio(dpr);
+    pixmap.fill(Qt::transparent);
+    if (icon.isNull())
+        return pixmap;
+    QPainter p(&pixmap);
+    icon.paint(&p, QRect(QPoint(0, 0), size));
+    // Keep the glyph's coverage (its antialiased edges), replace its color.
+    p.setCompositionMode(QPainter::CompositionMode_SourceIn);
+    p.fillRect(QRect(QPoint(0, 0), size), color);
+    return pixmap;
+}
+
 } // namespace openswmmvis::ui

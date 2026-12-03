@@ -1745,22 +1745,6 @@ void PreferencesManager::setTerrainDefaultLinkOffset(double offset)
 // Application defaults applied on project creation
 // ---------------------------------------------------------------------------
 
-bool PreferencesManager::autoLengthEnabled() const
-{
-    return m_settings
-        .value(QStringLiteral("%1/Defaults/AutoLength").arg(QLatin1String(kGroupRoot)), true)
-        .toBool();
-}
-
-void PreferencesManager::setAutoLengthEnabled(bool enabled)
-{
-    if (enabled == autoLengthEnabled())
-        return;
-    m_settings.setValue(QStringLiteral("%1/Defaults/AutoLength").arg(QLatin1String(kGroupRoot)),
-                        enabled);
-    emit preferenceChanged(QStringLiteral("Defaults"), QStringLiteral("AutoLength"));
-}
-
 QString PreferencesManager::defaultEngineMode() const
 {
     // Empty default → caller substitutes SWMM_VERSION at use site; the

@@ -175,12 +175,6 @@ QWidget *PreferencesDialog::buildGeneralPage()
            "accepted the terms."));
     f->addRow(m_showLicenseOnStartupBox);
 
-    m_autoLengthBox = new QCheckBox(tr("Auto-length conduits on edit"), page);
-    m_autoLengthBox->setToolTip(tr("When checked, conduit lengths recompute from geometry whenever "
-                                   "their endpoints move. Default on; toggled per-project from the "
-                                   "status-bar Auto-Length switch."));
-    f->addRow(m_autoLengthBox);
-
     auto *directoryRow = new QWidget(page);
     auto *directoryLayout = new QHBoxLayout(directoryRow);
     directoryLayout->setContentsMargins(0, 0, 0, 0);
@@ -1694,7 +1688,6 @@ void PreferencesDialog::readFromManager()
     }
 
     m_showLicenseOnStartupBox->setChecked(LicenseAgreementDialog::shouldShowOnStartup());
-    m_autoLengthBox->setChecked(p->autoLengthEnabled());
     {
         QString currentEngine = p->defaultEngineMode();
         if (currentEngine.isEmpty())
@@ -1986,7 +1979,6 @@ void PreferencesDialog::writeToManager()
     }
 
     LicenseAgreementDialog::setShowOnStartup(m_showLicenseOnStartupBox->isChecked());
-    p->setAutoLengthEnabled(m_autoLengthBox->isChecked());
     p->setProjectOpenDirectory(m_projectOpenDirectoryEdit->text());
     p->setDefaultEngineMode(m_defaultEngineCombo->currentData().toString());
     p->setProfileMaxPaths(m_profileMaxPathsSpin->value());
@@ -2227,7 +2219,6 @@ void PreferencesDialog::onResetToDefaults()
     // live values after a reset-click. Keep in sync if you change the
     // compiled-in defaults on the manager side.
     m_showLicenseOnStartupBox->setChecked(true);
-    m_autoLengthBox->setChecked(true);
     {
         const int idx = m_defaultEngineCombo->findData(QLatin1String(SWMM_VERSION));
         m_defaultEngineCombo->setCurrentIndex(idx >= 0 ? idx : 0);

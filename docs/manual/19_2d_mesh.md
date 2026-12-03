@@ -578,8 +578,9 @@ mesh the engine actually reads when a project has several — see
 
 ### The Mesh 2D ribbon tab
 
-The **Select** button in Quick Access, at the left end of the tab strip, returns
-to the general selection tool on every tab. Use it to switch back from **Select
+**Select** on the map's tool wheel, on every map and every tab, returns to the
+general selection tool. While this tab is current the wheel's outer ring also offers
+**Select Cells**, **Select Vertices**, **Select Edges** and **Mesh Profile**. Use it to switch back from **Select
 Vertex**, **Select Edge** or **Select 2D Cells** without changing ribbon tabs.
 
 \fig{19_mesh2d_ribbon.png, The Mesh 2D ribbon tab with the Mesh; Process; Select; process; Cell Data and Profile groups}

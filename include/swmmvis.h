@@ -53,6 +53,8 @@ QT_END_NAMESPACE
 namespace openswmmvis::ui
 {
 class CompactToolbarController;
+class MapToolsModel;
+class PlaybackStrip;
 }
 namespace openswmmvis::ui
 {
@@ -1880,7 +1882,6 @@ private:
     QCheckBox *mCheckBoxLevelOffsetMode = nullptr;
     QLabel *mLabelOffsetElevation = nullptr;
     QLabel *mLabelOffsetDepth = nullptr;
-    QCheckBox *mCheckBoxAutoLength = nullptr;
     QToolButton *mToolButtonCoordinateReferenceSystem = nullptr;
     QLineEdit *mLineEditCoordinates = nullptr;
     // Coordinate-readout state: last cursor position (canvas CRS) + the
@@ -1936,6 +1937,8 @@ private:
 
     // UI redesign P6 — tabbed compact toolbar (strip + per-tab rows).
     openswmmvis::ui::CompactToolbarController *mCompactToolbar = nullptr;
+    /*! Shared state of the floating Map tools bar shown on every project window's map. */
+    openswmmvis::ui::MapToolsModel *mMapTools = nullptr;
     /** @brief Initialize native GUI extensions after host controls exist and before startup model restore.
      * @note GUI thread only. Builds scoped SDK hosts and UI bridges; safe mode skips plugin code.
      * @see gui_extension_sdk */
@@ -1949,15 +1952,15 @@ private:
     class QToolBar *mToolBarHome = nullptr;
     class QToolBar *mToolBarModel = nullptr;
     class QToolBar *mToolBarFeatures = nullptr;
-    // Iteration 2 (R3) — the two formerly .ui-authored bars, rebuilt in
-    // code with the SAME objectNames so saved window state keeps working.
-    class QToolBar *mToolBarAnimation = nullptr;
+    // Iteration 2 (R3) — the formerly .ui-authored Analysis bar, rebuilt in
+    // code with the SAME objectName so saved window state keeps working.
     class QToolBar *mToolBarAnalysis = nullptr;
+    // The playback strip above the status bar (replaced the Animation tab).
+    openswmmvis::ui::PlaybackStrip *mPlaybackStrip = nullptr;
     // Ribbon groups later phases re-anchor into: the analysis layer
-    // combos, the animation timeline widgets, and the Plots group whose
-    // Plot-Profile button carries the override dropdown.
+    // combos and the Plots group whose Plot-Profile button carries the
+    // override dropdown.
     openswmmvis::ui::RibbonGroup *mGroupResultsLayers = nullptr;
-    openswmmvis::ui::RibbonGroup *mGroupTimeline = nullptr;
     openswmmvis::ui::RibbonGroup *mGroupPlots = nullptr;
     QMetaObject::Connection mMeshTabConnAdd;
     QMetaObject::Connection mMeshTabConnRemove;

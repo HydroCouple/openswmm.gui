@@ -28,6 +28,8 @@
 
 using openswmmvis::ui::CompactToolbarController;
 using openswmmvis::ui::kActionCatalog;
+using openswmmvis::ui::kActionCatalogMapTools;
+using openswmmvis::ui::kActionCatalogPlayback;
 using openswmmvis::ui::kActionCatalogStrip;
 using openswmmvis::ui::kActionCatalogTabs;
 
@@ -271,10 +273,12 @@ void TestCompactToolbar::catalogTabIdsAreMounted()
     for (const char *tab : kActionCatalogTabs)
         known.insert(QString::fromLatin1(tab));
     // The app mounts exactly the catalog's tab vocabulary (home, model,
-    // terrain, mesh2d, features, analysis, results) plus the Quick Access
-    // cluster below the strip — every catalog tab id must be in that set, so no
-    // action can be assigned to an unmounted tab.
+    // terrain, mesh2d, features, analysis) plus the tab strip's right end, the
+    // Map tools core and the playback strip — every catalog tab id must be in
+    // that set, so no action can be assigned to an unmounted tab.
     known.insert(QString::fromLatin1(kActionCatalogStrip));
+    known.insert(QString::fromLatin1(kActionCatalogMapTools));
+    known.insert(QString::fromLatin1(kActionCatalogPlayback));
     for (const auto &entry : kActionCatalog) {
         const QString tab = QString::fromLatin1(entry.tab);
         if (!tab.isEmpty())

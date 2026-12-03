@@ -782,20 +782,6 @@ public:
  */
     OpenSWMMVisAnnotationLayer *ensureAnnotationLayer();
 
-    /** Auto-length recalculates conduit length from polyline on every
-     *  endpoint / vertex edit. Per-project, persisted to QSettings.
-     * @return Cached conduit auto-length policy mirrored to canvas dynamic property, not a
-     *   recalculation of current lengths.
- */
-    bool isAutoLengthEnabled() const { return mAutoLengthEnabled; }
-    /**
-     * @param[in] enabled New auto-length policy; equality is a no-op.
-     * @note Update cache/canvas property and GLOBAL persisted preference default, emit
-     *   autoLengthChanged. Does not dirty project or recalculate existing conduit lengths
-     *   immediately.
-     */
-    void setAutoLengthEnabled(bool enabled);
-
     /** Absolute path of the model this window holds, or empty when untitled.
      *  The window title is only the base name, so two models of the same name
      *  from different folders are indistinguishable by it — this is what the
@@ -1071,11 +1057,6 @@ signals:
      * @brief Cached offset-mode transition, even if engine option setter rejected.
      */
     void offsetModeChanged(bool elevation);
-    /**
-     * @param[in] enabled New automatic conduit-length policy.
-     * @brief Auto-length cache/global preference transition; existing lengths not changed here.
-     */
-    void autoLengthChanged(bool enabled);
 
     /*! Fires when the active 1D / 2D results layer changes (including to
      *  null). The main window re-points the shared AnimationController, the
@@ -1332,8 +1313,6 @@ private:
     QComboBox *mMeasureModeCombo = nullptr;
     QComboBox *mMeasureUnitCombo = nullptr;
     QLabel *mMeasureTotalLabel = nullptr;
-
-    bool mAutoLengthEnabled = false;
 
     // Slice QA.2 — output identity registry. Owned via QObject parent
     // (constructed with `this` as parent in the .cpp constructor) so

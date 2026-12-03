@@ -29,6 +29,7 @@
 #include "map/mapundostack.h"
 #include "ui/actioncatalog.h"
 #include "ui/actionregistry.h"
+#include "ui/models/maptoolsmodel.h"
 #include "ui/dialogs/preferencesdialog.h"
 #include "ui/dialogs/componentexecutiondialog.h"
 #include "ui/dialogs/modelcheckdialog.h"
@@ -41,19 +42,17 @@
 #include "ui/toolbars/mesheditingtoolbar.h"
 #include "ui/toolbars/ribboncompactor.h"
 #include "ui/toolbars/ribbongroup.h"
-#include "ui/toolbars/ribbonsplitbutton.h"
 #include "ui/toolbars/terraintoolbar.h"
 #include "ui/widgets/commandpalette.h"
+#include "ui/widgets/maptoolsoverlay.h"
+#include "ui/widgets/playbackstrip.h"
 
 #include <QAction>
 #include <QApplication>
-#include <QFrame>
 #include <QFileInfo>
 #include <QFileDialog>
-#include <QHBoxLayout>
 #include <QMenu>
 #include <QPointer>
-#include <QStyle>
 #include <QToolBar>
 #include <QToolButton>
 
@@ -198,6 +197,60 @@ void SWMMVis::registerActions()
         ui->menuEdit->insertSeparator(first);
     }
 
+    // Map tools: the tool wheel on every map (workplans/MAP_TOOL_WHEEL_AND_PLAYBACK_STRIP_2026-12-02.md).
+    // One model for every project window; View holds the show/hide toggle, the fixed positions
+    // (moving the wheel without dragging) and the keyboard route to its hub.
+    mMapTools = new openswmmvis::ui::MapToolsModel(this);
+    auto *showMapTools = new QAction(tr("&Map Tools"), this);
+    showMapTools->setObjectName(QStringLiteral("actionShowMapTools"));
+    showMapTools->setCheckable(true);
+    showMapTools->setChecked(mMapTools->isVisible());
+    showMapTools->setToolTip(tr("Show the map tools on every map"));
+    connect(showMapTools, &QAction::toggled, mMapTools,
+            &openswmmvis::ui::MapToolsModel::setVisible);
+    connect(mMapTools, &openswmmvis::ui::MapToolsModel::visibleChanged, showMapTools,
+            &QAction::setChecked);
+    auto *focusMapTools = new QAction(tr("Move Focus to Map Tools"), this);
+    focusMapTools->setObjectName(QStringLiteral("actionFocusMapTools"));
+    focusMapTools->setToolTip(tr("Move keyboard focus to the map tools; again returns to the map"));
+    connect(focusMapTools, &QAction::triggered, this, [this] {
+        MapCanvas *canvas = activeCanvas();
+        auto *wheel = openswmmvis::ui::MapToolsOverlay::forCanvas(canvas);
+        if (!wheel)
+            return;
+        if (wheel->isAncestorOf(QApplication::focusWidget())) {
+            wheel->closeWheel(false);
+            canvas->setFocus(Qt::ShortcutFocusReason);
+        } else {
+            wheel->focusTools();
+        }
+    });
+    auto *mapToolsPosition = new QMenu(tr("Map Tools &Position"), this);
+    mapToolsPosition->setObjectName(QStringLiteral("menuMapToolsPosition"));
+    connect(mapToolsPosition, &QMenu::aboutToShow, this, [this, mapToolsPosition] {
+        mapToolsPosition->clear();
+        openswmmvis::ui::MapToolsOverlay::populateMenu(mapToolsPosition, mMapTools, false);
+    });
+    // The playback strip shows whenever the active map has results; this turns it off and on
+    // (the choice is saved). QMainWindow::restoreState ran before this, so re-apply the rule.
+    auto *showPlayback = new QAction(tr("&Playback Controls"), this);
+    showPlayback->setObjectName(QStringLiteral("actionShowPlaybackControls"));
+    showPlayback->setCheckable(true);
+    showPlayback->setChecked(mPlaybackStrip->isWanted());
+    showPlayback->setToolTip(tr("Show the playback controls while the map has results"));
+    connect(showPlayback, &QAction::toggled, mPlaybackStrip,
+            &openswmmvis::ui::PlaybackStrip::setWanted);
+    connect(mPlaybackStrip, &openswmmvis::ui::PlaybackStrip::wantedChanged, showPlayback,
+            &QAction::setChecked);
+    mPlaybackStrip->refresh();
+    if (ui->menuView) {
+        ui->menuView->addSeparator();
+        ui->menuView->addAction(showMapTools);
+        ui->menuView->addMenu(mapToolsPosition);
+        ui->menuView->addAction(focusMapTools);
+        ui->menuView->addAction(showPlayback);
+    }
+
     // Command palette (P7) — a searchable route to every registered
     // action. Lazy find-or-create so the widget only exists once used.
     auto *paletteAction = new QAction(tr("&Command Palette…"), this);
@@ -304,9 +357,7 @@ void SWMMVis::initializeCompactToolbar()
 {
     using openswmmvis::ui::CompactToolbarController;
     using openswmmvis::ui::IconFactory;
-    using openswmmvis::ui::kRibbonIconFull;
     using openswmmvis::ui::RibbonGroup;
-    using openswmmvis::ui::RibbonSplitButton;
 
     // Process-aware editing plan, Phase 1 (docs/development/
     // process-aware-spatial-editing.md §4): every command has ONE ribbon
@@ -315,9 +366,9 @@ void SWMMVis::initializeCompactToolbar()
     // captions and large icon + label faces; related families sit in
     // visible three-row stacks (small icon + label, every row its own
     // button — never a dropdown, which the August revision ruled out).
-    // Select, Pan, Full Extent, Undo and Redo live in the Quick Access
-    // group below the tab strip instead of on five tabs. Unresolved names are
-    // skipped, same tolerance as the registry sweep.
+    // Select, Pan and Full Extent live on the floating Map tools bar, and Undo
+    // and Redo at the right end of the tab strip, instead of on five tabs.
+    // Unresolved names are skipped, same tolerance as the registry sweep.
     /**
      * @brief Resolve existing child actions by object name. Argument `names`: borrowed
      * initializer-list of required nonnull C strings read synchronously. Returns: borrowed matching
@@ -373,7 +424,7 @@ void SWMMVis::initializeCompactToolbar()
         {"actionInvertSelection", QT_TR_NOOP("Invert")},
         {"actionSelectUpstream", QT_TR_NOOP("Upstream")},
         {"actionSelectDownstream", QT_TR_NOOP("Downstream")},
-        // Quick Access (icon-only there; the label still names the split member)
+        // Map tools (icon-only there; the label still names the menu entry)
         {"actionZoomExtent", QT_TR_NOOP("Full\nExtent")},
         {"actionSelectByPolygon", QT_TR_NOOP("Select by\nPolygon")},
         // Home — stacked rows
@@ -568,7 +619,7 @@ void SWMMVis::initializeCompactToolbar()
     // (MESH_DIALOG_TABS_AND_FEATURE_LAYERS_PLAN §5.1). Its own tab rather
     // than a Model group: the drawing tools are modal, and none of it edits
     // the SWMM network. Returning to plain selection after a drawing tool is
-    // the Quick Access Select button, visible on every tab.
+    // the Map tools Select button, on every map.
     mToolBarFeatures = new QToolBar(tr("Features"), this);
     mToolBarFeatures->setObjectName(QStringLiteral("toolBarFeatures"));
     addGroup(mToolBarFeatures, tr("Layer"), {"actionNewFeatureLayer"});
@@ -604,10 +655,9 @@ void SWMMVis::initializeCompactToolbar()
 
     // Left-pack (iteration 3): groups are horizontally Fixed, so an
     // Expanding zero-min trailing spacer absorbs the leftover row width
-    // — set icon separation, unused gap at the end by design. The
-    // Results bar is skipped: its Timeline group is itself Expanding and
-    // takes the slack there. RibbonCompactor discounts the spacer's one
-    // inter-item spacing by objectName.
+    // — set icon separation, unused gap at the end by design.
+    // RibbonCompactor discounts the spacer's one inter-item spacing by
+    // objectName.
     for (QToolBar *bar : {mToolBarHome, mToolBarModel, mToolBarAnalysis, mToolBarFeatures}) {
         auto *spacer = new QWidget(bar);
         spacer->setObjectName(QStringLiteral("ribbonBarSpacer"));
@@ -620,8 +670,8 @@ void SWMMVis::initializeCompactToolbar()
     mCompactToolbar->addTab(QStringLiteral("home"), tr("Home"), {mToolBarHome});
     mCompactToolbar->addTab(QStringLiteral("model"), tr("Model"), {mToolBarModel});
     // Contextual tabs appear with their content (updateContextualTabs):
-    // Terrain with a raster, Mesh 2D with a mesh or 2D results, Animation
-    // with any results layer.
+    // Terrain with a raster, Mesh 2D with a mesh or 2D results. Playback is
+    // not a tab: the strip above the status bar shows with any results layer.
     mCompactToolbar->addTab(QStringLiteral("terrain"), tr("Terrain"),
                             QList<QToolBar *>{static_cast<QToolBar *>(mTerrainToolbar)},
                             /*contextual*/ true);
@@ -633,70 +683,84 @@ void SWMMVis::initializeCompactToolbar()
     // Its actions are still project-gated by applyProjectOpenToActions.
     mCompactToolbar->addTab(QStringLiteral("features"), tr("Features"), {mToolBarFeatures});
     mCompactToolbar->addTab(QStringLiteral("analysis"), tr("Analysis"), {mToolBarAnalysis});
-    mCompactToolbar->addTab(QStringLiteral("results"), tr("Animation"), {mToolBarAnimation},
-                            /*contextual*/ true);
 
-    // Quick Access: a permanent group at the left of the tools row, below
-    // the tabs. Its larger targets never increase the tab-strip height.
-    // Select reuses the "select" split family
-    // (and its persisted last-used member); the faces are the same QActions
-    // as the menus, so checked state follows the canvas tool everywhere.
+    // Undo and Redo sit at the right end of the tab strip, before the command palette launcher,
+    // on every tab (Map tools plan D1). Explicit buttons, unlike QToolBar::addAction faces, keep
+    // them in the Tab order.
     {
-        auto *bar = new QToolBar(tr("Quick Access"), this);
-        bar->setObjectName(QStringLiteral("toolBarQuickAccess"));
-        auto *group = new RibbonGroup(tr("Quick Access"), bar);
-        auto *quick = new QWidget(group);
-        quick->setObjectName(QStringLiteral("ribbonQuickAccess"));
-        quick->setAccessibleName(tr("Quick Access"));
-        auto *row = new QHBoxLayout(quick);
-        row->setContentsMargins(2, 0, 2, 0);
-        row->setSpacing(2);
-        const QSize iconSize(kRibbonIconFull, kRibbonIconFull);
-        constexpr int buttonSize = 44;
-        auto *select = new RibbonSplitButton(
-            QStringLiteral("select"), resolve({"actionSelect", "actionSelectByPolygon"}), quick);
-        select->setToolButtonStyle(Qt::ToolButtonIconOnly);
-        select->setIconSize(iconSize);
-        // Keep a full-size primary target in addition to the native menu arrow.
-        const int menuWidth = select->style()->pixelMetric(QStyle::PM_MenuButtonIndicator,
-                                                          nullptr, select);
-        select->setFixedSize(buttonSize + menuWidth, buttonSize);
-        row->addWidget(select);
-        /**
-         * @brief Append icon-only Quick Access buttons. Argument `names`: action object names
-         * resolved synchronously; absent names are skipped.
-         */
-        const auto addQuick = [&](std::initializer_list<const char *> names) {
-            for (QAction *act : resolve(names)) {
-                auto *button = new QToolButton(quick);
-                button->setAutoRaise(true);
-                button->setDefaultAction(act);
-                button->setToolButtonStyle(Qt::ToolButtonIconOnly);
-                button->setIconSize(iconSize);
-                button->setFixedSize(buttonSize, buttonSize);
-                row->addWidget(button);
-            }
+        QToolBar *strip = mCompactToolbar->stripToolBar();
+        for (QAction *act : resolve({"actionUndo", "actionRedo"})) {
+            auto *button = new QToolButton(strip);
+            button->setDefaultAction(act);
+            button->setAutoRaise(true);
+            button->setToolButtonStyle(Qt::ToolButtonIconOnly);
+            button->setIconSize(strip->iconSize());
+            strip->addWidget(button);
+        }
+    }
+
+    // Map tools: the core tools on every tab, then the current tab's canvas modes (plan D2: the
+    // ribbon keeps its labeled faces; these are the same QActions, so checked state, shortcuts and
+    // enabled state follow everywhere). A family name makes a split button with a last-used face.
+    {
+        using openswmmvis::ui::MapToolEntry;
+        const auto plain = [&resolve](std::initializer_list<const char *> names) {
+            QList<MapToolEntry> out;
+            for (QAction *act : resolve(names))
+                out.append({QString(), {act}});
+            return out;
         };
-        addQuick({"actionPan", "actionZoomExtent"});
-        auto *rule = new QFrame(quick);
-        rule->setFrameShape(QFrame::VLine);
-        rule->setFrameShadow(QFrame::Plain);
-        rule->setForegroundRole(QPalette::Dark);
-        rule->setFixedHeight(26);
-        row->addWidget(rule);
-        addQuick({"actionUndo", "actionRedo"});
-        group->addWidget(quick);
-        bar->addWidget(group);
-        mCompactToolbar->setPermanentToolbar(bar);
+        const auto split = [&resolve](const char *family, const QString &label,
+                                      std::initializer_list<const char *> names) {
+            const QList<QAction *> members = resolve(names);
+            return members.isEmpty()
+                       ? QList<MapToolEntry>{}
+                       : QList<MapToolEntry>{{QString::fromLatin1(family), members, label}};
+        };
+        mMapTools->setCoreTools(
+            plain({"actionSelect", "actionSelectByPolygon", "actionPan", "actionZoomIn",
+                   "actionZoomOut", "actionZoomExtent", "actionZoomToSelection", "actionMeasure"}));
+        mMapTools->setContextTools(
+            QStringLiteral("model"),
+            plain({"actionEditExisting"}) +
+                split("mapToolsAddNode", tr("Add Node"),
+                      {"actionAddJunction", "actionAddOutfall", "actionAddStorage",
+                       "actionAddFlowDivider", "actionAddVirtualJunction", "actionAddInletJunction",
+                       "actionAddLidNode"}) +
+                split("mapToolsAddLink", tr("Add Link"),
+                      {"actionAddPipe", "actionAddPump", "actionAddOrifice", "actionAddWeir",
+                       "actionAddOutlet"}) +
+                split("mapToolsAddCatchment", tr("Add Catchment"),
+                      {"actionAddSubcatchment", "actionRainGauge"}),
+            tr("Model"));
+        mMapTools->setContextTools(QStringLiteral("terrain"), plain({"actionTerrainProfile"}),
+                                   tr("Terrain"));
+        mMapTools->setContextTools(QStringLiteral("mesh2d"),
+                                   plain({"actionPick2DCells", "actionMeshSelectVertex",
+                                          "actionMeshSelectEdge", "actionMeshProfile"}),
+                                   tr("Mesh 2D"));
+        mMapTools->setContextTools(
+            QStringLiteral("features"),
+            plain({"actionFeatureEditMode", "actionFeatureEditVertex", "actionFeatureMove"}) +
+                split("mapToolsDraw", tr("Draw"),
+                      {"actionFeatureDrawPoint", "actionFeatureDrawLine",
+                       "actionFeatureDrawPolygon"}),
+            tr("Features"));
+        mMapTools->setContextTools(QStringLiteral("analysis"),
+                                   plain({"actionPlotProfile", "actionPlotProfile2D"}),
+                                   tr("Analysis"));
+        connect(mCompactToolbar, &CompactToolbarController::currentTabChanged, mMapTools,
+                &openswmmvis::ui::MapToolsModel::setContext);
     }
     mCompactToolbar->finalize();
+    mMapTools->setContext(mCompactToolbar->currentTab());
 
     // R5 — responsive ribbon: one compactor per group-bearing bar steps
     // trailing groups Full → Compact → Collapsed as width shrinks
     // (promotions only past the 32 px dead band). The Mesh 2D bar's
     // process groups that are hidden are left out of the solve.
     for (QToolBar *bar : {mToolBarHome, mToolBarModel, static_cast<QToolBar *>(mMeshEditingToolbar),
-                          mToolBarAnalysis, mToolBarAnimation, mToolBarFeatures}) {
+                          mToolBarAnalysis, mToolBarFeatures}) {
         const auto groups = bar->findChildren<RibbonGroup *>(Qt::FindDirectChildrenOnly);
         if (!groups.isEmpty())
             new openswmmvis::ui::RibbonCompactor(bar, groups);
@@ -761,10 +825,10 @@ void SWMMVis::updateContextualTabs()
         return false;
     };
 
-    // The Animation tab reveals with any results layer (1D or 2D, including
+    // The playback strip shows with any results layer (1D or 2D, including
     // the live layer a running simulation attaches).
     /**
-     * @brief Test contextual animation-tab eligibility. Argument `c`: nullable borrowed canvas.
+     * @brief Test whether there is anything to play. Argument `c`: nullable borrowed canvas.
      * Returns: true if any 1D or 2D results layer exists; false otherwise.
      */
     const auto hasResults = [](MapCanvas *c) {
@@ -780,17 +844,17 @@ void SWMMVis::updateContextualTabs()
 
     mCompactToolbar->setTabVisible(QStringLiteral("mesh2d"), hasMesh2DContent(canvas));
     mCompactToolbar->setTabVisible(QStringLiteral("terrain"), hasRaster(canvas));
-    mCompactToolbar->setTabVisible(QStringLiteral("results"), hasResults(canvas));
+    mPlaybackStrip->setResultsAvailable(hasResults(canvas));
     if (canvas) {
         /**
-         * @brief Refresh Terrain/Mesh/Animation contextual tab visibility on the captured active canvas.
+         * @brief Refresh Terrain/Mesh 2D tab and playback strip visibility on the captured active canvas.
          * Takes no arguments and returns no value; connections use the compact-controller lifetime
          * and are explicitly replaced on project switches. Does not own the raw canvas.
          */
         const auto refresh = [this, canvas, hasMesh2DContent, hasRaster, hasResults] {
             mCompactToolbar->setTabVisible(QStringLiteral("mesh2d"), hasMesh2DContent(canvas));
             mCompactToolbar->setTabVisible(QStringLiteral("terrain"), hasRaster(canvas));
-            mCompactToolbar->setTabVisible(QStringLiteral("results"), hasResults(canvas));
+            mPlaybackStrip->setResultsAvailable(hasResults(canvas));
         };
         // Receiver context is the CONTROLLER, not `this`:
         // onActiveSubWindowChanged later blanket-disconnects

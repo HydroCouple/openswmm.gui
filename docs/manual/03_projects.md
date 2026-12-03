@@ -170,7 +170,6 @@ following are **per project**, not application-wide:
 | Engine version | Status bar **Engine:** |
 | Flow units (`FLOW_UNITS`) | Status bar **Flow Units:** |
 | Link offset mode (`LINK_OFFSETS`) | Status bar **Offset Mode:** |
-| Auto-length | Status bar **Auto-Length:** |
 | Canvas CRS and extent | Status bar CRS button; the canvas |
 | Layers; selection; undo stack | Layers panel; canvas; **Edit → Undo** |
 | Active 1D and 2D results layers | Analysis ▸ Results Layers |

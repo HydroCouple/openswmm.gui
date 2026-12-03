@@ -726,21 +726,20 @@ void AddLinkCommand::redo()
     m_present = m_layer->applyLinkAdd(m_name, m_linkType, m_fromNode, m_toNode, m_interiorVertices,
                                       &m_linkIdx);
 
-    // Creation defaults first; auto-length / terrain offsets below win.
-    // Length default is suppressed when auto-length will compute it.
+    // Auto-length (always on in the GUI): the drawn polyline sets the length.
+    // The creation default applies only when the drawing has no length (both
+    // ends on one point) or there is no canvas (headless use).
     if (m_present && m_linkIdx >= 0) {
-        const bool autoLen = m_canvas && m_canvas->property("autoLength").toBool();
-        ObjectDefaultsApplier::applyLinkDefaults(m_layer->engine(), m_linkIdx, m_linkType, autoLen);
-    }
-
-    // Auto-length: set GIS polyline length when the canvas flag is active.
-    if (m_present && m_linkIdx >= 0 && m_canvas && m_canvas->property("autoLength").toBool()) {
-        const QVector<QPointF> poly = m_layer->cachedLinkPolyline(m_linkIdx);
-        if (poly.size() >= 2) {
-            const double len = m_layer->polylineLengthInModelUnits(poly);
-            if (len > 0.0)
-                m_layer->applyLinkLength(m_linkIdx, len);
+        double len = 0.0;
+        if (m_canvas && m_canvas->property("autoLength").toBool()) {
+            const QVector<QPointF> poly = m_layer->cachedLinkPolyline(m_linkIdx);
+            if (poly.size() >= 2)
+                len = m_layer->polylineLengthInModelUnits(poly);
         }
+        ObjectDefaultsApplier::applyLinkDefaults(m_layer->engine(), m_linkIdx, m_linkType,
+                                                 /*skipLength*/ len > 0.0);
+        if (len > 0.0)
+            m_layer->applyLinkLength(m_linkIdx, len);
     }
 
     // Terrain-derived invert offsets.
@@ -811,16 +810,15 @@ void AddSubcatchmentCommand::redo()
     m_subcatchIdx = -1;
     m_present = m_layer->applySubcatchAdd(m_name, m_polygon, &m_subcatchIdx);
 
-    // Creation defaults first; auto-area below wins. Area default is
-    // suppressed when auto-area will compute it.
+    // Auto-area (always on in the GUI): the drawn polygon sets the area. The
+    // creation default applies only when the polygon has no area or there is
+    // no canvas (headless use).
     if (m_present && m_subcatchIdx >= 0) {
-        const bool autoArea = m_canvas && m_canvas->property("autoLength").toBool();
-        ObjectDefaultsApplier::applySubcatchDefaults(m_layer->engine(), m_subcatchIdx, autoArea);
-    }
-
-    // Auto-area: set GIS polygon area when the canvas flag is active.
-    if (m_present && m_subcatchIdx >= 0 && m_canvas && m_canvas->property("autoLength").toBool()) {
-        const double sqUnits = EditGeometry::polygonArea(m_polygon);
+        const double sqUnits = m_canvas && m_canvas->property("autoLength").toBool()
+                                   ? EditGeometry::polygonArea(m_polygon)
+                                   : 0.0;
+        ObjectDefaultsApplier::applySubcatchDefaults(m_layer->engine(), m_subcatchIdx,
+                                                     /*skipArea*/ sqUnits > 0.0);
         if (sqUnits > 0.0) {
             // Convert square map units → SWMM area unit:
             //   SI  (CMS/LPS/MLD): meters → hectares  (÷ 10 000)

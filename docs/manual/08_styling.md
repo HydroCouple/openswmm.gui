@@ -14,9 +14,9 @@ then save a style you like and reuse it.
 | **Layer Properties** (the style dialog) | Layer right-click → **Properties…**, or **Styles ▸ Edit Symbology…**, or double-click a kind row | — |
 | **Layer Styling** dock | **View → Layer Styling** (ribbon **View**) | `Ctrl+8` |
 | **Style Manager** | **Tools → Style Manager** (ribbon **View**) | — |
-| **Set Style** | **Animation → Set Style** (ribbon **Animation**) | — |
+| **Set Style** | **Animation → Set Style** (and the playback strip) | — |
 | **Legend** dock | **View → Panels → Legend** | `Ctrl+5` |
-| On-canvas legend | **View → Show Legend** (ribbon **Animation**) | — |
+| On-canvas legend | **View → Show Legend** (and the playback strip) | — |
 | **Legend Properties** | Right-click the on-canvas legend → **Properties…** | — |
 | Annotation style | Place or click a text annotation with the **Add Text** tool | — |
 

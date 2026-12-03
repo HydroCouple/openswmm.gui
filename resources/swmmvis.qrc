@@ -16,6 +16,11 @@
         <file alias="Move">images/move.svg</file>
         <file alias="Pause">images/pause.svg</file>
         <file alias="Play">images/play.svg</file>
+        <file alias="PlaybackCycle">images/playback_cycle.svg</file>
+        <file alias="PlaybackClock">images/playback_clock.svg</file>
+        <file alias="PlaybackLive">images/playback_live.svg</file>
+        <file alias="PlaybackWindow">images/playback_window.svg</file>
+        <file alias="WheelClose">images/wheel_close.svg</file>
         <file alias="SkipBack">images/skip_back.svg</file>
         <file alias="SkipForward">images/skip_forward.svg</file>
         <file alias="Stop">images/stop.svg</file>

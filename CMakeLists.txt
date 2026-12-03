@@ -669,6 +669,7 @@ set(
 
         # ── User flags ([USER_FLAGS] / [USER_FLAG_VALUES]) ───────────────────
         include/ui/models/userflagsmodel.h
+        include/ui/models/maptoolsmodel.h
         include/ui/dialogs/userflagsdialog.h
         include/ui/dialogs/userflagvaluesdialog.h
         include/ui/properties/userflagseditref.h
@@ -874,6 +875,8 @@ set(
         include/ui/widgets/seriesstyleeditor.h
         include/ui/widgets/perattributethemingwidget.h
         include/ui/widgets/legendoverlay.h
+        include/ui/widgets/maptoolsoverlay.h
+        include/ui/widgets/playbackstrip.h
         include/ui/widgets/timeoverlay.h
         include/ui/widgets/interactivechartview.h
         include/ui/widgets/cursorwindowslider.h
@@ -1522,6 +1525,7 @@ set(
 
         # ── User flags ([USER_FLAGS] / [USER_FLAG_VALUES]) ───────────────────
         src/ui/models/userflagsmodel.cpp
+        src/ui/models/maptoolsmodel.cpp
         src/ui/dialogs/userflagsdialog.cpp
         src/ui/dialogs/userflagvaluesdialog.cpp
         src/ui/properties/userflagseditref.cpp
@@ -1882,6 +1886,8 @@ set(
         src/ui/widgets/seriesstyleeditor.cpp
         src/ui/widgets/perattributethemingwidget.cpp
         src/ui/widgets/legendoverlay.cpp
+        src/ui/widgets/maptoolsoverlay.cpp
+        src/ui/widgets/playbackstrip.cpp
         src/ui/widgets/timeoverlay.cpp
         src/ui/widgets/interactivechartview.cpp
         src/ui/accessibility/chartaccessible.cpp

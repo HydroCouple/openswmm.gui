@@ -1,13 +1,17 @@
 /**
  * @file      test_ribbon_organization.cpp
  * @brief     Ribbon organization contract on the real main window (process-aware editing plan,
- *            Phase 1): one ribbon face per command, Quick Access pinned below the tab strip,
- *            no View tab, a contextual Animation tab, stacks inside the row budget, catalog
- *            tab fields that match the mounted placement, and every catalog command reachable
- *            from a menu or the ribbon.
+ *            Phase 1, Map tools plan 2026-12-02): one ribbon face per command, Undo, Redo and
+ *            the command palette at the right end of the tab strip, the core map tools on the
+ *            map tool wheel, no View tab, no Animation tab (the playback strip replaced it),
+ *            stacks inside the row budget, catalog tab fields that match the mounted placement,
+ *            and every catalog command reachable from a menu or a toolbar.
  *
- * The catalog's `tab` field is the single declaration of where a command's ribbon face lives
- * ("strip" = Quick Access, "" = menu and palette only). These cases compare that declaration
+ * The catalog's `tab` field is the single declaration of where a command's face lives ("strip"
+ * = the tab strip's right end, "maptools" = the Map tools core, "playback" = the playback strip,
+ * "" = menu and palette only). The tool wheel also mirrors ribbon commands; a mirror is not
+ * counted as a face. These cases
+ * compare that declaration
  * with what SWMMVis actually mounts, so a regrouping that forgets the catalog (or the reverse)
  * fails here rather than in a screenshot review.
  *
@@ -38,9 +42,11 @@
 #include "swmmvisprojectwindow.h"
 #include "ui/actioncatalog.h"
 #include "ui/actionregistry.h"
+#include "ui/models/maptoolsmodel.h"
 #include "ui/toolbars/compacttoolbarcontroller.h"
 #include "ui/toolbars/ribbongroup.h"
 #include "ui/toolbars/ribbonsplitbutton.h"
+#include "ui/widgets/playbackstrip.h"
 
 #include <QAction>
 #include <QApplication>
@@ -72,7 +78,12 @@
 using openswmmvis::ui::ActionRegistry;
 using openswmmvis::ui::CompactToolbarController;
 using openswmmvis::ui::kActionCatalog;
+using openswmmvis::ui::kActionCatalogMapTools;
+using openswmmvis::ui::kActionCatalogPlayback;
+using openswmmvis::ui::PlaybackStrip;
 using openswmmvis::ui::kActionCatalogStrip;
+using openswmmvis::ui::MapToolEntry;
+using openswmmvis::ui::MapToolsModel;
 using openswmmvis::ui::kRibbonIconFull;
 using openswmmvis::ui::kRibbonRowHeight;
 using openswmmvis::ui::RibbonGroup;
@@ -81,8 +92,7 @@ using openswmmvis::ui::RibbonSplitButton;
 namespace
 {
 
-/// Width budget for the tab-specific tools to keep all labels, in addition to the
-/// permanent Quick Access group. Model carries the most commands.
+/// Width budget for the tab-specific tools to keep all labels. Model carries the most commands.
 struct LabelledWidth {
     const char *tab;
     int window;
@@ -102,6 +112,15 @@ QList<QAction *> facesOf(const QWidget *host)
         if (QAction *action = button->defaultAction())
             out.append(action);
     }
+    return out;
+}
+
+/** @brief Every action on the Map tools entries; split families count all members. */
+QList<QAction *> actionsOf(const QList<MapToolEntry> &entries)
+{
+    QList<QAction *> out;
+    for (const MapToolEntry &entry : entries)
+        out += entry.actions;
     return out;
 }
 
@@ -127,8 +146,12 @@ private slots:
         m_win = new SWMMVis(nullptr);
         m_controller = m_win->findChild<CompactToolbarController *>();
         QVERIFY2(m_controller, "no compact toolbar controller");
-        m_quick = m_win->findChild<QWidget *>(QStringLiteral("ribbonQuickAccess"));
-        QVERIFY2(m_quick, "the Quick Access cluster was never built");
+        m_strip = m_controller->stripToolBar();
+        QVERIFY2(m_strip, "no tab strip");
+        m_mapTools = m_win->findChild<MapToolsModel *>();
+        QVERIFY2(m_mapTools, "the Map tools model was never built");
+        m_playback = m_win->findChild<PlaybackStrip *>();
+        QVERIFY2(m_playback, "the playback strip was never built");
         QTest::qWait(50);
     }
 
@@ -143,51 +166,39 @@ private slots:
         m_win = nullptr;
     }
 
-    /** @brief Seven tabs; View is gone; Terrain, Mesh 2D and Animation start hidden. */
+    /** @brief Six tabs; View and Animation are gone; Terrain, Mesh 2D and the playback strip
+     *  start hidden. */
     void tabsAreTheOrganizedSet()
     {
         const QStringList ids = m_controller->tabIds();
-        for (const char *id : {"home", "model", "terrain", "mesh2d", "features", "analysis",
-                               "results"})
+        for (const char *id : {"home", "model", "terrain", "mesh2d", "features", "analysis"})
             QVERIFY2(ids.contains(QLatin1String(id)), id);
         QVERIFY2(!ids.contains(QStringLiteral("view")), "the View tab is still mounted");
+        QVERIFY2(!ids.contains(QStringLiteral("results")), "the Animation tab is still mounted");
         // No project is open, so none of the contextual tabs has content.
         QVERIFY(!m_controller->isTabVisible(QStringLiteral("terrain")));
         QVERIFY(!m_controller->isTabVisible(QStringLiteral("mesh2d")));
-        QVERIFY2(!m_controller->isTabVisible(QStringLiteral("results")),
-                 "Animation must stay hidden until a results layer exists");
+        QVERIFY2(!m_playback->resultsAvailable() && m_playback->isHidden(),
+                 "the playback strip must stay hidden until a results layer exists");
+        QVERIFY2(m_win->centralWidget()->isAncestorOf(m_playback),
+                 "the playback strip belongs under the map, in the central widget");
     }
 
-    /** @brief Large Select ▾, Pan, Full Extent, Undo and Redo stay below every tab. */
-    void quickAccessLeadsTheToolsRow()
+    /** @brief Quick Access is gone: Undo, Redo and the palette end the tab strip on every tab,
+     *  without making the strip taller. */
+    void undoRedoAndPaletteEndTheTabStrip()
     {
+        QVERIFY(!m_win->findChild<QToolBar *>(QStringLiteral("toolBarQuickAccess")));
+        QVERIFY(!m_win->findChild<QWidget *>(QStringLiteral("ribbonQuickAccess")));
         QStringList names;
-        for (QAction *action : facesOf(m_quick))
+        for (QAction *action : facesOf(m_strip))
             names << action->objectName();
-        const QStringList expected = {QStringLiteral("actionSelect"),
-                                      QStringLiteral("actionSelectByPolygon"),
-                                      QStringLiteral("actionPan"),
-                                      QStringLiteral("actionZoomExtent"),
-                                      QStringLiteral("actionUndo"),
-                                      QStringLiteral("actionRedo")};
+        const QStringList expected = {QStringLiteral("actionUndo"), QStringLiteral("actionRedo"),
+                                      QStringLiteral("actionCommandPalette")};
         QCOMPARE(names, expected);
 
-        auto *strip = m_win->findChild<QToolBar *>(QStringLiteral("toolBarTabStrip"));
         auto *tabs = m_win->findChild<QTabBar *>(QStringLiteral("compactToolbarTabBar"));
-        auto *quickBar = m_win->findChild<QToolBar *>(QStringLiteral("toolBarQuickAccess"));
-        QVERIFY(strip && tabs && quickBar);
-        QVERIFY(!strip->isAncestorOf(m_quick));
-        QVERIFY(quickBar->isAncestorOf(m_quick));
-        QVERIFY(!quickBar->isMovable());
-        QVERIFY(!quickBar->isFloatable());
-        const auto buttons = m_quick->findChildren<QToolButton *>();
-        QCOMPARE(buttons.size(), 5);
-        for (QToolButton *button : buttons) {
-            QCOMPARE(button->iconSize(), QSize(kRibbonIconFull, kRibbonIconFull));
-            QVERIFY(button->width() >= 44);
-            QCOMPARE(button->height(), 44);
-        }
-
+        QVERIFY(tabs);
         m_win->resize(1600, 900);
         m_win->show();
         const QString previous = m_controller->currentTab();
@@ -195,23 +206,73 @@ private slots:
             const bool wasVisible = m_controller->isTabVisible(id);
             m_controller->setTabVisible(id, true);
             m_controller->setCurrentTab(id);
-            QTRY_VERIFY(m_quick->isVisibleTo(m_win));
-            QTRY_VERIFY(quickBar->geometry().top() > strip->geometry().bottom());
-            QTRY_VERIFY(quickBar->x() == strip->x());
-            // The bigger buttons must never enlarge the tab-strip row.
-            QVERIFY(strip->height() < buttons.first()->height());
-            for (QToolButton *button : buttons)
+            for (QToolButton *button : m_strip->findChildren<QToolButton *>()) {
+                if (!button->defaultAction())
+                    continue;
                 QTRY_VERIFY(button->isVisibleTo(m_win));
+                // Right of the tabs, inside the strip's height.
+                QVERIFY(button->x() > tabs->geometry().right());
+                QVERIFY(button->height() <= m_strip->height());
+                // Undo and Redo stay in the Tab order, as they were in Quick Access.
+                if (button->defaultAction()->objectName() != QLatin1String("actionCommandPalette"))
+                    QVERIFY(button->focusPolicy() & Qt::TabFocus);
+            }
             m_controller->setTabVisible(id, wasVisible);
         }
         m_controller->setCurrentTab(previous);
     }
 
-    /** @brief No command has two ribbon faces (Quick Access included in the count). */
+    /** @brief The Map tools core holds the navigation and selection tools; each tab's extra tools
+     *  are that tab's own canvas modes (mirrors of its ribbon faces), and the model follows the
+     *  current tab. */
+    void mapToolsFollowTheRibbonTab()
+    {
+        QStringList core;
+        for (QAction *action : actionsOf(m_mapTools->coreTools()))
+            core << action->objectName();
+        const QStringList expected = {QStringLiteral("actionSelect"),
+                                      QStringLiteral("actionSelectByPolygon"),
+                                      QStringLiteral("actionPan"),
+                                      QStringLiteral("actionZoomIn"),
+                                      QStringLiteral("actionZoomOut"),
+                                      QStringLiteral("actionZoomExtent"),
+                                      QStringLiteral("actionZoomToSelection"),
+                                      QStringLiteral("actionMeasure")};
+        QCOMPARE(core, expected);
+
+        auto *registry = ActionRegistry::instance();
+        QHash<QAction *, QString> declared;
+        for (const auto &entry : kActionCatalog)
+            if (QAction *action = registry->action(QString::fromLatin1(entry.id)))
+                declared.insert(action, QString::fromLatin1(entry.tab));
+
+        const QString previous = m_controller->currentTab();
+        QStringList wrong;
+        int contextual = 0;
+        for (const QString &id : m_controller->tabIds()) {
+            const bool wasVisible = m_controller->isTabVisible(id);
+            m_controller->setTabVisible(id, true);
+            m_controller->setCurrentTab(id);
+            QCOMPARE(m_mapTools->context(), id);
+            for (QAction *action : actionsOf(m_mapTools->contextTools())) {
+                ++contextual;
+                QVERIFY2(action->isCheckable(), qPrintable(action->objectName()));
+                if (declared.value(action) != id)
+                    wrong << QStringLiteral("%1 on %2 (home '%3')")
+                                 .arg(action->objectName(), id, declared.value(action));
+            }
+            m_controller->setTabVisible(id, wasVisible);
+        }
+        m_controller->setCurrentTab(previous);
+        QVERIFY2(wrong.isEmpty(), qPrintable(wrong.join(QStringLiteral(", "))));
+        QVERIFY2(contextual > 0, "no tab adds map tools");
+    }
+
+    /** @brief No command has two faces (the tab strip's right end included in the count). */
     void everyCommandHasOneRibbonFace()
     {
         QHash<QAction *, int> faces;
-        for (QAction *action : facesOf(m_quick))
+        for (QAction *action : facesOf(m_strip))
             ++faces[action];
         for (const QString &id : m_controller->tabIds())
             for (QToolBar *bar : m_controller->toolbarsForTab(id))
@@ -233,13 +294,19 @@ private slots:
     void catalogTabMatchesPlacement()
     {
         QHash<QAction *, QSet<QString>> placed;
-        for (QAction *action : facesOf(m_quick))
+        for (QAction *action : facesOf(m_strip))
             placed[action].insert(QString::fromLatin1(kActionCatalogStrip));
+        for (QAction *action : facesOf(m_playback))
+            placed[action].insert(QString::fromLatin1(kActionCatalogPlayback));
         for (const QString &id : m_controller->tabIds())
             for (QToolBar *bar : m_controller->toolbarsForTab(id))
                 if (bar)
                     for (QAction *action : facesOf(bar))
                         placed[action].insert(id);
+        // A Map tools core action with no other face lives there; the rest are mirrors.
+        for (QAction *action : actionsOf(m_mapTools->coreTools()))
+            if (!placed.contains(action))
+                placed[action].insert(QString::fromLatin1(kActionCatalogMapTools));
 
         auto *registry = ActionRegistry::instance();
         QStringList mismatched;
@@ -273,7 +340,11 @@ private slots:
             if (top->menu())
                 collectMenuActions(top->menu(), reachable);
         }
-        for (QAction *action : facesOf(m_quick))
+        for (QAction *action : facesOf(m_strip))
+            reachable.insert(action);
+        for (QAction *action : facesOf(m_playback))
+            reachable.insert(action);
+        for (QAction *action : actionsOf(m_mapTools->coreTools()))
             reachable.insert(action);
         for (const QString &id : m_controller->tabIds())
             for (QToolBar *bar : m_controller->toolbarsForTab(id))
@@ -322,18 +393,16 @@ private slots:
         QVERIFY2(columns > 0, "no stack columns were mounted");
     }
 
-    /** @brief Keep labels at the existing tab-specific width budgets plus the permanent group.
+    /** @brief Keep labels at the existing tab-specific width budgets.
      * Set RIBBON_WIDTH_DEBUG for per-group widths. */
     void labelsRenderAtCommonWindowWidth()
     {
         m_win->show();
         QStringList report;
         QStringList iconOnly;
-        auto *quickBar = m_win->findChild<QToolBar *>(QStringLiteral("toolBarQuickAccess"));
-        QVERIFY(quickBar);
         for (const auto &target : kLabelledWidths) {
             const QString id = QLatin1String(target.tab);
-            const int windowWidth = target.window + quickBar->minimumWidth();
+            const int windowWidth = target.window;
             m_win->resize(windowWidth, 900);
             m_controller->setCurrentTab(id);
             QCoreApplication::processEvents();
@@ -795,7 +864,9 @@ private:
 
     SWMMVis *m_win = nullptr;
     CompactToolbarController *m_controller = nullptr;
-    QWidget *m_quick = nullptr;
+    QToolBar *m_strip = nullptr;
+    PlaybackStrip *m_playback = nullptr;
+    MapToolsModel *m_mapTools = nullptr;
     QList<QUrl> m_openedUrls;
 };
 

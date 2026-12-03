@@ -2345,6 +2345,9 @@ void MapCanvas::renderSceneBuffer()
 
 QPixmap MapCanvas::captureMap(QString *error)
 {
+    // Dynamic property marking a child widget as map chrome to leave out of the capture
+    // (MapToolsOverlay::kExcludeFromCaptureProperty).
+    static constexpr const char *kExcludeFromCapture = "excludeFromMapCapture";
     if (error)
         error->clear();
     const QRectF view(m_extent.xMin(), -m_extent.yMax(), m_extent.width(), m_extent.height());
@@ -2380,12 +2383,24 @@ QPixmap MapCanvas::captureMap(QString *error)
             QPainter painter(&image);
             for (QObject *child : children()) {
                 auto *box = qobject_cast<QWidget *>(child);
-                if (box && box != m_compositionWidget && !box->isWindow() && box->isVisibleTo(this))
+                if (box && box != m_compositionWidget && !box->isWindow() &&
+                    box->isVisibleTo(this) && !box->property(kExcludeFromCapture).toBool())
                     box->render(&painter, box->pos(), QRegion(),
                                 QWidget::RenderFlags(QWidget::DrawChildren));
             }
         } else {
+            // Controls floating on the map (the Map tools bar) are not part of the picture.
+            QList<QWidget *> hidden;
+            for (QObject *child : children()) {
+                auto *box = qobject_cast<QWidget *>(child);
+                if (box && box->isVisibleTo(this) && box->property(kExcludeFromCapture).toBool()) {
+                    box->hide();
+                    hidden.append(box);
+                }
+            }
             image = grab();
+            for (QWidget *box : std::as_const(hidden))
+                box->show();
         }
         bool ready = true;
         for (auto *layer : std::as_const(m_layers)) {

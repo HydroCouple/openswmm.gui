@@ -32,7 +32,7 @@
 #include "ui/actionregistry.h"
 #include "ui/util/usernotice.h"
 #include "ui/toolbars/compacttoolbarcontroller.h"
-#include "ui/toolbars/ribbonsplitbutton.h"
+#include "ui/models/maptoolsmodel.h"
 
 #include <QAbstractItemView>
 #include <QAction>
@@ -244,19 +244,19 @@ private slots:
                                 .arg(absent.join(QStringLiteral(", ")))));
 
         // Returning from a modal drawing tool to plain selection must never
-        // cost a tab switch. Select now lives in the Quick Access cluster on
-        // the tab strip, visible on every tab, rather than repeated as the
+        // cost a tab switch. Select lives on the Map tools bar on every map,
+        // in its core tools shown on every tab, rather than repeated as the
         // first group of each tab.
         QVERIFY2(!found.isEmpty(), "the Features toolbar has no buttons");
         QVERIFY2(!found.contains(QStringLiteral("actionSelect")),
-                 "Select is repeated on the Features tab; it belongs to Quick Access");
-        auto *quick = m_win->findChild<QWidget *>(QStringLiteral("ribbonQuickAccess"));
-        QVERIFY2(quick != nullptr, "no Quick Access cluster on the tab strip");
+                 "Select is repeated on the Features tab; it belongs to the Map tools bar");
+        auto *mapTools = m_win->findChild<openswmmvis::ui::MapToolsModel *>();
+        QVERIFY2(mapTools != nullptr, "no Map tools model");
         auto *select = m_win->findChild<QAction *>(QStringLiteral("actionSelect"));
-        bool selectInQuickAccess = false;
-        for (auto *b : quick->findChildren<openswmmvis::ui::RibbonSplitButton *>())
-            selectInQuickAccess |= b->members().contains(select);
-        QVERIFY2(selectInQuickAccess, "Select is missing from Quick Access");
+        bool selectInMapTools = false;
+        for (const openswmmvis::ui::MapToolEntry &entry : mapTools->coreTools())
+            selectInMapTools |= entry.actions.contains(select);
+        QVERIFY2(selectInMapTools, "Select is missing from the Map tools core");
 
         // The dock toggle belongs with every other dock toggle in View >
         // Panels (also the Home tab's Panels button), NOT on this tab — a

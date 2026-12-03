@@ -28,9 +28,13 @@
  *  - icon:            ":/swmmvis/<alias>" qrc alias (without the prefix)
  *                     rendered through the theme-aware IconFactory;
  *                     "" = the action keeps whatever icon it already has.
- *  - tab:             where the action's ONE ribbon face lives: a compact-
- *                     toolbar tab id, "strip" for the Quick Access cluster
- *                     below the tab strip, or "" for menu/palette only.
+ *  - tab:             where the action's ONE toolbar face lives: a compact-
+ *                     toolbar tab id, "strip" for the right end of the tab
+ *                     strip (Undo, Redo, command palette), "maptools" for the
+ *                     core of the map tool wheel on every map, "playback" for
+ *                     the playback strip above the status bar, or "" for
+ *                     menu/palette only. The tool wheel also mirrors ribbon
+ *                     commands; a mirror is not the action's home.
  *                     test_ribbon_organization compares it with the mounted
  *                     ribbon, so a regrouping must update it.
  *  - menuPath:        canonical menu location (documentation + menubar
@@ -100,16 +104,16 @@ inline constexpr ActionCatalogEntry kActionCatalog[] = {
      NoTags},
 
     // ── Map navigation / tools ──────────────────────────────────────────
-    {"map.pan", "actionPan", "Map", "", "Move", "strip", "View", NoTags},
+    {"map.pan", "actionPan", "Map", "", "Move", "maptools", "View", NoTags},
     {"map.zoomIn", "actionZoomIn", "Map", "std:ZoomIn", "ZoomIn", "home", "View", NoTags},
     {"map.zoomOut", "actionZoomOut", "Map", "std:ZoomOut", "ZoomOut", "home", "View", NoTags},
-    {"map.zoomExtent", "actionZoomExtent", "Map", "Ctrl+Shift+F", "Extent", "strip", "View",
+    {"map.zoomExtent", "actionZoomExtent", "Map", "Ctrl+Shift+F", "Extent", "maptools", "View",
      NoTags},
     {"map.zoomToSelection", "actionZoomToSelection", "Map", "Ctrl+Shift+J", "ZoomToSelection",
      "home", "View", NoTags},
-    {"map.select", "actionSelect", "Map", "", "Select", "strip", "Edit", NoTags},
-    {"map.selectByPolygon", "actionSelectByPolygon", "Map", "", "SelectByPolygon", "strip", "Edit",
-     NoTags},
+    {"map.select", "actionSelect", "Map", "", "Select", "maptools", "Edit", NoTags},
+    {"map.selectByPolygon", "actionSelectByPolygon", "Map", "", "SelectByPolygon", "maptools",
+     "Edit", NoTags},
     {"map.measure", "actionMeasure", "Map", "Ctrl+Shift+M", "Ruler", "home", "View", NoTags},
 
     // ── Model authoring (enabled while a project is open) ───────────────
@@ -259,15 +263,16 @@ inline constexpr ActionCatalogEntry kActionCatalog[] = {
      "Analysis", NoTags},
 
     // ── Results playback ────────────────────────────────────────────────
-    {"results.play", "actionPlay", "Playback", "", "Play", "results", "Results", NoTags},
-    {"results.pause", "actionPause", "Playback", "", "Pause", "results", "Results", NoTags},
-    {"results.stop", "actionStop", "Playback", "", "Stop", "results", "Results", NoTags},
-    {"results.skipBack", "actionSkipBack", "Playback", "", "SkipBack", "results", "Results",
+    // Pause has no face of its own: the strip's Play button shows it while playing.
+    {"results.play", "actionPlay", "Playback", "", "Play", "playback", "Results", NoTags},
+    {"results.pause", "actionPause", "Playback", "", "Pause", "", "Results", NoTags},
+    {"results.stop", "actionStop", "Playback", "", "Stop", "playback", "Results", NoTags},
+    {"results.skipBack", "actionSkipBack", "Playback", "", "SkipBack", "playback", "Results",
      NoTags},
-    {"results.skipForward", "actionSkipForward", "Playback", "", "SkipForward", "results",
+    {"results.skipForward", "actionSkipForward", "Playback", "", "SkipForward", "playback",
      "Results", NoTags},
-    {"results.setStyle", "actionSetStyle", "Playback", "", "Style", "results", "Results", NoTags},
-    {"view.showLegend", "actionShowLegend", "View", "", "Legend", "results", "View", NoTags},
+    {"results.setStyle", "actionSetStyle", "Playback", "", "Style", "playback", "Results", NoTags},
+    {"view.showLegend", "actionShowLegend", "View", "", "Legend", "playback", "View", NoTags},
 
     // ── Analysis / reporting ────────────────────────────────────────────
     {"analysis.summarize", "actionSummarizeResults", "Analysis", "", "Summarize", "analysis",
@@ -437,7 +442,10 @@ inline constexpr ActionCatalogEntry kActionCatalog[] = {
      NoTags},
     {"window.zoom", "actionWindowZoom", "Window", "", "WindowZoom", "", "Window", NoTags},
     {"app.commandPalette", "actionCommandPalette", "Application", "Ctrl+Shift+P", "CommandPalette",
-     "", "View", NoTags},
+     "strip", "View", NoTags},
+    {"view.mapTools", "actionShowMapTools", "View", "", "", "", "View", NoTags},
+    {"view.focusMapTools", "actionFocusMapTools", "View", "F6", "", "", "View", NoTags},
+    {"view.playbackControls", "actionShowPlaybackControls", "View", "", "", "", "View", NoTags},
     {"help.keyboardShortcuts", "actionKeyboardShortcuts", "Help", "", "KeyboardShortcuts", "",
      "Help", NoTags},
     {"app.help", "actionHelp", "Help", "std:HelpContents", "Help", "", "Help", NoTags},
@@ -450,11 +458,17 @@ inline constexpr std::size_t kActionCatalogSize = std::size(kActionCatalog);
 /// dissolved into Home → Window (process-aware editing plan §4); its id is
 /// gone from the vocabulary so no command can be assigned to it again.
 inline constexpr const char *kActionCatalogTabs[] = {
-    "home", "model", "terrain", "mesh2d", "analysis", "results", "features",
+    "home", "model", "terrain", "mesh2d", "analysis", "features",
 };
 
-/// Stable pseudo-tab ID of Quick Access, pinned below the tabs and visible on every tab.
+/// Stable pseudo-tab ID of the right end of the tab strip, visible on every tab.
 inline constexpr const char *kActionCatalogStrip = "strip";
+
+/// Stable pseudo-tab ID of the core of the floating Map tools bar, shown on every map.
+inline constexpr const char *kActionCatalogMapTools = "maptools";
+
+/// Stable pseudo-tab ID of the playback strip above the status bar (replaced the Animation tab).
+inline constexpr const char *kActionCatalogPlayback = "playback";
 
 } // namespace openswmmvis::ui
 

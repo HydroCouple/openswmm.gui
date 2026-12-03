@@ -645,14 +645,11 @@ SWMMVisProjectWindow::SWMMVisProjectWindow(OpenSWMMVisWorkspace *workspace, cons
         mCanvas->installEventFilter(this);
     }
 
-    // Auto-length — initial value comes from the PreferencesManager default
-    // (Preferences → General → "Auto-length conduits on edit"). The
-    // canvas dynamic property is what map tools read; status-bar toggles
-    // continue to update both via setAutoLengthEnabled().
-    {
-        mAutoLengthEnabled = PreferencesManager::instance()->autoLengthEnabled();
-        mCanvas->setProperty("autoLength", mAutoLengthEnabled);
-    }
+    // Auto-length is always on: conduit lengths and subcatchment areas follow
+    // their map geometry whenever it is drawn or edited. Map tools and undo
+    // commands read this canvas property; a command without a canvas (headless
+    // use) keeps the creation defaults instead.
+    mCanvas->setProperty("autoLength", true);
 
     // Default tool is driven by the PreferencesManager's `defaultTool`
     // key (Slice V). Out-of-the-box default is "Select" — legacy EPA
@@ -3201,17 +3198,6 @@ QHash<OpenSWMMVisMapTool *, QString> SWMMVisProjectWindow::toolActionKeys() cons
         {mMeshSelectVertexTool, QStringLiteral("actionMeshSelectVertex")},
         {mMeshSelectEdgeTool, QStringLiteral("actionMeshSelectEdge")},
     };
-}
-
-void SWMMVisProjectWindow::setAutoLengthEnabled(bool enabled)
-{
-    if (mAutoLengthEnabled == enabled)
-        return;
-    mAutoLengthEnabled = enabled;
-    if (mCanvas)
-        mCanvas->setProperty("autoLength", enabled);
-    PreferencesManager::instance()->setAutoLengthEnabled(enabled);
-    emit autoLengthChanged(enabled);
 }
 
 void SWMMVisProjectWindow::setEngineVersion(const QString &version, bool markDirty)

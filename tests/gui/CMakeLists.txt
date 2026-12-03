@@ -4878,6 +4878,17 @@ swmmvis_link_full_app_deps(test_timeoverlay)
 target_compile_definitions(test_timeoverlay PRIVATE
     TIME_OVERLAY_OUTPUT="${CMAKE_SOURCE_DIR}/tests/output/time_overlay_2026-11-14")
 
+# The map tool wheel (actions, tab ring, picking, keyboard, free placement, Export Map) and the
+# playback strip that replaced the Animation tab (every option, contextual, View toggle).
+add_swmmvis_gui_test(test_maptoolsoverlay
+    test_maptoolsoverlay.cpp
+    ${CMAKE_SOURCE_DIR}/resources/swmmvis.qrc # real icons in the screenshots
+    ${SWMMVIS_TEST_SOURCES}
+    ${SWMMVIS_TEST_EXTRA_SOURCES})
+swmmvis_link_full_app_deps(test_maptoolsoverlay)
+target_compile_definitions(test_maptoolsoverlay PRIVATE
+    MAP_TOOLS_OUTPUT="${CMAKE_SOURCE_DIR}/tests/output/map_tool_wheel_2026-12-02")
+
 # The map legend box: size, row positions, columns, item tree, ramp bars, undo.
 add_swmmvis_gui_test(test_legendoverlay
     test_legendoverlay.cpp

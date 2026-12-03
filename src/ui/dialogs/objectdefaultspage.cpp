@@ -166,7 +166,7 @@ void ObjectDefaultsPage::buildUi()
         cf->addRow(tr("Geom3:"), m_conduitGeom3 = makeSpin(1e4, 3));
         cf->addRow(tr("Geom4:"), m_conduitGeom4 = makeSpin(1e4, 3));
         cf->addRow(tr("Roughness (Manning n):"), m_conduitRoughness = makeSpin(1.0, 4));
-        cf->addRow(tr("Length (when auto-length is off):"), m_conduitLength = makeSpin(1e7, 2));
+        cf->addRow(tr("Length (when drawn with no length):"), m_conduitLength = makeSpin(1e7, 2));
         m_conduitBarrels = new QSpinBox;
         m_conduitBarrels->setRange(1, 100);
         cf->addRow(tr("Barrels:"), m_conduitBarrels);
@@ -232,7 +232,7 @@ void ObjectDefaultsPage::buildUi()
 
         auto *surface = new QGroupBox(tr("Surface"));
         auto *suf = new QFormLayout(surface);
-        suf->addRow(tr("Area (when auto-area is off):"), m_subcatchArea = makeSpin(1e7, 3));
+        suf->addRow(tr("Area (when drawn with no area):"), m_subcatchArea = makeSpin(1e7, 3));
         suf->addRow(tr("Width:"), m_subcatchWidth = makeSpin(1e7, 2));
         suf->addRow(tr("Slope (%):"), m_subcatchSlopePct = makeSpin(1000.0, 3));
         suf->addRow(tr("Imperviousness (%):"), m_subcatchImpervPct = makeSpin(100.0, 1));

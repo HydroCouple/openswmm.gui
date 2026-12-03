@@ -270,7 +270,6 @@ private:
 
     // General
     QCheckBox *m_showLicenseOnStartupBox = nullptr;
-    QCheckBox *m_autoLengthBox = nullptr;
     QComboBox *m_defaultEngineCombo = nullptr;
     QSpinBox *m_profileMaxPathsSpin = nullptr;
     QSpinBox *m_profileHaloRadiusSpin = nullptr;

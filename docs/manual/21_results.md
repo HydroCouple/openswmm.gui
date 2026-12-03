@@ -17,9 +17,9 @@ as an animation on a shared time cursor.
 | Load a `.2d.h5` | **File → Import → Add 2D Results…**; ribbon **Home → Import** |
 | The loaded results layers | The **Layers** dock, under the **SWMM Results** category |
 | Which run is active | The **Results Layers** group at the head of the **Analysis** ribbon tab — **1D results:** and **2D results:** combos |
-| Playback | The **Results** menu and the **Animation** ribbon tab |
-| Styling | **Animation → Set Style**, or right-click a layer → **Properties…** |
-| Legend | **Animation → Show Legend** (canvas overlay); **View → Panels → Legend** (`Ctrl+5`) for the dock |
+| Playback | The **Animation** menu and the playback strip under the map |
+| Styling | **Animation → Set Style** (menu or the strip's brush button), or right-click a layer → **Properties…** |
+| Legend | **Show Legend** on the playback strip or the View menu (canvas overlay); **View → Panels → Legend** (`Ctrl+5`) for the dock |
 
 ## Step-by-step
 
@@ -115,7 +115,7 @@ the colors stay comparable frame to frame.
 
 ### Legends
 
-- **Animation → Show Legend** toggles a legend **overlay** drawn on the map canvas
+- **Show Legend** (playback strip or View menu) toggles a legend **overlay** drawn on the map canvas
   itself. Its right-click menu includes *Hide legend*, which unchecks the action.
   Screen readers read the overlay as its title followed by each visible layer and
   its classes; the **Legend** panel below shows the same rows as a tree you can move
@@ -129,41 +129,38 @@ layer's properties.
 
 \figtodo{21_legend_overlay_and_dock.png, The canvas legend overlay beside the dockable Legend panel}
 
-### Playback — the Animation ribbon tab
+### Playback — the playback strip
 
-The **Animation** tab (and the **Animation** menu) carries the animation. One time
+While the active map has a results layer, the **playback strip** sits directly
+under the map, above the bottom panels (and the **Animation** menu carries the
+same commands). One time
 cursor drives the 1D and 2D outputs selected in Analysis. The 1D report times
 are authoritative when available; otherwise the selected 2D output supplies
-the clock.
+the clock. **View → Playback Controls** hides the strip even when there are
+results, and brings it back.
 
-**Playback group**
+Left to right:
 
 | Control | Menu text | What it does |
 |---------|-----------|--------------|
-| **Backward** | **Animation → Backward** | Step one period back |
-| **Play** | **Animation → Play** | Start playback; checked while playing |
-| **Pause** | **Animation → Pause** | Pause; checked while paused |
+| **Skip Back** | **Animation → Backward** | Step one period back |
+| **Play** | **Animation → Play** | Start playback; while frames advance (timed playback, or a live run being followed) the button shows the pause symbol and pauses |
+| — | **Animation → Pause** | Pause playback or live following; checked while paused (on the strip, the Play button while frames advance) |
 | **Stop** | **Animation → Stop** | Momentary action: clear playback/live following, then rewind |
-| **Forward** | **Animation → Forward** | Step one period forward |
+| **Skip Forward** | **Animation → Forward** | Step one period forward |
+| **Cycle** | | On (the default, tinted) wraps to the start of the range at the end; off leaves playback paused at the end |
+| Time slider | | A single thumb — the current time cursor. Drag it or click the track to scrub. The shaded band behind it is the look-back window, drawn ending at the cursor. With the slider focused, **Left** and **Right** move the cursor by 1 % of the run (5 % with **Shift**) and **Home** and **End** jump to the start and end; screen readers read the time the slider points at |
+| Date/time | | The cursor's calendar date and time (`MM/dd/yyyy hh:mm:ss.zzz`). Type a date and time and press **Enter** to jump there; playback pauses, and a time outside the run goes to its start or end |
+| **Window** | | Width of the look-back window, in minutes. Each non-driving output shows its latest frame at or before the cursor; the window is what classifies an output as fresh or stale. `0` = latest-at-or-before with no band |
+| **Speed** | | Playback multiplier: 0.25×, 0.5×, 1×, 2×, 4×, 8×. The tick interval is the report step divided by the multiplier, floored at ~20 Hz — beyond that, higher speeds advance several frames per tick. Persisted across sessions |
+| **Show Legend** | **View → Show Legend** | Toggles the canvas legend overlay |
+| **Show date/time** | | Shows the animation date and time in a box on the active map (see below) |
+| **Live rendering** | | Follows incoming 1D and 2D results selected in Analysis; turn off or scrub to review history, and turn on to return to the newest live time |
+| **Set Style** | **Animation → Set Style** | Opens layer properties for the selected layer |
 
-**Timeline group**
-
-| Control | What it does |
-|---------|--------------|
-| Time slider | A single thumb — the current time cursor. Drag it or click the track to scrub. The shaded band behind it is the look-back window, drawn ending at the cursor. With the slider focused, **Left** and **Right** move the cursor by 1 % of the run (5 % with **Shift**) and **Home** and **End** jump to the start and end; screen readers read the time the slider points at |
-| **Window:** | Width of the look-back window, in minutes. Each non-driving output shows its latest frame at or before the cursor; the window is what classifies an output as fresh or stale. `0` = latest-at-or-before with no band |
-| Date/time display | The cursor's calendar date and time (`MM/dd/yyyy hh:mm:ss.zzz`), driven by the controller — read-only during playback |
-| **Speed:** | Playback multiplier: 0.25×, 0.5×, 1×, 2×, 4×, 8×. The tick interval is the report step divided by the multiplier, floored at ~20 Hz — beyond that, higher speeds advance several frames per tick. Persisted across sessions |
-| **Cycle** | On (the default) wraps to the start of the range at the end; off leaves playback paused at the end |
-
-**Display group**
-
-| Control | What it does |
-|---------|--------------|
-| **Show Legend** | Toggles the canvas legend overlay |
-| **Set Style** | Opens layer properties for the selected layer |
-| **Show date/time** | Shows the animation date and time in a box on the active map (see below) |
-| **Live rendering** | Follows incoming 1D and 2D results selected in Analysis; turn off or scrub to review history, and turn on to return to the newest live time |
+The icon buttons stay muted until you point at them; the toggles (Cycle, Show
+Legend, Show date/time, Live rendering) are tinted while on. Each toggle is a
+checkbox to screen readers, named as in the table.
 
 Playback applies to the outputs selected in Analysis. It is *causal*: the
 selected 2D output shows its latest frame at or before the 1D cursor. A 2D-only
@@ -193,7 +190,7 @@ The format uses Qt date/time codes; the default `MM/dd/yyyy hh:mm:ss` reads
 `'Time: 'yyyy-MM-dd HH:mm` reads *Time: 2026-03-14 06:30*. Before any results are
 loaded the box reads *No animation time*.
 
-\fig{21_results_ribbon_tab.png, The Animation ribbon tab — Playback; Timeline and Display groups}
+\figtodo{21_playback_strip.png, The playback strip under the map — transport; timeline; time; window; speed and display toggles}
 
 
 ### Styling 2D results
@@ -235,7 +232,7 @@ Particles use the velocity field of the currently displayed result frame and
 adjust as that frame changes. When result time is held, they can continue moving
 through that fixed field to illustrate its direction. **Animate flow streaks**
 in the layer's context menu can freeze this illustrative motion separately;
-there is no separate Flow Motion control in the Animation ribbon. Older cached-path
+there is no separate Flow Motion control on the playback strip. Older cached-path
 styles migrate to Normal motion and the nearest density/trail presets; existing
 particle styles keep their saved values.
 

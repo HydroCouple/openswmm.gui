@@ -117,6 +117,9 @@ public:
      * @return True while playback timer is running, including waiting at the live tail.
      */
     [[nodiscard]] bool isPlaying() const { return m_playing; }
+    /** Whether frames advance by following a live run: live rendering is on and the driver is
+     *  live. Not timed playback (isPlaying() is false then); pause() ends both. */
+    [[nodiscard]] bool isFollowingLive() const { return m_liveRendering && driverIsLive(); }
     [[nodiscard]] bool isStopped() const { return m_stopped; }
     /** Whether the selected live results follow incoming frames together. */
     [[nodiscard]] bool liveRenderingEnabled() const { return m_liveRendering; }

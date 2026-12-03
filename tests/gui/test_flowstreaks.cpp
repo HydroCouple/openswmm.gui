@@ -13,12 +13,14 @@
 #include "layers/swmmresultslayer.h"
 #include "animation/animationcontroller.h"
 #include "ui/widgets/cursorwindowslider.h"
+#include "ui/widgets/playbackstrip.h"
 #include "ui/widgets/legendoverlay.h"
 #include "map/legendcontent.h"
 #include "render/legendoverlaystyle.h"
 
 #include <QAccessible>
 #include <QAction>
+#include <QToolButton>
 #include "map/swmm2dresultsqsgrenderer.h"
 #include "map/flowparticlenode.h"
 #include "map/swmmlayerqsgrenderer.h"
@@ -59,7 +61,6 @@
 #include <QComboBox>
 #include <QSlider>
 #include <QPushButton>
-#include <QToolButton>
 #include <QLabel>
 #include <QTabWidget>
 #include <QDialog>
@@ -1110,6 +1111,71 @@ class FlowStreaksTest : public QObject
 {
     Q_OBJECT
 private slots:
+    /** @brief The playback strip's one transport button plays, then (showing the pause symbol)
+     *  pauses on the next real click, for a recorded run and for a live run being followed. */
+    void stripPlayButtonPausesOnTheNextClick_data()
+    {
+        QTest::addColumn<bool>("live");
+        QTest::newRow("recorded") << false;
+        QTest::newRow("live") << true;
+    }
+
+    void stripPlayButtonPausesOnTheNextClick()
+    {
+        QFETCH(bool, live);
+        SWMMVis app;
+        app.resize(1600, 1000);
+        app.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&app));
+        auto *animation = app.findChild<AnimationController *>();
+        auto *play = app.findChild<QAction *>("actionPlay");
+        auto *pause = app.findChild<QAction *>("actionPause");
+        auto *strip = app.findChild<openswmmvis::ui::PlaybackStrip *>();
+        auto *liveToggle = app.findChild<QCheckBox *>("liveRendering");
+        QVERIFY(animation && play && pause && strip && liveToggle);
+        QToolButton *button = nullptr;
+        for (QToolButton *b : strip->findChildren<QToolButton *>())
+            if (b->defaultAction() == play)
+                button = b;
+        QVERIFY(button);
+        strip->setResultsAvailable(true); // this layer is not on a canvas
+        QTRY_VERIFY(button->isVisible());
+
+        SWMM2DResultsLayer layer;
+        auto source = std::make_unique<FlowSource>();
+        source->live = live;
+        source->depths.assign(6, .5f);
+        layer.setAsyncSurface(true);
+        layer.setSource(std::move(source));
+        animation->setFallback2DLayer(&layer);
+        if (live) {
+            animation->setLiveRenderingEnabled(true);
+            QTRY_COMPARE(layer.currentTimeIndex(), 5);
+            QVERIFY(liveToggle->isChecked());
+            qInfo("live: isPlaying=%d play checked=%d face=%s", int(animation->isPlaying()),
+                  int(play->isChecked()), qPrintable(button->accessibleName()));
+        } else {
+            animation->seekToPeriod(1);
+            QTRY_COMPARE(layer.currentTimeIndex(), 1);
+            QTest::mouseClick(button, Qt::LeftButton);
+            QVERIFY(animation->isPlaying());
+            QVERIFY(play->isChecked());
+            QCOMPARE(button->accessibleName(), QStringLiteral("Pause"));
+        }
+        // The user sees frames advancing and a pause symbol: the next click must hold them.
+        QCOMPARE(button->accessibleName(), QStringLiteral("Pause"));
+        QTest::mouseClick(button, Qt::LeftButton);
+        QVERIFY2(!animation->isPlaying(), "still playing after the pause click");
+        QVERIFY(!liveToggle->isChecked());
+        QVERIFY(!play->isChecked());
+        QVERIFY(pause->isChecked());
+        QCOMPARE(button->accessibleName(), QStringLiteral("Play"));
+        const int held = layer.currentTimeIndex();
+        QTest::qWait(150);
+        QCOMPARE(layer.currentTimeIndex(), held);
+        animation->setFallback2DLayer(nullptr);
+    }
+
     void playbackActionsStopAndRewind()
     {
         SWMMVis app;

@@ -219,6 +219,8 @@
 #include "plot/comparisonplotmodel.h"
 #include "ui/dialogs/addbasemapdialog.h"
 #include "ui/widgets/legendoverlay.h"
+#include "ui/widgets/maptoolsoverlay.h"
+#include "ui/widgets/playbackstrip.h"
 #include "ui/widgets/timeoverlay.h"
 #include "ui/panels/layertreepanel.h"
 #include "ui/panels/legenddock.h"
@@ -1190,13 +1192,29 @@ void SWMMVis::openExampleCopy(const openswmmvis::project::examples::ExampleInfo 
 
 void SWMMVis::initializeToolBars()
 {
-    // Iteration 2 (R3) — the Animation and Analysis bars moved out of the
-    // .ui and are rebuilt here with the SAME objectNames, so saved window
-    // state (saveState version 2) keeps restoring. Created before the
-    // init functions below fill their ribbon groups; the compact-toolbar
-    // controller mounts them onto the window in registerActions().
-    mToolBarAnimation = new QToolBar(tr("Animation"), this);
-    mToolBarAnimation->setObjectName(QStringLiteral("toolBarAnimation"));
+    // Iteration 2 (R3) — the Analysis bar moved out of the .ui and is rebuilt
+    // here with the SAME objectName, so saved window state (saveState version
+    // 2) keeps restoring. Created before the init functions below fill its
+    // ribbon groups; the compact-toolbar controller mounts it onto the window
+    // in registerActions().
+    //
+    // The playback strip (which replaced the Animation tab) sits directly
+    // under the map, above the bottom panels, where Composer keeps its time
+    // bar: the MDI area and the strip share the central widget. It is not a
+    // main-window toolbar, so saved window layouts never move it; it is shown
+    // only while the active map has results (updateContextualTabs).
+    mPlaybackStrip = new openswmmvis::ui::PlaybackStrip(this);
+    {
+        QWidget *mdi = takeCentralWidget(); // setCentralWidget would delete it
+        auto *central = new QWidget(this);
+        central->setObjectName(QStringLiteral("centralWithPlayback"));
+        auto *column = new QVBoxLayout(central);
+        column->setContentsMargins(0, 0, 0, 0);
+        column->setSpacing(0);
+        column->addWidget(mdi, 1);
+        column->addWidget(mPlaybackStrip, 0);
+        setCentralWidget(central);
+    }
     mToolBarAnalysis = new QToolBar(tr("Analysis"), this);
     mToolBarAnalysis->setObjectName(QStringLiteral("toolBarAnalysis"));
 
@@ -2117,28 +2135,91 @@ void SWMMVis::initializeAnimationToolBar()
 {
     mAnimationController = new AnimationController(this);
 
+    // The playback strip (workplans/MAP_TOOL_WHEEL_AND_PLAYBACK_STRIP_2026-12-02.md), left to
+    // right: Skip Back · Play/Pause · Stop · Skip Forward · Cycle | timeline | animation time |
+    // Window | Speed | Show Legend · Show date/time · Live rendering · Set Style. Every option of
+    // the former Animation tab; Pause keeps its menu entry, Play shows the pause symbol while
+    // playing.
+    using openswmmvis::ui::IconFactory;
+    mPlaybackStrip->addButton(ui->actionSkipBack);
+    // One transport button: Play, and Pause while frames advance, by timed playback or by
+    // following a live run (Pause keeps its menu entry and shortcut).
+    mPlaybackStrip->addTransportButton(
+        ui->actionPlay, IconFactory::icon(QStringLiteral("Pause")), tr("Pause"), [this]() {
+            if (mAnimationController->isPlaying() || mAnimationController->isFollowingLive())
+                ui->actionPause->trigger();
+            else
+                ui->actionPlay->trigger();
+        });
+    mPlaybackStrip->addButton(ui->actionStop);
+    mPlaybackStrip->addButton(ui->actionSkipForward);
+
+    // Cycle toggle. Checked (the default) wraps playback to the start of the
+    // range on reaching the end; unchecked restores the legacy pause-at-end
+    // behavior.
+    mCheckBoxAnimationCycle =
+        mPlaybackStrip->addToggle(QStringLiteral("animationCycle"), tr("Cycle"),
+                                  IconFactory::icon(QStringLiteral("PlaybackCycle")));
+    mCheckBoxAnimationCycle->setChecked(true);
+    mCheckBoxAnimationCycle->setToolTip(
+        tr("Cycle\nRestart the animation from the beginning when it reaches the end."));
+    mCheckBoxAnimationCycle->setStatusTip(tr("Cycle animation playback (restart at the end)"));
+    mAnimationController->setLooping(mCheckBoxAnimationCycle->isChecked());
+    connect(mCheckBoxAnimationCycle, &QCheckBox::toggled, this,
+            [this](bool checked) { mAnimationController->setLooping(checked); });
+
     // Issue 1 — single-thumb scrubber. The thumb is the current time (cursor);
     // the look-back window is a non-interactive band painted ending at the
     // cursor, its width driven solely by the "Window:" spin box below. Dragging
     // the thumb moves only the cursor (no second handle), so there is no
     // two-handle feedback round-trip — the source of the old lag.
     mAnimationSlider = new openswmmvis::ui::CursorWindowSlider(this);
-    mAnimationSlider->setMinimumWidth(320);
-    // Stretch to fill the toolbar's free width (the cursor + window band read
+    mAnimationSlider->setMinimumWidth(240);
+    // Stretch to fill the strip's free width (the cursor + window band read
     // more precisely on a wide track); vertically FIXED at the widget's
-    // minimum height — Preferred let the tall ribbon row stretch the
-    // slider (and its height-proportional thumb) into a slab.
+    // minimum height so the thumb keeps its proportions.
     mAnimationSlider->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+    mAnimationSlider->setContentsMargins(8, 0, 8, 0);
     mAnimationSlider->setToolTip(
         tr("Animation time (thumb). The shaded band is the look-back window — "
            "set its width with the Window box. Drag the thumb or click the "
            "track to scrub."));
     mAnimationSlider->setStatusTip(tr("Animation Time"));
     mAnimationSlider->setAccessibleName(tr("Animation timeline"));
+    mPlaybackStrip->addWidget(mAnimationSlider);
 
-    mLabelAnimationWindow = new QLabel(tr("Window:"), this);
-    mLabelAnimationWindow->setContentsMargins(6, 0, 4, 0);
+    mDateTimeEditAnimationTime = new QDateTimeEdit(this);
+    mDateTimeEditAnimationTime->setAccessibleName(tr("Animation time"));
+    mDateTimeEditAnimationTime->setDisplayFormat(QStringLiteral("MM/dd/yyyy hh:mm:ss.zzz"));
+    // Simulation times are UTC-labeled wall clocks; a local-zone editor
+    // would convert them and show the clock shifted by the UTC offset.
+    mDateTimeEditAnimationTime->setTimeSpec(Qt::UTC);
+    mDateTimeEditAnimationTime->setButtonSymbols(QAbstractSpinBox::NoButtons);
+    mDateTimeEditAnimationTime->setKeyboardTracking(false);
+    mDateTimeEditAnimationTime->setToolTip(
+        tr("Animation time\nType a date and time and press Enter to jump to it."));
+    mDateTimeEditAnimationTime->setStatusTip(tr("Animation Time"));
+    mPlaybackStrip->addWidget(mDateTimeEditAnimationTime);
+    // Typing a time jumps there (held, like a scrub), clamped to the loaded run.
+    connect(mDateTimeEditAnimationTime, &QDateTimeEdit::editingFinished, this, [this]() {
+        const QDateTime start = mAnimationController->driverStartTime();
+        const QDateTime end = mAnimationController->driverEndTime();
+        QDateTime wanted = mDateTimeEditAnimationTime->dateTime();
+        if (!start.isValid() || !end.isValid() || !wanted.isValid() ||
+            wanted == mAnimationController->currentDateTime())
+            return;
+        wanted = std::clamp(wanted, start, end);
+        if (mScrubCoalesceTimer)
+            mScrubCoalesceTimer->stop();
+        mPendingSeekTime = {};
+        mAnimationController->pause();
+        mAnimationController->seekToTime(wanted);
+    });
+
+    mLabelAnimationWindow = mPlaybackStrip->addCaption(
+        tr("Window"), IconFactory::icon(QStringLiteral("PlaybackWindow")));
     mSpinAnimationWindow = new QDoubleSpinBox(this);
+    mSpinAnimationWindow->setAccessibleName(tr("Look-back window"));
     mSpinAnimationWindow->setDecimals(1);
     mSpinAnimationWindow->setRange(0.0, 1.0e6);
     mSpinAnimationWindow->setSingleStep(1.0);
@@ -2146,38 +2227,14 @@ void SWMMVis::initializeAnimationToolBar()
     mSpinAnimationWindow->setToolTip(
         tr("Look-back window: each output shows its latest frame within this "
            "span at or before the cursor (0 = latest at-or-before)."));
+    mLabelAnimationWindow->setBuddy(mSpinAnimationWindow);
+    mLabelAnimationWindow->setToolTip(mSpinAnimationWindow->toolTip());
+    mPlaybackStrip->addWidget(mSpinAnimationWindow);
 
-    mDateTimeEditAnimationTime = new QDateTimeEdit(this);
-    mDateTimeEditAnimationTime->setAccessibleName(tr("Animation time"));
-    mDateTimeEditAnimationTime->setDisplayFormat(QStringLiteral("MM/dd/yyyy hh:mm:ss.zzz"));
-    // Simulation times are UTC-labeled wall clocks; a local-zone editor
-    // would convert them and show the clock shifted by the UTC offset.
-    // Display only: nothing consumes edits made here.
-    mDateTimeEditAnimationTime->setTimeSpec(Qt::UTC);
-    mDateTimeEditAnimationTime->setReadOnly(true);
-    mDateTimeEditAnimationTime->setButtonSymbols(QAbstractSpinBox::NoButtons);
-    mDateTimeEditAnimationTime->setToolTip(tr("Animation Time"));
-    mDateTimeEditAnimationTime->setStatusTip(tr("Animation Time"));
-
-    // Iteration 2 (R3) — captioned ribbon groups, in bar order: Playback
-    // (transport actions) · Timeline (scrubber / window / time / speed
-    // member widgets, non-collapsible) · Display.
-    auto *groupPlayback = new openswmmvis::ui::RibbonGroup(tr("Playback"), this);
-    for (QAction *act : {ui->actionSkipBack, ui->actionSkipForward, ui->actionPlay, ui->actionPause,
-                         ui->actionStop})
-        groupPlayback->addAction(act);
-    mToolBarAnimation->addWidget(groupPlayback);
-
-    mGroupTimeline = new openswmmvis::ui::RibbonGroup(tr("Timeline"), this);
-    mGroupTimeline->addWidget(mAnimationSlider, 1);
-    mGroupTimeline->addWidget(mLabelAnimationWindow);
-    mGroupTimeline->addWidget(mSpinAnimationWindow);
-    mGroupTimeline->addWidget(mDateTimeEditAnimationTime);
-
-    // Speed selector — sits after the animation time cursor.
-    mLabelAnimationSpeed = new QLabel(tr("Speed:"), this);
-    mLabelAnimationSpeed->setContentsMargins(6, 0, 4, 0);
+    // Speed selector.
+    mLabelAnimationSpeed = mPlaybackStrip->addCaption(tr("Speed"));
     mComboAnimationSpeed = new QComboBox(this);
+    mComboAnimationSpeed->setAccessibleName(tr("Playback speed"));
     mComboAnimationSpeed->setToolTip(tr("Animation playback speed multiplier"));
     mComboAnimationSpeed->setStatusTip(tr("Animation playback speed multiplier"));
     struct SpeedEntry {
@@ -2189,35 +2246,18 @@ void SWMMVis::initializeAnimationToolBar()
     };
     for (const auto &e : kSpeeds)
         mComboAnimationSpeed->addItem(tr(e.label), e.value);
+    mLabelAnimationSpeed->setBuddy(mComboAnimationSpeed);
+    mPlaybackStrip->addWidget(mComboAnimationSpeed);
 
-    mGroupTimeline->addWidget(mLabelAnimationSpeed);
-    mGroupTimeline->addWidget(mComboAnimationSpeed);
-
-    // Cycle toggle — sits after the speed selector. Checked (the default)
-    // wraps playback to the start of the range on reaching the end;
-    // unchecked restores the legacy pause-at-end behavior.
-    mCheckBoxAnimationCycle = new QCheckBox(tr("Cycle"), this);
-    mCheckBoxAnimationCycle->setChecked(true);
-    mCheckBoxAnimationCycle->setContentsMargins(6, 0, 4, 0);
-    mCheckBoxAnimationCycle->setToolTip(
-        tr("Restart the animation from the beginning when it reaches the end."));
-    mCheckBoxAnimationCycle->setStatusTip(tr("Cycle animation playback (restart at the end)"));
-    mAnimationController->setLooping(mCheckBoxAnimationCycle->isChecked());
-    connect(mCheckBoxAnimationCycle, &QCheckBox::toggled, this,
-            [this](bool checked) { mAnimationController->setLooping(checked); });
-    mGroupTimeline->addWidget(mCheckBoxAnimationCycle);
-    mToolBarAnimation->addWidget(mGroupTimeline);
-
-    auto *groupDisplay = new openswmmvis::ui::RibbonGroup(tr("Display"), this);
-    groupDisplay->addAction(ui->actionShowLegend);
-    groupDisplay->addAction(ui->actionSetStyle);
+    mPlaybackStrip->addSeparator();
+    mPlaybackStrip->addButton(ui->actionShowLegend);
     // The map's date/time box: one per map, styled from its right-click Properties.
-    mCheckBoxAnimationTime = new QCheckBox(tr("Show date/time"), this);
-    mCheckBoxAnimationTime->setObjectName("showAnimationTime");
-    mCheckBoxAnimationTime->setContentsMargins(8, 0, 4, 0);
+    mCheckBoxAnimationTime =
+        mPlaybackStrip->addToggle(QStringLiteral("showAnimationTime"), tr("Show date/time"),
+                                  IconFactory::icon(QStringLiteral("PlaybackClock")));
     mCheckBoxAnimationTime->setToolTip(
-        tr("Show the animation date and time in a box on the map. Drag it to move it; "
-           "right-click it to change its look."));
+        tr("Show date/time\nShow the animation date and time in a box on the map. Drag it to move "
+           "it; right-click it to change its look."));
     connect(mCheckBoxAnimationTime, &QCheckBox::toggled, this, [this](bool checked) {
         if (!mActiveTimeOverlay) {
             // No map: keep the checkbox truthful.
@@ -2227,12 +2267,11 @@ void SWMMVis::initializeAnimationToolBar()
         }
         mActiveTimeOverlay->style()->setShown(checked);
     });
-    groupDisplay->addWidget(mCheckBoxAnimationTime);
-    mCheckBoxLiveRendering = new QCheckBox(tr("Live rendering"), this);
-    mCheckBoxLiveRendering->setObjectName("liveRendering");
-    mCheckBoxLiveRendering->setContentsMargins(8, 0, 4, 0);
+    mCheckBoxLiveRendering =
+        mPlaybackStrip->addToggle(QStringLiteral("liveRendering"), tr("Live rendering"),
+                                  IconFactory::icon(QStringLiteral("PlaybackLive")));
     mCheckBoxLiveRendering->setToolTip(
-        tr("Follow incoming 1D and 2D results selected in Analysis. "
+        tr("Live rendering\nFollow incoming 1D and 2D results selected in Analysis. "
            "Scrub, Pause or Stop to review available history; enable again "
            "to return to the newest live time."));
     mAnimationController->setLiveRenderingEnabled(
@@ -2249,9 +2288,9 @@ void SWMMVis::initializeAnimationToolBar()
             [this](bool enabled) {
                 QSignalBlocker block(mCheckBoxLiveRendering);
                 mCheckBoxLiveRendering->setChecked(enabled);
+                mCheckBoxLiveRendering->update();
             });
-    groupDisplay->addWidget(mCheckBoxLiveRendering);
-    mToolBarAnimation->addWidget(groupDisplay);
+    mPlaybackStrip->addButton(ui->actionSetStyle);
 
     // Restore cross-launch default speed from PreferencesManager and push it
     // into the controller before the first play().
@@ -2317,6 +2356,23 @@ void SWMMVis::initializeAnimationToolBar()
     connect(mAnimationController, &AnimationController::playStateChanged, this,
             [syncPlaybackActions](bool) { syncPlaybackActions(); });
     syncPlaybackActions();
+
+    // The strip's transport button shows Pause while frames advance: timed playback, or a live
+    // run being followed (isPlaying() is false then). A run going live or ending shows up on
+    // the next frame or period signal; setAdvancing ignores repeats.
+    const auto syncTransportFace = [this]() {
+        mPlaybackStrip->setAdvancing(mAnimationController->isPlaying() ||
+                                     mAnimationController->isFollowingLive());
+    };
+    connect(mAnimationController, &AnimationController::playStateChanged, this,
+            [syncTransportFace](bool) { syncTransportFace(); });
+    connect(mAnimationController, &AnimationController::liveRenderingChanged, this,
+            [syncTransportFace](bool) { syncTransportFace(); });
+    connect(mAnimationController, &AnimationController::totalPeriodsChanged, this,
+            [syncTransportFace](int) { syncTransportFace(); });
+    connect(mAnimationController, &AnimationController::currentTimeChanged, this,
+            [syncTransportFace](const QDateTime &) { syncTransportFace(); });
+    syncTransportFace();
 
     // Only the Analysis-selected result layers share the controller clock.
     connect(mAnimationController, &AnimationController::currentTimeChanged, this,
@@ -2848,24 +2904,6 @@ void SWMMVis::initializeStatusBar()
     ui->statusBar->addPermanentWidget(mCheckBoxLevelOffsetMode);
     mLabelOffsetElevation = new QLabel("Elevation", ui->statusBar);
     ui->statusBar->addPermanentWidget(mLabelOffsetElevation);
-    addSep();
-
-    // Auto-length toggle (Phase 2). Conduit length recalculates from the
-    // polyline on every node move / vertex edit when enabled. Disabled
-    // until a project is active; rebinds in onActiveSubWindowChanged.
-    ui->statusBar->addPermanentWidget(new QLabel("Auto-Length:", ui->statusBar));
-    mCheckBoxAutoLength = new QCheckBox("Off", ui->statusBar);
-    mCheckBoxAutoLength->setAccessibleName(tr("Auto-length conduits"));
-    mCheckBoxAutoLength->setStyleSheet(
-        "QCheckBox::indicator:checked   {image: url(:/swmmvis/ToggleOn);}"
-        "QCheckBox::indicator:unchecked {image: url(:/swmmvis/ToggleOff);}");
-    mCheckBoxAutoLength->setEnabled(false);
-    connect(mCheckBoxAutoLength, &QCheckBox::toggled, this, [this](bool on) {
-        if (auto *pw = activeProjectWindow())
-            pw->setAutoLengthEnabled(on);
-        mCheckBoxAutoLength->setText(on ? QStringLiteral("On") : QStringLiteral("Off"));
-    });
-    ui->statusBar->addPermanentWidget(mCheckBoxAutoLength);
     addSep();
 
     // Coordinates — wide enough for "12345678.1234, 3456789.6543  Z: 1234.567 ft"
@@ -6721,6 +6759,9 @@ SWMMVisProjectWindow *SWMMVis::createProjectWindow(const QString &filePath, cons
             syncMainWindowTitle(window);
     });
 
+    // The floating Map tools bar on this window's map (one shared model for every window).
+    if (mMapTools && window->canvas())
+        new openswmmvis::ui::MapToolsOverlay(window->canvas(), mMapTools);
     ui->mdiAreaCentral->addSubWindow(window);
     return window;
 }
@@ -7937,8 +7978,6 @@ void SWMMVis::onActiveSubWindowChanged(QMdiSubWindow *window)
         setWindowTitle(QStringLiteral("SWMMVis"));
         UnitSystem::setActiveProject(nullptr);
         mCheckBoxLevelOffsetMode->setEnabled(false);
-        if (mCheckBoxAutoLength)
-            mCheckBoxAutoLength->setEnabled(false);
         if (mComboBoxMapScale) {
             QSignalBlocker block(mComboBoxMapScale);
             mComboBoxMapScale->setEditText(QString());
@@ -8214,15 +8253,6 @@ void SWMMVis::onActiveSubWindowChanged(QMdiSubWindow *window)
         mCheckBoxLevelOffsetMode->setChecked(elev);
         updateOffsetModeLabels(elev);
         mCheckBoxLevelOffsetMode->setEnabled(true);
-    }
-
-    // Sync auto-length checkbox to the active project.
-    if (mCheckBoxAutoLength) {
-        QSignalBlocker b(mCheckBoxAutoLength);
-        const bool on = pw->isAutoLengthEnabled();
-        mCheckBoxAutoLength->setChecked(on);
-        mCheckBoxAutoLength->setText(on ? QStringLiteral("On") : QStringLiteral("Off"));
-        mCheckBoxAutoLength->setEnabled(true);
     }
 
     // Sync edit session toggle to the incoming project window's state.

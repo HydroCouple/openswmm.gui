@@ -1001,12 +1001,6 @@
     "baseline": "documentation_2026-10-02_round7/ribbon",
     "notes": "Inspected all three native source strips and composite. Common pixel scale preserves actual Full/Compact/Collapsed controls; window widths and composition are labelled. Empty model explains disabled actions. Published lossless optimization verified pixel-for-pixel against the reviewed native source."
   },
-  "21_results_ribbon_tab.png": {
-    "reviewedAt": "2026-10-02T07:21:45.386349+00:00",
-    "sha256": "cbab3d508fea63f1f855dd99e93bb43ca636149023e39275d77148b77ab712db",
-    "baseline": "documentation_2026-10-02_round7/results-ribbons",
-    "notes": "Inspected native strips full-size. Labels readable; completed site-drainage 1D run selected. No 2D layer is loaded and its disabled controls are shown. Published lossless optimization verified pixel-for-pixel against the reviewed native source."
-  },
   "25_analysis_ribbon.png": {
     "reviewedAt": "2026-10-02T07:21:45.386659+00:00",
     "sha256": "139d305100eb833f541bc6ccb3e5e022570d3286208f6f60f4c057c3a32a9bd9",
