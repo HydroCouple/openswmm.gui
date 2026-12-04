@@ -496,7 +496,8 @@ void HydraulicsPage::buildUi()
     connect(m_fvLtsBox, &QCheckBox::toggled, this, [this](bool) { emit gateInputsChanged(); });
     connect(m_ufMethodCombo, qOverload<int>(&QComboBox::currentIndexChanged), this,
             [this](int) { emit gateInputsChanged(); });
-    // The device scope the backend note reports also reads these.
+    // The Backward Euler gate reads the closure; the device scope the backend note reports reads
+    // the other three.
     connect(m_fvPressureClosureCombo, qOverload<int>(&QComboBox::currentIndexChanged), this,
             [this](int) { emit gateInputsChanged(); });
     connect(m_fvPressImplicitBox, &QCheckBox::toggled, this, [this](bool) { emit gateInputsChanged(); });
@@ -940,7 +941,6 @@ void HydraulicsPage::refreshBackendGates(bool implicit)
         const std::pair<const char *, QWidget *> scopeEditors[] = {
             {"FV_ORDER", m_fvOrderCombo},
             {"FV_TIME_INTEGRATION", m_fvTimeIntCombo},
-            {"FV_PRESSURE_CLOSURE", m_fvPressureClosureCombo},
             {"UNSTEADY_FRICTION", m_ufMethodCombo},
             {"FV_PRESSURIZED_IMPLICIT", m_fvPressImplicitBox},
             {"FV_CFL_CENSUS_INTERVAL", m_fvCflCensusSpin},

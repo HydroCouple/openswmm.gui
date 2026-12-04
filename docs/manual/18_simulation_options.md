@@ -492,7 +492,8 @@ repeats: it steps globally with every cell active (no local time stepping, no
 dry-cell compaction), and it holds pump, weir, orifice and outlet flows and
 outfall stages over each routing step. A model whose structures need the
 substep cadence should stay on the CPU. The plugin covers first order, forward
-Euler and the slot closure without quality routing; for any other model the note
+Euler and both pressure closures (slot and TPA) without quality routing; for any
+other model the note
 names every option outside its scope at once and the CPU solver runs. Conduit
 evaporation, conduit seepage and the `[REPORT]` `LINK_STEPS` table are named too,
 because each sends the routing steps to the CPU loop. The note is the engine's

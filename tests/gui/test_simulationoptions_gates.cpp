@@ -883,12 +883,12 @@ void TestSimulationOptionsGates::fvBackendNoteNamesEveryReason()
     SimulationOptionsDialog dlg(e, layer.get(), QStringLiteral("6.0.0"), nullptr, nullptr);
     auto *note = dlg.findChild<QLabel *>(QStringLiteral("fvBackendNote"));
     QVERIFY(note);
-    QWidget *closure = nullptr;
+    QWidget *order = nullptr;
     for (QWidget *w : dlg.findChildren<QWidget *>())
-        if (w->property("optionKey").toString() == QLatin1String("FV_PRESSURE_CLOSURE"))
-            closure = w;
-    auto *closureCombo = qobject_cast<QComboBox *>(closure);
-    QVERIFY(closureCombo);
+        if (w->property("optionKey").toString() == QLatin1String("FV_ORDER"))
+            order = w;
+    auto *orderCombo = qobject_cast<QComboBox *>(order);
+    QVERIFY(orderCombo);
 
     // Both applied options at once, not the first alone.
     QVERIFY(!note->isHidden());
@@ -899,13 +899,13 @@ void TestSimulationOptionsGates::fvBackendNoteNamesEveryReason()
     QVERIFY(!note->text().contains(QStringLiteral("Apply to re-check")));
 
     // A pending edit to an option the scope reads is not in the engine's answer yet.
-    closureCombo->setCurrentIndex(closureCombo->findData(QStringLiteral("TPA")));
+    orderCombo->setCurrentIndex(orderCombo->findData(QStringLiteral("2")));
     QVERIFY2(note->text().contains(QStringLiteral("Apply to re-check")), qPrintable(note->text()));
-    QVERIFY(!note->text().contains(QStringLiteral("TPA")));
+    QVERIFY(!note->text().contains(QStringLiteral("FV_ORDER 2")));
 
     // After Apply the answer includes it, and there is nothing pending.
     QVERIFY(QMetaObject::invokeMethod(&dlg, "onApply", Qt::DirectConnection));
-    QVERIFY2(note->text().contains(QStringLiteral("TPA")), qPrintable(note->text()));
+    QVERIFY2(note->text().contains(QStringLiteral("FV_ORDER 2")), qPrintable(note->text()));
     QVERIFY(note->text().contains(QStringLiteral("node feedback")));
     QVERIFY(!note->text().contains(QStringLiteral("Apply to re-check")));
 }
