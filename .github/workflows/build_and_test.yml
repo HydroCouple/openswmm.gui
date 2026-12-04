@@ -1077,6 +1077,10 @@ jobs:
           test -x "$worker"
           contents=$(dirname "$(dirname "$worker")")
           test -f "$contents/Frameworks/OpenSWMMMetal/lib/hipSYCL/bitcode/libkernel-sscp-metal-full.bc"
+          # A license folder is named after the directory its text came from (metal-kokkos, llvm@21).
+          for component in acpp metal-cpp kokkos llvm zstd; do
+            ls -d "$contents/Resources/licenses/OpenSWMMMetal/"*"$component"*
+          done
           codesign --verify --strict "$worker"
           # AdaptiveCpp also searches its configure-time prefix when present.
           prefix="$RUNNER_TEMP/metal-toolchain/install"

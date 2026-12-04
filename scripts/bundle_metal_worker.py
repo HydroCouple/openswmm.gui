@@ -1,4 +1,4 @@
-"""Stage the arm64 face worker and its dynamically loaded AdaptiveCpp backends."""
+"""Stage the arm64 face worker, its dynamically loaded AdaptiveCpp backends and their license texts."""
 import argparse
 import os
 from pathlib import Path
@@ -74,6 +74,11 @@ def stage(worker, bundle):
     if not (bitcode / "libkernel-sscp-metal-full.bc").is_file():
         raise RuntimeError(f"Missing Metal device library in {bitcode}")
     shutil.copytree(bitcode, dest / plugins / "bitcode", dirs_exist_ok=True)
+    # The engine install keeps the license texts of the worker's runtime beside it.
+    licenses = worker.parent / "OpenSWMMMetal" / "licenses"
+    if not licenses.is_dir():
+        raise RuntimeError(f"No license texts at {licenses}: reinstall the engine (its install bundles them)")
+    shutil.copytree(licenses, bundle / "Contents/Resources/licenses/OpenSWMMMetal", dirs_exist_ok=True)
     print(f"Staged {len(staged)} Metal worker binaries in {bundle}")
 
 
