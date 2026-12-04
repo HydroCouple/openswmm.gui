@@ -390,7 +390,7 @@ remapping those spatial connections.
 | **2D Orifice Coeff. In (Coi)** | Positive surface-to-sewer orifice coefficient override for WEIR_ORIFICE. | `COI` |
 | **2D Orifice Coeff. Out (Coo)** | Positive sewer-to-surface orifice coefficient override for WEIR_ORIFICE. | `COO` |
 | **2D Law Regularization Head** | Positive head, in project length units, below which the WEIR_ORIFICE square-root laws bend to a finite slope. Default 0.02 m, a field scale; scale it with the structure on a laboratory rig. | `H_EPS` |
-| **2D Blowout Duration (h:mm:ss)** | How long the lid of a sealed node (positive **Surcharge Depth**) stays blown out before it is capped again: seconds or H:MM:SS, 0 never re-caps. Blank uses **Lid blowout duration** under Simulation Options → 2D → Coupling (24:00:00 by default). See \ref manual_sealed_lids. | `BLOWOUT_DURATION` |
+| **2D Blowout Duration (h:mm:ss)** | MANHOLE, GRATE and CURB only. How long the lid of a sealed node (positive **Surcharge Depth**) stays blown out before it is capped again: seconds or H:MM:SS, 0 never re-caps. Blank uses **Lid blowout duration** under Simulation Options → 2D → Coupling (24:00:00 by default). See \ref manual_sealed_lids. | `BLOWOUT_DURATION` |
 | **2D Discharge Spread** | OUTFALL_2D discharge spread radius, in project length units; must be nonnegative. | `SPREAD` |
 | **2D Tailwater Relaxation (s)** | OUTFALL_2D tailwater relaxation time in seconds; must be nonnegative. Inactive for `FREE` boundaries; the stored value is retained when switching types. | `TAILWATER_RELAX` |
 
@@ -451,8 +451,10 @@ with a gate at the rim.
 
 #### Sealed lids and blowouts {#manual_sealed_lids}
 
-A coupled MANHOLE, GRATE, CURB or OPEN_STORAGE node with a positive
-**Surcharge Depth** has a sealed lid. While the lid holds, the node behaves
+A coupled MANHOLE, GRATE or CURB node with a positive
+**Surcharge Depth** has a sealed lid. An OPEN_STORAGE structure has no lid: its
+surcharge depth is ignored (the run log warns), and it ponds and exchanges at
+the rim from the start, so it has no **2D Blowout Duration** row. While the lid holds, the node behaves
 like a bolted cover: no water passes in either direction between the sewer
 and the 2D surface, and the node pressurizes up to its rim plus the
 surcharge depth. When the head reaches that level the lid blows out: the

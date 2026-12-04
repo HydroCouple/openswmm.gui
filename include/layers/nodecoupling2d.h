@@ -61,9 +61,10 @@ const QStringList &paramKeys();
 /*! Whether \a key is an authoring input of structure \a type: the GUI's
  *  contextual rule (MANHOLE takes D; GRATE, CURB and OPEN take PERIMETER and
  *  AREA; every exchange structure takes CHAMBER_AREA, LID_OPEN_FRACTION and the
- *  exchange keys CREST, LAW, COEFFS, CW, CSW, COI, COO, H_EPS and
- *  BLOWOUT_DURATION; OUTFALL takes SPREAD and, unless the boundary is FREE,
- *  TAILWATER_RELAX; NONE takes nothing).
+ *  exchange keys CREST, LAW, COEFFS, CW, CSW, COI, COO and H_EPS; MANHOLE,
+ *  GRATE and CURB also take BLOWOUT_DURATION (an OPEN structure has no lid);
+ *  OUTFALL takes SPREAD and, unless the boundary is FREE, TAILWATER_RELAX; NONE
+ *  takes nothing).
  *  The engine's own acceptance is wider (it reads every geometry key on every
  *  exchange structure), so an authored token of an inapplicable key is shown
  *  read-only by the editors and never dropped.

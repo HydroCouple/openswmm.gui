@@ -387,9 +387,10 @@ private slots:
         }
     }
 
-    // The sealed-lid blowout duration is a clock token on the exchange structures: the table
+    // The sealed-lid blowout duration is a clock token on the lidded structures: the table
     // shows the text (not a number), stores the engine's HH:MM:SS form, refuses a negative or
-    // malformed duration, blank restores the 2D option, and outfalls have no such column.
+    // malformed duration, blank restores the 2D option, outfalls have no such column, and an
+    // OPEN structure (no lid) is not offered one.
     void blowoutDurationIsAClockTokenOnExchangeStructures()
     {
         Harness h;
@@ -424,8 +425,10 @@ private slots:
         QCOMPARE(columnFor(table, "node_2d_param_BLOWOUT_DURATION"), -1);
         QVERIFY(!nodecoupling2d::keyApplies(nodecoupling2d::Outfall, "BLOWOUT_DURATION"));
         QVERIFY(!nodecoupling2d::keyApplies(nodecoupling2d::None, "BLOWOUT_DURATION"));
-        for (const int type : {nodecoupling2d::Manhole, nodecoupling2d::Grate, nodecoupling2d::Curb,
-                               nodecoupling2d::Open})
+        QVERIFY(!nodecoupling2d::keyApplies(nodecoupling2d::Open, "BLOWOUT_DURATION"));
+        QVERIFY(nodecoupling2d::keyApplies(nodecoupling2d::Open, "AREA"));
+        for (const int type :
+             {nodecoupling2d::Manhole, nodecoupling2d::Grate, nodecoupling2d::Curb})
             QVERIFY(nodecoupling2d::keyApplies(type, "BLOWOUT_DURATION"));
     }
 

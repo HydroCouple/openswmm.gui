@@ -47,9 +47,13 @@ bool keyApplies(int type, const QString &key, bool outfallIsFree)
                paramKeys().contains(key);
     case Grate:
     case Curb:
-    case Open:
         return key != QLatin1String("D") && key != QLatin1String("SPREAD") &&
                key != QLatin1String("TAILWATER_RELAX") && paramKeys().contains(key);
+    case Open:
+        // An OPEN structure has no lid to seal, so a blowout duration has no effect on it.
+        return key != QLatin1String("D") && key != QLatin1String("SPREAD") &&
+               key != QLatin1String("TAILWATER_RELAX") &&
+               key != QLatin1String("BLOWOUT_DURATION") && paramKeys().contains(key);
     case Outfall:
         return key == QLatin1String("SPREAD") ||
                (key == QLatin1String("TAILWATER_RELAX") && !outfallIsFree);
