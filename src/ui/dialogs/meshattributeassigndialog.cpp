@@ -53,7 +53,9 @@
 #include <QPromise>
 #include <QPushButton>
 #include <QRadioButton>
+#include <QScrollArea>
 #include <QSpinBox>
+#include <QSplitter>
 #include <QStackedWidget>
 #include <QStandardItemModel>
 #include <QStyledItemDelegate>
@@ -239,6 +241,24 @@ QString wrapHeaderLabel(const QString &label)
     return label.left(best) + QLatin1Char('\n') + label.mid(best + 1);
 }
 
+/*! A scroll area that asks for its content's full size: QScrollArea caps its own hint at about
+ *  24 lines, which would make the settings pane scroll in a dialog with room to spare. */
+class FitScrollArea : public QScrollArea
+{
+public:
+    using QScrollArea::QScrollArea;
+    QSize sizeHint() const override
+    {
+        if (!widget())
+            return QScrollArea::sizeHint();
+        const int f = 2 * frameWidth();
+        return widget()->sizeHint() + QSize(f, f);
+    }
+};
+
+/*! Extra height the table panel gets the first time it appears (about eight rows). */
+constexpr int kTablePanelExtra = 160;
+
 /*! Let a stack take the height of its current page only: QStackedWidget
  *  otherwise reserves the tallest page's height for every page, which leaves
  *  the one-parameter page floating in the lookup table's empty space. */
@@ -340,9 +360,20 @@ void MeshAttributeAssignDialog::buildTargetGroup(const QString &depthUnitLabel)
     // ---- Several parameters ----------------------------------------------
     m_multiPage = new QWidget(this);
     {
-        auto *v = new QVBoxLayout(m_multiPage);
+        auto *hint = new QVBoxLayout(m_multiPage);
+        hint->setContentsMargins(0, 0, 0, 0);
+        auto *label = new QLabel(tr("Pick each parameter and the band or field that fills it "
+                                    "in the table below."),
+                                 m_multiPage);
+        label->setWordWrap(true);
+        hint->addWidget(label);
+    }
+    // The table and its buttons live in the dialog's lower, resizable panel (buildUi).
+    m_targetTablePage = new QWidget(this);
+    {
+        auto *v = new QVBoxLayout(m_targetTablePage);
         v->setContentsMargins(0, 0, 0, 0);
-        m_targetTable = new QTableWidget(0, 2, m_multiPage);
+        m_targetTable = new QTableWidget(0, 2, m_targetTablePage);
         m_targetTable->setObjectName(QStringLiteral("meshAssignTargetTable"));
         m_targetTable->setHorizontalHeaderLabels({tr("Parameter"), tr("Band")});
         m_targetTable->horizontalHeader()->setSectionResizeMode(QHeaderView::Stretch);
@@ -359,12 +390,12 @@ void MeshAttributeAssignDialog::buildTargetGroup(const QString &depthUnitLabel)
             return true;
         };
         openswmmvis::ui::TableClipboard::install(m_targetTable, targetClip);
-        v->addWidget(m_targetTable);
+        v->addWidget(m_targetTable, 1);
 
         auto *row = new QHBoxLayout;
-        m_addTargetBtn = new QPushButton(tr("Add"), m_multiPage);
+        m_addTargetBtn = new QPushButton(tr("Add"), m_targetTablePage);
         m_addTargetBtn->setObjectName(QStringLiteral("meshAssignAddTarget"));
-        m_delTargetBtn = new QPushButton(tr("Remove"), m_multiPage);
+        m_delTargetBtn = new QPushButton(tr("Remove"), m_targetTablePage);
         m_delTargetBtn->setObjectName(QStringLiteral("meshAssignRemoveTarget"));
         connect(m_addTargetBtn, &QPushButton::clicked, this,
                 &MeshAttributeAssignDialog::onAddTargetRow);
@@ -401,8 +432,9 @@ void MeshAttributeAssignDialog::buildLookupGroup()
     m_key1Label = new QLabel(tr("Key field:"), m_lookupPage);
     keys->addRow(m_key1Label, k1Row);
 
-    m_twoKeyCheck = new QCheckBox(
-        tr("Second key (e.g. Curve Number by land use × hydrologic soil group)"), m_lookupPage);
+    m_twoKeyCheck = new QCheckBox(tr("Second key"), m_lookupPage);
+    m_twoKeyCheck->setToolTip(tr("Key rows by two fields or bands together, e.g. Curve Number "
+                                 "by land use × hydrologic soil group."));
     m_twoKeyCheck->setObjectName(QStringLiteral("meshAssignTwoKey"));
     connect(m_twoKeyCheck, &QCheckBox::toggled, this, &MeshAttributeAssignDialog::onTwoKeyToggled);
     keys->addRow(QString(), m_twoKeyCheck);
@@ -433,7 +465,11 @@ void MeshAttributeAssignDialog::buildLookupGroup()
     m_keyRefresh->setInterval(0);
     connect(m_keyRefresh, &QTimer::timeout, this, &MeshAttributeAssignDialog::startKeyValues);
 
-    m_lookupTable = new QTableWidget(0, kLookupCols, m_lookupPage);
+    // The table and its buttons live in the dialog's lower, resizable panel (buildUi).
+    m_lookupTablePage = new QWidget(this);
+    auto *tv = new QVBoxLayout(m_lookupTablePage);
+    tv->setContentsMargins(0, 0, 0, 0);
+    m_lookupTable = new QTableWidget(0, kLookupCols, m_lookupTablePage);
     m_lookupTable->setObjectName(QStringLiteral("meshAssignLookupTable"));
     // Parameter headers are placeholders: refreshLookupHeaders() names them
     // after the methods in use.
@@ -451,7 +487,7 @@ void MeshAttributeAssignDialog::buildLookupGroup()
     });
     m_lookupTable->verticalHeader()->setVisible(false);
     m_lookupTable->setSelectionBehavior(QAbstractItemView::SelectRows);
-    m_lookupTable->setMinimumHeight(180);
+    m_lookupTable->setMinimumHeight(110);
     m_lookupTable->setToolTip(
         tr("Each row maps a key value to a complete infiltration row: method, its "
            "parameters (project units, exactly as in [INFILTRATION]) and destination. "
@@ -464,22 +500,22 @@ void MeshAttributeAssignDialog::buildLookupGroup()
         return true;
     };
     openswmmvis::ui::TableClipboard::install(m_lookupTable, lookupClip);
-    v->addWidget(m_lookupTable);
+    tv->addWidget(m_lookupTable, 1);
 
     auto *row = new QHBoxLayout;
-    auto *addBtn = new QPushButton(tr("Add Row"), m_lookupPage);
+    auto *addBtn = new QPushButton(tr("Add Row"), m_lookupTablePage);
     addBtn->setObjectName(QStringLiteral("meshAssignLookupAdd"));
-    m_fillBtn = new QPushButton(tr("Add Rows for Every Value"), m_lookupPage);
+    m_fillBtn = new QPushButton(tr("Add Rows for Every Value"), m_lookupTablePage);
     m_fillBtn->setObjectName(QStringLiteral("meshAssignLookupFill"));
     m_fillBtn->setToolTip(tr("One row per value the source carries that the table does not "
                              "list yet; each takes the previous row's method."));
     m_fillBtn->hide();
     connect(m_fillBtn, &QPushButton::clicked, this, &MeshAttributeAssignDialog::onFillLookupRows);
-    auto *delBtn = new QPushButton(tr("Remove Row"), m_lookupPage);
+    auto *delBtn = new QPushButton(tr("Remove Row"), m_lookupTablePage);
     delBtn->setObjectName(QStringLiteral("meshAssignLookupRemove"));
-    auto *loadBtn = new QPushButton(tr("Load CSV…"), m_lookupPage);
+    auto *loadBtn = new QPushButton(tr("Load CSV…"), m_lookupTablePage);
     loadBtn->setObjectName(QStringLiteral("meshAssignLookupLoad"));
-    auto *saveBtn = new QPushButton(tr("Save CSV…"), m_lookupPage);
+    auto *saveBtn = new QPushButton(tr("Save CSV…"), m_lookupTablePage);
     saveBtn->setObjectName(QStringLiteral("meshAssignLookupSave"));
     loadBtn->setToolTip(tr("Load an agency standard lookup table."));
     connect(addBtn, &QPushButton::clicked, this, &MeshAttributeAssignDialog::onAddLookupRow);
@@ -492,7 +528,7 @@ void MeshAttributeAssignDialog::buildLookupGroup()
     row->addStretch();
     row->addWidget(loadBtn);
     row->addWidget(saveBtn);
-    v->addLayout(row);
+    tv->addLayout(row);
 
     // Seed with the unmatched-keys row (row 0) and one empty class row so the
     // table is never empty.
@@ -504,6 +540,36 @@ void MeshAttributeAssignDialog::buildLookupGroup()
 void MeshAttributeAssignDialog::buildUi(Source initialSource, const QString &depthUnitLabel)
 {
     auto *outer = new QVBoxLayout(this);
+
+    // Two resizable panels: the settings on top, in two columns (Source and Assign; Sampling,
+    // Write as and Apply to), and below them the mode's table, which takes the extra height.
+    // Dragging the divider up lets the settings scroll so the table can grow; both splitters
+    // are named, so the dialog remembers their sizes (DialogLayoutWatcher).
+    m_splitter = new QSplitter(Qt::Vertical, this);
+    m_splitter->setObjectName(QStringLiteral("meshAssignSplitter"));
+    m_splitter->setChildrenCollapsible(false);
+    m_settingsScroll = new FitScrollArea(m_splitter);
+    m_settingsScroll->setObjectName(QStringLiteral("meshAssignSettingsScroll"));
+    m_settingsScroll->setFrameShape(QFrame::NoFrame);
+    m_settingsScroll->setWidgetResizable(true);
+    m_settingsScroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    m_settingsContent = new QWidget(m_settingsScroll);
+    auto *columnsLayout = new QHBoxLayout(m_settingsContent);
+    columnsLayout->setContentsMargins(0, 0, 0, 0);
+    m_columns = new QSplitter(Qt::Horizontal, m_settingsContent);
+    m_columns->setObjectName(QStringLiteral("meshAssignColumns"));
+    m_columns->setChildrenCollapsible(false);
+    columnsLayout->addWidget(m_columns);
+    auto *leftColumn = new QWidget(m_columns);
+    auto *left = new QVBoxLayout(leftColumn);
+    left->setContentsMargins(0, 0, 0, 0);
+    auto *rightColumn = new QWidget(m_columns);
+    auto *right = new QVBoxLayout(rightColumn);
+    right->setContentsMargins(0, 0, 0, 0);
+    m_columns->addWidget(leftColumn);
+    m_columns->addWidget(rightColumn);
+    m_columns->setStretchFactor(0, 3);
+    m_columns->setStretchFactor(1, 2);
 
     // ---- 1. Source -------------------------------------------------------
     auto *srcGroup = new QGroupBox(tr("Source"), this);
@@ -523,9 +589,12 @@ void MeshAttributeAssignDialog::buildUi(Source initialSource, const QString &dep
         kind->addStretch();
         v->addLayout(kind);
 
-        // One page per source kind; the other is hidden rather than grayed.
+        // One page per source kind; the other is hidden rather than grayed. Unnamed on
+        // purpose: it follows the source radios, so the dialog must not restore its page.
+        // Maximum height: a stack otherwise counts as vertically expanding and would stretch
+        // its group when the settings pane has room to spare.
         m_sourceStack = new QStackedWidget(srcGroup);
-        m_sourceStack->setObjectName(QStringLiteral("meshAssignSourceStack"));
+        m_sourceStack->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Maximum);
         {
             auto *page = new QWidget(m_sourceStack);
             auto *form = new QFormLayout(page);
@@ -572,7 +641,7 @@ void MeshAttributeAssignDialog::buildUi(Source initialSource, const QString &dep
         }
         v->addWidget(m_sourceStack);
     }
-    outer->addWidget(srcGroup);
+    left->addWidget(srcGroup);
 
     // ---- 2. What to assign -----------------------------------------------
     auto *assignGroup = new QGroupBox(tr("Assign"), this);
@@ -606,8 +675,9 @@ void MeshAttributeAssignDialog::buildUi(Source initialSource, const QString &dep
 
         buildTargetGroup(depthUnitLabel);
         buildLookupGroup();
+        // Unnamed on purpose: the page follows the mode combo, never a remembered index.
         m_assignStack = new QStackedWidget(assignGroup);
-        m_assignStack->setObjectName(QStringLiteral("meshAssignStack"));
+        m_assignStack->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Maximum);
         m_assignStack->addWidget(m_singlePage);
         m_assignStack->addWidget(m_multiPage);
         m_assignStack->addWidget(m_lookupPage);
@@ -642,7 +712,8 @@ void MeshAttributeAssignDialog::buildUi(Source initialSource, const QString &dep
         conv->addStretch();
         v->addWidget(m_rasterValuesRow);
     }
-    outer->addWidget(assignGroup);
+    left->addWidget(assignGroup);
+    left->addStretch();
 
     // ---- 3. Sampling -----------------------------------------------------
     auto *samplingGroup = new QGroupBox(tr("Sampling"), this);
@@ -693,7 +764,7 @@ void MeshAttributeAssignDialog::buildUi(Source initialSource, const QString &dep
         m_nnVariantLbl = new QLabel(tr("NN variant:"), samplingGroup);
         form->addRow(m_nnVariantLbl, m_nnVariantCombo);
     }
-    outer->addWidget(samplingGroup);
+    right->addWidget(samplingGroup);
 
     // ---- 4. Write target (classified only) -------------------------------
     m_writeGroup = new QGroupBox(tr("Write as"), this);
@@ -737,7 +808,7 @@ void MeshAttributeAssignDialog::buildUi(Source initialSource, const QString &dep
         connect(m_writeDefaults, &QRadioButton::toggled, m_keepInherited,
                 [this](bool on) { m_keepInherited->setEnabled(!on); });
     }
-    outer->addWidget(m_writeGroup);
+    right->addWidget(m_writeGroup);
 
     // ---- 5. Scope --------------------------------------------------------
     {
@@ -778,8 +849,30 @@ void MeshAttributeAssignDialog::buildUi(Source initialSource, const QString &dep
                 &MeshAttributeAssignDialog::refreshOwnershipNote);
         connect(m_scopeSelected, &QRadioButton::toggled, this,
                 &MeshAttributeAssignDialog::refreshOwnershipNote);
-        outer->addWidget(scopeGroup);
+        right->addWidget(scopeGroup);
+        right->addStretch();
     }
+    m_settingsScroll->setWidget(m_settingsContent);
+
+    // ---- 6. The mode's table (lower panel) -------------------------------
+    m_tableGroup = new QGroupBox(tr("Lookup table"), m_splitter);
+    m_tableGroup->setObjectName(QStringLiteral("meshAssignTableGroup"));
+    {
+        auto *v = new QVBoxLayout(m_tableGroup);
+        m_tableStack = new QStackedWidget(m_tableGroup);
+        m_tableStack->addWidget(m_targetTablePage);
+        m_tableStack->addWidget(m_lookupTablePage);
+        v->addWidget(m_tableStack);
+    }
+    m_splitter->addWidget(m_settingsScroll);
+    m_splitter->addWidget(m_tableGroup);
+    m_splitter->setStretchFactor(0, 0);
+    m_splitter->setStretchFactor(1, 1);
+    outer->addWidget(m_splitter, 1);
+    m_splitFit = new QTimer(this);
+    m_splitFit->setSingleShot(true);
+    m_splitFit->setInterval(0);
+    connect(m_splitFit, &QTimer::timeout, this, &MeshAttributeAssignDialog::splitSettingsAndTable);
 
     m_statusLbl = new QLabel(tr("Choose a source and what to assign, then Preview."), this);
     m_statusLbl->setObjectName(QStringLiteral("meshAssignStatus"));
@@ -808,7 +901,9 @@ void MeshAttributeAssignDialog::buildUi(Source initialSource, const QString &dep
     // Wired last: every control the slot touches exists now.
     connect(m_srcRaster, &QRadioButton::toggled, this, &MeshAttributeAssignDialog::onSourceChanged);
     m_uiReady = true;
-    resize(920, sizeHint().height());
+    // Never narrower than the two columns: the settings scroll vertically, not sideways.
+    m_settingsScroll->setMinimumWidth(m_settingsContent->minimumSizeHint().width());
+    resize(960, sizeHint().height());
 }
 
 void MeshAttributeAssignDialog::populateLayerCombos()
@@ -888,6 +983,15 @@ void MeshAttributeAssignDialog::onModeChanged()
                                                               : m_lookupPage);
     fitStackToCurrentPage(m_assignStack);
     m_writeGroup->setVisible(m == Mode::ClassifiedInfil);
+    // One parameter has no table; the other modes show theirs in the lower panel.
+    m_tableGroup->setVisible(m != Mode::SingleNumeric);
+    if (m == Mode::MultiNumeric) {
+        m_tableStack->setCurrentWidget(m_targetTablePage);
+        m_tableGroup->setTitle(tr("Parameters to fill"));
+    } else if (m == Mode::ClassifiedInfil) {
+        m_tableStack->setCurrentWidget(m_lookupTablePage);
+        m_tableGroup->setTitle(tr("Lookup table"));
+    }
 
     if (m == Mode::MultiNumeric && m_targetTable->rowCount() == 0)
         onAddTargetRow();
@@ -983,14 +1087,65 @@ void MeshAttributeAssignDialog::fitHeightToContents()
     // section refresh their cached hints by hand; otherwise the dialog keeps
     // the tallest page's height as its minimum and the sections stretch into
     // the leftover space.
-    for (QStackedWidget *stack : {m_sourceStack, m_assignStack})
+    // Refresh every cached hint from the stacks up to the dialog, innermost first: the layout
+    // items cache their widgets' hints, and nothing else clears them while the dialog is hidden.
+    for (QStackedWidget *stack : {m_sourceStack, m_assignStack, m_tableStack}) {
+        for (int i = 0; i < stack->count(); ++i) {
+            if (QLayout *pageLayout = stack->widget(i)->layout())
+                pageLayout->invalidate();
+            stack->widget(i)->updateGeometry();
+        }
         stack->updateGeometry();
-    for (int i = 0; i < layout()->count(); ++i)
-        if (QWidget *section = layout()->itemAt(i)->widget())
-            section->updateGeometry();
+    }
+    for (QGroupBox *section : findChildren<QGroupBox *>())
+        section->updateGeometry();
+    for (int i = 0; i < m_columns->count(); ++i) {
+        m_columns->widget(i)->layout()->invalidate();
+        m_columns->widget(i)->updateGeometry();
+    }
+    for (QWidget *w :
+         {static_cast<QWidget *>(m_columns), m_settingsContent,
+          static_cast<QWidget *>(m_settingsScroll), static_cast<QWidget *>(m_splitter)})
+        w->updateGeometry();
+    m_settingsContent->layout()->invalidate();
+    m_settingsContent->layout()->activate();
     layout()->invalidate();
     layout()->activate();
-    resize(width(), sizeHint().height()); // the width the user chose is kept
+
+    // Without a table the dialog is just its settings (the width the user chose is kept).
+    if (!m_tableGroup->isVisibleTo(this)) {
+        m_tableWasShown = false;
+        resize(width(), sizeHint().height());
+        return;
+    }
+    // The table appeared: give it room once; afterwards the user's height is kept.
+    if (!m_tableWasShown) {
+        m_tableWasShown = true;
+        resize(width(), std::max(height(), sizeHint().height() + kTablePanelExtra));
+        layout()->invalidate();
+        layout()->activate();
+    }
+    splitSettingsAndTable();
+    // A visible window may only take its new size after this returns; split again then.
+    m_splitFit->start();
+}
+
+void MeshAttributeAssignDialog::splitSettingsAndTable()
+{
+    if (!m_uiReady || !m_tableGroup->isVisibleTo(this))
+        return;
+    // The settings pane shows all of its content and the table takes the rest; a drag of the
+    // divider holds until the settings change shape again.
+    const int total = std::max(1, m_splitter->height() - m_splitter->handleWidth());
+    const int tableMin = m_tableGroup->minimumSizeHint().height();
+    // Measured at the pane's actual width: wrapped labels report a taller hint than they need.
+    const int width = m_settingsScroll->viewport()->width();
+    const int need = (m_settingsContent->hasHeightForWidth() && width > 0
+                          ? m_settingsContent->heightForWidth(width)
+                          : m_settingsContent->sizeHint().height()) +
+                     2 * m_settingsScroll->frameWidth();
+    const int settings = std::min(need, std::max(0, total - tableMin));
+    m_splitter->setSizes({settings, total - settings});
 }
 
 void MeshAttributeAssignDialog::onTargetChanged()
@@ -1219,7 +1374,11 @@ void MeshAttributeAssignDialog::refreshKeyValuesLabel()
         break;
     }
     m_keyValuesLbl->setText(text);
-    m_keyValuesLbl->setVisible(!text.isEmpty());
+    const bool show = !text.isEmpty();
+    if (show != m_keyValuesLbl->isVisibleTo(this)) {
+        m_keyValuesLbl->setVisible(show);
+        fitHeightToContents(); // the settings pane grows or shrinks by the line
+    }
     const KeyValues *ready = keyValuesFor(0);
     m_fillBtn->setVisible(ready && !ready->values.isEmpty());
 }

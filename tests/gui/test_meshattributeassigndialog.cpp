@@ -45,6 +45,10 @@
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDialog>
+#include <QScrollArea>
+#include <QScrollBar>
+#include <QSplitter>
+#include <QStackedWidget>
 #include <QDir>
 #include <QFile>
 #include <QGroupBox>
@@ -328,22 +332,78 @@ private slots:
     void initTestCase() { GDALAllRegister(); }
 
     /*! Source → Assign → Sampling → Apply to, top to bottom. */
-    void layout_sourceGroupComesFirst()
+    /*! Two resizable panels: the settings on top in two columns (Source over Assign on the
+     *  left; Sampling, Write as and Apply to on the right) and the mode's table below, which
+     *  takes the extra height. Both splitters are named, so their sizes are remembered; the
+     *  stacks that follow the mode or source are not, so a reopened dialog never shows the
+     *  wrong page. One parameter has no table, so the lower panel is hidden. */
+    void layout_settingsOverResizableTable()
     {
         SWMM2DMeshLayer mesh(makeMesh(), QString());
         MeshAttributeAssignDialog dlg(&mesh, nullptr, nullptr, S::Source::Raster,
                                       QStringLiteral("m"));
-        QLayout *outer = dlg.layout();
-        QVERIFY(outer);
-        const int source = outer->indexOf(child<QGroupBox>(dlg, "meshAssignSourceGroup"));
-        const int assign = outer->indexOf(child<QGroupBox>(dlg, "meshAssignAssignGroup"));
-        const int sampling = outer->indexOf(child<QGroupBox>(dlg, "meshAssignSamplingGroup"));
-        const int scope = outer->indexOf(child<QGroupBox>(dlg, "meshAssignScopeGroup"));
-        QVERIFY(source >= 0 && assign >= 0 && sampling >= 0 && scope >= 0);
-        QVERIFY2(source < assign, "the Source group must come before what is assigned");
-        QVERIFY2(assign < sampling, "sampling follows the assignment choice");
-        QVERIFY2(sampling < scope, "scope is the last choice");
+        auto *splitter = child<QSplitter>(dlg, "meshAssignSplitter");
+        auto *columns = child<QSplitter>(dlg, "meshAssignColumns");
+        auto *table = child<QGroupBox>(dlg, "meshAssignTableGroup");
+        QVERIFY(splitter && columns && table);
+        QCOMPARE(splitter->orientation(), Qt::Vertical);
+        QCOMPARE(columns->orientation(), Qt::Horizontal);
+        QCOMPARE(splitter->count(), 2);
+        QVERIFY(qobject_cast<QScrollArea *>(splitter->widget(0)));
+        QCOMPARE(splitter->widget(1), static_cast<QWidget *>(table));
+        QCOMPARE(columns->count(), 2);
+        const auto inColumn = [&](const char *group, int column) {
+            return columns->widget(column)->isAncestorOf(child<QGroupBox>(dlg, group));
+        };
+        QVERIFY(inColumn("meshAssignSourceGroup", 0) && inColumn("meshAssignAssignGroup", 0));
+        QVERIFY(inColumn("meshAssignSamplingGroup", 1) && inColumn("meshAssignWriteGroup", 1) &&
+                inColumn("meshAssignScopeGroup", 1));
+        for (QStackedWidget *stack : dlg.findChildren<QStackedWidget *>())
+            QVERIFY2(stack->objectName().isEmpty(),
+                     qPrintable(stack->objectName() + " follows the data and must not be named"));
+
+        QVERIFY2(!table->isVisibleTo(&dlg), "one parameter has no table");
+        // No blank space and no stretched groups: the dialog is exactly its settings.
+        QCOMPARE(dlg.height(), dlg.sizeHint().height());
         snapshot(dlg, "one_parameter_raster");
+        auto *source = child<QGroupBox>(dlg, "meshAssignSourceGroup");
+        QVERIFY2(source->height() <= source->sizeHint().height() + 1,
+                 qPrintable(QStringLiteral("Source group %1 of %2")
+                                .arg(source->height())
+                                .arg(source->sizeHint().height())));
+
+        auto *mode = child<QComboBox>(dlg, "meshAssignMode");
+        mode->setCurrentIndex(mode->findData(int(S::Mode::ClassifiedInfil)));
+        QVERIFY(table->isVisibleTo(&dlg));
+        QCOMPARE(table->title(), QStringLiteral("Lookup table"));
+        auto *lookup = child<QTableWidget>(dlg, "meshAssignLookupTable");
+        QVERIFY(table->isAncestorOf(lookup));
+        QVERIFY(lookup->isVisibleTo(&dlg));
+        dlg.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&dlg));
+        // The settings show in full (no vertical scrolling); the table gets the rest.
+        auto *scroll = qobject_cast<QScrollArea *>(splitter->widget(0));
+        QTRY_VERIFY2(!scroll->verticalScrollBar()->isVisible(),
+                     qPrintable(QStringLiteral("settings %1 of %2")
+                                    .arg(scroll->height())
+                                    .arg(scroll->widget()->sizeHint().height())));
+        // A taller dialog goes to the table, not to the settings.
+        const int settingsBefore = scroll->height(), tableBefore = table->height();
+        dlg.resize(dlg.width(), dlg.height() + 200);
+        QTRY_VERIFY(table->height() >= tableBefore + 150);
+        QVERIFY(std::abs(scroll->height() - settingsBefore) <= 2);
+        snapshot(dlg, "classified_layout");
+        // Dragging the divider up gives the table more room; the settings scroll.
+        splitter->setSizes({120, splitter->height() - 120});
+        QTRY_VERIFY(scroll->verticalScrollBar()->isVisible());
+        QVERIFY(child<QGroupBox>(dlg, "meshAssignSourceGroup")->height() >=
+                child<QGroupBox>(dlg, "meshAssignSourceGroup")->minimumSizeHint().height());
+
+        mode->setCurrentIndex(mode->findData(int(S::Mode::MultiNumeric)));
+        QCOMPARE(table->title(), QStringLiteral("Parameters to fill"));
+        QVERIFY(table->isAncestorOf(child<QTableWidget>(dlg, "meshAssignTargetTable")));
+        mode->setCurrentIndex(mode->findData(int(S::Mode::SingleNumeric)));
+        QVERIFY(!table->isVisibleTo(&dlg));
     }
 
     /*! Row 0 says what unmatched keys receive; class rows cannot "leave unchanged". */
@@ -718,6 +778,12 @@ private slots:
         QCOMPARE(combo->currentData().toString(), QStringLiteral("LAWN"));
         QVERIFY(child<QPushButton>(dlg, "meshAssignLookupFill")->isVisibleTo(&dlg));
         snapshot(dlg, "key_combo_open");
+        // The settings pane still shows all of its content (the key-values line included).
+        auto *scroll = child<QScrollArea>(dlg, "meshAssignSettingsScroll");
+        QTRY_VERIFY2(!scroll->verticalScrollBar()->isVisible(),
+                     qPrintable(QStringLiteral("settings %1 of %2")
+                                    .arg(scroll->height())
+                                    .arg(scroll->widget()->sizeHint().height())));
         table->closePersistentEditor(table->item(1, kColKey1));
         QCOMPARE(table->item(1, kColKey1)->text(), QStringLiteral("LAWN"));
     }

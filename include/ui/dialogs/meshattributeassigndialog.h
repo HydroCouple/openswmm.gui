@@ -91,7 +91,9 @@ class QLabel;
 class QProgressBar;
 class QPushButton;
 class QRadioButton;
+class QScrollArea;
 class QSpinBox;
+class QSplitter;
 class QStackedWidget;
 class QCheckBox;
 class QTableWidget;
@@ -409,6 +411,9 @@ private:
     [[nodiscard]] QString firstUnusedKey() const;
     void onFillLookupRows();
     void refreshKeyValuesLabel();
+    /*! @brief Give the settings pane exactly its content's height and the table the rest (run
+     *  after a relayout, so the splitter's height is the dialog's current one). */
+    void splitSettingsAndTable();
 
     /**
      * @brief Copy area centroids for a supplied cell-index sequence in mesh CRS coordinates.
@@ -621,6 +626,20 @@ private:
     QPushButton *m_delTargetBtn = nullptr;
     QWidget *m_lookupPage = nullptr; // ClassifiedInfil
     QTableWidget *m_lookupTable = nullptr;
+    /*! Settings (two columns, scrolling when the divider is dragged up) over the mode's table,
+     *  which takes the extra height. Both splitters are named, so their sizes are remembered. */
+    QSplitter *m_splitter = nullptr;
+    QSplitter *m_columns = nullptr;
+    QScrollArea *m_settingsScroll = nullptr;
+    QWidget *m_settingsContent = nullptr;
+    QGroupBox *m_tableGroup = nullptr;
+    QStackedWidget *m_tableStack = nullptr; // follows the mode: deliberately unnamed
+    QWidget *m_targetTablePage = nullptr;   // MultiNumeric's table
+    QWidget *m_lookupTablePage = nullptr;   // ClassifiedInfil's table
+    /*! Whether the last fit showed the table panel (it grows the dialog once when it appears). */
+    bool m_tableWasShown = false;
+    /*! Coalesces splitSettingsAndTable() until the dialog's new size has been laid out. */
+    QTimer *m_splitFit = nullptr;
     QLabel *m_keyValuesLbl = nullptr;
     QPushButton *m_fillBtn = nullptr;
     /*! Key values per key column (0 = Key, 1 = Key 2), their state and the reader. */
