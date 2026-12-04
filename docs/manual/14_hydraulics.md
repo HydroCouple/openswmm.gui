@@ -463,21 +463,23 @@ open coupled node.
 The lid stays off for the node's **2D Blowout Duration**, or for **Lid
 blowout duration** under Simulation Options → 2D → Coupling when the node
 leaves it blank (24:00:00 by default; 0 keeps it off for the rest of the
-run). When that time runs out the lid closes, whatever the head: exchange
-with the mesh stops at once, water still ponded above the rim drains down
-the node rather than onto the mesh, and the lid seals again once the head is
-back at the rim. A closing lid whose head reaches the rim plus the surcharge
-depth blows out again, and the count goes up.
+run). When that time runs out the lid is capped again at once, whatever the
+head: exchange with the mesh stops, water still ponded above the rim moves
+onto the node's 2D cells in that step, and the node keeps its depth as the
+pressure head of a sealed junction. If that head reaches the rim plus the
+surcharge depth again, the lid blows out again and the count goes up. A node
+that still passes a lot of water when it is capped can do this within a few
+steps.
 
 A node with a zero **Surcharge Depth** has no lid and couples exactly as
 before. The status report lists every sealed node in a **Coupled Node
 Blowout Summary** (blowouts, first blowout, hours blown and the state at the
 end of the run), and the 2D results file carries each sealed node's state
-(sealed, blown out or closing) at every 2D reporting step. On the map a node
+(sealed or blown out) at every 2D reporting step. On the map a node
 whose lid is blown out carries a red marker, live during a run and when you
 play back the 2D results (see \ref manual_blown_out_lids).
 
-\fig{14_sealed_lid_timeline.png, A sealed lid holds to the rim plus the surcharge depth; blows out; couples at the rim; then closes when the blowout duration ends and seals once the head is back at the rim}
+\fig{14_sealed_lid_timeline.png, A sealed lid holds to the rim plus the surcharge depth; blows out; couples at the rim; and is capped again when the blowout duration ends}
 
 ### Storage-node LID hydraulics
 

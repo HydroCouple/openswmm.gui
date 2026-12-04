@@ -355,27 +355,22 @@ def timeline() -> Path:
     fig, ax = plt.subplots(figsize=(10, 4.6))
     invert, maxdepth, sur = 0.0, 1.0, 0.5
     rim, blow = invert + maxdepth, invert + maxdepth + sur
-    t_blow, t_close, t_seal = 2.0, 5.4, 6.5
+    t_blow, t_cap = 2.0, 5.6
     ts = [i / 50 for i in range(0, 451)]
 
     def head(t):
         if t < t_blow:
             return rim - 0.6 + (blow - (rim - 0.6)) * (t / t_blow) ** 1.4
-        if t < t_close:
+        if t < t_cap:
             # the lid is open: head relaxes to the ponded surface a little above the rim
             return rim + 0.08 + (blow - rim - 0.08) * math.exp(-(t - t_blow) / 0.35)
-        if t < t_seal:
-            # closing: no exchange; the pond above the rim drains down the node
-            return rim + 0.08 - 0.1 * (t - t_close) / (t_seal - t_close)
-        # sealed again: the node surcharges toward rim + SurDepth
-        return rim - 0.02 + 0.32 * (1 - math.exp(-(t - t_seal) / 1.2))
+        # capped: the head is kept as pressure head of a sealed junction
+        return rim + 0.08 - 0.3 * (1 - math.exp(-(t - t_cap) / 1.2))
 
     hs = [head(t) for t in ts]
-    closing = "#8d6e00"
     ax.axvspan(0, t_blow, color="#fdecea", lw=0, zorder=0)
-    ax.axvspan(t_blow, t_close, color="#e3f2fd", lw=0, zorder=0)
-    ax.axvspan(t_close, t_seal, color="#fff4d6", lw=0, zorder=0)
-    ax.axvspan(t_seal, 9, color="#fdecea", lw=0, zorder=0)
+    ax.axvspan(t_blow, t_cap, color="#e3f2fd", lw=0, zorder=0)
+    ax.axvspan(t_cap, 9, color="#fdecea", lw=0, zorder=0)
     ax.plot(ts, hs, color=WATER, lw=2.4, label="node head (HGL)")
     ax.axhline(rim, color=SURFACE, lw=1.8, label="rim = invert + MaxDepth (exchange threshold while blown out)")
     ax.axhline(blow, color=SEALED, lw=1.8, ls="--", label="rim + SurDepth (the sealed lid holds up to here)")
@@ -383,35 +378,29 @@ def timeline() -> Path:
     ax.annotate("blowout: lid opens; the head drops to the rim;\nnode ponds on its 2D footprint",
                 (t_blow, blow), (t_blow + 0.25, blow + 0.28), fontsize=8,
                 arrowprops=dict(arrowstyle="->", lw=0.8))
-    ax.plot([t_close], [head(t_close)], marker="o", mfc="white", mec=closing, mew=1.8,
-            ms=9, zorder=5)
-    ax.annotate("expiry: the lid closes; exchange stops;\nthe pond drains down the node",
-                (t_close, head(t_close)), (t_close + 0.2, blow + 0.28), fontsize=8,
-                arrowprops=dict(arrowstyle="->", lw=0.8))
-    ax.plot([t_seal], [head(t_seal)], marker="o", color=SEALED, ms=7, zorder=5)
-    ax.annotate("sealed again once the\nhead is back at the rim",
-                (t_seal, head(t_seal)), (t_seal + 0.3, rim - 0.42), fontsize=8,
+    ax.plot([t_cap], [head(t_cap)], marker="o", color=SEALED, ms=8, zorder=5)
+    ax.annotate("expiry: the lid is capped at once; the pond above\nthe rim moves onto the mesh; "
+                "the head is kept\nas pressure head",
+                (t_cap, head(t_cap)), (t_cap + 0.2, blow + 0.2), fontsize=8,
                 arrowprops=dict(arrowstyle="->", lw=0.8))
     ax.text(t_blow / 2, invert + 0.12, "SEALED\nno exchange; no ponding;\nsurcharge like a sealed junction",
             ha="center", fontsize=8, color=SEALED)
-    ax.text((t_blow + t_close) / 2, invert + 0.12, "BLOWN OUT\nexchange both ways at the rim;\n"
-                                                    "ponding on the 2D footprint",
+    ax.text((t_blow + t_cap) / 2, invert + 0.12, "BLOWN OUT\nexchange both ways at the rim;\n"
+                                                  "ponding on the 2D footprint",
             ha="center", fontsize=8, color="#1565c0")
-    ax.text((t_close + t_seal) / 2, invert + 0.12, "CLOSING\nno exchange",
-            ha="center", fontsize=8, color=closing)
-    ax.text((t_seal + 9) / 2, invert + 0.12, "SEALED again\n(blows out again if the head\n"
-                                             "reaches rim + SurDepth)",
+    ax.text((t_cap + 9) / 2, invert + 0.12, "SEALED again\n(blows out again if the head\n"
+                                            "reaches rim + SurDepth)",
             ha="center", fontsize=8, color=SEALED)
-    ax.annotate("", (t_blow, blow + 0.62), (t_close, blow + 0.62),
+    ax.annotate("", (t_blow, blow + 0.62), (t_cap, blow + 0.62),
                 arrowprops=dict(arrowstyle="<->", lw=0.9))
-    ax.text((t_blow + t_close) / 2, blow + 0.66, "BLOWOUT_DURATION (per node; default 24 h)",
+    ax.text((t_blow + t_cap) / 2, blow + 0.66, "BLOWOUT_DURATION (per node; default 24 h)",
             ha="center", fontsize=8)
     ax.set_xlim(0, 9)
     ax.set_ylim(invert, blow + 0.95)
     ax.set_xlabel("time")
     ax.set_ylabel("head above the invert (m)")
     ax.set_xticks([])
-    ax.set_title("A coupled manhole with SurDepth > 0: sealed lid; blowout; closing; sealed again",
+    ax.set_title("A coupled manhole with SurDepth > 0: sealed lid; blowout; capped again at expiry",
                  fontsize=10, fontweight="bold", loc="left")
     ax.legend(fontsize=7.5, loc="upper left", bbox_to_anchor=(0.0, -0.08), ncol=1, frameon=False)
     ax.grid(alpha=0.2, axis="y")

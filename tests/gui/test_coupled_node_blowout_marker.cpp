@@ -6,10 +6,10 @@
  *
  * The engine runs the manual's coupling structures deck (J_MH has a sealed lid, which blows
  * out seconds into the pulse) with a 30 min BLOWOUT_DURATION on J_MH, so the sidecar holds
- * blown-out frames and capped ones (closing, or sealed again once the head is back at the
- * rim; on this closed plaza the ponded surface keeps it closing). The run's model copy, report, 2D sidecar and the J_MH
- * lid transitions it polled stay under tests/gui/data/output_blowout_marker/ for review, with
- * the rendered marker images.
+ * blown-out frames and then sealed ones (the lid is capped when the 30 min run out and its pond
+ * moves onto the plaza). The run's model copy, report, 2D sidecar and the J_MH lid transitions
+ * it polled stay under tests/gui/data/output_blowout_marker/ for review, with the rendered
+ * marker images.
  */
 
 #include "io/mesh2dh5reader.h"
@@ -143,7 +143,7 @@ class TestCoupledNodeBlowoutMarker : public QObject
     bool m_sealed = false; ///< the run polled J_MH sealed
     bool m_blown = false;  ///< the run polled J_MH blown out
     bool m_others = false; ///< the run polled a lid state on a node without a surcharge depth
-    bool m_capped = false; ///< the run polled J_MH capped (closing or sealed) after its blowout
+    bool m_capped = false; ///< the run polled J_MH sealed again after its blowout
 
     /** @return Copy of the coupling structures deck in a fresh @p sub folder; with @p recap
      *  J_MH re-caps 30 min after its blowout instead of the 24 h default. */
@@ -234,7 +234,7 @@ private slots:
                 if (i != jmh && codes[std::size_t(i)] != 0)
                     m_others = true;
             const int state = codes[std::size_t(jmh)];
-            m_capped = m_capped || (m_blown && state != 2);
+            m_capped = m_capped || (m_blown && state == 1);
             m_sealed = m_sealed || state == 1;
             m_blown = m_blown || state == 2;
             if (state != last)
@@ -418,7 +418,7 @@ private slots:
         for (int t = 0; t < frames; ++t) {
             QVERIFY(reader.readCouplingNodeLidStatesAt(t, codes));
             QCOMPARE(int(codes.size()), 1);
-            QVERIFY(codes[0] >= 1 && codes[0] <= 3);
+            QVERIFY(codes[0] == 1 || codes[0] == 2);
             QVERIFY(source.readBlownOutLidsAt(t, blown));
             QCOMPARE(blown.contains(kNode), codes[0] == 2);
             QCOMPARE(blown.size(), codes[0] == 2 ? 1 : 0);
@@ -431,7 +431,7 @@ private slots:
         QVERIFY2(blownCount >= 55 && blownCount <= 61, qPrintable(QString::number(blownCount)));
         QVERIFY(lastBlown + 1 < frames);
         QVERIFY(reader.readCouplingNodeLidStatesAt(frames - 1, codes));
-        QVERIFY(codes[0] == 1 || codes[0] == 3);
+        QCOMPARE(codes[0], 1);
     }
 
     /** @brief A sidecar without sealed lids reports none. */

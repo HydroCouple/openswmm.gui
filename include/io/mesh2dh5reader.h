@@ -540,7 +540,7 @@ public:
     /*!
      * \brief One frame of `coupling_node_lid_state`.
      * \param frame       0-based frame index.
-     * \param[out] codes  Per sealed-lid node: 1 sealed, 2 blown out, 3 closing.
+     * \param[out] codes  Per sealed-lid node: 1 sealed, 2 blown out.
      * \return False (lastError() set) for a missing dataset or an out-of-range frame.
      */
     bool readCouplingNodeLidStatesAt(int frame, std::vector<int> &codes) const;

@@ -913,7 +913,7 @@ All numeric values must be finite. Positive means strictly greater than zero.
 | Orifice coefficient in / `COI` | Positive surface-to-sewer coefficient. Explicit map Cd overrides it |
 | Orifice coefficient out / `COO` | Positive sewer-to-surface coefficient. Explicit map Cd overrides it |
 | Law regularization head / `H_EPS` | Positive head in project length units below which the `WEIR_ORIFICE` square-root laws bend to a finite slope. Default 0.02 m, a field scale; scale it with the structure on a laboratory rig |
-| Blowout duration / `BLOWOUT_DURATION` | How long the lid of a node with a positive surcharge depth stays blown out before it closes: seconds or `H:MM:SS`, 0 never closes it. Blank uses the `COUPLING_BLOWOUT_DURATION` option (24:00:00). Not offered on outfalls; see \ref manual_sealed_lids |
+| Blowout duration / `BLOWOUT_DURATION` | How long the lid of a node with a positive surcharge depth stays blown out before it is capped again: seconds or `H:MM:SS`, 0 never caps it. Blank uses the `COUPLING_BLOWOUT_DURATION` option (24:00:00). Not offered on outfalls; see \ref manual_sealed_lids |
 | Discharge spread / `SPREAD` | Nonnegative radius in project length units, default 0. Positive discharge reaches the original receiving cells plus connected cells in the radius that are wet or no higher than the original footprint's highest bed; area weighted. Reverse flow uses the original donor reservations |
 | Tailwater relaxation / `TAILWATER_RELAX` | Inactive for FREE boundaries; the authored value is retained. For other outfall types: nonnegative seconds, default 0 (immediate feedback). Positive values smooth the cached surface tailwater with a bounded Δt/τ update. This affects timing; check timestep sensitivity. The ordinary outfall flap-gate setting controls reverse link flow |
 
@@ -1365,7 +1365,7 @@ default): a diamond, or a triangle when the vertex markers are diamonds. The
 marker sits on the vertex mapped to the node, or for a node mapped only to
 cells on its first coupled cell, and it is drawn at every zoom. It follows the
 run while the simulation is going and the shown frame when you play back or
-step through the 2D results, and it goes away once the lid closes. Hiding the
+step through the 2D results, and it goes away once the lid is capped again. Hiding the
 **Coupled Nodes** row hides it too.
 
 **Blown-out lid color** and **Blown-out lid size** sit on the **Coupled Nodes**
