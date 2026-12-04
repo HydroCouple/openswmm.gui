@@ -3290,10 +3290,13 @@ private slots:
         QVERIFY(coupling.isValid());
         QVERIFY(output.isValid());
         QCOMPARE(output.row(), grouped.rowCount() - 1);
-        QVERIFY(find("Setup", coupling).isValid());
-        auto geometry = find("Geometry", coupling);
-        QVERIFY(geometry.isValid());
-        QVERIFY(find("Exchange", coupling).isValid());
+        // One flat group: the setup rows and every parameter row are direct children.
+        QVERIFY(find(adapter.displayLabelFor("coupleable"), coupling).isValid());
+        QVERIFY(find(adapter.displayLabelFor("couplingType"), coupling).isValid());
+        QVERIFY(find(adapter.displayLabelFor("couplingCw"), coupling).isValid());
+        QVERIFY(find(adapter.displayLabelFor("couplingHEps"), coupling).isValid());
+        for (const auto &sub : {"Setup", "Geometry", "Exchange", "Outfall"})
+            QVERIFY2(!find(sub, coupling).isValid(), sub);
         QVERIFY(find("Node Depth", output).isValid());
         auto flooding = find("Node Flooding", output);
         QCOMPARE(grouped.rowCount(flooding), 3);
@@ -3307,12 +3310,12 @@ private slots:
         QCOMPARE(adapter.invertElev(), previous + 0.25);
         QVERIFY(grouped.setData(invert, previous));
         const auto diameter =
-            find(adapter.displayLabelFor("couplingDiameter"), geometry).siblingAtColumn(1);
+            find(adapter.displayLabelFor("couplingDiameter"), coupling).siblingAtColumn(1);
         QVERIFY(diameter.isValid());
         QVERIFY(grouped.setData(diameter, QStringLiteral("1.2")));
         QCOMPARE(adapter.couplingDiameter(), QStringLiteral("1.2"));
         source.refreshValues();
-        QVERIFY(find("Geometry", find("2D Coupling")).isValid());
+        QVERIFY(find(adapter.displayLabelFor("couplingDiameter"), find("2D Coupling")).isValid());
         source.clear();
         QCOMPARE(grouped.rowCount(), 0);
         source.setData(QVariant::fromValue<QObject *>(&adapter));
@@ -3320,8 +3323,9 @@ private slots:
         SWMMOutfallPropertyAdapter outfall(layer->engine(), QStringLiteral("O1"));
         source.setData(QVariant::fromValue<QObject *>(&outfall));
         const auto outfallCoupling = find("2D Coupling");
-        QVERIFY(find("Outfall", outfallCoupling).isValid());
-        QVERIFY(!find("Geometry", outfallCoupling).isValid());
+        QVERIFY(find(outfall.displayLabelFor("couplingSpread"), outfallCoupling).isValid());
+        QVERIFY(!find(outfall.displayLabelFor("couplingDiameter"), outfallCoupling).isValid());
+        QVERIFY(!find("Outfall", outfallCoupling).isValid());
         source.clear();
     }
 #endif

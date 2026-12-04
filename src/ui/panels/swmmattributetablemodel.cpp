@@ -852,7 +852,7 @@ QList<ColumnSpec> nodeCouplingColumns(SWMMModelLayer::Category cat)
     }
     QList<ColumnSpec> cols = {
         enumCol("2D coupleable", "2D Coupleable", "node_2d_coupleable", yesNoValues()),
-        enumCol("2D coupling", "1D-2D Coupling Structure", "node_2d_coupling_type", types)};
+        enumCol("2D coupling", nodecoupling2d::typeColumnLabel(), "node_2d_coupling_type", types)};
     cols[0].tooltip = "YES permits mesh mapping; NO sets NONE and clears structure overrides. "
                       "Enabling restores the class default. Run Remap 1D↔2D to update the map.";
     cols[1].tooltip = "Changing structure clears its parameter overrides. Geometry and mapping "
@@ -862,26 +862,35 @@ QList<ColumnSpec> nodeCouplingColumns(SWMMModelLayer::Category cat)
         {"PERIMETER", "Positive effective weir length; blank derives it from the structure."},
         {"AREA", "Positive opening area. Authored mesh-map Area takes precedence."},
         {"CHAMBER_AREA", "Positive above-rim chamber plan area; storage nodes retain their curve."},
-        {"LID_OPEN_FRACTION", "Fraction > 0 and <= 1; default 1. Scales opening area and weir length."},
-        {"CREST", "NODE_RIM uses invert + full depth; MESH_BED uses the mapped bed; MAX/MIN compare both."},
-        {"LAW", "Inherit global law. ORIFICE uses map/global Cd and Area; WEIR_ORIFICE uses structure geometry."},
-        {"COEFFS", "WEIR_ORIFICE preset. Individual coefficients and mesh-map overrides take precedence."},
-        {"CW", "Positive free-weir coefficient. DEFAULT derives CSW = 2CW/3 unless CSW is authored."},
+        {"LID_OPEN_FRACTION",
+         "Fraction > 0 and <= 1; default 1. Scales opening area and weir length."},
+        {"CREST",
+         "NODE_RIM uses invert + full depth; MESH_BED uses the mapped bed; MAX/MIN compare both."},
+        {"LAW",
+         "Inherit global law. ORIFICE uses map/global Cd and Area; WEIR_ORIFICE uses structure geometry."},
+        {"COEFFS",
+         "WEIR_ORIFICE preset. Individual coefficients and mesh-map overrides take precedence."},
+        {"CW",
+         "Positive free-weir coefficient. DEFAULT derives CSW = 2CW/3 unless CSW is authored."},
         {"CSW", "Positive submerged-weir coefficient; overrides the preset."},
         {"COI", "Positive surface-to-sewer coefficient. Authored mesh-map Cd takes precedence."},
         {"COO", "Positive sewer-to-surface coefficient. Authored mesh-map Cd takes precedence."},
         {"H_EPS", "Positive head below which the WEIR_ORIFICE law's square root bends to a finite "
                   "slope; default 0.02 m, a field scale. Scale it with the structure on a "
                   "laboratory rig."},
-        {"SPREAD", "Nonnegative outfall discharge radius; default 0. Does not expand reverse-flow donors."},
-        {"TAILWATER_RELAX", "Nonnegative tailwater smoothing time in seconds; default 0 (immediate). "
-                            "Inactive for FREE outfalls: they discharge to the surface without "
-                            "surface backwater or return flow. Stored values are preserved."}};
-    auto param = [&](const char *key, const char *label, UnitKind unit,
-                     const QStringList &tokens = {}) {
+        {"SPREAD",
+         "Nonnegative outfall discharge radius; default 0. Does not expand reverse-flow donors."},
+        {"TAILWATER_RELAX",
+         "Nonnegative tailwater smoothing time in seconds; default 0 (immediate). "
+         "Inactive for FREE outfalls: they discharge to the surface without "
+         "surface backwater or return flow. Stored values are preserved."}};
+    // Labels come from the table shared with the Properties panel; the header
+    // appends the unit. Cells of a key the row's structure does not use are
+    // read-only and show "—" (see flags()/data()).
+    auto param = [&](const char *key, UnitKind unit, const QStringList &tokens = {}) {
         ColumnSpec c;
         c.key = QStringLiteral("2D ") + key;
-        c.label = label;
+        c.label = nodecoupling2d::keyLabel(QLatin1String(key));
         c.setter = QStringLiteral("node_2d_param_") + key;
         c.unit = unit;
         c.editor = tokens.isEmpty() ? EditorKind::Text : EditorKind::Enum;
@@ -896,25 +905,41 @@ QList<ColumnSpec> nodeCouplingColumns(SWMMModelLayer::Category cat)
         cols.append(c);
     };
     if (outfall) {
-        param("SPREAD", "2D Outfall spread", UnitKind::Length);
-        param("TAILWATER_RELAX", "2D Tailwater relaxation (s)", UnitKind::None);
+        param("SPREAD", UnitKind::Length);
+        param("TAILWATER_RELAX", UnitKind::None);
     } else {
-        param("D", "2D Opening diameter", UnitKind::Length);
-        param("PERIMETER", "2D Weir perimeter", UnitKind::Length);
-        param("AREA", "2D Opening area", UnitKind::Area);
-        param("CHAMBER_AREA", "2D Chamber area", UnitKind::Area);
-        param("LID_OPEN_FRACTION", "2D Lid open fraction", UnitKind::None);
-        param("CREST", "2D Crest policy", UnitKind::None, {"NODE_RIM", "MESH_BED", "MAX", "MIN"});
-        param("LAW", "2D Exchange law", UnitKind::None, {"ORIFICE", "WEIR_ORIFICE"});
-        param("COEFFS", "2D Coefficient preset", UnitKind::None,
+        param("D", UnitKind::Length);
+        param("PERIMETER", UnitKind::Length);
+        param("AREA", UnitKind::Area);
+        param("CHAMBER_AREA", UnitKind::Area);
+        param("LID_OPEN_FRACTION", UnitKind::None);
+        param("CREST", UnitKind::None, {"NODE_RIM", "MESH_BED", "MAX", "MIN"});
+        param("LAW", UnitKind::None, {"ORIFICE", "WEIR_ORIFICE"});
+        param("COEFFS", UnitKind::None,
               {"DEFAULT", "RUBINATO2017", "RUBINATO2017_LOWER", "RUBINATO2017_UPPER"});
-        param("CW", "2D Free-weir coefficient", UnitKind::None);
-        param("CSW", "2D Submerged-weir coefficient", UnitKind::None);
-        param("COI", "2D Drainage orifice coefficient", UnitKind::None);
-        param("COO", "2D Surcharge orifice coefficient", UnitKind::None);
-        param("H_EPS", "2D Law regularization head", UnitKind::Length);
+        param("CW", UnitKind::None);
+        param("CSW", UnitKind::None);
+        param("COI", UnitKind::None);
+        param("COO", UnitKind::None);
+        param("H_EPS", UnitKind::Length);
     }
     return cols;
+}
+
+// Whether a node's coupling structure uses parameter `key` (the editors'
+// contextual rule; a FREE outfall has no tailwater relaxation).
+bool couplingKeyApplies(SWMM_Engine engine, const QString &node, const nodecoupling2d::State &state,
+                        const QString &key)
+{
+    bool free = false;
+    if (state.type == nodecoupling2d::Outfall) {
+        int boundary = -1;
+        free =
+            swmm_node_get_outfall_type(engine, swmm_node_index(engine, node.toUtf8().constData()),
+                                       &boundary) == SWMM_OK &&
+            boundary == 0; // FREE
+    }
+    return nodecoupling2d::keyApplies(state.type, key, free);
 }
 
 // Column schema per category.  Z.5.1 made `Name` always column 0;
@@ -4133,7 +4158,11 @@ QVariant SWMMAttributeTableModel::data(const QModelIndex &index, int role) const
             const bool enabled = state.type != nodecoupling2d::None;
             return role == Qt::DisplayRole ? QVariant(enabled ? "YES" : "NO") : QVariant(int(enabled));
         }
-        const QString token = state.params.value(spec.setter.mid(14)); // node_2d_param_
+        const QString key = spec.setter.mid(14); // node_2d_param_
+        const QString token = state.params.value(key);
+        if (role == Qt::DisplayRole && token.isEmpty() &&
+            !couplingKeyApplies(m_layer->engine(), objectNameAt(row), state, key))
+            return QStringLiteral("\u2014"); // the structure does not use this key
         if (role == Qt::EditRole || spec.editor == EditorKind::Enum)
             return token;
         return token.isEmpty() ? QVariant() : QVariant(token.toDouble());
@@ -4782,18 +4811,13 @@ Qt::ItemFlags SWMMAttributeTableModel::flags(const QModelIndex &index) const
                 return f;
         }
         if (spec.setter.startsWith("node_2d_param_") && m_layer) {
+            // Only the keys the row's structure uses are editable; an authored
+            // token of another key stays visible read-only until it is blanked.
             nodecoupling2d::State state;
-            if (!m_layer->nodeCoupling2D(objectNameAt(index.row()), &state) ||
-                state.type == nodecoupling2d::None)
+            const QString node = objectNameAt(index.row());
+            if (!m_layer->nodeCoupling2D(node, &state) ||
+                !couplingKeyApplies(m_layer->engine(), node, state, spec.setter.mid(14)))
                 return f;
-            if (spec.setter == "node_2d_param_TAILWATER_RELAX") {
-                int boundary = -1;
-                const int node = swmm_node_index(m_layer->engine(),
-                    objectNameAt(index.row()).toUtf8().constData());
-                if (swmm_node_get_outfall_type(m_layer->engine(), node, &boundary) != SWMM_OK ||
-                    boundary == 0) // FREE: retain the authored token, but it has no effect.
-                    return f;
-            }
         }
         if (inheritedproperties::field(spec.key)) {
             int state = -1;
@@ -5647,8 +5671,16 @@ bool SWMMAttributeTableModel::applyScalarEdits(
             for (const auto &name : group.value()) {
                 const auto index =
                     source.index(source.rowForName(name), int(spec - specs.cbegin()));
-                if (!index.isValid() || !(index.flags() & Qt::ItemIsEditable))
+                if (!index.isValid() || !(index.flags() & Qt::ItemIsEditable)) {
+                    nodecoupling2d::State state;
+                    if (spec->setter.startsWith(QLatin1String("node_2d_param_")) &&
+                        m_layer->nodeCoupling2D(name, &state) && state.type != nodecoupling2d::None)
+                        return fail(
+                            tr("%1 does not apply to the %2 structure of %3; choose the "
+                               "structure first.")
+                                .arg(spec->label, nodecoupling2d::typeToken(state.type), name));
                     return fail(tr("%1 cannot be edited on %2.").arg(spec->label, name));
+                }
             }
             if (spec->setter == "node_lid_control") {
                 if (value.userType() != qMetaTypeId<DataObjectRef>())

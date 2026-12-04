@@ -16,6 +16,7 @@
 #include "layers/openswmmvislayer.h"
 #include "layers/swmmmodellayer.h"
 #include "layers/swmm2dmeshlayer.h"
+#include "layers/nodecoupling2d.h"
 #include "mesh/meshobjectref.h"
 #include "ui/panels/meshattributetablemodel.h"
 #include "ui/panels/meshaggregateselection.h"
@@ -223,6 +224,28 @@ void setRowEditable(QPropertyModel *pm, QObject *adapter, const QString &rawProp
     const QModelIndex valIdx = pm->index(idx.row(), 1, idx.parent());
     QMetaObject::invokeMethod(pm, "onDataChanged", Qt::DirectConnection,
                               Q_ARG(QModelIndex, valIdx));
+}
+
+/*! Hide or show one property row in the view, located like setRowEditable but
+ *  in the view's (grouped proxy) model; the view clears hidden rows on a model
+ *  reset, so callers re-apply after every rebind.
+ * @param[in] view Optional borrowed tree view with a model; null no-op.
+ * @param[in] adapter Optional live QObject with invokable displayLabelFor, null no-op.
+ * @param[in] rawProperty Exact raw Q_PROPERTY name.
+ * @param[in] hidden True hides the row, false shows it. Missing row no-op.
+ */
+void setRowHidden(QTreeView *view, QObject *adapter, const QString &rawProperty, bool hidden)
+{
+    if (!view || !view->model() || !adapter)
+        return;
+    QString label;
+    QMetaObject::invokeMethod(adapter, "displayLabelFor", Qt::DirectConnection,
+                              Q_RETURN_ARG(QString, label), Q_ARG(QString, rawProperty));
+    if (label.isEmpty())
+        label = rawProperty;
+    const QModelIndex idx = findPropertyIndexByDisplayLabel(view->model(), label);
+    if (idx.isValid())
+        view->setRowHidden(idx.row(), idx.parent(), hidden);
 }
 
 // QPropertyModel owns this tree just as it owns reflected QObject properties.
@@ -2409,37 +2432,30 @@ void PropertiesPanel::onLayerComboIndexChanged(int index)
                 applyStorageRowFlags();
             }
 
-            // 1D↔2D coupling rows: only the parameters the chosen structure
-            // uses are editable (a manhole its diameter, an inlet or open
-            // storage its opening area and perimeter), none when the node is
-            // not coupleable. Same trigger/contract as the blocks above.
+            // 1D↔2D coupling rows are contextual: the chosen structure's
+            // parameters (nodecoupling2d::keyApplies) are shown and editable,
+            // the others hidden, except that an authored token of an
+            // inapplicable key stays visible read-only so nothing disappears
+            // silently. Same trigger/contract as the blocks above.
             if (m_nodeAdapter->metaObject()->indexOfProperty("coupleable") >= 0) {
                 auto *a = m_nodeAdapter;
-                auto applyCouplingRowFlags = [pm, a]() {
+                QTreeView *view = m_treeView;
+                auto applyCouplingRowFlags = [pm, a, view]() {
                     if (!pm)
                         return;
                     using A = SWMMNodePropertyAdapter;
                     const auto t = a->couplingType();
-                    const bool structure = t != A::NOT_COUPLEABLE && t != A::OUTFALL_2D;
-                    const bool opening = t == A::GRATE || t == A::CURB || t == A::OPEN_STORAGE;
-                    const QList<QPair<const char *, bool>> rows = {
-                        {"couplingDiameter", t == A::MANHOLE},
-                        {"couplingPerimeter", opening},
-                        {"couplingStructureArea", opening},
-                        {"couplingChamberArea", structure},
-                        {"couplingLidOpenFraction", structure},
-                        {"couplingCrest", structure},
-                        {"couplingLaw", structure},
-                        {"couplingCoeffs", structure},
-                        {"couplingCw", structure},
-                        {"couplingCsw", structure},
-                        {"couplingCoi", structure},
-                        {"couplingCoo", structure},
-                        {"couplingSpread", t == A::OUTFALL_2D},
-                        {"couplingTailwaterRelax", t == A::OUTFALL_2D && a->outfallType() != A::FREE}};
-                    for (const auto &r : rows)
-                        if (a->metaObject()->indexOfProperty(r.first) >= 0)
-                            setRowEditable(pm, a, QString::fromLatin1(r.first), r.second);
+                    const bool free = t == A::OUTFALL_2D && a->outfallType() == A::FREE;
+                    for (const QString &key : nodecoupling2d::paramKeys()) {
+                        const QString property = A::couplingPropertyFor(key);
+                        if (property.isEmpty() ||
+                            a->metaObject()->indexOfProperty(property.toLatin1().constData()) < 0)
+                            continue;
+                        const bool applies = nodecoupling2d::keyApplies(t, key, free);
+                        setRowEditable(pm, a, property, applies);
+                        setRowHidden(view, a, property,
+                                     !applies && a->couplingParam(key).isEmpty());
+                    }
                 };
                 connect(a, &SWMMNodePropertyAdapter::changed, pm, applyCouplingRowFlags);
                 connect(m_swmmLayer, &SWMMModelLayer::attributeChanged, a,

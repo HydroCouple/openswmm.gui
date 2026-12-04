@@ -58,6 +58,34 @@ struct State {
  */
 const QStringList &paramKeys();
 
+/*! Whether \a key is an authoring input of structure \a type: the GUI's
+ *  contextual rule (MANHOLE takes D; GRATE, CURB and OPEN take PERIMETER and
+ *  AREA; every exchange structure takes CHAMBER_AREA, LID_OPEN_FRACTION and the
+ *  exchange keys CREST, LAW, COEFFS, CW, CSW, COI, COO, H_EPS; OUTFALL takes
+ *  SPREAD and, unless the boundary is FREE, TAILWATER_RELAX; NONE takes nothing).
+ *  The engine's own acceptance is wider (it reads every geometry key on every
+ *  exchange structure), so an authored token of an inapplicable key is shown
+ *  read-only by the editors and never dropped.
+ * @param[in] type Type ordinal from None through Outfall.
+ * @param[in] key Canonical uppercase parameter key.
+ * @param[in] outfallIsFree True when an OUTFALL node's boundary is FREE.
+ * @return True when the editors offer \a key for \a type; false for unknown keys/types.
+ */
+bool keyApplies(int type, const QString &key, bool outfallIsFree = false);
+
+/*! The one label table shared by the property browser and the attribute table.
+ * @param[in] key Canonical uppercase parameter key.
+ * @param[in] lengthUnit Project length unit appended in parentheses to length keys; empty appends nothing (the attribute table adds its own unit suffix).
+ * @param[in] areaUnit Project area unit appended to area keys; empty appends nothing.
+ * @return Translated label ("2D Manhole Diameter (m)"), or empty for an unknown key.
+ */
+QString keyLabel(const QString &key, const QString &lengthUnit = {}, const QString &areaUnit = {});
+
+/*! Label of the structure row/column itself ("2D Coupling Structure").
+ * @return Translated label shared by the property browser and the attribute table.
+ */
+QString typeColumnLabel();
+
 /*! Section token / display name of a type ("MANHOLE" / "Manhole").
  * @param[in] type Type ordinal from None through Outfall.
  * @return Uppercase section keyword or empty for an unknown ordinal; no engine access.

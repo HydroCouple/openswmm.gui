@@ -245,7 +245,9 @@ coupleable switch or one optional parameter across the selected nodes. Switching
 structure clears that node's previous structure overrides; choosing **Use class
 default** removes its authored coupling row. Blank parameters restore inheritance,
 while an explicit coefficient preset such as **DEFAULT** remains authored.
-Compatible choices are intersected for mixed node classes. The native rules
+Compatible choices are intersected for mixed node classes, and a parameter is
+editable only when every selected node's structure uses it; choose a common
+structure first. The native rules
 allow explicitly enabling a virtual/inlet junction whose class default is off.
 Each completed field is one Undo step and preserves the other parameters.
 Dimensions retain project units; tailwater relaxation uses seconds. Existing
@@ -608,17 +610,25 @@ right-click and choose **Paste**. Paste values without a header row.
 
 The **2D Coupling** group in junction, divider and storage tables contains
 eligibility, structure, diameter, perimeter, opening/chamber areas, lid fraction,
-crest, law, coefficient preset and four coefficient overrides. Outfalls expose
-eligibility, structure, spread radius and tailwater relaxation. Tailwater relaxation
+crest, law, coefficient preset, four coefficient overrides and the law
+regularization head. Outfalls expose eligibility, structure, spread radius and
+tailwater relaxation. Only the cells a row's structure uses are editable: a
+MANHOLE row takes the diameter, a GRATE, CURB or OPEN row the perimeter and
+area, every structure the chamber, lid, crest, law, coefficient and
+regularization cells. The others read `—`, and a typed or pasted value there is
+refused with a message naming the structure; an authored value that the
+structure does not use stays visible but locked. Tailwater relaxation
 is read-only for `FREE` outfalls because they discharge without surface backwater
 or return flow; its stored value is retained, and spread remains editable. Changing
 the boundary type refreshes this eligibility, including after undo/redo. Numeric override
-cells display `NULL` when no override is authored; clear the editor to restore
+cells are empty when no override is authored; clear the editor to restore
 inheritance. Enum overrides have **(inherit)**. Changing structure or disabling coupling clears its parameters,
 so paste the structure first and geometry second. Undo restores the whole prior
 node configuration. Eligibility does not create or relocate a spatial mesh map.
 See @ref manual_node_coupling_settings for defaults, units, applicability and the
 meshing/remapping workflow.
+
+\figtodo{11_node_table_2d_coupling.png, The Junctions table 2D Coupling columns with dashes in the cells each structure does not use}
 
 ### Applying one value to many rows
 

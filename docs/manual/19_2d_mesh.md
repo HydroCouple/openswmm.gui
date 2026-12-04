@@ -869,6 +869,8 @@ This distinction matters when a US project uses an SI-tagged mesh.
 
 #### Choosing a node structure {#manual_node_coupling_settings}
 
+\fig{14_coupling_structures.png, The five coupling structures in section with the keys each one uses}
+
 | Structure | Use and eligible node classes | When no row has been authored |
 | --- | --- | --- |
 | `NONE` / Not coupleable | Excludes the node from surface exchange. Existing map rows for it are ignored at run initialization | Default for inlet junctions and virtual junctions |
@@ -886,16 +888,19 @@ configuration, including inherited values. Enabling an inlet junction can
 introduce a second street-to-sewer route alongside its inlet representation;
 choose the intended route deliberately. A virtual split junction normally stays `NONE`.
 
+\figtodo{19_node_coupling_selector.png, The Set coupleable selector listing each node with its structure and a staged change}
+
 #### What each field means
 
 Blank numeric editors and **(inherit)** choices omit the override. The table
-shows `NULL` for an unauthored numeric override; this does not mean zero. A displayed default structure does not mean a row is saved in the INP.
+shows an empty cell for an unauthored override and `—` for a key the row's
+structure does not use; neither means zero. A displayed default structure does not mean a row is saved in the INP.
 Lengths below are m for SI projects and ft for US projects; areas are m² or ft².
 All numeric values must be finite. Positive means strictly greater than zero.
 
 | Field / INP key | Meaning and configuration |
 | --- | --- |
-| Opening diameter / `D` | Positive diameter. `MANHOLE` derives area as πD²/4 and perimeter as πD. Default 1.2 m or 4 ft. Grate/curb use this circular area as a fallback when no area is provided; specify their actual area/perimeter |
+| Manhole diameter / `D` | Positive diameter. `MANHOLE` derives area as πD²/4 and perimeter as πD. Default 1.2 m or 4 ft. Grate/curb use this circular area as a fallback when no area is provided; specify their actual area/perimeter |
 | Weir perimeter / `PERIMETER` | Positive effective exchange length. Overrides the derived perimeter. For `GRATE`/`CURB`, default is 4√A; for `OPEN`, √(4πA). It is a hydraulic opening dimension, not a mesh-cell boundary length |
 | Opening area / `AREA` | Positive flow opening area. Overrides diameter-derived area. `OPEN` otherwise uses storage surface area at full depth. A map-row area can override this again |
 | Chamber area / `CHAMBER_AREA` | Positive above-rim chamber plan area used by the chamber/tracking ponding treatment. Under `WEIR_ORIFICE`, defaults to resolved opening area before lid scaling. It does not replace a storage node's storage curve |
@@ -903,11 +908,12 @@ All numeric values must be finite. Positive means strictly greater than zero.
 | Crest policy / `CREST` | `NODE_RIM` (default) uses invert + maximum depth; `MESH_BED` uses mapped vertex elevation or cell-centroid bed; `MAX`/`MIN` use the higher/lower of these. Fix datum/elevation mistakes before selecting a policy |
 | Exchange law / `LAW` | Inherit global `COUPLING_LAW`, or choose `ORIFICE` / `WEIR_ORIFICE`. `ORIFICE` uses map/global Cd and area; the diameter, perimeter, opening fraction, crest and coefficient-preset controls describe `WEIR_ORIFICE` and do not redefine that legacy orifice |
 | Coefficient preset / `COEFFS` | Inherit global preset, or choose `DEFAULT`, `RUBINATO2017`, `_LOWER`, `_UPPER`. The numerical values and conventions are in the hydraulic reference's node coupling section. Rubinato presets reproduce a laboratory coefficient set, not universal calibration |
-| Free-weir / `CW` | Positive free-drainage coefficient; overrides preset. In `DEFAULT`, changing CW also sets the default CSW to 2CW/3 |
-| Submerged-weir / `CSW` | Positive submerged-drainage coefficient; overrides preset or 2CW/3 relationship |
-| Drainage orifice / `COI` | Positive surface-to-sewer coefficient. Explicit map Cd overrides it |
-| Surcharge orifice / `COO` | Positive sewer-to-surface coefficient. Explicit map Cd overrides it |
-| Outfall spread / `SPREAD` | Nonnegative radius in project length units, default 0. Positive discharge reaches the original receiving cells plus connected cells in the radius that are wet or no higher than the original footprint's highest bed; area weighted. Reverse flow uses the original donor reservations |
+| Free-weir coefficient / `CW` | Positive free-drainage coefficient; overrides preset. In `DEFAULT`, changing CW also sets the default CSW to 2CW/3 |
+| Submerged-weir coefficient / `CSW` | Positive submerged-drainage coefficient; overrides preset or 2CW/3 relationship |
+| Orifice coefficient in / `COI` | Positive surface-to-sewer coefficient. Explicit map Cd overrides it |
+| Orifice coefficient out / `COO` | Positive sewer-to-surface coefficient. Explicit map Cd overrides it |
+| Law regularization head / `H_EPS` | Positive head in project length units below which the `WEIR_ORIFICE` square-root laws bend to a finite slope. Default 0.02 m, a field scale; scale it with the structure on a laboratory rig |
+| Discharge spread / `SPREAD` | Nonnegative radius in project length units, default 0. Positive discharge reaches the original receiving cells plus connected cells in the radius that are wet or no higher than the original footprint's highest bed; area weighted. Reverse flow uses the original donor reservations |
 | Tailwater relaxation / `TAILWATER_RELAX` | Inactive for FREE boundaries; the authored value is retained. For other outfall types: nonnegative seconds, default 0 (immediate feedback). Positive values smooth the cached surface tailwater with a bounded Δt/τ update. This affects timing; check timestep sensitivity. The ordinary outfall flap-gate setting controls reverse link flow |
 
 Outfall tables expose spread and relaxation instead of opening-law geometry.
@@ -921,9 +927,13 @@ a flap gate blocks reverse flow without hiding their tailwater.
 Models that previously relied on surface backwater at a `FREE` outfall will
 produce different results. Choose an appropriate non-FREE boundary when that
 interaction is required; model boundary types are not converted automatically.
-Junction, storage and divider tables expose all opening-law parameters, even
-when inherited or unused by the current law. Set `NONE` nodes to the desired
-structure before entering parameters. See @ref manual_attribute_tables for
+Junction, storage and divider tables carry every opening-law column, but only
+the cells a row's structure uses are editable: a manhole's diameter, an inlet's
+or open storage's perimeter and area, and the chamber, lid, crest, law,
+coefficient and regularization cells of every structure. The other cells read
+`—`, and a value typed or pasted there is refused with a message naming the
+structure. Choose the structure first, then enter its parameters. The node
+Properties panel hides those rows instead. See @ref manual_attribute_tables for
 single-cell, selected-row and spreadsheet-block paste.
 
 #### Registering the connection from the meshing UI
@@ -948,6 +958,8 @@ single-cell, selected-row and spreadsheet-block paste.
    coordinates. A mapping that returns to the same location retains its Cd/Area.
    Switching a node off removes its map when **Map only coupleable nodes** is on.
    Review the proposal and **Apply**; configuration and map edits are undoable.
+
+   \figtodo{19_remap_1d2d.png, Remap 1D↔2D proposing vertex couplings for the five structures with their rim-to-bed differences}
 6. Inspect mesh **Vertices** / **Coupled Nodes**, save, and review initialization
    warnings and a short run's spill, drainback, depth and continuity. Re-run remap
    after geometry changes or mesh regeneration. Changing a node's structure in

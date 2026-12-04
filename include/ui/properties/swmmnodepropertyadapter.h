@@ -757,6 +757,24 @@ public slots:
     // remap dialog perform). Numeric parameters are text: blank = not
     // authored, the structure / class default applies.
     /**
+     * @brief Q_PROPERTY name of a [2D_NODE_COUPLING] key ("D" is couplingDiameter).
+     * @param[in] key Canonical uppercase parameter key.
+     * @return Property name, or empty for a key no adapter surfaces.
+     */
+    static QString couplingPropertyFor(const QString &key);
+    /**
+     * @brief Inverse of couplingPropertyFor().
+     * @param[in] property Raw Q_PROPERTY name.
+     * @return Canonical parameter key, or empty for a property that is not a coupling parameter.
+     */
+    static QString couplingKeyFor(const QString &property);
+    /**
+     * @brief Read one explicit 1D/2D node-coupling parameter token.
+     * @param[in] key Canonical uppercase parameter name.
+     * @return Authored text or empty for absent/read failure.
+     */
+    [[nodiscard]] QString couplingParam(const QString &key) const;
+    /**
      * @return Current effective structure type, or NOT_COUPLEABLE if the shared reader fails.
      */
     [[nodiscard]] Coupling2DType couplingType() const;
@@ -837,6 +855,11 @@ public slots:
      * @return Stored text, or empty for inherited/default/unreadable settings; does not format or evaluate the effective numeric default.
      */
     [[nodiscard]] QString couplingCoo() const { return couplingParam(QStringLiteral("COO")); }
+    /**
+     * @brief Authored WEIR_ORIFICE regularization head token in project length units ("" = default).
+     * @return Authored text or empty.
+     */
+    [[nodiscard]] QString couplingHEps() const { return couplingParam(QStringLiteral("H_EPS")); }
     /**
      * @brief Read authored outfall discharge spread distance in project length units as its original token.
      * @return Stored text, or empty for inherited/default/unreadable settings; does not format or evaluate the effective numeric default.
@@ -943,6 +966,12 @@ public slots:
      * @details Uses setCouplingParam(), marks the row authored and submits a layer undoable edit or a direct engine write. Notifications force a reread even after refusal; no validation error is returned.
      */
     void setCouplingCoo(const QString &v) { setCouplingParam(QStringLiteral("COO"), v); }
+    /**
+     * @brief Author the WEIR_ORIFICE law's regularization head in project length units without changing the coupling structure type.
+     * @param[in] v Positive head token; blank restores the default.
+     * @details Uses setCouplingParam(), marks the row authored and submits a layer undoable edit or a direct engine write. Notifications force a reread even after refusal; no validation error is returned.
+     */
+    void setCouplingHEps(const QString &v) { setCouplingParam(QStringLiteral("H_EPS"), v); }
     /**
      * @brief Author outfall discharge spread distance in project length units without changing the coupling structure type.
      * @param[in] v Numeric token in the documented units; trimmed empty text removes that explicit parameter.
@@ -1131,14 +1160,7 @@ protected:
      */
     void writeInletUsage(const std::function<bool(SWMM_InletUsage &)> &mutate);
 
-    /*! 1D↔2D coupling helpers: an authored parameter token ("" = none), and
-     *  a write of the whole state as one undoable step.
-     * @brief Read one explicit 1D/2D node-coupling parameter token.
-     * @param[in] key Canonical uppercase parameter name.
-     * @return Authored text or empty for absent/read failure.
-     */
-    [[nodiscard]] QString couplingParam(const QString &key) const;
-    /**
+    /*! 1D↔2D coupling helpers: a write of the whole state as one undoable step.
      * @brief Insert/remove one token in a snapshot of the current node-coupling state.
      * @param[in] key Canonical parameter key defining engine units/ranges.
      * @param[in] token Trimmed value; empty removes the override so defaults apply.
@@ -1201,6 +1223,7 @@ class SWMMJunctionPropertyAdapter : public SWMMNodePropertyAdapter
     Q_PROPERTY(QString couplingCsw READ couplingCsw WRITE setCouplingCsw NOTIFY changed)
     Q_PROPERTY(QString couplingCoi READ couplingCoi WRITE setCouplingCoi NOTIFY changed)
     Q_PROPERTY(QString couplingCoo READ couplingCoo WRITE setCouplingCoo NOTIFY changed)
+    Q_PROPERTY(QString couplingHEps READ couplingHEps WRITE setCouplingHEps NOTIFY changed)
     // Slice DB — read-only summary (no WRITE → QPropertyModel renders as
     // non-editable). Computed by engine at link-insert / post-run time.
     Q_PROPERTY(double crownElev READ crownElev NOTIFY changed)
@@ -1409,6 +1432,7 @@ class SWMMStoragePropertyAdapter : public SWMMNodePropertyAdapter
     Q_PROPERTY(QString couplingCsw READ couplingCsw WRITE setCouplingCsw NOTIFY changed)
     Q_PROPERTY(QString couplingCoi READ couplingCoi WRITE setCouplingCoi NOTIFY changed)
     Q_PROPERTY(QString couplingCoo READ couplingCoo WRITE setCouplingCoo NOTIFY changed)
+    Q_PROPERTY(QString couplingHEps READ couplingHEps WRITE setCouplingHEps NOTIFY changed)
     // Slice AG.4 — storage geometry. The Shape combobox switches between a tabular
     // depth–area curve, the functional power-law form, and the four geometric shapes.
     // PropertiesPanel grays out the rows that don't apply to the live shape (curve vs.
@@ -1489,6 +1513,7 @@ class SWMMDividerPropertyAdapter : public SWMMNodePropertyAdapter
     Q_PROPERTY(QString couplingCsw READ couplingCsw WRITE setCouplingCsw NOTIFY changed)
     Q_PROPERTY(QString couplingCoi READ couplingCoi WRITE setCouplingCoi NOTIFY changed)
     Q_PROPERTY(QString couplingCoo READ couplingCoo WRITE setCouplingCoo NOTIFY changed)
+    Q_PROPERTY(QString couplingHEps READ couplingHEps WRITE setCouplingHEps NOTIFY changed)
     // Slice DB — same read-only summary block.
     Q_PROPERTY(double crownElev READ crownElev NOTIFY changed)
     Q_PROPERTY(double fullVolume READ fullVolume NOTIFY changed)

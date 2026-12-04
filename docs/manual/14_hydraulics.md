@@ -371,24 +371,27 @@ and **2D Coupling Structure** describe the node's opening; the mesh must also
 map that node to a cell or vertex. See \ref manual_2d_mesh for generating or
 remapping those spatial connections.
 
+\fig{14_coupling_structures.png, The five coupling structures in section with the keys each one uses}
+
 | Property | What it does | Writes |
 |---|---|---|
 | **2D Coupleable** | Allows the node to participate in mesh coupling. Turning it off selects `NOT_COUPLEABLE` and clears its structure parameters; turning it back on restores the node class's default structure. | `[2D_NODE_COUPLING]` type |
 | **2D Coupling Structure** | Chooses `NOT_COUPLEABLE`, `MANHOLE`, `GRATE`, `CURB`, `OPEN_STORAGE` or `OUTFALL_2D`, as allowed for the node class. Changing the structure clears its previous parameters. | `[2D_NODE_COUPLING]` type (`NONE`, `MANHOLE`, `GRATE`, `CURB`, `OPEN` or `OUTFALL`) |
 | **2D Manhole Diameter** | Diameter of a MANHOLE opening, in project length units; must be positive. | `D` |
-| **2D Inlet Perimeter** | Weir crest length for GRATE, CURB or OPEN_STORAGE, in project length units; must be positive. | `PERIMETER` |
+| **2D Weir Perimeter** | Weir crest length for GRATE, CURB or OPEN_STORAGE, in project length units; must be positive. | `PERIMETER` |
 | **2D Opening Area** | Orifice/open area for GRATE, CURB or OPEN_STORAGE, in project area units; must be positive. | `AREA` |
 | **2D Chamber Area** | 1D chamber plan area above the rim, in project area units; must be positive. | `CHAMBER_AREA` |
 | **2D Lid Open Fraction** | Open fraction of the lid, greater than zero and at most one. | `LID_OPEN_FRACTION` |
-| **2D Crest Elevation** | Crest policy: `NODE_RIM`, `MESH_BED`, `CREST_MAX` or `CREST_MIN`; the last two choose the higher/lower elevation. `CREST_DEFAULT` leaves the policy at its structure default. This is a policy selector, not a numeric elevation. | `CREST` |
+| **2D Crest Policy** | `NODE_RIM`, `MESH_BED`, `CREST_MAX` or `CREST_MIN`; the last two choose the higher/lower elevation. `CREST_DEFAULT` leaves the policy at its structure default. This is a policy selector, not a numeric elevation. | `CREST` |
 | **2D Exchange Law** | `ORIFICE` or `WEIR_ORIFICE`; `LAW_GLOBAL` inherits the global coupling law from Simulation Options. | `LAW` |
-| **2D Coefficients** | Selects `COEFFS_DEFAULT`, `RUBINATO2017`, `RUBINATO2017_LOWER` or `RUBINATO2017_UPPER` for WEIR_ORIFICE. `COEFFS_GLOBAL` inherits the global preset; individual coefficient rows override the selected preset. | `COEFFS` |
-| **2D Weir Coeff. (Cw)** | Positive free-weir coefficient override for WEIR_ORIFICE. | `CW` |
-| **2D Submerged Weir Coeff. (Csw)** | Positive submerged-weir coefficient override for WEIR_ORIFICE. | `CSW` |
+| **2D Coefficient Preset** | Selects `COEFFS_DEFAULT`, `RUBINATO2017`, `RUBINATO2017_LOWER` or `RUBINATO2017_UPPER` for WEIR_ORIFICE. `COEFFS_GLOBAL` inherits the global preset; individual coefficient rows override the selected preset. | `COEFFS` |
+| **2D Free-Weir Coeff. (Cw)** | Positive free-weir coefficient override for WEIR_ORIFICE. | `CW` |
+| **2D Submerged-Weir Coeff. (Csw)** | Positive submerged-weir coefficient override for WEIR_ORIFICE. | `CSW` |
 | **2D Orifice Coeff. In (Coi)** | Positive surface-to-sewer orifice coefficient override for WEIR_ORIFICE. | `COI` |
 | **2D Orifice Coeff. Out (Coo)** | Positive sewer-to-surface orifice coefficient override for WEIR_ORIFICE. | `COO` |
+| **2D Law Regularization Head** | Positive head, in project length units, below which the WEIR_ORIFICE square-root laws bend to a finite slope. Default 0.02 m, a field scale; scale it with the structure on a laboratory rig. | `H_EPS` |
 | **2D Discharge Spread** | OUTFALL_2D discharge spread radius, in project length units; must be nonnegative. | `SPREAD` |
-| **2D Tailwater Relaxation (s, non-FREE only)** | OUTFALL_2D tailwater relaxation time in seconds; must be nonnegative. Inactive for `FREE` boundaries; the stored value is retained when switching types. | `TAILWATER_RELAX` |
+| **2D Tailwater Relaxation (s)** | OUTFALL_2D tailwater relaxation time in seconds; must be nonnegative. Inactive for `FREE` boundaries; the stored value is retained when switching types. | `TAILWATER_RELAX` |
 
 The numeric rows are text fields: leave one blank to use the inherited or
 structure default. Length/area labels carry the current project units, and
@@ -397,15 +400,53 @@ all supplied numbers must be finite. Structure parameters belong to
 **Area**, when explicitly authored, retains precedence over the corresponding
 resolved orifice coefficients or opening area.
 
-The panel grays out parameters that do not apply to the selected structure.
-Diameter is editable for MANHOLE; opening area and perimeter for GRATE, CURB
-and OPEN_STORAGE; discharge spread for OUTFALL_2D; and tailwater relaxation
-for non-FREE OUTFALL_2D boundaries.
-Other structure rows apply to non-outfall openings. An outfall can use only
-OUTFALL_2D or NOT_COUPLEABLE; OPEN_STORAGE requires a storage node. Ordinary
-junctions and dividers default to MANHOLE, storage units to OPEN_STORAGE,
-and outfalls to OUTFALL_2D. Inlet and virtual junctions remain excluded from
-mesh coupling as described above.
+The **2D Coupling** group is contextual: it lists the coupleable switch, the
+structure and only the parameters that structure uses. A MANHOLE shows its
+diameter; GRATE, CURB and OPEN_STORAGE show the weir perimeter and opening
+area; every one of those structures shows the chamber area, lid fraction, crest
+policy, exchange law, coefficient preset, the four coefficients and the law
+regularization head; OUTFALL_2D shows the discharge spread and, for non-FREE
+boundaries, the tailwater relaxation. Not coupleable hides every parameter
+row. A value authored for a row the structure does not use (for example a
+diameter kept in the input file from an earlier GRATE row) stays visible but
+read-only until the structure changes, which clears its parameters. The node
+attribute tables apply the same rule: see @ref manual_attribute_tables.
+An outfall can use only OUTFALL_2D or NOT_COUPLEABLE; OPEN_STORAGE requires a
+storage node. Ordinary junctions and dividers default to MANHOLE, storage units
+to OPEN_STORAGE, and outfalls to OUTFALL_2D. Inlet and virtual junctions remain
+excluded from mesh coupling as described above.
+
+The five captures below come from the coupling structures teaching model
+(`docs/manual/tutorials/models/coupling_structures.inp`), which maps one node of
+each structure onto a small plaza mesh. Compare the rows each one lists.
+
+\figtodo{14_node_coupling_manhole.png, A MANHOLE lists its diameter and the exchange rows but no perimeter or opening area}
+
+\figtodo{14_node_coupling_grate.png, A GRATE lists its weir perimeter and opening area and no diameter}
+
+\figtodo{14_node_coupling_curb.png, A CURB inlet with the RUBINATO2017 coefficient preset}
+
+\figtodo{14_node_coupling_open_storage.png, OPEN_STORAGE on a storage node with its area and perimeter left to the storage curve}
+
+\figtodo{14_node_coupling_outfall.png, An OUTFALL_2D on a NORMAL boundary lists the discharge spread and the tailwater relaxation}
+
+#### How the structures exchange water
+
+Under `WEIR_ORIFICE` every structure uses the same law with its own weir length
+L, orifice area A and crest. When the surface is above the crest and the node
+head is below it, water drains over a free weir (⅔·Cw·L·√(2g)·h^1.5) until the
+opening runs full as a free orifice (Coi·A·√(2g·h)); a smooth minimum picks the
+smaller of the two, so small heads behave as a weir and deep ponding as an
+orifice. When the node head rises above the crest, the submerged forms (Csw and
+the head difference) take over, and once the node head exceeds the surface the
+flow reverses through the opening as an orifice with Coo. **2D Law
+Regularization Head** rounds the square roots off below that head so the
+exchange stays smooth as either side dries. **2D Crest Policy** chooses the
+threshold: the rim (invert + MaxDepth), the mapped mesh bed, or the higher or
+lower of the two. The legacy `ORIFICE` law instead uses the map row's Cd and area
+with a gate at the rim.
+
+\fig{14_coupling_exchange_regimes.png, Exchange discharge against head for the free weir; free orifice; submerged and surcharge regimes of a 1.2 m manhole; with the four crest policies}
 
 ### Storage-node LID hydraulics
 

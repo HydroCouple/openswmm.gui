@@ -426,7 +426,8 @@ bool submit(SWMMModelLayer *layer, QVector<Record> before, QVector<Record> after
         undo->push(command.release());
     return true;
 }
-bool proposeCoupling(SWMM_Engine e, Coupling &s, const QString &key, const QVariant &value)
+bool proposeCoupling(SWMM_Engine e, Coupling &s, const QString &key, const QVariant &value,
+                     QString *why = nullptr)
 {
     if (key == "node_2d_coupling_type") {
         bool ok = false;
@@ -466,8 +467,23 @@ bool proposeCoupling(SWMM_Engine e, Coupling &s, const QString &key, const QVari
         if (!nodecoupling2d::paramKeys().contains(param))
             return false;
         if (token.isEmpty() || token.compare("(inherit)", Qt::CaseInsensitive) == 0)
-            s.params.remove(param);
+            s.params.remove(param); // blanking a stale token is always allowed
         else {
+            // A value is accepted only for a key the structure uses (the engine
+            // would take it, but the editors are contextual).
+            int boundary = -1;
+            const bool free =
+                s.type == nodecoupling2d::Outfall &&
+                swmm_node_get_outfall_type(e, swmm_node_index(e, s.node.toUtf8().constData()),
+                                           &boundary) == SWMM_OK &&
+                boundary == 0;
+            if (!nodecoupling2d::keyApplies(s.type, param, free)) {
+                if (why)
+                    *why = QObject::tr("%1 does not apply to a %2 structure on %3; choose the "
+                                       "structure first.")
+                               .arg(param, nodecoupling2d::typeToken(s.type), s.node);
+                return false;
+            }
             s.params[param] = token;
             s.authored = true;
         }
@@ -570,9 +586,13 @@ bool applyFields(SWMMModelLayer *layer, const QStringList &names,
             if (fields.contains("node_2d_coupling_type") && fields.contains("node_2d_coupleable"))
                 return fail(error,
                             QObject::tr("Choose either a structure or its coupleable switch."));
-            for (const auto &key : order)
-                if (!proposeCoupling(e, s, key, fields[key]))
-                    return fail(error, QObject::tr("Invalid coupling value for %1.").arg(name));
+            for (const auto &key : order) {
+                QString why;
+                if (!proposeCoupling(e, s, key, fields[key], &why))
+                    return fail(error, why.isEmpty()
+                                           ? QObject::tr("Invalid coupling value for %1.").arg(name)
+                                           : why);
+            }
         } else {
             auto s = std::get<Lid>(b.value);
             int control =

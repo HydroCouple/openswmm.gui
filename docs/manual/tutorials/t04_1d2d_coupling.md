@@ -71,11 +71,14 @@ For the complete field definitions, inheritance rules and generation/remap
 workflow, see @ref manual_node_coupling_settings. These settings are also editable
 in the node attribute tables, including Yes/No eligibility and spreadsheet paste.
 
-In the node property view, **2D Coupling** groups **Setup**, **Geometry**,
-**Exchange**, and (for outfalls) **Outfall** settings. **2D Coupleable** is a
+In the node property view, the **2D Coupling** group lists the coupleable
+switch, the structure and only the parameters that structure uses; the other
+rows appear when you choose a structure that uses them. **2D Coupleable** is a
 convenient switch: disabling it selects `NONE`; enabling it restores the node
 class's default structure. These settings are engine configuration, separate
 from custom **User Flags**.
+
+\fig{14_coupling_structures.png, The five coupling structures in section with the keys each one uses}
 
 The engine stores explicit node settings in a dedicated INP section:
 

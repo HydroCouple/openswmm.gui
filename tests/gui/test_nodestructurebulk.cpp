@@ -233,6 +233,19 @@ private slots:
         SWMMAttributeTableModel table;
         table.setSource(layer.get(),
                         outfall ? SWMMModelLayer::CatOutfalls : SWMMModelLayer::CatJunctions);
+        const QString key = setter.mid(14);
+        if (key == "D" || key == "PERIMETER" || key == "AREA") {
+            // J1 is a GRATE and J3 a MANHOLE: a geometry key that one of them does not use
+            // is refused for the pair with a message naming the field and the structure,
+            // and nothing is written.
+            QString refused;
+            QVERIFY(!apply(table, names, setter, value, &undo, &refused));
+            QVERIFY2(refused.contains(nodecoupling2d::keyLabel(key)) &&
+                         refused.contains(key == "D" ? "GRATE" : "MANHOLE"),
+                     qPrintable(refused));
+            QCOMPARE(undo.count(), 0);
+            names = key == "D" ? QStringList{"J3", "J2"} : QStringList{"J1"};
+        }
         if (setter.endsWith("TAILWATER_RELAX")) {
             // Tailwater relaxation has no effect on a FREE outfall and is read-only there:
             // the edit is refused and nothing is written. It is editable on other boundaries.
@@ -470,7 +483,7 @@ private slots:
         auto *tree = panel.findChild<QTreeView *>();
         QVERIFY(tree);
         tree->expandAll();
-        auto index = findProperty(tree->model(), "1D-2D Coupling Structure");
+        auto index = findProperty(tree->model(), nodecoupling2d::typeColumnLabel());
         QVERIFY(index.isValid());
         QVERIFY(index.flags() & Qt::ItemIsEditable);
         tree->edit(index);
@@ -484,8 +497,14 @@ private slots:
         QCOMPARE(coupling(layer.get(), "J1").type, 3);
         QCOMPARE(coupling(layer.get(), "S2").type, 3);
         QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
-        auto diameter = findProperty(tree->model(), "2D Opening diameter");
+        // Both are CURB inlets now: the diameter row is locked (a curb has none) and the
+        // opening area is the shared editable field.
+        auto diameter = findProperty(tree->model(), nodecoupling2d::keyLabel("D"));
         QVERIFY(diameter.isValid());
+        QVERIFY(!(diameter.flags() & Qt::ItemIsEditable));
+        diameter = findProperty(tree->model(), nodecoupling2d::keyLabel("AREA"));
+        QVERIFY(diameter.isValid());
+        QVERIFY(diameter.flags() & Qt::ItemIsEditable);
         tree->edit(diameter);
         auto *line = tree->findChild<QLineEdit *>();
         QVERIFY(line);
@@ -503,8 +522,8 @@ private slots:
         QTest::keyClicks(line, "2.5");
         QTest::keyClick(line, Qt::Key_Tab);
         QTRY_COMPARE(canvas.undoStack()->count(), 2);
-        QCOMPARE(coupling(layer.get(), "J1").params["D"], QString("2.5"));
-        QCOMPARE(coupling(layer.get(), "S2").params["D"], QString("2.5"));
+        QCOMPARE(coupling(layer.get(), "J1").params["AREA"], QString("2.5"));
+        QCOMPARE(coupling(layer.get(), "S2").params["AREA"], QString("2.5"));
         panel.showSelection(&canvas, {{SWMMObjectRef::Node, "S1"}, {SWMMObjectRef::Node, "S2"}});
         tree->expandAll();
         auto bottom = findProperty(tree->model(), "LID Bottom Ownership");
@@ -586,7 +605,8 @@ private slots:
         QCOMPARE(swmm_2d_get_vertex_coupling_area(e, 0, &area), SWMM_OK);
         SWMMAttributeTableModel table;
         table.setSource(layer.get(), SWMMModelLayer::CatJunctions);
-        QVERIFY(apply(table, {"J1", "J3"}, "node_2d_param_D", "0.123456789012345", &undo));
+        // J1 is a GRATE: the manhole diameter goes to the two manholes, the preset to both.
+        QVERIFY(apply(table, {"J3", "J2"}, "node_2d_param_D", "0.123456789012345", &undo));
         QVERIFY(apply(table, {"J1", "J3"}, "node_2d_param_COEFFS", "DEFAULT", &undo));
         auto a = coupling(layer.get(), "J1"), b = coupling(layer.get(), "J3");
         QVERIFY(a.params.contains("COEFFS"));

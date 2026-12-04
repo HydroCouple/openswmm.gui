@@ -177,39 +177,14 @@ QString SWMMNodePropertyAdapter::displayLabelFor(const QString &property) const
     if (property == QLatin1String("dividerType"))
         return tr("Divider Type");
 
-    // 1D↔2D coupling ([2D_NODE_COUPLING]); blank text rows = the default.
+    // 1D↔2D coupling ([2D_NODE_COUPLING]); blank text rows = the default. The
+    // parameter labels come from the table shared with the attribute table.
     if (property == QLatin1String("coupleable"))
         return tr("2D Coupleable");
     if (property == QLatin1String("couplingType"))
-        return tr("2D Coupling Structure");
-    if (property == QLatin1String("couplingDiameter"))
-        return tr("2D Manhole Diameter (%1)").arg(L);
-    if (property == QLatin1String("couplingPerimeter"))
-        return tr("2D Inlet Perimeter (%1)").arg(L);
-    if (property == QLatin1String("couplingStructureArea"))
-        return tr("2D Opening Area (%1)").arg(L2);
-    if (property == QLatin1String("couplingChamberArea"))
-        return tr("2D Chamber Area (%1)").arg(L2);
-    if (property == QLatin1String("couplingLidOpenFraction"))
-        return tr("2D Lid Open Fraction");
-    if (property == QLatin1String("couplingCrest"))
-        return tr("2D Crest Elevation");
-    if (property == QLatin1String("couplingLaw"))
-        return tr("2D Exchange Law");
-    if (property == QLatin1String("couplingCoeffs"))
-        return tr("2D Coefficients");
-    if (property == QLatin1String("couplingCw"))
-        return tr("2D Weir Coeff. (Cw)");
-    if (property == QLatin1String("couplingCsw"))
-        return tr("2D Submerged Weir Coeff. (Csw)");
-    if (property == QLatin1String("couplingCoi"))
-        return tr("2D Orifice Coeff. In (Coi)");
-    if (property == QLatin1String("couplingCoo"))
-        return tr("2D Orifice Coeff. Out (Coo)");
-    if (property == QLatin1String("couplingSpread"))
-        return tr("2D Discharge Spread (%1)").arg(L);
-    if (property == QLatin1String("couplingTailwaterRelax"))
-        return tr("2D Tailwater Relaxation (s, non-FREE only)");
+        return nodecoupling2d::typeColumnLabel();
+    if (const QString key = couplingKeyFor(property); !key.isEmpty())
+        return nodecoupling2d::keyLabel(key, L, L2);
 
     // Inlet junction (§3.4). Depression height/width are the LOCAL gutter
     // depression at this inlet, distinct from the street's own gutter.
@@ -638,6 +613,43 @@ const QStringList kCoeffsTokens = {
 const QStringList kLawTokens = {QString(), QStringLiteral("ORIFICE"),
                                 QStringLiteral("WEIR_ORIFICE")};
 } // namespace
+
+namespace
+{
+// [2D_NODE_COUPLING] key -> Q_PROPERTY name, in paramKeys() order.
+const QList<QPair<QString, QString>> kCouplingProperties = {
+    {QStringLiteral("D"), QStringLiteral("couplingDiameter")},
+    {QStringLiteral("PERIMETER"), QStringLiteral("couplingPerimeter")},
+    {QStringLiteral("AREA"), QStringLiteral("couplingStructureArea")},
+    {QStringLiteral("CHAMBER_AREA"), QStringLiteral("couplingChamberArea")},
+    {QStringLiteral("LID_OPEN_FRACTION"), QStringLiteral("couplingLidOpenFraction")},
+    {QStringLiteral("CREST"), QStringLiteral("couplingCrest")},
+    {QStringLiteral("COEFFS"), QStringLiteral("couplingCoeffs")},
+    {QStringLiteral("CW"), QStringLiteral("couplingCw")},
+    {QStringLiteral("CSW"), QStringLiteral("couplingCsw")},
+    {QStringLiteral("COI"), QStringLiteral("couplingCoi")},
+    {QStringLiteral("COO"), QStringLiteral("couplingCoo")},
+    {QStringLiteral("LAW"), QStringLiteral("couplingLaw")},
+    {QStringLiteral("SPREAD"), QStringLiteral("couplingSpread")},
+    {QStringLiteral("TAILWATER_RELAX"), QStringLiteral("couplingTailwaterRelax")},
+    {QStringLiteral("H_EPS"), QStringLiteral("couplingHEps")}};
+} // namespace
+
+QString SWMMNodePropertyAdapter::couplingPropertyFor(const QString &key)
+{
+    for (const auto &pair : kCouplingProperties)
+        if (pair.first == key)
+            return pair.second;
+    return {};
+}
+
+QString SWMMNodePropertyAdapter::couplingKeyFor(const QString &property)
+{
+    for (const auto &pair : kCouplingProperties)
+        if (pair.second == property)
+            return pair.first;
+    return {};
+}
 
 QString SWMMNodePropertyAdapter::couplingParam(const QString &key) const
 {

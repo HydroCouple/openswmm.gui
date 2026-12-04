@@ -52,15 +52,9 @@ inline QString attributeGroup(QString key)
     if (key == "statmaxflow" || key == "statmaxvelocity" || key == "statmaxfilling" ||
         key == "statvolflow")
         return label("Output Summary / Link Flow");
-    if (key == "coupleable" || key == "couplingtype" || key == "2dcouplingtype")
-        return label("2D Coupling / Setup");
-    if (key == "couplingspread" || key == "couplingtailwaterrelax")
-        return label("2D Coupling / Outfall");
-    if (key == "couplinglaw" || key == "couplingcoeffs" || key == "couplingcw" ||
-        key == "couplingcsw" || key == "couplingcoi" || key == "couplingcoo")
-        return label("2D Coupling / Exchange");
-    if (key.startsWith("coupling"))
-        return label("2D Coupling / Geometry");
+    // One group: the editors show only the rows the chosen structure uses.
+    if (key == "coupleable" || key == "2dcouplingtype" || key.startsWith("coupling"))
+        return label("2D Coupling");
     return {};
 }
 } // namespace openswmmvis

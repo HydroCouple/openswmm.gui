@@ -206,6 +206,107 @@ private slots:
         swmm_engine_destroy(e);
     }
 
+    /**
+     * @brief Require the WEIR_ORIFICE regularization head to round-trip like the other
+     * parameter rows: authored text back, blank clears.
+     */
+    void couplingHEpsRoundTrips()
+    {
+        SWMM_Engine e = buildFixture();
+        QVERIFY(e);
+        SWMMJunctionPropertyAdapter j(e, QStringLiteral("J1"));
+        QVERIFY(j.couplingHEps().isEmpty());
+        QVERIFY(j.metaObject()->indexOfProperty("couplingHEps") >= 0);
+        j.setCouplingHEps(QStringLiteral("0.03"));
+        QCOMPARE(j.couplingHEps(), QStringLiteral("0.03"));
+        QCOMPARE(j.couplingParam(QStringLiteral("H_EPS")), QStringLiteral("0.03"));
+        j.setCouplingHEps(QString());
+        QVERIFY(j.couplingHEps().isEmpty());
+        swmm_engine_destroy(e);
+    }
+
+    /**
+     * @brief Require every [2D_NODE_COUPLING] key to map to one Q_PROPERTY and back, and the
+     * Properties labels to come from the table shared with the attribute table (the
+     * structure row included), so both editors read the same.
+     */
+    void couplingLabelsComeFromOneTable()
+    {
+        SWMM_Engine e = buildFixture();
+        QVERIFY(e);
+        SWMMJunctionPropertyAdapter j(e, QStringLiteral("J1"));
+        SWMMOutfallPropertyAdapter o(e, QStringLiteral("O1"));
+        QCOMPARE(j.displayLabelFor(QStringLiteral("couplingType")),
+                 nodecoupling2d::typeColumnLabel());
+        for (const auto &key : nodecoupling2d::paramKeys()) {
+            const QString property = SWMMNodePropertyAdapter::couplingPropertyFor(key);
+            QVERIFY2(!property.isEmpty(), qPrintable(key));
+            QCOMPARE(SWMMNodePropertyAdapter::couplingKeyFor(property), key);
+            const bool outfall = key == "SPREAD" || key == "TAILWATER_RELAX";
+            const auto &adapter = outfall ? static_cast<SWMMNodePropertyAdapter &>(o)
+                                          : static_cast<SWMMNodePropertyAdapter &>(j);
+            QVERIFY2(adapter.metaObject()->indexOfProperty(property.toLatin1().constData()) >= 0,
+                     qPrintable(property));
+            const QString label = adapter.displayLabelFor(property);
+            QVERIFY2(label.startsWith(nodecoupling2d::keyLabel(key)), qPrintable(label));
+            QVERIFY2(!nodecoupling2d::keyLabel(key).isEmpty(), qPrintable(key));
+        }
+        QVERIFY(SWMMNodePropertyAdapter::couplingPropertyFor(QStringLiteral("BOGUS")).isEmpty());
+        QVERIFY(SWMMNodePropertyAdapter::couplingKeyFor(QStringLiteral("maxDepth")).isEmpty());
+        // Length and area rows carry the unit the adapter passes; the table passes none.
+        QCOMPARE(nodecoupling2d::keyLabel(QStringLiteral("D"), QStringLiteral("m"),
+                                          QStringLiteral("m²")),
+                 QStringLiteral("2D Manhole Diameter (m)"));
+        QCOMPARE(nodecoupling2d::keyLabel(QStringLiteral("AREA"), QStringLiteral("m"),
+                                          QStringLiteral("m²")),
+                 QStringLiteral("2D Opening Area (m²)"));
+        QCOMPARE(nodecoupling2d::keyLabel(QStringLiteral("AREA")),
+                 QStringLiteral("2D Opening Area"));
+        QCOMPARE(nodecoupling2d::keyLabel(QStringLiteral("CW")),
+                 QStringLiteral("2D Free-Weir Coeff. (Cw)"));
+        swmm_engine_destroy(e);
+    }
+
+    /**
+     * @brief Pin the contextual rule: MANHOLE takes the diameter, GRATE/CURB/OPEN the
+     * perimeter and area, every exchange structure the chamber/lid/exchange keys, OUTFALL
+     * the spread and (non-FREE) relaxation, NONE nothing.
+     */
+    void couplingKeyApplicabilityFollowsTheStructure()
+    {
+        using namespace nodecoupling2d;
+        const QStringList exchange = {"CHAMBER_AREA", "LID_OPEN_FRACTION",
+                                      "CREST",        "LAW",
+                                      "COEFFS",       "CW",
+                                      "CSW",          "COI",
+                                      "COO",          "H_EPS"};
+        for (const auto &key : exchange) {
+            for (int type : {Manhole, Grate, Curb, Open})
+                QVERIFY2(keyApplies(type, key), qPrintable(key));
+            QVERIFY2(!keyApplies(Outfall, key), qPrintable(key));
+            QVERIFY2(!keyApplies(None, key), qPrintable(key));
+        }
+        QVERIFY(keyApplies(Manhole, "D"));
+        QVERIFY(!keyApplies(Manhole, "PERIMETER"));
+        QVERIFY(!keyApplies(Manhole, "AREA"));
+        for (int type : {Grate, Curb, Open}) {
+            QVERIFY(!keyApplies(type, "D"));
+            QVERIFY(keyApplies(type, "PERIMETER"));
+            QVERIFY(keyApplies(type, "AREA"));
+            QVERIFY(!keyApplies(type, "SPREAD"));
+            QVERIFY(!keyApplies(type, "TAILWATER_RELAX"));
+        }
+        QVERIFY(!keyApplies(Manhole, "SPREAD"));
+        QVERIFY(keyApplies(Outfall, "SPREAD"));
+        QVERIFY(keyApplies(Outfall, "SPREAD", true));
+        QVERIFY(keyApplies(Outfall, "TAILWATER_RELAX", false));
+        QVERIFY(!keyApplies(Outfall, "TAILWATER_RELAX", true));
+        QVERIFY(!keyApplies(Outfall, "D"));
+        QVERIFY(!keyApplies(None, "D"));
+        QVERIFY(!keyApplies(Manhole, "BOGUS"));
+        QVERIFY(!keyApplies(99, "D"));
+    }
+
     // ====================================================================
     // Scalar regression (Slice Z.5.3 contract — unchanged in DB)
     // ====================================================================

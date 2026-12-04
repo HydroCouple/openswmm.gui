@@ -37,6 +37,71 @@ const QStringList &paramKeys()
     return keys;
 }
 
+bool keyApplies(int type, const QString &key, bool outfallIsFree)
+{
+    switch (type) {
+    case Manhole:
+        return key != QLatin1String("PERIMETER") && key != QLatin1String("AREA") &&
+               key != QLatin1String("SPREAD") && key != QLatin1String("TAILWATER_RELAX") &&
+               paramKeys().contains(key);
+    case Grate:
+    case Curb:
+    case Open:
+        return key != QLatin1String("D") && key != QLatin1String("SPREAD") &&
+               key != QLatin1String("TAILWATER_RELAX") && paramKeys().contains(key);
+    case Outfall:
+        return key == QLatin1String("SPREAD") ||
+               (key == QLatin1String("TAILWATER_RELAX") && !outfallIsFree);
+    }
+    return false;
+}
+
+QString keyLabel(const QString &key, const QString &lengthUnit, const QString &areaUnit)
+{
+    auto text = [](const char *label) {
+        return QCoreApplication::translate("nodecoupling2d", label);
+    };
+    auto withUnit = [&](const char *label, const QString &unit) {
+        return unit.isEmpty() ? text(label) : text(label) + QStringLiteral(" (%1)").arg(unit);
+    };
+    if (key == QLatin1String("D"))
+        return withUnit("2D Manhole Diameter", lengthUnit);
+    if (key == QLatin1String("PERIMETER"))
+        return withUnit("2D Weir Perimeter", lengthUnit);
+    if (key == QLatin1String("AREA"))
+        return withUnit("2D Opening Area", areaUnit);
+    if (key == QLatin1String("CHAMBER_AREA"))
+        return withUnit("2D Chamber Area", areaUnit);
+    if (key == QLatin1String("LID_OPEN_FRACTION"))
+        return text("2D Lid Open Fraction");
+    if (key == QLatin1String("CREST"))
+        return text("2D Crest Policy");
+    if (key == QLatin1String("LAW"))
+        return text("2D Exchange Law");
+    if (key == QLatin1String("COEFFS"))
+        return text("2D Coefficient Preset");
+    if (key == QLatin1String("CW"))
+        return text("2D Free-Weir Coeff. (Cw)");
+    if (key == QLatin1String("CSW"))
+        return text("2D Submerged-Weir Coeff. (Csw)");
+    if (key == QLatin1String("COI"))
+        return text("2D Orifice Coeff. In (Coi)");
+    if (key == QLatin1String("COO"))
+        return text("2D Orifice Coeff. Out (Coo)");
+    if (key == QLatin1String("H_EPS"))
+        return withUnit("2D Law Regularization Head", lengthUnit);
+    if (key == QLatin1String("SPREAD"))
+        return withUnit("2D Discharge Spread", lengthUnit);
+    if (key == QLatin1String("TAILWATER_RELAX"))
+        return text("2D Tailwater Relaxation (s)");
+    return {};
+}
+
+QString typeColumnLabel()
+{
+    return QCoreApplication::translate("nodecoupling2d", "2D Coupling Structure");
+}
+
 QString typeToken(int type)
 {
     switch (type) {
