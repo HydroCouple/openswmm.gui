@@ -27,6 +27,8 @@
 #include <QTabWidget>
 #include <QVBoxLayout>
 
+#include <utility>
+
 #include "core/preferencesmanager.h"
 #include "ui/dialogs/simulationoptionsdialog.h"
 
@@ -494,6 +496,13 @@ void HydraulicsPage::buildUi()
     connect(m_fvLtsBox, &QCheckBox::toggled, this, [this](bool) { emit gateInputsChanged(); });
     connect(m_ufMethodCombo, qOverload<int>(&QComboBox::currentIndexChanged), this,
             [this](int) { emit gateInputsChanged(); });
+    // The device scope the backend note reports also reads these.
+    connect(m_fvPressureClosureCombo, qOverload<int>(&QComboBox::currentIndexChanged), this,
+            [this](int) { emit gateInputsChanged(); });
+    connect(m_fvPressImplicitBox, &QCheckBox::toggled, this, [this](bool) { emit gateInputsChanged(); });
+    connect(m_fvNodeFeedbackBox, &QCheckBox::toggled, this, [this](bool) { emit gateInputsChanged(); });
+    connect(m_fvCflCensusSpin, qOverload<int>(&QSpinBox::valueChanged), this,
+            [this](int) { emit gateInputsChanged(); });
 
     // ── Conduit / channel group ────────────────────────────────────────
     auto *condGroup = new QGroupBox(tr("Conduit / channel"), this);
@@ -926,6 +935,20 @@ void HydraulicsPage::refreshBackendGates(bool implicit)
     // for this model. Both answers are the engine's (ComputeBackendModel).
     QString note;
     if (device) {
+        // The scope is the engine's answer for the applied options, so an edit to
+        // an option it checks is not in that answer until Apply.
+        const std::pair<const char *, QWidget *> scopeEditors[] = {
+            {"FV_ORDER", m_fvOrderCombo},
+            {"FV_TIME_INTEGRATION", m_fvTimeIntCombo},
+            {"FV_PRESSURE_CLOSURE", m_fvPressureClosureCombo},
+            {"UNSTEADY_FRICTION", m_ufMethodCombo},
+            {"FV_PRESSURIZED_IMPLICIT", m_fvPressImplicitBox},
+            {"FV_CFL_CENSUS_INTERVAL", m_fvCflCensusSpin},
+            {"FV_NODE_FEEDBACK_DT", m_fvNodeFeedbackBox},
+        };
+        bool scopeEdited = false;
+        for (const auto &[key, editor] : scopeEditors)
+            scopeEdited = scopeEdited || ctx_.editorChanged(key, editor);
         const auto &backends = ctx_.backends();
         const auto entry = backends.entry(SWMM_BACKEND_SOLVER_FV_NETWORK, token);
         const QString warn = QStringLiteral("<span style=\"color:#D06F00\">&#9888; %1</span>");
@@ -936,13 +959,15 @@ void HydraulicsPage::refreshBackendGates(bool implicit)
             note = warn.arg(tr("%1 cannot be used on this machine (%2). The CPU solver will run.")
                                 .arg(token, entry.reason.toHtmlEscaped()));
         else if (!backends.fvDeviceSupported())
-            note = warn.arg(tr("The applied options are outside this backend's scope (%1). The "
-                               "CPU solver will run.")
+            note = warn.arg(tr("Outside this backend's scope: %1. The CPU solver will run.")
                                 .arg(backends.fvDeviceReason().toHtmlEscaped()));
         else
             note = tr("Runs on %1 with global time stepping and structure flows held over each "
                       "routing step. Local time stepping and dry-cell compaction are not used.")
                        .arg(entry.device.toHtmlEscaped());
+        if (entry.usable && scopeEdited)
+            note += QStringLiteral("<br><i>%1</i>").arg(
+                tr("Apply to re-check: this is the answer for the applied options."));
     }
     m_fvBackendNote->setText(note);
     m_fvBackendNote->setVisible(!note.isEmpty());

@@ -648,6 +648,38 @@ private slots:
         QVERIFY2(log.contains(r.message.section(QLatin1Char('\n'), 0, 0)), qPrintable(log));
     }
 
+    /** @brief A warning the engine raises during initialize (an FV backend it cannot use)
+     *  reaches warningReceived, not only the report. */
+    void initializeWarningsReachTheRunner()
+    {
+        SWMM_BackendInfo cuda{};
+        QCOMPARE(swmm_backend_info(SWMM_BACKEND_SOLVER_FV_NETWORK, "CUDA", &cuda), int(SWMM_OK));
+        if (cuda.usable)
+            QSKIP("the CUDA plugin is usable here, so the engine raises no fallback warning");
+        QByteArray deck(kMinimal1D);
+        deck.replace("FLOW_ROUTING     DYNWAVE", "FLOW_ROUTING     FV\nFV_BACKEND       CUDA");
+        deck.replace("01:00:00", "00:01:00");
+        const QString inp = writeDeck(QStringLiteral("fv_backend_fallback"), deck.constData());
+        QVERIFY(!inp.isEmpty());
+        const QString rpt = QDir(outputDir()).filePath(QStringLiteral("fv_backend_fallback.rpt"));
+        const QString out = QDir(outputDir()).filePath(QStringLiteral("fv_backend_fallback.out"));
+        SimulationRunner runner(0, QStringLiteral("fv_backend_fallback.inp"), inp, rpt, out);
+        QSignalSpy warnings(&runner, &SimulationRunner::warningReceived);
+        QSignalSpy finished(&runner, &SimulationRunner::finished);
+        runner.start();
+        QVERIFY(finished.count() > 0 || finished.wait(60000));
+        QVERIFY2(finished.last().at(1).toBool(), qPrintable(finished.last().at(3).toString()));
+        QCoreApplication::processEvents();
+        QStringList messages;
+        for (const QList<QVariant> &w : warnings)
+            messages << w.at(2).toString();
+        bool named = false;
+        for (const QString &m : messages)
+            named = named || (m.contains(QStringLiteral("FV_BACKEND")) &&
+                              m.contains(QStringLiteral("cuda")));
+        QVERIFY2(named, qPrintable(messages.join(QLatin1Char('\n'))));
+    }
+
     /** @brief Forward every object-specific initialization error even with report output disabled. */
     void initializationErrorsRetainAllObjectIds()
     {

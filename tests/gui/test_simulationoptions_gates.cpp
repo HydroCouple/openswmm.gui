@@ -208,6 +208,9 @@ private slots:
     /** @brief A model saved with FV_BACKEND AUTO keeps AUTO through an untouched Apply, takes an
      *  edited backend, and the 2D backend is written through its own key. */
     void backendEditorsWriteThroughTheirOwners();
+    /** @brief The device backend note names every option outside the backend's scope at once,
+     *  and asks for Apply while an edit to one of those options is pending. */
+    void fvBackendNoteNamesEveryReason();
     void aquiferProcessInputsPreserveAutomaticAndConvertUnits();
     void automaticEtFollowsAquiferMode();
     void reportStartFollowsEditedSimulationWindow();
@@ -860,6 +863,51 @@ void TestSimulationOptionsGates::backendEditorsWriteThroughTheirOwners()
     QCOMPARE(fv->currentData().toString(), QStringLiteral("METAL"));
     QCOMPARE(twoD->currentData().toString(), QStringLiteral("METAL"));
 #endif
+}
+
+void TestSimulationOptionsGates::fvBackendNoteNamesEveryReason()
+{
+    SWMM_BackendInfo omp{};
+    QCOMPARE(swmm_backend_info(SWMM_BACKEND_SOLVER_FV_NETWORK, "OMP", &omp), int(SWMM_OK));
+    if (!omp.usable)
+        QSKIP("the OMP plugin is not installed, so the note reports that, not the scope");
+
+    auto layer = openLayer(fixture(QStringLiteral("mini_2d.inp")));
+    QVERIFY2(layer, "mini_2d.inp failed to load");
+    SWMM_Engine e = layer->engine();
+    QCOMPARE(swmm_options_set(e, "FLOW_ROUTING", "FV"), 0);
+    QCOMPARE(swmm_options_set(e, "FV_BACKEND", "OMP"), 0);
+    QCOMPARE(swmm_options_set(e, "FV_NODE_FEEDBACK_DT", "YES"), 0);
+    QCOMPARE(swmm_options_set(e, "FV_CFL_CENSUS_INTERVAL", "4"), 0);
+
+    SimulationOptionsDialog dlg(e, layer.get(), QStringLiteral("6.0.0"), nullptr, nullptr);
+    auto *note = dlg.findChild<QLabel *>(QStringLiteral("fvBackendNote"));
+    QVERIFY(note);
+    QWidget *closure = nullptr;
+    for (QWidget *w : dlg.findChildren<QWidget *>())
+        if (w->property("optionKey").toString() == QLatin1String("FV_PRESSURE_CLOSURE"))
+            closure = w;
+    auto *closureCombo = qobject_cast<QComboBox *>(closure);
+    QVERIFY(closureCombo);
+
+    // Both applied options at once, not the first alone.
+    QVERIFY(!note->isHidden());
+    QVERIFY2(note->text().contains(QStringLiteral("node feedback")), qPrintable(note->text()));
+    QVERIFY2(note->text().contains(QStringLiteral("FV_CFL_CENSUS_INTERVAL")),
+             qPrintable(note->text()));
+    QVERIFY(note->text().contains(QStringLiteral("CPU solver will run")));
+    QVERIFY(!note->text().contains(QStringLiteral("Apply to re-check")));
+
+    // A pending edit to an option the scope reads is not in the engine's answer yet.
+    closureCombo->setCurrentIndex(closureCombo->findData(QStringLiteral("TPA")));
+    QVERIFY2(note->text().contains(QStringLiteral("Apply to re-check")), qPrintable(note->text()));
+    QVERIFY(!note->text().contains(QStringLiteral("TPA")));
+
+    // After Apply the answer includes it, and there is nothing pending.
+    QVERIFY(QMetaObject::invokeMethod(&dlg, "onApply", Qt::DirectConnection));
+    QVERIFY2(note->text().contains(QStringLiteral("TPA")), qPrintable(note->text()));
+    QVERIFY(note->text().contains(QStringLiteral("node feedback")));
+    QVERIFY(!note->text().contains(QStringLiteral("Apply to re-check")));
 }
 
 void TestSimulationOptionsGates::structure()

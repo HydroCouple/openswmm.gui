@@ -968,6 +968,14 @@ void SimulationRunner::start()
             if (rc != SWMM_OK)
                 return {false, rc, backendNotice, 0.0, 0.0};
 
+            // Register the warning callback only, and before initialize so
+            // the warnings initialize raises (an FV backend that is not used,
+            // a clamped option) reach the run log too. The engine's
+            // emit_progress() is invoked once (during initialize) and not
+            // from the step loop, so a registered progress callback never
+            // fires during the run — progress is polled inline below.
+            swmm_set_warning_callback(eng, &SimulationRunner::warningCallback, rawSelf);
+
             // Initialize
             *phase = QStringLiteral("initialize");
             runLog->line(QStringLiteral("initialize"));
@@ -977,11 +985,6 @@ void SimulationRunner::start()
                 return {false, rc, msg, 0.0, 0.0}; // engineGuard closes + destroys
             }
 
-            // Register the warning callback only. The engine's
-            // emit_progress() is invoked once (during initialize) and not
-            // from the step loop, so a registered progress callback never
-            // fires during the run — progress is polled inline below.
-            swmm_set_warning_callback(eng, &SimulationRunner::warningCallback, rawSelf);
             char implicitDiagnostic[8192] = {};
             const bool nativeImplicit =
                 swmm_options_get(eng, "FV_IMPLICIT_DIAGNOSTICS", implicitDiagnostic,

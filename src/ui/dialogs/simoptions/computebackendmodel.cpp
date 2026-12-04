@@ -62,7 +62,7 @@ void ComputeBackendModel::refresh(SWMM_Engine engine)
     m_fvReason.clear();
     if (engine) {
         int supported = 1;
-        char why[256] = "";
+        char why[1024] = ""; // every item the engine names, joined by "; "
         if (swmm_fv_device_supported(engine, &supported, why, int(sizeof(why))) == SWMM_OK) {
             m_fvSupported = supported != 0;
             m_fvReason = QString::fromUtf8(why);

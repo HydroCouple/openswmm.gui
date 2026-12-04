@@ -493,7 +493,11 @@ dry-cell compaction), and it holds pump, weir, orifice and outlet flows and
 outfall stages over each routing step. A model whose structures need the
 substep cadence should stay on the CPU. The plugin covers first order, forward
 Euler and the slot closure without quality routing; for any other model the note
-names the option that is outside its scope and the CPU solver runs. There is no
+names every option outside its scope at once and the CPU solver runs. Conduit
+evaporation, conduit seepage and the `[REPORT]` `LINK_STEPS` table are named too,
+because each sends the routing steps to the CPU loop. The note is the engine's
+answer for the applied options, so after an edit to one of them it adds *Apply to
+re-check*. The run log says when a requested backend was not used. There is no
 *Auto* item: the engine's `AUTO` runs the CPU solver at any mesh size, so a model
 saved with `AUTO` shows **CPU** and keeps `AUTO` until the control is edited.
 The run report's *FV Solver Statistics* block names the backend that ran. The
