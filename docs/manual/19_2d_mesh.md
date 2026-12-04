@@ -918,7 +918,7 @@ configuration, including inherited values. Enabling an inlet junction can
 introduce a second street-to-sewer route alongside its inlet representation;
 choose the intended route deliberately. A virtual split junction normally stays `NONE`.
 
-\figtodo{19_node_coupling_selector.png, The Set coupleable selector listing each node with its structure and a staged change}
+\fig{19_node_coupling_selector.png, The node coupling selector listing each node with its structure and J_CB switched off as a staged change}
 
 #### What each field means
 
@@ -991,7 +991,7 @@ single-cell, selected-row and spreadsheet-block paste.
    Switching a node off removes its map when **Map only coupleable nodes** is on.
    Review the proposal and **Apply**; configuration and map edits are undoable.
 
-   \figtodo{19_remap_1d2d.png, Remap 1D↔2D proposing vertex couplings for the five structures with their rim-to-bed differences}
+   \fig{19_remap_1d2d.png, Remap 1D↔2D proposing vertex couplings for the five structures with their rim-to-bed differences}
 6. Inspect mesh **Vertices** / **Coupled Nodes**, save, and review initialization
    warnings and a short run's spill, drainback, depth and continuity. Re-run remap
    after geometry changes or mesh regeneration. Changing a node's structure in
@@ -1405,7 +1405,7 @@ the 1D junction symbol drawn above the mesh, so the marker shows around the
 node. The legend lists a **Blown-out lid** entry while the shown results have
 sealed-lid nodes.
 
-\figtodo{19_blown_out_marker.png, The red blown-out marker on J_MH beside the orange coupled-vertex markers with the Blown-out lid entry in the legend}
+\fig{19_blown_out_marker.png, The red blown-out diamond around junction J_MH with the Blown-out lid entry under Coupled Nodes in the legend}
 
 ### Saving
 

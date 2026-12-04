@@ -628,7 +628,7 @@ node configuration. Eligibility does not create or relocate a spatial mesh map.
 See @ref manual_node_coupling_settings for defaults, units, applicability and the
 meshing/remapping workflow.
 
-\figtodo{11_node_table_2d_coupling.png, The Junctions table 2D Coupling columns with dashes in the cells each structure does not use}
+\fig{11_node_table_2d_coupling.png, The Junctions table 2D Coupling columns with dashes in the cells each structure does not use}
 
 ### Applying one value to many rows
 

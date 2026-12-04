@@ -14,6 +14,7 @@ MODEL_DIR = 'docs/manual/tutorials/models/'
 CASES = {
     'bowl': [MODEL_DIR + 'terrain_bowl.inp', MODEL_DIR + 'terrain_bowl.asc', MODEL_DIR + 'terrain_bowl.prj', MODEL_DIR + 'terrain_bowl_domain.geojson'],
     'plaza': [MODEL_DIR + 'coupled_plaza.inp'],
+    'structures': [MODEL_DIR + 'coupling_structures.inp'],
     'slope': [MODEL_DIR + 'vfr_slope.inp'],
     'dataobjects': [MODEL_DIR + 'data_objects_example.inp'],
     'flags': [MODEL_DIR + 'user_flags_example.inp'],
@@ -28,6 +29,9 @@ CASES = {
     'transport': [MODEL_DIR + 'transport_demo.' + ext for ext in ('inp', 'ard', 'rxn', 'age', 'heat')],
     'fv': ['examples/swashes_bump_shock/1d_fv.inp'],
 }
+
+# Cases whose figures also need the run's 2D results layer (<model>.2d.h5) in the session.
+RESULTS_2D = {'structures'}
 
 def sha(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
@@ -78,6 +82,10 @@ def main():
                 session = {'inpPath': model.name, 'engineVersion': '6.0.0',
                            'resultLayers': [model.with_suffix('.out').name],
                            'resultLayerReports': {model.with_suffix('.out').name: model.with_suffix('.rpt').name}}
+                results2d = model.with_suffix('.2d.h5')
+                if case in RESULTS_2D and results2d.is_file():
+                    session['results2DLayers'] = [{'path': results2d.name, 'name': '2D Results',
+                                                   'visible': True, 'opacity': 1}]
                 model.with_suffix('.oswp').write_text(json.dumps({'schemaVersion': 5, 'sessions': [session]}, indent=2)+'\n')
             record['outputs'] = [{'file': f.name, 'bytes': f.stat().st_size, 'sha256': sha(f)}
                                  for f in sorted(dest.iterdir()) if f.suffix in ('.out', '.rpt', '.h5')]

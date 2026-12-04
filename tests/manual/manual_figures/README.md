@@ -73,9 +73,10 @@ public property. Verify the displayed clock against the output timestamp;
 auto-loaded 2D output can start at a peak frame, not time zero. A normalized
 position is meaningful only for that fixture's output span. The bowl capture
 uses frame 112 of 480 (00:56:30 UTC); the native clock displays local time.
-`uncheck` is the counterpart of `check` for checkable view rows. Its current
-build/runtime verification is pending; do not assume an older binary supports
-it. Neither field synthesizes map pointer events.
+`uncheck` is the counterpart of `check` for checkable view rows. When the
+matched cell has no box, the row's first checkable column takes it, so
+`"uncheck": ["J_CB"]` switches off J_CB's Coupleable box in the node coupling
+selector. Neither field synthesizes map pointer events.
 `dialogPage` selects a tab in a child dialog opened by `click`. `hide` and `show`
 configure named docks in this isolated session. `floatDock: true` detaches a
 dock before applying `size`, so neighboring panels cannot squeeze a table
@@ -115,6 +116,9 @@ For an explicit query, set `type` and `typeInto`, then use
 Unlike `click`, this step does not expect a new dialog. Check the matched-row
 count and selected rows; typing a clause alone does not apply it.
 Use `column` separately to scroll a wide table to the fields in the caption.
+Use `row` to scroll a tree or table so the row with that exact text (any
+depth, case-insensitive) is at the top, for example `"row": "2D Coupling"` for
+a node's coupling group at the bottom of the Properties panel.
 For a Plot Variables picker, `check` is a list of exact row paths, for example
 `["Node J11 > Depth (node) (ft)", "Link C11 > Flow (ft³/s)"]`.
 The ` > ` separator permits `/` in unit labels. Checks are applied before

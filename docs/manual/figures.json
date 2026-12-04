@@ -2576,139 +2576,141 @@
       "lane": "live",
       "window": true,
       "show": [
+        "dockWidgetSWMMLayers",
         "LegendDock"
       ],
       "hide": [
         "dockWidgetAnalysisToolBox",
-        "dockWidgetSimulationStatus"
+        "dockWidgetSimulationStatus",
+        "dockWidgetLogs",
+        "dockWidgetAttributeTable",
+        "dockWidgetPropertiesPanel",
+        "dockWidgetObjectBrowser",
+        "dockWidgetFeatures",
+        "dockExtensionOutput",
+        "dockWidgetSectionView"
       ],
-      "hostSize": "1600x1000",
-      "maxWidth": 1400,
+      "row": "SWMM-coupled vertices",
+      "hostSize": "1280x800",
+      "maxWidth": 1280,
       "_model": "docs/manual/tutorials/models/coupling_structures.inp",
-      "_note": "Run the deck (J_MH blows out seconds into the pulse and stays blown for the 24 h default). With the 2D results shown, zoom to the plaza: J_MH carries the red blown-out diamond, the other coupled vertices the orange markers, and the legend's Coupled Nodes entry lists Blown-out lid."
+      "_note": "Open the prepared run (prepare_manual_fixtures.py --case structures, then -m its coupling_structures.oswp). Two playback steps in, J_MH carries the red blown-out diamond around its junction symbol, and row scrolls the legend to the mesh's SWMM-coupled vertices and Blown-out lid entries.",
+      "prepareActions": [
+        "map.zoomExtent",
+        "results.skipForward",
+        "results.skipForward"
+      ]
     },
     {
       "name": "14_node_coupling_manhole.png",
-      "lane": "live",
-      "window": true,
+      "lane": "offscreen",
       "hostSelect": "J_MH",
       "hostSelectIn": "ObjectBrowserPanel",
-      "show": [
-        "dockWidgetPropertiesPanel"
-      ],
-      "hide": [
-        "dockWidgetAnalysisToolBox",
-        "dockWidgetSimulationStatus"
-      ],
-      "hostSize": "1600x1000",
-      "maxWidth": 1400,
+      "widget": "PropertiesPanel",
+      "row": "2D Coupling",
+      "size": "480x420",
+      "maxWidth": 800,
       "_model": "docs/manual/tutorials/models/coupling_structures.inp",
-      "_note": "Crop to the Properties dock with the 2D Coupling group expanded; the structure reads MANHOLE and only the diameter, chamber, lid and exchange rows are listed (no perimeter or area)."
+      "_note": "The 2D Coupling group scrolled to the top: the structure reads MANHOLE and only the diameter, chamber, lid, exchange and blowout-duration rows are listed (no perimeter or area).",
+      "settleMs": 2500,
+      "floatDock": true
     },
     {
       "name": "14_node_coupling_grate.png",
-      "lane": "live",
-      "window": true,
+      "lane": "offscreen",
       "hostSelect": "J_GR",
       "hostSelectIn": "ObjectBrowserPanel",
-      "show": [
-        "dockWidgetPropertiesPanel"
-      ],
-      "hide": [
-        "dockWidgetAnalysisToolBox",
-        "dockWidgetSimulationStatus"
-      ],
-      "hostSize": "1600x1000",
-      "maxWidth": 1400,
+      "widget": "PropertiesPanel",
+      "row": "2D Coupling",
+      "size": "480x420",
+      "maxWidth": 800,
       "_model": "docs/manual/tutorials/models/coupling_structures.inp",
-      "_note": "Crop to the Properties dock with the 2D Coupling group expanded; the structure reads GRATE with the perimeter and area rows and no diameter row."
+      "_note": "The 2D Coupling group scrolled to the top: GRATE lists the perimeter and opening area, not the manhole diameter.",
+      "settleMs": 2500,
+      "floatDock": true
     },
     {
       "name": "14_node_coupling_curb.png",
-      "lane": "live",
-      "window": true,
+      "lane": "offscreen",
       "hostSelect": "J_CB",
       "hostSelectIn": "ObjectBrowserPanel",
-      "show": [
-        "dockWidgetPropertiesPanel"
-      ],
-      "hide": [
-        "dockWidgetAnalysisToolBox",
-        "dockWidgetSimulationStatus"
-      ],
-      "hostSize": "1600x1000",
-      "maxWidth": 1400,
+      "widget": "PropertiesPanel",
+      "row": "2D Coupling",
+      "size": "480x420",
+      "maxWidth": 800,
       "_model": "docs/manual/tutorials/models/coupling_structures.inp",
-      "_note": "Crop to the Properties dock with the 2D Coupling group expanded; the structure reads CURB; the coefficient preset reads RUBINATO2017."
+      "_note": "The 2D Coupling group scrolled to the top: CURB lists the perimeter and opening area with the RUBINATO2017 coefficient preset.",
+      "settleMs": 2500,
+      "floatDock": true
     },
     {
       "name": "14_node_coupling_open_storage.png",
-      "lane": "live",
-      "window": true,
+      "lane": "offscreen",
       "hostSelect": "S_OPEN",
       "hostSelectIn": "ObjectBrowserPanel",
-      "show": [
-        "dockWidgetPropertiesPanel"
-      ],
-      "hide": [
-        "dockWidgetAnalysisToolBox",
-        "dockWidgetSimulationStatus"
-      ],
-      "hostSize": "1600x1000",
-      "maxWidth": 1400,
+      "widget": "PropertiesPanel",
+      "row": "2D Coupling",
+      "size": "480x420",
+      "maxWidth": 800,
       "_model": "docs/manual/tutorials/models/coupling_structures.inp",
-      "_note": "Crop to the Properties dock with the 2D Coupling group expanded; the structure reads OPEN_STORAGE with the area and perimeter rows blank (storage area and \u221a(4\u03c0A) defaults)."
+      "_note": "The 2D Coupling group scrolled to the top: OPEN_STORAGE lists area and perimeter (left to the storage curve) and no blowout duration, since an open structure has no lid.",
+      "settleMs": 2500,
+      "floatDock": true
     },
     {
       "name": "14_node_coupling_outfall.png",
-      "lane": "live",
-      "window": true,
+      "lane": "offscreen",
       "hostSelect": "OUT1",
       "hostSelectIn": "ObjectBrowserPanel",
-      "show": [
-        "dockWidgetPropertiesPanel"
-      ],
-      "hide": [
-        "dockWidgetAnalysisToolBox",
-        "dockWidgetSimulationStatus"
-      ],
-      "hostSize": "1600x1000",
-      "maxWidth": 1400,
+      "widget": "PropertiesPanel",
+      "row": "2D Coupling",
+      "size": "480x220",
+      "maxWidth": 800,
       "_model": "docs/manual/tutorials/models/coupling_structures.inp",
-      "_note": "Crop to the Properties dock with the 2D Coupling group expanded; the structure reads OUTFALL_2D; NORMAL boundary so both the spread and the tailwater relaxation rows are listed."
+      "_note": "The 2D Coupling group scrolled to the top: OUTFALL_2D lists only the discharge spread and the tailwater relaxation.",
+      "settleMs": 2500,
+      "floatDock": true
     },
     {
       "name": "11_node_table_2d_coupling.png",
       "action": "view.dock.attributeTable",
-      "widget": "dockWidgetAttributeTable",
+      "widget": "AttributeTablePanel",
       "page": "Junctions",
+      "column": "2D Weir Perimeter (m)",
       "floatDock": true,
       "size": "1500x360",
-      "lane": "live",
+      "lane": "offscreen",
       "_model": "docs/manual/tutorials/models/coupling_structures.inp",
-      "_note": "Scroll the Junctions table to the 2D Coupling columns: J_MH is a MANHOLE with a diameter and dashes in the perimeter and area cells; J_GR and J_CB show the reverse; H_EPS is the last column."
+      "_note": "The Junctions table scrolled to the 2D Coupling columns: J_MH is a MANHOLE with a diameter and dashes in the perimeter and area cells; J_GR and J_CB show the reverse."
     },
     {
       "name": "18_2d_coupling_tab.png",
       "action": "model.simulationOptions",
       "page": "2D Surface Routing",
       "tab": "Coupling",
-      "size": "980x760",
+      "size": "1200x760",
       "lane": "offscreen"
     },
     {
       "name": "19_remap_1d2d.png",
       "action": "actionMeshRemap",
       "size": "1100x720",
-      "lane": "live",
+      "lane": "offscreen",
       "_model": "docs/manual/tutorials/models/coupling_structures.inp",
-      "_note": "Open the deck's inline mesh first so the action is enabled; the proposal lists the five nodes as vertex couplings with |rim \u2212 bed| under 2 m; capture before Apply."
+      "_note": "The deck's inline mesh is the active mesh; the proposal lists the five nodes as vertex couplings with |rim \u2212 bed| under 2 m; captured before Apply.",
+      "hostSelect": "Meshes/coupling_structures.inp"
     },
     {
       "name": "19_node_coupling_selector.png",
-      "lane": "human",
+      "action": "actionMeshRemap",
+      "hostSelect": "Meshes/coupling_structures.inp",
+      "uncheck": [
+        "J_CB"
+      ],
+      "size": "1100x420",
+      "lane": "offscreen",
       "_model": "docs/manual/tutorials/models/coupling_structures.inp",
-      "_note": "Mesh 2D \u2192 Set coupleable\u2026: the selector lists the five nodes with their structures; uncheck J_CB to show a staged change before capturing."
+      "_note": "The node coupling selector that Set coupleable\u2026 opens, shown in Remap 1D\u21942D: the five nodes with their structures and J_CB switched off as a staged change (Not coupleable, no proposed vertex); captured before Apply, so nothing is written."
     },
     {
       "name": "14_node_types_gallery.png",

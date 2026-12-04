@@ -427,6 +427,7 @@ bool FigureCapture::loadManifest(QString *error)
             spec.clicks << clickVal.toString();
         }
         spec.column = o.value(QStringLiteral("column")).toString();
+        spec.row = o.value(QStringLiteral("row")).toString();
         spec.editCell = o.value(QStringLiteral("editCell")).toString();
         spec.grab = o.value(QStringLiteral("grab")).toString();
         spec.maxWidth = o.value(QStringLiteral("maxWidth")).toInt(0);
@@ -1143,6 +1144,35 @@ void FigureCapture::grabInto(QWidget *target, const FigureSpec &spec)
         }
     }
 
+    // A node's 2D Coupling group sits at the bottom of a long property tree.
+    // Scroll the row whose text matches (any depth, case-insensitive) to the
+    // top instead of growing the figure to the whole tree.
+    if (!spec.row.isEmpty()) {
+        bool scrolled = false;
+        const auto views = target->findChildren<QAbstractItemView *>();
+        for (QAbstractItemView *view : views) {
+            QAbstractItemModel *model = view->model();
+            if (!view->isVisibleTo(target) || !model || model->rowCount() <= 0)
+                continue;
+            const QModelIndexList hits = model->match(model->index(0, 0), Qt::DisplayRole, spec.row,
+                                                      1, Qt::MatchFixedString | Qt::MatchRecursive);
+            if (hits.isEmpty())
+                continue;
+            view->scrollTo(hits.first(), QAbstractItemView::PositionAtTop);
+            QCoreApplication::processEvents(QEventLoop::ExcludeUserInputEvents);
+            scrolled = true;
+            break;
+        }
+        if (!scrolled) {
+            r.status = QStringLiteral("failed");
+            r.detail = QStringLiteral("no row reading '%1'").arg(spec.row);
+            r.elapsedMs = int(mSpecTimer.elapsed());
+            dismissOpenedBy(spec);
+            finishSpec(r);
+            return;
+        }
+    }
+
     // Several figures are one panel inside a dialog, not the dialog — the
     // classification editor, the kind tree. Everything above still drives the
     // dialog; only the rectangle that gets rendered narrows.
@@ -1393,8 +1423,15 @@ bool FigureCapture::selectItem(QWidget *target, const QString &which, bool appen
             if (operation == QLatin1String("check") || operation == QLatin1String("uncheck")) {
                 const Qt::CheckState state =
                     operation == QLatin1String("check") ? Qt::Checked : Qt::Unchecked;
-                if (!(idx.flags() & Qt::ItemIsUserCheckable) ||
-                    !view->model()->setData(idx, state, Qt::CheckStateRole))
+                // A table row named by its first column may keep its box in another
+                // column, as the node coupling selector's Coupleable column does.
+                QModelIndex box = idx;
+                for (int c = 0; !(box.flags() & Qt::ItemIsUserCheckable) &&
+                                c < view->model()->columnCount(idx.parent());
+                     ++c)
+                    box = idx.siblingAtColumn(c);
+                if (!(box.flags() & Qt::ItemIsUserCheckable) ||
+                    !view->model()->setData(box, state, Qt::CheckStateRole))
                     return false;
             } else if (operation == QLatin1String("activate")) {
                 // The report navigator scrolls on clicked(), whereas ordinary

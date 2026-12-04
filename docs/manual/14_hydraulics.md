@@ -421,15 +421,15 @@ The five captures below come from the coupling structures teaching model
 (`docs/manual/tutorials/models/coupling_structures.inp`), which maps one node of
 each structure onto a small plaza mesh. Compare the rows each one lists.
 
-\figtodo{14_node_coupling_manhole.png, A MANHOLE lists its diameter and the exchange rows but no perimeter or opening area}
+\fig{14_node_coupling_manhole.png, A MANHOLE lists its diameter and the exchange rows but no perimeter or opening area}
 
-\figtodo{14_node_coupling_grate.png, A GRATE lists its weir perimeter and opening area and no diameter}
+\fig{14_node_coupling_grate.png, A GRATE lists its weir perimeter and opening area and no diameter}
 
-\figtodo{14_node_coupling_curb.png, A CURB inlet with the RUBINATO2017 coefficient preset}
+\fig{14_node_coupling_curb.png, A CURB inlet with the RUBINATO2017 coefficient preset}
 
-\figtodo{14_node_coupling_open_storage.png, OPEN_STORAGE on a storage node with its area and perimeter left to the storage curve}
+\fig{14_node_coupling_open_storage.png, OPEN_STORAGE on a storage node with its area and perimeter left to the storage curve}
 
-\figtodo{14_node_coupling_outfall.png, An OUTFALL_2D on a NORMAL boundary lists the discharge spread and the tailwater relaxation}
+\fig{14_node_coupling_outfall.png, An OUTFALL_2D on a NORMAL boundary lists the discharge spread and the tailwater relaxation}
 
 #### How the structures exchange water
 

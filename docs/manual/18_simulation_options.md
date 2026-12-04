@@ -691,7 +691,7 @@ fill-and-spill ponds behind weirs and culverts need; a batching interval is much
 faster on large meshes but its one-span feedback delay can ring on rapidly
 filling ponds.
 
-\figtodo{18_2d_coupling_tab.png, The Coupling tab of 2D Surface Routing with the exchange coefficient and interval}
+\fig{18_2d_coupling_tab.png, The Coupling tab of 2D Surface Routing with the exchange coefficient and interval}
 
 #### Processes
 

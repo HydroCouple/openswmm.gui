@@ -1168,5 +1168,83 @@
     "sha256": "d65ccccf3848af86f60720597d8d0be56b129f5b235291386ba45674fcf0c93d",
     "baseline": "rubinato-2017-archived-results-2026-10-21",
     "notes": "Scientific plot generated from the archived comparison snapshot; not a GUI screenshot. Visually reviewed PNG and PDF. Experimental steady rows are distinguished from model predictions; T9 is synthetic, qualification incomplete."
+  },
+  "14_node_coupling_manhole.png": {
+    "reviewedAt": "2026-12-04T18:57:11.443975+00:00",
+    "sha256": "1be5790c987b5abbc5f5adf0820c8117128e30f0ebf050edb4c30f4289cf7838",
+    "baseline": "coupling-structures-2026-12-04",
+    "notes": "Visually checked against the figure caption. Real application capture of docs/manual/tutorials/models/coupling_structures.inp on the sealed-lid engine; controls and labels visible. Not a claim of complete workflow or numerical validation."
+  },
+  "14_node_coupling_grate.png": {
+    "reviewedAt": "2026-12-04T18:57:11.443975+00:00",
+    "sha256": "f4114b6e6a33da2ae3ab04685d53f2953e3d685b0e6e451365ebca27c98647f5",
+    "baseline": "coupling-structures-2026-12-04",
+    "notes": "Visually checked against the figure caption. Real application capture of docs/manual/tutorials/models/coupling_structures.inp on the sealed-lid engine; controls and labels visible. Not a claim of complete workflow or numerical validation."
+  },
+  "14_node_coupling_curb.png": {
+    "reviewedAt": "2026-12-04T18:57:11.443975+00:00",
+    "sha256": "e65456c24a383f54fcd6c747889c968cc57d63714d1c18f877817fde0b13bb29",
+    "baseline": "coupling-structures-2026-12-04",
+    "notes": "Visually checked against the figure caption. Real application capture of docs/manual/tutorials/models/coupling_structures.inp on the sealed-lid engine; controls and labels visible. Not a claim of complete workflow or numerical validation."
+  },
+  "14_node_coupling_open_storage.png": {
+    "reviewedAt": "2026-12-04T18:57:11.443975+00:00",
+    "sha256": "2ced73a5e95335d53b75be9875fbbfa420ae45a8e50dda85b4ee92ebb7769caa",
+    "baseline": "coupling-structures-2026-12-04",
+    "notes": "Visually checked against the figure caption. Real application capture of docs/manual/tutorials/models/coupling_structures.inp on the sealed-lid engine; controls and labels visible. Not a claim of complete workflow or numerical validation."
+  },
+  "14_node_coupling_outfall.png": {
+    "reviewedAt": "2026-12-04T18:57:11.443975+00:00",
+    "sha256": "6923b9ffdcd1af04ab931007d1158521b568bf0fac2696dacac1f63b97cd9c43",
+    "baseline": "coupling-structures-2026-12-04",
+    "notes": "Visually checked against the figure caption. Real application capture of docs/manual/tutorials/models/coupling_structures.inp on the sealed-lid engine; controls and labels visible. Not a claim of complete workflow or numerical validation."
+  },
+  "11_node_table_2d_coupling.png": {
+    "reviewedAt": "2026-12-04T18:57:11.443975+00:00",
+    "sha256": "1cdb27c8c4d81fa36e0b785e5e0933ee728ad317d2b438da85101969d37c0185",
+    "baseline": "coupling-structures-2026-12-04",
+    "notes": "Visually checked against the figure caption. Real application capture of docs/manual/tutorials/models/coupling_structures.inp on the sealed-lid engine; controls and labels visible. Not a claim of complete workflow or numerical validation."
+  },
+  "18_2d_coupling_tab.png": {
+    "reviewedAt": "2026-12-04T18:57:11.443975+00:00",
+    "sha256": "69f39a141b06b888c1982a3054ffa9811132bac37887b4d4b797f54a9bccded1",
+    "baseline": "coupling-structures-2026-12-04",
+    "notes": "Visually checked against the figure caption. Real application capture of docs/manual/tutorials/models/coupling_structures.inp on the sealed-lid engine; controls and labels visible. Not a claim of complete workflow or numerical validation."
+  },
+  "19_remap_1d2d.png": {
+    "reviewedAt": "2026-12-04T18:57:11.443975+00:00",
+    "sha256": "15ce3747fc1302aeb2078df70c4470371070ba4ba778a27f9f4b71a1e755fc68",
+    "baseline": "coupling-structures-2026-12-04",
+    "notes": "Visually checked against the figure caption. Real application capture of docs/manual/tutorials/models/coupling_structures.inp on the sealed-lid engine; controls and labels visible. Not a claim of complete workflow or numerical validation."
+  },
+  "19_node_coupling_selector.png": {
+    "reviewedAt": "2026-12-04T18:57:11.443975+00:00",
+    "sha256": "65a6d66c7e534750b3b00fe4c118fdc6aa27d055d2a630b7ed25b116000e3cf1",
+    "baseline": "coupling-structures-2026-12-04",
+    "notes": "Visually checked against the figure caption. Real application capture of docs/manual/tutorials/models/coupling_structures.inp on the sealed-lid engine; controls and labels visible. Not a claim of complete workflow or numerical validation. J_CB is unchecked as a staged change; the dialog was rejected, so nothing was written."
+  },
+  "19_blown_out_marker.png": {
+    "reviewedAt": "2026-12-04T18:57:11.443975+00:00",
+    "sha256": "4be199a48a64a7065e1482d5598bf1782863a867ca71de07d8b89c0b8c023ff1",
+    "baseline": "coupling-structures-2026-12-04",
+    "notes": "Visually checked against the figure caption. Live capture of the prepared sealed-lid run (prepare_manual_fixtures.py --case structures): the 2D results record J_MH as blown out (code 2) from the first frame and the red diamond shows around its junction symbol; the legend lists Blown-out lid. Not a claim of numerical validation."
+  },
+  "14_coupling_structures.png": {
+    "reviewedAt": "2026-12-04T18:57:11.443975+00:00",
+    "sha256": "3759352b95e4f56f68c5c06b2ac379635de07a8b9186187bb023d05d399c2132",
+    "baseline": "coupling-structures-2026-12-04",
+    "notes": "Schematic generated by scripts/manual_diagrams.py; not a GUI screenshot. Visually checked against the figure caption and the engine's coupling rules as of 2026-12-04."
+  },
+  "14_coupling_exchange_regimes.png": {
+    "reviewedAt": "2026-12-04T18:57:11.443975+00:00",
+    "sha256": "261f7cdac865cc0e58b19de34e06b47a692fd9ac9509c1b5a1a5ffa3877d63ff",
+    "baseline": "coupling-structures-2026-12-04",
+    "notes": "Schematic generated by scripts/manual_diagrams.py; not a GUI screenshot. Visually checked against the figure caption and the engine's coupling rules as of 2026-12-04."
+  },
+  "14_sealed_lid_timeline.png": {
+    "reviewedAt": "2026-12-04T18:57:11.443975+00:00",
+    "sha256": "8109b9dbfa75a40c9f7e4b7b8fb79d0204461da36be3863803c9a7bef0f24dae",
+    "baseline": "coupling-structures-2026-12-04",
+    "notes": "Schematic generated by scripts/manual_diagrams.py; not a GUI screenshot. Visually checked against the figure caption and the engine's coupling rules as of 2026-12-04."
   }
 }
