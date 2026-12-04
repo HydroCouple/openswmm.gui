@@ -878,6 +878,10 @@ QList<ColumnSpec> nodeCouplingColumns(SWMMModelLayer::Category cat)
         {"H_EPS", "Positive head below which the WEIR_ORIFICE law's square root bends to a finite "
                   "slope; default 0.02 m, a field scale. Scale it with the structure on a "
                   "laboratory rig."},
+        {"BLOWOUT_DURATION",
+         "How long a blown-out sealed lid (SurDepth > 0) stays open before it is "
+         "capped again: seconds or H:MM:SS, 0 never re-caps; blank uses the "
+         "2D option COUPLING_BLOWOUT_DURATION (24:00:00)."},
         {"SPREAD",
          "Nonnegative outfall discharge radius; default 0. Does not expand reverse-flow donors."},
         {"TAILWATER_RELAX",
@@ -922,6 +926,8 @@ QList<ColumnSpec> nodeCouplingColumns(SWMMModelLayer::Category cat)
         param("COI", UnitKind::None);
         param("COO", UnitKind::None);
         param("H_EPS", UnitKind::Length);
+        param("BLOWOUT_DURATION", UnitKind::None);
+        cols.last().scalarType = QMetaType::QString; // a clock token, not a number
     }
     return cols;
 }
@@ -4163,7 +4169,8 @@ QVariant SWMMAttributeTableModel::data(const QModelIndex &index, int role) const
         if (role == Qt::DisplayRole && token.isEmpty() &&
             !couplingKeyApplies(m_layer->engine(), objectNameAt(row), state, key))
             return QStringLiteral("\u2014"); // the structure does not use this key
-        if (role == Qt::EditRole || spec.editor == EditorKind::Enum)
+        if (role == Qt::EditRole || spec.editor == EditorKind::Enum ||
+            spec.scalarType == QMetaType::QString)
             return token;
         return token.isEmpty() ? QVariant() : QVariant(token.toDouble());
     }

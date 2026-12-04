@@ -638,6 +638,7 @@ on every backend.
 | --- | --- | --- |
 | **Coupling Cd** | Discharge coefficient at coupling points | `COUPLING_CD` |
 | **Exchange interval** | How often exchange volumes are settled; the special value reads **Every routing step** (0) and the batching interval is clamped to [routing step, 60 s] | `COUPLING_SYNC` |
+| **Lid blowout duration** | How long the lid of a sealed coupled node (positive surcharge depth) stays blown out before it closes, 24:00:00 by default; 0 never closes it. A node's own **2D Blowout Duration** overrides it. See \ref manual_sealed_lids | `COUPLING_BLOWOUT_DURATION` |
 | **Derive exchange areas automatically (COUPLING_AREA AUTO)** | Overrides every coupling point's exchange area with 1.25 × the largest connected conduit area, clamped 0.05–2 m²; explicit `AREA` values in the input are replaced while this is on | `COUPLING_AREA` |
 
 Coupling every routing step gives the tightest feedback and is what

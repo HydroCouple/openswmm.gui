@@ -4,9 +4,11 @@
 #include "ui/dialogs/simoptions/datespage.h"
 #include "ui/dialogs/simulationoptionsdialog.h"
 #include "ui/dialogs/simoptions/simoptionscontext.h"
+#include "ui/widgets/fractionaltimespan.h"
 #include <openswmm/engine/openswmm_engine.h>
 #include <openswmm/engine/openswmm_model.h>
 #include <openswmm/engine/openswmm_2d.h>
+#include <openswmm/engine/openswmm_nodes.h>
 #include <QComboBox>
 #include <QCheckBox>
 #include <QDir>
@@ -227,6 +229,61 @@ private slots:
         QCOMPARE(get(spatial.e, "SMAGORINSKY_CS").toDouble(), .123456789);
         QCOMPARE(get(spatial.e, "EDDY_VISCOSITY_BACKGROUND").toDouble(), .00123456789);
         QCOMPARE(get(spatial.e, "RECONSTRUCTION_ORDER"), "2");
+    }
+    /** @brief COUPLING_BLOWOUT_DURATION reads 24:00:00, an untouched write keeps it, an edit
+     *  lands as HH:MM:SS, and the option and a node's BLOWOUT_DURATION survive a save and
+     *  reopen as .inp and as .gpkg. */
+    void couplingBlowoutDurationSavesAndReopens()
+    {
+        const QDir out(QDir(qEnvironmentVariable("SWMMVIS_GUI_TEST_DATA", "."))
+                           .absoluteFilePath("output_blowout_duration"));
+        QVERIFY(QDir().mkpath(out.path()));
+        Engine engine;
+        QCOMPARE(engine.open(), 0);
+        SimOptionsContext context(engine.e, nullptr, nullptr, {});
+        TwoDPage page(context);
+        page.read();
+        auto *edit = page.findChild<QCustomTimespanEdit *>("couplingBlowoutEdit");
+        QVERIFY(edit);
+        QCOMPARE(option<QCustomTimespanEdit>(page, "COUPLING_BLOWOUT_DURATION"), edit);
+        QVERIFY(edit->isEnabled());
+        QCOMPARE(fractionalTimespanSeconds(edit), 86400.0);
+        page.write();
+        QCOMPARE(get(engine.e, "COUPLING_BLOWOUT_DURATION"), "24:00:00");
+        setFractionalTimespanSeconds(edit, 6 * 3600.0);
+        page.write();
+        QCOMPARE(get(engine.e, "COUPLING_BLOWOUT_DURATION"), "06:00:00");
+
+        const int j1 = swmm_node_index(engine.e, "J1");
+        QVERIFY(j1 >= 0);
+        QCOMPARE(swmm_node_set_2d_coupling_param(engine.e, j1, "BLOWOUT_DURATION", "12:00:00"), 0);
+        auto check = [&](SWMM_Engine e) {
+            QCOMPARE(get(e, "COUPLING_BLOWOUT_DURATION"), "06:00:00");
+            char value[64]{};
+            QCOMPARE(swmm_node_get_2d_coupling_param(e, swmm_node_index(e, "J1"),
+                                                     "BLOWOUT_DURATION", value, sizeof value),
+                     0);
+            QCOMPARE(QString::fromUtf8(value), "12:00:00");
+        };
+        const auto inp = out.filePath("blowout_roundtrip.inp");
+        QCOMPARE(swmm_model_write(engine.e, inp.toUtf8().constData()), 0);
+        Engine reopened;
+        QCOMPARE(reopened.open(inp), 0);
+        check(reopened.e);
+        const auto gpkg = out.filePath("blowout_roundtrip.gpkg");
+        QFile::remove(gpkg);
+        QCOMPARE(swmm_model_write_with_plugin(engine.e, gpkg.toUtf8().constData(),
+                                              "org.hydrocouple.openswmm.plugins.geopackage"),
+                 0);
+        Engine spatial;
+        QCOMPARE(spatial.open(gpkg), 0);
+        check(spatial.e);
+        SimOptionsContext spatialContext(spatial.e, nullptr, nullptr, {});
+        TwoDPage spatialPage(spatialContext);
+        spatialPage.read();
+        QCOMPARE(fractionalTimespanSeconds(
+                     spatialPage.findChild<QCustomTimespanEdit *>("couplingBlowoutEdit")),
+                 6 * 3600.0);
     }
     /** @brief LAZY_SOURCE_LANDING and INFIL_MEMORY read the engine defaults, write an edit
      *  and survive a save and reopen; both editors stay disabled on an engine without the keys. */

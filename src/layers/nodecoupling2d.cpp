@@ -33,7 +33,8 @@ const QStringList &paramKeys()
                                      QStringLiteral("LAW"),
                                      QStringLiteral("SPREAD"),
                                      QStringLiteral("TAILWATER_RELAX"),
-                                     QStringLiteral("H_EPS")};
+                                     QStringLiteral("H_EPS"),
+                                     QStringLiteral("BLOWOUT_DURATION")};
     return keys;
 }
 
@@ -94,6 +95,8 @@ QString keyLabel(const QString &key, const QString &lengthUnit, const QString &a
         return withUnit("2D Discharge Spread", lengthUnit);
     if (key == QLatin1String("TAILWATER_RELAX"))
         return text("2D Tailwater Relaxation (s)");
+    if (key == QLatin1String("BLOWOUT_DURATION"))
+        return text("2D Blowout Duration (h:mm:ss)");
     return {};
 }
 

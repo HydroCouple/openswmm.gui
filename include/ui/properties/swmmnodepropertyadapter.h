@@ -861,6 +861,15 @@ public slots:
      */
     [[nodiscard]] QString couplingHEps() const { return couplingParam(QStringLiteral("H_EPS")); }
     /**
+     * @brief Authored sealed-lid blowout duration as the engine formats it ("12:00:00"; "" = the
+     *        COUPLING_BLOWOUT_DURATION option, 24 h by default).
+     * @return Authored text or empty.
+     */
+    [[nodiscard]] QString couplingBlowoutDuration() const
+    {
+        return couplingParam(QStringLiteral("BLOWOUT_DURATION"));
+    }
+    /**
      * @brief Read authored outfall discharge spread distance in project length units as its original token.
      * @return Stored text, or empty for inherited/default/unreadable settings; does not format or evaluate the effective numeric default.
      */
@@ -972,6 +981,16 @@ public slots:
      * @details Uses setCouplingParam(), marks the row authored and submits a layer undoable edit or a direct engine write. Notifications force a reread even after refusal; no validation error is returned.
      */
     void setCouplingHEps(const QString &v) { setCouplingParam(QStringLiteral("H_EPS"), v); }
+    /**
+     * @brief Author how long a blown-out sealed lid stays open before it is capped again.
+     * @param[in] v Seconds or H:MM[:SS], at least 0 (0 never re-caps); blank restores the
+     *        COUPLING_BLOWOUT_DURATION option.
+     * @details Uses setCouplingParam(), like setCouplingHEps().
+     */
+    void setCouplingBlowoutDuration(const QString &v)
+    {
+        setCouplingParam(QStringLiteral("BLOWOUT_DURATION"), v);
+    }
     /**
      * @brief Author outfall discharge spread distance in project length units without changing the coupling structure type.
      * @param[in] v Numeric token in the documented units; trimmed empty text removes that explicit parameter.
@@ -1224,6 +1243,8 @@ class SWMMJunctionPropertyAdapter : public SWMMNodePropertyAdapter
     Q_PROPERTY(QString couplingCoi READ couplingCoi WRITE setCouplingCoi NOTIFY changed)
     Q_PROPERTY(QString couplingCoo READ couplingCoo WRITE setCouplingCoo NOTIFY changed)
     Q_PROPERTY(QString couplingHEps READ couplingHEps WRITE setCouplingHEps NOTIFY changed)
+    Q_PROPERTY(QString couplingBlowoutDuration READ couplingBlowoutDuration WRITE
+                   setCouplingBlowoutDuration NOTIFY changed)
     // Slice DB — read-only summary (no WRITE → QPropertyModel renders as
     // non-editable). Computed by engine at link-insert / post-run time.
     Q_PROPERTY(double crownElev READ crownElev NOTIFY changed)
@@ -1433,6 +1454,8 @@ class SWMMStoragePropertyAdapter : public SWMMNodePropertyAdapter
     Q_PROPERTY(QString couplingCoi READ couplingCoi WRITE setCouplingCoi NOTIFY changed)
     Q_PROPERTY(QString couplingCoo READ couplingCoo WRITE setCouplingCoo NOTIFY changed)
     Q_PROPERTY(QString couplingHEps READ couplingHEps WRITE setCouplingHEps NOTIFY changed)
+    Q_PROPERTY(QString couplingBlowoutDuration READ couplingBlowoutDuration WRITE
+                   setCouplingBlowoutDuration NOTIFY changed)
     // Slice AG.4 — storage geometry. The Shape combobox switches between a tabular
     // depth–area curve, the functional power-law form, and the four geometric shapes.
     // PropertiesPanel grays out the rows that don't apply to the live shape (curve vs.
@@ -1514,6 +1537,8 @@ class SWMMDividerPropertyAdapter : public SWMMNodePropertyAdapter
     Q_PROPERTY(QString couplingCoi READ couplingCoi WRITE setCouplingCoi NOTIFY changed)
     Q_PROPERTY(QString couplingCoo READ couplingCoo WRITE setCouplingCoo NOTIFY changed)
     Q_PROPERTY(QString couplingHEps READ couplingHEps WRITE setCouplingHEps NOTIFY changed)
+    Q_PROPERTY(QString couplingBlowoutDuration READ couplingBlowoutDuration WRITE
+                   setCouplingBlowoutDuration NOTIFY changed)
     // Slice DB — same read-only summary block.
     Q_PROPERTY(double crownElev READ crownElev NOTIFY changed)
     Q_PROPERTY(double fullVolume READ fullVolume NOTIFY changed)

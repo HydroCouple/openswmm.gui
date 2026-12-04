@@ -390,6 +390,7 @@ remapping those spatial connections.
 | **2D Orifice Coeff. In (Coi)** | Positive surface-to-sewer orifice coefficient override for WEIR_ORIFICE. | `COI` |
 | **2D Orifice Coeff. Out (Coo)** | Positive sewer-to-surface orifice coefficient override for WEIR_ORIFICE. | `COO` |
 | **2D Law Regularization Head** | Positive head, in project length units, below which the WEIR_ORIFICE square-root laws bend to a finite slope. Default 0.02 m, a field scale; scale it with the structure on a laboratory rig. | `H_EPS` |
+| **2D Blowout Duration (h:mm:ss)** | How long the lid of a sealed node (positive **Surcharge Depth**) stays blown out before it is capped again: seconds or H:MM:SS, 0 never re-caps. Blank uses **Lid blowout duration** under Simulation Options → 2D → Coupling (24:00:00 by default). See \ref manual_sealed_lids. | `BLOWOUT_DURATION` |
 | **2D Discharge Spread** | OUTFALL_2D discharge spread radius, in project length units; must be nonnegative. | `SPREAD` |
 | **2D Tailwater Relaxation (s)** | OUTFALL_2D tailwater relaxation time in seconds; must be nonnegative. Inactive for `FREE` boundaries; the stored value is retained when switching types. | `TAILWATER_RELAX` |
 
@@ -404,8 +405,8 @@ The **2D Coupling** group is contextual: it lists the coupleable switch, the
 structure and only the parameters that structure uses. A MANHOLE shows its
 diameter; GRATE, CURB and OPEN_STORAGE show the weir perimeter and opening
 area; every one of those structures shows the chamber area, lid fraction, crest
-policy, exchange law, coefficient preset, the four coefficients and the law
-regularization head; OUTFALL_2D shows the discharge spread and, for non-FREE
+policy, exchange law, coefficient preset, the four coefficients, the law
+regularization head and the blowout duration; OUTFALL_2D shows the discharge spread and, for non-FREE
 boundaries, the tailwater relaxation. Not coupleable hides every parameter
 row. A value authored for a row the structure does not use (for example a
 diameter kept in the input file from an earlier GRATE row) stays visible but
@@ -447,6 +448,34 @@ lower of the two. The legacy `ORIFICE` law instead uses the map row's Cd and are
 with a gate at the rim.
 
 \fig{14_coupling_exchange_regimes.png, Exchange discharge against head for the free weir; free orifice; submerged and surcharge regimes of a 1.2 m manhole; with the four crest policies}
+
+#### Sealed lids and blowouts {#manual_sealed_lids}
+
+A coupled MANHOLE, GRATE, CURB or OPEN_STORAGE node with a positive
+**Surcharge Depth** has a sealed lid. While the lid holds, the node behaves
+like a bolted cover: no water passes in either direction between the sewer
+and the 2D surface, and the node pressurizes up to its rim plus the
+surcharge depth. When the head reaches that level the lid blows out: the
+head drops to the rim, and from then on the node exchanges with the mesh at
+the rim, through the structure's law, and ponds on its 2D footprint like any
+open coupled node.
+
+The lid stays off for the node's **2D Blowout Duration**, or for **Lid
+blowout duration** under Simulation Options → 2D → Coupling when the node
+leaves it blank (24:00:00 by default; 0 keeps it off for the rest of the
+run). When that time runs out the lid closes, whatever the head: exchange
+with the mesh stops at once, water still ponded above the rim drains down
+the node rather than onto the mesh, and the lid seals again once the head is
+back at the rim. A closing lid whose head reaches the rim plus the surcharge
+depth blows out again, and the count goes up.
+
+A node with a zero **Surcharge Depth** has no lid and couples exactly as
+before. The status report lists every sealed node in a **Coupled Node
+Blowout Summary** (blowouts, first blowout, hours blown and the state at the
+end of the run), and the 2D results file carries each sealed node's state
+(sealed, blown out or closing) at every 2D reporting step.
+
+\figtodo{14_sealed_lid_timeline.png, A sealed lid holds to the rim plus the surcharge depth; blows out; couples at the rim; then closes when the blowout duration ends and seals once the head is back at the rim}
 
 ### Storage-node LID hydraulics
 

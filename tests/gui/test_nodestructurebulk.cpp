@@ -214,6 +214,7 @@ private slots:
                          : key == "LAW"               ? QVariant("WEIR_ORIFICE")
                          : key == "COEFFS"            ? QVariant("RUBINATO2017_LOWER")
                          : key == "LID_OPEN_FRACTION" ? QVariant("0.75")
+                         : key == "BLOWOUT_DURATION"  ? QVariant("12:00:00")
                                                       : QVariant("1.76543210987654");
             QTest::newRow(qPrintable(key)) << "node_2d_param_" + key << v;
         }

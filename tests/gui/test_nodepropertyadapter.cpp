@@ -226,6 +226,34 @@ private slots:
     }
 
     /**
+     * @brief Require the sealed-lid blowout duration to round-trip as the engine's clock text on
+     * junction, storage and divider adapters; blank restores the 2D option.
+     */
+    void couplingBlowoutDurationRoundTrips()
+    {
+        SWMM_Engine e = buildFixture();
+        QVERIFY(e);
+        SWMMJunctionPropertyAdapter j(e, QStringLiteral("J1"));
+        QVERIFY(j.couplingBlowoutDuration().isEmpty());
+        QVERIFY(j.metaObject()->indexOfProperty("couplingBlowoutDuration") >= 0);
+        QCOMPARE(j.displayLabelFor(QStringLiteral("couplingBlowoutDuration")),
+                 QStringLiteral("2D Blowout Duration (h:mm:ss)"));
+        j.setCouplingBlowoutDuration(QStringLiteral("6:30"));
+        QCOMPARE(j.couplingBlowoutDuration(), QStringLiteral("06:30:00"));
+        j.setCouplingBlowoutDuration(QStringLiteral("0"));
+        QCOMPARE(j.couplingBlowoutDuration(), QStringLiteral("00:00:00"));
+        j.setCouplingBlowoutDuration(QString());
+        QVERIFY(j.couplingBlowoutDuration().isEmpty());
+        QVERIFY(SWMMStoragePropertyAdapter::staticMetaObject.indexOfProperty(
+                    "couplingBlowoutDuration") >= 0);
+        QVERIFY(SWMMDividerPropertyAdapter::staticMetaObject.indexOfProperty(
+                    "couplingBlowoutDuration") >= 0);
+        QVERIFY(SWMMOutfallPropertyAdapter::staticMetaObject.indexOfProperty(
+                    "couplingBlowoutDuration") < 0);
+        swmm_engine_destroy(e);
+    }
+
+    /**
      * @brief Require every [2D_NODE_COUPLING] key to map to one Q_PROPERTY and back, and the
      * Properties labels to come from the table shared with the attribute table (the
      * structure row included), so both editors read the same.

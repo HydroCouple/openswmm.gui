@@ -2567,6 +2567,11 @@
       "_note": "Generated: python3 scripts/manual_diagrams.py regimes; the curves come from the exchange law mirrored in the script; no capture."
     },
     {
+      "name": "14_sealed_lid_timeline.png",
+      "lane": "human",
+      "_note": "Generated: python3 scripts/manual_diagrams.py timeline; a schematic of the engine's sealed / blown out / closing lid states; no capture."
+    },
+    {
       "name": "14_node_coupling_manhole.png",
       "lane": "live",
       "window": true,

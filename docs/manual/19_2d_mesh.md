@@ -913,6 +913,7 @@ All numeric values must be finite. Positive means strictly greater than zero.
 | Orifice coefficient in / `COI` | Positive surface-to-sewer coefficient. Explicit map Cd overrides it |
 | Orifice coefficient out / `COO` | Positive sewer-to-surface coefficient. Explicit map Cd overrides it |
 | Law regularization head / `H_EPS` | Positive head in project length units below which the `WEIR_ORIFICE` square-root laws bend to a finite slope. Default 0.02 m, a field scale; scale it with the structure on a laboratory rig |
+| Blowout duration / `BLOWOUT_DURATION` | How long the lid of a node with a positive surcharge depth stays blown out before it closes: seconds or `H:MM:SS`, 0 never closes it. Blank uses the `COUPLING_BLOWOUT_DURATION` option (24:00:00). Not offered on outfalls; see \ref manual_sealed_lids |
 | Discharge spread / `SPREAD` | Nonnegative radius in project length units, default 0. Positive discharge reaches the original receiving cells plus connected cells in the radius that are wet or no higher than the original footprint's highest bed; area weighted. Reverse flow uses the original donor reservations |
 | Tailwater relaxation / `TAILWATER_RELAX` | Inactive for FREE boundaries; the authored value is retained. For other outfall types: nonnegative seconds, default 0 (immediate feedback). Positive values smooth the cached surface tailwater with a bounded Δt/τ update. This affects timing; check timestep sensitivity. The ordinary outfall flap-gate setting controls reverse link flow |
 
@@ -930,9 +931,9 @@ interaction is required; model boundary types are not converted automatically.
 Junction, storage and divider tables carry every opening-law column, but only
 the cells a row's structure uses are editable: a manhole's diameter, an inlet's
 or open storage's perimeter and area, and the chamber, lid, crest, law,
-coefficient and regularization cells of every structure. The other cells read
-`—`, and a value typed or pasted there is refused with a message naming the
-structure. Choose the structure first, then enter its parameters. The node
+coefficient, regularization and blowout-duration cells of every structure.
+The other cells read `—`, and a value typed or pasted there is refused with a
+message naming the structure. Choose the structure first, then enter its parameters. The node
 Properties panel hides those rows instead. See @ref manual_attribute_tables for
 single-cell, selected-row and spreadsheet-block paste.
 

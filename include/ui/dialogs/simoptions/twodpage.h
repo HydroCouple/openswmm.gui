@@ -340,6 +340,7 @@ private:
     QDoubleSpinBox *m_couplingPondRelaxSpin = nullptr;
     QDoubleSpinBox *m_couplingRimBandSpin = nullptr; ///< minimum = "mode default"
     QComboBox *m_couplingEqualizeCombo = nullptr;
+    QCustomTimespanEdit *m_couplingBlowoutEdit = nullptr; ///< 0 = blown lids are never re-capped
     QComboBox *m_rainfall2DModeCombo = nullptr;
     QCheckBox *m_report2DBox = nullptr;
     QLineEdit *m_output2DFileEdit = nullptr;

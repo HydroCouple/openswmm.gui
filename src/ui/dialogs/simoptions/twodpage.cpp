@@ -536,6 +536,15 @@ void TwoDPage::buildUi()
            "exchange law. Off keeps the raw exchange."));
     coupForm->addRow(tr("Head equalization:"), m_couplingEqualizeCombo);
 
+    m_couplingBlowoutEdit = new QCustomTimespanEdit(coupGroup);
+    m_couplingBlowoutEdit->setObjectName(QStringLiteral("couplingBlowoutEdit"));
+    m_couplingBlowoutEdit->setToolTip(
+        tr("How long the lid of a sealed coupled node (SurDepth > 0) stays blown "
+           "out before it is capped again (COUPLING_BLOWOUT_DURATION). A node's "
+           "own 2D Blowout Duration overrides it; 0 never re-caps. Default 24 h."));
+    setFractionalTimespanSeconds(m_couplingBlowoutEdit, 86400.0);
+    coupForm->addRow(tr("Lid blowout duration:"), m_couplingBlowoutEdit);
+
     m_couplingSyncSpin = new QDoubleSpinBox(coupGroup);
     m_couplingSyncSpin->setRange(0.0, 60.0);
     m_couplingSyncSpin->setDecimals(1);
@@ -1154,6 +1163,8 @@ void TwoDPage::tagWidgets()
     tagOption(m_couplingPondRelaxSpin, "COUPLING_POND_RELAX");
     tagOption(m_couplingRimBandSpin, "COUPLING_RIM_BAND");
     tagOption(m_couplingEqualizeCombo, "COUPLING_EQUALIZE");
+    tagOption(m_couplingBlowoutEdit, "COUPLING_BLOWOUT_DURATION");
+    tagOption(m_couplingBlowoutEdit->findChild<QTimeEdit *>(), "COUPLING_BLOWOUT_DURATION");
     tagOption(m_rainfall2DModeCombo, "RAINFALL_MODE");
     tagOption(m_report2DBox, "REPORT_2D");
     tagOption(m_thetaSpin, "THETA");
@@ -1632,6 +1643,15 @@ void TwoDPage::read()
     }
     selectComboByData(m_couplingEqualizeCombo,
                       getExt("COUPLING_EQUALIZE", QStringLiteral("DEFAULT")));
+    {
+        // An engine that reports nothing for the key predates sealed lids.
+        const QString blowout = getExt("COUPLING_BLOWOUT_DURATION", QString());
+        m_couplingBlowoutEdit->setProperty("engineSupported", !blowout.isEmpty());
+        m_couplingBlowoutEdit->setEnabled(!blowout.isEmpty());
+        QSignalBlocker block(m_couplingBlowoutEdit);
+        setFractionalTimespanSeconds(m_couplingBlowoutEdit,
+                                     SOD::parsePreciseStepSeconds(blowout, 86400.0));
+    }
 
     // OUTPUT_FILE has no preferences default — blank means "auto-derive
     // <model>.2d.h5 at run time" (see SimulationRunner / run wiring).
@@ -1852,6 +1872,21 @@ int TwoDPage::write()
                        ? QStringLiteral("DEFAULT")
                        : QString::number(m_couplingRimBandSpin->value(), 'g', 17));
     writeIfChanged("COUPLING_EQUALIZE", m_couplingEqualizeCombo->currentData().toString());
+    if (m_couplingBlowoutEdit->property("engineSupported").toBool()) {
+        // The engine formats the key as HH:MM:SS; compare in seconds so an
+        // untouched value is not rewritten.
+        ctx_.recordWrittenKey("COUPLING_BLOWOUT_DURATION");
+        const double cur =
+            SOD::parsePreciseStepSeconds(getExt("COUPLING_BLOWOUT_DURATION"), 86400.0);
+        const double nv = SOD::parsePreciseStepSeconds(
+            ctx_.valueForWrite(
+                "COUPLING_BLOWOUT_DURATION",
+                QString::number(fractionalTimespanSeconds(m_couplingBlowoutEdit), 'g', 17), this,
+                true),
+            86400.0);
+        if (cur != nv && setExt("COUPLING_BLOWOUT_DURATION", QString::number(nv, 'g', 17)))
+            ++n;
+    }
     // Empty clears the key — InpWriter omits OUTPUT_FILE when unset and the
     // run wiring falls back to <model>.2d.h5.
     writeIfChanged("OUTPUT_FILE", m_output2DFileEdit->text().trimmed(), m_outputPage);

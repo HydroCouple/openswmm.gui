@@ -632,7 +632,8 @@ const QList<QPair<QString, QString>> kCouplingProperties = {
     {QStringLiteral("LAW"), QStringLiteral("couplingLaw")},
     {QStringLiteral("SPREAD"), QStringLiteral("couplingSpread")},
     {QStringLiteral("TAILWATER_RELAX"), QStringLiteral("couplingTailwaterRelax")},
-    {QStringLiteral("H_EPS"), QStringLiteral("couplingHEps")}};
+    {QStringLiteral("H_EPS"), QStringLiteral("couplingHEps")},
+    {QStringLiteral("BLOWOUT_DURATION"), QStringLiteral("couplingBlowoutDuration")}};
 } // namespace
 
 QString SWMMNodePropertyAdapter::couplingPropertyFor(const QString &key)

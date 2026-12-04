@@ -387,6 +387,48 @@ private slots:
         }
     }
 
+    // The sealed-lid blowout duration is a clock token on the exchange structures: the table
+    // shows the text (not a number), stores the engine's HH:MM:SS form, refuses a negative or
+    // malformed duration, blank restores the 2D option, and outfalls have no such column.
+    void blowoutDurationIsAClockTokenOnExchangeStructures()
+    {
+        Harness h;
+        QVERIFY(h.open());
+        SWMMAttributeTableModel table;
+        table.setSource(h.layer, SWMMModelLayer::CatJunctions);
+        table.setUndoStack(h.canvas->undoStack());
+        const auto idx = table.index(0, columnFor(table, "node_2d_param_BLOWOUT_DURATION"));
+        QVERIFY(idx.isValid());
+        QVERIFY(table.flags(idx) & Qt::ItemIsEditable);
+        QVERIFY(table.headerData(idx.column(), Qt::Horizontal)
+                    .toString()
+                    .startsWith(QStringLiteral("2D Blowout Duration (h:mm:ss)")));
+        QVERIFY(table.setData(idx, "12:00:00"));
+        QCOMPARE(h.state("J1").params.value("BLOWOUT_DURATION"), QString("12:00:00"));
+        QCOMPARE(table.data(idx).toString(), QString("12:00:00"));
+        QVERIFY(table.setData(idx, "5400"));
+        QCOMPARE(h.state("J1").params.value("BLOWOUT_DURATION"), QString("01:30:00"));
+        QVERIFY(table.setData(idx, "0"));
+        QCOMPARE(h.state("J1").params.value("BLOWOUT_DURATION"), QString("00:00:00"));
+        const auto kept = h.state("J1");
+        const int depth = h.canvas->undoStack()->count();
+        for (const char *bad : {"-1", "abc", "1:75", "12:00:00x"})
+            QVERIFY2(!table.setData(idx, bad), bad);
+        QCOMPARE(h.canvas->undoStack()->count(), depth);
+        QCOMPARE(h.state("J1"), kept);
+        QVERIFY(table.setData(idx, ""));
+        QVERIFY(!h.state("J1").params.contains("BLOWOUT_DURATION"));
+        h.canvas->undoStack()->undo();
+        QCOMPARE(h.state("J1"), kept);
+        table.setSource(h.layer, SWMMModelLayer::CatOutfalls);
+        QCOMPARE(columnFor(table, "node_2d_param_BLOWOUT_DURATION"), -1);
+        QVERIFY(!nodecoupling2d::keyApplies(nodecoupling2d::Outfall, "BLOWOUT_DURATION"));
+        QVERIFY(!nodecoupling2d::keyApplies(nodecoupling2d::None, "BLOWOUT_DURATION"));
+        for (const int type : {nodecoupling2d::Manhole, nodecoupling2d::Grate, nodecoupling2d::Curb,
+                               nodecoupling2d::Open})
+            QVERIFY(nodecoupling2d::keyApplies(type, "BLOWOUT_DURATION"));
+    }
+
     void pasteVisibleRowsAndBooleans()
     {
         Harness h;

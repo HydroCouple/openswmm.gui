@@ -218,8 +218,12 @@ Change one item in a copy, rerun and compare both domain ledgers:
 - Change one coupled vertex's **Coupling Cd** or **Coupling Area**. These
   affect exchange capacity; compare volume and timing instead of assuming a
   proportional peak-depth change.
-- Add a positive **Surcharge Depth** to J1. This changes the capped exchange
-  threshold; verify that the mesh bed and node rim still use the same datum.
+- Add a positive **Surcharge Depth** to J1. Its lid is then sealed: J1 neither
+  drains nor spills until its head reaches the rim plus that depth; then the
+  lid blows out and J1 couples at the rim for its **2D Blowout Duration** (see
+  \ref manual_sealed_lids). Compare the time of the first spill, and read the
+  **Coupled Node Blowout Summary** in the status report. Verify that the mesh
+  bed and node rim still use the same datum.
 - Select **None (no direct rainfall)**. The 48 m³ rainfall term disappears,
   while the external pipe inflow can still spill to the surface.
 - Enlarge C1/C2 and compare surcharge, exchange and outfall volume. Save each

@@ -9,10 +9,12 @@
 #include <openswmm/engine/openswmm_gw2d.h>
 #include <openswmm/engine/openswmm_infrastructure.h>
 #include <QPointer>
+#include <QRegularExpression>
 #include <QSet>
 #include <QUndoStack>
 #include <cmath>
 #include <cstring>
+#include <limits>
 #include <memory>
 #include <variant>
 namespace
@@ -127,6 +129,35 @@ struct NativeCoupling {
             rows << SWMM_NodeCoupling2DParam{keys[i].constData(), values[i].constData()};
     }
 };
+// BLOWOUT_DURATION as the engine reads it (seconds, H:MM or H:MM:SS, >= 0) and
+// writes it back ("12:00:00"), so a proposal compares equal to the reread state.
+bool durationToken(const QString &token, QString &canonical)
+{
+    bool ok = false;
+    double seconds = token.toDouble(&ok);
+    if (!ok) {
+        static const QRegularExpression clock(
+            QStringLiteral("^(\\d+):(\\d+)(?::(\\d+(?:\\.\\d*)?(?:[eE][+-]?\\d+)?))?$"));
+        const auto m = clock.match(token);
+        if (!m.hasMatch())
+            return false;
+        const double minutes = m.captured(2).toDouble(),
+                     secs = m.captured(3).isEmpty() ? 0.0 : m.captured(3).toDouble();
+        if (!(minutes < 60.0) || !(secs < 60.0))
+            return false;
+        seconds = m.captured(1).toDouble() * 3600.0 + minutes * 60.0 + secs;
+    }
+    if (!std::isfinite(seconds) || seconds < 0.0)
+        return false;
+    if (std::floor(seconds) != seconds || seconds >= double(std::numeric_limits<long>::max()))
+        canonical = QString::asprintf("%.17g", seconds);
+    else {
+        const long total = long(seconds);
+        canonical =
+            QString::asprintf("%02ld:%02ld:%02ld", total / 3600, (total % 3600) / 60, total % 60);
+    }
+    return true;
+}
 bool canonicalize(Coupling &s)
 {
     QMap<QString, QString> next;
@@ -136,7 +167,10 @@ bool canonicalize(Coupling &s)
             return false;
         if (key == "CREST" || key == "COEFFS" || key == "LAW")
             next[key] = token;
-        else {
+        else if (key == "BLOWOUT_DURATION") {
+            if (!durationToken(token, next[key]))
+                return false;
+        } else {
             bool ok = false;
             double number = token.toDouble(&ok);
             if (!ok || !std::isfinite(number))
