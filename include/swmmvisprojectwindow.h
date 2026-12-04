@@ -618,6 +618,13 @@ public:
  */
     [[nodiscard]] SWMM2DResultsLayer *active2DResultsLayer() const;
 
+    /*! Mark on every 2D mesh layer of the canvas the coupled nodes whose sealed lid is blown
+     *  out at the active 2D results layer's shown frame (a live run or a saved file); clears
+     *  the markers when there is no active layer or it has no sealed-lid nodes. Runs on
+     *  frame, source and active-layer changes; the live run handler calls it after each tick.
+     */
+    void refreshBlownOutLidMarkers();
+
     /*! Set the active 1D results layer. No-op if unchanged. Rejects a layer
      *  not currently on this window's canvas. Passing nullptr clears the
      *  selection (analysis tools then report "no results"). Emits
@@ -1324,6 +1331,7 @@ private:
     // without a dangling reference.
     QPointer<SWMMResultsLayer> mActiveResultsLayer;
     QPointer<SWMM2DResultsLayer> mActive2DResultsLayer;
+    QPointer<QObject> mLidMarkerBinding; ///< owns the connections to the active 2D layer
 
     // Terrain editing state (per-project, persisted to .oswp)
     GISRasterLayer *mActiveTerrain = nullptr;

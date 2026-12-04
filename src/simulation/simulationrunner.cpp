@@ -23,7 +23,9 @@
 #include <openswmm/engine/openswmm_model.h>
 #include <openswmm/engine/openswmm_callbacks.h>
 #include <openswmm/engine/openswmm_2d.h>
+#include <openswmm/engine/openswmm_nodes.h>
 #include <openswmm/engine/openswmm_snow2d.h>
+#include <algorithm>
 #include <cmath>
 
 #include "core/preferencesmanager.h"
@@ -1029,6 +1031,19 @@ void SimulationRunner::start()
             // (mesh::edgeSlot). Bulk buffers pulled from the engine are sized
             // twoD_n_tri * twoD_edge_stride.
             int twoD_edge_stride = 3;
+            // Sealed-lid nodes (a coupled node with a surcharge depth): every 1D node name,
+            // index-aligned with swmm_node_get_2d_lid_states_bulk, kept only when the model
+            // has at least one; each tick then reports which lids are blown out.
+            QStringList lidNodeNames;
+            if (twoD_active) {
+                const int nodeCount = swmm_node_count(eng);
+                std::vector<int> codes(std::size_t(std::max(nodeCount, 0)), 0);
+                if (nodeCount > 0 &&
+                    swmm_node_get_2d_lid_states_bulk(eng, codes.data(), nodeCount) == SWMM_OK &&
+                    std::any_of(codes.begin(), codes.end(), [](int c) { return c != 0; }))
+                    for (int i = 0; i < nodeCount; ++i)
+                        lidNodeNames.append(QString::fromUtf8(swmm_node_id(eng, i)));
+            }
             if (twoD_active) {
                 if (swmm_2d_cell_count(eng, &twoD_n_tri) != SWMM_OK)
                     swmm_2d_triangle_count(eng, &twoD_n_tri); // older engine
@@ -1430,6 +1445,26 @@ void SimulationRunner::start()
                                 [rawSelf, jobId, heads = std::move(heads), curQDT,
                                  curTSec]() mutable {
                                     emit rawSelf->twoDHeadsAvailable(jobId, heads, curQDT, curTSec);
+                                },
+                                Qt::QueuedConnection);
+                        }
+                    }
+
+                    // Blown-out sealed lids (state 2) for the map marker.
+                    if (!lidNodeNames.isEmpty()) {
+                        std::vector<int> codes(std::size_t(lidNodeNames.size()), 0);
+                        if (swmm_node_get_2d_lid_states_bulk(eng, codes.data(),
+                                                             int(lidNodeNames.size())) == SWMM_OK) {
+                            QStringList blown;
+                            for (int i = 0; i < lidNodeNames.size(); ++i)
+                                if (codes[std::size_t(i)] == 2)
+                                    blown.append(lidNodeNames[i]);
+                            QMetaObject::invokeMethod(
+                                rawSelf,
+                                [rawSelf, jobId, blown = std::move(blown), curQDT,
+                                 curTSec]() mutable {
+                                    emit rawSelf->twoDLidStatesAvailable(jobId, blown, curQDT,
+                                                                         curTSec);
                                 },
                                 Qt::QueuedConnection);
                         }

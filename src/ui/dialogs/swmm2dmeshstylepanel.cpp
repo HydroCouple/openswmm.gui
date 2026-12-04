@@ -1465,11 +1465,26 @@ QWidget *Swmm2DMeshStylePanel::buildCoupledNodeTab(QWidget *parent)
         auto *size = makeDSpin(symBox, 0.5, 40.0, 0.5, 1, st->markerSizePx(), tr(" px"));
         size->setAccessibleName(tr("Coupled marker size"));
         symForm->addRow(tr("Marker size:"), size);
+
+        auto *blownColor = new ColorButton(symBox);
+        blownColor->setObjectName(QStringLiteral("blownOutColorButton"));
+        blownColor->setAccessibleName(tr("Blown-out lid color"));
+        blownColor->setShowAlpha(true);
+        blownColor->setColor(st->blownOutColor());
+        symForm->addRow(tr("Blown-out lid color:"), blownColor);
+
+        auto *blownSize = makeDSpin(symBox, 0.5, 40.0, 0.5, 1, st->blownOutSizePx(), tr(" px"));
+        blownSize->setObjectName(QStringLiteral("blownOutSizeSpin"));
+        blownSize->setAccessibleName(tr("Blown-out lid marker size"));
+        symForm->addRow(tr("Blown-out lid size:"), blownSize);
         lay->addWidget(symBox);
 
         auto *note = new QLabel(tr("Marks 2D mesh vertices coupled to 1D SWMM nodes "
                                    "([2D_VERTEX_NODE_MAP]). Markers appear at the vertex zoom "
-                                   "threshold and take the first vertex row's shape."),
+                                   "threshold and take the first vertex row's shape. A node "
+                                   "whose sealed lid has blown out (a coupled node with a "
+                                   "surcharge depth) is marked at every zoom in the blown-out "
+                                   "color, live during a run and from the 2D results file."),
                                 page);
         note->setWordWrap(true);
         lay->addWidget(note);
@@ -1478,6 +1493,10 @@ QWidget *Swmm2DMeshStylePanel::buildCoupledNodeTab(QWidget *parent)
                 [st](const QColor &c) { st->setColor(c); });
         connect(size, qOverload<double>(&QDoubleSpinBox::valueChanged), this,
                 [st](double v) { st->setMarkerSizePx(v); });
+        connect(blownColor, &ColorButton::colorChanged, this,
+                [st](const QColor &c) { st->setBlownOutColor(c); });
+        connect(blownSize, qOverload<double>(&QDoubleSpinBox::valueChanged), this,
+                [st](double v) { st->setBlownOutSizePx(v); });
     }
     lay->addStretch();
     return page;

@@ -528,6 +528,23 @@ public:
      */
     bool readGroundwaterExchangeColumn(int column, std::vector<double> &cumulative) const;
 
+    /*!
+     * \brief Sealed-lid nodes of `coupling_node_lid_state` (the engine writes it whenever a
+     *        coupled node has a surcharge depth), in column order.
+     * \param[out] nodes  One 1D node name per column (the dataset's `node_names`).
+     * \param[out] frames Stored frame count (the 2D results time axis).
+     * \return False (lastError() set) when the dataset is absent or its names do not match
+     *         its columns.
+     */
+    bool readCouplingNodeLidNodes(QStringList &nodes, int &frames) const;
+    /*!
+     * \brief One frame of `coupling_node_lid_state`.
+     * \param frame       0-based frame index.
+     * \param[out] codes  Per sealed-lid node: 1 sealed, 2 blown out, 3 closing.
+     * \return False (lastError() set) for a missing dataset or an out-of-range frame.
+     */
+    bool readCouplingNodeLidStatesAt(int frame, std::vector<int> &codes) const;
+
     // ----- 2D heat budgets (saved runs; review G-07) ------------------------
 
     /*!

@@ -918,6 +918,24 @@ public:
      */
     bool clearMeshInfilDefault(const QString &tag);
 
+    // ----- Sealed-lid blowouts ---------------------------------------------
+    /*! \brief Mark the 1D nodes whose sealed lid is blown out at the shown time; the
+     *  Coupled Nodes pass draws them at every zoom.
+     * @param[in] nodes Names of the blown-out nodes; empty clears the markers.
+     * @param[in] sealedLids Whether the shown run or results file has sealed-lid nodes at all
+     *   (the Coupled Nodes legend lists the blown-out marker only then).
+     * @note Repaints when the set changes. Fed by the controller from the 2D results source
+     *   (live ticks and playback frames); does not touch the engine or the dirty flag.
+     */
+    void setBlownOutNodes(const QSet<QString> &nodes, bool sealedLids);
+    /*! @return Borrowed set last given to setBlownOutNodes(). */
+    [[nodiscard]] const QSet<QString> &blownOutNodes() const { return m_blownOutNodes; }
+    /*! \brief Scene positions of the blown-out markers: every vertex mapped to a blown-out
+     *  node, or for a node mapped only to cells the centroid of its first coupled cell.
+     * @return Owned points in scene coordinates; empty when no lid is blown out.
+     */
+    [[nodiscard]] QVector<QPointF> blownOutMarkerPoints() const;
+
     // ----- Selection highlighting (§V follow-up) ---------------------------
     /*! \brief Indices of mesh vertices currently selected for highlight
      *  rendering. Populated by the SelectionManager bridge (filtered to
@@ -1723,6 +1741,7 @@ private:
     // §V follow-up — selection highlight state. Drives the renderer's
     // selection-overlay pass (cyan dots / cyan edges).
     QSet<int> m_selVertices;
+    QSet<QString> m_blownOutNodes; ///< See setBlownOutNodes().
     QSet<int> m_selEdges;
     QSet<int> m_selTriangles;
 

@@ -1356,6 +1356,24 @@ categorical attribute, one row per visible category with its label.
 
 \figtodo{19_cell_fill_categories.png, An Infiltration Method row under Cells coloring the Bellinge mesh with its class table and the legend}
 
+#### Blown-out lids {#manual_blown_out_lids}
+
+A coupled node with a **Surcharge Depth** has a sealed lid (see
+\ref manual_sealed_lids). While its lid is blown out, the **Coupled Nodes**
+row marks the node with a larger marker in the **Blown-out lid color** (red by
+default): a diamond, or a triangle when the vertex markers are diamonds. The
+marker sits on the vertex mapped to the node, or for a node mapped only to
+cells on its first coupled cell, and it is drawn at every zoom. It follows the
+run while the simulation is going and the shown frame when you play back or
+step through the 2D results, and it goes away once the lid closes. Hiding the
+**Coupled Nodes** row hides it too.
+
+**Blown-out lid color** and **Blown-out lid size** sit on the **Coupled Nodes**
+row beside the coupled-marker settings. The legend lists a **Blown-out lid**
+entry while the shown results have sealed-lid nodes.
+
+\figtodo{19_blown_out_marker.png, The red blown-out marker on J_MH beside the orange coupled-vertex markers with the Blown-out lid entry in the legend}
+
 ### Saving
 
 | Choice | What the `.inp` carries |

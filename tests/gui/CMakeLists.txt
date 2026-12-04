@@ -4290,6 +4290,21 @@ swmmvis_link_full_app_deps(test_nodecoupling2d_edits)
 target_compile_definitions(test_nodecoupling2d_edits PRIVATE
     SWMMVIS_NODECOUPLING_OUTPUT_DIR="${CMAKE_SOURCE_DIR}/tests/output/nodecoupling2d_edits")
 
+# Sealed-lid blowout marker: Coupled Nodes style and legend, mesh-layer markers,
+# the 2D sidecar and live sources, the runner's per-tick lid states and the
+# project window's frame-follow. Runs the manual's coupling structures deck;
+# the run, its lid transitions and the rendered markers stay in the output dir.
+add_swmmvis_gui_test(test_coupled_node_blowout_marker
+    test_coupled_node_blowout_marker.cpp
+    ${SWMMVIS_TEST_SOURCES}
+    ${SWMMVIS_TEST_EXTRA_SOURCES}
+    ${CMAKE_SOURCE_DIR}/resources/swmmvis.qrc
+)
+swmmvis_link_full_app_deps(test_coupled_node_blowout_marker)
+target_compile_definitions(test_coupled_node_blowout_marker PRIVATE
+    SWMMVIS_BLOWOUT_OUTPUT_DIR="${CMAKE_SOURCE_DIR}/tests/gui/data/output_blowout_marker"
+    SWMMVIS_COUPLING_DECK="${CMAKE_SOURCE_DIR}/docs/manual/tutorials/models/coupling_structures.inp")
+
 # Remap 1D↔2D dialog: per-phase launch/refresh timings (timings.csv) and a
 # frozen dry-run baseline that speedups must reproduce. Default model is
 # examples/bellinge_2d; SWMMVIS_REMAP_TIMING_INP points it at any other.

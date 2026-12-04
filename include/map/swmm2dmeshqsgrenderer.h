@@ -253,6 +253,7 @@ private:
     quint64 m_lastAttrRev = ~quint64(0);
     quint64 m_lastBcRev = ~quint64(0);
     QSet<int> m_lastSelVerts;
+    QSet<QString> m_lastBlownOut; ///< blown-out lid set the markers were built for
     QSet<int> m_lastSelEdges;
     QSet<int> m_lastSelTris;
 

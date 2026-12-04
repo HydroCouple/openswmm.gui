@@ -11913,6 +11913,24 @@ void SWMMVis::runSimulationForGeneration(const QUuid &requestedSessionId,
                                      elapsedSec);
             });
 
+    // Per-tick blown-out sealed lids (models with a surcharge depth on a coupled node only):
+    // stored with the tick, and the map markers follow the shown frame.
+    connect(runner, &SimulationRunner::twoDLidStatesAvailable, this,
+            [self, pwGuard, attemptCurrent](int twoDJobId, QStringList blown, QDateTime simTime,
+                                            double elapsedSec) {
+                if (!self || !attemptCurrent())
+                    return;
+                auto it = self->mActive2DResultsLayers.constFind(twoDJobId);
+                if (it == self->mActive2DResultsLayers.constEnd() || !it.value())
+                    return;
+                auto *engineSrc = dynamic_cast<EngineMesh2DSource *>(it.value()->source());
+                if (!engineSrc)
+                    return;
+                engineSrc->pushBlownOutLids(std::move(blown), simTime, elapsedSec);
+                if (pwGuard)
+                    pwGuard->refreshBlownOutLidMarkers();
+            });
+
     connect(runner, &SimulationRunner::twoDVariablesAvailable, this,
             [self, attemptCurrent](int jobId, openswmmvis::io::Mesh2DLiveVariablesPtr frame, QDateTime simTime,
                    double elapsedSec) {

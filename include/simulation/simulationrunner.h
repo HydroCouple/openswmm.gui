@@ -393,6 +393,18 @@ signals:
      */
     void twoDHeadsAvailable(int jobId, QVector<float> heads, QDateTime simTime, double elapsedSec);
 
+    /**
+     * @brief Names of the 1D nodes whose sealed lid is blown out at this tick. Emitted only for
+     * a model with sealed-lid nodes (a coupled node with a surcharge depth), on the depth
+     * cadence and after twoDDepthsAvailable for the same tick.
+     * @param[in] jobId Run job identifier.
+     * @param[in] blownOut Blown-out node names; empty when every lid holds.
+     * @param[in] simTime Snapshot timestamp.
+     * @param[in] elapsedSec Accepted elapsed seconds for tick pairing.
+     */
+    void twoDLidStatesAvailable(int jobId, QStringList blownOut, QDateTime simTime,
+                                double elapsedSec);
+
     // Immutable groundwater species values and authoritative native units.
     /**
      * @brief Publish an immutable optional-process variable snapshot.

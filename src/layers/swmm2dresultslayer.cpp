@@ -1737,6 +1737,30 @@ void EngineMesh2DSource::pushHeads(std::vector<float> heads, QDateTime simTime, 
     enforceCap_();
 }
 
+void EngineMesh2DSource::pushBlownOutLids(QStringList blown, QDateTime simTime, double elapsedSec)
+{
+    has_lids_ = true;
+    // Same tick-pairing convention as pushHeads.
+    if (!history_.empty() && std::abs(history_.back().elapsed_sec - elapsedSec) < 1e-6) {
+        history_.back().blown_lids = std::move(blown);
+        return;
+    }
+    Tick t;
+    t.blown_lids = std::move(blown);
+    t.sim_time = simTime;
+    t.elapsed_sec = elapsedSec;
+    history_.emplace_back(std::move(t));
+    enforceCap_();
+}
+
+bool EngineMesh2DSource::readBlownOutLidsAt(int timeIdx, QStringList &blown)
+{
+    blown.clear();
+    if (timeIdx >= 0 && timeIdx < int(history_.size()))
+        blown = history_[std::size_t(timeIdx)].blown_lids;
+    return has_lids_;
+}
+
 void EngineMesh2DSource::setEnvelopes(std::vector<float> maxDepth, std::vector<float> maxVel)
 {
     env_max_depth_ = std::move(maxDepth);
@@ -2297,6 +2321,28 @@ bool HDF5Mesh2DSource::readEdgeFluxAt(int timeIdx, std::vector<float> &flux)
 bool HDF5Mesh2DSource::hasFaceField(const char *dataset) const
 {
     return reader_ && reader_->hasFaceField(dataset);
+}
+
+bool HDF5Mesh2DSource::readBlownOutLidsAt(int timeIdx, QStringList &blown)
+{
+    blown.clear();
+    if (!reader_)
+        return false;
+    if (lid_nodes_read_ != open_generation_) {
+        lid_nodes_read_ = open_generation_;
+        int frames = 0;
+        if (!reader_->readCouplingNodeLidNodes(lid_nodes_, frames))
+            lid_nodes_.clear();
+    }
+    if (lid_nodes_.isEmpty())
+        return false;
+    std::vector<int> codes;
+    if (reader_->readCouplingNodeLidStatesAt(timeIdx, codes) &&
+        int(codes.size()) == lid_nodes_.size())
+        for (int i = 0; i < lid_nodes_.size(); ++i)
+            if (codes[std::size_t(i)] == 2)
+                blown.append(lid_nodes_[i]);
+    return true;
 }
 
 bool HDF5Mesh2DSource::readFaceFieldAt(const char *dataset, int timeIdx, std::vector<float> &values)

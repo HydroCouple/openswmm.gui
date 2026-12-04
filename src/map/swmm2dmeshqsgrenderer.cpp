@@ -683,6 +683,7 @@ void SWMM2DMeshQSGRenderer::setLayer(SWMM2DMeshLayer *layer)
     m_lastAttrRev = ~quint64(0);
     m_lastBcRev = ~quint64(0);
     m_lastSelVerts.clear();
+    m_lastBlownOut.clear();
     m_lastSelEdges.clear();
     m_lastSelTris.clear();
     m_builtCoverage = QRectF();
@@ -1056,6 +1057,11 @@ QSGNode *SWMM2DMeshQSGRenderer::updatePaintNode(QSGNode *oldNode, UpdatePaintNod
     // Classify them explicitly so a selection-only update cannot consume them.
     if (m_layer->attrRevision() != m_lastAttrRev || m_layer->bcRevision() != m_lastBcRev)
         m_dirty.noteStyleChanged();
+    // Blown-out lid markers live in the static marker pass.
+    if (m_layer->blownOutNodes() != m_lastBlownOut) {
+        m_lastBlownOut = m_layer->blownOutNodes();
+        m_dirty.noteStyleChanged();
+    }
     const bool selChanged = m_layer->highlightedVertices() != m_lastSelVerts ||
                             m_layer->highlightedEdges() != m_lastSelEdges ||
                             m_layer->highlightedTriangles() != m_lastSelTris;
@@ -2408,6 +2414,24 @@ QSGNode *SWMM2DMeshQSGRenderer::updatePaintNode(QSGNode *oldNode, UpdatePaintNod
                                                            float(ny - oy), coupledR, coupledShape,
                                                            coupledUsed, Qt::transparent, 0.f);
                     ++visVertCount;
+                }
+            }
+            // Blown-out sealed lids: a handful of markers, drawn at every zoom (no vertex
+            // LOD gate) above the coupled markers, in their own color and shape with a
+            // light ring so they read over water.
+            if (coupledSub && coupledSub->isVisible() && coupledStyle) {
+                const QColor blownUsed =
+                    withOpacity(coupledStyle->blownOutColor(), coupledSub->opacity());
+                const QColor ring = withOpacity(QColor(255, 255, 255, 230), coupledSub->opacity());
+                const float blownR = float(coupledStyle->blownOutSizePx()) * 0.5f * invView;
+                const int blownShape =
+                    OpenSWMM::Render::CoupledNodeStyle::blownOutShape(coupledShape);
+                for (const QPointF &pt : m_layer->blownOutMarkerPoints()) {
+                    if (pt.x() < cullX0 || pt.x() > cullX1 || pt.y() < cullY0 || pt.y() > cullY1)
+                        continue;
+                    OpenSWMM::Render::appendMarkerGeometry(coupledVerts, float(pt.x() - ox),
+                                                           float(pt.y() - oy), blownR, blownShape,
+                                                           blownUsed, ring, 0.75f * invView);
                 }
             }
             uploadColoredVerts(coupledMarkNode, coupledVerts);

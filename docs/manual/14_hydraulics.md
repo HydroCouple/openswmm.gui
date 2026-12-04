@@ -473,9 +473,11 @@ A node with a zero **Surcharge Depth** has no lid and couples exactly as
 before. The status report lists every sealed node in a **Coupled Node
 Blowout Summary** (blowouts, first blowout, hours blown and the state at the
 end of the run), and the 2D results file carries each sealed node's state
-(sealed, blown out or closing) at every 2D reporting step.
+(sealed, blown out or closing) at every 2D reporting step. On the map a node
+whose lid is blown out carries a red marker, live during a run and when you
+play back the 2D results (see \ref manual_blown_out_lids).
 
-\figtodo{14_sealed_lid_timeline.png, A sealed lid holds to the rim plus the surcharge depth; blows out; couples at the rim; then closes when the blowout duration ends and seals once the head is back at the rim}
+\fig{14_sealed_lid_timeline.png, A sealed lid holds to the rim plus the surcharge depth; blows out; couples at the rim; then closes when the blowout duration ends and seals once the head is back at the rim}
 
 ### Storage-node LID hydraulics
 

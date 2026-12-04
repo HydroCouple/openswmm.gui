@@ -401,6 +401,20 @@ public:
         return false;
     }
 
+    /**
+     * \brief The 1D nodes whose sealed lid is blown out at a frame.
+     * @param[in] timeIdx Zero-based retained frame index.
+     * @param[out] blown Replaced with the blown-out node names (empty when none or unreadable).
+     * @return Whether the source has sealed-lid nodes at all (a coupled node with a surcharge
+     *   depth); false by default and for runs or files without them.
+     */
+    virtual bool readBlownOutLidsAt(int timeIdx, QStringList &blown)
+    {
+        (void)timeIdx;
+        blown.clear();
+        return false;
+    }
+
     /// True for velocity fields carried by the source, rather than reconstructed
     /// on demand from edge flux. Renderers prefer these authoritative values.
     virtual bool hasStoredVelocity() const
@@ -609,6 +623,21 @@ public:
      *   revision.
      */
     void pushHeads(std::vector<float> heads, QDateTime simTime, double elapsedSec);
+    /**
+     * @brief Record the blown-out sealed lids of a tick (same pairing as pushHeads()).
+     * @param[in] blown Names of the nodes whose lid is blown out at this tick.
+     * @param[in] simTime Timestamp stored for a new tick.
+     * @param[in] elapsedSec Seconds since simulation start; merges into the newest tick when
+     *   equal within 1e-6.
+     * @note Marks the source as having sealed-lid nodes. GUI-thread producer.
+     */
+    void pushBlownOutLids(QStringList blown, QDateTime simTime, double elapsedSec);
+    /**
+     * @param[in] timeIdx Zero-based retained tick index.
+     * @param[out] blown The tick's blown-out node names; empty out of range.
+     * @return Whether any tick reported sealed-lid states.
+     */
+    bool readBlownOutLidsAt(int timeIdx, QStringList &blown) override;
 
     // Immutable worker-captured variables, paired with the hydraulic tick.
     // Invalid shape/identity is refused without modifying the history.
@@ -939,6 +968,7 @@ private:
         std::vector<float> rainfall; ///< [tri] m/s; empty when engine lacks the rainfall bulk API.
         std::vector<float> rain_cum; ///< [tri] m³ cumulative; paired with rainfall.
         std::vector<float> heads;    ///< [tri] m water surface; empty when not pushed.
+        QStringList blown_lids;      ///< nodes whose sealed lid is blown out at this tick
         std::vector<float> velocity_x, velocity_y; ///< optional native SI m/s pair
         openswmmvis::io::Mesh2DLiveVariablesPtr variables;
         QDateTime sim_time;
@@ -950,6 +980,7 @@ private:
     QStringList live_variable_warnings_;
     bool has_rainfall_ = false;        ///< any tick carried rainfall
     bool has_heads_ = false;           ///< any tick carried heads
+    bool has_lids_ = false;            ///< any tick carried sealed-lid states
     bool has_flux_ = false;            ///< any tick carried flux
     bool has_velocity_ = false;        ///< any tick carried authoritative velocity
     std::vector<float> env_max_depth_; ///< see setEnvelopes (empty = none yet)
@@ -1153,6 +1184,12 @@ public:
      */
     bool hasFaceField(const char *dataset) const override;
     /**
+     * @param[in] timeIdx Zero-based frame index of `coupling_node_lid_state`.
+     * @param[out] blown The frame's blown-out node names; empty when unreadable.
+     * @return Whether the file has sealed-lid nodes (the dataset exists with named columns).
+     */
+    bool readBlownOutLidsAt(int timeIdx, QStringList &blown) override;
+    /**
      * @param[in] dataset Exact engine dataset identity; use hasFaceField() to probe capability.
      * @param[in] timeIdx Zero-based retained report/tick index.
      * @param[out] values Cell-ordered values in dataset SI units: rainfall m/s,cumulative rain
@@ -1196,6 +1233,8 @@ public:
 
 private:
     int open_generation_ = 0;
+    int lid_nodes_read_ = -1; ///< open_generation_ the lid node names were read for
+    QStringList lid_nodes_;   ///< `coupling_node_lid_state` columns; empty when absent
     mutable std::vector<double> cached_times_;
     QString path_;
     std::unique_ptr<openswmmvis::io::Mesh2DH5Reader> reader_;

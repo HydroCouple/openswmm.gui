@@ -1061,6 +1061,30 @@ public:
             }
         }
 
+        // Blown-out sealed lids: drawn at every zoom above the coupled markers (QSG parity).
+        if (coupledSub && coupledSub->isVisible()) {
+            const QVector<QPointF> blown = m_layer->blownOutMarkerPoints();
+            if (!blown.isEmpty()) {
+                const auto *style = coupledSub->coupledStyle();
+                const double scale = p->worldTransform().m11();
+                const double pxToScene = scale > 0.0 ? 1.0 / scale : 1.0;
+                const auto *firstVertex = m_layer->meshNodeSublayer();
+                const int coupledShape = firstVertex && firstVertex->nodeStyle()
+                                             ? int(firstVertex->nodeStyle()->shape())
+                                             : 0;
+                const auto shape = static_cast<OpenSWMM::Render::MarkerShape>(
+                    OpenSWMM::Render::CoupledNodeStyle::blownOutShape(coupledShape));
+                QPen ring(withOpacity(QColor(255, 255, 255, 230), coupledSub->opacity()));
+                ring.setCosmetic(true);
+                ring.setWidthF(1.5);
+                const QColor fill = withOpacity(style->blownOutColor(), coupledSub->opacity());
+                for (const QPointF &pt : blown)
+                    if (!haveExposed || exposed.contains(pt))
+                        OpenSWMM::Render::drawMarkerShape(
+                            p, shape, pt, style->blownOutSizePx() * pxToScene, fill, ring);
+            }
+        }
+
         // Direct cell couplings stay visible independently of terrain/vertex LOD.
         if (const auto *sub = m_layer->coupledCellSublayer(); sub && sub->isVisible()) {
             const auto *style = sub->coupledStyle();
@@ -3486,6 +3510,54 @@ bool SWMM2DMeshLayer::applyMeshEdgeConveyance(int triIdx, int edgeLocal, double 
     emit attributeChanged(mesh::MeshObjectRef::edge(m_sourcePath, triIdx, edgeLocal).name);
     emit repaintRequested();
     return true;
+}
+
+void SWMM2DMeshLayer::setBlownOutNodes(const QSet<QString> &nodes, bool sealedLids)
+{
+    if (m_coupledNodeSublayer)
+        m_coupledNodeSublayer->setSealedLidsPresent(sealedLids || !nodes.isEmpty());
+    if (m_blownOutNodes == nodes)
+        return;
+    m_blownOutNodes = nodes;
+    emit repaintRequested();
+}
+
+QVector<QPointF> SWMM2DMeshLayer::blownOutMarkerPoints() const
+{
+    QVector<QPointF> points;
+    if (m_blownOutNodes.isEmpty())
+        return points;
+    QSet<QString> marked;
+    const int n = int(std::min<qsizetype>(m_mesh.vertices.size(), m_sceneNodes.size()));
+    for (int i = 0; i < n; ++i) {
+        if (!m_sceneNodes[i].tagged)
+            continue;
+        const QString &node = m_mesh.vertices[i].coupledNode;
+        if (m_blownOutNodes.contains(node)) {
+            points.append(m_sceneNodes[i].pt);
+            marked.insert(node);
+        }
+    }
+    for (const auto &row : m_mesh.cellCouplings) {
+        if (marked.contains(row.nodeId) || !m_blownOutNodes.contains(row.nodeId) || row.tri < 0 ||
+            row.tri >= m_mesh.triangles.size())
+            continue;
+        const auto &cell = m_mesh.triangles[row.tri];
+        QPointF sum;
+        int count = 0;
+        for (int k = 0; k < cell.vertexCount(); ++k) {
+            const int v = cell.vertex(k);
+            if (v >= 0 && v < m_sceneNodes.size()) {
+                sum += m_sceneNodes[v].pt;
+                ++count;
+            }
+        }
+        if (count > 0) {
+            points.append(sum / count);
+            marked.insert(row.nodeId);
+        }
+    }
+    return points;
 }
 
 void SWMM2DMeshLayer::setHighlightedVertices(const QSet<int> &indices)

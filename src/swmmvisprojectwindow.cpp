@@ -717,7 +717,36 @@ SWMMVisProjectWindow::SWMMVisProjectWindow(OpenSWMMVisWorkspace *workspace, cons
     };
     connect(this, &SWMMVisProjectWindow::activeResultsLayerChanged, this, resultsChanged);
     connect(this, &SWMMVisProjectWindow::active2DResultsLayerChanged, this, resultsChanged);
+    // Sealed-lid blowout markers follow the active 2D results layer's shown frame.
+    connect(this, &SWMMVisProjectWindow::active2DResultsLayerChanged, this,
+            [this](SWMM2DResultsLayer *layer) {
+                delete mLidMarkerBinding.data();
+                mLidMarkerBinding = new QObject(this);
+                if (layer) {
+                    connect(layer, &SWMM2DResultsLayer::currentTimeChanged, mLidMarkerBinding,
+                            [this] { refreshBlownOutLidMarkers(); });
+                    connect(layer, &SWMM2DResultsLayer::sourceChanged, mLidMarkerBinding,
+                            [this] { refreshBlownOutLidMarkers(); });
+                }
+                refreshBlownOutLidMarkers();
+            });
+    connect(mCanvas, &MapCanvas::layerAdded, this, [this] { refreshBlownOutLidMarkers(); });
+    connect(mCanvas, &MapCanvas::layerRemoved, this, [this] { refreshBlownOutLidMarkers(); });
     new openswmmvis::ExtensionViewAccess(this);
+}
+
+void SWMMVisProjectWindow::refreshBlownOutLidMarkers()
+{
+    if (mClosing || !mCanvas)
+        return;
+    SWMM2DResultsLayer *results = active2DResultsLayer();
+    QStringList blown;
+    const bool lids = results && results->source() &&
+                      results->source()->readBlownOutLidsAt(results->currentTimeIndex(), blown);
+    const QSet<QString> nodes(blown.cbegin(), blown.cend());
+    for (OpenSWMMVisLayer *layer : mCanvas->layers())
+        if (auto *mesh = qobject_cast<SWMM2DMeshLayer *>(layer))
+            mesh->setBlownOutNodes(nodes, lids);
 }
 
 SWMMVisProjectWindow::~SWMMVisProjectWindow()

@@ -2162,6 +2162,71 @@ bool Mesh2DH5Reader::readGroundwaterExchangeColumn(int column,
     return true;
 }
 
+bool Mesh2DH5Reader::readCouplingNodeLidNodes(QStringList &nodes, int &frames) const
+{
+    const Hdf5Lock lock(hdf5Mutex());
+    nodes.clear();
+    frames = 0;
+    if (file_id_ < 0)
+        return setError_(QStringLiteral("Mesh2DH5Reader: not open"));
+    hid_t data = -1;
+    H5E_BEGIN_TRY
+    {
+        data = H5Dopen2(hid_t(file_id_), "coupling_node_lid_state", H5P_DEFAULT);
+    }
+    H5E_END_TRY;
+    DataSetGuard guard(data);
+    if (data < 0)
+        return setError_(QStringLiteral("coupling_node_lid_state is not in this file"));
+    std::vector<hsize_t> dims;
+    QString names;
+    QStringList parsed;
+    if (!datasetShape(data, dims) || dims.size() != 2 ||
+        !readStringAttr(data, "node_names", names) || !splitIdentities(names, parsed) ||
+        parsed.size() != int(dims[1]))
+        return setError_(QStringLiteral(
+            "coupling_node_lid_state: node names are missing or do not match the stored columns"));
+    nodes = parsed;
+    frames = int(dims[0]);
+    return true;
+}
+
+bool Mesh2DH5Reader::readCouplingNodeLidStatesAt(int frame, std::vector<int> &codes) const
+{
+    const Hdf5Lock lock(hdf5Mutex());
+    codes.clear();
+    if (file_id_ < 0)
+        return setError_(QStringLiteral("Mesh2DH5Reader: not open"));
+    hid_t data = -1;
+    H5E_BEGIN_TRY
+    {
+        data = H5Dopen2(hid_t(file_id_), "coupling_node_lid_state", H5P_DEFAULT);
+    }
+    H5E_END_TRY;
+    DataSetGuard guard(data);
+    std::vector<hsize_t> dims;
+    if (data < 0 || !datasetShape(data, dims) || dims.size() != 2 || frame < 0 ||
+        hsize_t(frame) >= dims[0])
+        return setError_(
+            QStringLiteral("coupling_node_lid_state frame %1 is unavailable").arg(frame));
+    std::vector<int> values(std::size_t(dims[1]), 0);
+    if (dims[1] > 0) {
+        DataSpaceGuard fileSpace(H5Dget_space(data));
+        const hsize_t offset[2] = {hsize_t(frame), 0};
+        const hsize_t count[2] = {1, dims[1]};
+        const hsize_t columns = dims[1];
+        DataSpaceGuard memory(H5Screate_simple(1, &columns, nullptr));
+        if (fileSpace.id < 0 || memory.id < 0 ||
+            H5Sselect_hyperslab(fileSpace.id, H5S_SELECT_SET, offset, nullptr, count, nullptr) <
+                0 ||
+            H5Dread(data, H5T_NATIVE_INT, memory.id, fileSpace.id, H5P_DEFAULT, values.data()) < 0)
+            return setError_(
+                QStringLiteral("cannot read coupling_node_lid_state frame %1").arg(frame));
+    }
+    codes.swap(values);
+    return true;
+}
+
 bool Mesh2DH5Reader::readHeatBudgetTerms(const char *dataset, QStringList &terms,
                                          QString &units) const
 {

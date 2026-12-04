@@ -2572,6 +2572,22 @@
       "_note": "Generated: python3 scripts/manual_diagrams.py timeline; a schematic of the engine's sealed / blown out / closing lid states; no capture."
     },
     {
+      "name": "19_blown_out_marker.png",
+      "lane": "live",
+      "window": true,
+      "show": [
+        "LegendDock"
+      ],
+      "hide": [
+        "dockWidgetAnalysisToolBox",
+        "dockWidgetSimulationStatus"
+      ],
+      "hostSize": "1600x1000",
+      "maxWidth": 1400,
+      "_model": "docs/manual/tutorials/models/coupling_structures.inp",
+      "_note": "Run the deck (J_MH blows out seconds into the pulse and stays blown for the 24 h default). With the 2D results shown, zoom to the plaza: J_MH carries the red blown-out diamond, the other coupled vertices the orange markers, and the legend's Coupled Nodes entry lists Blown-out lid."
+    },
+    {
       "name": "14_node_coupling_manhole.png",
       "lane": "live",
       "window": true,

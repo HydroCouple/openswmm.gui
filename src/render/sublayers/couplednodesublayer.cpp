@@ -23,11 +23,22 @@ void CoupledNodeStyle::setMarkerSizePx(double v)
     setDirty();
 }
 
+void CoupledNodeStyle::setBlownOutSizePx(double v)
+{
+    v = qBound(0.5, v, 40.0);
+    if (qFuzzyCompare(m_blownOutSizePx + 1.0, v + 1.0))
+        return;
+    m_blownOutSizePx = v;
+    setDirty();
+}
+
 QJsonObject CoupledNodeStyle::toJson() const
 {
     QJsonObject j;
     j[QStringLiteral("color")] = m_color.name(QColor::HexArgb);
     j[QStringLiteral("markerSizePx")] = m_markerSizePx;
+    j[QStringLiteral("blownOutColor")] = m_blownOutColor.name(QColor::HexArgb);
+    j[QStringLiteral("blownOutSizePx")] = m_blownOutSizePx;
     return j;
 }
 
@@ -41,6 +52,14 @@ void CoupledNodeStyle::fromJson(const QJsonObject &j)
     if (j.contains(QStringLiteral("markerSizePx")))
         m_markerSizePx =
             qBound(0.5, j.value(QStringLiteral("markerSizePx")).toDouble(m_markerSizePx), 40.0);
+    if (j.contains(QStringLiteral("blownOutColor"))) {
+        const QColor c(j.value(QStringLiteral("blownOutColor")).toString());
+        if (c.isValid())
+            m_blownOutColor = c;
+    }
+    if (j.contains(QStringLiteral("blownOutSizePx")))
+        m_blownOutSizePx =
+            qBound(0.5, j.value(QStringLiteral("blownOutSizePx")).toDouble(m_blownOutSizePx), 40.0);
     setDirty();
 }
 
@@ -55,6 +74,14 @@ void CoupledNodeSublayer::setVisible(bool v)
     if (m_visible == v)
         return;
     m_visible = v;
+    emit invalidated();
+}
+
+void CoupledNodeSublayer::setSealedLidsPresent(bool on)
+{
+    if (m_sealedLids == on)
+        return;
+    m_sealedLids = on;
     emit invalidated();
 }
 
@@ -79,7 +106,19 @@ QList<LegendSymbolItem> CoupledNodeSublayer::legendSymbolItems() const
     marker.props.insert(QStringLiteral("sizePx"), m_style->markerSizePx());
     item.symbol.layers.append(marker);
     item.symbol.opacity = m_opacity;
-    return {item};
+    if (!m_sealedLids)
+        return {item};
+
+    LegendSymbolItem blown;
+    blown.label = tr("Blown-out lid");
+    blown.sublayerId = m_id;
+    SymbolLayer glyph;
+    glyph.kind = SymbolLayerKind::SimpleMarker;
+    SymbolProps::writeColor(glyph.props, QStringLiteral("color"), m_style->blownOutColor());
+    glyph.props.insert(QStringLiteral("sizePx"), m_style->blownOutSizePx());
+    blown.symbol.layers.append(glyph);
+    blown.symbol.opacity = m_opacity;
+    return {item, blown};
 }
 
 QSGNode *CoupledNodeSublayer::buildOrUpdateNode(QSGNode *existing, const SublayerContext &ctx)
