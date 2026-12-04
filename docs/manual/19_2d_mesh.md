@@ -1272,29 +1272,35 @@ Runtime rain/quality, evaporation demand and paired infiltration also share the 
 
 ### Styling the mesh
 
-A mesh layer's appearance is edited in its style panel, which has one tab per
-sublayer: **Cell Fill**, **Elevation Bands**, **Elevation Isolines**, **Mesh
-Edges**, **Mesh Vertices**, **Boundary Conditions** and **Coupled Nodes**.
-Right-clicking a sublayer in the Layers panel and choosing **Edit Sublayer
-Style…** opens the matching tab directly. See \ref manual_styling.
+A mesh layer's appearance is edited in its style panel, laid out like the 2D
+results panel: a checklist of rows under **Vertices**, **Edges** and **Cells**,
+then a **Layer** group with **Display** and the fixed **Boundary Conditions**,
+**Coupled Nodes**, **Coupled Cells** and **Groundwater Markers** rows. Each row
+colors the mesh by one attribute and is a sublayer of its own in the Layers
+panel and the legend, with its own visibility, opacity and paint order.
+Right-clicking a row in the Layers panel and choosing **Properties…** opens the
+panel on that row. See \ref manual_styling.
 
-\fig{19_mesh_style_panel.png, The 2D mesh style panel showing the cell fill and isoline tabs}
+\fig{19_mesh_style_panel.png, The 2D mesh style panel on the Bed elevation row}
 
 #### Visualizing cell data
 
-The **Cell Fill** tab colors the mesh by any value column of the cell attribute
-table, the way the 2D results layer colors by a result variable. **Color by ▸
-Attribute** lists bed elevation first, then the table's columns in order: area,
-vertex count, tag, coupled node count, every per-cell parameter in the registry
-(Manning's n, initial depth, the infiltration method and its parameters, surface
-and snow parameters), and the ownership, infiltration-assignment and
-infiltration-destination columns. Parameters the engine does not write yet are
-listed too; their cells paint with the **No-data color** until it does.
+Under **Cells** the panel offers every value column of the cell attribute
+table, the way the 2D results layer offers its result fields: bed elevation
+first, then the table's columns in order: area, vertex count, tag, coupled node
+count, every per-cell parameter in the registry (Manning's n, initial depth,
+the infiltration method and its parameters, surface and snow parameters), and
+the ownership, infiltration-assignment and infiltration-destination columns.
+Parameters the engine does not write yet are listed too; their cells paint with
+the **No-data color** until it does. Checking an attribute adds a row that
+colors the cells by it; any number of rows can be shown at once, drawn
+bottom-up in the order of the list (drag a row in the Layers panel to change
+it), and **Remove** deletes the selected row.
 
-- **Numeric attributes** use the classification editor. Its ramp, class count,
-  method and custom range work as for the results layer, and **Auto-classify**
-  (quantile, natural breaks, standard deviation) samples the chosen attribute's
-  own values, not the bed elevation.
+- **Numeric attributes** use the classification editor on the row's **Fill**
+  tab. Its ramp, class count, method and custom range work as for the results
+  layer, and **Auto-classify** (quantile, natural breaks, standard deviation)
+  samples the row's attribute, not the bed elevation.
 - **Categorical attributes** (tag, vertex count, infiltration method and other
   enumerated parameters, ownership source, infiltration assignment and
   destination) show one row per category present in the mesh with a **Show**
@@ -1303,21 +1309,39 @@ listed too; their cells paint with the **No-data color** until it does.
   the cell labels, and the number of **Cells**. **Reset Colors** drops the
   picked colors. Unchecking **Show** leaves those cells unpainted, so the
   layers underneath show through.
-- **Each attribute remembers its own setup.** Switching from Manning's n to the
-  tag and back restores the Manning's classes; the per-attribute styles are
-  saved with the project and in exported `.swmm-style.json` files, and
-  **Cancel** in the style dialog reverts them together.
+- **Contours of any numeric attribute.** A row's **Filled contours** and
+  **Contour lines** tabs band and contour the same attribute, each with its own
+  classification: the cell values are area-weighted to the mesh vertices and
+  marched like the bed elevation, or, with **Interpolate band boundaries** off,
+  each cell is flat-filled with its own band. Contouring Manning's n over the
+  elevation fill is a Manning's n row with its fill off and its contour lines
+  on, above the Bed elevation row. Categorical rows cannot be contoured.
 - **Labels** draws the attribute's value (or the category label) at the center
   of every cell large enough to hold it, with **Decimals**, **Font size**,
   **Color** and a **Halo** for contrast. Labels disappear as you zoom out; at
   most a few hundred are drawn per view.
+- **Each row keeps its own setup.** The rows, their order and their styles are
+  saved with the project and in exported `.swmm-style.json` files, and
+  **Cancel** in the style dialog reverts them together, added rows included.
 
-The legend overlay and the Legend panel list the fill's classes (or a color
-ramp for a continuous attribute) and, for a categorical attribute, one row per
-visible category with its label. **Elevation Bands** and **Elevation Isolines**
-always follow the bed elevation.
+**Edges** and **Vertices** work the same way: check an edge attribute
+(boundary, length, terrain slope, conveyance, boundary-condition type, stage,
+flow, …) or a vertex attribute (elevation, marker, tag, coupled node, coupling
+coefficient and area) to color the wireframe or the markers by it, and scale
+the edge width or the marker size by a numeric attribute from the row's
+**Symbology** tab. The uniform **Mesh Edges** and **Mesh Vertices** rows keep
+the plain wireframe and markers; the slope emphasis of the edges lives on the
+uniform row.
 
-\figtodo{19_cell_fill_categories.png, The Cell Fill tab coloring the Bellinge mesh by infiltration method with the category table and the legend}
+Projects saved before this change carried **Elevation Bands** and **Elevation
+Isolines** as rows of their own. They open as the **Bed elevation** row's
+Filled contours and Contour lines displays, drawn at that row's opacity.
+
+The legend overlay and the Legend panel list every shown row: its classes (or
+a color ramp for a continuous attribute), its bands and contours, and, for a
+categorical attribute, one row per visible category with its label.
+
+\figtodo{19_cell_fill_categories.png, An Infiltration Method row under Cells coloring the Bellinge mesh with its class table and the legend}
 
 ### Saving
 

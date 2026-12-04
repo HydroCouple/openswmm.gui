@@ -796,12 +796,12 @@ void LayerStyleDialog::buildSymbologyTab()
         auto *panel = new Swmm2DResultsStylePanel(r2d, page);
         root->addWidget(panel, 1);
     } else if (auto *m2d = qobject_cast<SWMM2DMeshLayer *>(m_layer.data())) {
-        // Per-sublayer tabbed panel (Terrain Fill / Elevation Bands /
-        // Isolines / Mesh Edges / Mesh Vertices / Boundary Conditions /
-        // Coupled Nodes) — the mirror of the 2D results branch above.
-        // Replaces the combined "Mesh / TIN" form (MeshHillshadeEditor,
-        // retired). styleSubjects() still supplies the snapshot/undo
-        // coverage for the layer's hillshade props + every sublayer bag.
+        // Row tree (Vertices / Edges / Cells rows and offers, then the Layer
+        // group: Display and the fixed rows) beside the selected row's display
+        // tabs — the mirror of the 2D results branch above. Replaces the
+        // combined "Mesh / TIN" form (MeshHillshadeEditor, retired).
+        // styleSubjects() still supplies the snapshot/undo coverage for the
+        // layer's hillshade props + every sublayer bag.
         auto *panel = new Swmm2DMeshStylePanel(m2d, page);
         root->addWidget(panel, 1);
     } else if (qobject_cast<GISVectorLayer *>(m_layer.data())) {
@@ -1316,6 +1316,9 @@ void LayerStyleDialog::focusInitialSubject()
             m_tabs->setCurrentIndex(i);
             if (auto *results = m_tabs->widget(i)->findChild<Swmm2DResultsStylePanel *>())
                 if (results->focusResult(m_initialRoutingId))
+                    return;
+            if (auto *mesh = m_tabs->widget(i)->findChild<Swmm2DMeshStylePanel *>())
+                if (mesh->focusSublayer(m_initialRoutingId))
                     return;
             // Walk the inner QTabWidget if present.
             auto *inner = m_tabs->widget(i)->findChild<QTabWidget *>();

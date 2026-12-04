@@ -293,18 +293,40 @@ int bottomEdgeWidth(const QImage &image, QColor color)
             ++pixels;
     return pixels;
 }
-/** Mesh renderer child order: fill, bands, thin edges, wide edges, boundary walls, then one
- *  pass per non-Wall boundary condition type (the first is Normal Flow). */
-constexpr int kFirstBcPass = 5;
+/** Mesh renderer root child order (workplans/MESH_STYLE_ROWS_2026-12-03.md, Phase 4): the cell
+ *  rows' fills container, the edge rows container, boundary walls, then one pass per non-Wall
+ *  boundary condition type (the first is Normal Flow), the cell rows' contours container, the
+ *  vertex rows container, coupled markers, coupled cell fill / outline, groundwater markers,
+ *  the selection passes and the cell label container. */
+constexpr int kCellsUnderPass = 0;
+constexpr int kEdgeRowsPass = 1;
+constexpr int kFirstBcPass = 3;
+/** @brief Borrow the child at a position of a node's child list.
+ * @param[in] parent Nullable node; ownership is retained by its tree.
+ * @param[in] index Zero-based child position; negative values select the first child. */
+QSGNode *childAt(QSGNode *parent, int index)
+{
+    QSGNode *node = parent ? parent->firstChild() : nullptr;
+    while (node && index-- > 0)
+        node = node->nextSibling();
+    return node;
+}
 /** @brief Borrow a direct geometry child by render-pass position.
  * @param[in] root Nullable scene-graph root; ownership is retained by its tree.
  * @param[in] index Zero-based child position; negative values select the first child.
  * @return Borrowed geometry node, or nullptr for a missing root/child or a nongeometry child. */
 QSGGeometryNode *meshEdgePass(QSGNode *root, int index)
 {
-    QSGNode *node = root ? root->firstChild() : nullptr;
-    while (node && index-- > 0)
-        node = node->nextSibling();
+    QSGNode *node = childAt(root, index);
+    return node && node->type() == QSGNode::GeometryNodeType ? static_cast<QSGGeometryNode *>(node)
+                                                             : nullptr;
+}
+/** @brief Borrow a geometry node of one mesh style row: child \p childIndex of the row group at
+ *  \p rowIndex inside the root's container at \p containerIndex (a cell row's group holds tri,
+ *  isoband; an edge row's group holds thin, wide, colored). */
+QSGGeometryNode *rowPass(QSGNode *root, int containerIndex, int rowIndex, int childIndex)
+{
+    QSGNode *node = childAt(childAt(childAt(root, containerIndex), rowIndex), childIndex);
     return node && node->type() == QSGNode::GeometryNodeType ? static_cast<QSGGeometryNode *>(node)
                                                              : nullptr;
 }
@@ -1388,7 +1410,9 @@ private slots:
         std::unique_ptr<QSGTransformNode> root(
             static_cast<QSGTransformNode *>(renderer.updatePaintNode(nullptr, nullptr)));
         const auto color = [&root] {
-            const auto &v = meshEdgePass(root.get(), 0)->geometry()->vertexDataAsColoredPoint2D()[0];
+            const auto &v = rowPass(root.get(), kCellsUnderPass, 0, 0)
+                                ->geometry()
+                                ->vertexDataAsColoredPoint2D()[0];
             return QColor(v.r, v.g, v.b, v.a);
         };
         const auto before = color();
@@ -1396,8 +1420,10 @@ private slots:
         QVERIFY(layer.applyMeshTriangleMannings(0, .09));
         root.reset(static_cast<QSGTransformNode *>(renderer.updatePaintNode(root.release(), nullptr)));
         QVERIFY(color() != before);
-        // Vertex coupling uses attributeChanged without a per-cell revision.
-        constexpr int coupledPass = kFirstBcPass + OpenSWMM::Render::MeshBcStyle::kBcTypeCount - 1 + 3;
+        // Vertex coupling uses attributeChanged without a per-cell revision. The coupled
+        // markers follow the six BC passes, the contours container and the vertex rows container.
+        constexpr int coupledPass =
+            kFirstBcPass + OpenSWMM::Render::MeshBcStyle::kBcTypeCount - 1 + 2;
         QCOMPARE(meshEdgePass(root.get(), coupledPass)->geometry()->vertexCount(), 0);
         layer.setHighlightedVertices({0});
         QVERIFY(layer.applyMeshVertexCoupledNode(0, "J1"));
@@ -1440,7 +1466,7 @@ private slots:
         style->setLineWidthPx(4);
         std::unique_ptr<QSGTransformNode> root(
             static_cast<QSGTransformNode *>(renderer.updatePaintNode(nullptr, nullptr)));
-        auto *thin = meshEdgePass(root.get(), 2);
+        auto *thin = rowPass(root.get(), kEdgeRowsPass, 0, 0);
         QVERIFY(thin);
         QCOMPARE(static_cast<QSGFlatColorMaterial *>(thin->material())->color(), red);
         QVERIFY(qAbs(meshStrokeWidth(root.get(), thin) - 4) < .01);
@@ -1448,7 +1474,7 @@ private slots:
         style->setLineWidthPx(8);
         root.reset(
             static_cast<QSGTransformNode *>(renderer.updatePaintNode(root.release(), nullptr)));
-        thin = meshEdgePass(root.get(), 2);
+        thin = rowPass(root.get(), kEdgeRowsPass, 0, 0);
         QVERIFY(thin);
         QCOMPARE(static_cast<QSGFlatColorMaterial *>(thin->material())->color(), blue);
         QVERIFY(qAbs(meshStrokeWidth(root.get(), thin) - 8) < .01);
@@ -1460,7 +1486,7 @@ private slots:
         layer.setHighlightedEdges({0});
         root.reset(
             static_cast<QSGTransformNode *>(renderer.updatePaintNode(root.release(), nullptr)));
-        auto *wide = meshEdgePass(root.get(), 3);
+        auto *wide = rowPass(root.get(), kEdgeRowsPass, 0, 1);
         QVERIFY(wide);
         QCOMPARE(static_cast<QSGFlatColorMaterial *>(wide->material())->color(), red);
         QVERIFY(qAbs(meshStrokeWidth(root.get(), wide) - 12) < .01);

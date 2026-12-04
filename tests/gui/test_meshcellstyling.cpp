@@ -18,9 +18,10 @@
 #include "map/swmm2dmeshqsgrenderer.h"
 #include "mesh/meshresult.h"
 #include "render/classificationscheme.h"
-#include "render/meshcellattributes.h"
+#include "render/meshattributes.h"
 #include "render/sublayers/meshedgesublayer.h"
 #include "render/sublayers/meshfillsublayer.h"
+#include "render/sublayers/meshnodesublayer.h"
 #include "ui/dialogs/swmm2dmeshstylepanel.h"
 #include "ui/panels/meshattributetablemodel.h"
 #include "ui/panels/swmmattributetablemodel.h"
@@ -39,8 +40,10 @@
 #include <QSGSimpleTextureNode>
 #include <QSignalSpy>
 #include <QSpinBox>
-#include <QStackedWidget>
+#include <QStandardItemModel>
 #include <QTableWidget>
+#include <QTabWidget>
+#include <QTreeView>
 #include <QtTest>
 
 #include <cmath>
@@ -222,6 +225,35 @@ QString accessibleName(QWidget *w)
     auto *iface = QAccessible::queryAccessibleInterface(w);
     return iface ? iface->text(QAccessible::Name) : QString();
 }
+/** @return The panel's row-tree model. */
+QStandardItemModel *rowModel(QWidget &panel)
+{
+    auto *tree = panel.findChild<QTreeView *>("meshRowList");
+    return tree ? qobject_cast<QStandardItemModel *>(tree->model()) : nullptr;
+}
+/** @return The top-level heading named @p text, or null. */
+QStandardItem *headingNamed(QStandardItemModel *model, const QString &text)
+{
+    for (int r = 0; model && r < model->rowCount(); ++r)
+        if (model->item(r)->text() == text)
+            return model->item(r);
+    return nullptr;
+}
+/** @return The item with id @p id at any level, or null. */
+QStandardItem *itemWithId(QStandardItemModel *model, const QString &id)
+{
+    if (!model || model->rowCount() == 0)
+        return nullptr;
+    const auto hits = model->match(model->index(0, 0), Qt::UserRole, id, 1,
+                                   Qt::MatchExactly | Qt::MatchRecursive);
+    return hits.isEmpty() ? nullptr : model->itemFromIndex(hits.first());
+}
+/** @return The id of the selected tree item. */
+QString currentId(QWidget &panel)
+{
+    auto *tree = panel.findChild<QTreeView *>("meshRowList");
+    return tree ? tree->currentIndex().data(Qt::UserRole).toString() : QString();
+}
 
 } // namespace
 
@@ -239,7 +271,7 @@ private slots:
         const QList<openswmmvis::ColumnSpec> columns = model.columnSpecs();
         QVERIFY(!columns.isEmpty());
         int matched = 0;
-        for (const MeshCellAttribute &a : meshCellAttributes()) {
+        for (const MeshAttribute &a : meshCellAttributes()) {
             if (a.key == MeshFillStyle::kElevationKey)
                 continue;
             const QString key = QString::fromUtf8(a.key);
@@ -253,9 +285,9 @@ private slots:
         QVERIFY(matched >= 6);
         QCOMPARE(meshCellAttributes().first().key, QByteArray("elevation"));
         QVERIFY(meshCellAttribute("tag") &&
-                meshCellAttribute("tag")->kind == MeshCellAttribute::Kind::Category);
+                meshCellAttribute("tag")->kind == MeshAttribute::Kind::Category);
         QVERIFY(meshCellAttribute("mannings") &&
-                meshCellAttribute("mannings")->kind == MeshCellAttribute::Kind::Numeric);
+                meshCellAttribute("mannings")->kind == MeshAttribute::Kind::Numeric);
         QVERIFY(!meshCellAttribute("no.such.key"));
     }
 
@@ -473,76 +505,110 @@ private slots:
         window.close();
     }
 
-    /*! The Attribute combo offers the whole catalog, in order, keyed by the attribute key. */
-    void panel_comboListsCatalog()
+    /*! The Cells group lists the Bed elevation row checked, then every other catalog attribute
+     *  as an unchecked offer in catalog order; Edges and Vertices list their uniform rows and
+     *  their catalogs; the first cell row opens by default; there is no Add button. */
+    void panel_cellsGroupListsRowsThenOffers()
     {
         SWMM2DMeshLayer layer(squareMesh(), QStringLiteral("panel.2dm"));
         Swmm2DMeshStylePanel panel(&layer);
-        auto *attr = child<QComboBox>(panel, "meshFillAttribute");
-        QVERIFY(attr);
+        for (auto *button : panel.findChildren<QPushButton *>())
+            QVERIFY2(!button->text().contains(QStringLiteral("Add")), qPrintable(button->text()));
+        auto *model = rowModel(panel);
+        QVERIFY(model);
+        QCOMPARE(model->rowCount(), 4); // Vertices, Edges, Cells, Layer
+        auto *cells = headingNamed(model, QStringLiteral("Cells"));
+        QVERIFY(cells);
         const auto &catalog = meshCellAttributes();
-        QCOMPARE(attr->count(), int(catalog.size()));
-        for (int i = 0; i < attr->count(); ++i) {
-            QCOMPARE(attr->itemText(i), catalog[i].label);
-            QCOMPARE(attr->itemData(i).toString(), QString::fromUtf8(catalog[i].key));
+        QCOMPARE(cells->rowCount(), int(catalog.size())); // the row + the other attributes
+        QCOMPARE(cells->child(0)->data(Qt::UserRole).toString(), QStringLiteral("mesh.fill"));
+        QCOMPARE(cells->child(0)->checkState(), Qt::Checked);
+        QCOMPARE(cells->child(0)->toolTip(), QStringLiteral("elevation"));
+        int offerAt = 1;
+        for (const auto &a : catalog) {
+            if (a.key == "elevation")
+                continue;
+            auto *item = cells->child(offerAt++);
+            QCOMPARE(item->text(), a.label);
+            QCOMPARE(item->data(Qt::UserRole).toString(),
+                     QStringLiteral("offer:2:") + QString::fromUtf8(a.key));
+            QVERIFY(item->isCheckable());
+            QCOMPARE(item->checkState(), Qt::Unchecked);
         }
-        QCOMPARE(attr->currentData().toString(), QStringLiteral("elevation"));
-        QVERIFY(attr->findData(QStringLiteral("tag")) > 0);
-        QVERIFY(attr->findData(QStringLiteral("infil.method")) > 0);
+        QVERIFY(itemWithId(model, QStringLiteral("offer:2:tag")));
+        QVERIFY(itemWithId(model, QStringLiteral("offer:2:infil.method")));
+        auto *edges = headingNamed(model, QStringLiteral("Edges"));
+        QVERIFY(edges);
+        QCOMPARE(edges->child(0)->data(Qt::UserRole).toString(), QStringLiteral("mesh.edges"));
+        QCOMPARE(edges->rowCount(), 1 + int(meshEdgeAttributes().size()));
+        QVERIFY(!itemWithId(model, QStringLiteral("offer:1:"))); // the uniform row exists
+        auto *vertices = headingNamed(model, QStringLiteral("Vertices"));
+        QVERIFY(vertices);
+        QCOMPARE(vertices->child(0)->data(Qt::UserRole).toString(),
+                 QStringLiteral("mesh.vertices"));
+        QCOMPARE(vertices->rowCount(), 1 + int(meshVertexAttributes().size()));
+        QCOMPARE(currentId(panel), QStringLiteral("mesh.fill"));
+        QVERIFY(child<QTabWidget>(panel, "meshRowDisplayTabs"));
     }
 
-    /*! Numeric attributes show the classification editor; categorical ones the category table;
-     *  switching back restores the remembered classification. */
-    void panel_stackFollowsAttributeKind()
+    /*! A numeric row's page shows the classification editor with every display tab enabled; a
+     *  categorical offer adds a row whose page shows the category table and disables the two
+     *  contour tabs; the new row lists on top of its group. */
+    void panel_categoricalOfferOpensCategoryEditor()
     {
         SWMM2DMeshLayer layer(stripMesh(), QStringLiteral("stack.2dm"));
         Swmm2DMeshStylePanel panel(&layer);
-        panel.resize(560, 980);
-        auto *attr = child<QComboBox>(panel, "meshFillAttribute");
-        auto *classEditor = child<ClassificationEditor>(panel, "meshFillClassEditor");
-        auto *catEditor = child<MeshCategoryClassEditor>(panel, "meshFillCategoryEditor");
-        QVERIFY(attr && classEditor && catEditor);
-        auto *stack = qobject_cast<QStackedWidget *>(catEditor->parentWidget());
-        QVERIFY(stack);
-        QVERIFY2(stack->objectName().isEmpty(), "data-following stacks stay unnamed");
-        QCOMPARE(stack->currentWidget(), classEditor);
-
-        auto *st = layer.meshFillSublayer()->fillStyle();
-        attr->setCurrentIndex(attr->findData(QStringLiteral("mannings")));
-        QCOMPARE(st->colorByAttributeKey(), QByteArray("mannings"));
-        QCOMPARE(stack->currentWidget(), classEditor);
-        auto sc = st->scheme();
-        sc.setMode(ClassificationScheme::ClassMode::Classified);
-        sc.setClassCount(3);
-        st->setScheme(sc);
+        panel.resize(820, 900);
+        QCOMPARE(currentId(panel), QStringLiteral("mesh.fill"));
+        QVERIFY(child<ClassificationEditor>(panel, "meshFillClassEditor"));
+        QVERIFY(!child<MeshCategoryClassEditor>(panel, "meshFillCategoryEditor"));
+        auto *tabs = child<QTabWidget>(panel, "meshRowDisplayTabs");
+        QVERIFY(tabs);
+        QCOMPARE(tabs->count(), 4);
+        for (int i = 0; i < tabs->count(); ++i)
+            QVERIFY(tabs->isTabEnabled(i));
         panel.show();
         QVERIFY(QTest::qWaitForWindowExposed(&panel));
         panel.grab().save(outputDir() + "/panel_numeric.png");
 
-        attr->setCurrentIndex(attr->findData(QStringLiteral("tag")));
-        QCOMPARE(st->colorByAttributeKey(), QByteArray("tag"));
-        QCOMPARE(stack->currentWidget(), catEditor);
+        auto *tagOffer = itemWithId(rowModel(panel), QStringLiteral("offer:2:tag"));
+        QVERIFY(tagOffer);
+        tagOffer->setCheckState(Qt::Checked);
+        QTRY_COMPARE(layer.cellRows().size(), 2); // the add is queued
+        auto *tag = layer.cellRows().last();      // painted on top of the elevation row
+        QCOMPARE(tag->fillStyle()->colorByAttributeKey(), QByteArray("tag"));
+        QVERIFY(tag->fillStyle()->colorsByCategory());
+        QCOMPARE(currentId(panel), tag->id());
+        auto *catEditor = child<MeshCategoryClassEditor>(panel, "meshFillCategoryEditor");
+        QVERIFY(catEditor);
+        QVERIFY(!child<ClassificationEditor>(panel, "meshFillClassEditor"));
         QTRY_COMPARE(catEditor->table()->rowCount(), 2); // LAWN, PAD (coalesced refresh)
+        tabs = child<QTabWidget>(panel, "meshRowDisplayTabs");
+        QVERIFY(tabs);
+        QVERIFY(tabs->isTabEnabled(0) && tabs->isTabEnabled(3));
+        QVERIFY(!tabs->isTabEnabled(1) && !tabs->isTabEnabled(2));
+        auto *cells = headingNamed(rowModel(panel), QStringLiteral("Cells"));
+        QVERIFY(cells);
+        QCOMPARE(cells->child(0)->data(Qt::UserRole).toString(), tag->id());
+        QCOMPARE(cells->child(1)->data(Qt::UserRole).toString(), QStringLiteral("mesh.fill"));
+        QVERIFY(!itemWithId(rowModel(panel), QStringLiteral("offer:2:tag")));
         panel.grab().save(outputDir() + "/panel_categorical.png");
-
-        attr->setCurrentIndex(attr->findData(QStringLiteral("mannings")));
-        QCOMPARE(stack->currentWidget(), classEditor);
-        QCOMPARE(st->scheme().mode(), ClassificationScheme::ClassMode::Classified);
-        QCOMPARE(st->scheme().classCount(), 3);
     }
 
-    /*! Show, Color and Label cells, the palette combo and Reset write the style. */
+    /*! Show, Color and Label cells, the palette combo and Reset write the row's style; leaving
+     *  and returning to the row shows the overrides again. */
     void panel_categoryTableWritesOverrides()
     {
         SWMM2DMeshLayer layer(squareMesh(), QStringLiteral("cattable.2dm"));
+        auto *tag = layer.addCellSublayer("tag");
+        QVERIFY(tag);
         Swmm2DMeshStylePanel panel(&layer);
-        auto *attr = child<QComboBox>(panel, "meshFillAttribute");
+        QVERIFY(panel.focusSublayer(tag->id()));
         auto *table = child<QTableWidget>(panel, "meshFillCategoryTable");
         auto *palette = child<QComboBox>(panel, "meshFillCategoryPalette");
         auto *reset = child<QPushButton>(panel, "meshFillCategoryReset");
-        QVERIFY(attr && table && palette && reset);
-        auto *st = layer.meshFillSublayer()->fillStyle();
-        attr->setCurrentIndex(attr->findData(QStringLiteral("tag")));
+        QVERIFY(table && palette && reset);
+        auto *st = tag->fillStyle();
         QTRY_COMPARE(table->rowCount(), 2);
         using Col = MeshCategoryClassEditor;
         QCOMPARE(table->item(0, Col::ColValue)->text(), QStringLiteral("LAWN"));
@@ -578,19 +644,25 @@ private slots:
         QVERIFY(!st->categoryColorOverride(1).isValid());
         QCoreApplication::processEvents();
         QVERIFY(!reset->isEnabled());
-        // Overrides live with the attribute: a round trip through another key keeps them.
-        attr->setCurrentIndex(attr->findData(QStringLiteral("elevation")));
-        attr->setCurrentIndex(attr->findData(QStringLiteral("tag")));
-        QVERIFY(!st->categoryVisible(0));
-        QCOMPARE(st->categoryLabel(0, QStringLiteral("LAWN")), QStringLiteral("Grass"));
+        // Overrides live with the row: another row's page, then this one again, shows them.
+        QVERIFY(panel.focusSublayer(QStringLiteral("mesh.fill")));
+        QVERIFY(!child<QTableWidget>(panel, "meshFillCategoryTable"));
+        QVERIFY(panel.focusSublayer(tag->id()));
+        table = child<QTableWidget>(panel, "meshFillCategoryTable");
+        QVERIFY(table);
+        QTRY_COMPARE(table->rowCount(), 2);
+        QCOMPARE(table->item(0, Col::ColShow)->checkState(), Qt::Unchecked);
+        QCOMPARE(table->item(0, Col::ColLabel)->text(), QStringLiteral("Grass"));
         QCOMPARE(st->categoryPalette(), QStringLiteral("Plotly"));
     }
 
-    /*! The Labels group writes showLabels, decimals, font size, color and halo. */
+    /*! The Labels tab writes showLabels, decimals, font size, color and halo; the detail controls
+     *  are enabled only while labels show, and follow the style. */
     void panel_labelsGroupWritesProps()
     {
         SWMM2DMeshLayer layer(squareMesh(), QStringLiteral("labels-panel.2dm"));
         Swmm2DMeshStylePanel panel(&layer);
+        QVERIFY(panel.focusSublayer(QStringLiteral("mesh.fill")));
         auto *show = child<QCheckBox>(panel, "meshFillShowLabels");
         auto *decimals = child<QSpinBox>(panel, "meshFillLabelDecimals");
         auto *fontPt = child<QSpinBox>(panel, "meshFillLabelFontPt");
@@ -615,22 +687,53 @@ private slots:
         QVERIFY(!st->labelHalo());
         QCOMPARE(decimals->maximum(), 6);
         QCOMPARE(fontPt->minimum(), 6);
+        // Following: an edit elsewhere shows here.
+        st->setShowLabels(false);
+        QVERIFY(!show->isChecked());
+        QVERIFY(!decimals->isEnabled());
+        st->setLabelDecimals(2);
+        QCOMPARE(decimals->value(), 2);
     }
 
-    /*! Every new Cell Fill control carries an accessible name. */
+    /*! Every control of a row page carries an accessible name, as does every color button of
+     *  every page (test_stylecontrols covers the Boundary Conditions page). */
     void panel_controlsHaveAccessibleNames()
     {
         SWMM2DMeshLayer layer(squareMesh(), QStringLiteral("a11y.2dm"));
+        auto *tag = layer.addCellSublayer("tag");
+        auto *length = layer.addEdgeSublayer("Length");
+        auto *z = layer.addVertexSublayer("z");
+        QVERIFY(tag && length && z);
         Swmm2DMeshStylePanel panel(&layer);
-        for (const char *name :
-             {"meshFillAttribute", "meshFillNoDataColor", "meshFillCategoryTable",
-              "meshFillCategoryPalette", "meshFillCategoryReset", "meshFillShowLabels",
-              "meshFillLabelDecimals", "meshFillLabelFontPt", "meshFillLabelColor",
-              "meshFillLabelHalo"}) {
-            auto *w = child<QWidget>(panel, name);
-            QVERIFY2(w, name);
-            QVERIFY2(!accessibleName(w).isEmpty(), name);
-        }
+        const auto check = [&](const QString &id, std::initializer_list<const char *> names) {
+            QVERIFY2(panel.focusSublayer(id), qPrintable(id));
+            for (const char *name : names) {
+                auto *w = child<QWidget>(panel, name);
+                QVERIFY2(w, name);
+                QVERIFY2(!accessibleName(w).isEmpty(), name);
+            }
+            for (auto *button : panel.findChildren<ColorButton *>())
+                QVERIFY2(!accessibleName(button).isEmpty(), qPrintable(id));
+        };
+        check(QStringLiteral("mesh.fill"),
+              {"meshRowVisible", "meshRowOpacity", "meshFillShow", "meshFillNoDataColor",
+               "meshFillHillshadeStrength", "meshFilledContoursShow", "meshBandSmooth",
+               "meshContourLinesShow", "meshFillShowLabels", "meshFillLabelDecimals",
+               "meshFillLabelFontPt", "meshFillLabelColor", "meshFillLabelHalo"});
+        check(tag->id(),
+              {"meshFillCategoryTable", "meshFillCategoryPalette", "meshFillCategoryReset"});
+        check(QStringLiteral("mesh.edges"),
+              {"meshEdgeColor", "meshEdgeWidth", "meshEdgeDash", "meshEdgeWidthBy",
+               "meshEdgeWidthMin", "meshEdgeWidthMax", "meshEdgeUseSlope", "meshEdgeSlopeBreak",
+               "meshEdgeWideWidth", "meshEdgeWideColor"});
+        check(length->id(), {"meshEdgeNoDataColor"});
+        check(QStringLiteral("mesh.vertices"),
+              {"meshVertexColor", "meshVertexSize", "meshVertexShape", "meshVertexOutlineColor",
+               "meshVertexOutlineWidth", "meshVertexSizeBy", "meshVertexSizeMin",
+               "meshVertexSizeMax"});
+        check(z->id(), {"meshVertexNoDataColor"});
+        check(QStringLiteral("mesh.layer"), {"meshSunAzimuth", "meshSunAltitude", "meshSunZExag",
+                                             "meshSunMinLit", "meshEdgeZoom", "meshVertexZoom"});
     }
 };
 

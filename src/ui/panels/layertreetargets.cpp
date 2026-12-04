@@ -22,19 +22,22 @@ using T = LayerTypeOrdinal;
 
 /*! The mesh table a mesh sublayer row stands for, or -1 (no table).
  * @param[in] id Exact case-sensitive ISublayer ID, no trimming.
- * @return Vertices 0 for mesh.vertices,Edges 1 for mesh.edges/mesh.bc,Cells 2 for
- *   mesh.fill,otherwise -1. Unknown/coupled/contour IDs have no specific table; caller decides
- *   no-table versus all-export meaning. Pure mapping, no layer access.
+ * @return Vertices 0 for mesh.vertices and the mesh.vertex.* rows, Edges 1 for mesh.edges,
+ *   the mesh.edge.* rows and mesh.bc, Cells 2 for mesh.fill, the mesh.cell.* rows and
+ *   mesh.coupledCells, otherwise -1. Unknown / coupled-node IDs have no specific table; caller
+ *   decides no-table versus all-export meaning. Pure mapping, no layer access.
  */
 int meshTableForSublayer(const QString &id)
 {
-    if (id == QLatin1String("mesh.vertices"))
+    if (id == QLatin1String("mesh.vertices") || id.startsWith(QLatin1String("mesh.vertex.")))
         return static_cast<int>(MeshTable::Vertices);
-    if (id == QLatin1String("mesh.edges") || id == QLatin1String("mesh.bc"))
+    if (id == QLatin1String("mesh.edges") || id.startsWith(QLatin1String("mesh.edge.")) ||
+        id == QLatin1String("mesh.bc"))
         return static_cast<int>(MeshTable::Edges);
-    if (id == QLatin1String("mesh.fill") || id == QLatin1String("mesh.coupledCells"))
+    if (id == QLatin1String("mesh.fill") || id.startsWith(QLatin1String("mesh.cell.")) ||
+        id == QLatin1String("mesh.coupledCells"))
         return static_cast<int>(MeshTable::Cells);
-    return -1; // mesh.coupledNodes, mesh.contourBands, mesh.isolines
+    return -1; // mesh.coupledNodes
 }
 
 /**

@@ -8,6 +8,12 @@
  * (O(N) setBrush+drawPolygon calls) with a single GPU draw call per pass.
  * All color and width computations happen in CPU once per dirty frame and
  * are then stable across pans.
+ *
+ * Mesh style rows (workplans/MESH_STYLE_ROWS_2026-12-03.md, Phase 4): the
+ * layer owns any number of cell / edge / vertex rows, each one attribute
+ * drawn through its own style. The renderer keeps one scene-graph node group
+ * and one cache per row (keyed by the row id), reconciled with the layer's
+ * rows on every sync and ordered like SWMM2DMeshLayer::sublayers().
  * @copyright Copyright (c) 2026 Caleb Buahin. All rights reserved.
  * @license   GPL-3.0-or-later
  */
@@ -438,6 +444,164 @@ QImage rasteriseLabel(const QString &text, const QColor &color, double dpr, qrea
     return img;
 }
 
+/*! appendThickSeg for a per-vertex-color stream: the same butt-cap quad, every vertex carrying
+ *  the premultiplied color \p r,g,b,a (an edge row colored or sized by an attribute). */
+void appendThickSegColored(std::vector<QSGGeometry::ColoredPoint2D> &out, float ax, float ay,
+                           float bx, float by, float hw, quint8 r, quint8 g, quint8 b, quint8 a)
+{
+    const float dx = bx - ax, dy = by - ay;
+    const float len = std::sqrt(dx * dx + dy * dy);
+    if (len < 1e-9f)
+        return;
+    const float nx = -dy / len * hw, ny = dx / len * hw;
+    auto v = [&](float x, float y) {
+        QSGGeometry::ColoredPoint2D p;
+        p.set(x, y, r, g, b, a);
+        return p;
+    };
+    out.push_back(v(ax + nx, ay + ny));
+    out.push_back(v(bx + nx, by + ny));
+    out.push_back(v(ax - nx, ay - ny));
+    out.push_back(v(bx + nx, by + ny));
+    out.push_back(v(bx - nx, by - ny));
+    out.push_back(v(ax - nx, ay - ny));
+}
+
+/*! appendDashedThickSeg for a per-vertex-color stream (see appendThickSegColored). */
+void appendDashedThickSegColored(std::vector<QSGGeometry::ColoredPoint2D> &out, float ax, float ay,
+                                 float bx, float by, float hw, const QVector<qreal> &dash,
+                                 float unit, quint8 r, quint8 g, quint8 b, quint8 a)
+{
+    if (dash.isEmpty() || unit <= 0.f) {
+        appendThickSegColored(out, ax, ay, bx, by, hw, r, g, b, a);
+        return;
+    }
+    const float dx = bx - ax, dy = by - ay;
+    const float len = std::sqrt(dx * dx + dy * dy);
+    if (len < 1e-9f)
+        return;
+    float at = 0.f;
+    for (int part = 0; at < len; ++part) {
+        const float next =
+            std::min(len, at + std::max(1e-6f, float(dash[part % dash.size()]) * unit));
+        if (part % 2 == 0)
+            appendThickSegColored(out, ax + dx * (at / len), ay + dy * (at / len),
+                                  ax + dx * (next / len), ay + dy * (next / len), hw, r, g, b, a);
+        at = next;
+    }
+}
+
+/*! Delete every child of \p parent (texture-node label groups between frames). */
+void clearChildren(QSGNode *parent)
+{
+    while (auto *c = parent->firstChild()) {
+        parent->removeChildNode(c);
+        delete c;
+    }
+}
+
+/*! Order the children of \p parent like \p desired, moving only the nodes whose position
+ *  differs (results-renderer idiom: reattaching an unchanged node invalidates Qt's retained
+ *  batches). Every node in \p desired must already be a child of \p parent. */
+void reorderChildren(QSGNode *parent, const std::vector<QSGNode *> &desired)
+{
+    QSGNode *previous = nullptr;
+    for (auto *node : desired) {
+        auto *expected = previous ? previous->nextSibling() : parent->firstChild();
+        if (expected != node) {
+            parent->removeChildNode(node);
+            if (previous)
+                parent->insertChildNodeAfter(node, previous);
+            else
+                parent->prependChildNode(node);
+        }
+        previous = node;
+    }
+}
+
+/*! True when the scheme's class edges depend on the data (quantile / Jenks / standard
+ *  deviation), so the caller must supply samples to levelEdges(). */
+bool schemeNeedsSamples(const OpenSWMM::Render::ClassificationScheme &scheme)
+{
+    const auto m = scheme.method();
+    return m == OpenSWMM::Render::BinMethod::Quantile ||
+           m == OpenSWMM::Render::BinMethod::NaturalBreaks ||
+           m == OpenSWMM::Render::BinMethod::StdDev;
+}
+
+/*! Colors one attribute value through an AttributeColoredStyle (an edge or vertex row keyed
+ *  to an attribute): one palette color per category value, else the scheme's classified or
+ *  continuous color over the observed range. A value without data takes the no-data color;
+ *  a hidden category is not drawn. */
+struct AttributeColorer {
+    const OpenSWMM::Render::AttributeColoredStyle *style = nullptr;
+    bool category = false;
+    bool classified = false;
+    double lo = 0.0;
+    double hi = 1.0;
+    QVector<double> classEdges;
+    QColor noData;
+
+    /*! @return False when the value is not drawn (a hidden category). */
+    bool colorFor(float v, QColor &out) const
+    {
+        if (!std::isfinite(v)) {
+            out = noData;
+            return true;
+        }
+        if (category) {
+            const int c = int(std::lround(v));
+            if (!style->categoryVisible(c))
+                return false;
+            out = style->categoryColorForValue(c);
+            return true;
+        }
+        out = classified ? style->scheme().colorForClassified(double(v), classEdges)
+                         : style->scheme().colorForValue(double(v), lo, hi);
+        return true;
+    }
+};
+
+/*! Build an AttributeColorer over the attribute's observed range (\p hasRange false = no data:
+ *  0..1) with \p samples for a data-dependent classification. */
+AttributeColorer makeColorer(const OpenSWMM::Render::AttributeColoredStyle *style, bool hasRange,
+                             double lo, double hi, const QVector<double> &samples)
+{
+    AttributeColorer c;
+    c.style = style;
+    c.category = style->colorsByCategory();
+    c.noData = style->noDataColor();
+    c.lo = hasRange ? lo : 0.0;
+    c.hi = hasRange ? hi : 1.0;
+    if (!(c.hi > c.lo))
+        c.hi = c.lo + 1.0;
+    const auto &scheme = style->scheme();
+    c.classified = !c.category &&
+                   scheme.mode() == OpenSWMM::Render::ClassificationScheme::ClassMode::Classified;
+    if (c.classified)
+        c.classEdges = scheme.levelEdges(c.lo, c.hi, samples);
+    return c;
+}
+
+/*! Scales a width or marker size in logical pixels by an attribute: linear from \p minPx at the
+ *  observed minimum to \p maxPx at the maximum; a value without data keeps \p basePx. */
+struct AttributeScaler {
+    bool on = false;
+    const QVector<float> *vals = nullptr;
+    double lo = 0.0;
+    double hi = 1.0;
+    double minPx = 1.0;
+    double maxPx = 1.0;
+    double basePx = 1.0;
+
+    double px(int i) const
+    {
+        if (!on || !vals || i < 0 || i >= vals->size() || !std::isfinite((*vals)[i]))
+            return basePx;
+        const double t = (hi > lo) ? qBound(0.0, (double((*vals)[i]) - lo) / (hi - lo), 1.0) : 0.0;
+        return minPx + (maxPx - minPx) * t;
+    }
+};
 } // namespace
 
 // ---------------------------------------------------------------------------
@@ -456,14 +620,30 @@ void SWMM2DMeshQSGRenderer::clearLabelTextureCache()
 {
     // Queue destruction on each texture's owning thread. The host must keep
     // that thread/event processing alive until deferred deletion completes.
-    for (QSGTexture *t : std::as_const(m_labelTextureCache))
+    for (auto &rc : m_cellRowCaches) {
+        for (QSGTexture *t : std::as_const(rc.contourLabelTextures))
+            if (t)
+                t->deleteLater();
+        rc.contourLabelTextures.clear();
+        for (QSGTexture *t : std::as_const(rc.cellLabelTextures))
+            if (t)
+                t->deleteLater();
+        rc.cellLabelTextures.clear();
+    }
+}
+
+void SWMM2DMeshQSGRenderer::dropRowCache(const QString &rowId)
+{
+    auto it = m_cellRowCaches.find(rowId);
+    if (it == m_cellRowCaches.end())
+        return;
+    for (QSGTexture *t : std::as_const(it->contourLabelTextures))
         if (t)
             t->deleteLater();
-    m_labelTextureCache.clear();
-    for (QSGTexture *t : std::as_const(m_cellLabelTextureCache))
+    for (QSGTexture *t : std::as_const(it->cellLabelTextures))
         if (t)
             t->deleteLater();
-    m_cellLabelTextureCache.clear();
+    m_cellRowCaches.erase(it);
 }
 
 void SWMM2DMeshQSGRenderer::setLayer(SWMM2DMeshLayer *layer)
@@ -533,31 +713,34 @@ QSGNode *SWMM2DMeshQSGRenderer::updatePaintNode(QSGNode *oldNode, UpdatePaintNod
         return nullptr;
     }
 
-    // ---- Node tree, z-order bottom→top:
-    //        m_nodes.tri       (Pass 1: mesh fill — MeshFillSublayer)
-    //        m_nodes.isoband   (Pass 4: filled contour bands — ContourBandSublayer)
-    //        m_nodes.edgeThin  (Pass 2: thin wireframe — MeshEdgeSublayer)
-    //        m_nodes.edgeWide  (Pass 2: wide wireframe — slope emphasis)
-    //        m_nodes.edgeWall  (Pass 2: boundary Wall edges — MeshBcSublayer Wall color)
+    // ---- Node tree, z-order bottom→top (workplans/MESH_STYLE_ROWS_2026-12-03.md, Phase 4):
+    //        m_nodes.cellsUnder  one group per cell row, rows in sublayers() order:
+    //                            tri (Pass 1: fill) + isoband (Pass 4: filled contours)
+    //        m_nodes.edgeRows    one group per edge row: thin + wide (the legacy slope look)
+    //                            or colored (Pass 2: wireframe colored / sized by an attribute)
+    //        m_nodes.edgeWall    (Pass 2: boundary Wall edges — MeshBcSublayer Wall color)
     //        m_nodes.edgeBc[0..kBcOverlayCount-1]
-    //                          (Pass 2b: non-Wall BC edges — MeshBcSublayer)
-    //        m_nodes.contour   (Pass 3: isolines — IsolineSublayer)
-    //        m_nodes.contourLabels (Pass 3b: isoline labels)
-    //        m_nodes.nodeMark  (Pass 5: vertex markers — MeshNodeSublayer)
+    //                            (Pass 2b: non-Wall BC edges — MeshBcSublayer)
+    //        m_nodes.cellsOver   one group per cell row: contour (Pass 3: contour lines) +
+    //                            contourLabels (Pass 3b)
+    //        m_nodes.vertexRows  one node per vertex row (Pass 5: markers)
     //        m_nodes.coupledMark (Pass 5b: SWMM-coupled markers — CoupledNodeSublayer)
     //        m_nodes.coupledCellFill/Outline (direct node-to-cell footprints)
-    //        m_nodes.gwMark    (Pass 5c: groundwater markers — GroundwaterMarkerSublayer)
+    //        m_nodes.gwMark      (Pass 5c: groundwater markers — GroundwaterMarkerSublayer)
     //        m_nodes.selTri/selEdge/selVert (§V selection overlay — cyan)
-    //        m_nodes.cellLabels (Pass 3c: cell value labels — MeshFillStyle::showLabels;
-    //                          last so they read over markers and the selection tint)
+    //        m_nodes.cellLabels  one group per cell row (Pass 3c: cell value labels; last so
+    //                            they read over markers and the selection tint)
     //
     // Named member handles replace the old positional nextSibling() re-walk
     // (which silently static_cast a plain QSGNode to QSGGeometryNode on any
     // order drift). m_sceneRoot guards staleness: a different (or null) root
     // from the scene graph rebuilds the tree and the handles together.
     using OpenSWMM::Render::MeshBcStyle;
+    using OpenSWMM::Render::MeshEdgeSublayer;
+    using OpenSWMM::Render::MeshFillSublayer;
+    using OpenSWMM::Render::MeshNodeSublayer;
 
-    // Wall (type 0) is carried by the thin/wide pair, so only the six
+    // Wall (type 0) is carried by the edge rows, so only the six
     // non-Wall types need their own node.
     constexpr int kBcOverlayCount = MeshBcStyle::kBcTypeCount - 1;
 
@@ -575,18 +758,14 @@ QSGNode *SWMM2DMeshQSGRenderer::updatePaintNode(QSGNode *oldNode, UpdatePaintNod
         delete oldNode;
         m_dirty.noteLayerChanged();
         root = new QSGTransformNode();
-        m_nodes = SceneNodes{};
-        m_nodes.tri = makeColoredNode();
-        m_nodes.isoband = makeColoredNode(); // per-vertex color for band fill
-        m_nodes.edgeThin = makeFlatNode(QColor(0, 0, 0, 130));
-        m_nodes.edgeWide = makeFlatNode(QColor(0, 0, 0, 210));
+        m_nodes = SceneNodes{}; // the row groups died with the old tree; the caches did not
+        m_nodes.cellsUnder = new QSGNode();
+        m_nodes.edgeRows = new QSGNode();
         m_nodes.edgeWall = makeFlatNode(QColor(0, 0, 0, 0));
         for (int i = 0; i < kBcOverlayCount; ++i)
             m_nodes.edgeBc[i] = makeFlatNode(QColor(0, 0, 0, 0));
-        m_nodes.contour = makeFlatNode(QColor(0x1a, 0x1a, 0x1a, 200));
-        m_nodes.contourLabels = new QSGNode(); // parent for QSGSimpleTextureNode labels
-        m_nodes.cellLabels = new QSGNode();    // parent for the cell value labels
-        m_nodes.nodeMark = makeColoredNode();
+        m_nodes.cellsOver = new QSGNode();
+        m_nodes.vertexRows = new QSGNode();
         m_nodes.coupledMark = makeColoredNode();
         m_nodes.coupledCellFill = makeFlatNode(Qt::transparent);
         m_nodes.coupledCellOutline = makeFlatNode(Qt::transparent);
@@ -594,16 +773,14 @@ QSGNode *SWMM2DMeshQSGRenderer::updatePaintNode(QSGNode *oldNode, UpdatePaintNod
         m_nodes.selTri = makeFlatNode(kSelTriColor);
         m_nodes.selEdge = makeFlatNode(kSelEdgeColor);
         m_nodes.selVert = makeFlatNode(kSelVertColor);
-        root->appendChildNode(m_nodes.tri);
-        root->appendChildNode(m_nodes.isoband);
-        root->appendChildNode(m_nodes.edgeThin);
-        root->appendChildNode(m_nodes.edgeWide);
+        m_nodes.cellLabels = new QSGNode();
+        root->appendChildNode(m_nodes.cellsUnder);
+        root->appendChildNode(m_nodes.edgeRows);
         root->appendChildNode(m_nodes.edgeWall);
         for (int i = 0; i < kBcOverlayCount; ++i)
             root->appendChildNode(m_nodes.edgeBc[i]);
-        root->appendChildNode(m_nodes.contour);
-        root->appendChildNode(m_nodes.contourLabels);
-        root->appendChildNode(m_nodes.nodeMark);
+        root->appendChildNode(m_nodes.cellsOver);
+        root->appendChildNode(m_nodes.vertexRows);
         root->appendChildNode(m_nodes.coupledMark);
         root->appendChildNode(m_nodes.coupledCellFill);
         root->appendChildNode(m_nodes.coupledCellOutline);
@@ -617,16 +794,126 @@ QSGNode *SWMM2DMeshQSGRenderer::updatePaintNode(QSGNode *oldNode, UpdatePaintNod
         m_sceneRoot = root;
     }
 
-    QSGGeometryNode *triNode = m_nodes.tri;
-    QSGGeometryNode *isobandNode = m_nodes.isoband;
-    QSGGeometryNode *edgeThinNode = m_nodes.edgeThin;
-    QSGGeometryNode *edgeWideNode = m_nodes.edgeWide;
+    // ---- Row groups: reconcile with the layer's rows ------------------------
+    // The 2D results idiom (SWMM2DResultsQSGRenderer::syncSublayerOrder): one
+    // node group per cell / edge / vertex row, created on first sight, pruned
+    // with the row (its label textures released once its nodes are gone) and
+    // ordered inside each container like sublayers() — the first row at the
+    // bottom, as the Layers panel shows it.
+    const QList<MeshFillSublayer *> cellRows = m_layer->cellRows();
+    const QList<MeshEdgeSublayer *> edgeRowList = m_layer->edgeRows();
+    const QList<MeshNodeSublayer *> vertexRowList = m_layer->vertexRows();
+    bool rowsChanged = false;
+    {
+        QSet<QString> cellIds, edgeIds, vertexIds;
+        std::vector<QSGNode *> underOrder, overOrder, labelOrder, edgeOrder, vertexOrder;
+        for (auto *sub : m_layer->sublayers()) {
+            if (auto *cell = qobject_cast<MeshFillSublayer *>(sub)) {
+                cellIds.insert(cell->id());
+                auto it = m_nodes.cellRows.find(cell->id());
+                if (it == m_nodes.cellRows.end()) {
+                    CellRowNodes rn;
+                    rn.under = new QSGNode();
+                    rn.tri = makeColoredNode();
+                    rn.isoband = makeColoredNode(); // per-vertex color for band fill
+                    rn.under->appendChildNode(rn.tri);
+                    rn.under->appendChildNode(rn.isoband);
+                    rn.over = new QSGNode();
+                    rn.contour = makeFlatNode(QColor(0x1a, 0x1a, 0x1a, 200));
+                    rn.contourLabels = new QSGNode(); // parent for QSGSimpleTextureNode labels
+                    rn.over->appendChildNode(rn.contour);
+                    rn.over->appendChildNode(rn.contourLabels);
+                    rn.labels = new QSGNode(); // parent for the cell value labels
+                    m_nodes.cellsUnder->appendChildNode(rn.under);
+                    m_nodes.cellsOver->appendChildNode(rn.over);
+                    m_nodes.cellLabels->appendChildNode(rn.labels);
+                    it = m_nodes.cellRows.insert(cell->id(), rn);
+                    rowsChanged = true;
+                }
+                underOrder.push_back(it->under);
+                overOrder.push_back(it->over);
+                labelOrder.push_back(it->labels);
+            } else if (auto *edge = qobject_cast<MeshEdgeSublayer *>(sub)) {
+                edgeIds.insert(edge->id());
+                auto it = m_nodes.edgeRowNodes.find(edge->id());
+                if (it == m_nodes.edgeRowNodes.end()) {
+                    EdgeRowNodes en;
+                    en.group = new QSGNode();
+                    en.thin = makeFlatNode(QColor(0, 0, 0, 130));
+                    en.wide = makeFlatNode(QColor(0, 0, 0, 210));
+                    en.colored = makeColoredNode();
+                    en.group->appendChildNode(en.thin);
+                    en.group->appendChildNode(en.wide);
+                    en.group->appendChildNode(en.colored);
+                    m_nodes.edgeRows->appendChildNode(en.group);
+                    it = m_nodes.edgeRowNodes.insert(edge->id(), en);
+                    rowsChanged = true;
+                }
+                edgeOrder.push_back(it->group);
+            } else if (auto *vertex = qobject_cast<MeshNodeSublayer *>(sub)) {
+                vertexIds.insert(vertex->id());
+                auto it = m_nodes.vertexRowNodes.find(vertex->id());
+                if (it == m_nodes.vertexRowNodes.end()) {
+                    auto *node = makeColoredNode();
+                    m_nodes.vertexRows->appendChildNode(node);
+                    it = m_nodes.vertexRowNodes.insert(vertex->id(), node);
+                    rowsChanged = true;
+                }
+                vertexOrder.push_back(it.value());
+            }
+        }
+        const auto drop = [](QSGNode *node) {
+            if (!node)
+                return;
+            if (node->parent())
+                node->parent()->removeChildNode(node);
+            delete node;
+        };
+        for (auto it = m_nodes.cellRows.begin(); it != m_nodes.cellRows.end();) {
+            if (cellIds.contains(it.key())) {
+                ++it;
+                continue;
+            }
+            drop(it->under);
+            drop(it->over);
+            drop(it->labels);
+            it = m_nodes.cellRows.erase(it);
+            rowsChanged = true;
+        }
+        for (auto it = m_nodes.edgeRowNodes.begin(); it != m_nodes.edgeRowNodes.end();) {
+            if (edgeIds.contains(it.key())) {
+                ++it;
+                continue;
+            }
+            drop(it->group);
+            it = m_nodes.edgeRowNodes.erase(it);
+            rowsChanged = true;
+        }
+        for (auto it = m_nodes.vertexRowNodes.begin(); it != m_nodes.vertexRowNodes.end();) {
+            if (vertexIds.contains(it.key())) {
+                ++it;
+                continue;
+            }
+            drop(it.value());
+            it = m_nodes.vertexRowNodes.erase(it);
+            rowsChanged = true;
+        }
+        // The caches of removed rows: no node references their textures any more.
+        QStringList staleCaches;
+        for (auto it = m_cellRowCaches.cbegin(); it != m_cellRowCaches.cend(); ++it)
+            if (!cellIds.contains(it.key()))
+                staleCaches << it.key();
+        for (const QString &id : staleCaches)
+            dropRowCache(id);
+        reorderChildren(m_nodes.cellsUnder, underOrder);
+        reorderChildren(m_nodes.cellsOver, overOrder);
+        reorderChildren(m_nodes.cellLabels, labelOrder);
+        reorderChildren(m_nodes.edgeRows, edgeOrder);
+        reorderChildren(m_nodes.vertexRows, vertexOrder);
+    }
+
     QSGGeometryNode *edgeWallNode = m_nodes.edgeWall;
     QSGGeometryNode **edgeBcNode = m_nodes.edgeBc;
-    QSGGeometryNode *contourNode = m_nodes.contour;
-    QSGNode *contourLabels = m_nodes.contourLabels;
-    QSGNode *cellLabels = m_nodes.cellLabels;
-    QSGGeometryNode *nodeMarkNode = m_nodes.nodeMark;
     QSGGeometryNode *coupledMarkNode = m_nodes.coupledMark;
     QSGGeometryNode *gwMarkNode = m_nodes.gwMark;
     QSGGeometryNode *selTriNode = m_nodes.selTri;
@@ -667,19 +954,23 @@ QSGNode *SWMM2DMeshQSGRenderer::updatePaintNode(QSGNode *oldNode, UpdatePaintNod
                               bbx.bottom() < viewY0 || bbx.top() > viewY1)) {
             const std::vector<QSGGeometry::ColoredPoint2D> empty_c;
             const std::vector<QSGGeometry::Point2D> empty_p;
-            uploadColoredVerts(triNode, empty_c);
-            uploadColoredVerts(isobandNode, empty_c);
-            uploadFlatVerts(edgeThinNode, empty_p);
-            uploadFlatVerts(edgeWideNode, empty_p);
+            for (auto &rn : m_nodes.cellRows) {
+                uploadColoredVerts(rn.tri, empty_c);
+                uploadColoredVerts(rn.isoband, empty_c);
+                uploadFlatVerts(rn.contour, empty_p);
+                clearChildren(rn.contourLabels);
+                clearChildren(rn.labels);
+            }
+            for (auto &en : m_nodes.edgeRowNodes) {
+                uploadFlatVerts(en.thin, empty_p);
+                uploadFlatVerts(en.wide, empty_p);
+                uploadColoredVerts(en.colored, empty_c);
+            }
+            for (auto *node : std::as_const(m_nodes.vertexRowNodes))
+                uploadColoredVerts(node, empty_c);
             uploadFlatVerts(edgeWallNode, empty_p);
             for (int i = 0; i < kBcOverlayCount; ++i)
                 uploadFlatVerts(edgeBcNode[i], empty_p);
-            uploadFlatVerts(contourNode, empty_p);
-            while (auto *c = contourLabels->firstChild()) {
-                contourLabels->removeChildNode(c);
-                delete c;
-            }
-            uploadColoredVerts(nodeMarkNode, empty_c);
             uploadColoredVerts(coupledMarkNode, empty_c);
             uploadFlatVerts(m_nodes.coupledCellFill, empty_p);
             uploadFlatVerts(m_nodes.coupledCellOutline, empty_p);
@@ -703,13 +994,21 @@ QSGNode *SWMM2DMeshQSGRenderer::updatePaintNode(QSGNode *oldNode, UpdatePaintNod
 
     const QRectF &bb = m_layer->m_sceneBBox;
 
-    const auto *fillSub = m_layer->meshFillSublayer();
-    const auto *edgeSub = m_layer->meshEdgeSublayer();
-    const auto *nodeSub = m_layer->meshNodeSublayer();
-    const auto *bandSub = m_layer->contourBandSublayer();
-    const auto *isoSub = m_layer->isolineSublayer();
     const auto *bcSub = m_layer->meshBcSublayer();
     const auto *coupledSub = m_layer->coupledNodeSublayer();
+    // The LOD intents come from any visible row: a cell row carries its fill, filled contours
+    // and contour lines as toggles of one style; edge and vertex rows are wanted when shown.
+    bool anyFill = false, anyIsolines = false, anyEdgeRow = false, anyVertexRow = false;
+    for (const auto *row : cellRows) {
+        if (!row->isVisible())
+            continue;
+        anyFill = anyFill || row->fillStyle()->fill();
+        anyIsolines = anyIsolines || row->fillStyle()->isolines();
+    }
+    for (const auto *row : edgeRowList)
+        anyEdgeRow = anyEdgeRow || row->isVisible();
+    for (const auto *row : vertexRowList)
+        anyVertexRow = anyVertexRow || row->isVisible();
 
     Qsg2DLodInputs li;
     li.viewportWidthPx = width();
@@ -723,13 +1022,12 @@ QSGNode *SWMM2DMeshQSGRenderer::updatePaintNode(QSGNode *oldNode, UpdatePaintNod
         li.visibleFraction =
             (li.meshBBoxArea > 0.0) ? (vis.width() * vis.height()) / li.meshBBoxArea : 1.0;
     }
-    li.wantFill = !fillSub || fillSub->isVisible();
-    li.wantEdges = edgeSub && edgeSub->isVisible();
+    li.wantFill = anyFill;
+    li.wantEdges = anyEdgeRow;
     // Coupled-node markers share the vertex-marker LOD gate, so either
     // sublayer being on must keep the marker pass wanted.
-    li.wantVertexMarkers =
-        (nodeSub && nodeSub->isVisible()) || (coupledSub && coupledSub->isVisible());
-    li.wantContours = isoSub && isoSub->isVisible();
+    li.wantVertexMarkers = anyVertexRow || (coupledSub && coupledSub->isVisible());
+    li.wantContours = anyIsolines;
     li.wantContourLabels = li.wantContours;
     li.wantVelocity = false; // terrain mesh has no velocity pass
     li.haveSelection = !m_layer->highlightedVertices().isEmpty() ||
@@ -773,8 +1071,10 @@ QSGNode *SWMM2DMeshQSGRenderer::updatePaintNode(QSGNode *oldNode, UpdatePaintNod
                                          /*timeChanged=*/false, lodKeyChanged, insideCoverage);
 
     // Per-pass rebuild verdicts: everything except the selection overlay is
-    // static terrain content (no Data domain on the mesh layer).
-    const bool rebuildStatic = bits & (D::Geometry | D::Style | D::Lod);
+    // static terrain content (no Data domain on the mesh layer). A row that
+    // appeared or vanished this frame always rebuilds the static content so
+    // its fresh nodes get geometry.
+    const bool rebuildStatic = (bits & (D::Geometry | D::Style | D::Lod)) || rowsChanged;
     const bool rebuildSel = bits & (D::Geometry | D::Selection | D::Lod);
 
     const bool statsOn = Qsg2DRenderStats::loggingEnabled();
@@ -829,24 +1129,13 @@ QSGNode *SWMM2DMeshQSGRenderer::updatePaintNode(QSGNode *oldNode, UpdatePaintNod
         const double zMax = m_layer->m_zMax;
         const float maxSlope = m_layer->m_maxSlope;
 
-        const auto *fillStyle = fillSub ? fillSub->fillStyle() : nullptr;
-        const auto *edgeStyle = edgeSub ? edgeSub->edgeStyle() : nullptr;
-        const auto *nodeStyle = nodeSub ? nodeSub->nodeStyle() : nullptr;
-        const auto *bandStyle = bandSub ? bandSub->bandStyle() : nullptr;
-        const auto *isoStyle = isoSub ? isoSub->isolineStyle() : nullptr;
         const auto *bcStyle = bcSub ? bcSub->bcStyle() : nullptr;
         const auto *coupledStyle = coupledSub ? coupledSub->coupledStyle() : nullptr;
 
-        // Slice Z.6a — build Z.6 typed specs from the legacy sublayer
-        // styles once at the top of the rebuild. Every pass below
-        // reads from the specs instead of the style getters; the spec
-        // values exactly reproduce the historic defaults so visual
-        // output is unchanged.
+        // Slice Z.6a — the hillshade spec and the legacy terrain ramp are
+        // shared by every cell row; a row's own strength only keys its cache.
         using OpenSWMM::Render::RasterColorRampSymbolLayerSpec;
         using OpenSWMM::Render::HillshadeSymbolLayerSpec;
-        using OpenSWMM::Render::ContourSymbolLayerSpec;
-        using OpenSWMM::Render::MeshEdgeSymbolLayerSpec;
-        using OpenSWMM::Render::MeshNodeSymbolLayerSpec;
 
         RasterColorRampSymbolLayerSpec rampSpec;
         rampSpec.ramp = legacyElevationRamp();
@@ -856,30 +1145,6 @@ QSGNode *SWMM2DMeshQSGRenderer::updatePaintNode(QSGNode *oldNode, UpdatePaintNod
         hillSpec.altitudeDeg = m_layer->hillshadeAltitude();
         hillSpec.zExaggeration = m_layer->hillshadeZExag();
         hillSpec.shadowFloor = m_layer->hillshadeMinLit();
-        hillSpec.strength = fillStyle ? fillStyle->hillshadeStrength() : 0.5;
-
-        MeshEdgeSymbolLayerSpec edgeSpec;
-        edgeSpec.color = edgeStyle ? edgeStyle->color() : QColor(0, 0, 0, 130);
-        edgeSpec.width = edgeStyle ? edgeStyle->lineWidthPx() : 0.35;
-        edgeSpec.useSlopeDrivenWidth = edgeStyle ? edgeStyle->useSlopeDrivenWidth() : true;
-        edgeSpec.slopeBreak = edgeStyle ? edgeStyle->slopeBreak() : 0.35;
-        edgeSpec.wideWidthPx = edgeStyle ? edgeStyle->wideWidthPx() : 0.9;
-        edgeSpec.wideColor = edgeStyle ? edgeStyle->wideColor() : QColor(0, 0, 0, 210);
-
-        // Slice US.3 — the band/iso passes read class edges + colors from
-        // the sublayer ClassificationScheme, so only the line-symbology
-        // spec remains.
-        ContourSymbolLayerSpec isoSpec;
-        isoSpec.mode = OpenSWMM::Render::ContourMode::Lines;
-        isoSpec.lineColor = isoStyle ? isoStyle->color() : QColor(10, 10, 10, 220);
-        isoSpec.lineWidthPx = isoStyle ? isoStyle->lineWidthPx() : 1.0;
-        isoSpec.labelEveryN = (isoStyle && isoStyle->labels()) ? 1 : 0;
-
-        MeshNodeSymbolLayerSpec nodeSpec;
-        nodeSpec.marker.fillColor = nodeStyle ? nodeStyle->color() : QColor(40, 40, 40, 220);
-        nodeSpec.marker.sizePx = nodeStyle ? nodeStyle->markerSizePx() : 3.0;
-        nodeSpec.marker.shape =
-            static_cast<OpenSWMM::Render::MarkerShape>(nodeStyle ? int(nodeStyle->shape()) : 0);
 
         // ---- Pre-computed paint constants derived from the specs ---------
         const quint8 kFillAlpha = quint8(active ? 160 : 110);
@@ -890,14 +1155,12 @@ QSGNode *SWMM2DMeshQSGRenderer::updatePaintNode(QSGNode *oldNode, UpdatePaintNod
         const float kLy = float(std::cos(azRad) * std::cos(altRad));
         const float kLz = float(std::sin(altRad));
         const float kLitMin = float(hillSpec.shadowFloor);
-        const bool useSlopeWidth = edgeSpec.useSlopeDrivenWidth;
-        const float kSlopeBreak = float(edgeSpec.slopeBreak);
-        // appendThickSeg expects a half-width; style widths are full screen
-        // pixels, including on inactive meshes (QPainter/results parity).
-        const float kThinHW = 0.5f * float(edgeSpec.width) * invView;
-        const float kWideHW = 0.5f * float(edgeSpec.wideWidthPx) * invView;
-        const QColor kEdgeColorThin = edgeSpec.color;
-        const QColor kEdgeColorWide = edgeSpec.wideColor;
+        const float invSlope = (maxSlope > 0.f) ? 1.0f / maxSlope : 0.0f;
+        const auto withOpacity = [](QColor c, qreal op) {
+            c.setAlpha(int(qBound(0.0, c.alpha() * op, 255.0)));
+            return c;
+        };
+        const double nan = std::numeric_limits<double>::quiet_NaN();
 
         // Spatial-grid pre-filter — O(visible) query against the uniform
         // grid built in rebuildSceneGeometry(), against the COVERAGE rect
@@ -909,509 +1172,851 @@ QSGNode *SWMM2DMeshQSGRenderer::updatePaintNode(QSGNode *oldNode, UpdatePaintNod
         const bool useEdgeIdx = !edgeGrid.isEmpty();
         const QVector<int> visibleTris = useTriIdx ? triGrid.query(cullRect) : QVector<int>{};
         const QVector<int> visibleEdges = useEdgeIdx ? edgeGrid.query(cullRect) : QVector<int>{};
+        const auto &sceneTris = m_layer->m_sceneTris;
+        const SWMM2DMeshLayer::SceneTri *triBase = sceneTris.constData();
+        // Band polygons and contour segments are anchor-relative — cull against
+        // the anchor-shifted coverage rect.
+        const QRectF cullLocal = cullRect.translated(-ox, -oy);
+        // ---- Cell rows: fill (Pass 1), filled contours (Pass 4), contour lines and
+        //      their labels (Pass 3, 3b), cell value labels (Pass 3c) ----------------
+        // Every cell row is one attribute drawn through one MeshFillStyle whose toggles
+        // pick the displays; the row's opacity covers all of them. Bands and lines
+        // contour bed elevation from the triangle corners (z0 / z1 / z2) or any numeric
+        // cell attribute from the layer's area-weighted corner values; a categorical
+        // attribute has no contours. Every row keeps its own caches (CellRowCache).
+        auto syncCellRow = [&](const MeshFillSublayer *fillSub, CellRowNodes &rn,
+                               CellRowCache &rc) {
+            const auto *fillStyle = fillSub->fillStyle();
+            const bool rowVisible = fillSub->isVisible();
+            const float rowOp = float(fillSub->opacity());
+            const QString passSuffix =
+                cellRows.size() > 1 ? QLatin1Char('@') + fillSub->id() : QString();
+            const auto *bandStyle = fillStyle->bandStyle();
+            const auto *isoStyle = fillStyle->isolineStyle();
 
-        // ---- Pass 1: filled triangles --------------------------------------
-        // Phase 3 LOD: at Far the exact per-cell fill switches to the
-        // layer's coarse overview quads (m_overviewTris — the aggregate the
-        // CPU painter already draws at far zoom), collapsing a 1M-triangle
-        // build into a few tens of thousands. The overview has no grid
-        // index and no per-tri color cache; it is small enough to color
-        // directly every rebuild.
-        // Progressive load: until the deferred spatial grids exist, an exact
-        // fill would full-scan every triangle per rebuild — draw the pyramid
-        // (coarse levels) instead; the exact fill takes over automatically
-        // when sceneGeometryReady lands and repaints.
-        const bool useOverview = (lod.useAggregateFill || !useTriIdx) && m_layer->hasOverview();
-        const bool fillVisible = lod.drawFill && (!fillSub || fillSub->isVisible());
-        if (fillVisible) {
-            const auto &tris = useOverview ? m_layer->m_overviewTris : m_layer->m_sceneTris;
-            const bool useIdx = !useOverview && useTriIdx;
-            const int triCount = useIdx ? visibleTris.size() : tris.size();
-            std::vector<QSGGeometry::ColoredPoint2D> verts;
-            verts.reserve(size_t(triCount) * 3);
-            if (statsOn)
-                stats.visibleCells = triCount;
+            // ---- Pass 1: filled triangles --------------------------------------
+            // Phase 3 LOD: at Far the exact per-cell fill switches to the
+            // layer's coarse overview quads (m_overviewTris — the aggregate the
+            // CPU painter already draws at far zoom), collapsing a 1M-triangle
+            // build into a few tens of thousands. The overview has no grid
+            // index and no per-tri color cache; it is small enough to color
+            // directly every rebuild.
+            // Progressive load: until the deferred spatial grids exist, an exact
+            // fill would full-scan every triangle per rebuild — draw the pyramid
+            // (coarse levels) instead; the exact fill takes over automatically
+            // when sceneGeometryReady lands and repaints.
+            const bool useOverview = (lod.useAggregateFill || !useTriIdx) && m_layer->hasOverview();
+            const bool fillVisible = lod.drawFill && rowVisible && fillStyle->fill();
+            if (fillVisible) {
+                const auto &tris = useOverview ? m_layer->m_overviewTris : sceneTris;
+                const bool useIdx = !useOverview && useTriIdx;
+                const int triCount = useIdx ? visibleTris.size() : tris.size();
+                std::vector<QSGGeometry::ColoredPoint2D> verts;
+                verts.reserve(size_t(triCount) * 3);
+                if (statsOn)
+                    stats.visibleCells = triCount;
 
-            const bool useRamp = fillStyle ? fillStyle->useElevationRamp() : true;
-            const QColor flat = fillStyle ? fillStyle->fillColor() : QColor(70, 130, 180);
-            const float fillOp = fillSub ? float(fillSub->opacity()) : 1.0f;
-            const quint8 alpha = quint8(qBound(0, int(kFillAlpha * fillOp + 0.5f), 255));
+                const bool useRamp = fillStyle->useElevationRamp();
+                const QColor flat = fillStyle->fillColor();
+                const quint8 alpha = quint8(qBound(0, int(kFillAlpha * rowOp + 0.5f), 255));
 
-            // ---- Color source: bed elevation (historic) or a per-cell
-            //      attribute from mesh::cellParamSpecs(). Hillshade always
-            //      stays on the geometry normal — relief is a terrain cue and
-            //      must remain readable whatever drives the hue.
-            const bool attrMode = useRamp && fillStyle && !fillStyle->colorsByElevation();
-            // Categorical attributes (the infiltration method) bypass the
-            // ClassificationScheme entirely: binning a 7-value enumeration at
-            // 0.5/1.5/… is a lie about the data. One palette color per value.
-            const bool catMode = attrMode && fillStyle->colorsByCategory();
-            const QByteArray attrKey = attrMode ? fillStyle->colorByAttributeKey() : QByteArray();
-            const QVector<float> &attrVals =
-                attrMode ? m_layer->cellAttributeValues(attrKey) : kEmptyAttrVals;
-            double aMin = 0.0, aMax = 1.0;
-            const bool attrHasData = attrMode && m_layer->cellAttributeRange(attrKey, &aMin, &aMax);
-            const QColor noDataColor =
-                fillStyle ? fillStyle->noDataColor() : QColor(205, 205, 205, 120);
+                // ---- Color source: bed elevation (historic) or a per-cell
+                //      attribute from mesh::cellParamSpecs(). Hillshade always
+                //      stays on the geometry normal — relief is a terrain cue and
+                //      must remain readable whatever drives the hue.
+                const bool attrMode = useRamp && !fillStyle->colorsByElevation();
+                // Categorical attributes (the infiltration method) bypass the
+                // ClassificationScheme entirely: binning a 7-value enumeration at
+                // 0.5/1.5/… is a lie about the data. One palette color per value.
+                const bool catMode = attrMode && fillStyle->colorsByCategory();
+                const QByteArray attrKey =
+                    attrMode ? fillStyle->colorByAttributeKey() : QByteArray();
+                const QVector<float> &attrVals =
+                    attrMode ? m_layer->cellAttributeValues(attrKey) : kEmptyAttrVals;
+                double aMin = 0.0, aMax = 1.0;
+                const bool attrHasData =
+                    attrMode && m_layer->cellAttributeRange(attrKey, &aMin, &aMax);
+                const QColor noDataColor = fillStyle->noDataColor();
 
-            // Classification range: the attribute's observed span in attribute
-            // mode, the elevation span otherwise. A degenerate span (one
-            // distinct value, or an all-NaN attribute) is widened so the
-            // normalization below stays finite.
-            double cMin = zMin, cMax = zMax;
-            if (attrMode) {
-                cMin = attrHasData ? aMin : 0.0;
-                cMax = attrHasData ? aMax : 1.0;
-                if (!(cMax > cMin))
-                    cMax = cMin + 1.0;
-            }
-
-            if ((hasElev || attrMode) && useRamp) {
-                // Guarded: a flat mesh has zMax == zMin, and attribute mode
-                // must still color on one.
-                const double invRange = (cMax > cMin) ? 1.0 / (cMax - cMin) : 0.0;
-
-                // Slice US (mesh) — terrain fill classified by bed elevation
-                // through the sublayer's ClassificationScheme. The default
-                // scheme keeps the historic 5-stop legacyElevationRamp()
-                // look; a named ramp / inversion / Classified mode routes
-                // color through the scheme.
-                const OpenSWMM::Render::ClassificationScheme scheme =
-                    fillStyle ? fillStyle->scheme() : OpenSWMM::Render::ClassificationScheme();
-                const bool schemeClassified =
-                    scheme.mode() == OpenSWMM::Render::ClassificationScheme::ClassMode::Classified;
-                const QString rampName = scheme.rampName();
-                const bool isDefaultTerrainRamp =
-                    rampName.isEmpty() ||
-                    rampName.compare(QLatin1String("terrain"), Qt::CaseInsensitive) == 0;
-                // Attribute mode always routes through the scheme: the
-                // legacyElevationRamp() fast path is a terrain palette keyed
-                // to bed elevation and means nothing for Manning's n.
-                const QColor belowColor = scheme.belowColor(), aboveColor = scheme.aboveColor();
-                const bool schemeDrivesColor = attrMode || schemeClassified ||
-                                               scheme.useCustomRange() || scheme.invertRamp() ||
-                                               !isDefaultTerrainRamp || scheme.logScale() ||
-                                               belowColor.isValid() || aboveColor.isValid();
-                const auto colorRange = scheme.effectiveRange(cMin, cMax);
-                // Where the ramp starts: the log floor under a log scale, else the range minimum.
-                double rampStart = colorRange.first;
-                if (scheme.logScale()) {
-                    const double floor = OpenSWMM::Render::ClassificationScheme::logFloor(
-                        colorRange.first, colorRange.second);
-                    if (std::isfinite(floor) && colorRange.second > floor)
-                        rampStart = std::max(rampStart, floor);
+                // Classification range: the attribute's observed span in attribute
+                // mode, the elevation span otherwise. A degenerate span (one
+                // distinct value, or an all-NaN attribute) is widened so the
+                // normalization below stays finite.
+                double cMin = zMin, cMax = zMax;
+                if (attrMode) {
+                    cMin = attrHasData ? aMin : 0.0;
+                    cMax = attrHasData ? aMax : 1.0;
+                    if (!(cMax > cMin))
+                        cMax = cMin + 1.0;
                 }
-                // Quantile / natural-breaks / std-dev edges need the data. The
-                // strided sample is capped (200k) and this runs only on a static
-                // rebuild, so no memo is needed.
-                const bool edgesNeedSamples =
-                    schemeClassified &&
-                    (scheme.method() == OpenSWMM::Render::BinMethod::Quantile ||
-                     scheme.method() == OpenSWMM::Render::BinMethod::NaturalBreaks ||
-                     scheme.method() == OpenSWMM::Render::BinMethod::StdDev);
-                const QVector<double> classEdges =
-                    schemeClassified
-                        ? scheme.levelEdges(cMin, cMax,
-                                            edgesNeedSamples
-                                                ? (attrMode ? m_layer->cellAttributeSamples(attrKey)
-                                                            : m_layer->elevationSamples())
-                                                : QVector<double>{})
-                        : QVector<double>{};
 
-                // Per-class alpha (classified schemes only): a class color's
-                // own alpha scales the fill alpha so a fully transparent
-                // class vanishes. Continuous ramps keep the flat fill alpha —
-                // the RGB cache below has no alpha bits, and re-evaluating a
-                // QColor per triangle on cache hits is exactly what the cache
-                // exists to avoid.
-                std::vector<quint8> classAlphas;
-                bool anyClassAlpha = false;
-                // Categorical fill never consults the scheme's classes, so it
-                // must not pick up their per-class alpha either.
-                if (schemeClassified && !catMode) {
-                    const int nc = std::max(1, int(classEdges.size()) - 1);
-                    classAlphas.resize(size_t(nc), 255);
-                    for (int ci = 0; ci < nc; ++ci) {
-                        classAlphas[size_t(ci)] = quint8(scheme.colorForClass(ci, nc).alpha());
-                        if (classAlphas[size_t(ci)] != 255)
-                            anyClassAlpha = true;
+                if ((hasElev || attrMode) && useRamp) {
+                    // Guarded: a flat mesh has zMax == zMin, and attribute mode
+                    // must still color on one.
+                    const double invRange = (cMax > cMin) ? 1.0 / (cMax - cMin) : 0.0;
+
+                    // Slice US (mesh) — terrain fill classified by bed elevation
+                    // through the sublayer's ClassificationScheme. The default
+                    // scheme keeps the historic 5-stop legacyElevationRamp()
+                    // look; a named ramp / inversion / Classified mode routes
+                    // color through the scheme.
+                    const OpenSWMM::Render::ClassificationScheme scheme = fillStyle->scheme();
+                    const bool schemeClassified =
+                        scheme.mode() ==
+                        OpenSWMM::Render::ClassificationScheme::ClassMode::Classified;
+                    const QString rampName = scheme.rampName();
+                    const bool isDefaultTerrainRamp =
+                        rampName.isEmpty() ||
+                        rampName.compare(QLatin1String("terrain"), Qt::CaseInsensitive) == 0;
+                    // Attribute mode always routes through the scheme: the
+                    // legacyElevationRamp() fast path is a terrain palette keyed
+                    // to bed elevation and means nothing for Manning's n.
+                    const QColor belowColor = scheme.belowColor(), aboveColor = scheme.aboveColor();
+                    const bool schemeDrivesColor = attrMode || schemeClassified ||
+                                                   scheme.useCustomRange() || scheme.invertRamp() ||
+                                                   !isDefaultTerrainRamp || scheme.logScale() ||
+                                                   belowColor.isValid() || aboveColor.isValid();
+                    const auto colorRange = scheme.effectiveRange(cMin, cMax);
+                    // Where the ramp starts: the log floor under a log scale, else the range minimum.
+                    double rampStart = colorRange.first;
+                    if (scheme.logScale()) {
+                        const double floor = OpenSWMM::Render::ClassificationScheme::logFloor(
+                            colorRange.first, colorRange.second);
+                        if (std::isfinite(floor) && colorRange.second > floor)
+                            rampStart = std::max(rampStart, floor);
                     }
-                }
+                    // Quantile / natural-breaks / std-dev edges need the data. The
+                    // strided sample is capped (200k) and this runs only on a static
+                    // rebuild, so no memo is needed.
+                    const bool edgesNeedSamples = schemeClassified && schemeNeedsSamples(scheme);
+                    const QVector<double> classEdges =
+                        schemeClassified
+                            ? scheme.levelEdges(cMin, cMax,
+                                                edgesNeedSamples
+                                                    ? (attrMode
+                                                           ? m_layer->cellAttributeSamples(attrKey)
+                                                           : m_layer->elevationSamples())
+                                                    : QVector<double>{})
+                            : QVector<double>{};
 
-                // Per-triangle fill-color cache — see header. Only for the
-                // exact (non-overview) fill: the overview is tiny and its
-                // indices are a different space.
-                constexpr quint32 kValidBit = 0x01000000u;
-                if (!useOverview) {
-                    // attrRevision() folded in so a Manning's edit cannot
-                    // serve a stale cached color; attrKey compared separately
-                    // because switching attributes changes nothing else.
-                    // ZMin/ZMax fields hold the *classification* range (cMin/
-                    // cMax), which is the elevation span in elevation mode.
-                    // The style's own revision moves on every setter — palette,
-                    // a category override, a hidden category, a remembered-style
-                    // swap — so folding it in keeps the cache honest for all of
-                    // them. The no-data color is baked into cells without a
-                    // value: fold it in too.
-                    const quint64 curRev = m_layer->geomRevision() ^ scheme.revision() ^
-                                           m_layer->attrRevision() ^
-                                           (fillStyle ? (fillStyle->revision() << 1) : 0ull) ^
-                                           (quint64(noDataColor.rgba()) << 17);
-                    const bool fillCacheHit = m_fillCacheValid && m_fillCacheRev == curRev &&
-                                              m_fillCacheAttrKey == attrKey &&
-                                              m_fillCacheZMin == cMin && m_fillCacheZMax == cMax &&
-                                              m_fillCacheAzimuth == hillSpec.azimuthDeg &&
-                                              m_fillCacheAltitude == hillSpec.altitudeDeg &&
-                                              m_fillCacheZExag == hillSpec.zExaggeration &&
-                                              m_fillCacheShadowFloor == hillSpec.shadowFloor &&
-                                              m_fillCacheStrength == hillSpec.strength &&
-                                              rampEqual(m_fillCacheRamp, rampSpec.ramp) &&
-                                              m_cachedFillRgb.size() == size_t(tris.size());
-
-                    if (!fillCacheHit) {
-                        m_cachedFillRgb.assign(size_t(tris.size()), 0u);
-                        m_fillCacheRev = curRev;
-                        m_fillCacheAttrKey = attrKey;
-                        m_fillCacheZMin = cMin;
-                        m_fillCacheZMax = cMax;
-                        m_fillCacheAzimuth = hillSpec.azimuthDeg;
-                        m_fillCacheAltitude = hillSpec.altitudeDeg;
-                        m_fillCacheZExag = hillSpec.zExaggeration;
-                        m_fillCacheShadowFloor = hillSpec.shadowFloor;
-                        m_fillCacheStrength = hillSpec.strength;
-                        m_fillCacheRamp = rampSpec.ramp;
-                        m_fillCacheValid = true;
-                    }
-                }
-
-                // Shared per-triangle color + emit. \p cacheSlot is null for
-                // overview quads and far-zoom top-up cells (both outside the
-                // native fill-RGB cache's index space). \p attrIdx indexes the
-                // per-cell attribute vector (parallel to m_sceneTris); -1 for
-                // overview quads, which are an elevation aggregate and carry
-                // no attribute of their own — they fall back to the flat fill
-                // color so the far-zoom floor never fakes attribute data.
-                auto emitShadedTri = [&](const SWMM2DMeshLayer::SceneTri &t, quint32 *cacheSlot,
-                                         int attrIdx) {
-                    // Value that drives the hue: the selected attribute, or
-                    // bed elevation in the historic path.
-                    double cVal = double(t.zAvg);
-                    bool cValOk = true;
-                    if (attrMode) {
-                        if (attrIdx >= 0 && attrIdx < attrVals.size()) {
-                            cVal = double(attrVals[attrIdx]);
-                            cValOk = std::isfinite(cVal);
-                        } else {
-                            cValOk = false; // overview quad — no attribute
+                    // Per-class alpha (classified schemes only): a class color's
+                    // own alpha scales the fill alpha so a fully transparent
+                    // class vanishes. Continuous ramps keep the flat fill alpha —
+                    // the RGB cache below has no alpha bits, and re-evaluating a
+                    // QColor per triangle on cache hits is exactly what the cache
+                    // exists to avoid.
+                    std::vector<quint8> classAlphas;
+                    bool anyClassAlpha = false;
+                    // Categorical fill never consults the scheme's classes, so it
+                    // must not pick up their per-class alpha either.
+                    if (schemeClassified && !catMode) {
+                        const int nc = std::max(1, int(classEdges.size()) - 1);
+                        classAlphas.resize(size_t(nc), 255);
+                        for (int ci = 0; ci < nc; ++ci) {
+                            classAlphas[size_t(ci)] = quint8(scheme.colorForClass(ci, nc).alpha());
+                            if (classAlphas[size_t(ci)] != 255)
+                                anyClassAlpha = true;
                         }
                     }
 
-                    // Below the ramp: the scheme's below color when set, otherwise not drawn.
-                    if (!catMode && cValOk &&
-                        (!std::isfinite(cVal) || (cVal < rampStart && !belowColor.isValid())))
-                        return;
-                    // A hidden category is not painted.
-                    if (catMode && cValOk && !fillStyle->categoryVisible(int(std::lround(cVal))))
-                        return;
-                    quint32 packed = cacheSlot ? *cacheSlot : 0u;
-                    if (packed == 0u) {
-                        quint8 cr, cg, cb;
-                        if (attrMode && !cValOk) {
-                            // Unset attribute (every gw.* key today) or an
-                            // aggregate quad: say "no data" rather than
-                            // inventing a plausible color.
-                            const QColor nc = (attrIdx >= 0) ? noDataColor : flat;
-                            cr = quint8(nc.red());
-                            cg = quint8(nc.green());
-                            cb = quint8(nc.blue());
-                        } else if (catMode) {
-                            // One palette color per enumeration value. cVal
-                            // carries the enum's own integer (InfilMethod::None
-                            // is -1); the style folds it onto a palette index.
-                            const QColor cc =
-                                fillStyle->categoryColorForValue(int(std::lround(cVal)));
-                            cr = quint8(cc.red());
-                            cg = quint8(cc.green());
-                            cb = quint8(cc.blue());
-                        } else if (schemeDrivesColor) {
-                            const QColor sc = schemeClassified
-                                                  ? scheme.colorForClassified(cVal, classEdges)
-                                                  : scheme.colorForValue(cVal, cMin, cMax);
-                            cr = quint8(sc.red());
-                            cg = quint8(sc.green());
-                            cb = quint8(sc.blue());
-                        } else {
-                            colorFromRamp((cVal - cMin) * invRange, rampSpec.ramp, cr, cg, cb);
+                    // Per-triangle fill-color cache — see the header. Only for the
+                    // exact (non-overview) fill: the overview is tiny and its
+                    // indices are a different space.
+                    constexpr quint32 kValidBit = 0x01000000u;
+                    if (!useOverview) {
+                        // attrRevision() folded in so a Manning's edit cannot
+                        // serve a stale cached color; attrKey compared separately
+                        // because switching attributes changes nothing else.
+                        // ZMin/ZMax fields hold the *classification* range (cMin/
+                        // cMax), which is the elevation span in elevation mode.
+                        // The style's own revision moves on every setter — palette,
+                        // a category override, a hidden category — so folding it in
+                        // keeps the cache honest for all of them. The no-data color
+                        // is baked into cells without a value: fold it in too.
+                        const quint64 curRev =
+                            m_layer->geomRevision() ^ scheme.revision() ^ m_layer->attrRevision() ^
+                            (fillStyle->revision() << 1) ^ (quint64(noDataColor.rgba()) << 17);
+                        const double strength = fillStyle->hillshadeStrength();
+                        const bool fillCacheHit =
+                            rc.fillValid && rc.fillRev == curRev && rc.fillAttrKey == attrKey &&
+                            rc.fillZMin == cMin && rc.fillZMax == cMax &&
+                            rc.fillAzimuth == hillSpec.azimuthDeg &&
+                            rc.fillAltitude == hillSpec.altitudeDeg &&
+                            rc.fillZExag == hillSpec.zExaggeration &&
+                            rc.fillShadowFloor == hillSpec.shadowFloor &&
+                            rc.fillStrength == strength && rampEqual(rc.fillRamp, rampSpec.ramp) &&
+                            rc.fillRgb.size() == size_t(tris.size());
+
+                        if (!fillCacheHit) {
+                            rc.fillRgb.assign(size_t(tris.size()), 0u);
+                            rc.fillRev = curRev;
+                            rc.fillAttrKey = attrKey;
+                            rc.fillZMin = cMin;
+                            rc.fillZMax = cMax;
+                            rc.fillAzimuth = hillSpec.azimuthDeg;
+                            rc.fillAltitude = hillSpec.altitudeDeg;
+                            rc.fillZExag = hillSpec.zExaggeration;
+                            rc.fillShadowFloor = hillSpec.shadowFloor;
+                            rc.fillStrength = strength;
+                            rc.fillRamp = rampSpec.ramp;
+                            rc.fillValid = true;
+                        }
+                    }
+
+                    // Shared per-triangle color + emit. \p cacheSlot is null for
+                    // overview quads and far-zoom top-up cells (both outside the
+                    // native fill-RGB cache's index space). \p attrIdx indexes the
+                    // per-cell attribute vector (parallel to m_sceneTris); -1 for
+                    // overview quads, which are an elevation aggregate and carry
+                    // no attribute of their own — they fall back to the flat fill
+                    // color so the far-zoom floor never fakes attribute data.
+                    auto emitShadedTri = [&](const SWMM2DMeshLayer::SceneTri &t, quint32 *cacheSlot,
+                                             int attrIdx) {
+                        // Value that drives the hue: the selected attribute, or
+                        // bed elevation in the historic path.
+                        double cVal = double(t.zAvg);
+                        bool cValOk = true;
+                        if (attrMode) {
+                            if (attrIdx >= 0 && attrIdx < attrVals.size()) {
+                                cVal = double(attrVals[attrIdx]);
+                                cValOk = std::isfinite(cVal);
+                            } else {
+                                cValOk = false; // overview quad — no attribute
+                            }
                         }
 
-                        const float ax = float(t.b.x() - t.a.x()), ay = float(t.b.y() - t.a.y());
-                        const float bx = float(t.c.x() - t.a.x()), by = float(t.c.y() - t.a.y());
-                        const float az = (t.z1 - t.z0) * kVertExag;
-                        const float bz = (t.z2 - t.z0) * kVertExag;
-                        float nx = ay * bz - az * by;
-                        float ny = az * bx - ax * bz;
-                        float nz = ax * by - ay * bx;
-                        if (nz < 0.f) {
-                            nx = -nx;
-                            ny = -ny;
-                            nz = -nz;
+                        // Below the ramp: the scheme's below color when set, otherwise not drawn.
+                        if (!catMode && cValOk &&
+                            (!std::isfinite(cVal) || (cVal < rampStart && !belowColor.isValid())))
+                            return;
+                        // A hidden category is not painted.
+                        if (catMode && cValOk &&
+                            !fillStyle->categoryVisible(int(std::lround(cVal))))
+                            return;
+                        quint32 packed = cacheSlot ? *cacheSlot : 0u;
+                        if (packed == 0u) {
+                            quint8 cr, cg, cb;
+                            if (attrMode && !cValOk) {
+                                // Unset attribute (every gw.* key today) or an
+                                // aggregate quad: say "no data" rather than
+                                // inventing a plausible color.
+                                const QColor nc = (attrIdx >= 0) ? noDataColor : flat;
+                                cr = quint8(nc.red());
+                                cg = quint8(nc.green());
+                                cb = quint8(nc.blue());
+                            } else if (catMode) {
+                                // One palette color per enumeration value. cVal
+                                // carries the enum's own integer (InfilMethod::None
+                                // is -1); the style folds it onto a palette index.
+                                const QColor cc =
+                                    fillStyle->categoryColorForValue(int(std::lround(cVal)));
+                                cr = quint8(cc.red());
+                                cg = quint8(cc.green());
+                                cb = quint8(cc.blue());
+                            } else if (schemeDrivesColor) {
+                                const QColor sc = schemeClassified
+                                                      ? scheme.colorForClassified(cVal, classEdges)
+                                                      : scheme.colorForValue(cVal, cMin, cMax);
+                                cr = quint8(sc.red());
+                                cg = quint8(sc.green());
+                                cb = quint8(sc.blue());
+                            } else {
+                                colorFromRamp((cVal - cMin) * invRange, rampSpec.ramp, cr, cg, cb);
+                            }
+
+                            const float ax = float(t.b.x() - t.a.x()),
+                                        ay = float(t.b.y() - t.a.y());
+                            const float bx = float(t.c.x() - t.a.x()),
+                                        by = float(t.c.y() - t.a.y());
+                            const float az = (t.z1 - t.z0) * kVertExag;
+                            const float bz = (t.z2 - t.z0) * kVertExag;
+                            float nx = ay * bz - az * by;
+                            float ny = az * bx - ax * bz;
+                            float nz = ax * by - ay * bx;
+                            if (nz < 0.f) {
+                                nx = -nx;
+                                ny = -ny;
+                                nz = -nz;
+                            }
+                            const float nlen = std::sqrt(nx * nx + ny * ny + nz * nz);
+                            if (nlen > 1e-12f) {
+                                nx /= nlen;
+                                ny /= nlen;
+                                nz /= nlen;
+                            }
+                            // Exact historic shading — color × lit, identical to
+                            // SWMM2DMeshGraphicsItem::paint(). (An earlier blend by
+                            // hillshadeStrength double-counted the strength — it
+                            // already feeds the formula through zExaggeration — and
+                            // washed the relief out to ~30%.)
+                            const float lit = qBound(kLitMin, nx * kLx + ny * kLy + nz * kLz, 1.0f);
+
+                            const quint8 r = quint8(qBound(0, int(float(cr) * lit), 255));
+                            const quint8 g = quint8(qBound(0, int(float(cg) * lit), 255));
+                            const quint8 b = quint8(qBound(0, int(float(cb) * lit), 255));
+
+                            packed =
+                                kValidBit | (quint32(r) << 16) | (quint32(g) << 8) | quint32(b);
+                            if (cacheSlot)
+                                *cacheSlot = packed;
                         }
-                        const float nlen = std::sqrt(nx * nx + ny * ny + nz * nz);
-                        if (nlen > 1e-12f) {
-                            nx /= nlen;
-                            ny /= nlen;
-                            nz /= nlen;
+
+                        // Per-triangle alpha: class alpha × fill alpha when any
+                        // classified class is non-opaque (cheap re-bin on cache
+                        // hits; the RGB cache stays alpha-free).
+                        quint8 triA = alpha;
+                        if (anyClassAlpha && cValOk) {
+                            const int ci = OpenSWMM::Render::ClassificationScheme::classIndexFor(
+                                cVal, classEdges);
+                            if (ci >= 0 && size_t(ci) < classAlphas.size())
+                                triA = premul(classAlphas[size_t(ci)], alpha);
                         }
-                        // Exact historic shading — color × lit, identical to
-                        // SWMM2DMeshGraphicsItem::paint(). (An earlier blend by
-                        // hillshadeStrength double-counted the strength — it
-                        // already feeds the formula through zExaggeration — and
-                        // washed the relief out to ~30%.)
-                        const float lit = qBound(kLitMin, nx * kLx + ny * kLy + nz * kLz, 1.0f);
+                        // A below / above color's own alpha scales the fill alpha.
+                        if (!catMode && cValOk && schemeDrivesColor) {
+                            if (cVal < rampStart && belowColor.isValid())
+                                triA = premul(quint8(belowColor.alpha()), alpha);
+                            else if (cVal > colorRange.second && aboveColor.isValid())
+                                triA = premul(quint8(aboveColor.alpha()), alpha);
+                        }
 
-                        const quint8 r = quint8(qBound(0, int(float(cr) * lit), 255));
-                        const quint8 g = quint8(qBound(0, int(float(cg) * lit), 255));
-                        const quint8 b = quint8(qBound(0, int(float(cb) * lit), 255));
+                        // Cache holds straight-alpha RGB; premultiply at vertex
+                        // write so opacity edits don't invalidate the cache.
+                        const quint8 r = premul(quint8((packed >> 16) & 0xFFu), triA);
+                        const quint8 g = premul(quint8((packed >> 8) & 0xFFu), triA);
+                        const quint8 b = premul(quint8(packed & 0xFFu), triA);
 
-                        packed = kValidBit | (quint32(r) << 16) | (quint32(g) << 8) | quint32(b);
-                        if (cacheSlot)
-                            *cacheSlot = packed;
+                        for (const QPointF *pt : {&t.a, &t.b, &t.c}) {
+                            QSGGeometry::ColoredPoint2D v;
+                            v.set(float(pt->x() - ox), float(pt->y() - oy), r, g, b, triA);
+                            verts.push_back(v);
+                        }
+                    };
+
+                    for (int ii = 0; ii < triCount; ++ii) {
+                        const int idx = useIdx ? visibleTris[ii] : ii;
+                        emitShadedTri(tris[idx], useOverview ? nullptr : &rc.fillRgb[size_t(idx)],
+                                      useOverview ? -1 : idx);
                     }
 
-                    // Per-triangle alpha: class alpha × fill alpha when any
-                    // classified class is non-opaque (cheap re-bin on cache
-                    // hits; the RGB cache stays alpha-free).
-                    quint8 triA = alpha;
-                    if (anyClassAlpha && cValOk) {
-                        const int ci =
-                            OpenSWMM::Render::ClassificationScheme::classIndexFor(cVal, classEdges);
-                        if (ci >= 0 && size_t(ci) < classAlphas.size())
-                            triA = premul(classAlphas[size_t(ci)], alpha);
+                    // Far-zoom hybrid — parity with the CPU painter's LOD pass:
+                    // the overview quads are only a gap-free floor; real cells
+                    // still large enough on screen (≥ ~16 px², same threshold as
+                    // SWMM2DMeshGraphicsItem::paint) draw on top with their true
+                    // geometry, largest first via the size-sorted index, stopping
+                    // as soon as cells drop below the threshold. Without this the
+                    // far view is quad-bake only — blocky, cell-quantized
+                    // boundary ("truncated" cells) and no large-cell detail.
+                    if (useOverview) {
+                        const double pxArea = double(sx_r) * double(sx_r);
+                        constexpr double kLodKeepPx2 = 16.0;
+                        const double minAreaScene = (pxArea > 0.0) ? kLodKeepPx2 / pxArea : 0.0;
+                        int kept = 0;
+                        for (int idx : m_layer->m_trisBySizeDesc) {
+                            const auto &t = sceneTris[idx];
+                            const double ux = t.b.x() - t.a.x(), uy = t.b.y() - t.a.y();
+                            const double vx = t.c.x() - t.a.x(), vy = t.c.y() - t.a.y();
+                            if (0.5 * std::abs(ux * vy - uy * vx) < minAreaScene)
+                                break; // sorted desc → the rest are smaller
+                            const double minX = std::min({t.a.x(), t.b.x(), t.c.x()});
+                            const double maxX = std::max({t.a.x(), t.b.x(), t.c.x()});
+                            const double minY = std::min({t.a.y(), t.b.y(), t.c.y()});
+                            const double maxY = std::max({t.a.y(), t.b.y(), t.c.y()});
+                            if (maxX < cullX0 || minX > cullX1 || maxY < cullY0 || minY > cullY1)
+                                continue;
+                            // Native cell index — carries a real attribute value.
+                            emitShadedTri(t, nullptr, idx);
+                            ++kept;
+                        }
+                        if (statsOn)
+                            stats.visibleCells += kept;
                     }
-                    // A below / above color's own alpha scales the fill alpha.
-                    if (!catMode && cValOk && schemeDrivesColor) {
-                        if (cVal < rampStart && belowColor.isValid())
-                            triA = premul(quint8(belowColor.alpha()), alpha);
-                        else if (cVal > colorRange.second && aboveColor.isValid())
-                            triA = premul(quint8(aboveColor.alpha()), alpha);
+                } else {
+                    // Flat fill — either the elevation ramp is off in the
+                    // style or the mesh has no elevation range to remap.
+                    const quint8 fr = premul(quint8(flat.red()), alpha);
+                    const quint8 fg = premul(quint8(flat.green()), alpha);
+                    const quint8 fb = premul(quint8(flat.blue()), alpha);
+                    for (int ii = 0; ii < triCount; ++ii) {
+                        const auto &t = useIdx ? tris[visibleTris[ii]] : tris[ii];
+                        for (const QPointF *pt : {&t.a, &t.b, &t.c}) {
+                            QSGGeometry::ColoredPoint2D v;
+                            v.set(float(pt->x() - ox), float(pt->y() - oy), fr, fg, fb, alpha);
+                            verts.push_back(v);
+                        }
                     }
-
-                    // Cache holds straight-alpha RGB; premultiply at vertex
-                    // write so opacity edits don't invalidate the cache.
-                    const quint8 r = premul(quint8((packed >> 16) & 0xFFu), triA);
-                    const quint8 g = premul(quint8((packed >> 8) & 0xFFu), triA);
-                    const quint8 b = premul(quint8(packed & 0xFFu), triA);
-
-                    for (const QPointF *pt : {&t.a, &t.b, &t.c}) {
-                        QSGGeometry::ColoredPoint2D v;
-                        v.set(float(pt->x() - ox), float(pt->y() - oy), r, g, b, triA);
-                        verts.push_back(v);
-                    }
-                };
-
-                for (int ii = 0; ii < triCount; ++ii) {
-                    const int idx = useIdx ? visibleTris[ii] : ii;
-                    emitShadedTri(tris[idx], useOverview ? nullptr : &m_cachedFillRgb[size_t(idx)],
-                                  useOverview ? -1 : idx);
                 }
-
-                // Far-zoom hybrid — parity with the CPU painter's LOD pass:
-                // the overview quads are only a gap-free floor; real cells
-                // still large enough on screen (≥ ~16 px², same threshold as
-                // SWMM2DMeshGraphicsItem::paint) draw on top with their true
-                // geometry, largest first via the size-sorted index, stopping
-                // as soon as cells drop below the threshold. Without this the
-                // far view is quad-bake only — blocky, cell-quantized
-                // boundary ("truncated" cells) and no large-cell detail.
-                if (useOverview) {
-                    const double pxArea = double(sx_r) * double(sx_r);
-                    constexpr double kLodKeepPx2 = 16.0;
-                    const double minAreaScene = (pxArea > 0.0) ? kLodKeepPx2 / pxArea : 0.0;
-                    const auto &native = m_layer->m_sceneTris;
-                    int kept = 0;
-                    for (int idx : m_layer->m_trisBySizeDesc) {
-                        const auto &t = native[idx];
-                        const double ux = t.b.x() - t.a.x(), uy = t.b.y() - t.a.y();
-                        const double vx = t.c.x() - t.a.x(), vy = t.c.y() - t.a.y();
-                        if (0.5 * std::abs(ux * vy - uy * vx) < minAreaScene)
-                            break; // sorted desc → the rest are smaller
-                        const double minX = std::min({t.a.x(), t.b.x(), t.c.x()});
-                        const double maxX = std::max({t.a.x(), t.b.x(), t.c.x()});
-                        const double minY = std::min({t.a.y(), t.b.y(), t.c.y()});
-                        const double maxY = std::max({t.a.y(), t.b.y(), t.c.y()});
-                        if (maxX < cullX0 || minX > cullX1 || maxY < cullY0 || minY > cullY1)
-                            continue;
-                        // Native cell index — carries a real attribute value.
-                        emitShadedTri(t, nullptr, idx);
-                        ++kept;
-                    }
-                    if (statsOn)
-                        stats.visibleCells += kept;
-                }
+                uploadColoredVerts(rn.tri, verts);
+                if (statsOn)
+                    stats.addPass(
+                        (useOverview ? QStringLiteral("fill(overview)") : QStringLiteral("fill")) +
+                            passSuffix,
+                        qint64(verts.size()),
+                        qint64(verts.size() * sizeof(QSGGeometry::ColoredPoint2D)));
             } else {
-                // Flat fill — either the elevation ramp is off in the
-                // style or the mesh has no elevation range to remap.
-                const quint8 fr = premul(quint8(flat.red()), alpha);
-                const quint8 fg = premul(quint8(flat.green()), alpha);
-                const quint8 fb = premul(quint8(flat.blue()), alpha);
-                for (int ii = 0; ii < triCount; ++ii) {
-                    const auto &t = useIdx ? tris[visibleTris[ii]] : tris[ii];
-                    for (const QPointF *pt : {&t.a, &t.b, &t.c}) {
-                        QSGGeometry::ColoredPoint2D v;
-                        v.set(float(pt->x() - ox), float(pt->y() - oy), fr, fg, fb, alpha);
-                        verts.push_back(v);
-                    }
-                }
+                uploadColoredVerts(rn.tri, std::vector<QSGGeometry::ColoredPoint2D>{});
             }
-            uploadColoredVerts(triNode, verts);
-            if (statsOn)
-                stats.addPass(useOverview ? QStringLiteral("fill(overview)")
-                                          : QStringLiteral("fill"),
-                              qint64(verts.size()),
-                              qint64(verts.size() * sizeof(QSGGeometry::ColoredPoint2D)));
-        } else {
-            uploadColoredVerts(triNode, std::vector<QSGGeometry::ColoredPoint2D>{});
-        }
 
-        // ---- Pass 4: filled iso-bands (ContourBandSublayer) --------------
-        // Drawn at every LOD bucket: the bands follow the static elevation
-        // classification and are cached pan/zoom-invariant below, so they
-        // must not appear/disappear with zoom (exactContourBands is now
-        // true Far..Near; the flag remains the hook for a future veto).
-        const bool bandsVisible = bandSub && bandSub->isVisible() && lod.exactContourBands;
-        if (hasElev && bandsVisible) {
-            // Slice US.3 — class edges from the band sublayer's
-            // ClassificationScheme over the elevation range (method-aware).
-            std::vector<double> levels;
-            quint64 schemeRev = 0;
-            if (bandStyle) {
-                QVector<double> zSamples;
-                const auto m = bandStyle->scheme().method();
-                if (m == OpenSWMM::Render::BinMethod::Quantile ||
-                    m == OpenSWMM::Render::BinMethod::NaturalBreaks ||
-                    m == OpenSWMM::Render::BinMethod::StdDev) {
-                    SWMM2DMeshLayer::appendVertexElevationSamples(m_layer->m_sceneTris, zSamples);
-                }
-                const QVector<double> edges = bandStyle->scheme().levelEdges(zMin, zMax, zSamples);
-                levels.assign(edges.cbegin(), edges.cend());
-                schemeRev = bandStyle->scheme().revision();
-            } else {
-                levels = OpenSWMM::Contour::evenlySpacedLevelsInclusive(zMin, zMax, 9);
-            }
-            const int nBands = std::max(1, int(levels.size()) - 1);
-            const qreal bandOp = qBound(0.0, bandSub->opacity(), 1.0);
-            // "Interpolate band boundaries": off fills each cell flat with its band color.
-            const bool smoothBands = !bandStyle || bandStyle->smoothBands();
-            // The scheme's below / above colors: outer bands from the data's minimum to the
-            // first level and from the last level to the data's maximum.
-            const QColor belowCol = bandStyle ? bandStyle->scheme().belowColor() : QColor();
-            const QColor aboveCol = bandStyle ? bandStyle->scheme().aboveColor() : QColor();
-            const bool outerBelow = belowCol.isValid() && levels.size() >= 2 && zMin < levels.front();
-            const bool outerAbove = aboveCol.isValid() && levels.size() >= 2 && zMax > levels.back();
-            std::vector<double> marchLevels = levels;
-            if (outerBelow)
-                marchLevels.insert(marchLevels.begin(), zMin);
-            if (outerAbove)
-                marchLevels.push_back(zMax);
-
-            // Contour cache — marching-triangles output is invariant to
-            // pan/zoom. Recompute only when (geomRevision, zMin, zMax,
-            // nBands, scheme revision) changes; otherwise reuse m_cachedBands.
-            const quint64 geomRev = m_layer->geomRevision();
-            const bool bandCacheHit = !m_cachedBands.empty() && m_isobandCacheRev == geomRev &&
-                                      m_isobandCacheZMin == zMin && m_isobandCacheZMax == zMax &&
-                                      m_isobandCacheBands == nBands &&
-                                      m_isobandCacheScheme == schemeRev &&
-                                      m_isobandCacheSmooth == smoothBands;
-
-            if (!bandCacheHit) {
-                const auto &sceneTris = m_layer->m_sceneTris;
-                const auto extract = [ox, oy](const SWMM2DMeshLayer::SceneTri &t, QPointF &p0,
-                                              QPointF &p1, QPointF &p2, double &v0, double &v1,
-                                              double &v2) {
+            // ---- Contour source shared by Pass 4 and Pass 3 -------------------
+            // Bed elevation reads the triangle corners; a numeric attribute reads
+            // the layer's area-weighted corner values (smooth) or the cell's own
+            // value at all three corners (flat bands). A categorical attribute
+            // cannot be contoured. The range is the contoured values' span.
+            const bool byElevation = fillStyle->colorsByElevation();
+            const bool contourable = byElevation || !fillStyle->colorsByCategory();
+            const QByteArray contourKey = fillStyle->colorByAttributeKey();
+            double cLo = zMin, cHi = zMax;
+            bool haveContourRange = hasElev;
+            if (!byElevation)
+                haveContourRange =
+                    contourable && m_layer->cellAttributeRange(contourKey, &cLo, &cHi) && cHi > cLo;
+            // The epoch of the contoured values: the geometry, plus the per-cell
+            // attribute edits for an attribute row.
+            const quint64 contourRev =
+                m_layer->geomRevision() ^ (byElevation ? 0ull : (m_layer->attrRevision() << 1));
+            const QVector<float> &cornerVals = byElevation || !haveContourRange
+                                                   ? kEmptyAttrVals
+                                                   : m_layer->cellAttributeCornerValues(contourKey);
+            const QVector<float> &cellVals = byElevation || !haveContourRange
+                                                 ? kEmptyAttrVals
+                                                 : m_layer->cellAttributeValues(contourKey);
+            // The marching helpers' extract contract (anchor-relative points).
+            const auto makeExtract = [&](bool perCorner) {
+                return [=, &cornerVals, &cellVals](const SWMM2DMeshLayer::SceneTri &t, QPointF &p0,
+                                                   QPointF &p1, QPointF &p2, double &v0, double &v1,
+                                                   double &v2) {
                     p0 = QPointF(t.a.x() - ox, t.a.y() - oy);
                     p1 = QPointF(t.b.x() - ox, t.b.y() - oy);
                     p2 = QPointF(t.c.x() - ox, t.c.y() - oy);
-                    v0 = double(t.z0);
-                    v1 = double(t.z1);
-                    v2 = double(t.z2);
+                    if (byElevation) {
+                        v0 = double(t.z0);
+                        v1 = double(t.z1);
+                        v2 = double(t.z2);
+                        return;
+                    }
+                    const int idx = int(&t - triBase);
+                    if (perCorner) {
+                        const int k = idx * 3;
+                        if (k >= 0 && k + 2 < cornerVals.size()) {
+                            v0 = double(cornerVals[k]);
+                            v1 = double(cornerVals[k + 1]);
+                            v2 = double(cornerVals[k + 2]);
+                        } else {
+                            v0 = v1 = v2 = nan;
+                        }
+                    } else {
+                        const double v =
+                            (idx >= 0 && idx < cellVals.size()) ? double(cellVals[idx]) : nan;
+                        v0 = v1 = v2 = v;
+                    }
                 };
+            };
+            // Samples for a data-dependent classification (quantile / Jenks /
+            // std-dev): the vertex elevations, or the attribute's corner (smooth)
+            // or cell (flat) values.
+            const auto contourSamples = [&](const OpenSWMM::Render::ClassificationScheme &scheme,
+                                            bool perCorner) {
+                QVector<double> out;
+                if (!schemeNeedsSamples(scheme))
+                    return out;
+                if (byElevation)
+                    SWMM2DMeshLayer::appendVertexElevationSamples(sceneTris, out);
+                else
+                    out = perCorner ? m_layer->cellAttributeCornerSamples(contourKey)
+                                    : m_layer->cellAttributeSamples(contourKey);
+                return out;
+            };
 
-                m_cachedBands =
-                    smoothBands
-                        ? OpenSWMM::Contour::marchingTrianglesIsobands(sceneTris, marchLevels,
-                                                                       extract)
-                        : OpenSWMM::Contour::flatTriangleBands(sceneTris, marchLevels, extract);
-                m_isobandCacheRev = geomRev;
-                m_isobandCacheZMin = zMin;
-                m_isobandCacheZMax = zMax;
-                m_isobandCacheBands = nBands;
-                m_isobandCacheScheme = schemeRev;
-                m_isobandCacheSmooth = smoothBands;
-            }
-            const auto &bands = m_cachedBands;
-
-            // Band polygons are anchor-relative — cull against the
-            // anchor-shifted coverage rect.
-            const QRectF cullLocal = cullRect.translated(-ox, -oy);
-
-            std::vector<QSGGeometry::ColoredPoint2D> bandVerts;
-            bandVerts.reserve(bands.size() * 9);
-
-            for (const auto &bp : bands) {
-                if (bp.verts.size() < 3)
-                    continue;
-                double pMinX = bp.verts[0].x(), pMaxX = pMinX;
-                double pMinY = bp.verts[0].y(), pMaxY = pMinY;
-                for (const QPointF &p : bp.verts) {
-                    pMinX = std::min(pMinX, p.x());
-                    pMaxX = std::max(pMaxX, p.x());
-                    pMinY = std::min(pMinY, p.y());
-                    pMaxY = std::max(pMaxY, p.y());
+            // ---- Pass 4: filled iso-bands (the row's filled contours) ---------
+            // Drawn at every LOD bucket: the bands follow the static
+            // classification and are cached pan/zoom-invariant below, so they
+            // must not appear/disappear with zoom (exactContourBands is now
+            // true Far..Near; the flag remains the hook for a future veto).
+            const bool bandsVisible = rowVisible && fillStyle->filledContours() &&
+                                      lod.exactContourBands && haveContourRange;
+            if (bandsVisible) {
+                // "Interpolate band boundaries": off fills each cell flat with its band color.
+                const bool smoothBands = bandStyle->smoothBands();
+                // Slice US.3 — class edges from the band style's
+                // ClassificationScheme over the value range (method-aware).
+                std::vector<double> levels;
+                {
+                    const QVector<double> edgesV = bandStyle->scheme().levelEdges(
+                        cLo, cHi, contourSamples(bandStyle->scheme(), smoothBands));
+                    levels.assign(edgesV.cbegin(), edgesV.cend());
                 }
-                if (pMaxX < cullLocal.left() || pMinX > cullLocal.right() ||
-                    pMaxY < cullLocal.top() || pMinY > cullLocal.bottom())
-                    continue;
-                const int marchBands = int(marchLevels.size()) - 1;
-                const bool isBelow = outerBelow && bp.bandIndex == 0;
-                const bool isAbove = outerAbove && bp.bandIndex == marchBands - 1;
-                const int idx = std::clamp(bp.bandIndex - (outerBelow ? 1 : 0), 0, nBands - 1);
-                QColor col =
-                    isBelow   ? belowCol
-                    : isAbove ? aboveCol
-                    : bandStyle
-                        ? bandStyle->colorForBand(idx, nBands)
-                        : OpenSWMM::Contour::viridisAt((double(idx) + 0.5) / double(nBands));
-                // Band color's own alpha × sublayer opacity (multiply, don't
-                // overwrite — a fully transparent class must vanish).
-                const quint8 a = quint8(qBound(0, int(col.alphaF() * bandOp * 255.0 + 0.5), 255));
-                const quint8 r = premul(quint8(col.red()), a);
-                const quint8 g = premul(quint8(col.green()), a);
-                const quint8 b = premul(quint8(col.blue()), a);
-                for (size_t i = 1; i + 1 < bp.verts.size(); ++i) {
-                    auto push = [&](const QPointF &p) {
-                        QSGGeometry::ColoredPoint2D v;
-                        v.set(float(p.x()), float(p.y()), r, g, b, a);
-                        bandVerts.push_back(v);
+                const quint64 schemeRev = bandStyle->scheme().revision();
+                const int nBands = std::max(1, int(levels.size()) - 1);
+                const qreal bandOp = qBound(0.0, qreal(rowOp), 1.0);
+                // The scheme's below / above colors: outer bands from the data's minimum to the
+                // first level and from the last level to the data's maximum.
+                const QColor belowCol = bandStyle->scheme().belowColor();
+                const QColor aboveCol = bandStyle->scheme().aboveColor();
+                const bool outerBelow =
+                    belowCol.isValid() && levels.size() >= 2 && cLo < levels.front();
+                const bool outerAbove =
+                    aboveCol.isValid() && levels.size() >= 2 && cHi > levels.back();
+                std::vector<double> marchLevels = levels;
+                if (outerBelow)
+                    marchLevels.insert(marchLevels.begin(), cLo);
+                if (outerAbove)
+                    marchLevels.push_back(cHi);
+
+                // Contour cache — marching-triangles output is invariant to
+                // pan/zoom. Recompute only when (epoch, key, range, nBands,
+                // scheme revision, smooth) changes; otherwise reuse rc.bands.
+                const bool bandCacheHit =
+                    !rc.bands.empty() && rc.bandRev == contourRev && rc.bandKey == contourKey &&
+                    rc.bandMin == cLo && rc.bandMax == cHi && rc.bandCount == nBands &&
+                    rc.bandScheme == schemeRev && rc.bandSmooth == smoothBands;
+
+                if (!bandCacheHit) {
+                    rc.bands = smoothBands ? OpenSWMM::Contour::marchingTrianglesIsobands(
+                                                 sceneTris, marchLevels, makeExtract(true))
+                                           : OpenSWMM::Contour::flatTriangleBands(
+                                                 sceneTris, marchLevels, makeExtract(false));
+                    rc.bandRev = contourRev;
+                    rc.bandKey = contourKey;
+                    rc.bandMin = cLo;
+                    rc.bandMax = cHi;
+                    rc.bandCount = nBands;
+                    rc.bandScheme = schemeRev;
+                    rc.bandSmooth = smoothBands;
+                }
+                const auto &bands = rc.bands;
+
+                std::vector<QSGGeometry::ColoredPoint2D> bandVerts;
+                bandVerts.reserve(bands.size() * 9);
+
+                for (const auto &bp : bands) {
+                    if (bp.verts.size() < 3)
+                        continue;
+                    double pMinX = bp.verts[0].x(), pMaxX = pMinX;
+                    double pMinY = bp.verts[0].y(), pMaxY = pMinY;
+                    for (const QPointF &p : bp.verts) {
+                        pMinX = std::min(pMinX, p.x());
+                        pMaxX = std::max(pMaxX, p.x());
+                        pMinY = std::min(pMinY, p.y());
+                        pMaxY = std::max(pMaxY, p.y());
+                    }
+                    if (pMaxX < cullLocal.left() || pMinX > cullLocal.right() ||
+                        pMaxY < cullLocal.top() || pMinY > cullLocal.bottom())
+                        continue;
+                    const int marchBands = int(marchLevels.size()) - 1;
+                    const bool isBelow = outerBelow && bp.bandIndex == 0;
+                    const bool isAbove = outerAbove && bp.bandIndex == marchBands - 1;
+                    const int idx = std::clamp(bp.bandIndex - (outerBelow ? 1 : 0), 0, nBands - 1);
+                    QColor col = isBelow   ? belowCol
+                                 : isAbove ? aboveCol
+                                           : bandStyle->colorForBand(idx, nBands);
+                    // Band color's own alpha × sublayer opacity (multiply, don't
+                    // overwrite — a fully transparent class must vanish).
+                    const quint8 a =
+                        quint8(qBound(0, int(col.alphaF() * bandOp * 255.0 + 0.5), 255));
+                    const quint8 r = premul(quint8(col.red()), a);
+                    const quint8 g = premul(quint8(col.green()), a);
+                    const quint8 b = premul(quint8(col.blue()), a);
+                    for (size_t i = 1; i + 1 < bp.verts.size(); ++i) {
+                        auto push = [&](const QPointF &p) {
+                            QSGGeometry::ColoredPoint2D v;
+                            v.set(float(p.x()), float(p.y()), r, g, b, a);
+                            bandVerts.push_back(v);
+                        };
+                        push(bp.verts[0]);
+                        push(bp.verts[i]);
+                        push(bp.verts[i + 1]);
+                    }
+                }
+                uploadColoredVerts(rn.isoband, bandVerts);
+                if (statsOn)
+                    stats.addPass(QStringLiteral("bands") + passSuffix, qint64(bandVerts.size()),
+                                  qint64(bandVerts.size() * sizeof(QSGGeometry::ColoredPoint2D)));
+            } else {
+                uploadColoredVerts(rn.isoband, std::vector<QSGGeometry::ColoredPoint2D>{});
+            }
+
+            // ---- Pass 3: contour lines (the row's isolines) --------------------
+            // Contours render at ALL zoom levels when the user enables them: the
+            // marching-triangles output is zoom-invariant and cached (see below),
+            // and culled to the coverage rect, so drawing it at Far is cheap. Only
+            // the row's contour-lines toggle gates it — matching the QPainter
+            // fallback path, which never LOD-gated it.
+            const bool isoVisible = rowVisible && fillStyle->isolines() && haveContourRange;
+            if (isoVisible) {
+                // Slice US.3 — interior levels from the isoline style's
+                // ClassificationScheme over the value range (method-aware).
+                const double widthPx = isoStyle->lineWidthPx();
+                const float cHW = float(0.5 * widthPx) * invView;
+                std::vector<double> levels;
+                {
+                    const auto lv = isoStyle->levelsForRange(
+                        cLo, cHi, contourSamples(isoStyle->scheme(), true));
+                    levels.assign(lv.cbegin(), lv.cend());
+                }
+                const quint64 isoSchemeRev = isoStyle->scheme().revision();
+                const int nLevels = int(levels.size());
+
+                // Contour cache — same memoization pattern as Pass 4.
+                const bool isoCacheHit = !rc.segs.empty() && rc.isoRev == contourRev &&
+                                         rc.isoKey == contourKey && rc.isoMin == cLo &&
+                                         rc.isoMax == cHi && rc.isoLevels == nLevels &&
+                                         rc.isoScheme == isoSchemeRev;
+
+                if (!isoCacheHit) {
+                    rc.segs =
+                        OpenSWMM::Contour::marchingTriangles(sceneTris, levels, makeExtract(true));
+                    rc.isoRev = contourRev;
+                    rc.isoKey = contourKey;
+                    rc.isoMin = cLo;
+                    rc.isoMax = cHi;
+                    rc.isoLevels = nLevels;
+                    rc.isoScheme = isoSchemeRev;
+                }
+                const auto &segs = rc.segs;
+
+                std::vector<QSGGeometry::Point2D> verts;
+                verts.reserve(segs.size() * 6);
+                for (const auto &s : segs) {
+                    const double sMinX = std::min(s.a.x(), s.b.x());
+                    const double sMaxX = std::max(s.a.x(), s.b.x());
+                    const double sMinY = std::min(s.a.y(), s.b.y());
+                    const double sMaxY = std::max(s.a.y(), s.b.y());
+                    if (sMaxX < cullLocal.left() || sMinX > cullLocal.right() ||
+                        sMaxY < cullLocal.top() || sMinY > cullLocal.bottom())
+                        continue;
+                    appendThickSeg(verts, float(s.a.x()), float(s.a.y()), float(s.b.x()),
+                                   float(s.b.y()), cHW);
+                }
+                uploadFlatVerts(rn.contour, verts);
+                if (statsOn)
+                    stats.addPass(QStringLiteral("isolines") + passSuffix, qint64(verts.size()),
+                                  qint64(verts.size() * sizeof(QSGGeometry::Point2D)));
+                // Line color from the style; the row's opacity applied so users
+                // can fade the contours with the row.
+                const QColor lineColor = isoStyle->color();
+                setFlatColor(rn.contour, withOpacity(lineColor, rowOp));
+
+                // ---- Pass 3b: per-level labels ---------------------------
+                // Drop the previous label children first so toggling labels
+                // off mid-session releases the textures.
+                clearChildren(rn.contourLabels);
+                // Phase 3 LOD: labels gated by the policy (off at Far, capped
+                // per bucket). One label per level, placed at the centroid of
+                // all segment midpoints at that level.
+                const bool wantLabels = isoStyle->labels() && lod.drawContourLabels;
+                if (wantLabels && window()) {
+                    struct LevelAccum {
+                        double sumX = 0.0, sumY = 0.0;
+                        int count = 0;
                     };
-                    push(bp.verts[0]);
-                    push(bp.verts[i]);
-                    push(bp.verts[i + 1]);
-                }
-            }
-            uploadColoredVerts(isobandNode, bandVerts);
-            if (statsOn)
-                stats.addPass(QStringLiteral("bands"), qint64(bandVerts.size()),
-                              qint64(bandVerts.size() * sizeof(QSGGeometry::ColoredPoint2D)));
-        } else {
-            uploadColoredVerts(isobandNode, std::vector<QSGGeometry::ColoredPoint2D>{});
-        }
+                    QHash<double, LevelAccum> byLevel;
+                    byLevel.reserve(int(segs.size() / 4 + 1));
+                    for (const auto &s : segs) {
+                        auto &acc = byLevel[s.level];
+                        acc.sumX += 0.5 * (s.a.x() + s.b.x());
+                        acc.sumY += 0.5 * (s.a.y() + s.b.y());
+                        acc.count += 1;
+                    }
+                    const double dpr = window()->effectiveDevicePixelRatio();
+                    const qreal labelOpacity = rowOp;
+                    // Textures are cached by text: a new line color or opacity must redraw them.
+                    const QString labelStyle = lineColor.name(QColor::HexArgb) + QLatin1Char('|') +
+                                               QString::number(labelOpacity);
+                    if (labelStyle != rc.contourLabelStyle) {
+                        // No label node holds one: they were deleted above.
+                        for (QSGTexture *t : std::as_const(rc.contourLabelTextures))
+                            if (t)
+                                t->deleteLater();
+                        rc.contourLabelTextures.clear();
+                        rc.contourLabelStyle = labelStyle;
+                    }
+                    int labelBudget = std::max(1, lod.maxContourLabels);
+                    for (auto it = byLevel.constBegin();
+                         it != byLevel.constEnd() && labelBudget > 0; ++it) {
+                        if (it.value().count <= 0)
+                            continue;
+                        const double cx = it.value().sumX / double(it.value().count);
+                        const double cy = it.value().sumY / double(it.value().count);
+                        const QString text = QString::number(it.key(), 'g', 4);
 
-        // ---- Pass 2: edges — split into thin and wide --------------------
+                        QSGTexture *tex = rc.contourLabelTextures.value(text, nullptr);
+                        if (!tex) {
+                            const QImage img = rasteriseLabel(text, lineColor, dpr, labelOpacity);
+                            tex = window()->createTextureFromImage(
+                                img, QQuickWindow::TextureHasAlphaChannel);
+                            if (tex)
+                                rc.contourLabelTextures.insert(text, tex);
+                        }
+                        if (!tex)
+                            continue;
+
+                        const QSizeF sz = tex->textureSize() / dpr;
+                        const float w = float(sz.width()) * invView;
+                        const float h = float(sz.height()) * invView;
+
+                        auto *tn = new QSGSimpleTextureNode();
+                        tn->setTexture(tex);
+                        tn->setOwnsTexture(false); // cache owns it
+                        tn->setRect(QRectF(cx - 0.5 * w, cy - 0.5 * h, w, h));
+                        tn->setFiltering(QSGTexture::Linear);
+                        rn.contourLabels->appendChildNode(tn);
+                        --labelBudget;
+                    }
+                }
+            } else {
+                uploadFlatVerts(rn.contour, std::vector<QSGGeometry::Point2D>{});
+                clearChildren(rn.contourLabels); // hide labels too
+            }
+
+            // ---- Pass 3c: cell value labels (MeshFillStyle::showLabels) --------
+            // The row attribute's value — or category name — at each cell's
+            // center, largest cells first, only while a cell covers a readable
+            // area on screen and within a fixed budget: a label per cell of a
+            // 1M-cell mesh at full extent would be solid noise. Textures are
+            // cached by text and redrawn when the label style changes.
+            clearChildren(rn.labels);
+            const bool wantCellLabels = rowVisible && lod.drawFill && fillStyle->showLabels() &&
+                                        lod.bucket != Qsg2DLodDecision::Far && window();
+            if (wantCellLabels) {
+                constexpr double kCellLabelMinAreaPx2 = 1600.0; // ~40 × 40 px on screen
+                constexpr int kMaxCellLabels = 400;
+                constexpr int kMaxCellLabelTextures = 2000;
+                const bool byCategory = !byElevation && fillStyle->colorsByCategory();
+                const QVector<float> &labelVals =
+                    byElevation ? kEmptyAttrVals
+                                : m_layer->cellAttributeValues(fillStyle->colorByAttributeKey());
+                const int decimals = fillStyle->labelDecimals();
+                const double dpr = window()->effectiveDevicePixelRatio();
+                const qreal labelOpacity = rowOp;
+                const QString labelStyle =
+                    fillStyle->labelColor().name(QColor::HexArgb) + QLatin1Char('|') +
+                    QString::number(fillStyle->labelFontPt()) + QLatin1Char('|') +
+                    (fillStyle->labelHalo() ? QLatin1String("halo") : QLatin1String("plain")) +
+                    QLatin1Char('|') + QString::number(labelOpacity);
+                if (labelStyle != rc.cellLabelStyle) {
+                    // No label node holds a texture: they were all deleted above.
+                    for (QSGTexture *t : std::as_const(rc.cellLabelTextures))
+                        if (t)
+                            t->deleteLater();
+                    rc.cellLabelTextures.clear();
+                    rc.cellLabelStyle = labelStyle;
+                }
+                const double pxArea = double(sx_r) * double(sx_r);
+                const double minAreaScene = pxArea > 0.0 ? kCellLabelMinAreaPx2 / pxArea
+                                                         : std::numeric_limits<double>::infinity();
+                const auto &native = sceneTris;
+                const auto triArea = [](const SWMM2DMeshLayer::SceneTri &t) {
+                    const double ux = t.b.x() - t.a.x(), uy = t.b.y() - t.a.y();
+                    const double vx = t.c.x() - t.a.x(), vy = t.c.y() - t.a.y();
+                    return 0.5 * std::abs(ux * vy - uy * vx);
+                };
+                QSet<int> labeled;
+                int budget = kMaxCellLabels;
+                // Largest cells first when the size-sorted index is ready (it is
+                // baked with the overview); otherwise walk the fan in order.
+                const QVector<int> &bySize = m_layer->m_trisBySizeDesc;
+                const bool sorted = bySize.size() == native.size();
+                for (int k = 0; k < native.size(); ++k) {
+                    const int idx = sorted ? bySize[k] : k;
+                    if (budget <= 0 || idx < 0 || idx >= native.size())
+                        break;
+                    const auto &t = native[idx];
+                    const double a1 = triArea(t);
+                    // Sorted by sub-triangle area, descending: a cell is at most two
+                    // of them, so once a half drops under half the threshold no
+                    // whole cell below can reach it.
+                    if (a1 < 0.5 * minAreaScene) {
+                        if (sorted)
+                            break;
+                        continue;
+                    }
+                    if (labeled.contains(t.cell))
+                        continue;
+                    // A quad is this fan entry and its neighbor with the same cell.
+                    int sib = -1;
+                    if (idx + 1 < native.size() && native[idx + 1].cell == t.cell)
+                        sib = idx + 1;
+                    else if (idx > 0 && native[idx - 1].cell == t.cell)
+                        sib = idx - 1;
+                    const double a2 = sib >= 0 ? triArea(native[sib]) : 0.0;
+                    if (a1 + a2 < minAreaScene)
+                        continue;
+                    // Area-weighted center of the whole cell, in scene coordinates.
+                    double cx = (t.a.x() + t.b.x() + t.c.x()) / 3.0 * a1;
+                    double cy = (t.a.y() + t.b.y() + t.c.y()) / 3.0 * a1;
+                    double zCell = double(t.zAvg);
+                    if (sib >= 0) {
+                        const auto &u = native[sib];
+                        cx += (u.a.x() + u.b.x() + u.c.x()) / 3.0 * a2;
+                        cy += (u.a.y() + u.b.y() + u.c.y()) / 3.0 * a2;
+                        zCell = 0.5 * (zCell + double(u.zAvg));
+                    }
+                    cx /= (a1 + a2);
+                    cy /= (a1 + a2);
+                    if (cx < cullX0 || cx > cullX1 || cy < cullY0 || cy > cullY1)
+                        continue;
+
+                    QString text;
+                    if (byElevation) {
+                        if (!std::isfinite(zCell))
+                            continue;
+                        text = QString::number(zCell, 'f', decimals);
+                    } else {
+                        if (idx >= labelVals.size() || !std::isfinite(labelVals[idx]))
+                            continue; // no value: nothing to say
+                        const double v = double(labelVals[idx]);
+                        if (byCategory) {
+                            const int category = int(std::lround(v));
+                            if (!fillStyle->categoryVisible(category))
+                                continue;
+                            text =
+                                fillStyle->categoryLabel(category, fillSub->categoryName(category));
+                        } else {
+                            text = QString::number(v, 'f', decimals);
+                        }
+                    }
+                    if (text.isEmpty())
+                        continue;
+                    labeled.insert(t.cell);
+
+                    QSGTexture *tex = rc.cellLabelTextures.value(text, nullptr);
+                    if (!tex) {
+                        // Textures referenced by this pass's nodes must outlive the
+                        // pass, so a full cache ends labeling rather than evicting.
+                        if (rc.cellLabelTextures.size() >= kMaxCellLabelTextures)
+                            break;
+                        const QImage img = rasteriseLabel(
+                            text, fillStyle->labelColor(), dpr, labelOpacity,
+                            double(fillStyle->labelFontPt()), fillStyle->labelHalo());
+                        tex = window()->createTextureFromImage(
+                            img, QQuickWindow::TextureHasAlphaChannel);
+                        if (tex)
+                            rc.cellLabelTextures.insert(text, tex);
+                    }
+                    if (!tex)
+                        continue;
+                    const QSizeF sz = tex->textureSize() / dpr;
+                    const float w = float(sz.width()) * invView;
+                    const float h = float(sz.height()) * invView;
+                    auto *tn = new QSGSimpleTextureNode();
+                    tn->setTexture(tex);
+                    tn->setOwnsTexture(false); // cache owns it
+                    tn->setRect(QRectF(cx - ox - 0.5 * w, cy - oy - 0.5 * h, w, h));
+                    tn->setFiltering(QSGTexture::Linear);
+                    rn.labels->appendChildNode(tn);
+                    --budget;
+                }
+                if (statsOn)
+                    stats.addPass(QStringLiteral("cellLabels") + passSuffix,
+                                  qint64(kMaxCellLabels - budget), 0);
+            }
+        };
+        for (auto *row : cellRows)
+            syncCellRow(row, m_nodes.cellRows[row->id()], m_cellRowCaches[row->id()]);
+        // ---- Pass 2: edge rows + boundary ring -------------------------------
         // Phase 3 LOD: no dense wireframe at Far (and at Mid below the
         // cell-size gate) — a 1M-edge wireframe at full extent is a dark
         // wash, not information.
-        const bool wireVisible = edgeSub && edgeSub->isVisible() && lod.drawEdges;
+        const bool wireVisible = anyEdgeRow && lod.drawEdges;
         // The BC ring is its own sublayer (MeshBcSublayer) and draws
         // independently of the wireframe. It also outlives LOD suppression:
         // Qsg2DLodPolicy needs ~32 px per cell before it draws edges at all,
@@ -1423,6 +2028,12 @@ QSGNode *SWMM2DMeshQSGRenderer::updatePaintNode(QSGNode *oldNode, UpdatePaintNod
         const bool bcVisible = bcSub && bcSub->isVisible() && bcStyle;
         const bool bcRingOnly = bcVisible && !wireVisible;
         const bool edgesVisible = wireVisible || bcRingOnly;
+        const auto emptyEdgeRow = [&](EdgeRowNodes &en) {
+            const std::vector<QSGGeometry::Point2D> empty;
+            uploadFlatVerts(en.thin, empty);
+            uploadFlatVerts(en.wide, empty);
+            uploadColoredVerts(en.colored, std::vector<QSGGeometry::ColoredPoint2D>{});
+        };
         if (edgesVisible) {
             const auto &edges = m_layer->m_sceneEdges;
             // BC-ring pass walks the layer's cached non-Wall index instead of
@@ -1430,40 +2041,15 @@ QSGNode *SWMM2DMeshQSGRenderer::updatePaintNode(QSGNode *oldNode, UpdatePaintNod
             const auto &bcRing = m_layer->bcSceneEdges();
             const int edgeCount =
                 wireVisible ? (useEdgeIdx ? visibleEdges.size() : edges.size()) : bcRing.size();
-            const float invSlope = (maxSlope > 0.f) ? 1.0f / maxSlope : 0.0f;
             if (statsOn)
                 stats.visibleEdges = edgeCount;
-
-            // Slice US (mesh) — slope classification via the edge sublayer's
-            // ClassificationScheme (two-tier thin/wide split; see the
-            // original slice notes for the >2-class limitation).
-            float kSplit = kSlopeBreak;
-            QColor thinColor = kEdgeColorThin;
-            QColor wideColor = kEdgeColorWide;
-            if (edgeStyle) {
-                const auto &scheme = edgeStyle->scheme();
-                const bool schemeCustomized =
-                    scheme.mode() ==
-                        OpenSWMM::Render::ClassificationScheme::ClassMode::Classified &&
-                    (scheme.classCount() != 2 ||
-                     scheme.method() != OpenSWMM::Render::BinMethod::Manual);
-                if (schemeCustomized && scheme.classCount() >= 2) {
-                    const QVector<double> edgesV = scheme.levelEdges(0.0, 1.0, {});
-                    if (edgesV.size() >= 3)
-                        kSplit = float(edgesV[1]); // first interior break
-                    thinColor = scheme.colorForClass(0, scheme.classCount());
-                    wideColor = scheme.colorForClass(scheme.classCount() - 1, scheme.classCount());
-                }
-            }
 
             // ---- Pass 2b: boundary-condition coloring --------------------
             // Every edge is colored by the BC type in the layer's flat
             // [tri*3 + edgeLocal] vector. Interior edges are Wall by
-            // construction, so they stay in the thin/wide buckets and only
+            // construction, so they stay in the wireframe rows and only
             // the boundary ring lands in the six overlay buckets — which is
-            // why six extra flat nodes cost essentially nothing here, and
-            // why a per-vertex-color material (12 B/vertex instead of 8 B,
-            // ~+36 MB on a 1.5M-edge mesh) would be the wrong trade.
+            // why six extra flat nodes cost essentially nothing here.
             const auto &edgeSlots = m_layer->m_sceneEdgeSlot;
             const auto &edgeBCs = m_layer->edgeBCs();
             // A short/absent slot vector (progressive load before the heavy
@@ -1479,32 +2065,84 @@ QSGNode *SWMM2DMeshQSGRenderer::updatePaintNode(QSGNode *oldNode, UpdatePaintNod
             // Interior edges are Wall by construction too, but they are the wireframe
             // and keep the Mesh Edges colors; recoloring them hid those colors.
             const bool wallRecolour = slotsUsable && bcStyle->wallVisible();
-            // The edge style's stroke style, as QPainter draws it (pattern in pen widths).
-            QVector<qreal> dash;
-            const Qt::PenStyle stroke = edgeStyle ? edgeStyle->dashPattern() : Qt::SolidLine;
-            if (stroke != Qt::SolidLine && stroke != Qt::NoPen) {
-                QPen pen(stroke);
-                dash = pen.dashPattern();
-            }
-            const float thinUnit = float(std::max(1.0, edgeSpec.width)) * invView;
-            const float wideUnit = float(std::max(1.0, edgeSpec.wideWidthPx)) * invView;
             // Per-type half-width, precomputed once per frame. Index 0
-            // (Wall) is never read — Wall edges go to the thin/wide buckets.
+            // (Wall) is never read — Wall edges go to the wireframe rows.
             float kBcHW[kBcOverlayCount + 1] = {};
             for (int t = 1; t <= kBcOverlayCount; ++t)
                 kBcHW[t] = float(bcStyle ? bcStyle->bcWidthForType(t) : 2.4) * 0.5f * invView;
 
-            std::vector<QSGGeometry::Point2D> thinSegs, wideSegs, wallSegs;
-            std::vector<QSGGeometry::Point2D> bcSegs[kBcOverlayCount];
-            thinSegs.reserve(size_t(edgeCount) * 6);
-            wideSegs.reserve(size_t(edgeCount) / 8 * 6);
+            // The edge style's stroke style, as QPainter draws it (pattern in pen widths).
+            const auto dashOf = [](const OpenSWMM::Render::MeshEdgeStyle *st) {
+                QVector<qreal> dash;
+                const Qt::PenStyle stroke = st ? st->dashPattern() : Qt::SolidLine;
+                if (stroke != Qt::SolidLine && stroke != Qt::NoPen) {
+                    QPen pen(stroke);
+                    dash = pen.dashPattern();
+                }
+                return dash;
+            };
+            // Slice US (mesh) — the legacy row's slope classification via the
+            // edge style's ClassificationScheme (two-tier thin/wide split; see the
+            // original slice notes for the >2-class limitation).
+            struct SlopeLook {
+                float split = 0.35f;
+                QColor thin{0, 0, 0, 130};
+                QColor wide{0, 0, 0, 210};
+                float thinHW = 0.f, wideHW = 0.f, thinUnit = 0.f, wideUnit = 0.f;
+                bool useSlopeWidth = true;
+            };
+            const auto slopeLookOf = [&](const OpenSWMM::Render::MeshEdgeStyle *st) {
+                SlopeLook look;
+                const double width = st ? st->lineWidthPx() : 0.35;
+                const double wideWidth = st ? st->wideWidthPx() : 0.9;
+                look.useSlopeWidth = st ? st->useSlopeDrivenWidth() : true;
+                look.split = float(st ? st->slopeBreak() : 0.35);
+                look.thin = st ? st->color() : QColor(0, 0, 0, 130);
+                look.wide = st ? st->wideColor() : QColor(0, 0, 0, 210);
+                if (st) {
+                    const auto &scheme = st->scheme();
+                    const bool schemeCustomized =
+                        scheme.mode() ==
+                            OpenSWMM::Render::ClassificationScheme::ClassMode::Classified &&
+                        (scheme.classCount() != 2 ||
+                         scheme.method() != OpenSWMM::Render::BinMethod::Manual);
+                    if (schemeCustomized && scheme.classCount() >= 2) {
+                        const QVector<double> edgesV = scheme.levelEdges(0.0, 1.0, {});
+                        if (edgesV.size() >= 3)
+                            look.split = float(edgesV[1]); // first interior break
+                        look.thin = scheme.colorForClass(0, scheme.classCount());
+                        look.wide =
+                            scheme.colorForClass(scheme.classCount() - 1, scheme.classCount());
+                    }
+                }
+                // appendThickSeg expects a half-width; style widths are full screen
+                // pixels, including on inactive meshes (QPainter/results parity).
+                look.thinHW = 0.5f * float(width) * invView;
+                look.wideHW = 0.5f * float(wideWidth) * invView;
+                look.thinUnit = float(std::max(1.0, width)) * invView;
+                look.wideUnit = float(std::max(1.0, wideWidth)) * invView;
+                return look;
+            };
 
+            // One walk classifies every candidate edge: a visible BC type draws
+            // here in its overlay bucket; a boundary Wall draws here in the Wall
+            // color with the first edge row's widths (legend parity); everything
+            // else is wireframe for the edge rows below.
+            const auto *firstEdgeStyle =
+                m_layer->meshEdgeSublayer() ? m_layer->meshEdgeSublayer()->edgeStyle() : nullptr;
+            const SlopeLook wallLook = slopeLookOf(firstEdgeStyle);
+            const QVector<qreal> wallDash = dashOf(firstEdgeStyle);
+            const bool wallStroke = !firstEdgeStyle || firstEdgeStyle->dashPattern() != Qt::NoPen;
+            std::vector<int> wireEdges;
+            if (wireVisible)
+                wireEdges.reserve(size_t(edgeCount));
+            std::vector<QSGGeometry::Point2D> wallSegs;
+            std::vector<QSGGeometry::Point2D> bcSegs[kBcOverlayCount];
             for (int ii = 0; ii < edgeCount; ++ii) {
                 const int ei = wireVisible ? (useEdgeIdx ? visibleEdges[ii] : ii) : bcRing[ii];
                 if (ei < 0 || ei >= edges.size())
                     continue;
                 const auto &e = edges[ei];
-
                 const float ax = float(e.line.x1() - ox), ay = float(e.line.y1() - oy);
                 const float bx = float(e.line.x2() - ox), by = float(e.line.y2() - oy);
 
@@ -1513,7 +2151,7 @@ QSGNode *SWMM2DMeshQSGRenderer::updatePaintNode(QSGNode *oldNode, UpdatePaintNod
                     const qint32 slot = edgeSlots[ei];
                     const int t =
                         (slot >= 0 && slot < edgeBCs.size()) ? int(edgeBCs[slot].type) : 0;
-                    // t == 0 (Wall) falls through to the slope buckets below;
+                    // t == 0 (Wall) falls through to the wireframe rows below;
                     // the range guard also absorbs a forward-version BC
                     // value. A per-type visibility OFF degrades the edge to a
                     // plain wireframe edge rather than hiding the geometry.
@@ -1529,32 +2167,25 @@ QSGNode *SWMM2DMeshQSGRenderer::updatePaintNode(QSGNode *oldNode, UpdatePaintNod
                 }
 
                 // BC-ring pass draws nothing but the ring.
-                if (!wireVisible || stroke == Qt::NoPen)
+                if (!wireVisible)
                     continue;
-
-                const bool wide = useSlopeWidth && hasElev && (e.slope * invSlope > kSplit);
-                appendDashedThickSeg(boundaryWall ? wallSegs : wide ? wideSegs : thinSegs, ax, ay,
-                                     bx, by, wide ? kWideHW : kThinHW, dash,
-                                     wide ? wideUnit : thinUnit);
+                if (boundaryWall) {
+                    if (!wallStroke)
+                        continue;
+                    const bool wide =
+                        wallLook.useSlopeWidth && hasElev && (e.slope * invSlope > wallLook.split);
+                    appendDashedThickSeg(wallSegs, ax, ay, bx, by,
+                                         wide ? wallLook.wideHW : wallLook.thinHW, wallDash,
+                                         wide ? wallLook.wideUnit : wallLook.thinUnit);
+                    continue;
+                }
+                wireEdges.push_back(ei);
             }
-            uploadFlatVerts(edgeThinNode, thinSegs);
-            uploadFlatVerts(edgeWideNode, wideSegs);
             uploadFlatVerts(edgeWallNode, wallSegs);
-
-            // Wireframe nodes take the edge sublayer's opacity; the BC ring
-            // nodes take the BC sublayer's own.
-            const qreal edgeOp = edgeSub ? edgeSub->opacity() : 1.0;
+            // The BC ring nodes take the BC sublayer's own opacity.
             const qreal bcOp = bcSub ? bcSub->opacity() : 1.0;
-            auto withOpacity = [](const QColor &c, qreal op) {
-                QColor r = c;
-                r.setAlpha(int(qBound(0.0, c.alpha() * op, 255.0)));
-                return r;
-            };
-            setFlatColor(edgeThinNode, withOpacity(thinColor, edgeOp));
-            setFlatColor(edgeWideNode, withOpacity(wideColor, edgeOp));
             if (bcStyle)
                 setFlatColor(edgeWallNode, withOpacity(bcStyle->wallColor(), bcOp));
-
             size_t bcVerts = 0;
             for (int i = 0; i < kBcOverlayCount; ++i) {
                 uploadFlatVerts(edgeBcNode[i], bcSegs[i]);
@@ -1563,416 +2194,240 @@ QSGNode *SWMM2DMeshQSGRenderer::updatePaintNode(QSGNode *oldNode, UpdatePaintNod
                 bcVerts += bcSegs[i].size();
             }
 
+            // ---- The edge rows ---------------------------------------------
+            // An unkeyed row is the legacy look: the thin / wide slope split as
+            // two flat nodes. A row colored by an attribute (one palette color
+            // per category, or the scheme over the observed range) or sized by
+            // one (linear between the min / max widths) draws per-vertex colors
+            // into its colored node; a value without data takes the no-data
+            // color and the base width. The row's opacity scales every color.
+            size_t wireVerts = 0;
+            for (auto *row : edgeRowList) {
+                EdgeRowNodes &en = m_nodes.edgeRowNodes[row->id()];
+                const auto *st = row->edgeStyle();
+                if (!row->isVisible() || !lod.drawEdges || st->dashPattern() == Qt::NoPen) {
+                    emptyEdgeRow(en);
+                    continue;
+                }
+                const qreal rowOp = row->opacity();
+                const QVector<qreal> dash = dashOf(st);
+                const bool keyed = st->colorsByAttribute() || !st->widthByAttributeKey().isEmpty();
+                if (!keyed) {
+                    const SlopeLook look = slopeLookOf(st);
+                    std::vector<QSGGeometry::Point2D> thinSegs, wideSegs;
+                    thinSegs.reserve(wireEdges.size() * 6);
+                    wideSegs.reserve(wireEdges.size() / 8 * 6);
+                    for (const int ei : wireEdges) {
+                        const auto &e = edges[ei];
+                        const float ax = float(e.line.x1() - ox), ay = float(e.line.y1() - oy);
+                        const float bx = float(e.line.x2() - ox), by = float(e.line.y2() - oy);
+                        const bool wide =
+                            look.useSlopeWidth && hasElev && (e.slope * invSlope > look.split);
+                        appendDashedThickSeg(wide ? wideSegs : thinSegs, ax, ay, bx, by,
+                                             wide ? look.wideHW : look.thinHW, dash,
+                                             wide ? look.wideUnit : look.thinUnit);
+                    }
+                    uploadFlatVerts(en.thin, thinSegs);
+                    uploadFlatVerts(en.wide, wideSegs);
+                    uploadColoredVerts(en.colored, std::vector<QSGGeometry::ColoredPoint2D>{});
+                    // Wireframe nodes take the edge row's opacity.
+                    setFlatColor(en.thin, withOpacity(look.thin, rowOp));
+                    setFlatColor(en.wide, withOpacity(look.wide, rowOp));
+                    wireVerts += thinSegs.size() + wideSegs.size();
+                    continue;
+                }
+                // Keyed row: color source and width source from the edge providers
+                // (values parallel to m_sceneEdges).
+                const QByteArray colorKey = st->colorByAttributeKey();
+                const QVector<float> *colorVals =
+                    colorKey.isEmpty() ? nullptr : &m_layer->edgeAttributeValues(colorKey);
+                AttributeColorer colorer;
+                if (colorVals) {
+                    double lo = 0.0, hi = 1.0;
+                    const bool hasRange = m_layer->edgeAttributeRange(colorKey, &lo, &hi);
+                    colorer = makeColorer(st, hasRange, lo, hi,
+                                          schemeNeedsSamples(st->scheme())
+                                              ? m_layer->edgeAttributeSamples(colorKey)
+                                              : QVector<double>{});
+                }
+                AttributeScaler scaler;
+                scaler.basePx = st->lineWidthPx();
+                const QByteArray widthKey = st->widthByAttributeKey();
+                if (!widthKey.isEmpty()) {
+                    scaler.vals = &m_layer->edgeAttributeValues(widthKey);
+                    scaler.on = m_layer->edgeAttributeRange(widthKey, &scaler.lo, &scaler.hi);
+                    scaler.minPx = st->widthMinPx();
+                    scaler.maxPx = st->widthMaxPx();
+                }
+                const QColor uniform = withOpacity(st->color(), rowOp);
+                std::vector<QSGGeometry::ColoredPoint2D> segs;
+                segs.reserve(wireEdges.size() * 6);
+                for (const int ei : wireEdges) {
+                    const auto &e = edges[ei];
+                    QColor c = uniform;
+                    if (colorVals) {
+                        QColor raw;
+                        const float v = ei < colorVals->size()
+                                            ? (*colorVals)[ei]
+                                            : std::numeric_limits<float>::quiet_NaN();
+                        if (!colorer.colorFor(v, raw))
+                            continue; // a hidden category is not drawn
+                        c = withOpacity(raw, rowOp);
+                    }
+                    const double widthPx = scaler.px(ei);
+                    const float hw = 0.5f * float(widthPx) * invView;
+                    const float unit = float(std::max(1.0, widthPx)) * invView;
+                    const quint8 a = quint8(c.alpha());
+                    appendDashedThickSegColored(
+                        segs, float(e.line.x1() - ox), float(e.line.y1() - oy),
+                        float(e.line.x2() - ox), float(e.line.y2() - oy), hw, dash, unit,
+                        premul(quint8(c.red()), a), premul(quint8(c.green()), a),
+                        premul(quint8(c.blue()), a), a);
+                }
+                uploadFlatVerts(en.thin, std::vector<QSGGeometry::Point2D>{});
+                uploadFlatVerts(en.wide, std::vector<QSGGeometry::Point2D>{});
+                uploadColoredVerts(en.colored, segs);
+                wireVerts += segs.size();
+            }
+
             if (statsOn)
-                stats.addPass(QStringLiteral("edges"),
-                              qint64(thinSegs.size() + wideSegs.size() + bcVerts),
-                              qint64((thinSegs.size() + wideSegs.size() + bcVerts) *
-                                     sizeof(QSGGeometry::Point2D)));
+                stats.addPass(
+                    QStringLiteral("edges"), qint64(wireVerts + wallSegs.size() + bcVerts),
+                    qint64((wireVerts + wallSegs.size() + bcVerts) * sizeof(QSGGeometry::Point2D)));
         } else {
             const std::vector<QSGGeometry::Point2D> empty;
-            uploadFlatVerts(edgeThinNode, empty);
-            uploadFlatVerts(edgeWideNode, empty);
+            for (auto &en : m_nodes.edgeRowNodes)
+                emptyEdgeRow(en);
             uploadFlatVerts(edgeWallNode, empty);
             for (int i = 0; i < kBcOverlayCount; ++i)
                 uploadFlatVerts(edgeBcNode[i], empty);
         }
 
-        // ---- Pass 3: bed-elevation contour lines (IsolineSublayer) -------
-        // Elevation contours render at ALL zoom levels when the user enables
-        // them: the marching-triangles output is zoom-invariant and cached
-        // (see below), and culled to the coverage rect, so drawing it at Far
-        // is cheap. Only the showContours toggle (isoSub visibility) gates it
-        // — matching the QPainter fallback path, which never LOD-gated it.
-        const bool isoVisible = isoSub && isoSub->isVisible();
-        if (hasElev && isoVisible) {
-            // Slice US.3 — interior levels from the isoline sublayer's
-            // ClassificationScheme over the elevation range (method-aware).
-            const double widthPx = isoSpec.lineWidthPx;
-            const float cHW = float(0.5 * widthPx) * invView;
-            std::vector<double> levels;
-            quint64 isoSchemeRev = 0;
-            if (isoStyle) {
-                QVector<double> zSamples;
-                const auto m = isoStyle->scheme().method();
-                if (m == OpenSWMM::Render::BinMethod::Quantile ||
-                    m == OpenSWMM::Render::BinMethod::NaturalBreaks ||
-                    m == OpenSWMM::Render::BinMethod::StdDev) {
-                    SWMM2DMeshLayer::appendVertexElevationSamples(m_layer->m_sceneTris, zSamples);
-                }
-                const auto lv = isoStyle->levelsForRange(zMin, zMax, zSamples);
-                levels.assign(lv.cbegin(), lv.cend());
-                isoSchemeRev = isoStyle->scheme().revision();
-            } else {
-                levels = OpenSWMM::Contour::evenlySpacedLevels(zMin, zMax, 8);
-            }
-            const int nLevels = int(levels.size());
-
-            // Contour cache — same memoization pattern as Pass 4.
-            const quint64 geomRev = m_layer->geomRevision();
-            const bool isoCacheHit = !m_cachedSegs.empty() && m_isolineCacheRev == geomRev &&
-                                     m_isolineCacheZMin == zMin && m_isolineCacheZMax == zMax &&
-                                     m_isolineCacheLevels == nLevels &&
-                                     m_isolineCacheScheme == isoSchemeRev;
-
-            if (!isoCacheHit) {
-                const auto &sceneTris = m_layer->m_sceneTris;
-                const auto extract = [ox, oy](const SWMM2DMeshLayer::SceneTri &t, QPointF &p0,
-                                              QPointF &p1, QPointF &p2, double &v0, double &v1,
-                                              double &v2) {
-                    p0 = QPointF(t.a.x() - ox, t.a.y() - oy);
-                    p1 = QPointF(t.b.x() - ox, t.b.y() - oy);
-                    p2 = QPointF(t.c.x() - ox, t.c.y() - oy);
-                    v0 = double(t.z0);
-                    v1 = double(t.z1);
-                    v2 = double(t.z2);
-                };
-
-                m_cachedSegs = OpenSWMM::Contour::marchingTriangles(sceneTris, levels, extract);
-                m_isolineCacheRev = geomRev;
-                m_isolineCacheZMin = zMin;
-                m_isolineCacheZMax = zMax;
-                m_isolineCacheLevels = nLevels;
-                m_isolineCacheScheme = isoSchemeRev;
-            }
-            const auto &segs = m_cachedSegs;
-
-            // Segments are anchor-relative — cull against the shifted rect.
-            const QRectF cullLocal = cullRect.translated(-ox, -oy);
-
-            std::vector<QSGGeometry::Point2D> verts;
-            verts.reserve(segs.size() * 6);
-            for (const auto &s : segs) {
-                const double sMinX = std::min(s.a.x(), s.b.x());
-                const double sMaxX = std::max(s.a.x(), s.b.x());
-                const double sMinY = std::min(s.a.y(), s.b.y());
-                const double sMaxY = std::max(s.a.y(), s.b.y());
-                if (sMaxX < cullLocal.left() || sMinX > cullLocal.right() ||
-                    sMaxY < cullLocal.top() || sMinY > cullLocal.bottom())
-                    continue;
-                appendThickSeg(verts, float(s.a.x()), float(s.a.y()), float(s.b.x()),
-                               float(s.b.y()), cHW);
-            }
-            uploadFlatVerts(contourNode, verts);
-            if (statsOn)
-                stats.addPass(QStringLiteral("isolines"), qint64(verts.size()),
-                              qint64(verts.size() * sizeof(QSGGeometry::Point2D)));
-            // Slice Z.6a — line color from spec; per-sublayer opacity
-            // still applied so users can fade isolines independently.
-            QColor isoColor = isoSpec.lineColor;
-            if (isoSub) {
-                isoColor.setAlpha(int(qBound(0.0, isoColor.alpha() * isoSub->opacity(), 255.0)));
-            }
-            setFlatColor(contourNode, isoColor);
-
-            // ---- Pass 3b: per-level labels ---------------------------
-            // Drop the previous label children first so toggling labels
-            // off mid-session releases the textures.
-            while (auto *c = contourLabels->firstChild()) {
-                contourLabels->removeChildNode(c);
-                delete c;
-            }
-            // Phase 3 LOD: labels gated by the policy (off at Far, capped
-            // per bucket). One label per level, placed at the centroid of
-            // all segment midpoints at that level.
-            const bool wantLabels = (isoSpec.labelEveryN > 0) && lod.drawContourLabels;
-            if (wantLabels && window()) {
-                struct LevelAccum {
-                    double sumX = 0.0, sumY = 0.0;
-                    int count = 0;
-                };
-                QHash<double, LevelAccum> byLevel;
-                byLevel.reserve(int(segs.size() / 4 + 1));
-                for (const auto &s : segs) {
-                    auto &acc = byLevel[s.level];
-                    acc.sumX += 0.5 * (s.a.x() + s.b.x());
-                    acc.sumY += 0.5 * (s.a.y() + s.b.y());
-                    acc.count += 1;
-                }
-                const double dpr = window()->effectiveDevicePixelRatio();
-                const QColor labelColor = isoSpec.lineColor;
-                const qreal labelOpacity = isoSub ? isoSub->opacity() : 1.0;
-                // Textures are cached by text: a new line color or opacity must redraw them.
-                const QString labelStyle =
-                    labelColor.name(QColor::HexArgb) + QLatin1Char('|') + QString::number(labelOpacity);
-                if (labelStyle != m_labelTextureStyle) {
-                    clearLabelTextureCache(); // no label node holds one: they were deleted above
-                    m_labelTextureStyle = labelStyle;
-                }
-                int labelBudget = std::max(1, lod.maxContourLabels);
-                for (auto it = byLevel.constBegin(); it != byLevel.constEnd() && labelBudget > 0;
-                     ++it) {
-                    if (it.value().count <= 0)
-                        continue;
-                    const double cx = it.value().sumX / double(it.value().count);
-                    const double cy = it.value().sumY / double(it.value().count);
-                    const QString text = QString::number(it.key(), 'g', 4);
-
-                    QSGTexture *tex = m_labelTextureCache.value(text, nullptr);
-                    if (!tex) {
-                        const QImage img = rasteriseLabel(text, labelColor, dpr, labelOpacity);
-                        tex = window()->createTextureFromImage(
-                            img, QQuickWindow::TextureHasAlphaChannel);
-                        if (tex)
-                            m_labelTextureCache.insert(text, tex);
-                    }
-                    if (!tex)
-                        continue;
-
-                    const QSizeF sz = tex->textureSize() / dpr;
-                    const float w = float(sz.width()) * invView;
-                    const float h = float(sz.height()) * invView;
-
-                    auto *tn = new QSGSimpleTextureNode();
-                    tn->setTexture(tex);
-                    tn->setOwnsTexture(false); // cache owns it
-                    tn->setRect(QRectF(cx - 0.5 * w, cy - 0.5 * h, w, h));
-                    tn->setFiltering(QSGTexture::Linear);
-                    contourLabels->appendChildNode(tn);
-                    --labelBudget;
-                }
-            }
-        } else {
-            uploadFlatVerts(contourNode, std::vector<QSGGeometry::Point2D>{});
-            // Hide labels too.
-            while (auto *c = contourLabels->firstChild()) {
-                contourLabels->removeChildNode(c);
-                delete c;
-            }
-        }
-
-        // ---- Pass 3c: cell value labels (MeshFillStyle::showLabels) --------
-        // The fill attribute's value — or category name — at each cell's
-        // center, largest cells first, only while a cell covers a readable
-        // area on screen and within a fixed budget: a label per cell of a
-        // 1M-cell mesh at full extent would be solid noise. Textures are
-        // cached by text and redrawn when the label style changes.
-        while (auto *c = cellLabels->firstChild()) {
-            cellLabels->removeChildNode(c);
-            delete c;
-        }
-        const bool wantCellLabels = fillVisible && fillStyle && fillStyle->showLabels() &&
-                                    lod.bucket != Qsg2DLodDecision::Far && window();
-        if (wantCellLabels) {
-            constexpr double kCellLabelMinAreaPx2 = 1600.0; // ~40 × 40 px on screen
-            constexpr int kMaxCellLabels = 400;
-            constexpr int kMaxCellLabelTextures = 2000;
-            const bool byElevation = fillStyle->colorsByElevation();
-            const bool byCategory = !byElevation && fillStyle->colorsByCategory();
-            const QVector<float> &labelVals =
-                byElevation ? kEmptyAttrVals
-                            : m_layer->cellAttributeValues(fillStyle->colorByAttributeKey());
-            const int decimals = fillStyle->labelDecimals();
-            const double dpr = window()->effectiveDevicePixelRatio();
-            const qreal labelOpacity = fillSub ? fillSub->opacity() : 1.0;
-            const QString labelStyle =
-                fillStyle->labelColor().name(QColor::HexArgb) + QLatin1Char('|') +
-                QString::number(fillStyle->labelFontPt()) + QLatin1Char('|') +
-                (fillStyle->labelHalo() ? QLatin1String("halo") : QLatin1String("plain")) +
-                QLatin1Char('|') + QString::number(labelOpacity);
-            if (labelStyle != m_cellLabelTextureStyle) {
-                // No label node holds a texture: they were all deleted above.
-                for (QSGTexture *t : std::as_const(m_cellLabelTextureCache))
-                    if (t)
-                        t->deleteLater();
-                m_cellLabelTextureCache.clear();
-                m_cellLabelTextureStyle = labelStyle;
-            }
-            const double pxArea = double(sx_r) * double(sx_r);
-            const double minAreaScene = pxArea > 0.0 ? kCellLabelMinAreaPx2 / pxArea
-                                                     : std::numeric_limits<double>::infinity();
-            const auto &native = m_layer->m_sceneTris;
-            const auto triArea = [](const SWMM2DMeshLayer::SceneTri &t) {
-                const double ux = t.b.x() - t.a.x(), uy = t.b.y() - t.a.y();
-                const double vx = t.c.x() - t.a.x(), vy = t.c.y() - t.a.y();
-                return 0.5 * std::abs(ux * vy - uy * vx);
-            };
-            QSet<int> labeled;
-            int budget = kMaxCellLabels;
-            // Largest cells first when the size-sorted index is ready (it is
-            // baked with the overview); otherwise walk the fan in order.
-            const QVector<int> &bySize = m_layer->m_trisBySizeDesc;
-            const bool sorted = bySize.size() == native.size();
-            for (int k = 0; k < native.size(); ++k) {
-                const int idx = sorted ? bySize[k] : k;
-                if (budget <= 0 || idx < 0 || idx >= native.size())
-                    break;
-                const auto &t = native[idx];
-                const double a1 = triArea(t);
-                // Sorted by sub-triangle area, descending: a cell is at most two
-                // of them, so once a half drops under half the threshold no
-                // whole cell below can reach it.
-                if (a1 < 0.5 * minAreaScene) {
-                    if (sorted)
-                        break;
-                    continue;
-                }
-                if (labeled.contains(t.cell))
-                    continue;
-                // A quad is this fan entry and its neighbor with the same cell.
-                int sib = -1;
-                if (idx + 1 < native.size() && native[idx + 1].cell == t.cell)
-                    sib = idx + 1;
-                else if (idx > 0 && native[idx - 1].cell == t.cell)
-                    sib = idx - 1;
-                const double a2 = sib >= 0 ? triArea(native[sib]) : 0.0;
-                if (a1 + a2 < minAreaScene)
-                    continue;
-                // Area-weighted center of the whole cell, in scene coordinates.
-                double cx = (t.a.x() + t.b.x() + t.c.x()) / 3.0 * a1;
-                double cy = (t.a.y() + t.b.y() + t.c.y()) / 3.0 * a1;
-                double zCell = double(t.zAvg);
-                if (sib >= 0) {
-                    const auto &u = native[sib];
-                    cx += (u.a.x() + u.b.x() + u.c.x()) / 3.0 * a2;
-                    cy += (u.a.y() + u.b.y() + u.c.y()) / 3.0 * a2;
-                    zCell = 0.5 * (zCell + double(u.zAvg));
-                }
-                cx /= (a1 + a2);
-                cy /= (a1 + a2);
-                if (cx < cullX0 || cx > cullX1 || cy < cullY0 || cy > cullY1)
-                    continue;
-
-                QString text;
-                if (byElevation) {
-                    if (!std::isfinite(zCell))
-                        continue;
-                    text = QString::number(zCell, 'f', decimals);
-                } else {
-                    if (idx >= labelVals.size() || !std::isfinite(labelVals[idx]))
-                        continue; // no value: nothing to say
-                    const double v = double(labelVals[idx]);
-                    if (byCategory) {
-                        const int category = int(std::lround(v));
-                        if (!fillStyle->categoryVisible(category))
-                            continue;
-                        text = fillStyle->categoryLabel(category,
-                                                        fillSub ? fillSub->categoryName(category)
-                                                                : QString::number(category));
-                    } else {
-                        text = QString::number(v, 'f', decimals);
-                    }
-                }
-                if (text.isEmpty())
-                    continue;
-                labeled.insert(t.cell);
-
-                QSGTexture *tex = m_cellLabelTextureCache.value(text, nullptr);
-                if (!tex) {
-                    // Textures referenced by this pass's nodes must outlive the
-                    // pass, so a full cache ends labeling rather than evicting.
-                    if (m_cellLabelTextureCache.size() >= kMaxCellLabelTextures)
-                        break;
-                    const QImage img =
-                        rasteriseLabel(text, fillStyle->labelColor(), dpr, labelOpacity,
-                                       double(fillStyle->labelFontPt()), fillStyle->labelHalo());
-                    tex =
-                        window()->createTextureFromImage(img, QQuickWindow::TextureHasAlphaChannel);
-                    if (tex)
-                        m_cellLabelTextureCache.insert(text, tex);
-                }
-                if (!tex)
-                    continue;
-                const QSizeF sz = tex->textureSize() / dpr;
-                const float w = float(sz.width()) * invView;
-                const float h = float(sz.height()) * invView;
-                auto *tn = new QSGSimpleTextureNode();
-                tn->setTexture(tex);
-                tn->setOwnsTexture(false); // cache owns it
-                tn->setRect(QRectF(cx - ox - 0.5 * w, cy - oy - 0.5 * h, w, h));
-                tn->setFiltering(QSGTexture::Linear);
-                cellLabels->appendChildNode(tn);
-                --budget;
-            }
-            if (statsOn)
-                stats.addPass(QStringLiteral("cellLabels"), qint64(kMaxCellLabels - budget), 0);
-        }
-
-        // ---- Pass 5: mesh-vertex markers (MeshNodeSublayer) + ------------
+        // ---- Pass 5: vertex rows (MeshNodeSublayer) + ---------------------
         // ---- Pass 5b: SWMM-coupled markers (CoupledNodeSublayer) ---------
         // Phase 3 LOD: markers only render when cells are clearly resolved
         // (Near bucket + size gate) — a marker per vertex of a 1M-cell mesh
         // at full extent is solid noise. The coupled markers keep the same
         // LOD gate (their count is O(coupled), but they mark individual
         // vertices, which are only workable at the same zoom).
-        const bool nodesVisible = nodeSub && nodeSub->isVisible() && lod.drawVertexMarkers;
+        // A coupled vertex is drawn by the coupled pass (on top); drawing a
+        // row's marker beneath it as well would just muddy the alpha, so the
+        // rows skip it. Every vertex row colors its markers by its attribute
+        // (or uniformly) and may size them by another; the coupled markers
+        // take the first vertex row's shape.
         const bool coupledVisible = coupledSub && coupledSub->isVisible() && lod.drawVertexMarkers;
-        if (nodesVisible || coupledVisible) {
+        {
             const auto &nodes = m_layer->m_sceneNodes;
-            const QColor baseC = nodeSpec.marker.fillColor;
-            const QColor coupledC =
-                coupledStyle ? coupledStyle->color() : QColor(0xff, 0x8c, 0, 235);
-            const float baseR = float(nodeSpec.marker.sizePx) * 0.5f * invView;
-            const float coupledR = coupledStyle
-                                       ? float(coupledStyle->markerSizePx()) * 0.5f * invView
-                                       : 2.5f * invView;
-            const int shape = static_cast<int>(nodeSpec.marker.shape);
-            const qreal nodeOp = nodeSub ? nodeSub->opacity() : 1.0;
-            const qreal coupledOp = coupledSub ? coupledSub->opacity() : 1.0;
-            const auto withOp = [](QColor c, qreal op) {
-                c.setAlpha(int(qBound(0.0, c.alpha() * op, 255.0)));
-                return c;
-            };
-            const QColor baseUsed = withOp(baseC, nodeOp);
-            const QColor coupledUsed = withOp(coupledC, coupledOp);
-
-            std::vector<QSGGeometry::ColoredPoint2D> nodeVerts;
-            std::vector<QSGGeometry::ColoredPoint2D> coupledVerts;
-            if (nodesVisible)
-                nodeVerts.reserve(size_t(nodes.size()) * 6);
-
-            // The style's marker shape with its outline, as QPainter's drawMarkerShape draws
-            // it (CPU parity) — see appendMarkerGeometry.
-            const QColor outlineUsed =
-                nodeStyle ? withOp(nodeStyle->outlineColor(), nodeOp) : QColor(Qt::transparent);
-            const float outlineHW =
-                nodeStyle ? float(nodeStyle->outlineWidthPx()) * 0.5f * invView : 0.f;
+            const auto *firstNodeStyle =
+                m_layer->meshNodeSublayer() ? m_layer->meshNodeSublayer()->nodeStyle() : nullptr;
+            const int coupledShape = firstNodeStyle ? int(firstNodeStyle->shape()) : 0;
             qint64 visVertCount = 0;
-            for (const auto &n : nodes) {
-                const double nx = n.pt.x();
-                const double ny = n.pt.y();
-                if (nx < cullX0 || nx > cullX1 || ny < cullY0 || ny > cullY1)
+            size_t markerVerts = 0;
+            for (auto *row : vertexRowList) {
+                QSGGeometryNode *node = m_nodes.vertexRowNodes.value(row->id(), nullptr);
+                if (!node)
                     continue;
-                // A coupled vertex is drawn by the coupled pass (on top);
-                // drawing the base marker beneath it as well would just
-                // muddy the alpha, so the base pass skips it.
-                if (n.tagged && coupledVisible) {
-                    OpenSWMM::Render::appendMarkerGeometry(coupledVerts, float(nx - ox),
-                                                           float(ny - oy), coupledR, shape,
-                                                           coupledUsed, Qt::transparent, 0.f);
-                    ++visVertCount;
+                if (!row->isVisible() || !lod.drawVertexMarkers) {
+                    uploadColoredVerts(node, std::vector<QSGGeometry::ColoredPoint2D>{});
                     continue;
                 }
-                if (nodesVisible) {
-                    OpenSWMM::Render::appendMarkerGeometry(nodeVerts, float(nx - ox),
-                                                           float(ny - oy), baseR, shape, baseUsed,
-                                                           outlineUsed, outlineHW);
+                const auto *st = row->nodeStyle();
+                const qreal rowOp = row->opacity();
+                const int shape = int(st->shape());
+                // The style's marker shape with its outline, as QPainter's drawMarkerShape draws
+                // it (CPU parity) — see appendMarkerGeometry.
+                const QColor outlineUsed = withOpacity(st->outlineColor(), rowOp);
+                const float outlineHW = float(st->outlineWidthPx()) * 0.5f * invView;
+                const QColor uniform = withOpacity(st->color(), rowOp);
+                const QByteArray colorKey = st->colorByAttributeKey();
+                const QVector<float> *colorVals =
+                    colorKey.isEmpty() ? nullptr : &m_layer->vertexAttributeValues(colorKey);
+                AttributeColorer colorer;
+                if (colorVals) {
+                    double lo = 0.0, hi = 1.0;
+                    const bool hasRange = m_layer->vertexAttributeRange(colorKey, &lo, &hi);
+                    colorer = makeColorer(st, hasRange, lo, hi,
+                                          schemeNeedsSamples(st->scheme())
+                                              ? m_layer->vertexAttributeSamples(colorKey)
+                                              : QVector<double>{});
+                }
+                AttributeScaler scaler;
+                scaler.basePx = st->markerSizePx();
+                const QByteArray sizeKey = st->sizeByAttributeKey();
+                if (!sizeKey.isEmpty()) {
+                    scaler.vals = &m_layer->vertexAttributeValues(sizeKey);
+                    scaler.on = m_layer->vertexAttributeRange(sizeKey, &scaler.lo, &scaler.hi);
+                    scaler.minPx = st->sizeMinPx();
+                    scaler.maxPx = st->sizeMaxPx();
+                }
+                std::vector<QSGGeometry::ColoredPoint2D> verts;
+                verts.reserve(size_t(nodes.size()) * 6);
+                for (int i = 0; i < nodes.size(); ++i) {
+                    const auto &n = nodes[i];
+                    const double nx = n.pt.x();
+                    const double ny = n.pt.y();
+                    if (nx < cullX0 || nx > cullX1 || ny < cullY0 || ny > cullY1)
+                        continue;
+                    if (n.tagged && coupledVisible)
+                        continue; // the coupled pass draws it
+                    QColor c = uniform;
+                    if (colorVals) {
+                        QColor raw;
+                        const float v = i < colorVals->size()
+                                            ? (*colorVals)[i]
+                                            : std::numeric_limits<float>::quiet_NaN();
+                        if (!colorer.colorFor(v, raw))
+                            continue; // a hidden category is not drawn
+                        c = withOpacity(raw, rowOp);
+                    }
+                    const float r = float(scaler.px(i)) * 0.5f * invView;
+                    OpenSWMM::Render::appendMarkerGeometry(verts, float(nx - ox), float(ny - oy), r,
+                                                           shape, c, outlineUsed, outlineHW);
+                    ++visVertCount;
+                }
+                uploadColoredVerts(node, verts);
+                markerVerts += verts.size();
+            }
+
+            std::vector<QSGGeometry::ColoredPoint2D> coupledVerts;
+            if (coupledVisible) {
+                const QColor coupledC =
+                    coupledStyle ? coupledStyle->color() : QColor(0xff, 0x8c, 0, 235);
+                const float coupledR = coupledStyle
+                                           ? float(coupledStyle->markerSizePx()) * 0.5f * invView
+                                           : 2.5f * invView;
+                const QColor coupledUsed = withOpacity(coupledC, coupledSub->opacity());
+                for (const auto &n : nodes) {
+                    if (!n.tagged)
+                        continue;
+                    const double nx = n.pt.x();
+                    const double ny = n.pt.y();
+                    if (nx < cullX0 || nx > cullX1 || ny < cullY0 || ny > cullY1)
+                        continue;
+                    OpenSWMM::Render::appendMarkerGeometry(coupledVerts, float(nx - ox),
+                                                           float(ny - oy), coupledR, coupledShape,
+                                                           coupledUsed, Qt::transparent, 0.f);
                     ++visVertCount;
                 }
             }
-            uploadColoredVerts(nodeMarkNode, nodeVerts);
             uploadColoredVerts(coupledMarkNode, coupledVerts);
             if (statsOn) {
                 stats.visibleVertices = visVertCount;
-                stats.addPass(QStringLiteral("markers"),
-                              qint64(nodeVerts.size() + coupledVerts.size()),
-                              qint64((nodeVerts.size() + coupledVerts.size()) *
+                stats.addPass(QStringLiteral("markers"), qint64(markerVerts + coupledVerts.size()),
+                              qint64((markerVerts + coupledVerts.size()) *
                                      sizeof(QSGGeometry::ColoredPoint2D)));
             }
-        } else {
-            uploadColoredVerts(nodeMarkNode, std::vector<QSGGeometry::ColoredPoint2D>{});
-            uploadColoredVerts(coupledMarkNode, std::vector<QSGGeometry::ColoredPoint2D>{});
         }
-
         // Exact cell footprints: sparse O(couplings), never decimated by terrain LOD.
         std::vector<QSGGeometry::Point2D> coupledCellFill, coupledCellOutline;
         if (const auto *sub = m_layer->coupledCellSublayer(); sub && sub->isVisible()) {
             const auto *style = sub->coupledStyle();
-            const auto withOpacity = [sub](QColor color) {
+            const auto withCellOpacity = [sub](QColor color) {
                 color.setAlphaF(color.alphaF() * sub->opacity());
                 return color;
             };
-            setFlatColor(m_nodes.coupledCellFill, withOpacity(style->fillColor()));
-            setFlatColor(m_nodes.coupledCellOutline, withOpacity(style->outlineColor()));
+            setFlatColor(m_nodes.coupledCellFill, withCellOpacity(style->fillColor()));
+            setFlatColor(m_nodes.coupledCellOutline, withCellOpacity(style->outlineColor()));
             const float halfWidth = float(style->outlineWidthPx()) * 0.5f * invView;
             QSet<int> drawn;
             for (const auto &row : m_layer->cellCouplings()) {

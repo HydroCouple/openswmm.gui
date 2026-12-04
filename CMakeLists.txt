@@ -293,7 +293,8 @@ set(
         include/render/sublayers/feature/featuresublayerstyle.h
         include/render/sublayers/feature/featuresublayer.h
         # Slice S5 — five 2D sublayer classes for the SWMM2DResultsLayer mix.
-        include/render/meshcellattributes.h
+        include/render/meshattributes.h
+        include/render/sublayers/attributecoloredstyle.h
         include/render/sublayers/meshfillsublayer.h
         include/render/sublayers/meshedgesublayer.h
         include/render/sublayers/meshnodesublayer.h
@@ -1205,7 +1206,8 @@ set(
         src/render/sublayers/feature/featuresublayer.cpp
         # Slice S5 — five 2D sublayer .cpp impls.
         # Cell-data catalog the mesh fill colors by (2026-12-03).
-        src/render/meshcellattributes.cpp
+        src/render/meshattributes.cpp
+        src/render/sublayers/attributecoloredstyle.cpp
         src/render/sublayers/meshfillsublayer.cpp
         src/render/sublayers/meshedgesublayer.cpp
         src/render/sublayers/meshnodesublayer.cpp

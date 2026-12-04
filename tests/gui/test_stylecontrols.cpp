@@ -1486,6 +1486,8 @@ private slots:
     {
         SWMM2DMeshLayer layer(mesh::MeshResult{});
         Swmm2DMeshStylePanel panel(&layer);
+        // Pages build on selection: open the Boundary Conditions page.
+        QVERIFY(panel.focusSublayer(QStringLiteral("mesh.bc")));
         const auto buttons = panel.findChildren<ColorButton *>();
         QVERIFY(!buttons.isEmpty());
         int boundaryNames = 0;

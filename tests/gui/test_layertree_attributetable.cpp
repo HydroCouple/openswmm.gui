@@ -169,8 +169,10 @@ private slots:
         QTest::newRow("edges") << "mesh.edges" << true << int(MeshTable::Edges);
         QTest::newRow("bc") << "mesh.bc" << true << int(MeshTable::Edges);
         QTest::newRow("fill") << "mesh.fill" << true << int(MeshTable::Cells);
-        QTest::newRow("contour bands") << "mesh.contourBands" << false << -1;
-        QTest::newRow("isolines") << "mesh.isolines" << false << -1;
+        QTest::newRow("cell row") << "mesh.cell.9d0c" << true << int(MeshTable::Cells);
+        QTest::newRow("edge row") << "mesh.edge.9d0c" << true << int(MeshTable::Edges);
+        QTest::newRow("vertex row") << "mesh.vertex.9d0c" << true << int(MeshTable::Vertices);
+        QTest::newRow("coupled cells") << "mesh.coupledCells" << true << int(MeshTable::Cells);
         QTest::newRow("coupled nodes") << "mesh.coupledNodes" << false << -1;
     }
     /** @brief Verify mesh sublayer identifiers select the intended table and the same IDs under nonmesh parents are invalid. */
@@ -265,7 +267,7 @@ private slots:
         t = ex(sublayerRow(LayerTypeOrdinal::SWMM2DMeshLayer, "mesh.edges"));
         QCOMPARE(t.kind, K::Mesh);
         QCOMPARE(t.meshTable, int(MeshTable::Edges));
-        t = ex(sublayerRow(LayerTypeOrdinal::SWMM2DMeshLayer, "mesh.isolines"));
+        t = ex(sublayerRow(LayerTypeOrdinal::SWMM2DMeshLayer, "mesh.coupledNodes"));
         QCOMPARE(t.kind, K::Mesh);
         QCOMPARE(t.meshTable, -1); // no table of its own: offer all three
         QVERIFY(!ex(layerRow(LayerTypeOrdinal::SWMMRasterLayer)).withResults);

@@ -304,28 +304,44 @@ variable during playback without opening a dialog.
 
 ### The 2D mesh style panel
 
-For a 2D mesh layer the Symbology tab becomes a tabbed panel, one tab per
-display sublayer. Each tab starts with a **Show …** checkbox that toggles that
-sublayer.
+A 2D mesh layer's panel lists its rows on the left, grouped as in the layer
+tree (**Vertices**, **Edges**, **Cells**), followed by a **Layer** group:
+**Display** and the fixed **Boundary Conditions**, **Coupled Nodes**, **Coupled
+Cells** and **Groundwater Markers** rows. A row colors the mesh by one
+attribute of its kind; the checkbox beside it shows or hides the row. Under the
+rows of a group, grayed out, are the attributes without a row: every column of
+the cell, edge or vertex attribute table (edges and vertices also offer a
+**Uniform color** row). Checking one adds a row for it and opens it; **Remove**
+deletes the selected row, and the attribute is listed again. A mesh starts with
+three rows: **Bed elevation** under Cells and the uniform **Mesh Edges** and
+**Mesh Vertices** rows. The box above the list filters it.
 
-| Tab | Controls |
-|-----|----------|
-| **Cell Fill** | **Color by** — **Attribute** (bed elevation or any value column of the cell attribute table: tag, area, Manning's n, infiltration method, ownership source, …) and **No-data color**; for a numeric attribute the classification editor (its Auto-classify samples that attribute's values), for a categorical one a class table with **Show**, **Color**, **Value**, **Label** and **Cells** columns, a **Category palette** and **Reset Colors**; each attribute keeps its own classes, so switching back restores them; a **Labels** group (**Show labels**, **Decimals**, **Font size**, **Color**, **Halo**) draws the value or category name at the cell centers at close zoom; a **Hillshade (sun lighting)** group with **Azimuth** (°), **Altitude** (°), **Vertical exaggeration** (×) and **Shadow floor**. |
-| **Elevation Bands** | Classification editor plus **Interpolate band boundaries (marching triangles)** — on, class boundaries are interpolated through the triangles; off, each cell is flat-filled. |
-| **Elevation Isolines** | **Line count**, **Line color**, **Line width** (px), **Show elevation labels**. |
-| **Mesh Edges** | **Color**, **Width** (px), **Stroke style**, **Show edges at** (minimum on-screen pixels per cell before the wireframe appears); a **Slope emphasis** group with **Widen steep edges**, **Slope break**, **Wide width** and **Wide color**. |
-| **Mesh Vertices** | **Color**, **Marker size** (px), **Outline color**, **Outline width** (px), **Show vertices at** (px per cell). |
-| **Boundary Conditions** | A per-type grid — one row per boundary-condition type with a visibility checkbox, **Color** and **Width**. Types with no edges in the mesh are labeled *(none in mesh)*. The interior-edge row recolors the wireframe rather than drawing its own lines, so its width column reads *(wireframe width)*. The boundary ring stays visible at every zoom. |
-| **Coupled Nodes** | **Color** and **Marker size** for the mesh vertices coupled to 1D SWMM nodes. |
+Selecting a row shows its name, **Show** and **Opacity** above one tab per way
+the row can be drawn. Several displays can be on at once: each display tab
+starts with its own **Show** box, and a check on the tab marks a display that
+is on.
+
+| Row | Tabs |
+|-----|------|
+| Cells | **Fill** — **No-data color**, **Hillshade strength** and the classification editor (its Auto-classify samples the attribute's values); a categorical attribute (tag, infiltration method, ownership source, …) shows a class table instead, with **Show**, **Color**, **Value**, **Label** and **Cells** columns, a **Category palette** and **Reset Colors**. **Filled contours** — the band classification and **Interpolate band boundaries (marching triangles)**: on, the cell values are averaged to the vertices and the class boundaries interpolated through the triangles; off, each cell is flat-filled. **Contour lines** — **Mode** (level count or fixed interval + base), the level classification or **Interval** and **Base level**, line color, width, stroke style, **Index contour every** N, **Index width** and the contour labels. **Labels** — the value or category name at the cell centers at close zoom: **Decimals**, **Font size**, **Color**, **Halo**. A categorical row cannot be contoured: its two contour tabs are disabled. |
+| Edges | **Symbology** — **Color** (the uniform row) or **No-data color** with the attribute's classification or class table, **Width** (px) and **Stroke style**; **Width by attribute** scales the width from **Thinnest** to **Widest** by a numeric edge attribute. The uniform **Mesh Edges** row also has a **Slope emphasis** tab: **Widen steep edges**, **Slope break**, **Wide width** and **Wide color**. |
+| Vertices | **Symbology** — **Color** or **No-data color** with the classification or class table, **Marker size** (px), **Shape**, **Outline color** and **Outline width** (px); **Size by attribute** scales the marker from **Smallest** to **Largest** by a numeric vertex attribute. |
+| Display | **Hillshade (sun lighting)**: **Azimuth** (°), **Altitude** (°), **Vertical exaggeration** (×) and **Shadow floor**; **Zoom thresholds**: **Show edges at** and **Show vertices at** (minimum on-screen pixels per cell before the wireframe and the markers appear). |
+| Boundary Conditions | A per-type grid — one row per boundary-condition type with a visibility checkbox, **Color** and **Width**. Types with no edges in the mesh are labeled *(none in mesh)*. The interior-edge row recolors the wireframe rather than drawing its own lines, so its width column reads *(wireframe width)*. The boundary ring stays visible at every zoom. |
+| Coupled Nodes | **Color** and **Marker size** for the mesh vertices coupled to 1D SWMM nodes. |
 
 Mesh edge and boundary widths are the full stroke width in screen pixels,
 independent of zoom and whether the mesh is active. With **Widen steep edges**
 enabled, steep edges use **Wide width** and **Wide color**. While the
-**Boundary Conditions** sublayer is shown, its **Wall / interior edges** color
-overrides the wireframe colors; turn that row off to use the **Mesh Edges**
-colors. The wireframe widths still come from **Mesh Edges**.
+**Boundary Conditions** row is shown, its **Wall / interior edges** color
+overrides the wireframe colors; turn that row off to use the edge rows' colors.
+The wireframe widths still come from the first edge row.
 
-\fig{08_mesh_style_panel.png, The 2D mesh style panel on the Cell Fill tab with the hillshade group}
+Every control applies straight to its row, so the map repaints immediately;
+the rows and their styles are saved with the project, and **Cancel** in the
+dialog reverts them, added rows included.
+
+\fig{08_mesh_style_panel.png, The 2D mesh style panel on the Bed elevation row's Fill tab}
 
 ### The 2D results style panel
 

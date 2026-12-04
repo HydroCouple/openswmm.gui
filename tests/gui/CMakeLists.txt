@@ -925,10 +925,15 @@ add_swmmvis_gui_test(test_2d_sublayers
     ${CMAKE_SOURCE_DIR}/src/render/symbollayer.cpp
     ${CMAKE_SOURCE_DIR}/src/render/symbolstyle.cpp
     ${CMAKE_SOURCE_DIR}/src/render/legendsymbolitem.cpp
+    # The cell, edge and vertex row styles share the attribute-colored base.
+    ${CMAKE_SOURCE_DIR}/src/render/sublayers/attributecoloredstyle.cpp
+    ${CMAKE_SOURCE_DIR}/include/render/sublayers/attributecoloredstyle.h
     ${CMAKE_SOURCE_DIR}/src/render/sublayers/meshfillsublayer.cpp
+    ${CMAKE_SOURCE_DIR}/src/render/sublayers/meshnodesublayer.cpp
+    ${CMAKE_SOURCE_DIR}/include/render/sublayers/meshnodesublayer.h
     # MeshFillStyle resolves its attribute through the cell-data catalog.
-    ${CMAKE_SOURCE_DIR}/src/render/meshcellattributes.cpp
-    ${CMAKE_SOURCE_DIR}/include/render/meshcellattributes.h
+    ${CMAKE_SOURCE_DIR}/src/render/meshattributes.cpp
+    ${CMAKE_SOURCE_DIR}/include/render/meshattributes.h
     ${CMAKE_SOURCE_DIR}/src/render/sublayers/meshedgesublayer.cpp
     ${CMAKE_SOURCE_DIR}/src/render/sublayers/velocityvectorsublayer.cpp
     ${CMAKE_SOURCE_DIR}/src/render/sublayers/isolinesublayer.cpp
@@ -5307,6 +5312,46 @@ add_swmmvis_gui_test(test_meshcellstyling
 swmmvis_link_full_app_deps(test_meshcellstyling)
 set_property(TEST test_meshcellstyling APPEND PROPERTY ENVIRONMENT
     "SWMMVIS_MESH_CELL_STYLING_OUTPUT=${CMAKE_SOURCE_DIR}/tests/gui/data/output_meshcellstyling")
+
+# Mesh style rows, Phase 1 (workplans/MESH_STYLE_ROWS_2026-12-03.md): the edge and vertex
+# attribute catalogs mirror their tables, the per-domain attribute caches hold several keys at
+# once, cell values average onto vertices by area for contouring, and the edge / vertex
+# providers read boundary conditions, geometry, tags and coupling.
+add_swmmvis_gui_test(test_meshattributeproviders
+    test_meshattributeproviders.cpp
+    ${SWMMVIS_TEST_SOURCES}
+    ${SWMMVIS_TEST_EXTRA_SOURCES}
+)
+swmmvis_link_full_app_deps(test_meshattributeproviders)
+set_property(TEST test_meshattributeproviders APPEND PROPERTY ENVIRONMENT
+    "SWMMVIS_MESH_ATTRIBUTE_PROVIDERS_OUTPUT=${CMAKE_SOURCE_DIR}/tests/gui/data/output_meshattributeproviders")
+
+# Mesh style rows, Phase 3 (workplans/MESH_STYLE_ROWS_2026-12-03.md): the mesh layer owns any
+# number of cell / edge / vertex rows (added, removed, grouped, saved and restored by id), the
+# first rows keep the legacy ids the rules and the attribute table pin, and a pre-row project's
+# band and isoline sublayers fold into the first cell row's displays.
+add_swmmvis_gui_test(test_meshrows
+    test_meshrows.cpp
+    ${SWMMVIS_TEST_SOURCES}
+    ${SWMMVIS_TEST_EXTRA_SOURCES}
+)
+swmmvis_link_full_app_deps(test_meshrows)
+set_property(TEST test_meshrows APPEND PROPERTY ENVIRONMENT
+    "SWMMVIS_MESH_ROWS_OUTPUT=${CMAKE_SOURCE_DIR}/tests/gui/data/output_meshrows"
+    "SWMMVIS_MESH_ROWS_DATA=${CMAKE_SOURCE_DIR}/tests/gui/data/meshrows")
+
+# Mesh style rows, Phase 4 (workplans/MESH_STYLE_ROWS_2026-12-03.md): the QSG renderer draws
+# every cell / edge / vertex row through its own node group and cache in row order, cell rows
+# contour elevation or any numeric attribute, edge and vertex rows color and size by an
+# attribute, removed rows lose their nodes, and the CPU fallback honors the same toggles.
+add_swmmvis_gui_test(test_meshrowrendering
+    test_meshrowrendering.cpp
+    ${SWMMVIS_TEST_SOURCES}
+    ${SWMMVIS_TEST_EXTRA_SOURCES}
+)
+swmmvis_link_full_app_deps(test_meshrowrendering)
+set_property(TEST test_meshrowrendering APPEND PROPERTY ENVIRONMENT
+    "SWMMVIS_MESH_ROW_RENDERING_OUTPUT=${CMAKE_SOURCE_DIR}/tests/gui/data/output_meshrowrendering")
 
 # Review E-05 (workplans/GUI_COMPREHENSIVE_REVIEW_2026-11-12.md): renaming a
 # pollutant must keep the co-pollutant links that name it through the next

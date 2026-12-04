@@ -202,19 +202,35 @@ void LegendLayerTreeModel::connectLayer(OpenSWMMVisLayer *layer)
                 &LegendLayerTreeModel::onLayerRepaintRequested, Qt::UniqueConnection);
     }
 
+    // Rows added or removed at run time (mesh attribute rows, 2D result rows): subscribe the new
+    // rows before reading the legend fresh.
+    connect(layer, &OpenSWMMVisLayer::childrenChanged, this,
+            &LegendLayerTreeModel::onLayerChildrenChanged, Qt::UniqueConnection);
+    connectSublayers(layer);
+}
+
+void LegendLayerTreeModel::connectSublayers(OpenSWMMVisLayer *layer)
+{
     // VS.9 — a sublayer's style / visibility / opacity edit emits
     // invalidated() and repaints the canvas, but does NOT raise the parent
     // layer's repaintRequested, so the legend would otherwise go stale.
     // Route each sublayer's invalidated() through the same cheap reset.
-    if (auto *host = dynamic_cast<OpenSWMM::Render::ISublayerHost *>(layer)) {
-        for (OpenSWMM::Render::ISublayer *s : host->sublayers()) {
-            if (!s)
-                continue;
-            connect(s, &OpenSWMM::Render::ISublayer::invalidated, this,
-                    &LegendLayerTreeModel::onLayerRepaintRequested, Qt::UniqueConnection);
-            m_connectedSublayers.append(s);
-        }
+    auto *host = dynamic_cast<OpenSWMM::Render::ISublayerHost *>(layer);
+    if (!host)
+        return;
+    for (OpenSWMM::Render::ISublayer *s : host->sublayers()) {
+        if (!s || m_connectedSublayers.contains(QPointer<QObject>(s)))
+            continue;
+        connect(s, &OpenSWMM::Render::ISublayer::invalidated, this,
+                &LegendLayerTreeModel::onLayerRepaintRequested, Qt::UniqueConnection);
+        m_connectedSublayers.append(s);
     }
+}
+
+void LegendLayerTreeModel::onLayerChildrenChanged()
+{
+    connectSublayers(qobject_cast<OpenSWMMVisLayer *>(sender()));
+    onLayerRepaintRequested();
 }
 
 void LegendLayerTreeModel::rebuildLayerCache()

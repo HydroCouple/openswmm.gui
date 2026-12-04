@@ -365,8 +365,11 @@ private slots:
     void contourBandsStepWhenNotSmooth()
     {
         SWMM2DMeshLayer layer(squareMesh(), "bands.2dm");
-        showOnly(layer, {layer.contourBandSublayer()});
-        auto *st = layer.contourBandSublayer()->bandStyle();
+        auto *row = layer.meshFillSublayer(); // the bands are the cell row's filled contours
+        showOnly(layer, {row});
+        row->fillStyle()->setFill(false);
+        row->fillStyle()->setFilledContours(true);
+        auto *st = row->fillStyle()->bandStyle();
         st->setBandCount(4);
         st->setSmoothBands(true);
         MeshRenderer renderer;
@@ -455,10 +458,11 @@ private slots:
         std::unique_ptr<QObject> bandAdapter(SymbolStyleAdapter::createFor(bands));
         auto *band = qobject_cast<ContourBandSymbolStyleAdapter *>(bandAdapter.get());
         QVERIFY(band);
-        layer.contourBandSublayer()->bandStyle()->setColorRampName("viridis");
+        auto *bandStyle = layer.meshFillSublayer()->fillStyle()->bandStyle();
+        bandStyle->setColorRampName("viridis");
         band->setLowColor(QColor(255, 255, 0));
-        QCOMPARE(layer.contourBandSublayer()->bandStyle()->lowColor(), QColor(255, 255, 0));
-        QVERIFY(layer.contourBandSublayer()->bandStyle()->colorRampName().isEmpty());
+        QCOMPARE(bandStyle->lowColor(), QColor(255, 255, 0));
+        QVERIFY(bandStyle->colorRampName().isEmpty());
     }
 
     /** @brief Style Manager → Apply (a saved rule list loaded into the layer's list) restores the
@@ -727,8 +731,11 @@ private slots:
     void bandsDrawOutsideTheirRange()
     {
         SWMM2DMeshLayer layer(squareMesh(), "bands-outside.2dm"); // bed 0 … 2
-        showOnly(layer, {layer.contourBandSublayer()});
-        auto *st = layer.contourBandSublayer()->bandStyle();
+        auto *row = layer.meshFillSublayer();
+        showOnly(layer, {row});
+        row->fillStyle()->setFill(false);
+        row->fillStyle()->setFilledContours(true);
+        auto *st = row->fillStyle()->bandStyle();
         st->setSmoothBands(false);
         auto sc = st->scheme();
         sc.setUseCustomRange(true);
@@ -919,10 +926,11 @@ private slots:
         QCOMPARE(colourOf(fillRows.first()), QColor(0, 200, 0));
         QCOMPARE(fillRows.first().sublayerId, mesh.meshFillSublayer()->id());
 
-        // Mesh bands: the above row last.
-        auto *bands = mesh.contourBandSublayer();
+        // Mesh bands (the cell row's filled contours, listed after its fill): the above row last.
+        auto *bands = mesh.meshFillSublayer();
+        bands->fillStyle()->setFilledContours(true);
         const int bandRows = int(bands->legendSymbolItems().size());
-        bands->bandStyle()->setAboveMaxColor(QColor(200, 0, 0));
+        bands->fillStyle()->bandStyle()->setAboveMaxColor(QColor(200, 0, 0));
         const auto bandLegend = bands->legendSymbolItems();
         QCOMPARE(int(bandLegend.size()), bandRows + 1);
         QCOMPARE(colourOf(bandLegend.last()), QColor(200, 0, 0));

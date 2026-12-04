@@ -23,7 +23,8 @@
 #include "mesh/meshcellgeom.h"
 #include "mesh/meshcellparams.h"
 #include "mesh/meshcellstats.h"
-#include "render/meshcellattributes.h"
+#include "mesh/meshbctype.h"
+#include "render/meshattributes.h"
 #include "mesh/meshobjectref.h"
 
 #include "map/mapextent.h"
@@ -61,6 +62,7 @@
 #include <QHash>
 #include <QJsonArray>
 #include <QJsonObject>
+#include <QUuid>
 #include <QLocale>
 #include <QPainter>
 #include "assignment/surfaceownership.h"
@@ -162,6 +164,13 @@ public:
         if (!m_layer->isVisible())
             return;
 
+        using OpenSWMM::Render::MeshEdgeStyle;
+        using OpenSWMM::Render::MeshEdgeSublayer;
+        using OpenSWMM::Render::MeshFillStyle;
+        using OpenSWMM::Render::MeshFillSublayer;
+        using OpenSWMM::Render::MeshNodeStyle;
+        using OpenSWMM::Render::MeshNodeSublayer;
+
         const auto &tris = m_layer->m_sceneTris;
         const auto &edges = m_layer->m_sceneEdges;
 
@@ -180,17 +189,23 @@ public:
         // path (active when the QSG renderer does not own the layer — see
         // the qsgOwnsRendering gate above), so the layer-tree checkboxes and
         // opacity edits flow through these sublayer flags into the passes
-        // below. fill + edges default on; nodes / bands / isolines default
-        // off (see SWMM2DMeshLayer ctor). A null sublayer falls back to the
-        // historic "always visible" behavior for fill/edges.
-        const auto *fillSub = m_layer->meshFillSublayer();
-        const auto *edgeSub = m_layer->meshEdgeSublayer();
-        const auto *nodeSub = m_layer->meshNodeSublayer();
-        const auto *bandSub = m_layer->contourBandSublayer();
-        const auto *isoSub = m_layer->isolineSublayer();
+        // below. The mesh draws any number of cell / edge / vertex rows
+        // (workplans/MESH_STYLE_ROWS_2026-12-03.md): a cell row is one
+        // attribute with fill, filled contours and contour lines as toggles
+        // of one style; an edge or vertex row colors (and sizes) by one
+        // attribute or keeps the legacy uniform look. Rows paint in
+        // sublayers() order — fills under the wireframe, contour lines above
+        // the boundary ring, markers last — as the QSG renderer orders them.
+        const QList<MeshFillSublayer *> cellRows = m_layer->cellRows();
+        const QList<MeshEdgeSublayer *> edgeRowList = m_layer->edgeRows();
+        const QList<MeshNodeSublayer *> vertexRowList = m_layer->vertexRows();
         const auto *coupledSub = m_layer->coupledNodeSublayer();
+        bool anyEdgeRow = false, anyVertexRow = false;
+        for (const auto *row : edgeRowList)
+            anyEdgeRow = anyEdgeRow || row->isVisible();
+        for (const auto *row : vertexRowList)
+            anyVertexRow = anyVertexRow || row->isVisible();
 
-        const bool fillVisible = !fillSub || fillSub->isVisible();
         // Zoom gates matching the QSG LOD policy (kEdgeMinCellAreaPx /
         // kMarkerMinCellAreaPx): wireframe and vertex dots appear
         // automatically once cells project large enough on screen, and stay
@@ -202,17 +217,10 @@ public:
                    double(m_layer->m_sceneTris.size())) *
                       kPaintPx * kPaintPx
                 : 0.0;
-        const bool edgesVisible =
-            (!edgeSub || edgeSub->isVisible()) && kCellAreaPx >= m_layer->edgeMinCellAreaPx();
-        const bool nodesVisible =
-            nodeSub && nodeSub->isVisible() && kCellAreaPx >= m_layer->vertexMinCellAreaPx();
+        const bool edgesVisible = anyEdgeRow && kCellAreaPx >= m_layer->edgeMinCellAreaPx();
+        const bool nodesVisible = anyVertexRow && kCellAreaPx >= m_layer->vertexMinCellAreaPx();
         const bool coupledVisible =
             coupledSub && coupledSub->isVisible() && kCellAreaPx >= m_layer->vertexMinCellAreaPx();
-        const bool bandsVisible = bandSub && bandSub->isVisible();
-        const bool isoVisible = isoSub && isoSub->isVisible();
-
-        const qreal fillOpacity = fillSub ? fillSub->opacity() : 1.0;
-        const qreal edgeOpacity = edgeSub ? edgeSub->opacity() : 1.0;
 
         // Multiply a color's alpha channel by a 0..1 sublayer opacity.
         auto withOpacity = [](QColor c, qreal op) {
@@ -308,303 +316,387 @@ public:
             return (maxX < exposed.left() || minX > exposed.right() || maxY < exposed.top() ||
                     minY > exposed.bottom());
         };
-        // Style-driven fill color — parity with the QSG fill's
-        // schemeDrivesColor branch: the default "Terrain" ramp keeps the
-        // byte-identical legacy path; a user-picked ramp, inversion or
-        // Classified mode routes color through the fill sublayer's
-        // ClassificationScheme. (Previously this path hardcoded the legacy
-        // ramp, so ramp edits only changed the GPU pipeline.)
-        const auto *fillStyleQ = fillSub ? fillSub->fillStyle() : nullptr;
-        const bool useRampFill = fillStyleQ ? fillStyleQ->useElevationRamp() : true;
-        const QColor flatFill = fillStyleQ ? fillStyleQ->fillColor() : QColor(70, 130, 180);
-        const OpenSWMM::Render::ClassificationScheme fillScheme =
-            fillStyleQ ? fillStyleQ->scheme() : OpenSWMM::Render::ClassificationScheme();
-        const bool fillClassified =
-            fillScheme.mode() == OpenSWMM::Render::ClassificationScheme::ClassMode::Classified;
-        // Color source (QSG parity): bed elevation, or the per-cell attribute the style
-        // picks ("Color by"); a categorical attribute takes one palette color per value;
-        // a cell without a value takes the no-data color.
-        const bool attrMode = useRampFill && fillStyleQ && !fillStyleQ->colorsByElevation();
-        const bool catMode = attrMode && fillStyleQ->colorsByCategory();
-        const QByteArray attrKey = attrMode ? fillStyleQ->colorByAttributeKey() : QByteArray();
-        static const QVector<float> kNoAttrValues;
-        const QVector<float> &attrVals =
-            attrMode ? m_layer->cellAttributeValues(attrKey) : kNoAttrValues;
-        double cMin = zMin, cMax = zMax;
-        if (attrMode) {
-            double aMin = 0.0, aMax = 1.0;
-            const bool attrHasData = m_layer->cellAttributeRange(attrKey, &aMin, &aMax);
-            cMin = attrHasData ? aMin : 0.0;
-            cMax = attrHasData ? aMax : 1.0;
-            if (!(cMax > cMin))
-                cMax = cMin + 1.0;
-        }
-        const QColor noDataColor =
-            fillStyleQ ? fillStyleQ->noDataColor() : QColor(205, 205, 205, 120);
-        const auto fillColorRange = fillScheme.effectiveRange(cMin, cMax);
-        const QString fillRampName = fillScheme.rampName();
-        const bool fillDefaultRamp =
-            fillRampName.isEmpty() ||
-            fillRampName.compare(QLatin1String("terrain"), Qt::CaseInsensitive) == 0;
-        const bool fillSchemeDrives = attrMode || fillClassified || fillScheme.useCustomRange() ||
-                                      fillScheme.invertRamp() || !fillDefaultRamp ||
-                                      fillScheme.logScale() || fillScheme.belowColor().isValid() ||
-                                      fillScheme.aboveColor().isValid();
-        // Where the ramp starts: the log floor under a log scale, else the range minimum.
-        double fillRampStart = fillColorRange.first;
-        if (fillScheme.logScale()) {
-            const double floor = OpenSWMM::Render::ClassificationScheme::logFloor(
-                fillColorRange.first, fillColorRange.second);
-            if (std::isfinite(floor) && fillColorRange.second > floor)
-                fillRampStart = std::max(fillRampStart, floor);
-        }
-        // Quantile / natural-breaks / std-dev edges need the data; the strided
-        // sample is capped, so this stays cheap even on a huge mesh.
-        const bool fillEdgesNeedSamples =
-            fillClassified && (fillScheme.method() == OpenSWMM::Render::BinMethod::Quantile ||
-                               fillScheme.method() == OpenSWMM::Render::BinMethod::NaturalBreaks ||
-                               fillScheme.method() == OpenSWMM::Render::BinMethod::StdDev);
-        const QVector<double> fillClassEdges =
-            fillClassified
-                ? fillScheme.levelEdges(cMin, cMax,
-                                        fillEdgesNeedSamples
-                                            ? (attrMode ? m_layer->cellAttributeSamples(attrKey)
-                                                        : m_layer->elevationSamples())
-                                            : QVector<double>{})
-                : QVector<double>{};
+        const double nan = std::numeric_limits<double>::quiet_NaN();
+        const auto needsSamples = [](const OpenSWMM::Render::ClassificationScheme &s) {
+            return s.method() == OpenSWMM::Render::BinMethod::Quantile ||
+                   s.method() == OpenSWMM::Render::BinMethod::NaturalBreaks ||
+                   s.method() == OpenSWMM::Render::BinMethod::StdDev;
+        };
+        const SWMM2DMeshLayer::SceneTri *triBase = tris.constData();
 
-        // \p ca — the class color's own alpha (255 for continuous ramps and
-        // the flat fill): a fully transparent classified class must vanish.
-        // \p attrIdx indexes the per-cell attribute values (parallel to m_sceneTris); -1 for
-        // overview quads, which carry no attribute and fall back to the flat fill color.
-        // @return False when the cell is not drawn (below the style's range).
-        auto fillColor = [&](const SWMM2DMeshLayer::SceneTri &t, int attrIdx, int &cr, int &cg,
-                             int &cb, int &ca) -> bool {
-            ca = 255;
-            if ((hasElev || attrMode) && useRampFill) {
-                double cVal = double(t.zAvg);
-                bool cValOk = true;
-                if (attrMode) {
-                    cValOk = attrIdx >= 0 && attrIdx < attrVals.size() &&
-                             std::isfinite(attrVals[attrIdx]);
-                    if (cValOk)
-                        cVal = double(attrVals[attrIdx]);
-                }
-                // Below the ramp: the scheme's below color when set, otherwise not drawn.
-                if (!catMode && cValOk &&
-                    (!std::isfinite(cVal) ||
-                     (cVal < fillRampStart && !fillScheme.belowColor().isValid())))
-                    return false;
-                if (attrMode && !cValOk) {
-                    const QColor nc = attrIdx >= 0 ? noDataColor : flatFill;
-                    cr = nc.red();
-                    cg = nc.green();
-                    cb = nc.blue();
-                } else if (catMode) {
-                    const int category = int(std::lround(cVal));
-                    if (!fillStyleQ->categoryVisible(category))
-                        return false; // a hidden category is not painted
-                    const QColor cc = fillStyleQ->categoryColorForValue(category);
-                    cr = cc.red();
-                    cg = cc.green();
-                    cb = cc.blue();
-                } else if (fillSchemeDrives) {
-                    // Log scale and below / above colors come with the scheme.
-                    const QColor sc = fillClassified
-                                          ? fillScheme.colorForClassified(cVal, fillClassEdges)
-                                          : fillScheme.colorForValue(cVal, cMin, cMax);
-                    cr = sc.red();
-                    cg = sc.green();
-                    cb = sc.blue();
-                    ca = sc.alpha();
-                } else {
-                    elevationColorRgb((t.zAvg - zMin) / zRange, cr, cg, cb);
-                }
-                const float ax = float(t.b.x() - t.a.x()), ay = float(t.b.y() - t.a.y());
-                const float bx = float(t.c.x() - t.a.x()), by = float(t.c.y() - t.a.y());
-                const float az = (t.z1 - t.z0) * kVertExag;
-                const float bz = (t.z2 - t.z0) * kVertExag;
-                float nx = ay * bz - az * by;
-                float ny = az * bx - ax * bz;
-                float nz = ax * by - ay * bx;
-                if (nz < 0.f) {
-                    nx = -nx;
-                    ny = -ny;
-                    nz = -nz;
-                }
-                const float nlen = std::sqrt(nx * nx + ny * ny + nz * nz);
-                if (nlen > 1e-12f) {
-                    nx /= nlen;
-                    ny /= nlen;
-                    nz /= nlen;
-                }
-                const float lit = qBound(kLitMin, nx * kLx + ny * kLy + nz * kLz, 1.0f);
-                cr = qBound(0, int(float(cr) * lit), 255);
-                cg = qBound(0, int(float(cg) * lit), 255);
-                cb = qBound(0, int(float(cb) * lit), 255);
-            } else {
-                cr = flatFill.red();
-                cg = flatFill.green();
-                cb = flatFill.blue();
+        // What a cell row contours: bed elevation from the triangle corners, or a numeric
+        // attribute's area-weighted corner values (smooth) / cell value (flat bands); a
+        // categorical attribute has no contours. Returns false when the row has no range.
+        struct ContourSource {
+            bool byElevation = true;
+            QByteArray key;
+            double lo = 0.0, hi = 0.0;
+            const QVector<float> *corners = nullptr;
+            const QVector<float> *cells = nullptr;
+        };
+        const auto contourSourceOf = [&](const MeshFillStyle *st, ContourSource &src) -> bool {
+            src.byElevation = st->colorsByElevation();
+            src.key = st->colorByAttributeKey();
+            if (src.byElevation) {
+                src.lo = zMin;
+                src.hi = zMax;
+                return hasElev;
             }
+            if (st->colorsByCategory())
+                return false;
+            if (!m_layer->cellAttributeRange(src.key, &src.lo, &src.hi) || !(src.hi > src.lo))
+                return false;
+            src.corners = &m_layer->cellAttributeCornerValues(src.key);
+            src.cells = &m_layer->cellAttributeValues(src.key);
             return true;
         };
-
-        // ---- Pass 1: filled triangles (MeshFillSublayer) ---------------------
-        if (fillVisible && useLod) {
-            auto drawTri = [&](const SWMM2DMeshLayer::SceneTri &t, int attrIdx) {
-                int cr, cg, cb, ca;
-                if (!fillColor(t, attrIdx, cr, cg, cb, ca))
-                    return;
-                const int fa = qBound(0, int(fillAlpha * fillOpacity * (ca / 255.0) + 0.5), 255);
-                p->setBrush(QColor(cr, cg, cb, fa));
-                const QPointF pts[3] = {t.a, t.b, t.c};
-                p->drawConvexPolygon(pts, 3);
-            };
-
-            // (a) Coarse overview as a continuous base. It is built by bbox
-            //     coverage (see rebuildOverview), so every region of the mesh
-            //     is filled with no holes — areas made of culled small cells
-            //     are always backed by the overview and the mesh can never
-            //     vanish, at any zoom.
-            for (const SWMM2DMeshLayer::SceneTri &t : overview) {
-                if (exposedRejects(t))
-                    continue;
-                drawTri(t, -1);
-            }
-
-            // (b) On top, the real cells still large enough to matter on
-            //     screen, largest first. Stop once a cell falls below the
-            //     pixel threshold — the rest are smaller (index is sorted by
-            //     descending area), so this is O(kept), not O(all). Large
-            //     cells thus render with their true geometry while tiny cells
-            //     stay represented by the overview base from (a).
-            const double pxArea = pxPerScene * pxPerScene;
-            constexpr double kLodKeepPx2 = 16.0; // real cells ≳ 4×4 px
-            const double minAreaScene = (pxArea > 0.0) ? (kLodKeepPx2 / pxArea) : 0.0;
-            const auto &bySize = m_layer->m_trisBySizeDesc;
-            for (int idx : bySize) {
-                const SWMM2DMeshLayer::SceneTri &t = tris[idx];
-                const double ux = t.b.x() - t.a.x(), uy = t.b.y() - t.a.y();
-                const double vx = t.c.x() - t.a.x(), vy = t.c.y() - t.a.y();
-                const double areaScene = 0.5 * std::abs(ux * vy - uy * vx);
-                if (areaScene < minAreaScene)
-                    break; // sorted desc → rest smaller
-                if (exposedRejects(t))
-                    continue;
-                drawTri(t, idx);
-            }
-        } else if (fillVisible) {
-            for (int i = 0; i < triCount; ++i) {
-                const int triIdx = useTriIdx ? visibleTris[i] : i;
-                const SWMM2DMeshLayer::SceneTri &t = tris[triIdx];
-
-                int cr, cg, cb, ca;
-                if (!fillColor(t, triIdx, cr, cg, cb, ca)) // style-driven; same math as LOD pass
-                    continue;
-                const int fa = qBound(0, int(fillAlpha * fillOpacity * (ca / 255.0) + 0.5), 255);
-
-                p->setBrush(QColor(cr, cg, cb, fa));
-                const QPointF pts[3] = {t.a, t.b, t.c};
-                p->drawConvexPolygon(pts, 3);
-            }
-        }
-
-        // ---- Pass 4: filled iso-bands (ContourBandSublayer) ------------------
-        // Z-ordered above the hillshade fill and below the wireframe / lines.
-        // Marching-triangles over the scene triangles; one fan-triangulated
-        // convex polygon per (triangle, band). Off by default.
-        if (hasElev && bandsVisible) {
-            const auto *bandStyle = bandSub->bandStyle();
-            const qreal bandOp = qBound(0.0, bandSub->opacity(), 1.0);
-
-            // At far zoom run marching-triangles over the coarse overview so
-            // enabling bands on a multi-million-triangle mesh stays affordable.
-            const auto &contourTris = useLod ? overview : tris;
-
-            // Slice US.3 — class edges + colors from the band sublayer's
-            // ClassificationScheme (method-aware: equal interval matches the
-            // legacy even spacing; quantile / Jenks bin the vertex elevations).
-            std::vector<double> levels;
-            if (bandStyle) {
-                QVector<double> zSamples;
-                const auto m = bandStyle->scheme().method();
-                if (m == OpenSWMM::Render::BinMethod::Quantile ||
-                    m == OpenSWMM::Render::BinMethod::NaturalBreaks ||
-                    m == OpenSWMM::Render::BinMethod::StdDev) {
-                    SWMM2DMeshLayer::appendVertexElevationSamples(contourTris, zSamples);
-                }
-                const QVector<double> edges = bandStyle->scheme().levelEdges(zMin, zMax, zSamples);
-                levels.assign(edges.cbegin(), edges.cend());
-            } else {
-                levels = OpenSWMM::Contour::evenlySpacedLevelsInclusive(zMin, zMax, 9);
-            }
-            const int nBands = std::max(1, int(levels.size()) - 1);
-
-            const auto extract = [](const SWMM2DMeshLayer::SceneTri &t, QPointF &p0, QPointF &p1,
-                                    QPointF &p2, double &v0, double &v1, double &v2) {
+        const auto extractFor = [&](const ContourSource &src, bool perCorner) {
+            return [=](const SWMM2DMeshLayer::SceneTri &t, QPointF &p0, QPointF &p1, QPointF &p2,
+                       double &v0, double &v1, double &v2) {
                 p0 = t.a;
                 p1 = t.b;
                 p2 = t.c;
-                v0 = t.z0;
-                v1 = t.z1;
-                v2 = t.z2;
+                if (src.byElevation) {
+                    v0 = t.z0;
+                    v1 = t.z1;
+                    v2 = t.z2;
+                    return;
+                }
+                const int idx = int(&t - triBase);
+                if (perCorner) {
+                    const int k = idx * 3;
+                    if (src.corners && k >= 0 && k + 2 < src.corners->size()) {
+                        v0 = double((*src.corners)[k]);
+                        v1 = double((*src.corners)[k + 1]);
+                        v2 = double((*src.corners)[k + 2]);
+                    } else {
+                        v0 = v1 = v2 = nan;
+                    }
+                } else {
+                    v0 = v1 = v2 = (src.cells && idx >= 0 && idx < src.cells->size())
+                                       ? double((*src.cells)[idx])
+                                       : nan;
+                }
             };
-            // The scheme's below / above colors: outer bands from the data's minimum to the
-            // first level and from the last level to the data's maximum (QSG parity).
-            const QColor belowCol = bandStyle ? bandStyle->scheme().belowColor() : QColor();
-            const QColor aboveCol = bandStyle ? bandStyle->scheme().aboveColor() : QColor();
-            const bool outerBelow = belowCol.isValid() && levels.size() >= 2 && zMin < levels.front();
-            const bool outerAbove = aboveCol.isValid() && levels.size() >= 2 && zMax > levels.back();
-            std::vector<double> marchLevels = levels;
-            if (outerBelow)
-                marchLevels.insert(marchLevels.begin(), zMin);
-            if (outerAbove)
-                marchLevels.push_back(zMax);
-            const int marchBands = int(marchLevels.size()) - 1;
-            // "Interpolate band boundaries": off fills each cell flat with its band color.
-            const auto bands =
-                !bandStyle || bandStyle->smoothBands()
-                    ? OpenSWMM::Contour::marchingTrianglesIsobands(contourTris, marchLevels, extract)
-                    : OpenSWMM::Contour::flatTriangleBands(contourTris, marchLevels, extract);
+        };
+        const auto contourSamples =
+            [&](const ContourSource &src, const OpenSWMM::Render::ClassificationScheme &scheme,
+                bool perCorner, const QVector<SWMM2DMeshLayer::SceneTri> &from) {
+                QVector<double> out;
+                if (!needsSamples(scheme))
+                    return out;
+                if (src.byElevation)
+                    SWMM2DMeshLayer::appendVertexElevationSamples(from, out);
+                else
+                    out = perCorner ? m_layer->cellAttributeCornerSamples(src.key)
+                                    : m_layer->cellAttributeSamples(src.key);
+                return out;
+            };
 
+        // ---- Cell rows: Pass 1 fill, then Pass 4 filled contours, per row in paint order --
+        for (const MeshFillSublayer *fillSub : cellRows) {
+            if (!fillSub->isVisible())
+                continue;
+            const MeshFillStyle *fillStyleQ = fillSub->fillStyle();
+            const qreal fillOpacity = fillSub->opacity();
+            const bool fillVisible = fillStyleQ->fill();
+
+            // Style-driven fill color — parity with the QSG fill's
+            // schemeDrivesColor branch: the default "Terrain" ramp keeps the
+            // byte-identical legacy path; a user-picked ramp, inversion or
+            // Classified mode routes color through the fill sublayer's
+            // ClassificationScheme.
+            const bool useRampFill = fillStyleQ->useElevationRamp();
+            const QColor flatFill = fillStyleQ->fillColor();
+            const OpenSWMM::Render::ClassificationScheme fillScheme = fillStyleQ->scheme();
+            const bool fillClassified =
+                fillScheme.mode() == OpenSWMM::Render::ClassificationScheme::ClassMode::Classified;
+            // Color source (QSG parity): bed elevation, or the per-cell attribute the row
+            // draws; a categorical attribute takes one palette color per value; a cell
+            // without a value takes the no-data color.
+            const bool attrMode = useRampFill && !fillStyleQ->colorsByElevation();
+            const bool catMode = attrMode && fillStyleQ->colorsByCategory();
+            const QByteArray attrKey = attrMode ? fillStyleQ->colorByAttributeKey() : QByteArray();
+            static const QVector<float> kNoAttrValues;
+            const QVector<float> &attrVals =
+                attrMode ? m_layer->cellAttributeValues(attrKey) : kNoAttrValues;
+            double cMin = zMin, cMax = zMax;
+            if (attrMode) {
+                double aMin = 0.0, aMax = 1.0;
+                const bool attrHasData = m_layer->cellAttributeRange(attrKey, &aMin, &aMax);
+                cMin = attrHasData ? aMin : 0.0;
+                cMax = attrHasData ? aMax : 1.0;
+                if (!(cMax > cMin))
+                    cMax = cMin + 1.0;
+            }
+            const QColor noDataColor = fillStyleQ->noDataColor();
+            const auto fillColorRange = fillScheme.effectiveRange(cMin, cMax);
+            const QString fillRampName = fillScheme.rampName();
+            const bool fillDefaultRamp =
+                fillRampName.isEmpty() ||
+                fillRampName.compare(QLatin1String("terrain"), Qt::CaseInsensitive) == 0;
+            const bool fillSchemeDrives =
+                attrMode || fillClassified || fillScheme.useCustomRange() ||
+                fillScheme.invertRamp() || !fillDefaultRamp || fillScheme.logScale() ||
+                fillScheme.belowColor().isValid() || fillScheme.aboveColor().isValid();
+            // Where the ramp starts: the log floor under a log scale, else the range minimum.
+            double fillRampStart = fillColorRange.first;
+            if (fillScheme.logScale()) {
+                const double floor = OpenSWMM::Render::ClassificationScheme::logFloor(
+                    fillColorRange.first, fillColorRange.second);
+                if (std::isfinite(floor) && fillColorRange.second > floor)
+                    fillRampStart = std::max(fillRampStart, floor);
+            }
+            // Quantile / natural-breaks / std-dev edges need the data; the strided
+            // sample is capped, so this stays cheap even on a huge mesh.
+            const bool fillEdgesNeedSamples = fillClassified && needsSamples(fillScheme);
+            const QVector<double> fillClassEdges =
+                fillClassified
+                    ? fillScheme.levelEdges(cMin, cMax,
+                                            fillEdgesNeedSamples
+                                                ? (attrMode ? m_layer->cellAttributeSamples(attrKey)
+                                                            : m_layer->elevationSamples())
+                                                : QVector<double>{})
+                    : QVector<double>{};
+
+            // \p ca — the class color's own alpha (255 for continuous ramps and
+            // the flat fill): a fully transparent classified class must vanish.
+            // \p attrIdx indexes the per-cell attribute values (parallel to m_sceneTris); -1 for
+            // overview quads, which carry no attribute and fall back to the flat fill color.
+            // @return False when the cell is not drawn (below the style's range).
+            auto fillColor = [&](const SWMM2DMeshLayer::SceneTri &t, int attrIdx, int &cr, int &cg,
+                                 int &cb, int &ca) -> bool {
+                ca = 255;
+                if ((hasElev || attrMode) && useRampFill) {
+                    double cVal = double(t.zAvg);
+                    bool cValOk = true;
+                    if (attrMode) {
+                        cValOk = attrIdx >= 0 && attrIdx < attrVals.size() &&
+                                 std::isfinite(attrVals[attrIdx]);
+                        if (cValOk)
+                            cVal = double(attrVals[attrIdx]);
+                    }
+                    // Below the ramp: the scheme's below color when set, otherwise not drawn.
+                    if (!catMode && cValOk &&
+                        (!std::isfinite(cVal) ||
+                         (cVal < fillRampStart && !fillScheme.belowColor().isValid())))
+                        return false;
+                    if (attrMode && !cValOk) {
+                        const QColor nc = attrIdx >= 0 ? noDataColor : flatFill;
+                        cr = nc.red();
+                        cg = nc.green();
+                        cb = nc.blue();
+                    } else if (catMode) {
+                        const int category = int(std::lround(cVal));
+                        if (!fillStyleQ->categoryVisible(category))
+                            return false; // a hidden category is not painted
+                        const QColor cc = fillStyleQ->categoryColorForValue(category);
+                        cr = cc.red();
+                        cg = cc.green();
+                        cb = cc.blue();
+                    } else if (fillSchemeDrives) {
+                        // Log scale and below / above colors come with the scheme.
+                        const QColor sc = fillClassified
+                                              ? fillScheme.colorForClassified(cVal, fillClassEdges)
+                                              : fillScheme.colorForValue(cVal, cMin, cMax);
+                        cr = sc.red();
+                        cg = sc.green();
+                        cb = sc.blue();
+                        ca = sc.alpha();
+                    } else {
+                        elevationColorRgb((t.zAvg - zMin) / zRange, cr, cg, cb);
+                    }
+                    const float ax = float(t.b.x() - t.a.x()), ay = float(t.b.y() - t.a.y());
+                    const float bx = float(t.c.x() - t.a.x()), by = float(t.c.y() - t.a.y());
+                    const float az = (t.z1 - t.z0) * kVertExag;
+                    const float bz = (t.z2 - t.z0) * kVertExag;
+                    float nx = ay * bz - az * by;
+                    float ny = az * bx - ax * bz;
+                    float nz = ax * by - ay * bx;
+                    if (nz < 0.f) {
+                        nx = -nx;
+                        ny = -ny;
+                        nz = -nz;
+                    }
+                    const float nlen = std::sqrt(nx * nx + ny * ny + nz * nz);
+                    if (nlen > 1e-12f) {
+                        nx /= nlen;
+                        ny /= nlen;
+                        nz /= nlen;
+                    }
+                    const float lit = qBound(kLitMin, nx * kLx + ny * kLy + nz * kLz, 1.0f);
+                    cr = qBound(0, int(float(cr) * lit), 255);
+                    cg = qBound(0, int(float(cg) * lit), 255);
+                    cb = qBound(0, int(float(cb) * lit), 255);
+                } else {
+                    cr = flatFill.red();
+                    cg = flatFill.green();
+                    cb = flatFill.blue();
+                }
+                return true;
+            };
+
+            // ---- Pass 1: filled triangles (the row's fill) -----------------------
             p->setPen(Qt::NoPen);
-            for (const auto &bp : bands) {
-                if (bp.verts.size() < 3)
-                    continue;
-                const bool isBelow = outerBelow && bp.bandIndex == 0;
-                const bool isAbove = outerAbove && bp.bandIndex == marchBands - 1;
-                const int idx = std::clamp(bp.bandIndex - (outerBelow ? 1 : 0), 0, nBands - 1);
-                QColor col =
-                    isBelow   ? belowCol
-                    : isAbove ? aboveCol
-                    : bandStyle
-                        ? bandStyle->colorForBand(idx, nBands)
-                        : OpenSWMM::Contour::viridisAt((double(idx) + 0.5) / double(nBands));
-                // Multiply, don't overwrite: the band color's own alpha (a
-                // fully transparent class must vanish) composes with the
-                // sublayer opacity slider.
-                col.setAlphaF(col.alphaF() * bandOp);
-                p->setBrush(col);
-                QPolygonF poly;
-                poly.reserve(int(bp.verts.size()));
-                for (const QPointF &v : bp.verts)
-                    poly << v;
-                p->drawPolygon(poly);
+            if (fillVisible && useLod) {
+                auto drawTri = [&](const SWMM2DMeshLayer::SceneTri &t, int attrIdx) {
+                    int cr, cg, cb, ca;
+                    if (!fillColor(t, attrIdx, cr, cg, cb, ca))
+                        return;
+                    const int fa =
+                        qBound(0, int(fillAlpha * fillOpacity * (ca / 255.0) + 0.5), 255);
+                    p->setBrush(QColor(cr, cg, cb, fa));
+                    const QPointF pts[3] = {t.a, t.b, t.c};
+                    p->drawConvexPolygon(pts, 3);
+                };
+
+                // (a) Coarse overview as a continuous base. It is built by bbox
+                //     coverage (see rebuildOverview), so every region of the mesh
+                //     is filled with no holes — areas made of culled small cells
+                //     are always backed by the overview and the mesh can never
+                //     vanish, at any zoom.
+                for (const SWMM2DMeshLayer::SceneTri &t : overview) {
+                    if (exposedRejects(t))
+                        continue;
+                    drawTri(t, -1);
+                }
+
+                // (b) On top, the real cells still large enough to matter on
+                //     screen, largest first. Stop once a cell falls below the
+                //     pixel threshold — the rest are smaller (index is sorted by
+                //     descending area), so this is O(kept), not O(all). Large
+                //     cells thus render with their true geometry while tiny cells
+                //     stay represented by the overview base from (a).
+                const double pxArea = pxPerScene * pxPerScene;
+                constexpr double kLodKeepPx2 = 16.0; // real cells ≳ 4×4 px
+                const double minAreaScene = (pxArea > 0.0) ? (kLodKeepPx2 / pxArea) : 0.0;
+                const auto &bySize = m_layer->m_trisBySizeDesc;
+                for (int idx : bySize) {
+                    const SWMM2DMeshLayer::SceneTri &t = tris[idx];
+                    const double ux = t.b.x() - t.a.x(), uy = t.b.y() - t.a.y();
+                    const double vx = t.c.x() - t.a.x(), vy = t.c.y() - t.a.y();
+                    const double areaScene = 0.5 * std::abs(ux * vy - uy * vx);
+                    if (areaScene < minAreaScene)
+                        break; // sorted desc → rest smaller
+                    if (exposedRejects(t))
+                        continue;
+                    drawTri(t, idx);
+                }
+            } else if (fillVisible) {
+                for (int i = 0; i < triCount; ++i) {
+                    const int triIdx = useTriIdx ? visibleTris[i] : i;
+                    const SWMM2DMeshLayer::SceneTri &t = tris[triIdx];
+
+                    int cr, cg, cb, ca;
+                    if (!fillColor(t, triIdx, cr, cg, cb,
+                                   ca)) // style-driven; same math as LOD pass
+                        continue;
+                    const int fa =
+                        qBound(0, int(fillAlpha * fillOpacity * (ca / 255.0) + 0.5), 255);
+
+                    p->setBrush(QColor(cr, cg, cb, fa));
+                    const QPointF pts[3] = {t.a, t.b, t.c};
+                    p->drawConvexPolygon(pts, 3);
+                }
+            }
+
+            // ---- Pass 4: filled iso-bands (the row's filled contours) -------------
+            // Z-ordered above the hillshade fill and below the wireframe / lines.
+            // Marching-triangles over the scene triangles; one fan-triangulated
+            // convex polygon per (triangle, band). Off by default.
+            ContourSource src;
+            if (fillStyleQ->filledContours() && contourSourceOf(fillStyleQ, src)) {
+                const auto *bandStyle = fillStyleQ->bandStyle();
+                const qreal bandOp = qBound(0.0, fillOpacity, 1.0);
+                // "Interpolate band boundaries": off fills each cell flat with its band color.
+                const bool smoothBands = bandStyle->smoothBands();
+
+                // At far zoom run marching-triangles over the coarse overview so
+                // enabling elevation bands on a multi-million-triangle mesh stays
+                // affordable; an attribute row has values on the native cells only.
+                const auto &contourTris = (useLod && src.byElevation) ? overview : tris;
+
+                // Slice US.3 — class edges + colors from the band style's
+                // ClassificationScheme (method-aware: equal interval matches the
+                // legacy even spacing; quantile / Jenks bin the contoured values).
+                std::vector<double> levels;
+                {
+                    const QVector<double> edgesV = bandStyle->scheme().levelEdges(
+                        src.lo, src.hi,
+                        contourSamples(src, bandStyle->scheme(), smoothBands, contourTris));
+                    levels.assign(edgesV.cbegin(), edgesV.cend());
+                }
+                const int nBands = std::max(1, int(levels.size()) - 1);
+
+                // The scheme's below / above colors: outer bands from the data's minimum to the
+                // first level and from the last level to the data's maximum (QSG parity).
+                const QColor belowCol = bandStyle->scheme().belowColor();
+                const QColor aboveCol = bandStyle->scheme().aboveColor();
+                const bool outerBelow =
+                    belowCol.isValid() && levels.size() >= 2 && src.lo < levels.front();
+                const bool outerAbove =
+                    aboveCol.isValid() && levels.size() >= 2 && src.hi > levels.back();
+                std::vector<double> marchLevels = levels;
+                if (outerBelow)
+                    marchLevels.insert(marchLevels.begin(), src.lo);
+                if (outerAbove)
+                    marchLevels.push_back(src.hi);
+                const int marchBands = int(marchLevels.size()) - 1;
+                const auto bands =
+                    smoothBands ? OpenSWMM::Contour::marchingTrianglesIsobands(
+                                      contourTris, marchLevels, extractFor(src, true))
+                                : OpenSWMM::Contour::flatTriangleBands(contourTris, marchLevels,
+                                                                       extractFor(src, false));
+
+                p->setPen(Qt::NoPen);
+                for (const auto &bp : bands) {
+                    if (bp.verts.size() < 3)
+                        continue;
+                    const bool isBelow = outerBelow && bp.bandIndex == 0;
+                    const bool isAbove = outerAbove && bp.bandIndex == marchBands - 1;
+                    const int idx = std::clamp(bp.bandIndex - (outerBelow ? 1 : 0), 0, nBands - 1);
+                    QColor col = isBelow   ? belowCol
+                                 : isAbove ? aboveCol
+                                           : bandStyle->colorForBand(idx, nBands);
+                    // Multiply, don't overwrite: the band color's own alpha (a
+                    // fully transparent class must vanish) composes with the
+                    // sublayer opacity slider.
+                    col.setAlphaF(col.alphaF() * bandOp);
+                    p->setBrush(col);
+                    QPolygonF poly;
+                    poly.reserve(int(bp.verts.size()));
+                    for (const QPointF &v : bp.verts)
+                        poly << v;
+                    p->drawPolygon(poly);
+                }
             }
         }
 
-        // ---- Pass 2: edges (MeshEdgeSublayer) --------------------------------
+        // ---- Pass 2: edge rows (MeshEdgeSublayer) ------------------------------
         const float maxSlope = m_layer->m_maxSlope;
         const float invSlope = (maxSlope > 0.f) ? 1.0f / maxSlope : 0.0f;
-        const auto *edgeStyle = edgeSub ? edgeSub->edgeStyle() : nullptr;
-        const bool useSlopeWidth = edgeStyle ? edgeStyle->useSlopeDrivenWidth() : true;
-        float slopeBreak = edgeStyle ? float(edgeStyle->slopeBreak()) : 0.35f;
-        QColor thinColor = edgeStyle ? edgeStyle->color() : QColor(0, 0, 0, 130);
-        QColor wideColor = edgeStyle ? edgeStyle->wideColor() : QColor(0, 0, 0, 210);
-        // Match the GPU path's existing two-tier slope classification.
-        if (edgeStyle) {
-            const auto &scheme = edgeStyle->scheme();
+        // The legacy look of an unkeyed row: the GPU path's two-tier slope classification.
+        struct SlopeLook {
+            bool useSlopeWidth = true;
+            float split = 0.35f;
+            QColor thin{0, 0, 0, 130};
+            QColor wide{0, 0, 0, 210};
+            double thinWidth = 0.35;
+            double wideWidth = 0.9;
+            Qt::PenStyle stroke = Qt::SolidLine;
+        };
+        const auto slopeLookOf = [](const MeshEdgeStyle *st) {
+            SlopeLook look;
+            if (!st)
+                return look;
+            look.useSlopeWidth = st->useSlopeDrivenWidth();
+            look.split = float(st->slopeBreak());
+            look.thin = st->color();
+            look.wide = st->wideColor();
+            look.thinWidth = st->lineWidthPx();
+            look.wideWidth = st->wideWidthPx();
+            look.stroke = st->dashPattern();
+            const auto &scheme = st->scheme();
             const bool customized =
                 scheme.mode() == OpenSWMM::Render::ClassificationScheme::ClassMode::Classified &&
                 (scheme.classCount() != 2 ||
@@ -612,11 +704,12 @@ public:
             if (customized && scheme.classCount() >= 2) {
                 const auto levels = scheme.levelEdges(0.0, 1.0, {});
                 if (levels.size() >= 3)
-                    slopeBreak = float(levels[1]);
-                thinColor = scheme.colorForClass(0, scheme.classCount());
-                wideColor = scheme.colorForClass(scheme.classCount() - 1, scheme.classCount());
+                    look.split = float(levels[1]);
+                look.thin = scheme.colorForClass(0, scheme.classCount());
+                look.wide = scheme.colorForClass(scheme.classCount() - 1, scheme.classCount());
             }
-        }
+            return look;
+        };
 
         // BC state (Pass 2b parity with SWMM2DMeshQSGRenderer): the CPU
         // fallback previously ignored the Boundary Conditions sublayer
@@ -635,28 +728,15 @@ public:
         constexpr int kBcTypes = OpenSWMM::Render::MeshBcStyle::kBcTypeCount;
 
         if (edgesVisible && !useLod) {
-            // The BC Wall color marks walls on the mesh BOUNDARY only (GPU parity,
-            // owner 2026-11-13); interior edges keep the Mesh Edges colors.
+            // One walk classifies every candidate edge: a visible BC type is the ring
+            // pass's (below); a boundary Wall draws here in the BC Wall color with the
+            // first edge row's pens (GPU parity, owner 2026-11-13: interior edges keep
+            // the Mesh Edges colors); everything else is wireframe for the rows.
             const bool wallRecolour = slotsUsable && bcStyle->wallVisible();
-            QPen thinPen(withOpacity(thinColor, edgeOpacity));
-            thinPen.setWidthF(edgeStyle ? edgeStyle->lineWidthPx() : 0.35);
-            thinPen.setCosmetic(true);
-            if (edgeStyle)
-                thinPen.setStyle(edgeStyle->dashPattern());
-            QPen widePen(thinPen);
-            widePen.setColor(withOpacity(wideColor, edgeOpacity));
-            widePen.setWidthF(edgeStyle ? edgeStyle->wideWidthPx() : 0.9);
-            QPen wallThinPen(thinPen), wallWidePen(widePen);
-            if (bcStyle) {
-                wallThinPen.setColor(withOpacity(bcStyle->wallColor(), bcOpacity));
-                wallWidePen.setColor(withOpacity(bcStyle->wallColor(), bcOpacity));
-            }
+            std::vector<int> wireEdges, wallEdges;
+            wireEdges.reserve(size_t(edgeCount));
             for (int i = 0; i < edgeCount; ++i) {
                 const int ei = useEdgeIdx ? visibleEdges[i] : i;
-                const SWMM2DMeshLayer::SceneEdge &e = edges[ei];
-
-                // BC-typed edges are drawn by the ring pass below (a hidden
-                // BC type degrades to a plain wireframe edge, QSG parity).
                 bool boundaryWall = false;
                 if (slotsUsable) {
                     const qint32 slot = edgeSlots[ei];
@@ -668,12 +748,117 @@ public:
                                    m_layer->isBoundaryEdge(slot / mesh::kEdgeStride,
                                                            slot % mesh::kEdgeStride);
                 }
-
-                const bool wide = useSlopeWidth && hasElev && (e.slope * invSlope > slopeBreak);
-                p->setPen(boundaryWall ? (wide ? wallWidePen : wallThinPen)
-                                       : (wide ? widePen : thinPen));
-                p->setBrush(Qt::NoBrush);
-                p->drawLine(e.line);
+                (boundaryWall ? wallEdges : wireEdges).push_back(ei);
+            }
+            p->setBrush(Qt::NoBrush);
+            const auto *firstEdge = m_layer->meshEdgeSublayer();
+            const SlopeLook wallLook = slopeLookOf(firstEdge ? firstEdge->edgeStyle() : nullptr);
+            if (!wallEdges.empty() && bcStyle && wallLook.stroke != Qt::NoPen) {
+                QPen wallThinPen(withOpacity(bcStyle->wallColor(), bcOpacity));
+                wallThinPen.setWidthF(wallLook.thinWidth);
+                wallThinPen.setCosmetic(true);
+                wallThinPen.setStyle(wallLook.stroke);
+                QPen wallWidePen(wallThinPen);
+                wallWidePen.setWidthF(wallLook.wideWidth);
+                for (const int ei : wallEdges) {
+                    const SWMM2DMeshLayer::SceneEdge &e = edges[ei];
+                    const bool wide =
+                        wallLook.useSlopeWidth && hasElev && (e.slope * invSlope > wallLook.split);
+                    p->setPen(wide ? wallWidePen : wallThinPen);
+                    p->drawLine(e.line);
+                }
+            }
+            // Every visible edge row over the wireframe edges: the legacy thin / wide
+            // slope look, or one pen per edge when the row colors (one palette color
+            // per category, else the scheme over the observed range) or sizes (linear
+            // between the min / max widths) by an attribute; a value without data
+            // takes the no-data color and the base width.
+            for (const MeshEdgeSublayer *row : edgeRowList) {
+                if (!row->isVisible())
+                    continue;
+                const MeshEdgeStyle *st = row->edgeStyle();
+                if (st->dashPattern() == Qt::NoPen)
+                    continue;
+                const qreal edgeOpacity = row->opacity();
+                const bool keyed = st->colorsByAttribute() || !st->widthByAttributeKey().isEmpty();
+                if (!keyed) {
+                    const SlopeLook look = slopeLookOf(st);
+                    QPen thinPen(withOpacity(look.thin, edgeOpacity));
+                    thinPen.setWidthF(look.thinWidth);
+                    thinPen.setCosmetic(true);
+                    thinPen.setStyle(look.stroke);
+                    QPen widePen(thinPen);
+                    widePen.setColor(withOpacity(look.wide, edgeOpacity));
+                    widePen.setWidthF(look.wideWidth);
+                    for (const int ei : wireEdges) {
+                        const SWMM2DMeshLayer::SceneEdge &e = edges[ei];
+                        const bool wide =
+                            look.useSlopeWidth && hasElev && (e.slope * invSlope > look.split);
+                        p->setPen(wide ? widePen : thinPen);
+                        p->drawLine(e.line);
+                    }
+                    continue;
+                }
+                const QByteArray colorKey = st->colorByAttributeKey();
+                const QVector<float> *colorVals =
+                    colorKey.isEmpty() ? nullptr : &m_layer->edgeAttributeValues(colorKey);
+                const bool category = colorVals && st->colorsByCategory();
+                double cLo = 0.0, cHi = 1.0;
+                if (colorVals && !m_layer->edgeAttributeRange(colorKey, &cLo, &cHi)) {
+                    cLo = 0.0;
+                    cHi = 1.0;
+                }
+                if (!(cHi > cLo))
+                    cHi = cLo + 1.0;
+                const auto &scheme = st->scheme();
+                const bool classified =
+                    colorVals && !category &&
+                    scheme.mode() == OpenSWMM::Render::ClassificationScheme::ClassMode::Classified;
+                const QVector<double> classEdges =
+                    classified ? scheme.levelEdges(cLo, cHi,
+                                                   needsSamples(scheme)
+                                                       ? m_layer->edgeAttributeSamples(colorKey)
+                                                       : QVector<double>{})
+                               : QVector<double>{};
+                const QByteArray widthKey = st->widthByAttributeKey();
+                const QVector<float> *widthVals =
+                    widthKey.isEmpty() ? nullptr : &m_layer->edgeAttributeValues(widthKey);
+                double wLo = 0.0, wHi = 1.0;
+                const bool widthOn =
+                    widthVals && m_layer->edgeAttributeRange(widthKey, &wLo, &wHi) && wHi > wLo;
+                QPen pen(withOpacity(st->color(), edgeOpacity));
+                pen.setCosmetic(true);
+                pen.setStyle(st->dashPattern());
+                for (const int ei : wireEdges) {
+                    const SWMM2DMeshLayer::SceneEdge &e = edges[ei];
+                    QColor c = st->color();
+                    if (colorVals) {
+                        const float v = ei < colorVals->size()
+                                            ? (*colorVals)[ei]
+                                            : std::numeric_limits<float>::quiet_NaN();
+                        if (!std::isfinite(v)) {
+                            c = st->noDataColor();
+                        } else if (category) {
+                            const int cat = int(std::lround(v));
+                            if (!st->categoryVisible(cat))
+                                continue; // a hidden category is not drawn
+                            c = st->categoryColorForValue(cat);
+                        } else {
+                            c = classified ? scheme.colorForClassified(double(v), classEdges)
+                                           : scheme.colorForValue(double(v), cLo, cHi);
+                        }
+                    }
+                    double widthPx = st->lineWidthPx();
+                    if (widthOn && ei < widthVals->size() && std::isfinite((*widthVals)[ei])) {
+                        const double t =
+                            qBound(0.0, (double((*widthVals)[ei]) - wLo) / (wHi - wLo), 1.0);
+                        widthPx = st->widthMinPx() + (st->widthMaxPx() - st->widthMinPx()) * t;
+                    }
+                    pen.setColor(withOpacity(c, edgeOpacity));
+                    pen.setWidthF(widthPx);
+                    p->setPen(pen);
+                    p->drawLine(e.line);
+                }
             }
         }
 
@@ -702,44 +887,31 @@ public:
             }
         }
 
-        // ---- Pass 3: bed-elevation iso-lines (IsolineSublayer) ---------------
-        // Marching-triangles, N evenly-spaced levels in [zMin, zMax]. Off by
-        // default; line color / width / count come from IsolineStyle.
-        if (hasElev && isoVisible) {
-            const auto *isoStyle = isoSub->isolineStyle();
-            const double widthPx = isoStyle ? isoStyle->lineWidthPx() : 1.0;
-            const QColor lineCol = isoStyle ? isoStyle->color() : QColor(10, 10, 10, 220);
+        // ---- Pass 3: contour lines per cell row (the row's isolines) -----------
+        // Marching-triangles over the row's contour source; line color / width /
+        // levels come from the row's IsolineStyle. Off by default.
+        for (const MeshFillSublayer *fillSub : cellRows) {
+            ContourSource src;
+            if (!fillSub->isVisible() || !fillSub->fillStyle()->isolines() ||
+                !contourSourceOf(fillSub->fillStyle(), src))
+                continue;
+            const auto *isoStyle = fillSub->fillStyle()->isolineStyle();
+            const double widthPx = isoStyle->lineWidthPx();
+            const QColor lineCol = isoStyle->color();
 
-            const auto &contourTris = useLod ? overview : tris;
+            const auto &contourTris = (useLod && src.byElevation) ? overview : tris;
 
             // Slice US.3 — interior levels from the isoline ClassificationScheme.
             std::vector<double> levels;
-            if (isoStyle) {
-                QVector<double> zSamples;
-                const auto m = isoStyle->scheme().method();
-                if (m == OpenSWMM::Render::BinMethod::Quantile ||
-                    m == OpenSWMM::Render::BinMethod::NaturalBreaks ||
-                    m == OpenSWMM::Render::BinMethod::StdDev) {
-                    SWMM2DMeshLayer::appendVertexElevationSamples(contourTris, zSamples);
-                }
-                const auto lv = isoStyle->levelsForRange(zMin, zMax, zSamples);
+            {
+                const auto lv = isoStyle->levelsForRange(
+                    src.lo, src.hi, contourSamples(src, isoStyle->scheme(), true, contourTris));
                 levels.assign(lv.cbegin(), lv.cend());
-            } else {
-                levels = OpenSWMM::Contour::evenlySpacedLevels(zMin, zMax, 8);
             }
+            const auto segs =
+                OpenSWMM::Contour::marchingTriangles(contourTris, levels, extractFor(src, true));
 
-            const auto extract = [](const SWMM2DMeshLayer::SceneTri &t, QPointF &p0, QPointF &p1,
-                                    QPointF &p2, double &v0, double &v1, double &v2) {
-                p0 = t.a;
-                p1 = t.b;
-                p2 = t.c;
-                v0 = t.z0;
-                v1 = t.z1;
-                v2 = t.z2;
-            };
-            const auto segs = OpenSWMM::Contour::marchingTriangles(contourTris, levels, extract);
-
-            QPen pen(withOpacity(lineCol, isoSub->opacity()));
+            QPen pen(withOpacity(lineCol, fillSub->opacity()));
             pen.setWidthF(widthPx);
             pen.setCosmetic(true);
             pen.setCapStyle(Qt::RoundCap);
@@ -750,7 +922,7 @@ public:
 
             // Pass 3b: one label per level at the centroid of its segments, white halo
             // (QSG parity: same text, font and placement).
-            if (isoStyle && isoStyle->labels() && !segs.empty()) {
+            if (isoStyle->labels() && !segs.empty()) {
                 QHash<double, QPair<QPointF, int>> byLevel;
                 for (const auto &s : segs) {
                     auto &acc = byLevel[s.level];
@@ -764,7 +936,7 @@ public:
                 const QTransform toDevice = p->worldTransform();
                 p->resetTransform();
                 p->setRenderHint(QPainter::Antialiasing, true);
-                p->setOpacity(p->opacity() * qBound(0.0, isoSub->opacity(), 1.0));
+                p->setOpacity(p->opacity() * qBound(0.0, fillSub->opacity(), 1.0));
                 QPen halo(QColor(255, 255, 255, 230));
                 halo.setWidthF(3.0);
                 halo.setJoinStyle(Qt::RoundJoin);
@@ -780,49 +952,112 @@ public:
             }
         }
 
-        // ---- Pass 5: mesh-vertex markers (MeshNodeSublayer) + ----------------
+        // ---- Pass 5: vertex rows (MeshNodeSublayer) + -------------------------
         // ---- Pass 5b: SWMM-coupled markers (CoupledNodeSublayer) -------------
         // Marker radius is specified in pixels, so convert to scene units via
         // the painter's current scale. A coupled vertex is drawn by the
-        // coupled pass only (the base marker beneath would just muddy the
-        // alpha).
+        // coupled pass only (a row's marker beneath would just muddy the
+        // alpha). Every vertex row colors its markers by its attribute (or
+        // uniformly) and may size them by another; the coupled markers take
+        // the first vertex row's shape.
         if ((nodesVisible || coupledVisible) && !useLod) {
             const auto &nodes = m_layer->m_sceneNodes;
-            const auto *nodeStyle = nodeSub ? nodeSub->nodeStyle() : nullptr;
-            const auto *coupledStyle = coupledSub ? coupledSub->coupledStyle() : nullptr;
-            const QColor baseC = nodeStyle ? nodeStyle->color() : QColor(40, 40, 40, 220);
-            const QColor coupledC =
-                coupledStyle ? coupledStyle->color() : QColor(0xff, 0x8c, 0x00, 235);
-            const double baseSzPx = nodeStyle ? nodeStyle->markerSizePx() : 3.0;
-            const double coupledSzPx = coupledStyle ? coupledStyle->markerSizePx() : 5.0;
-            const qreal nodeOp = nodeSub ? nodeSub->opacity() : 1.0;
-            const qreal coupledOp = coupledSub ? coupledSub->opacity() : 1.0;
-
             const QTransform wt = p->worldTransform();
             const double scale = wt.m11();
             const double pxToScene = (scale > 0.0) ? (1.0 / scale) : 1.0;
-            const QColor baseUsed = withOpacity(baseC, nodeOp);
-            const QColor coupledUsed = withOpacity(coupledC, coupledOp);
-
-            // The style's shape and outline (GPU parity); coupled vertices share the shape.
-            const auto shape = static_cast<OpenSWMM::Render::MarkerShape>(
-                nodeStyle ? int(nodeStyle->shape()) : 0); // same values 0..3
-            QPen outline(Qt::NoPen);
-            if (nodeStyle && nodeStyle->outlineWidthPx() > 0.0 &&
-                nodeStyle->outlineColor().alpha() > 0) {
-                outline = QPen(withOpacity(nodeStyle->outlineColor(), nodeOp));
-                outline.setCosmetic(true);
-                outline.setWidthF(nodeStyle->outlineWidthPx());
+            const auto *firstVertex = m_layer->meshNodeSublayer();
+            const auto *firstNodeStyle = firstVertex ? firstVertex->nodeStyle() : nullptr;
+            const auto coupledShape = static_cast<OpenSWMM::Render::MarkerShape>(
+                firstNodeStyle ? int(firstNodeStyle->shape()) : 0); // same values 0..3
+            if (nodesVisible) {
+                for (const MeshNodeSublayer *row : vertexRowList) {
+                    if (!row->isVisible())
+                        continue;
+                    const MeshNodeStyle *st = row->nodeStyle();
+                    const qreal nodeOp = row->opacity();
+                    const auto shape = static_cast<OpenSWMM::Render::MarkerShape>(int(st->shape()));
+                    QPen outline(Qt::NoPen);
+                    if (st->outlineWidthPx() > 0.0 && st->outlineColor().alpha() > 0) {
+                        outline = QPen(withOpacity(st->outlineColor(), nodeOp));
+                        outline.setCosmetic(true);
+                        outline.setWidthF(st->outlineWidthPx());
+                    }
+                    const QByteArray colorKey = st->colorByAttributeKey();
+                    const QVector<float> *colorVals =
+                        colorKey.isEmpty() ? nullptr : &m_layer->vertexAttributeValues(colorKey);
+                    const bool category = colorVals && st->colorsByCategory();
+                    double cLo = 0.0, cHi = 1.0;
+                    if (colorVals && !m_layer->vertexAttributeRange(colorKey, &cLo, &cHi)) {
+                        cLo = 0.0;
+                        cHi = 1.0;
+                    }
+                    if (!(cHi > cLo))
+                        cHi = cLo + 1.0;
+                    const auto &scheme = st->scheme();
+                    const bool classified =
+                        colorVals && !category &&
+                        scheme.mode() ==
+                            OpenSWMM::Render::ClassificationScheme::ClassMode::Classified;
+                    const QVector<double> classEdges =
+                        classified
+                            ? scheme.levelEdges(cLo, cHi,
+                                                needsSamples(scheme)
+                                                    ? m_layer->vertexAttributeSamples(colorKey)
+                                                    : QVector<double>{})
+                            : QVector<double>{};
+                    const QByteArray sizeKey = st->sizeByAttributeKey();
+                    const QVector<float> *sizeVals =
+                        sizeKey.isEmpty() ? nullptr : &m_layer->vertexAttributeValues(sizeKey);
+                    double sLo = 0.0, sHi = 1.0;
+                    const bool sizeOn =
+                        sizeVals && m_layer->vertexAttributeRange(sizeKey, &sLo, &sHi) && sHi > sLo;
+                    for (int i = 0; i < nodes.size(); ++i) {
+                        const SWMM2DMeshLayer::SceneNode &n = nodes[i];
+                        if (haveExposed && !exposed.contains(n.pt))
+                            continue;
+                        if (coupledVisible && n.tagged)
+                            continue; // the coupled pass draws it
+                        QColor c = st->color();
+                        if (colorVals) {
+                            const float v = i < colorVals->size()
+                                                ? (*colorVals)[i]
+                                                : std::numeric_limits<float>::quiet_NaN();
+                            if (!std::isfinite(v)) {
+                                c = st->noDataColor();
+                            } else if (category) {
+                                const int cat = int(std::lround(v));
+                                if (!st->categoryVisible(cat))
+                                    continue; // a hidden category is not drawn
+                                c = st->categoryColorForValue(cat);
+                            } else {
+                                c = classified ? scheme.colorForClassified(double(v), classEdges)
+                                               : scheme.colorForValue(double(v), cLo, cHi);
+                            }
+                        }
+                        double sizePx = st->markerSizePx();
+                        if (sizeOn && i < sizeVals->size() && std::isfinite((*sizeVals)[i])) {
+                            const double t =
+                                qBound(0.0, (double((*sizeVals)[i]) - sLo) / (sHi - sLo), 1.0);
+                            sizePx = st->sizeMinPx() + (st->sizeMaxPx() - st->sizeMinPx()) * t;
+                        }
+                        OpenSWMM::Render::drawMarkerShape(p, shape, n.pt, sizePx * pxToScene,
+                                                          withOpacity(c, nodeOp), outline);
+                    }
+                }
             }
-            for (const SWMM2DMeshLayer::SceneNode &n : nodes) {
-                if (haveExposed && !exposed.contains(n.pt))
-                    continue;
-                const bool coupled = coupledVisible && n.tagged;
-                if (!coupled && !nodesVisible)
-                    continue;
-                OpenSWMM::Render::drawMarkerShape(
-                    p, shape, n.pt, (coupled ? coupledSzPx : baseSzPx) * pxToScene,
-                    coupled ? coupledUsed : baseUsed, coupled ? QPen(Qt::NoPen) : outline);
+            if (coupledVisible) {
+                const auto *coupledStyle = coupledSub->coupledStyle();
+                const QColor coupledC =
+                    coupledStyle ? coupledStyle->color() : QColor(0xff, 0x8c, 0x00, 235);
+                const double coupledSzPx = coupledStyle ? coupledStyle->markerSizePx() : 5.0;
+                const QColor coupledUsed = withOpacity(coupledC, coupledSub->opacity());
+                for (const SWMM2DMeshLayer::SceneNode &n : nodes) {
+                    if (!n.tagged || (haveExposed && !exposed.contains(n.pt)))
+                        continue;
+                    OpenSWMM::Render::drawMarkerShape(p, coupledShape, n.pt,
+                                                      coupledSzPx * pxToScene, coupledUsed,
+                                                      QPen(Qt::NoPen));
+                }
             }
         }
 
@@ -968,9 +1203,10 @@ SWMM2DMeshLayer::SWMM2DMeshLayer(mesh::MeshResult result, const QString &sourceP
 
     // Sublayer mix. QObject parent-child keeps them alive for the layer's
     // lifetime; sublayers() returns them in paint order. Defaults preserve
-    // the historic visual: fill + edges on, nodes/contours/bands off.
-    m_meshFillSublayer = new OpenSWMM::Render::MeshFillSublayer(QStringLiteral("mesh.fill"), this);
-    m_meshEdgeSublayer = new OpenSWMM::Render::MeshEdgeSublayer(QStringLiteral("mesh.edges"), this);
+    // the historic visual: fill + edges on, nodes/contours/bands off. The three
+    // legacy rows keep their ids; the row API adds more (see the header).
+    auto *fillRow = new OpenSWMM::Render::MeshFillSublayer(QStringLiteral("mesh.fill"), this);
+    auto *edgeRow = new OpenSWMM::Render::MeshEdgeSublayer(QStringLiteral("mesh.edges"), this);
     m_meshBcSublayer = new OpenSWMM::Render::MeshBcSublayer(QStringLiteral("mesh.bc"), this);
     // Seed BC styling from user preferences. This only sets the starting
     // point for a style nobody has configured yet — a project or
@@ -1012,72 +1248,45 @@ SWMM2DMeshLayer::SWMM2DMeshLayer(mesh::MeshResult result, const QString &sourceP
                     }
                 }
             });
-    m_meshNodeSublayer =
-        new OpenSWMM::Render::MeshNodeSublayer(QStringLiteral("mesh.vertices"), this);
+    auto *vertexRow = new OpenSWMM::Render::MeshNodeSublayer(QStringLiteral("mesh.vertices"), this);
     m_coupledNodeSublayer =
         new OpenSWMM::Render::CoupledNodeSublayer(QStringLiteral("mesh.coupledNodes"), this);
     m_coupledCellSublayer =
         new OpenSWMM::Render::CoupledCellSublayer(QStringLiteral("mesh.coupledCells"), this);
     m_gwMarkerSublayer = new OpenSWMM::Render::GroundwaterMarkerSublayer(
         QStringLiteral("mesh.groundwaterMarkers"), this);
-    m_contourBandSublayer =
-        new OpenSWMM::Render::ContourBandSublayer(QStringLiteral("mesh.contourBands"), this);
-    m_isolineSublayer =
-        new OpenSWMM::Render::IsolineSublayer(QStringLiteral("mesh.isolines"), this);
+    // Paint order (bottom-up): fill → edges → BC ring → vertices → coupled nodes → coupled
+    // cells → groundwater markers. Rows added later go on top of their kind (insertMeshRow()).
+    m_sublayerOrder = {fillRow,
+                       edgeRow,
+                       m_meshBcSublayer,
+                       vertexRow,
+                       m_coupledNodeSublayer,
+                       m_coupledCellSublayer,
+                       m_gwMarkerSublayer};
 
     // Mesh vertices default ON: the renderers' LOD gates
     // (kMarkerMinCellAreaPx — cells ≥ ~14 px across) mean the dots only
     // materialize once the user zooms in close enough to work with
     // individual vertices, so the historic "off to avoid noise" default is
     // superseded by the zoom gate.
-    m_meshNodeSublayer->setVisible(true);
+    vertexRow->setVisible(true);
 
     // Seed the fill style's hillshade strength so hillshadeZExag()
     // (= strength × 10) defaults to 3.0 — the historic vertical-exaggeration
     // constant the paint path used before it became theme-driven (Slice
     // AC.4). Without this seed the sublayer default of 0.5 would render relief
     // at zExag=5.0, diverging from the legacy appearance.
-    if (auto *fs = m_meshFillSublayer->fillStyle())
+    if (auto *fs = fillRow->fillStyle()) {
         fs->setHillshadeStrength(0.3);
-
-    // Bind contour/isoline attribute to elevation so the dialog shows a
-    // meaningful default and the renderer pulls z values when iterating
-    // SceneTri.
-    if (auto *bs = m_contourBandSublayer->bandStyle())
-        bs->setAttribute(QStringLiteral("elevation"));
-    if (auto *is = m_isolineSublayer->isolineStyle()) {
-        is->setAttribute(QStringLiteral("elevation"));
-        is->setColor(QColor(0x1a, 0x1a, 0x1a, 200));
+        // The historic isoline color (the embedded styles already contour the row's attribute).
+        fs->isolineStyle()->setColor(QColor(0x1a, 0x1a, 0x1a, 200));
     }
 
-    // Route any sublayer (visibility / style) change to the renderer.
-    // repaintRequested() is what the QSG renderer connects to in
-    // SWMM2DMeshQSGRenderer::setLayer, so this single hop covers every
-    // sublayer state mutation.
-    auto wire = [this](OpenSWMM::Render::ISublayer *s) {
-        if (!s)
-            return;
-        QObject::connect(s, &OpenSWMM::Render::ISublayer::invalidated, this,
-                         [this]() { emit repaintRequested(); });
-    };
-    wire(m_meshFillSublayer);
-    wire(m_meshEdgeSublayer);
-    wire(m_meshBcSublayer);
-    wire(m_meshNodeSublayer);
-    wire(m_coupledNodeSublayer);
-    wire(m_coupledCellSublayer);
-    wire(m_gwMarkerSublayer);
-    wire(m_contourBandSublayer);
-    wire(m_isolineSublayer);
-    // Category legend rows (infiltration method, cell tag) follow the
-    // "Color by" choice, not only attribute edits.
-    if (auto *fs = m_meshFillSublayer->fillStyle())
-        QObject::connect(fs, &OpenSWMM::Render::SublayerStyle::styleChanged, this,
-                         [this]() { scheduleLegendInputRefresh(); });
-    // The BC legend's Wall row is drawn at the wireframe width.
-    if (auto *es = m_meshEdgeSublayer ? m_meshEdgeSublayer->edgeStyle() : nullptr)
-        QObject::connect(es, &OpenSWMM::Render::SublayerStyle::styleChanged, this,
-                         [this]() { scheduleLegendInputRefresh(); });
+    // Route any sublayer (visibility / style) change to the renderer and the row styles' edits
+    // to the legend inputs (wireSublayer()).
+    for (auto *s : std::as_const(m_sublayerOrder))
+        wireSublayer(s);
 
     if (!m_mesh.vertices.isEmpty()) {
         const auto &v0 = m_mesh.vertices.first();
@@ -2160,60 +2369,130 @@ void SWMM2DMeshLayer::refreshSublayerLegendInputs()
         m_meshBcSublayer->setBcTypesPresent(present);
         // The Wall legend row previews the wireframe width (Wall edges ARE
         // the wireframe).
-        if (m_meshEdgeSublayer && m_meshEdgeSublayer->edgeStyle())
-            m_meshBcSublayer->setWallLegendWidthPx(m_meshEdgeSublayer->edgeStyle()->lineWidthPx());
+        if (auto *edges = meshEdgeSublayer(); edges && edges->edgeStyle())
+            m_meshBcSublayer->setWallLegendWidthPx(edges->edgeStyle()->lineWidthPx());
     }
 
-    if (m_meshFillSublayer) {
-        const auto *st = m_meshFillSublayer->fillStyle();
-        const QByteArray key = st ? st->colorByAttributeKey() : QByteArray();
-        bool hasData = true;
+    // One set of inputs per row: the legend and the style panel are const and context-free,
+    // so the model supplies what they list (the categories present with their counts, or the
+    // observed span and a strided sample for the quantile / natural-breaks edges).
+    for (auto *row : cellRows())
+        refreshCellRowLegendInputs(row);
+    for (auto *row : edgeRows())
+        refreshEdgeRowLegendInputs(row);
+    for (auto *row : vertexRows())
+        refreshVertexRowLegendInputs(row);
+}
+
+namespace
+{
+
+/*! Category counts of one value per element (quads: one count per cell when \p cells is given).
+ * @param[in] vals One value per element (NaN: no data).
+ * @param[in] cells Cell index per element, or null when every element counts once.
+ * @param[in,out] in Legend inputs receiving counts and the sorted present values. */
+void countCategories(const QVector<float> &vals, const QVector<SWMM2DMeshLayer::SceneTri> *cells,
+                     OpenSWMM::Render::AttributeLegendInputs &in)
+{
+    for (int i = 0; i < vals.size(); ++i) {
+        // One count per CELL: a quad is two fan entries with the same cell.
+        if (cells && i > 0 && (*cells)[i].cell == (*cells)[i - 1].cell)
+            continue;
+        if (std::isfinite(vals[i]))
+            in.counts[int(std::lround(vals[i]))] += 1;
+    }
+    in.present = QVector<int>(in.counts.keyBegin(), in.counts.keyEnd());
+    std::sort(in.present.begin(), in.present.end());
+}
+
+} // namespace
+
+void SWMM2DMeshLayer::refreshCellRowLegendInputs(OpenSWMM::Render::MeshFillSublayer *row)
+{
+    const auto *st = row ? row->fillStyle() : nullptr;
+    if (!st)
+        return;
+    const QByteArray key = st->colorByAttributeKey();
+    OpenSWMM::Render::AttributeLegendInputs in;
+    double lo = 0.0, hi = 0.0;
+    if (!st->colorsByElevation())
+        in.hasData = cellAttributeRange(key, &lo, &hi);
+    if (st->colorsByCategory()) {
+        countCategories(cellAttributeValues(key), &m_sceneTris, in);
+        in.names = cellAttributeCategoryNames(key);
+        in.categoryBase = st->categoryBase();
+    } else if (st->colorsByElevation()) {
+        const bool hasElev = !m_sceneTris.isEmpty() && std::isfinite(zMin()) &&
+                             std::isfinite(zMax()) && zMax() >= zMin();
+        in.hasRange = hasElev;
+        in.lo = zMin();
+        in.hi = zMax();
+        if (hasElev)
+            in.samples = elevationSamples();
+    } else {
+        in.hasRange = in.hasData;
+        in.lo = lo;
+        in.hi = hi;
+        if (in.hasData)
+            in.samples = cellAttributeSamples(key);
+    }
+    if (auto *us = UnitSystem::instance())
+        in.depthUnitLabel = us->depthLabel();
+    row->setLegendInputs(in);
+}
+
+void SWMM2DMeshLayer::refreshEdgeRowLegendInputs(OpenSWMM::Render::MeshEdgeSublayer *row)
+{
+    const auto *st = row ? row->edgeStyle() : nullptr;
+    if (!st)
+        return;
+    OpenSWMM::Render::AttributeLegendInputs in;
+    if (st->colorsByAttribute()) {
+        const QByteArray key = st->colorByAttributeKey();
         double lo = 0.0, hi = 0.0;
-        if (st && !st->colorsByElevation())
-            hasData = cellAttributeRange(key, &lo, &hi);
-        m_meshFillSublayer->setAttributeHasData(hasData);
-
-        // The legend and the style panel are const and context-free, so the
-        // model supplies what they list: the categories actually present (one
-        // row each, with cell counts) for a categorical attribute, or the
-        // observed span and a strided sample (quantile / natural-breaks edges)
-        // for a numeric one. cellAttributeValues() was just primed for this key
-        // by cellAttributeRange() above, so the scans run over a warm cache.
-        QVector<int> present;
-        QHash<int, int> counts;
-        QStringList names;
-        if (st && st->colorsByCategory()) {
-            const QVector<float> &vals = cellAttributeValues(key);
-            for (int i = 0; i < vals.size(); ++i) {
-                // One count per CELL: a quad is two fan entries with the same cell.
-                if (i > 0 && m_sceneTris[i].cell == m_sceneTris[i - 1].cell)
-                    continue;
-                if (std::isfinite(vals[i]))
-                    counts[int(std::lround(vals[i]))] += 1;
-            }
-            present = QVector<int>(counts.keyBegin(), counts.keyEnd());
-            std::sort(present.begin(), present.end());
-            names = cellAttributeCategoryNames(key);
-            m_meshFillSublayer->setAttributeRange(0.0, 0.0, false);
-            m_meshFillSublayer->setAttributeSamples({});
-        } else if (st && st->colorsByElevation()) {
-            const bool hasElev = !m_sceneTris.isEmpty() && std::isfinite(zMin()) &&
-                                 std::isfinite(zMax()) && zMax() >= zMin();
-            m_meshFillSublayer->setAttributeRange(zMin(), zMax(), hasElev);
-            m_meshFillSublayer->setAttributeSamples(hasElev ? elevationSamples()
-                                                            : QVector<double>{});
-        } else if (st) {
-            m_meshFillSublayer->setAttributeRange(lo, hi, hasData);
-            m_meshFillSublayer->setAttributeSamples(hasData ? cellAttributeSamples(key)
-                                                            : QVector<double>{});
+        in.hasData = edgeAttributeRange(key, &lo, &hi);
+        if (st->colorsByCategory()) {
+            countCategories(edgeAttributeValues(key), nullptr, in);
+            in.names = edgeAttributeCategoryNames(key);
+            in.categoryBase = st->categoryBase();
+        } else {
+            in.hasRange = in.hasData;
+            in.lo = lo;
+            in.hi = hi;
+            if (in.hasData)
+                in.samples = edgeAttributeSamples(key);
         }
-        m_meshFillSublayer->setCategoriesPresent(present);
-        m_meshFillSublayer->setCategoryNames(names);
-        m_meshFillSublayer->setCategoryCounts(counts);
-
-        if (auto *us = UnitSystem::instance())
-            m_meshFillSublayer->setDepthUnitLabel(us->depthLabel());
     }
+    if (auto *us = UnitSystem::instance())
+        in.depthUnitLabel = us->depthLabel();
+    row->setLegendInputs(in);
+}
+
+void SWMM2DMeshLayer::refreshVertexRowLegendInputs(OpenSWMM::Render::MeshNodeSublayer *row)
+{
+    const auto *st = row ? row->nodeStyle() : nullptr;
+    if (!st)
+        return;
+    OpenSWMM::Render::AttributeLegendInputs in;
+    if (st->colorsByAttribute()) {
+        const QByteArray key = st->colorByAttributeKey();
+        double lo = 0.0, hi = 0.0;
+        in.hasData = vertexAttributeRange(key, &lo, &hi);
+        if (st->colorsByCategory()) {
+            countCategories(vertexAttributeValues(key), nullptr, in);
+            in.names = vertexAttributeCategoryNames(key);
+            in.categoryBase = st->categoryBase();
+        } else {
+            in.hasRange = in.hasData;
+            in.lo = lo;
+            in.hi = hi;
+            if (in.hasData)
+                in.samples = vertexAttributeSamples(key);
+        }
+    }
+    if (auto *us = UnitSystem::instance())
+        in.depthUnitLabel = us->depthLabel();
+    row->setLegendInputs(in);
 }
 
 // ---------------------------------------------------------------------------
@@ -2221,21 +2500,108 @@ void SWMM2DMeshLayer::refreshSublayerLegendInputs()
 // so a parameter added to the registry lights up here for free.
 // ---------------------------------------------------------------------------
 
-const QVector<float> &SWMM2DMeshLayer::cellAttributeValues(const QByteArray &key) const
+namespace
 {
-    const bool hit = m_attrCacheKey == key && m_attrCacheGeomRev == m_geomRevision &&
-                     m_attrCacheAttrRev == m_attrRevision;
-    if (hit)
-        return m_attrCacheVals;
 
-    m_attrCacheKey = key;
-    m_attrCacheGeomRev = m_geomRevision;
-    m_attrCacheAttrRev = m_attrRevision;
-    m_attrCacheVals.clear();
-    m_attrCacheHasData = false;
-    m_attrCacheMin = 0.0;
-    m_attrCacheMax = 0.0;
+const QVector<float> &emptyFloatVector()
+{
+    static const QVector<float> empty;
+    return empty;
+}
 
+/*! Strided finite sample of \p vals, at most \p maxSamples entries — the elevationSamples()
+ *  contract, so a classification editor resampling on every keystroke never walks a
+ *  multi-million-entry vector. */
+QVector<double> stridedFiniteSamples(const QVector<float> &vals, int maxSamples)
+{
+    QVector<double> out;
+    const int n = vals.size();
+    if (n == 0)
+        return out;
+    const int cap = std::max(1, maxSamples);
+    const int step = (n > cap) ? (n + cap - 1) / cap : 1;
+    out.reserve((n + step - 1) / step);
+    for (int i = 0; i < n; i += step) {
+        const double v = double(vals[i]);
+        if (std::isfinite(v))
+            out.push_back(v);
+    }
+    return out;
+}
+
+/*! Fill \p out.vals with valueOf(i), i in [0, n), as floats, and take the finite range from the
+ *  stored floats: the renderer compares the float against the range, and a double minimum
+ *  would leave its own smallest entry below it. */
+template <class Cache, class F> void fillAttrValues(Cache &out, int n, F &&valueOf)
+{
+    out.vals.clear();
+    out.vals.reserve(n);
+    out.hasData = false;
+    double lo = std::numeric_limits<double>::max();
+    double hi = -std::numeric_limits<double>::max();
+    for (int i = 0; i < n; ++i) {
+        const float v = float(valueOf(i));
+        out.vals.append(v);
+        if (std::isfinite(v)) {
+            lo = std::min(lo, double(v));
+            hi = std::max(hi, double(v));
+            out.hasData = true;
+        }
+    }
+    out.lo = out.hasData ? lo : 0.0;
+    out.hi = out.hasData ? hi : 0.0;
+}
+
+/*! The sorted distinct texts of \p seen into \p names; returns text → index. */
+QHash<QString, int> indexCategoryNames(const QSet<QString> &seen, QStringList &names)
+{
+    names = QStringList(seen.cbegin(), seen.cend());
+    names.sort();
+    QHash<QString, int> index;
+    for (int i = 0; i < names.size(); ++i)
+        index.insert(names[i], i);
+    return index;
+}
+
+} // namespace
+
+SWMM2DMeshLayer::AttrCache *SWMM2DMeshLayer::attrEntry(OpenSWMM::Render::MeshDomain domain,
+                                                       const QByteArray &key) const
+{
+    // Every entry describes the current geometry, attributes and boundary conditions: when
+    // any revision moved, drop them all (a key is rebuilt on its next read).
+    if (m_attrCacheGeomRev != m_geomRevision || m_attrCacheAttrRev != m_attrRevision ||
+        m_attrCacheBcRev != m_bcRevision) {
+        for (auto &cache : m_attrCaches)
+            cache.clear();
+        m_attrCacheGeomRev = m_geomRevision;
+        m_attrCacheAttrRev = m_attrRevision;
+        m_attrCacheBcRev = m_bcRevision;
+    }
+    auto &cache = m_attrCaches[int(domain)];
+    const auto found = cache.find(key);
+    if (found != cache.end())
+        return &found->second;
+    AttrCache entry;
+    bool known = false;
+    switch (domain) {
+    case OpenSWMM::Render::MeshDomain::Cell:
+        known = buildCellAttrEntry(key, entry);
+        break;
+    case OpenSWMM::Render::MeshDomain::Edge:
+        known = buildEdgeAttrEntry(key, entry);
+        break;
+    case OpenSWMM::Render::MeshDomain::Vertex:
+        known = buildVertexAttrEntry(key, entry);
+        break;
+    }
+    if (!known)
+        return nullptr;
+    return &cache.emplace(key, std::move(entry)).first->second;
+}
+
+bool SWMM2DMeshLayer::buildCellAttrEntry(const QByteArray &key, AttrCache &out) const
+{
     // The value of one cell, for every catalog key: a registry parameter, a
     // derived cell-table column (Area, Vertices, coupledCount) or a collected
     // string category (tag, ownership text, …), where category i is index i of
@@ -2243,10 +2609,10 @@ const QVector<float> &SWMM2DMeshLayer::cellAttributeValues(const QByteArray &key
     std::function<double(int)> valueOf;
     const double nan = std::numeric_limits<double>::quiet_NaN();
     if (isCollectedCategoryKey(key)) {
-        const QStringList names = cellAttributeCategoryNames(key);
+        out.names = cellAttributeCategoryNames(key);
         QHash<QString, int> index;
-        for (int i = 0; i < names.size(); ++i)
-            index.insert(names[i], i);
+        for (int i = 0; i < out.names.size(); ++i)
+            index.insert(out.names[i], i);
         valueOf = [this, key, index, nan](int cell) {
             const int i = index.value(cellCategoryText(key, cell), -1);
             return i < 0 ? nan : double(i);
@@ -2260,40 +2626,292 @@ const QVector<float> &SWMM2DMeshLayer::cellAttributeValues(const QByteArray &key
                 counts[c.tri] += 1;
         valueOf = [counts](int cell) { return double(counts.value(cell, 0)); };
     } else if (mesh::cellParamSpec(key)) {
+        out.names = cellAttributeCategoryNames(key); // an enumeration's labels; else empty
         valueOf = [this, key](int cell) { return mesh::cellParamValue(m_mesh, cell, key); };
     } else {
-        return m_attrCacheVals; // unknown key
+        return false; // unknown key
     }
 
     // Parallel to m_sceneTris — the sub-triangle fan, which skips degenerate
     // cells and holds two entries per quad. Each fan entry carries its
     // cell's value (SceneTri::cell); indexing by mesh cell index here would
     // silently shift every color.
-    m_attrCacheVals.reserve(m_sceneTris.size());
+    const QVector<SceneTri> &tris = m_sceneTris;
+    fillAttrValues(out, tris.size(), [&tris, &valueOf](int i) { return valueOf(tris[i].cell); });
+    return true;
+}
 
-    double lo = std::numeric_limits<double>::max();
-    double hi = -std::numeric_limits<double>::max();
+void SWMM2DMeshLayer::buildCellCornerValues(AttrCache &entry) const
+{
+    const double nan = std::numeric_limits<double>::quiet_NaN();
+    const int nv = m_mesh.vertices.size();
+    const int nt = m_sceneTris.size();
+    entry.vertexVals = QVector<float>(nv, float(nan));
+    entry.corners.clear();
+    if (nv == 0 || nt == 0 || entry.vals.size() != nt)
+        return;
 
-    for (const SceneTri &st : m_sceneTris) {
-        // The range is taken from the stored float, not the double it came
-        // from: the renderer compares the float against the range, and a
-        // double minimum would leave its own smallest cell below the range.
-        const float v = float(valueOf(st.cell));
-        m_attrCacheVals.append(v);
-        if (std::isfinite(v)) {
-            if (double(v) < lo)
-                lo = double(v);
-            if (double(v) > hi)
-                hi = double(v);
-            m_attrCacheHasData = true;
+    // Pass 1 — every cell spreads its value (its first fan entry) onto its vertices, weighted
+    // by its area; a vertex no finite cell touches stays NaN.
+    QVector<double> sum(nv, 0.0), weight(nv, 0.0);
+    int prevCell = -1;
+    for (int i = 0; i < nt; ++i) {
+        const SceneTri &st = m_sceneTris[i];
+        if (st.cell == prevCell)
+            continue; // a quad's second half
+        prevCell = st.cell;
+        const double v = double(entry.vals[i]);
+        if (!std::isfinite(v) || st.cell < 0 || st.cell >= m_mesh.triangles.size())
+            continue;
+        const mesh::MeshTriangle &t = m_mesh.triangles[st.cell];
+        double area = mesh::triangleArea(m_mesh, st.cell);
+        if (!(area > 0.0))
+            area = 1.0; // a degenerate cell counts as a plain mean
+        for (int k = 0; k < t.vertexCount(); ++k) {
+            const int vi = t.vertex(k);
+            if (vi >= 0 && vi < nv) {
+                sum[vi] += v * area;
+                weight[vi] += area;
+            }
         }
     }
+    for (int vi = 0; vi < nv; ++vi)
+        if (weight[vi] > 0.0)
+            entry.vertexVals[vi] = float(sum[vi] / weight[vi]);
 
-    if (m_attrCacheHasData) {
-        m_attrCacheMin = lo;
-        m_attrCacheMax = hi;
+    // Pass 2 — the corners of every fan triangle, in m_sceneTris order: sub-triangle s of a
+    // cell has the vertices mesh::cellGeom().sub[s], exactly as writeCellSceneTris() emitted it.
+    entry.corners.resize(3 * nt);
+    prevCell = -1;
+    int sub = 0;
+    mesh::CellGeom g;
+    for (int i = 0; i < nt; ++i) {
+        const SceneTri &st = m_sceneTris[i];
+        const bool valid = st.cell >= 0 && st.cell < m_mesh.triangles.size();
+        if (st.cell != prevCell) {
+            prevCell = st.cell;
+            sub = 0;
+            g = valid ? mesh::cellGeom(m_mesh.vertices, m_mesh.triangles[st.cell])
+                      : mesh::CellGeom{};
+        } else {
+            ++sub;
+        }
+        for (int k = 0; k < 3; ++k) {
+            const int vi = valid && sub < g.nSub ? g.sub[size_t(sub)][size_t(k)] : -1;
+            entry.corners[3 * i + k] = vi >= 0 && vi < nv ? entry.vertexVals[vi] : float(nan);
+        }
     }
-    return m_attrCacheVals;
+}
+
+bool SWMM2DMeshLayer::buildEdgeAttrEntry(const QByteArray &key, AttrCache &out) const
+{
+    using BCType = mesh::MeshBCTypes::Type;
+    const double nan = std::numeric_limits<double>::quiet_NaN();
+    const int n = m_sceneEdges.size();
+    const auto slotOf = [this](int i) -> int {
+        return i < m_sceneEdgeSlot.size() ? int(m_sceneEdgeSlot[i]) : -1;
+    };
+    const auto bcOf = [this, slotOf](int i) -> const mesh::MeshEdgeBC * {
+        const int slot = slotOf(i);
+        return slot >= 0 && slot < m_bc.size() ? &m_bc[slot] : nullptr;
+    };
+    const auto stageType = [](BCType t) {
+        return t == BCType::SpecifiedStageConst || t == BCType::SpecifiedStageTS;
+    };
+    const auto flowType = [](BCType t) {
+        return t == BCType::SpecifiedFlowConst || t == BCType::SpecifiedFlowTS;
+    };
+    const auto seriesType = [](BCType t) {
+        return t == BCType::SpecifiedStageTS || t == BCType::SpecifiedFlowTS;
+    };
+    std::function<double(int)> valueOf;
+    std::function<QString(int)> textOf; // a collected category key's text; empty = none
+    if (key == "Length") {
+        valueOf = [this](int i) { return m_sceneEdges[i].line.length(); };
+    } else if (key == "terrainSlope") {
+        valueOf = [this](int i) { return double(m_sceneEdges[i].slope); };
+    } else if (key == "Boundary") {
+        out.names = {tr("No"), tr("Yes")}; // the edge table's texts
+        valueOf = [this, slotOf](int i) {
+            const int slot = slotOf(i);
+            return slot >= 0 && slot < m_isBoundary.size() && m_isBoundary[slot] ? 1.0 : 0.0;
+        };
+    } else if (key == "bcType") {
+        for (int t = int(BCType::Wall); t <= int(BCType::RatingCurve); ++t)
+            out.names << mesh::MeshBCTypes::label(static_cast<BCType>(t));
+        valueOf = [bcOf, nan](int i) {
+            const auto *bc = bcOf(i);
+            return bc ? double(int(bc->type)) : nan;
+        };
+    } else if (key == "conveyance") {
+        valueOf = [bcOf, nan](int i) {
+            const auto *bc = bcOf(i);
+            return bc ? bc->conveyance : nan;
+        };
+    } else if (key == "wallDrag") {
+        valueOf = [bcOf, nan](int i) {
+            const auto *bc = bcOf(i);
+            return bc && bc->type == BCType::Wall ? bc->wallDrag : nan;
+        };
+    } else if (key == "head") {
+        valueOf = [bcOf, stageType, nan](int i) {
+            const auto *bc = bcOf(i);
+            return bc && stageType(bc->type) ? bc->head : nan;
+        };
+    } else if (key == "slope") {
+        valueOf = [bcOf, nan](int i) {
+            const auto *bc = bcOf(i);
+            return bc && bc->type == BCType::NormalFlow ? bc->slope : nan;
+        };
+    } else if (key == "flow") {
+        valueOf = [bcOf, flowType, nan](int i) {
+            const auto *bc = bcOf(i);
+            return bc && flowType(bc->type) ? bc->flow : nan;
+        };
+    } else if (key == "tseries") {
+        textOf = [bcOf, seriesType](int i) {
+            const auto *bc = bcOf(i);
+            return bc && seriesType(bc->type) ? bc->tseries : QString();
+        };
+    } else if (key == "curve") {
+        textOf = [bcOf](int i) {
+            const auto *bc = bcOf(i);
+            return bc && bc->type == BCType::RatingCurve ? bc->curve : QString();
+        };
+    } else if (key == "group") {
+        textOf = [bcOf](int i) {
+            const auto *bc = bcOf(i);
+            return bc ? bc->group : QString();
+        };
+    } else if (key == "segment") {
+        // A boundary edge's named segment, by its vertex pair (the edge table's rule).
+        QHash<QPair<int, int>, QString> tags;
+        for (const mesh::MeshEdge &be : m_mesh.boundaryEdges)
+            if (!be.tag.isEmpty())
+                tags.insert({qMin(be.v0, be.v1), qMax(be.v0, be.v1)}, be.tag);
+        textOf = [this, slotOf, tags](int i) {
+            const int slot = slotOf(i);
+            const int cell = slot / mesh::kEdgeStride, e = slot % mesh::kEdgeStride;
+            if (slot < 0 || cell >= m_mesh.triangles.size())
+                return QString();
+            int a = -1, b = -1;
+            mesh::edgeEndpoints(m_mesh.triangles[cell], e, a, b);
+            return tags.value({qMin(a, b), qMax(a, b)});
+        };
+    } else {
+        return false;
+    }
+    if (textOf) {
+        QSet<QString> seen;
+        for (int i = 0; i < n; ++i)
+            if (const QString text = textOf(i); !text.isEmpty())
+                seen.insert(text);
+        const QHash<QString, int> index = indexCategoryNames(seen, out.names);
+        valueOf = [textOf, index, nan](int i) {
+            const int c = index.value(textOf(i), -1);
+            return c < 0 ? nan : double(c);
+        };
+    }
+    fillAttrValues(out, n, valueOf);
+    return true;
+}
+
+bool SWMM2DMeshLayer::buildVertexAttrEntry(const QByteArray &key, AttrCache &out) const
+{
+    const double nan = std::numeric_limits<double>::quiet_NaN();
+    const int n = m_sceneNodes.size();
+    const int nv = m_mesh.vertices.size();
+    const auto vertexOf = [this, nv](int i) -> const mesh::MeshVertex * {
+        return i < nv ? &m_mesh.vertices[i] : nullptr;
+    };
+    std::function<double(int)> valueOf;
+    std::function<QString(int)> textOf; // a collected category key's text; empty = none
+    if (key == "z") {
+        valueOf = [vertexOf, nan](int i) {
+            const auto *v = vertexOf(i);
+            return v ? v->z : nan;
+        };
+    } else if (key == "couplingCd") {
+        valueOf = [vertexOf, nan](int i) {
+            const auto *v = vertexOf(i);
+            return v && !v->coupledNode.isEmpty() ? v->couplingCd : nan;
+        };
+    } else if (key == "couplingArea") {
+        valueOf = [vertexOf, nan](int i) {
+            const auto *v = vertexOf(i);
+            return v && !v->coupledNode.isEmpty() ? v->couplingArea : nan;
+        };
+    } else if (key == "Marker") {
+        // The distinct marker numbers in numeric order; each is its own category.
+        QSet<int> markers;
+        for (int i = 0; i < n; ++i)
+            if (const auto *v = vertexOf(i))
+                markers.insert(v->marker);
+        QList<int> sorted(markers.cbegin(), markers.cend());
+        std::sort(sorted.begin(), sorted.end());
+        QHash<int, int> index;
+        for (int k = 0; k < sorted.size(); ++k) {
+            index.insert(sorted[k], k);
+            out.names << QString::number(sorted[k]);
+        }
+        valueOf = [vertexOf, index, nan](int i) {
+            const auto *v = vertexOf(i);
+            const int c = v ? index.value(v->marker, -1) : -1;
+            return c < 0 ? nan : double(c);
+        };
+    } else if (key == "tag") {
+        textOf = [vertexOf](int i) {
+            const auto *v = vertexOf(i);
+            return v ? v->tag : QString();
+        };
+    } else if (key == "coupledNode") {
+        textOf = [vertexOf](int i) {
+            const auto *v = vertexOf(i);
+            return v ? v->coupledNode : QString();
+        };
+    } else {
+        return false;
+    }
+    if (textOf) {
+        QSet<QString> seen;
+        for (int i = 0; i < n; ++i)
+            if (const QString text = textOf(i); !text.isEmpty())
+                seen.insert(text);
+        const QHash<QString, int> index = indexCategoryNames(seen, out.names);
+        valueOf = [textOf, index, nan](int i) {
+            const int c = index.value(textOf(i), -1);
+            return c < 0 ? nan : double(c);
+        };
+    }
+    fillAttrValues(out, n, valueOf);
+    return true;
+}
+
+const QVector<float> &SWMM2DMeshLayer::cellAttributeValues(const QByteArray &key) const
+{
+    const AttrCache *e = attrEntry(OpenSWMM::Render::MeshDomain::Cell, key);
+    return e ? e->vals : emptyFloatVector();
+}
+
+const QVector<float> &SWMM2DMeshLayer::cellAttributeCornerValues(const QByteArray &key) const
+{
+    AttrCache *e = attrEntry(OpenSWMM::Render::MeshDomain::Cell, key);
+    if (!e)
+        return emptyFloatVector();
+    if (e->corners.isEmpty() && !e->vals.isEmpty())
+        buildCellCornerValues(*e);
+    return e->corners;
+}
+
+QVector<double> SWMM2DMeshLayer::cellAttributeCornerSamples(const QByteArray &key,
+                                                            int maxSamples) const
+{
+    AttrCache *e = attrEntry(OpenSWMM::Render::MeshDomain::Cell, key);
+    if (!e)
+        return {};
+    if (e->corners.isEmpty() && !e->vals.isEmpty())
+        buildCellCornerValues(*e);
+    return stridedFiniteSamples(e->vertexVals, maxSamples);
 }
 
 QStringList SWMM2DMeshLayer::cellTagCategories() const
@@ -2353,36 +2971,77 @@ QStringList SWMM2DMeshLayer::cellAttributeCategoryNames(const QByteArray &key) c
 
 bool SWMM2DMeshLayer::cellAttributeRange(const QByteArray &key, double *vMin, double *vMax) const
 {
-    cellAttributeValues(key); // populates the cache + range
-    if (!m_attrCacheHasData)
+    const AttrCache *e = attrEntry(OpenSWMM::Render::MeshDomain::Cell, key);
+    if (!e || !e->hasData)
         return false;
     if (vMin)
-        *vMin = m_attrCacheMin;
+        *vMin = e->lo;
     if (vMax)
-        *vMax = m_attrCacheMax;
+        *vMax = e->hi;
     return true;
 }
 
 QVector<double> SWMM2DMeshLayer::cellAttributeSamples(const QByteArray &key, int maxSamples) const
 {
-    const QVector<float> &vals = cellAttributeValues(key);
-    QVector<double> out;
-    const int n = vals.size();
-    if (n == 0)
-        return out;
+    return stridedFiniteSamples(cellAttributeValues(key), maxSamples);
+}
 
-    // Same striding contract as elevationSamples(): the classification editor
-    // resamples on every keystroke, so a multi-million-cell mesh must not walk
-    // the whole vector.
-    const int cap = std::max(1, maxSamples);
-    const int step = (n > cap) ? (n + cap - 1) / cap : 1;
-    out.reserve((n + step - 1) / step);
-    for (int i = 0; i < n; i += step) {
-        const double v = double(vals[i]);
-        if (std::isfinite(v))
-            out.push_back(v);
-    }
-    return out;
+const QVector<float> &SWMM2DMeshLayer::edgeAttributeValues(const QByteArray &key) const
+{
+    const AttrCache *e = attrEntry(OpenSWMM::Render::MeshDomain::Edge, key);
+    return e ? e->vals : emptyFloatVector();
+}
+
+QStringList SWMM2DMeshLayer::edgeAttributeCategoryNames(const QByteArray &key) const
+{
+    const AttrCache *e = attrEntry(OpenSWMM::Render::MeshDomain::Edge, key);
+    return e ? e->names : QStringList();
+}
+
+QVector<double> SWMM2DMeshLayer::edgeAttributeSamples(const QByteArray &key, int maxSamples) const
+{
+    return stridedFiniteSamples(edgeAttributeValues(key), maxSamples);
+}
+
+bool SWMM2DMeshLayer::edgeAttributeRange(const QByteArray &key, double *vMin, double *vMax) const
+{
+    const AttrCache *e = attrEntry(OpenSWMM::Render::MeshDomain::Edge, key);
+    if (!e || !e->hasData)
+        return false;
+    if (vMin)
+        *vMin = e->lo;
+    if (vMax)
+        *vMax = e->hi;
+    return true;
+}
+
+const QVector<float> &SWMM2DMeshLayer::vertexAttributeValues(const QByteArray &key) const
+{
+    const AttrCache *e = attrEntry(OpenSWMM::Render::MeshDomain::Vertex, key);
+    return e ? e->vals : emptyFloatVector();
+}
+
+QStringList SWMM2DMeshLayer::vertexAttributeCategoryNames(const QByteArray &key) const
+{
+    const AttrCache *e = attrEntry(OpenSWMM::Render::MeshDomain::Vertex, key);
+    return e ? e->names : QStringList();
+}
+
+QVector<double> SWMM2DMeshLayer::vertexAttributeSamples(const QByteArray &key, int maxSamples) const
+{
+    return stridedFiniteSamples(vertexAttributeValues(key), maxSamples);
+}
+
+bool SWMM2DMeshLayer::vertexAttributeRange(const QByteArray &key, double *vMin, double *vMax) const
+{
+    const AttrCache *e = attrEntry(OpenSWMM::Render::MeshDomain::Vertex, key);
+    if (!e || !e->hasData)
+        return false;
+    if (vMin)
+        *vMin = e->lo;
+    if (vMax)
+        *vMax = e->hi;
+    return true;
 }
 
 void SWMM2DMeshLayer::rebuildVertexAdjacency()
@@ -2860,6 +3519,7 @@ bool SWMM2DMeshLayer::applyMeshVertexTag(int vertexIdx, const QString &tag)
     if (m_mesh.vertices[vertexIdx].tag == tag)
         return true;
     m_mesh.vertices[vertexIdx].tag = tag;
+    ++m_attrRevision; // vertex attribute caches follow the edit
     emit attributeChanged(mesh::MeshObjectRef::vertex(m_sourcePath, vertexIdx).name);
     emit repaintRequested();
     return true;
@@ -2922,6 +3582,7 @@ bool SWMM2DMeshLayer::applyMeshVertexCouplingCd(int vertexIdx, double cd)
         return true;
     m_mesh.vertices[vertexIdx].couplingCd = cd;
     m_mesh.vertices[vertexIdx].couplingCdSet = true;
+    ++m_attrRevision; // vertex attribute caches follow the edit
     emit attributeChanged(mesh::MeshObjectRef::vertex(m_sourcePath, vertexIdx).name);
     return true;
 }
@@ -2952,6 +3613,7 @@ bool SWMM2DMeshLayer::applyMeshVertexCouplingArea(int vertexIdx, double area)
         return true;
     m_mesh.vertices[vertexIdx].couplingArea = area;
     m_mesh.vertices[vertexIdx].couplingAreaSet = true;
+    ++m_attrRevision; // vertex attribute caches follow the edit
     emit attributeChanged(mesh::MeshObjectRef::vertex(m_sourcePath, vertexIdx).name);
     return true;
 }
@@ -3134,24 +3796,26 @@ bool SWMM2DMeshLayer::clearMeshInfilDefault(const QString &tag)
 
 bool SWMM2DMeshLayer::showMeshNodes() const
 {
-    return m_meshNodeSublayer && m_meshNodeSublayer->isVisible();
+    const auto *row = meshNodeSublayer();
+    return row && row->isVisible();
 }
 
 void SWMM2DMeshLayer::setShowMeshNodes(bool show)
 {
-    if (m_meshNodeSublayer)
-        m_meshNodeSublayer->setVisible(show);
+    if (auto *row = meshNodeSublayer())
+        row->setVisible(show);
 }
 
 bool SWMM2DMeshLayer::showEdges() const
 {
-    return m_meshEdgeSublayer && m_meshEdgeSublayer->isVisible();
+    const auto *row = meshEdgeSublayer();
+    return row && row->isVisible();
 }
 
 void SWMM2DMeshLayer::setShowEdges(bool show)
 {
-    if (m_meshEdgeSublayer)
-        m_meshEdgeSublayer->setVisible(show);
+    if (auto *row = meshEdgeSublayer())
+        row->setVisible(show);
 }
 
 void SWMM2DMeshLayer::setEdgeZoomMinCellPx(double px)
@@ -3205,8 +3869,8 @@ void SWMM2DMeshLayer::setHillshadeAltitude(double degrees)
 // keeps the existing dialog editable while we phase in a richer style.
 double SWMM2DMeshLayer::hillshadeZExag() const
 {
-    if (m_meshFillSublayer && m_meshFillSublayer->fillStyle())
-        return m_meshFillSublayer->fillStyle()->hillshadeStrength() * 10.0;
+    if (const auto *row = meshFillSublayer(); row && row->fillStyle())
+        return row->fillStyle()->hillshadeStrength() * 10.0;
     return 3.0;
 }
 
@@ -3218,8 +3882,8 @@ double SWMM2DMeshLayer::hillshadeMinLit() const
 void SWMM2DMeshLayer::setHillshadeZExag(double factor)
 {
     factor = qBound(0.0, factor, 100.0);
-    if (m_meshFillSublayer && m_meshFillSublayer->fillStyle())
-        m_meshFillSublayer->fillStyle()->setHillshadeStrength(factor / 10.0);
+    if (auto *row = meshFillSublayer(); row && row->fillStyle())
+        row->fillStyle()->setHillshadeStrength(factor / 10.0);
     else
         emit repaintRequested();
 }
@@ -3237,120 +3901,306 @@ void SWMM2DMeshLayer::setHillshadeMinLit(double minLit)
     emit repaintRequested();
 }
 
-// Bed-elevation contour setters — forward to the isoline sublayer.
+// Contour setters (projectserializer.cpp's legacy keys) — forward to the first cell row's
+// contour toggles and embedded styles (workplans/MESH_STYLE_ROWS_2026-12-03.md, Phase 3).
+namespace
+{
+
+OpenSWMM::Render::MeshFillStyle *firstCellStyle(const SWMM2DMeshLayer &layer)
+{
+    auto *row = layer.meshFillSublayer();
+    return row ? row->fillStyle() : nullptr;
+}
+
+} // namespace
+
 bool SWMM2DMeshLayer::showContours() const
 {
-    return m_isolineSublayer && m_isolineSublayer->isVisible();
+    const auto *st = firstCellStyle(*this);
+    return st && st->isolines();
 }
 
 int SWMM2DMeshLayer::contourIntervalCount() const
 {
-    if (m_isolineSublayer && m_isolineSublayer->isolineStyle())
-        return m_isolineSublayer->isolineStyle()->isoValueCount();
+    if (const auto *st = firstCellStyle(*this))
+        return st->isolineStyle()->isoValueCount();
     return 10;
 }
 
 QColor SWMM2DMeshLayer::contourColor() const
 {
-    if (m_isolineSublayer && m_isolineSublayer->isolineStyle())
-        return m_isolineSublayer->isolineStyle()->color();
+    if (const auto *st = firstCellStyle(*this))
+        return st->isolineStyle()->color();
     return QColor(0x1a, 0x1a, 0x1a, 200);
 }
 
 double SWMM2DMeshLayer::contourLineWidth() const
 {
-    if (m_isolineSublayer && m_isolineSublayer->isolineStyle())
-        return m_isolineSublayer->isolineStyle()->lineWidthPx();
+    if (const auto *st = firstCellStyle(*this))
+        return st->isolineStyle()->lineWidthPx();
     return 1.0;
 }
 
 void SWMM2DMeshLayer::setShowContours(bool show)
 {
-    if (m_isolineSublayer)
-        m_isolineSublayer->setVisible(show);
+    if (auto *st = firstCellStyle(*this))
+        st->setIsolines(show);
 }
 
 void SWMM2DMeshLayer::setContourIntervalCount(int n)
 {
     n = qBound(1, n, 200);
-    if (m_isolineSublayer && m_isolineSublayer->isolineStyle())
-        m_isolineSublayer->isolineStyle()->setIsoValueCount(n);
-    if (m_contourBandSublayer && m_contourBandSublayer->bandStyle())
-        m_contourBandSublayer->bandStyle()->setBandCount(n);
+    if (auto *st = firstCellStyle(*this)) {
+        st->isolineStyle()->setIsoValueCount(n);
+        st->bandStyle()->setBandCount(n);
+    }
 }
 
 void SWMM2DMeshLayer::setContourColor(const QColor &c)
 {
     if (!c.isValid())
         return;
-    if (m_isolineSublayer && m_isolineSublayer->isolineStyle())
-        m_isolineSublayer->isolineStyle()->setColor(c);
+    if (auto *st = firstCellStyle(*this))
+        st->isolineStyle()->setColor(c);
 }
 
 void SWMM2DMeshLayer::setContourLineWidth(double widthPx)
 {
     widthPx = qBound(0.25, widthPx, 10.0);
-    if (m_isolineSublayer && m_isolineSublayer->isolineStyle())
-        m_isolineSublayer->isolineStyle()->setLineWidthPx(widthPx);
+    if (auto *st = firstCellStyle(*this))
+        st->isolineStyle()->setLineWidthPx(widthPx);
 }
 
-// Filled iso-bands — forward to the contour-band sublayer.
+// Filled iso-bands — the first cell row's "filled contours" display. The row's one opacity
+// covers its fill, bands and lines.
 bool SWMM2DMeshLayer::filledContours() const
 {
-    return m_contourBandSublayer && m_contourBandSublayer->isVisible();
+    const auto *st = firstCellStyle(*this);
+    return st && st->filledContours();
 }
 
 double SWMM2DMeshLayer::filledContoursOpacity() const
 {
-    return m_contourBandSublayer ? m_contourBandSublayer->opacity() : 0.55;
+    const auto *row = meshFillSublayer();
+    return row ? row->opacity() : 0.55;
 }
 
 void SWMM2DMeshLayer::setFilledContours(bool filled)
 {
-    if (m_contourBandSublayer)
-        m_contourBandSublayer->setVisible(filled);
+    if (auto *st = firstCellStyle(*this))
+        st->setFilledContours(filled);
 }
 
 void SWMM2DMeshLayer::setFilledContoursOpacity(double a)
 {
     a = qBound(0.0, a, 1.0);
-    if (m_contourBandSublayer)
-        m_contourBandSublayer->setOpacity(a);
+    if (auto *row = meshFillSublayer())
+        row->setOpacity(a);
 }
 
 QList<OpenSWMM::Render::ISublayer *> SWMM2DMeshLayer::sublayers() const
 {
-    // Paint order is list order (bottom-up):
-    //   fill (static)         → terrain base
-    //   contour bands         → filled isobands above hillshade
-    //   edges                 → mesh wireframe
-    //   BC indicators         → boundary-condition ring above the wireframe
-    //   isolines              → labeled contour lines
-    //   vertex markers        → mesh vertex glyphs
-    //   coupled nodes         → SWMM-coupled vertex markers
-    //   coupled cells         → direct node-to-cell footprints
-    // Slice GUI-2026-05-30 §2 — order is user-customizable and cached in
-    // m_sublayerOrder; seeded once from the defaults above.
-    if (m_sublayerOrder.isEmpty()) {
-        OpenSWMM::Render::ISublayer *defaults[] = {
-            m_meshFillSublayer, m_contourBandSublayer, m_meshEdgeSublayer, m_meshBcSublayer,
-            m_isolineSublayer, m_meshNodeSublayer, m_coupledNodeSublayer,
-            m_coupledCellSublayer, m_gwMarkerSublayer,
-        };
-        for (auto *s : defaults)
-            if (s)
-                m_sublayerOrder.append(s);
-    }
+    // Paint order is list order (bottom-up); the constructor seeds it (cell rows → edge rows →
+    // BC ring → vertex rows → coupled nodes → coupled cells → groundwater markers), the row
+    // API inserts into it and moveSublayer() reorders it (Slice GUI-2026-05-30 §2).
     return m_sublayerOrder;
 }
 
 bool SWMM2DMeshLayer::moveSublayer(int from, int to)
 {
-    (void)sublayers(); // force lazy seed
     if (from < 0 || from >= m_sublayerOrder.size() || to < 0 || to >= m_sublayerOrder.size() ||
         from == to)
         return false;
     m_sublayerOrder.move(from, to);
+    // The style panel lists the rows in paint order, so a reorder is a row change to it (the
+    // results idiom: resultSublayersChanged on every move).
+    emit meshSublayersChanged();
+    emit repaintRequested();
+    return true;
+}
+
+// ─── Style rows (workplans/MESH_STYLE_ROWS_2026-12-03.md, Phase 3) ─────────
+
+namespace
+{
+
+template <typename Row> Row *firstRowOf(const QList<OpenSWMM::Render::ISublayer *> &order)
+{
+    for (auto *sub : order)
+        if (auto *row = qobject_cast<Row *>(sub))
+            return row;
+    return nullptr;
+}
+
+template <typename Row> QList<Row *> rowsOf(const QList<OpenSWMM::Render::ISublayer *> &order)
+{
+    QList<Row *> out;
+    for (auto *sub : order)
+        if (auto *row = qobject_cast<Row *>(sub))
+            out.append(row);
+    return out;
+}
+
+QString meshRowId(const char *prefix, const QString &requested)
+{
+    if (!requested.isEmpty())
+        return requested;
+    return QLatin1String(prefix) + QUuid::createUuid().toString(QUuid::WithoutBraces);
+}
+
+} // namespace
+
+OpenSWMM::Render::MeshFillSublayer *SWMM2DMeshLayer::meshFillSublayer() const
+{
+    return firstRowOf<OpenSWMM::Render::MeshFillSublayer>(m_sublayerOrder);
+}
+
+OpenSWMM::Render::MeshEdgeSublayer *SWMM2DMeshLayer::meshEdgeSublayer() const
+{
+    return firstRowOf<OpenSWMM::Render::MeshEdgeSublayer>(m_sublayerOrder);
+}
+
+OpenSWMM::Render::MeshNodeSublayer *SWMM2DMeshLayer::meshNodeSublayer() const
+{
+    return firstRowOf<OpenSWMM::Render::MeshNodeSublayer>(m_sublayerOrder);
+}
+
+QList<OpenSWMM::Render::MeshFillSublayer *> SWMM2DMeshLayer::cellRows() const
+{
+    return rowsOf<OpenSWMM::Render::MeshFillSublayer>(m_sublayerOrder);
+}
+
+QList<OpenSWMM::Render::MeshEdgeSublayer *> SWMM2DMeshLayer::edgeRows() const
+{
+    return rowsOf<OpenSWMM::Render::MeshEdgeSublayer>(m_sublayerOrder);
+}
+
+QList<OpenSWMM::Render::MeshNodeSublayer *> SWMM2DMeshLayer::vertexRows() const
+{
+    return rowsOf<OpenSWMM::Render::MeshNodeSublayer>(m_sublayerOrder);
+}
+
+QStringList SWMM2DMeshLayer::sublayerGroups() const
+{
+    return {tr("Vertices"), tr("Edges"), tr("Cells")};
+}
+
+int SWMM2DMeshLayer::sublayerGroup(const OpenSWMM::Render::ISublayer *sublayer) const
+{
+    if (qobject_cast<const OpenSWMM::Render::MeshNodeSublayer *>(sublayer))
+        return 0;
+    if (qobject_cast<const OpenSWMM::Render::MeshEdgeSublayer *>(sublayer))
+        return 1;
+    if (qobject_cast<const OpenSWMM::Render::MeshFillSublayer *>(sublayer))
+        return 2;
+    return -1;
+}
+
+void SWMM2DMeshLayer::wireSublayer(OpenSWMM::Render::ISublayer *sub)
+{
+    if (!sub)
+        return;
+    // repaintRequested() is what the QSG renderer connects to in SWMM2DMeshQSGRenderer::setLayer,
+    // so this single hop covers every sublayer state mutation.
+    QObject::connect(sub, &OpenSWMM::Render::ISublayer::invalidated, this,
+                     [this]() { emit repaintRequested(); });
+    // A row's legend inputs follow its style (the attribute, the category base, the wireframe
+    // width the BC legend's Wall row previews), not only attribute edits.
+    if (sublayerGroup(sub) >= 0)
+        QObject::connect(sub->style(), &OpenSWMM::Render::SublayerStyle::styleChanged, this,
+                         [this]() { scheduleLegendInputRefresh(); });
+}
+
+void SWMM2DMeshLayer::insertMeshRow(OpenSWMM::Render::ISublayer *sub)
+{
+    const int group = sublayerGroup(sub);
+    qsizetype at = -1;
+    // On top of its own kind …
+    for (qsizetype i = m_sublayerOrder.size() - 1; i >= 0 && at < 0; --i)
+        if (sublayerGroup(m_sublayerOrder[i]) == group)
+            at = i + 1;
+    if (at < 0) {
+        // … else below whichever comes first of a row of a kind drawn above it and the fixed
+        // row that historically followed it (the BC ring, or the coupled nodes for vertices).
+        for (qsizetype i = 0; i < m_sublayerOrder.size() && at < 0; ++i)
+            if (const int g = sublayerGroup(m_sublayerOrder[i]); g >= 0 && g < group)
+                at = i;
+        OpenSWMM::Render::ISublayer *anchor =
+            group == 0 ? static_cast<OpenSWMM::Render::ISublayer *>(m_coupledNodeSublayer)
+                       : static_cast<OpenSWMM::Render::ISublayer *>(m_meshBcSublayer);
+        const qsizetype anchorAt = anchor ? m_sublayerOrder.indexOf(anchor) : -1;
+        if (anchorAt >= 0 && (at < 0 || anchorAt < at))
+            at = anchorAt;
+    }
+    m_sublayerOrder.insert(at < 0 ? m_sublayerOrder.size() : at, sub);
+    emit meshSublayersChanged();
+    emit childrenChanged();
+    emit repaintRequested();
+}
+
+OpenSWMM::Render::MeshFillSublayer *SWMM2DMeshLayer::addCellSublayer(const QByteArray &key,
+                                                                     const QString &requestedId)
+{
+    const QString id = meshRowId("mesh.cell.", requestedId);
+    if (OpenSWMM::Render::ISublayerHost::findSublayer(*this, id))
+        return nullptr;
+    auto *sub = new OpenSWMM::Render::MeshFillSublayer(id, this);
+    auto *st = sub->fillStyle();
+    st->setColorByAttributeKey(key);
+    if (!st->colorsByElevation() && !st->colorsByCategory()) {
+        // A numeric attribute reads better on a perceptual ramp than on the elevation's
+        // Terrain palette (the single Cell Fill switched to it the same way).
+        OpenSWMM::Render::ClassificationScheme s;
+        s.setMode(OpenSWMM::Render::ClassificationScheme::ClassMode::Continuous);
+        s.setRampName(QStringLiteral("Viridis"));
+        s.setClassCount(5);
+        st->setScheme(s);
+    }
+    st->setHillshadeStrength(0.3); // the legacy relief strength (hillshadeZExag() = 3)
+    st->isolineStyle()->setColor(QColor(0x1a, 0x1a, 0x1a, 200));
+    wireSublayer(sub);
+    insertMeshRow(sub);
+    refreshCellRowLegendInputs(sub);
+    return sub;
+}
+
+OpenSWMM::Render::MeshEdgeSublayer *SWMM2DMeshLayer::addEdgeSublayer(const QByteArray &key,
+                                                                     const QString &requestedId)
+{
+    const QString id = meshRowId("mesh.edge.", requestedId);
+    if (OpenSWMM::Render::ISublayerHost::findSublayer(*this, id))
+        return nullptr;
+    auto *sub = new OpenSWMM::Render::MeshEdgeSublayer(id, this);
+    sub->edgeStyle()->setColorByAttributeKey(key);
+    wireSublayer(sub);
+    insertMeshRow(sub);
+    refreshEdgeRowLegendInputs(sub);
+    return sub;
+}
+
+OpenSWMM::Render::MeshNodeSublayer *SWMM2DMeshLayer::addVertexSublayer(const QByteArray &key,
+                                                                       const QString &requestedId)
+{
+    const QString id = meshRowId("mesh.vertex.", requestedId);
+    if (OpenSWMM::Render::ISublayerHost::findSublayer(*this, id))
+        return nullptr;
+    auto *sub = new OpenSWMM::Render::MeshNodeSublayer(id, this);
+    sub->nodeStyle()->setColorByAttributeKey(key);
+    wireSublayer(sub);
+    insertMeshRow(sub);
+    refreshVertexRowLegendInputs(sub);
+    return sub;
+}
+
+bool SWMM2DMeshLayer::removeMeshSublayer(const QString &id)
+{
+    auto *found = OpenSWMM::Render::ISublayerHost::findSublayer(*this, id);
+    if (!found || sublayerGroup(found) < 0)
+        return false; // unknown, or one of the fixed rows
+    m_sublayerOrder.removeOne(found);
+    delete found;
+    emit meshSublayersChanged();
+    emit childrenChanged();
     emit repaintRequested();
     return true;
 }
@@ -3497,10 +4347,13 @@ void SWMM2DMeshLayer::buildRuleListLazy() const
     // the sublayer styles.
     using Props = QVariantMap;
     using Writer = std::function<void(const QString &, const QVariant &)>;
-    const auto bind = [this, self, &ruleHandles, &seeds](int index, SymbolLayerKind kind,
-                                                        ISublayer *sublayer,
-                                                        std::function<Props()> read,
-                                                        Writer write) {
+    // The rules edit the FIRST row of each kind (rows the style panel adds are edited there):
+    // each binding resolves its row when the dock reads or writes, so a removed or re-added
+    // legacy row never leaves a dangling binding (the 2D results idiom).
+    using Resolve = std::function<ISublayer *()>;
+    const auto bind = [this, self, &ruleHandles,
+                       &seeds](int index, SymbolLayerKind kind, Resolve resolve,
+                               std::function<Props()> read, Writer write) {
         auto b = std::make_shared<RuleStyleBinding>();
         b->rule = ruleHandles[index];
         b->name = ruleHandles[index]->name();
@@ -3508,10 +4361,12 @@ void SWMM2DMeshLayer::buildRuleListLazy() const
         b->defaults = seeds[index].build;
         b->read = std::move(read);
         b->write = std::move(write);
-        const QPointer<ISublayer> sub(sublayer);
-        b->readOpacity = [sub] { return sub ? sub->opacity() : 1.0; };
-        b->writeOpacity = [sub](qreal o) {
-            if (sub)
+        b->readOpacity = [resolve] {
+            auto *sub = resolve();
+            return sub ? sub->opacity() : 1.0;
+        };
+        b->writeOpacity = [resolve](qreal o) {
+            if (auto *sub = resolve())
                 sub->setOpacity(o);
         };
         QObject::connect(ruleHandles[index], &Rule::rendererReplaced, self,
@@ -3526,130 +4381,174 @@ void SWMM2DMeshLayer::buildRuleListLazy() const
         const QColor c = v.value<QColor>();
         return c.isValid() && c.alpha() > 0 ? c : QColor();
     };
+    const Resolve firstCell = [self]() -> ISublayer * { return self->meshFillSublayer(); };
+    const Resolve firstEdge = [self]() -> ISublayer * { return self->meshEdgeSublayer(); };
+    const Resolve firstVertex = [self]() -> ISublayer * { return self->meshNodeSublayer(); };
+    const auto cellStyle = [self]() -> MeshFillStyle * {
+        auto *row = self->meshFillSublayer();
+        return row ? row->fillStyle() : nullptr;
+    };
+    const auto edgeStyle = [self]() -> MeshEdgeStyle * {
+        auto *row = self->meshEdgeSublayer();
+        return row ? row->edgeStyle() : nullptr;
+    };
+    const auto nodeStyle = [self]() -> MeshNodeStyle * {
+        auto *row = self->meshNodeSublayer();
+        return row ? row->nodeStyle() : nullptr;
+    };
 
     // ── Mesh fill: the fill's attribute and classification (two colors, fixed range, log
     //    scale, colors outside the range) ───────────────────────────────
-    bind(0, SymbolLayerKind::RasterColorRamp, m_meshFillSublayer,
-         [self, optionalColor] {
-             const auto *st = self->m_meshFillSublayer->fillStyle();
-             const auto &sc = st->scheme();
-             return Props{{QStringLiteral("attribute"), st->colorByAttribute()},
-                          {QStringLiteral("lowColor"), sc.lowColor()},
-                          {QStringLiteral("highColor"), sc.highColor()},
-                          {QStringLiteral("minValue"), sc.rangeMin()},
-                          {QStringLiteral("maxValue"), sc.rangeMax()},
-                          {QStringLiteral("useLogScale"), sc.logScale()},
-                          {QStringLiteral("belowMinColor"), optionalColor(sc.belowColor())},
-                          {QStringLiteral("aboveMaxColor"), optionalColor(sc.aboveColor())}};
-         },
-         [self, rgb, fromOptional](const QString &key, const QVariant &v) {
-             auto *st = self->m_meshFillSublayer->fillStyle();
-             if (key == QLatin1String("attribute")) {
-                 // The cell attribute the fill colors by (elevation, mannings, initDepth, …).
-                 st->setColorByAttributeKey(v.toString().trimmed().toUtf8());
-                 return;
-             }
-             auto sc = st->scheme();
-             if (key == QLatin1String("useLogScale")) {
-                 sc.setLogScale(v.toBool());
-             } else if (key == QLatin1String("belowMinColor")) {
-                 sc.setBelowColor(fromOptional(v));
-             } else if (key == QLatin1String("aboveMaxColor")) {
-                 sc.setAboveColor(fromOptional(v));
-             } else if (key == QLatin1String("lowColor") || key == QLatin1String("highColor")) {
-                 // Picked colors replace a named ramp: the two-color gradient.
-                 sc.setRampName(QString());
-                 key == QLatin1String("lowColor") ? sc.setLowColor(rgb(v)) : sc.setHighColor(rgb(v));
-             } else if (key == QLatin1String("minValue") || key == QLatin1String("maxValue")) {
-                 sc.setUseCustomRange(true);
-                 key == QLatin1String("minValue") ? sc.setRangeMin(v.toDouble())
-                                                  : sc.setRangeMax(v.toDouble());
-             } else {
-                 return;
-             }
-             st->setScheme(sc);
-         });
+    bind(
+        0, SymbolLayerKind::RasterColorRamp, firstCell,
+        [cellStyle, optionalColor] {
+            const auto *st = cellStyle();
+            if (!st)
+                return Props{};
+            const auto &sc = st->scheme();
+            return Props{{QStringLiteral("attribute"), st->colorByAttribute()},
+                         {QStringLiteral("lowColor"), sc.lowColor()},
+                         {QStringLiteral("highColor"), sc.highColor()},
+                         {QStringLiteral("minValue"), sc.rangeMin()},
+                         {QStringLiteral("maxValue"), sc.rangeMax()},
+                         {QStringLiteral("useLogScale"), sc.logScale()},
+                         {QStringLiteral("belowMinColor"), optionalColor(sc.belowColor())},
+                         {QStringLiteral("aboveMaxColor"), optionalColor(sc.aboveColor())}};
+        },
+        [cellStyle, rgb, fromOptional](const QString &key, const QVariant &v) {
+            auto *st = cellStyle();
+            if (!st)
+                return;
+            if (key == QLatin1String("attribute")) {
+                // The cell attribute the fill colors by (elevation, mannings, initDepth, …).
+                st->setColorByAttributeKey(v.toString().trimmed().toUtf8());
+                return;
+            }
+            auto sc = st->scheme();
+            if (key == QLatin1String("useLogScale")) {
+                sc.setLogScale(v.toBool());
+            } else if (key == QLatin1String("belowMinColor")) {
+                sc.setBelowColor(fromOptional(v));
+            } else if (key == QLatin1String("aboveMaxColor")) {
+                sc.setAboveColor(fromOptional(v));
+            } else if (key == QLatin1String("lowColor") || key == QLatin1String("highColor")) {
+                // Picked colors replace a named ramp: the two-color gradient.
+                sc.setRampName(QString());
+                key == QLatin1String("lowColor") ? sc.setLowColor(rgb(v)) : sc.setHighColor(rgb(v));
+            } else if (key == QLatin1String("minValue") || key == QLatin1String("maxValue")) {
+                sc.setUseCustomRange(true);
+                key == QLatin1String("minValue") ? sc.setRangeMin(v.toDouble())
+                                                 : sc.setRangeMax(v.toDouble());
+            } else {
+                return;
+            }
+            st->setScheme(sc);
+        });
 
     // ── Hillshade: the terrain fill color and the layer's sun ──────────
-    bind(1, SymbolLayerKind::Hillshade, m_meshFillSublayer,
-         [self] {
-             const auto *st = self->m_meshFillSublayer->fillStyle();
-             return Props{{QStringLiteral("fillColor"), st->fillColor()},
-                          {QStringLiteral("hillshadeStrength"), st->hillshadeStrength()},
-                          {QStringLiteral("strength"), st->hillshadeStrength()},
-                          {QStringLiteral("useElevationRamp"), st->useElevationRamp()},
-                          {QStringLiteral("azimuthDeg"), self->hillshadeAzimuth()},
-                          {QStringLiteral("altitudeDeg"), self->hillshadeAltitude()},
-                          {QStringLiteral("zExaggeration"), self->hillshadeZExag()},
-                          {QStringLiteral("shadowFloor"), self->hillshadeMinLit()}};
-         },
-         [self, rgb](const QString &key, const QVariant &v) {
-             auto *st = self->m_meshFillSublayer->fillStyle();
-             if (key == QLatin1String("fillColor"))
-                 st->setFillColor(rgb(v));
-             else if (key == QLatin1String("hillshadeStrength") || key == QLatin1String("strength"))
-                 st->setHillshadeStrength(v.toDouble());
-             else if (key == QLatin1String("useElevationRamp"))
-                 st->setUseElevationRamp(v.toBool());
-             else if (key == QLatin1String("azimuthDeg"))
-                 self->setHillshadeAzimuth(v.toDouble());
-             else if (key == QLatin1String("altitudeDeg"))
-                 self->setHillshadeAltitude(v.toDouble());
-             else if (key == QLatin1String("zExaggeration"))
-                 self->setHillshadeZExag(v.toDouble());
-             else if (key == QLatin1String("shadowFloor"))
-                 self->setHillshadeMinLit(v.toDouble());
-         });
+    bind(
+        1, SymbolLayerKind::Hillshade, firstCell,
+        [self, cellStyle] {
+            const auto *st = cellStyle();
+            if (!st)
+                return Props{};
+            return Props{{QStringLiteral("fillColor"), st->fillColor()},
+                         {QStringLiteral("hillshadeStrength"), st->hillshadeStrength()},
+                         {QStringLiteral("strength"), st->hillshadeStrength()},
+                         {QStringLiteral("useElevationRamp"), st->useElevationRamp()},
+                         {QStringLiteral("azimuthDeg"), self->hillshadeAzimuth()},
+                         {QStringLiteral("altitudeDeg"), self->hillshadeAltitude()},
+                         {QStringLiteral("zExaggeration"), self->hillshadeZExag()},
+                         {QStringLiteral("shadowFloor"), self->hillshadeMinLit()}};
+        },
+        [self, cellStyle, rgb](const QString &key, const QVariant &v) {
+            auto *st = cellStyle();
+            if (!st)
+                return;
+            if (key == QLatin1String("fillColor"))
+                st->setFillColor(rgb(v));
+            else if (key == QLatin1String("hillshadeStrength") || key == QLatin1String("strength"))
+                st->setHillshadeStrength(v.toDouble());
+            else if (key == QLatin1String("useElevationRamp"))
+                st->setUseElevationRamp(v.toBool());
+            else if (key == QLatin1String("azimuthDeg"))
+                self->setHillshadeAzimuth(v.toDouble());
+            else if (key == QLatin1String("altitudeDeg"))
+                self->setHillshadeAltitude(v.toDouble());
+            else if (key == QLatin1String("zExaggeration"))
+                self->setHillshadeZExag(v.toDouble());
+            else if (key == QLatin1String("shadowFloor"))
+                self->setHillshadeMinLit(v.toDouble());
+        });
 
-    // ── Contour bands ───────────────────────────────────────────────────
-    bind(2, SymbolLayerKind::Contour, m_contourBandSublayer,
-         [self] { return contourBandProps(*self->m_contourBandSublayer->bandStyle()); },
-         [self](const QString &key, const QVariant &v) {
-             writeContourBandProp(self->m_contourBandSublayer->bandStyle(), key, v);
-         })
-        ->ignored = {{QStringLiteral("attribute"),
-                      tr("The bands contour the bed elevation.")}};
+    // ── Contour bands: the first cell row's filled contours ────────────
+    bind(
+        2, SymbolLayerKind::Contour, firstCell,
+        [cellStyle] {
+            const auto *st = cellStyle();
+            return st ? contourBandProps(*st->bandStyle()) : Props{};
+        },
+        [cellStyle](const QString &key, const QVariant &v) {
+            if (auto *st = cellStyle())
+                writeContourBandProp(st->bandStyle(), key, v);
+        })
+        ->ignored = {
+        {QStringLiteral("attribute"), tr("The bands contour the Cell Fill row's attribute.")}};
 
-    // ── Contour lines ───────────────────────────────────────────────────
-    bind(3, SymbolLayerKind::Contour, m_isolineSublayer,
-         [self] { return isolineProps(*self->m_isolineSublayer->isolineStyle()); },
-         [self](const QString &key, const QVariant &v) {
-             writeIsolineProp(self->m_isolineSublayer->isolineStyle(), key, v);
-         })
+    // ── Contour lines: the first cell row's contour lines ──────────────
+    bind(
+        3, SymbolLayerKind::Contour, firstCell,
+        [cellStyle] {
+            const auto *st = cellStyle();
+            return st ? isolineProps(*st->isolineStyle()) : Props{};
+        },
+        [cellStyle](const QString &key, const QVariant &v) {
+            if (auto *st = cellStyle())
+                writeIsolineProp(st->isolineStyle(), key, v);
+        })
         ->ignored = {{QStringLiteral("attribute"),
-                      tr("The contour lines follow the bed elevation.")}};
+                      tr("The contour lines follow the Cell Fill row's attribute.")}};
 
     // ── Mesh edges ──────────────────────────────────────────────────────
-    bind(4, SymbolLayerKind::MeshEdge, m_meshEdgeSublayer,
-         [self] { return meshEdgeProps(*self->m_meshEdgeSublayer->edgeStyle()); },
-         [self](const QString &key, const QVariant &v) {
-             writeMeshEdgeProp(self->m_meshEdgeSublayer->edgeStyle(), key, v);
-         });
+    bind(
+        4, SymbolLayerKind::MeshEdge, firstEdge,
+        [edgeStyle] {
+            const auto *st = edgeStyle();
+            return st ? meshEdgeProps(*st) : Props{};
+        },
+        [edgeStyle](const QString &key, const QVariant &v) {
+            if (auto *st = edgeStyle())
+                writeMeshEdgeProp(st, key, v);
+        });
 
     // ── Mesh nodes (MeshNodeStyle draws Circle / Square / Triangle / Diamond)
     //    Tagged vertices are the coupled vertices: the Coupled Vertices row draws them.
-    bind(5, SymbolLayerKind::MeshNode, m_meshNodeSublayer,
-         [self] {
-             Props props = meshNodeProps(*self->m_meshNodeSublayer->nodeStyle());
-             if (auto *coupled = self->m_coupledNodeSublayer) {
-                 props.insert(QStringLiteral("highlightTagged"), coupled->isVisible());
-                 props.insert(QStringLiteral("taggedColor"), coupled->coupledStyle()->color());
-                 props.insert(QStringLiteral("taggedSizePx"),
-                              coupled->coupledStyle()->markerSizePx());
-             }
-             return props;
-         },
-         [self](const QString &key, const QVariant &v) {
-             auto *coupled = self->m_coupledNodeSublayer;
-             if (coupled && key == QLatin1String("highlightTagged"))
-                 coupled->setVisible(v.toBool());
-             else if (coupled && key == QLatin1String("taggedColor"))
-                 coupled->coupledStyle()->setColor(v.value<QColor>());
-             else if (coupled && key == QLatin1String("taggedSizePx"))
-                 coupled->coupledStyle()->setMarkerSizePx(v.toDouble());
-             else
-                 writeMeshNodeProp(self->m_meshNodeSublayer->nodeStyle(), key, v);
-         });
+    bind(
+        5, SymbolLayerKind::MeshNode, firstVertex,
+        [self, nodeStyle] {
+            const auto *st = nodeStyle();
+            if (!st)
+                return Props{};
+            Props props = meshNodeProps(*st);
+            if (auto *coupled = self->m_coupledNodeSublayer) {
+                props.insert(QStringLiteral("highlightTagged"), coupled->isVisible());
+                props.insert(QStringLiteral("taggedColor"), coupled->coupledStyle()->color());
+                props.insert(QStringLiteral("taggedSizePx"),
+                             coupled->coupledStyle()->markerSizePx());
+            }
+            return props;
+        },
+        [self, nodeStyle](const QString &key, const QVariant &v) {
+            auto *coupled = self->m_coupledNodeSublayer;
+            if (coupled && key == QLatin1String("highlightTagged"))
+                coupled->setVisible(v.toBool());
+            else if (coupled && key == QLatin1String("taggedColor"))
+                coupled->coupledStyle()->setColor(v.value<QColor>());
+            else if (coupled && key == QLatin1String("taggedSizePx"))
+                coupled->coupledStyle()->setMarkerSizePx(v.toDouble());
+            else if (auto *st = nodeStyle())
+                writeMeshNodeProp(st, key, v);
+        });
 
     // Style Manager → Apply replaces every rule: bind the loaded ones by name.
     QObject::connect(m_ruleList.get(), &RuleList::ruleListChanged, self, [self] {
@@ -3677,27 +4576,80 @@ std::vector<std::unique_ptr<openswmmvis::ui::ILayerStyleSubject>> SWMM2DMeshLaye
     // SymbolStyleAdapter/Rule subjects are gone (the adapter path could not
     // carry the classification schemes, the BC fields, or per-type
     // visibility; the Rule specs remain renderer-side inputs only).
-    auto add = [&](OpenSWMM::Render::ISublayer *sub) {
+    // Every row and fixed sublayer, in paint order.
+    for (auto *sub : sublayers()) {
         if (!sub || !sub->style())
-            return;
+            continue;
         out.push_back(std::make_unique<LayerStyleSubject>(sub->displayName(), sub->style(),
                                                           sub->id(), tr("Sublayers")));
-    };
-    add(m_meshFillSublayer);
-    add(m_contourBandSublayer);
-    add(m_meshEdgeSublayer);
-    add(m_meshBcSublayer);
-    add(m_isolineSublayer);
-    add(m_meshNodeSublayer);
-    add(m_coupledNodeSublayer);
-    add(m_coupledCellSublayer); // was missing: Cancel did not revert its edits
-    add(m_gwMarkerSublayer);
+    }
 
     return out;
 }
 
+namespace
+{
+
+/*! Snapshot key marking a save made since the cell / edge / vertex rows became dynamic: the
+ *  saved row list is then complete (rows it lacks were removed), and the band / isoline rows
+ *  of older files have already been folded into the first cell row. */
+constexpr QLatin1StringView kMeshRowsMarker("meshRows");
+
+/*! The kind of a saved mesh row by id, or -1 (a fixed row or a foreign id). */
+int meshRowKindOfId(const QString &id)
+{
+    if (id == QLatin1String("mesh.vertices") || id.startsWith(QLatin1String("mesh.vertex.")))
+        return 0;
+    if (id == QLatin1String("mesh.edges") || id.startsWith(QLatin1String("mesh.edge.")))
+        return 1;
+    if (id == QLatin1String("mesh.fill") || id.startsWith(QLatin1String("mesh.cell.")))
+        return 2;
+    return -1;
+}
+
+} // namespace
+
+void SWMM2DMeshLayer::prepareSublayersJsonLoad(const QJsonObject &j)
+{
+    if (!j.value(QStringLiteral("sublayers")).isArray())
+        return;
+    // Recreate the saved rows (by id, with the saved attribute) so the id-based restore that
+    // follows finds them; a snapshot saved with the row marker lists every row, so rows it
+    // lacks go. An older snapshot keeps the legacy rows it never recorded as removable.
+    const QJsonArray rows = j.value(QStringLiteral("sublayers")).toArray();
+    QSet<QString> wanted;
+    for (const QJsonValue &entry : rows) {
+        const QJsonObject row = entry.toObject();
+        const QString id = row.value(QStringLiteral("id")).toString();
+        const int kind = meshRowKindOfId(id);
+        if (kind < 0 || wanted.contains(id))
+            continue;
+        wanted.insert(id);
+        if (OpenSWMM::Render::ISublayerHost::findSublayer(*this, id))
+            continue;
+        const QByteArray key = row.value(QStringLiteral("style"))
+                                   .toObject()
+                                   .value(QStringLiteral("colorByAttribute"))
+                                   .toString()
+                                   .toUtf8();
+        if (kind == 0)
+            addVertexSublayer(key, id);
+        else if (kind == 1)
+            addEdgeSublayer(key, id);
+        else
+            addCellSublayer(key, id);
+    }
+    if (!j.contains(kMeshRowsMarker))
+        return;
+    const auto existing = sublayers();
+    for (auto *sub : existing)
+        if (sublayerGroup(sub) >= 0 && !wanted.contains(sub->id()))
+            removeMeshSublayer(sub->id());
+}
+
 void SWMM2DMeshLayer::saveSublayersJsonState(QJsonObject &j) const
 {
+    j.insert(kMeshRowsMarker, 1);
     j.insert(QStringLiteral("meshDisplay"),
              QJsonObject{{QStringLiteral("edgeZoomMinCellPx"), m_edgeMinCellPx},
                          {QStringLiteral("vertexZoomMinCellPx"), m_vertexMinCellPx},
@@ -3737,6 +4689,40 @@ void SWMM2DMeshLayer::onSublayersJsonLoaded(const QJsonObject &sublayersJson)
     if (rows.isEmpty())
         return; // no sublayer payload at all — nothing to do
 
+    // Migration for pre-row snapshots (no marker): the filled bands and the isolines were two
+    // sublayers of their own ("mesh.contourBands" / "mesh.isolines"); they are now two
+    // displays of the first cell row, which keeps its one opacity. Their visibility becomes
+    // the row's toggles; the row shows when any of the three showed.
+    if (!sublayersJson.contains(kMeshRowsMarker)) {
+        auto *fill = meshFillSublayer();
+        auto *fs = fill ? fill->fillStyle() : nullptr;
+        const QJsonObject bands = rows.value(QStringLiteral("mesh.contourBands"));
+        const QJsonObject iso = rows.value(QStringLiteral("mesh.isolines"));
+        if (fs && (!bands.isEmpty() || !iso.isEmpty())) {
+            bool any = fill->isVisible(); // the fill row's saved visibility, already applied
+            fs->setFill(any);
+            if (!bands.isEmpty()) {
+                if (bands.value(QStringLiteral("style")).isObject())
+                    fs->bandStyle()->fromJson(bands.value(QStringLiteral("style")).toObject());
+                const bool shown = bands.value(QStringLiteral("visible")).toBool(false);
+                fs->setFilledContours(shown);
+                any = any || shown;
+            }
+            if (!iso.isEmpty()) {
+                if (iso.value(QStringLiteral("style")).isObject())
+                    fs->isolineStyle()->fromJson(iso.value(QStringLiteral("style")).toObject());
+                const bool shown = iso.value(QStringLiteral("visible")).toBool(false);
+                fs->setIsolines(shown);
+                any = any || shown;
+            }
+            // The embedded styles contour the row's attribute (the saved "attribute" was the
+            // elevation, the only field those rows ever contoured).
+            fs->bandStyle()->setAttribute(QString::fromUtf8(fs->colorByAttributeKey()));
+            fs->isolineStyle()->setAttribute(QString::fromUtf8(fs->colorByAttributeKey()));
+            fill->setVisible(any);
+        }
+    }
+
     if (!rows.contains(QStringLiteral("mesh.bc")) && m_meshBcSublayer) {
         const QJsonObject edgeStyle =
             rows.value(QStringLiteral("mesh.edges")).value(QStringLiteral("style")).toObject();
@@ -3747,7 +4733,8 @@ void SWMM2DMeshLayer::onSublayersJsonLoaded(const QJsonObject &sublayersJson)
             // Legacy draw condition: the BC ring rendered only when the edge
             // sublayer was visible AND colorByBC was on. The edge row's
             // visibility has already been applied by loadSublayersFromJson.
-            const bool edgesVisible = m_meshEdgeSublayer && m_meshEdgeSublayer->isVisible();
+            const auto *edges = meshEdgeSublayer();
+            const bool edgesVisible = edges && edges->isVisible();
             m_meshBcSublayer->setVisible(
                 edgeStyle.value(QStringLiteral("colorByBC")).toBool(false) && edgesVisible);
         }
@@ -3769,7 +4756,8 @@ void SWMM2DMeshLayer::onSublayersJsonLoaded(const QJsonObject &sublayersJson)
             }
             // Legacy draw condition: tagged markers rendered only when the
             // vertex sublayer was visible AND highlightTagged was on.
-            const bool vertsVisible = m_meshNodeSublayer && m_meshNodeSublayer->isVisible();
+            const auto *verts = meshNodeSublayer();
+            const bool vertsVisible = verts && verts->isVisible();
             m_coupledNodeSublayer->setVisible(
                 vertStyle.value(QStringLiteral("highlightTagged")).toBool(true) && vertsVisible);
         }

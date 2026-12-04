@@ -3,7 +3,7 @@
  * @author    Caleb Buahin <caleb.buahin@gmail.com>
  * @date      2026
  * @license   GPL-3.0-or-later
- * @brief     Stylable mesh-vertex marker sublayer.
+ * @brief     Stylable mesh-vertex marker row.
  *
  *         Static — isDynamic() == false. Vertex positions follow the mesh,
  *         not the animation period.
@@ -12,14 +12,20 @@
  *         with a property bag that exposes color, marker size, shape, and
  *         a distinct color for SWMM-coupled (tagged) vertices. Hidden by
  *         default to preserve the existing visual.
+ *
+ *         Mesh style rows (workplans/MESH_STYLE_ROWS_2026-12-03.md): a row
+ *         may color its markers by one vertex attribute (AttributeColoredStyle;
+ *         an empty key keeps the uniform color) and scale their size by a
+ *         numeric one between sizeMinPx and sizeMaxPx.
  * @copyright Copyright (c) 2026 Caleb Buahin. All rights reserved.
  */
 
 #ifndef OPENSWMM_RENDER_SUBLAYERS_MESHNODESUBLAYER_H
 #define OPENSWMM_RENDER_SUBLAYERS_MESHNODESUBLAYER_H
 
+#include "render/classificationscheme.h"
 #include "render/isublayer.h"
-#include "render/sublayerstyle.h"
+#include "render/sublayers/attributecoloredstyle.h"
 
 #include <QColor>
 #include <QJsonObject>
@@ -28,7 +34,7 @@
 namespace OpenSWMM::Render
 {
 
-class MeshNodeStyle : public SublayerStyle
+class MeshNodeStyle : public AttributeColoredStyle
 {
     Q_OBJECT
 public:
@@ -46,18 +52,37 @@ private:
     // (couplednodesublayer.h) — coupled markers are their own sublayer now.
     // Legacy "tagged*" JSON keys migrate in
     // SWMM2DMeshLayer::onSublayersJsonLoaded.
+    Q_PROPERTY(QString colorByAttribute READ colorByAttribute WRITE setColorByAttribute NOTIFY
+                   styleChanged)
+    Q_PROPERTY(OpenSWMM::Render::ClassificationScheme classification READ scheme WRITE setScheme
+                   NOTIFY styleChanged)
+    Q_PROPERTY(QColor noDataColor READ noDataColor WRITE setNoDataColor NOTIFY styleChanged)
+    Q_PROPERTY(
+        QString categoryPalette READ categoryPalette WRITE setCategoryPalette NOTIFY styleChanged)
+    Q_PROPERTY(
+        QString sizeByAttribute READ sizeByAttribute WRITE setSizeByAttribute NOTIFY styleChanged)
+    Q_PROPERTY(double sizeMinPx READ sizeMinPx WRITE setSizeMinPx NOTIFY styleChanged)
+    Q_PROPERTY(double sizeMaxPx READ sizeMaxPx WRITE setSizeMaxPx NOTIFY styleChanged)
 
     Q_CLASSINFO("group:color", "Symbology")
     Q_CLASSINFO("group:markerSizePx", "Symbology")
     Q_CLASSINFO("group:shape", "Symbology")
     Q_CLASSINFO("group:outlineColor", "Outline")
     Q_CLASSINFO("group:outlineWidthPx", "Outline")
+    Q_CLASSINFO("group:colorByAttribute", "Color by attribute")
+    Q_CLASSINFO("group:classification", "Color by attribute")
+    Q_CLASSINFO("group:noDataColor", "Color by attribute")
+    Q_CLASSINFO("group:categoryPalette", "Color by attribute")
+    Q_CLASSINFO("group:sizeByAttribute", "Size by attribute")
+    Q_CLASSINFO("group:sizeMinPx", "Size by attribute")
+    Q_CLASSINFO("group:sizeMaxPx", "Size by attribute")
 
 public:
     /** @brief Construct gray circular mesh markers with a translucent white outline.
      * @param parent Optional QObject owner. Size defaults to three logical pixels,
-     * outline width 0.5; construction emits no styleChanged(). */
-    explicit MeshNodeStyle(QObject *parent = nullptr) : SublayerStyle(parent) {}
+     * outline width 0.5, no color or size attribute, a Continuous Viridis scheme of five
+     * classes for a numeric attribute; construction emits no styleChanged(). */
+    explicit MeshNodeStyle(QObject *parent = nullptr);
 
     /** @brief Read the marker fill color.
      * @return Stored QColor copy, initially RGBA (40,40,40,220). */
@@ -75,6 +100,16 @@ public:
      * @return Stored width, initially 0.5; finite setter inputs clamp to [0,10]. */
     [[nodiscard]] double outlineWidthPx() const { return m_outlineWidthPx; }
 
+    /*! The numeric vertex attribute the marker size follows (sizeMinPx at its minimum,
+     *  sizeMaxPx at its maximum, markerSizePx where it has no value); empty = markerSizePx. */
+    [[nodiscard]] QByteArray sizeByAttributeKey() const { return m_sizeByAttributeKey; }
+    [[nodiscard]] QString sizeByAttribute() const
+    {
+        return QString::fromUtf8(m_sizeByAttributeKey);
+    }
+    [[nodiscard]] double sizeMinPx() const { return m_sizeMinPx; }
+    [[nodiscard]] double sizeMaxPx() const { return m_sizeMaxPx; }
+
     /** @brief Replace marker fill color and notify on exact change.
      * @param v Color copied without validation, including invalid QColor values.
      * Equal input is a no-op; an effective change emits styleChanged() once. */
@@ -83,7 +118,7 @@ public:
         if (m_color == v)
             return;
         m_color = v;
-        setDirty();
+        touch();
     }
     /** @brief Clamp marker size and notify on a shifted fuzzy comparison change.
      * @param v Finite logical-pixel size, clamped to [0.5,50] through qBound().
@@ -96,7 +131,7 @@ public:
         if (m_shape == v)
             return;
         m_shape = v;
-        setDirty();
+        touch();
     }
     /** @brief Replace outline color and notify on exact change.
      * @param v Color copied without validation, including invalid QColor values. */
@@ -105,20 +140,30 @@ public:
         if (m_outlineColor == v)
             return;
         m_outlineColor = v;
-        setDirty();
+        touch();
     }
     /** @brief Clamp outline width and notify when it changes fuzzily.
      * @param v Finite logical-pixel width clamped to [0,10]; zero suppresses width.
      * Uses qFuzzyCompare after adding one, with no explicit finiteness check. */
     void setOutlineWidthPx(double v);
 
-    /** @brief Serialize marker colors, size, shape and outline width.
+    /*! \brief Scale the marker size by a NUMERIC vertex attribute of the catalog; any other key
+     *  (a categorical one, an unknown one) clears it. */
+    void setSizeByAttributeKey(const QByteArray &key);
+    void setSizeByAttribute(const QString &key) { setSizeByAttributeKey(key.trimmed().toUtf8()); }
+    void setSizeMinPx(double v); ///< Clamped to [0.5, 50].
+    void setSizeMaxPx(double v); ///< Clamped to [0.5, 50].
+
+    /** @brief Serialize marker colors, size, shape, outline width, the attribute block and the
+     *  size-by fields.
      * @return Owned JSON with ARGB colors, integer shape, and logical-pixel dimensions. */
     [[nodiscard]] QJsonObject toJson() const override;
-    /** @brief Apply present marker fields and emit styleChanged() once unconditionally.
+    /** @brief Apply present marker fields, the attribute block and the size-by fields, then emit
+     * styleChanged() once unconditionally.
      * @param j Style object; missing fields retain current values, invalid color
      * strings are ignored, size/width clamp as in their setters, and shape integers
-     * are not range-checked. Legacy tagged-node fields are ignored here and require
+     * are not range-checked. A "colorByAttribute" the vertex catalog does not know becomes
+     * empty (the uniform marker). Legacy tagged-node fields are ignored here and require
      * host-level migration. No per-property intermediate notifications occur. */
     void fromJson(const QJsonObject &j) override;
 
@@ -128,6 +173,9 @@ private:
     MarkerShape m_shape = Circle;
     QColor m_outlineColor = QColor(255, 255, 255, 220);
     double m_outlineWidthPx = 0.5;
+    QByteArray m_sizeByAttributeKey;
+    double m_sizeMinPx = 2.0;
+    double m_sizeMaxPx = 10.0;
 };
 
 class MeshNodeSublayer : public ISublayer
@@ -146,9 +194,9 @@ public:
     /** @brief Read the stable ID supplied at construction.
      * @return Owned unchanged ID text, including empty text if supplied. */
     QString id() const override { return m_id; }
-    /** @brief Read the translated layer-tree display label.
-     * @return Localized Mesh Vertices text. */
-    QString displayName() const override { return tr("Mesh Vertices"); }
+    /** @brief "Mesh Vertices", or "Mesh Vertices — <attribute>" for a colored row, plus
+     *  ", size by <attribute>" when the size follows one. */
+    QString displayName() const override;
 
     /** @brief Read this contribution's visibility independently of its host.
      * @return Stored flag, initially false. */
@@ -171,9 +219,9 @@ public:
      * @return Borrowed non-null style; do not delete it or retain beyond this sublayer's lifetime. */
     SublayerStyle *style() override { return m_style; }
 
-    /** @brief Build one base marker legend row regardless of visibility.
-     * @return Owned Mesh Vertices row with sublayer ID, fill color, sizePx, shape
-     * and sublayer opacity. Outline settings are not included; host aggregation filters visibility. */
+    /** @brief Legend rows regardless of visibility: one base marker row for the uniform look;
+     *  the attribute rows (attributeLegendRows() with marker swatches) for a colored row; plus
+     *  the smallest and largest marker when the size follows an attribute. */
     QList<LegendSymbolItem> legendSymbolItems() const override;
     /** @brief Leave the supplied scene-graph node unchanged.
      * @param existing Borrowed existing root, possibly null, returned verbatim.
@@ -186,11 +234,18 @@ public:
      * @return Borrowed non-null MeshNodeStyle, valid for the sublayer's lifetime. */
     [[nodiscard]] MeshNodeStyle *nodeStyle() const { return m_style; }
 
+    /*! \brief What the legend and class editors know about the row's color attribute, pushed by
+     *  SWMM2DMeshLayer (the model). */
+    [[nodiscard]] const AttributeLegendInputs &legendInputs() const { return m_inputs; }
+    /** @brief Replace the inputs (a non-finite range is dropped); emits invalidated on a change. */
+    void setLegendInputs(const AttributeLegendInputs &in);
+
 private:
     QString m_id;
     bool m_visible = false; // matches historic showMeshNodes default
     qreal m_opacity = 1.0;
     MeshNodeStyle *m_style;
+    AttributeLegendInputs m_inputs;
 };
 
 } // namespace OpenSWMM::Render

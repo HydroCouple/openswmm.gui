@@ -10,7 +10,8 @@
 #include "ui/widgets/meshcategoryclasseditor.h"
 
 #include "render/categoricalpalette.h"
-#include "render/sublayers/meshfillsublayer.h"
+#include "render/isublayer.h"
+#include "render/sublayers/attributecoloredstyle.h"
 #include "ui/widgets/colorcelldelegate.h"
 
 #include <QApplication>
@@ -32,9 +33,10 @@ namespace
 constexpr int kValueRole = Qt::UserRole + 1; ///< The category's integer value on every item.
 }
 
-MeshCategoryClassEditor::MeshCategoryClassEditor(OpenSWMM::Render::MeshFillSublayer *sublayer,
-                                                 QWidget *parent)
-    : QWidget(parent), m_sublayer(sublayer)
+MeshCategoryClassEditor::MeshCategoryClassEditor(
+    OpenSWMM::Render::ISublayer *sublayer, OpenSWMM::Render::AttributeColoredStyle *style,
+    const OpenSWMM::Render::AttributeLegendInputs *inputs, QWidget *parent)
+    : QWidget(parent), m_sublayer(sublayer), m_style(style), m_inputs(inputs)
 {
     auto *lay = new QVBoxLayout(this);
     lay->setContentsMargins(0, 0, 0, 0);
@@ -82,15 +84,15 @@ MeshCategoryClassEditor::MeshCategoryClassEditor(OpenSWMM::Render::MeshFillSubla
 
     connect(m_table, &QTableWidget::itemChanged, this, &MeshCategoryClassEditor::onItemChanged);
     connect(m_palette, &QComboBox::currentTextChanged, this, [this](const QString &name) {
-        if (m_refreshing || !m_sublayer || name.isEmpty())
+        if (m_refreshing || !m_style || name.isEmpty())
             return;
-        m_sublayer->fillStyle()->setCategoryPalette(name);
+        m_style->setCategoryPalette(name);
         emit edited();
     });
     connect(m_reset, &QPushButton::clicked, this, [this] {
-        if (!m_sublayer)
+        if (!m_style)
             return;
-        m_sublayer->fillStyle()->resetCategoryColors();
+        m_style->resetCategoryColors();
         emit edited();
     });
     if (m_sublayer) {
@@ -110,7 +112,7 @@ void MeshCategoryClassEditor::scheduleRefresh()
 
 void MeshCategoryClassEditor::refresh()
 {
-    if (!m_sublayer)
+    if (!m_sublayer || !m_style || !m_inputs)
         return;
     // A rebuild would close an open cell editor under the user's fingers.
     if (QWidget *focus = QApplication::focusWidget();
@@ -118,7 +120,7 @@ void MeshCategoryClassEditor::refresh()
         m_refreshTimer->start();
         return;
     }
-    const OpenSWMM::Render::MeshFillStyle *st = m_sublayer->fillStyle();
+    const OpenSWMM::Render::AttributeColoredStyle *st = m_style;
     m_refreshing = true;
     {
         const QSignalBlocker block(m_palette);
@@ -127,13 +129,13 @@ void MeshCategoryClassEditor::refresh()
     }
     m_reset->setEnabled(!st->categoryColors().isEmpty());
 
-    const QVector<int> &present = m_sublayer->categoriesPresent();
-    const QHash<int, int> &counts = m_sublayer->categoryCounts();
+    const QVector<int> &present = m_inputs->present;
+    const QHash<int, int> &counts = m_inputs->counts;
     const QSignalBlocker block(m_table);
     m_table->setRowCount(present.size());
     for (int row = 0; row < present.size(); ++row) {
         const int v = present[row];
-        const QString name = m_sublayer->categoryName(v);
+        const QString name = m_inputs->categoryName(v);
 
         auto *show = new QTableWidgetItem;
         show->setFlags(Qt::ItemIsEnabled | Qt::ItemIsUserCheckable | Qt::ItemIsSelectable);
@@ -175,9 +177,9 @@ void MeshCategoryClassEditor::refresh()
 
 void MeshCategoryClassEditor::onItemChanged(QTableWidgetItem *item)
 {
-    if (m_refreshing || !item || !m_sublayer)
+    if (m_refreshing || !item || !m_style)
         return;
-    OpenSWMM::Render::MeshFillStyle *st = m_sublayer->fillStyle();
+    OpenSWMM::Render::AttributeColoredStyle *st = m_style;
     const int v = item->data(kValueRole).toInt();
     switch (item->column()) {
     case ColShow:

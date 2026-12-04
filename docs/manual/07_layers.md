@@ -456,11 +456,15 @@ its own visibility and its own symbology: **Junctions**, **Outfalls**,
 the tree, or from the kind row's context menu. Results layers expose the same
 kind structure for the objects they carry.
 
-2D mesh and 2D results layers instead expose *display sublayers* — cell fill,
-elevation bands, isolines, mesh edges, mesh vertices, boundary conditions,
-coupled nodes for a mesh; depth fills, contour bands, isolines and velocity
-vectors for results. Each is independently visible, reorderable and styleable
-(see \ref manual_styling).
+2D mesh and 2D results layers instead expose *display sublayers*: one row per
+attribute or result field, grouped under headings. A mesh lists its rows under
+**Vertices**, **Edges** and **Cells** (a row colors the mesh by one attribute;
+a cell row also carries that attribute's filled contours, contour lines and
+labels), above them the fixed **Boundary Conditions**, **Coupled Nodes**,
+**Coupled Cells** and **Groundwater Markers** rows; a results layer lists its
+scalar and vector fields the same way. Each row is independently visible,
+reorderable and styleable (see \ref manual_styling). Rows are added and removed
+in the layer's style panel; **Properties…** on a row opens the panel on it.
 
 ### Text layers
 

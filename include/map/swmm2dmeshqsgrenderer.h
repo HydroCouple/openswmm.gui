@@ -8,14 +8,19 @@
  * per-triangle QPainter path in MeshGraphicsItem::paint() with batched
  * GPU geometry passes, eliminating O(N) QPainter state changes.
  *
- * Rendering:
- *   Pass 1 — filled triangles: QSGGeometry::ColoredPoint2D +
- *             QSGVertexColorMaterial.  Per-vertex colors encode elevation
- *             color ramp × hillshade, computed once per geometry/zoom
- *             change and reused on pan.
- *   Pass 2 — edges: two QSGGeometryNode (thin/wide), thick-segment quads
+ * Rendering (one node group per mesh style row, see SceneNodes):
+ *   Pass 1 — filled triangles per cell row: QSGGeometry::ColoredPoint2D +
+ *             QSGVertexColorMaterial.  Per-vertex colors encode the row's
+ *             attribute (bed elevation or any cell column) × hillshade,
+ *             computed once per geometry/zoom change and reused on pan.
+ *   Pass 4 / 3 — the cell row's filled contours and contour lines
+ *             (marching triangles over the elevation or attribute corners).
+ *   Pass 2 — edges per edge row: two QSGGeometryNode (thin/wide) for the
+ *             legacy slope look, or one per-vertex-colored node when the row
+ *             colors / sizes by an attribute; thick-segment quads
  *             (DrawTriangles) so line widths are consistent across RHI
  *             backends (Metal/Vulkan/D3D11).
+ *   Pass 5 — markers per vertex row, colored / sized by an attribute.
  *
  * QSG-2D-1M (2026-07-05) — re-architected for ~1M-cell meshes:
  *   - Dirty domains (Qsg2DDirtyState) replace the single m_contentDirty:
@@ -142,9 +147,9 @@ protected:
      *   are skipped. No engine writes or completion/failure status is returned for individual
      *   passes.
      * @note Offscreen-bbox path empties ordinary fill/line/label/node/selection passes and
-     *   invalidates built coverage/LOD without consuming pending dirtiness. Label texture cache
-     *   is keyed solely by formatted level text,
-     *   so color/DPR changes do not themselves replace an existing text entry.
+     *   invalidates built coverage/LOD without consuming pending dirtiness. Label texture caches
+     *   are per row and keyed by the formatted text; a color / opacity / font change empties
+     *   the row's cache, a DPR change does not.
      */
     QSGNode *updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData *) override;
 
@@ -165,6 +170,31 @@ private:
     quint64 m_contentRev = 0;
     MapExtent m_extent;
 
+    /*! Scene nodes of one cell row (a MeshFillSublayer). The row's fill and filled contours
+     *  draw under the wireframe (\c under, a child of SceneNodes::cellsUnder), its contour
+     *  lines and their labels above the boundary ring (\c over, a child of cellsOver) and its
+     *  cell value labels last (\c labels, a child of cellLabels). The scene graph owns the
+     *  nodes through the container parents; syncRowNodes() in updatePaintNode creates a
+     *  group per new row and prunes the group of a removed row. */
+    struct CellRowNodes {
+        QSGNode *under = nullptr;
+        QSGGeometryNode *tri = nullptr;     // Pass 1: fill
+        QSGGeometryNode *isoband = nullptr; // Pass 4: filled contours (per-vertex color)
+        QSGNode *over = nullptr;
+        QSGGeometryNode *contour = nullptr; // Pass 3: contour lines
+        QSGNode *contourLabels = nullptr;   // Pass 3b: one texture node per level
+        QSGNode *labels = nullptr;          // Pass 3c: cell value labels
+    };
+    /*! Scene nodes of one edge row (a MeshEdgeSublayer): the unkeyed legacy look draws the
+     *  thin and wide (slope emphasis) wireframe as two flat nodes; a row colored or sized by
+     *  an attribute draws per-vertex colors into \c colored. */
+    struct EdgeRowNodes {
+        QSGNode *group = nullptr;
+        QSGGeometryNode *thin = nullptr;
+        QSGGeometryNode *wide = nullptr;
+        QSGGeometryNode *colored = nullptr;
+    };
+
     /*! Named handles to every child of the scene root, populated when the
      *  root is (re)built in updatePaintNode. Replaces the old positional
      *  nextSibling() re-walk, which silently static_cast a plain QSGNode to
@@ -172,18 +202,20 @@ private:
      *  construction order drifted. m_sceneRoot guards staleness: when the
      *  scene graph hands us a different (or null) root, the whole tree and
      *  these pointers are rebuilt together. Pointers are owned by the scene
-     *  graph via the root's child list — never delete individually. */
+     *  graph via the root's child list — never delete individually.
+     *
+     *  Root child order, fixed whatever the row count (tests index it):
+     *  cellsUnder(0), edgeRows(1), edgeWall(2), edgeBc[0..5](3–8), cellsOver(9),
+     *  vertexRows(10), coupledMark(11), coupledCellFill(12), coupledCellOutline(13),
+     *  gwMark(14), selTri(15), selEdge(16), selVert(17), cellLabels(18). Inside each
+     *  container the rows follow SWMM2DMeshLayer::sublayers() — the first row at the bottom. */
     struct SceneNodes {
-        QSGGeometryNode *tri = nullptr;
-        QSGGeometryNode *isoband = nullptr;
-        QSGGeometryNode *edgeThin = nullptr;
-        QSGGeometryNode *edgeWide = nullptr;
+        QSGNode *cellsUnder = nullptr;       // every cell row's fill + filled contours
+        QSGNode *edgeRows = nullptr;         // every edge row's wireframe
         QSGGeometryNode *edgeWall = nullptr; // boundary Wall edges in the BC Wall color
         QSGGeometryNode *edgeBc[6] = {}; // non-Wall BC types
-        QSGGeometryNode *contour = nullptr;
-        QSGNode *contourLabels = nullptr;
-        QSGNode *cellLabels = nullptr; // Pass 3c: cell value labels (MeshFillStyle::showLabels)
-        QSGGeometryNode *nodeMark = nullptr;
+        QSGNode *cellsOver = nullptr;    // every cell row's contour lines + their labels
+        QSGNode *vertexRows = nullptr;   // every vertex row's markers
         QSGGeometryNode *coupledMark = nullptr;
         QSGGeometryNode *coupledCellFill = nullptr;
         QSGGeometryNode *coupledCellOutline = nullptr;
@@ -191,6 +223,10 @@ private:
         QSGGeometryNode *selTri = nullptr;
         QSGGeometryNode *selEdge = nullptr;
         QSGGeometryNode *selVert = nullptr;
+        QSGNode *cellLabels = nullptr; // every cell row's value labels; last so they read on top
+        QHash<QString, CellRowNodes> cellRows;            ///< by row id
+        QHash<QString, EdgeRowNodes> edgeRowNodes;        ///< by row id
+        QHash<QString, QSGGeometryNode *> vertexRowNodes; ///< by row id
     };
     SceneNodes m_nodes;
     QSGTransformNode *m_sceneRoot = nullptr;
@@ -220,112 +256,83 @@ private:
     QSet<int> m_lastSelEdges;
     QSet<int> m_lastSelTris;
 
-    // ── Isoline-label texture cache ────────────────────────────────────
-    // Keyed by the rendered label string ("12.4", "20.0", …). QSGTexture
-    // ownership is held by us; we delete them in ~SWMM2DMeshQSGRenderer
-    // via deleteLater() because QSGTextures must be released on the
-    // QQuickWindow's render thread. Cached so we don't rasterize the
-    // same level value every frame.
-    mutable QHash<QString, QSGTexture *> m_labelTextureCache;
-    /// Color and opacity the cached label textures were drawn with; a change empties the cache.
-    QString m_labelTextureStyle;
-    // ── Cell-label texture cache (Pass 3c) ─────────────────────────────
-    // Keyed by the label text; drawn with the fill style's label color, font
-    // size, halo and the fill sublayer's opacity (m_cellLabelTextureStyle).
-    mutable QHash<QString, QSGTexture *> m_cellLabelTextureCache;
-    QString m_cellLabelTextureStyle;
+    // ── Per-row caches ───────────────────────────────────────────────────
+    // Everything a cell row's passes compute that is invariant under pan and
+    // zoom, keyed by the row id so a row's edit never recomputes its
+    // neighbors. Entries outlive a root rebuild (the nodes die with the
+    // tree, the caches do not) and go with the row when it is removed.
+    struct CellRowCache {
+        // ── Pass 1 per-triangle fill-color cache ──────────────────────
+        // The ramp branch of Pass 1 computes, for every visible triangle,
+        // a ramp sample × hillshade lighting × alpha blend. The RGB part is
+        // invariant under pan and zoom (it depends on the geometry, the
+        // classification range, the ramp and the hillshade direction), so
+        // it is cached per scene triangle, packed as 0x01RRGGBB (bit 24 marks
+        // a written entry so a black triangle differs from "not computed").
+        // Alpha stays outside the key: the sublayer opacity applies at
+        // upload. The key folds in geomRevision, the style and scheme
+        // revisions, attrRevision (a per-cell edit), the attribute key, the
+        // classification range (the attribute's span, or the elevation span
+        // in elevation mode), the hillshade inputs and the legacy ramp.
+        // Lazy: off-screen triangles stay 0 until they become visible.
+        bool fillValid = false;
+        quint64 fillRev = 0;
+        QByteArray fillAttrKey;
+        double fillZMin = 0.0;
+        double fillZMax = 0.0;
+        double fillAzimuth = 0.0;
+        double fillAltitude = 0.0;
+        double fillZExag = 0.0;
+        double fillShadowFloor = 0.0;
+        double fillStrength = 0.0;
+        RasterColorRamp fillRamp;
+        std::vector<quint32> fillRgb; ///< packed 0x01RRGGBB; 0 = not yet computed
+
+        // ── Contour-geometry caches (Pass 4 bands, Pass 3 lines) ─────
+        // Marching-triangles output depends on the scene triangles, the
+        // anchor (which moves with the mesh, not the view), the contoured
+        // attribute's corner values and the levels. Key: (geomRevision, and
+        // attrRevision for an attribute row), attribute key, value range,
+        // level count, scheme revision (and the smooth / flat choice).
+        quint64 bandRev = 0;
+        QByteArray bandKey;
+        double bandMin = 0.0;
+        double bandMax = 0.0;
+        int bandCount = -1;
+        quint64 bandScheme = 0;
+        bool bandSmooth = true;
+        std::vector<OpenSWMM::Contour::IsoBandPolygon> bands;
+
+        quint64 isoRev = 0;
+        QByteArray isoKey;
+        double isoMin = 0.0;
+        double isoMax = 0.0;
+        int isoLevels = -1;
+        quint64 isoScheme = 0;
+        std::vector<OpenSWMM::Contour::IsoLineSegment> segs;
+
+        // ── Label texture caches (Pass 3b contour labels, 3c cell labels) ──
+        // Keyed by the rendered text; the style string (color, opacity, font,
+        // halo) they were drawn with empties the cache on a change. QSGTexture
+        // ownership is ours: released with deleteLater() because textures must
+        // die on the QQuickWindow's render thread.
+        QHash<QString, QSGTexture *> contourLabelTextures;
+        QString contourLabelStyle;
+        QHash<QString, QSGTexture *> cellLabelTextures;
+        QString cellLabelStyle;
+    };
+    QHash<QString, CellRowCache> m_cellRowCaches;
 
     /**
-     * @brief Call deleteLater on every cached nonnull label texture, then discard cache entries
-     *   immediately.
+     * @brief Call deleteLater on every cached nonnull label texture of every row, then discard
+     *   the cache entries immediately.
      * @note Does not delete label scene nodes, wait for GPU use/deletion, or guarantee the owning
      *   thread processes deferred events. Host coordinates render-resource lifetime when
      *   rebinding/destroying; no model mutation.
      */
     void clearLabelTextureCache();
-
-    // ── Contour-geometry cache ─────────────────────────────────────────
-    // Marching-triangles output (isobands + isolines) is invariant under
-    // pan and zoom — it only depends on the scene-space triangle set, the
-    // anchor (which moves with the mesh, not the view), and the level
-    // counts derived from the band/line styles. Cache it here and reuse
-    // on every paint until any of the key inputs change.
-    //
-    // Cache key: (geomRevision, zMin, zMax, level count).
-    // geomRevision covers the anchor (ox, oy) and the sceneTris vector
-    // since both are rewritten in lockstep inside rebuildSceneGeometry().
-    // zMin/zMax are belt-and-suspenders for the (unlikely) case where the
-    // revision didn't change but z-range did.
-    quint64 m_isobandCacheRev = 0;
-    double m_isobandCacheZMin = 0.0;
-    double m_isobandCacheZMax = 0.0;
-    int m_isobandCacheBands = -1;
-    quint64 m_isobandCacheScheme = 0; ///< Slice US.3 — ClassificationScheme::revision()
-    bool m_isobandCacheSmooth = true; ///< ContourBandStyle::smoothBands() of the cached bands
-    std::vector<OpenSWMM::Contour::IsoBandPolygon> m_cachedBands;
-
-    quint64 m_isolineCacheRev = 0;
-    double m_isolineCacheZMin = 0.0;
-    double m_isolineCacheZMax = 0.0;
-    int m_isolineCacheLevels = -1;
-    quint64 m_isolineCacheScheme = 0; ///< Slice US.3 — ClassificationScheme::revision()
-    std::vector<OpenSWMM::Contour::IsoLineSegment> m_cachedSegs;
-
-    // ── Pass 1 per-triangle fill-color cache ──────────────────────────
-    // The ramp branch of Pass 1 computes, for every visible triangle, an
-    // elevation-ramp sample × hillshade lighting × alpha blend. The RGB
-    // part of that computation is invariant under pan and zoom (it only
-    // depends on the mesh geometry, the elevation range, the ramp, and
-    // the hillshade direction / strength parameters). Cache it here so
-    // zoom interactions and style-edits don't re-run ~15 float ops + a
-    // sqrt per triangle every paint tick.
-    //
-    // Storage is per-scene-triangle (NOT per-visible-triangle), packed as
-    // a quint32 holding the RGB in the low 24 bits. Alpha is intentionally
-    // outside the key — it depends on the active flag and the sublayer
-    // opacity slider, both cheap to apply at upload time.
-    //
-    // Cache key (compared structurally each paint):
-    //   geomRevision   — mesh geometry version from the layer
-    //   zMin / zMax    — elevation range used to normalize zAvg
-    //   azimuth, altitude, zExaggeration, shadowFloor, strength
-    //                  — hillshade lighting inputs
-    //   ramp           — RasterColorRamp; compared structurally (minValue,
-    //                    maxValue, clampMin/Max, interp, stops)
-    //
-    // The flat-fill branch (useRamp=false / no elevation) produces a
-    // constant color for every triangle and is not cached. The flat
-    // branch also doesn't invalidate the cache, so toggling the ramp off
-    // and back on can reuse a still-valid cache if all other inputs
-    // matched.
-    //
-    // Lazy fill: only visible triangles are computed per paint; entries
-    // for off-screen triangles stay at the sentinel 0u until their
-    // triangle becomes visible. Bit 24 is set on every written entry so
-    // a legitimate black triangle (RGB 0,0,0) is still distinguishable
-    // from "not yet computed".
-    //
-    // colorByAttribute (MeshFillStyle) widens two of these fields:
-    //   m_fillCacheRev      also XORs the layer's attrRevision(), so a
-    //                       per-cell Manning's edit invalidates the colors.
-    //   m_fillCacheZMin/Max hold the *classification* range — the attribute's
-    //                       observed span in attribute mode, the elevation
-    //                       span in the historic elevation mode.
-    //   m_fillCacheAttrKey  which attribute the cached colors were built
-    //                       from; switching attributes changes nothing else
-    //                       in the key, so it must be compared on its own.
-    bool m_fillCacheValid = false;
-    quint64 m_fillCacheRev = 0;
-    QByteArray m_fillCacheAttrKey;
-    double m_fillCacheZMin = 0.0;
-    double m_fillCacheZMax = 0.0;
-    double m_fillCacheAzimuth = 0.0;
-    double m_fillCacheAltitude = 0.0;
-    double m_fillCacheZExag = 0.0;
-    double m_fillCacheShadowFloor = 0.0;
-    double m_fillCacheStrength = 0.0;
-    RasterColorRamp m_fillCacheRamp;
-    std::vector<quint32> m_cachedFillRgb; ///< packed 0x01RRGGBB; 0 = not yet computed
+    /** @brief Release one row's label textures (deleteLater) and drop its cache entry. */
+    void dropRowCache(const QString &rowId);
 };
 
 #endif // SWMM2DMESHQSGRENDERER_H

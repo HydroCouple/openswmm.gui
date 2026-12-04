@@ -14,6 +14,7 @@
  * @license   GPL-3.0-or-later
  */
 
+#include <QJsonArray>
 #include <QJsonObject>
 #include <cmath>
 #include <QSignalSpy>
@@ -25,6 +26,7 @@
 #include "render/sublayers/isolinesublayer.h"
 #include "render/sublayers/meshedgesublayer.h"
 #include "render/sublayers/meshfillsublayer.h"
+#include "render/sublayers/meshnodesublayer.h"
 #include "render/sublayers/scalarfillsublayer.h"
 #include "render/sublayers/velocityvectorsublayer.h"
 
@@ -119,8 +121,13 @@ private slots:
     void meshFill_default_names_terrain_ramp();
     /** @brief The pre-catalog JSON key still loads; an unknown key falls back to elevation. */
     void meshFill_legacyJsonKeyLoads();
-    /** @brief Switching attribute A -> B -> A restores A's classes, palette and overrides. */
-    void meshFill_switchRestoresRememberedStyle();
+    /** @brief The display toggles and the embedded band / isoline styles round-trip; a child
+     *  edit bumps the row's revision and emits styleChanged once. */
+    void meshFill_togglesAndEmbeddedStylesRoundTrip();
+    /** @brief A pre-rows style file (no toggles) shows the fill only. */
+    void meshFill_legacyJsonWithoutTogglesDrawsFillOnly();
+    /** @brief Row display names list the attribute and the displays shown. */
+    void displayName_listsShownDisplays();
     /** @brief Category color/label overrides and hidden categories round-trip and resolve. */
     void meshFill_categoryOverridesAndHidden();
     /** @brief Categorical legend rows follow the present categories, labels and hidden set. */
@@ -164,6 +171,14 @@ private slots:
      *
      */
     void meshEdge_classification_isEditableGridLeaf();
+    /** @brief Edge color-by / width-by keys round-trip; an empty key keeps the legacy look;
+     *  unknown or categorical width keys are dropped. */
+    void meshEdge_attributeKeysRoundTrip_legacyLookWhenEmpty();
+    /** @brief Vertex color-by / size-by keys round-trip; a pre-rows file loads uniform. */
+    void meshNode_attributeKeysRoundTrip();
+    /** @brief The attribute block keeps the JSON keys saved fills already carry, on all three
+     *  row styles. */
+    void attributeStyle_categoryJsonKeysUnchanged();
 
     // VelocityVector (dynamic)
     /**
@@ -306,15 +321,11 @@ void Test2DSublayers::meshFill_json_roundTrip()
     a.setFillColor(QColor(123, 45, 67, 200));
     a.setHillshadeStrength(0.7);
     a.setUseElevationRamp(false);
-    // A categorical attribute with overrides, then a numeric one with labels on:
-    // both bundles must survive the trip (the active one top-level, the other
-    // under "perAttribute").
     a.setColorByAttributeKey("tag");
     a.setCategoryPalette(QStringLiteral("Plotly"));
     a.setCategoryColor(1, QColor(1, 2, 3));
     a.setCategoryLabel(1, QStringLiteral("Lawn"));
     a.setCategoryHidden(2, true);
-    a.setColorByAttributeKey("mannings");
     a.setShowLabels(true);
     a.setLabelDecimals(4);
     a.setLabelFontPt(12);
@@ -327,21 +338,21 @@ void Test2DSublayers::meshFill_json_roundTrip()
     QCOMPARE(b.fillColor(), QColor(123, 45, 67, 200));
     QCOMPARE(b.hillshadeStrength(), 0.7);
     QCOMPARE(b.useElevationRamp(), false);
-    QCOMPARE(b.colorByAttributeKey(), QByteArray("mannings"));
+    QCOMPARE(b.colorByAttributeKey(), QByteArray("tag"));
     QCOMPARE(b.noDataColor(), QColor(4, 5, 6, 7));
     QVERIFY(b.showLabels());
     QCOMPARE(b.labelDecimals(), 4);
     QCOMPARE(b.labelFontPt(), 12);
     QCOMPARE(b.labelColor(), QColor(9, 8, 7));
     QVERIFY(!b.labelHalo());
-    QVERIFY(b.rememberedAttributeKeys().contains(QByteArray("tag")));
-
-    b.setColorByAttributeKey("tag");
     QCOMPARE(b.categoryPalette(), QStringLiteral("Plotly"));
     QCOMPARE(b.categoryColorOverride(1), QColor(1, 2, 3));
     QCOMPARE(b.categoryLabel(1, QStringLiteral("x")), QStringLiteral("Lawn"));
     QVERIFY(!b.categoryVisible(2));
     QVERIFY(b.categoryVisible(1));
+    // A row is one attribute: the remembered-per-attribute bundles of the single-fill design
+    // are gone, so nothing is written under "perAttribute".
+    QVERIFY(!a.toJson().contains(QStringLiteral("perAttribute")));
 }
 
 void Test2DSublayers::meshFill_legacyJsonKeyLoads()
@@ -360,52 +371,104 @@ void Test2DSublayers::meshFill_legacyJsonKeyLoads()
     QCOMPARE(st.colorByAttributeKey(), QByteArray("elevation"));
     QVERIFY(st.colorsByElevation());
 
-    // The elevation default keeps the Terrain ramp; a numeric attribute starts on Viridis.
+    // The elevation default keeps the Terrain ramp; the key alone never swaps the scheme (a row
+    // is created for one attribute, and the layer installs that attribute's defaults).
     QCOMPARE(st.scheme().rampName(), QStringLiteral("Terrain"));
     st.setColorByAttributeKey("mannings");
-    QCOMPARE(st.scheme().rampName(), QStringLiteral("Viridis"));
+    QCOMPARE(st.scheme().rampName(), QStringLiteral("Terrain"));
+    // An empty key is refused: a cell row always colors by something.
+    st.setColorByAttributeKey(QByteArray());
+    QCOMPARE(st.colorByAttributeKey(), QByteArray("mannings"));
+    // The embedded contour styles follow the row's attribute.
+    QCOMPARE(st.bandStyle()->attribute(), QStringLiteral("mannings"));
+    QCOMPARE(st.isolineStyle()->attribute(), QStringLiteral("mannings"));
 }
 
-void Test2DSublayers::meshFill_switchRestoresRememberedStyle()
+void Test2DSublayers::meshFill_togglesAndEmbeddedStylesRoundTrip()
 {
-    MeshFillStyle st;
-    const quint64 rev0 = st.revision();
-    st.setColorByAttributeKey("mannings");
-    QVERIFY(st.revision() > rev0);
-    auto sc = st.scheme();
-    sc.setMode(ClassificationScheme::ClassMode::Classified);
-    sc.setClassCount(7);
-    sc.setUseCustomRange(true);
-    sc.setRangeMin(.01);
-    sc.setRangeMax(.09);
-    st.setScheme(sc);
-    st.setShowLabels(true);
+    MeshFillStyle a;
+    QVERIFY(a.fill());
+    QVERIFY(!a.filledContours());
+    QVERIFY(!a.isolines());
+    QVERIFY(a.bandStyle() && a.isolineStyle());
+    // The embedded styles contour the row's attribute: bed elevation by default.
+    QCOMPARE(a.bandStyle()->attribute(), QStringLiteral("elevation"));
+    QCOMPARE(a.isolineStyle()->attribute(), QStringLiteral("elevation"));
+    const quint64 rev0 = a.revision();
+    a.setFill(false);
+    a.setFilledContours(true);
+    a.setIsolines(true);
+    a.bandStyle()->setBandCount(9);
+    a.isolineStyle()->setLineWidthPx(2.5);
+    QVERIFY(a.revision() > rev0 + 3); // the two child edits bumped the row's revision too
+    QVERIFY(a.anyDisplay());
 
-    st.setColorByAttributeKey("infil.method");
-    QVERIFY(st.colorsByCategory());
-    st.setCategoryColor(0, QColor(10, 20, 30));
-    st.setCategoryHidden(1, true);
-    // Label settings carry over to the new attribute's default bundle.
-    QVERIFY(st.showLabels());
+    MeshFillStyle b;
+    b.fromJson(a.toJson());
+    QVERIFY(!b.fill());
+    QVERIFY(b.filledContours());
+    QVERIFY(b.isolines());
+    QCOMPARE(b.bandStyle()->bandCount(), 9);
+    QCOMPARE(b.isolineStyle()->lineWidthPx(), 2.5);
 
-    st.setColorByAttributeKey("mannings");
-    QCOMPARE(st.scheme().mode(), ClassificationScheme::ClassMode::Classified);
-    QCOMPARE(st.scheme().classCount(), 7);
-    QVERIFY(st.scheme().useCustomRange());
-    QCOMPARE(st.scheme().rangeMax(), .09);
-    QVERIFY(st.categoryColors().isEmpty());
-    QVERIFY(st.hiddenCategories().isEmpty());
+    // A child edit emits the row's styleChanged exactly once.
+    QSignalSpy spy(&b, &SublayerStyle::styleChanged);
+    b.isolineStyle()->setLineWidthPx(3.0);
+    QCOMPARE(spy.count(), 1);
 
-    st.setColorByAttributeKey("infil.method");
-    QCOMPARE(st.categoryColorOverride(0), QColor(10, 20, 30));
-    QVERIFY(!st.categoryVisible(1));
+    // The toggles are editable properties (the style dialog's grid and the rule adapters).
+    QVERIFY(b.setProperty("filledContours", false));
+    QVERIFY(!b.filledContours());
+}
 
-    // Same key again: no churn.
-    const quint64 rev1 = st.revision();
-    st.setColorByAttributeKey("infil.method");
-    QCOMPARE(st.revision(), rev1);
-    st.setColorByAttributeKey(QByteArray());
-    QCOMPARE(st.colorByAttributeKey(), QByteArray("infil.method"));
+void Test2DSublayers::meshFill_legacyJsonWithoutTogglesDrawsFillOnly()
+{
+    QJsonObject legacy; // a pre-rows file: colors and attribute only
+    legacy.insert(QStringLiteral("fillColor"), QStringLiteral("#ff112233"));
+    legacy.insert(QStringLiteral("colorByAttribute"), QStringLiteral("mannings"));
+    MeshFillStyle fresh;
+    fresh.fromJson(legacy);
+    QCOMPARE(fresh.fillColor(), QColor(0x11, 0x22, 0x33));
+    QCOMPARE(fresh.colorByAttributeKey(), QByteArray("mannings"));
+    QVERIFY(fresh.fill());
+    QVERIFY(!fresh.filledContours());
+    QVERIFY(!fresh.isolines());
+    QCOMPARE(fresh.bandStyle()->attribute(), QStringLiteral("mannings"));
+}
+
+void Test2DSublayers::displayName_listsShownDisplays()
+{
+    MeshFillSublayer s(QStringLiteral("mesh.fill"));
+    auto *st = s.fillStyle();
+    const QString elevation = OpenSWMM::Render::meshCellAttribute("elevation")->label;
+    QCOMPARE(s.displayName(), elevation); // a plain fill keeps the bare attribute label
+    st->setIsolines(true);
+    QVERIFY(s.displayName().startsWith(elevation));
+    QVERIFY(s.displayName().contains(QStringLiteral("contours")));
+    QVERIFY(s.displayName().contains(QStringLiteral("fill")));
+    st->setFill(false);
+    QVERIFY(!s.displayName().contains(QStringLiteral("fill")));
+    st->setColorByAttributeKey("mannings");
+    QVERIFY(s.displayName().startsWith(OpenSWMM::Render::meshCellAttribute("mannings")->label));
+    AttributeLegendInputs in;
+    in.depthUnitLabel = QStringLiteral("ft");
+    st->setColorByAttributeKey("elevation");
+    s.setLegendInputs(in);
+    QVERIFY(s.displayName().contains(QStringLiteral("[ft]"))); // length-valued attributes
+
+    MeshEdgeSublayer e(QStringLiteral("mesh.edges"));
+    QCOMPARE(e.displayName(), QStringLiteral("Mesh Edges"));
+    e.edgeStyle()->setColorByAttributeKey("conveyance");
+    QVERIFY(e.displayName().contains(QStringLiteral("Conveyance")));
+    e.edgeStyle()->setWidthByAttributeKey("Length");
+    QVERIFY(e.displayName().contains(QStringLiteral("width by")));
+
+    MeshNodeSublayer n(QStringLiteral("mesh.vertices"));
+    QCOMPARE(n.displayName(), QStringLiteral("Mesh Vertices"));
+    n.nodeStyle()->setColorByAttributeKey("tag");
+    QVERIFY(n.displayName().contains(QStringLiteral("Tag")));
+    n.nodeStyle()->setSizeByAttributeKey("couplingCd");
+    QVERIFY(n.displayName().contains(QStringLiteral("size by")));
 }
 
 void Test2DSublayers::meshFill_categoryOverridesAndHidden()
@@ -445,9 +508,11 @@ void Test2DSublayers::meshFill_categoryLegendRows()
     MeshFillSublayer s(QStringLiteral("m"));
     auto *st = s.fillStyle();
     st->setColorByAttributeKey("tag");
-    s.setCategoryNames({QStringLiteral("LAWN"), QStringLiteral("PAD"), QStringLiteral("ROOF")});
-    s.setCategoriesPresent({0, 2});
-    s.setAttributeHasData(true);
+    AttributeLegendInputs in;
+    in.names = {QStringLiteral("LAWN"), QStringLiteral("PAD"), QStringLiteral("ROOF")};
+    in.present = {0, 2};
+    in.hasData = true;
+    s.setLegendInputs(in);
     st->setCategoryLabel(2, QStringLiteral("Rooftops"));
 
     auto rows = s.legendSymbolItems();
@@ -573,6 +638,135 @@ void Test2DSublayers::meshEdge_classification_isEditableGridLeaf()
              "classification value cell is not editable — the delegate's "
              "ClassificationScheme editor creator can never fire");
     QCOMPARE(valueIdx.data(Qt::EditRole).metaType().id(), qMetaTypeId<ClassificationScheme>());
+}
+
+void Test2DSublayers::meshEdge_attributeKeysRoundTrip_legacyLookWhenEmpty()
+{
+    MeshEdgeStyle a;
+    QVERIFY(!a.colorsByAttribute()); // the legacy wireframe: uniform color + slope emphasis
+    QVERIFY(a.useSlopeDrivenWidth());
+    a.setColorByAttributeKey("bcType");
+    QVERIFY(a.colorsByCategory());
+    a.setCategoryColor(2, QColor(7, 7, 7));
+    a.setWidthByAttributeKey("Length");
+    a.setWidthMinPx(0.8);
+    a.setWidthMaxPx(4.5);
+    a.setNoDataColor(QColor(1, 1, 1, 1));
+
+    MeshEdgeStyle b;
+    b.fromJson(a.toJson());
+    QCOMPARE(b.colorByAttributeKey(), QByteArray("bcType"));
+    QCOMPARE(b.categoryColorOverride(2), QColor(7, 7, 7));
+    QCOMPARE(b.widthByAttributeKey(), QByteArray("Length"));
+    QCOMPARE(b.widthMinPx(), 0.8);
+    QCOMPARE(b.widthMaxPx(), 4.5);
+    QCOMPARE(b.noDataColor(), QColor(1, 1, 1, 1));
+    // The legacy fields still travel beside the attribute block.
+    QCOMPARE(b.slopeBreak(), a.slopeBreak());
+
+    // Unknown keys are dropped on load (a removed column): the row falls back to the uniform
+    // look; a categorical key is not a width.
+    QJsonObject j = a.toJson();
+    j.insert(QStringLiteral("colorByAttribute"), QStringLiteral("no.such"));
+    j.insert(QStringLiteral("widthByAttribute"), QStringLiteral("bcType"));
+    MeshEdgeStyle c;
+    c.fromJson(j);
+    QVERIFY(!c.colorsByAttribute());
+    QVERIFY(c.widthByAttributeKey().isEmpty());
+    c.setWidthByAttributeKey("segment");
+    QVERIFY(c.widthByAttributeKey().isEmpty());
+    // Every setter bumps the revision the renderer caches on.
+    const quint64 rev = c.revision();
+    c.setColor(QColor(1, 2, 3));
+    QVERIFY(c.revision() > rev);
+
+    // Leaving the uniform look drops the slope-split scheme (a manual two-class split over
+    // [0,1]) for the attribute default, so a numeric row classifies its own range; returning
+    // to it reseeds the split.
+    MeshEdgeStyle d;
+    QCOMPARE(d.scheme().method(), BinMethod::Manual);
+    QVERIFY(d.scheme().useCustomRange());
+    d.setColorByAttributeKey("Length");
+    QCOMPARE(d.scheme().method(), BinMethod::EqualInterval);
+    QVERIFY(!d.scheme().useCustomRange());
+    d.setColorByAttributeKey("conveyance");
+    QCOMPARE(d.scheme().method(), BinMethod::EqualInterval);
+    d.setColorByAttributeKey(QByteArray());
+    QCOMPARE(d.scheme().method(), BinMethod::Manual);
+    QCOMPARE(d.scheme().classCount(), 2);
+}
+
+void Test2DSublayers::meshNode_attributeKeysRoundTrip()
+{
+    MeshNodeStyle a;
+    QVERIFY(!a.colorsByAttribute());
+    QCOMPARE(a.scheme().rampName(), QStringLiteral("Viridis"));
+    a.setColorByAttributeKey("couplingCd");
+    QVERIFY(!a.colorsByCategory());
+    ClassificationScheme sc = a.scheme();
+    sc.setClassCount(7);
+    sc.setMode(ClassificationScheme::ClassMode::Classified);
+    a.setScheme(sc);
+    a.setSizeByAttributeKey("z");
+    a.setSizeMinPx(1.5);
+    a.setSizeMaxPx(12.0);
+
+    MeshNodeStyle b;
+    b.fromJson(a.toJson());
+    QCOMPARE(b.colorByAttributeKey(), QByteArray("couplingCd"));
+    QCOMPARE(b.scheme().classCount(), 7);
+    QCOMPARE(b.scheme().mode(), ClassificationScheme::ClassMode::Classified);
+    QCOMPARE(b.sizeByAttributeKey(), QByteArray("z"));
+    QCOMPARE(b.sizeMinPx(), 1.5);
+    QCOMPARE(b.sizeMaxPx(), 12.0);
+
+    // A pre-rows vertex style (no classification, no key) loads as the uniform marker.
+    QJsonObject legacy;
+    legacy.insert(QStringLiteral("markerSizePx"), 4.0);
+    MeshNodeStyle c;
+    c.fromJson(legacy);
+    QVERIFY(!c.colorsByAttribute());
+    QCOMPARE(c.markerSizePx(), 4.0);
+    QCOMPARE(c.scheme().rampName(), QStringLiteral("Viridis"));
+
+    // Categorical rows list their legend by present value with marker swatches.
+    MeshNodeSublayer sub(QStringLiteral("v"));
+    sub.nodeStyle()->setColorByAttributeKey("tag");
+    AttributeLegendInputs in;
+    in.names = {QStringLiteral("A"), QStringLiteral("B")};
+    in.present = {0, 1};
+    sub.setLegendInputs(in);
+    const auto rows = sub.legendSymbolItems();
+    QCOMPARE(rows.size(), 2);
+    QCOMPARE(rows[1].label, QStringLiteral("B"));
+    QCOMPARE(rows[0].symbol.layers.first().kind, SymbolLayerKind::SimpleMarker);
+}
+
+void Test2DSublayers::attributeStyle_categoryJsonKeysUnchanged()
+{
+    // Saved fills keep loading: the attribute block writes the keys the single-fill design did.
+    MeshFillStyle st;
+    st.setColorByAttributeKey("tag");
+    st.setCategoryColor(1, QColor(1, 2, 3));
+    st.setCategoryLabel(1, QStringLiteral("Lawn"));
+    st.setCategoryHidden(2, true);
+    const QJsonObject j = st.toJson();
+    for (const char *key : {"colorByAttribute", "classification", "noDataColor", "categoryPalette",
+                            "categoryColors", "categoryLabels", "hiddenCategories"})
+        QVERIFY2(j.contains(QLatin1String(key)), key);
+    QCOMPARE(
+        j.value(QStringLiteral("categoryColors")).toObject().value(QStringLiteral("1")).toString(),
+        QColor(1, 2, 3).name(QColor::HexArgb));
+    QCOMPARE(j.value(QStringLiteral("hiddenCategories")).toArray().first().toInt(), 2);
+    // Edge and vertex styles share the block.
+    MeshEdgeStyle e;
+    e.setColorByAttributeKey("group");
+    e.setCategoryHidden(0, true);
+    QVERIFY(e.toJson().contains(QStringLiteral("hiddenCategories")));
+    QCOMPARE(e.toJson().value(QStringLiteral("colorByAttribute")).toString(),
+             QStringLiteral("group"));
+    MeshNodeStyle n;
+    QVERIFY(n.toJson().contains(QStringLiteral("classification")));
 }
 
 // ── VelocityVector ──────────────────────────────────────────────────────

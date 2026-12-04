@@ -17,6 +17,9 @@
 #include "ui/dialogs/labelstab.h"
 #include "ui/widgets/colorbutton.h"
 #include <QLineEdit>
+#include "layers/swmm2dmeshlayer.h"
+#include "mesh/meshresult.h"
+#include "render/sublayers/meshfillsublayer.h"
 #include "render/sublayers/resultscalarsublayer.h"
 #include "ui/dialogs/ilayerstylesubject.h"
 #include "ui/dialogs/swmm2dresultsstylepanel.h"
@@ -253,6 +256,31 @@ private slots:
         QVERIFY(sub);
         dialog.reject();
         QCOMPARE(layer.sublayers().size(), before);
+        QCOMPARE(undo.count(), 0);
+    }
+    /**
+     *
+     * @brief Require rejecting a dialog after adding a mesh row (a cell attribute checked in the
+     * mesh panel) and editing its style to restore the original row count without undo entries,
+     * as for a results row.
+     *
+     */
+    void meshRowCancelRestoresStructure()
+    {
+        SWMM2DMeshLayer layer(mesh::MeshResult{});
+        QUndoStack undo;
+        const int before = layer.sublayers().size();
+        LayerStyleDialog dialog(&layer, {}, nullptr, &undo);
+        auto *row = layer.addCellSublayer("mannings");
+        QVERIFY(row);
+        row->fillStyle()->setFill(false);
+        row->fillStyle()->setIsolines(true);
+        layer.meshFillSublayer()->fillStyle()->setFilledContours(true);
+        dialog.reject();
+        QCOMPARE(layer.sublayers().size(), before);
+        QVERIFY(!OpenSWMM::Render::ISublayerHost::findSublayer(layer, QStringLiteral("mesh.fill"))
+                     ->isVisible() ||
+                !layer.meshFillSublayer()->fillStyle()->filledContours());
         QCOMPARE(undo.count(), 0);
     }
     /**

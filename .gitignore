@@ -156,6 +156,9 @@ Testing/
 tests/gui/data/output_simstatus2derr/
 tests/gui/data/output_meshattributeassign/
 tests/gui/data/output_meshcellstyling/
+tests/gui/data/output_meshattributeproviders/
+tests/gui/data/output_meshrows/
+tests/gui/data/output_meshrowrendering/
 tests/gui/data/profile_crown_out/
 tests/gui/data/typed_selection_fixture.oswp
 tests/gui/data/typed_selection_fixture.out

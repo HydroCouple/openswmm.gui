@@ -162,6 +162,11 @@ private slots:
      * @brief Reset/rebuild the complete legend cache after layer, renderer, sublayer or override changes.
      */
     void onLayerRepaintRequested(); // any layer's renderer state shifted
+    /**
+     * @brief Subscribe the rows a sublayer host added at run time (mesh and 2D results rows), then
+     * read the legend fresh.
+     */
+    void onLayerChildrenChanged();
 
 private:
     // Internal nodes: layer headers (top-level) + item rows (one per
@@ -227,6 +232,11 @@ private:
      * @param[in] layer Borrowed layer tracked in QPointers for later disconnection; null is ignored. Unique connections avoid duplicate slot subscriptions.
      */
     void connectLayer(OpenSWMMVisLayer *layer);
+    /**
+     * @brief Subscribe to the invalidated() signal of every sublayer of @p layer not yet tracked.
+     * @param[in] layer Borrowed layer; one that is not a sublayer host, or null, is ignored.
+     */
+    void connectSublayers(OpenSWMMVisLayer *layer);
     /**
      * @brief Disconnect tracked layer/sublayer-to-model subscriptions and clear the tracked pointer lists.
      * @note Does not disconnect the canvas or overlay-style subscriptions and never deletes any layer.

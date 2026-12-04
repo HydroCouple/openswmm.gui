@@ -30,6 +30,7 @@
 #include "mesh/meshresult.h"
 #include "mesh/meshedgebc.h"
 #include "render/isublayerhost.h"
+#include "render/meshattributes.h"
 
 #include <QByteArray>
 #include <QColor>
@@ -45,6 +46,7 @@
 
 #include <ogr_spatialref.h>
 
+#include <map>
 #include <memory>
 
 class QGraphicsScene;
@@ -61,8 +63,6 @@ struct RuleStyleBinding;
 class MeshFillSublayer;
 class MeshEdgeSublayer;
 class MeshNodeSublayer;
-class ContourBandSublayer;
-class IsolineSublayer;
 class MeshBcSublayer;
 class CoupledNodeSublayer;
 class CoupledCellSublayer;
@@ -1044,41 +1044,67 @@ public:
      */
     bool moveSublayer(int from, int to) override;
 
-    /**
-     * @return Borrowed layer-owned decoration sublayer created at construction. Its mutable style/visibility emits invalidation forwarded into repaint; callers must not delete it or outlive the layer.
-     */
-    [[nodiscard]] OpenSWMM::Render::MeshFillSublayer *meshFillSublayer() const
-    {
-        return m_meshFillSublayer;
-    }
-    /**
-     * @return Borrowed layer-owned decoration sublayer created at construction. Its mutable style/visibility emits invalidation forwarded into repaint; callers must not delete it or outlive the layer.
-     */
-    [[nodiscard]] OpenSWMM::Render::MeshEdgeSublayer *meshEdgeSublayer() const
-    {
-        return m_meshEdgeSublayer;
-    }
-    /**
-     * @return Borrowed layer-owned decoration sublayer created at construction. Its mutable style/visibility emits invalidation forwarded into repaint; callers must not delete it or outlive the layer.
-     */
-    [[nodiscard]] OpenSWMM::Render::MeshNodeSublayer *meshNodeSublayer() const
-    {
-        return m_meshNodeSublayer;
-    }
-    /**
-     * @return Borrowed layer-owned decoration sublayer created at construction. Its mutable style/visibility emits invalidation forwarded into repaint; callers must not delete it or outlive the layer.
-     */
-    [[nodiscard]] OpenSWMM::Render::ContourBandSublayer *contourBandSublayer() const
-    {
-        return m_contourBandSublayer;
-    }
-    /**
-     * @return Borrowed layer-owned decoration sublayer created at construction. Its mutable style/visibility emits invalidation forwarded into repaint; callers must not delete it or outlive the layer.
-     */
-    [[nodiscard]] OpenSWMM::Render::IsolineSublayer *isolineSublayer() const
-    {
-        return m_isolineSublayer;
-    }
+    // ----- Style rows (workplans/MESH_STYLE_ROWS_2026-12-03.md, Phase 3) ------
+    // The mesh draws any number of cell / edge / vertex rows, each one attribute with its own
+    // style, visibility and opacity (the 2D results idiom). The first row of each kind keeps
+    // the legacy id ("mesh.fill" / "mesh.edges" / "mesh.vertices"); rows added later get
+    // "mesh.cell.<uuid>" / "mesh.edge.<uuid>" / "mesh.vertex.<uuid>". Boundary conditions,
+    // coupled nodes, coupled cells and groundwater markers stay fixed rows.
+
+    /** @brief The first cell row in paint order (historically the one Cell Fill).
+     * @return Borrowed layer-owned row, or nullptr once every cell row was removed. */
+    [[nodiscard]] OpenSWMM::Render::MeshFillSublayer *meshFillSublayer() const;
+    /** @brief The first edge row in paint order (historically the one wireframe).
+     * @return Borrowed layer-owned row, or nullptr once every edge row was removed. */
+    [[nodiscard]] OpenSWMM::Render::MeshEdgeSublayer *meshEdgeSublayer() const;
+    /** @brief The first vertex row in paint order (historically the one marker row).
+     * @return Borrowed layer-owned row, or nullptr once every vertex row was removed. */
+    [[nodiscard]] OpenSWMM::Render::MeshNodeSublayer *meshNodeSublayer() const;
+    /** @return Every cell row in paint order (bottom-up). */
+    [[nodiscard]] QList<OpenSWMM::Render::MeshFillSublayer *> cellRows() const;
+    /** @return Every edge row in paint order (bottom-up). */
+    [[nodiscard]] QList<OpenSWMM::Render::MeshEdgeSublayer *> edgeRows() const;
+    /** @return Every vertex row in paint order (bottom-up). */
+    [[nodiscard]] QList<OpenSWMM::Render::MeshNodeSublayer *> vertexRows() const;
+
+    /** @brief Add a cell row colored by one cell attribute, on top of the Cells group.
+     * @param[in] key Cell attribute key (meshCellAttributes()); unknown keys fall back to the
+     *   bed elevation. A numeric key other than the elevation starts with a continuous Viridis
+     *   ramp instead of the elevation's Terrain ramp.
+     * @param[in] id Row id; empty generates "mesh.cell.<uuid>".
+     * @return The new row, or nullptr when a sublayer with that id already exists. Emits
+     *   meshSublayersChanged(), childrenChanged() and repaintRequested(). */
+    OpenSWMM::Render::MeshFillSublayer *addCellSublayer(const QByteArray &key,
+                                                        const QString &id = {});
+    /** @brief Add an edge row colored by one edge attribute, on top of the Edges group.
+     * @param[in] key Edge attribute key (meshEdgeAttributes()); empty draws the uniform
+     *   wireframe look.
+     * @param[in] id Row id; empty generates "mesh.edge.<uuid>".
+     * @return The new row, or nullptr when a sublayer with that id already exists. */
+    OpenSWMM::Render::MeshEdgeSublayer *addEdgeSublayer(const QByteArray &key,
+                                                        const QString &id = {});
+    /** @brief Add a vertex row colored by one vertex attribute, on top of the Vertices group.
+     * @param[in] key Vertex attribute key (meshVertexAttributes()); empty draws uniform markers.
+     * @param[in] id Row id; empty generates "mesh.vertex.<uuid>".
+     * @return The new row, or nullptr when a sublayer with that id already exists. */
+    OpenSWMM::Render::MeshNodeSublayer *addVertexSublayer(const QByteArray &key,
+                                                          const QString &id = {});
+    /** @brief Remove a cell / edge / vertex row (the legacy first rows included).
+     * @param[in] id Row id.
+     * @return False for an unknown id or one of the fixed rows (boundary conditions, coupled
+     *   nodes, coupled cells, groundwater markers). Emits the three add signals on success. */
+    bool removeMeshSublayer(const QString &id);
+
+    /** @return The tree headings: Vertices, Edges, Cells (tree top-down = paint top-down). */
+    [[nodiscard]] QStringList sublayerGroups() const override;
+    /** @param sublayer Borrowed sublayer of this layer.
+     * @return Its heading index by row kind, -1 for the fixed rows. */
+    [[nodiscard]] int sublayerGroup(const OpenSWMM::Render::ISublayer *sublayer) const override;
+    /** @brief Recreate the saved cell / edge / vertex rows before the id-based restore, and
+     *  drop rows a snapshot saved with the row marker does not list.
+     * @param[in] j Full sublayer snapshot passed to ISublayerHost::loadSublayersFromJson(). */
+    void prepareSublayersJsonLoad(const QJsonObject &j) override;
+
     /**
      * @return Borrowed layer-owned decoration sublayer created at construction. Its mutable style/visibility emits invalidation forwarded into repaint; callers must not delete it or outlive the layer.
      */
@@ -1196,11 +1222,10 @@ public:
      *  skips degenerate triangles, so it is not the mesh triangle order).
      *  NaN marks an unset attribute. Cached; recomputed when the mesh
      *  geometry or attribute revision moves. Empty for an unknown key.
-     * @param[in] key A render/meshcellattributes.h catalog key: a registry parameter, a
+     * @param[in] key A render/meshattributes.h catalog key: a registry parameter, a
      *            derived cell-table column (Area, Vertices, coupledCount) or a collected
      *            category (tag, ownerSource, infilOrigin, infilDestination).
-     * @return Borrowed single-slot cache parallel to display fan triangles; quad cell values repeat twice. Unknown key empty, missing numeric values retained as NaN/other registry sentinel; range cache considers finite double originals before float narrowing.
-     * @note Recomputed on key/geometry/attribute revision and can resolve inherited/ownership values. A later different-key call overwrites the same buffer; copy if retaining independently. No locking/notifications.
+     * @return Borrowed cached vector parallel to the display fan triangles (a quad's value repeats twice); empty for an unknown key, NaN for a missing value. The entry stays valid while other keys are read; it is rebuilt when the geometry or attribute revision moves.
      */
     [[nodiscard]] const QVector<float> &cellAttributeValues(const QByteArray &key) const;
 
@@ -1209,7 +1234,7 @@ public:
     [[nodiscard]] QStringList cellTagCategories() const;
 
     /*! \brief Default names of the categories of a CATEGORICAL fill attribute (a
-     *  render/meshcellattributes.h catalog key): a registry enumeration's labels in value
+     *  render/meshattributes.h catalog key): a registry enumeration's labels in value
      *  order (value - spec.min), or the distinct texts present in the mesh, sorted, for the
      *  collected columns (tag, ownership source, infiltration assignment/destination;
      *  Vertices is the fixed pair Triangle, Quad). cellAttributeValues() holds the index
@@ -1235,6 +1260,48 @@ public:
      * @return True if any finite registry value exists among current fan cells, false with outputs unchanged otherwise. Primes/changes the single-slot attribute cache but emits nothing.
      */
     [[nodiscard]] bool cellAttributeRange(const QByteArray &key, double *vMin, double *vMax) const;
+
+    /*! \brief The value of \p key at the three corners of every scene triangle (parallel to
+     *  m_sceneTris, three floats per entry): each mesh vertex takes the area-weighted mean of
+     *  the finite values of its incident cells (NaN where none), so a per-cell field can be
+     *  contoured like elevation. Cached with the key. Empty for an unknown key or no data.
+     *  Elevation rows keep the triangles' own z0/z1/z2 (exact vertex values). */
+    [[nodiscard]] const QVector<float> &cellAttributeCornerValues(const QByteArray &key) const;
+
+    /*! \brief Strided finite sample of the per-vertex averages behind
+     *  cellAttributeCornerValues() — one value per mesh vertex, like elevationSamples() — for
+     *  data-driven contour levels. */
+    [[nodiscard]] QVector<double> cellAttributeCornerSamples(const QByteArray &key,
+                                                             int maxSamples = 200000) const;
+
+    // ----- Per-edge and per-vertex attributes (edge / vertex style rows) ----
+
+    /*! \brief The value of a render/meshattributes.h edge key for every entry of m_sceneEdges
+     *  (the deduplicated wireframe order): Length, terrainSlope, Boundary (0 = interior,
+     *  1 = boundary), the boundary-condition fields read through the edge's BC slot, and the
+     *  collected categories segment, tseries, curve and group (index into
+     *  edgeAttributeCategoryNames()). A BC field reads NaN on an edge whose type does not use it
+     *  (head: stage types; slope: Normal Depth; flow: flow types; tseries: TS types; curve:
+     *  Rating Curve; wallDrag: walls). Cached per key; empty for an unknown key. */
+    [[nodiscard]] const QVector<float> &edgeAttributeValues(const QByteArray &key) const;
+    /*! \brief Names of a categorical edge key's values (index = stored value); empty otherwise. */
+    [[nodiscard]] QStringList edgeAttributeCategoryNames(const QByteArray &key) const;
+    /*! \brief Strided finite sample of edgeAttributeValues(). */
+    [[nodiscard]] QVector<double> edgeAttributeSamples(const QByteArray &key,
+                                                       int maxSamples = 200000) const;
+    /*! \brief Observed finite [min, max] of an edge key; false (outputs untouched) without data. */
+    [[nodiscard]] bool edgeAttributeRange(const QByteArray &key, double *vMin, double *vMax) const;
+
+    /*! \brief The value of a render/meshattributes.h vertex key for every entry of m_sceneNodes
+     *  (parallel to the mesh vertices): z, Marker (category, the distinct marker numbers), tag
+     *  and coupledNode (collected categories), couplingCd and couplingArea (NaN on an uncoupled
+     *  vertex). Cached per key; empty for an unknown key. */
+    [[nodiscard]] const QVector<float> &vertexAttributeValues(const QByteArray &key) const;
+    [[nodiscard]] QStringList vertexAttributeCategoryNames(const QByteArray &key) const;
+    [[nodiscard]] QVector<double> vertexAttributeSamples(const QByteArray &key,
+                                                         int maxSamples = 200000) const;
+    [[nodiscard]] bool vertexAttributeRange(const QByteArray &key, double *vMin,
+                                            double *vMax) const;
 
     // ----- OpenSWMMVisLayer interface ----------------------------------------
 
@@ -1450,6 +1517,10 @@ signals:
      */
     void rendererChanged();
 
+    /*! \brief A cell / edge / vertex row was added or removed (addCellSublayer() and friends,
+     *  removeMeshSublayer(), a snapshot load). childrenChanged() follows for the layer tree. */
+    void meshSublayersChanged();
+
 private:
     QPointer<::SWMMModelLayer> m_infiltrationModel;
     QMetaObject::Connection m_ownerClosing, m_ownerEdited;
@@ -1593,16 +1664,32 @@ private:
     mutable quint64 m_bcSceneEdgesBcRev = ~quint64(0);
     mutable quint64 m_bcSceneEdgesGeomRev = ~quint64(0);
 
-    // Single-slot cache for cellAttributeValues() — the renderer asks for the
-    // same key every frame, so one slot is enough and switching attributes is
-    // a one-off recompute.
-    mutable QByteArray m_attrCacheKey;
+    // Attribute caches behind cellAttributeValues(), edgeAttributeValues() and
+    // vertexAttributeValues(): one entry per key and domain, so several style
+    // rows can read different keys in one frame; all cleared together when the
+    // geometry, attribute or BC revision moves. std::map keeps an entry's
+    // address stable while other keys are inserted (the renderer holds the
+    // reference across a frame).
+    struct AttrCache {
+        QVector<float> vals;       ///< Parallel to the domain's scene vector; NaN = no value.
+        QVector<float> vertexVals; ///< Cells, built on demand: per mesh vertex, the area-weighted
+                                   ///< mean of the finite values of its incident cells.
+        QVector<float> corners;    ///< Cells, built with vertexVals: three per scene triangle.
+        double lo = 0.0;           ///< Observed finite range of vals (valid when hasData).
+        double hi = 0.0;
+        bool hasData = false;
+        QStringList names; ///< Category names, index = stored value; empty for a numeric key.
+    };
+    mutable std::map<QByteArray, AttrCache> m_attrCaches[3]; ///< Indexed by MeshDomain.
     mutable quint64 m_attrCacheGeomRev = ~quint64(0);
     mutable quint64 m_attrCacheAttrRev = ~quint64(0);
-    mutable QVector<float> m_attrCacheVals;
-    mutable double m_attrCacheMin = 0.0;
-    mutable double m_attrCacheMax = 0.0;
-    mutable bool m_attrCacheHasData = false;
+    mutable quint64 m_attrCacheBcRev = ~quint64(0);
+    /*! The entry of \p key in \p domain, built on a miss; nullptr for an unknown key. */
+    AttrCache *attrEntry(OpenSWMM::Render::MeshDomain domain, const QByteArray &key) const;
+    bool buildCellAttrEntry(const QByteArray &key, AttrCache &out) const;
+    bool buildEdgeAttrEntry(const QByteArray &key, AttrCache &out) const;
+    bool buildVertexAttrEntry(const QByteArray &key, AttrCache &out) const;
+    void buildCellCornerValues(AttrCache &entry) const;
 
     // Slice BI Phase 8.13.6.6 — renderer plumbing.  Initialized eagerly in
     // the ctor (default SingleSymbolRenderer) so renderer() never returns
@@ -1639,16 +1726,10 @@ private:
     QSet<int> m_selEdges;
     QSet<int> m_selTriangles;
 
-    // Sublayer host members. Each is QObject-parented to `this`, so the
-    // ISublayerHost contract is satisfied without manual delete in the
-    // dtor. The mesh layer surfaces these in sublayers() in paint order
-    // (bottom-up): fill → contour bands → edges → isolines → vertex
-    // markers.
-    OpenSWMM::Render::MeshFillSublayer *m_meshFillSublayer = nullptr;
-    OpenSWMM::Render::MeshEdgeSublayer *m_meshEdgeSublayer = nullptr;
-    OpenSWMM::Render::MeshNodeSublayer *m_meshNodeSublayer = nullptr;
-    OpenSWMM::Render::ContourBandSublayer *m_contourBandSublayer = nullptr;
-    OpenSWMM::Render::IsolineSublayer *m_isolineSublayer = nullptr;
+    // Fixed sublayers. Each is QObject-parented to `this`, so the ISublayerHost contract is
+    // satisfied without manual delete in the dtor. The cell / edge / vertex rows live only in
+    // m_sublayerOrder (see the row API above); meshFillSublayer() and friends resolve the
+    // first row of each kind.
     OpenSWMM::Render::MeshBcSublayer *m_meshBcSublayer = nullptr;
     OpenSWMM::Render::CoupledNodeSublayer *m_coupledNodeSublayer = nullptr;
     OpenSWMM::Render::CoupledCellSublayer *m_coupledCellSublayer = nullptr;
@@ -1661,8 +1742,19 @@ private:
     mutable quint64 m_gwSceneGeomRev = ~quint64(0);
     mutable quint64 m_gwSceneMarkerRev = ~quint64(0);
 
-    // User-customizable paint order (Slice GUI-2026-05-30 §2).
-    mutable QList<OpenSWMM::Render::ISublayer *> m_sublayerOrder;
+    // Paint order (bottom-up) of every sublayer, rows included; seeded by the constructor and
+    // edited by moveSublayer() / the row API (Slice GUI-2026-05-30 §2).
+    QList<OpenSWMM::Render::ISublayer *> m_sublayerOrder;
+    /*! Route a sublayer's invalidation to the renderer and its style edits to the legend. */
+    void wireSublayer(OpenSWMM::Render::ISublayer *sub);
+    /*! The row API's shared tail: insert, notify. */
+    void insertMeshRow(OpenSWMM::Render::ISublayer *sub);
+    /*! The legend inputs of one cell row for its attribute. */
+    void refreshCellRowLegendInputs(OpenSWMM::Render::MeshFillSublayer *row);
+    /*! The legend inputs of one edge row for its color attribute. */
+    void refreshEdgeRowLegendInputs(OpenSWMM::Render::MeshEdgeSublayer *row);
+    /*! The legend inputs of one vertex row for its color attribute. */
+    void refreshVertexRowLegendInputs(OpenSWMM::Render::MeshNodeSublayer *row);
 };
 
 #endif // OPENSWMMVIS_LAYERS_SWMM2DMESHLAYER_H

@@ -3,7 +3,7 @@
  * @author    Caleb Buahin <caleb.buahin@gmail.com>
  * @date      2026
  * @license   GPL-3.0-or-later
- * @brief     Stylable wireframe-edge sublayer for the 2D mesh.
+ * @brief     Stylable wireframe-edge row for the 2D mesh.
  *
  *         Static — isDynamic() == false. Edge geometry depends on the mesh
  *         topology, not on the animation period.
@@ -13,6 +13,11 @@
  *         "Edit Sublayer Style..." dialog. The slope-driven thin/wide
  *         split shipped in AU.6 is preserved by useSlopeDrivenWidth, enabled
  *         by default. Turning it off selects the uniform lineWidthPx path.
+ *
+ *         Mesh style rows (workplans/MESH_STYLE_ROWS_2026-12-03.md): a row
+ *         may color its edges by one edge attribute (AttributeColoredStyle;
+ *         an empty key keeps the look above) and scale their width by a
+ *         numeric one between widthMinPx and widthMaxPx.
  * @copyright Copyright (c) 2026 Caleb Buahin. All rights reserved.
  */
 
@@ -21,7 +26,7 @@
 
 #include "render/classificationscheme.h"
 #include "render/isublayer.h"
-#include "render/sublayerstyle.h"
+#include "render/sublayers/attributecoloredstyle.h"
 
 #include <QColor>
 #include <QJsonObject>
@@ -31,7 +36,7 @@
 namespace OpenSWMM::Render
 {
 
-class MeshEdgeStyle : public SublayerStyle
+class MeshEdgeStyle : public AttributeColoredStyle
 {
     Q_OBJECT
     Q_PROPERTY(QColor color READ color WRITE setColor NOTIFY styleChanged)
@@ -47,13 +52,23 @@ class MeshEdgeStyle : public SublayerStyle
     // — BC indicators are their own sublayer now, with per-type visibility.
     // Legacy "bc*"-prefixed JSON keys migrate in
     // SWMM2DMeshLayer::onSublayersJsonLoaded.
-    // Slice US (mesh) — edges can be classified by slope through the shared
-    // ClassificationScheme. The default 2-class scheme mirrors the legacy
-    // thin/wide slope split (color = color, wideColor = high class); the
-    // renderer keeps the historic two-tier path until the scheme is
-    // customized. useSlopeDrivenWidth stays the on/off gate.
+    // Slice US (mesh) — the inherited scheme classifies edges. With no
+    // colorByAttribute it holds the legacy slope split (the default 2-class
+    // scheme mirrors thin/wide: color = low class, wideColor = high class;
+    // the renderer keeps the historic two-tier path until the scheme is
+    // customized; useSlopeDrivenWidth stays the on/off gate). With a key it
+    // classifies that attribute's values.
     Q_PROPERTY(OpenSWMM::Render::ClassificationScheme classification READ scheme WRITE setScheme
                    NOTIFY styleChanged)
+    Q_PROPERTY(QString colorByAttribute READ colorByAttribute WRITE setColorByAttribute NOTIFY
+                   styleChanged)
+    Q_PROPERTY(QColor noDataColor READ noDataColor WRITE setNoDataColor NOTIFY styleChanged)
+    Q_PROPERTY(
+        QString categoryPalette READ categoryPalette WRITE setCategoryPalette NOTIFY styleChanged)
+    Q_PROPERTY(QString widthByAttribute READ widthByAttribute WRITE setWidthByAttribute NOTIFY
+                   styleChanged)
+    Q_PROPERTY(double widthMinPx READ widthMinPx WRITE setWidthMinPx NOTIFY styleChanged)
+    Q_PROPERTY(double widthMaxPx READ widthMaxPx WRITE setWidthMaxPx NOTIFY styleChanged)
 
     Q_CLASSINFO("group:color", "Symbology")
     Q_CLASSINFO("group:lineWidthPx", "Symbology")
@@ -63,12 +78,18 @@ class MeshEdgeStyle : public SublayerStyle
     Q_CLASSINFO("group:wideWidthPx", "Slope emphasis")
     Q_CLASSINFO("group:wideColor", "Slope emphasis")
     Q_CLASSINFO("group:classification", "Classification")
+    Q_CLASSINFO("group:colorByAttribute", "Color by attribute")
+    Q_CLASSINFO("group:noDataColor", "Color by attribute")
+    Q_CLASSINFO("group:categoryPalette", "Color by attribute")
+    Q_CLASSINFO("group:widthByAttribute", "Width by attribute")
+    Q_CLASSINFO("group:widthMinPx", "Width by attribute")
+    Q_CLASSINFO("group:widthMaxPx", "Width by attribute")
 
 public:
     /** @brief Construct translucent black wireframe styling and a two-class slope scheme.
      * @param parent Optional QObject owner. Base/wide widths default to 0.35/0.9
-     * logical pixels, slope emphasis enabled, normalized split 0.35 and solid dash.
-     * Seeds scheme values without emitting styleChanged(). */
+     * logical pixels, slope emphasis enabled, normalized split 0.35 and solid dash;
+     * no color or width attribute. Seeds scheme values without emitting styleChanged(). */
     explicit MeshEdgeStyle(QObject *parent = nullptr);
 
     /** @brief Read the legacy base-edge color.
@@ -93,6 +114,16 @@ public:
      * @return Stored QColor copy, initially black with alpha 210. */
     [[nodiscard]] QColor wideColor() const { return m_wideColor; }
 
+    /*! The numeric edge attribute the line width follows (widthMinPx at its minimum,
+     *  widthMaxPx at its maximum, lineWidthPx where it has no value); empty = lineWidthPx. */
+    [[nodiscard]] QByteArray widthByAttributeKey() const { return m_widthByAttributeKey; }
+    [[nodiscard]] QString widthByAttribute() const
+    {
+        return QString::fromUtf8(m_widthByAttributeKey);
+    }
+    [[nodiscard]] double widthMinPx() const { return m_widthMinPx; }
+    [[nodiscard]] double widthMaxPx() const { return m_widthMaxPx; }
+
     /** @brief Store the base color and emit styleChanged() on exact change.
      * @param v Color copied verbatim, including invalid input. Embedded scheme
      * colors/overrides are retained rather than reseeded. */
@@ -101,7 +132,7 @@ public:
         if (m_color == v)
             return;
         m_color = v;
-        setDirty();
+        touch();
     }
     /** @brief Clamp base width and notify when it changes fuzzily.
      * @param v Finite logical-pixel width clamped to [0.1,20]; no explicit finite check occurs.
@@ -114,7 +145,7 @@ public:
         if (m_dashPattern == v)
             return;
         m_dashPattern = v;
-        setDirty();
+        touch();
     }
     /** @brief Toggle slope emphasis and emit styleChanged() on exact change.
      * @param v True enables the renderer's slope styling; false requests uniform styling. */
@@ -123,7 +154,7 @@ public:
         if (m_useSlopeDrivenWidth == v)
             return;
         m_useSlopeDrivenWidth = v;
-        setDirty();
+        touch();
     }
     /** @brief Clamp the legacy slope threshold and notify on fuzzy change.
      * @param v Finite dimensionless slope/maxSlope fraction clamped to [0,1].
@@ -139,46 +170,34 @@ public:
         if (m_wideColor == v)
             return;
         m_wideColor = v;
-        setDirty();
+        touch();
     }
 
-    /*! The embedded slope classification scheme. The default 2-class scheme
-     *  reproduces the legacy thin/wide split; the renderer colors edges by
-     *  slope class when the scheme is customized past that default.
-     * @return Borrowed scheme valid for this style's lifetime; setters/loading can replace it. */
-    [[nodiscard]] const ClassificationScheme &scheme() const { return m_scheme; }
-    /** @brief Copy slope classification and emit styleChanged() only when configurations differ.
-     * @param s Scheme copied without validation; equality follows ClassificationScheme::operator==().
-     * Legacy slope/width/color fields remain unchanged. */
-    void setScheme(const ClassificationScheme &s);
+    /*! \brief Pick the attribute the row colors by. Leaving the uniform look (empty key to a
+     *  keyed one) replaces the slope-split scheme with the catalog default (viridis, five equal
+     *  intervals over the data), so attribute classes never inherit the [0,1] slope range;
+     *  returning to the uniform look reseeds the split. A change between two attributes keeps the
+     *  scheme. */
+    void setColorByAttributeKey(const QByteArray &key) override;
+    /*! \brief Scale the width by a NUMERIC edge attribute of the catalog; any other key (a
+     *  categorical one, an unknown one) clears it. */
+    void setWidthByAttributeKey(const QByteArray &key);
+    void setWidthByAttribute(const QString &key) { setWidthByAttributeKey(key.trimmed().toUtf8()); }
+    void setWidthMinPx(double v); ///< Clamped to [0.1, 20].
+    void setWidthMaxPx(double v); ///< Clamped to [0.1, 20].
 
-    /** @brief The number format of this style's class labels.
-     * @param[out] out Receives the format. @return True. */
-    bool numberFormat(NumberLabelFormat *out) const override
-    {
-        *out = m_scheme.numberFormat();
-        return true;
-    }
-    /** @brief Set the number format of this style's class labels (notifies on a change).
-     * @param f Format. @return True. */
-    bool setNumberFormat(const NumberLabelFormat &f) override
-    {
-        ClassificationScheme s = m_scheme;
-        s.setNumberFormat(f);
-        setScheme(s);
-        return true;
-    }
-
-    /** @brief Serialize legacy widths/slope/colors and the embedded classification.
+    /** @brief Serialize legacy widths/slope/colors, the attribute block and the width-by fields.
      * @return Owned JSON with ARGB colors, logical-pixel widths and enum integers. */
     [[nodiscard]] QJsonObject toJson() const override;
-    /** @brief Restore present legacy fields and classification, then notify once.
+    /** @brief Restore present legacy fields, the attribute block and the width-by fields, then
+     * notify once.
      * @param j Style object; missing legacy fields retain current values, invalid
      * color strings are ignored, finite widths/threshold clamp as their setters,
      * and dash enum integers are not validated. A classification object replaces
      * the scheme; when absent, seedSchemeFromLegacy() updates selected scheme
-     * fields while retaining others. Legacy BC keys are ignored for host migration.
-     * styleChanged() fires once unconditionally after assignment. */
+     * fields while retaining others. A "colorByAttribute" the edge catalog does not
+     * know becomes empty (the uniform look). Legacy BC keys are ignored for host
+     * migration. styleChanged() fires once unconditionally after assignment. */
     void fromJson(const QJsonObject &j) override;
 
 private:
@@ -196,7 +215,9 @@ private:
     double m_slopeBreak = 0.35; // fraction of maxSlope above which edges go wide
     double m_wideWidthPx = 0.90;
     QColor m_wideColor = QColor(0, 0, 0, 210);
-    ClassificationScheme m_scheme;
+    QByteArray m_widthByAttributeKey;
+    double m_widthMinPx = 0.5;
+    double m_widthMaxPx = 3.0;
 };
 
 class MeshEdgeSublayer : public ISublayer
@@ -215,9 +236,9 @@ public:
     /** @brief Read the immutable construction ID.
      * @return Owned text, including empty text if supplied. */
     QString id() const override { return m_id; }
-    /** @brief Read the translated layer-tree label.
-     * @return Localized Mesh Edges text. */
-    QString displayName() const override { return tr("Mesh Edges"); }
+    /** @brief "Mesh Edges", or "Mesh Edges — <attribute>" for a colored row, plus
+     *  ", width by <attribute>" when the width follows one. */
+    QString displayName() const override;
 
     /** @brief Read sublayer visibility independently of its parent.
      * @return Stored flag, initially true. */
@@ -240,9 +261,9 @@ public:
      * @return Borrowed non-null style, valid for the sublayer's lifetime; do not delete it. */
     SublayerStyle *style() override { return m_style; }
 
-    /** @brief Build one base wireframe legend row regardless of visibility.
-     * @return Owned Mesh Edges row with sublayer ID, base color, widthPx and
-     * opacity. Dash/slope classification are not represented; host aggregation filters visibility. */
+    /** @brief Legend rows regardless of visibility: one base wireframe row for the uniform
+     *  look; the attribute rows (attributeLegendRows() with line swatches) for a colored row;
+     *  plus the narrowest and widest line when the width follows an attribute. */
     QList<LegendSymbolItem> legendSymbolItems() const override;
     /** @brief Leave the supplied scene-graph node unchanged.
      * @param existing Optional borrowed node returned verbatim, without ownership changes.
@@ -255,11 +276,18 @@ public:
      * @return Borrowed non-null style, valid for the sublayer's lifetime. */
     [[nodiscard]] MeshEdgeStyle *edgeStyle() const { return m_style; }
 
+    /*! \brief What the legend and class editors know about the row's color attribute, pushed by
+     *  SWMM2DMeshLayer (the model). */
+    [[nodiscard]] const AttributeLegendInputs &legendInputs() const { return m_inputs; }
+    /** @brief Replace the inputs (a non-finite range is dropped); emits invalidated on a change. */
+    void setLegendInputs(const AttributeLegendInputs &in);
+
 private:
     QString m_id;
     bool m_visible = true;
     qreal m_opacity = 1.0;
     MeshEdgeStyle *m_style;
+    AttributeLegendInputs m_inputs;
 };
 
 } // namespace OpenSWMM::Render

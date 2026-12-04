@@ -34,6 +34,7 @@
 #include <QUndoStack>
 
 #include "layers/gisvectorlayer.h"
+#include "layers/swmm2dmeshlayer.h"
 #include "map/legendcontent.h"
 #include "map/legendstyleundorecorder.h"
 #include "map/mapundostack.h"
@@ -48,6 +49,8 @@
 #include "render/renderers/categorizedrenderer.h"
 #include "render/renderers/graduatedrasterrenderer.h"
 #include "render/renderers/singlebandpseudocolorrenderer.h"
+#include "mesh/meshresult.h"
+#include "render/sublayers/meshfillsublayer.h"
 #include "render/sublayers/scalarfillsublayer.h"
 #include "render/renderers/graduatedrenderer.h"
 #include "render/renderers/singlesymbolrenderer.h"
@@ -185,6 +188,31 @@ struct LegendScene {
         canvas.reset();
     }
 };
+
+/** Two cells by two, tagged LAWN and PAD: enough for a categorical mesh row. */
+mesh::MeshResult stripMesh()
+{
+    mesh::MeshResult result;
+    for (const QPointF &p : {QPointF(0, 0), QPointF(1, 0), QPointF(2, 0), QPointF(0, 1),
+                             QPointF(1, 1), QPointF(2, 1)}) {
+        mesh::MeshVertex v;
+        v.xy = p;
+        v.z = 5.0 + p.x();
+        result.vertices.append(v);
+    }
+    const int tris[4][3] = {{0, 1, 4}, {0, 4, 3}, {1, 2, 5}, {1, 5, 4}};
+    for (int i = 0; i < 4; ++i) {
+        mesh::MeshTriangle t;
+        t.v0 = tris[i][0];
+        t.v1 = tris[i][1];
+        t.v2 = tris[i][2];
+        t.mannings = 0.01 * (i + 1);
+        t.tag = i < 2 ? QStringLiteral("LAWN") : QStringLiteral("PAD");
+        result.triangles.append(t);
+    }
+    result.ok = true;
+    return result;
+}
 
 /** Symbol slot size the single-column legend reserves for @p symbol. */
 QSize legacySymbolExtent(const SymbolStyle &symbol, int fallback)
@@ -2061,6 +2089,67 @@ private slots:
         QVERIFY(items.moveBy(items.index(3, 0, layerIn(items)), -2)); // "plain" up two places
         QTRY_COMPARE(shape(items, layerIn(items)).at(1), QStringLiteral("plain"));
         QCOMPARE(shape(items, layerIn(items)).first(), QStringLiteral("fill {a2, a1}"));
+    }
+
+    /** @brief A mesh attribute row added at run time shows in the legend dock and the overlay at
+     *  once, its own style edits follow, and removing it drops its rows: the model subscribes
+     *  the rows a host adds (childrenChanged) and each row's invalidated(). */
+    void legendFollowsAddedMeshRow()
+    {
+        LegendScene scene(QSize(800, 900));
+        SWMM2DMeshLayer mesh(stripMesh(), QStringLiteral("rows.2dm"));
+        mesh.setName(QStringLiteral("Mesh"));
+        scene.canvas->addLayer(&mesh, false);
+        const auto release = qScopeGuard(
+            [&] { scene.canvas->takeLayer(scene.canvas->layers().indexOf(&mesh), false); });
+        LegendOverlay legend(scene.canvas.get());
+        LegendOverlayStyle *style = legend.style();
+        openswmmvis::ui::LegendLayerTreeModel dock(scene.canvas.get());
+        dock.setOverlayStyle(style);
+        const auto lines = [&] {
+            return lineLabels(
+                openswmmvis::map::LegendContent::buildEntries(scene.canvas.get(), style));
+        };
+        const auto layerIn = [&] {
+            for (int r = 0; r < dock.rowCount(); ++r)
+                if (dock.index(r, 0).data().toString() == QStringLiteral("Mesh"))
+                    return dock.index(r, 0);
+            return QModelIndex();
+        };
+        // The Tag row's entry: its categories grouped under the row's name.
+        const auto tagEntry = [&] {
+            const QModelIndex layer = layerIn();
+            for (int r = 0; r < dock.rowCount(layer); ++r)
+                if (const QModelIndex e = dock.index(r, 0, layer);
+                    e.data().toString() == QStringLiteral("Tag"))
+                    return e;
+            return QModelIndex();
+        };
+        const auto children = [&](const QModelIndex &entry) {
+            QStringList out;
+            for (int r = 0; r < dock.rowCount(entry); ++r)
+                out << dock.index(r, 0, entry).data().toString();
+            return out;
+        };
+        QVERIFY(layerIn().isValid());
+        QVERIFY(!tagEntry().isValid());
+        QVERIFY(!lines().contains(QStringLiteral("PAD")));
+
+        auto *row = mesh.addCellSublayer("tag");
+        QVERIFY(row);
+        const QString id = row->id();
+        QTRY_VERIFY(tagEntry().isValid());
+        QTRY_COMPARE(children(tagEntry()), (QStringList{"LAWN", "PAD"}));
+        QVERIFY(lines().contains(QStringLiteral("PAD")));
+
+        // The new row's own edit (invalidated(), no layer repaint) reaches the dock.
+        row->fillStyle()->setCategoryLabel(1, QStringLiteral("Pavement"));
+        QTRY_COMPARE(children(tagEntry()), (QStringList{"LAWN", "Pavement"}));
+        QVERIFY(lines().contains(QStringLiteral("Pavement")));
+
+        QVERIFY(mesh.removeMeshSublayer(id));
+        QTRY_VERIFY(!tagEntry().isValid());
+        QVERIFY(!lines().contains(QStringLiteral("Pavement")));
     }
 
     /** @brief Hidden layers and hidden rows leave no space. */

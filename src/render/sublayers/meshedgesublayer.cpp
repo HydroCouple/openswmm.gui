@@ -1,6 +1,6 @@
 /**
  * @file      meshedgesublayer.cpp
- * @brief     Mesh wireframe-edge sublayer — style bag + sublayer plumbing.
+ * @brief     Stylable wireframe-edge row for the 2D mesh.
  *
  * @author    Caleb Buahin <caleb.buahin@gmail.com>
  * @copyright Copyright (c) 2026 Caleb Buahin. All rights reserved.
@@ -11,6 +11,8 @@
 
 #include <QJsonObject>
 
+#include <cmath>
+
 namespace OpenSWMM::Render
 {
 
@@ -19,7 +21,7 @@ namespace OpenSWMM::Render
 // style file are ignored here and migrated by
 // SWMM2DMeshLayer::onSublayersJsonLoaded.
 
-MeshEdgeStyle::MeshEdgeStyle(QObject *parent) : SublayerStyle(parent)
+MeshEdgeStyle::MeshEdgeStyle(QObject *parent) : AttributeColoredStyle(MeshDomain::Edge, parent)
 {
     seedSchemeFromLegacy();
 }
@@ -46,21 +48,13 @@ void MeshEdgeStyle::seedSchemeFromLegacy()
     m_scheme.setColorOverride(1, m_wideColor);
 }
 
-void MeshEdgeStyle::setScheme(const ClassificationScheme &s)
-{
-    if (m_scheme == s)
-        return;
-    m_scheme = s;
-    setDirty();
-}
-
 void MeshEdgeStyle::setLineWidthPx(double v)
 {
     v = qBound(0.1, v, 20.0);
     if (qFuzzyCompare(m_lineWidthPx + 1.0, v + 1.0))
         return;
     m_lineWidthPx = v;
-    setDirty();
+    touch();
 }
 
 void MeshEdgeStyle::setSlopeBreak(double v)
@@ -69,7 +63,7 @@ void MeshEdgeStyle::setSlopeBreak(double v)
     if (qFuzzyCompare(m_slopeBreak + 1.0, v + 1.0))
         return;
     m_slopeBreak = v;
-    setDirty();
+    touch();
 }
 
 void MeshEdgeStyle::setWideWidthPx(double v)
@@ -78,7 +72,48 @@ void MeshEdgeStyle::setWideWidthPx(double v)
     if (qFuzzyCompare(m_wideWidthPx + 1.0, v + 1.0))
         return;
     m_wideWidthPx = v;
-    setDirty();
+    touch();
+}
+
+void MeshEdgeStyle::setColorByAttributeKey(const QByteArray &key)
+{
+    const bool wasKeyed = colorsByAttribute();
+    AttributeColoredStyle::setColorByAttributeKey(key);
+    if (colorsByAttribute() == wasKeyed)
+        return;
+    if (colorsByAttribute())
+        m_scheme = ClassificationScheme(); // attribute classes over the row's own range
+    else
+        seedSchemeFromLegacy(); // back to the uniform look: the slope split
+    touch();
+}
+
+void MeshEdgeStyle::setWidthByAttributeKey(const QByteArray &key)
+{
+    const MeshAttribute *a = meshAttribute(MeshDomain::Edge, key);
+    const QByteArray accepted = a && a->kind == MeshAttribute::Kind::Numeric ? key : QByteArray();
+    if (m_widthByAttributeKey == accepted)
+        return;
+    m_widthByAttributeKey = accepted;
+    touch();
+}
+
+void MeshEdgeStyle::setWidthMinPx(double v)
+{
+    v = qBound(0.1, v, 20.0);
+    if (qFuzzyCompare(m_widthMinPx + 1.0, v + 1.0))
+        return;
+    m_widthMinPx = v;
+    touch();
+}
+
+void MeshEdgeStyle::setWidthMaxPx(double v)
+{
+    v = qBound(0.1, v, 20.0);
+    if (qFuzzyCompare(m_widthMaxPx + 1.0, v + 1.0))
+        return;
+    m_widthMaxPx = v;
+    touch();
 }
 
 QJsonObject MeshEdgeStyle::toJson() const
@@ -91,7 +126,10 @@ QJsonObject MeshEdgeStyle::toJson() const
     j[QStringLiteral("slopeBreak")] = m_slopeBreak;
     j[QStringLiteral("wideWidthPx")] = m_wideWidthPx;
     j[QStringLiteral("wideColor")] = m_wideColor.name(QColor::HexArgb);
-    j[QStringLiteral("classification")] = m_scheme.toJson();
+    writeAttributeJson(j); // colorByAttribute, classification, noDataColor, category fields
+    j[QStringLiteral("widthByAttribute")] = QString::fromUtf8(m_widthByAttributeKey);
+    j[QStringLiteral("widthMinPx")] = m_widthMinPx;
+    j[QStringLiteral("widthMaxPx")] = m_widthMaxPx;
     return j;
 }
 
@@ -126,19 +164,43 @@ void MeshEdgeStyle::fromJson(const QJsonObject &j)
     // Legacy "colorByBC" / "bc*" keys are intentionally ignored here — they
     // migrate to the MeshBcSublayer in SWMM2DMeshLayer::onSublayersJsonLoaded.
 
-    if (j.contains(QStringLiteral("classification")))
-        m_scheme =
-            ClassificationScheme::fromJson(j.value(QStringLiteral("classification")).toObject());
-    else
+    readAttributeJson(j);
+    if (!j.contains(QStringLiteral("classification")))
         seedSchemeFromLegacy(); // older file — reproduce the legacy 2-tier look
 
-    setDirty();
+    if (j.contains(QStringLiteral("widthByAttribute"))) {
+        const QByteArray key = j.value(QStringLiteral("widthByAttribute")).toString().toUtf8();
+        const MeshAttribute *a = meshAttribute(MeshDomain::Edge, key);
+        m_widthByAttributeKey = a && a->kind == MeshAttribute::Kind::Numeric ? key : QByteArray();
+    }
+    if (j.contains(QStringLiteral("widthMinPx")))
+        m_widthMinPx =
+            qBound(0.1, j.value(QStringLiteral("widthMinPx")).toDouble(m_widthMinPx), 20.0);
+    if (j.contains(QStringLiteral("widthMaxPx")))
+        m_widthMaxPx =
+            qBound(0.1, j.value(QStringLiteral("widthMaxPx")).toDouble(m_widthMaxPx), 20.0);
+
+    touch();
 }
 
 MeshEdgeSublayer::MeshEdgeSublayer(QString id_, QObject *parent)
     : ISublayer(parent), m_id(std::move(id_)), m_style(new MeshEdgeStyle(this))
 {
     connect(m_style, &SublayerStyle::styleChanged, this, &ISublayer::invalidated);
+}
+
+QString MeshEdgeSublayer::displayName() const
+{
+    const MeshEdgeStyle *st = m_style;
+    QString name = st->colorsByAttribute()
+                       ? tr("Mesh Edges — %1").arg(attributeLegendTitle(*st, m_inputs))
+                       : tr("Mesh Edges");
+    if (!st->widthByAttributeKey().isEmpty()) {
+        const MeshAttribute *w = meshAttribute(MeshDomain::Edge, st->widthByAttributeKey());
+        name +=
+            tr(", width by %1").arg(w ? w->label : QString::fromUtf8(st->widthByAttributeKey()));
+    }
+    return name;
 }
 
 void MeshEdgeSublayer::setVisible(bool v)
@@ -158,21 +220,42 @@ void MeshEdgeSublayer::setOpacity(qreal o)
     emit invalidated();
 }
 
+void MeshEdgeSublayer::setLegendInputs(const AttributeLegendInputs &in)
+{
+    AttributeLegendInputs next = in;
+    if (!std::isfinite(next.lo) || !std::isfinite(next.hi))
+        next.hasRange = false;
+    if (!next.hasRange)
+        next.lo = next.hi = 0.0;
+    if (next == m_inputs)
+        return;
+    m_inputs = std::move(next);
+    emit invalidated();
+}
+
 QList<LegendSymbolItem> MeshEdgeSublayer::legendSymbolItems() const
 {
-    // BC legend rows moved to MeshBcSublayer — this sublayer is the plain
-    // wireframe only.
-    LegendSymbolItem item;
-    item.label = tr("Mesh Edges");
-    item.sublayerId = m_id;
-
-    SymbolLayer line;
-    line.kind = SymbolLayerKind::SimpleLine;
-    SymbolProps::writeColor(line.props, QStringLiteral("color"), m_style->color());
-    line.props.insert(QStringLiteral("widthPx"), m_style->lineWidthPx());
-    item.symbol.layers.append(line);
-    item.symbol.opacity = m_opacity;
-    return {item};
+    // BC legend rows moved to MeshBcSublayer — this sublayer is the wireframe only.
+    const MeshEdgeStyle *st = m_style;
+    const QVariantMap lineProps{{QStringLiteral("widthPx"), st->lineWidthPx()}};
+    QList<LegendSymbolItem> out;
+    if (st->colorsByAttribute())
+        out = attributeLegendRows(*st, m_inputs, m_id, attributeLegendTitle(*st, m_inputs),
+                                  SymbolLayerKind::SimpleLine, lineProps, st->color(), m_opacity);
+    else
+        out.append(legendSwatch(m_id, {}, tr("Mesh Edges"), st->color(), m_opacity,
+                                SymbolLayerKind::SimpleLine, lineProps));
+    if (!st->widthByAttributeKey().isEmpty()) {
+        const MeshAttribute *w = meshAttribute(MeshDomain::Edge, st->widthByAttributeKey());
+        const QString label = w ? w->label : QString::fromUtf8(st->widthByAttributeKey());
+        out.append(legendSwatch(m_id, QStringLiteral("width.min"), tr("%1 — narrowest").arg(label),
+                                st->color(), m_opacity, SymbolLayerKind::SimpleLine,
+                                {{QStringLiteral("widthPx"), st->widthMinPx()}}));
+        out.append(legendSwatch(m_id, QStringLiteral("width.max"), tr("%1 — widest").arg(label),
+                                st->color(), m_opacity, SymbolLayerKind::SimpleLine,
+                                {{QStringLiteral("widthPx"), st->widthMaxPx()}}));
+    }
+    return out;
 }
 
 QSGNode *MeshEdgeSublayer::buildOrUpdateNode(QSGNode *existing, const SublayerContext &ctx)
