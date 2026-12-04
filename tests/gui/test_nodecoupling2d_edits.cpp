@@ -32,6 +32,9 @@
 #include <QUndoStack>
 #include <QClipboard>
 #include <QApplication>
+#include <QBrush>
+#include <QGuiApplication>
+#include <QPalette>
 
 #include <QDir>
 #include <QFile>
@@ -431,6 +434,12 @@ private slots:
         QVERIFY(!(table.flags(cell("D")) & Qt::ItemIsEditable));
         QVERIFY(table.flags(cell("CHAMBER_AREA")) & Qt::ItemIsEditable);
         QVERIFY(table.flags(cell("LAW")) & Qt::ItemIsEditable);
+        // Locked cells are drawn in the disabled text color; editable ones keep the default.
+        const auto disabled = QGuiApplication::palette().brush(QPalette::Disabled, QPalette::Text);
+        QCOMPARE(table.data(cell("D"), Qt::ForegroundRole).value<QBrush>(), disabled);
+        QCOMPARE(table.data(cell("CW"), Qt::ForegroundRole).value<QBrush>(), disabled);
+        QVERIFY(!table.data(cell("CHAMBER_AREA"), Qt::ForegroundRole).isValid());
+        QVERIFY(!table.data(cell("LAW"), Qt::ForegroundRole).isValid());
         QVERIFY(!table.setData(cell("D"), "0.9"));
         QString error;
         const int depth = h.canvas->undoStack()->count();
@@ -458,6 +467,14 @@ private slots:
         QVERIFY(!repaint.isEmpty());
         QVERIFY(!table.data(cell("D")).isValid());
         QVERIFY(table.flags(cell("D")) & Qt::ItemIsEditable);
+        QVERIFY(!table.data(cell("D"), Qt::ForegroundRole).isValid());
+        // A value kept for a key the law no longer reads is shown, locked and greyed.
+        QVERIFY(nodestructure::applyFields(h.layer, {"J1"}, {{"node_2d_param_D", "0.9"}},
+                                           h.canvas->undoStack(), &error));
+        QVERIFY(setProjectLaw(h.layer, "ORIFICE"));
+        QCOMPARE(table.data(cell("D")).toDouble(), 0.9);
+        QVERIFY(!(table.flags(cell("D")) & Qt::ItemIsEditable));
+        QCOMPARE(table.data(cell("D"), Qt::ForegroundRole).value<QBrush>(), disabled);
     }
 
     void attributeParametersValidateAndUndo()

@@ -39,7 +39,9 @@
 #include "ui/properties/xsectshapegeom.h"          // inline xsect-geom applicability
 #include "ui/util/externalcolumnfile.h"            // rain-file column enumeration
 
+#include <QGuiApplication>
 #include <QHash>
+#include <QPalette>
 #include <QUndoCommand>
 #include <QUndoStack>
 
@@ -4034,6 +4036,19 @@ QVariant SWMMAttributeTableModel::data(const QModelIndex &index, int role) const
         bool fabricated = false;
         const QStringList headers = openswmmvis::ui::readHeaders(path, nullptr, &fabricated);
         return fabricated ? QStringList() : headers;
+    }
+
+    // A 2D coupling cell the node's structure or exchange law does not use is locked
+    // (flags()); draw it in the disabled text color so a kept value does not read as editable.
+    if (role == Qt::ForegroundRole) {
+        const auto &setter = m_columnSpecs[col].setter;
+        nodecoupling2d::State state;
+        const QString node = objectNameAt(row);
+        if (m_layer && setter.startsWith(QLatin1String("node_2d_param_")) &&
+            m_layer->nodeCoupling2D(node, &state) &&
+            !couplingKeyApplies(m_layer->engine(), node, state, setter.mid(14)))
+            return QGuiApplication::palette().brush(QPalette::Disabled, QPalette::Text);
+        return {};
     }
 
     if (role != Qt::DisplayRole && role != Qt::EditRole && role != Qt::ToolTipRole)
