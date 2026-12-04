@@ -503,8 +503,9 @@ bool proposeCoupling(SWMM_Engine e, Coupling &s, const QString &key, const QVari
         if (token.isEmpty() || token.compare("(inherit)", Qt::CaseInsensitive) == 0)
             s.params.remove(param); // blanking a stale token is always allowed
         else {
-            // A value is accepted only for a key the structure uses (the engine
-            // would take it, but the editors are contextual).
+            // A value is accepted only for a key the structure and the node's
+            // exchange law use (the engine would take it, but the editors are
+            // contextual).
             int boundary = -1;
             const bool free =
                 s.type == nodecoupling2d::Outfall &&
@@ -516,6 +517,15 @@ bool proposeCoupling(SWMM_Engine e, Coupling &s, const QString &key, const QVari
                     *why = QObject::tr("%1 does not apply to a %2 structure on %3; choose the "
                                        "structure first.")
                                .arg(param, nodecoupling2d::typeToken(s.type), s.node);
+                return false;
+            }
+            if (!nodecoupling2d::keyApplies(
+                    s.type, param, free,
+                    nodecoupling2d::weirOrificeLaw(e, s.params.value(QStringLiteral("LAW"))))) {
+                if (why)
+                    *why = QObject::tr("%1 applies only under the WEIR_ORIFICE exchange law, and "
+                                       "%2 uses ORIFICE; set its 2D Exchange Law first.")
+                               .arg(param, s.node);
                 return false;
             }
             s.params[param] = token;
@@ -609,10 +619,14 @@ bool applyFields(SWMMModelLayer *layer, const QStringList &names,
         auto a = b;
         if (!lid) {
             auto &s = std::get<Coupling>(a.value);
-            // Type/enable prescriptions precede dependent parameters.
+            // Type/enable prescriptions precede dependent parameters, and the
+            // exchange law precedes the parameters it gates.
             QStringList order = fields.keys();
             order.removeAll("node_2d_coupling_type");
             order.removeAll("node_2d_coupleable");
+            order.removeAll("node_2d_param_LAW");
+            if (fields.contains("node_2d_param_LAW"))
+                order.prepend("node_2d_param_LAW");
             if (fields.contains("node_2d_coupling_type"))
                 order.prepend("node_2d_coupling_type");
             if (fields.contains("node_2d_coupleable"))

@@ -10,6 +10,7 @@
 #include "layers/nodecoupling2d.h"
 
 #include <openswmm/engine/openswmm_2d.h>
+#include <openswmm/engine/openswmm_model.h>
 #include <openswmm/engine/openswmm_nodes.h>
 
 #include <QCoreApplication>
@@ -38,8 +39,18 @@ const QStringList &paramKeys()
     return keys;
 }
 
-bool keyApplies(int type, const QString &key, bool outfallIsFree)
+bool keyApplies(int type, const QString &key, bool outfallIsFree, bool weirOrifice)
 {
+    // Read by the engine only under WEIR_ORIFICE (ExchangeStructure.cpp returns before them).
+    static const QStringList weirOrificeOnly = {
+        QStringLiteral("D"),     QStringLiteral("PERIMETER"),
+        QStringLiteral("AREA"),  QStringLiteral("LID_OPEN_FRACTION"),
+        QStringLiteral("CREST"), QStringLiteral("COEFFS"),
+        QStringLiteral("CW"),    QStringLiteral("CSW"),
+        QStringLiteral("COI"),   QStringLiteral("COO"),
+        QStringLiteral("H_EPS")};
+    if (!weirOrifice && weirOrificeOnly.contains(key))
+        return false;
     switch (type) {
     case Manhole:
         return key != QLatin1String("PERIMETER") && key != QLatin1String("AREA") &&
@@ -59,6 +70,17 @@ bool keyApplies(int type, const QString &key, bool outfallIsFree)
                (key == QLatin1String("TAILWATER_RELAX") && !outfallIsFree);
     }
     return false;
+}
+
+bool weirOrificeLaw(SWMM_Engine engine, const QString &nodeLawToken)
+{
+    const QString weirOrifice = QStringLiteral("WEIR_ORIFICE");
+    if (!nodeLawToken.trimmed().isEmpty())
+        return nodeLawToken.trimmed().compare(weirOrifice, Qt::CaseInsensitive) == 0;
+    char law[64] = {};
+    if (!engine || swmm_options_get_ext(engine, "COUPLING_LAW", law, sizeof(law)) != 0)
+        return false;
+    return QString::fromUtf8(law).trimmed().compare(weirOrifice, Qt::CaseInsensitive) == 0;
 }
 
 QString keyLabel(const QString &key, const QString &lengthUnit, const QString &areaUnit)

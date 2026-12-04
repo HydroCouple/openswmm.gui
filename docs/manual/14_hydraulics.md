@@ -412,6 +412,19 @@ row. A value authored for a row the structure does not use (for example a
 diameter kept in the input file from an earlier GRATE row) stays visible but
 read-only until the structure changes, which clears its parameters. The node
 attribute tables apply the same rule: see @ref manual_attribute_tables.
+
+The exchange law narrows the list further, because the engine reads the
+structure's geometry and coefficients only under `WEIR_ORIFICE`. Under
+`ORIFICE` (the engine default) the exchange uses the coupling map's **Cd** and
+**Area**, or their defaults, with the gate at the rim and a fixed 2 cm
+regularization head. So a node whose law is `ORIFICE` hides the diameter,
+perimeter, opening area, lid fraction, crest policy, coefficient preset, the
+four coefficients and the regularization head, and keeps the exchange law,
+chamber area and blowout duration. The law is the node's own **2D Exchange Law**
+when set, otherwise **Exchange law** under Simulation Options → 2D → Coupling.
+Choose `WEIR_ORIFICE` in either place and those rows appear; an open Properties
+panel follows a project law change at once. The crest policy gates no other
+row; it is one of the rows that only `WEIR_ORIFICE` reads.
 An outfall can use only OUTFALL_2D or NOT_COUPLEABLE; OPEN_STORAGE requires a
 storage node. Ordinary junctions and dividers default to MANHOLE, storage units
 to OPEN_STORAGE, and outfalls to OUTFALL_2D. Inlet and virtual junctions remain
@@ -419,7 +432,8 @@ excluded from mesh coupling as described above.
 
 The five captures below come from the coupling structures teaching model
 (`docs/manual/tutorials/models/coupling_structures.inp`), which maps one node of
-each structure onto a small plaza mesh. Compare the rows each one lists.
+each structure onto a small plaza mesh and sets `COUPLING_LAW WEIR_ORIFICE`, so
+every row a structure uses is listed. Compare the rows each one lists.
 
 \fig{14_node_coupling_manhole.png, A MANHOLE lists its diameter and the exchange rows but no perimeter or opening area}
 

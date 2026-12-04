@@ -35,6 +35,7 @@
 #include "ui/properties/swmmnodepropertyadapter.h"
 
 #include <openswmm/engine/openswmm_links.h>
+#include <openswmm/engine/openswmm_model.h>
 #include <openswmm/engine/openswmm_nodes.h>
 
 #include <QComboBox>
@@ -522,12 +523,14 @@ private slots:
     {
         Workbench w;
         QVERIFY(w.open());
+        // The structure rule alone: WEIR_ORIFICE reads the geometry keys (ORIFICE locks them).
+        QCOMPARE(swmm_options_set_ext(w.layer->engine(), "COUPLING_LAW", "WEIR_ORIFICE"), 0);
         w.selectNode("J1");
         SWMMAttributeTableModel model;
         model.setSource(w.layer, SWMMModelLayer::CatJunctions);
         model.setUndoStack(w.canvas.undoStack());
         const auto diameter = w.propertyCell("2D Manhole Diameter (ft)");
-        const auto perimeter = w.propertyCell("2D Inlet Perimeter (ft)");
+        const auto perimeter = w.propertyCell("2D Weir Perimeter (ft)");
         QVERIFY(diameter.isValid());
         QVERIFY(perimeter.isValid());
         const auto editable = [](const QModelIndex &cell) {

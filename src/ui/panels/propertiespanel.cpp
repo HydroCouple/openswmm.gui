@@ -2432,26 +2432,29 @@ void PropertiesPanel::onLayerComboIndexChanged(int index)
                 applyStorageRowFlags();
             }
 
-            // 1D↔2D coupling rows are contextual: the chosen structure's
-            // parameters (nodecoupling2d::keyApplies) are shown and editable,
-            // the others hidden, except that an authored token of an
-            // inapplicable key stays visible read-only so nothing disappears
-            // silently. Same trigger/contract as the blocks above.
+            // 1D↔2D coupling rows are contextual: the parameters the chosen
+            // structure and the node's exchange law use (nodecoupling2d::keyApplies)
+            // are shown and editable, the others hidden, except that an authored
+            // token of an inapplicable key stays visible read-only so nothing
+            // disappears silently. Same trigger/contract as the blocks above.
             if (m_nodeAdapter->metaObject()->indexOfProperty("coupleable") >= 0) {
                 auto *a = m_nodeAdapter;
                 QTreeView *view = m_treeView;
-                auto applyCouplingRowFlags = [pm, a, view]() {
+                QPointer<SWMMModelLayer> layer = m_swmmLayer;
+                auto applyCouplingRowFlags = [pm, a, view, layer]() {
                     if (!pm)
                         return;
                     using A = SWMMNodePropertyAdapter;
                     const auto t = a->couplingType();
                     const bool free = t == A::OUTFALL_2D && a->outfallType() == A::FREE;
+                    const bool weirOrifice = nodecoupling2d::weirOrificeLaw(
+                        layer ? layer->engine() : nullptr, a->couplingParam(QStringLiteral("LAW")));
                     for (const QString &key : nodecoupling2d::paramKeys()) {
                         const QString property = A::couplingPropertyFor(key);
                         if (property.isEmpty() ||
                             a->metaObject()->indexOfProperty(property.toLatin1().constData()) < 0)
                             continue;
-                        const bool applies = nodecoupling2d::keyApplies(t, key, free);
+                        const bool applies = nodecoupling2d::keyApplies(t, key, free, weirOrifice);
                         setRowEditable(pm, a, property, applies);
                         setRowHidden(view, a, property,
                                      !applies && a->couplingParam(key).isEmpty());
@@ -2461,6 +2464,12 @@ void PropertiesPanel::onLayerComboIndexChanged(int index)
                 connect(m_swmmLayer, &SWMMModelLayer::attributeChanged, a,
                         [this, a, applyCouplingRowFlags](const QString &name) {
                             if (m_nodeAdapter == a && a->name() == name)
+                                applyCouplingRowFlags();
+                        });
+                // A node without its own LAW follows the project's COUPLING_LAW.
+                connect(m_swmmLayer, &SWMMModelLayer::optionsChanged, a,
+                        [applyCouplingRowFlags](const QStringList &keys) {
+                            if (keys.contains(QStringLiteral("COUPLING_LAW")))
                                 applyCouplingRowFlags();
                         });
                 applyCouplingRowFlags();

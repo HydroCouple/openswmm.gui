@@ -42,6 +42,9 @@ std::unique_ptr<SWMMModelLayer> fixture(bool si = false)
     if (!si)
         text.replace("FLOW_UNITS       CMS", "FLOW_UNITS       CFS");
     text.replace("[JUNCTIONS]", "[JUNCTIONS]\nUnusedNode 12 3 0 0 0");
+    // WEIR_ORIFICE reads every structure key, so the structure rules are what these tests see
+    // (under the engine's ORIFICE default the geometry and coefficient keys are locked).
+    text.replace("[2D_OPTIONS]", "[2D_OPTIONS]\nCOUPLING_LAW WEIR_ORIFICE");
     text +=
         "\n[MAP]\nUNITS " + QByteArray(si ? "METERS" : "FEET") +
         "\n[JUNCTIONS]\nJ2 10 3 0 0 0\nJ3 10 3 0 0 0\nControlJ 10 3 0 0 0\n"

@@ -65,15 +65,30 @@ const QStringList &paramKeys();
  *  GRATE and CURB also take BLOWOUT_DURATION (an OPEN structure has no lid);
  *  OUTFALL takes SPREAD and, unless the boundary is FREE, TAILWATER_RELAX; NONE
  *  takes nothing).
- *  The engine's own acceptance is wider (it reads every geometry key on every
- *  exchange structure), so an authored token of an inapplicable key is shown
- *  read-only by the editors and never dropped.
+ *  The node's exchange law narrows this further: the engine reads D, PERIMETER,
+ *  AREA, LID_OPEN_FRACTION, CREST, COEFFS, CW, CSW, COI, COO and H_EPS only
+ *  under WEIR_ORIFICE (ORIFICE uses the map-row Cd and area and a fixed 2 cm
+ *  regularization head), so under ORIFICE only LAW, CHAMBER_AREA and
+ *  BLOWOUT_DURATION remain.
+ *  The engine's own acceptance is wider (it stores every key on every exchange
+ *  structure), so an authored token of an inapplicable key is shown read-only by
+ *  the editors and never dropped.
  * @param[in] type Type ordinal from None through Outfall.
  * @param[in] key Canonical uppercase parameter key.
  * @param[in] outfallIsFree True when an OUTFALL node's boundary is FREE.
+ * @param[in] weirOrifice True when the node's effective exchange law is WEIR_ORIFICE (see weirOrificeLaw()).
  * @return True when the editors offer \a key for \a type; false for unknown keys/types.
  */
-bool keyApplies(int type, const QString &key, bool outfallIsFree = false);
+bool keyApplies(int type, const QString &key, bool outfallIsFree = false, bool weirOrifice = true);
+
+/*! Whether a node's effective exchange law is WEIR_ORIFICE: its own LAW token
+ *  when authored, else the project's [2D_OPTIONS] COUPLING_LAW. A project that
+ *  cannot be read counts as ORIFICE, the engine default.
+ * @param[in] engine Engine handle; null reads as ORIFICE unless \a nodeLawToken says otherwise.
+ * @param[in] nodeLawToken The node's authored LAW token, or empty to inherit the project law.
+ * @return True for WEIR_ORIFICE.
+ */
+bool weirOrificeLaw(SWMM_Engine engine, const QString &nodeLawToken);
 
 /*! The one label table shared by the property browser and the attribute table.
  * @param[in] key Canonical uppercase parameter key.

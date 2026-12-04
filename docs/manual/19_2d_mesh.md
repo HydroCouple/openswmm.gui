@@ -947,7 +947,7 @@ choose the intended route deliberately. A virtual split junction normally stays 
 
 Blank numeric editors and **(inherit)** choices omit the override. The table
 shows an empty cell for an unauthored override and `—` for a key the row's
-structure does not use; neither means zero. A displayed default structure does not mean a row is saved in the INP.
+structure or exchange law does not use; neither means zero. A displayed default structure does not mean a row is saved in the INP.
 Lengths below are m for SI projects and ft for US projects; areas are m² or ft².
 All numeric values must be finite. Positive means strictly greater than zero.
 
@@ -959,7 +959,7 @@ All numeric values must be finite. Positive means strictly greater than zero.
 | Chamber area / `CHAMBER_AREA` | Positive above-rim chamber plan area used by the chamber/tracking ponding treatment. Under `WEIR_ORIFICE`, defaults to resolved opening area before lid scaling. It does not replace a storage node's storage curve |
 | Lid open fraction / `LID_OPEN_FRACTION` | Fraction in (0,1], default 1. Scales both flow opening area and weir perimeter, not chamber area. Use `NONE` to disable exchange; zero is invalid |
 | Crest policy / `CREST` | `NODE_RIM` (default) uses invert + maximum depth; `MESH_BED` uses mapped vertex elevation or cell-centroid bed; `MAX`/`MIN` use the higher/lower of these. Fix datum/elevation mistakes before selecting a policy |
-| Exchange law / `LAW` | Inherit global `COUPLING_LAW`, or choose `ORIFICE` / `WEIR_ORIFICE`. `ORIFICE` uses map/global Cd and area; the diameter, perimeter, opening fraction, crest and coefficient-preset controls describe `WEIR_ORIFICE` and do not redefine that legacy orifice |
+| Exchange law / `LAW` | Inherit global `COUPLING_LAW`, or choose `ORIFICE` / `WEIR_ORIFICE`. `ORIFICE` uses map/global Cd and area; the diameter, perimeter, opening area, lid fraction, crest, coefficient and regularization-head fields describe `WEIR_ORIFICE` and do not redefine that legacy orifice, so the editors hide or lock them while the node's law is `ORIFICE` |
 | Coefficient preset / `COEFFS` | Inherit global preset, or choose `DEFAULT`, `RUBINATO2017`, `_LOWER`, `_UPPER`. The numerical values and conventions are in the hydraulic reference's node coupling section. Rubinato presets reproduce a laboratory coefficient set, not universal calibration |
 | Free-weir coefficient / `CW` | Positive free-drainage coefficient; overrides preset. In `DEFAULT`, changing CW also sets the default CSW to 2CW/3 |
 | Submerged-weir coefficient / `CSW` | Positive submerged-drainage coefficient; overrides preset or 2CW/3 relationship |
@@ -986,8 +986,11 @@ the cells a row's structure uses are editable: a manhole's diameter, an inlet's
 or open storage's perimeter and area, and the chamber, lid, crest, law,
 coefficient and regularization cells of every structure, plus the
 blowout-duration cell of a manhole, grate or curb.
+Under the `ORIFICE` law (the node's own, or the project's when the node
+inherits it) only the law, chamber and blowout-duration cells stay editable.
 The other cells read `—`, and a value typed or pasted there is refused with a
-message naming the structure. Choose the structure first, then enter its parameters. The node
+message naming the structure or the law. Choose the structure and, for the
+geometry and coefficients, `WEIR_ORIFICE` first, then enter its parameters. The node
 Properties panel hides those rows instead. See @ref manual_attribute_tables for
 single-cell, selected-row and spreadsheet-block paste.
 

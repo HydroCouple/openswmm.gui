@@ -932,8 +932,8 @@ QList<ColumnSpec> nodeCouplingColumns(SWMMModelLayer::Category cat)
     return cols;
 }
 
-// Whether a node's coupling structure uses parameter `key` (the editors'
-// contextual rule; a FREE outfall has no tailwater relaxation).
+// Whether a node's coupling structure and exchange law use parameter `key` (the
+// editors' contextual rule; a FREE outfall has no tailwater relaxation).
 bool couplingKeyApplies(SWMM_Engine engine, const QString &node, const nodecoupling2d::State &state,
                         const QString &key)
 {
@@ -945,7 +945,9 @@ bool couplingKeyApplies(SWMM_Engine engine, const QString &node, const nodecoupl
                                        &boundary) == SWMM_OK &&
             boundary == 0; // FREE
     }
-    return nodecoupling2d::keyApplies(state.type, key, free);
+    return nodecoupling2d::keyApplies(
+        state.type, key, free,
+        nodecoupling2d::weirOrificeLaw(engine, state.params.value(QStringLiteral("LAW"))));
 }
 
 // Column schema per category.  Z.5.1 made `Name` always column 0;
@@ -3538,7 +3540,7 @@ void SWMMAttributeTableModel::setSource(SWMMModelLayer *layer, SWMMModelLayer::C
             for (const auto &key : keys)
                 if (key.startsWith("HEAT") || key == "RADIATIVE_FLUXES" ||
                     key == "SEDIMENT_EXCHANGE" || key == "SOLAR_RADIATION" ||
-                    key == "CLOUD_COVER") {
+                    key == "CLOUD_COVER" || key == "COUPLING_LAW") {
                     if (rowCount() > 0 && columnCount() > 0)
                         emit dataChanged(index(0, 0), index(rowCount() - 1, columnCount() - 1));
                     break;
@@ -5681,11 +5683,19 @@ bool SWMMAttributeTableModel::applyScalarEdits(
                 if (!index.isValid() || !(index.flags() & Qt::ItemIsEditable)) {
                     nodecoupling2d::State state;
                     if (spec->setter.startsWith(QLatin1String("node_2d_param_")) &&
-                        m_layer->nodeCoupling2D(name, &state) && state.type != nodecoupling2d::None)
+                        m_layer->nodeCoupling2D(name, &state) &&
+                        state.type != nodecoupling2d::None) {
+                        // The structure uses the key, so the node's ORIFICE law locked it.
+                        if (state.type != nodecoupling2d::Outfall &&
+                            nodecoupling2d::keyApplies(state.type, spec->setter.mid(14)))
+                            return fail(tr("%1 applies only under the WEIR_ORIFICE exchange law, "
+                                           "and %2 uses ORIFICE; set its 2D Exchange Law first.")
+                                            .arg(spec->label, name));
                         return fail(
                             tr("%1 does not apply to the %2 structure of %3; choose the "
                                "structure first.")
                                 .arg(spec->label, nodecoupling2d::typeToken(state.type), name));
+                    }
                     return fail(tr("%1 cannot be edited on %2.").arg(spec->label, name));
                 }
             }

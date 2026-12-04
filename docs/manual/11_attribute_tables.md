@@ -246,8 +246,9 @@ structure clears that node's previous structure overrides; choosing **Use class
 default** removes its authored coupling row. Blank parameters restore inheritance,
 while an explicit coefficient preset such as **DEFAULT** remains authored.
 Compatible choices are intersected for mixed node classes, and a parameter is
-editable only when every selected node's structure uses it; choose a common
-structure first. The native rules
+editable only when every selected node's structure and exchange law use it;
+choose a common structure (and `WEIR_ORIFICE` for the geometry and coefficients)
+first. The native rules
 allow explicitly enabling a virtual/inlet junction whose class default is off.
 Each completed field is one Undo step and preserves the other parameters.
 Dimensions retain project units; tailwater relaxation uses seconds. Existing
@@ -615,9 +616,12 @@ regularization head. Outfalls expose eligibility, structure, spread radius and
 tailwater relaxation. Only the cells a row's structure uses are editable: a
 MANHOLE row takes the diameter, a GRATE, CURB or OPEN row the perimeter and
 area, every structure the chamber, lid, crest, law, coefficient and
-regularization cells. The others read `—`, and a typed or pasted value there is
-refused with a message naming the structure; an authored value that the
-structure does not use stays visible but locked. Tailwater relaxation
+regularization cells. A row whose exchange law is `ORIFICE` (its own, or the
+project's when it inherits) keeps only the law, chamber and blowout-duration
+cells, since that law does not read the others. The others read `—`, and a
+typed or pasted value there is refused with a message naming the structure or
+the law; an authored value that the structure or law does not use stays visible
+but locked. Changing the project's exchange law refreshes the table. Tailwater relaxation
 is read-only for `FREE` outfalls because they discharge without surface backwater
 or return flow; its stored value is retained, and spread remains editable. Changing
 the boundary type refreshes this eligibility, including after undo/redo. Numeric override

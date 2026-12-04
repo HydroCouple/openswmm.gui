@@ -72,8 +72,11 @@ workflow, see @ref manual_node_coupling_settings. These settings are also editab
 in the node attribute tables, including Yes/No eligibility and spreadsheet paste.
 
 In the node property view, the **2D Coupling** group lists the coupleable
-switch, the structure and only the parameters that structure uses; the other
-rows appear when you choose a structure that uses them. **2D Coupleable** is a
+switch, the structure and only the parameters that structure and its exchange
+law use; the other rows appear when you choose a structure, or the
+`WEIR_ORIFICE` law, that uses them. Under the default `ORIFICE` law a manhole
+lists only its law, chamber area and blowout duration, which is why the example
+row below sets `LAW=WEIR_ORIFICE` before its diameter and crest. **2D Coupleable** is a
 convenient switch: disabling it selects `NONE`; enabling it restores the node
 class's default structure. These settings are engine configuration, separate
 from custom **User Flags**.

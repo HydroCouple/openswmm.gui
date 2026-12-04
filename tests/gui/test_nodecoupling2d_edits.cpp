@@ -24,6 +24,8 @@
 #include "ui/panels/propertiespanel.h"
 #include "ui/properties/attributegroups.h"
 #include "ui/properties/swmmnodepropertyadapter.h"
+#include <openswmm/engine/openswmm_model.h>
+
 #include <QComboBox>
 #include <QTableView>
 #include <QTreeView>
@@ -34,6 +36,7 @@
 #include <QDir>
 #include <QFile>
 #include <QObject>
+#include <QSignalSpy>
 #include <QTest>
 
 namespace
@@ -57,6 +60,19 @@ QModelIndex propertyValue(QAbstractItemModel *model, const QString &label,
         if (child.isValid()) return child;
     }
     return {};
+}
+
+/** @brief Set the project's [2D_OPTIONS] COUPLING_LAW the way the Simulation Options dialog
+ *         does (the 2D setter, then optionsChanged), since setOption() writes [OPTIONS] only.
+ * @param[in] layer Open model layer.
+ * @param[in] law ORIFICE or WEIR_ORIFICE.
+ * @return True when the engine accepted the law. */
+bool setProjectLaw(SWMMModelLayer *layer, const char *law)
+{
+    if (swmm_options_set_ext(layer->engine(), "COUPLING_LAW", law) != 0)
+        return false;
+    emit layer->optionsChanged({QStringLiteral("COUPLING_LAW")});
+    return true;
 }
 
 /** @brief Locate the node-coupling fixture.
@@ -157,6 +173,9 @@ private slots:
     {
         Harness h;
         QVERIFY(h.open());
+        // The structure rules alone: WEIR_ORIFICE reads every structure key (the fixture
+        // inherits the engine's ORIFICE default, under which they would all be hidden).
+        QVERIFY(setProjectLaw(h.layer, "WEIR_ORIFICE"));
         PropertiesPanel panel;
         panel.setProject(h.layer);
         IdentifyResult identified;
@@ -233,6 +252,9 @@ private slots:
     {
         Harness h;
         QVERIFY(h.open());
+        // The structure rules alone: WEIR_ORIFICE reads every structure key (the fixture
+        // inherits the engine's ORIFICE default, under which they would all be hidden).
+        QVERIFY(setProjectLaw(h.layer, "WEIR_ORIFICE"));
         SWMMAttributeTableModel table;
         table.setSource(h.layer, SWMMModelLayer::CatJunctions);
         table.setUndoStack(h.canvas->undoStack());
@@ -295,10 +317,156 @@ private slots:
                  qPrintable(error));
     }
 
+    // The exchange law narrows the structure rule: the engine reads the geometry, lid,
+    // crest, coefficient and regularization keys only under WEIR_ORIFICE. A node's own LAW
+    // wins over the project's COUPLING_LAW, and a missing law reads as the ORIFICE default.
+    void keyAppliesFollowsTheExchangeLaw()
+    {
+        const QStringList weirOrificeOnly = {"D",     "PERIMETER", "AREA", "LID_OPEN_FRACTION",
+                                             "CREST", "COEFFS",    "CW",   "CSW",
+                                             "COI",   "COO",       "H_EPS"};
+        for (const auto &key : nodecoupling2d::paramKeys()) {
+            for (const int type :
+                 {nodecoupling2d::Manhole, nodecoupling2d::Grate, nodecoupling2d::Curb,
+                  nodecoupling2d::Open, nodecoupling2d::Outfall}) {
+                const bool weir = nodecoupling2d::keyApplies(type, key, false, true);
+                const bool orifice = nodecoupling2d::keyApplies(type, key, false, false);
+                QCOMPARE(nodecoupling2d::keyApplies(type, key), weir);
+                QCOMPARE(orifice, weir && !weirOrificeOnly.contains(key));
+            }
+        }
+        for (const char *key : {"LAW", "CHAMBER_AREA", "BLOWOUT_DURATION"})
+            QVERIFY2(nodecoupling2d::keyApplies(nodecoupling2d::Manhole, key, false, false), key);
+        QVERIFY(nodecoupling2d::keyApplies(nodecoupling2d::Outfall, "SPREAD", false, false));
+
+        QVERIFY(!nodecoupling2d::weirOrificeLaw(nullptr, QString()));
+        QVERIFY(nodecoupling2d::weirOrificeLaw(nullptr, "weir_orifice"));
+        Harness h;
+        QVERIFY(h.open());
+        QVERIFY(!nodecoupling2d::weirOrificeLaw(h.layer->engine(), QString()));
+        QVERIFY(setProjectLaw(h.layer, "WEIR_ORIFICE"));
+        QVERIFY(nodecoupling2d::weirOrificeLaw(h.layer->engine(), QString()));
+        QVERIFY(!nodecoupling2d::weirOrificeLaw(h.layer->engine(), "ORIFICE"));
+    }
+
+    // In the Properties panel a MANHOLE under the default ORIFICE law shows only the law,
+    // chamber and blowout rows; choosing WEIR_ORIFICE on the node or for the project brings
+    // the diameter, crest and coefficient rows back; an authored coefficient stays visible
+    // read-only when the law stops reading it.
+    void propertyPanelCouplingRowsFollowTheExchangeLaw()
+    {
+        Harness h;
+        QVERIFY(h.open());
+        PropertiesPanel panel;
+        panel.setProject(h.layer);
+        IdentifyResult identified;
+        identified.layerName = h.layer->name();
+        identified.features = {h.layer->identifyByName("J1", SWMMModelLayer::kKindNode)};
+        panel.showIdentifyResults({identified});
+        auto *tree = panel.findChild<QTreeView *>();
+        auto *adapter = panel.findChild<SWMMJunctionPropertyAdapter *>();
+        QVERIFY(tree && tree->model() && adapter);
+        auto row = [&](const QString &key) {
+            return propertyValue(tree->model(), nodecoupling2d::keyLabel(key));
+        };
+        auto shown = [&](const QString &key) {
+            const auto v = row(key);
+            return v.isValid() && !tree->isRowHidden(v.row(), v.parent());
+        };
+        auto editable = [&](const QString &key) {
+            return bool(row(key).flags() & Qt::ItemIsEditable);
+        };
+        const QStringList always = {"LAW", "CHAMBER_AREA", "BLOWOUT_DURATION"};
+        const QStringList weirOnly = {
+            "D", "LID_OPEN_FRACTION", "CREST", "COEFFS", "CW", "CSW", "COI", "COO", "H_EPS"};
+        auto expectLaw = [&](bool weir) {
+            for (const auto &key : always)
+                if (!shown(key) || !editable(key))
+                    return QStringLiteral("%1 should be editable").arg(key);
+            for (const auto &key : weirOnly)
+                if (shown(key) != weir || editable(key) != weir)
+                    return QStringLiteral("%1 should be %2").arg(key, weir ? "shown" : "hidden");
+            if (shown("PERIMETER") || shown("AREA"))
+                return QStringLiteral("a MANHOLE has no perimeter or area");
+            return QString();
+        };
+        QCOMPARE(expectLaw(false), QString());
+        adapter->setCouplingLaw(SWMMNodePropertyAdapter::WEIR_ORIFICE);
+        QCOMPARE(h.state("J1").params.value("LAW"), QString("WEIR_ORIFICE"));
+        QCOMPARE(expectLaw(true), QString());
+        adapter->setCouplingCw("0.5");
+        QCOMPARE(h.state("J1").params.value("CW"), QString("0.5"));
+        adapter->setCouplingLaw(SWMMNodePropertyAdapter::ORIFICE);
+        QVERIFY(shown("CW") && !editable("CW"));
+        QCOMPARE(row("CW").data(Qt::EditRole).toString(), QString("0.5"));
+        QVERIFY(!shown("D") && !shown("CREST"));
+        adapter->setCouplingCw(QString());
+        QVERIFY(!shown("CW"));
+        // Inheriting the law: the rows follow the project's COUPLING_LAW as it changes.
+        adapter->setCouplingLaw(SWMMNodePropertyAdapter::LAW_GLOBAL);
+        QVERIFY(!h.state("J1").params.contains("LAW"));
+        QCOMPARE(expectLaw(false), QString());
+        QVERIFY(setProjectLaw(h.layer, "WEIR_ORIFICE"));
+        QCOMPARE(expectLaw(true), QString());
+        QVERIFY(setProjectLaw(h.layer, "ORIFICE"));
+        QCOMPARE(expectLaw(false), QString());
+    }
+
+    // The attribute table and the shared write path apply the same law rule: under ORIFICE a
+    // diameter cell reads "—" and is locked, a value is refused with a message that names the
+    // law, a LAW and a diameter in one edit land together (the law first), and a project law
+    // change repaints the table.
+    void attributeTableAndPasteFollowTheExchangeLaw()
+    {
+        Harness h;
+        QVERIFY(h.open());
+        SWMMAttributeTableModel table;
+        table.setSource(h.layer, SWMMModelLayer::CatJunctions);
+        table.setUndoStack(h.canvas->undoStack());
+        auto cell = [&](const QString &key) {
+            return table.index(0, columnFor(table, "node_2d_param_" + key));
+        };
+        const QString dash = QString::fromUtf8("—");
+        QCOMPARE(table.data(cell("D")).toString(), dash);
+        QVERIFY(!(table.flags(cell("D")) & Qt::ItemIsEditable));
+        QVERIFY(table.flags(cell("CHAMBER_AREA")) & Qt::ItemIsEditable);
+        QVERIFY(table.flags(cell("LAW")) & Qt::ItemIsEditable);
+        QVERIFY(!table.setData(cell("D"), "0.9"));
+        QString error;
+        const int depth = h.canvas->undoStack()->count();
+        QVERIFY(!table.applyScalarEdits({"J1"}, {{"2D D", "0.9"}}, h.canvas->undoStack(), &error));
+        QVERIFY2(error.contains(nodecoupling2d::keyLabel("D")) && error.contains("WEIR_ORIFICE") &&
+                     error.contains("J1"),
+                 qPrintable(error));
+        QVERIFY(!nodestructure::applyFields(h.layer, {"J1"}, {{"node_2d_param_CW", "0.5"}},
+                                            h.canvas->undoStack(), &error));
+        QVERIFY2(error.contains("CW") && error.contains("WEIR_ORIFICE") && error.contains("J1"),
+                 qPrintable(error));
+        QCOMPARE(h.canvas->undoStack()->count(), depth);
+        QVERIFY2(nodestructure::applyFields(
+                     h.layer, {"J1"},
+                     {{"node_2d_param_LAW", "WEIR_ORIFICE"}, {"node_2d_param_D", "0.9"}},
+                     h.canvas->undoStack(), &error),
+                 qPrintable(error));
+        QCOMPARE(h.canvas->undoStack()->count(), depth + 1);
+        QCOMPARE(h.state("J1").params.value("D"), QString("0.9"));
+        QVERIFY(table.flags(cell("D")) & Qt::ItemIsEditable);
+        h.canvas->undoStack()->undo();
+        QVERIFY(!h.state("J1").authored);
+        QSignalSpy repaint(&table, &QAbstractItemModel::dataChanged);
+        QVERIFY(setProjectLaw(h.layer, "WEIR_ORIFICE"));
+        QVERIFY(!repaint.isEmpty());
+        QVERIFY(!table.data(cell("D")).isValid());
+        QVERIFY(table.flags(cell("D")) & Qt::ItemIsEditable);
+    }
+
     void attributeParametersValidateAndUndo()
     {
         Harness h;
         QVERIFY(h.open());
+        // The structure rules alone: WEIR_ORIFICE reads every structure key (the fixture
+        // inherits the engine's ORIFICE default, under which they would all be hidden).
+        QVERIFY(setProjectLaw(h.layer, "WEIR_ORIFICE"));
         SWMMAttributeTableModel table;
         table.setSource(h.layer, SWMMModelLayer::CatJunctions);
         table.setUndoStack(h.canvas->undoStack());
@@ -437,6 +605,7 @@ private slots:
         Harness h;
         QVERIFY(h.open(QDir(QFileInfo(fixturePath()).absolutePath())
                            .filePath("typed_selection_fixture.inp")));
+        QVERIFY(setProjectLaw(h.layer, "WEIR_ORIFICE")); // diameters are pasteable
         AttributeTablePanel panel;
         panel.setProject(h.layer, nullptr, h.canvas);
         auto *combo = panel.findChild<QComboBox *>();
@@ -601,11 +770,18 @@ private slots:
             SWMMAttributeTableModel table;
             table.setSource(h.layer, SWMMModelLayer::CatJunctions);
             table.setUndoStack(h.canvas->undoStack());
-            const QMap<QString, QString> values = {
-                {"H_EPS", "0.03"}, {"CHAMBER_AREA", "0.05"}, {"LID_OPEN_FRACTION", "0.8"},
-                {"CREST", "MAX"},  {"LAW", "WEIR_ORIFICE"},  {"COEFFS", "RUBINATO2017_LOWER"},
-                {"CW", "0.5"},     {"CSW", "0.055"},         {"COI", "0.16"},
-                {"COO", "0.159"}};
+            // The node's own law comes first: it opens the weir-orifice keys.
+            QVERIFY(table.setData(table.index(0, columnFor(table, "node_2d_param_LAW")),
+                                  "WEIR_ORIFICE"));
+            const QMap<QString, QString> values = {{"H_EPS", "0.03"},
+                                                   {"CHAMBER_AREA", "0.05"},
+                                                   {"LID_OPEN_FRACTION", "0.8"},
+                                                   {"CREST", "MAX"},
+                                                   {"COEFFS", "RUBINATO2017_LOWER"},
+                                                   {"CW", "0.5"},
+                                                   {"CSW", "0.055"},
+                                                   {"COI", "0.16"},
+                                                   {"COO", "0.159"}};
             for (auto it = values.cbegin(); it != values.cend(); ++it)
                 QVERIFY2(table.setData(table.index(0, columnFor(table, "node_2d_param_" + it.key())),
                                        it.value()), qPrintable(it.key()));
