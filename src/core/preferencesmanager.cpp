@@ -1106,6 +1106,22 @@ void PreferencesManager::setLiveResultsEnabled(bool on)
     emit preferenceChanged(QStringLiteral("Simulation"), QStringLiteral("LiveResults"));
 }
 
+int PreferencesManager::gpuDevice() const
+{
+    bool ok = false;
+    const int index =
+        m_settings.value(QStringLiteral("%1/Simulation/GpuDevice").arg(kGroupRoot), -1).toInt(&ok);
+    return ok && index >= -1 ? index : -1;
+}
+
+void PreferencesManager::setGpuDevice(int index)
+{
+    if (index < -1 || index == gpuDevice())
+        return;
+    m_settings.setValue(QStringLiteral("%1/Simulation/GpuDevice").arg(kGroupRoot), index);
+    emit preferenceChanged(QStringLiteral("Simulation"), QStringLiteral("GpuDevice"));
+}
+
 // ---------------------------------------------------------------------------
 // 2D mesh boundary-condition edge styling defaults
 // ---------------------------------------------------------------------------

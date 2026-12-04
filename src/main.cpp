@@ -33,6 +33,7 @@
 
 #include "swmmvisapplication.h"
 #include "swmmvis.h"
+#include "simulation/gpudevicepolicy.h"
 #include "map/swmmlayerqsgrenderer.h"
 #include "map/swmm2dmeshqsgrenderer.h"
 #include "map/swmm2dresultsqsgrenderer.h"
@@ -282,6 +283,10 @@ int main(int argc, char *argv[])
     }
 
     QScopedPointer<QCoreApplication> application(applicationInstance);
+
+    // The GPU device is chosen per computer (System / Performance) and handed to
+    // the engine before any run starts a GPU backend.
+    openswmmvis::simulation::followGpuDevicePreference();
 
     // The application's strings (compiled from translation/*.ts and embedded under :/i18n by
     // qt_add_translations) and Qt's own dialogs and widgets (qtbase), each in the first of the

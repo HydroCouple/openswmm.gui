@@ -552,6 +552,20 @@ public:
     /** Persist the shared mode. History ingestion is independent of display following. */
     void setLiveResultsEnabled(bool on);
 
+    /**
+     * @brief GPU device this computer's runs ask the device backends (CUDA, HIP, SYCL) for.
+     * @return A device index, or -1 for each backend's first device (the default).
+     * @details A per-computer setting: it is never saved in a model, marks nothing dirty and has
+     * no undo entry. The engine takes it through swmm_gpu_set_device(); OPENSWMM_GPU_DEVICE in
+     * the environment overrides it.
+     */
+    [[nodiscard]] int gpuDevice() const;
+    /**
+     * @brief Persist the GPU device choice and notify consumers when changed.
+     * @param[in] index A device index, or -1 for the default; values below -1 are ignored.
+     */
+    void setGpuDevice(int index);
+
     /*! Default animation playback speed multiplier restored at startup.
      *  Valid values: 0.25, 0.5, 1.0, 2.0, 4.0, 8.0 (mirrors the
      *  animation toolbar's Speed combo). Default 1.0. Per-session

@@ -11,6 +11,7 @@
 #define COMPUTEBACKENDMODEL_H
 
 #include <QHash>
+#include <QList>
 #include <QString>
 
 #include <openswmm/engine/openswmm_engine.h>
@@ -23,10 +24,12 @@ namespace openswmmvis::ui
 /**
  * @brief The engine's answers about compute backends, held once for every view that shows them.
  *
- * Two questions, both asked of the engine so the GUI carries no copy of its rules:
+ * Three questions, all asked of the engine so the GUI carries no copy of its rules:
  * whether a backend (OpenMP, CUDA, HIP, SYCL) is installed and has a device, per solver
- * (swmm_backend_info), and whether the open model's options are ones the 1D finite volume
- * device backend integrates (swmm_fv_device_supported).
+ * (swmm_backend_info); whether the open model's options are ones the 1D finite volume
+ * device backend integrates (swmm_fv_device_supported); and which GPU devices the GPU
+ * backends see and which one this process runs on (swmm_gpu_device_info,
+ * swmm_gpu_active_device).
  *
  * The Simulation Options dialog owns one instance through its SimOptionsContext and refreshes
  * it before its pages read, so the 1D and the 2D backend editors and their notes agree.
@@ -39,6 +42,18 @@ public:
         bool usable = true;
         QString device; ///< Device the backend would run on; empty if none.
         QString reason; ///< Why it is not usable; empty when usable.
+    };
+
+    /// One device a GPU backend (CUDA, HIP, SYCL) sees.
+    struct GpuDevice {
+        QString backend;             ///< "CUDA", "HIP" or "SYCL"
+        int index = 0;               ///< as swmm_gpu_set_device() numbers it
+        bool usable = false;         ///< the plugin can run on it
+        QString name;                ///< e.g. the GPU model
+        unsigned long long memBytes = 0;
+        QString compute;             ///< architecture; empty if unknown
+        QString pciBusId;            ///< PCI address; empty if unknown
+        QString reason;              ///< why not, when not usable
     };
 
     /**
@@ -61,8 +76,22 @@ public:
     /// Whether the open model's options are in the 1D device backend's scope.
     [[nodiscard]] bool fvDeviceSupported() const { return m_fvSupported; }
 
-    /// The first option outside that scope; empty when in scope.
+    /// Every item outside that scope, joined by "; "; empty when in scope.
     [[nodiscard]] QString fvDeviceReason() const { return m_fvReason; }
+
+    /// The devices of every installed GPU backend, by backend then index; empty on a machine
+    /// without one (OpenMP is a host backend and is not listed).
+    [[nodiscard]] const QList<GpuDevice> &gpuDevices() const { return m_gpuDevices; }
+
+    /**
+     * @brief The device a GPU backend runs on in this process.
+     * @param backend "CUDA", "HIP" or "SYCL".
+     * @return The index, or -1 when no run in this process has started that backend.
+     */
+    [[nodiscard]] int activeGpuDevice(const QString &backend) const
+    {
+        return m_activeGpuDevice.value(backend.toUpper(), -1);
+    }
 
     /**
      * @brief Mark a backend combo's items with what is installed.
@@ -81,6 +110,8 @@ private:
     QHash<QString, Entry> m_entries; ///< key "<solver>:<TOKEN>"
     bool m_fvSupported = true;
     QString m_fvReason;
+    QList<GpuDevice> m_gpuDevices;
+    QHash<QString, int> m_activeGpuDevice; ///< by backend token
 };
 
 } // namespace openswmmvis::ui

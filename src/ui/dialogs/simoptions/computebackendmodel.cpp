@@ -58,6 +58,32 @@ void ComputeBackendModel::refresh(SWMM_Engine engine)
         }
     }
 
+    m_gpuDevices.clear();
+    m_activeGpuDevice.clear();
+    for (const char *name : {"CUDA", "HIP", "SYCL"}) {
+        int count = 0;
+        if (swmm_gpu_device_count(name, &count) != SWMM_OK)
+            continue;
+        for (int i = 0; i < count; ++i) {
+            SWMM_GpuDeviceInfo info{};
+            if (swmm_gpu_device_info(name, i, &info) != SWMM_OK)
+                continue;
+            GpuDevice d;
+            d.backend = QLatin1String(name);
+            d.index = i;
+            d.usable = info.usable != 0;
+            d.name = QString::fromUtf8(info.name);
+            d.memBytes = info.mem_bytes;
+            d.compute = QString::fromUtf8(info.compute);
+            d.pciBusId = QString::fromUtf8(info.pci_bus_id);
+            d.reason = QString::fromUtf8(info.reason);
+            m_gpuDevices.append(d);
+        }
+        int active = -1;
+        if (count > 0 && swmm_gpu_active_device(name, &active) == SWMM_OK)
+            m_activeGpuDevice.insert(QLatin1String(name), active);
+    }
+
     m_fvSupported = true;
     m_fvReason.clear();
     if (engine) {

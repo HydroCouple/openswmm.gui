@@ -9,12 +9,14 @@
 
 #include "ui/dialogs/simoptions/performancepage.h"
 
+#include <QComboBox>
 #include <QFormLayout>
 #include <QGroupBox>
 #include <QLabel>
 #include <QMessageBox>
 #include <QPushButton>
 #include <QSpinBox>
+#include <QStandardItemModel>
 #include <QVBoxLayout>
 
 #include "core/preferencesmanager.h"
@@ -131,6 +133,24 @@ void PerformancePage::buildUi()
     m_backendsGroup->setVisible(false);
     vlay->addWidget(m_backendsGroup);
 
+    // Which GPU the CUDA, HIP and SYCL backends start on. A machine setting kept
+    // in this computer's preferences, never in the model; read() fills the list
+    // and shows the group only when a GPU backend sees a device.
+    m_gpuDeviceGroup = new QGroupBox(tr("GPU device (this computer)"), this);
+    m_gpuDeviceGroup->setObjectName(QStringLiteral("gpuDeviceGroup"));
+    auto *gpuForm = new QFormLayout(m_gpuDeviceGroup);
+    m_gpuDeviceCombo = new QComboBox(m_gpuDeviceGroup);
+    m_gpuDeviceCombo->setObjectName(QStringLiteral("gpuDeviceCombo"));
+    gpuForm->addRow(tr("Run on:"), m_gpuDeviceCombo);
+    m_gpuDeviceNote = new QLabel(m_gpuDeviceGroup);
+    m_gpuDeviceNote->setObjectName(QStringLiteral("gpuDeviceNote"));
+    m_gpuDeviceNote->setWordWrap(true);
+    gpuForm->addRow(m_gpuDeviceNote);
+    m_gpuDeviceGroup->setVisible(false);
+    vlay->addWidget(m_gpuDeviceGroup);
+    connect(m_gpuDeviceCombo, &QComboBox::currentIndexChanged, this,
+            &PerformancePage::refreshGpuDeviceNote);
+
     vlay->addStretch();
 }
 
@@ -194,8 +214,73 @@ void PerformancePage::refreshThreadsEffectiveLabel()
     m_threadsEffective->setText(text);
 }
 
+void PerformancePage::refreshGpuDeviceNote()
+{
+    if (!m_gpuDeviceCombo || !m_gpuDeviceNote)
+        return;
+    QStringList lines;
+    lines << tr("<i>Kept on this computer, not saved with the model. The CUDA, HIP and SYCL "
+                "backends of the 1D and 2D solvers start on this device.</i>");
+    const QString override = qEnvironmentVariable("OPENSWMM_GPU_DEVICE");
+    if (!override.isEmpty())
+        lines << tr("OPENSWMM_GPU_DEVICE is set to %1 and overrides this choice.")
+                     .arg(override.toHtmlEscaped());
+    // A backend runs on one device per process; the default is its first.
+    const int chosen = qMax(0, m_gpuDeviceCombo->currentData().toInt());
+    const auto &backends = ctx_.backends();
+    for (const QString backend : {QStringLiteral("CUDA"), QStringLiteral("HIP"),
+                                  QStringLiteral("SYCL")}) {
+        const int active = backends.activeGpuDevice(backend);
+        if (active >= 0 && active != chosen)
+            lines << tr("This session runs %1 on device %2; the change takes effect after a "
+                        "restart.")
+                         .arg(backend)
+                         .arg(active);
+    }
+    m_gpuDeviceNote->setText(lines.join(QStringLiteral("<br>")));
+}
+
 void PerformancePage::read()
 {
+    if (m_gpuDeviceCombo) {
+        const QSignalBlocker block(m_gpuDeviceCombo);
+        m_gpuDeviceCombo->clear();
+        const auto &devices = ctx_.backends().gpuDevices();
+        if (!devices.isEmpty()) {
+            m_gpuDeviceCombo->addItem(tr("Default (first device)"), -1);
+            auto *items = qobject_cast<QStandardItemModel *>(m_gpuDeviceCombo->model());
+            for (const auto &device : devices) {
+                QStringList parts{QStringLiteral("%1 %2").arg(device.backend).arg(device.index),
+                                  device.name};
+                if (device.memBytes > 0)
+                    parts << tr("%1 GB").arg(qRound(device.memBytes / 1073741824.0));
+                if (!device.pciBusId.isEmpty())
+                    parts << tr("PCI %1").arg(device.pciBusId);
+                m_gpuDeviceCombo->addItem(parts.join(QStringLiteral(" · ")), device.index);
+                const int row = m_gpuDeviceCombo->count() - 1;
+                QString tip = device.compute.isEmpty()
+                                  ? QString()
+                                  : tr("Architecture %1.").arg(device.compute);
+                if (!device.usable) {
+                    tip = device.reason;
+                    if (items)
+                        items->item(row)->setEnabled(false);
+                }
+                m_gpuDeviceCombo->setItemData(row, tip, Qt::ToolTipRole);
+            }
+        }
+        const int choice = PreferencesManager::instance()->gpuDevice();
+        int row = m_gpuDeviceCombo->findData(choice);
+        if (row < 0 && !devices.isEmpty()) {
+            // Kept, not dropped: OK would otherwise rewrite the choice.
+            m_gpuDeviceCombo->addItem(tr("Device %1 (not found on this computer)").arg(choice),
+                                      choice);
+            row = m_gpuDeviceCombo->count() - 1;
+        }
+        m_gpuDeviceCombo->setCurrentIndex(row);
+        m_gpuDeviceGroup->setVisible(!devices.isEmpty());
+        refreshGpuDeviceNote();
+    }
     if (!m_threadsSpin)
         return;
     const auto sim = PreferencesManager::instance()->simulationDefaults();
@@ -212,6 +297,9 @@ void PerformancePage::read()
 
 int PerformancePage::write()
 {
+    // A preference of this computer, not a model option: not counted.
+    if (m_gpuDeviceCombo && m_gpuDeviceCombo->count() > 0)
+        PreferencesManager::instance()->setGpuDevice(m_gpuDeviceCombo->currentData().toInt());
     if (!m_threadsSpin)
         return 0;
     const int written = writeOption("THREADS", QString::number(m_threadsSpin->value()));

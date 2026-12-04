@@ -21,6 +21,7 @@
 
 #include "ui/dialogs/simoptions/simoptionspage.h"
 
+class QComboBox;
 class QFormLayout;
 class QGroupBox;
 class QLabel;
@@ -53,12 +54,16 @@ public:
      * range zero..256.
      * Missing editor is a no-op. Does not block value signals, so a changed value
      * refreshes effective-thread feedback; no engine setter is called.
+     * Also lists the GPU devices the context's backend model holds and selects this computer's
+     * choice (PreferencesManager::gpuDevice); that group stays hidden when there is no device.
      */
     void read() override;
     /**
      * @brief Attempt the current THREADS draft through context change detection.
      * @return Zero for missing editor/no-op/refusal, one for a successful setter.
      * Records the key through the context, without creating undo or saving files.
+     * Also stores the GPU device choice in this computer's preferences. That choice is not a
+     * model option, so it is not counted.
      */
     int write() override;
 
@@ -94,6 +99,11 @@ private slots:
      * Failed engine queries omit those counts. Does not write THREADS or start a run.
      */
     void refreshThreadsEffectiveLabel();
+    /**
+     * @brief Say what the GPU device choice applies to, an environment override, and whether
+     * a GPU backend already runs on another device in this session (restart to change).
+     */
+    void refreshGpuDeviceNote();
 
 private:
     /**
@@ -112,6 +122,9 @@ private:
     QGroupBox *m_threadsGroup = nullptr;
     QGroupBox *m_backendsGroup = nullptr;
     QFormLayout *m_backendsForm = nullptr;
+    QGroupBox *m_gpuDeviceGroup = nullptr;
+    QComboBox *m_gpuDeviceCombo = nullptr;
+    QLabel *m_gpuDeviceNote = nullptr;
     SWMM_ThreadInfo m_threadInfo{}; ///< Machine / OpenMP limits, filled once.
     std::function<void(double)> m_setMinimumStep;
 };

@@ -510,6 +510,19 @@ installed accelerator above a mesh-size floor). A named backend loads that plugi
 or has no usable device the run falls back to CPU with a notice. The
 `OPENSWMM_2D_BACKEND` environment variable overrides the setting.
 
+**GPU device (this computer)** — which GPU the CUDA, HIP and SYCL backends of
+both solvers start on, for a machine with more than one. The group appears only
+when a GPU backend sees a device. **Default (first device)** leaves the choice to
+the backend; every other item names the backend, the device number, the card,
+its memory and its PCI address. A card the installed plugin cannot run on (for
+example, one older than the architectures the plugin was built for) is grayed
+out, and its tooltip gives the reason. The choice is kept on this computer, not
+in the model. A GPU backend stays on the device it started on until the
+application restarts, so after a change the note says which device this session
+runs on; the run log names the device, and a run that asks for another one gets
+a warning. The `OPENSWMM_GPU_DEVICE` environment variable overrides the choice,
+and `openswmm --list-devices` lists the devices from the command line.
+
 ### Spatial & CRS
 
 \fig{18_spatial_crs.png, The Spatial & CRS page showing the layer CRS and the model extent}

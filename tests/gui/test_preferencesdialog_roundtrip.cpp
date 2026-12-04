@@ -37,11 +37,18 @@
 #include "ui/theme/thememanager.h"
 #include "core/preferencesmanager.h"
 #include "ui/dialogs/preferencesdialog.h"
+#include "ui/dialogs/simoptions/performancepage.h"
+#include "ui/dialogs/simoptions/simoptionscontext.h"
+#include "simulation/gpudevicepolicy.h"
+#include <openswmm/engine/openswmm_engine.h>
 
 #include <QCoreApplication>
 #include <QDir>
 #include <QComboBox>
 #include <QDoubleSpinBox>
+#include <QGroupBox>
+#include <QLabel>
+#include <QStandardItemModel>
 #include <QListWidget>
 #include <QMap>
 #include <QObject>
@@ -121,6 +128,7 @@ private slots:
     void noScrollAt1280x800();
     void meshDefaultsShareIndependentControls();
     void accessibilityChoicesPersistAndApplyLive();
+    void gpuDeviceIsAComputerPreferenceTheEngineFollows();
 };
 
 /** @brief Redirect INI settings to retained artifacts before preference singleton creation and clear/synchronize the test store. */
@@ -390,6 +398,86 @@ void TestPreferencesDialogRoundtrip::accessibilityChoicesPersistAndApplyLive()
     choose(reopened, QStringLiteral("Automatic"));
     QVERIFY(!theme->highContrast());
     QVERIFY(!openswmmvis::ui::motionReduced());
+}
+
+/**
+ * @brief The GPU device is a preference of this computer: it is stored, the startup
+ *   controller hands it to the engine, and the System / Performance page lists the devices the
+ *   engine sees (hidden when there are none) and saves the choice. With
+ *   OPENSWMM_GPU_PLUGIN_PATH at the engine's gpu-fakes folder the page lists two CUDA devices,
+ *   the second refused.
+ */
+void TestPreferencesDialogRoundtrip::gpuDeviceIsAComputerPreferenceTheEngineFollows()
+{
+    if (qEnvironmentVariableIsSet("OPENSWMM_GPU_DEVICE"))
+        QSKIP("OPENSWMM_GPU_DEVICE overrides the preference inside the engine");
+    auto *prefs = PreferencesManager::instance();
+    const auto engineDevice = [] {
+        int index = -2;
+        return swmm_gpu_get_device(&index) == SWMM_OK ? index : -2;
+    };
+    QCOMPARE(prefs->gpuDevice(), -1);
+    openswmmvis::simulation::followGpuDevicePreference();
+    QCOMPARE(engineDevice(), -1);
+
+    prefs->setGpuDevice(1);
+    QCOMPARE(prefs->gpuDevice(), 1);
+    QCOMPARE(QSettings().value(QStringLiteral("SWMMVis/Preferences/Simulation/GpuDevice")).toInt(),
+             1);
+    QCOMPARE(engineDevice(), 1);
+    prefs->setGpuDevice(-7);
+    QCOMPARE(prefs->gpuDevice(), 1);
+
+    openswmmvis::ui::SimOptionsContext ctx(nullptr, nullptr, nullptr, {});
+    ctx.backends().refresh(nullptr);
+    openswmmvis::ui::PerformancePage page(ctx);
+    page.read();
+    auto *group = page.findChild<QGroupBox *>(QStringLiteral("gpuDeviceGroup"));
+    auto *combo = page.findChild<QComboBox *>(QStringLiteral("gpuDeviceCombo"));
+    auto *note = page.findChild<QLabel *>(QStringLiteral("gpuDeviceNote"));
+    QVERIFY(group && combo && note);
+    const auto &devices = ctx.backends().gpuDevices();
+    QCOMPARE(group->isVisibleTo(&page), !devices.isEmpty());
+    if (devices.isEmpty()) {
+        // Nothing to choose from leaves the choice alone.
+        QCOMPARE(combo->count(), 0);
+        QCOMPARE(page.write(), 0);
+        QCOMPARE(prefs->gpuDevice(), 1);
+    } else {
+        QCOMPARE(combo->count(), devices.size() + 1);
+        QCOMPARE(combo->itemData(0).toInt(), -1);
+        auto *items = qobject_cast<QStandardItemModel *>(combo->model());
+        QVERIFY(items);
+        for (int i = 0; i < devices.size(); ++i) {
+            const auto &device = devices.at(i);
+            const int row = i + 1;
+            QVERIFY2(combo->itemText(row).startsWith(
+                         QStringLiteral("%1 %2 · %3").arg(device.backend).arg(device.index).arg(
+                             device.name)),
+                     qPrintable(combo->itemText(row)));
+            QCOMPARE(combo->itemData(row).toInt(), device.index);
+            QCOMPARE(items->item(row)->isEnabled(), device.usable);
+            if (!device.usable)
+                QCOMPARE(combo->itemData(row, Qt::ToolTipRole).toString(), device.reason);
+        }
+        QCOMPARE(combo->currentData().toInt(), 1);
+        QVERIFY2(note->text().contains(QStringLiteral("not saved with the model")),
+                 qPrintable(note->text()));
+
+        // A choice this computer does not have is shown, not dropped.
+        prefs->setGpuDevice(9);
+        page.read();
+        QCOMPARE(combo->count(), devices.size() + 2);
+        QCOMPARE(combo->currentData().toInt(), 9);
+        QVERIFY(combo->currentText().contains(QStringLiteral("not found")));
+
+        combo->setCurrentIndex(0);
+        QCOMPARE(page.write(), 0);
+        QCOMPARE(prefs->gpuDevice(), -1);
+        QCOMPARE(engineDevice(), -1);
+    }
+    prefs->setGpuDevice(-1);
+    QCOMPARE(engineDevice(), -1);
 }
 
 QTEST_MAIN(TestPreferencesDialogRoundtrip)

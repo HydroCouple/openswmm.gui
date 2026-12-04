@@ -985,6 +985,22 @@ void SimulationRunner::start()
                 return {false, rc, msg, 0.0, 0.0}; // engineGuard closes + destroys
             }
 
+            // The GPU each GPU backend runs on; it keeps that device until
+            // the application restarts.
+            for (const char *gpu : {"CUDA", "HIP", "SYCL"}) {
+                int active = -1;
+                if (swmm_gpu_active_device(gpu, &active) != SWMM_OK || active < 0)
+                    continue;
+                SWMM_GpuDeviceInfo device{};
+                const QString name = swmm_gpu_device_info(gpu, active, &device) == SWMM_OK
+                                         ? QStringLiteral(" (%1)").arg(QString::fromUtf8(device.name))
+                                         : QString();
+                runLog->line(QStringLiteral("GPU device: %1 %2%3")
+                                 .arg(QLatin1String(gpu))
+                                 .arg(active)
+                                 .arg(name));
+            }
+
             char implicitDiagnostic[8192] = {};
             const bool nativeImplicit =
                 swmm_options_get(eng, "FV_IMPLICIT_DIAGNOSTICS", implicitDiagnostic,
