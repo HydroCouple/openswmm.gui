@@ -853,7 +853,7 @@ Boundary edges you never touch default to `WALL` (zero flux).
 
 | Type | Parameter | Writes (`[2D_BOUNDARY_CONDITIONS]` TYPE) |
 | --- | --- | --- |
-| **Wall** | **Wall drag Cw:** zero for free slip | `WALL` |
+| **Wall** | **Wall drag Cw:** zero for free slip; see Friction on selected wall edges below | `WALL` |
 | **Normal Depth** | **Friction Slope:** dimensionless and signed. Positive drains the domain; negative feeds it at the same Manning rate using the depth already in the boundary cell, so it cannot wet a dry cell (use Specified Flow for that); zero acts as a wall | `NORMAL_FLOW` |
 | **Specified Stage (Constant)** | **Stage:** water-surface elevation in project vertical units | `SPECIFIED_STAGE` |
 | **Specified Stage (Timeseries)** | **Time Series:** a time series | `TS_STAGE` |
@@ -877,6 +877,29 @@ partially blocking wall: set the conveyance of the edges along the feature to
 the fraction of the flux the geometry would otherwise allow. The engine mirrors
 each row onto the neighboring triangle's matching slot so antisymmetry — and
 therefore mass conservation — is preserved.
+
+#### Friction on selected wall edges {#manual_wall_friction}
+
+Select solid boundary edges with the mesh edge tool and choose **Wall**.
+**Wall drag Cw** defaults to **Free slip** (zero). A positive dimensionless
+coefficient adds tangential traction `tau/rho = -Cw |ut| ut`, using wetted wall
+area. It does not change bed Manning roughness or allow water through the wall.
+Use separate boundary groups to test throat and obstruction walls independently.
+Bulk edits use one undo entry; the edge attribute table exposes the same value.
+INP/sidecar saves use `WALL_DRAG Cw`; GeoPackage saves preserve the coefficient.
+Assignments transfer with surviving and subdivided edges during supported mesh
+edits; inspect any reported dropped assignments after geometry changes.
+
+Positive wall drag currently requires CPU Full SWE with one timestep tier and
+uncoupled surface hydraulics. Smagorinsky mixing
+(\ref manual_simulation_options "2D Surface Routing") is independent and optional.
+No material coefficient is assumed. A prescribed Cw is a diagnostic partial-slip
+closure; a roughness-based wall function needs separate wall-material evidence.
+
+Wall-friction save/reopen qualification covers triangular meshes. For quad
+walls on local edge 3, use INP: the existing GeoPackage boundary table is
+restricted to edge indices 0–2. Solver wall-friction tests cover triangles
+and quads independently of that file-format limitation.
 
 ### 1D–2D coupling
 
@@ -1129,11 +1152,10 @@ controls with an explanation. Shared remains the default; zone-split clocks are
 not implemented.
 
 Groundwater ET offers **Automatic**, **None**, **Boundary ET**, **Capillary
-rise** and **Both** in both editors. Automatic resolves using the aquifer
-mode: Both for MESH, None for PER_SUBCATCH. The status distinguishes saved
-choices from use in the current model. Spatial variation comes from aquifer
-properties and surface coverage; the ET policy and wilting suction apply
-to the whole mesh.
+rise** and **Both** in both editors (\ref manual_2d_processes "Processes" says
+what Automatic resolves to). The status distinguishes saved choices from use in
+the current model. Spatial variation comes from aquifer properties and surface
+coverage; the ET policy and wilting suction apply to the whole mesh.
 
 Groundwater temperature transport carries water temperature. Porous soil heat
 storage and conduction are opt-in: select **Porous soil heat storage** under

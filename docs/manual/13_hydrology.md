@@ -272,9 +272,9 @@ which writes `[LID_USAGE]`.
 
 #### Storage-node LIDs
 
-A storage node can reference an ordered layered LID control. The layer editor
-supports arbitrary MEDIA and AGGREGATE layers and per-layer pollutant treatment.
-See \ref tutorial_lid_storage for a runnable example and editor walkthrough.
+A storage node can reference an ordered layered LID control.
+\ref manual_layered_lid_controls "Layered LID controls" describes its editor and
+\ref tutorial_lid_storage is a runnable example with an editor walkthrough.
 
 ### Snow pack editor
 

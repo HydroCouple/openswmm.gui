@@ -89,7 +89,7 @@ Units follow the project unit system throughout.
 
 \fig{15_evaporation_tab.png, The Evaporation tab with monthly averages}
 
-#### Evaporation and groundwater ET on the mesh
+#### Evaporation and groundwater ET on the mesh {#manual_mesh_evaporation}
 
 The five project evaporation methods supply the mesh only when its evaporation
 mode is **Project climate rate**. **Forced only** waits for explicit cell rates;
@@ -100,15 +100,15 @@ change a zero base rate.
 Actual surface evaporation uses available water first. Mesh soil ET uses the
 remaining demand, subject to moisture stress and available storage. Capillary
 rise transfers water internally and is separate from boundary ET. Groundwater
-**Automatic** resolves to Both in mesh mode and None in per-subcatchment mode;
-it requires an active aquifer. Saved settings and effective activity are shown
-separately.
+ET needs an active aquifer; its options, including what **Automatic** resolves
+to, are under \ref manual_2d_processes "2D Surface Routing: Processes". Saved
+settings and effective activity are shown separately.
 
 The **dry periods only** checkbox applies to the lumped runoff/LID path; the
-direct mesh evaporation path does not currently apply that condition. Snow
-sublimation belongs to UEB, while latent heat exchange is a separate thermal
-calculation. Neither label promises a single coupled mass/energy evaporation
-model.
+direct mesh evaporation path and groundwater ET do not currently apply that
+condition. Snow sublimation belongs to UEB, while latent heat exchange is a
+separate thermal calculation. Neither label promises a single coupled
+mass/energy evaporation model.
 
 ### Wind Speed tab — `[WINDSPEED]`
 

@@ -25,7 +25,7 @@ context menu and from a rain gage property editor's **Plot Rainfall…** button.
 
 ## Step-by-step
 
-### Flow balance and travel time
+### Flow balance and travel time {#manual_flow_balance_travel_time}
 
 Select an output in **Layers**, then click **Analysis → Flow Balance Upstream/Downstream** or **Travel Time Upstream/Downstream**. The tools use the selected output, falling back to the active output. The output's context menu offers the same actions.
 
@@ -36,11 +36,17 @@ Select an output in **Layers**, then click **Analysis → Flow Balance Upstream/
 
 Link widths use a common zero-based proportional scale. At a balanced split, an incoming flow of 10 divides into widths representing 6 and 4; at a confluence those widths add. Constant-flow reaches keep their width. There is no arbitrary narrowing toward a link's endpoint. Arrows indicate physical flow direction in both upstream and downstream analyses. Flow fractions or flow magnitudes give additive widths; widths themed by time or another quantity do not imply hydraulic conservation. Travel time initially uses time for color and flow fraction for width.
 
-The analysis **Style…** dialog has **Links**, **Nodes**, and **Labels** tabs:
+The analysis **Properties…** dialog has **Links**, **Nodes**, and **Labels** tabs:
 
 - **Color** uses the same classification editor as other visual layers: choose the quantity, continuous or classified colors, ramp and inversion, automatic or custom range, classification method and class count. Class breaks, colors and legend labels can be edited in the table.
 - **Size** has its own quantity, value range and pixel limits. Link widths default to the proportional scale described above. Select **Custom size scale** to choose minimum/maximum widths and linear, square-root or logarithmic scaling. Custom scales no longer guarantee additive widths. A fixed maximum in proportional mode sets the flow-to-width reference without clipping larger flows. Node marker area follows the chosen scale; pixel limits specify diameter. **Uniform** uses the maximum size.
 - **Labels** can be enabled independently for links and nodes. Choose flow magnitude, fraction, expected travel time, local delay, coverage, or object ID. Add the ID to numeric labels, show fractions as percentages or ratios, set decimal places, and choose font, text size/color and halo. Values are in m³/s or minutes. Partial expected times include coverage; unavailable values are never labeled as zero. Fractions above 100% remain possible in circulating networks.
+
+Use **Remove Layer** on a Flow Balance or Travel Time child to remove that view from the map and project. Its output, sibling views and saved calculations remain available; the analysis tool can recreate the view from the saved results.
+
+The legend names each quantity above its scale and shows compact values and units beside the samples. Line samples use the corresponding stroke widths; node samples use the corresponding marker sizes. Drag a legend edge or corner to resize it; the chosen size is retained when you release the mouse and when the project is reopened.
+
+An output and its analysis views follow the Layers list: placing the output above the SWMM model keeps results above subcatchment fills. Moving the model above the output lets those fills cover the results. For this mixed rendering order, the map uses its ordered CPU renderer so the GPU overlay cannot cover higher results; large 2D scenes may render more slowly while this ordering is active.
 
 Edits preview on the map. **OK** retains the theme; **Cancel** restores the previous style. Flow Balance and Travel Time keep separate themes without recomputing their shared analysis.
 

@@ -627,27 +627,8 @@ Select **Turbulent viscosity and strain** in the output variable list to write v
 
 Enabling these processes selects conservative shared-face stresses, nonlinear stage checks and global stepping. Mixing may require shorter steps. The engine reports the effective Coriolis parameter, coefficient and filter convention; results files retain the corresponding metadata. The coefficient is not a universal calibration, and improved agreement at one gauge alone does not establish correctness.
 
-#### Friction on selected 2D wall edges
-
-Select solid boundary edges with the mesh edge tool and choose **Wall**.
-**Wall drag Cw** defaults to **Free slip** (zero). A positive dimensionless
-coefficient adds tangential traction `tau/rho = -Cw |ut| ut`, using wetted wall
-area. It does not change bed Manning roughness or allow water through the wall.
-Use separate boundary groups to test throat and obstruction walls independently.
-Bulk edits use one undo entry; the edge attribute table exposes the same value.
-INP/sidecar saves use `WALL_DRAG Cw`; GeoPackage saves preserve the coefficient.
-Assignments transfer with surviving and subdivided edges during supported mesh
-edits; inspect any reported dropped assignments after geometry changes.
-
-Positive wall drag currently requires CPU Full SWE with one timestep tier and
-uncoupled surface hydraulics. Smagorinsky mixing is independent and optional.
-No material coefficient is assumed. A prescribed Cw is a diagnostic partial-slip
-closure; a roughness-based wall function needs separate wall-material evidence.
-
-Wall-friction save/reopen qualification covers triangular meshes. For quad
-walls on local edge 3, use INP: the existing GeoPackage boundary table is
-restricted to edge indices 0–2. Solver wall-friction tests cover triangles
-and quads independently of that file-format limitation.
+Tangential friction on wall edges is an edge attribute rather than a routing
+option; see \ref manual_wall_friction "Friction on selected wall edges".
 
 #### Wetting & Drying
 
@@ -693,7 +674,7 @@ filling ponds.
 
 \fig{18_2d_coupling_tab.png, The Coupling tab of 2D Surface Routing with the exchange coefficient and interval}
 
-#### Processes
+#### Processes {#manual_2d_processes}
 
 The 2D process switches — what the surface does with water besides move it.
 
@@ -731,9 +712,9 @@ picker) or **Model → Mesh ▸ Aquifer…**. That editor and this page write th
 
 **Automatic ET** resolves to Both in MESH mode and None in PER_SUBCATCH
 mode. Boundary ET uses project climate demand; wilting suction applies to
-that boundary process. The climate-editor link opens its demand sources.
-The dry-only evaporation switch applies to lumped runoff and LID surfaces;
-it does not gate mesh evaporation or groundwater ET.
+that boundary process. The climate-editor link opens its demand sources;
+\ref manual_mesh_evaporation "Evaporation and groundwater ET on the mesh" says
+which climate settings reach the mesh.
 
 With **Subsurface** on, **Destination** above locks to the 2D aquifer:
 infiltrated water enters the column under the cell, which is the mutual

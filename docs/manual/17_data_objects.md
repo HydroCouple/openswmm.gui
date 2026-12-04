@@ -270,7 +270,7 @@ Creating a pattern shows the same create card as the other editors, with a
 **Type** combo (**Monthly (12)**, **Daily (7)**, **Hourly (24)**,
 **Weekend (24)**) and a uniqueness-validated **Name**.
 
-### Layered LID controls
+### Layered LID controls {#manual_layered_lid_controls}
 
 Open **Model → LID Control**, then select **New layered LID** to create a storage-node
 control. **Media / aggregate layers** sets the number of porous layers without a
@@ -284,15 +284,15 @@ edit **Removal (%)** or **Decay (1/day)** using the same spin boxes as other
 property editors. Double-click **Expression** to use syntax highlighting,
 completion (Ctrl+Space), and live validation. Leave the expression blank for
 rate-only treatment, or use `R = 0.2` for an additional 20% removal and `C = C * 0.8`
-for an effluent concentration expression. Removal and an expression can be
-combined; removal is applied first. Decay acts on resident water.
+for an effluent concentration expression. Removal, the expression and decay can
+be combined.
 
 **Apply layers and treatment** validates and saves the whole stack. Reordering a
 layer carries its treatment settings with it. Closing or switching controls with
 unapplied changes offers Apply, Discard, or Cancel. The Bottom boundary has no
-pollutant treatment. Layer pollutant routing uses the Legacy quality solver with
-Dynamic Wave hydraulics; check continuity and time-step convergence for transient
-inflows.
+pollutant treatment. \ref manual_storage_lid_treatment "Treatment in storage-node LID layers"
+gives the order in which removal, the expression and decay act, the solver the
+treatment needs, and the mass checks for transient inflows.
 
 For a complete model and illustrated steps, see \ref tutorial_lid_storage.
 

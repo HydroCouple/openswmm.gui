@@ -55,8 +55,8 @@ vertices, edges and terrain, each with its own visibility toggle; right-clicking
 row opens the styling dialog on that field. A run starts with its default fields:
 surface depth (filled contours) and velocity (animated streaks), and groundwater
 water table elevation (labeled contour lines), unsaturated water content (smooth
-fill) and Darcy velocity (arrows). Other fields are added with **Add field** in
-the styling dialog, so the tree lists only the fields you chose.
+fill) and Darcy velocity (arrows). Other fields are drawn by checking them in
+the styling dialog's field list, so the tree lists only the fields you chose.
 
 ### Choosing the active run
 
@@ -202,9 +202,12 @@ left, grouped as in the layer tree, with a **Layer** group (**Water visibility**
 drawn, and several displays may be on at once. Each display tab starts with a
 **Show …** checkbox and carries a check while that display is on. Every control
 writes straight through to the renderer, so edits repaint immediately. The
-list starts with the run's default fields; **Add field** adds a row for any other
-field of the run; **Remove** deletes the selected row (a removed default field
-does not come back unless added again).
+list holds every field of the run, each kind split into **Time varying**,
+**Statistical summaries** and **Static**: the fields being drawn come first and
+checked, the rest follow unchecked. Check a field to draw it beside the others;
+uncheck it to hide it and keep its style. **Filter fields** narrows a long list.
+**Remove** deletes the selected field's row and its style; the field stays
+listed, unchecked.
 
 | Tab | What it draws | Key controls |
 |-----|---------------|--------------|
@@ -246,12 +249,9 @@ reduces contour work without changing its wet boundaries or contour values.
 
 #### Additional groundwater and species results
 
-The 2D result style panel's **Additional Results** controls configure independent
-scalar sublayers by dataset, species name and groundwater zone. Each keeps its
-own color classification, range, visibility, opacity and missing/waterless
-colors. Choose **Cell fill**, **Contours (display interpolation)** or **Native
-cell labels**. Add the same variable more than once to layer independent
-appearances; each presentation and its line/label settings is saved. Saved settings resolve species by name when reopened; a missing species
+Pollutant, multispecies and groundwater fields are styled like any other field:
+check them in the field list (see Styling 2D results above), and each keeps its
+own style. Saved settings resolve species by name when reopened; a missing species
 remains unavailable instead of selecting another row.
 
 File-backed results expose supported surface pollutants/multispecies and
@@ -303,9 +303,10 @@ ranges are configurable. Very large contour workloads report an explicit limit;
 reconstruction and initial export snapshot capture can still occupy the GUI
 thread on large meshes.
 
-**Export GIS…** captures the selected variable and current frame before opening
-the export dialog. The dialog identifies that captured time even if animation
-continues. GeoPackage writes actual cell polygons with native values, status,
+**Export current variable to GIS…** on the **Data** tab captures the selected
+variable and current frame before opening the export dialog. The dialog
+identifies that captured time even if animation continues. GeoPackage writes
+actual cell polygons with native values, status,
 cell index, species/zone and unit metadata. GeoTIFF writes unsmoothed
 cell-containing values plus a separate availability-status band (0 valid,
 1 missing, 2 waterless, 3 not applicable, 255 outside). Native zero and 255 remain
@@ -366,32 +367,9 @@ comparison plots in \ref manual_time_series_plots rather than the map.
 
 ### Flow balance and travel time
 
-Select an output in **Layers**, then click **Analysis → Flow Balance Upstream/Downstream** or **Travel Time Upstream/Downstream**. The tools use the selected output, falling back to the active output. The output's context menu offers the same actions.
-
-- If nodes are selected, the tool creates their analysis layers immediately. Otherwise, click a node on the map or enter its ID in the small picker. Comma-separated IDs create separate estimates. A link's context menu lets you choose its seed endpoint.
-- The first request automatically computes duration-weighted hydraulic averages and saves a GeoPackage beside the model under `analysis/<run-id>/`. A progress dialog supports cancellation. There is no separate preparation step.
-- Later requests reuse the saved averages. Repeating the same node and direction reopens the saved estimate; requesting another node solves from the averages without rescanning the output.
-- **Flow balance** and **Travel time** appear as static sublayers beneath their output in Layers. Each has its own visibility, opacity and style. Hiding/removing the output hides/removes its analyses from the map. Double-click an analysis sublayer, or use **Properties…**, to change link color, link width, node color and node area independently. **Result details…** shows values, coverage, partial balance quantities and CSV export.
-
-Link widths use a common zero-based proportional scale. At a balanced split, an incoming flow of 10 divides into widths representing 6 and 4; at a confluence those widths add. Constant-flow reaches keep their width. There is no arbitrary narrowing toward a link's endpoint. Arrows indicate physical flow direction in both upstream and downstream analyses. Flow fractions or flow magnitudes give additive widths; widths themed by time or another quantity do not imply hydraulic conservation. Travel time initially uses time for color and flow fraction for width.
-
-The analysis **Properties…** dialog has **Links**, **Nodes**, and **Labels** tabs:
-
-- **Color** uses the same classification editor as other visual layers: choose the quantity, continuous or classified colors, ramp and inversion, automatic or custom range, classification method and class count. Class breaks, colors and legend labels can be edited in the table.
-- **Size** has its own quantity, value range and pixel limits. Link widths default to the proportional scale described above. Select **Custom size scale** to choose minimum/maximum widths and linear, square-root or logarithmic scaling. Custom scales no longer guarantee additive widths. A fixed maximum in proportional mode sets the flow-to-width reference without clipping larger flows. Node marker area follows the chosen scale; pixel limits specify diameter. **Uniform** uses the maximum size.
-- **Labels** can be enabled independently for links and nodes. Choose flow magnitude, fraction, expected travel time, local delay, coverage, or object ID. Add the ID to numeric labels, show fractions as percentages or ratios, set decimal places, and choose font, text size/color and halo. Values are in m³/s or minutes. Partial expected times include coverage; unavailable values are never labeled as zero. Fractions above 100% remain possible in circulating networks.
-
-Use **Remove Layer** on a Flow Balance or Travel Time child to remove that view from the map and project. Its output, sibling views and saved calculations remain available; the analysis tool can recreate the view from the saved results.
-
-The legend names each quantity above its scale and shows compact values and units beside the samples. Line samples use the corresponding stroke widths; node samples use the corresponding marker sizes. Drag a legend edge or corner to resize it; the chosen size is retained when you release the mouse and when the project is reopened.
-
-An output and its analysis views follow the Layers list: placing the output above the SWMM model keeps results above subcatchment fills. Moving the model above the output lets those fills cover the results. For this mixed rendering order, the map uses its ordered CPU renderer so the GPU overlay cannot cover higher results; large 2D scenes may render more slowly while this ordering is active.
-
-Edits preview on the map. **OK** retains the theme; **Cancel** restores the previous style. Flow Balance and Travel Time keep separate themes without recomputing their shared analysis.
-
-Every rerun receives a new identity. Existing analysis sublayers remain attached to the original run, shown under a saved-output parent when needed. The next run prepares its own averages. Previous raw results and reports are retained when a run already has saved analysis, unless retention was disabled in the saved project. Projects preserve their analysis layers and styles, and reopen them even when the original output is unavailable. Save As carries managed analysis folders; explicitly external packages remain referenced.
-
-These estimates use duration-weighted trapezoidal averages from the first through last saved report and do not follow animation time. Effective transport follows mean net flow; gross magnitude and reversal diagnostics are stored separately. Passage ratios may exceed one in circulating networks. Travel time uses conduit length divided by mean absolute velocity and storage volume divided by outgoing flow plus known sinks. Non-conduit controls have zero modeled delay. Missing or partially known times remain flagged with coverage. The sampled hydraulic balance is partial, not the simulation's exact continuity report. Imported outputs retain their model-pairing provenance. A one-report output is a snapshot without a duration-based balance.
+A completed output can carry saved flow-balance and travel-time estimates as
+sublayers beneath it in **Layers**. Creating, styling and saving them is covered in
+\ref manual_flow_balance_travel_time "Analysis Tools: Flow balance and travel time".
 
 ### Exporting what you see
 

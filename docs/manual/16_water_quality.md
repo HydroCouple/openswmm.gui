@@ -148,12 +148,13 @@ the functions are `exp`, `log`, `ln`, `sqrt`, `min`, `max`, `abs`, `sgn` and
 `step`. The engine's own validator has the last word — an expression it
 rejects is not written.
 
-#### Treatment in storage-node LID layers
+#### Treatment in storage-node LID layers {#manual_storage_lid_treatment}
 
 Layered NODE controls support fixed removal, first-order decay and optional
-expressions for each pollutant and physical layer. Open **Model → LID Control**,
-select a layer and use **Pollutant treatment**. Storage-node LID quality
-currently requires **Dynamic Wave** with the **Legacy** quality solver.
+expressions for each pollutant and physical layer;
+\ref manual_layered_lid_controls "Layered LID controls" shows where to enter them.
+Storage-node LID quality currently requires **Dynamic Wave** with the **Legacy**
+quality solver.
 
 Each retained cell carries pollutant mass; connected mobile water uses one
 mixed storage reactor. In consistent units, `C = M / V`. Accepted water
@@ -440,8 +441,10 @@ ones (thermal and solute diffusivity, bed thickness, deep-ground depth, ground
 temperature, hyporheic velocity, sediment density and specific heat, mesh-bed
 porosity) and the ground heat source mode. Nodes accept radiative properties
 only; the ground heat source mode applies to network tags and links only.
-Removing a row restores inheritance. A global ground-temperature series takes precedence over local
-constant ground temperatures. Invalid or duplicate overrides are refused.
+Removing a row restores inheritance. Element overrides win over tags, which win
+over global settings, except that a global ground-temperature series controls
+that boundary even when a constant element override is stored. Invalid or
+duplicate overrides are refused.
 
 Heat settings are saved with a companion configuration file. The first heat edit
 creates a unique relative file reference (`heat-<id>.heat`) when the project has none; the file is
@@ -498,11 +501,9 @@ series only when the selection moved off the bound one.
 
 #### Assign spatial heat properties from GIS
 
-The **Spatial properties** page supports tag, node and link overrides.
-Select a row and choose **Preview resolved values** to inspect the complete
-draft using engine precedence without applying it. Element overrides win
-over tags, which win over global settings. A global ground-temperature series
-controls that boundary even when a constant element override is stored.
+On the **Spatial properties** page, select a row and choose **Preview resolved
+values** to inspect the complete draft, resolved with the precedence given
+under **Spatial properties** above, without applying it.
 
 **Apply and assign from raster…** accepts the current heat draft, then opens
 a before/after preview for a loaded raster band. Nodes are sampled at their

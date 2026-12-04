@@ -68,12 +68,10 @@ separate Find dialog.
 | **Select By Polygon** | — | — | Edit |
 | **Measure** | ⇧⌘M | Ctrl+Shift+M | View |
 
-#### Map zoom shortcuts
-
-**Ctrl++** and **Ctrl+-** (Command on macOS) select the Zoom In and Zoom Out
-map tools. Click the map to perform the zoom. With the canvas focused, bare
-**+** and **-** immediately zoom one step. These actions are separately
-rebindable in Preferences → Keyboard.
+**Zoom In** and **Zoom Out** select the zoom map tools; click the map to zoom.
+To zoom one step at once, use **+** and **−** with the canvas focused (see
+**Map canvas keys** below). Only **Zoom In** and **Zoom Out** can be rebound,
+in Preferences → Keyboard.
 
 ### Simulation
 
