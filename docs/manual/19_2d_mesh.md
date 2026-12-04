@@ -1400,8 +1400,10 @@ step through the 2D results, and it goes away once the lid is capped again. Hidi
 **Coupled Nodes** row hides it too.
 
 **Blown-out lid color** and **Blown-out lid size** sit on the **Coupled Nodes**
-row beside the coupled-marker settings. The legend lists a **Blown-out lid**
-entry while the shown results have sealed-lid nodes.
+row beside the coupled-marker settings. The default size, 20 px, is wider than
+the 1D junction symbol drawn above the mesh, so the marker shows around the
+node. The legend lists a **Blown-out lid** entry while the shown results have
+sealed-lid nodes.
 
 \figtodo{19_blown_out_marker.png, The red blown-out marker on J_MH beside the orange coupled-vertex markers with the Blown-out lid entry in the legend}
 

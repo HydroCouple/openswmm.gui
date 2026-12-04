@@ -260,7 +260,7 @@ private slots:
         CoupledNodeSublayer sub(QStringLiteral("coupled"));
         auto *style = sub.coupledStyle();
         QCOMPARE(style->blownOutColor(), QColor(211, 47, 47, 235));
-        QCOMPARE(style->blownOutSizePx(), 7.0);
+        QCOMPARE(style->blownOutSizePx(), 20.0);
         QSignalSpy changed(style, &CoupledNodeStyle::styleChanged);
         style->setBlownOutColor(QColor(10, 20, 30, 200));
         style->setBlownOutSizePx(99.0);
@@ -276,7 +276,7 @@ private slots:
         CoupledNodeStyle older; // a style saved before the marker keeps the defaults
         older.fromJson(QJsonObject{{QStringLiteral("markerSizePx"), 6.0}});
         QCOMPARE(older.blownOutColor(), QColor(211, 47, 47, 235));
-        QCOMPARE(older.blownOutSizePx(), 7.0);
+        QCOMPARE(older.blownOutSizePx(), 20.0);
 
         // Distinct glyph: diamond, or a triangle when the coupled markers are diamonds.
         QCOMPARE(CoupledNodeStyle::blownOutShape(0), 3);

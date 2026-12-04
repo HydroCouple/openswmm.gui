@@ -113,7 +113,9 @@ private:
     QColor m_color = QColor(0xff, 0x8c, 0x00, 235); // orange
     double m_markerSizePx = 5.0;
     QColor m_blownOutColor = QColor(211, 47, 47, 235); // red
-    double m_blownOutSizePx = 7.0;
+    // Wider than the 1D junction symbol drawn above the mesh, so a blown lid shows
+    // around its node instead of hiding under it.
+    double m_blownOutSizePx = 20.0;
 };
 
 class CoupledNodeSublayer : public ISublayer
