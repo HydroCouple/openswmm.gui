@@ -452,6 +452,21 @@ order, so spatial neighbors being index-adjacent measurably helps both the
 solver's cache behavior and the map renderer. It is a pure permutation: the
 geometry and every per-element attribute are unchanged.
 
+#### Shared line and boundary vertices
+
+Under **Preserve** or **Bounded** geometry policies, a line may end exactly on a
+boundary vertex or edge. Independent lines may share a junction or overlap a
+boundary segment in either direction. Adjacent domain polygons may share an
+edge. These contacts are accepted without moving authored coordinates. Shared
+edges receive matching generated subdivisions and are checked against the
+combined meshing domain and holes. Nearby distinct vertices remain distinct;
+strict minimum-edge requirements may therefore identify a real sizing conflict.
+Self-intersecting rings, genuinely outside source geometry and missing required
+edges still produce errors.
+
+The independently buildable native meshing API and streaming codecs are described
+in [MeshKit's native API](https://github.com/HydroCouple/Meshkit/blob/v0.3.0/NATIVE_API.md). Native triangle/mixed jobs, mapped planning, source cleanup, size fields, bilinear terrain checks, MKB and SMS 2DM I/O work without Qt. The GUI's planning, sizing and constraint facades use those same implementations. [Python bindings](https://github.com/HydroCouple/Meshkit/blob/v0.3.0/python/README.md) provide owned array views, progress and cancellation. MeshKit is Apache-2.0 under the rights holder's recorded authorization; this GUI remains GPL.
+
 ### Resolution-weighted terrain and removal order
 
 Existing projects retain constant elevation tolerance and the existing flatness
@@ -810,6 +825,21 @@ many cells matched no key and whether they were left unchanged or received the
 unmatched-keys row; **Apply** writes. Sampling runs in the background and the
 mesh is untouched until it finishes successfully, so canceling mid-run leaves
 the mesh exactly as it was.
+
+#### Assign mesh snow from GIS
+
+In Mesh Snow Assignment, choose selected cells, a region tag or the whole
+mesh, then **Fill from raster / layer field…**. Pick a loaded raster band
+or feature-layer field, preview the before/after values, then **Stage values**.
+Continuous UEB site values default to area averages over each cell footprint;
+snowpack classes default to Majority. Enter one `class = snowpack` mapping
+per line; `NONE` disables snow for a class. Sources are transformed to the
+mesh CRS. NoData, invalid values and unmapped classes retain their old values.
+Slope and aspect must be supplied together before applying the snow draft.
+
+**Apply** in the snow editor saves all staged rows as one Undo operation.
+Preview and Undo text name the source layer/field or raster/band. The assignment
+is a snapshot; later GIS changes do not automatically modify the model.
 
 ### Boundary conditions
 
@@ -1456,34 +1486,3 @@ visibility, panel layouts, the active mesh layer — lives in the project's
 - \ref tutorial_1d2d_coupling — capped street inlets coupled to a 2D surface
 - \ref tutorial_2d_boundaries — edge boundary conditions and edge conveyance
 - \ref tutorial_pure_2d — a stand-alone 2D model with system rainfall
-
-### Assign mesh snow from GIS
-
-In Mesh Snow Assignment, choose selected cells, a region tag or the whole
-mesh, then **Fill from raster / layer field…**. Pick a loaded raster band
-or feature-layer field, preview the before/after values, then **Stage values**.
-Continuous UEB site values default to area averages over each cell footprint;
-snowpack classes default to Majority. Enter one `class = snowpack` mapping
-per line; `NONE` disables snow for a class. Sources are transformed to the
-mesh CRS. NoData, invalid values and unmapped classes retain their old values.
-Slope and aspect must be supplied together before applying the snow draft.
-
-**Apply** in the snow editor saves all staged rows as one Undo operation.
-Preview and Undo text name the source layer/field or raster/band. The assignment
-is a snapshot; later GIS changes do not automatically modify the model.
-
-
-### Shared line and boundary vertices
-
-Under **Preserve** or **Bounded** geometry policies, a line may end exactly on a
-boundary vertex or edge. Independent lines may share a junction or overlap a
-boundary segment in either direction. Adjacent domain polygons may share an
-edge. These contacts are accepted without moving authored coordinates. Shared
-edges receive matching generated subdivisions and are checked against the
-combined meshing domain and holes. Nearby distinct vertices remain distinct;
-strict minimum-edge requirements may therefore identify a real sizing conflict.
-Self-intersecting rings, genuinely outside source geometry and missing required
-edges still produce errors.
-
-The independently buildable native meshing API and streaming codecs are described
-in [MeshKit's native API](https://github.com/HydroCouple/Meshkit/blob/v0.3.0/NATIVE_API.md). Native triangle/mixed jobs, mapped planning, source cleanup, size fields, bilinear terrain checks, MKB and SMS 2DM I/O work without Qt. The GUI's planning, sizing and constraint facades use those same implementations. [Python bindings](https://github.com/HydroCouple/Meshkit/blob/v0.3.0/python/README.md) provide owned array views, progress and cancellation. MeshKit is Apache-2.0 under the rights holder's recorded authorization; this GUI remains GPL.

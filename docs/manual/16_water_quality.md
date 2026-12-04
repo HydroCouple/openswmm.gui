@@ -148,6 +148,58 @@ the functions are `exp`, `log`, `ln`, `sqrt`, `min`, `max`, `abs`, `sgn` and
 `step`. The engine's own validator has the last word — an expression it
 rejects is not written.
 
+#### Treatment in storage-node LID layers
+
+Layered NODE controls support fixed removal, first-order decay and optional
+expressions for each pollutant and physical layer. Open **Model → LID Control**,
+select a layer and use **Pollutant treatment**. Storage-node LID quality
+currently requires **Dynamic Wave** with the **Legacy** quality solver.
+
+Each retained cell carries pollutant mass; connected mobile water uses one
+mixed storage reactor. In consistent units, `C = M / V`. Accepted water
+transfers remove `C_source * accepted_volume` from the donor and credit the
+treated remainder to the receiver. Evaporation leaves solute behind.
+
+Fixed removal gives `C_exit = (1 - removal_fraction) * C_source`; an optional
+R/C expression follows and cannot create mass. It acts once at a physical
+layer exit, not at every numerical MEDIA interface. Retained resident decay
+is `M_after = M_before * exp(-(k_background + k_layer) * dt)` in consistent
+time units. Mobile layer decay is weighted by the connected volume in each
+layer. Surface bypass does not receive all underlying treatment rules and
+saturated layers do not become separate plug-flow reactors.
+
+The tutorial's assumed 2/day porous-layer decay has an **8.3-hour half-life**.
+More exposure gives more calculated reaction by construction. It is not a
+calibrated field treatment prediction.
+
+Reverse link flow imports its donor concentration at the physical port.
+Outfall **LAST** backflow is an external pollutant source; **ZERO** is clean
+water. Backwater resaturation and recession conserve retained/mobile water
+and mass. Infiltration history reconciliation alone does not create mass.
+Check `initial + incoming = outfall + flooding + seepage + reacted + final stored`
+for every pollutant, including retained stores and every emergency bypass.
+A closed valve or low concentration does not prove treatment; still-stored
+mass is not reacted mass. Use cumulative budgets for brief overflow and
+repeat with smaller routing steps to check treatment and peak-flow sensitivity.
+
+Native V10 hotstarts save retained mass, moisture and infiltration history;
+compatible older files reconstruct missing history with a warning.
+See \ref tutorial_lid_storage for layer editing and expression units,
+\ref tutorial_lid_active_chain for control experiments and the resaturation
+animation, and \ref manual_hydraulics for the accepted water-flux formulation.
+
+
+In **Richards 1D** mode, each porous cell owns its complete water and pollutant
+inventory, including saturation; surface ponding is a separate mixed
+reservoir. Accepted directional fluxes move donor concentration times water
+volume, bounded by resident mass. Each cell uses its physical layer's decay
+rate; the shared-mobile weighting above belongs to the existing flow model.
+Fixed removal still acts once at an authored-layer exit. Evaporation retains
+solute, and dry surface mass redissolves with later supply. Richards does
+not add dispersion, sorption or new kinetic laws. Check every exit and final
+cell/surface inventory; water age, heat and MSX support for these layers is
+pending.
+
 ### Initial quality — `[INITIAL_QUALITY]`
 
 **Model → Initial Quality…** opens a single add/remove table of per-element
@@ -444,6 +496,28 @@ The shortwave and cloud **Timeseries** combos show the bound series by name.
 The `(none bound)` entry appears only while no series is bound; **OK** writes a
 series only when the selection moved off the bound one.
 
+#### Assign spatial heat properties from GIS
+
+The **Spatial properties** page supports tag, node and link overrides.
+Select a row and choose **Preview resolved values** to inspect the complete
+draft using engine precedence without applying it. Element overrides win
+over tags, which win over global settings. A global ground-temperature series
+controls that boundary even when a constant element override is stored.
+
+**Apply and assign from raster…** accepts the current heat draft, then opens
+a before/after preview for a loaded raster band. Nodes are sampled at their
+coordinates; conduits use equally spaced samples along their full polyline,
+giving a length-weighted mean. Both layers need known coordinate systems.
+Missing or invalid samples retain the previous object setting. Apply creates
+one Undo operation and names the source raster and band.
+
+Feature-layer import offers **Heat:** properties for node types and conduits
+in update-by-name mappings, using the same preview and Undo workflow. The
+node and conduit attribute tables expose the same authored heat rows; a blank
+cell removes the element override and its tooltip shows the effective value
+and source. Sediment properties are restricted to conduit beds. All heat
+inputs use SI units and °C, independent of the hydraulic project units.
+
 ### Species as result attributes
 
 A finished run carries N species — every pollutant, plus the reserved
@@ -507,77 +581,3 @@ and a message appears once per token in the **Message Logs** panel.
 - \ref manual_time_series_plots — plotting concentrations, age and temperature
 - \ref tutorial_site_drainage — a worked build-up / wash-off model
 - \ref tutorial_transport — reaction systems, water age and heat end to end
-
-### Treatment in storage-node LID layers
-
-Layered NODE controls support fixed removal, first-order decay and optional
-expressions for each pollutant and physical layer. Open **Model → LID Control**,
-select a layer and use **Pollutant treatment**. Storage-node LID quality
-currently requires **Dynamic Wave** with the **Legacy** quality solver.
-
-Each retained cell carries pollutant mass; connected mobile water uses one
-mixed storage reactor. In consistent units, `C = M / V`. Accepted water
-transfers remove `C_source * accepted_volume` from the donor and credit the
-treated remainder to the receiver. Evaporation leaves solute behind.
-
-Fixed removal gives `C_exit = (1 - removal_fraction) * C_source`; an optional
-R/C expression follows and cannot create mass. It acts once at a physical
-layer exit, not at every numerical MEDIA interface. Retained resident decay
-is `M_after = M_before * exp(-(k_background + k_layer) * dt)` in consistent
-time units. Mobile layer decay is weighted by the connected volume in each
-layer. Surface bypass does not receive all underlying treatment rules and
-saturated layers do not become separate plug-flow reactors.
-
-The tutorial's assumed 2/day porous-layer decay has an **8.3-hour half-life**.
-More exposure gives more calculated reaction by construction. It is not a
-calibrated field treatment prediction.
-
-Reverse link flow imports its donor concentration at the physical port.
-Outfall **LAST** backflow is an external pollutant source; **ZERO** is clean
-water. Backwater resaturation and recession conserve retained/mobile water
-and mass. Infiltration history reconciliation alone does not create mass.
-Check `initial + incoming = outfall + flooding + seepage + reacted + final stored`
-for every pollutant, including retained stores and every emergency bypass.
-A closed valve or low concentration does not prove treatment; still-stored
-mass is not reacted mass. Use cumulative budgets for brief overflow and
-repeat with smaller routing steps to check treatment and peak-flow sensitivity.
-
-Native V10 hotstarts save retained mass, moisture and infiltration history;
-compatible older files reconstruct missing history with a warning.
-See \ref tutorial_lid_storage for layer editing and expression units,
-\ref tutorial_lid_active_chain for control experiments and the resaturation
-animation, and \ref manual_hydraulics for the accepted water-flux formulation.
-
-
-In **Richards 1D** mode, each porous cell owns its complete water and pollutant
-inventory, including saturation; surface ponding is a separate mixed
-reservoir. Accepted directional fluxes move donor concentration times water
-volume, bounded by resident mass. Each cell uses its physical layer's decay
-rate; the shared-mobile weighting above belongs to the existing flow model.
-Fixed removal still acts once at an authored-layer exit. Evaporation retains
-solute, and dry surface mass redissolves with later supply. Richards does
-not add dispersion, sorption or new kinetic laws. Check every exit and final
-cell/surface inventory; water age, heat and MSX support for these layers is
-pending.
-
-#### Assign spatial heat properties from GIS
-
-The **Spatial properties** page supports tag, node and link overrides.
-Select a row and choose **Preview resolved values** to inspect the complete
-draft using engine precedence without applying it. Element overrides win
-over tags, which win over global settings. A global ground-temperature series
-controls that boundary even when a constant element override is stored.
-
-**Apply and assign from raster…** accepts the current heat draft, then opens
-a before/after preview for a loaded raster band. Nodes are sampled at their
-coordinates; conduits use equally spaced samples along their full polyline,
-giving a length-weighted mean. Both layers need known coordinate systems.
-Missing or invalid samples retain the previous object setting. Apply creates
-one Undo operation and names the source raster and band.
-
-Feature-layer import offers **Heat:** properties for node types and conduits
-in update-by-name mappings, using the same preview and Undo workflow. The
-node and conduit attribute tables expose the same authored heat rows; a blank
-cell removes the element override and its tooltip shows the effective value
-and source. Sediment properties are restricted to conduit beds. All heat
-inputs use SI units and °C, independent of the hydraulic project units.

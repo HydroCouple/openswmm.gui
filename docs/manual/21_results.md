@@ -244,93 +244,7 @@ coalesce to the latest frame. Contours are prepared for the current view plus a
 pan margin; moving outside that region starts a new job. Zooming into an area
 reduces contour work without changing its wet boundaries or contour values.
 
-### How the 2D surface is reconstructed
-
-Three behaviors are worth knowing because they explain what you see at the
-wet/dry boundary — none of them is a control you set:
-
-- **Dry threshold.** Cells shallower than the dry depth draw fully transparent.
-  SWMMVis reads the engine's `[2D_OPTIONS] DRY_DEPTH` for the run and uses that
-  value, so the render boundary matches what the solver calls wet. Without it a
-  GUI default would clip a fringe of shallow-but-wet cells to black.
-- **Vertex reconstruction.** The animated fill and the contours interpolate a
-  per-vertex *signed* depth η−z rather than a clamped depth. When the engine
-  supplies that field it is used directly; otherwise SWMMVis reconstructs it from
-  the per-cell mean depths with the same depth-weighted, wet-masked rule the
-  engine uses — deep, fully-wet cells dominate a shoreline vertex, and a wet cell
-  only votes at a corner its water actually reaches. That gate is what stops a
-  thin film at the base of a wall from notching the surface at the wall top.
-- **Pooling extrapolation.** A no-data corner is filled by extending the free
-  surface from the valid corners at constant elevation, then depth is
-  `max(0, η − z)`. The result is that a pool against a rising bank tapers to the
-  exact sub-cell bed intercept instead of stopping square at the cell edge, and
-  the map agrees with the profile plot analytically rather than approximately.
-
-The **maximum-depth envelope** available to the profile tools is the per-vertex
-temporal maximum of exactly this field, so the envelope can never disagree with
-the animation that produced it.
-
-### Comparing several runs on one map
-
-Load more than one `.out` into the same project and all of them animate together:
-the active one drives the clock, the others follow causally. Practical notes:
-
-- Give each run a **scenario name** so plots and the report viewer label it
-  usefully. Scenario names are edited from the profile plot's options dialog
-  (see \ref manual_profile_plots); the name is what the report viewer's run combo
-  and the plot legends show.
-- Runs with different report steps stay aligned because secondary layers snap to
-  the cursor rather than to a period index. Use the **Window** box to decide how
-  stale a secondary frame may be before you treat it as no longer current.
-- Layer order and opacity in the Layers dock decide which run you see on top;
-  turning a layer off removes it from the scrub cost entirely.
-
-For quantitative comparison — differences, statistics, fit metrics — use the
-comparison plots in \ref manual_time_series_plots rather than the map.
-
-### Exporting what you see
-
-There is **no dedicated animation-frame exporter**. To get an image out, park the
-time cursor where you want it and use **File → Map Image…** or **File → Print**,
-or `Ctrl+C` over the map to copy the current view to the clipboard (see
-\ref manual_map_navigation). Repeat per frame if you need a sequence.
-
-## Tips and gotchas
-
-- **A `.out` needs its model.** Results carry element *names*; the geometry comes
-  from the project's model layer. Opening a `.out` against a different network
-  will only theme the elements whose names match.
-- **Auto-stretch is global, not per frame.** The ramp range spans the whole run,
-  which is what makes colors comparable across time. Re-stretch after you switch
-  variables.
-- **Species attributes are name-keyed.** A theme on `qual:TSS` survives a model
-  edit that re-orders pollutants; a run that does not carry `TSS` simply renders
-  no classes rather than mis-coloring.
-- **The 2D dry threshold comes from the run, not from you.** If the inundation
-  fringe looks clipped, check `[2D_OPTIONS] DRY_DEPTH` in the model rather than
-  the styling panel.
-- **8× is genuinely faster than 4×.** Above the tick floor the controller skips
-  intermediate frames — expect fast playback to be visually coarser.
-- **Hidden layers do not animate.** That is deliberate; if a 2D layer seems stuck,
-  check its visibility checkbox before its time range.
-- The 1D results combo lists only `.out`-backed layers; the 2D combo enumerates
-  the canvas. A 2D layer whose file was deleted underneath it will still be
-  listed until you remove the layer.
-
-## Related
-
-- \ref manual_running — producing the results this chapter displays; live 1D and 2D results
-- \ref manual_styling — renderers; classification methods; color ramps and the Style Manager
-- \ref manual_layers — the Layers dock; layer ordering and opacity
-- \ref manual_time_series_plots — plotting and comparing runs quantitatively
-- \ref manual_profile_plots — HGL and 2D surface profiles built from the same fields
-- \ref manual_tabular_results — the numbers behind the colors
-- \ref manual_analysis_tools — 2D cell time series and the statistics dashboard
-- \ref manual_2d_mesh — the mesh the 2D results are drawn on
-- \ref manual_map_navigation — exporting and printing the map view
-
-
-### Additional groundwater and species results
+#### Additional groundwater and species results
 
 The 2D result style panel's **Additional Results** controls configure independent
 scalar sublayers by dataset, species name and groundwater zone. Each keeps its
@@ -406,7 +320,51 @@ Geographic/reprojection export and generic Shapefile output are not supported
 by this route. Live surface chemical concentrations remain unavailable through
 the current engine interface.
 
-## Flow balance and travel time
+### How the 2D surface is reconstructed
+
+Three behaviors are worth knowing because they explain what you see at the
+wet/dry boundary — none of them is a control you set:
+
+- **Dry threshold.** Cells shallower than the dry depth draw fully transparent.
+  SWMMVis reads the engine's `[2D_OPTIONS] DRY_DEPTH` for the run and uses that
+  value, so the render boundary matches what the solver calls wet. Without it a
+  GUI default would clip a fringe of shallow-but-wet cells to black.
+- **Vertex reconstruction.** The animated fill and the contours interpolate a
+  per-vertex *signed* depth η−z rather than a clamped depth. When the engine
+  supplies that field it is used directly; otherwise SWMMVis reconstructs it from
+  the per-cell mean depths with the same depth-weighted, wet-masked rule the
+  engine uses — deep, fully-wet cells dominate a shoreline vertex, and a wet cell
+  only votes at a corner its water actually reaches. That gate is what stops a
+  thin film at the base of a wall from notching the surface at the wall top.
+- **Pooling extrapolation.** A no-data corner is filled by extending the free
+  surface from the valid corners at constant elevation, then depth is
+  `max(0, η − z)`. The result is that a pool against a rising bank tapers to the
+  exact sub-cell bed intercept instead of stopping square at the cell edge, and
+  the map agrees with the profile plot analytically rather than approximately.
+
+The **maximum-depth envelope** available to the profile tools is the per-vertex
+temporal maximum of exactly this field, so the envelope can never disagree with
+the animation that produced it.
+
+### Comparing several runs on one map
+
+Load more than one `.out` into the same project and all of them animate together:
+the active one drives the clock, the others follow causally. Practical notes:
+
+- Give each run a **scenario name** so plots and the report viewer label it
+  usefully. Scenario names are edited from the profile plot's options dialog
+  (see \ref manual_profile_plots); the name is what the report viewer's run combo
+  and the plot legends show.
+- Runs with different report steps stay aligned because secondary layers snap to
+  the cursor rather than to a period index. Use the **Window** box to decide how
+  stale a secondary frame may be before you treat it as no longer current.
+- Layer order and opacity in the Layers dock decide which run you see on top;
+  turning a layer off removes it from the scrub cost entirely.
+
+For quantitative comparison — differences, statistics, fit metrics — use the
+comparison plots in \ref manual_time_series_plots rather than the map.
+
+### Flow balance and travel time
 
 Select an output in **Layers**, then click **Analysis → Flow Balance Upstream/Downstream** or **Travel Time Upstream/Downstream**. The tools use the selected output, falling back to the active output. The output's context menu offers the same actions.
 
@@ -434,3 +392,44 @@ Edits preview on the map. **OK** retains the theme; **Cancel** restores the prev
 Every rerun receives a new identity. Existing analysis sublayers remain attached to the original run, shown under a saved-output parent when needed. The next run prepares its own averages. Previous raw results and reports are retained when a run already has saved analysis, unless retention was disabled in the saved project. Projects preserve their analysis layers and styles, and reopen them even when the original output is unavailable. Save As carries managed analysis folders; explicitly external packages remain referenced.
 
 These estimates use duration-weighted trapezoidal averages from the first through last saved report and do not follow animation time. Effective transport follows mean net flow; gross magnitude and reversal diagnostics are stored separately. Passage ratios may exceed one in circulating networks. Travel time uses conduit length divided by mean absolute velocity and storage volume divided by outgoing flow plus known sinks. Non-conduit controls have zero modeled delay. Missing or partially known times remain flagged with coverage. The sampled hydraulic balance is partial, not the simulation's exact continuity report. Imported outputs retain their model-pairing provenance. A one-report output is a snapshot without a duration-based balance.
+
+### Exporting what you see
+
+There is **no dedicated animation-frame exporter**. To get an image out, park the
+time cursor where you want it and use **File → Map Image…** or **File → Print**,
+or `Ctrl+C` over the map to copy the current view to the clipboard (see
+\ref manual_map_navigation). Repeat per frame if you need a sequence.
+
+## Tips and gotchas
+
+- **A `.out` needs its model.** Results carry element *names*; the geometry comes
+  from the project's model layer. Opening a `.out` against a different network
+  will only theme the elements whose names match.
+- **Auto-stretch is global, not per frame.** The ramp range spans the whole run,
+  which is what makes colors comparable across time. Re-stretch after you switch
+  variables.
+- **Species attributes are name-keyed.** A theme on `qual:TSS` survives a model
+  edit that re-orders pollutants; a run that does not carry `TSS` simply renders
+  no classes rather than mis-coloring.
+- **The 2D dry threshold comes from the run, not from you.** If the inundation
+  fringe looks clipped, check `[2D_OPTIONS] DRY_DEPTH` in the model rather than
+  the styling panel.
+- **8× is genuinely faster than 4×.** Above the tick floor the controller skips
+  intermediate frames — expect fast playback to be visually coarser.
+- **Hidden layers do not animate.** That is deliberate; if a 2D layer seems stuck,
+  check its visibility checkbox before its time range.
+- The 1D results combo lists only `.out`-backed layers; the 2D combo enumerates
+  the canvas. A 2D layer whose file was deleted underneath it will still be
+  listed until you remove the layer.
+
+## Related
+
+- \ref manual_running — producing the results this chapter displays; live 1D and 2D results
+- \ref manual_styling — renderers; classification methods; color ramps and the Style Manager
+- \ref manual_layers — the Layers dock; layer ordering and opacity
+- \ref manual_time_series_plots — plotting and comparing runs quantitatively
+- \ref manual_profile_plots — HGL and 2D surface profiles built from the same fields
+- \ref manual_tabular_results — the numbers behind the colors
+- \ref manual_analysis_tools — 2D cell time series and the statistics dashboard
+- \ref manual_2d_mesh — the mesh the 2D results are drawn on
+- \ref manual_map_navigation — exporting and printing the map view

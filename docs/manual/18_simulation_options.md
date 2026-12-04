@@ -605,6 +605,50 @@ exchange rates, water levels and water balance as well as a quiet final window.
 The reference interval is a numerical control and does not change the manhole's
 discharge coefficients. The hydraulic reference explains the scaling in §9.5.1.
 
+#### Optional Coriolis and horizontal turbulent mixing
+
+The 2D Hydrodynamics tab offers independent **Coriolis effect** and **Horizontal turbulent mixing** controls. Both default to off. These options require **Full shallow-water**, **one timestep tier**, and the CPU solver. Coupled groundwater, heat, snow, species transport and node exchanges are not yet qualified with these options; the engine refuses such combinations.
+
+Choose Coriolis **From latitude** and enter signed degrees north, or choose the advanced direct parameter input in inverse seconds. Latitude and parameter drafts are retained when changing mode; only the selected mode acts. No latitude is inferred from map coordinates or the heat configuration.
+
+Smagorinsky is a depth-averaged horizontal subgrid mixing closure. It represents unresolved horizontal shear mixing while Manning's roughness remains the bed-friction model. Its dimensionless coefficient defaults to 0.10 when enabled; investigate 0.05–0.20 and mesh/timestep sensitivity. The filter width is the square root of each cell's area. It does not provide vertical turbulence or a three-dimensional LES. Wall and open-boundary turbulent traction is zero in this implementation.
+
+**Background eddy viscosity (m²/s)** adds a constant horizontal eddy viscosity to the closure's value (`EDDY_VISCOSITY_BACKGROUND`, default 0). With a Smagorinsky coefficient of 0 it gives constant-viscosity mixing. On a fine mesh the Smagorinsky term alone can be far smaller than the mixing in a jet or shear layer, because its length scale is the cell rather than the shear-layer width. The background value is a model parameter, not a measured constant: report it and test sensitivity. A physically equivalent value grows with model scale (as length^1.5 under Froude similarity), so a value suited to a laboratory flume does not transfer to field scale. The row appears whenever a turbulence closure is selected; a stored value is kept but inactive when mixing is off. Engines without this option hide the row.
+
+**Mixing length (depth)** uses the same mixing as Smagorinsky but with a shear-based mixing length set by the flow rather than the cell. The eddy viscosity is l² times the vorticity, where l is c times the water depth, capped at 0.41 times the distance to the nearest mesh boundary. **Mixing-length coefficient c** defaults to 0.5, the depth-averaged horizontal mixing length reported by Stansby (2003, 2006).
+
+- Because the cell size does not enter, refining the mesh does not shrink the mixing the way it does with Smagorinsky.
+- Because it acts on vorticity, smoothly converging or accelerating flow into an opening is not damped.
+- It is intended for shallow flows, where horizontal eddies are limited by depth.
+- The background viscosity still adds to it, and its viscosity and strain maps are written like Smagorinsky's.
+- Engines without this closure do not offer it.
+
+Select **Turbulent viscosity and strain** in the output variable list to write viscosity (m²/s) and strain rate (1/s) maps. These fields appear in the general 2D results variable selector when present. Old result files remain readable. Optional-process velocities are published from accepted cell momentum; edge discharges retain their flux/continuity meaning.
+
+Enabling these processes selects conservative shared-face stresses, nonlinear stage checks and global stepping. Mixing may require shorter steps. The engine reports the effective Coriolis parameter, coefficient and filter convention; results files retain the corresponding metadata. The coefficient is not a universal calibration, and improved agreement at one gauge alone does not establish correctness.
+
+#### Friction on selected 2D wall edges
+
+Select solid boundary edges with the mesh edge tool and choose **Wall**.
+**Wall drag Cw** defaults to **Free slip** (zero). A positive dimensionless
+coefficient adds tangential traction `tau/rho = -Cw |ut| ut`, using wetted wall
+area. It does not change bed Manning roughness or allow water through the wall.
+Use separate boundary groups to test throat and obstruction walls independently.
+Bulk edits use one undo entry; the edge attribute table exposes the same value.
+INP/sidecar saves use `WALL_DRAG Cw`; GeoPackage saves preserve the coefficient.
+Assignments transfer with surviving and subdivided edges during supported mesh
+edits; inspect any reported dropped assignments after geometry changes.
+
+Positive wall drag currently requires CPU Full SWE with one timestep tier and
+uncoupled surface hydraulics. Smagorinsky mixing is independent and optional.
+No material coefficient is assumed. A prescribed Cw is a diagnostic partial-slip
+closure; a roughness-based wall function needs separate wall-material evidence.
+
+Wall-friction save/reopen qualification covers triangular meshes. For quad
+walls on local edge 3, use INP: the existing GeoPackage boundary table is
+restricted to edge indices 0–2. Solver wall-friction tests cover triangles
+and quads independently of that file-format limitation.
+
 #### Wetting & Drying
 
 Everything that decides how a partially wet or drying cell is treated.
@@ -880,6 +924,39 @@ Validation runs before either write:
 
 An Apply or OK that wrote at least one key marks the project dirty.
 
+### Component execution
+
+Choose **Analysis → Component execution…** to select an execution arrangement
+for the current project. **Native engine** remains the default. The component
+choices run the complete model, split water, or split passive pollutant exchange
+through a separately installed HydroCoupleComposer application. Select that
+application and the folder containing the OpenSWMM engine component library.
+Neither SWMMVis nor the engine requires HydroCoupleSDK.
+
+Execution settings and component identities are saved with the project. Host
+application and library locations are local preferences. The normal **Run**
+command saves pending edits, launches the chosen arrangement and reports its
+progress in Simulation Status. Each component run creates a fresh
+`<model>.component-runs/<run-id>` folder beside the input. A successful run opens
+its normal network and mesh result layers; result paths are saved by the existing
+project serializer. The original input's output paths are not repurposed.
+
+The component validates the actual model profile before advancing. Split water
+uses the qualified water-only profiles. Split pollutant uses the bounded serial
+CPU, first-order, passive-storage profile with one pollutant in MG/L, UG/L or
+#/L. Its material journal capacity must be an integer from 1 to 65536; unsupported
+models, conflicting authored output declarations or exact-arithmetic refusals
+produce diagnostics. Choosing an arrangement does not disable unsupported
+physics or change its ownership.
+
+Composer jobs currently do not support pause. Stop terminates the external run;
+interrupted files remain available in that run folder but are not loaded as
+finished results. Previous result layers remain available. A successful process
+exit alone is insufficient: SWMMVis checks the matching completion event, final
+component time, run manifest and declared result files before opening them.
+Coordinated component restart and arbitrary foreign-graph editing remain
+separate capabilities.
+
 ## Tips and gotchas
 
 - **Only changed keys are written.** Apply without touching anything writes
@@ -920,82 +997,3 @@ An Apply or OK that wrote at least one key marks the project dirty.
 - \ref manual_plugins — engine and GUI plugins
 - \ref manual_performance — threads, backends and large-model tuning
 - \ref manual_file_formats — the files referenced on the Files sub-tab
-
-
-### Optional Coriolis and horizontal turbulent mixing
-
-The 2D Hydrodynamics tab offers independent **Coriolis effect** and **Horizontal turbulent mixing** controls. Both default to off. These options require **Full shallow-water**, **one timestep tier**, and the CPU solver. Coupled groundwater, heat, snow, species transport and node exchanges are not yet qualified with these options; the engine refuses such combinations.
-
-Choose Coriolis **From latitude** and enter signed degrees north, or choose the advanced direct parameter input in inverse seconds. Latitude and parameter drafts are retained when changing mode; only the selected mode acts. No latitude is inferred from map coordinates or the heat configuration.
-
-Smagorinsky is a depth-averaged horizontal subgrid mixing closure. It represents unresolved horizontal shear mixing while Manning's roughness remains the bed-friction model. Its dimensionless coefficient defaults to 0.10 when enabled; investigate 0.05–0.20 and mesh/timestep sensitivity. The filter width is the square root of each cell's area. It does not provide vertical turbulence or a three-dimensional LES. Wall and open-boundary turbulent traction is zero in this implementation.
-
-**Background eddy viscosity (m²/s)** adds a constant horizontal eddy viscosity to the closure's value (`EDDY_VISCOSITY_BACKGROUND`, default 0). With a Smagorinsky coefficient of 0 it gives constant-viscosity mixing. On a fine mesh the Smagorinsky term alone can be far smaller than the mixing in a jet or shear layer, because its length scale is the cell rather than the shear-layer width. The background value is a model parameter, not a measured constant: report it and test sensitivity. A physically equivalent value grows with model scale (as length^1.5 under Froude similarity), so a value suited to a laboratory flume does not transfer to field scale. The row appears whenever a turbulence closure is selected; a stored value is kept but inactive when mixing is off. Engines without this option hide the row.
-
-**Mixing length (depth)** uses the same mixing as Smagorinsky but with a shear-based mixing length set by the flow rather than the cell. The eddy viscosity is l² times the vorticity, where l is c times the water depth, capped at 0.41 times the distance to the nearest mesh boundary. **Mixing-length coefficient c** defaults to 0.5, the depth-averaged horizontal mixing length reported by Stansby (2003, 2006).
-
-- Because the cell size does not enter, refining the mesh does not shrink the mixing the way it does with Smagorinsky.
-- Because it acts on vorticity, smoothly converging or accelerating flow into an opening is not damped.
-- It is intended for shallow flows, where horizontal eddies are limited by depth.
-- The background viscosity still adds to it, and its viscosity and strain maps are written like Smagorinsky's.
-- Engines without this closure do not offer it.
-
-Select **Turbulent viscosity and strain** in the output variable list to write viscosity (m²/s) and strain rate (1/s) maps. These fields appear in the general 2D results variable selector when present. Old result files remain readable. Optional-process velocities are published from accepted cell momentum; edge discharges retain their flux/continuity meaning.
-
-Enabling these processes selects conservative shared-face stresses, nonlinear stage checks and global stepping. Mixing may require shorter steps. The engine reports the effective Coriolis parameter, coefficient and filter convention; results files retain the corresponding metadata. The coefficient is not a universal calibration, and improved agreement at one gauge alone does not establish correctness.
-
-### Friction on selected 2D wall edges
-
-Select solid boundary edges with the mesh edge tool and choose **Wall**.
-**Wall drag Cw** defaults to **Free slip** (zero). A positive dimensionless
-coefficient adds tangential traction `tau/rho = -Cw |ut| ut`, using wetted wall
-area. It does not change bed Manning roughness or allow water through the wall.
-Use separate boundary groups to test throat and obstruction walls independently.
-Bulk edits use one undo entry; the edge attribute table exposes the same value.
-INP/sidecar saves use `WALL_DRAG Cw`; GeoPackage saves preserve the coefficient.
-Assignments transfer with surviving and subdivided edges during supported mesh
-edits; inspect any reported dropped assignments after geometry changes.
-
-Positive wall drag currently requires CPU Full SWE with one timestep tier and
-uncoupled surface hydraulics. Smagorinsky mixing is independent and optional.
-No material coefficient is assumed. A prescribed Cw is a diagnostic partial-slip
-closure; a roughness-based wall function needs separate wall-material evidence.
-
-Wall-friction save/reopen qualification covers triangular meshes. For quad
-walls on local edge 3, use INP: the existing GeoPackage boundary table is
-restricted to edge indices 0–2. Solver wall-friction tests cover triangles
-and quads independently of that file-format limitation.
-
-
-## Component execution
-
-Choose **Analysis → Component execution…** to select an execution arrangement
-for the current project. **Native engine** remains the default. The component
-choices run the complete model, split water, or split passive pollutant exchange
-through a separately installed HydroCoupleComposer application. Select that
-application and the folder containing the OpenSWMM engine component library.
-Neither SWMMVis nor the engine requires HydroCoupleSDK.
-
-Execution settings and component identities are saved with the project. Host
-application and library locations are local preferences. The normal **Run**
-command saves pending edits, launches the chosen arrangement and reports its
-progress in Simulation Status. Each component run creates a fresh
-`<model>.component-runs/<run-id>` folder beside the input. A successful run opens
-its normal network and mesh result layers; result paths are saved by the existing
-project serializer. The original input's output paths are not repurposed.
-
-The component validates the actual model profile before advancing. Split water
-uses the qualified water-only profiles. Split pollutant uses the bounded serial
-CPU, first-order, passive-storage profile with one pollutant in MG/L, UG/L or
-#/L. Its material journal capacity must be an integer from 1 to 65536; unsupported
-models, conflicting authored output declarations or exact-arithmetic refusals
-produce diagnostics. Choosing an arrangement does not disable unsupported
-physics or change its ownership.
-
-Composer jobs currently do not support pause. Stop terminates the external run;
-interrupted files remain available in that run folder but are not loaded as
-finished results. Previous result layers remain available. A successful process
-exit alone is insufficient: SWMMVis checks the matching completion event, final
-component time, run manifest and declared result files before opening them.
-Coordinated component restart and arbitrary foreign-graph editing remain
-separate capabilities.
