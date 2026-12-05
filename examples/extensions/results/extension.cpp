@@ -176,6 +176,7 @@ private:
 
         // The worker gets plain values; the cursor is opened, used and closed on it.
         struct Peak {
+            QString label;
             QString link;
             double flow = -std::numeric_limits<double>::infinity();
             qint64 periods = 0;
@@ -193,10 +194,11 @@ private:
                 const auto cursor = reader->openResults(output, &error);
                 if (!cursor)
                     throw std::runtime_error(error.toStdString());
-                // The first link variable is flow; IPlotService::variables() gives its label.
+                // The first link variable is flow; the cursor names it as the plot panel does.
                 const auto variables = cursor->variables("link");
                 if (variables.isEmpty())
                     throw std::runtime_error("The output has no link variables.");
+                peak->label = cursor->variableLabel("link", variables.first().variableKey);
                 peak->periods = cursor->periodCount();
                 for (const auto &link : cursor->objects("link")) {
                     if (job.isCancelled())
@@ -218,6 +220,7 @@ private:
                 status->setProperty("runState", ok ? "read" : "failed");
                 status->setProperty("readOnWorker", peak->worker);
                 status->setProperty("periods", peak->periods);
+                status->setProperty("variableLabel", peak->label);
                 status->setProperty("peakLink", peak->link);
                 status->setProperty("peakFlow", peak->flow);
                 if (!ok)
@@ -225,7 +228,8 @@ private:
                 else if (peak->link.isEmpty())
                     show(tr("The output reports no link flows; add [REPORT] LINKS ALL."));
                 else
-                    show(tr("Largest flow: %1 in link %2 over %3 periods.")
+                    show(tr("Largest %1: %2 in link %3 over %4 periods.")
+                             .arg(peak->label)
                              .arg(peak->flow)
                              .arg(peak->link)
                              .arg(peak->periods));

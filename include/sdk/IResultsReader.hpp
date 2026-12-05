@@ -70,6 +70,14 @@ public:
      * @param[out] error Optional reason on failure. @return False on an unknown key or a bad period. */
     virtual bool frame(const QString &category, const QString &variableKey, qint64 period,
                        QVector<double> *out, QString *error = nullptr) = 0;
+    /** @brief Readable name of a variable, as the application shows it, without its units.
+     * @param[in] category One of categories(). @param[in] variableKey Key from variables().
+     * @return For a 1D key, the label IPlotService::variables() gives the same key, which is the
+     * time-series panel's name; for `depth`, "Depth", as the map's depth legend names it; for
+     * another 2D key, the name the map's result row shows before its units. Empty for an unknown
+     * category or key. Labels are display text, possibly translated, and need not be unique within
+     * a category; keys are. */
+    virtual QString variableLabel(const QString &category, const QString &variableKey) const = 0;
 };
 
 /** @brief Frozen optional capability opening results cursors. */

@@ -1705,6 +1705,11 @@
  *   the map leaves blank reads as NaN. Static fields and whole-run statistics have
  *   one value for every period, and the statistics are not masked by the map's dry
  *   depth. A 2D series() reads one whole frame per period.
+ * - variableLabel() names a key as the application does, without its units, on
+ *   any thread and with only the file: for a `.out` key, the label
+ *   IPlotService::variables() gives it; for `depth`, "Depth"; for another 2D key,
+ *   the name the map's result row shows before its units. Labels may be translated
+ *   and need not be unique; keys are.
  *
  * Discover OpenSWMM::Sdk::IResultsAttachment the same way. On the GUI thread,
  * attachResults() shows a `.out` or `.h5` file on the map of an exact Ready session
@@ -1718,7 +1723,8 @@
  *
  * The installed examples/extensions/results consumer runs a snapshot without
  * results on the map, attaches its binary output when OperationFinished arrives,
- * and finds the largest link flow on a runJob() worker with its own cursor.
+ * and finds the largest link flow on a runJob() worker with its own cursor, which
+ * also names the variable.
  *
  * @section sdk_current_scope Current contract and remaining qualification
  *
@@ -1770,8 +1776,8 @@
  * target; see @ref sdk_engine. It adds IModelRuns for runs with options and their
  * output files; see @ref sdk_model_runs. It adds IResultsReader and
  * IResultsAttachment for reading results files and attaching them to the map; see
- * @ref sdk_results_reader. The 2D cursor keys are provisional until SDK 1.13 is
- * released. Plugins built against SDK 1.12 and earlier load unchanged.
+ * @ref sdk_results_reader. Plugins built against SDK 1.12 and earlier load
+ * unchanged.
  *
  * The current openswmm.gui.data consumer requires the newer typed capabilities;
  * its catalog review/adoption rules are documented in @ref sdk_data_invalidation.

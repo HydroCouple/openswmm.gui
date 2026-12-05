@@ -16,11 +16,14 @@ appears in the View menu. Its button:
    `IResultsAttachment::attachResults` and finds the attached file in
    `IViewEvents::viewSnapshot().results`;
 3. opens a cursor on the output with `IResultsReader::openResults` on a `runJob()` worker and
-   reads every link's flow series to find the largest flow.
+   reads every link's flow series to find the largest flow, naming the variable with
+   `IResultsCursor::variableLabel`.
 
 A cursor owns its own reader of the file, so it can be used on a worker while the map plays the
-same results. Its keys are the keys `IPlotService::variables()` returns.
+same results. Its keys are the keys `IPlotService::variables()` returns, and `variableLabel` gives
+the label it returns for each, without the GUI thread or an open model.
 
 The status label exposes `runState` (`running`, `refused`, `attached`, `read`, `failed`),
-`layerSessionId`, `inSnapshot`, `readOnWorker`, `periods`, `peakLink` and `peakFlow` as
+`layerSessionId`, `inSnapshot`, `readOnWorker`, `periods`, `variableLabel`, `peakLink` and
+`peakFlow` as
 properties for independent acceptance tests.

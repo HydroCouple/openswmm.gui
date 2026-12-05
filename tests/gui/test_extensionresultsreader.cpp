@@ -25,6 +25,7 @@
 #include "plugins/extensionresultsreader.h"
 #include "plugins/extensionstateregistry.h"
 #include "plugins/extensionviewaccess.h"
+#include "render/sublayers/resultscalarsublayer.h"
 #include "sdk/IModelRuns.hpp"
 #include "simulation/simulationrunner.h"
 #include "ui/dialogs/comparisonplotdialog.h"
@@ -302,6 +303,13 @@ private slots:
                 QVERIFY(variable.channelId.isEmpty());
             }
             QCOMPARE(keys, expected);
+            // The panel's name for each key, which IPlotService::variables() also gives.
+            for (const auto &descriptor : descriptors) {
+                const auto label =
+                    cursor->variableLabel(category, plot::sdkVariableKey(descriptor));
+                QVERIFY2(!label.isEmpty(), qPrintable(plot::sdkVariableKey(descriptor)));
+                QCOMPARE(label, descriptor.label());
+            }
             const auto names = cursor->objects(category);
             QVERIFY(!names.isEmpty());
             if (category == "system")
@@ -597,6 +605,24 @@ private slots:
             cursorKeys << variable.variableKey;
         for (const auto &key : keys)
             QVERIFY2(cursorKeys.contains(key), qPrintable(key));
+        // Every key has the map's name: the depth legend's for depth, each result row's (before
+        // its units) for the rows drawn here, the catalog label (dataset when unlabeled) for all.
+        for (const auto &key : cursorKeys)
+            QVERIFY2(!cursor->variableLabel("cell", key).isEmpty(), qPrintable(key));
+        QCOMPARE(cursor->variableLabel("cell", "depth"), QString("Depth"));
+        for (const auto &variable : layer->resultVariables())
+            QCOMPARE(cursor->variableLabel("cell", variable.key()),
+                     variable.label.isEmpty() ? variable.dataset : variable.label);
+        int rowsCompared = 0;
+        for (auto *sublayer : layer->sublayers())
+            if (auto *row = qobject_cast<OpenSWMM::Render::ResultScalarSublayer *>(sublayer);
+                row && added.contains(row->variableKey())) {
+                const auto label = cursor->variableLabel("cell", row->variableKey());
+                QVERIFY2(row->displayName().startsWith(label + " ["),
+                         qPrintable(row->displayName()));
+                ++rowsCompared;
+            }
+        QCOMPARE(rowsCompared, added.size());
 
         QJsonArray compared;
         int wet = 0;
@@ -739,6 +765,9 @@ private slots:
             return result;
         };
         QVERIFY(cursor->objects("cell").isEmpty() && cursor->variables("cell").isEmpty());
+        QVERIFY(cursor->variableLabel("cell", depth).isEmpty());
+        QVERIFY(cursor->variableLabel("node", "fixed:-7").isEmpty());
+        QVERIFY(!cursor->variableLabel("node", depth).isEmpty());
         QVERIFY(refused(cursor->series("cell", "0", depth, 0, -1, &values, &error)));
         QVERIFY(refused(cursor->series("node", "no-such-node", depth, 0, -1, &values, &error)));
         QVERIFY(refused(cursor->series("node", node, "fixed:-7", 0, -1, &values, &error)));

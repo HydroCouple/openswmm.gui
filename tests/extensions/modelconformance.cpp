@@ -1674,18 +1674,28 @@ private:
             if (state.active && state.dimension == QLatin1String("1d"))
                 active = state.path;
         bool sameKeys = false;
+        bool sameLabels = false;
         if (const auto cursor = reader->openResults(active, &error)) {
-            sameKeys = true;
+            sameKeys = sameLabels = true;
             for (const auto &category : cursor->categories()) {
-                QStringList plotted, read;
-                for (const auto &variable : host->plots()->variables(instance, category))
+                QStringList plotted, read, plottedLabels, readLabels;
+                for (const auto &variable : host->plots()->variables(instance, category)) {
                     plotted << variable["key"].toString() + '|' + variable["units"].toString();
-                for (const auto &variable : cursor->variables(category))
+                    plottedLabels << variable["label"].toString();
+                }
+                for (const auto &variable : cursor->variables(category)) {
                     read << variable.variableKey + '|' + variable.units;
+                    const auto label = cursor->variableLabel(category, variable.variableKey);
+                    sameLabels = sameLabels && !label.isEmpty();
+                    readLabels << label;
+                }
                 sameKeys = sameKeys && !read.isEmpty() && plotted == read;
+                sameLabels = sameLabels && plottedLabels == readLabels;
             }
         }
         checks["resultsCursorKeysAreIPlotServiceKeys"] = sameKeys;
+        // Every key has a name, the one IPlotService gives it.
+        checks["resultsCursorLabelsAreIPlotServiceLabels"] = sameLabels;
 
         const auto generation = sessionState(*events, events->primarySession).loadGeneration;
         const auto id =
@@ -1812,6 +1822,8 @@ private:
                         label->property("periods").toLongLong() > 0 &&
                         !label->property("peakLink").toString().isEmpty() &&
                         std::isfinite(label->property("peakFlow").toDouble());
+                    checks["resultsConsumerLabelReadOnWorker"] =
+                        state == "read" && !label->property("variableLabel").toString().isEmpty();
                     done(checks);
                 });
         timer->start();

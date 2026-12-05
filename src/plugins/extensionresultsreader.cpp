@@ -78,6 +78,13 @@ public:
                            plot::sdkVariableUnits(descriptor, flowUnits)});
         return result;
     }
+    QString variableLabel(const QString &category, const QString &variableKey) const override
+    {
+        // IPlotService::variables() labels the same descriptor this way.
+        plot::ResultDescriptor descriptor;
+        return resolve(category, variableKey, &descriptor, nullptr) ? descriptor.label()
+                                                                    : QString();
+    }
     qint64 periodCount() const override { return mSource.periodCount(); }
     QDateTime periodTime(qint64 index) const override
     {
@@ -222,6 +229,19 @@ public:
         for (const auto &variable : mVariables)
             result.append({{}, variable.key(), variable.unitsKnown ? variable.units : QString()});
         return result;
+    }
+    QString variableLabel(const QString &category, const QString &variableKey) const override
+    {
+        if (category != QLatin1String("cell"))
+            return {};
+        // The map's depth legend reads "Depth (m)"; a result row reads "<label> [<units>]", and
+        // its style panel offer falls back to the dataset name when the file gives no label.
+        if (variableKey == QLatin1String("depth"))
+            return QObject::tr("Depth");
+        for (const auto &variable : mVariables)
+            if (variable.key() == variableKey)
+                return variable.label.isEmpty() ? variable.dataset : variable.label;
+        return {};
     }
     qint64 periodCount() const override { return mSource->timeCount(); }
     QDateTime periodTime(qint64 index) const override
