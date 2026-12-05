@@ -2,12 +2,14 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 include(CMakePackageConfigHelpers)
 
-set(OPENSWMMVIS_SDK_API_VERSION "1.12")
+set(OPENSWMMVIS_SDK_API_VERSION "1.13")
 set(_sdk_engine_tag "")
+set(_sdk_engine_header_root "")
 if(TARGET OpenSWMMEngine::openswmm_engine)
     get_target_property(_sdk_engine_includes OpenSWMMEngine::openswmm_engine INTERFACE_INCLUDE_DIRECTORIES)
     foreach(_directory IN LISTS _sdk_engine_includes)
         if(EXISTS "${_directory}/openswmm/engine/openswmm_engine.h")
+            set(_sdk_engine_header_root "${_directory}")
             if(EXISTS "${_directory}/openswmm/engine/openswmm_abi_tag.h")
                 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
                     "${_directory}/openswmm/engine/openswmm_abi_tag.h")
@@ -61,6 +63,68 @@ target_include_directories(openswmmvis_sdk INTERFACE
 target_link_libraries(openswmmvis_sdk INTERFACE Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Network)
 
 install(TARGETS openswmmvis_sdk EXPORT OpenSWMMVisSdkTargets COMPONENT GuiSdk)
+
+# Engine component: the engine's public C headers and OpenSWMMVis::Engine. The target names the
+# engine library only, so a plugin binds to the engine image the host has already loaded. The SDK
+# carries a link stub where the platform linker needs one, never the engine library itself:
+# macOS a text stub (.tbd) with the engine's @rpath install name; Windows the import library;
+# Linux nothing, because a module may leave the engine's symbols to the host at load time.
+if(_sdk_engine_header_root)
+    install(DIRECTORY "${_sdk_engine_header_root}/openswmm/engine/"
+        DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}/openswmmvis/engine/openswmm/engine"
+        COMPONENT GuiSdk FILES_MATCHING PATTERN "*.h")
+    set(_sdk_engine_stub "")
+    if(APPLE)
+        execute_process(COMMAND xcrun --find tapi OUTPUT_VARIABLE _sdk_tapi
+            OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET RESULT_VARIABLE _sdk_tapi_result)
+        if(_sdk_tapi_result EQUAL 0 AND EXISTS "${_sdk_tapi}")
+            set(_sdk_engine_stub "${CMAKE_CURRENT_BINARY_DIR}/sdk/engine/libopenswmm.engine.tbd")
+            add_custom_command(OUTPUT "${_sdk_engine_stub}"
+                COMMAND "${_sdk_tapi}" stubify "$<TARGET_FILE:OpenSWMMEngine::openswmm_engine>"
+                    -o "${_sdk_engine_stub}"
+                DEPENDS "$<TARGET_FILE:OpenSWMMEngine::openswmm_engine>"
+                COMMENT "Writing the SDK engine link stub" VERBATIM)
+            add_custom_target(openswmmvis_sdk_engine_stub ALL DEPENDS "${_sdk_engine_stub}")
+        else()
+            message(WARNING "xcrun cannot find tapi; the installed SDK will have no engine link "
+                "stub, and plugins built against it with REQUIRES_ENGINE_ABI will not link.")
+        endif()
+    elseif(WIN32)
+        get_target_property(_sdk_engine_configs OpenSWMMEngine::openswmm_engine
+            IMPORTED_CONFIGURATIONS)
+        get_target_property(_sdk_engine_implib OpenSWMMEngine::openswmm_engine IMPORTED_IMPLIB)
+        foreach(_config IN LISTS _sdk_engine_configs ITEMS RELEASE RELWITHDEBINFO MINSIZEREL)
+            if(_sdk_engine_implib)
+                break()
+            endif()
+            get_target_property(_sdk_engine_implib OpenSWMMEngine::openswmm_engine
+                IMPORTED_IMPLIB_${_config})
+        endforeach()
+        if(_sdk_engine_implib)
+            set(_sdk_engine_stub "${_sdk_engine_implib}")
+        endif()
+    endif()
+    add_library(openswmmvis_engine INTERFACE)
+    add_library(OpenSWMMVis::Engine ALIAS openswmmvis_engine)
+    set_target_properties(openswmmvis_engine PROPERTIES EXPORT_NAME Engine)
+    target_include_directories(openswmmvis_engine INTERFACE
+        $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}/openswmmvis/engine>)
+    target_link_libraries(openswmmvis_engine INTERFACE
+        $<BUILD_INTERFACE:OpenSWMMEngine::openswmm_engine>)
+    if(_sdk_engine_stub)
+        get_filename_component(_sdk_engine_stub_name "${_sdk_engine_stub}" NAME)
+        install(FILES "${_sdk_engine_stub}" DESTINATION "${CMAKE_INSTALL_LIBDIR}/openswmmvis/engine"
+            COMPONENT GuiSdk)
+        set(_sdk_engine_stub_path "${CMAKE_INSTALL_LIBDIR}/openswmmvis/engine/${_sdk_engine_stub_name}")
+        target_link_libraries(openswmmvis_engine INTERFACE
+            "$<INSTALL_INTERFACE:$<INSTALL_PREFIX>/${_sdk_engine_stub_path}>")
+    endif()
+    install(TARGETS openswmmvis_engine EXPORT OpenSWMMVisSdkTargets COMPONENT GuiSdk)
+    set(OpenSWMMVisSdk_ENGINE_ABI_HEADER
+        "${_sdk_engine_header_root}/openswmm/engine/openswmm_abi_tag.h")
+    install(DIRECTORY "${PROJECT_SOURCE_DIR}/examples/extensions/engine/"
+        DESTINATION "${CMAKE_INSTALL_DATADIR}/openswmmvis-sdk/examples/engine" COMPONENT GuiSdk)
+endif()
 install(DIRECTORY "${PROJECT_SOURCE_DIR}/include/sdk/"
     DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}/openswmmvis/sdk" COMPONENT GuiSdk)
 install(FILES "${PROJECT_SOURCE_DIR}/docs/sdk/extensions.dox"

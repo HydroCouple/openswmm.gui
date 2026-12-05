@@ -134,6 +134,25 @@ add_test(NAME test_gui_extension_models COMMAND "${CMAKE_COMMAND}"
     -P "${CMAKE_CURRENT_SOURCE_DIR}/run_model_test.cmake")
 set_tests_properties(test_gui_extension_models PROPERTIES LABELS "gui;sdk;integration"
     TIMEOUT 90)
+# The engine example built from the installed SDK alone (no engine package), then run in the
+# real application with the conformance plugin: lease read, private snapshot run, one image.
+execute_process(COMMAND "${_sdk_qmake}" -query QT_INSTALL_PREFIX
+    OUTPUT_VARIABLE _sdk_qt_prefix OUTPUT_STRIP_TRAILING_WHITESPACE)
+string(REPLACE ";" "$<SEMICOLON>" _sdk_osx_architectures "${CMAKE_OSX_ARCHITECTURES}")
+add_test(NAME test_gui_extension_engine_sdk COMMAND "${CMAKE_COMMAND}"
+    "-DBUILD_DIR=${CMAKE_BINARY_DIR}" "-DCONFIG=$<CONFIG>"
+    "-DWORK=${CMAKE_CURRENT_BINARY_DIR}/engine_sdk"
+    "-DEVIDENCE=${PROJECT_SOURCE_DIR}/tests/verification/extension_engine_run_results_2026-12/r1/engine_sdk"
+    "-DQT_PREFIX=${_sdk_qt_prefix}" "-DGENERATOR=${CMAKE_GENERATOR}"
+    "-DCXX_COMPILER=${CMAKE_CXX_COMPILER}" "-DOSX_ARCHITECTURES=${_sdk_osx_architectures}"
+    "-DAPP=$<TARGET_FILE:SWMMVis>"
+    "-DPLUGIN_DIR=$<TARGET_FILE_DIR:sdk_model_conformance>"
+    "-DFIXTURES=${CMAKE_CURRENT_SOURCE_DIR}/data"
+    "-DQT_PLATFORM_PLUGINS=${_sdk_qt_plugins}/platforms"
+    "-DMODEL_TEST_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/run_model_test.cmake"
+    -P "${CMAKE_CURRENT_SOURCE_DIR}/run_engine_sdk_test.cmake")
+set_tests_properties(test_gui_extension_engine_sdk PROPERTIES LABELS "gui;sdk;integration"
+    TIMEOUT 300)
 add_test(NAME test_gui_extensions COMMAND test_gui_extensions)
 set_tests_properties(test_gui_extensions PROPERTIES LABELS "gui;sdk"
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 60)

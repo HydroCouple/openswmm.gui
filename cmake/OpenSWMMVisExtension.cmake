@@ -1,6 +1,8 @@
 # Generate Qt plugin metadata from the exact SDK used by an external build.
 # Usage: openswmmvis_add_extension(target ID org.example.plugin CAPTION "Example"
 #          VERSION 1.0.0 SOURCES extension.cpp [icons.qrc] [REQUIRES_ENGINE_ABI])
+# REQUIRES_ENGINE_ABI (SDK 1.13) also checks the SDK's engine headers against the manifest's
+# engine ABI and links OpenSWMMVis::Engine.
 function(openswmmvis_add_extension target)
     cmake_parse_arguments(EXT "REQUIRES_ENGINE_ABI" "ID;CAPTION;VERSION;VENDOR;LICENSE" "SOURCES" ${ARGN})
     if(NOT EXT_ID OR NOT EXT_CAPTION OR NOT EXT_VERSION OR NOT EXT_SOURCES)
@@ -31,6 +33,21 @@ function(openswmmvis_add_extension target)
     if(NOT _sdk_arch STREQUAL _build_arch)
         message(FATAL_ERROR "SDK architecture '${_sdk_arch}' differs from plugin '${_build_arch}'")
     endif()
+    if(EXT_REQUIRES_ENGINE_ABI)
+        if(NOT TARGET OpenSWMMVis::Engine OR NOT EXISTS "${OpenSWMMVisSdk_ENGINE_ABI_HEADER}")
+            message(FATAL_ERROR "REQUIRES_ENGINE_ABI needs an SDK with its engine component "
+                "(OpenSWMMVis::Engine); this SDK has none")
+        endif()
+        string(JSON _sdk_engine_abi GET "${_manifest}" engineAbiTag)
+        file(STRINGS "${OpenSWMMVisSdk_ENGINE_ABI_HEADER}" _header_abi
+            REGEX "^#define OPENSWMM_ENGINE_ABI_TAG ")
+        string(REGEX MATCH "\"([^\"]+)\"" _header_abi "${_header_abi}")
+        string(REGEX REPLACE "^\"(.*)\"$" "\\1" _header_abi "${_header_abi}")
+        if(NOT _header_abi STREQUAL _sdk_engine_abi)
+            message(FATAL_ERROR "The SDK's engine headers carry engine ABI '${_header_abi}', but its "
+                "sdk-manifest.json records engine ABI '${_sdk_engine_abi}'")
+        endif()
+    endif()
     set(_metadata "{}")
     foreach(_key ID CAPTION VERSION VENDOR LICENSE)
         string(TOLOWER "${_key}" _field)
@@ -56,6 +73,9 @@ function(openswmmvis_add_extension target)
     set_target_properties(${target} PROPERTIES AUTOMOC ON AUTORCC ON)
     target_include_directories(${target} PRIVATE "${_metadata_dir}")
     target_link_libraries(${target} PRIVATE OpenSWMMVis::Sdk)
+    if(EXT_REQUIRES_ENGINE_ABI)
+        target_link_libraries(${target} PRIVATE OpenSWMMVis::Engine)
+    endif()
 endfunction()
 
 # Compile the optional IViewEvents Qt adapter into a consumer, with private symbols.

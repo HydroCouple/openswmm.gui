@@ -1183,6 +1183,58 @@
  * scope. Do expensive preparation in a worker, then apply the resulting
  * values in a short main-thread transaction.
  *
+ * @section sdk_engine SDK 1.13 engine headers, linking and private engines
+ *
+ * An SDK built with the engine installs the engine's public C headers under
+ * include/openswmmvis/engine/ and the imported target OpenSWMMVis::Engine.
+ * Include them as <openswmm/engine/openswmm_engine.h> and so on. A plugin
+ * that calls the C API declares it and gets the target linked:
+ * @code{.cmake}
+ * find_package(OpenSWMMVisSdk 1.13 CONFIG REQUIRED)
+ * openswmmvis_add_extension(my_extension
+ *     ID org.example.engine CAPTION "Engine tools" VERSION 1.0.0
+ *     SOURCES extension.cpp REQUIRES_ENGINE_ABI)
+ * @endcode
+ * REQUIRES_ENGINE_ABI fails at configure time when the SDK's
+ * OPENSWMM_ENGINE_ABI_TAG differs from the engine ABI in sdk-manifest.json,
+ * marks the plugin so the loader refuses it on an engine with another ABI
+ * tag, and links OpenSWMMVis::Engine. examples/extensions/engine/ is the
+ * installed example.
+ *
+ * OpenSWMMVis::Engine names the engine library and never carries it. The
+ * plugin then binds to the engine image SWMMVis has already loaded, so a
+ * leased handle and the plugin's calls meet the same engine globals. The SDK
+ * holds a link stub only where the linker needs one: on macOS a text stub
+ * (.tbd) whose install name is \@rpath/libopenswmm.engine.&lt;major&gt;.dylib, on
+ * Windows the engine's import library, on Linux nothing, because a module may
+ * leave the engine's symbols to the host at load time. On macOS, dyld reuses
+ * a loaded image whose install name matches an \@rpath reference before it
+ * searches the plugin's own run paths. A path reference (absolute or
+ * \@loader_path) loads a second engine and a second OpenMP runtime. Do not
+ * link another engine package, copy an engine library beside a plugin, or
+ * rewrite the engine reference to a path. Only macOS has been measured; the
+ * Linux and Windows rules follow those loaders' documented behavior.
+ *
+ * Private engines. A plugin may create, step and destroy engines of its own
+ * through the same C API, for example to run a snapshot() of a model or a
+ * variant of it without touching the live model. Rules:
+ * - Create each private engine on an ExtensionHost::runJob() or
+ *   IToolRuns worker and use it only on that thread until
+ *   swmm_engine_destroy(). Poll IJobContext::isCancelled() between steps.
+ * - Open snapshot files, never the live model's file while it can be saved.
+ *   Write reports and outputs to paths of your own, beside the snapshot.
+ * - Never mix handles: a leased handle (IEngineLease, INativeEditScope) stays
+ *   on the GUI thread within its scope, and a private handle never reaches
+ *   SDK calls.
+ * - Threads: every engine runs its own OpenMP team, so a private run that
+ *   overlaps a GUI run adds its threads to the GUI's. Set [OPTIONS] THREADS
+ *   in the snapshot so the sum stays within the logical processors that
+ *   swmm_get_thread_info() reports. The 2D Kokkos backend is initialized once
+ *   per process: the first 2D run fixes its thread count until exit.
+ * - Show results with the GUI's own plots and playback once a later SDK
+ *   release can attach a result file; until then, report paths through
+ *   IToolRuns or the console.
+ *
  * @section sdk_preview Spatial preview and download areas
  *
  * A download UI must first preview metadata as selectable site points or
@@ -1558,7 +1610,8 @@
  * IModelInstance::results() describes loaded 1D/2D result layers and their
  * actual file paths without exposing private readers. 1D metadata includes
  * report path and period range; 2D metadata includes retained frame count.
- * Read payloads using the matching engine's public file readers.
+ * Read payloads using the matching engine's public file readers, from the
+ * SDK's engine headers (@ref sdk_engine).
  *
  * plots()->variables() enumerates the active 1D result source's supported
  * descriptors for a node, link, subcatchment or system. Pass a returned key
@@ -1624,6 +1677,10 @@
  * consumer requires SDK 1.11, which adds ISharedRibbon for optional shared
  * plugin tabs. Native observation import, shared progress and preview selection
  * remain available through the earlier capabilities.
+ * SDK 1.13 adds no interface to this point: it installs the engine's public
+ * headers and OpenSWMMVis::Engine, and REQUIRES_ENGINE_ABI now checks the
+ * headers against the manifest and links that target; see @ref sdk_engine.
+ * Plugins built against SDK 1.12 and earlier load unchanged.
  *
  * The current openswmm.gui.data consumer requires the newer typed capabilities;
  * its catalog review/adoption rules are documented in @ref sdk_data_invalidation.

@@ -18,6 +18,8 @@
 #include <sdk/IActivityControls.hpp>
 #include <sdk/IViewControls.hpp>
 #include <openswmm/engine/openswmm_engine.h>
+#include <openswmm/engine/openswmm_links.h>
+#include <openswmm/engine/openswmm_nodes.h>
 #if __has_include(<openswmm/engine/openswmm_abi_tag.h>)
 #include <openswmm/engine/openswmm_abi_tag.h>
 #endif
@@ -48,8 +50,40 @@
 #include <QLibrary>
 #include <algorithm>
 #include <memory>
+#if defined(Q_OS_MACOS)
+#include <mach-o/dyld.h>
+#elif defined(Q_OS_LINUX)
+#include <link.h>
+#endif
 
 using namespace OpenSWMM::Sdk;
+
+/** @brief Count loaded engine images (file names starting "libopenswmm.engine.").
+ * @return Image count, or -1 where this check is not implemented (Windows). */
+static int engineImageCount()
+{
+    int count = 0;
+#if defined(Q_OS_MACOS)
+    for (uint32_t i = 0; i < _dyld_image_count(); ++i)
+        if (QFileInfo(QString::fromUtf8(_dyld_get_image_name(i)))
+                .fileName()
+                .startsWith("libopenswmm.engine."))
+            ++count;
+#elif defined(Q_OS_LINUX)
+    dl_iterate_phdr(
+        [](dl_phdr_info *info, size_t, void *data) {
+            if (info->dlpi_name && QFileInfo(QString::fromUtf8(info->dlpi_name))
+                                       .fileName()
+                                       .startsWith("libopenswmm.engine."))
+                ++*static_cast<int *>(data);
+            return 0;
+        },
+        &count);
+#else
+    count = -1;
+#endif
+    return count;
+}
 
 /** @brief Record delivered SDK notifications alongside actual Qt model mutations. */
 struct EventConformance {
@@ -1350,6 +1384,64 @@ private:
      * @param[in,out] checks Owning acceptance results augmented by value/metaobject checks.
      * @param[in] events Shared source used only to compare copied snapshots and query purity.
      * @note JSON captures demonstrate primitive representation, not a Python interpreter/binding. */
+    /** @brief Drive the installed-SDK engine example and check one engine image in the process.
+     * @param[in] host Conformance SDK host.
+     * @param[in] instance Primary model; the example reads it through a read lease.
+     * @param[in] checks Current owning assertion results.
+     * @param[in] done GUI-thread continuation receiving the augmented results.
+     * @note Enabled by SDK_ENGINE_CONSUMER. The example links OpenSWMMVis::Engine from the
+     * installed SDK, so a second engine image here means its reference did not bind to ours. */
+    static void exerciseEngineConsumer(ExtensionHost *host, IModelInstance *instance,
+                                       QJsonObject checks, std::function<void(QJsonObject)> done)
+    {
+        if (!qEnvironmentVariableIsSet("SDK_ENGINE_CONSUMER")) {
+            done(checks);
+            return;
+        }
+        const QString prefix = "ext.org.openswmm.engine-example.";
+        auto *window = host->ui()->mainWindow();
+        const QPointer<QLabel> label = window->findChild<QLabel *>(prefix + "engine-status");
+        auto *run = window->findChild<QPushButton *>(prefix + "engine-run");
+        checks["engineConsumerLoaded"] = label && run;
+        if (!label || !run) {
+            done(checks);
+            return;
+        }
+        checks["engineConsumerAbiMatchesHost"] =
+            label->property("engineAbiTag").toString() == QString::fromUtf8(swmm_engine_abi_tag());
+        activate(instance);
+        run->click();
+        QString error;
+        auto lease = instance->acquireLease(LeaseKind::Read, &error);
+        const auto engine = lease ? static_cast<SWMM_Engine>(lease->engine()) : nullptr;
+        const int nodes = engine ? swmm_node_count(engine) : -1;
+        const int links = engine ? swmm_link_count(engine) : -1;
+        lease.reset();
+        checks["engineConsumerReadThroughLease"] = nodes > 0 &&
+                                                   label->property("leaseNodes").toInt() == nodes &&
+                                                   label->property("leaseLinks").toInt() == links;
+        auto *timer = new QTimer(host->lifetime());
+        timer->setInterval(25);
+        auto elapsed = std::make_shared<QElapsedTimer>();
+        elapsed->start();
+        connect(timer, &QTimer::timeout, host->lifetime(),
+                [label, timer, elapsed, checks, done = std::move(done)]() mutable {
+                    const auto state = label ? label->property("privateState").toString() : "";
+                    if (state == "running" && elapsed->elapsed() < 30000)
+                        return;
+                    timer->stop();
+                    timer->deleteLater();
+                    const auto output = label ? label->property("privateOutput").toString() : "";
+                    checks["engineConsumerPrivateSnapshotRun"] =
+                        state == "finished" && label->property("privateSteps").toInt() > 0 &&
+                        QFileInfo(output).size() > 0;
+                    const int images = engineImageCount();
+                    if (images >= 0)
+                        checks["engineConsumerOneEngineImage"] = images == 1;
+                    done(checks);
+                });
+        timer->start();
+    }
     static void exerciseValueConsumers(ExtensionHost *host, QJsonObject &checks,
                                        const std::shared_ptr<EventConformance> &events)
     {
@@ -1464,9 +1556,13 @@ private:
                             [host, instance, events, done](QJsonObject typedResult) {
                                 exerciseActivityConsumers(
                                     host, instance, typedResult, events,
-                                    [host, events, done](QJsonObject activityResult) mutable {
-                                        exerciseValueConsumers(host, activityResult, events);
-                                        done(activityResult);
+                                    [host, instance, events, done](QJsonObject activityResult) {
+                                        exerciseEngineConsumer(
+                                            host, instance, activityResult,
+                                            [host, events, done](QJsonObject engineResult) mutable {
+                                                exerciseValueConsumers(host, engineResult, events);
+                                                done(engineResult);
+                                            });
                                     });
                             });
                     });

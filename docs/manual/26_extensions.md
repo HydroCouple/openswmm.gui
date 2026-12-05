@@ -21,7 +21,9 @@ directory; **Open plugin folder** opens the user plugin directory.
 Enable or disable an extension with its checkbox, then restart SWMMVis. Rescan
 updates the inventory; it does not execute newly discovered code. Extensions
 whose Qt, compiler, architecture or SDK version is incompatible remain listed
-with the reason they could not load.
+with the reason they could not load. An extension that calls the simulation engine
+directly is built for the engine of one SWMMVis build; another SWMMVis whose engine
+differs lists it as incompatible instead of loading it.
 
 If an extension prevents normal startup, launch with **--no-extensions** or hold
 **Shift** while launching. An interrupted initialization or extension job disables
