@@ -63,10 +63,12 @@ class TestExtensionModelRuns final : public QObject
      * @param[in] name Case-relative destination.
      * @param[in] from Fixture text to replace; empty copies unchanged.
      * @param[in] to Replacement text.
+     * @param[in] source Fixture input; the 1D fixture by default.
      * @return Absolute path, or empty when the fixture could not be copied. */
-    QString fixtureCopy(const QString &name, const QString &from = {}, const QString &to = {}) const
+    QString fixtureCopy(const QString &name, const QString &from = {}, const QString &to = {},
+                        const QString &source = QStringLiteral(SDK_MODEL_RUNS_FIXTURE_PATH)) const
     {
-        QFile fixture(QStringLiteral(SDK_MODEL_RUNS_FIXTURE_PATH));
+        QFile fixture(source);
         if (!fixture.open(QIODevice::ReadOnly))
             return {};
         QString text = QString::fromUtf8(fixture.readAll());
@@ -82,10 +84,11 @@ class TestExtensionModelRuns final : public QObject
         return destination;
     }
     /** @brief Open the copied fixture through initialized native project/window wiring.
+     * @param[in] source Fixture input; the 1D fixture by default.
      * @return True when the model is Ready and its window is active. */
-    bool openModel()
+    bool openModel(const QString &source = QStringLiteral(SDK_MODEL_RUNS_FIXTURE_PATH))
     {
-        const auto input = fixtureCopy("model.inp");
+        const auto input = fixtureCopy("model.inp", {}, {}, source);
         if (input.isEmpty())
             return false;
         mApp = std::make_unique<SWMMVis>();
@@ -293,6 +296,68 @@ private slots:
         QVERIFY2(error.contains(QFileInfo(path("model.out")).fileName()), qPrintable(error));
         QVERIFY(mApp->mActiveRunners.isEmpty());
         QCOMPARE(mProject->property("extensionRunCount").toInt(), 0);
+    }
+    /** @brief overwriteOutputs is the user's yes: a repeated run replaces its own 1D results,
+     * reloading the layer that shows them, and asks nothing even when interactive. */
+    void existingOutputOverwrittenWithConsent()
+    {
+        QVERIFY(openModel());
+        QString error;
+        const auto first = start(request(), &error);
+        QVERIFY2(!first.isNull(), qPrintable(error));
+        QCOMPARE(settle(first).phase, ProcessPhase::Succeeded);
+        const auto out = path("model.out");
+        QTRY_COMPARE(resultLayers(out), 1);
+        QVERIFY(start(request(), &error).isNull());
+        const auto before = QFileInfo(out).lastModified();
+        auto options = request();
+        options.overwriteOutputs = true;
+        const auto second = start(options, &error);
+        QVERIFY2(!second.isNull(), qPrintable(error));
+        QVERIFY2(mDialogs.isEmpty(), qPrintable(mDialogs.join('\n')));
+        QVERIFY(SimulationRunner::sameFilePath(mApp->runArtifacts(second).outputPath, out));
+        QCOMPARE(settle(second).phase, ProcessPhase::Succeeded);
+        QVERIFY(written(out));
+        QVERIFY(QFileInfo(out).lastModified() > before);
+        QTRY_COMPARE(resultLayers(out), 1);
+        options = request();
+        options.overwriteOutputs = true;
+        options.interactive = true;
+        const auto third = start(options, &error);
+        QVERIFY2(!third.isNull(), qPrintable(error));
+        QVERIFY2(mDialogs.isEmpty(), qPrintable(mDialogs.join('\n')));
+        QCOMPARE(settle(third).phase, ProcessPhase::Succeeded);
+    }
+    /** @brief A 2D results file, which outputDirectory cannot move, refuses a repeated run
+     * without consent and is replaced with it. */
+    void existing2DOutputOverwrittenWithConsent()
+    {
+        QVERIFY(openModel(QStringLiteral(SDK_MODEL_RUNS_2D_FIXTURE_PATH)));
+        auto options = request();
+        options.attachResults = false;
+        QString error;
+        const auto first = start(options, &error);
+        QVERIFY2(!first.isNull(), qPrintable(error));
+        QCOMPARE(settle(first).phase, ProcessPhase::Succeeded);
+        const auto h5 = mApp->runArtifacts(first).surfaceOutputPath;
+        QVERIFY(SimulationRunner::sameFilePath(h5, path("surface.h5")));
+        QVERIFY(written(h5));
+        options = request();
+        options.attachResults = false;
+        options.outputDirectory = path("second-out");
+        QVERIFY(start(options, &error).isNull());
+        QVERIFY2(error.contains("surface.h5"), qPrintable(error));
+        const auto before = QFileInfo(h5).lastModified();
+        options.overwriteOutputs = true;
+        const auto second = start(options, &error);
+        QVERIFY2(!second.isNull(), qPrintable(error));
+        QVERIFY2(mDialogs.isEmpty(), qPrintable(mDialogs.join('\n')));
+        QCOMPARE(settle(second).phase, ProcessPhase::Succeeded);
+        const auto artifacts = mApp->runArtifacts(second);
+        QVERIFY(SimulationRunner::sameFilePath(artifacts.surfaceOutputPath, h5));
+        QVERIFY(written(artifacts.outputPath));
+        QVERIFY(written(h5));
+        QVERIFY(QFileInfo(h5).lastModified() > before);
     }
     /** @brief An output that would replace the run's own input is refused with text. */
     void pathConflictRefusesWithoutDialog()

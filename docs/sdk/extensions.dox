@@ -1658,10 +1658,16 @@
  * - interactive false, the default, never shows a dialog. Each prompt the native
  *   Run can show refuses the request instead, with its text in the error: a failed
  *   auto-save, 2D enabled without a mesh, a run-file conflict, results that already
- *   exist (a run without prompts never overwrites them), and a model with 2D surface
+ *   exist (unless overwriteOutputs is true), and a model with 2D surface
  *   ownership, which runs only from Checkpoints. Other refusals, such as a lock, an
  *   active run or a changed generation, also return their text. interactive true
  *   shows the native prompts.
+ * - overwriteOutputs true answers yes to the native overwrite confirmation without
+ *   showing it, in either mode: the run may replace the binary output and the 2D
+ *   results file it writes, and results open from them are released and reloaded,
+ *   as after a user's yes. It is the only way to repeat a non-interactive run of a
+ *   2D input, whose results file outputDirectory cannot move. It answers no other
+ *   prompt. The default, false, keeps the refusal described above.
  * - attachResults false only writes the files: no live or finished results open on
  *   the map. True attaches them as a native run does.
  *

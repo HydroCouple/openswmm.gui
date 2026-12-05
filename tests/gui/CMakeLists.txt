@@ -3308,7 +3308,8 @@ add_swmmvis_gui_test(test_extensionmodelruns
 )
 target_compile_definitions(test_extensionmodelruns PRIVATE
     SDK_MODEL_RUNS_VERIFICATION_DIRECTORY="${PROJECT_SOURCE_DIR}/tests/verification/extension_engine_run_results_2026-12/r2/native"
-    SDK_MODEL_RUNS_FIXTURE_PATH="${PROJECT_SOURCE_DIR}/tests/extensions/data/model.inp")
+    SDK_MODEL_RUNS_FIXTURE_PATH="${PROJECT_SOURCE_DIR}/tests/extensions/data/model.inp"
+    SDK_MODEL_RUNS_2D_FIXTURE_PATH="${PROJECT_SOURCE_DIR}/examples/swashes_ritter_dry_dam_break/2d_explicit.inp")
 swmmvis_link_full_app_deps(test_extensionmodelruns)
 
 # R3 results cursors (IResultsReader) and attached files (IResultsAttachment): 1D series against

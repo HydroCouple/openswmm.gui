@@ -39,6 +39,11 @@ struct RunRequest {
      * for (overwriting existing results, a 2D model without a mesh), refuses the run with its
      * text in the error and shows no dialog. True: the native prompts are shown. */
     bool interactive = false;
+    /** @brief True answers yes to the native Run's overwrite confirmation, without showing it:
+     * the run may replace the binary and 2D results files it writes, as a user who confirms
+     * does, and results open from those files are released and reloaded. False: existing results
+     * refuse a non-interactive run and prompt an interactive one. Other refusals are unchanged. */
+    bool overwriteOutputs = false;
     /** @brief True: results open on the model's map like a native run (live while it runs).
      * False: the run only writes its files. */
     bool attachResults = true;

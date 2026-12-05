@@ -52,9 +52,11 @@ details and the extension's **Cancel** control to stop its work.
 
 An extension can run a model, or a copy of it, without asking you anything. Such a
 run appears in **Simulation Status** under the caption the extension gives it and
-can be paused or canceled like your own. It never overwrites existing results:
-when its output files already exist, the extension is told why the run was refused
-and no dialog opens. A window runs one extension-started run at a time.
+can be paused or canceled like your own. It overwrites existing results only when
+the extension says so in advance, which stands for your yes to the question a Run
+of your own asks. Otherwise, when its output files already exist, the extension is
+told why the run was refused and no dialog opens. A window runs one
+extension-started run at a time.
 
 An extension can also show a saved results file on a model's map, as the results
 of a finished run are shown; the file then appears with the model's other results.

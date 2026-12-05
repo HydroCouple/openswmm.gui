@@ -10714,6 +10714,7 @@ void SWMMVis::runSimulationForGeneration(const QUuid &requestedSessionId,
     };
     // IModelRuns options; null is the native Run: live model, configured outputs, prompts.
     const bool interactive = !options || options->interactive;
+    const bool overwriteOutputs = options && options->overwriteOutputs;
     const bool attachResults = !options || options->attachResults;
     const bool liveInput = !options || options->inputPath.isEmpty();
     const QString outputDirectory = options && !options->outputDirectory.isEmpty()
@@ -11124,7 +11125,7 @@ void SWMMVis::runSimulationForGeneration(const QUuid &requestedSessionId,
                                            ? tr("They are currently loaded as a layer and will be "
                                                 "reloaded after the run.\n\n")
                                            : QString();
-            if (!interactive) {
+            if (!interactive && !overwriteOutputs) {
                 refuse(tr("%1 already exist:\n%2\n\nA run without prompts does not overwrite "
                           "results. Choose another output folder%3.")
                            .arg(streams, pathBlock,
@@ -11135,12 +11136,16 @@ void SWMMVis::runSimulationForGeneration(const QUuid &requestedSessionId,
                 return;
             }
 
+            // RunRequest::overwriteOutputs is the user's yes, given in advance.
             const auto reply =
-                QMessageBox::question(this, tr("Overwrite output?"),
-                                      tr("%1 already exist for this model:\n%2\n\n"
-                                         "%3Running the simulation will overwrite them.  Continue?")
-                                          .arg(streams, pathBlock, loadedNote),
-                                      QMessageBox::Yes | QMessageBox::No, QMessageBox::No);
+                overwriteOutputs
+                    ? QMessageBox::Yes
+                    : QMessageBox::question(
+                          this, tr("Overwrite output?"),
+                          tr("%1 already exist for this model:\n%2\n\n"
+                             "%3Running the simulation will overwrite them.  Continue?")
+                              .arg(streams, pathBlock, loadedNote),
+                          QMessageBox::Yes | QMessageBox::No, QMessageBox::No);
             if (reply != QMessageBox::Yes) {
                 onLogMessage(tr("Run canceled — output overwrite declined."),
                              OpenSWMMVisLogMessage::LogMessageType::Information);
