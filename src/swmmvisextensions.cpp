@@ -31,8 +31,13 @@
 #include "simulation/simulationstatusmodel.h"
 #include "simulation/simulationrunner.h"
 #include "layers/swmmresultslayer.h"
+#include "layers/swmm2dresultslayer.h"
+#include "animation/animationcontroller.h"
+#include "plugins/extensionresultsreader.h"
+#include "plugins/extensionviewaccess.h"
 #include "plot/swmmoutrunlayer.h"
 #include "plot/profilerouter.h"
+#include <QDir>
 #include <QFileInfo>
 #include <QApplication>
 #include <QToolBar>
@@ -59,15 +64,6 @@ openswmmvis::plot::ObjectRef::Kind plotKind(const QString &category)
     if (category == "system")
         return Kind::System;
     return Kind::Unknown;
-}
-/** @brief Form result identities independent of translated labels and private enum declarations. */
-QString descriptorKey(const openswmmvis::plot::ResultDescriptor &descriptor)
-{
-    if (descriptor.isSpecies())
-        return "species:" + descriptor.species;
-    if (descriptor.isMeshVariable())
-        return "mesh:" + descriptor.variableKey;
-    return "fixed:" + QString::number(static_cast<int>(descriptor.attr));
 }
 /** @brief Classify an existing built-in action using the native dialog-caption convention.
  * @param[in] id Registered native command identity.
@@ -278,6 +274,13 @@ void SWMMVis::initializeExtensions()
             bridge.runArtifacts = [this](const QUuid &operationId) {
                 return runArtifacts(operationId);
             };
+            bridge.openResults = [](const QString &path, QString *error) {
+                return openswmmvis::openResultsCursor(path, error);
+            };
+            bridge.attachResults = [this](const QUuid &sessionId, quint64 loadGeneration,
+                                          const QString &path, QString *error) {
+                return attachResultsFile(sessionId, loadGeneration, path, error);
+            };
             bridge.plotVariables = [](IModelInstance *instance, const QString &category) {
                 QList<QVariantMap> values;
                 auto *window = modelWindow(instance);
@@ -286,12 +289,12 @@ void SWMMVis::initializeExtensions()
                     kind == openswmmvis::plot::ObjectRef::Kind::Unknown)
                     return values;
                 const openswmmvis::plot::SwmmOutRunLayer source(window->activeResultsLayer());
+                const int flowUnits = window->activeResultsLayer()->flowUnits();
                 for (const auto &descriptor : source.resultDescriptorsForKind(kind))
-                    values.append({{"key", descriptorKey(descriptor)},
-                                   {"label", descriptor.label()},
-                                   {"units", descriptor.isSpecies()
-                                                 ? QString()
-                                                 : descriptor.unitLabel(source.unitSystem())}});
+                    values.append(
+                        {{"key", openswmmvis::plot::sdkVariableKey(descriptor)},
+                         {"label", descriptor.label()},
+                         {"units", openswmmvis::plot::sdkVariableUnits(descriptor, flowUnits)}});
                 return values;
             };
             bridge.timeSeries = [this](IModelInstance *instance, const QString &category,
@@ -303,7 +306,7 @@ void SWMMVis::initializeExtensions()
                     return false;
                 const openswmmvis::plot::SwmmOutRunLayer source(window->activeResultsLayer());
                 for (const auto &descriptor : source.resultDescriptorsForKind(kind)) {
-                    if (descriptorKey(descriptor) != key)
+                    if (openswmmvis::plot::sdkVariableKey(descriptor) != key)
                         continue;
                     ui->mdiAreaCentral->setActiveSubWindow(window);
                     if (kind == openswmmvis::plot::ObjectRef::Kind::System) {
@@ -444,4 +447,72 @@ void SWMMVis::initializeExtensions()
             return host;
         },
         safe);
+}
+
+QUuid SWMMVis::attachResultsFile(const QUuid &sessionId, quint64 loadGeneration,
+                                 const QString &path, QString *error)
+{
+    const auto refuse = [error](const QString &text) {
+        if (error)
+            *error = text;
+        return QUuid{};
+    };
+    if (error)
+        error->clear();
+    auto *registry = openswmmvis::ExtensionStateRegistry::instance();
+    auto *window = registry
+                       ? qobject_cast<SWMMVisProjectWindow *>(registry->ownerForSession(sessionId))
+                       : nullptr;
+    const auto state = registry ? registry->session(sessionId) : OpenSWMM::Sdk::ModelSessionState{};
+    if (!window || !isAncestorOf(window) || window->isClosing() || !window->canvas() ||
+        !window->modelLayer() || state.status != OpenSWMM::Sdk::SessionStatus::Ready ||
+        state.loadGeneration != loadGeneration)
+        return refuse(tr("The model generation is unavailable."));
+    const QFileInfo file(path);
+    if (!file.isFile())
+        return refuse(tr("Results file does not exist: %1").arg(path));
+    const QPointer<SWMMVisProjectWindow> owner(window);
+    OpenSWMMVisLayer *attached = nullptr;
+    if (file.suffix().compare(QLatin1String("out"), Qt::CaseInsensitive) == 0) {
+        QString reason;
+        if (!openswmmvis::plot::SwmmOutFile::open(path, &reason))
+            return refuse(reason);
+        // As a finished run attaches its binary output (the classic post-run open).
+        const QString report = file.dir().filePath(file.completeBaseName() + ".rpt");
+        SWMMResultsLayer *layer =
+            findOrCreateResultsLayer(window, path, QFileInfo(report).isFile() ? report : QString());
+        const QPointer<SWMMResultsLayer> guard(layer);
+        if (!guard || !owner || owner->isClosing())
+            return refuse(tr("The model's map closed while the results were attached."));
+        if (!layer->hasOpenResults()) {
+            QList<QString> warnings, errors;
+            layer->closeResults();
+            if (!guard || !layer->openResults(warnings, errors) || !guard || !owner)
+                return refuse(errors.isEmpty() ? tr("Cannot open %1.").arg(path)
+                                               : errors.join('\n'));
+            layer->autoStretchColorRamp();
+            if (!guard || !owner)
+                return refuse(tr("The model's map closed while the results were attached."));
+            owner->setActiveResultsLayer(layer);
+            if (guard && owner == activeProjectWindow() && owner->activeResultsLayer() == layer)
+                mAnimationController->setPrimaryLayer(layer);
+        }
+        attached = guard.data();
+    } else {
+        // As Add 2D Results attaches a surface output; an open file is focused, not added again.
+        HDF5Mesh2DSource probe;
+        if (!probe.open(path) || probe.triangleCount() <= 0)
+            return refuse(tr("Cannot read a 2D surface output: %1").arg(path));
+        maybeLoad2DResults(window, window->modelLayer()->modelFilePath(), path);
+        if (!owner || owner->isClosing() || !owner->canvas())
+            return refuse(tr("The model's map closed while the results were attached."));
+        for (auto *layer : owner->canvas()->layers())
+            if (auto *results = qobject_cast<SWMM2DResultsLayer *>(layer))
+                if (auto *source = dynamic_cast<HDF5Mesh2DSource *>(results->source());
+                    source && SimulationRunner::sameFilePath(source->path(), path))
+                    attached = results;
+    }
+    auto *access = openswmmvis::ExtensionViewAccess::find(owner);
+    const QUuid id = access && attached ? access->identity(attached) : QUuid{};
+    return id.isNull() ? refuse(tr("The results were not attached to the map: %1").arg(path)) : id;
 }

@@ -56,6 +56,12 @@ can be paused or canceled like your own. It never overwrites existing results:
 when its output files already exist, the extension is told why the run was refused
 and no dialog opens. A window runs one extension-started run at a time.
 
+An extension can also show a saved results file on a model's map, as the results
+of a finished run are shown; the file then appears with the model's other results.
+A file that is already on the map is not added again. Extensions read results in
+the background with their own copy of the file, so reading never moves the map's
+time or playback and never changes a plot.
+
 Extensions choose whether to add ribbon controls. A toolbox tool can be used
 without a custom ribbon tab. An extension can create its own named tabs or
 contribute its own groups to a shared plugin tab. Plugins using the same shared

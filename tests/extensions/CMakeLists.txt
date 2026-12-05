@@ -169,6 +169,24 @@ add_test(NAME test_gui_extension_runs_sdk COMMAND "${CMAKE_COMMAND}"
     -P "${CMAKE_CURRENT_SOURCE_DIR}/run_runs_sdk_test.cmake")
 set_tests_properties(test_gui_extension_runs_sdk PROPERTIES LABELS "gui;sdk;integration"
     TIMEOUT 300)
+# The results example built from the installed SDK alone, then run in the real application with
+# the conformance plugin: a run's output attached to the map and read on a worker.
+add_test(NAME test_gui_extension_results_sdk COMMAND "${CMAKE_COMMAND}"
+    "-DBUILD_DIR=${CMAKE_BINARY_DIR}" "-DCONFIG=$<CONFIG>"
+    "-DWORK=${CMAKE_CURRENT_BINARY_DIR}/results_sdk"
+    "-DEVIDENCE=${PROJECT_SOURCE_DIR}/tests/verification/extension_engine_run_results_2026-12/r3/results_sdk"
+    "-DQT_PREFIX=${_sdk_qt_prefix}" "-DGENERATOR=${CMAKE_GENERATOR}"
+    "-DCXX_COMPILER=${CMAKE_CXX_COMPILER}" "-DOSX_ARCHITECTURES=${_sdk_osx_architectures}"
+    "-DAPP=$<TARGET_FILE:SWMMVis>"
+    "-DPLUGIN_DIR=$<TARGET_FILE_DIR:sdk_model_conformance>"
+    "-DFIXTURES=${CMAKE_CURRENT_SOURCE_DIR}/data"
+    "-DQT_PLATFORM_PLUGINS=${_sdk_qt_plugins}/platforms"
+    "-DMODEL_TEST_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/run_model_test.cmake"
+    -DEXAMPLE=results -DMODULE=results_example -DHEADER=IResultsReader.hpp
+    -DCONSUMER=RESULTS_PLUGIN_DIR
+    -P "${CMAKE_CURRENT_SOURCE_DIR}/run_runs_sdk_test.cmake")
+set_tests_properties(test_gui_extension_results_sdk PROPERTIES LABELS "gui;sdk;integration"
+    TIMEOUT 300)
 add_test(NAME test_gui_extensions COMMAND test_gui_extensions)
 set_tests_properties(test_gui_extensions PROPERTIES LABELS "gui;sdk"
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 60)

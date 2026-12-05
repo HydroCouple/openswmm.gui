@@ -167,6 +167,7 @@ class SWMMVis : public QMainWindow
     Q_OBJECT
     friend class TestExtensionActivity; ///< Native acceptance fixture; does not expose SDK/private slots.
     friend class TestExtensionModelRuns; ///< R2 native acceptance of runs with options.
+    friend class TestExtensionResultsReader; ///< R3 native acceptance of results cursors.
 
 public:
     /**
@@ -2065,6 +2066,14 @@ private:
     {
         return mRunArtifacts.value(operationId);
     }
+    /** @brief Attach one saved results file to an exact Ready model's map (IResultsAttachment).
+     * @param[in] sessionId Model session. @param[in] loadGeneration Exact Ready generation.
+     * @param[in] path Saved `.out`, or a 2D `.h5` attached like Add 2D Results; a file already on
+     *   the map is reused.
+     * @param[out] error Optional refusal text.
+     * @return The results layer's view attachment UUID, or null. */
+    QUuid attachResultsFile(const QUuid &sessionId, quint64 loadGeneration, const QString &path,
+                            QString *error = nullptr);
     QHash<SWMMVisProjectWindow *, CheckpointModel *> mCheckpointModels;
     QHash<SWMMVisProjectWindow *, QPointer<CheckpointsDialog>> mCheckpointDialogs;
 

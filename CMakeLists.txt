@@ -184,6 +184,8 @@ set(
         src/plugins/extensionmodelevents.cpp
         src/plugins/extensionlayerevents.cpp
         src/plugins/extensionresultsevents.cpp
+        include/plugins/extensionresultsreader.h
+        src/plugins/extensionresultsreader.cpp
         include/swmmvisapplication.h
         include/swmmvisprojectwindow.h
         include/swmmvissplashscreen.h

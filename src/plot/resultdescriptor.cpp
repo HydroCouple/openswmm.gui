@@ -40,4 +40,27 @@ QString ResultDescriptor::unitLabel(UnitSystem u, const QString &concentrationUn
     return unitsFor(attr, u);
 }
 
+QString sdkVariableKey(const ResultDescriptor &descriptor)
+{
+    if (descriptor.isSpecies())
+        return "species:" + descriptor.species;
+    if (descriptor.isMeshVariable())
+        return "mesh:" + descriptor.variableKey;
+    return "fixed:" + QString::number(static_cast<int>(descriptor.attr));
+}
+
+QString sdkVariableUnits(const ResultDescriptor &descriptor, int flowUnits)
+{
+    if (descriptor.isSpecies())
+        return {};
+    const UnitSystem system = flowUnits >= 0 ? unitSystemFromFlowUnits(flowUnits) : UnitSystem::US;
+    const QString units = descriptor.unitLabel(system);
+    // unitsFor() names a flow by the unit system alone; the file stores it in its flow units.
+    static const char *const flows[] = {"CFS", "GPM", "MGD", "CMS", "LPS", "MLD"};
+    if (flowUnits >= 0 && flowUnits <= 5 && flowUnits != 0 && flowUnits != 3 &&
+        !descriptor.isMeshVariable() && units == unitsFor(PlotAttribute::LinkFlow, system))
+        return QString::fromLatin1(flows[flowUnits]);
+    return units;
+}
+
 } // namespace openswmmvis::plot

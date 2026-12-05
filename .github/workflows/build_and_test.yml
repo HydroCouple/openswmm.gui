@@ -897,6 +897,16 @@ jobs:
             -DCMAKE_OSX_ARCHITECTURES=${{ matrix.cmake_osx_arch }}
           cmake --build build/sdk-runs-${{ matrix.build_subdir }} --config Release --parallel 2
 
+      - name: Build installed-SDK results example
+        shell: bash
+        run: |
+          cmake -S "dist/gui-sdk/${{ matrix.vcpkg_triplet }}/share/openswmmvis-sdk/examples/results" \
+            -B build/sdk-results-${{ matrix.build_subdir }} \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_PREFIX_PATH="${{ github.workspace }}/dist/gui-sdk/${{ matrix.vcpkg_triplet }};$QT_ROOT_DIR" \
+            -DCMAKE_OSX_ARCHITECTURES=${{ matrix.cmake_osx_arch }}
+          cmake --build build/sdk-results-${{ matrix.build_subdir }} --config Release --parallel 2
+
       - name: Build and test independent SDK event and value consumers
         shell: bash
         timeout-minutes: 10

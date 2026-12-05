@@ -19,6 +19,9 @@
 
 #include <openswmm/engine/openswmm_output.h>
 
+#include <QFile>
+#include <QFileInfo>
+
 #include <cmath>
 #include <algorithm>
 #include <vector>
@@ -28,7 +31,128 @@ namespace swmmunits = openswmmvis::core::units;
 namespace openswmmvis::plot
 {
 
+namespace
+{
+/** @brief Slot of a per-kind table in SwmmOutFile, or -1 for kinds without objects. */
+int kindSlot(ObjectRef::Kind kind)
+{
+    switch (kind) {
+    case ObjectRef::Kind::Node:
+        return 0;
+    case ObjectRef::Kind::Link:
+        return 1;
+    case ObjectRef::Kind::Subcatch:
+        return 2;
+    default:
+        return -1;
+    }
+}
+} // namespace
+
+std::shared_ptr<SwmmOutFile> SwmmOutFile::open(const QString &path, QString *error)
+{
+    std::shared_ptr<SwmmOutFile> file(new SwmmOutFile);
+    file->m_path = path;
+    file->m_handle = swmm_output_open(QFile::encodeName(path).constData());
+    if (!file->m_handle || swmm_output_get_period_count(file->m_handle) <= 0) {
+        if (error)
+            *error = !QFileInfo(path).isFile()
+                         ? QStringLiteral("Results file does not exist: %1").arg(path)
+                         : QStringLiteral("Cannot read a binary output with periods: %1").arg(path);
+        return {};
+    }
+    // The same maps SWMMResultsLayer::buildOutputIdMaps() builds.
+    const auto fill = [&](int slot, int count, const char *(*id)(SWMM_Output, int)) {
+        for (int i = 0; i < count; ++i) {
+            const char *name = id(file->m_handle, i);
+            const QString text = name ? QString::fromUtf8(name) : QString();
+            file->m_names[slot].append(text);
+            if (name)
+                file->m_index[slot].insert(text, i);
+        }
+    };
+    fill(0, swmm_output_get_node_count(file->m_handle), &swmm_output_get_node_id);
+    fill(1, swmm_output_get_link_count(file->m_handle), &swmm_output_get_link_id);
+    fill(2, swmm_output_get_subcatch_count(file->m_handle), &swmm_output_get_subcatch_id);
+    // The same list SWMMResultsLayer::speciesNames() reads.
+    for (int i = 0, n = swmm_output_get_pollut_count(file->m_handle); i < n; ++i) {
+        const char *id = swmm_output_get_pollut_id(file->m_handle, i);
+        if (id && *id)
+            file->m_species.append(QString::fromUtf8(id));
+    }
+    return file;
+}
+
+SwmmOutFile::~SwmmOutFile()
+{
+    if (m_handle)
+        swmm_output_close(m_handle);
+}
+
+QStringList SwmmOutFile::names(ObjectRef::Kind kind) const
+{
+    const int slot = kindSlot(kind);
+    return slot < 0 ? QStringList() : m_names[slot];
+}
+
+int SwmmOutFile::index(ObjectRef::Kind kind, const QString &name) const
+{
+    const int slot = kindSlot(kind);
+    return slot < 0 ? -1 : m_index[slot].value(name, -1);
+}
+
 SwmmOutRunLayer::SwmmOutRunLayer(SWMMResultsLayer *layer) : m_layer(layer) {}
+
+SwmmOutRunLayer::SwmmOutRunLayer(std::shared_ptr<SwmmOutFile> file) : m_file(std::move(file)) {}
+
+SWMM_Output SwmmOutRunLayer::handle_() const
+{
+    return m_file ? m_file->handle() : m_layer ? m_layer->outputHandle() : nullptr;
+}
+
+int SwmmOutRunLayer::periods_() const
+{
+    if (m_file)
+        return swmm_output_get_period_count(m_file->handle());
+    return m_layer ? m_layer->totalTimeSteps() : 0;
+}
+
+int SwmmOutRunLayer::flowUnits_() const
+{
+    if (m_file)
+        return swmm_output_get_flow_units(m_file->handle());
+    return m_layer ? m_layer->flowUnits() : -1;
+}
+
+int SwmmOutRunLayer::objectIndex_(const ObjectRef &ref) const
+{
+    if (m_file)
+        return m_file->index(ref.kind, ref.name);
+    switch (ref.kind) {
+    case ObjectRef::Kind::Node:
+        return m_layer->nodeOutputIndex(ref.name);
+    case ObjectRef::Kind::Link:
+        return m_layer->linkOutputIndex(ref.name);
+    case ObjectRef::Kind::Subcatch:
+        return m_layer->subcatchOutputIndex(ref.name);
+    default:
+        return -1;
+    }
+}
+
+QStringList SwmmOutRunLayer::speciesNames_() const
+{
+    if (m_file)
+        return m_file->species();
+    return m_layer ? m_layer->speciesNames() : QStringList();
+}
+
+results::RunSpeciesCatalog SwmmOutRunLayer::speciesCatalog_() const
+{
+    if (m_file)
+        return results::RunSpeciesCatalog::fromOutput(m_file->handle());
+    return m_layer ? m_layer->speciesCatalog() : results::RunSpeciesCatalog{};
+}
 
 SWMMResultsLayer *SwmmOutRunLayer::layer() const
 {
@@ -37,41 +161,43 @@ SWMMResultsLayer *SwmmOutRunLayer::layer() const
 
 QString SwmmOutRunLayer::scenarioName() const
 {
+    if (m_file)
+        return QFileInfo(m_file->path()).completeBaseName();
     return m_layer ? m_layer->scenarioName() : QStringLiteral("(closed)");
 }
 
 UnitSystem SwmmOutRunLayer::unitSystem() const
 {
-    if (!m_layer)
-        return UnitSystem::US;
-    const int fu = m_layer->flowUnits();
+    const int fu = flowUnits_();
     return (fu >= 0) ? unitSystemFromFlowUnits(fu) : UnitSystem::US;
 }
 
 double SwmmOutRunLayer::startDateJulian() const
 {
-    if (!m_layer || !m_layer->outputHandle())
+    if (!handle_())
         return std::nan("");
     double j = std::nan("");
-    if (swmm_output_get_start_date(m_layer->outputHandle(), &j) != 0)
+    if (swmm_output_get_start_date(handle_(), &j) != 0)
         return std::nan("");
     return j;
 }
 
 int SwmmOutRunLayer::periodCount() const
 {
-    if (!m_layer)
-        return 0;
-    return m_layer->totalTimeSteps();
+    return periods_();
 }
 
 int SwmmOutRunLayer::reportStepSeconds() const
 {
+    if (m_file)
+        return swmm_output_get_report_step(m_file->handle());
     return m_layer ? m_layer->reportStepSeconds() : 0;
 }
 
 QString SwmmOutRunLayer::persistenceKey() const
 {
+    if (m_file)
+        return m_file->path();
     return m_layer ? m_layer->resultsFilePath() : QString();
 }
 
@@ -86,8 +212,7 @@ bool SwmmOutRunLayer::supportsAttribute(PlotAttribute attr) const
         return false;
     const int code = variableCodeFor(attr, ObjectRef::Kind::Subcatch);
     if (code >= SWMM_OUT_SUBCATCH_SNOW_SWE)
-        return m_layer && m_layer->outputHandle() &&
-               swmm_output_has_subcatch_variable(m_layer->outputHandle(), code) == 1;
+        return handle_() && swmm_output_has_subcatch_variable(handle_(), code) == 1;
     return attr != PlotAttribute::Unknown;
 }
 
@@ -98,7 +223,7 @@ void SwmmOutRunLayer::getSeriesAt(const ObjectRef &ref, PlotAttribute attr, Seri
     out.timesJulian.clear();
     out.values.clear();
 
-    if (!m_layer || !m_layer->outputHandle()) {
+    if (!handle_()) {
         out.errorMessage = QStringLiteral("Result layer not available");
         return;
     }
@@ -114,19 +239,15 @@ void SwmmOutRunLayer::getSeriesAt(const ObjectRef &ref, PlotAttribute attr, Seri
 /// The shared tail of both getSeriesAt overloads: object resolution +
 /// bulk fetch + time axis, for an ALREADY-RESOLVED engine var code
 /// (fixed attribute or species column — Y2b-2). Preconditions checked by
-/// the callers: m_layer and its output handle are non-null.
+/// the callers: the source's output handle is non-null.
 void SwmmOutRunLayer::fetchSeriesByCode_(const ObjectRef &ref, int varCode, SeriesData &out) const
 {
     int objIdx = -1;
     switch (ref.kind) {
     case ObjectRef::Kind::Node:
-        objIdx = m_layer->nodeOutputIndex(ref.name);
-        break;
     case ObjectRef::Kind::Link:
-        objIdx = m_layer->linkOutputIndex(ref.name);
-        break;
     case ObjectRef::Kind::Subcatch:
-        objIdx = m_layer->subcatchOutputIndex(ref.name);
+        objIdx = objectIndex_(ref);
         break;
     case ObjectRef::Kind::System:
         objIdx = 0;
@@ -140,8 +261,8 @@ void SwmmOutRunLayer::fetchSeriesByCode_(const ObjectRef &ref, int varCode, Seri
         return;
     }
 
-    SWMM_Output handle = m_layer->outputHandle();
-    const int n_periods = m_layer->totalTimeSteps();
+    SWMM_Output handle = handle_();
+    const int n_periods = periods_();
     if (n_periods <= 0) {
         out.errorMessage = QStringLiteral("Empty .out (no periods)");
         return;
@@ -249,15 +370,14 @@ void SwmmOutRunLayer::getSeriesAt(const ObjectRef &ref, const ResultDescriptor &
     out.timesJulian.clear();
     out.values.clear();
 
-    if (!m_layer || !m_layer->outputHandle()) {
+    if (!handle_()) {
         out.errorMessage = QStringLiteral("Result layer not available");
         return;
     }
     // NAME → index → POLLUT_BASE + index against the run's LIVE species
     // list (D-G1): a series saved against a reordered model resolves to
     // the right column or to a precise miss — never to a wrong column.
-    const int varCode =
-        speciesVariableCodeFor(descriptor.species, m_layer->speciesNames(), ref.kind);
+    const int varCode = speciesVariableCodeFor(descriptor.species, speciesNames_(), ref.kind);
     if (varCode < 0) {
         out.errorMessage = QStringLiteral("Run does not carry species '%1' for this "
                                           "object kind")
@@ -273,8 +393,7 @@ QVector<ResultDescriptor> SwmmOutRunLayer::resultDescriptorsForKind(ObjectRef::K
     // name. A destroyed or quality-free layer degrades to the fixed set —
     // exactly what a legacy .out should serve. V0: the species come from the
     // run's catalog (its .out columns, in column order).
-    const results::RunSpeciesCatalog catalog =
-        m_layer ? m_layer->speciesCatalog() : results::RunSpeciesCatalog{};
+    const results::RunSpeciesCatalog catalog = speciesCatalog_();
     auto fixed = plot::resultDescriptorsForKind(kind, catalog.reportedNames());
     fixed.erase(
         std::remove_if(fixed.begin(), fixed.end(),
@@ -283,7 +402,7 @@ QVector<ResultDescriptor> SwmmOutRunLayer::resultDescriptorsForKind(ObjectRef::K
     // R4: each pollutant's load and cumulative load ride beside its
     // concentration on nodes and links.
     const bool loads = kind == ObjectRef::Kind::Node || kind == ObjectRef::Kind::Link;
-    const int flowCode = m_layer ? m_layer->flowUnits() : -1;
+    const int flowCode = flowUnits_();
     QVector<ResultDescriptor> result;
     for (ResultDescriptor d : std::as_const(fixed)) {
         const results::RunSpecies *s = d.isSpecies() ? catalog.find(d.species) : nullptr;
@@ -311,7 +430,7 @@ void SwmmOutRunLayer::loadSeries_(const ObjectRef &ref, const QString &species, 
     out.errorMessage.clear();
     out.timesJulian.clear();
     out.values.clear();
-    if (!m_layer || !m_layer->outputHandle()) {
+    if (!handle_()) {
         out.errorMessage = QStringLiteral("Result layer not available");
         return;
     }
@@ -320,7 +439,7 @@ void SwmmOutRunLayer::loadSeries_(const ObjectRef &ref, const QString &species, 
         return;
     }
     // Only the .out columns and unit codes matter here: no engine access.
-    const auto catalog = results::RunSpeciesCatalog::fromOutput(m_layer->outputHandle());
+    const auto catalog = results::RunSpeciesCatalog::fromOutput(handle_());
     const results::RunSpecies *s = catalog.find(species);
     if (!s || !s->carriesLoad()) {
         out.errorMessage = QStringLiteral("Run carries no load for '%1' (not a pollutant in "
@@ -328,7 +447,7 @@ void SwmmOutRunLayer::loadSeries_(const ObjectRef &ref, const QString &species, 
                                .arg(species);
         return;
     }
-    const auto units = pollutantload::loadUnits(m_layer->flowUnits(), s->concentrationCode);
+    const auto units = pollutantload::loadUnits(flowUnits_(), s->concentrationCode);
     if (!units.valid) {
         out.errorMessage = QStringLiteral("Unknown flow or concentration units for '%1'")
                                .arg(species);

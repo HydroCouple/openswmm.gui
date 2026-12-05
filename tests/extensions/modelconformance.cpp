@@ -17,6 +17,8 @@
 #include <sdk/IActivityEvents.hpp>
 #include <sdk/IActivityControls.hpp>
 #include <sdk/IModelRuns.hpp>
+#include <sdk/IResultsAttachment.hpp>
+#include <sdk/IResultsReader.hpp>
 #include <sdk/IViewControls.hpp>
 #include <openswmm/engine/openswmm_engine.h>
 #include <openswmm/engine/openswmm_links.h>
@@ -52,7 +54,9 @@
 #include <QPluginLoader>
 #include <QLibrary>
 #include <algorithm>
+#include <cmath>
 #include <memory>
+#include <stdexcept>
 #if defined(Q_OS_MACOS)
 #include <mach-o/dyld.h>
 #elif defined(Q_OS_LINUX)
@@ -1550,6 +1554,7 @@ private:
         whenFinished(
             host, runs, events, liveId,
             [=](ActivityEvent event, RunArtifacts artifacts, bool written) mutable {
+                const QString liveOutput = artifacts.outputPath; // R3 attaches this file
                 checks["modelRunsLiveRunArtifactsAtFinish"] =
                     event.process.phase == ProcessPhase::Succeeded && written &&
                     artifacts.complete && samePath(artifacts.inputPath, liveInput) &&
@@ -1614,10 +1619,115 @@ private:
                                     event.process.cancelRequested && event.process.progress < 1. &&
                                     artifacts.complete &&
                                     !events->activityControls->cancelOperation(longId, &error);
-                                exerciseRunsConsumer(host, checks, std::move(done));
+                                exerciseResults(host, instance, checks, events, liveOutput,
+                                                [host, done](QJsonObject checks) mutable {
+                                                    exerciseRunsConsumer(
+                                                        host, checks,
+                                                        [host, done](QJsonObject checks) mutable {
+                                                            exerciseResultsConsumer(
+                                                                host, checks, std::move(done));
+                                                        });
+                                                });
                             });
                     });
             });
+    }
+    /** @brief Every value a cursor holds: each series of each object and variable, in order.
+     * @param[in] cursor Open results cursor. @return Values, empty when any read fails. */
+    static QVector<double> everySeries(IResultsCursor &cursor)
+    {
+        QVector<double> all;
+        for (const auto &category : cursor.categories())
+            for (const auto &variable : cursor.variables(category))
+                for (const auto &name : cursor.objects(category)) {
+                    QVector<double> values;
+                    if (!cursor.series(category, name, variable.variableKey, 0, -1, &values))
+                        return {};
+                    all += values;
+                }
+        return all;
+    }
+    /** @brief R3: results cursors and attached files through the SDK in the real application.
+     * @param[in] host Conformance SDK host.
+     * @param[in] instance Primary model.
+     * @param[in] checks Current owning assertion results.
+     * @param[in] events Shared view source and session states.
+     * @param[in] output Binary output of the R2 live run, which did not attach its results.
+     * @param[in] done GUI-thread continuation receiving the augmented results.
+     * @note The cursor's keys and units must equal IPlotService's for the active results file; the
+     * live run's output is attached and must appear in viewSnapshot().results; a runJob() worker
+     * opens its own cursor and must read what the GUI thread reads. */
+    static void exerciseResults(ExtensionHost *host, IModelInstance *instance, QJsonObject checks,
+                                const std::shared_ptr<EventConformance> &events,
+                                const QString &output, std::function<void(QJsonObject)> done)
+    {
+        auto *reader = qobject_cast<IResultsReader *>(host->lifetime());
+        auto *attachment = qobject_cast<IResultsAttachment *>(host->lifetime());
+        checks["resultsReaderAvailable"] = bool(reader);
+        checks["resultsAttachmentAvailable"] = bool(attachment);
+        if (!reader || !attachment || output.isEmpty()) {
+            done(checks);
+            return;
+        }
+        QString active, error;
+        for (const auto &state : events->viewSource->viewSnapshot(events->primarySession).results)
+            if (state.active && state.dimension == QLatin1String("1d"))
+                active = state.path;
+        bool sameKeys = false;
+        if (const auto cursor = reader->openResults(active, &error)) {
+            sameKeys = true;
+            for (const auto &category : cursor->categories()) {
+                QStringList plotted, read;
+                for (const auto &variable : host->plots()->variables(instance, category))
+                    plotted << variable["key"].toString() + '|' + variable["units"].toString();
+                for (const auto &variable : cursor->variables(category))
+                    read << variable.variableKey + '|' + variable.units;
+                sameKeys = sameKeys && !read.isEmpty() && plotted == read;
+            }
+        }
+        checks["resultsCursorKeysAreIPlotServiceKeys"] = sameKeys;
+
+        const auto generation = sessionState(*events, events->primarySession).loadGeneration;
+        const auto id =
+            attachment->attachResults(events->primarySession, generation, output, &error);
+        bool shown = false;
+        for (const auto &state : events->viewSource->viewSnapshot(events->primarySession).results)
+            shown =
+                shown || (state.layerSessionId == id && state.dimension == QLatin1String("1d") &&
+                          samePath(state.path, output) && state.periodCount > 0);
+        checks["resultsAttachedFileInViewSnapshot"] = !id.isNull() && shown;
+        checks["resultsAttachRefusesStaleGeneration"] =
+            attachment->attachResults(events->primarySession, generation + 1, output, &error)
+                .isNull() &&
+            !error.isEmpty();
+
+        auto expected = std::make_shared<QVector<double>>();
+        if (const auto cursor = reader->openResults(output, &error))
+            *expected = everySeries(*cursor);
+        auto read = std::make_shared<QVector<double>>();
+        auto worker = std::make_shared<bool>(false);
+        auto *gui = QThread::currentThread();
+        auto *job = host->runJob(
+            "R3 results cursor",
+            [reader, output, read, worker, gui](IJobContext &) {
+                *worker = QThread::currentThread() != gui;
+                QString error;
+                const auto cursor = reader->openResults(output, &error);
+                if (!cursor)
+                    throw std::runtime_error(error.toStdString());
+                *read = everySeries(*cursor);
+            },
+            [=](bool ok, const QString &failure) mutable {
+                if (!ok)
+                    qWarning().noquote() << "R3 results cursor job failed:" << failure;
+                checks["resultsCursorOnJobWorker"] =
+                    ok && *worker && !expected->isEmpty() && *read == *expected;
+                done(checks);
+            });
+        if (!job) {
+            checks["resultsCursorOnJobWorker"] = false;
+            done(checks);
+        }
     }
     /** @brief Drive the installed-SDK runs example: a non-interactive snapshot run and its files.
      * @param[in] host Conformance SDK host.
@@ -1656,6 +1766,52 @@ private:
                         state == "succeeded" && label->property("filesWritten").toBool() &&
                         label->property("artifactsComplete").toBool() &&
                         !label->property("runId").toUuid().isNull();
+                    done(checks);
+                });
+        timer->start();
+    }
+    /** @brief Drive the installed-SDK results example: run, attach the output, read it on a worker.
+     * @param[in] host Conformance SDK host.
+     * @param[in] checks Current owning assertion results.
+     * @param[in] done GUI-thread continuation receiving the augmented results.
+     * @note Enabled by SDK_RESULTS_CONSUMER. */
+    static void exerciseResultsConsumer(ExtensionHost *host, QJsonObject checks,
+                                        std::function<void(QJsonObject)> done)
+    {
+        if (!qEnvironmentVariableIsSet("SDK_RESULTS_CONSUMER")) {
+            done(checks);
+            return;
+        }
+        const QString prefix = "ext.org.openswmm.results-example.";
+        auto *window = host->ui()->mainWindow();
+        const QPointer<QLabel> label = window->findChild<QLabel *>(prefix + "results-status");
+        auto *start = window->findChild<QPushButton *>(prefix + "results-start");
+        checks["resultsConsumerLoaded"] = label && start;
+        if (!label || !start) {
+            done(checks);
+            return;
+        }
+        start->click();
+        auto *timer = new QTimer(host->lifetime());
+        timer->setInterval(25);
+        auto elapsed = std::make_shared<QElapsedTimer>();
+        elapsed->start();
+        connect(timer, &QTimer::timeout, host->lifetime(),
+                [label, timer, elapsed, checks, done = std::move(done)]() mutable {
+                    const auto state = label ? label->property("runState").toString() : "";
+                    if ((state == "running" || state == "attached") && elapsed->elapsed() < 30000)
+                        return;
+                    timer->stop();
+                    timer->deleteLater();
+                    qInfo().noquote()
+                        << "Results example:" << state << (label ? label->text() : QString());
+                    checks["resultsConsumerAttachedAndReadOnWorker"] =
+                        state == "read" && label->property("inSnapshot").toBool() &&
+                        label->property("readOnWorker").toBool() &&
+                        !label->property("layerSessionId").toUuid().isNull() &&
+                        label->property("periods").toLongLong() > 0 &&
+                        !label->property("peakLink").toString().isEmpty() &&
+                        std::isfinite(label->property("peakFlow").toDouble());
                     done(checks);
                 });
         timer->start();

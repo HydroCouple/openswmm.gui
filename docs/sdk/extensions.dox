@@ -50,6 +50,8 @@
  * sdk/IActivityEvents.hpp | Unique process attempts, retained activity snapshots and scoped UI invalidations.
  * sdk/IActivityControls.hpp | Identity-checked run start/cancellation and document/dock/command controls.
  * sdk/IModelRuns.hpp | SDK 1.13 runs of any input into a chosen folder without prompts, and their output files.
+ * sdk/IResultsReader.hpp | SDK 1.13 independent cursors reading 1D and 2D results files on any thread.
+ * sdk/IResultsAttachment.hpp | SDK 1.13 attaching a saved results file to a model's map.
  * sdk/ITimeSeriesLayers.hpp | SDK 1.6 cancellable file-backed native observation import and bounded collection queries.
  * sdk/IProgress.hpp | SDK 1.7 scoped shared-status progress for asynchronous extension operations.
  * sdk/IPreviewLayers.hpp | SDK 1.8 native preview-layer attachment and feature-order FIDs for selection sync.
@@ -1613,7 +1615,8 @@
  * actual file paths without exposing private readers. 1D metadata includes
  * report path and period range; 2D metadata includes retained frame count.
  * Read payloads using the matching engine's public file readers, from the
- * SDK's engine headers (@ref sdk_engine).
+ * SDK's engine headers (@ref sdk_engine), or with an SDK 1.13 results cursor
+ * (@ref sdk_results_reader).
  *
  * plots()->variables() enumerates the active 1D result source's supported
  * descriptors for a node, link, subcatchment or system. Pass a returned key
@@ -1674,6 +1677,43 @@
  * The installed examples/extensions/runs consumer runs a snapshot without prompts
  * into a folder beside it and reads its files when OperationFinished arrives.
  *
+ * @subsection sdk_results_reader SDK 1.13 results cursors and attached results files
+ *
+ * Discover OpenSWMM::Sdk::IResultsReader through ExtensionHost::lifetime().
+ * openResults() opens a 1D binary output (`.out`) or a 2D surface output (`.h5`)
+ * and returns a caller-owned IResultsCursor with its own reader of the file. It
+ * can be called on any thread, including a runJob() worker; use each cursor on one
+ * thread at a time. A cursor never moves the map's period, playback or plots, and
+ * its HDF5 calls share the application's library lock.
+ *
+ * - A `.out` file has the categories `node`, `link`, `subcatchment` and `system`;
+ *   `system` has one object with an empty name. Variable keys and units are the
+ *   ones IPlotService::variables() returns for the same file, and series() returns
+ *   the values the time-series panel plots for that key. frame() returns one value
+ *   per object, in objects() order.
+ * - A `.h5` file has the category `cell`, whose objects are the zero-based cell
+ *   numbers written as text. Its keys are `depth`, the map's water-depth fill, and
+ *   the result keys the map offers, such as `surface:Mesh2_face_depth`,
+ *   `groundwater:<dataset>` and `derived:<name>`. frame() returns the values the
+ *   map colors for that key and period, in the SI units the file declares; a cell
+ *   the map leaves blank reads as NaN. Static fields and whole-run statistics have
+ *   one value for every period, and the statistics are not masked by the map's dry
+ *   depth. A 2D series() reads one whole frame per period.
+ *
+ * Discover OpenSWMM::Sdk::IResultsAttachment the same way. On the GUI thread,
+ * attachResults() shows a `.out` or `.h5` file on the map of an exact Ready session
+ * and load generation, through the code that attaches a finished run's results:
+ * ResultsSourceChanged is published, the file appears in
+ * IViewEvents::viewSnapshot().results and IViewControls commands apply to it. It
+ * returns that entry's layerSessionId. A file already on the map is reused rather
+ * than added again. A stale generation, a model that is not Ready or is saving, and
+ * a file that cannot be read are refused with their text. Use it for the files of a
+ * run started with RunRequest::attachResults false.
+ *
+ * The installed examples/extensions/results consumer runs a snapshot without
+ * results on the map, attaches its binary output when OperationFinished arrives,
+ * and finds the largest link flow on a runJob() worker with its own cursor.
+ *
  * @section sdk_current_scope Current contract and remaining qualification
  *
  * This reference describes the interfaces implemented in this source tree.
@@ -1722,8 +1762,10 @@
  * SDK 1.13 installs the engine's public headers and OpenSWMMVis::Engine, and
  * REQUIRES_ENGINE_ABI now checks the headers against the manifest and links that
  * target; see @ref sdk_engine. It adds IModelRuns for runs with options and their
- * output files; see @ref sdk_model_runs. Plugins built against SDK 1.12 and
- * earlier load unchanged.
+ * output files; see @ref sdk_model_runs. It adds IResultsReader and
+ * IResultsAttachment for reading results files and attaching them to the map; see
+ * @ref sdk_results_reader. The 2D cursor keys are provisional until SDK 1.13 is
+ * released. Plugins built against SDK 1.12 and earlier load unchanged.
  *
  * The current openswmm.gui.data consumer requires the newer typed capabilities;
  * its catalog review/adoption rules are documented in @ref sdk_data_invalidation.

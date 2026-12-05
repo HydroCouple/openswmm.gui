@@ -707,6 +707,38 @@ RunArtifacts GuiExtensionHost::runArtifacts(const QUuid &operationId) const
         return {};
     return mBridge.runArtifacts(operationId);
 }
+std::unique_ptr<IResultsCursor> GuiExtensionHost::openResults(const QString &path,
+                                                              QString *error) const
+{
+    // Any thread: the bridge is installed before plugins load and never changes, and a cursor
+    // touches no window or layer.
+    if (!mBridge.openResults) {
+        if (error)
+            *error = QStringLiteral("The application's results reader is unavailable.");
+        return {};
+    }
+    return mBridge.openResults(path, error);
+}
+QUuid GuiExtensionHost::attachResults(const QUuid &sessionId, quint64 loadGeneration,
+                                      const QString &path, QString *error)
+{
+    if (error)
+        error->clear();
+    const auto state = mStateRegistry && QThread::currentThread() == thread()
+                           ? mStateRegistry->session(sessionId)
+                           : ModelSessionState{};
+    if (QThread::currentThread() != thread() || mStopping || !mStateRegistry || !mWindow ||
+        !mBridge.attachResults || state.sessionId.isNull() ||
+        state.status != SessionStatus::Ready || state.loadGeneration != loadGeneration ||
+        mStateRegistry->isSaving(sessionId)) {
+        if (error)
+            *error = QStringLiteral(
+                "The application's map or the current ready model generation is unavailable.");
+        return {};
+    }
+    const auto attach = mBridge.attachResults;
+    return attach(sessionId, loadGeneration, path, error);
+}
 bool GuiExtensionHost::cancelOperation(const QUuid &id, QString *error)
 {
     if (error)
