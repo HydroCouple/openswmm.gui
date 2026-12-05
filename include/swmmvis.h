@@ -33,6 +33,7 @@
 #include <utility>
 
 #include "core/openswmmvislogmessage.h"
+#include "sdk/IModelRuns.hpp"
 #include "layers/swmmmodellayer.h"      // NewProjectSpec (nested type)
 #include "selection/selectionmanager.h" // SWMMObjectRef
 #include "plot/plotattribute.h"
@@ -165,6 +166,7 @@ class SWMMVis : public QMainWindow
 {
     Q_OBJECT
     friend class TestExtensionActivity; ///< Native acceptance fixture; does not expose SDK/private slots.
+    friend class TestExtensionModelRuns; ///< R2 native acceptance of runs with options.
 
 public:
     /**
@@ -2016,13 +2018,19 @@ private:
     QHash<QUuid, QPointer<SWMMVisProjectWindow>> mRunAttemptOwners; ///< Counted run/preparation reservations.
     QHash<QString, QUuid> mPreparingRunAttempts; ///< Session/engine preparations, before runner creation.
     QHash<QUuid, QUuid> mLastAcceptedRunAttempts; ///< Last accepted UUID per session, including preparation failure.
+    QHash<QUuid, OpenSWMM::Sdk::RunArtifacts>
+        mRunArtifacts; ///< Files of each accepted attempt, kept for the window's life.
     bool mRunControllerShuttingDown = false; ///< Reject new attempts while accepted native work drains.
     /** @brief Run native preflight for one captured model generation.
      * @param[in] sessionId Expected SDK model session, or null for the active native model.
      * @param[in] loadGeneration Exact requested generation, or zero for the active native model.
+     * @param[in] options IModelRuns options, or null for the native interactive Run.
+     * @param[out] refusal Optional text of a refusal before acceptance.
      * @details Captures the generation before save/overwrite dialogs and refuses a changed generation
-     * before accepting preparation. */
-    void runSimulationForGeneration(const QUuid &sessionId, quint64 loadGeneration);
+     * before accepting preparation. A non-interactive request refuses instead of prompting. */
+    void runSimulationForGeneration(const QUuid &sessionId, quint64 loadGeneration,
+                                    const OpenSWMM::Sdk::RunRequest *options = nullptr,
+                                    QString *refusal = nullptr);
     /** @brief Test the persistent row epoch, independently of the active runner map.
      * @param[in] rowId Reusable presentation row.
      * @param[in] operationId Captured unique attempt.
@@ -2045,6 +2053,18 @@ private:
      * @return Accepted attempt UUID, including a synchronous preparation failure, or null. */
     QUuid startRunAttemptForSession(const QUuid &sessionId, quint64 loadGeneration,
                                    QString *error = nullptr);
+    /** @brief Start one exact Ready model generation with IModelRuns options.
+     * @param[in] request Session, generation, input, output folder and prompt/attach options.
+     * @param[out] error Optional refusal text.
+     * @return Accepted attempt UUID, including a synchronous preparation failure, or null. */
+    QUuid startModelRun(const OpenSWMM::Sdk::RunRequest &request, QString *error = nullptr);
+    /** @brief Copy the files recorded for one accepted attempt.
+     * @param[in] operationId Accepted attempt UUID.
+     * @return Recorded files, or an empty value for an unknown attempt. */
+    OpenSWMM::Sdk::RunArtifacts runArtifacts(const QUuid &operationId) const
+    {
+        return mRunArtifacts.value(operationId);
+    }
     QHash<SWMMVisProjectWindow *, CheckpointModel *> mCheckpointModels;
     QHash<SWMMVisProjectWindow *, QPointer<CheckpointsDialog>> mCheckpointDialogs;
 

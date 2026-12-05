@@ -273,6 +273,11 @@ void SWMMVis::initializeExtensions()
             bridge.cancelRunAttempt = [this](const QUuid &operationId, QString *error) {
                 return requestRunCancellation(operationId, error);
             };
+            bridge.startModelRun = [this](const OpenSWMM::Sdk::RunRequest &request,
+                                          QString *error) { return startModelRun(request, error); };
+            bridge.runArtifacts = [this](const QUuid &operationId) {
+                return runArtifacts(operationId);
+            };
             bridge.plotVariables = [](IModelInstance *instance, const QString &category) {
                 QList<QVariantMap> values;
                 auto *window = modelWindow(instance);

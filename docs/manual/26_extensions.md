@@ -50,6 +50,12 @@ indicator while any operation has an unknown total. Finishing one operation
 does not clear another operation's progress. Use **Logs** for individual stage
 details and the extension's **Cancel** control to stop its work.
 
+An extension can run a model, or a copy of it, without asking you anything. Such a
+run appears in **Simulation Status** under the caption the extension gives it and
+can be paused or canceled like your own. It never overwrites existing results:
+when its output files already exist, the extension is told why the run was refused
+and no dialog opens. A window runs one extension-started run at a time.
+
 Extensions choose whether to add ribbon controls. A toolbox tool can be used
 without a custom ribbon tab. An extension can create its own named tabs or
 contribute its own groups to a shared plugin tab. Plugins using the same shared

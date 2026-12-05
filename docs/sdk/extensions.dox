@@ -49,6 +49,7 @@
  * sdk/qt/ViewSignalAdapter.hpp | Optional consumer-local Qt signals for IViewEvents observations.
  * sdk/IActivityEvents.hpp | Unique process attempts, retained activity snapshots and scoped UI invalidations.
  * sdk/IActivityControls.hpp | Identity-checked run start/cancellation and document/dock/command controls.
+ * sdk/IModelRuns.hpp | SDK 1.13 runs of any input into a chosen folder without prompts, and their output files.
  * sdk/ITimeSeriesLayers.hpp | SDK 1.6 cancellable file-backed native observation import and bounded collection queries.
  * sdk/IProgress.hpp | SDK 1.7 scoped shared-status progress for asynchronous extension operations.
  * sdk/IPreviewLayers.hpp | SDK 1.8 native preview-layer attachment and feature-order FIDs for selection sync.
@@ -1601,7 +1602,8 @@
  * through the normal application controller. Native and legacy engine runs
  * share this route. Starting a run saves pending authored changes, observes
  * model lease exclusion, and retains the existing preflight/output rules.
- * Normal preflight dialogs can still require user interaction. Observe
+ * Normal preflight dialogs can still require user interaction; IModelRuns starts
+ * runs without them (@ref sdk_model_runs). Observe
  * runsChanged and read a fresh metadata snapshot rather than retaining
  * references into a mutable status model. SDK 1.5 consumers can use
  * startRunAttempt() and the captured IActivityEvents operation UUID for attempt-specific
@@ -1631,6 +1633,46 @@
  * model snapshot and preserving extension state. It keeps the original
  * project path and dirty state; external forcing files remain referenced
  * assets rather than an implicit backup of arbitrary user files.
+ *
+ * @subsection sdk_model_runs SDK 1.13 runs with options and their output files
+ *
+ * Discover OpenSWMM::Sdk::IModelRuns through ExtensionHost::lifetime(). startRun()
+ * takes a RunRequest for an exact Ready session and load generation and enters the
+ * native run controller that Run and startRunAttempt() use. The attempt has the same
+ * UUID in IActivityEvents and the same Simulation Status row, whose caption and
+ * input follow the latest attempt. A main window runs one extension-started run at
+ * a time. Cancel a run with IActivityControls::cancelOperation().
+ *
+ * - inputPath empty runs the live model, saved first when it has changes. Otherwise
+ *   the named file runs as it is on disk, for example a snapshot() of the model; the
+ *   live model is neither saved nor edited for it. OpenSWMM 5.x engines, which run a
+ *   SWMM 5 profile of the live model, and component execution refuse another input.
+ * - outputDirectory is a folder, created when missing, for `<stem>.rpt` and
+ *   `<stem>.out`, where stem is the input's base name. Empty uses the live model's
+ *   configured output locations, or the input's folder for another input. A 2D
+ *   results file stays where the input's `[2D_OPTIONS] OUTPUT_FILE` puts it.
+ * - label replaces the input file name as the status caption and process title.
+ * - interactive false, the default, never shows a dialog. Each prompt the native
+ *   Run can show refuses the request instead, with its text in the error: a failed
+ *   auto-save, 2D enabled without a mesh, a run-file conflict, results that already
+ *   exist (a run without prompts never overwrites them), and a model with 2D surface
+ *   ownership, which runs only from Checkpoints. Other refusals, such as a lock, an
+ *   active run or a changed generation, also return their text. interactive true
+ *   shows the native prompts.
+ * - attachResults false only writes the files: no live or finished results open on
+ *   the map. True attaches them as a native run does.
+ *
+ * runArtifacts(operationId) returns the report, binary output and 2D results file,
+ * the input the engine opens (a 5.x run's compatibility deck) and other files the
+ * run may write, all resolved at acceptance, for every accepted attempt in the
+ * window, including those started with Run or startRunAttempt(). complete becomes
+ * true when the attempt settles, before OperationFinished is delivered, so an
+ * observer of OperationFinished reads final files. A path says where the run
+ * writes, not that it wrote: a failed or cancelled run can leave files missing or
+ * partial. Records are kept for the life of the main window.
+ *
+ * The installed examples/extensions/runs consumer runs a snapshot without prompts
+ * into a folder beside it and reads its files when OperationFinished arrives.
  *
  * @section sdk_current_scope Current contract and remaining qualification
  *
@@ -1677,10 +1719,11 @@
  * consumer requires SDK 1.11, which adds ISharedRibbon for optional shared
  * plugin tabs. Native observation import, shared progress and preview selection
  * remain available through the earlier capabilities.
- * SDK 1.13 adds no interface to this point: it installs the engine's public
- * headers and OpenSWMMVis::Engine, and REQUIRES_ENGINE_ABI now checks the
- * headers against the manifest and links that target; see @ref sdk_engine.
- * Plugins built against SDK 1.12 and earlier load unchanged.
+ * SDK 1.13 installs the engine's public headers and OpenSWMMVis::Engine, and
+ * REQUIRES_ENGINE_ABI now checks the headers against the manifest and links that
+ * target; see @ref sdk_engine. It adds IModelRuns for runs with options and their
+ * output files; see @ref sdk_model_runs. Plugins built against SDK 1.12 and
+ * earlier load unchanged.
  *
  * The current openswmm.gui.data consumer requires the newer typed capabilities;
  * its catalog review/adoption rules are documented in @ref sdk_data_invalidation.

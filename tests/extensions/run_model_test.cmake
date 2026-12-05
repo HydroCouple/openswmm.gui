@@ -65,6 +65,12 @@ if(ENGINE_PLUGIN_DIR)
     string(APPEND _extension_paths "${_separator}${ENGINE_PLUGIN_DIR}")
     set(_engine_consumer_environment "SDK_ENGINE_CONSUMER=1")
 endif()
+# Optional installed-SDK runs example: a non-interactive snapshot run and its output files.
+set(_runs_consumer_environment "")
+if(RUNS_PLUGIN_DIR)
+    string(APPEND _extension_paths "${_separator}${RUNS_PLUGIN_DIR}")
+    set(_runs_consumer_environment "SDK_RUNS_CONSUMER=1")
+endif()
 set(_startup_project "${_run}/model.oswp")
 set(_multi_model_environment "")
 file(WRITE "${_run}/model.oswp"
@@ -107,6 +113,7 @@ execute_process(COMMAND "${CMAKE_COMMAND}" -E env
     ${_activity_consumer_environment}
     ${_value_consumer_environment}
     ${_engine_consumer_environment}
+    ${_runs_consumer_environment}
     ${_multi_model_environment}
     "SWMMVIS_CAPTURE_MANIFEST=${_run}/settings-scope.json"
     "SWMM_LOG_FILE=${_run}/application.log"

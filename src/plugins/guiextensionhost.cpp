@@ -682,6 +682,31 @@ QUuid GuiExtensionHost::startRunAttempt(const QUuid &sessionId, quint64 generati
     const auto start = mBridge.startRunAttempt;
     return start(sessionId, generation, error);
 }
+QUuid GuiExtensionHost::startRun(const RunRequest &request, QString *error)
+{
+    if (error)
+        error->clear();
+    const auto state = mStateRegistry && QThread::currentThread() == thread()
+                           ? mStateRegistry->session(request.sessionId)
+                           : ModelSessionState{};
+    if (QThread::currentThread() != thread() || mStopping || !mStateRegistry || !mWindow ||
+        !mBridge.startModelRun || state.sessionId.isNull() ||
+        state.status != SessionStatus::Ready || state.loadGeneration != request.loadGeneration ||
+        mStateRegistry->isSaving(request.sessionId)) {
+        if (error)
+            *error = QStringLiteral(
+                "The native run controller or current ready model generation is unavailable.");
+        return {};
+    }
+    const auto start = mBridge.startModelRun;
+    return start(request, error);
+}
+RunArtifacts GuiExtensionHost::runArtifacts(const QUuid &operationId) const
+{
+    if (QThread::currentThread() != thread() || mStopping || !mBridge.runArtifacts)
+        return {};
+    return mBridge.runArtifacts(operationId);
+}
 bool GuiExtensionHost::cancelOperation(const QUuid &id, QString *error)
 {
     if (error)

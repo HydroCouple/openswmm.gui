@@ -3298,6 +3298,18 @@ target_compile_definitions(test_extensionactivity PRIVATE
     SDK_NATIVE_ACTIVITY_FIXTURE_PATH="${PROJECT_SOURCE_DIR}/tests/extensions/data/model.inp")
 swmmvis_link_full_app_deps(test_extensionactivity)
 
+# R2 runs with options (IModelRuns): live and other inputs, output folders, refusals, files.
+add_swmmvis_gui_test(test_extensionmodelruns
+    test_extensionmodelruns.cpp
+    ${SWMMVIS_TEST_SOURCES}
+    ${SWMMVIS_TEST_EXTRA_SOURCES}
+    ${CMAKE_SOURCE_DIR}/resources/swmmvis.qrc
+)
+target_compile_definitions(test_extensionmodelruns PRIVATE
+    SDK_MODEL_RUNS_VERIFICATION_DIRECTORY="${PROJECT_SOURCE_DIR}/tests/verification/extension_engine_run_results_2026-12/r2/native"
+    SDK_MODEL_RUNS_FIXTURE_PATH="${PROJECT_SOURCE_DIR}/tests/extensions/data/model.inp")
+swmmvis_link_full_app_deps(test_extensionmodelruns)
+
 # Double-click must FINISH a drawing including the point clicked. Qt sends only
 # one press per double-click pair, so the tools' removeLast() was deleting the
 # user's closing vertex — and for a 3-gesture polygon that dropped the shape
