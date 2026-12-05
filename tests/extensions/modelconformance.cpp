@@ -1416,10 +1416,14 @@ private:
         const auto engine = lease ? static_cast<SWMM_Engine>(lease->engine()) : nullptr;
         const int nodes = engine ? swmm_node_count(engine) : -1;
         const int links = engine ? swmm_link_count(engine) : -1;
+        double invert = 0.;
+        const bool invertRead = engine && swmm_node_get_invert_elev(engine, 0, &invert) == SWMM_OK;
         lease.reset();
-        checks["engineConsumerReadThroughLease"] = nodes > 0 &&
-                                                   label->property("leaseNodes").toInt() == nodes &&
-                                                   label->property("leaseLinks").toInt() == links;
+        const auto exampleInvert = label->property("leaseFirstNodeInvert");
+        checks["engineConsumerReadThroughLease"] =
+            nodes > 0 && invertRead && label->property("leaseNodes").toInt() == nodes &&
+            label->property("leaseLinks").toInt() == links && exampleInvert.isValid() &&
+            qAbs(exampleInvert.toDouble() - invert) < 1e-12;
         auto *timer = new QTimer(host->lifetime());
         timer->setInterval(25);
         auto elapsed = std::make_shared<QElapsedTimer>();

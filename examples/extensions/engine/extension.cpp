@@ -1,8 +1,9 @@
 /**
  * @file extension.cpp
  * @brief Installed-SDK example calling the engine C API on a read lease and on a private engine.
- * @details One button reads node and link counts from the live model through a read lease, writes a
- * snapshot, and steps that snapshot to its end in a private engine on an extension job.
+ * @details One button reads node and link counts and the first node's invert elevation from the
+ * live model through a read lease, writes a snapshot, and steps that snapshot to its end in a
+ * private engine on an extension job.
  * openswmmvis_add_extension(... REQUIRES_ENGINE_ABI) links OpenSWMMVis::Engine, which binds to the
  * engine image the host already loaded; the SDK ships headers and a link stub, never an engine
  * library. The leased handle is used on the GUI thread while the lease lives. The private engine
@@ -152,6 +153,7 @@ private:
         }
         QString error;
         int nodes = 0, links = 0;
+        double invert = 0.0;
         {
             auto lease = instance->acquireLease(LeaseKind::Read, &error);
             if (!lease) {
@@ -161,6 +163,8 @@ private:
             auto engine = static_cast<SWMM_Engine>(lease->engine());
             nodes = swmm_node_count(engine);
             links = swmm_link_count(engine);
+            if (nodes > 0 && swmm_node_get_invert_elev(engine, 0, &invert) == SWMM_OK)
+                mStatus->setProperty("leaseFirstNodeInvert", invert);
         }
         mStatus->setProperty("leaseNodes", nodes);
         mStatus->setProperty("leaseLinks", links);
