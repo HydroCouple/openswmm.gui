@@ -160,6 +160,7 @@ private slots:
     void readOnlyDateCellsShowOneDate();
     void primaryPropertyFillsTheButton();
     void ribbonMenuFacesShowTheChevronUnderTheLabel();
+    void autoSizedColumnsFitTheirSemiboldHeaders();
     void writeGallery();
 };
 
@@ -717,6 +718,54 @@ void TestChromeStyle::ribbonMenuFacesShowTheChevronUnderTheLabel()
             for (int x = image.width() - 5; x < image.width(); ++x)
                 QVERIFY2(image.pixelColor(x, y).alpha() == 0,
                          qPrintable(QStringLiteral("drawn at the right edge at %1,%2").arg(x).arg(y)));
+    }
+}
+
+/** @brief A column sized to its contents fits its header as drawn. A header label is painted on
+ *  the header's viewport, so in that font, semibold from the sheet; Qt sizes the section from the
+ *  header widget's own font, which on macOS is a smaller class font (11 pt against 13 pt). The
+ *  theme gives headers the application font, so "Hydrograph Group" is not cut when its cells are
+ *  shorter. Found in the V7 figure recapture (node compound editors). */
+void TestChromeStyle::autoSizedColumnsFitTheirSemiboldHeaders()
+{
+    using namespace openswmmvis::ui;
+    qApp->setStyle(new ChromeStyle(QStyleFactory::create(QStringLiteral("Fusion"))));
+    auto *theme = ThemeManager::instance();
+    theme->setMode(ThemeManager::Mode::Light);
+    theme->setContrastPreference(ThemeManager::Preference::Off);
+    theme->apply();
+    const QStringList headers{QStringLiteral("Constituent / Pollutant"),
+                              QStringLiteral("Hydrograph Group"), QStringLiteral("Sewer Area")};
+    for (const bool sorting : {false, true}) {
+        QStandardItemModel model(1, int(headers.size()));
+        model.setHorizontalHeaderLabels(headers);
+        for (int i = 0; i < headers.size(); ++i)
+            model.setItem(0, i, new QStandardItem(QStringLiteral("UH1")));
+        QTableView table;
+        table.setModel(&model);
+        table.setSortingEnabled(sorting);
+        QHeaderView *header = table.horizontalHeader();
+        header->setSectionResizeMode(QHeaderView::ResizeToContents);
+        header->setStretchLastSection(false);
+        table.resize(800, 200);
+        table.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&table));
+        QFont drawn = header->viewport()->font(); // the painter's font in QHeaderView::paintEvent
+        drawn.setWeight(QFont::DemiBold);         // the sheet's font-weight: 600
+        const QFontMetrics metrics(drawn);
+        for (int i = 0; i < headers.size(); ++i) {
+            const int needed = metrics.horizontalAdvance(headers.at(i)) + 16; // padding 4px 8px
+            const int width = header->sectionSize(i);
+            QVERIFY2(width >= needed,
+                     qPrintable(
+                         QStringLiteral("sorting %1, %2: width %3 < %4 (header %5 pt, drawn %6 pt)")
+                             .arg(sorting)
+                             .arg(headers.at(i))
+                             .arg(width)
+                             .arg(needed)
+                             .arg(header->font().pointSizeF())
+                             .arg(drawn.pointSizeF())));
+        }
     }
 }
 

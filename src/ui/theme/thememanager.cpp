@@ -15,6 +15,7 @@
 #include "ui/theme/themetokens.h"
 
 #include <QApplication>
+#include <QFont>
 #include <QGuiApplication>
 #include <QPalette>
 #include <QStyleHints>
@@ -225,6 +226,13 @@ void ThemeManager::apply()
     pal.setColor(QPalette::Disabled, QPalette::Accent, c.border);
 
     app->setPalette(pal);
+
+    // A header label is painted on the header's viewport, in the application font, but Qt sizes
+    // header sections from the header widget's own font, which the platform may set smaller
+    // (macOS: 11 pt against 13 pt). Under the sheet's semibold section rule that cut the labels
+    // of columns sized to their contents; headers measure in the font they are drawn in.
+    if (QApplication::font("QHeaderView") != QApplication::font())
+        QApplication::setFont(QApplication::font(), "QHeaderView");
 
     // Interface modernization V2: the chrome stylesheet generated from the same tokens — what
     // the palette cannot express (shapes, focus borders, region surfaces). It keeps the
