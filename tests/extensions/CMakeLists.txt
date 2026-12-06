@@ -199,6 +199,18 @@ add_test(NAME test_gui_extension_process_sdk COMMAND "${CMAKE_COMMAND}"
     -DHEADER=IProcessNetworkSettings.hpp
     -P "${CMAKE_CURRENT_SOURCE_DIR}/run_runs_sdk_test.cmake")
 set_tests_properties(test_gui_extension_process_sdk PROPERTIES LABELS "gui;sdk" TIMEOUT 300)
+# The run participant example (IRunParticipants) built from the installed SDK alone;
+# test_gui_extension_models and test_extensionrunparticipants check the capability.
+add_test(NAME test_gui_extension_participants_sdk COMMAND "${CMAKE_COMMAND}"
+    "-DBUILD_DIR=${CMAKE_BINARY_DIR}" "-DCONFIG=$<CONFIG>"
+    "-DWORK=${CMAKE_CURRENT_BINARY_DIR}/participants_sdk"
+    "-DEVIDENCE=${PROJECT_SOURCE_DIR}/tests/verification/extension_engine_run_results_2026-12/r4/participants_sdk"
+    "-DQT_PREFIX=${_sdk_qt_prefix}" "-DGENERATOR=${CMAKE_GENERATOR}"
+    "-DCXX_COMPILER=${CMAKE_CXX_COMPILER}" "-DOSX_ARCHITECTURES=${_sdk_osx_architectures}"
+    -DBUILD_ONLY=ON -DEXAMPLE=participants -DMODULE=participants_example
+    -DHEADER=IRunParticipants.hpp
+    -P "${CMAKE_CURRENT_SOURCE_DIR}/run_runs_sdk_test.cmake")
+set_tests_properties(test_gui_extension_participants_sdk PROPERTIES LABELS "gui;sdk" TIMEOUT 300)
 add_test(NAME test_gui_extensions COMMAND test_gui_extensions)
 set_tests_properties(test_gui_extensions PROPERTIES LABELS "gui;sdk"
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 60)

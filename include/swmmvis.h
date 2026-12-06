@@ -34,6 +34,8 @@
 
 #include "core/openswmmvislogmessage.h"
 #include "sdk/IModelRuns.hpp"
+#include "sdk/IRunParticipants.hpp"
+#include "simulation/runparticipantslot.h"
 #include "layers/swmmmodellayer.h"      // NewProjectSpec (nested type)
 #include "selection/selectionmanager.h" // SWMMObjectRef
 #include "plot/plotattribute.h"
@@ -168,6 +170,7 @@ class SWMMVis : public QMainWindow
     friend class TestExtensionActivity; ///< Native acceptance fixture; does not expose SDK/private slots.
     friend class TestExtensionModelRuns; ///< R2 native acceptance of runs with options.
     friend class TestExtensionResultsReader; ///< R3 native acceptance of results cursors.
+    friend class TestExtensionRunParticipants; ///< R4 native acceptance of run participants.
 
 public:
     /**
@@ -2019,6 +2022,8 @@ private:
     QHash<QUuid, QPointer<SWMMVisProjectWindow>> mRunAttemptOwners; ///< Counted run/preparation reservations.
     QHash<QString, QUuid> mPreparingRunAttempts; ///< Session/engine preparations, before runner creation.
     QHash<QUuid, QUuid> mLastAcceptedRunAttempts; ///< Last accepted UUID per session, including preparation failure.
+    /// IRunParticipants registrations per open session; native runs copy their session's list.
+    QHash<QUuid, openswmmvis::simulation::RunParticipantSlots> mRunParticipants;
     QHash<QUuid, OpenSWMM::Sdk::RunArtifacts>
         mRunArtifacts; ///< Files of each accepted attempt, kept for the window's life.
     bool mRunControllerShuttingDown = false; ///< Reject new attempts while accepted native work drains.
@@ -2059,6 +2064,18 @@ private:
      * @param[out] error Optional refusal text.
      * @return Accepted attempt UUID, including a synchronous preparation failure, or null. */
     QUuid startModelRun(const OpenSWMM::Sdk::RunRequest &request, QString *error = nullptr);
+    /** @brief Call an extension's participant in every native run of a session
+     * (IRunParticipants). @param[in] pluginId The registering extension. @param[in] sessionId Open
+     * model session. @param[in] participant Borrowed participant. @param[in] context GUI-thread
+     * owner whose destruction ends the registration. @param[in] minSimInterval Simulated seconds
+     * between calls; 0 for every step. @param[out] error Optional refusal reason.
+     * @return True when registered. */
+    bool registerRunParticipant(const QString &pluginId, const QUuid &sessionId,
+                                OpenSWMM::Sdk::IRunParticipant *participant, QObject *context,
+                                double minSimInterval, QString *error = nullptr);
+    /** @brief End one registration; a call in progress finishes first and none follows. */
+    void unregisterRunParticipant(const QUuid &sessionId,
+                                  OpenSWMM::Sdk::IRunParticipant *participant);
     /** @brief Copy the files recorded for one accepted attempt.
      * @param[in] operationId Accepted attempt UUID.
      * @return Recorded files, or an empty value for an unknown attempt. */

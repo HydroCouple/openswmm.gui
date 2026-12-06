@@ -64,6 +64,14 @@ A file that is already on the map is not added again. Extensions read results in
 the background with their own copy of the file, so reading never moves the map's
 time or playback and never changes a plot.
 
+An extension can take part in your model's runs. SWMMVis then calls it before and
+after each step of a run, on the run's own thread, so that it can read the model's
+state or add an inflow for the next step. The run waits for it. If the extension
+fails, the run fails, and **Simulation Status** names the extension and its reason.
+Only runs inside SWMMVis can include extensions: with the SWMM 5 engine, or when the
+model runs as components, the run happens in a separate program, and **Output** says
+that the extensions were not called.
+
 An extension that starts another program, such as a Python package installer, can
 pass on your offline setting and the proxy SWMMVis itself uses, so that program
 follows the same network choices. Proxy passwords are never passed on.

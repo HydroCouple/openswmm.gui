@@ -10644,6 +10644,89 @@ QUuid SWMMVis::startRunAttemptForSession(const QUuid &sessionId, quint64 loadGen
     return startModelRun(request, error);
 }
 
+namespace
+{
+/** @return Why a run of the window's model would not step in this process (a version 5.x
+ * engine or a component run), or empty when it would. */
+QString outOfProcessRunReason(SWMMVisProjectWindow *window)
+{
+    if (window->engineVersion().startsWith(QLatin1String("5.")))
+        return SWMMVis::tr("the SWMM %1 engine runs in a separate process")
+            .arg(window->engineVersion());
+    if (openswmmvis::simulation::ComponentEngineRegistry::forProject(window)->mode() !=
+        QStringLiteral("native"))
+        return SWMMVis::tr("component runs use a separate process");
+    return {};
+}
+}
+
+bool SWMMVis::registerRunParticipant(const QString &pluginId, const QUuid &sessionId,
+                                     OpenSWMM::Sdk::IRunParticipant *participant, QObject *context,
+                                     double minSimInterval, QString *error)
+{
+    const auto refuse = [error](const QString &reason) {
+        if (error)
+            *error = reason;
+        return false;
+    };
+    if (error)
+        error->clear();
+    if (!participant || !context)
+        return refuse(tr("A run participant and its context object are required."));
+    if (context->thread() != thread())
+        return refuse(tr("The run participant's context object must live on the GUI thread."));
+    if (!std::isfinite(minSimInterval) || minSimInterval < 0.)
+        return refuse(tr("The interval must be zero or a positive number of simulated seconds."));
+    auto *registry = openswmmvis::ExtensionStateRegistry::instance();
+    auto *window = registry
+                       ? qobject_cast<SWMMVisProjectWindow *>(registry->ownerForSession(sessionId))
+                       : nullptr;
+    if (!window || window->isClosing() || !isAncestorOf(window))
+        return refuse(tr("The model session is not open."));
+    if (const auto reason = outOfProcessRunReason(window); !reason.isEmpty())
+        return refuse(tr("Run participants need a run in this process; %1.").arg(reason));
+    auto &registered = mRunParticipants[sessionId];
+    for (const auto &slot : std::as_const(registered))
+        if (slot->participant == participant)
+            return refuse(tr("The participant is already registered for this session."));
+    auto slot = std::make_shared<openswmmvis::simulation::RunParticipantSlot>();
+    slot->pluginId = pluginId;
+    slot->participant = participant;
+    slot->minSimInterval = minSimInterval;
+    // The registration ends with its context or its session (the window owns the session).
+    slot->endings = {connect(context, &QObject::destroyed, this,
+                             [this, sessionId, participant] {
+                                 unregisterRunParticipant(sessionId, participant);
+                             }),
+                     connect(window, &QObject::destroyed, this, [this, sessionId, participant] {
+                         unregisterRunParticipant(sessionId, participant);
+                     })};
+    registered.append(slot);
+    return true;
+}
+
+void SWMMVis::unregisterRunParticipant(const QUuid &sessionId,
+                                       OpenSWMM::Sdk::IRunParticipant *participant)
+{
+    const auto found = mRunParticipants.find(sessionId);
+    if (found == mRunParticipants.end())
+        return;
+    auto &registered = found.value();
+    for (qsizetype i = 0; i < registered.size(); ++i) {
+        if (registered[i]->participant != participant)
+            continue;
+        const auto slot = registered.takeAt(i);
+        for (const auto &ending : std::as_const(slot->endings))
+            disconnect(ending);
+        // Waits for a call in progress on a run thread; no call follows.
+        std::lock_guard<std::mutex> lock(slot->mutex);
+        slot->active = false;
+        break;
+    }
+    if (registered.isEmpty())
+        mRunParticipants.erase(found);
+}
+
 QUuid SWMMVis::startModelRun(const OpenSWMM::Sdk::RunRequest &request, QString *error)
 {
     const QUuid &sessionId = request.sessionId;
@@ -11463,6 +11546,16 @@ void SWMMVis::runSimulationForGeneration(const QUuid &requestedSessionId,
             jobId, instanceName, componentRequest, this))
         : new SimulationRunner(jobId, instanceName, runInpPath, rptPath, outPath, engineVer, this);
     runner->setProperty("extensionRunAttemptId", operationId);
+    // Extension run participants (IRunParticipants) are called only by a run in this process.
+    if (const auto registered = mRunParticipants.value(pw->extensionSessionId());
+        !registered.isEmpty()) {
+        if (const auto reason = outOfProcessRunReason(pw); reason.isEmpty())
+            runner->setRunParticipants(registered, operationId);
+        else
+            onLogMessage(
+                tr("Run participants were not called for %1: %2.").arg(instanceName, reason),
+                OpenSWMMVisLogMessage::Warning);
+    }
     mActiveRunners.insert(jobId, runner);
     transferredToRunner = true;
     // Live rendering off: the run pulls no per-tick results, leaving the time to the engine.

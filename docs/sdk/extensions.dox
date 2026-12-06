@@ -53,6 +53,7 @@
  * sdk/IResultsReader.hpp | SDK 1.13 independent cursors reading 1D and 2D results files on any thread.
  * sdk/IResultsAttachment.hpp | SDK 1.13 attaching a saved results file to a model's map.
  * sdk/IProcessNetworkSettings.hpp | SDK 1.13 offline switch and proxy for a child process, as plain values.
+ * sdk/IRunParticipants.hpp | SDK 1.13 extension code called on a native run's thread around its steps.
  * sdk/ITimeSeriesLayers.hpp | SDK 1.6 cancellable file-backed native observation import and bounded collection queries.
  * sdk/IProgress.hpp | SDK 1.7 scoped shared-status progress for asynchronous extension operations.
  * sdk/IPreviewLayers.hpp | SDK 1.8 native preview-layer attachment and feature-order FIDs for selection sync.
@@ -1752,6 +1753,53 @@
  * and finds the largest link flow on a runJob() worker with its own cursor, which
  * also names the variable.
  *
+ * @subsection sdk_run_participants SDK 1.13 run participants
+ *
+ * Discover OpenSWMM::Sdk::IRunParticipants through ExtensionHost::lifetime(). On
+ * the GUI thread, registerRunParticipant() adds an IRunParticipant to every native
+ * run of an open model session. The registration lasts until
+ * unregisterRunParticipant(), the destruction of the context object given with it,
+ * the close of the session or the extension's stop. A run takes the registrations
+ * its session has when it starts.
+ *
+ * Each run calls a participant on the run's own thread:
+ * - prepare() once the engine is initialized and before it starts. False, with a
+ *   reason, or an exception fails the run before its first step.
+ * - beforeStep() before a physical step, with its start time and proposed length,
+ *   and afterStep() after that step, with its end time and actual length. With a
+ *   minimum interval, the participant is called before the first step and then
+ *   before the first step at least that many simulated seconds after its previous
+ *   call; 0 calls it at every step.
+ * - finish() when the run ends, with Succeeded, Failed or Cancelled, while the
+ *   engine is still open for reads. finish() follows every prepare() that returned
+ *   true.
+ *
+ * RunStep carries the borrowed engine handle, valid only during the call, the
+ * simulated seconds since the run's start, the step length and the run's
+ * IActivityEvents operation identity. Use only the engine's public C API on the
+ * handle: reads, and the runtime setters the engine allows in step callbacks, such
+ * as swmm_forcing_node_lat_inflow(). Never step, end, close or destroy the engine,
+ * keep the handle, or call the SDK or a widget there; post GUI work with
+ * QMetaObject::invokeMethod(context, …, Qt::QueuedConnection). A run waits for its
+ * participants, so keep the calls short.
+ *
+ * An exception from any call fails the run with "Run participant <extension id>:
+ * <message>", which Simulation Status shows and IActivityEvents delivers as the
+ * operation's error. No further step calls are made, and finish() is called with
+ * Failed. A crash in a participant ends the run and may end the application.
+ * Ending a registration waits for a call in progress; no call follows.
+ *
+ * Registration is refused, with its reason, for a null participant or context, a
+ * context on another thread, a session that is not open, a negative or non-finite
+ * interval, a participant already registered for the session, and a model that does
+ * not run in this process: the legacy SWMM 5 engine and component runs use child
+ * processes. A later run of such a model calls no participants and says so in
+ * Output.
+ *
+ * The installed examples/extensions/participants consumer registers an idle step
+ * counter for every ready model; at the end of each run it posts the count to the
+ * GUI thread, which writes it to the extension's Output.
+ *
  * @section sdk_current_scope Current contract and remaining qualification
  *
  * This reference describes the interfaces implemented in this source tree.
@@ -1803,8 +1851,10 @@
  * output files; see @ref sdk_model_runs. It adds IResultsReader and
  * IResultsAttachment for reading results files and attaching them to the map; see
  * @ref sdk_results_reader. It adds IProcessNetworkSettings for the offline switch
- * and proxy a child process should use; see @ref sdk_services. Plugins built
- * against SDK 1.12 and earlier load unchanged.
+ * and proxy a child process should use; see @ref sdk_services. It adds
+ * IRunParticipants for extension code called on a native run's thread around its
+ * steps; see @ref sdk_run_participants. Plugins built against SDK 1.12 and earlier
+ * load unchanged.
  *
  * The current openswmm.gui.data consumer requires the newer typed capabilities;
  * its catalog review/adoption rules are documented in @ref sdk_data_invalidation.

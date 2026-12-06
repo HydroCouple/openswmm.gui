@@ -19,6 +19,7 @@
 #include <sdk/IModelRuns.hpp>
 #include <sdk/IResultsAttachment.hpp>
 #include <sdk/IResultsReader.hpp>
+#include <sdk/IRunParticipants.hpp>
 #include <sdk/IViewControls.hpp>
 #include <openswmm/engine/openswmm_engine.h>
 #include <openswmm/engine/openswmm_links.h>
@@ -54,6 +55,7 @@
 #include <QPluginLoader>
 #include <QLibrary>
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <memory>
 #include <stdexcept>
@@ -1619,15 +1621,20 @@ private:
                                     event.process.cancelRequested && event.process.progress < 1. &&
                                     artifacts.complete &&
                                     !events->activityControls->cancelOperation(longId, &error);
-                                exerciseResults(host, instance, checks, events, liveOutput,
-                                                [host, done](QJsonObject checks) mutable {
-                                                    exerciseRunsConsumer(
-                                                        host, checks,
-                                                        [host, done](QJsonObject checks) mutable {
-                                                            exerciseResultsConsumer(
-                                                                host, checks, std::move(done));
-                                                        });
-                                                });
+                                exerciseResults(
+                                    host, instance, checks, events, liveOutput,
+                                    [host, events, done](QJsonObject checks) mutable {
+                                        exerciseParticipants(
+                                            host, checks, events,
+                                            [host, done](QJsonObject checks) mutable {
+                                                exerciseRunsConsumer(
+                                                    host, checks,
+                                                    [host, done](QJsonObject checks) mutable {
+                                                        exerciseResultsConsumer(host, checks,
+                                                                                std::move(done));
+                                                    });
+                                            });
+                                    });
                             });
                     });
             });
@@ -1738,6 +1745,81 @@ private:
             checks["resultsCursorOnJobWorker"] = false;
             done(checks);
         }
+    }
+    /** @brief R4: run participants through the SDK in the real application.
+     * @param[in] host Conformance SDK host.
+     * @param[in] checks Current owning assertion results.
+     * @param[in] events Shared activity source.
+     * @param[in] done GUI-thread continuation receiving the augmented results.
+     * @note A counting participant registered for the primary session must be prepared once,
+     * called around every step in pairs and finished with Succeeded by a run started through
+     * IModelRuns. Registrations for an unknown session and of the same participant twice are
+     * refused with text; after unregistering, it can be registered again. */
+    static void exerciseParticipants(ExtensionHost *host, QJsonObject checks,
+                                     const std::shared_ptr<EventConformance> &events,
+                                     std::function<void(QJsonObject)> done)
+    {
+        auto *participants = qobject_cast<IRunParticipants *>(host->lifetime());
+        auto *runs = qobject_cast<IModelRuns *>(host->lifetime());
+        checks["runParticipantsAvailable"] = bool(participants);
+        if (!participants || !runs) {
+            done(checks);
+            return;
+        }
+        struct Counter final : IRunParticipant {
+            std::atomic<int> prepares{0}, befores{0}, afters{0}, finishes{0}, outcome{0};
+            bool prepare(const RunStep &step, QString *) override
+            {
+                ++prepares;
+                return step.engine != nullptr;
+            }
+            void beforeStep(const RunStep &) override { ++befores; }
+            void afterStep(const RunStep &) override { ++afters; }
+            void finish(const RunStep &, ProcessPhase phase) override
+            {
+                outcome = int(phase);
+                ++finishes;
+            }
+        };
+        auto counter = std::make_shared<Counter>();
+        auto *context = new QObject(host->lifetime());
+        const auto session = events->primarySession;
+        QString error;
+        checks["runParticipantsUnknownSessionRefused"] =
+            !participants->registerRunParticipant(QUuid::createUuid(), counter.get(), context, 0.,
+                                                  &error) &&
+            !error.isEmpty();
+        const bool registered =
+            participants->registerRunParticipant(session, counter.get(), context, 0., &error);
+        checks["runParticipantsDuplicateRefused"] =
+            registered &&
+            !participants->registerRunParticipant(session, counter.get(), context, 0., &error) &&
+            !error.isEmpty();
+        RunRequest request;
+        request.sessionId = session;
+        request.loadGeneration = sessionState(*events, session).loadGeneration;
+        request.outputDirectory = QFileInfo(qEnvironmentVariable("SDK_MODEL_REPORT"))
+                                      .absoluteDir()
+                                      .filePath("r4-participants");
+        request.label = "R4 participants run";
+        request.attachResults = false;
+        QStringList dialogs;
+        const auto id = registered ? startWithoutDialogs(runs, request, &error, dialogs) : QUuid();
+        whenFinished(host, runs, events, id, [=](ActivityEvent event, RunArtifacts, bool) mutable {
+            checks["runParticipantsCalledByRun"] =
+                !id.isNull() && dialogs.isEmpty() &&
+                event.process.phase == ProcessPhase::Succeeded && counter->prepares == 1 &&
+                counter->befores > 0 && counter->befores == counter->afters &&
+                counter->finishes == 1 && counter->outcome == int(ProcessPhase::Succeeded);
+            participants->unregisterRunParticipant(session, counter.get());
+            QString error;
+            const bool again =
+                participants->registerRunParticipant(session, counter.get(), context, 0., &error);
+            checks["runParticipantsUnregisterEndsRegistration"] = again;
+            participants->unregisterRunParticipant(session, counter.get());
+            delete context;
+            done(checks);
+        });
     }
     /** @brief Drive the installed-SDK runs example: a non-interactive snapshot run and its files.
      * @param[in] host Conformance SDK host.

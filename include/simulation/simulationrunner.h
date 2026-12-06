@@ -12,11 +12,13 @@
 #define SIMULATIONRUNNER_H
 
 #include "io/mesh2dlivevariables.h"
+#include "simulation/runparticipantslot.h"
 #include <QDateTime>
 #include <QFuture>
 #include <QObject>
 #include <QString>
 #include <QStringList>
+#include <QUuid>
 #include <QVector>
 #include <atomic>
 #include <memory>
@@ -99,6 +101,18 @@ public:
     void setLiveResultsEnabled(bool on) { m_liveResults.store(on); }
     /** @return Whether the step loop pulls live results each tick (initially true). */
     bool liveResultsEnabled() const { return m_liveResults.load(); }
+    /**
+     * @brief Call extension run participants (IRunParticipants) in a native run.
+     * @param[in] participants The session's registrations; a version 5.x run ignores them.
+     * @param[in] operationId The run's IActivityEvents operation, passed in RunStep.
+     * @pre Called on the GUI thread before start().
+     */
+    void setRunParticipants(openswmmvis::simulation::RunParticipantSlots participants,
+                            const QUuid &operationId)
+    {
+        m_participants = std::move(participants);
+        m_participantOperation = operationId;
+    }
 
     /**
      * @brief Read the request correlation ID.
@@ -454,6 +468,8 @@ private:
     bool m_started = false;
     QFuture<void> m_workerFuture;
     std::unique_ptr<RunPathLease> m_pathLease;
+    openswmmvis::simulation::RunParticipantSlots m_participants;
+    QUuid m_participantOperation;
 
     std::atomic<bool> m_cancel{false};
     std::atomic<bool> m_paused{false};

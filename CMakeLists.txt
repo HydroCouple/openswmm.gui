@@ -725,6 +725,7 @@ set(
         # ── Simulation ───────────────────────────────────────────────────────
         include/simulation/runpathresolver.h
         include/simulation/simulationrunner.h
+        include/simulation/runparticipantslot.h
         include/simulation/checkpointmodel.h
         include/simulation/runpathlease.h
         include/ui/dialogs/checkpointsdialog.h

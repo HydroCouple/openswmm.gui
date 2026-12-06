@@ -738,6 +738,31 @@ std::unique_ptr<IResultsCursor> GuiExtensionHost::openResults(const QString &pat
     }
     return mBridge.openResults(path, error);
 }
+bool GuiExtensionHost::registerRunParticipant(const QUuid &sessionId, IRunParticipant *participant,
+                                              QObject *context, double minSimInterval,
+                                              QString *error)
+{
+    if (error)
+        error->clear();
+    if (QThread::currentThread() != thread() || mStopping || !mBridge.registerRunParticipant) {
+        if (error)
+            *error = QStringLiteral("The application's run participants are unavailable.");
+        return false;
+    }
+    if (!mBridge.registerRunParticipant(mId, sessionId, participant, context, minSimInterval,
+                                        error))
+        return false;
+    mRunParticipants.append({sessionId, participant});
+    return true;
+}
+void GuiExtensionHost::unregisterRunParticipant(const QUuid &sessionId,
+                                                IRunParticipant *participant)
+{
+    if (QThread::currentThread() != thread() || !mBridge.unregisterRunParticipant)
+        return;
+    mRunParticipants.removeAll({sessionId, participant});
+    mBridge.unregisterRunParticipant(sessionId, participant);
+}
 QUuid GuiExtensionHost::attachResults(const QUuid &sessionId, quint64 loadGeneration,
                                       const QString &path, QString *error)
 {
@@ -1253,6 +1278,10 @@ void GuiExtensionHost::prepareShutdown()
     if (!shutdownGuard)
         return;
     mStopping = true;
+    // A stopped extension is never called by a later run.
+    for (const auto &[sessionId, participant] : std::exchange(mRunParticipants, {}))
+        if (mBridge.unregisterRunParticipant)
+            mBridge.unregisterRunParticipant(sessionId, participant);
     const auto sharedIds = mSharedTabs.keys();
     for (const auto &id : sharedIds) {
         unregisterSharedRibbonTab(id);

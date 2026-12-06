@@ -3312,6 +3312,19 @@ target_compile_definitions(test_extensionmodelruns PRIVATE
     SDK_MODEL_RUNS_2D_FIXTURE_PATH="${PROJECT_SOURCE_DIR}/examples/swashes_ritter_dry_dam_break/2d_explicit.inp")
 swmmvis_link_full_app_deps(test_extensionmodelruns)
 
+# R4 run participants (IRunParticipants): forcing through a participant, a throwing participant,
+# a refused prepare, the idle overhead, refusals, a context destroyed mid-run, the interval.
+add_swmmvis_gui_test(test_extensionrunparticipants
+    test_extensionrunparticipants.cpp
+    ${SWMMVIS_TEST_SOURCES}
+    ${SWMMVIS_TEST_EXTRA_SOURCES}
+    ${CMAKE_SOURCE_DIR}/resources/swmmvis.qrc
+)
+target_compile_definitions(test_extensionrunparticipants PRIVATE
+    SDK_RUN_PARTICIPANTS_VERIFICATION_DIRECTORY="${PROJECT_SOURCE_DIR}/tests/verification/extension_engine_run_results_2026-12/r4/native"
+    SDK_RUN_PARTICIPANTS_FIXTURE_PATH="${PROJECT_SOURCE_DIR}/tests/extensions/data/model.inp")
+swmmvis_link_full_app_deps(test_extensionrunparticipants)
+
 # R3 results cursors (IResultsReader) and attached files (IResultsAttachment): 1D series against
 # the time-series panel, 2D frames against the map, a worker cursor during playback.
 add_swmmvis_gui_test(test_extensionresultsreader

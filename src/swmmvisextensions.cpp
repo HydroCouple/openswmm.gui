@@ -277,6 +277,16 @@ void SWMMVis::initializeExtensions()
             bridge.openResults = [](const QString &path, QString *error) {
                 return openswmmvis::openResultsCursor(path, error);
             };
+            bridge.registerRunParticipant = [this](const QString &pluginId, const QUuid &sessionId,
+                                                   IRunParticipant *participant, QObject *context,
+                                                   double interval, QString *error) {
+                return registerRunParticipant(pluginId, sessionId, participant, context, interval,
+                                              error);
+            };
+            bridge.unregisterRunParticipant = [this](const QUuid &sessionId,
+                                                     IRunParticipant *participant) {
+                unregisterRunParticipant(sessionId, participant);
+            };
             bridge.attachResults = [this](const QUuid &sessionId, quint64 loadGeneration,
                                           const QString &path, QString *error) {
                 return attachResultsFile(sessionId, loadGeneration, path, error);
