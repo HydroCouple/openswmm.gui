@@ -153,6 +153,18 @@ add_test(NAME test_gui_extension_engine_sdk COMMAND "${CMAKE_COMMAND}"
     -P "${CMAKE_CURRENT_SOURCE_DIR}/run_engine_sdk_test.cmake")
 set_tests_properties(test_gui_extension_engine_sdk PROPERTIES LABELS "gui;sdk;integration"
     TIMEOUT 300)
+# The SDK alone (SWMMVIS_SDK_ONLY), as a plugin repository's CI builds it, against the same engine
+# package: its install must carry the engine component with the application's engine ABI tag.
+add_test(NAME test_gui_extension_sdk_only_engine COMMAND "${CMAKE_COMMAND}"
+    "-DSOURCE_DIR=${PROJECT_SOURCE_DIR}" "-DCONFIG=$<CONFIG>"
+    "-DWORK=${CMAKE_CURRENT_BINARY_DIR}/sdk_only_engine"
+    "-DEVIDENCE=${PROJECT_SOURCE_DIR}/tests/verification/extension_sdk_only_engine_2026-12"
+    "-DQT_PREFIX=${_sdk_qt_prefix}" "-DENGINE_DIR=${OPENSWMMENGINE_INSTALL_DIR}"
+    "-DAPP_MANIFEST=${OpenSWMMVisSdk_MANIFEST}" "-DGENERATOR=${CMAKE_GENERATOR}"
+    "-DCXX_COMPILER=${CMAKE_CXX_COMPILER}" "-DOSX_ARCHITECTURES=${_sdk_osx_architectures}"
+    -P "${CMAKE_CURRENT_SOURCE_DIR}/run_sdk_only_engine_test.cmake")
+set_tests_properties(test_gui_extension_sdk_only_engine PROPERTIES LABELS "gui;sdk;integration"
+    TIMEOUT 300)
 # The runs example built from the installed SDK alone, then run in the real application with the
 # conformance plugin: a non-interactive snapshot run and the files it wrote.
 add_test(NAME test_gui_extension_runs_sdk COMMAND "${CMAKE_COMMAND}"

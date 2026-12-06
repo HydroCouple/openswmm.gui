@@ -20,6 +20,12 @@ project(
 option(SWMMVIS_SDK_ONLY "Configure only the public GUI extension SDK" OFF)
 if(SWMMVIS_SDK_ONLY)
     find_package(Qt6 REQUIRED COMPONENTS Core Gui Widgets Network)
+    # With an engine package, the SDK also carries its engine component (the engine's headers,
+    # link stub and ABI tag), which plugins built with REQUIRES_ENGINE_ABI need.
+    if(OPENSWMMENGINE_INSTALL_DIR)
+        list(PREPEND CMAKE_PREFIX_PATH "${OPENSWMMENGINE_INSTALL_DIR}")
+        find_package(OpenSWMMEngine CONFIG REQUIRED)
+    endif()
     include(cmake/GuiExtensionSdk.cmake)
     return()
 endif()
