@@ -325,6 +325,31 @@ private slots:
         QCOMPARE(restored.toJson(), good);
     }
     /**
+     * @brief Verify a section saved with the old one-dropdown axis preset loads as the format
+     * rows, and a valid custom spec, which used to win over the preset, loads as Custom.
+     */
+    void savedLegacyAxisPresetLoadsAsFormatRows()
+    {
+        const QJsonObject legacy{{"version", 1},
+                                 {"values", QJsonObject{{"xAxisNumberFormat", 6},
+                                                        {"xLabelFormat", ""},
+                                                        {"yAxisNumberFormat", 2},
+                                                        {"yLabelFormat", "%.1f m"}}}};
+        MeshProfilePlotOptions restored;
+        QString error;
+        QVERIFY2(restored.fromJson(legacy, &error), qPrintable(error));
+        QCOMPARE(restored.xLabelFormatMode(), MeshProfilePlotOptions::SignificantFigures);
+        QCOMPARE(restored.xLabelPrecision(), 3);
+        QCOMPARE(restored.yLabelFormatMode(), MeshProfilePlotOptions::Custom);
+        QCOMPARE(restored.yLabelPrecision(), 2);
+        QCOMPARE(restored.yFormat().format(12.345), QStringLiteral("12.3 m"));
+        // The rows themselves round-trip.
+        MeshProfilePlotOptions copy;
+        QVERIFY(copy.fromJson(restored.toJson(), &error));
+        QCOMPARE(copy.toJson(), restored.toJson());
+        QVERIFY(!restored.toJson()["values"].toObject().contains("xAxisNumberFormat"));
+    }
+    /**
      * @brief Verify unavailable source series remain editable with stable identity and
      * independent opacity.
      * @note Two missing-source editor rows show unavailable, accessible opacity control labels

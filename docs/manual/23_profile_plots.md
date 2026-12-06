@@ -236,7 +236,7 @@ Selected controls worth knowing:
 | Connectivity | **Show branch stubs**, **Show node roses** |
 | Flooding | Wedge **radius**, **sweep angle** and **color** |
 | Theming | Fill and outline colors per node type and per link type; the virtual-junction pen; soil and bedding fills; a pen per result line and a brush per result fill |
-| Axes | **X** and **Y number format** — decimals, significant figures, scientific, engineering or thousands-separated, with a digit count, or an explicit format string |
+| Axes | Per axis **Number format** (General (%g), Decimals, Significant figures, Scientific, Engineering, Thousands separators or Custom), **Decimals** (0–10) and **Custom format** (a printf format such as `%.2f`, picked from a list or typed) |
 | Legend | **Visible**, **Position** (four corners), **Font**, **Opacity**, **Offset** |
 | Time label | **Visible**, **Position**, **Color**, **Font**, **Format** (default `dd-MMM-yyyy HH:mm:ss`), **Offset** |
 

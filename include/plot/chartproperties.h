@@ -39,45 +39,28 @@ namespace openswmmvis::plot
 class ChartProperties : public QObject
 {
     Q_OBJECT
+    // Number-format rows (ui::NumberFormatPropertyDelegate): format combo, decimals spin box,
+    // editable printf combo. Their enum type is written unqualified in Q_PROPERTY: Qt resolves
+    // a "ChartProperties::" scope by class name, which misses this namespaced class, and the
+    // grid then shows a plain value instead of a choice.
+    Q_CLASSINFO("numberFormatModes", "xLabelFormatMode yLabelFormatMode statisticsFormatMode")
+    Q_CLASSINFO("numberFormatDigits", "xLabelPrecision yLabelPrecision statisticsPrecision")
+    Q_CLASSINFO("numberFormatSpecs", "xLabelFormat yLabelFormat statisticsFormat")
 
 public:
-    /*! \brief Axis label number mode; values mirror
+    /*! \brief Axis label number format; values mirror
      *  openswmmvis::plot::NumberFormatMode (0=Decimals, 1=SignificantFigures,
-     *  2=Scientific, 3=Engineering, 4=Thousands). */
+     *  2=Scientific, 3=Engineering, 4=Thousands, 5=General, 6=Custom). */
     enum LabelFormatMode {
         Decimals = 0,
         SignificantFigures = 1,
         Scientific = 2,
         Engineering = 3,
-        Thousands = 4
+        Thousands = 4,
+        General = 5,
+        Custom = 6
     };
     Q_ENUM(LabelFormatMode)
-
-    /*! Combined number format offered as ONE dropdown, replacing a mode enum
-     *  plus a free integer count. Mirrors openswmmvis::plot::
-     *  AxisNumberFormatPreset value-for-value; QPropertyModel needs the
-     *  enumerator list on the declaring class and labels each row with the
-     *  enumerator name. numberformat.h owns the mapping to mode + digits. */
-    enum AxisNumberFormat {
-        Integer = 0,
-        Decimals1 = 1,
-        Decimals2 = 2,
-        Decimals3 = 3,
-        Decimals4 = 4,
-        Decimals6 = 5,
-        SigFigs3 = 6,
-        SigFigs4 = 7,
-        SigFigs6 = 8,
-        Scientific2 = 9,
-        Scientific3 = 10,
-        Scientific4 = 11,
-        Engineering2 = 12,
-        Engineering3 = 13,
-        ThousandsInteger = 14,
-        Thousands1 = 15,
-        Thousands2 = 16
-    };
-    Q_ENUM(AxisNumberFormat)
 
     enum LegendPosition { Top = 0, Bottom, Left, Right };
     Q_ENUM(LegendPosition)
@@ -106,16 +89,22 @@ public:
     Q_PROPERTY(ChartProperties::LegendPosition legendPosition READ legendPosition WRITE
                    setLegendPosition NOTIFY legendPositionChanged)
 
-    Q_PROPERTY(ChartProperties::AxisNumberFormat xAxisNumberFormat READ xAxisNumberFormat WRITE
-                   setXAxisNumberFormat NOTIFY xAxisNumberFormatChanged)
+    Q_PROPERTY(LabelFormatMode xLabelFormatMode READ xLabelFormatMode WRITE setXLabelFormatMode
+                   NOTIFY xLabelFormatModeChanged)
+    Q_PROPERTY(int xLabelPrecision READ xLabelPrecision WRITE setXLabelPrecision NOTIFY
+                   xLabelPrecisionChanged)
     Q_PROPERTY(
         QString xLabelFormat READ xLabelFormat WRITE setXLabelFormat NOTIFY xLabelFormatChanged)
-    Q_PROPERTY(ChartProperties::AxisNumberFormat yAxisNumberFormat READ yAxisNumberFormat WRITE
-                   setYAxisNumberFormat NOTIFY yAxisNumberFormatChanged)
+    Q_PROPERTY(LabelFormatMode yLabelFormatMode READ yLabelFormatMode WRITE setYLabelFormatMode
+                   NOTIFY yLabelFormatModeChanged)
+    Q_PROPERTY(int yLabelPrecision READ yLabelPrecision WRITE setYLabelPrecision NOTIFY
+                   yLabelPrecisionChanged)
     Q_PROPERTY(
         QString yLabelFormat READ yLabelFormat WRITE setYLabelFormat NOTIFY yLabelFormatChanged)
-    Q_PROPERTY(ChartProperties::AxisNumberFormat statisticsFormatPreset READ statisticsFormatPreset
-                   WRITE setStatisticsFormatPreset NOTIFY statisticsFormatPresetChanged)
+    Q_PROPERTY(LabelFormatMode statisticsFormatMode READ statisticsFormatMode WRITE
+                   setStatisticsFormatMode NOTIFY statisticsFormatModeChanged)
+    Q_PROPERTY(int statisticsPrecision READ statisticsPrecision WRITE setStatisticsPrecision NOTIFY
+                   statisticsPrecisionChanged)
     Q_PROPERTY(QString statisticsFormat READ statisticsFormat WRITE setStatisticsFormat NOTIFY
                    statisticsFormatChanged)
 
@@ -223,23 +212,6 @@ public:
      * @return Live legend alignment mapped to Top/Bottom/Left/Right; unknown alignments map Top, and an absent chart uses the last cached position.
      */
     LegendPosition legendPosition() const;
-
-    /*! Combined format per axis, derived from the mode + digit count that
-     *  remain the internal representation.
-     * @brief Represent the cached X-axis mode/precision as a combined preset.
-     * @return Closest matching preset via presetForNumberFormat(); custom overrides are ignored by this approximation.
-     */
-    AxisNumberFormat xAxisNumberFormat() const;
-    /**
-     * @brief Represent the cached Y-axis mode/precision as a combined preset.
-     * @return Closest matching preset via presetForNumberFormat(); custom overrides are ignored by this approximation.
-     */
-    AxisNumberFormat yAxisNumberFormat() const;
-    /**
-     * @brief Represent the cached statistics mode/precision as a combined preset.
-     * @return Closest matching preset via presetForNumberFormat(); custom overrides are ignored by this approximation.
-     */
-    AxisNumberFormat statisticsFormatPreset() const;
 
     /**
      * @brief Inspect the X-axis format cache.
@@ -390,81 +362,63 @@ public slots:
     void setLegendPosition(ChartProperties::LegendPosition position);
 
     /**
-     * @brief Apply a combined x preset through the separate mode/count setters.
-     * @param[in] f Preset value; out-of-range input falls back to two decimals.
-     * @note Custom printf text is retained and can still override the preset. Changed mode and count may each emit their own notifications; this is not a single batched update.
-     */
-    void setXAxisNumberFormat(ChartProperties::AxisNumberFormat f);
-    /**
-     * @brief Apply a combined y preset through the separate mode/count setters.
-     * @param[in] f Preset value; out-of-range input falls back to two decimals.
-     * @note Custom printf text is retained and can still override the preset. Changed mode and count may each emit their own notifications; this is not a single batched update.
-     */
-    void setYAxisNumberFormat(ChartProperties::AxisNumberFormat f);
-    /**
-     * @brief Apply a combined statistics preset through the separate mode/count setters.
-     * @param[in] f Preset value; out-of-range input falls back to two decimals.
-     * @note Custom printf text is retained and can still override the preset. Changed mode and count may each emit their own notifications; this is not a single batched update.
-     */
-    void setStatisticsFormatPreset(ChartProperties::AxisNumberFormat f);
-    /**
      * @brief Store the x numeric-format family.
      * @param[in] mode Raw enum value, copied without enum validation; equality is a no-op.
-     * @note Reapplies numeric X/Y axis formats, then emits mode and combined-preset notifications.
+     * @note Reapplies numeric X/Y axis formats, then emits the mode notification.
      */
     void setXLabelFormatMode(ChartProperties::LabelFormatMode mode);
     /**
      * @brief Store x numeric precision.
      * @param[in] count Requested digits, clamped to [0,10]; equality after clamping is a no-op. SignificantFigures renders at least one digit.
-     * @note Reapplies numeric axis formats, then emits precision and combined-preset notifications.
+     * @note Reapplies numeric axis formats, then emits the precision notification.
      */
     void setXLabelPrecision(int count);
     /**
      * @brief Store a x optional custom printf override.
-     * @param[in] spec Verbatim text; empty/invalid strings fall back to mode/count at formatting time, with no edit rejection. Equality is a no-op.
-     * @note Reapplies numeric formats and emits the custom-format signal, without combined-preset notification.
+     * @param[in] spec Verbatim text, read in Custom mode; empty/invalid strings render as %g, with no edit rejection. Equality is a no-op.
+     * @note Reapplies numeric formats and emits the custom-format signal.
      */
     void setXLabelFormat(const QString &spec);
     /**
      * @brief Store the y numeric-format family.
      * @param[in] mode Raw enum value, copied without enum validation; equality is a no-op.
-     * @note Reapplies numeric X/Y axis formats, then emits mode and combined-preset notifications.
+     * @note Reapplies numeric X/Y axis formats, then emits the mode notification.
      */
     void setYLabelFormatMode(ChartProperties::LabelFormatMode mode);
     /**
      * @brief Store y numeric precision.
      * @param[in] count Requested digits, clamped to [0,10]; equality after clamping is a no-op. SignificantFigures renders at least one digit.
-     * @note Reapplies numeric axis formats, then emits precision and combined-preset notifications.
+     * @note Reapplies numeric axis formats, then emits the precision notification.
      */
     void setYLabelPrecision(int count);
     /**
      * @brief Store a y optional custom printf override.
-     * @param[in] spec Verbatim text; empty/invalid strings fall back to mode/count at formatting time, with no edit rejection. Equality is a no-op.
-     * @note Reapplies numeric formats and emits the custom-format signal, without combined-preset notification.
+     * @param[in] spec Verbatim text, read in Custom mode; empty/invalid strings render as %g, with no edit rejection. Equality is a no-op.
+     * @note Reapplies numeric formats and emits the custom-format signal.
      */
     void setYLabelFormat(const QString &spec);
     /**
      * @brief Store the statistics numeric-format family.
      * @param[in] mode Raw enum value, copied without enum validation; equality is a no-op.
-     * @note Emits statisticsFormatModeChanged() then statisticsFormatPresetChanged(); no chart axis changes occur.
+     * @note Emits statisticsFormatModeChanged(); no chart axis changes occur.
      */
     void setStatisticsFormatMode(ChartProperties::LabelFormatMode mode);
     /**
      * @brief Store statistics numeric precision.
      * @param[in] count Requested digits, clamped to [0,10]; equality after clamping is a no-op. SignificantFigures renders at least one digit.
-     * @note Emits statisticsPrecisionChanged() then statisticsFormatPresetChanged(); no axes are modified.
+     * @note Emits statisticsPrecisionChanged(); no axes are modified.
      */
     void setStatisticsPrecision(int count);
     /**
      * @brief Store a statistics optional custom printf override.
-     * @param[in] spec Verbatim text; empty/invalid strings fall back to mode/count at formatting time, with no edit rejection. Equality is a no-op.
-     * @note Emits statisticsFormatChanged() only; custom text is independent of the combined preset.
+     * @param[in] spec Verbatim text, read in Custom mode; empty/invalid strings render as %g, with no edit rejection. Equality is a no-op.
+     * @note Emits statisticsFormatChanged() only; the text is read in Custom mode.
      */
     void setStatisticsFormat(const QString &spec);
     /**
      * @brief Replace the three statistics-format fields together.
      * @param[in] format Raw mode/custom copied verbatim and count clamped to [0,10].
-     * @note Emits each changed mode/precision/custom signal after all fields have been set, but does not emit statisticsFormatPresetChanged(). No persistence or chart mutation occurs.
+     * @note Emits each changed mode/precision/custom signal after all fields have been set. No persistence or chart mutation occurs.
      */
     void setStatisticsNumberFormat(const NumberFormat &format);
 
@@ -580,23 +534,6 @@ signals:
      * @param[in] value Value emitted by the matching setter; see its contract for normalization, affected axes and equality behavior. No external chart edits are monitored automatically.
      */
     void statisticsPrecisionChanged(int value);
-    // Fired alongside the mode/precision signals above, so the combined
-    // property notifies no matter which path changed the underlying pair.
-    /**
-     * @brief Notify the corresponding property adapter edit.
-     * @param[in] value Value emitted by the matching setter; see its contract for normalization, affected axes and equality behavior. No external chart edits are monitored automatically.
-     */
-    void xAxisNumberFormatChanged(ChartProperties::AxisNumberFormat value);
-    /**
-     * @brief Notify the corresponding property adapter edit.
-     * @param[in] value Value emitted by the matching setter; see its contract for normalization, affected axes and equality behavior. No external chart edits are monitored automatically.
-     */
-    void yAxisNumberFormatChanged(ChartProperties::AxisNumberFormat value);
-    /**
-     * @brief Notify the corresponding property adapter edit.
-     * @param[in] value Value emitted by the matching setter; see its contract for normalization, affected axes and equality behavior. No external chart edits are monitored automatically.
-     */
-    void statisticsFormatPresetChanged(ChartProperties::AxisNumberFormat value);
     /**
      * @brief Notify the corresponding property adapter edit.
      * @param[in] value Value emitted by the matching setter; see its contract for normalization, affected axes and equality behavior. No external chart edits are monitored automatically.
@@ -623,18 +560,18 @@ private:
     // Axis label number formats. Seeded from the global Preferences default
     // in the constructor; per-chart edits override them (cached because a
     // printf format string can't be reliably parsed back to mode+count).
-    LabelFormatMode m_xLabelMode = Decimals;
+    LabelFormatMode m_xLabelMode = General;
     int m_xLabelPrecision = 0;
-    QString m_xLabelFormatStr; // optional printf override; empty = use mode+precision
-    LabelFormatMode m_yLabelMode = Decimals;
+    QString m_xLabelFormatStr = kDefaultFormatSpec; // printf spec read in Custom mode
+    LabelFormatMode m_yLabelMode = General;
     int m_yLabelPrecision = 2;
-    QString m_yLabelFormatStr; // optional printf override; empty = use mode+precision
+    QString m_yLabelFormatStr = kDefaultFormatSpec; // printf spec read in Custom mode
 
     // Statistics summary value format. Exposed through the same properties
     // dialog so the stats panel does not need its own formatting controls.
-    LabelFormatMode m_statisticsMode = Decimals;
+    LabelFormatMode m_statisticsMode = General;
     int m_statisticsPrecision = 2;
-    QString m_statisticsFormatStr;
+    QString m_statisticsFormatStr = kDefaultFormatSpec;
 };
 
 } // namespace openswmmvis::plot

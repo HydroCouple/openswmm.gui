@@ -40,6 +40,11 @@ namespace openswmmvis::plot
 class SeriesStyleObject : public QObject
 {
     Q_OBJECT
+    // Number-format rows (ui::NumberFormatPropertyDelegate): format combo, decimals spin box,
+    // editable printf combo.
+    Q_CLASSINFO("numberFormatModes", "pointLabelFormatMode")
+    Q_CLASSINFO("numberFormatDigits", "pointLabelPrecision")
+    Q_CLASSINFO("numberFormatSpecs", "pointLabelFormat")
 
     // ---- Identity ----------------------------------------------------------
     Q_PROPERTY(QColor color READ color WRITE setColor NOTIFY colorChanged)
@@ -105,6 +110,11 @@ public:
     enum class LabelFormatModeQ : int {
         Decimals = static_cast<int>(NumberFormatMode::Decimals),
         SignificantFigures = static_cast<int>(NumberFormatMode::SignificantFigures),
+        Scientific = static_cast<int>(NumberFormatMode::Scientific),
+        Engineering = static_cast<int>(NumberFormatMode::Engineering),
+        Thousands = static_cast<int>(NumberFormatMode::Thousands),
+        General = static_cast<int>(NumberFormatMode::General),
+        Custom = static_cast<int>(NumberFormatMode::Custom),
     };
     Q_ENUM(LabelFormatModeQ)
 

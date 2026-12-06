@@ -1152,6 +1152,8 @@ add_swmmvis_gui_test(test_timeseries_edit_chart_view
     ${CMAKE_SOURCE_DIR}/src/plot/chartproperties.cpp
     ${CMAKE_SOURCE_DIR}/include/plot/chartproperties.h
     ${CMAKE_SOURCE_DIR}/src/ui/dialogs/chartpropertiesdialog.cpp
+    ${CMAKE_SOURCE_DIR}/src/ui/delegates/numberformatpropertydelegate.cpp
+    ${CMAKE_SOURCE_DIR}/include/ui/delegates/numberformatpropertydelegate.h
     ${CMAKE_SOURCE_DIR}/include/ui/dialogs/chartpropertiesdialog.h
     ${CMAKE_SOURCE_DIR}/src/plot/numberformat.cpp
     # Issue #11 — UtcTimeAxis: referenced by ChartProperties, ChartAxisFormatController,
@@ -1212,6 +1214,8 @@ add_swmmvis_gui_test(test_timeseries_editor_dialog
     ${CMAKE_SOURCE_DIR}/src/plot/chartproperties.cpp
     ${CMAKE_SOURCE_DIR}/include/plot/chartproperties.h
     ${CMAKE_SOURCE_DIR}/src/ui/dialogs/chartpropertiesdialog.cpp
+    ${CMAKE_SOURCE_DIR}/src/ui/delegates/numberformatpropertydelegate.cpp
+    ${CMAKE_SOURCE_DIR}/include/ui/delegates/numberformatpropertydelegate.h
     ${CMAKE_SOURCE_DIR}/include/ui/dialogs/chartpropertiesdialog.h
     ${CMAKE_SOURCE_DIR}/src/plot/numberformat.cpp
     # Issue #11 — UtcTimeAxis: referenced by ChartProperties, ChartAxisFormatController,
@@ -1276,6 +1280,8 @@ add_swmmvis_gui_test(test_objectbrowser_add_new_dispatch
     ${CMAKE_SOURCE_DIR}/src/plot/chartproperties.cpp
     ${CMAKE_SOURCE_DIR}/include/plot/chartproperties.h
     ${CMAKE_SOURCE_DIR}/src/ui/dialogs/chartpropertiesdialog.cpp
+    ${CMAKE_SOURCE_DIR}/src/ui/delegates/numberformatpropertydelegate.cpp
+    ${CMAKE_SOURCE_DIR}/include/ui/delegates/numberformatpropertydelegate.h
     ${CMAKE_SOURCE_DIR}/include/ui/dialogs/chartpropertiesdialog.h
     ${CMAKE_SOURCE_DIR}/src/plot/numberformat.cpp
     # Issue #11 — UtcTimeAxis: referenced by ChartProperties, ChartAxisFormatController,
@@ -1429,6 +1435,8 @@ add_swmmvis_gui_test(test_pattern_editor_dialog
     ${CMAKE_SOURCE_DIR}/src/plot/chartproperties.cpp
     ${CMAKE_SOURCE_DIR}/include/plot/chartproperties.h
     ${CMAKE_SOURCE_DIR}/src/ui/dialogs/chartpropertiesdialog.cpp
+    ${CMAKE_SOURCE_DIR}/src/ui/delegates/numberformatpropertydelegate.cpp
+    ${CMAKE_SOURCE_DIR}/include/ui/delegates/numberformatpropertydelegate.h
     ${CMAKE_SOURCE_DIR}/include/ui/dialogs/chartpropertiesdialog.h
     ${CMAKE_SOURCE_DIR}/src/plot/numberformat.cpp
     # Issue #11 — UtcTimeAxis: referenced by ChartProperties, ChartAxisFormatController,
@@ -1481,6 +1489,8 @@ add_swmmvis_gui_test(test_curve_editor_dialog
     ${CMAKE_SOURCE_DIR}/src/plot/chartproperties.cpp
     ${CMAKE_SOURCE_DIR}/include/plot/chartproperties.h
     ${CMAKE_SOURCE_DIR}/src/ui/dialogs/chartpropertiesdialog.cpp
+    ${CMAKE_SOURCE_DIR}/src/ui/delegates/numberformatpropertydelegate.cpp
+    ${CMAKE_SOURCE_DIR}/include/ui/delegates/numberformatpropertydelegate.h
     ${CMAKE_SOURCE_DIR}/include/ui/dialogs/chartpropertiesdialog.h
     ${CMAKE_SOURCE_DIR}/src/plot/numberformat.cpp
     # Issue #11 — UtcTimeAxis: referenced by ChartProperties, ChartAxisFormatController,
@@ -1517,6 +1527,8 @@ add_swmmvis_gui_test(test_transect_editor_dialog
     ${CMAKE_SOURCE_DIR}/src/ui/widgets/transectchartview.cpp
     ${CMAKE_SOURCE_DIR}/src/ui/dialogs/transectpropertybag.cpp
     ${CMAKE_SOURCE_DIR}/src/ui/dialogs/transecteditordialog.cpp
+    ${CMAKE_SOURCE_DIR}/src/ui/delegates/numberformatpropertydelegate.cpp
+    ${CMAKE_SOURCE_DIR}/include/ui/delegates/numberformatpropertydelegate.h
     ${CMAKE_SOURCE_DIR}/include/ui/editors/dataobjectdraftsession.h
     ${CMAKE_SOURCE_DIR}/src/ui/editors/dataobjectdraftsession.cpp
     ${CMAKE_SOURCE_DIR}/src/core/swmmidentifier.cpp
@@ -1703,8 +1715,16 @@ add_swmmvis_gui_test(test_comparisonplot_chartproperties
     test_comparisonplot_chartproperties.cpp
     ${CMAKE_SOURCE_DIR}/src/plot/chartproperties.cpp
     ${CMAKE_SOURCE_DIR}/src/ui/dialogs/chartpropertiesdialog.cpp
+    # Number format rows: format combo, decimals spin box, editable printf combo.
+    ${CMAKE_SOURCE_DIR}/src/ui/delegates/numberformatpropertydelegate.cpp
+    ${CMAKE_SOURCE_DIR}/include/ui/delegates/numberformatpropertydelegate.h
     ${CMAKE_SOURCE_DIR}/include/plot/chartproperties.h
     ${CMAKE_SOURCE_DIR}/include/ui/dialogs/chartpropertiesdialog.h
+    # The 1D and 2D profile options carry the same number-format rows.
+    ${CMAKE_SOURCE_DIR}/src/plot/profileplotoptions.cpp
+    ${CMAKE_SOURCE_DIR}/include/plot/profileplotoptions.h
+    ${CMAKE_SOURCE_DIR}/src/plot/meshprofileplotoptions.cpp
+    ${CMAKE_SOURCE_DIR}/include/plot/meshprofileplotoptions.h
     # ChartProperties reads axis defaults from PreferencesManager + NumberFormat.
     ${CMAKE_SOURCE_DIR}/src/core/preferencesmanager.cpp
     ${CMAKE_SOURCE_DIR}/include/core/preferencesmanager.h
@@ -1732,6 +1752,8 @@ add_swmmvis_gui_test(test_seriesstyleobject
     ${CMAKE_SOURCE_DIR}/include/plot/seriesstyle.h
     ${CMAKE_SOURCE_DIR}/include/plot/seriesstyleobject.h
     ${CMAKE_SOURCE_DIR}/include/ui/widgets/seriesstyleeditor.h
+    ${CMAKE_SOURCE_DIR}/src/ui/delegates/numberformatpropertydelegate.cpp
+    ${CMAKE_SOURCE_DIR}/include/ui/delegates/numberformatpropertydelegate.h
     # SeriesStyle label formatting uses NumberFormat::printfSpec().
     ${CMAKE_SOURCE_DIR}/src/plot/numberformat.cpp
     ${CMAKE_SOURCE_DIR}/include/plot/numberformat.h

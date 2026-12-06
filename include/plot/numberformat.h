@@ -21,6 +21,7 @@
 #define OPENSWMMVIS_PLOT_NUMBERFORMAT_H
 
 #include <QString>
+#include <QStringList>
 
 namespace openswmmvis::plot
 {
@@ -37,18 +38,29 @@ enum class NumberFormatMode {
     SignificantFigures = 1, ///< General: `count` significant figures ('g').
     Scientific = 2,         ///< 1.23e+04: `count` mantissa decimals ('e').
     Engineering = 3,        ///< 12.3e+03: exponent a multiple of 3, `count` mantissa decimals.
-    Thousands = 4           ///< 12,345.68: locale group separators, `count` decimals.
+    Thousands = 4,          ///< 12,345.68: locale group separators, `count` decimals.
+    General = 5,            ///< printf "%g"; `count` is not used.
+    Custom = 6              ///< `custom` printf spec; "%g" when it is not valid.
 };
+
+/*! \brief The printf spec General renders and Custom starts from. */
+inline const QString kDefaultFormatSpec = QStringLiteral("%g");
+
+/*! \brief The printf specs a format editor offers (it also takes typed input).
+ * @return kDefaultFormatSpec first, then fixed, scientific and %g variants; every entry passes
+ *         NumberFormat::hasValidCustom().
+ */
+[[nodiscard]] QStringList standardFormatSpecs();
 
 /*! \brief A mode + count describing how to render a double. */
 struct NumberFormat {
     NumberFormatMode mode = NumberFormatMode::Decimals;
     int count = 2; ///< Decimals (>=0) or sig figs (>=1).
 
-    /*! \brief Optional user-supplied printf spec (for example "%.2f", "%.1f m").
-     *  When it holds a single valid floating-point conversion (see
-     *  `hasValidCustom()`) it overrides `mode`/`count`; otherwise it is
-     *  ignored and `mode`/`count` apply. Empty by default. */
+    /*! \brief User-supplied printf spec (for example "%.2f", "%.1f m"), read only in
+     *  Custom mode and only when it holds a single valid floating-point conversion (see
+     *  `hasValidCustom()`); otherwise Custom renders "%g". Kept while another mode is
+     *  chosen. Empty by default. */
     QString custom;
 
     /*! \brief Effective, clamped digit count for the current mode.
@@ -57,7 +69,7 @@ struct NumberFormat {
     int effectiveCount() const noexcept;
 
     /*! \brief printf conversion the mode maps onto: 'f' (Decimals,
-     *  Thousands), 'g' (SignificantFigures), 'e' (Scientific, Engineering).
+     *  Thousands), 'g' (SignificantFigures, General, Custom), 'e' (Scientific, Engineering).
      * @return Lowercase printf conversion; an unknown mode falls back to f. Does not inspect custom.
      */
     char fmtChar() const noexcept;
@@ -69,77 +81,29 @@ struct NumberFormat {
      */
     bool hasValidCustom() const;
 
-    /*! \brief printf spec for `QValueAxis::setLabelFormat` — `custom` when
-     *  valid, else for example "%.2f" / "%.3g".
-     * @return A copy of the validated custom string or the mode conversion with effectiveCount() precision. No locale or unit conversion occurs.
+    /*! \brief printf spec for `QValueAxis::setLabelFormat`: "%g" for General, `custom` for
+     *  Custom (when valid, else "%g"), otherwise for example "%.2f" / "%.3g".
+     * @return The spec; digit modes use effectiveCount() precision. No locale or unit conversion occurs.
      */
     QString printfSpec() const;
 
     /*! \brief Format \a v for hand-drawn ticks, labels, tooltips, stats.
      * @param[in] v Value in the caller's display units; no physical conversion or finite-value filtering occurs.
-     * @return Formatted value. Thousands uses the current default QLocale; Engineering uses a signed exponent divisible by three and renormalizes rounding carries. Valid custom text overrides both.
+     * @return Formatted value. Thousands uses the current default QLocale; Engineering uses a signed exponent divisible by three and renormalizes rounding carries; General and Custom go through printf.
      */
     QString format(double v) const;
 };
 
-/*!
- * \brief The axis-format choices offered to the user, as one combined list.
+/*! \brief The format a saved combined-preset index stood for.
  *
- * A mode enum plus a free integer count is two controls that can express
- * nonsense (0 significant figures) and reads as an unlabeled number in a
- * property grid. These presets are the meaningful combinations, so every
- * chart offers one dropdown instead.
- *
- * The values are a stable wire format: they are persisted in QSettings and in
- * project files, so append new presets at the end and never renumber.
- *
- * Each Q_OBJECT that exposes this to the property grid mirrors it as its own
- * `Q_ENUM` (QPropertyModel resolves the enumerator list through the declaring
- * class's meta-object, and labels each entry with the enumerator's own name —
- * hence names that read as labels). The mapping to a real NumberFormat lives
- * here so those mirrors never drift apart.
+ *  Before 2026-12-05 every plot offered one preset list per axis and saved its index (2D
+ *  section display options). Files saved then still carry it: 0 integer, 1–5 decimals 1/2/3/4/6,
+ *  6–8 significant figures 3/4/6, 9–11 scientific 2/3/4, 12–13 engineering 2/3, 14–16 thousands
+ *  0/1/2.
+ * @param[in] preset Saved index; values outside [0,17) give two decimals.
+ * @return Independent NumberFormat with an empty custom spec.
  */
-enum AxisNumberFormatPreset {
-    Integer = 0,           ///< 12
-    Decimals1 = 1,         ///< 12.3
-    Decimals2 = 2,         ///< 12.35
-    Decimals3 = 3,         ///< 12.346
-    Decimals4 = 4,         ///< 12.3457
-    Decimals6 = 5,         ///< 12.345679
-    SigFigs3 = 6,          ///< 12.3
-    SigFigs4 = 7,          ///< 12.35
-    SigFigs6 = 8,          ///< 12.3457
-    Scientific2 = 9,       ///< 1.23e+01
-    Scientific3 = 10,      ///< 1.235e+01
-    Scientific4 = 11,      ///< 1.2346e+01
-    Engineering2 = 12,     ///< 12.35e+00 / 1.23e+03
-    Engineering3 = 13,     ///< 12.346e+00
-    ThousandsInteger = 14, ///< 12,346
-    Thousands1 = 15,       ///< 12,345.7
-    Thousands2 = 16        ///< 12,345.68
-};
-
-/*! \brief Number of presets; the valid range is [0, axisNumberFormatPresetCount). */
-inline constexpr int axisNumberFormatPresetCount = 17;
-
-/*! \brief The mode + count a preset stands for. Out-of-range input falls back
- *  to two decimals, which is the historic default.
- * @param[in] preset Persisted preset index; values outside [0,17) use Decimals2.
- * @return Independent NumberFormat with an empty custom override.
- */
-[[nodiscard]] NumberFormat numberFormatForPreset(int preset);
-
-/*! \brief The preset that best represents \a mode + \a count.
- *
- *  Used when migrating a stored mode/count pair, and when seeding a chart from
- *  the preferences default. A count with no exact preset snaps to the nearest
- *  one in the same mode, so an old "5 decimals" setting lands on Decimals6
- *  rather than silently becoming an integer.
- * @param[in] mode Formatting family to match; unknown families return Decimals2.
- * @param[in] count Requested digit count; expected within the supported integer arithmetic range. No initial clamping occurs.
- * @return Exact preset or nearest count in that family; equidistant choices use the later, larger-count preset.
- */
-[[nodiscard]] int presetForNumberFormat(NumberFormatMode mode, int count);
+[[nodiscard]] NumberFormat numberFormatForLegacyPreset(int preset);
 
 } // namespace openswmmvis::plot
 

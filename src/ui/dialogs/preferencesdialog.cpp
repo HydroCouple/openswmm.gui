@@ -15,6 +15,7 @@
 #include "ui/dialogs/dialoglayoutwatcher.h"
 
 #include "plot/numberformat.h"
+#include "ui/delegates/numberformatpropertydelegate.h"
 
 #include "ui/dialogs/objectdefaultspage.h"
 #include "ui/dialogs/simulationoptionsdialog.h"
@@ -1547,53 +1548,50 @@ QWidget *PreferencesDialog::buildPlotsPage()
     intro->setWordWrap(true);
     outer->addWidget(intro);
 
-    // Helper: build a "Number format" combo + "Precision" spin pair into a
-    // group box. Returns nothing — widgets are assigned to the members.
+    // The same three rows a plot's own properties show: the format, its digit count and the
+    // printf spec Custom reads.
     /**
-     * @brief Create a draft number-format preset group. Argument `title`: axis caption. Argument
-     * `formatCombo`: output pointer replaced with a new group-owned combo (prior pointed object is
-     * not deleted). Returns: new page-owned group; item data stores formatting presets.
+     * @brief Create one axis group. Argument `axis`: "X" or "Y", for the caption and the object
+     * names. Arguments `formatCombo`, `decimalsSpin`, `customCombo`: output pointers to the new
+     * group-owned widgets. Returns: new page-owned group.
      */
-    auto buildAxisGroup = [this, page](const QString &title, QComboBox *&formatCombo) {
-        auto *group = new QGroupBox(title, page);
+    auto buildAxisGroup = [page](const QString &axis, QComboBox *&formatCombo,
+                                 QSpinBox *&decimalsSpin, QComboBox *&customCombo) {
+        using openswmmvis::ui::NumberFormatPropertyDelegate;
+        auto *group = new QGroupBox(tr("%1 Axis").arg(axis), page);
         auto *f = new QFormLayout(group);
 
-        // One dropdown of meaningful combinations rather than a mode enum
-        // plus a free integer: "3" on its own said nothing about whether it
-        // meant decimals or significant figures, and allowed 0 sig figs.
         formatCombo = new QComboBox(group);
-        formatCombo->addItem(tr("12  (integer)"), openswmmvis::plot::Integer);
-        formatCombo->addItem(tr("12.3  (1 decimal)"), openswmmvis::plot::Decimals1);
-        formatCombo->addItem(tr("12.35  (2 decimals)"), openswmmvis::plot::Decimals2);
-        formatCombo->addItem(tr("12.346  (3 decimals)"), openswmmvis::plot::Decimals3);
-        formatCombo->addItem(tr("12.3457  (4 decimals)"), openswmmvis::plot::Decimals4);
-        formatCombo->addItem(tr("12.345679  (6 decimals)"), openswmmvis::plot::Decimals6);
-        formatCombo->addItem(tr("3 significant figures"), openswmmvis::plot::SigFigs3);
-        formatCombo->addItem(tr("4 significant figures"), openswmmvis::plot::SigFigs4);
-        formatCombo->addItem(tr("6 significant figures"), openswmmvis::plot::SigFigs6);
-        formatCombo->addItem(tr("1.23e+01  (scientific, 2 decimals)"),
-                             openswmmvis::plot::Scientific2);
-        formatCombo->addItem(tr("1.235e+01  (scientific, 3 decimals)"),
-                             openswmmvis::plot::Scientific3);
-        formatCombo->addItem(tr("1.2346e+01  (scientific, 4 decimals)"),
-                             openswmmvis::plot::Scientific4);
-        formatCombo->addItem(tr("12.35e+00  (engineering, 2 decimals)"),
-                             openswmmvis::plot::Engineering2);
-        formatCombo->addItem(tr("12.346e+00  (engineering, 3 decimals)"),
-                             openswmmvis::plot::Engineering3);
-        formatCombo->addItem(tr("12,346  (thousands, integer)"),
-                             openswmmvis::plot::ThousandsInteger);
-        formatCombo->addItem(tr("12,345.7  (thousands, 1 decimal)"), openswmmvis::plot::Thousands1);
-        formatCombo->addItem(tr("12,345.68  (thousands, 2 decimals)"),
-                             openswmmvis::plot::Thousands2);
+        formatCombo->setObjectName(QStringLiteral("plot%1FormatCombo").arg(axis));
+        for (int mode : NumberFormatPropertyDelegate::modeOrder())
+            formatCombo->addItem(NumberFormatPropertyDelegate::modeLabel(mode), mode);
         formatCombo->setToolTip(tr("Default number format for this axis on newly-opened plots. "
                                    "Each plot can override it in its own options."));
         f->addRow(tr("Number format"), formatCombo);
+
+        decimalsSpin = new QSpinBox(group);
+        decimalsSpin->setObjectName(QStringLiteral("plot%1DecimalsSpin").arg(axis));
+        decimalsSpin->setRange(0, NumberFormatPropertyDelegate::kMaxDigits);
+        decimalsSpin->setToolTip(tr("Digits after the point; significant figures for Significant "
+                                    "figures. General and Custom do not use it."));
+        f->addRow(tr("Decimals"), decimalsSpin);
+
+        customCombo = new QComboBox(group);
+        customCombo->setObjectName(QStringLiteral("plot%1CustomFormatCombo").arg(axis));
+        customCombo->setEditable(true);
+        customCombo->setInsertPolicy(QComboBox::NoInsert);
+        customCombo->addItems(openswmmvis::plot::standardFormatSpecs());
+        customCombo->setToolTip(tr("printf format used when Number format is Custom, for example "
+                                   "%.2f or %.1f m. Text that is not one floating-point "
+                                   "conversion renders as %g."));
+        f->addRow(tr("Custom format"), customCombo);
         return group;
     };
 
-    outer->addWidget(buildAxisGroup(tr("X Axis"), m_plotXFormatCombo));
-    outer->addWidget(buildAxisGroup(tr("Y Axis"), m_plotYFormatCombo));
+    outer->addWidget(buildAxisGroup(QStringLiteral("X"), m_plotXFormatCombo, m_plotXDecimalsSpin,
+                                    m_plotXCustomFormatCombo));
+    outer->addWidget(buildAxisGroup(QStringLiteral("Y"), m_plotYFormatCombo, m_plotYDecimalsSpin,
+                                    m_plotYCustomFormatCombo));
     outer->addStretch(1);
     return page;
 }
@@ -2058,16 +2056,13 @@ void PreferencesDialog::readFromManager()
     applyColor(m_measureFillColorBtn, m_pendingMeasureFillColor, p->measureFillColor());
     m_measureFillOpacitySpin->setValue(p->measureFillOpacity());
 
-    // Plots — default numeric precision
-    // Stored as mode + count; shown as the nearest single preset.
-    m_plotXFormatCombo->setCurrentIndex(
-        m_plotXFormatCombo->findData(openswmmvis::plot::presetForNumberFormat(
-            static_cast<openswmmvis::plot::NumberFormatMode>(p->plotXAxisFormatMode()),
-            p->plotXAxisPrecision())));
-    m_plotYFormatCombo->setCurrentIndex(
-        m_plotYFormatCombo->findData(openswmmvis::plot::presetForNumberFormat(
-            static_cast<openswmmvis::plot::NumberFormatMode>(p->plotYAxisFormatMode()),
-            p->plotYAxisPrecision())));
+    // Plots — default number format
+    m_plotXFormatCombo->setCurrentIndex(m_plotXFormatCombo->findData(p->plotXAxisFormatMode()));
+    m_plotXDecimalsSpin->setValue(p->plotXAxisPrecision());
+    m_plotXCustomFormatCombo->setEditText(p->plotXAxisCustomFormat());
+    m_plotYFormatCombo->setCurrentIndex(m_plotYFormatCombo->findData(p->plotYAxisFormatMode()));
+    m_plotYDecimalsSpin->setValue(p->plotYAxisPrecision());
+    m_plotYCustomFormatCombo->setEditText(p->plotYAxisCustomFormat());
 
     // Naming prefixes
     m_prefixJunction->setText(p->elementNamePrefix(QStringLiteral("junction")));
@@ -2328,17 +2323,13 @@ void PreferencesDialog::writeToManager()
         p->setMeasureFillColor(m_pendingMeasureFillColor);
     p->setMeasureFillOpacity(m_measureFillOpacitySpin->value());
 
-    // Plots — default numeric precision
-    {
-        const auto xf =
-            openswmmvis::plot::numberFormatForPreset(m_plotXFormatCombo->currentData().toInt());
-        p->setPlotXAxisFormatMode(static_cast<int>(xf.mode));
-        p->setPlotXAxisPrecision(xf.count);
-        const auto yf =
-            openswmmvis::plot::numberFormatForPreset(m_plotYFormatCombo->currentData().toInt());
-        p->setPlotYAxisFormatMode(static_cast<int>(yf.mode));
-        p->setPlotYAxisPrecision(yf.count);
-    }
+    // Plots — default number format
+    p->setPlotXAxisFormatMode(m_plotXFormatCombo->currentData().toInt());
+    p->setPlotXAxisPrecision(m_plotXDecimalsSpin->value());
+    p->setPlotXAxisCustomFormat(m_plotXCustomFormatCombo->currentText().trimmed());
+    p->setPlotYAxisFormatMode(m_plotYFormatCombo->currentData().toInt());
+    p->setPlotYAxisPrecision(m_plotYDecimalsSpin->value());
+    p->setPlotYAxisCustomFormat(m_plotYCustomFormatCombo->currentText().trimmed());
 
     // Naming prefixes
     /**
@@ -2612,9 +2603,14 @@ void PreferencesDialog::onResetToDefaults()
     m_measureLabelDecimalsSpin->setValue(2);
     m_measureFillOpacitySpin->setValue(30);
 
-    // Plots — default numeric format (X: integer, Y: 2 decimals)
-    m_plotXFormatCombo->setCurrentIndex(m_plotXFormatCombo->findData(openswmmvis::plot::Integer));
-    m_plotYFormatCombo->setCurrentIndex(m_plotYFormatCombo->findData(openswmmvis::plot::Decimals2));
+    // Plots — default number format: General (%g); X 0 and Y 2 digits for the digit formats
+    const int general = static_cast<int>(openswmmvis::plot::NumberFormatMode::General);
+    m_plotXFormatCombo->setCurrentIndex(m_plotXFormatCombo->findData(general));
+    m_plotXDecimalsSpin->setValue(0);
+    m_plotXCustomFormatCombo->setEditText(openswmmvis::plot::kDefaultFormatSpec);
+    m_plotYFormatCombo->setCurrentIndex(m_plotYFormatCombo->findData(general));
+    m_plotYDecimalsSpin->setValue(2);
+    m_plotYCustomFormatCombo->setEditText(openswmmvis::plot::kDefaultFormatSpec);
 
     // Naming prefix defaults
     m_prefixJunction->setText(QStringLiteral("J"));

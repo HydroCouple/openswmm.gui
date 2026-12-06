@@ -65,8 +65,11 @@ ChartProperties::ChartProperties(QChart *chart, QObject *parent) : QObject(paren
     m_xLabelPrecision = prefs->plotXAxisPrecision();
     m_yLabelMode = static_cast<LabelFormatMode>(prefs->plotYAxisFormatMode());
     m_yLabelPrecision = prefs->plotYAxisPrecision();
+    m_xLabelFormatStr = prefs->plotXAxisCustomFormat();
+    m_yLabelFormatStr = prefs->plotYAxisCustomFormat();
     m_statisticsMode = m_yLabelMode;
     m_statisticsPrecision = m_yLabelPrecision;
+    m_statisticsFormatStr = m_yLabelFormatStr;
     m_legendPosition = legendPosition();
     applyLabelFormats_();
 }
@@ -144,16 +147,22 @@ QString ChartProperties::displayLabelFor(const QString &name) const
         return QStringLiteral("Theme");
     if (name == QStringLiteral("legendPosition"))
         return tr("Legend — Position");
-    if (name == QStringLiteral("xAxisNumberFormat"))
+    if (name == QStringLiteral("xLabelFormatMode"))
         return QStringLiteral("X Axis — Number format");
+    if (name == QStringLiteral("xLabelPrecision"))
+        return QStringLiteral("X Axis — Decimals");
     if (name == QStringLiteral("xLabelFormat"))
         return QStringLiteral("X Axis — Custom format");
-    if (name == QStringLiteral("yAxisNumberFormat"))
+    if (name == QStringLiteral("yLabelFormatMode"))
         return QStringLiteral("Y Axis — Number format");
+    if (name == QStringLiteral("yLabelPrecision"))
+        return QStringLiteral("Y Axis — Decimals");
     if (name == QStringLiteral("yLabelFormat"))
         return QStringLiteral("Y Axis — Custom format");
-    if (name == QStringLiteral("statisticsFormatPreset"))
+    if (name == QStringLiteral("statisticsFormatMode"))
         return QStringLiteral("Statistics — Number format");
+    if (name == QStringLiteral("statisticsPrecision"))
+        return QStringLiteral("Statistics — Decimals");
     if (name == QStringLiteral("statisticsFormat"))
         return QStringLiteral("Statistics — Custom format");
     return {}; // empty → fall back to default name
@@ -380,63 +389,6 @@ void ChartProperties::setChartTheme(int theme)
     emit chartThemeChanged(theme);
 }
 
-// ---------------------------------------------------------------------------
-// Combined number-format presets (one dropdown per axis)
-// ---------------------------------------------------------------------------
-
-namespace
-{
-/**
- * @brief Map the property-adapter format pair into the shared preset vocabulary.
- * @param[in] m Raw mirror of NumberFormatMode.
- * @param[in] count Raw digit count, expected safe for integer distance arithmetic.
- * @return Nearest same-mode preset, or Decimals2 for unsupported mode.
- */
-ChartProperties::AxisNumberFormat presetOf(ChartProperties::LabelFormatMode m, int count)
-{
-    return static_cast<ChartProperties::AxisNumberFormat>(openswmmvis::plot::presetForNumberFormat(
-        static_cast<openswmmvis::plot::NumberFormatMode>(m), count));
-}
-} // namespace
-
-ChartProperties::AxisNumberFormat ChartProperties::xAxisNumberFormat() const
-{
-    return presetOf(m_xLabelMode, m_xLabelPrecision);
-}
-
-ChartProperties::AxisNumberFormat ChartProperties::yAxisNumberFormat() const
-{
-    return presetOf(m_yLabelMode, m_yLabelPrecision);
-}
-
-ChartProperties::AxisNumberFormat ChartProperties::statisticsFormatPreset() const
-{
-    return presetOf(m_statisticsMode, m_statisticsPrecision);
-}
-
-void ChartProperties::setXAxisNumberFormat(AxisNumberFormat f)
-{
-    // One user choice drives both stored fields; mode + count stay the
-    // internal representation every formatter already reads.
-    const auto nf = openswmmvis::plot::numberFormatForPreset(static_cast<int>(f));
-    setXLabelFormatMode(static_cast<LabelFormatMode>(nf.mode));
-    setXLabelPrecision(nf.count);
-}
-
-void ChartProperties::setYAxisNumberFormat(AxisNumberFormat f)
-{
-    const auto nf = openswmmvis::plot::numberFormatForPreset(static_cast<int>(f));
-    setYLabelFormatMode(static_cast<LabelFormatMode>(nf.mode));
-    setYLabelPrecision(nf.count);
-}
-
-void ChartProperties::setStatisticsFormatPreset(AxisNumberFormat f)
-{
-    const auto nf = openswmmvis::plot::numberFormatForPreset(static_cast<int>(f));
-    setStatisticsFormatMode(static_cast<LabelFormatMode>(nf.mode));
-    setStatisticsPrecision(nf.count);
-}
-
 void ChartProperties::setXLabelFormatMode(LabelFormatMode mode)
 {
     if (m_xLabelMode == mode)
@@ -444,7 +396,6 @@ void ChartProperties::setXLabelFormatMode(LabelFormatMode mode)
     m_xLabelMode = mode;
     applyLabelFormats_();
     emit xLabelFormatModeChanged(mode);
-    emit xAxisNumberFormatChanged(xAxisNumberFormat());
 }
 
 void ChartProperties::setXLabelPrecision(int count)
@@ -455,7 +406,6 @@ void ChartProperties::setXLabelPrecision(int count)
     m_xLabelPrecision = c;
     applyLabelFormats_();
     emit xLabelPrecisionChanged(c);
-    emit xAxisNumberFormatChanged(xAxisNumberFormat());
 }
 
 void ChartProperties::setXLabelFormat(const QString &spec)
@@ -474,7 +424,6 @@ void ChartProperties::setYLabelFormatMode(LabelFormatMode mode)
     m_yLabelMode = mode;
     applyLabelFormats_();
     emit yLabelFormatModeChanged(mode);
-    emit yAxisNumberFormatChanged(yAxisNumberFormat());
 }
 
 void ChartProperties::setYLabelPrecision(int count)
@@ -485,7 +434,6 @@ void ChartProperties::setYLabelPrecision(int count)
     m_yLabelPrecision = c;
     applyLabelFormats_();
     emit yLabelPrecisionChanged(c);
-    emit yAxisNumberFormatChanged(yAxisNumberFormat());
 }
 
 void ChartProperties::setYLabelFormat(const QString &spec)
@@ -503,7 +451,6 @@ void ChartProperties::setStatisticsFormatMode(LabelFormatMode mode)
         return;
     m_statisticsMode = mode;
     emit statisticsFormatModeChanged(mode);
-    emit statisticsFormatPresetChanged(statisticsFormatPreset());
 }
 
 void ChartProperties::setStatisticsPrecision(int count)
@@ -513,7 +460,6 @@ void ChartProperties::setStatisticsPrecision(int count)
         return;
     m_statisticsPrecision = c;
     emit statisticsPrecisionChanged(c);
-    emit statisticsFormatPresetChanged(statisticsFormatPreset());
 }
 
 void ChartProperties::setStatisticsFormat(const QString &spec)

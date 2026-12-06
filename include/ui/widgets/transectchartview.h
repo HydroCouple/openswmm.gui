@@ -37,6 +37,8 @@
 #ifndef OPENSWMMVIS_UI_WIDGETS_TRANSECTCHARTVIEW_H
 #define OPENSWMMVIS_UI_WIDGETS_TRANSECTCHARTVIEW_H
 
+#include "plot/numberformat.h"
+
 #include <QChartView>
 #include <QPointer>
 #include <QPointF>
@@ -71,39 +73,38 @@ class TransectChartView : public QChartView
     Q_PROPERTY(bool handlesVisible READ handlesVisible WRITE setHandlesVisible NOTIFY
                    handlesVisibleChanged)
 
-    // Axis number format — same surface as plot::ChartProperties: one combined
-    // dropdown per axis, plus an optional printf override.
-    Q_PROPERTY(TransectChartView::AxisNumberFormat xAxisNumberFormat READ xAxisNumberFormat WRITE
-                   setXAxisNumberFormat NOTIFY xLabelPrecisionChanged)
+    // Axis number format — same surface as plot::ChartProperties: format combo, decimals spin
+    // box and editable printf combo per axis (NumberFormatPropertyDelegate). The enum type is
+    // written unqualified: Qt resolves a "TransectChartView::" scope by class name, which misses
+    // this namespaced class, and the grid then shows a plain value instead of a choice.
+    Q_CLASSINFO("numberFormatModes", "xLabelFormatMode yLabelFormatMode")
+    Q_CLASSINFO("numberFormatDigits", "xLabelPrecision yLabelPrecision")
+    Q_CLASSINFO("numberFormatSpecs", "xLabelFormat yLabelFormat")
+    Q_PROPERTY(LabelFormatMode xLabelFormatMode READ xLabelFormatMode WRITE setXLabelFormatMode
+                   NOTIFY xLabelFormatModeChanged)
+    Q_PROPERTY(int xLabelPrecision READ xLabelPrecision WRITE setXLabelPrecision NOTIFY
+                   xLabelPrecisionChanged)
     Q_PROPERTY(
         QString xLabelFormat READ xLabelFormat WRITE setXLabelFormat NOTIFY xLabelFormatChanged)
-    Q_PROPERTY(TransectChartView::AxisNumberFormat yAxisNumberFormat READ yAxisNumberFormat WRITE
-                   setYAxisNumberFormat NOTIFY yLabelPrecisionChanged)
+    Q_PROPERTY(LabelFormatMode yLabelFormatMode READ yLabelFormatMode WRITE setYLabelFormatMode
+                   NOTIFY yLabelFormatModeChanged)
+    Q_PROPERTY(int yLabelPrecision READ yLabelPrecision WRITE setYLabelPrecision NOTIFY
+                   yLabelPrecisionChanged)
     Q_PROPERTY(
         QString yLabelFormat READ yLabelFormat WRITE setYLabelFormat NOTIFY yLabelFormatChanged)
 
 public:
-    /*! \brief Axis label number mode (mirrors plot::NumberFormatMode). */
-    enum LabelFormatMode { Decimals = 0, SignificantFigures = 1 };
-    Q_ENUM(LabelFormatMode)
-
-    /*! Combined number format offered as ONE dropdown, replacing a mode enum
-     *  plus a free integer count. Mirrors openswmmvis::plot::
-     *  AxisNumberFormatPreset value-for-value; QPropertyModel needs the
-     *  enumerator list on the declaring class and labels each row with the
-     *  enumerator name. numberformat.h owns the mapping to mode + digits. */
-    enum AxisNumberFormat {
-        Integer = 0,
-        Decimals1 = 1,
-        Decimals2 = 2,
-        Decimals3 = 3,
-        Decimals4 = 4,
-        Decimals6 = 5,
-        SigFigs3 = 6,
-        SigFigs4 = 7,
-        SigFigs6 = 8
+    /*! \brief Axis label number format (mirrors plot::NumberFormatMode). */
+    enum LabelFormatMode {
+        Decimals = 0,
+        SignificantFigures = 1,
+        Scientific = 2,
+        Engineering = 3,
+        Thousands = 4,
+        General = 5,
+        Custom = 6
     };
-    Q_ENUM(AxisNumberFormat)
+    Q_ENUM(LabelFormatMode)
 
     enum class Mode {
         Select = 0,   ///< Default — middle-button pan + wheel zoom only.
@@ -217,18 +218,6 @@ public:
     void setHandlesVisible(bool on);
 
     // Axis number format accessors (driven via the QPropertyModel editor).
-    /*! Combined format per axis, derived from the mode + digit count that
-     *  remain the internal representation.
-     * @brief Map the cached X axis mode/digits to a combined display preset.
-     * @return presetForNumberFormat() selection; custom printf text is not parsed into the preset.
-     */
-    AxisNumberFormat xAxisNumberFormat() const;
-    /**
-     * @brief Map the cached Y axis mode/digits to a combined display preset.
-     * @return presetForNumberFormat() selection; custom printf text is not parsed into the preset.
-     */
-    AxisNumberFormat yAxisNumberFormat() const;
-
     /**
      * @brief Read the X axis number-format state.
      * @return Cached mode value used by NumberFormat.
@@ -241,7 +230,7 @@ public:
     int xLabelPrecision() const noexcept { return m_xLabelPrecision; }
     /**
      * @brief Read the X axis number-format state.
-     * @return Stored custom printf override, including empty for automatic formatting.
+     * @return printf spec read in Custom mode, stored verbatim.
      */
     QString xLabelFormat() const { return m_xLabelFormatStr; }
     /**
@@ -256,20 +245,9 @@ public:
     int yLabelPrecision() const noexcept { return m_yLabelPrecision; }
     /**
      * @brief Read the Y axis number-format state.
-     * @return Stored custom printf override, including empty for automatic formatting.
+     * @return printf spec read in Custom mode, stored verbatim.
      */
     QString yLabelFormat() const { return m_yLabelFormatStr; }
-    /**
-     * @brief Set cached X mode/digits through the shared preset mapping.
-     * @param[in] f Combined preset selector passed to numberFormatForPreset(). Individual setters apply labels and emit their change signals; custom format text is preserved.
-     */
-    void setXAxisNumberFormat(TransectChartView::AxisNumberFormat f);
-    /**
-     * @brief Set cached Y mode/digits through the shared preset mapping.
-     * @param[in] f Combined preset selector passed to numberFormatForPreset(). Individual setters apply labels and emit their change signals; custom format text is preserved.
-     */
-    void setYAxisNumberFormat(TransectChartView::AxisNumberFormat f);
-
     /**
      * @brief Update X axis formatting and its corresponding change signal when the accepted value differs.
      * @param[in] m Requested number mode, passed through without local enum validation.
@@ -282,7 +260,7 @@ public:
     void setXLabelPrecision(int n);
     /**
      * @brief Update X axis formatting and its corresponding change signal when the accepted value differs.
-     * @param[in] spec Custom printf override stored verbatim; empty restores the generated numeric format.
+     * @param[in] spec printf spec read in Custom mode, stored verbatim; empty/invalid text renders as %g.
      */
     void setXLabelFormat(const QString &spec);
     /**
@@ -297,7 +275,7 @@ public:
     void setYLabelPrecision(int n);
     /**
      * @brief Update Y axis formatting and its corresponding change signal when the accepted value differs.
-     * @param[in] spec Custom printf override stored verbatim; empty restores the generated numeric format.
+     * @param[in] spec printf spec read in Custom mode, stored verbatim; empty/invalid text renders as %g.
      */
     void setYLabelFormat(const QString &spec);
 
@@ -595,12 +573,12 @@ private:
     // Axis number format — seeded from the global Preferences default in the
     // constructor; per-chart edits override (cached because a printf format
     // string can't be reliably parsed back to mode+count).
-    LabelFormatMode m_xLabelMode = Decimals;
+    LabelFormatMode m_xLabelMode = General;
     int m_xLabelPrecision = 0;
-    QString m_xLabelFormatStr;
-    LabelFormatMode m_yLabelMode = Decimals;
+    QString m_xLabelFormatStr = openswmmvis::plot::kDefaultFormatSpec;
+    LabelFormatMode m_yLabelMode = General;
     int m_yLabelPrecision = 2;
-    QString m_yLabelFormatStr;
+    QString m_yLabelFormatStr = openswmmvis::plot::kDefaultFormatSpec;
 };
 
 } // namespace openswmmvis::ui

@@ -246,7 +246,7 @@ pre-edit style.
 | Identity | **Color**, **Opacity** (0–1), **Legend name** — blank means auto (*run — object (attribute)*) |
 | Line | **Show line**, **Width**, **Dash** (Solid / Dash / Dot / DashDot / DashDotDot), **Cap style**, **Join style** |
 | Markers | **Show markers**, **Shape** (Circle / Square / Triangle / Diamond / Cross / Plus), **Size**, **Fill color**, **Border color**, **Border width** |
-| Point labels | **Show point labels**, **Font**, **Color**, **Precision**, format mode (decimals or significant figures) or an explicit format string |
+| Point labels | **Show point labels**, **Font**, **Color**, and the **Number format**, **Decimals** and **Custom format** rows described under Chart properties below (General (%g) by default) |
 | Area fill | **Show area fill**, **Color** |
 
 Colors left invalid derive from the main series color, so you only override what
@@ -267,8 +267,8 @@ above the panel:
 | **Axis label font**, **Tick label font** | Axis typography |
 | **Background color**, **Plot area color** | Chart chrome |
 | **Chart theme** | The Qt Charts palette |
-| **X number format**, **Y number format** | Decimals or significant figures with a digit count, or an explicit format string |
-| **Statistics format** | The number format used for statistic values |
+| **X Axis**, **Y Axis**: **Number format**, **Decimals**, **Custom format** | The format in a combo box: **General (%g)** (the default), **Decimals**, **Significant figures**, **Scientific**, **Engineering**, **Thousands separators** or **Custom**. **Decimals** is a spin box (0–10); **Custom format** is an editable list of printf formats, such as `%.2f` or `%.3e`, that also takes typed text such as `%.1f m`, and is used when the format is **Custom** |
+| **Statistics**: **Number format**, **Decimals**, **Custom format** | The same rows for statistic values |
 
 The editor charts elsewhere in SWMMVis (curve, pattern, time series, transect,
 hydrograph, scatter) share this dialog through a per-chart axis-format controller,

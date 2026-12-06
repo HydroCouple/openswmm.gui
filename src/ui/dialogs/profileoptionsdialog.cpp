@@ -22,6 +22,8 @@
 #include "ui/uiscrollhelpers.h"
 
 #ifdef HAVE_QPROPERTYMODEL
+#include "ui/delegates/numberformatpropertydelegate.h"
+
 #include <qpropertymodel.h>
 #include <qpropertyitemdelegate.h>
 #endif
@@ -133,7 +135,7 @@ void ProfileOptionsDialog::buildDisplayTab()
 #ifdef HAVE_QPROPERTYMODEL
     auto *pm = new QPropertyModel(this);
     m_model = pm;
-    m_delegate = new QPropertyItemDelegate(this);
+    m_delegate = new openswmmvis::ui::NumberFormatPropertyDelegate(this);
     m_tree->setModel(m_model);
     m_tree->setItemDelegate(m_delegate);
     m_tree->header()->setDefaultSectionSize(180);

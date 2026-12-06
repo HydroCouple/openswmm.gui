@@ -843,15 +843,15 @@ public:
      *  the X and Y axes. A plot inherits these unless its own properties
      *  dialog overrides them. `*FormatMode` is `NumberFormatMode` as int
      *  (0=Decimals, 1=SignificantFigures, 2=Scientific, 3=Engineering,
-     *  4=Thousands); `*Precision` is the digit count
+     *  4=Thousands, 5=General "%g", 6=Custom); `*Precision` is the digit count
      *  (decimals 0–10, sig figs 1–10). Time/date axes are unaffected.
      * @brief Stored X-axis NumberFormatMode integer.
      * @return Saved preference or its compiled fallback; read access does not apply the setting to existing objects.
      */
-    [[nodiscard]] int plotXAxisFormatMode() const; ///< Default 0 (Decimals)
+    [[nodiscard]] int plotXAxisFormatMode() const; ///< Default 5 (General)
     /**
      * @brief Persist the plotXAxisFormatMode preference and notify consumers when changed.
-     * @param[in] mode Only 0 (Decimals) or 1 (SignificantFigures) is accepted by this setter; other modes are ignored.
+     * @param[in] mode A NumberFormatMode value 0–6; other values are ignored.
      * @details Unchanged accepted values are ignored. Writes use per-user QSettings and emit preferenceChanged for the affected group/key; persistence errors are not returned.
      */
     void setPlotXAxisFormatMode(int mode);
@@ -871,10 +871,10 @@ public:
      * @brief Stored Y-axis NumberFormatMode integer.
      * @return Saved preference or its compiled fallback; read access does not apply the setting to existing objects.
      */
-    [[nodiscard]] int plotYAxisFormatMode() const; ///< Default 0 (Decimals)
+    [[nodiscard]] int plotYAxisFormatMode() const; ///< Default 5 (General)
     /**
      * @brief Persist the plotYAxisFormatMode preference and notify consumers when changed.
-     * @param[in] mode Only 0 (Decimals) or 1 (SignificantFigures) is accepted by this setter; other modes are ignored.
+     * @param[in] mode A NumberFormatMode value 0–6; other values are ignored.
      * @details Unchanged accepted values are ignored. Writes use per-user QSettings and emit preferenceChanged for the affected group/key; persistence errors are not returned.
      */
     void setPlotYAxisFormatMode(int mode);
@@ -890,12 +890,33 @@ public:
      */
     void setPlotYAxisPrecision(int count);
 
+    /**
+     * @brief Default X-axis printf spec, read when the format is Custom.
+     * @return Saved text or "%g"; not validated here.
+     */
+    [[nodiscard]] QString plotXAxisCustomFormat() const;
+    /**
+     * @brief Persist the X-axis custom printf spec and notify consumers when changed.
+     * @param[in] spec Verbatim text; invalid text renders as %g at formatting time.
+     */
+    void setPlotXAxisCustomFormat(const QString &spec);
+    /**
+     * @brief Default Y-axis printf spec, read when the format is Custom.
+     * @return Saved text or "%g"; not validated here.
+     */
+    [[nodiscard]] QString plotYAxisCustomFormat() const;
+    /**
+     * @brief Persist the Y-axis custom printf spec and notify consumers when changed.
+     * @param[in] spec Verbatim text; invalid text renders as %g at formatting time.
+     */
+    void setPlotYAxisCustomFormat(const QString &spec);
+
     /*! Convenience: the global default X/Y format as a value type.
-     * @return Value bundle combining the saved X-axis mode and precision; no additional validation occurs.
+     * @return Value bundle combining the saved X-axis mode, precision and custom spec; no additional validation occurs.
      */
     [[nodiscard]] openswmmvis::plot::NumberFormat plotXAxisFormat() const;
     /**
-     * @return Value bundle combining the saved Y-axis mode and precision; no additional validation occurs.
+     * @return Value bundle combining the saved Y-axis mode, precision and custom spec; no additional validation occurs.
      */
     [[nodiscard]] openswmmvis::plot::NumberFormat plotYAxisFormat() const;
 

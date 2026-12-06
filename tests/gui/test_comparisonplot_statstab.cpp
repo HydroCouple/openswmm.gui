@@ -138,8 +138,9 @@ void TestComparisonPlotStatsTab::statisticFormatterHonoursNumberFormat()
     QCOMPARE(
         formatStatisticValue(1234.567, NumberFormat{NumberFormatMode::SignificantFigures, 4, {}}),
         QStringLiteral("1235"));
+    // The printf spec is the Custom format's (2026-12-05: no longer read beside another format).
     QCOMPARE(formatStatisticValue(
-                 12.345, NumberFormat{NumberFormatMode::Decimals, 2, QStringLiteral("%.1f ft")}),
+                 12.345, NumberFormat{NumberFormatMode::Custom, 2, QStringLiteral("%.1f ft")}),
              QStringLiteral("12.3 ft"));
     QCOMPARE(formatStatisticValue(std::numeric_limits<double>::quiet_NaN(),
                                   NumberFormat{NumberFormatMode::Decimals, 2, {}}),

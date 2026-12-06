@@ -10,8 +10,8 @@
 #include "ui/dialogs/chartpropertiesdialog.h"
 
 #include "plot/chartproperties.h"
+#include "ui/delegates/numberformatpropertydelegate.h"
 
-#include <qpropertyitemdelegate.h>
 #include <qpropertymodel.h>
 
 #include <QDialogButtonBox>
@@ -48,7 +48,7 @@ ChartPropertiesDialog::ChartPropertiesDialog(ChartProperties *props, QWidget *pa
 
     auto *pm = new QPropertyModel(m_props.data(), this);
     m_tree->setModel(pm);
-    m_tree->setItemDelegate(new QPropertyItemDelegate(m_tree));
+    m_tree->setItemDelegate(new NumberFormatPropertyDelegate(m_tree));
     m_tree->header()->setSectionResizeMode(0, QHeaderView::Interactive);
     m_tree->header()->setStretchLastSection(false);
     m_tree->expandAll();

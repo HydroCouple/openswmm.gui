@@ -57,6 +57,7 @@
 #include <QRadioButton>
 #include <QScrollArea>
 #include <QScrollBar>
+#include <QSpinBox>
 #include <QSettings>
 #include <QCheckBox>
 #include <QStackedWidget>
@@ -135,6 +136,7 @@ private slots:
     void themeChoicesAreCards();
     void selectionPensTreeKeepsItsGroupRow();
     void gpuDeviceIsAComputerPreferenceTheEngineFollows();
+    void plotDefaultsUseFormatDecimalsAndCustomRows();
 };
 
 /** @brief Redirect INI settings to retained artifacts before preference singleton creation and clear/synchronize the test store. */
@@ -580,6 +582,58 @@ void TestPreferencesDialogRoundtrip::gpuDeviceIsAComputerPreferenceTheEngineFoll
     }
     prefs->setGpuDevice(-1);
     QCOMPARE(engineDevice(), -1);
+}
+
+/**
+ * @brief Plots: per axis a Number format combo (General (%g) first and the default), a Decimals
+ *   spin box 0-10 and an editable Custom format combo of printf specs; Apply saves all three and
+ *   a reopened dialog shows them. The test returns the Y axis to its defaults.
+ */
+void TestPreferencesDialogRoundtrip::plotDefaultsUseFormatDecimalsAndCustomRows()
+{
+    auto *prefs = PreferencesManager::instance();
+    {
+        PreferencesDialog dialog(nullptr);
+        for (const char *axis : {"X", "Y"}) {
+            auto *format =
+                dialog.findChild<QComboBox *>(QStringLiteral("plot%1FormatCombo").arg(axis));
+            auto *decimals =
+                dialog.findChild<QSpinBox *>(QStringLiteral("plot%1DecimalsSpin").arg(axis));
+            auto *custom =
+                dialog.findChild<QComboBox *>(QStringLiteral("plot%1CustomFormatCombo").arg(axis));
+            QVERIFY2(format && decimals && custom, axis);
+            QCOMPARE(format->count(), 7);
+            QCOMPARE(format->itemText(0), QStringLiteral("General (%g)"));
+            QCOMPARE(format->currentText(), QStringLiteral("General (%g)"));
+            QCOMPARE(decimals->minimum(), 0);
+            QCOMPARE(decimals->maximum(), 10);
+            QVERIFY(custom->isEditable());
+            QCOMPARE(custom->itemText(0), QStringLiteral("%g"));
+            QCOMPARE(custom->currentText(), QStringLiteral("%g"));
+        }
+        auto *format = dialog.findChild<QComboBox *>(QStringLiteral("plotYFormatCombo"));
+        format->setCurrentIndex(format->findText(QStringLiteral("Custom")));
+        dialog.findChild<QSpinBox *>(QStringLiteral("plotYDecimalsSpin"))->setValue(3);
+        dialog.findChild<QComboBox *>(QStringLiteral("plotYCustomFormatCombo"))
+            ->setEditText(QStringLiteral("%.1f m"));
+        QVERIFY(QMetaObject::invokeMethod(&dialog, "onApply", Qt::DirectConnection));
+    }
+    QCOMPARE(prefs->plotYAxisFormatMode(), 6); // NumberFormatMode::Custom
+    QCOMPARE(prefs->plotYAxisPrecision(), 3);
+    QCOMPARE(prefs->plotYAxisCustomFormat(), QStringLiteral("%.1f m"));
+    QCOMPARE(prefs->plotYAxisFormat().format(12.345), QStringLiteral("12.3 m"));
+    {
+        PreferencesDialog reopened(nullptr);
+        QCOMPARE(reopened.findChild<QComboBox *>(QStringLiteral("plotYFormatCombo"))->currentText(),
+                 QStringLiteral("Custom"));
+        QCOMPARE(reopened.findChild<QSpinBox *>(QStringLiteral("plotYDecimalsSpin"))->value(), 3);
+        QCOMPARE(reopened.findChild<QComboBox *>(QStringLiteral("plotYCustomFormatCombo"))
+                     ->currentText(),
+                 QStringLiteral("%.1f m"));
+    }
+    prefs->setPlotYAxisFormatMode(5);
+    prefs->setPlotYAxisPrecision(2);
+    prefs->setPlotYAxisCustomFormat(QStringLiteral("%g"));
 }
 
 QTEST_MAIN(TestPreferencesDialogRoundtrip)

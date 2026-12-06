@@ -27,12 +27,14 @@
 
 #include <QBrush>
 #include <QColor>
+#include <QComboBox>
 #include <QFont>
 #include <QJsonObject>
 #include <QLineSeries>
 #include <QObject>
 #include <QPen>
 #include <QSignalSpy>
+#include <QSpinBox>
 #include <QTest>
 #include <QTreeView>
 
@@ -117,7 +119,37 @@ private slots:
      *
      */
     void editorUsesQPropertyModelDelegate();
+    /**
+     * @brief Require point labels to default to General (%g) and a style saved before the format
+     * rows, whose valid custom spec won over its mode, to load as Custom.
+     */
+    void pointLabelFormatDefaultsToGeneralAndLegacySpecLoadsAsCustom();
+    /**
+     * @brief Require the editor's point-label rows to use the format combo, the decimals spin box
+     * and the editable printf combo, and write through to the style.
+     */
+    void editorShowsPointLabelNumberFormatEditors();
 };
+
+namespace
+{
+
+/** @brief Value cell (column 1) of the row labelled \a label, searched depth first. */
+QModelIndex valueCell(QAbstractItemModel *model, const QString &label,
+                      const QModelIndex &parent = {})
+{
+    for (int row = 0; row < model->rowCount(parent); ++row) {
+        const QModelIndex name = model->index(row, 0, parent);
+        if (name.data().toString() == label)
+            return model->index(row, 1, parent);
+        const QModelIndex inner = valueCell(model, label, name);
+        if (inner.isValid())
+            return inner;
+    }
+    return {};
+}
+
+} // namespace
 
 // ---------------------------------------------------------------------------
 void TestSeriesStyleObject::gettersExposeInitialStyle()
@@ -229,6 +261,7 @@ void TestSeriesStyleObject::jsonRoundTripsAllFields()
     s.pointLabelFont = QFont(QStringLiteral("Courier"), 14);
     s.pointLabelColor = QColor(50, 50, 50);
     s.pointLabelPrecision = 4;
+    s.pointLabelFormatMode = openswmmvis::plot::NumberFormatMode::Custom;
     s.pointLabelFormat = QStringLiteral("%.1f m");
     s.showAreaFill = true;
     s.areaFillColor = QColor(0, 128, 255, 60);
@@ -254,6 +287,7 @@ void TestSeriesStyleObject::jsonRoundTripsAllFields()
     QCOMPARE(back.pointLabelFont.toString(), s.pointLabelFont.toString());
     QCOMPARE(back.pointLabelColor.rgba(), s.pointLabelColor.rgba());
     QCOMPARE(back.pointLabelPrecision, s.pointLabelPrecision);
+    QCOMPARE(back.pointLabelFormatMode, s.pointLabelFormatMode);
     QCOMPARE(back.pointLabelFormat, s.pointLabelFormat);
     QCOMPARE(back.showAreaFill, s.showAreaFill);
     QCOMPARE(back.areaFillColor.rgba(), s.areaFillColor.rgba());
@@ -281,6 +315,7 @@ void TestSeriesStyleObject::applyToLineSeriesSetsPenAndLabels()
     s.showLine = true;
     s.legendName = QStringLiteral("my series");
     s.showPointLabels = true;
+    s.pointLabelFormatMode = openswmmvis::plot::NumberFormatMode::Decimals;
     s.pointLabelPrecision = 3;
     s.pointLabelColor = QColor(0, 0, 0);
     s.showAreaFill = true;
@@ -414,6 +449,71 @@ void TestSeriesStyleObject::editorUsesQPropertyModelDelegate()
     QVERIFY(tree);
     QVERIFY(qobject_cast<QPropertyModel *>(tree->model()));
     QVERIFY(qobject_cast<QPropertyItemDelegate *>(tree->itemDelegate()));
+}
+
+// ---------------------------------------------------------------------------
+void TestSeriesStyleObject::pointLabelFormatDefaultsToGeneralAndLegacySpecLoadsAsCustom()
+{
+    using openswmmvis::plot::NumberFormatMode;
+    const SeriesStyle fresh;
+    QCOMPARE(fresh.pointLabelFormatMode, NumberFormatMode::General);
+    QCOMPARE(fresh.pointLabelFormat, QStringLiteral("%g"));
+
+    // Saved before the format rows: a valid spec rendered whatever the mode said.
+    const SeriesStyle legacy = SeriesStyle::fromJson(QJsonObject{
+        {"pointLabelFormatMode", 0}, {"pointLabelPrecision", 2}, {"pointLabelFormat", "%.1f m"}});
+    QCOMPARE(legacy.pointLabelFormatMode, NumberFormatMode::Custom);
+    QCOMPARE(legacy.pointLabelFormat, QStringLiteral("%.1f m"));
+
+    // Now the spec is saved only with Custom, so another mode survives a round trip.
+    SeriesStyle decimals;
+    decimals.pointLabelFormatMode = NumberFormatMode::Decimals;
+    decimals.pointLabelFormat = QStringLiteral("%.1f m");
+    QCOMPARE(SeriesStyle::fromJson(decimals.toJson()).pointLabelFormatMode,
+             NumberFormatMode::Decimals);
+}
+
+// ---------------------------------------------------------------------------
+void TestSeriesStyleObject::editorShowsPointLabelNumberFormatEditors()
+{
+    openswmmvis::ui::SeriesStyleEditor editor;
+    auto *tree = editor.findChild<QTreeView *>();
+    QVERIFY(tree);
+    QAbstractItemModel *model = tree->model();
+    QAbstractItemDelegate *delegate = tree->itemDelegate();
+    QStyleOptionViewItem option;
+
+    const QModelIndex mode = valueCell(model, QStringLiteral("Labels — Number format"));
+    const QModelIndex digits = valueCell(model, QStringLiteral("Labels — Decimals"));
+    const QModelIndex spec = valueCell(model, QStringLiteral("Labels — Custom format"));
+    QVERIFY(mode.isValid() && digits.isValid() && spec.isValid());
+
+    QWidget *modeEditor = delegate->createEditor(tree->viewport(), option, mode);
+    auto *modeCombo = qobject_cast<QComboBox *>(modeEditor);
+    QVERIFY(modeCombo);
+    QCOMPARE(modeCombo->count(), 7);
+    QCOMPARE(modeCombo->itemText(0), QStringLiteral("General (%g)"));
+    modeCombo->setCurrentIndex(modeCombo->findText(QStringLiteral("Custom")));
+    delegate->setModelData(modeEditor, model, mode);
+    QCOMPARE(editor.style().pointLabelFormatMode, openswmmvis::plot::NumberFormatMode::Custom);
+    delete modeEditor;
+
+    QWidget *digitsEditor = delegate->createEditor(tree->viewport(), option, digits);
+    auto *spin = qobject_cast<QSpinBox *>(digitsEditor);
+    QVERIFY(spin);
+    QCOMPARE(spin->maximum(), 10);
+    spin->setValue(1);
+    delegate->setModelData(digitsEditor, model, digits);
+    QCOMPARE(editor.style().pointLabelPrecision, 1);
+    delete digitsEditor;
+
+    QWidget *specEditor = delegate->createEditor(tree->viewport(), option, spec);
+    auto *specCombo = qobject_cast<QComboBox *>(specEditor);
+    QVERIFY(specCombo && specCombo->isEditable());
+    specCombo->setEditText(QStringLiteral("%.1f mm"));
+    delegate->setModelData(specEditor, model, spec);
+    QCOMPARE(editor.style().pointLabelFormat, QStringLiteral("%.1f mm"));
+    delete specEditor;
 }
 
 QTEST_MAIN(TestSeriesStyleObject)

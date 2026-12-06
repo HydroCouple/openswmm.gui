@@ -17,21 +17,31 @@
  */
 
 #include "plot/chartproperties.h"
+#include "plot/meshprofileplotoptions.h"
+#include "plot/profileplotoptions.h"
 #include "plot/utctimeaxis.h"
+#include "ui/delegates/numberformatpropertydelegate.h"
 #include "ui/dialogs/chartpropertiesdialog.h"
 
 #include <qpropertyitemdelegate.h>
 #include <qpropertymodel.h>
 
 #include <QChart>
+#include <QComboBox>
+#include <QCoreApplication>
+#include <QDir>
 #include <QFont>
 #include <QLineSeries>
 #include <QLegend>
 #include <QObject>
+#include <QSettings>
 #include <QSignalSpy>
+#include <QSpinBox>
 #include <QTest>
 #include <QTreeView>
 #include <QValueAxis>
+
+#include <memory>
 
 using openswmmvis::plot::ChartProperties;
 using openswmmvis::plot::NumberFormat;
@@ -41,6 +51,7 @@ class TestComparisonPlotChartProperties : public QObject
 {
     Q_OBJECT
 private slots:
+    void initTestCase();
     void yRangeSettersApplyToAxis();
     void gridlineTogglesPropagate();
     void titleTextRoundTrips();
@@ -50,6 +61,9 @@ private slots:
     void statisticsNumberFormatRoundTripsThroughPropertySurface();
     void xLabelFormatSkipsUtcTimeAxis();
     void legendPositionAppliesThroughProperties();
+    void newChartsDefaultToGeneralFormat();
+    void numberFormatRowsUseTheirEditors();
+    void profileOptionsOfferTheFormatEditors();
 
 private:
     /** @brief Allocate a two-point chart with numeric X/Y ranges 0..1 and 0..10.
@@ -200,30 +214,25 @@ void TestComparisonPlotChartProperties::dialogUsesQPropertyModelDelegate()
     delete chart;
 }
 
-/** @brief Verify the combined number-format preset exposes the intended property surface and synchronizes mode, precision and custom format representations. */
+/** @brief Verify the statistics format is three grid rows (format, decimals, custom spec) that round-trip mode, precision and custom text. */
 void TestComparisonPlotChartProperties::statisticsNumberFormatRoundTripsThroughPropertySurface()
 {
     auto *chart = makeChart();
     ChartProperties props(chart);
 
-    // The mode enum + free integer precision were collapsed into ONE
-    // dropdown: "4" on its own never said whether it meant decimals or
-    // significant figures. Mode/precision remain the internal representation
-    // and stay callable, they are simply no longer separate grid rows.
-    QVERIFY(props.metaObject()->indexOfProperty("statisticsFormatPreset") >= 0);
-    QVERIFY(props.metaObject()->indexOfProperty("statisticsFormatMode") < 0);
-    QVERIFY(props.metaObject()->indexOfProperty("statisticsPrecision") < 0);
+    // Owner request 2026-12-05: the format is chosen in a combo, the digit
+    // count in a spin box and the printf spec in an editable combo, so each
+    // is its own grid row; the combined preset row is gone.
+    QVERIFY(props.metaObject()->indexOfProperty("statisticsFormatPreset") < 0);
+    QVERIFY(props.metaObject()->indexOfProperty("statisticsFormatMode") >= 0);
+    QVERIFY(props.metaObject()->indexOfProperty("statisticsPrecision") >= 0);
     QVERIFY(props.metaObject()->indexOfProperty("statisticsFormat") >= 0);
-    QCOMPARE(props.displayLabelFor(QStringLiteral("statisticsFormatPreset")),
+    QCOMPARE(props.displayLabelFor(QStringLiteral("statisticsFormatMode")),
              QStringLiteral("Statistics — Number format"));
-
-    // The combined property drives both stored fields...
-    props.setStatisticsFormatPreset(ChartProperties::SigFigs4);
-    QCOMPARE(static_cast<int>(props.statisticsFormatMode()),
-             static_cast<int>(ChartProperties::SignificantFigures));
-    QCOMPARE(props.statisticsPrecision(), 4);
-    // ...and reading it back reports the preset that pair stands for.
-    QCOMPARE(props.statisticsFormatPreset(), ChartProperties::SigFigs4);
+    QCOMPARE(props.displayLabelFor(QStringLiteral("statisticsPrecision")),
+             QStringLiteral("Statistics — Decimals"));
+    QCOMPARE(props.displayLabelFor(QStringLiteral("statisticsFormat")),
+             QStringLiteral("Statistics — Custom format"));
 
     props.setStatisticsFormatMode(ChartProperties::SignificantFigures);
     props.setStatisticsPrecision(4);
@@ -273,8 +282,10 @@ void TestComparisonPlotChartProperties::xLabelFormatSkipsUtcTimeAxis()
     QCOMPARE(xAxis->categoriesLabels(), dates);
 
     ChartProperties props(chart);
-    props.setXAxisNumberFormat(ChartProperties::Decimals3);
-    props.setYAxisNumberFormat(ChartProperties::Decimals3);
+    props.setXLabelFormatMode(ChartProperties::Decimals);
+    props.setXLabelPrecision(3);
+    props.setYLabelFormatMode(ChartProperties::Decimals);
+    props.setYLabelPrecision(3);
 
     QCOMPARE(xAxis->categoriesLabels(), dates);
     QVERIFY2(
@@ -282,6 +293,193 @@ void TestComparisonPlotChartProperties::xLabelFormatSkipsUtcTimeAxis()
         qPrintable(QStringLiteral("time axis got a numeric spec: %1").arg(xAxis->labelFormat())));
     QCOMPARE(yAxis->labelFormat(), QStringLiteral("%.3f"));
     delete chart;
+}
+
+namespace
+{
+
+/** @brief Find the value cell of the grid row whose label is \a label.
+ *  @return Column-1 index, or an invalid index when no row carries the label. */
+QModelIndex valueCell(QAbstractItemModel *model, const QString &label,
+                      const QModelIndex &parent = {})
+{
+    for (int row = 0; row < model->rowCount(parent); ++row) {
+        const QModelIndex name = model->index(row, 0, parent);
+        if (name.data().toString() == label)
+            return model->index(row, 1, parent);
+        const QModelIndex inner = valueCell(model, label, name);
+        if (inner.isValid())
+            return inner;
+    }
+    return {};
+}
+
+/** @brief The editor itself or the first child of type W inside it. */
+template <class W> W *editorAs(QWidget *editor)
+{
+    if (auto *w = qobject_cast<W *>(editor))
+        return w;
+    return editor ? editor->findChild<W *>() : nullptr;
+}
+
+} // namespace
+
+/** @brief Isolate the preferences store so chart defaults come from the application defaults. */
+void TestComparisonPlotChartProperties::initTestCase()
+{
+    // Before anything calls PreferencesManager::instance(): its QSettings binds
+    // to these at that first call (pattern from test_preferencesdialog_roundtrip).
+    QCoreApplication::setOrganizationName(QStringLiteral("openswmm-test"));
+    QCoreApplication::setApplicationName(QStringLiteral("test_comparisonplot_chartproperties"));
+    QSettings::setDefaultFormat(QSettings::IniFormat);
+    const QString dir = QDir(qEnvironmentVariable("SWMMVIS_GUI_TEST_DATA", QStringLiteral(".")))
+                            .filePath(QStringLiteral("chartproperties_settings"));
+    QDir().mkpath(dir);
+    QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, dir);
+    QSettings s;
+    s.clear();
+    s.sync();
+}
+
+/** @brief Verify a new chart labels its value axes with the General format, printf %g. */
+void TestComparisonPlotChartProperties::newChartsDefaultToGeneralFormat()
+{
+    auto *chart = makeChart();
+    ChartProperties props(chart);
+    QCOMPARE(props.xLabelFormatMode(), ChartProperties::General);
+    QCOMPARE(props.yLabelFormatMode(), ChartProperties::General);
+    QCOMPARE(props.statisticsFormatMode(), ChartProperties::General);
+    QCOMPARE(props.yLabelFormat(), QStringLiteral("%g")); // what Custom starts from
+    for (auto *axis : chart->axes())
+        QCOMPARE(qobject_cast<QValueAxis *>(axis)->labelFormat(), QStringLiteral("%g"));
+    delete chart;
+}
+
+/** @brief Verify the grid edits the format in a labeled combo, the digits in a 0-10 spin box and
+ *  the custom spec in an editable combo, and that each editor writes through to the axis. */
+void TestComparisonPlotChartProperties::numberFormatRowsUseTheirEditors()
+{
+    auto *chart = makeChart();
+    auto *props = new ChartProperties(chart);
+    openswmmvis::ui::ChartPropertiesDialog dlg(props);
+    auto *tree = dlg.findChild<QTreeView *>();
+    QVERIFY(tree);
+    auto *delegate =
+        qobject_cast<openswmmvis::ui::NumberFormatPropertyDelegate *>(tree->itemDelegate());
+    QVERIFY(delegate);
+    QAbstractItemModel *model = tree->model();
+    QStyleOptionViewItem option;
+    auto *yAxis = qobject_cast<QValueAxis *>(chart->axes(Qt::Vertical).first());
+
+    const QModelIndex mode = valueCell(model, QStringLiteral("Y Axis — Number format"));
+    const QModelIndex digits = valueCell(model, QStringLiteral("Y Axis — Decimals"));
+    const QModelIndex spec = valueCell(model, QStringLiteral("Y Axis — Custom format"));
+    QVERIFY(mode.isValid() && digits.isValid() && spec.isValid());
+
+    // Format: a combo of readable choices, General (%g) first.
+    QWidget *modeEditor = delegate->createEditor(tree->viewport(), option, mode);
+    auto *modeCombo = editorAs<QComboBox>(modeEditor);
+    QVERIFY(modeCombo);
+    QVERIFY(!modeCombo->isEditable());
+    QStringList labels;
+    for (int i = 0; i < modeCombo->count(); ++i)
+        labels << modeCombo->itemText(i);
+    QCOMPARE(labels,
+             (QStringList{QStringLiteral("General (%g)"), QStringLiteral("Decimals"),
+                          QStringLiteral("Significant figures"), QStringLiteral("Scientific"),
+                          QStringLiteral("Engineering"), QStringLiteral("Thousands separators"),
+                          QStringLiteral("Custom")}));
+    delegate->setEditorData(modeEditor, mode);
+    QCOMPARE(modeCombo->currentText(), QStringLiteral("General (%g)"));
+    modeCombo->setCurrentIndex(modeCombo->findText(QStringLiteral("Decimals")));
+    delegate->setModelData(modeEditor, model, mode);
+    QCOMPARE(props->yLabelFormatMode(), ChartProperties::Decimals);
+    delete modeEditor;
+
+    // Decimals: a spin box bounded to the digits a format can use.
+    QWidget *digitsEditor = delegate->createEditor(tree->viewport(), option, digits);
+    auto *spin = editorAs<QSpinBox>(digitsEditor);
+    QVERIFY(spin);
+    QCOMPARE(spin->minimum(), 0);
+    QCOMPARE(spin->maximum(), 10);
+    delegate->setEditorData(digitsEditor, digits);
+    QCOMPARE(spin->value(), props->yLabelPrecision());
+    spin->setValue(4);
+    delegate->setModelData(digitsEditor, model, digits);
+    QCOMPARE(props->yLabelPrecision(), 4);
+    QCOMPARE(yAxis->labelFormat(), QStringLiteral("%.4f"));
+    delete digitsEditor;
+
+    // Custom format: an editable combo of printf specs, %g first; typed text is kept.
+    QWidget *specEditor = delegate->createEditor(tree->viewport(), option, spec);
+    auto *specCombo = editorAs<QComboBox>(specEditor);
+    QVERIFY(specCombo);
+    QVERIFY(specCombo->isEditable());
+    QCOMPARE(specCombo->itemText(0), QStringLiteral("%g"));
+    QVERIFY(specCombo->findText(QStringLiteral("%.2f")) >= 0);
+    QVERIFY(specCombo->findText(QStringLiteral("%.3e")) >= 0);
+    delegate->setEditorData(specEditor, spec);
+    QCOMPARE(specCombo->currentText(), QStringLiteral("%g"));
+    specCombo->setEditText(QStringLiteral("%.1f m"));
+    delegate->setModelData(specEditor, model, spec);
+    QCOMPARE(props->yLabelFormat(), QStringLiteral("%.1f m"));
+    QCOMPARE(yAxis->labelFormat(), QStringLiteral("%.4f")); // still Decimals
+    props->setYLabelFormatMode(ChartProperties::Custom);
+    QCOMPARE(yAxis->labelFormat(), QStringLiteral("%.1f m"));
+    delete specEditor;
+
+    // Rows outside the number format keep the stock editors.
+    const QModelIndex title = valueCell(model, QStringLiteral("Title — Text"));
+    QVERIFY(title.isValid());
+    QWidget *titleEditor = delegate->createEditor(tree->viewport(), option, title);
+    QVERIFY(!editorAs<QSpinBox>(titleEditor) && !editorAs<QComboBox>(titleEditor));
+    delete titleEditor;
+
+    dlg.close();
+    delete chart;
+}
+
+/**
+ * @brief The 1D and 2D profile Display Options rows get the same editors: a format combo, a
+ *   0-10 spin box and an editable printf combo per axis, and General (%g) is the default.
+ */
+void TestComparisonPlotChartProperties::profileOptionsOfferTheFormatEditors()
+{
+    ProfilePlotOptions profile;
+    MeshProfilePlotOptions mesh;
+    for (QObject *options : {static_cast<QObject *>(&profile), static_cast<QObject *>(&mesh)}) {
+        const QString name = QString::fromLatin1(options->metaObject()->className());
+        QPropertyModel model(nullptr);
+        model.setData(QVariant::fromValue<QObject *>(options));
+        openswmmvis::ui::NumberFormatPropertyDelegate delegate;
+        QWidget host;
+        QStyleOptionViewItem option;
+        for (const QString axis : {QStringLiteral("X"), QStringLiteral("Y")}) {
+            const QModelIndex mode =
+                valueCell(&model, axis + QStringLiteral(" Axis — Number format"));
+            const QModelIndex digits = valueCell(&model, axis + QStringLiteral(" Axis — Decimals"));
+            const QModelIndex spec =
+                valueCell(&model, axis + QStringLiteral(" Axis — Custom format"));
+            QVERIFY2(mode.isValid() && digits.isValid() && spec.isValid(), qPrintable(name + axis));
+
+            std::unique_ptr<QWidget> modeEditor(delegate.createEditor(&host, option, mode));
+            auto *modeCombo = qobject_cast<QComboBox *>(modeEditor.get());
+            QVERIFY2(modeCombo, qPrintable(name + axis));
+            QCOMPARE(modeCombo->count(), 7);
+            delegate.setEditorData(modeEditor.get(), mode);
+            QCOMPARE(modeCombo->currentText(), QStringLiteral("General (%g)"));
+
+            std::unique_ptr<QWidget> digitsEditor(delegate.createEditor(&host, option, digits));
+            auto *spin = qobject_cast<QSpinBox *>(digitsEditor.get());
+            QVERIFY2(spin && spin->maximum() == 10, qPrintable(name + axis));
+
+            std::unique_ptr<QWidget> specEditor(delegate.createEditor(&host, option, spec));
+            auto *specCombo = qobject_cast<QComboBox *>(specEditor.get());
+            QVERIFY2(specCombo && specCombo->isEditable(), qPrintable(name + axis));
+            delegate.setEditorData(specEditor.get(), spec);
+            QCOMPARE(specCombo->currentText(), QStringLiteral("%g"));
+        }
+    }
 }
 
 QTEST_MAIN(TestComparisonPlotChartProperties)

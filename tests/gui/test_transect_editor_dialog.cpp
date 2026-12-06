@@ -77,6 +77,13 @@
 #include <QTreeView>
 #include <QUndoStack>
 #include <QAbstractItemModel>
+#include <QComboBox>
+#include <QSpinBox>
+
+#include <qpropertymodel.h>
+
+#include <functional>
+#include <memory>
 
 using openswmmvis::transect::TransectPoint;
 using openswmmvis::transect::TransectProvider;
@@ -1181,6 +1188,68 @@ private slots:
         QCOMPARE(dlg.draftUndoStack()->count(), 0);
         QCOMPARE(p->pointCount(), 3);
         QCOMPARE(project.count(), 0);
+    }
+
+    /**
+     * @brief Require the chart's Chart Properties dialog to edit each axis number format with a
+     * format combo, a 0-10 spin box and an editable printf combo, and the format combo to drive
+     * the axis.
+     */
+    void chartPropertiesNumberFormatRowsUseTheirEditors()
+    {
+        TransectRegistry reg;
+        auto *p = reg.create(QStringLiteral("T1"));
+        QVERIFY(p->setAllPoints({{0.0, 10.0}, {5.0, 0.0}, {10.0, 10.0}}));
+        QUndoStack project;
+        TransectEditorDialog dlg(&reg, /*layer*/ nullptr, &project);
+        QVERIFY(QMetaObject::invokeMethod(&dlg, "onChartPropertiesClicked_", Qt::DirectConnection));
+        QTreeView *tree = nullptr;
+        for (auto *candidate : dlg.findChildren<QTreeView *>())
+            if (qobject_cast<QPropertyModel *>(candidate->model()) &&
+                candidate->window()->windowTitle() == QStringLiteral("Chart Properties"))
+                tree = candidate;
+        QVERIFY(tree);
+        QAbstractItemModel *model = tree->model();
+        QAbstractItemDelegate *delegate = tree->itemDelegate();
+        // The value cell of the row labelled `label`, searched depth first.
+        std::function<QModelIndex(const QString &, const QModelIndex &)> find =
+            [&](const QString &label, const QModelIndex &parent) {
+                for (int row = 0; row < model->rowCount(parent); ++row) {
+                    const QModelIndex name = model->index(row, 0, parent);
+                    if (name.data().toString() == label)
+                        return model->index(row, 1, parent);
+                    const QModelIndex inner = find(label, name);
+                    if (inner.isValid())
+                        return inner;
+                }
+                return QModelIndex();
+            };
+        const auto cell = [&](const QString &label) { return find(label, QModelIndex()); };
+        const QModelIndex mode = cell(QStringLiteral("Y Axis — Number format"));
+        const QModelIndex digits = cell(QStringLiteral("Y Axis — Decimals"));
+        const QModelIndex spec = cell(QStringLiteral("Y Axis — Custom format"));
+        QVERIFY(mode.isValid() && digits.isValid() && spec.isValid());
+        QStyleOptionViewItem option;
+
+        std::unique_ptr<QWidget> modeEditor(delegate->createEditor(tree, option, mode));
+        auto *modeCombo = qobject_cast<QComboBox *>(modeEditor.get());
+        QVERIFY(modeCombo);
+        QCOMPARE(modeCombo->count(), 7);
+        modeCombo->setCurrentIndex(modeCombo->findText(QStringLiteral("Decimals")));
+        delegate->setModelData(modeEditor.get(), model, mode);
+        QCOMPARE(dlg.chartView()->yLabelFormatMode(), TransectChartView::Decimals);
+
+        std::unique_ptr<QWidget> digitsEditor(delegate->createEditor(tree, option, digits));
+        auto *spin = qobject_cast<QSpinBox *>(digitsEditor.get());
+        QVERIFY(spin);
+        QCOMPARE(spin->maximum(), 10);
+        spin->setValue(3);
+        delegate->setModelData(digitsEditor.get(), model, digits);
+        QCOMPARE(dlg.chartView()->yLabelPrecision(), 3);
+
+        std::unique_ptr<QWidget> specEditor(delegate->createEditor(tree, option, spec));
+        auto *specCombo = qobject_cast<QComboBox *>(specEditor.get());
+        QVERIFY(specCombo && specCombo->isEditable());
     }
 };
 

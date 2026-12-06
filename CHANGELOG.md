@@ -69,6 +69,16 @@ and `6.0.0-alpha.4` covers everything from that bump onward. No
   instead of every option on one page. The aquifer name, warnings and illustration stay visible
   from every tab.
 
+- **Plot number formats: a format list, a decimals spin box and a custom format list.** Chart
+  Properties, the 1D and 2D profile Display Options, the transect chart, series point labels and
+  Preferences → Plots show three rows per axis instead of one list of fixed presets: **Number
+  format** (General (%g), Decimals, Significant figures, Scientific, Engineering, Thousands
+  separators or Custom), **Decimals** (0–10) and **Custom format** (an editable list of printf
+  formats, used by Custom). New charts default to **General (%g)**. Saved 2D profile sections and
+  series styles keep how they rendered: an old preset loads as its format, and a custom format
+  string that used to win over the format loads as Custom. Preferences now also keeps the
+  Scientific, Engineering and Thousands defaults, which it used to drop on save.
+
 - **The Bellinge 2D example derives its exchange areas.** `examples/bellinge_2d` now sets
   `[2D_OPTIONS] COUPLING_AREA AUTO`, so each junction's orifice area comes from its largest
   connected conduit instead of the mesh's 1 m² and 2 m² placeholder rows, which drained and

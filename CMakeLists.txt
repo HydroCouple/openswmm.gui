@@ -779,6 +779,7 @@ set(
         # ── UI delegates (Slice BB Phase 8.6.16) ─────────────────────────────
         include/ui/delegates/datetimedelegate.h
         include/ui/delegates/legendcolordelegate.h
+        include/ui/delegates/numberformatpropertydelegate.h
 
         # ── UI property adapters (Slice Z.5.3 / AG.3) ────────────────────────
         include/ui/properties/xsectshapegeom.h               # shared shape/geom metadata
@@ -1678,6 +1679,7 @@ set(
         # UI delegates (Slice BB Phase 8.6.16 — legend swatch click-to-edit).
         src/ui/delegates/datetimedelegate.cpp
         src/ui/delegates/legendcolordelegate.cpp
+        src/ui/delegates/numberformatpropertydelegate.cpp
 
         # UI property adapters
         src/ui/properties/swmmlinkpropertyadapter.cpp

@@ -110,7 +110,7 @@ QString SeriesStyleObject::displayLabelFor(const QString &name) const
     if (name == QStringLiteral("pointLabelFormatMode"))
         return QStringLiteral("Labels — Number format");
     if (name == QStringLiteral("pointLabelPrecision"))
-        return QStringLiteral("Labels — Precision");
+        return QStringLiteral("Labels — Decimals");
     if (name == QStringLiteral("pointLabelFormat"))
         return QStringLiteral("Labels — Custom format");
 

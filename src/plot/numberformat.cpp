@@ -18,6 +18,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
+#include <iterator>
 
 namespace openswmmvis::plot
 {
@@ -33,6 +34,8 @@ char NumberFormat::fmtChar() const noexcept
 {
     switch (mode) {
     case NumberFormatMode::SignificantFigures:
+    case NumberFormatMode::General:
+    case NumberFormatMode::Custom:
         return 'g';
     case NumberFormatMode::Scientific:
     case NumberFormatMode::Engineering:
@@ -90,17 +93,27 @@ bool NumberFormat::hasValidCustom() const
     return re.match(custom).hasMatch();
 }
 
+QStringList standardFormatSpecs()
+{
+    return {kDefaultFormatSpec,     QStringLiteral("%.0f"), QStringLiteral("%.1f"),
+            QStringLiteral("%.2f"), QStringLiteral("%.3f"), QStringLiteral("%.4f"),
+            QStringLiteral("%.2e"), QStringLiteral("%.3e"), QStringLiteral("%.3g"),
+            QStringLiteral("%.6g")};
+}
+
 QString NumberFormat::printfSpec() const
 {
-    if (hasValidCustom())
+    if (mode == NumberFormatMode::Custom && hasValidCustom())
         return custom;
+    if (mode == NumberFormatMode::General || mode == NumberFormatMode::Custom)
+        return kDefaultFormatSpec;
     return QStringLiteral("%.") + QString::number(effectiveCount()) + QChar::fromLatin1(fmtChar());
 }
 
 QString NumberFormat::format(double v) const
 {
-    if (hasValidCustom())
-        return QString::asprintf(custom.toUtf8().constData(), v);
+    if (mode == NumberFormatMode::General || mode == NumberFormatMode::Custom)
+        return QString::asprintf(printfSpec().toUtf8().constData(), v);
     switch (mode) {
     case NumberFormatMode::Engineering:
         return formatEngineering(v, effectiveCount());
@@ -113,76 +126,27 @@ QString NumberFormat::format(double v) const
     }
 }
 
-// ---------------------------------------------------------------------------
-// Combined presets
-// ---------------------------------------------------------------------------
-
-namespace
+NumberFormat numberFormatForLegacyPreset(int preset)
 {
-
-struct PresetDef {
-    NumberFormatMode mode;
-    int count;
-};
-
-// Index == AxisNumberFormatPreset value. Order is persisted; append only.
-constexpr PresetDef kPresets[axisNumberFormatPresetCount] = {
-    {NumberFormatMode::Decimals, 0},           // Integer
-    {NumberFormatMode::Decimals, 1},           // Decimals1
-    {NumberFormatMode::Decimals, 2},           // Decimals2
-    {NumberFormatMode::Decimals, 3},           // Decimals3
-    {NumberFormatMode::Decimals, 4},           // Decimals4
-    {NumberFormatMode::Decimals, 6},           // Decimals6
-    {NumberFormatMode::SignificantFigures, 3}, // SigFigs3
-    {NumberFormatMode::SignificantFigures, 4}, // SigFigs4
-    {NumberFormatMode::SignificantFigures, 6}, // SigFigs6
-    {NumberFormatMode::Scientific, 2},         // Scientific2
-    {NumberFormatMode::Scientific, 3},         // Scientific3
-    {NumberFormatMode::Scientific, 4},         // Scientific4
-    {NumberFormatMode::Engineering, 2},        // Engineering2
-    {NumberFormatMode::Engineering, 3},        // Engineering3
-    {NumberFormatMode::Thousands, 0},          // ThousandsInteger
-    {NumberFormatMode::Thousands, 1},          // Thousands1
-    {NumberFormatMode::Thousands, 2},          // Thousands2
-};
-
-} // namespace
-
-NumberFormat numberFormatForPreset(int preset)
-{
-    NumberFormat f;
-    if (preset < 0 || preset >= axisNumberFormatPresetCount) {
-        f.mode = NumberFormatMode::Decimals;
-        f.count = 2; // historic default
-        return f;
-    }
-    f.mode = kPresets[preset].mode;
-    f.count = kPresets[preset].count;
-    return f;
-}
-
-int presetForNumberFormat(NumberFormatMode mode, int count)
-{
-    // Exact match first, then the nearest count within the same mode, so a
-    // stored "5 decimals" migrates to Decimals6 instead of collapsing to the
-    // default. Only if the mode has no presets at all do we fall back.
-    //
-    // Ties go to the LATER preset (`<=`, and the table ascends by count):
-    // 5 decimals sits between Decimals4 and Decimals6, and showing the user
-    // fewer digits than they asked for is the worse of the two errors.
-    int best = -1, bestDist = 0;
-    for (int i = 0; i < axisNumberFormatPresetCount; ++i) {
-        if (kPresets[i].mode != mode)
-            continue;
-        const int dist = std::abs(kPresets[i].count - count);
-        if (dist == 0)
-            return i;
-        if (best < 0 || dist <= bestDist) {
-            best = i;
-            bestDist = dist;
-        }
-    }
-    return best >= 0 ? best : static_cast<int>(Decimals2);
+    struct Legacy {
+        NumberFormatMode mode;
+        int count;
+    };
+    // Index == the saved preset value.
+    static constexpr Legacy kLegacy[] = {
+        {NumberFormatMode::Decimals, 0},           {NumberFormatMode::Decimals, 1},
+        {NumberFormatMode::Decimals, 2},           {NumberFormatMode::Decimals, 3},
+        {NumberFormatMode::Decimals, 4},           {NumberFormatMode::Decimals, 6},
+        {NumberFormatMode::SignificantFigures, 3}, {NumberFormatMode::SignificantFigures, 4},
+        {NumberFormatMode::SignificantFigures, 6}, {NumberFormatMode::Scientific, 2},
+        {NumberFormatMode::Scientific, 3},         {NumberFormatMode::Scientific, 4},
+        {NumberFormatMode::Engineering, 2},        {NumberFormatMode::Engineering, 3},
+        {NumberFormatMode::Thousands, 0},          {NumberFormatMode::Thousands, 1},
+        {NumberFormatMode::Thousands, 2},
+    };
+    if (preset < 0 || preset >= static_cast<int>(std::size(kLegacy)))
+        return {NumberFormatMode::Decimals, 2};
+    return {kLegacy[preset].mode, kLegacy[preset].count};
 }
 
 } // namespace openswmmvis::plot
