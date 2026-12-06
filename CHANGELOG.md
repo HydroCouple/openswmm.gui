@@ -59,7 +59,8 @@ and `6.0.0-alpha.4` covers everything from that bump onward. No
   names such as RECT_TRIANGULAR and MOD_BASKETHANDLE are no longer cut short.
 - **The cross-section editor opens at a usable size** (three columns of shape tiles, the
   dimensions and the preview side by side) instead of a small scrolling window; a size you
-  give it is still remembered.
+  give it is still remembered. The conduit's shape tile stays in view when the editor opens at
+  a remembered size or is resized.
 - **Eleven more dialogs remember their size and layout between openings**, among them Model
   Check, Checkpoints, Hot Start Inspector, Channel Burn, Groundwater Assignment, Surface
   Ownership and the time series layer browser.

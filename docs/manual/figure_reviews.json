@@ -204,16 +204,16 @@
     "notes": "Visually checked against the figure caption. Real application capture; controls and labels visible. Not a claim of complete workflow or numerical validation."
   },
   "14_xsection_editor.png": {
-    "reviewedAt": "2026-12-06T15:18:41.489677+00:00",
-    "sha256": "d8fa953849c7b075066409007c107c9e944f7316a6315b434ad62b255a845de6",
-    "baseline": "ui-modernization-v7/live-ui-modernization-v7_live-core-site-site_drainage_model-site_drainage_model",
-    "notes": "Interface modernization V7 recapture with the refreshed chrome; compared side by side with the previously published image for the same content and state, and checked against the caption. Not a claim of complete workflow or numerical validation."
+    "reviewedAt": "2026-12-06T18:02:15.779312+00:00",
+    "sha256": "bf5ffee4637e50f4be705d566a87557c2623d322cbd333f9d11c9da50a0d52a8",
+    "baseline": "cell-editors-xsect-2026-12-06",
+    "notes": "Cross-section editor after the in-cell editor fixes: open shapes draw their invert, every tile name whole in a three-tile palette, the conduit's shape tile in view, full-size Close button, 1180 px wide (the editor's default width) so the preview footer is whole; compared with the previous figure and checked against the caption. Not a claim of complete workflow or numerical validation."
   },
   "10_link_xsection_editor.png": {
-    "reviewedAt": "2026-12-06T15:18:41.489677+00:00",
-    "sha256": "f35852006710e84ccf25fef876dcde903777ef0975395b2fa430c84114a73313",
-    "baseline": "ui-modernization-v7/live-ui-modernization-v7_live-core-site-site_drainage_model-site_drainage_model",
-    "notes": "Interface modernization V7 recapture with the refreshed chrome; compared side by side with the previously published image for the same content and state, and checked against the caption. Not a claim of complete workflow or numerical validation."
+    "reviewedAt": "2026-12-06T18:02:15.779312+00:00",
+    "sha256": "bf5ffee4637e50f4be705d566a87557c2623d322cbd333f9d11c9da50a0d52a8",
+    "baseline": "cell-editors-xsect-2026-12-06",
+    "notes": "Same editor and state as 14_xsection_editor after the in-cell editor fixes; compared with the previous figure and checked against the corrected caption (a trapezoidal section, not an arch). Not a claim of complete workflow or numerical validation."
   },
   "15_wind_tab.png": {
     "reviewedAt": "2026-12-06T15:18:41.489677+00:00",

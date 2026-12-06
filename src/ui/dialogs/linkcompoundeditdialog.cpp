@@ -50,6 +50,7 @@
 #include <QListWidget>
 #include <QPalette>
 #include <QPushButton>
+#include <QScrollBar>
 #include <QSignalBlocker>
 #include <QSpinBox>
 #include <QSplitter>
@@ -280,6 +281,17 @@ void LinkCompoundEditDialog::buildXSectionPage()
         item->setData(Qt::UserRole, row.engineId);
         item->setTextAlignment(Qt::AlignHCenter | Qt::AlignTop);
     }
+    // The palette lays its tiles out again a moment after every resize (a size restored on
+    // show, the user's resizing) and keeps its scroll offset, which can leave the conduit's
+    // shape out of view. Its scroll range changes with each new layout: bring the current tile
+    // back into view once that layout is done.
+    connect(
+        m_xsShapeList->verticalScrollBar(), &QScrollBar::rangeChanged, m_xsShapeList,
+        [list = m_xsShapeList] {
+            if (QListWidgetItem *current = list->currentItem())
+                list->scrollToItem(current);
+        },
+        Qt::QueuedConnection);
 
     // ---- Middle: per-shape params form ---------------------------------
     auto *paramsPane = new QWidget(m_xsSplitter);

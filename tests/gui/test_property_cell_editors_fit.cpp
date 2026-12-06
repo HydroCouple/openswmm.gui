@@ -20,6 +20,7 @@
 #include <QAbstractButton>
 #include <QApplication>
 #include <QComboBox>
+#include <QDialogButtonBox>
 #include <QDir>
 #include <QListWidget>
 #include <QPushButton>
@@ -33,9 +34,11 @@
 #include <QStyleOptionButton>
 #include <QTemporaryDir>
 #include <QTest>
+#include <QTimer>
 #include <QToolButton>
 #include <QTreeView>
 
+#include <functional>
 #include <memory>
 
 using openswmmvis::ui::ThemeManager;
@@ -411,6 +414,153 @@ private slots:
             dialog.hide();
         }
         qApp->removeEventFilter(&watcher);
+    }
+
+    void xsectionEditorFromACell_data()
+    {
+        QTest::addColumn<int>("shape");
+        QTest::addColumn<QString>("label");
+        QTest::newRow("trapezoidal")
+            << int(SWMM_XSECT_TRAPEZOIDAL) << QStringLiteral("TRAPEZOIDAL");
+        QTest::newRow("force-main") << int(SWMM_XSECT_FORCE_MAIN) << QStringLiteral("FORCE_MAIN");
+    }
+
+    /*! The cross-section editor as the manual's figure opens it: from the Attribute Table's
+     *  "Edit…" button, so the dialog is the cell button's child. Its Close button is the size
+     *  of a dialog button anywhere else (an in-view rule squashed it to the row height), and the
+     *  conduit's shape tile is in view when the editor opens, after it is resized (the capture
+     *  sets 1100x760 after showing it) and when it reopens at a saved size. */
+    void xsectionEditorFromACell()
+    {
+        QFETCH(int, shape);
+        QFETCH(QString, label);
+        applyTheme(false);
+        auto layer = openFixture();
+        QVERIFY(layer);
+        const int link = swmm_link_index(layer->engine(), "C1");
+        QVERIFY(link >= 0);
+        QCOMPARE(swmm_link_set_xsect(layer->engine(), link, shape, 3.0, 5.0, 5.0, 5.0), SWMM_OK);
+
+        openswmmvis::ui::DialogLayoutWatcher watcher;
+        qApp->installEventFilter(&watcher);
+        QDialog reference;
+        auto *referenceBox = new QDialogButtonBox(QDialogButtonBox::Close, &reference);
+        reference.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&reference));
+        const int closeHeight = referenceBox->button(QDialogButtonBox::Close)->height();
+        reference.hide();
+
+        MapCanvas canvas;
+        SelectionManager selection;
+        AttributeTablePanel table;
+        table.setProject(layer.get(), &selection, &canvas);
+        table.showModelCategory(layer.get(), SWMMModelLayer::CatConduits);
+        table.resize(2400, 600);
+        table.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&table));
+        auto *view = table.findChild<QTableView *>();
+        QVERIFY(view);
+        int column = -1;
+        for (int c = 0; c < view->model()->columnCount() && column < 0; ++c)
+            if (view->model()->headerData(c, Qt::Horizontal).toString() ==
+                QStringLiteral("Cross Section"))
+                column = c;
+        QVERIFY(column >= 0);
+        int row = -1;
+        for (int r = 0; r < view->model()->rowCount() && row < 0; ++r)
+            if (view->model()->index(r, 0).data().toString() == QStringLiteral("C1"))
+                row = r;
+        QVERIFY(row >= 0);
+        const QModelIndex cell = view->model()->index(row, column);
+
+        // Each opening checks the dialog, then closes it (closing saves its layout).
+        const auto openFromCell = [&](const std::function<void(LinkCompoundEditDialog *)> &check) {
+            view->scrollTo(cell);
+            view->setCurrentIndex(cell);
+            if (!view->indexWidget(cell))
+                view->edit(cell);
+            QWidget *editor = view->indexWidget(cell);
+            QVERIFY(editor);
+            auto *button = qobject_cast<QPushButton *>(editor);
+            if (!button)
+                button = editor->findChild<QPushButton *>();
+            QVERIFY(button);
+            bool checked = false;
+            QTimer::singleShot(0, [&] {
+                auto *dialog =
+                    qobject_cast<LinkCompoundEditDialog *>(QApplication::activeModalWidget());
+                if (dialog) {
+                    QTest::qWaitForWindowExposed(dialog);
+                    QCoreApplication::processEvents();
+                    check(dialog);
+                    checked = true;
+                    dialog->reject();
+                } else if (QApplication::activeModalWidget()) {
+                    QApplication::activeModalWidget()->close();
+                }
+            });
+            button->click();
+            QVERIFY2(checked, "the Edit… button opened no cross-section editor");
+            QTest::keyClick(QApplication::focusWidget() ? QApplication::focusWidget() : editor,
+                            Qt::Key_Escape);
+            QCoreApplication::processEvents();
+        };
+        // The shape tile lies wholly inside the palette's viewport.
+        const auto tileInView = [&](LinkCompoundEditDialog *dialog, const QString &when) {
+            auto *list = dialog->findChild<QListWidget *>(QStringLiteral("xsectionShapeList"));
+            if (!list)
+                return QStringLiteral("%1: no shape palette").arg(when);
+            QListWidgetItem *current = list->currentItem();
+            if (!current || current->text() != label)
+                return QStringLiteral("%1: the palette's current tile is %2, not %3")
+                    .arg(when, current ? current->text() : QStringLiteral("none"), label);
+            const QRect tile = list->visualItemRect(current);
+            if (!list->viewport()->rect().contains(tile))
+                return QStringLiteral("%1: %2's tile at y %3..%4 is outside the %5 px palette"
+                                      " (scrolled %6 of %7)")
+                    .arg(when, label)
+                    .arg(tile.top())
+                    .arg(tile.bottom())
+                    .arg(list->viewport()->height())
+                    .arg(list->verticalScrollBar()->value())
+                    .arg(list->verticalScrollBar()->maximum());
+            return QString();
+        };
+
+        QStringList problems;
+        openFromCell([&](LinkCompoundEditDialog *dialog) {
+            auto *box = dialog->findChild<QDialogButtonBox *>();
+            QPushButton *close = box ? box->button(QDialogButtonBox::Close) : nullptr;
+            if (!close)
+                problems << QStringLiteral("no Close button");
+            else if (close->height() != closeHeight)
+                problems << QStringLiteral("Close is %1 px, %2 px in a dialog with no parent")
+                                .arg(close->height())
+                                .arg(closeHeight);
+            problems << tileInView(dialog, QStringLiteral("opened"));
+            dialog->grab().save(
+                QDir(outputDir())
+                    .filePath(QStringLiteral("xsection-from-cell-%1-opened.png").arg(label)));
+            dialog->resize(1100, 760);
+            QTest::qWait(250);
+            problems << tileInView(dialog, QStringLiteral("resized to 1100x760"));
+            dialog->grab().save(
+                QDir(outputDir())
+                    .filePath(QStringLiteral("xsection-from-cell-%1-1100x760.png").arg(label)));
+            dialog->resize(760, 520);
+            QTest::qWait(250);
+        });
+        openFromCell([&](LinkCompoundEditDialog *dialog) {
+            problems << tileInView(
+                dialog,
+                QStringLiteral("reopened at %1x%2").arg(dialog->width()).arg(dialog->height()));
+            dialog->grab().save(
+                QDir(outputDir())
+                    .filePath(QStringLiteral("xsection-from-cell-%1-reopened.png").arg(label)));
+        });
+        problems.removeAll(QString());
+        qApp->removeEventFilter(&watcher);
+        QVERIFY2(problems.isEmpty(), qPrintable(problems.join(QLatin1Char('\n'))));
     }
 };
 

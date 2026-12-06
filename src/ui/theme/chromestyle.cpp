@@ -25,6 +25,7 @@
 #include <QMenu>
 #include <QPainter>
 #include <QPainterPath>
+#include <QPushButton>
 #include <QStyleOption>
 
 #include <tuple>
@@ -53,6 +54,10 @@ QString rgba(const QColor &color, qreal share)
 
 /*! Opacity of a disabled control relative to its enabled look (spec §1). */
 constexpr qreal kDisabledShare = 0.42;
+
+/*! Dynamic property ChromeStyle::polish sets on a push button that an item view holds in its own
+ *  window (a cell's editor); the sheet's in-view button rule selects it. */
+constexpr char kInItemViewProperty[] = "chromeInItemView";
 
 /*! @return The lightest token of the scheme, the "white" of status-bar values, chips and toggle
  *  knobs: surfaceRaised on light schemes, text on dark ones. */
@@ -568,12 +573,15 @@ QString popupsAndViewsSheet(const ThemeColors &c)
     // border instead of widening it (as the bare in-cell line edits, the current row shows where
     // focus is), so the text keeps its height in every scheme. The property grid's reset button
     // (QPropertyModel's editor wrapper) is 20 px wide around a 16 px icon: no padding at all.
-    css += QStringLiteral("QAbstractItemView QPushButton { padding: 0px 8px; min-height: 0px; }\n"
-                          "QAbstractItemView QPushButton:focus { border: 1px solid %1;"
+    // ChromeStyle::polish sets the property: a "QAbstractItemView QPushButton" selector follows
+    // QObject parents across windows and also matched the buttons of a dialog opened from a cell.
+    css += QStringLiteral("QPushButton[%2=\"true\"] { padding: 0px 8px; min-height: 0px; }\n"
+                          "QPushButton[%2=\"true\"]:focus { border: 1px solid %1;"
                           " padding: 0px 8px; }\n"
-                          "QBasePropertyItemEditor > QPushButton,"
-                          " QBasePropertyItemEditor > QPushButton:focus { padding: 0px; }\n")
-               .arg(hex(c.focusRing));
+                          "QBasePropertyItemEditor > QPushButton[%2=\"true\"],"
+                          " QBasePropertyItemEditor > QPushButton[%2=\"true\"]:focus"
+                          " { padding: 0px; }\n")
+               .arg(hex(c.focusRing), QLatin1StringView(kInItemViewProperty));
     return css;
 }
 
@@ -877,6 +885,23 @@ void ChromeStyle::polish(QWidget *widget)
     if (widget && (qobject_cast<QMenu *>(widget) || widget->inherits("QTipLabel")) &&
         !widget->testAttribute(Qt::WA_WState_Created))
         widget->setAttribute(Qt::WA_TranslucentBackground);
+    // A push button an item view holds in its own window, for the sheet's in-view button rule.
+    // The walk stops at the window: a dialog opened from a cell is the cell button's child.
+    // QStyleSheetStyle polishes the base style first and widgets are repolished when reparented,
+    // so the sheet reads the current value.
+    if (qobject_cast<QPushButton *>(widget)) {
+        bool inItemView = false;
+        for (const QWidget *w = widget->parentWidget(); w; w = w->parentWidget()) {
+            if (qobject_cast<const QAbstractItemView *>(w)) {
+                inItemView = true;
+                break;
+            }
+            if (w->isWindow())
+                break;
+        }
+        if (inItemView || widget->property(kInItemViewProperty).isValid())
+            widget->setProperty(kInItemViewProperty, inItemView);
+    }
     QProxyStyle::polish(widget);
 }
 

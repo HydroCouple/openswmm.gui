@@ -83,7 +83,8 @@ public:
     QPixmap generatedIconPixmap(QIcon::Mode iconMode, const QPixmap &pixmap,
                                 const QStyleOption *option) const override;
     /*! Gives popup menus and tooltips a translucent window so their rounded corners do not
-     *  show the window color. */
+     *  show the window color, and marks a push button that an item view holds in its own window
+     *  (property chromeInItemView) for the sheet's in-view button rule. */
     void polish(QWidget *widget) override;
     using QProxyStyle::polish;
 };

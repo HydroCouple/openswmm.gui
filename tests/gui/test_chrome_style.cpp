@@ -21,6 +21,7 @@
 #include <QComboBox>
 #include <QDateTime>
 #include <QDialog>
+#include <QDialogButtonBox>
 #include <QDir>
 #include <QGroupBox>
 #include <QHBoxLayout>
@@ -48,6 +49,8 @@
 #include <QTreeView>
 #include <QTreeWidget>
 #include <QVBoxLayout>
+
+#include <memory>
 
 #include "ui/delegates/datetimedelegate.h"
 #include "ui/theme/chromestyle.h"
@@ -186,6 +189,7 @@ private slots:
     void selectedIconsAreTintedWithTheAccent();
     void editorsInItemViewsHideTheCellBeneath();
     void buttonsInItemViewsFitTheirRow();
+    void dialogsOpenedFromACellKeepTheirButtons();
     void readOnlyDateCellsShowOneDate();
     void primaryPropertyFillsTheButton();
     void ribbonMenuFacesShowTheChevronUnderTheLabel();
@@ -658,6 +662,98 @@ void TestChromeStyle::buttonsInItemViewsFitTheirRow()
                                     .arg(button->fontMetrics().height())));
             tree.closePersistentEditor(index);
         }
+    }
+}
+
+/** @brief A dialog opened from a button in a cell is that button's child (the compound editors
+ *  run `Dialog dlg(ref, this)`), so a style sheet rule for "a push button in a view" also matched
+ *  every push button in the dialog: Close came out 20 px instead of 28 in the cross-section
+ *  editor. The dialog's buttons are the size of the same buttons in a dialog with no parent; a
+ *  view inside that dialog still fits its in-cell button to the row. */
+void TestChromeStyle::dialogsOpenedFromACellKeepTheirButtons()
+{
+    using namespace openswmmvis::ui;
+    qApp->setStyle(new ChromeStyle(QStyleFactory::create(QStringLiteral("Fusion"))));
+    const auto buildDialog = [](QWidget *parent) {
+        auto *dialog = new QDialog(parent);
+        auto *layout = new QVBoxLayout(dialog);
+        auto *model = new QStandardItemModel(1, 2, dialog);
+        model->setItem(0, 0, new QStandardItem(QStringLiteral("value")));
+        model->setItem(0, 1, new QStandardItem(QStringLiteral("value")));
+        auto *tree = new QTreeView(dialog);
+        tree->setObjectName(QStringLiteral("innerTree"));
+        tree->setModel(model);
+        tree->setItemDelegate(new ButtonEditorDelegate(tree));
+        tree->setColumnWidth(0, 180);
+        layout->addWidget(tree);
+        auto *add = new QPushButton(QStringLiteral("Add"), dialog);
+        add->setObjectName(QStringLiteral("add"));
+        layout->addWidget(add);
+        auto *box = new QDialogButtonBox(QDialogButtonBox::Close, dialog);
+        layout->addWidget(box);
+        dialog->resize(520, 240);
+        return dialog;
+    };
+    for (const bool highContrast : {false, true}) {
+        qApp->setStyleSheet(chromeStyleSheet(lightColors(), highContrast));
+        const QString scheme =
+            highContrast ? QStringLiteral("high contrast") : QStringLiteral("normal");
+        QStandardItemModel model(1, 2);
+        model.setItem(0, 0, new QStandardItem(QStringLiteral("value")));
+        model.setItem(0, 1, new QStandardItem(QStringLiteral("value")));
+        QTreeView tree;
+        tree.setModel(&model);
+        tree.setItemDelegate(new ButtonEditorDelegate(&tree));
+        tree.resize(520, 120);
+        tree.setColumnWidth(0, 180);
+        tree.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&tree));
+        const QModelIndex index = model.index(0, 1);
+        tree.openPersistentEditor(index);
+        auto *cellButton = tree.indexWidget(index)->findChild<QPushButton *>();
+        QVERIFY(cellButton);
+
+        std::unique_ptr<QDialog> reference(buildDialog(nullptr));
+        std::unique_ptr<QDialog> opened(buildDialog(cellButton));
+        for (QDialog *dialog : {reference.get(), opened.get()}) {
+            dialog->show();
+            QVERIFY(QTest::qWaitForWindowExposed(dialog));
+        }
+        const auto close = [](QDialog *dialog) {
+            return dialog->findChild<QDialogButtonBox *>()->button(QDialogButtonBox::Close);
+        };
+        for (const QString &name : {QStringLiteral("Close"), QStringLiteral("Add")}) {
+            QPushButton *want = name == QStringLiteral("Close")
+                                    ? close(reference.get())
+                                    : reference->findChild<QPushButton *>(QStringLiteral("add"));
+            QPushButton *got = name == QStringLiteral("Close")
+                                   ? close(opened.get())
+                                   : opened->findChild<QPushButton *>(QStringLiteral("add"));
+            QVERIFY(want && got);
+            QVERIFY2(got->height() == want->height(),
+                     qPrintable(QStringLiteral("%1: %2 is %3 px in a dialog opened from a cell,"
+                                               " %4 px in a dialog with no parent")
+                                    .arg(scheme, name)
+                                    .arg(got->height())
+                                    .arg(want->height())));
+        }
+        // A view inside the opened dialog still fits its in-cell button to the row.
+        auto *inner = opened->findChild<QTreeView *>(QStringLiteral("innerTree"));
+        const QModelIndex innerIndex = inner->model()->index(0, 1);
+        inner->openPersistentEditor(innerIndex);
+        QCoreApplication::processEvents();
+        auto *innerButton = inner->indexWidget(innerIndex)->findChild<QPushButton *>();
+        QVERIFY(innerButton);
+        const QRect cell = inner->visualRect(innerIndex);
+        const QRect drawn(innerButton->mapTo(inner->viewport(), QPoint(0, 0)), innerButton->size());
+        QVERIFY2(drawn.top() >= cell.top() && drawn.bottom() <= cell.bottom(),
+                 qPrintable(QStringLiteral("%1: a %2 px button in a %3 px row of a view in the"
+                                           " opened dialog")
+                                .arg(scheme)
+                                .arg(drawn.height())
+                                .arg(cell.height())));
+        opened.reset();
+        tree.closePersistentEditor(index);
     }
 }
 
