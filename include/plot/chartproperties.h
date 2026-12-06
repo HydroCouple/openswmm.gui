@@ -86,8 +86,9 @@ public:
     Q_PROPERTY(QColor gridColor READ gridColor WRITE setGridColor NOTIFY gridColorChanged)
 
     Q_PROPERTY(int chartTheme READ chartTheme WRITE setChartTheme NOTIFY chartThemeChanged)
-    Q_PROPERTY(ChartProperties::LegendPosition legendPosition READ legendPosition WRITE
-                   setLegendPosition NOTIFY legendPositionChanged)
+    // Unqualified for the same reason as the number-format enums above.
+    Q_PROPERTY(LegendPosition legendPosition READ legendPosition WRITE setLegendPosition NOTIFY
+                   legendPositionChanged)
 
     Q_PROPERTY(LabelFormatMode xLabelFormatMode READ xLabelFormatMode WRITE setXLabelFormatMode
                    NOTIFY xLabelFormatModeChanged)

@@ -61,6 +61,7 @@ private slots:
     void statisticsNumberFormatRoundTripsThroughPropertySurface();
     void xLabelFormatSkipsUtcTimeAxis();
     void legendPositionAppliesThroughProperties();
+    void legendPositionRowIsAChoice();
     void newChartsDefaultToGeneralFormat();
     void numberFormatRowsUseTheirEditors();
     void profileOptionsOfferTheFormatEditors();
@@ -435,6 +436,36 @@ void TestComparisonPlotChartProperties::numberFormatRowsUseTheirEditors()
     QVERIFY(!editorAs<QSpinBox>(titleEditor) && !editorAs<QComboBox>(titleEditor));
     delete titleEditor;
 
+    dlg.close();
+    delete chart;
+}
+
+/**
+ * @brief The Legend — Position row opens a list of the four positions, not a plain value.
+ * @note The enum is written unqualified in Q_PROPERTY: Qt resolves a "ChartProperties::" scope
+ *   by bare class name, which misses this namespaced class.
+ */
+void TestComparisonPlotChartProperties::legendPositionRowIsAChoice()
+{
+    auto *chart = makeChart();
+    auto *props = new ChartProperties(chart);
+    openswmmvis::ui::ChartPropertiesDialog dlg(props);
+    auto *tree = dlg.findChild<QTreeView *>();
+    QVERIFY(tree);
+    const QModelIndex cell = valueCell(tree->model(), QStringLiteral("Legend — Position"));
+    QVERIFY(cell.isValid());
+    QStyleOptionViewItem option;
+    std::unique_ptr<QWidget> editor(
+        tree->itemDelegate()->createEditor(tree->viewport(), option, cell));
+    tree->itemDelegate()->setEditorData(editor.get(), cell);
+    auto *combo = editorAs<QComboBox>(editor.get());
+    QVERIFY2(combo, "the legend position row has no list of positions");
+    QStringList items;
+    for (int i = 0; i < combo->count(); ++i)
+        items << combo->itemText(i);
+    QCOMPARE(items, (QStringList{QStringLiteral("Top"), QStringLiteral("Bottom"),
+                                 QStringLiteral("Left"), QStringLiteral("Right")}));
+    editor.reset();
     dlg.close();
     delete chart;
 }
