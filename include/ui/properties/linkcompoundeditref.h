@@ -10,8 +10,8 @@
  * compound concepts: cross section (shape + geoms + barrels) and inlet
  * usage (`[INLETS]` per-conduit rows). Each of these legacy SWMM
  * concepts has its own dedicated sub-dialog page hosted by
- * `LinkCompoundEditDialog`. (Culvert code moved to an inline
- * `CulvertCodeComboBox` — ATTRIBUTE_EDITOR_WIRING Phase 0.)
+ * `LinkCompoundEditDialog`. (Culvert code moved to its own cell,
+ * `CulvertCodeEditButton` — ATTRIBUTE_EDITOR_WIRING Phase 0.)
  *
  * Registered as a Qt metatype so QPropertyModel can store it via
  * `QVariant::fromValue(...)` and the matching custom editor creator

@@ -2170,6 +2170,39 @@ add_swmmvis_gui_test(test_channelburn
     ${CMAKE_SOURCE_DIR}/include/ui/sectionview/xsectsampler.h
 )
 
+# The culvert code catalog: HDS-5 chart, scale and inlet geometry per code, and the barrel
+# shapes each code suits (workplans/CULVERT_CODE_EDITOR_2026-12-06.md).
+add_swmmvis_gui_test(test_culvertcodes
+    test_culvertcodes.cpp
+    ${CMAKE_SOURCE_DIR}/src/ui/properties/culvertcodes.cpp
+    ${CMAKE_SOURCE_DIR}/include/ui/properties/culvertcodes.h
+)
+
+# The culvert inlet drawings: views follow each code's HDS-5 description, every code paints a
+# distinct tile in light and dark palettes (workplans/CULVERT_CODE_EDITOR_2026-12-06.md).
+add_swmmvis_gui_test(test_culverticonrenderer
+    test_culverticonrenderer.cpp
+    ${CMAKE_SOURCE_DIR}/src/ui/sectionview/culverticonrenderer.cpp
+    ${CMAKE_SOURCE_DIR}/src/ui/sectionview/sectiondiagram.cpp
+    ${CMAKE_SOURCE_DIR}/src/ui/properties/culvertcodes.cpp
+    ${CMAKE_SOURCE_DIR}/include/ui/sectionview/culverticonrenderer.h
+)
+
+# The culvert code chooser: family headings, the current code kept in view, unsuited codes
+# dimmed, HDS-5 details, OK / Cancel / double-click / Enter, whole labels, size kept between
+# openings (workplans/CULVERT_CODE_EDITOR_2026-12-06.md).
+add_swmmvis_gui_test(test_culvertcodedialog
+    test_culvertcodedialog.cpp
+    ${CMAKE_SOURCE_DIR}/src/ui/dialogs/culvertcodedialog.cpp
+    ${CMAKE_SOURCE_DIR}/include/ui/dialogs/culvertcodedialog.h
+    ${CMAKE_SOURCE_DIR}/src/ui/sectionview/culverticonrenderer.cpp
+    ${CMAKE_SOURCE_DIR}/src/ui/sectionview/sectiondiagram.cpp
+    ${CMAKE_SOURCE_DIR}/src/ui/properties/culvertcodes.cpp
+    ${CMAKE_SOURCE_DIR}/src/ui/dialogs/dialoglayoutpersistence.cpp
+    ${CMAKE_SOURCE_DIR}/src/ui/dialogs/dialoglayoutwatcher.cpp
+    ${CMAKE_SOURCE_DIR}/include/ui/dialogs/dialoglayoutwatcher.h
+)
+
 add_swmmvis_gui_test(test_xsectsampler
     test_xsectsampler.cpp
     ${CMAKE_SOURCE_DIR}/src/ui/sectionview/xsectsampler.cpp
@@ -3924,6 +3957,17 @@ add_swmmvis_gui_test(test_propertypickercommit
     ${SWMMVIS_TEST_SOURCES}
     ${SWMMVIS_TEST_EXTRA_SOURCES})
 swmmvis_link_full_app_deps(test_propertypickercommit)
+
+# The chooser opens from each place a conduit's Culvert Code is edited: Properties (one conduit
+# and a multi-selection), the Attribute Table cell and its Apply Value; OK writes, Cancel does not.
+add_swmmvis_gui_test(test_culvertcodeentrypoints
+    test_culvertcodeentrypoints.cpp
+    ${SWMMVIS_TEST_SOURCES}
+    ${SWMMVIS_TEST_EXTRA_SOURCES})
+swmmvis_link_full_app_deps(test_culvertcodeentrypoints)
+target_compile_definitions(test_culvertcodeentrypoints PRIVATE
+    CULVERT_ENTRY_OUTPUT="${CMAKE_SOURCE_DIR}/tests/output/culvert_editor_2026-12-06/s3-entry"
+    CULVERT_ENTRY_FIXTURE="${CMAKE_SOURCE_DIR}/tests/gui/data/typed_selection_fixture.inp")
 
 # Custom editors open in the Properties grid fit their row under the app theme, and the
 # cross-section editor opens at a usable size that it keeps between openings.

@@ -257,8 +257,10 @@ Division, Washington, DC.
 
 A conduit becomes a culvert when its **Culvert Code** is set. The code selects
 an FHWA HDS-5 inlet-control nomograph; leave it blank for an ordinary conduit.
-The Properties panel offers these as a grouped list, so you normally pick a
-description rather than type a number.
+The **Edit…** button on the Culvert Code row of the Properties panel or the
+Attribute Table opens a chooser that draws each inlet under its group and marks
+the codes that suit the conduit's barrel, so you normally pick a drawing rather
+than type a number.
 
 <!-- culvert-codes: generated from src/ui/properties/culvertcodes.cpp; checked by
      `scripts/manual_docs_audit.py culvert-codes` -->
@@ -276,7 +278,7 @@ description rather than type a number.
 | 9 | Rectangular Box; Flared Wingwalls | 30-75 deg. wingwall flares |
 | 10 |  | 90 or 15 deg. wingwall flares |
 | 11 |  | 0 deg. wingwall flares (straight sides) |
-| 12 | Rectangular Box; Flared Wingwalls and Top Edge Bevel | 45 deg flare; 0.43D top edge bevel |
+| 12 | Rectangular Box; Flared Wingwalls and Top Edge Bevel | 45 deg flare; 0.043D top edge bevel |
 | 13 |  | 18-33.7 deg. flare; 0.083D top edge bevel |
 | 14 | Rectangular Box, 90-deg Headwall, Chamfered / Beveled Inlet Edges | Chamfered 3/4-in. |
 | 15 |  | Beveled 1/2-in/ft at 45 deg (1:1) |
@@ -286,7 +288,7 @@ description rather than type a number.
 | 19 |  | 3/4" chamfered edge, 15 deg skewed headwall |
 | 20 |  | 45 deg beveled edge, 10-45 deg skewed headwall |
 | 21 | Rectangular Box, Non-offset Flared Wingwalls, 3/4" Chamfer at Top of Inlet | 45 deg (1:1) wingwall flare |
-| 22 |  | 8.4 deg (3:1) wingwall flare |
+| 22 |  | 18.4 deg (3:1) wingwall flare |
 | 23 |  | 18.4 deg (3:1) wingwall flare, 30 deg inlet skew |
 | 24 | Rectangular Box, Offset Flared Wingwalls, Beveled Edge at Inlet Top | 45 deg (1:1) flare, 0.042D top edge bevel |
 | 25 |  | 33.7 deg (1.5:1) flare, 0.083D top edge bevel |

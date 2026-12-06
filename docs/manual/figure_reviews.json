@@ -1252,5 +1252,11 @@
     "sha256": "c6aaa64c9ebb57ed8f24382630fd12e4290998c18531348208f05bd18a065a89",
     "baseline": "ui-modernization-v7/offscreen-ui-modernization-v7_offscreen-unreviewed-BellingeSWMM_v021_nopervious-BellingeSWMM_v021_nopervious",
     "notes": "Interface modernization V7 recapture with the refreshed chrome; compared side by side with the previously published image for the same content and state, and checked against the caption. Not a claim of complete workflow or numerical validation."
+  },
+  "14_culvert_code_editor.png": {
+    "reviewedAt": "2026-12-06T20:48:15.250207+00:00",
+    "sha256": "33b80013a7d88663db730340a16744d8b74eb74dd1971ae80823ed45726ed108",
+    "baseline": "culvert-code-editor-2026-12-06",
+    "notes": "New figure: the culvert code chooser opened from the Attribute Table's Culvert Code cell of conduit C3 (CIRCULAR 2.25 ft) with code 2 chosen; tiles under their family headings (secondary text, contrast 6.1:1), details (code, inlet, HDS-5 chart 1 scale 2, barrel) and the three-view preview on the conduit's own section with D 2.25 ft; dark and high-contrast light captures of the same state reviewed too; checked against the caption. Not a claim of complete workflow or numerical validation."
   }
 }

@@ -6,6 +6,7 @@
 #include "map/mapcanvas.h"
 #include "map/mapundostack.h"
 #include "selection/selectionmanager.h"
+#include "ui/dialogs/culvertcodedialog.h"
 #include "ui/panels/propertiespanel.h"
 #include "ui/properties/dataobjectpickereditor.h"
 
@@ -16,11 +17,16 @@
 #include <openswmm/engine/openswmm_subcatchments.h>
 #include <openswmm/engine/openswmm_model.h>
 
+#include <QApplication>
 #include <QComboBox>
+#include <QDialogButtonBox>
 #include <QDir>
 #include <QFile>
 #include <QLabel>
+#include <QListView>
+#include <QPushButton>
 #include <QTest>
+#include <QTimer>
 #include <QTreeView>
 
 #include <memory>
@@ -96,6 +102,28 @@ QComboBox *openCombo(PropertiesPanel &properties, const QString &label)
         return nullptr;
     auto *combo = qobject_cast<QComboBox *>(editor);
     return combo ? combo : editor->findChild<QComboBox *>();
+}
+
+// Open the editor of the row labeled @p label and return its "… — Edit…" button.
+QPushButton *openEditButton(PropertiesPanel &properties, const QString &label)
+{
+    properties.resize(700, 1000);
+    properties.show();
+    auto *tree = properties.findChild<QTreeView *>();
+    tree->expandAll();
+    const auto field = valueCell(tree->model(), label);
+    if (!field.isValid())
+        return nullptr;
+    tree->setCurrentIndex(field);
+    if (!tree->indexWidget(field))
+        tree->edit(field);
+    auto *editor = tree->indexWidget(field);
+    if (!editor)
+        return nullptr;
+    for (auto *button : editor->findChildren<QPushButton *>())
+        if (button->text().endsWith(QStringLiteral("Edit…")))
+            return button;
+    return nullptr;
 }
 
 void showIdentified(PropertiesPanel &properties, SWMMModelLayer *layer, int objectType, const QString &name)
@@ -244,17 +272,37 @@ private slots:
         PropertiesPanel properties;
         properties.setProject(layer.get());
         showIdentified(properties, layer.get(), int(SWMMObjectRef::Link), "C1");
-        auto *combo = openCombo(properties, "Culvert Code");
-        QVERIFY(combo);
-        QVERIFY(combo->count() > 2);
-        const int before = combo->currentIndex();
-        const int choice = before == 2 ? 1 : 2;
+        auto *button = openEditButton(properties, "Culvert Code");
+        QVERIFY2(button, "the Culvert Code cell opened no Edit… button");
         int codeBefore = -1, code = -1;
         QCOMPARE(swmm_link_get_culvert_code(engine, swmm_link_index(engine, "C1"), &codeBefore), SWMM_OK);
-        combo->setCurrentIndex(choice);
-        emit combo->activated(choice);
-        QTRY_VERIFY(swmm_link_get_culvert_code(engine, swmm_link_index(engine, "C1"), &code) == SWMM_OK &&
-                    code != codeBefore);
+        const int choice = codeBefore == 2 ? 1 : 2;
+        // The chooser the button opens: pick the code's tile and press OK.
+        bool chosen = false;
+        QTimer::singleShot(0, [&] {
+            QWidget *modal = QApplication::activeModalWidget();
+            auto *dialog = qobject_cast<openswmmvis::ui::CulvertCodeDialog *>(modal);
+            auto *palette = dialog ? dialog->findChild<QListView *>("culvertCodePalette") : nullptr;
+            auto *buttons = dialog ? dialog->findChild<QDialogButtonBox *>() : nullptr;
+            if (!palette || !buttons) {
+                if (modal)
+                    modal->close();
+                return;
+            }
+            for (int row = 0; row < palette->model()->rowCount(); ++row) {
+                const auto tile = palette->model()->index(row, 0);
+                if (!tile.data(openswmmvis::ui::CulvertCodeDialog::HeadingRole).toBool() &&
+                    tile.data(openswmmvis::ui::CulvertCodeDialog::CodeRole).toInt() == choice)
+                    palette->setCurrentIndex(tile);
+            }
+            chosen = dialog->selectedCode() == choice;
+            buttons->button(QDialogButtonBox::Ok)->click();
+        });
+        button->click();
+        QVERIFY2(chosen, "the button opened no culvert code chooser");
+        QTRY_VERIFY(swmm_link_get_culvert_code(engine, swmm_link_index(engine, "C1"), &code) ==
+                        SWMM_OK &&
+                    code == choice);
     }
 };
 

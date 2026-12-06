@@ -27,6 +27,8 @@
 #include "ui/properties/subcatchcompoundeditbutton.h"
 #include "ui/properties/subcatchcompoundeditref.h"
 #include "ui/properties/userflagseditref.h"
+#include "ui/dialogs/culvertcodedialog.h"
+#include "ui/properties/culvertcodes.h"
 
 #include <QAbstractItemView>
 #include <QApplication>
@@ -75,6 +77,8 @@ QStyledItemDelegate *createAttributeDelegate(const ColumnSpec &spec, QObject *pa
     case EditorKind::Integer:
         return new IntegerDelegate(parent, int(spec.minValue), int(spec.maxValue));
     case EditorKind::Enum:
+        if (spec.setter == QLatin1String("link_culvert_code"))
+            return new CulvertCodeDelegate(parent);
         return new EnumDelegate(parent, spec.enumValues);
     case EditorKind::LinkEndpoint:
         return new LinkEndpointDelegate(parent);
@@ -267,6 +271,68 @@ void EnumDelegate::setModelData(QWidget *editor, QAbstractItemModel *model,
     if (!combo)
         return;
     model->setData(index, combo->currentData(), Qt::EditRole);
+}
+
+// ---------------------------------------------------------------------------
+// CulvertCodeDelegate
+// ---------------------------------------------------------------------------
+
+CulvertCodeCellButton::CulvertCodeCellButton(QWidget *parent) : QPushButton(parent)
+{
+    connect(this, &QPushButton::clicked, this, &CulvertCodeCellButton::choose);
+}
+
+void CulvertCodeCellButton::setCell(int code, const QString &label, const QVariant &conduit)
+{
+    m_code = code;
+    m_chosen = -1;
+    m_conduit = conduit;
+    setText(tr("%1 — Edit…").arg(label));
+}
+
+void CulvertCodeCellButton::choose()
+{
+    int code = m_code;
+    {
+        ui::CulvertCodeDialog dialog(m_code, m_conduit.value<ui::CulvertConduit>(), this);
+        if (dialog.exec() != QDialog::Accepted)
+            return;
+        code = dialog.selectedCode();
+    }
+    if (code == m_code)
+        return;
+    m_chosen = code;
+    setText(tr("%1 — Edit…").arg(culvertCodeLabel(code)));
+    emit chosen();
+}
+
+QWidget *CulvertCodeDelegate::createEditor(QWidget *parent, const QStyleOptionViewItem & /*opt*/,
+                                           const QModelIndex & /*index*/) const
+{
+    auto *button = new CulvertCodeCellButton(parent);
+    auto *self = const_cast<CulvertCodeDelegate *>(this);
+    connect(button, &CulvertCodeCellButton::chosen, self, [self, button] {
+        emit self->commitData(button);
+        emit self->closeEditor(button);
+    });
+    return button;
+}
+
+void CulvertCodeDelegate::setEditorData(QWidget *editor, const QModelIndex &index) const
+{
+    if (auto *button = qobject_cast<CulvertCodeCellButton *>(editor)) {
+        const QVariant code = index.data(Qt::EditRole);
+        button->setCell(code.isValid() ? code.toInt() : -1, index.data(Qt::DisplayRole).toString(),
+                        index.data(kCulvertConduitRole));
+    }
+}
+
+void CulvertCodeDelegate::setModelData(QWidget *editor, QAbstractItemModel *model,
+                                       const QModelIndex &index) const
+{
+    auto *button = qobject_cast<CulvertCodeCellButton *>(editor);
+    if (button && button->chosenCode() >= 0)
+        model->setData(index, button->chosenCode(), Qt::EditRole);
 }
 
 // ---------------------------------------------------------------------------

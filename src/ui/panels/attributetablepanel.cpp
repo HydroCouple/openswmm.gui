@@ -27,6 +27,7 @@
 #include "ui/properties/subcatchcompoundeditref.h"
 #include "ui/properties/userflagseditref.h" // per-object User Flags cell
 #include "ui/editors/comprehensiveeditorregistry.h"
+#include "ui/dialogs/culvertcodedialog.h"
 #include "ui/dialogs/linkcompoundeditdialog.h"
 #include "ui/dialogs/nodecompoundeditdialog.h"
 #include "ui/dialogs/subcatchcompoundeditdialog.h"
@@ -3562,6 +3563,24 @@ QVariant AttributeTablePanel::promptBulkValue(int column, const QVariant &curren
         if (ok)
             *ok = true;
         return picker->value().currentName;
+    }
+
+    // The Culvert Code column asks with the culvert code chooser, for the barrel the selected
+    // conduits share.
+    if (!meshSourceActive() && !dataSourceActive() && m_model &&
+        spec.setter == QLatin1String("link_culvert_code")) {
+        QList<openswmmvis::ui::CulvertConduit> conduits;
+        for (int row : selectedSourceRows())
+            conduits << m_model->index(row, column)
+                            .data(openswmmvis::kCulvertConduitRole)
+                            .value<openswmmvis::ui::CulvertConduit>();
+        openswmmvis::ui::CulvertCodeDialog dialog(
+            current.toInt(), openswmmvis::ui::sharedCulvertConduit(conduits), self);
+        if (dialog.exec() != QDialog::Accepted)
+            return {};
+        if (ok)
+            *ok = true;
+        return dialog.selectedCode();
     }
 
     switch (spec.editor) {

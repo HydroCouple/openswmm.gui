@@ -10,13 +10,14 @@
  * type for the conduit "Culvert Code" Property Browser row. Replaces
  * the former `LinkCompoundEditRef::CulvertCode` compound cell (which
  * opened `LinkCompoundEditDialog`): the culvert code is a single enum
- * value, so the cell now edits inline via `CulvertCodeComboBox`.
+ * value, so the cell edits it through `CulvertCodeEditButton`, which
+ * opens the culvert code chooser.
  *
  * Same registration dance as `LinkCompoundEditRef`: declared as a Qt
  * metatype so QPropertyModel stores it in a QVariant, a QString
  * converter renders the descriptive label when the row isn't in edit
  * mode, and a custom editor creator (registered in
- * `propertiespanel.cpp`) hands out the combobox in edit mode.
+ * `propertiespanel.cpp`) hands out the button in edit mode.
  * @copyright Copyright (c) 2026 Caleb Buahin. All rights reserved.
  */
 

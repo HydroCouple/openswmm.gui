@@ -737,6 +737,8 @@ set(
         include/ui/sectionview/sectionmodelbuilders.h
         include/ui/sectionview/lidlayerdiagram.h
         include/ui/sectionview/aquiferdiagram.h
+        include/ui/sectionview/culverticonrenderer.h
+        include/ui/dialogs/culvertcodedialog.h
         include/ui/sectionview/xsecticonrenderer.h
 
         # ── UI utilities ─────────────────────────────────────────────────────
@@ -802,10 +804,11 @@ set(
         include/ui/properties/linkcompoundeditref.h
         include/ui/properties/linkcompoundeditbutton.h
 
-        # ── Culvert code inline combobox (ATTRIBUTE_EDITOR_WIRING Phase 0) ──
+        # ── Culvert code cell (ATTRIBUTE_EDITOR_WIRING Phase 0; the chooser) ─
         include/ui/properties/culvertcodes.h
         include/ui/properties/culvertcoderef.h
-        include/ui/properties/culvertcodecombobox.h
+        include/ui/properties/culvertconduit.h
+        include/ui/properties/culvertcodeeditbutton.h
         include/ui/properties/linkendpointref.h
         include/ui/properties/linkendpointcombobox.h
 
@@ -1635,6 +1638,8 @@ set(
         src/ui/sectionview/sectionmodelbuilders.cpp
         src/ui/sectionview/lidlayerdiagram.cpp
         src/ui/sectionview/aquiferdiagram.cpp
+        src/ui/sectionview/culverticonrenderer.cpp
+        src/ui/dialogs/culvertcodedialog.cpp
         src/ui/sectionview/xsecticonrenderer.cpp
         src/ui/panels/attributetablepanel.cpp
         src/ui/panels/layertreepanel.cpp
@@ -1702,10 +1707,11 @@ set(
         src/ui/properties/linkcompoundeditref.cpp
         src/ui/properties/linkcompoundeditbutton.cpp
 
-        # Culvert code inline combobox (ATTRIBUTE_EDITOR_WIRING Phase 0)
+        # Culvert code cell (ATTRIBUTE_EDITOR_WIRING Phase 0; the chooser)
         src/ui/properties/culvertcodes.cpp
         src/ui/properties/culvertcoderef.cpp
-        src/ui/properties/culvertcodecombobox.cpp
+        src/ui/properties/culvertconduit.cpp
+        src/ui/properties/culvertcodeeditbutton.cpp
         src/ui/properties/linkendpointcombobox.cpp
 
         # Rain gage recording-interval H:MM combo (DA.2 parity)

@@ -38,6 +38,9 @@ and `6.0.0-alpha.4` covers everything from that bump onward. No
 
 ### Fixed
 
+- **Culvert codes 12 and 22 read as HDS-5 gives them:** code 12 is "45 deg flare; 0.043D top
+  edge bevel" (it read 0.43D) and code 22 "18.4 deg (3:1) wingwall flare" (it read 8.4 deg), in
+  the application and in the manual's culvert code table. The codes themselves are unchanged.
 - **HDF5 models open and run, and GeoPackage projects run.** The model layer and the simulation
   runner now name the engine plugin for `.h5`, `.hdf5` and `.gpkg` files; the runner opened every
   project with the text reader.
@@ -104,6 +107,19 @@ and `6.0.0-alpha.4` covers everything from that bump onward. No
   **Removal** and **UEB site** tabs. Snowmelt is a grid with one row per value and a column per
   surface (**Plowable**, **Impervious**, **Pervious**), so the three surfaces compare side by
   side; the name and model stay above the tabs.
+
+- **A culvert code chooser replaces the culvert code list.** A conduit's **Culvert Code** cell,
+  in Properties and in the Attribute Table, shows its code with an **Edit…** button that opens a
+  chooser instead of a list of 58 labels. Every FHWA HDS-5 inlet is drawn as a tile under its
+  family heading; the codes whose HDS-5 chart is for a barrel like the conduit's are drawn
+  normally and the rest dimmed, though still selectable. Beside the tiles the chosen code is
+  described (its inlet, HDS-5 chart and scale, and the barrel the chart is for) and drawn in
+  front, plan and section views, on the conduit's own cross-section with its rise and span when
+  the code suits it. **OK** writes the code and **Cancel** leaves it. The Attribute Table's
+  **Apply "Culvert Code" value to N selected rows…** opens the same chooser. With several
+  conduits selected in Properties, one choice writes them all in one undoable step, and when
+  their codes differ the chooser opens with no code chosen. The manual's hydraulics, Object
+  Browser, Attribute Table and reference table chapters describe it, with a new figure.
 
 - **General axis labels show just enough digits.** An axis in General keeps `%g` when every
   tick is a round number; otherwise it shows the fewest decimals that tell neighboring ticks

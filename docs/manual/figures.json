@@ -1054,6 +1054,21 @@
       "_note": "The section preview is drawn, so live lane."
     },
     {
+      "name": "14_culvert_code_editor.png",
+      "action": "view.dock.attributeTable",
+      "widget": "AttributeTablePanel",
+      "page": "Conduits",
+      "hostSelect": "C3",
+      "hostSelectIn": "AttributeTablePanel",
+      "editCell": "Culvert Code",
+      "click": "Edit\u2026",
+      "select": "2) Groove end with headwall",
+      "hostSize": "2000x1000",
+      "_model": "examples/site_drainage/site_drainage_model.inp",
+      "lane": "live",
+      "_note": "C3 is CIRCULAR 2.25 ft: the circular codes are marked and the preview draws its section. No size: the chooser opens at its own default size."
+    },
+    {
       "name": "10_link_xsection_editor.png",
       "action": "view.dock.attributeTable",
       "widget": "AttributeTablePanel",

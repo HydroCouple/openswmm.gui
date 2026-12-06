@@ -4408,5 +4408,42 @@
       }
     ],
     "localArtifacts": "tests/output/ui_modernization_2026-12-05/cell_editors_2026-12-06/figures-3"
+  },
+  "culvert-code-editor-2026-12-06": {
+    "capturedAt": "2026-12-06T20:47:01.128738+00:00",
+    "application": {
+      "file": "SWMMVis",
+      "sha256": "6d37cef18f75f8fc71e9e6b4cd6af19ed25a78b80421799c089b0bc1d9f5faaa",
+      "bytes": 74012544
+    },
+    "model": {
+      "file": "site_drainage_model.inp",
+      "sha256": "7a78aab1315a83a5dac98b902d55a75a3aece121c4c07dfd4a37287cfb4715db",
+      "bytes": 29206
+    },
+    "guiHead": "252f3675229def80b063f1b816b0eb19eef07295",
+    "sourceDiffSha256": "a05731c665f422a8f974f5cc751204590b2fc667171398fc4ce6b9f96fc3f2b1",
+    "workingTreeHadChanges": true,
+    "platform": "macOS-27.2.1-arm64-arm-64bit-Mach-O",
+    "nativeDisplay": true,
+    "runManifestSha256": "89fce03ef192ac7c317b3577ed36558574871a4007dd79bd16527f7da3565f8c",
+    "bundledEngines": [
+      {
+        "file": "libopenswmm.engine.6.dylib",
+        "sha256": "991ba36e6a1f0d1292aac5d15d9b679454088f6f8be9afceab53263613d99b3b",
+        "bytes": 14719472
+      },
+      {
+        "file": "libopenswmm.legacy.engine.6.dylib",
+        "sha256": "3485f7b5c05aba099214fb5459b0e0bcd7f016be8fb6598dcdc02635625b7bee",
+        "bytes": 588096
+      },
+      {
+        "file": "libopenswmm_gpu_omp.dylib",
+        "sha256": "87c8bee87109ab5567257f70a6f5537c33ca32ebbe21ff98839392f80dc93edc",
+        "bytes": 1595008
+      }
+    ],
+    "localArtifacts": "tests/output/culvert_editor_2026-12-06/s5-captures/light-2"
   }
 }

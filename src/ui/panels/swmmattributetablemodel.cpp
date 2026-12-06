@@ -23,6 +23,7 @@
 #include "layers/swmmresultslayer.h" // dynamics columns' output source
 #include "ui/models/userflagsmodel.h"
 #include "ui/properties/culvertcodes.h"       // ATTRIBUTE_EDITOR_WIRING Phase 0
+#include "ui/properties/culvertconduit.h"     // the culvert code chooser's conduit
 #include "ui/properties/dataobjectref.h"      // pump-curve picker cell
 #include "ui/properties/usageeditref.h"
 #include "layers/nodestructureedits.h"
@@ -3998,6 +3999,14 @@ QVariant SWMMAttributeTableModel::data(const QModelIndex &index, int role) const
         return QVariant::fromValue(LinkEndpointRef{m_layer->engine(), objectNameAt(row),
                                                    spec.setter == QLatin1String("link_from_node"),
                                                    data(index, Qt::EditRole).toString()});
+    }
+
+    if (role == openswmmvis::kCulvertConduitRole) {
+        if (!m_layer || m_columnSpecs[col].setter != QLatin1String("link_culvert_code"))
+            return {};
+        const SWMM_Engine engine = m_layer->engine();
+        return QVariant::fromValue(openswmmvis::ui::culvertConduitOf(
+            engine, swmm_link_index(engine, objectNameAt(row).toUtf8().constData())));
     }
 
     if (role == openswmmvis::kDisabledEnumValuesRole &&

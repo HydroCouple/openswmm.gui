@@ -4,7 +4,7 @@
 Independent checks, each a subcommand, each exiting non-zero on failure:
 
     crosswalk        every heading of the retired legacy manuals is accounted for
-    culvert-codes    A7's culvert table matches the combo the user actually sees
+    culvert-codes    A7's culvert table matches the codes the culvert code chooser offers
     pipe-sizes       A7's elliptical and arch tables match the engine's lookup arrays
     property-labels  property labels have a documentation target or disposition
     links            manual page and anchor references resolve
