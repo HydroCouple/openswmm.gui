@@ -136,6 +136,7 @@ private slots:
     void namedSplitterOptInOnly();
     void headerStateRoundTrips();
     void legacySizingModesBecomeResizable();
+    void autoSizedColumnsSurviveRestoreBeforeLayout();
     void hiddenTreeLabelsSurviveRestore_data();
     void hiddenTreeLabelsSurviveRestore();
     void tabAndPageIndicesBoundsChecked();
@@ -288,6 +289,52 @@ void TestDialogLayoutPersistence::legacySizingModesBecomeResizable()
         QCOMPARE(fresh.table->columnWidth(column), 137 + column);
     }
     QVERIFY(!fresh.table->horizontalHeader()->stretchLastSection());
+}
+
+/**
+ *
+ * @brief Require stretch and fit-to-contents columns on a page that is not laid out yet to keep
+ * their sizing through a restore, on first open and with a saved state.
+ * Mirrors Preferences: the app restores before the dialog maps, and the Keyboard page's
+ * Command column (Stretch) came up zero wide once its width was frozen unlaid.
+ *
+ */
+void TestDialogLayoutPersistence::autoSizedColumnsSurviveRestoreBeforeLayout()
+{
+    const QString longText = QStringLiteral("A command label long enough to need a wide column");
+    for (int open = 0; open < 2; ++open) {
+        QDialog dialog;
+        dialog.setObjectName(QStringLiteral("AutoSizedColumns"));
+        dialog.resize(640, 360);
+        auto *layout = new QVBoxLayout(&dialog);
+        auto *pages = new QStackedWidget(&dialog);
+        layout->addWidget(pages);
+        pages->addWidget(new QLabel(QStringLiteral("first page")));
+        auto *tree = new QTreeWidget;
+        tree->setObjectName(QStringLiteral("commands"));
+        tree->setColumnCount(3);
+        tree->setHeaderLabels(
+            {QStringLiteral("Command"), QStringLiteral("Shortcut"), QStringLiteral("Default")});
+        tree->header()->setSectionResizeMode(0, QHeaderView::Stretch);
+        tree->header()->setSectionResizeMode(2, QHeaderView::ResizeToContents);
+        tree->header()->setStretchLastSection(false); // column 2 fits its text, not the rest
+        tree->addTopLevelItem(new QTreeWidgetItem(
+            QStringList{QStringLiteral("Zoom Extent"), QStringLiteral("Ctrl+F"), longText}));
+        pages->addWidget(tree);
+
+        restoreDialogLayout(&dialog); // pre-map, as DialogLayoutWatcher and openAtCategory do
+        dialog.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&dialog));
+        pages->setCurrentWidget(tree);
+        QCOMPARE(tree->header()->sectionResizeMode(0), QHeaderView::Stretch);
+        QCOMPARE(tree->header()->sectionResizeMode(2), QHeaderView::ResizeToContents);
+        QTRY_VERIFY(tree->columnWidth(0) > 100);
+        QTRY_VERIFY(tree->columnWidth(2) >= tree->fontMetrics().horizontalAdvance(longText));
+        QCOMPARE(tree->header()->sectionResizeMode(1), QHeaderView::Interactive);
+        QVERIFY(!tree->header()->stretchLastSection());
+        dialog.close();
+        saveDialogLayout(&dialog);
+    }
 }
 
 void TestDialogLayoutPersistence::hiddenTreeLabelsSurviveRestore_data()

@@ -48,6 +48,7 @@
 #include <QComboBox>
 #include <QDoubleSpinBox>
 #include <QGroupBox>
+#include <QHeaderView>
 #include <QImage>
 #include <QLabel>
 #include <QStandardItemModel>
@@ -137,6 +138,7 @@ private slots:
     void selectionPensTreeKeepsItsGroupRow();
     void gpuDeviceIsAComputerPreferenceTheEngineFollows();
     void plotDefaultsUseFormatDecimalsAndCustomRows();
+    void keyboardPageShowsTheCommandColumn();
 };
 
 /** @brief Redirect INI settings to retained artifacts before preference singleton creation and clear/synchronize the test store. */
@@ -589,6 +591,22 @@ void TestPreferencesDialogRoundtrip::gpuDeviceIsAComputerPreferenceTheEngineFoll
  *   spin box 0-10 and an editable Custom format combo of printf specs; Apply saves all three and
  *   a reopened dialog shows them. The test returns the Y axis to its defaults.
  */
+/** @brief Verify Preferences opened at Keyboard shows the Command column: openAtCategory restores
+ *  the layout before that page is laid out, which once froze the stretching column at zero. */
+void TestPreferencesDialogRoundtrip::keyboardPageShowsTheCommandColumn()
+{
+    PreferencesDialog dialog(nullptr);
+    dialog.resize(1100, 700);
+    dialog.openAtCategory(QStringLiteral("Keyboard"));
+    dialog.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&dialog));
+    auto *tree = dialog.findChild<QTreeWidget *>(QStringLiteral("shortcutEditorTree"));
+    QVERIFY(tree);
+    QTRY_VERIFY(tree->isVisible());
+    QCOMPARE(tree->header()->sectionResizeMode(0), QHeaderView::Stretch);
+    QTRY_VERIFY(tree->columnWidth(0) > tree->viewport()->width() / 3);
+}
+
 void TestPreferencesDialogRoundtrip::plotDefaultsUseFormatDecimalsAndCustomRows()
 {
     auto *prefs = PreferencesManager::instance();

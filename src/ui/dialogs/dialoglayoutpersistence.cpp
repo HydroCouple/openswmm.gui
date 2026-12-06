@@ -13,6 +13,7 @@
 #include <QByteArray>
 #include <QDialog>
 #include <QGuiApplication>
+#include <QHash>
 #include <QHeaderView>
 #include <QList>
 #include <QRect>
@@ -49,6 +50,37 @@ bool userNamed_(const QString &name)
 bool automaticTreeColumn_(const QTreeView *view)
 {
     return view->isHeaderHidden() && view->header() && view->header()->count() == 1;
+}
+
+/// The sizing a dialog gives a header's columns, read before a saved state replaces it.
+struct AuthoredSizing_ {
+    QList<QHeaderView::ResizeMode> modes;
+    bool stretchLast = false;
+};
+
+AuthoredSizing_ authoredSizing_(const QHeaderView *h)
+{
+    AuthoredSizing_ sizing;
+    for (int i = 0; i < h->count(); ++i)
+        sizing.modes.append(h->sectionResizeMode(i));
+    sizing.stretchLast = h->stretchLastSection();
+    return sizing;
+}
+
+// Every column the user sizes becomes Interactive, so a saved width holds and can be dragged.
+// Columns the dialog sizes itself (Stretch, ResizeToContents) keep that mode, and so does its
+// stretch-last setting: the restore runs before the dialog is laid out, and converting those
+// froze them at their unlaid width (a zero-width Command column on the Preferences Keyboard
+// page). An authored Stretch column also sheds a width frozen into older saved settings.
+void makeColumnsResizable_(QHeaderView *h, const AuthoredSizing_ &authored)
+{
+    h->setSectionResizeMode(QHeaderView::Interactive);
+    for (int i = 0; i < h->count() && i < authored.modes.size(); ++i) {
+        const QHeaderView::ResizeMode mode = authored.modes.at(i);
+        if (mode == QHeaderView::Stretch || mode == QHeaderView::ResizeToContents)
+            h->setSectionResizeMode(i, mode);
+    }
+    h->setStretchLastSection(authored.stretchLast);
 }
 
 /**
@@ -312,6 +344,9 @@ bool restoreDialogLayout(QWidget *root, bool windowLayout)
     // reworked dialog degrade to first-run defaults instead of misfiring.
     s.beginGroup(QStringLiteral("header"));
     const QList<QTableView *> tables = root->findChildren<QTableView *>();
+    QHash<const QHeaderView *, AuthoredSizing_> authored;
+    for (QTableView *v : tables)
+        authored.insert(v->horizontalHeader(), authoredSizing_(v->horizontalHeader()));
     for (QTableView *v : tables) {
         if (!userNamed_(v->objectName()))
             continue;
@@ -321,6 +356,8 @@ bool restoreDialogLayout(QWidget *root, bool windowLayout)
             restored = true;
     }
     const QList<QTreeView *> trees = root->findChildren<QTreeView *>();
+    for (QTreeView *v : trees)
+        authored.insert(v->header(), authoredSizing_(v->header()));
     for (QTreeView *v : trees) {
         if (!userNamed_(v->objectName()) || automaticTreeColumn_(v))
             continue;
@@ -373,15 +410,12 @@ bool restoreDialogLayout(QWidget *root, bool windowLayout)
     s.endGroup(); // <name>
     s.endGroup(); // Dialogs
 
-    for (QTableView *table : tables) {
-        table->horizontalHeader()->setSectionResizeMode(QHeaderView::Interactive);
-        table->horizontalHeader()->setStretchLastSection(false);
-    }
+    for (QTableView *table : tables)
+        makeColumnsResizable_(table->horizontalHeader(), authored.value(table->horizontalHeader()));
     for (QTreeView *tree : trees) {
         if (automaticTreeColumn_(tree))
             continue;
-        tree->header()->setSectionResizeMode(QHeaderView::Interactive);
-        tree->header()->setStretchLastSection(false);
+        makeColumnsResizable_(tree->header(), authored.value(tree->header()));
     }
     return restored;
 }
