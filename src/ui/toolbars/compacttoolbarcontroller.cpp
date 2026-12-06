@@ -75,6 +75,9 @@ CompactToolbarController::CompactToolbarController(QMainWindow *window)
         if (!mFinalized || index < 0 || index >= mTabs.size())
             return;
         applyVisibility();
+        // The chrome sheet draws the current tab semibold, so choosing a tab can widen the tab
+        // bar; without a re-lay it keeps its old width and shows scroll arrows.
+        relayoutStrip();
         QSettings settings;
         settings.beginGroup(kSettingsGroup);
         settings.setValue(kLastTabKey, mTabs[index].id);
