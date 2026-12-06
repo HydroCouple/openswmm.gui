@@ -52,6 +52,7 @@
  * sdk/IModelRuns.hpp | SDK 1.13 runs of any input into a chosen folder without prompts, and their output files.
  * sdk/IResultsReader.hpp | SDK 1.13 independent cursors reading 1D and 2D results files on any thread.
  * sdk/IResultsAttachment.hpp | SDK 1.13 attaching a saved results file to a model's map.
+ * sdk/IProcessNetworkSettings.hpp | SDK 1.13 offline switch and proxy for a child process, as plain values.
  * sdk/ITimeSeriesLayers.hpp | SDK 1.6 cancellable file-backed native observation import and bounded collection queries.
  * sdk/IProgress.hpp | SDK 1.7 scoped shared-status progress for asynchronous extension operations.
  * sdk/IPreviewLayers.hpp | SDK 1.8 native preview-layer attachment and feature-order FIDs for selection sync.
@@ -1521,6 +1522,31 @@
  * establish that an HTTP transfer has finished. Coordinate reply cancellation
  * and publication on the GUI thread using guarded native Qt lifetimes.
  *
+ * A child process an extension starts, such as a package installer, does not
+ * see these settings. SDK 1.13 adds OpenSWMM::Sdk::IProcessNetworkSettings,
+ * discovered with qobject_cast on lifetime(). On the GUI thread,
+ * processNetworkSettings(url) returns the user's offline switch and the proxy
+ * the application's own requests to url use (Qt's QNetworkProxyFactory lookup)
+ * as `http://host:port` or `socks5://host:port`, or empty for a direct
+ * connection. Credentials are never returned. Copy the values into the child's
+ * environment before starting it on a job, and check network()->allowed() for
+ * the destinations the child will contact:
+ *
+ * @code{.cpp}
+ * auto environment = QProcessEnvironment::systemEnvironment();
+ * if (auto *process = qobject_cast<IProcessNetworkSettings *>(host->lifetime())) {
+ *     const auto settings = process->processNetworkSettings(QUrl("https://pypi.org/simple/"));
+ *     if (settings.offline)
+ *         environment.insert("PIP_NO_INDEX", "1");
+ *     if (!settings.proxy.isEmpty())
+ *         environment.insert("HTTPS_PROXY", settings.proxy);
+ * }
+ * @endcode
+ *
+ * The installed examples/process example prints the environment it would give a
+ * child process. Hosts before SDK 1.13 have no such capability; a child then
+ * uses the environment the application started with.
+ *
  * @subsection sdk_shared_progress SDK 1.7 shared status progress
  *
  * IProgress is a separately discoverable capability for work that does not
@@ -1776,8 +1802,9 @@
  * target; see @ref sdk_engine. It adds IModelRuns for runs with options and their
  * output files; see @ref sdk_model_runs. It adds IResultsReader and
  * IResultsAttachment for reading results files and attaching them to the map; see
- * @ref sdk_results_reader. Plugins built against SDK 1.12 and earlier load
- * unchanged.
+ * @ref sdk_results_reader. It adds IProcessNetworkSettings for the offline switch
+ * and proxy a child process should use; see @ref sdk_services. Plugins built
+ * against SDK 1.12 and earlier load unchanged.
  *
  * The current openswmm.gui.data consumer requires the newer typed capabilities;
  * its catalog review/adoption rules are documented in @ref sdk_data_invalidation.

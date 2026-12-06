@@ -64,6 +64,10 @@ A file that is already on the map is not added again. Extensions read results in
 the background with their own copy of the file, so reading never moves the map's
 time or playback and never changes a plot.
 
+An extension that starts another program, such as a Python package installer, can
+pass on your offline setting and the proxy SWMMVis itself uses, so that program
+follows the same network choices. Proxy passwords are never passed on.
+
 Extensions choose whether to add ribbon controls. A toolbox tool can be used
 without a custom ribbon tab. An extension can create its own named tabs or
 contribute its own groups to a shared plugin tab. Plugins using the same shared

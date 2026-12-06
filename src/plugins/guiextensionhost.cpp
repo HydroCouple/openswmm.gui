@@ -38,6 +38,7 @@
 #include <QMenuBar>
 #include <QMessageBox>
 #include <QMouseEvent>
+#include <QNetworkProxyFactory>
 #include <QMdiSubWindow>
 #include <QPlainTextEdit>
 #include <QRunnable>
@@ -376,6 +377,24 @@ INetworkPolicy *GuiExtensionHost::network()
 {
     checkThread();
     return mNetwork;
+}
+ProcessNetworkSettings GuiExtensionHost::processNetworkSettings(const QUrl &url) const
+{
+    checkThread();
+    ProcessNetworkSettings settings;
+    settings.offline =
+        mSettings->value(QStringLiteral("extensions/network/offline"), false).toBool();
+    // The lookup QNetworkAccessManager makes for its own requests; credentials stay here.
+    const auto proxies = QNetworkProxyFactory::proxyForQuery(QNetworkProxyQuery(url));
+    if (!proxies.isEmpty() && (proxies.first().type() == QNetworkProxy::HttpProxy ||
+                               proxies.first().type() == QNetworkProxy::Socks5Proxy)) {
+        QUrl proxy;
+        proxy.setScheme(proxies.first().type() == QNetworkProxy::HttpProxy ? "http" : "socks5");
+        proxy.setHost(proxies.first().hostName());
+        proxy.setPort(proxies.first().port());
+        settings.proxy = proxy.toString();
+    }
+    return settings;
 }
 QString GuiExtensionHost::qualified(const QString &id) const
 {

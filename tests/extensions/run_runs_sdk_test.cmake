@@ -5,11 +5,16 @@
 # (run_model_test.cmake). Logs go to EVIDENCE/consumer-runs/<id>/; model runs go to
 # EVIDENCE/runs/<id>/. EXAMPLE, MODULE, HEADER and CONSUMER name another installed example, its
 # module, an SDK header it needs and the run_model_test.cmake variable that loads it; they default
-# to the runs example.
+# to the runs example. With BUILD_ONLY the example is built and not run, so APP, PLUGIN_DIR,
+# FIXTURES and MODEL_TEST_SCRIPT are not needed.
 # @author Caleb Buahin <caleb.buahin@gmail.com>
 # @copyright Copyright (c) 2026 Caleb Buahin. All rights reserved.
 
-foreach(_required BUILD_DIR WORK EVIDENCE QT_PREFIX APP PLUGIN_DIR FIXTURES MODEL_TEST_SCRIPT)
+set(_required_values BUILD_DIR WORK EVIDENCE QT_PREFIX)
+if(NOT BUILD_ONLY)
+    list(APPEND _required_values APP PLUGIN_DIR FIXTURES MODEL_TEST_SCRIPT)
+endif()
+foreach(_required ${_required_values})
     if(NOT ${_required})
         message(FATAL_ERROR "run_runs_sdk_test.cmake needs -D${_required}")
     endif()
@@ -72,6 +77,10 @@ if(NOT _module_count EQUAL 1)
     message(FATAL_ERROR "Expected one ${MODULE} module, found: ${_modules}")
 endif()
 get_filename_component(_module_dir "${_modules}" DIRECTORY)
+if(BUILD_ONLY)
+    message(STATUS "The ${EXAMPLE} example built from the installed SDK. Logs: ${_logs}")
+    return()
+endif()
 
 _step(model-test "${CMAKE_COMMAND}" "-DAPP=${APP}" "-DPLUGIN_DIR=${PLUGIN_DIR}"
     "-D${CONSUMER}=${_module_dir}" "-DFIXTURES=${FIXTURES}"

@@ -14,6 +14,7 @@
 #include "plugins/extensionstateregistry.h"
 #include "sdk/ITimeSeriesLayers.hpp"
 #include "sdk/IPreviewLayers.hpp"
+#include "sdk/IProcessNetworkSettings.hpp"
 #include "ui/toolbars/compacttoolbarcontroller.h"
 #include <QDir>
 #include <QDockWidget>
@@ -22,8 +23,10 @@
 #include <QTextBlock>
 #include <QStandardPaths>
 #include <QNetworkAccessManager>
+#include <QNetworkProxy>
 #include <QNetworkReply>
 #include <QNetworkRequest>
+#include <QScopeGuard>
 #include <QTest>
 #include <QSignalSpy>
 #include <QThread>
@@ -551,6 +554,35 @@ private slots:
         QTRY_COMPARE(finished.size(), 1);
         QCOMPARE(reply->error(), QNetworkReply::ContentAccessDenied);
         reply->deleteLater();
+    }
+    void processNetworkSettingsForAUrl()
+    {
+        auto h = host("process-network");
+        auto *process = qobject_cast<OpenSWMM::Sdk::IProcessNetworkSettings *>(h->lifetime());
+        QVERIFY(process);
+        const auto proxyBefore = QNetworkProxy::applicationProxy();
+        const bool systemBefore = QNetworkProxyFactory::usesSystemConfiguration();
+        const auto restore = qScopeGuard([&] {
+            QNetworkProxy::setApplicationProxy(proxyBefore);
+            QNetworkProxyFactory::setUseSystemConfiguration(systemBefore);
+        });
+        const QUrl index("https://pypi.org/simple/");
+        QNetworkProxy::setApplicationProxy(QNetworkProxy(QNetworkProxy::NoProxy));
+        auto values = process->processNetworkSettings(index);
+        QVERIFY(!values.offline);
+        QVERIFY(values.proxy.isEmpty());
+        // Qt's own proxy for the URL, as plain text a child process can use; never credentials.
+        QNetworkProxy::setApplicationProxy(
+            QNetworkProxy(QNetworkProxy::HttpProxy, "proxy.example", 3128, "user", "secret"));
+        QCOMPARE(process->processNetworkSettings(index).proxy,
+                 QString("http://proxy.example:3128"));
+        QNetworkProxy::setApplicationProxy(
+            QNetworkProxy(QNetworkProxy::Socks5Proxy, "::1", 1080, "user", "secret"));
+        QCOMPARE(process->processNetworkSettings(index).proxy, QString("socks5://[::1]:1080"));
+        settings->setValue("extensions/network/offline", true);
+        values = process->processNetworkSettings(index);
+        QVERIFY(values.offline);
+        QCOMPARE(values.proxy, QString("socks5://[::1]:1080"));
     }
     void jobsCancelAndReportExceptions()
     {

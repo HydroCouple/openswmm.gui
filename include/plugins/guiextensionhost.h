@@ -26,6 +26,7 @@
 #include "sdk/IModelRuns.hpp"
 #include "sdk/IResultsAttachment.hpp"
 #include "sdk/IResultsReader.hpp"
+#include "sdk/IProcessNetworkSettings.hpp"
 #include "sdk/IModelInstance.hpp"
 #include "sdk/IProject.hpp"
 #include <QHash>
@@ -126,10 +127,11 @@ class GuiExtensionHost final : public QObject,
                                public OpenSWMM::Sdk::IModelRainfall,
                                public OpenSWMM::Sdk::IModelRuns,
                                public OpenSWMM::Sdk::IResultsReader,
-                               public OpenSWMM::Sdk::IResultsAttachment
+                               public OpenSWMM::Sdk::IResultsAttachment,
+                               public OpenSWMM::Sdk::IProcessNetworkSettings
 {
     Q_OBJECT
-    Q_INTERFACES(OpenSWMM::Sdk::IModelEvents OpenSWMM::Sdk::ISessionEvents OpenSWMM::Sdk::IViewEvents OpenSWMM::Sdk::IViewControls OpenSWMM::Sdk::IActivityEvents OpenSWMM::Sdk::IActivityControls OpenSWMM::Sdk::ITimeSeriesLayers OpenSWMM::Sdk::IProgress OpenSWMM::Sdk::IPreviewLayers OpenSWMM::Sdk::IToolbox OpenSWMM::Sdk::IToolRuns OpenSWMM::Sdk::IToolPreviews OpenSWMM::Sdk::ISharedRibbon OpenSWMM::Sdk::IModelRainfall OpenSWMM::Sdk::IModelRuns OpenSWMM::Sdk::IResultsReader OpenSWMM::Sdk::IResultsAttachment)
+    Q_INTERFACES(OpenSWMM::Sdk::IModelEvents OpenSWMM::Sdk::ISessionEvents OpenSWMM::Sdk::IViewEvents OpenSWMM::Sdk::IViewControls OpenSWMM::Sdk::IActivityEvents OpenSWMM::Sdk::IActivityControls OpenSWMM::Sdk::ITimeSeriesLayers OpenSWMM::Sdk::IProgress OpenSWMM::Sdk::IPreviewLayers OpenSWMM::Sdk::IToolbox OpenSWMM::Sdk::IToolRuns OpenSWMM::Sdk::IToolPreviews OpenSWMM::Sdk::ISharedRibbon OpenSWMM::Sdk::IModelRainfall OpenSWMM::Sdk::IModelRuns OpenSWMM::Sdk::IResultsReader OpenSWMM::Sdk::IResultsAttachment OpenSWMM::Sdk::IProcessNetworkSettings)
 public:
     /** @brief Construct one extension's namespaced implementation of host services.
      * @param[in] id Validated extension identity.
@@ -239,6 +241,8 @@ public:
                            OpenSWMM::Sdk::RainfallModelInfo *, QString *)> read)
     { mRainfallReader = std::move(read); }
     OpenSWMM::Sdk::INetworkPolicy *network() override;
+    /** @copydoc OpenSWMM::Sdk::IProcessNetworkSettings::processNetworkSettings */
+    OpenSWMM::Sdk::ProcessNetworkSettings processNetworkSettings(const QUrl &url) const override;
     OpenSWMM::Sdk::IRunRegistry *runRegistry() override { return this; }
     OpenSWMM::Sdk::IPlotService *plots() override { return this; }
     OpenSWMM::Sdk::IDialogs *dialogs() override { return this; }

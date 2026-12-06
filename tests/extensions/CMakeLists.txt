@@ -187,6 +187,18 @@ add_test(NAME test_gui_extension_results_sdk COMMAND "${CMAKE_COMMAND}"
     -P "${CMAKE_CURRENT_SOURCE_DIR}/run_runs_sdk_test.cmake")
 set_tests_properties(test_gui_extension_results_sdk PROPERTIES LABELS "gui;sdk;integration"
     TIMEOUT 300)
+# The child process network example (IProcessNetworkSettings) built from the installed SDK alone;
+# test_gui_extensions checks the capability's values.
+add_test(NAME test_gui_extension_process_sdk COMMAND "${CMAKE_COMMAND}"
+    "-DBUILD_DIR=${CMAKE_BINARY_DIR}" "-DCONFIG=$<CONFIG>"
+    "-DWORK=${CMAKE_CURRENT_BINARY_DIR}/process_sdk"
+    "-DEVIDENCE=${PROJECT_SOURCE_DIR}/tests/verification/extension_engine_run_results_2026-12/s8/process_sdk"
+    "-DQT_PREFIX=${_sdk_qt_prefix}" "-DGENERATOR=${CMAKE_GENERATOR}"
+    "-DCXX_COMPILER=${CMAKE_CXX_COMPILER}" "-DOSX_ARCHITECTURES=${_sdk_osx_architectures}"
+    -DBUILD_ONLY=ON -DEXAMPLE=process -DMODULE=process_example
+    -DHEADER=IProcessNetworkSettings.hpp
+    -P "${CMAKE_CURRENT_SOURCE_DIR}/run_runs_sdk_test.cmake")
+set_tests_properties(test_gui_extension_process_sdk PROPERTIES LABELS "gui;sdk" TIMEOUT 300)
 add_test(NAME test_gui_extensions COMMAND test_gui_extensions)
 set_tests_properties(test_gui_extensions PROPERTIES LABELS "gui;sdk"
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 60)
