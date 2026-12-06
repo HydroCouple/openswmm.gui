@@ -267,7 +267,7 @@ above the panel:
 | **Axis label font**, **Tick label font** | Axis typography |
 | **Background color**, **Plot area color** | Chart chrome |
 | **Chart theme** | The Qt Charts palette |
-| **X Axis**, **Y Axis**: **Number format**, **Decimals**, **Custom format** | The format in a combo box: **General (%g)** (the default), **Decimals**, **Significant figures**, **Scientific**, **Engineering**, **Thousands separators** or **Custom**. **Decimals** is a spin box (0–10); **Custom format** is an editable list of printf formats, such as `%.2f` or `%.3e`, that also takes typed text such as `%.1f m`, and is used when the format is **Custom** |
+| **X Axis**, **Y Axis**: **Number format**, **Decimals**, **Custom format** | The format in a combo box: **General (%g)** (the default; on an axis it shows just enough digits to tell the ticks apart, see \ref manual_preferences), **Decimals**, **Significant figures**, **Scientific**, **Engineering**, **Thousands separators** or **Custom**. **Decimals** is a spin box (0–10); **Custom format** is an editable list of printf formats, such as `%.2f` or `%.3e`, that also takes typed text such as `%.1f m`, and is used when the format is **Custom** |
 | **Statistics**: **Number format**, **Decimals**, **Custom format** | The same rows for statistic values |
 
 The editor charts elsewhere in SWMMVis (curve, pattern, time series, transect,

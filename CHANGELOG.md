@@ -43,6 +43,13 @@ and `6.0.0-alpha.4` covers everything from that bump onward. No
   project with the text reader.
 - **A GeoPackage project with scheduled hot-start saves saves again** (engine fix: the save failed
   with a foreign-key error at commit).
+- **Self-sizing dialog columns keep their sizing after a reopen.** A dialog's saved layout was
+  restored before the dialog was laid out, and the restore made every column fixed-width, so
+  columns that stretch or fit their text froze at their unlaid width (Preferences → Keyboard
+  showed a narrow Command column). Those columns now keep their sizing, which also repairs
+  widths already saved that way; the other columns stay resizable and remembered.
+- **Chart Properties' Legend → Position row is a list of positions again** instead of a plain
+  value.
 
 ### Changed
 
@@ -61,7 +68,7 @@ and `6.0.0-alpha.4` covers everything from that bump onward. No
   the examples by category. Preferences → Appearance shows the three theme modes as preview
   cards, with the High contrast and Reduce motion help under their pickers. Shortcuts, action
   ids, settings and data colors are unchanged; the manual's interface and preferences chapters
-  are updated.
+  are updated, and most of its figures show the new interface.
 
 - **The 1D groundwater editors use tabs.** The Aquifer editor shows its inputs on **Soil**,
   **Conductivity**, **Evaporation** and **Elevations & Losses** tabs, and the Groundwater
@@ -78,6 +85,12 @@ and `6.0.0-alpha.4` covers everything from that bump onward. No
   series styles keep how they rendered: an old preset loads as its format, and a custom format
   string that used to win over the format loads as Custom. Preferences now also keeps the
   Scientific, Engineering and Thousands defaults, which it used to drop on save.
+
+- **General axis labels show just enough digits.** An axis in General keeps `%g` when every
+  tick is a round number; otherwise it shows the fewest decimals that tell neighboring ticks
+  apart (a rainfall axis to 4.905988 reads 0.00, 1.23, 2.45, … rather than 0, 1.2265, 2.45299, …),
+  and it follows range and tick-count changes. Axis ranges are unchanged; point labels, tables
+  and the other formats are unaffected.
 
 - **The Bellinge 2D example derives its exchange areas.** `examples/bellinge_2d` now sets
   `[2D_OPTIONS] COUPLING_AREA AUTO`, so each junction's orifice area comes from its largest

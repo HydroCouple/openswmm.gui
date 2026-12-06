@@ -1098,5 +1098,3241 @@
         "bytes": 819648
       }
     ]
+  },
+  "ui-modernization-v7/live-round5-orientation-final-site_drainage_model": {
+    "capturedAt": "2026-12-06T14:08:13.657453+00:00",
+    "application": {
+      "file": "SWMMVis",
+      "sha256": "abfe13a04b3726c2523f049baeae6ecfa5c822cc7bcee49bb8a815c72a2e5317",
+      "bytes": 73905312
+    },
+    "model": {
+      "file": "site_drainage_model.oswp",
+      "sha256": "ca16fdda1d58742eb95aed615517be6e21a06698af540a38d321685a9a893452",
+      "bytes": 46045
+    },
+    "guiHead": "a69b8eda65d24d471c5e7d80038470cc8ef5a876",
+    "sourceDiffSha256": "9962c2f84aa95b1b0009a87a12da0108ba340569fc46b55a12166aa116e898bd",
+    "workingTreeHadChanges": true,
+    "platform": "macOS-27.2.1-arm64-arm-64bit-Mach-O",
+    "nativeDisplay": true,
+    "runManifestSha256": "a31418760864f41c053f43eaf0321b1cacceff20e0faa04655de5055189854cd",
+    "bundledEngines": [
+      {
+        "file": "libopenswmm.engine.6.dylib",
+        "sha256": "991ba36e6a1f0d1292aac5d15d9b679454088f6f8be9afceab53263613d99b3b",
+        "bytes": 14719472
+      },
+      {
+        "file": "libopenswmm.legacy.engine.6.dylib",
+        "sha256": "3485f7b5c05aba099214fb5459b0e0bcd7f016be8fb6598dcdc02635625b7bee",
+        "bytes": 588096
+      },
+      {
+        "file": "libopenswmm_gpu_omp.dylib",
+        "sha256": "87c8bee87109ab5567257f70a6f5537c33ca32ebbe21ff98839392f80dc93edc",
+        "bytes": 1595008
+      }
+    ],
+    "localArtifacts": "tests/output/ui_modernization_2026-12-05/V7/figures/live-round5-orientation-final-site_drainage_model"
+  },
+  "ui-modernization-v7/live-welcome-no-model": {
+    "capturedAt": "2026-12-06T04:22:31.825453+00:00",
+    "application": {
+      "file": "SWMMVis",
+      "sha256": "5069bfc42465056ab346b559d8c549498d410f8279175e06f4fb3cfde64732e7",
+      "bytes": 73887136
+    },
+    "model": null,
+    "guiHead": "a69b8eda65d24d471c5e7d80038470cc8ef5a876",
+    "sourceDiffSha256": "8ce630964dbeb66118d41dba372d13ae12f938bc4000f775c510fda10272a8fb",
+    "workingTreeHadChanges": true,
+    "platform": "macOS-27.2.1-arm64-arm-64bit-Mach-O",
+    "nativeDisplay": true,
+    "runManifestSha256": "59d396e8e2db251e669ba51630ff36c93f42ad544d0ac87f56cb31ac82dfdaeb",
+    "bundledEngines": [
+      {
+        "file": "libopenswmm.engine.6.dylib",
+        "sha256": "991ba36e6a1f0d1292aac5d15d9b679454088f6f8be9afceab53263613d99b3b",
+        "bytes": 14719472
+      },
+      {
+        "file": "libopenswmm.legacy.engine.6.dylib",
+        "sha256": "3485f7b5c05aba099214fb5459b0e0bcd7f016be8fb6598dcdc02635625b7bee",
+        "bytes": 588096
+      },
+      {
+        "file": "libopenswmm_gpu_omp.dylib",
+        "sha256": "87c8bee87109ab5567257f70a6f5537c33ca32ebbe21ff98839392f80dc93edc",
+        "bytes": 1595008
+      }
+    ],
+    "localArtifacts": "tests/output/ui_modernization_2026-12-05/V7/figures/live-welcome-no-model"
+  },
+  "ui-modernization-v7/offscreen-core-site-site_drainage_model": {
+    "capturedAt": "2026-12-06T14:07:54.065911+00:00",
+    "application": {
+      "file": "SWMMVis",
+      "sha256": "abfe13a04b3726c2523f049baeae6ecfa5c822cc7bcee49bb8a815c72a2e5317",
+      "bytes": 73905312
+    },
+    "model": {
+      "file": "site_drainage_model.inp",
+      "sha256": "4de149e58aeb76af63223ee776e1a97bff227552c3d6b320ebf3c4ffc5460013",
+      "bytes": 30339
+    },
+    "guiHead": "a69b8eda65d24d471c5e7d80038470cc8ef5a876",
+    "sourceDiffSha256": "9962c2f84aa95b1b0009a87a12da0108ba340569fc46b55a12166aa116e898bd",
+    "workingTreeHadChanges": true,
+    "platform": "macOS-27.2.1-arm64-arm-64bit-Mach-O",
+    "nativeDisplay": false,
+    "runManifestSha256": "6018e694ce8957dabaf2399f7ae5beb73551ac4727b06cc1a68da88fb97de093",
+    "bundledEngines": [
+      {
+        "file": "libopenswmm.engine.6.dylib",
+        "sha256": "991ba36e6a1f0d1292aac5d15d9b679454088f6f8be9afceab53263613d99b3b",
+        "bytes": 14719472
+      },
+      {
+        "file": "libopenswmm.legacy.engine.6.dylib",
+        "sha256": "3485f7b5c05aba099214fb5459b0e0bcd7f016be8fb6598dcdc02635625b7bee",
+        "bytes": 588096
+      },
+      {
+        "file": "libopenswmm_gpu_omp.dylib",
+        "sha256": "87c8bee87109ab5567257f70a6f5537c33ca32ebbe21ff98839392f80dc93edc",
+        "bytes": 1595008
+      }
+    ],
+    "localArtifacts": "tests/output/ui_modernization_2026-12-05/V7/figures/offscreen-core-site-site_drainage_model"
+  },
+  "ui-modernization-v7/live-orientation-final-site_drainage_model": {
+    "capturedAt": "2026-12-06T04:22:42.639227+00:00",
+    "application": {
+      "file": "SWMMVis",
+      "sha256": "5069bfc42465056ab346b559d8c549498d410f8279175e06f4fb3cfde64732e7",
+      "bytes": 73887136
+    },
+    "model": {
+      "file": "site_drainage_model.inp",
+      "sha256": "4de149e58aeb76af63223ee776e1a97bff227552c3d6b320ebf3c4ffc5460013",
+      "bytes": 30339
+    },
+    "guiHead": "a69b8eda65d24d471c5e7d80038470cc8ef5a876",
+    "sourceDiffSha256": "8ce630964dbeb66118d41dba372d13ae12f938bc4000f775c510fda10272a8fb",
+    "workingTreeHadChanges": true,
+    "platform": "macOS-27.2.1-arm64-arm-64bit-Mach-O",
+    "nativeDisplay": true,
+    "runManifestSha256": "8034e70937a2052e9c8ba4d4288dbde3f5acccda92f277e0420e958bddff31cd",
+    "bundledEngines": [
+      {
+        "file": "libopenswmm.engine.6.dylib",
+        "sha256": "991ba36e6a1f0d1292aac5d15d9b679454088f6f8be9afceab53263613d99b3b",
+        "bytes": 14719472
+      },
+      {
+        "file": "libopenswmm.legacy.engine.6.dylib",
+        "sha256": "3485f7b5c05aba099214fb5459b0e0bcd7f016be8fb6598dcdc02635625b7bee",
+        "bytes": 588096
+      },
+      {
+        "file": "libopenswmm_gpu_omp.dylib",
+        "sha256": "87c8bee87109ab5567257f70a6f5537c33ca32ebbe21ff98839392f80dc93edc",
+        "bytes": 1595008
+      }
+    ],
+    "localArtifacts": "tests/output/ui_modernization_2026-12-05/V7/figures/live-orientation-final-site_drainage_model"
+  },
+  "ui-modernization-v7/offscreen-retained_historical_application_screenshot_original_capture_provenance_unavailable-no-model": {
+    "capturedAt": "2026-12-06T14:08:38.922776+00:00",
+    "application": {
+      "file": "SWMMVis",
+      "sha256": "abfe13a04b3726c2523f049baeae6ecfa5c822cc7bcee49bb8a815c72a2e5317",
+      "bytes": 73905312
+    },
+    "model": null,
+    "guiHead": "a69b8eda65d24d471c5e7d80038470cc8ef5a876",
+    "sourceDiffSha256": "9962c2f84aa95b1b0009a87a12da0108ba340569fc46b55a12166aa116e898bd",
+    "workingTreeHadChanges": true,
+    "platform": "macOS-27.2.1-arm64-arm-64bit-Mach-O",
+    "nativeDisplay": false,
+    "runManifestSha256": "672aa199b56ebdbff7534e55302fc57b73737f8c93595c6daf6f07d1f7f30d4c",
+    "bundledEngines": [
+      {
+        "file": "libopenswmm.engine.6.dylib",
+        "sha256": "991ba36e6a1f0d1292aac5d15d9b679454088f6f8be9afceab53263613d99b3b",
+        "bytes": 14719472
+      },
+      {
+        "file": "libopenswmm.legacy.engine.6.dylib",
+        "sha256": "3485f7b5c05aba099214fb5459b0e0bcd7f016be8fb6598dcdc02635625b7bee",
+        "bytes": 588096
+      },
+      {
+        "file": "libopenswmm_gpu_omp.dylib",
+        "sha256": "87c8bee87109ab5567257f70a6f5537c33ca32ebbe21ff98839392f80dc93edc",
+        "bytes": 1595008
+      }
+    ],
+    "localArtifacts": "tests/output/ui_modernization_2026-12-05/V7/figures/offscreen-retained_historical_application_screenshot_original_capture_provenance_unavailable-no-model"
+  },
+  "ui-modernization-v7/offscreen-documentation_2026-10-02_round7_source-refresh-site_drainage_model": {
+    "capturedAt": "2026-12-06T04:18:20.621553+00:00",
+    "application": {
+      "file": "SWMMVis",
+      "sha256": "5069bfc42465056ab346b559d8c549498d410f8279175e06f4fb3cfde64732e7",
+      "bytes": 73887136
+    },
+    "model": {
+      "file": "site_drainage_model.inp",
+      "sha256": "4de149e58aeb76af63223ee776e1a97bff227552c3d6b320ebf3c4ffc5460013",
+      "bytes": 30339
+    },
+    "guiHead": "a69b8eda65d24d471c5e7d80038470cc8ef5a876",
+    "sourceDiffSha256": "8ce630964dbeb66118d41dba372d13ae12f938bc4000f775c510fda10272a8fb",
+    "workingTreeHadChanges": true,
+    "platform": "macOS-27.2.1-arm64-arm-64bit-Mach-O",
+    "nativeDisplay": false,
+    "runManifestSha256": "eacada860481fc321a975dbda2280ff194b7d9474380e42c93fea466cd7c5a66",
+    "bundledEngines": [
+      {
+        "file": "libopenswmm.engine.6.dylib",
+        "sha256": "991ba36e6a1f0d1292aac5d15d9b679454088f6f8be9afceab53263613d99b3b",
+        "bytes": 14719472
+      },
+      {
+        "file": "libopenswmm.legacy.engine.6.dylib",
+        "sha256": "3485f7b5c05aba099214fb5459b0e0bcd7f016be8fb6598dcdc02635625b7bee",
+        "bytes": 588096
+      },
+      {
+        "file": "libopenswmm_gpu_omp.dylib",
+        "sha256": "87c8bee87109ab5567257f70a6f5537c33ca32ebbe21ff98839392f80dc93edc",
+        "bytes": 1595008
+      }
+    ],
+    "localArtifacts": "tests/output/ui_modernization_2026-12-05/V7/figures/offscreen-documentation_2026-10-02_round7_source-refresh-site_drainage_model"
+  },
+  "ui-modernization-v7/offscreen-documentation_2026-10-02_round7_classification-refresh-terrain_bowl": {
+    "capturedAt": "2026-12-06T04:18:40.698013+00:00",
+    "application": {
+      "file": "SWMMVis",
+      "sha256": "5069bfc42465056ab346b559d8c549498d410f8279175e06f4fb3cfde64732e7",
+      "bytes": 73887136
+    },
+    "model": {
+      "file": "terrain_bowl.inp",
+      "sha256": "7edf4c0be004b25af71fe410648b254b74ef5fb10dc26605df933bcd7a2c573c",
+      "bytes": 4924
+    },
+    "guiHead": "a69b8eda65d24d471c5e7d80038470cc8ef5a876",
+    "sourceDiffSha256": "8ce630964dbeb66118d41dba372d13ae12f938bc4000f775c510fda10272a8fb",
+    "workingTreeHadChanges": true,
+    "platform": "macOS-27.2.1-arm64-arm-64bit-Mach-O",
+    "nativeDisplay": false,
+    "runManifestSha256": "13095613497a4179abfb08e9e2e0a2acf8bd29266d6932259b80981655069b11",
+    "bundledEngines": [
+      {
+        "file": "libopenswmm.engine.6.dylib",
+        "sha256": "991ba36e6a1f0d1292aac5d15d9b679454088f6f8be9afceab53263613d99b3b",
+        "bytes": 14719472
+      },
+      {
+        "file": "libopenswmm.legacy.engine.6.dylib",
+        "sha256": "3485f7b5c05aba099214fb5459b0e0bcd7f016be8fb6598dcdc02635625b7bee",
+        "bytes": 588096
+      },
+      {
+        "file": "libopenswmm_gpu_omp.dylib",
+        "sha256": "87c8bee87109ab5567257f70a6f5537c33ca32ebbe21ff98839392f80dc93edc",
+        "bytes": 1595008
+      }
+    ],
+    "localArtifacts": "tests/output/ui_modernization_2026-12-05/V7/figures/offscreen-documentation_2026-10-02_round7_classification-refresh-terrain_bowl"
+  },
+  "ui-modernization-v7/offscreen-retained_historical_application_screenshot_original_capture_provenance_unavailable-transport_demo": {
+    "capturedAt": "2026-12-06T04:18:50.638316+00:00",
+    "application": {
+      "file": "SWMMVis",
+      "sha256": "5069bfc42465056ab346b559d8c549498d410f8279175e06f4fb3cfde64732e7",
+      "bytes": 73887136
+    },
+    "model": {
+      "file": "transport_demo.inp",
+      "sha256": "c864659586f54fd4b74e6b13d1b116debfb7e8b5cc17465be9e9207574f6a127",
+      "bytes": 3802
+    },
+    "guiHead": "a69b8eda65d24d471c5e7d80038470cc8ef5a876",
+    "sourceDiffSha256": "8ce630964dbeb66118d41dba372d13ae12f938bc4000f775c510fda10272a8fb",
+    "workingTreeHadChanges": true,
+    "platform": "macOS-27.2.1-arm64-arm-64bit-Mach-O",
+    "nativeDisplay": false,
+    "runManifestSha256": "7c4c7b67201283cdc741855d30cabb985160b20c7a58f41e880bf0633d946bb3",
+    "bundledEngines": [
+      {
+        "file": "libopenswmm.engine.6.dylib",
+        "sha256": "991ba36e6a1f0d1292aac5d15d9b679454088f6f8be9afceab53263613d99b3b",
+        "bytes": 14719472
+      },
+      {
+        "file": "libopenswmm.legacy.engine.6.dylib",
+        "sha256": "3485f7b5c05aba099214fb5459b0e0bcd7f016be8fb6598dcdc02635625b7bee",
+        "bytes": 588096
+      },
+      {
+        "file": "libopenswmm_gpu_omp.dylib",
+        "sha256": "87c8bee87109ab5567257f70a6f5537c33ca32ebbe21ff98839392f80dc93edc",
+        "bytes": 1595008
+      }
+    ],
+    "localArtifacts": "tests/output/ui_modernization_2026-12-05/V7/figures/offscreen-retained_historical_application_screenshot_original_capture_provenance_unavailable-transport_demo"
+  },
+  "ui-modernization-v7/live-core-site-site_drainage_model": {
+    "capturedAt": "2026-12-06T04:19:58.871803+00:00",
+    "application": {
+      "file": "SWMMVis",
+      "sha256": "5069bfc42465056ab346b559d8c549498d410f8279175e06f4fb3cfde64732e7",
+      "bytes": 73887136
+    },
+    "model": {
+      "file": "site_drainage_model.inp",
+      "sha256": "4de149e58aeb76af63223ee776e1a97bff227552c3d6b320ebf3c4ffc5460013",
+      "bytes": 30339
+    },
+    "guiHead": "a69b8eda65d24d471c5e7d80038470cc8ef5a876",
+    "sourceDiffSha256": "8ce630964dbeb66118d41dba372d13ae12f938bc4000f775c510fda10272a8fb",
+    "workingTreeHadChanges": true,
+    "platform": "macOS-27.2.1-arm64-arm-64bit-Mach-O",
+    "nativeDisplay": true,
+    "runManifestSha256": "e17d9b2be76eaa49b573f6b4538d7945bec1de704e2604b7774c61051908fdbc",
+    "bundledEngines": [
+      {
+        "file": "libopenswmm.engine.6.dylib",
+        "sha256": "991ba36e6a1f0d1292aac5d15d9b679454088f6f8be9afceab53263613d99b3b",
+        "bytes": 14719472
+      },
+      {
+        "file": "libopenswmm.legacy.engine.6.dylib",
+        "sha256": "3485f7b5c05aba099214fb5459b0e0bcd7f016be8fb6598dcdc02635625b7bee",
+        "bytes": 588096
+      },
+      {
+        "file": "libopenswmm_gpu_omp.dylib",
+        "sha256": "87c8bee87109ab5567257f70a6f5537c33ca32ebbe21ff98839392f80dc93edc",
+        "bytes": 1595008
+      }
+    ],
+    "localArtifacts": "tests/output/ui_modernization_2026-12-05/V7/figures/live-core-site-site_drainage_model"
+  },
+  "ui-modernization-v7/offscreen-unreviewed-BellingeSWMM_v021_nopervious": {
+    "capturedAt": "2026-12-06T04:16:36.444126+00:00",
+    "application": {
+      "file": "SWMMVis",
+      "sha256": "5069bfc42465056ab346b559d8c549498d410f8279175e06f4fb3cfde64732e7",
+      "bytes": 73887136
+    },
+    "model": {
+      "file": "BellingeSWMM_v021_nopervious.inp",
+      "sha256": "c2a81fd3a10a3ffab3cfe3cfdd0d76293c6d506bf7878b3eebf87fb53899913f",
+      "bytes": 1105075
+    },
+    "guiHead": "a69b8eda65d24d471c5e7d80038470cc8ef5a876",
+    "sourceDiffSha256": "8ce630964dbeb66118d41dba372d13ae12f938bc4000f775c510fda10272a8fb",
+    "workingTreeHadChanges": true,
+    "platform": "macOS-27.2.1-arm64-arm-64bit-Mach-O",
+    "nativeDisplay": false,
+    "runManifestSha256": "52d5ea3f975163d428286e096d278a6f07ec3128189df44ac255d4b7018914b6",
+    "bundledEngines": [
+      {
+        "file": "libopenswmm.engine.6.dylib",
+        "sha256": "991ba36e6a1f0d1292aac5d15d9b679454088f6f8be9afceab53263613d99b3b",
+        "bytes": 14719472
+      },
+      {
+        "file": "libopenswmm.legacy.engine.6.dylib",
+        "sha256": "3485f7b5c05aba099214fb5459b0e0bcd7f016be8fb6598dcdc02635625b7bee",
+        "bytes": 588096
+      },
+      {
+        "file": "libopenswmm_gpu_omp.dylib",
+        "sha256": "87c8bee87109ab5567257f70a6f5537c33ca32ebbe21ff98839392f80dc93edc",
+        "bytes": 1595008
+      }
+    ],
+    "localArtifacts": "tests/output/ui_modernization_2026-12-05/V7/figures/offscreen-unreviewed-BellingeSWMM_v021_nopervious"
+  },
+  "ui-modernization-v7/live-documentation_2026-10-02_round7_sections-site_drainage_model": {
+    "capturedAt": "2026-12-06T04:19:07.070774+00:00",
+    "application": {
+      "file": "SWMMVis",
+      "sha256": "5069bfc42465056ab346b559d8c549498d410f8279175e06f4fb3cfde64732e7",
+      "bytes": 73887136
+    },
+    "model": {
+      "file": "site_drainage_model.inp",
+      "sha256": "4de149e58aeb76af63223ee776e1a97bff227552c3d6b320ebf3c4ffc5460013",
+      "bytes": 30339
+    },
+    "guiHead": "a69b8eda65d24d471c5e7d80038470cc8ef5a876",
+    "sourceDiffSha256": "8ce630964dbeb66118d41dba372d13ae12f938bc4000f775c510fda10272a8fb",
+    "workingTreeHadChanges": true,
+    "platform": "macOS-27.2.1-arm64-arm-64bit-Mach-O",
+    "nativeDisplay": true,
+    "runManifestSha256": "881cdfc4c8d913022f81e5b2bc10fdaf3493486aa17313b07600797ef4f7ca3b",
+    "bundledEngines": [
+      {
+        "file": "libopenswmm.engine.6.dylib",
+        "sha256": "991ba36e6a1f0d1292aac5d15d9b679454088f6f8be9afceab53263613d99b3b",
+        "bytes": 14719472
+      },
+      {
+        "file": "libopenswmm.legacy.engine.6.dylib",
+        "sha256": "3485f7b5c05aba099214fb5459b0e0bcd7f016be8fb6598dcdc02635625b7bee",
+        "bytes": 588096
+      },
+      {
+        "file": "libopenswmm_gpu_omp.dylib",
+        "sha256": "87c8bee87109ab5567257f70a6f5537c33ca32ebbe21ff98839392f80dc93edc",
+        "bytes": 1595008
+      }
+    ],
+    "localArtifacts": "tests/output/ui_modernization_2026-12-05/V7/figures/live-documentation_2026-10-02_round7_sections-site_drainage_model"
+  },
+  "ui-modernization-v7/live-round4-reopened-site-site_drainage_model": {
+    "capturedAt": "2026-12-06T04:25:17.182807+00:00",
+    "application": {
+      "file": "SWMMVis",
+      "sha256": "5069bfc42465056ab346b559d8c549498d410f8279175e06f4fb3cfde64732e7",
+      "bytes": 73887136
+    },
+    "model": {
+      "file": "site_drainage_model.oswp",
+      "sha256": "e0fdf564aecf2ae1bef13353a9fcdc6d436c917a99394fbec65f2bc4a08a49a8",
+      "bytes": 46036
+    },
+    "guiHead": "a69b8eda65d24d471c5e7d80038470cc8ef5a876",
+    "sourceDiffSha256": "8ce630964dbeb66118d41dba372d13ae12f938bc4000f775c510fda10272a8fb",
+    "workingTreeHadChanges": true,
+    "platform": "macOS-27.2.1-arm64-arm-64bit-Mach-O",
+    "nativeDisplay": true,
+    "runManifestSha256": "31a93e553240612dca2bdeadf44508271cca7ec08f16fa70d0ceab25be6a8fba",
+    "bundledEngines": [
+      {
+        "file": "libopenswmm.engine.6.dylib",
+        "sha256": "991ba36e6a1f0d1292aac5d15d9b679454088f6f8be9afceab53263613d99b3b",
+        "bytes": 14719472
+      },
+      {
+        "file": "libopenswmm.legacy.engine.6.dylib",
+        "sha256": "3485f7b5c05aba099214fb5459b0e0bcd7f016be8fb6598dcdc02635625b7bee",
+        "bytes": 588096
+      },
+      {
+        "file": "libopenswmm_gpu_omp.dylib",
+        "sha256": "87c8bee87109ab5567257f70a6f5537c33ca32ebbe21ff98839392f80dc93edc",
+        "bytes": 1595008
+      }
+    ],
+    "localArtifacts": "tests/output/ui_modernization_2026-12-05/V7/figures/live-round4-reopened-site-site_drainage_model"
+  },
+  "ui-modernization-v7/live-round5-query-syntax-site_drainage_model": {
+    "capturedAt": "2026-12-06T04:25:27.743987+00:00",
+    "application": {
+      "file": "SWMMVis",
+      "sha256": "5069bfc42465056ab346b559d8c549498d410f8279175e06f4fb3cfde64732e7",
+      "bytes": 73887136
+    },
+    "model": {
+      "file": "site_drainage_model.oswp",
+      "sha256": "e0fdf564aecf2ae1bef13353a9fcdc6d436c917a99394fbec65f2bc4a08a49a8",
+      "bytes": 46036
+    },
+    "guiHead": "a69b8eda65d24d471c5e7d80038470cc8ef5a876",
+    "sourceDiffSha256": "8ce630964dbeb66118d41dba372d13ae12f938bc4000f775c510fda10272a8fb",
+    "workingTreeHadChanges": true,
+    "platform": "macOS-27.2.1-arm64-arm-64bit-Mach-O",
+    "nativeDisplay": true,
+    "runManifestSha256": "9a3cc23869321a5bb09f69e10b10fe07521592e2c4aa04dc6a3587634c0fdd7a",
+    "bundledEngines": [
+      {
+        "file": "libopenswmm.engine.6.dylib",
+        "sha256": "991ba36e6a1f0d1292aac5d15d9b679454088f6f8be9afceab53263613d99b3b",
+        "bytes": 14719472
+      },
+      {
+        "file": "libopenswmm.legacy.engine.6.dylib",
+        "sha256": "3485f7b5c05aba099214fb5459b0e0bcd7f016be8fb6598dcdc02635625b7bee",
+        "bytes": 588096
+      },
+      {
+        "file": "libopenswmm_gpu_omp.dylib",
+        "sha256": "87c8bee87109ab5567257f70a6f5537c33ca32ebbe21ff98839392f80dc93edc",
+        "bytes": 1595008
+      }
+    ],
+    "localArtifacts": "tests/output/ui_modernization_2026-12-05/V7/figures/live-round5-query-syntax-site_drainage_model"
+  },
+  "ui-modernization-v7/live-round3-hydrology-wide-hydrology_editor_example": {
+    "capturedAt": "2026-12-06T04:16:46.887651+00:00",
+    "application": {
+      "file": "SWMMVis",
+      "sha256": "5069bfc42465056ab346b559d8c549498d410f8279175e06f4fb3cfde64732e7",
+      "bytes": 73887136
+    },
+    "model": {
+      "file": "hydrology_editor_example.inp",
+      "sha256": "a8d2c24408ad4e919c37d3ea7dd1a94abc569b0b7c9beb87c03f295a6c21226b",
+      "bytes": 7505
+    },
+    "guiHead": "a69b8eda65d24d471c5e7d80038470cc8ef5a876",
+    "sourceDiffSha256": "8ce630964dbeb66118d41dba372d13ae12f938bc4000f775c510fda10272a8fb",
+    "workingTreeHadChanges": true,
+    "platform": "macOS-27.2.1-arm64-arm-64bit-Mach-O",
+    "nativeDisplay": true,
+    "runManifestSha256": "4d9be32cf53ea6d2df7967f11090c3a7d15e25d76ec5403654afff483ddca8f6",
+    "bundledEngines": [
+      {
+        "file": "libopenswmm.engine.6.dylib",
+        "sha256": "991ba36e6a1f0d1292aac5d15d9b679454088f6f8be9afceab53263613d99b3b",
+        "bytes": 14719472
+      },
+      {
+        "file": "libopenswmm.legacy.engine.6.dylib",
+        "sha256": "3485f7b5c05aba099214fb5459b0e0bcd7f016be8fb6598dcdc02635625b7bee",
+        "bytes": 588096
+      },
+      {
+        "file": "libopenswmm_gpu_omp.dylib",
+        "sha256": "87c8bee87109ab5567257f70a6f5537c33ca32ebbe21ff98839392f80dc93edc",
+        "bytes": 1595008
+      }
+    ],
+    "localArtifacts": "tests/output/ui_modernization_2026-12-05/V7/figures/live-round3-hydrology-wide-hydrology_editor_example"
+  },
+  "ui-modernization-v7/live-round3-hydrology-hydrology_editor_example": {
+    "capturedAt": "2026-12-06T14:11:05.116396+00:00",
+    "application": {
+      "file": "SWMMVis",
+      "sha256": "abfe13a04b3726c2523f049baeae6ecfa5c822cc7bcee49bb8a815c72a2e5317",
+      "bytes": 73905312
+    },
+    "model": {
+      "file": "hydrology_editor_example.inp",
+      "sha256": "a8d2c24408ad4e919c37d3ea7dd1a94abc569b0b7c9beb87c03f295a6c21226b",
+      "bytes": 7505
+    },
+    "guiHead": "a69b8eda65d24d471c5e7d80038470cc8ef5a876",
+    "sourceDiffSha256": "9962c2f84aa95b1b0009a87a12da0108ba340569fc46b55a12166aa116e898bd",
+    "workingTreeHadChanges": true,
+    "platform": "macOS-27.2.1-arm64-arm-64bit-Mach-O",
+    "nativeDisplay": true,
+    "runManifestSha256": "d57ac909695577890abab65dd0cf69fc8ae9e12113822378ccce3740ed0f9d73",
+    "bundledEngines": [
+      {
+        "file": "libopenswmm.engine.6.dylib",
+        "sha256": "991ba36e6a1f0d1292aac5d15d9b679454088f6f8be9afceab53263613d99b3b",
+        "bytes": 14719472
+      },
+      {
+        "file": "libopenswmm.legacy.engine.6.dylib",
+        "sha256": "3485f7b5c05aba099214fb5459b0e0bcd7f016be8fb6598dcdc02635625b7bee",
+        "bytes": 588096
+      },
+      {
+        "file": "libopenswmm_gpu_omp.dylib",
+        "sha256": "87c8bee87109ab5567257f70a6f5537c33ca32ebbe21ff98839392f80dc93edc",
+        "bytes": 1595008
+      }
+    ],
+    "localArtifacts": "tests/output/ui_modernization_2026-12-05/V7/figures/live-round3-hydrology-hydrology_editor_example"
+  },
+  "ui-modernization-v7/live-round3-loadings-hydrology_editor_example": {
+    "capturedAt": "2026-12-06T04:25:05.163889+00:00",
+    "application": {
+      "file": "SWMMVis",
+      "sha256": "5069bfc42465056ab346b559d8c549498d410f8279175e06f4fb3cfde64732e7",
+      "bytes": 73887136
+    },
+    "model": {
+      "file": "hydrology_editor_example.inp",
+      "sha256": "a8d2c24408ad4e919c37d3ea7dd1a94abc569b0b7c9beb87c03f295a6c21226b",
+      "bytes": 7505
+    },
+    "guiHead": "a69b8eda65d24d471c5e7d80038470cc8ef5a876",
+    "sourceDiffSha256": "8ce630964dbeb66118d41dba372d13ae12f938bc4000f775c510fda10272a8fb",
+    "workingTreeHadChanges": true,
+    "platform": "macOS-27.2.1-arm64-arm-64bit-Mach-O",
+    "nativeDisplay": true,
+    "runManifestSha256": "4621f1c4429cbe142a81071afc0a555772d6fe35dff5b381956703f241af6cf8",
+    "bundledEngines": [
+      {
+        "file": "libopenswmm.engine.6.dylib",
+        "sha256": "991ba36e6a1f0d1292aac5d15d9b679454088f6f8be9afceab53263613d99b3b",
+        "bytes": 14719472
+      },
+      {
+        "file": "libopenswmm.legacy.engine.6.dylib",
+        "sha256": "3485f7b5c05aba099214fb5459b0e0bcd7f016be8fb6598dcdc02635625b7bee",
+        "bytes": 588096
+      },
+      {
+        "file": "libopenswmm_gpu_omp.dylib",
+        "sha256": "87c8bee87109ab5567257f70a6f5537c33ca32ebbe21ff98839392f80dc93edc",
+        "bytes": 1595008
+      }
+    ],
+    "localArtifacts": "tests/output/ui_modernization_2026-12-05/V7/figures/live-round3-loadings-hydrology_editor_example"
+  },
+  "ui-modernization-v7/offscreen-retained_historical_application_screenshot_original_capture_provenance_unavailable-site_drainage_model": {
+    "capturedAt": "2026-12-06T14:06:36.688534+00:00",
+    "application": {
+      "file": "SWMMVis",
+      "sha256": "abfe13a04b3726c2523f049baeae6ecfa5c822cc7bcee49bb8a815c72a2e5317",
+      "bytes": 73905312
+    },
+    "model": {
+      "file": "site_drainage_model.inp",
+      "sha256": "4de149e58aeb76af63223ee776e1a97bff227552c3d6b320ebf3c4ffc5460013",
+      "bytes": 30339
+    },
+    "guiHead": "a69b8eda65d24d471c5e7d80038470cc8ef5a876",
+    "sourceDiffSha256": "9962c2f84aa95b1b0009a87a12da0108ba340569fc46b55a12166aa116e898bd",
+    "workingTreeHadChanges": true,
+    "platform": "macOS-27.2.1-arm64-arm-64bit-Mach-O",
+    "nativeDisplay": false,
+    "runManifestSha256": "b71928717c551811767cb1e498844c405e726542c4d351a328660431c80c7bac",
+    "bundledEngines": [
+      {
+        "file": "libopenswmm.engine.6.dylib",
+        "sha256": "991ba36e6a1f0d1292aac5d15d9b679454088f6f8be9afceab53263613d99b3b",
+        "bytes": 14719472
+      },
+      {
+        "file": "libopenswmm.legacy.engine.6.dylib",
+        "sha256": "3485f7b5c05aba099214fb5459b0e0bcd7f016be8fb6598dcdc02635625b7bee",
+        "bytes": 588096
+      },
+      {
+        "file": "libopenswmm_gpu_omp.dylib",
+        "sha256": "87c8bee87109ab5567257f70a6f5537c33ca32ebbe21ff98839392f80dc93edc",
+        "bytes": 1595008
+      }
+    ],
+    "localArtifacts": "tests/output/ui_modernization_2026-12-05/V7/figures/offscreen-retained_historical_application_screenshot_original_capture_provenance_unavailable-site_drainage_model"
+  },
+  "ui-modernization-v7/live-street-street_inlet_junction": {
+    "capturedAt": "2026-12-06T04:17:54.195730+00:00",
+    "application": {
+      "file": "SWMMVis",
+      "sha256": "5069bfc42465056ab346b559d8c549498d410f8279175e06f4fb3cfde64732e7",
+      "bytes": 73887136
+    },
+    "model": {
+      "file": "street_inlet_junction.inp",
+      "sha256": "3f88651885489fe08e4b769b8a607a4a8c50133ccbed3bb7dc82098e378b6abd",
+      "bytes": 12228
+    },
+    "guiHead": "a69b8eda65d24d471c5e7d80038470cc8ef5a876",
+    "sourceDiffSha256": "8ce630964dbeb66118d41dba372d13ae12f938bc4000f775c510fda10272a8fb",
+    "workingTreeHadChanges": true,
+    "platform": "macOS-27.2.1-arm64-arm-64bit-Mach-O",
+    "nativeDisplay": true,
+    "runManifestSha256": "20d257a706b46fa576cf946c9334991616b21eef3ed399c96bf6bdaa266375da",
+    "bundledEngines": [
+      {
+        "file": "libopenswmm.engine.6.dylib",
+        "sha256": "991ba36e6a1f0d1292aac5d15d9b679454088f6f8be9afceab53263613d99b3b",
+        "bytes": 14719472
+      },
+      {
+        "file": "libopenswmm.legacy.engine.6.dylib",
+        "sha256": "3485f7b5c05aba099214fb5459b0e0bcd7f016be8fb6598dcdc02635625b7bee",
+        "bytes": 588096
+      },
+      {
+        "file": "libopenswmm_gpu_omp.dylib",
+        "sha256": "87c8bee87109ab5567257f70a6f5537c33ca32ebbe21ff98839392f80dc93edc",
+        "bytes": 1595008
+      }
+    ],
+    "localArtifacts": "tests/output/ui_modernization_2026-12-05/V7/figures/live-street-street_inlet_junction"
+  },
+  "ui-modernization-v7/offscreen-coupling-structures-2026-12-04-coupling_structures": {
+    "capturedAt": "2026-12-06T04:27:40.913458+00:00",
+    "application": {
+      "file": "SWMMVis",
+      "sha256": "5069bfc42465056ab346b559d8c549498d410f8279175e06f4fb3cfde64732e7",
+      "bytes": 73887136
+    },
+    "model": {
+      "file": "coupling_structures.inp",
+      "sha256": "95c3e131f045831ff613378af8e271640f1a6b12c28188b84787afbd93c3b334",
+      "bytes": 3605
+    },
+    "guiHead": "a69b8eda65d24d471c5e7d80038470cc8ef5a876",
+    "sourceDiffSha256": "8ce630964dbeb66118d41dba372d13ae12f938bc4000f775c510fda10272a8fb",
+    "workingTreeHadChanges": true,
+    "platform": "macOS-27.2.1-arm64-arm-64bit-Mach-O",
+    "nativeDisplay": false,
+    "runManifestSha256": "8a49cc8ea7fa02bc5dcc4deb85acd9b3f843d96a01a0886124819ce1ecc20375",
+    "bundledEngines": [
+      {
+        "file": "libopenswmm.engine.6.dylib",
+        "sha256": "991ba36e6a1f0d1292aac5d15d9b679454088f6f8be9afceab53263613d99b3b",
+        "bytes": 14719472
+      },
+      {
+        "file": "libopenswmm.legacy.engine.6.dylib",
+        "sha256": "3485f7b5c05aba099214fb5459b0e0bcd7f016be8fb6598dcdc02635625b7bee",
+        "bytes": 588096
+      },
+      {
+        "file": "libopenswmm_gpu_omp.dylib",
+        "sha256": "87c8bee87109ab5567257f70a6f5537c33ca32ebbe21ff98839392f80dc93edc",
+        "bytes": 1595008
+      }
+    ],
+    "localArtifacts": "tests/output/ui_modernization_2026-12-05/V7/figures/offscreen-coupling-structures-2026-12-04-coupling_structures"
+  },
+  "ui-modernization-v7/offscreen-retained_historical_application_screenshot_original_capture_provenance_unavailable-BellingeSWMM_v021_nopervious": {
+    "capturedAt": "2026-12-06T04:16:06.195838+00:00",
+    "application": {
+      "file": "SWMMVis",
+      "sha256": "5069bfc42465056ab346b559d8c549498d410f8279175e06f4fb3cfde64732e7",
+      "bytes": 73887136
+    },
+    "model": {
+      "file": "BellingeSWMM_v021_nopervious.inp",
+      "sha256": "c2a81fd3a10a3ffab3cfe3cfdd0d76293c6d506bf7878b3eebf87fb53899913f",
+      "bytes": 1105075
+    },
+    "guiHead": "a69b8eda65d24d471c5e7d80038470cc8ef5a876",
+    "sourceDiffSha256": "8ce630964dbeb66118d41dba372d13ae12f938bc4000f775c510fda10272a8fb",
+    "workingTreeHadChanges": true,
+    "platform": "macOS-27.2.1-arm64-arm-64bit-Mach-O",
+    "nativeDisplay": false,
+    "runManifestSha256": "b50ed6968e6e97ab2df40a8c1fcfe13502769494a9f5821c16a525747cd32a3d",
+    "bundledEngines": [
+      {
+        "file": "libopenswmm.engine.6.dylib",
+        "sha256": "991ba36e6a1f0d1292aac5d15d9b679454088f6f8be9afceab53263613d99b3b",
+        "bytes": 14719472
+      },
+      {
+        "file": "libopenswmm.legacy.engine.6.dylib",
+        "sha256": "3485f7b5c05aba099214fb5459b0e0bcd7f016be8fb6598dcdc02635625b7bee",
+        "bytes": 588096
+      },
+      {
+        "file": "libopenswmm_gpu_omp.dylib",
+        "sha256": "87c8bee87109ab5567257f70a6f5537c33ca32ebbe21ff98839392f80dc93edc",
+        "bytes": 1595008
+      }
+    ],
+    "localArtifacts": "tests/output/ui_modernization_2026-12-05/V7/figures/offscreen-retained_historical_application_screenshot_original_capture_provenance_unavailable-BellingeSWMM_v021_nopervious"
+  },
+  "ui-modernization-v7/offscreen-transport-transport_demo": {
+    "capturedAt": "2026-12-06T04:06:54.100954+00:00",
+    "application": {
+      "file": "SWMMVis",
+      "sha256": "5069bfc42465056ab346b559d8c549498d410f8279175e06f4fb3cfde64732e7",
+      "bytes": 73887136
+    },
+    "model": {
+      "file": "transport_demo.inp",
+      "sha256": "c864659586f54fd4b74e6b13d1b116debfb7e8b5cc17465be9e9207574f6a127",
+      "bytes": 3802
+    },
+    "guiHead": "a69b8eda65d24d471c5e7d80038470cc8ef5a876",
+    "sourceDiffSha256": "8ce630964dbeb66118d41dba372d13ae12f938bc4000f775c510fda10272a8fb",
+    "workingTreeHadChanges": true,
+    "platform": "macOS-27.2.1-arm64-arm-64bit-Mach-O",
+    "nativeDisplay": false,
+    "runManifestSha256": "30d179d1b77d75995ac489131ff0c85508bb0f5eb4e4527267667c35ad9df05e",
+    "bundledEngines": [
+      {
+        "file": "libopenswmm.engine.6.dylib",
+        "sha256": "991ba36e6a1f0d1292aac5d15d9b679454088f6f8be9afceab53263613d99b3b",
+        "bytes": 14719472
+      },
+      {
+        "file": "libopenswmm.legacy.engine.6.dylib",
+        "sha256": "3485f7b5c05aba099214fb5459b0e0bcd7f016be8fb6598dcdc02635625b7bee",
+        "bytes": 588096
+      },
+      {
+        "file": "libopenswmm_gpu_omp.dylib",
+        "sha256": "87c8bee87109ab5567257f70a6f5537c33ca32ebbe21ff98839392f80dc93edc",
+        "bytes": 1595008
+      }
+    ],
+    "localArtifacts": "tests/output/ui_modernization_2026-12-05/V7/figures/offscreen-transport-transport_demo"
+  },
+  "ui-modernization-v7/live-transport-transport_demo": {
+    "capturedAt": "2026-12-06T04:22:57.211043+00:00",
+    "application": {
+      "file": "SWMMVis",
+      "sha256": "5069bfc42465056ab346b559d8c549498d410f8279175e06f4fb3cfde64732e7",
+      "bytes": 73887136
+    },
+    "model": {
+      "file": "transport_demo.inp",
+      "sha256": "c864659586f54fd4b74e6b13d1b116debfb7e8b5cc17465be9e9207574f6a127",
+      "bytes": 3802
+    },
+    "guiHead": "a69b8eda65d24d471c5e7d80038470cc8ef5a876",
+    "sourceDiffSha256": "8ce630964dbeb66118d41dba372d13ae12f938bc4000f775c510fda10272a8fb",
+    "workingTreeHadChanges": true,
+    "platform": "macOS-27.2.1-arm64-arm-64bit-Mach-O",
+    "nativeDisplay": true,
+    "runManifestSha256": "2ba35531eaea003e401ef13af136ac1a1f84ce4e9a34496caf98167276baa9b1",
+    "bundledEngines": [
+      {
+        "file": "libopenswmm.engine.6.dylib",
+        "sha256": "991ba36e6a1f0d1292aac5d15d9b679454088f6f8be9afceab53263613d99b3b",
+        "bytes": 14719472
+      },
+      {
+        "file": "libopenswmm.legacy.engine.6.dylib",
+        "sha256": "3485f7b5c05aba099214fb5459b0e0bcd7f016be8fb6598dcdc02635625b7bee",
+        "bytes": 588096
+      },
+      {
+        "file": "libopenswmm_gpu_omp.dylib",
+        "sha256": "87c8bee87109ab5567257f70a6f5537c33ca32ebbe21ff98839392f80dc93edc",
+        "bytes": 1595008
+      }
+    ],
+    "localArtifacts": "tests/output/ui_modernization_2026-12-05/V7/figures/live-transport-transport_demo"
+  },
+  "ui-modernization-v7/offscreen-documentation_2026-10-02_round7_transport-climate-compact-transport_demo": {
+    "capturedAt": "2026-12-06T04:18:10.701972+00:00",
+    "application": {
+      "file": "SWMMVis",
+      "sha256": "5069bfc42465056ab346b559d8c549498d410f8279175e06f4fb3cfde64732e7",
+      "bytes": 73887136
+    },
+    "model": {
+      "file": "transport_demo.inp",
+      "sha256": "c864659586f54fd4b74e6b13d1b116debfb7e8b5cc17465be9e9207574f6a127",
+      "bytes": 3802
+    },
+    "guiHead": "a69b8eda65d24d471c5e7d80038470cc8ef5a876",
+    "sourceDiffSha256": "8ce630964dbeb66118d41dba372d13ae12f938bc4000f775c510fda10272a8fb",
+    "workingTreeHadChanges": true,
+    "platform": "macOS-27.2.1-arm64-arm-64bit-Mach-O",
+    "nativeDisplay": false,
+    "runManifestSha256": "bdd51e3116df27042834bd508d8ac6252f048c1d69ff9bc86d8093808a483b6e",
+    "bundledEngines": [
+      {
+        "file": "libopenswmm.engine.6.dylib",
+        "sha256": "991ba36e6a1f0d1292aac5d15d9b679454088f6f8be9afceab53263613d99b3b",
+        "bytes": 14719472
+      },
+      {
+        "file": "libopenswmm.legacy.engine.6.dylib",
+        "sha256": "3485f7b5c05aba099214fb5459b0e0bcd7f016be8fb6598dcdc02635625b7bee",
+        "bytes": 588096
+      },
+      {
+        "file": "libopenswmm_gpu_omp.dylib",
+        "sha256": "87c8bee87109ab5567257f70a6f5537c33ca32ebbe21ff98839392f80dc93edc",
+        "bytes": 1595008
+      }
+    ],
+    "localArtifacts": "tests/output/ui_modernization_2026-12-05/V7/figures/offscreen-documentation_2026-10-02_round7_transport-climate-compact-transport_demo"
+  },
+  "ui-modernization-v7/live-round4-node-editors-node_editor_example": {
+    "capturedAt": "2026-12-06T04:17:18.675247+00:00",
+    "application": {
+      "file": "SWMMVis",
+      "sha256": "5069bfc42465056ab346b559d8c549498d410f8279175e06f4fb3cfde64732e7",
+      "bytes": 73887136
+    },
+    "model": {
+      "file": "node_editor_example.inp",
+      "sha256": "a13e8ae9b25590cc31157f35e6eb00efe9465ee76d494a2b54a3169f4d7eb375",
+      "bytes": 1521
+    },
+    "guiHead": "a69b8eda65d24d471c5e7d80038470cc8ef5a876",
+    "sourceDiffSha256": "8ce630964dbeb66118d41dba372d13ae12f938bc4000f775c510fda10272a8fb",
+    "workingTreeHadChanges": true,
+    "platform": "macOS-27.2.1-arm64-arm-64bit-Mach-O",
+    "nativeDisplay": true,
+    "runManifestSha256": "8fb70f84e7cde32719d075d977308853ee374965253c656aa7b94ab2e468cdee",
+    "bundledEngines": [
+      {
+        "file": "libopenswmm.engine.6.dylib",
+        "sha256": "991ba36e6a1f0d1292aac5d15d9b679454088f6f8be9afceab53263613d99b3b",
+        "bytes": 14719472
+      },
+      {
+        "file": "libopenswmm.legacy.engine.6.dylib",
+        "sha256": "3485f7b5c05aba099214fb5459b0e0bcd7f016be8fb6598dcdc02635625b7bee",
+        "bytes": 588096
+      },
+      {
+        "file": "libopenswmm_gpu_omp.dylib",
+        "sha256": "87c8bee87109ab5567257f70a6f5537c33ca32ebbe21ff98839392f80dc93edc",
+        "bytes": 1595008
+      }
+    ],
+    "localArtifacts": "tests/output/ui_modernization_2026-12-05/V7/figures/live-round4-node-editors-node_editor_example"
+  },
+  "ui-modernization-v7/offscreen-fv-final-1d_fv": {
+    "capturedAt": "2026-12-06T04:08:18.547431+00:00",
+    "application": {
+      "file": "SWMMVis",
+      "sha256": "5069bfc42465056ab346b559d8c549498d410f8279175e06f4fb3cfde64732e7",
+      "bytes": 73887136
+    },
+    "model": {
+      "file": "1d_fv.inp",
+      "sha256": "4562923f8bda6ae679b503e95f880a498838812f52484d71f7621060454c3877",
+      "bytes": 8648
+    },
+    "guiHead": "a69b8eda65d24d471c5e7d80038470cc8ef5a876",
+    "sourceDiffSha256": "8ce630964dbeb66118d41dba372d13ae12f938bc4000f775c510fda10272a8fb",
+    "workingTreeHadChanges": true,
+    "platform": "macOS-27.2.1-arm64-arm-64bit-Mach-O",
+    "nativeDisplay": false,
+    "runManifestSha256": "6cac48614fec7609a884ad9d523fd6e4ff12cfd38b2f5376fe54170937b828c9",
+    "bundledEngines": [
+      {
+        "file": "libopenswmm.engine.6.dylib",
+        "sha256": "991ba36e6a1f0d1292aac5d15d9b679454088f6f8be9afceab53263613d99b3b",
+        "bytes": 14719472
+      },
+      {
+        "file": "libopenswmm.legacy.engine.6.dylib",
+        "sha256": "3485f7b5c05aba099214fb5459b0e0bcd7f016be8fb6598dcdc02635625b7bee",
+        "bytes": 588096
+      },
+      {
+        "file": "libopenswmm_gpu_omp.dylib",
+        "sha256": "87c8bee87109ab5567257f70a6f5537c33ca32ebbe21ff98839392f80dc93edc",
+        "bytes": 1595008
+      }
+    ],
+    "localArtifacts": "tests/output/ui_modernization_2026-12-05/V7/figures/offscreen-fv-final-1d_fv"
+  },
+  "ui-modernization-v7/offscreen-documentation_2026-10-02_round7_mesh-page-compact-terrain_bowl": {
+    "capturedAt": "2026-12-06T04:07:57.528550+00:00",
+    "application": {
+      "file": "SWMMVis",
+      "sha256": "5069bfc42465056ab346b559d8c549498d410f8279175e06f4fb3cfde64732e7",
+      "bytes": 73887136
+    },
+    "model": {
+      "file": "terrain_bowl.inp",
+      "sha256": "7edf4c0be004b25af71fe410648b254b74ef5fb10dc26605df933bcd7a2c573c",
+      "bytes": 4924
+    },
+    "guiHead": "a69b8eda65d24d471c5e7d80038470cc8ef5a876",
+    "sourceDiffSha256": "8ce630964dbeb66118d41dba372d13ae12f938bc4000f775c510fda10272a8fb",
+    "workingTreeHadChanges": true,
+    "platform": "macOS-27.2.1-arm64-arm-64bit-Mach-O",
+    "nativeDisplay": false,
+    "runManifestSha256": "629a60aceb17dcdfec56e9c66b61db5029307ba130559a0aeae19509e2faeb88",
+    "bundledEngines": [
+      {
+        "file": "libopenswmm.engine.6.dylib",
+        "sha256": "991ba36e6a1f0d1292aac5d15d9b679454088f6f8be9afceab53263613d99b3b",
+        "bytes": 14719472
+      },
+      {
+        "file": "libopenswmm.legacy.engine.6.dylib",
+        "sha256": "3485f7b5c05aba099214fb5459b0e0bcd7f016be8fb6598dcdc02635625b7bee",
+        "bytes": 588096
+      },
+      {
+        "file": "libopenswmm_gpu_omp.dylib",
+        "sha256": "87c8bee87109ab5567257f70a6f5537c33ca32ebbe21ff98839392f80dc93edc",
+        "bytes": 1595008
+      }
+    ],
+    "localArtifacts": "tests/output/ui_modernization_2026-12-05/V7/figures/offscreen-documentation_2026-10-02_round7_mesh-page-compact-terrain_bowl"
+  },
+  "ui-modernization-v7/live-coupling-structures-2026-12-04-coupling_structures": {
+    "capturedAt": "2026-12-06T04:27:30.735455+00:00",
+    "application": {
+      "file": "SWMMVis",
+      "sha256": "5069bfc42465056ab346b559d8c549498d410f8279175e06f4fb3cfde64732e7",
+      "bytes": 73887136
+    },
+    "model": {
+      "file": "coupling_structures.inp",
+      "sha256": "95c3e131f045831ff613378af8e271640f1a6b12c28188b84787afbd93c3b334",
+      "bytes": 3605
+    },
+    "guiHead": "a69b8eda65d24d471c5e7d80038470cc8ef5a876",
+    "sourceDiffSha256": "8ce630964dbeb66118d41dba372d13ae12f938bc4000f775c510fda10272a8fb",
+    "workingTreeHadChanges": true,
+    "platform": "macOS-27.2.1-arm64-arm-64bit-Mach-O",
+    "nativeDisplay": true,
+    "runManifestSha256": "8a1e44e3b4310264f3948ac7738bc3daa978869e0f27c5cad0c4730f3e2f84b8",
+    "bundledEngines": [
+      {
+        "file": "libopenswmm.engine.6.dylib",
+        "sha256": "991ba36e6a1f0d1292aac5d15d9b679454088f6f8be9afceab53263613d99b3b",
+        "bytes": 14719472
+      },
+      {
+        "file": "libopenswmm.legacy.engine.6.dylib",
+        "sha256": "3485f7b5c05aba099214fb5459b0e0bcd7f016be8fb6598dcdc02635625b7bee",
+        "bytes": 588096
+      },
+      {
+        "file": "libopenswmm_gpu_omp.dylib",
+        "sha256": "87c8bee87109ab5567257f70a6f5537c33ca32ebbe21ff98839392f80dc93edc",
+        "bytes": 1595008
+      }
+    ],
+    "localArtifacts": "tests/output/ui_modernization_2026-12-05/V7/figures/live-coupling-structures-2026-12-04-coupling_structures"
+  },
+  "ui-modernization-v7/live-workflows-site-site_drainage_model": {
+    "capturedAt": "2026-12-06T04:21:44.903493+00:00",
+    "application": {
+      "file": "SWMMVis",
+      "sha256": "5069bfc42465056ab346b559d8c549498d410f8279175e06f4fb3cfde64732e7",
+      "bytes": 73887136
+    },
+    "model": {
+      "file": "site_drainage_model.inp",
+      "sha256": "4de149e58aeb76af63223ee776e1a97bff227552c3d6b320ebf3c4ffc5460013",
+      "bytes": 30339
+    },
+    "guiHead": "a69b8eda65d24d471c5e7d80038470cc8ef5a876",
+    "sourceDiffSha256": "8ce630964dbeb66118d41dba372d13ae12f938bc4000f775c510fda10272a8fb",
+    "workingTreeHadChanges": true,
+    "platform": "macOS-27.2.1-arm64-arm-64bit-Mach-O",
+    "nativeDisplay": true,
+    "runManifestSha256": "efa6236dd804d6b45c0513e8a364f30fa387c718e7f1694de4beeb4e45fc4114",
+    "bundledEngines": [
+      {
+        "file": "libopenswmm.engine.6.dylib",
+        "sha256": "991ba36e6a1f0d1292aac5d15d9b679454088f6f8be9afceab53263613d99b3b",
+        "bytes": 14719472
+      },
+      {
+        "file": "libopenswmm.legacy.engine.6.dylib",
+        "sha256": "3485f7b5c05aba099214fb5459b0e0bcd7f016be8fb6598dcdc02635625b7bee",
+        "bytes": 588096
+      },
+      {
+        "file": "libopenswmm_gpu_omp.dylib",
+        "sha256": "87c8bee87109ab5567257f70a6f5537c33ca32ebbe21ff98839392f80dc93edc",
+        "bytes": 1595008
+      }
+    ],
+    "localArtifacts": "tests/output/ui_modernization_2026-12-05/V7/figures/live-workflows-site-site_drainage_model"
+  },
+  "ui-modernization-v7/live-twod-final-2d_complete_example": {
+    "capturedAt": "2026-12-06T04:23:39.265840+00:00",
+    "application": {
+      "file": "SWMMVis",
+      "sha256": "5069bfc42465056ab346b559d8c549498d410f8279175e06f4fb3cfde64732e7",
+      "bytes": 73887136
+    },
+    "model": {
+      "file": "2d_complete_example.inp",
+      "sha256": "88d72b023b865a309de34fde7799df69823f95d2adef360ddbc8f78e2fc28315",
+      "bytes": 10533
+    },
+    "guiHead": "a69b8eda65d24d471c5e7d80038470cc8ef5a876",
+    "sourceDiffSha256": "8ce630964dbeb66118d41dba372d13ae12f938bc4000f775c510fda10272a8fb",
+    "workingTreeHadChanges": true,
+    "platform": "macOS-27.2.1-arm64-arm-64bit-Mach-O",
+    "nativeDisplay": true,
+    "runManifestSha256": "236d92abc3fad014dc2dca8353020bad41ff83ffb1a85d3af2d91cdd63a673f2",
+    "bundledEngines": [
+      {
+        "file": "libopenswmm.engine.6.dylib",
+        "sha256": "991ba36e6a1f0d1292aac5d15d9b679454088f6f8be9afceab53263613d99b3b",
+        "bytes": 14719472
+      },
+      {
+        "file": "libopenswmm.legacy.engine.6.dylib",
+        "sha256": "3485f7b5c05aba099214fb5459b0e0bcd7f016be8fb6598dcdc02635625b7bee",
+        "bytes": 588096
+      },
+      {
+        "file": "libopenswmm_gpu_omp.dylib",
+        "sha256": "87c8bee87109ab5567257f70a6f5537c33ca32ebbe21ff98839392f80dc93edc",
+        "bytes": 1595008
+      }
+    ],
+    "localArtifacts": "tests/output/ui_modernization_2026-12-05/V7/figures/live-twod-final-2d_complete_example"
+  },
+  "ui-modernization-v7/live-report-rain-final-site_drainage_model": {
+    "capturedAt": "2026-12-06T04:19:32.655082+00:00",
+    "application": {
+      "file": "SWMMVis",
+      "sha256": "5069bfc42465056ab346b559d8c549498d410f8279175e06f4fb3cfde64732e7",
+      "bytes": 73887136
+    },
+    "model": {
+      "file": "site_drainage_model.inp",
+      "sha256": "4de149e58aeb76af63223ee776e1a97bff227552c3d6b320ebf3c4ffc5460013",
+      "bytes": 30339
+    },
+    "guiHead": "a69b8eda65d24d471c5e7d80038470cc8ef5a876",
+    "sourceDiffSha256": "8ce630964dbeb66118d41dba372d13ae12f938bc4000f775c510fda10272a8fb",
+    "workingTreeHadChanges": true,
+    "platform": "macOS-27.2.1-arm64-arm-64bit-Mach-O",
+    "nativeDisplay": true,
+    "runManifestSha256": "3956671f37c4b3067aee2a7aa353f5d2da33d1610f2eb0f511a9bd5776911f4e",
+    "bundledEngines": [
+      {
+        "file": "libopenswmm.engine.6.dylib",
+        "sha256": "991ba36e6a1f0d1292aac5d15d9b679454088f6f8be9afceab53263613d99b3b",
+        "bytes": 14719472
+      },
+      {
+        "file": "libopenswmm.legacy.engine.6.dylib",
+        "sha256": "3485f7b5c05aba099214fb5459b0e0bcd7f016be8fb6598dcdc02635625b7bee",
+        "bytes": 588096
+      },
+      {
+        "file": "libopenswmm_gpu_omp.dylib",
+        "sha256": "87c8bee87109ab5567257f70a6f5537c33ca32ebbe21ff98839392f80dc93edc",
+        "bytes": 1595008
+      }
+    ],
+    "localArtifacts": "tests/output/ui_modernization_2026-12-05/V7/figures/live-report-rain-final-site_drainage_model"
+  },
+  "ui-modernization-v7/live-comparison-final-site_drainage_model": {
+    "capturedAt": "2026-12-06T04:20:23.432140+00:00",
+    "application": {
+      "file": "SWMMVis",
+      "sha256": "5069bfc42465056ab346b559d8c549498d410f8279175e06f4fb3cfde64732e7",
+      "bytes": 73887136
+    },
+    "model": {
+      "file": "site_drainage_model.inp",
+      "sha256": "4de149e58aeb76af63223ee776e1a97bff227552c3d6b320ebf3c4ffc5460013",
+      "bytes": 30339
+    },
+    "guiHead": "a69b8eda65d24d471c5e7d80038470cc8ef5a876",
+    "sourceDiffSha256": "8ce630964dbeb66118d41dba372d13ae12f938bc4000f775c510fda10272a8fb",
+    "workingTreeHadChanges": true,
+    "platform": "macOS-27.2.1-arm64-arm-64bit-Mach-O",
+    "nativeDisplay": true,
+    "runManifestSha256": "47b18f4c34545a7b75b1a001e0d44dbf543345b9bc6ed0667df42ef113aefe1e",
+    "bundledEngines": [
+      {
+        "file": "libopenswmm.engine.6.dylib",
+        "sha256": "991ba36e6a1f0d1292aac5d15d9b679454088f6f8be9afceab53263613d99b3b",
+        "bytes": 14719472
+      },
+      {
+        "file": "libopenswmm.legacy.engine.6.dylib",
+        "sha256": "3485f7b5c05aba099214fb5459b0e0bcd7f016be8fb6598dcdc02635625b7bee",
+        "bytes": 588096
+      },
+      {
+        "file": "libopenswmm_gpu_omp.dylib",
+        "sha256": "87c8bee87109ab5567257f70a6f5537c33ca32ebbe21ff98839392f80dc93edc",
+        "bytes": 1595008
+      }
+    ],
+    "localArtifacts": "tests/output/ui_modernization_2026-12-05/V7/figures/live-comparison-final-site_drainage_model"
+  },
+  "ui-modernization-v7/live-documentation_2026-10-02_round7_results-ribbons-site_drainage_model": {
+    "capturedAt": "2026-12-06T04:19:22.151269+00:00",
+    "application": {
+      "file": "SWMMVis",
+      "sha256": "5069bfc42465056ab346b559d8c549498d410f8279175e06f4fb3cfde64732e7",
+      "bytes": 73887136
+    },
+    "model": {
+      "file": "site_drainage_model.inp",
+      "sha256": "4de149e58aeb76af63223ee776e1a97bff227552c3d6b320ebf3c4ffc5460013",
+      "bytes": 30339
+    },
+    "guiHead": "a69b8eda65d24d471c5e7d80038470cc8ef5a876",
+    "sourceDiffSha256": "8ce630964dbeb66118d41dba372d13ae12f938bc4000f775c510fda10272a8fb",
+    "workingTreeHadChanges": true,
+    "platform": "macOS-27.2.1-arm64-arm-64bit-Mach-O",
+    "nativeDisplay": true,
+    "runManifestSha256": "3aba9052dbf0fc61b04d8287b53c8a06ba0fcbfed80529be6c7e532ebd4910df",
+    "bundledEngines": [
+      {
+        "file": "libopenswmm.engine.6.dylib",
+        "sha256": "991ba36e6a1f0d1292aac5d15d9b679454088f6f8be9afceab53263613d99b3b",
+        "bytes": 14719472
+      },
+      {
+        "file": "libopenswmm.legacy.engine.6.dylib",
+        "sha256": "3485f7b5c05aba099214fb5459b0e0bcd7f016be8fb6598dcdc02635625b7bee",
+        "bytes": 588096
+      },
+      {
+        "file": "libopenswmm_gpu_omp.dylib",
+        "sha256": "87c8bee87109ab5567257f70a6f5537c33ca32ebbe21ff98839392f80dc93edc",
+        "bytes": 1595008
+      }
+    ],
+    "localArtifacts": "tests/output/ui_modernization_2026-12-05/V7/figures/live-documentation_2026-10-02_round7_results-ribbons-site_drainage_model"
+  },
+  "ui-modernization-v7/live-round2-site-accepted-site_drainage_model": {
+    "capturedAt": "2026-12-06T04:23:51.354508+00:00",
+    "application": {
+      "file": "SWMMVis",
+      "sha256": "5069bfc42465056ab346b559d8c549498d410f8279175e06f4fb3cfde64732e7",
+      "bytes": 73887136
+    },
+    "model": {
+      "file": "site_drainage_model.inp",
+      "sha256": "4de149e58aeb76af63223ee776e1a97bff227552c3d6b320ebf3c4ffc5460013",
+      "bytes": 30339
+    },
+    "guiHead": "a69b8eda65d24d471c5e7d80038470cc8ef5a876",
+    "sourceDiffSha256": "8ce630964dbeb66118d41dba372d13ae12f938bc4000f775c510fda10272a8fb",
+    "workingTreeHadChanges": true,
+    "platform": "macOS-27.2.1-arm64-arm-64bit-Mach-O",
+    "nativeDisplay": true,
+    "runManifestSha256": "f45d8100f160841e15ef266b9376105e6997fb406c53ebef1f850b4bf808c5e6",
+    "bundledEngines": [
+      {
+        "file": "libopenswmm.engine.6.dylib",
+        "sha256": "991ba36e6a1f0d1292aac5d15d9b679454088f6f8be9afceab53263613d99b3b",
+        "bytes": 14719472
+      },
+      {
+        "file": "libopenswmm.legacy.engine.6.dylib",
+        "sha256": "3485f7b5c05aba099214fb5459b0e0bcd7f016be8fb6598dcdc02635625b7bee",
+        "bytes": 588096
+      },
+      {
+        "file": "libopenswmm_gpu_omp.dylib",
+        "sha256": "87c8bee87109ab5567257f70a6f5537c33ca32ebbe21ff98839392f80dc93edc",
+        "bytes": 1595008
+      }
+    ],
+    "localArtifacts": "tests/output/ui_modernization_2026-12-05/V7/figures/live-round2-site-accepted-site_drainage_model"
+  },
+  "ui-modernization-v7/live-street-final-street_inlet_junction": {
+    "capturedAt": "2026-12-06T04:23:07.667298+00:00",
+    "application": {
+      "file": "SWMMVis",
+      "sha256": "5069bfc42465056ab346b559d8c549498d410f8279175e06f4fb3cfde64732e7",
+      "bytes": 73887136
+    },
+    "model": {
+      "file": "street_inlet_junction.inp",
+      "sha256": "3f88651885489fe08e4b769b8a607a4a8c50133ccbed3bb7dc82098e378b6abd",
+      "bytes": 12228
+    },
+    "guiHead": "a69b8eda65d24d471c5e7d80038470cc8ef5a876",
+    "sourceDiffSha256": "8ce630964dbeb66118d41dba372d13ae12f938bc4000f775c510fda10272a8fb",
+    "workingTreeHadChanges": true,
+    "platform": "macOS-27.2.1-arm64-arm-64bit-Mach-O",
+    "nativeDisplay": true,
+    "runManifestSha256": "6f775bf5237e64c1e5bbb25c0a33d2ce485e67ecf89b7852f8bf156a520de8ed",
+    "bundledEngines": [
+      {
+        "file": "libopenswmm.engine.6.dylib",
+        "sha256": "991ba36e6a1f0d1292aac5d15d9b679454088f6f8be9afceab53263613d99b3b",
+        "bytes": 14719472
+      },
+      {
+        "file": "libopenswmm.legacy.engine.6.dylib",
+        "sha256": "3485f7b5c05aba099214fb5459b0e0bcd7f016be8fb6598dcdc02635625b7bee",
+        "bytes": 588096
+      },
+      {
+        "file": "libopenswmm_gpu_omp.dylib",
+        "sha256": "87c8bee87109ab5567257f70a6f5537c33ca32ebbe21ff98839392f80dc93edc",
+        "bytes": 1595008
+      }
+    ],
+    "localArtifacts": "tests/output/ui_modernization_2026-12-05/V7/figures/live-street-final-street_inlet_junction"
+  },
+  "ui-modernization-v7/live-round2-street-accepted-street_inlet_junction": {
+    "capturedAt": "2026-12-06T04:23:27.726875+00:00",
+    "application": {
+      "file": "SWMMVis",
+      "sha256": "5069bfc42465056ab346b559d8c549498d410f8279175e06f4fb3cfde64732e7",
+      "bytes": 73887136
+    },
+    "model": {
+      "file": "street_inlet_junction.inp",
+      "sha256": "3f88651885489fe08e4b769b8a607a4a8c50133ccbed3bb7dc82098e378b6abd",
+      "bytes": 12228
+    },
+    "guiHead": "a69b8eda65d24d471c5e7d80038470cc8ef5a876",
+    "sourceDiffSha256": "8ce630964dbeb66118d41dba372d13ae12f938bc4000f775c510fda10272a8fb",
+    "workingTreeHadChanges": true,
+    "platform": "macOS-27.2.1-arm64-arm-64bit-Mach-O",
+    "nativeDisplay": true,
+    "runManifestSha256": "2f08ee7048d5b1f44f09a6cd01546c36f8ed951db5e9d3dc6dafaa66d167c979",
+    "bundledEngines": [
+      {
+        "file": "libopenswmm.engine.6.dylib",
+        "sha256": "991ba36e6a1f0d1292aac5d15d9b679454088f6f8be9afceab53263613d99b3b",
+        "bytes": 14719472
+      },
+      {
+        "file": "libopenswmm.legacy.engine.6.dylib",
+        "sha256": "3485f7b5c05aba099214fb5459b0e0bcd7f016be8fb6598dcdc02635625b7bee",
+        "bytes": 588096
+      },
+      {
+        "file": "libopenswmm_gpu_omp.dylib",
+        "sha256": "87c8bee87109ab5567257f70a6f5537c33ca32ebbe21ff98839392f80dc93edc",
+        "bytes": 1595008
+      }
+    ],
+    "localArtifacts": "tests/output/ui_modernization_2026-12-05/V7/figures/live-round2-street-accepted-street_inlet_junction"
+  },
+  "ui-modernization-v7/live-documentation_2026-10-02_round7_bowl-captures-terrain_bowl": {
+    "capturedAt": "2026-12-06T04:26:07.856495+00:00",
+    "application": {
+      "file": "SWMMVis",
+      "sha256": "5069bfc42465056ab346b559d8c549498d410f8279175e06f4fb3cfde64732e7",
+      "bytes": 73887136
+    },
+    "model": {
+      "file": "terrain_bowl.inp",
+      "sha256": "7edf4c0be004b25af71fe410648b254b74ef5fb10dc26605df933bcd7a2c573c",
+      "bytes": 4924
+    },
+    "guiHead": "a69b8eda65d24d471c5e7d80038470cc8ef5a876",
+    "sourceDiffSha256": "8ce630964dbeb66118d41dba372d13ae12f938bc4000f775c510fda10272a8fb",
+    "workingTreeHadChanges": true,
+    "platform": "macOS-27.2.1-arm64-arm-64bit-Mach-O",
+    "nativeDisplay": true,
+    "runManifestSha256": "f844bc265dc1862a967605dfa65f0999f27b733201b8c74af8d5d6935d277b12",
+    "bundledEngines": [
+      {
+        "file": "libopenswmm.engine.6.dylib",
+        "sha256": "991ba36e6a1f0d1292aac5d15d9b679454088f6f8be9afceab53263613d99b3b",
+        "bytes": 14719472
+      },
+      {
+        "file": "libopenswmm.legacy.engine.6.dylib",
+        "sha256": "3485f7b5c05aba099214fb5459b0e0bcd7f016be8fb6598dcdc02635625b7bee",
+        "bytes": 588096
+      },
+      {
+        "file": "libopenswmm_gpu_omp.dylib",
+        "sha256": "87c8bee87109ab5567257f70a6f5537c33ca32ebbe21ff98839392f80dc93edc",
+        "bytes": 1595008
+      }
+    ],
+    "localArtifacts": "tests/output/ui_modernization_2026-12-05/V7/figures/live-documentation_2026-10-02_round7_bowl-captures-terrain_bowl"
+  },
+  "ui-modernization-v7/live-documentation_2026-10-02_round7_plaza-captures-coupled_plaza": {
+    "capturedAt": "2026-12-06T04:26:48.152509+00:00",
+    "application": {
+      "file": "SWMMVis",
+      "sha256": "5069bfc42465056ab346b559d8c549498d410f8279175e06f4fb3cfde64732e7",
+      "bytes": 73887136
+    },
+    "model": {
+      "file": "coupled_plaza.inp",
+      "sha256": "50afbb4218088546bd0ef27d0d3524eee84cabf50a29c42fd095b217ea6fc29e",
+      "bytes": 2805
+    },
+    "guiHead": "a69b8eda65d24d471c5e7d80038470cc8ef5a876",
+    "sourceDiffSha256": "8ce630964dbeb66118d41dba372d13ae12f938bc4000f775c510fda10272a8fb",
+    "workingTreeHadChanges": true,
+    "platform": "macOS-27.2.1-arm64-arm-64bit-Mach-O",
+    "nativeDisplay": true,
+    "runManifestSha256": "74f803e6a99c4b25edb60307da67eef08874d5d96e7345b5caedebb4cb81c960",
+    "bundledEngines": [
+      {
+        "file": "libopenswmm.engine.6.dylib",
+        "sha256": "991ba36e6a1f0d1292aac5d15d9b679454088f6f8be9afceab53263613d99b3b",
+        "bytes": 14719472
+      },
+      {
+        "file": "libopenswmm.legacy.engine.6.dylib",
+        "sha256": "3485f7b5c05aba099214fb5459b0e0bcd7f016be8fb6598dcdc02635625b7bee",
+        "bytes": 588096
+      },
+      {
+        "file": "libopenswmm_gpu_omp.dylib",
+        "sha256": "87c8bee87109ab5567257f70a6f5537c33ca32ebbe21ff98839392f80dc93edc",
+        "bytes": 1595008
+      }
+    ],
+    "localArtifacts": "tests/output/ui_modernization_2026-12-05/V7/figures/live-documentation_2026-10-02_round7_plaza-captures-coupled_plaza"
+  },
+  "ui-modernization-v7/live-documentation_2026-10-02_round7_slope-captures-vfr_slope": {
+    "capturedAt": "2026-12-06T04:25:54.191746+00:00",
+    "application": {
+      "file": "SWMMVis",
+      "sha256": "5069bfc42465056ab346b559d8c549498d410f8279175e06f4fb3cfde64732e7",
+      "bytes": 73887136
+    },
+    "model": {
+      "file": "vfr_slope.inp",
+      "sha256": "96ec8e798846e58790059da7394923e42584340a335c65ad5362464069a1da6e",
+      "bytes": 8005
+    },
+    "guiHead": "a69b8eda65d24d471c5e7d80038470cc8ef5a876",
+    "sourceDiffSha256": "8ce630964dbeb66118d41dba372d13ae12f938bc4000f775c510fda10272a8fb",
+    "workingTreeHadChanges": true,
+    "platform": "macOS-27.2.1-arm64-arm-64bit-Mach-O",
+    "nativeDisplay": true,
+    "runManifestSha256": "f6abfbd0c1dce92efbaba7b854fd62416ca4384ed4444f9be60205231e1d0921",
+    "bundledEngines": [
+      {
+        "file": "libopenswmm.engine.6.dylib",
+        "sha256": "991ba36e6a1f0d1292aac5d15d9b679454088f6f8be9afceab53263613d99b3b",
+        "bytes": 14719472
+      },
+      {
+        "file": "libopenswmm.legacy.engine.6.dylib",
+        "sha256": "3485f7b5c05aba099214fb5459b0e0bcd7f016be8fb6598dcdc02635625b7bee",
+        "bytes": 588096
+      },
+      {
+        "file": "libopenswmm_gpu_omp.dylib",
+        "sha256": "87c8bee87109ab5567257f70a6f5537c33ca32ebbe21ff98839392f80dc93edc",
+        "bytes": 1595008
+      }
+    ],
+    "localArtifacts": "tests/output/ui_modernization_2026-12-05/V7/figures/live-documentation_2026-10-02_round7_slope-captures-vfr_slope"
+  },
+  "ui-modernization-v7/live-documentation_2026-10-02_round7_slope-geometry-captures-vfr_slope": {
+    "capturedAt": "2026-12-06T14:49:35.449772+00:00",
+    "application": {
+      "file": "SWMMVis",
+      "sha256": "abfe13a04b3726c2523f049baeae6ecfa5c822cc7bcee49bb8a815c72a2e5317",
+      "bytes": 73905312
+    },
+    "model": {
+      "file": "vfr_slope.inp",
+      "sha256": "96ec8e798846e58790059da7394923e42584340a335c65ad5362464069a1da6e",
+      "bytes": 8005
+    },
+    "guiHead": "a69b8eda65d24d471c5e7d80038470cc8ef5a876",
+    "sourceDiffSha256": "9962c2f84aa95b1b0009a87a12da0108ba340569fc46b55a12166aa116e898bd",
+    "workingTreeHadChanges": true,
+    "platform": "macOS-27.2.1-arm64-arm-64bit-Mach-O",
+    "nativeDisplay": true,
+    "runManifestSha256": "3d30a167d54683cf34e392a37cbdfef8348a2b9ad1d7a704cdbb673820cb4a4d",
+    "bundledEngines": [
+      {
+        "file": "libopenswmm.engine.6.dylib",
+        "sha256": "991ba36e6a1f0d1292aac5d15d9b679454088f6f8be9afceab53263613d99b3b",
+        "bytes": 14719472
+      },
+      {
+        "file": "libopenswmm.legacy.engine.6.dylib",
+        "sha256": "3485f7b5c05aba099214fb5459b0e0bcd7f016be8fb6598dcdc02635625b7bee",
+        "bytes": 588096
+      },
+      {
+        "file": "libopenswmm_gpu_omp.dylib",
+        "sha256": "87c8bee87109ab5567257f70a6f5537c33ca32ebbe21ff98839392f80dc93edc",
+        "bytes": 1595008
+      }
+    ],
+    "localArtifacts": "tests/output/ui_modernization_2026-12-05/V7/figures/live-documentation_2026-10-02_round7_slope-geometry-captures-vfr_slope"
+  },
+  "ui-modernization-v7/live-documentation_2026-10-02_round7_transport-initial-controls-transport_demo-initial-quality": {
+    "capturedAt": "2026-12-06T04:27:20.655029+00:00",
+    "application": {
+      "file": "SWMMVis",
+      "sha256": "5069bfc42465056ab346b559d8c549498d410f8279175e06f4fb3cfde64732e7",
+      "bytes": 73887136
+    },
+    "model": {
+      "file": "transport_demo.inp",
+      "sha256": "09008af8f7953e0575dc618089e3a90dca7b0cad949656f9a26a32be3154af7f",
+      "bytes": 3858
+    },
+    "guiHead": "a69b8eda65d24d471c5e7d80038470cc8ef5a876",
+    "sourceDiffSha256": "8ce630964dbeb66118d41dba372d13ae12f938bc4000f775c510fda10272a8fb",
+    "workingTreeHadChanges": true,
+    "platform": "macOS-27.2.1-arm64-arm-64bit-Mach-O",
+    "nativeDisplay": true,
+    "runManifestSha256": "e867b2bfc9241cd7f24f2101d7b08982df16e3d33094663e6e7272cc447d0e22",
+    "bundledEngines": [
+      {
+        "file": "libopenswmm.engine.6.dylib",
+        "sha256": "991ba36e6a1f0d1292aac5d15d9b679454088f6f8be9afceab53263613d99b3b",
+        "bytes": 14719472
+      },
+      {
+        "file": "libopenswmm.legacy.engine.6.dylib",
+        "sha256": "3485f7b5c05aba099214fb5459b0e0bcd7f016be8fb6598dcdc02635625b7bee",
+        "bytes": 588096
+      },
+      {
+        "file": "libopenswmm_gpu_omp.dylib",
+        "sha256": "87c8bee87109ab5567257f70a6f5537c33ca32ebbe21ff98839392f80dc93edc",
+        "bytes": 1595008
+      }
+    ],
+    "localArtifacts": "tests/output/ui_modernization_2026-12-05/V7/figures/live-documentation_2026-10-02_round7_transport-initial-controls-transport_demo-initial-quality"
+  },
+  "ui-modernization-v7/live-documentation_2026-10-02_round7_transport-age-transport_demo": {
+    "capturedAt": "2026-12-06T04:27:09.928149+00:00",
+    "application": {
+      "file": "SWMMVis",
+      "sha256": "5069bfc42465056ab346b559d8c549498d410f8279175e06f4fb3cfde64732e7",
+      "bytes": 73887136
+    },
+    "model": {
+      "file": "transport_demo.inp",
+      "sha256": "c864659586f54fd4b74e6b13d1b116debfb7e8b5cc17465be9e9207574f6a127",
+      "bytes": 3802
+    },
+    "guiHead": "a69b8eda65d24d471c5e7d80038470cc8ef5a876",
+    "sourceDiffSha256": "8ce630964dbeb66118d41dba372d13ae12f938bc4000f775c510fda10272a8fb",
+    "workingTreeHadChanges": true,
+    "platform": "macOS-27.2.1-arm64-arm-64bit-Mach-O",
+    "nativeDisplay": true,
+    "runManifestSha256": "9cdd622eb3a990be2808ae7e393cb14d7dd921d9cebe43cedfa8503e422344c8",
+    "bundledEngines": [
+      {
+        "file": "libopenswmm.engine.6.dylib",
+        "sha256": "991ba36e6a1f0d1292aac5d15d9b679454088f6f8be9afceab53263613d99b3b",
+        "bytes": 14719472
+      },
+      {
+        "file": "libopenswmm.legacy.engine.6.dylib",
+        "sha256": "3485f7b5c05aba099214fb5459b0e0bcd7f016be8fb6598dcdc02635625b7bee",
+        "bytes": 588096
+      },
+      {
+        "file": "libopenswmm_gpu_omp.dylib",
+        "sha256": "87c8bee87109ab5567257f70a6f5537c33ca32ebbe21ff98839392f80dc93edc",
+        "bytes": 1595008
+      }
+    ],
+    "localArtifacts": "tests/output/ui_modernization_2026-12-05/V7/figures/live-documentation_2026-10-02_round7_transport-age-transport_demo"
+  },
+  "ui-modernization-v7/ribbon-composite/capture": {
+    "capturedAt": "2026-12-06T01:05:45.827213+00:00",
+    "application": {
+      "file": "SWMMVis",
+      "sha256": "784d1dd9cc1ed158da1452894545e60cb8e8140e488c93282f1473defbdb48db",
+      "bytes": 73863616
+    },
+    "model": null,
+    "guiHead": "ce76a96374279b5351259230e9731bd72b316073",
+    "sourceDiffSha256": "117a0c10fd5ae1356d133dcccbea17abfe95aaea0513ce8e7e0c840841e170ec",
+    "workingTreeHadChanges": true,
+    "platform": "macOS-27.2.1-arm64-arm-64bit-Mach-O",
+    "nativeDisplay": false,
+    "runManifestSha256": "5f63b0cf6734b57830739f2043f0ac6dd0146be66573d677dd6db6ee31e1f784",
+    "bundledEngines": [
+      {
+        "file": "libopenswmm.engine.6.dylib",
+        "sha256": "991ba36e6a1f0d1292aac5d15d9b679454088f6f8be9afceab53263613d99b3b",
+        "bytes": 14719472
+      },
+      {
+        "file": "libopenswmm.legacy.engine.6.dylib",
+        "sha256": "3485f7b5c05aba099214fb5459b0e0bcd7f016be8fb6598dcdc02635625b7bee",
+        "bytes": 588096
+      },
+      {
+        "file": "libopenswmm_gpu_omp.dylib",
+        "sha256": "87c8bee87109ab5567257f70a6f5537c33ca32ebbe21ff98839392f80dc93edc",
+        "bytes": 1595008
+      }
+    ],
+    "localArtifacts": "tests/output/ui_modernization_2026-12-05/V7/ribbon-composite/capture"
+  },
+  "ui-modernization-v7/live-workflows-site-site_drainage_model-as-shipped": {
+    "capturedAt": "2026-12-06T14:09:24.814709+00:00",
+    "application": {
+      "file": "SWMMVis",
+      "sha256": "abfe13a04b3726c2523f049baeae6ecfa5c822cc7bcee49bb8a815c72a2e5317",
+      "bytes": 73905312
+    },
+    "model": {
+      "file": "site_drainage_model.inp",
+      "sha256": "7a78aab1315a83a5dac98b902d55a75a3aece121c4c07dfd4a37287cfb4715db",
+      "bytes": 29206
+    },
+    "guiHead": "a69b8eda65d24d471c5e7d80038470cc8ef5a876",
+    "sourceDiffSha256": "9962c2f84aa95b1b0009a87a12da0108ba340569fc46b55a12166aa116e898bd",
+    "workingTreeHadChanges": true,
+    "platform": "macOS-27.2.1-arm64-arm-64bit-Mach-O",
+    "nativeDisplay": true,
+    "runManifestSha256": "4f288d9e32e7117e3d6ed0ac82f740c2d4887db2ae95a8f89212a2d67f3dbc74",
+    "bundledEngines": [
+      {
+        "file": "libopenswmm.engine.6.dylib",
+        "sha256": "991ba36e6a1f0d1292aac5d15d9b679454088f6f8be9afceab53263613d99b3b",
+        "bytes": 14719472
+      },
+      {
+        "file": "libopenswmm.legacy.engine.6.dylib",
+        "sha256": "3485f7b5c05aba099214fb5459b0e0bcd7f016be8fb6598dcdc02635625b7bee",
+        "bytes": 588096
+      },
+      {
+        "file": "libopenswmm_gpu_omp.dylib",
+        "sha256": "87c8bee87109ab5567257f70a6f5537c33ca32ebbe21ff98839392f80dc93edc",
+        "bytes": 1595008
+      }
+    ],
+    "localArtifacts": "tests/output/ui_modernization_2026-12-05/V7/figures/live-workflows-site-site_drainage_model-as-shipped"
+  },
+  "ui-modernization-v7/live-ui-modernization-v7_live-round5-orientation-final-site_drainage_model-site_drainage_model": {
+    "capturedAt": "2026-12-06T14:08:50.578641+00:00",
+    "application": {
+      "file": "SWMMVis",
+      "sha256": "abfe13a04b3726c2523f049baeae6ecfa5c822cc7bcee49bb8a815c72a2e5317",
+      "bytes": 73905312
+    },
+    "model": {
+      "file": "site_drainage_model.oswp",
+      "sha256": "ca16fdda1d58742eb95aed615517be6e21a06698af540a38d321685a9a893452",
+      "bytes": 46045
+    },
+    "guiHead": "a69b8eda65d24d471c5e7d80038470cc8ef5a876",
+    "sourceDiffSha256": "9962c2f84aa95b1b0009a87a12da0108ba340569fc46b55a12166aa116e898bd",
+    "workingTreeHadChanges": true,
+    "platform": "macOS-27.2.1-arm64-arm-64bit-Mach-O",
+    "nativeDisplay": true,
+    "runManifestSha256": "57095f046a3f008c952bd90a78f668dc2725d7b3052066027440f49f2cfe75ac",
+    "bundledEngines": [
+      {
+        "file": "libopenswmm.engine.6.dylib",
+        "sha256": "991ba36e6a1f0d1292aac5d15d9b679454088f6f8be9afceab53263613d99b3b",
+        "bytes": 14719472
+      },
+      {
+        "file": "libopenswmm.legacy.engine.6.dylib",
+        "sha256": "3485f7b5c05aba099214fb5459b0e0bcd7f016be8fb6598dcdc02635625b7bee",
+        "bytes": 588096
+      },
+      {
+        "file": "libopenswmm_gpu_omp.dylib",
+        "sha256": "87c8bee87109ab5567257f70a6f5537c33ca32ebbe21ff98839392f80dc93edc",
+        "bytes": 1595008
+      }
+    ],
+    "localArtifacts": "tests/output/ui_modernization_2026-12-05/V7/figures/live-ui-modernization-v7_live-round5-orientation-final-site_drainage_model-site_drainage_model"
+  },
+  "ui-modernization-v7/live-site-final-site_drainage_model-as-shipped": {
+    "capturedAt": "2026-12-06T14:24:40.932689+00:00",
+    "application": {
+      "file": "SWMMVis",
+      "sha256": "abfe13a04b3726c2523f049baeae6ecfa5c822cc7bcee49bb8a815c72a2e5317",
+      "bytes": 73905312
+    },
+    "model": {
+      "file": "site_drainage_model.inp",
+      "sha256": "7a78aab1315a83a5dac98b902d55a75a3aece121c4c07dfd4a37287cfb4715db",
+      "bytes": 29206
+    },
+    "guiHead": "a69b8eda65d24d471c5e7d80038470cc8ef5a876",
+    "sourceDiffSha256": "9962c2f84aa95b1b0009a87a12da0108ba340569fc46b55a12166aa116e898bd",
+    "workingTreeHadChanges": true,
+    "platform": "macOS-27.2.1-arm64-arm-64bit-Mach-O",
+    "nativeDisplay": true,
+    "runManifestSha256": "8396e7f22bc0a3778c470952ab7e16ea1a087fba683f9f643ae3695de6087a3e",
+    "bundledEngines": [
+      {
+        "file": "libopenswmm.engine.6.dylib",
+        "sha256": "991ba36e6a1f0d1292aac5d15d9b679454088f6f8be9afceab53263613d99b3b",
+        "bytes": 14719472
+      },
+      {
+        "file": "libopenswmm.legacy.engine.6.dylib",
+        "sha256": "3485f7b5c05aba099214fb5459b0e0bcd7f016be8fb6598dcdc02635625b7bee",
+        "bytes": 588096
+      },
+      {
+        "file": "libopenswmm_gpu_omp.dylib",
+        "sha256": "87c8bee87109ab5567257f70a6f5537c33ca32ebbe21ff98839392f80dc93edc",
+        "bytes": 1595008
+      }
+    ],
+    "localArtifacts": "tests/output/ui_modernization_2026-12-05/V7/figures/live-site-final-site_drainage_model-as-shipped"
+  },
+  "ui-modernization-v7/live-ui-modernization-v7_live-welcome-no-model-no-model": {
+    "capturedAt": "2026-12-06T14:24:54.659998+00:00",
+    "application": {
+      "file": "SWMMVis",
+      "sha256": "abfe13a04b3726c2523f049baeae6ecfa5c822cc7bcee49bb8a815c72a2e5317",
+      "bytes": 73905312
+    },
+    "model": null,
+    "guiHead": "a69b8eda65d24d471c5e7d80038470cc8ef5a876",
+    "sourceDiffSha256": "9962c2f84aa95b1b0009a87a12da0108ba340569fc46b55a12166aa116e898bd",
+    "workingTreeHadChanges": true,
+    "platform": "macOS-27.2.1-arm64-arm-64bit-Mach-O",
+    "nativeDisplay": true,
+    "runManifestSha256": "461d147bf1c48232a890d3b0749e040bda5c4f880ac9e37222ff16f58bff442b",
+    "bundledEngines": [
+      {
+        "file": "libopenswmm.engine.6.dylib",
+        "sha256": "991ba36e6a1f0d1292aac5d15d9b679454088f6f8be9afceab53263613d99b3b",
+        "bytes": 14719472
+      },
+      {
+        "file": "libopenswmm.legacy.engine.6.dylib",
+        "sha256": "3485f7b5c05aba099214fb5459b0e0bcd7f016be8fb6598dcdc02635625b7bee",
+        "bytes": 588096
+      },
+      {
+        "file": "libopenswmm_gpu_omp.dylib",
+        "sha256": "87c8bee87109ab5567257f70a6f5537c33ca32ebbe21ff98839392f80dc93edc",
+        "bytes": 1595008
+      }
+    ],
+    "localArtifacts": "tests/output/ui_modernization_2026-12-05/V7/figures/live-ui-modernization-v7_live-welcome-no-model-no-model"
+  },
+  "ui-modernization-v7/offscreen-ui-modernization-v7_offscreen-core-site-site_drainage_model-site_drainage_model": {
+    "capturedAt": "2026-12-06T14:07:19.556537+00:00",
+    "application": {
+      "file": "SWMMVis",
+      "sha256": "abfe13a04b3726c2523f049baeae6ecfa5c822cc7bcee49bb8a815c72a2e5317",
+      "bytes": 73905312
+    },
+    "model": {
+      "file": "site_drainage_model.inp",
+      "sha256": "4de149e58aeb76af63223ee776e1a97bff227552c3d6b320ebf3c4ffc5460013",
+      "bytes": 30339
+    },
+    "guiHead": "a69b8eda65d24d471c5e7d80038470cc8ef5a876",
+    "sourceDiffSha256": "9962c2f84aa95b1b0009a87a12da0108ba340569fc46b55a12166aa116e898bd",
+    "workingTreeHadChanges": true,
+    "platform": "macOS-27.2.1-arm64-arm-64bit-Mach-O",
+    "nativeDisplay": false,
+    "runManifestSha256": "1180af30cf8e04d4e3d68334018b94079121e61db02a7739fc80f4fd72937402",
+    "bundledEngines": [
+      {
+        "file": "libopenswmm.engine.6.dylib",
+        "sha256": "991ba36e6a1f0d1292aac5d15d9b679454088f6f8be9afceab53263613d99b3b",
+        "bytes": 14719472
+      },
+      {
+        "file": "libopenswmm.legacy.engine.6.dylib",
+        "sha256": "3485f7b5c05aba099214fb5459b0e0bcd7f016be8fb6598dcdc02635625b7bee",
+        "bytes": 588096
+      },
+      {
+        "file": "libopenswmm_gpu_omp.dylib",
+        "sha256": "87c8bee87109ab5567257f70a6f5537c33ca32ebbe21ff98839392f80dc93edc",
+        "bytes": 1595008
+      }
+    ],
+    "localArtifacts": "tests/output/ui_modernization_2026-12-05/V7/figures/offscreen-ui-modernization-v7_offscreen-core-site-site_drainage_model-site_drainage_model"
+  },
+  "ui-modernization-v7/live-ui-modernization-v7_live-orientation-final-site_drainage_model-site_drainage_model": {
+    "capturedAt": "2026-12-06T14:25:05.581562+00:00",
+    "application": {
+      "file": "SWMMVis",
+      "sha256": "abfe13a04b3726c2523f049baeae6ecfa5c822cc7bcee49bb8a815c72a2e5317",
+      "bytes": 73905312
+    },
+    "model": {
+      "file": "site_drainage_model.inp",
+      "sha256": "4de149e58aeb76af63223ee776e1a97bff227552c3d6b320ebf3c4ffc5460013",
+      "bytes": 30339
+    },
+    "guiHead": "a69b8eda65d24d471c5e7d80038470cc8ef5a876",
+    "sourceDiffSha256": "9962c2f84aa95b1b0009a87a12da0108ba340569fc46b55a12166aa116e898bd",
+    "workingTreeHadChanges": true,
+    "platform": "macOS-27.2.1-arm64-arm-64bit-Mach-O",
+    "nativeDisplay": true,
+    "runManifestSha256": "0a2e28aff80ed9bf2719ad28ca23e5b7f2f6b442dbbac27db2f97bd1ed074986",
+    "bundledEngines": [
+      {
+        "file": "libopenswmm.engine.6.dylib",
+        "sha256": "991ba36e6a1f0d1292aac5d15d9b679454088f6f8be9afceab53263613d99b3b",
+        "bytes": 14719472
+      },
+      {
+        "file": "libopenswmm.legacy.engine.6.dylib",
+        "sha256": "3485f7b5c05aba099214fb5459b0e0bcd7f016be8fb6598dcdc02635625b7bee",
+        "bytes": 588096
+      },
+      {
+        "file": "libopenswmm_gpu_omp.dylib",
+        "sha256": "87c8bee87109ab5567257f70a6f5537c33ca32ebbe21ff98839392f80dc93edc",
+        "bytes": 1595008
+      }
+    ],
+    "localArtifacts": "tests/output/ui_modernization_2026-12-05/V7/figures/live-ui-modernization-v7_live-orientation-final-site_drainage_model-site_drainage_model"
+  },
+  "ui-modernization-v7/offscreen-ui-modernization-v7_offscreen-retained_historical_application_screenshot_original_capture_provenance_unavailable-no-model-no-model": {
+    "capturedAt": "2026-12-06T14:08:25.643324+00:00",
+    "application": {
+      "file": "SWMMVis",
+      "sha256": "abfe13a04b3726c2523f049baeae6ecfa5c822cc7bcee49bb8a815c72a2e5317",
+      "bytes": 73905312
+    },
+    "model": null,
+    "guiHead": "a69b8eda65d24d471c5e7d80038470cc8ef5a876",
+    "sourceDiffSha256": "9962c2f84aa95b1b0009a87a12da0108ba340569fc46b55a12166aa116e898bd",
+    "workingTreeHadChanges": true,
+    "platform": "macOS-27.2.1-arm64-arm-64bit-Mach-O",
+    "nativeDisplay": false,
+    "runManifestSha256": "bbe3caeacd6d125e249f011e99bf5bfdce90557cbde4e9553bdb6945596b72d7",
+    "bundledEngines": [
+      {
+        "file": "libopenswmm.engine.6.dylib",
+        "sha256": "991ba36e6a1f0d1292aac5d15d9b679454088f6f8be9afceab53263613d99b3b",
+        "bytes": 14719472
+      },
+      {
+        "file": "libopenswmm.legacy.engine.6.dylib",
+        "sha256": "3485f7b5c05aba099214fb5459b0e0bcd7f016be8fb6598dcdc02635625b7bee",
+        "bytes": 588096
+      },
+      {
+        "file": "libopenswmm_gpu_omp.dylib",
+        "sha256": "87c8bee87109ab5567257f70a6f5537c33ca32ebbe21ff98839392f80dc93edc",
+        "bytes": 1595008
+      }
+    ],
+    "localArtifacts": "tests/output/ui_modernization_2026-12-05/V7/figures/offscreen-ui-modernization-v7_offscreen-retained_historical_application_screenshot_original_capture_provenance_unavailable-no-model-no-model"
+  },
+  "ui-modernization-v7/offscreen-ui-modernization-v7_offscreen-documentation_2026-10-02_round7_source-refresh-site_drainage_model-site_drainage_model": {
+    "capturedAt": "2026-12-06T14:13:34.609729+00:00",
+    "application": {
+      "file": "SWMMVis",
+      "sha256": "abfe13a04b3726c2523f049baeae6ecfa5c822cc7bcee49bb8a815c72a2e5317",
+      "bytes": 73905312
+    },
+    "model": {
+      "file": "site_drainage_model.inp",
+      "sha256": "4de149e58aeb76af63223ee776e1a97bff227552c3d6b320ebf3c4ffc5460013",
+      "bytes": 30339
+    },
+    "guiHead": "a69b8eda65d24d471c5e7d80038470cc8ef5a876",
+    "sourceDiffSha256": "9962c2f84aa95b1b0009a87a12da0108ba340569fc46b55a12166aa116e898bd",
+    "workingTreeHadChanges": true,
+    "platform": "macOS-27.2.1-arm64-arm-64bit-Mach-O",
+    "nativeDisplay": false,
+    "runManifestSha256": "6d339915e9718a8aded7389444082e525e2110b90c62afe6ba3a8ca1144d2b62",
+    "bundledEngines": [
+      {
+        "file": "libopenswmm.engine.6.dylib",
+        "sha256": "991ba36e6a1f0d1292aac5d15d9b679454088f6f8be9afceab53263613d99b3b",
+        "bytes": 14719472
+      },
+      {
+        "file": "libopenswmm.legacy.engine.6.dylib",
+        "sha256": "3485f7b5c05aba099214fb5459b0e0bcd7f016be8fb6598dcdc02635625b7bee",
+        "bytes": 588096
+      },
+      {
+        "file": "libopenswmm_gpu_omp.dylib",
+        "sha256": "87c8bee87109ab5567257f70a6f5537c33ca32ebbe21ff98839392f80dc93edc",
+        "bytes": 1595008
+      }
+    ],
+    "localArtifacts": "tests/output/ui_modernization_2026-12-05/V7/figures/offscreen-ui-modernization-v7_offscreen-documentation_2026-10-02_round7_source-refresh-site_drainage_model-site_drainage_model"
+  },
+  "ui-modernization-v7/offscreen-ui-modernization-v7_offscreen-documentation_2026-10-02_round7_classification-refresh-terrain_bowl-terrain_bowl": {
+    "capturedAt": "2026-12-06T14:13:56.884125+00:00",
+    "application": {
+      "file": "SWMMVis",
+      "sha256": "abfe13a04b3726c2523f049baeae6ecfa5c822cc7bcee49bb8a815c72a2e5317",
+      "bytes": 73905312
+    },
+    "model": {
+      "file": "terrain_bowl.inp",
+      "sha256": "7edf4c0be004b25af71fe410648b254b74ef5fb10dc26605df933bcd7a2c573c",
+      "bytes": 4924
+    },
+    "guiHead": "a69b8eda65d24d471c5e7d80038470cc8ef5a876",
+    "sourceDiffSha256": "9962c2f84aa95b1b0009a87a12da0108ba340569fc46b55a12166aa116e898bd",
+    "workingTreeHadChanges": true,
+    "platform": "macOS-27.2.1-arm64-arm-64bit-Mach-O",
+    "nativeDisplay": false,
+    "runManifestSha256": "92fa6d5c4705d09e8051a5bcce08df34d183fe6ea834088f130a38949bae2b21",
+    "bundledEngines": [
+      {
+        "file": "libopenswmm.engine.6.dylib",
+        "sha256": "991ba36e6a1f0d1292aac5d15d9b679454088f6f8be9afceab53263613d99b3b",
+        "bytes": 14719472
+      },
+      {
+        "file": "libopenswmm.legacy.engine.6.dylib",
+        "sha256": "3485f7b5c05aba099214fb5459b0e0bcd7f016be8fb6598dcdc02635625b7bee",
+        "bytes": 588096
+      },
+      {
+        "file": "libopenswmm_gpu_omp.dylib",
+        "sha256": "87c8bee87109ab5567257f70a6f5537c33ca32ebbe21ff98839392f80dc93edc",
+        "bytes": 1595008
+      }
+    ],
+    "localArtifacts": "tests/output/ui_modernization_2026-12-05/V7/figures/offscreen-ui-modernization-v7_offscreen-documentation_2026-10-02_round7_classification-refresh-terrain_bowl-terrain_bowl"
+  },
+  "ui-modernization-v7/offscreen-ui-modernization-v7_offscreen-retained_historical_application_screenshot_original_capture_provenance_unavailable-transport_demo-transport_demo": {
+    "capturedAt": "2026-12-06T14:14:07.652769+00:00",
+    "application": {
+      "file": "SWMMVis",
+      "sha256": "abfe13a04b3726c2523f049baeae6ecfa5c822cc7bcee49bb8a815c72a2e5317",
+      "bytes": 73905312
+    },
+    "model": {
+      "file": "transport_demo.inp",
+      "sha256": "c864659586f54fd4b74e6b13d1b116debfb7e8b5cc17465be9e9207574f6a127",
+      "bytes": 3802
+    },
+    "guiHead": "a69b8eda65d24d471c5e7d80038470cc8ef5a876",
+    "sourceDiffSha256": "9962c2f84aa95b1b0009a87a12da0108ba340569fc46b55a12166aa116e898bd",
+    "workingTreeHadChanges": true,
+    "platform": "macOS-27.2.1-arm64-arm-64bit-Mach-O",
+    "nativeDisplay": false,
+    "runManifestSha256": "81566d4903dee23c5c44b532270805f677168ffc58e43330289c326b79465e57",
+    "bundledEngines": [
+      {
+        "file": "libopenswmm.engine.6.dylib",
+        "sha256": "991ba36e6a1f0d1292aac5d15d9b679454088f6f8be9afceab53263613d99b3b",
+        "bytes": 14719472
+      },
+      {
+        "file": "libopenswmm.legacy.engine.6.dylib",
+        "sha256": "3485f7b5c05aba099214fb5459b0e0bcd7f016be8fb6598dcdc02635625b7bee",
+        "bytes": 588096
+      },
+      {
+        "file": "libopenswmm_gpu_omp.dylib",
+        "sha256": "87c8bee87109ab5567257f70a6f5537c33ca32ebbe21ff98839392f80dc93edc",
+        "bytes": 1595008
+      }
+    ],
+    "localArtifacts": "tests/output/ui_modernization_2026-12-05/V7/figures/offscreen-ui-modernization-v7_offscreen-retained_historical_application_screenshot_original_capture_provenance_unavailable-transport_demo-transport_demo"
+  },
+  "ui-modernization-v7/live-selection-final-site_drainage_model": {
+    "capturedAt": "2026-12-06T14:24:03.877881+00:00",
+    "application": {
+      "file": "SWMMVis",
+      "sha256": "abfe13a04b3726c2523f049baeae6ecfa5c822cc7bcee49bb8a815c72a2e5317",
+      "bytes": 73905312
+    },
+    "model": {
+      "file": "site_drainage_model.inp",
+      "sha256": "4de149e58aeb76af63223ee776e1a97bff227552c3d6b320ebf3c4ffc5460013",
+      "bytes": 30339
+    },
+    "guiHead": "a69b8eda65d24d471c5e7d80038470cc8ef5a876",
+    "sourceDiffSha256": "9962c2f84aa95b1b0009a87a12da0108ba340569fc46b55a12166aa116e898bd",
+    "workingTreeHadChanges": true,
+    "platform": "macOS-27.2.1-arm64-arm-64bit-Mach-O",
+    "nativeDisplay": true,
+    "runManifestSha256": "305487633d2f5361d9b19877f17dd19cfea37c6f5f7e0aaefd15ecaab4cae6f4",
+    "bundledEngines": [
+      {
+        "file": "libopenswmm.engine.6.dylib",
+        "sha256": "991ba36e6a1f0d1292aac5d15d9b679454088f6f8be9afceab53263613d99b3b",
+        "bytes": 14719472
+      },
+      {
+        "file": "libopenswmm.legacy.engine.6.dylib",
+        "sha256": "3485f7b5c05aba099214fb5459b0e0bcd7f016be8fb6598dcdc02635625b7bee",
+        "bytes": 588096
+      },
+      {
+        "file": "libopenswmm_gpu_omp.dylib",
+        "sha256": "87c8bee87109ab5567257f70a6f5537c33ca32ebbe21ff98839392f80dc93edc",
+        "bytes": 1595008
+      }
+    ],
+    "localArtifacts": "tests/output/ui_modernization_2026-12-05/V7/figures/live-selection-final-site_drainage_model"
+  },
+  "ui-modernization-v7/live-selection-final-site_drainage_model-as-shipped": {
+    "capturedAt": "2026-12-06T14:23:53.127116+00:00",
+    "application": {
+      "file": "SWMMVis",
+      "sha256": "abfe13a04b3726c2523f049baeae6ecfa5c822cc7bcee49bb8a815c72a2e5317",
+      "bytes": 73905312
+    },
+    "model": {
+      "file": "site_drainage_model.inp",
+      "sha256": "7a78aab1315a83a5dac98b902d55a75a3aece121c4c07dfd4a37287cfb4715db",
+      "bytes": 29206
+    },
+    "guiHead": "a69b8eda65d24d471c5e7d80038470cc8ef5a876",
+    "sourceDiffSha256": "9962c2f84aa95b1b0009a87a12da0108ba340569fc46b55a12166aa116e898bd",
+    "workingTreeHadChanges": true,
+    "platform": "macOS-27.2.1-arm64-arm-64bit-Mach-O",
+    "nativeDisplay": true,
+    "runManifestSha256": "4fdee70589fa4dfd4d18a6632ca66e0e57bd7bf3a20e740bc09046a9dacc9b05",
+    "bundledEngines": [
+      {
+        "file": "libopenswmm.engine.6.dylib",
+        "sha256": "991ba36e6a1f0d1292aac5d15d9b679454088f6f8be9afceab53263613d99b3b",
+        "bytes": 14719472
+      },
+      {
+        "file": "libopenswmm.legacy.engine.6.dylib",
+        "sha256": "3485f7b5c05aba099214fb5459b0e0bcd7f016be8fb6598dcdc02635625b7bee",
+        "bytes": 588096
+      },
+      {
+        "file": "libopenswmm_gpu_omp.dylib",
+        "sha256": "87c8bee87109ab5567257f70a6f5537c33ca32ebbe21ff98839392f80dc93edc",
+        "bytes": 1595008
+      }
+    ],
+    "localArtifacts": "tests/output/ui_modernization_2026-12-05/V7/figures/live-selection-final-site_drainage_model-as-shipped"
+  },
+  "ui-modernization-v7/live-ui-modernization-v7_live-core-site-site_drainage_model-site_drainage_model": {
+    "capturedAt": "2026-12-06T14:15:37.019626+00:00",
+    "application": {
+      "file": "SWMMVis",
+      "sha256": "abfe13a04b3726c2523f049baeae6ecfa5c822cc7bcee49bb8a815c72a2e5317",
+      "bytes": 73905312
+    },
+    "model": {
+      "file": "site_drainage_model.inp",
+      "sha256": "4de149e58aeb76af63223ee776e1a97bff227552c3d6b320ebf3c4ffc5460013",
+      "bytes": 30339
+    },
+    "guiHead": "a69b8eda65d24d471c5e7d80038470cc8ef5a876",
+    "sourceDiffSha256": "9962c2f84aa95b1b0009a87a12da0108ba340569fc46b55a12166aa116e898bd",
+    "workingTreeHadChanges": true,
+    "platform": "macOS-27.2.1-arm64-arm-64bit-Mach-O",
+    "nativeDisplay": true,
+    "runManifestSha256": "f57bc2e502b6788d0c6b4345e49cc21303e2722f0f38d4523d1d8a8c5a3e538f",
+    "bundledEngines": [
+      {
+        "file": "libopenswmm.engine.6.dylib",
+        "sha256": "991ba36e6a1f0d1292aac5d15d9b679454088f6f8be9afceab53263613d99b3b",
+        "bytes": 14719472
+      },
+      {
+        "file": "libopenswmm.legacy.engine.6.dylib",
+        "sha256": "3485f7b5c05aba099214fb5459b0e0bcd7f016be8fb6598dcdc02635625b7bee",
+        "bytes": 588096
+      },
+      {
+        "file": "libopenswmm_gpu_omp.dylib",
+        "sha256": "87c8bee87109ab5567257f70a6f5537c33ca32ebbe21ff98839392f80dc93edc",
+        "bytes": 1595008
+      }
+    ],
+    "localArtifacts": "tests/output/ui_modernization_2026-12-05/V7/figures/live-ui-modernization-v7_live-core-site-site_drainage_model-site_drainage_model"
+  },
+  "ui-modernization-v7/offscreen-ui-modernization-v7_offscreen-unreviewed-BellingeSWMM_v021_nopervious-BellingeSWMM_v021_nopervious": {
+    "capturedAt": "2026-12-06T14:10:14.789277+00:00",
+    "application": {
+      "file": "SWMMVis",
+      "sha256": "abfe13a04b3726c2523f049baeae6ecfa5c822cc7bcee49bb8a815c72a2e5317",
+      "bytes": 73905312
+    },
+    "model": {
+      "file": "BellingeSWMM_v021_nopervious.inp",
+      "sha256": "c2a81fd3a10a3ffab3cfe3cfdd0d76293c6d506bf7878b3eebf87fb53899913f",
+      "bytes": 1105075
+    },
+    "guiHead": "a69b8eda65d24d471c5e7d80038470cc8ef5a876",
+    "sourceDiffSha256": "9962c2f84aa95b1b0009a87a12da0108ba340569fc46b55a12166aa116e898bd",
+    "workingTreeHadChanges": true,
+    "platform": "macOS-27.2.1-arm64-arm-64bit-Mach-O",
+    "nativeDisplay": false,
+    "runManifestSha256": "1d4f5cc2e8f4b14066348d5a07e5d132b6ffcca43762d95c4a7d42ca277976f7",
+    "bundledEngines": [
+      {
+        "file": "libopenswmm.engine.6.dylib",
+        "sha256": "991ba36e6a1f0d1292aac5d15d9b679454088f6f8be9afceab53263613d99b3b",
+        "bytes": 14719472
+      },
+      {
+        "file": "libopenswmm.legacy.engine.6.dylib",
+        "sha256": "3485f7b5c05aba099214fb5459b0e0bcd7f016be8fb6598dcdc02635625b7bee",
+        "bytes": 588096
+      },
+      {
+        "file": "libopenswmm_gpu_omp.dylib",
+        "sha256": "87c8bee87109ab5567257f70a6f5537c33ca32ebbe21ff98839392f80dc93edc",
+        "bytes": 1595008
+      }
+    ],
+    "localArtifacts": "tests/output/ui_modernization_2026-12-05/V7/figures/offscreen-ui-modernization-v7_offscreen-unreviewed-BellingeSWMM_v021_nopervious-BellingeSWMM_v021_nopervious"
+  },
+  "ui-modernization-v7/live-ui-modernization-v7_live-documentation_2026-10-02_round7_sections-site_drainage_model-site_drainage_model": {
+    "capturedAt": "2026-12-06T14:14:19.278450+00:00",
+    "application": {
+      "file": "SWMMVis",
+      "sha256": "abfe13a04b3726c2523f049baeae6ecfa5c822cc7bcee49bb8a815c72a2e5317",
+      "bytes": 73905312
+    },
+    "model": {
+      "file": "site_drainage_model.inp",
+      "sha256": "4de149e58aeb76af63223ee776e1a97bff227552c3d6b320ebf3c4ffc5460013",
+      "bytes": 30339
+    },
+    "guiHead": "a69b8eda65d24d471c5e7d80038470cc8ef5a876",
+    "sourceDiffSha256": "9962c2f84aa95b1b0009a87a12da0108ba340569fc46b55a12166aa116e898bd",
+    "workingTreeHadChanges": true,
+    "platform": "macOS-27.2.1-arm64-arm-64bit-Mach-O",
+    "nativeDisplay": true,
+    "runManifestSha256": "7551a513eef7e4cc44df084f30d1d005c4ba7f3bcbd78d667d1031d199142996",
+    "bundledEngines": [
+      {
+        "file": "libopenswmm.engine.6.dylib",
+        "sha256": "991ba36e6a1f0d1292aac5d15d9b679454088f6f8be9afceab53263613d99b3b",
+        "bytes": 14719472
+      },
+      {
+        "file": "libopenswmm.legacy.engine.6.dylib",
+        "sha256": "3485f7b5c05aba099214fb5459b0e0bcd7f016be8fb6598dcdc02635625b7bee",
+        "bytes": 588096
+      },
+      {
+        "file": "libopenswmm_gpu_omp.dylib",
+        "sha256": "87c8bee87109ab5567257f70a6f5537c33ca32ebbe21ff98839392f80dc93edc",
+        "bytes": 1595008
+      }
+    ],
+    "localArtifacts": "tests/output/ui_modernization_2026-12-05/V7/figures/live-ui-modernization-v7_live-documentation_2026-10-02_round7_sections-site_drainage_model-site_drainage_model"
+  },
+  "ui-modernization-v7/live-ui-modernization-v7_live-round4-reopened-site-site_drainage_model-site_drainage_model": {
+    "capturedAt": "2026-12-06T14:49:12.074182+00:00",
+    "application": {
+      "file": "SWMMVis",
+      "sha256": "abfe13a04b3726c2523f049baeae6ecfa5c822cc7bcee49bb8a815c72a2e5317",
+      "bytes": 73905312
+    },
+    "model": {
+      "file": "site_drainage_model.oswp",
+      "sha256": "ca16fdda1d58742eb95aed615517be6e21a06698af540a38d321685a9a893452",
+      "bytes": 46045
+    },
+    "guiHead": "a69b8eda65d24d471c5e7d80038470cc8ef5a876",
+    "sourceDiffSha256": "9962c2f84aa95b1b0009a87a12da0108ba340569fc46b55a12166aa116e898bd",
+    "workingTreeHadChanges": true,
+    "platform": "macOS-27.2.1-arm64-arm-64bit-Mach-O",
+    "nativeDisplay": true,
+    "runManifestSha256": "d5f1ce49a5d13f7a1f7b5826962c421943b0ea183fcb5e5bb90cccca25e3ac3d",
+    "bundledEngines": [
+      {
+        "file": "libopenswmm.engine.6.dylib",
+        "sha256": "991ba36e6a1f0d1292aac5d15d9b679454088f6f8be9afceab53263613d99b3b",
+        "bytes": 14719472
+      },
+      {
+        "file": "libopenswmm.legacy.engine.6.dylib",
+        "sha256": "3485f7b5c05aba099214fb5459b0e0bcd7f016be8fb6598dcdc02635625b7bee",
+        "bytes": 588096
+      },
+      {
+        "file": "libopenswmm_gpu_omp.dylib",
+        "sha256": "87c8bee87109ab5567257f70a6f5537c33ca32ebbe21ff98839392f80dc93edc",
+        "bytes": 1595008
+      }
+    ],
+    "localArtifacts": "tests/output/ui_modernization_2026-12-05/V7/figures/live-ui-modernization-v7_live-round4-reopened-site-site_drainage_model-site_drainage_model"
+  },
+  "ui-modernization-v7/live-ui-modernization-v7_live-round5-query-syntax-site_drainage_model-site_drainage_model": {
+    "capturedAt": "2026-12-06T14:49:22.581323+00:00",
+    "application": {
+      "file": "SWMMVis",
+      "sha256": "abfe13a04b3726c2523f049baeae6ecfa5c822cc7bcee49bb8a815c72a2e5317",
+      "bytes": 73905312
+    },
+    "model": {
+      "file": "site_drainage_model.oswp",
+      "sha256": "ca16fdda1d58742eb95aed615517be6e21a06698af540a38d321685a9a893452",
+      "bytes": 46045
+    },
+    "guiHead": "a69b8eda65d24d471c5e7d80038470cc8ef5a876",
+    "sourceDiffSha256": "9962c2f84aa95b1b0009a87a12da0108ba340569fc46b55a12166aa116e898bd",
+    "workingTreeHadChanges": true,
+    "platform": "macOS-27.2.1-arm64-arm-64bit-Mach-O",
+    "nativeDisplay": true,
+    "runManifestSha256": "2e166bb0d62b33481ed7f6451733782194468424abe3d5ca80e00ee43be93c8b",
+    "bundledEngines": [
+      {
+        "file": "libopenswmm.engine.6.dylib",
+        "sha256": "991ba36e6a1f0d1292aac5d15d9b679454088f6f8be9afceab53263613d99b3b",
+        "bytes": 14719472
+      },
+      {
+        "file": "libopenswmm.legacy.engine.6.dylib",
+        "sha256": "3485f7b5c05aba099214fb5459b0e0bcd7f016be8fb6598dcdc02635625b7bee",
+        "bytes": 588096
+      },
+      {
+        "file": "libopenswmm_gpu_omp.dylib",
+        "sha256": "87c8bee87109ab5567257f70a6f5537c33ca32ebbe21ff98839392f80dc93edc",
+        "bytes": 1595008
+      }
+    ],
+    "localArtifacts": "tests/output/ui_modernization_2026-12-05/V7/figures/live-ui-modernization-v7_live-round5-query-syntax-site_drainage_model-site_drainage_model"
+  },
+  "ui-modernization-v7/live-ui-modernization-v7_live-round3-hydrology-wide-hydrology_editor_example-hydrology_editor_example": {
+    "capturedAt": "2026-12-06T14:10:53.299092+00:00",
+    "application": {
+      "file": "SWMMVis",
+      "sha256": "abfe13a04b3726c2523f049baeae6ecfa5c822cc7bcee49bb8a815c72a2e5317",
+      "bytes": 73905312
+    },
+    "model": {
+      "file": "hydrology_editor_example.inp",
+      "sha256": "a8d2c24408ad4e919c37d3ea7dd1a94abc569b0b7c9beb87c03f295a6c21226b",
+      "bytes": 7505
+    },
+    "guiHead": "a69b8eda65d24d471c5e7d80038470cc8ef5a876",
+    "sourceDiffSha256": "9962c2f84aa95b1b0009a87a12da0108ba340569fc46b55a12166aa116e898bd",
+    "workingTreeHadChanges": true,
+    "platform": "macOS-27.2.1-arm64-arm-64bit-Mach-O",
+    "nativeDisplay": true,
+    "runManifestSha256": "a66b887650c00587f4d14732c36cdab1fe0bb3534bf39a4855c444aca4eeb2d9",
+    "bundledEngines": [
+      {
+        "file": "libopenswmm.engine.6.dylib",
+        "sha256": "991ba36e6a1f0d1292aac5d15d9b679454088f6f8be9afceab53263613d99b3b",
+        "bytes": 14719472
+      },
+      {
+        "file": "libopenswmm.legacy.engine.6.dylib",
+        "sha256": "3485f7b5c05aba099214fb5459b0e0bcd7f016be8fb6598dcdc02635625b7bee",
+        "bytes": 588096
+      },
+      {
+        "file": "libopenswmm_gpu_omp.dylib",
+        "sha256": "87c8bee87109ab5567257f70a6f5537c33ca32ebbe21ff98839392f80dc93edc",
+        "bytes": 1595008
+      }
+    ],
+    "localArtifacts": "tests/output/ui_modernization_2026-12-05/V7/figures/live-ui-modernization-v7_live-round3-hydrology-wide-hydrology_editor_example-hydrology_editor_example"
+  },
+  "ui-modernization-v7/live-ui-modernization-v7_live-round3-hydrology-hydrology_editor_example-hydrology_editor_example": {
+    "capturedAt": "2026-12-06T14:10:39.109248+00:00",
+    "application": {
+      "file": "SWMMVis",
+      "sha256": "abfe13a04b3726c2523f049baeae6ecfa5c822cc7bcee49bb8a815c72a2e5317",
+      "bytes": 73905312
+    },
+    "model": {
+      "file": "hydrology_editor_example.inp",
+      "sha256": "a8d2c24408ad4e919c37d3ea7dd1a94abc569b0b7c9beb87c03f295a6c21226b",
+      "bytes": 7505
+    },
+    "guiHead": "a69b8eda65d24d471c5e7d80038470cc8ef5a876",
+    "sourceDiffSha256": "9962c2f84aa95b1b0009a87a12da0108ba340569fc46b55a12166aa116e898bd",
+    "workingTreeHadChanges": true,
+    "platform": "macOS-27.2.1-arm64-arm-64bit-Mach-O",
+    "nativeDisplay": true,
+    "runManifestSha256": "80f37fbf74faaf8c6efc9e8931cd79c44bb4eba4bd4ea0b7670eb3426fba4c66",
+    "bundledEngines": [
+      {
+        "file": "libopenswmm.engine.6.dylib",
+        "sha256": "991ba36e6a1f0d1292aac5d15d9b679454088f6f8be9afceab53263613d99b3b",
+        "bytes": 14719472
+      },
+      {
+        "file": "libopenswmm.legacy.engine.6.dylib",
+        "sha256": "3485f7b5c05aba099214fb5459b0e0bcd7f016be8fb6598dcdc02635625b7bee",
+        "bytes": 588096
+      },
+      {
+        "file": "libopenswmm_gpu_omp.dylib",
+        "sha256": "87c8bee87109ab5567257f70a6f5537c33ca32ebbe21ff98839392f80dc93edc",
+        "bytes": 1595008
+      }
+    ],
+    "localArtifacts": "tests/output/ui_modernization_2026-12-05/V7/figures/live-ui-modernization-v7_live-round3-hydrology-hydrology_editor_example-hydrology_editor_example"
+  },
+  "ui-modernization-v7/live-ui-modernization-v7_live-round3-loadings-hydrology_editor_example-hydrology_editor_example": {
+    "capturedAt": "2026-12-06T14:49:00.097234+00:00",
+    "application": {
+      "file": "SWMMVis",
+      "sha256": "abfe13a04b3726c2523f049baeae6ecfa5c822cc7bcee49bb8a815c72a2e5317",
+      "bytes": 73905312
+    },
+    "model": {
+      "file": "hydrology_editor_example.inp",
+      "sha256": "a8d2c24408ad4e919c37d3ea7dd1a94abc569b0b7c9beb87c03f295a6c21226b",
+      "bytes": 7505
+    },
+    "guiHead": "a69b8eda65d24d471c5e7d80038470cc8ef5a876",
+    "sourceDiffSha256": "9962c2f84aa95b1b0009a87a12da0108ba340569fc46b55a12166aa116e898bd",
+    "workingTreeHadChanges": true,
+    "platform": "macOS-27.2.1-arm64-arm-64bit-Mach-O",
+    "nativeDisplay": true,
+    "runManifestSha256": "ff75920417b092abb8275516b97f9d3423c890d6defe9a39e55babb5e0aeec63",
+    "bundledEngines": [
+      {
+        "file": "libopenswmm.engine.6.dylib",
+        "sha256": "991ba36e6a1f0d1292aac5d15d9b679454088f6f8be9afceab53263613d99b3b",
+        "bytes": 14719472
+      },
+      {
+        "file": "libopenswmm.legacy.engine.6.dylib",
+        "sha256": "3485f7b5c05aba099214fb5459b0e0bcd7f016be8fb6598dcdc02635625b7bee",
+        "bytes": 588096
+      },
+      {
+        "file": "libopenswmm_gpu_omp.dylib",
+        "sha256": "87c8bee87109ab5567257f70a6f5537c33ca32ebbe21ff98839392f80dc93edc",
+        "bytes": 1595008
+      }
+    ],
+    "localArtifacts": "tests/output/ui_modernization_2026-12-05/V7/figures/live-ui-modernization-v7_live-round3-loadings-hydrology_editor_example-hydrology_editor_example"
+  },
+  "ui-modernization-v7/offscreen-ui-modernization-v7_offscreen-retained_historical_application_screenshot_original_capture_provenance_unavailable-site_drainage_model-site_drainage_model": {
+    "capturedAt": "2026-12-06T14:11:53.334018+00:00",
+    "application": {
+      "file": "SWMMVis",
+      "sha256": "abfe13a04b3726c2523f049baeae6ecfa5c822cc7bcee49bb8a815c72a2e5317",
+      "bytes": 73905312
+    },
+    "model": {
+      "file": "site_drainage_model.inp",
+      "sha256": "4de149e58aeb76af63223ee776e1a97bff227552c3d6b320ebf3c4ffc5460013",
+      "bytes": 30339
+    },
+    "guiHead": "a69b8eda65d24d471c5e7d80038470cc8ef5a876",
+    "sourceDiffSha256": "9962c2f84aa95b1b0009a87a12da0108ba340569fc46b55a12166aa116e898bd",
+    "workingTreeHadChanges": true,
+    "platform": "macOS-27.2.1-arm64-arm-64bit-Mach-O",
+    "nativeDisplay": false,
+    "runManifestSha256": "264e838a54384fba74b696f3be5ff22b9a608c6dc3fbc463c32f56154e4b66c0",
+    "bundledEngines": [
+      {
+        "file": "libopenswmm.engine.6.dylib",
+        "sha256": "991ba36e6a1f0d1292aac5d15d9b679454088f6f8be9afceab53263613d99b3b",
+        "bytes": 14719472
+      },
+      {
+        "file": "libopenswmm.legacy.engine.6.dylib",
+        "sha256": "3485f7b5c05aba099214fb5459b0e0bcd7f016be8fb6598dcdc02635625b7bee",
+        "bytes": 588096
+      },
+      {
+        "file": "libopenswmm_gpu_omp.dylib",
+        "sha256": "87c8bee87109ab5567257f70a6f5537c33ca32ebbe21ff98839392f80dc93edc",
+        "bytes": 1595008
+      }
+    ],
+    "localArtifacts": "tests/output/ui_modernization_2026-12-05/V7/figures/offscreen-ui-modernization-v7_offscreen-retained_historical_application_screenshot_original_capture_provenance_unavailable-site_drainage_model-site_drainage_model"
+  },
+  "ui-modernization-v7/live-ui-modernization-v7_live-street-street_inlet_junction-street_inlet_junction": {
+    "capturedAt": "2026-12-06T15:02:25.318962+00:00",
+    "application": {
+      "file": "SWMMVis",
+      "sha256": "abfe13a04b3726c2523f049baeae6ecfa5c822cc7bcee49bb8a815c72a2e5317",
+      "bytes": 73905312
+    },
+    "model": {
+      "file": "street_inlet_junction.inp",
+      "sha256": "3f88651885489fe08e4b769b8a607a4a8c50133ccbed3bb7dc82098e378b6abd",
+      "bytes": 12228
+    },
+    "guiHead": "a69b8eda65d24d471c5e7d80038470cc8ef5a876",
+    "sourceDiffSha256": "9962c2f84aa95b1b0009a87a12da0108ba340569fc46b55a12166aa116e898bd",
+    "workingTreeHadChanges": true,
+    "platform": "macOS-27.2.1-arm64-arm-64bit-Mach-O",
+    "nativeDisplay": true,
+    "runManifestSha256": "0f262b06a94b9a1000f22f8b06fb2e3aefb4813d8c21ccecf847b44d7e39a9f1",
+    "bundledEngines": [
+      {
+        "file": "libopenswmm.engine.6.dylib",
+        "sha256": "991ba36e6a1f0d1292aac5d15d9b679454088f6f8be9afceab53263613d99b3b",
+        "bytes": 14719472
+      },
+      {
+        "file": "libopenswmm.legacy.engine.6.dylib",
+        "sha256": "3485f7b5c05aba099214fb5459b0e0bcd7f016be8fb6598dcdc02635625b7bee",
+        "bytes": 588096
+      },
+      {
+        "file": "libopenswmm_gpu_omp.dylib",
+        "sha256": "87c8bee87109ab5567257f70a6f5537c33ca32ebbe21ff98839392f80dc93edc",
+        "bytes": 1595008
+      }
+    ],
+    "localArtifacts": "tests/output/ui_modernization_2026-12-05/V7/figures/live-ui-modernization-v7_live-street-street_inlet_junction-street_inlet_junction"
+  },
+  "ui-modernization-v7/offscreen-ui-modernization-v7_offscreen-coupling-structures-2026-12-04-coupling_structures-coupling_structures": {
+    "capturedAt": "2026-12-06T14:52:19.696065+00:00",
+    "application": {
+      "file": "SWMMVis",
+      "sha256": "abfe13a04b3726c2523f049baeae6ecfa5c822cc7bcee49bb8a815c72a2e5317",
+      "bytes": 73905312
+    },
+    "model": {
+      "file": "coupling_structures.inp",
+      "sha256": "95c3e131f045831ff613378af8e271640f1a6b12c28188b84787afbd93c3b334",
+      "bytes": 3605
+    },
+    "guiHead": "a69b8eda65d24d471c5e7d80038470cc8ef5a876",
+    "sourceDiffSha256": "9962c2f84aa95b1b0009a87a12da0108ba340569fc46b55a12166aa116e898bd",
+    "workingTreeHadChanges": true,
+    "platform": "macOS-27.2.1-arm64-arm-64bit-Mach-O",
+    "nativeDisplay": false,
+    "runManifestSha256": "904588b3f2be2d318da14999fc2a507e40032e11947c652c0b18a8d2226d1d70",
+    "bundledEngines": [
+      {
+        "file": "libopenswmm.engine.6.dylib",
+        "sha256": "991ba36e6a1f0d1292aac5d15d9b679454088f6f8be9afceab53263613d99b3b",
+        "bytes": 14719472
+      },
+      {
+        "file": "libopenswmm.legacy.engine.6.dylib",
+        "sha256": "3485f7b5c05aba099214fb5459b0e0bcd7f016be8fb6598dcdc02635625b7bee",
+        "bytes": 588096
+      },
+      {
+        "file": "libopenswmm_gpu_omp.dylib",
+        "sha256": "87c8bee87109ab5567257f70a6f5537c33ca32ebbe21ff98839392f80dc93edc",
+        "bytes": 1595008
+      }
+    ],
+    "localArtifacts": "tests/output/ui_modernization_2026-12-05/V7/figures/offscreen-ui-modernization-v7_offscreen-coupling-structures-2026-12-04-coupling_structures-coupling_structures"
+  },
+  "ui-modernization-v7/offscreen-ui-modernization-v7_offscreen-retained_historical_application_screenshot_original_capture_provenance_unavailable-BellingeSWMM_v021_nopervious-BellingeSWMM_v021_nopervious": {
+    "capturedAt": "2026-12-06T14:12:54.032407+00:00",
+    "application": {
+      "file": "SWMMVis",
+      "sha256": "abfe13a04b3726c2523f049baeae6ecfa5c822cc7bcee49bb8a815c72a2e5317",
+      "bytes": 73905312
+    },
+    "model": {
+      "file": "BellingeSWMM_v021_nopervious.inp",
+      "sha256": "c2a81fd3a10a3ffab3cfe3cfdd0d76293c6d506bf7878b3eebf87fb53899913f",
+      "bytes": 1105075
+    },
+    "guiHead": "a69b8eda65d24d471c5e7d80038470cc8ef5a876",
+    "sourceDiffSha256": "9962c2f84aa95b1b0009a87a12da0108ba340569fc46b55a12166aa116e898bd",
+    "workingTreeHadChanges": true,
+    "platform": "macOS-27.2.1-arm64-arm-64bit-Mach-O",
+    "nativeDisplay": false,
+    "runManifestSha256": "259fa858332ee37a51fddfe6b705c3a95a8a50e4ca9d50ba11dd0cc506ff6d89",
+    "bundledEngines": [
+      {
+        "file": "libopenswmm.engine.6.dylib",
+        "sha256": "991ba36e6a1f0d1292aac5d15d9b679454088f6f8be9afceab53263613d99b3b",
+        "bytes": 14719472
+      },
+      {
+        "file": "libopenswmm.legacy.engine.6.dylib",
+        "sha256": "3485f7b5c05aba099214fb5459b0e0bcd7f016be8fb6598dcdc02635625b7bee",
+        "bytes": 588096
+      },
+      {
+        "file": "libopenswmm_gpu_omp.dylib",
+        "sha256": "87c8bee87109ab5567257f70a6f5537c33ca32ebbe21ff98839392f80dc93edc",
+        "bytes": 1595008
+      }
+    ],
+    "localArtifacts": "tests/output/ui_modernization_2026-12-05/V7/figures/offscreen-ui-modernization-v7_offscreen-retained_historical_application_screenshot_original_capture_provenance_unavailable-BellingeSWMM_v021_nopervious-BellingeSWMM_v021_nopervious"
+  },
+  "ui-modernization-v7/offscreen-ui-modernization-v7_offscreen-transport-transport_demo-transport_demo": {
+    "capturedAt": "2026-12-06T14:05:54.671261+00:00",
+    "application": {
+      "file": "SWMMVis",
+      "sha256": "abfe13a04b3726c2523f049baeae6ecfa5c822cc7bcee49bb8a815c72a2e5317",
+      "bytes": 73905312
+    },
+    "model": {
+      "file": "transport_demo.inp",
+      "sha256": "c864659586f54fd4b74e6b13d1b116debfb7e8b5cc17465be9e9207574f6a127",
+      "bytes": 3802
+    },
+    "guiHead": "a69b8eda65d24d471c5e7d80038470cc8ef5a876",
+    "sourceDiffSha256": "9962c2f84aa95b1b0009a87a12da0108ba340569fc46b55a12166aa116e898bd",
+    "workingTreeHadChanges": true,
+    "platform": "macOS-27.2.1-arm64-arm-64bit-Mach-O",
+    "nativeDisplay": false,
+    "runManifestSha256": "023c1e55b8acd1cca97ed60b2a3a0477b116788910a351bb18115f3c90365e1c",
+    "bundledEngines": [
+      {
+        "file": "libopenswmm.engine.6.dylib",
+        "sha256": "991ba36e6a1f0d1292aac5d15d9b679454088f6f8be9afceab53263613d99b3b",
+        "bytes": 14719472
+      },
+      {
+        "file": "libopenswmm.legacy.engine.6.dylib",
+        "sha256": "3485f7b5c05aba099214fb5459b0e0bcd7f016be8fb6598dcdc02635625b7bee",
+        "bytes": 588096
+      },
+      {
+        "file": "libopenswmm_gpu_omp.dylib",
+        "sha256": "87c8bee87109ab5567257f70a6f5537c33ca32ebbe21ff98839392f80dc93edc",
+        "bytes": 1595008
+      }
+    ],
+    "localArtifacts": "tests/output/ui_modernization_2026-12-05/V7/figures/offscreen-ui-modernization-v7_offscreen-transport-transport_demo-transport_demo"
+  },
+  "ui-modernization-v7/live-ui-modernization-v7_live-transport-transport_demo-transport_demo": {
+    "capturedAt": "2026-12-06T14:25:33.581110+00:00",
+    "application": {
+      "file": "SWMMVis",
+      "sha256": "abfe13a04b3726c2523f049baeae6ecfa5c822cc7bcee49bb8a815c72a2e5317",
+      "bytes": 73905312
+    },
+    "model": {
+      "file": "transport_demo.inp",
+      "sha256": "c864659586f54fd4b74e6b13d1b116debfb7e8b5cc17465be9e9207574f6a127",
+      "bytes": 3802
+    },
+    "guiHead": "a69b8eda65d24d471c5e7d80038470cc8ef5a876",
+    "sourceDiffSha256": "9962c2f84aa95b1b0009a87a12da0108ba340569fc46b55a12166aa116e898bd",
+    "workingTreeHadChanges": true,
+    "platform": "macOS-27.2.1-arm64-arm-64bit-Mach-O",
+    "nativeDisplay": true,
+    "runManifestSha256": "3af5c5b6dc946f2e537c10546f6ae42e4da6acc29c95c9fc43fbe20608411047",
+    "bundledEngines": [
+      {
+        "file": "libopenswmm.engine.6.dylib",
+        "sha256": "991ba36e6a1f0d1292aac5d15d9b679454088f6f8be9afceab53263613d99b3b",
+        "bytes": 14719472
+      },
+      {
+        "file": "libopenswmm.legacy.engine.6.dylib",
+        "sha256": "3485f7b5c05aba099214fb5459b0e0bcd7f016be8fb6598dcdc02635625b7bee",
+        "bytes": 588096
+      },
+      {
+        "file": "libopenswmm_gpu_omp.dylib",
+        "sha256": "87c8bee87109ab5567257f70a6f5537c33ca32ebbe21ff98839392f80dc93edc",
+        "bytes": 1595008
+      }
+    ],
+    "localArtifacts": "tests/output/ui_modernization_2026-12-05/V7/figures/live-ui-modernization-v7_live-transport-transport_demo-transport_demo"
+  },
+  "ui-modernization-v7/offscreen-ui-modernization-v7_offscreen-documentation_2026-10-02_round7_transport-climate-compact-transport_demo-transport_demo": {
+    "capturedAt": "2026-12-06T14:13:23.048464+00:00",
+    "application": {
+      "file": "SWMMVis",
+      "sha256": "abfe13a04b3726c2523f049baeae6ecfa5c822cc7bcee49bb8a815c72a2e5317",
+      "bytes": 73905312
+    },
+    "model": {
+      "file": "transport_demo.inp",
+      "sha256": "c864659586f54fd4b74e6b13d1b116debfb7e8b5cc17465be9e9207574f6a127",
+      "bytes": 3802
+    },
+    "guiHead": "a69b8eda65d24d471c5e7d80038470cc8ef5a876",
+    "sourceDiffSha256": "9962c2f84aa95b1b0009a87a12da0108ba340569fc46b55a12166aa116e898bd",
+    "workingTreeHadChanges": true,
+    "platform": "macOS-27.2.1-arm64-arm-64bit-Mach-O",
+    "nativeDisplay": false,
+    "runManifestSha256": "44b4c55c236aeda1a23c63cd007a5def1f8e5d00240fd92db8d8e33febf6d701",
+    "bundledEngines": [
+      {
+        "file": "libopenswmm.engine.6.dylib",
+        "sha256": "991ba36e6a1f0d1292aac5d15d9b679454088f6f8be9afceab53263613d99b3b",
+        "bytes": 14719472
+      },
+      {
+        "file": "libopenswmm.legacy.engine.6.dylib",
+        "sha256": "3485f7b5c05aba099214fb5459b0e0bcd7f016be8fb6598dcdc02635625b7bee",
+        "bytes": 588096
+      },
+      {
+        "file": "libopenswmm_gpu_omp.dylib",
+        "sha256": "87c8bee87109ab5567257f70a6f5537c33ca32ebbe21ff98839392f80dc93edc",
+        "bytes": 1595008
+      }
+    ],
+    "localArtifacts": "tests/output/ui_modernization_2026-12-05/V7/figures/offscreen-ui-modernization-v7_offscreen-documentation_2026-10-02_round7_transport-climate-compact-transport_demo-transport_demo"
+  },
+  "ui-modernization-v7/live-ui-modernization-v7_live-round4-node-editors-node_editor_example-node_editor_example": {
+    "capturedAt": "2026-12-06T14:12:22.208620+00:00",
+    "application": {
+      "file": "SWMMVis",
+      "sha256": "abfe13a04b3726c2523f049baeae6ecfa5c822cc7bcee49bb8a815c72a2e5317",
+      "bytes": 73905312
+    },
+    "model": {
+      "file": "node_editor_example.inp",
+      "sha256": "a13e8ae9b25590cc31157f35e6eb00efe9465ee76d494a2b54a3169f4d7eb375",
+      "bytes": 1521
+    },
+    "guiHead": "a69b8eda65d24d471c5e7d80038470cc8ef5a876",
+    "sourceDiffSha256": "9962c2f84aa95b1b0009a87a12da0108ba340569fc46b55a12166aa116e898bd",
+    "workingTreeHadChanges": true,
+    "platform": "macOS-27.2.1-arm64-arm-64bit-Mach-O",
+    "nativeDisplay": true,
+    "runManifestSha256": "e5d914bcc2f8c3d450744451096ed54e0387bdee7a2d533165d6699e7a4de31a",
+    "bundledEngines": [
+      {
+        "file": "libopenswmm.engine.6.dylib",
+        "sha256": "991ba36e6a1f0d1292aac5d15d9b679454088f6f8be9afceab53263613d99b3b",
+        "bytes": 14719472
+      },
+      {
+        "file": "libopenswmm.legacy.engine.6.dylib",
+        "sha256": "3485f7b5c05aba099214fb5459b0e0bcd7f016be8fb6598dcdc02635625b7bee",
+        "bytes": 588096
+      },
+      {
+        "file": "libopenswmm_gpu_omp.dylib",
+        "sha256": "87c8bee87109ab5567257f70a6f5537c33ca32ebbe21ff98839392f80dc93edc",
+        "bytes": 1595008
+      }
+    ],
+    "localArtifacts": "tests/output/ui_modernization_2026-12-05/V7/figures/live-ui-modernization-v7_live-round4-node-editors-node_editor_example-node_editor_example"
+  },
+  "ui-modernization-v7/live-round5-data-editors-data_objects_example": {
+    "capturedAt": "2026-12-06T14:11:40.635096+00:00",
+    "application": {
+      "file": "SWMMVis",
+      "sha256": "abfe13a04b3726c2523f049baeae6ecfa5c822cc7bcee49bb8a815c72a2e5317",
+      "bytes": 73905312
+    },
+    "model": {
+      "file": "data_objects_example.inp",
+      "sha256": "2dfd2d1b781ea8394441a241c47813fbb504e327bf0287c3ebdd818ec17b4ecb",
+      "bytes": 1385
+    },
+    "guiHead": "a69b8eda65d24d471c5e7d80038470cc8ef5a876",
+    "sourceDiffSha256": "9962c2f84aa95b1b0009a87a12da0108ba340569fc46b55a12166aa116e898bd",
+    "workingTreeHadChanges": true,
+    "platform": "macOS-27.2.1-arm64-arm-64bit-Mach-O",
+    "nativeDisplay": true,
+    "runManifestSha256": "3d1346249059972dd29648d414f7c1b76c5fbacaaa58f8bc6c00800654ceae09",
+    "bundledEngines": [
+      {
+        "file": "libopenswmm.engine.6.dylib",
+        "sha256": "991ba36e6a1f0d1292aac5d15d9b679454088f6f8be9afceab53263613d99b3b",
+        "bytes": 14719472
+      },
+      {
+        "file": "libopenswmm.legacy.engine.6.dylib",
+        "sha256": "3485f7b5c05aba099214fb5459b0e0bcd7f016be8fb6598dcdc02635625b7bee",
+        "bytes": 588096
+      },
+      {
+        "file": "libopenswmm_gpu_omp.dylib",
+        "sha256": "87c8bee87109ab5567257f70a6f5537c33ca32ebbe21ff98839392f80dc93edc",
+        "bytes": 1595008
+      }
+    ],
+    "localArtifacts": "tests/output/ui_modernization_2026-12-05/V7/figures/live-round5-data-editors-data_objects_example"
+  },
+  "ui-modernization-v7/offscreen-ui-modernization-v7_offscreen-fv-final-1d_fv-1d_fv": {
+    "capturedAt": "2026-12-06T14:07:09.581396+00:00",
+    "application": {
+      "file": "SWMMVis",
+      "sha256": "abfe13a04b3726c2523f049baeae6ecfa5c822cc7bcee49bb8a815c72a2e5317",
+      "bytes": 73905312
+    },
+    "model": {
+      "file": "1d_fv.inp",
+      "sha256": "4562923f8bda6ae679b503e95f880a498838812f52484d71f7621060454c3877",
+      "bytes": 8648
+    },
+    "guiHead": "a69b8eda65d24d471c5e7d80038470cc8ef5a876",
+    "sourceDiffSha256": "9962c2f84aa95b1b0009a87a12da0108ba340569fc46b55a12166aa116e898bd",
+    "workingTreeHadChanges": true,
+    "platform": "macOS-27.2.1-arm64-arm-64bit-Mach-O",
+    "nativeDisplay": false,
+    "runManifestSha256": "0e552921bc68f1e98aeb528972b0aabf187db759b8c4040f7abe08f48e63b789",
+    "bundledEngines": [
+      {
+        "file": "libopenswmm.engine.6.dylib",
+        "sha256": "991ba36e6a1f0d1292aac5d15d9b679454088f6f8be9afceab53263613d99b3b",
+        "bytes": 14719472
+      },
+      {
+        "file": "libopenswmm.legacy.engine.6.dylib",
+        "sha256": "3485f7b5c05aba099214fb5459b0e0bcd7f016be8fb6598dcdc02635625b7bee",
+        "bytes": 588096
+      },
+      {
+        "file": "libopenswmm_gpu_omp.dylib",
+        "sha256": "87c8bee87109ab5567257f70a6f5537c33ca32ebbe21ff98839392f80dc93edc",
+        "bytes": 1595008
+      }
+    ],
+    "localArtifacts": "tests/output/ui_modernization_2026-12-05/V7/figures/offscreen-ui-modernization-v7_offscreen-fv-final-1d_fv-1d_fv"
+  },
+  "ui-modernization-v7/offscreen-ui-modernization-v7_offscreen-documentation_2026-10-02_round7_mesh-page-compact-terrain_bowl-terrain_bowl": {
+    "capturedAt": "2026-12-06T14:06:48.926708+00:00",
+    "application": {
+      "file": "SWMMVis",
+      "sha256": "abfe13a04b3726c2523f049baeae6ecfa5c822cc7bcee49bb8a815c72a2e5317",
+      "bytes": 73905312
+    },
+    "model": {
+      "file": "terrain_bowl.inp",
+      "sha256": "7edf4c0be004b25af71fe410648b254b74ef5fb10dc26605df933bcd7a2c573c",
+      "bytes": 4924
+    },
+    "guiHead": "a69b8eda65d24d471c5e7d80038470cc8ef5a876",
+    "sourceDiffSha256": "9962c2f84aa95b1b0009a87a12da0108ba340569fc46b55a12166aa116e898bd",
+    "workingTreeHadChanges": true,
+    "platform": "macOS-27.2.1-arm64-arm-64bit-Mach-O",
+    "nativeDisplay": false,
+    "runManifestSha256": "2a2b10cd5529e3840d1d2b01b0abb049f50b5d5932ad74f6d0947986e96bdde1",
+    "bundledEngines": [
+      {
+        "file": "libopenswmm.engine.6.dylib",
+        "sha256": "991ba36e6a1f0d1292aac5d15d9b679454088f6f8be9afceab53263613d99b3b",
+        "bytes": 14719472
+      },
+      {
+        "file": "libopenswmm.legacy.engine.6.dylib",
+        "sha256": "3485f7b5c05aba099214fb5459b0e0bcd7f016be8fb6598dcdc02635625b7bee",
+        "bytes": 588096
+      },
+      {
+        "file": "libopenswmm_gpu_omp.dylib",
+        "sha256": "87c8bee87109ab5567257f70a6f5537c33ca32ebbe21ff98839392f80dc93edc",
+        "bytes": 1595008
+      }
+    ],
+    "localArtifacts": "tests/output/ui_modernization_2026-12-05/V7/figures/offscreen-ui-modernization-v7_offscreen-documentation_2026-10-02_round7_mesh-page-compact-terrain_bowl-terrain_bowl"
+  },
+  "ui-modernization-v7/live-ui-modernization-v7_live-coupling-structures-2026-12-04-coupling_structures-coupling_structures": {
+    "capturedAt": "2026-12-06T14:52:09.609359+00:00",
+    "application": {
+      "file": "SWMMVis",
+      "sha256": "abfe13a04b3726c2523f049baeae6ecfa5c822cc7bcee49bb8a815c72a2e5317",
+      "bytes": 73905312
+    },
+    "model": {
+      "file": "coupling_structures.inp",
+      "sha256": "95c3e131f045831ff613378af8e271640f1a6b12c28188b84787afbd93c3b334",
+      "bytes": 3605
+    },
+    "guiHead": "a69b8eda65d24d471c5e7d80038470cc8ef5a876",
+    "sourceDiffSha256": "9962c2f84aa95b1b0009a87a12da0108ba340569fc46b55a12166aa116e898bd",
+    "workingTreeHadChanges": true,
+    "platform": "macOS-27.2.1-arm64-arm-64bit-Mach-O",
+    "nativeDisplay": true,
+    "runManifestSha256": "ec3ec0a293453752fe2ea0ad9a5dbb84437d203faccf3bbfdf5eef3f4f9d3b5b",
+    "bundledEngines": [
+      {
+        "file": "libopenswmm.engine.6.dylib",
+        "sha256": "991ba36e6a1f0d1292aac5d15d9b679454088f6f8be9afceab53263613d99b3b",
+        "bytes": 14719472
+      },
+      {
+        "file": "libopenswmm.legacy.engine.6.dylib",
+        "sha256": "3485f7b5c05aba099214fb5459b0e0bcd7f016be8fb6598dcdc02635625b7bee",
+        "bytes": 588096
+      },
+      {
+        "file": "libopenswmm_gpu_omp.dylib",
+        "sha256": "87c8bee87109ab5567257f70a6f5537c33ca32ebbe21ff98839392f80dc93edc",
+        "bytes": 1595008
+      }
+    ],
+    "localArtifacts": "tests/output/ui_modernization_2026-12-05/V7/figures/live-ui-modernization-v7_live-coupling-structures-2026-12-04-coupling_structures-coupling_structures"
+  },
+  "ui-modernization-v7/live-ui-modernization-v7_live-workflows-site-site_drainage_model-site_drainage_model": {
+    "capturedAt": "2026-12-06T14:25:20.127240+00:00",
+    "application": {
+      "file": "SWMMVis",
+      "sha256": "abfe13a04b3726c2523f049baeae6ecfa5c822cc7bcee49bb8a815c72a2e5317",
+      "bytes": 73905312
+    },
+    "model": {
+      "file": "site_drainage_model.inp",
+      "sha256": "4de149e58aeb76af63223ee776e1a97bff227552c3d6b320ebf3c4ffc5460013",
+      "bytes": 30339
+    },
+    "guiHead": "a69b8eda65d24d471c5e7d80038470cc8ef5a876",
+    "sourceDiffSha256": "9962c2f84aa95b1b0009a87a12da0108ba340569fc46b55a12166aa116e898bd",
+    "workingTreeHadChanges": true,
+    "platform": "macOS-27.2.1-arm64-arm-64bit-Mach-O",
+    "nativeDisplay": true,
+    "runManifestSha256": "646e397e629417853aa352c124d6016cbab6ff4d6551068539d008d4d90a789d",
+    "bundledEngines": [
+      {
+        "file": "libopenswmm.engine.6.dylib",
+        "sha256": "991ba36e6a1f0d1292aac5d15d9b679454088f6f8be9afceab53263613d99b3b",
+        "bytes": 14719472
+      },
+      {
+        "file": "libopenswmm.legacy.engine.6.dylib",
+        "sha256": "3485f7b5c05aba099214fb5459b0e0bcd7f016be8fb6598dcdc02635625b7bee",
+        "bytes": 588096
+      },
+      {
+        "file": "libopenswmm_gpu_omp.dylib",
+        "sha256": "87c8bee87109ab5567257f70a6f5537c33ca32ebbe21ff98839392f80dc93edc",
+        "bytes": 1595008
+      }
+    ],
+    "localArtifacts": "tests/output/ui_modernization_2026-12-05/V7/figures/live-ui-modernization-v7_live-workflows-site-site_drainage_model-site_drainage_model"
+  },
+  "ui-modernization-v7/live-ui-modernization-v7_live-twod-final-2d_complete_example-2d_complete_example": {
+    "capturedAt": "2026-12-06T14:26:25.663405+00:00",
+    "application": {
+      "file": "SWMMVis",
+      "sha256": "abfe13a04b3726c2523f049baeae6ecfa5c822cc7bcee49bb8a815c72a2e5317",
+      "bytes": 73905312
+    },
+    "model": {
+      "file": "2d_complete_example.inp",
+      "sha256": "88d72b023b865a309de34fde7799df69823f95d2adef360ddbc8f78e2fc28315",
+      "bytes": 10533
+    },
+    "guiHead": "a69b8eda65d24d471c5e7d80038470cc8ef5a876",
+    "sourceDiffSha256": "9962c2f84aa95b1b0009a87a12da0108ba340569fc46b55a12166aa116e898bd",
+    "workingTreeHadChanges": true,
+    "platform": "macOS-27.2.1-arm64-arm-64bit-Mach-O",
+    "nativeDisplay": true,
+    "runManifestSha256": "2bf545702a0bb4e6e65d625eef7d2a671057d353d11dabcf0445bc7fc50c1bca",
+    "bundledEngines": [
+      {
+        "file": "libopenswmm.engine.6.dylib",
+        "sha256": "991ba36e6a1f0d1292aac5d15d9b679454088f6f8be9afceab53263613d99b3b",
+        "bytes": 14719472
+      },
+      {
+        "file": "libopenswmm.legacy.engine.6.dylib",
+        "sha256": "3485f7b5c05aba099214fb5459b0e0bcd7f016be8fb6598dcdc02635625b7bee",
+        "bytes": 588096
+      },
+      {
+        "file": "libopenswmm_gpu_omp.dylib",
+        "sha256": "87c8bee87109ab5567257f70a6f5537c33ca32ebbe21ff98839392f80dc93edc",
+        "bytes": 1595008
+      }
+    ],
+    "localArtifacts": "tests/output/ui_modernization_2026-12-05/V7/figures/live-ui-modernization-v7_live-twod-final-2d_complete_example-2d_complete_example"
+  },
+  "ui-modernization-v7/live-ui-modernization-v7_live-report-rain-final-site_drainage_model-site_drainage_model": {
+    "capturedAt": "2026-12-06T14:14:44.950493+00:00",
+    "application": {
+      "file": "SWMMVis",
+      "sha256": "abfe13a04b3726c2523f049baeae6ecfa5c822cc7bcee49bb8a815c72a2e5317",
+      "bytes": 73905312
+    },
+    "model": {
+      "file": "site_drainage_model.inp",
+      "sha256": "4de149e58aeb76af63223ee776e1a97bff227552c3d6b320ebf3c4ffc5460013",
+      "bytes": 30339
+    },
+    "guiHead": "a69b8eda65d24d471c5e7d80038470cc8ef5a876",
+    "sourceDiffSha256": "9962c2f84aa95b1b0009a87a12da0108ba340569fc46b55a12166aa116e898bd",
+    "workingTreeHadChanges": true,
+    "platform": "macOS-27.2.1-arm64-arm-64bit-Mach-O",
+    "nativeDisplay": true,
+    "runManifestSha256": "cf4ce13b7c5ead6976729822bd43a613e546ef3dc7376f3ff627516292fb6d16",
+    "bundledEngines": [
+      {
+        "file": "libopenswmm.engine.6.dylib",
+        "sha256": "991ba36e6a1f0d1292aac5d15d9b679454088f6f8be9afceab53263613d99b3b",
+        "bytes": 14719472
+      },
+      {
+        "file": "libopenswmm.legacy.engine.6.dylib",
+        "sha256": "3485f7b5c05aba099214fb5459b0e0bcd7f016be8fb6598dcdc02635625b7bee",
+        "bytes": 588096
+      },
+      {
+        "file": "libopenswmm_gpu_omp.dylib",
+        "sha256": "87c8bee87109ab5567257f70a6f5537c33ca32ebbe21ff98839392f80dc93edc",
+        "bytes": 1595008
+      }
+    ],
+    "localArtifacts": "tests/output/ui_modernization_2026-12-05/V7/figures/live-ui-modernization-v7_live-report-rain-final-site_drainage_model-site_drainage_model"
+  },
+  "ui-modernization-v7/live-ui-modernization-v7_live-comparison-final-site_drainage_model-site_drainage_model": {
+    "capturedAt": "2026-12-06T15:02:41.523979+00:00",
+    "application": {
+      "file": "SWMMVis",
+      "sha256": "abfe13a04b3726c2523f049baeae6ecfa5c822cc7bcee49bb8a815c72a2e5317",
+      "bytes": 73905312
+    },
+    "model": {
+      "file": "site_drainage_model.inp",
+      "sha256": "24a47158d97b447fa6a08d4f04f13d281f7912e591abd0d320d565684ea08503",
+      "bytes": 30339
+    },
+    "guiHead": "a69b8eda65d24d471c5e7d80038470cc8ef5a876",
+    "sourceDiffSha256": "9962c2f84aa95b1b0009a87a12da0108ba340569fc46b55a12166aa116e898bd",
+    "workingTreeHadChanges": true,
+    "platform": "macOS-27.2.1-arm64-arm-64bit-Mach-O",
+    "nativeDisplay": true,
+    "runManifestSha256": "0d793dc3ab7344776efc269058857e6c6c1d5bb3c036c2e6e463ef1b209fe89f",
+    "bundledEngines": [
+      {
+        "file": "libopenswmm.engine.6.dylib",
+        "sha256": "991ba36e6a1f0d1292aac5d15d9b679454088f6f8be9afceab53263613d99b3b",
+        "bytes": 14719472
+      },
+      {
+        "file": "libopenswmm.legacy.engine.6.dylib",
+        "sha256": "3485f7b5c05aba099214fb5459b0e0bcd7f016be8fb6598dcdc02635625b7bee",
+        "bytes": 588096
+      },
+      {
+        "file": "libopenswmm_gpu_omp.dylib",
+        "sha256": "87c8bee87109ab5567257f70a6f5537c33ca32ebbe21ff98839392f80dc93edc",
+        "bytes": 1595008
+      }
+    ],
+    "localArtifacts": "tests/output/ui_modernization_2026-12-05/V7/figures/live-ui-modernization-v7_live-comparison-final-site_drainage_model-site_drainage_model"
+  },
+  "ui-modernization-v7/live-ui-modernization-v7_live-documentation_2026-10-02_round7_results-ribbons-site_drainage_model-site_drainage_model": {
+    "capturedAt": "2026-12-06T14:14:34.185792+00:00",
+    "application": {
+      "file": "SWMMVis",
+      "sha256": "abfe13a04b3726c2523f049baeae6ecfa5c822cc7bcee49bb8a815c72a2e5317",
+      "bytes": 73905312
+    },
+    "model": {
+      "file": "site_drainage_model.inp",
+      "sha256": "4de149e58aeb76af63223ee776e1a97bff227552c3d6b320ebf3c4ffc5460013",
+      "bytes": 30339
+    },
+    "guiHead": "a69b8eda65d24d471c5e7d80038470cc8ef5a876",
+    "sourceDiffSha256": "9962c2f84aa95b1b0009a87a12da0108ba340569fc46b55a12166aa116e898bd",
+    "workingTreeHadChanges": true,
+    "platform": "macOS-27.2.1-arm64-arm-64bit-Mach-O",
+    "nativeDisplay": true,
+    "runManifestSha256": "b24159657bf7bdd062d1fdb0af37141cd75a374fcdf1813c5692b29de6f759e6",
+    "bundledEngines": [
+      {
+        "file": "libopenswmm.engine.6.dylib",
+        "sha256": "991ba36e6a1f0d1292aac5d15d9b679454088f6f8be9afceab53263613d99b3b",
+        "bytes": 14719472
+      },
+      {
+        "file": "libopenswmm.legacy.engine.6.dylib",
+        "sha256": "3485f7b5c05aba099214fb5459b0e0bcd7f016be8fb6598dcdc02635625b7bee",
+        "bytes": 588096
+      },
+      {
+        "file": "libopenswmm_gpu_omp.dylib",
+        "sha256": "87c8bee87109ab5567257f70a6f5537c33ca32ebbe21ff98839392f80dc93edc",
+        "bytes": 1595008
+      }
+    ],
+    "localArtifacts": "tests/output/ui_modernization_2026-12-05/V7/figures/live-ui-modernization-v7_live-documentation_2026-10-02_round7_results-ribbons-site_drainage_model-site_drainage_model"
+  },
+  "ui-modernization-v7/live-ui-modernization-v7_live-round2-site-accepted-site_drainage_model-site_drainage_model": {
+    "capturedAt": "2026-12-06T14:26:35.640550+00:00",
+    "application": {
+      "file": "SWMMVis",
+      "sha256": "abfe13a04b3726c2523f049baeae6ecfa5c822cc7bcee49bb8a815c72a2e5317",
+      "bytes": 73905312
+    },
+    "model": {
+      "file": "site_drainage_model.inp",
+      "sha256": "4de149e58aeb76af63223ee776e1a97bff227552c3d6b320ebf3c4ffc5460013",
+      "bytes": 30339
+    },
+    "guiHead": "a69b8eda65d24d471c5e7d80038470cc8ef5a876",
+    "sourceDiffSha256": "9962c2f84aa95b1b0009a87a12da0108ba340569fc46b55a12166aa116e898bd",
+    "workingTreeHadChanges": true,
+    "platform": "macOS-27.2.1-arm64-arm-64bit-Mach-O",
+    "nativeDisplay": true,
+    "runManifestSha256": "8c7d1886f58f785de31439caf4a0e9c2cf48e66fb2bf208c29a37544f2afd9e0",
+    "bundledEngines": [
+      {
+        "file": "libopenswmm.engine.6.dylib",
+        "sha256": "991ba36e6a1f0d1292aac5d15d9b679454088f6f8be9afceab53263613d99b3b",
+        "bytes": 14719472
+      },
+      {
+        "file": "libopenswmm.legacy.engine.6.dylib",
+        "sha256": "3485f7b5c05aba099214fb5459b0e0bcd7f016be8fb6598dcdc02635625b7bee",
+        "bytes": 588096
+      },
+      {
+        "file": "libopenswmm_gpu_omp.dylib",
+        "sha256": "87c8bee87109ab5567257f70a6f5537c33ca32ebbe21ff98839392f80dc93edc",
+        "bytes": 1595008
+      }
+    ],
+    "localArtifacts": "tests/output/ui_modernization_2026-12-05/V7/figures/live-ui-modernization-v7_live-round2-site-accepted-site_drainage_model-site_drainage_model"
+  },
+  "ui-modernization-v7/live-ui-modernization-v7_live-street-final-street_inlet_junction-street_inlet_junction": {
+    "capturedAt": "2026-12-06T14:25:43.665878+00:00",
+    "application": {
+      "file": "SWMMVis",
+      "sha256": "abfe13a04b3726c2523f049baeae6ecfa5c822cc7bcee49bb8a815c72a2e5317",
+      "bytes": 73905312
+    },
+    "model": {
+      "file": "street_inlet_junction.inp",
+      "sha256": "3f88651885489fe08e4b769b8a607a4a8c50133ccbed3bb7dc82098e378b6abd",
+      "bytes": 12228
+    },
+    "guiHead": "a69b8eda65d24d471c5e7d80038470cc8ef5a876",
+    "sourceDiffSha256": "9962c2f84aa95b1b0009a87a12da0108ba340569fc46b55a12166aa116e898bd",
+    "workingTreeHadChanges": true,
+    "platform": "macOS-27.2.1-arm64-arm-64bit-Mach-O",
+    "nativeDisplay": true,
+    "runManifestSha256": "f575f0593db5aa15462787f17301e7d4d70f19470c25b30c7add4ac5e308014a",
+    "bundledEngines": [
+      {
+        "file": "libopenswmm.engine.6.dylib",
+        "sha256": "991ba36e6a1f0d1292aac5d15d9b679454088f6f8be9afceab53263613d99b3b",
+        "bytes": 14719472
+      },
+      {
+        "file": "libopenswmm.legacy.engine.6.dylib",
+        "sha256": "3485f7b5c05aba099214fb5459b0e0bcd7f016be8fb6598dcdc02635625b7bee",
+        "bytes": 588096
+      },
+      {
+        "file": "libopenswmm_gpu_omp.dylib",
+        "sha256": "87c8bee87109ab5567257f70a6f5537c33ca32ebbe21ff98839392f80dc93edc",
+        "bytes": 1595008
+      }
+    ],
+    "localArtifacts": "tests/output/ui_modernization_2026-12-05/V7/figures/live-ui-modernization-v7_live-street-final-street_inlet_junction-street_inlet_junction"
+  },
+  "ui-modernization-v7/live-ui-modernization-v7_live-round2-street-accepted-street_inlet_junction-street_inlet_junction": {
+    "capturedAt": "2026-12-06T14:26:03.725158+00:00",
+    "application": {
+      "file": "SWMMVis",
+      "sha256": "abfe13a04b3726c2523f049baeae6ecfa5c822cc7bcee49bb8a815c72a2e5317",
+      "bytes": 73905312
+    },
+    "model": {
+      "file": "street_inlet_junction.inp",
+      "sha256": "3f88651885489fe08e4b769b8a607a4a8c50133ccbed3bb7dc82098e378b6abd",
+      "bytes": 12228
+    },
+    "guiHead": "a69b8eda65d24d471c5e7d80038470cc8ef5a876",
+    "sourceDiffSha256": "9962c2f84aa95b1b0009a87a12da0108ba340569fc46b55a12166aa116e898bd",
+    "workingTreeHadChanges": true,
+    "platform": "macOS-27.2.1-arm64-arm-64bit-Mach-O",
+    "nativeDisplay": true,
+    "runManifestSha256": "b8c46902b9db0c87087ffd2d26f9a988df346a66c98fc0b042b759293713e301",
+    "bundledEngines": [
+      {
+        "file": "libopenswmm.engine.6.dylib",
+        "sha256": "991ba36e6a1f0d1292aac5d15d9b679454088f6f8be9afceab53263613d99b3b",
+        "bytes": 14719472
+      },
+      {
+        "file": "libopenswmm.legacy.engine.6.dylib",
+        "sha256": "3485f7b5c05aba099214fb5459b0e0bcd7f016be8fb6598dcdc02635625b7bee",
+        "bytes": 588096
+      },
+      {
+        "file": "libopenswmm_gpu_omp.dylib",
+        "sha256": "87c8bee87109ab5567257f70a6f5537c33ca32ebbe21ff98839392f80dc93edc",
+        "bytes": 1595008
+      }
+    ],
+    "localArtifacts": "tests/output/ui_modernization_2026-12-05/V7/figures/live-ui-modernization-v7_live-round2-street-accepted-street_inlet_junction-street_inlet_junction"
+  },
+  "ui-modernization-v7/live-ui-modernization-v7_live-documentation_2026-10-02_round7_bowl-captures-terrain_bowl-terrain_bowl": {
+    "capturedAt": "2026-12-06T14:50:39.382190+00:00",
+    "application": {
+      "file": "SWMMVis",
+      "sha256": "abfe13a04b3726c2523f049baeae6ecfa5c822cc7bcee49bb8a815c72a2e5317",
+      "bytes": 73905312
+    },
+    "model": {
+      "file": "terrain_bowl.inp",
+      "sha256": "7edf4c0be004b25af71fe410648b254b74ef5fb10dc26605df933bcd7a2c573c",
+      "bytes": 4924
+    },
+    "guiHead": "a69b8eda65d24d471c5e7d80038470cc8ef5a876",
+    "sourceDiffSha256": "9962c2f84aa95b1b0009a87a12da0108ba340569fc46b55a12166aa116e898bd",
+    "workingTreeHadChanges": true,
+    "platform": "macOS-27.2.1-arm64-arm-64bit-Mach-O",
+    "nativeDisplay": true,
+    "runManifestSha256": "5c9f7119f5a564376efdcbe7237d1d88a6c6e2ad5ef1288ac3e9b36cf266ab29",
+    "bundledEngines": [
+      {
+        "file": "libopenswmm.engine.6.dylib",
+        "sha256": "991ba36e6a1f0d1292aac5d15d9b679454088f6f8be9afceab53263613d99b3b",
+        "bytes": 14719472
+      },
+      {
+        "file": "libopenswmm.legacy.engine.6.dylib",
+        "sha256": "3485f7b5c05aba099214fb5459b0e0bcd7f016be8fb6598dcdc02635625b7bee",
+        "bytes": 588096
+      },
+      {
+        "file": "libopenswmm_gpu_omp.dylib",
+        "sha256": "87c8bee87109ab5567257f70a6f5537c33ca32ebbe21ff98839392f80dc93edc",
+        "bytes": 1595008
+      }
+    ],
+    "localArtifacts": "tests/output/ui_modernization_2026-12-05/V7/figures/live-ui-modernization-v7_live-documentation_2026-10-02_round7_bowl-captures-terrain_bowl-terrain_bowl"
+  },
+  "ui-modernization-v7/live-ui-modernization-v7_live-documentation_2026-10-02_round7_plaza-captures-coupled_plaza-coupled_plaza": {
+    "capturedAt": "2026-12-06T14:51:27.672644+00:00",
+    "application": {
+      "file": "SWMMVis",
+      "sha256": "abfe13a04b3726c2523f049baeae6ecfa5c822cc7bcee49bb8a815c72a2e5317",
+      "bytes": 73905312
+    },
+    "model": {
+      "file": "coupled_plaza.inp",
+      "sha256": "50afbb4218088546bd0ef27d0d3524eee84cabf50a29c42fd095b217ea6fc29e",
+      "bytes": 2805
+    },
+    "guiHead": "a69b8eda65d24d471c5e7d80038470cc8ef5a876",
+    "sourceDiffSha256": "9962c2f84aa95b1b0009a87a12da0108ba340569fc46b55a12166aa116e898bd",
+    "workingTreeHadChanges": true,
+    "platform": "macOS-27.2.1-arm64-arm-64bit-Mach-O",
+    "nativeDisplay": true,
+    "runManifestSha256": "da65d4e2ce51301605492984b4e78082661b143b189bddc02aecc323a938002a",
+    "bundledEngines": [
+      {
+        "file": "libopenswmm.engine.6.dylib",
+        "sha256": "991ba36e6a1f0d1292aac5d15d9b679454088f6f8be9afceab53263613d99b3b",
+        "bytes": 14719472
+      },
+      {
+        "file": "libopenswmm.legacy.engine.6.dylib",
+        "sha256": "3485f7b5c05aba099214fb5459b0e0bcd7f016be8fb6598dcdc02635625b7bee",
+        "bytes": 588096
+      },
+      {
+        "file": "libopenswmm_gpu_omp.dylib",
+        "sha256": "87c8bee87109ab5567257f70a6f5537c33ca32ebbe21ff98839392f80dc93edc",
+        "bytes": 1595008
+      }
+    ],
+    "localArtifacts": "tests/output/ui_modernization_2026-12-05/V7/figures/live-ui-modernization-v7_live-documentation_2026-10-02_round7_plaza-captures-coupled_plaza-coupled_plaza"
+  },
+  "ui-modernization-v7/live-ui-modernization-v7_live-documentation_2026-10-02_round7_slope-captures-vfr_slope-vfr_slope": {
+    "capturedAt": "2026-12-06T14:49:47.508748+00:00",
+    "application": {
+      "file": "SWMMVis",
+      "sha256": "abfe13a04b3726c2523f049baeae6ecfa5c822cc7bcee49bb8a815c72a2e5317",
+      "bytes": 73905312
+    },
+    "model": {
+      "file": "vfr_slope.inp",
+      "sha256": "96ec8e798846e58790059da7394923e42584340a335c65ad5362464069a1da6e",
+      "bytes": 8005
+    },
+    "guiHead": "a69b8eda65d24d471c5e7d80038470cc8ef5a876",
+    "sourceDiffSha256": "9962c2f84aa95b1b0009a87a12da0108ba340569fc46b55a12166aa116e898bd",
+    "workingTreeHadChanges": true,
+    "platform": "macOS-27.2.1-arm64-arm-64bit-Mach-O",
+    "nativeDisplay": true,
+    "runManifestSha256": "28438dcc526ec575d285e215098bdb2d23caf66b9688a923caf75f5021bdc101",
+    "bundledEngines": [
+      {
+        "file": "libopenswmm.engine.6.dylib",
+        "sha256": "991ba36e6a1f0d1292aac5d15d9b679454088f6f8be9afceab53263613d99b3b",
+        "bytes": 14719472
+      },
+      {
+        "file": "libopenswmm.legacy.engine.6.dylib",
+        "sha256": "3485f7b5c05aba099214fb5459b0e0bcd7f016be8fb6598dcdc02635625b7bee",
+        "bytes": 588096
+      },
+      {
+        "file": "libopenswmm_gpu_omp.dylib",
+        "sha256": "87c8bee87109ab5567257f70a6f5537c33ca32ebbe21ff98839392f80dc93edc",
+        "bytes": 1595008
+      }
+    ],
+    "localArtifacts": "tests/output/ui_modernization_2026-12-05/V7/figures/live-ui-modernization-v7_live-documentation_2026-10-02_round7_slope-captures-vfr_slope-vfr_slope"
+  },
+  "ui-modernization-v7/live-ui-modernization-v7_live-documentation_2026-10-02_round7_slope-geometry-captures-vfr_slope-vfr_slope": {
+    "capturedAt": "2026-12-06T14:51:17.116727+00:00",
+    "application": {
+      "file": "SWMMVis",
+      "sha256": "abfe13a04b3726c2523f049baeae6ecfa5c822cc7bcee49bb8a815c72a2e5317",
+      "bytes": 73905312
+    },
+    "model": {
+      "file": "vfr_slope.inp",
+      "sha256": "96ec8e798846e58790059da7394923e42584340a335c65ad5362464069a1da6e",
+      "bytes": 8005
+    },
+    "guiHead": "a69b8eda65d24d471c5e7d80038470cc8ef5a876",
+    "sourceDiffSha256": "9962c2f84aa95b1b0009a87a12da0108ba340569fc46b55a12166aa116e898bd",
+    "workingTreeHadChanges": true,
+    "platform": "macOS-27.2.1-arm64-arm-64bit-Mach-O",
+    "nativeDisplay": true,
+    "runManifestSha256": "10e3c1eb0aa32cf724327ae55c225064e171e792a4696a30fe0e6699101cfed7",
+    "bundledEngines": [
+      {
+        "file": "libopenswmm.engine.6.dylib",
+        "sha256": "991ba36e6a1f0d1292aac5d15d9b679454088f6f8be9afceab53263613d99b3b",
+        "bytes": 14719472
+      },
+      {
+        "file": "libopenswmm.legacy.engine.6.dylib",
+        "sha256": "3485f7b5c05aba099214fb5459b0e0bcd7f016be8fb6598dcdc02635625b7bee",
+        "bytes": 588096
+      },
+      {
+        "file": "libopenswmm_gpu_omp.dylib",
+        "sha256": "87c8bee87109ab5567257f70a6f5537c33ca32ebbe21ff98839392f80dc93edc",
+        "bytes": 1595008
+      }
+    ],
+    "localArtifacts": "tests/output/ui_modernization_2026-12-05/V7/figures/live-ui-modernization-v7_live-documentation_2026-10-02_round7_slope-geometry-captures-vfr_slope-vfr_slope"
+  },
+  "ui-modernization-v7/live-ui-modernization-v7_live-documentation_2026-10-02_round7_transport-initial-controls-transport_demo-initial-quality-transport_demo-initial-quality": {
+    "capturedAt": "2026-12-06T14:51:59.647450+00:00",
+    "application": {
+      "file": "SWMMVis",
+      "sha256": "abfe13a04b3726c2523f049baeae6ecfa5c822cc7bcee49bb8a815c72a2e5317",
+      "bytes": 73905312
+    },
+    "model": {
+      "file": "transport_demo.inp",
+      "sha256": "09008af8f7953e0575dc618089e3a90dca7b0cad949656f9a26a32be3154af7f",
+      "bytes": 3858
+    },
+    "guiHead": "a69b8eda65d24d471c5e7d80038470cc8ef5a876",
+    "sourceDiffSha256": "9962c2f84aa95b1b0009a87a12da0108ba340569fc46b55a12166aa116e898bd",
+    "workingTreeHadChanges": true,
+    "platform": "macOS-27.2.1-arm64-arm-64bit-Mach-O",
+    "nativeDisplay": true,
+    "runManifestSha256": "d897da9f29576863549d8b51e1b74beb0ed9f39c4c955d763e064b057e8649c5",
+    "bundledEngines": [
+      {
+        "file": "libopenswmm.engine.6.dylib",
+        "sha256": "991ba36e6a1f0d1292aac5d15d9b679454088f6f8be9afceab53263613d99b3b",
+        "bytes": 14719472
+      },
+      {
+        "file": "libopenswmm.legacy.engine.6.dylib",
+        "sha256": "3485f7b5c05aba099214fb5459b0e0bcd7f016be8fb6598dcdc02635625b7bee",
+        "bytes": 588096
+      },
+      {
+        "file": "libopenswmm_gpu_omp.dylib",
+        "sha256": "87c8bee87109ab5567257f70a6f5537c33ca32ebbe21ff98839392f80dc93edc",
+        "bytes": 1595008
+      }
+    ],
+    "localArtifacts": "tests/output/ui_modernization_2026-12-05/V7/figures/live-ui-modernization-v7_live-documentation_2026-10-02_round7_transport-initial-controls-transport_demo-initial-quality-transport_demo-initial-quality"
+  },
+  "ui-modernization-v7/live-ui-modernization-v7_live-documentation_2026-10-02_round7_transport-age-transport_demo-transport_demo": {
+    "capturedAt": "2026-12-06T14:51:48.861973+00:00",
+    "application": {
+      "file": "SWMMVis",
+      "sha256": "abfe13a04b3726c2523f049baeae6ecfa5c822cc7bcee49bb8a815c72a2e5317",
+      "bytes": 73905312
+    },
+    "model": {
+      "file": "transport_demo.inp",
+      "sha256": "c864659586f54fd4b74e6b13d1b116debfb7e8b5cc17465be9e9207574f6a127",
+      "bytes": 3802
+    },
+    "guiHead": "a69b8eda65d24d471c5e7d80038470cc8ef5a876",
+    "sourceDiffSha256": "9962c2f84aa95b1b0009a87a12da0108ba340569fc46b55a12166aa116e898bd",
+    "workingTreeHadChanges": true,
+    "platform": "macOS-27.2.1-arm64-arm-64bit-Mach-O",
+    "nativeDisplay": true,
+    "runManifestSha256": "e2f1d739e2d8fdcabc9010ba747edc8fcb465d21ce4eaac87c2e0d4d95ec1059",
+    "bundledEngines": [
+      {
+        "file": "libopenswmm.engine.6.dylib",
+        "sha256": "991ba36e6a1f0d1292aac5d15d9b679454088f6f8be9afceab53263613d99b3b",
+        "bytes": 14719472
+      },
+      {
+        "file": "libopenswmm.legacy.engine.6.dylib",
+        "sha256": "3485f7b5c05aba099214fb5459b0e0bcd7f016be8fb6598dcdc02635625b7bee",
+        "bytes": 588096
+      },
+      {
+        "file": "libopenswmm_gpu_omp.dylib",
+        "sha256": "87c8bee87109ab5567257f70a6f5537c33ca32ebbe21ff98839392f80dc93edc",
+        "bytes": 1595008
+      }
+    ],
+    "localArtifacts": "tests/output/ui_modernization_2026-12-05/V7/figures/live-ui-modernization-v7_live-documentation_2026-10-02_round7_transport-age-transport_demo-transport_demo"
   }
 }

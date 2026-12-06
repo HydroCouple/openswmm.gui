@@ -252,7 +252,7 @@ Each group has the same three rows a plot's own properties show:
 
 | Row | Control | Effect |
 |---|---|---|
-| **Number format** | Combo box | **General (%g)**: six significant figures, trailing zeros dropped, scientific notation for very large or small values. **Decimals**, **Significant figures**, **Scientific**, **Engineering** (exponent a multiple of three) and **Thousands separators** use **Decimals**. **Custom** uses **Custom format** |
+| **Number format** | Combo box | **General (%g)**: six significant figures, trailing zeros dropped, scientific notation for very large or small values. On an axis, General keeps this when every tick is a round number; otherwise it shows just enough decimals to tell neighboring ticks apart (`4.91`, not `4.90599`), and it updates when the axis range or tick count changes. **Decimals**, **Significant figures**, **Scientific**, **Engineering** (exponent a multiple of three) and **Thousands separators** use **Decimals**. **Custom** uses **Custom format** |
 | **Decimals** | Spin box, 0–10 | Digits after the point; the number of significant figures for **Significant figures** |
 | **Custom format** | Editable combo box | The printf format **Custom** uses. Pick `%g`, `%.0f` to `%.4f`, `%.2e`, `%.3e`, `%.3g` or `%.6g`, or type your own, such as `%.1f m`. Text that is not one floating-point conversion renders as `%g` |
 
