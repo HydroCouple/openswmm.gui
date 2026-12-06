@@ -1,7 +1,7 @@
 /**
  * @file conformance.cpp
  * @brief Loadable native fixtures for SDK conformance and failed initialization.
- * @details The same source builds successful and deliberately failing plugins. Both create real dock contributions so lifecycle tests can verify cleanup rather than merely inspecting metadata.
+ * @details The same source builds successful and deliberately failing plugins. Both create real dock and status bar contributions so lifecycle tests can verify cleanup rather than merely inspecting metadata.
  * @author Caleb Buahin <caleb.buahin@gmail.com>
  * @date 2026
  * @copyright Copyright (c) 2026 Caleb Buahin. All rights reserved.
@@ -9,6 +9,7 @@
  */
 #include <sdk/ExtensionHost.hpp>
 #include <sdk/IGuiExtension.hpp>
+#include <sdk/IStatusBarItems.hpp>
 #include <QLabel>
 
 using namespace OpenSWMM::Sdk;
@@ -31,6 +32,10 @@ public:
     {
         host->settings()->setValue("initialized", true);
         if (!host->ui()->registerDockPanelFactory(this))
+            return false;
+        // A status bar item the host must remove when the extension stops or fails to start.
+        auto *items = qobject_cast<IStatusBarItems *>(host->lifetime());
+        if (!items || !items->setStatusBarItem("state", "SDK conformance", "Loaded"))
             return false;
 #ifdef SDK_CONFORMANCE_FAIL
         *error = "Intentional initialization failure";

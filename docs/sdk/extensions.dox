@@ -55,6 +55,7 @@
  * sdk/IProcessNetworkSettings.hpp | SDK 1.13 offline switch and proxy for a child process, as plain values.
  * sdk/IRunParticipants.hpp | SDK 1.13 extension code called on a native run's thread around its steps.
  * sdk/IModelFiles.hpp | SDK 1.13 opening a model or project file in the application, as File > Open does.
+ * sdk/IStatusBarItems.hpp | SDK 1.13 an extension's own short text items in the status bar.
  * sdk/ITimeSeriesLayers.hpp | SDK 1.6 cancellable file-backed native observation import and bounded collection queries.
  * sdk/IProgress.hpp | SDK 1.7 scoped shared-status progress for asynchronous extension operations.
  * sdk/IPreviewLayers.hpp | SDK 1.8 native preview-layer attachment and feature-order FIDs for selection sync.
@@ -1828,6 +1829,30 @@
  * The installed examples/extensions/modelfiles consumer picks a file and opens it,
  * writing "Opening …" or the refusal to its Output.
  *
+ * @subsection sdk_status_bar_items SDK 1.13 status bar items
+ *
+ * Discover OpenSWMM::Sdk::IStatusBarItems through ExtensionHost::lifetime(). On the
+ * GUI thread, setStatusBarItem() shows a short text item in the status bar, or changes
+ * the text and tooltip of one the extension already shows under the same id;
+ * removeStatusBarItem() takes it away. Items carry text and a tooltip only, both shown
+ * as written, never as rich text: an extension does not hand widgets to the status bar.
+ *
+ * The host qualifies each id with the extension's id, so two extensions may use the
+ * same one; the item's object name is `ext.<extension id>.<id>`. Every extension's
+ * items sit in one row, before the application's own permanent status bar widgets,
+ * and the host removes an extension's items when the extension stops, including when
+ * its initialize() fails. setStatusBarItem() is refused for an empty id, text that is
+ * empty or only spaces, a call off the GUI thread, and an extension that is stopping.
+ *
+ * @code{.cpp}
+ * if (auto *items = qobject_cast<IStatusBarItems *>(host->lifetime()))
+ *     items->setStatusBarItem("environment", "Python 3.13 · environment hydro",
+ *                             "Python started in the hydro environment.");
+ * @endcode
+ *
+ * The installed examples/extensions/statusbar consumer has Count, which shows or
+ * updates one item ("Counted 3"), and Clear, which removes it.
+ *
  * @section sdk_current_scope Current contract and remaining qualification
  *
  * This reference describes the interfaces implemented in this source tree.
@@ -1882,8 +1907,9 @@
  * and proxy a child process should use; see @ref sdk_services. It adds
  * IRunParticipants for extension code called on a native run's thread around its
  * steps; see @ref sdk_run_participants. It adds IModelFiles for opening a model or
- * project file as File > Open does; see @ref sdk_model_files. Plugins built against
- * SDK 1.12 and earlier load unchanged.
+ * project file as File > Open does; see @ref sdk_model_files. It adds IStatusBarItems
+ * for an extension's own text in the status bar; see @ref sdk_status_bar_items.
+ * Plugins built against SDK 1.12 and earlier load unchanged.
  *
  * The current openswmm.gui.data consumer requires the newer typed capabilities;
  * its catalog review/adoption rules are documented in @ref sdk_data_invalidation.

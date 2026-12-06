@@ -15,6 +15,7 @@
 #include "sdk/ITimeSeriesLayers.hpp"
 #include "sdk/IPreviewLayers.hpp"
 #include "sdk/IProcessNetworkSettings.hpp"
+#include "sdk/IStatusBarItems.hpp"
 #include "ui/toolbars/compacttoolbarcontroller.h"
 #include <QDir>
 #include <QDockWidget>
@@ -29,6 +30,7 @@
 #include <QScopeGuard>
 #include <QTest>
 #include <QSignalSpy>
+#include <QStatusBar>
 #include <QThread>
 #include <QToolBar>
 #include <QMdiSubWindow>
@@ -348,11 +350,15 @@ private slots:
         QVERIFY(manager.records().first().loaded);
         QVERIFY(settings->value("extensions/org.openswmm.conformance/initialized").toBool());
         QVERIFY(window.findChild<QDockWidget *>("ext.org.openswmm.conformance.conformanceDock"));
+        auto *state = window.statusBar()->findChild<QLabel *>("ext.org.openswmm.conformance.state");
+        QVERIFY(state);
+        QCOMPARE(state->text(), QString("SDK conformance"));
         manager.setEnabled("org.openswmm.conformance", false);
         QVERIFY(manager.records().first().loaded);
         QVERIFY(manager.records().first().state.contains("restart", Qt::CaseInsensitive));
         manager.shutdown();
         QVERIFY(!window.findChild<QDockWidget *>("ext.org.openswmm.conformance.conformanceDock"));
+        QVERIFY(!window.statusBar()->findChild<QLabel *>("ext.org.openswmm.conformance.state"));
     }
     void failedInitializationCleansContributions()
     {
@@ -362,6 +368,7 @@ private slots:
         QVERIFY(!manager.records().first().loaded);
         QCOMPARE(manager.records().first().error, "Intentional initialization failure");
         QVERIFY(!window.findChild<QDockWidget *>("ext.org.openswmm.failed.conformanceDock"));
+        QVERIFY(!window.statusBar()->findChild<QLabel *>("ext.org.openswmm.failed.state"));
         QVERIFY(!settings->contains("extensions/loading"));
     }
     void safeModeAndCrashRecovery()
@@ -583,6 +590,86 @@ private slots:
         values = process->processNetworkSettings(index);
         QVERIFY(values.offline);
         QCOMPARE(values.proxy, QString("socks5://[::1]:1080"));
+    }
+    void statusBarItemsAreQualifiedLiteralAndOwned()
+    {
+        // A window of its own, shown, with one application widget already in its status bar.
+        QMainWindow main;
+        auto *area = new QMdiArea(&main);
+        main.setCentralWidget(area);
+        auto *engine = new QLabel("Engine", main.statusBar());
+        main.statusBar()->addPermanentWidget(engine);
+        const auto make = [&](const QString &id) {
+            ExtensionUiBridge bridge;
+            bridge.addTab = [](const RibbonTabSpec &, const QHash<QString, QPointer<QAction>> &) {
+                return true;
+            };
+            bridge.removeTab = [](const QString &) {};
+            return std::make_unique<GuiExtensionHost>(id, ExtensionManager::buildManifest(), &main,
+                                                      area, std::move(bridge), settings.get());
+        };
+        auto python = make("org.example.python");
+        auto *items = qobject_cast<IStatusBarItems *>(python->lifetime());
+        QVERIFY(items);
+        QVERIFY(items->setStatusBarItem("environment", "Python 3.13 · environment hydro",
+                                        "Python started in hydro."));
+        const QPointer<QLabel> label =
+            main.statusBar()->findChild<QLabel *>("ext.org.example.python.environment");
+        QVERIFY(label);
+        QCOMPARE(label->text(), QString("Python 3.13 · environment hydro"));
+        QCOMPARE(label->toolTip(), QString("Python started in hydro."));
+        QCOMPARE(label->textFormat(), Qt::PlainText);
+
+        // Before the application's own permanent widgets, as the first item on the right.
+        main.resize(900, 400);
+        main.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&main));
+        QVERIFY(label->isVisible());
+        QVERIFY(label->mapTo(main.statusBar(), QPoint()).x() < engine->x());
+
+        // Updated in place; the text stays literal and an empty tooltip clears it.
+        QVERIFY(items->setStatusBarItem("environment", "<b>Python 3.13</b> · environment base"));
+        QCOMPARE(main.statusBar()->findChild<QLabel *>("ext.org.example.python.environment"),
+                 label.data());
+        QCOMPARE(label->text(), QString("<b>Python 3.13</b> · environment base"));
+        QCOMPARE(label->textFormat(), Qt::PlainText);
+        QVERIFY(label->toolTip().isEmpty());
+        QVERIFY(items->setStatusBarItem("environment", label->text(), "<i>restart</i> needed"));
+        QVERIFY(label->toolTip().contains("&lt;i&gt;restart&lt;/i&gt; needed"));
+
+        QVERIFY(!items->setStatusBarItem("", "No id"));
+        QVERIFY(!items->setStatusBarItem("blank", "   "));
+        QVERIFY(!main.statusBar()->findChild<QLabel *>("ext.org.example.python.blank"));
+        QVERIFY(!items->removeStatusBarItem("missing"));
+        bool offThread = true;
+        std::unique_ptr<QThread> worker(QThread::create(
+            [&] { offThread = items->setStatusBarItem("worker", "From a worker"); }));
+        worker->start();
+        QVERIFY(worker->wait(5000));
+        QVERIFY(!offThread);
+        QVERIFY(!main.statusBar()->findChild<QLabel *>("ext.org.example.python.worker"));
+
+        // Another extension's item with the same local id is its own.
+        auto other = make("org.example.other");
+        auto *otherItems = qobject_cast<IStatusBarItems *>(other->lifetime());
+        QVERIFY(otherItems->setStatusBarItem("environment", "Other"));
+        QVERIFY(main.statusBar()->findChild<QLabel *>("ext.org.example.other.environment"));
+        QCOMPARE(label->text(), QString("<b>Python 3.13</b> · environment base"));
+
+        QVERIFY(items->removeStatusBarItem("environment"));
+        QVERIFY(!label);
+        QVERIFY(!items->removeStatusBarItem("environment"));
+        QVERIFY(main.statusBar()->findChild<QLabel *>("ext.org.example.other.environment"));
+
+        // An extension's end takes its items away; an empty row is hidden.
+        QVERIFY(items->setStatusBarItem("again", "Again"));
+        other.reset();
+        QVERIFY(!main.statusBar()->findChild<QLabel *>("ext.org.example.other.environment"));
+        python.reset();
+        QVERIFY(!main.statusBar()->findChild<QLabel *>("ext.org.example.python.again"));
+        auto *row = main.statusBar()->findChild<QWidget *>("extensionStatusBarItems");
+        QVERIFY(row);
+        QVERIFY(row->isHidden());
     }
     void jobsCancelAndReportExceptions()
     {

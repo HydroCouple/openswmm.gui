@@ -13,6 +13,7 @@ INPUT += examples/extensions/results/extension.cpp
 INPUT += examples/extensions/process/extension.cpp
 INPUT += examples/extensions/participants/extension.cpp
 INPUT += examples/extensions/modelfiles/extension.cpp
+INPUT += examples/extensions/statusbar/extension.cpp
 RECURSIVE = YES
 FILE_PATTERNS = *.hpp *.cpp *.dox *.md
 EXTRACT_ALL = NO

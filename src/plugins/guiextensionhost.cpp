@@ -33,7 +33,10 @@
 #include <QDialog>
 #include <QDockWidget>
 #include <QEvent>
+#include <QFrame>
+#include <QHBoxLayout>
 #include <QJsonArray>
+#include <QLabel>
 #include <QMenu>
 #include <QMenuBar>
 #include <QMessageBox>
@@ -48,6 +51,7 @@
 #include <QProgressDialog>
 #include <QTextBlock>
 #include <QTextCharFormat>
+#include <QTextDocument>
 #include <QUuid>
 #include <algorithm>
 #include <atomic>
@@ -360,6 +364,8 @@ GuiExtensionHost::~GuiExtensionHost()
         unregisterDocumentViewFactory(kind);
     for (const auto &id : mDocks.keys())
         unregisterDockPanelFactory(id);
+    for (const auto &id : mStatusItems.keys())
+        removeStatusBarItem(id);
     for (const auto &id : QStringList(mTabs))
         unregisterRibbonTab(id);
     for (const auto &id : mActions.keys())
@@ -798,6 +804,58 @@ bool GuiExtensionHost::openModelFile(const QString &path, QString *error)
     }
     const auto open = mBridge.openModelFile;
     return open(path, error);
+}
+bool GuiExtensionHost::setStatusBarItem(const QString &id, const QString &text,
+                                        const QString &toolTip)
+{
+    if (QThread::currentThread() != thread() || mStopping || !mWindow || id.isEmpty() ||
+        text.trimmed().isEmpty())
+        return false;
+    QPointer<QLabel> &label = mStatusItems[id];
+    if (!label) {
+        // One row holds every extension's items, before the application's permanent widgets.
+        auto *bar = mWindow->statusBar();
+        auto *row = bar->findChild<QWidget *>(QStringLiteral("extensionStatusBarItems"),
+                                              Qt::FindDirectChildrenOnly);
+        if (!row) {
+            row = new QWidget(bar);
+            row->setObjectName(QStringLiteral("extensionStatusBarItems"));
+            auto *layout = new QHBoxLayout(row);
+            layout->setContentsMargins(0, 0, 0, 0);
+            auto *separator = new QFrame(row);
+            separator->setFrameShape(QFrame::VLine);
+            separator->setFrameShadow(QFrame::Sunken);
+            layout->addWidget(separator);
+            bar->insertPermanentWidget(0, row);
+        }
+        label = new QLabel(row);
+        label->setObjectName(qualified(id));
+        label->setTextFormat(Qt::PlainText);
+        auto *layout = static_cast<QHBoxLayout *>(row->layout());
+        layout->insertWidget(layout->count() - 1, label); // before the separator
+        row->show();
+    }
+    label->setText(text);
+    // A tooltip that looks like markup is escaped, so it reads as written.
+    label->setToolTip(Qt::mightBeRichText(toolTip)
+                          ? QStringLiteral("<span style=\"white-space: pre-wrap\">%1</span>")
+                                .arg(toolTip.toHtmlEscaped())
+                          : toolTip);
+    return true;
+}
+bool GuiExtensionHost::removeStatusBarItem(const QString &id)
+{
+    if (QThread::currentThread() != thread())
+        return false;
+    const QPointer<QLabel> label = mStatusItems.take(id);
+    if (!label)
+        return false;
+    QWidget *row = label->parentWidget();
+    delete label;
+    // Any label left in the row is another extension's item.
+    if (row && !row->findChild<QLabel *>(QString(), Qt::FindDirectChildrenOnly))
+        row->hide();
+    return true;
 }
 bool GuiExtensionHost::cancelOperation(const QUuid &id, QString *error)
 {

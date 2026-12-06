@@ -29,6 +29,7 @@
 #include "sdk/IRunParticipants.hpp"
 #include "sdk/IProcessNetworkSettings.hpp"
 #include "sdk/IModelFiles.hpp"
+#include "sdk/IStatusBarItems.hpp"
 #include "sdk/IModelInstance.hpp"
 #include "sdk/IProject.hpp"
 #include <QHash>
@@ -42,6 +43,7 @@
 #include <vector>
 
 class QDockWidget;
+class QLabel;
 class QPlainTextEdit;
 
 namespace openswmmvis
@@ -139,10 +141,11 @@ class GuiExtensionHost final : public QObject,
                                public OpenSWMM::Sdk::IRunParticipants,
                                public OpenSWMM::Sdk::IResultsAttachment,
                                public OpenSWMM::Sdk::IProcessNetworkSettings,
-                               public OpenSWMM::Sdk::IModelFiles
+                               public OpenSWMM::Sdk::IModelFiles,
+                               public OpenSWMM::Sdk::IStatusBarItems
 {
     Q_OBJECT
-    Q_INTERFACES(OpenSWMM::Sdk::IModelEvents OpenSWMM::Sdk::ISessionEvents OpenSWMM::Sdk::IViewEvents OpenSWMM::Sdk::IViewControls OpenSWMM::Sdk::IActivityEvents OpenSWMM::Sdk::IActivityControls OpenSWMM::Sdk::ITimeSeriesLayers OpenSWMM::Sdk::IProgress OpenSWMM::Sdk::IPreviewLayers OpenSWMM::Sdk::IToolbox OpenSWMM::Sdk::IToolRuns OpenSWMM::Sdk::IToolPreviews OpenSWMM::Sdk::ISharedRibbon OpenSWMM::Sdk::IModelRainfall OpenSWMM::Sdk::IModelRuns OpenSWMM::Sdk::IResultsReader OpenSWMM::Sdk::IRunParticipants OpenSWMM::Sdk::IResultsAttachment OpenSWMM::Sdk::IProcessNetworkSettings OpenSWMM::Sdk::IModelFiles)
+    Q_INTERFACES(OpenSWMM::Sdk::IModelEvents OpenSWMM::Sdk::ISessionEvents OpenSWMM::Sdk::IViewEvents OpenSWMM::Sdk::IViewControls OpenSWMM::Sdk::IActivityEvents OpenSWMM::Sdk::IActivityControls OpenSWMM::Sdk::ITimeSeriesLayers OpenSWMM::Sdk::IProgress OpenSWMM::Sdk::IPreviewLayers OpenSWMM::Sdk::IToolbox OpenSWMM::Sdk::IToolRuns OpenSWMM::Sdk::IToolPreviews OpenSWMM::Sdk::ISharedRibbon OpenSWMM::Sdk::IModelRainfall OpenSWMM::Sdk::IModelRuns OpenSWMM::Sdk::IResultsReader OpenSWMM::Sdk::IRunParticipants OpenSWMM::Sdk::IResultsAttachment OpenSWMM::Sdk::IProcessNetworkSettings OpenSWMM::Sdk::IModelFiles OpenSWMM::Sdk::IStatusBarItems)
 public:
     /** @brief Construct one extension's namespaced implementation of host services.
      * @param[in] id Validated extension identity.
@@ -252,6 +255,11 @@ public:
                         QString *error = nullptr) override;
     /** @copydoc OpenSWMM::Sdk::IModelFiles::openModelFile */
     bool openModelFile(const QString &path, QString *error = nullptr) override;
+    /** @copydoc OpenSWMM::Sdk::IStatusBarItems::setStatusBarItem */
+    bool setStatusBarItem(const QString &id, const QString &text,
+                          const QString &toolTip = {}) override;
+    /** @copydoc OpenSWMM::Sdk::IStatusBarItems::removeStatusBarItem */
+    bool removeStatusBarItem(const QString &id) override;
     /** @copydoc OpenSWMM::Sdk::IModelRainfall::modelRainfall */
     bool modelRainfall(const QUuid &sessionId, quint64 generation,
                        OpenSWMM::Sdk::RainfallModelInfo *info, QString *error = nullptr) const override;
@@ -562,6 +570,7 @@ private:
      * @param[in] id Extension-local registered action identity. */
     void removeSharedTabsForAction(const QString &id);
     QHash<QString, QPointer<QDockWidget>> mDocks;
+    QHash<QString, QPointer<QLabel>> mStatusItems; ///< Own status bar items by local id.
     QHash<QString, OpenSWMM::Sdk::IDocumentViewFactory *> mFactories;
     QList<View> mViews;
     QHash<OpenSWMM::Sdk::IModelInstance *, QJsonArray> mPending;
