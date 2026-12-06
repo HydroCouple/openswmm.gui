@@ -28,6 +28,7 @@
 #include "sdk/IResultsReader.hpp"
 #include "sdk/IRunParticipants.hpp"
 #include "sdk/IProcessNetworkSettings.hpp"
+#include "sdk/IModelFiles.hpp"
 #include "sdk/IModelInstance.hpp"
 #include "sdk/IProject.hpp"
 #include <QHash>
@@ -88,6 +89,8 @@ struct ExtensionUiBridge {
         unregisterRunParticipant; ///< End one participant registration.
     std::function<QUuid(const QUuid &, quint64, const QString &, QString *)>
         attachResults; ///< Attach a saved results file to an exact model generation's map.
+    std::function<bool(const QString &, QString *)>
+        openModelFile; ///< Open a model or project file as File > Open does.
     std::function<QList<QVariantMap>(OpenSWMM::Sdk::IModelInstance *, const QString &)>
         plotVariables; ///< Active-result descriptor catalog.
     std::function<bool(OpenSWMM::Sdk::IModelInstance *, const QString &, const QString &,
@@ -135,10 +138,11 @@ class GuiExtensionHost final : public QObject,
                                public OpenSWMM::Sdk::IResultsReader,
                                public OpenSWMM::Sdk::IRunParticipants,
                                public OpenSWMM::Sdk::IResultsAttachment,
-                               public OpenSWMM::Sdk::IProcessNetworkSettings
+                               public OpenSWMM::Sdk::IProcessNetworkSettings,
+                               public OpenSWMM::Sdk::IModelFiles
 {
     Q_OBJECT
-    Q_INTERFACES(OpenSWMM::Sdk::IModelEvents OpenSWMM::Sdk::ISessionEvents OpenSWMM::Sdk::IViewEvents OpenSWMM::Sdk::IViewControls OpenSWMM::Sdk::IActivityEvents OpenSWMM::Sdk::IActivityControls OpenSWMM::Sdk::ITimeSeriesLayers OpenSWMM::Sdk::IProgress OpenSWMM::Sdk::IPreviewLayers OpenSWMM::Sdk::IToolbox OpenSWMM::Sdk::IToolRuns OpenSWMM::Sdk::IToolPreviews OpenSWMM::Sdk::ISharedRibbon OpenSWMM::Sdk::IModelRainfall OpenSWMM::Sdk::IModelRuns OpenSWMM::Sdk::IResultsReader OpenSWMM::Sdk::IRunParticipants OpenSWMM::Sdk::IResultsAttachment OpenSWMM::Sdk::IProcessNetworkSettings)
+    Q_INTERFACES(OpenSWMM::Sdk::IModelEvents OpenSWMM::Sdk::ISessionEvents OpenSWMM::Sdk::IViewEvents OpenSWMM::Sdk::IViewControls OpenSWMM::Sdk::IActivityEvents OpenSWMM::Sdk::IActivityControls OpenSWMM::Sdk::ITimeSeriesLayers OpenSWMM::Sdk::IProgress OpenSWMM::Sdk::IPreviewLayers OpenSWMM::Sdk::IToolbox OpenSWMM::Sdk::IToolRuns OpenSWMM::Sdk::IToolPreviews OpenSWMM::Sdk::ISharedRibbon OpenSWMM::Sdk::IModelRainfall OpenSWMM::Sdk::IModelRuns OpenSWMM::Sdk::IResultsReader OpenSWMM::Sdk::IRunParticipants OpenSWMM::Sdk::IResultsAttachment OpenSWMM::Sdk::IProcessNetworkSettings OpenSWMM::Sdk::IModelFiles)
 public:
     /** @brief Construct one extension's namespaced implementation of host services.
      * @param[in] id Validated extension identity.
@@ -246,6 +250,8 @@ public:
     /** @copydoc OpenSWMM::Sdk::IResultsAttachment::attachResults */
     QUuid attachResults(const QUuid &sessionId, quint64 loadGeneration, const QString &path,
                         QString *error = nullptr) override;
+    /** @copydoc OpenSWMM::Sdk::IModelFiles::openModelFile */
+    bool openModelFile(const QString &path, QString *error = nullptr) override;
     /** @copydoc OpenSWMM::Sdk::IModelRainfall::modelRainfall */
     bool modelRainfall(const QUuid &sessionId, quint64 generation,
                        OpenSWMM::Sdk::RainfallModelInfo *info, QString *error = nullptr) const override;

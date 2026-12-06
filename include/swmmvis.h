@@ -171,6 +171,7 @@ class SWMMVis : public QMainWindow
     friend class TestExtensionModelRuns; ///< R2 native acceptance of runs with options.
     friend class TestExtensionResultsReader; ///< R3 native acceptance of results cursors.
     friend class TestExtensionRunParticipants; ///< R4 native acceptance of run participants.
+    friend class TestExtensionModelFiles;      ///< Native acceptance of opening model files.
 
 public:
     /**
@@ -2076,6 +2077,13 @@ private:
     /** @brief End one registration; a call in progress finishes first and none follows. */
     void unregisterRunParticipant(const QUuid &sessionId,
                                   OpenSWMM::Sdk::IRunParticipant *participant);
+    /** @brief Open a model or project file as File > Open does (IModelFiles); a model that is
+     * already open is brought to the front.
+     * @param[in] path An existing file whose name matches an Open dialog filter: a model input
+     *   or a `.oswp` project.
+     * @param[out] error Optional refusal reason.
+     * @return True when the file is opening or was brought to the front. */
+    bool openModelFile(const QString &path, QString *error = nullptr);
     /** @brief Copy the files recorded for one accepted attempt.
      * @param[in] operationId Accepted attempt UUID.
      * @return Recorded files, or an empty value for an unknown attempt. */

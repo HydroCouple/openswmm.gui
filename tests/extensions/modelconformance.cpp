@@ -20,6 +20,7 @@
 #include <sdk/IResultsAttachment.hpp>
 #include <sdk/IResultsReader.hpp>
 #include <sdk/IRunParticipants.hpp>
+#include <sdk/IModelFiles.hpp>
 #include <sdk/IViewControls.hpp>
 #include <openswmm/engine/openswmm_engine.h>
 #include <openswmm/engine/openswmm_links.h>
@@ -1626,12 +1627,17 @@ private:
                                     [host, events, done](QJsonObject checks) mutable {
                                         exerciseParticipants(
                                             host, checks, events,
-                                            [host, done](QJsonObject checks) mutable {
-                                                exerciseRunsConsumer(
-                                                    host, checks,
+                                            [host, events, done](QJsonObject checks) mutable {
+                                                exerciseModelFiles(
+                                                    host, checks, events,
                                                     [host, done](QJsonObject checks) mutable {
-                                                        exerciseResultsConsumer(host, checks,
-                                                                                std::move(done));
+                                                        exerciseRunsConsumer(
+                                                            host, checks,
+                                                            [host,
+                                                             done](QJsonObject checks) mutable {
+                                                                exerciseResultsConsumer(
+                                                                    host, checks, std::move(done));
+                                                            });
                                                     });
                                             });
                                     });
@@ -1818,6 +1824,40 @@ private:
             checks["runParticipantsUnregisterEndsRegistration"] = again;
             participants->unregisterRunParticipant(session, counter.get());
             delete context;
+            done(checks);
+        });
+    }
+    /** @brief Open model files through the SDK in the real application (IModelFiles).
+     * @param[in] host Conformance SDK host.
+     * @param[in] checks Current owning assertion results.
+     * @param[in] events Shared lifecycle source.
+     * @param[in] done GUI-thread continuation receiving the augmented results.
+     * @note An empty path and a missing file are refused with text; the primary model's input,
+     * opened again, is accepted and opens no second session. Later checks count sessions, so no
+     * new model is opened here: test_extensionmodelfiles opens new ones through the same
+     * main-window method. */
+    static void exerciseModelFiles(ExtensionHost *host, QJsonObject checks,
+                                   const std::shared_ptr<EventConformance> &events,
+                                   std::function<void(QJsonObject)> done)
+    {
+        auto *files = qobject_cast<IModelFiles *>(host->lifetime());
+        checks["modelFilesAvailable"] = bool(files);
+        if (!files || !events->stateSource) {
+            done(checks);
+            return;
+        }
+        QString error;
+        checks["modelFilesEmptyPathRefused"] =
+            !files->openModelFile({}, &error) && !error.isEmpty();
+        const auto input = sessionState(*events, events->primarySession).inputPath;
+        const auto missing = QFileInfo(input).absoluteDir().filePath("model-files-missing.inp");
+        checks["modelFilesMissingFileRefused"] =
+            !files->openModelFile(missing, &error) && error.contains("model-files-missing.inp");
+        const auto sessions = events->stateSource->stateSnapshot().sessions.size();
+        const bool reopened = files->openModelFile(input, &error) && error.isEmpty();
+        QTimer::singleShot(250, host->lifetime(), [=]() mutable {
+            checks["modelFilesOpenModelFocusedNotReopened"] =
+                reopened && events->stateSource->stateSnapshot().sessions.size() == sessions;
             done(checks);
         });
     }

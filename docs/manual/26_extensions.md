@@ -72,6 +72,10 @@ Only runs inside SWMMVis can include extensions: with the SWMM 5 engine, or when
 model runs as components, the run happens in a separate program, and **Output** says
 that the extensions were not called.
 
+An extension that lists files, such as a folder browser, can open a model or project
+in SWMMVis as **File → Open…** does. A model that is already open comes to the front
+rather than opening twice, and **Message Log** shows the model loading as usual.
+
 An extension that starts another program, such as a Python package installer, can
 pass on your offline setting (**Preferences → Extensions → Network**) and the proxy
 SWMMVis itself uses, so that program

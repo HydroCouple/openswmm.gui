@@ -291,6 +291,9 @@ void SWMMVis::initializeExtensions()
                                           const QString &path, QString *error) {
                 return attachResultsFile(sessionId, loadGeneration, path, error);
             };
+            bridge.openModelFile = [this](const QString &path, QString *error) {
+                return openModelFile(path, error);
+            };
             bridge.plotVariables = [](IModelInstance *instance, const QString &category) {
                 QList<QVariantMap> values;
                 auto *window = modelWindow(instance);

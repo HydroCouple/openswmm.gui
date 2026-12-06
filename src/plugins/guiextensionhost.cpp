@@ -783,6 +783,19 @@ QUuid GuiExtensionHost::attachResults(const QUuid &sessionId, quint64 loadGenera
     const auto attach = mBridge.attachResults;
     return attach(sessionId, loadGeneration, path, error);
 }
+bool GuiExtensionHost::openModelFile(const QString &path, QString *error)
+{
+    if (error)
+        error->clear();
+    if (QThread::currentThread() != thread() || mStopping || !mBridge.openModelFile) {
+        if (error)
+            *error = QStringLiteral("The application cannot open model files from this extension "
+                                    "now: it is stopping, or the call is off the GUI thread.");
+        return false;
+    }
+    const auto open = mBridge.openModelFile;
+    return open(path, error);
+}
 bool GuiExtensionHost::cancelOperation(const QUuid &id, QString *error)
 {
     if (error)

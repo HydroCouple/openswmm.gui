@@ -3325,6 +3325,18 @@ target_compile_definitions(test_extensionrunparticipants PRIVATE
     SDK_RUN_PARTICIPANTS_FIXTURE_PATH="${PROJECT_SOURCE_DIR}/tests/extensions/data/model.inp")
 swmmvis_link_full_app_deps(test_extensionrunparticipants)
 
+# IModelFiles: opening a model file as File > Open does, an already-open one focused, refusals.
+add_swmmvis_gui_test(test_extensionmodelfiles
+    test_extensionmodelfiles.cpp
+    ${SWMMVIS_TEST_SOURCES}
+    ${SWMMVIS_TEST_EXTRA_SOURCES}
+    ${CMAKE_SOURCE_DIR}/resources/swmmvis.qrc
+)
+target_compile_definitions(test_extensionmodelfiles PRIVATE
+    SDK_MODEL_FILES_VERIFICATION_DIRECTORY="${PROJECT_SOURCE_DIR}/tests/verification/extension_model_files_2026-12/native"
+    SDK_MODEL_FILES_FIXTURE_PATH="${PROJECT_SOURCE_DIR}/tests/extensions/data/model.inp")
+swmmvis_link_full_app_deps(test_extensionmodelfiles)
+
 # R3 results cursors (IResultsReader) and attached files (IResultsAttachment): 1D series against
 # the time-series panel, 2D frames against the map, a worker cursor during playback.
 add_swmmvis_gui_test(test_extensionresultsreader

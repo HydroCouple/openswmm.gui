@@ -6644,6 +6644,31 @@ void SWMMVis::onOpenProject(const QString &path)
         openSingleINP(filePath);
 }
 
+bool SWMMVis::openModelFile(const QString &path, QString *error)
+{
+    const auto refuse = [error](const QString &reason) {
+        if (error)
+            *error = reason;
+        return false;
+    };
+    if (error)
+        error->clear();
+    if (path.isEmpty())
+        return refuse(tr("No file was given to open."));
+    const QFileInfo file(path);
+    if (!file.isFile())
+        return refuse(tr("%1 is not an existing file.").arg(QDir::toNativeSeparators(path)));
+    // The model and project filters File > Open lists.
+    auto *filters = openswmmvis::FileFilterRegistry::instance();
+    const QStringList patterns = filters->patternsFor(openswmmvis::FilterKind::InputRead) +
+                                 filters->patternsFor(openswmmvis::FilterKind::ProjectRead);
+    if (!QDir::match(patterns, file.fileName()))
+        return refuse(tr("%1 is not a model or project file SWMMVis opens (%2).")
+                          .arg(QDir::toNativeSeparators(path), patterns.join(QLatin1Char(' '))));
+    onOpenProject(file.absoluteFilePath());
+    return true;
+}
+
 SWMMVisProjectWindow *SWMMVis::createProjectWindow(const QString &filePath, const QUuid &instanceId,
                                                    const QString &projectPath)
 {

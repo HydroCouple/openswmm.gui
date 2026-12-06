@@ -54,6 +54,7 @@
  * sdk/IResultsAttachment.hpp | SDK 1.13 attaching a saved results file to a model's map.
  * sdk/IProcessNetworkSettings.hpp | SDK 1.13 offline switch and proxy for a child process, as plain values.
  * sdk/IRunParticipants.hpp | SDK 1.13 extension code called on a native run's thread around its steps.
+ * sdk/IModelFiles.hpp | SDK 1.13 opening a model or project file in the application, as File > Open does.
  * sdk/ITimeSeriesLayers.hpp | SDK 1.6 cancellable file-backed native observation import and bounded collection queries.
  * sdk/IProgress.hpp | SDK 1.7 scoped shared-status progress for asynchronous extension operations.
  * sdk/IPreviewLayers.hpp | SDK 1.8 native preview-layer attachment and feature-order FIDs for selection sync.
@@ -1800,6 +1801,31 @@
  * counter for every ready model; at the end of each run it posts the count to the
  * GUI thread, which writes it to the extension's Output.
  *
+ * @subsection sdk_model_files SDK 1.13 opening model files
+ *
+ * Discover OpenSWMM::Sdk::IModelFiles through ExtensionHost::lifetime(). On the GUI
+ * thread, openModelFile() opens a model input (such as `.inp`) or a `.oswp` project
+ * as File > Open does: a model that is already open is brought to the front, and the
+ * Message Log shows the load as usual. It returns true once the file is opening;
+ * loading finishes later, and the model then appears through ISessionEvents and
+ * IModelEvents. A load that fails later is reported in the Message Log, not by the
+ * call.
+ *
+ * It is refused, with its reason, for an empty path, a path that is not an existing
+ * file, a file whose name matches none of the Open dialog's model and project
+ * filters, a call off the GUI thread, and an extension that is stopping.
+ *
+ * @code{.cpp}
+ * if (auto *files = qobject_cast<IModelFiles *>(host->lifetime())) {
+ *     QString error;
+ *     if (!files->openModelFile(path, &error))
+ *         host->console()->append("warning", error);
+ * }
+ * @endcode
+ *
+ * The installed examples/extensions/modelfiles consumer picks a file and opens it,
+ * writing "Opening …" or the refusal to its Output.
+ *
  * @section sdk_current_scope Current contract and remaining qualification
  *
  * This reference describes the interfaces implemented in this source tree.
@@ -1853,8 +1879,9 @@
  * @ref sdk_results_reader. It adds IProcessNetworkSettings for the offline switch
  * and proxy a child process should use; see @ref sdk_services. It adds
  * IRunParticipants for extension code called on a native run's thread around its
- * steps; see @ref sdk_run_participants. Plugins built against SDK 1.12 and earlier
- * load unchanged.
+ * steps; see @ref sdk_run_participants. It adds IModelFiles for opening a model or
+ * project file as File > Open does; see @ref sdk_model_files. Plugins built against
+ * SDK 1.12 and earlier load unchanged.
  *
  * The current openswmm.gui.data consumer requires the newer typed capabilities;
  * its catalog review/adoption rules are documented in @ref sdk_data_invalidation.
