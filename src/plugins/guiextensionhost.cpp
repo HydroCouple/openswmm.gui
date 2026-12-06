@@ -342,8 +342,11 @@ GuiExtensionHost::GuiExtensionHost(QString id, CompatibilityManifest manifest, Q
     mToolbox = std::make_unique<ExtensionToolbox>(this, window, settings);
     mToolRuns = std::make_unique<ExtensionToolRuns>(
         this, ToolRunStore::forWindow(window),
-        ToolRunBridge{mBridge.progressChanged, mBridge.progressFinished,
-                      [this](const QString &id) { return mToolbox && mToolbox->contains(id); }}, this);
+        ToolRunBridge{
+            mBridge.progressChanged, mBridge.progressFinished,
+            [this](const QString &id) { return mToolbox && mToolbox->contains(id); },
+            [this](const QString &id) { return mToolbox ? mToolbox->title(id) : QString(); }},
+        this);
 }
 
 GuiExtensionHost::~GuiExtensionHost()

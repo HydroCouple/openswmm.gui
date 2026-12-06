@@ -119,12 +119,18 @@ be shared by tools from different plugins.
 ## Reviewing results and messages
 
 The **History** tab in Analysis Toolbox lists runs accepted during the current
-application session. A run begins when you explicitly start a preview,
-download or analysis. Select a run to inspect its status, outputs and messages.
-The corresponding tool panel offers the same information for that tool.
-Each run shows **Started**, **Finished** and **Duration**. An active run displays
-its elapsed time, which updates while the panel is visible. Timestamps include
-the date and timezone so runs crossing midnight remain clear.
+application session as cards, newest first. A run begins when you explicitly
+start a preview, download or analysis. Each card shows the tool's name and the
+run's state: **Running** with its current stage and a progress bar,
+**Completed** with its duration, **Failed** with the reason, or **Canceled**.
+Below them are the run's action, model, inputs and start time, then its values
+and output links. **Messages** expands the run's messages. Choose a tool or a
+model above the cards to show only its runs.
+A tool's panel shows the tool's latest run under **Results** and **Messages**.
+An active run displays its elapsed time, which updates while the panel is
+visible. Point at the details line for the full **Started**, **Finished** and
+**Duration** timestamps, which include the date and timezone so runs crossing
+midnight remain clear.
 Messages carry their full timestamp and severity and also appear in the extension's
 **Output** tab and the application's **Message Logs**.
 
@@ -134,7 +140,8 @@ retained file when the original project could not accept the layer. Output
 actions become unavailable when a file has moved or its layer is detached.
 History retains the explanation so you can inspect the result.
 
-Use a running entry's **Cancel** control to stop that operation. Cancellation
+Use a running card's **Cancel** button to stop that operation. To remove a
+finished run from History, right-click its card and choose **Remove entry**. Cancellation
 is cooperative and may leave completed files listed in Results. Finishing or
 canceling one run preserves other active operations and their status-bar
 progress. Session history retains up to 100 finished runs and 1,000 messages per
@@ -153,8 +160,8 @@ Clearing one tool's preview leaves the other tool's preview and selection
 available.
 
 Drag a tool's title bar to move, tab or float its dock. Right-click the title bar
-for explicit docking positions and a floating option. Tool content and
-expanded **Results and messages** scroll within the available space, keeping
+for explicit docking positions and a floating option. Tool content and its
+**Results** and **Messages** scroll within the available space, keeping
 neighboring panels accessible.
 
 Each tool's area chooser uses the current map viewport

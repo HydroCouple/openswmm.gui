@@ -267,8 +267,8 @@
  *
  * Tool docks retain the native movable/floatable title bar and saved placement.
  * Their context menu provides explicit docking positions and a floating option.
- * The host scrolls content that exceeds the available dock size, including an
- * expanded Results and messages section, without enlarging adjacent docks.
+ * The host scrolls content that exceeds the available dock size, including the
+ * tool's latest run under Results and Messages tabs, without enlarging adjacent docks.
  * Keep the returned widget's minimum size small. Long forms should scroll
  * internally; a QSplitter can keep a chart visible and independently resizable
  * while its controls scroll. Do not impose a fixed panel size or replace the
@@ -317,7 +317,7 @@
  * Terminal records reject further updates and a second settlement.
  * startedAt and finishedAt retain UTC QDateTime values. History displays the
  * full date/time with timezone and a duration derived from those timestamps;
- * a visible running entry refreshes its elapsed duration. Each run message
+ * a visible running card refreshes its elapsed duration. Each run message
  * retains its own publication time and displays it with its timezone.
  *
  * @code{.cpp}
@@ -342,8 +342,10 @@
  * after that session closes; native attachment requires its original live
  * generation.
  *
- * Tool panels show their own execution results/messages and Analysis Toolbox
- * History shows the shared current-session store. The host retains at most
+ * Tool panels show their tool's latest run under Results and Messages tabs, and
+ * Analysis Toolbox History shows the shared current-session store as one card
+ * per run, newest first, titled with the tool's toolbox caption (its action's
+ * text). The host retains at most
  * 100 finished runs per window and 1,000 messages per run, marking truncation.
  * Active runs remain until settlement. The history contains copied values,
  * while downloads and manifests stay in their chosen output directories.

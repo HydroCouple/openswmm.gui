@@ -41,6 +41,9 @@ public:
     void setLayerNavigator(std::function<bool(const OpenSWMM::Sdk::ToolResult &, bool)> route);
     /** @brief Resolve or activate an output. @param[in] result Copied output. @param[in] activate False queries availability. @return Available. */
     bool navigate(const OpenSWMM::Sdk::ToolResult &result, bool activate = false) const;
+    /** @brief The toolbox caption of a run's tool, as recorded when the tool's latest run began.
+     * @param[in] state Copied run. @return The caption, or the tool ID when none was recorded. */
+    QString toolTitle(const OpenSWMM::Sdk::ToolRunState &state) const;
 signals:
     /** @brief Notify history views after copied state changes. */
     void changed();
@@ -49,6 +52,7 @@ private:
     void retain(const OpenSWMM::Sdk::ToolRunState &state);
     QList<OpenSWMM::Sdk::ToolRunState> mRuns;
     QHash<QUuid, std::function<bool()>> mCancel;
+    QHash<QString, QString> mToolTitles; ///< Plugin ID + '\n' + tool ID to the toolbox caption.
     std::function<bool(const OpenSWMM::Sdk::ToolResult &, bool)> mLayerNavigator;
 };
 
@@ -57,6 +61,7 @@ struct ToolRunBridge {
     std::function<void(const QUuid &, const QString &, double, const QString &)> progressChanged; ///< Status-bar publication.
     std::function<void(const QUuid &)> progressFinished; ///< Remove one status-bar operation.
     std::function<bool(const QString &)> toolExists; ///< Validate extension-local registration.
+    std::function<QString(const QString &)> toolTitle; ///< Toolbox caption of a registered tool.
 };
 
 /** @brief Per-host service with guarded plugin callbacks and shared copied output history. */

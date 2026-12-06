@@ -27,7 +27,7 @@
 #include <QScrollBar>
 #include <QSettings>
 #include <QTest>
-#include <QToolButton>
+#include <QTabWidget>
 #include <memory>
 #include <utility>
 
@@ -344,7 +344,8 @@ private slots:
         QVERIFY(!dock->geometry().intersects(peer->geometry()));
     }
 
-    /** @brief Expanding history activates scrolling while the neighboring dock remains visible. */
+    /** @brief The tool's latest run (Results and Messages tabs, shown since UI-4b) makes the dock
+     *  scroll while the neighboring dock remains visible. */
     void expandingHistoryKeepsNeighborInsideWindow()
     {
         ToolboxFixture f;
@@ -370,10 +371,7 @@ private slots:
         const auto initialSize = f.window.size();
         auto *scroll = qobject_cast<QScrollArea *>(dock->widget());
         QVERIFY(scroll);
-        auto *toggle = dock->findChild<QToolButton *>();
-        QVERIFY(toggle);
-        QVERIFY(toggle->isCheckable());
-        toggle->setChecked(true);
+        QVERIFY(dock->findChild<QTabWidget *>("toolRunTabs"));
         QTRY_VERIFY(scroll->verticalScrollBar()->maximum() > 0);
         QCOMPARE(f.window.size(), initialSize);
         QVERIFY(peer->isVisible());

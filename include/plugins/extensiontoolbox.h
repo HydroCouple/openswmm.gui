@@ -51,6 +51,12 @@ public:
      * @param[in] id Extension-local tool identity.
      * @return True when this host still owns the registration. */
     bool contains(const QString &id) const { return mTools.contains(id); }
+    /** @brief The toolbox caption of a registered tool: its launch action's text without
+     *  mnemonics or a trailing ellipsis (QAction::iconText).
+     * @param[in] id Extension-local tool identity.
+     * @return Empty when the tool or its action is gone. */
+    QString title(const QString &id) const;
+
 private:
     struct Tool {
         QUuid registrationId = QUuid::createUuid(); ///< Distinguishes unregister/re-register attempts.

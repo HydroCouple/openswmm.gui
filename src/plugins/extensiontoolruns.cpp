@@ -127,6 +127,11 @@ void ToolRunStore::setLayerNavigator(std::function<bool(const ToolResult &, bool
 {
     mLayerNavigator = std::move(route);
 }
+QString ToolRunStore::toolTitle(const ToolRunState &state) const
+{
+    const auto title = mToolTitles.value(state.pluginId + '\n' + state.request.toolId);
+    return title.isEmpty() ? state.request.toolId : title;
+}
 bool ToolRunStore::navigate(const ToolResult &result, bool activate) const
 {
     if (QThread::currentThread() != thread())
@@ -191,6 +196,9 @@ QUuid ExtensionToolRuns::beginToolRun(const ToolRunRequest &input, QObject *cont
     mStore->mCancel.insert(state.id, [guard = QPointer<ExtensionToolRuns>(this), id = state.id] {
         return guard && guard->cancelToolRun(id);
     });
+    if (mBridge.toolTitle)
+        if (const auto title = mBridge.toolTitle(input.toolId); !title.isEmpty())
+            mStore->mToolTitles.insert(state.pluginId + '\n' + input.toolId, title);
     const QPointer<ExtensionToolRuns> guard(this);
     publish(state);
     if (!guard || !usable(state.id))
