@@ -1147,6 +1147,7 @@ add_swmmvis_gui_test(test_timeseries_edit_chart_view
     ${CMAKE_SOURCE_DIR}/include/render/colorramp.h
     # TimeseriesEditChartView's context menu opens ChartAxisFormatController.
     ${CMAKE_SOURCE_DIR}/src/ui/widgets/chartaxisformatcontroller.cpp
+    ${CMAKE_SOURCE_DIR}/src/plot/axisnumberformat.cpp
     ${CMAKE_SOURCE_DIR}/include/ui/widgets/chartaxisformatcontroller.h
     # ChartAxisFormatController opens the shared ChartPropertiesDialog over a ChartProperties.
     ${CMAKE_SOURCE_DIR}/src/plot/chartproperties.cpp
@@ -1209,6 +1210,7 @@ add_swmmvis_gui_test(test_timeseries_editor_dialog
     ${CMAKE_SOURCE_DIR}/include/render/colorramp.h
     # TimeseriesEditorDialog/EditChartView open ChartAxisFormatController.
     ${CMAKE_SOURCE_DIR}/src/ui/widgets/chartaxisformatcontroller.cpp
+    ${CMAKE_SOURCE_DIR}/src/plot/axisnumberformat.cpp
     ${CMAKE_SOURCE_DIR}/include/ui/widgets/chartaxisformatcontroller.h
     # ChartAxisFormatController opens the shared ChartPropertiesDialog over a ChartProperties.
     ${CMAKE_SOURCE_DIR}/src/plot/chartproperties.cpp
@@ -1275,6 +1277,7 @@ add_swmmvis_gui_test(test_objectbrowser_add_new_dispatch
     ${CMAKE_SOURCE_DIR}/include/render/colorramp.h
     # TimeseriesEditorDialog/EditChartView open ChartAxisFormatController.
     ${CMAKE_SOURCE_DIR}/src/ui/widgets/chartaxisformatcontroller.cpp
+    ${CMAKE_SOURCE_DIR}/src/plot/axisnumberformat.cpp
     ${CMAKE_SOURCE_DIR}/include/ui/widgets/chartaxisformatcontroller.h
     # ChartAxisFormatController opens the shared ChartPropertiesDialog over a ChartProperties.
     ${CMAKE_SOURCE_DIR}/src/plot/chartproperties.cpp
@@ -1407,6 +1410,7 @@ add_swmmvis_gui_test(test_pattern_editor_dialog
     ${CMAKE_SOURCE_DIR}/src/pattern/patternregistry.cpp
     ${CMAKE_SOURCE_DIR}/src/ui/panels/patternfactortablemodel.cpp
     ${CMAKE_SOURCE_DIR}/src/ui/dialogs/patterneditordialog.cpp
+    ${CMAKE_SOURCE_DIR}/src/plot/axisnumberformat.cpp
     # Apply / Revert footer and session (Phase 5 of the Apply/Revert plan).
     ${CMAKE_SOURCE_DIR}/include/ui/editors/dataobjectdraftsession.h
     ${CMAKE_SOURCE_DIR}/src/ui/editors/dataobjectdraftsession.cpp
@@ -1462,6 +1466,7 @@ add_swmmvis_gui_test(test_curve_editor_dialog
     ${CMAKE_SOURCE_DIR}/src/curve/curveregistry.cpp
     ${CMAKE_SOURCE_DIR}/src/ui/panels/curvepointtablemodel.cpp
     ${CMAKE_SOURCE_DIR}/src/ui/dialogs/curveeditordialog.cpp
+    ${CMAKE_SOURCE_DIR}/src/plot/axisnumberformat.cpp
     # Apply / Revert footer and session (Phase 5 of the Apply/Revert plan).
     ${CMAKE_SOURCE_DIR}/include/ui/editors/dataobjectdraftsession.h
     ${CMAKE_SOURCE_DIR}/src/ui/editors/dataobjectdraftsession.cpp
@@ -1525,6 +1530,7 @@ add_swmmvis_gui_test(test_transect_editor_dialog
     ${CMAKE_SOURCE_DIR}/src/ui/models/transectlistmodel.cpp
     ${CMAKE_SOURCE_DIR}/src/ui/models/transectstationtablemodel.cpp
     ${CMAKE_SOURCE_DIR}/src/ui/widgets/transectchartview.cpp
+    ${CMAKE_SOURCE_DIR}/src/plot/axisnumberformat.cpp
     ${CMAKE_SOURCE_DIR}/src/ui/dialogs/transectpropertybag.cpp
     ${CMAKE_SOURCE_DIR}/src/ui/dialogs/transecteditordialog.cpp
     ${CMAKE_SOURCE_DIR}/src/ui/delegates/numberformatpropertydelegate.cpp
@@ -1714,6 +1720,7 @@ add_swmmvis_gui_test(test_cursorwindowslider
 add_swmmvis_gui_test(test_comparisonplot_chartproperties
     test_comparisonplot_chartproperties.cpp
     ${CMAKE_SOURCE_DIR}/src/plot/chartproperties.cpp
+    ${CMAKE_SOURCE_DIR}/src/plot/axisnumberformat.cpp
     ${CMAKE_SOURCE_DIR}/src/ui/dialogs/chartpropertiesdialog.cpp
     # Number format rows: format combo, decimals spin box, editable printf combo.
     ${CMAKE_SOURCE_DIR}/src/ui/delegates/numberformatpropertydelegate.cpp

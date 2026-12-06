@@ -14,6 +14,7 @@
 
 #include <QLocale>
 
+using openswmmvis::plot::axisLabelSpec;
 using openswmmvis::plot::NumberFormat;
 using openswmmvis::plot::NumberFormatMode;
 using openswmmvis::plot::kDefaultFormatSpec;
@@ -295,4 +296,41 @@ TEST(NumberFormat, LegacyPresetsReadBackAsTheirFormats)
         EXPECT_EQ(f.count, c.count) << "preset " << c.preset;
         EXPECT_TRUE(f.custom.isEmpty());
     }
+}
+
+/**
+ *
+ * @brief Require General on an axis to keep "%g" for round ticks and otherwise print just enough
+ *        decimals: every gap between neighboring labels within 5% of the tick step.
+ *
+ */
+TEST(NumberFormat, GeneralAxisSpecShowsJustEnoughDigits)
+{
+    const NumberFormat general{NumberFormatMode::General, 2};
+    const auto evenTicks = [](double max, int count) {
+        QList<double> ticks;
+        for (int i = 0; i < count; ++i)
+            ticks.append(i * max / (count - 1));
+        return ticks;
+    };
+    // Rainfall intensity 0..4.905988 in five ticks: 4.90599 / 3.67949 under plain %g.
+    const QString rain = axisLabelSpec(general, evenTicks(4.905988, 5));
+    EXPECT_EQ(rain.toStdString(), "%.2f");
+    EXPECT_EQ(QString::asprintf(rain.toUtf8().constData(), 4.905988).toStdString(), "4.91");
+    // Unit hydrograph 0..0.05775 in seven ticks: 0.048125 / 0.028875 under plain %g.
+    EXPECT_EQ(axisLabelSpec(general, evenTicks(0.05775, 7)).toStdString(), "%.4f");
+    // Pattern factors 0..1.43 in five ticks: 1.0725 / 0.3575 under plain %g.
+    EXPECT_EQ(axisLabelSpec(general, evenTicks(1.43, 5)).toStdString(), "%.2f");
+    // Round ticks (each at most four significant digits) keep %g.
+    EXPECT_EQ(axisLabelSpec(general, evenTicks(21.0, 5)).toStdString(), "%g");
+    EXPECT_EQ(axisLabelSpec(general, {-0.6, 2.7, 6.0, 9.3, 12.6}).toStdString(), "%g");
+    // Large non-round ticks need no decimals.
+    EXPECT_EQ(axisLabelSpec(general, evenTicks(31791.2, 5)).toStdString(), "%.0f");
+    // Other modes and degenerate tick lists use the format's own spec.
+    EXPECT_EQ(axisLabelSpec({NumberFormatMode::Decimals, 3}, evenTicks(4.905988, 5)).toStdString(),
+              "%.3f");
+    NumberFormat custom{NumberFormatMode::Custom, 2, QStringLiteral("%.1f m")};
+    EXPECT_EQ(axisLabelSpec(custom, evenTicks(4.905988, 5)).toStdString(), "%.1f m");
+    EXPECT_EQ(axisLabelSpec(general, {}).toStdString(), "%g");
+    EXPECT_EQ(axisLabelSpec(general, {1.0, 1.0}).toStdString(), "%g");
 }

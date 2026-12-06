@@ -63,6 +63,7 @@ private slots:
     void legendPositionAppliesThroughProperties();
     void legendPositionRowIsAChoice();
     void newChartsDefaultToGeneralFormat();
+    void generalAxisFollowsItsTicks();
     void numberFormatRowsUseTheirEditors();
     void profileOptionsOfferTheFormatEditors();
 
@@ -353,6 +354,31 @@ void TestComparisonPlotChartProperties::newChartsDefaultToGeneralFormat()
     QCOMPARE(props.yLabelFormat(), QStringLiteral("%g")); // what Custom starts from
     for (auto *axis : chart->axes())
         QCOMPARE(qobject_cast<QValueAxis *>(axis)->labelFormat(), QStringLiteral("%g"));
+    delete chart;
+}
+
+/** @brief Verify a General axis prints just enough decimals for non-round ticks, follows range
+ *  changes, and stops following once another format is chosen. */
+void TestComparisonPlotChartProperties::generalAxisFollowsItsTicks()
+{
+    auto *chart = makeChart();
+    ChartProperties props(chart);
+    auto *yAxis = qobject_cast<QValueAxis *>(chart->axes(Qt::Vertical).first());
+    QVERIFY(yAxis);
+    yAxis->setTickCount(5);
+    yAxis->setRange(0.0, 4.905988); // ticks 1.226497 apart
+    QCOMPARE(yAxis->labelFormat(), QStringLiteral("%.2f"));
+    yAxis->setRange(0.0, 21.0); // 0 / 5.25 / 10.5 / 15.75 / 21
+    QCOMPARE(yAxis->labelFormat(), QStringLiteral("%g"));
+    yAxis->setTickCount(7);
+    yAxis->setRange(0.0, 0.05775);
+    QCOMPARE(yAxis->labelFormat(), QStringLiteral("%.4f"));
+
+    props.setYLabelFormatMode(ChartProperties::Decimals);
+    props.setYLabelPrecision(1);
+    QCOMPARE(yAxis->labelFormat(), QStringLiteral("%.1f"));
+    yAxis->setRange(0.0, 4.905988);
+    QCOMPARE(yAxis->labelFormat(), QStringLiteral("%.1f"));
     delete chart;
 }
 

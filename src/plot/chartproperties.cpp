@@ -10,6 +10,7 @@
 
 #include "plot/chartproperties.h"
 
+#include "plot/axisnumberformat.h"
 #include "plot/numberformat.h"
 
 #include "core/preferencesmanager.h"
@@ -94,8 +95,6 @@ void ChartProperties::applyLabelFormats_()
 {
     if (!m_chart)
         return;
-    const QString xSpec = xFormat().printfSpec();
-    const QString ySpec = yFormat().printfSpec();
     // Only QValueAxis honors a printf label format; QDateTimeAxis (the
     // comparison-plot time axis) does not match the cast. Ordinary
     // QCategoryAxis subclasses do match it.
@@ -104,16 +103,16 @@ void ChartProperties::applyLabelFormats_()
     // QCategoryAxis, which derives from QValueAxis, so unlike QDateTimeAxis it
     // DOES match the cast below — and stamping a numeric spec on it would
     // replace its date labels with "%.3f"-formatted epoch milliseconds.
-    auto applySpec = [](QAbstractAxis *ax, const QString &spec) {
+    auto applySpec = [](QAbstractAxis *ax, const NumberFormat &format) {
         if (qobject_cast<openswmmvis::plot::UtcTimeAxis *>(ax))
             return;
         if (auto *va = qobject_cast<QValueAxis *>(ax))
-            va->setLabelFormat(spec);
+            applyAxisNumberFormat(va, format);
     };
     for (auto *ax : m_chart->axes(Qt::Horizontal))
-        applySpec(ax, xSpec);
+        applySpec(ax, xFormat());
     for (auto *ax : m_chart->axes(Qt::Vertical))
-        applySpec(ax, ySpec);
+        applySpec(ax, yFormat());
 }
 
 QString ChartProperties::displayLabelFor(const QString &name) const

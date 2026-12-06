@@ -126,6 +126,27 @@ QString NumberFormat::format(double v) const
     }
 }
 
+QString axisLabelSpec(const NumberFormat &format, const QList<double> &ticks)
+{
+    if (format.mode != NumberFormatMode::General || ticks.size() < 2)
+        return format.printfSpec();
+    const double step = std::fabs(ticks.at(1) - ticks.at(0));
+    if (!std::isfinite(step) || step <= 0.0)
+        return format.printfSpec();
+    // Tolerance relative to the step absorbs the float noise of min + i * step.
+    const double noise = 1e-9 * step;
+    const bool round = std::all_of(ticks.cbegin(), ticks.cend(), [noise](double t) {
+        return std::isfinite(t) && std::fabs(QString::number(t, 'g', 4).toDouble() - t) <= noise;
+    });
+    if (round)
+        return kDefaultFormatSpec;
+    // Rounding to d decimals moves each label by at most half a unit in the last place, so a gap
+    // between neighbors by at most 10^-d; keep that within 5% of the step.
+    const int decimals =
+        std::clamp(static_cast<int>(std::ceil(-std::log10(0.05 * step) - 1e-9)), 0, 10);
+    return QStringLiteral("%.") + QString::number(decimals) + QLatin1Char('f');
+}
+
 NumberFormat numberFormatForLegacyPreset(int preset)
 {
     struct Legacy {

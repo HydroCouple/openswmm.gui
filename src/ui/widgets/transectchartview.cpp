@@ -10,6 +10,7 @@
  */
 
 #include "ui/widgets/transectchartview.h"
+#include "plot/axisnumberformat.h"
 
 #include "core/preferencesmanager.h"
 #include "plot/numberformat.h"
@@ -369,14 +370,12 @@ void TransectChartView::applyAxisLabelFormats_()
 {
     using openswmmvis::plot::NumberFormat;
     using openswmmvis::plot::NumberFormatMode;
-    if (m_xAxis)
-        m_xAxis->setLabelFormat(NumberFormat{static_cast<NumberFormatMode>(m_xLabelMode),
-                                             m_xLabelPrecision, m_xLabelFormatStr}
-                                    .printfSpec());
-    if (m_yAxis)
-        m_yAxis->setLabelFormat(NumberFormat{static_cast<NumberFormatMode>(m_yLabelMode),
-                                             m_yLabelPrecision, m_yLabelFormatStr}
-                                    .printfSpec());
+    openswmmvis::plot::applyAxisNumberFormat(
+        m_xAxis, NumberFormat{static_cast<NumberFormatMode>(m_xLabelMode), m_xLabelPrecision,
+                              m_xLabelFormatStr});
+    openswmmvis::plot::applyAxisNumberFormat(
+        m_yAxis, NumberFormat{static_cast<NumberFormatMode>(m_yLabelMode), m_yLabelPrecision,
+                              m_yLabelFormatStr});
 }
 
 void TransectChartView::setXLabelFormatMode(LabelFormatMode m)

@@ -20,6 +20,7 @@
 #ifndef OPENSWMMVIS_PLOT_NUMBERFORMAT_H
 #define OPENSWMMVIS_PLOT_NUMBERFORMAT_H
 
+#include <QList>
 #include <QString>
 #include <QStringList>
 
@@ -104,6 +105,19 @@ struct NumberFormat {
  * @return Independent NumberFormat with an empty custom spec.
  */
 [[nodiscard]] NumberFormat numberFormatForLegacyPreset(int preset);
+
+/*! \brief printf spec for a value axis that draws \a ticks.
+ *
+ *  General keeps "%g" while every tick needs at most four significant digits; otherwise it
+ *  takes the fewest decimals ("%.Nf") at which each gap between neighboring labels reads within
+ *  5% of the tick step, so ticks 4.905988 / 3.679491 print 4.91 / 3.68 instead of 4.90599 /
+ *  3.67949. Every other mode returns `format.printfSpec()`.
+ * @param[in] format Axis number format.
+ * @param[in] ticks Tick values in drawing order; fewer than two, or a zero or nonfinite first
+ *            step, give `format.printfSpec()`.
+ * @return printf spec for `QValueAxis::setLabelFormat`.
+ */
+[[nodiscard]] QString axisLabelSpec(const NumberFormat &format, const QList<double> &ticks);
 
 } // namespace openswmmvis::plot
 
