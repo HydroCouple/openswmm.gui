@@ -48,7 +48,7 @@
 #include "ui/properties/linkcompoundeditref.h"
 #include "ui/properties/linkendpointcombobox.h"
 // ATTRIBUTE_EDITOR_WIRING Phase 0 — culvert code inline combobox.
-#include "ui/properties/culvertcodecombobox.h"
+#include "ui/properties/culvertcodeeditbutton.h"
 #include "ui/properties/culvertcoderef.h"
 // DA.2 parity — rain gage recording-interval H:MM combo.
 #include "ui/properties/rainintervalcombobox.h"
@@ -96,6 +96,7 @@
 #include <qpropertymodel.h>
 #include "ui/properties/groupedpropertymodel.h"
 #include "ui/properties/propertyrows.h"
+#include "ui/theme/iconfactory.h"
 #include <qpropertyitem.h>
 #include <qpropertyitemdelegate.h>
 #include <qvariantpropertyItem.h>
@@ -568,6 +569,7 @@ public:
         case openswmmvis::kLinkEndpointRole:
         case openswmmvis::kDisabledEnumValuesRole:
         case openswmmvis::kFileColumnOptionsRole:
+        case openswmmvis::kCulvertConduitRole:
             if constexpr (std::is_same_v<Selection, SWMMAggregateSelection>)
                 return m_selection->editorData(m_column, role);
             return {};
@@ -852,6 +854,14 @@ public:
                     picker->setProperty("meshAggregateTouched", true);
                     emit delegate->commitData(picker);
                 });
+            } else if (auto *culvert = qobject_cast<openswmmvis::CulvertCodeCellButton *>(widget)) {
+                auto *delegate = const_cast<PropertyStepDelegate *>(this);
+                connect(culvert, &openswmmvis::CulvertCodeCellButton::chosen, delegate,
+                        [delegate, culvert] {
+                            culvert->setProperty("meshAggregateTouched", true);
+                            emit delegate->commitData(culvert);
+                            emit delegate->closeEditor(culvert);
+                        });
             } else if (widget && widget->property("attributeFileBrowse").toBool()) {
                 auto *delegate = const_cast<PropertyStepDelegate *>(this);
                 if (auto *line = widget->findChild<QLineEdit *>())
@@ -1017,7 +1027,7 @@ void PropertiesPanel::setupUi()
     // across all three entry points (browser double-click / right-click
     // / attribute-panel button).
     m_openEditorButton = new QPushButton(central);
-    m_openEditorButton->setIcon(QIcon(QStringLiteral(":/swmmvis/Layers")));
+    m_openEditorButton->setIcon(openswmmvis::ui::IconFactory::icon(QStringLiteral("Layers")));
     m_openEditorButton->setToolTip(tr("Open this object in its dedicated editor."));
     m_openEditorButton->setAccessibleName(tr("Open in editor"));
     m_openEditorButton->hide();
@@ -1028,7 +1038,7 @@ void PropertiesPanel::setupUi()
     // Rain gage extra: plot/compare rainfall series. Visible only while a
     // rain gage adapter is bound (see showObject's gage block).
     m_plotRainGageButton = new QPushButton(tr("Plot Rainfall…"), central);
-    m_plotRainGageButton->setIcon(QIcon(QStringLiteral(":/swmmvis/Chart")));
+    m_plotRainGageButton->setIcon(openswmmvis::ui::IconFactory::icon(QStringLiteral("Chart")));
     m_plotRainGageButton->setToolTip(tr("Visualize and compare rain gage rainfall series."));
     m_plotRainGageButton->hide();
     vlay->addWidget(m_plotRainGageButton);
@@ -1145,14 +1155,14 @@ void PropertiesPanel::setupUi()
         new QStandardItemEditorCreator<LinkCompoundEditButton>());
 
     // ATTRIBUTE_EDITOR_WIRING Phase 0 (2026-06-04) — culvert code left
-    // the compound dialog and became an inline combobox. The converter
-    // renders the descriptive HDS-5 label in the read-only cell; the
-    // editor creator hands out a CulvertCodeComboBox in edit mode.
+    // the compound dialog. The converter renders the descriptive HDS-5
+    // label in the read-only cell; the editor creator hands out a
+    // CulvertCodeEditButton (the culvert code chooser) in edit mode.
     qRegisterMetaType<CulvertCodeRef>("CulvertCodeRef");
     registerCulvertCodeRefConverter();
     delegate->registerCustomTypeEditorCreator(
         QMetaType::Type(qMetaTypeId<CulvertCodeRef>()),
-        new QStandardItemEditorCreator<CulvertCodeComboBox>());
+        new QStandardItemEditorCreator<CulvertCodeEditButton>());
 
     // DA.2 parity — rain gage recording interval edits as an H:MM clock
     // combo. Converter renders the H:MM label in the read-only cell; the

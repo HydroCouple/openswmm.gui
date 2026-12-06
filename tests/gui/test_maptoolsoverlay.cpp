@@ -15,11 +15,14 @@
  * @license   GPL-3.0-or-later
  */
 
+#include "feature/featureroles.h"
+#include "layers/featurelayer.h"
 #include "layers/swmm2dresultslayer.h"
 #include "map/mapcanvas.h"
 #include "swmmvis.h"
 #include "swmmvisprojectwindow.h"
 #include "ui/models/maptoolsmodel.h"
+#include "ui/panels/featurelayerpanel.h"
 #include "ui/theme/reducedmotion.h"
 #include "ui/theme/thememanager.h"
 #include "ui/toolbars/compacttoolbarcontroller.h"
@@ -37,6 +40,7 @@
 #include <QDir>
 #include <QDoubleSpinBox>
 #include <QEnterEvent>
+#include <QFile>
 #include <QMainWindow>
 #include <QMdiArea>
 #include <QMdiSubWindow>
@@ -52,7 +56,9 @@
 #include <QTimer>
 #include <QToolButton>
 
+#include <algorithm>
 #include <cmath>
+#include <utility>
 
 using openswmmvis::ui::CompactToolbarController;
 using openswmmvis::ui::MapToolsModel;
@@ -155,6 +161,145 @@ class TestMapToolsOverlay : public QObject
                     button->click();
         });
         discard.start();
+    }
+
+    // ── Ribbon <-> wheel (workplans/MAP_TOOL_WHEEL_RIBBON_SYNC_2026-12-06.md) ──
+
+    QAction *action(const char *name) const
+    {
+        return m_win->findChild<QAction *>(QLatin1String(name));
+    }
+
+    /** @return Whether @p a is one of the two latches (Edit Network, Edit Mode), which stay on
+     *  beside a tool. */
+    static bool isLatch(const QAction *a)
+    {
+        return a && (a->objectName() == QLatin1String("actionEditExisting") ||
+                     a->objectName() == QLatin1String("actionFeatureEditMode"));
+    }
+
+    /** @return The map tools: checkable wheel actions of every tab but the latches. */
+    QList<QAction *> mapTools() const
+    {
+        QList<QAction *> out;
+        for (QAction *a : m_model->allActions())
+            if (a->isCheckable() && !isLatch(a))
+                out << a;
+        return out;
+    }
+
+    /** @return The ribbon's faces for @p tool: buttons anywhere in the window but on a wheel. */
+    QList<QToolButton *> ribbonFaces(QAction *tool) const
+    {
+        const auto wheels = m_win->findChildren<MapToolsOverlay *>();
+        QList<QToolButton *> out;
+        for (QToolButton *button : m_win->findChildren<QToolButton *>()) {
+            if (button->defaultAction() != tool)
+                continue;
+            if (std::none_of(wheels.cbegin(), wheels.cend(),
+                             [button](MapToolsOverlay *w) { return w->isAncestorOf(button); }))
+                out << button;
+        }
+        return out;
+    }
+
+    /** @return The wheel item that shows @p tool: its own item, or its family's. */
+    QToolButton *wheelItem(QAction *tool) const
+    {
+        for (QToolButton *item : m_wheel->items()) {
+            if (auto *family = qobject_cast<RibbonSplitButton *>(item)) {
+                if (family->members().contains(tool))
+                    return item;
+            } else if (item->defaultAction() == tool) {
+                return item;
+            }
+        }
+        return nullptr;
+    }
+
+    /** @return Empty when @p tool is the one map tool on, and shown on, everywhere: its action,
+     *  its ribbon faces, its wheel item (a family's face showing it) and the hub; otherwise what
+     *  differs. */
+    QString shownEverywhere(QAction *tool) const
+    {
+        QStringList wrong;
+        const auto name = [](const QAction *a) { return a->objectName(); };
+        for (QAction *a : mapTools()) {
+            const bool on = a == tool;
+            if (a->isChecked() != on)
+                wrong << QStringLiteral("action %1 %2")
+                             .arg(name(a), QLatin1String(on ? "off" : "on"));
+            for (QToolButton *face : ribbonFaces(a))
+                if (face->isChecked() != on)
+                    wrong << QStringLiteral("ribbon %1 %2")
+                                 .arg(name(a), QLatin1String(on ? "off" : "on"));
+        }
+        QToolButton *mine = wheelItem(tool);
+        for (QToolButton *item : m_wheel->items()) {
+            if (isLatch(item->defaultAction()))
+                continue;
+            const QString label = item->accessibleName().isEmpty() ? name(item->defaultAction())
+                                                                   : item->accessibleName();
+            if (item == mine && (!item->isChecked() || item->defaultAction() != tool))
+                wrong << QStringLiteral("wheel %1 shows %2 %3")
+                             .arg(label, name(item->defaultAction()),
+                                  QLatin1String(item->isChecked() ? "on" : "off"));
+            else if (item != mine && item->isChecked())
+                wrong << QStringLiteral("wheel %1 on").arg(label);
+        }
+        const QString hub = QStringLiteral("Map tools: %1")
+                                .arg(tool->text().remove(QLatin1Char('&')).remove(u'…').trimmed());
+        if (!m_wheel->isOpen() && m_wheel->hub()->accessibleName() != hub)
+            wrong << QStringLiteral("hub \"%1\"").arg(m_wheel->hub()->accessibleName());
+        return wrong.join(QStringLiteral("; "));
+    }
+
+    bool showTab(const QString &tab)
+    {
+        m_controller->setTabVisible(tab, true);
+        m_controller->setCurrentTab(tab);
+        return QTest::qWaitFor([&] { return m_model->context() == tab; });
+    }
+
+    /** @brief Click @p tool's face on the current ribbon tab; without one, trigger it, as a
+     *  shortcut or the command palette does. @return Whether a ribbon face was clicked. */
+    bool chooseOutsideTheWheel(QAction *tool)
+    {
+        // Right after a tab change the ribbon lays its groups out on the next pass.
+        const QList<QToolButton *> faces = ribbonFaces(tool);
+        QToolButton *shown = nullptr;
+        QTest::qWaitFor(
+            [&] {
+                for (QToolButton *face : faces)
+                    if (face->isVisible())
+                        shown = face;
+                return shown || faces.isEmpty();
+            },
+            2000);
+        if (shown) {
+            QTest::mouseClick(shown, Qt::LeftButton, Qt::NoModifier, shown->rect().center());
+            return true;
+        }
+        tool->trigger();
+        return false;
+    }
+
+    /** @brief Pick @p tool on the open wheel: click its item, or its family member as the
+     *  family's menu does (the member's action, then the menu's triggered). */
+    bool chooseOnTheWheel(QAction *tool)
+    {
+        if (!m_wheel->isOpen())
+            m_wheel->hub()->click();
+        QToolButton *item = wheelItem(tool);
+        if (!m_wheel->isOpen() || !item)
+            return false;
+        if (auto *family = qobject_cast<RibbonSplitButton *>(item)) {
+            tool->activate(QAction::Trigger);
+            emit family->menu()->triggered(tool);
+        } else {
+            item->click();
+        }
+        return !m_wheel->isOpen();
     }
 
 private slots:
@@ -840,6 +985,146 @@ private slots:
         QVERIFY(index >= 0);
         delete m_project->canvas()->takeLayer(index, false);
         QTRY_VERIFY(m_strip->isHidden());
+    }
+
+    /** @brief Owner 2026-12-06: the wheel and the ribbon show the same tool. A tool chosen on
+     *  the ribbon (or by a shortcut where it has no ribbon face) shows on in the wheel and its
+     *  hub; one chosen on the wheel shows on in the ribbon; choosing another turns it off in
+     *  both. Every map tool of Home, Model and Features, family members included (Add LID Node
+     *  left out: without an LID control it asks for one first). */
+    void wheelAndRibbonShowTheSameTool()
+    {
+        openswmmvis::ui::setMotionReduced(true);
+        auto restore = qScopeGuard([this] {
+            openswmmvis::ui::setMotionReduced(false);
+            action("actionSelect")->trigger();
+            m_controller->setCurrentTab(QStringLiteral("home"));
+        });
+
+        // The Features tools need a layer in an edit session.
+        const QString gpkg = outputDir() + QStringLiteral("/ribbon_sync_features.gpkg");
+        for (const char *suffix : {"", "-wal", "-shm"})
+            QFile::remove(gpkg + QLatin1String(suffix));
+        QString error;
+        FeatureLayer *layer = FeatureLayer::create(
+            gpkg, QStringLiteral("sync"), openswmmvis::feature::GeometryType::LineString, ZPolicy{},
+            featureLayerRoleTemplate(FeatureLayerRole::General), QString(),
+            FeatureLayerRole::General, &error, nullptr);
+        QVERIFY2(layer, qPrintable(error));
+        m_project->canvas()->addLayer(layer, false);
+        auto *panel = m_win->findChild<openswmmvis::ui::FeatureLayerPanel *>();
+        QVERIFY(panel);
+        panel->refreshLayerList();
+        panel->selectLayer(layer);
+        QAction *editMode = action("actionFeatureEditMode");
+        QVERIFY(editMode->isEnabled());
+        editMode->trigger();
+        QVERIFY(layer->isEditing());
+        auto removeLayer = qScopeGuard([this, layer, editMode] {
+            if (editMode->isChecked())
+                editMode->trigger();
+            const int index = m_project->canvas()->layers().indexOf(layer);
+            if (index >= 0)
+                delete m_project->canvas()->takeLayer(index, false);
+        });
+
+        QAction *select = action("actionSelect");
+        QAction *pan = action("actionPan");
+        const QList<std::pair<QString, QStringList>> tabs = {
+            {QStringLiteral("home"),
+             {"actionPan", "actionZoomIn", "actionZoomOut", "actionMeasure",
+              "actionSelectByPolygon", "actionSelect"}},
+            {QStringLiteral("model"),
+             {"actionAddJunction", "actionAddOutfall", "actionAddStorage", "actionAddFlowDivider",
+              "actionAddVirtualJunction", "actionAddInletJunction", "actionAddPipe",
+              "actionAddPump", "actionAddOrifice", "actionAddWeir", "actionAddOutlet",
+              "actionAddSubcatchment", "actionRainGauge"}},
+            {QStringLiteral("features"),
+             {"actionFeatureEditVertex", "actionFeatureMove", "actionFeatureDrawPoint",
+              "actionFeatureDrawLine", "actionFeatureDrawPolygon"}},
+        };
+        QStringList failures;
+        QStringList withoutRibbonFace;
+        const auto check = [&](QAction *tool, const QString &how) {
+            QCoreApplication::processEvents();
+            const QString wrong = shownEverywhere(tool);
+            if (!wrong.isEmpty())
+                failures << QStringLiteral("%1 %2: %3").arg(tool->objectName(), how, wrong);
+        };
+        for (const auto &[tab, names] : tabs) {
+            QVERIFY(showTab(tab));
+            for (const QString &toolName : names) {
+                QAction *tool = m_win->findChild<QAction *>(toolName);
+                QVERIFY2(tool && tool->isEnabled(), qPrintable(toolName));
+                QAction *other = tool == select ? pan : select;
+                if (tool->isChecked())
+                    QVERIFY(chooseOnTheWheel(other));
+                const bool onRibbon = chooseOutsideTheWheel(tool);
+                if (!onRibbon)
+                    withoutRibbonFace << toolName;
+                check(tool, onRibbon ? QStringLiteral("from the ribbon")
+                                     : QStringLiteral("from a shortcut"));
+                QVERIFY2(chooseOnTheWheel(other), qPrintable(other->objectName()));
+                check(other, QStringLiteral("from the wheel after ") + toolName);
+                QVERIFY2(chooseOnTheWheel(tool), qPrintable(toolName));
+                check(tool, QStringLiteral("from the wheel"));
+            }
+        }
+        QVERIFY2(failures.isEmpty(),
+                 qPrintable(QStringLiteral("\n  ") + failures.join(QStringLiteral("\n  "))));
+        // Only the wheel-only tools have no ribbon face.
+        QVERIFY2(withoutRibbonFace ==
+                     (QStringList{"actionPan", "actionSelectByPolygon", "actionSelect"}),
+                 qPrintable(withoutRibbonFace.join(QStringLiteral(", "))));
+    }
+
+    /** @brief The wheel follows a tool that changes without its button: a family's face shows
+     *  the member chosen while the family was not on the wheel (another tab, a shortcut), and
+     *  the map's own tool changes (a window switch, a tool handing back to Select) reach the
+     *  hub and the family faces, not just the plain buttons. */
+    void wheelFollowsToolsChosenElsewhere()
+    {
+        openswmmvis::ui::setMotionReduced(true);
+        auto restore = qScopeGuard([this] {
+            openswmmvis::ui::setMotionReduced(false);
+            action("actionSelect")->trigger();
+            m_controller->setCurrentTab(QStringLiteral("home"));
+        });
+        QStringList failures;
+        const auto check = [&](QAction *tool, const QString &how) {
+            QCoreApplication::processEvents();
+            const QString wrong = shownEverywhere(tool);
+            if (!wrong.isEmpty())
+                failures << QStringLiteral("%1 %2: %3").arg(tool->objectName(), how, wrong);
+        };
+        QAction *junction = action("actionAddJunction");
+        QAction *outfall = action("actionAddOutfall");
+        QAction *storage = action("actionAddStorage");
+        QAction *select = action("actionSelect");
+
+        QVERIFY(showTab(QStringLiteral("model")));
+        QVERIFY(chooseOnTheWheel(junction));
+        check(junction, QStringLiteral("from the wheel"));
+        QVERIFY(showTab(QStringLiteral("home")));
+        // The Model ring's items go when the event loop next runs, as in the application.
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+        outfall->trigger(); // a shortcut or the command palette, while the family is off the wheel
+        check(outfall, QStringLiteral("by shortcut on Home"));
+        QVERIFY(showTab(QStringLiteral("model")));
+        check(outfall, QStringLiteral("after returning to Model"));
+
+        QVERIFY(chooseOnTheWheel(select));
+        // The map changes its own tool: its actions are checked with their signals blocked.
+        m_project->activateAddStorageTool();
+        check(storage, QStringLiteral("set by the map"));
+        m_project->activatePanTool();
+        check(action("actionPan"), QStringLiteral("set by the map"));
+        m_project->activateZoomInTool();
+        check(action("actionZoomIn"), QStringLiteral("set by the map"));
+        m_project->activateSelectTool();
+        check(select, QStringLiteral("set by the map"));
+        QVERIFY2(failures.isEmpty(),
+                 qPrintable(QStringLiteral("\n  ") + failures.join(QStringLiteral("\n  "))));
     }
 
     /** @brief Dark theme repaints the wheel from the dark tokens (screenshots for review). */

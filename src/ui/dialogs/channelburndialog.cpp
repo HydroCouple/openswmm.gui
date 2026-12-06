@@ -115,6 +115,7 @@ ChannelBurnDialog::ChannelBurnDialog(SWMMVisProjectWindow *project, QWidget *par
 {
     setWindowTitle(tr("Burn Channels into Mesh"));
     resize(600, 700);
+    setObjectName(QStringLiteral("ChannelBurnDialog")); // DialogLayoutWatcher keeps its size
     if (project && project->canvas()) {
         int count = 0, activeCount = 0;
         SWMM2DMeshLayer *sole = nullptr;

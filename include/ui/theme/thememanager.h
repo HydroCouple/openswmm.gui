@@ -4,11 +4,12 @@
 /**
  * @file      thememanager.h
  * @brief     UI redesign P2 — applies the design tokens (themetokens.h) as the application-wide
- *            QPalette plus a minimal QSS overlay, and tracks the OS appearance when the mode is
- *            System (QStyleHints::colorScheme).
+ *            QPalette plus the chrome stylesheet (chromestyle.h), and tracks the OS appearance
+ *            when the mode is System (QStyleHints::colorScheme).
  *
  * UI redesign P2 — applies the design tokens (themetokens.h) as the
- * application-wide QPalette plus a minimal QSS overlay, and tracks the
+ * application-wide QPalette plus the chrome stylesheet generated from the
+ * same tokens (chromeStyleSheet, interface modernization V2), and tracks the
  * OS appearance when the mode is System (QStyleHints::colorScheme).
  *
  * Persistence is deliberately NOT owned here: SWMMVisApplication seeds
@@ -71,10 +72,10 @@ public:
      */
     const ThemeColors &colors() const;
 
-    /*! Build + install the QPalette and QSS overlay for the effective
+    /*! Build + install the QPalette and the chrome stylesheet for the effective
      *  scheme onto qApp. Safe to call any time after QApplication
      *  construction.
-     * @note No-op without a QApplication. Replaces the application palette and its complete stylesheet with the theme overlay, even if the scheme is unchanged. Emits themeChanged() only when the resolved scheme differs from the last applied one. Call on the GUI thread.
+     * @note No-op without a QApplication. Replaces the application palette and its complete stylesheet with chromeStyleSheet(colors(), highContrast()), even if the scheme is unchanged. Emits themeChanged() only when the resolved scheme differs from the last applied one. Call on the GUI thread.
      */
     void apply();
 

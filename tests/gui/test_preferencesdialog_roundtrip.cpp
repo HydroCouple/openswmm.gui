@@ -35,6 +35,7 @@
 
 #include "ui/theme/reducedmotion.h"
 #include "ui/theme/thememanager.h"
+#include "ui/theme/themetokens.h"
 #include "core/preferencesmanager.h"
 #include "ui/dialogs/preferencesdialog.h"
 #include "plugins/extensionpreferences.h"
@@ -48,20 +49,25 @@
 #include <QComboBox>
 #include <QDoubleSpinBox>
 #include <QGroupBox>
+#include <QHeaderView>
+#include <QImage>
 #include <QLabel>
 #include <QStandardItemModel>
 #include <QListWidget>
 #include <QMap>
 #include <QObject>
+#include <QRadioButton>
 #include <QScrollArea>
 #include <QScrollBar>
 #include <QScopeGuard>
+#include <QSpinBox>
 #include <QSettings>
 #include <QCheckBox>
 #include <QStackedWidget>
 #include <QString>
 #include <QStringList>
 #include <QTabWidget>
+#include <QTreeView>
 #include <QTreeWidget>
 #include <QTest>
 #include <QVariant>
@@ -131,7 +137,11 @@ private slots:
     void extensionsSection();
     void meshDefaultsShareIndependentControls();
     void accessibilityChoicesPersistAndApplyLive();
+    void themeChoicesAreCards();
+    void selectionPensTreeKeepsItsGroupRow();
     void gpuDeviceIsAComputerPreferenceTheEngineFollows();
+    void plotDefaultsUseFormatDecimalsAndCustomRows();
+    void keyboardPageShowsTheCommandColumn();
 };
 
 /** @brief Redirect INI settings to retained artifacts before preference singleton creation and clear/synchronize the test store. */
@@ -472,6 +482,102 @@ void TestPreferencesDialogRoundtrip::accessibilityChoicesPersistAndApplyLive()
 }
 
 /**
+ * @brief Interface modernization V6 (design spec section 4): Appearance shows the three theme
+ *   choices as cards, a miniature window over the choice and its subtitle. Exactly one is chosen;
+ *   a click anywhere on a card chooses it; the chosen card has a 2 px accent outline and the
+ *   others a 1 px hairline; Apply saves the choice. The High contrast and Reduce motion help is
+ *   shown under their combo boxes. The test returns the theme to System.
+ */
+void TestPreferencesDialogRoundtrip::themeChoicesAreCards()
+{
+    using openswmmvis::ui::ThemeManager;
+    PreferencesManager::instance()->setAppearanceMode(QStringLiteral("System"));
+    ThemeManager::instance()->setMode(ThemeManager::Mode::System);
+    PreferencesDialog dialog(nullptr);
+    dialog.openAtCategory(QStringLiteral("Appearance"));
+    dialog.resize(1100, 760);
+    dialog.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&dialog));
+
+    const QList<QWidget *> cards =
+        dialog.findChildren<QWidget *>(QStringLiteral("appearanceThemeCard"));
+    QCOMPARE(cards.size(), 3);
+    QStringList titles;
+    int chosen = 0;
+    for (QWidget *card : cards) {
+        auto *radio = card->findChild<QRadioButton *>();
+        QVERIFY(radio);
+        titles << radio->text();
+        chosen += radio->isChecked() ? 1 : 0;
+    }
+    QCOMPARE(titles, (QStringList{QStringLiteral("&System"), QStringLiteral("&Light"),
+                                  QStringLiteral("&Dark")}));
+    QCOMPARE(chosen, 1);
+    QVERIFY(cards[0]->findChild<QRadioButton *>()->isChecked());
+
+    // A click on the miniature window, away from the radio, chooses the card.
+    QTest::mouseClick(cards[2], Qt::LeftButton, {}, QPoint(cards[2]->width() / 2, 24));
+    QVERIFY(cards[2]->findChild<QRadioButton *>()->isChecked());
+    QVERIFY(!cards[0]->findChild<QRadioButton *>()->isChecked());
+
+    const openswmmvis::ui::ThemeColors &c = ThemeManager::instance()->colors();
+    const QImage picked = cards[2]->grab().toImage();
+    const QImage other = cards[1]->grab().toImage();
+    const int y = picked.height() / 2;
+    QCOMPARE(picked.pixelColor(0, y).name(), c.accent.name());
+    QCOMPARE(picked.pixelColor(1, y).name(), c.accent.name());
+    QCOMPARE(other.pixelColor(0, y).name(), c.border.name());
+    QCOMPARE(other.pixelColor(1, y).name(), c.surfaceRaised.name());
+
+    for (const char *name : {"highContrast", "reduceMotion"}) {
+        auto *combo =
+            dialog.findChild<QComboBox *>(QStringLiteral("%1Combo").arg(QLatin1String(name)));
+        auto *help = dialog.findChild<QLabel *>(QStringLiteral("%1Help").arg(QLatin1String(name)));
+        QVERIFY(combo && help);
+        QVERIFY(help->isVisible());
+        QCOMPARE(help->text(), combo->toolTip());
+    }
+
+    QVERIFY(QMetaObject::invokeMethod(&dialog, "onApply", Qt::DirectConnection));
+    QCOMPARE(PreferencesManager::instance()->appearanceMode(), QStringLiteral("Dark"));
+    PreferencesManager::instance()->setAppearanceMode(QStringLiteral("System"));
+    ThemeManager::instance()->setMode(ThemeManager::Mode::System);
+}
+
+/**
+ * @brief Interface modernization V7 (found in the figure recapture): on Preferences → Selection the
+ *   pens tree draws its group row in the model's own colors (QPropertyModel's class row is light
+ *   text on gray, so without them the label vanishes into the row), in light and dark. The test
+ *   returns the theme to System.
+ */
+void TestPreferencesDialogRoundtrip::selectionPensTreeKeepsItsGroupRow()
+{
+    using openswmmvis::ui::ThemeManager;
+    for (const auto mode : {ThemeManager::Mode::Light, ThemeManager::Mode::Dark}) {
+        ThemeManager::instance()->setMode(mode);
+        PreferencesDialog dialog(nullptr);
+        dialog.openAtCategory(QStringLiteral("Selection"));
+        dialog.resize(1100, 760);
+        dialog.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&dialog));
+
+        QTreeView *tree = nullptr;
+        for (auto *box : dialog.findChildren<QGroupBox *>())
+            if (box->title() == QStringLiteral("Selection Pens && Fills"))
+                tree = box->findChild<QTreeView *>();
+        QVERIFY(tree && tree->isVisible());
+
+        const QModelIndex group = tree->model()->index(0, 1);
+        const QColor fill = qvariant_cast<QColor>(group.data(Qt::BackgroundRole));
+        QVERIFY(fill.isValid());
+        const QImage image = tree->viewport()->grab().toImage();
+        const QPoint at = tree->visualRect(group).center() * image.devicePixelRatio();
+        QCOMPARE(image.pixelColor(at).name(), fill.name());
+    }
+    ThemeManager::instance()->setMode(ThemeManager::Mode::System);
+}
+
+/**
  * @brief The GPU device is a preference of this computer: it is stored, the startup
  *   controller hands it to the engine, and the System / Performance page lists the devices the
  *   engine sees (hidden when there are none) and saves the choice. With
@@ -549,6 +655,74 @@ void TestPreferencesDialogRoundtrip::gpuDeviceIsAComputerPreferenceTheEngineFoll
     }
     prefs->setGpuDevice(-1);
     QCOMPARE(engineDevice(), -1);
+}
+
+/**
+ * @brief Plots: per axis a Number format combo (General (%g) first and the default), a Decimals
+ *   spin box 0-10 and an editable Custom format combo of printf specs; Apply saves all three and
+ *   a reopened dialog shows them. The test returns the Y axis to its defaults.
+ */
+/** @brief Verify Preferences opened at Keyboard shows the Command column: openAtCategory restores
+ *  the layout before that page is laid out, which once froze the stretching column at zero. */
+void TestPreferencesDialogRoundtrip::keyboardPageShowsTheCommandColumn()
+{
+    PreferencesDialog dialog(nullptr);
+    dialog.resize(1100, 700);
+    dialog.openAtCategory(QStringLiteral("Keyboard"));
+    dialog.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&dialog));
+    auto *tree = dialog.findChild<QTreeWidget *>(QStringLiteral("shortcutEditorTree"));
+    QVERIFY(tree);
+    QTRY_VERIFY(tree->isVisible());
+    QCOMPARE(tree->header()->sectionResizeMode(0), QHeaderView::Stretch);
+    QTRY_VERIFY(tree->columnWidth(0) > tree->viewport()->width() / 3);
+}
+
+void TestPreferencesDialogRoundtrip::plotDefaultsUseFormatDecimalsAndCustomRows()
+{
+    auto *prefs = PreferencesManager::instance();
+    {
+        PreferencesDialog dialog(nullptr);
+        for (const char *axis : {"X", "Y"}) {
+            auto *format =
+                dialog.findChild<QComboBox *>(QStringLiteral("plot%1FormatCombo").arg(axis));
+            auto *decimals =
+                dialog.findChild<QSpinBox *>(QStringLiteral("plot%1DecimalsSpin").arg(axis));
+            auto *custom =
+                dialog.findChild<QComboBox *>(QStringLiteral("plot%1CustomFormatCombo").arg(axis));
+            QVERIFY2(format && decimals && custom, axis);
+            QCOMPARE(format->count(), 7);
+            QCOMPARE(format->itemText(0), QStringLiteral("General (%g)"));
+            QCOMPARE(format->currentText(), QStringLiteral("General (%g)"));
+            QCOMPARE(decimals->minimum(), 0);
+            QCOMPARE(decimals->maximum(), 10);
+            QVERIFY(custom->isEditable());
+            QCOMPARE(custom->itemText(0), QStringLiteral("%g"));
+            QCOMPARE(custom->currentText(), QStringLiteral("%g"));
+        }
+        auto *format = dialog.findChild<QComboBox *>(QStringLiteral("plotYFormatCombo"));
+        format->setCurrentIndex(format->findText(QStringLiteral("Custom")));
+        dialog.findChild<QSpinBox *>(QStringLiteral("plotYDecimalsSpin"))->setValue(3);
+        dialog.findChild<QComboBox *>(QStringLiteral("plotYCustomFormatCombo"))
+            ->setEditText(QStringLiteral("%.1f m"));
+        QVERIFY(QMetaObject::invokeMethod(&dialog, "onApply", Qt::DirectConnection));
+    }
+    QCOMPARE(prefs->plotYAxisFormatMode(), 6); // NumberFormatMode::Custom
+    QCOMPARE(prefs->plotYAxisPrecision(), 3);
+    QCOMPARE(prefs->plotYAxisCustomFormat(), QStringLiteral("%.1f m"));
+    QCOMPARE(prefs->plotYAxisFormat().format(12.345), QStringLiteral("12.3 m"));
+    {
+        PreferencesDialog reopened(nullptr);
+        QCOMPARE(reopened.findChild<QComboBox *>(QStringLiteral("plotYFormatCombo"))->currentText(),
+                 QStringLiteral("Custom"));
+        QCOMPARE(reopened.findChild<QSpinBox *>(QStringLiteral("plotYDecimalsSpin"))->value(), 3);
+        QCOMPARE(reopened.findChild<QComboBox *>(QStringLiteral("plotYCustomFormatCombo"))
+                     ->currentText(),
+                 QStringLiteral("%.1f m"));
+    }
+    prefs->setPlotYAxisFormatMode(5);
+    prefs->setPlotYAxisPrecision(2);
+    prefs->setPlotYAxisCustomFormat(QStringLiteral("%g"));
 }
 
 QTEST_MAIN(TestPreferencesDialogRoundtrip)

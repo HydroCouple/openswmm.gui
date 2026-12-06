@@ -205,7 +205,7 @@ QIcon xsectShapeIcon(int shape, const QSize &size, const QPalette &palette)
                             .arg(sz.height())
                             .arg(palette.color(QPalette::WindowText).rgba())
                             .arg(palette.color(QPalette::Base).rgba())
-                            .arg(palette.color(QPalette::Highlight).rgba());
+                            .arg(palette.color(QPalette::Accent).rgba());
     QPixmap cached;
     if (QPixmapCache::find(key, &cached))
         return QIcon(cached);
@@ -254,14 +254,24 @@ QIcon xsectShapeIcon(int shape, const QSize &size, const QPalette &palette)
         pen.setWidthF(1.4);
 
         if (open) {
+            // outline() is one ring: the right side bottom→top, then the left side top→bottom.
+            // The top seam sits at the midpoint and the invert between the last and first
+            // points, so stroke the ring as one line from the left top round to the right top:
+            // everything but the top, including the invert of RECT_OPEN, TRAPEZOIDAL and
+            // IRREGULAR, as the section preview (sectiondiagram.cpp) draws an open top.
             p.setPen(Qt::NoPen);
             p.drawPolygon(px);
             p.setPen(pen);
             p.setBrush(Qt::NoBrush);
             const int n = static_cast<int>(px.size());
             const int mid = n / 2;
-            p.drawPolyline(px.constData(), mid);
-            p.drawPolyline(px.constData() + mid, n - mid);
+            QPolygonF openRing;
+            openRing.reserve(n);
+            for (int i = mid; i < n; ++i)
+                openRing << px.at(i); // left, top→bottom
+            for (int i = 0; i < mid; ++i)
+                openRing << px.at(i); // right, bottom→top
+            p.drawPolyline(openRing);
         } else {
             p.setPen(pen);
             p.drawPolygon(px);

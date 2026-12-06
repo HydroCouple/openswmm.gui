@@ -247,20 +247,17 @@ Styling for the measure tool's rubber band and labels. See
 
 ### Plots
 
-Default numeric formatting for plot axes, one dropdown per axis inside an **X
-Axis** and a **Y Axis** group. Each entry shows a worked example of the format
-rather than a jargon name:
+Default number formats for plot axes, in an **X Axis** and a **Y Axis** group.
+Each group has the same three rows a plot's own properties show:
 
-| Family | Entries |
-|---|---|
-| Fixed decimals | `12 (integer)` · `12.3 (1 decimal)` · `12.35 (2 decimals)` · `12.346 (3 decimals)` · `12.3457 (4 decimals)` · `12.345679 (6 decimals)` |
-| Significant figures | 3; 4 and 6 significant figures |
-| Scientific | `1.23e+01 (scientific, 2 decimals)` · `1.235e+01 (3 decimals)` · `1.2346e+01 (4 decimals)` |
-| Engineering | `12.35e+00 (engineering, 2 decimals)` · `12.346e+00 (3 decimals)` |
-| Thousands separated | `12,346 (thousands, integer)` · `12,345.7 (1 decimal)` · `12,345.68 (2 decimals)` |
+| Row | Control | Effect |
+|---|---|---|
+| **Number format** | Combo box | **General (%g)**: six significant figures, trailing zeros dropped, scientific notation for very large or small values. On an axis, General keeps this when every tick is a round number; otherwise it shows just enough decimals to tell neighboring ticks apart (`4.91`, not `4.90599`), and it updates when the axis range or tick count changes. **Decimals**, **Significant figures**, **Scientific**, **Engineering** (exponent a multiple of three) and **Thousands separators** use **Decimals**. **Custom** uses **Custom format** |
+| **Decimals** | Spin box, 0–10 | Digits after the point; the number of significant figures for **Significant figures** |
+| **Custom format** | Editable combo box | The printf format **Custom** uses. Pick `%g`, `%.0f` to `%.4f`, `%.2e`, `%.3e`, `%.3g` or `%.6g`, or type your own, such as `%.1f m`. Text that is not one floating-point conversion renders as `%g` |
 
-The defaults are **integer** on X and **2 decimals** on Y. Individual plots can
-still override the format in their own chart-properties dialog — see
+The default is **General (%g)** on both axes. Individual plots can still
+override the format in their own chart-properties dialog — see
 \ref manual_time_series_plots.
 
 ### Naming
@@ -288,11 +285,16 @@ Leaving a field blank falls back to the default shown as its placeholder.
 
 ### Appearance
 
+The three theme modes are cards, each with a small preview of the window in that
+scheme (System shows light and dark side by side). Click anywhere on a card, or
+use its radio button, to choose it; the chosen card has an accent outline. The
+help text of **High contrast** and **Reduce motion** is shown under each picker.
+
 | Control | What it does |
 |---|---|
-| **System (follow OS appearance)** | Tracks the operating system's light/dark setting live |
-| **Light** | Always light |
-| **Dark** | Always dark |
+| **System** — *Follow OS appearance* | Tracks the operating system's light/dark setting live |
+| **Light** — *Paper and ink* | Always light |
+| **Dark** — *Deep navy* | Always dark |
 | **High contrast** | **Automatic** follows the operating system's increase-contrast setting; **On** or **Off** overrides it |
 | **Reduce motion** | **Automatic** follows the operating system's reduce-motion setting; **On** or **Off** overrides it |
 
@@ -316,7 +318,7 @@ Display**: *Increase contrast*, *Reduce motion*) and Windows (*High contrast*,
 and *Show animations in Windows* turned off). After changing them there, return
 to the application and it updates. On Linux, **Automatic** leaves both off.
 
-\fig{04_preferences_appearance.png, The Appearance page with the System; Light and Dark radio buttons}
+\fig{04_preferences_appearance.png, The Appearance page with the System; Light and Dark theme cards}
 
 ### Keyboard
 

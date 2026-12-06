@@ -223,8 +223,8 @@ applied to infiltration.
 ### Solar radiation and heat transport {#climate_solar}
 
 Heat-specific sources, exchange modules and radiative parameters are edited
-in **Heat Configuration** (**Model → Heat Configuration…**, ribbon **Model ▸ Data
-Objects ▸ Heat**) and documented in \ref manual_water_quality. The shared snow/heat
+in **Heat Configuration** (**Model → Heat Configuration…**, ribbon **Data ▸
+Processes ▸ Heat**) and documented in \ref manual_water_quality. The shared snow/heat
 site, cloud and forcing sources are edited on Climatology's **Radiation** tab.
 **Apply and open shared snow and radiation forcing…** in Heat Configuration applies the
 heat settings and opens that shared editor. The summary here describes the

@@ -349,6 +349,7 @@ HotStartInspectorDialog::HotStartInspectorDialog(EngineSource liveEngine, QWidge
     setWindowTitle(tr("Hot-Start File"));
     setAttribute(Qt::WA_DeleteOnClose);
     resize(820, 560);
+    setObjectName(QStringLiteral("HotStartInspectorDialog")); // DialogLayoutWatcher keeps its size
     m_confirm = [this](const QString &question) {
         return QMessageBox::question(this, windowTitle(), question) == QMessageBox::Yes;
     };

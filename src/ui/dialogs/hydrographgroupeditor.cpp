@@ -8,6 +8,7 @@
  */
 
 #include "ui/dialogs/hydrographgroupeditor.h"
+#include "plot/axisnumberformat.h"
 #include "ui/theme/iconfactory.h"
 #include "ui/theme/themehelpers.h"
 
@@ -1517,10 +1518,11 @@ void HydrographGroupEditor::showPlotStyleMenu(const QPoint &globalPos)
         act->setCheckable(true);
         act->setChecked(m_xAxis && m_xAxis->labelFormat() == kv.second);
         connect(act, &QAction::triggered, this, [this, fmt = kv.second]() {
-            if (m_xAxis)
-                m_xAxis->setLabelFormat(fmt);
-            if (m_yAxis)
-                m_yAxis->setLabelFormat(fmt);
+            // A literal spec: also ends a General axis's follow-up.
+            const openswmmvis::plot::NumberFormat literal{
+                openswmmvis::plot::NumberFormatMode::Custom, 0, fmt};
+            openswmmvis::plot::applyAxisNumberFormat(m_xAxis, literal);
+            openswmmvis::plot::applyAxisNumberFormat(m_yAxis, literal);
         });
     }
 

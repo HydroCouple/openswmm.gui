@@ -129,7 +129,7 @@ so there is no separate **Properties…** entry.
 
 Every non-spatial data category ships a dedicated editor, reached from
 **Add New…**, **Edit…**, a leaf double-click, the Properties panel's
-**Open in …** button, the **Model → Data Objects** menu and the Model ribbon:
+**Open in …** button, the **Model → Data Objects** menu and the Data ribbon tab:
 
 | Category | Editor |
 |---|---|
@@ -184,7 +184,7 @@ The panel header carries:
 | Date-time | Calendar popup formatted `MM/dd/yyyy HH:mm` | Seconds are preserved even though the format omits them |
 | **Data-object reference** | Combo of what is actually defined plus a **…** button | e.g. rain gage; subcatchment outlet; pump curve; outfall tidal curve; inlet design; aquifer. The **…** opens that family's editor and the combo repopulates when it closes |
 | **Compound** | Cell shows a summary and a button opening a dialog | Inflows; DWF; RDII; treatment; cross-section; inlet usage; land use; LID usage; loadings; groundwater; initial quality; user flags |
-| Culvert code | Dedicated combo | Inline on the conduit; no longer a dialog page |
+| Culvert code | Summary + **Edit…** opening the culvert code chooser | Every HDS-5 code drawn, the ones that suit the conduit's barrel marked; see \ref manual_hydraulics |
 | Read-only | Grayed value | Derived values (crown elevation; full volume; degree) and the post-run statistics |
 
 Reference rows are **closed pickers**: you choose from what exists rather than
@@ -259,13 +259,13 @@ Opened from a link's **Cross-Section** or **Inlets** row.
 
 | Page | Writes | What the page holds |
 |---|---|---|
-| **Cross-Section** | `[XSECTIONS]` | Shape combo covering the full SWMM shape set, geom1–geom4 spin boxes shown or hidden per shape, barrels, and a live section preview that tracks typing before a value is committed. `IRREGULAR` swaps geom1 for a transect picker and `STREET` for a street picker; both **…** buttons open the matching editor |
+| **Cross-Section** | `[XSECTIONS]` | Shape gallery covering the full SWMM shape set, geom1–geom4 spin boxes shown or hidden per shape, barrels, and a live section preview that tracks typing before a value is committed. `IRREGULAR` swaps geom1 for a transect picker and `STREET` for a street picker; both **…** buttons open the matching editor |
 | **Inlets** | `[INLET_USAGE]` | The conduit's usage row — inlet design, capture node, number of inlets, percent clogged, flow restriction, local depression height and width, placement. Commits as one undoable operation, the same one an inlet junction's property rows push |
 
-The culvert code moved out of this dialog: it is an inline combo on the
-conduit's own property row.
+The culvert code moved out of this dialog: it has its own row on the conduit,
+whose **Edit…** opens the culvert code chooser (\ref manual_hydraulics).
 
-\fig{10_link_xsection_editor.png, The cross-section page with a live preview of an arch section}
+\fig{10_link_xsection_editor.png, The cross-section page with a live preview of a trapezoidal section}
 
 #### Subcatchment compound editor
 

@@ -12,7 +12,8 @@ feature layer as SWMM objects.
 
 ## Where to find it
 
-Everything lives on the **Model** menu and the **Model** ribbon tab.
+Everything lives on the **Model** menu and the **Model** ribbon tab; Text Layers and
+Import Feature Layer are on the **Data** tab.
 
 | Command | Menu | Ribbon group |
 |---|---|---|
@@ -27,8 +28,8 @@ Everything lives on the **Model** menu and the **Model** ribbon tab.
 | **Pump** / **Orifice** / **Weir** / **Outlet** | **Model → Add Link → …** | Model ▸ Links |
 | **Subcatchment** | **Model → Add Subcatchment** | Model ▸ Subcatchments |
 | **Rain Gage** | **Model → Add Rain Gauge** | Model ▸ Rain Gages |
-| **Text Layers** | **Model → Text Layers** | Model ▸ Annotation |
-| **Import Feature Layer…** | **Model → Import Feature Layer…** | Model ▸ Setup |
+| **Text Layers** | **Model → Text Layers** | Data ▸ Setup |
+| **Import Feature Layer…** | **Model → Import Feature Layer…** | Data ▸ Setup |
 | **Assign Rain Gages…** | **Model → Assign Rain Gages…** | Model ▸ Tools |
 | **Undo** / **Redo** | **Edit → Undo / Redo** | Home ▸ History |
 

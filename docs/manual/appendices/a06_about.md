@@ -149,13 +149,17 @@ the application resources:
 
 | Resource | URL |
 |---|---|
-| Report an Issue | https://github.com/HydroCouple/openswmm.engine/issues |
+| Report an Engine Issue | https://github.com/HydroCouple/openswmm.engine/issues |
+| Report a GUI Issue | https://github.com/HydroCouple/openswmm.gui/issues |
+| Email Support | support@hydrocouple.org |
 | Engine repository | https://github.com/HydroCouple/openswmm.engine |
 | GUI repository | https://github.com/HydroCouple/openswmm.gui |
 | Engine API reference | https://www.hydrocouple.org/openswmm.engine |
+| GUI reference | https://www.hydrocouple.org/openswmm.gui/ |
 | User manuals | https://www.hydrocouple.org/openswmm.engine/d3/dae/manuals.html |
 
-The first four are also on the Welcome page's *Learn SWMM* panel.
+The two Report links, Email Support and both references are also on the Welcome
+page's **Learn SWMM** links, with the User Manual.
 
 ## Tips and gotchas
 
@@ -165,7 +169,7 @@ The first four are also on the Welcome page's *Learn SWMM* panel.
 - The **Copy environment** block is deliberately plain text and diff-friendly.
   Paste it verbatim rather than retyping it.
 - Two GUI network layers send a user-agent string naming a repository URL that
-  is not the canonical one. Report issues to the address in the table above.
+  is not the canonical one. Report issues to the addresses in the table above.
 
 ## Related
 

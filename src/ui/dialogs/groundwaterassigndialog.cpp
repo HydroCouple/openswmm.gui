@@ -562,6 +562,7 @@ GroundwaterAssignDialog::GroundwaterAssignDialog(SWMMModelLayer *model, SWMM2DMe
     setWindowTitle(tr("Assign spatial values"));
     setWindowModality(Qt::NonModal);
     resize(780, 790);
+    setObjectName(QStringLiteral("GroundwaterAssignDialog")); // DialogLayoutWatcher keeps its size
     m_engine = model ? model->engine() : nullptr;
     m_length = units ? units->lengthLabel() : tr("project length");
     m_rate = units ? (units->isSI() ? tr("mm/hr") : tr("in/hr")) : tr("project rate");

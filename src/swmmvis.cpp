@@ -18,10 +18,11 @@
  * @copyright Copyright (c) 2026 Caleb Buahin. All rights reserved.
  */
 
-#include <QCommandLinkButton>
 #include <QHBoxLayout>
+#include <QPushButton>
 #include <QCheckBox>
 #include <QFont>
+#include <QFontDatabase>
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QFormLayout>
@@ -121,6 +122,7 @@
 #include "ui/theme/iconfactory.h"
 #include "ui/theme/themehelpers.h"
 #include "ui/util/figurecapture.h"
+#include "ui/widgets/welcomepage.h"
 #include "io/gdaldrivers.h"
 #include "ui/dialogs/sublayerselectiondialog.h"
 #include <QScreen>
@@ -219,6 +221,7 @@
 #include "plot/comparisonplotmodel.h"
 #include "ui/dialogs/addbasemapdialog.h"
 #include "ui/widgets/legendoverlay.h"
+#include "ui/models/maptoolsmodel.h"
 #include "ui/widgets/maptoolsoverlay.h"
 #include "ui/widgets/playbackstrip.h"
 #include "ui/dialogs/selectbylocationdialog.h"
@@ -310,9 +313,6 @@
 #include <QFile>
 #include <QStandardPaths>
 #include <QUrl>
-#include <QCommandLinkButton>
-#include <QMap> // Welcome-page example grouping by manifest category
-#include <QScrollArea>
 #include <QSignalBlocker>
 #include <QValidator>
 #include <QRegularExpression>
@@ -938,16 +938,19 @@ public:
 
 void SWMMVis::initializeWelcomeScreen()
 {
-    clearPreviousWelcomeScreenElements();
-
     // Theme-track the MDI backdrop and give the welcome tab an opaque
     // background, so the model sub-window Qt leaves restored in the viewport
     // cannot show through it. See mdiworkspacechrome.h.
     openswmmvis::ui::installMdiWorkspaceChrome(ui->mdiAreaCentral, ui->welcomeWidget);
 
     // Force the MDI's internal tab bar to render close-X on the RIGHT
-    // (macOS defaults to LEFT via the native style hint).
-    if (auto *tabBar = ui->mdiAreaCentral->findChild<QTabBar *>()) {
+    // (macOS defaults to LEFT via the native style hint). The application style (ChromeStyle
+    // over Fusion, installed before this window is built) already puts it on the right; only a
+    // style that does not gets the proxy, which must never wrap the application style itself
+    // (QProxyStyle takes ownership of its base).
+    auto *tabBar = ui->mdiAreaCentral->findChild<QTabBar *>();
+    if (tabBar && tabBar->style()->styleHint(QStyle::SH_TabBar_CloseButtonPosition, nullptr,
+                                             tabBar) != QTabBar::RightSide) {
         tabBar->setStyle(new TabCloseRightStyle(tabBar->style()));
         // Tabs that already exist (the welcome tab is added during
         // setupUi, before this style swap) carry their close button in
@@ -982,18 +985,28 @@ void SWMMVis::initializeWelcomeScreen()
         sub->setWindowTitle(tr("Welcome"));
     }
 
-    // Wire welcome buttons
-    connect(ui->commandLinkButtonNew, &QCommandLinkButton::clicked, this, &SWMMVis::onNewProject);
-    connect(ui->commandLinkButtonOpen, &QCommandLinkButton::clicked, this,
-            [this] { onOpenProject(); });
-    connect(ui->commandLinkButtonClearRecentFiles, &QCommandLinkButton::clicked, this,
+    // The page is a view (ui/widgets/welcomepage.h); this window stays its controller and feeds
+    // it the same data, wiring its requests to the same handlers.
+    using openswmmvis::ui::WelcomePage;
+    namespace ex = openswmmvis::project::examples;
+    mWelcomePage = new WelcomePage(ui->welcomeWidget);
+    ui->welcomeWidget->layout()->addWidget(mWelcomePage);
+    connect(mWelcomePage, &WelcomePage::newProjectRequested, this, &SWMMVis::onNewProject);
+    connect(mWelcomePage, &WelcomePage::openRequested, this, [this] { onOpenProject(); });
+    connect(mWelcomePage, &WelcomePage::recentFileRequested, this,
+            [this](const QString &path) { onOpenProject(path); });
+    connect(mWelcomePage, &WelcomePage::clearRecentFilesRequested, this,
             &SWMMVis::onClearRecentFiles);
+    connect(mWelcomePage, &WelcomePage::exampleRequested, this,
+            [this](const ex::ExampleInfo &info) { openExampleCopy(info); });
+    connect(mWelcomePage, &WelcomePage::linkRequested, this,
+            [](const QUrl &url) { QDesktopServices::openUrl(url); });
 
     // Persist "show welcome on startup" toggle and honor it at launch.
     mShowWelcomeScreenOnStartUp =
         mSettings.value(QStringLiteral("SWMMVis::ShowWelcomeOnStartup"), true).toBool();
-    ui->checkBoxShowWelcomeOnStartUp->setChecked(mShowWelcomeScreenOnStartUp);
-    connect(ui->checkBoxShowWelcomeOnStartUp, &QCheckBox::toggled, this, [this](bool on) {
+    mWelcomePage->setShowOnStartup(mShowWelcomeScreenOnStartUp);
+    connect(mWelcomePage, &WelcomePage::showOnStartupToggled, this, [this](bool on) {
         mShowWelcomeScreenOnStartUp = on;
         mSettings.setValue(QStringLiteral("SWMMVis::ShowWelcomeOnStartup"), on);
     });
@@ -1004,128 +1017,29 @@ void SWMMVis::initializeWelcomeScreen()
         }
     }
 
-    // Populate Learn SWMM links
-    if (auto *frame = ui->frameLearnSWMM) {
-        auto *layout = new QVBoxLayout(frame);
-        layout->setContentsMargins(6, 6, 6, 6);
-        layout->setSpacing(2);
-        struct Link {
-            const char *text;
-            QString url;
-        };
-        const Link links[] = {
-            {"User Manual", userManualUrl()},
-            {"GUI Reference", QString::fromUtf8(kGuiDocsUrl)},
-            {"Engine API Reference", QStringLiteral("https://www.hydrocouple.org/openswmm.engine")},
-            {"Report an Issue",
-             QStringLiteral("https://github.com/HydroCouple/openswmm.engine/issues")},
-        };
-        for (const auto &lk : links) {
-            auto *btn = new QCommandLinkButton(tr(lk.text), frame);
-            btn->setIcon(QIcon(QStringLiteral(":/swmmvis/Help")));
-            const QString url = lk.url;
-            connect(btn, &QCommandLinkButton::clicked, this,
-                    [url] { QDesktopServices::openUrl(QUrl(url)); });
-            layout->addWidget(btn);
-        }
-        layout->addStretch(1);
-    }
+    // Learn SWMM links
+    mWelcomePage->setLearnLinks({
+        {tr("User Manual"), QUrl(userManualUrl())},
+        {tr("GUI Reference"), QUrl(QString::fromUtf8(kGuiDocsUrl))},
+        {tr("Engine API Reference"),
+         QUrl(QStringLiteral("https://www.hydrocouple.org/openswmm.engine"))},
+        {tr("Report an Engine Issue"),
+         QUrl(QStringLiteral("https://github.com/HydroCouple/openswmm.engine/issues"))},
+        {tr("Report a GUI Issue"),
+         QUrl(QStringLiteral("https://github.com/HydroCouple/openswmm.gui/issues"))},
+        {tr("Email Support"), QUrl(QStringLiteral("mailto:support@hydrocouple.org"))},
+    });
 
-    // Populate Example Projects. The seeder mirrors the read-only install
-    // payload into the per-user data dir at startup (see
-    // SWMMVisApplication's ctor) and hands back whichever dir to scan;
-    // discovery understands both directory-per-example bundles (with an
-    // optional example.json manifest) and legacy flat .inp files. Every
-    // click routes through openExampleCopy() — the baseline is never
-    // opened in place.
-    //
-    // Examples are grouped by their manifest "category" under collapsible
-    // headers inside a scroll area: the bundled set outgrew a flat list once
-    // the SWASHES analytical-verification cases shipped. The uncategorized
-    // group (manifest without "category", and every legacy flat .inp) leads
-    // and starts expanded; named categories follow alphabetically, collapsed.
-    if (auto *frame = ui->frameExampleProjects) {
-        auto *frameLayout = new QVBoxLayout(frame);
-        frameLayout->setContentsMargins(0, 0, 0, 0);
-
-        auto *area = new QScrollArea(frame);
-        area->setWidgetResizable(true);
-        area->setFrameShape(QFrame::NoFrame);
-        area->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-        frameLayout->addWidget(area);
-
-        auto *content = new QWidget(area);
-        auto *layout = new QVBoxLayout(content);
-        layout->setContentsMargins(6, 6, 6, 6);
-        layout->setSpacing(2);
-        area->setWidget(content);
-
-        namespace ex = openswmmvis::project::examples;
-        const QString examplesDir =
-            ex::preferredExamplesDir(QCoreApplication::applicationVersion());
-        const QVector<ex::ExampleInfo> found = ex::discoverExamples(examplesDir);
-
-        if (found.isEmpty()) {
-            auto *label = new QLabel(tr("(No bundled examples found.)"), content);
-            label->setStyleSheet(openswmmvis::ui::theme::hintStyle());
-            layout->addWidget(label);
-        } else {
-            // Group in discovery order (directory name) so entries keep the
-            // ordering the flat list had; QMap gives the alphabetical
-            // category order, with the empty default category sorting first.
-            QMap<QString, QVector<ex::ExampleInfo>> byCategory;
-            for (const ex::ExampleInfo &info : found)
-                byCategory[info.category].append(info);
-
-            bool firstGroup = true;
-            for (auto it = byCategory.cbegin(); it != byCategory.cend(); ++it) {
-                const bool isDefault = it.key().isEmpty();
-                const QString title = isDefault ? tr("Getting Started") : it.key();
-
-                auto *group = new QWidget(content);
-                auto *groupLayout = new QVBoxLayout(group);
-                groupLayout->setContentsMargins(0, 0, 0, 0);
-                groupLayout->setSpacing(2);
-
-                auto *header = new QToolButton(content);
-                header->setText(tr("%1 (%2)").arg(title).arg(it.value().size()));
-                header->setCheckable(true);
-                header->setChecked(firstGroup);
-                header->setAutoRaise(true);
-                header->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
-                // Bold via the font, not a stylesheet: any stylesheet on a
-                // QToolButton routes it through QStyleSheetStyle, which can
-                // drop the native arrow indicator set below.
-                QFont headerFont = header->font();
-                headerFont.setBold(true);
-                header->setFont(headerFont);
-                header->setArrowType(firstGroup ? Qt::DownArrow : Qt::RightArrow);
-                connect(header, &QToolButton::toggled, group, [header, group](bool on) {
-                    header->setArrowType(on ? Qt::DownArrow : Qt::RightArrow);
-                    group->setVisible(on);
-                });
-                group->setVisible(firstGroup);
-                firstGroup = false;
-
-                // AlignLeft so the header hugs its text instead of centering
-                // across the panel width the way a stretched button would.
-                layout->addWidget(header, 0, Qt::AlignLeft);
-                layout->addWidget(group);
-
-                for (const ex::ExampleInfo &info : it.value()) {
-                    auto *btn = new QCommandLinkButton(info.displayName, group);
-                    btn->setDescription(info.description.isEmpty()
-                                            ? tr("Copy to a folder you choose, then open")
-                                            : info.description);
-                    btn->setIcon(QIcon(QStringLiteral(":/swmmvis/Open")));
-                    connect(btn, &QCommandLinkButton::clicked, this,
-                            [this, info] { openExampleCopy(info); });
-                    groupLayout->addWidget(btn);
-                }
-            }
-        }
-        layout->addStretch(1);
-    }
+    // Example Projects. The seeder mirrors the read-only install payload into
+    // the per-user data dir at startup (see SWMMVisApplication's ctor) and
+    // hands back whichever dir to scan; discovery understands both
+    // directory-per-example bundles (with an optional example.json manifest)
+    // and legacy flat .inp files. Every click routes through openExampleCopy()
+    // — the baseline is never opened in place. The page groups them by the
+    // manifest "category" under collapsible headers (the uncategorized group
+    // leads, expanded; named categories follow alphabetically, collapsed).
+    mWelcomePage->setExamples(
+        ex::discoverExamples(ex::preferredExamplesDir(QCoreApplication::applicationVersion())));
 }
 
 void SWMMVis::openExampleCopy(const openswmmvis::project::examples::ExampleInfo &info)
@@ -1289,7 +1203,8 @@ void SWMMVis::initializeTerrainToolBar()
     // checkable, and its objectName matches SWMMVisProjectWindow::toolActionKeys()
     // so the canvas active-tool sync keeps it checked/unchecked in step.
     auto *actTerrainProfile =
-        new QAction(QIcon(QStringLiteral(":/swmmvis/Profile")), QString(), mTerrainToolbar);
+        new QAction(openswmmvis::ui::IconFactory::icon(QStringLiteral("TerrainProfile")), QString(),
+                    mTerrainToolbar);
     actTerrainProfile->setObjectName(QStringLiteral("actionTerrainProfile"));
     actTerrainProfile->setCheckable(true);
     actTerrainProfile->setToolTip(
@@ -1993,14 +1908,20 @@ void SWMMVis::initializeAnalysisLayerCombos()
 
     // Iteration 4: the 1D and 2D selector rows stack vertically inside one
     // wrapper widget so each combo gets the full group width instead of
-    // sharing one row — long run names stay readable.
+    // sharing one row — long run names stay readable. Interface
+    // modernization V3: two 34 px rows, the labels hint-colored in a 74 px
+    // column (design spec, inline editors).
     auto *stack = new QWidget(this);
     auto *grid = new QGridLayout(stack);
-    grid->setContentsMargins(6, 0, 4, 0);
-    grid->setHorizontalSpacing(4);
-    grid->setVerticalSpacing(2);
+    grid->setContentsMargins(0, 0, 0, 0);
+    grid->setHorizontalSpacing(8);
+    grid->setVerticalSpacing(4);
+    grid->setRowMinimumHeight(0, openswmmvis::ui::kRibbonStackRowHeight);
+    grid->setRowMinimumHeight(1, openswmmvis::ui::kRibbonStackRowHeight);
 
-    mLabelActiveResults1D = new QLabel(tr("1D results:"), stack);
+    mLabelActiveResults1D = new QLabel(tr("1D results"), stack);
+    mLabelActiveResults1D->setForegroundRole(QPalette::Mid); // hint token
+    mLabelActiveResults1D->setMinimumWidth(74);
     mComboActiveResults1D = new QComboBox(stack);
     mComboActiveResults1D->setMinimumWidth(260);
     mComboActiveResults1D->setToolTip(
@@ -2010,7 +1931,9 @@ void SWMMVis::initializeAnalysisLayerCombos()
     grid->addWidget(mLabelActiveResults1D, 0, 0);
     grid->addWidget(mComboActiveResults1D, 0, 1);
 
-    mLabelActiveResults2D = new QLabel(tr("2D results:"), stack);
+    mLabelActiveResults2D = new QLabel(tr("2D results"), stack);
+    mLabelActiveResults2D->setForegroundRole(QPalette::Mid); // hint token
+    mLabelActiveResults2D->setMinimumWidth(74);
     mComboActiveResults2D = new QComboBox(stack);
     mComboActiveResults2D->setMinimumWidth(260);
     mComboActiveResults2D->setToolTip(
@@ -2768,19 +2691,26 @@ void SWMMVis::initializeStatusBar()
 {
     /**
      * @brief Append a status-bar-owned sunken vertical separator. Takes no arguments and returns
-     * no
-     * value; called during one-time status UI construction.
+     * the separator; called during one-time status UI construction.
      */
     auto addSep = [this]() {
         QFrame *sep = new QFrame(ui->statusBar);
         sep->setFrameShape(QFrame::VLine);
         sep->setFrameShadow(QFrame::Sunken);
         ui->statusBar->addPermanentWidget(sep);
+        return sep;
     };
 
+    // Interface modernization V2c (spec §3, Status bar): text slightly smaller than body (11.5 of
+    // 12.5); short captions without colons; the combo boxes are chips (ChromeStyle draws them).
+    QFont barFont = ui->statusBar->font();
+    barFont.setPointSizeF(barFont.pointSizeF() * 11.5 / 12.5);
+    ui->statusBar->setFont(barFont);
+
     // Engine version — first permanent widget so it appears leftmost on the right side.
-    ui->statusBar->addPermanentWidget(new QLabel("Engine:", ui->statusBar));
+    ui->statusBar->addPermanentWidget(new QLabel(tr("Engine"), ui->statusBar));
     mComboBoxEngineVersion = new QComboBox(ui->statusBar);
+    mComboBoxEngineVersion->setProperty("chromeChip", true);
     mComboBoxEngineVersion->setAccessibleName(tr("Engine version"));
     mComboBoxEngineVersion->addItem(tr("SWMMVis %1").arg(QLatin1String(SWMM_VERSION_FULL)),
                                     QLatin1String(SWMM_VERSION));
@@ -2805,8 +2735,9 @@ void SWMMVis::initializeStatusBar()
     addSep();
 
     // Flow units
-    ui->statusBar->addPermanentWidget(new QLabel("Flow Units:", ui->statusBar));
+    ui->statusBar->addPermanentWidget(new QLabel(tr("Flow units"), ui->statusBar));
     mComboBoxFlowUnits = new QComboBox(ui->statusBar);
+    mComboBoxFlowUnits->setProperty("chromeChip", true);
     mComboBoxFlowUnits->setAccessibleName(tr("Flow units"));
     mComboBoxFlowUnits->addItem("CFS", static_cast<int>(swmm_CFS));
     mComboBoxFlowUnits->addItem("GPM", static_cast<int>(swmm_GPM));
@@ -2847,7 +2778,10 @@ void SWMMVis::initializeStatusBar()
     mProgressBar->setMaximumWidth(100);
     mProgressBar->setVisible(false);
     ui->statusBar->addPermanentWidget(mProgressBar);
-    addSep();
+    // Shown with the bar only (applyProgressBarState), so an idle bar leaves one rule, not two.
+    QFrame *progressSep = addSep();
+    progressSep->setObjectName(QStringLiteral("statusBarProgressSeparator"));
+    progressSep->setVisible(false);
 
     // Offset mode (LINK_OFFSETS option). Disabled until a project is active;
     // toggling rebinds via activeProjectWindow().
@@ -2855,16 +2789,14 @@ void SWMMVis::initializeStatusBar()
     // (knob right) for ELEVATION, matching isElevationOffsetMode, so the
     // label on each side names the position the knob sits at. DEPTH is the
     // SWMM default (legacy DefOptions) and is the unchecked/left position.
-    // The flanking labels are static and the active side is bolded via
-    // updateOffsetModeLabels().
-    ui->statusBar->addPermanentWidget(new QLabel("Offset Mode:", ui->statusBar));
+    // The flanking labels are static and the active side reads as the value
+    // via updateOffsetModeLabels(). The switch is the token toggle (ChromeStyle).
+    ui->statusBar->addPermanentWidget(new QLabel(tr("Offsets"), ui->statusBar));
     mLabelOffsetDepth = new QLabel("Depth", ui->statusBar);
     ui->statusBar->addPermanentWidget(mLabelOffsetDepth);
     mCheckBoxLevelOffsetMode = new QCheckBox(ui->statusBar);
     mCheckBoxLevelOffsetMode->setAccessibleName(tr("Link offset mode"));
-    mCheckBoxLevelOffsetMode->setStyleSheet(
-        "QCheckBox::indicator:checked   {image: url(:/swmmvis/ToggleOn);}"
-        "QCheckBox::indicator:unchecked {image: url(:/swmmvis/ToggleOff);}");
+    mCheckBoxLevelOffsetMode->setProperty("chromeToggle", true);
     mCheckBoxLevelOffsetMode->setEnabled(false);
     connect(mCheckBoxLevelOffsetMode, &QCheckBox::toggled, this, [this](bool on) {
         auto *pw = activeProjectWindow();
@@ -2911,12 +2843,16 @@ void SWMMVis::initializeStatusBar()
     // Coordinates — wide enough for "12345678.1234, 3456789.6543  Z: 1234.567 ft"
     // even when the other permanent widgets squeeze the bar (120 px used
     // to clip the Z suffix entirely).
-    ui->statusBar->addPermanentWidget(new QLabel("Coordinates:", ui->statusBar));
+    ui->statusBar->addPermanentWidget(new QLabel(tr("Coordinates"), ui->statusBar));
     mLineEditCoordinates = new QLineEdit("0,0", ui->statusBar);
     mLineEditCoordinates->setAccessibleName(tr("Cursor coordinates"));
+    QFont figures = QFontDatabase::systemFont(QFontDatabase::FixedFont);
+    figures.setPointSizeF(barFont.pointSizeF()); // values in fixed-width figures
+    mLineEditCoordinates->setFont(figures);
     mLineEditCoordinates->setReadOnly(true);
     mLineEditCoordinates->setMinimumWidth(320);
-    mLineEditCoordinates->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+    // Not Expanding: without a box, spare width would read as a gap before "Scale".
+    mLineEditCoordinates->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed);
     ui->statusBar->addPermanentWidget(mLineEditCoordinates);
     addSep();
 
@@ -2924,8 +2860,9 @@ void SWMMVis::initializeStatusBar()
     // bidirectionally in onActiveSubWindowChanged() once an active canvas
     // exists: typing/picking calls MapCanvas::setScaleDenominator(); the
     // canvas's scaleChanged() signal repopulates the edit text.
-    ui->statusBar->addPermanentWidget(new QLabel("Map Scale:", ui->statusBar));
+    ui->statusBar->addPermanentWidget(new QLabel(tr("Scale"), ui->statusBar));
     mComboBoxMapScale = new QComboBox(ui->statusBar);
+    mComboBoxMapScale->setProperty("chromeChip", true);
     mComboBoxMapScale->setAccessibleName(tr("Map scale"));
     mComboBoxMapScale->setEditable(true);
     mComboBoxMapScale->setInsertPolicy(QComboBox::NoInsert);
@@ -2948,34 +2885,42 @@ void SWMMVis::initializeStatusBar()
     ui->statusBar->addPermanentWidget(mComboBoxMapScale);
     addSep();
 
-    // CRS button
-    ui->statusBar->addPermanentWidget(new QLabel("Coordinate Reference System:", ui->statusBar));
+    // CRS button: a chip with no caption; its name and tooltip say what it is.
     mToolButtonCoordinateReferenceSystem = new QToolButton(ui->statusBar);
     mToolButtonCoordinateReferenceSystem->setObjectName(QStringLiteral("statusBarCrsButton"));
-    mToolButtonCoordinateReferenceSystem->setIcon(QIcon(":/swmmvis/Globe"));
+    mToolButtonCoordinateReferenceSystem->setAccessibleName(tr("Coordinate reference system"));
+    mToolButtonCoordinateReferenceSystem->setToolTip(
+        tr("Project coordinate reference system. Click to change it."));
+    // On the ink bar the globe is one tone, the white of the bar's values (plan section 4.5).
+    mToolButtonCoordinateReferenceSystem->setIcon(openswmmvis::ui::IconFactory::icon(
+        QStringLiteral("Globe"), openswmmvis::ui::IconFactory::Surface::Bar));
     mToolButtonCoordinateReferenceSystem->setText(QStringLiteral("EPSG:4326"));
     mToolButtonCoordinateReferenceSystem->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
     connect(mToolButtonCoordinateReferenceSystem, &QToolButton::clicked, this,
             &SWMMVis::onCRSButtonClicked);
     ui->statusBar->addPermanentWidget(mToolButtonCoordinateReferenceSystem);
+    updateOffsetModeLabels(false); // DEPTH until a project says otherwise
 }
 
 void SWMMVis::updateOffsetModeLabels(bool elevation)
 {
-    if (mLabelOffsetElevation) {
-        QFont f = mLabelOffsetElevation->font();
-        f.setBold(elevation);
-        mLabelOffsetElevation->setFont(f);
-    }
-    if (mLabelOffsetDepth) {
-        QFont f = mLabelOffsetDepth->font();
-        f.setBold(!elevation);
-        mLabelOffsetDepth->setFont(f);
-    }
+    // The active side carries chromeValue (white, semibold on the ink bar); re-polish so the
+    // stylesheet reads the changed property.
+    const auto mark = [](QLabel *label, bool active) {
+        if (!label)
+            return;
+        label->setProperty("chromeValue", active);
+        label->style()->unpolish(label);
+        label->style()->polish(label);
+    };
+    mark(mLabelOffsetElevation, elevation);
+    mark(mLabelOffsetDepth, !elevation);
 }
 
 void SWMMVis::initializeDockWidgets()
 {
+    // Tabs of tabified docks sit above the panel (interface modernization D7).
+    setTabPosition(Qt::AllDockWidgetAreas, QTabWidget::North);
     initializeLayersDockWidget();
     initializeObjectBrowserDockWidget();
     initializePropertiesPanelDockWidget();
@@ -5188,8 +5133,9 @@ void SWMMVis::initializeMenus()
     // no other entry point, so the flows have diverged again.
     connect(ui->actionAddVectorData, &QAction::triggered, this, &SWMMVis::onAddVectorLayer);
     connect(ui->actionAddRasterData, &QAction::triggered, this, &SWMMVis::onAddRasterLayer);
-    auto *addTimeSeries = new QAction(QIcon(QStringLiteral(":/swmmvis/AddTimeSeries")),
-                                      tr("Time-series layer…"), this);
+    auto *addTimeSeries =
+        new QAction(openswmmvis::ui::IconFactory::icon(QStringLiteral("AddTimeSeries")),
+                    tr("Time-series layer…"), this);
     addTimeSeries->setObjectName(QStringLiteral("actionAddTimeSeriesLayer"));
     ui->menuImport->insertAction(ui->actionAddRasterData, addTimeSeries);
     connect(addTimeSeries, &QAction::triggered, this, &SWMMVis::onAddTimeSeriesLayer);
@@ -5365,8 +5311,9 @@ void SWMMVis::initializeMenus()
     // Model → Set Project CRS… (added programmatically; menu IA P5 moved
     // it from Tools next to the other model-scoped entries).
     if (ui->menuModel) {
-        auto *actSetCRS = ui->menuModel->addAction(QIcon(QStringLiteral(":/swmmvis/Globe")),
-                                                   tr("Set Project CRS…"));
+        auto *actSetCRS = ui->menuModel->addAction(
+            openswmmvis::ui::IconFactory::icon(QStringLiteral("ProjectCRS")),
+            tr("Set Project CRS…"));
         actSetCRS->setObjectName(QStringLiteral("actionSetProjectCRS")); // catalog key
         actSetCRS->setToolTip(tr("Choose or change the project's coordinate reference system"));
         connect(actSetCRS, &QAction::triggered, this, &SWMMVis::onCRSButtonClicked);
@@ -6039,25 +5986,6 @@ void SWMMVis::saveSettings()
     mSettings.setValue("SWMMVis::Geometry", geometry());
     mSettings.setValue("SWMMVis::RecentFiles", mRecentFiles);
     mSettings.endGroup();
-}
-
-void SWMMVis::clearPreviousWelcomeScreenElements()
-{
-    // The .ui authors a QWidget viewport ("widgetContentsRecentFiles") with
-    // a QVBoxLayout and a trailing stretch inside scrollAreaRecentFiles, so
-    // all we need here is to strip any previously-generated recent-file
-    // buttons. onRecentFilesSizeChanged re-populates the layout from
-    // mRecentFiles and re-appends the trailing stretch.
-    if (auto *area = ui->frameRecentFiles->findChild<QScrollArea *>()) {
-        if (QWidget *content = area->widget(); content && content->layout()) {
-            QLayout *lay = content->layout();
-            while (QLayoutItem *item = lay->takeAt(0)) {
-                if (QWidget *w = item->widget())
-                    w->deleteLater();
-                delete item;
-            }
-        }
-    }
 }
 
 // ── Close event ───────────────────────────────────────────────────────────
@@ -8231,14 +8159,19 @@ void SWMMVis::onActiveSubWindowChanged(QMdiSubWindow *window)
                         act->setChecked(false);
                     }
                 }
+                QAction *current = nullptr;
                 if (tool) {
                     const QString name = keys.value(tool);
                     if (!name.isEmpty())
                         if (auto *act = findChild<QAction *>(name)) {
                             QSignalBlocker b(act);
                             act->setChecked(true);
+                            current = act;
                         }
                 }
+                // The blocked signals do not reach the map tool wheel's hub: tell it here.
+                if (mMapTools)
+                    mMapTools->setCurrentTool(current);
             });
 
     // Sync immediately to the current active tool of the newly focused window.
@@ -8251,14 +8184,18 @@ void SWMMVis::onActiveSubWindowChanged(QMdiSubWindow *window)
                 QSignalBlocker b(act);
                 act->setChecked(false);
             }
+        QAction *current = nullptr;
         if (OpenSWMMVisMapTool *cur = pw->canvas()->activeTool()) {
             const QString name = keys.value(cur);
             if (!name.isEmpty())
                 if (auto *act = findChild<QAction *>(name)) {
                     QSignalBlocker b(act);
                     act->setChecked(true);
+                    current = act;
                 }
         }
+        if (mMapTools)
+            mMapTools->setCurrentTool(current);
     }
 
     // Rebind the UnitSystem facade. The facade re-emits unitsChanged on
@@ -8922,8 +8859,6 @@ void SWMMVis::onRecentFilesSizeChanged()
     ui->menuOpenRecent->clear();
     const bool hasFiles = !mRecentFiles.isEmpty();
     ui->menuOpenRecent->setEnabled(hasFiles);
-    if (ui->commandLinkButtonClearRecentFiles)
-        ui->commandLinkButtonClearRecentFiles->setEnabled(hasFiles);
 
     // Menu entries — label is the short file name for readability, full path
     // lives on the tooltip + the action's data() payload that the dispatcher
@@ -8943,8 +8878,9 @@ void SWMMVis::onRecentFilesSizeChanged()
     // to onClearRecentFiles.
     if (hasFiles) {
         ui->menuOpenRecent->addSeparator();
-        QAction *clearAct = new QAction(QIcon(QStringLiteral(":/swmmvis/Clear")),
-                                        tr("Clear Recent Files"), ui->menuOpenRecent);
+        QAction *clearAct =
+            new QAction(openswmmvis::ui::IconFactory::icon(QStringLiteral("ClearRecent")),
+                        tr("Clear Recent Files"), ui->menuOpenRecent);
         clearAct->setToolTip(tr("Remove all entries from the recent files list"));
         // Empty data so the menu-level onOpenRecentFile handler skips it
         // (it tries to open whatever is in action->data().toString()).
@@ -8952,57 +8888,9 @@ void SWMMVis::onRecentFilesSizeChanged()
         ui->menuOpenRecent->addAction(clearAct);
     }
 
-    // Visual separator above the welcome page's Clear Recent Files button.
-    // Only valid while the welcome screen is still alive.
-    if (ui->welcomeWidget) {
-        if (auto *clearBtn = ui->commandLinkButtonClearRecentFiles) {
-            if (auto *parentLay = qobject_cast<QVBoxLayout *>(
-                    clearBtn->parentWidget() ? clearBtn->parentWidget()->layout() : nullptr)) {
-                // Skip if a separator already exists (re-init safety).
-                const int clearIdx = parentLay->indexOf(clearBtn);
-                const QLayoutItem *prevItem =
-                    clearIdx > 0 ? parentLay->itemAt(clearIdx - 1) : nullptr;
-                const auto *prevFrame =
-                    prevItem ? qobject_cast<QFrame *>(prevItem->widget()) : nullptr;
-                const bool alreadyHasSeparator =
-                    prevFrame && prevFrame->frameShape() == QFrame::HLine;
-                if (!alreadyHasSeparator && clearIdx >= 0) {
-                    auto *sep = new QFrame(clearBtn->parentWidget());
-                    sep->setFrameShape(QFrame::HLine);
-                    sep->setFrameShadow(QFrame::Sunken);
-                    parentLay->insertWidget(clearIdx, sep);
-                }
-            }
-        }
-    }
-
-    // Welcome panel — replace existing buttons with current list (only
-    // while the welcome screen is still alive).
-    if (ui->frameRecentFiles) {
-        if (auto *area = ui->frameRecentFiles->findChild<QScrollArea *>()) {
-            QWidget *content = area->widget();
-            if (content && content->layout()) {
-                // Remove all children except a trailing stretch
-                QLayout *lay = content->layout();
-                while (QLayoutItem *item = lay->takeAt(0)) {
-                    if (QWidget *w = item->widget())
-                        w->deleteLater();
-                    delete item;
-                }
-                for (const QString &path : mRecentFiles) {
-                    QFileInfo fi(path);
-                    auto *btn = new QCommandLinkButton(fi.fileName(), content);
-                    btn->setDescription(fi.absolutePath());
-                    btn->setIcon(QIcon(QStringLiteral(":/swmmvis/Open")));
-                    btn->setMaximumHeight(50);
-                    connect(btn, &QCommandLinkButton::clicked, this,
-                            [this, path] { onOpenProject(path); });
-                    lay->addWidget(btn);
-                }
-                qobject_cast<QVBoxLayout *>(lay)->addStretch(1);
-            }
-        }
-    }
+    // Welcome page rows (the page enables its Clear button when there are rows).
+    if (mWelcomePage)
+        mWelcomePage->setRecentFiles(mRecentFiles);
 }
 
 void SWMMVis::onSetProgressBarBusy(bool busy)
@@ -9047,6 +8935,12 @@ void SWMMVis::applyProgressBarState()
 {
     if (!mProgressBar)
         return;
+    // The separator after the bar follows it on every path below.
+    const auto syncSeparator = qScopeGuard([this] {
+        if (auto *sep = ui->statusBar->findChild<QFrame *>(
+                QStringLiteral("statusBarProgressSeparator"), Qt::FindDirectChildrenOnly))
+            sep->setVisible(!mProgressBar->isHidden());
+    });
 
     // Ownership precedence: Simulation > Open > Extension > Busy > None. A run is the
     // longer, explicitly user-initiated task and already owned this widget

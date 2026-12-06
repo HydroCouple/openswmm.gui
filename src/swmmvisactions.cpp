@@ -43,7 +43,9 @@
 #include "ui/toolbars/ribboncompactor.h"
 #include "ui/toolbars/ribbongroup.h"
 #include "ui/toolbars/terraintoolbar.h"
+#include "ui/theme/chromestyle.h"
 #include "ui/widgets/commandpalette.h"
+#include "ui/widgets/commandpalettelauncher.h"
 #include "ui/widgets/maptoolsoverlay.h"
 #include "ui/widgets/playbackstrip.h"
 
@@ -357,6 +359,7 @@ void SWMMVis::initializeCompactToolbar()
 {
     using openswmmvis::ui::CompactToolbarController;
     using openswmmvis::ui::IconFactory;
+    using openswmmvis::ui::RibbonFoldPriority;
     using openswmmvis::ui::RibbonGroup;
 
     // Process-aware editing plan, Phase 1 (docs/development/
@@ -364,8 +367,10 @@ void SWMMVis::initializeCompactToolbar()
     // home, recorded in its catalog entry's `tab` field and checked against
     // this layout by test_ribbon_organization. Groups keep the ArcGIS-style
     // captions and large icon + label faces; related families sit in
-    // visible three-row stacks (small icon + label, every row its own
+    // visible two-row stacks (small icon + label, every row its own
     // button — never a dropdown, which the August revision ruled out).
+    // Every command keeps its label at every width: a group that does not
+    // fit folds into one labeled group button (interface modernization V3).
     // Select, Pan and Full Extent live on the floating Map tools bar, and Undo
     // and Redo at the right end of the tab strip, instead of on five tabs.
     // Unresolved names are skipped, same tolerance as the registry sweep.
@@ -397,7 +402,7 @@ void SWMMVis::initializeCompactToolbar()
     };
     /**
      * @brief Append stack columns to a group. Argument `group`: required borrowed group.
-     * Argument `columns`: one inner list per column, at most three names each, resolved in order;
+     * Argument `columns`: one inner list per column, at most two names each, resolved in order;
      * an inner list that resolves to nothing adds no column.
      */
     using Columns = std::initializer_list<std::initializer_list<const char *>>;
@@ -498,7 +503,12 @@ void SWMMVis::initializeCompactToolbar()
         {"actionSetProjectCRS", QT_TR_NOOP("Project CRS")},
         {"actionAddText", QT_TR_NOOP("Text Layers")},
         // Features
+        {"actionNewFeatureLayer", QT_TR_NOOP("New Feature\nLayer")},
         {"actionFeatureEditMode", QT_TR_NOOP("Edit\nFeatures")},
+        {"actionFeatureDelete", QT_TR_NOOP("Delete\nFeature")},
+        {"actionFeatureDrawPoint", QT_TR_NOOP("Draw\nPoint")},
+        {"actionFeatureDrawLine", QT_TR_NOOP("Draw\nLine")},
+        {"actionFeatureDrawPolygon", QT_TR_NOOP("Draw\nPolygon")},
         // Mesh 2D (MeshEditingToolbar labels its own tools; these are the
         // host-created commands it places). Groundwater has five commands,
         // so they sit in stacked rows and keep to one line.
@@ -516,12 +526,14 @@ void SWMMVis::initializeCompactToolbar()
         {"actionMeshSnow", QT_TR_NOOP("Assign\nSnow")},
         {"actionMeshHeatFromRaster", QT_TR_NOOP("Heat from\nRaster")},
         {"actionMeshProfile", QT_TR_NOOP("Mesh\nProfile")},
+        // Terrain
+        {"actionTerrainProfile", QT_TR_NOOP("Terrain\nProfile")},
         // Analysis
         {"actionSummarizeResults", QT_TR_NOOP("Summarize")},
         {"actionTabularView", QT_TR_NOOP("Tabular\nView")},
         {"actionTabularResults", QT_TR_NOOP("Tabular\nResults")},
         {"actionPlotTimeSeries", QT_TR_NOOP("Time\nSeries")},
-        {"actionPlotProfile", QT_TR_NOOP("Profile")},
+        {"actionPlotProfile", QT_TR_NOOP("1D Profile")},
         {"actionPlotProfile2D", QT_TR_NOOP("2D Profile")},
         {"actionRainfallVisualization", QT_TR_NOOP("Rainfall Visualization")},
         {"actionSavedProfiles", QT_TR_NOOP("Saved Profiles")},
@@ -544,23 +556,39 @@ void SWMMVis::initializeCompactToolbar()
 
     // ── Home: project files, navigation, derived selection, data in, run,
     //    and the window (panels and styling) that replaced the View tab.
+    //    Fold order (D3): Import folds first, then Window; Run and Selection
+    //    never fold.
     mToolBarHome = new QToolBar(tr("Home"), this);
     mToolBarHome->setObjectName(QStringLiteral("toolBarHome"));
     addStacks(addGroup(mToolBarHome, tr("Project"), {"actionNew", "actionOpen", "actionSave"}),
-              {{"actionSaveAs", "actionExportMap", "actionCopy"}});
+              {{"actionSaveAs", "actionExportMap"}, {"actionCopy"}});
     addGroup(mToolBarHome, tr("Navigate"),
              {"actionZoomIn", "actionZoomOut", "actionZoomToSelection", "actionMeasure"});
-    // Select by Location and Search keep large faces; the three one-click commands share a
-    // stack so the group fits the Home row at common widths.
-    addStacks(addGroup(mToolBarHome, tr("Selection"), {"actionSelectByLocation", "actionSearch"}),
-              {{"actionInvertSelection", "actionSelectUpstream", "actionSelectDownstream"}});
-    addStacks(addGroup(mToolBarHome, tr("Import"), {}),
-              {{"actionAddSWMMOutput", "actionAdd2DResults", "actionAddMesh2D"},
-               {"actionAddVectorData", "actionAddRasterData", "actionAddDelimeteredData"},
-               {"actionAddWMSData", "actionAddWFSData", "actionAddBasemap"}});
-    addStacks(addGroup(mToolBarHome, tr("Run"), {"actionExecute"}),
-              {{"actionPauseExecution", "actionCancelExecution",
-                "actionToggleDockSimulationStatus"}});
+    // Select by Location and Search keep large faces; the three one-click commands share
+    // stacks so the group fits the Home row at common widths.
+    {
+        auto *group =
+            addGroup(mToolBarHome, tr("Selection"), {"actionSelectByLocation", "actionSearch"});
+        addStacks(group,
+                  {{"actionInvertSelection", "actionSelectUpstream"}, {"actionSelectDownstream"}});
+        group->setFoldPriority(RibbonFoldPriority::Never);
+    }
+    {
+        auto *group = addGroup(mToolBarHome, tr("Import"), {});
+        addStacks(group, {{"actionAddSWMMOutput", "actionAdd2DResults"},
+                          {"actionAddMesh2D", "actionAddVectorData"},
+                          {"actionAddRasterData", "actionAddDelimeteredData"},
+                          {"actionAddWMSData", "actionAddWFSData"},
+                          {"actionAddBasemap"}});
+        group->setFoldPriority(RibbonFoldPriority::First);
+        group->setGroupIcon(IconFactory::icon(QStringLiteral("ImportData")));
+    }
+    {
+        auto *group = addGroup(mToolBarHome, tr("Run"), {"actionExecute"});
+        addStacks(group, {{"actionPauseExecution", "actionCancelExecution"},
+                          {"actionToggleDockSimulationStatus"}});
+        group->setFoldPriority(RibbonFoldPriority::Never);
+    }
     {
         // Every dock toggle stays one click away behind the same View →
         // Panels menu (the former View tab repeated all sixteen as faces).
@@ -571,27 +599,31 @@ void SWMMVis::initializeCompactToolbar()
         panels->setToolTip(tr("Show or hide a panel — the same list as View → Panels"));
         panels->setMenu(findChild<QMenu *>(QStringLiteral("menuViewPanels")));
         group->addAction(panels)->setPopupMode(QToolButton::InstantPopup);
-        addStacks(group, {{"actionLayerStylingDock", "actionStyleManager", "actionShowWelcome"}});
+        addStacks(group,
+                  {{"actionLayerStylingDock", "actionStyleManager"}, {"actionShowWelcome"}});
+        group->setFoldPriority(RibbonFoldPriority::Early);
     }
 
-    // ── Model: network authoring, catchment and climate, data objects,
-    //    process definitions and project setup.
+    // ── Model: network authoring, catchment and climate.
     mToolBarModel = new QToolBar(tr("Model"), this);
     mToolBarModel->setObjectName(QStringLiteral("toolBarModel"));
     addGroup(mToolBarModel, tr("Edit"), {"actionEditExisting"});
     addStacks(addGroup(mToolBarModel, tr("Nodes"), {}),
-              {{"actionAddJunction", "actionAddOutfall", "actionAddStorage"},
-               {"actionAddFlowDivider", "actionAddVirtualJunction", "actionAddInletJunction"},
+              {{"actionAddJunction", "actionAddOutfall"},
+               {"actionAddStorage", "actionAddFlowDivider"},
+               {"actionAddVirtualJunction", "actionAddInletJunction"},
                {"actionAddLidNode"}});
     addStacks(addGroup(mToolBarModel, tr("Links"), {}),
-              {{"actionAddPipe", "actionAddPump", "actionAddOrifice"},
-               {"actionAddWeir", "actionAddOutlet"}});
+              {{"actionAddPipe", "actionAddPump"},
+               {"actionAddOrifice", "actionAddWeir"},
+               {"actionAddOutlet"}});
     {
         // Subcatchment and Rain Gage are drawing tools like the node and link
         // tools, so they take stack rows too; Climate keeps its split face.
         auto *group = addGroup(mToolBarModel, tr("Catchment"), {});
-        addStacks(group, {{"actionAddSubcatchment", "actionRainGauge", "actionAssignRainGages"}});
-        addStacks(group, {{"actionNewSnowpack", "actionNewUnitHydrograph"}});
+        addStacks(group, {{"actionAddSubcatchment", "actionRainGauge"},
+                          {"actionAssignRainGages", "actionNewSnowpack"},
+                          {"actionNewUnitHydrograph"}});
         // R4 — last-used split-button family: the face is the last-used
         // member (persisted per family id) and mirrors its checked state.
         group->addFamily(QStringLiteral("climate"),
@@ -599,23 +631,31 @@ void SWMMVis::initializeCompactToolbar()
                                   "actionEvaporation", "actionSolarRadiation",
                                   "actionFrozenGround"}));
     }
-    addStacks(addGroup(mToolBarModel, tr("Data Objects"), {}),
-              {{"actionNewTimeSeries", "actionNewCurve", "actionNewPattern"},
-               {"actionNewTransect", "actionNewStreet", "actionNewInlet"},
-               {"actionNewAquifer", "actionNewLidControl", "actionNewControlRule"}});
-    addStacks(addGroup(mToolBarModel, tr("Processes"), {}),
-              {{"actionNewPollutant", "actionNewLandUse", "actionEditReactionSystem"},
-               {"actionEditInitialQuality", "actionEditWaterAgeSources", "actionEditHeatConfig"}});
+    // Generate Mesh lives here, not on the contextual Mesh 2D tab: it is how
+    // a project gets its first mesh, before that tab can appear.
+    addGroup(mToolBarModel, tr("2D Mesh"), {"actionGenerateMesh"});
+
+    // ── Data (D2-B): data objects, process definitions and project setup, moved from Model so
+    //    both tabs keep every label open at 1440 px.
+    mToolBarData = new QToolBar(tr("Data"), this);
+    mToolBarData->setObjectName(QStringLiteral("toolBarData"));
+    addStacks(addGroup(mToolBarData, tr("Data Objects"), {}),
+              {{"actionNewTimeSeries", "actionNewCurve"},
+               {"actionNewPattern", "actionNewTransect"},
+               {"actionNewStreet", "actionNewInlet"},
+               {"actionNewAquifer", "actionNewLidControl"},
+               {"actionNewControlRule"}});
+    addStacks(addGroup(mToolBarData, tr("Processes"), {}),
+              {{"actionNewPollutant", "actionNewLandUse"},
+               {"actionEditReactionSystem", "actionEditInitialQuality"},
+               {"actionEditWaterAgeSources", "actionEditHeatConfig"}});
     if (ui->actionAddText) {
         ui->actionAddText->setText(tr("Text Layers…"));
         ui->actionAddText->setToolTip(
             tr("Manage text layers, generate labels and edit text on the map"));
     }
-    addStacks(addGroup(mToolBarModel, tr("Setup"), {"actionOptions", "actionImportFeatureLayer"}),
-              {{"actionUserFlags", "actionSetProjectCRS", "actionAddText"}});
-    // Generate Mesh lives here, not on the contextual Mesh 2D tab: it is how
-    // a project gets its first mesh, before that tab can appear.
-    addGroup(mToolBarModel, tr("2D Mesh"), {"actionGenerateMesh"});
+    addStacks(addGroup(mToolBarData, tr("Setup"), {"actionOptions", "actionImportFeatureLayer"}),
+              {{"actionUserFlags", "actionSetProjectCRS"}, {"actionAddText"}});
 
     // Features — editable, GeoPackage-backed layers the user draws
     // (MESH_DIALOG_TABS_AND_FEATURE_LAYERS_PLAN §5.1). Its own tab rather
@@ -629,8 +669,8 @@ void SWMMVis::initializeCompactToolbar()
     addGroup(mToolBarFeatures, tr("Draw"),
              {"actionFeatureDrawPoint", "actionFeatureDrawLine", "actionFeatureDrawPolygon"});
     addStacks(addGroup(mToolBarFeatures, tr("Modify"), {}),
-              {{"actionFeatureAddPart", "actionFeatureAddHole", "actionFeatureEditVertex"},
-               {"actionFeatureMove"}});
+              {{"actionFeatureAddPart", "actionFeatureAddHole"},
+               {"actionFeatureEditVertex", "actionFeatureMove"}});
 
     // Mesh 2D (contextual) is one bar: MeshEditingToolbar builds Mesh →
     // Process → Select → the active process's group → Cell Data → Profile
@@ -648,7 +688,7 @@ void SWMMVis::initializeCompactToolbar()
     mGroupPlots = addGroup(mToolBarAnalysis, tr("Plots"),
                            {"actionPlotTimeSeries", "actionPlotProfile", "actionPlotProfile2D"});
     addStacks(mGroupPlots,
-              {{"actionRainfallVisualization", "actionSavedProfiles", "actionSaved2DSections"}});
+              {{"actionRainfallVisualization", "actionSavedProfiles"}, {"actionSaved2DSections"}});
     addStacks(addGroup(mToolBarAnalysis, tr("Network"), {}),
               {{"actionFlowBalanceDownstream", "actionFlowBalanceUpstream"},
                {"actionTravelTimeDownstream", "actionTravelTimeUpstream"}});
@@ -660,7 +700,8 @@ void SWMMVis::initializeCompactToolbar()
     // — set icon separation, unused gap at the end by design.
     // RibbonCompactor discounts the spacer's one inter-item spacing by
     // objectName.
-    for (QToolBar *bar : {mToolBarHome, mToolBarModel, mToolBarAnalysis, mToolBarFeatures}) {
+    for (QToolBar *bar :
+         {mToolBarHome, mToolBarModel, mToolBarData, mToolBarAnalysis, mToolBarFeatures}) {
         auto *spacer = new QWidget(bar);
         spacer->setObjectName(QStringLiteral("ribbonBarSpacer"));
         spacer->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
@@ -669,8 +710,11 @@ void SWMMVis::initializeCompactToolbar()
     }
 
     mCompactToolbar = new CompactToolbarController(this);
+    mCompactToolbar->setContextualTabIcon(openswmmvis::ui::contextualTabFlagIcon());
     mCompactToolbar->addTab(QStringLiteral("home"), tr("Home"), {mToolBarHome});
     mCompactToolbar->addTab(QStringLiteral("model"), tr("Model"), {mToolBarModel});
+    // Data has no canvas modes, so the map tool wheel shows only its core there (as on Home).
+    mCompactToolbar->addTab(QStringLiteral("data"), tr("Data"), {mToolBarData});
     // Contextual tabs appear with their content (updateContextualTabs):
     // Terrain with a raster, Mesh 2D with a mesh or 2D results. Playback is
     // not a tab: the strip above the status bar shows with any results layer.
@@ -696,7 +740,9 @@ void SWMMVis::initializeCompactToolbar()
             button->setDefaultAction(act);
             button->setAutoRaise(true);
             button->setToolButtonStyle(Qt::ToolButtonIconOnly);
-            button->setIconSize(strip->iconSize());
+            // 30 px faces with 18 px glyphs (interface modernization spec §3, Tab strip).
+            button->setIconSize(QSize(18, 18));
+            button->setFixedSize(30, 30);
             strip->addWidget(button);
         }
     }
@@ -757,20 +803,29 @@ void SWMMVis::initializeCompactToolbar()
     mCompactToolbar->finalize();
     mMapTools->setContext(mCompactToolbar->currentTab());
 
-    // R5 — responsive ribbon: one compactor per group-bearing bar steps
-    // trailing groups Full → Compact → Collapsed as width shrinks
+    // R5 — responsive ribbon: one compactor per group-bearing bar folds
+    // groups into labeled group buttons as width shrinks, in fold order
     // (promotions only past the 32 px dead band). The Mesh 2D bar's
     // process groups that are hidden are left out of the solve.
-    for (QToolBar *bar : {mToolBarHome, mToolBarModel, static_cast<QToolBar *>(mMeshEditingToolbar),
-                          mToolBarAnalysis, mToolBarFeatures}) {
+    for (QToolBar *bar :
+         {mToolBarHome, mToolBarModel, mToolBarData, static_cast<QToolBar *>(mMeshEditingToolbar),
+          mToolBarAnalysis, mToolBarFeatures}) {
         const auto groups = bar->findChildren<RibbonGroup *>(Qt::FindDirectChildrenOnly);
         if (!groups.isEmpty())
             new openswmmvis::ui::RibbonCompactor(bar, groups);
     }
 
-    // Right corner of the tab strip: the command-palette launcher (P7).
-    if (auto *paletteAction = findChild<QAction *>(QStringLiteral("actionCommandPalette")))
-        mCompactToolbar->stripToolBar()->addAction(paletteAction);
+    // Right corner of the tab strip: the command-palette launcher (P7), drawn as a "Search
+    // commands" field with its shortcut (interface modernization V2b).
+    if (auto *paletteAction = findChild<QAction *>(QStringLiteral("actionCommandPalette"))) {
+        QToolBar *strip = mCompactToolbar->stripToolBar();
+        strip->addWidget(new openswmmvis::ui::CommandPaletteLauncher(paletteAction, strip));
+        // 8 px from the window edge with the strip's 2 px spacing (spec §3, Tab strip).
+        auto *edge = new QWidget(strip);
+        edge->setObjectName(QStringLiteral("tabStripEndMargin"));
+        edge->setFixedWidth(6);
+        strip->addWidget(edge);
+    }
 }
 
 void SWMMVis::updateContextualTabs()

@@ -246,7 +246,9 @@ QJsonObject SeriesStyle::toJson() const
         o[QStringLiteral("pointLabelColor")] = colorToJsonString(pointLabelColor);
     o[QStringLiteral("pointLabelPrecision")] = pointLabelPrecision;
     o[QStringLiteral("pointLabelFormatMode")] = static_cast<int>(pointLabelFormatMode);
-    if (!pointLabelFormat.isEmpty())
+    // Written only with Custom, the one mode that reads it: fromJson() takes a spec beside
+    // another mode for a save from before the Custom format.
+    if (pointLabelFormatMode == NumberFormatMode::Custom && !pointLabelFormat.isEmpty())
         o[QStringLiteral("pointLabelFormat")] = pointLabelFormat;
 
     // Area fill
@@ -306,8 +308,13 @@ SeriesStyle SeriesStyle::fromJson(const QJsonObject &obj)
     if (obj.contains(QStringLiteral("pointLabelFormatMode")))
         s.pointLabelFormatMode = static_cast<NumberFormatMode>(
             obj.value(QStringLiteral("pointLabelFormatMode")).toInt(0));
-    if (obj.contains(QStringLiteral("pointLabelFormat")))
+    if (obj.contains(QStringLiteral("pointLabelFormat"))) {
         s.pointLabelFormat = obj.value(QStringLiteral("pointLabelFormat")).toString();
+        // Saved before the Custom format, when a valid spec won over the mode.
+        if (s.pointLabelFormatMode != NumberFormatMode::Custom &&
+            NumberFormat{NumberFormatMode::Custom, 0, s.pointLabelFormat}.hasValidCustom())
+            s.pointLabelFormatMode = NumberFormatMode::Custom;
+    }
 
     // Area fill
     if (obj.contains(QStringLiteral("showAreaFill")))

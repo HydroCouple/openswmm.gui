@@ -45,6 +45,11 @@ void installMdiWorkspaceChrome(QMdiArea *area, QWidget *welcome)
     if (!area)
         return;
 
+    // Document tabs keep their own width, left-aligned over the map (interface modernization
+    // spec §3, Document tabs); QTabBar stretches them across the area by default.
+    if (auto *tabBar = area->findChild<QTabBar *>())
+        tabBar->setExpanding(false);
+
     // Tabbed QMdiArea only covers inactive subwindows; their contents stay
     // visible and remain eligible for fallback focus when dock pages change.
     // Hide the contents and exclude the wrapper itself from focus traversal.

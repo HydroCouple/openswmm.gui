@@ -431,6 +431,7 @@ MapToolsOverlay::MapToolsOverlay(QWidget *canvas, MapToolsModel *model)
     rebuild();
 
     connect(mModel, &MapToolsModel::toolsChanged, this, &MapToolsOverlay::rebuild);
+    connect(mModel, &MapToolsModel::currentToolChanged, this, &MapToolsOverlay::updateHub);
     connect(mModel, &MapToolsModel::positionChanged, this, &MapToolsOverlay::relayout);
     connect(mModel, &MapToolsModel::visibleChanged, this, [this](bool visible) {
         if (!visible && mOpen) {
@@ -749,6 +750,10 @@ void MapToolsOverlay::updateMask()
 
 QAction *MapToolsOverlay::currentTool() const
 {
+    // The map's own tool, as the main window mirrors it; the first checked action is only the
+    // fallback, since a latch (Edit Network) is checked beside a tool.
+    if (QAction *tool = mModel->currentTool())
+        return tool;
     const QList<QAction *> all = mModel->allActions();
     for (QAction *action : all)
         if (action->isCheckable() && action->isChecked())

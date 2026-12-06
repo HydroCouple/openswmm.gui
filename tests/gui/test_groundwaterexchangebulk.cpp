@@ -24,6 +24,7 @@
 #include <QPushButton>
 #include <QRegularExpression>
 #include <QSignalSpy>
+#include <QTabBar>
 #include <QTableView>
 #include <QTest>
 #include <QTextDocument>
@@ -496,6 +497,40 @@ private slots:
         Model unbound(ref);
         QVERIFY(!unbound.setData(unbound.index(Model::A1, 1), .5));
         QVERIFY(unbound.summary().contains("Undo"));
+    }
+    /** @brief The owner asked for the 1D groundwater inputs in tabs (too many options on one
+     *  page): one tab per field group over the one table, showing exactly that group's rows,
+     *  also after a layer notification resets the model. */
+    void rowsAreTabbedByGroup()
+    {
+        auto layer = fixture();
+        QVERIFY(layer);
+        GroundwaterExchangeDialog dialog(refFor(layer.get(), nullptr));
+        auto *table = dialog.findChild<QTableView *>("groundwaterExchangeTable");
+        auto *tabs = dialog.findChild<QTabBar *>("groundwaterExchangeTabs");
+        QVERIFY(table);
+        QVERIFY(tabs);
+        const QList<QPair<QString, QList<int>>> groups = {
+            {"Connection", {Model::Aquifer, Model::Node, Model::Surface}},
+            {"Lateral flow",
+             {Model::A1, Model::B1, Model::A2, Model::B2, Model::A3, Model::Dsw, Model::Egwt}},
+            {"Custom expressions", {Model::Lateral, Model::Deep}}};
+        QCOMPARE(tabs->count(), int(groups.size()));
+        QCOMPARE(tabs->currentIndex(), 0);
+        const auto shows = [&](int t) {
+            for (int row = 0; row < Model::Rows; ++row)
+                if (table->isRowHidden(row) == groups[t].second.contains(row))
+                    return false;
+            return true;
+        };
+        for (int t = 0; t < tabs->count(); ++t) {
+            tabs->setCurrentIndex(t);
+            QCOMPARE(tabs->tabText(t), groups[t].first);
+            QVERIFY2(shows(t), qPrintable(groups[t].first));
+        }
+        tabs->setCurrentIndex(1);
+        emit layer->dataObjectsChanged();
+        QVERIFY2(shows(1), "rows after a model reset");
     }
     void parentDestructionDiscardsActiveExpression()
     {

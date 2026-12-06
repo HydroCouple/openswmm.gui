@@ -429,6 +429,7 @@ set(
         include/plot/profilesourcefetcher.h
         include/plot/plotattribute.h
         include/plot/numberformat.h
+        include/plot/axisnumberformat.h
         include/plot/chartproperties.h
         include/plot/utctimeaxis.h
         include/plot/seriesstatistics.h
@@ -745,6 +746,8 @@ set(
         include/ui/sectionview/sectionmodelbuilders.h
         include/ui/sectionview/lidlayerdiagram.h
         include/ui/sectionview/aquiferdiagram.h
+        include/ui/sectionview/culverticonrenderer.h
+        include/ui/dialogs/culvertcodedialog.h
         include/ui/sectionview/xsecticonrenderer.h
 
         # ── UI utilities ─────────────────────────────────────────────────────
@@ -788,6 +791,7 @@ set(
         # ── UI delegates (Slice BB Phase 8.6.16) ─────────────────────────────
         include/ui/delegates/datetimedelegate.h
         include/ui/delegates/legendcolordelegate.h
+        include/ui/delegates/numberformatpropertydelegate.h
 
         # ── UI property adapters (Slice Z.5.3 / AG.3) ────────────────────────
         include/ui/properties/xsectshapegeom.h               # shared shape/geom metadata
@@ -809,10 +813,11 @@ set(
         include/ui/properties/linkcompoundeditref.h
         include/ui/properties/linkcompoundeditbutton.h
 
-        # ── Culvert code inline combobox (ATTRIBUTE_EDITOR_WIRING Phase 0) ──
+        # ── Culvert code cell (ATTRIBUTE_EDITOR_WIRING Phase 0; the chooser) ─
         include/ui/properties/culvertcodes.h
         include/ui/properties/culvertcoderef.h
-        include/ui/properties/culvertcodecombobox.h
+        include/ui/properties/culvertconduit.h
+        include/ui/properties/culvertcodeeditbutton.h
         include/ui/properties/linkendpointref.h
         include/ui/properties/linkendpointcombobox.h
 
@@ -867,6 +872,7 @@ set(
         # Review A-01: accessibility interfaces for custom-drawn widgets.
         include/ui/accessibility/customaccessible.h
         include/ui/theme/iconfactory.h
+        include/ui/theme/chromestyle.h
 
         # ── UI toolbars ──────────────────────────────────────────────────────
         include/ui/toolbars/compacttoolbarcontroller.h
@@ -879,6 +885,7 @@ set(
 
         # ── UI widgets ───────────────────────────────────────────────────────
         include/ui/widgets/commandpalette.h
+        include/ui/widgets/commandpalettelauncher.h
         include/ui/widgets/nodecouplingselector.h
         include/ui/widgets/commandpalettemodel.h
         include/ui/widgets/shortcuteditorwidget.h
@@ -923,6 +930,8 @@ set(
         include/ui/widgets/meshconstraintsourceswidget.h
         include/ui/widgets/meshconstraintpreviewwidget.h
         include/ui/widgets/corridorsourceswidget.h
+        # Interface modernization V6 — the Welcome tab's page (a view; SWMMVis feeds it).
+        include/ui/widgets/welcomepage.h
 
         # ── Dialogs ──────────────────────────────────────────────────────────
         # Shared confirm → convert → summary flow for node/link type changes.
@@ -1276,6 +1285,7 @@ set(
         src/plot/profilesourcefetcher.cpp
         src/plot/plotattribute.cpp
         src/plot/numberformat.cpp
+        src/plot/axisnumberformat.cpp
         src/plot/chartproperties.cpp
         src/plot/utctimeaxis.cpp
         src/plot/seriesstatistics.cpp
@@ -1460,6 +1470,7 @@ set(
         src/controls/rulevalidator.cpp
         src/ui/models/rulelistmodel.cpp
         src/ui/widgets/commandpalette.cpp
+        src/ui/widgets/commandpalettelauncher.cpp
         src/ui/widgets/commandpalettemodel.cpp
         src/ui/widgets/shortcuteditorwidget.cpp
         src/ui/widgets/rulecodeeditor.cpp
@@ -1636,6 +1647,8 @@ set(
         src/ui/sectionview/sectionmodelbuilders.cpp
         src/ui/sectionview/lidlayerdiagram.cpp
         src/ui/sectionview/aquiferdiagram.cpp
+        src/ui/sectionview/culverticonrenderer.cpp
+        src/ui/dialogs/culvertcodedialog.cpp
         src/ui/sectionview/xsecticonrenderer.cpp
         src/ui/panels/attributetablepanel.cpp
         src/ui/panels/layertreepanel.cpp
@@ -1682,6 +1695,7 @@ set(
         # UI delegates (Slice BB Phase 8.6.16 — legend swatch click-to-edit).
         src/ui/delegates/datetimedelegate.cpp
         src/ui/delegates/legendcolordelegate.cpp
+        src/ui/delegates/numberformatpropertydelegate.cpp
 
         # UI property adapters
         src/ui/properties/swmmlinkpropertyadapter.cpp
@@ -1702,10 +1716,11 @@ set(
         src/ui/properties/linkcompoundeditref.cpp
         src/ui/properties/linkcompoundeditbutton.cpp
 
-        # Culvert code inline combobox (ATTRIBUTE_EDITOR_WIRING Phase 0)
+        # Culvert code cell (ATTRIBUTE_EDITOR_WIRING Phase 0; the chooser)
         src/ui/properties/culvertcodes.cpp
         src/ui/properties/culvertcoderef.cpp
-        src/ui/properties/culvertcodecombobox.cpp
+        src/ui/properties/culvertconduit.cpp
+        src/ui/properties/culvertcodeeditbutton.cpp
         src/ui/properties/linkendpointcombobox.cpp
 
         # Rain gage recording-interval H:MM combo (DA.2 parity)
@@ -1892,6 +1907,7 @@ set(
         src/ui/actionregistry.cpp
         src/ui/mdiworkspacechrome.cpp
         src/ui/theme/thememanager.cpp
+        src/ui/theme/chromestyle.cpp
         src/ui/theme/iconfactory.cpp
         src/ui/toolbars/compacttoolbarcontroller.cpp
         src/ui/toolbars/mesheditingtoolbar.cpp
@@ -1938,6 +1954,7 @@ set(
         src/ui/widgets/meshresolutionwidget.cpp
         src/ui/widgets/nodecouplingselector.cpp
         src/ui/widgets/corridorsourceswidget.cpp
+        src/ui/widgets/welcomepage.cpp
 
         # ── Forms ────────────────────────────────────────────────────────────
         forms/swmmvis.ui

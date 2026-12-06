@@ -77,6 +77,7 @@ namespace openswmmvis::ui
 {
 class RibbonGroup;
 class TimeOverlay;
+class WelcomePage;
 }
 namespace openswmmvis::project::examples
 {
@@ -235,13 +236,13 @@ public slots:
 
 private:
     /**
-     * @brief Build the owned welcome content, MDI tab behavior, links, examples and startup
-     * preference wiring.
-     * Clears prior dynamic content, installs chrome/right-side close style and a nondeleting
-     * welcome-subwindow filter. Honors and persists the welcome toggle; external links open
-     * through QDesktopServices. Discovers user-seeded examples, groups them by category and
-     * captures each ExampleInfo by value for copy/open actions. Repeated use can add duplicate
-     * button signal connections; intended for initial construction with generated UI ready.
+     * @brief Build the Welcome page (a WelcomePage view inside ui->welcomeWidget), MDI tab
+     * behavior, links, examples and startup preference wiring.
+     * Installs chrome/right-side close style and a nondeleting welcome-subwindow filter. Feeds the
+     * page the startup preference, the Learn links and the discovered user-seeded examples, and
+     * connects its requests to the existing handlers: New, Open, Clear Recent Files, recent rows
+     * (onOpenProject), examples (openExampleCopy, by value) and links (QDesktopServices). Honors
+     * and persists the welcome toggle. Intended for one call during construction.
      */
     void initializeWelcomeScreen();
 
@@ -623,13 +624,6 @@ private:
      */
     void saveSettings();
     /**
-     * @brief Remove recent-file layout items and queue contained widgets for deletion.
-     * Finds the scroll area inside generated recent-files frame; absent content/layout is inert.
-     * Deletes layout items immediately, including spacers. Does not clear example/help content,
-     * recent-file settings or the preserved welcome subwindow.
-     */
-    void clearPreviousWelcomeScreenElements();
-    /**
      * @brief Lazily create the owned pathless default workspace when none exists.
      * Repeated calls reuse mProject; no project file, model load or lifecycle log is produced.
      */
@@ -895,14 +889,12 @@ private slots:
      * Welcome-page shortcuts from that order.
      * @note Removes tail only: no deduplication, existence/readability checks, sorting or
      * settings persistence here. Menu labels use file name, tooltip/data use QFileInfo absolute
-     * path; Welcome labels include absolute directory but callback captures original stored path.
+     * path; the Welcome page's rows (WelcomePage::setRecentFiles) report the original stored path.
      * Enable menu/Clear only for nonempty list; Clear menu action has empty data so generic open
      * dispatcher ignores it.
-     * @note Add separator before Welcome Clear button only when absent, remove all old
-     * scroll-layout items (widgets deleteLater), then recreate buttons/trailing stretch. Requires
-     * initialized menu and the expected QVBoxLayout for Welcome content; missing optional Welcome
-     * controls are skipped. Qt owns recreated actions/widgets. No source file reads/deletes or
-     * automatic open.
+     * @note Requires the initialized menu; the Welcome page is skipped when absent. Qt owns
+     * recreated actions; the page replaces its own rows. No source file reads/deletes or automatic
+     * open.
      */
     void onRecentFilesSizeChanged();
 
@@ -1887,6 +1879,8 @@ private:
     QStringList mRecentFiles;
     bool mShowSplashScreenOnStartUp = true;
     bool mShowWelcomeScreenOnStartUp = true;
+    /// The Welcome tab's page, inside ui->welcomeWidget (interface modernization V6).
+    QPointer<openswmmvis::ui::WelcomePage> mWelcomePage;
 
     // Status bar widgets
     QCheckBox *mCheckBoxLevelOffsetMode = nullptr;
@@ -1963,6 +1957,8 @@ private:
     void configureExtensionActivityBridge(openswmmvis::ExtensionUiBridge &bridge);
     class QToolBar *mToolBarHome = nullptr;
     class QToolBar *mToolBarModel = nullptr;
+    // Interface modernization V3 (D2-B): Data Objects, Processes and Setup.
+    class QToolBar *mToolBarData = nullptr;
     class QToolBar *mToolBarFeatures = nullptr;
     // Iteration 2 (R3) — the formerly .ui-authored Analysis bar, rebuilt in
     // code with the SAME objectName so saved window state keeps working.

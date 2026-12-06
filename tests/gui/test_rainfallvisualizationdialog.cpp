@@ -18,6 +18,7 @@
 #include "plot/rainfallseriesmodel.h"
 #include "ui/dialogs/rainfallvisualizationdialog.h"
 #include "ui/properties/swmmraingagepropertyadapter.h"
+#include "ui/theme/thememanager.h"
 
 #include <openswmm/engine/openswmm_gages.h>
 #include <openswmm/engine/openswmm_model.h>
@@ -33,6 +34,7 @@
 #include <QTableWidget>
 #include <QTemporaryDir>
 #include <QTest>
+#include <QToolBar>
 
 #include <memory>
 #include <cmath>
@@ -398,6 +400,32 @@ private slots:
 
         btn->click();
         QTRY_VERIFY(!dlg.isVisible());
+    }
+
+    // V5 step 4: the navigation toolbar draws themed glyphs; a raw resource
+    // icon keeps the light-scheme gray on a dark dialog.
+    /** @brief Verify every toolbar action icon redraws for the dark scheme; restores the System scheme. */
+    void toolbarIconsFollowTheTheme()
+    {
+        auto layer = openLayer(QStringLiteral("gage_assignment_files.inp"));
+        QVERIFY(layer);
+        RainfallVisualizationDialog dlg(layer.get());
+        auto *toolbar = dlg.findChild<QToolBar *>();
+        QVERIFY(toolbar);
+        auto *theme = openswmmvis::ui::ThemeManager::instance();
+        int checked = 0;
+        for (QAction *action : toolbar->actions()) {
+            if (action->icon().isNull())
+                continue;
+            theme->setMode(openswmmvis::ui::ThemeManager::Mode::Light);
+            const QImage light = action->icon().pixmap(16, 16).toImage();
+            theme->setMode(openswmmvis::ui::ThemeManager::Mode::Dark);
+            const QImage dark = action->icon().pixmap(16, 16).toImage();
+            QVERIFY2(light != dark, qPrintable(action->text()));
+            ++checked;
+        }
+        theme->setMode(openswmmvis::ui::ThemeManager::Mode::System);
+        QCOMPARE(checked, 6);
     }
 };
 

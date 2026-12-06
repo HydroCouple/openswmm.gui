@@ -488,7 +488,7 @@ void paintSymbol(QPainter &p, const QPointF &at, DiagramSymbolKind kind, double 
 QColor diagramFillColor(DiagramRole role, const QPalette &palette)
 {
     const QColor base = palette.color(QPalette::Base);
-    const QColor hi = palette.color(QPalette::Highlight);
+    const QColor hi = palette.color(QPalette::Accent);
     const QColor text = palette.color(QPalette::WindowText);
 
     switch (role) {
@@ -526,7 +526,7 @@ QColor diagramStrokeColor(DiagramRole role, const QPalette &palette)
     case DiagramRole::Muted:
         return palette.color(QPalette::Mid);
     case DiagramRole::Accent:
-        return palette.color(QPalette::Highlight).darker(120);
+        return palette.color(QPalette::Accent).darker(120);
     // Brown ink, not black: the shell outline is the widest stroke on a storage
     // profile, and leaving it the text color made the fill look like a tint
     // rather than like a material.
@@ -602,8 +602,8 @@ void paintSectionDiagram(QPainter &p, const QRectF &target, const SectionDiagram
 
     const QColor inkColor = palette.color(QPalette::WindowText);
     const QColor mutedColor = palette.color(QPalette::Mid);
-    const QColor dimColor = palette.color(QPalette::Highlight).darker(115);
-    const QColor accentColor = palette.color(QPalette::Highlight);
+    const QColor dimColor = palette.color(QPalette::Accent).darker(115);
+    const QColor accentColor = palette.color(QPalette::Accent);
 
     const QFont baseFont = p.font();
     const QFontMetricsF fm(baseFont);

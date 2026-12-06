@@ -20,6 +20,7 @@
 #include "transect/transectregistry.h"
 #include "transect/transectundocommands.h"
 #include "ui/dialogs/transectpropertybag.h"
+#include "ui/delegates/numberformatpropertydelegate.h"
 #include "ui/models/transectlistmodel.h"
 #include "ui/models/transectstationtablemodel.h"
 #include "ui/widgets/transectchartview.h"
@@ -1144,6 +1145,7 @@ void TransectEditorDialog::onChartPropertiesClicked_()
     tree->setRootIsDecorated(false);
     auto *pm = new QPropertyModel(m_chartView, dlg);
     tree->setModel(pm);
+    tree->setItemDelegate(new NumberFormatPropertyDelegate(tree));
     tree->header()->setStretchLastSection(false);
 
     auto *lay = new QVBoxLayout(dlg);

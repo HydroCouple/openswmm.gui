@@ -2,8 +2,9 @@
  * @file      ribboncompactor.cpp
  * @brief     UI redesign iteration 2 (R2/R5) — watches one group-bearing QToolBar and drives
  *            per-group RibbonMode from the solver whenever the bar resizes or first shows:
- *            trailing groups shed detail first, and promotions only land past a 32 px dead band
- *            (applyRibbonHysteresis) so a window dragged across a boundary doesn't flap.
+ *            groups fold in fold order (priority, then trailing first), and promotions only land
+ *            past a 32 px dead band (applyRibbonHysteresis) so a window dragged across a
+ *            boundary doesn't flap.
  *
  * UI redesign iteration 2 (R2/R5) — responsive ribbon mode driver.
  * See ribboncompactor.h for the design contract.

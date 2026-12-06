@@ -83,6 +83,7 @@
     },
     {
       "name": "18_spatial_crs.png",
+      "_model": "examples/site_drainage/site_drainage_model.inp",
       "action": "model.simulationOptions",
       "page": "Spatial & CRS",
       "size": "980x760",
@@ -90,6 +91,7 @@
     },
     {
       "name": "18_mesh_page.png",
+      "_model": "docs/manual/tutorials/models/terrain_bowl.inp",
       "action": "model.simulationOptions",
       "page": "Mesh",
       "size": "980x760",
@@ -97,6 +99,7 @@
     },
     {
       "name": "18_2d_options.png",
+      "_model": "docs/manual/tutorials/models/terrain_bowl.inp",
       "action": "model.simulationOptions",
       "page": "2D Surface Routing",
       "tab": "Hydrodynamics",
@@ -163,7 +166,7 @@
       "name": "04_preferences_rendering.png",
       "action": "app.preferences",
       "page": "Rendering",
-      "tab": "Links & Nodes",
+      "tab": "Network Symbols",
       "size": "1360x820",
       "lane": "offscreen"
     },
@@ -250,7 +253,7 @@
       "action": "app.about",
       "size": "1200x760",
       "lane": "live",
-      "select": "Qt 6  (6.10.x)",
+      "select": "Qt 6",
       "_note": "Select Qt 6 component; header runtime and static component versions may differ."
     },
     {
@@ -258,7 +261,7 @@
       "action": "app.about",
       "size": "1200x760",
       "lane": "live",
-      "select": "Qt 6  (6.10.x)",
+      "select": "Qt 6",
       "_note": "Select Qt 6 component; header runtime and static component versions may differ."
     },
     {
@@ -456,7 +459,7 @@
     {
       "name": "13_snowpack_editor.png",
       "action": "data.newSnowpack",
-      "size": "1400x1050",
+      "size": "1100x560",
       "lane": "live",
       "select": "first",
       "_model": "docs/manual/tutorials/models/hydrology_editor_example.inp"
@@ -507,12 +510,14 @@
     },
     {
       "name": "15_climatology_tabs.png",
+      "_model": "examples/site_drainage/site_drainage_model.inp",
       "action": "climate.temperature",
       "size": "1100x760",
       "lane": "offscreen"
     },
     {
       "name": "15_snowmelt_tab.png",
+      "_model": "examples/site_drainage/site_drainage_model.inp",
       "action": "climate.snow",
       "size": "1100x760",
       "lane": "offscreen"
@@ -1042,11 +1047,26 @@
       "hostSelectIn": "AttributeTablePanel",
       "editCell": "Cross Section",
       "click": "Edit\u2026",
-      "size": "1100x760",
+      "size": "1180x760",
       "hostSize": "2000x1000",
       "_model": "examples/site_drainage/site_drainage_model.inp",
       "lane": "live",
       "_note": "The section preview is drawn, so live lane."
+    },
+    {
+      "name": "14_culvert_code_editor.png",
+      "action": "view.dock.attributeTable",
+      "widget": "AttributeTablePanel",
+      "page": "Conduits",
+      "hostSelect": "C3",
+      "hostSelectIn": "AttributeTablePanel",
+      "editCell": "Culvert Code",
+      "click": "Edit\u2026",
+      "select": "2) Groove end with headwall",
+      "hostSize": "2000x1000",
+      "_model": "examples/site_drainage/site_drainage_model.inp",
+      "lane": "live",
+      "_note": "C3 is CIRCULAR 2.25 ft: the circular codes are marked and the preview draws its section. No size: the chooser opens at its own default size."
     },
     {
       "name": "10_link_xsection_editor.png",
@@ -1057,7 +1077,7 @@
       "hostSelectIn": "AttributeTablePanel",
       "editCell": "Cross Section",
       "click": "Edit\u2026",
-      "size": "1100x760",
+      "size": "1180x760",
       "hostSize": "2000x1000",
       "_model": "examples/site_drainage/site_drainage_model.inp",
       "lane": "live",
@@ -1754,6 +1774,7 @@
       "hostSelect": "IJ1",
       "hostSelectIn": "ObjectBrowserPanel",
       "size": "480x1000",
+      "floatDock": true,
       "maxWidth": 800
     },
     {
@@ -2320,7 +2341,7 @@
     {
       "name": "02_ribbon_compact_modes.png",
       "lane": "human",
-      "_note": "Composite of three native toolBarHome captures from the isolated review app. Hide docks; select Home; resize window to 1600x900, 1100x900, then 800x900. Capture each toolbar and compose at a common pixel scale without changing controls. See documentation_2026-10-02_round7/ribbon-capture.json and scripts/compose_manual_ribbon.py (requires Pillow; pass the capture directory)."
+      "_note": "Composite of three toolBarHome captures (recipe: widget toolBarHome, tab Home, hostSize 1920x1000, 1600x1000, then 1440x1000, saved as ribbon-1920.png, ribbon-1600.png and ribbon-1440.png). Compose at a common pixel scale without changing controls with scripts/compose_manual_ribbon.py (requires Pillow; pass the capture directory)."
     },
     {
       "name": "t03_mesh_style_panel.png",
@@ -2685,6 +2706,7 @@
     },
     {
       "name": "18_2d_coupling_tab.png",
+      "_model": "docs/manual/tutorials/models/coupling_structures.inp",
       "action": "model.simulationOptions",
       "page": "2D Surface Routing",
       "tab": "Coupling",

@@ -10,6 +10,7 @@
  */
 
 #include "ui/widgets/transectchartview.h"
+#include "plot/axisnumberformat.h"
 
 #include "core/preferencesmanager.h"
 #include "plot/numberformat.h"
@@ -369,42 +370,12 @@ void TransectChartView::applyAxisLabelFormats_()
 {
     using openswmmvis::plot::NumberFormat;
     using openswmmvis::plot::NumberFormatMode;
-    if (m_xAxis)
-        m_xAxis->setLabelFormat(NumberFormat{static_cast<NumberFormatMode>(m_xLabelMode),
-                                             m_xLabelPrecision, m_xLabelFormatStr}
-                                    .printfSpec());
-    if (m_yAxis)
-        m_yAxis->setLabelFormat(NumberFormat{static_cast<NumberFormatMode>(m_yLabelMode),
-                                             m_yLabelPrecision, m_yLabelFormatStr}
-                                    .printfSpec());
-}
-
-TransectChartView::AxisNumberFormat TransectChartView::xAxisNumberFormat() const
-{
-    return static_cast<AxisNumberFormat>(openswmmvis::plot::presetForNumberFormat(
-        static_cast<openswmmvis::plot::NumberFormatMode>(m_xLabelMode), m_xLabelPrecision));
-}
-
-TransectChartView::AxisNumberFormat TransectChartView::yAxisNumberFormat() const
-{
-    return static_cast<AxisNumberFormat>(openswmmvis::plot::presetForNumberFormat(
-        static_cast<openswmmvis::plot::NumberFormatMode>(m_yLabelMode), m_yLabelPrecision));
-}
-
-void TransectChartView::setXAxisNumberFormat(AxisNumberFormat f)
-{
-    // One user choice drives both stored fields; mode + count stay the
-    // internal representation the axis formatter already reads.
-    const auto nf = openswmmvis::plot::numberFormatForPreset(static_cast<int>(f));
-    setXLabelFormatMode(static_cast<LabelFormatMode>(nf.mode));
-    setXLabelPrecision(nf.count);
-}
-
-void TransectChartView::setYAxisNumberFormat(AxisNumberFormat f)
-{
-    const auto nf = openswmmvis::plot::numberFormatForPreset(static_cast<int>(f));
-    setYLabelFormatMode(static_cast<LabelFormatMode>(nf.mode));
-    setYLabelPrecision(nf.count);
+    openswmmvis::plot::applyAxisNumberFormat(
+        m_xAxis, NumberFormat{static_cast<NumberFormatMode>(m_xLabelMode), m_xLabelPrecision,
+                              m_xLabelFormatStr});
+    openswmmvis::plot::applyAxisNumberFormat(
+        m_yAxis, NumberFormat{static_cast<NumberFormatMode>(m_yLabelMode), m_yLabelPrecision,
+                              m_yLabelFormatStr});
 }
 
 void TransectChartView::setXLabelFormatMode(LabelFormatMode m)
@@ -475,12 +446,16 @@ QString TransectChartView::displayLabelFor(const QString &property) const
         return tr("Style — Handle Size (px)");
     if (property == QLatin1String("handlesVisible"))
         return tr("Style — Show Handles");
-    if (property == QLatin1String("xAxisNumberFormat"))
+    if (property == QLatin1String("xLabelFormatMode"))
         return tr("X Axis — Number format");
+    if (property == QLatin1String("xLabelPrecision"))
+        return tr("X Axis — Decimals");
     if (property == QLatin1String("xLabelFormat"))
         return tr("X Axis — Custom format");
-    if (property == QLatin1String("yAxisNumberFormat"))
+    if (property == QLatin1String("yLabelFormatMode"))
         return tr("Y Axis — Number format");
+    if (property == QLatin1String("yLabelPrecision"))
+        return tr("Y Axis — Decimals");
     if (property == QLatin1String("yLabelFormat"))
         return tr("Y Axis — Custom format");
     return {};

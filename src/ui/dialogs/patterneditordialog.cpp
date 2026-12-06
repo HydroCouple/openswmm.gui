@@ -8,6 +8,7 @@
  */
 
 #include "ui/dialogs/patterneditordialog.h"
+#include "plot/axisnumberformat.h"
 #include "ui/util/usernotice.h"
 #include "core/swmmidentifier.h"
 #include "ui/theme/iconfactory.h"
@@ -439,7 +440,8 @@ void PatternEditorDialog::buildUi_()
         m_scatterSeries->attachAxis(m_xAxis);
 
         m_yAxis = new QValueAxis(m_chart);
-        m_yAxis->setLabelFormat(PreferencesManager::instance()->plotYAxisFormat().printfSpec());
+        openswmmvis::plot::applyAxisNumberFormat(m_yAxis,
+                                                 PreferencesManager::instance()->plotYAxisFormat());
         m_yAxis->setTitleText(tr("Factor"));
         m_chart->addAxis(m_yAxis, Qt::AlignLeft);
         m_lineSeries->attachAxis(m_yAxis);

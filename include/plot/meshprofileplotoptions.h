@@ -30,33 +30,29 @@
 class MeshProfilePlotOptions : public QObject
 {
     Q_OBJECT
+    // Number-format rows (NumberFormatPropertyDelegate): format combo, decimals spin box,
+    // editable printf combo.
+    Q_CLASSINFO("numberFormatModes", "xLabelFormatMode yLabelFormatMode")
+    Q_CLASSINFO("numberFormatDigits", "xLabelPrecision yLabelPrecision")
+    Q_CLASSINFO("numberFormatSpecs", "xLabelFormat yLabelFormat")
 
 public:
     enum LegendPosition { TopRight = 0, TopLeft = 1, BottomLeft = 2, BottomRight = 3 };
     Q_ENUM(LegendPosition)
 
-    /*! \brief Axis label number mode; values mirror
-     *  openswmmvis::plot::NumberFormatMode (0=Decimals, 1=SignificantFigures). */
-    enum LabelFormatMode { Decimals = 0, SignificantFigures = 1 };
-    Q_ENUM(LabelFormatMode)
-
-    /*! Combined number format offered as ONE dropdown, replacing a mode enum
-     *  plus a free integer count. Mirrors openswmmvis::plot::
-     *  AxisNumberFormatPreset value-for-value; QPropertyModel needs the
-     *  enumerator list on the declaring class and labels each row with the
-     *  enumerator name. numberformat.h owns the mapping to mode + digits. */
-    enum AxisNumberFormat {
-        Integer = 0,
-        Decimals1 = 1,
-        Decimals2 = 2,
-        Decimals3 = 3,
-        Decimals4 = 4,
-        Decimals6 = 5,
-        SigFigs3 = 6,
-        SigFigs4 = 7,
-        SigFigs6 = 8
+    /*! \brief Axis label number format; values mirror
+     *  openswmmvis::plot::NumberFormatMode (0=Decimals, 1=SignificantFigures,
+     *  2=Scientific, 3=Engineering, 4=Thousands, 5=General, 6=Custom). */
+    enum LabelFormatMode {
+        Decimals = 0,
+        SignificantFigures = 1,
+        Scientific = 2,
+        Engineering = 3,
+        Thousands = 4,
+        General = 5,
+        Custom = 6
     };
-    Q_ENUM(AxisNumberFormat)
+    Q_ENUM(LabelFormatMode)
 
     enum TimeLabelPosition {
         TimeTopRight = 0,
@@ -90,11 +86,15 @@ public:
     // ── Axis number format ──────────────────────────────────────────────
     // X axis = chainage/distance; Y axis = elevation. Seeded from the global
     // Preferences default; edits here override per-plot.
-    Q_PROPERTY(MeshProfilePlotOptions::AxisNumberFormat xAxisNumberFormat READ xAxisNumberFormat
-                   WRITE setXAxisNumberFormat NOTIFY changed)
+    // Saved sections from before these rows stored one preset per axis (xAxisNumberFormat);
+    // fromJson() reads it as the rows.
+    Q_PROPERTY(MeshProfilePlotOptions::LabelFormatMode xLabelFormatMode READ xLabelFormatMode WRITE
+                   setXLabelFormatMode NOTIFY changed)
+    Q_PROPERTY(int xLabelPrecision READ xLabelPrecision WRITE setXLabelPrecision NOTIFY changed)
     Q_PROPERTY(QString xLabelFormat READ xLabelFormat WRITE setXLabelFormat NOTIFY changed)
-    Q_PROPERTY(MeshProfilePlotOptions::AxisNumberFormat yAxisNumberFormat READ yAxisNumberFormat
-                   WRITE setYAxisNumberFormat NOTIFY changed)
+    Q_PROPERTY(MeshProfilePlotOptions::LabelFormatMode yLabelFormatMode READ yLabelFormatMode WRITE
+                   setYLabelFormatMode NOTIFY changed)
+    Q_PROPERTY(int yLabelPrecision READ yLabelPrecision WRITE setYLabelPrecision NOTIFY changed)
     Q_PROPERTY(QString yLabelFormat READ yLabelFormat WRITE setYLabelFormat NOTIFY changed)
 
     // ── Legend ──────────────────────────────────────────────────────────
@@ -202,18 +202,6 @@ public:
      * @return Temporal maximum water-band brush with alpha/pattern retained. Returns a value copy; no data-unit conversion occurs.
      */
     QBrush maxEnvelopeBrush() const { return m_maxEnvelopeBrush; }
-    /*! Combined format per axis, derived from the mode + digit count that
-     *  remain the internal representation.
-     * @brief Approximate the chainage/distance numeric policy as a preset.
-     * @return Closest preset for cached mode/count; custom text is ignored and unknown modes fall back to Decimals2. The returned integer can exceed a limited local enum vocabulary when the shared mode contains additional families.
-     */
-    AxisNumberFormat xAxisNumberFormat() const;
-    /**
-     * @brief Approximate the elevation/value numeric policy as a preset.
-     * @return Closest preset for cached mode/count; custom text is ignored and unknown modes fall back to Decimals2. The returned integer can exceed a limited local enum vocabulary when the shared mode contains additional families.
-     */
-    AxisNumberFormat yAxisNumberFormat() const;
-
     /**
      * @brief Inspect chainage/distance numeric label policy.
      * @return Raw cached NumberFormatMode mirror; no enum validation is applied by the typed setter.
@@ -226,7 +214,7 @@ public:
     int xLabelPrecision() const { return m_xLabelPrecision; }
     /**
      * @brief Inspect chainage/distance numeric label policy.
-     * @return Optional printf override copied verbatim; invalid syntax remains stored but is ignored by NumberFormat.
+     * @return printf spec read in Custom mode, copied verbatim; invalid syntax remains stored and renders as %g.
      */
     QString xLabelFormat() const { return m_xLabelFormatStr; }
     /**
@@ -241,7 +229,7 @@ public:
     int yLabelPrecision() const { return m_yLabelPrecision; }
     /**
      * @brief Inspect elevation/value numeric label policy.
-     * @return Optional printf override copied verbatim; invalid syntax remains stored but is ignored by NumberFormat.
+     * @return printf spec read in Custom mode, copied verbatim; invalid syntax remains stored and renders as %g.
      */
     QString yLabelFormat() const { return m_yLabelFormatStr; }
     /*! \brief Current X/Y axis label format as the shared value type.
@@ -392,18 +380,6 @@ public slots:
      */
     void setMaxEnvelopeBrush(const QBrush &b);
     /**
-     * @brief Apply a combined chainage/distance preset through mode/precision setters.
-     * @param[in] f Shared preset index; unsupported indices fall back to two decimals. Existing custom printf text is retained and can still override it.
-     * @note Mode and count are updated sequentially and can each emit changed(); this is not an atomic one-notification edit.
-     */
-    void setXAxisNumberFormat(AxisNumberFormat f);
-    /**
-     * @brief Apply a combined elevation/value preset through mode/precision setters.
-     * @param[in] f Shared preset index; unsupported indices fall back to two decimals. Existing custom printf text is retained and can still override it.
-     * @note Mode and count are updated sequentially and can each emit changed(); this is not an atomic one-notification edit.
-     */
-    void setYAxisNumberFormat(AxisNumberFormat f);
-    /**
      * @brief Store the chainage/distance numeric-format family.
      * @param[in] m Raw mode enum, including shared NumberFormatMode values beyond a limited local mirror; no enum validation occurs.
      * @note Equality is a no-op; otherwise caches and emits changed(). Does not clear a custom printf override.
@@ -417,7 +393,7 @@ public slots:
     void setXLabelPrecision(int count);
     /**
      * @brief Store an optional chainage/distance printf override.
-     * @param[in] spec Text copied verbatim; empty/invalid strings fall back to mode/count during NumberFormat rendering.
+     * @param[in] spec Text copied verbatim and read in Custom mode; empty/invalid strings render as %g.
      * @note Equality is a no-op; otherwise emits changed(). Invalid syntax is retained rather than rejected.
      */
     void setXLabelFormat(const QString &spec);
@@ -435,7 +411,7 @@ public slots:
     void setYLabelPrecision(int count);
     /**
      * @brief Store an optional elevation/value printf override.
-     * @param[in] spec Text copied verbatim; empty/invalid strings fall back to mode/count during NumberFormat rendering.
+     * @param[in] spec Text copied verbatim and read in Custom mode; empty/invalid strings render as %g.
      * @note Equality is a no-op; otherwise emits changed(). Invalid syntax is retained rather than rejected.
      */
     void setYLabelFormat(const QString &spec);
@@ -509,7 +485,7 @@ public slots:
 signals:
     /**
      * @brief Notify connected views that this plot's option cache changed.
-     * @note Typed effective edits emit once per field; combined presets can emit twice. No external geometry/result/palette edits are monitored by this options object.
+     * @note Typed effective edits emit once per field. No external geometry/result/palette edits are monitored by this options object.
      */
     void changed();
 
@@ -536,12 +512,12 @@ private:
 
     // Axis number format — seeded from the global Preferences default in the
     // constructor.
-    LabelFormatMode m_xLabelMode = Decimals;
+    LabelFormatMode m_xLabelMode = General;
     int m_xLabelPrecision = 0;
-    QString m_xLabelFormatStr; // optional printf override; empty = use mode+precision
-    LabelFormatMode m_yLabelMode = Decimals;
+    QString m_xLabelFormatStr = openswmmvis::plot::kDefaultFormatSpec; // read in Custom mode
+    LabelFormatMode m_yLabelMode = General;
     int m_yLabelPrecision = 2;
-    QString m_yLabelFormatStr; // optional printf override; empty = use mode+precision
+    QString m_yLabelFormatStr = openswmmvis::plot::kDefaultFormatSpec; // read in Custom mode
 
     bool m_legendVisible = true;
     LegendPosition m_legendPosition = TopRight;

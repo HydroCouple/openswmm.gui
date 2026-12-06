@@ -433,12 +433,14 @@ private:
     QColor m_pendingMeasureFillColor;
     QSpinBox *m_measureFillOpacitySpin = nullptr;
 
-    // Plots — default numeric precision (X / Y axis)
-    // One dropdown per axis carrying an openswmmvis::plot::
-    // AxisNumberFormatPreset in each item's data. The preference itself is
-    // still stored as a mode + digit count, so no settings migration.
+    // Plots — default number format (X / Y axis): the format (item data is a
+    // plot::NumberFormatMode), its digit count and the printf spec Custom reads.
     QComboBox *m_plotXFormatCombo = nullptr;
+    QSpinBox *m_plotXDecimalsSpin = nullptr;
+    QComboBox *m_plotXCustomFormatCombo = nullptr;
     QComboBox *m_plotYFormatCombo = nullptr;
+    QSpinBox *m_plotYDecimalsSpin = nullptr;
+    QComboBox *m_plotYCustomFormatCombo = nullptr;
 
     // Naming prefixes (one QLineEdit per element kind)
     QLineEdit *m_prefixJunction = nullptr;

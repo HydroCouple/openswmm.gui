@@ -321,6 +321,7 @@ TimeSeriesLayerBrowser::TimeSeriesLayerBrowser(TimeSeriesLayer *layer, QWidget *
     setAttribute(Qt::WA_DeleteOnClose);
     setWindowTitle(tr("Time series — %1").arg(layer->name()));
     resize(1000, 680);
+    setObjectName(QStringLiteral("TimeSeriesLayerBrowser")); // DialogLayoutWatcher keeps its size
     auto *layout = new QVBoxLayout(this);
     auto *bar = new QToolBar(this);
     d->plot = bar->addAction(tr("Plot"));

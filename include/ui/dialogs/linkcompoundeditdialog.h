@@ -8,7 +8,7 @@
  *
  * Slice SC.1 — One dialog with a stacked-widget body, one page
  * per compound link attribute (XSection / Inlet Usage). The former
- * Culvert Code page moved to an inline `CulvertCodeComboBox` per
+ * Culvert Code page moved to its own cell, `CulvertCodeEditButton`, per
  * docs/ATTRIBUTE_EDITOR_WIRING_PLAN_2026-06-04.md Phase 0.
  *
  * Apply-as-you-go: each page commits changes to the engine via the
@@ -325,6 +325,7 @@ private:
     // signal the old combo did so the suppress-apply / round-trip
     // contract is unchanged.
     QSplitter *m_xsSplitter = nullptr;
+    int m_xsPanesWidth = 0; ///< Width the cross-section page's panes open at (sum of their sizes).
     QListWidget *m_xsShapeList = nullptr;
     QDoubleSpinBox *m_xsGeom1Spin = nullptr;
     QDoubleSpinBox *m_xsGeom2Spin = nullptr;

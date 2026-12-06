@@ -10,6 +10,7 @@
  */
 
 #include "ui/dialogs/scatterplotdialog.h"
+#include "plot/axisnumberformat.h"
 
 #include "core/preferencesmanager.h"
 #include "layers/swmmresultslayer.h"
@@ -315,7 +316,7 @@ void ScatterPlotDialog::replot()
     auto *prefs = PreferencesManager::instance();
     auto *xAx = new QValueAxis;
     xAx->setTitleText(xLabel);
-    xAx->setLabelFormat(prefs->plotXAxisFormat().printfSpec());
+    openswmmvis::plot::applyAxisNumberFormat(xAx, prefs->plotXAxisFormat());
     chart->addAxis(xAx, Qt::AlignBottom);
     scatter->attachAxis(xAx);
     if (std::isfinite(xMin) && std::isfinite(xMax) && xMax > xMin) {
@@ -325,7 +326,7 @@ void ScatterPlotDialog::replot()
 
     auto *yAx = new QValueAxis;
     yAx->setTitleText(yLabel);
-    yAx->setLabelFormat(prefs->plotYAxisFormat().printfSpec());
+    openswmmvis::plot::applyAxisNumberFormat(yAx, prefs->plotYAxisFormat());
     chart->addAxis(yAx, Qt::AlignLeft);
     scatter->attachAxis(yAx);
     if (std::isfinite(yMin) && std::isfinite(yMax) && yMax > yMin) {

@@ -66,7 +66,7 @@ these columns exactly as they do on model attributes, so "every conduit whose
 **Analysis → Summarize Results** opens the **Statistics Dashboard** over the
 active 1D results layer, and over the active 2D results layer when there is
 one. With neither it says so and stops — set one in the Analysis toolbar's
-**1D results:** selector, or run a simulation.
+**1D results** selector, or run a simulation.
 
 | Tab | Columns |
 |-----|---------|
@@ -182,12 +182,12 @@ Numeric formatting is a per-chart or per-panel setting rather than a global one:
 | Profile plot axes | **Display Options…** → **X / Y axis number format** |
 | Editor charts (curve, pattern, time series, transect) | **Chart Properties…** from the chart's own context menu |
 
-Every one of them offers the same presets — integer; 1, 2, 3, 4 or 6 decimals;
-3, 4 or 6 significant figures; scientific with 2, 3 or 4 mantissa decimals;
-engineering (exponent a multiple of three) with 2 or 3; and thousands-separated
-with 0, 1 or 2 decimals — plus an explicit format string when none of those fit.
-The starting values come from the application defaults in
-\ref manual_preferences; a per-chart edit overrides them and sticks across
+Every one of them offers the same three rows: **Number format** (General (%g),
+Decimals, Significant figures, Scientific, Engineering, Thousands separators or
+Custom), **Decimals** (a spin box, 0–10) and **Custom format** (the printf format
+Custom uses, picked from a list such as `%.2f` or `%.3e` or typed, such as
+`%.1f m`). New charts start at **General (%g)**, the application default in
+\ref manual_preferences; a per-chart edit overrides it and sticks across
 replots.
 
 The attribute table and the statistics dashboard format their values from the

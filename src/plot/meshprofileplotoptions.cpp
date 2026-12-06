@@ -42,6 +42,8 @@ MeshProfilePlotOptions::MeshProfilePlotOptions(QObject *parent)
     m_xLabelPrecision = prefs->plotXAxisPrecision();
     m_yLabelMode = static_cast<LabelFormatMode>(prefs->plotYAxisFormatMode());
     m_yLabelPrecision = prefs->plotYAxisPrecision();
+    m_xLabelFormatStr = prefs->plotXAxisCustomFormat();
+    m_yLabelFormatStr = prefs->plotYAxisCustomFormat();
 }
 
 QString MeshProfilePlotOptions::displayLabelFor(const QString &propertyName) const
@@ -60,8 +62,10 @@ QString MeshProfilePlotOptions::displayLabelFor(const QString &propertyName) con
         {QStringLiteral("maxEnvelopePen"), QObject::tr("Max-depth line pen")},
         {QStringLiteral("maxEnvelopeBrush"), QObject::tr("Max-depth band brush")},
         {QStringLiteral("xLabelFormatMode"), QObject::tr("X Axis — Number format")},
+        {QStringLiteral("xLabelPrecision"), QObject::tr("X Axis — Decimals")},
         {QStringLiteral("xLabelFormat"), QObject::tr("X Axis — Custom format")},
         {QStringLiteral("yLabelFormatMode"), QObject::tr("Y Axis — Number format")},
+        {QStringLiteral("yLabelPrecision"), QObject::tr("Y Axis — Decimals")},
         {QStringLiteral("yLabelFormat"), QObject::tr("Y Axis — Custom format")},
         {QStringLiteral("legendVisible"), QObject::tr("Show legend")},
         {QStringLiteral("legendPosition"), QObject::tr("Legend position")},
@@ -126,34 +130,6 @@ void MeshProfilePlotOptions::setMaxEnvelopePen(const QPen &p)
 void MeshProfilePlotOptions::setMaxEnvelopeBrush(const QBrush &b)
 {
     SET_OBJ(m_maxEnvelopeBrush, b);
-}
-
-MeshProfilePlotOptions::AxisNumberFormat MeshProfilePlotOptions::xAxisNumberFormat() const
-{
-    return static_cast<AxisNumberFormat>(openswmmvis::plot::presetForNumberFormat(
-        static_cast<openswmmvis::plot::NumberFormatMode>(m_xLabelMode), m_xLabelPrecision));
-}
-
-MeshProfilePlotOptions::AxisNumberFormat MeshProfilePlotOptions::yAxisNumberFormat() const
-{
-    return static_cast<AxisNumberFormat>(openswmmvis::plot::presetForNumberFormat(
-        static_cast<openswmmvis::plot::NumberFormatMode>(m_yLabelMode), m_yLabelPrecision));
-}
-
-void MeshProfilePlotOptions::setXAxisNumberFormat(AxisNumberFormat f)
-{
-    // One user choice drives both stored fields; mode + count stay the
-    // internal representation every label formatter already reads.
-    const auto nf = openswmmvis::plot::numberFormatForPreset(static_cast<int>(f));
-    setXLabelFormatMode(static_cast<LabelFormatMode>(nf.mode));
-    setXLabelPrecision(nf.count);
-}
-
-void MeshProfilePlotOptions::setYAxisNumberFormat(AxisNumberFormat f)
-{
-    const auto nf = openswmmvis::plot::numberFormatForPreset(static_cast<int>(f));
-    setYLabelFormatMode(static_cast<LabelFormatMode>(nf.mode));
-    setYLabelPrecision(nf.count);
 }
 
 void MeshProfilePlotOptions::setXLabelFormatMode(LabelFormatMode m)
@@ -235,6 +211,30 @@ void MeshProfilePlotOptions::setTimeLabelOffset(const QPointF &p)
 #include <QMetaEnum>
 #include <QJsonArray>
 #include <QSignalBlocker>
+namespace
+{
+/**
+ * @brief Read an axis saved as the old one-dropdown preset (xAxisNumberFormat) as the format
+ *        rows.
+ * @param[in,out] values Saved option values. @param[in] axis "x" or "y".
+ * @note A valid custom spec used to win over the preset, so it loads as Custom.
+ */
+void migrateLegacyAxisPreset(QJsonObject &values, const QString &axis)
+{
+    using openswmmvis::plot::NumberFormat;
+    using openswmmvis::plot::NumberFormatMode;
+    const QString preset = axis + QStringLiteral("AxisNumberFormat");
+    const QString mode = axis + QStringLiteral("LabelFormatMode");
+    if (!values.contains(preset) || values.contains(mode))
+        return;
+    const NumberFormat format =
+        openswmmvis::plot::numberFormatForLegacyPreset(values.take(preset).toInt());
+    const NumberFormat saved{NumberFormatMode::Custom, 0,
+                             values.value(axis + QStringLiteral("LabelFormat")).toString()};
+    values.insert(mode, int(saved.hasValidCustom() ? NumberFormatMode::Custom : format.mode));
+    values.insert(axis + QStringLiteral("LabelPrecision"), format.count);
+}
+} // namespace
 QJsonObject MeshProfilePlotOptions::toJson() const
 {
     QJsonObject values;
@@ -279,7 +279,9 @@ bool MeshProfilePlotOptions::fromJson(const QJsonObject &json, QString *error)
     };
     if (json.value("version").toInt() != 1 || !json.value("values").isObject())
         return fail(tr("version"));
-    const QJsonObject values = json.value("values").toObject();
+    QJsonObject values = json.value("values").toObject();
+    migrateLegacyAxisPreset(values, QStringLiteral("x"));
+    migrateLegacyAxisPreset(values, QStringLiteral("y"));
     QVector<QPair<int, QVariant>> pending;
     for (int i = staticMetaObject.propertyOffset(); i < staticMetaObject.propertyCount(); ++i) {
         const QMetaProperty property = staticMetaObject.property(i);

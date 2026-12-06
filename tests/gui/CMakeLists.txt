@@ -45,6 +45,12 @@ function(_swmmvis_gui_test_app_extras TARGET)
         else()
             target_sources(${TARGET} PRIVATE ${CMAKE_SOURCE_DIR}/src/platform/systemaccessibility.cpp)
         endif()
+        # Interface modernization V2: ThemeManager::apply() installs the chrome stylesheet.
+        if(NOT "${CMAKE_SOURCE_DIR}/src/ui/theme/chromestyle.cpp" IN_LIST ARGN)
+            target_sources(${TARGET} PRIVATE
+                ${CMAKE_SOURCE_DIR}/include/ui/theme/chromestyle.h
+                ${CMAKE_SOURCE_DIR}/src/ui/theme/chromestyle.cpp)
+        endif()
     endif()
     # G-01: the project window and the project file show the model's labels and backdrop; the
     # main window and the profile plot list and save its profiles.
@@ -1142,11 +1148,14 @@ add_swmmvis_gui_test(test_timeseries_edit_chart_view
     ${CMAKE_SOURCE_DIR}/include/render/colorramp.h
     # TimeseriesEditChartView's context menu opens ChartAxisFormatController.
     ${CMAKE_SOURCE_DIR}/src/ui/widgets/chartaxisformatcontroller.cpp
+    ${CMAKE_SOURCE_DIR}/src/plot/axisnumberformat.cpp
     ${CMAKE_SOURCE_DIR}/include/ui/widgets/chartaxisformatcontroller.h
     # ChartAxisFormatController opens the shared ChartPropertiesDialog over a ChartProperties.
     ${CMAKE_SOURCE_DIR}/src/plot/chartproperties.cpp
     ${CMAKE_SOURCE_DIR}/include/plot/chartproperties.h
     ${CMAKE_SOURCE_DIR}/src/ui/dialogs/chartpropertiesdialog.cpp
+    ${CMAKE_SOURCE_DIR}/src/ui/delegates/numberformatpropertydelegate.cpp
+    ${CMAKE_SOURCE_DIR}/include/ui/delegates/numberformatpropertydelegate.h
     ${CMAKE_SOURCE_DIR}/include/ui/dialogs/chartpropertiesdialog.h
     ${CMAKE_SOURCE_DIR}/src/plot/numberformat.cpp
     # Issue #11 — UtcTimeAxis: referenced by ChartProperties, ChartAxisFormatController,
@@ -1202,11 +1211,14 @@ add_swmmvis_gui_test(test_timeseries_editor_dialog
     ${CMAKE_SOURCE_DIR}/include/render/colorramp.h
     # TimeseriesEditorDialog/EditChartView open ChartAxisFormatController.
     ${CMAKE_SOURCE_DIR}/src/ui/widgets/chartaxisformatcontroller.cpp
+    ${CMAKE_SOURCE_DIR}/src/plot/axisnumberformat.cpp
     ${CMAKE_SOURCE_DIR}/include/ui/widgets/chartaxisformatcontroller.h
     # ChartAxisFormatController opens the shared ChartPropertiesDialog over a ChartProperties.
     ${CMAKE_SOURCE_DIR}/src/plot/chartproperties.cpp
     ${CMAKE_SOURCE_DIR}/include/plot/chartproperties.h
     ${CMAKE_SOURCE_DIR}/src/ui/dialogs/chartpropertiesdialog.cpp
+    ${CMAKE_SOURCE_DIR}/src/ui/delegates/numberformatpropertydelegate.cpp
+    ${CMAKE_SOURCE_DIR}/include/ui/delegates/numberformatpropertydelegate.h
     ${CMAKE_SOURCE_DIR}/include/ui/dialogs/chartpropertiesdialog.h
     ${CMAKE_SOURCE_DIR}/src/plot/numberformat.cpp
     # Issue #11 — UtcTimeAxis: referenced by ChartProperties, ChartAxisFormatController,
@@ -1266,11 +1278,14 @@ add_swmmvis_gui_test(test_objectbrowser_add_new_dispatch
     ${CMAKE_SOURCE_DIR}/include/render/colorramp.h
     # TimeseriesEditorDialog/EditChartView open ChartAxisFormatController.
     ${CMAKE_SOURCE_DIR}/src/ui/widgets/chartaxisformatcontroller.cpp
+    ${CMAKE_SOURCE_DIR}/src/plot/axisnumberformat.cpp
     ${CMAKE_SOURCE_DIR}/include/ui/widgets/chartaxisformatcontroller.h
     # ChartAxisFormatController opens the shared ChartPropertiesDialog over a ChartProperties.
     ${CMAKE_SOURCE_DIR}/src/plot/chartproperties.cpp
     ${CMAKE_SOURCE_DIR}/include/plot/chartproperties.h
     ${CMAKE_SOURCE_DIR}/src/ui/dialogs/chartpropertiesdialog.cpp
+    ${CMAKE_SOURCE_DIR}/src/ui/delegates/numberformatpropertydelegate.cpp
+    ${CMAKE_SOURCE_DIR}/include/ui/delegates/numberformatpropertydelegate.h
     ${CMAKE_SOURCE_DIR}/include/ui/dialogs/chartpropertiesdialog.h
     ${CMAKE_SOURCE_DIR}/src/plot/numberformat.cpp
     # Issue #11 — UtcTimeAxis: referenced by ChartProperties, ChartAxisFormatController,
@@ -1396,6 +1411,7 @@ add_swmmvis_gui_test(test_pattern_editor_dialog
     ${CMAKE_SOURCE_DIR}/src/pattern/patternregistry.cpp
     ${CMAKE_SOURCE_DIR}/src/ui/panels/patternfactortablemodel.cpp
     ${CMAKE_SOURCE_DIR}/src/ui/dialogs/patterneditordialog.cpp
+    ${CMAKE_SOURCE_DIR}/src/plot/axisnumberformat.cpp
     # Apply / Revert footer and session (Phase 5 of the Apply/Revert plan).
     ${CMAKE_SOURCE_DIR}/include/ui/editors/dataobjectdraftsession.h
     ${CMAKE_SOURCE_DIR}/src/ui/editors/dataobjectdraftsession.cpp
@@ -1424,6 +1440,8 @@ add_swmmvis_gui_test(test_pattern_editor_dialog
     ${CMAKE_SOURCE_DIR}/src/plot/chartproperties.cpp
     ${CMAKE_SOURCE_DIR}/include/plot/chartproperties.h
     ${CMAKE_SOURCE_DIR}/src/ui/dialogs/chartpropertiesdialog.cpp
+    ${CMAKE_SOURCE_DIR}/src/ui/delegates/numberformatpropertydelegate.cpp
+    ${CMAKE_SOURCE_DIR}/include/ui/delegates/numberformatpropertydelegate.h
     ${CMAKE_SOURCE_DIR}/include/ui/dialogs/chartpropertiesdialog.h
     ${CMAKE_SOURCE_DIR}/src/plot/numberformat.cpp
     # Issue #11 — UtcTimeAxis: referenced by ChartProperties, ChartAxisFormatController,
@@ -1449,6 +1467,7 @@ add_swmmvis_gui_test(test_curve_editor_dialog
     ${CMAKE_SOURCE_DIR}/src/curve/curveregistry.cpp
     ${CMAKE_SOURCE_DIR}/src/ui/panels/curvepointtablemodel.cpp
     ${CMAKE_SOURCE_DIR}/src/ui/dialogs/curveeditordialog.cpp
+    ${CMAKE_SOURCE_DIR}/src/plot/axisnumberformat.cpp
     # Apply / Revert footer and session (Phase 5 of the Apply/Revert plan).
     ${CMAKE_SOURCE_DIR}/include/ui/editors/dataobjectdraftsession.h
     ${CMAKE_SOURCE_DIR}/src/ui/editors/dataobjectdraftsession.cpp
@@ -1476,6 +1495,8 @@ add_swmmvis_gui_test(test_curve_editor_dialog
     ${CMAKE_SOURCE_DIR}/src/plot/chartproperties.cpp
     ${CMAKE_SOURCE_DIR}/include/plot/chartproperties.h
     ${CMAKE_SOURCE_DIR}/src/ui/dialogs/chartpropertiesdialog.cpp
+    ${CMAKE_SOURCE_DIR}/src/ui/delegates/numberformatpropertydelegate.cpp
+    ${CMAKE_SOURCE_DIR}/include/ui/delegates/numberformatpropertydelegate.h
     ${CMAKE_SOURCE_DIR}/include/ui/dialogs/chartpropertiesdialog.h
     ${CMAKE_SOURCE_DIR}/src/plot/numberformat.cpp
     # Issue #11 — UtcTimeAxis: referenced by ChartProperties, ChartAxisFormatController,
@@ -1510,8 +1531,11 @@ add_swmmvis_gui_test(test_transect_editor_dialog
     ${CMAKE_SOURCE_DIR}/src/ui/models/transectlistmodel.cpp
     ${CMAKE_SOURCE_DIR}/src/ui/models/transectstationtablemodel.cpp
     ${CMAKE_SOURCE_DIR}/src/ui/widgets/transectchartview.cpp
+    ${CMAKE_SOURCE_DIR}/src/plot/axisnumberformat.cpp
     ${CMAKE_SOURCE_DIR}/src/ui/dialogs/transectpropertybag.cpp
     ${CMAKE_SOURCE_DIR}/src/ui/dialogs/transecteditordialog.cpp
+    ${CMAKE_SOURCE_DIR}/src/ui/delegates/numberformatpropertydelegate.cpp
+    ${CMAKE_SOURCE_DIR}/include/ui/delegates/numberformatpropertydelegate.h
     ${CMAKE_SOURCE_DIR}/include/ui/editors/dataobjectdraftsession.h
     ${CMAKE_SOURCE_DIR}/src/ui/editors/dataobjectdraftsession.cpp
     ${CMAKE_SOURCE_DIR}/src/core/swmmidentifier.cpp
@@ -1697,9 +1721,18 @@ add_swmmvis_gui_test(test_cursorwindowslider
 add_swmmvis_gui_test(test_comparisonplot_chartproperties
     test_comparisonplot_chartproperties.cpp
     ${CMAKE_SOURCE_DIR}/src/plot/chartproperties.cpp
+    ${CMAKE_SOURCE_DIR}/src/plot/axisnumberformat.cpp
     ${CMAKE_SOURCE_DIR}/src/ui/dialogs/chartpropertiesdialog.cpp
+    # Number format rows: format combo, decimals spin box, editable printf combo.
+    ${CMAKE_SOURCE_DIR}/src/ui/delegates/numberformatpropertydelegate.cpp
+    ${CMAKE_SOURCE_DIR}/include/ui/delegates/numberformatpropertydelegate.h
     ${CMAKE_SOURCE_DIR}/include/plot/chartproperties.h
     ${CMAKE_SOURCE_DIR}/include/ui/dialogs/chartpropertiesdialog.h
+    # The 1D and 2D profile options carry the same number-format rows.
+    ${CMAKE_SOURCE_DIR}/src/plot/profileplotoptions.cpp
+    ${CMAKE_SOURCE_DIR}/include/plot/profileplotoptions.h
+    ${CMAKE_SOURCE_DIR}/src/plot/meshprofileplotoptions.cpp
+    ${CMAKE_SOURCE_DIR}/include/plot/meshprofileplotoptions.h
     # ChartProperties reads axis defaults from PreferencesManager + NumberFormat.
     ${CMAKE_SOURCE_DIR}/src/core/preferencesmanager.cpp
     ${CMAKE_SOURCE_DIR}/include/core/preferencesmanager.h
@@ -1727,6 +1760,8 @@ add_swmmvis_gui_test(test_seriesstyleobject
     ${CMAKE_SOURCE_DIR}/include/plot/seriesstyle.h
     ${CMAKE_SOURCE_DIR}/include/plot/seriesstyleobject.h
     ${CMAKE_SOURCE_DIR}/include/ui/widgets/seriesstyleeditor.h
+    ${CMAKE_SOURCE_DIR}/src/ui/delegates/numberformatpropertydelegate.cpp
+    ${CMAKE_SOURCE_DIR}/include/ui/delegates/numberformatpropertydelegate.h
     # SeriesStyle label formatting uses NumberFormat::printfSpec().
     ${CMAKE_SOURCE_DIR}/src/plot/numberformat.cpp
     ${CMAKE_SOURCE_DIR}/include/plot/numberformat.h
@@ -2134,6 +2169,39 @@ add_swmmvis_gui_test(test_channelburn
     ${CMAKE_SOURCE_DIR}/src/ui/sectionview/xsectsampler.cpp
     ${CMAKE_SOURCE_DIR}/include/mesh/channelburnprofile.h
     ${CMAKE_SOURCE_DIR}/include/ui/sectionview/xsectsampler.h
+)
+
+# The culvert code catalog: HDS-5 chart, scale and inlet geometry per code, and the barrel
+# shapes each code suits (workplans/CULVERT_CODE_EDITOR_2026-12-06.md).
+add_swmmvis_gui_test(test_culvertcodes
+    test_culvertcodes.cpp
+    ${CMAKE_SOURCE_DIR}/src/ui/properties/culvertcodes.cpp
+    ${CMAKE_SOURCE_DIR}/include/ui/properties/culvertcodes.h
+)
+
+# The culvert inlet drawings: views follow each code's HDS-5 description, every code paints a
+# distinct tile in light and dark palettes (workplans/CULVERT_CODE_EDITOR_2026-12-06.md).
+add_swmmvis_gui_test(test_culverticonrenderer
+    test_culverticonrenderer.cpp
+    ${CMAKE_SOURCE_DIR}/src/ui/sectionview/culverticonrenderer.cpp
+    ${CMAKE_SOURCE_DIR}/src/ui/sectionview/sectiondiagram.cpp
+    ${CMAKE_SOURCE_DIR}/src/ui/properties/culvertcodes.cpp
+    ${CMAKE_SOURCE_DIR}/include/ui/sectionview/culverticonrenderer.h
+)
+
+# The culvert code chooser: family headings, the current code kept in view, unsuited codes
+# dimmed, HDS-5 details, OK / Cancel / double-click / Enter, whole labels, size kept between
+# openings (workplans/CULVERT_CODE_EDITOR_2026-12-06.md).
+add_swmmvis_gui_test(test_culvertcodedialog
+    test_culvertcodedialog.cpp
+    ${CMAKE_SOURCE_DIR}/src/ui/dialogs/culvertcodedialog.cpp
+    ${CMAKE_SOURCE_DIR}/include/ui/dialogs/culvertcodedialog.h
+    ${CMAKE_SOURCE_DIR}/src/ui/sectionview/culverticonrenderer.cpp
+    ${CMAKE_SOURCE_DIR}/src/ui/sectionview/sectiondiagram.cpp
+    ${CMAKE_SOURCE_DIR}/src/ui/properties/culvertcodes.cpp
+    ${CMAKE_SOURCE_DIR}/src/ui/dialogs/dialoglayoutpersistence.cpp
+    ${CMAKE_SOURCE_DIR}/src/ui/dialogs/dialoglayoutwatcher.cpp
+    ${CMAKE_SOURCE_DIR}/include/ui/dialogs/dialoglayoutwatcher.h
 )
 
 add_swmmvis_gui_test(test_xsectsampler
@@ -3232,6 +3300,7 @@ swmmvis_link_full_app_deps(test_meshselectionjourney)
 # before saveToEngine; deletes disappear despite the engine-side row).
 add_swmmvis_gui_test(test_objectbrowser_tree_refresh
     test_objectbrowser_tree_refresh.cpp
+    ${CMAKE_SOURCE_DIR}/resources/swmmvis.qrc # real icons: themed-glyph check
     ${SWMMVIS_TEST_SOURCES}
     ${SWMMVIS_TEST_EXTRA_SOURCES}
 )
@@ -3681,6 +3750,7 @@ swmmvis_link_full_app_deps(test_meshcommands_vertex_edge)
 # selection change). First test to instantiate MeshEditingToolbar.
 add_swmmvis_gui_test(test_mesheditingtoolbar_bc
     test_mesheditingtoolbar_bc.cpp
+    ${CMAKE_SOURCE_DIR}/resources/swmmvis.qrc # real icons: themed-glyph check
     ${SWMMVIS_TEST_SOURCES}
     ${SWMMVIS_TEST_EXTRA_SOURCES}
 )
@@ -3940,6 +4010,25 @@ add_swmmvis_gui_test(test_propertypickercommit
     ${SWMMVIS_TEST_SOURCES}
     ${SWMMVIS_TEST_EXTRA_SOURCES})
 swmmvis_link_full_app_deps(test_propertypickercommit)
+
+# The chooser opens from each place a conduit's Culvert Code is edited: Properties (one conduit
+# and a multi-selection), the Attribute Table cell and its Apply Value; OK writes, Cancel does not.
+add_swmmvis_gui_test(test_culvertcodeentrypoints
+    test_culvertcodeentrypoints.cpp
+    ${SWMMVIS_TEST_SOURCES}
+    ${SWMMVIS_TEST_EXTRA_SOURCES})
+swmmvis_link_full_app_deps(test_culvertcodeentrypoints)
+target_compile_definitions(test_culvertcodeentrypoints PRIVATE
+    CULVERT_ENTRY_OUTPUT="${CMAKE_SOURCE_DIR}/tests/output/culvert_editor_2026-12-06/s3-entry"
+    CULVERT_ENTRY_FIXTURE="${CMAKE_SOURCE_DIR}/tests/gui/data/typed_selection_fixture.inp")
+
+# Custom editors open in the Properties grid fit their row under the app theme, and the
+# cross-section editor opens at a usable size that it keeps between openings.
+add_swmmvis_gui_test(test_property_cell_editors_fit
+    test_property_cell_editors_fit.cpp
+    ${SWMMVIS_TEST_SOURCES}
+    ${SWMMVIS_TEST_EXTRA_SOURCES})
+swmmvis_link_full_app_deps(test_property_cell_editors_fit)
 
 add_swmmvis_gui_test(test_subcatchqualitybulk
     test_subcatchqualitybulk.cpp
@@ -4228,6 +4317,7 @@ target_compile_definitions(test_raingagecoords PRIVATE
 # CSV), failed-file surfacing, basis switching, shared per-gage time axis.
 add_swmmvis_gui_test(test_rainfallvisualizationdialog
     test_rainfallvisualizationdialog.cpp
+    ${CMAKE_SOURCE_DIR}/resources/swmmvis.qrc # real icons: themed-glyph check
     ${SWMMVIS_TEST_SOURCES}
     ${SWMMVIS_TEST_EXTRA_SOURCES}
 )
@@ -4451,6 +4541,22 @@ add_swmmvis_gui_test(test_theme_manager
 add_swmmvis_gui_test(test_theme_contrast
     test_theme_contrast.cpp
 )
+# Interface modernization V2 — the token-generated chrome stylesheet: parses, holds only token
+# colors, light and dark differ, high contrast widens focus, ThemeManager installs it. Set
+# SWMMVIS_CHROME_GALLERY_OUTPUT to write a control gallery per scheme.
+add_swmmvis_gui_test(test_chrome_style
+    test_chrome_style.cpp
+    ${CMAKE_SOURCE_DIR}/include/ui/delegates/datetimedelegate.h
+    ${CMAKE_SOURCE_DIR}/src/ui/delegates/datetimedelegate.cpp
+    ${CMAKE_SOURCE_DIR}/include/ui/theme/thememanager.h
+    ${CMAKE_SOURCE_DIR}/src/ui/theme/thememanager.cpp
+    ${CMAKE_SOURCE_DIR}/include/ui/theme/chromestyle.h
+    ${CMAKE_SOURCE_DIR}/src/ui/theme/chromestyle.cpp
+    ${CMAKE_SOURCE_DIR}/include/ui/toolbars/ribbongroup.h
+    ${CMAKE_SOURCE_DIR}/src/ui/toolbars/ribbongroup.cpp
+    ${CMAKE_SOURCE_DIR}/include/ui/toolbars/ribbonsplitbutton.h
+    ${CMAKE_SOURCE_DIR}/src/ui/toolbars/ribbonsplitbutton.cpp
+)
 
 # Welcome-screen chrome — MDI backdrop tracks the theme and TabbedView
 # sub-windows stay maximized on activation. Self-contained: the chrome
@@ -4483,8 +4589,25 @@ add_swmmvis_gui_test(test_icon_factory
     ${CMAKE_SOURCE_DIR}/src/ui/theme/thememanager.cpp
     ${CMAKE_SOURCE_DIR}/src/ui/theme/iconfactory.cpp
     ${CMAKE_SOURCE_DIR}/resources/swmmvis.qrc
+    ${CMAKE_CURRENT_SOURCE_DIR}/data/icon_factory/icon_factory_test.qrc
 )
 target_link_libraries(test_icon_factory PRIVATE Qt6::Svg)
+
+# Interface modernization V6 — the Welcome tab's page (design spec section 5): a view fed through
+# setters that reports every request through a signal, by mouse and keyboard, and paints its cards
+# with the scheme's tokens. Its recent-file fixture is kept under tests/output for review.
+add_swmmvis_gui_test(test_welcomepage
+    test_welcomepage.cpp
+    ${CMAKE_SOURCE_DIR}/include/ui/widgets/welcomepage.h
+    ${CMAKE_SOURCE_DIR}/src/ui/widgets/welcomepage.cpp
+    ${CMAKE_SOURCE_DIR}/include/ui/theme/thememanager.h
+    ${CMAKE_SOURCE_DIR}/src/ui/theme/thememanager.cpp
+    ${CMAKE_SOURCE_DIR}/src/ui/theme/iconfactory.cpp
+    ${CMAKE_SOURCE_DIR}/resources/swmmvis.qrc
+)
+target_link_libraries(test_welcomepage PRIVATE Qt6::Svg)
+target_compile_definitions(test_welcomepage PRIVATE
+    WELCOMEPAGE_TEST_OUTPUT="${CMAKE_SOURCE_DIR}/tests/output/ui_modernization_2026-12-05/test_welcomepage")
 
 # UI redesign P4 — chrome-color lint: fails on new hex/named-color
 # stylesheets or QColor-literal palette writes in chrome code paths

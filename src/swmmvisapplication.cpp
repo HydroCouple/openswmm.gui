@@ -37,6 +37,7 @@
 #include "ui/dialogs/licenseagreementdialog.h"
 #include "ui/dialogs/dialoglayoutwatcher.h"
 #include "ui/dialogs/dialogregistry.h"
+#include "ui/theme/chromestyle.h"
 #include "ui/theme/thememanager.h"
 #include "platform/macoswindowutils.h"
 
@@ -172,9 +173,13 @@ SWMMVisApplication::SWMMVisApplication(int &argc, char *argv[])
     // screen (built inside the SWMMVis ctor) scans for them.
     openswmmvis::project::examples::preferredExamplesDir(version);
 
-    mSWMMVisGUI = new SWMMVis();
+    // Interface modernization V2: Fusion under a proxy that draws indicators, arrows and dock
+    // title glyphs from the design tokens (ui/theme/chromestyle.h). Installed before the main
+    // window is built, so widgets that capture style() while it is built (the document tab bar)
+    // take this style rather than the platform's.
+    this->setStyle(new openswmmvis::ui::ChromeStyle(QStyleFactory::create("Fusion")));
 
-    this->setStyle(QStyleFactory::create("Fusion"));
+    mSWMMVisGUI = new SWMMVis();
 
     // UI redesign P2 — install the token-driven chrome theme on top of
     // Fusion. Mode comes from the persisted appearance preference;

@@ -192,6 +192,7 @@ SurfaceOwnershipDialog::SurfaceOwnershipDialog(SWMMModelLayer *model, SWMM2DMesh
     setWindowTitle(tr("Surface ownership review"));
     setWindowModality(Qt::WindowModal);
     resize(1120, 720);
+    setObjectName(QStringLiteral("SurfaceOwnershipDialog")); // DialogLayoutWatcher keeps its size
     auto *root = new QVBoxLayout(this);
     auto *notice = new QLabel(
         tr("Reviewed water ownership can run through Analysis → Checkpoints using the native CPU water-only session. Its preparation checks the saved model and recording profile. Heat, quality, arbitrary forcing and aquifer node beds require later qualification."),

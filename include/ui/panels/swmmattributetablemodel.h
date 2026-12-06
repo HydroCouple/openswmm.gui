@@ -74,6 +74,9 @@ enum class EditorKind {
 inline constexpr int kFileColumnOptionsRole = Qt::UserRole + 21;
 inline constexpr int kLinkEndpointRole = Qt::UserRole + 22;
 inline constexpr int kDisabledEnumValuesRole = Qt::UserRole + 23;
+/*! Custom data() role for the conduit Culvert Code column — returns the row's conduit as a
+ *  ui::CulvertConduit (ui/properties/culvertconduit.h) for the culvert code chooser. */
+inline constexpr int kCulvertConduitRole = Qt::UserRole + 24;
 
 /*! Round-4 follow-up 2026-05-12 — semantic unit class.  Resolves to
  *  a string at render time via `UnitSystem::instance()` so the

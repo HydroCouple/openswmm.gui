@@ -1,8 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none">
-  <!-- A filled cell, adjacent cell outlines, and a selection cursor. -->
-  <path d="M3 3H10V10H3Z" fill="#777777"/>
-  <g stroke="#777777" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-    <path d="M3 3H19V10M3 3V18H9M10 3V10M3 10H10"/>
-    <path d="M12 12L15.5 21L17 17L21 15.5Z"/>
-  </g>
+<svg width="24" height="24" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+<path d="M4 18.5 12 4.5l8 14z M8 11.5l4 7 4-7" stroke="#777777" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M8 11.5h8l-4 7z" stroke="#0071BF" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
 </svg>

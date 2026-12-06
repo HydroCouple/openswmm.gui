@@ -87,7 +87,7 @@ in Preferences → Keyboard.
 |---|---|---|
 | **Tabular View** | Ctrl+Shift+A | Analysis |
 | **Plot Time Series** | Ctrl+T | Analysis |
-| **Plot Profile** | Ctrl+Shift+T | Analysis |
+| **Plot 1D Profile** | Ctrl+Shift+T | Analysis |
 | **Plot 2D Profile** | — | Analysis |
 | **Summarize Results** | — | Analysis |
 | **Report** | — | Analysis |

@@ -18,6 +18,8 @@
 
 #include <QComboBox>
 #include <QDoubleSpinBox>
+#include <QGridLayout>
+#include <QHBoxLayout>
 #include <QLabel>
 #include <QSizePolicy>
 
@@ -33,7 +35,9 @@ TerrainToolbar::TerrainToolbar(const QString &title, QWidget *parent) : QToolBar
     // Iteration 3 — the terrain controls live inside captioned ribbon
     // groups (its own contextual "Terrain" tab), not a flat toolbar
     // sliver: Active Terrain | Vertical Units | Invert Offsets, with a
-    // trailing spacer left-packing the Fixed-width groups.
+    // trailing spacer left-packing the Fixed-width groups. Interface
+    // modernization V3: each picker sits under a small hint label and the
+    // two offsets take one row each, so the row holds at most two rows.
     using openswmmvis::ui::RibbonGroup;
     auto *groupTerrain = new RibbonGroup(tr("Active Terrain"), this);
     auto *groupUnits = new RibbonGroup(tr("Vertical Units"), this);
@@ -44,12 +48,15 @@ TerrainToolbar::TerrainToolbar(const QString &title, QWidget *parent) : QToolBar
     m_terrainCombo->setToolTip(
         tr("Active terrain raster used for Z sampling and invert elevation estimation."));
     m_terrainCombo->setMinimumWidth(160);
+    m_terrainCombo->setFixedHeight(openswmmvis::ui::kRibbonStackRowHeight);
     m_terrainCombo->setEnabled(false);
     m_terrainCombo->addItem(tr("(none)"), QVariant::fromValue<quintptr>(0));
-    groupTerrain->addWidget(m_terrainCombo);
+    groupTerrain->addLabeledWidget(tr("DEM"), m_terrainCombo);
 
     // ── Vertical unit transformation chain: DEM unit → [factor] → model unit ──
-    groupUnits->addWidget(new QLabel(tr("DEM:"), this));
+    auto *unitChain = new QWidget(this);
+    auto *unitRow = new QHBoxLayout(unitChain);
+    unitRow->setContentsMargins(0, 0, 0, 0);
     m_verticalUnitCombo = new QComboBox(this);
     m_verticalUnitCombo->setToolTip(
         tr("Vertical unit of the DEM elevation values.\n"
@@ -58,16 +65,17 @@ TerrainToolbar::TerrainToolbar(const QString &title, QWidget *parent) : QToolBar
            "geographic lat/lon but whose Z values are in meters)."));
     m_verticalUnitCombo->addItem(tr("m (meters)"), QStringLiteral("m"));
     m_verticalUnitCombo->addItem(tr("ft (feet)"), QStringLiteral("ft"));
+    m_verticalUnitCombo->setFixedHeight(openswmmvis::ui::kRibbonStackRowHeight);
     m_verticalUnitCombo->setEnabled(false);
-    groupUnits->addWidget(m_verticalUnitCombo);
+    unitRow->addWidget(m_verticalUnitCombo);
 
     // Conversion arrow: shows "m → ft" or "→ ft" etc.
     m_conversionLabel = new QLabel(this);
     m_conversionLabel->setMinimumWidth(60);
-    groupUnits->addWidget(m_conversionLabel);
+    unitRow->addWidget(m_conversionLabel);
 
     // User-editable conversion factor (auto-populated from unit combos).
-    groupUnits->addWidget(new QLabel(tr("\xc3\x97"), this)); // × symbol
+    unitRow->addWidget(new QLabel(tr("\xc3\x97"), this)); // × symbol
     m_factorSpin = new QDoubleSpinBox(this);
     m_factorSpin->setRange(0.0001, 10000.0);
     m_factorSpin->setDecimals(6);
@@ -80,10 +88,24 @@ TerrainToolbar::TerrainToolbar(const QString &title, QWidget *parent) : QToolBar
                                 "override here when the auto-detected value is incorrect.\n"
                                 "ModelZ = DEM_Z \xc3\x97 factor"));
     m_factorSpin->setEnabled(false);
-    groupUnits->addWidget(m_factorSpin);
+    unitRow->addWidget(m_factorSpin);
+    groupUnits->addLabeledWidget(tr("Units"), unitChain);
 
-    // ── Signed offsets in model vertical units ────────────────────────────────
-    groupOffsets->addWidget(new QLabel(tr("Node Δ:"), this)); // Δ (delta)
+    // ── Signed offsets in model vertical units, one 34 px row each ────────────
+    auto *offsets = new QWidget(this);
+    auto *offsetRows = new QGridLayout(offsets);
+    offsetRows->setContentsMargins(0, 0, 0, 0);
+    offsetRows->setHorizontalSpacing(8);
+    offsetRows->setVerticalSpacing(4);
+    const auto rowLabel = [offsets](const QString &text) {
+        auto *label = new QLabel(text, offsets);
+        label->setForegroundRole(QPalette::Mid); // hint token
+        label->setMinimumWidth(74);
+        return label;
+    };
+    for (int row = 0; row < 2; ++row)
+        offsetRows->setRowMinimumHeight(row, openswmmvis::ui::kRibbonStackRowHeight);
+    offsetRows->addWidget(rowLabel(tr("Node Δ")), 0, 0); // Δ (delta)
     m_nodeOffsetSpin = new QDoubleSpinBox(this);
     m_nodeOffsetSpin->setRange(-1e6, 1e6);
     m_nodeOffsetSpin->setDecimals(3);
@@ -95,12 +117,12 @@ TerrainToolbar::TerrainToolbar(const QString &title, QWidget *parent) : QToolBar
            "InvertElev = DEM_Z \xc3\x97 factor + Δ\n"
            "Use a negative value to place the invert below the ground surface."));
     m_nodeOffsetSpin->setEnabled(false);
-    groupOffsets->addWidget(m_nodeOffsetSpin);
+    offsetRows->addWidget(m_nodeOffsetSpin, 0, 1);
     m_nodeUnitLabel = new QLabel(this);
     m_nodeUnitLabel->setMinimumWidth(20);
-    groupOffsets->addWidget(m_nodeUnitLabel);
+    offsetRows->addWidget(m_nodeUnitLabel, 0, 2);
 
-    groupOffsets->addWidget(new QLabel(tr("Link Δ:"), this)); // Δ (delta)
+    offsetRows->addWidget(rowLabel(tr("Link Δ")), 1, 0); // Δ (delta)
     m_linkOffsetSpin = new QDoubleSpinBox(this);
     m_linkOffsetSpin->setRange(-1e6, 1e6);
     m_linkOffsetSpin->setDecimals(3);
@@ -112,28 +134,23 @@ TerrainToolbar::TerrainToolbar(const QString &title, QWidget *parent) : QToolBar
            "elevations and derive the conduit slope (model vertical units).\n"
            "InvertElev = DEM_Z \xc3\x97 factor + Δ"));
     m_linkOffsetSpin->setEnabled(false);
-    groupOffsets->addWidget(m_linkOffsetSpin);
+    offsetRows->addWidget(m_linkOffsetSpin, 1, 1);
     m_linkUnitLabel = new QLabel(this);
     m_linkUnitLabel->setMinimumWidth(20);
-    groupOffsets->addWidget(m_linkUnitLabel);
+    offsetRows->addWidget(m_linkUnitLabel, 1, 2);
+    groupOffsets->addWidget(offsets);
 
     // ── Profile group (iteration 4) — hosts the terrain profile-plot
-    // action SWMMVis hands over via addProfileAction(). A mini QToolBar
-    // inside the captioned group renders the checkable action as a
-    // proper ribbon button (same idiom as MeshEditingToolbar's groups).
-    auto *groupProfile = new RibbonGroup(tr("Profile"), this);
-    m_profileBar = new QToolBar(groupProfile);
-    m_profileBar->setMovable(false);
-    m_profileBar->setFloatable(false);
-    m_profileBar->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
-    m_profileBar->setIconSize(QSize(20, 20));
-    groupProfile->addWidget(m_profileBar);
+    // action SWMMVis hands over via addProfileAction(), as a large face
+    // like every other ribbon command (same idiom as MeshEditingToolbar's
+    // groups).
+    m_groupProfile = new RibbonGroup(tr("Profile"), this);
 
     // Mount the groups; leftover row width pools behind them.
     addWidget(groupTerrain);
     addWidget(groupUnits);
     addWidget(groupOffsets);
-    addWidget(groupProfile);
+    addWidget(m_groupProfile);
     {
         auto *spacer = new QWidget(this);
         spacer->setObjectName(QStringLiteral("ribbonBarSpacer"));
@@ -400,6 +417,6 @@ void TerrainToolbar::rebuildCombo()
 
 void TerrainToolbar::addProfileAction(QAction *action)
 {
-    if (action && m_profileBar)
-        m_profileBar->addAction(action);
+    if (action && m_groupProfile)
+        m_groupProfile->addAction(action);
 }

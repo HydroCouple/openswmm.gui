@@ -16,6 +16,7 @@
 #include "plot/seriesacceleration.h"
 #include "plot/seriesstyle.h"
 #include "ui/dialogs/dialoglayoutpersistence.h"
+#include "ui/theme/iconfactory.h"
 #include "ui/theme/themehelpers.h"
 #include "ui/widgets/chartaxisformatcontroller.h"
 #include "ui/widgets/interactivechartview.h"
@@ -189,12 +190,12 @@ void RainfallVisualizationDialog::buildUi_()
     // (swmmvis.ui: Pan uses Move, Fit uses Extent), so the modes read the
     // same everywhere. QToolBar shows the icon; the text stays as tooltip.
     /**
-     * @brief Create a toolbar-owned exclusive navigation action. Argument `iconRes`: icon resource
-     * path. Argument `text`: action text/tooltip. Argument `checked`: initial selection. Returns:
+     * @brief Create a toolbar-owned exclusive navigation action. Argument `iconAlias`: IconFactory
+     * alias. Argument `text`: action text/tooltip. Argument `checked`: initial selection. Returns:
      * borrowed new action; checked toggles propagate modes to all views.
      */
-    auto addMode = [&](const QString &iconRes, const QString &text, bool checked) {
-        QAction *a = m_toolbar->addAction(QIcon(iconRes), text);
+    auto addMode = [&](const QString &iconAlias, const QString &text, bool checked) {
+        QAction *a = m_toolbar->addAction(IconFactory::icon(iconAlias), text);
         a->setCheckable(true);
         a->setChecked(checked);
         modeGroup->addAction(a);
@@ -204,12 +205,12 @@ void RainfallVisualizationDialog::buildUi_()
         });
         return a;
     };
-    m_actSelect = addMode(QStringLiteral(":/swmmvis/Select"), tr("Select"), true);
-    m_actPan = addMode(QStringLiteral(":/swmmvis/Move"), tr("Pan"), false);
-    m_actZoomIn = addMode(QStringLiteral(":/swmmvis/ZoomIn"), tr("Zoom In"), false);
-    m_actZoomOut = addMode(QStringLiteral(":/swmmvis/ZoomOut"), tr("Zoom Out"), false);
+    m_actSelect = addMode(QStringLiteral("Select"), tr("Select"), true);
+    m_actPan = addMode(QStringLiteral("Move"), tr("Pan"), false);
+    m_actZoomIn = addMode(QStringLiteral("ZoomIn"), tr("Zoom In"), false);
+    m_actZoomOut = addMode(QStringLiteral("ZoomOut"), tr("Zoom Out"), false);
     m_toolbar->addSeparator();
-    QAction *actFit = m_toolbar->addAction(QIcon(QStringLiteral(":/swmmvis/Extent")), tr("Fit"));
+    QAction *actFit = m_toolbar->addAction(IconFactory::icon(QStringLiteral("Extent")), tr("Fit"));
     connect(actFit, &QAction::triggered, this, [this] {
         if (m_overlay.view)
             m_overlay.view->resetZoom();
@@ -219,7 +220,7 @@ void RainfallVisualizationDialog::buildUi_()
         rebuildCharts_(); // recompute full-extent axis ranges
     });
     QAction *actRefresh =
-        m_toolbar->addAction(QIcon(QStringLiteral(":/swmmvis/Refresh")), tr("Refresh"));
+        m_toolbar->addAction(IconFactory::icon(QStringLiteral("Refresh")), tr("Refresh"));
     connect(actRefresh, &QAction::triggered, this, &RainfallVisualizationDialog::refresh);
     m_toolbar->addSeparator();
     m_toolbar->addWidget(new QLabel(tr(" Basis: "), this));

@@ -22,8 +22,8 @@ becomes a themeable, plottable result attribute afterwards.
 | **Coverages** and **Loadings** | Subcatchment **Properties** panel — compound cells (see \ref manual_hydrology) |
 | **Treatment** | Node **Properties** panel → *Treatment* cell; Attribute Table → *Treatment* column |
 | **Initial Quality…** | **Model → Initial Quality…**; per-element from the node/link **Properties** panel |
-| **Reaction System…** | **Model → Reaction System…**; ribbon **Model** tab, *Reaction System* |
-| **Heat Configuration…** | **Model → Heat Configuration…**; ribbon **Model** tab, *Heat* |
+| **Reaction System…** | **Model → Reaction System…**; ribbon **Data** tab, **Processes** group, *Reactions* |
+| **Heat Configuration…** | **Model → Heat Configuration…**; ribbon **Data** tab, **Processes** group, *Heat* |
 | **Water Age Sources…** | **Model → Water Age Sources…** |
 | Transport engine, quality step, dispersion | **Model → Simulation Options…** → *Quality & Transport* (\ref manual_simulation_options) |
 

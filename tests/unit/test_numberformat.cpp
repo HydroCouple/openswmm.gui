@@ -14,26 +14,12 @@
 
 #include <QLocale>
 
+using openswmmvis::plot::axisLabelSpec;
 using openswmmvis::plot::NumberFormat;
 using openswmmvis::plot::NumberFormatMode;
-using openswmmvis::plot::axisNumberFormatPresetCount;
-using openswmmvis::plot::numberFormatForPreset;
-using openswmmvis::plot::presetForNumberFormat;
-using openswmmvis::plot::Integer;
-using openswmmvis::plot::Decimals1;
-using openswmmvis::plot::Decimals2;
-using openswmmvis::plot::Decimals3;
-using openswmmvis::plot::Decimals4;
-using openswmmvis::plot::Decimals6;
-using openswmmvis::plot::SigFigs3;
-using openswmmvis::plot::SigFigs4;
-using openswmmvis::plot::SigFigs6;
-using openswmmvis::plot::Scientific2;
-using openswmmvis::plot::Scientific3;
-using openswmmvis::plot::Scientific4;
-using openswmmvis::plot::Engineering2;
-using openswmmvis::plot::Engineering3;
-using openswmmvis::plot::ThousandsInteger;
+using openswmmvis::plot::kDefaultFormatSpec;
+using openswmmvis::plot::numberFormatForLegacyPreset;
+using openswmmvis::plot::standardFormatSpecs;
 
 namespace
 {
@@ -139,82 +125,119 @@ TEST(NumberFormat, FmtChar)
 
 /**
  *
- * @brief Verify one valid custom float conversion overrides mode/count, including unit text and
- * escaped percent.
+ * @brief Verify Custom mode renders its printf spec, including unit text and escaped percent.
  *
  */
-TEST(NumberFormat, CustomOverridesModeAndCount)
+TEST(NumberFormat, CustomModeUsesTheCustomSpec)
 {
-    // A valid custom spec wins over mode+count for both the printf spec and
-    // the formatted value.
-    NumberFormat f{NumberFormatMode::Decimals, 0, QStringLiteral("%.2f")};
+    NumberFormat f{NumberFormatMode::Custom, 0, QStringLiteral("%.2f")};
     EXPECT_TRUE(f.hasValidCustom());
     EXPECT_EQ(f.printfSpec().toStdString(), "%.2f");
     EXPECT_EQ(f.format(3.14159).toStdString(), "3.14");
 
     // Literal text and an escaped percent are allowed alongside one conversion.
-    NumberFormat g{NumberFormatMode::Decimals, 0, QStringLiteral("%.1f m")};
+    NumberFormat g{NumberFormatMode::Custom, 0, QStringLiteral("%.1f m")};
     EXPECT_EQ(g.format(3.14159).toStdString(), "3.1 m");
-    NumberFormat p{NumberFormatMode::Decimals, 0, QStringLiteral("%.1f%%")};
+    NumberFormat p{NumberFormatMode::Custom, 0, QStringLiteral("%.1f%%")};
     EXPECT_EQ(p.format(42.0).toStdString(), "42.0%");
 }
 
 /**
  *
- * @brief Reject empty/literal/nonfloat/star/multiple-conversion specs and preserve two-decimal
- * fallback.
+ * @brief Verify custom text is kept but not used while another format is chosen.
  *
  */
-TEST(NumberFormat, InvalidCustomFallsBackToModeAndCount)
+TEST(NumberFormat, CustomSpecIsIgnoredOutsideCustomMode)
 {
-    // Empty, non-float conversions, '*' precision, or multiple conversions are
-    // all rejected, so mode+count apply unchanged.
-    for (const char *bad : {"", "plain", "%s", "%d", "%.*f", "%.2f and %.2f"}) {
-        NumberFormat f{NumberFormatMode::Decimals, 2, QString::fromLatin1(bad)};
-        EXPECT_FALSE(f.hasValidCustom()) << "spec: " << bad;
-        EXPECT_EQ(f.printfSpec().toStdString(), "%.2f") << "spec: " << bad;
-        EXPECT_EQ(f.format(3.14159).toStdString(), "3.14") << "spec: " << bad;
-    }
+    // The editor keeps the custom text while the user picks another format;
+    // only Custom reads it.
+    NumberFormat f{NumberFormatMode::Decimals, 0, QStringLiteral("%.2f")};
+    EXPECT_EQ(f.printfSpec().toStdString(), "%.0f");
+    EXPECT_EQ(f.format(3.14159).toStdString(), "3");
+    NumberFormat g{NumberFormatMode::General, 0, QStringLiteral("%.2f")};
+    EXPECT_EQ(g.printfSpec().toStdString(), "%g");
 }
-
-// ---------------------------------------------------------------------------
-// Combined presets — the single dropdown that replaced the mode enum plus a
-// free integer count.
-// ---------------------------------------------------------------------------
 
 /**
  *
- * @brief Check the documented rounded example for integer, decimal, significant, scientific and
- * engineering presets.
+ * @brief Reject empty/literal/nonfloat/star/multiple-conversion specs; Custom then renders %g.
  *
  */
-TEST(NumberFormatPresets, EveryPresetRendersItsDocumentedExample)
+TEST(NumberFormat, InvalidCustomFallsBackToGeneral)
 {
-    // The doc comment on each enumerator is a promise about what the user
-    // sees; pin it. 12.3456789 exercises both rounding and sig-fig cutover.
+    // Empty, non-float conversions, '*' precision, or multiple conversions are
+    // all rejected, so Custom renders like General ("%g").
+    for (const char *bad : {"", "plain", "%s", "%d", "%.*f", "%.2f and %.2f"}) {
+        NumberFormat f{NumberFormatMode::Custom, 2, QString::fromLatin1(bad)};
+        EXPECT_FALSE(f.hasValidCustom()) << "spec: " << bad;
+        EXPECT_EQ(f.printfSpec().toStdString(), "%g") << "spec: " << bad;
+        EXPECT_EQ(f.format(3.14159).toStdString(), "3.14159") << "spec: " << bad;
+    }
+}
+
+/**
+ *
+ * @brief Verify General is printf %g whatever the digit count.
+ *
+ */
+TEST(NumberFormat, GeneralIsPrintfG)
+{
+    const NumberFormat f{NumberFormatMode::General, 4};
+    EXPECT_EQ(f.printfSpec().toStdString(), "%g");
+    EXPECT_EQ(f.format(12.3456789).toStdString(), "12.3457");
+    EXPECT_EQ(f.format(1234567.0).toStdString(), "1.23457e+06");
+    EXPECT_EQ(f.format(0.5).toStdString(), "0.5");
+    EXPECT_EQ(f.format(100.0).toStdString(), "100");
+}
+
+/**
+ *
+ * @brief Verify the editable format list starts with the %g default and holds only valid specs.
+ *
+ */
+TEST(NumberFormat, StandardSpecsAreValidAndStartWithTheDefault)
+{
+    EXPECT_EQ(kDefaultFormatSpec.toStdString(), "%g");
+    const QStringList specs = standardFormatSpecs();
+    ASSERT_FALSE(specs.isEmpty());
+    EXPECT_EQ(specs.first(), kDefaultFormatSpec);
+    for (const QString &spec : specs)
+        EXPECT_TRUE((NumberFormat{NumberFormatMode::Custom, 0, spec}.hasValidCustom()))
+            << spec.toStdString();
+}
+
+/**
+ *
+ * @brief Check the rounded example for each digit-based format and count.
+ *
+ */
+TEST(NumberFormat, DigitFormatsRenderTheirDocumentedExamples)
+{
+    // 12.3456789 exercises both rounding and sig-fig cutover.
     const double v = 12.3456789;
     const struct {
-        int preset;
+        NumberFormatMode mode;
+        int count;
         const char *shown;
     } kCases[] = {
-        {Integer, "12"},
-        {Decimals1, "12.3"},
-        {Decimals2, "12.35"},
-        {Decimals3, "12.346"},
-        {Decimals4, "12.3457"},
-        {Decimals6, "12.345679"},
-        {SigFigs3, "12.3"},
-        {SigFigs4, "12.35"},
-        {SigFigs6, "12.3457"},
-        {Scientific2, "1.23e+01"},
-        {Scientific3, "1.235e+01"},
-        {Scientific4, "1.2346e+01"},
-        {Engineering2, "12.35e+00"},
-        {Engineering3, "12.346e+00"},
+        {NumberFormatMode::Decimals, 0, "12"},
+        {NumberFormatMode::Decimals, 1, "12.3"},
+        {NumberFormatMode::Decimals, 2, "12.35"},
+        {NumberFormatMode::Decimals, 3, "12.346"},
+        {NumberFormatMode::Decimals, 4, "12.3457"},
+        {NumberFormatMode::Decimals, 6, "12.345679"},
+        {NumberFormatMode::SignificantFigures, 3, "12.3"},
+        {NumberFormatMode::SignificantFigures, 4, "12.35"},
+        {NumberFormatMode::SignificantFigures, 6, "12.3457"},
+        {NumberFormatMode::Scientific, 2, "1.23e+01"},
+        {NumberFormatMode::Scientific, 3, "1.235e+01"},
+        {NumberFormatMode::Scientific, 4, "1.2346e+01"},
+        {NumberFormatMode::Engineering, 2, "12.35e+00"},
+        {NumberFormatMode::Engineering, 3, "12.346e+00"},
     };
     for (const auto &c : kCases)
-        EXPECT_EQ(numberFormatForPreset(c.preset).format(v).toStdString(), c.shown)
-            << "preset " << c.preset;
+        EXPECT_EQ((NumberFormat{c.mode, c.count}.format(v).toStdString()), c.shown)
+            << "mode " << static_cast<int>(c.mode) << " count " << c.count;
 }
 
 /**
@@ -245,53 +268,69 @@ TEST(NumberFormat, ThousandsUsesLocaleGroupSeparators)
     const NumberFormat t1{NumberFormatMode::Thousands, 1};
     // Locale-dependent separators: compare against QLocale itself.
     EXPECT_EQ(t1.format(12345.67), QLocale().toString(12345.67, 'f', 1));
-    EXPECT_EQ(numberFormatForPreset(ThousandsInteger).format(1234567.0),
+    EXPECT_EQ((NumberFormat{NumberFormatMode::Thousands, 0}.format(1234567.0)),
               QLocale().toString(1234567.0, 'f', 0));
     EXPECT_EQ(t1.printfSpec().toStdString(), "%.1f"); // QValueAxis fallback
 }
 
 /**
  *
- * @brief Require each valid preset to round-trip through its stored mode and count.
+ * @brief Require saved combined-preset indices to read back as the format they stood for.
  *
  */
-TEST(NumberFormatPresets, PresetRoundTripsThroughModeAndCount)
+TEST(NumberFormat, LegacyPresetsReadBackAsTheirFormats)
 {
-    for (int p = 0; p < axisNumberFormatPresetCount; ++p) {
-        const NumberFormat f = numberFormatForPreset(p);
-        EXPECT_EQ(presetForNumberFormat(f.mode, f.count), p) << "preset " << p;
+    const struct {
+        int preset;
+        NumberFormatMode mode;
+        int count;
+    } kCases[] = {
+        {0, NumberFormatMode::Decimals, 0},           {5, NumberFormatMode::Decimals, 6},
+        {6, NumberFormatMode::SignificantFigures, 3}, {9, NumberFormatMode::Scientific, 2},
+        {13, NumberFormatMode::Engineering, 3},       {16, NumberFormatMode::Thousands, 2},
+        {-1, NumberFormatMode::Decimals, 2},          {17, NumberFormatMode::Decimals, 2},
+    };
+    for (const auto &c : kCases) {
+        const NumberFormat f = numberFormatForLegacyPreset(c.preset);
+        EXPECT_EQ(f.mode, c.mode) << "preset " << c.preset;
+        EXPECT_EQ(f.count, c.count) << "preset " << c.preset;
+        EXPECT_TRUE(f.custom.isEmpty());
     }
 }
 
 /**
  *
- * @brief Require negative/past-end/large preset IDs to resolve to two decimals.
+ * @brief Require General on an axis to keep "%g" for round ticks and otherwise print just enough
+ *        decimals: every gap between neighboring labels within 5% of the tick step.
  *
  */
-TEST(NumberFormatPresets, OutOfRangePresetFallsBackToTwoDecimals)
+TEST(NumberFormat, GeneralAxisSpecShowsJustEnoughDigits)
 {
-    for (const int bad : {-1, axisNumberFormatPresetCount, 999}) {
-        const NumberFormat f = numberFormatForPreset(bad);
-        EXPECT_EQ(f.mode, NumberFormatMode::Decimals);
-        EXPECT_EQ(f.count, 2);
-    }
-}
-
-/**
- *
- * @brief Verify migrated counts choose the closest available preset within their mode, with ties
- * toward more digits.
- *
- */
-TEST(NumberFormatPresets, StoredCountWithNoExactPresetSnapsWithinItsMode)
-{
-    // Migration: the old UI allowed 0-10, so counts land between presets.
-    // A tie goes to the preset with MORE digits — showing fewer than the user
-    // asked for is the worse error. 5 sits between Decimals4 and Decimals6.
-    EXPECT_EQ(presetForNumberFormat(NumberFormatMode::Decimals, 5), Decimals6);
-    EXPECT_EQ(presetForNumberFormat(NumberFormatMode::Decimals, 9), Decimals6);
-    // ...and a sig-fig count stays in sig figs rather than becoming decimals.
-    EXPECT_EQ(presetForNumberFormat(NumberFormatMode::SignificantFigures, 1), SigFigs3);
-    EXPECT_EQ(presetForNumberFormat(NumberFormatMode::SignificantFigures, 5), SigFigs6);
-    EXPECT_EQ(presetForNumberFormat(NumberFormatMode::SignificantFigures, 8), SigFigs6);
+    const NumberFormat general{NumberFormatMode::General, 2};
+    const auto evenTicks = [](double max, int count) {
+        QList<double> ticks;
+        for (int i = 0; i < count; ++i)
+            ticks.append(i * max / (count - 1));
+        return ticks;
+    };
+    // Rainfall intensity 0..4.905988 in five ticks: 4.90599 / 3.67949 under plain %g.
+    const QString rain = axisLabelSpec(general, evenTicks(4.905988, 5));
+    EXPECT_EQ(rain.toStdString(), "%.2f");
+    EXPECT_EQ(QString::asprintf(rain.toUtf8().constData(), 4.905988).toStdString(), "4.91");
+    // Unit hydrograph 0..0.05775 in seven ticks: 0.048125 / 0.028875 under plain %g.
+    EXPECT_EQ(axisLabelSpec(general, evenTicks(0.05775, 7)).toStdString(), "%.4f");
+    // Pattern factors 0..1.43 in five ticks: 1.0725 / 0.3575 under plain %g.
+    EXPECT_EQ(axisLabelSpec(general, evenTicks(1.43, 5)).toStdString(), "%.2f");
+    // Round ticks (each at most four significant digits) keep %g.
+    EXPECT_EQ(axisLabelSpec(general, evenTicks(21.0, 5)).toStdString(), "%g");
+    EXPECT_EQ(axisLabelSpec(general, {-0.6, 2.7, 6.0, 9.3, 12.6}).toStdString(), "%g");
+    // Large non-round ticks need no decimals.
+    EXPECT_EQ(axisLabelSpec(general, evenTicks(31791.2, 5)).toStdString(), "%.0f");
+    // Other modes and degenerate tick lists use the format's own spec.
+    EXPECT_EQ(axisLabelSpec({NumberFormatMode::Decimals, 3}, evenTicks(4.905988, 5)).toStdString(),
+              "%.3f");
+    NumberFormat custom{NumberFormatMode::Custom, 2, QStringLiteral("%.1f m")};
+    EXPECT_EQ(axisLabelSpec(custom, evenTicks(4.905988, 5)).toStdString(), "%.1f m");
+    EXPECT_EQ(axisLabelSpec(general, {}).toStdString(), "%g");
+    EXPECT_EQ(axisLabelSpec(general, {1.0, 1.0}).toStdString(), "%g");
 }

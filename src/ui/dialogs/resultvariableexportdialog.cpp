@@ -33,6 +33,7 @@ ResultVariableExportDialog::ResultVariableExportDialog(io::Mesh2DVariableGisSnap
     setWindowTitle(tr("Export result variable to GIS"));
     setAttribute(Qt::WA_DeleteOnClose);
     resize(580, 330);
+    setObjectName(QStringLiteral("ResultVariableExportDialog")); // DialogLayoutWatcher keeps its size
     auto *form = new QFormLayout(this);
     using Temporal = io::Mesh2DResultVariable::Temporal;
     const auto &descriptor = snapshot_->scalar.descriptor;

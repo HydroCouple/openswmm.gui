@@ -19,8 +19,8 @@ and define user flags for tagging model objects.
 | Undo / Redo | **Edit → Undo** / **Redo** | Home ▸ History | `Ctrl+Z` / `Ctrl+Shift+Z` |
 | Map Image export | **File → Map Image…** | — | — |
 | Print | **File → Print** | — | `Ctrl+P` |
-| User Flags | **Model → User Flags…** | Model ▸ Setup | — |
-| Hot-start saves | **Model → Simulation Options… → Files** | Model ▸ Setup | — |
+| User Flags | **Model → User Flags…** | Data ▸ Setup | — |
+| Hot-start saves | **Model → Simulation Options… → Files** | Data ▸ Setup | — |
 
 The Welcome page duplicates **New Project ...**, **Open ...**, the recent-files
 list and **Clear Recent Files**.
@@ -167,9 +167,9 @@ following are **per project**, not application-wide:
 
 | Per-project state | Where you see it |
 |---|---|
-| Engine version | Status bar **Engine:** |
-| Flow units (`FLOW_UNITS`) | Status bar **Flow Units:** |
-| Link offset mode (`LINK_OFFSETS`) | Status bar **Offset Mode:** |
+| Engine version | Status bar **Engine** |
+| Flow units (`FLOW_UNITS`) | Status bar **Flow units** |
+| Link offset mode (`LINK_OFFSETS`) | Status bar **Offsets** |
 | Canvas CRS and extent | Status bar CRS button; the canvas |
 | Layers; selection; undo stack | Layers panel; canvas; **Edit → Undo** |
 | Active 1D and 2D results layers | Analysis ▸ Results Layers |
@@ -393,7 +393,7 @@ attributes. They live in the `[USER_FLAGS]` section and are edited in two places
 
 #### User Flags — the schema editor
 
-**Model → User Flags…** (ribbon **Model ▸ Setup ▸ User Flags**) defines *which*
+**Model → User Flags…** (ribbon **Data ▸ Setup ▸ User Flags**) defines *which*
 flags exist. One row per flag definition:
 
 | Column | What it holds |

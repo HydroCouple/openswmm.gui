@@ -22,6 +22,7 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QListView>
+#include <QTabWidget>
 #include <QTextStream>
 
 #include "aquifer/aquiferprovider.h"
@@ -181,6 +182,7 @@ private slots:
     void softValidationWarnings();
     void diagramTracksForm();
     void draftsHeldUntilApplyAsOneUndoStep();
+    void inputsAreTabbedByGroup();
 };
 
 /** @brief Verify the first aquifer populates every spin, legal range, US unit suffix and evaporation pattern without warnings. */
@@ -529,6 +531,48 @@ void TestAquiferEditorDialog::draftsHeldUntilApplyAsOneUndoStep()
     QCOMPARE(dlg.draftSession()->state(), State::Clean);
     QCOMPARE(dlg.spinBox(AquiferProvider::Porosity)->value(), aq1->param(AquiferProvider::Porosity));
     QCOMPARE(dlg.spinBox(AquiferProvider::FieldCapacity)->value(), 0.21);
+}
+
+/** @brief The owner asked for the 1D groundwater inputs in tabs (too many options on one page):
+ *  one tab per input group, each holding its group's fields (Evaporation also its pattern); the
+ *  name, the warnings and the diagram stay outside the tabs, visible from every tab. */
+void TestAquiferEditorDialog::inputsAreTabbedByGroup()
+{
+    EngineFixture fx(QStringLiteral("tabs"));
+    QVERIFY(fx.engine);
+    AquiferRegistry reg;
+    QCOMPARE(reg.loadFromEngine(fx.engine), 2);
+    AquiferEditorDialog dlg(&reg, nullptr);
+
+    auto *tabs = dlg.findChild<QTabWidget *>(QStringLiteral("aquiferInputTabs"));
+    QVERIFY(tabs);
+    const QList<QPair<QString, QList<int>>> groups = {
+        {QStringLiteral("Soil"),
+         {AquiferProvider::Porosity, AquiferProvider::WiltingPoint, AquiferProvider::FieldCapacity,
+          AquiferProvider::UpperMoisture}},
+        {QStringLiteral("Conductivity"),
+         {AquiferProvider::Conductivity, AquiferProvider::ConductSlope,
+          AquiferProvider::TensionSlope}},
+        {QStringLiteral("Evaporation"),
+         {AquiferProvider::UpperEvapFrac, AquiferProvider::LowerEvapDepth}},
+        {QStringLiteral("Elevations && Losses"),
+         {AquiferProvider::BottomElev, AquiferProvider::WaterTableElev,
+          AquiferProvider::LowerLossCoeff}}};
+    QCOMPARE(tabs->count(), int(groups.size()));
+    int fields = 0;
+    for (int t = 0; t < tabs->count(); ++t) {
+        QCOMPARE(tabs->tabText(t), groups[t].first);
+        for (int k : groups[t].second) {
+            QVERIFY2(tabs->widget(t)->isAncestorOf(dlg.spinBox(k)),
+                     qPrintable(QStringLiteral("param %1 not on tab %2").arg(k).arg(t)));
+            ++fields;
+        }
+    }
+    QCOMPARE(fields, int(AquiferProvider::ParamCount));
+    QVERIFY(tabs->widget(2)->isAncestorOf(dlg.evapPatternCombo()));
+    QVERIFY(!tabs->isAncestorOf(dlg.nameEdit()));
+    QVERIFY(!tabs->isAncestorOf(dlg.warningLabel()));
+    QVERIFY(!tabs->isAncestorOf(dlg.diagram()));
 }
 
 QTEST_MAIN(TestAquiferEditorDialog)

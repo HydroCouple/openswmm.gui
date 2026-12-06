@@ -18,6 +18,7 @@
 #include <QLineEdit>
 #include <QSet>
 #include <QStyledItemDelegate>
+#include <QTabBar>
 #include <QTableView>
 #include <QTextDocument>
 #include <QTimer>
@@ -654,6 +655,30 @@ void buildGroundwaterExchangeEditor(QWidget *host, SubcatchCompoundEditRef ref)
     table->setAlternatingRowColors(true);
     table->horizontalHeader()->setSectionResizeMode(0, QHeaderView::ResizeToContents);
     table->horizontalHeader()->setStretchLastSection(true);
+    // One tab per field group over the one table and model, not every field on one page. Each
+    // group is a run of rows; a model reset shows every row again, so it reapplies the tab.
+    struct Group {
+        const char *title;
+        int first, last;
+    };
+    using Model = GroundwaterExchangeTableModel;
+    static const Group groups[] = {{QT_TR_NOOP("Connection"), Model::Aquifer, Model::Surface},
+                                   {QT_TR_NOOP("Lateral flow"), Model::A1, Model::Egwt},
+                                   {QT_TR_NOOP("Custom expressions"), Model::Lateral, Model::Deep}};
+    auto *tabs = new QTabBar(host);
+    tabs->setObjectName("groundwaterExchangeTabs");
+    tabs->setExpanding(false);
+    for (const Group &group : groups)
+        tabs->addTab(QObject::tr(group.title));
+    const auto showGroup = [table, tabs] {
+        const Group &group = groups[qMax(0, tabs->currentIndex())];
+        for (int row = 0; row < Model::Rows; ++row)
+            table->setRowHidden(row, row < group.first || row > group.last);
+    };
+    QObject::connect(tabs, &QTabBar::currentChanged, table, showGroup);
+    QObject::connect(model, &QAbstractItemModel::modelReset, table, showGroup);
+    showGroup();
+    layout->addWidget(tabs);
     layout->addWidget(table, 1);
     openswmmvis::ui::TableClipboardOptions clip;
     clip.undoStack = ref.undoStack; // one paste, one Undo step

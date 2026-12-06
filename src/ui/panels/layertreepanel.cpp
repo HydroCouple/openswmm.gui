@@ -1061,7 +1061,8 @@ QVariant LayerTreeModel::data(const QModelIndex &index, int role) const
         auto *layer = qobject_cast<TimeSeriesLayer *>(row->layer);
         if (!layer || index.column() != 0) return {};
         if (role == Qt::DisplayRole) return layer->seriesCaption(row->id);
-        if (role == Qt::DecorationRole) return QIcon(QStringLiteral(":/swmmvis/Chart"));
+        if (role == Qt::DecorationRole)
+            return openswmmvis::ui::IconFactory::icon(QStringLiteral("Chart"));
         if (role == Qt::UserRole) return row->id;
         if (role == Qt::ToolTipRole) return layer->associationStatus(row->id);
         return {};
@@ -1167,8 +1168,8 @@ QVariant LayerTreeModel::data(const QModelIndex &index, int role) const
             // (iconAliasForSwmmCategory), instead of the generic Layers icon.
             // SWMMModelLayer::Category aliases OpenSWMMVis::SwmmCategory, so
             // the ordinal maps straight through. Output kind rows keep Chart.
-            return QIcon(swmm ? QString::fromLatin1(iconAliasForSwmmCategory(cat))
-                              : QStringLiteral(":/swmmvis/Chart"));
+            return themedSublayerIcon(swmm ? QString::fromLatin1(iconAliasForSwmmCategory(cat))
+                                           : QStringLiteral(":/swmmvis/Chart"));
         case Qt::UserRole:
             return kr->kindOrdinal;
         }
@@ -1188,7 +1189,7 @@ QVariant LayerTreeModel::data(const QModelIndex &index, int role) const
             case Qt::DisplayRole:
                 return QStringLiteral("%1 (%2)").arg(c.name).arg(c.layers.size());
             case Qt::DecorationRole:
-                return QIcon(c.iconAlias);
+                return themedSublayerIcon(c.iconAlias);
             case Qt::FontRole: {
                 QFont f;
                 f.setBold(true);
@@ -1220,33 +1221,33 @@ QVariant LayerTreeModel::data(const QModelIndex &index, int role) const
             // resources/swmmvis.qrc under the :/swmmvis/ prefix.
             switch (layer->layerType()) {
             case OpenSWMMVisLayer::SWMMModelLayer:
-                return QIcon(QStringLiteral(":/swmmvis/Layers"));
+                return openswmmvis::ui::IconFactory::icon(QStringLiteral("Layers"));
             case OpenSWMMVisLayer::SWMMResultsLayer:
-                return QIcon(QStringLiteral(":/swmmvis/Chart"));
+                return openswmmvis::ui::IconFactory::icon(QStringLiteral("Chart"));
             case OpenSWMMVisLayer::SWMMVectorLayer:
             case OpenSWMMVisLayer::SWMMGISLayer:
-                return QIcon(QStringLiteral(":/swmmvis/AddVector"));
+                return openswmmvis::ui::IconFactory::icon(QStringLiteral("AddVector"));
             case OpenSWMMVisLayer::SWMMRasterLayer:
-                return QIcon(QStringLiteral(":/swmmvis/AddRaster"));
+                return openswmmvis::ui::IconFactory::icon(QStringLiteral("AddRaster"));
             case OpenSWMMVisLayer::SWMMImageryLayer:
             case OpenSWMMVisLayer::SWMMWMSLayer:
-                return QIcon(QStringLiteral(":/swmmvis/AddWMS"));
+                return openswmmvis::ui::IconFactory::icon(QStringLiteral("AddWMS"));
             case OpenSWMMVisLayer::SWMMWMTSLayer:
-                return QIcon(QStringLiteral(":/swmmvis/AddBasemap"));
+                return openswmmvis::ui::IconFactory::icon(QStringLiteral("AddBasemap"));
             case OpenSWMMVisLayer::SWMMTabularDataLayer:
-                return QIcon(QStringLiteral(":/swmmvis/TableView"));
+                return openswmmvis::ui::IconFactory::icon(QStringLiteral("TableView"));
             case OpenSWMMVisLayer::SWMMTabularyTimeSeriesLayer:
-                return QIcon(QStringLiteral(":/swmmvis/Chart"));
+                return openswmmvis::ui::IconFactory::icon(QStringLiteral("Chart"));
             case OpenSWMMVisLayer::SWMMSubProjectLayer:
-                return QIcon(QStringLiteral(":/swmmvis/Layers"));
+                return openswmmvis::ui::IconFactory::icon(QStringLiteral("Layers"));
             // Slice LTR-2026-05-30 — mesh / 2D-results glyph matches the
             // Generate Mesh toolbar icon, making the 2D surface immediately
             // distinguishable from generic vector / raster layers.
             case OpenSWMMVisLayer::SWMM2DMeshLayer:
             case OpenSWMMVisLayer::SWMM2DResultsLayer:
-                return QIcon(QStringLiteral(":/swmmvis/CreateMesh"));
+                return openswmmvis::ui::IconFactory::icon(QStringLiteral("CreateMesh"));
             default:
-                return QIcon(QStringLiteral(":/swmmvis/Layers"));
+                return openswmmvis::ui::IconFactory::icon(QStringLiteral("Layers"));
             }
         }
         case Qt::UserRole:
@@ -2468,13 +2469,14 @@ void LayerTreePanel::onContextMenuRequested(const QPoint &pos)
         connect(collection, &QObject::destroyed, &menu, &QWidget::close);
         if (m_canvas)
             connect(m_canvas, &MapCanvas::layerRemoved, &menu, &QWidget::close);
-        auto *plot = menu.addAction(QIcon(QStringLiteral(":/swmmvis/Chart")), tr("Plot time series…"));
+        auto *plot = menu.addAction(openswmmvis::ui::IconFactory::icon(QStringLiteral("Chart")),
+                                    tr("Plot time series…"));
         auto *data = menu.addAction(tr("View observations…"));
         auto *use = menu.addAction(tr("Use in model…"));
         use->setEnabled(ids.size() == 1 && collection->seriesInfo(ids.first()).validCount > 0);
         plot->setEnabled(bool(collection->dataset())); data->setEnabled(bool(collection->dataset()));
         const auto zoomIds = ids.isEmpty() ? collection->seriesIds() : ids;
-        auto *zoom = menu.addAction(QIcon(QStringLiteral(":/swmmvis/Extent")),
+        auto *zoom = menu.addAction(openswmmvis::ui::IconFactory::icon(QStringLiteral("Extent")),
                                     tr("Zoom to location"));
         zoom->setEnabled(collection->canZoomToLocations(zoomIds));
         menu.addSeparator();
@@ -2515,8 +2517,8 @@ void LayerTreePanel::onContextMenuRequested(const QPoint &pos)
             recalculate->setToolTip(tr("Rescan this output and recompute its saved estimates"));
             auto *visible = menu.addAction(trace->isVisible() ? tr("Hide") : tr("Show"));
             menu.addSeparator();
-            auto *remove =
-                menu.addAction(QIcon(QStringLiteral(":/swmmvis/Clear")), tr("Remove Layer"));
+            auto *remove = menu.addAction(
+                openswmmvis::ui::IconFactory::icon(QStringLiteral("Clear")), tr("Remove Layer"));
             auto *picked = menu.exec(m_treeView->viewport()->mapToGlobal(pos));
             if (!guard)
                 return;
@@ -2751,7 +2753,8 @@ void LayerTreePanel::onContextMenuRequested(const QPoint &pos)
              cat == SWMMModelLayer::CatOutlets || cat == SWMMModelLayer::CatSubcatchments)) {
             kindMenu.addSeparator();
             plotSubmenu =
-                kindMenu.addMenu(QIcon(QStringLiteral(":/swmmvis/Chart")), tr("Plot timeseries…"));
+                kindMenu.addMenu(openswmmvis::ui::IconFactory::icon(QStringLiteral("Chart")),
+                                 tr("Plot timeseries…"));
             // Cap to first 50 to keep the menu reasonable on large
             // models. Users can use the Object Browser for full lists.
             const int cap = std::min(featureCount, 50);
@@ -2884,7 +2887,7 @@ void LayerTreePanel::onContextMenuRequested(const QPoint &pos)
     auto *missing = qobject_cast<UnavailableLayer *>(layer);
     QAction *actRepair = nullptr;
     if (missing) {
-        actRepair = menu.addAction(QIcon(QStringLiteral(":/swmmvis/Browse")),
+        actRepair = menu.addAction(openswmmvis::ui::IconFactory::icon(QStringLiteral("Browse")),
                                    tr("Repair Data Source…"));
         actRepair->setObjectName(QStringLiteral("repairDataSourceAction"));
         actRepair->setToolTip(missing->reason());
@@ -2892,8 +2895,8 @@ void LayerTreePanel::onContextMenuRequested(const QPoint &pos)
     }
 
     // Group 1 — navigation
-    QAction *actZoom =
-        menu.addAction(QIcon(QStringLiteral(":/swmmvis/Extent")), tr("Zoom to Layer"));
+    QAction *actZoom = menu.addAction(openswmmvis::ui::IconFactory::icon(QStringLiteral("Extent")),
+                                      tr("Zoom to Layer"));
     QAction *actOverview = menu.addAction(tr("Show in Overview"));
     actOverview->setEnabled(false); // pending feature
     menu.addSeparator();
@@ -2927,8 +2930,8 @@ void LayerTreePanel::onContextMenuRequested(const QPoint &pos)
 
     QAction *actPlotTS = nullptr;
     if (isResults) {
-        actPlotTS =
-            menu.addAction(QIcon(QStringLiteral(":/swmmvis/Chart")), tr("Plot Time Series…"));
+        actPlotTS = menu.addAction(openswmmvis::ui::IconFactory::icon(QStringLiteral("Chart")),
+                                   tr("Plot Time Series…"));
     }
     // "Set as Active Results Layer" — makes this the layer every analysis /
     // visualization tool targets. Checkable; checked when it is already active.
@@ -2964,8 +2967,8 @@ void LayerTreePanel::onContextMenuRequested(const QPoint &pos)
     actRename->setEnabled(false); // pending feature
     QAction *actDuplicate = menu.addAction(tr("Duplicate Layer"));
     actDuplicate->setEnabled(false); // pending feature
-    QAction *actRemove =
-        menu.addAction(QIcon(QStringLiteral(":/swmmvis/Clear")), tr("Remove Layer"));
+    QAction *actRemove = menu.addAction(openswmmvis::ui::IconFactory::icon(QStringLiteral("Clear")),
+                                        tr("Remove Layer"));
     actRemove->setEnabled(!qobject_cast<SWMMModelLayer *>(layer)); // the project's model stays
     menu.addSeparator();
 
@@ -2984,7 +2987,8 @@ void LayerTreePanel::onContextMenuRequested(const QPoint &pos)
     // primary action and Styles ▸ is a placeholder for future copy/paste).
     QAction *actProps =
         menu.addAction(s->standardIcon(QStyle::SP_FileDialogInfoView), tr("Properties…"));
-    QMenu *stylesMenu = menu.addMenu(QIcon(QStringLiteral(":/swmmvis/Style")), tr("Styles"));
+    QMenu *stylesMenu =
+        menu.addMenu(openswmmvis::ui::IconFactory::icon(QStringLiteral("Style")), tr("Styles"));
     QAction *actEditSymbology = stylesMenu->addAction(tr("Edit Symbology…"));
     QAction *actCopyStyle = stylesMenu->addAction(tr("Copy Style"));
     actCopyStyle->setEnabled(false); // pending feature

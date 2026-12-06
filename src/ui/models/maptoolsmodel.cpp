@@ -9,6 +9,7 @@
 
 #include "ui/models/maptoolsmodel.h"
 
+#include <QAction>
 #include <QSettings>
 
 #include <algorithm>
@@ -62,6 +63,19 @@ QList<QAction *> MapToolsModel::allActions() const
     for (auto it = mContextTools.cbegin(); it != mContextTools.cend(); ++it)
         add(it.value());
     return out;
+}
+
+QAction *MapToolsModel::currentTool() const
+{
+    return mCurrentTool;
+}
+
+void MapToolsModel::setCurrentTool(QAction *tool)
+{
+    if (mCurrentTool == tool)
+        return;
+    mCurrentTool = tool;
+    emit currentToolChanged();
 }
 
 void MapToolsModel::setContext(const QString &context)

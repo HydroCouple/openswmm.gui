@@ -20,7 +20,7 @@ open view stay in step.
 | Curves | **Model → Data Objects → Curves…** | *Curves* category |
 | Time patterns | **Model → Data Objects → Time Patterns…** | *Patterns* category |
 
-The same three commands sit on the ribbon **Model** tab. None of them carry a
+The same three commands sit on the ribbon **Data** tab. None of them carry a
 default shortcut. Double-clicking an item in the Object Browser — or
 right-clicking it and choosing **Edit…** — opens its editor with that item
 selected. This works for every data-object category: time series, curves,

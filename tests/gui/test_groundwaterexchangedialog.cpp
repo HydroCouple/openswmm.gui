@@ -29,6 +29,7 @@
 #include <QObject>
 #include <QPushButton>
 #include <QSignalSpy>
+#include <QTabWidget>
 #include <QTest>
 #include <QToolButton>
 #include <QVector>
@@ -322,6 +323,36 @@ private slots:
         QVERIFY(dlg.canApply());
         QVERIFY(dlg.findChild<QPushButton *>(QStringLiteral("gwApply"))->isEnabled());
 
+        swmm_engine_close(e);
+        swmm_engine_destroy(e);
+    }
+
+    /** @brief The owner asked for the 1D groundwater inputs in tabs (too many options on one
+     *  page): the form of a context without a layer has the table's three tabs, each holding
+     *  its group's fields. */
+    void formFieldsAreTabbedByGroup()
+    {
+        SWMM_Engine e = openFixture();
+        QVERIFY2(e, "fixture gw_exchange_fixture.inp missing or failed to open");
+        {
+            GroundwaterExchangeDialog dlg(makeRef(e, QStringLiteral("S1")));
+            auto *tabs = dlg.findChild<QTabWidget *>(QStringLiteral("groundwaterExchangeFormTabs"));
+            QVERIFY(tabs);
+            const QList<QPair<QString, QStringList>> groups = {
+                {"Connection", {"gwNode", "gwSurfEl"}},
+                {"Lateral flow",
+                 {"gwA1", "gwB1", "gwA2", "gwB2", "gwA3", "gwTw", "gwHstar", "gwEgwtUseInvert"}},
+                {"Custom expressions", {"gwLateral", "gwDeep"}}};
+            QCOMPARE(tabs->count(), int(groups.size()));
+            for (int t = 0; t < tabs->count(); ++t) {
+                QCOMPARE(tabs->tabText(t), groups[t].first);
+                for (const QString &name : groups[t].second) {
+                    auto *field = dlg.findChild<QWidget *>(name);
+                    QVERIFY2(field && tabs->widget(t)->isAncestorOf(field), qPrintable(name));
+                }
+            }
+            QVERIFY(!tabs->isAncestorOf(dlg.findChild<QPushButton *>(QStringLiteral("gwApply"))));
+        }
         swmm_engine_close(e);
         swmm_engine_destroy(e);
     }

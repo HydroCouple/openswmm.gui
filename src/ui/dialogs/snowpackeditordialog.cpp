@@ -23,21 +23,22 @@
 #include "ui/models/draftmarkproxymodel.h"
 #include "ui/models/snowpacklistmodel.h"
 #include "ui/theme/iconfactory.h"
+#include "ui/uiscrollhelpers.h"
 #include <openswmm/engine/openswmm_snow.h>
 
 #include <QComboBox>
 #include <QLabel>
 #include <QDoubleSpinBox>
 #include <QFormLayout>
-#include <QGroupBox>
+#include <QGridLayout>
 #include <QHBoxLayout>
 #include <QItemSelectionModel>
 #include <QLineEdit>
 #include <QListView>
 #include <QMessageBox>
 #include <QPushButton>
-#include <QScrollArea>
 #include <QSplitter>
+#include <QTabWidget>
 #include <QUndoStack>
 #include <QVBoxLayout>
 
@@ -107,18 +108,6 @@ const FieldSpec kFields[SnowpackProvider::ParamCount] = {
     {"Initial snow energy (kJ/m²)", -1e9, 1e9, 6, 100},
 };
 
-struct GroupSpec {
-    const char *title;
-    int first;
-    int count;
-};
-const GroupSpec kGroups[] = {
-    {"Plowable Snow", SnowpackProvider::PlowableCmin, 7},
-    {"Impervious Area", SnowpackProvider::ImperviousCmin, 7},
-    {"Pervious Area", SnowpackProvider::PerviousCmin, 7},
-    {"Snow Removal", SnowpackProvider::RemovalDsnow, 6},
-    {"UEB site", SnowpackProvider::UebForest, 5},
-};
 } // namespace
 
 SnowpackEditorDialog::SnowpackEditorDialog(SnowpackRegistry *registry, SWMMModelLayer *layer,
@@ -126,7 +115,7 @@ SnowpackEditorDialog::SnowpackEditorDialog(SnowpackRegistry *registry, SWMMModel
     : QDialog(parent), m_registry(registry), m_layer(layer)
 {
     setWindowTitle(tr("Snow Packs"));
-    resize(700, 620);
+    resize(880, 560);
     buildUi_();
 
     if (m_layer) {
@@ -262,7 +251,7 @@ void SnowpackEditorDialog::buildUi_()
     btnRow->addWidget(m_delBtn);
     leftLay->addLayout(btnRow);
 
-    // ── Right pane: scrollable field form, one group box per engine call ────
+    // ── Right pane: name and model above the input tabs ────
     auto *formPane = new QWidget;
     auto *paneLay = new QVBoxLayout(formPane);
 
@@ -285,38 +274,81 @@ void SnowpackEditorDialog::buildUi_()
     paneLay->addWidget(scope);
 
     m_spins.resize(SnowpackProvider::ParamCount);
-    for (const GroupSpec &gs : kGroups) {
-        auto *box = new QGroupBox(tr(gs.title), formPane);
-        auto *boxForm = new QFormLayout(box);
-        for (int k = gs.first; k < gs.first + gs.count; ++k) {
-            const FieldSpec &fs = kFields[k];
-            auto *s = new QDoubleSpinBox(box);
-            s->setObjectName(QStringLiteral("snowParameter%1").arg(k));
-            s->setRange(fs.min, fs.max);
-            s->setDecimals(fs.decimals);
-            s->setSingleStep(fs.step);
-            s->setKeyboardTracking(false);
-            boxForm->addRow(tr(fs.label), s);
-            m_spins[k] = s;
-            connect(s, &QDoubleSpinBox::valueChanged, this, &SnowpackEditorDialog::onFieldEdited_);
-        }
-        if (gs.first == SnowpackProvider::RemovalDsnow) {
-            m_removalSubcatchEdit = new QLineEdit(box);
-            boxForm->addRow(tr("Destination Subcatchment"), m_removalSubcatchEdit);
-        }
-        paneLay->addWidget(box);
-    }
-    paneLay->addStretch(1);
+    auto makeSpin = [this](int k, QWidget *parent) {
+        const FieldSpec &fs = kFields[k];
+        auto *s = new QDoubleSpinBox(parent);
+        s->setObjectName(QStringLiteral("snowParameter%1").arg(k));
+        s->setRange(fs.min, fs.max);
+        s->setDecimals(fs.decimals);
+        s->setSingleStep(fs.step);
+        s->setKeyboardTracking(false);
+        m_spins[k] = s;
+        connect(s, &QDoubleSpinBox::valueChanged, this, &SnowpackEditorDialog::onFieldEdited_);
+        return s;
+    };
 
-    auto *scroll = new QScrollArea(m_splitter);
-    scroll->setWidgetResizable(true);
-    scroll->setWidget(formPane);
+    // The inputs sit on tabs rather than one long page (owner request): Snowmelt is a grid with
+    // one row per parameter and a column per surface, as EPA SWMM lays it out, so the three
+    // surfaces compare at a glance.
+    auto *tabs = new QTabWidget(formPane);
+    tabs->setObjectName(QStringLiteral("snowpackInputTabs"));
+
+    auto *meltPage = new QWidget;
+    auto *grid = new QGridLayout(meltPage);
+    grid->setObjectName(QStringLiteral("snowMeltGrid"));
+    const int firsts[]{SnowpackProvider::PlowableCmin, SnowpackProvider::ImperviousCmin,
+                       SnowpackProvider::PerviousCmin};
+    const QString surfaces[]{tr("Plowable"), tr("Impervious"), tr("Pervious")};
+    for (int s = 0; s < 3; ++s) {
+        grid->addWidget(new QLabel(surfaces[s], meltPage), 0, s + 1);
+        grid->setColumnStretch(s + 1, 1);
+    }
+    // Rows 1-6 hold the six values every surface has; the seventh differs: the plowable fraction
+    // (Plowable only) and the depth at 100% cover (Impervious and Pervious) get their own rows.
+    auto addCell = [&](int row, int surface, int offset) {
+        const int k = firsts[surface] + offset;
+        QDoubleSpinBox *box = makeSpin(k, meltPage);
+        // A grid has no form-label buddy: name each box by its surface and parameter.
+        box->setAccessibleName(
+            QStringLiteral("%1: %2").arg(surfaces[surface], tr(kFields[k].label)));
+        grid->addWidget(box, row, surface + 1);
+    };
+    for (int p = 0; p < 6; ++p) {
+        grid->addWidget(new QLabel(tr(kFields[p].label), meltPage), p + 1, 0);
+        for (int s = 0; s < 3; ++s)
+            addCell(p + 1, s, p);
+    }
+    grid->addWidget(new QLabel(tr(kFields[SnowpackProvider::PlowableCmin + 6].label), meltPage), 7,
+                    0);
+    addCell(7, 0, 6);
+    grid->addWidget(new QLabel(tr(kFields[SnowpackProvider::ImperviousCmin + 6].label), meltPage),
+                    8, 0);
+    addCell(8, 1, 6);
+    addCell(8, 2, 6);
+    grid->setRowStretch(9, 1);
+    tabs->addTab(OpenSWMM::Ui::wrapInScrollArea(meltPage, tabs), tr("Snowmelt"));
+
+    auto addFormTab = [&](int first, int last, const QString &title) {
+        auto *page = new QWidget;
+        auto *form = new QFormLayout(page);
+        for (int k = first; k < last; ++k)
+            form->addRow(tr(kFields[k].label), makeSpin(k, page));
+        tabs->addTab(OpenSWMM::Ui::wrapInScrollArea(page, tabs), title);
+        return form;
+    };
+    QFormLayout *removal =
+        addFormTab(SnowpackProvider::RemovalDsnow, SnowpackProvider::UebForest, tr("Removal"));
+    m_removalSubcatchEdit = new QLineEdit(removal->parentWidget());
+    m_removalSubcatchEdit->setObjectName(QStringLiteral("snowRemovalSubcatchment"));
+    removal->addRow(tr("Destination Subcatchment"), m_removalSubcatchEdit);
+    addFormTab(SnowpackProvider::UebForest, SnowpackProvider::ParamCount, tr("UEB site"));
+    paneLay->addWidget(tabs, 1);
 
     m_splitter->addWidget(leftPane);
-    m_splitter->addWidget(scroll);
+    m_splitter->addWidget(formPane);
     m_splitter->setStretchFactor(0, 1);
-    m_splitter->setStretchFactor(1, 2);
-    m_splitter->setSizes({180, 480});
+    m_splitter->setStretchFactor(1, 3);
+    m_splitter->setSizes({180, 680});
 
     outer->addWidget(m_splitter, 1);
 

@@ -130,7 +130,7 @@ void CursorWindowSlider::paintEvent(QPaintEvent * /*e*/)
     const int xLo = normToPixel(loN);
     const int xCur = normToPixel(m_cursor);
     const QRect bandRect(xLo, trackY, std::max(0, xCur - xLo), kTrackHeight);
-    p.setBrush(pal.color(QPalette::Highlight));
+    p.setBrush(pal.color(QPalette::Accent));
     p.drawRoundedRect(bandRect, 3, 3);
 
     // Single cursor thumb — a short fixed-height pill centered on the

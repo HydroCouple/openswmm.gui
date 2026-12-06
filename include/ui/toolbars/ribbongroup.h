@@ -13,11 +13,13 @@
  * INSIDE the existing per-tab QToolBars via QToolBar::addWidget, so the
  * tabbed controller, saveState and the overflow chevron keep working.
  *
- * Three display modes (see RibbonMode): Full (text under 32 px icons),
- * Compact (icon-only 24 px, caption kept), Collapsed (everything behind
- * one popup button titled by the caption). Groups hosting member
- * widgets (combos, sliders…) report isCollapsible() == false and keep
- * one width in every mode, so the solver treats them as rigid.
+ * Two display modes (see RibbonMode; interface modernization V3, no
+ * icon-only state): Full (every command labeled — text under 26 px icons on
+ * large faces, 18 px icons beside the label in stack rows) and Collapsed
+ * (folded into one large face showing the group icon, the caption and a
+ * chevron, whose menu lists every command). Groups hosting member widgets
+ * (combos, sliders…), single-command groups and groups whose fold priority
+ * is Never stay open, so the solver treats them as rigid.
  *
  * Styling is palette roles only (caption = QPalette::Mid, the hint
  * token; separator = QPalette::Dark, the border token) — theme-live
@@ -29,6 +31,7 @@
  */
 
 #include <QHash>
+#include <QIcon>
 #include <QList>
 #include <QSet>
 #include <QString>
@@ -37,6 +40,7 @@
 #include "ribbonlayoutsolver.h"
 
 class QAction;
+class QBoxLayout;
 class QFrame;
 class QHBoxLayout;
 class QLabel;
@@ -47,20 +51,20 @@ namespace openswmmvis::ui
 
 class RibbonSplitButton;
 
-/// Fixed height of the ribbon content + caption row (ArcGIS scale;
-/// sized for a 32 px icon over TWO wrapped label lines plus the group
+/// Fixed height of the ribbon content + caption row (design spec: a 72 px
+/// content row for a 26 px icon over TWO wrapped label lines, plus the group
 /// caption — see the kShortLabels '\n' wrapping in swmmvisactions.cpp).
-inline constexpr int kRibbonRowHeight = 100;
-/// Icon edge in Full mode.
-inline constexpr int kRibbonIconFull = 32;
-/// Icon edge in Compact mode.
-inline constexpr int kRibbonIconCompact = 24;
+inline constexpr int kRibbonRowHeight = 96;
+/// Icon edge on a large face (and on the folded group face).
+inline constexpr int kRibbonIconFull = 26;
+/// Narrowest large face, so short labels ("New", "Open") keep an even pitch.
+inline constexpr int kRibbonFaceMinWidth = 50;
 /// Icon edge of a stacked (small icon + label) row.
-inline constexpr int kRibbonIconStack = 16;
-/// Fixed height of one stacked row; three rows fit under the caption.
-inline constexpr int kRibbonStackRowHeight = 24;
+inline constexpr int kRibbonIconStack = 18;
+/// Fixed height of one stacked row; two rows, 4 px apart, fill the content row.
+inline constexpr int kRibbonStackRowHeight = 34;
 /// Most rows one stack column holds.
-inline constexpr int kRibbonStackRows = 3;
+inline constexpr int kRibbonStackRows = 2;
 
 class RibbonGroup : public QWidget
 {
@@ -71,7 +75,7 @@ public:
      * @param[in] caption Immutable copied visible caption, also sanitized to ASCII alphanumeric
      *   objectName suffix.
      * @param[in] parent Optional QWidget owner, caller owns parentless group until hosted.
-     * @brief Build fixed 100 logical-pixel caption/content/separator group and hidden owned
+     * @brief Build fixed 96 logical-pixel caption/content/separator group and hidden owned
      *   collapsed menu button.
      * @note GUI-thread only. Action pointers are borrowed, buttons/layout/menu widget children
      *   owned. Palette roles supply theme colors; no engine/model binding. Full mode initially,
@@ -112,18 +116,31 @@ public:
      */
     RibbonSplitButton *addFamily(const QString &familyId, const QList<QAction *> &members);
 
-    /*! Add one column of up to three small icon + label rows (an ArcGIS-style
+    /*! Add one column of up to two small icon + label rows (an ArcGIS-style
      *  stack). Every row is its own button bound to its action, so checked
      *  state, shortcuts, tooltips and tool sync behave exactly like a large
      *  face; it is not a dropdown.
      * @param[in] actions Borrowed live actions, one to kRibbonStackRows; extra entries are
      *   ignored. The face text is the action's iconText, so callers keep it on one line.
-     * @return Borrowed column buttons in order. The column widget is named
-     *   "ribbonStackColumn". Actions join the collapsed menu in order.
-     * @note Full mode shows 16 px icons beside labels; Compact keeps the 16 px icons and drops
-     *   the labels; Collapsed folds the column into the group popup like any other face.
+     * @param[in] into Optional layout of a widget the caller hosts in this group (addWidget,
+     *   addLabeledWidget): the rows go there, side by side for a horizontal layout, instead of
+     *   into a new column — for example a row of commands under a picker.
+     * @return Borrowed row buttons in order, each with the dynamic property ribbonStackRow=true.
+     *   Without @p into the column widget is named "ribbonStackColumn". Actions join the
+     *   collapsed menu in order.
+     * @note Full mode shows 18 px icons beside labels; Collapsed folds the column into the group
+     *   popup like any other face.
      */
-    QList<QToolButton *> addStack(const QList<QAction *> &actions);
+    QList<QToolButton *> addStack(const QList<QAction *> &actions, QBoxLayout *into = nullptr);
+
+    /*! Adopt a member widget under a small hint-colored label, the pair centered in the content
+     *  row (design spec: a single picker sits under a small hint label). Marks the group
+     *  non-collapsible like addWidget.
+     * @param[in] hint Copied label text, without a trailing colon.
+     * @param[in] widget Live widget adopted with the label into one group-owned container.
+     * @return Borrowed label.
+     */
+    QLabel *addLabeledWidget(const QString &hint, QWidget *widget);
 
     /*! Adopt a member widget (combo, slider…). Marks the group
      *  non-collapsible.
@@ -131,8 +148,10 @@ public:
      * @param[in] stretch Layout stretch; positive makes group horizontally expanding, zero
      *   preserves fixed policy.
      * @note Permanently marks noncollapsible, clears width cache. Does not reapply current mode or
-     *   explicitly updateGeometry here; caller can refreshWidth after contextual content changes.
-     *   Existing collapsed mode can persist visually until later setMode/apply call. No signal.
+     *   explicitly updateGeometry here. The group watches the widget: when a child of it changes
+     *   size hint (a combo sizing to a file name) the group calls refreshWidth itself; callers
+     *   still call refreshWidth for changes deeper down. Existing collapsed mode can persist
+     *   visually until later setMode/apply call. No signal.
      */
     void addWidget(QWidget *widget, int stretch = 0);
 
@@ -145,11 +164,26 @@ public:
      */
     QToolButton *buttonForAction(const QAction *action) const;
 
+    /*! Where this group stands in the fold order (owner decision D3): First folds before Early,
+     *  Early before Normal; Never keeps the group open at any width.
+     * @param[in] priority Stored fold priority; the default is Normal.
+     * @note Reported through groupWidths(); a group already folded opens again when the priority
+     *   becomes Never. No relayout of the host bar is requested.
+     */
+    void setFoldPriority(RibbonFoldPriority priority);
+
+    /*! The icon of the folded face. Unset, the folded face shows its first command's icon; set,
+     *  it shows this one whatever its commands' icons become (Home's folded Import group draws
+     *  the import glyph, as in the design mock).
+     * @param[in] icon Folded-face icon; a null icon brings back the first command's icon.
+     */
+    void setGroupIcon(const QIcon &icon);
+
     /**
-     * @param[in] mode Requested Full/Compact/Collapsed mode; invalid enum not rejected.
-     * @note Collapsed coerced to Compact for widget hosts or <= 1 actions. Equality after
-     *   normalization no-op; otherwise stores/applies visual mode and invalidates layout hints. No
-     *   modeChanged signal/settings writes.
+     * @param[in] mode Requested Full/Collapsed mode; invalid enum not rejected.
+     * @note Collapsed coerced to Full for groups that cannot fold (widget hosts, <= 1 actions,
+     *   fold priority Never). Equality after normalization no-op; otherwise stores/applies visual
+     *   mode and invalidates layout hints. No modeChanged signal/settings writes.
      */
     void setMode(RibbonMode mode);
     /**
@@ -158,24 +192,23 @@ public:
     RibbonMode mode() const { return mMode; }
 
     /*! Measured row width under \a m (cached until the group's contents
-     *  or font change; widget-hosting groups report one width for every
+     *  or font change; groups that cannot fold report one width for every
      *  mode).
-     * @param[in] m Requested display mode; widget host uses Full, singleton Collapsed normalized
-     *   Compact.
+     * @param[in] m Requested display mode; a group that cannot fold measures Full.
      * @return Cached measured logical-pixel width, including child minimum widths,
      *   captions/margins/separator/spacing.
      * @note Const API temporarily changes child visibility/button styles through applyMode to
      *   measure hints, then restores stored mode and fills mutable cache; GUI-thread only, not a
      *   pure/thread-safe getter. Hidden child widgets still counted. Width invalidated on
-     *   content/font/style helpers, not every external QAction/icon/widget change; caller
-     *   refreshWidth when necessary.
+     *   content/font/style helpers and on size-hint changes inside hosted widgets, not every
+     *   external QAction/icon change; caller refreshWidth when necessary.
      */
     int widthForMode(RibbonMode m) const;
 
-    /*! All three widths + collapsibility, ready for the solver.
-     * @return Full/Compact/Collapsed measured widths and collapsible=true only for action-only
-     *   group with > 1 registered actions. Getter performs temporary visual-mode measurement/cache
-     *   writes; no ownership transfer.
+    /*! Both widths, collapsibility and fold priority, ready for the solver.
+     * @return Full/Collapsed measured widths, collapsible=true only for an action-only group with
+     *   > 1 registered actions whose fold priority is not Never, and the fold priority. Getter
+     *   performs temporary visual-mode measurement/cache writes; no ownership transfer.
      */
     RibbonGroupWidths groupWidths() const;
 
@@ -193,8 +226,8 @@ public:
     }
 
     /**
-     * @return Internal no-widget flag; can be true for singleton group even though
-     *   groupWidths/setMode disallow collapsed singleton. No effective-mode query.
+     * @return Internal no-widget flag; can be true for a singleton or Never group even though
+     *   groupWidths/setMode keep those open. No effective-mode query.
      */
     bool isCollapsible() const { return mCollapsible; }
 
@@ -210,7 +243,7 @@ public:
      *  toolbar hides the group (hidden widgets can't push
      *  updateGeometry), which would leave the host judging the group by
      *  a stale mode's width forever.
-     * @return Current measured mode width and 100 logical-pixel height. Calls widthForMode and can
+     * @return Current measured mode width and 96 logical-pixel height. Calls widthForMode and can
      *   mutate child modes/caches temporarily.
      */
     QSize sizeHint() const override;
@@ -227,35 +260,50 @@ protected:
      *   not itself solve ribbon or persist style.
      */
     void changeEvent(QEvent *event) override;
+    /**
+     * @param[in] watched A widget hosted through addWidget.
+     * @param[in] event Required borrowed Qt event.
+     * @return false: the event continues to the widget.
+     * @note A LayoutRequest (a child's size hint changed) calls refreshWidth, so the host bar
+     *   measures the group again.
+     */
+    bool eventFilter(QObject *watched, QEvent *event) override;
 
 private:
     /** @brief Track a hosted action's icon/text changes without taking QAction ownership.
      * @param[in] action Required borrowed command, registered once per group. */
     void watchActionPresentation(QAction *action);
-    /** @brief Mirror the first available action icon and refresh measured/button presentation. */
+    /** @brief Show the group icon, else mirror the first available action icon, and refresh
+     *  measured/button presentation. */
     void refreshActionPresentation();
     /**
      * @param[in] mode Temporary/requested visual mode, does not itself assign mMode.
      * @brief Toggle content/collapsed face, set button icons/text styles and invalidate complete
      *   layout chain/updateGeometry.
-     * @note Compact 32→24 logical icon size, iconless action keeps text; Full/collapsed child
-     *   button size 32. No QWidget host ownership, action trigger or width-cache clear here;
-     *   widthForMode uses this transiently.
+     * @note Large faces show text under the 26 px icon, stack rows text beside the 18 px icon;
+     *   an iconless action shows its text only. No QWidget host ownership, action trigger or
+     *   width-cache clear here; widthForMode uses this transiently.
      */
     void applyMode(RibbonMode mode);
+    /** @return Whether the group may fold: action-only, more than one command, priority not
+     *   Never. */
+    bool canFold() const;
     /**
      * @brief Clear measured widths only; no geometry notification, widget mutation or scheduling.
      *   Caller performs needed updateGeometry/apply/solve.
      */
     void invalidateWidthCache() { mWidthCache.clear(); }
     /**
-     * @return New group-owned auto-raise text-under-icon 32 pixel button, not yet in content layout
-     *   or action lists. Borrowed return; no QAction assigned.
+     * @return New group-owned auto-raise text-under-icon 26 pixel button at least
+     *   kRibbonFaceMinWidth wide, not yet in content layout or action lists. Borrowed return; no
+     *   QAction assigned.
      */
     QToolButton *makeButton();
 
     QString mCaption;
     RibbonMode mMode = RibbonMode::Full;
+    RibbonFoldPriority mFoldPriority = RibbonFoldPriority::Normal;
+    QIcon mGroupIcon; ///< folded-face icon set by setGroupIcon(); null = first command's
     bool mCollapsible = true;
     QWidget *mContent = nullptr;
     QHBoxLayout *mContentLayout = nullptr;

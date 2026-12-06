@@ -11,8 +11,8 @@
 #include "ui/widgets/seriesstyleeditor.h"
 
 #include "plot/seriesstyleobject.h"
+#include "ui/delegates/numberformatpropertydelegate.h"
 
-#include <qpropertyitemdelegate.h>
 #include <qpropertymodel.h>
 
 #include <QHeaderView>
@@ -55,7 +55,7 @@ void SeriesStyleEditor::buildUi()
 
     m_model = new QPropertyModel(m_obj, this);
     m_tree->setModel(m_model);
-    m_tree->setItemDelegate(new QPropertyItemDelegate(m_tree));
+    m_tree->setItemDelegate(new NumberFormatPropertyDelegate(m_tree));
     m_tree->header()->setSectionResizeMode(0, QHeaderView::ResizeToContents);
     m_tree->header()->setStretchLastSection(true);
     m_tree->expandAll();

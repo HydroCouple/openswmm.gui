@@ -8,6 +8,7 @@
  */
 
 #include "ui/dialogs/comparisonplotdialog.h"
+#include "plot/axisnumberformat.h"
 #include "ui/theme/iconfactory.h"
 #include "ui/theme/themehelpers.h"
 
@@ -1929,7 +1930,8 @@ void ComparisonPlotDialog::rebuildCharts()
         rw.yAxis = new QValueAxis;
         rw.yAxis->setTitleText(row.unitsLabel);
         // Inherit the global default Y precision (X is a time axis → unchanged).
-        rw.yAxis->setLabelFormat(PreferencesManager::instance()->plotYAxisFormat().printfSpec());
+        openswmmvis::plot::applyAxisNumberFormat(rw.yAxis,
+                                                 PreferencesManager::instance()->plotYAxisFormat());
         rw.chart->addAxis(rw.yAxis, Qt::AlignLeft);
 
         // Aggregate y range across all child series; track X range too.
@@ -2223,14 +2225,14 @@ void ComparisonPlotDialog::rebuildCharts()
 
                 rw.scatterXAxis = new QValueAxis;
                 rw.scatterXAxis->setTitleText(xTitle);
-                rw.scatterXAxis->setLabelFormat(
-                    PreferencesManager::instance()->plotXAxisFormat().printfSpec());
+                openswmmvis::plot::applyAxisNumberFormat(
+                    rw.scatterXAxis, PreferencesManager::instance()->plotXAxisFormat());
                 rw.scatterChart->addAxis(rw.scatterXAxis, Qt::AlignBottom);
 
                 rw.scatterYAxis = new QValueAxis;
                 rw.scatterYAxis->setTitleText(yTitle);
-                rw.scatterYAxis->setLabelFormat(
-                    PreferencesManager::instance()->plotYAxisFormat().printfSpec());
+                openswmmvis::plot::applyAxisNumberFormat(
+                    rw.scatterYAxis, PreferencesManager::instance()->plotYAxisFormat());
                 rw.scatterChart->addAxis(rw.scatterYAxis, Qt::AlignLeft);
 
                 double scMin = std::numeric_limits<double>::infinity();

@@ -17,10 +17,10 @@ inflows and treatment to the nodes, and drive the whole thing with control rules
 | Cross-section / inlet usage | The **Cross Section** and **Inlets** property rows on a conduit → **Edit…** |
 | Inflows / DWF / RDII / Treatment | The matching property rows on a node → **Edit…** |
 | Transects | **Model → Data Objects → Transects…** |
-| Streets | **Model → Data Objects → Streets…** (ribbon **Model ▸ Data Objects ▸ Street**) |
-| Inlets | **Model → Data Objects → Inlets…** (ribbon **Model ▸ Data Objects ▸ Inlet**) |
-| Control rules | **Model → Data Objects → Control Rules…** (ribbon **Model ▸ Data Objects ▸ Control Rule**) |
-| Offset convention | The **Offset Mode: Depth ⇄ Elevation** toggle on the status bar |
+| Streets | **Model → Data Objects → Streets…** (ribbon **Data ▸ Data Objects ▸ Street**) |
+| Inlets | **Model → Data Objects → Inlets…** (ribbon **Data ▸ Data Objects ▸ Inlet**) |
+| Control rules | **Model → Data Objects → Control Rules…** (ribbon **Data ▸ Data Objects ▸ Control Rule**) |
+| Offset convention | The **Offsets: Depth ⇄ Elevation** toggle on the status bar |
 
 Drawing and snapping the network on the map is covered in
 \ref manual_map_editing; this chapter is the reference for what the objects
@@ -32,8 +32,8 @@ Drawing and snapping the network on the map is covered in
 
 ### Link offsets — Depth or Elevation
 
-The status bar carries an **Offset Mode:** toggle flanked by the labels
-**Depth** and **Elevation**; the active side is bolded. It writes the
+The status bar carries an **Offsets** toggle flanked by the labels
+**Depth** and **Elevation**; the active side is shown bright. It writes the
 `[OPTIONS]` key `LINK_OFFSETS` (`DEPTH` is the SWMM default and the unchecked
 position). Flipping it changes the *convention*, and the property labels follow:
 a conduit's rows read **Inlet Offset** / **Outlet Offset** in depth mode and
@@ -708,13 +708,30 @@ the upstream node, add any bends, and click the downstream node.
 | **Cross Section** | Summary + **Edit…** → the cross-section editor | `[XSECTIONS]` |
 | **Geom 1** … **Geom 4** | The four raw geometry slots, inline | `[XSECTIONS]` |
 | **Barrels** | Number of barrels | `[XSECTIONS]` |
-| **Culvert Code** | FHWA HDS-5 inlet-geometry code, chosen inline from a grouped combo | `[XSECTIONS]` |
+| **Culvert Code** | FHWA HDS-5 inlet-geometry code; summary + **Edit…** → the culvert code chooser | `[XSECTIONS]` |
 | **Inlets** | Summary + **Edit…** → the inlet-usage page | `[INLET_USAGE]` |
 
-The culvert combo carries all 57 HDS-5 codes plus a "(none)" entry for code 0,
-labeled `N) <shape/material group>: <inlet edge description>` (for example
-`3) Circular Concrete: Groove end projecting`). Code 0 means no culvert / no
-inlet control.
+**Edit…** on the **Culvert Code** row opens the culvert code chooser. Its tiles
+draw every one of the 57 HDS-5 codes under its family heading (*Circular
+Concrete*, *Rectangular Box; Flared Wingwalls*, …), after a "(none)" tile for
+code 0 — no culvert, no inlet control. Each tile is labeled `N) <inlet edge
+description>`, for example `3) Groove end projecting` under *Circular
+Concrete*. Codes whose HDS-5 chart is for a barrel like the conduit's are drawn
+normally and the rest dimmed, though still selectable; a shape no chart is for,
+such as a trapezoidal channel, dims nothing. Beside the tiles the chosen code is
+described — its inlet, its HDS-5 chart and scale, the barrel the chart is for —
+and drawn in front, plan and section views, on the conduit's own cross-section
+with its rise and span when the code suits it. **OK** writes the code;
+**Cancel** leaves it as it was.
+
+The Attribute Table's **Culvert Code** cell opens the same chooser, and so does
+its **Apply "Culvert Code" value to N selected rows…**. With several conduits
+selected in Properties, the chooser writes all of them in one undoable step;
+when their codes differ the cell reads *Mixed* and the chooser opens with no
+code chosen, so **OK** waits until you pick one. The codes and their HDS-5
+sources are listed in \ref manual_reference_tables.
+
+\fig{14_culvert_code_editor.png, The culvert code chooser for a circular conduit: the codes drawn under their families; the chosen inlet described and drawn on the conduit's own section}
 
 #### Pump
 

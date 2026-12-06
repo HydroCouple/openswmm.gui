@@ -15,6 +15,10 @@
 #include <QToolBar>
 
 class GISRasterLayer;
+namespace openswmmvis::ui
+{
+class RibbonGroup;
+}
 class MapCanvas;
 class OpenSWMMVisLayer;
 class QAction;
@@ -231,7 +235,7 @@ private:
     QDoubleSpinBox *m_linkOffsetSpin = nullptr;
     QLabel *m_nodeUnitLabel = nullptr;
     QLabel *m_linkUnitLabel = nullptr;
-    QToolBar *m_profileBar = nullptr; // mini bar in the Profile group
+    openswmmvis::ui::RibbonGroup *m_groupProfile = nullptr; // the Profile group
     QPointer<MapCanvas> m_canvas;     // canvas dies with its project window; we outlive it
     bool m_userChoseNone = false;     // deliberate "(none)" pick
 };

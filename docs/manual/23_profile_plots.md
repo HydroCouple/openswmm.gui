@@ -8,7 +8,7 @@ opens its own window:
 
 | Tool | Section through | Shows |
 |------|-----------------|-------|
-| **Plot Profile** | A routed path of nodes and links | Inverts, crowns, node structures, ground, animated HGL / EGL and their maximum envelopes, plus optional attribute tracks |
+| **Plot 1D Profile** | A routed path of nodes and links | Inverts, crowns, node structures, ground, animated HGL / EGL and their maximum envelopes, plus optional attribute tracks |
 | **Plot 2D Profile** | A polyline you draw across the 2D mesh | Bed elevation, animated water depth and surface, and the maximum-depth envelope |
 | **Terrain Profile** | A polyline you draw over a DEM raster | Ground elevation only |
 
@@ -18,7 +18,7 @@ opens its own window:
 
 | Command | Menu | Ribbon | Shortcut |
 |---------|------|--------|----------|
-| **Plot Profile** | **Analysis → Plot Profile** | **Analysis → Plots** | `Ctrl+Shift+T` |
+| **Plot 1D Profile** | **Analysis → Plot 1D Profile** | **Analysis → Plots** (**1D Profile**) | `Ctrl+Shift+T` |
 | **Saved Profiles…** | **Analysis → Saved Profiles…** | **Analysis → Plots** | — |
 | **Plot 2D Profile** | **Analysis → Plot 2D Profile** | **Analysis → Plots** | — |
 | **Terrain Profile** | — | The **Terrain** toolbar's **Profile** group | — |
@@ -52,7 +52,7 @@ Closing a project removes its profile tabs and its sources from comparison plots
 
 ### 1D profile — choosing the path
 
-**Plot Profile** arms the profile-trace tool on the map. What happens next depends
+**Plot 1D Profile** arms the profile-trace tool on the map. What happens next depends
 on what is already selected:
 
 | Starting state | Behavior |
@@ -236,7 +236,7 @@ Selected controls worth knowing:
 | Connectivity | **Show branch stubs**, **Show node roses** |
 | Flooding | Wedge **radius**, **sweep angle** and **color** |
 | Theming | Fill and outline colors per node type and per link type; the virtual-junction pen; soil and bedding fills; a pen per result line and a brush per result fill |
-| Axes | **X** and **Y number format** — decimals, significant figures, scientific, engineering or thousands-separated, with a digit count, or an explicit format string |
+| Axes | Per axis **Number format** (General (%g), Decimals, Significant figures, Scientific, Engineering, Thousands separators or Custom), **Decimals** (0–10) and **Custom format** (a printf format such as `%.2f`, picked from a list or typed) |
 | Legend | **Visible**, **Position** (four corners), **Font**, **Opacity**, **Offset** |
 | Time label | **Visible**, **Position**, **Color**, **Font**, **Format** (default `dd-MMM-yyyy HH:mm:ss`), **Offset** |
 
@@ -353,7 +353,7 @@ DEM; trace again to create a profile of the new terrain.
 - **The ground line can come from four places.** If it looks wrong, set
   **Ground source** explicitly instead of leaving it on Auto.
 - **The 2D inundation overlay needs an active 2D results layer**, chosen in the
-  Analysis toolbar's **2D results:** selector. Without one the toggle draws
+  Analysis toolbar's **2D results** selector. Without one the toggle draws
   nothing.
 - **Link tracks are step functions on purpose.** The horizontal segments are the
   data; there is no interpolation between links.

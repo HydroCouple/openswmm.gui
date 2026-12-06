@@ -122,10 +122,11 @@ constexpr int kDefaultMeasureFillOpacity = 30;
 // Plot numeric precision: X defaults to 0 decimals (distance/index axes
 // read cleanly as whole numbers, matching the legacy profile X look),
 // Y to 2 decimals (matches the point-label default).
-constexpr int kDefaultPlotXAxisFormatMode = 0; // NumberFormatMode::Decimals
+constexpr int kDefaultPlotXAxisFormatMode = 5; // NumberFormatMode::General ("%g")
 constexpr int kDefaultPlotXAxisPrecision = 0;
-constexpr int kDefaultPlotYAxisFormatMode = 0; // NumberFormatMode::Decimals
+constexpr int kDefaultPlotYAxisFormatMode = 5; // NumberFormatMode::General ("%g")
 constexpr int kDefaultPlotYAxisPrecision = 2;
+constexpr int kLastPlotAxisFormatMode = 6; // NumberFormatMode::Custom
 
 // ── Element naming prefix defaults ───────────────────────────────────────
 struct PrefixDefault {
@@ -1629,7 +1630,7 @@ int PreferencesManager::plotXAxisFormatMode() const
 }
 void PreferencesManager::setPlotXAxisFormatMode(int mode)
 {
-    if ((mode != 0 && mode != 1) || mode == plotXAxisFormatMode())
+    if (mode < 0 || mode > kLastPlotAxisFormatMode || mode == plotXAxisFormatMode())
         return;
     m_settings.setValue(QStringLiteral("%1/Plots/XAxisFormatMode").arg(kGroupRoot), mode);
     emit preferenceChanged(QStringLiteral("Plots"), QStringLiteral("XAxisFormatMode"));
@@ -1659,7 +1660,7 @@ int PreferencesManager::plotYAxisFormatMode() const
 }
 void PreferencesManager::setPlotYAxisFormatMode(int mode)
 {
-    if ((mode != 0 && mode != 1) || mode == plotYAxisFormatMode())
+    if (mode < 0 || mode > kLastPlotAxisFormatMode || mode == plotYAxisFormatMode())
         return;
     m_settings.setValue(QStringLiteral("%1/Plots/YAxisFormatMode").arg(kGroupRoot), mode);
     emit preferenceChanged(QStringLiteral("Plots"), QStringLiteral("YAxisFormatMode"));
@@ -1680,15 +1681,45 @@ void PreferencesManager::setPlotYAxisPrecision(int count)
     emit preferenceChanged(QStringLiteral("Plots"), QStringLiteral("YAxisPrecision"));
 }
 
+QString PreferencesManager::plotXAxisCustomFormat() const
+{
+    return m_settings
+        .value(QStringLiteral("%1/Plots/XAxisCustomFormat").arg(kGroupRoot),
+               openswmmvis::plot::kDefaultFormatSpec)
+        .toString();
+}
+void PreferencesManager::setPlotXAxisCustomFormat(const QString &spec)
+{
+    if (spec == plotXAxisCustomFormat())
+        return;
+    m_settings.setValue(QStringLiteral("%1/Plots/XAxisCustomFormat").arg(kGroupRoot), spec);
+    emit preferenceChanged(QStringLiteral("Plots"), QStringLiteral("XAxisCustomFormat"));
+}
+
+QString PreferencesManager::plotYAxisCustomFormat() const
+{
+    return m_settings
+        .value(QStringLiteral("%1/Plots/YAxisCustomFormat").arg(kGroupRoot),
+               openswmmvis::plot::kDefaultFormatSpec)
+        .toString();
+}
+void PreferencesManager::setPlotYAxisCustomFormat(const QString &spec)
+{
+    if (spec == plotYAxisCustomFormat())
+        return;
+    m_settings.setValue(QStringLiteral("%1/Plots/YAxisCustomFormat").arg(kGroupRoot), spec);
+    emit preferenceChanged(QStringLiteral("Plots"), QStringLiteral("YAxisCustomFormat"));
+}
+
 openswmmvis::plot::NumberFormat PreferencesManager::plotXAxisFormat() const
 {
     return {static_cast<openswmmvis::plot::NumberFormatMode>(plotXAxisFormatMode()),
-            plotXAxisPrecision()};
+            plotXAxisPrecision(), plotXAxisCustomFormat()};
 }
 openswmmvis::plot::NumberFormat PreferencesManager::plotYAxisFormat() const
 {
     return {static_cast<openswmmvis::plot::NumberFormatMode>(plotYAxisFormatMode()),
-            plotYAxisPrecision()};
+            plotYAxisPrecision(), plotYAxisCustomFormat()};
 }
 
 // ---------------------------------------------------------------------------

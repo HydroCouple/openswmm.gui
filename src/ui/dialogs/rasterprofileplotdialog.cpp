@@ -24,8 +24,9 @@
 #include "swmmvisprojectwindow.h"
 
 #ifdef HAVE_QPROPERTYMODEL
+#include "ui/delegates/numberformatpropertydelegate.h"
+
 #include <qpropertymodel.h>
-#include <qpropertyitemdelegate.h>
 #endif
 
 #include <QActionGroup>
@@ -282,7 +283,7 @@ void RasterProfilePlotDialog::openDisplayOptions()
 
 #ifdef HAVE_QPROPERTYMODEL
     auto *pm = new QPropertyModel(dlg);
-    auto *delegate = new QPropertyItemDelegate(dlg);
+    auto *delegate = new openswmmvis::ui::NumberFormatPropertyDelegate(dlg);
     tree->setModel(pm);
     tree->setItemDelegate(delegate);
     tree->header()->setDefaultSectionSize(180);

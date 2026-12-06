@@ -23,12 +23,15 @@
 #include "timeseries/timeseriesprovider.h"
 #include "timeseries/timeseriesregistry.h"
 #include "ui/panels/swmmobjecttreemodel.h"
+#include "ui/theme/thememanager.h"
 
 #include <openswmm/engine/openswmm_tables.h>
 
 #include <QCoreApplication>
 #include <QDir>
 #include <QFile>
+#include <QIcon>
+#include <QImage>
 #include <QObject>
 #include <QSignalSpy>
 #include <QTest>
@@ -264,6 +267,41 @@ private slots:
         QCOMPARE(reg->providerCount(), 2);
         QVERIFY(reg->findByName(QStringLiteral("TS_ENGINE")) != nullptr);
         QCOMPARE(layer->dataObjectCount(SWMMModelLayer::DataTimeSeries), 2);
+    }
+
+    // 7. Category and object rows draw themed glyphs (V5 step 4): a raw
+    //    resource icon keeps the light-scheme gray on a dark tree.
+    /** @brief Verify every category row and its first object row redraws its icon for the dark scheme; restores the System scheme. */
+    void treeIconsFollowTheTheme()
+    {
+        auto layer = openFixtureLayer();
+        QVERIFY(layer != nullptr);
+        SWMMObjectTreeModel model;
+        model.setLayer(layer.get());
+        drainEventLoop();
+
+        auto *theme = openswmmvis::ui::ThemeManager::instance();
+        const auto render = [&](const QModelIndex &index, openswmmvis::ui::ThemeManager::Mode mode) {
+            theme->setMode(mode);
+            return model.data(index, Qt::DecorationRole).value<QIcon>().pixmap(16, 16).toImage();
+        };
+        int checked = 0;
+        for (int row = 0; row < model.rowCount(); ++row) {
+            const QModelIndex category = model.index(row, 0);
+            QList<QModelIndex> rows{category};
+            if (model.rowCount(category) > 0)
+                rows << model.index(0, 0, category);
+            for (const QModelIndex &index : rows) {
+                if (model.data(index, Qt::DecorationRole).value<QIcon>().isNull())
+                    continue;
+                const QImage light = render(index, openswmmvis::ui::ThemeManager::Mode::Light);
+                const QImage dark = render(index, openswmmvis::ui::ThemeManager::Mode::Dark);
+                QVERIFY2(light != dark, qPrintable(index.data().toString()));
+                ++checked;
+            }
+        }
+        theme->setMode(openswmmvis::ui::ThemeManager::Mode::System);
+        QVERIFY(checked > 0);
     }
 };
 

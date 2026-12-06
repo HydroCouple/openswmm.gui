@@ -8,6 +8,7 @@
  */
 
 #include "ui/dialogs/curveeditordialog.h"
+#include "plot/axisnumberformat.h"
 #include "ui/util/usernotice.h"
 #include "core/swmmidentifier.h"
 #include "core/unitsystem.h"
@@ -459,8 +460,8 @@ void CurveEditorDialog::buildUi_()
         m_xAxis = new QValueAxis(m_chart);
         m_yAxis = new QValueAxis(m_chart);
         auto *prefs = PreferencesManager::instance();
-        m_xAxis->setLabelFormat(prefs->plotXAxisFormat().printfSpec());
-        m_yAxis->setLabelFormat(prefs->plotYAxisFormat().printfSpec());
+        openswmmvis::plot::applyAxisNumberFormat(m_xAxis, prefs->plotXAxisFormat());
+        openswmmvis::plot::applyAxisNumberFormat(m_yAxis, prefs->plotYAxisFormat());
         m_chart->addAxis(m_xAxis, Qt::AlignBottom);
         m_chart->addAxis(m_yAxis, Qt::AlignLeft);
         m_line->attachAxis(m_xAxis);

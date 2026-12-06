@@ -27,6 +27,7 @@
 
 #include "swmmvis.h" // closeEvent's Save As hand-off (saveProjectWindowAs)
 #include "map/mapcanvas.h"
+#include "layers/featurelayer.h" // the feature tools hold their target layer
 #include "layers/gisrasterlayer.h"
 #include "layers/modelbackdroplayer.h"
 #include "layers/modellabelslayer.h"
@@ -49,6 +50,8 @@
 #include "project/projectsaveoutputs.h"
 #include "project/generatedmeshartifacts.h"
 #include "project/projectsavevalidation.h"
+#include "map/tools/maptoolfeaturedraw.h"
+#include "map/tools/maptoolfeatureedit.h"
 #include "map/tools/maptoolpan.h"
 #include "map/tools/maptoolzoom.h"
 #include "map/tools/maptoolselect.h"
@@ -3186,7 +3189,7 @@ void SWMMVisProjectWindow::zoomToFullExtent()
 
 QHash<OpenSWMMVisMapTool *, QString> SWMMVisProjectWindow::toolActionKeys() const
 {
-    return {
+    QHash<OpenSWMMVisMapTool *, QString> keys = {
         {mPanTool, QStringLiteral("actionPan")},
         {mZoomInTool, QStringLiteral("actionZoomIn")},
         {mZoomOutTool, QStringLiteral("actionZoomOut")},
@@ -3227,6 +3230,23 @@ QHash<OpenSWMMVisMapTool *, QString> SWMMVisProjectWindow::toolActionKeys() cons
         {mMeshSelectVertexTool, QStringLiteral("actionMeshSelectVertex")},
         {mMeshSelectEdgeTool, QStringLiteral("actionMeshSelectEdge")},
     };
+    // Feature tools: the main window makes them on first use, as children of this window. Once
+    // made they join the radio, so picking any other tool unchecks them on the ribbon and the
+    // map tool wheel alike.
+    const auto add = [this, &keys](auto *tool, const char *action) {
+        if (tool)
+            keys.insert(tool, QLatin1String(action));
+    };
+    const auto mine = Qt::FindDirectChildrenOnly;
+    add(findChild<OpenSWMMVisMapToolDrawPoint *>(QString(), mine), "actionFeatureDrawPoint");
+    add(findChild<OpenSWMMVisMapToolDrawLine *>(QString(), mine), "actionFeatureDrawLine");
+    add(findChild<OpenSWMMVisMapToolDrawPolygon *>(QString(), mine), "actionFeatureDrawPolygon");
+    add(findChild<OpenSWMMVisMapToolAddPart *>(QString(), mine), "actionFeatureAddPart");
+    add(findChild<OpenSWMMVisMapToolAddHole *>(QString(), mine), "actionFeatureAddHole");
+    add(findChild<OpenSWMMVisMapToolEditFeatureVertex *>(QString(), mine),
+        "actionFeatureEditVertex");
+    add(findChild<OpenSWMMVisMapToolMoveFeature *>(QString(), mine), "actionFeatureMove");
+    return keys;
 }
 
 void SWMMVisProjectWindow::setEngineVersion(const QString &version, bool markDirty)

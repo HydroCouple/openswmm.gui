@@ -33,7 +33,6 @@
 #include <QDoubleSpinBox>
 #include <QEvent>
 #include <QFormLayout>
-#include <QGroupBox>
 #include <QHBoxLayout>
 #include <QItemSelectionModel>
 #include <QLabel>
@@ -42,6 +41,7 @@
 #include <QMessageBox>
 #include <QPushButton>
 #include <QSplitter>
+#include <QTabWidget>
 #include <QUndoStack>
 #include <QVBoxLayout>
 
@@ -280,13 +280,18 @@ void AquiferEditorDialog::buildUi_()
         connect(s, &QDoubleSpinBox::valueChanged, this, &AquiferEditorDialog::onFieldEdited_);
     }
 
-    auto addGroup = [this, formPane, formLay](const QString &title,
-                                              std::initializer_list<int> params) -> QFormLayout * {
-        auto *box = new QGroupBox(title, formPane);
-        auto *form = new QFormLayout(box);
+    // One tab per input group, not four groups on one page; the name above and the warnings
+    // below stay visible from every tab.
+    auto *tabs = new QTabWidget(formPane);
+    tabs->setObjectName(QStringLiteral("aquiferInputTabs"));
+    formLay->addWidget(tabs);
+    auto addGroup = [this, tabs](const QString &title,
+                                 std::initializer_list<int> params) -> QFormLayout * {
+        auto *page = new QWidget(tabs);
+        auto *form = new QFormLayout(page);
         for (int k : params)
             form->addRow(tr(kFields[k].label), m_spins[k]);
-        formLay->addWidget(box);
+        tabs->addTab(page, title);
         return form;
     };
 

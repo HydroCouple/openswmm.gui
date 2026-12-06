@@ -123,6 +123,7 @@ ColorRampEditorDialog::ColorRampEditorDialog(const RasterColorRamp &initial, QWi
     refreshSavedCombo();
     refreshOkEnabled();
     resize(560, 560);
+    setObjectName(QStringLiteral("ColorRampEditorDialog")); // DialogLayoutWatcher keeps its size
 }
 
 ColorRampEditorDialog::~ColorRampEditorDialog() = default;
@@ -152,7 +153,7 @@ void ColorRampEditorDialog::buildUi()
         lay->addLayout(row);
 
         m_nameWarning = new QLabel(this);
-        m_nameWarning->setStyleSheet(QStringLiteral("color: palette(highlight);"));
+        m_nameWarning->setStyleSheet(QStringLiteral("color: palette(link);")); // the accent
         m_nameWarning->setVisible(false);
         lay->addWidget(m_nameWarning);
 

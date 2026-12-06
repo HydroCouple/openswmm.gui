@@ -502,6 +502,7 @@ NodeCouplingSelectorDialog::NodeCouplingSelectorDialog(SWMMModelLayer *layer,
 {
     setWindowTitle(tr("Coupleable nodes"));
     resize(640, 520);
+    setObjectName(QStringLiteral("NodeCouplingSelectorDialog")); // DialogLayoutWatcher keeps its size
     m_model->load(layer);
 
     auto *lay = new QVBoxLayout(this);

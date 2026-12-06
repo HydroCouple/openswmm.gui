@@ -9,6 +9,7 @@
  */
 
 #include "ui/widgets/chartaxisformatcontroller.h"
+#include "plot/axisnumberformat.h"
 
 #include "core/preferencesmanager.h"
 #include "plot/chartproperties.h"
@@ -44,21 +45,19 @@ void ChartAxisFormatController::apply()
 {
     if (!m_chart)
         return;
-    const QString xSpec = m_x.printfSpec();
-    const QString ySpec = m_y.printfSpec();
     // UtcTimeAxis must be skipped EXPLICITLY (issue #11): it derives from
     // QCategoryAxis → QValueAxis, so unlike QDateTimeAxis it matches the cast
     // below, and a numeric spec would replace its date labels.
-    auto applySpec = [](QAbstractAxis *ax, const QString &spec) {
+    auto applySpec = [](QAbstractAxis *ax, const NumberFormat &format) {
         if (qobject_cast<openswmmvis::plot::UtcTimeAxis *>(ax))
             return;
         if (auto *va = qobject_cast<QValueAxis *>(ax))
-            va->setLabelFormat(spec);
+            openswmmvis::plot::applyAxisNumberFormat(va, format);
     };
     for (auto *ax : m_chart->axes(Qt::Horizontal))
-        applySpec(ax, xSpec);
+        applySpec(ax, m_x);
     for (auto *ax : m_chart->axes(Qt::Vertical))
-        applySpec(ax, ySpec);
+        applySpec(ax, m_y);
 }
 
 void ChartAxisFormatController::openDialog(QWidget *parent)

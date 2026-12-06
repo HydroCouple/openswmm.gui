@@ -67,8 +67,8 @@ struct SeriesStyle {
     QFont pointLabelFont;        // default = QFont()
     QColor pointLabelColor;      // invalid = derive from color
     int pointLabelPrecision = 2; // decimals or sig figs (see mode)
-    NumberFormatMode pointLabelFormatMode = NumberFormatMode::Decimals;
-    QString pointLabelFormat; // optional printf override; empty = use mode+precision
+    NumberFormatMode pointLabelFormatMode = NumberFormatMode::General;
+    QString pointLabelFormat = kDefaultFormatSpec; // printf spec read in Custom mode
 
     // ---- Area fill ------------------------------------------------------
     bool showAreaFill = false;

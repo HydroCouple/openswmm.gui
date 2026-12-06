@@ -11,7 +11,7 @@ your first model.
 | Thing | Where |
 |---|---|
 | The application | macOS: `SWMMVis.app`; Windows: Start menu entry; Linux: desktop entry `org.openswmm.swmmvis.desktop` (categories *Education / Science*) |
-| Welcome page | The first tab in the MDI workspace; reopen with **Help → Show Welcome Page** (ribbon **View → Start → Welcome**) |
+| Welcome page | The first tab in the MDI workspace; reopen with **Help → Show Welcome Page** (ribbon **Home → Window → Welcome**) |
 | License agreement | Shown automatically at launch; re-enable it in **Tools → Preferences… → General** |
 | Bundled examples | Welcome page, **Example Projects** |
 | About and credits | **Help → About** |
@@ -55,7 +55,7 @@ changing **Flow Units** in the status bar immediately re-labels every units suff
 in every open editor.
 
 The build this manual documents ships engine **6.0.0-alpha.4**. The status bar's
-**Engine:** picker offers the following engines per project when their workers are bundled:
+**Engine** picker offers the following engines per project when their workers are bundled:
 
 | Entry | What it runs |
 |---|---|
@@ -82,7 +82,7 @@ those, so a model that uses SWMM 6 capabilities is not round-trippable to 5.x.
 
 Two SWMM 5 conventions are preserved deliberately:
 
-- **`LINK_OFFSETS`** — the status bar's **Offset Mode** toggle switches between
+- **`LINK_OFFSETS`** — the status bar's **Offsets** toggle switches between
   `DEPTH` and `ELEVATION` and, exactly like EPA SWMM, offers to convert existing
   link offsets when you flip it (the prompt is skipped when the model has no
   links).
@@ -236,16 +236,22 @@ agreement on startup**.
 
 ### The Welcome page
 
-The Welcome page is an ordinary tab in the MDI workspace, titled **Welcome**. It
-has four sections plus a startup checkbox.
+The Welcome page is an ordinary tab in the MDI workspace, titled **Welcome**. Under
+the heading *Open-Source Stormwater Management Model* it has four sections plus a
+startup checkbox: **Start Modeling** and **Open Recent Files** on the left,
+**Learn SWMM** and **Example Projects** on the right. In a narrow window the two
+columns stack. The page follows the application theme.
 
 | Section | Contents |
 |---|---|
-| **Start Modeling** | **New Project ...** and **Open ...** — the same commands as **File → New** and **File → Open** |
-| **Open Recent Files** | One button per entry in the recent-files list — the same list as **File → Open Recent**, up to 20 entries — followed by **Clear Recent Files** |
-| **Learn SWMM** | Three external links opened in your browser: **User Manual**; **Engine API Reference**; **Report an Issue** |
-| **Example Projects** | One button per bundled example, grouped under collapsible category headers inside a scrolling list; the button's caption is the example's description |
+| **Start Modeling** | Two cards, **New Project…** and **Open…** — the same commands as **File → New** and **File → Open** |
+| **Open Recent Files** | One row per entry in the recent-files list — the same list as **File → Open Recent**, up to 20 entries — with the file name, its folder and the date the file last changed (blank when the file is missing). **Clear Recent Files**, at the right of the heading, empties the list |
+| **Learn SWMM** | Six links opened in your browser or mail program: **User Manual**; **GUI Reference**; **Engine API Reference**; **Report an Engine Issue**; **Report a GUI Issue**; **Email Support** (support@hydrocouple.org) |
+| **Example Projects** | One card per bundled example, grouped under collapsible category headers with their entry count; the card shows the example's name and description |
 | **Show welcome page on start up** | Unchecked, the Welcome tab is hidden at the next launch. Stored under `SWMMVis::ShowWelcomeOnStartup` |
+
+Every card, row, header and link can be reached with `Tab` and activated with
+`Enter` or `Space`.
 
 Closing the Welcome tab with its **×** only hides it; **Help → Show Welcome Page**
 brings it back with its content intact.
@@ -271,18 +277,18 @@ Two example shapes are recognized:
 | **Flat example** | A single top-level `.inp` (legacy single-file bundles) |
 
 A directory example may carry an `example.json` manifest with `name`,
-`description` and `category` fields; the first two become the button's title and
-caption. Without a manifest the folder or file name is prettified (`_` and `-`
-become spaces) and the caption reads *Copy to a folder you choose — then open*.
+`description` and `category` fields; the first two become the card's title and
+description. Without a manifest the folder or file name is prettified (`_` and `-`
+become spaces) and the description reads *Copy to a folder you choose, then open.*
 
-`category` decides which collapsible header the button appears under. Examples
+`category` decides which collapsible header the card appears under. Examples
 with no category land in **Getting Started**, which leads the list and starts
 expanded; named categories follow in alphabetical order, collapsed, with their
 entry count in the header. Within a group, examples keep folder-name order.
 
 When a directory example holds more than one `.inp` and no `.oswp` — as the
 SWASHES cases do, shipping a deck per solver — the alphabetically first `.inp`
-is the one the button opens. The whole folder is still copied, so the other
+is the one the card opens. The whole folder is still copied, so the other
 decks are there to open from **File → Open**.
 
 Clicking an example never opens the bundled copy in place, so a run can never write
@@ -348,8 +354,8 @@ run off the GUI thread, so the window stays responsive. When it finishes you get
 - a new tab in the MDI workspace named after the file;
 - the network drawn on the map canvas — nodes as markers, links as polylines,
   subcatchments as polygons;
-- the status bar's **Flow Units**, **Offset Mode**, **Engine** and **Coordinate
-  Reference System** widgets bound to that project;
+- the status bar's **Flow units**, **Offsets**, **Engine** and coordinate
+  reference system widgets bound to that project;
 - the Layers, Object Browser, Properties and (if a results file was found) results
   panels populated.
 
@@ -367,7 +373,7 @@ are not prompted. See \ref manual_crs.
 
 | Route | What you get |
 |---|---|
-| **Help → Show Welcome Page** | The Welcome tab, including the **Learn SWMM** links to this manual; the engine API reference; and the issue tracker |
+| **Help → Show Welcome Page** | The Welcome tab, including the **Learn SWMM** links to this manual; the GUI and engine API references; the engine and GUI issue trackers; and support by email |
 | **Help → Keyboard Shortcuts…** | Preferences opened on the **Keyboard** page — browse and rebind every command (see \ref manual_shortcuts) |
 | **Help → About** | The About dialog: a searchable list of every shipped component with its version; role; provenance; SPDX identifier and full license text |
 | **Command Palette** (`Ctrl+Shift+P`) | Search every command by name when you cannot remember where it lives |
@@ -392,7 +398,7 @@ page's **User Manual** link instead.
 - **An untitled project lives only in memory.** Nothing touches disk until the
   first **Save As**, and closing one always prompts even if you changed nothing.
 - **Examples are always copied.** If you want to keep working on an example, note
-  where you copied it — re-clicking the Welcome button will offer to replace it.
+  where you copied it — clicking its Welcome card again will offer to replace it.
 - **`SWMM_LOG_FILE`.** Set this environment variable to a path (or to `1` for an
   automatic location under the application data folder) to tee every diagnostic
   message to a file. Useful on Windows, where the application has no console.

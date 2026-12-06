@@ -38,13 +38,94 @@ and `6.0.0-alpha.4` covers everything from that bump onward. No
 
 ### Fixed
 
+- **Culvert codes 12 and 22 read as HDS-5 gives them:** code 12 is "45 deg flare; 0.043D top
+  edge bevel" (it read 0.43D) and code 22 "18.4 deg (3:1) wingwall flare" (it read 8.4 deg), in
+  the application and in the manual's culvert code table. The codes themselves are unchanged.
 - **HDF5 models open and run, and GeoPackage projects run.** The model layer and the simulation
   runner now name the engine plugin for `.h5`, `.hdf5` and `.gpkg` files; the runner opened every
   project with the text reader.
 - **A GeoPackage project with scheduled hot-start saves saves again** (engine fix: the save failed
   with a foreign-key error at commit).
+- **Self-sizing dialog columns keep their sizing after a reopen.** A dialog's saved layout was
+  restored before the dialog was laid out, and the restore made every column fixed-width, so
+  columns that stretch or fit their text froze at their unlaid width (Preferences → Keyboard
+  showed a narrow Command column). Those columns now keep their sizing, which also repairs
+  widths already saved that way; the other columns stay resizable and remembered.
+- **Chart Properties' Legend → Position row is a list of positions again** instead of a plain
+  value.
+- **Buttons open in a Properties or Attribute Table cell fit their row.** The "summary — Edit…"
+  buttons (Cross Section, Inlets, External Inflows, Land Uses, User Flags and the others) and the
+  Properties grid's reset button were cut off at the bottom since the refreshed interface made
+  buttons 28 px tall; in a row they now take the row's height.
+- **The cross-section editor's shape tiles draw open channels correctly.** RECT_OPEN,
+  TRAPEZOIDAL and IRREGULAR tiles now show their bottom line (only the top is open), and long
+  names such as RECT_TRIANGULAR and MOD_BASKETHANDLE are no longer cut short.
+- **The cross-section editor opens at a usable size** (three columns of shape tiles, the
+  dimensions and the preview side by side) instead of a small scrolling window; a size you
+  give it is still remembered. The conduit's shape tile stays in view when the editor opens at
+  a remembered size or is resized.
+- **Eleven more dialogs remember their size and layout between openings**, among them Model
+  Check, Checkpoints, Hot Start Inspector, Channel Burn, Groundwater Assignment, Surface
+  Ownership and the time series layer browser.
 
 ### Changed
+
+- **A refreshed interface.** New light and dark color schemes with a blue accent, applied by an
+  application style sheet: a raised current ribbon tab, dock tabs above their panels, flat
+  document tabs, soft row selection and a dark status bar in both schemes (captions Engine,
+  Flow units, Offsets, Coordinates and Scale; the CRS chip without a caption). The ribbon has
+  two-row stacks and every button keeps its label; a group that does not fit folds into one
+  labeled button (Compact mode is gone; on Home, Import folds first, then Window; Run and
+  Selection never fold). Data Objects, Processes and Setup move from Model to a new **Data**
+  tab. The Analysis tab's profile button and menu entry read **1D Profile** and **Plot 1D
+  Profile**, and the results pickers **1D results** and **2D results**. The command icons are
+  redrawn in two tones on one grid. The Welcome page is rebuilt as cards: New Project and Open,
+  recent files with their folder and date, the Learn links, which now include **Report an
+  Engine Issue**, **Report a GUI Issue** and **Email Support** (support@hydrocouple.org), and
+  the examples by category. Preferences → Appearance shows the three theme modes as preview
+  cards, with the High contrast and Reduce motion help under their pickers. Shortcuts, action
+  ids, settings and data colors are unchanged; the manual's interface and preferences chapters
+  are updated, and most of its figures show the new interface.
+
+- **The 1D groundwater editors use tabs.** The Aquifer editor shows its inputs on **Soil**,
+  **Conductivity**, **Evaporation** and **Elevations & Losses** tabs, and the Groundwater
+  Exchange editor its fields on **Connection**, **Lateral flow** and **Custom expressions** tabs,
+  instead of every option on one page. The aquifer name, warnings and illustration stay visible
+  from every tab.
+
+- **Plot number formats: a format list, a decimals spin box and a custom format list.** Chart
+  Properties, the 1D and 2D profile Display Options, the transect chart, series point labels and
+  Preferences → Plots show three rows per axis instead of one list of fixed presets: **Number
+  format** (General (%g), Decimals, Significant figures, Scientific, Engineering, Thousands
+  separators or Custom), **Decimals** (0–10) and **Custom format** (an editable list of printf
+  formats, used by Custom). New charts default to **General (%g)**. Saved 2D profile sections and
+  series styles keep how they rendered: an old preset loads as its format, and a custom format
+  string that used to win over the format loads as Custom. Preferences now also keeps the
+  Scientific, Engineering and Thousands defaults, which it used to drop on save.
+
+- **The Snow Packs editor uses tabs.** Its inputs move off one long page onto **Snowmelt**,
+  **Removal** and **UEB site** tabs. Snowmelt is a grid with one row per value and a column per
+  surface (**Plowable**, **Impervious**, **Pervious**), so the three surfaces compare side by
+  side; the name and model stay above the tabs.
+
+- **A culvert code chooser replaces the culvert code list.** A conduit's **Culvert Code** cell,
+  in Properties and in the Attribute Table, shows its code with an **Edit…** button that opens a
+  chooser instead of a list of 58 labels. Every FHWA HDS-5 inlet is drawn as a tile under its
+  family heading; the codes whose HDS-5 chart is for a barrel like the conduit's are drawn
+  normally and the rest dimmed, though still selectable. Beside the tiles the chosen code is
+  described (its inlet, HDS-5 chart and scale, and the barrel the chart is for) and drawn in
+  front, plan and section views, on the conduit's own cross-section with its rise and span when
+  the code suits it. **OK** writes the code and **Cancel** leaves it. The Attribute Table's
+  **Apply "Culvert Code" value to N selected rows…** opens the same chooser. With several
+  conduits selected in Properties, one choice writes them all in one undoable step, and when
+  their codes differ the chooser opens with no code chosen. The manual's hydraulics, Object
+  Browser, Attribute Table and reference table chapters describe it, with a new figure.
+
+- **General axis labels show just enough digits.** An axis in General keeps `%g` when every
+  tick is a round number; otherwise it shows the fewest decimals that tell neighboring ticks
+  apart (a rainfall axis to 4.905988 reads 0.00, 1.23, 2.45, … rather than 0, 1.2265, 2.45299, …),
+  and it follows range and tick-count changes. Axis ranges are unchanged; point labels, tables
+  and the other formats are unaffected.
 
 - **The Bellinge 2D example derives its exchange areas.** `examples/bellinge_2d` now sets
   `[2D_OPTIONS] COUPLING_AREA AUTO`, so each junction's orifice area comes from its largest

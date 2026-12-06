@@ -1,9 +1,10 @@
 // UI redesign iteration 2 (R2) — ribbon framework unit tests: the pure
-// width solver (trailing-first two-pass demotion, non-collapsible clamp,
-// promotion hysteresis), the captioned RibbonGroup (defaultAction
-// mirroring, mode switching at constant height, measured widths, widget
-// hosts staying rigid) and the last-used RibbonSplitButton (settings
-// restore, promote on trigger AND on programmatic toggled(true)).
+// width solver (groups are open or folded, never icon-only; fold priority,
+// then trailing-first; non-collapsible clamp; promotion hysteresis), the
+// captioned RibbonGroup (defaultAction mirroring, mode switching at constant
+// height, measured widths, widget hosts staying rigid, two-row stacks) and the
+// last-used RibbonSplitButton (settings restore, promote on trigger AND on
+// programmatic toggled(true)).
 
 /**
  * @file      test_ribbongroup.cpp
@@ -20,6 +21,7 @@
 #include <QDir>
 #include <QComboBox>
 #include <QGridLayout>
+#include <QHBoxLayout>
 #include <QLabel>
 #include <QMenu>
 #include <QPixmap>
@@ -29,12 +31,14 @@
 #include <QSignalSpy>
 #include <QToolBar>
 #include <QToolButton>
+#include <QVBoxLayout>
 
 #include "ui/toolbars/ribboncompactor.h"
 #include "ui/toolbars/ribbongroup.h"
 #include "ui/toolbars/ribbonlayoutsolver.h"
 #include "ui/toolbars/ribbonsplitbutton.h"
 
+using openswmmvis::ui::RibbonFoldPriority;
 using openswmmvis::ui::RibbonGroup;
 using openswmmvis::ui::RibbonGroupWidths;
 using openswmmvis::ui::RibbonMode;
@@ -93,28 +97,35 @@ private slots:
 
     // solver
     void solverFitsAllFull();
-    void solverDemotesTrailingFirst();
-    void solverTwoPassCollapse();
+    void solverFoldsTrailingFirst();
+    void solverFoldsUntilTheRowFits();
+    void solverFoldsByPriority();
     void solverNonCollapsibleClamp();
     void solverDegenerateWidths();
     void hysteresisHoldsPromotionsInDeadBand();
 
     // group
+    void geometryFollowsTheSpec();
     void groupMirrorsDefaultAction();
     void groupTracksLateActionIcons();
+    void groupIconOverridesTheFoldedFace();
     void groupModeSwitchingKeepsHeight();
+    void foldedGroupMenuListsEveryCommand();
     void groupWidthsShrinkAcrossModes();
     void groupWidgetHostIsRigid();
+    void groupWidthFollowsAHostedWidget();
 
     // iteration 3 — honest widths + left-packing + single-tool faces
     void widthForModeRespectsChildMinimumWidth();
     void groupSizePolicyFixedUntilStretchWidget();
     void singleActionGroupNeverCollapses();
     void wrappedLabelFitsRow();
+    void largeFacesFillTheContentRow();
 
     // iteration 4 — vertically stacked label+combo rows in one group
     void stackedComboWrapperFitsRow();
     void actionStackRowsAreIndividualButtons();
+    void stackRowsSetTheLabelOffTheIcon();
 
     // split button
     void splitRestoresLastUsedFromSettings();
@@ -123,7 +134,7 @@ private slots:
     void splitPromotesOnProgrammaticToggle();
 
     // compactor (R5)
-    void compactorStepsTrailingGroupWithWidth();
+    void compactorFoldsTrailingGroupWithWidth();
     void compactorLeftPacksWithTrailingSpacer();
     void compactorSkipsSwitchedOffGroups();
     void compactorHysteresisSurvivesGroupSwap();
@@ -151,7 +162,7 @@ void TestRibbonGroup::wipeRibbonSettings()
 /**
  *
  * @brief Select the isolated ribbongroup-test application identity and create three shared width
- * fixtures of 100/60/30 pixels.
+ * fixtures of 100 px open and 30 px folded.
  * Clears stored ribbon choices; changes process-global application identity.
  *
  */
@@ -170,7 +181,6 @@ void TestRibbonGroup::initTestCase()
 
     RibbonGroupWidths g;
     g.full = 100;
-    g.compact = 60;
     g.collapsed = 30;
     mThree = {g, g, g};
 }
@@ -209,34 +219,71 @@ void TestRibbonGroup::solverFitsAllFull()
 
 /**
  *
- * @brief Require a 280-pixel width to demote only the last group to Compact.
+ * @brief Require a 280-pixel width to fold only the last group (no icon-only step in between).
  *
  */
-void TestRibbonGroup::solverDemotesTrailingFirst()
+void TestRibbonGroup::solverFoldsTrailingFirst()
 {
-    // Full row = 308; demoting only the trailing group (268) fits 280.
+    // Full row = 308; folding only the trailing group (238) fits 280.
     const auto modes = solveRibbonModes(280, mThree, 4);
-    QCOMPARE(modes, (QVector<RibbonMode>{RibbonMode::Full, RibbonMode::Full, RibbonMode::Compact}));
+    QCOMPARE(modes,
+             (QVector<RibbonMode>{RibbonMode::Full, RibbonMode::Full, RibbonMode::Collapsed}));
 }
 
 /**
  *
- * @brief Require a 150-pixel width to compact all groups before collapsing the trailing two.
+ * @brief Require a 170-pixel width to fold groups from the trailing end until the row fits, the
+ * leading group staying open with its labels.
  *
  */
-void TestRibbonGroup::solverTwoPassCollapse()
+void TestRibbonGroup::solverFoldsUntilTheRowFits()
 {
-    // All-compact (188) still overflows 150, so pass 2 collapses from the
-    // trailing end until it fits (60 + 30 + 30 + 8 = 128).
-    const auto modes = solveRibbonModes(150, mThree, 4);
-    QCOMPARE(modes, (QVector<RibbonMode>{RibbonMode::Compact, RibbonMode::Collapsed,
-                                         RibbonMode::Collapsed}));
+    // Folding the trailing group leaves 238 > 170; folding the middle one too gives
+    // 100 + 30 + 30 + 8 = 168, which fits.
+    const auto modes = solveRibbonModes(170, mThree, 4);
+    QCOMPARE(modes,
+             (QVector<RibbonMode>{RibbonMode::Full, RibbonMode::Collapsed, RibbonMode::Collapsed}));
 }
 
 /**
  *
- * @brief Require severe width starvation to collapse the outer groups while retaining the
- * noncollapsible middle group above Collapsed.
+ * @brief Fold order D3: a higher fold priority folds first (Import, then Window on Home); equal
+ * priorities fold trailing-first; a Never group (Run, Selection) stays open at any width.
+ *
+ */
+void TestRibbonGroup::solverFoldsByPriority()
+{
+    RibbonGroupWidths g;
+    g.full = 100;
+    g.collapsed = 30;
+    // a Normal · b First · c Early · d Never · e Normal; open row = 500 + 16 = 516.
+    QVector<RibbonGroupWidths> groups(5, g);
+    groups[1].fold = RibbonFoldPriority::First;
+    groups[2].fold = RibbonFoldPriority::Early;
+    groups[3].fold = RibbonFoldPriority::Never;
+    using M = RibbonMode;
+    QCOMPARE(solveRibbonModes(516, groups, 4), (QVector<M>{M::Full, M::Full, M::Full, M::Full,
+                                                           M::Full}));
+    // b folds first (446) ...
+    QCOMPARE(solveRibbonModes(450, groups, 4), (QVector<M>{M::Full, M::Collapsed, M::Full, M::Full,
+                                                           M::Full}));
+    // ... then c (376) ...
+    QCOMPARE(solveRibbonModes(380, groups, 4),
+             (QVector<M>{M::Full, M::Collapsed, M::Collapsed, M::Full, M::Full}));
+    // ... then the trailing Normal group e (306), then a (236) ...
+    QCOMPARE(solveRibbonModes(310, groups, 4),
+             (QVector<M>{M::Full, M::Collapsed, M::Collapsed, M::Full, M::Collapsed}));
+    QCOMPARE(solveRibbonModes(240, groups, 4),
+             (QVector<M>{M::Collapsed, M::Collapsed, M::Collapsed, M::Full, M::Collapsed}));
+    // ... and d never folds, even when the row cannot fit.
+    QCOMPARE(solveRibbonModes(0, groups, 4),
+             (QVector<M>{M::Collapsed, M::Collapsed, M::Collapsed, M::Full, M::Collapsed}));
+}
+
+/**
+ *
+ * @brief Require severe width starvation to fold the outer groups while the noncollapsible middle
+ * group stays open with its labels (there is no icon-only mode to fall back to).
  *
  */
 void TestRibbonGroup::solverNonCollapsibleClamp()
@@ -244,7 +291,7 @@ void TestRibbonGroup::solverNonCollapsibleClamp()
     auto groups = mThree;
     groups[1].collapsible = false;
     const auto modes = solveRibbonModes(10, groups, 4); // can never fit
-    QVERIFY(modes.at(1) != RibbonMode::Collapsed);
+    QCOMPARE(modes.at(1), RibbonMode::Full);
     QCOMPARE(modes.at(0), RibbonMode::Collapsed);
     QCOMPARE(modes.at(2), RibbonMode::Collapsed);
 }
@@ -267,29 +314,41 @@ void TestRibbonGroup::solverDegenerateWidths()
 
 /**
  *
- * @brief Require the promotion dead band to retain Compact at 105 pixels, allow Full at 140,
- * demote immediately and handle changed group count.
+ * @brief Require the promotion dead band to keep a group folded at 105 pixels, open it at 140,
+ * fold immediately and handle changed group count.
  *
  */
 void TestRibbonGroup::hysteresisHoldsPromotionsInDeadBand()
 {
     RibbonGroupWidths g;
     g.full = 100;
-    g.compact = 60;
     g.collapsed = 30;
     const QVector<RibbonGroupWidths> one = {g};
 
     // 105 px fits Full, but not with 32 fewer — promotion held back.
-    QCOMPARE(applyRibbonHysteresis({RibbonMode::Compact}, 105, one, 0),
-             (QVector<RibbonMode>{RibbonMode::Compact}));
+    QCOMPARE(applyRibbonHysteresis({RibbonMode::Collapsed}, 105, one, 0),
+             (QVector<RibbonMode>{RibbonMode::Collapsed}));
     // 140 px sustains Full through the dead band — promotion lands.
-    QCOMPARE(applyRibbonHysteresis({RibbonMode::Compact}, 140, one, 0),
+    QCOMPARE(applyRibbonHysteresis({RibbonMode::Collapsed}, 140, one, 0),
              (QVector<RibbonMode>{RibbonMode::Full}));
     // Demotions are immediate: no dead band on the way down.
     QCOMPARE(applyRibbonHysteresis({RibbonMode::Full}, 70, one, 0),
-             (QVector<RibbonMode>{RibbonMode::Compact}));
+             (QVector<RibbonMode>{RibbonMode::Collapsed}));
     // Group-count change falls back to the plain solve.
     QCOMPARE(applyRibbonHysteresis({}, 140, one, 0), (QVector<RibbonMode>{RibbonMode::Full}));
+}
+
+/**
+ * @brief Interface modernization V3, design spec "Ribbon row": a 96 px row, 26 px icons on large
+ * faces, and stack columns of at most two 34 px rows with 18 px icons.
+ */
+void TestRibbonGroup::geometryFollowsTheSpec()
+{
+    QCOMPARE(kRibbonRowHeight, 96);
+    QCOMPARE(openswmmvis::ui::kRibbonIconFull, 26);
+    QCOMPARE(openswmmvis::ui::kRibbonIconStack, 18);
+    QCOMPARE(openswmmvis::ui::kRibbonStackRowHeight, 34);
+    QCOMPARE(openswmmvis::ui::kRibbonStackRows, 2);
 }
 
 /**
@@ -320,8 +379,8 @@ void TestRibbonGroup::groupMirrorsDefaultAction()
 
 /**
  *
- * @brief Require Full/Compact/Collapsed transitions to preserve fixed row height, appropriate
- * icon styles and accessible popup actions.
+ * @brief Require Full/Collapsed transitions to preserve fixed row height, keep labels on every
+ * visible face and leave the commands reachable from the folded face's menu.
  *
  */
 void TestRibbonGroup::groupModeSwitchingKeepsHeight()
@@ -339,12 +398,6 @@ void TestRibbonGroup::groupModeSwitchingKeepsHeight()
     QCOMPARE(buttonA->toolButtonStyle(), Qt::ToolButtonTextUnderIcon);
     QCOMPARE(buttonA->iconSize().width(), openswmmvis::ui::kRibbonIconFull);
 
-    group->setMode(RibbonMode::Compact);
-    QCOMPARE(buttonA->toolButtonStyle(), Qt::ToolButtonIconOnly);
-    QCOMPARE(buttonA->iconSize().width(), openswmmvis::ui::kRibbonIconCompact);
-    QVERIFY(buttonA->isVisible());
-    QCOMPARE(group->height(), kRibbonRowHeight);
-
     group->setMode(RibbonMode::Collapsed);
     QVERIFY(!buttonA->isVisible());
     QToolButton *popup = nullptr;
@@ -358,10 +411,56 @@ void TestRibbonGroup::groupModeSwitchingKeepsHeight()
     QCOMPARE(popup->menu()->actions().size(), 2);
     QCOMPARE(popup->menu()->actions().first(), a);
     QCOMPARE(group->height(), kRibbonRowHeight);
+    // The folded face is a large face like the others: icon over its caption, with a chevron.
+    QCOMPARE(popup->toolButtonStyle(), Qt::ToolButtonTextUnderIcon);
+    QCOMPARE(popup->iconSize().width(), openswmmvis::ui::kRibbonIconFull);
+    QCOMPARE(popup->popupMode(), QToolButton::InstantPopup);
+    QVERIFY(!popup->icon().isNull());
 
     group->setMode(RibbonMode::Full);
     QVERIFY(buttonA->isVisible());
     QCOMPARE(buttonA->toolButtonStyle(), Qt::ToolButtonTextUnderIcon);
+    QCOMPARE(group->height(), kRibbonRowHeight);
+}
+
+/**
+ * @brief A folded group's menu lists every command of the group, large faces, stack rows and
+ * split-family members alike, in order, each with its text and icon (design spec: "its menu
+ * lists every command with icon and text").
+ */
+void TestRibbonGroup::foldedGroupMenuListsEveryCommand()
+{
+    QWidget host;
+    auto *group = new RibbonGroup(QStringLiteral("Catchment"), &host);
+    QList<QAction *> expected;
+    const auto make = [group, &expected](const QString &text) {
+        QAction *action = makeAction(group, text, QStringLiteral("action") + text);
+        expected.append(action);
+        return action;
+    };
+    group->addAction(make(QStringLiteral("Edit")));
+    group->addStack({make(QStringLiteral("Subcatchment")), make(QStringLiteral("Rain Gage"))});
+    group->addStack({make(QStringLiteral("Snowpack"))});
+    group->addFamily(QStringLiteral("climateTest"),
+                     {make(QStringLiteral("Temperature")), make(QStringLiteral("Wind"))});
+    host.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&host));
+
+    group->setMode(RibbonMode::Collapsed);
+    QToolButton *folded = nullptr;
+    for (QToolButton *button : group->findChildren<QToolButton *>())
+        if (button->isVisible()) {
+            QVERIFY2(!folded, "more than one face is visible on a folded group");
+            folded = button;
+        }
+    QVERIFY(folded);
+    QCOMPARE(folded->text(), QStringLiteral("Catchment"));
+    QVERIFY(folded->menu());
+    QCOMPARE(folded->menu()->actions(), expected);
+    for (QAction *action : folded->menu()->actions()) {
+        QVERIFY(!action->text().isEmpty());
+        QVERIFY(!action->icon().isNull());
+    }
 }
 
 /** @brief Icons set or replaced after registration reach regular and collapsed plugin commands. */
@@ -396,10 +495,40 @@ void TestRibbonGroup::groupTracksLateActionIcons()
     QVERIFY(collapsed->icon().isNull());
 }
 
+/** @brief A group icon, when set, is what the folded face shows (the mock's folded Import draws
+ *  the import glyph); its commands' icons no longer replace it, and clearing it brings back the
+ *  first command's icon. */
+void TestRibbonGroup::groupIconOverridesTheFoldedFace()
+{
+    QObject owner;
+    auto *first = new QAction("SWMM Output", &owner);
+    first->setIcon(testIcon());
+    RibbonGroup group("Import");
+    group.addStack({first});
+    group.setMode(RibbonMode::Collapsed);
+    QToolButton *collapsed = nullptr;
+    for (auto *button : group.findChildren<QToolButton *>())
+        if (button->menu())
+            collapsed = button;
+    QVERIFY(collapsed);
+    QCOMPARE(collapsed->icon().cacheKey(), first->icon().cacheKey());
+    QPixmap tray(24, 24);
+    tray.fill(Qt::darkBlue);
+    const QIcon groupIcon(tray);
+    group.setGroupIcon(groupIcon);
+    QCOMPARE(collapsed->icon().cacheKey(), groupIcon.cacheKey());
+    QPixmap other(24, 24);
+    other.fill(Qt::darkRed);
+    first->setIcon(QIcon(other));
+    QCOMPARE(collapsed->icon().cacheKey(), groupIcon.cacheKey());
+    group.setGroupIcon(QIcon{});
+    QCOMPARE(collapsed->icon().cacheKey(), first->icon().cacheKey());
+}
+
 /**
  *
- * @brief Require measured four-action widths to shrink from Full through Compact to Collapsed and
- * match reported group widths.
+ * @brief Require the measured four-action width to shrink from Full to Collapsed and match the
+ * reported group widths.
  *
  */
 void TestRibbonGroup::groupWidthsShrinkAcrossModes()
@@ -410,15 +539,13 @@ void TestRibbonGroup::groupWidthsShrinkAcrossModes()
                                    QStringLiteral("actionTestWide%1").arg(i)));
     }
     const int full = group.widthForMode(RibbonMode::Full);
-    const int compact = group.widthForMode(RibbonMode::Compact);
     const int collapsed = group.widthForMode(RibbonMode::Collapsed);
-    QVERIFY2(full > compact,
-             qPrintable(QStringLiteral("full %1 !> compact %2").arg(full).arg(compact)));
-    QVERIFY2(compact > collapsed,
-             qPrintable(QStringLiteral("compact %1 !> collapsed %2").arg(compact).arg(collapsed)));
+    QVERIFY2(full > collapsed,
+             qPrintable(QStringLiteral("full %1 !> collapsed %2").arg(full).arg(collapsed)));
 
     const RibbonGroupWidths widths = group.groupWidths();
     QCOMPARE(widths.full, full);
+    QCOMPARE(widths.collapsed, collapsed);
     QVERIFY(widths.collapsible);
 }
 
@@ -436,14 +563,46 @@ void TestRibbonGroup::groupWidgetHostIsRigid()
 
     QVERIFY(!group.isCollapsible());
     const RibbonGroupWidths widths = group.groupWidths();
-    QCOMPARE(widths.full, widths.compact);
     QCOMPARE(widths.full, widths.collapsed);
     QVERIFY(!widths.collapsible);
 
-    // A collapse request clamps to Compact — member widgets can't live
+    // A fold request keeps the group open — member widgets can't live
     // inside a popup menu.
     group.setMode(RibbonMode::Collapsed);
-    QVERIFY(group.mode() != RibbonMode::Collapsed);
+    QCOMPARE(group.mode(), RibbonMode::Full);
+}
+
+/**
+ * @brief A group hosting a picker follows the picker when its size hint grows after the group was
+ * measured (Mesh 2D › Mesh: the active-mesh combo sizes to the mesh file name once a project is
+ * open), so the faces beside it keep their width and their labels.
+ */
+void TestRibbonGroup::groupWidthFollowsAHostedWidget()
+{
+    QWidget host;
+    auto *layout = new QHBoxLayout(&host);
+    layout->setSizeConstraint(QLayout::SetFixedSize);
+    auto *group = new RibbonGroup(QStringLiteral("Mesh"), &host);
+    layout->addWidget(group);
+    auto *picker = new QWidget(group);
+    auto *rows = new QVBoxLayout(picker);
+    auto *combo = new QComboBox(picker);
+    combo->setSizeAdjustPolicy(QComboBox::AdjustToContents);
+    combo->addItem(QStringLiteral("(none)"));
+    rows->addWidget(combo);
+    group->addWidget(picker);
+    QToolButton *burn = group->addAction(
+        makeAction(group, QStringLiteral("Burn Channels"), QStringLiteral("actionTestBurn")));
+    host.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&host));
+    const int before = group->groupWidths().full;
+
+    combo->addItem(QStringLiteral("BellingeSWMM_v021_nopervious_with_a_long_name.2dm"));
+    combo->setCurrentIndex(1);
+    QTRY_VERIFY2(group->groupWidths().full > before + 100,
+                 qPrintable(QStringLiteral("%1 -> %2").arg(before).arg(group->groupWidths().full)));
+    QTRY_COMPARE(group->width(), group->groupWidths().full);
+    QTRY_COMPARE(burn->width(), burn->sizeHint().width());
 }
 
 /**
@@ -491,20 +650,20 @@ void TestRibbonGroup::groupSizePolicyFixedUntilStretchWidget()
 
 /**
  *
- * @brief Require a single-action group to clamp Collapsed to Compact while a two-action group can
- * collapse.
+ * @brief Require a single-action group to stay open with its label when asked to fold, while a
+ * two-action group can fold.
  *
  */
 void TestRibbonGroup::singleActionGroupNeverCollapses()
 {
-    // One lone tool must never turn into a caption-titled dropdown —
-    // icon-only Compact is its floor.
+    // One lone tool must never turn into a caption-titled dropdown — its
+    // labeled face is about as narrow as a folded one would be.
     RibbonGroup one(QStringLiteral("Edit"));
     one.addAction(
         makeAction(&one, QStringLiteral("Edit Existing"), QStringLiteral("actTestEditOne")));
     QVERIFY(!one.groupWidths().collapsible);
     one.setMode(RibbonMode::Collapsed);
-    QCOMPARE(one.mode(), RibbonMode::Compact);
+    QCOMPARE(one.mode(), RibbonMode::Full);
 
     RibbonGroup two(QStringLiteral("Zoom"));
     two.addAction(makeAction(&two, QStringLiteral("In"), QStringLiteral("actTestZoomIn")));
@@ -516,15 +675,17 @@ void TestRibbonGroup::singleActionGroupNeverCollapses()
 
 /**
  *
- * @brief Require a two-line action face to be narrower/taller than its single-line peer and still
- * fit the fixed ribbon row with caption.
+ * @brief Require a two-line action face to be narrower than its single-line peer, both to reserve
+ * the same two label lines, and the face to fit the fixed ribbon row with caption.
  *
  */
 void TestRibbonGroup::wrappedLabelFitsRow()
 {
     // ArcGIS-style two-line faces: an iconText with '\n' renders as two
-    // centered lines — narrower than the one-line face, taller, and
-    // still inside the fixed row (icon + two lines + caption budget).
+    // centered lines — narrower than the one-line face — and still inside
+    // the fixed row (icon + two lines + caption budget). Every large face
+    // reserves two label lines (design spec: labels start under the icon),
+    // so a one-line face is as tall as a two-line one.
     RibbonGroup group(QStringLiteral("Analysis"));
     QAction *flat = makeAction(&group, QStringLiteral("Flow Balance Downstream"),
                                QStringLiteral("actTestFlat"));
@@ -536,7 +697,7 @@ void TestRibbonGroup::wrappedLabelFitsRow()
 
     QVERIFY2(wrappedButton->sizeHint().width() < flatButton->sizeHint().width(),
              "wrapping did not narrow the face");
-    QVERIFY(wrappedButton->sizeHint().height() > flatButton->sizeHint().height());
+    QCOMPARE(wrappedButton->sizeHint().height(), flatButton->sizeHint().height());
 
     // Two label lines + the 0.85x caption line must fit the fixed row.
     QFont captionFont = group.font();
@@ -552,15 +713,58 @@ void TestRibbonGroup::wrappedLabelFitsRow()
 }
 
 /**
- *
- * @brief Require a two-row label/combo wrapper to fit row height, report at least its 260-pixel
- * child width and remain noncollapsible.
- *
+ * @brief Design spec, Large face: every large face, a split family's and the folded one included,
+ * fills the 72 px content row from the group's 6 px top padding (so icons line up across
+ * one- and two-line labels), and is as wide as its widest label line plus its 6 px sides, at
+ * least 50, so Qt draws every label whole.
  */
+void TestRibbonGroup::largeFacesFillTheContentRow()
+{
+    QWidget host;
+    auto *group = new RibbonGroup(QStringLiteral("Catchment"), &host);
+    QAction *one = makeAction(group, QStringLiteral("Execute"), QStringLiteral("actionTestOne"));
+    QAction *two = makeAction(group, QStringLiteral("Zoom to Selection"),
+                              QStringLiteral("actionTestTwo"));
+    QAction *narrow = makeAction(group, QStringLiteral("Go"), QStringLiteral("actionTestNarrow"));
+    QAction *rain = makeAction(group, QStringLiteral("Rain"), QStringLiteral("actionTestRain"));
+    QAction *wind = makeAction(group, QStringLiteral("Wind"), QStringLiteral("actionTestWind"));
+    QList<QToolButton *> faces = {group->addAction(one),
+                                  group->addAction(two, QStringLiteral("Zoom to\nSelection")),
+                                  group->addAction(narrow)};
+    faces << group->addFamily(QStringLiteral("testClimate"), {rain, wind});
+    host.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&host));
+
+    constexpr int kContentRow = 72; // 96 row - 6 / 4 padding - 14 caption
+    const auto checkFace = [group](QToolButton *face) {
+        QCOMPARE(face->height(), kContentRow);
+        QCOMPARE(face->mapTo(group, QPoint(0, 0)).y(), 6);
+        int label = 0; // whole pixels at or above the laid-out width, so the label is not elided
+        for (const QString &line : face->text().split(QLatin1Char('\n')))
+            label = qMax(label, qCeil(QFontMetricsF(face->font()).horizontalAdvance(line)));
+        QCOMPARE(face->sizeHint().width(), qMax(label + 12, openswmmvis::ui::kRibbonFaceMinWidth));
+    };
+    for (QToolButton *face : std::as_const(faces)) {
+        checkFace(face);
+        if (QTest::currentTestFailed())
+            return;
+    }
+    QCOMPARE(faces.at(2)->sizeHint().width(), openswmmvis::ui::kRibbonFaceMinWidth);
+
+    group->setMode(RibbonMode::Collapsed);
+    QToolButton *folded = nullptr;
+    for (QToolButton *button : group->findChildren<QToolButton *>())
+        if (button->isVisible() && button->text() == QStringLiteral("Catchment"))
+            folded = button;
+    QVERIFY(folded);
+    QTRY_COMPARE(folded->height(), kContentRow);
+    checkFace(folded);
+}
+
 /**
- * @brief A stack column is three real buttons, not a dropdown: each row is bound to its own
- * action, fits the content budget, keeps its small icon in Compact (label dropped), narrows the
- * group, and folds into the collapsed popup in order.
+ * @brief A stack column is at most two real buttons, not a dropdown: each row is bound to its own
+ * action with an 18 px icon beside its label, the column fits the 72 px content row of the spec,
+ * and the rows fold into the group's menu in order.
  */
 void TestRibbonGroup::actionStackRowsAreIndividualButtons()
 {
@@ -573,16 +777,17 @@ void TestRibbonGroup::actionStackRowsAreIndividualButtons()
                                   QStringLiteral("actionStorage"), true);
     QAction *divider = makeAction(&group, QStringLiteral("Flow Divider"),
                                   QStringLiteral("actionDivider"), true);
-    const auto rows = group.addStack({junction, outfall, storage});
-    group.addStack({divider});
+    const auto rows = group.addStack({junction, outfall});
+    group.addStack({storage, divider});
 
-    QCOMPARE(rows.size(), 3);
+    QCOMPARE(rows.size(), 2);
     QCOMPARE(rows[0]->defaultAction(), junction);
-    QCOMPARE(rows[2]->defaultAction(), storage);
+    QCOMPARE(rows[1]->defaultAction(), outfall);
     QCOMPARE(group.buttonForAction(outfall), rows[1]);
     QCOMPARE(rows[0]->toolButtonStyle(), Qt::ToolButtonTextBesideIcon);
     QCOMPARE(rows[0]->iconSize(), QSize(openswmmvis::ui::kRibbonIconStack,
                                         openswmmvis::ui::kRibbonIconStack));
+    QCOMPARE(rows[0]->height(), openswmmvis::ui::kRibbonStackRowHeight);
 
     // Checked state belongs to the action, so the row mirrors a tool switch.
     junction->setChecked(true);
@@ -590,24 +795,80 @@ void TestRibbonGroup::actionStackRowsAreIndividualButtons()
 
     auto *column = rows[0]->parentWidget();
     QCOMPARE(column->objectName(), QStringLiteral("ribbonStackColumn"));
-    QVERIFY2(column->sizeHint().height() <= kRibbonRowHeight - 22,
-             qPrintable(QStringLiteral("three rows take %1 px").arg(column->sizeHint().height())));
+    QVERIFY2(column->sizeHint().height() <= 72,
+             qPrintable(QStringLiteral("two rows take %1 px").arg(column->sizeHint().height())));
     QCOMPARE(group.sizeHint().height(), kRibbonRowHeight);
+
+    // A third row never joins a column: callers pair the commands.
+    QObject extras;
+    QCOMPARE(group.addStack({makeAction(&extras, QStringLiteral("A"), QStringLiteral("actA")),
+                             makeAction(&extras, QStringLiteral("B"), QStringLiteral("actB")),
+                             makeAction(&extras, QStringLiteral("C"), QStringLiteral("actC"))})
+                 .size(),
+             2);
 
     const auto widths = group.groupWidths();
     QVERIFY(widths.collapsible);
-    QVERIFY2(widths.compact < widths.full,
-             qPrintable(QStringLiteral("compact %1 !< full %2").arg(widths.compact).arg(widths.full)));
-    group.setMode(RibbonMode::Compact);
-    QCOMPARE(rows[0]->toolButtonStyle(), Qt::ToolButtonIconOnly);
-    QCOMPARE(rows[0]->iconSize(), QSize(openswmmvis::ui::kRibbonIconStack,
-                                        openswmmvis::ui::kRibbonIconStack));
+    QVERIFY2(widths.collapsed < widths.full,
+             qPrintable(QStringLiteral("collapsed %1 !< full %2")
+                            .arg(widths.collapsed)
+                            .arg(widths.full)));
+    group.setMode(RibbonMode::Collapsed);
     group.setMode(RibbonMode::Full);
     QCOMPARE(rows[0]->toolButtonStyle(), Qt::ToolButtonTextBesideIcon);
 
-    QCOMPARE(group.groupActions(), (QList<QAction *>{junction, outfall, storage, divider}));
+    QCOMPARE(group.groupActions().mid(0, 4),
+             (QList<QAction *>{junction, outfall, storage, divider}));
 }
 
+/**
+ * @brief Design spec, Stack row: the label starts about 7 px after the 18 px icon (Qt's own
+ * layout leaves 2 px). Reads the rendered row: blank columns between the icon's last column and
+ * the label's first.
+ */
+void TestRibbonGroup::stackRowsSetTheLabelOffTheIcon()
+{
+    QWidget host;
+    auto *group = new RibbonGroup(QStringLiteral("Nodes"), &host);
+    QPixmap square(18, 18);
+    square.fill(Qt::black);
+    auto *junction = new QAction(QIcon(square), QStringLiteral("Junction"), group);
+    QToolButton *row = group->addStack({junction}).first();
+    host.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&host));
+
+    row->clearFocus(); // the focus ring is not what is read
+    QImage image(row->size(), QImage::Format_ARGB32_Premultiplied);
+    image.fill(Qt::white);
+    row->render(&image, QPoint(), QRegion(), QWidget::DrawChildren); // no window background
+    // The style may fill the row; ink is what is darker than that fill, in the middle rows the
+    // icon and the label share (clear of the row's edges).
+    const int paper = image.pixelColor(2, image.height() / 2).lightness();
+    const auto columnInked = [&image, paper](int x) {
+        for (int y = image.height() / 2 - 6; y <= image.height() / 2 + 6; ++y)
+            if (paper - image.pixelColor(x, y).lightness() > 60)
+                return true;
+        return false;
+    };
+    int x = 2; // inside the row's frame, where the fill was read
+    while (x < image.width() && !columnInked(x))
+        ++x; // left edge of the icon
+    while (x < image.width() && columnInked(x))
+        ++x; // past the icon
+    const int iconEnd = x;
+    while (x < image.width() && !columnInked(x))
+        ++x; // the label's first column
+    const int gap = x - iconEnd;
+    QVERIFY2(iconEnd > 0 && x < image.width() && gap >= 6 && gap <= 9,
+             qPrintable(QStringLiteral("icon ends at %1, label starts at %2").arg(iconEnd).arg(x)));
+}
+
+/**
+ *
+ * @brief Require a two-row label/combo wrapper to fit row height, report at least its 260-pixel
+ * child width and remain noncollapsible.
+ *
+ */
 void TestRibbonGroup::stackedComboWrapperFitsRow()
 {
     // Iteration 4 — the Analysis "Results Layers" group stacks two
@@ -743,14 +1004,14 @@ void TestRibbonGroup::splitPromotesOnProgrammaticToggle()
 
 /**
  *
- * @brief Require real toolbar resizing to compact/collapse the trailing group first, retain its
- * five popup actions and restore Full when wide.
+ * @brief Require real toolbar resizing to fold the trailing group first, never show an icon-only
+ * face, retain its five popup actions and restore Full when wide.
  * The local factory borrows the toolbar, copies caption/prefix and creates the
  * requested actionCount of group-owned actions; it returns a toolbar-owned group.
  * The popup lookup returns a borrowed visible C-caption button or nullptr.
  *
  */
-void TestRibbonGroup::compactorStepsTrailingGroupWithWidth()
+void TestRibbonGroup::compactorFoldsTrailingGroupWithWidth()
 {
     using openswmmvis::ui::RibbonCompactor;
 
@@ -758,7 +1019,7 @@ void TestRibbonGroup::compactorStepsTrailingGroupWithWidth()
     // standalone QToolBar's overflow machinery doesn't re-layout the way
     // the QMainWindow-managed one does. Short captions keep caption
     // width out of the arithmetic; the trailing group gets five actions
-    // so Compact → Collapsed is a big step.
+    // so folding it is a big step.
     QMainWindow window;
     auto *barPtr = new QToolBar(&window);
     window.addToolBar(barPtr);
@@ -778,12 +1039,20 @@ void TestRibbonGroup::compactorStepsTrailingGroupWithWidth()
     const int f1 = g1->widthForMode(RibbonMode::Full);
     const int f2 = g2->widthForMode(RibbonMode::Full);
     const int f3 = g3->widthForMode(RibbonMode::Full);
-    const int c1 = g1->widthForMode(RibbonMode::Compact);
-    const int c2 = g2->widthForMode(RibbonMode::Compact);
-    const int c3 = g3->widthForMode(RibbonMode::Compact);
+    const int col2 = g2->widthForMode(RibbonMode::Collapsed);
     const int col3 = g3->widthForMode(RibbonMode::Collapsed);
 
     new RibbonCompactor(&bar, {g1, g2, g3});
+
+    // Every visible face on the bar keeps its label, whatever the width.
+    const auto iconOnlyFaces = [&bar]() {
+        QStringList out;
+        for (QToolButton *button : bar.findChildren<QToolButton *>())
+            if (button->isVisibleTo(&bar) &&
+                (button->toolButtonStyle() == Qt::ToolButtonIconOnly || button->text().isEmpty()))
+                out << (button->objectName().isEmpty() ? button->text() : button->objectName());
+        return out.join(QStringLiteral(", "));
+    };
 
     // Wide: everything Full.
     window.resize(f1 + f2 + f3 + 120, 220);
@@ -791,21 +1060,26 @@ void TestRibbonGroup::compactorStepsTrailingGroupWithWidth()
     QVERIFY(QTest::qWaitForWindowExposed(&window));
     QTRY_COMPARE(g3->mode(), RibbonMode::Full);
     QTRY_COMPARE(g1->mode(), RibbonMode::Full);
+    QCOMPARE(iconOnlyFaces(), QString());
 
-    // Slightly too narrow for three Full rows: the TRAILING group steps
-    // down first, the leading ones stay Full. (f3 - c3 is large, so the
-    // 20 px shave plus toolbar overhead still fits {Full, Full, Compact}.)
+    // Slightly too narrow for three open groups: the TRAILING group folds
+    // first, the leading ones stay Full. (f3 - col3 is large, so the
+    // 20 px shave plus toolbar overhead still fits {Full, Full, Collapsed}.)
     window.resize(f1 + f2 + f3 - 20, 220);
-    QTRY_COMPARE(g3->mode(), RibbonMode::Compact);
+    QTRY_COMPARE(g3->mode(), RibbonMode::Collapsed);
     QCOMPARE(g1->mode(), RibbonMode::Full);
     QCOMPARE(g2->mode(), RibbonMode::Full);
+    QTRY_COMPARE(iconOnlyFaces(), QString());
 
-    // Much narrower: pass 2 collapses the trailing group behind its
-    // caption popup; the popup still reaches every action. The toolbar's
+    // Much narrower: the middle group folds too, the leading group keeps
+    // its labels; the folded faces still reach every action. The toolbar's
     // own relayout (un-hiding the shrunken group) is asynchronous, so
     // the visibility probe retries.
-    window.resize(c1 + c2 + col3 + 80, 220);
-    QTRY_COMPARE(g3->mode(), RibbonMode::Collapsed);
+    window.resize(f1 + col2 + col3 + 80, 220);
+    QTRY_COMPARE(g2->mode(), RibbonMode::Collapsed);
+    QCOMPARE(g3->mode(), RibbonMode::Collapsed);
+    QCOMPARE(g1->mode(), RibbonMode::Full);
+    QTRY_COMPARE(iconOnlyFaces(), QString());
     const auto findPopup = [g3]() -> QToolButton * {
         const auto buttons = g3->findChildren<QToolButton *>();
         for (QToolButton *tb : buttons)
@@ -882,9 +1156,9 @@ void TestRibbonGroup::compactorLeftPacksWithTrailingSpacer()
                                                               "leftover")
                                                    .arg(spacer->width())));
 
-    // Starved: demotion still engages with the spacer present.
+    // Starved: folding still engages with the spacer present.
     window.resize(f1 + f2 - 40, 220);
-    QTRY_COMPARE(g2->mode(), RibbonMode::Compact);
+    QTRY_COMPARE(g2->mode(), RibbonMode::Collapsed);
     QCOMPARE(g1->mode(), RibbonMode::Full);
 }
 
@@ -949,7 +1223,7 @@ void TestRibbonGroup::compactorSkipsSwitchedOffGroups()
 /**
  * @brief Swapping one switched-off group for another of the same width (the Mesh 2D process
  * picker) leaves the other groups' modes alone. The hysteresis compares against each group's
- * current mode: a stale or reset seed would promote B, which is compact inside the dead band.
+ * current mode: a stale or reset seed would promote B, which is folded inside the dead band.
  */
 void TestRibbonGroup::compactorHysteresisSurvivesGroupSwap()
 {
@@ -979,11 +1253,11 @@ void TestRibbonGroup::compactorHysteresisSurvivesGroupSwap()
 
     const int fa = a->widthForMode(RibbonMode::Full);
     const int fb = b->widthForMode(RibbonMode::Full);
-    const int cb = b->widthForMode(RibbonMode::Compact);
+    const int cb = b->widthForMode(RibbonMode::Collapsed);
     const int fc = c->widthForMode(RibbonMode::Full);
-    const int cc = c->widthForMode(RibbonMode::Compact);
+    const int cc = c->widthForMode(RibbonMode::Collapsed);
     QCOMPARE(d->widthForMode(RibbonMode::Full), fc);
-    QCOMPARE(d->widthForMode(RibbonMode::Compact), cc);
+    QCOMPARE(d->widthForMode(RibbonMode::Collapsed), cc);
 
     window.resize(fa + fb + fc + 800, 220);
     window.show();
@@ -997,19 +1271,19 @@ void TestRibbonGroup::compactorHysteresisSurvivesGroupSwap()
         window.resize(window.width() - (available() - target), 220);
         QTRY_COMPARE(available(), target);
     };
-    // Narrow: B and C compact. Then 10 px wider than A + B full + C compact:
+    // Narrow: B and C folded. Then 10 px wider than A + B full + C folded:
     // B's promotion is due but lies inside the 32 px dead band, so B holds.
     const int narrow = fa + cb + cc + 2 * spacing;
     const int held = fa + fb + cc + 2 * spacing + 10;
-    QVERIFY2(fb - cb >= 22 && fc - cc > 10, "fixture: B and C must have room to compact");
+    QVERIFY2(fb - cb >= 22 && fc - cc > 10, "fixture: B and C must have room to fold");
     resizeTo(narrow);
-    QTRY_COMPARE(b->mode(), RibbonMode::Compact);
-    QTRY_COMPARE(c->mode(), RibbonMode::Compact);
+    QTRY_COMPARE(b->mode(), RibbonMode::Collapsed);
+    QTRY_COMPARE(c->mode(), RibbonMode::Collapsed);
     resizeTo(held);
     QTest::qWait(50);
     QCOMPARE(a->mode(), RibbonMode::Full);
-    QCOMPARE(b->mode(), RibbonMode::Compact); // hysteresis holds B
-    QCOMPARE(c->mode(), RibbonMode::Compact);
+    QCOMPARE(b->mode(), RibbonMode::Collapsed); // hysteresis holds B
+    QCOMPARE(c->mode(), RibbonMode::Collapsed);
 
     for (int swap = 0; swap < 2; ++swap) {
         QAction *out = swap == 0 ? slotC : slotD;
@@ -1017,10 +1291,10 @@ void TestRibbonGroup::compactorHysteresisSurvivesGroupSwap()
         RibbonGroup *shown = swap == 0 ? d : c;
         out->setVisible(false);
         in->setVisible(true);
-        QTRY_COMPARE(shown->mode(), RibbonMode::Compact); // same width, same fit
+        QTRY_COMPARE(shown->mode(), RibbonMode::Collapsed); // same width, same fit
         QTest::qWait(50);
         QCOMPARE(a->mode(), RibbonMode::Full);
-        QCOMPARE(b->mode(), RibbonMode::Compact); // a fresh solve would promote it
+        QCOMPARE(b->mode(), RibbonMode::Collapsed); // a fresh solve would promote it
     }
 }
 

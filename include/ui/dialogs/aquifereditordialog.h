@@ -7,7 +7,8 @@
  *
  * Phase G2 (workplans/AQUIFER_GROUNDWATER_EXCHANGE_GUI_PLAN_2026-09-05.md).
  *
- * Mirrors LidControlEditorDialog: list pane (add / delete), a grouped form
+ * Mirrors LidControlEditorDialog: list pane (add / delete), a form with one
+ * tab per input group (Soil, Conductivity, Evaporation, Elevations & Losses)
  * over the twelve AquiferProvider::Param values plus the upper-zone
  * evaporation pattern, and a SectionPreviewWidget showing the two-zone
  * groundwater illustration (buildAquiferDiagram) whose callouts track the

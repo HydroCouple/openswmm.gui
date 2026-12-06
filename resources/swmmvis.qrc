@@ -38,7 +38,7 @@
         <file alias="ToggleOn">images/toggle_on.svg</file>
         <file alias="Extent">images/extent.svg</file>
         <file alias="SelectEdit">images/select_edit.svg</file>
-        <file alias="Edit">images/select_edit.svg</file>
+        <file alias="Edit">images/feature_edit.svg</file>
         <file alias="Undo">images/undo.svg</file>
         <file alias="Redo">images/redo.svg</file>
         <file alias="Rotate">images/rotate.svg</file>
@@ -142,7 +142,7 @@
         <file alias="Node">images/node.svg</file>
         <file alias="Rainfall">images/rainfall.svg</file>
         <file alias="Sun">images/sun.svg</file>
-        <file alias="Thermometer">images/thermomether.svg</file>
+        <file alias="Thermometer">images/thermometer.svg</file>
         <file alias="Wind">images/wind.svg</file>
         <file alias="Divider">images/divider.svg</file>
         <file alias="Orifice">images/orifice.svg</file>
@@ -160,9 +160,9 @@
         <file alias="Report">images/report.svg</file>
         <file alias="ModelCheck">images/model-check.svg</file>
         <file alias="Summarize">images/summarize.svg</file>
-        <file alias="TravelTimeDownstream">images/tavel_time_downstream.svg</file>
-        <file alias="TraveTimeUpstream">images/tavel_time_upstream.svg</file>
-        <file alias="TravelTimeUpstream">images/tavel_time_upstream.svg</file>
+        <file alias="TravelTimeDownstream">images/travel_time_downstream.svg</file>
+        <file alias="TraveTimeUpstream">images/travel_time_upstream.svg</file>
+        <file alias="TravelTimeUpstream">images/travel_time_upstream.svg</file>
         <file alias="FlowBalanceDownstream">images/trace_mass_downstream.svg</file>
         <file alias="FlowBalanceUpstream">images/trace_mass_upstream.svg</file>
         <file alias="Legend">images/legend.svg</file>
@@ -231,6 +231,36 @@
         <file alias="Turbulence">images/turbulence.svg</file>
         <file alias="Exchange">images/exchange.svg</file>
         <file alias="ResultRamp">images/result_ramp.svg</file>
+        <file alias="ImportData">images/import_data.svg</file>
+        <file alias="PauseExecution">images/pause_execution.svg</file>
+        <file alias="Welcome">images/welcome.svg</file>
+        <file alias="ComponentExecution">images/component_execution.svg</file>
+        <file alias="DockFeatures">images/dock_features.svg</file>
+        <file alias="DockToolbox">images/dock_toolbox.svg</file>
+        <file alias="DockTimeSeries">images/dock_time_series.svg</file>
+        <file alias="DockProfiles1D">images/dock_profiles_1d.svg</file>
+        <file alias="DockProfiles2D">images/dock_profiles_2d.svg</file>
+        <file alias="DockTerrainProfiles">images/dock_terrain_profiles.svg</file>
+        <file alias="LidNode">images/lid_node.svg</file>
+        <file alias="FrozenGround">images/frozen_ground.svg</file>
+        <file alias="MeshSnow">images/mesh_snow.svg</file>
+        <file alias="FeatureMove">images/feature_move.svg</file>
+        <file alias="MeshHeatRaster">images/mesh_heat_raster.svg</file>
+        <file alias="ProjectCRS">images/project_crs.svg</file>
+        <file alias="SurfaceQuality">images/surface_quality.svg</file>
+        <file alias="AssignSurfaceQuality">images/assign_surface_quality.svg</file>
+        <file alias="AssignGroundwater">images/assign_groundwater.svg</file>
+        <file alias="GWEdgeBoundaries">images/gw_edge_boundaries.svg</file>
+        <file alias="GWNodeBeds">images/gw_node_beds.svg</file>
+        <file alias="EditInTable">images/edit_in_table.svg</file>
+        <file alias="MeshProfile">images/mesh_profile.svg</file>
+        <file alias="NewFeatureLayer">images/new_feature_layer.svg</file>
+        <file alias="FeatureLine">images/feature_line.svg</file>
+        <file alias="TabularResults">images/tabular_results.svg</file>
+        <file alias="SavedProfiles">images/saved_profiles.svg</file>
+        <file alias="Saved2DSections">images/saved_2d_sections.svg</file>
+        <file alias="RainfallVisualization">images/rainfall_visualization.svg</file>
+        <file alias="TerrainProfile">images/terrain_profile.svg</file>
     </qresource>
     <!-- Slice S.SC.1.a (2026-05-25) — Cross-section thumbnails for the
          LinkCompoundEditDialog XSection page's QListWidget shape palette.

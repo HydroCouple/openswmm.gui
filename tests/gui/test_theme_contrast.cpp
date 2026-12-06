@@ -140,6 +140,14 @@ void TestThemeContrast::verifyScheme(const ThemeColors &c)
     CHECK_RATIO(c.selectionText, c.selectionFill, 4.5);
     CHECK_RATIO(c.focusRing, c.surfaceWindow, 3.0);
     CHECK_RATIO(c.focusRing, c.surfaceRaised, 3.0);
+    // Hover and checked fills carry text and glyphs; control outlines are boundaries (3:1).
+    CHECK_RATIO(c.text, c.accentSoft, 4.5);
+    CHECK_RATIO(c.accentInk, c.accentSoft, 4.5);
+    CHECK_RATIO(c.controlBorder, c.surfaceWindow, 3.0);
+    CHECK_RATIO(c.controlBorder, c.surfaceRaised, 3.0);
+    CHECK_RATIO(c.controlBorder, c.surfaceSunken, 3.0);
+    // Status bar.
+    CHECK_RATIO(c.barText, c.barSurface, 4.5);
 
     // Semantic status used as text.
     CHECK_RATIO(c.error, c.surfaceWindow, 4.5);
@@ -163,7 +171,17 @@ void TestThemeContrast::schemes()
     QFETCH(bool, dark);
     QFETCH(bool, highContrast);
     if (!highContrast) {
-        verifyScheme(dark ? darkColors() : lightColors());
+        const ThemeColors &c = dark ? darkColors() : lightColors();
+        verifyScheme(c);
+        if (QTest::currentTestFailed())
+            return;
+        // D8 soft selection (interface modernization V2d): a tint of the surface, not a solid
+        // accent, carrying the body text; accent-colored text on it uses accentInk.
+        QVERIFY2(ratio(c.selectionFill, c.surfaceRaised) < 2.0,
+                 qPrintable(QStringLiteral("selectionFill is solid: %1")
+                                .arg(ratio(c.selectionFill, c.surfaceRaised), 0, 'f', 2)));
+        QCOMPARE(c.selectionText, c.text);
+        CHECK_RATIO(c.accentInk, c.selectionFill, 4.5);
         return;
     }
     // Review A-21: the high-contrast sets meet the ordinary gates and the enhanced ones:
@@ -183,6 +201,8 @@ void TestThemeContrast::schemes()
         CHECK_RATIO(c.success, surface, 7.0);
     }
     CHECK_RATIO(c.selectionText, c.selectionFill, 7.0);
+    CHECK_RATIO(c.accentInk, c.accentSoft, 7.0);
+    CHECK_RATIO(c.barText, c.barSurface, 7.0);
     CHECK_RATIO(c.bannerErrorFg, c.bannerErrorBg, 7.0);
     CHECK_RATIO(c.bannerSuccessFg, c.bannerSuccessBg, 7.0);
     CHECK_RATIO(c.bannerInfoFg, c.bannerInfoBg, 7.0);

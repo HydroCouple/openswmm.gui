@@ -19,6 +19,7 @@
 #ifndef ATTRIBUTEDELEGATES_H
 #define ATTRIBUTEDELEGATES_H
 
+#include <QPushButton>
 #include <QStyledItemDelegate>
 #include <QVariant>
 #include <QVariantList>
@@ -290,6 +291,51 @@ public:
 
 private:
     QVariantList m_values;
+};
+
+/*! The Culvert Code cell's editor: a "label — Edit…" button that opens the culvert code chooser
+ *  (CulvertCodeDialog) on the cell's code, or on none for a Mixed cell, for the conduit the cell
+ *  describes through kCulvertConduitRole. */
+class CulvertCodeCellButton : public QPushButton
+{
+    Q_OBJECT
+public:
+    explicit CulvertCodeCellButton(QWidget *parent = nullptr);
+    /*! Show @p label and open the chooser on @p code (-1: none) for @p conduit (a
+     *  CulvertConduit, or invalid when unknown). Forgets any earlier choice. */
+    void setCell(int code, const QString &label, const QVariant &conduit);
+    /*! @return The code chosen with OK, or -1 while none has been. */
+    [[nodiscard]] int chosenCode() const { return m_chosen; }
+
+signals:
+    /*! The chooser was accepted with another code; chosenCode() holds it. */
+    void chosen();
+
+private:
+    void choose();
+
+    int m_code = -1;
+    int m_chosen = -1;
+    QVariant m_conduit;
+};
+
+/*! The Culvert Code column (EditorKind::Enum, setter "link_culvert_code"): the chooser behind a
+ *  CulvertCodeCellButton instead of a list of 58 labels. A choice commits the int code the list
+ *  did, so the model keeps its undo, staging and multi-selection writes; no choice writes
+ *  nothing. */
+class CulvertCodeDelegate : public QStyledItemDelegate
+{
+    Q_OBJECT
+public:
+    using QStyledItemDelegate::QStyledItemDelegate;
+    /*! @return A CulvertCodeCellButton whose choice commits and closes the editor. */
+    QWidget *createEditor(QWidget *parent, const QStyleOptionViewItem &opt,
+                          const QModelIndex &index) const override;
+    /*! Seeds the button from EditRole (invalid: Mixed), DisplayRole and kCulvertConduitRole. */
+    void setEditorData(QWidget *editor, const QModelIndex &index) const override;
+    /*! Writes the chosen code to EditRole; nothing when none was chosen. */
+    void setModelData(QWidget *editor, QAbstractItemModel *model,
+                      const QModelIndex &index) const override;
 };
 
 /*! Editable interval editor — a QComboBox seeded with the legacy rain gage

@@ -6,14 +6,15 @@
  * @brief     UI redesign iteration 2 (R2) — pure width solver for the captioned ribbon groups.
  *
  * UI redesign iteration 2 (R2) — pure width solver for the captioned
- * ribbon groups. Given how wide each group would be in each display
- * mode, pick per-group modes that fit the available row width by
- * demoting groups from the trailing end first (Full → Compact, then
- * Compact → Collapsed), the way ArcGIS Pro sheds detail.
+ * ribbon groups. Given how wide each group is open and folded, pick
+ * per-group modes that fit the available row width. Interface
+ * modernization V3: there is no icon-only mode; a group is open with
+ * every label, or folded into one labeled group button. Groups fold by
+ * fold priority (D3: Import first, then Window; Run and Selection never),
+ * and trailing-first among equal priorities.
  *
- * Pure functions over plain data — no widgets — so the demotion order,
- * the two-pass shape and the promotion hysteresis are unit-testable
- * headlessly.
+ * Pure functions over plain data — no widgets — so the fold order and the
+ * promotion hysteresis are unit-testable headlessly.
  *
  * @author    Caleb Buahin <caleb.buahin@gmail.com>
  * @copyright Copyright (c) 2026 Caleb Buahin. All rights reserved.
@@ -23,38 +24,37 @@
 #include <QVector>
 #include <QtGlobal>
 
+#include <algorithm>
+#include <utility>
+
 namespace openswmmvis::ui
 {
 
 enum class RibbonMode {
-    Collapsed = 0, ///< one popup button titled by the group caption
-    Compact = 1,   ///< icon-only buttons, small icons, caption kept
-    Full = 2,      ///< text-under-icon buttons, large icons, caption
+    Collapsed = 0, ///< folded: one labeled group button (group icon, caption, chevron)
+    Full = 1,      ///< open: every command shown with its label
+};
+
+/// Which groups fold first when a row is too narrow (owner decision D3).
+enum class RibbonFoldPriority {
+    Never = 0,  ///< never folds (Home › Run and Selection)
+    Normal = 1, ///< folds after the Early and First groups, trailing-first
+    Early = 2,  ///< folds after the First groups (Home › Window)
+    First = 3,  ///< folds before every other group (Home › Import)
 };
 
 struct RibbonGroupWidths {
     int full = 0;
-    int compact = 0;
     int collapsed = 0;
-    bool collapsible = true; ///< false = widget-hosting group; never collapses
+    bool collapsible = true; ///< false = widget host or single command; never folds
+    RibbonFoldPriority fold = RibbonFoldPriority::Normal; ///< order among foldable groups
 
     /**
      * @param[in] m Mode enum; unrecognized falls back Full.
      * @return Stored width for mode, without checking nonnegativity/collapsible flag. Pure value
      *   lookup, units are logical pixels when supplied by group.
      */
-    int widthFor(RibbonMode m) const
-    {
-        switch (m) {
-        case RibbonMode::Full:
-            return full;
-        case RibbonMode::Compact:
-            return compact;
-        case RibbonMode::Collapsed:
-            return collapsed;
-        }
-        return full;
-    }
+    int widthFor(RibbonMode m) const { return m == RibbonMode::Collapsed ? collapsed : full; }
 };
 
 /*! Total row width of \a groups under \a modes, with \a spacing between
@@ -77,39 +77,35 @@ inline int ribbonRowWidth(const QVector<RibbonGroupWidths> &groups,
     return width;
 }
 
-/*! Demote trailing groups until the row fits \a availableWidth.
+/*! Fold groups until the row fits \a availableWidth.
  *
- *  Pass 1 walks from the trailing end demoting Full → Compact; if the
- *  row still overflows, pass 2 walks again demoting Compact → Collapsed
- *  (collapsible groups only). A row that cannot fit even fully demoted
- *  returns the maximally-demoted assignment — the toolbar's extension
- *  chevron is the final backstop.
- * @param[in] availableWidth Signed logical-pixel budget; negative budgets still return maximally
- *   demoted assignment.
- * @param[in] groups Widths in priority order, expected nonnegative monotonic
- *   full>=compact>=collapsed, no enforcement.
+ *  Groups fold one at a time, highest fold priority first and, among
+ *  equal priorities, from the trailing end. Groups that are not
+ *  collapsible or whose priority is Never stay open. A row that cannot fit
+ *  with every foldable group folded returns that assignment — the
+ *  toolbar's extension chevron is the final backstop.
+ * @param[in] availableWidth Signed logical-pixel budget; negative budgets still return the
+ *   fully folded assignment.
+ * @param[in] groups Widths in row order, expected nonnegative with full >= collapsed, no
+ *   enforcement.
  * @param[in] spacing Signed inter-group gap, expected nonnegative; total int sums must fit.
- * @return One mode per group, all Full if fit; otherwise trailing-first Full→Compact pass, then
- *   trailing-first eligible Compact→Collapsed pass, returning at first fit. If impossible returns
- *   maximally demoted, not failure/overflow flag. Pure deterministic value operation, no inputs
+ * @return One mode per group: all Full if the row fits, otherwise the first assignment in fold
+ *   order that fits, or the fully folded one. Pure deterministic value operation, no inputs
  *   modified.
  */
 inline QVector<RibbonMode> solveRibbonModes(int availableWidth,
                                             const QVector<RibbonGroupWidths> &groups, int spacing)
 {
     QVector<RibbonMode> modes(groups.size(), RibbonMode::Full);
-    if (groups.isEmpty())
-        return modes;
     if (ribbonRowWidth(groups, modes, spacing) <= availableWidth)
         return modes;
-    for (int i = groups.size() - 1; i >= 0; --i) {
-        modes[i] = RibbonMode::Compact;
-        if (ribbonRowWidth(groups, modes, spacing) <= availableWidth)
-            return modes;
-    }
-    for (int i = groups.size() - 1; i >= 0; --i) {
-        if (!groups.at(i).collapsible)
-            continue;
+    QVector<int> order; // foldable groups, trailing first
+    for (int i = groups.size() - 1; i >= 0; --i)
+        if (groups.at(i).collapsible && groups.at(i).fold != RibbonFoldPriority::Never)
+            order.append(i);
+    std::stable_sort(order.begin(), order.end(),
+                     [&groups](int a, int b) { return groups.at(a).fold > groups.at(b).fold; });
+    for (const int i : std::as_const(order)) {
         modes[i] = RibbonMode::Collapsed;
         if (ribbonRowWidth(groups, modes, spacing) <= availableWidth)
             return modes;
@@ -127,7 +123,7 @@ inline QVector<RibbonMode> solveRibbonModes(int availableWidth,
  * @param[in] previous Prior per-group modes; size mismatch bypasses hysteresis and returns ordinary
  *   solve.
  * @param[in] availableWidth Current signed pixel budget.
- * @param[in] groups Leading-to-trailing widths/collapsibility, monotonic valid widths expected.
+ * @param[in] groups Row-order widths, collapsibility and fold priorities.
  * @param[in] spacing Inter-group logical-pixel gap.
  * @param[in] deadBand Promotion margin in pixels, default 32; expected nonnegative and subtraction
  *   representable, not clamped.

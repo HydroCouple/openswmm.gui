@@ -12,6 +12,7 @@
 #include <QSet>
 #include <cmath>
 #include <algorithm>
+#include "ui/properties/culvertconduit.h"
 #include "ui/properties/dataobjectref.h"
 #include "ui/properties/linkendpointref.h"
 #include "ui/properties/nodecompoundeditref.h"
@@ -213,6 +214,20 @@ QVariant SWMMAggregateSelection::editorData(int column, int role) const
             }
         }
         return disabled;
+    }
+    if (role == openswmmvis::kCulvertConduitRole) {
+        QList<openswmmvis::ui::CulvertConduit> conduits;
+        for (auto group = m_targets.cbegin(); group != m_targets.cend(); ++group) {
+            const auto *model = m_sources.value(group.key());
+            const int col = m_columns.value(group.key()).value(specs[column].key, -1);
+            if (col < 0)
+                continue;
+            for (const auto &name : group.value())
+                conduits << model->index(model->rowForName(name), col)
+                                .data(role)
+                                .value<openswmmvis::ui::CulvertConduit>();
+        }
+        return QVariant::fromValue(openswmmvis::ui::sharedCulvertConduit(conduits));
     }
     if (role == openswmmvis::kFileColumnOptionsRole) {
         QStringList common;

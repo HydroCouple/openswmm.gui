@@ -403,8 +403,8 @@ public:
     [[nodiscard]] LinkCompoundEditRef inletUsageRef() const;
 
     /*! ATTRIBUTE_EDITOR_WIRING Phase 0 — culvert code is a single
-     *  HDS-5 enum value, edited inline via `CulvertCodeComboBox`
-     *  (no separate dialog).
+     *  HDS-5 enum value, edited in its own cell via `CulvertCodeEditButton`
+     *  (the culvert code chooser).
      * @return Borrowed engine/layer plus current link ID and HDS-5 inlet-control code, default zero when unavailable.
      */
     [[nodiscard]] CulvertCodeRef culvertCodeRef() const;

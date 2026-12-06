@@ -50,6 +50,7 @@
 #include <QListWidget>
 #include <QPalette>
 #include <QPushButton>
+#include <QScrollBar>
 #include <QSignalBlocker>
 #include <QSpinBox>
 #include <QSplitter>
@@ -146,6 +147,13 @@ LinkCompoundEditDialog::LinkCompoundEditDialog(LinkCompoundEditRef ref, QWidget 
     auto *root = new QVBoxLayout(this);
     root->addWidget(m_stack);
     root->addWidget(m_buttons);
+    // The cross-section page's scroll area caps its size hint, so the dialog opened at about
+    // 530x370 with the page scrolling. Open as wide as the page's panes ask (three columns of
+    // shape tiles, the dimensions, the preview); a size the user picks is restored instead.
+    if (m_ref.kind == LinkCompoundEditRef::XSection) {
+        const QMargins margins = root->contentsMargins();
+        resize(m_xsPanesWidth + margins.left() + margins.right(), 720);
+    }
     setAccessibleDescription(
         tr("Changes are applied immediately. Closing this editor does not undo changes."));
     if (ownedRegulator()) {
@@ -259,7 +267,8 @@ void LinkCompoundEditDialog::buildXSectionPage()
     const int gridH = kIconSize.height() + fm.height() + kCellPad;
     m_xsShapeList->setGridSize(QSize(gridW, gridH));
     m_xsShapeList->setSpacing(6);
-    m_xsShapeList->setUniformItemSizes(true);
+    // Each tile sizes to its own label: uniform item sizes gave every tile the first one's
+    // (CIRCULAR), which elided the longer names (RECT_TRIANGULAR, MOD_BASKETHANDLE).
     m_xsShapeList->setWordWrap(true);
     m_xsShapeList->setMinimumWidth(2 * (gridW + 12) + 24);
 
@@ -272,6 +281,17 @@ void LinkCompoundEditDialog::buildXSectionPage()
         item->setData(Qt::UserRole, row.engineId);
         item->setTextAlignment(Qt::AlignHCenter | Qt::AlignTop);
     }
+    // The palette lays its tiles out again a moment after every resize (a size restored on
+    // show, the user's resizing) and keeps its scroll offset, which can leave the conduit's
+    // shape out of view. Its scroll range changes with each new layout: bring the current tile
+    // back into view once that layout is done.
+    connect(
+        m_xsShapeList->verticalScrollBar(), &QScrollBar::rangeChanged, m_xsShapeList,
+        [list = m_xsShapeList] {
+            if (QListWidgetItem *current = list->currentItem())
+                list->scrollToItem(current);
+        },
+        Qt::QueuedConnection);
 
     // ---- Middle: per-shape params form ---------------------------------
     auto *paramsPane = new QWidget(m_xsSplitter);
@@ -342,7 +362,12 @@ void LinkCompoundEditDialog::buildXSectionPage()
     m_xsSplitter->setStretchFactor(0, 1);
     m_xsSplitter->setStretchFactor(1, 1);
     m_xsSplitter->setStretchFactor(2, 2);
-    m_xsSplitter->setSizes({320, 300, 360});
+    // The palette opens three tiles wide (the minimum above is two).
+    const QList<int> paneWidths{3 * (gridW + 12) + 24, 280, 360};
+    m_xsSplitter->setSizes(paneWidths);
+    m_xsPanesWidth = 2 * m_xsSplitter->handleWidth();
+    for (const int width : paneWidths)
+        m_xsPanesWidth += width;
 
     auto *pageLay = new QVBoxLayout(page);
     pageLay->setContentsMargins(0, 0, 0, 0);

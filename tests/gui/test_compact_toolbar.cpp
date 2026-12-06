@@ -50,6 +50,7 @@ private slots:
     void pluginTabsRemainIndependentAndRetainOwners();
     void contextualPluginTabsRemainIndependent();
     void pluginTabPreferenceRestoresAfterRegistration();
+    void ribbonBarsAreMarkedAndContextualTabsFlagged();
 
     // iteration 3 — tab-scoped own-row bars (Terrain / Mesh Editing)
     void ownRowBarSitsBelowBreak();
@@ -146,6 +147,34 @@ void TestCompactToolbar::tabSwitchSwapsVisibility()
     QCOMPARE(rig.controller->currentTab(), QStringLiteral("model"));
     QVERIFY(!rig.home->isVisibleTo(rig.window));
     QVERIFY(rig.model->isVisibleTo(rig.window));
+    delete rig.window;
+}
+
+/** @brief Interface modernization V2b: every mounted tab bar carries ribbonBar=true (the chrome
+ *  sheet's ribbon-row selector), the strip does not, and only contextual tabs show the icon the
+ *  host gives them (the flag dot), at 6 px (spec §3, Tab strip), including tabs added later. */
+void TestCompactToolbar::ribbonBarsAreMarkedAndContextualTabsFlagged()
+{
+    Rig rig = makeRig();
+    QPixmap dot(6, 6);
+    dot.fill(Qt::red);
+    rig.controller->setContextualTabIcon(QIcon(dot));
+    for (QToolBar *bar : {rig.home, rig.model, rig.mesh})
+        QVERIFY2(bar->property("ribbonBar").toBool(), qPrintable(bar->objectName()));
+    QVERIFY(!rig.controller->stripToolBar()->property("ribbonBar").toBool());
+
+    auto *tabs = rig.window->findChild<QTabBar *>(QStringLiteral("compactToolbarTabBar"));
+    QVERIFY(tabs);
+    QCOMPARE(tabs->iconSize(), QSize(6, 6));
+    for (int i = 0; i < tabs->count(); ++i) {
+        const bool contextual = tabs->tabData(i).toString() == QLatin1String("mesh2d");
+        QCOMPARE(!tabs->tabIcon(i).isNull(), contextual);
+    }
+    // A plugin tab added after finalize is mounted and marked the same way.
+    auto *late = new QToolBar(QStringLiteral("Late"), rig.window);
+    rig.controller->addTab(QStringLiteral("ext.late"), QStringLiteral("Late"), {late}, true);
+    QVERIFY(late->property("ribbonBar").toBool());
+    QVERIFY(!tabs->tabIcon(tabs->count() - 1).isNull());
     delete rig.window;
 }
 
@@ -272,7 +301,7 @@ void TestCompactToolbar::catalogTabIdsAreMounted()
     QSet<QString> known;
     for (const char *tab : kActionCatalogTabs)
         known.insert(QString::fromLatin1(tab));
-    // The app mounts exactly the catalog's tab vocabulary (home, model,
+    // The app mounts exactly the catalog's tab vocabulary (home, model, data,
     // terrain, mesh2d, features, analysis) plus the tab strip's right end, the
     // Map tools core and the playback strip — every catalog tab id must be in
     // that set, so no action can be assigned to an unmounted tab.

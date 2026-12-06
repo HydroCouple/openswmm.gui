@@ -15,6 +15,7 @@
 #include "ui/dialogs/dialoglayoutwatcher.h"
 
 #include "plot/numberformat.h"
+#include "ui/delegates/numberformatpropertydelegate.h"
 
 #include "ui/dialogs/objectdefaultspage.h"
 #include "ui/dialogs/simulationoptionsdialog.h"
@@ -25,7 +26,9 @@
 #include "core/meshbcrenderingprefs.h"
 #include "core/selectionrenderingprefs.h"
 #include "ui/dialogs/licenseagreementdialog.h"
+#include "ui/theme/themehelpers.h"
 #include "ui/theme/thememanager.h"
+#include "ui/theme/themetokens.h"
 #include "ui/uiscrollhelpers.h"
 #include "ui/widgets/shortcuteditorwidget.h"
 #include "version.h"
@@ -37,6 +40,7 @@
 #include <QThread>
 #include <QTreeView>
 
+#include <QButtonGroup>
 #include <QCheckBox>
 #include <QColorDialog>
 #include <QComboBox>
@@ -51,6 +55,9 @@
 #include <QLineEdit>
 #include <QFileDialog>
 #include <QListWidget>
+#include <QMouseEvent>
+#include <QPainter>
+#include <QPainterPath>
 #include <QPushButton>
 #include <QRadioButton>
 #include <QSpinBox>
@@ -1552,53 +1559,50 @@ QWidget *PreferencesDialog::buildPlotsPage()
     intro->setWordWrap(true);
     outer->addWidget(intro);
 
-    // Helper: build a "Number format" combo + "Precision" spin pair into a
-    // group box. Returns nothing — widgets are assigned to the members.
+    // The same three rows a plot's own properties show: the format, its digit count and the
+    // printf spec Custom reads.
     /**
-     * @brief Create a draft number-format preset group. Argument `title`: axis caption. Argument
-     * `formatCombo`: output pointer replaced with a new group-owned combo (prior pointed object is
-     * not deleted). Returns: new page-owned group; item data stores formatting presets.
+     * @brief Create one axis group. Argument `axis`: "X" or "Y", for the caption and the object
+     * names. Arguments `formatCombo`, `decimalsSpin`, `customCombo`: output pointers to the new
+     * group-owned widgets. Returns: new page-owned group.
      */
-    auto buildAxisGroup = [this, page](const QString &title, QComboBox *&formatCombo) {
-        auto *group = new QGroupBox(title, page);
+    auto buildAxisGroup = [page](const QString &axis, QComboBox *&formatCombo,
+                                 QSpinBox *&decimalsSpin, QComboBox *&customCombo) {
+        using openswmmvis::ui::NumberFormatPropertyDelegate;
+        auto *group = new QGroupBox(tr("%1 Axis").arg(axis), page);
         auto *f = new QFormLayout(group);
 
-        // One dropdown of meaningful combinations rather than a mode enum
-        // plus a free integer: "3" on its own said nothing about whether it
-        // meant decimals or significant figures, and allowed 0 sig figs.
         formatCombo = new QComboBox(group);
-        formatCombo->addItem(tr("12  (integer)"), openswmmvis::plot::Integer);
-        formatCombo->addItem(tr("12.3  (1 decimal)"), openswmmvis::plot::Decimals1);
-        formatCombo->addItem(tr("12.35  (2 decimals)"), openswmmvis::plot::Decimals2);
-        formatCombo->addItem(tr("12.346  (3 decimals)"), openswmmvis::plot::Decimals3);
-        formatCombo->addItem(tr("12.3457  (4 decimals)"), openswmmvis::plot::Decimals4);
-        formatCombo->addItem(tr("12.345679  (6 decimals)"), openswmmvis::plot::Decimals6);
-        formatCombo->addItem(tr("3 significant figures"), openswmmvis::plot::SigFigs3);
-        formatCombo->addItem(tr("4 significant figures"), openswmmvis::plot::SigFigs4);
-        formatCombo->addItem(tr("6 significant figures"), openswmmvis::plot::SigFigs6);
-        formatCombo->addItem(tr("1.23e+01  (scientific, 2 decimals)"),
-                             openswmmvis::plot::Scientific2);
-        formatCombo->addItem(tr("1.235e+01  (scientific, 3 decimals)"),
-                             openswmmvis::plot::Scientific3);
-        formatCombo->addItem(tr("1.2346e+01  (scientific, 4 decimals)"),
-                             openswmmvis::plot::Scientific4);
-        formatCombo->addItem(tr("12.35e+00  (engineering, 2 decimals)"),
-                             openswmmvis::plot::Engineering2);
-        formatCombo->addItem(tr("12.346e+00  (engineering, 3 decimals)"),
-                             openswmmvis::plot::Engineering3);
-        formatCombo->addItem(tr("12,346  (thousands, integer)"),
-                             openswmmvis::plot::ThousandsInteger);
-        formatCombo->addItem(tr("12,345.7  (thousands, 1 decimal)"), openswmmvis::plot::Thousands1);
-        formatCombo->addItem(tr("12,345.68  (thousands, 2 decimals)"),
-                             openswmmvis::plot::Thousands2);
+        formatCombo->setObjectName(QStringLiteral("plot%1FormatCombo").arg(axis));
+        for (int mode : NumberFormatPropertyDelegate::modeOrder())
+            formatCombo->addItem(NumberFormatPropertyDelegate::modeLabel(mode), mode);
         formatCombo->setToolTip(tr("Default number format for this axis on newly-opened plots. "
                                    "Each plot can override it in its own options."));
         f->addRow(tr("Number format"), formatCombo);
+
+        decimalsSpin = new QSpinBox(group);
+        decimalsSpin->setObjectName(QStringLiteral("plot%1DecimalsSpin").arg(axis));
+        decimalsSpin->setRange(0, NumberFormatPropertyDelegate::kMaxDigits);
+        decimalsSpin->setToolTip(tr("Digits after the point; significant figures for Significant "
+                                    "figures. General and Custom do not use it."));
+        f->addRow(tr("Decimals"), decimalsSpin);
+
+        customCombo = new QComboBox(group);
+        customCombo->setObjectName(QStringLiteral("plot%1CustomFormatCombo").arg(axis));
+        customCombo->setEditable(true);
+        customCombo->setInsertPolicy(QComboBox::NoInsert);
+        customCombo->addItems(openswmmvis::plot::standardFormatSpecs());
+        customCombo->setToolTip(tr("printf format used when Number format is Custom, for example "
+                                   "%.2f or %.1f m. Text that is not one floating-point "
+                                   "conversion renders as %g."));
+        f->addRow(tr("Custom format"), customCombo);
         return group;
     };
 
-    outer->addWidget(buildAxisGroup(tr("X Axis"), m_plotXFormatCombo));
-    outer->addWidget(buildAxisGroup(tr("Y Axis"), m_plotYFormatCombo));
+    outer->addWidget(buildAxisGroup(QStringLiteral("X"), m_plotXFormatCombo, m_plotXDecimalsSpin,
+                                    m_plotXCustomFormatCombo));
+    outer->addWidget(buildAxisGroup(QStringLiteral("Y"), m_plotYFormatCombo, m_plotYDecimalsSpin,
+                                    m_plotYCustomFormatCombo));
     outer->addStretch(1);
     return page;
 }
@@ -1607,44 +1611,220 @@ QWidget *PreferencesDialog::buildPlotsPage()
 // I/O
 // ---------------------------------------------------------------------------
 
+namespace
+{
+
+/**
+ * @brief A miniature of the application window in one scheme, or split light | dark for System
+ *  (design spec section 4): title strip, side panel, content and status bar in that scheme's
+ *  tokens, inside a 1 px hairline of the current scheme with radius 6.
+ */
+class ThemePreview : public QWidget
+{
+public:
+    enum class Scheme { System, Light, Dark };
+
+    ThemePreview(Scheme scheme, QWidget *parent) : QWidget(parent), mScheme(scheme)
+    {
+        setFixedHeight(74);
+        setMinimumWidth(120);
+        setAttribute(Qt::WA_TransparentForMouseEvents); // the card takes the click
+    }
+
+protected:
+    void paintEvent(QPaintEvent *) override
+    {
+        using namespace openswmmvis::ui;
+        QPainter p(this);
+        p.setRenderHint(QPainter::Antialiasing);
+        const QRectF frame = QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5);
+        QPainterPath clip;
+        clip.addRoundedRect(frame, 6, 6);
+        p.save();
+        p.setClipPath(clip);
+        const QRect inner = rect().adjusted(1, 1, -1, -1);
+        if (mScheme == Scheme::System) {
+            QRect light = inner;
+            light.setWidth(inner.width() / 2);
+            QRect dark = inner;
+            dark.setLeft(light.right() + 1);
+            paintWindow(p, light, lightColors());
+            paintWindow(p, dark, darkColors());
+        } else {
+            paintWindow(p, inner, mScheme == Scheme::Light ? lightColors() : darkColors());
+        }
+        p.restore();
+        p.setPen(QPen(ThemeManager::instance()->colors().border, 1));
+        p.setBrush(Qt::NoBrush);
+        p.drawRoundedRect(frame, 6, 6);
+    }
+
+private:
+    /** @brief One window in @p r: a 9 px raised strip over a hairline, a raised side panel (28 %)
+     *  beside the sunken content, and a 5 px status bar. */
+    static void paintWindow(QPainter &p, const QRect &r, const openswmmvis::ui::ThemeColors &c)
+    {
+        p.fillRect(r, c.surfaceWindow);
+        const QRect strip(r.left(), r.top(), r.width(), 9);
+        p.fillRect(strip, c.surfaceRaised);
+        p.fillRect(QRect(r.left(), strip.bottom() + 1, r.width(), 1), c.border);
+        const QRect bar(r.left(), r.bottom() - 4, r.width(), 5);
+        const int top = strip.bottom() + 2;
+        const int height = bar.top() - top;
+        const int side = qRound(r.width() * 0.28);
+        p.fillRect(QRect(r.left(), top, side, height), c.surfaceRaised);
+        p.fillRect(QRect(r.left() + side, top, 1, height), c.border);
+        p.fillRect(QRect(r.left() + side + 1, top, r.width() - side - 1, height), c.surfaceSunken);
+        p.fillRect(bar, c.barSurface);
+    }
+
+    Scheme mScheme;
+};
+
+/**
+ * @brief One theme choice (design spec section 4): the preview over the choice's radio (semibold)
+ *  and a subtitle in hint text, on a raised card with radius 10. The chosen card has a 2 px accent
+ *  outline, the others a 1 px hairline; a click anywhere on the card chooses it.
+ */
+class ThemeCard : public QWidget
+{
+public:
+    ThemeCard(ThemePreview::Scheme scheme, QRadioButton *radio, const QString &subtitle,
+              QWidget *parent)
+        : QWidget(parent), mRadio(radio)
+    {
+        setObjectName(QStringLiteral("appearanceThemeCard"));
+        setCursor(Qt::PointingHandCursor);
+        auto *layout = new QVBoxLayout(this);
+        layout->setContentsMargins(12, 12, 12, 12); // 10 padding inside a 2 px outline
+        layout->setSpacing(8);
+        layout->addWidget(new ThemePreview(scheme, this));
+        radio->setParent(this);
+        QFont title = radio->font();
+        title.setWeight(QFont::DemiBold);
+        radio->setFont(title);
+        layout->addWidget(radio);
+        auto *note = new QLabel(subtitle, this);
+        QFont small = note->font();
+        small.setPointSizeF(small.pointSizeF() * 0.92);
+        note->setFont(small);
+        openswmmvis::ui::theme::applyHintRole(note);
+        layout->addWidget(note);
+        connect(radio, &QAbstractButton::toggled, this, [this] { update(); });
+    }
+
+protected:
+    void mousePressEvent(QMouseEvent *event) override { event->accept(); }
+
+    void mouseReleaseEvent(QMouseEvent *event) override
+    {
+        if (event->button() == Qt::LeftButton && rect().contains(event->position().toPoint()))
+            mRadio->click();
+    }
+
+    void paintEvent(QPaintEvent *) override
+    {
+        const openswmmvis::ui::ThemeColors &c = openswmmvis::ui::ThemeManager::instance()->colors();
+        QPainter p(this);
+        p.setRenderHint(QPainter::Antialiasing);
+        const bool chosen = mRadio->isChecked();
+        const qreal width = chosen ? 2 : 1;
+        const qreal inset = width / 2;
+        p.setPen(QPen(chosen ? c.accent : c.border, width));
+        p.setBrush(c.surfaceRaised);
+        p.drawRoundedRect(QRectF(rect()).adjusted(inset, inset, -inset, -inset), 10, 10);
+    }
+
+private:
+    QRadioButton *mRadio;
+};
+
+} // namespace
+
 QWidget *PreferencesDialog::buildAppearancePage()
 {
     auto *page = new QWidget(this);
-    auto *f = new QFormLayout(page);
+    auto *column = new QVBoxLayout(page);
+    column->setSpacing(18);
 
-    auto *hint = new QLabel(tr("Choose how the application chrome is themed. \"System\" follows "
-                               "the operating system's light/dark appearance automatically."),
+    // Heading and what the page does.
+    auto *intro = new QVBoxLayout();
+    intro->setSpacing(4);
+    auto *heading = new QLabel(tr("Appearance"), page);
+    QFont headingFont = heading->font();
+    headingFont.setPointSizeF(headingFont.pointSizeF() * 1.36);
+    headingFont.setWeight(QFont::DemiBold);
+    heading->setFont(headingFont);
+    intro->addWidget(heading);
+    auto *hint = new QLabel(tr("Choose how the application chrome is themed. System follows the "
+                               "OS appearance."),
                             page);
     hint->setWordWrap(true);
-    f->addRow(hint);
+    openswmmvis::ui::theme::applyHintRole(hint);
+    intro->addWidget(hint);
+    column->addLayout(intro);
 
-    m_appearanceSystemRadio = new QRadioButton(tr("&System (follow OS appearance)"), page);
+    // The three theme choices are cards (design spec section 4). Each radio sits on its own card,
+    // so the group keeps them exclusive.
+    m_appearanceSystemRadio = new QRadioButton(tr("&System"), page);
     m_appearanceLightRadio = new QRadioButton(tr("&Light"), page);
     m_appearanceDarkRadio = new QRadioButton(tr("&Dark"), page);
-    f->addRow(m_appearanceSystemRadio);
-    f->addRow(m_appearanceLightRadio);
-    f->addRow(m_appearanceDarkRadio);
+    auto *choices = new QButtonGroup(page);
+    auto *cards = new QHBoxLayout();
+    cards->setSpacing(12);
+    const struct {
+        ThemePreview::Scheme scheme;
+        QRadioButton *radio;
+        QString subtitle;
+    } themes[] = {
+        {ThemePreview::Scheme::System, m_appearanceSystemRadio, tr("Follow OS appearance")},
+        {ThemePreview::Scheme::Light, m_appearanceLightRadio, tr("Paper and ink")},
+        {ThemePreview::Scheme::Dark, m_appearanceDarkRadio, tr("Deep navy")},
+    };
+    for (const auto &theme : themes) {
+        choices->addButton(theme.radio);
+        cards->addWidget(new ThemeCard(theme.scheme, theme.radio, theme.subtitle, page), 1);
+    }
+    column->addLayout(cards);
 
     // Review A-21 — Automatic follows the operating system's accessibility settings (macOS and
-    // Windows); On and Off override them.
-    const auto preferenceCombo = [page](const QString &name) {
+    // Windows); On and Off override them. The help shows under each combo box.
+    auto *f = new QFormLayout();
+    f->setVerticalSpacing(18);
+    const auto preferenceRow = [page, f](const QString &label, const QString &name,
+                                         const QString &help) {
         auto *combo = new QComboBox(page);
-        combo->setObjectName(name);
+        combo->setObjectName(name + QStringLiteral("Combo"));
         combo->addItem(tr("Automatic (follow the system)"), QStringLiteral("Automatic"));
         combo->addItem(tr("On"), QStringLiteral("On"));
         combo->addItem(tr("Off"), QStringLiteral("Off"));
+        combo->setToolTip(help);
+        auto *note = new QLabel(help, page);
+        note->setObjectName(name + QStringLiteral("Help"));
+        note->setWordWrap(true);
+        QFont small = note->font();
+        small.setPointSizeF(small.pointSizeF() * 0.92);
+        note->setFont(small);
+        openswmmvis::ui::theme::applyHintRole(note);
+        auto *field = new QVBoxLayout();
+        field->setSpacing(5);
+        field->addWidget(combo, 0, Qt::AlignLeft);
+        field->addWidget(note);
+        auto *caption = new QLabel(label, page);
+        caption->setBuddy(combo);
+        f->addRow(caption, field);
         return combo;
     };
-    m_highContrastCombo = preferenceCombo(QStringLiteral("highContrastCombo"));
-    m_highContrastCombo->setToolTip(
+    m_highContrastCombo = preferenceRow(
+        tr("&High contrast:"), QStringLiteral("highContrast"),
         tr("Stronger text, borders, focus and selection in the application's controls and plot "
            "axes. Data colors on the map and in plots do not change."));
-    f->addRow(tr("&High contrast:"), m_highContrastCombo);
-    m_reduceMotionCombo = preferenceCombo(QStringLiteral("reduceMotionCombo"));
-    m_reduceMotionCombo->setToolTip(
+    m_reduceMotionCombo = preferenceRow(
+        tr("Reduce &motion:"), QStringLiteral("reduceMotion"),
         tr("Keep the map still: the selection marker does not flash and 2D flow streaks do not "
            "move. Playback you start still runs."));
-    f->addRow(tr("Reduce &motion:"), m_reduceMotionCombo);
+    column->addLayout(f);
+    column->addStretch(1);
 
     return page;
 }
@@ -1888,16 +2068,13 @@ void PreferencesDialog::readFromManager()
     applyColor(m_measureFillColorBtn, m_pendingMeasureFillColor, p->measureFillColor());
     m_measureFillOpacitySpin->setValue(p->measureFillOpacity());
 
-    // Plots — default numeric precision
-    // Stored as mode + count; shown as the nearest single preset.
-    m_plotXFormatCombo->setCurrentIndex(
-        m_plotXFormatCombo->findData(openswmmvis::plot::presetForNumberFormat(
-            static_cast<openswmmvis::plot::NumberFormatMode>(p->plotXAxisFormatMode()),
-            p->plotXAxisPrecision())));
-    m_plotYFormatCombo->setCurrentIndex(
-        m_plotYFormatCombo->findData(openswmmvis::plot::presetForNumberFormat(
-            static_cast<openswmmvis::plot::NumberFormatMode>(p->plotYAxisFormatMode()),
-            p->plotYAxisPrecision())));
+    // Plots — default number format
+    m_plotXFormatCombo->setCurrentIndex(m_plotXFormatCombo->findData(p->plotXAxisFormatMode()));
+    m_plotXDecimalsSpin->setValue(p->plotXAxisPrecision());
+    m_plotXCustomFormatCombo->setEditText(p->plotXAxisCustomFormat());
+    m_plotYFormatCombo->setCurrentIndex(m_plotYFormatCombo->findData(p->plotYAxisFormatMode()));
+    m_plotYDecimalsSpin->setValue(p->plotYAxisPrecision());
+    m_plotYCustomFormatCombo->setEditText(p->plotYAxisCustomFormat());
 
     // Naming prefixes
     m_prefixJunction->setText(p->elementNamePrefix(QStringLiteral("junction")));
@@ -2158,17 +2335,13 @@ void PreferencesDialog::writeToManager()
         p->setMeasureFillColor(m_pendingMeasureFillColor);
     p->setMeasureFillOpacity(m_measureFillOpacitySpin->value());
 
-    // Plots — default numeric precision
-    {
-        const auto xf =
-            openswmmvis::plot::numberFormatForPreset(m_plotXFormatCombo->currentData().toInt());
-        p->setPlotXAxisFormatMode(static_cast<int>(xf.mode));
-        p->setPlotXAxisPrecision(xf.count);
-        const auto yf =
-            openswmmvis::plot::numberFormatForPreset(m_plotYFormatCombo->currentData().toInt());
-        p->setPlotYAxisFormatMode(static_cast<int>(yf.mode));
-        p->setPlotYAxisPrecision(yf.count);
-    }
+    // Plots — default number format
+    p->setPlotXAxisFormatMode(m_plotXFormatCombo->currentData().toInt());
+    p->setPlotXAxisPrecision(m_plotXDecimalsSpin->value());
+    p->setPlotXAxisCustomFormat(m_plotXCustomFormatCombo->currentText().trimmed());
+    p->setPlotYAxisFormatMode(m_plotYFormatCombo->currentData().toInt());
+    p->setPlotYAxisPrecision(m_plotYDecimalsSpin->value());
+    p->setPlotYAxisCustomFormat(m_plotYCustomFormatCombo->currentText().trimmed());
 
     // Naming prefixes
     /**
@@ -2442,9 +2615,14 @@ void PreferencesDialog::onResetToDefaults()
     m_measureLabelDecimalsSpin->setValue(2);
     m_measureFillOpacitySpin->setValue(30);
 
-    // Plots — default numeric format (X: integer, Y: 2 decimals)
-    m_plotXFormatCombo->setCurrentIndex(m_plotXFormatCombo->findData(openswmmvis::plot::Integer));
-    m_plotYFormatCombo->setCurrentIndex(m_plotYFormatCombo->findData(openswmmvis::plot::Decimals2));
+    // Plots — default number format: General (%g); X 0 and Y 2 digits for the digit formats
+    const int general = static_cast<int>(openswmmvis::plot::NumberFormatMode::General);
+    m_plotXFormatCombo->setCurrentIndex(m_plotXFormatCombo->findData(general));
+    m_plotXDecimalsSpin->setValue(0);
+    m_plotXCustomFormatCombo->setEditText(openswmmvis::plot::kDefaultFormatSpec);
+    m_plotYFormatCombo->setCurrentIndex(m_plotYFormatCombo->findData(general));
+    m_plotYDecimalsSpin->setValue(2);
+    m_plotYCustomFormatCombo->setEditText(openswmmvis::plot::kDefaultFormatSpec);
 
     // Naming prefix defaults
     m_prefixJunction->setText(QStringLiteral("J"));

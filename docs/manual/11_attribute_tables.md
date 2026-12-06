@@ -576,6 +576,7 @@ metadata:
 | Numeric | Double spin box with the column's range and decimals |
 | Integer | Spin box |
 | Enumeration | Combo of the valid values |
+| Culvert code | A summary and an **Edit…** button that opens the culvert code chooser (\ref manual_hydraulics) |
 | Text | Line edit — Name and Tag |
 | Interval | Editable combo of the legacy `H:MM` presets; the value round-trips to engine seconds |
 | File path | Line edit plus a **…** file dialog carrying the column's name filter — the rain gage's Rain File |
@@ -647,7 +648,9 @@ row already held the value). Rows whose cell is not editable are skipped —
 so bulk-applying a boundary Stage touches only the rows already set to a
 Specified Stage type. On a picker column (Coupled Node, Time Series, Rating
 Curve) the prompting flavor opens the same picker as the cell, so "couple
-these twelve vertices to J1" is a single gesture.
+these twelve vertices to J1" is a single gesture; on the conduits' Culvert Code
+column it opens the culvert code chooser, marking the codes that suit the
+selected conduits when they share a barrel shape.
 
 **Properties** also supports editing several selected objects together. Mesh
 vertices, edges and cells offer their existing field editors. Network nodes,

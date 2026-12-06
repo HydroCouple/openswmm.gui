@@ -14,6 +14,7 @@
 #include "ui/toolbars/ribbonsplitbutton.h"
 
 #include <QAction>
+#include <QEvent>
 #include <QMenu>
 #include <QSettings>
 
@@ -50,10 +51,10 @@ RibbonSplitButton::RibbonSplitButton(const QString &familyId, const QList<QActio
     for (QAction *member : std::as_const(mMembers)) {
         menu->addAction(member);
         connect(member, &QAction::triggered, this, [this, member]() { promote(member); });
-        connect(member, &QAction::toggled, this, [this, member](bool on) {
-            if (on)
-                promote(member);
-        });
+        // A member turned on by any path, the map's tool sync included: that sync blocks the
+        // action's signals, so toggled() never comes, but the action's own ActionChanged
+        // event still does (eventFilter).
+        member->installEventFilter(this);
     }
     setMenu(menu);
 
@@ -71,6 +72,12 @@ void RibbonSplitButton::restoreLastUsed()
     settings.endGroup();
 
     QAction *face = mMembers.first();
+    // A member that is on (the map's current tool) is the face, whatever was used last.
+    for (QAction *member : std::as_const(mMembers))
+        if (member->isChecked()) {
+            setDefaultAction(member);
+            return;
+        }
     if (!name.isEmpty()) {
         for (QAction *member : std::as_const(mMembers)) {
             if (member->objectName() == name) {
@@ -80,6 +87,16 @@ void RibbonSplitButton::restoreLastUsed()
         }
     }
     setDefaultAction(face);
+}
+
+bool RibbonSplitButton::eventFilter(QObject *watched, QEvent *event)
+{
+    if (event->type() == QEvent::ActionChanged) {
+        auto *member = qobject_cast<QAction *>(watched);
+        if (member && member != defaultAction() && member->isChecked() && mMembers.contains(member))
+            promote(member);
+    }
+    return QToolButton::eventFilter(watched, event);
 }
 
 void RibbonSplitButton::promote(QAction *member)

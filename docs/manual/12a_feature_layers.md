@@ -14,8 +14,9 @@ model objects (\ref manual_map_editing).
 
 ## Where to find it
 
-- **Features** ribbon: Select; New Layer; Edit Mode; Delete; Point; Line;
-  Polygon; Add Part; Add Hole; Edit Vertices; Move.
+- **Features** ribbon: New Feature Layer; Edit Features; Delete Feature; Draw
+  Point; Draw Line; Draw Polygon; Add Part; Add Hole; Edit Vertices; Move
+  Feature. **Select** is on the map tool wheel.
 - **View → Panels → Features** (`Ctrl+0`): layers, fields, attributes,
   vertex coordinates and elevation controls.
 - **Model → Feature Layers**: the corresponding layer and editing commands.

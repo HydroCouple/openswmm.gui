@@ -157,7 +157,7 @@ void StreetSectionPreview::paintEvent(QPaintEvent *)
     // Light fill of the pavement section for legibility.
     QPolygonF fill = poly;
     fill << QPointF(poly.last().x(), area.bottom()) << QPointF(poly.first().x(), area.bottom());
-    QColor fillCol = palette().highlight().color();
+    QColor fillCol = palette().accent().color();
     fillCol.setAlpha(40);
     pr.setPen(Qt::NoPen);
     pr.setBrush(fillCol);

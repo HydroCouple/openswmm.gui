@@ -16,6 +16,7 @@
 #include "controls/controlruleregistry.h"
 #include "controls/controlruleprovider.h"
 #include "layers/swmmmodellayer.h"
+#include "ui/theme/iconfactory.h"
 
 #include <QIcon>
 
@@ -108,12 +109,12 @@ QVariant RuleListModel::data(const QModelIndex &index, int role) const
     case Qt::DecorationRole:
         switch (p->validationState()) {
         case ValidationState::Valid:
-            return QIcon(QStringLiteral(":/swmmvis/RuleValid"));
+            return IconFactory::icon(QStringLiteral("RuleValid"));
         case ValidationState::Invalid:
-            return QIcon(QStringLiteral(":/swmmvis/RuleInvalid"));
+            return IconFactory::icon(QStringLiteral("RuleInvalid"));
         case ValidationState::Pending:
         default:
-            return QIcon(QStringLiteral(":/swmmvis/RulePending"));
+            return IconFactory::icon(QStringLiteral("RulePending"));
         }
     case Qt::ToolTipRole:
         if (p->validationState() == ValidationState::Invalid) {
