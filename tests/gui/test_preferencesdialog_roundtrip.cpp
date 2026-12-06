@@ -37,6 +37,7 @@
 #include "ui/theme/thememanager.h"
 #include "core/preferencesmanager.h"
 #include "ui/dialogs/preferencesdialog.h"
+#include "plugins/extensionpreferences.h"
 #include "ui/dialogs/simoptions/performancepage.h"
 #include "ui/dialogs/simoptions/simoptionscontext.h"
 #include "simulation/gpudevicepolicy.h"
@@ -54,6 +55,7 @@
 #include <QObject>
 #include <QScrollArea>
 #include <QScrollBar>
+#include <QScopeGuard>
 #include <QSettings>
 #include <QCheckBox>
 #include <QStackedWidget>
@@ -126,6 +128,7 @@ private slots:
     void applyWithNoEditsWritesNothing();
     void structure();
     void noScrollAt1280x800();
+    void extensionsSection();
     void meshDefaultsShareIndependentControls();
     void accessibilityChoicesPersistAndApplyLive();
     void gpuDeviceIsAComputerPreferenceTheEngineFollows();
@@ -212,8 +215,9 @@ void TestPreferencesDialogRoundtrip::structure()
         QStringLiteral("Naming"),
         QStringLiteral("Appearance"),
         QStringLiteral("Keyboard"),
-        // Always shown, for the offline switch (0191a03f8); extension pages follow it.
+        // A section header, then the offline switch's page (0191a03f8); extension pages follow it.
         QStringLiteral("Extensions"),
+        QStringLiteral("Network"),
     };
     QStringList actual;
     for (int i = 0; i < cats->count(); ++i)
@@ -251,6 +255,73 @@ void TestPreferencesDialogRoundtrip::structure()
                                 .arg(QLatin1String(set.tabs), got.join(QStringLiteral(" | ")),
                                      set.titles.join(QStringLiteral(" | ")))));
     }
+}
+
+namespace
+{
+/** @brief Extension page factory standing in for a plugin's registered page. */
+class FakePreferencesPage final : public OpenSWMM::Sdk::IPreferencesPageFactory
+{
+public:
+    QString id() const override { return QStringLiteral("sources"); }
+    QString title() const override { return QStringLiteral("Data sources"); }
+    QWidget *create(OpenSWMM::Sdk::ISettings *) override
+    {
+        return new QLabel(QStringLiteral("sources"));
+    }
+    void apply() override {}
+    void reset() override {}
+};
+} // namespace
+
+/*! The EXTENSIONS section of the design mockup: a header row that cannot be chosen, then Network
+ *  and each extension's page under its own title. */
+/** @brief Verify the extension section header, its pages' titles and pages, and that the keyboard and
+ *  openAtCategory skip the header. */
+void TestPreferencesDialogRoundtrip::extensionsSection()
+{
+    QObject owner;
+    FakePreferencesPage factory;
+    auto &registry = openswmmvis::extensionPreferences();
+    registry.append({QStringLiteral("ext.test.sources"), &owner, &factory, nullptr});
+    const auto unregister = qScopeGuard([&registry] { registry.removeLast(); });
+
+    PreferencesDialog dlg(nullptr);
+    auto *cats = dlg.findChild<QListWidget *>(QStringLiteral("categories"));
+    auto *pages = dlg.findChild<QStackedWidget *>(QStringLiteral("pages"));
+    QVERIFY(cats && pages);
+    QStringList rows;
+    for (int i = 0; i < cats->count(); ++i)
+        rows << cats->item(i)->text();
+    const int header = rows.indexOf(QStringLiteral("Extensions"));
+    QVERIFY2(header > 0, qPrintable(rows.join(QStringLiteral(" | "))));
+    QCOMPARE(rows.mid(header - 1),
+             (QStringList{QStringLiteral("Keyboard"), QStringLiteral("Extensions"),
+                          QStringLiteral("Network"), QStringLiteral("Data sources")}));
+    QCOMPARE(cats->item(header)->flags() & (Qt::ItemIsSelectable | Qt::ItemIsEnabled),
+             Qt::ItemFlags{});
+
+    const auto pageOf = [pages](int row) {
+        auto *area = qobject_cast<QScrollArea *>(pages->widget(row));
+        return area ? area->widget() : nullptr;
+    };
+    cats->setCurrentRow(header + 1);
+    QCOMPARE(pages->currentWidget(), pages->widget(header + 1));
+    QVERIFY(pageOf(header + 1)->findChild<QCheckBox *>(QStringLiteral("extensionNetworkOffline")));
+    cats->setCurrentRow(header + 2);
+    QCOMPARE(pageOf(header + 2)->objectName(), QStringLiteral("ext.test.sources"));
+
+    // The keyboard steps over the header, and asking for it by name selects nothing new.
+    dlg.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&dlg));
+    cats->setFocus();
+    cats->setCurrentRow(header - 1);
+    QTest::keyClick(cats, Qt::Key_Down);
+    QCOMPARE(cats->currentRow(), header + 1);
+    QTest::keyClick(cats, Qt::Key_Up);
+    QCOMPARE(cats->currentRow(), header - 1);
+    dlg.openAtCategory(QStringLiteral("Extensions"));
+    QCOMPARE(cats->currentRow(), header - 1);
 }
 
 /*! Test 10 — the point of the fold: nothing scrolls at 1280x800. */

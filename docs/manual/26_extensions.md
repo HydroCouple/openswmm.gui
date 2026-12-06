@@ -73,7 +73,8 @@ model runs as components, the run happens in a separate program, and **Output** 
 that the extensions were not called.
 
 An extension that starts another program, such as a Python package installer, can
-pass on your offline setting and the proxy SWMMVis itself uses, so that program
+pass on your offline setting (**Preferences → Extensions → Network**) and the proxy
+SWMMVis itself uses, so that program
 follows the same network choices. Proxy passwords are never passed on.
 
 Extensions choose whether to add ribbon controls. A toolbox tool can be used
@@ -83,7 +84,7 @@ tab identity and caption appear together. Removing one contribution leaves the
 other plugins' groups available. Command icons appear on ribbon buttons and in
 collapsed group menus.
 
-Data starts in **Toolbox only** mode. In **Preferences → Extensions — Data sources → Ribbon
+Data starts in **Toolbox only** mode. In **Preferences → Extensions → Data sources → Ribbon
 placement**, choose **Shared Data tab** to place Data alongside other plugins
 contributing to that tab, or **Separate Data tab** for its own tab. Apply changes
 the placement immediately. The registered tools and their open panels remain
