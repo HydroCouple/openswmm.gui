@@ -17,6 +17,7 @@
 #include <QHash>
 #include <QList>
 #include <QObject>
+#include <QPointer>
 #include <QPointF>
 #include <QString>
 
@@ -62,6 +63,15 @@ public:
     /*! \brief Every action of the core and of every context, each once, core first. */
     QList<QAction *> allActions() const;
 
+    /*!
+     * \brief The action of the map's active tool, as the main window mirrors it from the active
+     * map (null before that, or for a tool without an action). The hub shows it: a checked latch
+     * such as Edit Network is not a tool.
+     */
+    QAction *currentTool() const;
+    /*! \brief Set by the main window whenever the active map's tool changes. */
+    void setCurrentTool(QAction *tool);
+
     /*! \brief The current ribbon tab id. Emits toolsChanged() when the shown tools change. */
     void setContext(const QString &context);
     QString context() const { return mContext; }
@@ -82,6 +92,7 @@ public:
 
 signals:
     void toolsChanged();
+    void currentToolChanged();
     void visibleChanged(bool visible);
     void positionChanged();
 
@@ -92,6 +103,7 @@ private:
     QHash<QString, QList<MapToolEntry>> mContextTools;
     QHash<QString, QString> mContextTitles;
     QString mContext;
+    QPointer<QAction> mCurrentTool;
     bool mVisible = true;
     QPointF mPosition = defaultPosition();
 };

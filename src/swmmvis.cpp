@@ -221,6 +221,7 @@
 #include "plot/comparisonplotmodel.h"
 #include "ui/dialogs/addbasemapdialog.h"
 #include "ui/widgets/legendoverlay.h"
+#include "ui/models/maptoolsmodel.h"
 #include "ui/widgets/maptoolsoverlay.h"
 #include "ui/widgets/playbackstrip.h"
 #include "ui/dialogs/selectbylocationdialog.h"
@@ -8133,14 +8134,19 @@ void SWMMVis::onActiveSubWindowChanged(QMdiSubWindow *window)
                         act->setChecked(false);
                     }
                 }
+                QAction *current = nullptr;
                 if (tool) {
                     const QString name = keys.value(tool);
                     if (!name.isEmpty())
                         if (auto *act = findChild<QAction *>(name)) {
                             QSignalBlocker b(act);
                             act->setChecked(true);
+                            current = act;
                         }
                 }
+                // The blocked signals do not reach the map tool wheel's hub: tell it here.
+                if (mMapTools)
+                    mMapTools->setCurrentTool(current);
             });
 
     // Sync immediately to the current active tool of the newly focused window.
@@ -8153,14 +8159,18 @@ void SWMMVis::onActiveSubWindowChanged(QMdiSubWindow *window)
                 QSignalBlocker b(act);
                 act->setChecked(false);
             }
+        QAction *current = nullptr;
         if (OpenSWMMVisMapTool *cur = pw->canvas()->activeTool()) {
             const QString name = keys.value(cur);
             if (!name.isEmpty())
                 if (auto *act = findChild<QAction *>(name)) {
                     QSignalBlocker b(act);
                     act->setChecked(true);
+                    current = act;
                 }
         }
+        if (mMapTools)
+            mMapTools->setCurrentTool(current);
     }
 
     // Rebind the UnitSystem facade. The facade re-emits unitsChanged on
