@@ -82,8 +82,10 @@
 #include <QDateTimeEdit>
 #include <QStyle>
 #include <QStyleFactory>
+#include <QStyleOptionFrame>
 #include <QStyleOptionProgressBar>
 #include <QStyledItemDelegate>
+#include <QtMath>
 #include <QTabBar>
 #include <QThread>
 
@@ -367,6 +369,33 @@ QString formatScaleText(double denom)
     // Round to nearest integer for display — fractional N would be confusing.
     const qlonglong n = static_cast<qlonglong>(std::llround(denom));
     return QStringLiteral("1:%1").arg(QLocale().toString(n));
+}
+
+/**
+ * @brief Size a status bar value to its text: `box` (the field itself, or the combo holding it)
+ * becomes as wide as `edit`'s whole text plus the frame, padding and arrow around it.
+ * It grows at once and shrinks only by more than two figures, so a readout that changes as the
+ * cursor moves or the map zooms does not make the widgets beside it jitter.
+ */
+void fitStatusValueToText(QWidget *box, QLineEdit *edit)
+{
+    QStyleOptionFrame option;
+    option.initFrom(edit);
+    option.lineWidth = edit->hasFrame()
+                           ? edit->style()->pixelMetric(QStyle::PM_DefaultFrameWidth, &option, edit)
+                           : 0;
+    const QRect area = edit->style()
+                           ->subElementRect(QStyle::SE_LineEditContents, &option, edit)
+                           .marginsRemoved(edit->textMargins());
+    // QLineEdit insets its text 2 px from each side of that area, and scrolls it once the text,
+    // 1 px and the text cursor no longer fit.
+    const int around = box->width() - (area.width() - 4) + 1 +
+                       edit->style()->pixelMetric(QStyle::PM_TextCursorWidth, &option, edit);
+    const QFontMetricsF metrics(edit->font());
+    const int need = qCeil(metrics.horizontalAdvance(edit->text())) + around;
+    const int slack = qCeil(2 * metrics.horizontalAdvance(QLatin1Char('0')));
+    if (need > box->minimumWidth() || box->minimumWidth() - need > slack)
+        box->setFixedWidth(need);
 }
 
 // Parse "1:N", "N", "1 : N" etc. with grouping characters into a positive
@@ -2745,7 +2774,6 @@ void SWMMVis::initializeStatusBar()
     mComboBoxFlowUnits->addItem("CMS", static_cast<int>(swmm_CMS));
     mComboBoxFlowUnits->addItem("LPS", static_cast<int>(swmm_LPS));
     mComboBoxFlowUnits->addItem("MLD", static_cast<int>(swmm_MLD));
-    mComboBoxFlowUnits->setMinimumWidth(80);
     connect(mComboBoxFlowUnits, QOverload<int>::of(&QComboBox::currentIndexChanged), this,
             &SWMMVis::onFlowUnitsChanged);
     connect(UnitSystem::instance(), &UnitSystem::unitsChanged, this,
@@ -2840,9 +2868,8 @@ void SWMMVis::initializeStatusBar()
     ui->statusBar->addPermanentWidget(mLabelOffsetElevation);
     addSep();
 
-    // Coordinates — wide enough for "12345678.1234, 3456789.6543  Z: 1234.567 ft"
-    // even when the other permanent widgets squeeze the bar (120 px used
-    // to clip the Z suffix entirely).
+    // Coordinates — sized to the readout ("1134303.9654, 6130946.7148  Z: 38.000 m (terrain)");
+    // a fixed 320 px scrolled the leading figures of a longer one out of view.
     ui->statusBar->addPermanentWidget(new QLabel(tr("Coordinates"), ui->statusBar));
     mLineEditCoordinates = new QLineEdit("0,0", ui->statusBar);
     mLineEditCoordinates->setAccessibleName(tr("Cursor coordinates"));
@@ -2850,7 +2877,8 @@ void SWMMVis::initializeStatusBar()
     figures.setPointSizeF(barFont.pointSizeF()); // values in fixed-width figures
     mLineEditCoordinates->setFont(figures);
     mLineEditCoordinates->setReadOnly(true);
-    mLineEditCoordinates->setMinimumWidth(320);
+    connect(mLineEditCoordinates, &QLineEdit::textChanged, this,
+            [this] { fitStatusValueToText(mLineEditCoordinates, mLineEditCoordinates); });
     // Not Expanding: without a box, spare width would read as a gap before "Scale".
     mLineEditCoordinates->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed);
     ui->statusBar->addPermanentWidget(mLineEditCoordinates);
@@ -2866,7 +2894,6 @@ void SWMMVis::initializeStatusBar()
     mComboBoxMapScale->setAccessibleName(tr("Map scale"));
     mComboBoxMapScale->setEditable(true);
     mComboBoxMapScale->setInsertPolicy(QComboBox::NoInsert);
-    mComboBoxMapScale->setMinimumWidth(150);
     mComboBoxMapScale->setToolTip(tr("Map scale — pick a preset or type 1:N"));
     mComboBoxMapScale->setEnabled(false); // enabled once a canvas binds
     for (double d : kMapScalePresets())
@@ -2882,6 +2909,9 @@ void SWMMVis::initializeStatusBar()
     });
     connect(mComboBoxMapScale->lineEdit(), &QLineEdit::editingFinished, this,
             [this]() { onMapScaleEntered(mComboBoxMapScale->currentText()); });
+    // The canvas writes any scale ("1:123,456,789"), not only a preset: fit that text.
+    connect(mComboBoxMapScale, &QComboBox::editTextChanged, this,
+            [this] { fitStatusValueToText(mComboBoxMapScale, mComboBoxMapScale->lineEdit()); });
     ui->statusBar->addPermanentWidget(mComboBoxMapScale);
     addSep();
 
