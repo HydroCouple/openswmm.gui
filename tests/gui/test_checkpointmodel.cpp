@@ -145,6 +145,8 @@ class TestCheckpointModel : public QObject
 {
     Q_OBJECT
 private slots:
+    /** @brief Empty the retained artifact folder; its NewOnly fixtures refuse a previous run's files. */
+    void initTestCase() { QVERIFY(QDir(root()).removeRecursively()); }
     /** @brief Require millisecond OADate formatting and checkpoint coverage/source-clock labels to preserve their semantics.
      * Checks epoch/negative dates, year rollover, NaN, a DST-gap wall clock, enabled
      * zero-record coverage, pending/not-applicable/due/exhausted sources and exact

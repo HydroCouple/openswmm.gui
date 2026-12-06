@@ -65,7 +65,7 @@ private slots:
         QSettings::setDefaultFormat(QSettings::IniFormat);QSettings::setPath(QSettings::IniFormat,QSettings::UserScope,root_+"/settings");QSettings::setPath(QSettings::IniFormat,QSettings::SystemScope,root_+"/settings");
         qmlRegisterType<SWMMLayerQSGRenderer>("OpenSWMM",1,0,"SWMMLayerQSGRenderer");qmlRegisterType<SWMM2DMeshQSGRenderer>("OpenSWMM",1,0,"SWMM2DMeshQSGRenderer");qmlRegisterType<SWMM2DResultsQSGRenderer>("OpenSWMM",1,0,"SWMM2DResultsQSGRenderer");
         registry_=ExtensionStateRegistry::instance();QVERIFY(registry_);
-        QVERIFY(!qEnvironmentVariable("SWMMVIS_TEST_COMPOSER").isEmpty());QSettings().setValue("SWMMVis/Components/ComposerProgram",qEnvironmentVariable("SWMMVIS_TEST_COMPOSER"));QSettings().setValue("SWMMVis/Components/LibraryDirectory",qEnvironmentVariable("SWMMVIS_TEST_COMPONENTS"));
+        if(qEnvironmentVariable("SWMMVIS_TEST_COMPOSER").isEmpty())QSKIP("Actual Composer locations were not supplied.");QSettings().setValue("SWMMVis/Components/ComposerProgram",qEnvironmentVariable("SWMMVIS_TEST_COMPOSER"));QSettings().setValue("SWMMVis/Components/LibraryDirectory",qEnvironmentVariable("SWMMVIS_TEST_COMPONENTS"));
     }
     void init(){work_=root_+"/"+QString::fromLatin1(QTest::currentTestFunction());QDir(work_).removeRecursively();QDir().mkpath(work_);}
     void cleanup(){

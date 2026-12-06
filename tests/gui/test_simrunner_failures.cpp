@@ -201,6 +201,8 @@ private slots:
         qputenv("OPENSWMM_2D_MIN_PARALLEL_CELLS", "0");
         QByteArray deck(kMinimal1D);
         deck.replace("01:00:00", "00:00:02");
+        // The run must not be shorter than the routing step (engine ec976211, ERROR 195).
+        deck.replace("ROUTING_STEP     0:00:05", "ROUTING_STEP     0:00:01");
         deck += "\n[2D_OPTIONS]\nBACKEND AUTO\nMOMENTUM_EQUATION LOCAL_INERTIAL\nMAX_TIMESTEP .1\n"
                 "[2D_VERTICES]\n0 0 0\n1 0 0\n0 1 0\n1 1 0\n"
                 "[2D_TRIANGLES]\n0 1 3 .03\n0 3 2 .03\n";

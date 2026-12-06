@@ -34,10 +34,12 @@ class TestCheckpointApplication : public QObject
     Q_OBJECT
 private slots:
     /** @brief Redirect this process's default Qt settings to retained checkpoint-test artifacts.
-     * Sets organization/application names, INI format and user-scope path; does not
-     * restore previous global settings after the suite. */
+     * Empties the artifact folder first (its NewOnly fixtures refuse a previous run's
+     * files), then sets organization/application names, INI format and user-scope path;
+     * does not restore previous global settings after the suite. */
     void initTestCase()
     {
+        QVERIFY(QDir(root()).removeRecursively());
         QCoreApplication::setOrganizationName("OpenSWMMCheckpointTest");
         QCoreApplication::setApplicationName("CheckpointApplication");
         QSettings::setDefaultFormat(QSettings::IniFormat);

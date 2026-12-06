@@ -223,6 +223,8 @@ class TestCheckpointWorker : public QObject
 {
     Q_OBJECT
 private slots:
+    /** @brief Empty the retained artifact folder; its NewOnly fixtures refuse a previous run's files. */
+    void initTestCase() { QVERIFY(QDir(root()).removeRecursively()); }
     /** @brief Require checkpoint inspection to publish owned values on the GUI thread and leave native inputs untouched.
      * Checks revision/metadata/accepted clock, idle state, unchanged checkpoint, empty
      * staging and refusal of queueSave outside a run; uses a real native fixture. */

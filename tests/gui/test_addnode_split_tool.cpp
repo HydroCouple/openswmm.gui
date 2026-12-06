@@ -170,10 +170,12 @@ private slots:
         QCOMPARE(h.layer->cachedLinkCount(), links);
         QCOMPARE(h.layer->cachedNodeCount(), nodes);
         // The refusal hint was emitted (deactivate() then clears the status
-        // bar with an empty message, so look through every emission).
+        // bar with an empty message, so look through every emission). Its
+        // wording is shared with LID storage nodes since f9b18c181.
         bool refused = false;
         for (const auto &args : status)
-            if (args.at(0).toString().contains(QStringLiteral("must end the network")))
+            if (args.at(0).toString().contains(QStringLiteral("requires a free location")) &&
+                args.at(0).toString().contains(QStringLiteral("C2")))
                 refused = true;
         QVERIFY2(refused, "no outfall-on-conduit refusal message was emitted");
     }
