@@ -1550,7 +1550,8 @@ bool GuiExtensionHost::registerDockPanelFactory(IDockPanelFactory *factory)
     owner->mWindow->addDockWidget(area, dock);
     if (!usable())
         return discard();
-    if (auto *other = owner->mWindow->findChild<QDockWidget *>(tabify))
+    // An empty name would find any dock (findChild matches every name then).
+    if (auto *other = tabify.isEmpty() ? nullptr : owner->mWindow->findChild<QDockWidget *>(tabify))
         owner->mWindow->tabifyDockWidget(other, dock);
     if (!usable())
         return discard();

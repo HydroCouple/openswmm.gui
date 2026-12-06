@@ -63,11 +63,13 @@ struct UiFixture {
 
 /** @brief Small dock factory with optional reentrant creation behavior. */
 struct DockFactory : IDockPanelFactory {
-    QString localId = "panel";                    ///< Registered local key.
-    std::function<void()> creating;               ///< Optional tested reentrant callback.
-    std::function<void(const QString &)> reading; ///< Optional metadata getter callback.
-    std::function<QWidget *()> makeWidget;        ///< Optional content with native event hooks.
-    QPointer<QWidget> created; ///< Detects correct ownership after creation refusal.
+    QString localId = "panel";                         ///< Registered local key.
+    Qt::DockWidgetArea area = Qt::RightDockWidgetArea; ///< Area the dock asks for.
+    QString tabify;                                    ///< Dock to share tabs with; empty: none.
+    std::function<void()> creating;                    ///< Optional tested reentrant callback.
+    std::function<void(const QString &)> reading;      ///< Optional metadata getter callback.
+    std::function<QWidget *()> makeWidget; ///< Optional content with native event hooks.
+    QPointer<QWidget> created;             ///< Detects correct ownership after creation refusal.
     QString id() const override
     {
         if (reading)
@@ -84,13 +86,13 @@ struct DockFactory : IDockPanelFactory {
     {
         if (reading)
             reading("area");
-        return Qt::RightDockWidgetArea;
+        return area;
     }
     QString tabifyWith() const override
     {
         if (reading)
             reading("tabify");
-        return {};
+        return tabify;
     }
     QWidget *create(ExtensionHost *) override
     {
@@ -356,6 +358,31 @@ private slots:
         QVERIFY(f.host->registerDockPanelFactory(&first));
         QVERIFY(dockState(f.snapshot(), "first").dockId != original.dockId);
         QVERIFY(!f.host->executeActivityUiCommand(request, &error));
+    }
+
+    /** @brief A dock that names no dock to share tabs with stays alone in its area, even when
+     * the window already has docks there; a dock that names one shares its tabs. */
+    void dockPlacementFollowsTheFactory()
+    {
+        UiFixture f;
+        auto *native = new QDockWidget("Native", &f.window);
+        native->setObjectName("nativeLeft");
+        native->setWidget(new QLabel("Native contents"));
+        f.window.addDockWidget(Qt::LeftDockWidgetArea, native);
+        DockFactory alone, beside;
+        alone.localId = "alone";
+        alone.area = Qt::LeftDockWidgetArea;
+        beside.localId = "beside";
+        beside.area = Qt::LeftDockWidgetArea;
+        beside.tabify = "nativeLeft";
+        QVERIFY(f.host->registerDockPanelFactory(&alone));
+        QVERIFY(f.host->registerDockPanelFactory(&beside));
+        auto *a = f.window.findChild<QDockWidget *>("ext.org.openswmm.ui-first.alone");
+        auto *b = f.window.findChild<QDockWidget *>("ext.org.openswmm.ui-first.beside");
+        QVERIFY(a && b);
+        QCOMPARE(f.window.dockWidgetArea(a), Qt::LeftDockWidgetArea);
+        QVERIFY(f.window.tabifiedDockWidgets(a).isEmpty());
+        QCOMPARE(f.window.tabifiedDockWidgets(b), QList<QDockWidget *>{native});
     }
 
     /** @brief Actual utility focus stays separate from a cached active model facade. */
