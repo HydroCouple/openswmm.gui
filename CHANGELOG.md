@@ -50,6 +50,19 @@ and `6.0.0-alpha.4` covers everything from that bump onward. No
   widths already saved that way; the other columns stay resizable and remembered.
 - **Chart Properties' Legend → Position row is a list of positions again** instead of a plain
   value.
+- **Buttons open in a Properties or Attribute Table cell fit their row.** The "summary — Edit…"
+  buttons (Cross Section, Inlets, External Inflows, Land Uses, User Flags and the others) and the
+  Properties grid's reset button were cut off at the bottom since the refreshed interface made
+  buttons 28 px tall; in a row they now take the row's height.
+- **The cross-section editor's shape tiles draw open channels correctly.** RECT_OPEN,
+  TRAPEZOIDAL and IRREGULAR tiles now show their bottom line (only the top is open), and long
+  names such as RECT_TRIANGULAR and MOD_BASKETHANDLE are no longer cut short.
+- **The cross-section editor opens at a usable size** (three columns of shape tiles, the
+  dimensions and the preview side by side) instead of a small scrolling window; a size you
+  give it is still remembered.
+- **Eleven more dialogs remember their size and layout between openings**, among them Model
+  Check, Checkpoints, Hot Start Inspector, Channel Burn, Groundwater Assignment, Surface
+  Ownership and the time series layer browser.
 
 ### Changed
 

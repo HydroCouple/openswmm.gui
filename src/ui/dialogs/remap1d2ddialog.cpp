@@ -43,6 +43,7 @@ Remap1D2DDialog::Remap1D2DDialog(SWMMModelLayer *model, SWMM2DMeshLayer *mesh, M
 {
     setWindowTitle(tr("Remap 1D ↔ 2D"));
     resize(820, 620);
+    setObjectName(QStringLiteral("Remap1D2DDialog")); // DialogLayoutWatcher keeps its size
     m_authorCdArea = mesh::couplingAuthorsCdArea(model ? model->engine() : nullptr);
     // The mapper's lookups depend only on the mesh geometry, which cannot
     // change under this modal dialog: build them once, not on every refresh.

@@ -562,6 +562,18 @@ QString popupsAndViewsSheet(const ThemeColors &c)
     css += QStringLiteral("QAbstractItemView QLineEdit, QAbstractItemView QLineEdit[frame=\"false\"]"
                           " { background-color: %1; }\n")
                .arg(hex(c.surfaceRaised));
+    // A push button open in a view (a cell's "summary — Edit…" button, the property grid's reset
+    // button) gets the row's height, the text height plus a few pixels: the 28 px button above was
+    // cut off there. In a view it has no vertical padding or minimum, and focus colors its 1 px
+    // border instead of widening it (as the bare in-cell line edits, the current row shows where
+    // focus is), so the text keeps its height in every scheme. The property grid's reset button
+    // (QPropertyModel's editor wrapper) is 20 px wide around a 16 px icon: no padding at all.
+    css += QStringLiteral("QAbstractItemView QPushButton { padding: 0px 8px; min-height: 0px; }\n"
+                          "QAbstractItemView QPushButton:focus { border: 1px solid %1;"
+                          " padding: 0px 8px; }\n"
+                          "QBasePropertyItemEditor > QPushButton,"
+                          " QBasePropertyItemEditor > QPushButton:focus { padding: 0px; }\n")
+               .arg(hex(c.focusRing));
     return css;
 }
 

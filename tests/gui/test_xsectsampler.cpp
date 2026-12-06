@@ -21,6 +21,7 @@
 #include <QtTest>
 
 #include "ui/properties/xsectshapegeom.h"
+#include "ui/sectionview/sectiondiagram.h"
 #include "ui/sectionview/xsectsampler.h"
 #include "ui/sectionview/xsecticonrenderer.h"
 
@@ -180,6 +181,14 @@ private slots:
      * are documented here, not run.
      */
     void everyShapeGetsANonPlaceholderIcon_data();
+    /**
+     * @brief Verify an open section's palette tile strokes its invert and leaves only the top
+     * open: RECT_OPEN, TRAPEZOIDAL and IRREGULAR (flat inverts) drew no line along the bottom,
+     * so they read as open at the bottom. RECT_CLOSED is the control (stroked top and bottom).
+     */
+    void openTilesDrawTheirInvert();
+    /** @brief Register the open shapes with a flat invert and the closed control. */
+    void openTilesDrawTheirInvert_data();
 };
 
 // ---------------------------------------------------------------------------
@@ -526,6 +535,58 @@ void TestXsectSampler::everyShapeGetsANonPlaceholderIcon()
         openswmmvis::sectionview::xsectShapeIcon(SWMM_XSECT_DUMMY, sz, pal).pixmap(sz).toImage();
     QVERIFY2(rendered != placeholder,
              "shape fell back to the placeholder tile instead of drawing its section");
+}
+
+void TestXsectSampler::openTilesDrawTheirInvert_data()
+{
+    QTest::addColumn<int>("shape");
+    QTest::addColumn<bool>("openTop");
+    QTest::newRow("RECT_OPEN") << int(SWMM_XSECT_RECT_OPEN) << true;
+    QTest::newRow("TRAPEZOIDAL") << int(SWMM_XSECT_TRAPEZOIDAL) << true;
+    QTest::newRow("IRREGULAR") << int(SWMM_XSECT_IRREGULAR) << true;
+    QTest::newRow("RECT_CLOSED") << int(SWMM_XSECT_RECT_CLOSED) << false;
+}
+
+void TestXsectSampler::openTilesDrawTheirInvert()
+{
+    QFETCH(int, shape);
+    QFETCH(bool, openTop);
+    namespace sv = openswmmvis::sectionview;
+
+    const QSize sz(112, 84);
+    const QPalette pal;
+    const QImage tile =
+        sv::xsectShapeIcon(shape, sz, pal).pixmap(sz).toImage().convertToFormat(QImage::Format_ARGB32);
+    QVERIFY(!tile.isNull());
+    const QColor stroke = sv::diagramStrokeColor(sv::DiagramRole::Conduit, pal);
+    const QColor fill = sv::diagramFillColor(sv::DiagramRole::Conduit, pal);
+    const auto distance = [](const QColor &a, const QColor &b) {
+        return qAbs(a.red() - b.red()) + qAbs(a.green() - b.green()) + qAbs(a.blue() - b.blue());
+    };
+    QVERIFY2(distance(stroke, fill) > 60, "stroke and fill cannot be told apart");
+
+    // Down the middle of the tile: the first and last painted rows are the top and the invert.
+    const int x = tile.width() / 2;
+    int top = -1, bottom = -1;
+    for (int y = 0; y < tile.height(); ++y)
+        if (qAlpha(tile.pixel(x, y)) > 0) {
+            if (top < 0)
+                top = y;
+            bottom = y;
+        }
+    QVERIFY2(top >= 0 && bottom - top > 6, "nothing drawn down the middle of the tile");
+    // A row is stroked when one of the outermost three painted pixels there is the line's
+    // color, not the fill's (edges are antialiased, so compare color, not alpha).
+    const auto stroked = [&](int from, int step) {
+        for (int i = 0; i < 3; ++i) {
+            const QColor c = tile.pixelColor(x, from + i * step);
+            if (c.alpha() >= 40 && distance(c, stroke) < distance(c, fill))
+                return true;
+        }
+        return false;
+    };
+    QVERIFY2(stroked(bottom, -1), "no line along the invert");
+    QCOMPARE(!stroked(top, 1), openTop);
 }
 
 QTEST_MAIN(TestXsectSampler)

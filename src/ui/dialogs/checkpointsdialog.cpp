@@ -44,6 +44,7 @@ CheckpointsDialog::CheckpointsDialog(CheckpointModel *model, QWidget *parent)
 {
     setWindowTitle(tr("Checkpoints"));
     resize(960, 720);
+    setObjectName(QStringLiteral("CheckpointsDialog")); // DialogLayoutWatcher keeps its size
     setMinimumSize(540, 440);
     auto *layout = new QVBoxLayout(this);
     auto *explanation = new QLabel(tr(

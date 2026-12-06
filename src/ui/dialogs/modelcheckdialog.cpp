@@ -124,6 +124,7 @@ ModelCheckDialog::ModelCheckDialog(SnapshotWriter writer, EngineSource liveEngin
     setWindowTitle(tr("Check Model"));
     setAttribute(Qt::WA_DeleteOnClose);
     resize(760, 420);
+    setObjectName(QStringLiteral("ModelCheckDialog")); // DialogLayoutWatcher keeps its size
 
     auto *layout = new QVBoxLayout(this);
     m_summary = new QLabel(this);

@@ -3925,6 +3925,14 @@ add_swmmvis_gui_test(test_propertypickercommit
     ${SWMMVIS_TEST_EXTRA_SOURCES})
 swmmvis_link_full_app_deps(test_propertypickercommit)
 
+# Custom editors open in the Properties grid fit their row under the app theme, and the
+# cross-section editor opens at a usable size that it keeps between openings.
+add_swmmvis_gui_test(test_property_cell_editors_fit
+    test_property_cell_editors_fit.cpp
+    ${SWMMVIS_TEST_SOURCES}
+    ${SWMMVIS_TEST_EXTRA_SOURCES})
+swmmvis_link_full_app_deps(test_property_cell_editors_fit)
+
 add_swmmvis_gui_test(test_subcatchqualitybulk
     test_subcatchqualitybulk.cpp
     ${SWMMVIS_TEST_SOURCES}

@@ -123,6 +123,7 @@ ColorRampEditorDialog::ColorRampEditorDialog(const RasterColorRamp &initial, QWi
     refreshSavedCombo();
     refreshOkEnabled();
     resize(560, 560);
+    setObjectName(QStringLiteral("ColorRampEditorDialog")); // DialogLayoutWatcher keeps its size
 }
 
 ColorRampEditorDialog::~ColorRampEditorDialog() = default;

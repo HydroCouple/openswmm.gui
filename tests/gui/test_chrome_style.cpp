@@ -39,6 +39,7 @@
 #include <QStyledItemDelegate>
 #include <QStatusBar>
 #include <QStyleFactory>
+#include <QStyleOptionButton>
 #include <QStyleOptionToolButton>
 #include <QTabBar>
 #include <QTimeZone>
@@ -117,6 +118,33 @@ public:
     void setEditorData(QWidget *, const QModelIndex &) const override {}
 };
 
+/*! Opens button editors as the Properties grid's compound cells do: a bare push button in
+ *  column 0, a push button wrapped in a widget with a layout (the "summary — Edit…" editors) in
+ *  column 1. Rows are the text height plus 4, as the grid's (QPropertyItemDelegate). */
+class ButtonEditorDelegate : public QStyledItemDelegate
+{
+public:
+    using QStyledItemDelegate::QStyledItemDelegate;
+    QSize sizeHint(const QStyleOptionViewItem &option, const QModelIndex &index) const override
+    {
+        return QStyledItemDelegate::sizeHint(option, index) + QSize(0, 4);
+    }
+    QWidget *createEditor(QWidget *parent, const QStyleOptionViewItem &,
+                          const QModelIndex &index) const override
+    {
+        if (index.column() == 0)
+            return new QPushButton(QStringLiteral("Edit\u2026"), parent);
+        auto *wrapper = new QWidget(parent);
+        auto *layout = new QHBoxLayout(wrapper);
+        layout->setContentsMargins(0, 0, 0, 0);
+        auto *button = new QPushButton(QStringLiteral("CIRCULAR (0.2) \u2014 Edit\u2026"), wrapper);
+        layout->addWidget(button);
+        wrapper->setFocusProxy(button);
+        return wrapper;
+    }
+    void setEditorData(QWidget *, const QModelIndex &) const override {}
+};
+
 /** @brief Text pixels in @p area (viewport coordinates) of @p view: pixels clearly off the
  *  background sampled at @p backgroundAt. Glyphs are antialiased, so an exact match with the text
  *  color undercounts them. */
@@ -157,6 +185,7 @@ private slots:
     void rowColorsFromTheModelSurviveTheSheet();
     void selectedIconsAreTintedWithTheAccent();
     void editorsInItemViewsHideTheCellBeneath();
+    void buttonsInItemViewsFitTheirRow();
     void readOnlyDateCellsShowOneDate();
     void primaryPropertyFillsTheButton();
     void ribbonMenuFacesShowTheChevronUnderTheLabel();
@@ -569,6 +598,65 @@ void TestChromeStyle::editorsInItemViewsHideTheCellBeneath()
                      qPrintable(QStringLiteral("column %1: %2 text pixels under the editor")
                                     .arg(column)
                                     .arg(ink)));
+        }
+    }
+}
+
+/** @brief A push button open as an editor in a view fits the view's row: the 28 px chrome button
+ *  (padding 4, min-height 18) was cut off in the Properties grid, whose rows are the text height
+ *  plus 4. Bare and wrapped buttons, focused, in the normal and the wider high-contrast focus
+ *  border: the button lies inside its cell and its contents leave the text its height. */
+void TestChromeStyle::buttonsInItemViewsFitTheirRow()
+{
+    using namespace openswmmvis::ui;
+    qApp->setStyle(new ChromeStyle(QStyleFactory::create(QStringLiteral("Fusion"))));
+    for (const bool highContrast : {false, true}) {
+        qApp->setStyleSheet(chromeStyleSheet(lightColors(), highContrast));
+        QStandardItemModel model(1, 2);
+        model.setItem(0, 0, new QStandardItem(QStringLiteral("value")));
+        model.setItem(0, 1, new QStandardItem(QStringLiteral("value")));
+        QTreeView tree;
+        tree.setModel(&model);
+        tree.setItemDelegate(new ButtonEditorDelegate(&tree));
+        tree.resize(520, 120);
+        tree.setColumnWidth(0, 180);
+        tree.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&tree));
+        tree.activateWindow();
+        QApplication::setActiveWindow(&tree);
+        for (int column : {0, 1}) {
+            const QModelIndex index = model.index(0, column);
+            tree.openPersistentEditor(index);
+            QWidget *editor = tree.indexWidget(index);
+            QVERIFY(editor);
+            auto *button = qobject_cast<QPushButton *>(editor);
+            if (!button)
+                button = editor->findChild<QPushButton *>();
+            QVERIFY(button);
+            button->setFocus();
+            QCoreApplication::processEvents();
+            const QString where = QStringLiteral("%1, column %2")
+                                      .arg(highContrast ? QStringLiteral("high contrast")
+                                                        : QStringLiteral("normal"))
+                                      .arg(column);
+            const QRect cell = tree.visualRect(index);
+            const QRect drawn(button->mapTo(tree.viewport(), QPoint(0, 0)), button->size());
+            QVERIFY2(drawn.top() >= cell.top() && drawn.bottom() <= cell.bottom(),
+                     qPrintable(QStringLiteral("%1: a %2 px button in a %3 px row")
+                                    .arg(where)
+                                    .arg(drawn.height())
+                                    .arg(cell.height())));
+            QStyleOptionButton option;
+            option.initFrom(button);
+            option.text = button->text();
+            const QRect contents =
+                button->style()->subElementRect(QStyle::SE_PushButtonContents, &option, button);
+            QVERIFY2(contents.height() >= button->fontMetrics().height(),
+                     qPrintable(QStringLiteral("%1: %2 px of contents for %3 px of text")
+                                    .arg(where)
+                                    .arg(contents.height())
+                                    .arg(button->fontMetrics().height())));
+            tree.closePersistentEditor(index);
         }
     }
 }

@@ -325,6 +325,7 @@ private:
     // signal the old combo did so the suppress-apply / round-trip
     // contract is unchanged.
     QSplitter *m_xsSplitter = nullptr;
+    int m_xsPanesWidth = 0; ///< Width the cross-section page's panes open at (sum of their sizes).
     QListWidget *m_xsShapeList = nullptr;
     QDoubleSpinBox *m_xsGeom1Spin = nullptr;
     QDoubleSpinBox *m_xsGeom2Spin = nullptr;
