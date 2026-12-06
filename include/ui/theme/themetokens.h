@@ -66,6 +66,14 @@ struct ThemeColors {
 
     // Map canvas chrome.
     QColor canvasSelectionHighlight;
+
+    // Control chrome (interface modernization V1).
+    QColor controlBorder; ///< outlines of inputs, combo boxes, check boxes (>= 3:1 on surfaces)
+    QColor accentSoft;    ///< hover and checked fill behind text and glyphs
+    QColor accentInk;     ///< accent-colored text and glyphs on accentSoft or sunken surfaces
+    QColor barSurface;    ///< status bar background
+    QColor barText;       ///< text on barSurface
+    QColor flag;          ///< contextual-tab marker; never the only cue and never text on light
 };
 
 /**
@@ -75,39 +83,46 @@ struct ThemeColors {
 inline const ThemeColors &lightColors()
 {
     static const ThemeColors c = {
-        /* surfaceWindow */ QColor(0xF5, 0xF5, 0xF7),
+        /* surfaceWindow */ QColor(0xF2, 0xF6, 0xFA),
         /* surfaceRaised */ QColor(0xFF, 0xFF, 0xFF),
-        /* surfaceSunken */ QColor(0xE9, 0xE9, 0xED),
-        /* text          */ QColor(0x1D, 0x1D, 0x1F),
-        /* hintText      */ QColor(0x5A, 0x5A, 0x60),
-        /* border        */ QColor(0xC9, 0xC9, 0xCE),
+        /* surfaceSunken */ QColor(0xE7, 0xEE, 0xF5),
+        /* text          */ QColor(0x0A, 0x1C, 0x2E),
+        /* hintText      */ QColor(0x4A, 0x64, 0x80),
+        /* border        */ QColor(0xCB, 0xD8, 0xE4),
 
-        /* accent        */ QColor(0x0A, 0x66, 0xC2),
+        /* accent        */ QColor(0x00, 0x71, 0xBF),
         /* accentText    */ QColor(0xFF, 0xFF, 0xFF),
-        /* focusRing     */ QColor(0x0A, 0x66, 0xC2),
-        /* selectionFill */ QColor(0x0A, 0x66, 0xC2),
-        /* selectionText */ QColor(0xFF, 0xFF, 0xFF),
+        /* focusRing     */ QColor(0x0A, 0x84, 0xE0),
+        /* selectionFill */ QColor(0xCF, 0xE5, 0xFA), // soft selection (D8)
+        /* selectionText */ QColor(0x0A, 0x1C, 0x2E),
 
-        /* error         */ QColor(0xB3, 0x26, 0x1E),
-        /* warning       */ QColor(0x7A, 0x59, 0x00),
-        /* success       */ QColor(0x1E, 0x6B, 0x34),
-        /* info          */ QColor(0x0A, 0x66, 0xC2),
+        /* error         */ QColor(0xB4, 0x23, 0x18),
+        /* warning       */ QColor(0x8A, 0x4B, 0x00),
+        /* success       */ QColor(0x1F, 0x6B, 0x42),
+        /* info          */ QColor(0x00, 0x71, 0xBF),
 
         /* bannerErrorBg   */ QColor(0xF9, 0xDE, 0xDC),
         /* bannerErrorFg   */ QColor(0x7A, 0x17, 0x10),
-        /* bannerSuccessBg */ QColor(0xDF, 0xF0, 0xE1),
-        /* bannerSuccessFg */ QColor(0x14, 0x4D, 0x26),
-        /* bannerInfoBg    */ QColor(0xDE, 0xE9, 0xF7),
-        /* bannerInfoFg    */ QColor(0x11, 0x3A, 0x66),
+        /* bannerSuccessBg */ QColor(0xDF, 0xF2, 0xE7),
+        /* bannerSuccessFg */ QColor(0x14, 0x50, 0x2F),
+        /* bannerInfoBg    */ QColor(0xDC, 0xEE, 0xFC),
+        /* bannerInfoFg    */ QColor(0x00, 0x51, 0x8C),
 
         /* plotBackground */ QColor(0xFF, 0xFF, 0xFF),
-        /* plotAxis       */ QColor(0x55, 0x55, 0x5B),
-        /* plotGrid       */ QColor(0xDC, 0xDC, 0xE0),
-        /* plotConduit    */ QColor(0x33, 0x33, 0x33),
-        /* plotNodeBar    */ QColor(0x22, 0x22, 0x22),
-        /* plotNodeLabel  */ QColor(0x10, 0x10, 0x10),
+        /* plotAxis       */ QColor(0x4A, 0x64, 0x80),
+        /* plotGrid       */ QColor(0xDC, 0xE5, 0xEE),
+        /* plotConduit    */ QColor(0x1F, 0x33, 0x47),
+        /* plotNodeBar    */ QColor(0x12, 0x26, 0x3A),
+        /* plotNodeLabel  */ QColor(0x0A, 0x1C, 0x2E),
 
         /* canvasSelectionHighlight */ QColor(0x00, 0xB8, 0xD9),
+
+        /* controlBorder */ QColor(0x6B, 0x82, 0x98),
+        /* accentSoft    */ QColor(0xDC, 0xEE, 0xFC),
+        /* accentInk     */ QColor(0x00, 0x51, 0x8C),
+        /* barSurface    */ QColor(0x0A, 0x1C, 0x2E),
+        /* barText       */ QColor(0xC9, 0xDC, 0xEE),
+        /* flag          */ QColor(0xF2, 0x9F, 0x38),
     };
     return c;
 }
@@ -119,39 +134,46 @@ inline const ThemeColors &lightColors()
 inline const ThemeColors &darkColors()
 {
     static const ThemeColors c = {
-        /* surfaceWindow */ QColor(0x1E, 0x1E, 0x22),
-        /* surfaceRaised */ QColor(0x2A, 0x2A, 0x30),
-        /* surfaceSunken */ QColor(0x17, 0x17, 0x1A),
-        /* text          */ QColor(0xE8, 0xE8, 0xEA),
-        /* hintText      */ QColor(0xA5, 0xA5, 0xAD),
-        /* border        */ QColor(0x3F, 0x3F, 0x46),
+        /* surfaceWindow */ QColor(0x0F, 0x1D, 0x2B),
+        /* surfaceRaised */ QColor(0x15, 0x27, 0x37),
+        /* surfaceSunken */ QColor(0x0B, 0x16, 0x22),
+        /* text          */ QColor(0xE4, 0xED, 0xF5),
+        /* hintText      */ QColor(0x9D, 0xB2, 0xC6),
+        /* border        */ QColor(0x2A, 0x45, 0x59),
 
-        /* accent        */ QColor(0x4C, 0x9A, 0xFF),
-        /* accentText    */ QColor(0x0B, 0x1E, 0x36),
-        /* focusRing     */ QColor(0x4C, 0x9A, 0xFF),
-        /* selectionFill */ QColor(0x4C, 0x9A, 0xFF),
-        /* selectionText */ QColor(0x0B, 0x1E, 0x36),
+        /* accent        */ QColor(0x4F, 0xB2, 0xFF),
+        /* accentText    */ QColor(0x06, 0x22, 0x3A),
+        /* focusRing     */ QColor(0x4F, 0xB2, 0xFF),
+        /* selectionFill */ QColor(0x1F, 0x4A, 0x70), // soft selection (D8)
+        /* selectionText */ QColor(0xE4, 0xED, 0xF5),
 
-        /* error         */ QColor(0xF2, 0x72, 0x6B),
-        /* warning       */ QColor(0xE0, 0xA9, 0x3E),
-        /* success       */ QColor(0x5D, 0xBB, 0x7A),
-        /* info          */ QColor(0x4C, 0x9A, 0xFF),
+        /* error         */ QColor(0xF3, 0x90, 0x8A),
+        /* warning       */ QColor(0xF0, 0xB4, 0x5A),
+        /* success       */ QColor(0x7F, 0xD0, 0xA0),
+        /* info          */ QColor(0x4F, 0xB2, 0xFF),
 
         /* bannerErrorBg   */ QColor(0x3A, 0x15, 0x13),
         /* bannerErrorFg   */ QColor(0xF5, 0xB8, 0xB3),
         /* bannerSuccessBg */ QColor(0x12, 0x30, 0x1C),
         /* bannerSuccessFg */ QColor(0xA8, 0xDD, 0xB8),
-        /* bannerInfoBg    */ QColor(0x10, 0x2A, 0x4A),
+        /* bannerInfoBg    */ QColor(0x10, 0x30, 0x4C),
         /* bannerInfoFg    */ QColor(0xA9, 0xCC, 0xF5),
 
-        /* plotBackground */ QColor(0x23, 0x23, 0x27),
-        /* plotAxis       */ QColor(0xA5, 0xA5, 0xAD),
-        /* plotGrid       */ QColor(0x3A, 0x3A, 0x40),
-        /* plotConduit    */ QColor(0xC8, 0xC8, 0xCC),
-        /* plotNodeBar    */ QColor(0xD8, 0xD8, 0xDC),
-        /* plotNodeLabel  */ QColor(0xEF, 0xEF, 0xF2),
+        /* plotBackground */ QColor(0x12, 0x21, 0x2F),
+        /* plotAxis       */ QColor(0x9D, 0xB2, 0xC6),
+        /* plotGrid       */ QColor(0x26, 0x39, 0x4C),
+        /* plotConduit    */ QColor(0xC3, 0xD2, 0xE0),
+        /* plotNodeBar    */ QColor(0xD5, 0xE0, 0xEA),
+        /* plotNodeLabel  */ QColor(0xED, 0xF3, 0xF8),
 
         /* canvasSelectionHighlight */ QColor(0x33, 0xD6, 0xF5),
+
+        /* controlBorder */ QColor(0x5F, 0x7A, 0x94),
+        /* accentSoft    */ QColor(0x1B, 0x3F, 0x5E),
+        /* accentInk     */ QColor(0x9C, 0xCD, 0xF5),
+        /* barSurface    */ QColor(0x08, 0x14, 0x1F),
+        /* barText       */ QColor(0x9D, 0xB4, 0xC8),
+        /* flag          */ QColor(0xF2, 0xA9, 0x4E),
     };
     return c;
 }
@@ -198,6 +220,13 @@ inline const ThemeColors &highContrastLightColors()
         /* plotNodeLabel  */ QColor(0x00, 0x00, 0x00),
 
         /* canvasSelectionHighlight */ QColor(0xC0, 0x00, 0xC0),
+
+        /* controlBorder */ QColor(0x1A, 0x1A, 0x1A),
+        /* accentSoft    */ QColor(0xE5, 0xEE, 0xFF),
+        /* accentInk     */ QColor(0x00, 0x28, 0x5F),
+        /* barSurface    */ QColor(0x00, 0x00, 0x00),
+        /* barText       */ QColor(0xFF, 0xFF, 0xFF),
+        /* flag          */ QColor(0x5C, 0x43, 0x00),
     };
     return c;
 }
@@ -242,6 +271,13 @@ inline const ThemeColors &highContrastDarkColors()
         /* plotNodeLabel  */ QColor(0xFF, 0xFF, 0xFF),
 
         /* canvasSelectionHighlight */ QColor(0xFF, 0x66, 0xFF),
+
+        /* controlBorder */ QColor(0xE0, 0xE0, 0xE0),
+        /* accentSoft    */ QColor(0x00, 0x1F, 0x40),
+        /* accentInk     */ QColor(0xC2, 0xDE, 0xFF),
+        /* barSurface    */ QColor(0x00, 0x00, 0x00),
+        /* barText       */ QColor(0xFF, 0xFF, 0xFF),
+        /* flag          */ QColor(0xFF, 0xD2, 0x4D),
     };
     return c;
 }

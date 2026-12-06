@@ -156,7 +156,7 @@ Logs — this is the usual reason a layer lands somewhere unexpected.
 
 The canvas CRS determines what a map unit means, and therefore:
 
-- the **Map Scale** readout, which converts pixels to ground distance using the
+- the **Scale** readout, which converts pixels to ground distance using the
   CRS's own linear-unit factor (or a cosine-latitude approximation for a
   geographic CRS);
 - the on-canvas **scale bar**;

@@ -727,7 +727,12 @@ private slots:
     void parseErrorsRetainAllReferencedObjects()
     {
         QByteArray deck(kMinimal1D);
-        deck.replace("C1      J1    O1", "C1      MissingUpstream    MissingDownstream");
+        // The engine reports one error per row, as legacy does, so the two missing names sit on
+        // two conduits.
+        deck.replace("C1      J1    O1  100     0.013      0      0       0         0\n",
+                     "C1      MissingUpstream    O1  100     0.013      0      0       0         0\n"
+                     "C2      J1    MissingDownstream  100     0.013      0      0       0         0\n");
+        deck.append("C2      CIRCULAR  1      0      0      0      1\n");
         const QString name = QStringLiteral("multiple_missing_nodes");
         const QString inp = writeDeck(name, deck.constData());
         QVERIFY(!inp.isEmpty());

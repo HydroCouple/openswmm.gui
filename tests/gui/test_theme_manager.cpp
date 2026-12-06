@@ -123,6 +123,10 @@ void TestThemeManager::darkModeAppliesDarkPalette()
     QCOMPARE(qApp->palette().color(QPalette::Window), darkColors().surfaceWindow);
     QCOMPARE(qApp->palette().color(QPalette::Base), darkColors().surfaceRaised);
     QCOMPARE(qApp->palette().color(QPalette::Highlight), darkColors().selectionFill);
+    // V2d: Highlight is the soft selection, so the accent has its own role, and alternate rows
+    // are the window surface (spec §2).
+    QCOMPARE(qApp->palette().color(QPalette::Accent), darkColors().accent);
+    QCOMPARE(qApp->palette().color(QPalette::AlternateBase), darkColors().surfaceWindow);
     // Disabled group derived, distinct from enabled text.
     QVERIFY(qApp->palette().color(QPalette::Disabled, QPalette::Text) !=
             qApp->palette().color(QPalette::Active, QPalette::Text));

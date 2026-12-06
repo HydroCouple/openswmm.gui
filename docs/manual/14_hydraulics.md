@@ -17,10 +17,10 @@ inflows and treatment to the nodes, and drive the whole thing with control rules
 | Cross-section / inlet usage | The **Cross Section** and **Inlets** property rows on a conduit → **Edit…** |
 | Inflows / DWF / RDII / Treatment | The matching property rows on a node → **Edit…** |
 | Transects | **Model → Data Objects → Transects…** |
-| Streets | **Model → Data Objects → Streets…** (ribbon **Model ▸ Data Objects ▸ Street**) |
-| Inlets | **Model → Data Objects → Inlets…** (ribbon **Model ▸ Data Objects ▸ Inlet**) |
-| Control rules | **Model → Data Objects → Control Rules…** (ribbon **Model ▸ Data Objects ▸ Control Rule**) |
-| Offset convention | The **Offset Mode: Depth ⇄ Elevation** toggle on the status bar |
+| Streets | **Model → Data Objects → Streets…** (ribbon **Data ▸ Data Objects ▸ Street**) |
+| Inlets | **Model → Data Objects → Inlets…** (ribbon **Data ▸ Data Objects ▸ Inlet**) |
+| Control rules | **Model → Data Objects → Control Rules…** (ribbon **Data ▸ Data Objects ▸ Control Rule**) |
+| Offset convention | The **Offsets: Depth ⇄ Elevation** toggle on the status bar |
 
 Drawing and snapping the network on the map is covered in
 \ref manual_map_editing; this chapter is the reference for what the objects
@@ -32,8 +32,8 @@ Drawing and snapping the network on the map is covered in
 
 ### Link offsets — Depth or Elevation
 
-The status bar carries an **Offset Mode:** toggle flanked by the labels
-**Depth** and **Elevation**; the active side is bolded. It writes the
+The status bar carries an **Offsets** toggle flanked by the labels
+**Depth** and **Elevation**; the active side is shown bright. It writes the
 `[OPTIONS]` key `LINK_OFFSETS` (`DEPTH` is the SWMM default and the unchecked
 position). Flipping it changes the *convention*, and the property labels follow:
 a conduit's rows read **Inlet Offset** / **Outlet Offset** in depth mode and

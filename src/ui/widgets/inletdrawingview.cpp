@@ -55,7 +55,7 @@ InletTheme InletTheme::fromPalette(const QPalette &pal)
     t.background = pal.base().color();
     t.outline = pal.windowText().color();
     t.pavement = pal.mid().color();
-    t.accent = pal.highlight().color();
+    t.accent = pal.accent().color();
     t.dimension = pal.mid().color();
     t.text = pal.windowText().color();
     return t;

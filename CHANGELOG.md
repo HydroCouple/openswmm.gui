@@ -46,6 +46,29 @@ and `6.0.0-alpha.4` covers everything from that bump onward. No
 
 ### Changed
 
+- **A refreshed interface.** New light and dark color schemes with a blue accent, applied by an
+  application style sheet: a raised current ribbon tab, dock tabs above their panels, flat
+  document tabs, soft row selection and a dark status bar in both schemes (captions Engine,
+  Flow units, Offsets, Coordinates and Scale; the CRS chip without a caption). The ribbon has
+  two-row stacks and every button keeps its label; a group that does not fit folds into one
+  labeled button (Compact mode is gone; on Home, Import folds first, then Window; Run and
+  Selection never fold). Data Objects, Processes and Setup move from Model to a new **Data**
+  tab. The Analysis tab's profile button and menu entry read **1D Profile** and **Plot 1D
+  Profile**, and the results pickers **1D results** and **2D results**. The command icons are
+  redrawn in two tones on one grid. The Welcome page is rebuilt as cards: New Project and Open,
+  recent files with their folder and date, the Learn links, which now include **Report an
+  Engine Issue**, **Report a GUI Issue** and **Email Support** (support@hydrocouple.org), and
+  the examples by category. Preferences → Appearance shows the three theme modes as preview
+  cards, with the High contrast and Reduce motion help under their pickers. Shortcuts, action
+  ids, settings and data colors are unchanged; the manual's interface and preferences chapters
+  are updated.
+
+- **The 1D groundwater editors use tabs.** The Aquifer editor shows its inputs on **Soil**,
+  **Conductivity**, **Evaporation** and **Elevations & Losses** tabs, and the Groundwater
+  Exchange editor its fields on **Connection**, **Lateral flow** and **Custom expressions** tabs,
+  instead of every option on one page. The aquifer name, warnings and illustration stay visible
+  from every tab.
+
 - **The Bellinge 2D example derives its exchange areas.** `examples/bellinge_2d` now sets
   `[2D_OPTIONS] COUPLING_AREA AUTO`, so each junction's orifice area comes from its largest
   connected conduit instead of the mesh's 1 m² and 2 m² placeholder rows, which drained and

@@ -13,7 +13,7 @@ The whole main window. Commands live in three places at once:
 - the **menu bar**, where every capability has a menu home, including every
   Mesh 2D tab command under **Model → Mesh ▸**;
 - the **ribbon**, a tabbed compact toolbar with captioned groups (Home, Model,
-  Terrain, Mesh 2D, Features, Analysis), with **Undo**, **Redo** and the
+  Data, Terrain, Mesh 2D, Features, Analysis), with **Undo**, **Redo** and the
   Command Palette launcher at the right end of the tab strip;
 - the **tool wheel** on every map: selection and navigation tools on every tab,
   plus the current tab's map modes;
@@ -51,7 +51,7 @@ tabbed together, so a saved workspace may have a different arrangement.
 
 | Region | How to recognize it | What to do there |
 |---|---|---|
-| **1. Ribbon tabs and command row** | Home; Model; Features and Analysis across the top, plus Terrain and Mesh 2D when the project has that content; Undo, Redo and the Command Palette at the right end of the tabs | Choose a task family; then use its labeled command groups |
+| **1. Ribbon tabs and command row** | Home; Model; Data; Features and Analysis across the top, plus Terrain and Mesh 2D when the project has that content; Undo, Redo and the Command Palette at the right end of the tabs | Choose a task family; then use its labeled command groups |
 | **2. Project tabs** | Welcome and the model name immediately above the map | Switch projects or return to the Welcome page |
 | **3. Map canvas** | The network and subcatchment polygons in the center, with the round tool wheel button near one edge | Navigate; select; draw; inspect layers and results |
 | **4. Layers and Object Browser** | Dock tabs listing map layers or SWMM object categories | Choose a layer or find an object by name |
@@ -85,9 +85,10 @@ on is restored at the next launch
 
 Buttons are grouped into captioned **ribbon groups** — a caption under a row of
 buttons, closed by a vertical rule, in the ArcGIS Pro idiom. Frequent commands
-have large faces (a 32 px icon over its label). Related families sit in
-**stacks**: columns of up to three rows, each a small icon beside its label.
+have large faces (a 26 px icon over a label of one or two lines). Related families
+sit in **stacks**: columns of up to two rows, each a small icon beside its label.
 Every row is its own button, so nothing in a stack is hidden behind a dropdown.
+Every ribbon button shows its label; there are no icon-only buttons on the ribbon.
 
 Each command has exactly one place on the ribbon. The menu bar still lists every
 command, and the **Command Palette** finds any of them by name. The tool wheel
@@ -97,8 +98,8 @@ their checked state matches the ribbon.
 #### Undo, Redo and the Command Palette
 
 The right end of the tab strip holds **Undo**, **Redo** and the Command Palette
-launcher. They stay visible whichever tab is current and do not make the tab strip
-taller.
+launcher, drawn as a *Search commands* field with its shortcut. They stay visible
+whichever tab is current and do not make the tab strip taller.
 
 #### The tool wheel
 
@@ -118,9 +119,9 @@ Point at an item for its name; keep pointing for its shortcut and how to use it.
 | Outer, Terrain tab | **Terrain Profile** |
 | Outer, Mesh 2D tab | **Select Cells**, **Select Vertices**, **Select Edges**, **Mesh Profile** |
 | Outer, Features tab | **Edit Features**, **Edit Vertices**, **Move**; **Draw** (Point, Line, Polygon) |
-| Outer, Analysis tab | **Profile**, **2D Profile** |
+| Outer, Analysis tab | **1D Profile**, **2D Profile** |
 
-Home adds no outer ring. **Add Node**, **Add Link**, **Add Catchment** and **Draw**
+Home and Data add no outer ring. **Add Node**, **Add Link**, **Add Catchment** and **Draw**
 are families: a small corner mark shows they hold more than one tool. The item
 shows the member you used last; clicking it lists all of them.
 
@@ -178,17 +179,18 @@ results; check it to bring it back. The choice persists under
 
 | Tab | Groups (left to right) |
 |---|---|
-| **Home** | **Project** (New; Open; Save; stack: Save As, Export Map, Copy View) · **Navigate** (Zoom In; Zoom Out; Zoom to Selection; Measure) · **Selection** (Invert; Upstream; Downstream; Search) · **Import** (stacks: SWMM Output, 2D Results, 2D Mesh; Vector Data, Raster Data, Delimited; Web Layers, WFS, Basemap) · **Run** (Execute; stack: Pause, Cancel, Simulation Status) · **Window** (Panels ▾ — every dock toggle; stack: Layer Styling, Styles, Welcome) |
-| **Model** | **Edit** (Edit Network) · **Nodes** (stacks: Junction, Outfall, Storage; Flow Divider, Virtual Junction, Inlet Junction; LID Node) · **Links** (stacks: Conduit, Pump, Orifice; Weir, Outlet) · **Catchment** (stack: Subcatchment, Rain Gage, Assign Rain Gages; **Climate ▾** split button over Temperature, Wind, Snow, Evaporation and Solar Radiation; stack: Snowpack, Unit Hydrograph) · **Data Objects** (stacks: Time Series, Curve, Pattern; Transect, Street, Inlet; Aquifer, LID Control, Control Rule) · **Processes** (stacks: Pollutant, Land Use, Reactions; Initial Quality, Water Age, Heat) · **Setup** (Simulation Options; Import Features; stack: User Flags, Project CRS, Text Layers) · **2D Mesh** (Generate Mesh) |
+| **Home** | **Project** (New; Open; Save; stacks: Save As, Export Map; Copy View) · **Navigate** (Zoom In; Zoom Out; Zoom to Selection; Measure) · **Selection** (By Location; Search; stacks: Invert, Upstream; Downstream) · **Import** (stacks: SWMM Output, 2D Results; 2D Mesh, Vector Data; Raster Data, Delimited; Web Layers, WFS; Basemap) · **Run** (Execute; stacks: Pause, Cancel; Simulation Status) · **Window** (Panels ▾ — every dock toggle; stacks: Layer Styling, Styles; Welcome) |
+| **Model** | **Edit** (Edit Network) · **Nodes** (stacks: Junction, Outfall; Storage, Flow Divider; Virtual Junction, Inlet Junction; LID Node) · **Links** (stacks: Conduit, Pump; Orifice, Weir; Outlet) · **Catchment** (stacks: Subcatchment, Rain Gage; Assign Rain Gages, Snowpack; Unit Hydrograph; **Climate ▾** split button over Temperature, Wind, Snow, Evaporation, Solar Radiation and Frozen Ground) · **2D Mesh** (Generate Mesh) |
+| **Data** | **Data Objects** (stacks: Time Series, Curve; Pattern, Transect; Street, Inlet; Aquifer, LID Control; Control Rule) · **Processes** (stacks: Pollutant, Land Use; Reactions, Initial Quality; Water Age, Heat) · **Setup** (Simulation Options; Import Features; stacks: User Flags, Project CRS; Text Layers) |
 | **Terrain** *(contextual)* | **Active Terrain** · **Vertical Units** · **Invert Offsets** · **Profile** |
-| **Mesh 2D** *(contextual)* | **Mesh** (active-mesh picker; stack: Auto-couple Nodes, Remap 1D↔2D; Burn Channels) · **Process** (Surface Flow, Infiltration, Groundwater, Surface Quality, Snow or Heat) · **Select** (Cells; Edges; Vertices; stack: Clear Selection, Edit in Table) · *the picked process's group* · **Cell Data** (From Raster; From Shapefile) · **Profile** (Mesh Profile) — see \ref manual_2d_mesh |
-| **Features** | **Layer** (New Layer) · **Edit** (Edit Features; Delete) · **Draw** (Point; Line; Polygon) · **Modify** (stacks: Add Part, Add Hole, Edit Vertices; Move) — see \ref manual_feature_layers |
-| **Analysis** | **Results Layers** (the 1D and 2D results pickers) · **Report** (Summarize; Report; Tabular View; Tabular Results) · **Plots** (Time Series; Profile; 2D Profile; stack: Rainfall Visualization, Saved 2D Sections) · **Network** (stacks: Flow Balance Downstream, Flow Balance Upstream; Travel Time Downstream, Travel Time Upstream) · **Export** (Export 2D Results) · **Toolbox** (Analysis Toolbox) |
-| **Extension tabs** | Each loaded GUI extension can add its own named tabs, such as **Data** for USGS monitoring sites and elevation footprints |
+| **Mesh 2D** *(contextual)* | **Mesh** (active-mesh picker over Auto-couple Nodes and Remap 1D↔2D; Burn Channels) · **Process** (**Show commands for** picker: Surface Flow, Infiltration, Groundwater, Surface Quality, Snow or Heat) · **Select** (Cells; Edges; Vertices; stack: Clear Selection, Edit in Table) · *the picked process's group* · **Cell Data** (From Raster; From Shapefile) · **Profile** (Mesh Profile) — see \ref manual_2d_mesh |
+| **Features** | **Layer** (New Layer) · **Edit** (Edit Features; Delete) · **Draw** (Point; Line; Polygon) · **Modify** (stacks: Add Part, Add Hole; Edit Vertices, Move) — see \ref manual_feature_layers |
+| **Analysis** | **Results Layers** (the **1D results** and **2D results** pickers) · **Report** (Summarize; Report; Tabular View; Tabular Results) · **Plots** (Time Series; 1D Profile; 2D Profile; stacks: Rainfall Visualization, Saved Profiles; Saved 2D Sections) · **Network** (stacks: Flow Balance Downstream, Flow Balance Upstream; Travel Time Downstream, Travel Time Upstream) · **Export** (Export 2D Results) · **Toolbox** (Analysis Toolbox) |
+| **Extension tabs** | Each loaded GUI extension can add its own named tabs, such as the data extension's **Data** tab for USGS monitoring sites and elevation footprints, which appears beside the built-in **Data** tab |
 
 \fig{02_ribbon_home_tab.png, The Home tab with its Project; Navigate; Selection; Import; Run and Window groups}
 
-\fig{02_ribbon_model_tab.png, The Model tab showing the Nodes; Links and Data Objects groups}
+\fig{02_ribbon_model_tab.png, The Model tab showing the Edit; Nodes; Links; Catchment and 2D Mesh groups}
 
 \fig{02_ribbon_features_tab.png, The Features ribbon for creating and editing GeoPackage feature layers}
 
@@ -199,9 +201,9 @@ results; check it to bring it back. The choice persists under
 | **Terrain** | The active project's canvas holds at least one raster layer |
 | **Mesh 2D** | The active project's canvas holds a 2D mesh layer or a 2D results layer |
 
-Both are hidden again as soon as the last qualifying layer is removed, and they
-follow the active project tab. The playback strip follows the same rule for
-results layers.
+A small dot beside the label marks a contextual tab. Both are hidden again as
+soon as the last qualifying layer is removed, and they follow the active project
+tab. The playback strip follows the same rule for results layers.
 
 GUI extensions can add their own named ribbon tabs and command groups. An
 extension can provide multiple tabs, each with independent visibility and commands.
@@ -214,28 +216,31 @@ the family menu. The tool wheel's families (**Add Node**, **Add Link**, **Add
 Catchment**, **Draw**) remember their last-used member the same way.
 The remembered member persists under `SWMMVis::Ribbon/LastUsed/<family>`.
 
-#### Compact mode
+#### Narrow windows
 
-Each ribbon row watches its own width. As the window narrows, groups shed detail
-from the trailing end first, in three steps:
+Each ribbon row watches its own width. A group is either open or folded; no
+button ever loses its label:
 
 | Mode | Appearance |
 |---|---|
-| **Full** | Large icons with the label under each icon; caption shown |
-| **Compact** | Small icon-only buttons; stacked rows keep their small icons and drop the labels; caption still shown |
-| **Collapsed** | The whole group becomes one popup button titled by its caption |
+| **Full** | Large faces with the label under each icon, stacks with the label beside each icon; caption shown |
+| **Collapsed** | The whole group becomes one button with the group's icon, its caption and a chevron; clicking it lists the group's commands with their icons and labels |
 
-Every group keeps its labels in a window at least 1600 px wide; the Model tab,
-which carries the most commands, needs 1760 px. Narrower windows compact the
-trailing groups first, so the drawing tools at the left keep their labels longest.
+On the Home tab, **Import** folds first, **Window** next and then **Navigate**;
+**Run** and **Selection** never fold. On the other tabs the trailing groups fold
+first. Groups that host pickers rather than buttons — **Results Layers**, the
+Terrain groups, the Mesh 2D pickers — and groups with a single command never
+fold. Home needs
+about 2200 px to show every group open, so Import is folded in most windows;
+Model, Data, Terrain, Mesh 2D and Features stay fully open at 1600 px, and Data,
+Terrain, Mesh 2D and Features at 1440 px. The exact widths depend on the
+platform font.
 
 Groups are promoted back only after the row has 32 px of slack, so dragging the
-window edge across a threshold does not make the ribbon flicker. Groups that host
-widgets rather than buttons — **Results Layers**, **Timeline**, the Terrain groups —
-never collapse. The **Command Palette** launcher sits at the right end of the tab
-strip.
+window edge across a threshold does not make the ribbon flicker. The **Command
+Palette** launcher sits at the right end of the tab strip.
 
-\fig{02_ribbon_compact_modes.png, The same ribbon row at three window widths showing Full; Compact and Collapsed groups}
+\fig{02_ribbon_compact_modes.png, The Home ribbon row at three window widths showing open and collapsed groups}
 
 #### Mesh 2D tab
 
@@ -260,10 +265,10 @@ Shown on the **Terrain** tab.
 
 | Group | Controls | What it does |
 |---|---|---|
-| **Active Terrain** | Raster picker | Chooses the DEM used for Z sampling and invert estimation |
-| **Vertical Units** | **DEM:** unit combo (m / ft); conversion label; **×** factor spin box | `ModelZ = DEM_Z × factor` — auto-detected from the raster CRS and the project flow units; override when the detection is wrong |
-| **Invert Offsets** | **Node Δ:** and **Link Δ:** spin boxes with unit labels | `InvertElev = DEM_Z × factor + Δ`, signed, in model vertical units |
-| **Profile** | Terrain profile tool | Traces a terrain profile — see \ref manual_profile_plots |
+| **Active Terrain** | **DEM** raster picker | Chooses the DEM used for Z sampling and invert estimation |
+| **Vertical Units** | **Units** combo (m / ft); conversion label; **×** factor spin box | `ModelZ = DEM_Z × factor` — auto-detected from the raster CRS and the project flow units; override when the detection is wrong |
+| **Invert Offsets** | **Node Δ** and **Link Δ** spin boxes with unit labels, one above the other | `InvertElev = DEM_Z × factor + Δ`, signed, in model vertical units |
+| **Profile** | **Terrain Profile** | Traces a terrain profile — see \ref manual_profile_plots |
 
 ### The menu bar
 
@@ -392,7 +397,7 @@ tooltip naming what is missing.
 | **Report** | | The two-panel report viewer over the project's `.rpt` | \ref manual_running |
 | **Tabular View** | `Ctrl+Shift+A` | Raises the **Attribute Table** dock and focuses it — it is not a separate window | \ref manual_tabular_results |
 | **Plot Time Series** | `Ctrl+T` | Plots the selection; or arms a one-shot map pick | \ref manual_time_series_plots |
-| **Plot Profile** | `Ctrl+Shift+T` | Picks a path of nodes and links and plots the HGL profile | \ref manual_profile_plots |
+| **Plot 1D Profile** | `Ctrl+Shift+T` | Picks a path of nodes and links and plots the HGL profile | \ref manual_profile_plots |
 | **Plot 2D Profile** | | Draws a polyline across the 2D mesh: terrain plus the active 2D results layer's animated depth and maximum-depth envelope | \ref manual_profile_plots |
 | **Rainfall Visualization…** | | Compares every rain gage's series on one chart | \ref manual_analysis_tools |
 | **Flow Balance Downstream** | | Flow balance over the downstream sub-network | \ref manual_analysis_tools |
@@ -474,6 +479,9 @@ button in the Home tab's **Window** group, which opens the same list, including
 **Time Series**, **1D Profiles** and **2D Profiles**. Hiding a plot panel retains its plot tabs so they are available
 when you show it again. **Layer Styling** has its own View-menu entry and shortcut.
 
+Panels that share a dock area are tabbed, with their tabs above the panels; the
+current tab is underlined in the accent color.
+
 A panel's shortcut belongs to its **View → Panels → Go to Panel ▸** command: it opens the
 panel if it is closed and moves the keyboard focus into it, and pressing it again leaves the
 panel open. Hide a panel with its toggle in **View → Panels**, which has no default shortcut.
@@ -531,20 +539,21 @@ query, see \ref manual_attribute_tables.
 
 ### Status bar
 
-Left to right, all of these are permanent widgets on the right-hand side of the
-bar; transient messages (*Opening &lt;file&gt;…*, tool hints) appear on the left.
+The status bar is a dark ink bar in both themes: captions are muted and values
+bright. Left to right, all of these are permanent widgets on the right-hand side of
+the bar; transient messages (*Opening &lt;file&gt;…*, tool hints) appear on the left.
 
 | Widget | What it does | Writes |
 |---|---|---|
-| **Engine:** | Picks the engine used to run the **active project**: *SWMMVis 6.0.0-alpha.4*; *SWMM 5.3.0 (Legacy)*; and *SWMM 5.2.4 (EPA)* when its worker is bundled. Disabled until a project is open | Per-project engine selection |
-| **Flow Units:** | `CFS` · `GPM` · `MGD` · `CMS` · `LPS` · `MLD`. Changing it re-labels every unit suffix in the whole UI | `[OPTIONS] FLOW_UNITS` |
+| **Engine** | Picks the engine used to run the **active project**: *SWMMVis 6.0.0-alpha.4*; *SWMM 5.3.0 (Legacy)*; and *SWMM 5.2.4 (EPA)* when its worker is bundled. Disabled until a project is open | Per-project engine selection |
+| **Flow units** | `CFS` · `GPM` · `MGD` · `CMS` · `LPS` · `MLD`. Changing it re-labels every unit suffix in the whole UI | `[OPTIONS] FLOW_UNITS` |
 | *progress* | A stage label plus a bar; arbitrated between simulation runs; project opens and the plain busy spinner |  |
-| **Offset Mode:** | `Depth [toggle] Elevation` — the active side is bold. Flipping it offers to convert existing link offsets, exactly as EPA SWMM does; the prompt is skipped for a model with no links | `[OPTIONS] LINK_OFFSETS` |
-| **Coordinates:** | Live cursor position in canvas CRS units; with a `Z:` suffix when a terrain raster can be sampled |  |
-| **Map Scale:** | Editable combo — pick a preset or type `1:N` |  |
-| **Coordinate Reference System:** | A button showing the canvas CRS authority code; click to open the CRS picker | Project CRS — see \ref manual_crs |
+| **Offsets** | `Depth [toggle] Elevation` — the active side is shown bright. Flipping it offers to convert existing link offsets, exactly as EPA SWMM does; the prompt is skipped for a model with no links | `[OPTIONS] LINK_OFFSETS` |
+| **Coordinates** | Live cursor position in canvas CRS units, in fixed-width figures; with a `Z:` suffix when a terrain raster can be sampled |  |
+| **Scale** | Editable combo — pick a preset or type `1:N` |  |
+| *CRS* | A button with a globe and the canvas CRS authority code (no caption; its tooltip names it); click to open the CRS picker | Project CRS — see \ref manual_crs |
 
-\fig{02_status_bar.png, The status bar with the Engine; Flow Units; Offset Mode; Coordinates; Map Scale and CRS widgets}
+\fig{02_status_bar.png, The status bar with the Engine; Flow units; Offsets; Coordinates; Scale and CRS widgets}
 
 ### Command Palette
 
@@ -592,13 +601,18 @@ setting.
 | Mode | Behavior |
 |---|---|
 | **System** | Follows the operating system's light/dark appearance; live |
-| **Light** | Always light |
-| **Dark** | Always dark |
+| **Light** | Always light: paper surfaces with ink text |
+| **Dark** | Always dark: deep navy surfaces |
 
-The theme is a token-driven palette plus a small style-sheet overlay on top of Qt's
-Fusion style, and action icons are re-tinted through a theme-aware icon factory, so
-glyphs stay legible in both schemes. Changing the mode in either place updates the
-other immediately.
+The theme is a token-driven palette with a blue accent, applied through an
+application style sheet on top of Qt's Fusion style: the current ribbon tab is
+raised with an accent underline, selected rows get a soft accent fill, and the
+status bar stays a dark ink bar in both schemes. Icons are drawn in two tones —
+the glyph in the text color with an accent detail — and re-tinted through a
+theme-aware icon factory, so they stay legible in both schemes; selected items
+show one tone and disabled ones are muted. Changing the mode in either place
+updates the other immediately. **High contrast** and **Reduce motion** are on the
+same Preferences page (see \ref manual_preferences); neither changes data colors.
 
 ### Drag and drop
 

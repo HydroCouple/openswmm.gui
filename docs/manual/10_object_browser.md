@@ -129,7 +129,7 @@ so there is no separate **Properties…** entry.
 
 Every non-spatial data category ships a dedicated editor, reached from
 **Add New…**, **Edit…**, a leaf double-click, the Properties panel's
-**Open in …** button, the **Model → Data Objects** menu and the Model ribbon:
+**Open in …** button, the **Model → Data Objects** menu and the Data ribbon tab:
 
 | Category | Editor |
 |---|---|

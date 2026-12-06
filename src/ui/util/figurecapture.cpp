@@ -468,11 +468,21 @@ void FigureCapture::applyDefaults()
 
     // The manual is captured on the light theme (docs/manual/README.md). Force
     // it explicitly: on the live lane the developer's OS appearance leaks in.
+    // Deferred to the event loop: start() runs inside the SWMMVis constructor, and
+    // SWMMVisApplication forces Light for capture runs after that constructor returns, which
+    // overwrote a "dark" manifest when this ran immediately.
     const QString theme = mDefaults.value(QStringLiteral("theme")).toString();
-    if (theme.compare(QLatin1String("dark"), Qt::CaseInsensitive) == 0)
-        ThemeManager::instance()->setMode(ThemeManager::Mode::Dark);
-    else if (!theme.isEmpty())
-        ThemeManager::instance()->setMode(ThemeManager::Mode::Light);
+    // Review figures for the high-contrast schemes ("contrast": "on"); the manual uses neither.
+    const QString contrast = mDefaults.value(QStringLiteral("contrast")).toString();
+    QTimer::singleShot(0, this, [theme, contrast] {
+        auto *themeManager = ThemeManager::instance();
+        if (theme.compare(QLatin1String("dark"), Qt::CaseInsensitive) == 0)
+            themeManager->setMode(ThemeManager::Mode::Dark);
+        else if (!theme.isEmpty())
+            themeManager->setMode(ThemeManager::Mode::Light);
+        if (!contrast.isEmpty())
+            themeManager->setContrastPreference(ThemeManager::preferenceFromString(contrast));
+    });
 
     // Offscreen the main window comes up at a useless default (canvas 192x114),
     // so whole-window figures need a deterministic size on every platform.

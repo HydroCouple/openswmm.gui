@@ -96,6 +96,7 @@
 #include <qpropertymodel.h>
 #include "ui/properties/groupedpropertymodel.h"
 #include "ui/properties/propertyrows.h"
+#include "ui/theme/iconfactory.h"
 #include <qpropertyitem.h>
 #include <qpropertyitemdelegate.h>
 #include <qvariantpropertyItem.h>
@@ -1017,7 +1018,7 @@ void PropertiesPanel::setupUi()
     // across all three entry points (browser double-click / right-click
     // / attribute-panel button).
     m_openEditorButton = new QPushButton(central);
-    m_openEditorButton->setIcon(QIcon(QStringLiteral(":/swmmvis/Layers")));
+    m_openEditorButton->setIcon(openswmmvis::ui::IconFactory::icon(QStringLiteral("Layers")));
     m_openEditorButton->setToolTip(tr("Open this object in its dedicated editor."));
     m_openEditorButton->setAccessibleName(tr("Open in editor"));
     m_openEditorButton->hide();
@@ -1028,7 +1029,7 @@ void PropertiesPanel::setupUi()
     // Rain gage extra: plot/compare rainfall series. Visible only while a
     // rain gage adapter is bound (see showObject's gage block).
     m_plotRainGageButton = new QPushButton(tr("Plot Rainfall…"), central);
-    m_plotRainGageButton->setIcon(QIcon(QStringLiteral(":/swmmvis/Chart")));
+    m_plotRainGageButton->setIcon(openswmmvis::ui::IconFactory::icon(QStringLiteral("Chart")));
     m_plotRainGageButton->setToolTip(tr("Visualize and compare rain gage rainfall series."));
     m_plotRainGageButton->hide();
     vlay->addWidget(m_plotRainGageButton);

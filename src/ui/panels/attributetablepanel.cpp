@@ -56,6 +56,7 @@
 #include "feature/featuretypes.h"
 #include "core/unitsystem.h"
 #include "ui/panels/featurefielddelegate.h"
+#include "ui/theme/themehelpers.h"
 #include "ui/theme/thememanager.h"
 #include "ui/theme/themetokens.h"
 
@@ -90,7 +91,6 @@
 #include <QLoggingCategory>
 #include <QMenu>
 #include <QMessageBox>
-#include <QPalette>
 #include <QPointer>
 #include <QPushButton>
 #include <QRadioButton>
@@ -1282,6 +1282,7 @@ void AttributeTablePanel::buildUi()
     queryRow->addWidget(m_queryEdit, 1);
     m_queryApply = new QPushButton(tr("Apply"), this);
     m_queryApply->setDefault(false);
+    m_queryApply->setProperty("chromePrimary", true); // drawn as the primary action, not default
     m_queryApply->setToolTip(tr("Filter the rows to those matching the query AND apply the chosen "
                                 "selection mode (radios above) to those rows."));
     m_queryClear = new QPushButton(tr("Clear"), this);
@@ -1347,6 +1348,7 @@ void AttributeTablePanel::buildUi()
     // is also what column 0 displays), so an exact match always holds.
 
     m_view = new QTableView(this);
+    m_view->setObjectName(QStringLiteral("attributeTableView")); // the chrome sheet rules its rows
     m_view->setHorizontalHeader(new GroupedAttributeHeader(m_view));
     // A replacement header does not inherit QTableView's clickable default.
     m_view->horizontalHeader()->setSectionsClickable(true);
@@ -1373,22 +1375,14 @@ void AttributeTablePanel::buildUi()
     m_view->setSelectionMode(QAbstractItemView::ExtendedSelection);
     m_view->setAlternatingRowColors(true);
     m_view->horizontalHeader()->setStretchLastSection(false);
-    m_view->verticalHeader()->setDefaultSectionSize(m_view->verticalHeader()->minimumSectionSize());
+    // Rows 24 high, ruled by a hairline below each row instead of a grid (interface modernization
+    // spec §3, Attribute table; the hairline is the chrome sheet's attributeTableView rule).
+    m_view->verticalHeader()->setDefaultSectionSize(24);
+    m_view->setShowGrid(false);
 
-    // Use a sharper selection color than the OS default — the
-    // OS-gray for inactive widgets is hard to spot when the table
-    // doesn't have focus (which is the common case during cross-view
-    // selection from the canvas).  Yellow matches the canvas's
-    // selection-highlight convention so the two views look related.
-    {
-        QPalette pal = m_view->palette();
-        pal.setColor(QPalette::Active, QPalette::Highlight,
-                     QColor(0xFF, 0xE0, 0x66)); // warm yellow
-        pal.setColor(QPalette::Inactive, QPalette::Highlight, QColor(0xFF, 0xE0, 0x66));
-        pal.setColor(QPalette::Active, QPalette::HighlightedText, Qt::black);
-        pal.setColor(QPalette::Inactive, QPalette::HighlightedText, Qt::black);
-        m_view->setPalette(pal);
-    }
+    // Selected rows take the theme's selection (interface modernization D8): ThemeManager sets
+    // it for the Active and Inactive groups alike, so it stays visible while the table does not
+    // have focus (the common case during cross-view selection from the canvas).
     root->addWidget(m_view, 1);
 
     // "N of M selected" footer — see updateSelectionCount().
@@ -3687,7 +3681,7 @@ void AttributeTablePanel::onQueryApplyClicked()
     }
     if (!pred.error.isEmpty()) {
         // Parser error — color the line edit + show the message.
-        m_queryEdit->setStyleSheet(QStringLiteral("background-color: #FFD6D6;"));
+        m_queryEdit->setStyleSheet(openswmmvis::ui::theme::errorFillStyle());
         m_queryStatus->setText(tr("Error col %1: %2").arg(pred.errorPos).arg(pred.error));
         return;
     }

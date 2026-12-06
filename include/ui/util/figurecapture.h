@@ -157,7 +157,7 @@ private:
      */
     bool loadManifest(QString *error);
     /**
-     * @brief Load settle/startup/watchdog/image-size/render-scale defaults and optional theme/window dimensions.
+     * @brief Load settle/startup/watchdog/image-size/render-scale defaults and optional theme, contrast and window dimensions.
      * @note Positive SWMMVIS_CAPTURE_STARTUP_MS overrides manifest startup delay. Values are not comprehensively validated. Theme and host geometry are changed live and are not restored at run end.
      */
     void applyDefaults();

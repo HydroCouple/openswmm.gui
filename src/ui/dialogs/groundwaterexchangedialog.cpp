@@ -30,13 +30,13 @@
 #include <QDialogButtonBox>
 #include <QDoubleSpinBox>
 #include <QFormLayout>
-#include <QGroupBox>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QMenu>
 #include <QMessageBox>
 #include <QPushButton>
 #include <QToolButton>
+#include <QTabWidget>
 #include <QTableView>
 #include <QVBoxLayout>
 
@@ -132,8 +132,13 @@ void GroundwaterExchangeDialog::buildUi_()
     const QString L =
         UnitSystem::instance() ? UnitSystem::instance()->lengthLabel() : QStringLiteral("ft");
 
+    // One tab per field group, as the table of an owned context has, not every field on one page.
+    auto *tabs = new QTabWidget(m_form);
+    tabs->setObjectName(QStringLiteral("groundwaterExchangeFormTabs"));
+    formLay->addWidget(tabs);
+
     // ── Receiving node ──────────────────────────────────────────────────────
-    auto *nodeGrp = new QGroupBox(tr("Receiving node"), m_form);
+    auto *nodeGrp = new QWidget(tabs);
     auto *nodeForm = new QFormLayout(nodeGrp);
     m_node = new QComboBox(nodeGrp);
     m_node->setObjectName(QStringLiteral("gwNode"));
@@ -148,10 +153,10 @@ void GroundwaterExchangeDialog::buildUi_()
                             "subcatchment that lies above the aquifer."));
     nodeForm->addRow(tr("&Receiving Node"), m_node);
     nodeForm->addRow(tr("Surfa&ce Elevation"), m_surfEl);
-    formLay->addWidget(nodeGrp);
+    tabs->addTab(nodeGrp, tr("Connection"));
 
     // ── Standard lateral flow ───────────────────────────────────────────────
-    auto *stdGrp = new QGroupBox(tr("Standard lateral flow"), m_form);
+    auto *stdGrp = new QWidget(tabs);
     auto *stdLay = new QVBoxLayout(stdGrp);
     auto *formula = new QLabel(QStringLiteral("Q<sub>lat</sub> = A1·(HGW − H*)<sup>B1</sup> − "
                                               "A2·(HSW − H*)<sup>B2</sup> + A3·HGW·HSW"),
@@ -216,10 +221,11 @@ void GroundwaterExchangeDialog::buildUi_()
     if (auto *label = qobject_cast<QLabel *>(stdForm->labelForField(egwtRow)))
         label->setBuddy(m_hstar);
     stdLay->addLayout(stdForm);
-    formLay->addWidget(stdGrp);
+    stdLay->addStretch(1);
+    tabs->addTab(stdGrp, tr("Lateral flow"));
 
     // ── Custom expressions ([GWF]) ──────────────────────────────────────────
-    auto *gwfGrp = new QGroupBox(tr("Custom expressions ([GWF])"), m_form);
+    auto *gwfGrp = new QWidget(tabs);
     auto *gwfLay = new QVBoxLayout(gwfGrp);
 
     auto addRow = [this, gwfGrp, gwfLay](const QString &title, const QString &note,
@@ -275,7 +281,8 @@ void GroundwaterExchangeDialog::buildUi_()
            &m_deepStatus);
     bindExpression_(m_lateral, m_lateralStatus, &m_lateralOk);
     bindExpression_(m_deep, m_deepStatus, &m_deepOk);
-    formLay->addWidget(gwfGrp);
+    gwfLay->addStretch(1);
+    tabs->addTab(gwfGrp, tr("Custom expressions"));
     formLay->addStretch(1);
 
     outer->addWidget(OpenSWMM::Ui::wrapInScrollArea(m_form, this), 1);

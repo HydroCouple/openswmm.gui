@@ -66,7 +66,7 @@ these columns exactly as they do on model attributes, so "every conduit whose
 **Analysis → Summarize Results** opens the **Statistics Dashboard** over the
 active 1D results layer, and over the active 2D results layer when there is
 one. With neither it says so and stops — set one in the Analysis toolbar's
-**1D results:** selector, or run a simulation.
+**1D results** selector, or run a simulation.
 
 | Tab | Columns |
 |-----|---------|

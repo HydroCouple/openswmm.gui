@@ -125,7 +125,7 @@ void RuleSyntaxHighlighter::rebuildFormats_()
 {
     // Resolve palette colors. The fallback (when m_palette is default-
     // constructed) uses the QPalette::Active group's default roles.
-    const QColor highlight = m_palette.color(QPalette::Active, QPalette::Highlight);
+    const QColor accent = m_palette.color(QPalette::Active, QPalette::Accent);
     const QColor linkVisited = m_palette.color(QPalette::Active, QPalette::LinkVisited);
     const QColor link = m_palette.color(QPalette::Active, QPalette::Link);
     const QColor windowText = m_palette.color(QPalette::Active, QPalette::WindowText);
@@ -133,7 +133,7 @@ void RuleSyntaxHighlighter::rebuildFormats_()
     const QColor placeholder = m_palette.color(QPalette::Active, QPalette::PlaceholderText);
 
     m_fmtBlockKw = QTextCharFormat{};
-    m_fmtBlockKw.setForeground(highlight.isValid() ? highlight : QColor("#1565C0"));
+    m_fmtBlockKw.setForeground(accent.isValid() ? accent : QColor("#1565C0"));
     m_fmtBlockKw.setFontWeight(QFont::Bold);
 
     m_fmtObjectType = QTextCharFormat{};

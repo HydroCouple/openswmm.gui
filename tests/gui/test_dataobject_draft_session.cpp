@@ -1369,8 +1369,11 @@ private slots:
         DataObjectDraftSession *session = probe.edit(&host, probe.target); // the probed field
         QVERIFY(session);
         int changed = 0;
-        if (auto *tabs = dialog->findChild<QTabWidget *>(QStringLiteral("lidDraftFields"))) {
-            for (int i = 0; i < tabs->count(); ++i) { // the LID form: every tab
+        auto *tabs = dialog->findChild<QTabWidget *>(QStringLiteral("lidDraftFields"));
+        if (!tabs)
+            tabs = dialog->findChild<QTabWidget *>(QStringLiteral("aquiferInputTabs"));
+        if (tabs) {
+            for (int i = 0; i < tabs->count(); ++i) { // a tabbed form (LID, aquifer): every tab
                 tabs->setCurrentIndex(i);
                 changed += changeEveryField(dialog);
                 QCoreApplication::processEvents();

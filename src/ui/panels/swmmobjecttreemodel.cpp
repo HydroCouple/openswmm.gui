@@ -11,6 +11,8 @@
 
 #include "ui/panels/swmmobjecttreemodel.h"
 
+#include "ui/theme/iconfactory.h"
+
 #include <QDataStream>
 #include <QFont>
 #include <QIcon>
@@ -70,29 +72,29 @@ QIcon iconForCategory(SWMMModelLayer::Category c)
     using L = SWMMModelLayer;
     switch (c) {
     case L::CatJunctions:
-        return QIcon(QStringLiteral(":/swmmvis/Junction"));
+        return openswmmvis::ui::IconFactory::icon(QStringLiteral("Junction"));
     case L::CatOutfalls:
-        return QIcon(QStringLiteral(":/swmmvis/Outfall"));
+        return openswmmvis::ui::IconFactory::icon(QStringLiteral("Outfall"));
     case L::CatStorage:
-        return QIcon(QStringLiteral(":/swmmvis/Storage"));
+        return openswmmvis::ui::IconFactory::icon(QStringLiteral("Storage"));
     case L::CatDividers:
-        return QIcon(QStringLiteral(":/swmmvis/Divider"));
+        return openswmmvis::ui::IconFactory::icon(QStringLiteral("Divider"));
     case L::CatConduits:
-        return QIcon(QStringLiteral(":/swmmvis/Polyline"));
+        return openswmmvis::ui::IconFactory::icon(QStringLiteral("Polyline"));
     case L::CatPumps:
-        return QIcon(QStringLiteral(":/swmmvis/Pump"));
+        return openswmmvis::ui::IconFactory::icon(QStringLiteral("Pump"));
     case L::CatOrifices:
-        return QIcon(QStringLiteral(":/swmmvis/Orifice"));
+        return openswmmvis::ui::IconFactory::icon(QStringLiteral("Orifice"));
     case L::CatWeirs:
-        return QIcon(QStringLiteral(":/swmmvis/Weir"));
+        return openswmmvis::ui::IconFactory::icon(QStringLiteral("Weir"));
     case L::CatOutlets:
-        return QIcon(QStringLiteral(":/swmmvis/Outlet"));
+        return openswmmvis::ui::IconFactory::icon(QStringLiteral("Outlet"));
     case L::CatSubcatchments:
-        return QIcon(QStringLiteral(":/swmmvis/Subcatchment"));
+        return openswmmvis::ui::IconFactory::icon(QStringLiteral("Subcatchment"));
     case L::CatRainGages:
-        return QIcon(QStringLiteral(":/swmmvis/Rainfall"));
+        return openswmmvis::ui::IconFactory::icon(QStringLiteral("Rainfall"));
     default:
-        return QIcon(QStringLiteral(":/swmmvis/Layers"));
+        return openswmmvis::ui::IconFactory::icon(QStringLiteral("Layers"));
     }
 }
 
@@ -107,15 +109,15 @@ QIcon iconForObjectType(SWMMObjectRef::ObjectType t)
     using R = SWMMObjectRef;
     switch (t) {
     case R::Node:
-        return QIcon(QStringLiteral(":/swmmvis/Node"));
+        return openswmmvis::ui::IconFactory::icon(QStringLiteral("Node"));
     case R::Link:
-        return QIcon(QStringLiteral(":/swmmvis/Polyline"));
+        return openswmmvis::ui::IconFactory::icon(QStringLiteral("Polyline"));
     case R::Subcatchment:
-        return QIcon(QStringLiteral(":/swmmvis/Subcatchment"));
+        return openswmmvis::ui::IconFactory::icon(QStringLiteral("Subcatchment"));
     case R::RainGage:
-        return QIcon(QStringLiteral(":/swmmvis/Rainfall"));
+        return openswmmvis::ui::IconFactory::icon(QStringLiteral("Rainfall"));
     default:
-        return QIcon(QStringLiteral(":/swmmvis/Layers"));
+        return openswmmvis::ui::IconFactory::icon(QStringLiteral("Layers"));
     }
 }
 
@@ -202,7 +204,7 @@ const char *dataCategoryLabel(SWMMModelLayer::DataCategory c)
  */
 QIcon iconForDataCategory(SWMMModelLayer::DataCategory /*c*/)
 {
-    return QIcon(QStringLiteral(":/swmmvis/Layers"));
+    return openswmmvis::ui::IconFactory::icon(QStringLiteral("Layers"));
 }
 
 /*! Map a DataCategory to its selection-bus object-type.

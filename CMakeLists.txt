@@ -858,6 +858,7 @@ set(
         # Review A-01: accessibility interfaces for custom-drawn widgets.
         include/ui/accessibility/customaccessible.h
         include/ui/theme/iconfactory.h
+        include/ui/theme/chromestyle.h
 
         # ── UI toolbars ──────────────────────────────────────────────────────
         include/ui/toolbars/compacttoolbarcontroller.h
@@ -870,6 +871,7 @@ set(
 
         # ── UI widgets ───────────────────────────────────────────────────────
         include/ui/widgets/commandpalette.h
+        include/ui/widgets/commandpalettelauncher.h
         include/ui/widgets/nodecouplingselector.h
         include/ui/widgets/commandpalettemodel.h
         include/ui/widgets/shortcuteditorwidget.h
@@ -914,6 +916,8 @@ set(
         include/ui/widgets/meshconstraintsourceswidget.h
         include/ui/widgets/meshconstraintpreviewwidget.h
         include/ui/widgets/corridorsourceswidget.h
+        # Interface modernization V6 — the Welcome tab's page (a view; SWMMVis feeds it).
+        include/ui/widgets/welcomepage.h
 
         # ── Dialogs ──────────────────────────────────────────────────────────
         # Shared confirm → convert → summary flow for node/link type changes.
@@ -1451,6 +1455,7 @@ set(
         src/controls/rulevalidator.cpp
         src/ui/models/rulelistmodel.cpp
         src/ui/widgets/commandpalette.cpp
+        src/ui/widgets/commandpalettelauncher.cpp
         src/ui/widgets/commandpalettemodel.cpp
         src/ui/widgets/shortcuteditorwidget.cpp
         src/ui/widgets/rulecodeeditor.cpp
@@ -1883,6 +1888,7 @@ set(
         src/ui/actionregistry.cpp
         src/ui/mdiworkspacechrome.cpp
         src/ui/theme/thememanager.cpp
+        src/ui/theme/chromestyle.cpp
         src/ui/theme/iconfactory.cpp
         src/ui/toolbars/compacttoolbarcontroller.cpp
         src/ui/toolbars/mesheditingtoolbar.cpp
@@ -1929,6 +1935,7 @@ set(
         src/ui/widgets/meshresolutionwidget.cpp
         src/ui/widgets/nodecouplingselector.cpp
         src/ui/widgets/corridorsourceswidget.cpp
+        src/ui/widgets/welcomepage.cpp
 
         # ── Forms ────────────────────────────────────────────────────────────
         forms/swmmvis.ui

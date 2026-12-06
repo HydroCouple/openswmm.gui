@@ -288,11 +288,16 @@ Leaving a field blank falls back to the default shown as its placeholder.
 
 ### Appearance
 
+The three theme modes are cards, each with a small preview of the window in that
+scheme (System shows light and dark side by side). Click anywhere on a card, or
+use its radio button, to choose it; the chosen card has an accent outline. The
+help text of **High contrast** and **Reduce motion** is shown under each picker.
+
 | Control | What it does |
 |---|---|
-| **System (follow OS appearance)** | Tracks the operating system's light/dark setting live |
-| **Light** | Always light |
-| **Dark** | Always dark |
+| **System** — *Follow OS appearance* | Tracks the operating system's light/dark setting live |
+| **Light** — *Paper and ink* | Always light |
+| **Dark** — *Deep navy* | Always dark |
 | **High contrast** | **Automatic** follows the operating system's increase-contrast setting; **On** or **Off** overrides it |
 | **Reduce motion** | **Automatic** follows the operating system's reduce-motion setting; **On** or **Off** overrides it |
 
@@ -316,7 +321,7 @@ Display**: *Increase contrast*, *Reduce motion*) and Windows (*High contrast*,
 and *Show animations in Windows* turned off). After changing them there, return
 to the application and it updates. On Linux, **Automatic** leaves both off.
 
-\fig{04_preferences_appearance.png, The Appearance page with the System; Light and Dark radio buttons}
+\fig{04_preferences_appearance.png, The Appearance page with the System; Light and Dark theme cards}
 
 ### Keyboard
 

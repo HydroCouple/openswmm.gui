@@ -198,7 +198,7 @@ volume; use the continuity report for that quantity.
 
 ## 5. Inspect a combined section and retain the project
 
-Select J1 and OUT1, then **Analysis → Plot Profile**. In **Display Options →
+Select J1 and OUT1, then **Analysis → Plot 1D Profile**. In **Display Options →
 Sources**, choose the matching 1D result and 2D layer. Enable the available
 surface overlay and inspect the legend to distinguish pipe HGL, ground and
 surface water. The outfall lies outside the mesh: an overlay should stop at

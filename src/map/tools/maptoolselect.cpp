@@ -31,6 +31,7 @@
 #include "core/unitsystem.h"
 #include "ui/widgets/attributepickermenu.h"
 #include "ui/dialogs/typeconversionflow.h"
+#include "ui/theme/iconfactory.h"
 
 #include <openswmm/engine/openswmm_subcatchments.h>
 #include <openswmm/engine/openswmm_infrastructure.h>
@@ -1532,7 +1533,7 @@ void OpenSWMMVisMapToolSelect::showContextMenu(const QPoint &pixel)
         if (editing) {
             const int n = editing->selectedFeatureIds().size();
             actDeleteFeat =
-                bgMenu.addAction(QIcon(QStringLiteral(":/swmmvis/Delete")),
+                bgMenu.addAction(openswmmvis::ui::IconFactory::icon(QStringLiteral("Delete")),
                                  QObject::tr("Delete %n selected feature(s)", nullptr, n));
             bgMenu.addSeparator();
         }
@@ -1541,7 +1542,7 @@ void OpenSWMMVisMapToolSelect::showContextMenu(const QPoint &pixel)
             openswmmvis::plot::UnitSystem::US, &bgMenu);
         if (sysMenu) {
             sysMenu->setTitle(QObject::tr("Plot System Variable…"));
-            sysMenu->setIcon(QIcon(QStringLiteral(":/swmmvis/Chart")));
+            sysMenu->setIcon(openswmmvis::ui::IconFactory::icon(QStringLiteral("Chart")));
             bgMenu.addMenu(sysMenu);
         }
         if (!sysMenu && !actDeleteFeat)
@@ -1564,15 +1565,15 @@ void OpenSWMMVisMapToolSelect::showContextMenu(const QPoint &pixel)
     // ref directly without going through `setSelectedElementNames`.
 
     QMenu menu(widget);
-    QAction *actZoom =
-        menu.addAction(QIcon(QStringLiteral(":/swmmvis/Extent")), QObject::tr("Zoom to Object"));
+    QAction *actZoom = menu.addAction(openswmmvis::ui::IconFactory::icon(QStringLiteral("Extent")),
+                                      QObject::tr("Zoom to Object"));
 
     // Rain gage — its "plot" is the shared Rainfall Visualization dialog,
     // opened focused on this gage (same funnel as the Object Browser's
     // context menu and the property editor's Plot Rainfall button).
     QAction *actRainViz = nullptr;
     if (ref.objectType == SWMMObjectRef::RainGage) {
-        actRainViz = menu.addAction(QIcon(QStringLiteral(":/swmmvis/Chart")),
+        actRainViz = menu.addAction(openswmmvis::ui::IconFactory::icon(QStringLiteral("Chart")),
                                     QObject::tr("Rainfall Visualization…"));
     }
 
@@ -1636,12 +1637,13 @@ void OpenSWMMVisMapToolSelect::showContextMenu(const QPoint &pixel)
                                                                             ref.name);
             if (plotSubmenu) {
                 plotSubmenu->setTitle(QObject::tr("Plot Time Series…"));
-                plotSubmenu->setIcon(QIcon(QStringLiteral(":/swmmvis/Chart")));
+                plotSubmenu->setIcon(openswmmvis::ui::IconFactory::icon(QStringLiteral("Chart")));
                 menu.addMenu(plotSubmenu);
             }
         } else {
-            QMenu *topPlot = menu.addMenu(QIcon(QStringLiteral(":/swmmvis/Chart")),
-                                          QObject::tr("Plot Time Series"));
+            QMenu *topPlot =
+                menu.addMenu(openswmmvis::ui::IconFactory::icon(QStringLiteral("Chart")),
+                             QObject::tr("Plot Time Series"));
             for (SWMMResultsLayer *r : resultsLayers) {
                 QMenu *attrMenu = openswmmvis::ui::AttributePickerMenu::createForObjectKind(
                     plotKind, openswmmvis::plot::UnitSystem::US, topPlot,

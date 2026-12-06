@@ -22,6 +22,7 @@
  * @license   GPL-3.0-or-later
  */
 
+#include <QIcon>
 #include <QList>
 #include <QObject>
 #include <QString>
@@ -155,6 +156,13 @@ public:
      */
     QToolBar *stripToolBar() const { return mStrip; }
 
+    /*! Icon shown before the label of every contextual tab (interface modernization V2b: the
+     *  6 px flag dot the host takes from contextualTabFlagIcon()). Applies to the contextual tabs
+     *  already added and to later ones; a null icon removes it.
+     * @param[in] icon Copied; drawn at the tab bar's 6 px icon size.
+     */
+    void setContextualTabIcon(const QIcon &icon);
+
     /*! Pin a toolbar before the tab-specific bars in the tools row below the tabs.
      * @param[in] toolbar Borrowed live toolbar; the main window adopts it on finalize().
      * @note Call once before finalize(). It remains visible independently of tab selection,
@@ -208,6 +216,7 @@ private:
     QToolBar *mPermanentBar = nullptr; ///< Leading tools-row toolbar, independent of tab visibility.
     QList<Tab> mTabs;
     QList<QToolBar *> mOwnRowBars;
+    QIcon mContextualIcon; ///< Marker before contextual tab labels (setContextualTabIcon).
     bool mFinalized = false;
     quint64 mVisibilityRevision = 0; ///< Prevent stale writes after synchronous tab changes.
 };

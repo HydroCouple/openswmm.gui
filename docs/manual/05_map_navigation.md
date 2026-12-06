@@ -19,8 +19,8 @@ menu, and get the map out of SWMMVis as an image or on paper.
 | **Map Image…** | **File** | — | — |
 | **Print** | **File** | — | `Ctrl+P` |
 
-The status bar carries the **Coordinates** readout, the **Map Scale** combo and
-the **Coordinate Reference System** button (see \ref manual_crs). Right-clicking
+The status bar carries the **Coordinates** readout, the **Scale** combo and
+the coordinate reference system button (see \ref manual_crs). Right-clicking
 the canvas opens a context menu that depends on what is under the cursor.
 
 \figtodo{05_canvas_overview.png, The map canvas with a basemap; the SWMM network and the status-bar readouts}
@@ -90,7 +90,7 @@ elevation is appended as a `Z:` value — converted into the model's vertical
 unit (`ft` or `m`), so it is directly comparable with node invert elevations —
 and is also painted next to the cursor on the canvas.
 
-The **Map Scale** combo shows the current scale as `1:N`. It is editable: pick
+The **Scale** combo shows the current scale as `1:N`. It is editable: pick
 one of the presets (1:100 through 1:25,000,000) or type a denominator and press
 `Return` to jump to exactly that scale, keeping the current center. The
 computation is DPI-aware (correct on Retina/HiDPI screens) and CRS-aware — a

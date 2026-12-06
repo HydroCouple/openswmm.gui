@@ -428,8 +428,12 @@ the stacking mode with `OPENSWMM_DIALOG_STACKING=qt` or `=native`.
 
 ### Reporting a bug
 
-Issues go to **https://github.com/HydroCouple/openswmm.engine/issues**, which
-is also the **Report an Issue** link on the Welcome page.
+Engine issues — wrong results, solver errors, input-file parsing — go to
+**https://github.com/HydroCouple/openswmm.engine/issues** (the Welcome page's
+**Report an Engine Issue** link). Issues with the application itself — windows,
+dialogs, the map, plots — go to **https://github.com/HydroCouple/openswmm.gui/issues**
+(**Report a GUI Issue**). For anything else, write to **support@hydrocouple.org**
+(**Email Support**).
 
 Include:
 

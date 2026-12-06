@@ -45,6 +45,12 @@ function(_swmmvis_gui_test_app_extras TARGET)
         else()
             target_sources(${TARGET} PRIVATE ${CMAKE_SOURCE_DIR}/src/platform/systemaccessibility.cpp)
         endif()
+        # Interface modernization V2: ThemeManager::apply() installs the chrome stylesheet.
+        if(NOT "${CMAKE_SOURCE_DIR}/src/ui/theme/chromestyle.cpp" IN_LIST ARGN)
+            target_sources(${TARGET} PRIVATE
+                ${CMAKE_SOURCE_DIR}/include/ui/theme/chromestyle.h
+                ${CMAKE_SOURCE_DIR}/src/ui/theme/chromestyle.cpp)
+        endif()
     endif()
     # G-01: the project window and the project file show the model's labels and backdrop; the
     # main window and the profile plot list and save its profiles.
@@ -3231,6 +3237,7 @@ swmmvis_link_full_app_deps(test_meshselectionjourney)
 # before saveToEngine; deletes disappear despite the engine-side row).
 add_swmmvis_gui_test(test_objectbrowser_tree_refresh
     test_objectbrowser_tree_refresh.cpp
+    ${CMAKE_SOURCE_DIR}/resources/swmmvis.qrc # real icons: themed-glyph check
     ${SWMMVIS_TEST_SOURCES}
     ${SWMMVIS_TEST_EXTRA_SOURCES}
 )
@@ -3628,6 +3635,7 @@ swmmvis_link_full_app_deps(test_meshcommands_vertex_edge)
 # selection change). First test to instantiate MeshEditingToolbar.
 add_swmmvis_gui_test(test_mesheditingtoolbar_bc
     test_mesheditingtoolbar_bc.cpp
+    ${CMAKE_SOURCE_DIR}/resources/swmmvis.qrc # real icons: themed-glyph check
     ${SWMMVIS_TEST_SOURCES}
     ${SWMMVIS_TEST_EXTRA_SOURCES}
 )
@@ -4175,6 +4183,7 @@ target_compile_definitions(test_raingagecoords PRIVATE
 # CSV), failed-file surfacing, basis switching, shared per-gage time axis.
 add_swmmvis_gui_test(test_rainfallvisualizationdialog
     test_rainfallvisualizationdialog.cpp
+    ${CMAKE_SOURCE_DIR}/resources/swmmvis.qrc # real icons: themed-glyph check
     ${SWMMVIS_TEST_SOURCES}
     ${SWMMVIS_TEST_EXTRA_SOURCES}
 )
@@ -4398,6 +4407,22 @@ add_swmmvis_gui_test(test_theme_manager
 add_swmmvis_gui_test(test_theme_contrast
     test_theme_contrast.cpp
 )
+# Interface modernization V2 — the token-generated chrome stylesheet: parses, holds only token
+# colors, light and dark differ, high contrast widens focus, ThemeManager installs it. Set
+# SWMMVIS_CHROME_GALLERY_OUTPUT to write a control gallery per scheme.
+add_swmmvis_gui_test(test_chrome_style
+    test_chrome_style.cpp
+    ${CMAKE_SOURCE_DIR}/include/ui/delegates/datetimedelegate.h
+    ${CMAKE_SOURCE_DIR}/src/ui/delegates/datetimedelegate.cpp
+    ${CMAKE_SOURCE_DIR}/include/ui/theme/thememanager.h
+    ${CMAKE_SOURCE_DIR}/src/ui/theme/thememanager.cpp
+    ${CMAKE_SOURCE_DIR}/include/ui/theme/chromestyle.h
+    ${CMAKE_SOURCE_DIR}/src/ui/theme/chromestyle.cpp
+    ${CMAKE_SOURCE_DIR}/include/ui/toolbars/ribbongroup.h
+    ${CMAKE_SOURCE_DIR}/src/ui/toolbars/ribbongroup.cpp
+    ${CMAKE_SOURCE_DIR}/include/ui/toolbars/ribbonsplitbutton.h
+    ${CMAKE_SOURCE_DIR}/src/ui/toolbars/ribbonsplitbutton.cpp
+)
 
 # Welcome-screen chrome — MDI backdrop tracks the theme and TabbedView
 # sub-windows stay maximized on activation. Self-contained: the chrome
@@ -4430,8 +4455,25 @@ add_swmmvis_gui_test(test_icon_factory
     ${CMAKE_SOURCE_DIR}/src/ui/theme/thememanager.cpp
     ${CMAKE_SOURCE_DIR}/src/ui/theme/iconfactory.cpp
     ${CMAKE_SOURCE_DIR}/resources/swmmvis.qrc
+    ${CMAKE_CURRENT_SOURCE_DIR}/data/icon_factory/icon_factory_test.qrc
 )
 target_link_libraries(test_icon_factory PRIVATE Qt6::Svg)
+
+# Interface modernization V6 — the Welcome tab's page (design spec section 5): a view fed through
+# setters that reports every request through a signal, by mouse and keyboard, and paints its cards
+# with the scheme's tokens. Its recent-file fixture is kept under tests/output for review.
+add_swmmvis_gui_test(test_welcomepage
+    test_welcomepage.cpp
+    ${CMAKE_SOURCE_DIR}/include/ui/widgets/welcomepage.h
+    ${CMAKE_SOURCE_DIR}/src/ui/widgets/welcomepage.cpp
+    ${CMAKE_SOURCE_DIR}/include/ui/theme/thememanager.h
+    ${CMAKE_SOURCE_DIR}/src/ui/theme/thememanager.cpp
+    ${CMAKE_SOURCE_DIR}/src/ui/theme/iconfactory.cpp
+    ${CMAKE_SOURCE_DIR}/resources/swmmvis.qrc
+)
+target_link_libraries(test_welcomepage PRIVATE Qt6::Svg)
+target_compile_definitions(test_welcomepage PRIVATE
+    WELCOMEPAGE_TEST_OUTPUT="${CMAKE_SOURCE_DIR}/tests/output/ui_modernization_2026-12-05/test_welcomepage")
 
 # UI redesign P4 — chrome-color lint: fails on new hex/named-color
 # stylesheets or QColor-literal palette writes in chrome code paths

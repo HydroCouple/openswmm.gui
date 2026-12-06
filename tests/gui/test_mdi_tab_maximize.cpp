@@ -209,6 +209,7 @@ private slots:
     void init();
     void backdropMatchesWindowSurface();
     void backdropFollowsThemeSwitch();
+    void documentTabsKeepTheirWidth();
     void welcomeIsMaximizedOnFirstShow();
     void welcomePaintsItsOwnBackground();
     void restoredModelCannotShowThroughTheWelcome();
@@ -240,6 +241,18 @@ void TestMdiTabMaximize::backdropMatchesWindowSurface()
     QCOMPARE(w.area->background().color(), qApp->palette().color(QPalette::Window));
     QCOMPARE(w.area->background().color(), lightColors().surfaceWindow);
     QVERIFY(w.area->background().isOpaque());
+}
+
+/** @brief Interface modernization V2b: document tabs are left-aligned at their own width, not
+ *  stretched across the area (spec §3, Document tabs). */
+void TestMdiTabMaximize::documentTabsKeepTheirWidth()
+{
+    Workspace w;
+    auto *tabBar = w.area->findChild<QTabBar *>();
+    QVERIFY(tabBar);
+    QVERIFY(tabBar->expanding()); // QTabBar's default
+    installMdiWorkspaceChrome(w.area);
+    QVERIFY(!tabBar->expanding());
 }
 
 /** @brief Verify the MDI backdrop follows dark and light theme changes after the window is shown. */

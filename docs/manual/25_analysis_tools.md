@@ -7,14 +7,14 @@ upstream and downstream pathways; and use a dedicated window for
 comparing every rain gage's record, per-cell time series picked straight off the
 2D mesh, and the sortable statistics dashboard.
 
-\fig{25_analysis_ribbon.png, The Analysis ribbon tab with the Report; Plots and Network Analysis groups}
+\fig{25_analysis_ribbon.png, The Analysis ribbon tab with the Report; Plots and Network groups}
 
 ## Where to find it
 
 | Tool | Menu | Ribbon | Needs |
 |------|------|--------|-------|
-| **Flow Balance Downstream / Upstream** | **Analysis** | **Analysis → Network Analysis** | A completed 1D output; choose the seed node on the map or by ID |
-| **Travel Time Downstream / Upstream** | **Analysis** | **Analysis → Network Analysis** | A completed 1D output; choose the seed node on the map or by ID |
+| **Flow Balance Downstream / Upstream** | **Analysis** | **Analysis → Network** | A completed 1D output; choose the seed node on the map or by ID |
+| **Travel Time Downstream / Upstream** | **Analysis** | **Analysis → Network** | A completed 1D output; choose the seed node on the map or by ID |
 | **Rainfall Visualization…** | **Analysis** | — | Rain gages in the model |
 | **Select 2D Cells** | **Model → Mesh → Select 2D Cells** | **Mesh 2D → Select → Cells** | A 2D mesh or 2D results layer |
 | Mesh **Select Vertex** / **Select Edge** | **Model → Mesh** | **Mesh 2D → Select → Vertices** / **Edges** | A mesh |

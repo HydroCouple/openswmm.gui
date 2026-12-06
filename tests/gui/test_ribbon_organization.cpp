@@ -44,6 +44,7 @@
 #include "ui/actionregistry.h"
 #include "ui/models/maptoolsmodel.h"
 #include "ui/toolbars/compacttoolbarcontroller.h"
+#include "ui/theme/iconfactory.h"
 #include "ui/toolbars/ribbongroup.h"
 #include "ui/toolbars/ribbonsplitbutton.h"
 #include "ui/widgets/playbackstrip.h"
@@ -62,6 +63,11 @@
 #include <QPointer>
 #include <QPushButton>
 #include <QComboBox>
+#include <QFontDatabase>
+#include <QStatusBar>
+#include <QLineEdit>
+#include <QLabel>
+#include <QCheckBox>
 #include <QDoubleSpinBox>
 #include <QTreeView>
 #include <QSet>
@@ -92,13 +98,9 @@ using openswmmvis::ui::RibbonSplitButton;
 namespace
 {
 
-/// Width budget for the tab-specific tools to keep all labels. Model carries the most commands.
-struct LabelledWidth {
-    const char *tab;
-    int window;
-};
-constexpr LabelledWidth kLabelledWidths[] = {
-    {"home", 1600}, {"features", 1600}, {"analysis", 1600}, {"model", 1760}};
+/// Window widths the ribbon is checked at (interface modernization plan, V3 step 1), widest first
+/// so every step is a fold, which the solver applies without the promotion dead band.
+constexpr int kRibbonCheckWidths[] = {2560, 1920, 1760, 1600, 1440, 1280, 1024};
 
 /** @brief Every command with a button face under @p host; split buttons count all members. */
 QList<QAction *> facesOf(const QWidget *host)
@@ -166,13 +168,33 @@ private slots:
         m_win = nullptr;
     }
 
-    /** @brief Six tabs; View and Animation are gone; Terrain, Mesh 2D and the playback strip
-     *  start hidden. */
+    /** @brief Seven tabs in the order Home · Model · Data · Terrain · Mesh 2D · Features ·
+     *  Analysis (Data Objects, Processes and Setup moved from Model to Data, D2-B); View and
+     *  Animation are gone; Terrain, Mesh 2D and the playback strip start hidden. */
     void tabsAreTheOrganizedSet()
     {
         const QStringList ids = m_controller->tabIds();
-        for (const char *id : {"home", "model", "terrain", "mesh2d", "features", "analysis"})
-            QVERIFY2(ids.contains(QLatin1String(id)), id);
+        int previousIndex = -1;
+        for (const char *id :
+             {"home", "model", "data", "terrain", "mesh2d", "features", "analysis"}) {
+            const int index = ids.indexOf(QLatin1String(id));
+            QVERIFY2(index > previousIndex, qPrintable(ids.join(QStringLiteral(" · "))));
+            previousIndex = index;
+        }
+        const auto captionsOf = [this](const char *id) {
+            QStringList captions;
+            for (QToolBar *bar : m_controller->toolbarsForTab(QLatin1String(id)))
+                for (auto *group : bar->findChildren<RibbonGroup *>(Qt::FindDirectChildrenOnly))
+                    captions << group->caption();
+            return captions;
+        };
+        QCOMPARE(captionsOf("model"), (QStringList{QStringLiteral("Edit"), QStringLiteral("Nodes"),
+                                                   QStringLiteral("Links"),
+                                                   QStringLiteral("Catchment"),
+                                                   QStringLiteral("2D Mesh")}));
+        QCOMPARE(captionsOf("data"),
+                 (QStringList{QStringLiteral("Data Objects"), QStringLiteral("Processes"),
+                              QStringLiteral("Setup")}));
         QVERIFY2(!ids.contains(QStringLiteral("view")), "the View tab is still mounted");
         QVERIFY2(!ids.contains(QStringLiteral("results")), "the Animation tab is still mounted");
         // No project is open, so none of the contextual tabs has content.
@@ -220,6 +242,104 @@ private slots:
             m_controller->setTabVisible(id, wasVisible);
         }
         m_controller->setCurrentTab(previous);
+    }
+
+    /** @brief Interface modernization V2b: Undo and Redo are 30 px faces with 18 px icons, the
+     *  palette's face is the "Search commands" field (commandPaletteLauncher), and the tabs of
+     *  tabified docks sit above the panel in every dock area (D7). */
+    void stripFacesAndDockTabsFollowTheSpec()
+    {
+        QStringList faces;
+        for (QToolButton *button : m_strip->findChildren<QToolButton *>()) {
+            QAction *action = button->defaultAction();
+            if (!action)
+                continue;
+            faces << action->objectName();
+            if (action->objectName() == QLatin1String("actionCommandPalette")) {
+                QCOMPARE(button->objectName(), QStringLiteral("commandPaletteLauncher"));
+                QVERIFY(button->sizeHint().width() >= 200);
+            } else {
+                QCOMPARE(button->iconSize(), QSize(18, 18));
+                QCOMPARE(button->minimumSize(), QSize(30, 30));
+                QCOMPARE(button->maximumSize(), QSize(30, 30));
+            }
+        }
+        QCOMPARE(faces.size(), 3);
+        // The host gives contextual tabs (Terrain, Mesh 2D) the flag dot; the others have none.
+        auto *tabs = m_win->findChild<QTabBar *>(QStringLiteral("compactToolbarTabBar"));
+        QVERIFY(tabs);
+        for (int i = 0; i < tabs->count(); ++i) {
+            const QString id = tabs->tabData(i).toString();
+            const bool contextual = id == QLatin1String("terrain") || id == QLatin1String("mesh2d");
+            QVERIFY2(tabs->tabIcon(i).isNull() != contextual, qPrintable(id));
+        }
+        for (const auto area : {Qt::LeftDockWidgetArea, Qt::RightDockWidgetArea,
+                                Qt::TopDockWidgetArea, Qt::BottomDockWidgetArea})
+            QCOMPARE(m_win->tabPosition(area), QTabWidget::North);
+    }
+
+    /** @brief Interface modernization V2c: the status bar's captions are the short ones of the mock
+     *  (Engine, Flow units, Offsets, Coordinates, Scale; the CRS chip has no caption but keeps its
+     *  accessible name), the combo boxes are chips, the offset switch is the token toggle (no image
+     *  sheet), the active offset side reads as the value, and coordinates use the fixed-width font. */
+    void statusBarFollowsTheSpec()
+    {
+        QStatusBar *bar = m_win->statusBar();
+        QStringList captions;
+        for (QLabel *label : bar->findChildren<QLabel *>())
+            captions << label->text();
+        for (const char *caption : {"Engine", "Flow units", "Offsets", "Coordinates", "Scale"})
+            QVERIFY2(captions.contains(QLatin1String(caption)),
+                     qPrintable(captions.join(QStringLiteral(" | "))));
+        for (const QString &caption : captions)
+            QVERIFY2(!caption.endsWith(QLatin1Char(':')), qPrintable(caption));
+        QVERIFY(!captions.contains(QStringLiteral("Coordinate Reference System")));
+
+        auto *crs = bar->findChild<QToolButton *>(QStringLiteral("statusBarCrsButton"));
+        QVERIFY(crs);
+        QVERIFY(!crs->accessibleName().isEmpty());
+        QVERIFY(!crs->toolTip().isEmpty());
+
+        for (QComboBox *combo : bar->findChildren<QComboBox *>())
+            QVERIFY2(combo->property("chromeChip").toBool(), qPrintable(combo->accessibleName()));
+        QCheckBox *offsets = bar->findChild<QCheckBox *>();
+        QVERIFY(offsets);
+        QVERIFY(offsets->property("chromeToggle").toBool());
+        QVERIFY(offsets->styleSheet().isEmpty());
+
+        int values = 0;
+        for (QLabel *label : bar->findChildren<QLabel *>())
+            if (label->property("chromeValue").toBool())
+                ++values;
+        QCOMPARE(values, 1); // Depth or Elevation, whichever the switch names
+
+
+        QLineEdit *coordinates = nullptr;
+        for (QLineEdit *edit : bar->findChildren<QLineEdit *>())
+            if (edit->accessibleName() == QLatin1String("Cursor coordinates"))
+                coordinates = edit;
+        QVERIFY(coordinates);
+        coordinates->ensurePolished();
+        // The platform's fixed-width font (offscreen resolves it to an alias that QFontInfo cannot
+        // report as fixed pitch, so compare the family the platform names).
+        QCOMPARE(coordinates->font().family(),
+                 QFontDatabase::systemFont(QFontDatabase::FixedFont).family());
+        // On the bar the field has no box, so spare width would read as a gap before "Scale";
+        // the widgets stay packed to the right as in the mock.
+        QVERIFY(!(coordinates->sizePolicy().expandingDirections() & Qt::Horizontal));
+
+        // One rule between groups: no two shown separators side by side (the progress bar's
+        // separator hides with the idle bar). Children are in the order they were added.
+        bool previousWasRule = false;
+        for (QObject *child : bar->children()) {
+            auto *widget = qobject_cast<QWidget *>(child);
+            if (!widget || widget->isHidden())
+                continue;
+            auto *frame = qobject_cast<QFrame *>(widget);
+            const bool rule = frame && frame->frameShape() == QFrame::VLine;
+            QVERIFY2(!(rule && previousWasRule), "two separators side by side");
+            previousWasRule = rule;
+        }
     }
 
     /** @brief The Map tools core holds the navigation and selection tools; each tab's extra tools
@@ -369,7 +489,8 @@ private slots:
         QVERIFY2(unreachable.isEmpty(), qPrintable(unreachable.join(QStringLiteral(", "))));
     }
 
-    /** @brief Stack columns hold at most three rows and fit under the group caption. */
+    /** @brief Stack columns hold at most two rows and fit the 72 px content row above the group
+     *  caption (design spec, Ribbon row). */
     void stacksFitTheRowBudget()
     {
         int columns = 0;
@@ -381,9 +502,9 @@ private slots:
                          QStringLiteral("ribbonStackColumn"))) {
                     ++columns;
                     const int rows = column->findChildren<QToolButton *>().size();
-                    QVERIFY2(rows >= 1 && rows <= 3,
+                    QVERIFY2(rows >= 1 && rows <= 2,
                              qPrintable(QStringLiteral("%1: %2 rows").arg(id).arg(rows)));
-                    QVERIFY2(column->sizeHint().height() <= kRibbonRowHeight - 22,
+                    QVERIFY2(column->sizeHint().height() <= 72,
                              qPrintable(QStringLiteral("%1: stack %2 px over budget")
                                             .arg(id)
                                             .arg(column->sizeHint().height())));
@@ -393,41 +514,161 @@ private slots:
         QVERIFY2(columns > 0, "no stack columns were mounted");
     }
 
-    /** @brief Keep labels at the existing tab-specific width budgets.
-     * Set RIBBON_WIDTH_DEBUG for per-group widths. */
-    void labelsRenderAtCommonWindowWidth()
+    /** @brief Interface modernization V3 (directions 2 and 3, D3): at every window width from
+     *  1024 to 2560 px, on every tab, no visible ribbon button is icon-only (the bar's overflow
+     *  chevron included); a group that does not fit folds into one labeled face whose menu lists
+     *  every command of the group with its text; Run and Selection never fold, Import folds before
+     *  any other Home group and Window next, and on the other tabs trailing groups fold first; the
+     *  row height never changes. Set RIBBON_WIDTH_DEBUG for per-group widths and modes. */
+    void everyRibbonFaceKeepsItsLabel()
     {
         m_win->show();
-        QStringList report;
-        QStringList iconOnly;
-        for (const auto &target : kLabelledWidths) {
-            const QString id = QLatin1String(target.tab);
-            const int windowWidth = target.window;
-            m_win->resize(windowWidth, 900);
+        const bool debug = qEnvironmentVariableIsSet("RIBBON_WIDTH_DEBUG");
+        const QString previous = m_controller->currentTab();
+        QStringList failures;
+        for (const QString &id : m_controller->tabIds()) {
+            const bool wasVisible = m_controller->isTabVisible(id);
+            m_controller->setTabVisible(id, true);
             m_controller->setCurrentTab(id);
-            QCoreApplication::processEvents();
-            QTest::qWait(50); // the compactor solves on a zero timer
-            int full = 0;
-            for (QToolBar *bar : m_controller->toolbarsForTab(id)) {
-                if (!bar)
-                    continue;
-                for (auto *group : bar->findChildren<RibbonGroup *>(Qt::FindDirectChildrenOnly)) {
-                    const auto widths = group->groupWidths();
-                    full += widths.full;
-                    if (group->mode() != openswmmvis::ui::RibbonMode::Full)
-                        iconOnly << QStringLiteral("%1/%2 at %3 px")
-                                        .arg(id, group->caption())
-                                        .arg(windowWidth);
-                    if (qEnvironmentVariableIsSet("RIBBON_WIDTH_DEBUG"))
-                        qInfo().noquote() << id << group->caption() << "full" << widths.full
-                                          << "compact" << widths.compact;
+            QHash<QToolBar *, int> barHeight;
+            for (const int width : kRibbonCheckWidths) {
+                m_win->resize(width, 900);
+                QCoreApplication::processEvents();
+                QTest::qWait(60); // the compactor solves on a zero timer
+                QStringList modes;
+                for (QToolBar *bar : m_controller->toolbarsForTab(id)) {
+                    if (!bar || !bar->isVisibleTo(m_win))
+                        continue;
+                    const QString where = QStringLiteral("%1 at %2 px (window %3)")
+                                              .arg(id)
+                                              .arg(width)
+                                              .arg(m_win->width());
+                    for (QToolButton *button : bar->findChildren<QToolButton *>()) {
+                        if (!button->isVisibleTo(m_win))
+                            continue;
+                        if (button->toolButtonStyle() == Qt::ToolButtonIconOnly ||
+                            button->text().isEmpty())
+                            failures << QStringLiteral("%1: icon-only '%2'")
+                                            .arg(where, button->objectName().isEmpty()
+                                                            ? button->toolTip()
+                                                            : button->objectName());
+                    }
+                    if (!barHeight.contains(bar))
+                        barHeight.insert(bar, bar->height());
+                    else if (barHeight.value(bar) != bar->height())
+                        failures << QStringLiteral("%1: row %2 px, was %3 px")
+                                        .arg(where)
+                                        .arg(bar->height())
+                                        .arg(barHeight.value(bar));
+
+                    // Groups in row order; switched-off contextual groups take no part.
+                    QList<RibbonGroup *> groups;
+                    for (QAction *slot : bar->actions())
+                        if (slot->isVisible())
+                            if (auto *group = qobject_cast<RibbonGroup *>(bar->widgetForAction(slot)))
+                                groups << group;
+                    bool otherHomeFold = false;
+                    for (int i = groups.size() - 1; i >= 0; --i) {
+                        RibbonGroup *group = groups.at(i);
+                        const bool folded = group->mode() == openswmmvis::ui::RibbonMode::Collapsed;
+                        const QString caption = group->caption();
+                        if (group->height() != kRibbonRowHeight)
+                            failures << QStringLiteral("%1: %2 is %3 px high")
+                                            .arg(where, caption)
+                                            .arg(group->height());
+                        if (folded) {
+                            QToolButton *face = nullptr;
+                            for (QToolButton *button : group->findChildren<QToolButton *>())
+                                if (button->isVisibleTo(m_win))
+                                    face = button;
+                            if (!face || face->text() != caption || !face->menu() ||
+                                face->menu()->actions() != group->groupActions())
+                                failures << QStringLiteral("%1: folded %2 does not list its "
+                                                           "commands")
+                                                .arg(where, caption);
+                            else
+                                for (QAction *action : face->menu()->actions())
+                                    if (action->text().isEmpty())
+                                        failures << QStringLiteral("%1: folded %2 lists an "
+                                                                   "unlabeled command")
+                                                        .arg(where, caption);
+                        }
+                        if (id == QLatin1String("home")) {
+                            if (folded && (caption == QLatin1String("Run") ||
+                                           caption == QLatin1String("Selection")))
+                                failures << QStringLiteral("%1: %2 folded").arg(where, caption);
+                            if (folded && caption != QLatin1String("Import"))
+                                otherHomeFold = true;
+                        } else if (folded) {
+                            // Trailing first: every foldable group after a folded one is folded.
+                            for (int j = i + 1; j < groups.size(); ++j)
+                                if (groups.at(j)->groupWidths().collapsible &&
+                                    groups.at(j)->mode() != openswmmvis::ui::RibbonMode::Collapsed)
+                                    failures << QStringLiteral("%1: %2 folded before %3")
+                                                    .arg(where, caption, groups.at(j)->caption());
+                        }
+                        modes.prepend(QStringLiteral("%1 %2 (%3/%4)")
+                                          .arg(caption, folded ? QStringLiteral("folded")
+                                                               : QStringLiteral("open"))
+                                          .arg(group->groupWidths().full)
+                                          .arg(group->groupWidths().collapsed));
+                    }
+                    if (id == QLatin1String("home")) {
+                        const auto modeOf = [&groups](const char *caption) {
+                            for (RibbonGroup *group : groups)
+                                if (group->caption() == QLatin1String(caption))
+                                    return group->mode();
+                            return openswmmvis::ui::RibbonMode::Full;
+                        };
+                        const bool anyFold =
+                            otherHomeFold ||
+                            modeOf("Import") == openswmmvis::ui::RibbonMode::Collapsed;
+                        if (anyFold && modeOf("Import") != openswmmvis::ui::RibbonMode::Collapsed)
+                            failures << QStringLiteral("%1: Import is open while another group "
+                                                       "folded")
+                                            .arg(where);
+                        const bool beyondWindow = [&] {
+                            for (RibbonGroup *group : groups)
+                                if (group->mode() == openswmmvis::ui::RibbonMode::Collapsed &&
+                                    group->caption() != QLatin1String("Import") &&
+                                    group->caption() != QLatin1String("Window"))
+                                    return true;
+                            return false;
+                        }();
+                        if (beyondWindow &&
+                            modeOf("Window") != openswmmvis::ui::RibbonMode::Collapsed)
+                            failures << QStringLiteral("%1: Window is open while a third group "
+                                                       "folded")
+                                            .arg(where);
+                    }
                 }
+                if (debug)
+                    qInfo().noquote() << "ribbon" << id << width << m_win->width() << "|"
+                                      << modes.join(QStringLiteral(" | "));
             }
-            report << QStringLiteral("%1 %2 px").arg(id).arg(full);
+            m_controller->setTabVisible(id, wasVisible);
         }
-        qInfo().noquote() << "labeled widths:" << report.join(QStringLiteral(", "));
-        QVERIFY2(iconOnly.isEmpty(), qPrintable(QStringLiteral("groups without labels: %1")
-                                                    .arg(iconOnly.join(QStringLiteral(", ")))));
+        m_controller->setCurrentTab(previous);
+        QVERIFY2(failures.isEmpty(), qPrintable(failures.join(QStringLiteral("\n"))));
+    }
+
+    /** @brief Analysis › Plots names the network profile "1D Profile" beside "2D Profile", and the
+     *  menu entry reads "Plot 1D Profile" (plan §4.4). */
+    void plotsFacesReadOneAndTwoDProfile()
+    {
+        auto *analysis = m_win->findChild<QToolBar *>(QStringLiteral("toolBarAnalysis"));
+        QVERIFY(analysis);
+        QStringList faces;
+        for (QToolButton *button : analysis->findChildren<QToolButton *>()) {
+            QAction *action = button->defaultAction();
+            if (action && (action->objectName() == QLatin1String("actionPlotProfile") ||
+                           action->objectName() == QLatin1String("actionPlotProfile2D")))
+                faces << button->text();
+        }
+        QCOMPARE(faces, (QStringList{QStringLiteral("1D Profile"), QStringLiteral("2D Profile")}));
+        auto *profile = m_win->findChild<QAction *>(QStringLiteral("actionPlotProfile"));
+        QVERIFY(profile);
+        QCOMPARE(profile->text(), QStringLiteral("&Plot 1D Profile"));
     }
 
     /** @brief The Panels button opens the View → Panels menu, the home of every dock toggle. */
@@ -444,6 +685,33 @@ private slots:
         QVERIFY2(panels, "no Panels button on the Home tab");
         QCOMPARE(panels->defaultAction()->menu(), menu);
         QCOMPARE(panels->popupMode(), QToolButton::InstantPopup);
+    }
+
+    /** @brief Folded, Home's Import group shows the import glyph (the design mock), not the
+     *  icon of its first command (SWMM Output). */
+    void foldedImportShowsTheImportGlyph()
+    {
+        auto *home = m_win->findChild<QToolBar *>(QStringLiteral("toolBarHome"));
+        QVERIFY(home);
+        RibbonGroup *import = nullptr;
+        for (auto *group : home->findChildren<RibbonGroup *>(Qt::FindDirectChildrenOnly))
+            if (group->caption() == QLatin1String("Import"))
+                import = group;
+        QVERIFY2(import, "no Import group on the Home tab");
+        const openswmmvis::ui::RibbonMode before = import->mode();
+        import->setMode(openswmmvis::ui::RibbonMode::Collapsed);
+        QToolButton *folded = nullptr;
+        for (QToolButton *button : import->findChildren<QToolButton *>())
+            if (button->menu() && button->menu()->actions() == import->groupActions())
+                folded = button;
+        QVERIFY2(folded, "the Import group has no folded face");
+        const QImage expected = openswmmvis::ui::IconFactory::icon(QStringLiteral("ImportData"))
+                                    .pixmap(26, 26)
+                                    .toImage();
+        const QImage shown = folded->icon().pixmap(26, 26).toImage();
+        import->setMode(before);
+        QVERIFY(!expected.isNull());
+        QVERIFY2(shown == expected, "the folded Import face does not show the import glyph");
     }
 
     /** @brief The Mesh 2D process labels follow the active project's options: the

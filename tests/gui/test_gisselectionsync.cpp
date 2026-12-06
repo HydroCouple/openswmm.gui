@@ -37,6 +37,8 @@
 #include "mesh/meshresult.h"
 #include "ui/dialogs/profilepathpickerdialog.h"
 #include "ui/dialogs/sublayerselectiondialog.h"
+#include "ui/theme/thememanager.h"
+#include "ui/theme/themetokens.h"
 
 #include <gdal_priv.h>
 #include <ogrsf_frmts.h>
@@ -49,6 +51,7 @@
 #include <QFile>
 #include <QHeaderView>
 #include <QLineEdit>
+#include <QPushButton>
 #include <QRadioButton>
 #include <QTableWidget>
 #include <QSignalSpy>
@@ -364,6 +367,60 @@ private slots:
         QVERIFY(!rig.sel.selection().contains(excluded));
         view->sortByColumn(0, Qt::DescendingOrder);
         QCOMPARE(rig.sel.selection(), validSelection);
+    }
+
+    /**
+     *
+     * @brief Interface modernization V2d (D8): the table's selected rows are the theme's soft
+     * selection, focused or not, and a query that fails to parse fills the query field with the
+     * theme's error fill.
+     *
+     */
+    void tableSelectionAndQueryErrorFollowTheTheme()
+    {
+        using namespace openswmmvis::ui;
+        ThemeManager::instance()->setMode(ThemeManager::Mode::Light);
+        const ThemeColors &c = ThemeManager::instance()->colors();
+        Rig rig;
+        AttributeTablePanel panel;
+        panel.setProject(nullptr, &rig.sel, &rig.canvas);
+        panel.showLayerSource(rig.layer);
+        auto *view = panel.findChild<QTableView *>();
+        auto *query = panel.findChild<QLineEdit *>("attributeQuery");
+        QVERIFY(query && view);
+        for (const auto group : {QPalette::Active, QPalette::Inactive}) {
+            QCOMPARE(view->palette().color(group, QPalette::Highlight), c.selectionFill);
+            QCOMPARE(view->palette().color(group, QPalette::HighlightedText), c.selectionText);
+        }
+        query->setText("NOT MissingColumn = 1");
+        QVERIFY(QMetaObject::invokeMethod(&panel, "onQueryApplyClicked"));
+        QVERIFY2(query->styleSheet().contains(c.bannerErrorBg.name()),
+                 qPrintable(query->styleSheet()));
+        ThemeManager::instance()->setMode(ThemeManager::Mode::System);
+    }
+
+    /**
+     *
+     * @brief Interface modernization spec §3, Attribute table: Apply is the primary button, rows
+     * are 24 high and ruled by a hairline below each row rather than a full grid.
+     *
+     */
+    void tableFollowsTheSpec()
+    {
+        Rig rig;
+        AttributeTablePanel panel;
+        panel.setProject(nullptr, &rig.sel, &rig.canvas);
+        panel.showLayerSource(rig.layer);
+        auto *view = panel.findChild<QTableView *>(QStringLiteral("attributeTableView"));
+        QVERIFY(view);
+        QVERIFY(!view->showGrid());
+        QCOMPARE(view->verticalHeader()->defaultSectionSize(), 24);
+        QPushButton *apply = nullptr;
+        for (auto *button : panel.findChildren<QPushButton *>())
+            if (button->text() == QLatin1String("Apply"))
+                apply = button;
+        QVERIFY(apply);
+        QVERIFY(apply->property("chromePrimary").toBool());
     }
 
     /**

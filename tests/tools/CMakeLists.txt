@@ -30,6 +30,9 @@ add_executable(profile_attribute_tracks_verify
     ${CMAKE_SOURCE_DIR}/src/plot/numberformat.cpp
     ${CMAKE_SOURCE_DIR}/src/plot/swmmoutrunlayer_codes.cpp
     ${CMAKE_SOURCE_DIR}/src/ui/theme/thememanager.cpp
+    # Interface modernization V2: ThemeManager installs the chrome stylesheet.
+    ${CMAKE_SOURCE_DIR}/src/ui/theme/chromestyle.cpp
+    ${CMAKE_SOURCE_DIR}/include/ui/theme/chromestyle.h
     # ProfilePlotOptions reads its axis number-format defaults from prefs;
     # PreferencesManager's custom ramp persistence pulls in RasterColorRamp.
     ${CMAKE_SOURCE_DIR}/src/core/preferencesmanager.cpp

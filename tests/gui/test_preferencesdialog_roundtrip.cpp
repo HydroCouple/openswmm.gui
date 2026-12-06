@@ -35,6 +35,7 @@
 
 #include "ui/theme/reducedmotion.h"
 #include "ui/theme/thememanager.h"
+#include "ui/theme/themetokens.h"
 #include "core/preferencesmanager.h"
 #include "ui/dialogs/preferencesdialog.h"
 #include "ui/dialogs/simoptions/performancepage.h"
@@ -47,11 +48,13 @@
 #include <QComboBox>
 #include <QDoubleSpinBox>
 #include <QGroupBox>
+#include <QImage>
 #include <QLabel>
 #include <QStandardItemModel>
 #include <QListWidget>
 #include <QMap>
 #include <QObject>
+#include <QRadioButton>
 #include <QScrollArea>
 #include <QScrollBar>
 #include <QSettings>
@@ -60,6 +63,7 @@
 #include <QString>
 #include <QStringList>
 #include <QTabWidget>
+#include <QTreeView>
 #include <QTreeWidget>
 #include <QTest>
 #include <QVariant>
@@ -128,6 +132,8 @@ private slots:
     void noScrollAt1280x800();
     void meshDefaultsShareIndependentControls();
     void accessibilityChoicesPersistAndApplyLive();
+    void themeChoicesAreCards();
+    void selectionPensTreeKeepsItsGroupRow();
     void gpuDeviceIsAComputerPreferenceTheEngineFollows();
 };
 
@@ -398,6 +404,102 @@ void TestPreferencesDialogRoundtrip::accessibilityChoicesPersistAndApplyLive()
     choose(reopened, QStringLiteral("Automatic"));
     QVERIFY(!theme->highContrast());
     QVERIFY(!openswmmvis::ui::motionReduced());
+}
+
+/**
+ * @brief Interface modernization V6 (design spec section 4): Appearance shows the three theme
+ *   choices as cards, a miniature window over the choice and its subtitle. Exactly one is chosen;
+ *   a click anywhere on a card chooses it; the chosen card has a 2 px accent outline and the
+ *   others a 1 px hairline; Apply saves the choice. The High contrast and Reduce motion help is
+ *   shown under their combo boxes. The test returns the theme to System.
+ */
+void TestPreferencesDialogRoundtrip::themeChoicesAreCards()
+{
+    using openswmmvis::ui::ThemeManager;
+    PreferencesManager::instance()->setAppearanceMode(QStringLiteral("System"));
+    ThemeManager::instance()->setMode(ThemeManager::Mode::System);
+    PreferencesDialog dialog(nullptr);
+    dialog.openAtCategory(QStringLiteral("Appearance"));
+    dialog.resize(1100, 760);
+    dialog.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&dialog));
+
+    const QList<QWidget *> cards =
+        dialog.findChildren<QWidget *>(QStringLiteral("appearanceThemeCard"));
+    QCOMPARE(cards.size(), 3);
+    QStringList titles;
+    int chosen = 0;
+    for (QWidget *card : cards) {
+        auto *radio = card->findChild<QRadioButton *>();
+        QVERIFY(radio);
+        titles << radio->text();
+        chosen += radio->isChecked() ? 1 : 0;
+    }
+    QCOMPARE(titles, (QStringList{QStringLiteral("&System"), QStringLiteral("&Light"),
+                                  QStringLiteral("&Dark")}));
+    QCOMPARE(chosen, 1);
+    QVERIFY(cards[0]->findChild<QRadioButton *>()->isChecked());
+
+    // A click on the miniature window, away from the radio, chooses the card.
+    QTest::mouseClick(cards[2], Qt::LeftButton, {}, QPoint(cards[2]->width() / 2, 24));
+    QVERIFY(cards[2]->findChild<QRadioButton *>()->isChecked());
+    QVERIFY(!cards[0]->findChild<QRadioButton *>()->isChecked());
+
+    const openswmmvis::ui::ThemeColors &c = ThemeManager::instance()->colors();
+    const QImage picked = cards[2]->grab().toImage();
+    const QImage other = cards[1]->grab().toImage();
+    const int y = picked.height() / 2;
+    QCOMPARE(picked.pixelColor(0, y).name(), c.accent.name());
+    QCOMPARE(picked.pixelColor(1, y).name(), c.accent.name());
+    QCOMPARE(other.pixelColor(0, y).name(), c.border.name());
+    QCOMPARE(other.pixelColor(1, y).name(), c.surfaceRaised.name());
+
+    for (const char *name : {"highContrast", "reduceMotion"}) {
+        auto *combo =
+            dialog.findChild<QComboBox *>(QStringLiteral("%1Combo").arg(QLatin1String(name)));
+        auto *help = dialog.findChild<QLabel *>(QStringLiteral("%1Help").arg(QLatin1String(name)));
+        QVERIFY(combo && help);
+        QVERIFY(help->isVisible());
+        QCOMPARE(help->text(), combo->toolTip());
+    }
+
+    QVERIFY(QMetaObject::invokeMethod(&dialog, "onApply", Qt::DirectConnection));
+    QCOMPARE(PreferencesManager::instance()->appearanceMode(), QStringLiteral("Dark"));
+    PreferencesManager::instance()->setAppearanceMode(QStringLiteral("System"));
+    ThemeManager::instance()->setMode(ThemeManager::Mode::System);
+}
+
+/**
+ * @brief Interface modernization V7 (found in the figure recapture): on Preferences → Selection the
+ *   pens tree draws its group row in the model's own colors (QPropertyModel's class row is light
+ *   text on gray, so without them the label vanishes into the row), in light and dark. The test
+ *   returns the theme to System.
+ */
+void TestPreferencesDialogRoundtrip::selectionPensTreeKeepsItsGroupRow()
+{
+    using openswmmvis::ui::ThemeManager;
+    for (const auto mode : {ThemeManager::Mode::Light, ThemeManager::Mode::Dark}) {
+        ThemeManager::instance()->setMode(mode);
+        PreferencesDialog dialog(nullptr);
+        dialog.openAtCategory(QStringLiteral("Selection"));
+        dialog.resize(1100, 760);
+        dialog.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&dialog));
+
+        QTreeView *tree = nullptr;
+        for (auto *box : dialog.findChildren<QGroupBox *>())
+            if (box->title() == QStringLiteral("Selection Pens && Fills"))
+                tree = box->findChild<QTreeView *>();
+        QVERIFY(tree && tree->isVisible());
+
+        const QModelIndex group = tree->model()->index(0, 1);
+        const QColor fill = qvariant_cast<QColor>(group.data(Qt::BackgroundRole));
+        QVERIFY(fill.isValid());
+        const QImage image = tree->viewport()->grab().toImage();
+        const QPoint at = tree->visualRect(group).center() * image.devicePixelRatio();
+        QCOMPARE(image.pixelColor(at).name(), fill.name());
+    }
+    ThemeManager::instance()->setMode(ThemeManager::Mode::System);
 }
 
 /**

@@ -57,6 +57,7 @@ QPalette darkPalette()
     p.setColor(QPalette::Text, QColor(0xe0, 0xe0, 0xe0));
     p.setColor(QPalette::WindowText, QColor(0xe0, 0xe0, 0xe0));
     p.setColor(QPalette::Highlight, QColor(0x3d, 0x8b, 0xfd));
+    p.setColor(QPalette::Accent, QColor(0x3d, 0x8b, 0xfd)); // the diagrams read Accent
     p.setColor(QPalette::Mid, QColor(0x6a, 0x6a, 0x6a));
     p.setColor(QPalette::Dark, QColor(0x9a, 0x9a, 0x9a));
     p.setColor(QPalette::Midlight, QColor(0x4a, 0x4a, 0x4a));

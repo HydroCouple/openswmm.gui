@@ -349,7 +349,7 @@ void PlaybackStrip::applyTheme()
                                  " border-top: 1px solid %2; padding: 0px 10px; spacing: 6px; }"
                                  "QToolBar#playbackStrip::separator { background: %2; width: 1px;"
                                  " margin: 12px 4px; }")
-                      .arg(c.surfaceWindow.name(), c.border.name()));
+                      .arg(c.surfaceRaised.name(), c.border.name()));
     update();
 }
 

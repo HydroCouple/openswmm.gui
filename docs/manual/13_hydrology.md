@@ -13,8 +13,8 @@ and groundwater exchange, and set up unit hydrographs for RDII.
 | Rain gage | **Model → Add Rain Gauge** (ribbon **Model ▸ Rain Gages**) places one on the map |
 | Assign rain gages | **Model → Assign Rain Gages…** (ribbon **Model ▸ Tools**) |
 | Subcatchment | **Model → Add Subcatchment** (ribbon **Model ▸ Subcatchments**) |
-| LID controls | **Model → Data Objects → LID Controls…** (ribbon **Model ▸ Data Objects ▸ LID Control**) |
-| Aquifers | **Model → Data Objects → Aquifers…** (ribbon **Model ▸ Data Objects ▸ Aquifer**) |
+| LID controls | **Model → Data Objects → LID Controls…** (ribbon **Data ▸ Data Objects ▸ LID Control**) |
+| Aquifers | **Model → Data Objects → Aquifers…** (ribbon **Data ▸ Data Objects ▸ Aquifer**) |
 | Snowpacks | **Model → Data Objects → Snowpacks…** — menu only; this one has no ribbon button |
 | Unit hydrographs | **Model → Data Objects → Unit Hydrographs…** — menu only |
 | Climate / snowmelt settings | **Model → Climate → …** (see \ref manual_climate) |
@@ -322,7 +322,7 @@ boundary. The mesh UEB energy ledger reports the energy change from cover/depth
 remapping separately. Mesh snow does not inherit subcatchment plowing or snow
 state.
 
-\fig{13_snowpack_editor.png, SP1 showing the classic four parameter groups in the earlier editor; snowmelt is disabled in this example}
+\fig{13_snowpack_editor.png, SP1 with its four parameter groups; snowmelt is disabled in this example}
 
 ### Frozen Ground editor
 
@@ -390,11 +390,11 @@ results file, where they can be mapped; cells that no row covers have no value.
 ### Aquifer editor
 
 **Model → Data Objects → Aquifers…** opens a three-pane editor: the aquifer list
-with **New** / **Delete**, a grouped form, and a live two-zone cross-section
-illustration whose callouts track the form and emphasize the field that has
-keyboard focus.
+with **New** / **Delete**, the aquifer's **Name** above one tab per input group,
+and a live two-zone cross-section illustration whose callouts track the fields
+and emphasize the field that has keyboard focus.
 
-| Group | Fields |
+| Tab | Fields |
 |---|---|
 | **Soil** | **Porosity**; **Wilting Point**; **Field Capacity**; **Unsaturated Zone Moisture** |
 | **Conductivity** | **Conductivity**; **Conductivity Slope**; **Tension Slope** |
@@ -404,7 +404,7 @@ keyboard focus.
 Units follow the project unit system (`ft`/`m`, `in/hr`/`mm/hr`). Soft-validation
 warnings — wilting point above field capacity, field capacity above porosity,
 initial moisture above porosity, water table below bottom elevation — appear
-under the form and in the illustration; they do not block editing. The spin-box
+under the tabs, whichever tab is open, and in the illustration; they do not block editing. The spin-box
 ranges are the engine's hard limits.
 
 All of this writes `[AQUIFERS]`. Assign an aquifer to a subcatchment on the
@@ -416,28 +416,34 @@ subcatchment from `[GROUNDWATER]`.
 ### Groundwater Exchange editor
 
 The subcatchment's **Groundwater** row (Properties panel or attribute table)
-shows a summary such as `AQ1 → J12 (custom)` and an **Edit…** button. The dialog
-is modeless and stays disabled until an aquifer is assigned.
+shows a summary such as `AQ1 → J12 (custom)` and an **Edit…** button. The
+modeless dialog edits the subcatchments selected when it opens; that scope stays
+fixed when the selection changes. Its fields sit on three tabs over one
+field/value table:
 
-| Group | Control | Writes |
+| Tab | Field | Writes |
 |---|---|---|
-| **Receiving node** | **Receiving Node** — the node that receives lateral groundwater flow | `[GROUNDWATER]` |
-| | **Surface Elevation** — ground surface for the subcatchment | `[GROUNDWATER]` |
-| **Standard lateral flow** | **A1 (GW coeff.)**; **B1 (GW expon.)**; **A2 (Surf. coeff.)**; **B2 (Surf. expon.)**; **A3 (interaction)**; **Fixed surface-water depth (Dsw)** (0 = the node's computed depth); **Threshold water-table elev. (Egwt)** with **Use receiving node invert** (`*` in the file; a typed value such as -99 is a literal elevation) | `[GROUNDWATER]` |
-| **Custom expressions ([GWF])** | **LATERAL** — *added to* the standard lateral flow | `[GWF]` |
+| **Connection** | **Aquifer** — shown only; assign it on the subcatchment's **Aquifer** property row | — |
+| | **Receiving node** — the node that receives lateral groundwater flow | `[GROUNDWATER]` |
+| | **Surface elevation** — ground surface for the subcatchment | `[GROUNDWATER]` |
+| **Lateral flow** | **A1** and **B1** (groundwater coefficient and exponent); **A2** and **B2** (surface-water coefficient and exponent); **A3** (interaction coefficient); **Dsw** (fixed surface-water depth; 0 = the node's computed depth); **Egwt** (threshold elevation; `*` = the receiving node's invert, while a typed value such as -99 is a literal elevation) | `[GROUNDWATER]` |
+| **Custom expressions** | **LATERAL** — *added to* the standard lateral flow | `[GWF]` |
 | | **DEEP** — *replaces* the standard deep percolation | `[GWF]` |
 
-The lateral-flow formula
-`Q_lat = A1·(HGW − H*)^B1 − A2·(HSW − H*)^B2 + A3·HGW·HSW` is shown above the
-coefficients for reference.
+Each completed field updates every captured subcatchment at once, as one Undo
+step; there is no Apply. A field whose subcatchments hold different values reads
+*Mixed*. The fields stay read-only until the subcatchments have an aquifer, and
+all but **Receiving node** also need a receiving node.
 
-Both expression editors highlight syntax, offer completion (type two characters
-or press **Ctrl+Space**) with a one-line description of each variable, and
-validate against the engine as you type. **Apply** stays disabled while an
-expression is invalid, and the offending column number is reported under the
-field. An **Insert variable ▾** button lists the vocabulary. The variable and
-function lists are read from the engine at construction, so the editor cannot
-drift from the grammar.
+The standard lateral flow is
+`Q_lat = A1·(HGW − H*)^B1 − A2·(HSW − H*)^B2 + A3·HGW·HSW`.
+
+**LATERAL** and **DEEP** open an expression editor in the cell. It highlights
+syntax, offers completion (type two characters or press **Ctrl+Space**) with a
+one-line description of each variable, and validates against the engine as you
+type. An expression the engine rejects is not written; the message under the
+table gives the column. The variable and function lists are read from the
+engine, so the editor cannot drift from the grammar.
 
 `[GWF]` expression vocabulary (case-insensitive):
 
@@ -466,7 +472,7 @@ listing the subcatchments that discharge groundwater to it (`from S1, S3`); its
 **Edit…** button opens this same dialog for the chosen subcatchment. Deleting
 such a node warns that those subcatchments lose their receiving node.
 
-\fig{13_groundwater_exchange.png, The Groundwater Exchange dialog with a validated LATERAL expression}
+\fig{13_groundwater_exchange.png, The Groundwater Exchange dialog for S1 on its Connection tab: aquifer AQ1; receiving node J1; surface elevation 112 ft}
 
 
 ### Unit hydrographs and RDII
@@ -542,8 +548,8 @@ or seasonal recovery.
   a later run removes the ones no longer referenced.
 - **Gages with no map location are skipped** by both assignment methods. Place
   them on the map first; the dialog reports how many were excluded.
-- **The Groundwater Exchange dialog is gated on the aquifer.** If the form is
-  disabled, set the subcatchment's **Aquifer** row first.
+- **The Groundwater Exchange dialog is gated on the aquifer.** If its fields
+  are read-only, set the subcatchment's **Aquifer** row first.
 - **Modified Horton / Modified Green-Ampt reuse their base model's parameter
   rows.** The row labels do not change; only the model code does.
 - **A snowpack must be assigned to act.** Use the subcatchment's **Snow Pack**

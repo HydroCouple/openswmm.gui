@@ -32,6 +32,7 @@
 #include "ui/panels/meshattributetablemodel.h"
 #include "ui/panels/propertiespanel.h"
 #include "ui/toolbars/mesheditingtoolbar.h"
+#include "ui/theme/thememanager.h"
 #include "ui/toolbars/ribbongroup.h"
 
 #include <QAbstractSpinBox>
@@ -43,6 +44,7 @@
 #include <QDir>
 #include <QDoubleSpinBox>
 #include <QFile>
+#include <QImage>
 #include <QLineEdit>
 #include <QPushButton>
 #include <QTest>
@@ -675,6 +677,28 @@ private slots:
         QCOMPARE(rig.tb.currentProcess(), MeshEditingToolbar::Process::Groundwater);
         QCOMPARE(picker->currentData().toInt(), int(MeshEditingToolbar::Process::Groundwater));
         QVERIFY(shown(groupOf(gwAction)));
+    }
+
+    /*! V5 step 4: the tab's own command icons are themed glyphs, so the
+     *  toolbar reads right before (and without) the main window's catalog
+     *  sweep; a raw resource icon keeps the light-scheme gray on dark. */
+    void commandIconsFollowTheTheme()
+    {
+        MeshEditingToolbar tb{QStringLiteral("t")};
+        auto *theme = openswmmvis::ui::ThemeManager::instance();
+        for (const char *name :
+             {"actionMeshAutoCouple", "actionMeshRemap", "actionPick2DCells",
+              "actionMeshSelectEdge", "actionMeshSelectVertex", "actionMeshClearSelection",
+              "actionMeshEditInTable", "actionMeshReviewOwnership"}) {
+            auto *action = tb.findChild<QAction *>(QString::fromLatin1(name));
+            QVERIFY2(action && !action->icon().isNull(), name);
+            theme->setMode(openswmmvis::ui::ThemeManager::Mode::Light);
+            const QImage light = action->icon().pixmap(16, 16).toImage();
+            theme->setMode(openswmmvis::ui::ThemeManager::Mode::Dark);
+            const QImage dark = action->icon().pixmap(16, 16).toImage();
+            QVERIFY2(light != dark, name);
+        }
+        theme->setMode(openswmmvis::ui::ThemeManager::Mode::System);
     }
 };
 

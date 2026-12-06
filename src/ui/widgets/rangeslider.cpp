@@ -167,7 +167,7 @@ void RangeSliderWidget::paintEvent(QPaintEvent * /*e*/)
     const int xLo = normToPixel(m_lo);
     const int xHi = normToPixel(m_hi);
     const QRect selRect(xLo, trackY, std::max(0, xHi - xLo), kTrackHeight);
-    p.setBrush(pal.color(QPalette::Highlight));
+    p.setBrush(pal.color(QPalette::Accent));
     p.drawRoundedRect(selRect, 3, 3);
 
     // Thumbs (rounded rectangles).

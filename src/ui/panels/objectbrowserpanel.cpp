@@ -17,6 +17,7 @@
 #include "map/mapcanvas.h"
 #include "map/mapextent.h"
 #include "map/mapundostack.h"
+#include "ui/theme/iconfactory.h"
 
 #include <cmath>
 
@@ -296,8 +297,8 @@ void ObjectBrowserPanel::onContextMenuRequested(const QPoint &pos)
             // launchAddNewEditor). For categories without a complex
             // editor yet, the action is disabled with a tooltip naming
             // the future slice. NewDataObjectDialog has been removed.
-            QAction *actAdd =
-                dmenu.addAction(QIcon(QStringLiteral(":/swmmvis/Layers")), tr("Add New…"));
+            QAction *actAdd = dmenu.addAction(
+                openswmmvis::ui::IconFactory::icon(QStringLiteral("Layers")), tr("Add New…"));
             if (!hasComplexEditor(dc)) {
                 actAdd->setEnabled(false);
                 actAdd->setToolTip(gapTooltipFor(dc));
@@ -325,7 +326,8 @@ void ObjectBrowserPanel::onContextMenuRequested(const QPoint &pos)
         // routes to the Properties panel, so it was dropped — feedback C6.)
         const auto &editorReg = ComprehensiveEditorRegistry::instance();
         const bool hasEditor = editorReg.hasEditor(dc);
-        QAction *actEdit = dmenu.addAction(QIcon(QStringLiteral(":/swmmvis/Layers")), tr("Edit…"));
+        QAction *actEdit = dmenu.addAction(
+            openswmmvis::ui::IconFactory::icon(QStringLiteral("Layers")), tr("Edit…"));
         actEdit->setEnabled(hasEditor);
         if (!hasEditor) {
             actEdit->setToolTip(editorReg.gapTooltip(dc));
@@ -472,11 +474,11 @@ void ObjectBrowserPanel::onContextMenuRequested(const QPoint &pos)
     if (ref.objectType == SWMMObjectRef::Node || ref.objectType == SWMMObjectRef::Link ||
         ref.objectType == SWMMObjectRef::Subcatchment) {
         if (resultsLayers.size() <= 1) {
-            actPlot =
-                menu.addAction(QIcon(QStringLiteral(":/swmmvis/Chart")), tr("Plot Time Series…"));
+            actPlot = menu.addAction(openswmmvis::ui::IconFactory::icon(QStringLiteral("Chart")),
+                                     tr("Plot Time Series…"));
         } else {
-            QMenu *sub =
-                menu.addMenu(QIcon(QStringLiteral(":/swmmvis/Chart")), tr("Plot Time Series"));
+            QMenu *sub = menu.addMenu(openswmmvis::ui::IconFactory::icon(QStringLiteral("Chart")),
+                                      tr("Plot Time Series"));
             for (SWMMResultsLayer *r : resultsLayers) {
                 QAction *a = sub->addAction(r->name());
                 a->setData(QVariant::fromValue(static_cast<void *>(r)));
@@ -486,11 +488,11 @@ void ObjectBrowserPanel::onContextMenuRequested(const QPoint &pos)
     }
     QAction *actRainViz = nullptr;
     if (ref.objectType == SWMMObjectRef::RainGage) {
-        actRainViz =
-            menu.addAction(QIcon(QStringLiteral(":/swmmvis/Chart")), tr("Rainfall Visualization…"));
+        actRainViz = menu.addAction(openswmmvis::ui::IconFactory::icon(QStringLiteral("Chart")),
+                                    tr("Rainfall Visualization…"));
     }
-    QAction *actZoom =
-        menu.addAction(QIcon(QStringLiteral(":/swmmvis/Extent")), tr("Zoom to Object"));
+    QAction *actZoom = menu.addAction(openswmmvis::ui::IconFactory::icon(QStringLiteral("Extent")),
+                                      tr("Zoom to Object"));
     actZoom->setEnabled(!m_canvas.isNull());
     menu.addSeparator();
     QAction *actSort = menu.addAction(tr("Sort Category A→Z"));

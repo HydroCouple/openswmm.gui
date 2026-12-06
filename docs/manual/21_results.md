@@ -16,7 +16,7 @@ as an animation on a shared time cursor.
 | Load a `.out` | **File → Import → Open SWMM Output**; ribbon **Home → Import** |
 | Load a `.2d.h5` | **File → Import → Add 2D Results…**; ribbon **Home → Import** |
 | The loaded results layers | The **Layers** dock, under the **SWMM Results** category |
-| Which run is active | The **Results Layers** group at the head of the **Analysis** ribbon tab — **1D results:** and **2D results:** combos |
+| Which run is active | The **Results Layers** group at the head of the **Analysis** ribbon tab — **1D results** and **2D results** combos |
 | Playback | The **Animation** menu and the playback strip under the map |
 | Styling | **Animation → Set Style** (menu or the strip's brush button), or right-click a layer → **Properties…** |
 | Legend | **Show Legend** on the playback strip or the View menu (canvas overlay); **View → Panels → Legend** (`Ctrl+5`) for the dock |
@@ -65,8 +65,8 @@ analysis tool acts on:
 
 | Combo | Feeds |
 |-------|-------|
-| **1D results:** | Comparison and profile plots, tabular view, statistics dashboard, color-by-result, the animation controller |
-| **2D results:** | Mesh-cell time series, mesh profiles, 2D cell picking, 2D animation |
+| **1D results** | Comparison and profile plots, tabular view, statistics dashboard, color-by-result, the animation controller |
+| **2D results** | Mesh-cell time series, mesh profiles, 2D cell picking, 2D animation |
 
 Choosing **— none —** returns the project to model editing. The 1D list is drawn
 from the project's loaded outputs, so each entry is the `.out` basename (with

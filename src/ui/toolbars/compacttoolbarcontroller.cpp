@@ -16,6 +16,7 @@
 #include <QLayout>
 #include <QMainWindow>
 #include <QSettings>
+#include <QStyle>
 #include <QTabBar>
 #include <QToolBar>
 #include <QWidget>
@@ -25,6 +26,20 @@ namespace
 {
 const QString kSettingsGroup = QStringLiteral("SWMMVis::MainWindow");
 const QString kLastTabKey = QStringLiteral("CompactToolbarTab");
+
+/*! Interface modernization V2b: mark @p bar as a ribbon row for the chrome stylesheet
+ *  (`QToolBar[ribbonBar="true"]`). A bar that is already polished is polished again so the rule
+ *  applies at once. */
+void markRibbonBar(QToolBar *bar)
+{
+    if (!bar || bar->property("ribbonBar").toBool())
+        return;
+    bar->setProperty("ribbonBar", true);
+    if (bar->testAttribute(Qt::WA_WState_Polished)) {
+        bar->style()->unpolish(bar);
+        bar->style()->polish(bar);
+    }
+}
 }
 
 namespace openswmmvis::ui
@@ -45,6 +60,8 @@ CompactToolbarController::CompactToolbarController(QMainWindow *window)
     mTabBar->setExpanding(false);
     mTabBar->setFocusPolicy(Qt::TabFocus);
     mTabBar->setAccessibleName(tr("Toolbar tabs"));
+    // Contextual tabs show a 6 px flag dot before their label (spec §3, Tab strip).
+    mTabBar->setIconSize(QSize(6, 6));
     mStrip->addWidget(mTabBar);
 
     // Expanding spacer keeps future corner widgets (command palette
@@ -77,7 +94,7 @@ void CompactToolbarController::addTab(const QString &id, const QString &title,
     tab.bars = toolbars;
     tab.contextual = contextual;
     mTabs.append(tab);
-    const int index = mTabBar->addTab(title);
+    const int index = contextual ? mTabBar->addTab(mContextualIcon, title) : mTabBar->addTab(title);
     mTabBar->setTabData(index, id);
     if (mFinalized && mWindow) {
         // Insert shared plugin bars before the first dedicated terrain/mesh row.
@@ -89,6 +106,7 @@ void CompactToolbarController::addTab(const QString &id, const QString &title,
             else
                 mWindow->addToolBar(Qt::TopToolBarArea, bar);
             bar->setMovable(false);
+            markRibbonBar(bar);
         }
         mTabBar->setTabVisible(index, !contextual);
         QSettings settings;
@@ -97,6 +115,14 @@ void CompactToolbarController::addTab(const QString &id, const QString &title,
         applyVisibility();
         relayoutStrip();
     }
+}
+
+void CompactToolbarController::setContextualTabIcon(const QIcon &icon)
+{
+    mContextualIcon = icon;
+    for (int i = 0; i < mTabs.size(); ++i)
+        if (mTabs[i].contextual)
+            mTabBar->setTabIcon(i, icon);
 }
 
 void CompactToolbarController::removeTab(const QString &id)
@@ -261,6 +287,7 @@ void CompactToolbarController::mountToolbars()
     const auto mount = [this](QToolBar *bar) {
         mWindow->addToolBar(Qt::TopToolBarArea, bar);
         bar->setMovable(false);
+        markRibbonBar(bar);
     };
     if (mPermanentBar) {
         mount(mPermanentBar);

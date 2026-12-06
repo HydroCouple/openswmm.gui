@@ -20,6 +20,7 @@
 #include "mesh/meshobjectref.h"
 #include "selection/selectionmanager.h"
 #include "ui/dialogs/remap1d2ddialog.h"
+#include "ui/theme/iconfactory.h"
 #include "ui/toolbars/ribbongroup.h"
 
 #include <QAction>
@@ -28,10 +29,10 @@
 #include <QFileInfo>
 #include <QHBoxLayout>
 #include <QIcon>
-#include <QLabel>
 #include <QMessageBox>
 #include <QShowEvent>
 #include <QSizePolicy>
+#include <QVBoxLayout>
 #include <QVariant>
 #include <QWidget>
 
@@ -124,28 +125,32 @@ MeshEditingToolbar::MeshEditingToolbar(const QString &title, QWidget *parent)
     using openswmmvis::ui::RibbonGroup;
 
     // ── Mesh: active-mesh picker + mesh-wide coupling commands ─────────────
+    // Two rows (interface modernization V3): the picker, and the coupling
+    // commands side by side under it; the group caption names the picker.
     m_groupMesh = new RibbonGroup(tr("Mesh"), this);
+    auto *meshPicker = new QWidget(m_groupMesh);
+    auto *meshRows = new QVBoxLayout(meshPicker);
+    meshRows->setContentsMargins(0, 0, 0, 0);
+    meshRows->setSpacing(4);
     {
-        auto *picker = new QWidget(m_groupMesh);
-        auto *row = new QHBoxLayout(picker);
-        row->setContentsMargins(4, 0, 4, 0);
-        row->addWidget(new QLabel(tr("Mesh:"), picker));
-        m_meshCombo = new QComboBox(picker);
+        m_meshCombo = new QComboBox(meshPicker);
         m_meshCombo->setObjectName(QStringLiteral("meshActiveCombo"));
+        m_meshCombo->setAccessibleName(tr("Active mesh"));
         m_meshCombo->setMinimumWidth(170);
+        m_meshCombo->setFixedHeight(openswmmvis::ui::kRibbonStackRowHeight);
         m_meshCombo->setToolTip(tr("Active 2D mesh. Selecting a mesh marks it as the active "
                                    "mesh for editing and (where applicable) result coupling."));
         m_meshCombo->addItem(tr("(none)"), QVariant::fromValue<quintptr>(0));
         m_meshCombo->setEnabled(false);
-        row->addWidget(m_meshCombo);
-        m_groupMesh->addWidget(picker);
+        meshRows->addWidget(m_meshCombo);
         connect(m_meshCombo, qOverload<int>(&QComboBox::currentIndexChanged), this,
                 &MeshEditingToolbar::onActiveMeshComboChanged);
     }
     // Auto-couple: couple vertices to the SWMM node sitting at the same map
     // coordinate. Operates on the selection, or the whole mesh when nothing
     // is selected, via the node locator SWMMVis installs.
-    m_actAutoCouple = new QAction(QIcon(QStringLiteral(":/swmmvis/Snap")), tr("Auto-couple"), this);
+    m_actAutoCouple = new QAction(openswmmvis::ui::IconFactory::icon(QStringLiteral("Snap")),
+                                  tr("Auto-couple"), this);
     m_actAutoCouple->setObjectName(QStringLiteral("actionMeshAutoCouple"));
     m_actAutoCouple->setIconText(tr("Auto-couple Nodes"));
     m_actAutoCouple->setToolTip(
@@ -156,7 +161,8 @@ MeshEditingToolbar::MeshEditingToolbar(const QString &title, QWidget *parent)
     // Remap 1D↔2D (Plan Part C.4): the superset of Auto-couple. Coincident
     // nodes → vertex coupling; non-coincident nodes inside the mesh → cell
     // coupling (several nodes may share one cell); outside → reported.
-    m_actRemap = new QAction(QIcon(QStringLiteral(":/swmmvis/Remap1D2D")), tr("Remap 1D↔2D"), this);
+    m_actRemap = new QAction(openswmmvis::ui::IconFactory::icon(QStringLiteral("Remap1D2D")),
+                             tr("Remap 1D↔2D"), this);
     m_actRemap->setObjectName(QStringLiteral("actionMeshRemap"));
     m_actRemap->setToolTip(tr("Map SWMM model nodes onto the active mesh.\n"
                               "Nodes coincident with a mesh vertex use vertex coupling; other\n"
@@ -164,7 +170,12 @@ MeshEditingToolbar::MeshEditingToolbar(const QString &title, QWidget *parent)
                               "nodes may share one cell). All existing couplings are cleared\n"
                               "first (you will be asked to confirm)."));
     connect(m_actRemap, &QAction::triggered, this, &MeshEditingToolbar::onRemapClicked);
-    m_groupMesh->addStack({m_actAutoCouple, m_actRemap});
+    auto *meshCommands = new QHBoxLayout;
+    meshCommands->setSpacing(2);
+    meshRows->addLayout(meshCommands);
+    m_groupMesh->addWidget(meshPicker);
+    m_groupMesh->addStack({m_actAutoCouple, m_actRemap}, meshCommands);
+    meshCommands->addStretch(1);
     mountGroup(m_groupMesh);
 
     // ── Process: which process's configurators the tab shows ──────────────
@@ -172,11 +183,12 @@ MeshEditingToolbar::MeshEditingToolbar(const QString &title, QWidget *parent)
     m_processCombo = new ProcessCombo([this] { refreshProcessStatus(); }, m_groupProcess);
     m_processCombo->setObjectName(QStringLiteral("meshProcessCombo"));
     m_processCombo->setSizeAdjustPolicy(QComboBox::AdjustToContents);
+    m_processCombo->setFixedHeight(openswmmvis::ui::kRibbonStackRowHeight);
     m_processCombo->setToolTip(tr("Process whose settings and assignments the next group shows. "
                                   "Selection and values are kept when you switch."));
     for (Process process : kProcesses)
         m_processCombo->addItem(processName(process), static_cast<int>(process));
-    m_groupProcess->addWidget(m_processCombo);
+    m_groupProcess->addLabeledWidget(tr("Show commands for"), m_processCombo);
     // The same choice as checkable actions, so the menu bar and the command
     // palette reach every process too (the picker itself is not a command).
     auto *processChoice = new QActionGroup(this);
@@ -198,7 +210,7 @@ MeshEditingToolbar::MeshEditingToolbar(const QString &title, QWidget *parent)
 
     // ── Select: the three element tools + selection commands ──────────────
     m_groupSelect = new RibbonGroup(tr("Select"), this);
-    m_actPickCells = new QAction(QIcon(QStringLiteral(":/swmmvis/SelectCell")),
+    m_actPickCells = new QAction(openswmmvis::ui::IconFactory::icon(QStringLiteral("SelectCell")),
                                  tr("Select 2D Cells"), this);
     // objectNames tie these into SWMMVisProjectWindow::toolActionKeys() so
     // the canvas active-tool sync unchecks them when another tool starts.
@@ -209,8 +221,8 @@ MeshEditingToolbar::MeshEditingToolbar(const QString &title, QWidget *parent)
         tr("Select 2D cells. Click selects a cell (Shift = add, Ctrl = toggle); drag a box or "
            "press L to lasso several. Edit their values in Properties or the attribute table; "
            "right-click a selection to plot its results. Esc clears."));
-    m_actEditEdge =
-        new QAction(QIcon(QStringLiteral(":/swmmvis/SelectTriEdge")), tr("Select Edge"), this);
+    m_actEditEdge = new QAction(openswmmvis::ui::IconFactory::icon(QStringLiteral("SelectTriEdge")),
+                                tr("Select Edge"), this);
     m_actEditEdge->setObjectName(QStringLiteral("actionMeshSelectEdge"));
     m_actEditEdge->setIconText(tr("Edges"));
     m_actEditEdge->setCheckable(true);
@@ -219,7 +231,8 @@ MeshEditingToolbar::MeshEditingToolbar(const QString &title, QWidget *parent)
                                  "them. Edit boundary conditions and conveyance in Properties "
                                  "or the attribute table. Esc clears."));
     m_actEditVertex =
-        new QAction(QIcon(QStringLiteral(":/swmmvis/SelectTriNode")), tr("Select Vertex"), this);
+        new QAction(openswmmvis::ui::IconFactory::icon(QStringLiteral("SelectTriNode")),
+                    tr("Select Vertex"), this);
     m_actEditVertex->setObjectName(QStringLiteral("actionMeshSelectVertex"));
     m_actEditVertex->setIconText(tr("Vertices"));
     m_actEditVertex->setCheckable(true);
@@ -239,7 +252,8 @@ MeshEditingToolbar::MeshEditingToolbar(const QString &title, QWidget *parent)
         updateEnabledState();
     });
     m_actClearSelection =
-        new QAction(QIcon(QStringLiteral(":/swmmvis/SelectNone")), tr("Clear Selection"), this);
+        new QAction(openswmmvis::ui::IconFactory::icon(QStringLiteral("SelectNone")),
+                    tr("Clear Selection"), this);
     m_actClearSelection->setObjectName(QStringLiteral("actionMeshClearSelection"));
     m_actClearSelection->setToolTip(tr("Clear the selection (Esc on the map does the same)."));
     connect(m_actClearSelection, &QAction::triggered, this, [this] {
@@ -247,7 +261,8 @@ MeshEditingToolbar::MeshEditingToolbar(const QString &title, QWidget *parent)
             m_selection->clear();
     });
     m_actEditInTable =
-        new QAction(QIcon(QStringLiteral(":/swmmvis/TableView")), tr("Edit in Table"), this);
+        new QAction(openswmmvis::ui::IconFactory::icon(QStringLiteral("EditInTable")),
+                    tr("Edit in Table"), this);
     m_actEditInTable->setObjectName(QStringLiteral("actionMeshEditInTable"));
     m_actEditInTable->setToolTip(
         tr("Open the attribute table on the selected element kind. Select rows and use "
@@ -278,8 +293,9 @@ MeshEditingToolbar::MeshEditingToolbar(const QString &title, QWidget *parent)
         mountGroup(group);
     }
     // Infiltration's ownership review (the host places it in the group).
-    m_actReviewOwnership = new QAction(QIcon(QStringLiteral(":/swmmvis/Warning")),
-                                       tr("Review Ownership…"), this);
+    m_actReviewOwnership =
+        new QAction(openswmmvis::ui::IconFactory::icon(QStringLiteral("Warning")),
+                    tr("Review Ownership…"), this);
     m_actReviewOwnership->setObjectName(QStringLiteral("actionMeshReviewOwnership"));
     m_actReviewOwnership->setIconText(tr("Review\nOwnership"));
     m_actReviewOwnership->setToolTip(

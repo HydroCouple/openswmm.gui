@@ -5,14 +5,16 @@
  * @file      ribboncompactor.h
  * @brief     UI redesign iteration 2 (R2/R5) — watches one group-bearing QToolBar and drives
  *            per-group RibbonMode from the solver whenever the bar resizes or first shows:
- *            trailing groups shed detail first, and promotions only land past a 32 px dead band
- *            (applyRibbonHysteresis) so a window dragged across a boundary doesn't flap.
+ *            groups fold in fold order (priority, then trailing first), and promotions only land
+ *            past a 32 px dead band (applyRibbonHysteresis) so a window dragged across a
+ *            boundary doesn't flap.
  *
  * UI redesign iteration 2 (R2/R5) — watches one group-bearing QToolBar
  * and drives per-group RibbonMode from the solver whenever the bar
- * resizes or first shows: trailing groups shed detail first, and
- * promotions only land past a 32 px dead band (applyRibbonHysteresis)
- * so a window dragged across a boundary doesn't flap.
+ * resizes or first shows: groups fold in fold order (priority, then
+ * trailing first), and promotions only land past a 32 px dead band
+ * (applyRibbonHysteresis) so a window dragged across a boundary doesn't
+ * flap.
  *
  * @author    Caleb Buahin <caleb.buahin@gmail.com>
  * @copyright Copyright (c) 2026 Caleb Buahin. All rights reserved.
@@ -39,14 +41,15 @@ class RibbonCompactor : public QObject
 
 public:
     /*! Watches \a bar (and becomes its QObject child). \a groups in
-     *  leading → trailing order — demotion starts at the back.
+     *  leading → trailing order — among equal fold priorities, folding
+     *  starts at the back.
      * @param[in] bar Required borrowed toolbar, QObject parent/owner; null unsafe due
      *   installEventFilter.
      * @param[in] groups Leading-to-trailing group pointers copied as QPointers, null/deleted
      *   skipped at solve.
      * @brief Install resize/show/layout-request filter and schedule one initial zero-delay solve.
      * @note GUI-thread only; does not own groups except through their existing widget parents.
-     *   Ordering determines demotion priority, last surviving group demotes first.
+     *   Ordering breaks ties between equal fold priorities: the last such group folds first.
      */
     RibbonCompactor(QToolBar *bar, const QList<RibbonGroup *> &groups);
 

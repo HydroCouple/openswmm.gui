@@ -205,7 +205,7 @@ QIcon xsectShapeIcon(int shape, const QSize &size, const QPalette &palette)
                             .arg(sz.height())
                             .arg(palette.color(QPalette::WindowText).rgba())
                             .arg(palette.color(QPalette::Base).rgba())
-                            .arg(palette.color(QPalette::Highlight).rgba());
+                            .arg(palette.color(QPalette::Accent).rgba());
     QPixmap cached;
     if (QPixmapCache::find(key, &cached))
         return QIcon(cached);

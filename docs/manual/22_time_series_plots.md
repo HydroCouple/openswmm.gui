@@ -33,7 +33,7 @@ Open a hidden panel from **View → Panels → Time Series**. Drag its title bar
 move or float the entire panel, or dock it beside a profile for comparison. Closing
 the panel hides it and preserves all tabs; a tab's close button removes that plot.
 Closing a profile tab also closes its associated time-series tab. `Ctrl+T` needs an **active 1D results layer** — if none is
-set it tells you to pick one in the Analysis toolbar's **1D results:** selector.
+set it tells you to pick one in the Analysis toolbar's **1D results** selector.
 
 ## Step-by-step
 

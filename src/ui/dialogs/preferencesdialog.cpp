@@ -25,7 +25,9 @@
 #include "core/meshbcrenderingprefs.h"
 #include "core/selectionrenderingprefs.h"
 #include "ui/dialogs/licenseagreementdialog.h"
+#include "ui/theme/themehelpers.h"
 #include "ui/theme/thememanager.h"
+#include "ui/theme/themetokens.h"
 #include "ui/uiscrollhelpers.h"
 #include "ui/widgets/shortcuteditorwidget.h"
 #include "version.h"
@@ -37,6 +39,7 @@
 #include <QThread>
 #include <QTreeView>
 
+#include <QButtonGroup>
 #include <QCheckBox>
 #include <QColorDialog>
 #include <QComboBox>
@@ -51,6 +54,9 @@
 #include <QLineEdit>
 #include <QFileDialog>
 #include <QListWidget>
+#include <QMouseEvent>
+#include <QPainter>
+#include <QPainterPath>
 #include <QPushButton>
 #include <QRadioButton>
 #include <QSpinBox>
@@ -1596,44 +1602,220 @@ QWidget *PreferencesDialog::buildPlotsPage()
 // I/O
 // ---------------------------------------------------------------------------
 
+namespace
+{
+
+/**
+ * @brief A miniature of the application window in one scheme, or split light | dark for System
+ *  (design spec section 4): title strip, side panel, content and status bar in that scheme's
+ *  tokens, inside a 1 px hairline of the current scheme with radius 6.
+ */
+class ThemePreview : public QWidget
+{
+public:
+    enum class Scheme { System, Light, Dark };
+
+    ThemePreview(Scheme scheme, QWidget *parent) : QWidget(parent), mScheme(scheme)
+    {
+        setFixedHeight(74);
+        setMinimumWidth(120);
+        setAttribute(Qt::WA_TransparentForMouseEvents); // the card takes the click
+    }
+
+protected:
+    void paintEvent(QPaintEvent *) override
+    {
+        using namespace openswmmvis::ui;
+        QPainter p(this);
+        p.setRenderHint(QPainter::Antialiasing);
+        const QRectF frame = QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5);
+        QPainterPath clip;
+        clip.addRoundedRect(frame, 6, 6);
+        p.save();
+        p.setClipPath(clip);
+        const QRect inner = rect().adjusted(1, 1, -1, -1);
+        if (mScheme == Scheme::System) {
+            QRect light = inner;
+            light.setWidth(inner.width() / 2);
+            QRect dark = inner;
+            dark.setLeft(light.right() + 1);
+            paintWindow(p, light, lightColors());
+            paintWindow(p, dark, darkColors());
+        } else {
+            paintWindow(p, inner, mScheme == Scheme::Light ? lightColors() : darkColors());
+        }
+        p.restore();
+        p.setPen(QPen(ThemeManager::instance()->colors().border, 1));
+        p.setBrush(Qt::NoBrush);
+        p.drawRoundedRect(frame, 6, 6);
+    }
+
+private:
+    /** @brief One window in @p r: a 9 px raised strip over a hairline, a raised side panel (28 %)
+     *  beside the sunken content, and a 5 px status bar. */
+    static void paintWindow(QPainter &p, const QRect &r, const openswmmvis::ui::ThemeColors &c)
+    {
+        p.fillRect(r, c.surfaceWindow);
+        const QRect strip(r.left(), r.top(), r.width(), 9);
+        p.fillRect(strip, c.surfaceRaised);
+        p.fillRect(QRect(r.left(), strip.bottom() + 1, r.width(), 1), c.border);
+        const QRect bar(r.left(), r.bottom() - 4, r.width(), 5);
+        const int top = strip.bottom() + 2;
+        const int height = bar.top() - top;
+        const int side = qRound(r.width() * 0.28);
+        p.fillRect(QRect(r.left(), top, side, height), c.surfaceRaised);
+        p.fillRect(QRect(r.left() + side, top, 1, height), c.border);
+        p.fillRect(QRect(r.left() + side + 1, top, r.width() - side - 1, height), c.surfaceSunken);
+        p.fillRect(bar, c.barSurface);
+    }
+
+    Scheme mScheme;
+};
+
+/**
+ * @brief One theme choice (design spec section 4): the preview over the choice's radio (semibold)
+ *  and a subtitle in hint text, on a raised card with radius 10. The chosen card has a 2 px accent
+ *  outline, the others a 1 px hairline; a click anywhere on the card chooses it.
+ */
+class ThemeCard : public QWidget
+{
+public:
+    ThemeCard(ThemePreview::Scheme scheme, QRadioButton *radio, const QString &subtitle,
+              QWidget *parent)
+        : QWidget(parent), mRadio(radio)
+    {
+        setObjectName(QStringLiteral("appearanceThemeCard"));
+        setCursor(Qt::PointingHandCursor);
+        auto *layout = new QVBoxLayout(this);
+        layout->setContentsMargins(12, 12, 12, 12); // 10 padding inside a 2 px outline
+        layout->setSpacing(8);
+        layout->addWidget(new ThemePreview(scheme, this));
+        radio->setParent(this);
+        QFont title = radio->font();
+        title.setWeight(QFont::DemiBold);
+        radio->setFont(title);
+        layout->addWidget(radio);
+        auto *note = new QLabel(subtitle, this);
+        QFont small = note->font();
+        small.setPointSizeF(small.pointSizeF() * 0.92);
+        note->setFont(small);
+        openswmmvis::ui::theme::applyHintRole(note);
+        layout->addWidget(note);
+        connect(radio, &QAbstractButton::toggled, this, [this] { update(); });
+    }
+
+protected:
+    void mousePressEvent(QMouseEvent *event) override { event->accept(); }
+
+    void mouseReleaseEvent(QMouseEvent *event) override
+    {
+        if (event->button() == Qt::LeftButton && rect().contains(event->position().toPoint()))
+            mRadio->click();
+    }
+
+    void paintEvent(QPaintEvent *) override
+    {
+        const openswmmvis::ui::ThemeColors &c = openswmmvis::ui::ThemeManager::instance()->colors();
+        QPainter p(this);
+        p.setRenderHint(QPainter::Antialiasing);
+        const bool chosen = mRadio->isChecked();
+        const qreal width = chosen ? 2 : 1;
+        const qreal inset = width / 2;
+        p.setPen(QPen(chosen ? c.accent : c.border, width));
+        p.setBrush(c.surfaceRaised);
+        p.drawRoundedRect(QRectF(rect()).adjusted(inset, inset, -inset, -inset), 10, 10);
+    }
+
+private:
+    QRadioButton *mRadio;
+};
+
+} // namespace
+
 QWidget *PreferencesDialog::buildAppearancePage()
 {
     auto *page = new QWidget(this);
-    auto *f = new QFormLayout(page);
+    auto *column = new QVBoxLayout(page);
+    column->setSpacing(18);
 
-    auto *hint = new QLabel(tr("Choose how the application chrome is themed. \"System\" follows "
-                               "the operating system's light/dark appearance automatically."),
+    // Heading and what the page does.
+    auto *intro = new QVBoxLayout();
+    intro->setSpacing(4);
+    auto *heading = new QLabel(tr("Appearance"), page);
+    QFont headingFont = heading->font();
+    headingFont.setPointSizeF(headingFont.pointSizeF() * 1.36);
+    headingFont.setWeight(QFont::DemiBold);
+    heading->setFont(headingFont);
+    intro->addWidget(heading);
+    auto *hint = new QLabel(tr("Choose how the application chrome is themed. System follows the "
+                               "OS appearance."),
                             page);
     hint->setWordWrap(true);
-    f->addRow(hint);
+    openswmmvis::ui::theme::applyHintRole(hint);
+    intro->addWidget(hint);
+    column->addLayout(intro);
 
-    m_appearanceSystemRadio = new QRadioButton(tr("&System (follow OS appearance)"), page);
+    // The three theme choices are cards (design spec section 4). Each radio sits on its own card,
+    // so the group keeps them exclusive.
+    m_appearanceSystemRadio = new QRadioButton(tr("&System"), page);
     m_appearanceLightRadio = new QRadioButton(tr("&Light"), page);
     m_appearanceDarkRadio = new QRadioButton(tr("&Dark"), page);
-    f->addRow(m_appearanceSystemRadio);
-    f->addRow(m_appearanceLightRadio);
-    f->addRow(m_appearanceDarkRadio);
+    auto *choices = new QButtonGroup(page);
+    auto *cards = new QHBoxLayout();
+    cards->setSpacing(12);
+    const struct {
+        ThemePreview::Scheme scheme;
+        QRadioButton *radio;
+        QString subtitle;
+    } themes[] = {
+        {ThemePreview::Scheme::System, m_appearanceSystemRadio, tr("Follow OS appearance")},
+        {ThemePreview::Scheme::Light, m_appearanceLightRadio, tr("Paper and ink")},
+        {ThemePreview::Scheme::Dark, m_appearanceDarkRadio, tr("Deep navy")},
+    };
+    for (const auto &theme : themes) {
+        choices->addButton(theme.radio);
+        cards->addWidget(new ThemeCard(theme.scheme, theme.radio, theme.subtitle, page), 1);
+    }
+    column->addLayout(cards);
 
     // Review A-21 — Automatic follows the operating system's accessibility settings (macOS and
-    // Windows); On and Off override them.
-    const auto preferenceCombo = [page](const QString &name) {
+    // Windows); On and Off override them. The help shows under each combo box.
+    auto *f = new QFormLayout();
+    f->setVerticalSpacing(18);
+    const auto preferenceRow = [page, f](const QString &label, const QString &name,
+                                         const QString &help) {
         auto *combo = new QComboBox(page);
-        combo->setObjectName(name);
+        combo->setObjectName(name + QStringLiteral("Combo"));
         combo->addItem(tr("Automatic (follow the system)"), QStringLiteral("Automatic"));
         combo->addItem(tr("On"), QStringLiteral("On"));
         combo->addItem(tr("Off"), QStringLiteral("Off"));
+        combo->setToolTip(help);
+        auto *note = new QLabel(help, page);
+        note->setObjectName(name + QStringLiteral("Help"));
+        note->setWordWrap(true);
+        QFont small = note->font();
+        small.setPointSizeF(small.pointSizeF() * 0.92);
+        note->setFont(small);
+        openswmmvis::ui::theme::applyHintRole(note);
+        auto *field = new QVBoxLayout();
+        field->setSpacing(5);
+        field->addWidget(combo, 0, Qt::AlignLeft);
+        field->addWidget(note);
+        auto *caption = new QLabel(label, page);
+        caption->setBuddy(combo);
+        f->addRow(caption, field);
         return combo;
     };
-    m_highContrastCombo = preferenceCombo(QStringLiteral("highContrastCombo"));
-    m_highContrastCombo->setToolTip(
+    m_highContrastCombo = preferenceRow(
+        tr("&High contrast:"), QStringLiteral("highContrast"),
         tr("Stronger text, borders, focus and selection in the application's controls and plot "
            "axes. Data colors on the map and in plots do not change."));
-    f->addRow(tr("&High contrast:"), m_highContrastCombo);
-    m_reduceMotionCombo = preferenceCombo(QStringLiteral("reduceMotionCombo"));
-    m_reduceMotionCombo->setToolTip(
+    m_reduceMotionCombo = preferenceRow(
+        tr("Reduce &motion:"), QStringLiteral("reduceMotion"),
         tr("Keep the map still: the selection marker does not flash and 2D flow streaks do not "
            "move. Playback you start still runs."));
-    f->addRow(tr("Reduce &motion:"), m_reduceMotionCombo);
+    column->addLayout(f);
+    column->addStretch(1);
 
     return page;
 }

@@ -231,7 +231,7 @@ For this run, confirm three things:
 | **Dates & Times** | **Reporting step:** | 00:05:00 |
 
 Note that flow units are *not* on this dialog. `FLOW_UNITS` is changed on the
-**Flow Units:** combo in the status bar; **Preferences → Simulation Defaults**
+**Flow units** combo in the status bar; **Preferences → Simulation Defaults**
 only sets what **File → New** starts a blank project with. An existing model
 keeps whatever its `.inp` declares until you change the combo — `CFS` here. See
 \ref manual_simulation_options for the complete page-by-page reference.
@@ -394,7 +394,7 @@ measured values for calibration.
 
 ### 11. Plot a profile from the head of the system to the outfall
 
-**Analysis → Plot Profile** (`Ctrl+Shift+T`) arms the profile picker. The
+**Analysis → Plot 1D Profile** (`Ctrl+Shift+T`) arms the profile picker. The
 status bar reads *Click the profile start node or link — then Ctrl/⌘+click
 the end.* Click `J3`, the most upstream junction on the main line, then
 `Ctrl`-click (`⌘`-click on macOS) the outfall `O1`. The route runs

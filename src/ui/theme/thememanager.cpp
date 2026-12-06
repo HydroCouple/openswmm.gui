@@ -10,6 +10,7 @@
  */
 
 #include "ui/theme/thememanager.h"
+#include "ui/theme/chromestyle.h"
 #include "ui/theme/reducedmotion.h"
 #include "ui/theme/themetokens.h"
 
@@ -193,7 +194,7 @@ void ThemeManager::apply()
     pal.setColor(QPalette::Window, c.surfaceWindow);
     pal.setColor(QPalette::WindowText, c.text);
     pal.setColor(QPalette::Base, c.surfaceRaised);
-    pal.setColor(QPalette::AlternateBase, c.surfaceSunken);
+    pal.setColor(QPalette::AlternateBase, c.surfaceWindow); // alternate rows (spec §2)
     pal.setColor(QPalette::Text, c.text);
     pal.setColor(QPalette::Button, c.surfaceWindow);
     pal.setColor(QPalette::ButtonText, c.text);
@@ -202,6 +203,8 @@ void ThemeManager::apply()
     pal.setColor(QPalette::PlaceholderText, c.hintText);
     pal.setColor(QPalette::Highlight, c.selectionFill);
     pal.setColor(QPalette::HighlightedText, c.selectionText);
+    // Highlight is the soft selection (D8); views that paint with the accent read Accent.
+    pal.setColor(QPalette::Accent, c.accent);
     pal.setColor(QPalette::Link, c.accent);
     pal.setColor(QPalette::BrightText, c.surfaceRaised);
     // Mid carries hint text for the pre-existing `palette(mid)` stylesheet
@@ -219,25 +222,15 @@ void ThemeManager::apply()
     pal.setColor(QPalette::Disabled, QPalette::PlaceholderText, disabledText);
     pal.setColor(QPalette::Disabled, QPalette::Highlight, c.border);
     pal.setColor(QPalette::Disabled, QPalette::HighlightedText, disabledText);
+    pal.setColor(QPalette::Disabled, QPalette::Accent, c.border);
 
     app->setPalette(pal);
 
-    // Minimal overlay — NOT a re-skin. Only what the palette cannot
-    // express: a visible keyboard-focus ring under Fusion (whose default
-    // focus rect is a faint dotted line) and toolbar breathing room.
-    // Item views draw the outline around their current cell; Fusion alone gives that cell only
-    // a faint fill (review A-11). Buttons and combo boxes keep Fusion's own focus frame: QSS
-    // `outline` does not change how they are drawn.
-    // High contrast widens the focus outline as well as darkening its color (review A-21).
-    const QString focus = c.focusRing.name(QColor::HexRgb);
-    const int focusWidth = highContrast() ? 3 : 2;
-    app->setStyleSheet(
-        QStringLiteral("QToolButton:focus, QPushButton:focus, QComboBox:focus, "
-                       "QTabBar::tab:focus, QAbstractItemView:focus "
-                       "{ outline: %2px solid %1; outline-offset: -%2px; }\n"
-                       "QToolBar { spacing: 3px; }\n")
-            .arg(focus)
-            .arg(focusWidth));
+    // Interface modernization V2: the chrome stylesheet generated from the same tokens — what
+    // the palette cannot express (shapes, focus borders, region surfaces). It keeps the
+    // keyboard-focus outline of item views and tabs (review A-11) and widens every focus
+    // indicator to 3 px with high contrast (review A-21).
+    app->setStyleSheet(chromeStyleSheet(c, highContrast()));
 
     if (scheme != mAppliedScheme || highContrast() != mAppliedContrast) {
         mAppliedScheme = scheme;

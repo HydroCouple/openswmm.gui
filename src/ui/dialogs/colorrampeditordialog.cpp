@@ -152,7 +152,7 @@ void ColorRampEditorDialog::buildUi()
         lay->addLayout(row);
 
         m_nameWarning = new QLabel(this);
-        m_nameWarning->setStyleSheet(QStringLiteral("color: palette(highlight);"));
+        m_nameWarning->setStyleSheet(QStringLiteral("color: palette(link);")); // the accent
         m_nameWarning->setVisible(false);
         lay->addWidget(m_nameWarning);
 

@@ -34,7 +34,6 @@
 #include "core/preferencesmanager.h"
 #include "ui/dialogs/simulationoptionsdialog.h"
 #include "ui/widgets/fractionaltimespan.h"
-#include "ui/theme/themehelpers.h"
 #include "ui/util/tableclipboard.h"
 
 namespace swmmunits = openswmmvis::core::units;
@@ -588,10 +587,15 @@ bool DatesPage::validate(QString *warn)
     QList<QPair<QDateTime, QDateTime>> rows;
     const int n = m_eventsTable->rowCount();
     rows.reserve(n);
-    // Tokenized error fill (D5) — the old hardcoded #ffc8c8 was
-    // illegible on the dark theme.
-    const QString badStyle =
-        QStringLiteral("QDateTimeEdit { %1 }").arg(openswmmvis::ui::theme::errorFillStyle());
+    // Tokenized error state (D5) — the old hardcoded #ffc8c8 was illegible on the dark theme.
+    // A property, not a stylesheet box: a boxed date edit draws bevel arrows; ChromeStyle draws
+    // the field with the error border and fill (interface modernization V2b).
+    const auto markInvalid = [](QDateTimeEdit *edit, bool bad) {
+        if (edit->property("chromeError").toBool() == bad)
+            return;
+        edit->setProperty("chromeError", bad);
+        edit->update();
+    };
     for (int r = 0; r < n; ++r) {
         auto *startEdit = qobject_cast<QDateTimeEdit *>(m_eventsTable->cellWidget(r, 0));
         auto *endEdit = qobject_cast<QDateTimeEdit *>(m_eventsTable->cellWidget(r, 1));
@@ -604,8 +608,8 @@ bool DatesPage::validate(QString *warn)
         rows.append(qMakePair(s, e));
 
         const bool bad = !(s < e);
-        startEdit->setStyleSheet(bad ? badStyle : QString());
-        endEdit->setStyleSheet(bad ? badStyle : QString());
+        markInvalid(startEdit, bad);
+        markInvalid(endEdit, bad);
         const QString tip = bad ? tr("Start must be earlier than End.") : QString();
         startEdit->setToolTip(tip);
         endEdit->setToolTip(tip);
