@@ -89,8 +89,8 @@ jobs:
             build_subdir: windows
             vcpkg_triplet: x64-windows
             shell_ext: .bat
-            # For Qt 6.7.x on aqt, addon modules are reliably available on the MSVC2019 kit.
-            qt_arch: win64_msvc2019_64
+            # Qt 6.9 ships its Windows binaries for MSVC 2022 only.
+            qt_arch: win64_msvc2022_64
             cmake_osx_arch: ""
             # Per-leg upload glob: Windows CPack uses the NSIS generator -> .exe
             # installer. Only this pattern is uploaded on this leg, so the old
@@ -316,7 +316,8 @@ jobs:
       - name: Install Qt 6
         uses: jurplel/install-qt-action@v4
         with:
-          version: '6.7.*'
+          # 6.9.3 exactly: SWMMVis Automation's bundled PySide6 is pinned to the same Qt.
+          version: '6.9.3'
           arch: ${{ matrix.qt_arch }}
           # qtcharts: Qt6::Charts (plot widgets). qtshadertools: Qt6::ShaderTools,
           # required unconditionally by CMakeLists.txt (find_package ShaderTools)
