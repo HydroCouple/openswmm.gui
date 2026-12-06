@@ -56,7 +56,7 @@ std::unique_ptr<DC> fixture(bool si = false)
     text += "\n[RAINGAGES]\nG1 INTENSITY 0:15 1 TIMESERIES Rain\n[TIMESERIES]\nRain 0:00 0\nRain 24:00 0\n"
             "[SUBCATCHMENTS]\nSC1 G1 J1 1 50 100 1 0\nSC2 G1 J2 2 40 120 2 0\n"
             "[SUBAREAS]\nSC1 .01 .1 .05 .05 25 OUTLET 100\nSC2 .01 .1 .05 .05 25 OUTLET 100\n"
-            "[INFILTRATION]\nSC1 3 .5 7\nSC2 3 .5 7\n[LID_CONTROLS]\n";
+            "[INFILTRATION]\nSC1 3 .5 7 0\nSC2 3 .5 7 0\n[LID_CONTROLS]\n";
     const QStringList codes{"BC", "RG", "GR", "IT", "PP", "RB", "RD", "VS"};
     for (int type = 0; type < 8; ++type) {
         auto ids = targets(codes[type]); ids << codes[type] + "_Control";

@@ -990,8 +990,9 @@ private slots:
     /** @brief Owner 2026-12-06: the wheel and the ribbon show the same tool. A tool chosen on
      *  the ribbon (or by a shortcut where it has no ribbon face) shows on in the wheel and its
      *  hub; one chosen on the wheel shows on in the ribbon; choosing another turns it off in
-     *  both. Every map tool of Home, Model and Features, family members included (Add LID Node
-     *  left out: without an LID control it asks for one first). */
+     *  both. Choosing the tool that is on again, on the wheel or the ribbon, keeps it on in
+     *  both, as the map keeps it. Every map tool of Home, Model and Features, family members
+     *  included (Add LID Node left out: without an LID control it asks for one first). */
     void wheelAndRibbonShowTheSameTool()
     {
         openswmmvis::ui::setMotionReduced(true);
@@ -1047,7 +1048,13 @@ private slots:
         QStringList withoutRibbonFace;
         const auto check = [&](QAction *tool, const QString &how) {
             QCoreApplication::processEvents();
-            const QString wrong = shownEverywhere(tool);
+            QString wrong = shownEverywhere(tool);
+            const auto keys = m_project->toolActionKeys();
+            const QString held = keys.value(m_project->canvas()->activeTool());
+            if (held != tool->objectName())
+                wrong += QStringLiteral("%1the map holds %2")
+                             .arg(wrong.isEmpty() ? QString() : QStringLiteral("; "),
+                                  held.isEmpty() ? QStringLiteral("no ribbon tool") : held);
             if (!wrong.isEmpty())
                 failures << QStringLiteral("%1 %2: %3").arg(tool->objectName(), how, wrong);
         };
@@ -1068,6 +1075,17 @@ private slots:
                 check(other, QStringLiteral("from the wheel after ") + toolName);
                 QVERIFY2(chooseOnTheWheel(tool), qPrintable(toolName));
                 check(tool, QStringLiteral("from the wheel"));
+                // Chosen again while it is on: it stays on. Measure alone toggles back to
+                // Select (SWMMVisProjectWindow::activateMeasureTool), in step everywhere.
+                const bool toggles = tool == action("actionMeasure");
+                QAction *after = toggles ? select : tool;
+                QVERIFY2(chooseOnTheWheel(tool), qPrintable(toolName));
+                check(after, QStringLiteral("again on the wheel"));
+                if (toggles)
+                    chooseOutsideTheWheel(tool); // on, to be chosen again
+                chooseOutsideTheWheel(tool);
+                check(after, onRibbon ? QStringLiteral("again from the ribbon")
+                                      : QStringLiteral("again from a shortcut"));
             }
         }
         QVERIFY2(failures.isEmpty(),

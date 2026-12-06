@@ -4626,6 +4626,54 @@ void SWMMVis::retargetFeatureTools(SWMMVisProjectWindow *pw, FeatureLayer *layer
     aim(pw->findChild<OpenSWMMVisMapToolMoveFeature *>(QString(), Qt::FindDirectChildrenOnly));
 }
 
+void SWMMVis::mirrorActiveTool(SWMMVisProjectWindow *pw, OpenSWMMVisMapTool *tool)
+{
+    const QHash<OpenSWMMVisMapTool *, QString> keys = pw->toolActionKeys();
+    // Uncheck all tool actions, then check the active one. Block each action's signals: this
+    // only MIRRORS the active tool into the checked state. The actions' toggled handlers
+    // re-activate a tool (see actPick2DCells / Select handlers in initializeMenus), so an
+    // unguarded setChecked() emits toggled → activates a tool → emits activeToolChanged →
+    // mirrors again → recurses until the stack overflows (crash loading 2D models, which
+    // activate the Pick-2D-Cells tool on load).
+    for (const QString &name : keys.values())
+        if (auto *act = findChild<QAction *>(name)) {
+            // A tool action is hooked once it is mirrored; the feature tools join once made.
+            connect(act, &QAction::toggled, this, &SWMMVis::keepActiveToolChecked,
+                    Qt::UniqueConnection);
+            QSignalBlocker b(act);
+            act->setChecked(false);
+        }
+    QAction *current = nullptr;
+    if (tool) {
+        const QString name = keys.value(tool);
+        if (!name.isEmpty())
+            if (auto *act = findChild<QAction *>(name)) {
+                QSignalBlocker b(act);
+                act->setChecked(true);
+                current = act;
+            }
+    }
+    // The blocked signals do not reach the map tool wheel's hub: tell it here.
+    if (mMapTools)
+        mMapTools->setCurrentTool(current);
+}
+
+void SWMMVis::keepActiveToolChecked(bool checked)
+{
+    auto *act = qobject_cast<QAction *>(sender());
+    SWMMVisProjectWindow *pw = activeProjectWindow();
+    if (checked || !act || !pw)
+        return;
+    // Re-checked with signals blocked, as the mirror checks; the ribbon faces and the wheel
+    // items follow through the action's ActionChanged event. (toolActionKeys() keeps null
+    // keys for tools not made yet: a null tool names no action.)
+    OpenSWMMVisMapTool *held = pw->canvas()->activeTool();
+    if (held && pw->toolActionKeys().value(held) == act->objectName()) {
+        QSignalBlocker b(act);
+        act->setChecked(true);
+    }
+}
+
 void SWMMVis::onNewFeatureLayer()
 {
     auto *pw = activeProjectWindow();
@@ -8143,60 +8191,11 @@ void SWMMVis::onActiveSubWindowChanged(QMdiSubWindow *window)
             [this, pw](OpenSWMMVisMapTool *tool) {
                 if (pw != mActiveProjectWindow)
                     return;
-                const QHash<OpenSWMMVisMapTool *, QString> keys = pw->toolActionKeys();
-                // Uncheck all tool actions, then check the active one.
-                // Block each action's signals: this lambda only MIRRORS the
-                // active tool into the toolbar's checked state. The actions'
-                // toggled handlers re-activate a tool (see actPick2DCells /
-                // Select handlers in initializeMenus), so an unguarded
-                // setChecked() here emits toggled → activates a tool →
-                // emits activeToolChanged → re-enters this lambda → recurses
-                // until the stack overflows (crash loading 2D models, which
-                // activate the Pick-2D-Cells tool on load).
-                for (const QString &name : keys.values()) {
-                    if (auto *act = findChild<QAction *>(name)) {
-                        QSignalBlocker b(act);
-                        act->setChecked(false);
-                    }
-                }
-                QAction *current = nullptr;
-                if (tool) {
-                    const QString name = keys.value(tool);
-                    if (!name.isEmpty())
-                        if (auto *act = findChild<QAction *>(name)) {
-                            QSignalBlocker b(act);
-                            act->setChecked(true);
-                            current = act;
-                        }
-                }
-                // The blocked signals do not reach the map tool wheel's hub: tell it here.
-                if (mMapTools)
-                    mMapTools->setCurrentTool(current);
+                mirrorActiveTool(pw, tool);
             });
 
     // Sync immediately to the current active tool of the newly focused window.
-    {
-        const QHash<OpenSWMMVisMapTool *, QString> keys = pw->toolActionKeys();
-        // Block signals while mirroring state — same reentrancy hazard as the
-        // activeToolChanged lambda above (setChecked → toggled → re-activate).
-        for (const QString &name : keys.values())
-            if (auto *act = findChild<QAction *>(name)) {
-                QSignalBlocker b(act);
-                act->setChecked(false);
-            }
-        QAction *current = nullptr;
-        if (OpenSWMMVisMapTool *cur = pw->canvas()->activeTool()) {
-            const QString name = keys.value(cur);
-            if (!name.isEmpty())
-                if (auto *act = findChild<QAction *>(name)) {
-                    QSignalBlocker b(act);
-                    act->setChecked(true);
-                    current = act;
-                }
-        }
-        if (mMapTools)
-            mMapTools->setCurrentTool(current);
-    }
+    mirrorActiveTool(pw, pw->canvas()->activeTool());
 
     // Rebind the UnitSystem facade. The facade re-emits unitsChanged on
     // rebind, which refreshes label-bearing dialogs without per-callsite work.

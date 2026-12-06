@@ -45,6 +45,7 @@
 #include "ui/models/maptoolsmodel.h"
 #include "ui/toolbars/compacttoolbarcontroller.h"
 #include "ui/theme/iconfactory.h"
+#include "ui/theme/thememanager.h"
 #include "ui/toolbars/ribbongroup.h"
 #include "ui/toolbars/ribbonsplitbutton.h"
 #include "ui/widgets/playbackstrip.h"
@@ -71,6 +72,7 @@
 #include <QDoubleSpinBox>
 #include <QTreeView>
 #include <QSet>
+#include <QScopeGuard>
 #include <QSignalSpy>
 #include <QTabBar>
 #include <QTest>
@@ -166,6 +168,49 @@ private slots:
         m_win->close();
         delete m_win;
         m_win = nullptr;
+    }
+
+    /** @brief Owner 2026-12-06: with no project open, the current tab ("Analysis") was cut under
+     *  the strip's scroll arrows until a project opened. The tab strip holds its tabs without
+     *  arrows at startup and after choosing each tab (first: the later tests open projects and
+     *  reveal tabs, which re-lay the strip). */
+    void tabStripFitsWithoutAProject()
+    {
+        auto *tabs = m_win->findChild<QTabBar *>(QStringLiteral("compactToolbarTabBar"));
+        QVERIFY(tabs);
+        // As SWMMVisApplication does: the chrome theme (whose sheet sizes the tabs) goes on after
+        // the window is built. The later tests ran without it; they keep doing so.
+        const QPalette palette = qApp->palette();
+        auto plain = qScopeGuard([palette] {
+            qApp->setStyleSheet(QString());
+            qApp->setPalette(palette);
+        });
+        openswmmvis::ui::ThemeManager::instance()->apply();
+        QVERIFY(!qApp->styleSheet().isEmpty());
+        m_win->resize(1600, 900);
+        m_win->show();
+        QVERIFY(QTest::qWaitForWindowExposed(m_win));
+        QStringList failures;
+        const auto check = [&](const QString &when) {
+            QCoreApplication::processEvents();
+            if (tabs->width() < tabs->sizeHint().width())
+                failures << QStringLiteral("%1: tab bar %2 px < its hint %3 px")
+                                .arg(when)
+                                .arg(tabs->width())
+                                .arg(tabs->sizeHint().width());
+        };
+        check(QStringLiteral("at startup on ") + m_controller->currentTab());
+        const QString previous = m_controller->currentTab();
+        for (const QString &id : m_controller->tabIds()) {
+            if (!m_controller->isTabVisible(id))
+                continue;
+            m_controller->setCurrentTab(id);
+            check(QStringLiteral("on ") + id);
+        }
+        m_controller->setCurrentTab(previous);
+        check(QStringLiteral("back on ") + previous);
+        QVERIFY2(failures.isEmpty(),
+                 qPrintable(QStringLiteral("\n  ") + failures.join(QStringLiteral("\n  "))));
     }
 
     /** @brief Seven tabs in the order Home · Model · Data · Terrain · Mesh 2D · Features ·

@@ -465,6 +465,14 @@ private:
      */
     void retargetFeatureTools(SWMMVisProjectWindow *pw, FeatureLayer *layer);
     /**
+     * @brief Mirror @p pw's map tool into the tool actions and the map tool wheel's hub.
+     * @param pw Borrowed project whose toolActionKeys() name the tool actions.
+     * @param tool Its canvas's active tool; null, or a tool without an action, leaves every
+     * tool action off. Checks with each action's signals blocked (their handlers would
+     * activate a tool and re-enter), and hooks each action to keepActiveToolChecked().
+     */
+    void mirrorActiveTool(SWMMVisProjectWindow *pw, class OpenSWMMVisMapTool *tool);
+    /**
      * @brief Push deterministic sorted feature deletion on the active canvas undo stack.
      * Requires active project/canvas, panel, selected editable-session layer and selected IDs.
      * Empty selection shows four-second guidance. Assumes a nonnull canvas undo stack; command
@@ -651,6 +659,13 @@ private:
     void updateOffsetModeLabels(bool elevation);
 
 private slots:
+    /**
+     * @brief Check the sending tool action again when it goes off while the active map still
+     * holds its tool: choosing the tool that is on (its ribbon face or wheel item) unchecks
+     * the action, and MapCanvas::setActiveTool ignores the tool it already has.
+     * @param checked The action's new state; true is inert.
+     */
+    void keepActiveToolChecked(bool checked);
     /**
      * @brief Select a kind renderer class when requested, then run its scoped live style dialog.
      * @param layer Borrowed model/results layer; other/null types are ignored. Must survive
