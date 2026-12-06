@@ -654,10 +654,10 @@
     "notes": "Three named street flow series with statistics. Dominant ST_A masks small ST_B/ST_C values at this scale; caption and instructions explain hiding ST_A to inspect bypass. Last x-axis tick clips at the right edge; full range is visible below. Actual Qt application widgets rendered using the offscreen platform; no native map-rendering claim."
   },
   "13_snowpack_editor.png": {
-    "reviewedAt": "2026-12-06T15:18:44.179491+00:00",
-    "sha256": "07b8fc97c2f7fbfc6ae1aef7fb05dd16a75017ffdb852a623d64019537427e62",
-    "baseline": "ui-modernization-v7/live-ui-modernization-v7_live-round3-hydrology-hydrology_editor_example-hydrology_editor_example",
-    "notes": "Interface modernization V7 recapture with the refreshed chrome; compared side by side with the previously published image for the same content and state, and checked against the caption. Not a claim of complete workflow or numerical validation."
+    "reviewedAt": "2026-12-06T16:46:46.723924+00:00",
+    "sha256": "7b8dd3504901dc12c995012ac687ced33747ae466a3bda3bfd34803618f31488",
+    "baseline": "snowpack-editor-tabs-2026-12-06",
+    "notes": "Snow Packs editor on its Snowmelt tab (melt grid: one row per value, one column per surface) after the move to tabs; compared with the previous figure and checked against the caption. Not a claim of complete workflow or numerical validation."
   },
   "13_unit_hydrograph_editor.png": {
     "reviewedAt": "2026-12-06T15:18:45.230356+00:00",

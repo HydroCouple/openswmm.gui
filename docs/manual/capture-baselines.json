@@ -4334,5 +4334,42 @@
       }
     ],
     "localArtifacts": "tests/output/ui_modernization_2026-12-05/V7/figures/live-ui-modernization-v7_live-documentation_2026-10-02_round7_transport-age-transport_demo-transport_demo"
+  },
+  "snowpack-editor-tabs-2026-12-06": {
+    "capturedAt": "2026-12-06T16:46:06.261906+00:00",
+    "application": {
+      "file": "SWMMVis",
+      "sha256": "10cd5eae3020da306dab76c7a587d18dd6bcf7f90930764f8a5502931bc41afb",
+      "bytes": 73905424
+    },
+    "model": {
+      "file": "hydrology_editor_example.inp",
+      "sha256": "a8d2c24408ad4e919c37d3ea7dd1a94abc569b0b7c9beb87c03f295a6c21226b",
+      "bytes": 7505
+    },
+    "guiHead": "d5dc62f73cb48d3857b63d063d236e5b4bf54621",
+    "sourceDiffSha256": "bd84f13360e82cfbe01f0c6d2e63ddf8cf6666a165efddff21965c393c4cec2f",
+    "workingTreeHadChanges": true,
+    "platform": "macOS-27.2.1-arm64-arm-64bit-Mach-O",
+    "nativeDisplay": true,
+    "runManifestSha256": "c24e68bb76366dcbabbaa546f3de36a7031c943986c44bdb45d921ccea56df18",
+    "bundledEngines": [
+      {
+        "file": "libopenswmm.engine.6.dylib",
+        "sha256": "991ba36e6a1f0d1292aac5d15d9b679454088f6f8be9afceab53263613d99b3b",
+        "bytes": 14719472
+      },
+      {
+        "file": "libopenswmm.legacy.engine.6.dylib",
+        "sha256": "3485f7b5c05aba099214fb5459b0e0bcd7f016be8fb6598dcdc02635625b7bee",
+        "bytes": 588096
+      },
+      {
+        "file": "libopenswmm_gpu_omp.dylib",
+        "sha256": "87c8bee87109ab5567257f70a6f5537c33ca32ebbe21ff98839392f80dc93edc",
+        "bytes": 1595008
+      }
+    ],
+    "localArtifacts": "tests/output/snowpack_editor_tabs_2026-12-06/figures"
   }
 }

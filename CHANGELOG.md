@@ -86,6 +86,11 @@ and `6.0.0-alpha.4` covers everything from that bump onward. No
   string that used to win over the format loads as Custom. Preferences now also keeps the
   Scientific, Engineering and Thousands defaults, which it used to drop on save.
 
+- **The Snow Packs editor uses tabs.** Its inputs move off one long page onto **Snowmelt**,
+  **Removal** and **UEB site** tabs. Snowmelt is a grid with one row per value and a column per
+  surface (**Plowable**, **Impervious**, **Pervious**), so the three surfaces compare side by
+  side; the name and model stay above the tabs.
+
 - **General axis labels show just enough digits.** An axis in General keeps `%g` when every
   tick is a round number; otherwise it shows the fewest decimals that tell neighboring ticks
   apart (a rainfall axis to 4.905988 reads 0.00, 1.23, 2.45, … rather than 0, 1.2265, 2.45299, …),

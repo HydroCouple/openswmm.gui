@@ -26,9 +26,12 @@
 #include <QDoubleSpinBox>
 #include <QDir>
 #include <QFile>
+#include <QGridLayout>
+#include <QLabel>
 #include <QLineEdit>
 #include <QSignalSpy>
 #include <QSortFilterProxyModel>
+#include <QTabWidget>
 #include <QTreeView>
 #include <QTest>
 #include <memory>
@@ -586,6 +589,70 @@ private slots:
         QCOMPARE(state(layer.get(), DC::DataSnowpacks, "DD_A").value(snowKey(21)).toDouble(), 1.0);
         openswmmvis::ui::SnowpackEditorDialog editor(qobject_cast<openswmmvis::snowpack::SnowpackRegistry *>(layer->ensureSnowpackRegistry()), layer.get());
         emit layer->engineAboutToClose(); QVERIFY(!selection.setValue(col, 5)); QVERIFY(!editor.isEnabled());
+    }
+
+    /** @brief The owner asked for the snow pack inputs off one long page: tabs Snowmelt, Removal
+     *  and UEB site. Snowmelt is a grid with one row per parameter and a column per surface
+     *  (Plowable, Impervious, Pervious); the name and model stay above the tabs. */
+    void snowpackInputsAreTabbed()
+    {
+        using openswmmvis::snowpack::SnowpackProvider;
+        openswmmvis::ui::SnowpackEditorDialog dlg(nullptr, nullptr);
+        auto *tabs = dlg.findChild<QTabWidget *>(QStringLiteral("snowpackInputTabs"));
+        QVERIFY(tabs);
+        QCOMPARE(tabs->count(), 3);
+        QCOMPARE(tabs->tabText(0), QStringLiteral("Snowmelt"));
+        QCOMPARE(tabs->tabText(1), QStringLiteral("Removal"));
+        QCOMPARE(tabs->tabText(2), QStringLiteral("UEB site"));
+        const auto spin = [&dlg](int k) {
+            return dlg.findChild<QDoubleSpinBox *>(QStringLiteral("snowParameter%1").arg(k));
+        };
+        for (int k = 0; k < SnowpackProvider::ParamCount; ++k) {
+            const int tab = k < SnowpackProvider::RemovalDsnow ? 0
+                            : k < SnowpackProvider::UebForest  ? 1
+                                                               : 2;
+            QVERIFY2(spin(k) && tabs->widget(tab)->isAncestorOf(spin(k)),
+                     qPrintable(QStringLiteral("parameter %1 not on tab %2").arg(k).arg(tab)));
+        }
+        auto *destination = dlg.findChild<QLineEdit *>(QStringLiteral("snowRemovalSubcatchment"));
+        QVERIFY(destination && tabs->widget(1)->isAncestorOf(destination));
+        QVERIFY(!tabs->isAncestorOf(dlg.nameEdit()));
+        QVERIFY(!tabs->isAncestorOf(dlg.findChild<QComboBox *>(QStringLiteral("snowModelKind"))));
+
+        // Snowmelt: the same parameter sits on one row, each surface in its own column.
+        auto *grid = tabs->widget(0)->findChild<QGridLayout *>(QStringLiteral("snowMeltGrid"));
+        QVERIFY(grid);
+        const auto cell = [grid](QWidget *w) {
+            int row = -1, column = -1, rowSpan = 0, columnSpan = 0;
+            const int index = grid->indexOf(w);
+            if (index >= 0)
+                grid->getItemPosition(index, &row, &column, &rowSpan, &columnSpan);
+            return QPoint(column, row);
+        };
+        const int firsts[]{SnowpackProvider::PlowableCmin, SnowpackProvider::ImperviousCmin,
+                           SnowpackProvider::PerviousCmin};
+        const char *surfaces[]{"Plowable", "Impervious", "Pervious"};
+        for (int s = 0; s < 3; ++s) {
+            auto *header = grid->itemAtPosition(0, s + 1)
+                               ? qobject_cast<QLabel *>(grid->itemAtPosition(0, s + 1)->widget())
+                               : nullptr;
+            QVERIFY(header);
+            QCOMPARE(header->text(), QString::fromLatin1(surfaces[s]));
+            for (int p = 0; p < 7; ++p) {
+                QDoubleSpinBox *box = spin(firsts[s] + p);
+                QCOMPARE(cell(box).x(), s + 1);
+                QVERIFY2(box->accessibleName().startsWith(QString::fromLatin1(surfaces[s])),
+                         qPrintable(box->accessibleName()));
+            }
+            for (int p = 0; p < 6; ++p)
+                QCOMPARE(cell(spin(firsts[s] + p)).y(), cell(spin(firsts[0] + p)).y());
+        }
+        // The seventh value differs: plowable fraction (Plowable) and depth at 100% cover
+        // (Impervious, Pervious) take their own rows.
+        QCOMPARE(cell(spin(SnowpackProvider::ImperviousCmin + 6)).y(),
+                 cell(spin(SnowpackProvider::PerviousCmin + 6)).y());
+        QVERIFY(cell(spin(SnowpackProvider::PlowableCmin + 6)).y() !=
+                cell(spin(SnowpackProvider::ImperviousCmin + 6)).y());
     }
 };
 QTEST_MAIN(TestLidSnowpackBulk)

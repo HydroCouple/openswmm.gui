@@ -459,7 +459,7 @@
     {
       "name": "13_snowpack_editor.png",
       "action": "data.newSnowpack",
-      "size": "1400x1050",
+      "size": "1100x560",
       "lane": "live",
       "select": "first",
       "_model": "docs/manual/tutorials/models/hydrology_editor_example.inp"

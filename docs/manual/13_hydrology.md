@@ -278,25 +278,24 @@ A storage node can reference an ordered layered LID control.
 
 ### Snow pack editor
 
-**Model → Data Objects → Snowpacks…** opens a two-pane editor (list + form) over
-the `[SNOWPACKS]` parameters and optional UEB site fields. The **Model** picker
-selects **Project default**, **Degree day**, or **UEB energy balance**. Project
-default follows the Climatology dialog's **Default snow model**. Changes to a named
-snowpack affect every subcatchment and mesh cell assigned to it.
+**Model → Data Objects → Snowpacks…** opens a two-pane editor: the snowpack list
+with **New** / **Delete**, and the selected pack's **Name** and **Model** above
+three tabs over the `[SNOWPACKS]` parameters and optional UEB site fields. The
+**Model** picker selects **Project default**, **Degree day**, or **UEB energy
+balance**. Project default follows the Climatology dialog's **Default snow
+model**. Changes to a named snowpack affect every subcatchment and mesh cell
+assigned to it.
 
-The classic parameter groups are:
-
-| Group | Fields |
+| Tab | Fields |
 |---|---|
-| **Plowable Snow** | Min. / Max. Melt Coefficient; Base Temperature; Free Water Capacity; Initial Snow Water Equivalent; Initial Free Water; **Fraction of Impervious Area Plowable** |
-| **Impervious Area** | The same six surface values, then **Depth at 100% Cover** |
-| **Pervious Area** | The same six surface values, then **Depth at 100% Cover** |
-| **Snow Removal** | **Depth at Which Removal Begins**; fractions transferred **Out of Watershed**, **to Impervious Area**, **to Pervious Area**, **Converted to Immediate Melt**, **Transferred to Subcatchment**; and the **Destination Subcatchment** for that last fraction |
+| **Snowmelt** | A grid with one column per surface — **Plowable**, **Impervious**, **Pervious** — and one row per value: Min. / Max. Melt Coefficient; Base Temperature; Free Water Capacity; Initial Snow Water Equivalent; Initial Free Water; then **Fraction of Impervious Area Plowable** (Plowable only) and **Depth at 100% Cover** (Impervious and Pervious) |
+| **Removal** | **Depth at Which Removal Begins**; fractions transferred **Out of Watershed**, **to Impervious Area**, **to Pervious Area**, **Converted to Immediate Melt**, **Transferred to Subcatchment**; and the **Destination Subcatchment** for that last fraction |
+| **UEB site** | The UEB site fields below |
 
 Initial snow values are water equivalent, in the displayed inches or
 millimeters. Under UEB, the degree-day melt coefficients, base temperature and
-free-water-capacity controls are retained but disabled. The **UEB site** group
-adds forest fraction, snow drift factor, ground heat flux (W/m²), albedo extinction
+free-water-capacity controls are retained but disabled. The **UEB site** tab
+holds forest fraction, snow drift factor, ground heat flux (W/m²), albedo extinction
 depth (m), and initial snow energy (kJ/m²); these fields enable only for UEB.
 Shared UEB material and solver settings, radiation sources and depletion curves
 live in Climatology — see \ref manual_climate.
@@ -322,7 +321,7 @@ boundary. The mesh UEB energy ledger reports the energy change from cover/depth
 remapping separately. Mesh snow does not inherit subcatchment plowing or snow
 state.
 
-\fig{13_snowpack_editor.png, SP1 with its four parameter groups; snowmelt is disabled in this example}
+\fig{13_snowpack_editor.png, SP1 on the Snowmelt tab with one row per value and one column per surface; snowmelt is disabled in this example}
 
 ### Frozen Ground editor
 
