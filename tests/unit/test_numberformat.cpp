@@ -17,6 +17,7 @@
 #include <QLocale>
 
 using openswmmvis::plot::axisLabelSpec;
+using openswmmvis::plot::axisTickLabels;
 using openswmmvis::plot::roundTickStep;
 using openswmmvis::plot::roundTicks;
 using openswmmvis::plot::NumberFormat;
@@ -304,8 +305,10 @@ TEST(NumberFormat, LegacyPresetsReadBackAsTheirFormats)
 
 /**
  *
- * @brief Require General on an axis to keep "%g" for round ticks and otherwise print just enough
- *        decimals: every gap between neighboring labels within 5% of the tick step.
+ * @brief Require General on an axis to print one decimal count per axis: round ticks at the fewest
+ *        decimals at which each prints exactly (owner, 2026-12-06: 0.00 | 0.25 | 0.50, not
+ *        0 | 0.25 | 0.5), other ticks at just enough decimals that every gap between neighboring
+ *        labels reads within 5% of the tick step.
  *
  */
 TEST(NumberFormat, GeneralAxisSpecShowsJustEnoughDigits)
@@ -325,9 +328,12 @@ TEST(NumberFormat, GeneralAxisSpecShowsJustEnoughDigits)
     EXPECT_EQ(axisLabelSpec(general, evenTicks(0.05775, 7)).toStdString(), "%.4f");
     // Pattern factors 0..1.43 in five ticks: 1.0725 / 0.3575 under plain %g.
     EXPECT_EQ(axisLabelSpec(general, evenTicks(1.43, 5)).toStdString(), "%.2f");
-    // Round ticks (each at most four significant digits) keep %g.
-    EXPECT_EQ(axisLabelSpec(general, evenTicks(21.0, 5)).toStdString(), "%g");
-    EXPECT_EQ(axisLabelSpec(general, {-0.6, 2.7, 6.0, 9.3, 12.6}).toStdString(), "%g");
+    // Round ticks (each at most four significant digits) share the decimals the finest needs.
+    EXPECT_EQ(axisLabelSpec(general, evenTicks(21.0, 5)).toStdString(), "%.2f");
+    EXPECT_EQ(axisLabelSpec(general, {-0.6, 2.7, 6.0, 9.3, 12.6}).toStdString(), "%.1f");
+    EXPECT_EQ(axisLabelSpec(general, {0.0, 0.25, 0.5, 0.75, 1.0}).toStdString(), "%.2f");
+    EXPECT_EQ(axisLabelSpec(general, {0.0, 5.0, 10.0, 15.0}).toStdString(), "%.0f");
+    EXPECT_EQ(axisLabelSpec(general, {1215.0, 1217.5, 1220.0}).toStdString(), "%.1f");
     // Large non-round ticks need no decimals.
     EXPECT_EQ(axisLabelSpec(general, evenTicks(31791.2, 5)).toStdString(), "%.0f");
     // Other modes and degenerate tick lists use the format's own spec.
@@ -337,6 +343,22 @@ TEST(NumberFormat, GeneralAxisSpecShowsJustEnoughDigits)
     EXPECT_EQ(axisLabelSpec(custom, evenTicks(4.905988, 5)).toStdString(), "%.1f m");
     EXPECT_EQ(axisLabelSpec(general, {}).toStdString(), "%g");
     EXPECT_EQ(axisLabelSpec(general, {1.0, 1.0}).toStdString(), "%g");
+}
+
+/**
+ * @brief Require hand-drawn ticks (profile plots) labeled as a chart axis labels them: General at
+ *        one decimal count for the axis, every other mode through NumberFormat::format.
+ */
+TEST(NumberFormat, AxisTickLabelsShareOneDecimalCount)
+{
+    const QList<double> ticks{0.0, 0.25, 0.5, 0.75, 1.0};
+    EXPECT_EQ(
+        axisTickLabels({NumberFormatMode::General, 2}, ticks).join(QLatin1Char('|')).toStdString(),
+        "0.00|0.25|0.50|0.75|1.00");
+    EXPECT_EQ(
+        axisTickLabels({NumberFormatMode::Decimals, 3}, ticks).join(QLatin1Char('|')).toStdString(),
+        "0.000|0.250|0.500|0.750|1.000");
+    EXPECT_TRUE(axisTickLabels({NumberFormatMode::General, 2}, {}).isEmpty());
 }
 
 /**

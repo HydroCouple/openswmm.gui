@@ -108,9 +108,10 @@ struct NumberFormat {
 
 /*! \brief printf spec for a value axis that draws \a ticks.
  *
- *  General keeps "%g" while every tick needs at most four significant digits; otherwise it
- *  takes the fewest decimals ("%.Nf") at which each gap between neighboring labels reads within
- *  5% of the tick step, so ticks 4.905988 / 3.679491 print 4.91 / 3.68 instead of 4.90599 /
+ *  General prints one decimal count for the whole axis. When every tick needs at most four
+ *  significant digits it is the fewest decimals at which each prints exactly (0 | 0.25 | 0.5 reads
+ *  0.00 | 0.25 | 0.50); otherwise the fewest at which each gap between neighboring labels reads
+ *  within 5% of the tick step, so ticks 4.905988 / 3.679491 print 4.91 / 3.68 instead of 4.90599 /
  *  3.67949. Every other mode returns `format.printfSpec()`.
  * @param[in] format Axis number format.
  * @param[in] ticks Tick values in drawing order; fewer than two, or a zero or nonfinite first
@@ -118,6 +119,14 @@ struct NumberFormat {
  * @return printf spec for `QValueAxis::setLabelFormat`.
  */
 [[nodiscard]] QString axisLabelSpec(const NumberFormat &format, const QList<double> &ticks);
+
+/*! \brief Labels for hand-drawn \a ticks, as a chart axis in \a format labels them.
+ * @param[in] format Axis number format.
+ * @param[in] ticks Tick values in drawing order.
+ * @return One label per tick: General through axisLabelSpec() (one decimal count for the axis),
+ *         every other mode through NumberFormat::format().
+ */
+[[nodiscard]] QStringList axisTickLabels(const NumberFormat &format, const QList<double> &ticks);
 
 /*! \brief A round tick step for an axis spanning \a span: the smallest 1, 2, 2.5 or 5 x 10^n that
  *  splits it into at most \a maxIntervals steps.

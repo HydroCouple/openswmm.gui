@@ -138,13 +138,37 @@ QString axisLabelSpec(const NumberFormat &format, const QList<double> &ticks)
     const bool round = std::all_of(ticks.cbegin(), ticks.cend(), [noise](double t) {
         return std::isfinite(t) && std::fabs(QString::number(t, 'g', 4).toDouble() - t) <= noise;
     });
-    if (round)
+    if (round) {
+        // One decimal count for the axis: the fewest at which every tick prints exactly, so
+        // 0 | 0.25 | 0.5 reads 0.00 | 0.25 | 0.50 (owner, 2026-12-06).
+        for (int decimals = 0; decimals <= 10; ++decimals) {
+            const double scale = std::pow(10.0, decimals);
+            if (std::all_of(ticks.cbegin(), ticks.cend(), [scale, noise](double t) {
+                    return std::fabs(std::round(t * scale) / scale - t) <= noise;
+                }))
+                return QStringLiteral("%.") + QString::number(decimals) + QLatin1Char('f');
+        }
         return kDefaultFormatSpec;
+    }
     // Rounding to d decimals moves each label by at most half a unit in the last place, so a gap
     // between neighbors by at most 10^-d; keep that within 5% of the step.
     const int decimals =
         std::clamp(static_cast<int>(std::ceil(-std::log10(0.05 * step) - 1e-9)), 0, 10);
     return QStringLiteral("%.") + QString::number(decimals) + QLatin1Char('f');
+}
+
+QStringList axisTickLabels(const NumberFormat &format, const QList<double> &ticks)
+{
+    QStringList labels;
+    if (format.mode == NumberFormatMode::General) {
+        const QByteArray spec = axisLabelSpec(format, ticks).toLatin1();
+        for (double t : ticks)
+            labels << QString::asprintf(spec.constData(), t);
+        return labels;
+    }
+    for (double t : ticks)
+        labels << format.format(t);
+    return labels;
 }
 
 double roundTickStep(double span, int maxIntervals)

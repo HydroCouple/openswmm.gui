@@ -1242,8 +1242,9 @@ int ProfilePlotWidget::leftMarginFor(double yMin, double yMax) const
         m_options ? m_options->yFormat() : NumberFormat{NumberFormatMode::Decimals, 1};
     const QFontMetricsF fm(font());
     double widest = 0.0;
-    for (double tick : openswmmvis::plot::roundTicks(yMin, yMax))
-        widest = std::max(widest, fm.horizontalAdvance(yFmt.format(tick)));
+    for (const QString &label :
+         openswmmvis::plot::axisTickLabels(yFmt, openswmmvis::plot::roundTicks(yMin, yMax)))
+        widest = std::max(widest, fm.horizontalAdvance(label));
     // The rotated title is centered at x = 14 and 16 px tall; the labels end 4 px before the axis.
     return std::max(kMarginLeft, kYTitleBand + qCeil(widest) + 4);
 }
@@ -2300,10 +2301,11 @@ void ProfilePlotWidget::paintBackgroundAndAxes(QPainter &p) const
         m_options ? m_options->xFormat() : NumberFormat{NumberFormatMode::Decimals, 0};
     QFontMetricsF fm(p.font());
     p.setPen(plotTheme().plotAxis);
-    for (double v : ticksY) {
-        const double y = yAt(v);
+    const QStringList yLabels = openswmmvis::plot::axisTickLabels(yFmt, ticksY);
+    for (int i = 0; i < ticksY.size(); ++i) {
+        const double y = yAt(ticksY.at(i));
         p.drawText(QRectF(0, y - 8, r.left() - 4, 16), Qt::AlignRight | Qt::AlignVCenter,
-                   yFmt.format(v));
+                   yLabels.at(i));
         p.drawLine(QPointF(r.left() - 3, y), QPointF(r.left(), y));
     }
 
@@ -2311,10 +2313,13 @@ void ProfilePlotWidget::paintBackgroundAndAxes(QPainter &p) const
     // zero-length link opens a visual gap); a label that would touch the previous one is left
     // out.
     double lastRight = -std::numeric_limits<double>::infinity();
-    for (double val : xTicks()) {
+    const QList<double> ticksX = xTicks();
+    const QStringList xLabels = openswmmvis::plot::axisTickLabels(xFmt, ticksX);
+    for (int i = 0; i < ticksX.size(); ++i) {
+        const double val = ticksX.at(i);
         const double x = r.left() + r.width() * (realChainageToVirtualX(val) - m_dataXMin) /
                                         (m_dataXMax - m_dataXMin);
-        const QString s = xFmt.format(val);
+        const QString &s = xLabels.at(i);
         const double w = fm.horizontalAdvance(s);
         if (x - w / 2.0 < lastRight + 6.0)
             continue;
