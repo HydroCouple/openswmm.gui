@@ -46,6 +46,9 @@
 #include <filesystem>
 #include <memory>
 #include <new>
+#include <optional>
+#include <utility>
+#include <vector>
 #include <QtConcurrent/QtConcurrentRun>
 #include <QFutureWatcher>
 #include <QThreadPool>
@@ -770,6 +773,165 @@ QThreadPool *enginePool()
     Q_UNUSED(initialised)
     return &pool;
 }
+/** @brief Call one native run's extension participants (IRunParticipants) on the run thread:
+ * prepare once the engine is initialized, beforeStep / afterStep from the engine's step
+ * callbacks, finish before the engine ends. Each call holds its registration's mutex and is
+ * skipped once the registration has ended. No exception crosses the engine's C boundary: the
+ * first one, or a refused prepare, is kept as the run's failure and stops further step calls. */
+class ParticipantFanOut
+{
+public:
+    ParticipantFanOut(const openswmmvis::simulation::RunParticipantSlots &registrations,
+                      const QUuid &operation)
+        : mOperation(operation)
+    {
+        for (const auto &slot : registrations)
+            mEntries.push_back({slot});
+    }
+    ParticipantFanOut(const ParticipantFanOut &) = delete;
+    ParticipantFanOut &operator=(const ParticipantFanOut &) = delete;
+    /** @brief A run left by an exception still finishes its prepared participants. */
+    ~ParticipantFanOut() { finish(OpenSWMM::Sdk::ProcessPhase::Failed); }
+
+    /** @brief Prepare every participant; install the step callbacks when any agreed.
+     * @param[in] engine Initialized engine, not yet started.
+     * @return False, with failure(), when a participant refused or threw. */
+    bool prepare(SWMM_Engine engine)
+    {
+        mEngine = engine;
+        const auto step = runStep(0., 0.);
+        bool any = false;
+        for (auto &entry : mEntries) {
+            QString refusal;
+            bool agreed = false;
+            if (!call(entry, [&](OpenSWMM::Sdk::IRunParticipant *participant) {
+                    agreed = participant->prepare(step, &refusal);
+                }))
+                continue;
+            if (!agreed) {
+                fail(entry, refusal.isEmpty() ? QStringLiteral("it refused the run") : refusal);
+                return false;
+            }
+            entry.prepared = any = true;
+            if (failed())
+                return false;
+        }
+        if (failed())
+            return false;
+        if (any) {
+            swmm_set_step_begin_callback(engine, &ParticipantFanOut::stepBegin, this);
+            swmm_set_step_end_callback(engine, &ParticipantFanOut::stepEnd, this);
+            mInstalled = true;
+        }
+        return true;
+    }
+    /** @brief Remove the step callbacks and call finish() on every prepared participant.
+     * @param[in] outcome Succeeded, Failed or Cancelled. Idempotent. */
+    void finish(OpenSWMM::Sdk::ProcessPhase outcome)
+    {
+        if (std::exchange(mInstalled, false)) {
+            swmm_set_step_begin_callback(mEngine, nullptr, nullptr);
+            swmm_set_step_end_callback(mEngine, nullptr, nullptr);
+        }
+        double now = 0.;
+        if (mEngine)
+            swmm_get_current_time(mEngine, &now);
+        const auto step = runStep(now, 0.);
+        for (auto &entry : mEntries)
+            if (std::exchange(entry.prepared, false))
+                call(entry, [&](OpenSWMM::Sdk::IRunParticipant *participant) {
+                    participant->finish(step, outcome);
+                });
+    }
+    /** @return Whether a participant failed the run. */
+    bool failed() const { return !mFailure.isEmpty(); }
+    /** @return "Run participant <extension id>: <text>" for the first failure. */
+    QString failure() const { return mFailure; }
+
+private:
+    struct Entry {
+        std::shared_ptr<openswmmvis::simulation::RunParticipantSlot> slot;
+        bool prepared = false; ///< prepare() agreed; finish() is still owed.
+        bool called = false;   ///< beforeStep() has been called at least once.
+        bool inStep = false;   ///< beforeStep() was called for the step in progress.
+        double last = 0.;      ///< Simulated seconds of the last beforeStep().
+    };
+
+    OpenSWMM::Sdk::RunStep runStep(double seconds, double dt) const
+    {
+        OpenSWMM::Sdk::RunStep step;
+        step.engine = mEngine;
+        step.simSeconds = seconds;
+        step.dtSeconds = dt;
+        step.operationId = mOperation;
+        return step;
+    }
+    /** @return True when the participant was called and returned normally. */
+    template <typename Call> bool call(Entry &entry, Call &&invoke)
+    {
+        std::lock_guard<std::mutex> lock(entry.slot->mutex);
+        if (!entry.slot->active)
+            return false;
+        try {
+            invoke(entry.slot->participant);
+            return true;
+        } catch (const std::exception &error) {
+            fail(entry, QString::fromUtf8(error.what()));
+        } catch (...) {
+            fail(entry, QStringLiteral("an exception that is not a std::exception"));
+        }
+        return false;
+    }
+    void fail(const Entry &entry, const QString &text)
+    {
+        if (mFailure.isEmpty())
+            mFailure = QStringLiteral("Run participant %1: %2").arg(entry.slot->pluginId, text);
+    }
+    static void stepBegin(SWMM_Engine engine, double, double dt, void *userData)
+    {
+        auto *self = static_cast<ParticipantFanOut *>(userData);
+        double now = 0.;
+        swmm_get_current_time(engine, &now);
+        const auto step = self->runStep(now, dt);
+        for (auto &entry : self->mEntries) {
+            if (self->failed())
+                return;
+            // Called before the first step, then no sooner than the interval (to the
+            // microsecond) after its last call.
+            if (!entry.prepared ||
+                (entry.called && now - entry.last < entry.slot->minSimInterval - 1e-6))
+                continue;
+            entry.inStep = self->call(entry, [&](OpenSWMM::Sdk::IRunParticipant *participant) {
+                participant->beforeStep(step);
+            });
+            if (entry.inStep) {
+                entry.called = true;
+                entry.last = now;
+            }
+        }
+    }
+    static void stepEnd(SWMM_Engine engine, double, double dt, void *userData)
+    {
+        auto *self = static_cast<ParticipantFanOut *>(userData);
+        double now = 0.;
+        swmm_get_current_time(engine, &now);
+        const auto step = self->runStep(now, dt);
+        for (auto &entry : self->mEntries) {
+            if (self->failed())
+                return;
+            if (std::exchange(entry.inStep, false))
+                self->call(entry, [&](OpenSWMM::Sdk::IRunParticipant *participant) {
+                    participant->afterStep(step);
+                });
+        }
+    }
+
+    std::vector<Entry> mEntries;
+    QUuid mOperation;
+    SWMM_Engine mEngine = nullptr;
+    QString mFailure;
+    bool mInstalled = false;
+};
 } // namespace
 
 // ---------------------------------------------------------------------------
@@ -985,6 +1147,22 @@ void SimulationRunner::start()
             if (rc != SWMM_OK) {
                 const QString msg = engineFailureText(eng, rc);
                 return {false, rc, msg, 0.0, 0.0}; // engineGuard closes + destroys
+            }
+
+            // Extension run participants (IRunParticipants): prepared now; their step callbacks
+            // are installed only when there are any. Declared after engineGuard, so the engine
+            // is still open when they are finished on any exit.
+            std::optional<ParticipantFanOut> participants;
+            if (!rawSelf->m_participants.isEmpty()) {
+                participants.emplace(rawSelf->m_participants, rawSelf->m_participantOperation);
+                runLog->line(
+                    QStringLiteral("run participants: %1").arg(rawSelf->m_participants.size()));
+                if (!participants->prepare(eng)) {
+                    const QString msg = participants->failure();
+                    participants->finish(OpenSWMM::Sdk::ProcessPhase::Failed);
+                    runLog->line(QStringLiteral("prepare FAILED %1").arg(msg));
+                    return {false, SWMM_ERR_PLUGIN, msg, 0.0, 0.0};
+                }
             }
 
             // The GPU each GPU backend runs on; it keeps that device until
@@ -1273,6 +1451,8 @@ void SimulationRunner::start()
                     if (fault.kind == QLatin1String("numerical"))
                         rc = SWMM_ERR_NUMERICAL;
                 }
+                if (rc == SWMM_OK && participants && participants->failed())
+                    rc = SWMM_ERR_PLUGIN;
                 if (rc == SWMM_OK && !lidRecorder.sample(elapsed <= 0.0))
                     warnLid();
                 if (rc != SWMM_OK || elapsed <= 0.0)
@@ -1559,7 +1739,9 @@ void SimulationRunner::start()
                         .arg(simStart.isValid()
                                  ? simStart.addMSecs(qint64(simSec * 1000.0)).toString(Qt::ISODate)
                                  : QStringLiteral("%1 s").arg(simSec, 0, 'f', 0));
-                const QString msg = engineFailureText(eng, rc);
+                const QString msg = participants && participants->failed()
+                                        ? participants->failure()
+                                        : engineFailureText(eng, rc);
                 stepFailMsg =
                     (rc == SWMM_ERR_NUMERICAL)
                         ? QStringLiteral("Routing diverged (%1): %2").arg(stepFailPhase, msg)
@@ -1584,6 +1766,18 @@ void SimulationRunner::start()
                 QByteArray(implicitDiagnostic).contains("\"active\":true"))
                 runLog->line(QStringLiteral("Native implicit FV final work: %1")
                                  .arg(QString::fromUtf8(implicitDiagnostic)));
+            if (participants) {
+                participants->finish(
+                    rawSelf->m_cancel.load()  ? OpenSWMM::Sdk::ProcessPhase::Cancelled
+                    : stepFailCode != SWMM_OK ? OpenSWMM::Sdk::ProcessPhase::Failed
+                                              : OpenSWMM::Sdk::ProcessPhase::Succeeded);
+                if (stepFailCode == SWMM_OK && participants->failed()) {
+                    stepFailCode = SWMM_ERR_PLUGIN;
+                    stepFailMsg = participants->failure();
+                    stepFailPhase = QStringLiteral("end");
+                    runLog->line(QStringLiteral("finish FAILED %1").arg(stepFailMsg));
+                }
+            }
             runLog->line(QStringLiteral("end"));
             swmm_engine_end(eng);
             emitSnowLedger(rawSelf, rawSelf->m_jobId, eng);

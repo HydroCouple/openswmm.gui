@@ -21,17 +21,6 @@
     "licenseFile": ":/licenses/openswmmengine.txt"
   },
   {
-    "category": "Engine",
-    "name": "Robust geometric predicates (Shewchuk)",
-    "version": "1996-05-18 (vendored)",
-    "role": "Exact orientation and in-circle tests backing the mesh generator's constrained Delaunay kernel.",
-    "homepage": "https://www.cs.cmu.edu/~quake/robust.html",
-    "source":   "https://github.com/libigl/libigl-predicates",
-    "spdx": "Public domain",
-    "provenance": "vendored under vendor/predicates/",
-    "licenseFile": ":/licenses/predicates.txt"
-  },
-  {
     "category": "Frameworks",
     "name": "Qt 6",
     "role": "Cross-platform application framework, widgets, networking and Qt Quick. The Environment summary reports the runtime Qt version.",
@@ -138,17 +127,6 @@
     "spdx": "BSD-2-Clause",
     "provenance": "vcpkg",
     "licenseFile": ":/licenses/nanoflann.txt"
-  },
-  {
-    "category": "Numerics",
-    "name": "CVODE (SUNDIALS)",
-    "version": "6.x",
-    "role": "Implicit ODE/DAE solver used by the 2D surface-routing solver.",
-    "homepage": "https://computing.llnl.gov/projects/sundials",
-    "source":   "https://github.com/LLNL/sundials",
-    "spdx": "BSD-3-Clause",
-    "provenance": "in-tree (when 2D enabled)",
-    "licenseFile": ":/licenses/sundials.txt"
   },
   {
     "category": "Numerics",

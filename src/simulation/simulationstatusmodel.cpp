@@ -76,7 +76,9 @@ int SimulationStatusModel::addOrReuseJobForModel(SWMMVisProjectWindow *model,
         const int row = jobIndexById(jobId);
         if (row >= 0) {
             auto &rec = m_jobs[row];
-            // Reset the record for a fresh run.
+            // Reset the record for a fresh run, which may run another input of this model.
+            rec.instanceName = instanceName;
+            rec.inpPath = inpPath;
             rec.status = SimulationJobStatus::Running;
             rec.progress = 0.0;
             rec.runoffErrPct = 0.0;

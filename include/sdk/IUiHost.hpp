@@ -73,7 +73,10 @@ public:
     /** @brief Create a new MDI document widget.
      * @param[in] instance Borrowed model accepted by accepts(), possibly null.
      * @param[in] host Borrowed extension host.
-     * @return New widget transferred to MDI ownership, or null on failure. */
+     * @return New widget transferred to MDI ownership, or null on failure.
+     * @note The document's tab shows the widget's window icon when create() sets one
+     *       (QWidget::setWindowIcon), so the tab can say what the document holds; otherwise the
+     *       host's generic document icon. */
     virtual QWidget *create(IModelInstance *instance, ExtensionHost *host) = 0;
     /** @brief Serialize one live view during project save.
      * @param[in] view Borrowed widget previously returned by create().

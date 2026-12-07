@@ -75,6 +75,14 @@ and `6.0.0-alpha.4` covers everything from that bump onward. No
 
 ### Changed
 
+- **Document tabs show what they hold.** Each tab in the document area has an icon: the Welcome
+  page, a model, or an extension's document, which shows the icon its view sets (a plain page when
+  it sets none).
+- **Model tabs have no close button.** A model is closed with the new **File → Close**
+  (`Ctrl+W`; the platform's Close key), which closes the current tab, or with **Close** in the
+  tab's right-click menu; both run the save prompt. The Welcome tab and extension documents keep
+  their close buttons. The Close key no longer belongs to each tab as well, which made it
+  ambiguous, so it did nothing, whenever two tabs were open.
 - **A refreshed interface.** New light and dark color schemes with a blue accent, applied by an
   application style sheet: a raised current ribbon tab, dock tabs above their panels, flat
   document tabs, soft row selection and a dark status bar in both schemes (captions Engine,
@@ -734,6 +742,11 @@ and `6.0.0-alpha.4` covers everything from that bump onward. No
 
 ### Removed
 
+- **Credits and build leftovers for dependencies the engine and mesh generator no longer use.**
+  Help → About no longer lists CVODE (SUNDIALS) or the Shewchuk geometric predicates, and their
+  license texts are gone from the app; the manual's component table matches. The CI engine build
+  stops requesting the hypre feature and `OPENSWMM_WITH_HYPRE` (the engine dropped hypre and
+  SUNDIALS on 2026-07-29), and the Windows bundle no longer looks for SUNDIALS DLLs.
 - **Cell shape and grid orientation mesh options and the quadtree core** (`mesh/meshquadtree`
   and its test). The triangle engine above has no background quad grid to shape or rotate; the
   `MeshCellShape` preference is no longer read.

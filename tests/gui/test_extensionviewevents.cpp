@@ -88,6 +88,7 @@
 #include <QSurfaceFormat>
 #include <QTest>
 #include <QTableView>
+#include <QTabWidget>
 #include <QToolBar>
 #include <QToolButton>
 #include <cpl_vsi.h>
@@ -735,13 +736,11 @@ private slots:
         const int initialChartHeight = splitter->widget(1)->height();
         splitter->setSizes({available / 3, available * 2 / 3});
         QTRY_VERIFY(splitter->widget(1)->height() > initialChartHeight + 20);
-        QToolButton *history = nullptr;
-        for (auto *button : dock->findChildren<QToolButton *>())
-            if (button->text() == QStringLiteral("Results and messages"))
-                history = button;
+        // The tool's latest run shows under Results and Messages tabs, always (UI-4b).
+        auto *history = dock->findChild<QWidget *>(QStringLiteral("toolRunsPanel"));
         QVERIFY(history);
-        history->click();
-        QVERIFY(history->isChecked());
+        QVERIFY(history->findChild<QTabWidget *>(QStringLiteral("toolRunTabs")));
+        QVERIFY(history->isVisible());
         QCoreApplication::sendPostedEvents(nullptr, QEvent::LayoutRequest);
         QCoreApplication::processEvents();
         QTRY_COMPARE(fixture.main.size(), requestedSize);
@@ -840,9 +839,8 @@ private slots:
         for (auto *dock : docks) {
             for (auto *button : dock->findChildren<QToolButton *>())
                 if (button->isCheckable() && (button->objectName() == "stormShowSource" ||
-                    button->objectName() == "stormShowTarget" ||
-                    button->objectName() == "dataDetailsToggle" ||
-                    button->text() == QStringLiteral("Results and messages")))
+                                              button->objectName() == "stormShowTarget" ||
+                                              button->objectName() == "dataDetailsToggle"))
                     button->setChecked(true);
             auto *scroll = qobject_cast<QScrollArea *>(dock->widget());
             settle();

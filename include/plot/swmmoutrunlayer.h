@@ -15,9 +15,9 @@
  * (e.g. project window closed), the adapter detects the dangling pointer
  * via a QPointer guard and returns ok=false from `getSeriesAt`.
  *
- * No standalone .out support yet; *Tools → Comparison Plot → Load Run…*
- * (a follow-up) will spin up a parallel "headless" adapter that owns its
- * own `SWMM_Output` handle.
+ * A second, file-backed form reads a `SwmmOutFile` that owns its own
+ * `SWMM_Output` handle, with no map layer; the SDK results cursor uses it so
+ * its series are the panel's series.
  * @copyright Copyright (c) 2026 Caleb Buahin. All rights reserved.
  */
 
@@ -25,13 +25,58 @@
 #define OPENSWMMVIS_PLOT_SWMMOUTRUNLAYER_H
 
 #include "plot/irunlayer.h"
+#include "results/runspeciescatalog.h"
 
+#include <openswmm/engine/openswmm_output.h>
+
+#include <QHash>
 #include <QPointer>
+#include <QStringList>
+
+#include <memory>
 
 class SWMMResultsLayer;
 
 namespace openswmmvis::plot
 {
+
+/*! \brief An owned, read-only open of a saved SWMM binary output, with no map layer.
+ * @details Holds the object names of the file in file order and the same name-to-index maps the
+ *   results layer builds. One handle shares a file cursor: use an instance on one thread at a time.
+ */
+class SwmmOutFile
+{
+public:
+    /*! \brief Open a saved binary output.
+     * @param[in] path The `.out` file.
+     * @param[out] error Optional reason on failure.
+     * @return The open file, or null when it cannot be read or holds no period.
+     */
+    static std::shared_ptr<SwmmOutFile> open(const QString &path, QString *error = nullptr);
+    /** @brief Close the handle. */
+    ~SwmmOutFile();
+    SwmmOutFile(const SwmmOutFile &) = delete;
+    SwmmOutFile &operator=(const SwmmOutFile &) = delete;
+    /** @return The owned handle, valid for this object's lifetime. */
+    SWMM_Output handle() const noexcept { return m_handle; }
+    /** @return The path given to open(). */
+    const QString &path() const noexcept { return m_path; }
+    /** @param[in] kind Node, Link or Subcatch. @return Names in file order; empty for other kinds. */
+    QStringList names(ObjectRef::Kind kind) const;
+    /** @param[in] kind Object kind. @param[in] name Object name.
+     * @return Output index of the name, or -1. */
+    int index(ObjectRef::Kind kind, const QString &name) const;
+    /** @return Species names in file order, as SWMMResultsLayer::speciesNames() lists them. */
+    const QStringList &species() const noexcept { return m_species; }
+
+private:
+    SwmmOutFile() = default;
+    SWMM_Output m_handle = nullptr;
+    QString m_path;
+    QStringList m_names[3];         ///< Node, Link, Subcatch.
+    QHash<QString, int> m_index[3]; ///< Same order as m_names.
+    QStringList m_species;          ///< Non-empty pollutant names in file order.
+};
 
 class SwmmOutRunLayer final : public IRunLayer
 {
@@ -41,6 +86,11 @@ public:
      * @note No separate output handle is opened and no cross-thread synchronization is supplied; respect the underlying results layer's access/lifetime rules.
      */
     explicit SwmmOutRunLayer(SWMMResultsLayer *layer);
+    /*! \brief Read a saved output file that this adapter shares ownership of.
+     * @param[in] file Open file; its handle is used on the caller's thread only.
+     * @note The species catalog comes from the file alone, without the model's declarations.
+     */
+    explicit SwmmOutRunLayer(std::shared_ptr<SwmmOutFile> file);
     /**
      * @brief Release only the adapter; the borrowed layer and output handle remain owned elsewhere.
      */
@@ -163,7 +213,21 @@ private:
     void loadSeries_(const ObjectRef &ref, const QString &species, bool cumulative,
                      SeriesData &out) const;
 
+    /** @return The file's handle, or the layer's, or null. */
+    SWMM_Output handle_() const;
+    /** @return Period count of the source, zero without one. */
+    int periods_() const;
+    /** @return SWMM flow-unit code of the source, negative without one. */
+    int flowUnits_() const;
+    /** @param[in] ref Node, Link or Subcatch identity. @return Output index, or -1. */
+    int objectIndex_(const ObjectRef &ref) const;
+    /** @return Species names of the source in file order. */
+    QStringList speciesNames_() const;
+    /** @return Species catalog of the source; empty without one. */
+    results::RunSpeciesCatalog speciesCatalog_() const;
+
     QPointer<SWMMResultsLayer> m_layer;
+    std::shared_ptr<SwmmOutFile> m_file; ///< Set by the file-backed form instead of m_layer.
 };
 
 } // namespace openswmmvis::plot

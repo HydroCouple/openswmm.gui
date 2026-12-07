@@ -6,11 +6,11 @@
 # visualize.
 #
 # Consumption model: the engine is built+installed STANDALONE (its own vcpkg
-# manifest — kokkos + sundials[kokkos], default GPU plugin) and the GUI links
+# manifest — kokkos, default GPU plugin) and the GUI links
 # the resulting prebuilt SHARED library via find_package(OpenSWMMEngine). This
 # keeps the engine's compilation identical whether built standalone or for the
 # GUI, and keeps the GUI's own vcpkg tree free of the engine's heavy deps:
-# SUNDIALS/HDF5/OpenMP/Kokkos are PRIVATE to the engine SHARED lib (baked in,
+# HDF5/OpenMP/Kokkos are PRIVATE to the engine SHARED lib (baked in,
 # not linked or found by consumers). GPU support ships as the engine's
 # runtime-loaded plugin (openswmm_gpu_omp), co-located beside the engine lib;
 # nothing Kokkos is linked into the GUI on any platform.

@@ -76,6 +76,8 @@ inline constexpr ActionCatalogEntry kActionCatalog[] = {
     // ── File ────────────────────────────────────────────────────────────
     {"file.new", "actionNew", "File", "std:New", "New", "home", "File", NoTags},
     {"file.open", "actionOpen", "File", "std:Open", "Open", "home", "File", NoTags},
+    // Model tabs have no close button; this is how the current tab closes from the keyboard.
+    {"file.close", "actionClose", "File", "std:Close", "", "", "File", NoTags},
     {"file.save", "actionSave", "File", "std:Save", "Save", "home", "File", NoTags},
     {"file.saveAs", "actionSaveAs", "File", "std:SaveAs", "SaveAs", "home", "File", NoTags},
     {"file.exportMap", "actionExportMap", "File", "", "ExportMap", "home", "File", NoTags},

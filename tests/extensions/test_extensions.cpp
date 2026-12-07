@@ -14,20 +14,27 @@
 #include "plugins/extensionstateregistry.h"
 #include "sdk/ITimeSeriesLayers.hpp"
 #include "sdk/IPreviewLayers.hpp"
+#include "sdk/IProcessNetworkSettings.hpp"
+#include "sdk/IStatusBarItems.hpp"
 #include "ui/toolbars/compacttoolbarcontroller.h"
 #include <QDir>
 #include <QDockWidget>
 #include <QLabel>
+#include <QLineEdit>
 #include <QPlainTextEdit>
 #include <QTextBlock>
 #include <QStandardPaths>
 #include <QNetworkAccessManager>
+#include <QNetworkProxy>
 #include <QNetworkReply>
 #include <QNetworkRequest>
+#include <QScopeGuard>
 #include <QTest>
 #include <QSignalSpy>
+#include <QStatusBar>
 #include <QThread>
 #include <QToolBar>
+#include <QToolButton>
 #include <QMdiSubWindow>
 #include <atomic>
 #include <stdexcept>
@@ -118,6 +125,8 @@ private slots:
         plugin.sdkApiVersion = "1.12";
         QVERIFY(ExtensionManager::compatibilityError(expected, plugin, false).isEmpty());
         plugin.sdkApiVersion = "1.13";
+        QVERIFY(ExtensionManager::compatibilityError(expected, plugin, false).isEmpty());
+        plugin.sdkApiVersion = "1.14";
         QVERIFY(ExtensionManager::compatibilityError(expected, plugin, false)
                     .contains("sdkApiVersion"));
         auto olderHost = expected;
@@ -335,6 +344,50 @@ private slots:
         h->unregisterDocumentViewFactory("document");
         QCOMPARE(mdi->subWindowList().size(), 0);
     }
+    void documentTabIconFollowsTheView()
+    {
+        // A view that sets its window icon gives its tab that icon; one that does not gets the
+        // application's document icon (ExtensionUiBridge::documentIcon), never the window's.
+        struct Factory : IDocumentViewFactory {
+            QIcon icon;
+            QString kind() const override { return "document"; }
+            bool accepts(IModelInstance *) const override { return true; }
+            QWidget *create(IModelInstance *, ExtensionHost *) override
+            {
+                auto *view = new QLabel("view");
+                if (!icon.isNull())
+                    view->setWindowIcon(icon);
+                return view;
+            }
+            QJsonObject saveState(QWidget *) const override { return {}; }
+            void restoreState(QWidget *, const QJsonObject &) override {}
+        } factory;
+        QPixmap red(16, 16), blue(16, 16);
+        red.fill(Qt::red);
+        blue.fill(Qt::blue);
+        const QIcon own(red), fallback(blue);
+        ExtensionUiBridge bridge;
+        bridge.addTab = [](const RibbonTabSpec &, const QHash<QString, QPointer<QAction>> &) {
+            return true;
+        };
+        bridge.removeTab = [](const QString &) {};
+        bridge.documentIcon = [fallback] { return fallback; };
+        GuiExtensionHost h("icons", ExtensionManager::buildManifest(), &window, mdi,
+                           std::move(bridge), settings.get());
+        QVERIFY(h.registerDocumentViewFactory(&factory));
+        const auto subOf = [](QWidget *view) {
+            return view ? qobject_cast<QMdiSubWindow *>(view->parentWidget()) : nullptr;
+        };
+        auto *plain = subOf(h.openDocumentView("document", nullptr));
+        QVERIFY(plain);
+        QCOMPARE(plain->windowIcon().cacheKey(), fallback.cacheKey());
+        factory.icon = own;
+        auto *iconic = subOf(h.openDocumentView("document", nullptr));
+        QVERIFY(iconic);
+        QCOMPARE(iconic->windowIcon().cacheKey(), own.cacheKey());
+        h.unregisterDocumentViewFactory("document");
+        QCOMPARE(mdi->subWindowList().size(), 0);
+    }
     void loadAndShutdown()
     {
         ExtensionManager manager(ExtensionManager::buildManifest(), settings.get());
@@ -343,11 +396,15 @@ private slots:
         QVERIFY(manager.records().first().loaded);
         QVERIFY(settings->value("extensions/org.openswmm.conformance/initialized").toBool());
         QVERIFY(window.findChild<QDockWidget *>("ext.org.openswmm.conformance.conformanceDock"));
+        auto *state = window.statusBar()->findChild<QLabel *>("ext.org.openswmm.conformance.state");
+        QVERIFY(state);
+        QCOMPARE(state->text(), QString("SDK conformance"));
         manager.setEnabled("org.openswmm.conformance", false);
         QVERIFY(manager.records().first().loaded);
         QVERIFY(manager.records().first().state.contains("restart", Qt::CaseInsensitive));
         manager.shutdown();
         QVERIFY(!window.findChild<QDockWidget *>("ext.org.openswmm.conformance.conformanceDock"));
+        QVERIFY(!window.statusBar()->findChild<QLabel *>("ext.org.openswmm.conformance.state"));
     }
     void failedInitializationCleansContributions()
     {
@@ -357,6 +414,7 @@ private slots:
         QVERIFY(!manager.records().first().loaded);
         QCOMPARE(manager.records().first().error, "Intentional initialization failure");
         QVERIFY(!window.findChild<QDockWidget *>("ext.org.openswmm.failed.conformanceDock"));
+        QVERIFY(!window.statusBar()->findChild<QLabel *>("ext.org.openswmm.failed.state"));
         QVERIFY(!settings->contains("extensions/loading"));
     }
     void safeModeAndCrashRecovery()
@@ -549,6 +607,184 @@ private slots:
         QTRY_COMPARE(finished.size(), 1);
         QCOMPARE(reply->error(), QNetworkReply::ContentAccessDenied);
         reply->deleteLater();
+    }
+    void processNetworkSettingsForAUrl()
+    {
+        auto h = host("process-network");
+        auto *process = qobject_cast<OpenSWMM::Sdk::IProcessNetworkSettings *>(h->lifetime());
+        QVERIFY(process);
+        const auto proxyBefore = QNetworkProxy::applicationProxy();
+        const bool systemBefore = QNetworkProxyFactory::usesSystemConfiguration();
+        const auto restore = qScopeGuard([&] {
+            QNetworkProxy::setApplicationProxy(proxyBefore);
+            QNetworkProxyFactory::setUseSystemConfiguration(systemBefore);
+        });
+        const QUrl index("https://pypi.org/simple/");
+        QNetworkProxy::setApplicationProxy(QNetworkProxy(QNetworkProxy::NoProxy));
+        auto values = process->processNetworkSettings(index);
+        QVERIFY(!values.offline);
+        QVERIFY(values.proxy.isEmpty());
+        // Qt's own proxy for the URL, as plain text a child process can use; never credentials.
+        QNetworkProxy::setApplicationProxy(
+            QNetworkProxy(QNetworkProxy::HttpProxy, "proxy.example", 3128, "user", "secret"));
+        QCOMPARE(process->processNetworkSettings(index).proxy,
+                 QString("http://proxy.example:3128"));
+        QNetworkProxy::setApplicationProxy(
+            QNetworkProxy(QNetworkProxy::Socks5Proxy, "::1", 1080, "user", "secret"));
+        QCOMPARE(process->processNetworkSettings(index).proxy, QString("socks5://[::1]:1080"));
+        settings->setValue("extensions/network/offline", true);
+        values = process->processNetworkSettings(index);
+        QVERIFY(values.offline);
+        QCOMPARE(values.proxy, QString("socks5://[::1]:1080"));
+    }
+    void statusBarItemsAreQualifiedLiteralAndOwned()
+    {
+        // A window of its own, shown, with one application widget already in its status bar.
+        QMainWindow main;
+        auto *area = new QMdiArea(&main);
+        main.setCentralWidget(area);
+        auto *engine = new QLabel("Engine", main.statusBar());
+        main.statusBar()->addPermanentWidget(engine);
+        const auto make = [&](const QString &id) {
+            ExtensionUiBridge bridge;
+            bridge.addTab = [](const RibbonTabSpec &, const QHash<QString, QPointer<QAction>> &) {
+                return true;
+            };
+            bridge.removeTab = [](const QString &) {};
+            return std::make_unique<GuiExtensionHost>(id, ExtensionManager::buildManifest(), &main,
+                                                      area, std::move(bridge), settings.get());
+        };
+        auto python = make("org.example.python");
+        auto *items = qobject_cast<IStatusBarItems *>(python->lifetime());
+        QVERIFY(items);
+        QVERIFY(items->setStatusBarItem("environment", "Python 3.13 · environment hydro",
+                                        "Python started in hydro."));
+        const QPointer<QLabel> label =
+            main.statusBar()->findChild<QLabel *>("ext.org.example.python.environment");
+        QVERIFY(label);
+        QCOMPARE(label->text(), QString("Python 3.13 · environment hydro"));
+        QCOMPARE(label->toolTip(), QString("Python started in hydro."));
+        QCOMPARE(label->textFormat(), Qt::PlainText);
+
+        // Before the application's own permanent widgets, as the first item on the right.
+        main.resize(900, 400);
+        main.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&main));
+        QVERIFY(label->isVisible());
+        QVERIFY(label->mapTo(main.statusBar(), QPoint()).x() < engine->x());
+
+        // Updated in place; the text stays literal and an empty tooltip clears it.
+        QVERIFY(items->setStatusBarItem("environment", "<b>Python 3.13</b> · environment base"));
+        QCOMPARE(main.statusBar()->findChild<QLabel *>("ext.org.example.python.environment"),
+                 label.data());
+        QCOMPARE(label->text(), QString("<b>Python 3.13</b> · environment base"));
+        QCOMPARE(label->textFormat(), Qt::PlainText);
+        QVERIFY(label->toolTip().isEmpty());
+        QVERIFY(items->setStatusBarItem("environment", label->text(), "<i>restart</i> needed"));
+        QVERIFY(label->toolTip().contains("&lt;i&gt;restart&lt;/i&gt; needed"));
+
+        QVERIFY(!items->setStatusBarItem("", "No id"));
+        QVERIFY(!items->setStatusBarItem("blank", "   "));
+        QVERIFY(!main.statusBar()->findChild<QLabel *>("ext.org.example.python.blank"));
+        QVERIFY(!items->removeStatusBarItem("missing"));
+        bool offThread = true;
+        std::unique_ptr<QThread> worker(QThread::create(
+            [&] { offThread = items->setStatusBarItem("worker", "From a worker"); }));
+        worker->start();
+        QVERIFY(worker->wait(5000));
+        QVERIFY(!offThread);
+        QVERIFY(!main.statusBar()->findChild<QLabel *>("ext.org.example.python.worker"));
+
+        // Another extension's item with the same local id is its own.
+        auto other = make("org.example.other");
+        auto *otherItems = qobject_cast<IStatusBarItems *>(other->lifetime());
+        QVERIFY(otherItems->setStatusBarItem("environment", "Other"));
+        QVERIFY(main.statusBar()->findChild<QLabel *>("ext.org.example.other.environment"));
+        QCOMPARE(label->text(), QString("<b>Python 3.13</b> · environment base"));
+
+        QVERIFY(items->removeStatusBarItem("environment"));
+        QVERIFY(!label);
+        QVERIFY(!items->removeStatusBarItem("environment"));
+        QVERIFY(main.statusBar()->findChild<QLabel *>("ext.org.example.other.environment"));
+
+        // An extension's end takes its items away; an empty row is hidden.
+        QVERIFY(items->setStatusBarItem("again", "Again"));
+        other.reset();
+        QVERIFY(!main.statusBar()->findChild<QLabel *>("ext.org.example.other.environment"));
+        python.reset();
+        QVERIFY(!main.statusBar()->findChild<QLabel *>("ext.org.example.python.again"));
+        auto *row = main.statusBar()->findChild<QWidget *>("extensionStatusBarItems");
+        QVERIFY(row);
+        QVERIFY(row->isHidden());
+    }
+    void statusBarItemsGiveWayFirst()
+    {
+        // The application's widgets: a caption, a field held at 320 px and a chip at the end.
+        QMainWindow main;
+        auto *area = new QMdiArea(&main);
+        main.setCentralWidget(area);
+        auto *bar = main.statusBar();
+        auto *caption = new QLabel("Coordinates", bar);
+        auto *field = new QLineEdit("0,0", bar);
+        field->setMinimumWidth(320);
+        auto *chip = new QToolButton(bar);
+        chip->setText("EPSG:4326 (view EPSG:3857)");
+        bar->addPermanentWidget(caption);
+        bar->addPermanentWidget(field);
+        bar->addPermanentWidget(chip);
+        main.resize(1200, 400);
+        main.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&main));
+        const int appWidth = bar->sizeHint().width();
+
+        ExtensionUiBridge bridge;
+        bridge.addTab = [](const RibbonTabSpec &, const QHash<QString, QPointer<QAction>> &) {
+            return true;
+        };
+        bridge.removeTab = [](const QString &) {};
+        GuiExtensionHost python("org.example.python", ExtensionManager::buildManifest(), &main,
+                                area, std::move(bridge), settings.get());
+        auto *items = qobject_cast<IStatusBarItems *>(python.lifetime());
+        QVERIFY(items);
+        const QString text("Python 3.13 · environment a-long-environment-name");
+        QVERIFY(items->setStatusBarItem("python", text));
+        auto *label = bar->findChild<QLabel *>("ext.org.example.python.python");
+        QVERIFY(label);
+        QTRY_VERIFY(label->isVisible() && label->width() > 0); // once the bar lays it out
+
+        // Room for the application's widgets and 60 px more: the item shrinks, they keep theirs.
+        main.resize(appWidth + 60, 400);
+        QTRY_COMPARE(main.width(), appWidth + 60);
+        QTRY_VERIFY(label->width() < label->sizeHint().width());
+        QVERIFY(label->width() > 0);
+        QVERIFY(caption->width() >= caption->sizeHint().width());
+        QVERIFY(field->width() >= 320);
+        QVERIFY(chip->width() >= chip->sizeHint().width());
+        QVERIFY(label->mapTo(bar, QPoint(label->width(), 0)).x() <= caption->x());
+        QVERIFY(caption->geometry().right() < field->x());
+        QVERIFY(field->geometry().right() < chip->x());
+        QVERIFY(chip->geometry().right() < bar->width());
+
+        // The shortened item reads as the start of its text and an ellipsis. Text that is only
+        // cut off draws differently, so the comparison holds only when the item draws text.
+        const auto drawn = [&](const QString &shown) {
+            QWidget holder;
+            auto *reference = new QLabel(shown, &holder);
+            reference->setFont(label->font());
+            reference->setPalette(label->palette());
+            reference->resize(label->size());
+            return reference->grab().toImage();
+        };
+        const auto shortened =
+            label->fontMetrics().elidedText(text, Qt::ElideRight, label->contentsRect().width());
+        QVERIFY(shortened.endsWith(QChar(0x2026)));
+        QVERIFY(drawn(shortened) != drawn(text));
+        QCOMPARE(label->grab().toImage(), drawn(shortened));
+
+        // With room, the whole text again.
+        main.resize(appWidth + label->sizeHint().width() + 100, 400);
+        QTRY_VERIFY(label->width() >= label->sizeHint().width());
+        QCOMPARE(label->grab().toImage(), drawn(text));
     }
     void jobsCancelAndReportExceptions()
     {

@@ -23,6 +23,13 @@
 #include "sdk/IToolRuns.hpp"
 #include "sdk/IToolPreviews.hpp"
 #include "sdk/IModelRainfall.hpp"
+#include "sdk/IModelRuns.hpp"
+#include "sdk/IResultsAttachment.hpp"
+#include "sdk/IResultsReader.hpp"
+#include "sdk/IRunParticipants.hpp"
+#include "sdk/IProcessNetworkSettings.hpp"
+#include "sdk/IModelFiles.hpp"
+#include "sdk/IStatusBarItems.hpp"
 #include "sdk/IModelInstance.hpp"
 #include "sdk/IProject.hpp"
 #include <QHash>
@@ -36,6 +43,7 @@
 #include <vector>
 
 class QDockWidget;
+class QLabel;
 class QPlainTextEdit;
 
 namespace openswmmvis
@@ -62,6 +70,8 @@ struct ExtensionUiBridge {
     std::function<void(const QString &, QAction *)> addAction;
     /** @brief Forget a qualified command while leaving its QAction ownership unchanged. */
     std::function<void(const QString &)> removeAction;
+    /** @brief The tab icon of an extension document whose view sets no window icon. */
+    std::function<QIcon()> documentIcon;
     std::function<QList<QVariantMap>()> runs; ///< Snapshot normal Simulation Status rows.
     std::function<int(OpenSWMM::Sdk::IModelInstance *, QString *)>
         startRun;                       ///< Run through the application controller.
@@ -70,6 +80,21 @@ struct ExtensionUiBridge {
         startRunAttempt; ///< Start one exact model generation through the native controller.
     std::function<bool(const QUuid &, QString *)>
         cancelRunAttempt; ///< Cancel only the current matching native attempt UUID.
+    std::function<QUuid(const OpenSWMM::Sdk::RunRequest &, QString *)>
+        startModelRun; ///< Start one exact model generation with IModelRuns options.
+    std::function<OpenSWMM::Sdk::RunArtifacts(const QUuid &)>
+        runArtifacts; ///< Copy the files recorded for one accepted attempt of this window.
+    std::function<std::unique_ptr<OpenSWMM::Sdk::IResultsCursor>(const QString &, QString *)>
+        openResults; ///< Open a results cursor; callable on any thread.
+    std::function<bool(const QString &, const QUuid &, OpenSWMM::Sdk::IRunParticipant *, QObject *,
+                       double, QString *)>
+        registerRunParticipant; ///< Register an extension's participant in a session's runs.
+    std::function<void(const QUuid &, OpenSWMM::Sdk::IRunParticipant *)>
+        unregisterRunParticipant; ///< End one participant registration.
+    std::function<QUuid(const QUuid &, quint64, const QString &, QString *)>
+        attachResults; ///< Attach a saved results file to an exact model generation's map.
+    std::function<bool(const QString &, QString *)>
+        openModelFile; ///< Open a model or project file as File > Open does.
     std::function<QList<QVariantMap>(OpenSWMM::Sdk::IModelInstance *, const QString &)>
         plotVariables; ///< Active-result descriptor catalog.
     std::function<bool(OpenSWMM::Sdk::IModelInstance *, const QString &, const QString &,
@@ -112,10 +137,17 @@ class GuiExtensionHost final : public QObject,
                                public OpenSWMM::Sdk::IToolRuns,
                                public OpenSWMM::Sdk::IToolPreviews,
                                public OpenSWMM::Sdk::ISharedRibbon,
-                               public OpenSWMM::Sdk::IModelRainfall
+                               public OpenSWMM::Sdk::IModelRainfall,
+                               public OpenSWMM::Sdk::IModelRuns,
+                               public OpenSWMM::Sdk::IResultsReader,
+                               public OpenSWMM::Sdk::IRunParticipants,
+                               public OpenSWMM::Sdk::IResultsAttachment,
+                               public OpenSWMM::Sdk::IProcessNetworkSettings,
+                               public OpenSWMM::Sdk::IModelFiles,
+                               public OpenSWMM::Sdk::IStatusBarItems
 {
     Q_OBJECT
-    Q_INTERFACES(OpenSWMM::Sdk::IModelEvents OpenSWMM::Sdk::ISessionEvents OpenSWMM::Sdk::IViewEvents OpenSWMM::Sdk::IViewControls OpenSWMM::Sdk::IActivityEvents OpenSWMM::Sdk::IActivityControls OpenSWMM::Sdk::ITimeSeriesLayers OpenSWMM::Sdk::IProgress OpenSWMM::Sdk::IPreviewLayers OpenSWMM::Sdk::IToolbox OpenSWMM::Sdk::IToolRuns OpenSWMM::Sdk::IToolPreviews OpenSWMM::Sdk::ISharedRibbon OpenSWMM::Sdk::IModelRainfall)
+    Q_INTERFACES(OpenSWMM::Sdk::IModelEvents OpenSWMM::Sdk::ISessionEvents OpenSWMM::Sdk::IViewEvents OpenSWMM::Sdk::IViewControls OpenSWMM::Sdk::IActivityEvents OpenSWMM::Sdk::IActivityControls OpenSWMM::Sdk::ITimeSeriesLayers OpenSWMM::Sdk::IProgress OpenSWMM::Sdk::IPreviewLayers OpenSWMM::Sdk::IToolbox OpenSWMM::Sdk::IToolRuns OpenSWMM::Sdk::IToolPreviews OpenSWMM::Sdk::ISharedRibbon OpenSWMM::Sdk::IModelRainfall OpenSWMM::Sdk::IModelRuns OpenSWMM::Sdk::IResultsReader OpenSWMM::Sdk::IRunParticipants OpenSWMM::Sdk::IResultsAttachment OpenSWMM::Sdk::IProcessNetworkSettings OpenSWMM::Sdk::IModelFiles OpenSWMM::Sdk::IStatusBarItems)
 public:
     /** @brief Construct one extension's namespaced implementation of host services.
      * @param[in] id Validated extension identity.
@@ -206,6 +238,30 @@ public:
         std::function<bool(const QUuid &, quint64, const QString &, const QJsonObject &, QString *)> show,
         std::function<void(const QUuid &, const QString &)> clear,
         std::function<QUuid(const QUuid &, const QString &, QList<qint64> *)> lookup);
+    /** @copydoc OpenSWMM::Sdk::IModelRuns::startRun */
+    QUuid startRun(const OpenSWMM::Sdk::RunRequest &request, QString *error = nullptr) override;
+    /** @copydoc OpenSWMM::Sdk::IModelRuns::runArtifacts */
+    OpenSWMM::Sdk::RunArtifacts runArtifacts(const QUuid &operationId) const override;
+    /** @copydoc OpenSWMM::Sdk::IResultsReader::openResults */
+    std::unique_ptr<OpenSWMM::Sdk::IResultsCursor>
+    openResults(const QString &path, QString *error = nullptr) const override;
+    /** @copydoc OpenSWMM::Sdk::IRunParticipants::registerRunParticipant */
+    bool registerRunParticipant(const QUuid &sessionId, OpenSWMM::Sdk::IRunParticipant *participant,
+                                QObject *context, double minSimInterval,
+                                QString *error = nullptr) override;
+    /** @copydoc OpenSWMM::Sdk::IRunParticipants::unregisterRunParticipant */
+    void unregisterRunParticipant(const QUuid &sessionId,
+                                  OpenSWMM::Sdk::IRunParticipant *participant) override;
+    /** @copydoc OpenSWMM::Sdk::IResultsAttachment::attachResults */
+    QUuid attachResults(const QUuid &sessionId, quint64 loadGeneration, const QString &path,
+                        QString *error = nullptr) override;
+    /** @copydoc OpenSWMM::Sdk::IModelFiles::openModelFile */
+    bool openModelFile(const QString &path, QString *error = nullptr) override;
+    /** @copydoc OpenSWMM::Sdk::IStatusBarItems::setStatusBarItem */
+    bool setStatusBarItem(const QString &id, const QString &text,
+                          const QString &toolTip = {}) override;
+    /** @copydoc OpenSWMM::Sdk::IStatusBarItems::removeStatusBarItem */
+    bool removeStatusBarItem(const QString &id) override;
     /** @copydoc OpenSWMM::Sdk::IModelRainfall::modelRainfall */
     bool modelRainfall(const QUuid &sessionId, quint64 generation,
                        OpenSWMM::Sdk::RainfallModelInfo *info, QString *error = nullptr) const override;
@@ -215,6 +271,8 @@ public:
                            OpenSWMM::Sdk::RainfallModelInfo *, QString *)> read)
     { mRainfallReader = std::move(read); }
     OpenSWMM::Sdk::INetworkPolicy *network() override;
+    /** @copydoc OpenSWMM::Sdk::IProcessNetworkSettings::processNetworkSettings */
+    OpenSWMM::Sdk::ProcessNetworkSettings processNetworkSettings(const QUrl &url) const override;
     OpenSWMM::Sdk::IRunRegistry *runRegistry() override { return this; }
     OpenSWMM::Sdk::IPlotService *plots() override { return this; }
     OpenSWMM::Sdk::IDialogs *dialogs() override { return this; }
@@ -514,6 +572,7 @@ private:
      * @param[in] id Extension-local registered action identity. */
     void removeSharedTabsForAction(const QString &id);
     QHash<QString, QPointer<QDockWidget>> mDocks;
+    QHash<QString, QPointer<QLabel>> mStatusItems; ///< Own status bar items by local id.
     QHash<QString, OpenSWMM::Sdk::IDocumentViewFactory *> mFactories;
     QList<View> mViews;
     QHash<OpenSWMM::Sdk::IModelInstance *, QJsonArray> mPending;
@@ -533,6 +592,8 @@ private:
     std::function<bool(const QUuid &, quint64, OpenSWMM::Sdk::RainfallModelInfo *, QString *)>
         mRainfallReader; ///< Installed native read path; never used after host shutdown.
     bool mStopping = false;
+    /// This extension's run participant registrations, ended when it stops.
+    QList<QPair<QUuid, OpenSWMM::Sdk::IRunParticipant *>> mRunParticipants;
     QUuid mActivityOwnerId = QUuid::createUuid(); ///< Unique per-host private activity scope.
     QUuid mActivityWindowId; ///< Established main-window lifetime.
     std::unique_ptr<ExtensionActivityUi> mActivityUi; ///< Native scoped UI observation/controller bridge.

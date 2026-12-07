@@ -282,6 +282,7 @@ items that are added at run time.
 | **New** | `Ctrl+N` | Creates a blank untitled project immediately from your preference defaults — no dialog. See \ref manual_projects |
 | **Open** | `Ctrl+O` | Opens a `.inp`; `.gpkg` or `.oswp` |
 | **Open Recent ▸** | | Up to 20 previously opened files by short name — full path on the tooltip — followed by **Clear Recent Files** |
+| **Close** | `Ctrl+W` | Closes the current tab: a project after its save prompt; the Welcome tab is hidden; an extension's document closes as its **×** does. Project tabs have no **×**, so this and the tab's right-click **Close** are how a model is closed |
 | **Save** | `Ctrl+S` | Writes the model back to its own file |
 | **Save As…** | `Ctrl+Shift+S` | Writes to a new path; the format comes from the file-type dropdown |
 | **Import ▸** | | See the sub-table below |
@@ -459,9 +460,16 @@ The center of the window is a tabbed document area. Each tab is one document:
 - one **project window** per open model, titled by the file name, with a trailing
   `*` while it has unsaved changes.
 
-Tabs are movable and closable, and the close **×** is forced to the right of the
-tab label on every platform. Closing the Welcome tab only hides it. Closing a
-project tab runs that project's save prompt.
+Tabs are movable. The Welcome tab and documents that extensions open (a script in
+the editor, for example) have a close **×**, forced to the right of the tab label
+on every platform; closing the Welcome tab only hides it. A project tab has no
+**×**: close the model with **File → Close** (`Ctrl+W`), which closes the current
+tab, or with **Close** in the tab's right-click menu. Either runs that project's
+save prompt.
+
+Each tab's icon says what it holds: a house for the Welcome page, a small network
+for a model, and for a document an extension opens, the extension's own icon (a
+code page for a Python script) or, when it has none, a plain page.
 
 Each project window owns its own map canvas, model layer, selection manager, undo
 stack, results layers and engine handle. Switching tabs re-binds the ribbon, every

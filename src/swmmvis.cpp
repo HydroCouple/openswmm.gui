@@ -971,6 +971,8 @@ void SWMMVis::initializeWelcomeScreen()
     // background, so the model sub-window Qt leaves restored in the viewport
     // cannot show through it. See mdiworkspacechrome.h.
     openswmmvis::ui::installMdiWorkspaceChrome(ui->mdiAreaCentral, ui->welcomeWidget);
+    // File > Close holds the platform's Close key; each tab's own Close keeps only the menu entry.
+    openswmmvis::ui::releaseSubWindowCloseShortcuts(ui->mdiAreaCentral);
 
     // Force the MDI's internal tab bar to render close-X on the RIGHT
     // (macOS defaults to LEFT via the native style hint). The application style (ChromeStyle
@@ -1012,6 +1014,7 @@ void SWMMVis::initializeWelcomeScreen()
         sub->setAttribute(Qt::WA_DeleteOnClose, false);
         sub->installEventFilter(this);
         sub->setWindowTitle(tr("Welcome"));
+        sub->setWindowIcon(openswmmvis::ui::IconFactory::icon(QStringLiteral("Welcome")));
     }
 
     // The page is a view (ui/widgets/welcomepage.h); this window stays its controller and feeds
@@ -5194,6 +5197,20 @@ void SWMMVis::initializeMenus()
     connect(ui->actionOpen, &QAction::triggered, this, [this] { onOpenProject(); });
     connect(ui->actionSave, &QAction::triggered, this, &SWMMVis::onSaveProject);
     connect(ui->actionSaveAs, &QAction::triggered, this, &SWMMVis::onSaveAs);
+    // File > Close closes the current tab as its close button or right-click Close does: a model
+    // after its save prompt, Welcome by hiding it. Model tabs have no close button.
+    connect(ui->actionClose, &QAction::triggered, this, [this] {
+        if (auto *sub = ui->mdiAreaCentral->currentSubWindow(); sub && sub->isVisible())
+            sub->close();
+    });
+    const auto updateClose = [this] {
+        auto *sub = ui->mdiAreaCentral->currentSubWindow();
+        ui->actionClose->setEnabled(sub && sub->isVisible());
+    };
+    // Queued: a closing tab signals the change while it is still in the area and visible.
+    connect(ui->mdiAreaCentral, &QMdiArea::subWindowActivated, this,
+            [this, updateClose] { QTimer::singleShot(0, this, updateClose); });
+    updateClose();
     connect(ui->actionExportMap, &QAction::triggered, this, &SWMMVis::onExportMap);
     connect(ui->actionAbout, &QAction::triggered, this, &SWMMVis::onAbout);
     connect(ui->actionHelp, &QAction::triggered, this,
@@ -6650,6 +6667,31 @@ void SWMMVis::onOpenProject(const QString &path)
         openSingleINP(filePath);
 }
 
+bool SWMMVis::openModelFile(const QString &path, QString *error)
+{
+    const auto refuse = [error](const QString &reason) {
+        if (error)
+            *error = reason;
+        return false;
+    };
+    if (error)
+        error->clear();
+    if (path.isEmpty())
+        return refuse(tr("No file was given to open."));
+    const QFileInfo file(path);
+    if (!file.isFile())
+        return refuse(tr("%1 is not an existing file.").arg(QDir::toNativeSeparators(path)));
+    // The model and project filters File > Open lists.
+    auto *filters = openswmmvis::FileFilterRegistry::instance();
+    const QStringList patterns = filters->patternsFor(openswmmvis::FilterKind::InputRead) +
+                                 filters->patternsFor(openswmmvis::FilterKind::ProjectRead);
+    if (!QDir::match(patterns, file.fileName()))
+        return refuse(tr("%1 is not a model or project file SWMMVis opens (%2).")
+                          .arg(QDir::toNativeSeparators(path), patterns.join(QLatin1Char(' '))));
+    onOpenProject(file.absoluteFilePath());
+    return true;
+}
+
 SWMMVisProjectWindow *SWMMVis::createProjectWindow(const QString &filePath, const QUuid &instanceId,
                                                    const QString &projectPath)
 {
@@ -6773,7 +6815,11 @@ SWMMVisProjectWindow *SWMMVis::createProjectWindow(const QString &filePath, cons
     // The floating Map tools bar on this window's map (one shared model for every window).
     if (mMapTools && window->canvas())
         new openswmmvis::ui::MapToolsOverlay(window->canvas(), mMapTools);
+    // The tab's icon says it holds a model.
+    window->setWindowIcon(openswmmvis::ui::IconFactory::icon(QStringLiteral("ModelDocument")));
     ui->mdiAreaCentral->addSubWindow(window);
+    // A model tab has no close button: File > Close or the tab's right-click Close closes it.
+    openswmmvis::ui::removeSubWindowTabCloseButton(ui->mdiAreaCentral, window);
     return window;
 }
 
@@ -10560,6 +10606,100 @@ bool SWMMVis::requestRunCancellation(const QUuid &operationId, QString *error)
 QUuid SWMMVis::startRunAttemptForSession(const QUuid &sessionId, quint64 loadGeneration,
                                          QString *error)
 {
+    OpenSWMM::Sdk::RunRequest request;
+    request.sessionId = sessionId;
+    request.loadGeneration = loadGeneration;
+    request.interactive = true;
+    return startModelRun(request, error);
+}
+
+namespace
+{
+/** @return Why a run of the window's model would not step in this process (a version 5.x
+ * engine or a component run), or empty when it would. */
+QString outOfProcessRunReason(SWMMVisProjectWindow *window)
+{
+    if (window->engineVersion().startsWith(QLatin1String("5.")))
+        return SWMMVis::tr("the SWMM %1 engine runs in a separate process")
+            .arg(window->engineVersion());
+    if (openswmmvis::simulation::ComponentEngineRegistry::forProject(window)->mode() !=
+        QStringLiteral("native"))
+        return SWMMVis::tr("component runs use a separate process");
+    return {};
+}
+}
+
+bool SWMMVis::registerRunParticipant(const QString &pluginId, const QUuid &sessionId,
+                                     OpenSWMM::Sdk::IRunParticipant *participant, QObject *context,
+                                     double minSimInterval, QString *error)
+{
+    const auto refuse = [error](const QString &reason) {
+        if (error)
+            *error = reason;
+        return false;
+    };
+    if (error)
+        error->clear();
+    if (!participant || !context)
+        return refuse(tr("A run participant and its context object are required."));
+    if (context->thread() != thread())
+        return refuse(tr("The run participant's context object must live on the GUI thread."));
+    if (!std::isfinite(minSimInterval) || minSimInterval < 0.)
+        return refuse(tr("The interval must be zero or a positive number of simulated seconds."));
+    auto *registry = openswmmvis::ExtensionStateRegistry::instance();
+    auto *window = registry
+                       ? qobject_cast<SWMMVisProjectWindow *>(registry->ownerForSession(sessionId))
+                       : nullptr;
+    if (!window || window->isClosing() || !isAncestorOf(window))
+        return refuse(tr("The model session is not open."));
+    if (const auto reason = outOfProcessRunReason(window); !reason.isEmpty())
+        return refuse(tr("Run participants need a run in this process; %1.").arg(reason));
+    auto &registered = mRunParticipants[sessionId];
+    for (const auto &slot : std::as_const(registered))
+        if (slot->participant == participant)
+            return refuse(tr("The participant is already registered for this session."));
+    auto slot = std::make_shared<openswmmvis::simulation::RunParticipantSlot>();
+    slot->pluginId = pluginId;
+    slot->participant = participant;
+    slot->minSimInterval = minSimInterval;
+    // The registration ends with its context or its session (the window owns the session).
+    slot->endings = {connect(context, &QObject::destroyed, this,
+                             [this, sessionId, participant] {
+                                 unregisterRunParticipant(sessionId, participant);
+                             }),
+                     connect(window, &QObject::destroyed, this, [this, sessionId, participant] {
+                         unregisterRunParticipant(sessionId, participant);
+                     })};
+    registered.append(slot);
+    return true;
+}
+
+void SWMMVis::unregisterRunParticipant(const QUuid &sessionId,
+                                       OpenSWMM::Sdk::IRunParticipant *participant)
+{
+    const auto found = mRunParticipants.find(sessionId);
+    if (found == mRunParticipants.end())
+        return;
+    auto &registered = found.value();
+    for (qsizetype i = 0; i < registered.size(); ++i) {
+        if (registered[i]->participant != participant)
+            continue;
+        const auto slot = registered.takeAt(i);
+        for (const auto &ending : std::as_const(slot->endings))
+            disconnect(ending);
+        // Waits for a call in progress on a run thread; no call follows.
+        std::lock_guard<std::mutex> lock(slot->mutex);
+        slot->active = false;
+        break;
+    }
+    if (registered.isEmpty())
+        mRunParticipants.erase(found);
+}
+
+QUuid SWMMVis::startModelRun(const OpenSWMM::Sdk::RunRequest &request, QString *error)
+{
+    const QUuid &sessionId = request.sessionId;
+    const quint64 loadGeneration = request.loadGeneration;
     if (error)
         error->clear();
     auto *registry = openswmmvis::ExtensionStateRegistry::instance();
@@ -10588,13 +10728,17 @@ QUuid SWMMVis::startRunAttemptForSession(const QUuid &sessionId, quint64 loadGen
             *error = tr("The intended model changed or lost focus before the run could start.");
         return {};
     }
-    runSimulationForGeneration(sessionId, loadGeneration);
+    QString refusal;
+    runSimulationForGeneration(sessionId, loadGeneration, &request, &refusal);
     if (!guard)
         return {};
     const auto accepted = mLastAcceptedRunAttempts.value(sessionId);
     if (accepted.isNull() || accepted == before) {
         if (error)
-            *error = tr("The run was not accepted; review Simulation Status and application messages.");
+            *error =
+                !refusal.isEmpty()
+                    ? refusal
+                    : tr("The run was not accepted; review Simulation Status and application messages.");
         return {};
     }
     return accepted;
@@ -10606,11 +10750,28 @@ void SWMMVis::onRunSimulation()
 }
 
 void SWMMVis::runSimulationForGeneration(const QUuid &requestedSessionId,
-                                        quint64 requestedGeneration)
+                                         quint64 requestedGeneration,
+                                         const OpenSWMM::Sdk::RunRequest *options, QString *refusal)
 {
     if (mRunControllerShuttingDown)
         return;
     const QPointer<SWMMVis> nativeController(this);
+    // A refusal before acceptance is logged; an IModelRuns request also gets its text.
+    const auto refuse = [this, refusal](const QString &text,
+                                        OpenSWMMVisLogMessage::LogMessageType type =
+                                            OpenSWMMVisLogMessage::Warning) {
+        onLogMessage(text, type);
+        if (refusal)
+            *refusal = text;
+    };
+    // IModelRuns options; null is the native Run: live model, configured outputs, prompts.
+    const bool interactive = !options || options->interactive;
+    const bool overwriteOutputs = options && options->overwriteOutputs;
+    const bool attachResults = !options || options->attachResults;
+    const bool liveInput = !options || options->inputPath.isEmpty();
+    const QString outputDirectory = options && !options->outputDirectory.isEmpty()
+                                        ? QDir(options->outputDirectory).absolutePath()
+                                        : QString();
     auto *pw = activeProjectWindow();
     if (pw && (!pw->property("extensionWriteLease").toString().isEmpty() ||
                pw->property("extensionReadLeases").toInt() > 0)) {
@@ -10630,17 +10791,39 @@ void SWMMVis::runSimulationForGeneration(const QUuid &requestedSessionId,
                      OpenSWMMVisLogMessage::Warning);
         return;
     }
+    // The live model's file. The run input differs from it only for another input, which runs
+    // as it is on disk: the live model is neither saved nor edited for it.
+    QString modelPath = inpPath;
+    if (!liveInput) {
+        inpPath = QFileInfo(options->inputPath).absoluteFilePath();
+        if (!QFileInfo(inpPath).isFile()) {
+            refuse(tr("The run input %1 does not exist.").arg(inpPath));
+            return;
+        }
+        // 5.x engines run a SWMM 5 profile written from the live model.
+        if (pw->engineVersion().startsWith(QLatin1String("5."))) {
+            refuse(tr("Engine %1 runs a SWMM 5 profile of the live model only; run %2 with an "
+                      "OpenSWMM 6 engine.")
+                       .arg(pw->engineVersion(), QFileInfo(inpPath).fileName()));
+            return;
+        }
+    }
 
     if (auto *checkpoints = mCheckpointModels.value(pw); checkpoints && checkpoints->runBusy()) {
-        onLogMessage(
-            tr("This project has an active checkpoint run. Open Checkpoints to save or stop it."),
-            OpenSWMMVisLogMessage::Warning);
+        refuse(
+            tr("This project has an active checkpoint run. Open Checkpoints to save or stop it."));
         return;
     }
     int owned = 0;
     if (pw->engineVersion() == "6.0.0" &&
         swmm_surface_owner_get(pw->modelLayer()->engine(), nullptr, 0, &owned) == SWMM_OK &&
         owned > 0) {
+        // Checkpoints runs the live model and asks to confirm its 2D surface ownership.
+        if (!interactive || !liveInput) {
+            refuse(tr("This model assigns 2D surface ownership, so it runs only from the "
+                      "Checkpoints dialog, on its own input and with its prompts."));
+            return;
+        }
         showCheckpoints();
         return;
     }
@@ -10648,16 +10831,14 @@ void SWMMVis::runSimulationForGeneration(const QUuid &requestedSessionId,
     const auto alreadyRunning = [&]() {
         const auto key = pw->extensionSessionId().toString(QUuid::WithoutBraces) + '/' + pw->engineVersion();
         if (mPreparingRunAttempts.contains(key)) {
-            onLogMessage(tr("This project is already preparing a run with the selected engine."),
-                         OpenSWMMVisLogMessage::Warning);
+            refuse(tr("This project is already preparing a run with the selected engine."));
             return true;
         }
         const int existing = mSimStatusModel->existingJobForModel(pw, pw->engineVersion());
         if (!mActiveRunners.contains(existing))
             return false;
-        onLogMessage(
-            tr("This project is already running with the selected engine. Stop it or wait for completion before starting it again."),
-            OpenSWMMVisLogMessage::Warning);
+        refuse(tr(
+            "This project is already running with the selected engine. Stop it or wait for completion before starting it again."));
         return true;
     };
     if (alreadyRunning())
@@ -10693,21 +10874,26 @@ void SWMMVis::runSimulationForGeneration(const QUuid &requestedSessionId,
         const bool current = nativeController && !nativeController->mRunControllerShuttingDown &&
                              owner && !owner->isClosing() && model &&
                              owner->modelLayer() == model && model->engine() == editingEngine &&
-                             model->modelFilePath() == inpPath && model->editRevision() == revision &&
+                             model->modelFilePath() == modelPath &&
+                             model->editRevision() == revision &&
                              currentSession.status == OpenSWMM::Sdk::SessionStatus::Ready &&
                              currentSession.sessionId == initialSession.sessionId &&
                              currentSession.loadGeneration == initialSession.loadGeneration;
         if (!current && nativeController)
-            onLogMessage(
-                tr("Run canceled because the project changed or closed during preparation. Start the run again from the current project."),
-                OpenSWMMVisLogMessage::Warning);
+            refuse(tr(
+                "Run canceled because the project changed or closed during preparation. Start the run again from the current project."));
         return current;
     };
 
     // Auto-save dirty edits so the engine sees the latest state.
-    if (pw->hasChanges()) {
+    if (liveInput && pw->hasChanges()) {
         QString err;
         if (!pw->save(&err)) {
+            if (!interactive) {
+                refuse(tr("Could not save the project before running:\n%1").arg(err),
+                       OpenSWMMVisLogMessage::Error);
+                return;
+            }
             QMessageBox::critical(this, tr("Run failed"),
                                   tr("Could not save the project before running:\n%1").arg(err));
             return;
@@ -10715,6 +10901,7 @@ void SWMMVis::runSimulationForGeneration(const QUuid &requestedSessionId,
         if (!nativeController || !owner || !model || owner->isClosing() || model->engine() != editingEngine)
             return;
         inpPath = model->modelFilePath();
+        modelPath = inpPath;
         revision = model->editRevision();
         onLogMessage(tr("Auto-saved before running."));
         if (!contextCurrent())
@@ -10723,14 +10910,19 @@ void SWMMVis::runSimulationForGeneration(const QUuid &requestedSessionId,
 
     auto *componentRegistry = openswmmvis::simulation::ComponentEngineRegistry::forProject(pw);
     if (!componentRegistry->error().isEmpty()) {
-        onLogMessage(componentRegistry->error(), OpenSWMMVisLogMessage::Error);
+        refuse(componentRegistry->error(), OpenSWMMVisLogMessage::Error);
         return;
     }
     const bool componentRun = componentRegistry->mode() != QStringLiteral("native");
     openswmmvis::simulation::ComponentRunRequest componentRequest;
     if (componentRun) {
         if (!pw->engineVersion().startsWith(QStringLiteral("6."))) {
-            onLogMessage(tr("Component execution requires OpenSWMM 6."), OpenSWMMVisLogMessage::Error);
+            refuse(tr("Component execution requires OpenSWMM 6."), OpenSWMMVisLogMessage::Error);
+            return;
+        }
+        if (!liveInput || !outputDirectory.isEmpty()) {
+            refuse(tr("Component execution runs the model's own input and writes to its own run "
+                      "folder; leave the run input and output folder empty."));
             return;
         }
         componentRequest.model = inpPath;
@@ -10764,6 +10956,13 @@ void SWMMVis::runSimulationForGeneration(const QUuid &requestedSessionId,
     // than producing 1D-only results without explanation.
     {
         if (!componentRun && twoDEnabled && !twoDMeshFound) {
+            if (!interactive) {
+                refuse(tr("2D Surface Routing is enabled for this model, but no 2D mesh was found: "
+                          "there is no inline mesh in the .inp and no valid [2D_MESH_FILE] "
+                          "reference. Generate a mesh (or set one active in Simulation Options → "
+                          "Mesh), or turn 2D Surface Routing off for a 1D-only run."));
+                return;
+            }
             const auto reply = QMessageBox::warning(
                 this, tr("2D mesh not found"),
                 tr("2D Surface Routing is enabled for this model, but no 2D "
@@ -10794,7 +10993,7 @@ void SWMMVis::runSimulationForGeneration(const QUuid &requestedSessionId,
     // the engine resolves it against the .inp directory) and save so the run
     // engine, which opens the .inp from disk, sees it.
     {
-        if (!componentRun && twoDMeshFound && h5Path.isEmpty()) {
+        if (!componentRun && liveInput && twoDMeshFound && h5Path.isEmpty()) {
             const QString h5Default =
                 QFileInfo(inpPath).completeBaseName() + QStringLiteral(".2d.h5");
             if (swmm_options_set_ext(pw->modelLayer()->engine(), "OUTPUT_FILE",
@@ -10816,10 +11015,9 @@ void SWMMVis::runSimulationForGeneration(const QUuid &requestedSessionId,
                     if (!contextCurrent())
                         return;
                 } else {
-                    onLogMessage(
+                    refuse(
                         tr("Run canceled: the 2D output setting could not be saved (%1). The project remains unsaved; correct the save problem and retry.")
-                            .arg(err),
-                        OpenSWMMVisLogMessage::Warning);
+                            .arg(err));
                     return;
                 }
             }
@@ -10832,10 +11030,22 @@ void SWMMVis::runSimulationForGeneration(const QUuid &requestedSessionId,
     // keep today's behavior. Strategy C per §Q.5 — GUI-only resolution,
     // no engine OPTIONS surface. Surface a log line naming the resolved
     // paths so the user can see which files the run will write.
-    const QString rptPath = componentRun ? componentRequest.report() :
-        openswmmvis::resolveRunOutputPathFromSettings(inpPath, openswmmvis::RunOutputKind::Rpt);
-    const QString outPath = componentRun ? componentRequest.binary() :
-        openswmmvis::resolveRunOutputPathFromSettings(inpPath, openswmmvis::RunOutputKind::Out);
+    if (!outputDirectory.isEmpty() && !QDir().mkpath(outputDirectory)) {
+        refuse(tr("Cannot create the output folder %1.").arg(outputDirectory));
+        return;
+    }
+    const QString outputStem =
+        outputDirectory.isEmpty()
+            ? QString()
+            : QDir(outputDirectory).filePath(QFileInfo(inpPath).completeBaseName());
+    const QString rptPath = componentRun            ? componentRequest.report()
+                            : !outputStem.isEmpty() ? outputStem + QStringLiteral(".rpt")
+                                                    : openswmmvis::resolveRunOutputPathFromSettings(
+                                                          inpPath, openswmmvis::RunOutputKind::Rpt);
+    const QString outPath = componentRun            ? componentRequest.binary()
+                            : !outputStem.isEmpty() ? outputStem + QStringLiteral(".out")
+                                                    : openswmmvis::resolveRunOutputPathFromSettings(
+                                                          inpPath, openswmmvis::RunOutputKind::Out);
     {
         const QFileInfo inpFi(inpPath);
         const QString siblingBase = inpFi.absoluteDir().filePath(inpFi.completeBaseName());
@@ -10901,6 +11111,10 @@ void SWMMVis::runSimulationForGeneration(const QUuid &requestedSessionId,
         if (SimulationRunner::validateRunPaths(inpPath, rptPath, outPath, inputs, active, &error,
                                                extra))
             return true;
+        if (!interactive) {
+            refuse(error);
+            return false;
+        }
         QMessageBox::warning(this, tr("Run file conflict"), error);
         return false;
     };
@@ -10963,13 +11177,27 @@ void SWMMVis::runSimulationForGeneration(const QUuid &requestedSessionId,
                                            ? tr("They are currently loaded as a layer and will be "
                                                 "reloaded after the run.\n\n")
                                            : QString();
+            if (!interactive && !overwriteOutputs) {
+                refuse(tr("%1 already exist:\n%2\n\nA run without prompts does not overwrite "
+                          "results. Choose another output folder%3.")
+                           .arg(streams, pathBlock,
+                                h5OnDisk || result2DLayerOpen
+                                    ? tr("; the 2D results file is named by the input's "
+                                         "[2D_OPTIONS] OUTPUT_FILE")
+                                    : QString()));
+                return;
+            }
 
+            // RunRequest::overwriteOutputs is the user's yes, given in advance.
             const auto reply =
-                QMessageBox::question(this, tr("Overwrite output?"),
-                                      tr("%1 already exist for this model:\n%2\n\n"
-                                         "%3Running the simulation will overwrite them.  Continue?")
-                                          .arg(streams, pathBlock, loadedNote),
-                                      QMessageBox::Yes | QMessageBox::No, QMessageBox::No);
+                overwriteOutputs
+                    ? QMessageBox::Yes
+                    : QMessageBox::question(
+                          this, tr("Overwrite output?"),
+                          tr("%1 already exist for this model:\n%2\n\n"
+                             "%3Running the simulation will overwrite them.  Continue?")
+                              .arg(streams, pathBlock, loadedNote),
+                          QMessageBox::Yes | QMessageBox::No, QMessageBox::No);
             if (reply != QMessageBox::Yes) {
                 onLogMessage(tr("Run canceled — output overwrite declined."),
                              OpenSWMMVisLogMessage::LogMessageType::Information);
@@ -11012,6 +11240,8 @@ void SWMMVis::runSimulationForGeneration(const QUuid &requestedSessionId,
         if (controller)
             controller->releaseRunAttempt(operationId);
         if (acceptedAttempt && processRegistry) {
+            if (controller)
+                controller->mRunArtifacts[operationId].complete = true;
             const bool cancelled = !preparationFailed && processRegistry->operation(operationId).cancelRequested;
             processRegistry->finishOperation(operationId,
                 cancelled ? ProcessPhase::Cancelled : ProcessPhase::Failed,
@@ -11028,7 +11258,8 @@ void SWMMVis::runSimulationForGeneration(const QUuid &requestedSessionId,
             }
         }
     });
-    const QString instanceName = QFileInfo(inpPath).fileName();
+    const QString instanceName =
+        options && !options->label.isEmpty() ? options->label : QFileInfo(inpPath).fileName();
     jobId = mSimStatusModel->ensureJobForModel(pw, instanceName, inpPath, engineVer);
     if (!controller || jobId < 0 || !contextCurrent())
         return;
@@ -11049,6 +11280,23 @@ void SWMMVis::runSimulationForGeneration(const QUuid &requestedSessionId,
     if (processRegistry->beginOperation(process).isNull())
         return;
     acceptedAttempt = true;
+    {
+        // The files this attempt writes, as resolved at acceptance (IModelRuns::runArtifacts).
+        OpenSWMM::Sdk::RunArtifacts artifacts;
+        artifacts.inputPath = QFileInfo(compatibilityInput.isEmpty() ? inpPath : compatibilityInput)
+                                  .absoluteFilePath();
+        artifacts.reportPath = QFileInfo(rptPath).absoluteFilePath();
+        artifacts.outputPath = QFileInfo(outPath).absoluteFilePath();
+        if (!h5Path.isEmpty())
+            artifacts.surfaceOutputPath = QFileInfo(h5Path).absoluteFilePath();
+        for (const auto &file : SimulationRunner::runOutputPaths(inpPath, rptPath, outPath))
+            if (!SimulationRunner::sameFilePath(file, artifacts.reportPath) &&
+                !SimulationRunner::sameFilePath(file, artifacts.outputPath) &&
+                !SimulationRunner::sameFilePath(file, artifacts.surfaceOutputPath) &&
+                !artifacts.other.contains(file))
+                artifacts.other.append(file);
+        mRunArtifacts.insert(operationId, artifacts);
+    }
     mLatestRunAttempts.insert(jobId, operationId);
     mLastAcceptedRunAttempts.insert(session.sessionId, operationId);
     const auto preparationCurrent = [&] {
@@ -11267,6 +11515,16 @@ void SWMMVis::runSimulationForGeneration(const QUuid &requestedSessionId,
             jobId, instanceName, componentRequest, this))
         : new SimulationRunner(jobId, instanceName, runInpPath, rptPath, outPath, engineVer, this);
     runner->setProperty("extensionRunAttemptId", operationId);
+    // Extension run participants (IRunParticipants) are called only by a run in this process.
+    if (const auto registered = mRunParticipants.value(pw->extensionSessionId());
+        !registered.isEmpty()) {
+        if (const auto reason = outOfProcessRunReason(pw); reason.isEmpty())
+            runner->setRunParticipants(registered, operationId);
+        else
+            onLogMessage(
+                tr("Run participants were not called for %1: %2.").arg(instanceName, reason),
+                OpenSWMMVisLogMessage::Warning);
+    }
     mActiveRunners.insert(jobId, runner);
     transferredToRunner = true;
     // Live rendering off: the run pulls no per-tick results, leaving the time to the engine.
@@ -11304,8 +11562,11 @@ void SWMMVis::runSimulationForGeneration(const QUuid &requestedSessionId,
     connect(runner, &SimulationRunner::finished, this,
             [controller, processRegistry, operationId, jobId](int, bool success, int code,
                                                                const QString &error) {
-                if (controller)
+                if (controller) {
                     controller->releaseRunAttempt(operationId);
+                    // The runner has closed its files; observers of the terminal read them.
+                    controller->mRunArtifacts[operationId].complete = true;
+                }
                 if (processRegistry) {
                     processRegistry->finishOperation(operationId,
                         success ? ProcessPhase::Succeeded
@@ -11395,9 +11656,10 @@ void SWMMVis::runSimulationForGeneration(const QUuid &requestedSessionId,
     // (no polling, rescans or plot appends); the next tick on catches up from the file, and
     // the finish handler opens it when it was never tailed.
     connect(runner, &SimulationRunner::progressChanged, this,
-            [self, pwGuard, outPathCopy, rptPathCopy, attemptCurrent, operationId, componentRun](int tickJobId, double, const QDateTime &,
-                                                      double, double) {
-                if (componentRun || !self || !pwGuard || pwGuard->isClosing() || !attemptCurrent())
+            [self, pwGuard, outPathCopy, rptPathCopy, attemptCurrent, operationId, componentRun,
+             attachResults](int tickJobId, double, const QDateTime &, double, double) {
+                if (componentRun || !attachResults || !self || !pwGuard || pwGuard->isClosing() ||
+                    !attemptCurrent())
                     return;
                 if (self->mAnimationController &&
                     !self->mAnimationController->liveRenderingEnabled())
@@ -11407,9 +11669,10 @@ void SWMMVis::runSimulationForGeneration(const QUuid &requestedSessionId,
 
     connect(
         runner, &SimulationRunner::finished, this,
-        [self, runner, pwGuard, outPathCopy, rptPathCopy, instanceName,
-         traceRunId, operationId, attemptCurrent, componentResultCurrent](int finishedJobId, bool success, int errCode, QString errMsg,
-                     double runoffFrac, double routingFrac, double twoDFrac) {
+        [self, runner, pwGuard, outPathCopy, rptPathCopy, instanceName, traceRunId, operationId,
+         attemptCurrent, componentResultCurrent,
+         attachResults](int finishedJobId, bool success, int errCode, QString errMsg,
+                        double runoffFrac, double routingFrac, double twoDFrac) {
             const QPointer<SimulationRunner> runnerGuard(runner);
             const bool partialResults = runner->supportsPartialResults();
             const auto deleteFinishedRunner = qScopeGuard([runnerGuard] {
@@ -11509,7 +11772,8 @@ void SWMMVis::runSimulationForGeneration(const QUuid &requestedSessionId,
             // cancel/success — the engine flushed partial output
             // either way, and the user explicitly asked for Cancel to
             // save results. Only skip on engine-error with no output.
-            const bool hasResults = (success || (cancelled && partialResults)) && outHasData && componentResultCurrent();
+            const bool hasResults = attachResults && (success || (cancelled && partialResults)) &&
+                                    outHasData && componentResultCurrent();
             // The layer this job was tailing live, if any. Finalizing it
             // in place keeps its identity, so open plots / the animation
             // controller bound to it never see a swap.
@@ -11581,9 +11845,11 @@ void SWMMVis::runSimulationForGeneration(const QUuid &requestedSessionId,
     // jobId so per-tick depth slices can be routed to it.
     connect(
         runner, &SimulationRunner::twoDInitialized, this,
-        [self, pwGuard, attemptCurrent](int twoDJobId, QString h5Path, QVector<double> vx, QVector<double> vy,
-                        QVector<double> vz, QVector<int> cellFlat) {
-            if (!self || !pwGuard || pwGuard->isClosing() || !pwGuard->canvas() || !attemptCurrent())
+        [self, pwGuard, attemptCurrent, attachResults](int twoDJobId, QString h5Path,
+                                                       QVector<double> vx, QVector<double> vy,
+                                                       QVector<double> vz, QVector<int> cellFlat) {
+            if (!attachResults || !self || !pwGuard || pwGuard->isClosing() || !pwGuard->canvas() ||
+                !attemptCurrent())
                 return;
             // Cell connectivity is [v0,v1,v2,v3] per cell, v3 = -1 for a
             // triangle (mixed tri/quad meshes, kEdgeStride = 4).
@@ -11927,9 +12193,11 @@ void SWMMVis::runSimulationForGeneration(const QUuid &requestedSessionId,
         const QPointer<openswmmvis::simulation::ComposerSimulationRunner> componentRunner(
             qobject_cast<openswmmvis::simulation::ComposerSimulationRunner *>(runner));
         connect(runner, &SimulationRunner::finished, this,
-                [self, pwGuard, attemptCurrent, componentRunner, componentResultCurrent](int, bool success, int, const QString &, double, double, double) {
-                    if (success && self && pwGuard && !pwGuard->isClosing() && componentRunner &&
-                        !componentRunner->request().mesh().isEmpty() && attemptCurrent() && componentResultCurrent())
+                [self, pwGuard, attemptCurrent, componentRunner, componentResultCurrent,
+                 attachResults](int, bool success, int, const QString &, double, double, double) {
+                    if (attachResults && success && self && pwGuard && !pwGuard->isClosing() &&
+                        componentRunner && !componentRunner->request().mesh().isEmpty() &&
+                        attemptCurrent() && componentResultCurrent())
                         self->load2DResultsForAttempt(pwGuard, componentRunner->request().model,
                                                       componentRunner->request().mesh(),
                                                       [attemptCurrent, componentResultCurrent] {

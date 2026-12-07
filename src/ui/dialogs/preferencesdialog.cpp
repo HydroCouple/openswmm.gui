@@ -135,13 +135,24 @@ void PreferencesDialog::buildUi()
     offline->setChecked(QSettings().value(QStringLiteral("extensions/network/offline"), false).toBool());
     networkLayout->addWidget(offline);
     networkLayout->addStretch();
-    addCategory(tr("Extensions"), extensionNetwork);
+    // The EXTENSIONS section header: a row that cannot be chosen, styled as a caption. Its
+    // empty page keeps each row's index equal to its page's index.
+    auto *header = new QListWidgetItem(tr("Extensions"), m_categoryList);
+    header->setFlags(Qt::NoItemFlags);
+    QFont caption = m_categoryList->font();
+    caption.setBold(true);
+    caption.setCapitalization(QFont::AllUppercase);
+    caption.setPointSizeF(caption.pointSizeF() * 0.85);
+    header->setFont(caption);
+    header->setForeground(m_categoryList->palette().color(QPalette::PlaceholderText));
+    m_pages->addWidget(new QWidget(m_pages));
+    addCategory(tr("Network"), extensionNetwork);
     for (const auto &entry : openswmmvis::extensionPreferences()) {
         if (!entry.owner)
             continue;
         if (auto *page = entry.factory->create(entry.settings)) {
             setProperty("extensionPreferences", true);
-            addCategory(tr("Extensions — %1").arg(entry.factory->title()), page);
+            addCategory(entry.factory->title(), page);
             page->setProperty("extensionPreferencesId", entry.id);
             page->setObjectName(entry.id);
         }
@@ -1840,7 +1851,8 @@ void PreferencesDialog::openAtCategory(const QString &label)
         setProperty(openswmmvis::ui::kLayoutRestoredOnceProp, true);
     }
     for (int row = 0; row < m_categoryList->count(); ++row) {
-        if (m_categoryList->item(row)->text() == label) {
+        if (m_categoryList->item(row)->text() == label &&
+            (m_categoryList->item(row)->flags() & Qt::ItemIsSelectable)) {
             m_categoryList->setCurrentRow(row);
             return;
         }

@@ -92,7 +92,8 @@ function(_swmmvis_gui_test_app_extras TARGET)
             ${CMAKE_SOURCE_DIR}/src/simulation/hotstartdocument.cpp
             ${CMAKE_SOURCE_DIR}/src/ui/dialogs/hotstartinspectordialog.cpp
             ${CMAKE_SOURCE_DIR}/include/ui/dialogs/hotstartinspectordialog.h
-            ${CMAKE_SOURCE_DIR}/src/plugins/extensiontimeseriesaccess.cpp)
+            ${CMAKE_SOURCE_DIR}/src/plugins/extensiontimeseriesaccess.cpp
+            ${CMAKE_SOURCE_DIR}/src/plugins/extensionresultsreader.cpp)
         target_link_libraries(${TARGET} PRIVATE openswmmvis_extensions)
     endif()
     if("${CMAKE_SOURCE_DIR}/src/ui/dialogs/aboutdialog.cpp" IN_LIST ARGN)
@@ -3367,6 +3368,58 @@ target_compile_definitions(test_extensionactivity PRIVATE
     SDK_NATIVE_ACTIVITY_FIXTURE_PATH="${PROJECT_SOURCE_DIR}/tests/extensions/data/model.inp")
 swmmvis_link_full_app_deps(test_extensionactivity)
 
+# R2 runs with options (IModelRuns): live and other inputs, output folders, refusals, files.
+add_swmmvis_gui_test(test_extensionmodelruns
+    test_extensionmodelruns.cpp
+    ${SWMMVIS_TEST_SOURCES}
+    ${SWMMVIS_TEST_EXTRA_SOURCES}
+    ${CMAKE_SOURCE_DIR}/resources/swmmvis.qrc
+)
+target_compile_definitions(test_extensionmodelruns PRIVATE
+    SDK_MODEL_RUNS_VERIFICATION_DIRECTORY="${PROJECT_SOURCE_DIR}/tests/verification/extension_engine_run_results_2026-12/r2/native"
+    SDK_MODEL_RUNS_FIXTURE_PATH="${PROJECT_SOURCE_DIR}/tests/extensions/data/model.inp"
+    SDK_MODEL_RUNS_2D_FIXTURE_PATH="${PROJECT_SOURCE_DIR}/examples/swashes_ritter_dry_dam_break/2d_explicit.inp")
+swmmvis_link_full_app_deps(test_extensionmodelruns)
+
+# R4 run participants (IRunParticipants): forcing through a participant, a throwing participant,
+# a refused prepare, the idle overhead, refusals, a context destroyed mid-run, the interval.
+add_swmmvis_gui_test(test_extensionrunparticipants
+    test_extensionrunparticipants.cpp
+    ${SWMMVIS_TEST_SOURCES}
+    ${SWMMVIS_TEST_EXTRA_SOURCES}
+    ${CMAKE_SOURCE_DIR}/resources/swmmvis.qrc
+)
+target_compile_definitions(test_extensionrunparticipants PRIVATE
+    SDK_RUN_PARTICIPANTS_VERIFICATION_DIRECTORY="${PROJECT_SOURCE_DIR}/tests/verification/extension_engine_run_results_2026-12/r4/native"
+    SDK_RUN_PARTICIPANTS_FIXTURE_PATH="${PROJECT_SOURCE_DIR}/tests/extensions/data/model.inp")
+swmmvis_link_full_app_deps(test_extensionrunparticipants)
+
+# IModelFiles: opening a model file as File > Open does, an already-open one focused, refusals.
+add_swmmvis_gui_test(test_extensionmodelfiles
+    test_extensionmodelfiles.cpp
+    ${SWMMVIS_TEST_SOURCES}
+    ${SWMMVIS_TEST_EXTRA_SOURCES}
+    ${CMAKE_SOURCE_DIR}/resources/swmmvis.qrc
+)
+target_compile_definitions(test_extensionmodelfiles PRIVATE
+    SDK_MODEL_FILES_VERIFICATION_DIRECTORY="${PROJECT_SOURCE_DIR}/tests/verification/extension_model_files_2026-12/native"
+    SDK_MODEL_FILES_FIXTURE_PATH="${PROJECT_SOURCE_DIR}/tests/extensions/data/model.inp")
+swmmvis_link_full_app_deps(test_extensionmodelfiles)
+
+# R3 results cursors (IResultsReader) and attached files (IResultsAttachment): 1D series against
+# the time-series panel, 2D frames against the map, a worker cursor during playback.
+add_swmmvis_gui_test(test_extensionresultsreader
+    test_extensionresultsreader.cpp
+    ${SWMMVIS_TEST_SOURCES}
+    ${SWMMVIS_TEST_EXTRA_SOURCES}
+    ${CMAKE_SOURCE_DIR}/resources/swmmvis.qrc
+)
+target_compile_definitions(test_extensionresultsreader PRIVATE
+    SDK_RESULTS_READER_VERIFICATION_DIRECTORY="${PROJECT_SOURCE_DIR}/tests/verification/extension_engine_run_results_2026-12/r3/native"
+    SDK_RESULTS_1D_FIXTURE_PATH="${PROJECT_SOURCE_DIR}/examples/site_drainage/site_drainage_model.inp"
+    SDK_RESULTS_2D_FIXTURE_PATH="${PROJECT_SOURCE_DIR}/examples/swashes_ritter_dry_dam_break/2d_explicit.inp")
+swmmvis_link_full_app_deps(test_extensionresultsreader)
+
 # Double-click must FINISH a drawing including the point clicked. Qt sends only
 # one press per double-click pair, so the tools' removeLast() was deleting the
 # user's closing vertex — and for a 3-gesture polygon that dropped the shape
@@ -4529,6 +4582,19 @@ add_swmmvis_gui_test(test_mdi_tab_tooltips
     ${CMAKE_SOURCE_DIR}/include/ui/theme/thememanager.h
     ${CMAKE_SOURCE_DIR}/src/ui/theme/thememanager.cpp
 )
+
+# A model's tab has no close button; File > Close (the platform Close key) and the tab's right-click
+# menu close it, while the Welcome tab and extension documents keep their close buttons.
+add_swmmvis_gui_test(test_model_tab_close
+    test_model_tab_close.cpp
+    ${SWMMVIS_TEST_SOURCES}
+    ${SWMMVIS_TEST_EXTRA_SOURCES}
+    ${CMAKE_SOURCE_DIR}/resources/swmmvis.qrc
+)
+target_compile_definitions(test_model_tab_close PRIVATE
+    MODEL_TAB_CLOSE_VERIFICATION_DIRECTORY="${PROJECT_SOURCE_DIR}/tests/verification/model_tab_close_2026-12"
+    MODEL_TAB_CLOSE_FIXTURE_PATH="${PROJECT_SOURCE_DIR}/tests/extensions/data/model.inp")
+swmmvis_link_full_app_deps(test_model_tab_close)
 
 # UI redesign P3 — IconFactory / ThemedIconEngine: catalog aliases render,
 # light/dark/disabled renders differ, pixmap cache stable, unknown alias
