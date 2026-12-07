@@ -21,6 +21,11 @@ and `6.0.0-alpha.4` covers everything from that bump onward. No
 - The mesh groundwater ET choice (`GW_ET`) is described as what it now is in the engine (2026-11-29): whether soil ET is taken at the top of the unsaturated column. Capillary rise is part of the recharge law under every choice, so the `CAPILLARY_RISE` item reads "accepted; the same as None" in the simulation options, the mesh groundwater dialog and the groundwater assignment dialog.
 ### Added
 
+- **A checkbox for the engine's `FV_LTS_CROWN_TIER` option.** Simulation Options → Routing &
+  Hydraulics → Finite Volume → *Finite volume stepping* gains *Keep newly surcharged pipe cells
+  on the finest tier*, checked by default (the engine's YES). It is enabled only under FV routing
+  with local time stepping on, and only when the installed engine reports the key; an older
+  engine leaves it disabled and unwritten. The manual's simulation options chapter lists the row.
 - **Editors for the engine's `RUNOFF_ODE_SOLVER`, `LAZY_SOURCE_LANDING` and `INFIL_MEMORY`
   options.** Simulation Options → Models gains the runoff ODE solver (LEGACY, the legacy
   Cash-Karp step, or EXACT, the ponded-depth equation's exact solution), and the 2D page the
