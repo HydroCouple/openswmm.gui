@@ -393,6 +393,12 @@ void RibbonGroup::setFoldPriority(RibbonFoldPriority priority)
         setMode(RibbonMode::Full);
 }
 
+void RibbonGroup::foldToActions()
+{
+    mCollapsible = true;
+    invalidateWidthCache();
+}
+
 void RibbonGroup::setGroupIcon(const QIcon &icon)
 {
     mGroupIcon = icon;

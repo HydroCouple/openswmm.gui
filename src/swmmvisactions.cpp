@@ -831,8 +831,8 @@ void SWMMVis::initializeCompactToolbar()
     // (promotions only past the 32 px dead band). The Mesh 2D bar's
     // process groups that are hidden are left out of the solve.
     for (QToolBar *bar :
-         {mToolBarHome, mToolBarModel, mToolBarData, static_cast<QToolBar *>(mMeshEditingToolbar),
-          mToolBarAnalysis, mToolBarFeatures}) {
+         {mToolBarHome, mToolBarModel, mToolBarData, static_cast<QToolBar *>(mTerrainToolbar),
+          static_cast<QToolBar *>(mMeshEditingToolbar), mToolBarAnalysis, mToolBarFeatures}) {
         const auto groups = bar->findChildren<RibbonGroup *>(Qt::FindDirectChildrenOnly);
         if (!groups.isEmpty())
             new openswmmvis::ui::RibbonCompactor(bar, groups);

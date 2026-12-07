@@ -217,6 +217,9 @@ TerrainToolbar::TerrainToolbar(const QString &title, QWidget *parent) : QToolBar
     m_tintAction->setCheckable(true);
     m_tintAction->setToolTip(tr("Tint the 3D terrain by elevation."));
     m_groupDisplay->addStack({m_hillshadeAction, m_tintAction}); // column 2
+    // Spec section 8: default fold priority, so the trailing group folds first. Folded, it lists
+    // Hillshade and Elevation Tint; exaggeration and opacity stay in the 3D view's popover.
+    m_groupDisplay->foldToActions();
     m_groupDisplay->setEnabled(false);
 
     connect(m_exaggerationSpin, &QDoubleSpinBox::valueChanged, this, [this](double value) {
