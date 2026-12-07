@@ -118,6 +118,11 @@ void SetAdapterPropertiesCommand::apply(const QVariantMap &values)
     if (!adapter)
         return; // object vanished (e.g. undone add) — clean no-op
 
+    // With a layer attached, the orifice / weir / outlet setters push their own structure-edit
+    // command onto the canvas stack, which must not happen while this command replays.
+    if (m_kind == SWMMModelLayer::kKindLink)
+        static_cast<SWMMLinkPropertyAdapter *>(adapter)->setModelLayer(nullptr);
+
     for (auto it = values.constBegin(); it != values.constEnd(); ++it)
         adapter->setProperty(it.key().toUtf8().constData(), it.value());
 
@@ -134,6 +139,41 @@ void SetAdapterPropertiesCommand::redo()
 void SetAdapterPropertiesCommand::undo()
 {
     apply(m_oldValues);
+}
+
+// ===========================================================================
+// ImportBatchCommand
+// ===========================================================================
+
+ImportBatchCommand::ImportBatchCommand(SWMMModelLayer *layer, MapCanvas *canvas,
+                                       const QString &text, QUndoCommand *parent)
+    : BulkEditCommand(layer, text, parent), m_model(layer), m_mapCanvas(canvas)
+{
+}
+
+void ImportBatchCommand::redo()
+{
+    if (m_firstRedo) {
+        m_firstRedo = false;
+        return; // the executor applied every child while building them
+    }
+    BulkEditCommand::redo();
+    announce();
+}
+
+void ImportBatchCommand::undo()
+{
+    BulkEditCommand::undo();
+    announce();
+}
+
+void ImportBatchCommand::announce()
+{
+    if (m_model)
+        m_model->markEdited();
+    if (m_mapCanvas)
+        m_mapCanvas->invalidate(MapCanvas::Scene | MapCanvas::Overlay,
+                                QStringLiteral("feature-import"));
 }
 
 // ===========================================================================

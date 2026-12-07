@@ -4969,6 +4969,21 @@ swmmvis_link_full_app_deps(test_swmmexport)
 target_compile_definitions(test_swmmexport PRIVATE
     SWMMEXPORT_OUT_DIR="${CMAKE_SOURCE_DIR}/tests/output/feature_layer_roles_2026-09-30/swmmexport")
 
+# Import Feature Layer timings and end-to-end checks
+# (workplans/IMPORT_FEATURE_LAYER_SPEED_AND_DEFAULTS_PLAN_2026-12-07.md). Writes a synthetic
+# GeoPackage and appends per-stage timings to the output folder; IMPORT_PERF_N sets the size.
+add_swmmvis_gui_test(test_importfeaturelayer
+    test_importfeaturelayer.cpp
+    ${SWMMVIS_TEST_SOURCES}
+    ${SWMMVIS_TEST_EXTRA_SOURCES}
+)
+swmmvis_link_full_app_deps(test_importfeaturelayer)
+target_compile_definitions(test_importfeaturelayer PRIVATE
+    IMPORT_FEATURE_LAYER_OUT_DIR="${CMAKE_SOURCE_DIR}/tests/output/import_feature_layer_2026-12-07")
+set_tests_properties(test_importfeaturelayer PROPERTIES
+    TIMEOUT 3600
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen;SWMMVIS_GUI_TEST_DATA=${GUI_TEST_DATA_DIR};QTEST_FUNCTION_TIMEOUT=3600000")
+
 # Phase 35 combined surface/groundwater sections and atomic assignment.
 add_swmmvis_gui_test(test_profilesectionseries
     test_profilesectionseries.cpp

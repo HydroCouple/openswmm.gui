@@ -15,6 +15,8 @@
  *    SWMMModelLayer::applyLinkInteriorVertices with before/after
  *    snapshots (EditVertexCommand is drag-tool-shaped: it carries
  *    auto-length state the import doesn't want).
+ *  - ImportBatchCommand: the one undo step that holds every child
+ *    command of an import and replays them inside one bulk-edit scope.
  *
  * Node coordinate updates reuse the existing MoveNodeCommand.
  * @copyright Copyright (c) 2026 Caleb Buahin. All rights reserved.
@@ -39,9 +41,15 @@
  * \details Keys of \p newValues / \p oldValues are adapter Q_PROPERTY
  *          names. \p oldValues must contain the pre-change value of
  *          every key in \p newValues (captured by the executor before
- *          pushing). redo() writes newValues, undo() writes oldValues.
- *          The adapter is built fresh on every redo()/undo() so the
- *          command never holds a stale engine index.
+ *          pushing), or be empty when a sibling command earlier in the
+ *          same undo step created the object: undoing that create removes
+ *          the values with the object. redo() writes newValues, undo()
+ *          writes oldValues. The adapter is built fresh on every
+ *          redo()/undo() so the command never holds a stale engine index.
+ *          Link adapters are detached from the model layer before the
+ *          writes, so the regulator setters (orifice / weir / outlet) write
+ *          the engine directly instead of pushing their own undo command
+ *          while this one replays.
  */
 class SetAdapterPropertiesCommand : public MapCommand
 {
@@ -55,8 +63,9 @@ public:
      * @param[in] name Exact engine object ID copied and resolved afresh on every apply.
      * @param[in] newValues Adapter Q_PROPERTY names and target variants; units/ranges follow each
      *   adapter property.
-     * @param[in] oldValues Caller-captured complete pre-change values for all changed keys; not
-     *   inferred/validated here.
+     * @param[in] oldValues Caller-captured complete pre-change values for all changed keys, or
+     *   empty when the object is created earlier in the same undo step; not inferred/validated
+     *   here.
      * @param[in] canvas Optional borrowed raw canvas, must outlive command if supplied.
      * @param[in] parent Optional command owner, otherwise stack owns after push.
      * @note Applies maps in QVariantMap key order, so interdependent properties must be consistent
@@ -121,6 +130,55 @@ private:
     QString m_name;
     QVariantMap m_newValues;
     QVariantMap m_oldValues;
+};
+
+/*!
+ * \class ImportBatchCommand
+ * \brief The feature-layer import's single undo step: every Add / Set / geometry command of one
+ *        import, replayed inside one SWMMModelLayer::BulkEdit scope.
+ * \details FeatureLayerImporter::execute creates each child with this command as its parent and
+ *          applies it at once, inside its own BulkEdit scopes, so it can check every item against
+ *          the engine and honor Stop between items. The first redo(), made by QUndoStack::push(),
+ *          therefore does nothing. Later redo() / undo() calls replay the children through
+ *          BulkEditCommand (BulkEdit + ObjectDefaultsApplier::BatchScope) and then announce the
+ *          edit once: modelEdited() on the layer and a Scene | Overlay invalidate on the canvas. A
+ *          bulk scope that only moved geometry or wrote attributes closes without a signal, so
+ *          without the announcement the canvas and the project's dirty flag would miss the replay.
+ */
+class ImportBatchCommand : public BulkEditCommand
+{
+public:
+    /**
+     * @param[in] layer Borrowed model the children edit; guarded, so a deleted layer skips the
+     *   announcement.
+     * @param[in] canvas Optional borrowed canvas invalidated after each replay; guarded.
+     * @param[in] text Undo label copied unchanged.
+     * @param[in] parent Optional owner (a stack macro); otherwise the stack owns it after push.
+     * @note Constructor applies nothing; children attach through their parent argument.
+     */
+    ImportBatchCommand(SWMMModelLayer *layer, MapCanvas *canvas, const QString &text,
+                       QUndoCommand *parent = nullptr);
+
+    /**
+     * @brief Skip the push-time call (the executor already applied the children); afterwards
+     *   redo every child in construction order inside one bulk scope, then announce.
+     */
+    void redo() override;
+    /**
+     * @brief Undo every child in reverse order inside one bulk scope, then announce.
+     */
+    void undo() override;
+
+private:
+    /**
+     * @brief Emit the layer's modelEdited() once and invalidate the canvas Scene and Overlay.
+     * @note Runs after the bulk scope closed, so listeners see consistent caches.
+     */
+    void announce();
+
+    QPointer<SWMMModelLayer> m_model;
+    QPointer<MapCanvas> m_mapCanvas;
+    bool m_firstRedo = true;
 };
 
 /*!

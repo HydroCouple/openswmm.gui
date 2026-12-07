@@ -20,6 +20,9 @@
 #include <QPointF>
 #include <QVariantMap>
 
+#include <limits>
+
+#include "core/polylinemeasure.h"
 #include "ui/dialogs/import/importmapping.h"
 #include "ui/dialogs/import/importplan.h"
 #include "ui/dialogs/import/importplanning.h"
@@ -144,6 +147,32 @@ TEST(ImportTargetRegistry, LinkKindsCarryEndpointRows)
     }
     EXPECT_TRUE(from);
     EXPECT_TRUE(to);
+}
+
+// ===========================================================================
+// Polyline length (shared with SWMMModelLayer auto-length)
+// ===========================================================================
+
+TEST(PolylineMeasure, PlanarProjectedAndGeographic)
+{
+    using namespace openswmmvis::geometry;
+    const QVector<QPointF> l = {QPointF(0, 0), QPointF(3, 4), QPointF(3, 10)}; // 5 + 6
+
+    LengthFrame metersSi; // projected in meters, SI model
+    metersSi.si = true;
+    EXPECT_DOUBLE_EQ(polylineLengthModelUnits(l, metersSi), 11.0);
+
+    LengthFrame feetUs; // projected in US feet, US model → feet back out
+    feetUs.toMeters = openswmmvis::core::units::kFtToM;
+    EXPECT_NEAR(polylineLengthModelUnits(l, feetUs), 11.0, 1e-12);
+
+    LengthFrame geo; // one degree of longitude on the equator, WGS-84 sphere
+    geo.geographic = true;
+    geo.si = true;
+    EXPECT_NEAR(polylineLengthMeters({QPointF(0, 0), QPointF(1, 0)}, geo),
+                6378137.0 * M_PI / 180.0, 1e-6);
+
+    EXPECT_EQ(polylineLengthModelUnits({QPointF(1, 1)}, metersSi), 0.0);
 }
 
 // ===========================================================================
@@ -451,6 +480,74 @@ TEST(BuildImportPlan, EndpointAutoCreateStrategy)
     EXPECT_EQ(plan.items[1].action, PlannedItem::Action::Create);
     EXPECT_EQ(plan.items[1].fromNode, plan.items[0].autoNodeNames[0]);
     ASSERT_EQ(plan.items[1].autoNodeNames.size(), 1); // only downstream new
+}
+
+TEST(BuildImportPlan, EndpointSnapMatchesBruteForceNearest)
+{
+    // Nodes on an integer lattice, endpoints at eighth-unit offsets: every coordinate and every
+    // squared distance is exact in binary, so the expected nearest node is unambiguous and ties
+    // (equal distances) are real ties, resolved by the smaller name.
+    ImportMapping m = baseMapping(TargetKind::Conduit);
+    m.endpointsFromFields = false;
+    m.endpointsSnap = true;
+    m.snapToleranceMapUnits = 0.75;
+    m.autoCreateJunctions = false;
+
+    ModelSnapshot snap;
+    QVector<QPair<QString, QPointF>> nodes;
+    for (int x = 0; x < 12; ++x)
+        for (int y = 0; y < 12; ++y) {
+            const QString name = QStringLiteral("N%1_%2").arg(x).arg(y);
+            nodes.append({name, QPointF(x, y)});
+            snap.nodes.insert(name, QPointF(x, y));
+            snap.nodeTypes.insert(name, 0);
+        }
+
+    const auto bruteForce = [&](const QPointF &p) {
+        const double tol2 = m.snapToleranceMapUnits * m.snapToleranceMapUnits;
+        QString best;
+        double bestD2 = std::numeric_limits<double>::max();
+        for (const auto &[name, q] : nodes) {
+            const double dx = q.x() - p.x(), dy = q.y() - p.y();
+            const double d2 = dx * dx + dy * dy;
+            if (d2 < bestD2 || (d2 == bestD2 && name < best)) {
+                bestD2 = d2;
+                best = name;
+            }
+        }
+        return bestD2 <= tol2 ? best : QString();
+    };
+
+    // Deterministic eighth-unit endpoints from a small LCG (integer arithmetic only).
+    quint32 state = 12345u;
+    const auto next = [&state](int range) {
+        state = state * 1103515245u + 12345u;
+        return int((state >> 16) % quint32(range));
+    };
+    QVector<SourceFeature> features;
+    for (int i = 0; i < 400; ++i) {
+        const QPointF a(next(12 * 8) / 8.0, next(12 * 8) / 8.0);
+        const QPointF b(next(12 * 8) / 8.0, next(12 * 8) / 8.0);
+        features.append(lineFeat(i, QStringLiteral("L%1").arg(i), {a, b}));
+    }
+
+    const ImportPlan plan = buildImportPlan(m, snap, features);
+    ASSERT_EQ(plan.items.size(), features.size());
+    int resolved = 0;
+    for (int i = 0; i < features.size(); ++i) {
+        const QString from = bruteForce(features[i].points.first());
+        const QString to = bruteForce(features[i].points.last());
+        const PlannedItem &it = plan.items[i];
+        if (from.isEmpty() || to.isEmpty() || from == to) {
+            EXPECT_EQ(it.action, PlannedItem::Action::Error) << i;
+            continue;
+        }
+        ASSERT_EQ(it.action, PlannedItem::Action::Create) << i;
+        EXPECT_EQ(it.fromNode, from) << i;
+        EXPECT_EQ(it.toNode, to) << i;
+        ++resolved;
+    }
+    EXPECT_GT(resolved, 50); // the fixture exercises real snaps, not only misses
 }
 
 TEST(BuildImportPlan, SelfLoopAndShortLinesAreErrors)

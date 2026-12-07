@@ -16,8 +16,9 @@
  *   2. readSourceFeatures() [static] + buildImportPlan() [pure, see
  *      importplanning.h] — WORKER-safe; opens its own GDAL dataset so
  *      the canvas's OGR handle (and its spatial filter) is untouched.
- *   3. execute() — MAIN thread; pushes one undo macro of existing
- *      Add*Commands + SetAdapterPropertiesCommand / geometry commands.
+ *   3. execute() — MAIN thread; pushes one undo step (ImportBatchCommand)
+ *      of existing Add*Commands + SetAdapterPropertiesCommand / geometry
+ *      commands, applied inside one model-layer bulk-edit scope.
  *
  * No widget dependencies — unit-testable headless.
  * @copyright Copyright (c) 2026 Caleb Buahin. All rights reserved.
@@ -33,6 +34,7 @@
 #include <QObject>
 #include <QSet>
 #include <QString>
+#include <QStringList>
 
 #include <functional>
 
@@ -53,6 +55,9 @@ struct SourceSpec {
     QSet<long long> selectedFids; ///< honored when selectedOnly
     QString sourceWkt;            ///< source-layer CRS WKT; empty = none
     QString targetWkt;            ///< model-layer CRS WKT; empty = none
+    /// Source columns to copy into SourceFeature::attrs (the mapping's bound columns); empty
+    /// copies every column. Names the layer lacks are skipped.
+    QStringList neededFields;
 };
 
 class FeatureLayerImporter : public QObject
@@ -93,8 +98,9 @@ public:
 
     /*! MAIN thread — capture the worker inputs from the source layer.
      * @return Plain-data snapshot: source file/sub-layer/filter, mapping selectedOnly and source
-     *   selected FIDs, source/target WKT. Missing source yields all-default spec including no
-     *   target WKT; absent target yields empty target WKT.
+     *   selected FIDs, source/target WKT, and the mapping's distinct bound source columns as
+     *   neededFields. Missing source yields all-default spec including no target WKT; absent
+     *   target yields empty target WKT.
      * @note Main-thread source/engine context access, no OGR iteration/model mutation; raw pointers
      *   must remain alive until capture finishes. Result owns values, independent worker may
      *   outlive original layer after capture. Current source filter string captured, not canvas
@@ -123,7 +129,8 @@ public:
      *   establishes GDAL driver availability and concurrent-dataset support.
      * @param[out] errorOut Optional explanation set ONLY datasource-open or missing-layer failure;
      *   not cleared on success, not used for filter/CRS/feature-transform/read errors.
-     * @return In-source-order included features with attribute copies and XY geometry,
+     * @return In-source-order included features with copies of the spec.neededFields
+     *   attributes (every attribute when that list is empty) and XY geometry,
      *   unusable/multipart/unsupported geometries retained with geometryOk=false. Point/LineString
      *   or single-part MultiPoint/MultiLineString accepted, Z/M discarded, line length<2 left for
      *   planner. Empty may mean no features/filter/selection or open failure.
@@ -137,32 +144,38 @@ public:
     [[nodiscard]] static QVector<SourceFeature> readSourceFeatures(const SourceSpec &spec,
                                                                    QString *errorOut = nullptr);
 
-    /*! MAIN thread — apply \p plan as ONE undo macro on the canvas
+    /*! MAIN thread — apply \p plan as ONE undo step on the canvas
      *  stack. Returns a copy of the plan with engine-level failures
      *  downgraded to Error and the executed counts recomputed.
-     *  \p progress (optional) receives (done, total) before each item;
-     *  return false from it to stop after the current item (already
-     *  pushed items stay, as one undoable macro).
+     *  \p progress (optional) receives (done, total) before the first
+     *  item and then at most about every 100 ms; return false from it to
+     *  stop after the current item (already applied items stay, as one
+     *  undoable step).
      * @param[in] plan Borrowed prior dry-run snapshot copied, must match CURRENT mapping kind/model
      *   state. Auto-node name/position arrays must be parallel, no length check.
-     * @param[in] progress Optional synchronous callback invoked with 1-based (done,total) BEFORE
-     *   each item, including Skip/Error. False still allows CURRENT Create/Update item to execute,
-     *   then stops; already skipped/error item stops immediately. Callback must preserve raw
-     *   controller context and stack, no unsafe concurrent reentry.
+     * @param[in] progress Optional synchronous callback invoked with 1-based (done,total) before
+     *   the item it names, throttled as above (the interval grows to four times the cost of the
+     *   cache rebuild that precedes each call). False still allows the CURRENT Create/Update
+     *   item to execute, then stops; a Skip/Error item stops immediately. The layer's caches are
+     *   consistent during the call, so it may pump events. Callback must preserve raw controller
+     *   context and stack, no unsafe concurrent reentry.
      * @return Plan copy with detected creation/missing-update-adapter/heat failures changed to
-     *   Error and counters recounted. Missing target/canvas/stack returns original copy unchanged
-     *   without error/recount. On stop, unprocessed tail retains planned Create/Update actions and
-     *   therefore counters do NOT represent confirmed executed totals.
-     * @note GUI-thread sequential pushes inside one undo macro, no BulkEdit scope or all-or-nothing
-     *   transaction. Create auto-junctions first, then target object/properties; failure leaves
-     *   prior pushed work for undo, including orphan endpoints after failed link. Existing-name
-     *   index used as creation success probe; gage probe creates unowned adapter without releasing
-     *   it in current code. Generic adapter command setter outcomes not inspected. Update never
-     *   rewires links or moves gages, can silently skip missing geometry target if no attribute
-     *   probe fails. Heat uses validated shared funnel but failure does not roll back prior
-     *   object/property writes. End macro and invalidate scene/overlay even partial stop. Commands
-     *   own replay lifetime separately; no immediate project/file save, cancellation-tail
-     *   correction or error dialog.
+     *   Error and counters recounted. Missing target/canvas/stack/engine returns original copy
+     *   unchanged without error/recount. On stop, unprocessed tail retains planned Create/Update
+     *   actions and therefore counters do NOT represent confirmed executed totals.
+     * @note GUI-thread. Every child command is created under one ImportBatchCommand and applied
+     *   at once inside SWMMModelLayer::BulkEdit + ObjectDefaultsApplier::BatchScope with canvas
+     *   refresh suspended, so the layer rebuilds its caches once per progress report instead of
+     *   once per object; creation is verified by engine name lookup. Not an all-or-nothing
+     *   transaction: auto-junctions first, then the target object and its properties; a failure
+     *   leaves prior applied work for undo, including orphan endpoints after a failed link.
+     *   Created objects get no old-value snapshot (undoing the add removes them). Generic adapter
+     *   setter outcomes are not inspected. Update never rewires links or moves gages. Heat values
+     *   of all items go through one shared-funnel call after the batch, inside the same undo
+     *   macro; if it fails every item that carried heat values is marked Error, without rolling
+     *   back their object/property writes. Nothing applied and no heat values pushes no undo
+     *   step. Emits the layer's modelEdited() once and invalidates scene/overlay, also after a
+     *   stop. No immediate project/file save, cancellation-tail correction or error dialog.
      */
     ImportPlan execute(const ImportPlan &plan, const std::function<bool(int, int)> &progress = {});
 

@@ -11,7 +11,9 @@
 #include "ui/heatproperties.h"
 
 #include <QCoreApplication>
+#include <QHash>
 #include <QLocale>
+#include <QPair>
 #include <QSet>
 
 #include <cmath>
@@ -139,6 +141,119 @@ bool isCommonLinkKey(const QString &key)
     return key == QLatin1String("tag");
 }
 
+/*!
+ * Uniform grid over the endpoint-snap candidates (snapshot nodes plus the junctions this run
+ * will auto-create), so each link end inspects only the cells around it instead of every node.
+ * The cell size is the snap tolerance. Gives the same answer as scanning every candidate: the
+ * nearest one within the tolerance, ties broken by the smaller name. A tolerance that is not
+ * a positive finite number, or a coordinate too large for a cell index, falls back to the
+ * scan (such candidates live in an always-scanned list).
+ */
+class SnapIndex
+{
+public:
+    /**
+     * @param[in] tolerance Snap tolerance in model-CRS units; also the cell size.
+     */
+    explicit SnapIndex(double tolerance)
+        : m_tol(tolerance), m_gridded(std::isfinite(tolerance) && tolerance > 0.0)
+    {
+    }
+
+    /**
+     * @param[in] name Candidate node name.
+     * @param[in] pos Candidate position in model-CRS units.
+     */
+    void insert(const QString &name, const QPointF &pos)
+    {
+        CellKey key;
+        if (cellOf(pos, &key))
+            m_cells[key].append({name, pos});
+        else
+            m_loose.append({name, pos});
+    }
+
+    /**
+     * @brief Forget a candidate inserted with the same name and position; no-op if absent.
+     */
+    void remove(const QString &name, const QPointF &pos)
+    {
+        CellKey key;
+        QVector<Entry> &list = cellOf(pos, &key) ? m_cells[key] : m_loose;
+        for (int i = 0; i < list.size(); ++i)
+            if (list[i].name == name) {
+                list.removeAt(i);
+                return;
+            }
+    }
+
+    /**
+     * @param[in] pt Query point in model-CRS units.
+     * @return Name of the nearest candidate whose squared distance is at most tolerance², ties
+     *   by the smaller name; empty when none qualifies.
+     */
+    QString nearest(const QPointF &pt) const
+    {
+        double bestD2 = std::numeric_limits<double>::max();
+        QString best;
+        const auto consider = [&](const Entry &e) {
+            const double dx = e.pos.x() - pt.x();
+            const double dy = e.pos.y() - pt.y();
+            const double d2 = dx * dx + dy * dy;
+            if (d2 < bestD2 || (d2 == bestD2 && e.name < best)) {
+                bestD2 = d2;
+                best = e.name;
+            }
+        };
+        for (const Entry &e : m_loose)
+            consider(e);
+        CellKey lo, hi;
+        if (cellOf(pt - QPointF(m_tol, m_tol), &lo) && cellOf(pt + QPointF(m_tol, m_tol), &hi)) {
+            // One extra ring absorbs rounding at the tolerance boundary.
+            for (qint64 cx = lo.first - 1; cx <= hi.first + 1; ++cx)
+                for (qint64 cy = lo.second - 1; cy <= hi.second + 1; ++cy) {
+                    const auto it = m_cells.constFind(CellKey(cx, cy));
+                    if (it != m_cells.constEnd())
+                        for (const Entry &e : *it)
+                            consider(e);
+                }
+        } else {
+            for (const QVector<Entry> &list : m_cells)
+                for (const Entry &e : list)
+                    consider(e);
+        }
+        return (!best.isEmpty() && bestD2 <= m_tol * m_tol) ? best : QString();
+    }
+
+private:
+    using CellKey = QPair<qint64, qint64>;
+    struct Entry {
+        QString name;
+        QPointF pos;
+    };
+
+    /**
+     * @return False when the index is not gridded or the cell index is not representable
+     *   (NaN included); *key is then unchanged.
+     */
+    bool cellOf(const QPointF &p, CellKey *key) const
+    {
+        if (!m_gridded)
+            return false;
+        const double fx = std::floor(p.x() / m_tol);
+        const double fy = std::floor(p.y() / m_tol);
+        if (!(std::abs(fx) < 1e15 && std::abs(fy) < 1e15))
+            return false;
+        *key = CellKey(static_cast<qint64>(fx), static_cast<qint64>(fy));
+        return true;
+    }
+
+    double m_tol = 0.0;
+    bool m_gridded = false;
+    QHash<CellKey, QVector<Entry>> m_cells;
+    QVector<Entry> m_loose;
+};
+
 struct EndpointResolution {
     bool ok = false;
     QString nodeName;
@@ -228,6 +343,26 @@ ImportPlan buildImportPlan(const ImportMapping &mapping, const ModelSnapshot &sn
     QHash<QString, QPointF> pendingNodes; // nodes this run will create
     int autoCounter = 1;
 
+    // Only link runs snap endpoints; the index holds every snapshot node and every pending one.
+    const bool snapping = linkKind && mapping.endpointsSnap;
+    SnapIndex snapIndex(mapping.snapToleranceMapUnits);
+    if (snapping)
+        for (auto it = snapshot.nodes.constBegin(); it != snapshot.nodes.constEnd(); ++it)
+            snapIndex.insert(it.key(), it.value());
+    const auto addPending = [&](const QString &n, const QPointF &p) {
+        pendingNodes.insert(n, p);
+        if (snapping)
+            snapIndex.insert(n, p);
+    };
+    const auto dropPending = [&](const QString &n) {
+        const auto it = pendingNodes.constFind(n);
+        if (it == pendingNodes.constEnd())
+            return;
+        if (snapping)
+            snapIndex.remove(n, it.value());
+        pendingNodes.erase(it);
+    };
+
     // When the target itself is a node kind, features planned for
     // creation also become snappable/referable endpoints for any
     // *later* link import run — but within THIS run only link kinds
@@ -272,23 +407,8 @@ ImportPlan buildImportPlan(const ImportMapping &mapping, const ModelSnapshot &sn
 
         // 2) spatial snap
         if (mapping.endpointsSnap) {
-            const double tol2 = mapping.snapToleranceMapUnits * mapping.snapToleranceMapUnits;
-            double bestD2 = std::numeric_limits<double>::max();
-            QString best;
-            auto consider = [&](const QString &n, const QPointF &p) {
-                const double dx = p.x() - pt.x();
-                const double dy = p.y() - pt.y();
-                const double d2 = dx * dx + dy * dy;
-                if (d2 < bestD2) {
-                    bestD2 = d2;
-                    best = n;
-                }
-            };
-            for (auto it = snapshot.nodes.constBegin(); it != snapshot.nodes.constEnd(); ++it)
-                consider(it.key(), it.value());
-            for (auto it = pendingNodes.constBegin(); it != pendingNodes.constEnd(); ++it)
-                consider(it.key(), it.value());
-            if (!best.isEmpty() && bestD2 <= tol2) {
+            const QString best = snapIndex.nearest(pt);
+            if (!best.isEmpty()) {
                 r.ok = true;
                 r.nodeName = best;
                 return r;
@@ -301,7 +421,7 @@ ImportPlan buildImportPlan(const ImportMapping &mapping, const ModelSnapshot &sn
             r.ok = true;
             r.autoCreated = true;
             r.nodeName = nextAutoName();
-            pendingNodes.insert(r.nodeName, pt);
+            addPending(r.nodeName, pt);
             return r;
         }
 
@@ -500,16 +620,16 @@ ImportPlan buildImportPlan(const ImportMapping &mapping, const ModelSnapshot &sn
                 // Roll back an auto-node created for the from-endpoint so
                 // a failed feature leaves no side effects.
                 if (fromR.autoCreated)
-                    pendingNodes.remove(fromR.nodeName);
+                    dropPending(fromR.nodeName);
                 fail(trPlan("downstream endpoint unresolved: %1").arg(toR.failReason));
                 plan.items.append(item);
                 continue;
             }
             if (fromR.nodeName == toR.nodeName) {
                 if (fromR.autoCreated)
-                    pendingNodes.remove(fromR.nodeName);
+                    dropPending(fromR.nodeName);
                 if (toR.autoCreated)
-                    pendingNodes.remove(toR.nodeName);
+                    dropPending(toR.nodeName);
                 fail(trPlan("both endpoints resolve to node \"%1\"").arg(fromR.nodeName));
                 plan.items.append(item);
                 continue;
@@ -534,7 +654,7 @@ ImportPlan buildImportPlan(const ImportMapping &mapping, const ModelSnapshot &sn
             // A created node becomes referable by later features in the
             // same run (e.g. a subsequent link import is a separate run,
             // but consistency costs nothing).
-            pendingNodes.insert(item.name, QPointF(item.x, item.y));
+            addPending(item.name, QPointF(item.x, item.y));
         }
 
         item.action = PlannedItem::Action::Create;
