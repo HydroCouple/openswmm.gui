@@ -184,10 +184,10 @@ private slots:
             "[CONDUITS]\nC1 J1 O1 100 0.013 0 0 0\n[XSECTIONS]\nC1 CIRCULAR 1 0 0 0 1\n"
             "[INFLOWS]\nJ1 FLOW \"\" FLOW 1.0 1.0 0.05\n"
             "[COORDINATES]\nJ1 0 0\nO1 100 0\n";
-        const QByteArray a = "[POLLUTANTS]\nTSS MG/L 0 0 0 0 0\nLead UG/L 0 0 0 0 0\n"
-                             "Ecoli #/L 0 0 0 0 0\n";
-        const QByteArray b = "[POLLUTANTS]\nEcoli #/L 0 0 0 0 0\nLead UG/L 0 0 0 0 0\n"
-                             "TSS MG/L 0 0 0 0 0\n";
+        const QByteArray a = "[POLLUTANTS]\nTSS MG/L 0 0 0 0 NO\nLead UG/L 0 0 0 0 NO\n"
+                             "Ecoli #/L 0 0 0 0 NO\n";
+        const QByteArray b = "[POLLUTANTS]\nEcoli #/L 0 0 0 0 NO\nLead UG/L 0 0 0 0 NO\n"
+                             "TSS MG/L 0 0 0 0 NO\n";
         QStringList outs;
         for (const auto &[name, pollutants] :
              {std::pair{QStringLiteral("catalog_order_a"), a},

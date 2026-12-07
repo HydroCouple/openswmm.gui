@@ -50,7 +50,7 @@ std::unique_ptr<SWMMModelLayer> fixture(bool si = false)
         "\n[JUNCTIONS]\nJ2 10 3 0 0 0\nJ3 10 3 0 0 0\nControlJ 10 3 0 0 0\n"
         "[STORAGE]\nS1 10 5 0 FUNCTIONAL 0 0 100 0 0\nS2 10 5 0 FUNCTIONAL 0 0 110 0 0\nS3 10 5 0 FUNCTIONAL 0 0 120 0 0\nControlS 10 5 0 FUNCTIONAL 0 0 130 0 0\n"
         "[OUTFALLS]\nO2 8 FREE NO\n[CONDUITS]\nA1 S1 J1 100 .013 0 0\nAC ControlS J3 100 .013 0 0\nJ1 J3 O1 100 .013 0 0\n"
-        "[WEIRS]\nA2 J2 S2 TRANSVERSE .3 .61 NO 0 0 0\n[XSECTIONS]\nA1 CIRCULAR 1 0 0 0 1\nA2 RECT_OPEN 1 2 0 0 1\nAC CIRCULAR 1 0 0 0 1\nJ1 CIRCULAR 1 0 0 0 1\n"
+        "[WEIRS]\nA2 J2 S2 TRANSVERSE .3 .61 NO 0 0 NO\n[XSECTIONS]\nA1 CIRCULAR 1 0 0 0 1\nA2 RECT_OPEN 1 2 0 0 1\nAC CIRCULAR 1 0 0 0 1\nJ1 CIRCULAR 1 0 0 0 1\n"
         "[COORDINATES]\nJ2 50 0\nJ3 100 0\nControlJ 150 0\nS1 0 50\nS2 50 50\nS3 100 50\nControlS 150 50\nO2 150 -50\n";
     QDir().mkpath(folder());
     QString path = QDir(folder()).filePath(si ? "Node_Structures_SI.inp"
