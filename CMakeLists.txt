@@ -2346,12 +2346,16 @@ endif()
 # takes its dotted folders (python3.13, tk9.0) for bundles and refuses to sign.
 # The plugin looks for it there (RuntimeLayout::forPlugin). The runtime is copied
 # with cp -R off Windows: cmake -E copy_directory follows symbolic links, which
-# would duplicate libpython on Linux.
+# would duplicate libpython on Linux. The runtime's licenses/ (the plugin's LICENSE
+# and NOTICE, every component's license texts, THIRD_PARTY_NOTICES.txt) also goes
+# to licenses/openswmm.gui.python, beside the Data plugin's.
 set(_automation_module "${CMAKE_SHARED_MODULE_PREFIX}swmmvis_python${CMAKE_SHARED_MODULE_SUFFIX}")
 if(APPLE)
     set(_automation_runtime_dir "$<TARGET_BUNDLE_CONTENT_DIR:SWMMVis>/Resources/swmmvis_python")
+    set(_automation_license_dir "$<TARGET_BUNDLE_CONTENT_DIR:SWMMVis>/Resources/licenses/openswmm.gui.python")
 else()
     set(_automation_runtime_dir "$<TARGET_FILE_DIR:SWMMVis>/plugins/gui/swmmvis_python")
+    set(_automation_license_dir "$<TARGET_FILE_DIR:SWMMVis>/licenses/openswmm.gui.python")
 endif()
 if(TARGET swmmvis_python)
     # As for the Data plugin, a rebuilt plugin runs deployment and signing again.
@@ -2379,6 +2383,9 @@ if(TARGET swmmvis_python)
                 "$<TARGET_FILE_DIR:SWMMVis>/plugins/gui/$<TARGET_FILE_NAME:swmmvis_python>"
         COMMAND "${CMAKE_COMMAND}" -E rm -rf "${_automation_runtime_dir}"
         COMMAND ${_automation_copy}
+        COMMAND "${CMAKE_COMMAND}" -E rm -rf "${_automation_license_dir}"
+        COMMAND "${CMAKE_COMMAND}" -E copy_directory "${_automation_runtime}/licenses"
+                "${_automation_license_dir}"
         COMMENT "Bundle SWMMVis Automation and its Python runtime"
         VERBATIM)
     if(NOT APPLE)
@@ -2388,6 +2395,8 @@ if(TARGET swmmvis_python)
         install(DIRECTORY "${_automation_runtime}/"
             DESTINATION "${CMAKE_INSTALL_BINDIR}/plugins/gui/swmmvis_python"
             USE_SOURCE_PERMISSIONS COMPONENT Runtime)
+        install(DIRECTORY "${_automation_runtime}/licenses/"
+            DESTINATION "${CMAKE_INSTALL_DATADIR}/licenses/openswmm.gui.python" COMPONENT Runtime)
         if(UNIX)
             set_target_properties(swmmvis_python PROPERTIES
                 BUILD_WITH_INSTALL_RPATH TRUE
@@ -2400,6 +2409,7 @@ else()
     add_custom_command(TARGET SWMMVis POST_BUILD
         COMMAND "${CMAKE_COMMAND}" -E rm -f "$<TARGET_FILE_DIR:SWMMVis>/plugins/gui/${_automation_module}"
         COMMAND "${CMAKE_COMMAND}" -E rm -rf "${_automation_runtime_dir}"
+        COMMAND "${CMAKE_COMMAND}" -E rm -rf "${_automation_license_dir}"
         VERBATIM)
 endif()
 

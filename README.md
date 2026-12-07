@@ -123,7 +123,9 @@ build's engine. Build that wheel with openswmm.engine's
 
 The plugin module goes in `plugins/gui`, and its own CPython runtime (`swmmvis_python/`) goes
 beside it. On macOS the runtime goes in `SWMMVis.app/Contents/Resources/swmmvis_python`, and
-each of its Mach-O files is signed before the bundle.
+each of its Mach-O files is signed before the bundle. The runtime's `licenses/` folder (license
+texts and `THIRD_PARTY_NOTICES.txt`) also goes to `licenses/openswmm.gui.python`, beside the Data
+plugin's.
 
 `SWMMVIS_AUTOMATION_SOURCE_DIR` chooses a checkout; otherwise a sibling
 `openswmm.gui.python` is used, else `SWMMVIS_AUTOMATION_GIT_REPOSITORY` at

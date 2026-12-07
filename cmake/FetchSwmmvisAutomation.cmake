@@ -43,7 +43,7 @@ set(SWMMVIS_AUTOMATION_SOURCE_DIR "" CACHE PATH
     "Optional SWMMVis Automation checkout; empty selects a sibling checkout or GitHub fetch.")
 set(SWMMVIS_AUTOMATION_GIT_REPOSITORY "https://github.com/HydroCouple/hydrocouple.gui.python.git" CACHE STRING
     "Git URL for SWMMVis Automation.")
-set(SWMMVIS_AUTOMATION_GIT_TAG "123937ee0758f557a97e5dec95982faf15f7dd3e" CACHE STRING
+set(SWMMVIS_AUTOMATION_GIT_TAG "403ae6735982a7be958c0ce556c6785732ef3696" CACHE STRING
     "Commit SHA, tag or branch of SWMMVis Automation.")
 
 if(NOT TARGET OpenSWMMVis::Sdk OR NOT COMMAND openswmmvis_add_extension OR
