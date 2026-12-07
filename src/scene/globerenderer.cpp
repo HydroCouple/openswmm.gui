@@ -1,0 +1,776 @@
+/**
+ * @file      globerenderer.cpp
+ * @brief     Draws the 3D scene through QRhi: sky, then the ellipsoid's imagery tiles, then the haze.
+ * @author    Caleb Buahin <caleb.buahin@gmail.com>
+ * @date      2026
+ * @copyright Copyright (c) 2026 Caleb Buahin. All rights reserved.
+ * @license   GPL-3.0-or-later
+ */
+
+#include "scene/globerenderer.h"
+#include "scene/scenepass.h"
+
+#include "scene/globetilegeometry.h"
+
+#include <QFile>
+#include <QVarLengthArray>
+
+#include <rhi/qrhi.h>
+
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <cstring>
+
+namespace openswmmvis::scene
+{
+
+namespace
+{
+
+constexpr int kTileImageSize = 256;
+constexpr quint32 kTileUniformBytes = 64 + 64 + 5 * 16;
+constexpr quint32 kFrameUniformBytes = 5 * 16;
+constexpr quint32 kHeightTileBytes =
+    quint32(HeightTile::kSize * HeightTile::kSize * HeightTile::kChannels * sizeof(float));
+constexpr quint32 kSkyUniformBytes = 9 * 16;
+constexpr double kGraticuleDegrees = 30.0;
+constexpr double kLineWidth = 0.6;      ///< Graticule and grid, logical pixels (scene_orbit.svg).
+constexpr double kLineAlpha = 0.22;     ///< Graticule and grid opacity (scene_orbit.svg).
+constexpr double kSkirtFraction = 0.02; ///< Skirt depth over a tile's north-south extent.
+
+/*! \brief The flat frame's ground: the base of scene_perspective.svg. */
+constexpr float kGround[3] = {0x22 / 255.0f, 0x3f / 255.0f, 0x58 / 255.0f};
+
+/*! \brief \p tile's ancestor at \p z (or the tile itself when it is not deeper). */
+TileId ancestorAt(TileId tile, int z)
+{
+    while (tile.z > z)
+        tile = TilePyramid::parent(tile);
+    return tile;
+}
+
+QShader loadShader(const char *name)
+{
+    QFile file(QStringLiteral(":/scene/shaders/%1.qsb").arg(QLatin1String(name)));
+    return file.open(QIODevice::ReadOnly) ? QShader::fromSerialized(file.readAll()) : QShader();
+}
+
+double smoothstep(double edge0, double edge1, double x)
+{
+    const double t = std::clamp((x - edge0) / (edge1 - edge0), 0.0, 1.0);
+    return t * t * (3.0 - 2.0 * t);
+}
+
+/*! \brief How much the view looks like the orbit mock: 0 near the ground, 1 from orbit. */
+double orbitLook(const GlobeRenderer::FrameInput &input)
+{
+    if (!input.globe)
+        return 0.0;
+    const double altitude = input.view.orthographic ? input.range : input.eyeAltitude;
+    return smoothstep(300.0e3, 3000.0e3, altitude);
+}
+
+void putVec4(float *out, double x, double y, double z, double w)
+{
+    out[0] = float(x);
+    out[1] = float(y);
+    out[2] = float(z);
+    out[3] = float(w);
+}
+
+void putVec4(float *out, const Vec3d &v, double w)
+{
+    putVec4(out, v.x, v.y, v.z, w);
+}
+
+void putMatrix(float *out, const QMatrix4x4 &m)
+{
+    std::memcpy(out, m.constData(), 16 * sizeof(float));
+}
+
+/*! \brief A point or direction in sphere units: z scaled so the ellipsoid is the unit sphere. */
+Vec3d sphereUnits(const Vec3d &v)
+{
+    return {v.x / GeoFrame::kSemiMajor, v.y / GeoFrame::kSemiMajor, v.z / GeoFrame::kSemiMinor};
+}
+
+} // namespace
+
+std::shared_ptr<const TileImage> TileImage::fromImage(const QImage &image)
+{
+    auto out = std::make_shared<TileImage>();
+    QImage level = image.convertToFormat(QImage::Format_RGBA8888_Premultiplied);
+    if (level.size() != QSize(kTileImageSize, kTileImageSize))
+        level = level.scaled(kTileImageSize, kTileImageSize, Qt::IgnoreAspectRatio,
+                             Qt::SmoothTransformation);
+    out->levels.push_back(level);
+    for (int size = kTileImageSize / 2; size >= 1; size /= 2) {
+        level = level.scaled(size, size, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
+        out->levels.push_back(level);
+    }
+    return out;
+}
+
+TileImageProvider::~TileImageProvider() = default;
+
+ScenePass::~ScenePass() = default;
+
+GlobeRenderer::GlobeRenderer() = default;
+
+GlobeRenderer::~GlobeRenderer()
+{
+    release();
+}
+
+void GlobeRenderer::addPass(std::unique_ptr<ScenePass> pass)
+{
+    if (pass)
+        m_passes.push_back(std::move(pass));
+}
+
+void GlobeRenderer::release()
+{
+    for (const auto &pass : m_passes)
+        pass->release();
+    m_tilePipeline.reset();
+    m_skyPipeline.reset();
+    m_hazePipeline.reset();
+    m_tileBindings.reset();
+    m_skyBindings.reset();
+    m_sampler.reset();
+    m_imagery.reset();
+    m_heightSampler.reset();
+    m_heights.reset();
+    m_skyUniforms.reset();
+    m_frameUniforms.reset();
+    m_tileUniforms.reset();
+    m_gridIndices.reset();
+    m_gridVertices.reset();
+    m_gridUploaded = false;
+    m_slots.clear();
+    m_slotOfTile.clear();
+    m_heightSlots.clear();
+    m_heightSlotOfTile.clear();
+    m_descriptor = nullptr;
+    m_descriptorFormat.clear();
+    m_rhi = nullptr;
+}
+
+bool GlobeRenderer::ensureResources(QRhiRenderPassDescriptor *descriptor)
+{
+    QRhi *rhi = m_rhi;
+    if (!m_gridVertices) {
+        m_tileStride = quint32(rhi->ubufAligned(kTileUniformBytes));
+        m_skyStride = quint32(rhi->ubufAligned(kSkyUniformBytes));
+        const int n = kGridSize;
+        const quint32 vertexCount = quint32(n * n + 4 * n);
+        m_gridVertices.reset(rhi->newBuffer(QRhiBuffer::Immutable, QRhiBuffer::VertexBuffer,
+                                            vertexCount * 3 * sizeof(float)));
+        m_gridIndexCount = quint32((n - 1) * (n - 1) * 6 + 4 * (n - 1) * 6);
+        m_gridIndices.reset(rhi->newBuffer(QRhiBuffer::Immutable, QRhiBuffer::IndexBuffer,
+                                           m_gridIndexCount * sizeof(quint32)));
+        m_tileUniforms.reset(rhi->newBuffer(QRhiBuffer::Dynamic, QRhiBuffer::UniformBuffer,
+                                            quint32(kMaxTiles) * m_tileStride));
+        m_frameUniforms.reset(
+            rhi->newBuffer(QRhiBuffer::Dynamic, QRhiBuffer::UniformBuffer, kFrameUniformBytes));
+        m_skyUniforms.reset(
+            rhi->newBuffer(QRhiBuffer::Dynamic, QRhiBuffer::UniformBuffer, 2 * m_skyStride));
+        m_imagery.reset(rhi->newTextureArray(QRhiTexture::RGBA8, kTextureSlots,
+                                             QSize(kTileImageSize, kTileImageSize), 1,
+                                             QRhiTexture::MipMapped));
+        m_sampler.reset(rhi->newSampler(QRhiSampler::Linear, QRhiSampler::Linear,
+                                        QRhiSampler::Linear, QRhiSampler::ClampToEdge,
+                                        QRhiSampler::ClampToEdge));
+        // P3: the heights, fetched by texel in the vertex shader (the sampler is nominal).
+        m_heights.reset(rhi->newTextureArray(QRhiTexture::RGBA32F, kHeightSlots,
+                                             QSize(HeightTile::kSize, HeightTile::kSize), 1, {}));
+        m_heightSampler.reset(rhi->newSampler(QRhiSampler::Nearest, QRhiSampler::Nearest,
+                                              QRhiSampler::None, QRhiSampler::ClampToEdge,
+                                              QRhiSampler::ClampToEdge));
+        if (!m_gridVertices->create() || !m_gridIndices->create() || !m_tileUniforms->create() ||
+            !m_frameUniforms->create() || !m_skyUniforms->create() || !m_imagery->create() ||
+            !m_sampler->create() || !m_heights->create() || !m_heightSampler->create())
+            return false;
+
+        m_tileBindings.reset(rhi->newShaderResourceBindings());
+        const auto stages =
+            QRhiShaderResourceBinding::VertexStage | QRhiShaderResourceBinding::FragmentStage;
+        m_tileBindings->setBindings(
+            {QRhiShaderResourceBinding::uniformBufferWithDynamicOffset(
+                 0, stages, m_tileUniforms.get(), kTileUniformBytes),
+             QRhiShaderResourceBinding::uniformBuffer(1, stages, m_frameUniforms.get()),
+             QRhiShaderResourceBinding::sampledTexture(2, QRhiShaderResourceBinding::FragmentStage,
+                                                       m_imagery.get(), m_sampler.get()),
+             QRhiShaderResourceBinding::sampledTexture(3, stages, m_heights.get(),
+                                                       m_heightSampler.get())});
+        m_skyBindings.reset(rhi->newShaderResourceBindings());
+        m_skyBindings->setBindings({QRhiShaderResourceBinding::uniformBufferWithDynamicOffset(
+            0, stages, m_skyUniforms.get(), kSkyUniformBytes)});
+        if (!m_tileBindings->create() || !m_skyBindings->create())
+            return false;
+        m_slots.assign(1, Slot{});
+        m_slotOfTile.clear();
+        m_heightSlots.assign(1, Slot{});
+        m_heightSlotOfTile.clear();
+    }
+
+    const std::vector<quint32> format = [&] {
+        const QVector<quint32> f = descriptor->serializedFormat();
+        return std::vector<quint32>(f.cbegin(), f.cend());
+    }();
+    if (m_tilePipeline && descriptor == m_descriptor && format == m_descriptorFormat)
+        return true;
+    m_descriptor = descriptor;
+    m_descriptorFormat = format;
+
+    const QShader tileVert = loadShader("globe_tile.vert");
+    const QShader tileFrag = loadShader("globe_tile.frag");
+    const QShader skyVert = loadShader("globe_sky.vert");
+    const QShader skyFrag = loadShader("globe_sky.frag");
+    if (!tileVert.isValid() || !tileFrag.isValid() || !skyVert.isValid() || !skyFrag.isValid())
+        return false;
+
+    m_tilePipeline.reset(rhi->newGraphicsPipeline());
+    m_tilePipeline->setShaderStages(
+        {{QRhiShaderStage::Vertex, tileVert}, {QRhiShaderStage::Fragment, tileFrag}});
+    QRhiVertexInputLayout layout;
+    layout.setBindings({{3 * sizeof(float)}});
+    layout.setAttributes({{0, 0, QRhiVertexInputAttribute::Float3, 0}});
+    m_tilePipeline->setVertexInputLayout(layout);
+    m_tilePipeline->setShaderResourceBindings(m_tileBindings.get());
+    m_tilePipeline->setRenderPassDescriptor(descriptor);
+    m_tilePipeline->setDepthTest(true);
+    m_tilePipeline->setDepthWrite(true);
+    m_tilePipeline->setDepthOp(QRhiGraphicsPipeline::Greater);
+    // P3 (R7): the surface, premultiplied by the display's opacity, over the sky.
+    QRhiGraphicsPipeline::TargetBlend surfaceBlend;
+    surfaceBlend.enable = true;
+    surfaceBlend.srcColor = QRhiGraphicsPipeline::One;
+    surfaceBlend.dstColor = QRhiGraphicsPipeline::OneMinusSrcAlpha;
+    surfaceBlend.srcAlpha = QRhiGraphicsPipeline::One;
+    surfaceBlend.dstAlpha = QRhiGraphicsPipeline::OneMinusSrcAlpha;
+    m_tilePipeline->setTargetBlends({surfaceBlend});
+
+    m_skyPipeline.reset(rhi->newGraphicsPipeline());
+    m_skyPipeline->setShaderStages(
+        {{QRhiShaderStage::Vertex, skyVert}, {QRhiShaderStage::Fragment, skyFrag}});
+    m_skyPipeline->setVertexInputLayout({});
+    m_skyPipeline->setShaderResourceBindings(m_skyBindings.get());
+    m_skyPipeline->setRenderPassDescriptor(descriptor);
+
+    m_hazePipeline.reset(rhi->newGraphicsPipeline());
+    m_hazePipeline->setShaderStages(
+        {{QRhiShaderStage::Vertex, skyVert}, {QRhiShaderStage::Fragment, skyFrag}});
+    m_hazePipeline->setVertexInputLayout({});
+    m_hazePipeline->setShaderResourceBindings(m_skyBindings.get());
+    m_hazePipeline->setRenderPassDescriptor(descriptor);
+    QRhiGraphicsPipeline::TargetBlend blend;
+    blend.enable = true;
+    blend.srcColor = QRhiGraphicsPipeline::One;
+    blend.dstColor = QRhiGraphicsPipeline::OneMinusSrcAlpha;
+    blend.srcAlpha = QRhiGraphicsPipeline::One;
+    blend.dstAlpha = QRhiGraphicsPipeline::OneMinusSrcAlpha;
+    m_hazePipeline->setTargetBlends({blend});
+
+    return m_tilePipeline->create() && m_skyPipeline->create() && m_hazePipeline->create();
+}
+
+int GlobeRenderer::slotFor(const TileId &tile) const
+{
+    return m_slotOfTile.value(tile, -1);
+}
+
+int GlobeRenderer::allocateSlot(const TileId &tile)
+{
+    int slot = -1;
+    if (int(m_slots.size()) < kTextureSlots) {
+        slot = int(m_slots.size());
+        m_slots.push_back(Slot{});
+    } else {
+        // The least recently drawn slot that this frame has not drawn (slot 0 stays transparent).
+        quint64 oldest = m_frame;
+        for (int i = 1; i < int(m_slots.size()); ++i)
+            if (m_slots[size_t(i)].lastFrame < oldest) {
+                oldest = m_slots[size_t(i)].lastFrame;
+                slot = i;
+            }
+        if (slot < 0)
+            return -1;
+        m_slotOfTile.remove(m_slots[size_t(slot)].tile);
+    }
+    m_slots[size_t(slot)] = Slot{tile, m_frame};
+    m_slotOfTile.insert(tile, slot);
+    return slot;
+}
+
+int GlobeRenderer::heightSlotFor(const TileId &tile) const
+{
+    return m_heightSlotOfTile.value(tile, -1);
+}
+
+int GlobeRenderer::allocateHeightSlot(const TileId &tile)
+{
+    int slot = -1;
+    if (int(m_heightSlots.size()) < kHeightSlots) {
+        slot = int(m_heightSlots.size());
+        m_heightSlots.push_back(Slot{});
+    } else {
+        quint64 oldest = m_frame;
+        for (int i = 1; i < int(m_heightSlots.size()); ++i)
+            if (m_heightSlots[size_t(i)].lastFrame < oldest) {
+                oldest = m_heightSlots[size_t(i)].lastFrame;
+                slot = i;
+            }
+        if (slot < 0)
+            return -1;
+        m_heightSlotOfTile.remove(m_heightSlots[size_t(slot)].tile);
+    }
+    m_heightSlots[size_t(slot)] = Slot{tile, m_frame};
+    m_heightSlotOfTile.insert(tile, slot);
+    return slot;
+}
+
+void GlobeRenderer::writeTileUniforms(QRhiResourceUpdateBatch *updates, int index,
+                                      const TileId &tile, int slot, const TileId &imageTile,
+                                      int heightSlot, const TileId &heightTile,
+                                      const HeightTile *heights, const FrameInput &input)
+{
+    float u[kTileUniformBytes / sizeof(float)] = {};
+    const Mat4d view = input.view.viewMatrix();
+    const Mat4d projection = input.view.projectionMatrix(
+        DepthConvention::Reversed, m_rhi->isClipDepthZeroToOne(), !m_rhi->isYUpInNDC());
+    const TileShape shape = tileShape(tile);
+    const Mat4d model = shape.frame();
+    putMatrix(u, (projection * view * model).toFloat());
+    putMatrix(u + 16, (view * model).toFloat());
+    putVec4(u + 32, shape.spanLon, shape.spanY, shape.coshY0, shape.sinhY0);
+    putVec4(u + 36, shape.sinLat0, shape.cosLat0, shape.n0, shape.s0);
+    const int k = tile.z - imageTile.z;
+    const double scale = 1.0 / double(1 << k);
+    putVec4(u + 40, double(tile.x - (imageTile.x << k)) * scale,
+            double(tile.y - (imageTile.y << k)) * scale, scale, scale);
+    // P3: the skirt reaches below the tile's lowest point, so a neighbor's relief never shows a
+    // gap through it; the height texel window of the tile within the height tile it draws.
+    double skirt = kSkirtFraction * shape.edgeMeters;
+    if (heights)
+        skirt = std::max(skirt, double(heights->maxHeight - heights->minHeight) *
+                                        std::max(input.exaggeration, 1.0) +
+                                    2.0);
+    putVec4(u + 44, double(slot), skirt, shape.lon0 / kDegree, shape.lat0 / kDegree);
+    const int kh = tile.z - heightTile.z;
+    const double heightScale = 1.0 / double(1 << kh);
+    putVec4(u + 48, double(tile.x - (heightTile.x << kh)) * heightScale,
+            double(tile.y - (heightTile.y << kh)) * heightScale, heightScale, double(heightSlot));
+    updates->updateDynamicBuffer(m_tileUniforms.get(), quint32(index) * m_tileStride,
+                                 kTileUniformBytes, u);
+}
+
+void GlobeRenderer::writeFrameUniforms(QRhiResourceUpdateBatch *updates, const FrameInput &input,
+                                       QRhi *rhi)
+{
+    Q_UNUSED(rhi);
+    float u[kFrameUniformBytes / sizeof(float)] = {};
+    const double dpr = input.devicePixelRatio;
+    const QSize viewport = input.view.viewport;
+    putVec4(u, viewport.width() * dpr, viewport.height() * dpr, dpr, input.globe ? 0.0 : 1.0);
+    double lineAlpha = 0.0;
+    double gridStep = 0.0;
+    double hazeStrength = 0.0;
+    double hazeEnd = 1.0;
+    const double altitude = std::max(input.eyeAltitude, 0.0);
+    if (input.globe) {
+        lineAlpha = kLineAlpha *
+                    smoothstep(500.0e3, 3000.0e3, input.view.orthographic ? input.range : altitude);
+        gridStep = kGraticuleDegrees;
+        hazeEnd = std::sqrt(altitude * (2.0 * GeoFrame::kSemiMajor + altitude));
+    } else {
+        lineAlpha = input.gridStep > 0.0 ? kLineAlpha : 0.0;
+        gridStep = input.gridStep;
+        hazeEnd = 40.0 * std::max(input.range, altitude);
+    }
+    if (!input.view.orthographic)
+        hazeStrength = 0.5 * (1.0 - orbitLook(input));
+    putVec4(u + 4, lineAlpha, hazeStrength, 0.15 * hazeEnd, std::max(hazeEnd, 1.0e-3));
+    putVec4(u + 8, gridStep, kLineWidth, 0.0, 0.0);
+    putVec4(u + 12, kGround[0], kGround[1], kGround[2], 1.0);
+    // P3 relief: exaggeration, base height, flags (1 hillshade, 2 elevation tint), opacity.
+    putVec4(u + 16, std::max(input.exaggeration, 0.0), input.baseHeight,
+            (input.hillshade ? 1.0 : 0.0) + (input.elevationTint ? 2.0 : 0.0),
+            std::clamp(input.opacity, 0.0, 1.0));
+    updates->updateDynamicBuffer(m_frameUniforms.get(), 0, kFrameUniformBytes, u);
+}
+
+void GlobeRenderer::writeSkyUniforms(QRhiResourceUpdateBatch *updates, const FrameInput &input,
+                                     QRhi *rhi)
+{
+    const CameraView &v = input.view;
+    const double aspect = v.aspect();
+    const double tanY = std::tan(0.5 * v.fieldOfView * kDegree);
+    const double tanX = tanY * aspect;
+    const Vec3d right = v.right();
+    const double altitude = std::max(input.eyeAltitude, 0.0);
+
+    float u[kSkyUniformBytes / sizeof(float)] = {};
+    if (input.globe) {
+        putVec4(u, sphereUnits(v.eye), v.orthographic ? 1.0 : 0.0);
+        if (v.orthographic) {
+            putVec4(u + 4, sphereUnits(right * (v.halfHeight * aspect)), 0.0);
+            putVec4(u + 8, sphereUnits(v.up * v.halfHeight), 0.0);
+        } else {
+            putVec4(u + 4, sphereUnits(right * tanX), 0.0);
+            putVec4(u + 8, sphereUnits(v.up * tanY), 0.0);
+        }
+        putVec4(u + 12, sphereUnits(v.forward), orbitLook(input));
+    }
+    putVec4(u + 16, right * tanX, rhi->isYUpInNDC() ? 1.0 : -1.0);
+    putVec4(u + 20, v.up * tanY, input.globe ? 0.0 : 1.0);
+    const double dip =
+        input.globe ? std::acos(GeoFrame::kSemiMajor / (GeoFrame::kSemiMajor + altitude)) : 0.0;
+    const Vec3d topRay = (v.forward + v.up * tanY).normalized();
+    const double topElevation = std::asin(std::clamp(topRay.dot(input.zenith), -1.0, 1.0)) + dip;
+    putVec4(u + 24, v.forward, topElevation);
+    putVec4(u + 28, input.zenith, dip);
+    const double dpr = input.devicePixelRatio;
+    const double deviceHeight = std::max(1.0, v.viewport.height() * dpr);
+    putVec4(u + 32, v.viewport.width() * dpr, deviceHeight, 2.0 * tanY / deviceHeight, dpr);
+    updates->updateDynamicBuffer(m_skyUniforms.get(), 0, kSkyUniformBytes, u);
+    u[11] = 1.0f; // upS.w: the haze line pass
+    updates->updateDynamicBuffer(m_skyUniforms.get(), m_skyStride, kSkyUniformBytes, u);
+}
+
+bool GlobeRenderer::render(QRhi *rhi, QRhiCommandBuffer *commands, QRhiRenderTarget *target,
+                           const FrameInput &input, QRhiResourceUpdateBatch *updates)
+{
+    if (!rhi || !commands || !target)
+        return false;
+    if (rhi != m_rhi) {
+        release();
+        m_rhi = rhi;
+    }
+    if (!ensureResources(target->renderPassDescriptor()))
+        return false;
+
+    const auto started = std::chrono::steady_clock::now();
+    ++m_frame;
+    m_stats = Stats{};
+    if (!updates)
+        updates = rhi->nextResourceUpdateBatch();
+
+    if (!m_gridUploaded) {
+        const int n = kGridSize;
+        std::vector<float> vertices;
+        vertices.reserve(size_t(n * n + 4 * n) * 3);
+        for (int j = 0; j < n; ++j)
+            for (int i = 0; i < n; ++i)
+                vertices.insert(vertices.end(), {float(i) / (n - 1), float(j) / (n - 1), 0.0f});
+        // The skirt ring: the four edges again, lowered by the shader.
+        const auto edgePoint = [n](int edge, int k) -> std::pair<int, int> {
+            switch (edge) {
+            case 0:
+                return {k, 0}; // north
+            case 1:
+                return {n - 1, k}; // east
+            case 2:
+                return {n - 1 - k, n - 1}; // south
+            default:
+                return {0, n - 1 - k}; // west
+            }
+        };
+        for (int edge = 0; edge < 4; ++edge)
+            for (int k = 0; k < n; ++k) {
+                const auto [i, j] = edgePoint(edge, k);
+                vertices.insert(vertices.end(), {float(i) / (n - 1), float(j) / (n - 1), 1.0f});
+            }
+        std::vector<quint32> indices;
+        indices.reserve(m_gridIndexCount);
+        for (int j = 0; j + 1 < n; ++j)
+            for (int i = 0; i + 1 < n; ++i) {
+                const quint32 a = quint32(j * n + i);
+                const quint32 b = a + 1;
+                const quint32 c = a + quint32(n);
+                const quint32 d = c + 1;
+                indices.insert(indices.end(), {a, c, b, b, c, d});
+            }
+        for (int edge = 0; edge < 4; ++edge)
+            for (int k = 0; k + 1 < n; ++k) {
+                const auto [i0, j0] = edgePoint(edge, k);
+                const auto [i1, j1] = edgePoint(edge, k + 1);
+                const quint32 top0 = quint32(j0 * n + i0);
+                const quint32 top1 = quint32(j1 * n + i1);
+                const quint32 skirt0 = quint32(n * n + edge * n + k);
+                const quint32 skirt1 = skirt0 + 1;
+                indices.insert(indices.end(), {top0, skirt0, top1, top1, skirt0, skirt1});
+            }
+        updates->uploadStaticBuffer(m_gridVertices.get(), vertices.data());
+        updates->uploadStaticBuffer(m_gridIndices.get(), indices.data());
+        // Slot 0: transparent, for tiles with no image yet.
+        QImage clear(kTileImageSize, kTileImageSize, QImage::Format_RGBA8888_Premultiplied);
+        clear.fill(Qt::transparent);
+        const auto empty = TileImage::fromImage(clear);
+        QVarLengthArray<QRhiTextureUploadEntry, 16> entries;
+        for (int level = 0; level < int(empty->levels.size()); ++level)
+            entries.append(QRhiTextureUploadEntry(
+                0, level, QRhiTextureSubresourceUploadDescription(empty->levels[size_t(level)])));
+        QRhiTextureUploadDescription description;
+        description.setEntries(entries.cbegin(), entries.cend());
+        updates->uploadTexture(m_imagery.get(), description);
+        // Height slot 0: zeros, the ellipsoid (P3).
+        const std::vector<float> zeros(size_t(kHeightTileBytes / sizeof(float)), 0.0f);
+        updates->uploadTexture(
+            m_heights.get(),
+            QRhiTextureUploadDescription(QRhiTextureUploadEntry(
+                0, 0, QRhiTextureSubresourceUploadDescription(zeros.data(), kHeightTileBytes))));
+        m_gridUploaded = true;
+    }
+    if (m_heightProvider && m_heightProvider->revision() != m_heightRevision) {
+        m_heightRevision = m_heightProvider->revision();
+        m_heightSlots.resize(1);
+        m_heightSlotOfTile.clear();
+    }
+
+    if (m_provider && m_provider->revision() != m_providerRevision) {
+        m_providerRevision = m_provider->revision();
+        m_slots.resize(1);
+        m_slotOfTile.clear();
+    }
+
+    // Pass 2 helper: puts a ready image on the GPU, under the frame's budget.
+    const auto upload = [&](const TileId &tile, bool request) -> int {
+        if (!m_provider)
+            return -1;
+        const auto image = m_provider->tileImage(tile, request);
+        if (!image)
+            return -1; // The provider signals when it arrives.
+        if (m_stats.uploadBytes >= kUploadBytesPerFrame) {
+            m_stats.pending = true; // Ready; the next frame uploads it.
+            return -1;
+        }
+        const int slot = allocateSlot(tile);
+        if (slot < 0)
+            return -1;
+        QVarLengthArray<QRhiTextureUploadEntry, 16> entries;
+        for (int level = 0; level < int(image->levels.size()); ++level)
+            entries.append(QRhiTextureUploadEntry(
+                slot, level,
+                QRhiTextureSubresourceUploadDescription(image->levels[size_t(level)])));
+        QRhiTextureUploadDescription description;
+        description.setEntries(entries.cbegin(), entries.cend());
+        updates->uploadTexture(m_imagery.get(), description);
+        ++m_stats.uploads;
+        for (const QImage &level : image->levels)
+            m_stats.uploadBytes += level.sizeInBytes();
+        return slot;
+    };
+
+    // P3 helper: puts a ready height tile on the GPU; a few dozen a frame.
+    int heightUploads = 0;
+    const auto uploadHeights = [&](const TileId &tile, bool request,
+                                   std::shared_ptr<const HeightTile> &heights) -> int {
+        if (!m_heightProvider)
+            return -1;
+        heights = m_heightProvider->heightTile(tile, request);
+        if (!heights)
+            return -1;
+        if (heightUploads >= kHeightUploadsPerFrame) {
+            m_stats.pending = true;
+            return -1;
+        }
+        const int slot = allocateHeightSlot(tile);
+        if (slot < 0)
+            return -1;
+        updates->uploadTexture(m_heights.get(),
+                               QRhiTextureUploadDescription(QRhiTextureUploadEntry(
+                                   slot, 0,
+                                   QRhiTextureSubresourceUploadDescription(heights->texels.data(),
+                                                                           kHeightTileBytes))));
+        ++heightUploads;
+        ++m_stats.uploads;
+        m_stats.uploadBytes += kHeightTileBytes;
+        return slot;
+    };
+
+    // The tiles and the image each draws.
+    struct Draw {
+        TileId tile;
+        TileId imageTile;
+        int slot = 0;
+        TileId heightTile;
+        int heightSlot = 0;
+        std::shared_ptr<const HeightTile> heights;
+    };
+    std::vector<Draw> draws;
+    if (input.globe) {
+        const double maxEdge = kMaxTileEdgePixels / std::max(input.devicePixelRatio, 0.5);
+        const TilePyramid::Selection selection =
+            TilePyramid::select(input.view, maxEdge, TilePyramid::kMaxZoom, kMaxTiles);
+        m_stats.tilesSelected = int(selection.tiles.size());
+        m_stats.budgetReached = selection.budgetReached;
+        const int dataZoom =
+            m_provider ? std::clamp(m_provider->maxDataZoom(), 0, TilePyramid::kMaxZoom) : -1;
+        const int heightZoom =
+            m_heightProvider ? std::min(m_heightProvider->maxDataZoom(), TilePyramid::kMaxZoom)
+                             : -1;
+        if (heightZoom >= 0) {
+            // The deepest height level's texel spacing at the target, against a device pixel.
+            const GeoPoint at = GeoFrame::geodeticFromEcef(input.target);
+            m_stats.heightTexelMeters =
+                2.0 * kPi * GeoFrame::kSemiMajor * std::cos(at.lat * kDegree) /
+                double(TilePyramid::tilesAcross(heightZoom)) / double(kGridSize - 1);
+            const double devicePixels =
+                std::max(input.view.viewport.height() * input.devicePixelRatio, 1.0);
+            const double pixelMeters = input.view.orthographic
+                                           ? 2.0 * input.view.halfHeight / devicePixels
+                                           : 2.0 * input.range *
+                                                 std::tan(0.5 * input.view.fieldOfView * kDegree) /
+                                                 devicePixels;
+            m_stats.heightTexelsPerPixel = pixelMeters / std::max(m_stats.heightTexelMeters, 1e-9);
+        }
+        for (const TileId &tile : selection.tiles) {
+            Draw d{tile, tile, 0, tile, 0, nullptr};
+            if (heightZoom >= 0) {
+                const TileId wanted = ancestorAt(tile, heightZoom);
+                int slot = heightSlotFor(wanted);
+                if (slot < 0)
+                    slot = uploadHeights(wanted, true, d.heights);
+                TileId source = wanted;
+                // Parent while loading: an ancestor already sampled (never asked for).
+                while (slot < 0 && source.z > 0) {
+                    source = TilePyramid::parent(source);
+                    slot = heightSlotFor(source);
+                    if (slot < 0)
+                        slot = uploadHeights(source, false, d.heights);
+                }
+                if (slot >= 0) {
+                    m_heightSlots[size_t(slot)].lastFrame = m_frame;
+                    d.heightSlot = slot;
+                    d.heightTile = source;
+                    if (!d.heights)
+                        d.heights = m_heightProvider->heightTile(source, false);
+                    if (source == wanted)
+                        ++m_stats.heightTilesOwn;
+                    else
+                        ++m_stats.heightTilesAncestor;
+                } else {
+                    d.heights.reset();
+                }
+            }
+            if (dataZoom >= 0) {
+                TileId wanted = tile;
+                while (wanted.z > dataZoom)
+                    wanted = TilePyramid::parent(wanted);
+                int slot = slotFor(wanted);
+                if (slot < 0)
+                    slot = upload(wanted, true);
+                TileId source = wanted;
+                // Parent while loading: the nearest ancestor that has, or can get, an image now.
+                while (slot < 0 && source.z > 0) {
+                    source = TilePyramid::parent(source);
+                    slot = slotFor(source);
+                    if (slot < 0)
+                        slot = upload(source, source.z <= 3);
+                }
+                if (slot >= 0) {
+                    m_slots[size_t(slot)].lastFrame = m_frame;
+                    d.slot = slot;
+                    d.imageTile = source;
+                    if (source == wanted)
+                        ++m_stats.tilesOwnImage;
+                    else
+                        ++m_stats.tilesAncestor;
+                } else {
+                    ++m_stats.tilesBare;
+                }
+            } else {
+                ++m_stats.tilesBare;
+            }
+            draws.push_back(d);
+        }
+        for (int i = 0; i < int(draws.size()); ++i)
+            writeTileUniforms(updates, i, draws[size_t(i)].tile, draws[size_t(i)].slot,
+                              draws[size_t(i)].imageTile, draws[size_t(i)].heightSlot,
+                              draws[size_t(i)].heightTile, draws[size_t(i)].heights.get(), input);
+    } else {
+        // The flat frame: one ground plane under the target, its center on a grid line.
+        const double half = 100.0 * std::max(input.range, std::max(input.eyeAltitude, 1.0));
+        Vec3d center{input.target.x, input.target.y, 0.0};
+        if (input.gridStep > 0.0) {
+            center.x = std::round(center.x / input.gridStep) * input.gridStep;
+            center.y = std::round(center.y / input.gridStep) * input.gridStep;
+        }
+        float u[kTileUniformBytes / sizeof(float)] = {};
+        const Mat4d view = input.view.viewMatrix();
+        const Mat4d projection = input.view.projectionMatrix(
+            DepthConvention::Reversed, rhi->isClipDepthZeroToOne(), !rhi->isYUpInNDC());
+        const Mat4d model = Mat4d::translation(center);
+        putMatrix(u, (projection * view * model).toFloat());
+        putMatrix(u + 16, (view * model).toFloat());
+        putVec4(u + 32, 2.0 * half, 2.0 * half, 1.0, 0.0);
+        putVec4(u + 36, 0.0, 1.0, 0.0, 1.0);
+        putVec4(u + 40, 0.0, 0.0, 1.0, 1.0);
+        putVec4(u + 44, 0.0, 0.0, 0.0, 0.0);
+        putVec4(u + 48, 0.0, 0.0, 1.0, 0.0);
+        updates->updateDynamicBuffer(m_tileUniforms.get(), 0, kTileUniformBytes, u);
+        draws.push_back(Draw{});
+        m_stats.tilesSelected = 1;
+        m_stats.tilesBare = 1;
+    }
+    if (m_provider)
+        m_provider->endFrame();
+    if (m_heightProvider)
+        m_heightProvider->endFrame();
+    writeFrameUniforms(updates, input, rhi);
+    writeSkyUniforms(updates, input, rhi);
+
+    const QSize pixels = target->pixelSize();
+    const FrameContext frame{input, target->renderPassDescriptor(), target->sampleCount(), pixels};
+    std::vector<ScenePass *> recording;
+    for (const auto &pass : m_passes)
+        if (pass->prepare(rhi, updates, frame))
+            recording.push_back(pass.get());
+    commands->beginPass(target, QColor(0x04, 0x0a, 0x12), {0.0f, 0}, updates);
+    const QRhiViewport viewport(0, 0, float(pixels.width()), float(pixels.height()));
+
+    // Pass 10: the sky, behind everything.
+    commands->setGraphicsPipeline(m_skyPipeline.get());
+    commands->setViewport(viewport);
+    {
+        const QRhiCommandBuffer::DynamicOffset offset(0, 0);
+        commands->setShaderResources(m_skyBindings.get(), 1, &offset);
+    }
+    commands->draw(3);
+
+    // Pass 3: the terrain.
+    commands->setGraphicsPipeline(m_tilePipeline.get());
+    commands->setViewport(viewport);
+    const QRhiCommandBuffer::VertexInput vertexInput(m_gridVertices.get(), 0);
+    for (int i = 0; i < int(draws.size()); ++i) {
+        const QRhiCommandBuffer::DynamicOffset offset(0, quint32(i) * m_tileStride);
+        commands->setShaderResources(m_tileBindings.get(), 1, &offset);
+        commands->setVertexInput(0, 1, &vertexInput, m_gridIndices.get(), 0,
+                                 QRhiCommandBuffer::IndexUInt32);
+        commands->drawIndexed(m_gridIndexCount);
+    }
+
+    // The added passes: the network (P4a), later the mesh and the particles.
+    for (ScenePass *pass : recording)
+        pass->record(commands, frame);
+
+    // The haze line on the horizon, over the terrain.
+    commands->setGraphicsPipeline(m_hazePipeline.get());
+    commands->setViewport(viewport);
+    {
+        const QRhiCommandBuffer::DynamicOffset offset(0, m_skyStride);
+        commands->setShaderResources(m_skyBindings.get(), 1, &offset);
+    }
+    commands->draw(3);
+    commands->endPass();
+    const auto finished = std::chrono::steady_clock::now();
+    m_stats.recordMs = std::chrono::duration<double, std::milli>(finished - started).count();
+    m_stats.gpuMs = commands->lastCompletedGpuTime() * 1000.0;
+    m_stats.finishedAtNs =
+        std::chrono::duration_cast<std::chrono::nanoseconds>(finished.time_since_epoch()).count();
+    return true;
+}
+
+} // namespace openswmmvis::scene

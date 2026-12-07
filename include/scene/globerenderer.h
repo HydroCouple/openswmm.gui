@@ -1,0 +1,295 @@
+/**
+ * @file      globerenderer.h
+ * @brief     Draws the 3D scene through QRhi: sky, then the ellipsoid's imagery tiles, then the haze.
+ * @details   Plan section 4.3. The renderer takes a QRhi, a command buffer and a render target and
+ *            knows nothing of Qt Quick, so the same code draws into GlobeSceneItem's texture and into
+ *            an offscreen image in tests. P2 records these passes, in one render pass:
+ *            - 1 Sync: the caller hands over a FrameInput, a copy of the camera and the frame;
+ *            - 2 Upload: tile images into a texture array, kUploadBytesPerFrame per frame; a tile
+ *              whose image is not on the GPU draws its nearest ancestor's (parent while loading);
+ *            - 10 Sky (first, behind everything): space, stars and the atmosphere rim from orbit, the
+ *              vertical sky gradient near the ground (design spec section 12);
+ *            - 3 Terrain: the ellipsoid tiles, one shared 65 x 65 grid with skirts, imagery over the
+ *              ocean shading, the 30 degree graticule from orbit, haze with distance; in the flat
+ *              frame, one ground plane with a grid at the scale bar's step. With a height provider
+ *              (P3) the vertex shader lifts every grid vertex by the tile's height texel (an RGBA32F
+ *              array of 65 x 65 tiles: height, apron weight), exaggerated about the base height,
+ *              and the skirt reaches below the tile's lowest point;
+ *            - every added ScenePass (scenepass.h: the network, later the mesh and particles);
+ *            - the haze line at the horizon, over the terrain;
+ *            - 11 Resolve: the target is single-sampled in P2, so there is nothing to resolve.
+ *            Depth is reversed (1 near, 0 far) with an infinite far plane in perspective, cleared to
+ *            0 and tested Greater, in a D32F target where the device has one.
+ * @author    Caleb Buahin <caleb.buahin@gmail.com>
+ * @date      2026
+ * @copyright Copyright (c) 2026 Caleb Buahin. All rights reserved.
+ * @license   GPL-3.0-or-later
+ */
+
+#ifndef OPENSWMMVIS_SCENE_GLOBERENDERER_H
+#define OPENSWMMVIS_SCENE_GLOBERENDERER_H
+
+#include "scene/scenecameramodel.h"
+#include "scene/tilepyramid.h"
+
+#include <QHash>
+#include <QImage>
+
+#include <memory>
+#include <vector>
+
+class QRhi;
+class QRhiBuffer;
+class QRhiCommandBuffer;
+class QRhiGraphicsPipeline;
+class QRhiRenderPassDescriptor;
+class QRhiRenderTarget;
+class QRhiResourceUpdateBatch;
+class QRhiSampler;
+class QRhiShaderResourceBindings;
+class QRhiTexture;
+
+namespace openswmmvis::scene
+{
+
+/*!
+ * \struct TileImage
+ * \brief One tile's imagery, ready to upload: a mip chain of premultiplied RGBA8 images, 256 px
+ *        down to 1 px. Transparent where only the ocean shading shows.
+ */
+struct TileImage {
+    std::vector<QImage> levels; ///< Format_RGBA8888_Premultiplied, level 0 = 256 x 256.
+
+    /*! \brief The mip chain of \p image, scaled to 256 x 256 first. */
+    static std::shared_ptr<const TileImage> fromImage(const QImage &image);
+};
+
+/*!
+ * \struct HeightTile
+ * \brief One tile's heights for the vertex shader (P3): 65 x 65 texels, row 0 at the north edge,
+ *        each (height in meters over the ellipsoid, apron weight 0-1, slope east, slope north).
+ *        Where the terrain has no data the height is 0 and the weight 0; within kApronCells of such
+ *        a cell the weight ramps up, so the relief feathers down to the ellipsoid instead of
+ *        ending in a cliff. The slopes (m/m) are central differences of the heights for the
+ *        hillshade (P3.3); 0 where the terrain has no data.
+ */
+struct HeightTile {
+    static constexpr int kSize = 65;    ///< Texels along an edge: the grid's vertices.
+    static constexpr int kChannels = 4; ///< RGBA32F.
+    std::vector<float> texels;          ///< kSize * kSize * kChannels.
+    float minHeight = 0.0f;             ///< Of the weighted heights.
+    float maxHeight = 0.0f;
+    bool anyValid = false; ///< Some texel has data.
+
+    [[nodiscard]] float height(int i, int j) const
+    {
+        return texels[size_t((j * kSize + i) * kChannels)];
+    }
+    [[nodiscard]] float weight(int i, int j) const
+    {
+        return texels[size_t((j * kSize + i) * kChannels + 1)];
+    }
+    [[nodiscard]] float slopeEast(int i, int j) const
+    {
+        return texels[size_t((j * kSize + i) * kChannels + 2)];
+    }
+    [[nodiscard]] float slopeNorth(int i, int j) const
+    {
+        return texels[size_t((j * kSize + i) * kChannels + 3)];
+    }
+};
+
+/*!
+ * \class HeightTileProvider
+ * \brief Where the renderer gets heights (P3); TerrainTileSource, or a test's fixed tiles.
+ * \details Called from the thread that renders; implementations are thread-safe. A negative
+ *          maxDataZoom() means no heights at all.
+ */
+class HeightTileProvider
+{
+public:
+    virtual ~HeightTileProvider() = default;
+    virtual std::shared_ptr<const HeightTile> heightTile(const TileId &tile, bool request) = 0;
+    [[nodiscard]] virtual int maxDataZoom() const = 0;
+    /*! \brief The highest maxHeight of the tiles cached since the last revision; 0 without any. */
+    [[nodiscard]] virtual double maxCachedHeight() const = 0;
+    [[nodiscard]] virtual quint64 revision() const = 0;
+    virtual void endFrame() {}
+};
+
+/*!
+ * \class TileImageProvider
+ * \brief Where the renderer gets tile imagery; BasemapTileSource, or a test's fixed images.
+ * \details Called from the thread that renders; implementations are thread-safe.
+ */
+class TileImageProvider
+{
+public:
+    virtual ~TileImageProvider();
+    /*!
+     * \brief The image of \p tile, or null when it is not ready.
+     * \param request Ask for it when it is not ready.
+     */
+    virtual std::shared_ptr<const TileImage> tileImage(const TileId &tile, bool request) = 0;
+    /*! \brief The deepest zoom with imagery of its own; deeper tiles draw an ancestor's. */
+    [[nodiscard]] virtual int maxDataZoom() const = 0;
+    /*! \brief Changes whenever images already handed out are no longer current. */
+    [[nodiscard]] virtual quint64 revision() const = 0;
+    /*!
+     * \brief The frame's tileImage() calls are complete: send the requests it made, in its
+     *        order, and forget requests no frame makes any more.
+     */
+    virtual void endFrame() {}
+};
+
+class ScenePass;
+
+/*!
+ * \class GlobeRenderer
+ * \brief The scene's QRhi passes. Created and used on the render thread.
+ */
+class GlobeRenderer
+{
+public:
+    static constexpr int kGridSize = 65;              ///< Vertices along a tile's edge.
+    static constexpr int kHeightSlots = 256;          ///< Height tiles on the GPU (P3); 68 KB each.
+    static constexpr int kHeightUploadsPerFrame = 48; ///< Height tiles uploaded per frame (3.2 MB).
+    /// Tile images on the GPU: kMaxTiles plus the ancestors drawn while they load.
+    static constexpr int kTextureSlots = 384;
+    static constexpr int kMaxTiles = 240; ///< Most tiles one frame draws.
+    /// Byte budget of pass 2; a tile with its mips is 341 KB.
+    static constexpr qint64 kUploadBytesPerFrame = 12ll << 20;
+    /// Device pixels a tile's edge may span: a texel per pixel.
+    static constexpr double kMaxTileEdgePixels = 256.0;
+
+    /*!
+     * \struct FrameInput
+     * \brief What one frame draws: pass 1's copy of the camera and the scene settings.
+     */
+    struct FrameInput {
+        CameraView view;               ///< The camera; viewport in logical pixels.
+        bool globe = true;             ///< Earth-centered world; false = the flat frame.
+        double eyeAltitude = 1000.0;   ///< Eye above the surface, world units.
+        double range = 1000.0;         ///< Eye to target, world units.
+        Vec3d target;                  ///< Where the view axis meets the surface.
+        Vec3d zenith{0.0, 0.0, 1.0};   ///< Unit local up at the eye.
+        double devicePixelRatio = 1.0; ///< Device pixels per logical pixel.
+        double gridStep = 0.0;         ///< Flat frame: grid spacing in canvas units (0 = none).
+        double exaggeration = 1.0;     ///< P3: heights are scaled by this about baseHeight.
+        double baseHeight = 0.0;       ///< P3: the height exaggeration works about (R6), meters.
+        bool hillshade = true;      ///< P3: light the relief (sun at 315 degrees, 45 degrees up).
+        bool elevationTint = false; ///< P3: the hypsometric tint under the imagery's alpha.
+        double opacity = 1.0;       ///< P3: the surface over the sky, 0-1 (R7).
+    };
+
+    /*!
+     * \struct Stats
+     * \brief What the last frame did, for tests and the measurements of the P2 gate.
+     */
+    struct Stats {
+        int tilesSelected = 0;      ///< Tiles the view chose.
+        int tilesOwnImage = 0;      ///< Of those, drawn with their own image.
+        int tilesAncestor = 0;      ///< Drawn with an ancestor's image (parent while loading).
+        int tilesBare = 0;          ///< Drawn with no image (ocean shading only).
+        int uploads = 0;            ///< Images uploaded this frame.
+        qint64 uploadBytes = 0;     ///< Bytes of those images, every mip level.
+        bool budgetReached = false; ///< The tile selection stopped at kMaxTiles.
+        bool pending = false;   ///< Ready images were left to the next frame by the upload budget.
+        int heightTilesOwn = 0; ///< P3: tiles drawn with their own height tile.
+        int heightTilesAncestor = 0;    ///< P3: drawn with an ancestor's heights while loading.
+        double heightTexelMeters = 0.0; ///< P3: height texel spacing at the target, deepest level.
+        double heightTexelsPerPixel = 0.0; ///< P3: height texels per device pixel at the target.
+        double recordMs = 0.0;             ///< CPU time to record the frame.
+        double gpuMs = 0.0;      ///< GPU time of the last completed frame, from QRhi timestamps
+                                 ///< (QSG_RHI_PROFILE=1); 0 without them.
+        qint64 finishedAtNs = 0; ///< When recording finished: std::chrono::steady_clock, ns.
+    };
+
+    GlobeRenderer();
+    ~GlobeRenderer();
+    GlobeRenderer(const GlobeRenderer &) = delete;
+    GlobeRenderer &operator=(const GlobeRenderer &) = delete;
+
+    /*! \brief Where imagery comes from; null draws the ocean shading only. Not owned. */
+    void setImageProvider(TileImageProvider *provider) { m_provider = provider; }
+    /*! \brief Where heights come from (P3); null draws the ellipsoid. Not owned. */
+    void setHeightProvider(HeightTileProvider *provider) { m_heightProvider = provider; }
+
+    /*! \brief Draws \p pass in every frame after the tiles (scenepass.h). Owned from here on. */
+    void addPass(std::unique_ptr<ScenePass> pass);
+
+    /*!
+     * \brief Records one frame into \p target: begins and ends its render pass.
+     * \param rhi     The device; a change releases every resource made on the previous one.
+     * \param commands The frame's command buffer.
+     * \param target  Color RGBA8 plus a depth attachment; its render pass descriptor is the one the
+     *                pipelines are built against.
+     * \param updates Resource updates the caller wants recorded first, or null.
+     * \return False when a pipeline or resource could not be made.
+     */
+    bool render(QRhi *rhi, QRhiCommandBuffer *commands, QRhiRenderTarget *target,
+                const FrameInput &input, QRhiResourceUpdateBatch *updates = nullptr);
+
+    /*! \brief What the last frame did. */
+    [[nodiscard]] const Stats &stats() const { return m_stats; }
+
+    /*! \brief Releases every GPU resource. */
+    void release();
+
+private:
+    struct Slot {
+        TileId tile;
+        quint64 lastFrame = 0;
+    };
+
+    bool ensureResources(QRhiRenderPassDescriptor *descriptor);
+    int slotFor(const TileId &tile) const;
+    int allocateSlot(const TileId &tile);
+    int heightSlotFor(const TileId &tile) const;
+    int allocateHeightSlot(const TileId &tile);
+    void writeTileUniforms(QRhiResourceUpdateBatch *updates, int index, const TileId &tile,
+                           int slot, const TileId &imageTile, int heightSlot,
+                           const TileId &heightTile, const HeightTile *heights,
+                           const FrameInput &input);
+    void writeFrameUniforms(QRhiResourceUpdateBatch *updates, const FrameInput &input, QRhi *rhi);
+    void writeSkyUniforms(QRhiResourceUpdateBatch *updates, const FrameInput &input, QRhi *rhi);
+
+    TileImageProvider *m_provider = nullptr;
+    HeightTileProvider *m_heightProvider = nullptr;
+    QRhi *m_rhi = nullptr;
+    QRhiRenderPassDescriptor *m_descriptor = nullptr;
+    std::vector<quint32> m_descriptorFormat;
+
+    std::unique_ptr<QRhiBuffer> m_gridVertices;
+    std::unique_ptr<QRhiBuffer> m_gridIndices;
+    std::unique_ptr<QRhiBuffer> m_tileUniforms;
+    std::unique_ptr<QRhiBuffer> m_frameUniforms;
+    std::unique_ptr<QRhiBuffer> m_skyUniforms;
+    std::unique_ptr<QRhiTexture> m_imagery;
+    std::unique_ptr<QRhiSampler> m_sampler;
+    std::unique_ptr<QRhiTexture> m_heights; ///< P3: RGBA32F array, kHeightSlots x 65 x 65.
+    std::unique_ptr<QRhiSampler> m_heightSampler;
+    std::unique_ptr<QRhiShaderResourceBindings> m_tileBindings;
+    std::unique_ptr<QRhiShaderResourceBindings> m_skyBindings;
+    std::unique_ptr<QRhiGraphicsPipeline> m_tilePipeline;
+    std::unique_ptr<QRhiGraphicsPipeline> m_skyPipeline;
+    std::unique_ptr<QRhiGraphicsPipeline> m_hazePipeline;
+    quint32 m_gridIndexCount = 0;
+    quint32 m_tileStride = 0;
+    quint32 m_skyStride = 0;
+    bool m_gridUploaded = false;
+
+    std::vector<Slot> m_slots; ///< Slot 0 is the transparent image.
+    QHash<TileId, int> m_slotOfTile;
+    std::vector<Slot> m_heightSlots; ///< Slot 0 is all zeros (the ellipsoid).
+    QHash<TileId, int> m_heightSlotOfTile;
+    quint64 m_frame = 0;
+    quint64 m_providerRevision = 0;
+    quint64 m_heightRevision = 0;
+    Stats m_stats;
+    std::vector<std::unique_ptr<ScenePass>> m_passes;
+};
+
+} // namespace openswmmvis::scene
+
+#endif // OPENSWMMVIS_SCENE_GLOBERENDERER_H

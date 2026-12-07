@@ -10,7 +10,8 @@
 #include "map/meshcommands.h"
 
 #include "layers/swmm2dmeshlayer.h"
-#include "map/mapcanvas.h"
+#include "map/imapsurface.h"
+#include "map/mapundostack.h"
 #include "mesh/meshbctype.h"
 #include "mesh/meshcellgeom.h"
 #include "mesh/meshcellparams.h"
@@ -117,7 +118,7 @@ bool applyCellParam(SWMM2DMeshLayer *layer, int tri, const QByteArray &key, doub
 
 MeshSetTriangleAttributeCommand::MeshSetTriangleAttributeCommand(
     SWMM2DMeshLayer *layer, QByteArray key, QVector<int> triangles, QVector<double> newValues,
-    QVector<double> oldValues, const QString &text, MapCanvas *canvas, QUndoCommand *parent)
+    QVector<double> oldValues, const QString &text, IMapSurface *canvas, QUndoCommand *parent)
     : MapCommand(text, canvas, parent), m_layer(layer), m_key(std::move(key)),
       m_tris(std::move(triangles)), m_newValues(std::move(newValues)),
       m_oldValues(std::move(oldValues))
@@ -179,7 +180,7 @@ void MeshSetTriangleAttributeCommand::redo()
 
 MeshSetTriangleTagCommand::MeshSetTriangleTagCommand(SWMM2DMeshLayer *layer, QVector<int> triangles,
                                                      QString newTag, QVector<QString> oldTags,
-                                                     const QString &text, MapCanvas *canvas,
+                                                     const QString &text, IMapSurface *canvas,
                                                      QUndoCommand *parent)
     : MapCommand(text, canvas, parent), m_layer(layer), m_tris(std::move(triangles)),
       m_newTag(std::move(newTag)), m_oldTags(std::move(oldTags))
@@ -208,12 +209,10 @@ void MeshSetTriangleTagCommand::undo()
 // MeshSetVertexAttributeCommand
 // ===========================================================================
 
-MeshSetVertexAttributeCommand::MeshSetVertexAttributeCommand(SWMM2DMeshLayer *layer, QByteArray key,
-                                                             QVector<int> vertices,
-                                                             QVector<mesh::MeshVertex> newAttrs,
-                                                             QVector<mesh::MeshVertex> oldAttrs,
-                                                             const QString &text, MapCanvas *canvas,
-                                                             QUndoCommand *parent)
+MeshSetVertexAttributeCommand::MeshSetVertexAttributeCommand(
+    SWMM2DMeshLayer *layer, QByteArray key, QVector<int> vertices,
+    QVector<mesh::MeshVertex> newAttrs, QVector<mesh::MeshVertex> oldAttrs, const QString &text,
+    IMapSurface *canvas, QUndoCommand *parent)
     : MapCommand(text, canvas, parent), m_layer(layer), m_key(std::move(key)),
       m_verts(std::move(vertices)), m_newAttrs(std::move(newAttrs)), m_oldAttrs(std::move(oldAttrs))
 {
@@ -256,7 +255,7 @@ void MeshSetVertexAttributeCommand::redo()
 MeshSetCellCouplingsCommand::MeshSetCellCouplingsCommand(SWMM2DMeshLayer *layer,
                                                          QVector<mesh::CellCoupling> newRows,
                                                          QVector<mesh::CellCoupling> oldRows,
-                                                         const QString &text, MapCanvas *canvas,
+                                                         const QString &text, IMapSurface *canvas,
                                                          QUndoCommand *parent)
     : MapCommand(text, canvas, parent), m_layer(layer), m_newRows(std::move(newRows)),
       m_oldRows(std::move(oldRows))
@@ -282,7 +281,7 @@ MeshSetEdgeAttributeCommand::MeshSetEdgeAttributeCommand(SWMM2DMeshLayer *layer,
                                                          QVector<int> edgeSlots,
                                                          QVector<mesh::MeshEdgeBC> newBCs,
                                                          QVector<mesh::MeshEdgeBC> oldBCs,
-                                                         const QString &text, MapCanvas *canvas,
+                                                         const QString &text, IMapSurface *canvas,
                                                          QUndoCommand *parent)
     : MapCommand(text, canvas, parent), m_layer(layer), m_key(std::move(key)),
       m_slots(std::move(edgeSlots)), m_newBCs(std::move(newBCs)), m_oldBCs(std::move(oldBCs))
@@ -325,7 +324,7 @@ void MeshSetEdgeAttributeCommand::redo()
 MeshSetTriangleInfilCommand::MeshSetTriangleInfilCommand(
     SWMM2DMeshLayer *layer, QVector<int> triangles, mesh::InfilRow newRow,
     QVector<mesh::InfilRow> oldRows, QVector<mesh::InfilProvenance> oldProv, const QString &text,
-    MapCanvas *canvas, QUndoCommand *parent)
+    IMapSurface *canvas, QUndoCommand *parent)
     : MapCommand(text, canvas, parent), m_layer(layer), m_tris(std::move(triangles)),
       m_newRow(std::move(newRow)), m_oldRows(std::move(oldRows)), m_oldProv(std::move(oldProv))
 {
@@ -340,10 +339,12 @@ void MeshSetTriangleInfilCommand::redo()
         m_layer->applyMeshTriangleInfil(m_tris[i], m_newRows.isEmpty() ? m_newRow : m_newRows[i]);
 }
 
-MeshSetTriangleInfilCommand::MeshSetTriangleInfilCommand(
-    SWMM2DMeshLayer *layer, QVector<int> triangles, QVector<mesh::InfilRow> newRows,
-    QVector<mesh::InfilRow> oldRows, QVector<mesh::InfilProvenance> oldProv,
-    const QString &text, MapCanvas *canvas)
+MeshSetTriangleInfilCommand::MeshSetTriangleInfilCommand(SWMM2DMeshLayer *layer,
+                                                         QVector<int> triangles,
+                                                         QVector<mesh::InfilRow> newRows,
+                                                         QVector<mesh::InfilRow> oldRows,
+                                                         QVector<mesh::InfilProvenance> oldProv,
+                                                         const QString &text, IMapSurface *canvas)
     : MapCommand(text, canvas), m_layer(layer), m_tris(std::move(triangles)),
       m_newRows(std::move(newRows)), m_oldRows(std::move(oldRows)), m_oldProv(std::move(oldProv))
 {
@@ -377,7 +378,7 @@ void MeshSetTriangleInfilCommand::undo()
 MeshSetInfilDefaultsCommand::MeshSetInfilDefaultsCommand(
     SWMM2DMeshLayer *layer, QVector<QString> tags, QVector<mesh::InfilRow> newRows,
     QVector<mesh::InfilRow> oldRows, QVector<bool> oldExisted, const QString &text,
-    MapCanvas *canvas, QUndoCommand *parent)
+    IMapSurface *canvas, QUndoCommand *parent)
     : MapCommand(text, canvas, parent), m_layer(layer), m_tags(std::move(tags)),
       m_newRows(std::move(newRows)), m_oldRows(std::move(oldRows)),
       m_oldExisted(std::move(oldExisted))
@@ -435,7 +436,7 @@ namespace
  *   stack/direct redo. No deduplication, numeric bounds check or rollback.
  */
 int pushEdits(SWMM2DMeshLayer *layer, const QVector<int> &triangles, const QVector<double> &values,
-              const QByteArray &key, const QString &text, MapCanvas *canvas)
+              const QByteArray &key, const QString &text, IMapSurface *canvas)
 {
     if (!layer)
         return 0;
@@ -486,7 +487,7 @@ int pushEdits(SWMM2DMeshLayer *layer, const QVector<int> &triangles, const QVect
 } // namespace
 
 int pushCellParamEdit(SWMM2DMeshLayer *layer, const QVector<int> &triangles, const QByteArray &key,
-                      double value, MapCanvas *canvas)
+                      double value, IMapSurface *canvas)
 {
     const CellParamSpec *spec = cellParamSpec(key);
     const QString text = QCoreApplication::translate("MeshCellParams", "Set %1 on %n cell(s)",
@@ -497,13 +498,13 @@ int pushCellParamEdit(SWMM2DMeshLayer *layer, const QVector<int> &triangles, con
 
 int pushCellParamEdits(SWMM2DMeshLayer *layer, const QVector<int> &triangles,
                        const QVector<double> &values, const QByteArray &key, const QString &text,
-                       MapCanvas *canvas)
+                       IMapSurface *canvas)
 {
     return pushEdits(layer, triangles, values, key, text, canvas);
 }
 
 int pushCellTagEdit(SWMM2DMeshLayer *layer, const QVector<int> &triangles, const QString &tag,
-                    MapCanvas *canvas)
+                    IMapSurface *canvas)
 {
     if (!layer)
         return 0;
@@ -544,7 +545,7 @@ namespace
  * @note Always runs redo once now through push or explicit call, on GUI thread. Does not catch
  *   exceptions or report application failure.
  */
-void pushOrRun(QUndoCommand *cmd, MapCanvas *canvas)
+void pushOrRun(QUndoCommand *cmd, IMapSurface *canvas)
 {
     if (canvas && canvas->undoStack()) {
         canvas->undoStack()->push(cmd); // push() runs redo()
@@ -743,7 +744,7 @@ bool sameVertexAttrs(const MeshVertex &a, const MeshVertex &b)
 } // namespace
 
 int pushCellInfilEdit(SWMM2DMeshLayer *layer, const QVector<int> &triangles, const InfilRow &row,
-                      MapCanvas *canvas)
+                      IMapSurface *canvas)
 {
     if (!layer)
         return 0;
@@ -784,7 +785,7 @@ int pushCellInfilEdit(SWMM2DMeshLayer *layer, const QVector<int> &triangles, con
 }
 
 int pushCellInfilEdits(SWMM2DMeshLayer *layer, const QVector<int> &triangles,
-                       const QVector<InfilRow> &rows, MapCanvas *canvas)
+                       const QVector<InfilRow> &rows, IMapSurface *canvas)
 {
     if (!layer)
         return 0;
@@ -817,7 +818,7 @@ int pushCellInfilEdits(SWMM2DMeshLayer *layer, const QVector<int> &triangles,
 }
 
 int pushInfilDefaultsEdit(SWMM2DMeshLayer *layer, const QVector<InfilDefaultRow> &rows,
-                          MapCanvas *canvas)
+                          IMapSurface *canvas)
 {
     if (!layer)
         return 0;
@@ -864,7 +865,7 @@ int pushInfilDefaultsEdit(SWMM2DMeshLayer *layer, const QVector<InfilDefaultRow>
 }
 
 int pushVertexParamEdit(SWMM2DMeshLayer *layer, const QVector<int> &vertices, const QByteArray &key,
-                        const QVariant &value, MapCanvas *canvas)
+                        const QVariant &value, IMapSurface *canvas)
 {
     if (!layer)
         return 0;
@@ -909,7 +910,7 @@ int pushVertexParamEdit(SWMM2DMeshLayer *layer, const QVector<int> &vertices, co
 }
 
 int pushEdgeParamEdit(SWMM2DMeshLayer *layer, const QVector<QPair<int, int>> &edges,
-                      const QByteArray &key, const QVariant &value, MapCanvas *canvas)
+                      const QByteArray &key, const QVariant &value, IMapSurface *canvas)
 {
     if (!layer)
         return 0;
@@ -954,7 +955,7 @@ int pushEdgeParamEdit(SWMM2DMeshLayer *layer, const QVector<QPair<int, int>> &ed
 }
 
 int pushEdgeBCEdit(SWMM2DMeshLayer *layer, const QVector<QPair<int, int>> &edges,
-                   const MeshEdgeBC &bc, MapCanvas *canvas)
+                   const MeshEdgeBC &bc, IMapSurface *canvas)
 {
     if (!layer)
         return 0;

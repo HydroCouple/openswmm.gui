@@ -4,11 +4,11 @@
 #include "ui/panels/swmmattributetablemodel.h"
 #include <QAbstractTableModel>
 #include <QPointer>
-class MapCanvas;
+#include "map/imapsurface.h"
 class FeatureAttributeModel final : public QAbstractTableModel
 {
 public:
-    FeatureAttributeModel(FeatureLayer *layer, QVector<qint64> ids, MapCanvas *canvas,
+    FeatureAttributeModel(FeatureLayer *layer, QVector<qint64> ids, IMapSurface *canvas,
                           QObject *parent);
     QList<openswmmvis::ColumnSpec> columnSpecs() const;
     int rowCount(const QModelIndex &p = {}) const override;
@@ -21,7 +21,7 @@ public:
     QPointer<FeatureLayer> layer;
     QVector<qint64> ids;
     openswmmvis::feature::Schema capturedSchema;
-    QPointer<MapCanvas> canvas;
+    MapSurfacePointer canvas;
     bool valid = true;
 };
 class FeatureAggregateSelection final : public QObject
@@ -33,7 +33,7 @@ public:
         int editable = 0;
         QString reason;
     };
-    FeatureAggregateSelection(FeatureLayer *layer, QVector<qint64> ids, MapCanvas *canvas,
+    FeatureAggregateSelection(FeatureLayer *layer, QVector<qint64> ids, IMapSurface *canvas,
                               QObject *parent);
     FeatureAttributeModel *source() const { return m_source; }
     QList<int> rows() const;
@@ -48,5 +48,5 @@ private:
 };
 Q_DECLARE_METATYPE(FeatureAggregateSelection *)
 bool applyFeatureAttributeValues(FeatureLayer *layer, const QVector<qint64> &ids,
-                                 const QString &key, const QVariant &value, MapCanvas *canvas,
+                                 const QString &key, const QVariant &value, IMapSurface *canvas,
                                  QString *error = nullptr);

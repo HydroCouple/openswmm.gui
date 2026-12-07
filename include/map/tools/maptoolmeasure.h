@@ -65,7 +65,7 @@ public:
      *   coordinates WITHOUT reprojecting those vertices, so caller normally clears measurement when
      *   changing canvas frame. No engine/layer edits.
      */
-    explicit OpenSWMMVisMapToolMeasure(MapCanvas *canvas, QObject *parent = nullptr);
+    explicit OpenSWMMVisMapToolMeasure(IMapSurface *canvas, QObject *parent = nullptr);
     /**
      * @brief Destroy owned OGR transform and QObject connections; does not clear host active-tool
      *   pointer or emit measurementCleared.

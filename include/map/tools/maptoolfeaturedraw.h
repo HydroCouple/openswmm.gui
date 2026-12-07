@@ -68,7 +68,7 @@ public:
      * @note GUI-thread only. Feature target uses QPointer; canvas and model snap source are
      *   borrowed. No automatic selected-target binding; host calls setTargetLayer.
      */
-    OpenSWMMVisMapToolFeatureDrawBase(const QString &toolName, MapCanvas *canvas,
+    OpenSWMMVisMapToolFeatureDrawBase(const QString &toolName, IMapSurface *canvas,
                                       QObject *parent = nullptr);
 
     /*! \brief The layer being drawn into. Set by the Features dock; when it is
@@ -228,7 +228,7 @@ public:
      * @note GUI-thread only. Feature target uses QPointer; canvas and model snap source are
      *   borrowed. No automatic selected-target binding; host calls setTargetLayer.
      */
-    explicit OpenSWMMVisMapToolDrawPoint(MapCanvas *canvas, QObject *parent = nullptr);
+    explicit OpenSWMMVisMapToolDrawPoint(IMapSurface *canvas, QObject *parent = nullptr);
     /**
      * @param[in] event Required borrowed event; base eligibility/append path first.
      * @brief Delegate normal draw press then immediately commit any accumulated point on left.
@@ -265,7 +265,7 @@ public:
      * @note GUI-thread only. Feature target uses QPointer; canvas and model snap source are
      *   borrowed. No automatic selected-target binding; host calls setTargetLayer.
      */
-    explicit OpenSWMMVisMapToolDrawLine(MapCanvas *canvas, QObject *parent = nullptr);
+    explicit OpenSWMMVisMapToolDrawLine(IMapSurface *canvas, QObject *parent = nullptr);
 
 protected:
     /**
@@ -295,7 +295,7 @@ public:
      * @note GUI-thread only. Feature target uses QPointer; canvas and model snap source are
      *   borrowed. No automatic selected-target binding; host calls setTargetLayer.
      */
-    explicit OpenSWMMVisMapToolDrawPolygon(MapCanvas *canvas, QObject *parent = nullptr);
+    explicit OpenSWMMVisMapToolDrawPolygon(IMapSurface *canvas, QObject *parent = nullptr);
 
 protected:
     /**

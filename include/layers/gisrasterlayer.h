@@ -470,6 +470,8 @@ private:
      */
     void buildOverviewsAsync();
 
+public:
+    // P3.5: the worker-side warp is public for the globe's drapes (drapelayers.cpp).
     // Snapshot of everything a worker-thread tile warp reads, taken on the
     // GUI thread at launch so the worker never dereferences live layer state
     // (the renderer is a clone() — zero locking in the colorize loop).
@@ -507,11 +509,15 @@ private:
      * @param[in] params Stable immutable band/renderer/nodata/hillshade snapshot, with valid band indices for src.
      * @return Owned ARGB32 image or null for explicit setup failure. Scalar destination usesFloat64/NaN nodata and renderer colors; RGB usesByte channels (values can saturate) with optional alpha.
      * @note Uses an overview-aware bilinear-decimated window when possible, then GDAL warp with approximate transformer0.125destinationpixel tolerance. Warp execution/final RasterIO statuses are unchecked, so nonnull image is not a full-success guarantee. All live-layer settings are avoided; parallel callers need separate handles/CRS objects/snapshots.
+     * @note Static: it reads no layer state, and the globe's drapes (P3.5) warp on workers after
+     *       the layer may be gone.
      */
-    [[nodiscard]] QImage warpToCanvas(GDALDataset *src, const MapExtent &canvasExtent,
-                                      const SpatialReferenceSystem *canvasSRS, int pixelWidth,
-                                      int pixelHeight, const WarpParams &params) const;
+    [[nodiscard]] static QImage warpToCanvas(GDALDataset *src, const MapExtent &canvasExtent,
+                                             const SpatialReferenceSystem *canvasSRS,
+                                             int pixelWidth, int pixelHeight,
+                                             const WarpParams &params);
 
+private:
     /*! \brief Phase 2 — build a small in-memory source holding ONLY the
      *         canvas-extent window of \p src, read at (roughly) the view's
      *         resolution so GDAL serves it from the nearest overview instead of
@@ -531,10 +537,10 @@ private:
      * @return Caller-owned GDAL MEM dataset with selected bands remapped to1..outBands, source-CRS window geotransform and bilinear decimated pixels; caller GDALClose()s it. Null for unsupported rotated/sheared/missing transform geometry, no overlap, allocation/band/IO failure.
      * @note Uses band-one type for all output bands and selected nodata for each. Four-corner envelope is approximate under curved reprojection and transform failure is not a distinct error.
      */
-    [[nodiscard]] GDALDataset *buildWindowedSource(GDALDataset *src, const MapExtent &canvasExtent,
-                                                   const SpatialReferenceSystem *canvasSRS,
-                                                   int pixelWidth, int pixelHeight, int outBands,
-                                                   bool isRGB, const WarpParams &params) const;
+    [[nodiscard]] static GDALDataset *
+    buildWindowedSource(GDALDataset *src, const MapExtent &canvasExtent,
+                        const SpatialReferenceSystem *canvasSRS, int pixelWidth, int pixelHeight,
+                        int outBands, bool isRGB, const WarpParams &params);
 
     // ── Phase 3 — fixed-grid tile pyramid (off-thread, cached) ───────────
     // Tiles are 256² images in CANVAS CRS on a fixed power-of-2 grid, so a pan

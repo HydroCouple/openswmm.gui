@@ -59,7 +59,7 @@ public:
      *   model/terrain/hover lifetimes and topology coherence remain caller responsibility. Undo
      *   stack required for actual creation; absent stack deletes commands without executing.
      */
-    explicit OpenSWMMVisMapToolAddInletNode(MapCanvas *canvas, QObject *parent = nullptr);
+    explicit OpenSWMMVisMapToolAddInletNode(IMapSurface *canvas, QObject *parent = nullptr);
     /**
      * @brief Close any guarded pending setup panel (WA_DeleteOnClose), then destroy tool
      *   connections. No rollback of accepted split.

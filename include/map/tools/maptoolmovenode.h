@@ -52,7 +52,7 @@ public:
      *   guard. Current editing calculations pass canvas-map coordinates directly to native model
      *   geometry helpers, so canvas and layer frames must be compatible for correct placement.
      */
-    explicit OpenSWMMVisMapToolMoveNode(MapCanvas *canvas, QObject *parent = nullptr);
+    explicit OpenSWMMVisMapToolMoveNode(IMapSurface *canvas, QObject *parent = nullptr);
 
     /**
      * @return SizeAll cursor regardless of dragging/eligible hit, no widget mutation.

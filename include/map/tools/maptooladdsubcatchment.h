@@ -45,7 +45,7 @@ public:
      *   model/terrain/hover lifetimes and topology coherence remain caller responsibility. Undo
      *   stack required for actual creation; absent stack deletes commands without executing.
      */
-    explicit OpenSWMMVisMapToolAddSubcatchment(MapCanvas *canvas, QObject *parent = nullptr);
+    explicit OpenSWMMVisMapToolAddSubcatchment(IMapSurface *canvas, QObject *parent = nullptr);
 
     /**
      * @return Crosshair independent of current snap or drawing phase; no widget cursor change.

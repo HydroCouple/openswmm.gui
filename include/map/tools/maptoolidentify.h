@@ -51,7 +51,7 @@ public:
      * @note All methods/events serialized on GUI thread. Construction does not wire result/status
      *   consumers.
      */
-    explicit OpenSWMMVisMapToolIdentify(MapCanvas *canvas, QObject *parent = nullptr);
+    explicit OpenSWMMVisMapToolIdentify(IMapSurface *canvas, QObject *parent = nullptr);
 
     /**
      * @return Qt WhatsThis cursor independent of hit; no widget mutation.

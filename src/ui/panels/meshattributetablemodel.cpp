@@ -15,7 +15,9 @@
 #include "core/unitsystem.h"
 #include "layers/swmm2dmeshlayer.h"
 #include "layers/swmmmodellayer.h"
-#include "map/mapcanvas.h"
+#include "map/imapsurface.h"
+#include "map/mapsurfacenotifier.h"
+#include "map/mapundostack.h"
 #include "map/meshcommands.h"
 #include "mesh/meshbctype.h"
 #include "mesh/meshcellgeom.h"
@@ -424,7 +426,7 @@ MeshAttributeTableModel::MeshAttributeTableModel(QObject *parent) : QAbstractTab
     });
 }
 
-void MeshAttributeTableModel::setCanvas(MapCanvas *canvas)
+void MeshAttributeTableModel::setCanvas(IMapSurface *canvas)
 {
     m_canvas = canvas;
 }
@@ -1536,7 +1538,7 @@ void MeshAttributeTableModel::editCoupledNodes(const QList<int> &rows, QWidget *
 
     const QPointer<SWMM2DMeshLayer> mesh(m_layer);
     const QPointer<SWMMModelLayer> model(m_modelLayer);
-    const QPointer<MapCanvas> canvas(m_canvas);
+    const MapSurfacePointer canvas(m_canvas);
     const auto refresh = [mesh, model, cells, table, summary, edit, error, applyButton, draft,
                           rawOverride] {
         if (!mesh || (draft->dirty && !draft->applying))
@@ -1739,10 +1741,11 @@ void MeshAttributeTableModel::editCoupledNodes(const QList<int> &rows, QWidget *
         connect(model, &SWMMModelLayer::engineAboutToClose, dialog, &QDialog::reject);
     }
     if (m_canvas)
-        connect(m_canvas, &MapCanvas::layerRemoved, dialog, [mesh, dialog](auto *removed) {
-            if (removed == mesh)
-                dialog->reject();
-        });
+        connect(m_canvas->notifier(), &MapSurfaceNotifier::layerRemoved, dialog,
+                [mesh, dialog](auto *removed) {
+                    if (removed == mesh)
+                        dialog->reject();
+                });
     dialog->open();
 }
 
@@ -1774,7 +1777,7 @@ void MeshAttributeTableModel::editInfiltration(const QList<int> &rows, QWidget *
     connect(m_layer, &SWMM2DMeshLayer::attributeChanged, dialog, rejectIfGeometryChanged);
     connect(m_layer, &QObject::destroyed, dialog, &QDialog::reject);
     if (m_canvas)
-        connect(m_canvas, &MapCanvas::layerRemoved, dialog,
+        connect(m_canvas->notifier(), &MapSurfaceNotifier::layerRemoved, dialog,
                 [layer = m_layer, dialog](auto *removed) {
                     if (removed == layer)
                         dialog->reject();
@@ -1925,7 +1928,7 @@ void MeshAttributeTableModel::editBoundaryCondition(const QList<int> &rows, QWid
     if (m_modelLayer)
         connect(m_modelLayer, &SWMMModelLayer::engineAboutToClose, dialog, &QDialog::reject);
     if (m_canvas)
-        connect(m_canvas, &MapCanvas::layerRemoved, dialog,
+        connect(m_canvas->notifier(), &MapSurfaceNotifier::layerRemoved, dialog,
                 [layer = m_layer, dialog](auto *removed) {
                     if (removed == layer)
                         dialog->reject();

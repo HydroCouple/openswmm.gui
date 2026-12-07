@@ -17,6 +17,7 @@
 #include "map/openswmmvisgraphicsview.h"
 #include "map/mapextent.h"
 #include "map/mapundostack.h"
+#include "map/mapsurfacenotifier.h"
 #include "map/maprenderjob.h"
 #include "map/meshprofileoverlay.h"
 #include "map/profilepathoverlay.h"
@@ -626,6 +627,27 @@ MapCanvas::MapCanvas(QWidget *parent)
     : QWidget(parent), m_scene(new OpenSWMMVisScene(this)), m_undoStack(new MapUndoStack(this)),
       m_refreshTimer(new QTimer(this))
 {
+    // IMapSurface signals for code that holds the canvas as the interface. Created before every
+    // child but the scene, undo stack and refresh timer, so a tool can use it as a liveness guard:
+    // it is gone once the canvas's teardown reaches the tool.
+    m_surfaceNotifier = new MapSurfaceNotifier(this);
+    connect(this, &MapCanvas::overlayStyleSelected, m_surfaceNotifier,
+            &MapSurfaceNotifier::overlayStyleSelected);
+    connect(this, &MapCanvas::extentChanged, m_surfaceNotifier, &MapSurfaceNotifier::extentChanged);
+    connect(this, &MapCanvas::scaleChanged, m_surfaceNotifier, &MapSurfaceNotifier::scaleChanged);
+    connect(this, &MapCanvas::canvasSRSChanged, m_surfaceNotifier,
+            &MapSurfaceNotifier::canvasSRSChanged);
+    connect(this, &MapCanvas::layerAdded, m_surfaceNotifier, &MapSurfaceNotifier::layerAdded);
+    connect(this, &MapCanvas::layerRemoved, m_surfaceNotifier, &MapSurfaceNotifier::layerRemoved);
+    connect(this, &MapCanvas::layerOrderChanged, m_surfaceNotifier,
+            &MapSurfaceNotifier::layerOrderChanged);
+    connect(this, &MapCanvas::sublayerOrderChanged, m_surfaceNotifier,
+            &MapSurfaceNotifier::sublayerOrderChanged);
+    connect(this, &MapCanvas::activeToolChanged, m_surfaceNotifier,
+            &MapSurfaceNotifier::activeToolChanged);
+    connect(this, &MapCanvas::cursorPositionChanged, m_surfaceNotifier,
+            &MapSurfaceNotifier::cursorPositionChanged);
+
     m_compositionTiming = std::make_shared<MapCompositionTiming>();
     // Selection locator — canvas-owned; its flash drives overlay repaints.
     m_selectionBeacon = new SelectionBeaconOverlay(this);
@@ -1930,6 +1952,16 @@ void MapCanvas::setProfilePathOverlay(ProfilePathOverlay *overlay)
 MapUndoStack *MapCanvas::undoStack() const
 {
     return m_undoStack;
+}
+
+QWidget *MapCanvas::surfaceWidget() const
+{
+    return const_cast<MapCanvas *>(this);
+}
+
+MapSurfaceNotifier *MapCanvas::notifier() const
+{
+    return m_surfaceNotifier;
 }
 
 int MapCanvas::maxUndoCount() const

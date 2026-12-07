@@ -27,6 +27,7 @@
 
 #include "swmmvis.h" // closeEvent's Save As hand-off (saveProjectWindowAs)
 #include "map/mapcanvas.h"
+#include "map/mapsurfacenotifier.h"
 #include "layers/featurelayer.h" // the feature tools hold their target layer
 #include "layers/gisrasterlayer.h"
 #include "layers/modelbackdroplayer.h"
@@ -53,6 +54,8 @@
 #include "map/tools/maptoolfeaturedraw.h"
 #include "map/tools/maptoolfeatureedit.h"
 #include "map/tools/maptoolpan.h"
+#include "scene/globeview.h"
+#include "scene/terraindisplaymodel.h"
 #include "map/tools/maptoolzoom.h"
 #include "map/tools/maptoolselect.h"
 #include "map/tools/maptoolselectpolygon.h"
@@ -136,6 +139,7 @@ SWMMVisProjectWindow::SWMMVisProjectWindow(OpenSWMMVisWorkspace *workspace, cons
                 projectPath.isEmpty() ? ProjectSerializer::sidecarPathFor(filePath) : projectPath);
     setAttribute(Qt::WA_DeleteOnClose);
     setMinimumSize(200, 150);
+    mTerrainDisplay = new openswmmvis::scene::TerrainDisplayModel(this); // 3D globe viewer P3
     // NOTE: do NOT call setWindowFlags here. In TabbedView mode (the
     // .ui's default) re-flagging a QMdiSubWindow detaches it from the
     // tab stack and floats it as a free-standing window — not what we
@@ -176,6 +180,8 @@ SWMMVisProjectWindow::SWMMVisProjectWindow(OpenSWMMVisWorkspace *workspace, cons
     // Canvas
     mCanvas = new MapCanvas(this);
     setWidget(mCanvas);
+    // 3D globe viewer P2.4 (owner's answer to R1): the 3D Scene over the canvas by default.
+    setMapRenderer(defaultMapRenderer());
 
     // SVBC round B — GIS feature layers ↔ selection bus, both directions.
     // A small owned QObject rather than inline lambdas (the SWMM bridge
@@ -3185,6 +3191,36 @@ OpenSWMMVisAnnotationLayer *SWMMVisProjectWindow::ensureAnnotationLayer()
 void SWMMVisProjectWindow::zoomToFullExtent()
 {
     mCanvas->zoomToFullExtent();
+    // 3D globe viewer P2.4: the 3D Scene frames what the canvas framed.
+    if (mGlobe && mGlobe->isShownOverCanvas())
+        mGlobe->setExtent(mCanvas->extent());
+}
+
+SWMMVisProjectWindow::MapRenderer SWMMVisProjectWindow::defaultMapRenderer()
+{
+    return qEnvironmentVariable("SWMMVIS_MAP_RENDERER")
+                       .trimmed()
+                       .compare(QLatin1String("2d"), Qt::CaseInsensitive) == 0
+               ? MapRenderer::Canvas2D
+               : MapRenderer::Scene3D;
+}
+
+void SWMMVisProjectWindow::setMapRenderer(MapRenderer renderer)
+{
+    if (renderer == MapRenderer::Scene3D && !mGlobe) {
+        mGlobe = new openswmmvis::scene::GlobeView(mCanvas);
+        // The status bar and every canvas listener read the cursor's position from the canvas.
+        connect(mGlobe->notifier(), &MapSurfaceNotifier::cursorPositionChanged, mCanvas,
+                &MapCanvas::cursorPositionChanged);
+        mGlobe->setUnitSystem(mUnits);
+        mGlobe->setTerrainDisplay(mTerrainDisplay);
+    }
+    const bool changed = renderer != mMapRenderer;
+    mMapRenderer = renderer;
+    if (mGlobe)
+        mGlobe->setShownOverCanvas(renderer == MapRenderer::Scene3D);
+    if (changed)
+        emit mapRendererChanged(renderer);
 }
 
 QHash<OpenSWMMVisMapTool *, QString> SWMMVisProjectWindow::toolActionKeys() const
@@ -3362,6 +3398,7 @@ void SWMMVisProjectWindow::setActiveTerrain(GISRasterLayer *layer, bool markDirt
     if (!layer && mCanvas)
         mCanvas->setTerrainElevation({});
 
+    syncTerrainDisplaySource();
     emit activeTerrainChanged(layer);
     if (markDirty)
         setHasChanges(true);
@@ -3437,9 +3474,22 @@ void SWMMVisProjectWindow::setTerrainVerticalUnit(const QString &unit, bool mark
 
     // Vertical-unit change also affects the conversion factor profile
     // dialogs need — re-fire activeTerrainChanged so they re-sample.
+    syncTerrainDisplaySource();
     emit activeTerrainChanged(mActiveTerrain);
     if (markDirty)
         setHasChanges(true);
+}
+
+void SWMMVisProjectWindow::syncTerrainDisplaySource()
+{
+    openswmmvis::scene::TerrainSource source;
+    if (mActiveTerrain) {
+        source.path = mActiveTerrain->filePath();
+        source.band = 1;
+        source.metersPerUnit = mTerrainVertUnit == QLatin1String("ft") ? swmmunits::kFtToM : 1.0;
+        source.name = mActiveTerrain->name();
+    }
+    mTerrainDisplay->setSource(source);
 }
 
 void SWMMVisProjectWindow::restoreTerrainState(const QString &absoluteLayerPath, double nodeOffset,

@@ -78,6 +78,9 @@
 #include "ui/widgets/legendoverlay.h"
 #include "ui/widgets/timeoverlay.h"
 #include "render/timeoverlaystyle.h"
+#include "scene/globeview.h"
+#include "scene/scenecameramodel.h"
+#include "scene/terraindisplaymodel.h"
 
 #include <QColor>
 #include <QDir>
@@ -93,6 +96,8 @@
 #include <QUuid>
 #include <memory>
 #include <QScopeGuard>
+#include <cmath>
+#include <optional>
 #include <utility>
 
 namespace
@@ -123,6 +128,14 @@ const QString kExtent = QStringLiteral("extent");
 //                     arrive — see MapCanvas::setPendingLayerOrder).
 const QString kLayerGroupOrder = QStringLiteral("layerGroupOrder");
 const QString kLayerOrder = QStringLiteral("layerOrder");
+// 3D globe viewer (plan R6), inside the canvas block and purely additive: the document's map
+// renderer ("2d" or "3d") and the 3D camera once the user has moved it. Files without them open
+// in 3D, in plan view on their extent.
+const QString kMapRenderer = QStringLiteral("renderer");
+const QString kCamera = QStringLiteral("camera");
+// 3D globe viewer (P3, R9): the terrain display (exaggeration, opacity, hillshade, elevationTint)
+// when it is not the default; inside the canvas block and purely additive.
+const QString kTerrainDisplay = QStringLiteral("terrainDisplay");
 const QString kResultLayers = QStringLiteral("resultLayers");
 // Slice S6.1 (RENDERING_OUTPUT_SUBLAYERS_PLAN.md) — companion to kResultLayers.
 // Object keyed by the same relative path as each entry in kResultLayers;
@@ -347,6 +360,59 @@ QVector<int> fromJsonInts(const QJsonArray &a)
     for (const QJsonValue &x : a)
         v.append(x.toInt());
     return v;
+}
+
+/**
+ * @brief The 3D camera as the canvas block stores it (plan R6).
+ * @param[in] s Target, range, heading, tilt, mode and plan lock, as SceneCameraModel::state().
+ * @return Object with targetX, targetY, targetHeight, range, heading, tilt, mode
+ *         ("perspective", "ortho" or "plan") and planLocked.
+ */
+QJsonObject cameraToJson(const openswmmvis::scene::SceneCameraModel::State &s)
+{
+    using Mode = openswmmvis::scene::SceneCameraModel::Mode;
+    QJsonObject o;
+    o["targetX"] = s.targetX;
+    o["targetY"] = s.targetY;
+    o["targetHeight"] = s.targetHeight;
+    o["range"] = s.range;
+    o["heading"] = s.heading;
+    o["tilt"] = s.tilt;
+    o["mode"] = s.mode == Mode::Perspective ? QStringLiteral("perspective")
+                : s.mode == Mode::Ortho     ? QStringLiteral("ortho")
+                                            : QStringLiteral("plan");
+    o["planLocked"] = s.planLocked;
+    return o;
+}
+
+/**
+ * @brief Reads cameraToJson()'s object.
+ * @param[in] o The stored object.
+ * @return The state, or nothing when a number is missing or not finite, or the range is not
+ *         positive.
+ */
+std::optional<openswmmvis::scene::SceneCameraModel::State> cameraFromJson(const QJsonObject &o)
+{
+    using Mode = openswmmvis::scene::SceneCameraModel::Mode;
+    openswmmvis::scene::SceneCameraModel::State s;
+    for (const char *key : {"targetX", "targetY", "targetHeight", "range", "heading", "tilt"})
+        if (!o.value(QLatin1String(key)).isDouble() ||
+            !std::isfinite(o.value(QLatin1String(key)).toDouble()))
+            return std::nullopt;
+    s.targetX = o.value("targetX").toDouble();
+    s.targetY = o.value("targetY").toDouble();
+    s.targetHeight = o.value("targetHeight").toDouble();
+    s.range = o.value("range").toDouble();
+    s.heading = o.value("heading").toDouble();
+    s.tilt = o.value("tilt").toDouble();
+    if (!(s.range > 0.0))
+        return std::nullopt;
+    const QString mode = o.value("mode").toString();
+    s.mode = mode == QLatin1String("perspective") ? Mode::Perspective
+             : mode == QLatin1String("ortho")     ? Mode::Ortho
+                                                  : Mode::Plan;
+    s.planLocked = o.value("planLocked").toBool();
+    return s;
 }
 
 } // anonymous
@@ -1634,6 +1700,25 @@ bool ProjectSerializer::writeRootJson(const QString &oswpPath,
                     layerOrder.append(MapCanvas::layerOrderKey(l));
             canvasObj[kLayerOrder] = layerOrder;
         }
+        // 3D globe viewer (R6): the renderer, and the camera once the user has moved it (until
+        // then it follows the extent above).
+        canvasObj[kMapRenderer] =
+            owners.front()->mapRenderer() == SWMMVisProjectWindow::MapRenderer::Scene3D
+                ? QStringLiteral("3d")
+                : QStringLiteral("2d");
+        if (auto *globe = owners.front()->globeView(); globe && globe->isCameraOwned())
+            canvasObj[kCamera] = cameraToJson(globe->camera()->state());
+        // 3D globe viewer (P3): the terrain display, once it differs from the default.
+        if (const auto *terrain = owners.front()->terrainDisplay();
+            terrain && !terrain->isDefaultDisplay()) {
+            const auto &d = terrain->display();
+            QJsonObject terrainObj;
+            terrainObj[QStringLiteral("exaggeration")] = d.exaggeration;
+            terrainObj[QStringLiteral("opacity")] = d.opacity;
+            terrainObj[QStringLiteral("hillshade")] = d.hillshade;
+            terrainObj[QStringLiteral("elevationTint")] = d.elevationTint;
+            canvasObj[kTerrainDisplay] = terrainObj;
+        }
         if (!canvasObj.isEmpty())
             root[kCanvas] = canvasObj;
 
@@ -1950,6 +2035,31 @@ bool ProjectSerializer::applyFromFile(const QString &oswpPath, SWMMVisProjectWin
             // Restoring the saved view is not a user navigation step.
             if (e.isValid())
                 canvas->setExtent(e, /*pushUndo=*/false);
+        }
+        // 3D globe viewer (R6): a saved renderer wins over the default; a saved camera replaces
+        // plan view on the extent. Both come after the CRS, which places the 3D frame.
+        const QString renderer = canvasObj.value(kMapRenderer).toString();
+        if (renderer == QLatin1String("2d"))
+            pw->setMapRenderer(SWMMVisProjectWindow::MapRenderer::Canvas2D);
+        else if (renderer == QLatin1String("3d"))
+            pw->setMapRenderer(SWMMVisProjectWindow::MapRenderer::Scene3D);
+        if (auto *globe = pw->globeView();
+            globe && pw->mapRenderer() == SWMMVisProjectWindow::MapRenderer::Scene3D) {
+            if (const auto state = cameraFromJson(canvasObj.value(kCamera).toObject());
+                state && globe->camera()->setState(*state))
+                globe->setCameraOwned();
+        }
+        // 3D globe viewer (P3): the saved terrain display; absent means the default.
+        if (auto *terrain = pw->terrainDisplay(); terrain && canvasObj.contains(kTerrainDisplay)) {
+            const QJsonObject terrainObj = canvasObj.value(kTerrainDisplay).toObject();
+            openswmmvis::scene::TerrainDisplayModel::Display d;
+            d.exaggeration =
+                terrainObj.value(QStringLiteral("exaggeration")).toDouble(d.exaggeration);
+            d.opacity = terrainObj.value(QStringLiteral("opacity")).toDouble(d.opacity);
+            d.hillshade = terrainObj.value(QStringLiteral("hillshade")).toBool(d.hillshade);
+            d.elevationTint =
+                terrainObj.value(QStringLiteral("elevationTint")).toBool(d.elevationTint);
+            terrain->setDisplay(d);
         }
     }
 

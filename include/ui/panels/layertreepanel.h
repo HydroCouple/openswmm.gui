@@ -36,6 +36,7 @@ class OpenSWMMVisLayer;
 class OpenSWMMVisWorkspace;
 class SWMMResultsLayer;
 class SWMM2DResultsLayer;
+class GISRasterLayer;
 class UnavailableLayer;
 
 // Slice S3 — sublayer row type forward decl.
@@ -816,6 +817,15 @@ public slots:
      *   emit request, refresh open menu or edit engine/undo.
      */
     void setActive2DResultsLayer(SWMM2DResultsLayer *layer);
+    /**
+     * @brief The document's active terrain (3D globe viewer P3, design spec section 7): its
+     *   raster row carries the "terrain" tag at the right of its name.
+     * @param[in] layer Borrowed, stored in a QPointer; null clears the tag.
+     */
+    void setActiveTerrain(GISRasterLayer *layer);
+    /*! \brief Out of line: QPointer<GISRasterLayer>'s conversion needs the complete type, which
+     *        this header only forward-declares. */
+    [[nodiscard]] GISRasterLayer *activeTerrain() const;
 
 private slots:
     /**
@@ -989,6 +999,7 @@ private:
     // Cached active analysis layers (for the context-menu check-state only).
     QPointer<SWMMResultsLayer> m_activeResults1D;
     QPointer<SWMM2DResultsLayer> m_activeResults2D;
+    QPointer<GISRasterLayer> m_activeTerrain; // the "terrain" tag (P3)
 };
 
 #endif // LAYERTREEPANEL_H

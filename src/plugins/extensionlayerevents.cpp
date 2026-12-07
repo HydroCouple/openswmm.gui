@@ -418,8 +418,11 @@ struct ExtensionLayerBridge::Data {
         for (const auto &connection : std::as_const(found->second.subConnections))
             QObject::disconnect(connection);
         entries.erase(found);
+        // A closing window's canvas may be mid-destruction, when layers() is not callable.
+        if (!available())
+            return;
         lastOrder = order();
-        if (available() && changed)
+        if (changed)
             changed(std::move(event));
     }
 };

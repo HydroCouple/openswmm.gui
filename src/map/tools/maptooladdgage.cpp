@@ -8,7 +8,7 @@
  */
 
 #include "map/tools/maptooladdgage.h"
-#include "map/mapcanvas.h"
+#include "map/imapsurface.h"
 #include "map/mapundostack.h"
 #include "layers/openswmmvislayer.h"
 #include "layers/swmmmodellayer.h"
@@ -18,7 +18,7 @@
 
 #include <QMouseEvent>
 
-OpenSWMMVisMapToolAddGage::OpenSWMMVisMapToolAddGage(MapCanvas *canvas, QObject *parent)
+OpenSWMMVisMapToolAddGage::OpenSWMMVisMapToolAddGage(IMapSurface *canvas, QObject *parent)
     : OpenSWMMVisMapTool(QStringLiteral("Add Rain Gage"), canvas, parent)
 {
 }
@@ -81,5 +81,6 @@ void OpenSWMMVisMapToolAddGage::mousePressEvent(QMouseEvent *event)
 
     layer->setSelectedElements({{name, SWMMModelLayer::kKindGage}});
     emit gageAdded(name, px, py);
-    m_canvas->invalidate(MapCanvas::Scene | MapCanvas::Overlay, QStringLiteral("addgage-commit"));
+    m_canvas->invalidate(IMapSurface::Scene | IMapSurface::Overlay,
+                         QStringLiteral("addgage-commit"));
 }

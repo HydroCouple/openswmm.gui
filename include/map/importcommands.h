@@ -66,7 +66,7 @@ public:
     SetAdapterPropertiesCommand(SWMMModelLayer *layer,
                                 quint8 kind, // SWMMModelLayer::kKindNode/Link/Gage
                                 QString name, QVariantMap newValues, QVariantMap oldValues,
-                                MapCanvas *canvas, QUndoCommand *parent = nullptr);
+                                IMapSurface *canvas, QUndoCommand *parent = nullptr);
 
     /**
      * @brief Write supplied oldValues through a newly resolved adapter; empty map/missing object
@@ -144,7 +144,7 @@ public:
      *   construction or validate finite points.
      */
     SetLinkVerticesCommand(SWMMModelLayer *layer, QString linkName, QVector<QPointF> oldInterior,
-                           QVector<QPointF> newInterior, MapCanvas *canvas,
+                           QVector<QPointF> newInterior, IMapSurface *canvas,
                            QUndoCommand *parent = nullptr);
 
     /**

@@ -11,7 +11,7 @@
 #include "map/importcommands.h"
 
 #include "layers/swmmmodellayer.h"
-#include "map/mapcanvas.h"
+#include "map/imapsurface.h"
 #include "ui/properties/swmmnodepropertyadapter.h"
 #include "ui/properties/swmmlinkpropertyadapter.h"
 #include "ui/properties/swmmraingagepropertyadapter.h"
@@ -27,7 +27,7 @@
 
 SetAdapterPropertiesCommand::SetAdapterPropertiesCommand(SWMMModelLayer *layer, quint8 kind,
                                                          QString name, QVariantMap newValues,
-                                                         QVariantMap oldValues, MapCanvas *canvas,
+                                                         QVariantMap oldValues, IMapSurface *canvas,
                                                          QUndoCommand *parent)
     : MapCommand(QObject::tr("Set Attributes \"%1\"").arg(name), canvas, parent), m_layer(layer),
       m_kind(kind), m_name(std::move(name)), m_newValues(std::move(newValues)),
@@ -124,7 +124,7 @@ void SetAdapterPropertiesCommand::apply(const QVariantMap &values)
     delete adapter;
 
     if (m_canvas)
-        m_canvas->invalidate(MapCanvas::Scene, QStringLiteral("import-set-attributes"));
+        m_canvas->invalidate(IMapSurface::Scene, QStringLiteral("import-set-attributes"));
 }
 
 void SetAdapterPropertiesCommand::redo()
@@ -142,7 +142,7 @@ void SetAdapterPropertiesCommand::undo()
 
 SetLinkVerticesCommand::SetLinkVerticesCommand(SWMMModelLayer *layer, QString linkName,
                                                QVector<QPointF> oldInterior,
-                                               QVector<QPointF> newInterior, MapCanvas *canvas,
+                                               QVector<QPointF> newInterior, IMapSurface *canvas,
                                                QUndoCommand *parent)
     : MapCommand(QObject::tr("Set Link Vertices \"%1\"").arg(linkName), canvas, parent),
       m_layer(layer), m_name(std::move(linkName)), m_oldInterior(std::move(oldInterior)),

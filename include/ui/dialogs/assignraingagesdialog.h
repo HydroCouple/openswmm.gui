@@ -39,8 +39,8 @@
 #include <QPointer>
 
 #include <memory>
+#include "map/imapsurface.h"
 
-class MapCanvas;
 class QCheckBox;
 class QComboBox;
 class QDoubleSpinBox;
@@ -78,7 +78,7 @@ public:
      *   selection changes alone do not. No computation/application until requested. GUI-thread UI;
      *   apply window-stacking policy at end.
      */
-    AssignRainGagesDialog(SWMMModelLayer *layer, MapCanvas *canvas, SelectionManager *selection,
+    AssignRainGagesDialog(SWMMModelLayer *layer, IMapSurface *canvas, SelectionManager *selection,
                           QWidget *parent = nullptr);
     /**
      * @brief Request cooperative cancellation and synchronously wait for pending worker before
@@ -218,7 +218,7 @@ private:
     void showPlan(const assignment::raingage::Plan &plan, bool applied);
 
     QPointer<SWMMModelLayer> m_layer;
-    QPointer<MapCanvas> m_canvas;
+    MapSurfacePointer m_canvas;
     QPointer<SelectionManager> m_selection;
 
     QRadioButton *m_methodProximity = nullptr;

@@ -54,7 +54,7 @@ public:
      *   on right press/left release when pointer null, so switching active mesh does not retarget
      *   until next activation. No engine edit or undo history.
      */
-    explicit MapToolMeshSelectVertex(MapCanvas *canvas, SelectionManager *selection,
+    explicit MapToolMeshSelectVertex(IMapSurface *canvas, SelectionManager *selection,
                                      QObject *parent = nullptr);
 
     /**

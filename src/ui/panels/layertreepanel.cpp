@@ -39,12 +39,16 @@
 #include "render/sublayers/resultscalarsublayer.h"
 #include "render/sublayers/resultvectorsublayer.h"
 #include "ui/theme/iconfactory.h"
+#include "ui/widgets/overlaychrome.h" // the "terrain" tag's flag color (P3)
 #include "layers/swmm_category.h"
 #include "ui/dialogs/layerstyledialog.h"
 
 #include <QAction>
 #include <QApplication>
+#include <QCoreApplication>
+#include <QStyleOptionViewItem>
 #include <cmath>
+#include <functional>
 #include <QByteArray>
 #include <QDataStream>
 #include <QDebug>
@@ -422,6 +426,65 @@ QIcon themedSublayerIcon(const QString &resource)
 // changes.  paint() draws a thin horizontal opacity bar behind the percent
 // text for at-a-glance feedback.
 // ---------------------------------------------------------------------------
+// ---------------------------------------------------------------------------
+// 3D globe viewer P3 (design spec section 7) — column 0 paints the name as before and, on the
+// document's active terrain row, a small "terrain" tag at the right: 10.5 pt, 15 high, padding
+// 0 6, radius 8, a 1 px border and text in the overlay `flag` color. The name elides before it.
+// ---------------------------------------------------------------------------
+class LayerNameDelegate : public QStyledItemDelegate
+{
+public:
+    using IsActiveTerrain = std::function<bool(const QModelIndex &)>;
+
+    LayerNameDelegate(IsActiveTerrain isActiveTerrain, QObject *parent)
+        : QStyledItemDelegate(parent), m_isActiveTerrain(std::move(isActiveTerrain))
+    {
+    }
+
+    void paint(QPainter *painter, const QStyleOptionViewItem &option,
+               const QModelIndex &index) const override
+    {
+        if (!m_isActiveTerrain || !m_isActiveTerrain(index)) {
+            QStyledItemDelegate::paint(painter, option, index);
+            return;
+        }
+        constexpr int kTagHeight = 15;
+        constexpr int kTagPadding = 6;
+        constexpr int kTagGap = 6;
+        constexpr double kTagRadius = 7.5;
+        const QString tag = QCoreApplication::translate("LayerTreePanel", "terrain");
+        QFont font = option.font;
+        font.setPointSizeF(10.5);
+        const QFontMetrics metrics(font);
+        const int tagWidth = metrics.horizontalAdvance(tag) + 2 * kTagPadding;
+        // The whole cell's background and selection, then the name in the room left of the tag.
+        QStyleOptionViewItem opt = option;
+        initStyleOption(&opt, index);
+        const QWidget *widget = opt.widget;
+        QStyle *style = widget ? widget->style() : QApplication::style();
+        style->drawPrimitive(QStyle::PE_PanelItemViewItem, &opt, painter, widget);
+        QStyleOptionViewItem narrow = option;
+        narrow.rect.setRight(option.rect.right() - tagWidth - kTagGap);
+        QStyledItemDelegate::paint(painter, narrow, index);
+
+        const QColor flag = openswmmvis::ui::OverlayColors::current().flag;
+        const QRect tagRect(option.rect.right() + 1 - kTagGap - tagWidth,
+                            option.rect.center().y() - kTagHeight / 2, tagWidth, kTagHeight);
+        painter->save();
+        painter->setRenderHints(QPainter::Antialiasing | QPainter::TextAntialiasing);
+        painter->setPen(QPen(flag, 1.0));
+        painter->setBrush(Qt::NoBrush);
+        painter->drawRoundedRect(QRectF(tagRect).adjusted(0.5, 0.5, -0.5, -0.5), kTagRadius,
+                                 kTagRadius);
+        painter->setFont(font);
+        painter->drawText(tagRect, Qt::AlignCenter, tag);
+        painter->restore();
+    }
+
+private:
+    IsActiveTerrain m_isActiveTerrain;
+};
+
 class LayerOpacityDelegate : public QStyledItemDelegate
 {
 public:
@@ -2076,6 +2139,18 @@ void LayerTreePanel::setupUi()
     // elsewhere never start an edit).
     m_treeView->setEditTriggers(QAbstractItemView::SelectedClicked |
                                 QAbstractItemView::EditKeyPressed);
+    m_treeView->setItemDelegateForColumn(
+        0, new LayerNameDelegate(
+               [this](const QModelIndex &proxyIndex) {
+                   if (!m_activeTerrain)
+                       return false;
+                   const QModelIndex source = toSourceIndex(proxyIndex);
+                   // The layer's own row, not its kind or sublayer sub-rows.
+                   return source.isValid() &&
+                          source.internalPointer() ==
+                              static_cast<OpenSWMMVisLayer *>(m_activeTerrain.data());
+               },
+               m_treeView));
     m_treeView->setItemDelegateForColumn(1, new LayerOpacityDelegate(m_treeView));
     m_treeView->setAlternatingRowColors(true);
     m_treeView->setHeaderHidden(false);
@@ -3073,6 +3148,20 @@ void LayerTreePanel::setActiveResultsLayer(SWMMResultsLayer *layer)
 void LayerTreePanel::setActive2DResultsLayer(SWMM2DResultsLayer *layer)
 {
     m_activeResults2D = layer;
+}
+
+GISRasterLayer *LayerTreePanel::activeTerrain() const
+{
+    return m_activeTerrain;
+}
+
+void LayerTreePanel::setActiveTerrain(GISRasterLayer *layer)
+{
+    if (m_activeTerrain == layer)
+        return;
+    m_activeTerrain = layer;
+    if (m_treeView)
+        m_treeView->viewport()->update();
 }
 
 void LayerTreePanel::onSearchTextChanged(const QString &text)

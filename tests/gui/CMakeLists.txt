@@ -3050,6 +3050,51 @@ if(TARGET Qt6::Quick)
         Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Quick)
 endif()
 
+# 3D globe viewer P0 (plan workplans/3D_GLOBE_VIEWER_PLAN_2026-12-05.md section 7): depth
+# order offscreen and in a QQuickRhiItem hosted by a QQuickWidget, 6M cells and 1M streaks
+# per backend. A measurement: it skips unless SWMMVIS_SPIKE_GLOBE=1, so the suite only checks
+# that it builds. Links Qt only; reports go to tests/output/globe3d/p0/.
+find_package(Qt6 COMPONENTS GuiPrivate Quick QuickWidgets ShaderTools QUIET)
+if(TARGET Qt6::GuiPrivate AND TARGET Qt6::Quick AND TARGET Qt6::QuickWidgets AND TARGET Qt6::ShaderTools)
+    add_executable(test_spike_globe3d test_spike_globe3d.cpp globe3d/globe3dspike.h)
+    set_target_properties(test_spike_globe3d PROPERTIES AUTOMOC ON)
+    target_include_directories(test_spike_globe3d PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+    target_compile_definitions(test_spike_globe3d PRIVATE
+        SWMMVIS_GLOBE3D_OUTPUT_DIR="${CMAKE_SOURCE_DIR}/tests/output/globe3d/p0")
+    target_link_libraries(test_spike_globe3d PRIVATE
+        Qt6::Core Qt6::Gui Qt6::GuiPrivate Qt6::Widgets Qt6::Quick Qt6::QuickWidgets Qt6::Test)
+    # The depth scene also in GLSL 120, for the OpenGL 2.1 context the application gets today.
+    qt_add_shaders(test_spike_globe3d "globe3d_spike_depth_shaders"
+        GLSL "120,330,300es"
+        PREFIX "/spike3d"
+        BASE "${CMAKE_CURRENT_SOURCE_DIR}/globe3d/shaders"
+        FILES
+            globe3d/shaders/spike_depth.vert
+            globe3d/shaders/spike_depth.frag
+            globe3d/shaders/spike_logdepth.frag)
+    # texelFetch, integer attributes and gl_VertexIndex need GLSL 330.
+    qt_add_shaders(test_spike_globe3d "globe3d_spike_shaders"
+        GLSL "330,300es"
+        PREFIX "/spike3d"
+        BASE "${CMAKE_CURRENT_SOURCE_DIR}/globe3d/shaders"
+        FILES
+            globe3d/shaders/spike_cells.vert
+            globe3d/shaders/spike_cells.frag
+            globe3d/shaders/spike_streak.vert
+            globe3d/shaders/spike_streak.frag)
+    # Compute has no GLSL 330 form; 430 is what an OpenGL device with compute would take.
+    qt_add_shaders(test_spike_globe3d "globe3d_spike_compute"
+        GLSL "430"
+        PREFIX "/spike3d"
+        BASE "${CMAKE_CURRENT_SOURCE_DIR}/globe3d/shaders"
+        FILES
+            globe3d/shaders/spike_advect.comp)
+    add_test(NAME test_spike_globe3d COMMAND test_spike_globe3d)
+    set_tests_properties(test_spike_globe3d PROPERTIES
+        LABELS "gui"
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+endif()
+
 # Simulation Status "2D Err (%)" column — runs the real SimulationRunner
 # (in-process engine) wired to a real SimulationStatusModel against a minimal
 # inline 2D model and a minimal 1D model. Run artifacts land in
@@ -3233,6 +3278,7 @@ function(swmmvis_link_full_app_deps TEST_NAME)
     target_link_libraries(${TEST_NAME} PRIVATE
         Qt6::Widgets Qt6::OpenGL Qt6::OpenGLWidgets Qt6::Network Qt6::Concurrent
         Qt6::Svg Qt6::Charts Qt6::Qml Qt6::Quick Qt6::QuickWidgets Qt6::PrintSupport
+        Qt6::GuiPrivate
         GDAL::GDAL HydroCoupleOgc::HydroCoupleOgc
         OpenSSL::SSL OpenSSL::Crypto nanoflann::nanoflann
         $<$<TARGET_EXISTS:QPropertyModel>:QPropertyModel>
@@ -3378,6 +3424,258 @@ add_swmmvis_gui_test(test_drawtool_doubleclick
     ${SWMMVIS_TEST_EXTRA_SOURCES}
 )
 swmmvis_link_full_app_deps(test_drawtool_doubleclick)
+
+# 3D globe viewer P1: every map tool runs on an IMapSurface (a fake view with a fixed affine
+# transform drives each tool's coordinate helpers), and MapCanvas relays its signals through
+# IMapSurface::notifier().
+add_swmmvis_gui_test(test_mapsurface_tools
+    test_mapsurface_tools.cpp
+    fakemapsurface.h
+    ${SWMMVIS_TEST_SOURCES}
+    ${SWMMVIS_TEST_EXTRA_SOURCES}
+)
+swmmvis_link_full_app_deps(test_mapsurface_tools)
+
+# 3D globe viewer P2.1 and P2.2 (workplans/3D_GLOBE_VIEWER_P2_SUBPLAN_2026-12-06.md section 4): the
+# scene's world frame against PROJ, the one camera model, the tile pyramid and the navigation
+# gestures. No Qt Quick; reports go to tests/output/globe3d/p2/scene/.
+set(SWMMVIS_SCENE_MATH_SOURCES
+    ${CMAKE_SOURCE_DIR}/include/scene/scenemath.h
+    ${CMAKE_SOURCE_DIR}/include/scene/geoframe.h
+    ${CMAKE_SOURCE_DIR}/src/scene/geoframe.cpp
+    ${CMAKE_SOURCE_DIR}/include/scene/scenecameramodel.h
+    ${CMAKE_SOURCE_DIR}/src/scene/scenecameramodel.cpp
+    ${CMAKE_SOURCE_DIR}/include/scene/heightfield.h
+    ${CMAKE_SOURCE_DIR}/src/scene/heightfield.cpp
+    ${CMAKE_SOURCE_DIR}/include/scene/tilepyramid.h
+    ${CMAKE_SOURCE_DIR}/src/scene/tilepyramid.cpp
+    ${CMAKE_SOURCE_DIR}/include/scene/scenenavigationcontroller.h
+    ${CMAKE_SOURCE_DIR}/src/scene/scenenavigationcontroller.cpp
+    ${CMAKE_SOURCE_DIR}/include/map/spatialreferencesystem.h
+    ${CMAKE_SOURCE_DIR}/src/map/spatialreferencesystem.cpp)
+foreach(_scene_test test_scene_geoframe test_scene_camera test_scene_tiles test_scene_navigation)
+    add_swmmvis_gui_test(${_scene_test} ${_scene_test}.cpp ${SWMMVIS_SCENE_MATH_SOURCES})
+    target_link_libraries(${_scene_test} PRIVATE GDAL::GDAL)
+    target_include_directories(${_scene_test} PRIVATE ${GDAL_INCLUDE_DIRS})
+    target_compile_definitions(${_scene_test} PRIVATE
+        SCENE_TEST_OUTPUT="${CMAKE_SOURCE_DIR}/tests/output/globe3d/p2/scene")
+endforeach()
+
+# 3D globe viewer P2.3: the globe renderer drawn offscreen through QRhi (Metal on macOS), with the
+# app's globe shaders and the bundled world tiles. Reports go to tests/output/globe3d/p2/scene/renderer.
+add_swmmvis_gui_test(test_globe_renderer test_globe_renderer.cpp ${SWMMVIS_SCENE_MATH_SOURCES}
+    ${CMAKE_SOURCE_DIR}/include/scene/globetilegeometry.h
+    ${CMAKE_SOURCE_DIR}/include/scene/globerenderer.h
+    ${CMAKE_SOURCE_DIR}/src/scene/globerenderer.cpp
+    ${CMAKE_SOURCE_DIR}/include/scene/basemaptilesource.h
+    ${CMAKE_SOURCE_DIR}/src/scene/basemaptilesource.cpp
+    ${CMAKE_SOURCE_DIR}/resources/basemap/world_basemap.qrc)
+set_target_properties(test_globe_renderer PROPERTIES AUTORCC ON)
+target_link_libraries(test_globe_renderer PRIVATE GDAL::GDAL Qt6::Network Qt6::GuiPrivate)
+target_include_directories(test_globe_renderer PRIVATE ${GDAL_INCLUDE_DIRS})
+target_compile_definitions(test_globe_renderer PRIVATE
+    SCENE_TEST_OUTPUT="${CMAKE_SOURCE_DIR}/tests/output/globe3d/p2/scene")
+qt_add_shaders(test_globe_renderer "test_globe_renderer_shaders"
+    GLSL "300es,330"
+    PREFIX "/scene"
+    BASE "${CMAKE_SOURCE_DIR}/src/scene"
+    FILES
+        ${CMAKE_SOURCE_DIR}/src/scene/shaders/globe_tile.vert
+        ${CMAKE_SOURCE_DIR}/src/scene/shaders/globe_tile.frag
+        ${CMAKE_SOURCE_DIR}/src/scene/shaders/globe_sky.vert
+        ${CMAKE_SOURCE_DIR}/src/scene/shaders/globe_sky.frag)
+
+# 3D globe viewer P2 (2026-12-07): how BasemapTileSource schedules its requests. The tile service is
+# a local socket that never answers, so nothing leaves the machine.
+add_swmmvis_gui_test(test_basemap_tile_source test_basemap_tile_source.cpp
+    ${SWMMVIS_SCENE_MATH_SOURCES}
+    ${CMAKE_SOURCE_DIR}/include/scene/globerenderer.h
+    ${CMAKE_SOURCE_DIR}/src/scene/globerenderer.cpp
+    ${CMAKE_SOURCE_DIR}/include/scene/basemaptilesource.h
+    ${CMAKE_SOURCE_DIR}/src/scene/basemaptilesource.cpp
+    ${CMAKE_SOURCE_DIR}/resources/basemap/world_basemap.qrc)
+set_target_properties(test_basemap_tile_source PROPERTIES AUTORCC ON)
+target_link_libraries(test_basemap_tile_source PRIVATE GDAL::GDAL Qt6::Network Qt6::GuiPrivate)
+target_include_directories(test_basemap_tile_source PRIVATE ${GDAL_INCLUDE_DIRS})
+
+# 3D globe viewer P2.4: View ▸ Map Renderer swaps the 3D Scene and the 2D Canvas of one document;
+# one layer list, undo stack and CRS, the overlays above the scene, and R4's tool rule.
+add_swmmvis_gui_test(test_globe_renderer_switch
+    test_globe_renderer_switch.cpp
+    ${SWMMVIS_TEST_SOURCES}
+    ${SWMMVIS_TEST_EXTRA_SOURCES}
+)
+swmmvis_link_full_app_deps(test_globe_renderer_switch)
+
+# 3D globe viewer P2.5: the view controls, plan-lock chip, view readout and 3D View commands
+# (design spec sections 2, 4, 5 and 9), in light, dark and high contrast.
+add_swmmvis_gui_test(test_view_controls
+    test_view_controls.cpp
+    ${SWMMVIS_TEST_SOURCES}
+    ${SWMMVIS_TEST_EXTRA_SOURCES}
+)
+swmmvis_link_full_app_deps(test_view_controls)
+target_compile_definitions(test_view_controls PRIVATE
+    SWMMVIS_GLOBE_TEST_OUTPUT="${CMAKE_SOURCE_DIR}/tests/output/globe3d/p2/p2.5")
+
+# 3D globe viewer P2.6: the map renderer and the 3D camera survive save and reopen (plan R6).
+add_swmmvis_gui_test(test_globe_persistence
+    test_globe_persistence.cpp
+    ${SWMMVIS_TEST_SOURCES}
+    ${SWMMVIS_TEST_EXTRA_SOURCES}
+)
+swmmvis_link_full_app_deps(test_globe_persistence)
+target_compile_definitions(test_globe_persistence PRIVATE
+    SWMMVIS_GLOBE_TEST_OUTPUT="${CMAKE_SOURCE_DIR}/tests/output/globe3d/p2/p2.6")
+
+# 3D globe viewer P4a: the model's network on the globe (display only): the snapshots built from
+# the layer, and the network pass drawn offscreen (Metal on macOS). Images go to
+# tests/output/globe3d/p4/network.
+add_swmmvis_gui_test(test_scene_network
+    test_scene_network.cpp
+    ${SWMMVIS_TEST_SOURCES}
+    ${SWMMVIS_TEST_EXTRA_SOURCES}
+)
+swmmvis_link_full_app_deps(test_scene_network)
+target_compile_definitions(test_scene_network PRIVATE
+    SCENE_TEST_OUTPUT="${CMAKE_SOURCE_DIR}/tests/output/globe3d/p4")
+qt_add_shaders(test_scene_network "test_scene_network_shaders"
+    GLSL "300es,330"
+    PREFIX "/scene"
+    BASE "${CMAKE_SOURCE_DIR}/src/scene"
+    FILES
+        ${CMAKE_SOURCE_DIR}/src/scene/shaders/globe_tile.vert
+        ${CMAKE_SOURCE_DIR}/src/scene/shaders/globe_tile.frag
+        ${CMAKE_SOURCE_DIR}/src/scene/shaders/globe_sky.vert
+        ${CMAKE_SOURCE_DIR}/src/scene/shaders/globe_sky.frag
+        ${CMAKE_SOURCE_DIR}/src/scene/shaders/network_line.vert
+        ${CMAKE_SOURCE_DIR}/src/scene/shaders/network_line.frag
+        ${CMAKE_SOURCE_DIR}/src/scene/shaders/network_marker.vert
+        ${CMAKE_SOURCE_DIR}/src/scene/shaders/network_marker.frag)
+
+# 3D globe viewer P3.2: height tiles. TerrainTileSource samples synthetic GeoTIFFs (written to
+# tests/output/globe3d/p3/tiles) at a tile's vertices, feathers edges and nodata, probes the pixel
+# size and the base height; the renderer lifts the surface by the heights (Metal, offscreen).
+add_swmmvis_gui_test(test_terrain_tiles test_terrain_tiles.cpp ${SWMMVIS_SCENE_MATH_SOURCES}
+    ${CMAKE_SOURCE_DIR}/include/scene/globetilegeometry.h
+    ${CMAKE_SOURCE_DIR}/include/scene/globerenderer.h
+    ${CMAKE_SOURCE_DIR}/src/scene/globerenderer.cpp
+    ${CMAKE_SOURCE_DIR}/include/scene/terraindisplaymodel.h
+    ${CMAKE_SOURCE_DIR}/src/scene/terraindisplaymodel.cpp
+    ${CMAKE_SOURCE_DIR}/include/scene/terraintilesource.h
+    ${CMAKE_SOURCE_DIR}/src/scene/terraintilesource.cpp
+    ${CMAKE_SOURCE_DIR}/include/mesh/dtmraster.h
+    ${CMAKE_SOURCE_DIR}/src/mesh/dtmraster.cpp)
+target_link_libraries(test_terrain_tiles PRIVATE GDAL::GDAL Qt6::GuiPrivate)
+target_include_directories(test_terrain_tiles PRIVATE ${GDAL_INCLUDE_DIRS})
+target_compile_definitions(test_terrain_tiles PRIVATE
+    SCENE_TEST_OUTPUT="${CMAKE_SOURCE_DIR}/tests/output/globe3d/p3/tiles")
+qt_add_shaders(test_terrain_tiles "test_terrain_tiles_shaders"
+    GLSL "300es,330"
+    PREFIX "/scene"
+    BASE "${CMAKE_SOURCE_DIR}/src/scene"
+    FILES
+        ${CMAKE_SOURCE_DIR}/src/scene/shaders/globe_tile.vert
+        ${CMAKE_SOURCE_DIR}/src/scene/shaders/globe_tile.frag
+        ${CMAKE_SOURCE_DIR}/src/scene/shaders/globe_sky.vert
+        ${CMAKE_SOURCE_DIR}/src/scene/shaders/globe_sky.frag)
+
+# 3D globe viewer P3.4: the terrain ray. The camera's picks meet an analytic height field the
+# test provides as height tiles; no raster, no GPU. Reports go to tests/output/globe3d/p3/pick.
+add_swmmvis_gui_test(test_terrain_pick test_terrain_pick.cpp ${SWMMVIS_SCENE_MATH_SOURCES}
+    ${CMAKE_SOURCE_DIR}/include/scene/globerenderer.h)
+target_link_libraries(test_terrain_pick PRIVATE GDAL::GDAL Qt6::GuiPrivate)
+target_include_directories(test_terrain_pick PRIVATE ${GDAL_INCLUDE_DIRS})
+target_compile_definitions(test_terrain_pick PRIVATE
+    SCENE_TEST_OUTPUT="${CMAKE_SOURCE_DIR}/tests/output/globe3d/p3/pick")
+
+# 3D globe viewer P3.1: the terrain-display model and its chrome (the view controls' terrain
+# popover, the Terrain tab's 3D Display group, the Layers dock's "terrain" tag, save and reopen).
+# The real icons are compiled in for the group's rows. Settings and project files go to
+# tests/output/globe3d/p3.
+add_swmmvis_gui_test(test_terrain_display
+    test_terrain_display.cpp
+    ${CMAKE_SOURCE_DIR}/resources/swmmvis.qrc
+    ${SWMMVIS_TEST_SOURCES}
+    ${SWMMVIS_TEST_EXTRA_SOURCES}
+)
+swmmvis_link_full_app_deps(test_terrain_display)
+target_compile_definitions(test_terrain_display PRIVATE
+    SWMMVIS_GLOBE_TEST_OUTPUT="${CMAKE_SOURCE_DIR}/tests/output/globe3d/p3")
+
+# 3D globe viewer P3.5: the document's polygon fills and rasters draped on the globe's imagery,
+# read from the view's composed tiles in a real project window. Fixtures the test writes go to
+# tests/output/globe3d/p3/drape.
+add_swmmvis_gui_test(test_terrain_drape
+    test_terrain_drape.cpp
+    ${CMAKE_SOURCE_DIR}/resources/basemap/world_basemap.qrc # the bundled world under the drapes
+    ${SWMMVIS_TEST_SOURCES}
+    ${SWMMVIS_TEST_EXTRA_SOURCES}
+)
+swmmvis_link_full_app_deps(test_terrain_drape)
+target_compile_definitions(test_terrain_drape PRIVATE
+    SWMMVIS_GLOBE_TEST_OUTPUT="${CMAKE_SOURCE_DIR}/tests/output/globe3d/p3")
+
+# 3D globe viewer P2.7 fidelity: the real main window's 3D view in the mocks' states, captured on
+# the native display for review. Labeled "capture", so the gui suite (-L gui) never runs it:
+#   QT_QPA_PLATFORM=cocoa ctest --test-dir build/release -R globe3d_fidelity_capture
+add_swmmvis_gui_test(globe3d_fidelity_capture
+    globe3d_fidelity_capture.cpp
+    ${CMAKE_SOURCE_DIR}/resources/swmmvis.qrc # real icons in the captures
+    ${CMAKE_SOURCE_DIR}/resources/basemap/world_basemap.qrc # the bundled world tiles
+    ${SWMMVIS_TEST_SOURCES}
+    ${SWMMVIS_TEST_EXTRA_SOURCES}
+)
+swmmvis_link_full_app_deps(globe3d_fidelity_capture)
+target_compile_definitions(globe3d_fidelity_capture PRIVATE
+    SWMMVIS_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
+    SWMMVIS_GLOBE_FIDELITY_OUTPUT="${CMAKE_SOURCE_DIR}/tests/output/globe3d/p2/fidelity")
+set_tests_properties(globe3d_fidelity_capture PROPERTIES LABELS "capture" TIMEOUT 600)
+
+# 3D globe viewer P2.7 measurements (P2 sub-plan section 5, item 5): frame ms at orbit, regional and
+# site range, the first frame of the globe and its basemap, tile requests per orbit gesture. Real
+# main window on the native display; labeled "capture". Run through
+# tests/output/globe3d/p2/measure/run_measure.sh (one model per launch).
+add_swmmvis_gui_test(globe3d_measure
+    globe3d_measure.cpp
+    ${CMAKE_SOURCE_DIR}/resources/swmmvis.qrc
+    ${CMAKE_SOURCE_DIR}/resources/basemap/world_basemap.qrc
+    ${SWMMVIS_TEST_SOURCES}
+    ${SWMMVIS_TEST_EXTRA_SOURCES}
+)
+swmmvis_link_full_app_deps(globe3d_measure)
+target_compile_definitions(globe3d_measure PRIVATE
+    SWMMVIS_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
+    SWMMVIS_GLOBE_MEASURE_OUTPUT="${CMAKE_SOURCE_DIR}/tests/output/globe3d/p2/measure")
+set_tests_properties(globe3d_measure PROPERTIES LABELS "capture" TIMEOUT 900)
+
+# Both draw the real scene and map: the app's globe and 2D shaders, as SWMMVis compiles them.
+foreach(capture globe3d_fidelity_capture globe3d_measure)
+    qt_add_shaders(${capture} "${capture}_globe_shaders"
+        GLSL "300es,330"
+        PREFIX "/scene"
+        BASE "${CMAKE_SOURCE_DIR}/src/scene"
+        FILES
+            ${CMAKE_SOURCE_DIR}/src/scene/shaders/globe_tile.vert
+            ${CMAKE_SOURCE_DIR}/src/scene/shaders/globe_tile.frag
+            ${CMAKE_SOURCE_DIR}/src/scene/shaders/globe_sky.vert
+            ${CMAKE_SOURCE_DIR}/src/scene/shaders/globe_sky.frag
+            ${CMAKE_SOURCE_DIR}/src/scene/shaders/network_line.vert
+            ${CMAKE_SOURCE_DIR}/src/scene/shaders/network_line.frag
+            ${CMAKE_SOURCE_DIR}/src/scene/shaders/network_marker.vert
+            ${CMAKE_SOURCE_DIR}/src/scene/shaders/network_marker.frag)
+    qt_add_shaders(${capture} "${capture}_map_shaders"
+        BATCHABLE
+        PREFIX "/" BASE "${CMAKE_SOURCE_DIR}"
+        FILES
+            ${CMAKE_SOURCE_DIR}/resources/shaders/scalarfill.vert
+            ${CMAKE_SOURCE_DIR}/resources/shaders/scalarfill.frag
+            ${CMAKE_SOURCE_DIR}/resources/shaders/scalarband.vert
+            ${CMAKE_SOURCE_DIR}/resources/shaders/scalarband.frag
+            ${CMAKE_SOURCE_DIR}/resources/shaders/flowparticle.vert
+            ${CMAKE_SOURCE_DIR}/resources/shaders/flowparticle.frag
+            ${CMAKE_SOURCE_DIR}/resources/shaders/mapmask.frag)
+endforeach()
 
 # Registry rename must not duplicate the object in the engine, and snow-pack
 # parameters must survive save/reload. Both were live data-corruption bugs:
@@ -5522,4 +5820,11 @@ foreach(_axis_label_test test_pattern_editor_dialog test_timeseries_edit_chart_v
         test_curve_editor_dialog)
     target_compile_definitions(${_axis_label_test} PRIVATE
         AXIS_FORMATS_TEST_OUTPUT="${CMAKE_SOURCE_DIR}/tests/output/axis_formats_2026-12-06")
+endforeach()
+
+# 3D globe viewer P2.4 (owner's answer to R1): documents open in the 3D Scene, so every gui test
+# pins the 2D Canvas, which is what they test. A test of the 3D Scene chooses it itself.
+get_property(_swmmvis_gui_tests DIRECTORY PROPERTY TESTS)
+foreach(_swmmvis_gui_test IN LISTS _swmmvis_gui_tests)
+    set_property(TEST ${_swmmvis_gui_test} APPEND PROPERTY ENVIRONMENT "SWMMVIS_MAP_RENDERER=2d")
 endforeach()

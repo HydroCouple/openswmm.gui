@@ -13,9 +13,9 @@
 #include "core/preferencesmanager.h"
 #include "layers/openswmmvislayer.h"
 #include "layers/swmmmodellayer.h"
-#include "map/mapcanvas.h"
+#include "map/imapsurface.h"
+#include "map/mapsurfacenotifier.h"
 #include "map/networkplotpick.h"
-#include "map/openswmmvisscene.h"
 #include "map/mapextent.h"
 #include "map/spatialreferencesystem.h"
 #include "map/profilepathoverlay.h"
@@ -29,10 +29,10 @@
 #include <QApplication>
 #include <QFuture>
 #include <QFutureWatcher>
-#include <QGraphicsScene>
 #include <QKeyEvent>
 #include <QMouseEvent>
 #include <QString>
+#include <QWidget>
 #include <QtConcurrent/QtConcurrent>
 
 namespace
@@ -65,7 +65,8 @@ bool hasWaypointModifier(QMouseEvent *event)
 
 } // namespace
 
-OpenSWMMVisMapToolSelectProfile::OpenSWMMVisMapToolSelectProfile(MapCanvas *canvas, QObject *parent)
+OpenSWMMVisMapToolSelectProfile::OpenSWMMVisMapToolSelectProfile(IMapSurface *canvas,
+                                                                 QObject *parent)
     : OpenSWMMVisMapTool(QStringLiteral("SelectProfile"), canvas, parent)
 {
 }
@@ -75,15 +76,11 @@ OpenSWMMVisMapToolSelectProfile::~OpenSWMMVisMapToolSelectProfile()
     // The profile overlay is painted by MapCanvas' final top-overlay pass
     // but kept as a QGraphicsItem-compatible state object for the existing
     // path/halo machinery.  During project-window teardown, child
-    // destruction order is not guaranteed; use the tracked scene only as a
-    // liveness guard before touching the canvas or legacy scene membership.
-    if (m_overlay && m_overlayScene && canvas())
+    // destruction order is not guaranteed; use the tracked notifier only as a
+    // liveness guard before touching the canvas.
+    if (m_overlay && m_overlayGuard && canvas())
         canvas()->setProfilePathOverlay(nullptr);
-    if (m_overlay) {
-        if (m_overlayScene && m_overlay->scene() == m_overlayScene)
-            m_overlayScene->removeItem(m_overlay);
-        delete m_overlay;
-    }
+    delete m_overlay;
     m_overlay = nullptr;
 }
 
@@ -123,8 +120,8 @@ void OpenSWMMVisMapToolSelectProfile::activate()
         if (m_overlay)
             return;
         m_overlay = new ProfilePathOverlay(model);
-        if (canvas() && canvas()->mapScene()) {
-            m_overlayScene = canvas()->mapScene();
+        if (canvas()) {
+            m_overlayGuard = canvas()->notifier();
             canvas()->setProfilePathOverlay(m_overlay);
         }
     };
@@ -140,7 +137,7 @@ void OpenSWMMVisMapToolSelectProfile::activate()
         m_overlay->setPaths({});
         m_overlay->setEndpoints(m_startNode, m_endNode);
         if (canvas())
-            canvas()->invalidate(MapCanvas::Scene | MapCanvas::Overlay,
+            canvas()->invalidate(IMapSurface::Scene | IMapSurface::Overlay,
                                  QStringLiteral("profile endpoints seeded"));
         m_state = State::PickingPath;
         emit statusMessageChanged(tr("Routing profile between the two selected nodes…"));
@@ -157,7 +154,7 @@ void OpenSWMMVisMapToolSelectProfile::activate()
         m_overlay->setPaths({});
         m_overlay->setEndpoints(m_startNode, -1);
         if (canvas())
-            canvas()->invalidate(MapCanvas::Scene | MapCanvas::Overlay,
+            canvas()->invalidate(IMapSurface::Scene | IMapSurface::Overlay,
                                  QStringLiteral("profile start seeded"));
         emit statusMessageChanged(tr("Start node taken from current selection. "
                                      "Click the end node or link to route."));
@@ -195,7 +192,7 @@ void OpenSWMMVisMapToolSelectProfile::clearSelection()
         return;
     resetState();
     if (canvas()) {
-        canvas()->invalidate(MapCanvas::Scene | MapCanvas::Overlay,
+        canvas()->invalidate(IMapSurface::Scene | IMapSurface::Overlay,
                              QStringLiteral("profile session exited"));
     }
     emit statusMessageChanged(tr("Profile session ended."));
@@ -233,7 +230,7 @@ void OpenSWMMVisMapToolSelectProfile::mousePressEvent(QMouseEvent *event)
         if (m_state == State::Idle && !m_acceptedPath.linkIds.isEmpty()) {
             resetState();
             if (canvas())
-                canvas()->invalidate(MapCanvas::Scene | MapCanvas::Overlay,
+                canvas()->invalidate(IMapSurface::Scene | IMapSurface::Overlay,
                                      QStringLiteral("profile cleared"));
             emit statusMessageChanged(tr("Profile selection cleared."));
         } else {
@@ -253,15 +250,15 @@ void OpenSWMMVisMapToolSelectProfile::mousePressEvent(QMouseEvent *event)
         m_state = State::AwaitingEnd;
         if (!m_overlay) {
             m_overlay = new ProfilePathOverlay(model);
-            if (canvas() && canvas()->mapScene()) {
-                m_overlayScene = canvas()->mapScene();
+            if (canvas()) {
+                m_overlayGuard = canvas()->notifier();
                 canvas()->setProfilePathOverlay(m_overlay);
             }
         }
         m_overlay->setPaths({});
         m_overlay->setEndpoints(m_startNode, /*endIdx=*/-1);
         if (canvas())
-            canvas()->invalidate(MapCanvas::Scene | MapCanvas::Overlay,
+            canvas()->invalidate(IMapSurface::Scene | IMapSurface::Overlay,
                                  QStringLiteral("profile start captured"));
         emit statusMessageChanged(tr("Start node captured. Click the end node or link to route."));
         break;
@@ -316,7 +313,7 @@ void OpenSWMMVisMapToolSelectProfile::keyPressEvent(QKeyEvent *event)
 
 double OpenSWMMVisMapToolSelectProfile::clickTolerance() const
 {
-    if (!canvas() || canvas()->width() <= 0)
+    if (!canvas() || canvas()->surfaceWidget()->width() <= 0)
         return 1.0;
 
     // Effective pixel tolerance mirrors the Select tool's policy
@@ -471,7 +468,7 @@ void OpenSWMMVisMapToolSelectProfile::routeAndPick()
     if (m_overlay)
         m_overlay->setEndpoints(m_startNode, m_endNode);
     if (canvas())
-        canvas()->invalidate(MapCanvas::Scene | MapCanvas::Overlay,
+        canvas()->invalidate(IMapSurface::Scene | IMapSurface::Overlay,
                              QStringLiteral("profile endpoints captured"));
     QCoreApplication::processEvents(QEventLoop::ExcludeUserInputEvents);
 
@@ -572,7 +569,7 @@ void OpenSWMMVisMapToolSelectProfile::onRoutingComplete(const ProfileRouter::Res
     if (m_overlay)
         m_overlay->setPaths(result.paths);
     if (canvas())
-        canvas()->invalidate(MapCanvas::Scene | MapCanvas::Overlay,
+        canvas()->invalidate(IMapSurface::Scene | IMapSurface::Overlay,
                              QStringLiteral("profile candidates rendered"));
 
     // Reduces the overlay to a single highlighted candidate (the accepted
@@ -589,7 +586,7 @@ void OpenSWMMVisMapToolSelectProfile::onRoutingComplete(const ProfileRouter::Res
             m_overlay->setEndpoints(m_startNode, m_endNode);
         }
         if (canvas())
-            canvas()->invalidate(MapCanvas::Scene | MapCanvas::Overlay,
+            canvas()->invalidate(IMapSurface::Scene | IMapSurface::Overlay,
                                  QStringLiteral("profile path accepted"));
         // Endpoints / waypoints cleared, but overlay persists.
         m_state = State::Idle;
@@ -620,7 +617,7 @@ void OpenSWMMVisMapToolSelectProfile::onRoutingComplete(const ProfileRouter::Res
         m_pendingPicker = nullptr;
     }
     m_pendingPaths = result.paths;
-    QWidget *parentTop = canvas() ? canvas()->window() : nullptr;
+    QWidget *parentTop = canvas() ? canvas()->surfaceWidget()->window() : nullptr;
     auto *dlg = new ProfilePathPickerDialog(model, result.paths,
                                             /*truncated=*/result.truncated,
                                             /*parent=*/parentTop);
@@ -634,7 +631,7 @@ void OpenSWMMVisMapToolSelectProfile::onRoutingComplete(const ProfileRouter::Res
         if (m_overlay)
             m_overlay->setHighlightedPath(idx);
         if (canvas())
-            canvas()->invalidate(MapCanvas::Scene | MapCanvas::Overlay,
+            canvas()->invalidate(IMapSurface::Scene | IMapSurface::Overlay,
                                  QStringLiteral("profile path hover"));
     });
     QObject::connect(
@@ -696,13 +693,11 @@ void OpenSWMMVisMapToolSelectProfile::resetState()
     clearInProgress();
     m_acceptedPath = ProfileRouter::Path{};
     if (m_overlay) {
-        if (m_overlayScene && canvas())
+        if (m_overlayGuard && canvas())
             canvas()->setProfilePathOverlay(nullptr);
-        if (m_overlayScene && m_overlay->scene() == m_overlayScene)
-            m_overlayScene->removeItem(m_overlay);
         delete m_overlay;
         m_overlay = nullptr;
-        m_overlayScene = nullptr;
+        m_overlayGuard = nullptr;
     }
 }
 

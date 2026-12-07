@@ -106,6 +106,7 @@ private:
 // Base class for all undoable map commands
 // ---------------------------------------------------------------------------
 
+class IMapSurface;
 class MapCanvas;
 class OpenSWMMVisLayer;
 
@@ -130,15 +131,15 @@ public:
      * @note Constructor stores/snapshots state without applying. Normal QUndoStack push immediately
      *   invokes redo; errors do not automatically reverse the stack index.
      */
-    explicit MapCommand(const QString &text, MapCanvas *canvas, QUndoCommand *parent = nullptr);
+    explicit MapCommand(const QString &text, IMapSurface *canvas, QUndoCommand *parent = nullptr);
 
     /**
      * @return Borrowed stored canvas, possibly null; no lifetime guard or ownership transfer.
      */
-    [[nodiscard]] MapCanvas *canvas() const;
+    [[nodiscard]] IMapSurface *canvas() const;
 
 protected:
-    MapCanvas *m_canvas; /*!< Non-owning pointer to the target canvas. */
+    IMapSurface *m_canvas; /*!< Non-owning pointer to the target map view. */
 };
 
 // ---------------------------------------------------------------------------
@@ -166,7 +167,7 @@ public:
      * @note Constructor stores/snapshots state without applying. Normal QUndoStack push immediately
      *   invokes redo; errors do not automatically reverse the stack index.
      */
-    PanZoomCommand(const MapExtent &oldExtent, const MapExtent &newExtent, MapCanvas *canvas,
+    PanZoomCommand(const MapExtent &oldExtent, const MapExtent &newExtent, IMapSurface *canvas,
                    QUndoCommand *parent = nullptr);
 
     /**
@@ -237,6 +238,7 @@ public:
     void redo() override;
 
 private:
+    MapCanvas *m_layerCanvas; /*!< m_canvas, as the canvas that owns the layer list. */
     QString m_oldAuthCode; /*!< For example "EPSG:4326" */
     QString m_newAuthCode;
     bool m_firstRedo = true; /*!< Skip first redo — CRS already applied by setCanvasSRS. */
@@ -275,6 +277,7 @@ public:
     void redo() override;
 
 private:
+    MapCanvas *m_layerCanvas;  /*!< m_canvas, as the canvas that owns the layer list. */
     OpenSWMMVisLayer *m_layer; /*!< Non-owning: the project owns the layer. */
     int m_position;
 };
@@ -322,6 +325,7 @@ public:
     void redo() override;
 
 private:
+    MapCanvas *m_layerCanvas; /*!< m_canvas, as the canvas that owns the layer list. */
     QPointer<OpenSWMMVisLayer> m_layer;
     int m_position;
     bool m_removed = false; ///< redo() took the layer and undo() has not put it back
@@ -356,6 +360,7 @@ public:
     void redo() override;
 
 private:
+    MapCanvas *m_layerCanvas; /*!< m_canvas, as the canvas that owns the layer list. */
     QPointer<OpenSWMMVisLayer>
         m_layer; ///< Moved identity; detached/deleted targets are not replayed.
     QList<QPointer<OpenSWMMVisLayer>> m_oldOrder; ///< Guarded original attachment order.
@@ -398,6 +403,7 @@ public:
     void redo() override;
 
 private:
+    MapCanvas *m_layerCanvas; /*!< m_canvas, as the canvas that owns the layer list. */
     OpenSWMMVisLayer *m_host; /*!< Non-owning: the project owns the layer. */
     int m_fromIndex;
     int m_toIndex;
@@ -456,7 +462,7 @@ public:
      *   invokes redo; errors do not automatically reverse the stack index.
      */
     MoveNodeCommand(SWMMModelLayer *layer, int nodeIdx, double oldX, double oldY, double newX,
-                    double newY, QVector<LengthRec> lengthRecs, MapCanvas *canvas,
+                    double newY, QVector<LengthRec> lengthRecs, IMapSurface *canvas,
                     QUndoCommand *parent = nullptr);
 
     /**
@@ -527,7 +533,7 @@ public:
      *   invokes redo; errors do not automatically reverse the stack index.
      */
     MoveGageCommand(SWMMModelLayer *layer, int gageIdx, double oldX, double oldY, double newX,
-                    double newY, MapCanvas *canvas, QUndoCommand *parent = nullptr);
+                    double newY, IMapSurface *canvas, QUndoCommand *parent = nullptr);
 
     /**
      * @brief Restore before gage coordinate through model; null layer no-op, status ignored.
@@ -594,7 +600,7 @@ public:
      */
     EditVertexCommand(SWMMModelLayer *layer, int linkIdx, QVector<QPointF> oldInterior,
                       QVector<QPointF> newInterior, double oldLen, double newLen,
-                      bool autoLengthApplied, MapCanvas *canvas, QUndoCommand *parent = nullptr);
+                      bool autoLengthApplied, IMapSurface *canvas, QUndoCommand *parent = nullptr);
 
     /**
      * @brief Restore old interior bends and optionally old length; no recomputation or transaction.
@@ -648,7 +654,7 @@ public:
      * @note Constructor stores/snapshots state without applying. Normal QUndoStack push immediately
      *   invokes redo; errors do not automatically reverse the stack index.
      */
-    FlipLinkCommand(SWMMModelLayer *layer, int linkIdx, MapCanvas *canvas,
+    FlipLinkCommand(SWMMModelLayer *layer, int linkIdx, IMapSurface *canvas,
                     QUndoCommand *parent = nullptr);
 
     /**
@@ -700,7 +706,7 @@ public:
      */
     EditSubcatchCommand(SWMMModelLayer *layer, int catchIdx, QVector<QPointF> oldVertices,
                         QVector<QPointF> newVertices, double oldArea, double newArea,
-                        bool applyArea, MapCanvas *canvas, QUndoCommand *parent = nullptr);
+                        bool applyArea, IMapSurface *canvas, QUndoCommand *parent = nullptr);
 
     /**
      * @brief Restore original polygon then optional old area; null layer no-op, setters can fail
@@ -770,7 +776,7 @@ public:
      *   invokes redo; errors do not automatically reverse the stack index.
      */
     AddNodeCommand(SWMMModelLayer *layer, QString name, int nodeType, double x, double y,
-                   MapCanvas *canvas, double invertElev = 0.0, QUndoCommand *parent = nullptr);
+                   IMapSurface *canvas, double invertElev = 0.0, QUndoCommand *parent = nullptr);
 
     /**
      * @param[in] control Exact LID control name to bind after add; empty disables binding.
@@ -840,7 +846,7 @@ public:
      *   invokes redo; errors do not automatically reverse the stack index.
      */
     AddLinkCommand(SWMMModelLayer *layer, QString name, int linkType, QString fromNode,
-                   QString toNode, QVector<QPointF> interiorVertices, MapCanvas *canvas,
+                   QString toNode, QVector<QPointF> interiorVertices, IMapSurface *canvas,
                    double offsetUp = 0.0, double offsetDn = 0.0, QUndoCommand *parent = nullptr);
 
     /**
@@ -910,7 +916,7 @@ public:
      * @note Constructor stores/snapshots state without applying. Normal QUndoStack push immediately
      *   invokes redo; errors do not automatically reverse the stack index.
      */
-    AddGageCommand(SWMMModelLayer *layer, QString name, double x, double y, MapCanvas *canvas,
+    AddGageCommand(SWMMModelLayer *layer, QString name, double x, double y, IMapSurface *canvas,
                    QUndoCommand *parent = nullptr);
 
     /**
@@ -962,7 +968,7 @@ public:
      *   invokes redo; errors do not automatically reverse the stack index.
      */
     AddSubcatchmentCommand(SWMMModelLayer *layer, QString name, QVector<QPointF> polygon,
-                           MapCanvas *canvas, QUndoCommand *parent = nullptr);
+                           IMapSurface *canvas, QUndoCommand *parent = nullptr);
 
     /**
      * @brief Attempt tail-subcatchment rollback if present, retaining present on refusal; live
@@ -1026,7 +1032,7 @@ public:
      */
     AssignSubcatchGagesCommand(SWMMModelLayer *layer, QStringList subcatchNames,
                                QStringList newGages, QStringList oldGages, const QString &text,
-                               MapCanvas *canvas, QUndoCommand *parent = nullptr);
+                               IMapSurface *canvas, QUndoCommand *parent = nullptr);
 
     /**
      * @brief Apply original nonempty names; empty old assignment is skipped, so undo cannot express
@@ -1112,7 +1118,7 @@ public:
      *   invokes redo; errors do not automatically reverse the stack index.
      */
     ConfigureGageCommand(SWMMModelLayer *layer, QString gageName, Config newConfig,
-                         Config oldConfig, MapCanvas *canvas, QUndoCommand *parent = nullptr);
+                         Config oldConfig, IMapSurface *canvas, QUndoCommand *parent = nullptr);
 
     /**
      * @brief Apply supplied original subset with same setter ordering/failure behavior; does not
@@ -1239,7 +1245,7 @@ public:
      *   errors do not automatically reverse the stack index.
      */
     DeleteObjectCommand(SWMMModelLayer *layer, const QString &name, TargetKind kind,
-                        MapCanvas *canvas, QUndoCommand *parent = nullptr);
+                        IMapSurface *canvas, QUndoCommand *parent = nullptr);
     /*! Releases the engine's delete record, if one is held. */
     ~DeleteObjectCommand() override;
 
@@ -1302,7 +1308,7 @@ public:
      * @note Constructor stores names without applying. Normal QUndoStack push immediately invokes
      *   redo; errors do not automatically reverse the stack index.
      */
-    BatchDeleteCommand(SWMMModelLayer *layer, const QList<Target> &targets, MapCanvas *canvas,
+    BatchDeleteCommand(SWMMModelLayer *layer, const QList<Target> &targets, IMapSurface *canvas,
                        const QString &text);
 
     /**
@@ -1370,7 +1376,7 @@ public:
      * @note Constructor stores/snapshots state without applying. Normal QUndoStack push immediately
      *   invokes redo; errors do not automatically reverse the stack index.
      */
-    DeleteDataObjectCommand(SWMMModelLayer *layer, const SWMMObjectRef &ref, MapCanvas *canvas,
+    DeleteDataObjectCommand(SWMMModelLayer *layer, const SWMMObjectRef &ref, IMapSurface *canvas,
                             QUndoCommand *parent = nullptr);
 
     /**
@@ -1502,6 +1508,7 @@ public:
     void redo() override;
 
 private:
+    MapCanvas *m_layerCanvas; /*!< m_canvas, as the canvas that owns the layer list. */
     QList<QPointer<OpenSWMMVisLayer>> m_oldOrder; ///< Old identities; disposed layers become null.
     QList<QPointer<OpenSWMMVisLayer>> m_newOrder; ///< New identities; disposed layers become null.
     bool m_firstRedo = true;
@@ -1627,7 +1634,7 @@ public:
      *   invokes redo; errors do not automatically reverse the stack index.
      */
     AddAnnotationCommand(OpenSWMMVisAnnotationLayer *layer, AnnotationTextItem *item,
-                         MapCanvas *canvas, QUndoCommand *parent = nullptr);
+                         IMapSurface *canvas, QUndoCommand *parent = nullptr);
     /**
      * @brief Delete annotation only while command still owns detached item; present layer-owned
      *   item remains.
@@ -1690,7 +1697,7 @@ public:
      *   invokes redo; errors do not automatically reverse the stack index.
      */
     InsertVirtualJunctionCommand(SWMMModelLayer *layer, QString linkName, double t,
-                                 QString nodeName, QString newLinkName, MapCanvas *canvas,
+                                 QString nodeName, QString newLinkName, IMapSurface *canvas,
                                  QUndoCommand *parent = nullptr);
 
     /**
@@ -1752,7 +1759,7 @@ public:
      *   invokes redo; errors do not automatically reverse the stack index.
      */
     InsertJunctionSplitCommand(SWMMModelLayer *layer, QString linkName, double t, QString nodeName,
-                               QString newLinkName, MapCanvas *canvas,
+                               QString newLinkName, IMapSurface *canvas,
                                QUndoCommand *parent = nullptr);
 
     /**
@@ -1823,7 +1830,7 @@ public:
      *   invokes redo; errors do not automatically reverse the stack index.
      */
     InsertNodeSplitCommand(SWMMModelLayer *layer, QString linkName, double t, QString nodeName,
-                           QString newLinkName, int nodeType, MapCanvas *canvas,
+                           QString newLinkName, int nodeType, IMapSurface *canvas,
                            QUndoCommand *parent = nullptr);
 
     /**
@@ -1940,7 +1947,7 @@ public:
      *   invokes redo; errors do not automatically reverse the stack index.
      */
     ConvertNodeTypeCommand(SWMMModelLayer *layer, QString nodeName, int newNodeType,
-                           GeneratedOutfallSpec spec, MapCanvas *canvas,
+                           GeneratedOutfallSpec spec, IMapSurface *canvas,
                            QUndoCommand *parent = nullptr);
 
     /**
@@ -2035,7 +2042,7 @@ public:
      * @note Constructor stores/snapshots state without applying. Normal QUndoStack push immediately
      *   invokes redo; errors do not automatically reverse the stack index.
      */
-    FuseVirtualJunctionCommand(SWMMModelLayer *layer, QString nodeName, MapCanvas *canvas,
+    FuseVirtualJunctionCommand(SWMMModelLayer *layer, QString nodeName, IMapSurface *canvas,
                                QUndoCommand *parent = nullptr);
 
     /**
@@ -2110,7 +2117,7 @@ public:
      */
     InsertInletJunctionCommand(SWMMModelLayer *layer, QString linkName, double t, QString nodeName,
                                QString newLinkName, QString inletId, QString captureNode,
-                               MapCanvas *canvas, QUndoCommand *parent = nullptr);
+                               IMapSurface *canvas, QUndoCommand *parent = nullptr);
 
     /**
      * @brief If present, fuse inlet junction, deleting usage and merged half through engine
@@ -2168,7 +2175,7 @@ public:
      * @note Constructor stores/snapshots state without applying. Normal QUndoStack push immediately
      *   invokes redo; errors do not automatically reverse the stack index.
      */
-    FuseInletJunctionCommand(SWMMModelLayer *layer, QString nodeName, MapCanvas *canvas,
+    FuseInletJunctionCommand(SWMMModelLayer *layer, QString nodeName, IMapSurface *canvas,
                              QUndoCommand *parent = nullptr);
 
     /**

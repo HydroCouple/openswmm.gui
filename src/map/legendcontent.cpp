@@ -18,7 +18,7 @@
 #include "layers/swmm2dresultslayer.h"
 #include "layers/swmmmodellayer.h"
 #include "layers/swmmresultslayer.h"
-#include "map/mapcanvas.h"
+#include "map/imapsurface.h"
 #include "render/legendoverlaystyle.h"
 #include "render/ifeaturerenderer.h"
 #include "render/isublayer.h"
@@ -453,7 +453,7 @@ QList<bool> rowsHiddenWithOthers(const LegendTreeItem &layer, const LegendOverla
     return hidden;
 }
 
-QList<LegendTreeItem> resolveTree(const MapCanvas *canvas, const LegendOverlayStyle *style)
+QList<LegendTreeItem> resolveTree(const IMapSurface *canvas, const LegendOverlayStyle *style)
 {
     QList<LegendTreeItem> out;
     if (!canvas)
@@ -477,7 +477,7 @@ QList<LegendTreeItem> resolveTree(const MapCanvas *canvas, const LegendOverlaySt
     return resolveNodes(style->itemTree().roots(), byKey, style);
 }
 
-OpenSWMM::Render::LegendItemTree currentTree(const MapCanvas *canvas,
+OpenSWMM::Render::LegendItemTree currentTree(const IMapSurface *canvas,
                                              const LegendOverlayStyle *style)
 {
     OpenSWMM::Render::LegendItemTree tree;
@@ -485,7 +485,7 @@ OpenSWMM::Render::LegendItemTree currentTree(const MapCanvas *canvas,
     return tree;
 }
 
-QList<LegendEntry> buildEntries(const MapCanvas *canvas, const LegendOverlayStyle *style,
+QList<LegendEntry> buildEntries(const IMapSurface *canvas, const LegendOverlayStyle *style,
                                 const LegendCounts *counts)
 {
     QList<LegendEntry> entries;

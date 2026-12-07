@@ -35,7 +35,7 @@
 #include <functional>
 #include <memory>
 
-class MapCanvas;
+class IMapSurface;
 class OGRGeometry;
 
 namespace openswmmvis::selection
@@ -109,8 +109,8 @@ public:
     /*! @brief Copy the source and target geometries of @p query from @p canvas's layers (GUI
      *  thread). "Selected only" sources read each layer's own selection; mesh cells come from
      *  @p selection, which may be null. */
-    static SelectByLocationSnapshot snapshot(const SelectByLocationQuery &query, MapCanvas *canvas,
-                                             SelectionManager *selection);
+    static SelectByLocationSnapshot snapshot(const SelectByLocationQuery &query,
+                                             IMapSurface *canvas, SelectionManager *selection);
 
     /*! @brief Test every target against the sources. Safe on any thread: the snapshot is plain
      *  data. @p progress, called every few hundred exact tests with (done, total), returns false

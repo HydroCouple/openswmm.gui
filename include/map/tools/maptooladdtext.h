@@ -34,7 +34,7 @@ public:
      * @note GUI-thread event/painter use only; constructor does not connect external
      *   selection/status consumers.
      */
-    explicit OpenSWMMVisMapToolAddText(MapCanvas *canvas, OpenSWMMVisAnnotationLayer *layer,
+    explicit OpenSWMMVisMapToolAddText(IMapSurface *canvas, OpenSWMMVisAnnotationLayer *layer,
                                        QObject *parent = nullptr);
 
     /**

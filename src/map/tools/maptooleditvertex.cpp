@@ -9,7 +9,7 @@
  */
 
 #include "map/tools/maptooleditvertex.h"
-#include "map/mapcanvas.h"
+#include "map/imapsurface.h"
 #include "map/mapundostack.h"
 #include "layers/swmmmodellayer.h"
 #include "core/editgeometry.h"
@@ -19,8 +19,9 @@
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPainterPath>
+#include <QWidget>
 
-OpenSWMMVisMapToolEditVertex::OpenSWMMVisMapToolEditVertex(MapCanvas *canvas, QObject *parent)
+OpenSWMMVisMapToolEditVertex::OpenSWMMVisMapToolEditVertex(IMapSurface *canvas, QObject *parent)
     : OpenSWMMVisMapTool(QStringLiteral("Edit Vertex"), canvas, parent)
 {
 }
@@ -52,7 +53,7 @@ void OpenSWMMVisMapToolEditVertex::clearActiveLink()
     m_dragVertex = -1;
     m_snapping = false;
     if (m_canvas)
-        m_canvas->invalidate(MapCanvas::Overlay, QStringLiteral("editvertex-clear"));
+        m_canvas->invalidate(IMapSurface::Overlay, QStringLiteral("editvertex-clear"));
 }
 
 OpenSWMMVisMapToolEditVertex::LinkHit
@@ -138,8 +139,8 @@ void OpenSWMMVisMapToolEditVertex::mousePressEvent(QMouseEvent *event)
         const double d = EditGeometry::distanceToPolyline(full, clickLayer, &seg, &proj);
 
         double px2m = 1.0;
-        if (m_canvas->width() > 0)
-            px2m = m_canvas->extent().width() / m_canvas->width();
+        if (m_canvas->surfaceWidget()->width() > 0)
+            px2m = m_canvas->extent().width() / m_canvas->surfaceWidget()->width();
         const double snapWorld = 10.0 * px2m;
         if (d > snapWorld || seg < 0)
             return;
@@ -183,7 +184,7 @@ void OpenSWMMVisMapToolEditVertex::mousePressEvent(QMouseEvent *event)
     m_linkName = hit.name;
     m_interior = m_layer->cachedLinkInteriorVertices(m_linkIdx);
 
-    m_canvas->invalidate(MapCanvas::Overlay, QStringLiteral("editvertex-select"));
+    m_canvas->invalidate(IMapSurface::Overlay, QStringLiteral("editvertex-select"));
 }
 
 void OpenSWMMVisMapToolEditVertex::mouseMoveEvent(QMouseEvent *event)
@@ -214,7 +215,7 @@ void OpenSWMMVisMapToolEditVertex::mouseMoveEvent(QMouseEvent *event)
     m_interior[m_dragVertex] = QPointF(sx, sy);
 
     if (m_canvas)
-        m_canvas->invalidate(MapCanvas::Overlay, QStringLiteral("editvertex-drag"));
+        m_canvas->invalidate(IMapSurface::Overlay, QStringLiteral("editvertex-drag"));
 }
 
 void OpenSWMMVisMapToolEditVertex::mouseReleaseEvent(QMouseEvent *event)
@@ -259,7 +260,7 @@ void OpenSWMMVisMapToolEditVertex::commitInterior(QVector<QPointF> newInterior)
 
     bool autoLength = false;
     if (m_canvas) {
-        const QVariant v = m_canvas->property("autoLength");
+        const QVariant v = m_canvas->surfaceWidget()->property("autoLength");
         autoLength = v.isValid() ? v.toBool() : false;
     }
     autoLength = autoLength && m_layer->isConduit(m_linkIdx);
@@ -294,7 +295,7 @@ void OpenSWMMVisMapToolEditVertex::commitInterior(QVector<QPointF> newInterior)
     m_interior = newInterior;
 
     emit verticesEdited(m_linkName, newInterior.size());
-    m_canvas->invalidate(MapCanvas::Scene | MapCanvas::Overlay,
+    m_canvas->invalidate(IMapSurface::Scene | IMapSurface::Overlay,
                          QStringLiteral("editvertex-commit"));
 }
 

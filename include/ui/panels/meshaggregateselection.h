@@ -32,8 +32,8 @@
 #include <QPointer>
 #include <QVariant>
 #include <QVector>
+#include "map/imapsurface.h"
 
-class MapCanvas;
 class SWMM2DMeshLayer;
 class SWMMModelLayer;
 
@@ -61,7 +61,7 @@ public:
      * @param[in] parent Optional QObject owner.
      */
     MeshAggregateSelection(SWMM2DMeshLayer *layer, Kind kind, const QVector<SWMMObjectRef> &targets,
-                           MapCanvas *canvas, SWMMModelLayer *model, QObject *parent = nullptr);
+                           IMapSurface *canvas, SWMMModelLayer *model, QObject *parent = nullptr);
 
     /** @return Owned field model shared by every read and write. */
     [[nodiscard]] MeshAttributeTableModel *source() const { return m_source; }
@@ -128,7 +128,7 @@ private:
     mutable QList<int> m_rows; ///< Resolved target rows, rebuilt after a reset or layout change.
     mutable int m_unresolved = 0;
     mutable bool m_rowsValid = false;
-    QPointer<MapCanvas> m_canvas;
+    MapSurfacePointer m_canvas;
 };
 
 #endif // OPENSWMMVIS_UI_PANELS_MESHAGGREGATESELECTION_H

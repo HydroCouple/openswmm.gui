@@ -10,7 +10,7 @@
 #pragma once
 #include <QDialog>
 class SWMMModelLayer;
-class MapCanvas;
+class IMapSurface;
 namespace OpenSWMMVis
 {
 class HeatRasterAssignDialog final : public QDialog
@@ -48,6 +48,6 @@ public:
      *   error. No automatic close or Cancel rollback of prior applied batch, and host preserves
      *   dialog/control lifetime through reentrant progress events.
      */
-    HeatRasterAssignDialog(SWMMModelLayer *model, MapCanvas *canvas, QWidget *parent = nullptr);
+    HeatRasterAssignDialog(SWMMModelLayer *model, IMapSurface *canvas, QWidget *parent = nullptr);
 };
 }

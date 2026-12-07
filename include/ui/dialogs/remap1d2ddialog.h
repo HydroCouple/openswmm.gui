@@ -28,7 +28,7 @@
 
 #include <functional>
 
-class MapCanvas;
+class IMapSurface;
 class NodeCouplingTableModel;
 class QCheckBox;
 class QLabel;
@@ -63,7 +63,7 @@ public:
      *   and callback resources/lifetime belong to host. Extra info only displayed; no source
      *   mutation until apply. GUI-thread engine/mesh use.
  */
-    Remap1D2DDialog(SWMMModelLayer *model, SWMM2DMeshLayer *mesh, MapCanvas *canvas,
+    Remap1D2DDialog(SWMMModelLayer *model, SWMM2DMeshLayer *mesh, IMapSurface *canvas,
                     QVector<QPair<QString, QPointF>> nodes, const QStringList &mapSelection,
                     const QString &extraInfo, std::function<void()> ownershipReview,
                     QWidget *parent = nullptr);
@@ -128,7 +128,7 @@ private:
 
     SWMMModelLayer *m_layer = nullptr;
     QPointer<SWMM2DMeshLayer> m_mesh;
-    MapCanvas *m_canvas = nullptr;
+    IMapSurface *m_canvas = nullptr;
     QVector<QPair<QString, QPointF>> m_nodes;
     NodeCouplingTableModel *m_model = nullptr;
     QRadioButton *m_rebuild = nullptr;

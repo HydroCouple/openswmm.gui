@@ -64,6 +64,12 @@ class OutputStatsRegistry;
 class ExtensionStateRegistry;
 } // Slice QA.2
 
+namespace openswmmvis::scene
+{
+class GlobeView;
+class TerrainDisplayModel;
+} // 3D globe viewer
+
 /**
  * @brief MDI sub-window owning a MapCanvas, per-project services and map tools, referring to a
  *   workspace-associated model layer.
@@ -132,6 +138,31 @@ public:
      *   close.
      */
     MapCanvas *canvas() const;
+
+    /** @brief The map view a document shows (3D globe viewer, owner's answer to R1). */
+    enum class MapRenderer { Canvas2D, Scene3D };
+    Q_ENUM(MapRenderer)
+    /**
+     * @return The renderer a new document opens with: the 3D Scene, unless the environment variable
+     *   SWMMVIS_MAP_RENDERER is "2d" (the gui suite and the figure captures pin the 2D Canvas).
+     */
+    static MapRenderer defaultMapRenderer();
+    /** @return The map view this document shows. */
+    MapRenderer mapRenderer() const { return mMapRenderer; }
+    /**
+     * @brief Shows the 3D Scene over the canvas, building it on first use, or the 2D Canvas.
+     * @note The canvas keeps the layer list, undo stack and CRS either way; the 3D Scene forwards
+     *   to it and the active tool follows the view shown.
+     */
+    void setMapRenderer(MapRenderer renderer);
+    /** @return The 3D Scene, or null until it was first shown. Borrowed. */
+    openswmmvis::scene::GlobeView *globeView() const { return mGlobe; }
+    /*! \brief The document's 3D terrain display (P3): the view's terrain popover and the Terrain
+     *  tab's 3D Display group edit it; its source follows the active terrain and its unit. */
+    [[nodiscard]] openswmmvis::scene::TerrainDisplayModel *terrainDisplay() const
+    {
+        return mTerrainDisplay;
+    }
     /**
      * @return Borrowed workspace-associated model layer; can be null after guarded async source
      *   destruction and may have no engine.
@@ -997,6 +1028,8 @@ public:
                              const QString &vertUnit = QString());
 
 signals:
+    /** @brief The map view this document shows changed (View ▸ Map Renderer). */
+    void mapRendererChanged(SWMMVisProjectWindow::MapRenderer renderer);
     /** SDK persistence hooks; emitted while the model and its extension facades are live. */
     void extensionStateSaving();
     void extensionStateRestored();
@@ -1250,9 +1283,14 @@ private:
      *   handles indices.
  */
     void refreshActive2DCellHighlight();
+    /*! \brief Writes the active terrain (path, band 1, unit, name) to mTerrainDisplay (P3). */
+    void syncTerrainDisplaySource();
 
     OpenSWMMVisWorkspace *mWorkspace = nullptr;
     MapCanvas *mCanvas = nullptr;
+    openswmmvis::scene::GlobeView *mGlobe = nullptr; ///< 3D Scene, a child of mCanvas; lazy.
+    openswmmvis::scene::TerrainDisplayModel *mTerrainDisplay = nullptr; ///< Owned (P3).
+    MapRenderer mMapRenderer = MapRenderer::Canvas2D;
     SWMMModelLayer *mModelLayer = nullptr;
     UnitSystem *mUnits = nullptr;
     SelectionManager *mSelectionManager = nullptr;

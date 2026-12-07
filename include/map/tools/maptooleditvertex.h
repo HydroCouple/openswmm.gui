@@ -55,7 +55,7 @@ public:
      *   guard. Current editing calculations pass canvas-map coordinates directly to native model
      *   geometry helpers, so canvas and layer frames must be compatible for correct placement.
      */
-    explicit OpenSWMMVisMapToolEditVertex(MapCanvas *canvas, QObject *parent = nullptr);
+    explicit OpenSWMMVisMapToolEditVertex(IMapSurface *canvas, QObject *parent = nullptr);
 
     /**
      * @return Crosshair independent of active link/handle/drag state; no widget mutation.

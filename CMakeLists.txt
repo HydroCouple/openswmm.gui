@@ -124,6 +124,8 @@ find_package(Qt${QT_VERSION_MAJOR} REQUIRED
 # QSG-2D-1M Phase 8 — qsb compilation for the scalar-fill material shaders.
 if(${QT_VERSION_MAJOR} GREATER_EQUAL 6)
     find_package(Qt6 REQUIRED COMPONENTS ShaderTools)
+    # 3D globe viewer P2.3 — the globe renderer's QRhi (<rhi/qrhi.h>) comes with GuiPrivate.
+    find_package(Qt6 REQUIRED COMPONENTS GuiPrivate)
 endif()
 
 # ── GDAL (GIS/CRS) ──────────────────────────────────────────────────────────
@@ -500,6 +502,8 @@ set(
         include/map/mapextent.h
         include/map/crsmanager.h
         include/map/mapcanvas.h
+        include/map/imapsurface.h
+        include/map/mapsurfacenotifier.h
         include/map/maprenderjob.h
         include/map/channelmeshadoptioncommand.h
         include/map/mapundostack.h
@@ -508,6 +512,25 @@ set(
         include/map/objectdefaultsapplier.h
         # FEATURE_LAYER_TO_SWMM_IMPORT — import-specific undo commands.
         include/map/importcommands.h
+
+        # ── 3D scene (workplans/3D_GLOBE_VIEWER_PLAN_2026-12-05.md) ─────────
+        include/scene/scenemath.h
+        include/scene/geoframe.h
+        include/scene/scenecameramodel.h
+        include/scene/tilepyramid.h
+        include/scene/scenenavigationcontroller.h
+        include/scene/globetilegeometry.h
+        include/scene/globerenderer.h
+        include/scene/globesceneitem.h
+        include/scene/basemaptilesource.h
+        include/scene/drapelayers.h
+        include/scene/globeview.h
+        include/scene/heightfield.h
+        include/scene/terraindisplaymodel.h
+        include/scene/terraintilesource.h
+        include/scene/sceneoverlaywidget.h
+        include/scene/modelmarker.h
+        include/scene/sceneviewactions.h
         # Undoable per-cell 2D mesh attribute edits (toolbar / panel / dialog).
         include/map/meshcommands.h
         # Slice BB Phase 8.6.16 — QUndoCommand for per-class renderer edits.
@@ -886,6 +909,11 @@ set(
         include/ui/widgets/perattributethemingwidget.h
         include/ui/widgets/legendoverlay.h
         include/ui/widgets/maptoolsoverlay.h
+        include/ui/widgets/overlaychrome.h
+        include/ui/widgets/viewcontrolsoverlay.h
+        include/ui/widgets/planlockchip.h
+        include/ui/widgets/terrainpopover.h
+        include/ui/widgets/viewreadout.h
         include/ui/widgets/playbackstrip.h
         include/ui/widgets/timeoverlay.h
         include/ui/widgets/interactivechartview.h
@@ -1357,6 +1385,7 @@ set(
         src/map/mapextent.cpp
         src/map/crsmanager.cpp
         src/map/mapcanvas.cpp
+        src/map/mapsurfacenotifier.cpp
         src/map/maprenderjob.cpp
         src/map/channelmeshadoptioncommand.cpp
         src/map/mapundostack.cpp
@@ -1365,6 +1394,25 @@ set(
         src/map/objectdefaultsapplier.cpp
         # FEATURE_LAYER_TO_SWMM_IMPORT — import-specific undo commands.
         src/map/importcommands.cpp
+
+        # 3D scene (workplans/3D_GLOBE_VIEWER_PLAN_2026-12-05.md)
+        src/scene/geoframe.cpp
+        src/scene/scenecameramodel.cpp
+        src/scene/tilepyramid.cpp
+        src/scene/scenenavigationcontroller.cpp
+        src/scene/globerenderer.cpp
+        src/scene/networksnapshot.cpp
+        src/scene/networkpass.cpp
+        src/scene/globesceneitem.cpp
+        src/scene/basemaptilesource.cpp
+        src/scene/drapelayers.cpp
+        src/scene/globeview.cpp
+        src/scene/heightfield.cpp
+        src/scene/terraindisplaymodel.cpp
+        src/scene/terraintilesource.cpp
+        src/scene/sceneoverlaywidget.cpp
+        src/scene/modelmarker.cpp
+        src/scene/sceneviewactions.cpp
         # Undoable per-cell 2D mesh attribute edits (toolbar / panel / dialog).
         src/map/meshcommands.cpp
         # Slice BB Phase 8.6.16 — QUndoCommand for per-class renderer edits.
@@ -1914,6 +1962,11 @@ set(
         src/ui/widgets/perattributethemingwidget.cpp
         src/ui/widgets/legendoverlay.cpp
         src/ui/widgets/maptoolsoverlay.cpp
+        src/ui/widgets/overlaychrome.cpp
+        src/ui/widgets/viewcontrolsoverlay.cpp
+        src/ui/widgets/planlockchip.cpp
+        src/ui/widgets/terrainpopover.cpp
+        src/ui/widgets/viewreadout.cpp
         src/ui/widgets/playbackstrip.cpp
         src/ui/widgets/timeoverlay.cpp
         src/ui/widgets/interactivechartview.cpp
@@ -1964,6 +2017,7 @@ if(${QT_VERSION_MAJOR} GREATER_EQUAL 6)
         ${PROJECT_SOURCES}
         resources/swmmvis.qrc
         resources/about.qrc
+        resources/basemap/world_basemap.qrc
     )
     # QSG-2D-1M Phase 8 — compile the scalar-fill material shaders to .qsb
     # (resource paths :/resources/shaders/scalarfill.{vert,frag}.qsb).
@@ -1978,6 +2032,22 @@ if(${QT_VERSION_MAJOR} GREATER_EQUAL 6)
             resources/shaders/flowparticle.vert
             resources/shaders/flowparticle.frag
             resources/shaders/mapmask.frag
+    )
+    # 3D globe viewer P2.3 — the globe's tile and sky shaders (:/scene/shaders/*.qsb). Texture
+    # arrays and gl_VertexIndex need GLSL 330 / ES 300.
+    qt_add_shaders(SWMMVis "swmmvis_globe_shaders"
+        GLSL "300es,330"
+        PREFIX "/scene"
+        BASE "${CMAKE_CURRENT_SOURCE_DIR}/src/scene"
+        FILES
+            src/scene/shaders/globe_tile.vert
+            src/scene/shaders/globe_tile.frag
+            src/scene/shaders/globe_sky.vert
+            src/scene/shaders/globe_sky.frag
+            src/scene/shaders/network_line.vert
+            src/scene/shaders/network_line.frag
+            src/scene/shaders/network_marker.vert
+            src/scene/shaders/network_marker.frag
     )
     # Compile translation/*.ts and embed the .qm files under :/i18n, where main.cpp's loader
     # looks; also gives translators the SWMMVis_lupdate / update_translations targets.
@@ -2024,6 +2094,7 @@ target_link_libraries(SWMMVis
         Qt${QT_VERSION_MAJOR}::Quick
         Qt${QT_VERSION_MAJOR}::QuickWidgets
         Qt${QT_VERSION_MAJOR}::PrintSupport
+        Qt6::GuiPrivate
         GDAL::GDAL
         HydroCoupleOgc::HydroCoupleOgc
         OpenSSL::SSL

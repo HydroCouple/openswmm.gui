@@ -11,7 +11,7 @@
 #include "map/tools/maptoolpicknode.h"
 #include "layers/openswmmvislayer.h"
 #include "layers/swmmmodellayer.h"
-#include "map/mapcanvas.h"
+#include "map/imapsurface.h"
 
 #include <QKeyEvent>
 #include <QMouseEvent>
@@ -21,7 +21,7 @@
 #include <algorithm>
 #include <cmath>
 
-OpenSWMMVisMapToolPickNode::OpenSWMMVisMapToolPickNode(MapCanvas *canvas, QObject *parent)
+OpenSWMMVisMapToolPickNode::OpenSWMMVisMapToolPickNode(IMapSurface *canvas, QObject *parent)
     : OpenSWMMVisMapTool(QStringLiteral("Pick Node"), canvas, parent)
 {
 }
@@ -85,7 +85,7 @@ void OpenSWMMVisMapToolPickNode::mouseMoveEvent(QMouseEvent *event)
     if (!m_canvas)
         return;
     m_hover = hitNode(event->pos());
-    m_canvas->invalidate(MapCanvas::Overlay, QStringLiteral("picknode-hover"));
+    m_canvas->invalidate(IMapSurface::Overlay, QStringLiteral("picknode-hover"));
 }
 
 void OpenSWMMVisMapToolPickNode::mousePressEvent(QMouseEvent *event)

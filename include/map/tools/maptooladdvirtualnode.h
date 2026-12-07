@@ -45,7 +45,7 @@ public:
      * @note GUI-thread event/painter use only; constructor does not connect external
      *   selection/status consumers.
      */
-    explicit OpenSWMMVisMapToolAddVirtualNode(MapCanvas *canvas, QObject *parent = nullptr);
+    explicit OpenSWMMVisMapToolAddVirtualNode(IMapSurface *canvas, QObject *parent = nullptr);
 
     /**
      * @return Crosshair independent of hover/gesture state; no direct widget cursor change.

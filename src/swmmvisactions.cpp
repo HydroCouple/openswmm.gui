@@ -48,6 +48,9 @@
 #include "ui/widgets/commandpalettelauncher.h"
 #include "ui/widgets/maptoolsoverlay.h"
 #include "ui/widgets/playbackstrip.h"
+#include "ui/widgets/viewcontrolsoverlay.h"
+#include "scene/globeview.h"
+#include "scene/sceneviewactions.h"
 
 #include <QAction>
 #include <QApplication>
@@ -220,8 +223,20 @@ void SWMMVis::registerActions()
         auto *wheel = openswmmvis::ui::MapToolsOverlay::forCanvas(canvas);
         if (!wheel)
             return;
+        // In the 3D view the cycle is map, wheel, view controls, map (3D design spec section 2).
+        SWMMVisProjectWindow *window = activeProjectWindow();
+        openswmmvis::scene::GlobeView *globe = window ? window->globeView() : nullptr;
+        openswmmvis::ui::ViewControlsOverlay *controls =
+            globe && globe->isShownOverCanvas() && globe->viewControls()->isVisible()
+                ? globe->viewControls()
+                : nullptr;
         if (wheel->isAncestorOf(QApplication::focusWidget())) {
             wheel->closeWheel(false);
+            if (controls)
+                controls->focusControls();
+            else
+                canvas->setFocus(Qt::ShortcutFocusReason);
+        } else if (controls && controls->hasFocusInside()) {
             canvas->setFocus(Qt::ShortcutFocusReason);
         } else {
             wheel->focusTools();
@@ -245,12 +260,19 @@ void SWMMVis::registerActions()
     connect(mPlaybackStrip, &openswmmvis::ui::PlaybackStrip::wantedChanged, showPlayback,
             &QAction::setChecked);
     mPlaybackStrip->refresh();
+    // The 3D view's commands (3D design spec section 9), kept in step with the active document.
+    auto *sceneActions = new openswmmvis::scene::SceneViewActions(
+        this, ui->mdiAreaCentral, [this] { return activeProjectWindow(); });
     if (ui->menuView) {
         ui->menuView->addSeparator();
         ui->menuView->addAction(showMapTools);
+        ui->menuView->addAction(sceneActions->showViewControls());
         ui->menuView->addMenu(mapToolsPosition);
         ui->menuView->addAction(focusMapTools);
         ui->menuView->addAction(showPlayback);
+        ui->menuView->addSeparator();
+        ui->menuView->addMenu(sceneActions->view3DMenu());
+        ui->menuView->addMenu(sceneActions->rendererMenu());
     }
 
     // Command palette (P7) — a searchable route to every registered

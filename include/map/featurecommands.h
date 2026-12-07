@@ -42,7 +42,7 @@
 #include <QVariantMap>
 #include <QVector>
 
-class MapCanvas;
+class IMapSurface;
 
 namespace openswmmvis::map
 {
@@ -74,7 +74,7 @@ public:
      *   displayed; multi-row commands may partially succeed, with no transaction or automatic stack
      *   rollback.
      */
-    FeatureCommandBase(const QString &text, FeatureLayer *layer, MapCanvas *canvas,
+    FeatureCommandBase(const QString &text, FeatureLayer *layer, IMapSurface *canvas,
                        QUndoCommand *parent = nullptr);
 
     /**
@@ -127,7 +127,7 @@ public:
      *   ID.
      */
     AddFeatureCommand(FeatureLayer *layer, const openswmmvis::feature::Feature &feature,
-                      MapCanvas *canvas, QUndoCommand *parent = nullptr);
+                      IMapSurface *canvas, QUndoCommand *parent = nullptr);
 
     /**
      * @brief Insert stored full feature and retain returned stable ID for future redo.
@@ -174,7 +174,7 @@ public:
      *   features are targeted.
      */
     DeleteFeaturesCommand(FeatureLayer *layer, const QVector<openswmmvis::feature::FeatureId> &ids,
-                          MapCanvas *canvas, QUndoCommand *parent = nullptr);
+                          IMapSurface *canvas, QUndoCommand *parent = nullptr);
 
     /**
      * @brief Remove every construction-snapshotted feature by original ID.
@@ -228,7 +228,7 @@ public:
     EditFeatureGeometryCommand(FeatureLayer *layer, openswmmvis::feature::FeatureId id,
                                const openswmmvis::feature::FeatureGeometry &oldGeom,
                                const openswmmvis::feature::FeatureGeometry &newGeom,
-                               const QString &text, bool mergeable, MapCanvas *canvas,
+                               const QString &text, bool mergeable, IMapSurface *canvas,
                                QUndoCommand *parent = nullptr);
 
     /**
@@ -290,7 +290,7 @@ public:
      */
     EditFeatureAttributesCommand(FeatureLayer *layer, openswmmvis::feature::FeatureId id,
                                  const QVariantMap &oldAttrs, const QVariantMap &newAttrs,
-                                 MapCanvas *canvas, QUndoCommand *parent = nullptr);
+                                 IMapSurface *canvas, QUndoCommand *parent = nullptr);
 
     /**
      * @brief Replace target attribute map with schema-conformed after snapshot.
@@ -336,7 +336,7 @@ public:
      *   column present and records lastError.
      */
     AddFieldCommand(FeatureLayer *layer, const openswmmvis::feature::FieldDef &field,
-                    MapCanvas *canvas, QUndoCommand *parent = nullptr);
+                    IMapSurface *canvas, QUndoCommand *parent = nullptr);
 
     /**
      * @brief Add captured schema field through FeatureLayer.
@@ -378,7 +378,7 @@ public:
      *   logged persistent error. Display text retains originally requested destination.
      */
     RenameFieldCommand(FeatureLayer *layer, const QString &from, const QString &to,
-                       MapCanvas *canvas, QUndoCommand *parent = nullptr);
+                       IMapSurface *canvas, QUndoCommand *parent = nullptr);
 
     /**
      * @brief Rename original field to stored sanitized destination.
@@ -422,7 +422,7 @@ public:
      *   canvas invalidation by command.
      */
     SetFieldMetadataCommand(FeatureLayer *layer, const QString &fieldName,
-                            const openswmmvis::feature::FieldDef &meta, MapCanvas *canvas,
+                            const openswmmvis::feature::FieldDef &meta, IMapSurface *canvas,
                             QUndoCommand *parent = nullptr);
 
     /**
@@ -465,7 +465,7 @@ public:
      *   then restores each still-existing feature value while retaining its other current
      *   attributes. Does not recreate deleted features; failures can leave partial restoration.
      */
-    RemoveFieldCommand(FeatureLayer *layer, const QString &fieldName, MapCanvas *canvas,
+    RemoveFieldCommand(FeatureLayer *layer, const QString &fieldName, IMapSurface *canvas,
                        QUndoCommand *parent = nullptr);
 
     /**
@@ -515,7 +515,7 @@ public:
      *   resampling changed terrain. No mutation at construction.
      */
     ResampleZCommand(FeatureLayer *layer, const QVector<openswmmvis::feature::FeatureId> &ids,
-                     MapCanvas *canvas, QUndoCommand *parent = nullptr);
+                     IMapSurface *canvas, QUndoCommand *parent = nullptr);
 
     /**
      * @brief Sample/densify captured geometries once, cache results and write each target geometry.

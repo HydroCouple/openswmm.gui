@@ -63,7 +63,7 @@ public:
      *   layer/engine/topology stable during gesture/menu/undo replay. No automatic installation or
      *   engine write.
      */
-    explicit OpenSWMMVisMapToolSelect(MapCanvas *canvas, QObject *parent = nullptr);
+    explicit OpenSWMMVisMapToolSelect(IMapSurface *canvas, QObject *parent = nullptr);
 
     /**
      * @return Arrow base cursor; mouse hover directly sets canvas PointingHand/SizeAll as context

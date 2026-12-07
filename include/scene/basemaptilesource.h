@@ -1,0 +1,194 @@
+/**
+ * @file      basemaptilesource.h
+ * @brief     The globe's imagery: the bundled world under the document's visible tile layers and
+ *            its draped layers.
+ * @details   Plan section 4.5 and P2 reading R3. Every tile's image is the bundled Natural Earth
+ *            world (z0-z3, resources/basemap/world_z0-3, built by scripts/build_world_basemap.py)
+ *            with each visible EPSG:3857 tile layer drawn over it at its opacity, bottom layer
+ *            first. The layers arrive as snapshots (setLayers), so the source never reads a live
+ *            layer. Images are composed on worker threads; a deeper tile than a layer serves uses
+ *            that layer's deepest ancestor, cropped.
+ *
+ *            - Cache: composed images in an LRU under a byte budget (kCacheBytes).
+ *            - Requests: the newest frame decides. The tiles a frame asked for and did not have go
+ *              out in the frame's order (nearest first), at most kMaxInFlight tiles at once; a
+ *              queued tile the next frame did not ask for again is dropped. A request already sent
+ *              runs to completion (or kTransferTimeoutMs) and is not repeated meanwhile.
+ *            - Failures: a request that fails for a reason a retry may cure (the connection, a
+ *              timeout, a server error, throttling) stores nothing; the tile is asked again after
+ *              kRetryAfterMs, doubling up to kRetryCapMs, and its parent is drawn meanwhile. A tile
+ *              the service does not have (404 and other content errors) is composed from the layers
+ *              that answered and cached as any other.
+ *            - Drawn layers (P3.5): a layer with a render function (drapelayers.h) is painted by
+ *              it on the compose worker at the tile's own bounds; it waits for no request.
+ *            - Thread safety: tileImage() and endFrame() may be called from any thread; network
+ *              work happens on the thread the source lives on.
+ *
+ *            Layers that need HTTP Basic authentication are drawn in 2D only: the layer keeps its
+ *            credentials private (P2 record).
+ * @author    Caleb Buahin <caleb.buahin@gmail.com>
+ * @date      2026
+ * @copyright Copyright (c) 2026 Caleb Buahin. All rights reserved.
+ * @license   GPL-3.0-or-later
+ */
+
+#ifndef OPENSWMMVIS_SCENE_BASEMAPTILESOURCE_H
+#define OPENSWMMVIS_SCENE_BASEMAPTILESOURCE_H
+
+#include "connections/basemapconnection.h"
+#include "scene/globerenderer.h"
+
+#include <QElapsedTimer>
+#include <QHash>
+#include <QList>
+#include <QMutex>
+#include <QObject>
+#include <QSet>
+#include <QString>
+
+#include <atomic>
+#include <deque>
+#include <functional>
+#include <memory>
+#include <vector>
+
+class QNetworkAccessManager;
+class QNetworkReply;
+
+namespace openswmmvis::scene
+{
+
+/*!
+ * \class BasemapTileSource
+ * \brief Supplies the globe's tile images; see the file description.
+ */
+class BasemapTileSource : public QObject, public TileImageProvider
+{
+    Q_OBJECT
+
+public:
+    static constexpr int kBundledMaxZoom = 3;          ///< Deepest bundled level.
+    static constexpr qint64 kCacheBytes = 192ll << 20; ///< Composed images held in memory.
+    static constexpr int kMaxInFlight = 16;            ///< Tiles requested at once.
+    static constexpr int kRetryAfterMs = 5000;         ///< First retry after a failure.
+    static constexpr int kRetryCapMs = 60000;          ///< Longest wait between retries.
+
+    /*!
+     * \struct Layer
+     * \brief A snapshot of one visible tile layer.
+     */
+    struct Layer {
+        QString urlTemplate;                          ///< {s}, {z}, {x}, {y} placeholders.
+        TileAxisOrder axisOrder = TileAxisOrder::ZXY; ///< Order of x and y in the URL.
+        BasemapHttpHeaders headers;                   ///< Extra request headers.
+        double opacity = 1.0;                         ///< 0-1.
+        int maxZoom = 19;                             ///< Deepest level the service (or data) has.
+        /*!
+         * \brief P3.5: a layer the view draws itself (a raster warp, polygon fills). Set, the URL
+         *        fields are unused: compose() calls it on a worker with the tile's bounds in
+         *        degrees and the image's size, and draws the image at the layer's opacity (a null
+         *        image draws nothing). It must be safe to call from several threads at once.
+         */
+        std::function<QImage(const TileBounds &, int size)> render;
+        /*! \brief Stands for a drawn layer and its state in operator== (a function has no
+         *  equality): the view hands out a new one when the layer's style or geometry changes. */
+        quint64 renderRevision = 0;
+
+        bool operator==(const Layer &o) const
+        {
+            return urlTemplate == o.urlTemplate && axisOrder == o.axisOrder &&
+                   headers == o.headers && opacity == o.opacity && maxZoom == o.maxZoom &&
+                   bool(render) == bool(o.render) && renderRevision == o.renderRevision;
+        }
+    };
+
+    /*!
+     * \struct Counters
+     * \brief What the source has done since it was made (P2 gate measurements).
+     */
+    struct Counters {
+        int networkRequests = 0; ///< Requests sent.
+        int networkFailures = 0; ///< Requests that failed.
+        int composed = 0;        ///< Images composed.
+    };
+
+    explicit BasemapTileSource(QObject *parent = nullptr);
+    ~BasemapTileSource() override;
+
+    /*!
+     * \brief Replaces the layer snapshots, bottom first. A change drops every composed image.
+     */
+    void setLayers(const QList<Layer> &layers);
+    /*! \brief The current snapshots. */
+    [[nodiscard]] QList<Layer> layers() const;
+
+    std::shared_ptr<const TileImage> tileImage(const TileId &tile, bool request) override;
+    /*! \brief The frame is drawn: its requests, in order, become the queue. */
+    void endFrame() override;
+    [[nodiscard]] int maxDataZoom() const override;
+    [[nodiscard]] quint64 revision() const override { return m_revision.load(); }
+
+    /*! \brief Counts since construction. */
+    [[nodiscard]] Counters counters() const;
+    /*! \brief For tests, on the source's thread: tiles waiting for a request slot, in order. */
+    [[nodiscard]] std::vector<TileId> queuedTiles() const;
+    /*! \brief For tests, on the source's thread: tiles whose network requests are out. */
+    [[nodiscard]] int inFlightCount() const;
+
+    /*! \brief The bundled world image of a tile at z0-z3; null otherwise. Thread-safe. */
+    static QImage bundledImage(const TileId &tile);
+
+signals:
+    /*! \brief A requested image is ready (queued to the source's thread). */
+    void tileReady();
+
+private:
+    struct Request {
+        TileId tile;
+        quint64 revision = 0;
+        QList<QByteArray> layerBytes; ///< One per layer; empty until it arrives or fails.
+        int waiting = 0;              ///< Layer replies still to come.
+        bool failed = false;          ///< A layer failed for a reason a retry may cure.
+    };
+    struct Failure {
+        qint64 retryAt = 0; ///< When to ask again, on m_clock.
+        int attempts = 0;
+    };
+
+    void scheduleFrame(const std::vector<TileId> &asks);
+    void pump();
+    void startRequest(const TileId &tile);
+    void onReply(QNetworkReply *reply, TileId tile, int layer, quint64 revision);
+    void compose(const TileId &tile, quint64 revision, QList<Layer> layers,
+                 QList<QByteArray> layerBytes);
+    void store(const TileId &tile, quint64 revision, std::shared_ptr<const TileImage> image);
+    QString urlFor(const Layer &layer, const TileId &tile);
+
+    mutable QMutex m_mutex; ///< Guards everything below that the render thread reads.
+    QList<Layer> m_layers;
+    std::atomic<quint64> m_revision{1};
+    struct Entry {
+        std::shared_ptr<const TileImage> image;
+        qint64 bytes = 0;
+        quint64 lastUse = 0;
+    };
+    QHash<TileId, Entry> m_cache;
+    qint64 m_cacheBytes = 0;
+    quint64 m_useClock = 0;
+    std::vector<TileId> m_asks;      ///< The frame being drawn: tiles it lacked, in ask order.
+    QSet<TileId> m_asked;            ///< In m_asks.
+    QSet<TileId> m_composing;        ///< Compose jobs started and not yet stored.
+    QHash<TileId, Failure> m_failed; ///< Last request failed; not asked again before retryAt.
+    QElapsedTimer m_clock;
+    Counters m_counters;
+
+    // Owned by the source's thread.
+    QNetworkAccessManager *m_network = nullptr;
+    std::deque<TileId> m_queue; ///< Waiting for a request slot, the newest frame's order.
+    QHash<TileId, Request> m_inFlight;
+    int m_subdomain = 0;
+};
+
+} // namespace openswmmvis::scene
+
+#endif // OPENSWMMVIS_SCENE_BASEMAPTILESOURCE_H

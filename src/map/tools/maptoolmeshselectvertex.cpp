@@ -12,7 +12,7 @@
 
 #include "layers/openswmmvislayer.h"
 #include "layers/swmm2dmeshlayer.h"
-#include "map/mapcanvas.h"
+#include "map/imapsurface.h"
 #include "mesh/meshobjectref.h"
 #include "selection/selectionmanager.h"
 #include "ui/widgets/attributepickermenu.h"
@@ -28,7 +28,7 @@
 #include <algorithm>
 #include <cmath>
 
-MapToolMeshSelectVertex::MapToolMeshSelectVertex(MapCanvas *canvas, SelectionManager *selection,
+MapToolMeshSelectVertex::MapToolMeshSelectVertex(IMapSurface *canvas, SelectionManager *selection,
                                                  QObject *parent)
     : OpenSWMMVisMapTool(QStringLiteral("mesh-select-vertex"), canvas, parent),
       m_selection(selection)
@@ -46,7 +46,7 @@ void MapToolMeshSelectVertex::deactivate()
 {
     m_dragging = false;
     if (m_canvas)
-        m_canvas->invalidate(MapCanvas::Overlay, QStringLiteral("mesh-vertex-tool-deactivate"));
+        m_canvas->invalidate(IMapSurface::Overlay, QStringLiteral("mesh-vertex-tool-deactivate"));
     OpenSWMMVisMapTool::deactivate();
 }
 
@@ -110,7 +110,7 @@ void MapToolMeshSelectVertex::mousePressEvent(QMouseEvent *event)
             m_selection->select(mesh::MeshObjectRef::vertex(m_target->sourcePath(), idx),
                                 SelectionManager::Replace);
             if (m_canvas)
-                m_canvas->invalidate(MapCanvas::Overlay, QStringLiteral("mesh-vertex-rclick"));
+                m_canvas->invalidate(IMapSurface::Overlay, QStringLiteral("mesh-vertex-rclick"));
             selected.push_back(idx);
         }
 
@@ -169,7 +169,7 @@ void MapToolMeshSelectVertex::mouseMoveEvent(QMouseEvent *event)
                 m_dragging = true;
         }
         if (m_dragging)
-            m_canvas->invalidate(MapCanvas::Overlay, QStringLiteral("mesh-vertex-rubberband"));
+            m_canvas->invalidate(IMapSurface::Overlay, QStringLiteral("mesh-vertex-rubberband"));
     }
 }
 
@@ -208,7 +208,7 @@ void MapToolMeshSelectVertex::mouseReleaseEvent(QMouseEvent *event)
                 picked.insert(mesh::MeshObjectRef::vertex(sourcePath, i));
         }
         m_selection->select(picked, mode);
-        m_canvas->invalidate(MapCanvas::Overlay, QStringLiteral("mesh-vertex-rubberband-done"));
+        m_canvas->invalidate(IMapSurface::Overlay, QStringLiteral("mesh-vertex-rubberband-done"));
     } else {
         // Single click: nearest vertex within tolerance.
         const QPointF sp = pixelToScene_(event->pos().x(), event->pos().y());
@@ -230,7 +230,7 @@ void MapToolMeshSelectVertex::mouseReleaseEvent(QMouseEvent *event)
     // renders through the cached QSG framebuffer, which only the Scene channel
     // marks dirty. Overlay alone just repaints the widget from stale caches —
     // the selection then appeared only after a zoom changed the extent.
-    m_canvas->invalidate(MapCanvas::Scene | MapCanvas::Overlay,
+    m_canvas->invalidate(IMapSurface::Scene | IMapSurface::Overlay,
                          QStringLiteral("mesh-vertex-select-done"));
 }
 
@@ -242,7 +242,7 @@ void MapToolMeshSelectVertex::keyPressEvent(QKeyEvent *event)
         m_selection->clear();
         m_dragging = false;
         if (m_canvas)
-            m_canvas->invalidate(MapCanvas::Overlay, QStringLiteral("mesh-vertex-escape"));
+            m_canvas->invalidate(IMapSurface::Overlay, QStringLiteral("mesh-vertex-escape"));
     }
 }
 

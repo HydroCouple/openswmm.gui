@@ -57,7 +57,7 @@ public:
      *   equivalence between selection and output is caller responsibility. Context menu nested loop
      *   requires target/tool/canvas stability. No undo/engine mutation.
      */
-    explicit MapToolMeshSelectEdge(MapCanvas *canvas, SelectionManager *selection,
+    explicit MapToolMeshSelectEdge(IMapSurface *canvas, SelectionManager *selection,
                                    QObject *parent = nullptr);
 
     /**

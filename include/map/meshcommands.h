@@ -75,7 +75,7 @@ public:
      *   transaction.
      */
     MeshSetTriangleTagCommand(SWMM2DMeshLayer *layer, QVector<int> triangles, QString newTag,
-                              QVector<QString> oldTags, const QString &text, MapCanvas *canvas,
+                              QVector<QString> oldTags, const QString &text, IMapSurface *canvas,
                               QUndoCommand *parent = nullptr);
 
     /**
@@ -132,7 +132,7 @@ public:
      */
     MeshSetTriangleAttributeCommand(SWMM2DMeshLayer *layer, QByteArray key, QVector<int> triangles,
                                     QVector<double> newValues, QVector<double> oldValues,
-                                    const QString &text, MapCanvas *canvas,
+                                    const QString &text, IMapSurface *canvas,
                                     QUndoCommand *parent = nullptr);
 
     /**
@@ -221,7 +221,7 @@ public:
     MeshSetVertexAttributeCommand(SWMM2DMeshLayer *layer, QByteArray key, QVector<int> vertices,
                                   QVector<mesh::MeshVertex> newAttrs,
                                   QVector<mesh::MeshVertex> oldAttrs, const QString &text,
-                                  MapCanvas *canvas, QUndoCommand *parent = nullptr);
+                                  IMapSurface *canvas, QUndoCommand *parent = nullptr);
 
     /**
      * @brief Restore complete before vertex attributes including authored Cd/area flags.
@@ -289,7 +289,7 @@ public:
      */
     MeshSetCellCouplingsCommand(SWMM2DMeshLayer *layer, QVector<mesh::CellCoupling> newRows,
                                 QVector<mesh::CellCoupling> oldRows, const QString &text,
-                                MapCanvas *canvas, QUndoCommand *parent = nullptr);
+                                IMapSurface *canvas, QUndoCommand *parent = nullptr);
 
     /**
      * @brief Replace complete node-to-cell coupling list with stored original.
@@ -354,7 +354,7 @@ public:
      */
     MeshSetEdgeAttributeCommand(SWMM2DMeshLayer *layer, QByteArray key, QVector<int> edgeSlots,
                                 QVector<mesh::MeshEdgeBC> newBCs, QVector<mesh::MeshEdgeBC> oldBCs,
-                                const QString &text, MapCanvas *canvas,
+                                const QString &text, IMapSurface *canvas,
                                 QUndoCommand *parent = nullptr);
 
     /**
@@ -447,12 +447,11 @@ public:
     MeshSetTriangleInfilCommand(SWMM2DMeshLayer *layer, QVector<int> triangles,
                                 mesh::InfilRow newRow, QVector<mesh::InfilRow> oldRows,
                                 QVector<mesh::InfilProvenance> oldProv, const QString &text,
-                                MapCanvas *canvas, QUndoCommand *parent = nullptr);
+                                IMapSurface *canvas, QUndoCommand *parent = nullptr);
     MeshSetTriangleInfilCommand(SWMM2DMeshLayer *layer, QVector<int> triangles,
-                                QVector<mesh::InfilRow> newRows,
-                                QVector<mesh::InfilRow> oldRows,
+                                QVector<mesh::InfilRow> newRows, QVector<mesh::InfilRow> oldRows,
                                 QVector<mesh::InfilProvenance> oldProv, const QString &text,
-                                MapCanvas *canvas);
+                                IMapSurface *canvas);
 
     /**
      * @brief Restore old override rows or clear overrides to recover tag/star/no-row inheritance.
@@ -530,7 +529,7 @@ public:
      */
     MeshSetInfilDefaultsCommand(SWMM2DMeshLayer *layer, QVector<QString> tags,
                                 QVector<mesh::InfilRow> newRows, QVector<mesh::InfilRow> oldRows,
-                                QVector<bool> oldExisted, const QString &text, MapCanvas *canvas,
+                                QVector<bool> oldExisted, const QString &text, IMapSurface *canvas,
                                 QUndoCommand *parent = nullptr);
 
     /**
@@ -587,7 +586,7 @@ namespace mesh
  *   writes do not preserve inheritance.
  */
 int pushCellParamEdit(SWMM2DMeshLayer *layer, const QVector<int> &triangles, const QByteArray &key,
-                      double value, MapCanvas *canvas);
+                      double value, IMapSurface *canvas);
 
 /*!
  * \brief Per-triangle variant for assignments that write a different value to
@@ -609,7 +608,7 @@ int pushCellParamEdit(SWMM2DMeshLayer *layer, const QVector<int> &triangles, con
  */
 int pushCellParamEdits(SWMM2DMeshLayer *layer, const QVector<int> &triangles,
                        const QVector<double> &values, const QByteArray &key, const QString &text,
-                       MapCanvas *canvas);
+                       IMapSurface *canvas);
 
 /*!
  * \brief Snapshot each cell's resolved infiltration row AND where it came
@@ -646,10 +645,10 @@ int pushCellParamEdits(SWMM2DMeshLayer *layer, const QVector<int> &triangles,
  *   prior state inherited.
  */
 int pushCellInfilEdit(SWMM2DMeshLayer *layer, const QVector<int> &triangles, const InfilRow &row,
-                      MapCanvas *canvas);
+                      IMapSurface *canvas);
 /** Same provenance-preserving edit, with a distinct resolved target row per cell. */
 int pushCellInfilEdits(SWMM2DMeshLayer *layer, const QVector<int> &triangles,
-                       const QVector<InfilRow> &rows, MapCanvas *canvas);
+                       const QVector<InfilRow> &rows, IMapSurface *canvas);
 
 /*!
  * \brief Snapshot each tag's existing `[2D_INFILTRATION_DEFAULTS]` row (and
@@ -682,7 +681,7 @@ int pushCellInfilEdits(SWMM2DMeshLayer *layer, const QVector<int> &triangles,
  *   values. Row validity delegated to layer.
  */
 int pushInfilDefaultsEdit(SWMM2DMeshLayer *layer, const QVector<InfilDefaultRow> &rows,
-                          MapCanvas *canvas);
+                          IMapSurface *canvas);
 
 /*!
  * \brief Undoable write of the descriptive `[2D_TRIANGLES]` TAG to every
@@ -701,7 +700,7 @@ int pushInfilDefaultsEdit(SWMM2DMeshLayer *layer, const QVector<InfilDefaultRow>
  *   affects later inherited resolution.
  */
 int pushCellTagEdit(SWMM2DMeshLayer *layer, const QVector<int> &triangles, const QString &tag,
-                    MapCanvas *canvas);
+                    IMapSurface *canvas);
 
 /*!
  * \brief Snapshot the current values, then push one undoable edit writing
@@ -732,7 +731,7 @@ int pushCellTagEdit(SWMM2DMeshLayer *layer, const QVector<int> &triangles, const
  *   and may reset coefficient fields through layer preconditions.
  */
 int pushVertexParamEdit(SWMM2DMeshLayer *layer, const QVector<int> &vertices, const QByteArray &key,
-                        const QVariant &value, MapCanvas *canvas);
+                        const QVariant &value, IMapSurface *canvas);
 
 /*!
  * \brief Undoable write of one edge attribute to every edge in \p edges
@@ -761,7 +760,7 @@ int pushVertexParamEdit(SWMM2DMeshLayer *layer, const QVector<int> &vertices, co
  *   inequality. Unknown keys rejected.
  */
 int pushEdgeParamEdit(SWMM2DMeshLayer *layer, const QVector<QPair<int, int>> &edges,
-                      const QByteArray &key, const QVariant &value, MapCanvas *canvas);
+                      const QByteArray &key, const QVariant &value, IMapSurface *canvas);
 
 /*!
  * \brief Undoable write of a complete boundary condition (type plus whichever
@@ -786,7 +785,7 @@ int pushEdgeParamEdit(SWMM2DMeshLayer *layer, const QVector<QPair<int, int>> &ed
  *   old/new rows. Current boundary test/slot checks determine eligible targets.
  */
 int pushEdgeBCEdit(SWMM2DMeshLayer *layer, const QVector<QPair<int, int>> &edges,
-                   const MeshEdgeBC &bc, MapCanvas *canvas);
+                   const MeshEdgeBC &bc, IMapSurface *canvas);
 
 } // namespace mesh
 

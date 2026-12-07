@@ -22,8 +22,8 @@
 #include <QPointer>
 
 #include <functional>
+#include "map/imapsurface.h"
 
-class MapCanvas;
 class OpenSWMMVisLayer;
 class QCheckBox;
 class QComboBox;
@@ -70,7 +70,7 @@ public:
      *   says so).
      */
     explicit LegendPropertiesDialog(OpenSWMM::Render::LegendOverlayStyle *style,
-                                    QWidget *parent = nullptr, MapCanvas *canvas = nullptr);
+                                    QWidget *parent = nullptr, IMapSurface *canvas = nullptr);
     /** @brief Destroy the dialog; the style is left as edited. */
     ~LegendPropertiesDialog() override;
 
@@ -123,7 +123,7 @@ private:
     void applyNumberFormat();
 
     QPointer<OpenSWMM::Render::LegendOverlayStyle> m_style;
-    QPointer<MapCanvas> m_canvas;
+    MapSurfacePointer m_canvas;
     QTabWidget *m_tabs = nullptr;
     QList<std::function<void()>> m_refreshers; ///< style → controls
     bool m_refreshPending = false;

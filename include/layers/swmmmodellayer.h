@@ -79,6 +79,11 @@ class UserFlagsModel; // [USER_FLAGS] / [USER_FLAG_VALUES] store — see ensureU
 // Persistent per-kind symbol adapter set — see elementSymbolAdapter().
 class SwmmElementSymbolAdapter;
 
+namespace openswmmvis::scene
+{
+struct NetworkLayerAccess; // 3D network snapshot builder (include/scene/networksnapshot.h)
+}
+
 /*!
  * \struct SWMMElementSymbol
  * \brief Rendering style for a class of SWMM network elements.
@@ -148,6 +153,8 @@ class SWMMModelLayer : public OpenSWMMVisLayer,
     // Phase B.RHI — the QSG renderer reads the same flat buffers to
     // populate its QSGGeometryNode vertex data on geometry change.
     friend class SWMMLayerQSGRenderer;
+    // 3D globe viewer P4a: the network snapshot builder reads the same scene cache.
+    friend struct openswmmvis::scene::NetworkLayerAccess;
 
 public:
     /*!

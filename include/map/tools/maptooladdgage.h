@@ -28,7 +28,7 @@ public:
      * @note GUI-thread event/painter use only; constructor does not connect external
      *   selection/status consumers.
      */
-    explicit OpenSWMMVisMapToolAddGage(MapCanvas *canvas, QObject *parent = nullptr);
+    explicit OpenSWMMVisMapToolAddGage(IMapSurface *canvas, QObject *parent = nullptr);
     /**
      * @return Crosshair independent of hover/gesture state; no direct widget cursor change.
      */

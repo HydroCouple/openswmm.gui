@@ -15,6 +15,7 @@
 #include <QPointer>
 #include <memory>
 
+class IMapSurface;
 class MapCanvas;
 class QWidget;
 
@@ -191,4 +192,4 @@ struct TimeSeriesMapHit {
  * @param[in] y Canvas-map Y.
  * @param[in] tolerance Canvas-map pick radius.
  * @return Eligible collections in topmost order; no selection or plot mutation. */
-QList<TimeSeriesMapHit> timeSeriesHitsAt(MapCanvas *canvas, double x, double y, double tolerance);
+QList<TimeSeriesMapHit> timeSeriesHitsAt(IMapSurface *canvas, double x, double y, double tolerance);

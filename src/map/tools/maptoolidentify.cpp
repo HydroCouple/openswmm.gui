@@ -8,7 +8,7 @@
  */
 
 #include "map/tools/maptoolidentify.h"
-#include "map/mapcanvas.h"
+#include "map/imapsurface.h"
 #include "map/mapextent.h"
 #include "layers/openswmmvislayer.h"
 #include "layers/gisvectorlayer.h"
@@ -17,7 +17,7 @@
 #include <QMouseEvent>
 #include <QPainter>
 
-OpenSWMMVisMapToolIdentify::OpenSWMMVisMapToolIdentify(MapCanvas *canvas, QObject *parent)
+OpenSWMMVisMapToolIdentify::OpenSWMMVisMapToolIdentify(IMapSurface *canvas, QObject *parent)
     : OpenSWMMVisMapTool(QStringLiteral("Identify"), canvas, parent)
 {
 }
@@ -104,7 +104,7 @@ void OpenSWMMVisMapToolIdentify::mousePressEvent(QMouseEvent *event)
     emit identifyResult(results);
     // Identify only paints an overlay marker on the picked location — no
     // raster reload or scene rebuild.
-    m_canvas->invalidate(MapCanvas::Overlay, QStringLiteral("identify-tool"));
+    m_canvas->invalidate(IMapSurface::Overlay, QStringLiteral("identify-tool"));
 }
 
 void OpenSWMMVisMapToolIdentify::paint(QPainter *painter, const MapExtent &,

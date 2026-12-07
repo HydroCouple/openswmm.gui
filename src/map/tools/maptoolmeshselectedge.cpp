@@ -11,7 +11,7 @@
 
 #include "layers/openswmmvislayer.h"
 #include "layers/swmm2dmeshlayer.h"
-#include "map/mapcanvas.h"
+#include "map/imapsurface.h"
 #include "mesh/meshboundarygraph.h"
 #include "mesh/meshcellgeom.h"
 #include "mesh/meshobjectref.h"
@@ -29,7 +29,7 @@
 #include <algorithm>
 #include <cmath>
 
-MapToolMeshSelectEdge::MapToolMeshSelectEdge(MapCanvas *canvas, SelectionManager *selection,
+MapToolMeshSelectEdge::MapToolMeshSelectEdge(IMapSurface *canvas, SelectionManager *selection,
                                              QObject *parent)
     : OpenSWMMVisMapTool(QStringLiteral("mesh-select-edge"), canvas, parent), m_selection(selection)
 {
@@ -54,7 +54,7 @@ void MapToolMeshSelectEdge::deactivate()
     m_pathClickHandled = false;
     m_lastEdgeSlot = -1;
     if (m_canvas)
-        m_canvas->invalidate(MapCanvas::Overlay, QStringLiteral("mesh-edge-tool-deactivate"));
+        m_canvas->invalidate(IMapSurface::Overlay, QStringLiteral("mesh-edge-tool-deactivate"));
     OpenSWMMVisMapTool::deactivate();
 }
 
@@ -82,7 +82,7 @@ void MapToolMeshSelectEdge::clearPathAnchor_()
         return;
     m_pathAnchorSlot = -1;
     if (m_canvas)
-        m_canvas->invalidate(MapCanvas::Overlay, QStringLiteral("mesh-edge-anchor-clear"));
+        m_canvas->invalidate(IMapSurface::Overlay, QStringLiteral("mesh-edge-anchor-clear"));
 }
 
 void MapToolMeshSelectEdge::onMeshGeometryReady_()
@@ -189,7 +189,7 @@ void MapToolMeshSelectEdge::handlePathClick_(const QPoint &pos)
             tr("Path anchor set — Ctrl-click another boundary edge to add the "
                "chain between them."));
         if (m_canvas)
-            m_canvas->invalidate(MapCanvas::Overlay, QStringLiteral("mesh-edge-anchor-set"));
+            m_canvas->invalidate(IMapSurface::Overlay, QStringLiteral("mesh-edge-anchor-set"));
         return;
     }
 
@@ -218,7 +218,7 @@ void MapToolMeshSelectEdge::handlePathClick_(const QPoint &pos)
     // Scene, not Overlay alone — the highlight is layer content behind the
     // cached QSG framebuffer (see mouseReleaseEvent).
     if (m_canvas)
-        m_canvas->invalidate(MapCanvas::Scene | MapCanvas::Overlay,
+        m_canvas->invalidate(IMapSurface::Scene | IMapSurface::Overlay,
                              QStringLiteral("mesh-edge-path-select"));
 }
 
@@ -248,7 +248,7 @@ void MapToolMeshSelectEdge::mousePressEvent(QMouseEvent *event)
                             SelectionManager::Replace);
         m_lastEdgeSlot = flat;
         if (m_canvas)
-            m_canvas->invalidate(MapCanvas::Scene | MapCanvas::Overlay,
+            m_canvas->invalidate(IMapSurface::Scene | IMapSurface::Overlay,
                                  QStringLiteral("mesh-edge-rclick"));
 
         // Same attribute picker as the 1D select tool. No availability
@@ -293,7 +293,7 @@ void MapToolMeshSelectEdge::mouseMoveEvent(QMouseEvent *event)
                 m_dragging = true;
         }
         if (m_dragging)
-            m_canvas->invalidate(MapCanvas::Overlay, QStringLiteral("mesh-edge-rubberband"));
+            m_canvas->invalidate(IMapSurface::Overlay, QStringLiteral("mesh-edge-rubberband"));
     }
 }
 
@@ -359,7 +359,7 @@ void MapToolMeshSelectEdge::mouseReleaseEvent(QMouseEvent *event)
         // "The selected edge" is ambiguous after a box select, so a following
         // Ctrl-click places a fresh anchor rather than guessing a start.
         m_lastEdgeSlot = -1;
-        m_canvas->invalidate(MapCanvas::Overlay, QStringLiteral("mesh-edge-rubberband-done"));
+        m_canvas->invalidate(IMapSurface::Overlay, QStringLiteral("mesh-edge-rubberband-done"));
     } else {
         // Single click: nearest edge within tolerance.
         const QPointF sp = pixelToScene_(event->pos().x(), event->pos().y());
@@ -382,7 +382,7 @@ void MapToolMeshSelectEdge::mouseReleaseEvent(QMouseEvent *event)
     }
     m_dragging = false;
     // Scene, not Overlay alone — see MapToolMeshSelectVertex for why.
-    m_canvas->invalidate(MapCanvas::Scene | MapCanvas::Overlay,
+    m_canvas->invalidate(IMapSurface::Scene | IMapSurface::Overlay,
                          QStringLiteral("mesh-edge-select-done"));
 }
 
@@ -402,7 +402,7 @@ void MapToolMeshSelectEdge::keyPressEvent(QKeyEvent *event)
         m_lastEdgeSlot = -1;
         m_dragging = false;
         if (m_canvas)
-            m_canvas->invalidate(MapCanvas::Scene | MapCanvas::Overlay,
+            m_canvas->invalidate(IMapSurface::Scene | IMapSurface::Overlay,
                                  QStringLiteral("mesh-edge-escape"));
         return;
     }

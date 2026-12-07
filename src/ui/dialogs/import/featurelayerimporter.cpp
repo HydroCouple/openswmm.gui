@@ -14,7 +14,7 @@
 #include "layers/gisvectorlayer.h"
 #include "layers/swmmmodellayer.h"
 #include "map/importcommands.h"
-#include "map/mapcanvas.h"
+#include "map/imapsurface.h"
 #include "map/mapundostack.h"
 #include "map/spatialreferencesystem.h"
 
@@ -39,7 +39,7 @@ namespace openswmmvis::import
 // ===========================================================================
 
 FeatureLayerImporter::FeatureLayerImporter(GISVectorLayer *source, SWMMModelLayer *target,
-                                           MapCanvas *canvas, ImportMapping mapping,
+                                           IMapSurface *canvas, ImportMapping mapping,
                                            QObject *parent)
     : QObject(parent), m_source(source), m_target(target), m_canvas(canvas),
       m_mapping(std::move(mapping))
@@ -504,7 +504,8 @@ ImportPlan FeatureLayerImporter::execute(const ImportPlan &plan,
 
     stack->endMacro();
 
-    m_canvas->invalidate(MapCanvas::Scene | MapCanvas::Overlay, QStringLiteral("feature-import"));
+    m_canvas->invalidate(IMapSurface::Scene | IMapSurface::Overlay,
+                         QStringLiteral("feature-import"));
 
     result.recount();
     return result;

@@ -52,7 +52,7 @@ public:
      *   model/terrain/hover lifetimes and topology coherence remain caller responsibility. Undo
      *   stack required for actual creation; absent stack deletes commands without executing.
      */
-    OpenSWMMVisMapToolAddLink(MapCanvas *canvas, int linkType, const QString &elementKind,
+    OpenSWMMVisMapToolAddLink(IMapSurface *canvas, int linkType, const QString &elementKind,
                               QObject *parent = nullptr);
 
     /**

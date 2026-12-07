@@ -95,7 +95,7 @@ public:
      * @note GUI-thread only. Feature target uses QPointer; canvas and model snap source are
      *   borrowed. No automatic selected-target binding; host calls setTargetLayer.
      */
-    explicit OpenSWMMVisMapToolAddHole(MapCanvas *canvas, QObject *parent = nullptr);
+    explicit OpenSWMMVisMapToolAddHole(IMapSurface *canvas, QObject *parent = nullptr);
 
 protected:
     /**
@@ -147,7 +147,7 @@ public:
      * @note GUI-thread only. Feature target uses QPointer; canvas and model snap source are
      *   borrowed. No automatic selected-target binding; host calls setTargetLayer.
      */
-    explicit OpenSWMMVisMapToolAddPart(MapCanvas *canvas, QObject *parent = nullptr);
+    explicit OpenSWMMVisMapToolAddPart(IMapSurface *canvas, QObject *parent = nullptr);
 
 protected:
     /**
@@ -194,7 +194,7 @@ public:
      * @note GUI-thread only. Feature target uses QPointer; canvas and model snap source are
      *   borrowed. No automatic selected-target binding; host calls setTargetLayer.
      */
-    explicit OpenSWMMVisMapToolEditFeatureVertex(MapCanvas *canvas, QObject *parent = nullptr);
+    explicit OpenSWMMVisMapToolEditFeatureVertex(IMapSurface *canvas, QObject *parent = nullptr);
 
     /**
      * @param[in] layer Optional new target guarded by QPointer.
@@ -353,7 +353,7 @@ public:
      * @note GUI-thread only. Feature target uses QPointer; canvas and model snap source are
      *   borrowed. No automatic selected-target binding; host calls setTargetLayer.
      */
-    explicit OpenSWMMVisMapToolMoveFeature(MapCanvas *canvas, QObject *parent = nullptr);
+    explicit OpenSWMMVisMapToolMoveFeature(IMapSurface *canvas, QObject *parent = nullptr);
 
     /**
      * @param[in] layer Optional target guarded by QPointer.

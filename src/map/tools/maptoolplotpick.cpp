@@ -12,7 +12,8 @@
 #include "layers/swmmmodellayer.h"
 #include "layers/timeserieslayer.h"
 #include "map/networkplotpick.h"
-#include "map/mapcanvas.h"
+#include "map/imapsurface.h"
+#include "map/mapsurfacenotifier.h"
 #include "swmmvisprojectwindow.h"
 #include "ui/widgets/attributepickermenu.h"
 
@@ -27,7 +28,7 @@
 #include <algorithm>
 #include <cmath>
 
-OpenSWMMVisMapToolPlotPick::OpenSWMMVisMapToolPlotPick(MapCanvas *canvas, QObject *parent)
+OpenSWMMVisMapToolPlotPick::OpenSWMMVisMapToolPlotPick(IMapSurface *canvas, QObject *parent)
     : OpenSWMMVisMapTool(QStringLiteral("PlotPick"), canvas, parent)
 {
 }
@@ -56,19 +57,19 @@ void OpenSWMMVisMapToolPlotPick::mousePressEvent(QMouseEvent *event)
     const auto hit = openswmmvis::pickNetworkForPlot(m_canvas, mapX, mapY, tol);
     const SWMMObjectRef ref = hit.ref();
 
-    auto *widget = qobject_cast<QWidget *>(m_canvas);
+    auto *widget = m_canvas ? m_canvas->surfaceWidget() : nullptr;
     const QPoint globalPt = widget ? widget->mapToGlobal(pixel) : pixel;
 
     const auto observations = timeSeriesHitsAt(m_canvas, mapX, mapY, tol);
     if (!observations.isEmpty()) {
         const QPointer<OpenSWMMVisMapToolPlotPick> owner(this);
-        const QPointer<MapCanvas> canvasGuard(m_canvas);
+        const MapSurfacePointer canvasGuard(m_canvas);
         const QPointer<SWMMModelLayer> modelGuard(hit.model);
         const QPointer<SWMMResultsLayer> resultsGuard(hit.results);
         QMenu chooser;
         connect(this, &QObject::destroyed, &chooser, &QWidget::close);
-        connect(m_canvas, &QObject::destroyed, &chooser, &QWidget::close);
-        connect(m_canvas, &MapCanvas::layerRemoved, &chooser, &QWidget::close);
+        connect(m_canvas->surfaceWidget(), &QObject::destroyed, &chooser, &QWidget::close);
+        connect(m_canvas->notifier(), &MapSurfaceNotifier::layerRemoved, &chooser, &QWidget::close);
         QHash<QAction *, QPair<QPointer<TimeSeriesLayer>, QString>> targets;
         for (const auto &candidate : observations) {
             if (!candidate.layer) continue;
@@ -137,7 +138,8 @@ void OpenSWMMVisMapToolPlotPick::mousePressEvent(QMouseEvent *event)
     }
 
     // V0 / R4: the hit run's species catalog (and node/link loads).
-    const auto *projectWindow = qobject_cast<SWMMVisProjectWindow *>(m_canvas->parent());
+    const auto *projectWindow =
+        qobject_cast<SWMMVisProjectWindow *>(m_canvas->surfaceWidget()->parent());
     QMenu *menu =
         hit.results
             ? openswmmvis::ui::AttributePickerMenu::createForObjectKind(
@@ -153,7 +155,8 @@ void OpenSWMMVisMapToolPlotPick::mousePressEvent(QMouseEvent *event)
     }
     // V3: a node's aquifer exchange comes from the active 2D results' file.
     if (kind == PKind::Node)
-        if (const auto *pw = qobject_cast<SWMMVisProjectWindow *>(m_canvas->parent()))
+        if (const auto *pw =
+                qobject_cast<SWMMVisProjectWindow *>(m_canvas->surfaceWidget()->parent()))
             openswmmvis::ui::AttributePickerMenu::appendGroundwaterExchange(
                 menu, pw->active2DResultsLayer(), ref.name);
     QAction *picked = menu->exec(globalPt);

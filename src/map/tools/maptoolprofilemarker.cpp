@@ -9,7 +9,7 @@
 
 #include "map/tools/maptoolprofilemarker.h"
 
-#include "map/mapcanvas.h"
+#include "map/imapsurface.h"
 #include "map/mapextent.h"
 #include "map/meshprofileoverlay.h"
 
@@ -22,7 +22,7 @@ namespace
 constexpr int kGrabTolPx = 14;
 }
 
-MapToolProfileMarker::MapToolProfileMarker(MapCanvas *canvas, QObject *parent)
+MapToolProfileMarker::MapToolProfileMarker(IMapSurface *canvas, QObject *parent)
     : OpenSWMMVisMapTool(QStringLiteral("profile-marker"), canvas, parent)
 {
 }
@@ -78,7 +78,7 @@ void MapToolProfileMarker::mousePressEvent(QMouseEvent *event)
     // Tool paints the live arrow; hide the scene-overlay arrow to avoid two.
     m_overlay->setArrowChainage(-1.0);
     emit markerChainageChanged(m_chainage);
-    m_canvas->invalidate(MapCanvas::Overlay, QStringLiteral("profile-marker-grab"));
+    m_canvas->invalidate(IMapSurface::Overlay, QStringLiteral("profile-marker-grab"));
     event->accept();
 }
 
@@ -89,7 +89,7 @@ void MapToolProfileMarker::mouseMoveEvent(QMouseEvent *event)
     const QPointF scenePt = pixelToScene_(event->pos().x(), event->pos().y());
     m_chainage = m_overlay->nearestChainage(scenePt);
     emit markerChainageChanged(m_chainage);
-    m_canvas->invalidate(MapCanvas::Overlay, QStringLiteral("profile-marker-drag"));
+    m_canvas->invalidate(IMapSurface::Overlay, QStringLiteral("profile-marker-drag"));
     event->accept();
 }
 
@@ -107,7 +107,7 @@ void MapToolProfileMarker::endDrag_()
     if (m_overlay)
         m_overlay->setArrowChainage(m_chainage); // restore persistent arrow
     if (m_canvas)
-        m_canvas->invalidate(MapCanvas::Scene, QStringLiteral("profile-marker-drop"));
+        m_canvas->invalidate(IMapSurface::Scene, QStringLiteral("profile-marker-drop"));
 }
 
 void MapToolProfileMarker::paint(QPainter *painter, const MapExtent & /*canvasExtent*/,

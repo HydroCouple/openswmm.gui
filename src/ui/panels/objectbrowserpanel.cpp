@@ -14,7 +14,7 @@
 #include "controls/controlruleregistry.h"
 #include "layers/swmmmodellayer.h"
 #include "layers/swmmresultslayer.h"
-#include "map/mapcanvas.h"
+#include "map/imapsurface.h"
 #include "map/mapextent.h"
 #include "map/mapundostack.h"
 #include "ui/theme/iconfactory.h"
@@ -149,7 +149,7 @@ void ObjectBrowserPanel::buildUi()
 // ---------------------------------------------------------------------------
 
 void ObjectBrowserPanel::setProject(SWMMModelLayer *layer, SelectionManager *selMgr,
-                                    MapCanvas *canvas)
+                                    IMapSurface *canvas)
 {
     if (m_layer == layer && m_selMgr == selMgr && m_canvas == canvas)
         return;

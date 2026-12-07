@@ -33,7 +33,6 @@
 class SWMMModelLayer;
 class ProfilePathOverlay;
 class ProfilePathPickerDialog;
-class QGraphicsScene;
 template <typename T> class QFutureWatcher;
 
 class OpenSWMMVisMapToolSelectProfile : public OpenSWMMVisMapTool
@@ -49,11 +48,11 @@ public:
      *   keeps chosen model/topology/engine stable through pending routing, picker and accepted-path
      *   use. Tool does not verify engine generation on completion.
      */
-    explicit OpenSWMMVisMapToolSelectProfile(MapCanvas *canvas, QObject *parent = nullptr);
+    explicit OpenSWMMVisMapToolSelectProfile(IMapSurface *canvas, QObject *parent = nullptr);
     /**
-     * @brief Detach/delete owned profile overlay, removing legacy scene membership only when
-     *   tracked scene survives.
-     * @note Tracked QGraphicsScene guards canvas-overlay detach/removal, but tool deletes overlay
+     * @brief Detach/delete owned profile overlay, detaching it from the view only while the view
+     *   survives.
+     * @note The view's tracked notifier guards canvas-overlay detach, but tool deletes overlay
      *   itself regardless. QObject destroys watcher/connections; worker uses value graph snapshot
      *   and may finish independently, no cancellation/wait guarantee or final
      *   routingBusyChanged(false) here. Pending floating picker is not explicitly closed in
@@ -277,12 +276,11 @@ private:
     int m_endNode = -1;
     QVector<int> m_waypoints; // engine node indices, in order
     ProfilePathOverlay *m_overlay = nullptr;
-    // QPointer to the scene that owns m_overlay — used as a liveness
-    // guard in the tool destructor / resetState() since QGraphicsItem
-    // is not a QObject and we cannot QPointer the overlay itself.  If
-    // the scene was destroyed first (typical project-teardown order),
-    // the overlay is already freed and we must not touch it.
-    QPointer<QGraphicsScene> m_overlayScene;
+    // QPointer to the view's notifier — used as a liveness guard in the
+    // tool destructor / resetState() before detaching m_overlay from the
+    // view.  The notifier is a child of the view created before any tool,
+    // so it is gone once the view's teardown reaches the tool.
+    QPointer<QObject> m_overlayGuard;
     ProfileRouter::Path m_acceptedPath;
 
     // Non-modal picker state — kept on the tool so the map remains

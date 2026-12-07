@@ -23,8 +23,8 @@
 
 #include <atomic>
 #include <memory>
+#include "map/imapsurface.h"
 
-class MapCanvas;
 class QCheckBox;
 class QComboBox;
 class QDoubleSpinBox;
@@ -51,7 +51,7 @@ public:
      * @param selection The project's selection bus the result goes to. Held by QPointer.
      * @param model The project's model layer, or null; it adds the 1D kinds. Held by QPointer.
      */
-    SelectByLocationDialog(MapCanvas *canvas, SelectionManager *selection, SWMMModelLayer *model,
+    SelectByLocationDialog(IMapSurface *canvas, SelectionManager *selection, SWMMModelLayer *model,
                            QWidget *parent = nullptr);
     ~SelectByLocationDialog() override;
 
@@ -76,7 +76,7 @@ private:
     void updateSelectedCount();
     void onRunFinished();
 
-    QPointer<MapCanvas> m_canvas;
+    MapSurfacePointer m_canvas;
     QPointer<SelectionManager> m_selection;
     QPointer<SWMMModelLayer> m_model;
 

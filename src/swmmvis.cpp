@@ -8013,8 +8013,10 @@ void SWMMVis::onActiveSubWindowChanged(QMdiSubWindow *window)
             mAttributeTablePanel->setProject(nullptr, nullptr, nullptr);
         if (mFeatureLayerPanel)
             mFeatureLayerPanel->setCanvas(nullptr);
-        if (mTerrainToolbar)
+        if (mTerrainToolbar) {
             mTerrainToolbar->rebindCanvas(nullptr);
+            mTerrainToolbar->setDisplayModel(nullptr);
+        }
         if (mMeshEditingToolbar) {
             mMeshEditingToolbar->rebindSelectionManager(nullptr);
             mMeshEditingToolbar->rebindCanvas(nullptr);
@@ -8072,6 +8074,7 @@ void SWMMVis::onActiveSubWindowChanged(QMdiSubWindow *window)
         if (mLayerTreePanel) {
             mLayerTreePanel->setActiveResultsLayer(pw->activeResultsLayer());
             mLayerTreePanel->setActive2DResultsLayer(pw->active2DResultsLayer());
+            mLayerTreePanel->setActiveTerrain(pw->activeTerrain()); // the "terrain" tag (P3)
         }
     }
     // After the controller follows this tab, so the box starts at this tab's time.
@@ -8118,6 +8121,13 @@ void SWMMVis::onActiveSubWindowChanged(QMdiSubWindow *window)
                 if (mLayerTreePanel)
                     mLayerTreePanel->setActive2DResultsLayer(layer);
                 refreshActiveResultsCombos();
+            });
+    // The Layers dock tags the active terrain's row (3D globe viewer P3).
+    QObject::disconnect(pw, &SWMMVisProjectWindow::activeTerrainChanged, this, nullptr);
+    connect(pw, &SWMMVisProjectWindow::activeTerrainChanged, this,
+            [this, pw](GISRasterLayer *layer) {
+                if (pw == mActiveProjectWindow && mLayerTreePanel)
+                    mLayerTreePanel->setActiveTerrain(layer);
             });
 
     // Loading / closing a 1D results layer changes the available choices and
@@ -8605,6 +8615,8 @@ void SWMMVis::onActiveSubWindowChanged(QMdiSubWindow *window)
             mTerrainToolbar->restoreState(pw->activeTerrainLayerPath(), pw->terrainNodeOffset(),
                                           pw->terrainLinkOffset(), pw->terrainVerticalUnit());
         }
+        // The 3D Display group edits this document's terrain display (P3).
+        mTerrainToolbar->setDisplayModel(pw->terrainDisplay());
 
         QObject::disconnect(mTerrainToolbar, &TerrainToolbar::activeTerrainChanged, this, nullptr);
         QObject::disconnect(mTerrainToolbar, &TerrainToolbar::nodeOffsetChanged, this, nullptr);
