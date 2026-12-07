@@ -530,6 +530,7 @@ QWidget *HydrographGroupEditor::buildRightPane()
     m_xAxis->setTickCount(7);
     m_xAxis->setMinorTickCount(1);
     m_xAxis->setRange(0.0, 1.0);
+    openswmmvis::plot::followRoundTicks(m_xAxis);
     m_chart->addAxis(m_xAxis, Qt::AlignBottom);
 
     m_yAxis = new QValueAxis;
@@ -537,6 +538,7 @@ QWidget *HydrographGroupEditor::buildRightPane()
     m_yAxis->setTickCount(7);
     m_yAxis->setMinorTickCount(1);
     m_yAxis->setRange(0.0, 1.0);
+    openswmmvis::plot::followRoundTicks(m_yAxis);
     m_chart->addAxis(m_yAxis, Qt::AlignLeft);
 
     // Per-chart axis number format (decimals / sig figs / custom printf),

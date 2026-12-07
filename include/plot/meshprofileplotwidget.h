@@ -155,6 +155,16 @@ public:
      */
     [[nodiscard]] int leftMargin() const;
     /**
+     * @brief The y ticks: round elevations inside the visible range (plot::roundTicks()).
+     * @return Ascending values; empty for an empty range.
+     */
+    [[nodiscard]] QList<double> yTicks() const;
+    /**
+     * @brief The x ticks: round distances inside the visible range (plot::roundTicks()).
+     * @return Ascending values; empty for an empty range.
+     */
+    [[nodiscard]] QList<double> xTicks() const;
+    /**
      * @brief Multiply both visible spans about the current center.
      * @param[in] factor Finite positive span multiplier; below one zooms in, above one out. Nonpositive is ignored; NaN is not explicitly rejected.
      * @note Disables fit mode and schedules repaint; no data-extent clamp or immediate range signal occurs.

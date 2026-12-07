@@ -12,6 +12,7 @@
 #include "timeseries/timeseriesprovider.h"
 #include "timeseries/timeseriesundocommands.h"
 #include "core/swmmdatetimeformat.h"
+#include "plot/axisnumberformat.h"
 #include "ui/widgets/chartaxisformatcontroller.h"
 
 #include <QAction>
@@ -101,8 +102,10 @@ TimeseriesEditChartView::TimeseriesEditChartView(TimeseriesProvider *provider, Q
     m_xAxis = new openswmmvis::plot::UtcTimeAxis(c);
     m_xAxis->setFormat(openswmmvis::core::swmmDateTimeDisplayFormat());
     c->addAxis(m_xAxis, Qt::AlignBottom);
+    m_xAxis->followPlotWidth(c); // whole labels at any width
 
     m_yAxis = new QValueAxis(c);
+    openswmmvis::plot::followRoundTicks(m_yAxis);
     c->addAxis(m_yAxis, Qt::AlignLeft);
 
     m_line->attachAxis(m_xAxis);

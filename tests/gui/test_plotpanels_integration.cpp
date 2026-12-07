@@ -7,6 +7,7 @@
  * @license   GPL-3.0-or-later
  */
 
+#include "chart_axis_labels.h"
 #include "swmmvis.h"
 #include "swmmvisprojectwindow.h"
 #include "map/mapcanvas.h"
@@ -383,6 +384,51 @@ private slots:
      * required,
      * isolated settings only, no project save or engine mutation.
      */
+    /**
+     * @brief Require whole, shown, separate time and value labels on a time series plot.
+     * The run's node depth at 1400, 900 and 640 px; labels and grabs go to the evidence folder.
+     */
+    void timeSeriesPlotLabelsAreWholeAtAnyWidth()
+    {
+        using namespace chartaxislabels;
+        QFile log(evidenceDir() + QStringLiteral("/time_series_plot_labels.txt"));
+        QVERIFY(log.open(QIODevice::WriteOnly | QIODevice::Truncate | QIODevice::Text));
+        QStringList problems;
+        for (int width : {1400, 900, 640}) {
+            SWMMModelLayer model(path("first.inp"));
+            QList<QString> warnings, errors;
+            QVERIFY(model.loadModel(warnings, errors));
+            SWMMResultsLayer output(path("run.out"), &model);
+            QVERIFY(output.openResults(warnings, errors));
+            ComparisonPlotDialog view;
+            view.resize(width, 800);
+            view.show();
+            QVERIFY(QTest::qWaitForWindowExposed(&view));
+            const int run = view.ensureRunSourceForLayer(&output);
+            QVERIFY(view.addSeries(run, ObjectRef::forNode("J"), PlotAttribute::NodeDepth) >= 0);
+            QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+            QTest::qWait(20);
+            auto *chartView = view.findChild<InteractiveChartView *>();
+            QVERIFY(chartView);
+            QChart *chart = chartView->chart();
+            for (Qt::Alignment side : {Qt::AlignBottom, Qt::AlignLeft}) {
+                const QList<Label> labels = tickLabels(chart, side);
+                const QString tag = QStringLiteral("%1 at %2 px (plot %3 px)")
+                                        .arg(side == Qt::AlignBottom ? "x" : "y")
+                                        .arg(width)
+                                        .arg(chart->plotArea().width());
+                log.write((tag + QStringLiteral(": ") + describe(labels) + '\n').toUtf8());
+                for (const QString &fault : faults(labels))
+                    problems << tag + QStringLiteral(": ") + fault;
+                if (shownTexts(labels).size() < 2)
+                    problems << tag + QStringLiteral(": fewer than 2 labels shown");
+            }
+            chartView->grab().save(evidenceDir() +
+                                   QStringLiteral("/time_series_plot_%1.png").arg(width));
+        }
+        QVERIFY2(problems.isEmpty(), qPrintable(problems.join('\n')));
+    }
+
     void timeSeriesStartsAtItsOwnClockAndKeepsLayoutChoices()
     {
         SWMMModelLayer model(path("first.inp"));

@@ -1,6 +1,7 @@
 /**
  * @file      axisnumberformat.h
- * @brief     Applies a NumberFormat to a QValueAxis, keeping General axes in step with their ticks.
+ * @brief     Applies a NumberFormat to a QValueAxis, keeping General axes in step with their ticks,
+ *            and keeps a value axis's ticks on round values.
  * @author    Caleb Buahin <caleb.buahin@gmail.com>
  * @date      2026
  * @license   GPL-3.0-or-later
@@ -36,6 +37,17 @@ namespace openswmmvis::plot
  * @param[in] format Axis number format.
  */
 void applyAxisNumberFormat(QValueAxis *axis, const NumberFormat &format);
+
+/*! \brief Put \a axis's ticks on round values from now on.
+ *
+ *  An even split of a padded or zoomed range puts ticks on values such as -2284, 10278, 22839;
+ *  this keeps the range and draws ticks at multiples of roundTickStep() of it from 0
+ *  (QValueAxis::TicksDynamic), refit as the minimum or maximum changes, before Qt Charts lays the
+ *  axis out for the new range. A General format follows the new ticks. A QCategoryAxis (and so a
+ *  UtcTimeAxis) keeps its own ticks.
+ * @param[in,out] axis Borrowed axis; null is ignored. A later call replaces the earlier one.
+ */
+void followRoundTicks(QValueAxis *axis);
 
 } // namespace openswmmvis::plot
 

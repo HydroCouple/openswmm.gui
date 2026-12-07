@@ -8,6 +8,7 @@
  */
 
 #include "plot/meshprofileplotwidget.h"
+#include "plot/numberformat.h"
 #include "ui/theme/thememanager.h"
 #include "ui/theme/themetokens.h"
 
@@ -459,11 +460,20 @@ int MeshProfilePlotWidget::leftMargin() const
         m_options ? m_options->yFormat() : NumberFormat{NumberFormatMode::Decimals, 1};
     const QFontMetricsF fm(font());
     double widest = 0.0;
-    for (int i = 0; i <= 5; ++i)
-        widest = std::max(widest, fm.horizontalAdvance(yFmt.format(
-                                      m_dataYMin + i / 5.0 * (m_dataYMax - m_dataYMin))));
+    for (double tick : yTicks())
+        widest = std::max(widest, fm.horizontalAdvance(yFmt.format(tick)));
     // The rotated title is centered at x = 14 and 16 px tall; the labels end 4 px before the axis.
     return std::max(kMarginLeft, kYTitleBand + qCeil(widest) + 4);
+}
+
+QList<double> MeshProfilePlotWidget::yTicks() const
+{
+    return openswmmvis::plot::roundTicks(m_dataYMin, m_dataYMax);
+}
+
+QList<double> MeshProfilePlotWidget::xTicks() const
+{
+    return openswmmvis::plot::roundTicks(m_dataXMin, m_dataXMax);
 }
 
 QRectF MeshProfilePlotWidget::plotRect() const
@@ -812,10 +822,12 @@ void MeshProfilePlotWidget::paintBackgroundAndAxes(QPainter &p) const
     QPen gridPen(plotTheme().plotGrid);
     gridPen.setWidthF(1.0);
     p.setPen(gridPen);
-    for (int i = 1; i < 5; ++i) {
-        const double y = r.top() + r.height() * (i / 5.0);
-        p.drawLine(QPointF(r.left(), y), QPointF(r.right(), y));
-    }
+    const QList<double> ticksY = yTicks();
+    const auto yAt = [&](double v) {
+        return r.bottom() - r.height() * (v - m_dataYMin) / (m_dataYMax - m_dataYMin);
+    };
+    for (double v : ticksY)
+        p.drawLine(QPointF(r.left(), yAt(v)), QPointF(r.right(), yAt(v)));
 
     QPen axisPen(plotTheme().plotAxis);
     axisPen.setWidthF(1.2);
@@ -833,20 +845,23 @@ void MeshProfilePlotWidget::paintBackgroundAndAxes(QPainter &p) const
         m_options ? m_options->xFormat() : NumberFormat{NumberFormatMode::Decimals, 0};
     QFontMetricsF fm(p.font());
     p.setPen(plotTheme().plotAxis);
-    for (int i = 0; i <= 5; ++i) {
-        const double frac = i / 5.0;
-        const double y = r.bottom() - r.height() * frac;
-        const double val = m_dataYMin + frac * (m_dataYMax - m_dataYMin);
+    for (double v : ticksY) {
+        const double y = yAt(v);
         p.drawText(QRectF(0, y - 8, r.left() - 4, 16), Qt::AlignRight | Qt::AlignVCenter,
-                   yFmt.format(val));
+                   yFmt.format(v));
         p.drawLine(QPointF(r.left() - 3, y), QPointF(r.left(), y));
     }
-    for (int i = 0; i <= 6; ++i) {
-        const double frac = i / 6.0;
-        const double x = r.left() + r.width() * frac;
-        const double val = m_dataXMin + frac * (m_dataXMax - m_dataXMin);
-        p.drawText(QRectF(x - 30, r.bottom() + 2, 60, 16), Qt::AlignHCenter | Qt::AlignTop,
-                   xFmt.format(val));
+    // A label that would touch the previous one is left out.
+    double lastRight = -std::numeric_limits<double>::infinity();
+    for (double val : xTicks()) {
+        const double x = r.left() + r.width() * (val - m_dataXMin) / (m_dataXMax - m_dataXMin);
+        const QString s = xFmt.format(val);
+        const double w = fm.horizontalAdvance(s);
+        if (x - w / 2.0 < lastRight + 6.0)
+            continue;
+        lastRight = x + w / 2.0;
+        p.drawText(QRectF(x - w / 2.0 - 1.0, r.bottom() + 2, w + 2.0, 16),
+                   Qt::AlignHCenter | Qt::AlignTop, s);
         p.drawLine(QPointF(x, r.bottom()), QPointF(x, r.bottom() + 3));
     }
 

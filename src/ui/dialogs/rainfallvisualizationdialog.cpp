@@ -13,6 +13,7 @@
 
 #include "core/swmmdatetimeformat.h"
 #include "layers/swmmmodellayer.h"
+#include "plot/axisnumberformat.h"
 #include "plot/seriesacceleration.h"
 #include "plot/seriesstyle.h"
 #include "ui/dialogs/dialoglayoutpersistence.h"
@@ -38,7 +39,9 @@
 #include <QSignalBlocker>
 #include <QSplitter>
 #include <QTableWidget>
+#include <QFontMetricsF>
 #include <QTabWidget>
+#include <QtMath>
 #include <QTimer>
 #include <QToolBar>
 #include <QVBoxLayout>
@@ -251,6 +254,8 @@ void RainfallVisualizationDialog::buildUi_()
         m_overlay.axisY = new QValueAxis(m_overlay.chart);
         m_overlay.chart->addAxis(m_overlay.axisX, Qt::AlignBottom);
         m_overlay.chart->addAxis(m_overlay.axisY, Qt::AlignLeft);
+        m_overlay.axisX->followPlotWidth(m_overlay.chart); // whole labels at any width
+        openswmmvis::plot::followRoundTicks(m_overlay.axisY);
         m_overlay.view = new InteractiveChartView(m_overlay.chart, m_tabs);
         m_overlay.fmt = new ChartAxisFormatController(m_overlay.chart, this);
         m_tabs->addTab(m_overlay.view, tr("Overlay"));
@@ -454,6 +459,8 @@ void RainfallVisualizationDialog::rebuildCharts_()
         p.axisY->setTitleText(basisAxisTitle_());
         p.chart->addAxis(p.axisX, Qt::AlignBottom);
         p.chart->addAxis(p.axisY, Qt::AlignLeft);
+        p.axisX->followPlotWidth(p.chart); // whole labels at any width
+        openswmmvis::plot::followRoundTicks(p.axisY);
 
         const auto pts = RainfallSeriesModel::buildStepSeries(g, b);
         auto *s = new QLineSeries(p.chart);
@@ -475,9 +482,19 @@ void RainfallVisualizationDialog::rebuildCharts_()
 
         p.view = new InteractiveChartView(p.chart, m_panelsHost);
         p.view->setMinimumHeight(150);
+        // Qt cuts a rotated y title to the plot height and each y label to its share of it:
+        // a panel is at least its chrome plus its y title or three y labels, whichever is taller.
+        connect(p.chart, &QChart::plotAreaChanged, p.view,
+                [view = p.view, axis = p.axisY](const QRectF &plot) {
+                    const double title =
+                        QFontMetricsF(axis->titleFont()).horizontalAdvance(axis->titleText()) + 8.0;
+                    const double labels = 3.0 * (QFontMetricsF(axis->labelsFont()).height() + 8.0);
+                    const int chrome = view->height() - qFloor(plot.height());
+                    view->setMinimumHeight(std::max(150, chrome + qCeil(std::max(title, labels))));
+                });
         p.fmt = new ChartAxisFormatController(p.chart, p.view);
         // Equal stretch: N panels split the whole viewport height; the
-        // 150 px minimum keeps many-gage layouts scrollable instead of
+        // minimum keeps many-gage layouts scrollable instead of
         // squashed (the scroll area's widgetResizable handles both cases).
         hostLayout->addWidget(p.view, /*stretch=*/1);
 

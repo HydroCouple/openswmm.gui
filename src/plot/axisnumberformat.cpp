@@ -21,6 +21,8 @@ namespace
 {
 /// objectName of the child that carries a General axis's follow-up connections.
 constexpr auto kFollowerName = "openswmmvisAxisNumberFormat";
+/// objectName of the child that carries followRoundTicks()'s connection.
+constexpr auto kRoundTicksName = "openswmmvisAxisRoundTicks";
 } // namespace
 
 QList<double> axisTickValues(const QValueAxis *axis)
@@ -70,6 +72,29 @@ void applyAxisNumberFormat(QValueAxis *axis, const NumberFormat &format)
     QObject::connect(axis, &QValueAxis::tickIntervalChanged, follower, update);
     QObject::connect(axis, &QValueAxis::tickAnchorChanged, follower, update);
     QObject::connect(axis, &QValueAxis::tickTypeChanged, follower, update);
+    update();
+}
+
+void followRoundTicks(QValueAxis *axis)
+{
+    if (!axis || qobject_cast<QCategoryAxis *>(axis))
+        return;
+    delete axis->findChild<QObject *>(QLatin1String(kRoundTicksName), Qt::FindDirectChildrenOnly);
+    auto *follower = new QObject(axis);
+    follower->setObjectName(QLatin1String(kRoundTicksName));
+    const auto update = [axis] {
+        const double step = roundTickStep(axis->max() - axis->min());
+        if (!(step > 0.0))
+            return;
+        axis->setTickAnchor(0.0);
+        axis->setTickInterval(step);
+        axis->setTickType(QValueAxis::TicksDynamic);
+    };
+    // Qt Charts lays the axis out on a private range signal, emitted after minChanged/maxChanged
+    // but before the public rangeChanged: a step still sized for the old range there makes one
+    // label per step (millions when one sample grows to two).
+    QObject::connect(axis, &QValueAxis::minChanged, follower, update);
+    QObject::connect(axis, &QValueAxis::maxChanged, follower, update);
     update();
 }
 

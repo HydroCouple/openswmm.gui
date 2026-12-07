@@ -9,6 +9,7 @@
  */
 
 #include "plot/profileplotwidget.h"
+#include "plot/numberformat.h"
 #include "ui/theme/thememanager.h"
 #include "ui/theme/themetokens.h"
 
@@ -1241,11 +1242,19 @@ int ProfilePlotWidget::leftMarginFor(double yMin, double yMax) const
         m_options ? m_options->yFormat() : NumberFormat{NumberFormatMode::Decimals, 1};
     const QFontMetricsF fm(font());
     double widest = 0.0;
-    for (int i = 0; i <= 5; ++i)
-        widest =
-            std::max(widest, fm.horizontalAdvance(yFmt.format(yMin + i / 5.0 * (yMax - yMin))));
+    for (double tick : openswmmvis::plot::roundTicks(yMin, yMax))
+        widest = std::max(widest, fm.horizontalAdvance(yFmt.format(tick)));
     // The rotated title is centered at x = 14 and 16 px tall; the labels end 4 px before the axis.
     return std::max(kMarginLeft, kYTitleBand + qCeil(widest) + 4);
+}
+QList<double> ProfilePlotWidget::yTicks() const
+{
+    return openswmmvis::plot::roundTicks(m_dataYMin, m_dataYMax);
+}
+QList<double> ProfilePlotWidget::xTicks() const
+{
+    return openswmmvis::plot::roundTicks(virtualToRealChainage(m_dataXMin),
+                                         virtualToRealChainage(m_dataXMax));
 }
 int ProfilePlotWidget::chartRightMarginPx()
 {
@@ -2262,14 +2271,16 @@ void ProfilePlotWidget::paintBackgroundAndAxes(QPainter &p) const
     // Plot-area background + frame.
     p.fillRect(r, Qt::white);
 
-    // Light horizontal grid lines (5 divisions).
+    // Light horizontal grid lines at the y ticks.
     QPen gridPen(plotTheme().plotGrid);
     gridPen.setWidthF(1.0);
     p.setPen(gridPen);
-    for (int i = 1; i < 5; ++i) {
-        const double y = r.top() + r.height() * (i / 5.0);
-        p.drawLine(QPointF(r.left(), y), QPointF(r.right(), y));
-    }
+    const QList<double> ticksY = yTicks();
+    const auto yAt = [&](double v) {
+        return r.bottom() - r.height() * (v - m_dataYMin) / (m_dataYMax - m_dataYMin);
+    };
+    for (double v : ticksY)
+        p.drawLine(QPointF(r.left(), yAt(v)), QPointF(r.right(), yAt(v)));
 
     // Frame.
     QPen axisPen(plotTheme().plotAxis);
@@ -2277,7 +2288,7 @@ void ProfilePlotWidget::paintBackgroundAndAxes(QPainter &p) const
     p.setPen(axisPen);
     p.drawRect(r);
 
-    // Y tick labels (5 divisions).
+    // Y tick labels at round elevations.
     // Axis number format comes from the plot options (which inherit the
     // global Preferences default); fall back to the legacy precision when
     // no options object is attached.
@@ -2289,26 +2300,27 @@ void ProfilePlotWidget::paintBackgroundAndAxes(QPainter &p) const
         m_options ? m_options->xFormat() : NumberFormat{NumberFormatMode::Decimals, 0};
     QFontMetricsF fm(p.font());
     p.setPen(plotTheme().plotAxis);
-    for (int i = 0; i <= 5; ++i) {
-        const double frac = i / 5.0;
-        const double y = r.bottom() - r.height() * frac;
-        const double val = m_dataYMin + frac * (m_dataYMax - m_dataYMin);
-        const QString s = yFmt.format(val);
-        p.drawText(QRectF(0, y - 8, r.left() - 4, 16), Qt::AlignRight | Qt::AlignVCenter, s);
+    for (double v : ticksY) {
+        const double y = yAt(v);
+        p.drawText(QRectF(0, y - 8, r.left() - 4, 16), Qt::AlignRight | Qt::AlignVCenter,
+                   yFmt.format(v));
         p.drawLine(QPointF(r.left() - 3, y), QPointF(r.left(), y));
     }
 
-    // X tick labels (6 divisions).  Tick positions live in *virtual* x
-    // (so they're evenly spaced on the plot), but labels show the real
-    // chainage at each position so the distance axis stays accurate when
-    // zero-length links open a visual gap.
-    for (int i = 0; i <= 6; ++i) {
-        const double frac = i / 6.0;
-        const double x = r.left() + r.width() * frac;
-        const double vx = m_dataXMin + frac * (m_dataXMax - m_dataXMin);
-        const double val = virtualToRealChainage(vx);
+    // X tick labels at round real chainages, drawn where each falls on the virtual x axis (a
+    // zero-length link opens a visual gap); a label that would touch the previous one is left
+    // out.
+    double lastRight = -std::numeric_limits<double>::infinity();
+    for (double val : xTicks()) {
+        const double x = r.left() + r.width() * (realChainageToVirtualX(val) - m_dataXMin) /
+                                        (m_dataXMax - m_dataXMin);
         const QString s = xFmt.format(val);
-        p.drawText(QRectF(x - 30, r.bottom() + 2, 60, 16), Qt::AlignHCenter | Qt::AlignTop, s);
+        const double w = fm.horizontalAdvance(s);
+        if (x - w / 2.0 < lastRight + 6.0)
+            continue;
+        lastRight = x + w / 2.0;
+        p.drawText(QRectF(x - w / 2.0 - 1.0, r.bottom() + 2, w + 2.0, 16),
+                   Qt::AlignHCenter | Qt::AlignTop, s);
         p.drawLine(QPointF(x, r.bottom()), QPointF(x, r.bottom() + 3));
     }
 

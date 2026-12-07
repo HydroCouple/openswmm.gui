@@ -38,6 +38,7 @@
 #include <QDoubleSpinBox>
 #include <QFileDialog>
 #include <QFileInfo>
+#include <QFontMetricsF>
 #include <QFrame>
 #include <QHBoxLayout>
 #include <QHeaderView>
@@ -436,12 +437,19 @@ void PatternEditorDialog::buildUi_()
         m_xAxis = new QCategoryAxis(m_chart);
         m_xAxis->setLabelsPosition(QCategoryAxis::AxisLabelsPositionOnValue);
         m_chart->addAxis(m_xAxis, Qt::AlignBottom);
+        // Qt Charts would cut each label to its equal share of the axis (width / (labels + 1),
+        // Qt 6.9 horizontalaxis.cpp), far less than the room between them; relabelXAxis_()
+        // keeps whole labels apart instead, for the plot width and zoom.
+        m_xAxis->setTruncateLabels(false);
+        connect(m_chart, &QChart::plotAreaChanged, this, [this] { relabelXAxis_(); });
+        connect(m_xAxis, &QValueAxis::rangeChanged, this, [this] { relabelXAxis_(); });
         m_lineSeries->attachAxis(m_xAxis);
         m_scatterSeries->attachAxis(m_xAxis);
 
         m_yAxis = new QValueAxis(m_chart);
         openswmmvis::plot::applyAxisNumberFormat(m_yAxis,
                                                  PreferencesManager::instance()->plotYAxisFormat());
+        openswmmvis::plot::followRoundTicks(m_yAxis);
         m_yAxis->setTitleText(tr("Factor"));
         m_chart->addAxis(m_yAxis, Qt::AlignLeft);
         m_lineSeries->attachAxis(m_yAxis);
@@ -838,10 +846,8 @@ void PatternEditorDialog::refreshChart_()
 
     m_lineSeries->clear();
     m_scatterSeries->clear();
-    // QCategoryAxis has no clear(); rebuild by removing each existing label.
-    const QStringList prevLabels = m_xAxis->categoriesLabels();
-    for (const QString &lbl : prevLabels)
-        m_xAxis->remove(lbl);
+    m_xLabelStep = 0; // rebuild the labels
+    relabelXAxis_();
 
     if (!m_edited || m_edited->factorCount() == 0) {
         m_xAxis->setRange(0.0, 1.0);
@@ -876,12 +882,60 @@ void PatternEditorDialog::refreshChart_()
     }
     m_scatterSeries->setVisible(m_markersOn);
 
-    // Categorical x labels — Jan, Sun, 00:00 etc. — anchored at slot centers.
-    for (int i = 0; i < n; ++i) {
-        m_xAxis->append(PatternProvider::rowLabel(m_edited->type(), i), i + 0.5);
-    }
     m_xAxis->setRange(0.0, double(n));
     m_yAxis->setRange(0.0, std::max(1.0, maxV * 1.1));
+}
+
+void PatternEditorDialog::relabelXAxis_()
+{
+    if (!m_xAxis || !m_chart)
+        return;
+    const int n = m_edited ? m_edited->factorCount() : 0;
+    const bool hours = m_edited && (m_edited->type() == PatternType::Hourly ||
+                                    m_edited->type() == PatternType::Weekend);
+    // Hour boundaries k apart (00:00..24:00), or the names of every k-th slot.
+    const auto labelsFor = [n, hours, this](int k) {
+        QList<std::pair<QString, double>> out;
+        if (hours) {
+            for (int h = 0; h <= n; h += k)
+                out.append({QStringLiteral("%1:00").arg(h, 2, 10, QLatin1Char('0')), double(h)});
+        } else {
+            for (int i = 0; i < n; i += k)
+                out.append({PatternProvider::rowLabel(m_edited->type(), i), i + 0.5});
+        }
+        return out;
+    };
+    // Labels k slots apart sit plotWidth * k / span px apart: take the smallest step at which
+    // the widest label and 8 px (Qt's 4 px label padding each side) fit, at the current zoom.
+    const QFontMetricsF metrics(m_xAxis->labelsFont());
+    const double pxPerSlot =
+        m_chart->plotArea().width() / std::max(1e-9, m_xAxis->max() - m_xAxis->min());
+    int step = 12;
+    for (int k : {1, 2, 3, 4, 6, 12}) {
+        double widest = 0.0;
+        for (const auto &label : labelsFor(k))
+            widest = std::max(widest, metrics.horizontalAdvance(label.first));
+        if (widest + 8.0 <= pxPerSlot * k) {
+            step = k;
+            break;
+        }
+    }
+    if (n > 0 && step == m_xLabelStep && n == m_xLabelSlots)
+        return;
+    m_xLabelStep = step;
+    m_xLabelSlots = n;
+
+    // QCategoryAxis has no clear(); rebuild by removing each existing label.
+    const QStringList prevLabels = m_xAxis->categoriesLabels();
+    for (const QString &lbl : prevLabels)
+        m_xAxis->remove(lbl);
+    if (n == 0)
+        return;
+    // A category is labeled at its end, so the first category starts before the range for the
+    // 00:00 label to sit on the left edge.
+    m_xAxis->setStartValue(hours ? -1.0 : 0.0);
+    for (const auto &label : labelsFor(step))
+        m_xAxis->append(label.first, label.second);
 }
 
 void PatternEditorDialog::updateStatusBar_()

@@ -15,6 +15,7 @@
  * @copyright Copyright (c) 2026 Caleb Buahin. All rights reserved.
  */
 
+#include "chart_axis_labels.h"
 #include "plot/utctimeaxis.h"
 
 #include <QChart>
@@ -267,23 +268,61 @@ private slots:
     }
 
     // Tutorial bug report (2026-10-17): comparison plots lost their time
-    // labels on narrow charts. The tick count now follows the pixel width.
+    // labels on narrow charts; a fixed or estimated tick count still cut them (2026-12-06).
     /**
-     *
-     * @brief Require tick-count fitting to select 3/2/8 ticks at logical widths 420/100/5000
-     * pixels.
-     *
+     * @brief Require a followed chart's labels whole, on round instants, inside the chart.
+     * A 12-hour, 10-day and 3-year range at 1000, 500 and 300 px: every label shown, none cut
+     * or overlapping, at least two at each width, each tick a multiple of a round step.
      */
-    void tickCountFollowsWidth()
+    void followedChartLabelsRoundInstantsWhole()
     {
-        openswmmvis::plot::UtcTimeAxis axis;
-        axis.setFormat(QStringLiteral("yyyy-MM-dd HH:mm")); // 16 chars ≈ 136 px
-        axis.fitTickCountToWidth(420);
-        QCOMPARE(axis.tickCount(), 3);
-        axis.fitTickCountToWidth(100);
-        QCOMPARE(axis.tickCount(), 2);
-        axis.fitTickCountToWidth(5000);
-        QCOMPARE(axis.tickCount(), 8);
+        using namespace chartaxislabels;
+        QStringList problems;
+        const QList<std::pair<QDateTime, QDateTime>> ranges{
+            {utc(2026, 1, 1, 0), utc(2026, 1, 1, 12)},
+            {utc(2026, 1, 1, 0), utc(2026, 1, 11, 0)},
+            {utc(2025, 3, 7, 5), utc(2028, 2, 1, 0)}};
+        for (const auto &range : ranges) {
+            for (int width : {1000, 500, 300}) {
+                QChart *chart = new QChart;
+                auto *series = new QLineSeries;
+                series->append(range.first.toMSecsSinceEpoch(), 0.0);
+                series->append(range.second.toMSecsSinceEpoch(), 1.0);
+                chart->addSeries(series);
+                auto *ax = new UtcTimeAxis;
+                ax->setFormat(QStringLiteral("MM/dd/yyyy HH:mm"));
+                chart->addAxis(ax, Qt::AlignBottom);
+                auto *y = new QValueAxis;
+                chart->addAxis(y, Qt::AlignLeft);
+                series->attachAxis(ax);
+                series->attachAxis(y);
+                ax->followPlotWidth(chart);
+                ax->setRange(range.first, range.second);
+                QChartView view(chart);
+                view.resize(width, 300);
+                view.show();
+                QVERIFY(QTest::qWaitForWindowExposed(&view));
+                QCoreApplication::processEvents();
+                const QList<Label> labels = tickLabels(chart, Qt::AlignBottom);
+                const QString tag =
+                    QStringLiteral("%1 .. %2 at %3 px: %4")
+                        .arg(range.first.toString(Qt::ISODate), range.second.toString(Qt::ISODate))
+                        .arg(width)
+                        .arg(describe(labels));
+                for (const QString &fault : faults(labels))
+                    problems << tag + QStringLiteral(" -> ") + fault;
+                if (shownTexts(labels).size() < 2)
+                    problems << tag + QStringLiteral(" -> fewer than 2 labels");
+                for (const QString &label : ax->categoriesLabels()) {
+                    const QDateTime at =
+                        QDateTime::fromMSecsSinceEpoch(qint64(ax->endValue(label)), Qt::UTC);
+                    if (at.time().second() != 0 || at.time().minute() % 5 != 0)
+                        problems << tag + QStringLiteral(" -> %1 is no round instant").arg(label);
+                }
+                qDebug().noquote() << tag;
+            }
+        }
+        QVERIFY2(problems.isEmpty(), qPrintable(problems.join('\n')));
     }
 
     /**

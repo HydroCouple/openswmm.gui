@@ -26,6 +26,7 @@
 
 #include "core/unitsystem.h"
 #include "curve/curveprovider.h"
+#include "chart_axis_labels.h"
 #include "curve/curveregistry.h"
 #include "dialog_a11y_checks.h"
 #include "ui/dialogs/curveeditordialog.h"
@@ -44,6 +45,7 @@
 #include <QComboBox>
 #include <QAction>
 #include <QClipboard>
+#include <QFile>
 #include <QFont>
 #include <QGuiApplication>
 #include <QLocale>
@@ -131,6 +133,66 @@ class TestCurveEditorDialog : public QObject
     Q_OBJECT
 
 private slots:
+    /**
+     * @brief Require whole, shown, separate axis labels for every curve type.
+     * Representative ranges per type (storage areas in the tens of thousands, tidal hours 0..23,
+     * normalized shapes) at the dialog's 960 px and at 700 px; labels go to the evidence folder.
+     */
+    void axisLabelsAreWholeForEveryCurveType()
+    {
+        using namespace chartaxislabels;
+        const FreshSettings settings;
+        struct Case {
+            CurveType type;
+            double xMax, yMin, yMax;
+        };
+        const QList<Case> cases{
+            {CurveType::Storage, 12.5, 0.0, 45678.9}, {CurveType::Diversion, 150.0, 0.0, 60.0},
+            {CurveType::Rating, 8.3, 0.0, 250.0},     {CurveType::Shape, 1.0, 0.0, 1.2},
+            {CurveType::Control, 10.0, 0.0, 1.0},     {CurveType::Tidal, 23.0, 1.2, 5.7},
+            {CurveType::Pump1, 5000.0, 0.0, 12.0},    {CurveType::Pump2, 10.0, 0.0, 3.75},
+            {CurveType::Pump5, 10.0, 0.0, 3.75}};
+        QFile log(evidenceDir() + QStringLiteral("/curve_editor_labels.txt"));
+        QVERIFY(log.open(QIODevice::WriteOnly | QIODevice::Truncate | QIODevice::Text));
+        QStringList problems;
+        for (const Case &c : cases) {
+            for (int width : {960, 700}) {
+                CurveRegistry reg;
+                auto *curve = reg.create(QStringLiteral("CV"), c.type);
+                QVERIFY(curve);
+                QVector<CurvePoint> points;
+                for (int i = 0; i <= 4; ++i)
+                    points.append({c.xMax * i / 4.0, c.yMin + (c.yMax - c.yMin) * i / 4.0});
+                QVERIFY(curve->setAllPoints(points));
+                QUndoStack stack;
+                CurveEditorDialog dlg(&reg, &stack);
+                dlg.openForCurve(QStringLiteral("CV"));
+                dlg.resize(width, 560);
+                dlg.show();
+                QVERIFY(QTest::qWaitForWindowExposed(&dlg));
+                QCoreApplication::processEvents();
+                QChart *chart = dlg.chartView()->chart();
+                for (Qt::Alignment side : {Qt::AlignBottom, Qt::AlignLeft}) {
+                    const QList<Label> labels = tickLabels(chart, side);
+                    const QString tag = QStringLiteral("type %1 %2 at %3 px (plot %4 x %5)")
+                                            .arg(int(c.type))
+                                            .arg(side == Qt::AlignBottom ? "x" : "y")
+                                            .arg(width)
+                                            .arg(chart->plotArea().width())
+                                            .arg(chart->plotArea().height());
+                    log.write((tag + QStringLiteral(": ") + describe(labels) + '\n').toUtf8());
+                    for (const QString &fault : faults(labels))
+                        problems << tag + QStringLiteral(": ") + fault;
+                    if (shownTexts(labels).size() < 2)
+                        problems << tag + QStringLiteral(": fewer than 2 labels shown");
+                }
+                if (width == 700)
+                    dlg.chartView()->grab().save(
+                        evidenceDir() + QStringLiteral("/curve_editor_%1.png").arg(int(c.type)));
+            }
+        }
+        QVERIFY2(problems.isEmpty(), qPrintable(problems.join('\n')));
+    }
 
     /**
      *

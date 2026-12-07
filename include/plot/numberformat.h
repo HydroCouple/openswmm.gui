@@ -119,6 +119,23 @@ struct NumberFormat {
  */
 [[nodiscard]] QString axisLabelSpec(const NumberFormat &format, const QList<double> &ticks);
 
+/*! \brief A round tick step for an axis spanning \a span: the smallest 1, 2, 2.5 or 5 x 10^n that
+ *  splits it into at most \a maxIntervals steps.
+ * @param[in] span Axis max - min; zero, negative or nonfinite gives 0.
+ * @param[in] maxIntervals Most steps across the span, at least 1.
+ * @return The step, or 0 for an empty span.
+ */
+[[nodiscard]] double roundTickStep(double span, int maxIntervals = 6);
+
+/*! \brief Round tick values in [\a lo, \a hi]: the multiples of roundTickStep(hi - lo).
+ * @param[in] lo Low end of the axis.
+ * @param[in] hi High end of the axis.
+ * @param[in] maxIntervals Most steps across the span, at least 1.
+ * @return Ascending ticks, without float noise (0.3, not 0.30000000000000004); empty when the
+ *         range is empty or not finite.
+ */
+[[nodiscard]] QList<double> roundTicks(double lo, double hi, int maxIntervals = 6);
+
 } // namespace openswmmvis::plot
 
 #endif // OPENSWMMVIS_PLOT_NUMBERFORMAT_H

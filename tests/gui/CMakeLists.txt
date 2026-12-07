@@ -5511,3 +5511,12 @@ add_swmmvis_gui_test(test_dataobject_reference_follow
     ${SWMMVIS_TEST_EXTRA_SOURCES}
 )
 swmmvis_link_full_app_deps(test_dataobject_reference_follow)
+
+# Axis label checks (tests/gui/chart_axis_labels.h) write each chart's tick labels and a grab
+# here for review.
+foreach(_axis_label_test test_pattern_editor_dialog test_timeseries_edit_chart_view
+        test_rainfallvisualizationdialog test_plotpanels_integration test_utctimeaxis
+        test_curve_editor_dialog)
+    target_compile_definitions(${_axis_label_test} PRIVATE
+        AXIS_FORMATS_TEST_OUTPUT="${CMAKE_SOURCE_DIR}/tests/output/axis_formats_2026-12-06")
+endforeach()

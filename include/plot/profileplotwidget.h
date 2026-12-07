@@ -374,6 +374,17 @@ public:
      */
     [[nodiscard]] int leftMarginFor(double yMin, double yMax) const;
     /**
+     * @brief The y ticks: round elevations inside the visible range (plot::roundTicks()).
+     * @return Ascending values; empty for an empty range.
+     */
+    [[nodiscard]] QList<double> yTicks() const;
+    /**
+     * @brief The x ticks: round real chainages inside the visible range (plot::roundTicks()),
+     * drawn where each falls on the virtual x axis.
+     * @return Ascending values; empty for an empty range.
+     */
+    [[nodiscard]] QList<double> xTicks() const;
+    /**
      * @return Shared fixed right gutter, 16 logical pixels.
      */
     [[nodiscard]] static int chartRightMarginPx();

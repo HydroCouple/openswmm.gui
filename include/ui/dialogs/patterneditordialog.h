@@ -530,6 +530,15 @@ private:
      * negative values rather than deriving a negative minimum. Existing ranges are replaced.
      */
     void refreshChart_();
+    /**
+     * @brief Label the x axis with every k-th slot, k the smallest of 1, 2, 3, 4, 6, 12 at which
+     * the widest label and 8 px fit between neighbors at the current plot width and zoom.
+     * Hourly and weekend patterns label hour boundaries 00:00..24:00 (slot i spans i:00 to
+     * i+1:00); monthly and daily patterns label slot centers with month and weekday names.
+     * Rebuilds only when the step or the slot count changes (called on plot area and x range
+     * changes).
+     */
+    void relabelXAxis_();
 
     // ── Drafts (Apply / Revert) ─────────────────────────────────────────────
     /*! One pattern opened here: the model's provider, the copy the editor
@@ -602,6 +611,8 @@ private:
     QLineSeries *m_lineSeries = nullptr;            ///< Step-line (or smooth) factor preview.
     QScatterSeries *m_scatterSeries = nullptr;      ///< Slot-center markers.
     QCategoryAxis *m_xAxis = nullptr;               ///< Categorical labels (Jan, Sun, 00:00 …).
+    int m_xLabelSlots = 0;                          ///< Slot count the x labels were built for.
+    int m_xLabelStep = 0;                           ///< Every k-th slot labeled; 0 = none built.
     QValueAxis *m_yAxis = nullptr;
 
     bool m_smoothPreview = false; ///< false = step-line; persisted.

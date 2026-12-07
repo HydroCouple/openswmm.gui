@@ -13,6 +13,7 @@
  * @license   GPL-3.0-or-later
  */
 
+#include "chart_axis_labels.h"
 #include "dialog_a11y_checks.h"
 #include "layers/swmmmodellayer.h"
 #include "plot/rainfallseriesmodel.h"
@@ -28,6 +29,10 @@
 #include <QDialogButtonBox>
 #include "plot/utctimeaxis.h"
 #include <QDir>
+#include <QFile>
+#include <QFontMetricsF>
+#include <QGraphicsView>
+#include <QTabWidget>
 #include <QLineSeries>
 #include <QObject>
 #include <QPushButton>
@@ -301,6 +306,64 @@ private slots:
                 prev = pt.y();
             }
         }
+    }
+
+    /**
+     * @brief Require whole, shown, separate time labels on the overlay and every gage panel.
+     * At the dialog's own 1100 px and at 760 px; labels and grabs go to the evidence folder.
+     */
+    void timeLabelsAreWholeOnEveryChart()
+    {
+        using namespace chartaxislabels;
+        QFile log(evidenceDir() + QStringLiteral("/rainfall_x_labels.txt"));
+        QVERIFY(log.open(QIODevice::WriteOnly | QIODevice::Truncate | QIODevice::Text));
+        QStringList problems;
+        for (int width : {1100, 760}) {
+            auto layer = openLayer(QStringLiteral("gage_assignment_files.inp"));
+            QVERIFY(layer);
+            RainfallVisualizationDialog dlg(layer.get());
+            dlg.resize(width, 720);
+            dlg.show();
+            QVERIFY(QTest::qWaitForWindowExposed(&dlg));
+            checkAllGages(dlg);
+            auto *tabs = dlg.findChild<QTabWidget *>(QStringLiteral("views"));
+            QVERIFY(tabs);
+            for (int tab = 0; tab < tabs->count(); ++tab) {
+                tabs->setCurrentIndex(tab);
+                QTest::qWait(20);
+                const QVector<QChart *> charts =
+                    tab == 0 ? QVector<QChart *>{dlg.overlayChart()} : dlg.panelCharts();
+                for (int c = 0; c < charts.size(); ++c) {
+                    const QRectF plot = charts[c]->plotArea();
+                    const QString tag = QStringLiteral("%1 chart %2 at %3 px (plot %4 x %5 px)")
+                                            .arg(tabs->tabText(tab))
+                                            .arg(c)
+                                            .arg(width)
+                                            .arg(plot.width())
+                                            .arg(plot.height());
+                    for (Qt::Alignment side : {Qt::AlignBottom, Qt::AlignLeft}) {
+                        const QList<Label> labels = tickLabels(charts[c], side);
+                        const QString axis = side == Qt::AlignBottom ? "x" : "y";
+                        log.write(
+                            (tag + QStringLiteral(": %1 ").arg(axis) + describe(labels) + '\n')
+                                .toUtf8());
+                        for (const QString &fault : faults(labels))
+                            problems << tag + QStringLiteral(": %1 ").arg(axis) + fault;
+                        if (shownTexts(labels).size() < 2)
+                            problems << tag + QStringLiteral(": fewer than 2 %1 labels").arg(axis);
+                    }
+                    // The y title reads whole (Qt cuts a rotated title to the plot height).
+                    const QString title = charts[c]->axes(Qt::Vertical).first()->titleText();
+                    if (QFontMetricsF(charts[c]->axes(Qt::Vertical).first()->titleFont())
+                            .horizontalAdvance(title) > plot.height())
+                        problems << tag + QStringLiteral(": y title \"%1\" taller than the plot")
+                                              .arg(title);
+                }
+                tabs->currentWidget()->grab().save(
+                    evidenceDir() + QStringLiteral("/rainfall_tab%1_%2.png").arg(tab).arg(width));
+            }
+        }
+        QVERIFY2(problems.isEmpty(), qPrintable(problems.join('\n')));
     }
 
     /** @brief Verify nudging one gage panel time range by five minutes at each edge synchronizes every panel axis. */

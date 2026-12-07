@@ -147,6 +147,31 @@ QString axisLabelSpec(const NumberFormat &format, const QList<double> &ticks)
     return QStringLiteral("%.") + QString::number(decimals) + QLatin1Char('f');
 }
 
+double roundTickStep(double span, int maxIntervals)
+{
+    if (!std::isfinite(span) || span <= 0.0)
+        return 0.0;
+    const double least = span / std::max(1, maxIntervals);
+    const double magnitude = std::pow(10.0, std::floor(std::log10(least)));
+    for (double m : {1.0, 2.0, 2.5, 5.0, 10.0})
+        if (m * magnitude >= least * (1.0 - 1e-12))
+            return m * magnitude;
+    return 10.0 * magnitude;
+}
+
+QList<double> roundTicks(double lo, double hi, int maxIntervals)
+{
+    QList<double> ticks;
+    const double step = roundTickStep(hi - lo, maxIntervals);
+    if (!(step > 0.0) || !std::isfinite(lo))
+        return ticks;
+    for (double k = std::ceil(lo / step - 1e-9); k * step <= hi + 1e-9 * step; k += 1.0) {
+        // Print-and-parse drops the float noise of k * step.
+        ticks.append(QString::number(k * step, 'g', 15).toDouble());
+    }
+    return ticks;
+}
+
 NumberFormat numberFormatForLegacyPreset(int preset)
 {
     struct Legacy {

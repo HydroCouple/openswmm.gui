@@ -10,11 +10,15 @@
 
 #include <gtest/gtest.h>
 
+#include <limits>
+
 #include "plot/numberformat.h"
 
 #include <QLocale>
 
 using openswmmvis::plot::axisLabelSpec;
+using openswmmvis::plot::roundTickStep;
+using openswmmvis::plot::roundTicks;
 using openswmmvis::plot::NumberFormat;
 using openswmmvis::plot::NumberFormatMode;
 using openswmmvis::plot::kDefaultFormatSpec;
@@ -333,4 +337,43 @@ TEST(NumberFormat, GeneralAxisSpecShowsJustEnoughDigits)
     EXPECT_EQ(axisLabelSpec(custom, evenTicks(4.905988, 5)).toStdString(), "%.1f m");
     EXPECT_EQ(axisLabelSpec(general, {}).toStdString(), "%g");
     EXPECT_EQ(axisLabelSpec(general, {1.0, 1.0}).toStdString(), "%g");
+}
+
+/**
+ * @brief Require round tick steps (1, 2, 2.5 or 5 x 10^n) giving at most six steps per span.
+ * The curve editor's padded storage range -0.625..13.125 and area -2284..47963 and the pattern
+ * editor's zoomed factor range -0.34..1.61 read on round values; empty spans give no step.
+ */
+TEST(NumberFormat, RoundTickStepSplitsASpanIntoRoundSteps)
+{
+    EXPECT_DOUBLE_EQ(roundTickStep(13.125 + 0.625), 2.5);       // 0, 2.5 .. 12.5
+    EXPECT_DOUBLE_EQ(roundTickStep(47963.0 + 2284.0), 10000.0); // 0, 10000 .. 40000
+    EXPECT_DOUBLE_EQ(roundTickStep(1.61 + 0.34), 0.5);          // 0, 0.5, 1, 1.5
+    EXPECT_DOUBLE_EQ(roundTickStep(24.0), 5.0);
+    EXPECT_DOUBLE_EQ(roundTickStep(1.0), 0.2);
+    EXPECT_DOUBLE_EQ(roundTickStep(1.0, 4), 0.25);
+    EXPECT_DOUBLE_EQ(roundTickStep(0.0), 0.0);
+    EXPECT_DOUBLE_EQ(roundTickStep(-1.0), 0.0);
+    EXPECT_DOUBLE_EQ(roundTickStep(std::numeric_limits<double>::infinity()), 0.0);
+    // Never more than six steps, never fewer than two.
+    for (double span = 0.013; span < 1e7; span *= 1.37) {
+        const double step = roundTickStep(span);
+        EXPECT_LE(span / step, 6.0 + 1e-9) << span;
+        EXPECT_GT(span / step, 2.0) << span;
+    }
+}
+
+/**
+ * @brief Require round ticks inside a range: an elevation range 1213.2517..1227.8154 reads
+ * 1215, 1217.5 .. 1227.5 (no 1213.25, 1216.17), a 0.1 step has no float noise, empty ranges none.
+ */
+TEST(NumberFormat, RoundTicksLieOnStepMultiplesInsideTheRange)
+{
+    EXPECT_EQ(roundTicks(1213.2517, 1227.8154, 5), (QList<double>{1215.0, 1220.0, 1225.0}));
+    EXPECT_EQ(roundTicks(1213.2517, 1227.8154),
+              (QList<double>{1215.0, 1217.5, 1220.0, 1222.5, 1225.0, 1227.5}));
+    EXPECT_EQ(roundTicks(0.0, 0.5), (QList<double>{0.0, 0.1, 0.2, 0.3, 0.4, 0.5}));
+    EXPECT_EQ(roundTicks(-0.34, 1.61), (QList<double>{0.0, 0.5, 1.0, 1.5}));
+    EXPECT_TRUE(roundTicks(1.0, 1.0).isEmpty());
+    EXPECT_TRUE(roundTicks(2.0, 1.0).isEmpty());
 }
