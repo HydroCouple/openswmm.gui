@@ -343,7 +343,8 @@ void TestComparisonPlotChartProperties::initTestCase()
     s.sync();
 }
 
-/** @brief Verify a new chart labels its value axes with the General format, printf %g. */
+/** @brief Verify a new chart labels its value axes with the General format: one decimal count per
+ *  axis, the fewest at which every tick prints exactly (owner, 2026-12-06). */
 void TestComparisonPlotChartProperties::newChartsDefaultToGeneralFormat()
 {
     auto *chart = makeChart();
@@ -352,12 +353,15 @@ void TestComparisonPlotChartProperties::newChartsDefaultToGeneralFormat()
     QCOMPARE(props.yLabelFormatMode(), ChartProperties::General);
     QCOMPARE(props.statisticsFormatMode(), ChartProperties::General);
     QCOMPARE(props.yLabelFormat(), QStringLiteral("%g")); // what Custom starts from
-    for (auto *axis : chart->axes())
-        QCOMPARE(qobject_cast<QValueAxis *>(axis)->labelFormat(), QStringLiteral("%g"));
+    // Five ticks each: x 0 | 0.25 | 0.5 | 0.75 | 1, y 0 | 2.5 | 5 | 7.5 | 10.
+    QCOMPARE(qobject_cast<QValueAxis *>(chart->axes(Qt::Horizontal).first())->labelFormat(),
+             QStringLiteral("%.2f"));
+    QCOMPARE(qobject_cast<QValueAxis *>(chart->axes(Qt::Vertical).first())->labelFormat(),
+             QStringLiteral("%.1f"));
     delete chart;
 }
 
-/** @brief Verify a General axis prints just enough decimals for non-round ticks, follows range
+/** @brief Verify a General axis prints one decimal count, just enough for its ticks, follows range
  *  changes, and stops following once another format is chosen. */
 void TestComparisonPlotChartProperties::generalAxisFollowsItsTicks()
 {
@@ -369,7 +373,9 @@ void TestComparisonPlotChartProperties::generalAxisFollowsItsTicks()
     yAxis->setRange(0.0, 4.905988); // ticks 1.226497 apart
     QCOMPARE(yAxis->labelFormat(), QStringLiteral("%.2f"));
     yAxis->setRange(0.0, 21.0); // 0 / 5.25 / 10.5 / 15.75 / 21
-    QCOMPARE(yAxis->labelFormat(), QStringLiteral("%g"));
+    QCOMPARE(yAxis->labelFormat(), QStringLiteral("%.2f"));
+    yAxis->setRange(0.0, 20.0); // 0 / 5 / 10 / 15 / 20
+    QCOMPARE(yAxis->labelFormat(), QStringLiteral("%.0f"));
     yAxis->setTickCount(7);
     yAxis->setRange(0.0, 0.05775);
     QCOMPARE(yAxis->labelFormat(), QStringLiteral("%.4f"));

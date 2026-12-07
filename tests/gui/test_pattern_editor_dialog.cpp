@@ -25,6 +25,7 @@
  * @copyright Copyright (c) 2026 Caleb Buahin. All rights reserved.
  */
 
+#include "chart_axis_labels.h"
 #include "dialog_a11y_checks.h"
 #include "pattern/patternprovider.h"
 #include "pattern/patternregistry.h"
@@ -46,11 +47,13 @@
 #include <QPointer>
 #include <QDir>
 #include <QDoubleSpinBox>
+#include <QFile>
 #include <QLineEdit>
 #include <QLineSeries>
 #include <QListView>
 #include <QObject>
 #include <QPushButton>
+#include <QRegularExpression>
 #include <QScatterSeries>
 #include <QScopeGuard>
 #include <QSettings>
@@ -66,6 +69,8 @@
 #include <QUndoStack>
 
 #include "ui/widgets/interactivechartview.h"
+
+#include <cmath>
 
 using openswmmvis::pattern::PatternProvider;
 using openswmmvis::pattern::PatternRegistry;
@@ -938,6 +943,75 @@ private slots:
         // button being findable by text (icon-only).
         QMetaObject::invokeMethod(&dlg, "onCopyChartClicked_", Qt::DirectConnection);
         QVERIFY(!clip->pixmap().isNull());
+    }
+
+    /**
+     * @brief Require the preview's x labels whole, shown and in their pattern's format.
+     * Hourly and weekend patterns read hh:mm on hour boundaries (slot i spans i:00 to i+1:00);
+     * monthly and daily patterns read their month and weekday names. Checked at the dialog's
+     * own size and at a narrow one; each case's labels and a grab go to the evidence folder.
+     */
+    void previewXLabelsAreWholeInTheirPatternFormat()
+    {
+        using namespace chartaxislabels;
+        const FreshSettings settings;
+        const QStringList months{"Jan", "Feb", "Mar", "Apr", "May", "Jun",
+                                 "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"};
+        const QStringList days{"Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"};
+        const QRegularExpression hhmm(QStringLiteral("^(\\d\\d):00$"));
+        QFile log(evidenceDir() + QStringLiteral("/pattern_editor_x_labels.txt"));
+        QVERIFY(log.open(QIODevice::WriteOnly | QIODevice::Truncate | QIODevice::Text));
+        QStringList problems;
+        for (PatternType type : {PatternType::Hourly, PatternType::Weekend, PatternType::Daily,
+                                 PatternType::Monthly}) {
+            for (int width : {1400, 900, 640}) {
+                PatternRegistry reg;
+                QVERIFY(reg.create(QStringLiteral("PAT"), type));
+                QUndoStack stack;
+                PatternEditorDialog dlg(&reg, &stack);
+                dlg.openForPattern(QStringLiteral("PAT"));
+                dlg.resize(width, 520);
+                dlg.show();
+                QVERIFY(QTest::qWaitForWindowExposed(&dlg));
+                QCoreApplication::processEvents();
+                QChart *chart = dlg.chartView()->chart();
+                const QList<Label> labels = tickLabels(chart, Qt::AlignBottom);
+                const QList<Label> yLabels = tickLabels(chart, Qt::AlignLeft);
+                const QString tag = QStringLiteral("%1 at %2 px (chart %3 px)")
+                                        .arg(int(type))
+                                        .arg(width)
+                                        .arg(dlg.chartView()->width());
+                log.write((tag + QStringLiteral(": x ") + describe(labels) +
+                           QStringLiteral("; y ") + describe(yLabels) + '\n')
+                              .toUtf8());
+                for (const QString &fault : faults(yLabels))
+                    problems << tag + QStringLiteral(": y ") + fault;
+                dlg.chartView()->grab().save(
+                    evidenceDir() +
+                    QStringLiteral("/pattern_editor_%1_%2.png").arg(int(type)).arg(width));
+                for (const QString &fault : faults(labels))
+                    problems << tag + QStringLiteral(": ") + fault;
+                const QStringList shown = shownTexts(labels);
+                if (shown.size() < 3)
+                    problems << tag + QStringLiteral(": fewer than 3 labels shown");
+                for (const Label &l : labels) {
+                    if (!l.shown)
+                        continue;
+                    if (type == PatternType::Hourly || type == PatternType::Weekend) {
+                        const auto m = hhmm.match(l.text);
+                        // The label's center maps to its hour on the axis.
+                        const double at = chart->mapToValue(QPointF(l.box.center().x(), 0)).x();
+                        if (!m.hasMatch() || std::abs(at - m.captured(1).toInt()) > 0.1)
+                            problems << tag + QStringLiteral(": \"%1\" at hour %2")
+                                                  .arg(l.text)
+                                                  .arg(at, 0, 'f', 2);
+                    } else if (!(type == PatternType::Daily ? days : months).contains(l.text)) {
+                        problems << tag + QStringLiteral(": \"%1\" is no slot name").arg(l.text);
+                    }
+                }
+            }
+        }
+        QVERIFY2(problems.isEmpty(), qPrintable(problems.join('\n')));
     }
 
     /**

@@ -38,6 +38,56 @@
 
 using openswmmvis::ui::LayerStyleDialog;
 
+/** @brief Two wet triangles on a unit square, one frame: cell depths 0.5 m and 1.5 m.
+ * A 2D results editor is enabled only while its row previews a finite range, so the
+ * classification-draft cases need a layer with data. */
+class TwoCellDepthSource : public IMesh2DSource
+{
+public:
+    int vertexCount() const override { return 4; }
+    int triangleCount() const override { return 2; }
+    int timeCount() const override { return 1; }
+    bool readMeshGeometry(std::vector<double> &vx, std::vector<double> &vy, std::vector<double> &vz,
+                          std::vector<std::array<int, 3>> &tris) override
+    {
+        vx = {0.0, 1.0, 1.0, 0.0};
+        vy = {0.0, 0.0, 1.0, 1.0};
+        vz = {0.0, 0.0, 0.0, 0.0};
+        tris = {{0, 1, 2}, {0, 2, 3}};
+        return true;
+    }
+    bool readDepthsAt(int t, std::vector<float> &depths) override
+    {
+        if (t != 0)
+            return false;
+        depths = {0.5f, 1.5f};
+        return true;
+    }
+    QVector<openswmmvis::io::Mesh2DResultVariable>
+    faceVariables(QStringList *warnings = nullptr) const override
+    {
+        if (warnings)
+            warnings->clear();
+        openswmmvis::io::Mesh2DResultVariable depth;
+        depth.dataset = QStringLiteral("Mesh2_face_depth");
+        depth.domain = openswmmvis::io::Mesh2DResultVariable::Domain::Surface;
+        depth.label = QStringLiteral("Depth");
+        depth.units = QStringLiteral("m");
+        depth.unitsKnown = true;
+        depth.frameCount = 1;
+        return {depth};
+    }
+    bool readFaceVariableAt(const openswmmvis::io::Mesh2DResultVariable &variable, int t,
+                            std::vector<float> &values,
+                            std::vector<openswmmvis::io::Mesh2DValueStatus> &status) override
+    {
+        if (variable.dataset != QStringLiteral("Mesh2_face_depth") || !readDepthsAt(t, values))
+            return false;
+        status.assign(values.size(), openswmmvis::io::Mesh2DValueStatus::Valid);
+        return true;
+    }
+};
+
 class GeneralStyleTestLayer : public OpenSWMMVisLayer
 {
 public:
@@ -355,6 +405,8 @@ private slots:
     void invalidClassificationDraftCannotBeAccepted()
     {
         SWMM2DResultsLayer layer;
+        layer.setSource(std::make_unique<TwoCellDepthSource>());
+        layer.setCurrentTimeIndex(0);
         // The depth row presents the depth passes, whose editors its tabs show.
         QVERIFY(layer.addResultSublayer(QStringLiteral("surface:Mesh2_face_depth")));
         QUndoStack undo;
@@ -386,6 +438,8 @@ private slots:
     void hiddenInvalidDraftIsRevealedOnAccept()
     {
         SWMM2DResultsLayer layer;
+        layer.setSource(std::make_unique<TwoCellDepthSource>());
+        layer.setCurrentTimeIndex(0);
         QVERIFY(layer.addResultSublayer(QStringLiteral("surface:Mesh2_face_depth")));
         QUndoStack undo;
         LayerStyleDialog dialog(&layer, QStringLiteral("results2d.bands"), nullptr, &undo);

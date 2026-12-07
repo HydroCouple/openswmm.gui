@@ -64,8 +64,10 @@
 #include <QPointer>
 #include <QPushButton>
 #include <QComboBox>
+#include <QDir>
 #include <QFontDatabase>
 #include <QStatusBar>
+#include <QStyleOption>
 #include <QLineEdit>
 #include <QLabel>
 #include <QCheckBox>
@@ -385,6 +387,105 @@ private slots:
             QVERIFY2(!(rule && previousWasRule), "two separators side by side");
             previousWasRule = rule;
         }
+    }
+
+    /** @brief Every status bar value is sized to its contents on the themed window: the
+     *  coordinates field and the scale chip fit their current text (no leading figures scrolled
+     *  out, no floor wider than a short text), every chip item fits its combo's field with no
+     *  floor beyond it, and each shown label and the CRS button are at least as wide as their
+     *  contents. */
+    void statusBarValuesFitTheirText()
+    {
+        const QPalette palette = qApp->palette();
+        auto plain = qScopeGuard([palette] {
+            qApp->setStyleSheet(QString());
+            qApp->setPalette(palette);
+        });
+        openswmmvis::ui::ThemeManager::instance()->apply();
+        m_win->resize(1600, 900);
+        m_win->show();
+        QVERIFY(QTest::qWaitForWindowExposed(m_win));
+        QStatusBar *bar = m_win->statusBar();
+        QStringList failures;
+
+        QLineEdit *coordinates = nullptr;
+        for (QLineEdit *edit : bar->findChildren<QLineEdit *>())
+            if (edit->accessibleName() == QLatin1String("Cursor coordinates"))
+                coordinates = edit;
+        QVERIFY(coordinates);
+        // Whole text shown: the first figure sits at the left edge, the end at the right.
+        const auto shown = [&](QLineEdit *edit, const QString &what) {
+            // The bar lays out the new width; QLineEdit settles its scroll offset when it paints.
+            QCoreApplication::processEvents();
+            edit->repaint();
+            const int middle = edit->height() / 2;
+            if (edit->cursorPositionAt(QPoint(4, middle)) != 0 ||
+                edit->cursorPositionAt(QPoint(edit->width() - 4, middle)) != edit->text().size())
+                failures << QStringLiteral("%1 %2 px cut \"%3\"")
+                                .arg(what)
+                                .arg(edit->width())
+                                .arg(edit->text());
+        };
+        for (const QString &text :
+             {QStringLiteral("1134303.9654, 6130946.7148  Z: 38.000 m (terrain)"),
+              QStringLiteral("12345678.1234, 3456789.6543  Z: 1234.567 ft (terrain)  Z: "
+                             "1234.567 (mesh)")}) {
+            coordinates->setText(text); // as the readout does: the cursor ends up at the end
+            shown(coordinates, QStringLiteral("coordinates"));
+        }
+        const int longWidth = coordinates->width();
+        coordinates->setText(QStringLiteral("-111.1234567, 40.1234567"));
+        shown(coordinates, QStringLiteral("coordinates"));
+        if (coordinates->width() >= longWidth)
+            failures << QStringLiteral("coordinates stay %1 px for a short readout")
+                            .arg(coordinates->width());
+        QComboBox *scale = nullptr;
+        for (QComboBox *combo : bar->findChildren<QComboBox *>())
+            if (combo->isEditable())
+                scale = combo;
+        QVERIFY(scale);
+        scale->setEditText(QStringLiteral("1:123,456,789")); // as the canvas does at its scale
+        shown(scale->lineEdit(), QStringLiteral("scale"));
+        m_win->statusBar()->grab().save(
+            QDir(qEnvironmentVariable("SWMMVIS_GUI_TEST_DATA", QStringLiteral(".")))
+                .filePath(QStringLiteral("output_ribbon_organization_status_bar.png")));
+
+        for (QComboBox *combo : bar->findChildren<QComboBox *>()) {
+            QStyleOptionComboBox option;
+            option.initFrom(combo);
+            option.editable = combo->isEditable();
+            option.frame = combo->hasFrame();
+            option.subControls = QStyle::SC_All;
+            const QRect field = combo->style()->subControlRect(QStyle::CC_ComboBox, &option,
+                                                               QStyle::SC_ComboBoxEditField, combo);
+            if (combo->isEditable())
+                continue; // the scale chip fits its text (above), not its presets
+            // Measured as QComboBox measures its contents for its size hint.
+            for (int i = 0; i < combo->count(); ++i)
+                if (combo->fontMetrics().boundingRect(combo->itemText(i)).width() > field.width())
+                    failures << QStringLiteral("%1: \"%2\" is wider than its %3 px field")
+                                    .arg(combo->accessibleName(), combo->itemText(i))
+                                    .arg(field.width());
+            if (combo->width() > combo->sizeHint().width())
+                failures << QStringLiteral("%1 %2 px > its contents' %3 px")
+                                .arg(combo->accessibleName())
+                                .arg(combo->width())
+                                .arg(combo->sizeHint().width());
+        }
+        for (QLabel *label : bar->findChildren<QLabel *>())
+            if (label->isVisible() && label->width() < label->sizeHint().width())
+                failures << QStringLiteral("label \"%1\" %2 px < its hint %3 px")
+                                .arg(label->text())
+                                .arg(label->width())
+                                .arg(label->sizeHint().width());
+        auto *crs = bar->findChild<QToolButton *>(QStringLiteral("statusBarCrsButton"));
+        QVERIFY(crs);
+        if (crs->width() < crs->sizeHint().width())
+            failures << QStringLiteral("CRS button %1 px < its hint %2 px")
+                            .arg(crs->width())
+                            .arg(crs->sizeHint().width());
+        QVERIFY2(failures.isEmpty(),
+                 qPrintable(QStringLiteral("\n  ") + failures.join(QStringLiteral("\n  "))));
     }
 
     /** @brief The Map tools core holds the navigation and selection tools; each tab's extra tools

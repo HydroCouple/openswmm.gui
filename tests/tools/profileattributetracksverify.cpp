@@ -433,9 +433,9 @@ Profile sample(OutFile &out, const ProfileBuilder::PathStatic &path, PlotAttribu
 double profilePixelForVirtualX(const ProfilePlotWidget *plot, double vx)
 {
     const QRectF r = plot->visibleDataRange();
-    const double left = ProfilePlotWidget::chartLeftMarginPx();
-    const double w = std::max(1, plot->width() - ProfilePlotWidget::chartLeftMarginPx() -
-                                     ProfilePlotWidget::chartRightMarginPx());
+    const double left = plot->leftMargin();
+    const double w =
+        std::max(1, plot->width() - plot->leftMargin() - ProfilePlotWidget::chartRightMarginPx());
     return left + (vx - r.left()) / (r.right() - r.left()) * w;
 }
 
@@ -638,8 +638,7 @@ int main(int argc, char *argv[])
     const auto syncAxes = [&]() {
         syncGutter();
         tracks->setVirtualChainage(plot->virtualChainageTable());
-        tracks->setHorizontalMargins(ProfilePlotWidget::chartLeftMarginPx(),
-                                     ProfilePlotWidget::chartRightMarginPx());
+        tracks->setHorizontalMargins(plot->leftMargin(), ProfilePlotWidget::chartRightMarginPx());
         tracks->setRealChainageMapper(
             [plot](double vx) { return plot->virtualToRealChainage(vx); });
         const QRectF r = plot->visibleDataRange();

@@ -2271,6 +2271,11 @@ void ProfilePlotDialog::buildAttributeTracksUi(QToolBar *toolbar)
             m_lastSplitSizes = sizes;
     });
 
+    // The plot's left gutter widens with its y tick labels; the tracks follow it.
+    connect(m_plot, &ProfilePlotWidget::leftMarginChanged, this, [this](int px) {
+        m_tracks->setHorizontalMargins(px, ProfilePlotWidget::chartRightMarginPx());
+    });
+
     // ── X-axis sync, both directions, one re-entrancy guard ────────────
     connect(m_plot, &ProfilePlotWidget::visibleXRangeChanged, this,
             [this](double vxMin, double vxMax) {
@@ -2471,8 +2476,7 @@ void ProfilePlotDialog::syncTracksAxes()
         return;
     syncTracksGutter();
     m_tracks->setVirtualChainage(m_plot->virtualChainageTable());
-    m_tracks->setHorizontalMargins(ProfilePlotWidget::chartLeftMarginPx(),
-                                   ProfilePlotWidget::chartRightMarginPx());
+    m_tracks->setHorizontalMargins(m_plot->leftMargin(), ProfilePlotWidget::chartRightMarginPx());
     m_tracks->setRealChainageMapper([plot = QPointer<ProfilePlotWidget>(m_plot)](double vx) {
         return plot ? plot->virtualToRealChainage(vx) : vx;
     });

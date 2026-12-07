@@ -54,6 +54,7 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QObject>
+#include <QRegularExpression>
 #include <QSignalSpy>
 #include <QString>
 #include <QTest>
@@ -64,11 +65,15 @@ namespace
 {
 
 /** @brief Create the retained save-test evidence directory.
- * @return SWMMVIS_SAVE_TEST_OUTPUT, or test_savewarnings_output when unset; directory creation is attempted without checking its result. */
+ * @return SWMMVIS_SAVE_TEST_OUTPUT, or test_savewarnings_output when unset, made absolute: the
+ * window reports its model path absolute (SWMMModelLayer::modelFilePath()), and a relative
+ * symlink target would resolve from the link's own folder. Directory creation is attempted
+ * without checking its result. */
 QString outDir()
 {
-    const QString path = qEnvironmentVariable("SWMMVIS_SAVE_TEST_OUTPUT",
-                                              QStringLiteral("test_savewarnings_output"));
+    const QString path = QDir(qEnvironmentVariable("SWMMVIS_SAVE_TEST_OUTPUT",
+                                                   QStringLiteral("test_savewarnings_output")))
+                             .absolutePath();
     QDir().mkpath(path);
     return path;
 }
@@ -132,6 +137,19 @@ class TestSaveWarnings : public QObject
 {
     Q_OBJECT
 private slots:
+    /** @brief Empty the default output folder; fixtures and save targets refuse a previous run's files.
+     * Child runs (the *_CHILD switches) share the parent's folder, and a folder named by
+     * SWMMVIS_SAVE_TEST_OUTPUT belongs to the caller; both are kept. */
+    void initTestCase()
+    {
+        for (const char *child :
+             {"SWMMVIS_ENGINE_SHORT_WRITE_CHILD", "SWMMVIS_MESH_SHORT_WRITE_CHILD",
+              "SWMMVIS_MESH_BOUNDARY_FAILURE_CHILD", "SWMMVIS_SHORT_WRITE_CHILD"})
+            if (qEnvironmentVariableIsSet(child))
+                return;
+        if (!qEnvironmentVariableIsSet("SWMMVIS_SAVE_TEST_OUTPUT"))
+            QVERIFY(QDir(outDir()).removeRecursively());
+    }
 
     /** @brief Register centerline and bank-pair recipes with direct, dependency, settings, and symbolic-link destination collisions. */
     void corridorRecipeProtectsSources_data()
@@ -2129,8 +2147,8 @@ private slots:
 #endif
     }
 
-    /** @brief Verify a late external boundary patch failure preserves the original mesh after the attribute patch would fit.
-     * An isolated POSIX child uses a large GUI-only boundary group and a 32768-byte limit, restores process limits/signals, checks pending state, then shortens the group and verifies retry saves its boundary and elevation. Parent waits twenty seconds; other platforms skip. */
+    /** @brief Verify a boundary group too long to stage fails Save, names the model and preserves the original mesh.
+     * An isolated POSIX child uses a large boundary group and a 32768-byte limit, restores process limits/signals, checks pending state, then shortens the group and verifies retry saves its boundary and elevation. Parent waits twenty seconds; other platforms skip. */
     void externalMesh_lateBoundaryFailurePreservesFile()
     {
 #ifndef Q_OS_UNIX
@@ -2172,9 +2190,11 @@ private slots:
         w->attachMeshLayer(layer, true);
         QVERIFY(layer->applyMeshVertexZ(0, 1234.5));
         w->setHasChanges(true);
-        // The attribute patch fits but the GUI-only group makes the later
-        // boundary patch exceed the limit. Neither the engine nor the first
-        // patch emits this group. A failed Save must retain the original mesh.
+        // The engine first writes the mesh inline into the staged model, and
+        // the GUI hands it boundary groups (81c9b492d), so the long group makes
+        // the model write exceed the limit before the mesh patch runs. The
+        // staged model holds the deck plus the mesh, so no limit fails only
+        // the later mesh patch. A failed Save must retain the original mesh.
         auto &bc = layer->edgeBCsMutable()[mesh::edgeSlot(0, 2)];
         bc.type = mesh::MeshBCTypes::Type::SpecifiedFlowConst;
         bc.flow = 0.125;
@@ -2196,7 +2216,7 @@ private slots:
         QVERIFY(restored == 0);
         QVERIFY(!saved);
         QVERIFY2(err.contains(QStringLiteral("mesh")), qPrintable(err));
-        QVERIFY(err.contains(external));
+        QVERIFY2(err.contains(target), qPrintable(err));
         QVERIFY(w->hasChanges());
         QVERIFY(layer->hasUnsavedMeshEdits());
         QCOMPARE(w->modelLayer()->modelFilePath(), deck);
@@ -2535,13 +2555,13 @@ private slots:
 #endif
     }
 
-    /*! The reported defect end-to-end: a save that drops the embedded
-     *  reaction system must leave the loss visible on the window — in
-     *  lastSaveWarnings() AND through the signal SWMMVis routes to the log
-     *  panel and the modal. */
-    /** @brief Verify saving embedded reaction sections reports their actual loss through the window warning list and one completion signal.
-     * Checks the warning names REACTION_OPTIONS and the loss, and confirms the saved deck lacks that section. This fixture expects the current lossy writer rather than testing reaction round-trip support. */
-    void embeddedSectionLoss_surfacesOnSave()
+    /*! Embedded reaction sections used to be dropped on save, with a "lost from this save"
+     *  warning on the window (2026-08-27). The engine now writes the reaction system back into
+     *  the deck, so this gate became the round trip its predecessor asked for: the sections
+     *  and their authored values come back, and the save warns about nothing. */
+    /** @brief Verify saving embedded reaction sections keeps them, with the authored solver and
+     * species, and reports no warning list or warning-completion signal. */
+    void embeddedSections_roundTripOnSave()
     {
         const QString deck = outDir() + QStringLiteral("/sw_embed.inp");
         QVERIFY(writeDeck(deck, /*withEmbedded=*/true));
@@ -2554,32 +2574,17 @@ private slots:
         const QString saved = outDir() + QStringLiteral("/sw_embed_saved.inp");
         QVERIFY2(w->saveAs(saved, &err), qPrintable(err));
 
-        // The delta is captured on the window…
-        const QStringList warns = w->lastSaveWarnings();
-        QVERIFY2(!warns.isEmpty(), "the save dropped the embedded reaction sections and the "
-                                   "window captured NO warning — the GUI is silent again");
-        bool namesLoss = false, namesSection = false;
-        for (const QString &wtext : warns) {
-            if (wtext.contains(QStringLiteral("lost from this save")))
-                namesLoss = true;
-            if (wtext.contains(QStringLiteral("REACTION_OPTIONS")))
-                namesSection = true;
-        }
-        QVERIFY2(namesLoss, "no captured warning says the data is lost");
-        QVERIFY2(namesSection, "the warning does not name the dropped section, so the user "
-                               "cannot tell what to rescue");
+        QVERIFY2(w->lastSaveWarnings().isEmpty(),
+                 qPrintable(w->lastSaveWarnings().join(QStringLiteral("; "))));
+        QCOMPARE(spy.count(), 0);
 
-        // …and the signal SWMMVis subscribes to fired once, with that list.
-        QCOMPARE(spy.count(), 1);
-        QCOMPARE(spy.at(0).at(0).toStringList(), warns);
-
-        // The loss is real: the saved deck has no reaction section. If this
-        // ever fails because the engine started round-tripping embedded
-        // sections (IO3's saveData()), this whole gate is obsolete — replace
-        // it with a round-trip assertion, don't weaken it.
         QFile f(saved);
         QVERIFY(f.open(QIODevice::ReadOnly | QIODevice::Text));
-        QVERIFY(!QString::fromUtf8(f.readAll()).contains(QStringLiteral("[REACTION_OPTIONS]")));
+        const QString text = QString::fromUtf8(f.readAll());
+        QVERIFY(text.contains(QStringLiteral("[REACTION_OPTIONS]")));
+        QVERIFY(text.contains(QStringLiteral("[REACTION_SPECIES]")));
+        QVERIFY(text.contains(QRegularExpression(QStringLiteral("(?m)^SOLVER\\s+RK5\\s*$"))));
+        QVERIFY(text.contains(QRegularExpression(QStringLiteral("(?m)^BULK\\s+A\\s+MG\\b"))));
     }
 
     /*! Lesson-148 guard: a clean save must warn about NOTHING — no signal,
@@ -2606,25 +2611,42 @@ private slots:
     /*! Two saves in a row: the second save's delta must not re-report the
      *  first save's warnings on top (the engine list is CUMULATIVE — the
      *  bracketing is what keeps the GUI honest about what THIS save did). */
-    /** @brief Verify two saves of the same embedded-reaction engine context report equal per-save warning counts.
-     * The engine retains the embedded sections, so the second save legitimately warns again; the assertion detects cumulative warning growth rather than expecting silence. */
+    /** @brief Verify two saves that each warn report equal per-save warning counts.
+     * The deck saves a hotstart beside itself and is saved twice into folders 18 levels deeper,
+     * so each save warns that the hotstart path cannot be written relative (more than 16 '..');
+     * the assertion detects cumulative warning growth rather than expecting silence. */
     void secondSave_reportsOnlyItsOwnDelta()
     {
         const QString deck = outDir() + QStringLiteral("/sw_twice.inp");
-        QVERIFY(writeDeck(deck, /*withEmbedded=*/true));
+        QVERIFY(writeDeck(deck, /*withEmbedded=*/false));
+        {
+            QFile f(deck);
+            QVERIFY(f.open(QIODevice::Append | QIODevice::Text));
+            f.write("\n[FILES]\nSAVE HOTSTART \"sw_twice.hsf\"\n");
+        }
         QString why;
         SWMMVisProjectWindow *w = openWindow(deck, &why);
         QVERIFY2(w, qPrintable(why));
 
+        const auto deepFolder = [](const QString &name) {
+            QString path = outDir() + QLatin1Char('/') + name;
+            for (int level = 1; level <= 17; ++level)
+                path += QStringLiteral("/d%1").arg(level);
+            QDir().mkpath(path);
+            return path;
+        };
         QString err;
-        QVERIFY2(w->saveAs(outDir() + QStringLiteral("/sw_twice_1.inp"), &err), qPrintable(err));
+        QVERIFY2(w->saveAs(deepFolder(QStringLiteral("sw_twice_1")) + QStringLiteral("/saved.inp"),
+                           &err),
+                 qPrintable(err));
         const int firstCount = w->lastSaveWarnings().size();
-        QVERIFY(firstCount >= 1);
+        QVERIFY2(firstCount >= 1, "the first save did not warn about the hotstart path");
 
-        QVERIFY2(w->saveAs(outDir() + QStringLiteral("/sw_twice_2.inp"), &err), qPrintable(err));
-        // The embedded sections are still in the engine's context, so the
-        // second save legitimately warns again — but exactly as much, not
-        // cumulatively more.
+        QVERIFY2(w->saveAs(deepFolder(QStringLiteral("sw_twice_2")) + QStringLiteral("/saved.inp"),
+                           &err),
+                 qPrintable(err));
+        // The hotstart is as far from the second folder, so the second save
+        // legitimately warns again — but exactly as much, not cumulatively more.
         QCOMPARE(w->lastSaveWarnings().size(), firstCount);
     }
 };

@@ -210,6 +210,13 @@ void MeshProfileTracksWidget::setCursorChainage(double chainage)
     QAccessible::updateAccessibility(&event);
     update();
 }
+void MeshProfileTracksWidget::setLeftMargin(int px)
+{
+    if (px <= 0 || px == m_marginLeft)
+        return;
+    m_marginLeft = px;
+    update();
+}
 void MeshProfileTracksWidget::paintEvent(QPaintEvent *)
 {
     QPainter painter(this);
@@ -220,7 +227,7 @@ void MeshProfileTracksWidget::paintEvent(QPaintEvent *)
         if (!s.definition.visible || s.definition.role != SeriesRole::Scalar)
             continue;
         const int top = track++ * 150;
-        const QRectF plot(64, top + 36, std::max(1, width() - 80), 94);
+        const QRectF plot(m_marginLeft, top + 36, std::max(1, width() - m_marginLeft - 16), 94);
         painter.setPen(palette().text().color());
         const QString timing = effectiveTimeLabel(s);
         const QString title =
@@ -248,9 +255,9 @@ void MeshProfileTracksWidget::paintEvent(QPaintEvent *)
             low -= pad;
             high += pad;
         }
-        painter.drawText(QRectF(0, plot.top() - 7, 59, 20), Qt::AlignRight,
+        painter.drawText(QRectF(0, plot.top() - 7, plot.left() - 5, 20), Qt::AlignRight,
                          QString::number(high, 'g', 5));
-        painter.drawText(QRectF(0, plot.bottom() - 12, 59, 20), Qt::AlignRight,
+        painter.drawText(QRectF(0, plot.bottom() - 12, plot.left() - 5, 20), Qt::AlignRight,
                          QString::number(low, 'g', 5));
         const auto pixel = [&](const SeriesPoint &point) {
             return QPointF(plot.left() +
@@ -287,8 +294,9 @@ void MeshProfileTracksWidget::paintEvent(QPaintEvent *)
 void MeshProfileTracksWidget::mousePressEvent(QMouseEvent *event)
 {
     if (event->button() == Qt::LeftButton) {
-        const double fraction =
-            std::clamp((event->position().x() - 64) / std::max(1, width() - 80), 0., 1.);
+        const double fraction = std::clamp((event->position().x() - m_marginLeft) /
+                                               std::max(1, width() - m_marginLeft - 16),
+                                           0., 1.);
         setCursorChainage(m_xMin + fraction * (m_xMax - m_xMin));
         emit cursorChainageChanged(m_cursor);
         event->accept();

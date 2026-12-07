@@ -462,6 +462,8 @@ void CurveEditorDialog::buildUi_()
         auto *prefs = PreferencesManager::instance();
         openswmmvis::plot::applyAxisNumberFormat(m_xAxis, prefs->plotXAxisFormat());
         openswmmvis::plot::applyAxisNumberFormat(m_yAxis, prefs->plotYAxisFormat());
+        openswmmvis::plot::followRoundTicks(m_xAxis);
+        openswmmvis::plot::followRoundTicks(m_yAxis);
         m_chart->addAxis(m_xAxis, Qt::AlignBottom);
         m_chart->addAxis(m_yAxis, Qt::AlignLeft);
         m_line->attachAxis(m_xAxis);
@@ -477,6 +479,9 @@ void CurveEditorDialog::buildUi_()
         // CurveProvider (MVC).
         m_chartView = new CurveEditChartView(m_chart, m_line, host);
         m_chartView->setRenderHint(QPainter::Antialiasing, true);
+        // The list and table panes would otherwise squeeze the chart to a sliver whose axis
+        // labels are all cut (the Time Series editor keeps the same 360 px).
+        m_chartView->setMinimumWidth(360);
         m_chartView->setUndoStack(m_draftUndo);
         // Per-chart axis number format (decimals / sig figs / custom printf),
         // reachable via the chart's right-click "Chart Properties…" entry.
@@ -898,6 +903,10 @@ void CurveEditorDialog::refreshChart_()
     m_line->replace(pts);
     m_scatter->replace(pts);
 
+    // A tidal curve's x is in hours: ticks on clock hours (1, 2, 3, 6, 12, 24 h).
+    openswmmvis::plot::followRoundTicks(m_xAxis, m_edited && m_edited->type() == CurveType::Tidal
+                                                     ? openswmmvis::plot::TickSteps::Hours
+                                                     : openswmmvis::plot::TickSteps::Decimal);
     if (m_edited && m_edited->pointCount() > 0) {
         double xMin = pts.first().x(), xMax = pts.last().x();
         double yMin = std::numeric_limits<double>::infinity();

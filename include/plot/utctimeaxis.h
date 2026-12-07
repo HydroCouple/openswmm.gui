@@ -52,8 +52,13 @@
 #define OPENSWMMVIS_PLOT_UTCTIMEAXIS_H
 
 #include <QCategoryAxis>
+#include <QChart>
 #include <QDateTime>
+#include <QList>
+#include <QPointer>
 #include <QString>
+
+#include <utility>
 
 namespace openswmmvis::plot
 {
@@ -98,15 +103,22 @@ public:
      */
     int tickCount() const { return m_tickCount; }
 
-    /// Choose a tick count that fits labels of the current format across
-    /// \p pixelWidth without overlapping (clamped to [2, 8]). Qt Charts hides
-    /// overlapping or clipped labels, so a fixed count on a narrow chart left
-    /// the time axis with no readable labels at all.
     /**
-     * @param[in] pixelWidth Available logical-pixel width; nonpositive widths choose two ticks.
-     * @note Estimates seven pixels per format character plus spacing, then calls setTickCount() with [2,8]. This does not measure the actual current font.
+     * @brief Label round instants that fit \p chart's plot width, whole, from now on.
+     *
+     * Qt Charts cuts each label to an equal share of the axis (width / (labels + 1)) and hides
+     * one that starts before the chart's left edge, so a fixed tick count of date-time labels
+     * was cut on a narrow chart and lost its first label beside a narrow y axis. Following a
+     * chart, the ticks sit on multiples of the finest round step (1 s .. 100 years, no finer
+     * than the format shows) at which the measured labels stay 8 px apart; a label that would
+     * run past either edge of the chart is left out; Qt's own cutting is turned off. A format
+     * with a date and a time part ("MM/dd/yyyy HH:mm") reads the time within a day, with the
+     * date below the first tick and each tick on a new date, and the date alone for steps of a
+     * day or more. Relabels when the plot area, the range, the format or the label font
+     * changes. setTickCount() no longer decides the ticks.
+     * @param[in] chart The chart this axis is added to; null is ignored.
      */
-    void fitTickCountToWidth(int pixelWidth);
+    void followPlotWidth(QChart *chart);
 
     /// Range as instants. Both are read as absolute times; their timeSpec is
     /// irrelevant because only the epoch value is used.
@@ -166,7 +178,7 @@ signals:
 private:
     /**
      * @brief Replace category labels with deduplicated UTC-formatted ticks across the stored range.
-     * @note Changes numeric axis range while guarding against recursive adoption. Empty/equal ranges have no labels; ticks include both boundaries before duplicate-text removal.
+     * @note Changes numeric axis range while guarding against recursive adoption. Empty/equal ranges have no labels; without a followed chart, ticks include both boundaries before duplicate-text removal.
      */
     void rebuildLabels();
     /// The numeric range moved underneath us (chart zoom / pan / zoomReset,
@@ -178,7 +190,15 @@ private:
      */
     void onValueRangeChanged(qreal min, qreal max);
 
+    /**
+     * @brief The round-step ticks and their labels for a followed chart (see followPlotWidth()).
+     * @return Epoch-ms instants inside the range with rich-text labels, each whole inside the
+     *         chart; repeated texts carry an HTML comment so each is its own category.
+     */
+    QList<std::pair<qint64, QString>> followedLabels() const;
+
     QString m_format = QStringLiteral("MM/dd/yyyy HH:mm");
+    QPointer<QChart> m_chart; ///< Followed chart, or null for setTickCount() ticks.
     int m_tickCount = 5;
     qint64 m_minMs = 0;
     qint64 m_maxMs = 0;

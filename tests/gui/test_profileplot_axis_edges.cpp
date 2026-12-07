@@ -12,9 +12,13 @@
  * @copyright Copyright (c) 2026 Caleb Buahin. All rights reserved.
  */
 
+#include "plot/meshprofileplotoptions.h"
 #include "plot/meshprofileplotwidget.h"
+#include "plot/numberformat.h"
 #include "plot/profileplotwidget.h"
 #include "plot/profileplotoptions.h"
+#include <QFontMetricsF>
+#include <cmath>
 #include <QImage>
 #include <QDir>
 
@@ -100,6 +104,18 @@ private slots:
      */
     void meshProfilePlotHitTestsAndSetsEdges();
     /**
+     * @brief Verify both profile plots widen their left gutter so four-decimal y tick labels start
+     * clear of the rotated y title.
+     * @note GUI-thread local widgets only; no file output.
+     */
+    void yAxisTitleClearsTickLabels();
+    /**
+     * @brief Verify both profile plots tick on round values inside the visible range: elevations
+     * 1213.2517..1227.8154 read 1215, 1217.5 .. 1227.5 and distances 0..1234.5 read 0, 250 ..
+     * 1000, not even splits such as 1216.1644 or 205.75.
+     */
+    void ticksSitOnRoundValues();
+    /**
      * @brief Verify coarse/dense flat-WSE samples clip at analytic x9.5 shoreline with<=3px
      * endpoint error and<=1px density dependence.
      * @note GUI-thread local synthetic profile/options/results fixtures; QApplication
@@ -174,6 +190,78 @@ void TestProfilePlotAxisEdges::meshProfilePlotHitTestsAndSetsEdges()
 
     QVERIFY(!plot.setAxisEdgeValue(Edge::XMaximum, -10.0));
     QVERIFY(!plot.setAxisEdgeValue(Edge::YMinimum, 18.0));
+}
+
+void TestProfilePlotAxisEdges::yAxisTitleClearsTickLabels()
+{
+    using openswmmvis::plot::NumberFormat;
+    using openswmmvis::plot::NumberFormatMode;
+    const NumberFormat fourDecimals{NumberFormatMode::Decimals, 4, {}};
+    const double low = 1213.2517, high = 1227.8154;
+    // The title is drawn centered at x = 14, 16 px tall: the widest of the six tick labels must
+    // start at 24 px and end 4 px before the axis.
+    const auto needed = [&](const QWidget &plot, const QList<double> &ticks) {
+        const QFontMetricsF fm(plot.font());
+        double widest = 0.0;
+        for (double tick : ticks)
+            widest = std::max(widest, fm.horizontalAdvance(fourDecimals.format(tick)));
+        return 24 + int(std::ceil(widest)) + 4;
+    };
+
+    MeshProfilePlotOptions meshOptions;
+    meshOptions.setYLabelFormatMode(MeshProfilePlotOptions::Decimals);
+    meshOptions.setYLabelPrecision(4);
+    MeshProfilePlotWidget mesh;
+    mesh.setOptions(&meshOptions);
+    mesh.resize(900, 300);
+    using MeshEdge = MeshProfilePlotWidget::AxisEdge;
+    QVERIFY(mesh.setAxisEdgeValue(MeshEdge::YMaximum, high));
+    QVERIFY(mesh.setAxisEdgeValue(MeshEdge::YMinimum, low));
+    QVERIFY2(mesh.leftMargin() >= needed(mesh, mesh.yTicks()),
+             qPrintable(QStringLiteral("mesh gutter %1 px < %2 px")
+                            .arg(mesh.leftMargin())
+                            .arg(needed(mesh, mesh.yTicks()))));
+
+    ProfilePlotOptions options;
+    options.setYLabelFormatMode(ProfilePlotOptions::Decimals);
+    options.setYLabelPrecision(4);
+    ProfilePlotWidget plot;
+    plot.setOptions(&options);
+    plot.resize(900, 300);
+    using Edge = ProfilePlotWidget::AxisEdge;
+    QVERIFY(plot.setAxisEdgeValue(Edge::YMaximum, high));
+    QVERIFY(plot.setAxisEdgeValue(Edge::YMinimum, low));
+    QVERIFY2(plot.leftMargin() >= needed(plot, plot.yTicks()),
+             qPrintable(QStringLiteral("profile gutter %1 px < %2 px")
+                            .arg(plot.leftMargin())
+                            .arg(needed(plot, plot.yTicks()))));
+}
+
+void TestProfilePlotAxisEdges::ticksSitOnRoundValues()
+{
+    const double low = 1213.2517, high = 1227.8154, length = 1234.5;
+    const QList<double> elevations{1215.0, 1217.5, 1220.0, 1222.5, 1225.0, 1227.5};
+    const QList<double> distances{0.0, 250.0, 500.0, 750.0, 1000.0};
+
+    MeshProfilePlotWidget mesh;
+    mesh.resize(900, 300);
+    using MeshEdge = MeshProfilePlotWidget::AxisEdge;
+    QVERIFY(mesh.setAxisEdgeValue(MeshEdge::YMaximum, high));
+    QVERIFY(mesh.setAxisEdgeValue(MeshEdge::YMinimum, low));
+    QVERIFY(mesh.setAxisEdgeValue(MeshEdge::XMaximum, length));
+    QVERIFY(mesh.setAxisEdgeValue(MeshEdge::XMinimum, 0.0));
+    QCOMPARE(mesh.yTicks(), elevations);
+    QCOMPARE(mesh.xTicks(), distances);
+
+    ProfilePlotWidget plot;
+    plot.resize(900, 300);
+    using Edge = ProfilePlotWidget::AxisEdge;
+    QVERIFY(plot.setAxisEdgeValue(Edge::YMaximum, high));
+    QVERIFY(plot.setAxisEdgeValue(Edge::YMinimum, low));
+    QVERIFY(plot.setAxisEdgeValue(Edge::XMaximum, length));
+    QVERIFY(plot.setAxisEdgeValue(Edge::XMinimum, 0.0));
+    QCOMPARE(plot.yTicks(), elevations);
+    QCOMPARE(plot.xTicks(), distances);
 }
 
 namespace
@@ -464,8 +552,10 @@ void TestProfilePlotAxisEdges::inundationAtJunctionCrown()
     auto level = [&](double wse) { return render({{0, 101, wse}, {1000, 101, wse}}); };
     auto pixel = [&](double station, double elevation) {
         const QRectF range = plot.visibleDataRange();
-        return QPoint(qRound(64 + (station - range.left()) / range.width() * (plot.width() - 80)),
-                      qRound(16 + (range.bottom() - elevation) / range.height() * (plot.height() - 56)));
+        return QPoint(
+            qRound(plot.leftMargin() + (station - range.left()) / range.width() *
+                                           (plot.width() - plot.leftMargin() - 16)),
+            qRound(16 + (range.bottom() - elevation) / range.height() * (plot.height() - 56)));
     };
 
     const auto base = render({});
@@ -632,7 +722,8 @@ void TestProfilePlotAxisEdges::lidLayersStayVisibleAndSelectable()
     plot.setCurrentPeriod(0);
     auto pixel = [&](double x, double y) {
         const auto range = plot.visibleDataRange();
-        return QPoint(qRound(64 + (x - range.left()) / range.width() * (plot.width() - 80)),
+        return QPoint(qRound(plot.leftMargin() + (x - range.left()) / range.width() *
+                                                     (plot.width() - plot.leftMargin() - 16)),
                       qRound(16 + (range.bottom() - y) / range.height() * (plot.height() - 56)));
     };
     QImage image(plot.size(), QImage::Format_ARGB32_Premultiplied);
@@ -672,7 +763,7 @@ void TestProfilePlotAxisEdges::lidLayersStayVisibleAndSelectable()
     plot.setPath(path);
     plot.resize(400, 300);
     plot.fitToExtent();
-    QVERIFY(pixel(0, 101).x() - 24 >= 64);
+    QVERIFY(pixel(0, 101).x() - 24 >= plot.leftMargin());
     const auto fit = plot.visibleDataRange();
     plot.zoomBy(0.8);
     const auto manual = plot.visibleDataRange();
@@ -704,7 +795,9 @@ void TestProfilePlotAxisEdges::lidWaterStatesAnimateWithoutMovingAxes()
     plot.setPath(path);
     auto pixel = [&](double y, int offset = 14) {
         const auto r = plot.visibleDataRange();
-        return QPoint(qRound(64 + (500 - r.left()) / r.width() * (plot.width() - 80)) + offset,
+        return QPoint(qRound(plot.leftMargin() + (500 - r.left()) / r.width() *
+                                                     (plot.width() - plot.leftMargin() - 16)) +
+                          offset,
                       qRound(16 + (r.bottom() - y) / r.height() * (plot.height() - 56)));
     };
     openswmmvis::io::LidStateFrame frame;
@@ -852,7 +945,8 @@ void TestProfilePlotAxisEdges::hydraulicLinesAndFloodGlyphs()
         QVERIFY(countColor(image, hglColor, image.rect()) > 200);
         QVERIFY(countColor(image, eglColor, image.rect()) > 200);
         const auto range = plot.visibleDataRange();
-        const int x = qRound(64 + (0 - range.left()) / range.width() * (plot.width() - 80));
+        const int x = qRound(plot.leftMargin() + (0 - range.left()) / range.width() *
+                                                     (plot.width() - plot.leftMargin() - 16));
         const int y = qRound(16 + (range.bottom() - 102.5) / range.height() * (plot.height() - 56));
         const auto glyph = QRect(x - 20, y - 20, 40, 21);
         if (period == 1)
@@ -873,10 +967,11 @@ void TestProfilePlotAxisEdges::hydraulicLinesAndFloodGlyphs()
     plot.fitToExtent();
     plot.setCurrentPeriod(1);
     const auto compactRange = plot.visibleDataRange();
-    const double rimX = 64 + (0 - compactRange.left()) / compactRange.width() * (plot.width() - 80);
+    const double rimX = plot.leftMargin() + (0 - compactRange.left()) / compactRange.width() *
+                                                (plot.width() - plot.leftMargin() - 16);
     const double rimY =
         16 + (compactRange.bottom() - 102.5) / compactRange.height() * (plot.height() - 56);
-    QVERIFY(rimX - 24 >= 65);
+    QVERIFY(rimX - 24 >= plot.leftMargin() + 1);
     QVERIFY(rimY - 24 >= 17);
     QVERIFY(rimY - 24 > 16 + 20 + QFontMetricsF(options.timeLabelFont()).height());
     // Surface indicators are independent of line visibility, and toggling
@@ -938,7 +1033,8 @@ void TestProfilePlotAxisEdges::lidBottomPortsAndCompactWeirs()
     plot.setOptions(&options);
     auto pixel = [&](double x, double y) {
         const auto r = plot.visibleDataRange();
-        return QPoint(qRound(64 + (x - r.left()) / r.width() * (plot.width() - 80)),
+        return QPoint(qRound(plot.leftMargin() +
+                             (x - r.left()) / r.width() * (plot.width() - plot.leftMargin() - 16)),
                       qRound(16 + (r.bottom() - y) / r.height() * (plot.height() - 56)));
     };
     for (bool reversed : {false, true})
@@ -1004,7 +1100,8 @@ void TestProfilePlotAxisEdges::lidBottomPortsAndCompactWeirs()
     QImage image(plot.size(), QImage::Format_ARGB32_Premultiplied);
     image.fill(Qt::white);
     plot.render(&image);
-    const auto openSpace = image.pixelColor(pixel(.5, 1));
+    // 4 px above elevation 1, where the grid line of the round 1.0 tick runs.
+    const auto openSpace = image.pixelColor(pixel(.5, 1) + QPoint(0, -4));
     QVERIFY(openSpace.red() > 240 && openSpace.green() > 240 && openSpace.blue() > 240);
     saveInundation(image, "lid-overflow-bottom-drain.png");
 }

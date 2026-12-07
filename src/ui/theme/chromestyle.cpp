@@ -439,23 +439,28 @@ QString chromeRegionsSheet(const ThemeColors &c, int fw)
                .arg(8 - fw);
 
     // Docks: a raised title row with a hairline below; float and close are 24 px buttons with
-    // 14 px glyphs (ChromeStyle::standardIcon). Tabs of tabified docks sit above the panel (D7)
-    // in a 32 px row: hint text, the current one semibold ink over a 2 px accent underline.
+    // 14 px glyphs (ChromeStyle::standardIcon; the 5 px around the glyph is
+    // PM_DockWidgetTitleBarButtonMargin, as a padding here would leave an 8 px button no room
+    // for it). Tabs of tabified docks sit above the panel (D7) in a 32 px row, each outlined and
+    // rounded on top as the tabs of a tab widget are (owner, 2026-12-06: "so I know what tabs I
+    // am clicking"): hint text on the window surface, the current one taller, raised, semibold
+    // ink, open at the bottom so it joins the dock's title row.
     css += QStringLiteral(
                "QDockWidget { color: %1; }\n"
                "QDockWidget::title { background: %2; text-align: left; border: none;"
                " border-bottom: 1px solid %3; padding: 6px 4px 6px 9px; }\n"
                "QDockWidget::close-button, QDockWidget::float-button { background: transparent;"
-               " border: none; border-radius: 6px; padding: 5px; icon-size: 14px; }\n"
+               " border: none; border-radius: 6px; icon-size: 14px; }\n"
                "QDockWidget::close-button:hover, QDockWidget::float-button:hover"
                " { background: %4; }\n"
-               "QMainWindow > QTabBar::tab { background: %2; color: %5; border: none;"
-               " border-bottom: 2px solid transparent; padding: 0px 9px; height: 30px; }\n"
+               "QMainWindow > QTabBar::tab { background: %7; color: %5; border: 1px solid %3;"
+               " border-top-left-radius: 7px; border-top-right-radius: 7px; margin-top: 4px;"
+               " margin-right: 2px; padding: 0px 9px; height: 26px; }\n"
                "QMainWindow > QTabBar::tab:hover:!selected { color: %1; }\n"
-               "QMainWindow > QTabBar::tab:selected { color: %6; font-weight: 600;"
-               " border-bottom-color: %7; }\n")
+               "QMainWindow > QTabBar::tab:selected { background: %2; color: %6; font-weight: 600;"
+               " border-bottom-color: %2; margin-top: 0px; height: 30px; }\n")
                .arg(hex(c.text), hex(c.surfaceRaised), hex(c.border), hex(c.accentSoft),
-                    hex(c.hintText), hex(c.accentInk), hex(c.accent));
+                    hex(c.hintText), hex(c.accentInk), hex(c.surfaceWindow));
 
     // Document tabs over the map: 27 px tabs (radius 7 on top) under a 5 px gap; the current tab
     // is raised and outlined so it joins the map page below it.
@@ -841,10 +846,23 @@ int ChromeStyle::pixelMetric(PixelMetric metric, const QStyleOption *option,
     case PM_ExclusiveIndicatorWidth:
     case PM_ExclusiveIndicatorHeight:
         return 14;
+    case PM_DockWidgetTitleBarButtonMargin:
+        // Qt sizes a dock title button as twice this plus the glyph (QDockWidgetTitleButton), so
+        // the 5 px around the 14 px glyph live here, not in the sheet's padding, which that size
+        // does not count: 24 px buttons (V2b).
+        return 5;
     default:
         break;
     }
     return QProxyStyle::pixelMetric(metric, option, widget);
+}
+
+int ChromeStyle::styleHint(StyleHint hint, const QStyleOption *option, const QWidget *widget,
+                           QStyleHintReturn *returnData) const
+{
+    if (hint == SH_DockWidget_ButtonsHaveFrame)
+        return 0;
+    return QProxyStyle::styleHint(hint, option, widget, returnData);
 }
 
 QIcon ChromeStyle::standardIcon(StandardPixmap standardIcon, const QStyleOption *option,

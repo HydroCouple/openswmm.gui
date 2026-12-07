@@ -317,6 +317,7 @@ void ScatterPlotDialog::replot()
     auto *xAx = new QValueAxis;
     xAx->setTitleText(xLabel);
     openswmmvis::plot::applyAxisNumberFormat(xAx, prefs->plotXAxisFormat());
+    openswmmvis::plot::followRoundTicks(xAx);
     chart->addAxis(xAx, Qt::AlignBottom);
     scatter->attachAxis(xAx);
     if (std::isfinite(xMin) && std::isfinite(xMax) && xMax > xMin) {
@@ -327,6 +328,7 @@ void ScatterPlotDialog::replot()
     auto *yAx = new QValueAxis;
     yAx->setTitleText(yLabel);
     openswmmvis::plot::applyAxisNumberFormat(yAx, prefs->plotYAxisFormat());
+    openswmmvis::plot::followRoundTicks(yAx);
     chart->addAxis(yAx, Qt::AlignLeft);
     scatter->attachAxis(yAx);
     if (std::isfinite(yMin) && std::isfinite(yMax) && yMax > yMin) {

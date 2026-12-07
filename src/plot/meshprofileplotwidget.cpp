@@ -8,6 +8,7 @@
  */
 
 #include "plot/meshprofileplotwidget.h"
+#include "plot/numberformat.h"
 #include "ui/theme/thememanager.h"
 #include "ui/theme/themetokens.h"
 
@@ -16,6 +17,7 @@
 #include "plot/meshprofileplotoptions.h"
 
 #include <QFontMetricsF>
+#include <QtMath>
 #include <QInputDialog>
 #include <QLineEdit>
 #include <QLocale>
@@ -39,7 +41,8 @@
 namespace
 {
 
-constexpr int kMarginLeft = 64;
+constexpr int kMarginLeft = 64; // minimum; leftMargin() widens it for wide y tick labels
+constexpr int kYTitleBand = 24; // the rotated y title, centered at x = 14, 16 px tall
 constexpr int kMarginRight = 16;
 constexpr int kMarginTop = 16;
 constexpr int kMarginBottom = 40;
@@ -449,9 +452,34 @@ bool MeshProfilePlotWidget::editAxisEdge(AxisEdge edge)
 
 // ── Coordinate transforms ─────────────────────────────────────────────────
 
+int MeshProfilePlotWidget::leftMargin() const
+{
+    using openswmmvis::plot::NumberFormat;
+    using openswmmvis::plot::NumberFormatMode;
+    const NumberFormat yFmt =
+        m_options ? m_options->yFormat() : NumberFormat{NumberFormatMode::Decimals, 1};
+    const QFontMetricsF fm(font());
+    double widest = 0.0;
+    for (const QString &label : openswmmvis::plot::axisTickLabels(yFmt, yTicks()))
+        widest = std::max(widest, fm.horizontalAdvance(label));
+    // The rotated title is centered at x = 14 and 16 px tall; the labels end 4 px before the axis.
+    return std::max(kMarginLeft, kYTitleBand + qCeil(widest) + 4);
+}
+
+QList<double> MeshProfilePlotWidget::yTicks() const
+{
+    return openswmmvis::plot::roundTicks(m_dataYMin, m_dataYMax);
+}
+
+QList<double> MeshProfilePlotWidget::xTicks() const
+{
+    return openswmmvis::plot::roundTicks(m_dataXMin, m_dataXMax);
+}
+
 QRectF MeshProfilePlotWidget::plotRect() const
 {
-    return QRectF(kMarginLeft, kMarginTop, std::max(1, width() - kMarginLeft - kMarginRight),
+    const int left = leftMargin();
+    return QRectF(left, kMarginTop, std::max(1, width() - left - kMarginRight),
                   std::max(1, height() - kMarginTop - kMarginBottom));
 }
 
@@ -528,6 +556,10 @@ void MeshProfilePlotWidget::paintEvent(QPaintEvent *)
     if (range != m_lastEmittedViewRange) {
         m_lastEmittedViewRange = range;
         emit viewRangeChanged(range);
+    }
+    if (const int left = leftMargin(); left != m_lastEmittedLeftMargin) {
+        m_lastEmittedLeftMargin = left;
+        emit leftMarginChanged(left);
     }
     QPainter p(this);
     p.setRenderHint(QPainter::Antialiasing, true);
@@ -790,10 +822,12 @@ void MeshProfilePlotWidget::paintBackgroundAndAxes(QPainter &p) const
     QPen gridPen(plotTheme().plotGrid);
     gridPen.setWidthF(1.0);
     p.setPen(gridPen);
-    for (int i = 1; i < 5; ++i) {
-        const double y = r.top() + r.height() * (i / 5.0);
-        p.drawLine(QPointF(r.left(), y), QPointF(r.right(), y));
-    }
+    const QList<double> ticksY = yTicks();
+    const auto yAt = [&](double v) {
+        return r.bottom() - r.height() * (v - m_dataYMin) / (m_dataYMax - m_dataYMin);
+    };
+    for (double v : ticksY)
+        p.drawLine(QPointF(r.left(), yAt(v)), QPointF(r.right(), yAt(v)));
 
     QPen axisPen(plotTheme().plotAxis);
     axisPen.setWidthF(1.2);
@@ -811,20 +845,27 @@ void MeshProfilePlotWidget::paintBackgroundAndAxes(QPainter &p) const
         m_options ? m_options->xFormat() : NumberFormat{NumberFormatMode::Decimals, 0};
     QFontMetricsF fm(p.font());
     p.setPen(plotTheme().plotAxis);
-    for (int i = 0; i <= 5; ++i) {
-        const double frac = i / 5.0;
-        const double y = r.bottom() - r.height() * frac;
-        const double val = m_dataYMin + frac * (m_dataYMax - m_dataYMin);
-        p.drawText(QRectF(0, y - 8, kMarginLeft - 4, 16), Qt::AlignRight | Qt::AlignVCenter,
-                   yFmt.format(val));
+    const QStringList yLabels = openswmmvis::plot::axisTickLabels(yFmt, ticksY);
+    for (int i = 0; i < ticksY.size(); ++i) {
+        const double y = yAt(ticksY.at(i));
+        p.drawText(QRectF(0, y - 8, r.left() - 4, 16), Qt::AlignRight | Qt::AlignVCenter,
+                   yLabels.at(i));
         p.drawLine(QPointF(r.left() - 3, y), QPointF(r.left(), y));
     }
-    for (int i = 0; i <= 6; ++i) {
-        const double frac = i / 6.0;
-        const double x = r.left() + r.width() * frac;
-        const double val = m_dataXMin + frac * (m_dataXMax - m_dataXMin);
-        p.drawText(QRectF(x - 30, r.bottom() + 2, 60, 16), Qt::AlignHCenter | Qt::AlignTop,
-                   xFmt.format(val));
+    // A label that would touch the previous one is left out.
+    double lastRight = -std::numeric_limits<double>::infinity();
+    const QList<double> ticksX = xTicks();
+    const QStringList xLabels = openswmmvis::plot::axisTickLabels(xFmt, ticksX);
+    for (int i = 0; i < ticksX.size(); ++i) {
+        const double val = ticksX.at(i);
+        const double x = r.left() + r.width() * (val - m_dataXMin) / (m_dataXMax - m_dataXMin);
+        const QString &s = xLabels.at(i);
+        const double w = fm.horizontalAdvance(s);
+        if (x - w / 2.0 < lastRight + 6.0)
+            continue;
+        lastRight = x + w / 2.0;
+        p.drawText(QRectF(x - w / 2.0 - 1.0, r.bottom() + 2, w + 2.0, 16),
+                   Qt::AlignHCenter | Qt::AlignTop, s);
         p.drawLine(QPointF(x, r.bottom()), QPointF(x, r.bottom() + 3));
     }
 

@@ -57,6 +57,8 @@ TransectChartView::TransectChartView(QWidget *parent) : QChartView(parent)
     m_yAxis = new QValueAxis(m_chart);
     m_xAxis->setTitleText(tr("Station"));
     m_yAxis->setTitleText(tr("Elevation"));
+    openswmmvis::plot::followRoundTicks(m_xAxis);
+    openswmmvis::plot::followRoundTicks(m_yAxis);
     auto *prefs = PreferencesManager::instance();
     const auto xf = prefs->plotXAxisFormat();
     const auto yf = prefs->plotYAxisFormat();

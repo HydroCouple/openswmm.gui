@@ -71,9 +71,15 @@ public:
     /*! Draws the combo box arrow alone as a chevron when a stylesheet hands only that part over. */
     void drawComplexControl(ComplexControl control, const QStyleOptionComplex *option,
                             QPainter *painter, const QWidget *widget = nullptr) const override;
-    /*! Indicator sizes: 14 px check boxes and radios, 30 x 16 for a "chromeToggle" check box. */
+    /*! Indicator sizes: 14 px check boxes and radios, 30 x 16 for a "chromeToggle" check box;
+     *  5 px around a dock title button's glyph. */
     int pixelMetric(PixelMetric metric, const QStyleOption *option = nullptr,
                     const QWidget *widget = nullptr) const override;
+    /*! Dock title buttons have no frame, so Qt keeps their glyph at the small icon size (with a
+     *  frame it shrinks it to 5/8); other hints come from the base style. */
+    int styleHint(StyleHint hint, const QStyleOption *option = nullptr,
+                  const QWidget *widget = nullptr,
+                  QStyleHintReturn *returnData = nullptr) const override;
     /*! Dock title bar float and close buttons and the line-edit clear button take themed
      *  project glyphs; other icons come from the base style. */
     QIcon standardIcon(StandardPixmap standardIcon, const QStyleOption *option = nullptr,

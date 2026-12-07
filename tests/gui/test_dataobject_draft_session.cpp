@@ -72,6 +72,7 @@
 
 #include <QAction>
 #include <QApplication>
+#include <QChartView>
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDir>
@@ -100,6 +101,7 @@
 #include <QScopeGuard>
 #include <QTextStream>
 #include <QTimer>
+#include <QValueAxis>
 #include <QTimeZone>
 #include <QUndoStack>
 
@@ -1549,6 +1551,42 @@ private slots:
         undo.undo();
         QCOMPARE(shortR("GroupB"), 0.25);
         QCOMPARE(swmm_rdii_decay_count(eng), 1);
+        editor->close();
+    }
+
+    /*! Owner 2026-12-06 (axis proposal P2): the unit hydrograph's "Time (h)" axis ticks on clock
+     *  hours. A short response with T = 10 h and K = 2 lasts 30 h: 6 h steps (0, 6 .. 30), where
+     *  decimal round steps gave 5 h. */
+    void unitHydrographTimeAxisTicksOnClockHours()
+    {
+        QString why;
+        SWMMVisProjectWindow *w = openFixtureCopy(QStringLiteral("hydrograph_hours"), &why,
+                                                  QStringLiteral("data_object_phase6_fixture.inp"),
+                                                  QStringLiteral("phase6"));
+        QVERIFY2(w, qPrintable(why));
+        const auto guard = qScopeGuard([w] { delete w; });
+        QWidget host;
+        QUndoStack undo;
+        ComprehensiveEditorRegistry::instance().openForObject(SWMMModelLayer::DataHydrographs,
+                                                              w->modelLayer(), &undo,
+                                                              QStringLiteral("GroupB"), &host);
+        HydrographGroupEditor *editor = nullptr;
+        for (auto *e : host.findChildren<HydrographGroupEditor *>())
+            if (e->isVisible())
+                editor = e;
+        QVERIFY(editor && editor->rtkModel());
+        auto *rtk = editor->rtkModel();
+        QVERIFY(rtk->setData(rtk->index(0, HydrographRtkTableModel::ColT), 10.0, Qt::EditRole));
+        auto *view = editor->findChild<QChartView *>();
+        QVERIFY(view && view->chart());
+        const QList<QAbstractAxis *> axes = view->chart()->axes(Qt::Horizontal);
+        QCOMPARE(axes.size(), 1);
+        auto *time = qobject_cast<QValueAxis *>(axes.first());
+        QVERIFY(time);
+        QCOMPARE(time->max(), 30.0);
+        QCOMPARE(time->tickType(), QValueAxis::TicksDynamic);
+        QCOMPARE(time->tickInterval(), 6.0);
+        editor->draftSession()->revert(); // close without the save-or-discard prompt
         editor->close();
     }
 

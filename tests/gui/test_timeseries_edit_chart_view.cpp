@@ -12,11 +12,14 @@
  * @copyright Copyright (c) 2026 Caleb Buahin. All rights reserved.
  */
 
+#include "chart_axis_labels.h"
 #include "timeseries/timeseriesprovider.h"
 #include "ui/widgets/timeserieseditchartview.h"
 
 #include <QChart>
 #include <QDateTime>
+#include <QElapsedTimer>
+#include <QFile>
 #include <QLineSeries>
 #include <QObject>
 #include <QScatterSeries>
@@ -75,6 +78,70 @@ class TestTimeseriesEditChartView : public QObject
     Q_OBJECT
 
 private slots:
+
+    /**
+     * @brief Require whole, shown, separate time labels at any chart width.
+     * A 12-hour and a 3-month series at 1000, 600 and 360 px; each case's labels and a grab go
+     * to the axis-format evidence folder.
+     */
+    void timeLabelsAreWholeAtAnyWidth()
+    {
+        using namespace chartaxislabels;
+        QFile log(evidenceDir() + QStringLiteral("/timeseries_edit_chart_x_labels.txt"));
+        QVERIFY(log.open(QIODevice::WriteOnly | QIODevice::Truncate | QIODevice::Text));
+        QStringList problems;
+        const QVector<QVector<TimeseriesPoint>> series{
+            fixture(),
+            {{t(2026, 1, 1, 0), 1.0}, {t(2026, 2, 15, 0), 2.0}, {t(2026, 4, 1, 0), 3.0}}};
+        for (int s = 0; s < series.size(); ++s) {
+            for (int width : {1000, 600, 360}) {
+                TimeseriesProvider p(QStringLiteral("RAIN_A"));
+                QVERIFY(p.setAllPoints(series[s]));
+                TimeseriesEditChartView v(&p);
+                v.resize(width, 300);
+                v.show();
+                QVERIFY(QTest::qWaitForWindowExposed(&v));
+                v.zoomToExtent(); // as the Time Series editor does on open
+                QCoreApplication::processEvents();
+                const QList<Label> labels = tickLabels(v.chart(), Qt::AlignBottom);
+                const QString tag = QStringLiteral("series %1 at %2 px").arg(s).arg(width);
+                log.write((tag + QStringLiteral(": ") + describe(labels) + '\n').toUtf8());
+                v.grab().save(evidenceDir() +
+                              QStringLiteral("/timeseries_edit_chart_%1_%2.png").arg(s).arg(width));
+                for (const QString &fault : faults(labels))
+                    problems << tag + QStringLiteral(": ") + fault;
+                if (shownTexts(labels).size() < 2)
+                    problems << tag + QStringLiteral(": fewer than 2 labels shown");
+            }
+        }
+        QVERIFY2(problems.isEmpty(), qPrintable(problems.join('\n')));
+    }
+
+    /** @brief A first sample, then a second far from it (the persistence repro's edit), refits the
+     *  y axis at once. Qt Charts lays an axis out on its private range signal, before the public
+     *  rangeChanged, so a round step still sized for the one-sample range (5e-7) made millions of
+     *  tick labels (30 s timeouts in test_dataobjectattributetable and
+     *  test_timeseries_persistence_repro, axis formats gate 2026-12-06). */
+    void secondSampleFarFromTheFirstRefitsAtOnce()
+    {
+        TimeseriesProvider p(QStringLiteral("RAIN_A"));
+        QVERIFY(p.setAllPoints({{t(2026, 1, 1, 0), 1.0}}));
+        TimeseriesEditChartView v(&p);
+        v.resize(600, 300);
+        v.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&v));
+        v.zoomToExtent();
+        QCoreApplication::processEvents();
+        QElapsedTimer clock;
+        clock.start();
+        QCOMPARE(p.insertPoint(t(2026, 1, 1, 6), 5.5), 1);
+        QCoreApplication::processEvents();
+        const qint64 ms = clock.elapsed();
+        const QStringList shown =
+            chartaxislabels::shownTexts(chartaxislabels::tickLabels(v.chart(), Qt::AlignLeft));
+        QVERIFY2(ms < 2000 && shown.size() <= 8,
+                 qPrintable(QStringLiteral("%1 ms, y labels %2").arg(ms).arg(shown.join(" | "))));
+    }
 
     /** @brief Verify chart construction mirrors all three provider points and endpoint values. */
     void initialPointsMirrorProvider()

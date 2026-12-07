@@ -75,51 +75,12 @@
 #include <QValueAxis>
 #include <QVBoxLayout>
 
-#include <QEvent>
 #include <QPointer>
 #include <algorithm>
 #include <atomic>
 #include <cmath>
 #include <functional>
 #include <limits>
-
-namespace
-{
-
-/*! Refits a row's time-axis tick count whenever its chart view is resized.
- *  Owned by (parented to) the view it watches. */
-class TimeAxisWidthFitter : public QObject
-{
-public:
-    /**
-     * @brief Attach axis-width observation lifetime to a view.
-     * @param[in,out] axis Nullable borrowed UTC axis, QPointer-guarded.
-     * @param[in] view Optional QObject parent owning this filter; caller installs it on the desired
-     * view.
-     */
-    TimeAxisWidthFitter(openswmmvis::plot::UtcTimeAxis *axis, QObject *view)
-        : QObject(view), m_axis(axis)
-    {
-    }
-    /**
-     * @brief Fit a surviving UTC axis tick count when its watched QWidget resizes.
-     * @param[in] watched Borrowed event target, dynamically checked for QWidget on resize.
-     * @param[in] event Required borrowed Qt event; never retained.
-     * @return QObject base-filter result, allowing normal event delivery.
-     */
-    bool eventFilter(QObject *watched, QEvent *event) override
-    {
-        if (event->type() == QEvent::Resize && m_axis)
-            if (auto *w = qobject_cast<QWidget *>(watched))
-                m_axis->fitTickCountToWidth(w->width());
-        return QObject::eventFilter(watched, event);
-    }
-
-private:
-    QPointer<openswmmvis::plot::UtcTimeAxis> m_axis;
-};
-
-} // namespace
 
 namespace openswmmvis::ui
 {
@@ -1926,12 +1887,14 @@ void ComparisonPlotDialog::rebuildCharts()
         rw.xAxis->setTitleText(tr("Time"));
         rw.xAxis->setFormat(QStringLiteral("yyyy-MM-dd HH:mm"));
         rw.chart->addAxis(rw.xAxis, Qt::AlignBottom);
+        rw.xAxis->followPlotWidth(rw.chart); // whole labels at any width
 
         rw.yAxis = new QValueAxis;
         rw.yAxis->setTitleText(row.unitsLabel);
         // Inherit the global default Y precision (X is a time axis → unchanged).
         openswmmvis::plot::applyAxisNumberFormat(rw.yAxis,
                                                  PreferencesManager::instance()->plotYAxisFormat());
+        openswmmvis::plot::followRoundTicks(rw.yAxis);
         rw.chart->addAxis(rw.yAxis, Qt::AlignLeft);
 
         // Aggregate y range across all child series; track X range too.
@@ -2041,9 +2004,6 @@ void ComparisonPlotDialog::rebuildCharts()
         rw.view = new InteractiveChartView(rw.chart);
         rw.view->setRenderHint(QPainter::Antialiasing);
         rw.view->setMinimumHeight(220);
-        // Keep the time labels readable at any width (see fitTickCountToWidth).
-        rw.view->installEventFilter(new TimeAxisWidthFitter(rw.xAxis, rw.view));
-        rw.xAxis->fitTickCountToWidth(rw.view->width());
         connect(
             rw.view, &InteractiveChartView::chartContextMenuRequested, this,
             [this, r](const QPoint &globalPos) {
@@ -2227,12 +2187,14 @@ void ComparisonPlotDialog::rebuildCharts()
                 rw.scatterXAxis->setTitleText(xTitle);
                 openswmmvis::plot::applyAxisNumberFormat(
                     rw.scatterXAxis, PreferencesManager::instance()->plotXAxisFormat());
+                openswmmvis::plot::followRoundTicks(rw.scatterXAxis);
                 rw.scatterChart->addAxis(rw.scatterXAxis, Qt::AlignBottom);
 
                 rw.scatterYAxis = new QValueAxis;
                 rw.scatterYAxis->setTitleText(yTitle);
                 openswmmvis::plot::applyAxisNumberFormat(
                     rw.scatterYAxis, PreferencesManager::instance()->plotYAxisFormat());
+                openswmmvis::plot::followRoundTicks(rw.scatterYAxis);
                 rw.scatterChart->addAxis(rw.scatterYAxis, Qt::AlignLeft);
 
                 double scMin = std::numeric_limits<double>::infinity();
