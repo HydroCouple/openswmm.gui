@@ -60,8 +60,7 @@ void writeXsectShape(SWMM_Engine eng, const QString &name, int shape)
         return;
     int current = 0;
     double g1 = 0.0, g2 = 0.0, g3 = 0.0, g4 = 0.0;
-    if (swmm_link_get_xsect(eng, idx, &current, &g1, &g2, &g3, &g4) != SWMM_OK ||
-        current == shape)
+    if (swmm_link_get_xsect(eng, idx, &current, &g1, &g2, &g3, &g4) != SWMM_OK || current == shape)
         return;
     swmm_link_set_xsect(eng, idx, shape, g1, g2, g3, g4);
 }
@@ -71,8 +70,8 @@ QVariant readXsectShape(SWMM_Engine eng, const QString &name)
 {
     const int idx = swmm_link_index(eng, name.toUtf8().constData());
     int shape = 0;
-    if (idx < 0 || swmm_link_get_xsect(eng, idx, &shape, nullptr, nullptr, nullptr, nullptr) !=
-                       SWMM_OK)
+    if (idx < 0 ||
+        swmm_link_get_xsect(eng, idx, &shape, nullptr, nullptr, nullptr, nullptr) != SWMM_OK)
         return {};
     return shape;
 }

@@ -80,7 +80,7 @@ struct TargetAttribute {
     QString key;                              ///< stable id, e.g. "invertElev"
     QString label;                            ///< translated display label
     QMetaType::Type type = QMetaType::Double; ///< Double / QString / Int
-    bool required = false; ///< a created object needs a value (when the row applies)
+    bool required = false;           ///< a created object needs a value (when the row applies)
     QString adapterProperty;         ///< Q_PROPERTY name; empty = ctor-consumed
     QVector<EnumChoice> enumChoices; ///< non-empty ⇒ enum-typed (type == Int)
     /// Attribute Table setter tag of the matching column ("node_invert_elev", …): the

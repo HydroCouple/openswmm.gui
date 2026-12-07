@@ -17,6 +17,7 @@
 
 #include "core/preferencesmanager.h"
 #include "core/unitsystem.h"
+#include "layers/gisrasterlayer.h"
 #include "layers/swmmmodellayer.h"
 #include "map/importcommands.h"
 #include "map/mapcanvas.h"
@@ -25,7 +26,12 @@
 #include "swmmvisprojectwindow.h"
 #include "ui/dialogs/import/featurelayerimporter.h"
 #include "ui/dialogs/import/importdefaults.h"
+#include "ui/dialogs/import/importmappingmodel.h"
 #include "ui/dialogs/import/importplanning.h"
+#include "ui/panels/attributedelegates.h"
+#include "ui/panels/swmmattributetablemodel.h"
+#include "ui/properties/dataobjectpickereditor.h"
+#include "ui/properties/xsectshapegeom.h"
 
 #include <openswmm/engine/openswmm_engine.h>
 #include <openswmm/engine/openswmm_links.h>
@@ -35,9 +41,12 @@
 #include <gdal_priv.h>
 #include <ogrsf_frmts.h>
 
+#include <memory>
+
 #include <QCoreApplication>
 #include <QDateTime>
 #include <QDir>
+#include <QDoubleSpinBox>
 #include <QElapsedTimer>
 #include <QFile>
 #include <QTest>
@@ -83,8 +92,9 @@ QPointF gridPoint(int i)
  * @param[in] path Destination .gpkg path.
  * @param[in] n Junction count; the conduit layer holds n-1 polylines from junction i to i+1, each
  *   with one interior vertex. Both layers carry twenty extra text fields like a wide GIS export.
+ * @param[in] prefix Name prefix: junctions are <prefix>J<i>, conduits <prefix>C<i>.
  * @return True when both layers were written in full. */
-bool writeSource(const QString &path, int n)
+bool writeSource(const QString &path, int n, const QString &prefix = QStringLiteral("IMP"))
 {
     QFile::remove(path);
     GDALDriver *drv = GetGDALDriverManager()->GetDriverByName("GPKG");
@@ -122,7 +132,7 @@ bool writeSource(const QString &path, int n)
         return false;
     for (int i = 0; i < n; ++i) {
         OGRFeature f(points->GetLayerDefn());
-        f.SetField("ID", QStringLiteral("IMPJ%1").arg(i).toUtf8().constData());
+        f.SetField("ID", QStringLiteral("%1J%2").arg(prefix).arg(i).toUtf8().constData());
         f.SetField("INVERT", 100.0 - double(i) * 0.001);
         fillExtras(f, i);
         const QPointF p = gridPoint(i);
@@ -133,7 +143,7 @@ bool writeSource(const QString &path, int n)
     }
     for (int i = 0; i + 1 < n; ++i) {
         OGRFeature f(lines->GetLayerDefn());
-        f.SetField("ID", QStringLiteral("IMPC%1").arg(i).toUtf8().constData());
+        f.SetField("ID", QStringLiteral("%1C%2").arg(prefix).arg(i).toUtf8().constData());
         f.SetField("ROUGH", 0.015);
         fillExtras(f, i);
         const QPointF a = gridPoint(i), b = gridPoint(i + 1);
@@ -149,17 +159,39 @@ bool writeSource(const QString &path, int n)
 }
 
 /** @brief The mapping the dialog starts from for \p kind: Preferences → Object Defaults and
- *  derived values (no terrain), as ImportFeatureLayerDialog pre-fills it.
+ *  derived values, as ImportFeatureLayerDialog pre-fills it.
  * @param[in] kind Target kind.
+ * @param[in] hasTerrain Whether the terrain rows derive their values.
  * @return Mapping holding only the pre-filled bindings. */
-ImportMapping startMapping(TargetKind kind)
+ImportMapping startMapping(TargetKind kind, bool hasTerrain = false)
 {
     ImportMapping m;
     m.kind = kind;
     const bool si = UnitSystem::instance()->isSI();
-    m.bindings =
-        prefilledBindings(kind, PreferencesManager::instance()->objectDefaults(si), si, false, {});
+    m.bindings = prefilledBindings(kind, PreferencesManager::instance()->objectDefaults(si), si,
+                                   hasTerrain, {});
     return m;
+}
+
+/** @brief Write a flat single-band GeoTIFF DEM over the synthetic grid (no CRS, like the model).
+ * @param[in] path Destination .tif path, replaced.
+ * @param[in] z Elevation of every cell.
+ * @return True when the raster was written. */
+bool writeDem(const QString &path, double z)
+{
+    QFile::remove(path);
+    GDALDriver *drv = GetGDALDriverManager()->GetDriverByName("GTiff");
+    if (!drv)
+        return false;
+    const int cols = 110, rows = 60; // 10-unit cells from (1e6 - 50, 1e6 + 550) down-right
+    GDALDataset *ds = drv->Create(path.toUtf8().constData(), cols, rows, 1, GDT_Float32, nullptr);
+    if (!ds)
+        return false;
+    const std::unique_ptr<GDALDataset> closer(ds);
+    double transform[6] = {1.0e6 - 50.0, 10.0, 0.0, 1.0e6 + 550.0, 0.0, -10.0};
+    if (ds->SetGeoTransform(transform) != CE_None)
+        return false;
+    return ds->GetRasterBand(1)->Fill(z) == CE_None;
 }
 
 } // namespace
@@ -278,9 +310,8 @@ private slots:
         double length = 0.0, roughness = 0.0;
         QCOMPARE(swmm_link_get_length(eng, c0, &length), 0);
         QCOMPARE(swmm_link_get_roughness(eng, c0, &roughness), 0);
-        const QVector<QPointF> drawn = {gridPoint(0), (gridPoint(0) + gridPoint(1)) / 2.0 +
-                                                          QPointF(0.0, 1.0),
-                                        gridPoint(1)};
+        const QVector<QPointF> drawn = {
+            gridPoint(0), (gridPoint(0) + gridPoint(1)) / 2.0 + QPointF(0.0, 1.0), gridPoint(1)};
         QVERIFY(length > 10.0);
         QCOMPARE(length, model->polylineLengthInModelUnits(drawn));
         QCOMPARE(roughness, 0.015);
@@ -364,7 +395,8 @@ private slots:
                                        QStringLiteral("J1"), QStringLiteral("O1"), {}, canvas));
         const int w = swmm_link_index(eng, "W_IMPORT");
         QVERIFY(w >= 0);
-        push(SWMMModelLayer::kKindLink, QStringLiteral("W_IMPORT"), {{QStringLiteral("weirType"), 2}});
+        push(SWMMModelLayer::kKindLink, QStringLiteral("W_IMPORT"),
+             {{QStringLiteral("weirType"), 2}});
         QCOMPARE(swmm_link_get_weir_type(eng, w, &type), 0);
         QCOMPARE(type, 2);
         QCOMPARE(swmm_link_get_xsect(eng, w, &shape, nullptr, nullptr, nullptr, nullptr), 0);
@@ -374,6 +406,145 @@ private slots:
         QCOMPARE(shape, 3); // RECT_OPEN, the TRANSVERSE weir's shape
         stack->undo();
         QVERIFY(swmm_link_index(eng, "W_IMPORT") < 0);
+    }
+
+    /** @brief Every kind starts with its required rows bound, and each Default Value cell gets
+     *  the property grid's editor: the column's spin box, a combo of the accepted codes, or the
+     *  curve picker. */
+    void defaultEditorsMatchThePropertyGrid()
+    {
+        SWMMModelLayer *model = m_window->modelLayer();
+        ImportMappingModel mapping;
+        mapping.setPrefillProvider([](TargetKind k) { return startMapping(k).bindings; });
+        DefaultValueDelegate delegate(&mapping, model);
+        QWidget host;
+        const auto rowOf = [&](const char *key) {
+            for (int r = 0; r < mapping.attributes().size(); ++r)
+                if (mapping.attributes().at(r).key == QLatin1String(key))
+                    return r;
+            return -1;
+        };
+        const auto cell = [&](const char *key, int col) { return mapping.index(rowOf(key), col); };
+        const QStringList fields = {QStringLiteral("ID"), QStringLiteral("LEN")};
+
+        for (TargetKind k : ImportTargetRegistry::allKinds()) {
+            mapping.reset(k, fields);
+            QVERIFY(
+                mapping.setData(cell("name", ImportMappingModel::SourceCol), "ID", Qt::EditRole));
+            QVERIFY2(mapping.validationError().isEmpty(),
+                     qPrintable(ImportTargetRegistry::kindLabel(k) + QStringLiteral(": ") +
+                                mapping.validationError()));
+        }
+
+        // Junction invert: the Attribute Table column's spin box, with its unit on the label.
+        mapping.reset(TargetKind::Junction, fields);
+        const auto invertSpec = openswmmvis::columnSpecForSetter(
+            SWMMModelLayer::CatJunctions, QStringLiteral("node_invert_elev"));
+        QVERIFY(invertSpec);
+        QVERIFY(qobject_cast<openswmmvis::NumericDelegate *>(
+            delegate.rowDelegate(rowOf("invertElev"))));
+        std::unique_ptr<QWidget> editor(
+            delegate.createEditor(&host, {}, cell("invertElev", ImportMappingModel::DefaultCol)));
+        auto *spin = qobject_cast<QDoubleSpinBox *>(editor.get());
+        QVERIFY(spin);
+        QCOMPARE(spin->decimals(), invertSpec->decimals);
+        QCOMPARE(spin->singleStep(), openswmmvis::columnStep(*invertSpec));
+        QVERIFY(mapping.data(cell("invertElev", ImportMappingModel::TargetCol), Qt::DisplayRole)
+                    .toString()
+                    .contains(openswmmvis::columnUnitLabel(openswmmvis::UnitKind::Length)));
+
+        // Outfall: a type combo, the tidal curve picker, rows grayed by the default type.
+        mapping.reset(TargetKind::Outfall, fields);
+        QVERIFY(
+            qobject_cast<openswmmvis::EnumDelegate *>(delegate.rowDelegate(rowOf("outfallType"))));
+        editor.reset(delegate.createEditor(
+            &host, {}, cell("outfallTidalCurve", ImportMappingModel::DefaultCol)));
+        QVERIFY(qobject_cast<DataObjectPickerEditor *>(editor.get()));
+        const auto grayed = [&](const char *key) {
+            return mapping.data(cell(key, ImportMappingModel::TargetCol), Qt::ForegroundRole)
+                .isValid();
+        };
+        QVERIFY(grayed("outfallTidalCurve")); // the default type is FREE
+        QVERIFY(mapping.setData(cell("outfallType", ImportMappingModel::DefaultCol), "tidal",
+                                Qt::EditRole));
+        QCOMPARE(mapping.mapping().binding(QStringLiteral("outfallType"))->defaultValue.toInt(), 3);
+        QVERIFY(!grayed("outfallTidalCurve"));
+        QVERIFY(grayed("outfallStage"));
+        QVERIFY(!mapping.setData(cell("outfallType", ImportMappingModel::DefaultCol), "BOGUS",
+                                 Qt::EditRole));
+
+        // Conduit: the shapes a value can describe; geometry named for the default shape; the
+        // length computed unless a column or the default is chosen.
+        mapping.reset(TargetKind::Conduit, fields);
+        const auto shapeSpec = mapping.defaultSpec(rowOf("xsectShape"));
+        QVERIFY(shapeSpec && shapeSpec->editor == openswmmvis::EditorKind::Enum);
+        QCOMPARE(shapeSpec->enumValues.size(), 23); // no IRREGULAR, CUSTOM or STREET
+        const int shape =
+            mapping.mapping().binding(QStringLiteral("xsectShape"))->defaultValue.toInt();
+        QVERIFY(mapping.data(cell("geom1", ImportMappingModel::TargetCol), Qt::DisplayRole)
+                    .toString()
+                    .contains(openswmmvis::xsectGeomLabel(shape, 1)));
+        const QModelIndex lengthSource = cell("length", ImportMappingModel::SourceCol);
+        QCOMPARE(mapping.data(lengthSource, Qt::DisplayRole).toString(),
+                 mapping.autoLabel(rowOf("length")));
+        QVERIFY(mapping.setData(lengthSource, "LEN", Qt::EditRole));
+        QCOMPARE(mapping.data(lengthSource, Qt::DisplayRole).toString(), QStringLiteral("LEN"));
+        QVERIFY(mapping.data(lengthSource, ImportMappingModel::DeriveRole).toBool());
+        QVERIFY(mapping.setData(lengthSource, QString(), Qt::EditRole));
+        QVERIFY(!mapping.data(lengthSource, ImportMappingModel::DeriveRole).toBool());
+        QVERIFY(mapping.setData(lengthSource, true, ImportMappingModel::DeriveRole));
+        QCOMPARE(mapping.data(lengthSource, Qt::DisplayRole).toString(),
+                 mapping.autoLabel(rowOf("length")));
+
+        // Orifice: the two orifice shapes only, as the property grid offers them.
+        mapping.reset(TargetKind::Orifice, fields);
+        QCOMPARE(mapping.defaultSpec(rowOf("xsectShape"))->enumValues.size(), 2);
+    }
+
+    /** @brief Junctions imported over a DEM take invert = terrain + node offset and max depth =
+     *  terrain − invert, through the same raster sampler the dialog uses. */
+    void terrainDerivedInverts()
+    {
+        SWMMModelLayer *model = m_window->modelLayer();
+        MapCanvas *canvas = m_window->canvas();
+        SWMM_Engine eng = model->engine();
+        const QString dem = outDir().absoluteFilePath(QStringLiteral("terrain_dem.tif"));
+        QVERIFY(writeDem(dem, 200.0));
+        GISRasterLayer raster(dem);
+        const QString source = outDir().absoluteFilePath(QStringLiteral("terrain_source.gpkg"));
+        QVERIFY(writeSource(source, 20, QStringLiteral("TER")));
+
+        ImportMapping mapping = startMapping(TargetKind::Junction, /*hasTerrain*/ true);
+        mapping.ensureBinding(QStringLiteral("name")).sourceField = QStringLiteral("ID");
+        FeatureLayerImporter importer(nullptr, model, canvas, mapping);
+        SourceSpec spec;
+        spec.filePath = source;
+        spec.layerName = QStringLiteral("junctions");
+        QString error;
+        const QVector<SourceFeature> features =
+            FeatureLayerImporter::readSourceFeatures(spec, &error);
+        QVERIFY2(error.isEmpty(), qPrintable(error));
+        const ModelSnapshot snapshot = importer.captureModelSnapshot();
+        ImportPlan plan = buildImportPlan(mapping, snapshot, features);
+        TerrainParams params;
+        params.nodeOffset = -2.5;
+        applyTerrainDerivations(plan, TargetKind::Junction, snapshot,
+                                FeatureLayerImporter::terrainSampler(&raster, model), params);
+        const ImportPlan result = importer.execute(plan);
+        QCOMPARE(result.errorCount, 0);
+        QCOMPARE(result.createCount, 20);
+        for (int i = 0; i < 20; ++i) {
+            const int idx =
+                swmm_node_index(eng, QStringLiteral("TERJ%1").arg(i).toUtf8().constData());
+            QVERIFY(idx >= 0);
+            double invert = 0.0, maxDepth = 0.0;
+            QCOMPARE(swmm_node_get_invert_elev(eng, idx, &invert), 0);
+            QCOMPARE(swmm_node_get_max_depth(eng, idx, &maxDepth), 0);
+            QCOMPARE(invert, 197.5);
+            QCOMPARE(maxDepth, 2.5);
+        }
+        canvas->undoStack()->undo();
+        QVERIFY(swmm_node_index(eng, "TERJ0") < 0);
     }
 
 private:

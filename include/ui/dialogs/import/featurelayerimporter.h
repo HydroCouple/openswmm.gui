@@ -38,6 +38,7 @@
 
 #include <functional>
 
+class GISRasterLayer;
 class GISVectorLayer;
 class MapCanvas;
 class SWMMModelLayer;
@@ -128,6 +129,16 @@ public:
      * @return Kind → names in engine order (every kind present, possibly with an empty list).
      */
     [[nodiscard]] static QHash<int, QStringList> referenceNames(const SWMMModelLayer *layer);
+
+    /*! MAIN thread — a sampler of \p terrain's first band at model-CRS points, for
+     *  applyTerrainDerivations; re-projects from the model layer's CRS as the Add Node / Add
+     *  Link tools do (GISRasterLayer::valueAt).
+     * @param[in] terrain Borrowed raster, guarded: a deleted raster samples nothing.
+     * @param[in] model Borrowed model layer whose CRS the points are in; must outlive the sampler.
+     * @return Sampler (nullopt off the raster or on nodata); empty when either pointer is null.
+     */
+    [[nodiscard]] static TerrainSampler terrainSampler(GISRasterLayer *terrain,
+                                                       const SWMMModelLayer *model);
 
     /*! WORKER-safe — open \p spec.filePath read-only with its own GDAL
      *  handle, iterate features (honoring filter/selection), transform

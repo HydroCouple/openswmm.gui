@@ -241,9 +241,9 @@ private slots:
               QStringLiteral("lossOutlet"), QStringLiteral("lossAvg"),
               QStringLiteral("seepRate"),   QStringLiteral("barrels"),
               QStringLiteral("flapGate"),   QStringLiteral("xsectShape"),
-              QStringLiteral("geom1"),
-              QStringLiteral("geom2"),      QStringLiteral("geom3"),
-              QStringLiteral("geom4"),      QStringLiteral("tag")}},
+              QStringLiteral("geom1"),      QStringLiteral("geom2"),
+              QStringLiteral("geom3"),      QStringLiteral("geom4"),
+              QStringLiteral("tag")}},
         };
         for (const auto &c : cases) {
             const QStringList fields = gpkgFields(o.destination, c.layer);

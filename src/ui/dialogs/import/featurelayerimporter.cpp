@@ -11,6 +11,7 @@
 #include "ui/dialogs/import/featurelayerimporter.h"
 #include "ui/heatpropertyedit.h"
 
+#include "layers/gisrasterlayer.h"
 #include "layers/gisvectorlayer.h"
 #include "layers/swmmmodellayer.h"
 #include "map/importcommands.h"
@@ -30,6 +31,7 @@
 #include <QDateTime>
 #include <QElapsedTimer>
 #include <QHash>
+#include <QPointer>
 #include <QSet>
 
 #include <algorithm>
@@ -150,6 +152,22 @@ ModelSnapshot FeatureLayerImporter::captureModelSnapshot() const
     for (auto it = refs.constBegin(); it != refs.constEnd(); ++it)
         snap.refNames.insert(it.key(), QSet<QString>(it.value().begin(), it.value().end()));
     return snap;
+}
+
+TerrainSampler FeatureLayerImporter::terrainSampler(GISRasterLayer *terrain,
+                                                    const SWMMModelLayer *model)
+{
+    if (!terrain || !model)
+        return {};
+    const QPointer<GISRasterLayer> guard(terrain);
+    const SpatialReferenceSystem *srs = model->srs();
+    return [guard, srs](const QPointF &p) -> std::optional<double> {
+        if (!guard)
+            return std::nullopt;
+        bool ok = false;
+        const double z = guard->valueAt(p.x(), p.y(), srs, 1, &ok);
+        return ok ? std::optional<double>(z) : std::nullopt;
+    };
 }
 
 QHash<int, QStringList> FeatureLayerImporter::referenceNames(const SWMMModelLayer *layer)
@@ -474,8 +492,8 @@ ImportPlan FeatureLayerImporter::execute(const ImportPlan &plan,
             // Terrain values from the preview's terrain pass, when it found any.
             for (int n = 0; n < item.autoNodeNames.size(); ++n) {
                 const QString &nodeName = item.autoNodeNames.at(n);
-                const double invert = n < item.autoNodeInverts.size() ? item.autoNodeInverts[n]
-                                                                      : 0.0;
+                const double invert =
+                    n < item.autoNodeInverts.size() ? item.autoNodeInverts[n] : 0.0;
                 (new AddNodeCommand(m_target, nodeName, /*Junction*/ 0, item.autoNodePos.at(n).x(),
                                     item.autoNodePos.at(n).y(), m_canvas,
                                     std::isfinite(invert) ? invert : 0.0, batch))
@@ -530,8 +548,7 @@ ImportPlan FeatureLayerImporter::execute(const ImportPlan &plan,
             const QVariantMap newVals = adapterValues(propertyByKey, item.attributeValues);
             if (!newVals.isEmpty()) {
                 const QVariantMap oldVals =
-                    SetAdapterPropertiesCommand::readValues(m_target, kindBit, item.name,
-                                                            newVals);
+                    SetAdapterPropertiesCommand::readValues(m_target, kindBit, item.name, newVals);
                 if (oldVals.isEmpty()) {
                     item.action = PlannedItem::Action::Error;
                     item.messages << tr("\"%1\" no longer exists").arg(item.name);

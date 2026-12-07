@@ -70,8 +70,7 @@ TargetAttribute dbl(const char *key, const QString &label, const char *prop, con
  * @param[in] setter Latin-1 Attribute Table setter tag whose ColumnSpec gives the row's editor.
  * @return New optional Int descriptor without enum choices.
  */
-TargetAttribute intAttr(const char *key, const QString &label, const char *prop,
-                        const char *setter)
+TargetAttribute intAttr(const char *key, const QString &label, const char *prop, const char *setter)
 {
     TargetAttribute a{QLatin1String(key), label, QMetaType::Int, false, QLatin1String(prop), {}};
     a.setterTag = QLatin1String(setter);
@@ -87,7 +86,8 @@ TargetAttribute intAttr(const char *key, const QString &label, const char *prop,
  */
 TargetAttribute str(const char *key, const QString &label, const char *prop, const char *setter)
 {
-    TargetAttribute a{QLatin1String(key), label, QMetaType::QString, false, QLatin1String(prop), {}};
+    TargetAttribute a{QLatin1String(key),  label, QMetaType::QString, false,
+                      QLatin1String(prop), {}};
     a.setterTag = QLatin1String(setter);
     return a;
 }
@@ -103,8 +103,8 @@ TargetAttribute str(const char *key, const QString &label, const char *prop, con
 TargetAttribute enm(const char *key, const QString &label, const char *prop, const char *setter,
                     QVector<EnumChoice> choices)
 {
-    TargetAttribute a{QLatin1String(key), label,           QMetaType::Int,
-                      false,              QLatin1String(prop), std::move(choices)};
+    TargetAttribute a{QLatin1String(key), label, QMetaType::Int, false, QLatin1String(prop),
+                      std::move(choices)};
     a.setterTag = QLatin1String(setter);
     return a;
 }
@@ -287,17 +287,28 @@ QVector<EnumChoice> storageShapeChoices()
  */
 QVector<EnumChoice> conduitShapeChoices()
 {
-    return {{QStringLiteral("CIRCULAR"), 0},        {QStringLiteral("FILLED_CIRCULAR"), 1},
-            {QStringLiteral("RECT_CLOSED"), 2},     {QStringLiteral("RECT_OPEN"), 3},
-            {QStringLiteral("TRAPEZOIDAL"), 4},     {QStringLiteral("TRIANGULAR"), 5},
-            {QStringLiteral("PARABOLIC"), 6},       {QStringLiteral("POWER"), 7},
-            {QStringLiteral("RECT_TRIANGULAR"), 16}, {QStringLiteral("RECT_ROUND"), 17},
-            {QStringLiteral("MOD_BASKETHANDLE"), 8}, {QStringLiteral("HORIZ_ELLIPSE"), 18},
-            {QStringLiteral("VERT_ELLIPSE"), 19},   {QStringLiteral("ARCH"), 20},
-            {QStringLiteral("EGGSHAPED"), 9},       {QStringLiteral("HORSESHOE"), 10},
-            {QStringLiteral("GOTHIC"), 11},         {QStringLiteral("CATENARY"), 12},
-            {QStringLiteral("SEMIELLIPTICAL"), 13}, {QStringLiteral("BASKETHANDLE"), 14},
-            {QStringLiteral("SEMICIRCULAR"), 15},   {QStringLiteral("FORCE_MAIN"), 23},
+    return {{QStringLiteral("CIRCULAR"), 0},
+            {QStringLiteral("FILLED_CIRCULAR"), 1},
+            {QStringLiteral("RECT_CLOSED"), 2},
+            {QStringLiteral("RECT_OPEN"), 3},
+            {QStringLiteral("TRAPEZOIDAL"), 4},
+            {QStringLiteral("TRIANGULAR"), 5},
+            {QStringLiteral("PARABOLIC"), 6},
+            {QStringLiteral("POWER"), 7},
+            {QStringLiteral("RECT_TRIANGULAR"), 16},
+            {QStringLiteral("RECT_ROUND"), 17},
+            {QStringLiteral("MOD_BASKETHANDLE"), 8},
+            {QStringLiteral("HORIZ_ELLIPSE"), 18},
+            {QStringLiteral("VERT_ELLIPSE"), 19},
+            {QStringLiteral("ARCH"), 20},
+            {QStringLiteral("EGGSHAPED"), 9},
+            {QStringLiteral("HORSESHOE"), 10},
+            {QStringLiteral("GOTHIC"), 11},
+            {QStringLiteral("CATENARY"), 12},
+            {QStringLiteral("SEMIELLIPTICAL"), 13},
+            {QStringLiteral("BASKETHANDLE"), 14},
+            {QStringLiteral("SEMICIRCULAR"), 15},
+            {QStringLiteral("FORCE_MAIN"), 23},
             {QStringLiteral("DUMMY"), 25}};
 }
 
@@ -308,8 +319,8 @@ QVector<EnumChoice> orificeShapeChoices()
 }
 
 // Conduit shape codes whose geom2 / geom3 / geom4 is a dimension (xsectshapegeom.h labels).
-const QVector<int> kShapesWithGeom1 = {0,  1,  2,  3,  4,  5,  6,  7,  8,  9,  10, 11,
-                                       12, 13, 14, 15, 16, 17, 18, 19, 20, 23};
+const QVector<int> kShapesWithGeom1 = {0,  1,  2,  3,  4,  5,  6,  7,  8,  9,  10,
+                                       11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 23};
 const QVector<int> kShapesWithGeom2 = {1, 2, 3, 4, 5, 6, 7, 8, 16, 17, 18, 19, 20, 23};
 const QVector<int> kShapesWithGeom3 = {4, 7, 8, 16, 17};
 const QVector<int> kShapesWithGeom4 = {4};
@@ -414,30 +425,28 @@ QVector<TargetAttribute> ImportTargetRegistry::attributesFor(TargetKind kind)
     using D = Derivation;
     switch (kind) {
     case TargetKind::Junction:
-        a << req(derived(dbl("invertElev", tr("Invert Elevation"), "invertElev",
-                             "node_invert_elev"),
-                         D::TerrainInvert))
+        a << req(derived(
+                 dbl("invertElev", tr("Invert Elevation"), "invertElev", "node_invert_elev"),
+                 D::TerrainInvert))
           << req(derived(dbl("maxDepth", tr("Max Depth"), "maxDepth", "node_max_depth"),
                          D::TerrainMaxDepth))
           << dbl("initialDepth", tr("Initial Depth"), "initialDepth", "node_initial_depth")
-          << dbl("surchargeDepth", tr("Surcharge Depth"), "surchargeDepth",
-                 "node_surcharge_depth")
+          << dbl("surchargeDepth", tr("Surcharge Depth"), "surchargeDepth", "node_surcharge_depth")
           << dbl("storageArea", tr("Storage Area"), "storageArea", "node_storage_area")
           << dbl("pondedArea", tr("Ponded Area"), "pondedArea", "node_ponded_area")
           << str("tag", tr("Tag"), "tag", "node_tag");
         break;
 
     case TargetKind::Outfall:
-        a << req(derived(dbl("invertElev", tr("Invert Elevation"), "invertElev",
-                             "node_invert_elev"),
-                         D::TerrainInvert))
+        a << req(derived(
+                 dbl("invertElev", tr("Invert Elevation"), "invertElev", "node_invert_elev"),
+                 D::TerrainInvert))
           << req(enm("outfallType", tr("Outfall Type"), "outfallType", "node_outfall_type",
                      outfallTypeChoices()))
           // NOTE: writing outfallStage flips the outfall type to FIXED —
           // deliberate engine invariant (see swmmnodepropertyadapter.h,
           // Slice DA.4.3) — so the row applies only to FIXED outfalls.
-          << req(when(dbl("outfallStage", tr("Fixed Stage"), "outfallStage",
-                          "node_outfall_stage"),
+          << req(when(dbl("outfallStage", tr("Fixed Stage"), "outfallStage", "node_outfall_stage"),
                       "outfallType", {2}))
           << req(when(ref("outfallTidalCurve", tr("Tidal Curve"), "outfallTidalCurve",
                           "node_outfall_tidal_ref", kRefTidalCurve),
@@ -451,14 +460,13 @@ QVector<TargetAttribute> ImportTargetRegistry::attributesFor(TargetKind kind)
         break;
 
     case TargetKind::Storage:
-        a << req(derived(dbl("invertElev", tr("Invert Elevation"), "invertElev",
-                             "node_invert_elev"),
-                         D::TerrainInvert))
+        a << req(derived(
+                 dbl("invertElev", tr("Invert Elevation"), "invertElev", "node_invert_elev"),
+                 D::TerrainInvert))
           << req(derived(dbl("maxDepth", tr("Max Depth"), "maxDepth", "node_max_depth"),
                          D::TerrainMaxDepth))
           << dbl("initialDepth", tr("Initial Depth"), "initialDepth", "node_initial_depth")
-          << dbl("surchargeDepth", tr("Surcharge Depth"), "surchargeDepth",
-                 "node_surcharge_depth")
+          << dbl("surchargeDepth", tr("Surcharge Depth"), "surchargeDepth", "node_surcharge_depth")
           << req(enm("storageShape", tr("Storage Shape"), "storageShape", "node_storage_shape",
                      storageShapeChoices()))
           << req(when(ref("storageCurve", tr("Storage Curve"), "storageCurve",
@@ -469,31 +477,30 @@ QVector<TargetAttribute> ImportTargetRegistry::attributesFor(TargetKind kind)
                       "storageShape", {1}))
           << when(dbl("storageExpB", tr("Area Exponent"), "storageExpB", "node_storage_exp_b"),
                   "storageShape", {1})
-          << when(dbl("storageConstC", tr("Area Constant"), "storageConstC",
-                      "node_storage_const_c"),
-                  "storageShape", {1})
+          << when(
+                 dbl("storageConstC", tr("Area Constant"), "storageConstC", "node_storage_const_c"),
+                 "storageShape", {1})
           << req(when(dbl("storageParam1", tr("Shape Param 1 (length / axis)"), "storageParam1",
                           "node_storage_param1"),
                       "storageShape", {2, 3, 4, 5}))
           << req(when(dbl("storageParam2", tr("Shape Param 2 (width / axis)"), "storageParam2",
                           "node_storage_param2"),
                       "storageShape", {2, 3, 4, 5}))
-          << req(when(dbl("storageParam3", tr("Shape Param 3 (slope / height)"),
-                          "storageParam3", "node_storage_param3"),
+          << req(when(dbl("storageParam3", tr("Shape Param 3 (slope / height)"), "storageParam3",
+                          "node_storage_param3"),
                       "storageShape", {3, 4, 5}))
           << dbl("seepRate", tr("Seepage Rate"), "seepRate", "node_storage_seep_rate")
           << str("tag", tr("Tag"), "tag", "node_tag");
         break;
 
     case TargetKind::Divider:
-        a << req(derived(dbl("invertElev", tr("Invert Elevation"), "invertElev",
-                             "node_invert_elev"),
-                         D::TerrainInvert))
+        a << req(derived(
+                 dbl("invertElev", tr("Invert Elevation"), "invertElev", "node_invert_elev"),
+                 D::TerrainInvert))
           << req(derived(dbl("maxDepth", tr("Max Depth"), "maxDepth", "node_max_depth"),
                          D::TerrainMaxDepth))
           << dbl("initialDepth", tr("Initial Depth"), "initialDepth", "node_initial_depth")
-          << dbl("surchargeDepth", tr("Surcharge Depth"), "surchargeDepth",
-                 "node_surcharge_depth")
+          << dbl("surchargeDepth", tr("Surcharge Depth"), "surchargeDepth", "node_surcharge_depth")
           << dbl("pondedArea", tr("Ponded Area"), "pondedArea", "node_ponded_area")
           << req(enm("dividerType", tr("Divider Type"), "dividerType", "node_divider_type",
                      dividerTypeChoices()))
@@ -520,8 +527,7 @@ QVector<TargetAttribute> ImportTargetRegistry::attributesFor(TargetKind kind)
         break;
 
     case TargetKind::Conduit:
-        a << req(derived(dbl("length", tr("Length"), "length", "link_length"),
-                         D::GeometryLength))
+        a << req(derived(dbl("length", tr("Length"), "length", "link_length"), D::GeometryLength))
           << req(dbl("roughness", tr("Roughness"), "roughness", "link_roughness"))
           << req(derived(dbl("offsetUp", tr("Inlet Offset"), "offsetUp", "link_offset_up"),
                          D::TerrainOffsetUp))
@@ -571,15 +577,13 @@ QVector<TargetAttribute> ImportTargetRegistry::attributesFor(TargetKind kind)
           << req(enm("xsectShape", tr("Cross-Section Shape"), "xsectShape", "link_xsect_shape",
                      orificeShapeChoices()))
           << req(dbl("geom1", tr("Geom1 (depth/diam.)"), "geom1", "link_xsect_geom1"))
-          << when(dbl("geom2", tr("Geom2 (width)"), "geom2", "link_xsect_geom2"), "xsectShape",
-                  {2})
+          << when(dbl("geom2", tr("Geom2 (width)"), "geom2", "link_xsect_geom2"), "xsectShape", {2})
           << str("tag", tr("Tag"), "tag", "link_tag");
         break;
 
     case TargetKind::Weir:
         // No shape row: the engine's weir shape follows the weir type (weirXsectShape).
-        a << req(enm("weirType", tr("Weir Type"), "weirType", "link_weir_type",
-                     weirTypeChoices()))
+        a << req(enm("weirType", tr("Weir Type"), "weirType", "link_weir_type", weirTypeChoices()))
           << dbl("offsetUp", tr("Inlet Offset"), "offsetUp", "link_offset_up")
           << dbl("offsetDn", tr("Outlet Offset"), "offsetDn", "link_offset_dn")
           << req(dbl("crestHeight", tr("Crest Height"), "crestHeight", "link_crest_height"))
@@ -590,22 +594,21 @@ QVector<TargetAttribute> ImportTargetRegistry::attributesFor(TargetKind kind)
           << enm("flapGate", tr("Flap Gate"), "flapGate", "link_flap_gate", flapGateChoices())
           << req(dbl("geom1", tr("Geom1 (height)"), "geom1", "link_xsect_geom1"))
           << req(dbl("geom2", tr("Geom2 (length)"), "geom2", "link_xsect_geom2"))
-          << when(dbl("geom3", tr("Geom3 (side slope)"), "geom3", "link_xsect_geom3"),
-                  "weirType", {3})
+          << when(dbl("geom3", tr("Geom3 (side slope)"), "geom3", "link_xsect_geom3"), "weirType",
+                  {3})
           << str("tag", tr("Tag"), "tag", "link_tag");
         break;
 
     case TargetKind::Outlet:
         a << req(dbl("offset", tr("Inlet Offset"), "offset", "link_offset_up"))
-          << req(enm("ratingType", tr("Rating Curve Type"), "ratingType",
-                     "link_outlet_rating_type", outletRatingChoices()))
-          << req(when(dbl("coefficient", tr("Coefficient"), "coefficient",
-                          "link_discharge_coeff"),
+          << req(enm("ratingType", tr("Rating Curve Type"), "ratingType", "link_outlet_rating_type",
+                     outletRatingChoices()))
+          << req(when(dbl("coefficient", tr("Coefficient"), "coefficient", "link_discharge_coeff"),
                       "ratingType", {0, 1}))
           << req(when(dbl("expon", tr("Exponent"), "expon", "link_outlet_expon"), "ratingType",
                       {0, 1}))
-          << req(when(ref("outletCurve", tr("Rating Curve"), "outletCurve",
-                          "link_pump_curve_ref", kRefRatingCurve),
+          << req(when(ref("outletCurve", tr("Rating Curve"), "outletCurve", "link_pump_curve_ref",
+                          kRefRatingCurve),
                       "ratingType", {2, 3}))
           << enm("flapGate", tr("Flap Gate"), "flapGate", "link_flap_gate", flapGateChoices())
           << str("tag", tr("Tag"), "tag", "link_tag");

@@ -101,7 +101,7 @@ ImportMapping baseMapping(TargetKind kind)
             continue;
         AttributeBinding b;
         b.targetKey = ta.key;
-        b.defaultValue = !ta.enumChoices.isEmpty()        ? QVariant(ta.enumChoices.first().code)
+        b.defaultValue = !ta.enumChoices.isEmpty()       ? QVariant(ta.enumChoices.first().code)
                          : ta.type == QMetaType::QString ? QVariant(QStringLiteral("x"))
                                                          : QVariant(1.0);
         m.bindings.append(b);
@@ -694,8 +694,7 @@ TEST(BuildImportPlan, DerivedConduitLengthFollowsTheDrawnPolyline)
 
     // The feature ends 0.5 off the nodes; the link is drawn node to node: 40 + 30.
     const QVector<SourceFeature> feats = {
-        lineFeat(1, QStringLiteral("C1"),
-                 {QPointF(0.5, 0), QPointF(0, 40), QPointF(30, 40.5)})};
+        lineFeat(1, QStringLiteral("C1"), {QPointF(0.5, 0), QPointF(0, 40), QPointF(30, 40.5)})};
     ImportPlan plan = buildImportPlan(m, snap, feats);
     ASSERT_EQ(plan.items[0].action, PlannedItem::Action::Create);
     EXPECT_DOUBLE_EQ(plan.items[0].attributeValues.value(QStringLiteral("length")).toDouble(),
@@ -708,12 +707,11 @@ TEST(BuildImportPlan, DerivedConduitLengthFollowsTheDrawnPolyline)
 
     // A mapped cell wins over the derived value; a blank cell falls back to it.
     m.ensureBinding(QStringLiteral("length")).sourceField = QStringLiteral("LEN");
-    plan = buildImportPlan(
-        m, snap,
-        {lineFeat(1, QStringLiteral("C1"), {QPointF(0, 0), QPointF(30, 40)},
-                  {{QStringLiteral("LEN"), 123.0}}),
-         lineFeat(2, QStringLiteral("C2"), {QPointF(0, 0), QPointF(30, 40)},
-                  {{QStringLiteral("LEN"), QVariant()}})});
+    plan = buildImportPlan(m, snap,
+                           {lineFeat(1, QStringLiteral("C1"), {QPointF(0, 0), QPointF(30, 40)},
+                                     {{QStringLiteral("LEN"), 123.0}}),
+                            lineFeat(2, QStringLiteral("C2"), {QPointF(0, 0), QPointF(30, 40)},
+                                     {{QStringLiteral("LEN"), QVariant()}})});
     EXPECT_DOUBLE_EQ(plan.items[0].attributeValues.value(QStringLiteral("length")).toDouble(),
                      123.0);
     EXPECT_NEAR(plan.items[1].attributeValues.value(QStringLiteral("length")).toDouble(),
@@ -755,7 +753,8 @@ TEST(BuildImportPlan, RequiredRowWithoutValueIsAnErrorOnCreate)
     const ImportPlan plan = buildImportPlan(
         m, ModelSnapshot(), {lineFeat(1, QStringLiteral("C1"), {QPointF(0, 0), QPointF(5, 0)})});
     ASSERT_EQ(plan.items[0].action, PlannedItem::Action::Error);
-    EXPECT_TRUE(plan.items[0].messages.join(QLatin1Char(' ')).contains(QStringLiteral("Roughness")));
+    EXPECT_TRUE(
+        plan.items[0].messages.join(QLatin1Char(' ')).contains(QStringLiteral("Roughness")));
     EXPECT_TRUE(plan.items[0].autoNodeNames.isEmpty()); // no junction planned for a failed row
 }
 
@@ -820,9 +819,9 @@ TEST(TerrainDerivations, NodeInvertAndMaxDepthWithNodataFallback)
     m.ensureBinding(QStringLiteral("maxDepth")).defaultValue = 4.0;
 
     const ModelSnapshot snap;
-    ImportPlan plan = buildImportPlan(m, snap,
-                                      {pointFeat(1, QStringLiteral("ON"), 10, 0),
-                                       pointFeat(2, QStringLiteral("OFF"), 99, 0)});
+    ImportPlan plan = buildImportPlan(
+        m, snap,
+        {pointFeat(1, QStringLiteral("ON"), 10, 0), pointFeat(2, QStringLiteral("OFF"), 99, 0)});
     ASSERT_EQ(plan.createCount, 2);
     EXPECT_EQ(plan.items[0].terrainKeys,
               (QStringList{QStringLiteral("invertElev"), QStringLiteral("maxDepth")}));
@@ -882,8 +881,9 @@ TEST(TerrainDerivations, LinkOffsetsAndAutoJunctions)
     TerrainParams params;
     params.nodeOffset = -3.0;
     params.linkOffset = -1.0;
-    applyTerrainDerivations(plan, TargetKind::Conduit, snap,
-                            [](const QPointF &) { return std::optional<double>(100.0); }, params);
+    applyTerrainDerivations(
+        plan, TargetKind::Conduit, snap,
+        [](const QPointF &) { return std::optional<double>(100.0); }, params);
     const PlannedItem &it = plan.items[0];
     // Up end: link invert 99 over node A's invert 90.
     EXPECT_DOUBLE_EQ(it.attributeValues.value(QStringLiteral("offsetUp")).toDouble(), 9.0);

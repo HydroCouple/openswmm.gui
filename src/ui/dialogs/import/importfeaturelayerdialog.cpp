@@ -83,6 +83,8 @@ ImportFeatureLayerDialog::ImportFeatureLayerDialog(SWMMVisProjectWindow *project
         return prefilledBindings(kind, PreferencesManager::instance()->objectDefaults(si), si,
                                  m_projectWindow && m_projectWindow->activeTerrain(), first);
     });
+    if (m_projectWindow && m_projectWindow->activeTerrain())
+        m_mappingModel->setTerrainName(m_projectWindow->activeTerrain()->name());
 
     buildUi();
 
@@ -172,6 +174,10 @@ void ImportFeatureLayerDialog::buildUi()
     m_mappingView->setModel(m_mappingModel);
     m_mappingView->setItemDelegateForColumn(ImportMappingModel::SourceCol,
                                             new SourceFieldDelegate(m_mappingModel, m_mappingView));
+    // Default values are edited with the property grid's editors for each row.
+    m_mappingView->setItemDelegateForColumn(
+        ImportMappingModel::DefaultCol,
+        new DefaultValueDelegate(m_mappingModel, m_modelLayer, m_mappingView));
     m_mappingView->horizontalHeader()->setSectionResizeMode(QHeaderView::Interactive);
     m_mappingView->verticalHeader()->setVisible(false);
     m_mappingView->setSelectionMode(QAbstractItemView::SingleSelection);
@@ -510,12 +516,7 @@ void ImportFeatureLayerDialog::onPreviewFinished()
     TerrainParams params;
     GISRasterLayer *terrain = m_projectWindow ? m_projectWindow->activeTerrain() : nullptr;
     if (terrain && m_modelLayer) {
-        const SpatialReferenceSystem *srs = m_modelLayer->srs();
-        sampler = [terrain, srs](const QPointF &p) -> std::optional<double> {
-            bool ok = false;
-            const double z = terrain->valueAt(p.x(), p.y(), srs, 1, &ok);
-            return ok ? std::optional<double>(z) : std::nullopt;
-        };
+        sampler = FeatureLayerImporter::terrainSampler(terrain, m_modelLayer);
         params.vertFactor = m_projectWindow->terrainVertFactor();
         params.nodeOffset = m_projectWindow->terrainNodeOffset();
         params.linkOffset = m_projectWindow->terrainLinkOffset();

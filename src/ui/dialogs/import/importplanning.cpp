@@ -134,8 +134,7 @@ bool resolveValue(const TargetAttribute &ta, const QVariant &raw, const ModelSna
     const QVariant v = coerceValue(raw, ta, &ok, err);
     if (!ok)
         return false;
-    if (!v.isValid() || v.isNull() ||
-        (v.typeId() == QMetaType::QString && v.toString().isEmpty()))
+    if (!v.isValid() || v.isNull() || (v.typeId() == QMetaType::QString && v.toString().isEmpty()))
         return true;
     const int heatAttr = OpenSWMMVis::heatPropertyIndex(ta.key);
     if (heatAttr >= 0 && !OpenSWMMVis::heatPropertyValueValid(heatAttr, v.toDouble())) {
@@ -705,8 +704,8 @@ ImportPlan buildImportPlan(const ImportMapping &mapping, const ModelSnapshot &sn
                 if (ta.refKind == kRefPumpCurve)
                     continue; // no curve = the ideal pump
                 if (ta.refKind >= 0) {
-                    item.messages << trPlan("no %1 set — assign one before running the model")
-                                         .arg(ta.label);
+                    item.messages
+                        << trPlan("no %1 set — assign one before running the model").arg(ta.label);
                     continue;
                 }
                 valueError = trPlan("required attribute \"%1\" has no value").arg(ta.label);

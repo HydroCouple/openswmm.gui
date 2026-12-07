@@ -3489,6 +3489,22 @@ std::optional<ColumnSpec> openswmmvis::columnSpecForProperty(const QString &prop
     return bySuffix;
 }
 
+std::optional<ColumnSpec> openswmmvis::columnSpecForSetter(SWMMModelLayer::Category cat,
+                                                           const QString &setter)
+{
+    if (setter.isEmpty())
+        return std::nullopt;
+    for (const ColumnSpec &spec : schemaForCategory(cat))
+        if (spec.setter == setter)
+            return spec;
+    return std::nullopt;
+}
+
+QString openswmmvis::columnUnitLabel(UnitKind kind)
+{
+    return unitLabel(kind);
+}
+
 SWMMAttributeTableModel::SWMMAttributeTableModel(QObject *parent) : QAbstractTableModel(parent)
 {
     rebuildColumnSchema();
