@@ -68,6 +68,7 @@
 #include "street/streetregistry.h"
 #include "inlet/inletregistry.h"
 #include <QListView>
+#include <QCheckBox>
 #include <QComboBox>
 #include "ui/dialogs/simoptions/hydraulicspage.h"
 #include "ui/dialogs/simoptions/enginecapabilities.h"
@@ -784,6 +785,63 @@ private slots:
             QCOMPARE(swmm_model_write(restored->engine(), path.toUtf8().constData()), 0);
             roundTrip(path, QStringLiteral("momentum_smoothing_precise"));
         }
+    }
+
+    /** @brief FV_LTS_CROWN_TIER: the checkbox reads the engine default (YES), is enabled only under
+     * FV routing with local time stepping on, writes NO through Apply, and NO survives a save and
+     * reopen into a new dialog. Skipped when the attached engine predates the key. */
+    void fvLtsCrownTierEditPersists()
+    {
+        const QString variant = fixture(QStringLiteral("fv_crown_tier_variant.inp"));
+        QVERIFY(writeRoutingVariant(fixture(QStringLiteral("typed_selection_fixture.inp")), variant,
+                                    QStringLiteral("FV")));
+        auto layer = openLayer(variant);
+        QVERIFY(layer);
+        char value[64] = {};
+        if (swmm_options_get(layer->engine(), "FV_LTS_CROWN_TIER", value, sizeof(value)) != 0)
+            QSKIP("The attached engine predates FV_LTS_CROWN_TIER: the editor stays disabled and "
+                  "is not written.");
+        QCOMPARE(QString::fromLatin1(value), QStringLiteral("YES"));
+        auto editor = [](QWidget *parent, const char *key) -> QWidget * {
+            for (QWidget *w : parent->findChildren<QWidget *>())
+                if (w->property("optionKey").toString() == QLatin1String(key))
+                    return w;
+            return nullptr;
+        };
+        SimulationOptionsDialog dlg(layer->engine(), layer.get(), QStringLiteral("6.0.0"), nullptr,
+                                    nullptr);
+        auto *crown = qobject_cast<QCheckBox *>(editor(&dlg, "FV_LTS_CROWN_TIER"));
+        auto *lts = qobject_cast<QCheckBox *>(editor(&dlg, "FV_LTS"));
+        auto *routing = qobject_cast<QComboBox *>(editor(&dlg, "FLOW_ROUTING"));
+        QVERIFY(crown && lts && routing);
+        QVERIFY(crown->property("engineSupported").toBool());
+        QVERIFY(crown->isChecked());
+        QVERIFY2(crown->isEnabled(), "not editable under FV routing with LTS on");
+        lts->setChecked(false);
+        QVERIFY2(!crown->isEnabled(), "editable with local time stepping off");
+        lts->setChecked(true);
+        routing->setCurrentIndex(routing->findData(QStringLiteral("DYNWAVE")));
+        QVERIFY2(!crown->isEnabled(), "editable under DYNWAVE routing");
+        routing->setCurrentIndex(routing->findData(QStringLiteral("FV")));
+        QVERIFY(crown->isEnabled());
+
+        crown->setChecked(false);
+        QVERIFY(QMetaObject::invokeMethod(&dlg, "onApply", Qt::DirectConnection));
+        QVERIFY(dlg.wroteAnyChanges());
+        QCOMPARE(layer->getOption("FV_LTS_CROWN_TIER"), QStringLiteral("NO"));
+        QCOMPARE(layer->getOption("FV_LTS"), QStringLiteral("YES"));
+
+        const QString path = fixture(QStringLiteral("fv_crown_tier_saved.inp"));
+        QCOMPARE(swmm_model_write(layer->engine(), path.toUtf8().constData()), 0);
+        auto restored = openLayer(path);
+        QVERIFY(restored);
+        QCOMPARE(restored->getOption("FV_LTS_CROWN_TIER"), QStringLiteral("NO"));
+        SimulationOptionsDialog reopened(restored->engine(), restored.get(),
+                                         QStringLiteral("6.0.0"), nullptr, nullptr);
+        auto *reread = qobject_cast<QCheckBox *>(editor(&reopened, "FV_LTS_CROWN_TIER"));
+        QVERIFY(reread);
+        QVERIFY(!reread->isChecked());
+        roundTrip(path, QStringLiteral("fv_crown_tier_saved"));
     }
 
     /** @brief Require no-edit Apply identity on a retained FV variant of the typed-selection fixture.

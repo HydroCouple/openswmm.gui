@@ -375,6 +375,17 @@ void HydraulicsPage::buildUi()
         tr("Maximum number of local-time-stepping tiers (FV_LTS_MAX_TIERS)."));
     fvPerfForm->addRow(tr("LTS max tiers:"), m_fvLtsTiersSpin);
 
+    m_fvLtsCrownTierBox =
+        new QCheckBox(tr("Keep newly surcharged pipe cells on the finest tier (FV_LTS_CROWN_TIER)"),
+                      m_fvPerfGroup);
+    m_fvLtsCrownTierBox->setToolTip(
+        tr("On (YES, the default): a closed-pipe cell whose water has just risen past its crown "
+           "steps on the finest local-time-stepping tier for its next eight re-tiers, so its "
+           "pressure head does not overshoot. Off (NO): the cell keeps the coarser tier of its "
+           "free-surface speed, and junction heads can spike far above their rims. Applies only "
+           "with local time stepping (FV_LTS)."));
+    fvPerfForm->addRow(QString(), m_fvLtsCrownTierBox);
+
     m_fvCflCensusSpin = new QSpinBox(m_fvPerfGroup);
     m_fvCflCensusSpin->setRange(1, 10000);
     m_fvCflCensusSpin->setToolTip(tr("Substeps between full CFL re-surveys of the mesh "
@@ -634,6 +645,7 @@ void HydraulicsPage::tagWidgets()
     tagOption(m_fvBackendCombo, "FV_BACKEND");
     tagOption(m_fvLtsBox, "FV_LTS");
     tagOption(m_fvLtsTiersSpin, "FV_LTS_MAX_TIERS");
+    tagOption(m_fvLtsCrownTierBox, "FV_LTS_CROWN_TIER");
     tagOption(m_fvCflCensusSpin, "FV_CFL_CENSUS_INTERVAL");
 }
 
@@ -741,6 +753,12 @@ void HydraulicsPage::read()
     m_fvLtsBox->setChecked(SimulationOptionsDialog::parseEngineBool(
                                ctx_.option("FV_LTS", QStringLiteral("YES"))) == Qt::Checked);
     m_fvLtsTiersSpin->setValue(optInt("FV_LTS_MAX_TIERS", 6));
+    // An engine that predates the key answers nothing: keep the editor disabled and skip its
+    // write, as the Models page does for RUNOFF_ODE_SOLVER.
+    const QString crownTier = ctx_.option("FV_LTS_CROWN_TIER", QString());
+    m_fvLtsCrownTierBox->setProperty("engineSupported", !crownTier.isEmpty());
+    m_fvLtsCrownTierBox->setChecked(
+        crownTier.isEmpty() || SimulationOptionsDialog::parseEngineBool(crownTier) == Qt::Checked);
     m_fvCflCensusSpin->setValue(optInt("FV_CFL_CENSUS_INTERVAL", 1));
     if (ctx_.caps().implicitFv) {
         selectComboByData(m_implicitMethod, ctx_.option("FV_IMPLICIT_METHOD"));
@@ -832,6 +850,9 @@ int HydraulicsPage::write()
     n += writeOption("FV_LTS",
                              SimulationOptionsDialog::engineBoolString(m_fvLtsBox->isChecked()));
     n += writeOption("FV_LTS_MAX_TIERS", QString::number(m_fvLtsTiersSpin->value()));
+    if (m_fvLtsCrownTierBox->property("engineSupported").toBool())
+        n += writeOption("FV_LTS_CROWN_TIER", SimulationOptionsDialog::engineBoolString(
+                                                  m_fvLtsCrownTierBox->isChecked()));
     n += writeOption("FV_CFL_CENSUS_INTERVAL", QString::number(m_fvCflCensusSpin->value()));
 
     if (ctx_.caps().implicitFv) {
@@ -1011,6 +1032,9 @@ void HydraulicsPage::refreshGates()
                                                       QLatin1String("2"));
     if (m_fvLtsTiersSpin && m_fvLtsBox)
         m_fvLtsTiersSpin->setEnabled(m_fvLtsBox->isEnabled() && m_fvLtsBox->isChecked());
+    if (m_fvLtsCrownTierBox && m_fvLtsBox)
+        m_fvLtsCrownTierBox->setEnabled(m_fvLtsCrownTierBox->property("engineSupported").toBool() &&
+                                        m_fvLtsBox->isEnabled() && m_fvLtsBox->isChecked());
     if (m_ufK3Spin && m_ufMethodCombo)
         m_ufK3Spin->setEnabled(m_ufMethodCombo->currentData().toString() != QLatin1String("NONE"));
 
