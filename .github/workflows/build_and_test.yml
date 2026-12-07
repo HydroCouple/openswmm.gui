@@ -560,11 +560,22 @@ jobs:
           if ! grep -q 'OPENSWMM_HAS_METAL_FACE_SELECTION' openswmm.engine/include/openswmm/engine/openswmm_engine.h; then
             exit 0
           fi
+          # "Build libomp for the macOS target (11.0)" installed the engine's macOS 11.0 libomp as a
+          # real directory at Homebrew's libomp prefix, and the fork's script runs `brew install
+          # libomp`, which cannot replace that directory ("Directory not empty"). Set it aside while
+          # the script installs Homebrew's libomp for AdaptiveCpp, then put it back for the engine
+          # and the GUI, as the engine's deployment.yml does.
+          omp=/opt/homebrew/opt/libomp
+          if [ -d "$omp" ] && [ ! -L "$omp" ]; then mv "$omp" "$RUNNER_TEMP/engine-libomp"; fi
           revision=$(cat openswmm.engine/cmake/KokkosMetalRevision.txt)
           git init -q "$RUNNER_TEMP/metal-kokkos"
           git -C "$RUNNER_TEMP/metal-kokkos" fetch --depth 1 https://github.com/HydroCouple/kokkos.git "$revision"
           git -C "$RUNNER_TEMP/metal-kokkos" checkout --detach FETCH_HEAD
           bash "$RUNNER_TEMP/metal-kokkos/.github/scripts/install-macos-acpp.sh" "$RUNNER_TEMP/metal-toolchain"
+          if [ -d "$RUNNER_TEMP/engine-libomp" ]; then
+            rm -rf "$omp"
+            mv "$RUNNER_TEMP/engine-libomp" "$omp"
+          fi
           echo "$RUNNER_TEMP/metal-toolchain/install/bin" >> "$GITHUB_PATH"
           echo "enabled=true" >> "$GITHUB_OUTPUT"
 
