@@ -20,6 +20,7 @@
 #include <QDir>
 #include <QDockWidget>
 #include <QLabel>
+#include <QLineEdit>
 #include <QPlainTextEdit>
 #include <QTextBlock>
 #include <QStandardPaths>
@@ -33,6 +34,7 @@
 #include <QStatusBar>
 #include <QThread>
 #include <QToolBar>
+#include <QToolButton>
 #include <QMdiSubWindow>
 #include <atomic>
 #include <stdexcept>
@@ -670,6 +672,75 @@ private slots:
         auto *row = main.statusBar()->findChild<QWidget *>("extensionStatusBarItems");
         QVERIFY(row);
         QVERIFY(row->isHidden());
+    }
+    void statusBarItemsGiveWayFirst()
+    {
+        // The application's widgets: a caption, a field held at 320 px and a chip at the end.
+        QMainWindow main;
+        auto *area = new QMdiArea(&main);
+        main.setCentralWidget(area);
+        auto *bar = main.statusBar();
+        auto *caption = new QLabel("Coordinates", bar);
+        auto *field = new QLineEdit("0,0", bar);
+        field->setMinimumWidth(320);
+        auto *chip = new QToolButton(bar);
+        chip->setText("EPSG:4326 (view EPSG:3857)");
+        bar->addPermanentWidget(caption);
+        bar->addPermanentWidget(field);
+        bar->addPermanentWidget(chip);
+        main.resize(1200, 400);
+        main.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&main));
+        const int appWidth = bar->sizeHint().width();
+
+        ExtensionUiBridge bridge;
+        bridge.addTab = [](const RibbonTabSpec &, const QHash<QString, QPointer<QAction>> &) {
+            return true;
+        };
+        bridge.removeTab = [](const QString &) {};
+        GuiExtensionHost python("org.example.python", ExtensionManager::buildManifest(), &main,
+                                area, std::move(bridge), settings.get());
+        auto *items = qobject_cast<IStatusBarItems *>(python.lifetime());
+        QVERIFY(items);
+        const QString text("Python 3.13 · environment a-long-environment-name");
+        QVERIFY(items->setStatusBarItem("python", text));
+        auto *label = bar->findChild<QLabel *>("ext.org.example.python.python");
+        QVERIFY(label);
+        QTRY_VERIFY(label->isVisible() && label->width() > 0); // once the bar lays it out
+
+        // Room for the application's widgets and 60 px more: the item shrinks, they keep theirs.
+        main.resize(appWidth + 60, 400);
+        QTRY_COMPARE(main.width(), appWidth + 60);
+        QTRY_VERIFY(label->width() < label->sizeHint().width());
+        QVERIFY(label->width() > 0);
+        QVERIFY(caption->width() >= caption->sizeHint().width());
+        QVERIFY(field->width() >= 320);
+        QVERIFY(chip->width() >= chip->sizeHint().width());
+        QVERIFY(label->mapTo(bar, QPoint(label->width(), 0)).x() <= caption->x());
+        QVERIFY(caption->geometry().right() < field->x());
+        QVERIFY(field->geometry().right() < chip->x());
+        QVERIFY(chip->geometry().right() < bar->width());
+
+        // The shortened item reads as the start of its text and an ellipsis. Text that is only
+        // cut off draws differently, so the comparison holds only when the item draws text.
+        const auto drawn = [&](const QString &shown) {
+            QWidget holder;
+            auto *reference = new QLabel(shown, &holder);
+            reference->setFont(label->font());
+            reference->setPalette(label->palette());
+            reference->resize(label->size());
+            return reference->grab().toImage();
+        };
+        const auto shortened =
+            label->fontMetrics().elidedText(text, Qt::ElideRight, label->contentsRect().width());
+        QVERIFY(shortened.endsWith(QChar(0x2026)));
+        QVERIFY(drawn(shortened) != drawn(text));
+        QCOMPARE(label->grab().toImage(), drawn(shortened));
+
+        // With room, the whole text again.
+        main.resize(appWidth + label->sizeHint().width() + 100, 400);
+        QTRY_VERIFY(label->width() >= label->sizeHint().width());
+        QCOMPARE(label->grab().toImage(), drawn(text));
     }
     void jobsCancelAndReportExceptions()
     {

@@ -1843,6 +1843,9 @@
  * and the host removes an extension's items when the extension stops, including when
  * its initialize() fails. setStatusBarItem() is refused for an empty id, text that is
  * empty or only spaces, a call off the GUI thread, and an extension that is stopping.
+ * Items give way first: when the bar is short of room, they shrink before the
+ * application's widgets, down to an ellipsis, and show as much of their text as fits,
+ * ending in "…". Keep the essentials at the start of the text.
  *
  * @code{.cpp}
  * if (auto *items = qobject_cast<IStatusBarItems *>(host->lifetime()))

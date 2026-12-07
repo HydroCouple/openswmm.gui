@@ -78,7 +78,9 @@ rather than opening twice, and **Message Log** shows the model loading as usual.
 
 An extension can keep a short line of text in the status bar, such as the Python
 version and environment it runs. Extension items appear on the right, before
-**Engine**; hover over one for its details. An extension's items go when it stops.
+**Engine**; hover over one for its details. When the window is too narrow, extension
+items shrink first and end in "…", so SWMMVis's own status bar controls keep their
+room. An extension's items go when it stops.
 
 An extension that starts another program, such as a Python package installer, can
 pass on your offline setting (**Preferences → Extensions → Network**) and the proxy

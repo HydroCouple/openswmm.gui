@@ -5,7 +5,9 @@
  * An extension can keep a line of state in view, such as the Python version and environment it
  * runs. Items carry text and a tooltip only: an extension never hands a widget to the status bar.
  * The application shows them before its own permanent status bar widgets, and removes an
- * extension's items when the extension stops. Existing vtables are unchanged.
+ * extension's items when the extension stops. Items give way first: when the bar is short of
+ * room, they shrink before the application's widgets, down to an ellipsis, and show as much of
+ * their text as fits, ending in "…". Existing vtables are unchanged.
  * @author Caleb Buahin <caleb.buahin@gmail.com>
  * @copyright Copyright (c) 2026 Caleb Buahin. All rights reserved.
  * @license GPL-3.0-or-later
@@ -28,7 +30,8 @@ public:
     /** @brief Show an item, or change the text and tooltip of one this extension shows.
      * @param[in] id Extension-local identity; the host qualifies it with the extension's id, so
      * two extensions may use the same one.
-     * @param[in] text The item's text, shown literally (never as rich text).
+     * @param[in] text The item's text, shown literally (never as rich text); put the essentials
+     * first, since a short bar shows only the start.
      * @param[in] toolTip Optional tooltip, also literal; empty clears it.
      * @return False for an empty id, text that is empty or only spaces, a call off the GUI
      * thread, or an extension that is stopping. */

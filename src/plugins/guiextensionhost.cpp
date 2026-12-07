@@ -43,9 +43,11 @@
 #include <QMouseEvent>
 #include <QNetworkProxyFactory>
 #include <QMdiSubWindow>
+#include <QPainter>
 #include <QPlainTextEdit>
 #include <QRunnable>
 #include <QStatusBar>
+#include <QStyle>
 #include <QThread>
 #include <QTabWidget>
 #include <QProgressDialog>
@@ -73,6 +75,35 @@ struct ConsoleLocation final : QTextBlockUserData {
      * @param[in] source Owning source path.
      * @param[in] number One-based source line. */
     ConsoleLocation(QString source, int number) : path(std::move(source)), line(number) {}
+};
+/** @brief An extension's status bar item, which gives way first: when the bar is short of room it
+ * shrinks before the application's widgets, down to an ellipsis, and draws as much of its text as
+ * fits, ending in "…". text() keeps the whole text. */
+class StatusBarItemLabel final : public QLabel
+{
+public:
+    using QLabel::QLabel;
+    /** @brief Room for the ellipsis alone. @return The smallest size the bar may give the item. */
+    QSize minimumSizeHint() const override
+    {
+        const QMargins margins = contentsMargins();
+        return {fontMetrics().horizontalAdvance(QChar(0x2026)) + margins.left() + margins.right(),
+                QLabel::minimumSizeHint().height()};
+    }
+
+protected:
+    /** @brief Draw the frame, then the text shortened to the width the bar gives.
+     * @param[in] event The paint event. */
+    void paintEvent(QPaintEvent *event) override
+    {
+        QFrame::paintEvent(event);
+        QPainter painter(this);
+        const QRect area = contentsRect();
+        style()->drawItemText(
+            &painter, area, QStyle::visualAlignment(layoutDirection(), alignment()), palette(),
+            isEnabled(), fontMetrics().elidedText(text(), Qt::ElideRight, area.width()),
+            foregroundRole());
+    }
 };
 }
 /** @brief Host-owned job state shared between its worker and queued GUI continuations. */
@@ -828,7 +859,7 @@ bool GuiExtensionHost::setStatusBarItem(const QString &id, const QString &text,
             layout->addWidget(separator);
             bar->insertPermanentWidget(0, row);
         }
-        label = new QLabel(row);
+        label = new StatusBarItemLabel(row);
         label->setObjectName(qualified(id));
         label->setTextFormat(Qt::PlainText);
         auto *layout = static_cast<QHBoxLayout *>(row->layout());
