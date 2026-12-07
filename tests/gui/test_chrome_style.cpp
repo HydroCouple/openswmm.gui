@@ -14,6 +14,7 @@
 
 #include <QtTest/QtTest>
 
+#include <QAbstractButton>
 #include <QAbstractItemView>
 #include <QAction>
 #include <QApplication>
@@ -23,12 +24,15 @@
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QDir>
+#include <QDockWidget>
+#include <QFile>
 #include <QGroupBox>
 #include <QHBoxLayout>
 #include <QHeaderView>
 #include <QLabel>
 #include <QLineEdit>
 #include <QListView>
+#include <QMainWindow>
 #include <QMenu>
 #include <QProgressBar>
 #include <QPushButton>
@@ -44,13 +48,16 @@
 #include <QStyleOptionToolButton>
 #include <QTabBar>
 #include <QTimeZone>
+#include <QTabWidget>
 #include <QTableWidget>
 #include <QToolButton>
 #include <QTreeView>
 #include <QTreeWidget>
 #include <QVBoxLayout>
 
+#include <algorithm>
 #include <memory>
+#include <tuple>
 
 #include "ui/delegates/datetimedelegate.h"
 #include "ui/theme/chromestyle.h"
@@ -194,6 +201,7 @@ private slots:
     void primaryPropertyFillsTheButton();
     void ribbonMenuFacesShowTheChevronUnderTheLabel();
     void autoSizedColumnsFitTheirSemiboldHeaders();
+    void dockTitleButtonsAndTabsAreVisible();
     void writeGallery();
 };
 
@@ -951,6 +959,147 @@ void TestChromeStyle::autoSizedColumnsFitTheirSemiboldHeaders()
                              .arg(drawn.pointSizeF())));
         }
     }
+}
+
+/** @brief Owner 2026-12-06: "The close botton on the docking tools ... are not visible. It is
+ *  true for all dockable panels." and "I want to have the same rounded line around the [tabs] so
+ *  I know what tabs I am clicking." In a main window with the Properties / Section View /
+ *  Analysis Toolbox stack of tabified docks, each title button draws its glyph at the 14 px the
+ *  V2b rule gives it, and every dock tab has a line around it, rounded on top, as the tabs of the
+ *  toolbox's own tab widget (Tools / History) have. Grabs and measurements go to the evidence
+ *  folder. */
+void TestChromeStyle::dockTitleButtonsAndTabsAreVisible()
+{
+    const QString output = QStringLiteral(DOCK_CHROME_TEST_OUTPUT);
+    QVERIFY(QDir().mkpath(output));
+    qApp->setStyle(new ChromeStyle(QStyleFactory::create(QStringLiteral("Fusion"))));
+    auto *theme = ThemeManager::instance();
+    theme->setContrastPreference(ThemeManager::Preference::Off);
+    QStringList record;
+    bool ok = true;
+    for (const auto mode : {ThemeManager::Mode::Light, ThemeManager::Mode::Dark}) {
+        theme->setMode(mode);
+        theme->apply();
+        const ThemeColors &c = theme->colors();
+        const QString scheme = QLatin1String(mode == ThemeManager::Mode::Light ? "light" : "dark");
+
+        QMainWindow window;
+        window.setTabPosition(Qt::AllDockWidgetAreas, QTabWidget::North);
+        window.setCentralWidget(new QWidget);
+        auto *inner = new QTabWidget;
+        inner->addTab(new QWidget, QStringLiteral("Tools"));
+        inner->addTab(new QWidget, QStringLiteral("History"));
+        QList<QDockWidget *> docks;
+        for (const char *title : {"Properties", "Section View", "Analysis Toolbox"}) {
+            auto *dock = new QDockWidget(QString::fromLatin1(title), &window);
+            dock->setObjectName(QString::fromLatin1(title).remove(QLatin1Char(' ')));
+            dock->setFeatures(QDockWidget::DockWidgetClosable | QDockWidget::DockWidgetMovable |
+                              QDockWidget::DockWidgetFloatable);
+            dock->setWidget(docks.size() == 2 ? static_cast<QWidget *>(inner) : new QWidget);
+            window.addDockWidget(Qt::RightDockWidgetArea, dock);
+            if (!docks.isEmpty())
+                window.tabifyDockWidget(docks.first(), dock);
+            docks << dock;
+        }
+        window.resize(900, 520);
+        window.show();
+        docks.last()->raise();
+        QVERIFY(QTest::qWaitForWindowExposed(&window));
+        QApplication::processEvents();
+        const QImage image = window.grab().toImage();
+        image.save(output + QStringLiteral("/docks_%1.png").arg(scheme));
+        const qreal dpr = image.devicePixelRatio();
+        const auto toImage = [&](const QWidget *w, const QRect &r) {
+            return QRect(w->mapTo(&window, r.topLeft()) * dpr, r.size() * dpr);
+        };
+
+        // (a) Title buttons: the box of the pixels at least halfway from the title row to the
+        // glyph color.
+        const int titleGray = qGray(c.surfaceRaised.rgb());
+        const int glyphGray = qGray(c.hintText.rgb());
+        for (const char *name : {"qt_dockwidget_closebutton", "qt_dockwidget_floatbutton"}) {
+            auto *button = docks.last()->findChild<QAbstractButton *>(QLatin1String(name));
+            QVERIFY2(button && button->isVisible(), name);
+            const QRect area = toImage(button, button->rect()) & image.rect();
+            QRect ink;
+            for (int y = area.top(); y <= area.bottom(); ++y)
+                for (int x = area.left(); x <= area.right(); ++x)
+                    if (qAbs(qGray(image.pixel(x, y)) - titleGray) * 2 >=
+                        qAbs(glyphGray - titleGray))
+                        ink |= QRect(x, y, 1, 1);
+            const QSizeF glyph = QSizeF(ink.size()) / dpr;
+            // A 14 px glyph spans 7 (close) to 9 (float) px; the same glyph at 8 px, 4 to 5.
+            const bool whole = glyph.width() >= 6.0 && glyph.height() >= 6.0;
+            ok = ok && whole;
+            record << QStringLiteral("%1 %2: button %3x%4 px at y %8 (size hint %9x%10, title "
+                                     "row %11 px), glyph drawn %5x%6 px%7")
+                          .arg(scheme, QLatin1String(name))
+                          .arg(button->width())
+                          .arg(button->height())
+                          .arg(glyph.width())
+                          .arg(glyph.height())
+                          .arg(QLatin1String(whole ? "" : "  <- too small"))
+                          .arg(button->y())
+                          .arg(button->sizeHint().width())
+                          .arg(button->sizeHint().height())
+                          .arg(docks.last()->widget()->y());
+        }
+
+        // (b) Tabs: the strongest contrast against the tab's own inside on its left and right
+        // edges (mid height) and on its top edge (center column, above the text), and whether
+        // the top-left corner pixel is cut: closer to the surface around it than to the line.
+        const auto lines = [&](const QTabBar *bar, int i) {
+            const QRect r = toImage(bar, bar->tabRect(i));
+            const int y = r.center().y();
+            const int insideX = r.left() + qRound(4 * dpr);
+            const int inside = qGray(image.pixel(insideX, y));
+            const auto contrast = [&](int x, int yy) {
+                return image.rect().contains(x, yy) ? qAbs(qGray(image.pixel(x, yy)) - inside) : 0;
+            };
+            int left = 0, leftX = r.left(), right = 0, top = 0, topY = r.top();
+            for (int x = r.left() - 1; x <= r.left() + qRound(2 * dpr); ++x)
+                if (contrast(x, y) > left)
+                    left = contrast(x, y), leftX = x;
+            for (int x = r.right() - qRound(2 * dpr); x <= r.right() + 1; ++x)
+                right = std::max(right, contrast(x, y));
+            for (int yy = r.top(); yy <= r.top() + qRound(6 * dpr); ++yy)
+                if (contrast(r.center().x(), yy) > top)
+                    top = contrast(r.center().x(), yy), topY = yy;
+            const int line = qGray(image.pixel(leftX, y));
+            const int corner = qAbs(qGray(image.pixel(leftX, topY)) - line);
+            return std::tuple{left, right, top, corner * 2 > left};
+        };
+        constexpr int kLine = 12;
+        const auto describe = [&](const QString &what, const QTabBar *bar, bool checked) {
+            for (int i = 0; i < bar->count(); ++i) {
+                const auto [left, right, top, rounded] = lines(bar, i);
+                const bool outlined = left >= kLine && right >= kLine && top >= kLine && rounded;
+                if (checked)
+                    ok = ok && outlined;
+                record << QStringLiteral("%1 %2 tab \"%3\"%4: left %5, right %6, top %7, "
+                                         "corner %8%9")
+                              .arg(scheme, what, bar->tabText(i))
+                              .arg(QLatin1String(i == bar->currentIndex() ? " (current)" : ""))
+                              .arg(left)
+                              .arg(right)
+                              .arg(top)
+                              .arg(QLatin1String(rounded ? "rounded" : "square"))
+                              .arg(QLatin1String(outlined || !checked ? "" : "  <- no line"));
+            }
+        };
+        describe(QStringLiteral("tab widget (reference)"), inner->tabBar(), false);
+        const QTabBar *dockTabs = nullptr;
+        for (const QTabBar *bar :
+             window.findChildren<QTabBar *>(QString(), Qt::FindDirectChildrenOnly))
+            if (bar->isVisible() && bar->count() == 3)
+                dockTabs = bar;
+        QVERIFY(dockTabs);
+        describe(QStringLiteral("dock"), dockTabs, true);
+    }
+    QFile file(output + QStringLiteral("/docks_measured.txt"));
+    QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Text));
+    file.write(record.join(QLatin1Char('\n')).toUtf8() + '\n');
+    QVERIFY2(ok, qPrintable(record.join(QLatin1Char('\n'))));
 }
 
 /** @brief Writes gallery_<scheme>.png of the shared controls when SWMMVIS_CHROME_GALLERY_OUTPUT

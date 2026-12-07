@@ -4504,6 +4504,9 @@ add_swmmvis_gui_test(test_chrome_style
     ${CMAKE_SOURCE_DIR}/include/ui/toolbars/ribbonsplitbutton.h
     ${CMAKE_SOURCE_DIR}/src/ui/toolbars/ribbonsplitbutton.cpp
 )
+# The dock title button and dock tab check writes its grabs and measurements here for review.
+target_compile_definitions(test_chrome_style PRIVATE
+    DOCK_CHROME_TEST_OUTPUT="${CMAKE_SOURCE_DIR}/tests/output/dock_chrome_2026-12-06")
 
 # Welcome-screen chrome — MDI backdrop tracks the theme and TabbedView
 # sub-windows stay maximized on activation. Self-contained: the chrome
