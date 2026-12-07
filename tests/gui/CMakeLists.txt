@@ -5519,7 +5519,7 @@ swmmvis_link_full_app_deps(test_dataobject_reference_follow)
 # here for review.
 foreach(_axis_label_test test_pattern_editor_dialog test_timeseries_edit_chart_view
         test_rainfallvisualizationdialog test_plotpanels_integration test_utctimeaxis
-        test_curve_editor_dialog)
+        test_curve_editor_dialog test_resultstablesdialogs)
     target_compile_definitions(${_axis_label_test} PRIVATE
         AXIS_FORMATS_TEST_OUTPUT="${CMAKE_SOURCE_DIR}/tests/output/axis_formats_2026-12-06")
 endforeach()
