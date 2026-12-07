@@ -13,6 +13,8 @@ on:
     branches: ["main", "master", "dev"]
   pull_request:
     branches: ["main", "master", "dev", "swmm6_gui"]
+    # ready_for_review: a draft builds Linux only (see the plan job), so marking it ready must run all four legs.
+    types: [opened, synchronize, reopened, ready_for_review]
 
 # A full run is 4 legs x (engine build + vcpkg + compile). Without this, rapid
 # pushes stack complete 4-leg runs on top of each other.
@@ -72,6 +74,61 @@ env:
   OPENSWMM_ENGINE_524_REF: v5.2.4-swmmvis.1
 
 jobs:
+  # Picks the legs. A draft pull request builds Linux only; marking it ready for review
+  # runs all four (ready_for_review, above). Pushes, manual runs and ready pull requests
+  # always run all four. The legs are written here rather than as a static matrix because
+  # a static `include:` list cannot be filtered: GitHub applies `exclude:` before
+  # `include:`, so an include-only leg always runs.
+  plan:
+    name: Plan legs
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.legs.outputs.matrix }}
+    steps:
+      - id: legs
+        shell: bash
+        env:
+          DRAFT: ${{ github.event_name == 'pull_request' && github.event.pull_request.draft }}
+        run: |
+          # windows-latest: Qt 6.9 ships its Windows binaries for MSVC 2022 only. CPack
+          #   uses the NSIS generator, so only packages/*.exe is uploaded on this leg.
+          # ubuntu-latest: CPack TGZ (.tar.gz) + the linuxdeploy AppImage.
+          # macos-15 (Apple Silicon): pinned to macos-15, NOT macos-latest. The
+          #   macos-latest image has rolled to macOS 26 (Tahoe), whose SDK dropped the
+          #   legacy AGL framework that Qt 6.7.x's Gui/OpenGL modules still reference,
+          #   so the QPropertyModel link fails with `ld: framework 'AGL' not found`.
+          #   macOS 15's SDK still ships AGL. Durable fix when ready: bump Qt to a
+          #   patched release (6.8.4+ LTS / 6.9.2+), which removed the AGL dependency,
+          #   then macos-latest can return. CPack DragNDrop (.dmg).
+          # macos-15-intel: mirrors openswmm.engine's deployment.yml matrix; GitHub's
+          #   only hosted x86_64 macOS runner. Pairs the x64-osx vcpkg triplet with Qt's
+          #   clang_64 kit (aqtinstall serves the x86_64 Qt under that arch tag on Intel
+          #   hosts). Configure forces -DCMAKE_OSX_ARCHITECTURES=x86_64 so the GUI and
+          #   the engine pin to one arch (Qt from aqtinstall ships single-arch). .dmg.
+          legs=$(cat <<'JSON'
+          [
+            {"os": "windows-latest", "cmake_preset": "Windows", "build_subdir": "windows",
+             "vcpkg_triplet": "x64-windows", "shell_ext": ".bat", "qt_arch": "win64_msvc2022_64",
+             "cmake_osx_arch": "", "artifact_glob": "packages/*.exe"},
+            {"os": "ubuntu-latest", "cmake_preset": "Linux", "build_subdir": "linux",
+             "vcpkg_triplet": "x64-linux", "shell_ext": ".sh", "qt_arch": "linux_gcc_64",
+             "appimage_arch": "x86_64", "cmake_osx_arch": "",
+             "artifact_glob": "packages/*.tar.gz\npackages/*.AppImage\n"},
+            {"os": "macos-15", "cmake_preset": "Darwin", "build_subdir": "darwin",
+             "vcpkg_triplet": "arm64-osx", "shell_ext": ".sh", "qt_arch": "clang_64",
+             "cmake_osx_arch": "arm64", "artifact_glob": "packages/*.dmg"},
+            {"os": "macos-15-intel", "cmake_preset": "Darwin", "build_subdir": "darwin",
+             "vcpkg_triplet": "x64-osx", "shell_ext": ".sh", "qt_arch": "clang_64",
+             "cmake_osx_arch": "x86_64", "artifact_glob": "packages/*.dmg"}
+          ]
+          JSON
+          )
+          if [ "$DRAFT" = "true" ]; then
+            legs=$(jq -c '[.[] | select(.os == "ubuntu-latest")]' <<<"$legs")
+          fi
+          echo "matrix=$(jq -c '{include: .}' <<<"$legs")" >> "$GITHUB_OUTPUT"
+          echo "Legs: $(jq -r '[.[].os] | join(", ")' <<<"$legs")"
+
   build:
     name: Build and Package (${{ matrix.os }})
     # Hard ceiling for the whole leg. Without this, GitHub's default is 360 min
@@ -80,71 +137,10 @@ jobs:
     # granular timeouts fire FIRST and name the offending step, rather than the
     # job ceiling killing the run anonymously. Still 3h instead of 6h.
     timeout-minutes: 180
+    needs: plan
     strategy:
       fail-fast: false
-      matrix:
-        include:
-          - os: windows-latest
-            cmake_preset: Windows
-            build_subdir: windows
-            vcpkg_triplet: x64-windows
-            shell_ext: .bat
-            # Qt 6.9 ships its Windows binaries for MSVC 2022 only.
-            qt_arch: win64_msvc2022_64
-            cmake_osx_arch: ""
-            # Per-leg upload glob: Windows CPack uses the NSIS generator -> .exe
-            # installer. Only this pattern is uploaded on this leg, so the old
-            # cross-platform list no longer put an irrelevant `packages/*.dmg`
-            # entry on the Windows run.
-            artifact_glob: "packages/*.exe"
-
-          - os: ubuntu-latest
-            cmake_preset: Linux
-            build_subdir: linux
-            vcpkg_triplet: x64-linux
-            shell_ext: .sh
-            qt_arch: linux_gcc_64
-            appimage_arch: x86_64
-            cmake_osx_arch: ""
-            # Linux: CPack TGZ (.tar.gz) + the linuxdeploy AppImage.
-            artifact_glob: |
-              packages/*.tar.gz
-              packages/*.AppImage
-
-          # Apple-Silicon build. Pinned to macos-15 (NOT macos-latest): the
-          # macos-latest image has rolled to macOS 26 (Tahoe), whose SDK
-          # dropped the legacy AGL framework that Qt 6.7.x's Gui/OpenGL modules
-          # still reference. That makes the QPropertyModel link fail with
-          # `ld: framework 'AGL' not found`. macOS 15's SDK still ships AGL
-          # (confirmed by the macos-15-intel leg linking cleanly). Durable fix
-          # when ready: bump Qt to a patched release (6.8.4+ LTS / 6.9.2+),
-          # which removed the AGL dependency, then macos-latest can return.
-          - os: macos-15
-            cmake_preset: Darwin
-            build_subdir: darwin
-            vcpkg_triplet: arm64-osx
-            shell_ext: .sh
-            qt_arch: clang_64
-            cmake_osx_arch: arm64
-            # macOS: CPack DragNDrop (.dmg).
-            artifact_glob: "packages/*.dmg"
-
-          # Intel-Mac build — mirrors openswmm.engine's deployment.yml matrix.
-          # `macos-15-intel` is GitHub's only hosted x86_64 macOS runner. Pair
-          # with the `x64-osx` vcpkg triplet and Qt's clang_64 kit (aqtinstall
-          # serves the x86_64 Qt under that arch tag on Intel hosts). The
-          # Configure step forces -DCMAKE_OSX_ARCHITECTURES=x86_64 so the GUI
-          # and the transitively-built engine pin to a single arch (no fat
-          # binary — Qt from aqtinstall ships single-arch).
-          - os: macos-15-intel
-            cmake_preset: Darwin
-            build_subdir: darwin
-            vcpkg_triplet: x64-osx
-            shell_ext: .sh
-            qt_arch: clang_64
-            cmake_osx_arch: x86_64
-            # macOS: CPack DragNDrop (.dmg).
-            artifact_glob: "packages/*.dmg"
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
 
     runs-on: ${{ matrix.os }}
 
@@ -386,22 +382,36 @@ jobs:
       # why every leg logged "Cache not found for input keys: ..." and why no
       # cache-save step appeared in any post-job section. With the split, even a
       # red build leaves the next run warm.
+      #
+      # The key ends in the run id, so it never hits exactly: the restore-keys take
+      # the newest set for these manifests, else the newest for this leg. An exact
+      # key was a trap: a run that stopped early (a failed step, a cancelled run)
+      # saved a near-empty set under it, caches are immutable, and every later run
+      # then hit that stub exactly, rebuilt gdal/proj/openssl from source (20-55
+      # min of Configure) and skipped the save. The save at the end of the job now
+      # runs only when this run added archives.
       - name: Restore vcpkg binary cache
         id: vcpkg_cache
         uses: actions/cache/restore@v4
         with:
           path: ${{ env.VCPKG_DEFAULT_BINARY_CACHE }}
-          key: vcpkg-bin-${{ runner.os }}-${{ matrix.vcpkg_triplet }}-${{ hashFiles('vcpkg.json', 'openswmm.engine/vcpkg.json', 'openswmm.engine/vcpkg-configuration.json') }}
-          # Fall back to the newest archive set for this OS+triplet. Safe even on
-          # a stale hit: vcpkg keys entries by ABI hash, so ports whose ABI moved
-          # simply miss and rebuild, and the rest are reused.
+          key: vcpkg-bin-${{ runner.os }}-${{ matrix.vcpkg_triplet }}-${{ hashFiles('vcpkg.json', 'openswmm.engine/vcpkg.json', 'openswmm.engine/vcpkg-configuration.json') }}-${{ github.run_id }}-${{ github.run_attempt }}
+          # Safe even on a stale hit: vcpkg keys entries by ABI hash, so ports whose
+          # ABI moved simply miss and rebuild, and the rest are reused.
           restore-keys: |
+            vcpkg-bin-${{ runner.os }}-${{ matrix.vcpkg_triplet }}-${{ hashFiles('vcpkg.json', 'openswmm.engine/vcpkg.json', 'openswmm.engine/vcpkg-configuration.json') }}-
             vcpkg-bin-${{ runner.os }}-${{ matrix.vcpkg_triplet }}-
 
       # vcpkg's `files` provider requires the directory to already exist.
+      # The archive count after the restore; the save at the end compares against it.
       - name: Ensure vcpkg binary cache dir exists
+        id: vcpkg_restored
         shell: bash
-        run: mkdir -p "${{ env.VCPKG_DEFAULT_BINARY_CACHE }}"
+        run: |
+          mkdir -p "${{ env.VCPKG_DEFAULT_BINARY_CACHE }}"
+          n=$(find "${{ env.VCPKG_DEFAULT_BINARY_CACHE }}" -type f | wc -l | tr -d ' ')
+          echo "files=$n" >> "$GITHUB_OUTPUT"
+          echo "vcpkg archives restored: $n"
 
       # AppleClang ships no libomp, and the engine's Kokkos-OpenMP host backend
       # links OpenMP::OpenMP_CXX, which cmake/FindOpenMP.cmake resolves from the
@@ -470,11 +480,12 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: ${{ env.COMPILER_CACHE_DIR }}
-          # github.sha changes every commit, so this key never hits exactly; the
+          # The run id makes this key unique, so it never hits exactly; the
           # restore-keys prefix is what does the work, pulling the most recent
-          # cache for this leg. That is intentional -- a compiler cache is meant
-          # to be warm-started and then topped up, not matched exactly.
-          key: compiler-${{ runner.os }}-${{ matrix.vcpkg_triplet }}-${{ github.sha }}
+          # cache for this leg (this branch's first, then the base branch's).
+          # That is intentional -- a compiler cache is meant to be warm-started and
+          # then topped up, not matched exactly.
+          key: compiler-${{ runner.os }}-${{ matrix.vcpkg_triplet }}-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: |
             compiler-${{ runner.os }}-${{ matrix.vcpkg_triplet }}-
 
@@ -514,9 +525,17 @@ jobs:
           # keeps this safe. If Qt or vcpkg caches ever start MISSING on a warm
           # run, this number is the first suspect — drop it back to 300M.
           # Re-tune from the "Compiler cache stats" step, not from guesswork.
+          #
+          # 2026-12-07: raised to 1G. The Linux cache was 100.2% full at 500M, and
+          # a full local build is ~5.5 GB of objects before compression. The key
+          # no longer adds an entry per commit: "Delete superseded caches" keeps one
+          # entry per branch and leg, so the budget holds 4 x 1G per active branch
+          # instead of 4 x 500M per commit. ccache's statistics live in the cache directory
+          # and were cumulative across runs; they are zeroed below so the stats step
+          # reports this run's hit rate.
           if [ "${{ runner.os }}" = "Windows" ]; then
             echo "SCCACHE_DIR=$COMPILER_CACHE_DIR"   >> "$GITHUB_ENV"
-            echo "SCCACHE_CACHE_SIZE=500M"           >> "$GITHUB_ENV"
+            echo "SCCACHE_CACHE_SIZE=1G"             >> "$GITHUB_ENV"
             # sccache keeps stats in the SERVER PROCESS's memory, not on disk, and
             # the server idles out (default 600s). On the first real run the stats
             # step ran ~146 min after the build and reported "Compile requests: 0"
@@ -525,7 +544,8 @@ jobs:
             echo "SCCACHE_IDLE_TIMEOUT=0"            >> "$GITHUB_ENV"
           else
             echo "CCACHE_DIR=$COMPILER_CACHE_DIR"    >> "$GITHUB_ENV"
-            echo "CCACHE_MAXSIZE=500M"               >> "$GITHUB_ENV"
+            echo "CCACHE_MAXSIZE=1G"                 >> "$GITHUB_ENV"
+            CCACHE_DIR="$COMPILER_CACHE_DIR" ccache --zero-stats
             # The engine and the GUI compile in different absolute build trees.
             # Without BASEDIR, __FILE__/-I paths differ and otherwise-identical
             # TUs miss.
@@ -594,6 +614,7 @@ jobs:
       #   - the Kokkos verify gate below: it is precisely the check that
       #     catches a bad or stale restored tree, so it must run on every path.
       - name: Build and install openswmm.engine (Kokkos plugin)
+        id: engine_build
         if: steps.engine_cache.outputs.cache-hit != 'true'
         working-directory: ${{ github.workspace }}/openswmm.engine
         shell: bash
@@ -730,6 +751,7 @@ jobs:
       # timeout-minutes: a cold (cache-miss) Windows compile is ~80 min; 110 caps
       # a wedged compiler/linker without cutting off a legitimate cold build.
       - name: Build and Package
+        id: gui_build
         timeout-minutes: 110
         run: cmake --build --preset=${{ matrix.cmake_preset }}
 
@@ -1476,20 +1498,25 @@ jobs:
       # on a red build). Ports compiled during a FAILING run are still worth
       # keeping — they are what makes the next attempt fast.
       #
-      # Skipped on an EXACT key hit. GitHub caches are immutable, so re-saving a
-      # key that was just restored is rejected with
-      #   "Failed to save: Unable to reserve cache with key vcpkg-bin-..."
-      #   ##[warning]Cache save failed.
-      # which is harmless but was appearing on every green run. On an exact hit the
-      # archive set is already complete (the key hashes both vcpkg manifests), so
-      # there is nothing new to store. A PARTIAL hit via restore-keys leaves
-      # cache-hit == 'false', so a changed dependency set still saves correctly.
+      # Saved only when this run added archives (the count from "Ensure vcpkg binary
+      # cache dir exists"), under a run-unique key. A warm run stores nothing; a run
+      # that stopped early stores what it built, and the next run restores the
+      # newest, fuller set. "Delete superseded caches" then drops the older sets.
+      - name: Check for new vcpkg archives
+        id: vcpkg_new
+        if: always() && steps.vcpkg_restored.outputs.files != ''
+        shell: bash
+        run: |
+          n=$(find "${{ env.VCPKG_DEFAULT_BINARY_CACHE }}" -type f | wc -l | tr -d ' ')
+          echo "vcpkg archives: restored ${{ steps.vcpkg_restored.outputs.files }}, now $n"
+          if [ "$n" -gt "${{ steps.vcpkg_restored.outputs.files }}" ]; then echo "grew=true" >> "$GITHUB_OUTPUT"; fi
+
       - name: Save vcpkg binary cache
-        if: always() && steps.vcpkg_cache.outputs.cache-hit != 'true'
+        if: always() && steps.vcpkg_new.outputs.grew == 'true'
         uses: actions/cache/save@v4
         with:
           path: ${{ env.VCPKG_DEFAULT_BINARY_CACHE }}
-          key: vcpkg-bin-${{ runner.os }}-${{ matrix.vcpkg_triplet }}-${{ hashFiles('vcpkg.json', 'openswmm.engine/vcpkg.json', 'openswmm.engine/vcpkg-configuration.json') }}
+          key: vcpkg-bin-${{ runner.os }}-${{ matrix.vcpkg_triplet }}-${{ hashFiles('vcpkg.json', 'openswmm.engine/vcpkg.json', 'openswmm.engine/vcpkg-configuration.json') }}-${{ github.run_id }}-${{ github.run_attempt }}
 
       # Compiler-cache stats. Cheap, and the only way to notice a silent hit-rate
       # collapse (e.g. a preset gaining /Zi on MSVC, or CCACHE_BASEDIR breaking)
@@ -1522,9 +1549,37 @@ jobs:
       # Skipped while COMPILER_CACHE_BYPASS is on: with ccache inert, the dir holds
       # nothing new, and saving it would write a near-empty cache under a fresh key
       # that later runs would then restore — poisoning the very thing we are testing.
+      # Also skipped when neither the engine nor the GUI compile step ran (a job that
+      # failed or was cancelled before them), for the same reason: the newest entry
+      # is the one restored next. (A file count cannot decide this: at the size cap
+      # ccache evicts about as many files as it adds.)
       - name: Save compiler cache
-        if: always() && env.COMPILER_CACHE_BYPASS != '1'
+        if: >-
+          always() && env.COMPILER_CACHE_BYPASS != '1' &&
+          (contains(fromJSON('["success", "failure", "cancelled"]'), steps.gui_build.outcome) ||
+          contains(fromJSON('["success", "failure", "cancelled"]'), steps.engine_build.outcome))
         uses: actions/cache/save@v4
         with:
           path: ${{ env.COMPILER_CACHE_DIR }}
-          key: compiler-${{ runner.os }}-${{ matrix.vcpkg_triplet }}-${{ github.sha }}
+          key: compiler-${{ runner.os }}-${{ matrix.vcpkg_triplet }}-${{ github.run_id }}-${{ github.run_attempt }}
+
+      # Keeps one compiler and one vcpkg entry per branch and leg: the newest. The
+      # old per-commit keys left 25 compiler entries (6.4 GB) in the 10 GB budget,
+      # and LRU eviction then removed the vcpkg sets first. Best effort: a token
+      # without actions: write (a fork's pull request) just skips the cleanup.
+      - name: Delete superseded caches
+        if: always()
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for prefix in "compiler-${{ runner.os }}-${{ matrix.vcpkg_triplet }}-" \
+                        "vcpkg-bin-${{ runner.os }}-${{ matrix.vcpkg_triplet }}-"; do
+            gh cache list --repo "${{ github.repository }}" --ref "${{ github.ref }}" \
+                --key "$prefix" --sort created_at --order desc --limit 100 \
+                --json id,key --jq '.[1:][] | "\(.id) \(.key)"' 2>/dev/null |
+              while read -r id key; do
+                gh cache delete "$id" --repo "${{ github.repository }}" >/dev/null 2>&1 &&
+                  echo "deleted superseded cache $key" || echo "could not delete $key"
+              done
+          done
