@@ -40,6 +40,7 @@ private slots:
     void buildTimestampDisplayAndCopy();
     void applicationLicenseDisplayAndCopy();
     void restoredPanelFillsAndScrolls();
+    void shippedManifestOmitsRetiredDependencies();
 };
 
 /**
@@ -290,6 +291,35 @@ void TestAboutDialog::restoredPanelFillsAndScrolls()
     QTest::mouseRelease(handle, Qt::LeftButton, Qt::NoModifier, start + QPoint(140, 0));
     QTRY_VERIFY(tree->viewport()->width() > oldWidth);
     dialog.close();
+}
+
+/**
+ *
+ * @brief Require the embedded manifest to credit no retired dependency and every listed license to resolve.
+ *
+ */
+void TestAboutDialog::shippedManifestOmitsRetiredDependencies()
+{
+    QFile f(QStringLiteral(":/about/components.json"));
+    QVERIFY(f.open(QIODevice::ReadOnly));
+    QString err;
+    const auto rows = AboutDialog::parseManifest(f.readAll(), &err);
+    QVERIFY2(err.isEmpty(), qPrintable(err));
+    QVERIFY(!rows.isEmpty());
+
+    // The engine dropped hypre and SUNDIALS (CVODE) in 2026-07 and the mesh generator dropped
+    // Triangle in 2026-09; the Shewchuk predicates credit was dropped in 2026-12.
+    const QStringList retired{QStringLiteral("hypre"),    QStringLiteral("SUNDIALS"),
+                              QStringLiteral("CVODE"),    QStringLiteral("Triangle"),
+                              QStringLiteral("Shewchuk"), QStringLiteral("predicates")};
+    for (const auto &c : rows) {
+        for (const QString &r : retired)
+            QVERIFY2(!c.name.contains(r, Qt::CaseInsensitive), qPrintable(c.name));
+        if (!c.licenseFile.isEmpty())
+            QVERIFY2(QFile::exists(c.licenseFile), qPrintable(c.licenseFile));
+    }
+    QVERIFY(!QFile::exists(QStringLiteral(":/licenses/sundials.txt")));
+    QVERIFY(!QFile::exists(QStringLiteral(":/licenses/predicates.txt")));
 }
 
 QTEST_MAIN(TestAboutDialog)

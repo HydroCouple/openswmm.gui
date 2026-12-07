@@ -213,17 +213,18 @@ private:
     /**
      * @param[in] column Active proxy column, intended numeric column greater than zero; caller must
      *   supply valid index.
-     * @brief Count finite values from ALL visible filtered rows (not only selected rows) into 20
-     *   bins using floor(normalized*19), clamped to 0..19.
-     * @note Fewer than two values/equal range installs empty chart. Last bin generally holds
-     *   maximum only, not 20 equal-width intervals. Chart view takes new chart; this method does
-     *   not explicitly dispose previously released chart. Hidden helper remains hidden.
+     * @brief Show the frequency distribution of \a column: its finite values in ALL visible
+     *   filtered rows (not only selected rows) counted into 20 equal bins over [min, max], the
+     *   maximum in the last; x labels are round values of the column where they fall, y whole
+     *   counts.
+     * @note Fewer than two values or an empty range shows a chart that says so. The previous chart
+     *   is deleted.
      */
     void rebuildHistogramFor(int column);
     /**
-     * @brief Rebuild hidden histogram for first selected cell of active table when its column is
-     *   nonzero; absent selection or ID column leaves prior chart unchanged. Row-selection usually
-     *   makes first selected cell ID.
+     * @brief Show the histogram of the column of the active table's current cell (rows are
+     *   selected whole, so the clicked cell, not the selection, names the column); no current cell
+     *   or the ID column shows how to choose one.
      */
     void refreshHistogramForSelection();
     /**

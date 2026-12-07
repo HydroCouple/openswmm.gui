@@ -111,6 +111,27 @@ checkout, or `-DSWMMVIS_BUNDLE_DATA_PLUGIN=OFF` to omit the bundled plugin.
 source/revision. SDK-only builds do not fetch or build Data. Embedded Data tests
 are off by default; enable `OPENSWMM_DATA_BUILD_TESTS` to build them with the GUI.
 
+SWMMVis Automation, the Python plugin, is bundled the same way when
+`-DSWMMVIS_OPENSWMM_WHEEL=<wheel>` names the external-engine `openswmm` wheel of this
+build's engine. Build that wheel with openswmm.engine's
+`python/scripts/build_external_engine_wheel.py`.
+
+`SWMMVIS_BUNDLE_PYTHON_PLUGIN` controls bundling:
+- `AUTO`, the default, bundles the plugin when the wheel is given;
+- `ON` requires the wheel;
+- `OFF` omits the plugin.
+
+The plugin module goes in `plugins/gui`, and its own CPython runtime (`swmmvis_python/`) goes
+beside it. On macOS the runtime goes in `SWMMVis.app/Contents/Resources/swmmvis_python`, and
+each of its Mach-O files is signed before the bundle. The runtime's `licenses/` folder (license
+texts and `THIRD_PARTY_NOTICES.txt`) also goes to `licenses/openswmm.gui.python`, beside the Data
+plugin's.
+
+`SWMMVIS_AUTOMATION_SOURCE_DIR` chooses a checkout; otherwise a sibling
+`openswmm.gui.python` is used, else `SWMMVIS_AUTOMATION_GIT_REPOSITORY` at
+`SWMMVIS_AUTOMATION_GIT_TAG`. The plugin downloads its pinned runtime and wheels into
+`SWMMVIS_PYTHON_DOWNLOAD_DIR` and checks each against its SHA-256.
+
 ### 4. Run tests
 
 ```bash

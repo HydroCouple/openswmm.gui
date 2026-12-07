@@ -236,6 +236,8 @@
         <file alias="ImportData">images/import_data.svg</file>
         <file alias="PauseExecution">images/pause_execution.svg</file>
         <file alias="Welcome">images/welcome.svg</file>
+        <file alias="ModelDocument">images/model_document.svg</file>
+        <file alias="ExtensionDocument">images/extension_document.svg</file>
         <file alias="ComponentExecution">images/component_execution.svg</file>
         <file alias="DockFeatures">images/dock_features.svg</file>
         <file alias="DockToolbox">images/dock_toolbox.svg</file>

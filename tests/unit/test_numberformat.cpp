@@ -17,6 +17,8 @@
 #include <QLocale>
 
 using openswmmvis::plot::axisLabelSpec;
+using openswmmvis::plot::axisTickLabels;
+using openswmmvis::plot::roundHourStep;
 using openswmmvis::plot::roundTickStep;
 using openswmmvis::plot::roundTicks;
 using openswmmvis::plot::NumberFormat;
@@ -304,8 +306,10 @@ TEST(NumberFormat, LegacyPresetsReadBackAsTheirFormats)
 
 /**
  *
- * @brief Require General on an axis to keep "%g" for round ticks and otherwise print just enough
- *        decimals: every gap between neighboring labels within 5% of the tick step.
+ * @brief Require General on an axis to print one decimal count per axis: round ticks at the fewest
+ *        decimals at which each prints exactly (owner, 2026-12-06: 0.00 | 0.25 | 0.50, not
+ *        0 | 0.25 | 0.5), other ticks at just enough decimals that every gap between neighboring
+ *        labels reads within 5% of the tick step.
  *
  */
 TEST(NumberFormat, GeneralAxisSpecShowsJustEnoughDigits)
@@ -325,9 +329,12 @@ TEST(NumberFormat, GeneralAxisSpecShowsJustEnoughDigits)
     EXPECT_EQ(axisLabelSpec(general, evenTicks(0.05775, 7)).toStdString(), "%.4f");
     // Pattern factors 0..1.43 in five ticks: 1.0725 / 0.3575 under plain %g.
     EXPECT_EQ(axisLabelSpec(general, evenTicks(1.43, 5)).toStdString(), "%.2f");
-    // Round ticks (each at most four significant digits) keep %g.
-    EXPECT_EQ(axisLabelSpec(general, evenTicks(21.0, 5)).toStdString(), "%g");
-    EXPECT_EQ(axisLabelSpec(general, {-0.6, 2.7, 6.0, 9.3, 12.6}).toStdString(), "%g");
+    // Round ticks (each at most four significant digits) share the decimals the finest needs.
+    EXPECT_EQ(axisLabelSpec(general, evenTicks(21.0, 5)).toStdString(), "%.2f");
+    EXPECT_EQ(axisLabelSpec(general, {-0.6, 2.7, 6.0, 9.3, 12.6}).toStdString(), "%.1f");
+    EXPECT_EQ(axisLabelSpec(general, {0.0, 0.25, 0.5, 0.75, 1.0}).toStdString(), "%.2f");
+    EXPECT_EQ(axisLabelSpec(general, {0.0, 5.0, 10.0, 15.0}).toStdString(), "%.0f");
+    EXPECT_EQ(axisLabelSpec(general, {1215.0, 1217.5, 1220.0}).toStdString(), "%.1f");
     // Large non-round ticks need no decimals.
     EXPECT_EQ(axisLabelSpec(general, evenTicks(31791.2, 5)).toStdString(), "%.0f");
     // Other modes and degenerate tick lists use the format's own spec.
@@ -337,6 +344,22 @@ TEST(NumberFormat, GeneralAxisSpecShowsJustEnoughDigits)
     EXPECT_EQ(axisLabelSpec(custom, evenTicks(4.905988, 5)).toStdString(), "%.1f m");
     EXPECT_EQ(axisLabelSpec(general, {}).toStdString(), "%g");
     EXPECT_EQ(axisLabelSpec(general, {1.0, 1.0}).toStdString(), "%g");
+}
+
+/**
+ * @brief Require hand-drawn ticks (profile plots) labeled as a chart axis labels them: General at
+ *        one decimal count for the axis, every other mode through NumberFormat::format.
+ */
+TEST(NumberFormat, AxisTickLabelsShareOneDecimalCount)
+{
+    const QList<double> ticks{0.0, 0.25, 0.5, 0.75, 1.0};
+    EXPECT_EQ(
+        axisTickLabels({NumberFormatMode::General, 2}, ticks).join(QLatin1Char('|')).toStdString(),
+        "0.00|0.25|0.50|0.75|1.00");
+    EXPECT_EQ(
+        axisTickLabels({NumberFormatMode::Decimals, 3}, ticks).join(QLatin1Char('|')).toStdString(),
+        "0.000|0.250|0.500|0.750|1.000");
+    EXPECT_TRUE(axisTickLabels({NumberFormatMode::General, 2}, {}).isEmpty());
 }
 
 /**
@@ -376,4 +399,23 @@ TEST(NumberFormat, RoundTicksLieOnStepMultiplesInsideTheRange)
     EXPECT_EQ(roundTicks(-0.34, 1.61), (QList<double>{0.0, 0.5, 1.0, 1.5}));
     EXPECT_TRUE(roundTicks(1.0, 1.0).isEmpty());
     EXPECT_TRUE(roundTicks(2.0, 1.0).isEmpty());
+}
+
+/**
+ * @brief Require hour axes (tidal curve, unit hydrograph) to step 1, 2, 3, 6, 12 or 24 h, with
+ * decimal steps below an hour and whole days of 1, 2 or 5 x 10^n beyond (owner, 2026-12-06).
+ */
+TEST(NumberFormat, RoundHourStepKeepsToClockHours)
+{
+    EXPECT_DOUBLE_EQ(roundHourStep(26.4), 6.0); // a tidal day padded 5%: 4.4 h per interval
+    EXPECT_DOUBLE_EQ(roundHourStep(6.0), 1.0);
+    EXPECT_DOUBLE_EQ(roundHourStep(12.0), 2.0);
+    EXPECT_DOUBLE_EQ(roundHourStep(15.0), 3.0);    // 2.5 h per interval: 3, not 2.5
+    EXPECT_DOUBLE_EQ(roundHourStep(30.0), 6.0);    // 5 h: 6, not 5
+    EXPECT_DOUBLE_EQ(roundHourStep(60.0), 12.0);   // 10 h: 12, not 10
+    EXPECT_DOUBLE_EQ(roundHourStep(100.0), 24.0);  // 16.7 h: a day
+    EXPECT_DOUBLE_EQ(roundHourStep(300.0), 120.0); // 2.1 days: 5 days
+    EXPECT_DOUBLE_EQ(roundHourStep(2.0), 0.5);     // 20 min: half hours
+    EXPECT_DOUBLE_EQ(roundHourStep(0.0), 0.0);
+    EXPECT_DOUBLE_EQ(roundHourStep(-1.0), 0.0);
 }

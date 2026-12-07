@@ -16,8 +16,15 @@
 #include <sdk/IViewEvents.hpp>
 #include <sdk/IActivityEvents.hpp>
 #include <sdk/IActivityControls.hpp>
+#include <sdk/IModelRuns.hpp>
+#include <sdk/IResultsAttachment.hpp>
+#include <sdk/IResultsReader.hpp>
+#include <sdk/IRunParticipants.hpp>
+#include <sdk/IModelFiles.hpp>
 #include <sdk/IViewControls.hpp>
 #include <openswmm/engine/openswmm_engine.h>
+#include <openswmm/engine/openswmm_links.h>
+#include <openswmm/engine/openswmm_nodes.h>
 #if __has_include(<openswmm/engine/openswmm_abi_tag.h>)
 #include <openswmm/engine/openswmm_abi_tag.h>
 #endif
@@ -35,6 +42,7 @@
 #include <QTableView>
 #include <QPushButton>
 #include <QMessageBox>
+#include <QDialog>
 #include <QApplication>
 #include <QPointer>
 #include <QSet>
@@ -44,12 +52,48 @@
 #include <QMdiSubWindow>
 #include <QAbstractItemModel>
 #include <QHash>
+#include <QRegularExpression>
 #include <QPluginLoader>
 #include <QLibrary>
 #include <algorithm>
+#include <atomic>
+#include <cmath>
 #include <memory>
+#include <stdexcept>
+#if defined(Q_OS_MACOS)
+#include <mach-o/dyld.h>
+#elif defined(Q_OS_LINUX)
+#include <link.h>
+#endif
 
 using namespace OpenSWMM::Sdk;
+
+/** @brief Count loaded engine images (file names starting "libopenswmm.engine.").
+ * @return Image count, or -1 where this check is not implemented (Windows). */
+static int engineImageCount()
+{
+    int count = 0;
+#if defined(Q_OS_MACOS)
+    for (uint32_t i = 0; i < _dyld_image_count(); ++i)
+        if (QFileInfo(QString::fromUtf8(_dyld_get_image_name(i)))
+                .fileName()
+                .startsWith("libopenswmm.engine."))
+            ++count;
+#elif defined(Q_OS_LINUX)
+    dl_iterate_phdr(
+        [](dl_phdr_info *info, size_t, void *data) {
+            if (info->dlpi_name && QFileInfo(QString::fromUtf8(info->dlpi_name))
+                                       .fileName()
+                                       .startsWith("libopenswmm.engine."))
+                ++*static_cast<int *>(data);
+            return 0;
+        },
+        &count);
+#else
+    count = -1;
+#endif
+    return count;
+}
 
 /** @brief Record delivered SDK notifications alongside actual Qt model mutations. */
 struct EventConformance {
@@ -1345,6 +1389,567 @@ private:
                 });
         timer->start();
     }
+    /** @brief Drive the installed-SDK engine example and check one engine image in the process.
+     * @param[in] host Conformance SDK host.
+     * @param[in] instance Primary model; the example reads it through a read lease.
+     * @param[in] checks Current owning assertion results.
+     * @param[in] done GUI-thread continuation receiving the augmented results.
+     * @note Enabled by SDK_ENGINE_CONSUMER. The example links OpenSWMMVis::Engine from the
+     * installed SDK, so a second engine image here means its reference did not bind to ours. */
+    static void exerciseEngineConsumer(ExtensionHost *host, IModelInstance *instance,
+                                       QJsonObject checks, std::function<void(QJsonObject)> done)
+    {
+        if (!qEnvironmentVariableIsSet("SDK_ENGINE_CONSUMER")) {
+            done(checks);
+            return;
+        }
+        const QString prefix = "ext.org.openswmm.engine-example.";
+        auto *window = host->ui()->mainWindow();
+        const QPointer<QLabel> label = window->findChild<QLabel *>(prefix + "engine-status");
+        auto *run = window->findChild<QPushButton *>(prefix + "engine-run");
+        checks["engineConsumerLoaded"] = label && run;
+        if (!label || !run) {
+            done(checks);
+            return;
+        }
+        checks["engineConsumerAbiMatchesHost"] =
+            label->property("engineAbiTag").toString() == QString::fromUtf8(swmm_engine_abi_tag());
+        activate(instance);
+        run->click();
+        QString error;
+        auto lease = instance->acquireLease(LeaseKind::Read, &error);
+        const auto engine = lease ? static_cast<SWMM_Engine>(lease->engine()) : nullptr;
+        const int nodes = engine ? swmm_node_count(engine) : -1;
+        const int links = engine ? swmm_link_count(engine) : -1;
+        double invert = 0.;
+        const bool invertRead = engine && swmm_node_get_invert_elev(engine, 0, &invert) == SWMM_OK;
+        lease.reset();
+        const auto exampleInvert = label->property("leaseFirstNodeInvert");
+        checks["engineConsumerReadThroughLease"] =
+            nodes > 0 && invertRead && label->property("leaseNodes").toInt() == nodes &&
+            label->property("leaseLinks").toInt() == links && exampleInvert.isValid() &&
+            qAbs(exampleInvert.toDouble() - invert) < 1e-12;
+        auto *timer = new QTimer(host->lifetime());
+        timer->setInterval(25);
+        auto elapsed = std::make_shared<QElapsedTimer>();
+        elapsed->start();
+        connect(timer, &QTimer::timeout, host->lifetime(),
+                [label, timer, elapsed, checks, done = std::move(done)]() mutable {
+                    const auto state = label ? label->property("privateState").toString() : "";
+                    if (state == "running" && elapsed->elapsed() < 30000)
+                        return;
+                    timer->stop();
+                    timer->deleteLater();
+                    const auto output = label ? label->property("privateOutput").toString() : "";
+                    checks["engineConsumerPrivateSnapshotRun"] =
+                        state == "finished" && label->property("privateSteps").toInt() > 0 &&
+                        QFileInfo(output).size() > 0;
+                    const int images = engineImageCount();
+                    if (images >= 0)
+                        checks["engineConsumerOneEngineImage"] = images == 1;
+                    done(checks);
+                });
+        timer->start();
+    }
+    /** @brief Start a run with options while recording and dismissing any dialog it shows.
+     * @param[in] runs Host capability.
+     * @param[in] request Run request.
+     * @param[out] error Refusal text.
+     * @param[out] dialogs Title and text of every dialog seen during the call.
+     * @return Accepted attempt UUID or null. */
+    static QUuid startWithoutDialogs(IModelRuns *runs, const RunRequest &request, QString *error,
+                                     QStringList &dialogs)
+    {
+        QTimer watch;
+        watch.setInterval(1);
+        QObject::connect(&watch, &QTimer::timeout, &watch, [&dialogs] {
+            for (auto *widget : QApplication::topLevelWidgets()) {
+                auto *dialog = qobject_cast<QDialog *>(widget);
+                if (!dialog || !dialog->isVisible())
+                    continue;
+                auto *box = qobject_cast<QMessageBox *>(dialog);
+                dialogs.append(dialog->windowTitle() + ": " + (box ? box->text() : QString()));
+                dialog->reject();
+            }
+        });
+        watch.start();
+        const auto id = runs->startRun(request, error);
+        if (id.isNull() && error)
+            qInfo().noquote() << "SDK model run refused:" << *error;
+        return id;
+    }
+    /** @brief Continue once an attempt's OperationFinished arrives, with its files checked then.
+     * @param[in] host Conformance host; its lifetime guards the observer.
+     * @param[in] runs Host capability read inside the observation.
+     * @param[in] events Shared activity source.
+     * @param[in] id Accepted attempt.
+     * @param[in] next Receives the terminal event, the artifacts and whether the report and
+     * binary output existed and were non-empty when OperationFinished was delivered. A null
+     * attempt or no terminal within 20 s delivers an empty event. */
+    static void whenFinished(ExtensionHost *host, IModelRuns *runs,
+                             const std::shared_ptr<EventConformance> &events, const QUuid &id,
+                             std::function<void(ActivityEvent, RunArtifacts, bool)> next)
+    {
+        auto *context = new QObject(host->lifetime());
+        auto fired = std::make_shared<bool>(false);
+        auto finish = [host, context, fired, next](const ActivityEvent &event,
+                                                   const RunArtifacts &artifacts, bool written) {
+            if (*fired)
+                return;
+            *fired = true;
+            context->deleteLater();
+            QTimer::singleShot(0, host->lifetime(), [next, event, artifacts, written] {
+                next(event, artifacts, written);
+            });
+        };
+        if (id.isNull()) {
+            finish({}, {}, false);
+            return;
+        }
+        events->activitySource->observeActivity(
+            context, {{ActivityEventKind::OperationFinished}, id, {}},
+            [runs, id, finish](const ActivityEvent &event) {
+                const auto artifacts = runs->runArtifacts(id);
+                const auto written = [](const QString &file) {
+                    return !file.isEmpty() && QFileInfo(file).size() > 0;
+                };
+                finish(event, artifacts,
+                       written(artifacts.reportPath) && written(artifacts.outputPath));
+            });
+        QTimer::singleShot(20000, context, [finish] { finish({}, {}, false); });
+    }
+    /** @brief R2: runs with options through IModelRuns in the real application.
+     * @param[in] host Conformance SDK host.
+     * @param[in] instance Primary model, idle after the two native runs.
+     * @param[in] checks Current owning assertion results.
+     * @param[in] events Shared activity source and controls.
+     * @param[in] done GUI-thread continuation receiving the augmented results.
+     * @note One run at a time: a refused live run (the native runs left outputs), a live run into
+     * a new folder, a snapshot run, a long run cancelled by its UUID, then the installed runs
+     * example when SDK_RUNS_CONSUMER is set. Outputs stay in the run's evidence folder. */
+    static void exerciseModelRuns(ExtensionHost *host, IModelInstance *instance, QJsonObject checks,
+                                  const std::shared_ptr<EventConformance> &events,
+                                  std::function<void(QJsonObject)> done)
+    {
+        auto *runs = qobject_cast<IModelRuns *>(host->lifetime());
+        checks["modelRunsAvailable"] = bool(runs);
+        if (!runs || !events->activitySource || !events->activityControls) {
+            done(checks);
+            return;
+        }
+        activate(instance);
+        const QDir folder = QFileInfo(qEnvironmentVariable("SDK_MODEL_REPORT")).absoluteDir();
+        RunRequest base;
+        base.sessionId = events->primarySession;
+        base.loadGeneration = sessionState(*events, events->primarySession).loadGeneration;
+        const auto liveInput = sessionState(*events, events->primarySession).inputPath;
+        QStringList dialogs;
+        QString error;
+        checks["modelRunsPreflightRefusalHasTextAndNoDialog"] =
+            startWithoutDialogs(runs, base, &error, dialogs).isNull() && !error.isEmpty() &&
+            dialogs.isEmpty();
+        auto live = base;
+        live.outputDirectory = folder.filePath("r2-live");
+        live.label = "R2 live run";
+        live.attachResults = false;
+        const auto liveId = startWithoutDialogs(runs, live, &error, dialogs);
+        checks["modelRunsLiveRunAccepted"] = !liveId.isNull() && dialogs.isEmpty();
+        whenFinished(
+            host, runs, events, liveId,
+            [=](ActivityEvent event, RunArtifacts artifacts, bool written) mutable {
+                const QString liveOutput = artifacts.outputPath; // R3 attaches this file
+                checks["modelRunsLiveRunArtifactsAtFinish"] =
+                    event.process.phase == ProcessPhase::Succeeded && written &&
+                    artifacts.complete && samePath(artifacts.inputPath, liveInput) &&
+                    samePath(QFileInfo(artifacts.outputPath).absolutePath(),
+                             live.outputDirectory) &&
+                    event.process.title == live.label;
+                QString error;
+                const auto snapshot = instance->snapshot(&error);
+                auto copy = base;
+                copy.inputPath = snapshot;
+                copy.outputDirectory = folder.filePath("r2-snapshot");
+                QStringList dialogs;
+                const auto snapshotId = startWithoutDialogs(runs, copy, &error, dialogs);
+                checks["modelRunsSnapshotRunAccepted"] =
+                    !snapshot.isEmpty() && !snapshotId.isNull() && dialogs.isEmpty();
+                whenFinished(
+                    host, runs, events, snapshotId,
+                    [=](ActivityEvent event, RunArtifacts artifacts, bool written) mutable {
+                        checks["modelRunsSnapshotRunArtifactsAtFinish"] =
+                            event.process.phase == ProcessPhase::Succeeded && written &&
+                            artifacts.complete && samePath(artifacts.inputPath, snapshot) &&
+                            samePath(event.process.inputPath, snapshot) &&
+                            samePath(QFileInfo(artifacts.outputPath).absolutePath(),
+                                     copy.outputDirectory);
+                        // A year at one-second steps: long enough that the cancel lands mid-run.
+                        QFile source(snapshot);
+                        QString text = source.open(QIODevice::ReadOnly)
+                                           ? QString::fromUtf8(source.readAll())
+                                           : QString();
+                        const auto option = [](const char *key) {
+                            return QRegularExpression(
+                                QStringLiteral("^%1\\s.*$").arg(QLatin1String(key)),
+                                QRegularExpression::MultilineOption);
+                        };
+                        text.replace(option("END_DATE"), "END_DATE 12/31/2026");
+                        text.replace(option("END_TIME"), "END_TIME 00:00:00");
+                        text.remove(option("ROUTING_STEP"));
+                        text.replace("[OPTIONS]\n", "[OPTIONS]\nROUTING_STEP 1\n");
+                        const auto longInput = folder.filePath("r2-cancel/long.inp");
+                        QDir().mkpath(QFileInfo(longInput).absolutePath());
+                        QFile out(longInput);
+                        const bool prepared = text.contains("END_DATE 12/31/2026") &&
+                                              out.open(QIODevice::WriteOnly) &&
+                                              out.write(text.toUtf8()) > 0;
+                        out.close();
+                        auto longRun = base;
+                        longRun.inputPath = longInput;
+                        longRun.attachResults = false;
+                        QString error;
+                        QStringList dialogs;
+                        const auto longId = startWithoutDialogs(runs, longRun, &error, dialogs);
+                        const bool cancelAccepted =
+                            !longId.isNull() &&
+                            events->activityControls->cancelOperation(longId, &error);
+                        whenFinished(
+                            host, runs, events, longId,
+                            [=](ActivityEvent event, RunArtifacts artifacts, bool) mutable {
+                                QString error;
+                                checks["modelRunsCancelByAttemptUuid"] =
+                                    prepared && cancelAccepted &&
+                                    event.process.phase == ProcessPhase::Cancelled &&
+                                    event.process.cancelRequested && event.process.progress < 1. &&
+                                    artifacts.complete &&
+                                    !events->activityControls->cancelOperation(longId, &error);
+                                exerciseResults(
+                                    host, instance, checks, events, liveOutput,
+                                    [host, events, done](QJsonObject checks) mutable {
+                                        exerciseParticipants(
+                                            host, checks, events,
+                                            [host, events, done](QJsonObject checks) mutable {
+                                                exerciseModelFiles(
+                                                    host, checks, events,
+                                                    [host, done](QJsonObject checks) mutable {
+                                                        exerciseRunsConsumer(
+                                                            host, checks,
+                                                            [host,
+                                                             done](QJsonObject checks) mutable {
+                                                                exerciseResultsConsumer(
+                                                                    host, checks, std::move(done));
+                                                            });
+                                                    });
+                                            });
+                                    });
+                            });
+                    });
+            });
+    }
+    /** @brief Every value a cursor holds: each series of each object and variable, in order.
+     * @param[in] cursor Open results cursor. @return Values, empty when any read fails. */
+    static QVector<double> everySeries(IResultsCursor &cursor)
+    {
+        QVector<double> all;
+        for (const auto &category : cursor.categories())
+            for (const auto &variable : cursor.variables(category))
+                for (const auto &name : cursor.objects(category)) {
+                    QVector<double> values;
+                    if (!cursor.series(category, name, variable.variableKey, 0, -1, &values))
+                        return {};
+                    all += values;
+                }
+        return all;
+    }
+    /** @brief R3: results cursors and attached files through the SDK in the real application.
+     * @param[in] host Conformance SDK host.
+     * @param[in] instance Primary model.
+     * @param[in] checks Current owning assertion results.
+     * @param[in] events Shared view source and session states.
+     * @param[in] output Binary output of the R2 live run, which did not attach its results.
+     * @param[in] done GUI-thread continuation receiving the augmented results.
+     * @note The cursor's keys and units must equal IPlotService's for the active results file; the
+     * live run's output is attached and must appear in viewSnapshot().results; a runJob() worker
+     * opens its own cursor and must read what the GUI thread reads. */
+    static void exerciseResults(ExtensionHost *host, IModelInstance *instance, QJsonObject checks,
+                                const std::shared_ptr<EventConformance> &events,
+                                const QString &output, std::function<void(QJsonObject)> done)
+    {
+        auto *reader = qobject_cast<IResultsReader *>(host->lifetime());
+        auto *attachment = qobject_cast<IResultsAttachment *>(host->lifetime());
+        checks["resultsReaderAvailable"] = bool(reader);
+        checks["resultsAttachmentAvailable"] = bool(attachment);
+        if (!reader || !attachment || output.isEmpty()) {
+            done(checks);
+            return;
+        }
+        QString active, error;
+        for (const auto &state : events->viewSource->viewSnapshot(events->primarySession).results)
+            if (state.active && state.dimension == QLatin1String("1d"))
+                active = state.path;
+        bool sameKeys = false;
+        bool sameLabels = false;
+        if (const auto cursor = reader->openResults(active, &error)) {
+            sameKeys = sameLabels = true;
+            for (const auto &category : cursor->categories()) {
+                QStringList plotted, read, plottedLabels, readLabels;
+                for (const auto &variable : host->plots()->variables(instance, category)) {
+                    plotted << variable["key"].toString() + '|' + variable["units"].toString();
+                    plottedLabels << variable["label"].toString();
+                }
+                for (const auto &variable : cursor->variables(category)) {
+                    read << variable.variableKey + '|' + variable.units;
+                    const auto label = cursor->variableLabel(category, variable.variableKey);
+                    sameLabels = sameLabels && !label.isEmpty();
+                    readLabels << label;
+                }
+                sameKeys = sameKeys && !read.isEmpty() && plotted == read;
+                sameLabels = sameLabels && plottedLabels == readLabels;
+            }
+        }
+        checks["resultsCursorKeysAreIPlotServiceKeys"] = sameKeys;
+        // Every key has a name, the one IPlotService gives it.
+        checks["resultsCursorLabelsAreIPlotServiceLabels"] = sameLabels;
+
+        const auto generation = sessionState(*events, events->primarySession).loadGeneration;
+        const auto id =
+            attachment->attachResults(events->primarySession, generation, output, &error);
+        bool shown = false;
+        for (const auto &state : events->viewSource->viewSnapshot(events->primarySession).results)
+            shown =
+                shown || (state.layerSessionId == id && state.dimension == QLatin1String("1d") &&
+                          samePath(state.path, output) && state.periodCount > 0);
+        checks["resultsAttachedFileInViewSnapshot"] = !id.isNull() && shown;
+        checks["resultsAttachRefusesStaleGeneration"] =
+            attachment->attachResults(events->primarySession, generation + 1, output, &error)
+                .isNull() &&
+            !error.isEmpty();
+
+        auto expected = std::make_shared<QVector<double>>();
+        if (const auto cursor = reader->openResults(output, &error))
+            *expected = everySeries(*cursor);
+        auto read = std::make_shared<QVector<double>>();
+        auto worker = std::make_shared<bool>(false);
+        auto *gui = QThread::currentThread();
+        auto *job = host->runJob(
+            "R3 results cursor",
+            [reader, output, read, worker, gui](IJobContext &) {
+                *worker = QThread::currentThread() != gui;
+                QString error;
+                const auto cursor = reader->openResults(output, &error);
+                if (!cursor)
+                    throw std::runtime_error(error.toStdString());
+                *read = everySeries(*cursor);
+            },
+            [=](bool ok, const QString &failure) mutable {
+                if (!ok)
+                    qWarning().noquote() << "R3 results cursor job failed:" << failure;
+                checks["resultsCursorOnJobWorker"] =
+                    ok && *worker && !expected->isEmpty() && *read == *expected;
+                done(checks);
+            });
+        if (!job) {
+            checks["resultsCursorOnJobWorker"] = false;
+            done(checks);
+        }
+    }
+    /** @brief R4: run participants through the SDK in the real application.
+     * @param[in] host Conformance SDK host.
+     * @param[in] checks Current owning assertion results.
+     * @param[in] events Shared activity source.
+     * @param[in] done GUI-thread continuation receiving the augmented results.
+     * @note A counting participant registered for the primary session must be prepared once,
+     * called around every step in pairs and finished with Succeeded by a run started through
+     * IModelRuns. Registrations for an unknown session and of the same participant twice are
+     * refused with text; after unregistering, it can be registered again. */
+    static void exerciseParticipants(ExtensionHost *host, QJsonObject checks,
+                                     const std::shared_ptr<EventConformance> &events,
+                                     std::function<void(QJsonObject)> done)
+    {
+        auto *participants = qobject_cast<IRunParticipants *>(host->lifetime());
+        auto *runs = qobject_cast<IModelRuns *>(host->lifetime());
+        checks["runParticipantsAvailable"] = bool(participants);
+        if (!participants || !runs) {
+            done(checks);
+            return;
+        }
+        struct Counter final : IRunParticipant {
+            std::atomic<int> prepares{0}, befores{0}, afters{0}, finishes{0}, outcome{0};
+            bool prepare(const RunStep &step, QString *) override
+            {
+                ++prepares;
+                return step.engine != nullptr;
+            }
+            void beforeStep(const RunStep &) override { ++befores; }
+            void afterStep(const RunStep &) override { ++afters; }
+            void finish(const RunStep &, ProcessPhase phase) override
+            {
+                outcome = int(phase);
+                ++finishes;
+            }
+        };
+        auto counter = std::make_shared<Counter>();
+        auto *context = new QObject(host->lifetime());
+        const auto session = events->primarySession;
+        QString error;
+        checks["runParticipantsUnknownSessionRefused"] =
+            !participants->registerRunParticipant(QUuid::createUuid(), counter.get(), context, 0.,
+                                                  &error) &&
+            !error.isEmpty();
+        const bool registered =
+            participants->registerRunParticipant(session, counter.get(), context, 0., &error);
+        checks["runParticipantsDuplicateRefused"] =
+            registered &&
+            !participants->registerRunParticipant(session, counter.get(), context, 0., &error) &&
+            !error.isEmpty();
+        RunRequest request;
+        request.sessionId = session;
+        request.loadGeneration = sessionState(*events, session).loadGeneration;
+        request.outputDirectory = QFileInfo(qEnvironmentVariable("SDK_MODEL_REPORT"))
+                                      .absoluteDir()
+                                      .filePath("r4-participants");
+        request.label = "R4 participants run";
+        request.attachResults = false;
+        QStringList dialogs;
+        const auto id = registered ? startWithoutDialogs(runs, request, &error, dialogs) : QUuid();
+        whenFinished(host, runs, events, id, [=](ActivityEvent event, RunArtifacts, bool) mutable {
+            checks["runParticipantsCalledByRun"] =
+                !id.isNull() && dialogs.isEmpty() &&
+                event.process.phase == ProcessPhase::Succeeded && counter->prepares == 1 &&
+                counter->befores > 0 && counter->befores == counter->afters &&
+                counter->finishes == 1 && counter->outcome == int(ProcessPhase::Succeeded);
+            participants->unregisterRunParticipant(session, counter.get());
+            QString error;
+            const bool again =
+                participants->registerRunParticipant(session, counter.get(), context, 0., &error);
+            checks["runParticipantsUnregisterEndsRegistration"] = again;
+            participants->unregisterRunParticipant(session, counter.get());
+            delete context;
+            done(checks);
+        });
+    }
+    /** @brief Open model files through the SDK in the real application (IModelFiles).
+     * @param[in] host Conformance SDK host.
+     * @param[in] checks Current owning assertion results.
+     * @param[in] events Shared lifecycle source.
+     * @param[in] done GUI-thread continuation receiving the augmented results.
+     * @note An empty path and a missing file are refused with text; the primary model's input,
+     * opened again, is accepted and opens no second session. Later checks count sessions, so no
+     * new model is opened here: test_extensionmodelfiles opens new ones through the same
+     * main-window method. */
+    static void exerciseModelFiles(ExtensionHost *host, QJsonObject checks,
+                                   const std::shared_ptr<EventConformance> &events,
+                                   std::function<void(QJsonObject)> done)
+    {
+        auto *files = qobject_cast<IModelFiles *>(host->lifetime());
+        checks["modelFilesAvailable"] = bool(files);
+        if (!files || !events->stateSource) {
+            done(checks);
+            return;
+        }
+        QString error;
+        checks["modelFilesEmptyPathRefused"] =
+            !files->openModelFile({}, &error) && !error.isEmpty();
+        const auto input = sessionState(*events, events->primarySession).inputPath;
+        const auto missing = QFileInfo(input).absoluteDir().filePath("model-files-missing.inp");
+        checks["modelFilesMissingFileRefused"] =
+            !files->openModelFile(missing, &error) && error.contains("model-files-missing.inp");
+        const auto sessions = events->stateSource->stateSnapshot().sessions.size();
+        const bool reopened = files->openModelFile(input, &error) && error.isEmpty();
+        QTimer::singleShot(250, host->lifetime(), [=]() mutable {
+            checks["modelFilesOpenModelFocusedNotReopened"] =
+                reopened && events->stateSource->stateSnapshot().sessions.size() == sessions;
+            done(checks);
+        });
+    }
+    /** @brief Drive the installed-SDK runs example: a non-interactive snapshot run and its files.
+     * @param[in] host Conformance SDK host.
+     * @param[in] checks Current owning assertion results.
+     * @param[in] done GUI-thread continuation receiving the augmented results.
+     * @note Enabled by SDK_RUNS_CONSUMER. */
+    static void exerciseRunsConsumer(ExtensionHost *host, QJsonObject checks,
+                                     std::function<void(QJsonObject)> done)
+    {
+        if (!qEnvironmentVariableIsSet("SDK_RUNS_CONSUMER")) {
+            done(checks);
+            return;
+        }
+        const QString prefix = "ext.org.openswmm.runs-example.";
+        auto *window = host->ui()->mainWindow();
+        const QPointer<QLabel> label = window->findChild<QLabel *>(prefix + "runs-status");
+        auto *start = window->findChild<QPushButton *>(prefix + "runs-start");
+        checks["runsConsumerLoaded"] = label && start;
+        if (!label || !start) {
+            done(checks);
+            return;
+        }
+        start->click();
+        auto *timer = new QTimer(host->lifetime());
+        timer->setInterval(25);
+        auto elapsed = std::make_shared<QElapsedTimer>();
+        elapsed->start();
+        connect(timer, &QTimer::timeout, host->lifetime(),
+                [label, timer, elapsed, checks, done = std::move(done)]() mutable {
+                    const auto state = label ? label->property("runState").toString() : "";
+                    if (state == "running" && elapsed->elapsed() < 20000)
+                        return;
+                    timer->stop();
+                    timer->deleteLater();
+                    checks["runsConsumerSnapshotRunFilesAtFinish"] =
+                        state == "succeeded" && label->property("filesWritten").toBool() &&
+                        label->property("artifactsComplete").toBool() &&
+                        !label->property("runId").toUuid().isNull();
+                    done(checks);
+                });
+        timer->start();
+    }
+    /** @brief Drive the installed-SDK results example: run, attach the output, read it on a worker.
+     * @param[in] host Conformance SDK host.
+     * @param[in] checks Current owning assertion results.
+     * @param[in] done GUI-thread continuation receiving the augmented results.
+     * @note Enabled by SDK_RESULTS_CONSUMER. */
+    static void exerciseResultsConsumer(ExtensionHost *host, QJsonObject checks,
+                                        std::function<void(QJsonObject)> done)
+    {
+        if (!qEnvironmentVariableIsSet("SDK_RESULTS_CONSUMER")) {
+            done(checks);
+            return;
+        }
+        const QString prefix = "ext.org.openswmm.results-example.";
+        auto *window = host->ui()->mainWindow();
+        const QPointer<QLabel> label = window->findChild<QLabel *>(prefix + "results-status");
+        auto *start = window->findChild<QPushButton *>(prefix + "results-start");
+        checks["resultsConsumerLoaded"] = label && start;
+        if (!label || !start) {
+            done(checks);
+            return;
+        }
+        start->click();
+        auto *timer = new QTimer(host->lifetime());
+        timer->setInterval(25);
+        auto elapsed = std::make_shared<QElapsedTimer>();
+        elapsed->start();
+        connect(timer, &QTimer::timeout, host->lifetime(),
+                [label, timer, elapsed, checks, done = std::move(done)]() mutable {
+                    const auto state = label ? label->property("runState").toString() : "";
+                    if ((state == "running" || state == "attached") && elapsed->elapsed() < 30000)
+                        return;
+                    timer->stop();
+                    timer->deleteLater();
+                    qInfo().noquote()
+                        << "Results example:" << state << (label ? label->text() : QString());
+                    checks["resultsConsumerAttachedAndReadOnWorker"] =
+                        state == "read" && label->property("inSnapshot").toBool() &&
+                        label->property("readOnWorker").toBool() &&
+                        !label->property("layerSessionId").toUuid().isNull() &&
+                        label->property("periods").toLongLong() > 0 &&
+                        !label->property("peakLink").toString().isEmpty() &&
+                        std::isfinite(label->property("peakFlow").toDouble());
+                    checks["resultsConsumerLabelReadOnWorker"] =
+                        state == "read" && !label->property("variableLabel").toString().isEmpty();
+                    done(checks);
+                });
+        timer->start();
+    }
     /** @brief Inspect ordinary Qt values from two independently built consumer-local adapters.
      * @param[in] host Public host and standard QObject contribution tree.
      * @param[in,out] checks Owning acceptance results augmented by value/metaobject checks.
@@ -1464,9 +2069,20 @@ private:
                             [host, instance, events, done](QJsonObject typedResult) {
                                 exerciseActivityConsumers(
                                     host, instance, typedResult, events,
-                                    [host, events, done](QJsonObject activityResult) mutable {
-                                        exerciseValueConsumers(host, activityResult, events);
-                                        done(activityResult);
+                                    [host, instance, events, done](QJsonObject activityResult) {
+                                        exerciseEngineConsumer(
+                                            host, instance, activityResult,
+                                            [host, instance, events,
+                                             done](QJsonObject engineResult) {
+                                                exerciseModelRuns(
+                                                    host, instance, engineResult, events,
+                                                    [host, events,
+                                                     done](QJsonObject runsResult) mutable {
+                                                        exerciseValueConsumers(host, runsResult,
+                                                                               events);
+                                                        done(runsResult);
+                                                    });
+                                            });
                                     });
                             });
                     });

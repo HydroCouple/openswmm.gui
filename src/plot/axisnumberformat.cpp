@@ -75,15 +75,16 @@ void applyAxisNumberFormat(QValueAxis *axis, const NumberFormat &format)
     update();
 }
 
-void followRoundTicks(QValueAxis *axis)
+void followRoundTicks(QValueAxis *axis, TickSteps steps)
 {
     if (!axis || qobject_cast<QCategoryAxis *>(axis))
         return;
     delete axis->findChild<QObject *>(QLatin1String(kRoundTicksName), Qt::FindDirectChildrenOnly);
     auto *follower = new QObject(axis);
     follower->setObjectName(QLatin1String(kRoundTicksName));
-    const auto update = [axis] {
-        const double step = roundTickStep(axis->max() - axis->min());
+    const auto update = [axis, steps] {
+        const double span = axis->max() - axis->min();
+        const double step = steps == TickSteps::Hours ? roundHourStep(span) : roundTickStep(span);
         if (!(step > 0.0))
             return;
         axis->setTickAnchor(0.0);

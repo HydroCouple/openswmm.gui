@@ -21,6 +21,7 @@
 #include "layers/swmmresultslayer.h"
 #include "map/imapsurface.h"
 #include "plot/mesh2drunlayer.h"
+#include "plot/numberformat.h"
 #include "plot/pollutantload.h"
 #include "plot/seriesintegration.h"
 #include "plot/swmmoutrunlayer.h"
@@ -34,6 +35,7 @@
 #include <QAction>
 #include <QBarSeries>
 #include <QBarSet>
+#include <QCategoryAxis>
 #include <QChart>
 #include <QChartView>
 #include <QComboBox>
@@ -48,6 +50,7 @@
 #include <QMenu>
 #include <QPushButton>
 #include <QSortFilterProxyModel>
+#include <QSplitter>
 #include <QStandardItemModel>
 #include <QTabWidget>
 #include <QTableView>
@@ -377,6 +380,23 @@ std::pair<QString, double> flowVolume(int flowUnitsCode)
     }
 }
 
+/// Show \a chart in \a view and delete the chart it replaces (QChartView only releases it).
+void replaceChart(QChartView *view, QChart *chart)
+{
+    QChart *old = view->chart();
+    view->setChart(chart);
+    delete old;
+}
+
+/// A chart without data that says \a text.
+QChart *messageChart(const QString &text)
+{
+    auto *chart = new QChart;
+    chart->legend()->hide();
+    chart->setTitle(text);
+    return chart;
+}
+
 } // namespace
 
 StatisticsDashboardDialog::StatisticsDashboardDialog(SWMMResultsLayer *layer, QWidget *parent)
@@ -552,13 +572,21 @@ void StatisticsDashboardDialog::buildUi()
     connect(m_meshAggregate, QOverload<int>::of(&QComboBox::currentIndexChanged), this,
             [this] { populateMeshStats(); });
 
-    // Histogram view is kept as an off-layout helper so selecting a numeric
-    // column can still update the chart object without taking vertical space
-    // from the tabular result review.
-    m_histView = new QChartView(this);
+    // The frequency distribution of the column the user is in, under the tables (owner,
+    // 2026-12-06). The splitter is named so the dialog layout keeps its sizes.
+    auto *histogramSplit = new QSplitter(Qt::Vertical, this);
+    histogramSplit->setObjectName(QStringLiteral("statisticsHistogramSplitter"));
+    histogramSplit->addWidget(m_tabs);
+    m_histView = new QChartView(histogramSplit);
+    m_histView->setObjectName(QStringLiteral("statisticsHistogram"));
     m_histView->setRenderHint(QPainter::Antialiasing);
-    m_histView->hide();
-    root->addWidget(m_tabs, 1);
+    m_histView->setMinimumHeight(160);
+    histogramSplit->addWidget(m_histView);
+    histogramSplit->setStretchFactor(0, 3);
+    histogramSplit->setStretchFactor(1, 2);
+    replaceChart(m_histView,
+                 messageChart(tr("Click a cell in a value column to see its distribution.")));
+    root->addWidget(histogramSplit, 1);
 
     // Buttons ---------------------------------------------------------------
     auto *btnRow = new QHBoxLayout;
@@ -590,6 +618,8 @@ void StatisticsDashboardDialog::buildUi()
                 &StatisticsDashboardDialog::onTableContextMenuRequested);
         connect(table->selectionModel(), &QItemSelectionModel::selectionChanged, this,
                 &StatisticsDashboardDialog::onTableSelectionChanged);
+        connect(table->selectionModel(), &QItemSelectionModel::currentColumnChanged, this,
+                &StatisticsDashboardDialog::refreshHistogramForSelection);
     }
 }
 
@@ -975,14 +1005,15 @@ void StatisticsDashboardDialog::populateMeshStats()
 void StatisticsDashboardDialog::refreshHistogramForSelection()
 {
     auto *table = currentTable();
-    if (!table || !table->selectionModel())
+    if (!table)
         return;
-    const QModelIndexList sel = table->selectionModel()->selectedIndexes();
-    if (sel.isEmpty())
+    // Rows are selected whole, so the clicked cell names the column.
+    const int col = table->currentIndex().column();
+    if (col <= 0) { // no cell yet, or the ID column
+        replaceChart(m_histView,
+                     messageChart(tr("Click a cell in a value column to see its distribution.")));
         return;
-    const int col = sel.first().column();
-    if (col == 0)
-        return; // ID column — no histogram
+    }
     rebuildHistogramFor(col);
 }
 
@@ -1169,45 +1200,62 @@ void StatisticsDashboardDialog::rebuildHistogramFor(int column)
         if (v > maxV)
             maxV = v;
     }
+    const QString name = model->headerData(column, Qt::Horizontal).toString();
     if (values.size() < 2 || maxV <= minV) {
-        m_histView->setChart(new QChart);
+        replaceChart(m_histView, messageChart(tr("%1: fewer than two different values").arg(name)));
         return;
     }
 
+    // 20 equal bins over [min, max]; the maximum falls in the last.
     const int kBins = 20;
+    const double binWidth = (maxV - minV) / kBins;
     std::vector<int> bins(kBins, 0);
-    for (double v : values) {
-        int b = static_cast<int>(((v - minV) / (maxV - minV)) * (kBins - 1));
-        if (b < 0)
-            b = 0;
-        if (b >= kBins)
-            b = kBins - 1;
-        ++bins[b];
-    }
+    for (double v : values)
+        ++bins[std::min(kBins - 1, static_cast<int>((v - minV) / binWidth))];
 
     auto *chart = new QChart;
-    chart->setTitle(tr("Frequency distribution — %1 (%2 samples)")
-                        .arg(model->headerData(column, Qt::Horizontal).toString())
+    chart->legend()->hide();
+    chart->setTitle(tr("Frequency distribution — %1 (%2 values)")
+                        .arg(name)
                         .arg(static_cast<int>(values.size())));
-    auto *barSet = new QBarSet(model->headerData(column, Qt::Horizontal).toString());
-    for (int v : bins)
-        barSet->append(v);
+    auto *barSet = new QBarSet(name);
+    for (int count : bins)
+        barSet->append(count);
     auto *barSeries = new QBarSeries;
+    barSeries->setBarWidth(0.9);
     barSeries->append(barSet);
     chart->addSeries(barSeries);
 
+    // Bar i stands over [i - 0.5, i + 0.5]: round values of the column label the axis where they
+    // fall, one decimal count for the axis.
+    auto *xAx = new QCategoryAxis;
+    xAx->setTitleText(name);
+    xAx->setLabelsPosition(QCategoryAxis::AxisLabelsPositionOnValue);
+    chart->addAxis(xAx, Qt::AlignBottom);
+    barSeries->attachAxis(xAx);
+    xAx->setRange(-0.5, kBins - 0.5);
+    xAx->setStartValue(-0.5 - 1e-9); // a label at the minimum ends the first category
+    const QList<double> ticks = openswmmvis::plot::roundTicks(minV, maxV);
+    const QStringList labels =
+        openswmmvis::plot::axisTickLabels({openswmmvis::plot::NumberFormatMode::General, 0}, ticks);
+    for (int i = 0; i < ticks.size(); ++i)
+        xAx->append(labels.at(i), (ticks.at(i) - minV) / binWidth - 0.5);
+
+    // Whole counts: round steps of at least 1, 5 in place of 2.5.
+    const int most = *std::max_element(bins.cbegin(), bins.cend());
+    double step = openswmmvis::plot::roundTickStep(most);
+    step = step < 1.0 ? 1.0 : step == 2.5 ? 5.0 : step;
     auto *yAx = new QValueAxis;
     yAx->setTitleText(tr("Count"));
     chart->addAxis(yAx, Qt::AlignLeft);
     barSeries->attachAxis(yAx);
+    yAx->setRange(0.0, std::ceil(most / step) * step);
+    yAx->setTickAnchor(0.0);
+    yAx->setTickInterval(step);
+    yAx->setTickType(QValueAxis::TicksDynamic);
+    yAx->setLabelFormat(QStringLiteral("%.0f"));
 
-    auto *xAx = new QValueAxis;
-    xAx->setTitleText(tr("Bin (min=%1, max=%2)").arg(minV, 0, 'f', 3).arg(maxV, 0, 'f', 3));
-    chart->addAxis(xAx, Qt::AlignBottom);
-    barSeries->attachAxis(xAx);
-    xAx->setRange(0, kBins - 1);
-
-    m_histView->setChart(chart);
+    replaceChart(m_histView, chart);
 }
 
 void StatisticsDashboardDialog::onExportClicked()
@@ -1279,6 +1327,7 @@ void StatisticsDashboardDialog::onQueryApplyClicked()
 {
     if (applyQueryToAllTables())
         updateQueryStatus();
+    refreshHistogramForSelection(); // the histogram counts the visible rows
 }
 
 void StatisticsDashboardDialog::onQueryClearClicked()
@@ -1289,6 +1338,7 @@ void StatisticsDashboardDialog::onQueryClearClicked()
     m_queryEdit->setStyleSheet(QString());
     if (applyQueryToAllTables())
         updateQueryStatus();
+    refreshHistogramForSelection();
 }
 
 void StatisticsDashboardDialog::onCurrentTabChanged(int /*index*/)

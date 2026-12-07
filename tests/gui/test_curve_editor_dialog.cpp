@@ -194,6 +194,38 @@ private slots:
         QVERIFY2(problems.isEmpty(), qPrintable(problems.join('\n')));
     }
 
+    /** @brief Owner 2026-12-06 (axis proposal P2): a tidal curve's x axis is in hours and ticks on
+     *  clock hours. A tidal day 0..24 h, padded, reads 0 | 6 | 12 | 18 | 24, where decimal round
+     *  steps gave 0 | 5 | 10 | 15 | 20 | 25; a pump curve over the same x keeps decimal steps. */
+    void tidalCurveTicksOnClockHours()
+    {
+        using namespace chartaxislabels;
+        const FreshSettings settings;
+        for (CurveType type : {CurveType::Tidal, CurveType::Pump2}) {
+            CurveRegistry reg;
+            auto *curve = reg.create(QStringLiteral("CV"), type);
+            QVERIFY(curve);
+            QVector<CurvePoint> points;
+            for (int i = 0; i <= 4; ++i)
+                points.append({6.0 * i, 1.0 + i});
+            QVERIFY(curve->setAllPoints(points));
+            QUndoStack stack;
+            CurveEditorDialog dlg(&reg, &stack);
+            dlg.openForCurve(QStringLiteral("CV"));
+            dlg.resize(960, 560);
+            dlg.show();
+            QVERIFY(QTest::qWaitForWindowExposed(&dlg));
+            QCoreApplication::processEvents();
+            QStringList values;
+            for (const QString &text :
+                 shownTexts(tickLabels(dlg.chartView()->chart(), Qt::AlignBottom)))
+                values << QString::number(text.toDouble());
+            const QString expected = type == CurveType::Tidal ? QStringLiteral("0 6 12 18 24")
+                                                              : QStringLiteral("0 5 10 15 20 25");
+            QCOMPARE(values.join(QLatin1Char(' ')), expected);
+        }
+    }
+
     /**
      *
      * @brief Require registry destruction to disable/hide the editor and empty its point model.

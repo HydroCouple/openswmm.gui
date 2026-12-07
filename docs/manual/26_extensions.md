@@ -12,6 +12,8 @@ Normal GUI builds include the Data Sources extension in the application and
 installer. It is discovered from `plugins/gui` beside the executable (inside
 `SWMMVis.app/Contents/MacOS` on macOS), before user-installed copies with the same
 plugin identity. The normal enable/disable preference still applies.
+The installers also include SWMMVis Automation, the Python extension, with its own
+Python; the Automation (Python) chapter describes it and where it is installed.
 
 Open **Tools → Plugins…** to see engine I/O plugins, process components and GUI
 extensions. GUI extension rows show version, vendor, license, build compatibility,
@@ -21,7 +23,9 @@ directory; **Open plugin folder** opens the user plugin directory.
 Enable or disable an extension with its checkbox, then restart SWMMVis. Rescan
 updates the inventory; it does not execute newly discovered code. Extensions
 whose Qt, compiler, architecture or SDK version is incompatible remain listed
-with the reason they could not load.
+with the reason they could not load. An extension that calls the simulation engine
+directly is built for the engine of one SWMMVis build; another SWMMVis whose engine
+differs lists it as incompatible instead of loading it.
 
 If an extension prevents normal startup, launch with **--no-extensions** or hold
 **Shift** while launching. An interrupted initialization or extension job disables
@@ -48,6 +52,43 @@ indicator while any operation has an unknown total. Finishing one operation
 does not clear another operation's progress. Use **Logs** for individual stage
 details and the extension's **Cancel** control to stop its work.
 
+An extension can run a model, or a copy of it, without asking you anything. Such a
+run appears in **Simulation Status** under the caption the extension gives it and
+can be paused or canceled like your own. It overwrites existing results only when
+the extension says so in advance, which stands for your yes to the question a Run
+of your own asks. Otherwise, when its output files already exist, the extension is
+told why the run was refused and no dialog opens. A window runs one
+extension-started run at a time.
+
+An extension can also show a saved results file on a model's map, as the results
+of a finished run are shown; the file then appears with the model's other results.
+A file that is already on the map is not added again. Extensions read results in
+the background with their own copy of the file, so reading never moves the map's
+time or playback and never changes a plot.
+
+An extension can take part in your model's runs. SWMMVis then calls it before and
+after each step of a run, on the run's own thread, so that it can read the model's
+state or add an inflow for the next step. The run waits for it. If the extension
+fails, the run fails, and **Simulation Status** names the extension and its reason.
+Only runs inside SWMMVis can include extensions: with the SWMM 5 engine, or when the
+model runs as components, the run happens in a separate program, and **Output** says
+that the extensions were not called.
+
+An extension that lists files, such as a folder browser, can open a model or project
+in SWMMVis as **File → Open…** does. A model that is already open comes to the front
+rather than opening twice, and **Message Log** shows the model loading as usual.
+
+An extension can keep a short line of text in the status bar, such as the Python
+version and environment it runs. Extension items appear on the right, before
+**Engine**; hover over one for its details. When the window is too narrow, extension
+items shrink first and end in "…", so SWMMVis's own status bar controls keep their
+room. An extension's items go when it stops.
+
+An extension that starts another program, such as a Python package installer, can
+pass on your offline setting (**Preferences → Extensions → Network**) and the proxy
+SWMMVis itself uses, so that program
+follows the same network choices. Proxy passwords are never passed on.
+
 Extensions choose whether to add ribbon controls. A toolbox tool can be used
 without a custom ribbon tab. An extension can create its own named tabs or
 contribute its own groups to a shared plugin tab. Plugins using the same shared
@@ -55,7 +96,7 @@ tab identity and caption appear together. Removing one contribution leaves the
 other plugins' groups available. Command icons appear on ribbon buttons and in
 collapsed group menus.
 
-Data starts in **Toolbox only** mode. In **Preferences → Extensions — Data sources → Ribbon
+Data starts in **Toolbox only** mode. In **Preferences → Extensions → Data sources → Ribbon
 placement**, choose **Shared Data tab** to place Data alongside other plugins
 contributing to that tab, or **Separate Data tab** for its own tab. Apply changes
 the placement immediately. The registered tools and their open panels remain
@@ -86,12 +127,18 @@ be shared by tools from different plugins.
 ## Reviewing results and messages
 
 The **History** tab in Analysis Toolbox lists runs accepted during the current
-application session. A run begins when you explicitly start a preview,
-download or analysis. Select a run to inspect its status, outputs and messages.
-The corresponding tool panel offers the same information for that tool.
-Each run shows **Started**, **Finished** and **Duration**. An active run displays
-its elapsed time, which updates while the panel is visible. Timestamps include
-the date and timezone so runs crossing midnight remain clear.
+application session as cards, newest first. A run begins when you explicitly
+start a preview, download or analysis. Each card shows the tool's name and the
+run's state: **Running** with its current stage and a progress bar,
+**Completed** with its duration, **Failed** with the reason, or **Canceled**.
+Below them are the run's action, model, inputs and start time, then its values
+and output links. **Messages** expands the run's messages. Choose a tool or a
+model above the cards to show only its runs.
+A tool's panel shows the tool's latest run under **Results** and **Messages**.
+An active run displays its elapsed time, which updates while the panel is
+visible. Point at the details line for the full **Started**, **Finished** and
+**Duration** timestamps, which include the date and timezone so runs crossing
+midnight remain clear.
 Messages carry their full timestamp and severity and also appear in the extension's
 **Output** tab and the application's **Message Logs**.
 
@@ -101,7 +148,8 @@ retained file when the original project could not accept the layer. Output
 actions become unavailable when a file has moved or its layer is detached.
 History retains the explanation so you can inspect the result.
 
-Use a running entry's **Cancel** control to stop that operation. Cancellation
+Use a running card's **Cancel** button to stop that operation. To remove a
+finished run from History, right-click its card and choose **Remove entry**. Cancellation
 is cooperative and may leave completed files listed in Results. Finishing or
 canceling one run preserves other active operations and their status-bar
 progress. Session history retains up to 100 finished runs and 1,000 messages per
@@ -120,8 +168,8 @@ Clearing one tool's preview leaves the other tool's preview and selection
 available.
 
 Drag a tool's title bar to move, tab or float its dock. Right-click the title bar
-for explicit docking positions and a floating option. Tool content and
-expanded **Results and messages** scroll within the available space, keeping
+for explicit docking positions and a floating option. Tool content and its
+**Results** and **Messages** scroll within the available space, keeping
 neighboring panels accessible.
 
 Each tool's area chooser uses the current map viewport

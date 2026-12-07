@@ -33,6 +33,9 @@
 #include <utility>
 
 #include "core/openswmmvislogmessage.h"
+#include "sdk/IModelRuns.hpp"
+#include "sdk/IRunParticipants.hpp"
+#include "simulation/runparticipantslot.h"
 #include "layers/swmmmodellayer.h"      // NewProjectSpec (nested type)
 #include "selection/selectionmanager.h" // SWMMObjectRef
 #include "plot/plotattribute.h"
@@ -166,6 +169,10 @@ class SWMMVis : public QMainWindow
 {
     Q_OBJECT
     friend class TestExtensionActivity; ///< Native acceptance fixture; does not expose SDK/private slots.
+    friend class TestExtensionModelRuns; ///< R2 native acceptance of runs with options.
+    friend class TestExtensionResultsReader; ///< R3 native acceptance of results cursors.
+    friend class TestExtensionRunParticipants; ///< R4 native acceptance of run participants.
+    friend class TestExtensionModelFiles;      ///< Native acceptance of opening model files.
 
 public:
     /**
@@ -2027,13 +2034,21 @@ private:
     QHash<QUuid, QPointer<SWMMVisProjectWindow>> mRunAttemptOwners; ///< Counted run/preparation reservations.
     QHash<QString, QUuid> mPreparingRunAttempts; ///< Session/engine preparations, before runner creation.
     QHash<QUuid, QUuid> mLastAcceptedRunAttempts; ///< Last accepted UUID per session, including preparation failure.
+    /// IRunParticipants registrations per open session; native runs copy their session's list.
+    QHash<QUuid, openswmmvis::simulation::RunParticipantSlots> mRunParticipants;
+    QHash<QUuid, OpenSWMM::Sdk::RunArtifacts>
+        mRunArtifacts; ///< Files of each accepted attempt, kept for the window's life.
     bool mRunControllerShuttingDown = false; ///< Reject new attempts while accepted native work drains.
     /** @brief Run native preflight for one captured model generation.
      * @param[in] sessionId Expected SDK model session, or null for the active native model.
      * @param[in] loadGeneration Exact requested generation, or zero for the active native model.
+     * @param[in] options IModelRuns options, or null for the native interactive Run.
+     * @param[out] refusal Optional text of a refusal before acceptance.
      * @details Captures the generation before save/overwrite dialogs and refuses a changed generation
-     * before accepting preparation. */
-    void runSimulationForGeneration(const QUuid &sessionId, quint64 loadGeneration);
+     * before accepting preparation. A non-interactive request refuses instead of prompting. */
+    void runSimulationForGeneration(const QUuid &sessionId, quint64 loadGeneration,
+                                    const OpenSWMM::Sdk::RunRequest *options = nullptr,
+                                    QString *refusal = nullptr);
     /** @brief Test the persistent row epoch, independently of the active runner map.
      * @param[in] rowId Reusable presentation row.
      * @param[in] operationId Captured unique attempt.
@@ -2056,6 +2071,45 @@ private:
      * @return Accepted attempt UUID, including a synchronous preparation failure, or null. */
     QUuid startRunAttemptForSession(const QUuid &sessionId, quint64 loadGeneration,
                                    QString *error = nullptr);
+    /** @brief Start one exact Ready model generation with IModelRuns options.
+     * @param[in] request Session, generation, input, output folder and prompt/attach options.
+     * @param[out] error Optional refusal text.
+     * @return Accepted attempt UUID, including a synchronous preparation failure, or null. */
+    QUuid startModelRun(const OpenSWMM::Sdk::RunRequest &request, QString *error = nullptr);
+    /** @brief Call an extension's participant in every native run of a session
+     * (IRunParticipants). @param[in] pluginId The registering extension. @param[in] sessionId Open
+     * model session. @param[in] participant Borrowed participant. @param[in] context GUI-thread
+     * owner whose destruction ends the registration. @param[in] minSimInterval Simulated seconds
+     * between calls; 0 for every step. @param[out] error Optional refusal reason.
+     * @return True when registered. */
+    bool registerRunParticipant(const QString &pluginId, const QUuid &sessionId,
+                                OpenSWMM::Sdk::IRunParticipant *participant, QObject *context,
+                                double minSimInterval, QString *error = nullptr);
+    /** @brief End one registration; a call in progress finishes first and none follows. */
+    void unregisterRunParticipant(const QUuid &sessionId,
+                                  OpenSWMM::Sdk::IRunParticipant *participant);
+    /** @brief Open a model or project file as File > Open does (IModelFiles); a model that is
+     * already open is brought to the front.
+     * @param[in] path An existing file whose name matches an Open dialog filter: a model input
+     *   or a `.oswp` project.
+     * @param[out] error Optional refusal reason.
+     * @return True when the file is opening or was brought to the front. */
+    bool openModelFile(const QString &path, QString *error = nullptr);
+    /** @brief Copy the files recorded for one accepted attempt.
+     * @param[in] operationId Accepted attempt UUID.
+     * @return Recorded files, or an empty value for an unknown attempt. */
+    OpenSWMM::Sdk::RunArtifacts runArtifacts(const QUuid &operationId) const
+    {
+        return mRunArtifacts.value(operationId);
+    }
+    /** @brief Attach one saved results file to an exact Ready model's map (IResultsAttachment).
+     * @param[in] sessionId Model session. @param[in] loadGeneration Exact Ready generation.
+     * @param[in] path Saved `.out`, or a 2D `.h5` attached like Add 2D Results; a file already on
+     *   the map is reused.
+     * @param[out] error Optional refusal text.
+     * @return The results layer's view attachment UUID, or null. */
+    QUuid attachResultsFile(const QUuid &sessionId, quint64 loadGeneration, const QString &path,
+                            QString *error = nullptr);
     QHash<SWMMVisProjectWindow *, CheckpointModel *> mCheckpointModels;
     QHash<SWMMVisProjectWindow *, QPointer<CheckpointsDialog>> mCheckpointDialogs;
 

@@ -33,20 +33,27 @@
 #include <QDialog>
 #include <QDockWidget>
 #include <QEvent>
+#include <QFrame>
+#include <QHBoxLayout>
 #include <QJsonArray>
+#include <QLabel>
 #include <QMenu>
 #include <QMenuBar>
 #include <QMessageBox>
 #include <QMouseEvent>
+#include <QNetworkProxyFactory>
 #include <QMdiSubWindow>
+#include <QPainter>
 #include <QPlainTextEdit>
 #include <QRunnable>
 #include <QStatusBar>
+#include <QStyle>
 #include <QThread>
 #include <QTabWidget>
 #include <QProgressDialog>
 #include <QTextBlock>
 #include <QTextCharFormat>
+#include <QTextDocument>
 #include <QUuid>
 #include <algorithm>
 #include <atomic>
@@ -68,6 +75,35 @@ struct ConsoleLocation final : QTextBlockUserData {
      * @param[in] source Owning source path.
      * @param[in] number One-based source line. */
     ConsoleLocation(QString source, int number) : path(std::move(source)), line(number) {}
+};
+/** @brief An extension's status bar item, which gives way first: when the bar is short of room it
+ * shrinks before the application's widgets, down to an ellipsis, and draws as much of its text as
+ * fits, ending in "…". text() keeps the whole text. */
+class StatusBarItemLabel final : public QLabel
+{
+public:
+    using QLabel::QLabel;
+    /** @brief Room for the ellipsis alone. @return The smallest size the bar may give the item. */
+    QSize minimumSizeHint() const override
+    {
+        const QMargins margins = contentsMargins();
+        return {fontMetrics().horizontalAdvance(QChar(0x2026)) + margins.left() + margins.right(),
+                QLabel::minimumSizeHint().height()};
+    }
+
+protected:
+    /** @brief Draw the frame, then the text shortened to the width the bar gives.
+     * @param[in] event The paint event. */
+    void paintEvent(QPaintEvent *event) override
+    {
+        QFrame::paintEvent(event);
+        QPainter painter(this);
+        const QRect area = contentsRect();
+        style()->drawItemText(
+            &painter, area, QStyle::visualAlignment(layoutDirection(), alignment()), palette(),
+            isEnabled(), fontMetrics().elidedText(text(), Qt::ElideRight, area.width()),
+            foregroundRole());
+    }
 };
 }
 /** @brief Host-owned job state shared between its worker and queued GUI continuations. */
@@ -341,8 +377,11 @@ GuiExtensionHost::GuiExtensionHost(QString id, CompatibilityManifest manifest, Q
     mToolbox = std::make_unique<ExtensionToolbox>(this, window, settings);
     mToolRuns = std::make_unique<ExtensionToolRuns>(
         this, ToolRunStore::forWindow(window),
-        ToolRunBridge{mBridge.progressChanged, mBridge.progressFinished,
-                      [this](const QString &id) { return mToolbox && mToolbox->contains(id); }}, this);
+        ToolRunBridge{
+            mBridge.progressChanged, mBridge.progressFinished,
+            [this](const QString &id) { return mToolbox && mToolbox->contains(id); },
+            [this](const QString &id) { return mToolbox ? mToolbox->title(id) : QString(); }},
+        this);
 }
 
 GuiExtensionHost::~GuiExtensionHost()
@@ -356,6 +395,8 @@ GuiExtensionHost::~GuiExtensionHost()
         unregisterDocumentViewFactory(kind);
     for (const auto &id : mDocks.keys())
         unregisterDockPanelFactory(id);
+    for (const auto &id : mStatusItems.keys())
+        removeStatusBarItem(id);
     for (const auto &id : QStringList(mTabs))
         unregisterRibbonTab(id);
     for (const auto &id : mActions.keys())
@@ -376,6 +417,24 @@ INetworkPolicy *GuiExtensionHost::network()
 {
     checkThread();
     return mNetwork;
+}
+ProcessNetworkSettings GuiExtensionHost::processNetworkSettings(const QUrl &url) const
+{
+    checkThread();
+    ProcessNetworkSettings settings;
+    settings.offline =
+        mSettings->value(QStringLiteral("extensions/network/offline"), false).toBool();
+    // The lookup QNetworkAccessManager makes for its own requests; credentials stay here.
+    const auto proxies = QNetworkProxyFactory::proxyForQuery(QNetworkProxyQuery(url));
+    if (!proxies.isEmpty() && (proxies.first().type() == QNetworkProxy::HttpProxy ||
+                               proxies.first().type() == QNetworkProxy::Socks5Proxy)) {
+        QUrl proxy;
+        proxy.setScheme(proxies.first().type() == QNetworkProxy::HttpProxy ? "http" : "socks5");
+        proxy.setHost(proxies.first().hostName());
+        proxy.setPort(proxies.first().port());
+        settings.proxy = proxy.toString();
+    }
+    return settings;
 }
 QString GuiExtensionHost::qualified(const QString &id) const
 {
@@ -681,6 +740,153 @@ QUuid GuiExtensionHost::startRunAttempt(const QUuid &sessionId, quint64 generati
     }
     const auto start = mBridge.startRunAttempt;
     return start(sessionId, generation, error);
+}
+QUuid GuiExtensionHost::startRun(const RunRequest &request, QString *error)
+{
+    if (error)
+        error->clear();
+    const auto state = mStateRegistry && QThread::currentThread() == thread()
+                           ? mStateRegistry->session(request.sessionId)
+                           : ModelSessionState{};
+    if (QThread::currentThread() != thread() || mStopping || !mStateRegistry || !mWindow ||
+        !mBridge.startModelRun || state.sessionId.isNull() ||
+        state.status != SessionStatus::Ready || state.loadGeneration != request.loadGeneration ||
+        mStateRegistry->isSaving(request.sessionId)) {
+        if (error)
+            *error = QStringLiteral(
+                "The native run controller or current ready model generation is unavailable.");
+        return {};
+    }
+    const auto start = mBridge.startModelRun;
+    return start(request, error);
+}
+RunArtifacts GuiExtensionHost::runArtifacts(const QUuid &operationId) const
+{
+    if (QThread::currentThread() != thread() || mStopping || !mBridge.runArtifacts)
+        return {};
+    return mBridge.runArtifacts(operationId);
+}
+std::unique_ptr<IResultsCursor> GuiExtensionHost::openResults(const QString &path,
+                                                              QString *error) const
+{
+    // Any thread: the bridge is installed before plugins load and never changes, and a cursor
+    // touches no window or layer.
+    if (!mBridge.openResults) {
+        if (error)
+            *error = QStringLiteral("The application's results reader is unavailable.");
+        return {};
+    }
+    return mBridge.openResults(path, error);
+}
+bool GuiExtensionHost::registerRunParticipant(const QUuid &sessionId, IRunParticipant *participant,
+                                              QObject *context, double minSimInterval,
+                                              QString *error)
+{
+    if (error)
+        error->clear();
+    if (QThread::currentThread() != thread() || mStopping || !mBridge.registerRunParticipant) {
+        if (error)
+            *error = QStringLiteral("The application's run participants are unavailable.");
+        return false;
+    }
+    if (!mBridge.registerRunParticipant(mId, sessionId, participant, context, minSimInterval,
+                                        error))
+        return false;
+    mRunParticipants.append({sessionId, participant});
+    return true;
+}
+void GuiExtensionHost::unregisterRunParticipant(const QUuid &sessionId,
+                                                IRunParticipant *participant)
+{
+    if (QThread::currentThread() != thread() || !mBridge.unregisterRunParticipant)
+        return;
+    mRunParticipants.removeAll({sessionId, participant});
+    mBridge.unregisterRunParticipant(sessionId, participant);
+}
+QUuid GuiExtensionHost::attachResults(const QUuid &sessionId, quint64 loadGeneration,
+                                      const QString &path, QString *error)
+{
+    if (error)
+        error->clear();
+    const auto state = mStateRegistry && QThread::currentThread() == thread()
+                           ? mStateRegistry->session(sessionId)
+                           : ModelSessionState{};
+    if (QThread::currentThread() != thread() || mStopping || !mStateRegistry || !mWindow ||
+        !mBridge.attachResults || state.sessionId.isNull() ||
+        state.status != SessionStatus::Ready || state.loadGeneration != loadGeneration ||
+        mStateRegistry->isSaving(sessionId)) {
+        if (error)
+            *error = QStringLiteral(
+                "The application's map or the current ready model generation is unavailable.");
+        return {};
+    }
+    const auto attach = mBridge.attachResults;
+    return attach(sessionId, loadGeneration, path, error);
+}
+bool GuiExtensionHost::openModelFile(const QString &path, QString *error)
+{
+    if (error)
+        error->clear();
+    if (QThread::currentThread() != thread() || mStopping || !mBridge.openModelFile) {
+        if (error)
+            *error = QStringLiteral("The application cannot open model files from this extension "
+                                    "now: it is stopping, or the call is off the GUI thread.");
+        return false;
+    }
+    const auto open = mBridge.openModelFile;
+    return open(path, error);
+}
+bool GuiExtensionHost::setStatusBarItem(const QString &id, const QString &text,
+                                        const QString &toolTip)
+{
+    if (QThread::currentThread() != thread() || mStopping || !mWindow || id.isEmpty() ||
+        text.trimmed().isEmpty())
+        return false;
+    QPointer<QLabel> &label = mStatusItems[id];
+    if (!label) {
+        // One row holds every extension's items, before the application's permanent widgets.
+        auto *bar = mWindow->statusBar();
+        auto *row = bar->findChild<QWidget *>(QStringLiteral("extensionStatusBarItems"),
+                                              Qt::FindDirectChildrenOnly);
+        if (!row) {
+            row = new QWidget(bar);
+            row->setObjectName(QStringLiteral("extensionStatusBarItems"));
+            auto *layout = new QHBoxLayout(row);
+            layout->setContentsMargins(0, 0, 0, 0);
+            auto *separator = new QFrame(row);
+            separator->setFrameShape(QFrame::VLine);
+            separator->setFrameShadow(QFrame::Sunken);
+            layout->addWidget(separator);
+            bar->insertPermanentWidget(0, row);
+        }
+        label = new StatusBarItemLabel(row);
+        label->setObjectName(qualified(id));
+        label->setTextFormat(Qt::PlainText);
+        auto *layout = static_cast<QHBoxLayout *>(row->layout());
+        layout->insertWidget(layout->count() - 1, label); // before the separator
+        row->show();
+    }
+    label->setText(text);
+    // A tooltip that looks like markup is escaped, so it reads as written.
+    label->setToolTip(Qt::mightBeRichText(toolTip)
+                          ? QStringLiteral("<span style=\"white-space: pre-wrap\">%1</span>")
+                                .arg(toolTip.toHtmlEscaped())
+                          : toolTip);
+    return true;
+}
+bool GuiExtensionHost::removeStatusBarItem(const QString &id)
+{
+    if (QThread::currentThread() != thread())
+        return false;
+    const QPointer<QLabel> label = mStatusItems.take(id);
+    if (!label)
+        return false;
+    QWidget *row = label->parentWidget();
+    delete label;
+    // Any label left in the row is another extension's item.
+    if (row && !row->findChild<QLabel *>(QString(), Qt::FindDirectChildrenOnly))
+        row->hide();
+    return true;
 }
 bool GuiExtensionHost::cancelOperation(const QUuid &id, QString *error)
 {
@@ -1177,6 +1383,10 @@ void GuiExtensionHost::prepareShutdown()
     if (!shutdownGuard)
         return;
     mStopping = true;
+    // A stopped extension is never called by a later run.
+    for (const auto &[sessionId, participant] : std::exchange(mRunParticipants, {}))
+        if (mBridge.unregisterRunParticipant)
+            mBridge.unregisterRunParticipant(sessionId, participant);
     const auto sharedIds = mSharedTabs.keys();
     for (const auto &id : sharedIds) {
         unregisterSharedRibbonTab(id);
@@ -1445,7 +1655,8 @@ bool GuiExtensionHost::registerDockPanelFactory(IDockPanelFactory *factory)
     owner->mWindow->addDockWidget(area, dock);
     if (!usable())
         return discard();
-    if (auto *other = owner->mWindow->findChild<QDockWidget *>(tabify))
+    // An empty name would find any dock (findChild matches every name then).
+    if (auto *other = tabify.isEmpty() ? nullptr : owner->mWindow->findChild<QDockWidget *>(tabify))
         owner->mWindow->tabifyDockWidget(other, dock);
     if (!usable())
         return discard();
@@ -1563,6 +1774,14 @@ QWidget *GuiExtensionHost::openDocumentView(const QString &kind, IModelInstance 
     if (!usable()) {
         return discard();
     }
+    // The tab shows the view's own icon, else the application's document icon. Qt copies the
+    // view's icon only into a sub-window without one, and a sub-window inherits the window's.
+    if (widget->testAttribute(Qt::WA_SetWindowIcon))
+        sub->setWindowIcon(widget->windowIcon());
+    else if (owner->mBridge.documentIcon)
+        sub->setWindowIcon(owner->mBridge.documentIcon());
+    if (!usable())
+        return discard();
     if (model)
         connect(model, &QObject::destroyed, sub, [sub]() { delete sub.data(); });
     owner->mViews.append({kind, instance, widget});

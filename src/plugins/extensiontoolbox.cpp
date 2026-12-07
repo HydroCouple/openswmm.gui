@@ -82,6 +82,11 @@ ExtensionToolbox::ExtensionToolbox(GuiExtensionHost *host, QMainWindow *window, 
         mPanel->setHistoryWidget(createToolRunsPanel(window, {}, {}, mPanel));
 }
 ExtensionToolbox::~ExtensionToolbox() { stop(); }
+QString ExtensionToolbox::title(const QString &id) const
+{
+    const auto tool = mTools.constFind(id);
+    return tool != mTools.cend() && tool->action ? tool->action->iconText() : QString();
+}
 QString ExtensionToolbox::key(const QString &id) const
 {
     return "extensions/" + mHost->pluginId() + "/toolbox/" + id + "/open";

@@ -107,6 +107,7 @@ class SWMMResultsLayer : public OpenSWMMVisLayer,
 {
     Q_OBJECT
     Q_INTERFACES(OpenSWMM::Render::IAttributeProvider) // Slice DM.1
+    friend class TestExtensionResultsReader; ///< R3: compares the displayed values with the cursor.
 
     Q_PROPERTY(QString resultsFilePath READ resultsFilePath NOTIFY resultsFilePathChanged)
     Q_PROPERTY(

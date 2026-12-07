@@ -95,6 +95,34 @@ void installMdiWorkspaceChrome(QMdiArea *area, QWidget *welcome = nullptr);
 void refreshSubWindowTabToolTips(QMdiArea *area,
                                  const std::function<QString(QMdiSubWindow *)> &pathFor);
 
+/*!
+ * \brief Take the close button off \a sub's tab, so the tab bar cannot close it.
+ *
+ * The button is deleted from both sides of the tab. QTabBar moves a tab's buttons with the tab
+ * and adds close buttons only to new tabs, or to all tabs when tabsClosable is switched on, so the
+ * tab stays without one. The tab's right-click menu (the sub-window's system menu) still offers
+ * Close.
+ * @param[in,out] area Optional tabbed MDI area; null, or an area with no QTabBar, is a no-op.
+ * @param[in] sub Optional sub-window of \a area; one not in the area is a no-op.
+ * @note Tab index is the position in subWindowList(), as setSubWindowTabVisible() assumes.
+ */
+void removeSubWindowTabCloseButton(QMdiArea *area, QMdiSubWindow *sub);
+
+/*!
+ * \brief Leave the platform's Close key (QKeySequence::Close) to the application: take it off
+ *        each sub-window's own Close action in \a area, now and for every sub-window added later.
+ *
+ * Each QMdiSubWindow adds its system menu's actions to itself, and Close is bound to
+ * QKeySequence::Close (qmdisubwindow.cpp, createSystemMenu). In TabbedView every tab's sub-window
+ * stays visible, so with two tabs open, or one tab and an application action on the same key,
+ * the key is ambiguous and closes nothing. A sub-window added later is caught when the area's
+ * viewport receives it (ChildAdded, for one constructed elsewhere) or polishes it (ChildPolished,
+ * for one QMdiArea constructs there).
+ * @param[in,out] area Optional MDI area; null is a no-op. The filter is parented to \a area.
+ * @note Call once per area, on the GUI thread.
+ */
+void releaseSubWindowCloseShortcuts(QMdiArea *area);
+
 } // namespace openswmmvis::ui
 
 #endif // MDIWORKSPACECHROME_H

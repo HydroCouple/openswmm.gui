@@ -32,11 +32,17 @@
 #include "ui/dialogs/tabularresultsdialog.h"
 #include "ui/widgets/attributepickermenu.h"
 
+#include "chart_axis_labels.h"
+
 #include <openswmm/engine/openswmm_engine.h>
 #include <openswmm/engine/openswmm_output.h>
 
 #include <QAbstractItemModel>
 #include <QAction>
+#include <QBarSeries>
+#include <QBarSet>
+#include <QChart>
+#include <QChartView>
 #include <QComboBox>
 #include <QDir>
 #include <QFile>
@@ -72,7 +78,7 @@ const char *kDeck =
     "[OUTFALLS]\nO1 8 FREE NO\n"
     "[CONDUITS]\nC1 J1 J2 100 0.013 0 0 0\nC2 J2 O1 100 0.013 0 0 0\n"
     "[XSECTIONS]\nC1 CIRCULAR 1 0 0 0 1\nC2 CIRCULAR 1 0 0 0 1\n"
-    "[POLLUTANTS]\nTSS MG/L 0 0 0 0 0\nLead UG/L 0 0 0 0 0\n"
+    "[POLLUTANTS]\nTSS MG/L 0 0 0 0 NO\nLead UG/L 0 0 0 0 NO\n"
     "[TIMESERIES]\nRAIN 0:00 0\nRAIN 0:10 20\nRAIN 0:40 20\nRAIN 0:41 0\n"
     "QIN 0:00 0.0\nQIN 0:20 0.05\nQIN 2:00 0.05\n"
     "[INFLOWS]\nJ1 FLOW QIN FLOW 1.0 1.0\nJ1 TSS \"\" CONCEN 1.0 1.0 10\n"
@@ -286,6 +292,75 @@ private slots:
         results = std::make_unique<SWMMResultsLayer>(path("tables.out"), model.get());
         QVERIFY(results->openResults(warnings, errors));
         QCOMPARE(results->totalTimeSteps(), 120);
+    }
+
+    /*! Owner 2026-12-06 (axis proposal P3, "Show it"): the frequency distribution of the column
+     *  the user is in shows under the tables: 20 equal bins of the column's values (their counts
+     *  add up to the values), value labels inside the column's range on x (not bin numbers
+     *  0..19), whole-number counts on y. */
+    void statisticsHistogramShowsTheCurrentColumn()
+    {
+        using namespace chartaxislabels;
+        openswmmvis::ui::StatisticsDashboardDialog dlg(results.get());
+        dlg.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&dlg));
+        auto *view = dlg.findChild<QChartView *>(QStringLiteral("statisticsHistogram"));
+        QVERIFY2(view && view->isVisible(), "the histogram is not shown");
+
+        auto *nodes = dlg.findChild<QTableView *>(QStringLiteral("nodeTable"));
+        QVERIFY(nodes && nodes->model());
+        const QAbstractItemModel *m = nodes->model();
+        const int column = columnOf(m, {"Max head"});
+        QVERIFY(column > 0);
+        QList<double> values;
+        for (int r = 0; r < m->rowCount(); ++r)
+            if (const double v = cell(m, r, column); std::isfinite(v))
+                values << v;
+        QVERIFY(values.size() >= 2);
+        nodes->setCurrentIndex(m->index(0, column)); // a click on a cell of that column
+        QCoreApplication::processEvents();
+
+        QChart *chart = view->chart();
+        QVERIFY(chart);
+        QBarSet *set = nullptr;
+        for (QAbstractSeries *series : chart->series())
+            if (auto *bars = qobject_cast<QBarSeries *>(series); bars && bars->count() == 1)
+                set = bars->barSets().first();
+        QVERIFY2(set, "no bars");
+        const double lo = *std::min_element(values.cbegin(), values.cend());
+        const double hi = *std::max_element(values.cbegin(), values.cend());
+        QVERIFY(hi > lo);
+        QList<int> expected(20, 0);
+        for (double v : values)
+            ++expected[std::min(19, int(std::floor((v - lo) / (hi - lo) * 20.0)))];
+        QList<int> drawn;
+        for (int i = 0; i < set->count(); ++i)
+            drawn << int(set->at(i));
+        QCOMPARE(drawn, expected);
+
+        const QList<Label> x = tickLabels(chart, Qt::AlignBottom);
+        const QList<Label> y = tickLabels(chart, Qt::AlignLeft);
+        const QString seen = QStringLiteral("Max head [%1, %2]: x %3; y %4")
+                                 .arg(lo)
+                                 .arg(hi)
+                                 .arg(describe(x), describe(y));
+        QFile log(evidenceDir() + QStringLiteral("/statistics_histogram_labels.txt"));
+        QVERIFY(log.open(QIODevice::WriteOnly | QIODevice::Truncate | QIODevice::Text));
+        log.write(seen.toUtf8() + '\n');
+        dlg.grab().save(evidenceDir() + QStringLiteral("/statistics_histogram.png"));
+        QVERIFY2(faults(x).isEmpty() && faults(y).isEmpty(), qPrintable(seen));
+        QVERIFY2(shownTexts(x).size() >= 2, qPrintable(seen));
+        const double slack = 0.01 * (hi - lo);
+        for (const QString &text : shownTexts(x)) {
+            bool ok = false;
+            const double v = text.toDouble(&ok);
+            QVERIFY2(ok && v >= lo - slack && v <= hi + slack, qPrintable(seen));
+        }
+        static const QRegularExpression whole(QStringLiteral("^\\d+$"));
+        for (const QString &text : shownTexts(y))
+            QVERIFY2(whole.match(text).hasMatch(), qPrintable(seen));
+        QCOMPARE(chart->axes(Qt::Horizontal).first()->titleText(),
+                 m->headerData(column, Qt::Horizontal).toString());
     }
 
     /*! Statistics dashboard: hydraulic maxima and the sample sums equal the

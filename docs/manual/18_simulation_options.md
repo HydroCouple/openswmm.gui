@@ -315,6 +315,7 @@ so they can change results; where the solver runs is chosen on
 | **Compact dry-cell storage (FV_COMPACTION)** | Skip fully dry reaches in the substep loop | `FV_COMPACTION` |
 | **Local time stepping (FV_LTS)** | Advance slow cells with larger substeps grouped in tiers | `FV_LTS` |
 | **LTS max tiers** | Cap on the tier spread; enabled only while LTS is on | `FV_LTS_MAX_TIERS` |
+| **Keep newly surcharged pipe cells on the finest tier (FV_LTS_CROWN_TIER)** | Checked (YES, the default): a closed-pipe cell whose water has just risen past its crown steps on the finest tier for its next eight re-tiers, so its pressure head does not overshoot; unchecked (NO) keeps the coarser tier of its free-surface speed. Enabled only while LTS is on and the installed engine reports the key | `FV_LTS_CROWN_TIER` |
 | **CFL census interval** | Substeps between full Courant re-surveys; 1 = every substep | `FV_CFL_CENSUS_INTERVAL` |
 
 With a device backend selected for the 1D solver, **Compact dry-cell storage**,

@@ -38,6 +38,12 @@ namespace openswmmvis::plot
  */
 void applyAxisNumberFormat(QValueAxis *axis, const NumberFormat &format);
 
+/// The steps followRoundTicks() puts an axis's ticks on.
+enum class TickSteps {
+    Decimal, ///< 1, 2, 2.5 or 5 x 10^n (roundTickStep()).
+    Hours, ///< 1, 2, 3, 6, 12 or 24 h; decimal below an hour, whole days beyond (roundHourStep()).
+};
+
 /*! \brief Put \a axis's ticks on round values from now on.
  *
  *  An even split of a padded or zoomed range puts ticks on values such as -2284, 10278, 22839;
@@ -46,8 +52,10 @@ void applyAxisNumberFormat(QValueAxis *axis, const NumberFormat &format);
  *  axis out for the new range. A General format follows the new ticks. A QCategoryAxis (and so a
  *  UtcTimeAxis) keeps its own ticks.
  * @param[in,out] axis Borrowed axis; null is ignored. A later call replaces the earlier one.
+ * @param[in] steps Decimal steps, or clock hours for an axis in hours (tidal curve, unit
+ *            hydrograph).
  */
-void followRoundTicks(QValueAxis *axis);
+void followRoundTicks(QValueAxis *axis, TickSteps steps = TickSteps::Decimal);
 
 } // namespace openswmmvis::plot
 

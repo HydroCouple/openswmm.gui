@@ -190,6 +190,7 @@ private:
     QComboBox *m_fvLimiterCombo = nullptr; // 2nd order only
     QCheckBox *m_fvLtsBox = nullptr;
     QSpinBox *m_fvLtsTiersSpin = nullptr; // needs LTS on
+    QCheckBox *m_fvLtsCrownTierBox = nullptr; // FV_LTS_CROWN_TIER; needs LTS on, engine-gated
     QSpinBox *m_fvMinCellsSpin = nullptr;
     QComboBox *m_fvOrderCombo = nullptr;
     class QGroupBox *m_fvPerfGroup = nullptr;

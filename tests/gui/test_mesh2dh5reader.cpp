@@ -11,7 +11,7 @@
  * the reader against it.
  *
  * Keeping the fixture self-generated means we don't need to run the engine
- * (which requires the full vcpkg HDF5 + SUNDIALS stack to be installed) to
+ * (which requires the full vcpkg HDF5 stack to be installed) to
  * exercise the GUI side of the loop.
  * @copyright Copyright (c) 2026 Caleb Buahin. All rights reserved.
  */

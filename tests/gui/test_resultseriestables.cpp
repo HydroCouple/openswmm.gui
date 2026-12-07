@@ -67,7 +67,7 @@ QByteArray loadDeck(const char *flowUnits, const char *flowScale)
            "[JUNCTIONS]\nJ1 10 2 0 0 0\nJ2 9 2 0 0 0\n[OUTFALLS]\nO1 8 FREE NO\n"
            "[CONDUITS]\nC1 J1 J2 100 0.013 0 0 0\nC2 J2 O1 100 0.013 0 0 0\n"
            "[XSECTIONS]\nC1 CIRCULAR 1 0 0 0 1\nC2 CIRCULAR 1 0 0 0 1\n"
-           "[POLLUTANTS]\nTSS MG/L 0 0 0 0 0\nLead UG/L 0 0 0 0 0\n"
+           "[POLLUTANTS]\nTSS MG/L 0 0 0 0 NO\nLead UG/L 0 0 0 0 NO\n"
            "[TIMESERIES]\nQIN 0:00 0.0\nQIN 0:20 0.05\nQIN 2:00 0.05\n"
            "[INFLOWS]\nJ1 FLOW QIN FLOW 1.0 " + QByteArray(flowScale) +
            "\nJ1 TSS \"\" CONCEN 1.0 1.0 10\n"

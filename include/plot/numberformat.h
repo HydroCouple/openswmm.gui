@@ -108,9 +108,10 @@ struct NumberFormat {
 
 /*! \brief printf spec for a value axis that draws \a ticks.
  *
- *  General keeps "%g" while every tick needs at most four significant digits; otherwise it
- *  takes the fewest decimals ("%.Nf") at which each gap between neighboring labels reads within
- *  5% of the tick step, so ticks 4.905988 / 3.679491 print 4.91 / 3.68 instead of 4.90599 /
+ *  General prints one decimal count for the whole axis. When every tick needs at most four
+ *  significant digits it is the fewest decimals at which each prints exactly (0 | 0.25 | 0.5 reads
+ *  0.00 | 0.25 | 0.50); otherwise the fewest at which each gap between neighboring labels reads
+ *  within 5% of the tick step, so ticks 4.905988 / 3.679491 print 4.91 / 3.68 instead of 4.90599 /
  *  3.67949. Every other mode returns `format.printfSpec()`.
  * @param[in] format Axis number format.
  * @param[in] ticks Tick values in drawing order; fewer than two, or a zero or nonfinite first
@@ -119,6 +120,14 @@ struct NumberFormat {
  */
 [[nodiscard]] QString axisLabelSpec(const NumberFormat &format, const QList<double> &ticks);
 
+/*! \brief Labels for hand-drawn \a ticks, as a chart axis in \a format labels them.
+ * @param[in] format Axis number format.
+ * @param[in] ticks Tick values in drawing order.
+ * @return One label per tick: General through axisLabelSpec() (one decimal count for the axis),
+ *         every other mode through NumberFormat::format().
+ */
+[[nodiscard]] QStringList axisTickLabels(const NumberFormat &format, const QList<double> &ticks);
+
 /*! \brief A round tick step for an axis spanning \a span: the smallest 1, 2, 2.5 or 5 x 10^n that
  *  splits it into at most \a maxIntervals steps.
  * @param[in] span Axis max - min; zero, negative or nonfinite gives 0.
@@ -126,6 +135,15 @@ struct NumberFormat {
  * @return The step, or 0 for an empty span.
  */
 [[nodiscard]] double roundTickStep(double span, int maxIntervals = 6);
+
+/*! \brief A round tick step for an axis in hours spanning \a span: below an hour as
+ *  roundTickStep(), from 1 to 24 h the smallest of 1, 2, 3, 6, 12 or 24 h, beyond that whole days
+ *  of 1, 2 or 5 x 10^n; each the smallest that splits the span into at most \a maxIntervals steps.
+ * @param[in] span Axis max - min in hours; zero, negative or nonfinite gives 0.
+ * @param[in] maxIntervals Most steps across the span, at least 1.
+ * @return The step in hours, or 0 for an empty span.
+ */
+[[nodiscard]] double roundHourStep(double span, int maxIntervals = 6);
 
 /*! \brief Round tick values in [\a lo, \a hi]: the multiples of roundTickStep(hi - lo).
  * @param[in] lo Low end of the axis.

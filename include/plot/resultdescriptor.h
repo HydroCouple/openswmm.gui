@@ -188,6 +188,22 @@ struct ResultDescriptor {
     bool operator!=(const ResultDescriptor &o) const noexcept { return !(*this == o); }
 };
 
+/**
+ * @brief Stable SDK key of a 1D result, as IPlotService and IResultsReader return it.
+ * @param[in] descriptor Fixed, species or keyed descriptor.
+ * @return `species:<name>`, `mesh:<key>` or `fixed:<enum value>`; labels do not enter it.
+ */
+QString sdkVariableKey(const ResultDescriptor &descriptor);
+
+/**
+ * @brief Units of a 1D result in a binary output, as IPlotService and IResultsReader return them.
+ * @param[in] descriptor Fixed, species or keyed descriptor.
+ * @param[in] flowUnits The file's SWMM flow-unit code (0 CFS ... 5 MLD), negative when unknown.
+ * @return Empty for a species. A flow is named by the file's flow units (`GPM`, `MGD`, `LPS`,
+ *   `MLD`) when they are not ft³/s or m³/s, since the file stores flow in them.
+ */
+QString sdkVariableUnits(const ResultDescriptor &descriptor, int flowUnits);
+
 } // namespace openswmmvis::plot
 
 #endif // OPENSWMMVIS_PLOT_RESULTDESCRIPTOR_H

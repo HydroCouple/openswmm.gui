@@ -18,6 +18,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
+#include <initializer_list>
 #include <iterator>
 
 namespace openswmmvis::plot
@@ -138,8 +139,18 @@ QString axisLabelSpec(const NumberFormat &format, const QList<double> &ticks)
     const bool round = std::all_of(ticks.cbegin(), ticks.cend(), [noise](double t) {
         return std::isfinite(t) && std::fabs(QString::number(t, 'g', 4).toDouble() - t) <= noise;
     });
-    if (round)
+    if (round) {
+        // One decimal count for the axis: the fewest at which every tick prints exactly, so
+        // 0 | 0.25 | 0.5 reads 0.00 | 0.25 | 0.50 (owner, 2026-12-06).
+        for (int decimals = 0; decimals <= 10; ++decimals) {
+            const double scale = std::pow(10.0, decimals);
+            if (std::all_of(ticks.cbegin(), ticks.cend(), [scale, noise](double t) {
+                    return std::fabs(std::round(t * scale) / scale - t) <= noise;
+                }))
+                return QStringLiteral("%.") + QString::number(decimals) + QLatin1Char('f');
+        }
         return kDefaultFormatSpec;
+    }
     // Rounding to d decimals moves each label by at most half a unit in the last place, so a gap
     // between neighbors by at most 10^-d; keep that within 5% of the step.
     const int decimals =
@@ -147,16 +158,51 @@ QString axisLabelSpec(const NumberFormat &format, const QList<double> &ticks)
     return QStringLiteral("%.") + QString::number(decimals) + QLatin1Char('f');
 }
 
+QStringList axisTickLabels(const NumberFormat &format, const QList<double> &ticks)
+{
+    QStringList labels;
+    if (format.mode == NumberFormatMode::General) {
+        const QByteArray spec = axisLabelSpec(format, ticks).toLatin1();
+        for (double t : ticks)
+            labels << QString::asprintf(spec.constData(), t);
+        return labels;
+    }
+    for (double t : ticks)
+        labels << format.format(t);
+    return labels;
+}
+
+namespace
+{
+/// The smallest m x 10^n (m from \a multipliers, ascending, ending at 10) at least \a least.
+double roundStepAtLeast(double least, std::initializer_list<double> multipliers)
+{
+    const double magnitude = std::pow(10.0, std::floor(std::log10(least)));
+    for (double m : multipliers)
+        if (m * magnitude >= least * (1.0 - 1e-12))
+            return m * magnitude;
+    return 10.0 * magnitude;
+}
+} // namespace
+
 double roundTickStep(double span, int maxIntervals)
 {
     if (!std::isfinite(span) || span <= 0.0)
         return 0.0;
+    return roundStepAtLeast(span / std::max(1, maxIntervals), {1.0, 2.0, 2.5, 5.0, 10.0});
+}
+
+double roundHourStep(double span, int maxIntervals)
+{
+    if (!std::isfinite(span) || span <= 0.0)
+        return 0.0;
     const double least = span / std::max(1, maxIntervals);
-    const double magnitude = std::pow(10.0, std::floor(std::log10(least)));
-    for (double m : {1.0, 2.0, 2.5, 5.0, 10.0})
-        if (m * magnitude >= least * (1.0 - 1e-12))
-            return m * magnitude;
-    return 10.0 * magnitude;
+    if (least <= 1.0)
+        return roundTickStep(span, maxIntervals);
+    for (double hours : {1.0, 2.0, 3.0, 6.0, 12.0, 24.0})
+        if (hours >= least * (1.0 - 1e-12))
+            return hours;
+    return 24.0 * roundStepAtLeast(least / 24.0, {1.0, 2.0, 5.0, 10.0});
 }
 
 QList<double> roundTicks(double lo, double hi, int maxIntervals)

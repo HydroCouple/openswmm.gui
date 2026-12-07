@@ -3167,6 +3167,7 @@ private:
     bool m_flowOnlyRepaint = false;
     OpenSWMM::Render::FlowStreakSublayer *m_flowStreakSublayer = nullptr;
     friend class OpenSWMM::Render::FlowParticleLayerController;
+    friend class TestExtensionResultsReader; ///< R3: compares the displayed frame with the cursor.
     OpenSWMM::Render::FlowParticleLayerController *m_particleController = nullptr;
     double m_velocityFloorSI = 0;
     bool m_edgeFluxAvailable = false;

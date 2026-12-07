@@ -49,6 +49,13 @@
  * sdk/qt/ViewSignalAdapter.hpp | Optional consumer-local Qt signals for IViewEvents observations.
  * sdk/IActivityEvents.hpp | Unique process attempts, retained activity snapshots and scoped UI invalidations.
  * sdk/IActivityControls.hpp | Identity-checked run start/cancellation and document/dock/command controls.
+ * sdk/IModelRuns.hpp | SDK 1.13 runs of any input into a chosen folder without prompts, and their output files.
+ * sdk/IResultsReader.hpp | SDK 1.13 independent cursors reading 1D and 2D results files on any thread.
+ * sdk/IResultsAttachment.hpp | SDK 1.13 attaching a saved results file to a model's map.
+ * sdk/IProcessNetworkSettings.hpp | SDK 1.13 offline switch and proxy for a child process, as plain values.
+ * sdk/IRunParticipants.hpp | SDK 1.13 extension code called on a native run's thread around its steps.
+ * sdk/IModelFiles.hpp | SDK 1.13 opening a model or project file in the application, as File > Open does.
+ * sdk/IStatusBarItems.hpp | SDK 1.13 an extension's own short text items in the status bar.
  * sdk/ITimeSeriesLayers.hpp | SDK 1.6 cancellable file-backed native observation import and bounded collection queries.
  * sdk/IProgress.hpp | SDK 1.7 scoped shared-status progress for asynchronous extension operations.
  * sdk/IPreviewLayers.hpp | SDK 1.8 native preview-layer attachment and feature-order FIDs for selection sync.
@@ -191,6 +198,11 @@
  * pending kind once its factory becomes available. Model-owned document
  * widgets close with their model.
  *
+ * A document's tab shows the window icon its widget sets in create()
+ * (QWidget::setWindowIcon), so the tab says what the document holds, as the
+ * application's Welcome and model tabs do; a widget without one gets the
+ * host's generic document icon.
+ *
  * @subsection sdk_shared_ribbon Optional and shared ribbon contributions
  *
  * IToolbox registrations work without ribbon registration. Authors can choose
@@ -261,8 +273,8 @@
  *
  * Tool docks retain the native movable/floatable title bar and saved placement.
  * Their context menu provides explicit docking positions and a floating option.
- * The host scrolls content that exceeds the available dock size, including an
- * expanded Results and messages section, without enlarging adjacent docks.
+ * The host scrolls content that exceeds the available dock size, including the
+ * tool's latest run under Results and Messages tabs, without enlarging adjacent docks.
  * Keep the returned widget's minimum size small. Long forms should scroll
  * internally; a QSplitter can keep a chart visible and independently resizable
  * while its controls scroll. Do not impose a fixed panel size or replace the
@@ -311,7 +323,7 @@
  * Terminal records reject further updates and a second settlement.
  * startedAt and finishedAt retain UTC QDateTime values. History displays the
  * full date/time with timezone and a duration derived from those timestamps;
- * a visible running entry refreshes its elapsed duration. Each run message
+ * a visible running card refreshes its elapsed duration. Each run message
  * retains its own publication time and displays it with its timezone.
  *
  * @code{.cpp}
@@ -336,8 +348,10 @@
  * after that session closes; native attachment requires its original live
  * generation.
  *
- * Tool panels show their own execution results/messages and Analysis Toolbox
- * History shows the shared current-session store. The host retains at most
+ * Tool panels show their tool's latest run under Results and Messages tabs, and
+ * Analysis Toolbox History shows the shared current-session store as one card
+ * per run, newest first, titled with the tool's toolbox caption (its action's
+ * text). The host retains at most
  * 100 finished runs per window and 1,000 messages per run, marking truncation.
  * Active runs remain until settlement. The history contains copied values,
  * while downloads and manifests stay in their chosen output directories.
@@ -1183,6 +1197,58 @@
  * scope. Do expensive preparation in a worker, then apply the resulting
  * values in a short main-thread transaction.
  *
+ * @section sdk_engine SDK 1.13 engine headers, linking and private engines
+ *
+ * An SDK built with the engine installs the engine's public C headers under
+ * include/openswmmvis/engine/ and the imported target OpenSWMMVis::Engine.
+ * Include them as <openswmm/engine/openswmm_engine.h> and so on. A plugin
+ * that calls the C API declares it and gets the target linked:
+ * @code{.cmake}
+ * find_package(OpenSWMMVisSdk 1.13 CONFIG REQUIRED)
+ * openswmmvis_add_extension(my_extension
+ *     ID org.example.engine CAPTION "Engine tools" VERSION 1.0.0
+ *     SOURCES extension.cpp REQUIRES_ENGINE_ABI)
+ * @endcode
+ * REQUIRES_ENGINE_ABI fails at configure time when the SDK's
+ * OPENSWMM_ENGINE_ABI_TAG differs from the engine ABI in sdk-manifest.json,
+ * marks the plugin so the loader refuses it on an engine with another ABI
+ * tag, and links OpenSWMMVis::Engine. examples/extensions/engine/ is the
+ * installed example.
+ *
+ * OpenSWMMVis::Engine names the engine library and never carries it. The
+ * plugin then binds to the engine image SWMMVis has already loaded, so a
+ * leased handle and the plugin's calls meet the same engine globals. The SDK
+ * holds a link stub only where the linker needs one: on macOS a text stub
+ * (.tbd) whose install name is \@rpath/libopenswmm.engine.&lt;major&gt;.dylib, on
+ * Windows the engine's import library, on Linux nothing, because a module may
+ * leave the engine's symbols to the host at load time. On macOS, dyld reuses
+ * a loaded image whose install name matches an \@rpath reference before it
+ * searches the plugin's own run paths. A path reference (absolute or
+ * \@loader_path) loads a second engine and a second OpenMP runtime. Do not
+ * link another engine package, copy an engine library beside a plugin, or
+ * rewrite the engine reference to a path. Only macOS has been measured; the
+ * Linux and Windows rules follow those loaders' documented behavior.
+ *
+ * Private engines. A plugin may create, step and destroy engines of its own
+ * through the same C API, for example to run a snapshot() of a model or a
+ * variant of it without touching the live model. Rules:
+ * - Create each private engine on an ExtensionHost::runJob() or
+ *   IToolRuns worker and use it only on that thread until
+ *   swmm_engine_destroy(). Poll IJobContext::isCancelled() between steps.
+ * - Open snapshot files, never the live model's file while it can be saved.
+ *   Write reports and outputs to paths of your own, beside the snapshot.
+ * - Never mix handles: a leased handle (IEngineLease, INativeEditScope) stays
+ *   on the GUI thread within its scope, and a private handle never reaches
+ *   SDK calls.
+ * - Threads: every engine runs its own OpenMP team, so a private run that
+ *   overlaps a GUI run adds its threads to the GUI's. Set [OPTIONS] THREADS
+ *   in the snapshot so the sum stays within the logical processors that
+ *   swmm_get_thread_info() reports. The 2D Kokkos backend is initialized once
+ *   per process: the first 2D run fixes its thread count until exit.
+ * - Show results with the GUI's own plots and playback once a later SDK
+ *   release can attach a result file; until then, report paths through
+ *   IToolRuns or the console.
+ *
  * @section sdk_preview Spatial preview and download areas
  *
  * A download UI must first preview metadata as selectable site points or
@@ -1466,6 +1532,31 @@
  * establish that an HTTP transfer has finished. Coordinate reply cancellation
  * and publication on the GUI thread using guarded native Qt lifetimes.
  *
+ * A child process an extension starts, such as a package installer, does not
+ * see these settings. SDK 1.13 adds OpenSWMM::Sdk::IProcessNetworkSettings,
+ * discovered with qobject_cast on lifetime(). On the GUI thread,
+ * processNetworkSettings(url) returns the user's offline switch and the proxy
+ * the application's own requests to url use (Qt's QNetworkProxyFactory lookup)
+ * as `http://host:port` or `socks5://host:port`, or empty for a direct
+ * connection. Credentials are never returned. Copy the values into the child's
+ * environment before starting it on a job, and check network()->allowed() for
+ * the destinations the child will contact:
+ *
+ * @code{.cpp}
+ * auto environment = QProcessEnvironment::systemEnvironment();
+ * if (auto *process = qobject_cast<IProcessNetworkSettings *>(host->lifetime())) {
+ *     const auto settings = process->processNetworkSettings(QUrl("https://pypi.org/simple/"));
+ *     if (settings.offline)
+ *         environment.insert("PIP_NO_INDEX", "1");
+ *     if (!settings.proxy.isEmpty())
+ *         environment.insert("HTTPS_PROXY", settings.proxy);
+ * }
+ * @endcode
+ *
+ * The installed examples/process example prints the environment it would give a
+ * child process. Hosts before SDK 1.13 have no such capability; a child then
+ * uses the environment the application started with.
+ *
  * @subsection sdk_shared_progress SDK 1.7 shared status progress
  *
  * IProgress is a separately discoverable capability for work that does not
@@ -1549,7 +1640,8 @@
  * through the normal application controller. Native and legacy engine runs
  * share this route. Starting a run saves pending authored changes, observes
  * model lease exclusion, and retains the existing preflight/output rules.
- * Normal preflight dialogs can still require user interaction. Observe
+ * Normal preflight dialogs can still require user interaction; IModelRuns starts
+ * runs without them (@ref sdk_model_runs). Observe
  * runsChanged and read a fresh metadata snapshot rather than retaining
  * references into a mutable status model. SDK 1.5 consumers can use
  * startRunAttempt() and the captured IActivityEvents operation UUID for attempt-specific
@@ -1558,7 +1650,9 @@
  * IModelInstance::results() describes loaded 1D/2D result layers and their
  * actual file paths without exposing private readers. 1D metadata includes
  * report path and period range; 2D metadata includes retained frame count.
- * Read payloads using the matching engine's public file readers.
+ * Read payloads using the matching engine's public file readers, from the
+ * SDK's engine headers (@ref sdk_engine), or with an SDK 1.13 results cursor
+ * (@ref sdk_results_reader).
  *
  * plots()->variables() enumerates the active 1D result source's supported
  * descriptors for a node, link, subcatchment or system. Pass a returned key
@@ -1578,6 +1672,194 @@
  * model snapshot and preserving extension state. It keeps the original
  * project path and dirty state; external forcing files remain referenced
  * assets rather than an implicit backup of arbitrary user files.
+ *
+ * @subsection sdk_model_runs SDK 1.13 runs with options and their output files
+ *
+ * Discover OpenSWMM::Sdk::IModelRuns through ExtensionHost::lifetime(). startRun()
+ * takes a RunRequest for an exact Ready session and load generation and enters the
+ * native run controller that Run and startRunAttempt() use. The attempt has the same
+ * UUID in IActivityEvents and the same Simulation Status row, whose caption and
+ * input follow the latest attempt. A main window runs one extension-started run at
+ * a time. Cancel a run with IActivityControls::cancelOperation().
+ *
+ * - inputPath empty runs the live model, saved first when it has changes. Otherwise
+ *   the named file runs as it is on disk, for example a snapshot() of the model; the
+ *   live model is neither saved nor edited for it. OpenSWMM 5.x engines, which run a
+ *   SWMM 5 profile of the live model, and component execution refuse another input.
+ * - outputDirectory is a folder, created when missing, for `<stem>.rpt` and
+ *   `<stem>.out`, where stem is the input's base name. Empty uses the live model's
+ *   configured output locations, or the input's folder for another input. A 2D
+ *   results file stays where the input's `[2D_OPTIONS] OUTPUT_FILE` puts it.
+ * - label replaces the input file name as the status caption and process title.
+ * - interactive false, the default, never shows a dialog. Each prompt the native
+ *   Run can show refuses the request instead, with its text in the error: a failed
+ *   auto-save, 2D enabled without a mesh, a run-file conflict, results that already
+ *   exist (unless overwriteOutputs is true), and a model with 2D surface
+ *   ownership, which runs only from Checkpoints. Other refusals, such as a lock, an
+ *   active run or a changed generation, also return their text. interactive true
+ *   shows the native prompts.
+ * - overwriteOutputs true answers yes to the native overwrite confirmation without
+ *   showing it, in either mode: the run may replace the binary output and the 2D
+ *   results file it writes, and results open from them are released and reloaded,
+ *   as after a user's yes. It is the only way to repeat a non-interactive run of a
+ *   2D input, whose results file outputDirectory cannot move. It answers no other
+ *   prompt. The default, false, keeps the refusal described above.
+ * - attachResults false only writes the files: no live or finished results open on
+ *   the map. True attaches them as a native run does.
+ *
+ * runArtifacts(operationId) returns the report, binary output and 2D results file,
+ * the input the engine opens (a 5.x run's compatibility deck) and other files the
+ * run may write, all resolved at acceptance, for every accepted attempt in the
+ * window, including those started with Run or startRunAttempt(). complete becomes
+ * true when the attempt settles, before OperationFinished is delivered, so an
+ * observer of OperationFinished reads final files. A path says where the run
+ * writes, not that it wrote: a failed or cancelled run can leave files missing or
+ * partial. Records are kept for the life of the main window.
+ *
+ * The installed examples/extensions/runs consumer runs a snapshot without prompts
+ * into a folder beside it and reads its files when OperationFinished arrives.
+ *
+ * @subsection sdk_results_reader SDK 1.13 results cursors and attached results files
+ *
+ * Discover OpenSWMM::Sdk::IResultsReader through ExtensionHost::lifetime().
+ * openResults() opens a 1D binary output (`.out`) or a 2D surface output (`.h5`)
+ * and returns a caller-owned IResultsCursor with its own reader of the file. It
+ * can be called on any thread, including a runJob() worker; use each cursor on one
+ * thread at a time. A cursor never moves the map's period, playback or plots, and
+ * its HDF5 calls share the application's library lock.
+ *
+ * - A `.out` file has the categories `node`, `link`, `subcatchment` and `system`;
+ *   `system` has one object with an empty name. Variable keys and units are the
+ *   ones IPlotService::variables() returns for the same file, and series() returns
+ *   the values the time-series panel plots for that key. frame() returns one value
+ *   per object, in objects() order.
+ * - A `.h5` file has the category `cell`, whose objects are the zero-based cell
+ *   numbers written as text. Its keys are `depth`, the map's water-depth fill, and
+ *   the result keys the map offers, such as `surface:Mesh2_face_depth`,
+ *   `groundwater:<dataset>` and `derived:<name>`. frame() returns the values the
+ *   map colors for that key and period, in the SI units the file declares; a cell
+ *   the map leaves blank reads as NaN. Static fields and whole-run statistics have
+ *   one value for every period, and the statistics are not masked by the map's dry
+ *   depth. A 2D series() reads one whole frame per period.
+ * - variableLabel() names a key as the application does, without its units, on
+ *   any thread and with only the file: for a `.out` key, the label
+ *   IPlotService::variables() gives it; for `depth`, "Depth"; for another 2D key,
+ *   the name the map's result row shows before its units. Labels may be translated
+ *   and need not be unique; keys are.
+ *
+ * Discover OpenSWMM::Sdk::IResultsAttachment the same way. On the GUI thread,
+ * attachResults() shows a `.out` or `.h5` file on the map of an exact Ready session
+ * and load generation, through the code that attaches a finished run's results:
+ * ResultsSourceChanged is published, the file appears in
+ * IViewEvents::viewSnapshot().results and IViewControls commands apply to it. It
+ * returns that entry's layerSessionId. A file already on the map is reused rather
+ * than added again. A stale generation, a model that is not Ready or is saving, and
+ * a file that cannot be read are refused with their text. Use it for the files of a
+ * run started with RunRequest::attachResults false.
+ *
+ * The installed examples/extensions/results consumer runs a snapshot without
+ * results on the map, attaches its binary output when OperationFinished arrives,
+ * and finds the largest link flow on a runJob() worker with its own cursor, which
+ * also names the variable.
+ *
+ * @subsection sdk_run_participants SDK 1.13 run participants
+ *
+ * Discover OpenSWMM::Sdk::IRunParticipants through ExtensionHost::lifetime(). On
+ * the GUI thread, registerRunParticipant() adds an IRunParticipant to every native
+ * run of an open model session. The registration lasts until
+ * unregisterRunParticipant(), the destruction of the context object given with it,
+ * the close of the session or the extension's stop. A run takes the registrations
+ * its session has when it starts.
+ *
+ * Each run calls a participant on the run's own thread:
+ * - prepare() once the engine is initialized and before it starts. False, with a
+ *   reason, or an exception fails the run before its first step.
+ * - beforeStep() before a physical step, with its start time and proposed length,
+ *   and afterStep() after that step, with its end time and actual length. With a
+ *   minimum interval, the participant is called before the first step and then
+ *   before the first step at least that many simulated seconds after its previous
+ *   call; 0 calls it at every step.
+ * - finish() when the run ends, with Succeeded, Failed or Cancelled, while the
+ *   engine is still open for reads. finish() follows every prepare() that returned
+ *   true.
+ *
+ * RunStep carries the borrowed engine handle, valid only during the call, the
+ * simulated seconds since the run's start, the step length and the run's
+ * IActivityEvents operation identity. Use only the engine's public C API on the
+ * handle: reads, and the runtime setters the engine allows in step callbacks, such
+ * as swmm_forcing_node_lat_inflow(). Never step, end, close or destroy the engine,
+ * keep the handle, or call the SDK or a widget there; post GUI work with
+ * QMetaObject::invokeMethod(context, …, Qt::QueuedConnection). A run waits for its
+ * participants, so keep the calls short.
+ *
+ * An exception from any call fails the run with "Run participant <extension id>:
+ * <message>", which Simulation Status shows and IActivityEvents delivers as the
+ * operation's error. No further step calls are made, and finish() is called with
+ * Failed. A crash in a participant ends the run and may end the application.
+ * Ending a registration waits for a call in progress; no call follows.
+ *
+ * Registration is refused, with its reason, for a null participant or context, a
+ * context on another thread, a session that is not open, a negative or non-finite
+ * interval, a participant already registered for the session, and a model that does
+ * not run in this process: the legacy SWMM 5 engine and component runs use child
+ * processes. A later run of such a model calls no participants and says so in
+ * Output.
+ *
+ * The installed examples/extensions/participants consumer registers an idle step
+ * counter for every ready model; at the end of each run it posts the count to the
+ * GUI thread, which writes it to the extension's Output.
+ *
+ * @subsection sdk_model_files SDK 1.13 opening model files
+ *
+ * Discover OpenSWMM::Sdk::IModelFiles through ExtensionHost::lifetime(). On the GUI
+ * thread, openModelFile() opens a model input (such as `.inp`) or a `.oswp` project
+ * as File > Open does: a model that is already open is brought to the front, and the
+ * Message Log shows the load as usual. It returns true once the file is opening;
+ * loading finishes later, and the model then appears through ISessionEvents and
+ * IModelEvents. A load that fails later is reported in the Message Log, not by the
+ * call.
+ *
+ * It is refused, with its reason, for an empty path, a path that is not an existing
+ * file, a file whose name matches none of the Open dialog's model and project
+ * filters, a call off the GUI thread, and an extension that is stopping.
+ *
+ * @code{.cpp}
+ * if (auto *files = qobject_cast<IModelFiles *>(host->lifetime())) {
+ *     QString error;
+ *     if (!files->openModelFile(path, &error))
+ *         host->console()->append("warning", error);
+ * }
+ * @endcode
+ *
+ * The installed examples/extensions/modelfiles consumer picks a file and opens it,
+ * writing "Opening …" or the refusal to its Output.
+ *
+ * @subsection sdk_status_bar_items SDK 1.13 status bar items
+ *
+ * Discover OpenSWMM::Sdk::IStatusBarItems through ExtensionHost::lifetime(). On the
+ * GUI thread, setStatusBarItem() shows a short text item in the status bar, or changes
+ * the text and tooltip of one the extension already shows under the same id;
+ * removeStatusBarItem() takes it away. Items carry text and a tooltip only, both shown
+ * as written, never as rich text: an extension does not hand widgets to the status bar.
+ *
+ * The host qualifies each id with the extension's id, so two extensions may use the
+ * same one; the item's object name is `ext.<extension id>.<id>`. Every extension's
+ * items sit in one row, before the application's own permanent status bar widgets,
+ * and the host removes an extension's items when the extension stops, including when
+ * its initialize() fails. setStatusBarItem() is refused for an empty id, text that is
+ * empty or only spaces, a call off the GUI thread, and an extension that is stopping.
+ * Items give way first: when the bar is short of room, they shrink before the
+ * application's widgets, down to an ellipsis, and show as much of their text as fits,
+ * ending in "…". Keep the essentials at the start of the text.
+ *
+ * @code{.cpp}
+ * if (auto *items = qobject_cast<IStatusBarItems *>(host->lifetime()))
+ *     items->setStatusBarItem("environment", "Python 3.13 · environment hydro",
+ *                             "Python started in the hydro environment.");
+ * @endcode
+ *
+ * The installed examples/extensions/statusbar consumer has Count, which shows or
+ * updates one item ("Counted 3"), and Clear, which removes it.
  *
  * @section sdk_current_scope Current contract and remaining qualification
  *
@@ -1624,6 +1906,18 @@
  * consumer requires SDK 1.11, which adds ISharedRibbon for optional shared
  * plugin tabs. Native observation import, shared progress and preview selection
  * remain available through the earlier capabilities.
+ * SDK 1.13 installs the engine's public headers and OpenSWMMVis::Engine, and
+ * REQUIRES_ENGINE_ABI now checks the headers against the manifest and links that
+ * target; see @ref sdk_engine. It adds IModelRuns for runs with options and their
+ * output files; see @ref sdk_model_runs. It adds IResultsReader and
+ * IResultsAttachment for reading results files and attaching them to the map; see
+ * @ref sdk_results_reader. It adds IProcessNetworkSettings for the offline switch
+ * and proxy a child process should use; see @ref sdk_services. It adds
+ * IRunParticipants for extension code called on a native run's thread around its
+ * steps; see @ref sdk_run_participants. It adds IModelFiles for opening a model or
+ * project file as File > Open does; see @ref sdk_model_files. It adds IStatusBarItems
+ * for an extension's own text in the status bar; see @ref sdk_status_bar_items.
+ * Plugins built against SDK 1.12 and earlier load unchanged.
  *
  * The current openswmm.gui.data consumer requires the newer typed capabilities;
  * its catalog review/adoption rules are documented in @ref sdk_data_invalidation.
