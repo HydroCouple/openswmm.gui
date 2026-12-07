@@ -50,6 +50,17 @@
  *          writes, so the regulator setters (orifice / weir / outlet) write
  *          the engine directly instead of pushing their own undo command
  *          while this one replays.
+ *
+ *          Writes run in a fixed order whatever the map's key order:
+ *          DataObjectRef properties (curves, time series) first, then the
+ *          enum-typed selectors (types, shapes, sources) and the
+ *          \c "xsectShape" pseudo key, then plain values. A QString value for
+ *          a DataObjectRef property is wrapped as the reference's name ("*",
+ *          the ideal pump, and "" clear it). \c "xsectShape" is a link's
+ *          cross-section shape code, written through the engine with the
+ *          link's geometry kept, since no adapter has it as a property.
+ *          Writing a weir's \c "weirType" also sets the weir shape that type
+ *          implies (openswmmvis::weirXsectShape), as the Attribute Table does.
  */
 class SetAdapterPropertiesCommand : public MapCommand
 {
@@ -68,9 +79,9 @@ public:
      *   here.
      * @param[in] canvas Optional borrowed raw canvas, must outlive command if supplied.
      * @param[in] parent Optional command owner, otherwise stack owns after push.
-     * @note Applies maps in QVariantMap key order, so interdependent properties must be consistent
-     *   with that order. No atomic rollback or per-setter result reporting; unknown names can
-     *   create transient dynamic QObject properties and have no engine effect.
+     * @note Applies the write order of the class description. No atomic rollback or per-setter
+     *   result reporting; unknown names can create transient dynamic QObject properties and have
+     *   no engine effect.
      */
     SetAdapterPropertiesCommand(SWMMModelLayer *layer,
                                 quint8 kind, // SWMMModelLayer::kKindNode/Link/Gage
@@ -112,6 +123,18 @@ public:
      */
     [[nodiscard]] static QObject *createAdapter(SWMMModelLayer *layer, quint8 kind,
                                                 const QString &name);
+
+    /*! Read the current values of \p keys through a fresh adapter, to capture the undo state
+     *  of an update. Handles the \c "xsectShape" pseudo key.
+     * @param[in] layer Borrowed live model.
+     * @param[in] kind kKindNode, kKindLink or kKindGage.
+     * @param[in] name Exact engine identifier.
+     * @param[in] keys Property names as keys; values ignored.
+     * @return Property → current value; empty when the object does not exist. A key the adapter
+     *   lacks reads as an invalid QVariant.
+     */
+    [[nodiscard]] static QVariantMap readValues(SWMMModelLayer *layer, quint8 kind,
+                                                const QString &name, const QVariantMap &keys);
 
 private:
     /**

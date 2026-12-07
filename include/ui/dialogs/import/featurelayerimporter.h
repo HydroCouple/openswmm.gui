@@ -110,8 +110,9 @@ public:
 
     /*! MAIN thread — snapshot existing node/link/gage names, types, and
      *  geometry from the target layer's engine.
-     * @return New node/gage coordinate/type and link type/endpoint/interior snapshot in target
-     *   model CRS, empty missing target/engine. IDs missing skipped; coordinate/type API errors
+     * @return New node/gage coordinate/type/invert and link type/endpoint/interior snapshot in
+     *   target model CRS, the layer's length frame, and the names of its tidal, storage, pump and
+     *   rating curves and time series; empty missing target/engine. IDs missing skipped; coordinate/type API errors
      *   mostly ignored with initialized 0 defaults. Link interior comes from target cached
      *   polyline, assumes engine/cache coherent.
      * @note Main-thread serial engine reads, no engine/model write, layer ownership pin or
@@ -119,6 +120,14 @@ public:
      *   regenerate after model changes.
      */
     [[nodiscard]] ModelSnapshot captureModelSnapshot() const;
+
+    /*! MAIN thread — the names of the curves and time series a reference row can name, per
+     *  DataObjectRef kind (tidal, storage, pump and rating curves; time series), filtered by
+     *  table type as the property grid's picker filters them.
+     * @param[in] layer Borrowed model layer; null gives an empty hash.
+     * @return Kind → names in engine order (every kind present, possibly with an empty list).
+     */
+    [[nodiscard]] static QHash<int, QStringList> referenceNames(const SWMMModelLayer *layer);
 
     /*! WORKER-safe — open \p spec.filePath read-only with its own GDAL
      *  handle, iterate features (honoring filter/selection), transform

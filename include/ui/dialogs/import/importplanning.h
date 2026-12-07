@@ -19,14 +19,19 @@
 #ifndef OPENSWMMVIS_UI_DIALOGS_IMPORT_IMPORTPLANNING_H
 #define OPENSWMMVIS_UI_DIALOGS_IMPORT_IMPORTPLANNING_H
 
+#include "core/polylinemeasure.h"
 #include "ui/dialogs/import/importmapping.h"
 #include "ui/dialogs/import/importplan.h"
 
 #include <QHash>
 #include <QPointF>
+#include <QSet>
 #include <QVariant>
 #include <QVariantMap>
 #include <QVector>
+
+#include <functional>
+#include <optional>
 
 namespace openswmmvis::import
 {
@@ -59,7 +64,25 @@ struct ModelSnapshot {
         QVector<QPointF> interior;
     };
     QHash<QString, LinkGeom> linkGeoms;
+    QHash<QString, double> nodeInverts; ///< node name → invert elevation (model units)
+    /// How the model measures link length (CRS kind and units, flow-unit system), for the
+    /// derived conduit length.
+    openswmmvis::geometry::LengthFrame lengthFrame;
+    /// DataObjectRef::Kind → names of the curves / time series of that kind in the project, so a
+    /// curve name from a column or a default can be checked before the import writes it.
+    QHash<int, QSet<QString>> refNames;
 };
+
+/*! The terrain settings the Add Node / Add Link tools use (SWMMVisProjectWindow). */
+struct TerrainParams {
+    double vertFactor = 1.0; ///< terrain value → model elevation units
+    double nodeOffset = 0.0; ///< added to the scaled terrain value for a node invert
+    double linkOffset = 0.0; ///< added to the scaled terrain value for a link end invert
+    QString terrainName;     ///< display name for the preview messages
+};
+
+/*! Terrain value at a model-CRS point, or nullopt off the raster / on nodata. */
+using TerrainSampler = std::function<std::optional<double>(const QPointF &)>;
 
 /*! Coerce \p raw to the declared type of \p attr.
  *  - Double/Int: accepts numerics and numeric strings (C then current
@@ -100,15 +123,26 @@ struct ModelSnapshot {
  * @note Name and geometry/attribute coercion validated BEFORE conflicts, so even Skip-existing can
  *   error on bad incoming data. Duplicate guard reserves only prior successful Create/Update/Skip
  *   names, case-sensitive; failed row does not reserve. Raw blank/null source attribute falls back
- *   default; omitted/null leaves engine defaults. Heat values additionally range checked, other
+ *   default (Create only); omitted/null leaves engine defaults. Heat values additionally range checked, other
  *   numeric ranges deferred. Existing type mismatch Update retains only invertElev/tag for nodes,
  *   tag for links, never converts type. updateAttributes=false clears attrs; updateGeometry detects
  *   coordinate 1e-6 component epsilon/interior-vertices only. Rain-gage position update remains
  *   unsupported in planner; links never rewire endpoints. No attr equality comparison, nonempty
  *   mapped attrs still plan Update.
+ * @note Attribute values. Every item coerces its non-blank mapped cells (so bad source data fails
+ *   even a Skip). A Create then fills each remaining row: the derived value when the binding's
+ *   derive flag is set (conduit length from the from-node position, interior vertices and
+ *   to-node position, measured in snapshot.lengthFrame; terrain rows are listed in terrainKeys and
+ *   keep the default until applyTerrainDerivations), else the default value, else nothing (the
+ *   object's creation default). An Update writes mapped cells only, plus a derived conduit length
+ *   when updateGeometry changes the polyline. Rows whose whenKey condition does not hold are
+ *   dropped. On a Create, a required row that applies and has no value is an Error, except a curve
+ *   or series reference, which only warns (the property grid can assign it later) — a pump with
+ *   no curve is the ideal pump. A reference that names no object of its kind in
+ *   snapshot.refNames is an Error ("*" is the ideal pump).
  * @note New link endpoints resolve column exact name FIRST, then closest existing/pending node
  *   within squared tolerance, then auto-create junction at original endpoint. Constant endpoint
- *   binding defaults ignored. Negative tolerance squares to positive, ties depend QHash iteration.
+ *   binding defaults ignored. Negative tolerance squares to positive, ties go to the smaller name.
  *   Auto names prefix+counter avoid node/pending/successful-source names, not gage/link namespaces.
  *   Pending auto nodes reused by later features; failure/equal endpoints removes auto nodes created
  *   for that row, counter not rewound. Caller must execute snapshot-compatible plan or regenerate
@@ -117,6 +151,24 @@ struct ModelSnapshot {
 [[nodiscard]] ImportPlan buildImportPlan(const ImportMapping &mapping,
                                          const ModelSnapshot &snapshot,
                                          const QVector<SourceFeature> &features);
+
+/*! Fill the terrain-derived values of a plan, with the Add Node / Add Link tools' formulas:
+ *  node invert = z × vertFactor + nodeOffset; node max depth = max(0, z × vertFactor − invert);
+ *  link end offset = max(0, z × vertFactor + linkOffset − end node invert), z sampled at the end
+ *  node's position. Junctions the plan auto-creates at link ends get the node invert and max
+ *  depth too (autoNodeInverts / autoNodeMaxDepths) whenever a sampler is given.
+ * @param[in,out] plan Plan from buildImportPlan; only Create items change.
+ * @param[in] kind The mapping's target kind the plan was built for.
+ * @param[in] snapshot Same snapshot the plan was built from: end node positions and inverts.
+ * @param[in] sample Terrain sampler, or an empty function when the project has no terrain.
+ * @param[in] params Vertical factor and offsets.
+ * @note Where the terrain gives no value (no terrain, off the raster, nodata) the row keeps its
+ *   default value, or the creation default when it has none, and the item says so. A max depth
+ *   derived from a mapped or default invert uses that invert. Pure apart from \p plan; calls
+ *   \p sample on the calling thread.
+ */
+void applyTerrainDerivations(ImportPlan &plan, TargetKind kind, const ModelSnapshot &snapshot,
+                             const TerrainSampler &sample, const TerrainParams &params);
 
 } // namespace openswmmvis::import
 

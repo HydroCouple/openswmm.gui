@@ -27,6 +27,7 @@
 #include <QCoreApplication>
 #include <QMetaType>
 #include <QString>
+#include <QVariantMap>
 #include <QVector>
 
 namespace openswmmvis::import
@@ -54,14 +55,48 @@ struct EnumChoice {
     int code;      ///< engine integer written through the adapter
 };
 
+/// DataObjectRef::Kind values (ui/properties/dataobjectref.h) of the reference rows, kept literal
+/// so the registry and planner build without widget headers.
+inline constexpr int kRefTidalCurve = 0;
+inline constexpr int kRefTimeSeries = 2;
+inline constexpr int kRefStorageCurve = 7;
+inline constexpr int kRefPumpCurve = 16;
+inline constexpr int kRefRatingCurve = 17;
+
+/*! A value the planner (or the GUI-thread terrain pass) can compute for a row that has no
+ *  source column, or whose cell is empty, when the binding asks for it (AttributeBinding::derive).
+ */
+enum class Derivation {
+    None,
+    GeometryLength,  ///< conduit length: the created link's polyline, in model length units
+    TerrainInvert,   ///< node invert = terrain z × vertical factor + node offset
+    TerrainMaxDepth, ///< node max depth = max(0, terrain z × vertical factor − invert)
+    TerrainOffsetUp, ///< link offset = max(0, z × factor + link offset − from-node invert)
+    TerrainOffsetDn, ///< link offset = max(0, z × factor + link offset − to-node invert)
+};
+
 /*! One mappable attribute of a target kind. */
 struct TargetAttribute {
     QString key;                              ///< stable id, e.g. "invertElev"
     QString label;                            ///< translated display label
     QMetaType::Type type = QMetaType::Double; ///< Double / QString / Int
-    bool required = false;                    ///< must be mapped for import
-    QString adapterProperty;                  ///< Q_PROPERTY name; empty = ctor-consumed
-    QVector<EnumChoice> enumChoices;          ///< non-empty ⇒ enum-typed (type == Int)
+    bool required = false; ///< a created object needs a value (when the row applies)
+    QString adapterProperty;         ///< Q_PROPERTY name; empty = ctor-consumed
+    QVector<EnumChoice> enumChoices; ///< non-empty ⇒ enum-typed (type == Int)
+    /// Attribute Table setter tag of the matching column ("node_invert_elev", …): the
+    /// ColumnSpec that drives the property grid's editor, range, decimals and unit.
+    QString setterTag;
+    Derivation derive = Derivation::None; ///< value the import can compute for the row
+    /// DataObjectRef::Kind of a curve / time-series name row (the value is the object's name);
+    /// -1 for other rows. Stored as int so the registry stays free of widget headers.
+    int refKind = -1;
+    /// The row applies only when the row \c whenKey of the same object holds one of
+    /// \c whenCodes (for example the tidal curve when the outfall type is TIDAL). An empty
+    /// whenKey applies always. A row that does not apply is neither written nor required, which
+    /// also keeps a write from changing the controlling value (a fixed stage turns an outfall
+    /// FIXED).
+    QString whenKey;
+    QVector<int> whenCodes;
 };
 
 class ImportTargetRegistry
@@ -145,6 +180,24 @@ public:
      *   absent; label/type defaults are not proof of lookup success. No source query/write.
      */
     [[nodiscard]] static TargetAttribute attribute(TargetKind kind, const QString &key);
+
+    /*! Whether \p attr applies to an object whose resolved values are \p values.
+     * @param[in] attr Row with an optional whenKey/whenCodes condition.
+     * @param[in] values Target key → coerced value of the same object (enum rows hold codes).
+     * @return True when attr.whenKey is empty or values has no value for it (an Update that leaves
+     *   the controlling row alone: the object's engine value decides); otherwise whether that value
+     *   is one of attr.whenCodes. Pure.
+     */
+    [[nodiscard]] static bool applies(const TargetAttribute &attr, const QVariantMap &values);
+
+    /*! True for the terrain derivations, which need a raster and run on the GUI thread.
+     * @param[in] d Derivation of a row.
+     */
+    [[nodiscard]] static bool isTerrainDerivation(Derivation d)
+    {
+        return d == Derivation::TerrainInvert || d == Derivation::TerrainMaxDepth ||
+               d == Derivation::TerrainOffsetUp || d == Derivation::TerrainOffsetDn;
+    }
 };
 
 } // namespace openswmmvis::import

@@ -16,7 +16,11 @@
 #include "map/mapcanvas.h"
 #include "swmmvisprojectwindow.h"
 #include "ui/dialogs/dialoglayoutpersistence.h"
+#include "core/preferencesmanager.h"
+#include "core/unitsystem.h"
+#include "layers/gisrasterlayer.h"
 #include "ui/dialogs/import/featurelayerimporter.h"
+#include "ui/dialogs/import/importdefaults.h"
 #include "ui/dialogs/import/importmappingmodel.h"
 #include "ui/dialogs/import/importplanning.h"
 #include "ui/dialogs/import/importpreviewmodel.h"
@@ -66,6 +70,19 @@ ImportFeatureLayerDialog::ImportFeatureLayerDialog(SWMMVisProjectWindow *project
 
     m_mappingModel = new ImportMappingModel(this);
     m_previewModel = new ImportPreviewModel(this);
+
+    // Rows start from Preferences → Object Defaults, derived values and the first curve or
+    // series of each kind; read when a kind or layer is chosen, so they follow the project.
+    m_mappingModel->setPrefillProvider([this](TargetKind kind) {
+        const bool si = UnitSystem::instance()->isSI();
+        QHash<int, QString> first;
+        const QHash<int, QStringList> refs = FeatureLayerImporter::referenceNames(m_modelLayer);
+        for (auto it = refs.constBegin(); it != refs.constEnd(); ++it)
+            if (!it.value().isEmpty())
+                first.insert(it.key(), it.value().first());
+        return prefilledBindings(kind, PreferencesManager::instance()->objectDefaults(si), si,
+                                 m_projectWindow && m_projectWindow->activeTerrain(), first);
+    });
 
     buildUi();
 
@@ -460,6 +477,8 @@ void ImportFeatureLayerDialog::onPreview()
 
     m_previewWatcher.setFuture(QtConcurrent::run([spec, snapshot, mapping]() -> PreviewResult {
         PreviewResult r;
+        r.kind = mapping.kind;
+        r.snapshot = snapshot;
         const QVector<SourceFeature> features =
             FeatureLayerImporter::readSourceFeatures(spec, &r.error);
         if (!r.error.isEmpty())
@@ -484,7 +503,27 @@ void ImportFeatureLayerDialog::onPreviewFinished()
         return;
     }
 
-    m_previewModel->setPlan(r.plan, /*resultMode*/ false);
+    // Terrain values are sampled here, on the GUI thread that owns the raster layer, with the
+    // vertical factor and offsets the Add Node / Add Link tools use.
+    ImportPlan plan = r.plan;
+    TerrainSampler sampler;
+    TerrainParams params;
+    GISRasterLayer *terrain = m_projectWindow ? m_projectWindow->activeTerrain() : nullptr;
+    if (terrain && m_modelLayer) {
+        const SpatialReferenceSystem *srs = m_modelLayer->srs();
+        sampler = [terrain, srs](const QPointF &p) -> std::optional<double> {
+            bool ok = false;
+            const double z = terrain->valueAt(p.x(), p.y(), srs, 1, &ok);
+            return ok ? std::optional<double>(z) : std::nullopt;
+        };
+        params.vertFactor = m_projectWindow->terrainVertFactor();
+        params.nodeOffset = m_projectWindow->terrainNodeOffset();
+        params.linkOffset = m_projectWindow->terrainLinkOffset();
+        params.terrainName = terrain->name();
+    }
+    applyTerrainDerivations(plan, r.kind, r.snapshot, sampler, params);
+
+    m_previewModel->setPlan(plan, /*resultMode*/ false);
     m_summaryLabel->setText(r.featureCount == 0 ? tr("The source layer yielded no features "
                                                      "(check filter / selection).")
                                                 : m_previewModel->summaryText());

@@ -240,7 +240,8 @@ private slots:
               QStringLiteral("maxFlow"),    QStringLiteral("lossInlet"),
               QStringLiteral("lossOutlet"), QStringLiteral("lossAvg"),
               QStringLiteral("seepRate"),   QStringLiteral("barrels"),
-              QStringLiteral("flapGate"),   QStringLiteral("geom1"),
+              QStringLiteral("flapGate"),   QStringLiteral("xsectShape"),
+              QStringLiteral("geom1"),
               QStringLiteral("geom2"),      QStringLiteral("geom3"),
               QStringLiteral("geom4"),      QStringLiteral("tag")}},
         };

@@ -22,8 +22,25 @@
 
 typedef void *SWMM_Engine;
 
+class QString;
+
 namespace ObjectDefaultsApplier
 {
+//! Keyword → engine code of the saved Object Defaults (PreferencesManager::ObjectDefaults), as
+//! the apply functions write them. Exact uppercase comparison; an unknown or empty keyword gives
+//! the fallback named last. Also used by the feature-layer import to pre-fill its rows.
+//! @{
+int outfallTypeCode(const QString &kw);  ///< NORMAL 1, FIXED 2, else FREE 0
+int dividerTypeCode(const QString &kw);  ///< CUTOFF 0, TABULAR 2, WEIR 3, else OVERFLOW 1
+int xsectShapeCode(const QString &kw);   ///< RECT_OPEN 3, RECT_CLOSED 2, TRIANGULAR 5,
+                                         ///< TRAPEZOIDAL 4, else CIRCULAR 0
+int orificeTypeCode(const QString &kw);  ///< BOTTOM 1, else SIDE 0
+int weirTypeCode(const QString &kw);     ///< SIDEFLOW 1, VNOTCH 2, TRAPEZOIDAL 3, ROADWAY 4,
+                                         ///< else TRANSVERSE 0
+int outletRatingCode(const QString &kw); ///< FUNCTIONAL_HEAD 0, TABULAR_HEAD 2, TABULAR_DEPTH 3,
+                                         ///< else FUNCTIONAL_DEPTH 1
+//! @}
+
 //! Junction / outfall / storage / divider defaults per nodeType
 //! (SWMM_NodeType codes 0-3).
 /**

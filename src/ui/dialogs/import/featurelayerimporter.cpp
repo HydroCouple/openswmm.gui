@@ -30,8 +30,10 @@
 #include <QDateTime>
 #include <QElapsedTimer>
 #include <QHash>
+#include <QSet>
 
 #include <algorithm>
+#include <cmath>
 #include <memory>
 #include <optional>
 
@@ -101,6 +103,9 @@ ModelSnapshot FeatureLayerImporter::captureModelSnapshot() const
         swmm_node_get_type(eng, i, &type);
         snap.nodes.insert(name, QPointF(x, y));
         snap.nodeTypes.insert(name, type);
+        double invert = 0.0;
+        swmm_node_get_invert_elev(eng, i, &invert);
+        snap.nodeInverts.insert(name, invert);
     }
 
     const int nGages = swmm_gage_count(eng);
@@ -139,7 +144,27 @@ ModelSnapshot FeatureLayerImporter::captureModelSnapshot() const
             geom.interior = poly.mid(1, poly.size() - 2);
         snap.linkGeoms.insert(name, geom);
     }
+
+    snap.lengthFrame = m_target->lengthFrame();
+    const QHash<int, QStringList> refs = referenceNames(m_target);
+    for (auto it = refs.constBegin(); it != refs.constEnd(); ++it)
+        snap.refNames.insert(it.key(), QSet<QString>(it.value().begin(), it.value().end()));
     return snap;
+}
+
+QHash<int, QStringList> FeatureLayerImporter::referenceNames(const SWMMModelLayer *layer)
+{
+    QHash<int, QStringList> names;
+    if (!layer)
+        return names;
+    // The picker's table-type filters (DataObjectPickerEditor): TIDAL 6, STORAGE 1,
+    // PUMP1..5 7-11, RATING 3, TIMESERIES 0.
+    names.insert(kRefTidalCurve, layer->tableIdsOfType(6));
+    names.insert(kRefStorageCurve, layer->tableIdsOfType(1));
+    names.insert(kRefPumpCurve, layer->tableIdsOfTypes({7, 8, 9, 10, 11}));
+    names.insert(kRefRatingCurve, layer->tableIdsOfType(3));
+    names.insert(kRefTimeSeries, layer->tableIdsOfType(0));
+    return names;
 }
 
 // ===========================================================================
@@ -377,31 +402,6 @@ bool engineHas(SWMM_Engine eng, quint8 kindBit, const QString &name)
     return swmm_node_index(eng, id.constData()) >= 0;
 }
 
-/*! Read the current values of \p keys through a fresh adapter (used to
- *  capture undo state — engine defaults after a create, prior values
- *  before an update).
- * @param[in] layer Borrowed current SWMM source used by command factory.
- * @param[in] kind Layer kind BIT mask Node/Link/Gage, not TargetKind enum.
- * @param[in] name Exact existing object name, passed to adapter factory.
- * @param[in] keys Property-name map, VALUES ignored; keys determine QObject property reads.
- * @return Property snapshot map, invalid values for missing properties; empty if adapter factory
- *   fails (or keys empty). Fresh unparented adapter deleted before return; no source ownership or
- *   explicit engine mutation, getters may query current engine. Caller handles lifecycle/state
- *   failures.
- */
-QVariantMap readAdapterValues(SWMMModelLayer *layer, quint8 kind, const QString &name,
-                              const QVariantMap &keys)
-{
-    QVariantMap old;
-    QObject *adapter = SetAdapterPropertiesCommand::createAdapter(layer, kind, name);
-    if (!adapter)
-        return old;
-    for (auto it = keys.constBegin(); it != keys.constEnd(); ++it)
-        old.insert(it.key(), adapter->property(it.key().toUtf8().constData()));
-    delete adapter;
-    return old;
-}
-
 } // namespace
 
 ImportPlan FeatureLayerImporter::execute(const ImportPlan &plan,
@@ -471,16 +471,26 @@ ImportPlan FeatureLayerImporter::execute(const ImportPlan &plan,
 
         if (item.action == PlannedItem::Action::Create) {
             // Auto-created endpoint junctions first (links only).
+            // Terrain values from the preview's terrain pass, when it found any.
             for (int n = 0; n < item.autoNodeNames.size(); ++n) {
                 const QString &nodeName = item.autoNodeNames.at(n);
+                const double invert = n < item.autoNodeInverts.size() ? item.autoNodeInverts[n]
+                                                                      : 0.0;
                 (new AddNodeCommand(m_target, nodeName, /*Junction*/ 0, item.autoNodePos.at(n).x(),
-                                    item.autoNodePos.at(n).y(), m_canvas, 0.0, batch))
+                                    item.autoNodePos.at(n).y(), m_canvas,
+                                    std::isfinite(invert) ? invert : 0.0, batch))
                     ->redo();
                 if (!engineHas(eng, SWMMModelLayer::kKindNode, nodeName)) {
                     item.action = PlannedItem::Action::Error;
                     item.messages << tr("engine rejected junction \"%1\"").arg(nodeName);
                     break;
                 }
+                if (n < item.autoNodeMaxDepths.size() && std::isfinite(item.autoNodeMaxDepths[n]))
+                    (new SetAdapterPropertiesCommand(
+                         m_target, SWMMModelLayer::kKindNode, nodeName,
+                         {{QStringLiteral("maxDepth"), item.autoNodeMaxDepths[n]}}, {}, m_canvas,
+                         batch))
+                        ->redo();
             }
             if (item.action == PlannedItem::Action::Error) {
                 if (!keepGoing)
@@ -520,7 +530,8 @@ ImportPlan FeatureLayerImporter::execute(const ImportPlan &plan,
             const QVariantMap newVals = adapterValues(propertyByKey, item.attributeValues);
             if (!newVals.isEmpty()) {
                 const QVariantMap oldVals =
-                    readAdapterValues(m_target, kindBit, item.name, newVals);
+                    SetAdapterPropertiesCommand::readValues(m_target, kindBit, item.name,
+                                                            newVals);
                 if (oldVals.isEmpty()) {
                     item.action = PlannedItem::Action::Error;
                     item.messages << tr("\"%1\" no longer exists").arg(item.name);

@@ -15,16 +15,22 @@
  * @license   GPL-3.0-or-later
  */
 
+#include "core/preferencesmanager.h"
+#include "core/unitsystem.h"
 #include "layers/swmmmodellayer.h"
+#include "map/importcommands.h"
 #include "map/mapcanvas.h"
+#include "map/mapundostack.h"
 #include "project/openswmmvisworkspace.h"
 #include "swmmvisprojectwindow.h"
 #include "ui/dialogs/import/featurelayerimporter.h"
+#include "ui/dialogs/import/importdefaults.h"
 #include "ui/dialogs/import/importplanning.h"
 
 #include <openswmm/engine/openswmm_engine.h>
 #include <openswmm/engine/openswmm_links.h>
 #include <openswmm/engine/openswmm_nodes.h>
+#include <openswmm/engine/openswmm_tables.h>
 
 #include <gdal_priv.h>
 #include <ogrsf_frmts.h>
@@ -142,6 +148,20 @@ bool writeSource(const QString &path, int n)
     return ds->CommitTransaction() == OGRERR_NONE;
 }
 
+/** @brief The mapping the dialog starts from for \p kind: Preferences → Object Defaults and
+ *  derived values (no terrain), as ImportFeatureLayerDialog pre-fills it.
+ * @param[in] kind Target kind.
+ * @return Mapping holding only the pre-filled bindings. */
+ImportMapping startMapping(TargetKind kind)
+{
+    ImportMapping m;
+    m.kind = kind;
+    const bool si = UnitSystem::instance()->isSI();
+    m.bindings =
+        prefilledBindings(kind, PreferencesManager::instance()->objectDefaults(si), si, false, {});
+    return m;
+}
+
 } // namespace
 
 class TestImportFeatureLayer : public QObject
@@ -194,14 +214,12 @@ private slots:
             return true;
         };
 
-        ImportMapping junctions;
-        junctions.kind = TargetKind::Junction;
+        ImportMapping junctions = startMapping(TargetKind::Junction);
         junctions.ensureBinding(QStringLiteral("name")).sourceField = QStringLiteral("ID");
         junctions.ensureBinding(QStringLiteral("invertElev")).sourceField =
             QStringLiteral("INVERT");
 
-        ImportMapping conduits;
-        conduits.kind = TargetKind::Conduit;
+        ImportMapping conduits = startMapping(TargetKind::Conduit);
         conduits.ensureBinding(QStringLiteral("name")).sourceField = QStringLiteral("ID");
         conduits.ensureBinding(QStringLiteral("roughness")).sourceField = QStringLiteral("ROUGH");
         conduits.endpointsSnap = true;
@@ -256,6 +274,22 @@ private slots:
         QCOMPARE(QString::fromUtf8(swmm_node_id(eng, from)), QStringLiteral("IMPJ0"));
         QCOMPARE(QString::fromUtf8(swmm_node_id(eng, to)), QStringLiteral("IMPJ1"));
 
+        // Derived length = the model's own measure of the drawn polyline; mapped roughness.
+        double length = 0.0, roughness = 0.0;
+        QCOMPARE(swmm_link_get_length(eng, c0, &length), 0);
+        QCOMPARE(swmm_link_get_roughness(eng, c0, &roughness), 0);
+        const QVector<QPointF> drawn = {gridPoint(0), (gridPoint(0) + gridPoint(1)) / 2.0 +
+                                                          QPointF(0.0, 1.0),
+                                        gridPoint(1)};
+        QVERIFY(length > 10.0);
+        QCOMPARE(length, model->polylineLengthInModelUnits(drawn));
+        QCOMPARE(roughness, 0.015);
+        // Required max depth from Preferences → Object Defaults.
+        double maxDepth = -1.0;
+        QCOMPARE(swmm_node_get_max_depth(eng, from, &maxDepth), 0);
+        const bool si = UnitSystem::instance()->isSI();
+        QCOMPARE(maxDepth, PreferencesManager::instance()->objectDefaults(si).junctionMaxDepth);
+
         t.start();
         canvas->undoStack()->undo();
         canvas->undoStack()->undo();
@@ -273,6 +307,73 @@ private slots:
         QCOMPARE(swmm_link_count(eng), links0 + m_n - 1);
         QCOMPARE(model->nodeIndex(QStringLiteral("IMPJ%1").arg(m_n - 1)) >= 0, true);
         QCOMPARE(model->linkIndex(QStringLiteral("IMPC%1").arg(m_n - 2)) >= 0, true);
+    }
+
+    /** @brief The import's attribute command writes references by name, keeps a cross-section's
+     *  geometry when it changes the shape, keeps a weir's shape in step with its type, and undoes
+     *  all of it. */
+    void adapterWritesFollowRowSemantics()
+    {
+        SWMMModelLayer *model = m_window->modelLayer();
+        MapCanvas *canvas = m_window->canvas();
+        QVERIFY(model && canvas && canvas->undoStack());
+        SWMM_Engine eng = model->engine();
+        QUndoStack *stack = canvas->undoStack();
+        const auto push = [&](quint8 kind, const QString &name, const QVariantMap &values) {
+            stack->push(new SetAdapterPropertiesCommand(
+                model, kind, name, values,
+                SetAdapterPropertiesCommand::readValues(model, kind, name, values), canvas));
+        };
+
+        // Outfall O1: a stage time series named by a string, then the TIMESERIES type; the map's
+        // key order ("outfallTimeseries" < "outfallType") is not the write order that matters.
+        const int o1 = swmm_node_index(eng, "O1");
+        QVERIFY(o1 >= 0);
+        push(SWMMModelLayer::kKindNode, QStringLiteral("O1"),
+             {{QStringLiteral("outfallType"), 4},
+              {QStringLiteral("outfallTimeseries"), QStringLiteral("TS1")}});
+        int type = -1, series = -1;
+        QCOMPARE(swmm_node_get_outfall_type(eng, o1, &type), 0);
+        QCOMPARE(swmm_node_get_outfall_timeseries(eng, o1, &series), 0);
+        QCOMPARE(type, 4);
+        QCOMPARE(series, swmm_table_index(eng, "TS1"));
+        stack->undo();
+        QCOMPARE(swmm_node_get_outfall_type(eng, o1, &type), 0);
+        QCOMPARE(type, 0); // FREE again
+
+        // Conduit C1: shape RECT_CLOSED with its two dimensions.
+        const int c1 = swmm_link_index(eng, "C1");
+        QVERIFY(c1 >= 0);
+        push(SWMMModelLayer::kKindLink, QStringLiteral("C1"),
+             {{QStringLiteral("geom1"), 3.0},
+              {QStringLiteral("geom2"), 4.0},
+              {QStringLiteral("xsectShape"), 2}});
+        int shape = -1;
+        double g1 = 0.0, g2 = 0.0;
+        QCOMPARE(swmm_link_get_xsect(eng, c1, &shape, &g1, &g2, nullptr, nullptr), 0);
+        QCOMPARE(shape, 2);
+        QCOMPARE(g1, 3.0);
+        QCOMPARE(g2, 4.0);
+        stack->undo();
+        QCOMPARE(swmm_link_get_xsect(eng, c1, &shape, &g1, nullptr, nullptr, nullptr), 0);
+        QCOMPARE(shape, 0);
+        QCOMPARE(g1, 1.0);
+
+        // A V-notch weir takes the triangular shape, as the Attribute Table sets it.
+        stack->push(new AddLinkCommand(model, QStringLiteral("W_IMPORT"), /*Weir*/ 3,
+                                       QStringLiteral("J1"), QStringLiteral("O1"), {}, canvas));
+        const int w = swmm_link_index(eng, "W_IMPORT");
+        QVERIFY(w >= 0);
+        push(SWMMModelLayer::kKindLink, QStringLiteral("W_IMPORT"), {{QStringLiteral("weirType"), 2}});
+        QCOMPARE(swmm_link_get_weir_type(eng, w, &type), 0);
+        QCOMPARE(type, 2);
+        QCOMPARE(swmm_link_get_xsect(eng, w, &shape, nullptr, nullptr, nullptr, nullptr), 0);
+        QCOMPARE(shape, 5); // TRIANGULAR
+        stack->undo();
+        QCOMPARE(swmm_link_get_xsect(eng, w, &shape, nullptr, nullptr, nullptr, nullptr), 0);
+        QCOMPARE(shape, 3); // RECT_OPEN, the TRANSVERSE weir's shape
+        stack->undo();
+        QVERIFY(swmm_link_index(eng, "W_IMPORT") < 0);
     }
 
 private:

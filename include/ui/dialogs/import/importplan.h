@@ -38,7 +38,13 @@ struct PlannedItem {
     QVector<QPointF> interiorVertices; ///< link kinds
     QVector<QPointF> autoNodePos;      ///< junctions to create first
     QStringList autoNodeNames;         ///< parallel to autoNodePos
-    QVariantMap attributeValues;       ///< targetKey → coerced value
+    /// Parallel to autoNodePos: invert elevation and max depth from the terrain pass (model
+    /// units); NaN (or a shorter vector) leaves the junction's creation default.
+    QVector<double> autoNodeInverts, autoNodeMaxDepths;
+    QVariantMap attributeValues; ///< targetKey → coerced value
+    /// Create only: rows that take their value from the terrain. attributeValues holds the
+    /// row's default value (if any) until applyTerrainDerivations replaces it.
+    QStringList terrainKeys;
 
     // Update-only extras ----------------------------------------------
     bool geometryDiffers = false; ///< incoming geometry ≠ existing

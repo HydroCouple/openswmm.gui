@@ -27,6 +27,8 @@
 #include <QStringList>
 #include <QStyledItemDelegate>
 
+#include <functional>
+
 namespace openswmmvis::import
 {
 
@@ -45,6 +47,15 @@ public:
      */
     explicit ImportMappingModel(QObject *parent = nullptr);
 
+    /*! Supplies the bindings a kind starts from (prefilledBindings with the project's object
+     *  defaults, terrain and curves). Unset, rows start unbound. */
+    using PrefillProvider = std::function<QVector<AttributeBinding>(TargetKind)>;
+
+    /*! Set the provider used by reset() and applyBindings(); takes effect at the next call.
+     * @param[in] provider Copied; may be empty.
+     */
+    void setPrefillProvider(PrefillProvider provider) { m_prefill = std::move(provider); }
+
     /*! Rebuild rows for \p kind, preserving bindings whose target keys
      *  survive the kind switch, and re-list \p sourceFields in the
      *  combo delegate.
@@ -52,10 +63,12 @@ public:
      *   metadata.
      * @param[in] sourceFields Copied raw field-name list in delegate order, exact membership used
      *   to keep source bindings.
-     * @note Reset rows, preserve FIRST old binding for surviving exact target key, clearing
-     *   sourceField if absent exact-case new list, retaining its default. New attributes unbound,
-     *   disappeared keys discarded, nonbinding options preserved. End reset then mappingEdited
-     *   always; no autoMatch, default conversion/source validation or engine write.
+     * @note Each row starts from the prefill provider's binding for it (or unbound). An old
+     *   binding with the same target key then wins: the whole binding when the kind is
+     *   unchanged (a new source layer), only its source field when the kind changed (defaults
+     *   differ between kinds). A source field absent from the new list is cleared. Nonbinding
+     *   options preserved. End reset then mappingEdited always; no autoMatch, default
+     *   conversion/source validation or engine write.
      */
     void reset(TargetKind kind, const QStringList &sourceFields);
 
@@ -66,10 +79,11 @@ public:
      *   each existing target, unknown keys ignored.
      * @param[out] droppedOut Optional list APPENDED with absent nonempty source-field names, not
      *   cleared/deduplicated.
-     * @note Reset table, clear every current binding then copy matching default and exact-present
-     *   source field. Missing source field cleared but default retained; mapped target
-     *   rows/specs/options not replaced. Always mappingEdited after reset, no coercion/source write
-     *   or validation gate.
+     * @note Reset table; each row takes the matching preset binding (default, derive flag and
+     *   exact-present source field), or the prefill provider's binding when the preset has none
+     *   for it. Missing source field cleared but default retained; mapped target rows/specs/options
+     *   not replaced. Always mappingEdited after reset, no coercion/source write or validation
+     *   gate.
      */
     void applyBindings(const QVector<AttributeBinding> &bindings,
                        QStringList *droppedOut = nullptr);
@@ -79,8 +93,9 @@ public:
      *  number of rows matched.
      * @return Count of rows newly assigned a field, zero emits no mappingEdited.
      * @note For sourceField-empty rows (even ones with default), choose FIRST source field matching
-     *   key/translated label case-insensitively; name also accepts id. No trim/punctuation
-     *   normalization or exact-case priority pass. Preserve default, emit per-source-cell
+     *   key/translated label, comparing letters and digits only, case-insensitively (a GIS
+     *   export's "Cross_section_Shape" matches "Cross-Section Shape"); name also accepts id. No
+     *   exact-case priority pass. Preserve default, emit per-source-cell
      *   dataChanged then one mappingEdited if any, no source mutation.
      */
     int autoMatch();
@@ -115,7 +130,11 @@ public:
      *  human-readable reason (drives the dialog's inline error label +
      *  Preview/Import enablement).
      * @return First required mapping error, enforcing name source-column (constant forbidden), then
-     *   fields-only link endpoints requirement. Empty when these MAPPING checks pass, not proof
+     *   every required row bound (column, derived or default), then fields-only link endpoints
+     *   requirement. A conditional row counts only when its condition holds for the default of
+     *   its controlling row; when that row is mapped to a column the planner checks each feature.
+     *   Curve / series rows are not enforced: the planner warns per object instead, since a
+     *   project may have no curve to pick yet. Empty when these MAPPING checks pass, not proof
      *   source values/geometry/names/default coercion/snap strategy can succeed. All endpoint
      *   strategies disabled can pass and later planner errors. No mutation.
      */
@@ -181,9 +200,16 @@ signals:
     void mappingEdited();
 
 private:
+    /**
+     * @param[in] kind Kind whose prefilled bindings are wanted.
+     * @return The provider's bindings, or empty without a provider.
+     */
+    [[nodiscard]] QVector<AttributeBinding> prefill(TargetKind kind) const;
+
     ImportMapping m_mapping;
     QVector<TargetAttribute> m_attributes;
     QStringList m_sourceFields;
+    PrefillProvider m_prefill;
 };
 
 /*! Combo-box delegate for the Source Column cells: field names plus a

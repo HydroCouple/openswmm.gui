@@ -33,13 +33,20 @@ struct AttributeBinding {
     QString targetKey;     ///< TargetAttribute::key
     QString sourceField;   ///< OGR field name; empty = unmapped
     QVariant defaultValue; ///< used when sourceField is empty or the cell is null
+    /// Compute the row's TargetAttribute::derive value (conduit length, terrain invert, …) when
+    /// sourceField is empty or the cell is null; defaultValue is the fallback when the value
+    /// cannot be computed (no terrain, nodata). Ignored for rows that derive nothing.
+    bool derive = false;
 
     /**
-     * @return Source field string NONEMPTY or default QVariant isValid, including whitespace-only
-     *   field name and valid null default. Does not verify column exists, default converts or value
-     *   is nonnull. Pure predicate, no mutation.
+     * @return Source field string NONEMPTY, derive set, or default QVariant isValid, including
+     *   whitespace-only field name and valid null default. Does not verify column exists, default
+     *   converts or value is nonnull. Pure predicate, no mutation.
      */
-    [[nodiscard]] bool isBound() const { return !sourceField.isEmpty() || defaultValue.isValid(); }
+    [[nodiscard]] bool isBound() const
+    {
+        return !sourceField.isEmpty() || derive || defaultValue.isValid();
+    }
 };
 
 /*! Everything the import needs besides the source layer itself. */
@@ -83,9 +90,9 @@ struct ImportMapping {
     /*! Serialize for presets. Field bindings are stored by source-field
      *  *name* so a preset survives re-application to a different layer
      *  with the same schema.
-     * @return New version 1 preset object with numeric kind, bound entries only,
-     *   endpoint/conflict/selected options. Source field names preserved raw, default via
-     *   QJsonValue conversion; non-JSON QVariant fidelity follows Qt. Unbound entries omitted,
+     * @return New version 2 preset object with numeric kind, bound entries only (field, default
+     *   and a "derive": true flag), endpoint/conflict/selected options. Source field names
+     *   preserved raw, default via QJsonValue conversion; non-JSON QVariant fidelity follows Qt. Unbound entries omitted,
      *   ordering/duplicates otherwise retained. No validation, file write or input mutation.
      */
     [[nodiscard]] QJsonObject toJson() const;
@@ -93,8 +100,10 @@ struct ImportMapping {
     /*! Tolerant parse — unknown keys ignored, missing keys defaulted.
      *  Returns std::nullopt (with \p errorOut set) only when the JSON
      *  is structurally unusable (no valid "kind").
-     * @param[in] j Borrowed preset JSON; version/unknown keys ignored, kind must be numeric and
-     *   toInt within Junction..Outlet.
+     * @param[in] j Borrowed preset JSON; unknown keys ignored, kind must be numeric and toInt
+     *   within Junction..Outlet. A preset older than version 2 (or without a version) predates
+     *   derived values: every derivable row of the kind that it leaves with neither field nor
+     *   default gets derive = true, appended when absent.
      * @param[out] errorOut Optional localized-independent error string set ONLY invalid/missing
      *   kind; not cleared on success.
      * @return Parsed value or nullopt for kind error. Missing/wrong-typed sections default per Qt

@@ -8,6 +8,7 @@
  */
 
 #include "ui/dialogs/import/importmappingmodel.h"
+#include "ui/dialogs/import/importplanning.h"
 
 #include <QComboBox>
 #include <QFont>
@@ -21,6 +22,21 @@ namespace openswmmvis::import
 
 ImportMappingModel::ImportMappingModel(QObject *parent) : QAbstractTableModel(parent) {}
 
+QVector<AttributeBinding> ImportMappingModel::prefill(TargetKind kind) const
+{
+    return m_prefill ? m_prefill(kind) : QVector<AttributeBinding>();
+}
+
+/*! The binding for \p key in \p bindings, or null. */
+static const AttributeBinding *findBinding(const QVector<AttributeBinding> &bindings,
+                                           const QString &key)
+{
+    for (const AttributeBinding &b : bindings)
+        if (b.targetKey == key)
+            return &b;
+    return nullptr;
+}
+
 void ImportMappingModel::reset(TargetKind kind, const QStringList &sourceFields)
 {
     beginResetModel();
@@ -28,6 +44,8 @@ void ImportMappingModel::reset(TargetKind kind, const QStringList &sourceFields)
     // Preserve bindings for keys shared between the old and new kind
     // (e.g. "name", "invertElev" when flipping Junction → Outfall).
     const QVector<AttributeBinding> old = m_mapping.bindings;
+    const bool sameKind = !m_attributes.isEmpty() && m_mapping.kind == kind;
+    const QVector<AttributeBinding> start = prefill(kind);
 
     m_mapping.kind = kind;
     m_mapping.bindings.clear();
@@ -37,13 +55,15 @@ void ImportMappingModel::reset(TargetKind kind, const QStringList &sourceFields)
     for (const TargetAttribute &ta : m_attributes) {
         AttributeBinding b;
         b.targetKey = ta.key;
-        for (const AttributeBinding &ob : old) {
-            if (ob.targetKey == ta.key) {
-                b = ob;
-                if (!b.sourceField.isEmpty() && !m_sourceFields.contains(b.sourceField))
-                    b.sourceField.clear(); // field gone with layer switch
-                break;
-            }
+        if (const AttributeBinding *p = findBinding(start, ta.key))
+            b = *p;
+        if (const AttributeBinding *ob = findBinding(old, ta.key)) {
+            if (sameKind)
+                b = *ob;
+            else
+                b.sourceField = ob->sourceField;
+            if (!b.sourceField.isEmpty() && !m_sourceFields.contains(b.sourceField))
+                b.sourceField.clear(); // field gone with layer switch
         }
         m_mapping.bindings.append(b);
     }
@@ -56,24 +76,34 @@ void ImportMappingModel::applyBindings(const QVector<AttributeBinding> &bindings
                                        QStringList *droppedOut)
 {
     beginResetModel();
+    const QVector<AttributeBinding> start = prefill(m_mapping.kind);
     for (AttributeBinding &row : m_mapping.bindings) {
+        const AttributeBinding *in = findBinding(bindings, row.targetKey);
+        const AttributeBinding *p = in ? nullptr : findBinding(start, row.targetKey);
         row.sourceField.clear();
-        row.defaultValue = QVariant();
-        for (const AttributeBinding &in : bindings) {
-            if (in.targetKey != row.targetKey)
-                continue;
-            row.defaultValue = in.defaultValue;
-            if (!in.sourceField.isEmpty()) {
-                if (m_sourceFields.contains(in.sourceField))
-                    row.sourceField = in.sourceField;
-                else if (droppedOut)
-                    *droppedOut << in.sourceField;
-            }
-            break;
+        row.defaultValue = in ? in->defaultValue : p ? p->defaultValue : QVariant();
+        row.derive = in ? in->derive : p ? p->derive : false;
+        if (in && !in->sourceField.isEmpty()) {
+            if (m_sourceFields.contains(in->sourceField))
+                row.sourceField = in->sourceField;
+            else if (droppedOut)
+                *droppedOut << in->sourceField;
         }
     }
     endResetModel();
     emit mappingEdited();
+}
+
+/*! \p s lowercased with everything but letters and digits removed, so "Cross_section_Shape"
+ *  (a GIS export's field) matches the label "Cross-Section Shape". */
+static QString matchKey(const QString &s)
+{
+    QString out;
+    out.reserve(s.size());
+    for (const QChar c : s)
+        if (c.isLetterOrNumber())
+            out.append(c.toLower());
+    return out;
 }
 
 int ImportMappingModel::autoMatch()
@@ -84,10 +114,11 @@ int ImportMappingModel::autoMatch()
         if (!b.sourceField.isEmpty())
             continue;
         const TargetAttribute &ta = m_attributes.at(r);
+        const QString key = matchKey(ta.key), label = matchKey(ta.label);
         for (const QString &f : m_sourceFields) {
+            const QString field = matchKey(f);
             const bool hit =
-                QString::compare(f, ta.key, Qt::CaseInsensitive) == 0 ||
-                QString::compare(f, ta.label, Qt::CaseInsensitive) == 0 ||
+                (!field.isEmpty() && (field == key || field == label)) ||
                 (ta.key == QLatin1String("name") &&
                  (QString::compare(f, QLatin1String("id"), Qt::CaseInsensitive) == 0 ||
                   QString::compare(f, QLatin1String("name"), Qt::CaseInsensitive) == 0));
@@ -107,10 +138,29 @@ int ImportMappingModel::autoMatch()
 
 QString ImportMappingModel::validationError() const
 {
+    // The values a condition is judged by: the coerced default of each row without a column.
+    QVariantMap defaults;
+    for (const TargetAttribute &ta : m_attributes) {
+        const AttributeBinding *b = m_mapping.binding(ta.key);
+        if (!b || !b->sourceField.isEmpty() || !b->defaultValue.isValid())
+            continue;
+        bool ok = true;
+        const QVariant v = coerceValue(b->defaultValue, ta, &ok);
+        if (ok && v.isValid())
+            defaults.insert(ta.key, v);
+    }
+
     for (int r = 0; r < m_attributes.size(); ++r) {
         const TargetAttribute &ta = m_attributes.at(r);
-        if (!ta.required)
+        if (!ta.required || ta.refKind >= 0)
             continue;
+        if (!ta.whenKey.isEmpty()) {
+            const AttributeBinding *control = m_mapping.binding(ta.whenKey);
+            if (control && !control->sourceField.isEmpty())
+                continue; // varies per feature: the planner checks each one
+            if (!ImportTargetRegistry::applies(ta, defaults))
+                continue;
+        }
         const AttributeBinding *b = m_mapping.binding(ta.key);
         // The unique identifier must come from a column (a constant
         // default would collide on every feature after the first).

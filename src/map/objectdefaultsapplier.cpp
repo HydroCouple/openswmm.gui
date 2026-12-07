@@ -48,6 +48,11 @@ OD activeDefaults()
     return PreferencesManager::instance()->objectDefaults(si);
 }
 
+} // anonymous
+
+namespace ObjectDefaultsApplier
+{
+
 //! Keyword → engine code maps. Unknown keywords fall back to the first
 //! (safest) entry so a hand-edited QSettings value cannot brick creation.
 /**
@@ -148,7 +153,7 @@ int outletRatingCode(const QString &kw)
     return 1; // FUNCTIONAL_DEPTH
 }
 
-} // anonymous
+} // namespace ObjectDefaultsApplier
 
 namespace ObjectDefaultsApplier
 {

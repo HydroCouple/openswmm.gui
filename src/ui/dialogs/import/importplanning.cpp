@@ -16,6 +16,7 @@
 #include <QPair>
 #include <QSet>
 
+#include <algorithm>
 #include <cmath>
 #include <limits>
 
@@ -99,25 +100,58 @@ bool toDoubleLenient(const QVariant &v, double *out)
     return ok;
 }
 
-/*! The raw (pre-coercion) value a binding yields for one feature:
- *  field cell when bound to a field and non-null, else the default,
- *  else null.
+/*! The mapped cell a binding yields for one feature, before coercion.
  * @param[in] b Optional borrowed binding, null invalid.
- * @param[in] attrs Exact-key source field map, missing/null/trimmed-empty QString uses default.
- * @return Source cell if nonnull/nonblank, otherwise default verbatim even invalid/null/blank.
- *   Field name matching exact, no type coercion/required test or mutation.
+ * @param[in] attrs Exact-key source field map.
+ * @return The cell of b's source field when it is valid, non-null and not blank text; otherwise an
+ *   invalid QVariant (no column, or a blank cell: the caller falls back). No coercion or mutation.
  */
-QVariant rawValueFor(const AttributeBinding *b, const QVariantMap &attrs)
+QVariant cellValue(const AttributeBinding *b, const QVariantMap &attrs)
 {
-    if (!b)
+    if (!b || b->sourceField.isEmpty())
         return {};
-    if (!b->sourceField.isEmpty()) {
-        const QVariant cell = attrs.value(b->sourceField);
-        if (cell.isValid() && !cell.isNull() &&
-            !(cell.typeId() == QMetaType::QString && cell.toString().trimmed().isEmpty()))
-            return cell;
+    const QVariant cell = attrs.value(b->sourceField);
+    if (cell.isValid() && !cell.isNull() &&
+        !(cell.typeId() == QMetaType::QString && cell.toString().trimmed().isEmpty()))
+        return cell;
+    return {};
+}
+
+/*! Coerce one raw value for a row and check it.
+ * @param[in] ta Target row: type, enum choices, heat range and reference kind.
+ * @param[in] raw Cell or default value.
+ * @param[in] snapshot Names of the project's curves and time series per reference kind.
+ * @param[out] out The coerced value, or invalid when raw gives none (null, or empty text).
+ * @param[out] err Reason when the value is rejected.
+ * @return False when raw does not coerce, a heat value is out of range, or a reference names no
+ *   object of its kind ("*" names the ideal pump).
+ */
+bool resolveValue(const TargetAttribute &ta, const QVariant &raw, const ModelSnapshot &snapshot,
+                  QVariant *out, QString *err)
+{
+    *out = QVariant();
+    bool ok = true;
+    const QVariant v = coerceValue(raw, ta, &ok, err);
+    if (!ok)
+        return false;
+    if (!v.isValid() || v.isNull() ||
+        (v.typeId() == QMetaType::QString && v.toString().isEmpty()))
+        return true;
+    const int heatAttr = OpenSWMMVis::heatPropertyIndex(ta.key);
+    if (heatAttr >= 0 && !OpenSWMMVis::heatPropertyValueValid(heatAttr, v.toDouble())) {
+        *err = trPlan("Heat property is outside its valid range: %1").arg(ta.label);
+        return false;
     }
-    return b->defaultValue;
+    if (ta.refKind >= 0) {
+        const QString name = v.toString();
+        const bool idealPump = ta.refKind == kRefPumpCurve && name == QLatin1String("*");
+        if (!idealPump && !snapshot.refNames.value(ta.refKind).contains(name)) {
+            *err = trPlan("no %1 named \"%2\" in the project").arg(ta.label, name);
+            return false;
+        }
+    }
+    *out = v;
+    return true;
 }
 
 /*! Common-to-all-node-kinds attribute keys — the safe subset applied
@@ -430,6 +464,47 @@ ImportPlan buildImportPlan(const ImportMapping &mapping, const ModelSnapshot &sn
         return r;
     };
 
+    // Defaults are the same for every feature: coerce them once. A default that does not coerce
+    // fails only the items that fall back to it.
+    QVariantMap defaultValues;
+    QHash<QString, QString> defaultErrors;
+    QString lengthKey; // the conduit length row when its binding derives it
+    for (const TargetAttribute &ta : attrs) {
+        if (ta.adapterProperty.isEmpty())
+            continue; // ctor-consumed
+        const AttributeBinding *b = mapping.binding(ta.key);
+        if (!b)
+            continue;
+        if (b->derive && ta.derive == Derivation::GeometryLength && linkKind)
+            lengthKey = ta.key;
+        if (!b->defaultValue.isValid() || b->defaultValue.isNull())
+            continue;
+        QVariant v;
+        QString err;
+        if (!resolveValue(ta, b->defaultValue, snapshot, &v, &err))
+            defaultErrors.insert(ta.key, err);
+        else if (v.isValid())
+            defaultValues.insert(ta.key, v);
+    }
+
+    // The link's drawn polyline runs from the from-node through the interior vertices to the
+    // to-node, which is what the model layer measures.
+    const auto linkLength = [&](const QString &from, const QVector<QPointF> &interior,
+                                const QString &to) {
+        QVector<QPointF> line;
+        line.reserve(interior.size() + 2);
+        line << nodePos(from) << interior << nodePos(to);
+        return openswmmvis::geometry::polylineLengthModelUnits(line, snapshot.lengthFrame);
+    };
+
+    // Drop the rows whose whenKey condition the object's values rule out.
+    const auto dropInapplicable = [&](QVariantMap &values) {
+        for (const TargetAttribute &ta : attrs)
+            if (!ta.whenKey.isEmpty() && values.contains(ta.key) &&
+                !ImportTargetRegistry::applies(ta, values))
+                values.remove(ta.key);
+    };
+
     for (const SourceFeature &f : features) {
         PlannedItem item;
         item.fid = f.fid;
@@ -480,38 +555,25 @@ ImportPlan buildImportPlan(const ImportMapping &mapping, const ModelSnapshot &sn
             item.interiorVertices = f.points.mid(1, f.points.size() - 2);
         }
 
-        // ---- mapped attributes (adapter-backed keys only) -------------
+        // ---- mapped cells (adapter-backed keys only) ------------------
+        // Every item coerces its non-blank cells, so bad source data fails even a Skip.
         bool attrError = false;
+        QVariantMap columnValues;
         for (const TargetAttribute &ta : attrs) {
             if (ta.adapterProperty.isEmpty())
                 continue; // ctor-consumed
-            const AttributeBinding *b = mapping.binding(ta.key);
-            if (!b || !b->isBound()) {
-                if (ta.required) {
-                    fail(trPlan("required attribute \"%1\" is not mapped").arg(ta.label));
-                    attrError = true;
-                    break;
-                }
+            const QVariant raw = cellValue(mapping.binding(ta.key), f.attrs);
+            if (!raw.isValid())
                 continue;
-            }
-            const QVariant raw = rawValueFor(b, f.attrs);
-            bool ok = true;
+            QVariant v;
             QString err;
-            const QVariant v = coerceValue(raw, ta, &ok, &err);
-            if (!ok) {
+            if (!resolveValue(ta, raw, snapshot, &v, &err)) {
                 fail(err);
                 attrError = true;
                 break;
             }
-            const int heatAttr = OpenSWMMVis::heatPropertyIndex(ta.key);
-            if (heatAttr >= 0 && v.isValid() && !v.isNull() &&
-                !OpenSWMMVis::heatPropertyValueValid(heatAttr, v.toDouble())) {
-                fail(trPlan("Heat property is outside its valid range: %1").arg(ta.label));
-                attrError = true;
-                break;
-            }
-            if (v.isValid() && !v.isNull())
-                item.attributeValues.insert(ta.key, v);
+            if (v.isValid())
+                columnValues.insert(ta.key, v);
         }
         if (attrError) {
             plan.items.append(item);
@@ -542,8 +604,9 @@ ImportPlan buildImportPlan(const ImportMapping &mapping, const ModelSnapshot &sn
                 continue;
             }
 
-            // Update path -----------------------------------------------
+            // Update path: mapped cells only, never defaults ------------
             item.action = PlannedItem::Action::Update;
+            item.attributeValues = columnValues;
 
             if (typeMismatch) {
                 item.messages << trPlan("type differs from existing object — only common "
@@ -578,6 +641,13 @@ ImportPlan buildImportPlan(const ImportMapping &mapping, const ModelSnapshot &sn
                 if (item.geometryDiffers)
                     item.messages << trPlan("geometry will be updated");
             }
+            if (!lengthKey.isEmpty() && item.geometryDiffers && !typeMismatch &&
+                mapping.updateAttributes && !item.attributeValues.contains(lengthKey)) {
+                const auto lg = snapshot.linkGeoms.value(item.name);
+                item.attributeValues.insert(lengthKey,
+                                            linkLength(lg.from, item.interiorVertices, lg.to));
+            }
+            dropInapplicable(item.attributeValues);
 
             // Endpoints are never rewired on update; surface the fact
             // when column-resolved endpoints disagree with the model.
@@ -606,7 +676,51 @@ ImportPlan buildImportPlan(const ImportMapping &mapping, const ModelSnapshot &sn
             continue;
         }
 
-        // ---- create path ----------------------------------------------
+        // ---- create path: values -------------------------------------
+        // Column, else derived, else default; then conditions and required rows.
+        QVariantMap values = columnValues;
+        QString valueError;
+        for (const TargetAttribute &ta : attrs) {
+            if (ta.adapterProperty.isEmpty() || values.contains(ta.key) || ta.key == lengthKey)
+                continue;
+            const AttributeBinding *b = mapping.binding(ta.key);
+            if (!b)
+                continue;
+            if (b->derive && ImportTargetRegistry::isTerrainDerivation(ta.derive))
+                item.terrainKeys << ta.key;
+            if (const auto e = defaultErrors.constFind(ta.key); e != defaultErrors.constEnd()) {
+                valueError = e.value();
+                break;
+            }
+            if (const auto d = defaultValues.constFind(ta.key); d != defaultValues.constEnd())
+                values.insert(ta.key, d.value());
+        }
+        if (valueError.isEmpty()) {
+            dropInapplicable(values);
+            for (const TargetAttribute &ta : attrs) {
+                if (!ta.required || ta.adapterProperty.isEmpty() || values.contains(ta.key) ||
+                    ta.key == lengthKey || item.terrainKeys.contains(ta.key) ||
+                    !ImportTargetRegistry::applies(ta, values))
+                    continue;
+                if (ta.refKind == kRefPumpCurve)
+                    continue; // no curve = the ideal pump
+                if (ta.refKind >= 0) {
+                    item.messages << trPlan("no %1 set — assign one before running the model")
+                                         .arg(ta.label);
+                    continue;
+                }
+                valueError = trPlan("required attribute \"%1\" has no value").arg(ta.label);
+                break;
+            }
+        }
+        if (!valueError.isEmpty()) {
+            item.terrainKeys.clear();
+            fail(valueError);
+            plan.items.append(item);
+            continue;
+        }
+
+        // ---- create path: geometry ------------------------------------
         if (linkKind) {
             const EndpointResolution fromR =
                 resolveEndpoint(fromBinding, f.attrs, f.points.first());
@@ -657,6 +771,9 @@ ImportPlan buildImportPlan(const ImportMapping &mapping, const ModelSnapshot &sn
             addPending(item.name, QPointF(item.x, item.y));
         }
 
+        if (!lengthKey.isEmpty() && !values.contains(lengthKey))
+            values.insert(lengthKey, linkLength(item.fromNode, item.interiorVertices, item.toNode));
+        item.attributeValues = values;
         item.action = PlannedItem::Action::Create;
         seenNames.insert(item.name);
         plan.items.append(item);
@@ -664,6 +781,112 @@ ImportPlan buildImportPlan(const ImportMapping &mapping, const ModelSnapshot &sn
 
     plan.recount();
     return plan;
+}
+
+// ---------------------------------------------------------------------------
+// applyTerrainDerivations
+// ---------------------------------------------------------------------------
+
+void applyTerrainDerivations(ImportPlan &plan, TargetKind kind, const ModelSnapshot &snapshot,
+                             const TerrainSampler &sample, const TerrainParams &params)
+{
+    const double nan = std::numeric_limits<double>::quiet_NaN();
+    const QString invertKey = QStringLiteral("invertElev");
+    const QString maxDepthKey = QStringLiteral("maxDepth");
+    const QString offsetUpKey = QStringLiteral("offsetUp");
+    const QString offsetDnKey = QStringLiteral("offsetDn");
+
+    QHash<QString, QString> labels;
+    for (const TargetAttribute &ta : ImportTargetRegistry::attributesFor(kind))
+        labels.insert(ta.key, ta.label);
+
+    // Scaled terrain value (model elevation units) at a point, if the terrain has one.
+    const auto ground = [&](const QPointF &p) -> std::optional<double> {
+        if (!sample)
+            return std::nullopt;
+        const std::optional<double> z = sample(p);
+        if (!z || !std::isfinite(*z))
+            return std::nullopt;
+        return *z * params.vertFactor;
+    };
+    const QString why = sample ? trPlan("terrain \"%1\" has no value here").arg(params.terrainName)
+                               : trPlan("no terrain is active");
+    const auto fallBack = [&](PlannedItem &item, const QString &key) {
+        item.messages << (item.attributeValues.contains(key)
+                              ? trPlan("%1: %2 — the default value is used")
+                              : trPlan("%1: %2 — the creation default is used"))
+                             .arg(labels.value(key), why);
+    };
+
+    // Junctions the plan auto-creates, in plan order: position and invert (NaN = none).
+    QHash<QString, QPointF> autoPos;
+    QHash<QString, double> autoInvert;
+
+    for (PlannedItem &item : plan.items) {
+        if (item.action != PlannedItem::Action::Create)
+            continue;
+
+        if (!item.autoNodeNames.isEmpty()) {
+            const int n = item.autoNodeNames.size();
+            if (sample) {
+                item.autoNodeInverts = QVector<double>(n, nan);
+                item.autoNodeMaxDepths = QVector<double>(n, nan);
+            }
+            for (int i = 0; i < n && i < item.autoNodePos.size(); ++i) {
+                double invert = nan;
+                if (const std::optional<double> g = ground(item.autoNodePos[i])) {
+                    invert = *g + params.nodeOffset;
+                    item.autoNodeInverts[i] = invert;
+                    item.autoNodeMaxDepths[i] = std::max(0.0, *g - invert);
+                }
+                autoPos.insert(item.autoNodeNames[i], item.autoNodePos[i]);
+                autoInvert.insert(item.autoNodeNames[i], invert);
+            }
+        }
+        if (item.terrainKeys.isEmpty())
+            continue;
+
+        if (ImportTargetRegistry::isLinkKind(kind)) {
+            const auto deriveEnd = [&](const QString &key, const QString &node) {
+                if (!item.terrainKeys.contains(key))
+                    return;
+                QPointF pos;
+                double invert = 0.0;
+                if (snapshot.nodes.contains(node)) {
+                    pos = snapshot.nodes.value(node);
+                    invert = snapshot.nodeInverts.value(node, 0.0);
+                } else {
+                    pos = autoPos.value(node);
+                    const double a = autoInvert.value(node, nan);
+                    invert = std::isfinite(a) ? a : 0.0;
+                }
+                if (const std::optional<double> g = ground(pos))
+                    item.attributeValues.insert(key,
+                                                std::max(0.0, *g + params.linkOffset - invert));
+                else
+                    fallBack(item, key);
+            };
+            deriveEnd(offsetUpKey, item.fromNode);
+            deriveEnd(offsetDnKey, item.toNode);
+            continue;
+        }
+
+        const std::optional<double> g = ground(QPointF(item.x, item.y));
+        if (item.terrainKeys.contains(invertKey)) {
+            if (g)
+                item.attributeValues.insert(invertKey, *g + params.nodeOffset);
+            else
+                fallBack(item, invertKey);
+        }
+        if (item.terrainKeys.contains(maxDepthKey)) {
+            if (g)
+                item.attributeValues.insert(
+                    maxDepthKey,
+                    std::max(0.0, *g - item.attributeValues.value(invertKey, 0.0).toDouble()));
+            else
+                fallBack(item, maxDepthKey);
+        }
+    }
 }
 
 } // namespace openswmmvis::import
