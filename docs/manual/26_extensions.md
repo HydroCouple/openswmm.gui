@@ -12,6 +12,8 @@ Normal GUI builds include the Data Sources extension in the application and
 installer. It is discovered from `plugins/gui` beside the executable (inside
 `SWMMVis.app/Contents/MacOS` on macOS), before user-installed copies with the same
 plugin identity. The normal enable/disable preference still applies.
+The installers also include SWMMVis Automation, the Python extension, with its own
+Python; the Automation (Python) chapter describes it and where it is installed.
 
 Open **Tools → Plugins…** to see engine I/O plugins, process components and GUI
 extensions. GUI extension rows show version, vendor, license, build compatibility,
