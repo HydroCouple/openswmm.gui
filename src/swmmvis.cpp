@@ -971,6 +971,8 @@ void SWMMVis::initializeWelcomeScreen()
     // background, so the model sub-window Qt leaves restored in the viewport
     // cannot show through it. See mdiworkspacechrome.h.
     openswmmvis::ui::installMdiWorkspaceChrome(ui->mdiAreaCentral, ui->welcomeWidget);
+    // File > Close holds the platform's Close key; each tab's own Close keeps only the menu entry.
+    openswmmvis::ui::releaseSubWindowCloseShortcuts(ui->mdiAreaCentral);
 
     // Force the MDI's internal tab bar to render close-X on the RIGHT
     // (macOS defaults to LEFT via the native style hint). The application style (ChromeStyle
@@ -5194,6 +5196,20 @@ void SWMMVis::initializeMenus()
     connect(ui->actionOpen, &QAction::triggered, this, [this] { onOpenProject(); });
     connect(ui->actionSave, &QAction::triggered, this, &SWMMVis::onSaveProject);
     connect(ui->actionSaveAs, &QAction::triggered, this, &SWMMVis::onSaveAs);
+    // File > Close closes the current tab as its close button or right-click Close does: a model
+    // after its save prompt, Welcome by hiding it. Model tabs have no close button.
+    connect(ui->actionClose, &QAction::triggered, this, [this] {
+        if (auto *sub = ui->mdiAreaCentral->currentSubWindow(); sub && sub->isVisible())
+            sub->close();
+    });
+    const auto updateClose = [this] {
+        auto *sub = ui->mdiAreaCentral->currentSubWindow();
+        ui->actionClose->setEnabled(sub && sub->isVisible());
+    };
+    // Queued: a closing tab signals the change while it is still in the area and visible.
+    connect(ui->mdiAreaCentral, &QMdiArea::subWindowActivated, this,
+            [this, updateClose] { QTimer::singleShot(0, this, updateClose); });
+    updateClose();
     connect(ui->actionExportMap, &QAction::triggered, this, &SWMMVis::onExportMap);
     connect(ui->actionAbout, &QAction::triggered, this, &SWMMVis::onAbout);
     connect(ui->actionHelp, &QAction::triggered, this,
@@ -6799,6 +6815,8 @@ SWMMVisProjectWindow *SWMMVis::createProjectWindow(const QString &filePath, cons
     if (mMapTools && window->canvas())
         new openswmmvis::ui::MapToolsOverlay(window->canvas(), mMapTools);
     ui->mdiAreaCentral->addSubWindow(window);
+    // A model tab has no close button: File > Close or the tab's right-click Close closes it.
+    openswmmvis::ui::removeSubWindowTabCloseButton(ui->mdiAreaCentral, window);
     return window;
 }
 

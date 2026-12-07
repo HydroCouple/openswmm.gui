@@ -14,6 +14,7 @@ and define user flags for tagging model objects.
 | New | **File → New** | Home ▸ Project | `Ctrl+N` |
 | Open | **File → Open** | Home ▸ Project | `Ctrl+O` |
 | Open Recent | **File → Open Recent ▸** | — | — |
+| Close | **File → Close**, or **Close** in a project tab's right-click menu | — | `Ctrl+W` |
 | Save | **File → Save** | Home ▸ Project | `Ctrl+S` |
 | Save As | **File → Save As…** | — | `Ctrl+Shift+S` |
 | Undo / Redo | **Edit → Undo** / **Redo** | Home ▸ History | `Ctrl+Z` / `Ctrl+Shift+Z` |
@@ -120,7 +121,7 @@ imports.
 | **Open Recent ▸** | Up to 20 entries, most recent first, labeled by file name with the full path on the tooltip. **Clear Recent Files** empties the list — it appears both at the bottom of this submenu and on the Welcome page |
 | **Save** | Rewrites the model to its current path, then the sidecar. An untitled project falls through to Save As |
 | **Save As…** | One dialog; the target format comes from the file-type dropdown: `.oswp` (project), `.inp`, `.gpkg`, or any other writable format a plugin contributes. The chosen filter is remembered per project |
-| **Close a tab** | Runs the project's save prompt if needed |
+| **Close** | A project tab has no **×**. **File → Close** (`Ctrl+W`) closes the current tab, and **Close** in a project tab's right-click menu closes that project. Either runs the project's save prompt if needed |
 | **Exit** | Walks every open project and runs each save prompt; canceling any one of them cancels the quit |
 
 **Save As details worth knowing.**

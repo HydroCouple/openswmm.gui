@@ -12,6 +12,9 @@
 #include "ui/theme/thememanager.h"
 #include "ui/theme/themetokens.h"
 
+#include <QAction>
+#include <QChildEvent>
+#include <QKeySequence>
 #include <QMdiArea>
 #include <QTabBar>
 #include <QMdiSubWindow>
@@ -22,6 +25,37 @@
 
 namespace openswmmvis::ui
 {
+
+namespace
+{
+
+/** @brief Take QKeySequence::Close off @p sub's own Close action (from its system menu). */
+void releaseCloseShortcut(QMdiSubWindow *sub)
+{
+    const auto keys = QKeySequence::keyBindings(QKeySequence::Close);
+    for (QAction *action : sub->actions())
+        if (!keys.isEmpty() && action->shortcuts() == keys)
+            action->setShortcuts({});
+}
+
+/** @brief Releases the Close key of each sub-window the watched viewport receives or polishes. */
+class CloseShortcutRelease final : public QObject
+{
+public:
+    using QObject::QObject;
+
+protected:
+    bool eventFilter(QObject *watched, QEvent *event) override
+    {
+        if (event->type() == QEvent::ChildAdded || event->type() == QEvent::ChildPolished)
+            if (auto *sub =
+                    qobject_cast<QMdiSubWindow *>(static_cast<QChildEvent *>(event)->child()))
+                releaseCloseShortcut(sub);
+        return QObject::eventFilter(watched, event);
+    }
+};
+
+} // namespace
 
 void installMdiWorkspaceChrome(QMdiArea *area, QWidget *welcome)
 {
@@ -106,6 +140,28 @@ void refreshSubWindowTabToolTips(QMdiArea *area,
             tip = sub->windowTitle();
         tabBar->setTabToolTip(i, tip);
     }
+}
+
+void removeSubWindowTabCloseButton(QMdiArea *area, QMdiSubWindow *sub)
+{
+    auto *tabBar = area && sub ? area->findChild<QTabBar *>() : nullptr;
+    const int index = tabBar ? int(area->subWindowList().indexOf(sub)) : -1;
+    if (index < 0 || index >= tabBar->count())
+        return;
+    for (const auto side : {QTabBar::LeftSide, QTabBar::RightSide})
+        if (QWidget *button = tabBar->tabButton(index, side)) {
+            tabBar->setTabButton(index, side, nullptr);
+            button->deleteLater();
+        }
+}
+
+void releaseSubWindowCloseShortcuts(QMdiArea *area)
+{
+    if (!area)
+        return;
+    for (auto *sub : area->subWindowList())
+        releaseCloseShortcut(sub);
+    area->viewport()->installEventFilter(new CloseShortcutRelease(area));
 }
 
 } // namespace openswmmvis::ui

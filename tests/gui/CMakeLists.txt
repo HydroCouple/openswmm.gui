@@ -4583,6 +4583,19 @@ add_swmmvis_gui_test(test_mdi_tab_tooltips
     ${CMAKE_SOURCE_DIR}/src/ui/theme/thememanager.cpp
 )
 
+# A model's tab has no close button; File > Close (the platform Close key) and the tab's right-click
+# menu close it, while the Welcome tab and extension documents keep their close buttons.
+add_swmmvis_gui_test(test_model_tab_close
+    test_model_tab_close.cpp
+    ${SWMMVIS_TEST_SOURCES}
+    ${SWMMVIS_TEST_EXTRA_SOURCES}
+    ${CMAKE_SOURCE_DIR}/resources/swmmvis.qrc
+)
+target_compile_definitions(test_model_tab_close PRIVATE
+    MODEL_TAB_CLOSE_VERIFICATION_DIRECTORY="${PROJECT_SOURCE_DIR}/tests/verification/model_tab_close_2026-12"
+    MODEL_TAB_CLOSE_FIXTURE_PATH="${PROJECT_SOURCE_DIR}/tests/extensions/data/model.inp")
+swmmvis_link_full_app_deps(test_model_tab_close)
+
 # UI redesign P3 — IconFactory / ThemedIconEngine: catalog aliases render,
 # light/dark/disabled renders differ, pixmap cache stable, unknown alias
 # null. Links the real qrc + theme sources; QSvgRenderer needs Qt6::Svg.

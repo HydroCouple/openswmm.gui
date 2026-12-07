@@ -318,6 +318,7 @@ void SWMMVis::registerActions()
         for (const char *id : {"import.swmmOutput", "import.vector", "import.raster", "import.wms",
                                "import.wfs", "import.delimited", "import.basemap", "import.mesh2d"})
             registry->setDisabledReason(QString::fromLatin1(id), needProject);
+        registry->setDisabledReason(QStringLiteral("file.close"), tr("No tab is open."));
         const QString noRun = tr("No simulation is running.");
         registry->setDisabledReason(QStringLiteral("sim.pause"), noRun);
         registry->setDisabledReason(QStringLiteral("sim.stop"), noRun);

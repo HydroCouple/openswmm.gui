@@ -38,6 +38,7 @@ bool standardKeyForToken(const QString &token, QKeySequence::StandardKey *out)
     static const QHash<QString, QKeySequence::StandardKey> kMap = {
         {QStringLiteral("New"), QKeySequence::New},
         {QStringLiteral("Open"), QKeySequence::Open},
+        {QStringLiteral("Close"), QKeySequence::Close},
         {QStringLiteral("Save"), QKeySequence::Save},
         {QStringLiteral("SaveAs"), QKeySequence::SaveAs},
         {QStringLiteral("Print"), QKeySequence::Print},
