@@ -358,11 +358,21 @@ public:
      */
     [[nodiscard]] double virtualToRealChainage(double vx) const;
 
-    /*! The fixed horizontal gutters of the plot area, in pixels. The tracks
-     *  pane adopts the same values so data columns line up.
-     * @return Shared fixed left gutter, 64 logical pixels, for aligned companion panes.
+    /**
+     * @brief Left gutter of the plot area: the rotated y title, then the widest y tick label.
+     * The tracks pane adopts it (leftMarginChanged()) so data columns line up.
+     * @return Logical pixels, at least 64; widens with the labels of the current range and y format
+     * so they never run under the title.
      */
-    [[nodiscard]] static int chartLeftMarginPx();
+    [[nodiscard]] int leftMargin() const;
+    /**
+     * @brief leftMargin() for a y range other than the visible one (the fit sizes its pixel
+     * padding for the range it is fitting).
+     * @param[in] yMin Lower y bound in profile units.
+     * @param[in] yMax Upper y bound in profile units.
+     * @return Logical pixels, at least 64.
+     */
+    [[nodiscard]] int leftMarginFor(double yMin, double yMax) const;
     /**
      * @return Shared fixed right gutter, 16 logical pixels.
      */
@@ -439,6 +449,11 @@ signals:
      * @note Synchronous at X mutation sites and deduplicated by exact comparison; first computed range emits because the remembered bounds start NaN. Receivers should use a guarded range setter to avoid echo loops.
      */
     void visibleXRangeChanged(double vxMin, double vxMax);
+    /**
+     * @brief Notify a changed left gutter from the paint pass, so the tracks pane can align to it.
+     * @param[in] px New leftMargin() in logical pixels; deduplicated against the last painted one.
+     */
+    void leftMarginChanged(int px);
 
     /*!
      * \brief Emitted on right-click over a node glyph; consumed by Stage 6
@@ -977,6 +992,7 @@ private:
     // Last-emitted visibleXRangeChanged values (see emitXRangeIfChanged).
     double m_lastEmittedXMin = std::numeric_limits<double>::quiet_NaN();
     double m_lastEmittedXMax = std::numeric_limits<double>::quiet_NaN();
+    int m_lastEmittedLeftMargin = -1; // last leftMarginChanged value
     Mode m_mode = Mode::Identify;
     bool m_panActive = false;  // pan-drag in progress
     bool m_zoomActive = false; // zoom-rubberband in progress

@@ -282,6 +282,8 @@ void MeshProfilePlotDialog::buildLayout()
     connect(actSectionSettings, &QAction::toggled, sectionSettings, &QWidget::setVisible);
     connect(m_plot, &MeshProfilePlotWidget::viewRangeChanged, m_tracks,
             &MeshProfileTracksWidget::setViewRange);
+    connect(m_plot, &MeshProfilePlotWidget::leftMarginChanged, m_tracks,
+            &MeshProfileTracksWidget::setLeftMargin);
     connect(m_plot, &MeshProfilePlotWidget::cursorChainageChanged, m_tracks,
             &MeshProfileTracksWidget::setCursorChainage);
     connect(m_tracks, &MeshProfileTracksWidget::cursorChainageChanged, this,

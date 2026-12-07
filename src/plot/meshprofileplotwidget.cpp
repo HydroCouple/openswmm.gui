@@ -16,6 +16,7 @@
 #include "plot/meshprofileplotoptions.h"
 
 #include <QFontMetricsF>
+#include <QtMath>
 #include <QInputDialog>
 #include <QLineEdit>
 #include <QLocale>
@@ -39,7 +40,8 @@
 namespace
 {
 
-constexpr int kMarginLeft = 64;
+constexpr int kMarginLeft = 64; // minimum; leftMargin() widens it for wide y tick labels
+constexpr int kYTitleBand = 24; // the rotated y title, centered at x = 14, 16 px tall
 constexpr int kMarginRight = 16;
 constexpr int kMarginTop = 16;
 constexpr int kMarginBottom = 40;
@@ -449,9 +451,25 @@ bool MeshProfilePlotWidget::editAxisEdge(AxisEdge edge)
 
 // ── Coordinate transforms ─────────────────────────────────────────────────
 
+int MeshProfilePlotWidget::leftMargin() const
+{
+    using openswmmvis::plot::NumberFormat;
+    using openswmmvis::plot::NumberFormatMode;
+    const NumberFormat yFmt =
+        m_options ? m_options->yFormat() : NumberFormat{NumberFormatMode::Decimals, 1};
+    const QFontMetricsF fm(font());
+    double widest = 0.0;
+    for (int i = 0; i <= 5; ++i)
+        widest = std::max(widest, fm.horizontalAdvance(yFmt.format(
+                                      m_dataYMin + i / 5.0 * (m_dataYMax - m_dataYMin))));
+    // The rotated title is centered at x = 14 and 16 px tall; the labels end 4 px before the axis.
+    return std::max(kMarginLeft, kYTitleBand + qCeil(widest) + 4);
+}
+
 QRectF MeshProfilePlotWidget::plotRect() const
 {
-    return QRectF(kMarginLeft, kMarginTop, std::max(1, width() - kMarginLeft - kMarginRight),
+    const int left = leftMargin();
+    return QRectF(left, kMarginTop, std::max(1, width() - left - kMarginRight),
                   std::max(1, height() - kMarginTop - kMarginBottom));
 }
 
@@ -528,6 +546,10 @@ void MeshProfilePlotWidget::paintEvent(QPaintEvent *)
     if (range != m_lastEmittedViewRange) {
         m_lastEmittedViewRange = range;
         emit viewRangeChanged(range);
+    }
+    if (const int left = leftMargin(); left != m_lastEmittedLeftMargin) {
+        m_lastEmittedLeftMargin = left;
+        emit leftMarginChanged(left);
     }
     QPainter p(this);
     p.setRenderHint(QPainter::Antialiasing, true);
@@ -815,7 +837,7 @@ void MeshProfilePlotWidget::paintBackgroundAndAxes(QPainter &p) const
         const double frac = i / 5.0;
         const double y = r.bottom() - r.height() * frac;
         const double val = m_dataYMin + frac * (m_dataYMax - m_dataYMin);
-        p.drawText(QRectF(0, y - 8, kMarginLeft - 4, 16), Qt::AlignRight | Qt::AlignVCenter,
+        p.drawText(QRectF(0, y - 8, r.left() - 4, 16), Qt::AlignRight | Qt::AlignVCenter,
                    yFmt.format(val));
         p.drawLine(QPointF(r.left() - 3, y), QPointF(r.left(), y));
     }

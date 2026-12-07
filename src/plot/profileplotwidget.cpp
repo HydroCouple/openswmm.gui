@@ -19,6 +19,7 @@
 #include <QCoreApplication>
 #include <QFocusEvent>
 #include <QFontMetricsF>
+#include <QtMath>
 #include <QInputDialog>
 #include <QKeyEvent>
 #include <QLineEdit>
@@ -41,7 +42,8 @@ namespace
 
 // Visual constants ---------------------------------------------------------
 
-constexpr int kMarginLeft = 64;
+constexpr int kMarginLeft = 64; // minimum; leftMargin() widens it for wide y tick labels
+constexpr int kYTitleBand = 24; // the rotated y title, centered at x = 14, 16 px tall
 constexpr int kMarginRight = 16;
 constexpr int kMarginTop = 16;
 constexpr int kMarginBottomBase = 40; // bottom margin without label rows
@@ -962,8 +964,10 @@ void ProfilePlotWidget::recomputeBounds()
     const bool haveLid = std::any_of(m_path.nodes.cbegin(), m_path.nodes.cend(),
                                      [](const auto &node) { return !node.lidLayers.isEmpty(); });
     const double edgeMargin = std::max(glyphMargin, haveLid ? kLidNodeHalfWidthPx + 3.0 : 8.0);
+    // The plot width for the fitted y range: its tick labels set the left gutter.
+    const double plotWidth = std::max(1, width() - leftMarginFor(yMin, yMax) - kMarginRight);
     const double padX =
-        std::max(kPadFracX, edgeMargin / std::max(1.0, plotRect().width() - 2.0 * edgeMargin));
+        std::max(kPadFracX, edgeMargin / std::max(1.0, plotWidth - 2.0 * edgeMargin));
     xMin -= rangeX * padX;
     xMax += rangeX * padX;
 
@@ -1225,9 +1229,23 @@ void ProfilePlotWidget::emitXRangeIfChanged()
     emit visibleXRangeChanged(m_dataXMin, m_dataXMax);
 }
 
-int ProfilePlotWidget::chartLeftMarginPx()
+int ProfilePlotWidget::leftMargin() const
 {
-    return kMarginLeft;
+    return leftMarginFor(m_dataYMin, m_dataYMax);
+}
+int ProfilePlotWidget::leftMarginFor(double yMin, double yMax) const
+{
+    using openswmmvis::plot::NumberFormat;
+    using openswmmvis::plot::NumberFormatMode;
+    const NumberFormat yFmt =
+        m_options ? m_options->yFormat() : NumberFormat{NumberFormatMode::Decimals, 1};
+    const QFontMetricsF fm(font());
+    double widest = 0.0;
+    for (int i = 0; i <= 5; ++i)
+        widest =
+            std::max(widest, fm.horizontalAdvance(yFmt.format(yMin + i / 5.0 * (yMax - yMin))));
+    // The rotated title is centered at x = 14 and 16 px tall; the labels end 4 px before the axis.
+    return std::max(kMarginLeft, kYTitleBand + qCeil(widest) + 4);
 }
 int ProfilePlotWidget::chartRightMarginPx()
 {
@@ -1429,7 +1447,8 @@ int ProfilePlotWidget::topMargin() const
 
 QRectF ProfilePlotWidget::plotRect() const
 {
-    return QRectF(kMarginLeft, topMargin(), std::max(1, width() - kMarginLeft - kMarginRight),
+    const int left = leftMargin();
+    return QRectF(left, topMargin(), std::max(1, width() - left - kMarginRight),
                   std::max(1, height() - topMargin() - bottomMargin()));
 }
 
@@ -1591,6 +1610,10 @@ int ProfilePlotWidget::linkIndexAt(const QPoint &widgetPos) const
 
 void ProfilePlotWidget::paintEvent(QPaintEvent *)
 {
+    if (const int left = leftMargin(); left != m_lastEmittedLeftMargin) {
+        m_lastEmittedLeftMargin = left;
+        emit leftMarginChanged(left);
+    }
     QPainter p(this);
     p.setRenderHint(QPainter::Antialiasing, true);
 
@@ -2271,7 +2294,7 @@ void ProfilePlotWidget::paintBackgroundAndAxes(QPainter &p) const
         const double y = r.bottom() - r.height() * frac;
         const double val = m_dataYMin + frac * (m_dataYMax - m_dataYMin);
         const QString s = yFmt.format(val);
-        p.drawText(QRectF(0, y - 8, kMarginLeft - 4, 16), Qt::AlignRight | Qt::AlignVCenter, s);
+        p.drawText(QRectF(0, y - 8, r.left() - 4, 16), Qt::AlignRight | Qt::AlignVCenter, s);
         p.drawLine(QPointF(r.left() - 3, y), QPointF(r.left(), y));
     }
 

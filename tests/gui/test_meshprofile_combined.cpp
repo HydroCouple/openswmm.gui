@@ -193,6 +193,41 @@ private slots:
         QVERIFY(trackAccessible->text(QAccessible::Description).contains("Station 10"));
     }
     /**
+     * @brief Verify the tracks pane aligns to the elevation plot's left gutter when wide y labels
+     * widen it.
+     * @note Synthetic widgets only; no file output.
+     */
+    void tracksFollowTheElevationGutter()
+    {
+        // Four-decimal elevations widen the elevation plot's left gutter; it announces the new
+        // gutter from its paint pass, and the tracks pane maps a click across the gutter it is
+        // given.
+        MeshProfilePlotOptions options;
+        options.setYLabelFormatMode(MeshProfilePlotOptions::Decimals);
+        options.setYLabelPrecision(4);
+        MeshProfilePlotWidget elevation;
+        elevation.setOptions(&options);
+        elevation.resize(900, 300);
+        QVERIFY(elevation.setAxisEdgeValue(MeshProfilePlotWidget::AxisEdge::YMaximum, 1227.8154));
+        QVERIFY(elevation.setAxisEdgeValue(MeshProfilePlotWidget::AxisEdge::YMinimum, 1213.2517));
+        QSignalSpy gutter(&elevation, &MeshProfilePlotWidget::leftMarginChanged);
+        elevation.grab();
+        QCOMPARE(gutter.count(), 1);
+        QCOMPARE(gutter.first().at(0).toInt(), elevation.leftMargin());
+        QVERIFY(elevation.leftMargin() > 64);
+
+        MeshProfileTracksWidget tracks;
+        tracks.resize(900, 200);
+        tracks.setViewRange(QRectF(0.0, 0.0, 100.0, 1.0));
+        tracks.setLeftMargin(elevation.leftMargin());
+        QSignalSpy cursor(&tracks, &MeshProfileTracksWidget::cursorChainageChanged);
+        const int left = elevation.leftMargin();
+        QTest::mouseClick(&tracks, Qt::LeftButton, {}, QPoint(left + (900 - left - 16) / 2, 60));
+        QCOMPARE(cursor.count(), 1);
+        QVERIFY2(std::abs(cursor.first().at(0).toDouble() - 50.0) < 0.5,
+                 qPrintable(QString::number(cursor.first().at(0).toDouble())));
+    }
+    /**
      * @brief Verify groundwater above dry terrain extends visible range and paints independently
      * of water fill.
      * @note 700 x 350 profile, magenta series>100 pixels and y range beyond 12; hiding series

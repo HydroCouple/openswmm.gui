@@ -84,6 +84,11 @@ public:
      */
     void setViewRange(const QRectF &range); // horizontal range shared with elevation plot
     /**
+     * @brief Align the tracks' left gutter with the elevation plot's (MeshProfilePlotWidget::leftMargin()).
+     * @param[in] px Logical pixels; nonpositive is ignored. Repaints.
+     */
+    void setLeftMargin(int px);
+    /**
      * @param[in] chainage Finite coordinate in section horizontal units, not snapped/clamped to a station or visible range. Nonfinite is ignored.
      * @note Stores/repaints and sends an accessibility value change even for equality; does not emit cursorChainageChanged(), allowing the host to synchronize without an echo. Negative values suppress station text but may still be stored.
      */
@@ -121,6 +126,7 @@ protected:
 private:
     ProfileSection::Section m_section;
     double m_xMin = 0, m_xMax = 1, m_cursor = -1;
+    int m_marginLeft = 64; ///< follows the elevation plot's left gutter (setLeftMargin)
     /**
      * @brief Replace the accessible description with cursor/navigation text and visible scalar-series provenance.
      * @note Does not emit the cursor signal or sample any source. Called after section/cursor changes.

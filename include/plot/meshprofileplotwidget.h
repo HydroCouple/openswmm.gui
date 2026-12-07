@@ -149,6 +149,12 @@ public:
      */
     [[nodiscard]] QRectF visibleDataRange() const;
     /**
+     * @brief Left gutter of the plot area: the rotated y title, then the widest y tick label.
+     * @return Logical pixels, at least 64; widens with the labels of the current range and y format
+     * so they never run under the title. The tracks pane below follows it (leftMarginChanged()).
+     */
+    [[nodiscard]] int leftMargin() const;
+    /**
      * @brief Multiply both visible spans about the current center.
      * @param[in] factor Finite positive span multiplier; below one zooms in, above one out. Nonpositive is ignored; NaN is not explicitly rejected.
      * @note Disables fit mode and schedules repaint; no data-extent clamp or immediate range signal occurs.
@@ -174,6 +180,11 @@ signals:
      * @note Emission is deferred until paintEvent() and deduplicated against the last painted range; setting bounds alone does not synchronously notify.
      */
     void viewRangeChanged(const QRectF &range);
+    /**
+     * @brief Notify a changed left gutter from the paint pass, so a pane below can align to it.
+     * @param[in] px New leftMargin() in logical pixels; deduplicated against the last painted one.
+     */
+    void leftMarginChanged(int px);
 
 protected:
     /**
@@ -219,7 +230,7 @@ private:
      */
     void refreshAccessibleDescription();
     /**
-     * @return Logical-pixel data rectangle with fixed 64/16/16/40 left/right/top/bottom gutters and at least one pixel per dimension.
+     * @return Logical-pixel data rectangle with leftMargin() and fixed 16/16/40 right/top/bottom gutters and at least one pixel per dimension.
      */
     [[nodiscard]] QRectF plotRect() const;
     /**
@@ -313,6 +324,7 @@ private:
     QPointer<MeshProfilePlotOptions> m_options;
     QDateTime m_currentDateTime;
     QRectF m_lastEmittedViewRange;
+    int m_lastEmittedLeftMargin = -1;
     QString m_xLabel = QStringLiteral("Distance");
     QString m_yLabel = QStringLiteral("Elevation");
 
