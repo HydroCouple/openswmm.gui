@@ -116,4 +116,7 @@ if(Python3_Interpreter_FOUND)
     add_test(NAME test_data_dependency
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/ci/test_data_dependency.py")
     set_tests_properties(test_data_dependency PROPERTIES LABELS "unit;packaging" TIMEOUT 60)
+    add_test(NAME test_automation_dependency
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/ci/test_automation_dependency.py")
+    set_tests_properties(test_automation_dependency PROPERTIES LABELS "unit;packaging" TIMEOUT 60)
 endif()

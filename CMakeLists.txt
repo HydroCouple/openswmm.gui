@@ -149,6 +149,7 @@ include(FetchOpenSWMMEngine)
 include(FetchHydroCoupleOgc)
 include(GuiExtensionSdk)
 include(FetchOpenSWMMData)
+include(FetchSwmmvisAutomation)
 # MeshKit: the pinned release (cmake/FetchMeshKit.cmake); a sibling ../MeshKit
 # checkout while developing it alongside.
 include(FetchMeshKit)
@@ -2338,6 +2339,70 @@ else()
         VERBATIM)
 endif()
 
+# SWMMVis Automation (cmake/FetchSwmmvisAutomation.cmake): the plugin module goes
+# beside the Data plugin, and its Python runtime (swmmvis_python/, which the
+# plugin builds beside the module) beside it. macOS is the exception: there the
+# runtime goes to Contents/Resources, because in Contents/MacOS codesign --deep
+# takes its dotted folders (python3.13, tk9.0) for bundles and refuses to sign.
+# The plugin looks for it there (RuntimeLayout::forPlugin). The runtime is copied
+# with cp -R off Windows: cmake -E copy_directory follows symbolic links, which
+# would duplicate libpython on Linux.
+set(_automation_module "${CMAKE_SHARED_MODULE_PREFIX}swmmvis_python${CMAKE_SHARED_MODULE_SUFFIX}")
+if(APPLE)
+    set(_automation_runtime_dir "$<TARGET_BUNDLE_CONTENT_DIR:SWMMVis>/Resources/swmmvis_python")
+else()
+    set(_automation_runtime_dir "$<TARGET_FILE_DIR:SWMMVis>/plugins/gui/swmmvis_python")
+endif()
+if(TARGET swmmvis_python)
+    # As for the Data plugin, a rebuilt plugin runs deployment and signing again.
+    # The plugin relinks when its runtime is staged again.
+    set(_automation_stamp "${CMAKE_CURRENT_BINARY_DIR}/bundled-automation/$<CONFIG>/plugin-revision.cpp")
+    add_custom_command(OUTPUT "${_automation_stamp}"
+        COMMAND "${CMAKE_COMMAND}" -E make_directory
+                "${CMAKE_CURRENT_BINARY_DIR}/bundled-automation/$<CONFIG>"
+        COMMAND "${CMAKE_COMMAND}" -E touch "${_automation_stamp}"
+        DEPENDS swmmvis_python
+        COMMENT "Refresh bundled SWMMVis Automation deployment"
+        VERBATIM)
+    target_sources(SWMMVis PRIVATE "${_automation_stamp}")
+    add_dependencies(SWMMVis swmmvis_python)
+    set(_automation_runtime "$<TARGET_FILE_DIR:swmmvis_python>/swmmvis_python")
+    if(WIN32)
+        set(_automation_copy "${CMAKE_COMMAND}" -E copy_directory "${_automation_runtime}"
+            "${_automation_runtime_dir}")
+    else()
+        set(_automation_copy cp -R "${_automation_runtime}" "${_automation_runtime_dir}")
+    endif()
+    add_custom_command(TARGET SWMMVis POST_BUILD
+        COMMAND "${CMAKE_COMMAND}" -E make_directory "$<TARGET_FILE_DIR:SWMMVis>/plugins/gui"
+        COMMAND "${CMAKE_COMMAND}" -E copy_if_different "$<TARGET_FILE:swmmvis_python>"
+                "$<TARGET_FILE_DIR:SWMMVis>/plugins/gui/$<TARGET_FILE_NAME:swmmvis_python>"
+        COMMAND "${CMAKE_COMMAND}" -E rm -rf "${_automation_runtime_dir}"
+        COMMAND ${_automation_copy}
+        COMMENT "Bundle SWMMVis Automation and its Python runtime"
+        VERBATIM)
+    if(NOT APPLE)
+        install(TARGETS swmmvis_python
+            LIBRARY DESTINATION "${CMAKE_INSTALL_BINDIR}/plugins/gui" COMPONENT Runtime
+            RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}/plugins/gui" COMPONENT Runtime)
+        install(DIRECTORY "${_automation_runtime}/"
+            DESTINATION "${CMAKE_INSTALL_BINDIR}/plugins/gui/swmmvis_python"
+            USE_SOURCE_PERMISSIONS COMPONENT Runtime)
+        if(UNIX)
+            set_target_properties(swmmvis_python PROPERTIES
+                BUILD_WITH_INSTALL_RPATH TRUE
+                INSTALL_RPATH "$ORIGIN/../..;$ORIGIN/../../../${CMAKE_INSTALL_LIBDIR}")
+        endif()
+    endif()
+else()
+    # Reconfiguring an existing build without the plugin must not ship the copy
+    # an earlier build deployed.
+    add_custom_command(TARGET SWMMVis POST_BUILD
+        COMMAND "${CMAKE_COMMAND}" -E rm -f "$<TARGET_FILE_DIR:SWMMVis>/plugins/gui/${_automation_module}"
+        COMMAND "${CMAKE_COMMAND}" -E rm -rf "${_automation_runtime_dir}"
+        VERBATIM)
+endif()
+
 if(APPLE)
     find_program(MACDEPLOYQT_EXECUTABLE macdeployqt
         HINTS "${Qt6_DIR}/../../../bin"
@@ -2352,6 +2417,12 @@ if(APPLE)
                 "-executable=$<TARGET_FILE_DIR:SWMMVis>/plugins/gui/$<TARGET_FILE_NAME:openswmm_data>")
             set(_data_mac_install_arg
                 "\"-executable=\${CMAKE_INSTALL_PREFIX}/SWMMVis.app/Contents/MacOS/plugins/gui/$<TARGET_FILE_NAME:openswmm_data>\"")
+        endif()
+        if(TARGET swmmvis_python)
+            list(APPEND _data_mac_deploy_args
+                "-executable=$<TARGET_FILE_DIR:SWMMVis>/plugins/gui/$<TARGET_FILE_NAME:swmmvis_python>")
+            string(APPEND _data_mac_install_arg
+                " \"-executable=\${CMAKE_INSTALL_PREFIX}/SWMMVis.app/Contents/MacOS/plugins/gui/$<TARGET_FILE_NAME:swmmvis_python>\"")
         endif()
         # Capture a real dSYM BEFORE macdeployqt + codesign run, so the
         # debug-map links (N_OSO STABS) to per-.o DWARF are still intact.
@@ -2421,6 +2492,17 @@ if(APPLE)
             COMMAND ${CMAKE_COMMAND} -E make_directory "${_swmmvis_frameworks}"
             COMMAND ${CMAKE_COMMAND} -E copy_if_different
                     "${OPENSWMMENGINE_INSTALL_DIR}/bin/libomp.dylib" "${_swmmvis_frameworks}/"
+            VERBATIM)
+        # The engine's build leaves Homebrew's libomp folder as its FIRST
+        # LC_RPATH. On a Mac with Homebrew's libomp the application loaded that
+        # copy instead of the bundled one. Any module that resolves
+        # @rpath/libomp.dylib through the bundle (SWMMVis Automation's openswmm
+        # modules) then loaded the bundled copy beside it: two OpenMP runtimes in
+        # one process. Delete the Homebrew rpaths, as for the GPU plugin below;
+        # the engine's @loader_path rpath then finds the bundled libomp.
+        add_custom_command(TARGET SWMMVis POST_BUILD
+            COMMAND sh -c "for p in /opt/homebrew/opt/libomp/lib /usr/local/opt/libomp/lib; do install_name_tool -delete_rpath \"$p\" \"$0\" 2>/dev/null; done; true"
+                    "${_swmmvis_frameworks}/libopenswmm.engine.6.dylib"
             VERBATIM)
     endif()
     if(EXISTS "${OPENSWMMENGINE_INSTALL_DIR}/lib/openswmm_metal_faces")
@@ -2554,6 +2636,15 @@ if(APPLE)
             "not include a standalone command-line runner.")
     endif()
 
+    # SWMMVis Automation's runtime is in Contents/Resources, which --deep seals
+    # by hash without signing: sign its Mach-O files first.
+    if(TARGET swmmvis_python)
+        add_custom_command(TARGET SWMMVis POST_BUILD
+            COMMAND "${CMAKE_COMMAND}" "-DFOLDER=${_automation_runtime_dir}"
+                    "-DIDENTITY=${_codesign_identity}"
+                    -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/SignMachOFiles.cmake"
+            VERBATIM)
+    endif()
     add_custom_command(TARGET SWMMVis POST_BUILD
         COMMAND codesign --force --sign "${_codesign_identity}" --deep
                 "$<TARGET_BUNDLE_DIR:SWMMVis>"
@@ -2622,6 +2713,19 @@ if(APPLE)
         # Real Developer ID: enable Hardened Runtime + secure timestamp so the
         # bundle can be notarized.
         set(_codesign_notarize_opts "--options runtime --timestamp")
+    endif()
+
+    # As POST_BUILD: SWMMVis Automation's runtime in Contents/Resources first.
+    if(TARGET swmmvis_python)
+        install(CODE
+            "execute_process(COMMAND \"${CMAKE_COMMAND}\"
+                \"-DFOLDER=\${CMAKE_INSTALL_PREFIX}/SWMMVis.app/Contents/Resources/swmmvis_python\"
+                \"-DIDENTITY=${_codesign_identity}\"
+                \"-DOPTIONS=${_codesign_notarize_opts}\"
+                -P \"${CMAKE_CURRENT_SOURCE_DIR}/cmake/SignMachOFiles.cmake\"
+                COMMAND_ERROR_IS_FATAL ANY)"
+            COMPONENT Runtime
+        )
     endif()
 
     install(CODE
