@@ -1,14 +1,16 @@
 # cmake/SignMachOFiles.cmake
 #
 # Script mode: cmake -DFOLDER=<folder> -DIDENTITY=<identity> [-DOPTIONS=<codesign options>]
-#                    -P cmake/SignMachOFiles.cmake
+#                    [-DENTITLEMENTS=<plist>] -P cmake/SignMachOFiles.cmake
 #
 # Signs every Mach-O file under FOLDER one by one. The bundle's own
 # `codesign --deep` signs only code in code locations; files under
 # Contents/Resources are sealed by hash, so the Mach-O files there (SWMMVis
 # Automation's Python runtime) must be signed before the bundle is.
 # OPTIONS is a space-separated string, such as "--options runtime --timestamp"
-# for a real identity. Symbolic links are skipped; their targets are signed.
+# for a real identity. ENTITLEMENTS, when given, is applied to the Mach-O
+# executables (the runtime's python3, ruff), not to its libraries.
+# Symbolic links are skipped; their targets are signed.
 # SPDX-License-Identifier: GPL-3.0-or-later
 
 if(NOT IS_DIRECTORY "${FOLDER}")
@@ -26,7 +28,14 @@ foreach(_file IN LISTS _files)
     if(NOT _magic MATCHES "^(cffaedfe|feedfacf|cefaedfe|feedface|cafebabe)$")
         continue()
     endif()
-    execute_process(COMMAND codesign --force --sign "${IDENTITY}" ${_options} "${_file}"
+    set(_entitlements)
+    if(ENTITLEMENTS)
+        execute_process(COMMAND file -b "${_file}" OUTPUT_VARIABLE _kind)
+        if(_kind MATCHES "executable")
+            set(_entitlements --entitlements "${ENTITLEMENTS}")
+        endif()
+    endif()
+    execute_process(COMMAND codesign --force --sign "${IDENTITY}" ${_options} ${_entitlements} "${_file}"
         RESULT_VARIABLE _result ERROR_VARIABLE _error)
     if(NOT _result EQUAL 0)
         message(FATAL_ERROR "codesign failed on ${_file}: ${_error}")

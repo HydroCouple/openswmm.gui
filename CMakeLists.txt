@@ -2719,10 +2719,16 @@ if(APPLE)
     # substitution into a generated CMake script, and a list would expand as
     # "--options;runtime;--timestamp" — one mangled argument, not three.
     set(_codesign_notarize_opts "")
+    set(_codesign_entitlements "")
     if(NOT _codesign_identity STREQUAL "-")
         # Real Developer ID: enable Hardened Runtime + secure timestamp so the
         # bundle can be notarized.
         set(_codesign_notarize_opts "--options runtime --timestamp")
+        # The Hardened Runtime's library validation would refuse the Python
+        # extension modules users install into their environments (signed by
+        # other teams or ad hoc): SWMMVis and the runtime's executables get
+        # packaging/macos/SWMMVis.entitlements.
+        set(_codesign_entitlements "${CMAKE_CURRENT_SOURCE_DIR}/packaging/macos/SWMMVis.entitlements")
     endif()
 
     # As POST_BUILD: SWMMVis Automation's runtime in Contents/Resources first.
@@ -2732,10 +2738,24 @@ if(APPLE)
                 \"-DFOLDER=\${CMAKE_INSTALL_PREFIX}/SWMMVis.app/Contents/Resources/swmmvis_python\"
                 \"-DIDENTITY=${_codesign_identity}\"
                 \"-DOPTIONS=${_codesign_notarize_opts}\"
+                \"-DENTITLEMENTS=${_codesign_entitlements}\"
                 -P \"${CMAKE_CURRENT_SOURCE_DIR}/cmake/SignMachOFiles.cmake\"
                 COMMAND_ERROR_IS_FATAL ANY)"
             COMPONENT Runtime
         )
+    endif()
+
+    # With entitlements, the outer bundle (SWMMVis itself) is signed again
+    # without --deep, so they do not spread to every nested library.
+    set(_codesign_entitled_bundle "")
+    if(_codesign_entitlements)
+        set(_codesign_entitled_bundle
+            "execute_process(COMMAND
+                codesign --force --sign \"${_codesign_identity}\"
+                ${_codesign_notarize_opts}
+                --entitlements \"${_codesign_entitlements}\"
+                \"\${CMAKE_INSTALL_PREFIX}/SWMMVis.app\"
+                COMMAND_ERROR_IS_FATAL ANY)")
     endif()
 
     install(CODE
@@ -2744,6 +2764,7 @@ if(APPLE)
             ${_codesign_notarize_opts}
             \"\${CMAKE_INSTALL_PREFIX}/SWMMVis.app\"
             COMMAND_ERROR_IS_FATAL ANY)
+         ${_codesign_entitled_bundle}
          execute_process(COMMAND
             codesign --verify --deep --strict
             \"\${CMAKE_INSTALL_PREFIX}/SWMMVis.app\"
