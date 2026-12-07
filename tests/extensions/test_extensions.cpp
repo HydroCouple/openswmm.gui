@@ -344,6 +344,50 @@ private slots:
         h->unregisterDocumentViewFactory("document");
         QCOMPARE(mdi->subWindowList().size(), 0);
     }
+    void documentTabIconFollowsTheView()
+    {
+        // A view that sets its window icon gives its tab that icon; one that does not gets the
+        // application's document icon (ExtensionUiBridge::documentIcon), never the window's.
+        struct Factory : IDocumentViewFactory {
+            QIcon icon;
+            QString kind() const override { return "document"; }
+            bool accepts(IModelInstance *) const override { return true; }
+            QWidget *create(IModelInstance *, ExtensionHost *) override
+            {
+                auto *view = new QLabel("view");
+                if (!icon.isNull())
+                    view->setWindowIcon(icon);
+                return view;
+            }
+            QJsonObject saveState(QWidget *) const override { return {}; }
+            void restoreState(QWidget *, const QJsonObject &) override {}
+        } factory;
+        QPixmap red(16, 16), blue(16, 16);
+        red.fill(Qt::red);
+        blue.fill(Qt::blue);
+        const QIcon own(red), fallback(blue);
+        ExtensionUiBridge bridge;
+        bridge.addTab = [](const RibbonTabSpec &, const QHash<QString, QPointer<QAction>> &) {
+            return true;
+        };
+        bridge.removeTab = [](const QString &) {};
+        bridge.documentIcon = [fallback] { return fallback; };
+        GuiExtensionHost h("icons", ExtensionManager::buildManifest(), &window, mdi,
+                           std::move(bridge), settings.get());
+        QVERIFY(h.registerDocumentViewFactory(&factory));
+        const auto subOf = [](QWidget *view) {
+            return view ? qobject_cast<QMdiSubWindow *>(view->parentWidget()) : nullptr;
+        };
+        auto *plain = subOf(h.openDocumentView("document", nullptr));
+        QVERIFY(plain);
+        QCOMPARE(plain->windowIcon().cacheKey(), fallback.cacheKey());
+        factory.icon = own;
+        auto *iconic = subOf(h.openDocumentView("document", nullptr));
+        QVERIFY(iconic);
+        QCOMPARE(iconic->windowIcon().cacheKey(), own.cacheKey());
+        h.unregisterDocumentViewFactory("document");
+        QCOMPARE(mdi->subWindowList().size(), 0);
+    }
     void loadAndShutdown()
     {
         ExtensionManager manager(ExtensionManager::buildManifest(), settings.get());

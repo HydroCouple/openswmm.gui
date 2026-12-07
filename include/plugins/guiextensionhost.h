@@ -70,6 +70,8 @@ struct ExtensionUiBridge {
     std::function<void(const QString &, QAction *)> addAction;
     /** @brief Forget a qualified command while leaving its QAction ownership unchanged. */
     std::function<void(const QString &)> removeAction;
+    /** @brief The tab icon of an extension document whose view sets no window icon. */
+    std::function<QIcon()> documentIcon;
     std::function<QList<QVariantMap>()> runs; ///< Snapshot normal Simulation Status rows.
     std::function<int(OpenSWMM::Sdk::IModelInstance *, QString *)>
         startRun;                       ///< Run through the application controller.

@@ -1014,6 +1014,7 @@ void SWMMVis::initializeWelcomeScreen()
         sub->setAttribute(Qt::WA_DeleteOnClose, false);
         sub->installEventFilter(this);
         sub->setWindowTitle(tr("Welcome"));
+        sub->setWindowIcon(openswmmvis::ui::IconFactory::icon(QStringLiteral("Welcome")));
     }
 
     // The page is a view (ui/widgets/welcomepage.h); this window stays its controller and feeds
@@ -6814,6 +6815,8 @@ SWMMVisProjectWindow *SWMMVis::createProjectWindow(const QString &filePath, cons
     // The floating Map tools bar on this window's map (one shared model for every window).
     if (mMapTools && window->canvas())
         new openswmmvis::ui::MapToolsOverlay(window->canvas(), mMapTools);
+    // The tab's icon says it holds a model.
+    window->setWindowIcon(openswmmvis::ui::IconFactory::icon(QStringLiteral("ModelDocument")));
     ui->mdiAreaCentral->addSubWindow(window);
     // A model tab has no close button: File > Close or the tab's right-click Close closes it.
     openswmmvis::ui::removeSubWindowTabCloseButton(ui->mdiAreaCentral, window);

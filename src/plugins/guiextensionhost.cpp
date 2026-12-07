@@ -1774,6 +1774,14 @@ QWidget *GuiExtensionHost::openDocumentView(const QString &kind, IModelInstance 
     if (!usable()) {
         return discard();
     }
+    // The tab shows the view's own icon, else the application's document icon. Qt copies the
+    // view's icon only into a sub-window without one, and a sub-window inherits the window's.
+    if (widget->testAttribute(Qt::WA_SetWindowIcon))
+        sub->setWindowIcon(widget->windowIcon());
+    else if (owner->mBridge.documentIcon)
+        sub->setWindowIcon(owner->mBridge.documentIcon());
+    if (!usable())
+        return discard();
     if (model)
         connect(model, &QObject::destroyed, sub, [sub]() { delete sub.data(); });
     owner->mViews.append({kind, instance, widget});

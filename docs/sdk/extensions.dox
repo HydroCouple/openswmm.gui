@@ -198,6 +198,11 @@
  * pending kind once its factory becomes available. Model-owned document
  * widgets close with their model.
  *
+ * A document's tab shows the window icon its widget sets in create()
+ * (QWidget::setWindowIcon), so the tab says what the document holds, as the
+ * application's Welcome and model tabs do; a widget without one gets the
+ * host's generic document icon.
+ *
  * @subsection sdk_shared_ribbon Optional and shared ribbon contributions
  *
  * IToolbox registrations work without ribbon registration. Authors can choose

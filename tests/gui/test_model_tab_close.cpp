@@ -6,6 +6,7 @@
  *   keep theirs.
  * - File > Close, on the platform's Close key, closes the current tab while several tabs are open.
  * - The right-click menu on a model tab offers Close.
+ * - Each document tab's icon shows its kind (the Welcome page, a model).
  * Each case keeps its inputs, Qt settings and a summary.json beneath the configured verification
  * directory.
  * @author Caleb Buahin <caleb.buahin@gmail.com>
@@ -15,6 +16,7 @@
 #include "swmmvis.h"
 #include "swmmvisprojectwindow.h"
 #include "plugins/extensionstateregistry.h"
+#include "ui/theme/iconfactory.h"
 #include "map/swmmlayerqsgrenderer.h"
 #include "map/swmm2dmeshqsgrenderer.h"
 #include "map/swmm2dresultsqsgrenderer.h"
@@ -240,6 +242,30 @@ private slots:
         QVERIFY(firstOpenAfterWelcome);
         QVERIFY(firstClosed);
         QVERIFY(disabledWithNothingOpen);
+    }
+
+    /** @brief Each document tab's icon shows its kind: the Welcome page, a model. */
+    void documentTabsShowTheirKind()
+    {
+        const auto first = copyFixture("first.inp");
+        QVERIFY(!first.isEmpty());
+        QVERIFY(open(first));
+        const auto welcomeIcon = openswmmvis::ui::IconFactory::icon("Welcome");
+        const auto modelIcon = openswmmvis::ui::IconFactory::icon("ModelDocument");
+        const auto documentIcon = openswmmvis::ui::IconFactory::icon("ExtensionDocument");
+        const auto tabIcon = [&](QMdiSubWindow *sub) { return tabBar()->tabIcon(tabOf(sub)); };
+        const auto onWelcome = tabIcon(welcome());
+        const auto onModel = tabIcon(window(first));
+        writeSummary(
+            {{"welcomeTabIsTheWelcomeIcon", onWelcome.cacheKey() == welcomeIcon.cacheKey()},
+             {"modelTabIsTheModelIcon", onModel.cacheKey() == modelIcon.cacheKey()},
+             {"modelIconDrawn", !modelIcon.pixmap(16).isNull()},
+             {"documentIconDrawn", !documentIcon.pixmap(16).isNull()}});
+        QVERIFY(!welcomeIcon.isNull() && !modelIcon.isNull() && !documentIcon.isNull());
+        QVERIFY(!modelIcon.pixmap(16).isNull());
+        QVERIFY(!documentIcon.pixmap(16).isNull());
+        QCOMPARE(onWelcome.cacheKey(), welcomeIcon.cacheKey());
+        QCOMPARE(onModel.cacheKey(), modelIcon.cacheKey());
     }
 
     /** @brief Right-clicking a model tab offers Close, which closes that model. */

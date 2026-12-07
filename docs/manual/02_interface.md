@@ -467,6 +467,10 @@ on every platform; closing the Welcome tab only hides it. A project tab has no
 tab, or with **Close** in the tab's right-click menu. Either runs that project's
 save prompt.
 
+Each tab's icon says what it holds: a house for the Welcome page, a small network
+for a model, and for a document an extension opens, the extension's own icon (a
+code page for a Python script) or, when it has none, a plain page.
+
 Each project window owns its own map canvas, model layer, selection manager, undo
 stack, results layers and engine handle. Switching tabs re-binds the ribbon, every
 dock, and the status-bar widgets to the newly active project — including its flow

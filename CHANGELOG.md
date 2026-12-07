@@ -75,6 +75,9 @@ and `6.0.0-alpha.4` covers everything from that bump onward. No
 
 ### Changed
 
+- **Document tabs show what they hold.** Each tab in the document area has an icon: the Welcome
+  page, a model, or an extension's document, which shows the icon its view sets (a plain page when
+  it sets none).
 - **Model tabs have no close button.** A model is closed with the new **File → Close**
   (`Ctrl+W`; the platform's Close key), which closes the current tab, or with **Close** in the
   tab's right-click menu; both run the save prompt. The Welcome tab and extension documents keep

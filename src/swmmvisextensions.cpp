@@ -25,6 +25,7 @@
 #include "plugins/extensiontimeseriesaccess.h"
 #include "plugins/extensionactivityui.h"
 #include "ui/actionregistry.h"
+#include "ui/theme/iconfactory.h"
 #include "ui/toolbars/compacttoolbarcontroller.h"
 #include "ui/toolbars/ribbongroup.h"
 #include "ui/toolbars/ribboncompactor.h"
@@ -204,6 +205,9 @@ void SWMMVis::initializeExtensions()
             };
             bridge.removeAction = [](const QString &id) {
                 ActionRegistry::instance()->unregisterExtensionAction(id);
+            };
+            bridge.documentIcon = [] {
+                return openswmmvis::ui::IconFactory::icon(QStringLiteral("ExtensionDocument"));
             };
             bridge.runs = [this]() {
                 QList<QVariantMap> rows;
