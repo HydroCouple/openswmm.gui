@@ -2688,22 +2688,17 @@ elseif(WIN32)
     # plugin to bin/ on Windows; glob bin/+lib/ to stay layout-agnostic. Also
     # co-locate any libomp the engine ships (the plugin shares the engine's
     # OpenMP runtime; MSVC's vcomp140 is a system DLL and needs no bundling).
-    # Absent the plugin, large meshes (>20k cells) fall back to the serial CVODE
-    # solver — still hypre/BoomerAMG, just not OpenMP-parallel.
+    # Absent the plugin, the engine runs 2D on its CPU solver.
     # Any backend (omp / cuda / hip / sycl) — the engine ships whichever it was
     # built with; bundle whatever is present rather than hardcoding omp.
     file(GLOB _swmmvis_gpu_plugin
         "${OPENSWMMENGINE_INSTALL_DIR}/bin/*openswmm_gpu_*.dll"
         "${OPENSWMMENGINE_INSTALL_DIR}/lib/*openswmm_gpu_*.dll")
-    # libomp (OpenMP backend) plus the SUNDIALS runtime the engine/plugin link
-    # against — SUNDIALS comes from the ENGINE's vcpkg tree (this project's
-    # manifest does not build it), so it must be bundled from the engine
-    # package or the deployed engine/plugin fails to load.
+    # libomp (OpenMP backend) the engine/plugin link against, bundled from the
+    # engine package or the deployed engine/plugin fails to load.
     file(GLOB _swmmvis_engine_omp
         "${OPENSWMMENGINE_INSTALL_DIR}/bin/libomp*.dll"
         "${OPENSWMMENGINE_INSTALL_DIR}/lib/libomp*.dll"
-        "${OPENSWMMENGINE_INSTALL_DIR}/bin/sundials_*.dll"
-        "${OPENSWMMENGINE_INSTALL_DIR}/lib/sundials_*.dll"
         # CUDA runtime, present only when the engine's CUDA plugin links it as
         # a DLL (the engine install copies it beside the plugin then).
         "${OPENSWMMENGINE_INSTALL_DIR}/bin/cudart64_*.dll"
@@ -2724,7 +2719,7 @@ elseif(WIN32)
         message(WARNING
             "openswmm_gpu_omp plugin not found under ${OPENSWMMENGINE_INSTALL_DIR} "
             "(bin/ or lib/) — large-mesh OpenMP acceleration will be unavailable; "
-            "the engine falls back to the serial CVODE+AMG solver.")
+            "the engine falls back to its CPU 2D solver.")
     endif()
 
     # Legacy-engine worker executable: launched as a subprocess by the GUI for
@@ -2856,8 +2851,8 @@ else()
     # lands it under usr/lib so linuxdeploy then resolves the plugin's own deps,
     # e.g. libgomp). The plugin otherwise shares the engine's already-loaded
     # OpenMP runtime. The engine package installs the plugin to lib/ on Linux;
-    # glob lib/+bin/ to stay layout-agnostic. Absent the plugin, large meshes
-    # (>20k cells) fall back to the serial CVODE solver — still hypre/BoomerAMG.
+    # glob lib/+bin/ to stay layout-agnostic. Absent the plugin, the engine runs
+    # 2D on its CPU solver.
     # Any backend (omp / cuda / hip / sycl), as on Windows, plus the CUDA
     # runtime the engine install copies beside its CUDA plugin.
     file(GLOB _swmmvis_gpu_plugin
@@ -2881,7 +2876,7 @@ else()
         message(WARNING
             "openswmm_gpu_omp plugin not found under ${OPENSWMMENGINE_INSTALL_DIR} "
             "(lib/ or bin/) — large-mesh OpenMP acceleration will be unavailable; "
-            "the engine falls back to the serial CVODE+AMG solver.")
+            "the engine falls back to its CPU 2D solver.")
     endif()
 
     # Legacy-engine worker executable (subprocess for isolated legacy (EPA-SWMM)

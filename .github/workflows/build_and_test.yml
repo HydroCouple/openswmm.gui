@@ -28,7 +28,7 @@ env:
   #     warning: The 'x-gha' binary caching backend has been removed.
   # That made `x-gha` a silent no-op, AND the leading `clear` *also* disabled
   # vcpkg's default local `files` cache. Net result: zero binary caching, so
-  # every port (gdal, proj, openssl, hdf5, kokkos, hypre, ...) was compiled from
+  # every port (gdal, proj, openssl, hdf5, kokkos, ...) was compiled from
   # source on every run — the 16-50 min "Configure" step on each leg.
   #
   # Replacement: the `files` provider writes compressed, content-addressed
@@ -193,7 +193,7 @@ jobs:
       # QPropertyModel is fetched automatically via FetchQPropertyModel.cmake at
       # configure time. openswmm.engine, however, is now consumed as a PREBUILT
       # installed package (find_package), so it is checked out + built + installed
-      # explicitly below (with hypre/AMG on by default) before the GUI Configure.
+      # explicitly below before the GUI Configure.
 
       # ── System dependencies ──────────────────────────────────────────────────
       - name: Install system dependencies (Linux)
@@ -328,14 +328,12 @@ jobs:
           modules: 'qtcharts qtshadertools'
           cache: true
 
-      # ── openswmm.engine (prebuilt, hypre/AMG-enabled) ───────────────────────
+      # ── openswmm.engine (prebuilt) ──────────────────────────────────────────
       # The GUI links the engine as a prebuilt installed package
       # (find_package(OpenSWMMEngine) in cmake/FetchOpenSWMMEngine.cmake), so it
-      # must be built + installed BEFORE the GUI Configure. hypre BoomerAMG
-      # (PRECONDITIONER=AMG) is a vcpkg default-feature and OPENSWMM_WITH_HYPRE
-      # defaults ON in the engine, so the engine built here ships AMG with no
-      # extra flags; macdeployqt + the bundle rules then carry it into the GUI
-      # package. The engine reuses this job's VCPKG_ROOT + x-gha binary cache.
+      # must be built + installed BEFORE the GUI Configure; macdeployqt + the
+      # bundle rules then carry it into the GUI package. The engine reuses this
+      # job's VCPKG_ROOT + x-gha binary cache.
       - name: Checkout openswmm.engine
         uses: actions/checkout@v4
         with:
@@ -544,7 +542,7 @@ jobs:
       # Keyed on the resolved engine COMMIT, not the branch name: OPENSWMM_ENGINE_REF
       # is a moving branch (`swmm6_rel`), so keying on the ref would happily serve
       # a stale tree after the engine advances. The key also folds in the build
-      # flags, since the same commit built with different features (2d/gpu/hypre,
+      # flags, since the same commit built with different features (2d/gpu,
       # OSX arch) is a different artifact.
       - name: Resolve engine commit
         id: engine_rev
@@ -586,16 +584,16 @@ jobs:
           path: openswmm.engine/install/${{ matrix.cmake_preset }}
           # No restore-keys: a partial/stale engine tree is worse than no tree —
           # it would be silently linked into the GUI. Exact match or rebuild.
-          key: engine-${{ runner.os }}-${{ matrix.vcpkg_triplet }}-${{ matrix.cmake_osx_arch }}-${{ steps.engine_rev.outputs.sha }}-2d.gpu.hypre${{ steps.metal.outputs.enabled && '.metal' || '' }}
+          key: engine-${{ runner.os }}-${{ matrix.vcpkg_triplet }}-${{ matrix.cmake_osx_arch }}-${{ steps.engine_rev.outputs.sha }}-2d.gpu${{ steps.metal.outputs.enabled && '.metal' || '' }}
 
       # Skipped entirely on an engine-cache hit (see "Restore engine install tree").
       # NOTE what is deliberately NOT guarded by this condition:
       #   - the libomp build above (macOS): the engine dylib links libomp from the
       #     Homebrew opt prefix, so the GUI still needs it present at link/bundle
       #     time even when the engine itself was restored rather than built.
-      #   - the Kokkos/hypre verify gate below: it is precisely the check that
+      #   - the Kokkos verify gate below: it is precisely the check that
       #     catches a bad or stale restored tree, so it must run on every path.
-      - name: Build and install openswmm.engine (Kokkos plugin + hypre/AMG)
+      - name: Build and install openswmm.engine (Kokkos plugin)
         if: steps.engine_cache.outputs.cache-hit != 'true'
         working-directory: ${{ github.workspace }}/openswmm.engine
         shell: bash
@@ -603,18 +601,16 @@ jobs:
           # cmake_preset (Darwin/Linux/Windows) == CMAKE_HOST_SYSTEM_NAME, which
           # is the <System> dir the GUI's OPENSWMMENGINE_INSTALL_DIR resolves to.
           #
-          # Kokkos + hypre/AMG are the engine's defaults, but request them
-          # EXPLICITLY here so the GUI never silently links a Kokkos-free /
-          # AMG-less engine if an upstream default ever flips:
-          #   - VCPKG_MANIFEST_FEATURES "2d;gpu;hypre" pulls Kokkos +
-          #     sundials[kokkos] + hypre regardless of vcpkg default-features.
+          # Kokkos is the engine's default, but request it EXPLICITLY here so
+          # the GUI never silently links a Kokkos-free engine if an upstream
+          # default ever flips:
+          #   - VCPKG_MANIFEST_FEATURES "2d;gpu" pulls Kokkos regardless of
+          #     vcpkg default-features.
           #   - OPENSWMM_BUILD_GPU_PLUGIN=ON builds the Kokkos-OpenMP plugin
           #     (find_package(Kokkos REQUIRED) → configure fails if Kokkos is
           #     missing), OPENSWMM_GPU_BACKEND=omp selects the OpenMP backend.
-          #   - OPENSWMM_WITH_HYPRE=ON wires BoomerAMG
-          #     (find_package(HYPRE REQUIRED) → configure fails if hypre is
-          #     missing). The verify step below hard-fails if the plugin binary
-          #     is absent post-install.
+          #     The verify step below hard-fails if the plugin binary is absent
+          #     post-install.
           metal_args=()
           if [[ "${{ steps.metal.outputs.enabled }}" == "true" ]]; then
             metal_args+=(-DOPENSWMM_ENABLE_METAL_FACES=ON "-DOPENSWMM_ACPP_EXECUTABLE=$(command -v acpp)"
@@ -626,10 +622,9 @@ jobs:
             -DCMAKE_OSX_ARCHITECTURES=${{ matrix.cmake_osx_arch }} \
             -DCMAKE_C_COMPILER_LAUNCHER=$CMAKE_COMPILER_LAUNCHER \
             -DCMAKE_CXX_COMPILER_LAUNCHER=$CMAKE_COMPILER_LAUNCHER \
-            -DVCPKG_MANIFEST_FEATURES="2d;gpu;hypre" \
+            -DVCPKG_MANIFEST_FEATURES="2d;gpu" \
             -DOPENSWMM_BUILD_GPU_PLUGIN=ON \
             -DOPENSWMM_GPU_BACKEND=omp \
-            -DOPENSWMM_WITH_HYPRE=ON \
             -DOPENSWMM_BUILD_TESTS=OFF \
             -DOPENSWMM_BUILD_UNIT_TESTS=OFF \
             -DOPENSWMM_BUILD_REGRESSION_TESTS=OFF \
@@ -641,7 +636,7 @@ jobs:
       # (the silent stale/Kokkos-free-bundle class of regression). The plugin is
       # what the GUI bundles for the `auto`/OpenMP 2D backend; a missing binary
       # means Kokkos support regressed even though configure succeeded.
-      - name: Verify engine ships Kokkos plugin + hypre/AMG
+      - name: Verify engine ships Kokkos plugin
         id: engine_verify
         working-directory: ${{ github.workspace }}/openswmm.engine
         shell: bash
@@ -674,17 +669,11 @@ jobs:
             exit 1
           fi
           echo "Legacy worker installed: $WORKER"
-          # Best-effort linkage/symbol echo (hypre is statically linked; symbol
-          # visibility differs per platform, so this is informational only —
-          # the AMG gate is the REQUIRED find_package(HYPRE) at configure time).
+          # Best-effort linkage echo (informational only).
           if [ "${{ runner.os }}" = "macOS" ]; then
             otool -L "$PLUGIN" | grep -iE 'omp|accelerate' || true
-            ENGINE=$(find "$INST/lib" -name 'libopenswmm.engine.*.dylib' | head -1 || true)
-            [ -n "$ENGINE" ] && echo "hypre symbols in engine: $(nm "$ENGINE" 2>/dev/null | grep -ic hypre || echo 0)"
           elif [ "${{ runner.os }}" = "Linux" ]; then
             ldd "$PLUGIN" 2>/dev/null | grep -iE 'gomp|omp' || true
-            ENGINE=$(find "$INST/lib" -name 'libopenswmm.engine.so*' | head -1 || true)
-            [ -n "$ENGINE" ] && echo "hypre symbols in engine: $(nm -D "$ENGINE" 2>/dev/null | grep -ic hypre || echo 0)"
           fi
 
       # ── Build ────────────────────────────────────────────────────────────────
@@ -730,7 +719,7 @@ jobs:
           PREFIX="build/${{ matrix.build_subdir }}/vcpkg_installed/${{ matrix.vcpkg_triplet }}"
           echo "=== $PREFIX/share (top-level) ==="
           ls -la "$PREFIX/share" 2>&1 | head -80
-          for d in gtest GTest gdal proj sundials hdf5 nanoflann; do
+          for d in gtest GTest gdal proj hdf5 nanoflann; do
             echo "=== $PREFIX/share/$d ==="
             ls -la "$PREFIX/share/$d" 2>&1 || true
           done
@@ -1515,7 +1504,7 @@ jobs:
       #   cache-hit != 'true'  — we actually built it. On a hit the tree is
       #                          byte-identical to what we restored; re-saving is churn.
       #
-      #   engine_verify == 'success' — the Kokkos/hypre gate passed. This one is a
+      #   engine_verify == 'success' — the Kokkos gate passed. This one is a
       #       POISONING guard, and it is why this save is NOT plain `if: always()`
       #       like the other two. A failed engine build leaves a partial install
       #       tree; the engine key is an exact SHA match with no restore-keys, so
@@ -1528,7 +1517,7 @@ jobs:
         uses: actions/cache/save@v4
         with:
           path: openswmm.engine/install/${{ matrix.cmake_preset }}
-          key: engine-${{ runner.os }}-${{ matrix.vcpkg_triplet }}-${{ matrix.cmake_osx_arch }}-${{ steps.engine_rev.outputs.sha }}-2d.gpu.hypre${{ steps.metal.outputs.enabled && '.metal' || '' }}
+          key: engine-${{ runner.os }}-${{ matrix.vcpkg_triplet }}-${{ matrix.cmake_osx_arch }}-${{ steps.engine_rev.outputs.sha }}-2d.gpu${{ steps.metal.outputs.enabled && '.metal' || '' }}
 
       # Skipped while COMPILER_CACHE_BYPASS is on: with ccache inert, the dir holds
       # nothing new, and saving it would write a near-empty cache under a fresh key

@@ -739,6 +739,11 @@ and `6.0.0-alpha.4` covers everything from that bump onward. No
 
 ### Removed
 
+- **Credits and build leftovers for dependencies the engine and mesh generator no longer use.**
+  Help → About no longer lists CVODE (SUNDIALS) or the Shewchuk geometric predicates, and their
+  license texts are gone from the app; the manual's component table matches. The CI engine build
+  stops requesting the hypre feature and `OPENSWMM_WITH_HYPRE` (the engine dropped hypre and
+  SUNDIALS on 2026-07-29), and the Windows bundle no longer looks for SUNDIALS DLLs.
 - **Cell shape and grid orientation mesh options and the quadtree core** (`mesh/meshquadtree`
   and its test). The triangle engine above has no background quad grid to shape or rotate; the
   `MeshCellShape` preference is no longer read.

@@ -293,8 +293,8 @@ void ModelsPage::buildUi()
     m_module2DBox->setToolTip(tr("Project-level 2D module flag. Mesh selection page becomes "
                                  "interactive when checked. The engine 2D solver itself is not "
                                  "compiled in this binary — rebuild with -DOPENSWMM_BUILD_2D=ON "
-                                 "(requires SUNDIALS) for end-to-end coupled runs; mesh "
-                                 "generation works regardless."));
+                                 "for end-to-end coupled runs; mesh generation works "
+                                 "regardless."));
 #endif
     modulesLay->addWidget(m_module2DBox);
     modLay->addWidget(modulesGroup);

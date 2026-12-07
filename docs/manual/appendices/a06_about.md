@@ -68,7 +68,6 @@ labels can be stale; these are the current manifest entries:
 |---|---|---|---|
 | Application | SWMMVis GUI | GPL-3.0-or-later | HydroCouple — openswmm.gui |
 | Engine | Open-Source SWMM Engine | Apache-2.0 | in-tree subdirectory |
-| Engine | Robust geometric predicates (Shewchuk) | public domain | vendored under `vendor/predicates/` |
 | Frameworks | Qt 6 | LGPL-3.0-only | system or vendor install |
 | Frameworks | QPropertyModel | MIT | vendored sibling project |
 | Geospatial | GDAL / OGR | MIT | vcpkg |
@@ -78,7 +77,6 @@ labels can be stale; these are the current manifest entries:
 | I/O | Expat | MIT | vcpkg |
 | I/O | libxml2 | MIT | vcpkg |
 | Numerics | nanoflann | BSD-2-Clause | vcpkg |
-| Numerics | CVODE (SUNDIALS) | BSD-3-Clause | in-tree, when 2D is enabled |
 | Numerics | OpenMP runtime | Apache-2.0 WITH LLVM-exception (libomp) | system |
 
 HDF5 is linked for the 2D results reader but does not currently have a manifest
