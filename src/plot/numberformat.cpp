@@ -18,6 +18,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
+#include <initializer_list>
 #include <iterator>
 
 namespace openswmmvis::plot
@@ -171,16 +172,37 @@ QStringList axisTickLabels(const NumberFormat &format, const QList<double> &tick
     return labels;
 }
 
+namespace
+{
+/// The smallest m x 10^n (m from \a multipliers, ascending, ending at 10) at least \a least.
+double roundStepAtLeast(double least, std::initializer_list<double> multipliers)
+{
+    const double magnitude = std::pow(10.0, std::floor(std::log10(least)));
+    for (double m : multipliers)
+        if (m * magnitude >= least * (1.0 - 1e-12))
+            return m * magnitude;
+    return 10.0 * magnitude;
+}
+} // namespace
+
 double roundTickStep(double span, int maxIntervals)
 {
     if (!std::isfinite(span) || span <= 0.0)
         return 0.0;
+    return roundStepAtLeast(span / std::max(1, maxIntervals), {1.0, 2.0, 2.5, 5.0, 10.0});
+}
+
+double roundHourStep(double span, int maxIntervals)
+{
+    if (!std::isfinite(span) || span <= 0.0)
+        return 0.0;
     const double least = span / std::max(1, maxIntervals);
-    const double magnitude = std::pow(10.0, std::floor(std::log10(least)));
-    for (double m : {1.0, 2.0, 2.5, 5.0, 10.0})
-        if (m * magnitude >= least * (1.0 - 1e-12))
-            return m * magnitude;
-    return 10.0 * magnitude;
+    if (least <= 1.0)
+        return roundTickStep(span, maxIntervals);
+    for (double hours : {1.0, 2.0, 3.0, 6.0, 12.0, 24.0})
+        if (hours >= least * (1.0 - 1e-12))
+            return hours;
+    return 24.0 * roundStepAtLeast(least / 24.0, {1.0, 2.0, 5.0, 10.0});
 }
 
 QList<double> roundTicks(double lo, double hi, int maxIntervals)

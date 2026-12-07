@@ -136,6 +136,15 @@ struct NumberFormat {
  */
 [[nodiscard]] double roundTickStep(double span, int maxIntervals = 6);
 
+/*! \brief A round tick step for an axis in hours spanning \a span: below an hour as
+ *  roundTickStep(), from 1 to 24 h the smallest of 1, 2, 3, 6, 12 or 24 h, beyond that whole days
+ *  of 1, 2 or 5 x 10^n; each the smallest that splits the span into at most \a maxIntervals steps.
+ * @param[in] span Axis max - min in hours; zero, negative or nonfinite gives 0.
+ * @param[in] maxIntervals Most steps across the span, at least 1.
+ * @return The step in hours, or 0 for an empty span.
+ */
+[[nodiscard]] double roundHourStep(double span, int maxIntervals = 6);
+
 /*! \brief Round tick values in [\a lo, \a hi]: the multiples of roundTickStep(hi - lo).
  * @param[in] lo Low end of the axis.
  * @param[in] hi High end of the axis.

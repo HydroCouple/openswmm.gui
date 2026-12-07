@@ -903,6 +903,10 @@ void CurveEditorDialog::refreshChart_()
     m_line->replace(pts);
     m_scatter->replace(pts);
 
+    // A tidal curve's x is in hours: ticks on clock hours (1, 2, 3, 6, 12, 24 h).
+    openswmmvis::plot::followRoundTicks(m_xAxis, m_edited && m_edited->type() == CurveType::Tidal
+                                                     ? openswmmvis::plot::TickSteps::Hours
+                                                     : openswmmvis::plot::TickSteps::Decimal);
     if (m_edited && m_edited->pointCount() > 0) {
         double xMin = pts.first().x(), xMax = pts.last().x();
         double yMin = std::numeric_limits<double>::infinity();

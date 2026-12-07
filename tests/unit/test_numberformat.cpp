@@ -18,6 +18,7 @@
 
 using openswmmvis::plot::axisLabelSpec;
 using openswmmvis::plot::axisTickLabels;
+using openswmmvis::plot::roundHourStep;
 using openswmmvis::plot::roundTickStep;
 using openswmmvis::plot::roundTicks;
 using openswmmvis::plot::NumberFormat;
@@ -398,4 +399,23 @@ TEST(NumberFormat, RoundTicksLieOnStepMultiplesInsideTheRange)
     EXPECT_EQ(roundTicks(-0.34, 1.61), (QList<double>{0.0, 0.5, 1.0, 1.5}));
     EXPECT_TRUE(roundTicks(1.0, 1.0).isEmpty());
     EXPECT_TRUE(roundTicks(2.0, 1.0).isEmpty());
+}
+
+/**
+ * @brief Require hour axes (tidal curve, unit hydrograph) to step 1, 2, 3, 6, 12 or 24 h, with
+ * decimal steps below an hour and whole days of 1, 2 or 5 x 10^n beyond (owner, 2026-12-06).
+ */
+TEST(NumberFormat, RoundHourStepKeepsToClockHours)
+{
+    EXPECT_DOUBLE_EQ(roundHourStep(26.4), 6.0); // a tidal day padded 5%: 4.4 h per interval
+    EXPECT_DOUBLE_EQ(roundHourStep(6.0), 1.0);
+    EXPECT_DOUBLE_EQ(roundHourStep(12.0), 2.0);
+    EXPECT_DOUBLE_EQ(roundHourStep(15.0), 3.0);    // 2.5 h per interval: 3, not 2.5
+    EXPECT_DOUBLE_EQ(roundHourStep(30.0), 6.0);    // 5 h: 6, not 5
+    EXPECT_DOUBLE_EQ(roundHourStep(60.0), 12.0);   // 10 h: 12, not 10
+    EXPECT_DOUBLE_EQ(roundHourStep(100.0), 24.0);  // 16.7 h: a day
+    EXPECT_DOUBLE_EQ(roundHourStep(300.0), 120.0); // 2.1 days: 5 days
+    EXPECT_DOUBLE_EQ(roundHourStep(2.0), 0.5);     // 20 min: half hours
+    EXPECT_DOUBLE_EQ(roundHourStep(0.0), 0.0);
+    EXPECT_DOUBLE_EQ(roundHourStep(-1.0), 0.0);
 }
