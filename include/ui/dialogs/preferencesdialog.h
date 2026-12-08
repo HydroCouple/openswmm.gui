@@ -260,6 +260,8 @@ private:
     // Object Defaults page is self-contained (see objectdefaultspage.h);
     // the dialog only forwards load/apply/reset.
     class ObjectDefaultsPage *m_objectDefaultsPage = nullptr;
+    // Extensions → Installed: next-launch enable switches, written on Apply/OK.
+    class InstalledExtensionsPage *m_installedExtensions = nullptr;
 
     // Appearance
     QRadioButton *m_appearanceSystemRadio = nullptr;

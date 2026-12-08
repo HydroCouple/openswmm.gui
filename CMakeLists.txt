@@ -995,6 +995,7 @@ set(
         include/ui/dialogs/inletjunctionsetupdialog.h
         include/ui/dialogs/hydrographgroupeditor.h
         include/ui/dialogs/newprojectdialog.h
+        include/ui/dialogs/installedextensionspage.h
         include/ui/dialogs/pluginsdialog.h
         include/ui/dialogs/preferencesdialog.h
         # Object Defaults preferences page (self-contained widget).
@@ -1835,6 +1836,7 @@ set(
         src/ui/dialogs/inletjunctionsetupdialog.cpp
         src/ui/dialogs/hydrographgroupeditor.cpp
         src/ui/dialogs/newprojectdialog.cpp
+        src/ui/dialogs/installedextensionspage.cpp
         src/ui/dialogs/pluginsdialog.cpp
         src/ui/dialogs/preferencesdialog.cpp
         # Object Defaults preferences page (self-contained widget).

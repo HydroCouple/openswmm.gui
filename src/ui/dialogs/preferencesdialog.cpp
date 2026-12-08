@@ -62,7 +62,9 @@
 #include <QRadioButton>
 #include <QSpinBox>
 #include <QStackedWidget>
+#include "plugins/extensionmanager.h"
 #include "plugins/extensionpreferences.h"
+#include "ui/dialogs/installedextensionspage.h"
 #include <QVBoxLayout>
 
 PreferencesDialog::PreferencesDialog(QWidget *parent) : QDialog(parent)
@@ -146,6 +148,9 @@ void PreferencesDialog::buildUi()
     header->setFont(caption);
     header->setForeground(m_categoryList->palette().color(QPalette::PlaceholderText));
     m_pages->addWidget(new QWidget(m_pages));
+    m_installedExtensions =
+        new InstalledExtensionsPage(openswmmvis::ExtensionManager::instance(), this);
+    addCategory(tr("Installed"), m_installedExtensions);
     addCategory(tr("Network"), extensionNetwork);
     for (const auto &entry : openswmmvis::extensionPreferences()) {
         if (!entry.owner)
@@ -2367,6 +2372,7 @@ void PreferencesDialog::writeToManager()
     savePrefix(m_prefixSubcatchment, QStringLiteral("subcatchment"));
     if (auto *offline = findChild<QCheckBox *>(QStringLiteral("extensionNetworkOffline")))
         QSettings().setValue(QStringLiteral("extensions/network/offline"), offline->isChecked());
+    m_installedExtensions->apply();
 }
 
 void PreferencesDialog::onApply()

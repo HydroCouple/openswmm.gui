@@ -62,7 +62,9 @@ from the View menu instead. For those, **Cancel** and **Reset to defaults** have
 nothing to undo.
 
 Every change takes effect without a restart — pen edits repaint open canvases
-immediately, a shortcut rebind is live on the next keypress.
+immediately, a shortcut rebind is live on the next keypress. The exception is
+**Extensions → Installed**: extensions load only at startup, so turning one on or
+off takes effect the next time SWMMVis starts.
 
 ### General
 
@@ -341,6 +343,22 @@ An exact duplicate of another command's binding blocks the assignment and names
 the command holding it; a platform-reserved sequence only warns. See
 \ref manual_shortcuts.
 
+### Extensions
+
+The **Extensions** caption in the category list groups the pages about GUI
+extensions (see \ref manual_extensions).
+
+| Page | What it holds |
+|---|---|
+| **Installed** | One row per GUI extension SWMMVis found, with its name, version, vendor and status: **Loaded**, **Disabled**, **Failed**, **Incompatible**, **Restart to load**, **Loaded — restart to disable** or **Safe mode**. Hover a row for its error or warning and its file. Check or clear a row's box to load or skip that extension; **Apply** or **OK** saves the choice and **Cancel** discards it. The change takes effect after you restart SWMMVis |
+| **Network** | **Work offline — disable extension network requests** |
+| *One page per extension* | Preferences that a loaded extension adds for itself |
+
+A box on **Installed** is the same switch as the extension's checkbox in
+**Tools → Plugins…**: a change saved in either shows in the other. When SWMMVis
+was started in safe mode (**--no-extensions**, or **Shift** held at launch), the
+page says so; its boxes still set what loads at the next launch.
+
 
 ### Where settings are stored
 
@@ -367,6 +385,7 @@ Inside that store, keys are grouped by purpose:
 | `SWMMVis/LicenseAgreement/showOnStartup` | The startup license dialog toggle |
 | `SWMMVis::ShowWelcomeOnStartup` | The Welcome-page toggle |
 | `Preferences/AutoCreateOswpOnOpen` | Whether opening a `.inp` with no sidecar creates one. On by default; no control in this dialog |
+| `extensions/…` | GUI extensions: `enabled/<id>` (the **Installed** switches), extra plugin folders added in **Tools → Plugins…**, and **Work offline** |
 
 Other application data lives outside the settings store: the seeded example
 projects and the per-user style library are in the per-user application data
@@ -398,6 +417,7 @@ work, not a window-position problem.
 | Selection Pens & Fills; Link Pens; Node Symbols; 2D Mesh BC Edges | Untouched — these write through on edit and are not part of the reset |
 | Appearance | Untouched |
 | Keyboard | Untouched — use **Reset** / **Reset All** on that page |
+| Extensions → Installed | Untouched — an extension is turned on or off only by its own box |
 
 **Worker threads** is a special case: resetting it does not restore a stored
 number but re-reads the machine's logical-processor count from the engine, falling

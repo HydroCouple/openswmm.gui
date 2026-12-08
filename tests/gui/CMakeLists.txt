@@ -4549,6 +4549,10 @@ add_swmmvis_gui_test(test_preferencesdialog_roundtrip
     ${SWMMVIS_TEST_EXTRA_SOURCES}
 )
 swmmvis_link_full_app_deps(test_preferencesdialog_roundtrip)
+# Preferences → Extensions → Installed lists the conformance fixture extension.
+target_compile_definitions(test_preferencesdialog_roundtrip PRIVATE
+    SDK_CONFORMANCE_DIRECTORY="$<TARGET_FILE_DIR:sdk_conformance>")
+add_dependencies(test_preferencesdialog_roundtrip sdk_conformance)
 
 # E1 (2026-09-07) — Simulation Options 2D page Output group: OUTPUT_PRECISION
 # / OUTPUT_COMPRESSION / REPORT_2D_STEP / REPORT_2D_VARIABLES /

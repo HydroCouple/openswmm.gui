@@ -38,7 +38,9 @@
 #include "ui/theme/themetokens.h"
 #include "core/preferencesmanager.h"
 #include "ui/dialogs/preferencesdialog.h"
+#include "plugins/extensionmanager.h"
 #include "plugins/extensionpreferences.h"
+#include "ui/dialogs/pluginsdialog.h"
 #include "ui/dialogs/simoptions/performancepage.h"
 #include "ui/dialogs/simoptions/simoptionscontext.h"
 #include "simulation/gpudevicepolicy.h"
@@ -142,6 +144,7 @@ private slots:
     void gpuDeviceIsAComputerPreferenceTheEngineFollows();
     void plotDefaultsUseFormatDecimalsAndCustomRows();
     void keyboardPageShowsTheCommandColumn();
+    void installedExtensionsWaitForApply();
 };
 
 /** @brief Redirect INI settings to retained artifacts before preference singleton creation and clear/synchronize the test store. */
@@ -225,8 +228,10 @@ void TestPreferencesDialogRoundtrip::structure()
         QStringLiteral("Naming"),
         QStringLiteral("Appearance"),
         QStringLiteral("Keyboard"),
-        // A section header, then the offline switch's page (0191a03f8); extension pages follow it.
+        // A section header, the installed extensions' enable switches, then the offline
+        // switch's page (0191a03f8); extension pages follow it.
         QStringLiteral("Extensions"),
+        QStringLiteral("Installed"),
         QStringLiteral("Network"),
     };
     QStringList actual;
@@ -307,7 +312,8 @@ void TestPreferencesDialogRoundtrip::extensionsSection()
     QVERIFY2(header > 0, qPrintable(rows.join(QStringLiteral(" | "))));
     QCOMPARE(rows.mid(header - 1),
              (QStringList{QStringLiteral("Keyboard"), QStringLiteral("Extensions"),
-                          QStringLiteral("Network"), QStringLiteral("Data sources")}));
+                          QStringLiteral("Installed"), QStringLiteral("Network"),
+                          QStringLiteral("Data sources")}));
     QCOMPARE(cats->item(header)->flags() & (Qt::ItemIsSelectable | Qt::ItemIsEnabled),
              Qt::ItemFlags{});
 
@@ -317,9 +323,11 @@ void TestPreferencesDialogRoundtrip::extensionsSection()
     };
     cats->setCurrentRow(header + 1);
     QCOMPARE(pages->currentWidget(), pages->widget(header + 1));
-    QVERIFY(pageOf(header + 1)->findChild<QCheckBox *>(QStringLiteral("extensionNetworkOffline")));
+    QVERIFY(pageOf(header + 1)->findChild<QTreeWidget *>(QStringLiteral("installedExtensions")));
     cats->setCurrentRow(header + 2);
-    QCOMPARE(pageOf(header + 2)->objectName(), QStringLiteral("ext.test.sources"));
+    QVERIFY(pageOf(header + 2)->findChild<QCheckBox *>(QStringLiteral("extensionNetworkOffline")));
+    cats->setCurrentRow(header + 3);
+    QCOMPARE(pageOf(header + 3)->objectName(), QStringLiteral("ext.test.sources"));
 
     // The keyboard steps over the header, and asking for it by name selects nothing new.
     dlg.show();
@@ -723,6 +731,74 @@ void TestPreferencesDialogRoundtrip::plotDefaultsUseFormatDecimalsAndCustomRows(
     prefs->setPlotYAxisFormatMode(5);
     prefs->setPlotYAxisPrecision(2);
     prefs->setPlotYAxisCustomFormat(QStringLiteral("%g"));
+}
+
+/** @brief Preferences → Extensions → Installed writes an extension's enable switch on Apply only,
+ *  and it and Tools → Plugins… show the same switch either way. The conformance fixture is
+ *  found through SWMMVIS_GUI_EXTENSION_PATH, so the store keeps no extension directory. */
+void TestPreferencesDialogRoundtrip::installedExtensionsWaitForApply()
+{
+    auto *manager = openswmmvis::ExtensionManager::instance();
+    qputenv("SWMMVIS_GUI_EXTENSION_PATH", QByteArray(SDK_CONFORMANCE_DIRECTORY));
+    const auto restore = qScopeGuard([manager] {
+        qunsetenv("SWMMVIS_GUI_EXTENSION_PATH");
+        QSettings().remove(QStringLiteral("extensions/enabled"));
+        manager->rescan();
+    });
+    manager->rescan();
+    const QString id = QStringLiteral("org.openswmm.conformance");
+    const QString key = QStringLiteral("extensions/enabled/") + id;
+    const auto rowOf = [&id](QTreeWidget *tree) -> QTreeWidgetItem * {
+        if (!tree)
+            return nullptr;
+        QList<QTreeWidgetItem *> pending;
+        for (int i = 0; i < tree->topLevelItemCount(); ++i)
+            pending << tree->topLevelItem(i);
+        while (!pending.isEmpty()) {
+            auto *item = pending.takeFirst();
+            if (item->data(0, Qt::UserRole).toString() == id)
+                return item;
+            for (int i = 0; i < item->childCount(); ++i)
+                pending << item->child(i);
+        }
+        return nullptr;
+    };
+    PluginsDialog plugins(nullptr);
+    auto *pluginsTree = plugins.findChild<QTreeWidget *>(QStringLiteral("pluginsTree"));
+    QVERIFY(rowOf(pluginsTree));
+
+    {
+        PreferencesDialog cancelled(nullptr);
+        auto *row =
+            rowOf(cancelled.findChild<QTreeWidget *>(QStringLiteral("installedExtensions")));
+        QVERIFY(row);
+        QCOMPARE(row->text(0), QStringLiteral("SDK conformance"));
+        QCOMPARE(row->checkState(0), Qt::Checked);
+        row->setCheckState(0, Qt::Unchecked);
+        QVERIFY(!QSettings().contains(key));
+        cancelled.reject();
+    }
+    QVERIFY(!QSettings().contains(key));
+    QVERIFY(rowOf(pluginsTree));
+    QCOMPARE(rowOf(pluginsTree)->checkState(0), Qt::Checked);
+
+    PreferencesDialog dialog(nullptr);
+    auto *installed = dialog.findChild<QTreeWidget *>(QStringLiteral("installedExtensions"));
+    QVERIFY(rowOf(installed));
+    rowOf(installed)->setCheckState(0, Qt::Unchecked);
+    QVERIFY(QMetaObject::invokeMethod(&dialog, "onApply", Qt::DirectConnection));
+    QCOMPARE(QSettings().value(key).toBool(), false);
+    QVERIFY(rowOf(installed) && rowOf(pluginsTree));
+    QCOMPARE(rowOf(installed)->checkState(0), Qt::Unchecked);
+    QCOMPARE(rowOf(installed)->text(3), QStringLiteral("Disabled"));
+    QCOMPARE(rowOf(pluginsTree)->checkState(0), Qt::Unchecked);
+
+    // What the Plugins dialog's checkbox calls; the open Installed page follows.
+    manager->setEnabled(id, true);
+    QCOMPARE(QSettings().value(key).toBool(), true);
+    QVERIFY(rowOf(installed) && rowOf(pluginsTree));
+    QCOMPARE(rowOf(installed)->checkState(0), Qt::Checked);
+    QCOMPARE(rowOf(pluginsTree)->checkState(0), Qt::Checked);
 }
 
 QTEST_MAIN(TestPreferencesDialogRoundtrip)
