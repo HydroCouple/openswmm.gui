@@ -242,8 +242,8 @@ TEST(PolylineMeasure, PlanarProjectedAndGeographic)
     LengthFrame geo; // one degree of longitude on the equator, WGS-84 sphere
     geo.geographic = true;
     geo.si = true;
-    EXPECT_NEAR(polylineLengthMeters({QPointF(0, 0), QPointF(1, 0)}, geo),
-                6378137.0 * M_PI / 180.0, 1e-6);
+    EXPECT_NEAR(polylineLengthMeters({QPointF(0, 0), QPointF(1, 0)}, geo), 6378137.0 * M_PI / 180.0,
+                1e-6);
 
     EXPECT_EQ(polylineLengthModelUnits({QPointF(1, 1)}, metersSi), 0.0);
 }

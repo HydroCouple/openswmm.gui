@@ -268,8 +268,7 @@ QVector<SourceFeature> FeatureLayerImporter::readSourceFeatures(const SourceSpec
     QVector<QPair<int, QString>> fieldsToRead;
     if (spec.neededFields.isEmpty()) {
         for (int i = 0; i < layerDefn->GetFieldCount(); ++i)
-            fieldsToRead.append(
-                {i, QString::fromUtf8(layerDefn->GetFieldDefn(i)->GetNameRef())});
+            fieldsToRead.append({i, QString::fromUtf8(layerDefn->GetFieldDefn(i)->GetNameRef())});
     } else {
         for (const QString &name : spec.neededFields) {
             const int i = layerDefn->GetFieldIndex(name.toUtf8().constData());
@@ -518,10 +517,9 @@ ImportPlan FeatureLayerImporter::execute(const ImportPlan &plan,
 
             QUndoCommand *add = nullptr;
             if (linkKind)
-                add = new AddLinkCommand(m_target, item.name,
-                                         ImportTargetRegistry::swmmLinkType(kind), item.fromNode,
-                                         item.toNode, item.interiorVertices, m_canvas, 0.0, 0.0,
-                                         batch);
+                add = new AddLinkCommand(
+                    m_target, item.name, ImportTargetRegistry::swmmLinkType(kind), item.fromNode,
+                    item.toNode, item.interiorVertices, m_canvas, 0.0, 0.0, batch);
             else if (gageKind)
                 add = new AddGageCommand(m_target, item.name, item.x, item.y, m_canvas, batch);
             else
@@ -614,12 +612,11 @@ ImportPlan FeatureLayerImporter::execute(const ImportPlan &plan,
         stack->beginMacro(label);
         stack->push(batch); // first redo is a no-op; the children are already applied
         QString error;
-        if (!heatEdits.isEmpty() &&
-            !OpenSWMMVis::applyHeatPropertyEdits(
-                m_target, heatEdits, stack,
-                tr("Assign heat properties from %1")
-                    .arg(m_source ? m_source->name() : tr("feature layer")),
-                &error)) {
+        if (!heatEdits.isEmpty() && !OpenSWMMVis::applyHeatPropertyEdits(
+                                        m_target, heatEdits, stack,
+                                        tr("Assign heat properties from %1")
+                                            .arg(m_source ? m_source->name() : tr("feature layer")),
+                                        &error)) {
             for (int i : heatItems) {
                 result.items[i].action = PlannedItem::Action::Error;
                 result.items[i].messages.append(error);
