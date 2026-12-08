@@ -590,7 +590,7 @@ SWMMVisProjectWindow::SWMMVisProjectWindow(OpenSWMMVisWorkspace *workspace, cons
         panelLayout->addWidget(mMeasureTotalLabel);
 
         QPushButton *clearBtn = new QPushButton(QStringLiteral("Clear"), mMeasurePanel);
-        clearBtn->setFixedWidth(54);
+        clearBtn->setObjectName(QStringLiteral("measureClearButton"));
         panelLayout->addWidget(clearBtn);
 
         mMeasurePanel->adjustSize();
