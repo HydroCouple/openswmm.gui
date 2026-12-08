@@ -46,17 +46,27 @@ AquiferProvider *AquiferRegistry::create(const QString &name)
     auto *p = new AquiferProvider(name, this);
     m_providers.push_back(p);
     m_byLowerName.insert(name.toLower(), p);
-    wireProviderSignals_(p);
     // Reach the engine at creation so the object can be selected where it
     // is referenced (pickers list engine names, setters resolve them there)
     // while its editor is still open. Parameters follow through
     // saveToEngine. Skipped when the engine already has it (loadFromEngine).
+    // A new aquifer starts from the engine's values (SWMM 5's defaults), read
+    // before the signals are wired, so the editor shows what the model holds
+    // and the next save writes them back.
     if (m_engineHandle) {
         auto *eng = static_cast<SWMM_Engine>(m_engineHandle);
         const QByteArray id = name.toUtf8();
-        if (swmm_aquifer_index(eng, id.constData()) < 0)
-            swmm_aquifer_add(eng, id.constData());
+        if (swmm_aquifer_index(eng, id.constData()) < 0 &&
+            swmm_aquifer_add(eng, id.constData()) == SWMM_OK) {
+            const int idx = swmm_aquifer_index(eng, id.constData());
+            for (int k = 0; k < AquiferProvider::ParamCount; ++k) {
+                double v = 0.0;
+                if (swmm_aquifer_get_param(eng, idx, k, &v) == SWMM_OK)
+                    p->setParam(k, v);
+            }
+        }
     }
+    wireProviderSignals_(p);
 
     emit providerAdded(p);
     return p;
