@@ -5,7 +5,8 @@
 #include "ui/dialogs/traceanalysisdialog.h"
 #include "output/tracecontroller.h"
 #include "output/particletracecontroller.h"
-#include "ui/dialogs/particletracedialog.h"
+#include "ui/panels/particletracedock.h"
+#include "ui/panels/particletracepanel.h"
 /**
  * @file      swmmvis.cpp
  * @brief     SWMMVis is a QMainWindow MDI host that coordinates: - Multiple SWMMVisProjectWindow
@@ -3020,6 +3021,15 @@ void SWMMVis::initializeLegendDockWidget()
     mLayerStylingDock->hide();
 }
 
+    // Particle Tracer (PARTICLE_TRACER_PLAN_2026-12-09.md): one panel per project, the active
+    // project's shown; opened from Analysis > 2D > Particle Tracer or View > Panels.
+    mParticleTraceDock = new openswmmvis::particles::ParticleTraceDock(this);
+    addDockWidget(Qt::RightDockWidgetArea, mParticleTraceDock);
+    tabifyDockWidget(mLayerStylingDock, mParticleTraceDock);
+    mParticleTraceDock->hide();
+    connect(mParticleTraceDock, &openswmmvis::particles::ParticleTraceDock::panelCreated, this,
+            &SWMMVis::watchParticleTracePanel);
+
 void SWMMVis::initializeLayersDockWidget()
 {
     // The .ui defines `dockWidgetSWMMLayers` with a placeholder QTreeView. Replace
@@ -5671,9 +5681,12 @@ void SWMMVis::initializeMenus()
             {mTimeSeriesDock, "actionToggleDockTimeSeries", "actionFocusDockTimeSeries"},
             {mProfiles1DDock, "actionToggleDockProfiles1D", "actionFocusDockProfiles1D"},
             {mProfiles2DDock, "actionToggleDockProfiles2D", "actionFocusDockProfiles2D"},
-            {mTerrainProfilesDock, "actionToggleDockTerrainProfiles", "actionFocusDockTerrainProfiles"},
+            {mTerrainProfilesDock, "actionToggleDockTerrainProfiles",
+             "actionFocusDockTerrainProfiles"},
             {mLegendDock, "actionToggleDockLegend", "actionFocusDockLegend"},
-            {ui->dockWidgetSimulationStatus, "actionToggleDockSimulationStatus", "actionFocusDockSimulationStatus"},
+            {mParticleTraceDock, "actionToggleDockParticleTracer", "actionFocusDockParticleTracer"},
+            {ui->dockWidgetSimulationStatus, "actionToggleDockSimulationStatus",
+             "actionFocusDockSimulationStatus"},
             {ui->dockWidgetLogs, "actionToggleDockMessageLogs", "actionFocusDockMessageLogs"},
         };
         auto *goMenu = new QMenu(tr("&Go to Panel"), panelsMenu);
@@ -8034,6 +8047,8 @@ void SWMMVis::onActiveSubWindowChanged(QMdiSubWindow *window)
             if (dock)
                 dock->setActiveContext(nullptr);
         // Real "all projects closed" — clear bindings.
+        if (mParticleTraceDock)
+            mParticleTraceDock->setProject(nullptr);
         setWindowTitle(QStringLiteral("SWMMVis"));
         UnitSystem::setActiveProject(nullptr);
         mCheckBoxLevelOffsetMode->setEnabled(false);
@@ -8517,6 +8532,8 @@ void SWMMVis::onActiveSubWindowChanged(QMdiSubWindow *window)
         mSectionViewPanel->setProject(pw->modelLayer());
 
     // Rebind the Attribute Table to this project. setProject rebuilds the
+    if (mParticleTraceDock)
+        mParticleTraceDock->setProject(pw);
     // model, so the dynamics source has to be re-applied after it — each tab
     // carries its own active run.
     if (mAttributeTablePanel) {
@@ -10493,7 +10510,6 @@ void SWMMVis::onTravelTime(bool upstream)
 
 void SWMMVis::onParticleTracer()
 {
-    using openswmmvis::particles::ParticleTraceController;
     auto *pw = activeProjectWindow();
     if (!pw)
         return;
@@ -10503,36 +10519,41 @@ void SWMMVis::onParticleTracer()
                      OpenSWMMVisLogMessage::Warning);
         return;
     }
-    auto *controller = ParticleTraceController::forProject(pw, false);
-    if (!controller) {
-        // First use in this project: the run reports through the same status-bar progress
-        // entry and message log as extension operations.
-        controller = ParticleTraceController::forProject(pw);
-        const QUuid progressId = QUuid::createUuid();
-        connect(controller, &ParticleTraceController::started, this,
-                [this, progressId](const QString &title) {
-                    mExtensionProgress.insert(progressId, {title, 0., tr("Starting")});
-                    applyProgressBarState();
-                });
-        connect(controller, &ParticleTraceController::progress, this,
-                [this, progressId](double fraction, const QString &stage) {
-                    const auto it = mExtensionProgress.find(progressId);
-                    if (it == mExtensionProgress.end())
-                        return;
-                    it->fraction = fraction;
-                    it->stage = stage;
-                    applyProgressBarState();
-                });
-        connect(controller, &ParticleTraceController::finished, this, [this, progressId] {
-            mExtensionProgress.remove(progressId);
-            applyProgressBarState();
-        });
-        connect(controller, &ParticleTraceController::message, this, &SWMMVis::onLogMessage);
-    }
-    auto *selected = mLayerTreePanel
-                         ? qobject_cast<SWMM2DResultsLayer *>(mLayerTreePanel->selectedLayer())
-                         : nullptr;
-    openswmmvis::particles::ParticleTraceDialog::showFor(pw, selected);
+    auto *panel = mParticleTraceDock->panelFor(pw);
+    mParticleTraceDock->setProject(pw);
+    if (auto *selected = mLayerTreePanel
+                             ? qobject_cast<SWMM2DResultsLayer *>(mLayerTreePanel->selectedLayer())
+                             : nullptr)
+        panel->setResults(selected);
+    focusDockPanel(mParticleTraceDock);
+}
+
+void SWMMVis::watchParticleTracePanel(openswmmvis::particles::ParticleTracePanel *panel)
+{
+    using openswmmvis::particles::ParticleTraceController;
+    // The project's runs report through the same status-bar progress entry and message log as
+    // extension operations.
+    auto *controller = panel->controller();
+    const QUuid progressId = QUuid::createUuid();
+    connect(controller, &ParticleTraceController::started, this,
+            [this, progressId](const QString &title) {
+                mExtensionProgress.insert(progressId, {title, 0., tr("Starting")});
+                applyProgressBarState();
+            });
+    connect(controller, &ParticleTraceController::progress, this,
+            [this, progressId](double fraction, const QString &stage) {
+                const auto it = mExtensionProgress.find(progressId);
+                if (it == mExtensionProgress.end())
+                    return;
+                it->fraction = fraction;
+                it->stage = stage;
+                applyProgressBarState();
+            });
+    connect(controller, &ParticleTraceController::finished, this, [this, progressId] {
+        mExtensionProgress.remove(progressId);
+        applyProgressBarState();
+    });
+    connect(controller, &ParticleTraceController::message, this, &SWMMVis::onLogMessage);
 }
 
 void SWMMVis::onUserFlags()

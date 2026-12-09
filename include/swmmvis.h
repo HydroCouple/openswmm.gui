@@ -148,6 +148,11 @@ namespace openswmmvis::ui
 class LayerStylingDock;
 }
 namespace openswmmvis::ui
+namespace openswmmvis::particles
+{
+class ParticleTraceDock;
+class ParticleTracePanel;
+}
 {
 class FeatureLayerPanel;
 }
@@ -1283,13 +1288,15 @@ private slots:
      */
     void onTravelTime(bool upstream);
     /**
-     * @brief Open the project's Particle Tracer dialog for the selected 2D results layer, after
-     * wiring its controller's progress and messages to the status bar and the message log once.
-     * Refused with a log warning while a simulation runs, since it may still be writing the
-     * results file the tracer would read.
+     * @brief Show the project's Particle Tracer panel in its dock, on the selected 2D results
+     * layer. Refused with a log warning while a simulation runs, since it may still be writing
+     * the results file the tracer would read.
      */
     void onParticleTracer();
 
+    /** Wire a new Particle Tracer panel's controller to the status-bar progress bar and the
+     *  message log, once per project. */
+    void watchParticleTracePanel(openswmmvis::particles::ParticleTracePanel *panel);
     /**
      * @brief Run the active model's User Flags manager and mark project dirty when it reports
      * applied writes.
@@ -2028,6 +2035,8 @@ private:
     openswmmvis::ui::LayerStylingDock *mLayerStylingDock = nullptr;
 
     // Live simulation-progress tracker for the status-bar bottom bar.
+    // Particle Tracer: one panel per project window, the active project's shown.
+    openswmmvis::particles::ParticleTraceDock *mParticleTraceDock = nullptr;
     // Keyed by SimulationRunner jobId, value is the latest 0.0–1.0
     // fraction reported by the engine progress callback. The bar shows
     // min-across-running-jobs as a real percent (never busy).

@@ -7,12 +7,14 @@
 #include <QPointF>
 #include <QVector>
 
-/*! \brief Draws a particle release geometry on the map: a set of points, a line or a polygon.
+/*! \brief Draws a particle release geometry on the map: points, a line or a polygon.
  *
- *  Left click adds a vertex, right click removes the last one, double-click or Enter finishes,
- *  Esc cancels. The finished vertices are emitted in scene coordinates (x, -y of the canvas
- *  CRS) like MapToolMeshProfile; the dialog converts them to the results file's coordinates.
- *  The tool draws nothing itself once finished: the dialog lists what it received.
+ *  Points land one at a time: every left click emits shapeDrawn with that point, and the
+ *  session goes on until Enter or Esc (the panel lists and removes points). A line or polygon
+ *  collects vertices: left click adds one, right click removes the last, double-click or Enter
+ *  finishes, Esc cancels. Vertices are emitted in scene coordinates (x, -y of the canvas CRS)
+ *  like MapToolMeshProfile; the panel converts them to the results file's coordinates. The tool
+ *  draws nothing itself once finished: the panel lists what it received.
  */
 class MapToolParticleRelease : public OpenSWMMVisMapTool
 {
@@ -35,10 +37,10 @@ public:
                const SpatialReferenceSystem *canvasSRS) override;
 
 signals:
-    /*! The user finished a shape with enough vertices (1 point, 2 for a line, 3 for a polygon). */
+    /*! A point was clicked, or a line or polygon was finished with enough vertices (2, 3). */
     void shapeDrawn(MapToolParticleRelease::Shape shape, const QVector<QPointF> &scenePoints);
-    /*! Esc, or deactivation while drawing. */
-    void drawingCancelled();
+    /*! The session is over without a shape to add: Esc, or Enter after a run of points. */
+    void drawingEnded();
     void statusMessageChanged(const QString &message);
 
 private:

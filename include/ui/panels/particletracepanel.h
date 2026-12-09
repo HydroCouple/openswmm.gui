@@ -2,8 +2,8 @@
 #pragma once
 #include "map/tools/maptoolparticlerelease.h"
 #include "output/particletracejob.h"
-#include <QDialog>
 #include <QPointer>
+#include <QWidget>
 #include <functional>
 #include <vector>
 
@@ -26,23 +26,24 @@ namespace openswmmvis::particles
 {
 class ParticleTraceController;
 
-/*! \brief Modeless Particle Tracer dialog, one per project window.
+/*! \brief Particle Tracer panel, one per project window, hosted by ParticleTraceDock.
  *
- *  Collects the release geometry (map-drawn points, lines and polygons, the selected 2D cells,
- *  or every feature of a vector layer), the schedule, dispersion and tracking settings, and the
- *  arrival targets, then hands a ParticleTraceRequest to the project's ParticleTraceController.
- *  Geometry is converted to the results file's coordinates when it is added, so a later change
- *  of results layer only changes where the particles are released into.
+ *  Collects the release geometry (map-picked points, drawn lines and polygons, the selected 2D
+ *  cells, or every feature of a vector layer), the schedule, dispersion and tracking settings,
+ *  and the arrival targets, then hands a ParticleTraceRequest to the project's
+ *  ParticleTraceController. Geometry is converted to the results file's coordinates when it is
+ *  added, so a later change of results layer only changes where the particles are released into.
+ *  The three draw buttons stay pressed while their shape is being drawn on the map; pressing one
+ *  again, Enter or Esc on the map, or hiding the dock ends the drawing.
  */
-class ParticleTraceDialog final : public QDialog
+class ParticleTracePanel final : public QWidget
 {
     Q_OBJECT
 public:
-    static ParticleTraceDialog *showFor(SWMMVisProjectWindow *project,
-                                        ::SWMM2DResultsLayer *results = nullptr);
-    explicit ParticleTraceDialog(SWMMVisProjectWindow *project);
-    ~ParticleTraceDialog() override;
+    explicit ParticleTracePanel(SWMMVisProjectWindow *project, QWidget *parent = nullptr);
+    ~ParticleTracePanel() override;
 
+    [[nodiscard]] SWMMVisProjectWindow *project() const { return m_project; }
     [[nodiscard]] ::SWMM2DResultsLayer *results() const;
     void setResults(::SWMM2DResultsLayer *results);
 
@@ -61,12 +62,13 @@ public:
     [[nodiscard]] ParticleTraceController *controller() const { return m_controller; }
     [[nodiscard]] QString outputPath() const;
     void setOutputPath(const QString &path);
+    /*! The map tool, active on the project's canvas while a shape is being drawn. */
+    [[nodiscard]] MapToolParticleRelease *tool() const { return m_tool; }
 
 public slots:
     void run();
-
-protected:
-    void closeEvent(QCloseEvent *event) override;
+    /*! Hand the map back to the tool that was active before drawing began. */
+    void endDrawing();
 
 private:
     struct Row {
@@ -80,7 +82,8 @@ private:
     void refreshTargetList();
     void updateControls();
     void beginDrawing(MapToolParticleRelease::Shape shape);
-    void endDrawing();
+    /*! Press the draw button of the shape being drawn, release the others. */
+    void syncDrawButtons();
     void browseOutput();
     void setStatus(const QString &text, bool warning = false);
     [[nodiscard]] MapCanvas *canvas() const;
@@ -92,8 +95,8 @@ private:
     [[nodiscard]] QString defaultOutputPath() const;
 
     QPointer<SWMMVisProjectWindow> m_project;
-    /** The project's canvas; null once destroyed (a child the window deletes before this
-     *  dialog, whose destructor must then leave it alone). */
+    /** The project's canvas; null once destroyed (the window deletes it before a panel the
+     *  dock still holds, whose destructor must then leave it alone). */
     QPointer<MapCanvas> m_canvas;
     ParticleTraceController *m_controller = nullptr;
     QPointer<::SWMM2DResultsLayer> m_results;

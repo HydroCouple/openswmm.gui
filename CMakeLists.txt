@@ -756,7 +756,6 @@ set(
         include/layers/traceanalysislayer.h
         include/layers/particletracelayer.h
         include/output/particletracecontroller.h
-        include/ui/dialogs/particletracedialog.h
         include/ui/dialogs/traceanalysisdialog.h
         include/output/tracecontroller.h
         include/output/tracedata.h
@@ -798,6 +797,8 @@ set(
         # ── UI panels ────────────────────────────────────────────────────────
         include/ui/panels/attributedelegates.h
         include/ui/panels/propertiespanel.h
+        include/ui/panels/particletracedock.h
+        include/ui/panels/particletracepanel.h
         include/ui/panels/sectionviewpanel.h
         include/ui/panels/attributetablepanel.h
         include/ui/panels/layertreepanel.h
@@ -1684,7 +1685,6 @@ set(
         src/layers/traceanalysislayer.cpp
         src/layers/particletracelayer.cpp
         src/output/particletracecontroller.cpp
-        src/ui/dialogs/particletracedialog.cpp
         src/ui/dialogs/traceanalysisdialog.cpp
         src/output/tracecontroller.cpp
         src/output/tracedata.cpp
@@ -1727,6 +1727,8 @@ set(
         # UI panels
         src/ui/panels/attributedelegates.cpp
         src/ui/panels/propertiespanel.cpp
+        src/ui/panels/particletracedock.cpp
+        src/ui/panels/particletracepanel.cpp
         src/ui/panels/sectionviewpanel.cpp
 
         # ── Section view (Slice SP) ──────────────────────────────────────────

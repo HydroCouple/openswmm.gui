@@ -3,7 +3,9 @@
  *  \brief Particle Tracer dialog and controller: the run leaves the GUI thread and reports
  *  progress and messages, cancel removes the partial sidecar, the four release geometry sources
  *  arrive in the results file's coordinates, cell and polygon releases start inside their
- *  cells, and several traces coexist on one results layer.
+ *  cells, and several traces coexist on one results layer. The panel lives in a dock, one per
+ *  project; clicks on the map with Add points pressed land as points one by one, a drawn line
+ *  lands on its double click, and the draw buttons follow the map's tool.
  *
  *  Outputs: tests/gui/data/output_particle_trace_controller/ (never committed).
  */
@@ -12,16 +14,19 @@
 #include "layers/particletracelayer.h"
 #include "layers/swmm2dresultslayer.h"
 #include "map/mapcanvas.h"
+#include "map/tools/maptoolselect.h"
 #include "output/particletracecontroller.h"
 #include "output/particletracefile.h"
 #include "particletrace_fixture.h"
 #include "project/openswmmvisworkspace.h"
 #include "swmmvisprojectwindow.h"
-#include "ui/dialogs/particletracedialog.h"
+#include "ui/panels/particletracedock.h"
+#include "ui/panels/particletracepanel.h"
 #include <QDir>
 #include <QFileInfo>
 #include <QLineEdit>
 #include <QListWidget>
+#include <QPushButton>
 #include <QSignalSpy>
 #include <QTest>
 #include <algorithm>
@@ -97,6 +102,7 @@ class ParticleTraceControllerTest : public QObject
     QString m_results, m_still;
     std::unique_ptr<OpenSWMMVisWorkspace> m_workspace;
     std::unique_ptr<SWMMVisProjectWindow> m_window;
+    std::unique_ptr<ParticleTraceDock> m_dock;
     SWMM2DResultsLayer *m_resultsLayer = nullptr;
 
 private slots:
@@ -122,7 +128,10 @@ private slots:
 
     void cleanupTestCase()
     {
+        // The window goes first, as when a project closes with its panel in the dock.
         m_window.reset();
+        QVERIFY(!m_dock->currentPanel());
+        m_dock.reset();
         m_workspace.reset();
     }
 
@@ -205,9 +214,19 @@ private slots:
      *  coordinates, and a run from it adds a second trace beside the first. */
     void dialogCollectsAllFourGeometrySources()
     {
-        auto *dialog = ParticleTraceDialog::showFor(m_window.get(), m_resultsLayer);
+        m_dock = std::make_unique<ParticleTraceDock>();
+        QVERIFY(!m_dock->panelFor(m_window.get(), false));
+        qRegisterMetaType<ParticleTracePanel *>(); // the spy records the new panel
+        QSignalSpy created(m_dock.get(), &ParticleTraceDock::panelCreated);
+        m_dock->setProject(m_window.get()); // hidden: no panel made yet
+        QCOMPARE(created.count(), 0);
+        m_dock->show();
+        QCOMPARE(created.count(), 1);
+        auto *dialog = m_dock->currentPanel();
         QVERIFY(dialog);
-        QCOMPARE(ParticleTraceDialog::showFor(m_window.get()), dialog);
+        QCOMPARE(m_dock->panelFor(m_window.get()), dialog);
+        QCOMPARE(dialog->project(), m_window.get());
+        dialog->setResults(m_resultsLayer);
         QCOMPARE(dialog->results(), m_resultsLayer);
         QCOMPARE(dialog->outputPath(), QDir(outputDir()).filePath("channel_results.ptrace-2.h5"));
 
@@ -288,7 +307,85 @@ private slots:
         QVERIFY(traces[0]->name() != traces[1]->name());
         // The next run would go to the next free number.
         QCOMPARE(dialog->outputPath(), QDir(outputDir()).filePath("channel_results.ptrace-3.h5"));
-        dialog->close();
+        dialog->clearSources();
+    }
+
+    /** Owner 2026-12-09: "the point select is not working". Each click on the map with Add
+     *  points pressed lands as a point at once, until Enter, Esc or the button; a line lands on
+     *  its double click; the buttons follow the map's tool. */
+    void clicksOnTheMapLandAsReleaseGeometry()
+    {
+        auto *panel = m_dock->panelFor(m_window.get());
+        QVERIFY(panel);
+        panel->clearSources();
+        m_window->resize(800, 600);
+        m_window->show();
+        QVERIFY(QTest::qWaitForWindowExposed(m_window.get()));
+        MapCanvas *canvas = m_window->canvas();
+        QVERIFY(canvas->zoomToExtent(m_resultsLayer->extent()));
+        OpenSWMMVisMapTool *select = m_window->selectTool();
+        canvas->setActiveTool(select);
+        auto *addPoints = panel->findChild<QPushButton *>(QStringLiteral("addPoints"));
+        auto *addLine = panel->findChild<QPushButton *>(QStringLiteral("addLine"));
+        QVERIFY(addPoints && addLine && addPoints->isEnabled());
+        const auto mapAt = [canvas](const QPoint &px) {
+            double x = 0, y = 0;
+            canvas->toMapCoords(px.x(), px.y(), x, y);
+            return QPointF(x, y);
+        };
+        const auto near = [](QPointF a, QPointF b) {
+            return std::abs(a.x() - b.x()) < 1e-6 && std::abs(a.y() - b.y()) < 1e-6;
+        };
+
+        addPoints->click();
+        QCOMPARE(canvas->activeTool(), panel->tool());
+        QVERIFY(addPoints->isChecked());
+        const QPoint first = canvas->rect().center(), second = first + QPoint(40, 0);
+        QTest::mouseClick(canvas, Qt::LeftButton, Qt::NoModifier, first);
+        QCOMPARE(int(panel->request().sources.size()), 1); // no double click or Enter needed
+        QTest::mouseClick(canvas, Qt::LeftButton, Qt::NoModifier, second);
+        auto sources = panel->request().sources;
+        QCOMPARE(int(sources.size()), 2);
+        QCOMPARE(int(sources[0].kind), int(ReleaseSource::Kind::Point));
+        QVERIFY(near(sources[0].points[0], mapAt(first)));
+        QVERIFY(near(sources[1].points[0], mapAt(second)));
+        QCOMPARE(canvas->activeTool(), panel->tool()); // still picking
+        QTest::keyClick(canvas, Qt::Key_Return);
+        QCOMPARE(canvas->activeTool(), select);
+        QVERIFY(!addPoints->isChecked());
+        QCOMPARE(int(panel->request().sources.size()), 2);
+
+        // Pressing the button again stops picking too.
+        addPoints->click();
+        QCOMPARE(canvas->activeTool(), panel->tool());
+        addPoints->click();
+        QCOMPARE(canvas->activeTool(), select);
+        QVERIFY(!addPoints->isChecked());
+
+        // A line: a click, then a double click on its end.
+        addLine->click();
+        QVERIFY(addLine->isChecked() && !addPoints->isChecked());
+        QTest::mouseClick(canvas, Qt::LeftButton, Qt::NoModifier, first + QPoint(0, 20));
+        QCOMPARE(int(panel->request().sources.size()), 2); // a vertex, not a source yet
+        QTest::mouseDClick(canvas, Qt::LeftButton, Qt::NoModifier, second + QPoint(0, 20));
+        sources = panel->request().sources;
+        QCOMPARE(int(sources.size()), 3);
+        QCOMPARE(int(sources[2].kind), int(ReleaseSource::Kind::Segment));
+        QVERIFY(near(sources[2].points[0], mapAt(first + QPoint(0, 20))));
+        QVERIFY(near(sources[2].points[1], mapAt(second + QPoint(0, 20))));
+        QCOMPARE(canvas->activeTool(), select);
+        QVERIFY(!addLine->isChecked());
+
+        // Another tool taking the map releases the button; hiding the dock ends a drawing.
+        addPoints->click();
+        canvas->setActiveTool(select);
+        QVERIFY(!addPoints->isChecked());
+        addPoints->click();
+        m_dock->hide();
+        QCOMPARE(canvas->activeTool(), select);
+        QVERIFY(!addPoints->isChecked());
+        m_dock->show();
+        panel->clearSources();
     }
 
     /** Cell and polygon releases start inside their cells; a polygon off the mesh is an error. */

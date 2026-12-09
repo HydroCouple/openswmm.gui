@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-#include "ui/dialogs/particletracedialog.h"
+#include "ui/panels/particletracepanel.h"
 #include "layers/featurelayer.h"
 #include "layers/gisvectorlayer.h"
 #include "layers/particletracelayer.h"
@@ -10,12 +10,12 @@
 #include "output/particletracecontroller.h"
 #include "swmmvisprojectwindow.h"
 #include <QCheckBox>
-#include <QCloseEvent>
 #include <QComboBox>
 #include <QDoubleSpinBox>
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QFormLayout>
+#include <QGridLayout>
 #include <QGroupBox>
 #include <QHBoxLayout>
 #include <QLabel>
@@ -129,41 +129,22 @@ void ogrSources(const OGRGeometry *g, const std::function<QPointF(QPointF)> &to,
 }
 } // namespace
 
-ParticleTraceDialog *ParticleTraceDialog::showFor(SWMMVisProjectWindow *project,
-                                                  ::SWMM2DResultsLayer *results)
-{
-    if (!project || !project->canvas())
-        return nullptr;
-    auto *d = project->findChild<ParticleTraceDialog *>(QStringLiteral("particleTraceDialog"),
-                                                        Qt::FindDirectChildrenOnly);
-    if (!d)
-        d = new ParticleTraceDialog(project);
-    d->refreshLayers();
-    if (results)
-        d->setResults(results);
-    d->show();
-    d->raise();
-    d->activateWindow();
-    return d;
-}
-
-ParticleTraceDialog::ParticleTraceDialog(SWMMVisProjectWindow *project)
-    : QDialog(project), m_project(project), m_canvas(project->canvas()),
+ParticleTracePanel::ParticleTracePanel(SWMMVisProjectWindow *project, QWidget *parent)
+    : QWidget(parent), m_project(project), m_canvas(project->canvas()),
       m_controller(ParticleTraceController::forProject(project)),
       m_tool(new MapToolParticleRelease(project->canvas(), this))
 {
-    setObjectName(QStringLiteral("particleTraceDialog"));
-    setWindowTitle(tr("Particle Tracer"));
-    setModal(false);
+    setObjectName(QStringLiteral("particleTracePanel"));
     buildUi();
 
     connect(m_tool, &MapToolParticleRelease::shapeDrawn, this,
             [this](MapToolParticleRelease::Shape shape, const QVector<QPointF> &pts) {
                 addSceneShape(shape, pts);
-                endDrawing();
+                if (shape != MapToolParticleRelease::Shape::Points) // points go on landing
+                    endDrawing();
             });
-    connect(m_tool, &MapToolParticleRelease::drawingCancelled, this,
-            &ParticleTraceDialog::endDrawing);
+    connect(m_tool, &MapToolParticleRelease::drawingEnded, this, &ParticleTracePanel::endDrawing);
+    connect(m_tool, &OpenSWMMVisMapTool::activeChanged, this, &ParticleTracePanel::syncDrawButtons);
     connect(m_tool, &MapToolParticleRelease::statusMessageChanged, this,
             [this](const QString &text) { setStatus(text); });
 
@@ -185,25 +166,25 @@ ParticleTraceDialog::ParticleTraceDialog(SWMMVisProjectWindow *project)
                 updateControls();
             });
     connect(m_controller, &ParticleTraceController::busyChanged, this,
-            &ParticleTraceDialog::updateControls);
+            &ParticleTracePanel::updateControls);
     if (auto *c = canvas()) {
-        connect(c, &MapCanvas::layerAdded, this, &ParticleTraceDialog::refreshLayers);
-        connect(c, &MapCanvas::layerRemoved, this, &ParticleTraceDialog::refreshLayers);
+        connect(c, &MapCanvas::layerAdded, this, &ParticleTracePanel::refreshLayers);
+        connect(c, &MapCanvas::layerRemoved, this, &ParticleTracePanel::refreshLayers);
     }
     refreshLayers();
 }
 
-ParticleTraceDialog::~ParticleTraceDialog()
+ParticleTracePanel::~ParticleTracePanel()
 {
     endDrawing();
 }
 
-MapCanvas *ParticleTraceDialog::canvas() const
+MapCanvas *ParticleTracePanel::canvas() const
 {
     return m_canvas.data();
 }
 
-void ParticleTraceDialog::buildUi()
+void ParticleTracePanel::buildUi()
 {
     // Left column: where the particles come from and where they are counted.
     auto *resultsBox = new QGroupBox(tr("2D results"));
@@ -223,29 +204,40 @@ void ParticleTraceDialog::buildUi()
     m_sourceList = new QListWidget;
     m_sourceList->setSelectionMode(QAbstractItemView::ExtendedSelection);
     sourceLayout->addWidget(m_sourceList);
-    auto *drawRow = new QHBoxLayout;
     m_addPoints = new QPushButton(tr("Add points"));
+    m_addPoints->setObjectName(QStringLiteral("addPoints"));
     m_addLine = new QPushButton(tr("Draw line"));
+    m_addLine->setObjectName(QStringLiteral("addLine"));
     m_addPolygon = new QPushButton(tr("Draw polygon"));
+    m_addPolygon->setObjectName(QStringLiteral("addPolygon"));
     m_addCells = new QPushButton(tr("Selected cells"));
     m_addCells->setToolTip(tr("Release from the cells selected on the 2D results layer"));
-    for (auto *b : {m_addPoints, m_addLine, m_addPolygon, m_addCells})
-        drawRow->addWidget(b);
-    sourceLayout->addLayout(drawRow);
-    auto *layerRow = new QHBoxLayout;
     m_layerCombo = new QComboBox;
     m_addLayer = new QPushButton(tr("Add layer features"));
     m_removeSource = new QPushButton(tr("Remove"));
-    layerRow->addWidget(m_layerCombo, 1);
-    layerRow->addWidget(m_addLayer);
-    layerRow->addWidget(m_removeSource);
-    sourceLayout->addLayout(layerRow);
-    connect(m_addPoints, &QPushButton::clicked, this,
-            [this] { beginDrawing(MapToolParticleRelease::Shape::Points); });
-    connect(m_addLine, &QPushButton::clicked, this,
-            [this] { beginDrawing(MapToolParticleRelease::Shape::Line); });
-    connect(m_addPolygon, &QPushButton::clicked, this,
-            [this] { beginDrawing(MapToolParticleRelease::Shape::Polygon); });
+    // Two columns: the dock is narrow.
+    auto *sourceGrid = new QGridLayout;
+    sourceGrid->addWidget(m_addPoints, 0, 0);
+    sourceGrid->addWidget(m_addLine, 0, 1);
+    sourceGrid->addWidget(m_addPolygon, 1, 0);
+    sourceGrid->addWidget(m_addCells, 1, 1);
+    sourceGrid->addWidget(m_layerCombo, 2, 0, 1, 2);
+    sourceGrid->addWidget(m_addLayer, 3, 0);
+    sourceGrid->addWidget(m_removeSource, 3, 1);
+    sourceLayout->addLayout(sourceGrid);
+    // A draw button stays pressed while its shape is being drawn; pressing it again stops.
+    const auto drawWith = [this](QPushButton *button, MapToolParticleRelease::Shape shape) {
+        button->setCheckable(true);
+        connect(button, &QPushButton::clicked, this, [this, shape](bool checked) {
+            if (checked)
+                beginDrawing(shape);
+            else
+                endDrawing();
+        });
+    };
+    drawWith(m_addPoints, MapToolParticleRelease::Shape::Points);
+    drawWith(m_addLine, MapToolParticleRelease::Shape::Line);
+    drawWith(m_addPolygon, MapToolParticleRelease::Shape::Polygon);
     connect(m_addCells, &QPushButton::clicked, this, [this] {
         if (!addSelectedCells())
             setStatus(tr("Select cells on the 2D results layer first."), true);
@@ -271,18 +263,18 @@ void ParticleTraceDialog::buildUi()
         updateControls();
     });
     connect(m_sourceList, &QListWidget::itemSelectionChanged, this,
-            &ParticleTraceDialog::updateControls);
+            &ParticleTracePanel::updateControls);
 
     auto *targetBox = new QGroupBox(tr("Arrival targets"));
     auto *targetLayout = new QVBoxLayout(targetBox);
     m_targetList = new QListWidget;
     targetLayout->addWidget(m_targetList);
-    auto *targetRow = new QHBoxLayout;
     m_targetName = new QLineEdit;
     m_targetName->setPlaceholderText(tr("Target name"));
+    targetLayout->addWidget(m_targetName);
+    auto *targetRow = new QHBoxLayout;
     m_addTarget = new QPushButton(tr("Add selected cells"));
     m_removeTarget = new QPushButton(tr("Remove"));
-    targetRow->addWidget(m_targetName, 1);
     targetRow->addWidget(m_addTarget);
     targetRow->addWidget(m_removeTarget);
     targetLayout->addLayout(targetRow);
@@ -300,7 +292,7 @@ void ParticleTraceDialog::buildUi()
         updateControls();
     });
     connect(m_targetList, &QListWidget::itemSelectionChanged, this,
-            &ParticleTraceDialog::updateControls);
+            &ParticleTracePanel::updateControls);
 
     auto *left = new QVBoxLayout;
     left->addWidget(resultsBox);
@@ -339,7 +331,7 @@ void ParticleTraceDialog::buildUi()
         massLabel->setText(index == 0 ? tr("Mass") : tr("Mass rate"));
         m_durationHours->setSpecialValueText(index == 0 ? tr("Instantaneous") : QString());
     });
-    connect(m_startHours, &QDoubleSpinBox::valueChanged, this, &ParticleTraceDialog::refreshTimes);
+    connect(m_startHours, &QDoubleSpinBox::valueChanged, this, &ParticleTracePanel::refreshTimes);
 
     auto *dispersionBox = new QGroupBox(tr("Dispersion"));
     auto *dispersionLayout = new QVBoxLayout(dispersionBox);
@@ -402,42 +394,33 @@ void ParticleTraceDialog::buildUi()
     auto *browse = new QPushButton(tr("Browse…"));
     outputRow->addWidget(m_output, 1);
     outputRow->addWidget(browse);
-    connect(browse, &QPushButton::clicked, this, &ParticleTraceDialog::browseOutput);
+    connect(browse, &QPushButton::clicked, this, &ParticleTracePanel::browseOutput);
     connect(m_output, &QLineEdit::textEdited, this, [this] { m_outputEdited = true; });
-
-    auto *right = new QVBoxLayout;
-    right->addWidget(scheduleBox);
-    right->addWidget(dispersionBox);
-    right->addWidget(trackingBox);
-    right->addWidget(outputBox);
-    right->addStretch(1);
-
-    auto *columns = new QHBoxLayout;
-    columns->addLayout(left, 1);
-    columns->addLayout(right, 1);
 
     m_status = new QLabel;
     m_status->setWordWrap(true);
     m_run = new QPushButton(tr("Run"));
-    m_run->setDefault(true);
     m_cancel = new QPushButton(tr("Cancel run"));
-    auto *close = new QPushButton(tr("Close"));
     auto *buttons = new QHBoxLayout;
-    buttons->addWidget(m_status, 1);
     buttons->addWidget(m_run);
     buttons->addWidget(m_cancel);
-    buttons->addWidget(close);
-    connect(m_run, &QPushButton::clicked, this, &ParticleTraceDialog::run);
+    buttons->addStretch(1);
+    connect(m_run, &QPushButton::clicked, this, &ParticleTracePanel::run);
     connect(m_cancel, &QPushButton::clicked, m_controller, &ParticleTraceController::cancel);
-    connect(close, &QPushButton::clicked, this, &QDialog::close);
 
+    // One column, top to bottom: the dock sits beside the map.
     auto *main = new QVBoxLayout(this);
-    main->addLayout(columns, 1);
+    main->addLayout(left);
+    main->addWidget(scheduleBox);
+    main->addWidget(dispersionBox);
+    main->addWidget(trackingBox);
+    main->addWidget(outputBox);
+    main->addWidget(m_status);
     main->addLayout(buttons);
     updateControls();
 }
 
-void ParticleTraceDialog::refreshLayers()
+void ParticleTracePanel::refreshLayers()
 {
     auto *c = canvas();
     m_resultsLayers.clear();
@@ -466,12 +449,12 @@ void ParticleTraceDialog::refreshLayers()
     setResults(keep);
 }
 
-::SWMM2DResultsLayer *ParticleTraceDialog::results() const
+::SWMM2DResultsLayer *ParticleTracePanel::results() const
 {
     return m_results;
 }
 
-void ParticleTraceDialog::setResults(::SWMM2DResultsLayer *results)
+void ParticleTracePanel::setResults(::SWMM2DResultsLayer *results)
 {
     if (m_results && m_results != results)
         disconnect(m_results, nullptr, this, nullptr);
@@ -479,7 +462,7 @@ void ParticleTraceDialog::setResults(::SWMM2DResultsLayer *results)
     m_results = results;
     if (results && changed)
         connect(results, &::SWMM2DResultsLayer::highlightedCellsChanged, this,
-                &ParticleTraceDialog::updateControls);
+                &ParticleTracePanel::updateControls);
     const int index = results ? int(m_resultsLayers.indexOf(results)) : -1;
     if (m_resultsCombo->currentIndex() != index) {
         const QSignalBlocker block(m_resultsCombo);
@@ -491,7 +474,7 @@ void ParticleTraceDialog::setResults(::SWMM2DResultsLayer *results)
     updateControls();
 }
 
-QString ParticleTraceDialog::resultsPath() const
+QString ParticleTracePanel::resultsPath() const
 {
     if (!m_results)
         return {};
@@ -501,24 +484,24 @@ QString ParticleTraceDialog::resultsPath() const
     return m_results->source() ? m_results->source()->sourcePath() : QString();
 }
 
-QString ParticleTraceDialog::defaultOutputPath() const
+QString ParticleTracePanel::defaultOutputPath() const
 {
     const QString results = resultsPath();
     return results.isEmpty() ? QString() : defaultParticleTracePath(results);
 }
 
-QString ParticleTraceDialog::outputPath() const
+QString ParticleTracePanel::outputPath() const
 {
     return m_output->text().trimmed();
 }
 
-void ParticleTraceDialog::setOutputPath(const QString &path)
+void ParticleTracePanel::setOutputPath(const QString &path)
 {
     m_output->setText(path);
     m_outputEdited = !path.isEmpty();
 }
 
-void ParticleTraceDialog::refreshTimes()
+void ParticleTracePanel::refreshTimes()
 {
     const auto *source = m_results ? m_results->source() : nullptr;
     const int frames = source ? source->timeCount() : 0;
@@ -544,7 +527,7 @@ void ParticleTraceDialog::refreshTimes()
 }
 
 std::function<QPointF(QPointF)>
-ParticleTraceDialog::storedFrom(const SpatialReferenceSystem *from) const
+ParticleTracePanel::storedFrom(const SpatialReferenceSystem *from) const
 {
     const double scale =
         m_results && m_results->depthToMeshUnits() > 0 ? 1. / m_results->depthToMeshUnits() : 1.;
@@ -562,15 +545,15 @@ ParticleTraceDialog::storedFrom(const SpatialReferenceSystem *from) const
     };
 }
 
-void ParticleTraceDialog::appendRow(Row row)
+void ParticleTracePanel::appendRow(Row row)
 {
     m_rows.push_back(std::move(row));
     refreshSourceList();
     updateControls();
 }
 
-void ParticleTraceDialog::addSceneShape(MapToolParticleRelease::Shape shape,
-                                        const QVector<QPointF> &scenePoints)
+void ParticleTracePanel::addSceneShape(MapToolParticleRelease::Shape shape,
+                                       const QVector<QPointF> &scenePoints)
 {
     if (scenePoints.isEmpty())
         return;
@@ -603,7 +586,7 @@ void ParticleTraceDialog::addSceneShape(MapToolParticleRelease::Shape shape,
     appendRow(std::move(row));
 }
 
-bool ParticleTraceDialog::addSelectedCells()
+bool ParticleTracePanel::addSelectedCells()
 {
     if (!m_results || m_results->highlightedCells().isEmpty())
         return false;
@@ -623,7 +606,7 @@ bool ParticleTraceDialog::addSelectedCells()
     return true;
 }
 
-int ParticleTraceDialog::addLayerFeatures(OpenSWMMVisLayer *layer)
+int ParticleTracePanel::addLayerFeatures(OpenSWMMVisLayer *layer)
 {
     auto *vector = qobject_cast<GISVectorLayer *>(layer);
     if (!vector)
@@ -690,7 +673,7 @@ int ParticleTraceDialog::addLayerFeatures(OpenSWMMVisLayer *layer)
     return added;
 }
 
-bool ParticleTraceDialog::addSelectedCellsAsTarget(const QString &name)
+bool ParticleTracePanel::addSelectedCellsAsTarget(const QString &name)
 {
     if (!m_results || m_results->highlightedCells().isEmpty())
         return false;
@@ -708,28 +691,28 @@ bool ParticleTraceDialog::addSelectedCellsAsTarget(const QString &name)
     return true;
 }
 
-void ParticleTraceDialog::clearSources()
+void ParticleTracePanel::clearSources()
 {
     m_rows.clear();
     refreshSourceList();
     updateControls();
 }
 
-void ParticleTraceDialog::refreshSourceList()
+void ParticleTracePanel::refreshSourceList()
 {
     m_sourceList->clear();
     for (const Row &row : m_rows)
         m_sourceList->addItem(row.label);
 }
 
-void ParticleTraceDialog::refreshTargetList()
+void ParticleTracePanel::refreshTargetList()
 {
     m_targetList->clear();
     for (const ArrivalTarget &t : m_targets)
         m_targetList->addItem(tr("%1: %n cell(s)", nullptr, int(t.cells.size())).arg(t.name));
 }
 
-void ParticleTraceDialog::updateControls()
+void ParticleTracePanel::updateControls()
 {
     const bool busy = m_controller->busy();
     const bool ready = !busy && m_results;
@@ -745,7 +728,7 @@ void ParticleTraceDialog::updateControls()
     m_cancel->setEnabled(busy);
 }
 
-void ParticleTraceDialog::beginDrawing(MapToolParticleRelease::Shape shape)
+void ParticleTracePanel::beginDrawing(MapToolParticleRelease::Shape shape)
 {
     auto *c = canvas();
     if (!c)
@@ -754,26 +737,33 @@ void ParticleTraceDialog::beginDrawing(MapToolParticleRelease::Shape shape)
     if (c->activeTool() != m_tool)
         m_previousTool = c->activeTool();
     c->setActiveTool(m_tool);
+    syncDrawButtons();
 }
 
-void ParticleTraceDialog::endDrawing()
+void ParticleTracePanel::syncDrawButtons()
+{
+    const bool drawing = m_tool->isActive();
+    const auto shape = m_tool->shape();
+    m_addPoints->setChecked(drawing && shape == MapToolParticleRelease::Shape::Points);
+    m_addLine->setChecked(drawing && shape == MapToolParticleRelease::Shape::Line);
+    m_addPolygon->setChecked(drawing && shape == MapToolParticleRelease::Shape::Polygon);
+}
+
+void ParticleTracePanel::endDrawing()
 {
     auto *c = canvas();
-    if (!c || c->activeTool() != m_tool)
+    if (!c || c->activeTool() != m_tool) {
+        if (m_addPoints) // the ribbon took the map: the buttons follow
+            syncDrawButtons();
         return;
+    }
     OpenSWMMVisMapTool *previous = m_previousTool.data();
     if (!previous && m_project)
         previous = m_project->selectTool();
     c->setActiveTool(previous == m_tool ? nullptr : previous);
 }
 
-void ParticleTraceDialog::closeEvent(QCloseEvent *event)
-{
-    endDrawing();
-    QDialog::closeEvent(event);
-}
-
-void ParticleTraceDialog::browseOutput()
+void ParticleTracePanel::browseOutput()
 {
     const QString path = QFileDialog::getSaveFileName(
         this, tr("Save particle trace"), m_output->text(), tr("Particle trace (*.h5)"));
@@ -781,13 +771,13 @@ void ParticleTraceDialog::browseOutput()
         setOutputPath(path);
 }
 
-void ParticleTraceDialog::setStatus(const QString &text, bool warning)
+void ParticleTracePanel::setStatus(const QString &text, bool warning)
 {
     m_status->setText(text);
     m_status->setStyleSheet(warning ? QStringLiteral("color: #b3261e;") : QString());
 }
 
-ParticleTraceRequest ParticleTraceDialog::request() const
+ParticleTraceRequest ParticleTracePanel::request() const
 {
     ParticleTraceRequest r;
     r.resultsPath = resultsPath();
@@ -818,7 +808,7 @@ ParticleTraceRequest ParticleTraceDialog::request() const
     return r;
 }
 
-void ParticleTraceDialog::run()
+void ParticleTracePanel::run()
 {
     if (!m_results) {
         setStatus(tr("Choose a 2D results layer."), true);

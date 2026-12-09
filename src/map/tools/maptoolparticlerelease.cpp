@@ -37,12 +37,15 @@ void MapToolParticleRelease::activate()
     OpenSWMMVisMapTool::activate();
     m_drawing = false;
     m_scenePts.clear();
-    const char *what = m_shape == Shape::Points ? "release points"
-                       : m_shape == Shape::Line ? "a release line"
-                                                : "a release polygon";
-    emit statusMessageChanged(tr("Click to add %1; double-click or Enter to finish, right-click "
-                                 "to undo, Esc to cancel.")
-                                  .arg(tr(what)));
+    if (m_shape == Shape::Points) {
+        emit statusMessageChanged(tr("Click the map to add release points; press Enter or Esc, or "
+                                     "click Add points again, when done."));
+        return;
+    }
+    emit statusMessageChanged(
+        tr("Click to add %1; double-click or Enter to finish, right-click "
+           "to undo, Esc to cancel.")
+            .arg(m_shape == Shape::Line ? tr("a release line") : tr("a release polygon")));
 }
 
 void MapToolParticleRelease::deactivate()
@@ -63,6 +66,8 @@ void MapToolParticleRelease::mousePressEvent(QMouseEvent *event)
     if (!m_canvas)
         return;
     if (event->button() == Qt::RightButton) {
+        if (m_shape == Shape::Points)
+            return; // the points are listed already; the panel removes them
         if (m_drawing && !m_scenePts.isEmpty()) {
             m_scenePts.removeLast();
             if (m_scenePts.isEmpty())
@@ -73,10 +78,13 @@ void MapToolParticleRelease::mousePressEvent(QMouseEvent *event)
     }
     if (event->button() != Qt::LeftButton)
         return;
-    m_scenePts.push_back(pixelToScene_(event->pos().x(), event->pos().y()));
+    const QPointF scenePt = pixelToScene_(event->pos().x(), event->pos().y());
+    m_scenePts.push_back(scenePt);
     m_drawing = true;
     m_cursorPixel = event->pos();
     m_canvas->invalidate(IMapSurface::Overlay, QStringLiteral("particle-release-vertex"));
+    if (m_shape == Shape::Points)
+        emit shapeDrawn(m_shape, {scenePt}); // each point lands as it is clicked
 }
 
 void MapToolParticleRelease::mouseMoveEvent(QMouseEvent *event)
@@ -89,7 +97,8 @@ void MapToolParticleRelease::mouseMoveEvent(QMouseEvent *event)
 
 void MapToolParticleRelease::mouseDoubleClickEvent(QMouseEvent *event)
 {
-    if (!m_canvas || event->button() != Qt::LeftButton)
+    // The first click of a double click added a point already; a run of points ends by key.
+    if (!m_canvas || event->button() != Qt::LeftButton || m_shape == Shape::Points)
         return;
     // Same normalization as MapToolMeshProfile: the platform may or may not deliver the press
     // of the second click, so drop duplicates of the end point and add it once.
@@ -110,7 +119,7 @@ void MapToolParticleRelease::keyPressEvent(QKeyEvent *event)
         break;
     case Qt::Key_Escape:
         cancel_();
-        emit drawingCancelled();
+        emit drawingEnded();
         break;
     default:
         OpenSWMMVisMapTool::keyPressEvent(event);
@@ -120,6 +129,11 @@ void MapToolParticleRelease::keyPressEvent(QKeyEvent *event)
 
 void MapToolParticleRelease::finish_()
 {
+    if (m_shape == Shape::Points) { // every point landed as it was clicked
+        cancel_();
+        emit drawingEnded();
+        return;
+    }
     if (m_scenePts.size() < minimumVertices()) {
         emit statusMessageChanged(
             tr("Add at least %n vertices before finishing.", nullptr, minimumVertices()));

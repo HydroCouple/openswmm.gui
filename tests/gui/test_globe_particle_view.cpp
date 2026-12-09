@@ -15,7 +15,9 @@
  *            - a results step moves them; hiding the layer removes them and showing it brings them
  *              back; hiding its row draws none; removing the layer removes them;
  *            - the 3D options are properties of the style (the layer style dialog's grid) and
- *              round-trip through its JSON.
+ *              round-trip through its JSON;
+ *            - clicks on the 3D view with the Particle Tracer's Add points pressed land as release
+ *              points where they hit the map (owner 2026-12-09: the point select).
  *            Outputs go to tests/output/globe3d/particles.
  * @author    Caleb Buahin <caleb.buahin@gmail.com>
  * @date      2026
@@ -28,6 +30,7 @@
 #include "layers/swmmmodellayer.h"
 #include "map/mapcanvas.h"
 #include "map/spatialreferencesystem.h"
+#include "map/tools/maptoolselect.h"
 #include "output/particletracejob.h"
 #include "output/particletracerun.h"
 #include "particletrace_fixture.h"
@@ -39,11 +42,14 @@
 #include "scene/particlesnapshot.h"
 #include "scene/terraindisplaymodel.h"
 #include "swmmvisprojectwindow.h"
+#include "ui/panels/particletracepanel.h"
 
 #include <QDir>
 #include <QFile>
 #include <QJsonObject>
+#include <QLineF>
 #include <QMetaProperty>
+#include <QPushButton>
 #include <QSettings>
 #include <QTest>
 
@@ -269,6 +275,7 @@ private slots:
     void theParticlesStandOnTheWaterOrTheBed();
     void aStepMovesThemAndHidingRemovesThem();
     void the3DOptionsAreStyleProperties();
+    void clicksOnThe3DViewLandAsReleasePoints();
 };
 
 void TestGlobeParticleView::initTestCase()
@@ -443,6 +450,44 @@ void TestGlobeParticleView::the3DOptionsAreStyleProperties()
     QCOMPARE(restored.heightOffset3D(), 1.5);
     restored.setHeightOffset3D(1000.0); // clamped
     QCOMPARE(restored.heightOffset3D(), 100.0);
+}
+
+void TestGlobeParticleView::clicksOnThe3DViewLandAsReleasePoints()
+{
+    Harness h;
+    QVERIFY(h.open());
+    QVERIFY(h.addChannel());
+    QVERIFY2(h.waitForMesh(), "the view built no mesh for the channel");
+    QVERIFY(h.canvas->zoomToExtent(h.results->extent())); // the view follows the canvas
+    openswmmvis::particles::ParticleTracePanel panel(h.window);
+    panel.setResults(h.results);
+    OpenSWMMVisMapTool *select = h.window->selectTool();
+    h.canvas->setActiveTool(select);
+    auto *addPoints = panel.findChild<QPushButton *>(QStringLiteral("addPoints"));
+    QVERIFY(addPoints && addPoints->isEnabled());
+    addPoints->click();
+    QCOMPARE(h.canvas->activeTool(), panel.tool());
+
+    // Two places on the channel, as the view shows them; each click lands at once.
+    const QPointF targets[] = {kOrigin + QPointF(50.0, 2.0), kOrigin + QPointF(150.0, 2.0)};
+    for (int k = 0; k < 2; ++k) {
+        int px = 0, py = 0;
+        h.globe->toPixelCoords(targets[k].x(), targets[k].y(), px, py);
+        QVERIFY2(h.globe->rect().contains(px, py), "the channel is off the view");
+        QTest::mouseClick(h.globe, Qt::LeftButton, Qt::NoModifier, QPoint(px, py));
+        const auto sources = panel.request().sources;
+        QCOMPARE(int(sources.size()), k + 1);
+        double x = 0, y = 0;
+        h.globe->toMapCoords(px, py, x, y);
+        QCOMPARE(sources[size_t(k)].points[0], QPointF(x, y)); // the view's own pick
+        // Within the pixel the target rounded to.
+        QVERIFY2(QLineF(sources[size_t(k)].points[0], targets[k]).length() < 5.0,
+                 qPrintable(QStringLiteral("%1, %2").arg(x, 0, 'f', 2).arg(y, 0, 'f', 2)));
+    }
+    QTest::keyClick(h.globe, Qt::Key_Return);
+    QCOMPARE(h.canvas->activeTool(), select);
+    QVERIFY(!addPoints->isChecked());
+    QCOMPARE(int(panel.request().sources.size()), 2);
 }
 
 QTEST_MAIN(TestGlobeParticleView)
