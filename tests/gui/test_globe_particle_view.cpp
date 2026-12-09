@@ -809,6 +809,18 @@ void TestGlobeParticleView::theReleaseGeometryLiesWhereTheParticlesDo()
     QVERIFY(h.waitForParticlesAfter(revision));
     QCOMPARE(h.globe->particles()->count, kParticles);
     QCOMPARE(h.globe->particles()->releasePieces, 0);
+
+    // Its row removed, it is gone from the view; the particles stay.
+    revision = h.globe->particles()->revision;
+    h.trace->releaseSublayer()->setVisible(true);
+    QVERIFY(h.waitForParticlesAfter(revision));
+    QCOMPARE(h.globe->particles()->releasePieces, snapshot->releasePieces);
+    revision = h.globe->particles()->revision;
+    h.trace->setReleaseRemoved(true);
+    QVERIFY(h.waitForParticlesAfter(revision));
+    QCOMPARE(h.globe->particles()->releasePieces, 0);
+    QCOMPARE(h.globe->particles()->releasePoints, 0);
+    QCOMPARE(h.globe->particles()->count, kParticles);
 }
 
 void TestGlobeParticleView::thePassDrawsTheReleaseGeometry()

@@ -343,6 +343,32 @@ bool ParticleTraceLayer::moveSublayer(int from, int to)
     return true;
 }
 
+void ParticleTraceLayer::setReleaseRemoved(bool removed)
+{
+    const int row = m_order.indexOf(m_release);
+    if (removed == (row < 0))
+        return;
+    if (removed) {
+        m_releaseRow = row;
+        m_order.removeAt(row);
+    } else {
+        m_order.insert(qBound(0, m_releaseRow, int(m_order.size())), m_release);
+    }
+    emit childrenChanged();
+    emit repaintRequested();
+}
+
+void ParticleTraceLayer::prepareSublayersJsonLoad(const QJsonObject &j)
+{
+    setReleaseRemoved(j.value(QStringLiteral("releaseRemoved")).toBool());
+}
+
+void ParticleTraceLayer::saveSublayersJsonState(QJsonObject &j) const
+{
+    if (!releaseSublayer())
+        j.insert(QStringLiteral("releaseRemoved"), true);
+}
+
 QVector<QPair<QString, QString>> ParticleTraceLayer::extendedMetadata() const
 {
     QVector<QPair<QString, QString>> out;

@@ -59,6 +59,11 @@ private:
     Q_CLASSINFO("group:showStranded", "Markers")
     Q_CLASSINFO("group:surface3D", "3D")
     Q_CLASSINFO("group:heightOffset3D", "3D")
+    Q_CLASSINFO("color", "Color")
+    Q_CLASSINFO("sizePx", "Size (px)")
+    Q_CLASSINFO("showStranded", "Show stranded")
+    Q_CLASSINFO("surface3D", "Stands on")
+    Q_CLASSINFO("heightOffset3D", "Height offset (m)")
 public:
     explicit ParticleStyle(QObject *parent = nullptr) : SublayerStyle(parent) {}
     [[nodiscard]] QColor color() const { return m_color; }
@@ -183,7 +188,14 @@ public:
 
     [[nodiscard]] ParticleStyle *particleStyle() const { return m_style; }
     [[nodiscard]] ParticleSublayer *particleSublayer() const { return m_particles; }
-    [[nodiscard]] ReleaseSublayer *releaseSublayer() const { return m_release; }
+    /** @return The release geometry's row, or null once that row is removed from the trace. */
+    [[nodiscard]] ReleaseSublayer *releaseSublayer() const
+    {
+        return m_order.contains(m_release) ? m_release : nullptr;
+    }
+    /** @brief Take the release geometry's row out of the trace, or put it back where it was;
+     *  emits childrenChanged() and repaintRequested(). The project saves the row gone. */
+    void setReleaseRemoved(bool removed);
     /** @return Sublayer visibility, opacity and style, for the project file. */
     [[nodiscard]] QJsonObject savedStyle() const;
     void restoreStyle(const QJsonObject &j);
@@ -191,6 +203,8 @@ public:
     // ISublayerHost
     QList<OpenSWMM::Render::ISublayer *> sublayers() const override;
     bool moveSublayer(int from, int to) override;
+    void prepareSublayersJsonLoad(const QJsonObject &j) override;
+    void saveSublayersJsonState(QJsonObject &j) const override;
 
     // OpenSWMMVisLayer
     QString sourceDescription() const override { return m_path; }
@@ -235,6 +249,7 @@ private:
     ParticleSublayer *m_particles;
     ReleaseSublayer *m_release;
     QList<OpenSWMM::Render::ISublayer *> m_order; ///< paint order, bottom first
+    int m_releaseRow = 0;                         ///< where a removed release row goes back
     QPointer<::SWMM2DResultsLayer> m_results;     // `::`: the enumerator shadows the class here
     OGRCoordinateTransformation *m_transform = nullptr;
     bool m_transformValid = true;

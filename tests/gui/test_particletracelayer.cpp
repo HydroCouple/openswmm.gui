@@ -24,18 +24,22 @@
 #include "project/projectserializer.h"
 #include "swmmvisprojectwindow.h"
 #include "ui/panels/layertreecategories.h"
+#include "ui/dialogs/layerstyledialog.h"
 #include "ui/panels/layertreepanel.h"
 #include <QApplication>
 #include <QDir>
 #include <QGraphicsItem>
 #include <QImage>
+#include <QLabel>
 #include <QMenu>
 #include <QPainter>
 #include <QSortFilterProxyModel>
 #include <QTest>
 #include <QTimer>
 #include <QTreeView>
+#include <QUndoStack>
 #include <cmath>
+#include <functional>
 
 using namespace openswmmvis::particles;
 
@@ -347,8 +351,9 @@ private slots:
         QVERIFY(restored->particleSublayer()->isVisible());
     }
 
-    /** Remove Layer on a trace's row or on one of its child rows takes the trace off the map
-     *  and out of the saved project, and Undo puts it back. */
+    /** Remove Layer on the release geometry row takes only that row out of the trace and the
+     *  saved project; on the trace's row or its particles row it takes the trace off the map and
+     *  out of the saved project. Undo puts each back. */
     void theLayerTreeRemovesATrace()
     {
         std::unique_ptr<OpenSWMMVisWorkspace> workspace(
@@ -401,26 +406,73 @@ private slots:
             return removed ? QString() : names.join(" | ");
         };
 
-        for (auto *row : layer->sublayers()) {
-            window.setHasChanges(false);
-            const QString missing = removeFrom(panel.model()->indexForSublayer(layer, row));
-            QVERIFY2(missing.isEmpty(), qPrintable(row->displayName() + ": " + missing));
-            QVERIFY(!canvas->layers().contains(layer.data()));
-            QVERIFY(window.hasChanges());
-            canvas->undoStack()->undo();
-            QVERIFY(layer);
-            QVERIFY(canvas->layers().contains(layer.data()));
+        using Rows = QList<OpenSWMM::Render::ISublayer *>;
+        auto *release = layer->releaseSublayer();
+        auto *particles = layer->particleSublayer();
+        QVERIFY(release);
+        particles->setVisible(false);
+        QVERIFY(paintedPixels(layer, {}) > 0); // the release geometry alone
+        window.setHasChanges(false);
+        QString missing = removeFrom(panel.model()->indexForSublayer(layer, release));
+        QVERIFY2(missing.isEmpty(), qPrintable(missing));
+        QVERIFY(canvas->layers().contains(layer.data()));
+        QVERIFY(!layer->releaseSublayer());
+        QCOMPARE(layer->sublayers(), Rows{particles});
+        QVERIFY(!panel.model()->indexForSublayer(layer, release).isValid());
+        QVERIFY(panel.model()->indexForSublayer(layer, particles).isValid());
+        QVERIFY(window.hasChanges());
+        QCOMPARE(paintedPixels(layer, {}), 0);
+        particles->setVisible(true);
+        QVERIFY(paintedPixels(layer, {}) > 0);
+
+        const QString releaseGone =
+            QDir(outputDir()).filePath("particle_layer_release_removed.oswp");
+        QString error;
+        QVERIFY2(ProjectSerializer::saveToFile(releaseGone, &window, &error), qPrintable(error));
+        {
+            std::unique_ptr<OpenSWMMVisWorkspace> other(
+                OpenSWMMVisWorkspace::newInstance({}, nullptr));
+            SWMMVisProjectWindow reopened(other.get(), {});
+            QStringList warnings;
+            QVERIFY2(ProjectSerializer::applyFromFile(releaseGone, &reopened, &error, &warnings),
+                     qPrintable(error));
+            auto *restored = findTrace(reopened.canvas());
+            QVERIFY(restored);
+            QVERIFY(!restored->releaseSublayer());
+            QCOMPARE(restored->sublayers(), Rows{restored->particleSublayer()});
         }
 
         window.setHasChanges(false);
-        const QString missing = removeFrom(panel.model()->indexForLayer(layer));
+        canvas->undoStack()->undo();
+        QCOMPARE(layer->releaseSublayer(), release);
+        QCOMPARE(layer->sublayers(), (Rows{release, particles}));
+        QVERIFY(panel.model()->indexForSublayer(layer, release).isValid());
+        QVERIFY(window.hasChanges());
+
+        // A row put back returns to its place in the paint order.
+        QVERIFY(layer->moveSublayer(0, 1));
+        layer->setReleaseRemoved(true);
+        layer->setReleaseRemoved(false);
+        QCOMPARE(layer->sublayers(), (Rows{particles, release}));
+        QVERIFY(layer->moveSublayer(1, 0));
+
+        window.setHasChanges(false);
+        missing = removeFrom(panel.model()->indexForSublayer(layer, particles));
+        QVERIFY2(missing.isEmpty(), qPrintable(missing));
+        QVERIFY(!canvas->layers().contains(layer.data()));
+        QVERIFY(window.hasChanges());
+        canvas->undoStack()->undo();
+        QVERIFY(layer);
+        QVERIFY(canvas->layers().contains(layer.data()));
+
+        window.setHasChanges(false);
+        missing = removeFrom(panel.model()->indexForLayer(layer));
         QVERIFY2(missing.isEmpty(), qPrintable(missing));
         QVERIFY(!canvas->layers().contains(layer.data()));
         QVERIFY(!panel.model()->indexForLayer(layer).isValid());
         QVERIFY(window.hasChanges());
 
         const QString oswp = QDir(outputDir()).filePath("particle_layer_removed.oswp");
-        QString error;
         QVERIFY2(ProjectSerializer::saveToFile(oswp, &window, &error), qPrintable(error));
         QFile saved(oswp);
         QVERIFY(saved.open(QIODevice::ReadOnly));
@@ -430,6 +482,43 @@ private slots:
         QVERIFY(layer);
         QVERIFY(canvas->layers().contains(layer.data()));
         QVERIFY(panel.model()->indexForLayer(layer).isValid());
+    }
+
+    /** The style dialog's Symbology tab edits the particles' style by its named properties, and
+     *  Cancel puts it back. */
+    void theSymbologyTabEditsTheParticles()
+    {
+        ParticleTraceLayer layer(m_trace);
+        const double before = layer.particleStyle()->sizePx();
+        QUndoStack undo;
+        openswmmvis::ui::LayerStyleDialog dialog(&layer, QStringLiteral("particles"), nullptr,
+                                                 &undo);
+        for (auto *label : dialog.findChildren<QLabel *>())
+            QVERIFY2(!label->text().contains("No single-symbol editor"), qPrintable(label->text()));
+
+        QStringList names;
+        QModelIndex size;
+        const std::function<void(const QAbstractItemModel *, const QModelIndex &)> walk =
+            [&](const QAbstractItemModel *model, const QModelIndex &parent) {
+                for (int r = 0; r < model->rowCount(parent); ++r) {
+                    const QModelIndex index = model->index(r, 0, parent);
+                    names.append(index.data().toString());
+                    if (index.data().toString() == "Size (px)")
+                        size = index;
+                    walk(model, index);
+                }
+            };
+        for (auto *view : dialog.findChildren<QTreeView *>())
+            walk(view->model(), {});
+        for (const char *name :
+             {"Color", "Size (px)", "Show stranded", "Stands on", "Height offset (m)"})
+            QVERIFY2(names.contains(name), qPrintable(names.join(", ")));
+        QVERIFY(size.isValid());
+        QVERIFY(const_cast<QAbstractItemModel *>(size.model())
+                    ->setData(size.siblingAtColumn(1), before + 5, Qt::EditRole));
+        QCOMPARE(layer.particleStyle()->sizePx(), before + 5);
+        dialog.reject();
+        QCOMPARE(layer.particleStyle()->sizePx(), before);
     }
 
     /** A project whose sidecar is gone reports it and keeps loading. */

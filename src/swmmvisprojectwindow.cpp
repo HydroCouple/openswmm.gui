@@ -230,7 +230,7 @@ SWMMVisProjectWindow::SWMMVisProjectWindow(OpenSWMMVisWorkspace *workspace, cons
         }
         // A particle trace follows the frame cursor of the 2D results layer it was computed
         // from, whichever of the two the canvas receives first. Frame changes do not dirty
-        // the project; style, visibility, opacity and name edits do.
+        // the project; style, visibility, opacity, name and row edits do.
         using openswmmvis::particles::ParticleTraceLayer;
         if (auto *trace = qobject_cast<ParticleTraceLayer *>(layer)) {
             for (auto *other : mCanvas->layers())
@@ -243,6 +243,8 @@ SWMMVisProjectWindow::SWMMVisProjectWindow(OpenSWMMVisWorkspace *workspace, cons
             connect(trace, &OpenSWMMVisLayer::visibilityChanged, this,
                     [this] { setHasChanges(true); });
             connect(trace, &OpenSWMMVisLayer::opacityChanged, this,
+                    [this] { setHasChanges(true); });
+            connect(trace, &OpenSWMMVisLayer::childrenChanged, this,
                     [this] { setHasChanges(true); });
             for (auto *part : trace->sublayers())
                 connect(part, &OpenSWMM::Render::ISublayer::invalidated, this,

@@ -290,7 +290,8 @@ private:
  * @brief Group the concrete QObject class own properties by inherited group: class-info labels.
  * @param[in] obj Nullable borrowed property object; its metaobject is read only.
  * @return Owned group-to-property-name lists in declaration order; unassigned properties enter
- * General, null yields empty. Uses propertyOffset, excluding inherited properties.
+ * General, null yields empty. Uses propertyOffset, excluding inherited properties. A property
+ * with a Q_CLASSINFO("<property>", "<label>") is listed by that label, as its row shows it.
  */
 QHash<QString, QStringList> groupPropertiesByClassInfo(const QObject *obj)
 {
@@ -311,7 +312,10 @@ QHash<QString, QStringList> groupPropertiesByClassInfo(const QObject *obj)
     for (int p = firstOwn; p < total; ++p) {
         const QMetaProperty mp = mo->property(p);
         const QString name = QString::fromLatin1(mp.name());
-        out[propToGroup.value(name, QStringLiteral("General"))].append(name);
+        const int ci = mo->indexOfClassInfo(mp.name());
+        const QString label = ci >= 0 ? QString::fromUtf8(mo->classInfo(ci).value()) : QString();
+        const QString shown = label.isEmpty() ? name : label;
+        out[propToGroup.value(name, QStringLiteral("General"))].append(shown);
     }
     return out;
 }
@@ -835,6 +839,11 @@ void LayerStyleDialog::buildSymbologyTab()
         // restore through StyleFileIO's raster block.
         root->addWidget(OpenSWMM::Ui::wrapInScrollArea(new RasterSymbologyPanel(ras, page), page),
                         1);
+    } else if (m_layer && m_layer->layerType() == OpenSWMMVisLayer::SWMMParticleTraceLayer &&
+               !m_subjects.empty() && m_subjects.front()->propertyObject()) {
+        // Particle Tracer — the particles' style (markers and the 3D placement) is the trace's one
+        // style subject; edit its properties (no renderer to derive a symbol editor from).
+        root->addWidget(buildSubjectEditor(m_subjects.front()->propertyObject(), page), 1);
     } else {
         // Single-renderer layers (2D mesh).
         RendererPanelContext ctx;

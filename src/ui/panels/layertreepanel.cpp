@@ -23,6 +23,7 @@
 #include "layers/swmmresultslayer.h"    // Slice OUT.3 — output-layer kind sub-rows
 #include "layers/swmm2dresultslayer.h"  // active 2D analysis layer (context menu)
 #include "layers/gisvectorlayer.h"      // zoom retry once async open finishes
+#include "layers/particletracelayer.h"  // a trace's release geometry row
 #include "layers/unavailablelayer.h"    // saved layer that did not reopen
 #include "render/attributecandidates.h" // Slice CTX.3 — gray out empty Style items
 #include "render/ifeaturerenderer.h"    // Slice CTX.2 — checkmark active style
@@ -171,6 +172,29 @@ QString exportActionText(const openswmmvis::ui::LayerExportTarget &t, const QStr
     }
     return LayerTreePanel::tr("Export…");
 }
+
+/** Takes a particle trace's release geometry row out of the trace; undo puts it back. */
+class RemoveReleaseRowCommand final : public QUndoCommand
+{
+public:
+    explicit RemoveReleaseRowCommand(openswmmvis::particles::ParticleTraceLayer *trace)
+        : QUndoCommand(LayerTreePanel::tr("Remove release geometry")), m_trace(trace)
+    {
+    }
+    void redo() override
+    {
+        if (m_trace)
+            m_trace->setReleaseRemoved(true);
+    }
+    void undo() override
+    {
+        if (m_trace)
+            m_trace->setReleaseRemoved(false);
+    }
+
+private:
+    QPointer<openswmmvis::particles::ParticleTraceLayer> m_trace;
+};
 
 } // namespace
 
@@ -2908,7 +2932,8 @@ void LayerTreePanel::onContextMenuRequested(const QPoint &pos)
         actUp->setEnabled(movable && sibling > 0);
         actDown->setEnabled(movable && sibling < nSiblings - 1);
         actBottom->setEnabled(movable && sibling < nSiblings - 1);
-        // A particle trace's rows are parts of the one trace: removing a row removes the trace.
+        // A particle trace's rows: Remove Layer on the release geometry takes only that row out
+        // of the trace; on the particles it removes the trace.
         QAction *actRemoveS = nullptr;
         if (parentLayer && parentLayer->layerType() == OpenSWMMVisLayer::SWMMParticleTraceLayer) {
             subMenu.addSeparator();
@@ -2920,9 +2945,14 @@ void LayerTreePanel::onContextMenuRequested(const QPoint &pos)
         if (!picked)
             return;
         if (picked == actRemoveS) {
+            auto *trace = qobject_cast<openswmmvis::particles::ParticleTraceLayer *>(parentLayer);
             const int row = m_canvas ? m_canvas->layers().indexOf(parentLayer) : -1;
-            if (row >= 0)
+            if (trace && sub == trace->releaseSublayer()) {
+                if (m_canvas)
+                    m_canvas->undoStack()->push(new RemoveReleaseRowCommand(trace));
+            } else if (row >= 0) {
                 m_canvas->takeLayer(row); // undoable, as from the layer's own row
+            }
         } else if (plotObjects && picked->parent() == plotObjects) {
             emit plotKindObjectRequested(int(feature->category()), picked->text(), output);
         } else if (picked == actAttrTableS) {
