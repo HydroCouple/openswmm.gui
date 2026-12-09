@@ -3773,6 +3773,19 @@ swmmvis_link_full_app_deps(test_scene_meshdrape)
 target_compile_definitions(test_scene_meshdrape PRIVATE
     SWMMVIS_GLOBE_TEST_OUTPUT="${CMAKE_SOURCE_DIR}/tests/output/globe3d")
 
+# 3D globe viewer, Phase D, D4 (owner 2026-12-09, workplans/3D_GLOBE_VIEWER_VIEW_TAB_AND_DATUM_
+# 2026-12-09.md, "D4 design"): the 2D results' value labels in the 3D view, placed as 2D places
+# them (cell and contour labels, the depth isolines' along their lines). Images go to
+# tests/output/globe3d/mesh-labels.
+add_swmmvis_gui_test(test_scene_meshlabels
+    test_scene_meshlabels.cpp
+    ${SWMMVIS_TEST_SOURCES}
+    ${SWMMVIS_TEST_EXTRA_SOURCES}
+)
+swmmvis_link_full_app_deps(test_scene_meshlabels)
+target_compile_definitions(test_scene_meshlabels PRIVATE
+    SWMMVIS_GLOBE_TEST_OUTPUT="${CMAKE_SOURCE_DIR}/tests/output/globe3d")
+
 # 3D globe viewer P3.2: height tiles. TerrainTileSource samples synthetic GeoTIFFs (written to
 # tests/output/globe3d/p3/tiles) at a tile's vertices, feathers edges and nodata, probes the pixel
 # size and the base height; the renderer lifts the surface by the heights (Metal, offscreen).

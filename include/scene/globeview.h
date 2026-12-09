@@ -49,6 +49,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <vector>
 
 class MapCanvas;
 class OpenSWMMVisMapTool;
@@ -83,12 +84,14 @@ struct MeshStreaksSnapshot;
 struct MeshColorsSnapshot;
 struct MeshDrapeGeometry;
 struct MeshFieldsSnapshot;
+struct MeshLabelsSnapshot;
 struct MeshSelectionSnapshot;
 struct MeshSnapshot;
 struct MeshVerticesSnapshot;
 struct MeshViewSampling;
 struct NetworkSnapshot;
 struct ParticlesSnapshot;
+struct PlacedMeshLabel;
 struct ResultColorsSnapshot;
 struct SurchargeSnapshot;
 struct ExtrusionSnapshot;
@@ -151,6 +154,11 @@ public:
     [[nodiscard]] std::shared_ptr<const MeshFieldsSnapshot> meshFields() const
     {
         return m_meshFields;
+    }
+    /*! \brief Phase D, D4: the 2D results' value labels at the step; null for none. */
+    [[nodiscard]] std::shared_ptr<const MeshLabelsSnapshot> meshLabels() const
+    {
+        return m_meshLabels;
     }
     /*! \brief P5.8a: the vertex markers the visible vertex rows draw in view; null for none. */
     [[nodiscard]] std::shared_ptr<const MeshVerticesSnapshot> meshVertices() const
@@ -286,6 +294,12 @@ public:
      *        the view, behind the eye, beyond the horizon or behind the terrain (P4.3 labels).
      */
     [[nodiscard]] std::optional<QPointF> visiblePixel(double mapX, double mapY) const;
+    /*!
+     * \brief Phase D, D4: meshLabels() placed as the view shows them now (placeMeshLabels), each
+     *        point on the mesh as drawn (the ground under it while the mesh lies on the ground,
+     *        else its bed): in the view, before the horizon, not behind the terrain.
+     */
+    [[nodiscard]] std::vector<PlacedMeshLabel> placedMeshLabels() const;
     /*! \brief The map scale denominator at the target: the canvas's, at the 3D view's pixels. */
     [[nodiscard]] double scaleDenominator() const;
     /*! \brief The document's model layer, or null. */
@@ -490,6 +504,7 @@ private:
     std::shared_ptr<const MeshColorsSnapshot> m_meshColors;
     std::shared_ptr<const MeshSelectionSnapshot> m_meshSelection;
     std::shared_ptr<const MeshFieldsSnapshot> m_meshFields;     ///< Phase D.
+    std::shared_ptr<const MeshLabelsSnapshot> m_meshLabels;     ///< Phase D, D4.
     std::shared_ptr<const MeshVerticesSnapshot> m_meshVertices; ///< P5.8a.
     std::shared_ptr<const MeshArrowsSnapshot> m_meshArrows;     ///< P5.8b.
     std::shared_ptr<const MeshStreaksSnapshot> m_meshStreaks;   ///< P5.8c.

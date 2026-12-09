@@ -7,7 +7,8 @@
  *            It draws the model marker's dot, ring and leader (spec section 10); the card is a
  *            ModelMarker widget above it. P4.3 (sub-plan R9): the model's labels as the 2D map
  *            paints them (SWMMLayerItem::paintLabels), over their anchors on the surface where the
- *            horizon and the terrain do not hide them.
+ *            horizon and the terrain do not hide them. Phase D, D4: the 2D results' value labels
+ *            after them (GlobeView::placedMeshLabels, scene/meshlabels.h).
  * @author    Caleb Buahin <caleb.buahin@gmail.com>
  * @date      2026
  * @copyright Copyright (c) 2026 Caleb Buahin. All rights reserved.

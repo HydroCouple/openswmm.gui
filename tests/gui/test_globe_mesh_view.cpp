@@ -58,6 +58,7 @@
 #include "mesh/meshobjectref.h"
 #include "project/openswmmvisworkspace.h"
 #include "render/isublayer.h"
+#include "render/sublayers/isolinesublayer.h"
 #include "render/sublayers/coupledcellsublayer.h"
 #include "render/sublayers/couplednodesublayer.h"
 #include "render/sublayers/groundwatermarkersublayer.h"
@@ -73,9 +74,11 @@
 #include "scene/geoframe.h"
 #include "scene/globesceneitem.h"
 #include "scene/globeview.h"
+#include "scene/meshlabels.h"
 #include "scene/meshsnapshot.h"
 #include "scene/networksnapshot.h"
 #include "scene/scenecameramodel.h"
+#include "scene/sceneoverlaywidget.h"
 #include "scene/terraindisplaymodel.h"
 #include "scene/terraintilesource.h"
 #include "scene/tilepyramid.h"
@@ -1084,6 +1087,7 @@ private slots:
     void theViewDrivesTheStreaks();
     // Phase D (owner 2026-12-09, "Paint into drape")
     void aSmoothFillIsPaintedIntoTheDrape();
+    void meshLabelsFollowTheRows();
     // Phase E (2026-12-09), mesh side: the style matrix of the 2D rows
     void everyMeshRowPropertyReachesThe3DView_data();
     void everyMeshRowPropertyReachesThe3DView();
@@ -2755,6 +2759,124 @@ void TestGlobeMeshView::aSmoothFillIsPaintedIntoTheDrape()
         return alpha;
     };
     QTRY_VERIFY2(paintedAlpha() > 0, "the drape does not paint the wet cell's field");
+}
+
+void TestGlobeMeshView::meshLabelsFollowTheRows()
+{
+    // Phase D, D4 (owner 2026-12-09, "Paint into drape"): the depth isolines' labels along their
+    // lines and the depth row's cell labels show in the 3D view as 2D places them, on the mesh as
+    // drawn: on a terrain above the beds, painted on it they show; at the beds under it, the
+    // terrain hides them. The rows' labels off, none.
+    Harness h;
+    QVERIFY(h.open());
+    QVERIFY(h.addResults());
+    QVERIFY(h.waitForMesh());
+    QVERIFY(h.showTime(kWetTime));
+    OpenSWMM::Render::IsolineSublayer *lines = h.results->isolineSublayer();
+    QVERIFY(lines && lines->isolineStyle());
+    lines->setVisible(true);
+    lines->isolineStyle()->setLabels(true);
+    const QPointF middle = h.centerOf(kCells / 2);
+    h.lookDownAt(middle, h.shown(h.bedOf(kCells / 2)), 300.0);
+    QTRY_VERIFY2(h.globe->meshLabels(), "no labels with the isolines' on");
+    QTRY_VERIFY2(!h.globe->placedMeshLabels().empty(), "no isoline label in view");
+    const QRectF view(h.globe->rect());
+    for (const PlacedMeshLabel &label : h.globe->placedMeshLabels()) {
+        bool level = false;
+        label.text.toDouble(&level);
+        QVERIFY2(level, qPrintable(label.text)); // a level, without units
+        QVERIFY(view.contains(label.center));
+        QCOMPARE(label.color, lines->isolineStyle()->color());
+    }
+    // The overlay paints them.
+    QWidget *overlay = h.globe->sceneOverlay();
+    QImage painted(overlay->size(), QImage::Format_ARGB32_Premultiplied);
+    painted.fill(Qt::transparent);
+    overlay->render(&painted);
+    const PlacedMeshLabel first = h.globe->placedMeshLabels().front();
+    const QSizeF box = meshLabelSize(first.text, first.fontPt);
+    int ink = 0;
+    for (int y = int(first.center.y() - box.height() / 2); y <= first.center.y() + box.height() / 2;
+         ++y)
+        for (int x = int(first.center.x() - box.width() / 2);
+             x <= first.center.x() + box.width() / 2; ++x)
+            if (painted.valid(x, y) && qAlpha(painted.pixel(x, y)) > 0)
+                ++ink;
+    QVERIFY2(ink > 0, "the overlay paints nothing at the first label");
+    // Close and tilted (the mesh is 40 m across), the view's ground box reaches far off the
+    // screen: still only labels on it.
+    Vec3d target;
+    QVERIFY(h.globe->frame()->canvasToWorld(middle.x(), middle.y(), h.shown(h.bedOf(kCells / 2)),
+                                            target));
+    h.globe->camera()->setMode(SceneCameraModel::Mode::Perspective);
+    h.globe->camera()->lookAt(target, 12.0, 30.0, 70.0);
+    QTRY_VERIFY2(!h.globe->placedMeshLabels().empty(), "no isoline label in the tilted view");
+    for (const PlacedMeshLabel &label : h.globe->placedMeshLabels())
+        QVERIFY2(view.contains(label.center), qPrintable(QStringLiteral("%1 at %2, %3")
+                                                             .arg(label.text)
+                                                             .arg(label.center.x())
+                                                             .arg(label.center.y())));
+    h.lookDownAt(middle, h.shown(h.bedOf(kCells / 2)), 300.0);
+    // The depth row's cell labels too: value [units].
+    OpenSWMM::Render::ResultScalarSublayer *row = h.results->depthResultSublayer();
+    QVERIFY(row && row->fillStyle());
+    row->setVisible(true);
+    row->fillStyle()->setCellLabels(true);
+    const auto cellLabels = [&] {
+        const std::vector<PlacedMeshLabel> placed = h.globe->placedMeshLabels();
+        return std::count_if(placed.begin(), placed.end(), [](const PlacedMeshLabel &label) {
+            return label.text.contains(QStringLiteral(" ["));
+        });
+    };
+    QTRY_VERIFY2(cellLabels() > 0, "no cell label in view");
+
+    // A flat 50 m terrain over beds of about 10 m.
+    constexpr double kGround = 50.0;
+    double lon = 0.0;
+    double lat = 0.0;
+    QVERIFY(h.globe->frame()->canvasToGeodetic(middle.x(), middle.y(), lon, lat));
+    const double west = std::floor(lon) - 0.5;
+    const double north = std::ceil(lat) + 0.5;
+    const QString path =
+        QStringLiteral(SWMMVIS_GLOBE_TEST_OUTPUT) + QStringLiteral("/labels-flat-50m.tif");
+    {
+        GDALAllRegister();
+        GDALDriver *driver = GetGDALDriverManager()->GetDriverByName("GTiff");
+        QVERIFY(driver);
+        constexpr int kPixels = 400; // 0.005 degrees each
+        GDALDataset *ds =
+            driver->Create(path.toUtf8().constData(), kPixels, kPixels, 1, GDT_Float32, nullptr);
+        QVERIFY(ds);
+        double transform[6] = {west, 2.0 / kPixels, 0.0, north, 0.0, -2.0 / kPixels};
+        ds->SetGeoTransform(transform);
+        OGRSpatialReference wgs84;
+        wgs84.importFromEPSG(4326);
+        char *wkt = nullptr;
+        wgs84.exportToWkt(&wkt);
+        ds->SetProjection(wkt);
+        CPLFree(wkt);
+        std::vector<float> heights(std::size_t(kPixels) * kPixels, float(kGround));
+        const CPLErr written = ds->GetRasterBand(1)->RasterIO(
+            GF_Write, 0, 0, kPixels, kPixels, heights.data(), kPixels, kPixels, GDT_Float32, 0, 0);
+        GDALClose(ds);
+        QCOMPARE(written, CE_None);
+    }
+    TerrainSource source;
+    source.path = path;
+    source.name = QStringLiteral("flat");
+    h.window->terrainDisplay()->setSource(source);
+    QVERIFY2(QTest::qWaitFor([&] { return h.globe->terrain()->probe().ok; }, 10000), "no probe");
+    h.window->terrainDisplay()->setMeshPlacement(MeshPlacement::Draped);
+    QTRY_VERIFY2(h.globe->meshDraped() && !h.globe->placedMeshLabels().empty(),
+                 "no label on the terrain");
+    h.window->terrainDisplay()->setMeshPlacement(MeshPlacement::AtBed);
+    QTRY_VERIFY2(!h.globe->meshDraped() && h.globe->placedMeshLabels().empty(),
+                 "labels show through the terrain from the beds under it");
+    QVERIFY(h.globe->meshLabels());
+
+    lines->isolineStyle()->setLabels(false);
+    row->fillStyle()->setCellLabels(false);
+    QTRY_VERIFY2(!h.globe->meshLabels(), "labels stay with the rows' labels off");
 }
 
 #include "test_globe_mesh_view.moc"

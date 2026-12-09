@@ -14,6 +14,7 @@
 #include "map/profilepathoverlay.h"
 #include "map/tools/maptool.h"
 #include "scene/globeview.h"
+#include "scene/meshlabels.h"
 #include "ui/widgets/overlaychrome.h"
 
 #include <QPainter>
@@ -80,6 +81,11 @@ void SceneOverlayWidget::paintEvent(QPaintEvent *)
             [this](const QPointF &scene) { return m_view->visiblePixel(scene.x(), -scene.y()); },
             m_view->resultsLayer());
         p.restore();
+    }
+    // D4: the 2D results' value labels as 2D draws them, on the mesh as drawn.
+    if (m_view->meshLabels()) {
+        paintMeshLabels(p, m_view->placedMeshLabels());
+        m_labelsOn = true;
     }
 
     if (m_marker) {

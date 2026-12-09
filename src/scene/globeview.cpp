@@ -30,6 +30,7 @@
 #include "scene/geoframe.h"
 #include "scene/globesceneitem.h"
 #include "scene/meshdrape.h"
+#include "scene/meshlabels.h"
 #include "scene/meshpick.h"
 #include "scene/meshsnapshot.h"
 #include "scene/modelmarker.h"
@@ -584,6 +585,7 @@ void GlobeView::rebuildMesh()
             m_meshDrape.reset();
             m_meshColors.reset();
             m_meshFields.reset();
+            m_meshLabels.reset();
             m_meshSelection.reset();
             m_meshVertices.reset();
             m_meshArrows.reset();
@@ -597,6 +599,7 @@ void GlobeView::rebuildMesh()
             m_item->setMeshArrows(nullptr);
             m_item->setMeshStreaks(nullptr);
             scheduleImagerySync(); // the terrain mask goes with the mesh
+            m_overlay->update();   // D4: the labels go with it
         }
         m_terrain->setDrapeExtent(std::nullopt);
         m_meshSource = nullptr;
@@ -673,6 +676,12 @@ void GlobeView::rebuildMesh()
         m_item->setMeshFields(m_meshFields);
         if ((m_meshColors && m_meshColors->coversTerrain) != covered)
             scheduleImagerySync(); // the terrain mask follows what covers it
+        // D4: the value labels 2D draws at the step, the isolines' along the lines drawn.
+        const bool labeled = m_meshLabels != nullptr;
+        m_meshLabels =
+            m_meshSnapshot && results ? buildMeshLabels(*results, m_meshFields.get()) : nullptr;
+        if (labeled || m_meshLabels)
+            m_overlay->update();
     }
     if (m_meshSelectionDirty) {
         m_meshSelection = !m_meshSnapshot ? nullptr
@@ -1644,6 +1653,47 @@ std::optional<QPointF> GlobeView::visiblePixel(double mapX, double mapY) const
         (beyondTheHorizon(view, world) || behindTheTerrain(view, *m_frame, m_heightField, world)))
         return std::nullopt;
     return pixel;
+}
+
+std::vector<PlacedMeshLabel> GlobeView::placedMeshLabels() const
+{
+    if (!m_meshLabels || !m_frame)
+        return {};
+    const CameraView view = m_camera->view();
+    const QRectF viewport(rect());
+    // The point on the mesh as drawn (meshDisplayedHeight): the ground under it while the mesh
+    // lies on the ground, else its bed through the relief.
+    const auto worldOf = [this](const QPointF &scene) -> std::optional<Vec3d> {
+        double lon = 0.0;
+        double lat = 0.0;
+        double height = 0.0;
+        if (m_frame->isGlobe() && m_frame->canvasToGeodetic(scene.x(), -scene.y(), lon, lat)) {
+            const std::optional<double> bed =
+                m_heightField.meshOnGround() ? std::nullopt : m_meshBed.bedAt(lon, lat);
+            height = bed ? m_heightField.relief(*bed) : m_heightField.heightAt(lon, lat);
+        }
+        Vec3d world;
+        if (!m_frame->canvasToWorld(scene.x(), -scene.y(), height, world))
+            return std::nullopt;
+        return world;
+    };
+    const auto project = [&](const QPointF &scene) -> std::optional<QPointF> {
+        const std::optional<Vec3d> world = worldOf(scene);
+        if (!world)
+            return std::nullopt;
+        const std::optional<QPointF> pixel = view.pixelAt(*world);
+        if (!pixel || !viewport.contains(*pixel) ||
+            (m_frame->isGlobe() && beyondTheHorizon(view, *world)))
+            return std::nullopt;
+        return pixel;
+    };
+    // Asked only for a label that would be placed: the terrain test marches a ray.
+    const auto shown = [&](const QPointF &scene) {
+        const std::optional<Vec3d> world = worldOf(scene);
+        return world &&
+               (!m_frame->isGlobe() || !behindTheTerrain(view, *m_frame, m_heightField, *world));
+    };
+    return placeMeshLabels(*m_meshLabels, meshSampling().footprint, project, shown, viewport);
 }
 
 double GlobeView::scaleDenominator() const

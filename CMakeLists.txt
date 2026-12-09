@@ -540,6 +540,7 @@ set(
         include/scene/heightfield.h
         include/scene/meshbed.h
         include/scene/meshdrape.h
+        include/scene/meshlabels.h
         include/scene/surfacekind.h
         include/scene/terraindisplaymodel.h
         include/scene/terraintilesource.h
@@ -1453,6 +1454,7 @@ set(
         src/scene/heightfield.cpp
         src/scene/meshbed.cpp
         src/scene/meshdrape.cpp
+        src/scene/meshlabels.cpp
         src/scene/terraindisplaymodel.cpp
         src/scene/terraintilesource.cpp
         src/scene/sceneoverlaywidget.cpp
