@@ -641,6 +641,7 @@ private slots:
     void theSurfaceComboForcesTheKind();
     void theMeshBedIsTheSurfaceWithoutATerrain();
     void aMeshBelowTheInvertsSetsTheDatum();
+    void aMeshOnTheGroundIsPaintedIntoTheImagery();
     void aClickOnThePipeSelectsThePipe();
     void lightingFollowsThePreferences();
     void profilePicksShowInThe3DView();
@@ -1964,6 +1965,89 @@ void TestGlobeNetworkView::aMeshBelowTheInvertsSetsTheDatum()
     display->setHeightSource(HeightSource::Automatic);
     QTRY_COMPARE(display->surfaceKind(), HeightField::SurfaceKind::Mesh);
     QTRY_VERIFY(field.groundAt(lon, lat));
+}
+
+void TestGlobeNetworkView::aMeshOnTheGroundIsPaintedIntoTheImagery()
+{
+    // Mesh drape (owner 2026-12-09): on the ground (Draped, or Automatic on a terrain) the mesh's
+    // cells are painted into the imagery and its vertex markers are not drawn in 3D; At bed
+    // elevations, and Automatic without a terrain, draw the mesh in 3D at its bed.
+    Harness h;
+    QVERIFY(h.open());
+    TerrainDisplayModel *display = h.window->terrainDisplay();
+    QVERIFY(addQuadMesh(h, kFreeX, kFreeY, 3.0));
+    QTRY_VERIFY(h.globe->mesh() && h.globe->meshColors() && !h.globe->meshColors()->colors.empty());
+    QVERIFY2(!h.globe->meshDraped(), "Automatic without a terrain paints the mesh");
+    const quint32 packed = h.globe->meshColors()->colors.front();
+    QVERIFY2((packed >> 24) != 0u, "the mesh layer colors no cell");
+    const QColor cell(int(packed & 0xffu), int((packed >> 8) & 0xffu), int((packed >> 16) & 0xffu));
+
+    // The zoom-17 tile over the quad's center, and the center's pixel in it.
+    const GeoFrame &frame = *h.globe->frame();
+    double lon = 0.0;
+    double lat = 0.0;
+    QVERIFY(frame.canvasToGeodetic(kFreeX, kFreeY, lon, lat));
+    const TileBounds b = TilePyramid::bounds(TilePyramid::tileAt(lon, lat, 17));
+    const auto mercator = [](double latDeg) { return std::asinh(std::tan(latDeg * kDegree)); };
+    const QPoint pixel(
+        int((lon - b.west) / (b.east - b.west) * 256.0),
+        int((mercator(b.north) - mercator(lat)) / (mercator(b.north) - mercator(b.south)) * 256.0));
+    // Whether a drawn imagery layer paints the cell's color there.
+    const auto paintsTheCell = [&] {
+        const QList<BasemapTileSource::Layer> layers = h.globe->imagery()->layers();
+        for (const BasemapTileSource::Layer &layer : layers) {
+            if (!layer.render || layer.mask)
+                continue;
+            const QColor c = layer.render(b, 256).pixelColor(pixel);
+            if (c.alpha() > 0 && std::abs(c.red() - cell.red()) <= 6 &&
+                std::abs(c.green() - cell.green()) <= 6 && std::abs(c.blue() - cell.blue()) <= 6)
+                return true;
+        }
+        return false;
+    };
+    QVERIFY2(!paintsTheCell(), "the imagery paints the 3D mesh's cell");
+    // The terrain's mask under the footprint: full under 3D cells that color every cell, never
+    // under the painted mesh (it would cut the paint out with the terrain).
+    const auto maskOpacity = [&] {
+        const QList<BasemapTileSource::Layer> layers = h.globe->imagery()->layers();
+        for (const BasemapTileSource::Layer &layer : layers)
+            if (layer.mask)
+                return layer.opacity;
+        return -1.0;
+    };
+    const double cutOut = h.globe->meshColors()->coversTerrain ? 1.0 : 0.5;
+    QTRY_COMPARE(maskOpacity(), cutOut);
+
+    display->setMeshPlacement(MeshPlacement::Draped);
+    QTRY_VERIFY2(h.globe->meshDraped(), "Draped does not paint the mesh");
+    QTRY_VERIFY2(paintsTheCell(), "the imagery does not paint the cell");
+    QVERIFY2(!h.globe->meshVertices(), "the vertex markers are drawn in 3D as well");
+    QVERIFY2(!h.globe->sceneItem()->mesh(), "the cells are drawn in 3D as well");
+    QTRY_COMPARE(maskOpacity(), 0.5);
+
+    display->setMeshPlacement(MeshPlacement::AtBed);
+    QTRY_VERIFY2(!h.globe->meshDraped(), "At bed elevations still paints the mesh");
+    QTRY_VERIFY2(!paintsTheCell(), "the imagery still paints the cell");
+    QVERIFY2(h.globe->sceneItem()->mesh(), "At bed elevations draws no 3D cell");
+    QTRY_COMPARE(maskOpacity(), cutOut);
+
+    // A terrain arrives whose minimum is the datum already (the bed's 3 m): only the surface's
+    // kind changes, and Automatic must paint the mesh on it.
+    display->setMeshPlacement(MeshPlacement::Automatic);
+    QTRY_VERIFY(!h.globe->meshDraped());
+    const double datum = h.globe->heightField().baseHeight();
+    QCOMPARE(datum, 3.0);
+    const QString dem = writeGround(QStringLiteral("ground_at_datum_3857.tif"),
+                                    [datum](double, double) { return datum; });
+    QVERIFY(!dem.isEmpty());
+    auto *ground = new GISRasterLayer(dem, h.ws);
+    h.canvas->addLayer(ground, false);
+    h.window->setActiveTerrain(ground, false);
+    QTRY_VERIFY2(h.globe->heightField().kind() == HeightField::SurfaceKind::Terrain,
+                 "the DEM never became the surface");
+    QCOMPARE(h.globe->heightField().baseHeight(), datum);
+    QTRY_VERIFY2(h.globe->meshDraped(), "Automatic on a terrain does not paint the mesh");
+    QTRY_VERIFY2(paintsTheCell(), "the imagery does not paint the cell on the terrain");
 }
 
 void TestGlobeNetworkView::aClickOnThePipeSelectsThePipe()

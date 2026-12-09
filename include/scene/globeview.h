@@ -81,6 +81,7 @@ class ModelMarker;
 struct MeshArrowsSnapshot;
 struct MeshStreaksSnapshot;
 struct MeshColorsSnapshot;
+struct MeshDrapeGeometry;
 struct MeshSelectionSnapshot;
 struct MeshSnapshot;
 struct MeshVerticesSnapshot;
@@ -136,6 +137,9 @@ public:
     {
         return m_meshColors;
     }
+    /*! \brief Mesh drape (owner 2026-12-09): the mesh is painted into the imagery (its cells,
+     *  edges, selection and vertex markers) instead of drawn in 3D. */
+    [[nodiscard]] bool meshDraped() const { return m_meshDrape.has_value(); }
     /*! \brief P5.3: which of the mesh's cells are highlighted; null without a mesh. */
     [[nodiscard]] std::shared_ptr<const MeshSelectionSnapshot> meshSelection() const
     {
@@ -483,6 +487,10 @@ private:
     std::shared_ptr<const MeshStreaksSnapshot> m_meshStreaks;   ///< P5.8c.
     std::shared_ptr<const ParticlesSnapshot> m_particles;       ///< Particle Tracer.
     std::optional<BasemapTileSource::Layer> m_meshMask; ///< The terrain mask of m_meshSnapshot.
+    /// Mesh drape (owner 2026-12-09): while the mesh is on the ground (HeightField::meshOnGround,
+    /// on the globe), its plane geometry and the painted imagery layer of its current state.
+    std::shared_ptr<const MeshDrapeGeometry> m_meshDrapeGeometry;
+    std::optional<BasemapTileSource::Layer> m_meshDrape;
     // P5.7d: the water over the 2D results, published by publishWater().
     std::shared_ptr<const WaterSnapshot> m_waterSnapshot;
     std::shared_ptr<const WaterLevelsSnapshot> m_waterLevels;

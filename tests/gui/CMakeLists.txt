@@ -3760,6 +3760,18 @@ add_swmmvis_gui_test(test_scene_meshbed
 )
 swmmvis_link_full_app_deps(test_scene_meshbed)
 
+# 3D globe viewer, mesh drape (owner 2026-12-09, workplans/3D_GLOBE_VIEWER_VIEW_TAB_AND_DATUM_
+# 2026-12-09.md, "Mesh drape"): the 2D mesh painted into the globe's imagery tiles (cells, edges,
+# selection, vertex markers, 2D's gates). Images go to tests/output/globe3d/mesh-drape.
+add_swmmvis_gui_test(test_scene_meshdrape
+    test_scene_meshdrape.cpp
+    ${SWMMVIS_TEST_SOURCES}
+    ${SWMMVIS_TEST_EXTRA_SOURCES}
+)
+swmmvis_link_full_app_deps(test_scene_meshdrape)
+target_compile_definitions(test_scene_meshdrape PRIVATE
+    SWMMVIS_GLOBE_TEST_OUTPUT="${CMAKE_SOURCE_DIR}/tests/output/globe3d")
+
 # 3D globe viewer P3.2: height tiles. TerrainTileSource samples synthetic GeoTIFFs (written to
 # tests/output/globe3d/p3/tiles) at a tile's vertices, feathers edges and nodata, probes the pixel
 # size and the base height; the renderer lifts the surface by the heights (Metal, offscreen).

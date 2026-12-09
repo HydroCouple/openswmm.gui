@@ -103,6 +103,8 @@ public:
     void setExtrusionValues(std::shared_ptr<const ExtrusionValuesSnapshot> values);
     /*! \brief P5.3: the 2D mesh to draw, or null for none; handed to the mesh pass in synchronize(). */
     void setMesh(std::shared_ptr<const MeshSnapshot> mesh);
+    /*! \brief The mesh drawn in 3D, or null (none, or painted into the imagery: Mesh drape). */
+    [[nodiscard]] std::shared_ptr<const MeshSnapshot> mesh() const { return m_mesh; }
     /*! \brief P5.3: the mesh's cell colors at the current step; null draws no cell. */
     void setMeshColors(std::shared_ptr<const MeshColorsSnapshot> colors);
     /*! \brief P5.3: which of the mesh's cells are highlighted; null for none. */

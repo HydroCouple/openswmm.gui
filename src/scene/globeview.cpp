@@ -29,6 +29,7 @@
 #include "scene/extrusionsnapshot.h"
 #include "scene/geoframe.h"
 #include "scene/globesceneitem.h"
+#include "scene/meshdrape.h"
 #include "scene/meshpick.h"
 #include "scene/meshsnapshot.h"
 #include "scene/modelmarker.h"
@@ -577,8 +578,10 @@ void GlobeView::rebuildMesh()
     QObject *source = results ? static_cast<QObject *>(results) : mesh;
     if (!source || !m_frame) {
         if (m_meshSnapshot || m_meshColors || m_meshSelection || m_meshVertices || m_meshArrows ||
-            m_meshStreaks) {
+            m_meshStreaks || m_meshDrape) {
             m_meshSnapshot.reset();
+            m_meshDrapeGeometry.reset();
+            m_meshDrape.reset();
             m_meshColors.reset();
             m_meshSelection.reset();
             m_meshVertices.reset();
@@ -603,6 +606,11 @@ void GlobeView::rebuildMesh()
         publishParticles(); // on the terrain, without a mesh
         return;
     }
+    // Mesh drape (owner 2026-12-09): on the ground (Draped, or Automatic on a terrain) the cells,
+    // edges, selection and vertex markers are painted into the imagery, never cut by its bumps;
+    // the 3D cells and markers are not drawn. Arrows, streaks and the water stay 3D.
+    const bool painted = m_frame->isGlobe() && m_heightField.meshOnGround();
+    bool drapeStale = !painted;
     // The layer's geometry can land after the layer (an async source): the revision tells.
     const quint64 geomRevision = results ? results->geomRevision() : mesh->geomRevision();
     if (m_meshDirty || !m_meshSnapshot || m_meshSource != source ||
@@ -633,7 +641,13 @@ void GlobeView::rebuildMesh()
         m_meshSource = source;
         m_meshDirty = false;
         m_meshColorsDirty = m_meshSelectionDirty = true;
-        m_item->setMesh(m_meshSnapshot);
+        m_meshDrapeGeometry =
+            !painted ? nullptr
+            : results
+                ? buildMeshDrapeGeometry(meshTopology(*results), *m_frame)
+                : buildMeshDrapeGeometry(meshTopology(*mesh, meshMetersPerUnit(*mesh)), *m_frame);
+        drapeStale = true;
+        m_item->setMesh(painted ? nullptr : m_meshSnapshot);
         scheduleImagerySync(); // the terrain mask follows the footprint
     }
     // P5.8: the vertex and vector rows restyle and step with the colors (the same layer signals)
@@ -647,6 +661,7 @@ void GlobeView::rebuildMesh()
                        : results ? buildMeshColors(*results, meshLayer2D(), m_meshSnapshot.get())
                                  : buildMeshColors(*mesh, m_meshSnapshot.get());
         m_meshColorsDirty = false;
+        drapeStale = true; // a step, a style (the vertex rows restyle with the colors)
         m_item->setMeshColors(m_meshColors);
         if ((m_meshColors && m_meshColors->coversTerrain) != covered)
             scheduleImagerySync(); // the terrain mask follows what covers it
@@ -656,14 +671,34 @@ void GlobeView::rebuildMesh()
                           : results       ? buildMeshSelection(*results)
                                           : buildMeshSelection(*mesh);
         m_meshSelectionDirty = false;
+        drapeStale = true;
         m_item->setMeshSelection(m_meshSelection);
+    }
+    if (drapeStale) {
+        // The painted state: the colors, the selection and every shown vertex row's markers
+        // (2D's gate is applied per tile, at the tile's scale, never per view).
+        std::optional<BasemapTileSource::Layer> drape;
+        if (painted) {
+            SWMM2DMeshLayer *meshRows = meshLayer2D();
+            drape = drapeMesh(
+                m_meshDrapeGeometry, m_meshColors, m_meshSelection,
+                meshVertexMarks(results, meshRows, meshRows ? meshMetersPerUnit(*meshRows) : 1.0),
+                *m_frame);
+            if (drape)
+                drape->renderRevision = ++m_drapeClock;
+        }
+        if (drape || m_meshDrape) {
+            m_meshDrape = std::move(drape);
+            scheduleImagerySync();
+        }
     }
     if (m_meshOverlaysDirty) {
         SWMM2DMeshLayer *meshRows = meshLayer2D();
         const MeshViewSampling sampling = meshSampling();
-        m_meshVertices =
-            buildMeshVertices(results, meshRows, meshRows ? meshMetersPerUnit(*meshRows) : 1.0,
-                              sampling, *m_frame, &m_heightField);
+        m_meshVertices = painted ? nullptr // painted into the drape
+                                 : buildMeshVertices(results, meshRows,
+                                                     meshRows ? meshMetersPerUnit(*meshRows) : 1.0,
+                                                     sampling, *m_frame, &m_heightField);
         m_meshArrows =
             results ? buildMeshArrows(*results, sampling, *m_frame, &m_heightField) : nullptr;
         m_meshOverlaysDirty = false;
@@ -937,6 +972,8 @@ void GlobeView::syncImagery()
                 snapshot.opacity = tiles->opacity();
                 layers.append(snapshot);
                 names.append(tiles->name());
+            } else if (m_meshDrape && m_meshSource == static_cast<QObject *>(layer)) {
+                layers.append(*m_meshDrape); // Mesh drape (owner 2026-12-09)
             } else if (const auto drape = drapeOf(layer)) {
                 layers.append(*drape);
             }
@@ -952,7 +989,10 @@ void GlobeView::syncImagery()
                 m_meshMask = drapeMeshMask(*m_meshSnapshot, *m_frame);
             if (m_meshMask) {
                 BasemapTileSource::Layer mask = *m_meshMask;
-                mask.opacity = m_meshColors && m_meshColors->coversTerrain ? 1.0 : 0.5;
+                // Mesh drape: the painted mesh is the terrain's imagery, so never cut out; the
+                // half mask keeps the arrows, streaks and water on it in front.
+                mask.opacity =
+                    !m_meshDrape && m_meshColors && m_meshColors->coversTerrain ? 1.0 : 0.5;
                 layers.append(mask);
             }
         }
@@ -1088,6 +1128,7 @@ void GlobeView::syncReference()
     if (kind != m_surfaceKind) {
         m_surfaceKind = kind;
         invalidateNetwork(); // the stems, the rings and the glyphs meet a different ground
+        invalidateMesh();    // Mesh drape: Automatic paints the mesh on a terrain only
     }
     if (m_terrainDisplay) {
         m_terrainDisplay->setSurfaceKind(kind);
