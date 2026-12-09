@@ -2114,6 +2114,7 @@ if(${QT_VERSION_MAJOR} GREATER_EQUAL 6)
             src/scene/shaders/network_layer.frag
             src/scene/shaders/mesh_cells.vert
             src/scene/shaders/mesh_cells.frag
+            src/scene/shaders/mesh_field.frag
             src/scene/shaders/mesh_water.vert
             src/scene/shaders/mesh_water.frag
             src/scene/shaders/mesh_vertex.vert

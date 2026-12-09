@@ -7,7 +7,9 @@
 // normal (from the eye-space position's derivatives) through the tiles' hillshade normalization,
 // so a level face keeps its color. C6b: when the colors carry per-edge strokes (mesh.edge.w),
 // the nearest edge's own color and width come from the edge textures (2D's slope emphasis, the
-// mesh layer's attribute colors and widths); alpha 0 there draws no edge.
+// mesh layer's attribute colors and widths); alpha 0 there draws no edge. Phase D: with fields
+// over the cells (mesh_field.frag), the cells draw alone first (mesh.exposure.y 1) and the edges
+// and the selection again over the fields (2), so they stay on top as in 2D.
 
 layout(location = 0) in vec3 eyePosition;
 layout(location = 1) in vec3 barycentric;
@@ -47,10 +49,11 @@ vec4 over(vec4 top, vec4 under)
 void main()
 {
     ivec2 texel = ivec2(int(cell % 2048u), int(cell / 2048u));
-    vec4 color = texelFetch(cellColors, texel, 0);
-    bool selected = texelFetch(cellFlags, texel, 0).r * 255.0 >= 0.5;
+    int draw = int(mesh.exposure.y + 0.5); // Phase D: 0 all, 1 the cells alone, 2 the rest
+    vec4 color = draw == 2 ? vec4(0.0) : texelFetch(cellColors, texel, 0);
+    bool selected = draw != 1 && texelFetch(cellFlags, texel, 0).r * 255.0 >= 0.5;
     // Owner 2026-12-08: edges draw over cells that show no color, as in 2D.
-    bool edges = mesh.edgeColor.a > 0.0 && mesh.edge.x > 0.0;
+    bool edges = draw != 1 && mesh.edgeColor.a > 0.0 && mesh.edge.x > 0.0;
     if (color.a <= 0.0 && !selected && !edges)
         discard;
 

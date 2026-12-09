@@ -250,14 +250,58 @@ struct Harness {
             5000);
     }
 
-    /*! \brief The first cell at or after \p from that the current colors draw (a wet cell). */
+    /*!
+     * \brief The first cell at or after \p from that is wet at the current step (its depth over
+     *        the layer's dry depth). Phase D (D2): its color may be a display drawn per pixel
+     *        over the cells, not the cell's own.
+     */
     int wetCellFrom(int from) const
     {
-        const auto colors = globe->meshColors();
-        for (int c = std::max(from, 0); colors && c < colors->cellCount; ++c)
-            if ((colors->colors[std::size_t(c)] >> 24) != 0)
+        const int time = results ? results->currentTimeIndex() : -1;
+        for (int c = std::max(from, 0); results && results->source() && c < results->cellCount();
+             ++c) {
+            float depth = 0.0f;
+            if (results->source()->readDepthAt(time, c, depth) && depth > results->dryDepth())
                 return c;
+        }
         return -1;
+    }
+
+    /*!
+     * \brief Phase D (D2): which cells the 3D view draws on at the current step: their own color,
+     *        or a display drawn per pixel over one of their triangles.
+     */
+    std::vector<bool> drawnCells() const
+    {
+        const auto colors = globe->meshColors();
+        std::vector<bool> drawn(std::size_t(colors ? colors->cellCount : 0), false);
+        for (std::size_t c = 0; c < drawn.size(); ++c)
+            drawn[c] = (colors->colors[c] >> 24) != 0;
+        const auto fields = globe->meshFields();
+        if (!fields || !results)
+            return drawn;
+        const std::vector<int> &cellTris = results->cellTriRange();
+        for (std::size_t c = 0; c < drawn.size() && c + 1 < cellTris.size(); ++c)
+            for (int t = cellTris[c]; !drawn[c] && t < cellTris[c + 1]; ++t)
+                for (const MeshFieldLayer &field : fields->layers) {
+                    const auto triangle = std::size_t(t);
+                    const bool valued = triangle < field.values.size();
+                    const bool set = valued && std::isfinite(field.values[triangle][0]) &&
+                                     std::isfinite(field.values[triangle][1]) &&
+                                     std::isfinite(field.values[triangle][2]);
+                    const bool shows =
+                        field.kind == MeshFieldLayer::Kind::Colors
+                            ? triangle < field.colors.size() && (field.values.empty() || set) &&
+                                  std::any_of(
+                                      field.colors[triangle].begin(), field.colors[triangle].end(),
+                                      [](QRgb rgb) { return qAlpha(rgb) > 0; })
+                            : set;
+                    if (shows) {
+                        drawn[c] = true;
+                        break;
+                    }
+                }
+        return drawn;
     }
 
     /*! \brief A cell's corners in the canvas CRS (y up). */
@@ -378,6 +422,32 @@ struct Fnv {
         mix(bits);
     }
 };
+
+/*! \brief Phase D (D2): the displays drawn per pixel over the cells, by content. */
+quint64 hashOf(const MeshFieldsSnapshot &fields)
+{
+    Fnv f;
+    f.mix(quint64(fields.triangles));
+    for (const MeshFieldLayer &layer : fields.layers) {
+        f.mix(quint64(int(layer.kind)));
+        f.mix(quint64(qHash(layer.rowId)));
+        f.mix(quint64(
+            qHashBits(layer.colors.data(), layer.colors.size() * sizeof(std::array<QRgb, 3>))));
+        f.mix(quint64(
+            qHashBits(layer.values.data(), layer.values.size() * sizeof(std::array<float, 3>))));
+        for (double level : layer.levels)
+            f.mix(level);
+        for (QRgb color : layer.levelColors)
+            f.mix(quint64(color));
+        for (float width : layer.halfWidths)
+            f.mix(double(width));
+        f.mix(quint64(layer.belowColor));
+        f.mix(layer.cutoff);
+        f.mix(layer.lowerLimit);
+        f.mix(layer.upperLimit);
+    }
+    return f.h;
+}
 
 /*! \brief P5.8b: the arrows' corners, colors and count. */
 quint64 hashOf(const MeshArrowsSnapshot &arrows)
@@ -520,6 +590,7 @@ QString differs2D(const Map2D::Drawn &a, const Map2D::Drawn &b)
 struct Scene3D {
     quint64 mesh = 0;     ///< The mesh: cells and skirt sizes.
     quint64 cells = 0;    ///< The cell colors the mesh pass draws and the edges.
+    quint64 fields = 0;   ///< Phase D (D2): the displays drawn per pixel over the cells.
     quint64 water = 0;    ///< The water surface, its levels and look.
     quint64 network = 0;  ///< The network's segments, markers and arrows.
     quint64 results = 0;  ///< The 1D results' colors of the network.
@@ -553,6 +624,8 @@ struct Scene3D {
                 f.mix(quint64(qHashBits(colors->edgeWidths.data(), colors->edgeWidths.size() * 4)));
             s.cells = f.h;
         }
+        if (const auto fields = item->meshFields())
+            s.fields = hashOf(*fields);
         if (const auto water = item->water()) {
             const WaterLook &look = item->waterLook();
             Fnv f;
@@ -609,6 +682,8 @@ QString differs3D(const Scene3D &a, const Scene3D &b)
         what << QStringLiteral("mesh");
     if (a.cells != b.cells)
         what << QStringLiteral("cells");
+    if (a.fields != b.fields)
+        what << QStringLiteral("fields");
     if (a.water != b.water)
         what << QStringLiteral("water");
     if (a.network != b.network)
@@ -1040,18 +1115,19 @@ void TestGlobeMeshView::theMeshAppearsInTheScene()
     const auto colors = h.globe->meshColors();
     QCOMPARE(colors->cellCount, kCells);
     QCOMPARE(colors->time, h.results->currentTimeIndex());
-    const int wet = int(std::count_if(colors->colors.cbegin(), colors->colors.cend(),
-                                      [](quint32 c) { return (c >> 24) != 0; }));
-    QVERIFY2(wet > 0, "no cell is colored at the current time");
+    // Phase D (D2): a cell shows its own color or a display drawn per pixel over it.
+    const std::vector<bool> shown = h.drawnCells();
+    const int wet = int(std::count(shown.begin(), shown.end(), true));
+    QVERIFY2(wet > 0, "no cell is drawn at the current time");
 
     // Owner 2026-12-08 (the mesh representation would not turn off): alone, the results color
     // their wet cells only, as in 2D (the results layer's own mesh row is in no tree), so the
     // terrain is not cut out under cells that show nothing.
     QVERIFY(h.showTime(kWetTime));
     const auto alone = h.globe->meshColors();
-    const int dry = int(std::count_if(alone->colors.cbegin(), alone->colors.cend(),
-                                      [](quint32 c) { return (c >> 24) == 0u; }));
-    QVERIFY2(dry > 0, "every cell is colored at a time when 30 % of them are dry");
+    const std::vector<bool> shownAlone = h.drawnCells();
+    const int dry = int(std::count(shownAlone.begin(), shownAlone.end(), false));
+    QVERIFY2(dry > 0, "every cell is drawn at a time when 30 % of them are dry");
     QVERIFY(!alone->coversTerrain);
     QTest::qWait(100); // the imagery sync runs on a zero timer
     QVERIFY2(!hasMask(*h.globe), "the terrain is cut out under cells that show nothing");
@@ -1081,6 +1157,7 @@ void TestGlobeMeshView::aStepRecolors()
     QVERIFY(h.waitForMesh());
     const auto mesh = h.globe->mesh();
     const auto before = h.globe->meshColors();
+    const auto beforeFields = h.globe->meshFields();
     const int from = h.results->currentTimeIndex();
     const int to = from == 0 ? 1 : 0;
     h.results->setCurrentTimeIndex(to);
@@ -1089,7 +1166,11 @@ void TestGlobeMeshView::aStepRecolors()
     const auto after = h.globe->meshColors();
     QCOMPARE(after->time, to);
     QVERIFY2(h.globe->mesh() == mesh, "the step rebuilt the mesh");
-    QVERIFY2(after->colors != before->colors, "the colors are the same as before the step");
+    // Phase D (D2): the cells' colors or the displays drawn per pixel over them.
+    const auto afterFields = h.globe->meshFields();
+    QVERIFY2(after->colors != before->colors || (beforeFields ? hashOf(*beforeFields) : 0u) !=
+                                                    (afterFields ? hashOf(*afterFields) : 0u),
+             "the colors and the fields are the same as before the step");
 }
 
 void TestGlobeMeshView::hidingTheLayerRemovesIt()

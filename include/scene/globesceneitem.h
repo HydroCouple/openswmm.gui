@@ -109,6 +109,12 @@ public:
     void setMeshColors(std::shared_ptr<const MeshColorsSnapshot> colors);
     /*! \brief P5.3: which of the mesh's cells are highlighted; null for none. */
     void setMeshSelection(std::shared_ptr<const MeshSelectionSnapshot> selection);
+    /*! \brief Phase D: the displays drawn per pixel over the mesh's cells; null for none. */
+    void setMeshFields(std::shared_ptr<const MeshFieldsSnapshot> fields);
+    [[nodiscard]] std::shared_ptr<const MeshFieldsSnapshot> meshFields() const
+    {
+        return m_meshFields;
+    }
     /*! \brief P5.7d: the water surface over the mesh, or null for none (the water pass's). */
     void setWater(std::shared_ptr<const WaterSnapshot> water);
     /*! \brief P5.7d: the water's levels at the current step; null draws no water. */
@@ -203,6 +209,7 @@ private:
     std::shared_ptr<const MeshSnapshot> m_mesh;
     std::shared_ptr<const MeshColorsSnapshot> m_meshColors;
     std::shared_ptr<const MeshSelectionSnapshot> m_meshSelection;
+    std::shared_ptr<const MeshFieldsSnapshot> m_meshFields; ///< Phase D.
     std::shared_ptr<const WaterSnapshot> m_water;
     std::shared_ptr<const WaterLevelsSnapshot> m_waterLevels;
     WaterLook m_waterLook;

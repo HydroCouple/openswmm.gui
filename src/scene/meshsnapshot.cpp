@@ -257,9 +257,11 @@ struct EdgeTable {
 /*!
  * \brief Appends one triangle of \p cell to \p chunk, its corners \p a, \p b, \p c.
  * \param edges The triangle's edges in the edge table, edges[k] opposite corner k (C6b).
+ * \param triangle Phase D: the display triangle's index (kNoMeshTriangle: a skirt wall).
  */
 void appendTriangle(MeshChunk &chunk, const Vec3d &a, const Vec3d &b, const Vec3d &c, quint32 cell,
-                    quint32 diagonalMask, const std::array<quint32, 3> &edges)
+                    quint32 diagonalMask, const std::array<quint32, 3> &edges,
+                    quint32 triangle = kNoMeshTriangle)
 {
     quint32 k = 0;
     for (const Vec3d *p : {&a, &b, &c}) {
@@ -270,6 +272,7 @@ void appendTriangle(MeshChunk &chunk, const Vec3d &a, const Vec3d &b, const Vec3
         vertex.position[2] = float(offset.z);
         vertex.packed = packMeshVertex(cell, k++, diagonalMask);
         std::copy(edges.begin(), edges.end(), vertex.edges);
+        vertex.triangle = triangle;
         chunk.vertices.push_back(vertex);
     }
 }
@@ -348,6 +351,7 @@ std::shared_ptr<const MeshSnapshot> buildFromFan(const MeshTopology &topology,
 
     auto out = std::make_shared<MeshSnapshot>();
     out->cellCount = cellCount;
+    out->triangles = fan.size();
     out->revision = ++g_revision;
     out->geomRevision = topology.geomRevision;
     out->meanHeight = placed > 0 ? heightSum / placed : 0.0;
@@ -388,7 +392,8 @@ std::shared_ptr<const MeshSnapshot> buildFromFan(const MeshTopology &topology,
                     edges.find(tri[std::size_t((k + 1) % 3)], tri[std::size_t((k + 2) % 3)]);
         MeshChunk &chunk = chunkFor(out->chunks, openChunk, world[std::size_t(tri[0])], span);
         appendTriangle(chunk, world[std::size_t(tri[0])], world[std::size_t(tri[1])],
-                       world[std::size_t(tri[2])], quint32(triCell[t]), diagonalMask[t], edgeIds);
+                       world[std::size_t(tri[2])], quint32(triCell[t]), diagonalMask[t], edgeIds,
+                       quint32(t));
     }
 
     // P5.3 (R1): the boundary, and the skirt from it to the base height. A skirt wall carries the

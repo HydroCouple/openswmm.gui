@@ -592,6 +592,7 @@ void GlobeView::rebuildMesh()
             m_item->setMesh(nullptr);
             m_item->setMeshColors(nullptr);
             m_item->setMeshSelection(nullptr);
+            m_item->setMeshFields(nullptr);
             m_item->setMeshVertices(nullptr);
             m_item->setMeshArrows(nullptr);
             m_item->setMeshStreaks(nullptr);
@@ -658,16 +659,18 @@ void GlobeView::rebuildMesh()
     if (m_meshColorsDirty) {
         const bool covered = m_meshColors && m_meshColors->coversTerrain;
         // C6b: with the snapshot, the colors carry the edge row's per-edge strokes. Phase D
-        // (owner 2026-12-09, "Paint into drape"): on the ground, the displays 2D draws per pixel
-        // are painted over the cells, which carry only the rows under them.
+        // (owner 2026-12-09, "Paint into drape"): the displays 2D draws per pixel are painted
+        // over the cells on the ground and drawn over them at the bed (MeshPass); the cells
+        // carry only the rows under them.
         m_meshColors = !m_meshSnapshot ? nullptr
                        : results
-                           ? buildMeshColors(*results, meshLayer2D(), m_meshSnapshot.get(), painted)
+                           ? buildMeshColors(*results, meshLayer2D(), m_meshSnapshot.get(), true)
                            : buildMeshColors(*mesh, m_meshSnapshot.get());
-        m_meshFields = painted && m_meshSnapshot && results ? buildMeshFields(*results) : nullptr;
+        m_meshFields = m_meshSnapshot && results ? buildMeshFields(*results) : nullptr;
         m_meshColorsDirty = false;
         drapeStale = true; // a step, a style
         m_item->setMeshColors(m_meshColors);
+        m_item->setMeshFields(m_meshFields);
         if ((m_meshColors && m_meshColors->coversTerrain) != covered)
             scheduleImagerySync(); // the terrain mask follows what covers it
     }
@@ -829,6 +832,7 @@ void GlobeView::publishWater(SWMM2DResultsLayer *results)
 void GlobeView::setWaterOverTerrain(bool over)
 {
     m_item->setMeshColors(over ? nullptr : m_meshColors);
+    m_item->setMeshFields(over ? nullptr : m_meshFields); // Phase D: with the cells
     if (over == m_waterOverTerrain)
         return;
     m_waterOverTerrain = over;

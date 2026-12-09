@@ -853,6 +853,155 @@ int rowPosition(const SWMM2DResultsLayer &layer, const QString &id)
     return -1;
 }
 
+/*!
+ * \brief Phase D (D2): a results layer over the small mesh with the displays drawn per pixel
+ *        that \p which names: "smooth depth" (the continuous smooth depth fill, its ramp
+ *        starting over the shallow corners, a below color under it), "depth bands and lines"
+ *        (the smooth band row and the isolines over the flat depth fill the cells keep) or
+ *        "scalar displays" (a velocity row's smooth fill, filled contours and contour lines).
+ */
+void showFields(SWMM2DResultsLayer &layer, const QString &which)
+{
+    using namespace OpenSWMM::Render;
+    auto source = squaresPlusQuad();
+    if (which == QLatin1String("scalar displays")) {
+        source->setVelocity({{0.1f, 0.2f, 0.3f, 0.4f, 0.5f, 0.6f, 0.7f, 0.8f, 0.9f}},
+                            {std::vector<float>(9, 0.0f)});
+        showDepthFill(layer, std::move(source), {std::vector<float>(9, 1.0f)});
+        layer.cellDepthFillSublayer()->setVisible(false);
+        ResultScalarSublayer *row =
+            layer.addResultSublayer(QStringLiteral("surface:Mesh2_face_vx"));
+        row->setVisible(true);
+        row->setOpacity(0.8);
+        ResultScalarStyle *style = row->fillStyle();
+        style->setCellFill(true);
+        style->setSmoothFill(true);
+        style->setFilledContours(true);
+        style->setIsolines(true);
+        IsolineStyle *lines = style->contourStyle();
+        lines->setLineWidthPx(1.0);
+        lines->setIndexEvery(2);
+        lines->setIndexWidthPx(3.0);
+        lines->setColor(QColor(10, 20, 30, 200));
+        return;
+    }
+    showDepthFill(layer, std::move(source),
+                  {{0.0f, 0.3f, 0.5f, 0.7f, 0.9f, 1.1f, 1.3f, 1.5f, 1.7f}});
+    if (which == QLatin1String("smooth depth")) {
+        layer.cellDepthFillSublayer()->setVisible(false);
+        SmoothDepthFillSublayer *row = layer.smoothDepthFillSublayer();
+        row->setVisible(true);
+        row->setOpacity(0.6);
+        ScalarFillStyle *style = row->fillStyle();
+        style->setClassified(false);
+        style->setUseCustomRange(true);
+        style->setRangeMin(1.0);
+        style->setRangeMax(1.6);
+        ClassificationScheme scheme = style->scheme();
+        scheme.setBelowColor(QColor(255, 0, 0));
+        style->setScheme(scheme);
+        return;
+    }
+    ContourBandSublayer *bands = layer.contourBandSublayer();
+    bands->setVisible(true);
+    bands->setOpacity(0.6);
+    IsolineSublayer *lines = layer.isolineSublayer();
+    lines->setVisible(true);
+    lines->setOpacity(0.5);
+    IsolineStyle *style = lines->isolineStyle();
+    style->setLineWidthPx(1.0);
+    style->setIndexEvery(2);
+    style->setIndexWidthPx(3.0);
+    style->setColor(QColor(10, 20, 30, 200));
+}
+
+/*!
+ * \brief Phase D (D2): each display triangle's corners on the screen (logical px), in corner
+ *        order, from \p mesh's cell vertices.
+ */
+std::vector<std::array<QPointF, 3>> screenCorners(const MeshSnapshot &mesh,
+                                                  const SceneCameraModel &camera)
+{
+    const double nan = std::numeric_limits<double>::quiet_NaN();
+    std::vector<std::array<QPointF, 3>> out(
+        mesh.triangles, {QPointF(nan, nan), QPointF(nan, nan), QPointF(nan, nan)});
+    for (const MeshChunk &chunk : mesh.chunks)
+        for (const MeshVertex &vertex : chunk.vertices) {
+            if (vertex.triangle >= mesh.triangles)
+                continue;
+            const Vec3d world(chunk.anchor.x + vertex.position[0],
+                              chunk.anchor.y + vertex.position[1],
+                              chunk.anchor.z + vertex.position[2]);
+            if (const std::optional<QPointF> at = camera.pixelAt(world))
+                out[vertex.triangle][meshCornerOf(vertex.packed)] = *at;
+        }
+    return out;
+}
+
+/*! \brief How far (px) \p p lies inside triangle \p c: to its nearest edge, negative outside. */
+double insideBy(const std::array<QPointF, 3> &c, const QPointF &p)
+{
+    const double area = (c[1].x() - c[0].x()) * (c[2].y() - c[0].y()) -
+                        (c[2].x() - c[0].x()) * (c[1].y() - c[0].y());
+    if (!(std::abs(area) > 0.0))
+        return -1.0;
+    double nearest = std::numeric_limits<double>::infinity();
+    for (std::size_t k = 0; k < 3; ++k) {
+        const QPointF &a = c[k];
+        const QPointF &b = c[(k + 1) % 3];
+        const double cross = (b.x() - a.x()) * (p.y() - a.y()) - (b.y() - a.y()) * (p.x() - a.x());
+        nearest = std::min(nearest, (area > 0.0 ? cross : -cross) /
+                                        std::hypot(b.x() - a.x(), b.y() - a.y()));
+    }
+    return nearest;
+}
+
+/*!
+ * \brief Whether \p field (Bands) has a level within a ten-thousandth of its levels' span of its
+ *        value at \p at in triangle \p t: a pixel the GPU's float and the CPU's double may put
+ *        in either band.
+ */
+bool onABandEdge(const MeshFieldLayer &field, std::size_t t, const std::array<QPointF, 3> &c,
+                 const QPointF &at)
+{
+    if (field.kind != MeshFieldLayer::Kind::Bands || field.levels.empty() ||
+        t >= field.values.size())
+        return false;
+    const double det = (c[0].x() - c[2].x()) * (c[1].y() - c[2].y()) -
+                       (c[1].x() - c[2].x()) * (c[0].y() - c[2].y());
+    if (!(std::abs(det) > 0.0))
+        return false;
+    const double w0 = ((c[1].y() - c[2].y()) * (at.x() - c[2].x()) +
+                       (c[2].x() - c[1].x()) * (at.y() - c[2].y())) /
+                      det;
+    const double w1 = ((c[2].y() - c[0].y()) * (at.x() - c[2].x()) +
+                       (c[0].x() - c[2].x()) * (at.y() - c[2].y())) /
+                      det;
+    const std::array<float, 3> &v = field.values[t];
+    const double value = w0 * v[0] + w1 * v[1] + (1.0 - w0 - w1) * v[2];
+    const double tolerance = 1e-4 * std::max(field.levels.back() - field.levels.front(), 1e-9);
+    return std::any_of(field.levels.begin(), field.levels.end(),
+                       [&](double level) { return std::abs(value - level) <= tolerance; });
+}
+
+/*! \brief Premultiplied \p top over \p under, channel by channel, as the target blends. */
+QRgb blendOver(QRgb top, QRgb under)
+{
+    const double keep = 1.0 - qAlpha(top) / 255.0;
+    const auto mix = [keep](int t, int u) {
+        return std::clamp(int(std::lround(t + u * keep)), 0, 255);
+    };
+    return qRgba(mix(qRed(top), qRed(under)), mix(qGreen(top), qGreen(under)),
+                 mix(qBlue(top), qBlue(under)), mix(qAlpha(top), qAlpha(under)));
+}
+
+/*! \brief The largest channel difference of \p a and \p b, alpha included. */
+int channelDistance(QRgb a, QRgb b)
+{
+    return std::max({std::abs(qRed(a) - qRed(b)), std::abs(qGreen(a) - qGreen(b)),
+                     std::abs(qBlue(a) - qBlue(b)), std::abs(qAlpha(a) - qAlpha(b))});
+}
+
 } // namespace
 
 class TestSceneMesh : public QObject
@@ -924,6 +1073,12 @@ private slots:
     void depthFieldsFollowTheirRows();
     void fieldsTakeTheirPlaceInThePaintOrder();
     void scalarRowFieldsFollowTheirDisplays();
+    // Phase D, D2: the fields at the bed (MeshPass).
+    void verticesCarryTheirTriangle();
+    void aFieldPixelIsShadeMeshField_data();
+    void aFieldPixelIsShadeMeshField();
+    void edgesStayOverTheFields();
+    void fieldsOfAnotherMeshDrawNone();
 };
 
 void TestSceneMesh::snapshotPlacesEveryVertex()
@@ -4999,6 +5154,263 @@ void TestSceneMesh::scalarRowFieldsFollowTheirDisplays()
     style->setFilledContours(false);
     style->setIsolines(false);
     QVERIFY(!buildMeshFields(layer));
+}
+
+void TestSceneMesh::verticesCarryTheirTriangle()
+{
+    // Phase D (D2): every cell vertex names its display triangle (MeshTopology's index, the
+    // fields'), its corners in order on that triangle's vertices; a skirt wall names none.
+    SpatialReferenceSystem srs(QStringLiteral("EPSG"), 32632);
+    GeoFrame frame(&srs);
+    SWMM2DResultsLayer layer;
+    layer.setSource(squaresPlusQuad());
+    const auto snapshot = buildMeshSnapshot(layer, frame, nullptr);
+    QVERIFY(snapshot);
+    const std::vector<std::array<int, 3>> &tris = layer.triVertexIndices();
+    QCOMPARE(snapshot->triangles, tris.size());
+    std::vector<int> seen(tris.size(), 0);
+    for (const MeshChunk &chunk : snapshot->chunks)
+        for (std::size_t i = 0; i < chunk.vertices.size(); ++i) {
+            const MeshVertex &vertex = chunk.vertices[i];
+            QVERIFY2(
+                vertex.triangle < tris.size(),
+                qPrintable(QStringLiteral("vertex %1: triangle %2").arg(i).arg(vertex.triangle)));
+            const quint32 corner = meshCornerOf(vertex.packed);
+            QCOMPARE(corner, quint32(i % 3));
+            QCOMPARE(chunk.vertices[i - corner].triangle, vertex.triangle);
+            const auto [nearest, error] = nearestVertex(layer, frame, nullptr, chunk, vertex);
+            QVERIFY(error <= kFloatBudget);
+            QCOMPARE(nearest, tris[vertex.triangle][corner]);
+            ++seen[vertex.triangle];
+        }
+    QVERIFY(std::all_of(seen.begin(), seen.end(), [](int n) { return n == 3; }));
+    QVERIFY(!snapshot->skirt.empty());
+    for (const MeshChunk &chunk : snapshot->skirt)
+        for (const MeshVertex &vertex : chunk.vertices)
+            QCOMPARE(vertex.triangle, kNoMeshTriangle);
+}
+
+void TestSceneMesh::aFieldPixelIsShadeMeshField_data()
+{
+    QTest::addColumn<QString>("which");
+    QTest::newRow("smooth depth") << QStringLiteral("smooth depth");
+    QTest::newRow("depth bands and lines") << QStringLiteral("depth bands and lines");
+    QTest::newRow("scalar displays") << QStringLiteral("scalar displays");
+}
+
+void TestSceneMesh::aFieldPixelIsShadeMeshField()
+{
+    // Phase D (D2): at the bed, the fields draw over the cells from the bottom up, each pixel as
+    // shadeMeshField() shades it (the drape's painter takes the same).
+    QFETCH(QString, which);
+    Device device = openDevice();
+    if (!device.rhi)
+        QSKIP("No QRhi device with texture arrays");
+    SpatialReferenceSystem srs(QStringLiteral("EPSG"), 32632);
+    GeoFrame frame(&srs);
+    SWMM2DResultsLayer layer;
+    showFields(layer, which);
+    const auto fields = buildMeshFields(layer);
+    QVERIFY(fields);
+    const auto mesh = buildMeshSnapshot(layer, frame, nullptr);
+    QVERIFY(mesh);
+    QCOMPARE(mesh->triangles, fields->triangles);
+    SceneCameraModel camera;
+    lookDown(camera, frame);
+    const GlobeRenderer::FrameInput input = inputFor(camera);
+    Offscreen offscreen(*device.rhi, {400, 300});
+    QVERIFY(offscreen.ok);
+    GlobeRenderer renderer;
+    auto ownedPass = std::make_unique<MeshPass>();
+    MeshPass *pass = ownedPass.get();
+    renderer.addPass(std::move(ownedPass));
+    pass->setMesh(mesh);
+    pass->setColors(buildMeshColors(layer, nullptr, nullptr, true));
+    pass->setEdgeStyle(0.0, Qt::transparent);
+    const QImage under = offscreen.draw(renderer, input);
+    QVERIFY(!under.isNull());
+    QCOMPARE(pass->stats().fieldLayers, 0);
+    pass->setFields(fields);
+    const QImage image = offscreen.draw(renderer, input);
+    QVERIFY(!image.isNull());
+    QCOMPARE(pass->stats().fieldLayers, int(fields->layers.size()));
+    const QString tag = QString(which).replace(QLatin1Char(' '), QLatin1Char('-'));
+    under.save(outputDir() + QStringLiteral("/fields-%1-under.png").arg(tag));
+    image.save(outputDir() + QStringLiteral("/fields-%1.png").arg(tag));
+
+    // Every pixel center 1.5 px or more inside a triangle: the layers over what lies under (but
+    // on a band's edge, where float and double may differ).
+    const std::vector<std::array<QPointF, 3>> corners = screenCorners(*mesh, camera);
+    int compared = 0;
+    int painted = 0;
+    int worst = 0;
+    int over = 0;
+    int onEdges = 0;
+    QString worstAt;
+    for (std::size_t t = 0; t < corners.size(); ++t) {
+        const std::array<QPointF, 3> &c = corners[t];
+        const int x0 = std::max(0, int(std::floor(std::min({c[0].x(), c[1].x(), c[2].x()}))));
+        const int x1 =
+            std::min(image.width() - 1, int(std::ceil(std::max({c[0].x(), c[1].x(), c[2].x()}))));
+        const int y0 = std::max(0, int(std::floor(std::min({c[0].y(), c[1].y(), c[2].y()}))));
+        const int y1 =
+            std::min(image.height() - 1, int(std::ceil(std::max({c[0].y(), c[1].y(), c[2].y()}))));
+        for (int y = y0; y <= y1; ++y)
+            for (int x = x0; x <= x1; ++x) {
+                const QPointF at(x + 0.5, y + 0.5);
+                if (!(insideBy(c, at) >= 1.5))
+                    continue;
+                if (std::any_of(fields->layers.begin(), fields->layers.end(),
+                                [&](const MeshFieldLayer &field) {
+                                    return onABandEdge(field, t, c, at);
+                                })) {
+                    ++onEdges;
+                    continue;
+                }
+                QRgb expected = under.pixel(x, y);
+                for (const MeshFieldLayer &field : fields->layers)
+                    expected = blendOver(shadeMeshField(field, t, c, at), expected);
+                const int distance = channelDistance(image.pixel(x, y), expected);
+                ++compared;
+                if (channelDistance(expected, under.pixel(x, y)) > 8)
+                    ++painted;
+                if (distance > 4)
+                    ++over;
+                if (distance > worst) {
+                    worst = distance;
+                    worstAt = QStringLiteral("(%1, %2) in triangle %3: %4, expected %5 over %6")
+                                  .arg(x)
+                                  .arg(y)
+                                  .arg(t)
+                                  .arg(image.pixel(x, y), 8, 16, QLatin1Char('0'))
+                                  .arg(expected, 8, 16, QLatin1Char('0'))
+                                  .arg(under.pixel(x, y), 8, 16, QLatin1Char('0'));
+                    for (const MeshFieldLayer &field : fields->layers)
+                        worstAt +=
+                            QStringLiteral(", layer %1 %2")
+                                .arg(int(field.kind))
+                                .arg(shadeMeshField(field, t, c, at), 8, 16, QLatin1Char('0'));
+                }
+            }
+    }
+    QVERIFY2(compared > 2000, qPrintable(QStringLiteral("%1 pixels compared").arg(compared)));
+    QVERIFY2(onEdges <= compared / 200,
+             qPrintable(QStringLiteral("%1 pixels on band edges").arg(onEdges)));
+    QVERIFY2(painted > compared / 10,
+             qPrintable(QStringLiteral("%1 of %2 pixels show a field").arg(painted).arg(compared)));
+    QVERIFY2(worst <= 4, qPrintable(QStringLiteral("off by %1 at %2; %3 of %4 pixels over 4")
+                                        .arg(worst)
+                                        .arg(worstAt)
+                                        .arg(over)
+                                        .arg(compared)));
+    renderer.release();
+}
+
+void TestSceneMesh::edgesStayOverTheFields()
+{
+    // Phase D (D2): the edges and a selected cell's highlight draw over the fields, as 2D keeps
+    // them on top.
+    Device device = openDevice();
+    if (!device.rhi)
+        QSKIP("No QRhi device with texture arrays");
+    SpatialReferenceSystem srs(QStringLiteral("EPSG"), 32632);
+    GeoFrame frame(&srs);
+    SWMM2DResultsLayer layer;
+    showFields(layer, QStringLiteral("smooth depth"));
+    layer.smoothDepthFillSublayer()->setOpacity(1.0);
+    const auto fields = buildMeshFields(layer);
+    QVERIFY(fields);
+    SceneCameraModel camera;
+    lookDown(camera, frame);
+    const GlobeRenderer::FrameInput input = inputFor(camera);
+    Offscreen offscreen(*device.rhi, {400, 300});
+    QVERIFY(offscreen.ok);
+    GlobeRenderer renderer;
+    auto ownedPass = std::make_unique<MeshPass>();
+    MeshPass *pass = ownedPass.get();
+    renderer.addPass(std::move(ownedPass));
+    pass->setMesh(buildMeshSnapshot(layer, frame, nullptr));
+    pass->setColors(buildMeshColors(layer, nullptr, nullptr, true));
+    pass->setFields(fields);
+    pass->setEdgeStyle(0.0, Qt::transparent);
+    const QImage plain = offscreen.draw(renderer, input);
+    QVERIFY(!plain.isNull());
+    pass->setEdgeStyle(3.0, QColor(0, 0, 0));
+    auto selection = std::make_shared<MeshSelectionSnapshot>();
+    selection->cellCount = layer.cellCount();
+    selection->flags.assign(std::size_t(layer.cellCount()), 0);
+    selection->flags[7] = 1; // a wet cell, 1.5 m
+    selection->selectedCount = 1;
+    selection->revision = 0x5e1ec7;
+    pass->setSelection(selection);
+    const QImage image = offscreen.draw(renderer, input);
+    QVERIFY(!image.isNull());
+    QCOMPARE(pass->stats().fieldLayers, 1);
+    plain.save(outputDir() + QStringLiteral("/fields-edges-none.png"));
+    image.save(outputDir() + QStringLiteral("/fields-edges.png"));
+
+    // The edge between cells 6 and 7 (vertices 4 and 8), both wet: the edge's black.
+    const QPoint edge = pixelOf(camera, edgeMidpoint(layer, frame, 4, 8));
+    QVERIFY2(colorDistance(plain.pixelColor(edge), QColor(0, 0, 0)) > 40,
+             qPrintable(plain.pixelColor(edge).name()));
+    QVERIFY2(colorDistance(image.pixelColor(edge), QColor(0, 0, 0)) <= 8,
+             qPrintable(image.pixelColor(edge).name()));
+    // Cell 7's inside: the highlight's fill over the field.
+    const QPoint center = pixelOf(camera, cellCenter(layer, frame, 7));
+    const QColor expected = over(MeshPass::kSelectionFill, plain.pixelColor(center));
+    QVERIFY2(colorDistance(expected, plain.pixelColor(center)) > 20,
+             qPrintable(plain.pixelColor(center).name()));
+    QVERIFY2(colorDistance(image.pixelColor(center), expected) <= 6,
+             qPrintable(QStringLiteral("cell 7 %1, expected %2")
+                            .arg(image.pixelColor(center).name(), expected.name())));
+    renderer.release();
+}
+
+void TestSceneMesh::fieldsOfAnotherMeshDrawNone()
+{
+    // Phase D (D2): fields built for other display triangles (another mesh, a stale build) draw
+    // nothing; the fields upload once per build.
+    Device device = openDevice();
+    if (!device.rhi)
+        QSKIP("No QRhi device with texture arrays");
+    SpatialReferenceSystem srs(QStringLiteral("EPSG"), 32632);
+    GeoFrame frame(&srs);
+    SWMM2DResultsLayer layer;
+    showFields(layer, QStringLiteral("depth bands and lines"));
+    const auto fields = buildMeshFields(layer);
+    QVERIFY(fields);
+    SceneCameraModel camera;
+    lookDown(camera, frame);
+    const GlobeRenderer::FrameInput input = inputFor(camera);
+    Offscreen offscreen(*device.rhi, {400, 300});
+    QVERIFY(offscreen.ok);
+    GlobeRenderer renderer;
+    auto ownedPass = std::make_unique<MeshPass>();
+    MeshPass *pass = ownedPass.get();
+    renderer.addPass(std::move(ownedPass));
+    pass->setMesh(buildMeshSnapshot(layer, frame, nullptr));
+    pass->setColors(buildMeshColors(layer, nullptr, nullptr, true));
+    pass->setEdgeStyle(0.0, Qt::transparent);
+    const QImage bare = offscreen.draw(renderer, input);
+    QVERIFY(!bare.isNull());
+    auto other = std::make_shared<MeshFieldsSnapshot>(*fields);
+    other->triangles += 1;
+    pass->setFields(other);
+    const QImage elsewhere = offscreen.draw(renderer, input);
+    QCOMPARE(pass->stats().fieldLayers, 0);
+    QVERIFY(elsewhere == bare);
+
+    pass->setFields(fields);
+    QVERIFY(!offscreen.drawOnce(renderer, input).isNull());
+    QCOMPARE(pass->stats().fieldLayers, int(fields->layers.size()));
+    QVERIFY(pass->stats().uploadedFields);
+    const QImage drawn = offscreen.drawOnce(renderer, input);
+    QVERIFY(!pass->stats().uploadedFields);
+    QVERIFY(drawn != bare);
+    pass->setFields(buildMeshFields(layer)); // a step: a new build
+    QVERIFY(!offscreen.drawOnce(renderer, input).isNull());
+    QVERIFY(pass->stats().uploadedFields);
+    renderer.release();
 }
 
 QTEST_MAIN(TestSceneMesh)

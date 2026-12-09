@@ -13,6 +13,11 @@
  *            textures hold one color and one width per edge, and the nearest edge's own stroke
  *            draws in place of the uniform one. Faces are lit by the R30 sun through the
  *            tiles' hillshade normalization (level ground keeps its color), off with the hillshade.
+ *            Phase D (owner 2026-12-09, "Paint into drape"; at the bed): a 2D results layer's
+ *            displays drawn per pixel (MeshFieldsSnapshot) draw over the cells, one draw per
+ *            layer from the bottom up as mesh_field.frag shades them, each layer's corner values
+ *            and colors in two textures of its own; the edges and the selection then draw again
+ *            over them, as 2D keeps them on top.
  * @author    Caleb Buahin <caleb.buahin@gmail.com>
  * @date      2026
  * @copyright Copyright (c) 2026 Caleb Buahin. All rights reserved.
@@ -56,6 +61,7 @@ public:
     static constexpr double kDefaultEdgeWidth = 1.0;   ///< Logical pixels.
     static constexpr double kSelectionEdgeWidth = 2.0; ///< The 2D highlight outline, logical px.
     static constexpr double kEdgeFadePixels = 6.0; ///< Edges fade out as cells shrink below this.
+    static constexpr int kMaxFieldLevels = 256; ///< Phase D: mesh_field.frag's levels and colors.
     /// Of the depth, toward the eye: the cells (and the water on them) win over a terrain at the
     /// same heights (owner 2026-12-08: the mesh on the terrain). Half MeshOverlayPass's, whose
     /// markers and arrows draw over the cells.
@@ -88,6 +94,8 @@ public:
         bool uploadedSelection = false; ///< The flags texture was written this frame.
         bool uploadedEdges = false;     ///< C6b: the edge stroke textures were written.
         int styledEdges = 0; ///< C6b: edges drawn with their own stroke (0: the uniform one).
+        int fieldLayers = 0; ///< Phase D: field layers drawn over the cells.
+        bool uploadedFields = false; ///< Phase D: their textures and blocks were written.
     };
 
     MeshPass();
@@ -101,6 +109,11 @@ public:
     void setColors(std::shared_ptr<const MeshColorsSnapshot> colors);
     /*! \brief Which cells are highlighted; null, or another cell count's flags, selects nothing. */
     void setSelection(std::shared_ptr<const MeshSelectionSnapshot> selection);
+    /*!
+     * \brief Phase D: the displays drawn per pixel over the cells, from the bottom up; null, or
+     *        another triangle count's, draws none.
+     */
+    void setFields(std::shared_ptr<const MeshFieldsSnapshot> fields);
     /*!
      * \brief The mesh edges drawn over the cells (P5.5 wires the layer's edge style).
      * \param widthPixels Logical pixels; 0, or a transparent color, draws none.
@@ -124,21 +137,35 @@ private:
         quint32 vertices = 0;
     };
 
+    /*! \brief Phase D: one field layer on the GPU. */
+    struct FieldGpu {
+        std::unique_ptr<QRhiBuffer> block;   ///< mesh_field.frag's Field block.
+        std::unique_ptr<QRhiTexture> values; ///< RGBA32F per triangle: its corners, w 1 if set.
+        std::unique_ptr<QRhiTexture> colors; ///< RGBA8, three per triangle (Colors; else 1 x 1).
+        std::unique_ptr<QRhiShaderResourceBindings> bindings;
+        int valueRows = 0;
+        int colorRows = 0; ///< 0: the 1 x 1 placeholder.
+    };
+
     bool ensureGeometry(QRhi *rhi, QRhiResourceUpdateBatch *updates);
     bool ensureTextures(QRhi *rhi, QRhiResourceUpdateBatch *updates);
     bool ensureUniforms(QRhi *rhi);
+    bool ensureFields(QRhi *rhi, QRhiResourceUpdateBatch *updates);
     bool ensurePipeline(QRhi *rhi, const FrameContext &frame);
+    bool ensureFieldPipeline(QRhi *rhi, const FrameContext &frame);
     void writeUniforms(QRhi *rhi, QRhiResourceUpdateBatch *updates, const FrameContext &frame);
 
     std::shared_ptr<const MeshSnapshot> m_mesh;
     std::shared_ptr<const MeshColorsSnapshot> m_colors;
     std::shared_ptr<const MeshSelectionSnapshot> m_selection;
+    std::shared_ptr<const MeshFieldsSnapshot> m_fields;
     double m_edgeWidth = kDefaultEdgeWidth;
     QColor m_edgeColor{0, 0, 0, 90};
 
     quint64 m_geometryRevision = 0;  ///< Mesh revision whose vertices are on the GPU.
     quint64 m_colorsRevision = 0;    ///< Colors revision on the GPU (0: none).
     quint64 m_selectionRevision = 0; ///< Selection revision on the GPU (0: none).
+    quint64 m_fieldsRevision = 0;    ///< Phase D: fields revision on the GPU (0: none).
 
     QRhi *m_rhi = nullptr;
     QRhiRenderPassDescriptor *m_descriptor = nullptr;
@@ -154,6 +181,8 @@ private:
     std::unique_ptr<QRhiSampler> m_sampler;
     std::unique_ptr<QRhiShaderResourceBindings> m_bindings;
     std::unique_ptr<QRhiGraphicsPipeline> m_pipeline;
+    std::unique_ptr<QRhiGraphicsPipeline> m_fieldPipeline; ///< Phase D: mesh_field.frag.
+    std::vector<FieldGpu> m_fieldGpu;                      ///< Phase D: per field layer.
     int m_textureRows = 0;
     int m_textureCells = 0;
     int m_edgeTextureRows = 0;  ///< C6b: rows of the edge textures.
@@ -162,11 +191,15 @@ private:
     quint32 m_uniformStride = 0;
     quint32 m_uniformSlots = 0;
     bool m_bindingsChanged = false;
+    quint64 m_uniformsMade = 0;  ///< Phase D: counts m_uniforms' remakes (the fields bind it).
+    quint64 m_fieldUniforms = 0; ///< Phase D: the remake the field bindings were made with.
 
     std::vector<Range> m_ranges;
+    std::size_t m_cellRanges = 0;  ///< Phase D: the ranges of the cells (the skirt's follow).
     quint32 m_vertexCount = 0;     ///< Cells and skirt.
     quint32 m_cellVertexCount = 0; ///< The cells alone (P5.3).
     bool m_draw = false;           ///< prepare() left something to record.
+    bool m_drawFields = false;     ///< Phase D: fields fit the mesh and draw over it.
     Stats m_stats;
 };
 

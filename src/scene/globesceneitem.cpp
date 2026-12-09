@@ -119,6 +119,7 @@ public:
         m_mesh->setEdgeStyle(item->m_meshColors ? item->m_meshColors->edgeWidth : 0.0,
                              item->m_meshColors ? item->m_meshColors->edgeColor : QColor());
         m_mesh->setSelection(item->m_meshSelection);
+        m_mesh->setFields(item->m_meshFields);
         m_water->setWater(item->m_water);
         m_water->setLevels(item->m_waterLevels);
         m_water->setLook(item->m_waterLook);
@@ -368,6 +369,14 @@ void GlobeSceneItem::setMeshSelection(std::shared_ptr<const MeshSelectionSnapsho
     if (selection == m_meshSelection)
         return;
     m_meshSelection = std::move(selection);
+    update();
+}
+
+void GlobeSceneItem::setMeshFields(std::shared_ptr<const MeshFieldsSnapshot> fields)
+{
+    if (fields == m_meshFields)
+        return;
+    m_meshFields = std::move(fields);
     update();
 }
 

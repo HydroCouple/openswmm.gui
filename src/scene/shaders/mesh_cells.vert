@@ -4,18 +4,22 @@
 // position relative to the chunk's anchor and a packed word: the cell (24 bits), the corner in
 // its triangle (2 bits: the fragment's barycentric coordinates, for the edges) and which edges
 // of the triangle are a quad's diagonal (3 bits, the same on the three vertices), and (C6b) the
-// triangle's three edges in the edge textures, edges[k] opposite corner k (0xffffffff: none).
-// The cell's color and flags are fetched per fragment from textures (mesh_cells.frag).
+// triangle's three edges in the edge textures, edges[k] opposite corner k (0xffffffff: none),
+// and (Phase D) the display triangle whose corner it is (0xffffffff: a skirt wall), for the
+// fields' corner values (mesh_field.frag). The cell's color and flags are fetched per fragment
+// from textures (mesh_cells.frag).
 
 layout(location = 0) in vec3 position;
 layout(location = 1) in uint packed;
 layout(location = 2) in uvec3 edges;
+layout(location = 3) in uint triangle;
 
 layout(location = 0) out vec3 eyePosition;
 layout(location = 1) out vec3 barycentric;
 layout(location = 2) flat out uint cell;
 layout(location = 3) flat out uint diagonalMask;
 layout(location = 4) flat out uvec3 edgeIds;
+layout(location = 5) flat out uint triangleId;
 
 layout(std140, binding = 0) uniform Mesh {
     mat4 viewFromAnchor; // eye space from the chunk's anchor frame
@@ -30,7 +34,8 @@ layout(std140, binding = 0) uniform Mesh {
     vec4 selectionEdge;  // straight RGBA, along a selected cell's edges
     vec4 depth;          // relative bias, additive bias (orthographic), -, - (reversed depth:
                          // toward the eye; the mesh on the terrain, owner 2026-12-08)
-    vec4 exposure;       // R38: the sun's brightness on the lit face (1 unlit), -, -, -
+    vec4 exposure;       // R38: the sun's brightness on the lit face (1 unlit), Phase D: the
+                         // draw (0 all, 1 the cells alone, 2 the edges and selection alone), -, -
 } mesh;
 
 out gl_PerVertex { vec4 gl_Position; };
@@ -47,4 +52,5 @@ void main()
     cell = packed & 0xffffffu;
     diagonalMask = (packed >> 26u) & 7u;
     edgeIds = edges;
+    triangleId = triangle;
 }

@@ -18,6 +18,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
 #include <cstring>
 
 namespace openswmmvis::scene
@@ -28,6 +29,11 @@ namespace
 
 constexpr quint32 kVertexBytes = sizeof(MeshVertex);
 constexpr quint32 kUniformBytes = 2 * 64 + 9 * 16; ///< mesh_cells.vert's Mesh block.
+/// Phase D: mesh_field.frag's Field block: mode, limits, below, then the levels and the colors.
+constexpr quint32 kFieldBytes = (3 + 2 * MeshPass::kMaxFieldLevels) * 16;
+static_assert(offsetof(MeshVertex, triangle) == 28, "mesh_cells.vert reads the triangle at 28");
+/// Phase D: the field limits stay finite (a shader built for fast math may take no infinity).
+constexpr double kFieldLimit = 1.0e30;
 
 QShader loadShader(const char *name)
 {
@@ -54,6 +60,32 @@ void putColor(float *dst, const QColor &color)
     dst[1] = float(rgb.greenF());
     dst[2] = float(rgb.blueF());
     dst[3] = float(rgb.alphaF());
+}
+
+/*! \brief Phase D: a premultiplied QRgb as is, channels over 255. */
+void putPremultiplied(float *dst, QRgb rgb)
+{
+    dst[0] = float(qRed(rgb)) / 255.0f;
+    dst[1] = float(qGreen(rgb)) / 255.0f;
+    dst[2] = float(qBlue(rgb)) / 255.0f;
+    dst[3] = float(qAlpha(rgb)) / 255.0f;
+}
+
+float fieldLimit(double value)
+{
+    return float(std::clamp(value, -kFieldLimit, kFieldLimit));
+}
+
+/*! \brief mesh_cells.vert's vertex layout: MeshVertex. */
+QRhiVertexInputLayout vertexLayout()
+{
+    QRhiVertexInputLayout layout;
+    layout.setBindings({{kVertexBytes}});
+    layout.setAttributes({{0, 0, QRhiVertexInputAttribute::Float3, 0},
+                          {0, 1, QRhiVertexInputAttribute::UInt, 12},
+                          {0, 2, QRhiVertexInputAttribute::UInt3, 16},  // C6b: the edges
+                          {0, 3, QRhiVertexInputAttribute::UInt, 28}}); // Phase D: the triangle
+    return layout;
 }
 
 } // namespace
@@ -83,6 +115,11 @@ void MeshPass::setSelection(std::shared_ptr<const MeshSelectionSnapshot> selecti
     m_selection = std::move(selection);
 }
 
+void MeshPass::setFields(std::shared_ptr<const MeshFieldsSnapshot> fields)
+{
+    m_fields = std::move(fields);
+}
+
 void MeshPass::setEdgeStyle(double widthPixels, const QColor &color)
 {
     m_edgeWidth = std::max(0.0, widthPixels);
@@ -91,6 +128,12 @@ void MeshPass::setEdgeStyle(double widthPixels, const QColor &color)
 
 void MeshPass::release()
 {
+    m_fieldPipeline.reset();
+    m_fieldGpu.clear();
+    m_fieldsRevision = 0;
+    m_fieldUniforms = 0;
+    m_drawFields = false;
+    m_cellRanges = 0;
     m_pipeline.reset();
     m_bindings.reset();
     m_vertices.reset();
@@ -133,10 +176,16 @@ bool MeshPass::prepare(QRhi *rhi, QRhiResourceUpdateBatch *updates, const FrameC
         return true;
     if (!rhi || !updates || !frame.descriptor)
         return false;
-    if (!ensureGeometry(rhi, updates) || !ensureTextures(rhi, updates) || !ensureUniforms(rhi) ||
-        !ensurePipeline(rhi, frame))
+    if (!ensureGeometry(rhi, updates))
+        return false;
+    // Phase D: fields built for this mesh's display triangles draw over it.
+    m_drawFields = m_fields && !m_fields->layers.empty() && m_mesh->triangles > 0 &&
+                   m_fields->triangles == m_mesh->triangles;
+    if (!ensureTextures(rhi, updates) || !ensureUniforms(rhi) || !ensureFields(rhi, updates) ||
+        !ensurePipeline(rhi, frame) || !ensureFieldPipeline(rhi, frame))
         return false;
     writeUniforms(rhi, updates, frame);
+    m_stats.fieldLayers = m_drawFields ? int(m_fields->layers.size()) : 0;
     m_stats.chunks = int(m_ranges.size());
     m_stats.triangles = int(m_cellVertexCount / 3);
     m_stats.skirtTriangles = int((m_vertexCount - m_cellVertexCount) / 3);
@@ -164,6 +213,7 @@ bool MeshPass::ensureGeometry(QRhi *rhi, QRhiResourceUpdateBatch *updates)
         }
     };
     append(m_mesh->chunks);
+    m_cellRanges = m_ranges.size();
     m_cellVertexCount = quint32(vertices.size());
     append(m_mesh->skirt); // P5.3: the walls draw as more cell triangles
     m_vertexCount = quint32(vertices.size());
@@ -288,7 +338,8 @@ bool MeshPass::ensureTextures(QRhi *rhi, QRhiResourceUpdateBatch *updates)
 
 bool MeshPass::ensureUniforms(QRhi *rhi)
 {
-    const quint32 needed = quint32(m_ranges.size());
+    // Phase D: under fields, a second slot per chunk draws the edges and the selection over them.
+    const quint32 needed = quint32(m_ranges.size()) * (m_drawFields ? 2u : 1u);
     if (!m_uniforms || m_uniformSlots < needed) {
         m_uniformStride = quint32(rhi->ubufAligned(kUniformBytes));
         m_uniformSlots = std::max<quint32>(needed, 4u);
@@ -296,6 +347,7 @@ bool MeshPass::ensureUniforms(QRhi *rhi)
                                         m_uniformSlots * m_uniformStride));
         if (!m_uniforms->create())
             return false;
+        ++m_uniformsMade;
         m_bindingsChanged = true;
     }
     if (!m_bindings || m_bindingsChanged) {
@@ -321,6 +373,130 @@ bool MeshPass::ensureUniforms(QRhi *rhi)
     return true;
 }
 
+bool MeshPass::ensureFields(QRhi *rhi, QRhiResourceUpdateBatch *updates)
+{
+    if (!m_drawFields)
+        return true; // what the GPU holds waits for the fields' return
+    const MeshFieldsSnapshot &fields = *m_fields;
+    const std::size_t triangles = fields.triangles;
+    const std::size_t width = std::size_t(kCellTextureWidth);
+    const int valueRows = int((triangles + width - 1) / width);
+    const int colorRows = int((3 * triangles + width - 1) / width);
+    const bool changed = fields.revision != m_fieldsRevision;
+    m_fieldGpu.resize(fields.layers.size());
+    const bool rebind = m_fieldUniforms != m_uniformsMade;
+    for (std::size_t l = 0; l < fields.layers.size(); ++l) {
+        const MeshFieldLayer &layer = fields.layers[l];
+        FieldGpu &gpu = m_fieldGpu[l];
+        const bool colored = layer.kind == MeshFieldLayer::Kind::Colors;
+        const int wantColorRows = colored ? colorRows : 0;
+        bool made = false;
+        if (!gpu.block) {
+            gpu.block.reset(
+                rhi->newBuffer(QRhiBuffer::Dynamic, QRhiBuffer::UniformBuffer, kFieldBytes));
+            if (!gpu.block->create())
+                return false;
+            made = true;
+        }
+        if (!gpu.values || gpu.valueRows != valueRows) {
+            gpu.values.reset(rhi->newTexture(QRhiTexture::RGBA32F,
+                                             QSize(kCellTextureWidth, std::max(valueRows, 1))));
+            if (!gpu.values->create())
+                return false;
+            gpu.valueRows = valueRows;
+            made = true;
+        }
+        if (!gpu.colors || gpu.colorRows != wantColorRows) {
+            gpu.colors.reset(rhi->newTexture(
+                QRhiTexture::RGBA8,
+                wantColorRows > 0 ? QSize(kCellTextureWidth, wantColorRows) : QSize(1, 1)));
+            if (!gpu.colors->create())
+                return false;
+            gpu.colorRows = wantColorRows;
+            made = true;
+        }
+        if (changed || made) {
+            // The corners' values, w 1 where all three are set (a NaN corner draws nothing).
+            std::vector<float> values(width * std::size_t(std::max(valueRows, 1)) * 4, 0.0f);
+            for (std::size_t t = 0; t < std::min(triangles, layer.values.size()); ++t) {
+                const std::array<float, 3> &v = layer.values[t];
+                if (!std::isfinite(v[0]) || !std::isfinite(v[1]) || !std::isfinite(v[2]))
+                    continue;
+                float *texel = values.data() + 4 * t;
+                std::copy(v.begin(), v.end(), texel);
+                texel[3] = 1.0f;
+            }
+            updates->uploadTexture(
+                gpu.values.get(),
+                QRhiTextureUploadEntry(0, 0,
+                                       QRhiTextureSubresourceUploadDescription(
+                                           values.data(), quint32(values.size() * sizeof(float)))));
+            // Colors: the corners' premultiplied colors as RGBA8, three texels per triangle.
+            std::vector<quint32> colors(
+                wantColorRows > 0 ? width * std::size_t(wantColorRows) : std::size_t(1), 0u);
+            if (colored)
+                for (std::size_t t = 0; t < std::min(triangles, layer.colors.size()); ++t)
+                    for (std::size_t k = 0; k < 3; ++k) {
+                        const QRgb c = layer.colors[t][k];
+                        colors[3 * t + k] = quint32(qRed(c)) | quint32(qGreen(c)) << 8 |
+                                            quint32(qBlue(c)) << 16 | quint32(qAlpha(c)) << 24;
+                    }
+            updates->uploadTexture(
+                gpu.colors.get(),
+                QRhiTextureUploadEntry(
+                    0, 0,
+                    QRhiTextureSubresourceUploadDescription(
+                        colors.data(), quint32(colors.size() * sizeof(quint32)))));
+            // The Field block: mode, limits, below, levels (and half widths), colors.
+            std::vector<float> block(kFieldBytes / sizeof(float), 0.0f);
+            const bool bands = layer.kind == MeshFieldLayer::Kind::Bands;
+            const std::size_t count = std::min(
+                layer.levels.size(), std::size_t(bands ? kMaxFieldLevels - 1 : kMaxFieldLevels));
+            block[0] = float(int(layer.kind));
+            block[1] = float(count);
+            block[2] = layer.values.empty() ? 0.0f : 1.0f;
+            block[4] = fieldLimit(layer.cutoff);
+            block[5] = fieldLimit(layer.lowerLimit);
+            block[6] = fieldLimit(layer.upperLimit);
+            putPremultiplied(block.data() + 8, layer.belowColor);
+            for (std::size_t i = 0; i < count; ++i) {
+                block[12 + 4 * i] = fieldLimit(layer.levels[i]);
+                block[12 + 4 * i + 1] = i < layer.halfWidths.size() ? layer.halfWidths[i] : 0.5f;
+            }
+            // Bands: one per band, the top one saturating; Isolines: the line's, first.
+            float *levelColors = block.data() + 12 + 4 * kMaxFieldLevels;
+            if (!layer.levelColors.empty())
+                for (std::size_t i = 0; i <= count && i < std::size_t(kMaxFieldLevels); ++i)
+                    putPremultiplied(levelColors + 4 * i,
+                                     layer.levelColors[std::min(i, layer.levelColors.size() - 1)]);
+            updates->updateDynamicBuffer(gpu.block.get(), 0, kFieldBytes, block.data());
+            m_stats.uploadedFields = true;
+        }
+        if (!gpu.bindings || made || rebind) {
+            gpu.bindings.reset(rhi->newShaderResourceBindings());
+            gpu.bindings->setBindings(
+                {QRhiShaderResourceBinding::uniformBufferWithDynamicOffset(
+                     0,
+                     QRhiShaderResourceBinding::VertexStage |
+                         QRhiShaderResourceBinding::FragmentStage,
+                     m_uniforms.get(), kUniformBytes),
+                 QRhiShaderResourceBinding::uniformBuffer(
+                     5, QRhiShaderResourceBinding::FragmentStage, gpu.block.get()),
+                 QRhiShaderResourceBinding::sampledTexture(6,
+                                                           QRhiShaderResourceBinding::FragmentStage,
+                                                           gpu.values.get(), m_sampler.get()),
+                 QRhiShaderResourceBinding::sampledTexture(7,
+                                                           QRhiShaderResourceBinding::FragmentStage,
+                                                           gpu.colors.get(), m_sampler.get())});
+            if (!gpu.bindings->create())
+                return false;
+        }
+    }
+    m_fieldUniforms = m_uniformsMade;
+    m_fieldsRevision = fields.revision;
+    return true;
+}
+
 bool MeshPass::ensurePipeline(QRhi *rhi, const FrameContext &frame)
 {
     const std::vector<quint32> format = [&] {
@@ -332,6 +508,7 @@ bool MeshPass::ensurePipeline(QRhi *rhi, const FrameContext &frame)
         sampleCount == m_sampleCount)
         return true;
     m_pipeline.reset();
+    m_fieldPipeline.reset(); // Phase D: for the same target
     m_descriptor = frame.descriptor;
     m_descriptorFormat = format;
     m_sampleCount = sampleCount;
@@ -342,12 +519,7 @@ bool MeshPass::ensurePipeline(QRhi *rhi, const FrameContext &frame)
         return false;
     std::unique_ptr<QRhiGraphicsPipeline> pipeline(rhi->newGraphicsPipeline());
     pipeline->setShaderStages({{QRhiShaderStage::Vertex, vert}, {QRhiShaderStage::Fragment, frag}});
-    QRhiVertexInputLayout layout;
-    layout.setBindings({{kVertexBytes}});
-    layout.setAttributes({{0, 0, QRhiVertexInputAttribute::Float3, 0},
-                          {0, 1, QRhiVertexInputAttribute::UInt, 12},
-                          {0, 2, QRhiVertexInputAttribute::UInt3, 16}}); // C6b: the edges
-    pipeline->setVertexInputLayout(layout);
+    pipeline->setVertexInputLayout(vertexLayout());
     pipeline->setShaderResourceBindings(m_bindings.get());
     pipeline->setRenderPassDescriptor(frame.descriptor);
     pipeline->setSampleCount(sampleCount);
@@ -361,6 +533,33 @@ bool MeshPass::ensurePipeline(QRhi *rhi, const FrameContext &frame)
     if (!pipeline->create())
         return false;
     m_pipeline = std::move(pipeline);
+    return true;
+}
+
+bool MeshPass::ensureFieldPipeline(QRhi *rhi, const FrameContext &frame)
+{
+    if (!m_drawFields || m_fieldPipeline)
+        return true;
+    const QShader vert = loadShader("mesh_cells.vert");
+    const QShader frag = loadShader("mesh_field.frag");
+    if (!vert.isValid() || !frag.isValid())
+        return false;
+    std::unique_ptr<QRhiGraphicsPipeline> pipeline(rhi->newGraphicsPipeline());
+    pipeline->setShaderStages({{QRhiShaderStage::Vertex, vert}, {QRhiShaderStage::Fragment, frag}});
+    pipeline->setVertexInputLayout(vertexLayout());
+    // Every layer's bindings share this layout.
+    pipeline->setShaderResourceBindings(m_fieldGpu.front().bindings.get());
+    pipeline->setRenderPassDescriptor(frame.descriptor);
+    pipeline->setSampleCount(m_sampleCount);
+    // Over the cells at their own depth (the same vertices), leaving it as the cells wrote it.
+    pipeline->setDepthTest(true);
+    pipeline->setDepthOp(QRhiGraphicsPipeline::GreaterOrEqual);
+    pipeline->setDepthWrite(false);
+    pipeline->setCullMode(QRhiGraphicsPipeline::None);
+    pipeline->setTargetBlends({premultipliedOver()});
+    if (!pipeline->create())
+        return false;
+    m_fieldPipeline = std::move(pipeline);
     return true;
 }
 
@@ -421,13 +620,21 @@ void MeshPass::writeUniforms(QRhi *rhi, QRhiResourceUpdateBatch *updates, const 
     putDepthBias(block + 60, input);
     // R38: the sun's brightness, while the sun lights the cells (the hillshade, as block[43]).
     block[64] = input.hillshade ? float(std::max(input.sunBrightness, 0.0)) : 1.0f;
+    block[65] = m_drawFields ? 1.0f : 0.0f; // Phase D: under fields, the cells alone
     const Mat4d viewMatrix = view.viewMatrix();
-    for (std::size_t c = 0; c < m_ranges.size(); ++c) {
-        const QMatrix4x4 viewFromAnchor =
-            (viewMatrix * Mat4d::translation(m_ranges[c].anchor)).toFloat();
-        std::memcpy(block, viewFromAnchor.constData(), 64);
-        updates->updateDynamicBuffer(m_uniforms.get(), quint32(c) * m_uniformStride, kUniformBytes,
-                                     block);
+    const auto writeSlots = [&](quint32 first) {
+        for (std::size_t c = 0; c < m_ranges.size(); ++c) {
+            const QMatrix4x4 viewFromAnchor =
+                (viewMatrix * Mat4d::translation(m_ranges[c].anchor)).toFloat();
+            std::memcpy(block, viewFromAnchor.constData(), 64);
+            updates->updateDynamicBuffer(m_uniforms.get(), (first + quint32(c)) * m_uniformStride,
+                                         kUniformBytes, block);
+        }
+    };
+    writeSlots(0);
+    if (m_drawFields) {
+        block[65] = 2.0f; // Phase D: the edges and the selection, over the fields
+        writeSlots(quint32(m_ranges.size()));
     }
 }
 
@@ -435,18 +642,35 @@ void MeshPass::record(QRhiCommandBuffer *commands, const FrameContext &frame)
 {
     if (!m_draw || !commands)
         return;
-    commands->setGraphicsPipeline(m_pipeline.get());
-    commands->setViewport(
-        QRhiViewport(0.0f, 0.0f, float(frame.pixelSize.width()), float(frame.pixelSize.height())));
+    const QRhiViewport viewport(0.0f, 0.0f, float(frame.pixelSize.width()),
+                                float(frame.pixelSize.height()));
     const QRhiCommandBuffer::VertexInput vertexInput(m_vertices.get(), 0);
-    for (std::size_t c = 0; c < m_ranges.size(); ++c) {
-        if (m_ranges[c].vertices == 0)
-            continue;
-        const QRhiCommandBuffer::DynamicOffset offset(0, quint32(c) * m_uniformStride);
-        commands->setShaderResources(m_bindings.get(), 1, &offset);
-        commands->setVertexInput(0, 1, &vertexInput);
-        commands->draw(m_ranges[c].vertices, 1, m_ranges[c].firstVertex);
-    }
+    const auto drawRanges = [&](QRhiShaderResourceBindings *bindings, quint32 firstSlot,
+                                std::size_t count) {
+        for (std::size_t c = 0; c < count; ++c) {
+            if (m_ranges[c].vertices == 0)
+                continue;
+            const QRhiCommandBuffer::DynamicOffset offset(0, (firstSlot + quint32(c)) *
+                                                                 m_uniformStride);
+            commands->setShaderResources(bindings, 1, &offset);
+            commands->setVertexInput(0, 1, &vertexInput);
+            commands->draw(m_ranges[c].vertices, 1, m_ranges[c].firstVertex);
+        }
+    };
+    commands->setGraphicsPipeline(m_pipeline.get());
+    commands->setViewport(viewport);
+    drawRanges(m_bindings.get(), 0, m_ranges.size());
+    if (!m_drawFields)
+        return;
+    // Phase D: the fields from the bottom up over the cells (the skirt has none), then the
+    // edges and the selection over them.
+    commands->setGraphicsPipeline(m_fieldPipeline.get());
+    commands->setViewport(viewport);
+    for (const FieldGpu &field : m_fieldGpu)
+        drawRanges(field.bindings.get(), 0, m_cellRanges);
+    commands->setGraphicsPipeline(m_pipeline.get());
+    commands->setViewport(viewport);
+    drawRanges(m_bindings.get(), quint32(m_ranges.size()), m_ranges.size());
 }
 
 } // namespace openswmmvis::scene

@@ -62,6 +62,8 @@ inline constexpr quint32 kMeshCornerShift = 24;
 inline constexpr quint32 kMeshDiagonalShift = 26;
 /*! \brief C6b: MeshVertex::edges' value for no edge: a quad's diagonal, a skirt wall. */
 inline constexpr quint32 kNoMeshEdge = 0xffffffffu;
+/*! \brief Phase D: MeshVertex::triangle's value on a skirt wall (no display triangle). */
+inline constexpr quint32 kNoMeshTriangle = 0xffffffffu;
 
 /*!
  * \brief Packs a vertex's cell, its corner in its triangle and the triangle's diagonal mask.
@@ -97,14 +99,17 @@ inline constexpr quint32 kNoMeshEdge = 0xffffffffu;
  *          three vertices of a triangle carry the same mask. C6b: the triangle's three edges in
  *          MeshSnapshot::edgeSlopes' order (the layer's wireframe order), edges[k] opposite
  *          corner k (the edge the k-th barycentric coordinate is 0 on), kNoMeshEdge for a
- *          diagonal or a skirt wall; the same three on a triangle's vertices.
+ *          diagonal or a skirt wall; the same three on a triangle's vertices. Phase D: the
+ *          display triangle (MeshTopology's index, MeshFieldsSnapshot's) whose corner it is, so
+ *          the fields' corner values are fetched for it; kNoMeshTriangle on a skirt wall.
  */
 struct MeshVertex {
     float position[3] = {0.0f, 0.0f, 0.0f}; ///< Relative to the chunk anchor.
     quint32 packed = 0;                     ///< packMeshVertex(cell, corner, diagonalMask).
     quint32 edges[3] = {kNoMeshEdge, kNoMeshEdge, kNoMeshEdge}; ///< Per corner, opposite.
+    quint32 triangle = kNoMeshTriangle;                         ///< Phase D: its triangle.
 };
-static_assert(sizeof(MeshVertex) == 28, "mesh_cells.vert reads 28-byte vertices");
+static_assert(sizeof(MeshVertex) == 32, "mesh_cells.vert reads 32-byte vertices");
 
 /*!
  * \struct MeshChunk
@@ -130,6 +135,8 @@ struct MeshSnapshot {
      */
     std::vector<MeshChunk> skirt;
     int cellCount = 0; ///< The layer's cells; MeshVertex::packed indexes them.
+    /// Phase D: the display triangles (MeshTopology's); MeshVertex::triangle indexes them.
+    std::size_t triangles = 0;
     /*!
      * \brief C6b: the mesh's edges in the layer's wireframe order (the mesh layer's
      *        m_sceneEdges, the results layer's m_sceneEdges: each cell's polygon edges in cell
