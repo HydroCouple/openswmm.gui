@@ -148,7 +148,7 @@ ParticleTraceDialog *ParticleTraceDialog::showFor(SWMMVisProjectWindow *project,
 }
 
 ParticleTraceDialog::ParticleTraceDialog(SWMMVisProjectWindow *project)
-    : QDialog(project), m_project(project),
+    : QDialog(project), m_project(project), m_canvas(project->canvas()),
       m_controller(ParticleTraceController::forProject(project)),
       m_tool(new MapToolParticleRelease(project->canvas(), this))
 {
@@ -200,7 +200,7 @@ ParticleTraceDialog::~ParticleTraceDialog()
 
 MapCanvas *ParticleTraceDialog::canvas() const
 {
-    return m_project ? m_project->canvas() : nullptr;
+    return m_canvas.data();
 }
 
 void ParticleTraceDialog::buildUi()

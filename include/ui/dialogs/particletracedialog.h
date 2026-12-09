@@ -92,6 +92,9 @@ private:
     [[nodiscard]] QString defaultOutputPath() const;
 
     QPointer<SWMMVisProjectWindow> m_project;
+    /** The project's canvas; null once destroyed (a child the window deletes before this
+     *  dialog, whose destructor must then leave it alone). */
+    QPointer<MapCanvas> m_canvas;
     ParticleTraceController *m_controller = nullptr;
     QPointer<::SWMM2DResultsLayer> m_results;
     MapToolParticleRelease *m_tool = nullptr;
