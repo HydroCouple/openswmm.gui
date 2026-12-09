@@ -2074,7 +2074,43 @@ bool SWMMVisProjectWindow::save(QString *errorOut)
     return saveAs(mModelLayer->modelFilePath(), errorOut);
 }
 
-bool SWMMVisProjectWindow::saveAs(const QString &newPath, QString *errorOut)
+namespace
+{
+// A Save As copy needs a published external mesh file on disk. Pending
+// generated or imported output is placed by its own artifacts instead.
+bool copyableMeshFile(const SWMM2DMeshLayer *ml)
+{
+    return ml && ml->isExternalMesh() &&
+           (!ml->generatedArtifacts() || ml->generatedArtifacts()->isPublished()) &&
+           QFileInfo(ml->sourcePath()).isFile();
+}
+} // namespace
+
+QString SWMMVisProjectWindow::externalMeshPathForSaveAs() const
+{
+    // The mesh saveAs writes: the active layer, or an unflagged sole layer.
+    SWMM2DMeshLayer *active = nullptr, *sole = nullptr;
+    int count = 0;
+    if (canvas()) {
+        for (OpenSWMMVisLayer *l : canvas()->layers()) {
+            auto *ml = qobject_cast<SWMM2DMeshLayer *>(l);
+            if (!ml)
+                continue;
+            ++count;
+            sole = ml;
+            if (ml->isActiveMesh()) {
+                if (active)
+                    return {};
+                active = ml;
+            }
+        }
+    }
+    SWMM2DMeshLayer *chosen = active ? active : (count == 1 ? sole : nullptr);
+    return copyableMeshFile(chosen) ? QFileInfo(chosen->sourcePath()).absoluteFilePath()
+                                    : QString();
+}
+
+bool SWMMVisProjectWindow::saveAs(const QString &newPath, QString *errorOut, bool copyExternalMesh)
 {
     QString localError;
     if (!errorOut)
@@ -2226,9 +2262,12 @@ bool SWMMVisProjectWindow::saveAs(const QString &newPath, QString *errorOut)
     const QString originalMeshPath = chosenMesh ? chosenMesh->sourcePath() : QString();
     const QPointer<SWMM2DMeshLayer> guardedChosenMesh(chosenMesh);
     bool saveSucceeded = false;
-    const auto restoreImportPath = qScopeGuard(
-        [&saveSucceeded, &importDestinationOverride, guardedChosenMesh, originalMeshPath] {
-            if (!saveSucceeded && importDestinationOverride && guardedChosenMesh)
+    QString meshCopySource; // nonempty while this Save As writes a mesh copy
+    const auto restoreImportPath =
+        qScopeGuard([&saveSucceeded, &importDestinationOverride, &meshCopySource, guardedChosenMesh,
+                     originalMeshPath] {
+            if (!saveSucceeded && (importDestinationOverride || !meshCopySource.isEmpty()) &&
+                guardedChosenMesh)
                 guardedChosenMesh->setSourcePath(originalMeshPath);
         });
     if (pendingImportedMesh && chosenMesh->importNeedsSaveAsRebase()) {
@@ -2255,6 +2294,32 @@ bool SWMMVisProjectWindow::saveAs(const QString &newPath, QString *errorOut)
                             tr("a file appeared at the new destination; retry Save As"));
         importDestinationOverride = &rebasedImport;
         chosenMesh->setSourcePath(candidate);
+    }
+
+    // Save As may copy the external mesh beside the new model as
+    // <new stem>.<suffix>, so the two projects stop sharing one mesh file:
+    // this save writes the mesh, with its unsaved edits, to the copy and
+    // leaves the original file unchanged.
+    if (copyExternalMesh && copyableMeshFile(chosenMesh) && pluginId.isEmpty() &&
+        QFileInfo(newPath).suffix().compare(QStringLiteral("inp"), Qt::CaseInsensitive) == 0) {
+        const QFileInfo source(originalMeshPath);
+        const QFileInfo model(newPath);
+        const QString copy = model.absoluteDir().filePath(
+            model.completeBaseName() + QLatin1Char('.') +
+            (source.suffix().isEmpty() ? QStringLiteral("2dm") : source.suffix()));
+        const QString copyIdentity = QFileInfo(copy).canonicalFilePath();
+        // Already beside the new model under that name: nothing to copy.
+        if (copyIdentity != source.canonicalFilePath()) {
+            for (auto *ml : meshLayers)
+                if (ml != chosenMesh && !copyIdentity.isEmpty() &&
+                    QFileInfo(ml->sourcePath()).canonicalFilePath() == copyIdentity)
+                    return failSave(tr("copy the mesh"), copy,
+                                    tr("mesh %1 already uses that file; choose another "
+                                       "model name")
+                                        .arg(ml->name()));
+            meshCopySource = source.absoluteFilePath();
+            chosenMesh->setSourcePath(copy);
+        }
     }
 
     // Distinct writer roles must never share a destination. Compare file
@@ -2466,21 +2531,23 @@ bool SWMMVisProjectWindow::saveAs(const QString &newPath, QString *errorOut)
                 return failSave(tr("read the external mesh"), extMeshPath,
                                 tr("the mesh destination is empty"));
             extMeshPath = QFileInfo(extMeshPath).absoluteFilePath();
+            // A Save As copy starts from the original file's content.
+            const QString meshReadPath = meshCopySource.isEmpty() ? extMeshPath : meshCopySource;
             const bool newGeneratedDestination =
-                chosenMesh->ownsGeneratedTopology() && !QFileInfo::exists(extMeshPath);
+                chosenMesh->ownsGeneratedTopology() && !QFileInfo::exists(meshReadPath);
             if (!pendingImportedMesh && !newGeneratedDestination) {
-                if (!QFileInfo(extMeshPath).isFile())
-                    return failSave(tr("read the external mesh"), extMeshPath,
+                if (!QFileInfo(meshReadPath).isFile())
+                    return failSave(tr("read the external mesh"), meshReadPath,
                                     tr("the mesh file is missing or is not a regular file"));
-                QFile mf(extMeshPath);
+                QFile mf(meshReadPath);
                 if (!mf.open(QIODevice::ReadOnly))
-                    return failSave(tr("read the external mesh"), extMeshPath, mf.errorString());
+                    return failSave(tr("read the external mesh"), meshReadPath, mf.errorString());
                 externalSnapshot = mf.readAll();
                 ++dmReads;
                 if (mf.error() != QFileDevice::NoError)
-                    return failSave(tr("read the external mesh"), extMeshPath, mf.errorString());
+                    return failSave(tr("read the external mesh"), meshReadPath, mf.errorString());
                 if (externalSnapshot.isEmpty() && !chosenMesh->ownsGeneratedTopology())
-                    return failSave(tr("read the external mesh"), extMeshPath,
+                    return failSave(tr("read the external mesh"), meshReadPath,
                                     tr("the mesh file is empty"));
             }
             extMeshLayer = chosenMesh;
@@ -2502,6 +2569,8 @@ bool SWMMVisProjectWindow::saveAs(const QString &newPath, QString *errorOut)
             if (ml->isExternalMesh())
                 saveOutputs.protect(ml->sourcePath(), ProjectSaveOutputs::Mesh);
         }
+        // The original of a mesh copy belongs to the old project: no output replaces it.
+        saveOutputs.protect(meshCopySource, -1);
         stagedModelPath = saveOutputs.stage(newPath, ProjectSaveOutputs::Model);
         if (stagedModelPath.isEmpty())
             return failSave(tr("stage the model"), newPath, saveOutputs.error());
@@ -2540,6 +2609,61 @@ bool SWMMVisProjectWindow::saveAs(const QString &newPath, QString *errorOut)
                 return failSave(tr("prepare the imported mesh"), extMeshPath,
                                 tr("the import snapshot was not staged for this destination"));
             ++dmWrites;
+        }
+    }
+
+    // Save As must not leave the new project writing the old project's 2D
+    // results. The engine writer rebases a resolved OUTPUT_FILE so it keeps
+    // naming the same physical file; when that file is the default
+    // <stem>.2d.h5 beside the old model, follow the new model's name instead.
+    // A name the user chose is kept, with a warning when it is now shared.
+    QByteArray previousOutputFile;
+    bool outputFileRenamed = false;
+    const auto restoreOutputFile = qScopeGuard([&] {
+        if (!saveSucceeded && outputFileRenamed && mModelLayer)
+            swmm_options_set_ext(mModelLayer->engine(), "OUTPUT_FILE",
+                                 previousOutputFile.constData());
+    });
+    const QFileInfo oldModel(mModelLayer->modelFilePath());
+    const QFileInfo newModel(newPath);
+    char outputAbsolute[4096] = {}, outputToken[4096] = {};
+    if (!oldModel.filePath().isEmpty() &&
+        QDir::cleanPath(oldModel.absoluteFilePath()) !=
+            QDir::cleanPath(newModel.absoluteFilePath()) &&
+        swmm_file_path_get(mModelLayer->engine(), SWMM_FILE_OUTPUT_2D, nullptr, outputAbsolute,
+                           int(sizeof outputAbsolute), outputToken,
+                           int(sizeof outputToken)) == SWMM_OK &&
+        outputToken[0] != '\0') {
+        const QString token = QString::fromUtf8(outputToken);
+        const bool anchored = outputAbsolute[0] != '\0' || QFileInfo(token).isAbsolute();
+        const QString current = QDir::cleanPath(
+            outputAbsolute[0] != '\0' ? QString::fromUtf8(outputAbsolute)
+                                      : oldModel.absoluteDir().absoluteFilePath(token));
+        const QString oldDefault = QDir::cleanPath(oldModel.absoluteDir().absoluteFilePath(
+            oldModel.completeBaseName() + QStringLiteral(".2d.h5")));
+        if (current == oldDefault) {
+            const QByteArray renamed =
+                (newModel.completeBaseName() + QStringLiteral(".2d.h5")).toUtf8();
+            const int renameRc =
+                swmm_options_set_ext(mModelLayer->engine(), "OUTPUT_FILE", renamed.constData());
+            if (renameRc != SWMM_OK)
+                return failSave(tr("name the 2D results file"), newPath,
+                                tr("the engine rejected %1 (code %2)")
+                                    .arg(QString::fromUtf8(renamed))
+                                    .arg(renameRc));
+            previousOutputFile = QByteArray(outputToken);
+            outputFileRenamed = true;
+        } else {
+            // An unresolved relative name is written as-is, so it lands in the new folder.
+            const QString saved =
+                anchored ? current
+                         : QDir::cleanPath(newModel.absoluteDir().absoluteFilePath(token));
+            if (saved == current)
+                mLastSaveWarnings.append(
+                    tr("The saved project writes its 2D results to the same file as the "
+                       "original project (%1). Change [2D_OPTIONS] OUTPUT_FILE in Simulation "
+                       "Options → 2D to keep both projects' results.")
+                        .arg(QDir::toNativeSeparators(current)));
         }
     }
 

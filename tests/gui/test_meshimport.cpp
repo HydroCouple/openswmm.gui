@@ -42,6 +42,7 @@
 #include <QGraphicsScene>
 #include <QMessageBox>
 #include <QObject>
+#include <QRegularExpression>
 #include <QSignalSpy>
 #include <QScopedPointer>
 #include <QTest>
@@ -50,6 +51,8 @@
 #include <QSemaphore>
 #include <QScopeGuard>
 #include <QtConcurrent/QtConcurrentRun>
+
+#include <memory>
 
 namespace
 {
@@ -413,6 +416,28 @@ private slots:
      * captured destination identity changes.
      */
     void sameFolderNativeUsesSnapshot();
+    /**
+     * @brief Verify Save As with the copy option writes the mesh, with an unsaved edit, to
+     * `<new stem>.2dm` beside the new model and references it there.
+     * @note Covers another folder and the same folder; the original model and mesh keep their
+     * bytes, and the engine MESH_FILE and layer follow the copy. Scenario saveas_mesh_copy.
+     */
+    void saveAsCopiesTheExternalMesh();
+    /**
+     * @brief Verify Save As without the copy option references the original mesh from the new
+     * folder and creates no copy. Scenario saveas_mesh_shared.
+     */
+    void saveAsWithoutCopySharesTheMesh();
+    /**
+     * @brief Register default and user-named OUTPUT_FILE tokens saved to the same or another
+     * folder.
+     */
+    void saveAsKeepsSeparate2DOutputs_data();
+    /**
+     * @brief Verify Save As renames the default `<stem>.2d.h5` after the new model and warns
+     * when a user-named 2D results file would be shared; the original model keeps its bytes.
+     */
+    void saveAsKeepsSeparate2DOutputs();
 
 private:
     /*! Fresh project folder + loaded window for one test. Each test gets its
@@ -429,6 +454,12 @@ private:
      * never rewrites source fixture.
      */
     SWMMVisProjectWindow *openProject(const QString &subdir, const QString &fixture = QString());
+    /**
+     * @brief Open a scenario, import the shared external mesh and Save, leaving a published
+     * model.inp + imported.2dm pair.
+     * @return Caller-owned window, or null when any step fails (diagnostic logged).
+     */
+    SWMMVisProjectWindow *openProjectWithExternalMesh(const QString &subdir);
 
     OpenSWMMVisWorkspace *m_workspace = nullptr;
     QString m_outRoot;
@@ -1122,6 +1153,142 @@ void TestMeshImport::sameFolderNativeUsesSnapshot()
         QVERIFY2(window->save(&error), qPrintable(error));
         QVERIFY(!window->hasChanges());
     }
+}
+
+SWMMVisProjectWindow *TestMeshImport::openProjectWithExternalMesh(const QString &subdir)
+{
+    std::unique_ptr<SWMMVisProjectWindow> window(openProject(subdir));
+    if (!window)
+        return nullptr;
+    QSignalSpy spy(window.get(), &SWMMVisProjectWindow::meshImportFinished);
+    window->importMeshFileAsync(m_externalMesh);
+    if (spy.isEmpty() && !spy.wait(30000))
+        return nullptr;
+    QString error;
+    if (!spy.first().at(0).toBool() || !window->save(&error)) {
+        qWarning().noquote() << "external mesh setup failed:" << spy.first().at(1).toString()
+                             << error;
+        return nullptr;
+    }
+    return window.release();
+}
+
+void TestMeshImport::saveAsCopiesTheExternalMesh()
+{
+    QScopedPointer<SWMMVisProjectWindow> window(
+        openProjectWithExternalMesh(QStringLiteral("saveas_mesh_copy")));
+    QVERIFY(window);
+    const QString originalModel = window->modelLayer()->modelFilePath();
+    const QDir project(QFileInfo(originalModel).absolutePath());
+    const QString originalMesh = project.filePath(QStringLiteral("imported.2dm"));
+    QCOMPARE(window->externalMeshPathForSaveAs(), QFileInfo(originalMesh).absoluteFilePath());
+    const QByteArray originalModelBytes = readBytes(originalModel);
+    const QByteArray originalMeshBytes = readBytes(originalMesh);
+
+    // An unsaved bed edit must reach the copy only.
+    SWMM2DMeshLayer *layer = activeMeshLayer(window->canvas());
+    QVERIFY(layer);
+    const double editedZ = layer->mesh().vertices.first().z + 1.25;
+    QVERIFY(layer->applyMeshVertexZ(0, editedZ));
+    layer->markMeshEdited();
+
+    const QDir copyDir(project.filePath(QStringLiteral("copy")));
+    QVERIFY(QDir().mkpath(copyDir.path()));
+    const QString floodModel = copyDir.filePath(QStringLiteral("flood.inp"));
+    const QString floodMesh =
+        QFileInfo(copyDir.filePath(QStringLiteral("flood.2dm"))).absoluteFilePath();
+    QString error;
+    QVERIFY2(window->saveAs(floodModel, &error, true), qPrintable(error));
+    QVERIFY(readBytes(floodModel).contains("\nFILE  flood.2dm\n"));
+    QCOMPARE(QFileInfo(layer->sourcePath()).absoluteFilePath(), floodMesh);
+    QCOMPARE(window->externalMeshPathForSaveAs(), floodMesh);
+    QCOMPARE(engineOption(window->modelLayer()->engine(), "MESH_FILE"), floodMesh);
+    const auto copied = mesh::InpMeshReader::read(floodMesh);
+    QVERIFY2(copied.hasMesh, qPrintable(copied.errorMsg));
+    QCOMPARE(int(copied.mesh.vertices.size()), m_meshVerts);
+    QVERIFY(qAbs(copied.mesh.vertices.first().z - editedZ) < 1e-6);
+    QCOMPARE(readBytes(originalMesh), originalMeshBytes);
+    QCOMPARE(readBytes(originalModel), originalModelBytes);
+
+    // Same folder, new name: the copy is still a separate file.
+    const QByteArray floodMeshBytes = readBytes(floodMesh);
+    const QString secondModel = copyDir.filePath(QStringLiteral("second.inp"));
+    QVERIFY2(window->saveAs(secondModel, &error, true), qPrintable(error));
+    QVERIFY(readBytes(secondModel).contains("\nFILE  second.2dm\n"));
+    QVERIFY(QFileInfo(copyDir.filePath(QStringLiteral("second.2dm"))).isFile());
+    QCOMPARE(readBytes(floodMesh), floodMeshBytes);
+    QCOMPARE(readBytes(originalMesh), originalMeshBytes);
+}
+
+void TestMeshImport::saveAsWithoutCopySharesTheMesh()
+{
+    QScopedPointer<SWMMVisProjectWindow> window(
+        openProjectWithExternalMesh(QStringLiteral("saveas_mesh_shared")));
+    QVERIFY(window);
+    const QDir project(QFileInfo(window->modelLayer()->modelFilePath()).absolutePath());
+    const QString originalMesh =
+        QFileInfo(project.filePath(QStringLiteral("imported.2dm"))).absoluteFilePath();
+    const QDir otherDir(project.filePath(QStringLiteral("other")));
+    QVERIFY(QDir().mkpath(otherDir.path()));
+    const QString otherModel = otherDir.filePath(QStringLiteral("other.inp"));
+    QString error;
+    QVERIFY2(window->saveAs(otherModel, &error), qPrintable(error));
+    QVERIFY(readBytes(otherModel).contains("\nFILE  ../imported.2dm\n"));
+    QVERIFY(!QFileInfo::exists(otherDir.filePath(QStringLiteral("other.2dm"))));
+    QCOMPARE(window->externalMeshPathForSaveAs(), originalMesh);
+}
+
+void TestMeshImport::saveAsKeepsSeparate2DOutputs_data()
+{
+    QTest::addColumn<QString>("token");
+    QTest::addColumn<bool>("otherFolder");
+    QTest::addColumn<QString>("expected");
+    QTest::addColumn<bool>("warns");
+    QTest::newRow("default-same-folder")
+        << QStringLiteral("model.2d.h5") << false << QStringLiteral("flood.2d.h5") << false;
+    QTest::newRow("default-other-folder")
+        << QStringLiteral("model.2d.h5") << true << QStringLiteral("flood.2d.h5") << false;
+    QTest::newRow("custom-same-folder")
+        << QStringLiteral("results.h5") << false << QStringLiteral("results.h5") << true;
+    QTest::newRow("custom-other-folder")
+        << QStringLiteral("results.h5") << true << QStringLiteral("../results.h5") << true;
+}
+
+void TestMeshImport::saveAsKeepsSeparate2DOutputs()
+{
+    QFETCH(QString, token);
+    QFETCH(bool, otherFolder);
+    QFETCH(QString, expected);
+    QFETCH(bool, warns);
+    const QString scenario =
+        QStringLiteral("saveas_2d_output_%1").arg(QString::fromLatin1(QTest::currentDataTag()));
+    // The inline-mesh fixture plus the row's [2D_OPTIONS] OUTPUT_FILE.
+    const QString fixture = QDir(m_outRoot).filePath(scenario + QStringLiteral("_source.inp"));
+    QVERIFY(writeText(fixture, QString::fromUtf8(readBytes(meshFixturePath())) +
+                                   QStringLiteral("\n[2D_OPTIONS]\nOUTPUT_FILE  %1\n").arg(token)));
+    QScopedPointer<SWMMVisProjectWindow> window(openProject(scenario, fixture));
+    QVERIFY(window);
+    const QString originalModel = window->modelLayer()->modelFilePath();
+    const QByteArray originalBytes = readBytes(originalModel);
+    const QDir project(QFileInfo(originalModel).absolutePath());
+    const QDir target(otherFolder ? project.filePath(QStringLiteral("other")) : project.path());
+    QVERIFY(QDir().mkpath(target.path()));
+    const QString floodModel = target.filePath(QStringLiteral("flood.inp"));
+    QString error;
+    QVERIFY2(window->saveAs(floodModel, &error), qPrintable(error));
+
+    static const QRegularExpression outputLine(QStringLiteral(R"(^OUTPUT_FILE\s+(\S+)\s*$)"),
+                                               QRegularExpression::MultilineOption);
+    const auto match = outputLine.match(QString::fromUtf8(readBytes(floodModel)));
+    QVERIFY(match.hasMatch());
+    QCOMPARE(match.captured(1), expected);
+    QCOMPARE(!window->lastSaveWarnings().filter(QStringLiteral("OUTPUT_FILE")).isEmpty(), warns);
+    QCOMPARE(readBytes(originalModel), originalBytes);
+
+    // A plain Save keeps the adopted name and stays quiet.
+    QVERIFY2(window->save(&error), qPrintable(error));
+    QCOMPARE(outputLine.match(QString::fromUtf8(readBytes(floodModel))).captured(1), expected);
+    QVERIFY(window->lastSaveWarnings().filter(QStringLiteral("OUTPUT_FILE")).isEmpty());
 }
 
 QTEST_MAIN(TestMeshImport)

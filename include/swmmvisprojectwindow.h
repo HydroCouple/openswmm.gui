@@ -354,8 +354,21 @@ public:
      *   pushed mesh dirty state and emits warning delta last. Last warnings list can contain
      *   writer-success warnings even if later stage fails. Does not enforce simulation
      *   lifecycle/read-only gate itself or catch every thrown exception.
+     * @param[in] copyExternalMesh When true and externalMeshPathForSaveAs() names a file, the
+     *   mesh is written as `<new stem>.<mesh suffix>` beside newPath and the saved model
+     *   references that copy; the original mesh file is left unchanged.
+     * @note When the model path changes, an OUTPUT_FILE that names `<old stem>.2d.h5` beside the
+     *   old model is renamed to `<new stem>.2d.h5` so the two projects keep separate 2D results;
+     *   any other OUTPUT_FILE the new project would share adds a save warning.
      */
-    bool saveAs(const QString &newPath, QString *errorOut = nullptr);
+    bool saveAs(const QString &newPath, QString *errorOut = nullptr, bool copyExternalMesh = false);
+
+    /**
+     * @brief Name the external mesh file Save As can copy beside a new model.
+     * @return Absolute path of the active (or sole) mesh layer's external file when it exists on
+     *   disk and has no pending generated or imported output; empty otherwise.
+     */
+    QString externalMeshPathForSaveAs() const;
 
     /*! Captured warnings from the most recent save attempt that reached the writer.
      * Early missing-model/corridor failures can retain the previous list; later failures can leave

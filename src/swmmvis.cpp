@@ -6543,6 +6543,65 @@ bool SWMMVis::saveProjectWindowAs(SWMMVisProjectWindow *pw)
     const bool isProject = normalized.isProject;
     const QString inpPath = normalized.inpPath;
 
+    // Meshes can be huge, so copying an external mesh beside the new model is
+    // optional. Asked only when the copy would be a separate file.
+    bool copyMesh = false;
+    const QString meshPath = pw->externalMeshPathForSaveAs();
+    const QFileInfo savedModel(inpPath);
+    if (!meshPath.isEmpty() &&
+        savedModel.suffix().compare(QStringLiteral("inp"), Qt::CaseInsensitive) == 0) {
+        const QFileInfo mesh(meshPath);
+        const QFileInfo copyPath(savedModel.absoluteDir().filePath(
+            savedModel.completeBaseName() + QLatin1Char('.') +
+            (mesh.suffix().isEmpty() ? QStringLiteral("2dm") : mesh.suffix())));
+        if (copyPath.canonicalFilePath() != mesh.canonicalFilePath()) {
+            const QString copyKey = QStringLiteral("SWMMVis/SaveAs/CopyExternalMesh");
+            QDialog options(this);
+            options.setWindowTitle(tr("Save As Options"));
+            auto *layout = new QVBoxLayout(&options);
+            auto *intro = new QLabel(tr("The 2D mesh is stored in a separate file:\n%1 (%2)")
+                                         .arg(QDir::toNativeSeparators(meshPath),
+                                              QLocale().formattedDataSize(mesh.size())),
+                                     &options);
+            intro->setWordWrap(true);
+            auto *copy = new QCheckBox(
+                tr("Copy the mesh next to the new project as %1").arg(copyPath.fileName()),
+                &options);
+            copy->setChecked(QSettings().value(copyKey, false).toBool());
+            auto *note = new QLabel(&options);
+            note->setWordWrap(true);
+            const QString sharedReference =
+                QDir::toNativeSeparators(savedModel.absoluteDir().relativeFilePath(meshPath));
+            const bool replacesFile = copyPath.exists();
+            const auto describe = [=] {
+                if (!copy->isChecked())
+                    note->setText(tr("Both projects will use %1. Mesh edits saved in either "
+                                     "project also change the other's mesh.")
+                                      .arg(sharedReference));
+                else if (replacesFile)
+                    note->setText(tr("%1 already exists and will be replaced. The original "
+                                     "mesh file is left unchanged.")
+                                      .arg(copyPath.fileName()));
+                else
+                    note->setText(tr("The original mesh file is left unchanged."));
+            };
+            describe();
+            connect(copy, &QCheckBox::toggled, &options, describe);
+            auto *buttons =
+                new QDialogButtonBox(QDialogButtonBox::Save | QDialogButtonBox::Cancel, &options);
+            connect(buttons, &QDialogButtonBox::accepted, &options, &QDialog::accept);
+            connect(buttons, &QDialogButtonBox::rejected, &options, &QDialog::reject);
+            layout->addWidget(intro);
+            layout->addWidget(copy);
+            layout->addWidget(note);
+            layout->addWidget(buttons);
+            if (options.exec() != QDialog::Accepted || !guard)
+                return false;
+            copyMesh = copy->isChecked();
+            QSettings().setValue(copyKey, copyMesh);
+        }
+    }
+
     // Slice IO-12 — pre-flight portability check before the engine writer
     // runs. The engine writer (Slice IO-4) is the authoritative rebase
     // pass; this call gives the GUI an *advance preview* of any
@@ -6553,10 +6612,12 @@ bool SWMMVis::saveProjectWindowAs(SWMMVisProjectWindow *pw)
     logPortabilityPreflight(pw, inpPath, ext == QStringLiteral("gpkg"));
 
     QString err;
-    if (!pw->saveAs(inpPath, &err)) {
+    if (!pw->saveAs(inpPath, &err, copyMesh)) {
         QMessageBox::critical(this, tr("Save As failed"), err);
         return false;
     }
+    if (copyMesh)
+        onLogMessage(tr("Mesh copied to %1").arg(pw->externalMeshPathForSaveAs()));
 
     // Slice RB.3 — .oswp sidecar is now created inside
     // SWMMVisProjectWindow::saveAs (Slice RB.1) for every successful
