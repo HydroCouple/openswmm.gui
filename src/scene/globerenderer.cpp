@@ -686,12 +686,14 @@ bool GlobeRenderer::render(QRhi *rhi, QRhiCommandBuffer *commands, QRhiRenderTar
     std::vector<Draw> draws;
     if (input.globe) {
         const double maxEdge = kMaxTileEdgePixels / std::max(input.devicePixelRatio, 0.5);
-        // P4.1: the selection takes the terrain's raised surface (exaggerated about the base).
-        const double raised =
+        // P4.1: the selection takes the terrain's raised surface (exaggerated about the base); at
+        // least the base, the datum plane the tiles draw where they have no height.
+        const double raised = std::max(
+            input.baseHeight,
             m_heightProvider
                 ? input.baseHeight +
                       (m_heightProvider->maxCachedHeight() - input.baseHeight) * input.exaggeration
-                : 0.0;
+                : input.baseHeight);
         const TilePyramid::Selection selection = TilePyramid::select(
             input.view, maxEdge, TilePyramid::kMaxZoom, kMaxTiles, std::max(0.0, raised));
         m_stats.tilesSelected = int(selection.tiles.size());

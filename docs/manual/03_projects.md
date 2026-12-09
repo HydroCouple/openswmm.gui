@@ -21,7 +21,7 @@ and define user flags for tagging model objects.
 | Map Image export | **File → Map Image…** | — | — |
 | Print | **File → Print** | — | `Ctrl+P` |
 | User Flags | **Model → User Flags…** | Data ▸ Setup | — |
-| Hot-start saves | **Model → Simulation Options… → Files** | Data ▸ Setup | — |
+| Hot-start saves | **Model → Simulation Options… → Files** | Model ▸ Simulation | — |
 
 The Welcome page duplicates **New Project ...**, **Open ...**, the recent-files
 list and **Clear Recent Files**.

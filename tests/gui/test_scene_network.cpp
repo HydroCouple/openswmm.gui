@@ -629,6 +629,9 @@ private slots:
     void theFarSideDrawsNothing();
     void pointsSitOnTheTerrain();
     void nodesStandOnTheTerrainOverTheirInverts();
+    void nodesStandAtTheirInvertsOnTheDatum();
+    void nodesStandOnTheMeshBed();
+    void picksThroughTheMeshBed();
     void linksRunAtTheirInverts();
     void usUnitsBecomeMeters();
     void buriedPipesAreGhosted();
@@ -1134,6 +1137,225 @@ void TestSceneNetwork::nodesStandOnTheTerrainOverTheirInverts()
                                                   : m_layer->junctionSymbol();
         QCOMPARE(unpack(stem->second.front().segment.color).rgba(), symbol.fillColor.rgba());
     }
+}
+
+namespace
+{
+
+/*! \brief Datum: a 2D mesh bed of \p bed meters over one canvas box, no mesh outside it. */
+class CanvasBoxBed : public MeshBedProvider
+{
+public:
+    CanvasBoxBed(const GeoFrame &frame, double bed, const QRectF &box)
+        : m_frame(frame), m_bed(bed), m_box(box)
+    {
+    }
+    std::optional<double> bedAt(double lonDeg, double latDeg) const override
+    {
+        double x = 0.0;
+        double y = 0.0;
+        if (!m_frame.geodeticToCanvas(lonDeg, latDeg, x, y) || !m_box.contains(QPointF(x, y)))
+            return std::nullopt;
+        return m_bed;
+    }
+    double minBed() const override { return m_bed; }
+    double maxBed() const override { return m_bed; }
+    double cellMeters() const override { return 10.0; }
+
+private:
+    const GeoFrame &m_frame;
+    double m_bed;
+    QRectF m_box;
+};
+
+/*! \brief The height over the ellipsoid of \p world in \p frame. */
+double heightOf(const GeoFrame &frame, const Vec3d &world)
+{
+    double x = 0.0;
+    double y = 0.0;
+    double height = 0.0;
+    frame.worldToCanvas(world, x, y, height);
+    return height;
+}
+
+} // namespace
+
+void TestSceneNetwork::nodesStandAtTheirInvertsOnTheDatum()
+{
+    // Datum (owner, 2026-12-09): without a terrain or a 2D mesh the network still stands at its
+    // inverts, over the reference plane at the lowest invert (O1's, 8 m): elevated and on top,
+    // whatever the placement; the links from invert to invert; each junction's body from its
+    // invert to its rim and its glyph on the rim (O1's on its invert, with no body); no stems and
+    // no ground rings, since there is no ground; nothing under the plane. The exaggeration pivots
+    // on the datum.
+    HeightField field;
+    QCOMPARE(field.kind(), HeightField::SurfaceKind::Reference);
+    QCOMPARE(lowestNetworkElevation(*m_layer), std::optional<double>(8.0));
+    field.setRelief(1.0, 8.0);
+    constexpr double kHalfDepth = 0.5; // C2's axis, half its 1 m depth over its inverts
+    for (const NetworkPlacement placement :
+         {NetworkPlacement::Automatic, NetworkPlacement::AtInverts,
+          NetworkPlacement::AtInvertsSeeThrough}) {
+        const auto network = buildNetworkSnapshot(*m_layer, *m_frame, &field, placement);
+        QVERIFY(network->elevated);
+        QVERIFY(network->onTop);
+        const auto pieces = piecesByFeature(*network);
+        const std::vector<PlacedMarker> markers = markersOf(*network);
+        QCOMPARE(nodeMarkers(*network), std::size(kNodes));
+        for (std::size_t n = 0; n < std::size(kNodes); ++n) {
+            const Vec3d rim = worldAt(*m_frame, kNodes[n], kInverts[n] + (n == 2 ? 0.0 : 3.0));
+            const Vec3d bottom = worldAt(*m_frame, kNodes[n], kInverts[n]);
+            const PlacedMarker *glyph = markerAt(markers, rim);
+            QVERIFY2(glyph, kNodes[n].name);
+            QVERIFY2(glyph->marker.ground == 0.0f, "a ground ring over the plane");
+            const auto own = pieces.find(glyph->feature);
+            if (n == 2) {
+                QVERIFY2(own == pieces.end(), "O1 has a stem or a body over the plane");
+                continue;
+            }
+            QVERIFY2(own != pieces.end(), kNodes[n].name);
+            QCOMPARE(own->second.size(), std::size_t(1)); // the body alone: no stem
+            QVERIFY2(own->second[0].segment.caps == kBodyCaps, kNodes[n].name);
+            QVERIFY2((own->second[0].a - bottom).length() <= kFloatBudget &&
+                         (own->second[0].b - rim).length() <= kFloatBudget,
+                     qPrintable(QStringLiteral("%1's body does not run from its invert to its rim")
+                                    .arg(QLatin1String(kNodes[n].name))));
+        }
+        // C2 runs from J2's invert to O1's.
+        const Vec3d from = worldAt(*m_frame, kNodes[1], kInverts[1] + kHalfDepth);
+        const Vec3d to = worldAt(*m_frame, kNodes[2], kInverts[2] + kHalfDepth);
+        bool c2 = false;
+        for (const auto &[feature, list] : pieces)
+            if (network->features[feature].kind == NetworkFeature::Link &&
+                !walk(list, from, to).empty())
+                c2 = true;
+        QVERIFY2(c2, "C2 does not run from J2's invert to O1's");
+        // Nothing under the plane.
+        for (const auto &[feature, list] : pieces)
+            for (const Piece &piece : list)
+                QVERIFY2(heightOf(*m_frame, piece.a) >= 8.0 - kFloatBudget &&
+                             heightOf(*m_frame, piece.b) >= 8.0 - kFloatBudget,
+                         "a piece under the plane");
+        for (const PlacedMarker &marker : markers)
+            QVERIFY2(heightOf(*m_frame, marker.position) >= 8.0 - kFloatBudget,
+                     "a glyph under the plane");
+    }
+    // On surface, chosen: flat on the plane as 2D draws it (Automatic, the default, stands it up).
+    const auto flat = buildNetworkSnapshot(*m_layer, *m_frame, &field, NetworkPlacement::OnSurface);
+    QVERIFY(!flat->elevated && flat->onTop);
+    const std::vector<PlacedMarker> flatMarkers = markersOf(*flat);
+    for (const Place &node : kNodes)
+        QVERIFY2(markerAt(flatMarkers, worldAt(*m_frame, node, 8.0)), node.name);
+    // Exaggeration 3 about the datum: J1's invert (10 m) at 14, its rim (13 m) at 23; O1 stays.
+    field.setRelief(3.0, 8.0);
+    const auto tall = buildNetworkSnapshot(*m_layer, *m_frame, &field);
+    const std::vector<PlacedMarker> tallMarkers = markersOf(*tall);
+    const PlacedMarker *j1 = markerAt(tallMarkers, worldAt(*m_frame, kNodes[0], 23.0));
+    QVERIFY2(j1, "J1's glyph is not on its exaggerated rim");
+    const auto tallPieces = piecesByFeature(*tall);
+    const auto body = tallPieces.find(j1->feature);
+    QVERIFY(body != tallPieces.end());
+    QVERIFY((body->second[0].a - worldAt(*m_frame, kNodes[0], 14.0)).length() <= kFloatBudget);
+    QVERIFY2(markerAt(tallMarkers, worldAt(*m_frame, kNodes[2], 8.0)), "O1 left the datum");
+}
+
+void TestSceneNetwork::nodesStandOnTheMeshBed()
+{
+    // Datum: without a terrain, a 2D mesh's bed is the ground. A 15 m bed under J2 alone and the
+    // datum at the lowest of the bed and the inverts (8 m): J2's glyph stands on the bed with a
+    // stem down to its rim (12 m) and its body under that; J1, outside the mesh, has no ground:
+    // its glyph on its rim (13 m), no stem. On surface flattens the network onto the bed and the
+    // plane, as it does onto a terrain.
+    const CanvasBoxBed bed(*m_frame, 15.0,
+                           QRectF(kNodes[1].x - 20.0, kNodes[1].y - 20.0, 40.0, 40.0));
+    HeightField field;
+    field.setMeshBed(&bed);
+    QCOMPARE(field.kind(), HeightField::SurfaceKind::Mesh);
+    field.setRelief(1.0, 8.0);
+    const auto network = buildNetworkSnapshot(*m_layer, *m_frame, &field);
+    QVERIFY(network->elevated);
+    QVERIFY(!network->onTop);
+    const auto pieces = piecesByFeature(*network);
+    const std::vector<PlacedMarker> markers = markersOf(*network);
+
+    const Vec3d j2Top = worldAt(*m_frame, kNodes[1], 15.0);
+    const Vec3d j2Rim = worldAt(*m_frame, kNodes[1], 12.0);
+    const PlacedMarker *j2 = markerAt(markers, j2Top);
+    QVERIFY2(j2, "J2's glyph is not on the bed");
+    const auto j2Pieces = pieces.find(j2->feature);
+    QVERIFY(j2Pieces != pieces.end());
+    std::vector<Piece> bodies;
+    std::vector<Piece> lines;
+    for (const Piece &piece : j2Pieces->second)
+        (piece.segment.caps == kBodyCaps ? bodies : lines).push_back(piece);
+    QCOMPARE(bodies.size(), std::size_t(1));
+    QVERIFY((bodies[0].a - worldAt(*m_frame, kNodes[1], 9.0)).length() <= kFloatBudget &&
+            (bodies[0].b - j2Rim).length() <= kFloatBudget);
+    QVERIFY2(!walk(lines, j2Top, j2Rim).empty(), "J2's stem does not run from the bed to its rim");
+
+    const PlacedMarker *j1 = markerAt(markers, worldAt(*m_frame, kNodes[0], 13.0));
+    QVERIFY2(j1, "J1's glyph is not on its rim");
+    QCOMPARE(j1->marker.ground, 0.0f);
+    const auto j1Pieces = pieces.find(j1->feature);
+    QVERIFY(j1Pieces != pieces.end());
+    QCOMPARE(j1Pieces->second.size(), std::size_t(1)); // the body alone
+    QVERIFY(j1Pieces->second[0].segment.caps == kBodyCaps);
+
+    // On surface, and Automatic over a ground: draped on the bed, and on the plane beside it.
+    for (const NetworkPlacement draped :
+         {NetworkPlacement::OnSurface, NetworkPlacement::Automatic}) {
+        const auto flat = buildNetworkSnapshot(*m_layer, *m_frame, &field, draped);
+        QVERIFY(!flat->elevated && flat->onTop);
+        const std::vector<PlacedMarker> flatMarkers = markersOf(*flat);
+        QVERIFY2(markerAt(flatMarkers, j2Top), "On surface: J2 is not on the bed");
+        QVERIFY2(markerAt(flatMarkers, worldAt(*m_frame, kNodes[0], 8.0)),
+                 "On surface: J1 is not on the plane");
+    }
+}
+
+void TestSceneNetwork::picksThroughTheMeshBed()
+{
+    // Datum: the mesh bed hides the network as a terrain does. Over a 30 m bed, tilted 45 degrees,
+    // the pixel of C2's middle on its axis (9 m, under the bed) picks C2 there, hidden, though the
+    // bed under that pixel lies 20 m away; J1's glyph on the bed picks J1, not hidden.
+    const CanvasBoxBed bed(*m_frame, 30.0,
+                           QRectF(kNodes[0].x - 5000.0, kNodes[0].y - 5000.0, 10000.0, 10000.0));
+    HeightField field;
+    field.setMeshBed(&bed);
+    field.setRelief(1.0, 8.0);
+    const auto network = buildNetworkSnapshot(*m_layer, *m_frame, &field);
+    QVERIFY(network->elevated && !network->onTop);
+    const Place middle = {"C2", 0.5 * (kNodes[1].x + kNodes[2].x), kNodes[1].y};
+    SceneCameraModel camera;
+    camera.setFrame(m_frame.get());
+    camera.setViewportSize({400, 300});
+    camera.setMode(Mode::Perspective);
+    camera.lookAt(worldAt(*m_frame, middle, 30.0), 400.0, 0.0, 45.0);
+    const CameraView view = camera.view();
+
+    const Vec3d c2 = worldAt(*m_frame, middle, 9.0);
+    const std::optional<QPointF> c2Pixel = view.pixelAt(c2);
+    QVERIFY(c2Pixel);
+    Vec3d origin;
+    Vec3d direction;
+    view.rayAt(*c2Pixel, origin, direction);
+    const std::optional<Vec3d> ground = field.hit(*m_frame, origin, direction);
+    QVERIFY(ground);
+    QVERIFY2((*ground - c2).length() > 20.0, "the bed under the pixel is the pipe's point");
+    const std::optional<NetworkPick> pipe = pickNetwork(*network, view, *c2Pixel, *m_frame, &field);
+    QVERIFY2(pipe, "nothing picked at C2's pixel");
+    QCOMPARE(network->features[pipe->feature].kind, NetworkFeature::Link);
+    QVERIFY((pipe->world - c2).length() < 0.05);
+    QVERIFY2(pipe->hidden, "C2 is not hidden under the bed");
+
+    const Vec3d j1 = worldAt(*m_frame, kNodes[0], 30.0);
+    const std::optional<QPointF> j1Pixel = view.pixelAt(j1);
+    QVERIFY(j1Pixel);
+    const std::optional<NetworkPick> node =
+        pickNetwork(*network, view, *j1Pixel + QPointF(1.0, 1.0), *m_frame, &field);
+    QVERIFY2(node, "nothing picked at J1's glyph");
+    QCOMPARE(network->features[node->feature].kind, NetworkFeature::Node);
+    QVERIFY(!node->hidden);
 }
 
 void TestSceneNetwork::linksRunAtTheirInverts()

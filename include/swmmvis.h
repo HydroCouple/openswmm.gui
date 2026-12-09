@@ -56,6 +56,7 @@ QT_END_NAMESPACE
 namespace openswmmvis::ui
 {
 class CompactToolbarController;
+class ViewToolbar;
 class MapToolsModel;
 class PlaybackStrip;
 class SelectByLocationDialog;
@@ -1966,6 +1967,7 @@ private:
     QPointer<openswmmvis::ui::TimeOverlay> mActiveTimeOverlay;
     class AnimationController *mAnimationController = nullptr;
     class TerrainToolbar *mTerrainToolbar = nullptr;
+    openswmmvis::ui::ViewToolbar *mViewToolbar = nullptr; // the View tab's bar (owner 2026-12-09)
     class MeshEditingToolbar *mMeshEditingToolbar = nullptr; // Slice §V.VB
 
     // UI redesign P6 — tabbed compact toolbar (strip + per-tab rows).

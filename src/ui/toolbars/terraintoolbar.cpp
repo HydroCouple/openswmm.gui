@@ -19,36 +19,15 @@
 #include "ui/widgets/overlaychrome.h" // overlayFixedFont: the spin box's fixed font (spec section 8)
 
 #include <QAction>
-#include <QColorDialog>
 #include <QComboBox>
 #include <QDoubleSpinBox>
 #include <QGridLayout>
 #include <QHBoxLayout>
 #include <QLabel>
-#include <QPainter>
 #include <QSizePolicy>
 #include <QSlider>
 
 namespace swmmunits = openswmmvis::core::units;
-
-namespace
-{
-
-/*! \brief P4.7 (R23): Surface Color's icon, a rounded swatch of \p color; without one (the 2D
- *  map's background) white, outlined. */
-QIcon surfaceSwatch(const QColor &color)
-{
-    QPixmap pixmap(32, 32);
-    pixmap.fill(Qt::transparent);
-    QPainter painter(&pixmap);
-    painter.setRenderHint(QPainter::Antialiasing);
-    painter.setPen(QPen(QColor(0, 0, 0, 90), 2.0));
-    painter.setBrush(color.isValid() ? color : QColor(Qt::white));
-    painter.drawRoundedRect(QRectF(4, 4, 24, 24), 5, 5);
-    return QIcon(pixmap);
-}
-
-} // namespace
 
 static const int kNoneIndex = 0;
 
@@ -171,14 +150,13 @@ TerrainToolbar::TerrainToolbar(const QString &title, QWidget *parent) : QToolBar
     // groups).
     m_groupProfile = new RibbonGroup(tr("Profile"), this);
 
-    // ── 3D Display group (3D globe viewer P3, design spec section 8) ──────────
-    // Exaggeration, terrain opacity, hillshade and elevation tint of the 3D
-    // terrain. The controls edit the active document's TerrainDisplayModel,
-    // the one the 3D view's terrain popover edits too; disabled until
-    // setDisplayModel() binds one.
-    using openswmmvis::scene::TerrainDisplayModel;
-    m_groupDisplay = new RibbonGroup(tr("3D Display"), this);
-    // Column 1: two inline rows of 34, a 92-wide hint label (12) before each control.
+    // ── Terrain Display group (3D globe viewer P3, design spec section 8; owner 2026-12-09) ──
+    // Opacity, hillshade and elevation tint of the 3D terrain. The controls edit the active
+    // document's TerrainDisplayModel, the one the 3D view's terrain popover and the View tab's
+    // 3D Display group (exaggeration, surface, network, world basemap, surface color) edit too;
+    // disabled until setDisplayModel() binds one.
+    m_groupDisplay = new RibbonGroup(tr("Terrain Display"), this);
+    // Column 1: one inline row of 34, a 92-wide hint label (12) before the control.
     auto *column = new QWidget(this);
     auto *rows = new QGridLayout(column);
     rows->setContentsMargins(0, 0, 0, 0);
@@ -194,20 +172,6 @@ TerrainToolbar::TerrainToolbar(const QString &title, QWidget *parent) : QToolBar
         label->setFixedWidth(92);
         return label;
     };
-    m_exaggerationSpin = new QDoubleSpinBox(column);
-    m_exaggerationSpin->setObjectName(QStringLiteral("terrainDisplayExaggerationSpin"));
-    m_exaggerationSpin->setToolTip(tr("Vertical exaggeration of the 3D terrain."));
-    m_exaggerationSpin->setRange(TerrainDisplayModel::kMinExaggeration,
-                                 TerrainDisplayModel::kMaxExaggeration);
-    m_exaggerationSpin->setDecimals(1);
-    m_exaggerationSpin->setSingleStep(0.5);
-    m_exaggerationSpin->setSuffix(QStringLiteral("×"));
-    m_exaggerationSpin->setKeyboardTracking(false);
-    m_exaggerationSpin->setFont(openswmmvis::ui::overlayFixedFont(12.0));
-    m_exaggerationSpin->setFixedSize(74, 26);
-    rows->addWidget(hintLabel(tr("Exaggeration")), 0, 0);
-    rows->addWidget(m_exaggerationSpin, 0, 1, Qt::AlignLeft | Qt::AlignVCenter);
-
     m_opacitySlider = new QSlider(Qt::Horizontal, column);
     m_opacitySlider->setObjectName(QStringLiteral("terrainDisplayOpacitySlider"));
     m_opacitySlider->setToolTip(tr("Opacity of the 3D terrain surface."));
@@ -218,11 +182,10 @@ TerrainToolbar::TerrainToolbar(const QString &title, QWidget *parent) : QToolBar
     m_opacityValue->setObjectName(QStringLiteral("terrainDisplayOpacityValue"));
     m_opacityValue->setMinimumWidth(
         m_opacityValue->fontMetrics().horizontalAdvance(QStringLiteral("100 %")));
-    rows->addWidget(hintLabel(tr("Terrain opacity")), 1, 0);
-    rows->addWidget(m_opacitySlider, 1, 1, Qt::AlignLeft | Qt::AlignVCenter);
-    rows->addWidget(m_opacityValue, 1, 2, Qt::AlignLeft | Qt::AlignVCenter);
-    for (int row = 0; row < 2; ++row)
-        rows->setRowMinimumHeight(row, openswmmvis::ui::kRibbonStackRowHeight);
+    rows->addWidget(hintLabel(tr("Terrain opacity")), 0, 0);
+    rows->addWidget(m_opacitySlider, 0, 1, Qt::AlignLeft | Qt::AlignVCenter);
+    rows->addWidget(m_opacityValue, 0, 2, Qt::AlignLeft | Qt::AlignVCenter);
+    rows->setRowMinimumHeight(0, openswmmvis::ui::kRibbonStackRowHeight);
     m_groupDisplay->addWidget(column);
 
     m_hillshadeAction = new QAction(
@@ -238,41 +201,11 @@ TerrainToolbar::TerrainToolbar(const QString &title, QWidget *parent) : QToolBar
     m_tintAction->setCheckable(true);
     m_tintAction->setToolTip(tr("Tint the 3D terrain by elevation."));
     m_groupDisplay->addStack({m_hillshadeAction, m_tintAction}); // column 2
-    // P4.7 (R23): the bundled world under the 3D imagery (off by default) and the surface color
-    // shown without it.
-    m_worldAction = new QAction(openswmmvis::ui::IconFactory::icon(QStringLiteral("Globe")),
-                                tr("World Basemap"), this);
-    m_worldAction->setObjectName(QStringLiteral("actionTerrainWorldBasemap"));
-    m_worldAction->setCheckable(true);
-    m_worldAction->setToolTip(tr("Show the bundled world map under the 3D imagery. Off, the "
-                                 "surface color shows where no imagery covers."));
-    m_surfaceAction = new QAction(surfaceSwatch(QColor()), tr("Surface Color"), this);
-    m_surfaceAction->setObjectName(QStringLiteral("actionTerrainSurfaceColor"));
-    m_surfaceAction->setToolTip(tr("Color of the 3D surface where no imagery covers it, without "
-                                   "the world basemap. Until one is chosen, the 2D map's "
-                                   "background."));
-    m_groupDisplay->addStack({m_worldAction, m_surfaceAction}); // column 3
-    // P4.7 (R17): where a terrain puts the network.
-    m_networkCombo = new QComboBox(this);
-    m_networkCombo->setObjectName(QStringLiteral("terrainNetworkPlacementCombo"));
-    m_networkCombo->setToolTip(
-        tr("Where the 3D view draws the network over a terrain: on the surface with the 2D "
-           "symbols, at the model's inverts with what the terrain hides ghosted, or at the "
-           "inverts and seen through the terrain."));
-    m_networkCombo->addItem(tr("On surface"));
-    m_networkCombo->addItem(tr("At inverts"));
-    m_networkCombo->addItem(tr("At inverts, see-through"));
-    m_networkCombo->setFixedHeight(openswmmvis::ui::kRibbonStackRowHeight);
-    m_groupDisplay->addLabeledWidget(tr("Network"), m_networkCombo); // column 4
     // Spec section 8: default fold priority, so the trailing group folds first. Folded, it lists
-    // Hillshade and Elevation Tint; exaggeration and opacity stay in the 3D view's popover.
+    // Hillshade and Elevation Tint; the opacity stays in the 3D view's popover.
     m_groupDisplay->foldToActions();
     m_groupDisplay->setEnabled(false);
 
-    connect(m_exaggerationSpin, &QDoubleSpinBox::valueChanged, this, [this](double value) {
-        if (!m_syncingDisplay && m_displayModel)
-            m_displayModel->setExaggeration(value);
-    });
     connect(m_opacitySlider, &QSlider::valueChanged, this, [this](int value) {
         m_opacityValue->setText(QStringLiteral("%1 %").arg(value));
         if (!m_syncingDisplay && m_displayModel)
@@ -286,24 +219,6 @@ TerrainToolbar::TerrainToolbar(const QString &title, QWidget *parent) : QToolBar
         if (!m_syncingDisplay && m_displayModel)
             m_displayModel->setElevationTint(on);
     });
-    connect(m_networkCombo, &QComboBox::currentIndexChanged, this, [this](int index) {
-        if (!m_syncingDisplay && m_displayModel && index >= 0)
-            m_displayModel->setNetworkPlacement(openswmmvis::scene::NetworkPlacement(index));
-    });
-    connect(m_worldAction, &QAction::toggled, this, [this](bool on) {
-        if (!m_syncingDisplay && m_displayModel)
-            m_displayModel->setWorldBasemap(on);
-    });
-    connect(m_surfaceAction, &QAction::triggered, this, [this] {
-        if (!m_displayModel)
-            return;
-        const QColor current = m_displayModel->surfaceColor();
-        const QColor picked = QColorDialog::getColor(
-            current.isValid() ? current : QColor(Qt::white), this, tr("3D Surface Color"));
-        if (picked.isValid())
-            m_displayModel->setSurfaceColor(picked);
-    });
-
     // Mount the groups; leftover row width pools behind them.
     addWidget(groupTerrain);
     addWidget(groupUnits);
@@ -598,12 +513,8 @@ void TerrainToolbar::syncDisplayFromModel()
     if (!m_displayModel)
         return;
     m_syncingDisplay = true;
-    m_exaggerationSpin->setValue(m_displayModel->exaggeration());
     m_opacitySlider->setValue(qRound(m_displayModel->opacity() * 100.0));
     m_hillshadeAction->setChecked(m_displayModel->hillshade());
     m_tintAction->setChecked(m_displayModel->elevationTint());
-    m_worldAction->setChecked(m_displayModel->worldBasemap());
-    m_networkCombo->setCurrentIndex(int(m_displayModel->networkPlacement()));
-    m_surfaceAction->setIcon(surfaceSwatch(m_displayModel->surfaceColor()));
     m_syncingDisplay = false;
 }

@@ -156,7 +156,7 @@ inline constexpr ActionCatalogEntry kActionCatalog[] = {
      "Model", NoTags},
     {"model.assignRainGages", "actionAssignRainGages", "Model", "", "AssignRainGages", "model",
      "Model", RequiresProject},
-    {"model.simulationOptions", "actionOptions", "Model", "", "Options", "data", "Model", NoTags},
+    {"model.simulationOptions", "actionOptions", "Model", "", "Options", "model", "Model", NoTags},
     {"model.userFlags", "actionUserFlags", "Model", "", "UserFlags", "data", "Model", NoTags},
     {"model.editReactionSystem", "actionEditReactionSystem", "Model", "", "ReactionSystem", "data",
      "Model", NoTags},
@@ -379,9 +379,9 @@ inline constexpr ActionCatalogEntry kActionCatalog[] = {
 
     // ── View / panels (dock toggle actions; objectNames assigned where
     //    the View → Panels menu is built) ────────────────────────────────
-    {"view.styleManager", "actionStyleManager", "View", "", "StyleManager", "home", "Tools",
+    {"view.styleManager", "actionStyleManager", "View", "", "StyleManager", "view", "Tools",
      NoTags},
-    {"view.layerStylingDock", "actionLayerStylingDock", "Panels", "Ctrl+8", "LayerStyling", "home",
+    {"view.layerStylingDock", "actionLayerStylingDock", "Panels", "Ctrl+8", "LayerStyling", "view",
      "View", NoTags},
     {"view.dock.timeSeries", "actionToggleDockTimeSeries", "Panels", "", "DockTimeSeries", "",
      "View/Panels", NoTags},
@@ -446,7 +446,7 @@ inline constexpr ActionCatalogEntry kActionCatalog[] = {
      "View/Panels/Go to Panel", NoTags},
     {"view.focus.terrainProfiles", "actionFocusDockTerrainProfiles", "Panels", "",
      "DockTerrainProfiles", "", "View/Panels/Go to Panel", NoTags},
-    {"view.showWelcome", "actionShowWelcome", "View", "", "Welcome", "home", "Help", NoTags},
+    {"view.showWelcome", "actionShowWelcome", "View", "", "Welcome", "view", "Help", NoTags},
 
     // ── Tools / window / help ───────────────────────────────────────────
     {"tools.plugins", "actionPlugins", "Tools", "", "Plugins", "", "Tools", NoTags},
@@ -458,22 +458,29 @@ inline constexpr ActionCatalogEntry kActionCatalog[] = {
     {"view.mapTools", "actionShowMapTools", "View", "", "", "", "View", NoTags},
     {"view.focusMapTools", "actionFocusMapTools", "View", "F6", "", "", "View", NoTags},
     {"view.playbackControls", "actionShowPlaybackControls", "View", "", "", "", "View", NoTags},
-    // 3D globe viewer (design spec section 9): menu and palette only. The single-key shortcuts act
-    // while the map has the keyboard focus (scene/sceneviewactions.h).
-    {"view.viewControls", "actionShowViewControls", "View", "", "", "", "View", NoTags},
-    {"view3d.perspective", "actionView3DPerspective", "View", "", "", "", "View/3D View", NoTags},
-    {"view3d.ortho", "actionView3DOrtho", "View", "", "", "", "View/3D View", NoTags},
-    {"view3d.plan", "actionView3DPlan", "View", "", "", "", "View/3D View", NoTags},
-    {"view3d.lockPlan", "actionView3DLockPlan", "View", "P", "Lock", "", "View/3D View", NoTags},
-    {"view3d.northUp", "actionView3DNorthUp", "View", "N", "CompassNorth", "", "View/3D View",
+    // 3D globe viewer (design spec section 9): the View tab's 3D View faces (owner 2026-12-09).
+    // The single-key shortcuts act while the map has the keyboard focus (scene/sceneviewactions.h).
+    {"view.viewControls", "actionShowViewControls", "View", "", "ViewControls", "view", "View",
      NoTags},
+    {"view3d.perspective", "actionView3DPerspective", "View", "", "Perspective", "view",
+     "View/3D View", NoTags},
+    {"view3d.ortho", "actionView3DOrtho", "View", "", "Orthographic", "view", "View/3D View",
+     NoTags},
+    {"view3d.plan", "actionView3DPlan", "View", "", "PlanView", "view", "View/3D View", NoTags},
+    {"view3d.lockPlan", "actionView3DLockPlan", "View", "P", "Lock", "view", "View/3D View",
+     NoTags},
+    {"view3d.northUp", "actionView3DNorthUp", "View", "N", "CompassNorth", "view", "View/3D View",
+     NoTags},
+    // Menu and palette only: the two faces above cover it.
     {"view3d.toggleProjection", "actionView3DToggleProjection", "View", "O", "", "", "View/3D View",
      NoTags},
-    // The sun is the application's (every 3D view): the menu, and a Home ▸ Navigate face.
-    {"view3d.lighting", "actionView3DLighting", "View", "", "Lighting", "home", "View/3D View",
+    // The sun is the application's (every 3D view): the menu, and the View tab's Lighting face.
+    {"view3d.lighting", "actionView3DLighting", "View", "", "Lighting", "view", "View/3D View",
      NoTags},
-    {"view.mapRenderer2D", "actionMapRenderer2D", "View", "", "", "", "View/Map Renderer", NoTags},
-    {"view.mapRenderer3D", "actionMapRenderer3D", "View", "", "", "", "View/Map Renderer", NoTags},
+    {"view.mapRenderer2D", "actionMapRenderer2D", "View", "", "Canvas2D", "view",
+     "View/Map Renderer", NoTags},
+    {"view.mapRenderer3D", "actionMapRenderer3D", "View", "", "Scene3D", "view",
+     "View/Map Renderer", NoTags},
     {"help.keyboardShortcuts", "actionKeyboardShortcuts", "Help", "", "KeyboardShortcuts", "",
      "Help", NoTags},
     {"app.help", "actionHelp", "Help", "std:HelpContents", "Help", "", "Help", NoTags},
@@ -482,11 +489,12 @@ inline constexpr ActionCatalogEntry kActionCatalog[] = {
 
 inline constexpr std::size_t kActionCatalogSize = std::size(kActionCatalog);
 
-/// Known compact-toolbar tab ids ("" = menu-only entry). The View tab was
-/// dissolved into Home → Window (process-aware editing plan §4); its id is
-/// gone from the vocabulary so no command can be assigned to it again.
+/// Known compact-toolbar tab ids ("" = menu-only entry). The View tab, dissolved into
+/// Home → Window by the process-aware editing plan (§4), returned on 2026-12-09 (owner) for the
+/// renderer, 3D display, 3D camera, sun and window faces: 1D and 2D results render in 3D with or
+/// without a terrain, so those controls could not stay on the contextual Terrain tab.
 inline constexpr const char *kActionCatalogTabs[] = {
-    "home", "model", "data", "terrain", "mesh2d", "analysis", "features",
+    "home", "view", "model", "data", "terrain", "mesh2d", "analysis", "features",
 };
 
 /// Stable pseudo-tab ID of the right end of the tab strip, visible on every tab.

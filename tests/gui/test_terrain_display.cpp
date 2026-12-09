@@ -8,7 +8,9 @@
  *              layout, the 30 x 16 toggle, the raised fill (light, dark, high contrast); edits
  *              reach the model and the model's changes show; Esc, a press outside and the button
  *              close it.
- *            - The Terrain tab's 3D Display group edits the same model as the popover.
+ *            - The View tab's 3D Display group (exaggeration, surface, network, world basemap,
+ *              surface color; owner 2026-12-09) and the Terrain tab's Terrain Display group
+ *              (opacity, hillshade, elevation tint) edit the same model as the popover.
  *            - The Layers dock tags the active terrain's row "terrain"; the document's model
  *              source follows the active terrain and its vertical unit.
  *            - The display values survive save and reopen; defaults are not written.
@@ -37,6 +39,7 @@
 #include "ui/theme/thememanager.h"
 #include "ui/toolbars/ribbongroup.h"
 #include "ui/toolbars/terraintoolbar.h"
+#include "ui/toolbars/viewtoolbar.h"
 #include "ui/widgets/overlaychrome.h"
 #include "ui/widgets/terrainpopover.h"
 #include "ui/widgets/viewcontrolsoverlay.h"
@@ -52,6 +55,7 @@
 #include <QFile>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QLabel>
 #include <QSettings>
 #include <QSignalSpy>
 #include <QSlider>
@@ -60,6 +64,7 @@
 #include <QTest>
 #include <QTreeView>
 
+#include <algorithm>
 #include <cmath>
 
 using openswmmvis::scene::GlobeView;
@@ -184,7 +189,11 @@ private slots:
     void layersTagAndTheDocumentsSource();
     void displaySurvivesSaveAndReopen();
     void worldBasemapAndSurfaceColor();
+    void meshPlacementChoosesTheMode();
     void networkPlacementChoosesTheMode();
+    void heightSourceAndSurfaceKind();
+    void surfaceComboSetsTheHeightSource();
+    void networkComboStaysLiveOverThePlane();
 };
 
 void TestTerrainDisplay::initTestCase()
@@ -384,14 +393,22 @@ void TestTerrainDisplay::tabGroupAndPopoverShareTheModel()
 {
     TerrainDisplayModel model;
     TerrainToolbar toolbar(QStringLiteral("Terrain"));
-    QVERIFY(toolbar.displayGroup());
-    QVERIFY2(!toolbar.displayGroup()->isEnabled(), "no model, no edits");
+    openswmmvis::ui::ViewToolbar view(QStringLiteral("View"));
+    QVERIFY(toolbar.displayGroup() && view.displayGroup());
+    QVERIFY2(!toolbar.displayGroup()->isEnabled() && !view.displayGroup()->isEnabled(),
+             "no model, no edits");
     toolbar.setDisplayModel(&model);
-    QVERIFY(toolbar.displayGroup()->isEnabled());
+    view.setDisplayModel(&model);
+    QVERIFY(toolbar.displayGroup()->isEnabled() && view.displayGroup()->isEnabled());
+    // Owner 2026-12-09: the exaggeration (and the other settings that apply without a terrain)
+    // sit in the View tab's 3D Display group; the Terrain tab keeps Terrain Display.
+    QCOMPARE(view.displayGroup()->caption(), QStringLiteral("3D Display"));
+    QCOMPARE(toolbar.displayGroup()->caption(), QStringLiteral("Terrain Display"));
     // Spec section 8: a 74 x 26 spin box with the times suffix, a 96-wide slider, two checkable rows.
-    QDoubleSpinBox *spin = toolbar.exaggerationSpin();
+    QDoubleSpinBox *spin = view.exaggerationSpin();
     QSlider *slider = toolbar.opacitySlider();
     QVERIFY(spin && slider && toolbar.hillshadeAction() && toolbar.elevationTintAction());
+    QVERIFY(!toolbar.findChild<QDoubleSpinBox *>(QStringLiteral("terrainDisplayExaggerationSpin")));
     QCOMPARE(spin->size(), QSize(74, 26));
     QCOMPARE(spin->suffix(), QString::fromUtf8("×"));
     QCOMPARE(spin->minimum(), TerrainDisplayModel::kMinExaggeration);
@@ -422,11 +439,12 @@ void TestTerrainDisplay::tabGroupAndPopoverShareTheModel()
     model.setExaggeration(12.0);
     QCOMPARE(spin->value(), 12.0);
 
-    // With a document: the popover and the group edit the same model.
+    // With a document: the popover and both groups edit the same model.
     Harness h;
     QVERIFY(h.open());
     TerrainDisplayModel *document = h.window->terrainDisplay();
     toolbar.setDisplayModel(document);
+    view.setDisplayModel(document);
     QCOMPARE(spin->value(), 1.0);
     ViewControlsOverlay *controls = h.globe->viewControls();
     QTest::mouseClick(controls->terrainButton(), Qt::LeftButton);
@@ -441,12 +459,61 @@ void TestTerrainDisplay::tabGroupAndPopoverShareTheModel()
     toolbar.hillshadeAction()->trigger();
     QVERIFY(!popover->hillshadeToggle()->isChecked());
     toolbar.setDisplayModel(nullptr);
-    QVERIFY(!toolbar.displayGroup()->isEnabled());
+    view.setDisplayModel(nullptr);
+    QVERIFY(!toolbar.displayGroup()->isEnabled() && !view.displayGroup()->isEnabled());
     document->setExaggeration(9.0);
     QCOMPARE(spin->value(), 6.0); // unbound
     // The old model no longer drives the group either.
     model.setExaggeration(20.0);
     QCOMPARE(spin->value(), 6.0);
+}
+
+/*! \brief The View tab's Surface combo is the height source: Automatic, Mesh bed, Reference
+ *  plane, both ways through the model. */
+void TestTerrainDisplay::surfaceComboSetsTheHeightSource()
+{
+    using openswmmvis::scene::HeightSource;
+    TerrainDisplayModel model;
+    openswmmvis::ui::ViewToolbar toolbar(QStringLiteral("View"));
+    toolbar.setDisplayModel(&model);
+    QComboBox *surface = toolbar.surfaceCombo();
+    QVERIFY(surface);
+    QCOMPARE(surface->count(), 3);
+    QCOMPARE(surface->itemText(0), QStringLiteral("Automatic"));
+    QCOMPARE(surface->itemText(1), QStringLiteral("Mesh bed"));
+    QCOMPARE(surface->itemText(2), QStringLiteral("Reference plane"));
+    QCOMPARE(surface->currentIndex(), 0);
+    surface->setCurrentIndex(1);
+    QVERIFY(model.heightSource() == HeightSource::MeshBed);
+    model.setHeightSource(HeightSource::ReferencePlane);
+    QCOMPARE(surface->currentIndex(), 2);
+    model.setHeightSource(HeightSource::Automatic);
+    QCOMPARE(surface->currentIndex(), 0);
+}
+
+/*! \brief Owner 2026-12-09: without a ground (the reference plane) the network stands at its
+ *  inverts whatever the placement says, so the Network combo is disabled until the view reports
+ *  a terrain or a mesh bed. */
+void TestTerrainDisplay::networkComboStaysLiveOverThePlane()
+{
+    // Owner 2026-12-09: the placement is always selectable; Automatic stands the network at its
+    // inverts over the plane and On surface lays it flat there, so no surface kind disables it.
+    using openswmmvis::scene::SurfaceKind;
+    TerrainDisplayModel model;
+    openswmmvis::ui::ViewToolbar toolbar(QStringLiteral("View"));
+    QComboBox *network = toolbar.networkPlacementCombo();
+    QVERIFY(network);
+    toolbar.setDisplayModel(&model);
+    QVERIFY(toolbar.displayGroup()->isEnabled());
+    QVERIFY2(network->isEnabled(), "over the plane the combo must stay live");
+    QVERIFY(network->toolTip().contains(QStringLiteral("reference plane")));
+    for (const SurfaceKind kind :
+         {SurfaceKind::Mesh, SurfaceKind::Terrain, SurfaceKind::Reference}) {
+        model.setSurfaceKind(kind);
+        QVERIFY(network->isEnabled());
+    }
+    toolbar.setDisplayModel(nullptr);
+    QVERIFY(!toolbar.displayGroup()->isEnabled());
 }
 
 void TestTerrainDisplay::layersTagAndTheDocumentsSource()
@@ -513,6 +580,7 @@ void TestTerrainDisplay::displaySurvivesSaveAndReopen()
 {
     const QString oswp = output(QStringLiteral("terrain_display.oswp"));
     const QString plain = output(QStringLiteral("terrain_display_default.oswp"));
+    const QString flat = output(QStringLiteral("terrain_display_surface.oswp"));
     QString error;
     {
         Harness h;
@@ -525,6 +593,8 @@ void TestTerrainDisplay::displaySurvivesSaveAndReopen()
         d.worldBasemap = true;
         d.surfaceColor = QColor(250, 240, 230);
         d.networkPlacement = openswmmvis::scene::NetworkPlacement::AtInvertsSeeThrough;
+        d.heightSource = openswmmvis::scene::HeightSource::MeshBed;
+        d.meshPlacement = openswmmvis::scene::MeshPlacement::AtBed;
         h.window->terrainDisplay()->setDisplay(d);
         QVERIFY2(ProjectSerializer::saveToFile(oswp, h.window, &error), qPrintable(error));
     }
@@ -541,11 +611,65 @@ void TestTerrainDisplay::displaySurvivesSaveAndReopen()
         QVERIFY(d.worldBasemap);
         QCOMPARE(d.surfaceColor, QColor(250, 240, 230));
         QVERIFY(d.networkPlacement == openswmmvis::scene::NetworkPlacement::AtInvertsSeeThrough);
+        QVERIFY(d.heightSource == openswmmvis::scene::HeightSource::MeshBed);
+        QVERIFY(d.meshPlacement == openswmmvis::scene::MeshPlacement::AtBed);
+        // Owner 2026-12-09: a chosen On surface is written; Automatic, the default, is not.
+        TerrainDisplayModel::Display surface;
+        surface.networkPlacement = openswmmvis::scene::NetworkPlacement::OnSurface;
+        h.window->terrainDisplay()->setDisplay(surface);
+        QVERIFY2(ProjectSerializer::saveToFile(flat, h.window, &error), qPrintable(error));
         // Defaults are not written.
         h.window->terrainDisplay()->setDisplay(TerrainDisplayModel::Display{});
         QVERIFY2(ProjectSerializer::saveToFile(plain, h.window, &error), qPrintable(error));
     }
+    const QJsonObject chosen = canvasBlock(flat).value(QStringLiteral("terrainDisplay")).toObject();
+    QCOMPARE(chosen.value(QStringLiteral("networkPlacement")).toString(),
+             QStringLiteral("surface"));
+    QVERIFY(!chosen.contains(QStringLiteral("heightSource")));
+    QVERIFY(!chosen.contains(QStringLiteral("meshPlacement")));
+    QCOMPARE(canvasBlock(oswp)
+                 .value(QStringLiteral("terrainDisplay"))
+                 .toObject()
+                 .value(QStringLiteral("meshPlacement"))
+                 .toString(),
+             QStringLiteral("bed"));
+    {
+        Harness h;
+        QVERIFY(h.open());
+        QVERIFY2(ProjectSerializer::applyFromFile(flat, h.window, &error), qPrintable(error));
+        QVERIFY(h.window->terrainDisplay()->networkPlacement() ==
+                openswmmvis::scene::NetworkPlacement::OnSurface);
+    }
     QVERIFY(!canvasBlock(plain).contains(QStringLiteral("terrainDisplay")));
+}
+
+/*! \brief The height source is a saved display value (one displayChanged); the resolved surface
+ *  kind is the view's report to the model (its own signal, not a display value). */
+void TestTerrainDisplay::heightSourceAndSurfaceKind()
+{
+    using openswmmvis::scene::HeightSource;
+    using openswmmvis::scene::SurfaceKind;
+    TerrainDisplayModel model;
+    QVERIFY(model.heightSource() == HeightSource::Automatic);
+    QVERIFY(model.surfaceKind() == SurfaceKind::Reference);
+    QVERIFY(model.isDefaultDisplay());
+    QSignalSpy display(&model, &TerrainDisplayModel::displayChanged);
+    QSignalSpy kind(&model, &TerrainDisplayModel::surfaceKindChanged);
+    model.setHeightSource(HeightSource::ReferencePlane);
+    QCOMPARE(display.count(), 1);
+    QVERIFY(model.heightSource() == HeightSource::ReferencePlane);
+    QVERIFY(!model.isDefaultDisplay());
+    model.setHeightSource(HeightSource::ReferencePlane);
+    QCOMPARE(display.count(), 1);
+    QCOMPARE(kind.count(), 0);
+    model.setSurfaceKind(SurfaceKind::Mesh);
+    QCOMPARE(kind.count(), 1);
+    QVERIFY(model.surfaceKind() == SurfaceKind::Mesh);
+    model.setSurfaceKind(SurfaceKind::Mesh);
+    QCOMPARE(kind.count(), 1);
+    QCOMPARE(display.count(), 1); // not a display value: the project file never stores it
+    model.setDisplay(TerrainDisplayModel::Display{});
+    QVERIFY(model.surfaceKind() == SurfaceKind::Mesh);
 }
 
 void TestTerrainDisplay::worldBasemapAndSurfaceColor()
@@ -566,8 +690,9 @@ void TestTerrainDisplay::worldBasemapAndSurfaceColor()
     QVERIFY(model.isDefaultDisplay());
     QVERIFY(!model.surfaceColor().isValid());
 
-    // The 3D Display group: World Basemap beside Hillshade, Surface Color picks the color.
-    TerrainToolbar toolbar(QStringLiteral("Terrain"));
+    // The View tab's 3D Display group: World Basemap and Surface Color (Surface Color picks the
+    // color).
+    openswmmvis::ui::ViewToolbar toolbar(QStringLiteral("View"));
     toolbar.setDisplayModel(&model);
     QAction *world = toolbar.worldBasemapAction();
     QAction *surface = toolbar.surfaceColorAction();
@@ -610,11 +735,50 @@ void TestTerrainDisplay::worldBasemapAndSurfaceColor()
     QVERIFY(h.globe->sceneItem()->display().worldBasemap);
 }
 
+void TestTerrainDisplay::meshPlacementChoosesTheMode()
+{
+    // Mesh drape (owner 2026-12-09): the View tab's Mesh combo, beside Network. Automatic, the
+    // default, drapes the mesh on a terrain and stands it at its bed without one.
+    using openswmmvis::scene::MeshPlacement;
+    TerrainDisplayModel model;
+    QVERIFY(model.meshPlacement() == MeshPlacement::Automatic);
+    QSignalSpy display(&model, &TerrainDisplayModel::displayChanged);
+    model.setMeshPlacement(MeshPlacement::AtBed);
+    QCOMPARE(display.count(), 1);
+    model.setMeshPlacement(MeshPlacement::AtBed);
+    QCOMPARE(display.count(), 1);
+    QVERIFY(!model.isDefaultDisplay());
+
+    openswmmvis::ui::ViewToolbar toolbar(QStringLiteral("View"));
+    toolbar.setDisplayModel(&model);
+    QComboBox *mesh = toolbar.meshPlacementCombo();
+    QVERIFY(mesh && mesh->isEnabled());
+    QCOMPARE(mesh->objectName(), QStringLiteral("viewMeshPlacementCombo"));
+    QCOMPARE(mesh->count(), 3);
+    QCOMPARE(mesh->itemText(0), QStringLiteral("Automatic"));
+    QCOMPARE(mesh->itemText(1), QStringLiteral("Draped"));
+    QCOMPARE(mesh->itemText(2), QStringLiteral("At bed elevations"));
+    QVERIFY(mesh->toolTip().contains(QStringLiteral("terrain")));
+    QCOMPARE(mesh->currentIndex(), 2);
+    mesh->setCurrentIndex(1);
+    QVERIFY(model.meshPlacement() == MeshPlacement::Draped);
+    model.setMeshPlacement(MeshPlacement::AtBed);
+    QCOMPARE(mesh->currentIndex(), 2);
+    mesh->setCurrentIndex(0);
+    QVERIFY(model.meshPlacement() == MeshPlacement::Automatic);
+    QVERIFY(model.isDefaultDisplay());
+    // Its label, as every control of the group.
+    const QList<QLabel *> labels = toolbar.displayGroup()->findChildren<QLabel *>();
+    QVERIFY(std::any_of(labels.cbegin(), labels.cend(), [](const QLabel *label) {
+        return label->text() == QStringLiteral("Mesh");
+    }));
+}
+
 void TestTerrainDisplay::networkPlacementChoosesTheMode()
 {
     using openswmmvis::scene::NetworkPlacement;
     TerrainDisplayModel model;
-    QVERIFY(model.networkPlacement() == NetworkPlacement::OnSurface);
+    QVERIFY(model.networkPlacement() == NetworkPlacement::Automatic); // owner 2026-12-09
     QSignalSpy display(&model, &TerrainDisplayModel::displayChanged);
     model.setNetworkPlacement(NetworkPlacement::AtInverts);
     QCOMPARE(display.count(), 1);
@@ -622,19 +786,23 @@ void TestTerrainDisplay::networkPlacementChoosesTheMode()
     QCOMPARE(display.count(), 1);
     QVERIFY(!model.isDefaultDisplay());
 
-    TerrainToolbar toolbar(QStringLiteral("Terrain"));
+    openswmmvis::ui::ViewToolbar toolbar(QStringLiteral("View"));
     toolbar.setDisplayModel(&model);
     QComboBox *network = toolbar.networkPlacementCombo();
-    QVERIFY(network);
-    QCOMPARE(network->count(), 3);
-    QCOMPARE(network->itemText(0), QStringLiteral("On surface"));
-    QCOMPARE(network->itemText(1), QStringLiteral("At inverts"));
-    QCOMPARE(network->itemText(2), QStringLiteral("At inverts, see-through"));
-    QCOMPARE(network->currentIndex(), 1);
-    network->setCurrentIndex(2);
+    QVERIFY(network && network->isEnabled());
+    QCOMPARE(network->count(), 4);
+    QCOMPARE(network->itemText(0), QStringLiteral("Automatic"));
+    QCOMPARE(network->itemText(1), QStringLiteral("On surface"));
+    QCOMPARE(network->itemText(2), QStringLiteral("At inverts"));
+    QCOMPARE(network->itemText(3), QStringLiteral("At inverts, see-through"));
+    QCOMPARE(network->currentIndex(), 2);
+    network->setCurrentIndex(3);
     QVERIFY(model.networkPlacement() == NetworkPlacement::AtInvertsSeeThrough);
     model.setNetworkPlacement(NetworkPlacement::OnSurface);
-    QCOMPARE(network->currentIndex(), 0);
+    QCOMPARE(network->currentIndex(), 1);
+    network->setCurrentIndex(0);
+    QVERIFY(model.networkPlacement() == NetworkPlacement::Automatic);
+    QVERIFY(model.isDefaultDisplay());
 }
 
 QTEST_MAIN(TestTerrainDisplay)

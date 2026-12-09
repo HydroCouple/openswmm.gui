@@ -34,6 +34,12 @@
         <file alias="Globe">images/globe.svg</file>
         <file alias="Lock">images/lock.svg</file>
         <file alias="CompassNorth">images/compass_north.svg</file>
+        <file alias="Perspective">images/perspective.svg</file>
+        <file alias="Orthographic">images/orthographic.svg</file>
+        <file alias="PlanView">images/plan_view.svg</file>
+        <file alias="ViewControls">images/view_controls.svg</file>
+        <file alias="Canvas2D">images/canvas_2d.svg</file>
+        <file alias="Scene3D">images/scene_3d.svg</file>
         <file alias="Layers">images/layers.svg</file>
         <file alias="Ruler">images/ruler.svg</file>
         <file alias="ToggleOff">images/toggle_off.svg</file>

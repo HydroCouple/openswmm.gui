@@ -96,7 +96,11 @@ double niceStep(double value)
 /*! \brief \p e (canvas CRS) in degrees, over its corners; none off the frame or when invalid. */
 std::optional<TileBounds> geodeticBounds(const MapExtent &e, const GeoFrame &frame)
 {
-    if (!e.isValid())
+    // Finite, ordered bounds suffice: a model on one line, or one node, has no area but still a
+    // place for the terrain's probe to sample (R6, the datum); only the null extent has none.
+    if (e.isNull() ||
+        !(std::isfinite(e.xMin()) && std::isfinite(e.yMin()) && std::isfinite(e.xMax()) &&
+          std::isfinite(e.yMax()) && e.xMin() <= e.xMax() && e.yMin() <= e.yMax()))
         return std::nullopt;
     TileBounds b{1.0e9, 1.0e9, -1.0e9, -1.0e9};
     for (const auto [x, y] : {std::pair{e.xMin(), e.yMin()}, std::pair{e.xMax(), e.yMin()},
@@ -1056,6 +1060,7 @@ void GlobeView::syncRelief()
     // syncTerrain); the kind and the datum follow, then the relief.
     m_heightField.setMeshBed(display.heightSource == HeightSource::ReferencePlane ? nullptr
                                                                                   : &m_meshBed);
+    m_heightField.setMeshPlacement(display.meshPlacement); // Mesh drape (owner 2026-12-09)
     syncTerrain();
     syncReference();
     const double base =
@@ -1074,7 +1079,9 @@ void GlobeView::syncReference()
         base = m_terrain->baseHeight(); // the probe's minimum over the model's extent
     } else {
         std::optional<double> datum = m_networkLowest;
-        if (kind == HeightField::SurfaceKind::Mesh)
+        // A shown mesh counts with the Surface set to the reference plane too: it still draws at
+        // its bed, which must not sink under the plane.
+        if (!m_meshBed.isEmpty())
             datum = std::min(datum.value_or(m_meshBed.minBed()), m_meshBed.minBed());
         base = datum.value_or(0.0);
     }

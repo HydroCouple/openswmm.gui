@@ -178,6 +178,8 @@ void TestActionCatalog::tabsAreKnown()
     known.insert(QString::fromLatin1(kActionCatalogStrip));    // tab strip, right end
     known.insert(QString::fromLatin1(kActionCatalogMapTools)); // Map tools core
     known.insert(QString::fromLatin1(kActionCatalogPlayback)); // playback strip
+    QVERIFY2(known.contains(QStringLiteral("view")),
+             "the View tab id is back in the vocabulary (owner 2026-12-09)");
     for (const ActionCatalogEntry &e : kActionCatalog) {
         const QString tab = QString::fromLatin1(e.tab);
         if (tab.isEmpty())

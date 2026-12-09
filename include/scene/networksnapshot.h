@@ -216,15 +216,16 @@ struct NetworkSnapshot {
     double metersPerLength = 1.0;         ///< Meters per project length unit.
     quint64 revision = 0;                 ///< New for every build.
     /*!
-     * \brief Plan D14 with a terrain: the points have the model's elevations (glyphs and outlines
-     *        on the terrain, stems down to the inverts, links at their inverts), so the pass
-     *        depth-tests them and ghosts what the surface hides. False: everything on the surface
-     *        and drawn on top of it.
+     * \brief Plan D14: the points have the model's elevations (glyphs on the ground or on the
+     *        nodes' tops, stems down to the inverts where there is a ground, links at their
+     *        inverts), so the pass depth-tests them and ghosts what the surface hides. False:
+     *        everything on the surface and drawn on top of it.
      */
     bool elevated = false;
     /*!
      * \brief P4.7 (R17): drawn over the surface without a depth test, so nothing is ghosted: the
-     *        flat network, On surface and At inverts, see-through.
+     *        flat network, On surface, At inverts, see-through, and the network over the datum
+     *        plane alone (no terrain, no mesh).
      */
     bool onTop = true;
 
@@ -272,18 +273,25 @@ struct ResultColorsSnapshot {
  * \details Nothing when the layer is hidden. Each kind follows the layer's show toggles and
  *          hidden flags. Link and outline pieces are split in canvas coordinates so none spans
  *          more than kMaxSegmentMeters, so that on the globe they follow the surface. Points PROJ
- *          cannot place are left out with the pieces that touch them. With a terrain on the globe
- *          and an engine (plan D14, P4 sub-plan R1-R4) the snapshot is elevated: glyphs and
- *          outlines on the terrain, a stem from each glyph down to its node's invert, links from
+ *          cannot place are left out with the pieces that touch them. With a height field on the
+ *          globe and an engine (plan D14, P4 sub-plan R1-R4) the snapshot is elevated: glyphs and
+ *          outlines on the surface, a stem from each glyph down to its node's invert, links from
  *          invert plus offset to invert plus offset along their length, the engine's project
  *          lengths in meters and exaggerated as the terrain is. P4.6b (R12): rain gages are glyphs
- *          on the terrain, and each subcatchment's outlet line runs among the outlines. P4.7
- *          (R17): the placement chooses between that and the flat network on the terrain.
+ *          on the surface, and each subcatchment's outlet line runs among the outlines. P4.7
+ *          (R17): the placement chooses between that and the flat network on the terrain. Datum
+ *          (owner 2026-12-09): the ground is the terrain or the 2D mesh's bed
+ *          (HeightField::groundAt); where there is none, over the datum plane, a node's glyph
+ *          stands on its top (its rim, or its invert without a body) with no stem and no ground
+ *          ring; without any ground the network draws on top, at its inverts under Automatic (the
+ *          default) and the invert placements, flat on the plane under On surface.
  * \param layer The model layer; its scene cache must be current (the 2D renderers read the same).
  * \param frame The scene's frame for the canvas CRS.
- * \param heights The terrain (P3); null for the ellipsoid.
- * \param placement Where a terrain puts the network; On surface never elevates it, and see-through
- *        elevates it but draws it on top.
+ * \param heights The displayed surface (P3): terrain, mesh bed or datum plane; null for the
+ *        ellipsoid, flat.
+ * \param placement Where the ground puts the network: Automatic drapes it on a ground and stands
+ *        it at its inverts over the plane alone; On surface never elevates it (flat on the plane
+ *        without a ground); see-through elevates it but draws it on top.
  * \param resultsOnly R34: the network for a results layer shown over the hidden model, as 2D
  *        draws it: built whatever the layer's visibility, every model color transparent, so only
  *        the result colors (ResultColorsSnapshot) show.
@@ -299,6 +307,13 @@ buildNetworkSnapshot(const SWMMModelLayer &layer, const GeoFrame &frame,
                      const HeightField *heights = nullptr,
                      NetworkPlacement placement = NetworkPlacement::AtInverts,
                      bool resultsOnly = false, const SWMMResultsLayer *results = nullptr);
+
+/*!
+ * \brief The lowest node invert of \p layer's model, meters over the datum of its elevations: the
+ *        3D view's reference plane without a terrain (owner 2026-12-09). GUI thread.
+ * \return Nothing without an engine or a node.
+ */
+[[nodiscard]] std::optional<double> lowestNetworkElevation(const SWMMModelLayer &layer);
 
 /*!
  * \brief The selection of \p network's features, read from \p layer's selected flags. GUI thread.

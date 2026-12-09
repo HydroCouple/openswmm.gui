@@ -316,11 +316,15 @@ public:
         }
     }
 
-    /*! \brief Adds a node glyph at canvas position \p p. */
-    void marker(const QPointF &p, quint32 feature, const NetworkMarker &style)
+    /*!
+     * \brief Adds a node glyph at canvas position \p p, \p height over the ellipsoid (none: on the
+     *        surface).
+     */
+    void marker(const QPointF &p, quint32 feature, const NetworkMarker &style,
+                std::optional<double> height = std::nullopt)
     {
         Vec3d position;
-        if (!world(p, std::nullopt, position))
+        if (!world(p, height, position))
             return;
         NetworkChunk &chunk = chunkFor(position);
         NetworkMarker marker = style;
@@ -362,7 +366,10 @@ public:
         chunk.arrows.push_back(arrow);
     }
 
-    /*! \brief The terrain's displayed height under canvas position \p p, meters; 0 without one. */
+    /*!
+     * \brief The surface's displayed height under canvas position \p p, meters: the terrain, the
+     *        mesh bed or the datum plane (HeightField::heightAt); 0 without a field or a globe.
+     */
     [[nodiscard]] double surfaceAt(const QPointF &p) const
     {
         double lon = 0.0;
@@ -370,6 +377,19 @@ public:
         if (m_heights && m_frame.isGlobe() && m_frame.canvasToGeodetic(p.x(), p.y(), lon, lat))
             return m_heights->heightAt(lon, lat);
         return 0.0;
+    }
+
+    /*!
+     * \brief The ground under canvas position \p p where there is one (HeightField::groundAt):
+     *        nothing over the datum plane, so stems and ground rings have nothing to meet there.
+     */
+    [[nodiscard]] std::optional<double> groundAt(const QPointF &p) const
+    {
+        double lon = 0.0;
+        double lat = 0.0;
+        if (m_heights && m_frame.isGlobe() && m_frame.canvasToGeodetic(p.x(), p.y(), lon, lat))
+            return m_heights->groundAt(lon, lat);
+        return std::nullopt;
     }
 
 private:
@@ -411,6 +431,17 @@ private:
     std::map<std::array<long long, 3>, std::size_t> m_chunkOf;
 };
 
+/*! \brief Meters per project length unit of \p layer's model, by its FLOW_UNITS. */
+double metersPerProjectLength(const SWMMModelLayer &layer)
+{
+    const QString flowUnits =
+        layer.getOption(QByteArrayLiteral("FLOW_UNITS"), QStringLiteral("CFS")).toUpper();
+    return (flowUnits == QLatin1String("CMS") || flowUnits == QLatin1String("LPS") ||
+            flowUnits == QLatin1String("MLD"))
+               ? 1.0
+               : core::units::kFtToM;
+}
+
 } // namespace
 
 /*!
@@ -425,6 +456,7 @@ struct NetworkLayerAccess {
                                                               const NetworkSnapshot &network);
     static SubcatchmentFills fills(const SWMMModelLayer &layer, SWMMResultsLayer *results);
     static QString name(const SWMMModelLayer &layer, const NetworkFeature &feature);
+    static std::optional<double> lowestElevation(const SWMMModelLayer &layer);
 };
 
 QString NetworkLayerAccess::name(const SWMMModelLayer &layer, const NetworkFeature &feature)
@@ -470,18 +502,18 @@ NetworkLayerAccess::build(const SWMMModelLayer &layer, const GeoFrame &frame,
 
     // Plan D14: with a terrain the model's elevations. The engine's lengths are project units.
     SWMM_Engine engine = layer.engine();
-    // P4.7 (R17): On surface keeps every point on the terrain (no stems, no tubes); see-through
-    // elevates the network but draws it on top of the terrain.
-    out->elevated = heights && heights->hasTerrain() && frame.isGlobe() && engine &&
-                    placement != NetworkPlacement::OnSurface;
-    out->onTop = !out->elevated || placement == NetworkPlacement::AtInvertsSeeThrough;
-    const QString flowUnits =
-        layer.getOption(QByteArrayLiteral("FLOW_UNITS"), QStringLiteral("CFS")).toUpper();
-    const double metersPerLength =
-        (flowUnits == QLatin1String("CMS") || flowUnits == QLatin1String("LPS") ||
-         flowUnits == QLatin1String("MLD"))
-            ? 1.0
-            : core::units::kFtToM;
+    // P4.7 (R17): On surface keeps every point on the ground (no stems, no tubes); see-through
+    // elevates the network but draws it on top of the ground. Datum (owner, 2026-12-09): the
+    // ground is the terrain or the 2D mesh's bed; Automatic drapes the network on a ground and
+    // stands it at its inverts over the datum plane alone, where On surface lays it flat on the
+    // plane; over the plane everything draws on top: nothing can hide it.
+    const bool ground = heights && heights->hasSurface();
+    if (placement == NetworkPlacement::Automatic)
+        placement = ground ? NetworkPlacement::OnSurface : NetworkPlacement::AtInverts;
+    out->elevated =
+        heights && frame.isGlobe() && engine && placement != NetworkPlacement::OnSurface;
+    out->onTop = !out->elevated || !ground || placement == NetworkPlacement::AtInvertsSeeThrough;
+    const double metersPerLength = metersPerProjectLength(layer);
     out->metersPerLength = metersPerLength;
     // P4.8 (R25): the deepest section that joins each node, meters, for its body's width.
     std::vector<double> joinedDepth(out->elevated ? std::size_t(layer.m_nodes.size()) : 0, 0.0);
@@ -900,22 +932,27 @@ NetworkLayerAccess::build(const SWMMModelLayer &layer, const GeoFrame &frame,
             marker.shape = float(shapeOverride >= 0 ? shapeOverride : int(symbol.markerShape));
             const quint32 feature = accumulator.feature(NetworkFeature::Node, i);
             const QPointF at = canvasOf(points[i]);
-            // R40 (owner 2026-12-09): with a terrain the station is on the node's top, the higher
-            // of its rim (its invert without a body) and the surface; without one, at the glyph.
+            // R40 (owner 2026-12-09): elevated, the station is on the node's top, the higher of
+            // its rim (its invert without a body) and the ground; flat, at the glyph.
             std::optional<double> top;
+            // Datum (owner 2026-12-09): the ground under the node, none over the plane (no terrain
+            // and no mesh there): then the glyph stands on the node's top, with no stem and no
+            // ground ring, since there is no ground to meet.
+            std::optional<double> surface;
             if (out->elevated) {
                 NetworkSegment stem;
                 stem.color = marker.fill;
                 stem.width = float(kStemWidth);
                 stem.selectedColor = packColor(selectionPen.color(), layerOpacity);
                 stem.selectedWidth = float(kSelectedStemWidth);
-                const std::optional<double> surface = accumulator.surfaceAt(at);
+                surface = accumulator.groundAt(at);
                 if (isVirtual || type == 1) {
                     // A virtual junction is a break point in a pipe, not a manhole (the profile
                     // draws none), and an outfall is a spill point (owner, 2026-12-08): no body,
                     // R4's stem from the glyph down to the invert.
-                    accumulator.segment(at, at, feature, stem, false, surface,
-                                        displayedInvert(i, 0.0));
+                    if (surface)
+                        accumulator.segment(at, at, feature, stem, false, surface,
+                                            displayedInvert(i, 0.0));
                     top = displayedInvert(i, 0.0);
                 } else {
                     // P4.8 (R25): a body from the invert to the rim (the profile's manhole), wide
@@ -946,12 +983,13 @@ NetworkLayerAccess::build(const SWMMModelLayer &layer, const GeoFrame &frame,
                                     ? surchargeHead[std::size_t(i)]
                                     : std::numeric_limits<double>::quiet_NaN(),
                                 top);
-            // R39: with a terrain, where the node meets the ground: its type's ground marker (a
-            // ring lying on the terrain in the type's shape, or the glyph) or nothing. The stem and
-            // body above keep the symbol's color.
-            if (out->elevated && !symbol.showGroundMarker)
+            // R39: with a ground, where the node meets it: its type's ground marker (a ring lying
+            // on the ground in the type's shape, or the glyph) or nothing. The stem and body above
+            // keep the symbol's color.
+            const bool onGround = out->elevated && surface.has_value();
+            if (onGround && !symbol.showGroundMarker)
                 continue;
-            if (out->elevated && symbol.groundMarker == SWMMElementSymbol::GroundMarker::Ring) {
+            if (onGround && symbol.groundMarker == SWMMElementSymbol::GroundMarker::Ring) {
                 const double groundOpacity =
                     std::clamp(symbol.groundOpacity, 0.0, 1.0) * kindOpacity * layerOpacity;
                 marker.fill = packColor(symbol.groundFillColor, groundOpacity);
@@ -969,7 +1007,8 @@ NetworkLayerAccess::build(const SWMMModelLayer &layer, const GeoFrame &frame,
                     marker.shape = float(rowMarkerShape(pointRow->shape()));
                 }
             }
-            accumulator.marker(at, feature, marker);
+            // Over the plane the glyph stands on the node's top; elsewhere on the surface.
+            accumulator.marker(at, feature, marker, out->elevated && !surface ? top : std::nullopt);
         }
     }
 
@@ -1073,6 +1112,29 @@ buildNetworkSnapshot(const SWMMModelLayer &layer, const GeoFrame &frame, const H
         (!results->isVisible() || results->opacity() <= 0.0 || results->modelLayer() != &layer))
         results = nullptr;
     return NetworkLayerAccess::build(layer, frame, heights, placement, resultsOnly, results);
+}
+
+std::optional<double> NetworkLayerAccess::lowestElevation(const SWMMModelLayer &layer)
+{
+    SWMM_Engine engine = layer.engine();
+    if (!engine)
+        return std::nullopt;
+    const double metersPerLength = metersPerProjectLength(layer);
+    std::optional<double> lowest;
+    for (int i = 0; i < layer.m_nodes.size(); ++i) {
+        double invert = 0.0;
+        if (swmm_node_get_invert_elev(engine, i, &invert) != SWMM_OK || !std::isfinite(invert))
+            continue;
+        const double meters = invert * metersPerLength;
+        if (!lowest || meters < *lowest)
+            lowest = meters;
+    }
+    return lowest;
+}
+
+std::optional<double> lowestNetworkElevation(const SWMMModelLayer &layer)
+{
+    return NetworkLayerAccess::lowestElevation(layer);
 }
 
 std::shared_ptr<const SelectionSnapshot> buildSelectionSnapshot(const SWMMModelLayer &layer,
@@ -1455,7 +1517,8 @@ bool beyondTheHorizon(const CameraView &view, const Vec3d &world)
 bool behindTheTerrain(const CameraView &view, const GeoFrame &frame, const HeightField &heights,
                       const Vec3d &world)
 {
-    if (!heights.hasTerrain())
+    // Nothing hides behind the datum plane: the network stands on it.
+    if (!heights.hasSurface())
         return false;
     const std::optional<QPointF> at = view.pixelAt(world);
     if (!at)

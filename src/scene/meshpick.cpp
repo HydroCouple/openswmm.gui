@@ -73,11 +73,11 @@ std::optional<MeshPick> pickMeshCell(const SWMM2DResultsLayer &layer, const Came
         return layer.pickCellAt(QPointF(x, -y));
     };
 
-    // The first guess: the terrain under the pixel (the mesh is cut into it and stands near it),
-    // else the surface at the mesh's mean height.
+    // The first guess: the ground under the pixel (the mesh is cut into the terrain and stands
+    // near it, or is the ground itself), else the surface at the mesh's mean height.
     std::optional<Vec3d> point;
     int cell = -1;
-    if (heights && heights->hasTerrain()) {
+    if (heights && heights->hasSurface()) {
         point = heights->hit(frame, origin, direction);
         if (point)
             cell = cellAt(*point);

@@ -234,6 +234,7 @@ private slots:
     void nearSideHidesFarSide();
     void bundledWorldLoads();
     void theSurfaceColorShowsWithoutTheWorld();
+    void thePlaneStandsAtTheBaseHeight();
 };
 
 void TestGlobeRenderer::initTestCase()
@@ -600,6 +601,49 @@ void TestGlobeRenderer::theSurfaceColorShowsWithoutTheWorld()
     ground.save(outputDir() + QStringLiteral("/surface-flat.png"));
     QVERIFY2(colorDistance(ground.pixel(center), surface) <= 3,
              qPrintable(QColor(ground.pixel(center)).name()));
+}
+
+void TestGlobeRenderer::thePlaneStandsAtTheBaseHeight()
+{
+    if (!m_device.rhi)
+        QSKIP("No device with texture arrays.");
+    // Datum (owner 2026-12-09): where no height tile is drawn the surface is the plane at the base
+    // height, relief(mix(base, h, w)), not the ellipsoid. From orbit with the base 600 km up the
+    // disc is 10 % wider: a point at 1.05 of the ellipsoid's screen radius lies on it, while with
+    // the base at 0 it lies beyond the limb.
+    const QColor surface(230, 40, 40);
+    auto cam = camera(Mode::Perspective, -135.0, 15.0, 14200.0e3, 0.0, 0.0, {800, 600});
+    GlobeRenderer::FrameInput input = inputFor(*cam);
+    input.worldBasemap = false;
+    input.surfaceColor = surface;
+    input.hillshade = false;
+    const CameraView view = cam->view();
+    const QPointF center = *view.pixelAt(GeoFrame::ecefFromGeodetic(-135.0, 15.0));
+    const double limbAngle = std::asin(GeoFrame::kSemiMajor / view.eye.length());
+    const double radius = std::tan(limbAngle) * view.pixelsPerUnitAt(1.0);
+    const QPoint probe = (center + QPointF(radius * 1.05, 0.0)).toPoint();
+    QVERIFY(probe.x() < 800);
+
+    GlobeRenderer onTheEllipsoid;
+    const QImage low = drawOffscreen(*m_device.rhi, onTheEllipsoid, input);
+    QVERIFY(!low.isNull());
+    low.save(outputDir() + QStringLiteral("/base-0.png"));
+    input.baseHeight = 600.0e3;
+    GlobeRenderer raised;
+    const QImage high = drawOffscreen(*m_device.rhi, raised, input);
+    QVERIFY(!high.isNull());
+    high.save(outputDir() + QStringLiteral("/base-600km.png"));
+    writeReport(
+        QStringLiteral("base-height"),
+        QJsonObject{{QStringLiteral("discRadiusPx"), radius},
+                    {QStringLiteral("probeAtBase0"), rgb(low.pixel(probe))},
+                    {QStringLiteral("probeAtBase600km"), rgb(high.pixel(probe))},
+                    {QStringLiteral("centerAtBase600km"), rgb(high.pixel(center.toPoint()))}});
+    QVERIFY2(colorDistance(high.pixel(center.toPoint()), surface) <= 6, "the disc's center");
+    QVERIFY2(colorDistance(low.pixel(probe), surface) > 100, "the probe is beyond the limb at 0");
+    QVERIFY2(colorDistance(high.pixel(probe), surface) <= 6,
+             qPrintable(QStringLiteral("the plane 600 km up does not reach the probe: %1")
+                            .arg(QColor(high.pixel(probe)).name())));
 }
 
 QTEST_MAIN(TestGlobeRenderer)

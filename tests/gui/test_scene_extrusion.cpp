@@ -755,6 +755,17 @@ void TestSceneExtrusion::subcatchmentsRiseToTheirValues()
     // Without a terrain: on the surface.
     geometry = buildExtrusionSnapshot(*m_layer, *m_frame, nullptr);
     check(*geometry, 0.0, 0.0);
+
+    // Datum (owner 2026-12-09): over the reference plane (a height field without a terrain or a
+    // mesh) the prism stands on the plane, its lift exaggerated about it like the network.
+    HeightField plane;
+    plane.setRelief(3.0, 10.0);
+    geometry = buildExtrusionSnapshot(*m_layer, *m_frame, &plane);
+    QVERIFY(geometry);
+    check(*geometry, 10.0, 9.0);
+    values = buildExtrusionValues(*m_layer, nullptr, *geometry, *m_frame, &plane);
+    QVERIFY(values->heights[0] > 0.0);
+    QCOMPARE(values->texels[3], float(3.0 * values->heights[0]));
 }
 
 void TestSceneExtrusion::extrusionTakesTheResultAtTheStep()

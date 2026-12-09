@@ -37,11 +37,13 @@
 
 #include "core/preferencesmanager.h"
 #include "layers/gisrasterlayer.h"
+#include "layers/swmm2dmeshlayer.h"
 #include "layers/swmmelementsymboladapter.h"
 #include "layers/swmmmodellayer.h"
 #include "layers/swmmresultslayer.h"
 #include "map/mapcanvas.h"
 #include "map/mapundostack.h"
+#include "map/spatialreferencesystem.h"
 #include "map/tools/maptooladdnode.h"
 #include "map/tools/maptoolpan.h"
 #include "map/tools/maptoolselect.h"
@@ -633,6 +635,12 @@ private slots:
     void resultRowColorsReachTheDrape();
     void zoomInThenSelectInThe3DView();
     void placementRebuildsTheNetwork();
+    void theNetworkStandsOnTheDatumWithoutATerrain();
+    void aLineModelTakesItsDatumFromTheTerrain();
+    void theTerrainTakesOverTheDatum();
+    void theSurfaceComboForcesTheKind();
+    void theMeshBedIsTheSurfaceWithoutATerrain();
+    void aMeshBelowTheInvertsSetsTheDatum();
     void aClickOnThePipeSelectsThePipe();
     void lightingFollowsThePreferences();
     void profilePicksShowInThe3DView();
@@ -1690,6 +1698,274 @@ void TestGlobeNetworkView::placementRebuildsTheNetwork()
     QTRY_VERIFY(h.globe->network() && h.globe->network()->elevated && h.globe->network()->onTop);
 }
 
+namespace
+{
+
+/*! \brief Datum: whether the view's network has a glyph within a centimeter of \p world. */
+bool glyphAt(const GlobeView &globe, const Vec3d &world)
+{
+    const std::shared_ptr<const NetworkSnapshot> network = globe.network();
+    if (!network)
+        return false;
+    for (const NetworkChunk &chunk : network->chunks)
+        for (const NetworkMarker &marker : chunk.markers) {
+            const Vec3d at =
+                chunk.anchor + Vec3d(marker.position[0], marker.position[1], marker.position[2]);
+            if ((at - world).length() <= 0.01)
+                return true;
+        }
+    return false;
+}
+
+/*! \brief Datum: a 40 m quad mesh layer centered on (\p x, \p y) in the model's CRS, its four
+ *         corners at bed \p bed m, added to \p h's canvas. */
+SWMM2DMeshLayer *addQuadMesh(Harness &h, double x, double y, double bed)
+{
+    mesh::MeshResult result;
+    for (const QPointF &corner : {QPointF(x - 20.0, y - 20.0), QPointF(x + 20.0, y - 20.0),
+                                  QPointF(x + 20.0, y + 20.0), QPointF(x - 20.0, y + 20.0)}) {
+        mesh::MeshVertex vertex;
+        vertex.xy = corner;
+        vertex.z = bed;
+        result.vertices.append(vertex);
+    }
+    mesh::MeshTriangle quad;
+    quad.v0 = 0;
+    quad.v1 = 1;
+    quad.v2 = 2;
+    quad.v3 = 3;
+    result.triangles.append(quad);
+    auto *meshLayer = new SWMM2DMeshLayer(std::move(result), QString(), nullptr);
+    meshLayer->setMeshUnitsSI(true);
+    if (h.window->modelLayer()->srs())
+        meshLayer->setSRS(new SpatialReferenceSystem(*h.window->modelLayer()->srs(), meshLayer),
+                          true);
+    h.canvas->addLayer(meshLayer, false);
+    return meshLayer;
+}
+
+/*! \brief Datum: the height over the ellipsoid where the ray through the view's center lands. */
+std::optional<double> centerHeight(const GlobeView &globe)
+{
+    SceneCameraModel *camera = globe.camera();
+    const QPointF center(0.5 * camera->view().viewport.width(),
+                         0.5 * camera->view().viewport.height());
+    const std::optional<Vec3d> hit = camera->worldAt(center);
+    double x = 0.0;
+    double y = 0.0;
+    double height = 0.0;
+    if (!hit || !globe.frame()->worldToCanvas(*hit, x, y, height))
+        return std::nullopt;
+    return height;
+}
+
+} // namespace
+
+void TestGlobeNetworkView::theNetworkStandsOnTheDatumWithoutATerrain()
+{
+    // Datum (owner 2026-12-09): opened without a DEM, the view's surface is the reference plane at
+    // the network's lowest invert (O1's, 8 m): the network stands at its inverts, drawn on top,
+    // whatever the placement; the ray through the view's center meets the plane; J2's glyph is on
+    // its rim (12 m) and O1's on its invert; the exaggeration pivots on the datum.
+    Harness h;
+    QVERIFY(h.open());
+    TerrainDisplayModel *display = h.window->terrainDisplay();
+    QVERIFY(display);
+    QTRY_VERIFY(h.globe->network() && h.globe->network()->elevated && h.globe->network()->onTop);
+    QTRY_COMPARE(display->baseHeight(), 8.0);
+    QCOMPARE(display->surfaceKind(), HeightField::SurfaceKind::Reference);
+    QCOMPARE(h.globe->heightField().kind(), HeightField::SurfaceKind::Reference);
+    QCOMPARE(h.globe->heightField().baseHeight(), 8.0);
+    const GeoFrame &frame = *h.globe->frame();
+    SceneCameraModel *camera = h.globe->camera();
+    Vec3d target;
+    QVERIFY(frame.canvasToWorld(kC2X, kC2Y, 8.0, target));
+    camera->setMode(SceneCameraModel::Mode::Perspective);
+    camera->lookAt(target, 400.0, 0.0, 45.0);
+    const std::optional<double> ground = centerHeight(*h.globe);
+    QVERIFY(ground);
+    QVERIFY2(std::abs(*ground - 8.0) < 0.01, qPrintable(QStringLiteral("%1 m").arg(*ground)));
+
+    Vec3d j2Rim;
+    Vec3d o1;
+    QVERIFY(frame.canvasToWorld(kJ2X, kC2Y, 12.0, j2Rim));
+    QVERIFY(frame.canvasToWorld(kO1X, kC2Y, 8.0, o1));
+    QTRY_VERIFY2(glyphAt(*h.globe, j2Rim), "J2's glyph is not on its rim");
+    QVERIFY2(glyphAt(*h.globe, o1), "O1's glyph is not on its invert");
+
+    // Exaggeration 3 about the datum: J2's rim (12 m) at 8 + 4 * 3 = 20 m; the datum stays.
+    display->setExaggeration(3.0);
+    Vec3d j2Tall;
+    QVERIFY(frame.canvasToWorld(kJ2X, kC2Y, 20.0, j2Tall));
+    QTRY_VERIFY2(glyphAt(*h.globe, j2Tall), "J2's glyph did not rise with the exaggeration");
+    QCOMPARE(display->baseHeight(), 8.0);
+    display->setExaggeration(1.0);
+    QTRY_VERIFY(glyphAt(*h.globe, j2Rim));
+
+    // At inverts over the plane alone (On surface is the default, proved above): still at the
+    // inverts, on top.
+    const quint64 before = h.globe->network()->revision;
+    display->setNetworkPlacement(NetworkPlacement::AtInverts);
+    QTRY_VERIFY(h.globe->network() && h.globe->network()->revision != before);
+    QVERIFY(h.globe->network()->elevated && h.globe->network()->onTop);
+    QVERIFY(glyphAt(*h.globe, j2Rim));
+
+    // On surface, chosen: flat on the plane as 2D draws it (Automatic, the default, stood it up).
+    const quint64 upright = h.globe->network()->revision;
+    display->setNetworkPlacement(NetworkPlacement::OnSurface);
+    QTRY_VERIFY(h.globe->network() && h.globe->network()->revision != upright);
+    QVERIFY(!h.globe->network()->elevated && h.globe->network()->onTop);
+    Vec3d j2Flat;
+    QVERIFY(frame.canvasToWorld(kJ2X, kC2Y, 8.0, j2Flat));
+    QVERIFY2(glyphAt(*h.globe, j2Flat), "On surface: J2's glyph is not on the plane");
+}
+
+void TestGlobeNetworkView::aLineModelTakesItsDatumFromTheTerrain()
+{
+    // Datum: a model whose nodes all lie on one line has an extent without area. The terrain's
+    // probe still samples the DEM along it, so the datum is the DEM's minimum there (R6), never a
+    // zero that would drop the plane, the apron and the undraped mesh to sea level.
+    Harness h;
+    QVERIFY(h.open(fixture(QStringLiteral("scene_network_line.inp"))));
+    TerrainDisplayModel *display = h.window->terrainDisplay();
+    QVERIFY(display);
+    QTRY_COMPARE(display->baseHeight(), 8.0); // O1's invert: the plane before any terrain
+    const QString dem =
+        writeGround(QStringLiteral("ground_line_3857.tif"), [](double, double) { return kGround; });
+    QVERIFY(!dem.isEmpty());
+    auto *ground = new GISRasterLayer(dem, h.ws);
+    ground->setName(QStringLiteral("Ground"));
+    h.canvas->addLayer(ground, false);
+    h.window->setActiveTerrain(ground, false);
+    QTRY_VERIFY_WITH_TIMEOUT(h.globe->terrain()->probe().ok, 10000);
+    QTRY_COMPARE(display->baseHeight(), kGround);
+    QCOMPARE(display->surfaceKind(), HeightField::SurfaceKind::Terrain);
+}
+
+void TestGlobeNetworkView::theTerrainTakesOverTheDatum()
+{
+    // Datum: a terrain makes its minimum the datum and the ground; dropped, the plane returns at
+    // the lowest invert.
+    Harness h;
+    QVERIFY(h.open());
+    TerrainDisplayModel *display = h.window->terrainDisplay();
+    QTRY_COMPARE(display->baseHeight(), 8.0);
+    const QString dem =
+        writeGround(QStringLiteral("ground_3857.tif"), [](double, double) { return kGround; });
+    QVERIFY(!dem.isEmpty());
+    QVERIFY2(h.loadTerrain(dem, 0.0, 45.0), "the DEM never reached the 3D view");
+    QTRY_COMPARE(display->surfaceKind(), HeightField::SurfaceKind::Terrain);
+    QTRY_COMPARE(display->baseHeight(), kGround);
+    QTRY_VERIFY(h.globe->network() && h.globe->network()->elevated && !h.globe->network()->onTop);
+    const std::optional<double> ground = centerHeight(*h.globe);
+    QVERIFY(ground && std::abs(*ground - kGround) < 0.5);
+
+    display->setSource(TerrainSource{});
+    QTRY_COMPARE(display->surfaceKind(), HeightField::SurfaceKind::Reference);
+    QTRY_COMPARE(display->baseHeight(), 8.0);
+    QTRY_VERIFY(h.globe->network() && h.globe->network()->elevated && h.globe->network()->onTop);
+    const std::optional<double> plane = centerHeight(*h.globe);
+    QVERIFY2(plane && std::abs(*plane - 8.0) < 0.01,
+             qPrintable(QStringLiteral("%1 m").arg(plane.value_or(-1.0))));
+}
+
+void TestGlobeNetworkView::theSurfaceComboForcesTheKind()
+{
+    // Datum: the View tab's Surface combo. "Reference plane" leaves the terrain out (the plane at
+    // the lowest invert, the network on top); "Automatic" brings it back.
+    Harness h;
+    QVERIFY(h.open());
+    TerrainDisplayModel *display = h.window->terrainDisplay();
+    const QString dem =
+        writeGround(QStringLiteral("ground_3857.tif"), [](double, double) { return kGround; });
+    QVERIFY(!dem.isEmpty());
+    QVERIFY2(h.loadTerrain(dem, 0.0, 45.0), "the DEM never reached the 3D view");
+    QTRY_COMPARE(display->surfaceKind(), HeightField::SurfaceKind::Terrain);
+    QTRY_COMPARE(display->baseHeight(), kGround);
+
+    display->setHeightSource(HeightSource::ReferencePlane);
+    QTRY_COMPARE(display->surfaceKind(), HeightField::SurfaceKind::Reference);
+    QTRY_COMPARE(display->baseHeight(), 8.0);
+    QTRY_VERIFY(h.globe->network() && h.globe->network()->elevated && h.globe->network()->onTop);
+    QVERIFY(!h.globe->heightField().hasTerrain());
+
+    display->setHeightSource(HeightSource::Automatic);
+    QTRY_COMPARE_WITH_TIMEOUT(display->surfaceKind(), HeightField::SurfaceKind::Terrain, 15000);
+    QTRY_COMPARE(display->baseHeight(), kGround);
+    QTRY_VERIFY(h.globe->network() && h.globe->network()->elevated && !h.globe->network()->onTop);
+}
+
+void TestGlobeNetworkView::theMeshBedIsTheSurfaceWithoutATerrain()
+{
+    // Datum: without a terrain a shown 2D mesh's bed is the ground. One 40 m quad about J2 with a
+    // 15 m bed: the kind is Mesh, the datum the lowest of the bed and the inverts (8 m), the
+    // surface over J2 the bed and over a point outside the mesh the plane; J2's glyph stands on the
+    // bed. Hidden, the mesh is no ground and the plane returns.
+    Harness h;
+    QVERIFY(h.open());
+    TerrainDisplayModel *display = h.window->terrainDisplay();
+    QTRY_COMPARE(display->baseHeight(), 8.0);
+    display->setNetworkPlacement(NetworkPlacement::AtInverts);
+
+    SWMM2DMeshLayer *meshLayer = addQuadMesh(h, kJ2X, kC2Y, 15.0);
+    QTRY_COMPARE(display->surfaceKind(), HeightField::SurfaceKind::Mesh);
+    QCOMPARE(display->baseHeight(), 8.0);
+    QTRY_VERIFY(h.globe->network() && h.globe->network()->elevated && !h.globe->network()->onTop);
+
+    const GeoFrame &frame = *h.globe->frame();
+    const HeightField &field = h.globe->heightField();
+    double lon = 0.0;
+    double lat = 0.0;
+    QVERIFY(frame.canvasToGeodetic(kJ2X, kC2Y, lon, lat));
+    QVERIFY2(std::abs(field.heightAt(lon, lat) - 15.0) < 1.0e-6,
+             qPrintable(QStringLiteral("%1 m over J2").arg(field.heightAt(lon, lat))));
+    QVERIFY(frame.canvasToGeodetic(kFreeX, kFreeY, lon, lat));
+    QCOMPARE(field.heightAt(lon, lat), 8.0);
+    QVERIFY(!field.groundAt(lon, lat));
+    Vec3d j2OnBed;
+    QVERIFY(frame.canvasToWorld(kJ2X, kC2Y, 15.0, j2OnBed));
+    QTRY_VERIFY2(glyphAt(*h.globe, j2OnBed), "J2's glyph is not on the bed");
+
+    meshLayer->setVisible(false);
+    QTRY_COMPARE(display->surfaceKind(), HeightField::SurfaceKind::Reference);
+    QTRY_COMPARE(display->baseHeight(), 8.0);
+    Vec3d j2Rim;
+    QVERIFY(frame.canvasToWorld(kJ2X, kC2Y, 12.0, j2Rim));
+    QTRY_VERIFY2(glyphAt(*h.globe, j2Rim), "J2's glyph is not back on its rim");
+}
+
+void TestGlobeNetworkView::aMeshBelowTheInvertsSetsTheDatum()
+{
+    // Datum (owner 2026-12-09): the lowest of the mesh bed and the inverts. A quad with a 3 m bed,
+    // under the lowest invert (O1, 8 m), takes the datum to 3 m. With the Surface set to the
+    // reference plane the bed is no ground (the plane is the surface over the mesh too), but the
+    // mesh still draws at its bed, so the plane stays at 3 m, under it.
+    Harness h;
+    QVERIFY(h.open());
+    TerrainDisplayModel *display = h.window->terrainDisplay();
+    QTRY_COMPARE(display->baseHeight(), 8.0);
+    QVERIFY(addQuadMesh(h, kFreeX, kFreeY, 3.0));
+    QTRY_COMPARE(display->surfaceKind(), HeightField::SurfaceKind::Mesh);
+    QTRY_COMPARE(display->baseHeight(), 3.0);
+
+    const GeoFrame &frame = *h.globe->frame();
+    const HeightField &field = h.globe->heightField();
+    double lon = 0.0;
+    double lat = 0.0;
+    QVERIFY(frame.canvasToGeodetic(kFreeX, kFreeY, lon, lat));
+    QVERIFY2(field.groundAt(lon, lat), "the bed is not the ground over the mesh");
+
+    display->setHeightSource(HeightSource::ReferencePlane);
+    QTRY_COMPARE(display->surfaceKind(), HeightField::SurfaceKind::Reference);
+    QTRY_COMPARE(display->baseHeight(), 3.0);
+    QVERIFY2(!field.groundAt(lon, lat), "the bed is still the ground over the mesh");
+    QCOMPARE(field.heightAt(lon, lat), 3.0);
+
+    display->setHeightSource(HeightSource::Automatic);
+    QTRY_COMPARE(display->surfaceKind(), HeightField::SurfaceKind::Mesh);
+    QTRY_VERIFY(field.groundAt(lon, lat));
+}
+
 void TestGlobeNetworkView::aClickOnThePipeSelectsThePipe()
 {
     // Owner 2026-12-08 (Bellinge, At inverts): link selection "invariably selects nodes
@@ -1777,13 +2053,15 @@ void TestGlobeNetworkView::profilePicksShowInThe3DView()
     QVERIFY(h.open());
     const GeoFrame &frame = *h.globe->frame();
     SceneCameraModel *camera = h.globe->camera();
+    // Datum: without a DEM the network stands at its inverts on the plane at 8 m (O1's invert);
+    // J2's glyph is on its rim, 12 m.
     Vec3d target;
-    QVERIFY(frame.canvasToWorld(kC2X, kC2Y, 0.0, target));
+    QVERIFY(frame.canvasToWorld(kC2X, kC2Y, 8.0, target));
     camera->setMode(SceneCameraModel::Mode::Perspective);
     camera->lookAt(target, 400.0, 0.0, 80.0);
     QVERIFY2(!camera->worldAt(QPointF(1.0, 1.0)), "the view's top-left corner is not sky");
     Vec3d j2;
-    QVERIFY(frame.canvasToWorld(kJ2X, kC2Y, 0.0, j2));
+    QVERIFY(frame.canvasToWorld(kJ2X, kC2Y, 12.0, j2));
     const std::optional<QPointF> at = camera->view().pixelAt(j2);
     QVERIFY(at);
     const QPoint pixel(int(std::lround(at->x())), int(std::lround(at->y())));

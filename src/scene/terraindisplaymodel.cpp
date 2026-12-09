@@ -87,6 +87,28 @@ void TerrainDisplayModel::setNetworkPlacement(NetworkPlacement placement)
     setDisplay(d);
 }
 
+void TerrainDisplayModel::setHeightSource(HeightSource source)
+{
+    Display d = m_display;
+    d.heightSource = source;
+    setDisplay(d);
+}
+
+void TerrainDisplayModel::setMeshPlacement(MeshPlacement placement)
+{
+    Display d = m_display;
+    d.meshPlacement = placement;
+    setDisplay(d);
+}
+
+void TerrainDisplayModel::setSurfaceKind(SurfaceKind kind)
+{
+    if (kind == m_surfaceKind)
+        return;
+    m_surfaceKind = kind;
+    emit surfaceKindChanged();
+}
+
 void TerrainDisplayModel::setDisplay(const Display &display)
 {
     const Display d = clamped(display);

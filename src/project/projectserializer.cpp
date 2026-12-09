@@ -135,8 +135,8 @@ const QString kLayerOrder = QStringLiteral("layerOrder");
 const QString kMapRenderer = QStringLiteral("renderer");
 const QString kCamera = QStringLiteral("camera");
 // 3D globe viewer (P3, R9): the terrain display (exaggeration, opacity, hillshade, elevationTint;
-// P4.7 R23: worldBasemap, surfaceColor; R17: networkPlacement) when it is not the default; inside
-// the canvas block and purely additive.
+// P4.7 R23: worldBasemap, surfaceColor; R17: networkPlacement; heightSource when forced) when it
+// is not the default; inside the canvas block and purely additive.
 const QString kTerrainDisplay = QStringLiteral("terrainDisplay");
 const QString kResultLayers = QStringLiteral("resultLayers");
 // Slice S6.1 (RENDERING_OUTPUT_SUBLAYERS_PLAN.md) — companion to kResultLayers.
@@ -1770,14 +1770,26 @@ bool ProjectSerializer::writeRootJson(const QString &oswpPath,
             terrainObj[QStringLiteral("worldBasemap")] = d.worldBasemap;
             if (d.surfaceColor.isValid())
                 terrainObj[QStringLiteral("surfaceColor")] = d.surfaceColor.name(QColor::HexRgb);
-            // R17: where a terrain puts the network.
+            // R17: where the ground puts the network (Automatic, the default, is not written).
             using openswmmvis::scene::NetworkPlacement;
-            terrainObj[QStringLiteral("networkPlacement")] =
-                d.networkPlacement == NetworkPlacement::AtInverts
-                    ? QStringLiteral("inverts")
-                    : (d.networkPlacement == NetworkPlacement::AtInvertsSeeThrough
-                           ? QStringLiteral("seeThrough")
-                           : QStringLiteral("surface"));
+            if (d.networkPlacement == NetworkPlacement::OnSurface)
+                terrainObj[QStringLiteral("networkPlacement")] = QStringLiteral("surface");
+            else if (d.networkPlacement == NetworkPlacement::AtInverts)
+                terrainObj[QStringLiteral("networkPlacement")] = QStringLiteral("inverts");
+            else if (d.networkPlacement == NetworkPlacement::AtInvertsSeeThrough)
+                terrainObj[QStringLiteral("networkPlacement")] = QStringLiteral("seeThrough");
+            // Where the ground comes from when it is forced (Automatic is the default).
+            using openswmmvis::scene::HeightSource;
+            if (d.heightSource == HeightSource::MeshBed)
+                terrainObj[QStringLiteral("heightSource")] = QStringLiteral("mesh");
+            else if (d.heightSource == HeightSource::ReferencePlane)
+                terrainObj[QStringLiteral("heightSource")] = QStringLiteral("reference");
+            // Mesh drape: where the 2D mesh goes when it is chosen (Automatic is the default).
+            using openswmmvis::scene::MeshPlacement;
+            if (d.meshPlacement == MeshPlacement::Draped)
+                terrainObj[QStringLiteral("meshPlacement")] = QStringLiteral("draped");
+            else if (d.meshPlacement == MeshPlacement::AtBed)
+                terrainObj[QStringLiteral("meshPlacement")] = QStringLiteral("bed");
             canvasObj[kTerrainDisplay] = terrainObj;
         }
         if (!canvasObj.isEmpty())
@@ -2128,10 +2140,24 @@ bool ProjectSerializer::applyFromFile(const QString &oswpPath, SWMMVisProjectWin
             using openswmmvis::scene::NetworkPlacement;
             const QString placement =
                 terrainObj.value(QStringLiteral("networkPlacement")).toString();
-            if (placement == QLatin1String("inverts"))
+            if (placement == QLatin1String("surface"))
+                d.networkPlacement = NetworkPlacement::OnSurface;
+            else if (placement == QLatin1String("inverts"))
                 d.networkPlacement = NetworkPlacement::AtInverts;
             else if (placement == QLatin1String("seeThrough"))
                 d.networkPlacement = NetworkPlacement::AtInvertsSeeThrough;
+            using openswmmvis::scene::HeightSource;
+            const QString source = terrainObj.value(QStringLiteral("heightSource")).toString();
+            if (source == QLatin1String("mesh"))
+                d.heightSource = HeightSource::MeshBed;
+            else if (source == QLatin1String("reference"))
+                d.heightSource = HeightSource::ReferencePlane;
+            using openswmmvis::scene::MeshPlacement;
+            const QString mesh = terrainObj.value(QStringLiteral("meshPlacement")).toString();
+            if (mesh == QLatin1String("draped"))
+                d.meshPlacement = MeshPlacement::Draped;
+            else if (mesh == QLatin1String("bed"))
+                d.meshPlacement = MeshPlacement::AtBed;
             terrain->setDisplay(d);
         }
     }

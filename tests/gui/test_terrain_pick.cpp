@@ -100,6 +100,73 @@ private:
     int m_made = 0;
 };
 
+/*! \brief One tile of a constant height at kZoom with the apron weight \p weight everywhere. */
+class WeightedHeights : public HeightTileProvider
+{
+public:
+    WeightedHeights(float height, float weight) : m_height(height), m_weight(weight) {}
+    std::shared_ptr<const HeightTile> heightTile(const TileId &tile, bool) override
+    {
+        if (tile.z != kZoom)
+            return nullptr;
+        auto t = std::make_shared<HeightTile>();
+        t->texels.assign(size_t(HeightTile::kSize * HeightTile::kSize * HeightTile::kChannels),
+                         0.0f);
+        for (int k = 0; k < HeightTile::kSize * HeightTile::kSize; ++k) {
+            t->texels[size_t(k * HeightTile::kChannels)] = m_height;
+            t->texels[size_t(k * HeightTile::kChannels + 1)] = m_weight;
+        }
+        t->minHeight = t->maxHeight = m_height;
+        t->anyValid = true;
+        return t;
+    }
+    int maxDataZoom() const override { return kZoom; }
+    double maxCachedHeight() const override { return m_height; }
+    quint64 revision() const override { return 1; }
+
+private:
+    float m_height;
+    float m_weight;
+};
+
+/*! \brief A 2D mesh bed: a plateau of \p bed meters inside a lon/lat box, nothing outside. */
+class PlateauBed : public MeshBedProvider
+{
+public:
+    PlateauBed(double bed, double west, double east, double south, double north)
+        : m_bed(bed), m_west(west), m_east(east), m_south(south), m_north(north)
+    {
+    }
+    std::optional<double> bedAt(double lonDeg, double latDeg) const override
+    {
+        if (lonDeg < m_west || lonDeg > m_east || latDeg < m_south || latDeg > m_north)
+            return std::nullopt;
+        return m_bed;
+    }
+    double minBed() const override { return m_bed; }
+    double maxBed() const override { return m_bed; }
+    double cellMeters() const override { return 10.0; }
+
+private:
+    double m_bed;
+    double m_west;
+    double m_east;
+    double m_south;
+    double m_north;
+};
+
+/*! \brief A ray from \p height meters over \p lon, \p lat straight down the ellipsoid normal. */
+struct DownRay {
+    Vec3d origin;
+    Vec3d direction;
+    DownRay(double lon, double lat, double height)
+        : origin(GeoFrame::ecefFromGeodetic(lon, lat, height))
+    {
+        const Vec3d below = GeoFrame::ecefFromGeodetic(lon, lat, 0.0);
+        direction = (below - origin) * (1.0 / (below - origin).length());
+    }
+};
+
 double distance(const QPointF &a, const QPointF &b)
 {
     return std::hypot(a.x() - b.x(), a.y() - b.y());
@@ -145,6 +212,10 @@ private slots:
     void initTestCase();
     void cleanupTestCase();
     void fieldReadsTheDeepestTile();
+    void referencePlaneWithoutATerrain();
+    void meshBedIsTheSurface();
+    void terrainFeathersToTheBase();
+    void meshPlacementPutsTheMeshOnTheGround();
     void rayMeetsTheTerrain_data();
     void rayMeetsTheTerrain();
     void pivotStaysUnderTheCursorOnASlope();
@@ -194,6 +265,116 @@ void TestTerrainPick::fieldReadsTheDeepestTile()
     QCOMPARE(field.maxHeight(), 200.0 + (3300.0 - 200.0) * 3.0);
     field.setRelief(1.0, 0.0);
     QCOMPARE(field.maxHeight(), 3300.0);
+}
+
+/*! \brief Without a terrain or a mesh the surface is the datum plane: heightAt(), maxHeight() and
+ *  hit() all meet the base height, not the ellipsoid. */
+void TestTerrainPick::referencePlaneWithoutATerrain()
+{
+    HeightField field;
+    QCOMPARE(field.kind(), HeightField::SurfaceKind::Reference);
+    QVERIFY(!field.hasSurface());
+    field.setRelief(2.0, 50.0);
+    QCOMPARE(field.heightAt(10.5, 50.5), 50.0);
+    QVERIFY2(!field.groundAt(10.5, 50.5), "the plane is no ground");
+    QCOMPARE(field.maxHeight(), 50.0);
+    const DownRay ray(10.5, 50.5, 1000.0);
+    const auto hit = field.hit(*m_globe, ray.origin, ray.direction);
+    QVERIFY(hit);
+    const GeoPoint g = GeoFrame::geodeticFromEcef(*hit);
+    QVERIFY2(std::abs(g.height - 50.0) < 0.01, qPrintable(QStringLiteral("%1 m").arg(g.height)));
+    QVERIFY(std::abs(g.lon - 10.5) < 1.0e-6 && std::abs(g.lat - 50.5) < 1.0e-6);
+    // Raised by "above", like the terrain.
+    const auto over = field.hit(*m_globe, ray.origin, ray.direction, 5.0);
+    QVERIFY(over);
+    QVERIFY(std::abs(GeoFrame::geodeticFromEcef(*over).height - 55.0) < 0.01);
+}
+
+/*! \brief Without a terrain, a 2D mesh's bed is the surface: exaggerated about the datum inside
+ *  the mesh, the datum outside it; a terrain wins over the mesh. */
+void TestTerrainPick::meshBedIsTheSurface()
+{
+    const PlateauBed bed(120.0, 10.49, 10.51, 50.49, 50.51);
+    HeightField field;
+    field.setMeshBed(&bed);
+    QCOMPARE(field.kind(), HeightField::SurfaceKind::Mesh);
+    QVERIFY(field.hasSurface());
+    QVERIFY(!field.hasTerrain());
+    field.setRelief(3.0, 100.0);
+    QCOMPARE(field.heightAt(10.5, 50.5), 160.0); // 100 + (120 - 100) * 3
+    QCOMPARE(field.heightAt(10.6, 50.5), 100.0); // outside the mesh: the datum
+    QCOMPARE(field.groundAt(10.5, 50.5), std::optional<double>(160.0));
+    QVERIFY2(!field.groundAt(10.6, 50.5), "outside the mesh there is no ground");
+    QCOMPARE(field.maxHeight(), 160.0);
+    const DownRay inside(10.5, 50.5, 1000.0);
+    const auto onBed = field.hit(*m_globe, inside.origin, inside.direction);
+    QVERIFY(onBed);
+    QVERIFY2(std::abs(GeoFrame::geodeticFromEcef(*onBed).height - 160.0) < 0.01,
+             qPrintable(QStringLiteral("%1 m").arg(GeoFrame::geodeticFromEcef(*onBed).height)));
+    const DownRay outside(10.6, 50.5, 1000.0);
+    const auto onPlane = field.hit(*m_globe, outside.origin, outside.direction);
+    QVERIFY(onPlane);
+    QVERIFY2(std::abs(GeoFrame::geodeticFromEcef(*onPlane).height - 100.0) < 0.01,
+             qPrintable(QStringLiteral("%1 m").arg(GeoFrame::geodeticFromEcef(*onPlane).height)));
+
+    AnalyticHeights heights;
+    field.setProvider(&heights);
+    QCOMPARE(field.kind(), HeightField::SurfaceKind::Terrain);
+    QVERIFY(std::abs(field.heightAt(10.5, 50.5) - (100.0 + (surface(10.5, 50.5) - 100.0) * 3.0)) <
+            0.5);
+    field.setMeshBed(nullptr);
+    QCOMPARE(field.kind(), HeightField::SurfaceKind::Terrain);
+    field.setProvider(nullptr);
+    QCOMPARE(field.kind(), HeightField::SurfaceKind::Reference);
+}
+
+/*! \brief Where the terrain's apron thins, the surface feathers to the datum, not to the
+ *  ellipsoid: base + weight * (height - base) * exaggeration. */
+void TestTerrainPick::terrainFeathersToTheBase()
+{
+    WeightedHeights heights(300.0f, 0.5f);
+    HeightField field;
+    field.setProvider(&heights);
+    field.setRelief(2.0, 100.0);
+    QCOMPARE(field.kind(), HeightField::SurfaceKind::Terrain);
+    QVERIFY(std::abs(field.heightAt(10.5, 50.5) - 300.0) < 1.0e-6); // 100 + 0.5 * 200 * 2
+    // A terrain whose tiles are not cached yet: the datum, not the ellipsoid.
+    struct NoTiles : HeightTileProvider {
+        std::shared_ptr<const HeightTile> heightTile(const TileId &, bool) override
+        {
+            return nullptr;
+        }
+        int maxDataZoom() const override { return kZoom; }
+        double maxCachedHeight() const override { return 0.0; }
+        quint64 revision() const override { return 1; }
+    } none;
+    HeightField empty;
+    empty.setProvider(&none);
+    empty.setRelief(2.0, 100.0);
+    QCOMPARE(empty.kind(), HeightField::SurfaceKind::Terrain);
+    QCOMPARE(empty.heightAt(10.5, 50.5), 100.0);
+    QCOMPARE(empty.maxHeight(), 100.0);
+}
+
+/*! \brief Mesh drape (owner 2026-12-09): whether the mesh and what lies on it take the ground's
+ *  height (meshOnGround) or their bed. Automatic: on a terrain, at the bed without one (a mesh bed
+ *  alone is no terrain); Draped: always; At bed: never. */
+void TestTerrainPick::meshPlacementPutsTheMeshOnTheGround()
+{
+    HeightField field;
+    QVERIFY(field.meshPlacement() == MeshPlacement::Automatic);
+    QVERIFY2(!field.meshOnGround(), "Automatic without a terrain: at the bed");
+    const PlateauBed bed(120.0, 10.49, 10.51, 50.49, 50.51);
+    field.setMeshBed(&bed);
+    QVERIFY2(!field.meshOnGround(), "a mesh bed is no terrain");
+    field.setMeshPlacement(MeshPlacement::Draped);
+    QVERIFY2(field.meshOnGround(), "Draped without a terrain: on the plane");
+    AnalyticHeights heights;
+    field.setProvider(&heights);
+    field.setMeshPlacement(MeshPlacement::Automatic);
+    QVERIFY2(field.meshOnGround(), "Automatic on a terrain: draped");
+    field.setMeshPlacement(MeshPlacement::AtBed);
+    QVERIFY2(!field.meshOnGround(), "At bed on a terrain: at the bed");
 }
 
 void TestTerrainPick::rayMeetsTheTerrain_data()

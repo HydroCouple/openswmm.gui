@@ -40,10 +40,32 @@ bool HeightField::hasTerrain() const
     return m_provider && m_provider->maxDataZoom() >= 0;
 }
 
+HeightField::SurfaceKind HeightField::kind() const
+{
+    if (hasTerrain())
+        return SurfaceKind::Terrain;
+    if (m_meshBed && m_meshBed->minBed() <= m_meshBed->maxBed())
+        return SurfaceKind::Mesh;
+    return SurfaceKind::Reference;
+}
+
 double HeightField::heightAt(double lonDeg, double latDeg) const
 {
-    if (!hasTerrain())
-        return 0.0;
+    return groundAt(lonDeg, latDeg).value_or(m_baseHeight);
+}
+
+std::optional<double> HeightField::groundAt(double lonDeg, double latDeg) const
+{
+    switch (kind()) {
+    case SurfaceKind::Reference:
+        return std::nullopt;
+    case SurfaceKind::Mesh: {
+        const std::optional<double> bed = m_meshBed->bedAt(lonDeg, latDeg);
+        return bed ? std::optional<double>(relief(*bed)) : std::nullopt;
+    }
+    case SurfaceKind::Terrain:
+        break;
+    }
     const double y = mercatorY(std::clamp(latDeg, -89.9, 89.9));
     for (int z = std::min(m_provider->maxDataZoom(), TilePyramid::kMaxZoom); z >= 0; --z) {
         const TileId id = TilePyramid::tileAt(lonDeg, latDeg, z);
@@ -51,7 +73,7 @@ double HeightField::heightAt(double lonDeg, double latDeg) const
         if (!tile)
             continue;
         if (!tile->anyValid)
-            return 0.0;
+            return std::nullopt;
         // Bilinear between the texels, u east and v south as the vertex shader places them.
         const TileBounds b = TilePyramid::bounds(id);
         const double yNorth = mercatorY(b.north);
@@ -70,21 +92,29 @@ double HeightField::heightAt(double lonDeg, double latDeg) const
         };
         const double h = lerp([&](int i, int j) { return double(tile->height(i, j)); });
         const double w = lerp([&](int i, int j) { return double(tile->weight(i, j)); });
-        return w * (m_baseHeight + (h - m_baseHeight) * m_exaggeration);
+        // Feathered to the base, as globe_tile.vert places the tiles.
+        return m_baseHeight + w * (h - m_baseHeight) * m_exaggeration;
     }
-    return 0.0;
+    return std::nullopt;
 }
 
 double HeightField::maxHeight() const
 {
-    if (!hasTerrain())
-        return 0.0;
-    const double top = m_provider->maxCachedHeight();
-    return std::max(0.0, m_baseHeight + (top - m_baseHeight) * m_exaggeration);
+    switch (kind()) {
+    case SurfaceKind::Reference:
+        return m_baseHeight;
+    case SurfaceKind::Mesh:
+        return std::max(m_baseHeight, relief(m_meshBed->maxBed()));
+    case SurfaceKind::Terrain:
+        break;
+    }
+    return std::max(m_baseHeight, relief(m_provider->maxCachedHeight()));
 }
 
 double HeightField::cellMeters(double latDeg) const
 {
+    if (kind() == SurfaceKind::Mesh)
+        return std::max(m_meshBed->cellMeters(), 0.5);
     const int z = hasTerrain() ? std::min(m_provider->maxDataZoom(), TilePyramid::kMaxZoom) : 0;
     return 2.0 * kPi * GeoFrame::kSemiMajor * std::cos(std::clamp(latDeg, -89.9, 89.9) * kDegree) /
            double(TilePyramid::tilesAcross(z)) / double(HeightTile::kSize - 1);
@@ -93,8 +123,10 @@ double HeightField::cellMeters(double latDeg) const
 std::optional<Vec3d> HeightField::hit(const GeoFrame &frame, const Vec3d &origin,
                                       const Vec3d &direction, double above) const
 {
-    if (!hasTerrain() || !frame.isGlobe())
+    if (!frame.isGlobe())
         return frame.intersectSurface(origin, direction, above);
+    if (kind() == SurfaceKind::Reference)
+        return frame.intersectSurface(origin, direction, m_baseHeight + above);
     const double top = maxHeight() + above;
     // Start where the ray enters the shell under the highest point, or at the eye inside it.
     Vec3d p;

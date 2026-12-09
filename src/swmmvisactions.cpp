@@ -43,6 +43,7 @@
 #include "ui/toolbars/ribboncompactor.h"
 #include "ui/toolbars/ribbongroup.h"
 #include "ui/toolbars/terraintoolbar.h"
+#include "ui/toolbars/viewtoolbar.h"
 #include "ui/theme/chromestyle.h"
 #include "ui/widgets/commandpalette.h"
 #include "ui/widgets/commandpalettelauncher.h"
@@ -415,11 +416,19 @@ void SWMMVis::initializeCompactToolbar()
      * `names`: action object names resolved synchronously (may be empty when the group only
      * holds stacks). Returns: new Qt-owned group; shares original action identities.
      */
-    const auto addGroup = [this, &resolve](QToolBar *bar, const QString &caption,
-                                           std::initializer_list<const char *> names) {
-        auto *group = new RibbonGroup(caption, this);
+    /**
+     * @brief Give a group large faces for the named actions (a bar's own group, like the View
+     * bar's, is filled this way). Argument `group`: required borrowed group. Argument `names`:
+     * action object names resolved synchronously; a name that resolves to nothing adds no face.
+     */
+    const auto fill = [&resolve](RibbonGroup *group, std::initializer_list<const char *> names) {
         for (QAction *act : resolve(names))
             group->addAction(act);
+    };
+    const auto addGroup = [this, &fill](QToolBar *bar, const QString &caption,
+                                        std::initializer_list<const char *> names) {
+        auto *group = new RibbonGroup(caption, this);
+        fill(group, names);
         bar->addWidget(group);
         return group;
     };
@@ -475,6 +484,11 @@ void SWMMVis::initializeCompactToolbar()
         {"actionLayerStylingDock", QT_TR_NOOP("Layer Styling")},
         {"actionStyleManager", QT_TR_NOOP("Styles")},
         {"actionShowWelcome", QT_TR_NOOP("Welcome")},
+        // View — large faces and stacked rows (owner 2026-12-09)
+        {"actionMapRenderer2D", QT_TR_NOOP("2D\nCanvas")},
+        {"actionMapRenderer3D", QT_TR_NOOP("3D\nScene")},
+        {"actionShowViewControls", QT_TR_NOOP("View\nControls")},
+        {"actionView3DLockPlan", QT_TR_NOOP("Lock Plan")},
         // Model — large faces
         {"actionEditExisting", QT_TR_NOOP("Edit\nNetwork")},
         // Every Climate member opens the one Climatology dialog (on its own
@@ -586,11 +600,8 @@ void SWMMVis::initializeCompactToolbar()
     mToolBarHome->setObjectName(QStringLiteral("toolBarHome"));
     addStacks(addGroup(mToolBarHome, tr("Project"), {"actionNew", "actionOpen", "actionSave"}),
               {{"actionSaveAs", "actionExportMap"}, {"actionCopy"}});
-    // Lighting is the 3D sun (every 3D view, so not a Terrain control): it opens the view's sun
-    // popover and is enabled while the active document shows the 3D scene.
     addGroup(mToolBarHome, tr("Navigate"),
-             {"actionZoomIn", "actionZoomOut", "actionZoomToSelection", "actionMeasure",
-              "actionView3DLighting"});
+             {"actionZoomIn", "actionZoomOut", "actionZoomToSelection", "actionMeasure"});
     // Select by Location and Search keep large faces; the three one-click commands share
     // stacks so the group fits the Home row at common widths.
     {
@@ -616,19 +627,32 @@ void SWMMVis::initializeCompactToolbar()
                           {"actionToggleDockSimulationStatus"}});
         group->setFoldPriority(RibbonFoldPriority::Never);
     }
+
+    // ── View (owner 2026-12-09): the renderer, the 3D display settings that apply with or
+    //    without a terrain (1D and 2D results render in 3D on their own), the 3D camera, the sun
+    //    and the window faces. Terrain-only controls stay on the contextual Terrain tab. The bar
+    //    owns its groups; the commands are the menu's actions, so their enabling follows the
+    //    document (SceneViewActions::refresh).
+    mViewToolbar = new openswmmvis::ui::ViewToolbar(tr("View"), this);
+    fill(mViewToolbar->rendererGroup(), {"actionMapRenderer2D", "actionMapRenderer3D"});
+    fill(mViewToolbar->view3DGroup(),
+         {"actionView3DPerspective", "actionView3DOrtho", "actionView3DPlan"});
+    addStacks(mViewToolbar->view3DGroup(),
+              {{"actionView3DLockPlan", "actionView3DNorthUp"}, {"actionShowViewControls"}});
+    // Lighting is the 3D sun (every 3D view, so not a Terrain control): it opens the view's sun
+    // popover and is enabled while the active document shows the 3D scene.
+    fill(mViewToolbar->lightingGroup(), {"actionView3DLighting"});
     {
         // Every dock toggle stays one click away behind the same View →
         // Panels menu (the former View tab repeated all sixteen as faces).
-        auto *group = addGroup(mToolBarHome, tr("Window"), {});
+        auto *group = mViewToolbar->windowGroup();
         auto *panels =
             new QAction(IconFactory::icon(QStringLiteral("PanelLeft")), tr("Panels"), this);
         panels->setObjectName(QStringLiteral("actionPanelsMenu"));
         panels->setToolTip(tr("Show or hide a panel — the same list as View → Panels"));
         panels->setMenu(findChild<QMenu *>(QStringLiteral("menuViewPanels")));
         group->addAction(panels)->setPopupMode(QToolButton::InstantPopup);
-        addStacks(group,
-                  {{"actionLayerStylingDock", "actionStyleManager"}, {"actionShowWelcome"}});
-        group->setFoldPriority(RibbonFoldPriority::Early);
+        addStacks(group, {{"actionLayerStylingDock", "actionStyleManager"}, {"actionShowWelcome"}});
     }
 
     // ── Model: network authoring, catchment and climate.
@@ -661,6 +685,9 @@ void SWMMVis::initializeCompactToolbar()
     // Generate Mesh lives here, not on the contextual Mesh 2D tab: it is how
     // a project gets its first mesh, before that tab can appear.
     addGroup(mToolBarModel, tr("2D Mesh"), {"actionGenerateMesh"});
+    // Simulation Options edits the model's [OPTIONS], so it sits with the model it configures
+    // (owner 2026-12-09), not with the Data tab's setup commands.
+    addGroup(mToolBarModel, tr("Simulation"), {"actionOptions"});
 
     // ── Data (D2-B): data objects, process definitions and project setup, moved from Model so
     //    both tabs keep every label open at 1440 px.
@@ -681,7 +708,7 @@ void SWMMVis::initializeCompactToolbar()
         ui->actionAddText->setToolTip(
             tr("Manage text layers, generate labels and edit text on the map"));
     }
-    addStacks(addGroup(mToolBarData, tr("Setup"), {"actionOptions", "actionImportFeatureLayer"}),
+    addStacks(addGroup(mToolBarData, tr("Setup"), {"actionImportFeatureLayer"}),
               {{"actionUserFlags", "actionSetProjectCRS"}, {"actionAddText"}});
 
     // Features — editable, GeoPackage-backed layers the user draws
@@ -740,6 +767,9 @@ void SWMMVis::initializeCompactToolbar()
     mCompactToolbar = new CompactToolbarController(this);
     mCompactToolbar->setContextualTabIcon(openswmmvis::ui::contextualTabFlagIcon());
     mCompactToolbar->addTab(QStringLiteral("home"), tr("Home"), {mToolBarHome});
+    // View has no canvas modes, so the map tool wheel shows only its core there (as on Home).
+    mCompactToolbar->addTab(QStringLiteral("view"), tr("View"),
+                            QList<QToolBar *>{static_cast<QToolBar *>(mViewToolbar)});
     mCompactToolbar->addTab(QStringLiteral("model"), tr("Model"), {mToolBarModel});
     // Data has no canvas modes, so the map tool wheel shows only its core there (as on Home).
     mCompactToolbar->addTab(QStringLiteral("data"), tr("Data"), {mToolBarData});
@@ -836,8 +866,9 @@ void SWMMVis::initializeCompactToolbar()
     // (promotions only past the 32 px dead band). The Mesh 2D bar's
     // process groups that are hidden are left out of the solve.
     for (QToolBar *bar :
-         {mToolBarHome, mToolBarModel, mToolBarData, static_cast<QToolBar *>(mTerrainToolbar),
-          static_cast<QToolBar *>(mMeshEditingToolbar), mToolBarAnalysis, mToolBarFeatures}) {
+         {mToolBarHome, static_cast<QToolBar *>(mViewToolbar), mToolBarModel, mToolBarData,
+          static_cast<QToolBar *>(mTerrainToolbar), static_cast<QToolBar *>(mMeshEditingToolbar),
+          mToolBarAnalysis, mToolBarFeatures}) {
         const auto groups = bar->findChildren<RibbonGroup *>(Qt::FindDirectChildrenOnly);
         if (!groups.isEmpty())
             new openswmmvis::ui::RibbonCompactor(bar, groups);

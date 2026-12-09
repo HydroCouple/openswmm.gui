@@ -140,8 +140,9 @@ std::shared_ptr<const ExtrusionSnapshot> ExtrusionLayerAccess::build(const SWMMM
     if (out->outlineColor.isValid())
         out->outlineColor.setAlphaF(out->outlineColor.alphaF() * opacity);
 
-    // The ground under a canvas point, displayed meters (0 without a terrain).
-    const bool terrain = heights && heights->hasTerrain() && frame.isGlobe();
+    // The ground under a canvas point, displayed meters: the terrain, the mesh bed or the datum
+    // plane (0 without a height field, or flat).
+    const bool terrain = heights && frame.isGlobe();
     const auto groundAt = [&](const QPointF &canvas) {
         double lon = 0.0;
         double lat = 0.0;
@@ -351,15 +352,14 @@ ExtrusionLayerAccess::values(const SWMMModelLayer &layer, SWMMResultsLayer *resu
     out->high = hi;
 
     // The heights, meters, then the lifts in world units: exaggerated as the network's elevations
-    // with a terrain on the globe; canvas units on the flat frame.
+    // with a height field on the globe; canvas units on the flat frame.
     OpenSWMM::Render::SizeChannel channel;
     channel.transform = static_cast<OpenSWMM::Render::SizeChannel::Transform>(
         std::clamp(symbol.extrusionTransform, 0, 2));
     channel.zeroBased = !symbol.extrusionFixedRange; // proportional over the values' span
     const double minMeters = symbol.extrusionMinMeters;
     const double maxMeters = std::max(minMeters, symbol.extrusionMaxMeters);
-    const double exaggeration =
-        heights && heights->hasTerrain() && frame.isGlobe() ? heights->exaggeration() : 1.0;
+    const double exaggeration = heights && frame.isGlobe() ? heights->exaggeration() : 1.0;
     const double metersPerUnit = frame.isGlobe() ? 1.0 : std::max(frame.metersPerUnit(), 1e-12);
     // An empty span (every value 0, or a fixed range of one value) stands at the minimum, not at
     // SizeChannel::position's middle.

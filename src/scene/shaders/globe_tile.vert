@@ -108,9 +108,11 @@ void main()
     vec3 n;
     terrain = vec3(sunBrightness(), 0.0, 0.0);
     if (frame.viewport.w < 0.5) {
-        // P3: the relief, exaggerated about the base height, feathered by the apron weight.
+        // P3: the relief, exaggerated about the base height, feathered by the apron weight to the
+        // base: where there is no height (no terrain, no tile yet, weight 0) the surface is the
+        // datum plane the model rests on, never the bare ellipsoid (HeightField::heightAt agrees).
         vec4 hw = heightAt(tile.height.xy + grid.xy * tile.height.z, int(tile.height.w + 0.5));
-        height += hw.y * (frame.relief.y + (hw.x - frame.relief.y) * frame.relief.x);
+        height += frame.relief.y + hw.y * (hw.x - frame.relief.y) * frame.relief.x;
         terrain = vec3(hillshadeOf(hw), hw.x, hw.y);
     }
     if (frame.viewport.w > 0.5) {

@@ -301,6 +301,7 @@
 #include "ui/dialogs/infilassigntoselectiondialog.h"
 #include "animation/animationcontroller.h"
 #include "ui/toolbars/terraintoolbar.h"
+#include "ui/toolbars/viewtoolbar.h"
 #include "ui/toolbars/compacttoolbarcontroller.h"
 #include "ui/toolbars/mesheditingtoolbar.h"
 #include "ui/toolbars/ribbongroup.h"
@@ -8079,6 +8080,7 @@ void SWMMVis::onActiveSubWindowChanged(QMdiSubWindow *window)
         if (mTerrainToolbar) {
             mTerrainToolbar->rebindCanvas(nullptr);
             mTerrainToolbar->setDisplayModel(nullptr);
+            mViewToolbar->setDisplayModel(nullptr);
         }
         if (mMeshEditingToolbar) {
             mMeshEditingToolbar->rebindSelectionManager(nullptr);
@@ -8682,6 +8684,7 @@ void SWMMVis::onActiveSubWindowChanged(QMdiSubWindow *window)
         }
         // The 3D Display group edits this document's terrain display (P3).
         mTerrainToolbar->setDisplayModel(pw->terrainDisplay());
+        mViewToolbar->setDisplayModel(pw->terrainDisplay());
 
         QObject::disconnect(mTerrainToolbar, &TerrainToolbar::activeTerrainChanged, this, nullptr);
         QObject::disconnect(mTerrainToolbar, &TerrainToolbar::nodeOffsetChanged, this, nullptr);

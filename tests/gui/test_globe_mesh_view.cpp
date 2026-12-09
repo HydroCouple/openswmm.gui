@@ -1703,11 +1703,14 @@ void TestGlobeMeshView::aTileUnderTheMeshReplacesIt()
         return std::abs(lowest - ground) <= 0.05 && std::abs(highest - ground) <= 0.05;
     };
     // The terrain is known and no tile of it is cached yet: the mesh follows the displayed
-    // surface, the ellipsoid (D1). Only a tile stored from now on can lift it.
-    QVERIFY2(QTest::qWaitFor([&] { return standsAt(0.0); }, 5000),
-             qPrintable(QStringLiteral("before any tile the mesh stands from %1 to %2 m, not at 0")
+    // surface, now the datum plane at the DEM's minimum (D1 + datum, owner 2026-12-09),
+    // kGround for a flat raster; the tile stored from now on keeps it there.
+    QVERIFY2(QTest::qWaitFor([&] { return standsAt(kGround); }, 5000),
+             qPrintable(QStringLiteral("before any tile the mesh stands from %1 to %2 m, not at "
+                                       "the datum %3 m")
                             .arg(lowest, 0, 'f', 3)
-                            .arg(highest, 0, 'f', 3)));
+                            .arg(highest, 0, 'f', 3)
+                            .arg(kGround)));
     const int zoom = terrain->maxDataZoom();
     QVERIFY(zoom >= 0);
     QSet<TileId> tiles;

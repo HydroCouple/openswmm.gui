@@ -4,8 +4,8 @@
  *            section 9).
  * @details   View ▸ 3D View ▸ Perspective · Orthographic · Plan · Lock Plan View · North Up ·
  *            Toggle Perspective / Orthographic · Sun and Lighting, View ▸ View Controls and
- *            View ▸ Map Renderer ▸ 2D Canvas · 3D Scene. Sun and Lighting (also the Home
- *            ribbon's Lighting face) opens the view controls' sun popover, which edits the
+ *            View ▸ Map Renderer ▸ 2D Canvas · 3D Scene. Sun and Lighting (also the View
+ *            tab's Lighting face) opens the view controls' sun popover, which edits the
  *            application's lighting preferences. The 3D View commands act on the active
  *            document's camera through its navigation controller, and are enabled only while that
  *            document shows the 3D scene. Their single-key shortcuts (P, O, N) work only while the

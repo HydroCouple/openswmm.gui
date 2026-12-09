@@ -36,12 +36,14 @@
 #include "ui/toolbars/compacttoolbarcontroller.h"
 #include "ui/toolbars/ribbongroup.h"
 #include "ui/toolbars/terraintoolbar.h"
+#include "ui/toolbars/viewtoolbar.h"
 #include "ui/widgets/planlockchip.h"
 #include "ui/widgets/terrainpopover.h"
 #include "ui/widgets/viewcontrolsoverlay.h"
 #include "ui/widgets/viewreadout.h"
 
 #include <QAbstractButton>
+#include <QComboBox>
 #include <QDir>
 #include <QDoubleSpinBox>
 #include <QGuiApplication>
@@ -344,8 +346,6 @@ private slots:
         QTRY_VERIFY(group->isVisible());
         QList<QPair<QString, QWidget *>> extras;
         extras.append(qMakePair(QStringLiteral("display_group"), static_cast<QWidget *>(group)));
-        extras.append(qMakePair(QStringLiteral("exaggeration_spin"),
-                                static_cast<QWidget *>(toolbar->exaggerationSpin())));
         extras.append(qMakePair(QStringLiteral("opacity_slider"),
                                 static_cast<QWidget *>(toolbar->opacitySlider())));
         extras.append(
@@ -355,6 +355,20 @@ private slots:
             QStringLiteral("elevation_tint"),
             static_cast<QWidget *>(group->buttonForAction(toolbar->elevationTintAction()))));
         capture(theme, QStringLiteral("terrain_tab"), extras);
+        // Owner 2026-12-09: the exaggeration and the other 3D display settings sit on the View
+        // tab, with or without a terrain.
+        tabs->setCurrentTab(QStringLiteral("view"));
+        auto *view = m_win->findChild<openswmmvis::ui::ViewToolbar *>();
+        QVERIFY(view && view->displayGroup());
+        QTRY_VERIFY(view->displayGroup()->isVisible());
+        QList<QPair<QString, QWidget *>> viewExtras;
+        viewExtras.append(qMakePair(QStringLiteral("display_group"),
+                                    static_cast<QWidget *>(view->displayGroup())));
+        viewExtras.append(qMakePair(QStringLiteral("exaggeration_spin"),
+                                    static_cast<QWidget *>(view->exaggerationSpin())));
+        viewExtras.append(qMakePair(QStringLiteral("surface_combo"),
+                                    static_cast<QWidget *>(view->surfaceCombo())));
+        capture(theme, QStringLiteral("view_tab"), viewExtras);
         tabs->setCurrentTab(previous);
         display->setDisplay(TerrainDisplayModel::Display{});
     }
