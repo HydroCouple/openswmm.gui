@@ -448,6 +448,15 @@ private slots:
      * project on disk also writes, and only then.
      */
     void saveAsWarnsOnSharedNamedOutputs();
+    /**
+     * @brief Register the .inp and .gpkg targets for an edited inline mesh with infiltration.
+     */
+    void saveAsKeepsOrReportsMeshInfiltration_data();
+    /**
+     * @brief Verify Save As of an edited inline mesh carrying infiltration writes the rows to
+     * an .inp, and saves a GeoPackage with a warning that the rows were left out.
+     */
+    void saveAsKeepsOrReportsMeshInfiltration();
 
 private:
     /*! Fresh project folder + loaded window for one test. Each test gets its
@@ -1345,6 +1354,53 @@ void TestMeshImport::saveAsWarnsOnSharedNamedOutputs()
              qPrintable(error));
     const QStringList shared = window->lastSaveWarnings().filter(QStringLiteral("model.hsf"));
     QCOMPARE(shared.size(), warns ? 1 : 0);
+}
+
+void TestMeshImport::saveAsKeepsOrReportsMeshInfiltration_data()
+{
+    QTest::addColumn<QString>("suffix");
+    QTest::newRow("inp") << QStringLiteral("inp");
+    QTest::newRow("gpkg") << QStringLiteral("gpkg");
+}
+
+void TestMeshImport::saveAsKeepsOrReportsMeshInfiltration()
+{
+    QFETCH(QString, suffix);
+    const QString scenario = QStringLiteral("saveas_mesh_infiltration_%1")
+                                 .arg(QString::fromLatin1(QTest::currentDataTag()));
+    QScopedPointer<SWMMVisProjectWindow> window(openProject(scenario, meshFixturePath()));
+    QVERIFY(window);
+    const auto original = mesh::InpMeshReader::read(window->modelLayer()->modelFilePath());
+    QVERIFY2(original.hasMesh, qPrintable(original.errorMsg));
+    auto *layer = new SWMM2DMeshLayer(original.mesh, original.sourcePath);
+    layer->setActiveMesh(true);
+    layer->setMeshUnitsSI(true);
+    window->canvas()->addLayer(layer, false);
+    window->attachMeshLayer(layer, true);
+    mesh::InfilRow constant;
+    constant.method = mesh::InfilMethod::Constant;
+    constant.p[0] = 0.5;
+    QVERIFY(layer->applyMeshInfilDefault(QStringLiteral("*"), constant));
+    layer->markMeshEdited();
+
+    const QString originalModel = window->modelLayer()->modelFilePath();
+    const QByteArray originalBytes = readBytes(originalModel);
+    const QString target =
+        QFileInfo(originalModel).absoluteDir().filePath(QStringLiteral("flood.") + suffix);
+    QString error;
+    QVERIFY2(window->saveAs(target, &error), qPrintable(error));
+    QCOMPARE(readBytes(originalModel), originalBytes);
+    const QStringList left = window->lastSaveWarnings().filter(QStringLiteral("[2D_INFILTRATION"));
+    if (suffix == QLatin1String("inp")) {
+        QVERIFY(left.isEmpty());
+        const auto saved = mesh::InpMeshReader::read(target);
+        QVERIFY2(saved.hasMesh, qPrintable(saved.errorMsg));
+        QCOMPARE(saved.mesh.infilDefaults.size(), 1);
+        QCOMPARE(saved.mesh.infilDefaults.first().tag, QStringLiteral("*"));
+    } else {
+        QVERIFY(readBytes(target).startsWith("SQLite format 3"));
+        QCOMPARE(left.size(), 1);
+    }
 }
 
 QTEST_MAIN(TestMeshImport)

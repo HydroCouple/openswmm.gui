@@ -2500,7 +2500,11 @@ bool SWMMVisProjectWindow::saveAs(const QString &newPath, QString *errorOut, boo
             const mesh::MeshResult &lm = meshLayer->mesh();
             const bool carriesInfil = !lm.infilDefaults.isEmpty() || !lm.infilOverrides.isEmpty() ||
                                       lm.infilOptions.infilStep > 0.0;
+            // The patch edits .inp text; a writer plugin's file is not one.
             if ((!trianglesSynced || carriesInfil) && !meshLayer->isExternalMesh() &&
+                pluginId.isEmpty() &&
+                QFileInfo(newPath).suffix().compare(QStringLiteral("inp"), Qt::CaseInsensitive) ==
+                    0 &&
                 !inlineNeedsAttrPatch.contains(meshLayer))
                 inlineNeedsAttrPatch.append(meshLayer);
             meshLayersPushed.append(meshLayer);
@@ -2804,6 +2808,19 @@ bool SWMMVisProjectWindow::saveAs(const QString &newPath, QString *errorOut, boo
                 break;
             }
         }
+    }
+    // A GeoPackage keeps the [2D_OPTIONS] infiltration switches but not the
+    // mesh's own infiltration sections, so say they were left out.
+    if (chosenMesh &&
+        QFileInfo(newPath).suffix().compare(QStringLiteral("gpkg"), Qt::CaseInsensitive) == 0) {
+        const mesh::MeshResult &m = chosenMesh->mesh();
+        if (!m.infilDefaults.isEmpty() || !m.infilOverrides.isEmpty() ||
+            m.infilOptions.infilStep > 0.0)
+            mLastSaveWarnings.append(
+                tr("%1 does not hold the mesh's infiltration ([2D_INFILTRATION_OPTIONS], "
+                   "[2D_INFILTRATION_DEFAULTS], [2D_INFILTRATION]), so it was saved without it. "
+                   "Save as .inp to keep it.")
+                    .arg(QDir::toNativeSeparators(newPath)));
     }
     // Prepare GUI-owned attributes and boundaries on the staged mesh. The
     // engine's inline output may contain stale topology and is not its source.
