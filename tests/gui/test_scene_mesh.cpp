@@ -47,11 +47,15 @@
 #include "render/classificationscheme.h"
 #include "render/flowparticles.h"
 #include "render/qsg2dlodpolicy.h"
+#include "render/qsgpremultiply.h"
+#include "render/resultscalargeometry.h"
 #include "render/sublayers/contourbandsublayer.h"
 #include "render/sublayers/flowstreaksublayer.h"
+#include "render/sublayers/isolinesublayer.h"
 #include "render/sublayers/meshedgesublayer.h"
 #include "render/sublayers/meshfillsublayer.h"
 #include "render/sublayers/meshnodesublayer.h"
+#include "render/sublayers/resultscalarsublayer.h"
 #include "render/sublayers/resultvectorsublayer.h"
 #include "render/sublayers/scalarfillsublayer.h"
 #include "render/sublayers/velocityvectorsublayer.h"
@@ -79,6 +83,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <limits>
 #include <map>
 #include <memory>
 #include <set>
@@ -779,6 +784,75 @@ void lookDown(SceneCameraModel &camera, const GeoFrame &frame)
     camera.lookAt(center, 45.0, 0.0, 0.0);
 }
 
+/*! \brief Phase D: \p color premultiplied as 2D premultiplies it (qsgpremultiply.h). */
+QRgb premultiplied(const QColor &color)
+{
+    const QColor c = color.toRgb();
+    const auto a = quint8(c.alpha());
+    return qRgba(OpenSWMM::Render::premul(quint8(c.red()), a),
+                 OpenSWMM::Render::premul(quint8(c.green()), a),
+                 OpenSWMM::Render::premul(quint8(c.blue()), a), a);
+}
+
+/*!
+ * \brief Phase D: the corner depths 2D draws the depth passes over: each display triangle's
+ *        dv0..dv2, NaN for one with a NaN corner or none above the dry cutoff (0).
+ */
+std::vector<std::array<float, 3>> drawnCornerDepths(const SWMM2DResultsLayer &layer)
+{
+    constexpr float kNaN = std::numeric_limits<float>::quiet_NaN();
+    std::vector<std::array<float, 3>> out;
+    for (const SWMM2DResultsLayer::SceneTri &t : layer.m_sceneTris) {
+        const std::array<float, 3> d{t.dv0, t.dv1, t.dv2};
+        const bool drawn = std::isfinite(d[0]) && std::isfinite(d[1]) && std::isfinite(d[2]) &&
+                           std::max({d[0], d[1], d[2]}) > 0.0f;
+        out.push_back(drawn ? d : std::array<float, 3>{kNaN, kNaN, kNaN});
+    }
+    return out;
+}
+
+/*! \brief Whether \p a and \p b hold the same corner values, NaN matching NaN. */
+bool sameCorners(const std::vector<std::array<float, 3>> &a,
+                 const std::vector<std::array<float, 3>> &b)
+{
+    if (a.size() != b.size())
+        return false;
+    for (std::size_t i = 0; i < a.size(); ++i)
+        for (std::size_t k = 0; k < 3; ++k)
+            if (!(a[i][k] == b[i][k] || (std::isnan(a[i][k]) && std::isnan(b[i][k]))))
+                return false;
+    return true;
+}
+
+/*! \brief Phase D: the first layer of \p fields drawn for row \p rowId, or null. */
+const MeshFieldLayer *fieldOf(const MeshFieldsSnapshot &fields, const QString &rowId)
+{
+    for (const MeshFieldLayer &layer : fields.layers)
+        if (layer.rowId == rowId)
+            return &layer;
+    return nullptr;
+}
+
+/*! \brief Phase D: the rows of \p fields' layers bottom-up; empty for none. */
+QStringList rowsOf(const MeshFieldsSnapshot *fields)
+{
+    QStringList rows;
+    if (fields)
+        for (const MeshFieldLayer &layer : fields->layers)
+            rows << layer.rowId;
+    return rows;
+}
+
+/*! \brief Row \p id's position in \p layer's paint order (bottom-up), -1 when absent. */
+int rowPosition(const SWMM2DResultsLayer &layer, const QString &id)
+{
+    const QList<OpenSWMM::Render::ISublayer *> rows = layer.sublayers();
+    for (int i = 0; i < rows.size(); ++i)
+        if (rows[i] && rows[i]->id() == id)
+            return i;
+    return -1;
+}
+
 } // namespace
 
 class TestSceneMesh : public QObject
@@ -845,6 +919,11 @@ private slots:
     void vertexMarksCarryTheRowsLook();
     void theMeshTakesItsPlacement();
     void arrowsRideTheWaterInEveryPlacement();
+    // Phase D (owner 2026-12-09, "Paint into drape"): the displays drawn per pixel.
+    void fieldShadingFollowsThe2DRules();
+    void depthFieldsFollowTheirRows();
+    void fieldsTakeTheirPlaceInThePaintOrder();
+    void scalarRowFieldsFollowTheirDisplays();
 };
 
 void TestSceneMesh::snapshotPlacesEveryVertex()
@@ -4525,6 +4604,401 @@ void TestSceneMesh::arrowsRideTheWaterInEveryPlacement()
     QVERIFY(!plane.hasTerrain() && plane.meshOnGround());
     const QString failure = check(plane);
     QVERIFY2(failure.isEmpty(), qPrintable(QStringLiteral("draped on the plane: ") + failure));
+}
+
+void TestSceneMesh::fieldShadingFollowsThe2DRules()
+{
+    // One triangle 100 px wide whose value is x / 100, so 0.01 per pixel.
+    const std::array<QPointF, 3> corners{QPointF(0.0, 0.0), QPointF(100.0, 0.0),
+                                         QPointF(0.0, 100.0)};
+    const auto at = [&](const MeshFieldLayer &layer, double x, double y = 2.0) {
+        return shadeMeshField(layer, 0, corners, QPointF(x, y));
+    };
+
+    // Bands (scalarband.frag): the levels at or below the value; nothing under the lower limit,
+    // at or below the cutoff or over the upper limit.
+    MeshFieldLayer bands;
+    bands.kind = MeshFieldLayer::Kind::Bands;
+    bands.values = {{0.0f, 1.0f, 0.0f}};
+    bands.levels = {0.25, 0.5, 0.75};
+    bands.levelColors = {qRgba(10, 0, 0, 255), qRgba(0, 20, 0, 255), qRgba(0, 0, 30, 255),
+                         qRgba(40, 40, 40, 128)};
+    bands.cutoff = 0.0;
+    bands.lowerLimit = 0.1;
+    bands.upperLimit = 0.9;
+    QCOMPARE(at(bands, 5.0), QRgb(0));
+    QCOMPARE(at(bands, 20.0), bands.levelColors[0]);
+    QCOMPARE(at(bands, 24.5), bands.levelColors[0]);
+    QCOMPARE(at(bands, 25.5), bands.levelColors[1]);
+    QCOMPARE(at(bands, 60.0), bands.levelColors[2]);
+    QCOMPARE(at(bands, 80.0), bands.levelColors[3]);
+    QCOMPARE(at(bands, 95.0), QRgb(0));
+    bands.upperLimit = std::numeric_limits<double>::infinity();
+    QCOMPARE(at(bands, 95.0), bands.levelColors[3]); // the top band saturates
+    bands.cutoff = 0.3;
+    QCOMPARE(at(bands, 29.0), QRgb(0));
+    QCOMPARE(at(bands, 31.0), bands.levelColors[1]);
+    bands.values = {{0.0f, std::numeric_limits<float>::quiet_NaN(), 0.0f}};
+    QCOMPARE(at(bands, 60.0), QRgb(0)); // a corner without a value: nothing
+
+    // Isolines: within the half width of a level in pixels, faded over one more.
+    MeshFieldLayer lines;
+    lines.kind = MeshFieldLayer::Kind::Isolines;
+    lines.values = {{0.0f, 1.0f, 0.0f}};
+    lines.levels = {0.5};
+    lines.halfWidths = {1.0f};
+    lines.levelColors = {qRgba(100, 50, 20, 200)};
+    QCOMPARE(at(lines, 50.0), lines.levelColors[0]);
+    QCOMPARE(at(lines, 49.5), lines.levelColors[0]);
+    QCOMPARE(at(lines, 51.0), qRgba(50, 25, 10, 100));
+    QCOMPARE(at(lines, 52.0), QRgb(0));
+    QCOMPARE(at(lines, 20.0), QRgb(0));
+    // An index line is wider: 2 px from it still draws, 2 px from a thin one does not.
+    lines.levels = {0.3, 0.6};
+    lines.halfWidths = {0.5f, 2.0f};
+    QCOMPARE(at(lines, 32.0), QRgb(0));
+    QCOMPARE(at(lines, 62.0), qRgba(50, 25, 10, 100));
+    // A steeper value: the lines sit closer, as wide in pixels.
+    lines.values = {{0.0f, 2.0f, 0.0f}};
+    QCOMPARE(at(lines, 30.0), lines.levelColors[0]);
+    QCOMPARE(at(lines, 32.0), qRgba(50, 25, 10, 100));
+    QCOMPARE(at(lines, 33.0), QRgb(0));
+
+    // Colors: the corners mixed across the triangle (Gouraud), premultiplied.
+    MeshFieldLayer fill;
+    fill.kind = MeshFieldLayer::Kind::Colors;
+    fill.colors = {{qRgba(200, 0, 0, 200), qRgba(0, 100, 0, 100), qRgba(0, 0, 50, 50)}};
+    QCOMPARE(shadeMeshField(fill, 0, corners, QPointF(0.0, 0.0)), fill.colors[0][0]);
+    QCOMPARE(shadeMeshField(fill, 0, corners, QPointF(100.0 / 3.0, 100.0 / 3.0)),
+             qRgba(67, 33, 17, 117));
+    // With values: nothing at or below the cutoff, the below color under the lower limit.
+    fill.values = {{0.0f, 1.0f, 0.0f}};
+    fill.cutoff = 0.1;
+    fill.lowerLimit = 0.4;
+    fill.belowColor = qRgba(5, 5, 5, 5);
+    QCOMPARE(at(fill, 5.0), QRgb(0));
+    QCOMPARE(at(fill, 30.0), fill.belowColor);
+    QCOMPARE(at(fill, 98.0), qRgba(0, 98, 1, 99));
+    // No triangle, or a degenerate one: nothing.
+    QCOMPARE(shadeMeshField(fill, 1, corners, QPointF(10.0, 10.0)), QRgb(0));
+    const std::array<QPointF, 3> line{QPointF(0.0, 0.0), QPointF(50.0, 0.0), QPointF(100.0, 0.0)};
+    QCOMPARE(shadeMeshField(fill, 0, line, QPointF(50.0, 0.0)), QRgb(0));
+}
+
+void TestSceneMesh::depthFieldsFollowTheirRows()
+{
+    using namespace OpenSWMM::Render;
+    SWMM2DResultsLayer layer;
+    showDepthFill(layer, squaresPlusQuad(),
+                  {{0.0f, 0.3f, 0.5f, 0.7f, 0.9f, 1.1f, 1.3f, 1.5f, 1.7f}});
+    layer.cellDepthFillSublayer()->setVisible(false);
+    ContourBandSublayer *bandRow = layer.contourBandSublayer();
+    bandRow->setVisible(true);
+    bandRow->setOpacity(0.6);
+    const std::vector<std::array<float, 3>> corners = drawnCornerDepths(layer);
+    QVERIFY(std::any_of(corners.begin(), corners.end(),
+                        [](const std::array<float, 3> &d) { return std::isfinite(d[0]); }));
+    const double maxDepth = std::max(layer.maxDepth(), 1e-9);
+
+    // The smooth band row: one Bands layer of 2D's band classes over the corners' depths.
+    auto fields = buildMeshFields(layer);
+    QVERIFY(fields);
+    QCOMPARE(fields->triangles, layer.triVertexIndices().size());
+    QCOMPARE(rowsOf(fields.get()), QStringList{bandRow->id()});
+    const MeshFieldLayer &bands = fields->layers.front();
+    QCOMPARE(bands.kind, MeshFieldLayer::Kind::Bands);
+    const ClassificationScheme &bandScheme = bandRow->bandStyle()->scheme();
+    const QVector<double> edges =
+        bandScheme.levelEdges(0.0, maxDepth, layer.depthClassificationSamples(bandScheme));
+    QVERIFY(edges.size() >= 3);
+    QCOMPARE(bands.levels, std::vector<double>(edges.begin() + 1, edges.end() - 1));
+    const int bandCount = int(edges.size()) - 1;
+    QCOMPARE(int(bands.levelColors.size()), bandCount);
+    for (int i = 0; i < bandCount; ++i) {
+        QColor color = bandRow->bandStyle()->colorForBand(i, bandCount);
+        color.setAlphaF(float(color.alphaF() * 0.6));
+        QCOMPARE(bands.levelColors[std::size_t(i)], premultiplied(color));
+    }
+    QCOMPARE(bands.cutoff, 0.0);
+    QCOMPARE(bands.lowerLimit, std::max(edges.front(), 0.0));
+    QVERIFY(sameCorners(bands.values, corners));
+
+    // The view that draws the fields leaves the band row off the cells; others keep it.
+    const auto whole = buildMeshColors(layer);
+    QVERIFY(
+        std::any_of(whole->colors.begin(), whole->colors.end(), [](quint32 c) { return c != 0; }));
+    const auto apart = buildMeshColors(layer, nullptr, nullptr, true);
+    QVERIFY(
+        std::all_of(apart->colors.begin(), apart->colors.end(), [](quint32 c) { return c == 0; }));
+    // Flat bands are no field: the cells carry them.
+    bandRow->bandStyle()->setSmoothBands(false);
+    QVERIFY(!buildMeshFields(layer));
+    QCOMPARE(buildMeshColors(layer, nullptr, nullptr, true)->colors, whole->colors);
+    bandRow->bandStyle()->setSmoothBands(true);
+
+    // Isolines: 2D's levels, every second line wider by count, the color at the row's opacity.
+    IsolineSublayer *lineRow = layer.isolineSublayer();
+    lineRow->setVisible(true);
+    lineRow->setOpacity(0.5);
+    IsolineStyle *lineStyle = lineRow->isolineStyle();
+    lineStyle->setLineWidthPx(1.0);
+    lineStyle->setIndexEvery(2);
+    lineStyle->setIndexWidthPx(3.0);
+    lineStyle->setColor(QColor(10, 20, 30, 200));
+    fields = buildMeshFields(layer);
+    QVERIFY(fields);
+    const MeshFieldLayer *lines = fieldOf(*fields, lineRow->id());
+    QVERIFY(lines);
+    QCOMPARE(lines->kind, MeshFieldLayer::Kind::Isolines);
+    std::vector<double> levels = lineStyle->levelsForRange(
+        0.0, maxDepth, layer.depthClassificationSamples(lineStyle->scheme()));
+    QVERIFY(levels.size() >= 2);
+    QCOMPARE(lines->levels, levels);
+    QCOMPARE(lines->halfWidths.size(), levels.size());
+    for (std::size_t i = 0; i < levels.size(); ++i)
+        QCOMPARE(lines->halfWidths[i], (i + 1) % 2 == 0 ? 1.5f : 0.5f);
+    QCOMPARE(lines->levelColors, std::vector<QRgb>{premultiplied(QColor(10, 20, 30, 100))});
+    QVERIFY(sameCorners(lines->values, corners));
+    lineStyle->setLineWidthPx(0.2); // at least half a pixel, as 2D draws them
+    QCOMPARE(fieldOf(*buildMeshFields(layer), lineRow->id())->halfWidths.front(), 0.25f);
+    lineStyle->setDashPattern(Qt::NoPen);
+    QVERIFY(!fieldOf(*buildMeshFields(layer), lineRow->id()));
+    lineStyle->setDashPattern(Qt::DashLine); // dashes draw solid
+    QVERIFY(fieldOf(*buildMeshFields(layer), lineRow->id()));
+    lineRow->setVisible(false);
+
+    // The smooth depth fill, continuous: the ramp at each corner raised to its start, nothing
+    // at or below the dry cutoff, nothing under the range without a below color.
+    SmoothDepthFillSublayer *smoothRow = layer.smoothDepthFillSublayer();
+    smoothRow->setVisible(true);
+    smoothRow->setOpacity(0.6);
+    ScalarFillStyle *smooth = smoothRow->fillStyle();
+    smooth->setClassified(false);
+    smooth->setUseCustomRange(true);
+    smooth->setRangeMin(1.0); // over the shallow corners, so they take the ramp's start
+    smooth->setRangeMax(1.6);
+    fields = buildMeshFields(layer);
+    QVERIFY(fields);
+    const MeshFieldLayer *fill = fieldOf(*fields, smoothRow->id());
+    QVERIFY(fill);
+    QCOMPARE(fill->kind, MeshFieldLayer::Kind::Colors);
+    const auto [vMin, vMax] = layer.depthFillRange(smooth, 0.0);
+    const ClassificationColorSampler ramp(smooth->scheme(), vMin, vMax, 0);
+    QCOMPARE(fill->cutoff, 0.0);
+    QCOMPARE(fill->lowerLimit, ramp.lowerBound());
+    QCOMPARE(fill->lowerLimit, 1.0);
+    QCOMPARE(fill->belowColor, QRgb(0));
+    QVERIFY(sameCorners(fill->values, corners));
+    QVERIFY(std::any_of(corners.begin(), corners.end(), [](const std::array<float, 3> &d) {
+        return std::isfinite(d[0]) && std::min({d[0], d[1], d[2]}) < 1.0f;
+    }));
+    QCOMPARE(fill->colors.size(), corners.size());
+    for (std::size_t t = 0; t < corners.size(); ++t)
+        for (std::size_t k = 0; k < 3; ++k) {
+            if (!std::isfinite(corners[t][k]))
+                continue;
+            QColor color = ramp.valueColor(std::max(double(corners[t][k]), 1.0));
+            color.setAlphaF(float(color.alphaF() * 0.6));
+            QCOMPARE(fill->colors[t][k], premultiplied(color));
+        }
+    // Classified: its classes per pixel; a below color adds a band from the dry cutoff.
+    smooth->setClassified(true);
+    smooth->setBandCount(4);
+    fields = buildMeshFields(layer);
+    QVERIFY(fields);
+    fill = fieldOf(*fields, smoothRow->id());
+    QVERIFY(fill);
+    QCOMPARE(fill->kind, MeshFieldLayer::Kind::Bands);
+    const QVector<double> classes =
+        smooth->scheme().levelEdges(vMin, vMax, layer.depthClassificationSamples(smooth->scheme()));
+    QCOMPARE(classes.size(), 5);
+    QCOMPARE(fill->levels, std::vector<double>(classes.begin() + 1, classes.end() - 1));
+    QCOMPARE(fill->levelColors.size(), std::size_t(4));
+    QCOMPARE(fill->cutoff, 1.0);
+    QCOMPARE(fill->lowerLimit, 1.0);
+    ClassificationScheme withBelow = smooth->scheme();
+    withBelow.setBelowColor(QColor(255, 0, 0));
+    smooth->setScheme(withBelow);
+    fields = buildMeshFields(layer);
+    QVERIFY(fields);
+    fill = fieldOf(*fields, smoothRow->id());
+    QVERIFY(fill);
+    QCOMPARE(fill->levels, std::vector<double>(classes.begin(), classes.end() - 1));
+    QCOMPARE(fill->levelColors.size(), std::size_t(5));
+    QCOMPARE(fill->levelColors.front(), premultiplied(QColor(255, 0, 0, 153)));
+    QCOMPARE(fill->cutoff, 0.0);
+    QCOMPARE(fill->lowerLimit, 0.0);
+
+    // Every layer in the rows' paint order.
+    fields = buildMeshFields(layer);
+    QVERIFY(fields);
+    int previous = -1;
+    for (const MeshFieldLayer &field : fields->layers) {
+        const int position = rowPosition(layer, field.rowId);
+        QVERIFY2(position > previous, qPrintable(field.rowId));
+        previous = position;
+    }
+}
+
+void TestSceneMesh::fieldsTakeTheirPlaceInThePaintOrder()
+{
+    using namespace OpenSWMM::Render;
+    const std::vector<float> depths{0.0f, 0.3f, 0.5f, 0.7f, 0.9f, 1.1f, 1.3f, 1.5f, 1.7f};
+    SWMM2DResultsLayer layer;
+    showDepthFill(layer, squaresPlusQuad(), {depths}); // the flat cell fill shown
+    ContourBandSublayer *bandRow = layer.contourBandSublayer();
+    CellDepthFillSublayer *cellRow = layer.cellDepthFillSublayer();
+    bandRow->setVisible(true);
+    if (rowPosition(layer, cellRow->id()) > rowPosition(layer, bandRow->id()))
+        QVERIFY(layer.moveSublayer(rowPosition(layer, cellRow->id()),
+                                   rowPosition(layer, bandRow->id())));
+    QVERIFY(rowPosition(layer, cellRow->id()) < rowPosition(layer, bandRow->id()));
+
+    // Under the first field: the flat cell fill stays the cells' colors.
+    bandRow->setVisible(false);
+    const auto fillAlone = buildMeshColors(layer);
+    bandRow->setVisible(true);
+    QVERIFY(std::any_of(fillAlone->colors.begin(), fillAlone->colors.end(),
+                        [](quint32 c) { return c != 0; }));
+    QCOMPARE(buildMeshColors(layer, nullptr, nullptr, true)->colors, fillAlone->colors);
+    QCOMPARE(rowsOf(buildMeshFields(layer).get()), QStringList{bandRow->id()});
+
+    // Over it: a flat Colors layer over the bands, each triangle its cell's color; the cells bare.
+    QVERIFY(
+        layer.moveSublayer(rowPosition(layer, cellRow->id()), rowPosition(layer, bandRow->id())));
+    QVERIFY(rowPosition(layer, cellRow->id()) > rowPosition(layer, bandRow->id()));
+    const auto cells = buildMeshColors(layer, nullptr, nullptr, true);
+    QVERIFY(
+        std::all_of(cells->colors.begin(), cells->colors.end(), [](quint32 c) { return c == 0; }));
+    const auto fields = buildMeshFields(layer);
+    QCOMPARE(rowsOf(fields.get()), (QStringList{bandRow->id(), cellRow->id()}));
+    const MeshFieldLayer &flat = fields->layers.back();
+    QCOMPARE(flat.kind, MeshFieldLayer::Kind::Colors);
+    QVERIFY(flat.values.empty());
+    const std::vector<int> &cellOf = layer.triCellMap();
+    QCOMPARE(flat.colors.size(), cellOf.size());
+    for (std::size_t t = 0; t < cellOf.size(); ++t) {
+        const QRgb color = premultiplied(unpack(fillAlone->colors[std::size_t(cellOf[t])]));
+        QCOMPARE(flat.colors[t], (std::array<QRgb, 3>{color, color, color}));
+    }
+
+    // With a depth row the depth passes sit at it: a scalar row under it paints first.
+    SWMM2DResultsLayer rows;
+    auto source = squaresPlusQuad();
+    source->setVelocity({{0.1f, 0.2f, 0.3f, 0.4f, 0.5f, 0.6f, 0.7f, 0.8f, 0.9f}},
+                        {std::vector<float>(9, 0.0f)});
+    showDepthFill(rows, std::move(source), {depths});
+    ResultScalarSublayer *depthRow = rows.depthResultSublayer();
+    QVERIFY(depthRow);
+    ResultScalarSublayer *east = rows.addResultSublayer(QStringLiteral("surface:Mesh2_face_vx"));
+    QVERIFY(east);
+    east->setVisible(true);
+    east->setOpacity(1.0);
+    east->fillStyle()->setCellFill(false);
+    east->fillStyle()->setFilledContours(true);
+    rows.cellDepthFillSublayer()->setVisible(false);
+    rows.contourBandSublayer()->setVisible(true);
+    const QString depthBands = rows.contourBandSublayer()->id();
+    QVERIFY(rowPosition(rows, east->id()) > rowPosition(rows, depthRow->id()));
+    QCOMPARE(rowsOf(buildMeshFields(rows).get()), (QStringList{depthBands, east->id()}));
+    QVERIFY(rows.moveSublayer(rowPosition(rows, east->id()), rowPosition(rows, depthRow->id())));
+    QVERIFY(rowPosition(rows, east->id()) < rowPosition(rows, depthRow->id()));
+    QCOMPARE(rowsOf(buildMeshFields(rows).get()), (QStringList{east->id(), depthBands}));
+}
+
+void TestSceneMesh::scalarRowFieldsFollowTheirDisplays()
+{
+    using namespace OpenSWMM::Render;
+    SWMM2DResultsLayer layer;
+    auto source = squaresPlusQuad();
+    source->setVelocity({{0.1f, 0.2f, 0.3f, 0.4f, 0.5f, 0.6f, 0.7f, 0.8f, 0.9f}},
+                        {std::vector<float>(9, 0.0f)});
+    showDepthFill(layer, std::move(source), {std::vector<float>(9, 1.0f)});
+    layer.cellDepthFillSublayer()->setVisible(false);
+    ResultScalarSublayer *row = layer.addResultSublayer(QStringLiteral("surface:Mesh2_face_vx"));
+    QVERIFY(row);
+    row->setVisible(true);
+    row->setOpacity(0.8);
+    ResultScalarStyle *style = row->fillStyle();
+    style->setCellFill(true);
+    style->setSmoothFill(true);
+    style->setFilledContours(true);
+    style->setIsolines(true);
+    IsolineStyle *lineStyle = style->contourStyle();
+    lineStyle->setLineWidthPx(1.0);
+    lineStyle->setIndexEvery(2);
+    lineStyle->setIndexWidthPx(3.0);
+    lineStyle->setColor(QColor(10, 20, 30, 200));
+    const auto fields = buildMeshFields(layer);
+    QVERIFY(fields);
+    QCOMPARE(rowsOf(fields.get()), (QStringList{row->id(), row->id(), row->id()}));
+    QCOMPARE(fields->layers[0].kind, MeshFieldLayer::Kind::Colors);
+    QCOMPARE(fields->layers[1].kind, MeshFieldLayer::Kind::Bands);
+    QCOMPARE(fields->layers[2].kind, MeshFieldLayer::Kind::Isolines);
+
+    // 2D's inputs: the frame's vertex values (the area-weighted mean of the Valid cells).
+    const auto frame = layer.resultFrame(row->variableKey(), layer.currentTimeIndex(),
+                                         style->fillNeedsWholeRunRange());
+    QVERIFY(frame && frame->error.isEmpty());
+    const auto geometry = layer.resultScalarGeometry(frame, {}, false, {}, true);
+    QVERIFY(geometry && geometry->error.isEmpty());
+    const std::vector<double> &vertexValues = geometry->vertexValues;
+    const std::vector<std::array<int, 3>> &tris = layer.triVertexIndices();
+
+    // The smooth fill: valueColors at each corner's vertex.
+    const QVector<QColor> colors = row->valueColors(*frame, vertexValues);
+    const MeshFieldLayer &smooth = fields->layers[0];
+    QCOMPARE(smooth.colors.size(), tris.size());
+    int painted = 0;
+    for (std::size_t t = 0; t < tris.size(); ++t) {
+        std::array<QRgb, 3> expected{};
+        bool drawn = true;
+        for (std::size_t k = 0; k < 3; ++k) {
+            const QColor &color = colors[tris[t][k]];
+            drawn = drawn && color.alpha() > 0;
+            expected[k] = premultiplied(color);
+        }
+        if (!drawn)
+            expected = {0u, 0u, 0u};
+        painted += drawn ? 1 : 0;
+        QCOMPARE(smooth.colors[t], expected);
+    }
+    QVERIFY(painted > 0);
+
+    // Filled contours: bandStyling's classes over the vertex values, nothing outside them.
+    std::vector<double> levels;
+    QVector<QColor> bandColors;
+    QVERIFY(row->bandStyling(*frame, levels, bandColors));
+    const MeshFieldLayer &bands = fields->layers[1];
+    QCOMPARE(bands.lowerLimit, levels.front());
+    QCOMPARE(bands.upperLimit, levels.back());
+    QCOMPARE(bands.levels, std::vector<double>(levels.begin() + 1, levels.end() - 1));
+    QCOMPARE(bands.levelColors.size(), std::size_t(bandColors.size()));
+    for (qsizetype i = 0; i < bandColors.size(); ++i)
+        QCOMPARE(bands.levelColors[std::size_t(i)], premultiplied(bandColors[i]));
+    for (std::size_t t = 0; t < tris.size(); ++t)
+        for (std::size_t k = 0; k < 3; ++k)
+            QCOMPARE(bands.values[t][k], float(vertexValues[std::size_t(tris[t][k])]));
+
+    // Contour lines: contourLevels of their frame, every second line wider, the row's opacity.
+    const auto lineFrame = layer.resultFrame(row->variableKey(), layer.currentTimeIndex(),
+                                             style->isolinesNeedWholeRunRange());
+    const std::vector<double> lineLevels =
+        style->contourLevels(lineFrame->minimum, lineFrame->maximum, lineFrame->samples);
+    QVERIFY(lineLevels.size() >= 2);
+    const MeshFieldLayer &lines = fields->layers[2];
+    QCOMPARE(lines.levels, lineLevels);
+    for (std::size_t i = 0; i < lineLevels.size(); ++i)
+        QCOMPARE(lines.halfWidths[i], (i + 1) % 2 == 0 ? 1.5f : 0.5f);
+    QColor lineColor(10, 20, 30, 200);
+    lineColor.setAlphaF(float(lineColor.alphaF() * 0.8));
+    QCOMPARE(lines.levelColors, std::vector<QRgb>{premultiplied(lineColor)});
+
+    // The flat cell fill is no field: the cells carry it.
+    style->setSmoothFill(false);
+    style->setFilledContours(false);
+    style->setIsolines(false);
+    QVERIFY(!buildMeshFields(layer));
 }
 
 QTEST_MAIN(TestSceneMesh)

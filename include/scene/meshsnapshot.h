@@ -25,10 +25,13 @@
 #include <QColor>
 #include <QPointF>
 #include <QRectF>
+#include <QRgb>
+#include <QString>
 #include <QVector>
 #include <QtGlobal>
 
 #include <array>
+#include <limits>
 #include <memory>
 #include <vector>
 
@@ -333,10 +336,13 @@ buildWaterLevels(const SWMM2DResultsLayer &layer);
  *          its cells are the layer's. Null when the layer has no cells or no source.
  * \param terrain The topmost 2D mesh layer, or null.
  * \param geometry The layer's mesh snapshot, for the per-edge strokes; null for none.
+ * \param fieldsApart Phase D: the rows in 2D's paint order (the depth passes at the depth row)
+ *        up to the first display buildMeshFields() draws per pixel, which draws the rest; a
+ *        view that draws the fields passes true.
  */
 [[nodiscard]] std::shared_ptr<const MeshColorsSnapshot>
 buildMeshColors(const SWMM2DResultsLayer &layer, const SWMM2DMeshLayer *terrain = nullptr,
-                const MeshSnapshot *geometry = nullptr);
+                const MeshSnapshot *geometry = nullptr, bool fieldsApart = false);
 
 /*!
  * \brief P5.5 (R2): the colors of a 2D mesh layer drawn without results: its visible cell rows in
@@ -417,6 +423,89 @@ struct MeshTopology {
  *        vertices) when the layer has no geometry.
  */
 [[nodiscard]] MeshTopology meshTopology(const SWMM2DMeshLayer &layer, double metersPerUnit);
+
+/*!
+ * \struct MeshFieldLayer
+ * \brief Phase D (owner 2026-12-09, "Paint into drape"): one display of a 2D results row over
+ *        the display triangles (MeshTopology's order), shaded per pixel by shadeMeshField() as
+ *        2D's renderer paints it. Values and colors are per triangle corner, so a vertex shared
+ *        by cells of different depths keeps each cell's own, as 2D's corner depths do.
+ *        - Colors: premultiplied corner colors mixed across the triangle (Gouraud), the smooth
+ *          fills; three equal corners for a flat row painted over a field row. With values, a
+ *          pixel whose value is at or below cutoff draws nothing and one under lowerLimit the
+ *          below color (the smooth depth fill's waterline and its below color).
+ *        - Bands: the interpolated value's band (the levels at or below it), nothing at or below
+ *          cutoff, under lowerLimit or over upperLimit; the top band saturates.
+ *        - Isolines: the line color within each level's half width of it, measured in pixels by
+ *          the value's change per pixel and anti-aliased over one.
+ */
+struct MeshFieldLayer {
+    enum class Kind { Colors, Bands, Isolines };
+    Kind kind = Kind::Colors;
+    QString rowId; ///< The row's ISublayer::id.
+    /// Colors: per triangle, its corners' premultiplied colors (QImage::Format_ARGB32_Premultiplied
+    /// pixels); all 0 where the triangle draws nothing.
+    std::vector<std::array<QRgb, 3>> colors;
+    /// Per triangle, its corners' values (Bands, Isolines; Colors with a cutoff, else empty); NaN
+    /// at a corner where the triangle draws nothing.
+    std::vector<std::array<float, 3>> values;
+    std::vector<double> levels; ///< Bands: the interior band edges, ascending; Isolines: the lines.
+    /// Bands: one per band (levels.size() + 1); Isolines: the line's. Premultiplied, the row's
+    /// opacity in.
+    std::vector<QRgb> levelColors;
+    std::vector<float> halfWidths; ///< Isolines: per level, logical pixels.
+    QRgb belowColor = 0;           ///< Colors with values: under lowerLimit; 0 draws nothing.
+    double cutoff = -std::numeric_limits<double>::infinity();
+    double lowerLimit = -std::numeric_limits<double>::infinity();
+    double upperLimit = std::numeric_limits<double>::infinity();
+};
+
+/*!
+ * \struct MeshFieldsSnapshot
+ * \brief Phase D: a 2D results layer's displays from the first one drawn per pixel up, bottom to
+ *        top in 2D's paint order (the flat rows over it as Colors layers); the rows under it are
+ *        buildMeshColors(..., fieldsApart = true)'s cell colors.
+ */
+struct MeshFieldsSnapshot {
+    std::vector<MeshFieldLayer> layers;
+    std::size_t triangles = 0; ///< The display triangles every layer covers.
+    int time = -1;             ///< The results' current time index when built.
+    quint64 frameRevision = 0; ///< SWMM2DResultsLayer::frameRevision when built.
+    quint64 geomRevision = 0;  ///< SWMM2DResultsLayer::geomRevision when built.
+    quint64 revision = 0;      ///< New for every build.
+};
+
+/*!
+ * \brief Phase D: the color \p layer paints at \p at in display triangle \p triangle whose
+ *        corners are \p corners, all in the same pixels (Isolines measure their widths in them);
+ *        premultiplied, a QImage::Format_ARGB32_Premultiplied pixel; 0 where it draws nothing.
+ *        Any thread.
+ */
+[[nodiscard]] QRgb shadeMeshField(const MeshFieldLayer &layer, std::size_t triangle,
+                                  const std::array<QPointF, 3> &corners, const QPointF &at);
+
+/*!
+ * \brief Phase D: \p layer's displays that 2D draws per pixel at the current time and every
+ *        display painted over them, in 2D's paint order (the four depth passes at the depth
+ *        row, each scalar row's cell fill, filled contours and contour lines), as
+ *        SWMM2DResultsQSGRenderer draws them. GUI thread.
+ * \details The depth passes read the displayed corner depths (fastSceneCorners(), else the
+ *          display triangles' dv0..dv2); a triangle with a NaN corner or no corner above the dry
+ *          cutoff (0) draws none. The smooth depth fill: classified, Bands of its classes
+ *          (outer below / above bands as the fast surface draws them); continuous, Colors of
+ *          its ramp at each corner (the value raised to where the ramp starts), the below color
+ *          under it, nothing at or below the cutoff. The contour band row with smooth bands:
+ *          Bands from the dry cutoff to the run's maximum depth with its outer bands; without,
+ *          flat. Isolines: the row's levels, index lines by the level mode, widths at least
+ *          0.5 px; dashed lines draw solid; none for NoPen. A scalar row (not the depth row):
+ *          its smooth fill, Colors of valueColors at the corners' vertices (a triangle draws
+ *          only when its cell is Valid and every corner has a color); filled contours, Bands of
+ *          bandStyling over the vertex values (nothing outside the first and last level);
+ *          contour lines, Isolines at contourLevels with every indexEvery-th line indexWidthPx
+ *          wide. Null when no display is drawn per pixel.
+ */
+[[nodiscard]] std::shared_ptr<const MeshFieldsSnapshot>
+buildMeshFields(const SWMM2DResultsLayer &layer);
 
 /*!
  * \brief P5.5 (R2): the snapshot of a 2D mesh layer drawn without results: its scene vertices

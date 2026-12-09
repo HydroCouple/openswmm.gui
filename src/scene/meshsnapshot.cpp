@@ -21,8 +21,10 @@
 #include "render/flowparticles.h"
 #include "render/qsg2dlodpolicy.h"
 #include "render/qsgpremultiply.h"
+#include "render/resultscalargeometry.h"
 #include "render/sublayers/contourbandsublayer.h"
 #include "render/sublayers/flowstreaksublayer.h"
+#include "render/sublayers/isolinesublayer.h"
 #include "render/sublayers/meshedgesublayer.h"
 #include "render/sublayers/meshfillsublayer.h"
 #include "render/sublayers/meshnodesublayer.h"
@@ -45,6 +47,7 @@
 #include <map>
 #include <optional>
 #include <unordered_map>
+#include <utility>
 
 namespace openswmmvis::scene
 {
@@ -645,24 +648,25 @@ void depthFillColors(const SWMM2DResultsLayer &layer,
 }
 
 /*!
- * \brief The contour band row as its flat per-cell classification (the 2D renderer's
- *        emitFlatCells): the band scheme's levels from 0 to the run's maximum depth, the scheme's
- *        below and above colors as outer bands, each wet cell in the band of its depth. P5.6
- *        replaces this with the interpolated bands.
+ * \brief The contour band row's classes as 2D's band pass makes them: the band scheme's levels
+ *        from 0 to the run's maximum depth, the scheme's below and above colors as outer bands,
+ *        each band's color at the row's opacity (straight RGBA8). False without the row's style
+ *        or two levels.
  */
-void bandColors(const SWMM2DResultsLayer &layer, const OpenSWMM::Render::ContourBandSublayer &sub,
-                std::vector<quint32> &out)
+bool depthBandClasses(const SWMM2DResultsLayer &layer,
+                      const OpenSWMM::Render::ContourBandSublayer &sub, std::vector<double> &levels,
+                      std::vector<quint32> &colors)
 {
     const OpenSWMM::Render::ContourBandStyle *bs = sub.bandStyle();
     if (!bs)
-        return;
+        return false;
     constexpr double kBandFloor = 0.0; // The 2D band block's dry depth: the frame drops dry cells.
     const double maxDepth = std::max(layer.maxDepth(), kBandFloor + 1e-9);
     const QVector<double> edges = bs->scheme().levelEdges(
         kBandFloor, maxDepth, layer.depthClassificationSamples(bs->scheme()));
-    std::vector<double> levels(edges.cbegin(), edges.cend());
+    levels.assign(edges.cbegin(), edges.cend());
     if (levels.size() < 2)
-        return;
+        return false;
     bool outerBelow = false;
     bool outerAbove = false;
     if (bs->scheme().belowColor().isValid() && kBandFloor < levels.front()) {
@@ -678,7 +682,7 @@ void bandColors(const SWMM2DResultsLayer &layer, const OpenSWMM::Render::Contour
     outerAbove = outerAbove && bandCount >= 2;
     const int schemeBands = std::max(1, bandCount - (outerBelow ? 1 : 0) - (outerAbove ? 1 : 0));
     const double opacity = std::clamp<double>(sub.opacity(), 0.0, 1.0);
-    std::vector<quint32> colors(static_cast<std::size_t>(bandCount));
+    colors.assign(static_cast<std::size_t>(bandCount), 0u);
     for (int i = 0; i < bandCount; ++i) {
         QColor color;
         if (outerBelow && i == 0)
@@ -691,6 +695,22 @@ void bandColors(const SWMM2DResultsLayer &layer, const OpenSWMM::Render::Contour
         color.setAlphaF(float(color.alphaF() * opacity));
         colors[std::size_t(i)] = packColor(color);
     }
+    return true;
+}
+
+/*!
+ * \brief The contour band row as its flat per-cell classification (the 2D renderer's
+ *        emitFlatCells): each wet cell in the band of its depth among depthBandClasses(). Its
+ *        smooth bands are drawn per pixel where the view draws the fields (buildMeshFields).
+ */
+void bandColors(const SWMM2DResultsLayer &layer, const OpenSWMM::Render::ContourBandSublayer &sub,
+                std::vector<quint32> &out)
+{
+    std::vector<double> levels;
+    std::vector<quint32> colors;
+    if (!depthBandClasses(layer, sub, levels, colors))
+        return;
+    const int bandCount = int(colors.size());
     const double dryDepth = layer.dryDepth();
     for (int c = 0; c < layer.cellCount(); ++c) {
         const float depth = cellDepth(layer, c);
@@ -1083,6 +1103,144 @@ bool paintMeshLayerRows(const SWMM2DMeshLayer &layer, std::vector<quint32> &out)
            std::all_of(out.cbegin(), out.cend(), [](quint32 c) { return (c >> 24) != 0u; });
 }
 
+/*!
+ * \brief A scalar row's flat cell fill over \p out (2D's flat cell fill): each cell's
+ *        cellColors() at the layer's current time.
+ */
+void paintRowCells(const SWMM2DResultsLayer &layer,
+                   const OpenSWMM::Render::ResultScalarSublayer &row, std::vector<quint32> &out)
+{
+    const auto frame = layer.resultFrame(row.variableKey(), layer.currentTimeIndex(),
+                                         row.fillStyle()->fillNeedsWholeRunRange());
+    if (!frame || !frame->error.isEmpty())
+        return;
+    const QVector<QColor> colors = row.cellColors(*frame);
+    const int n = std::min(int(out.size()), int(colors.size()));
+    for (int c = 0; c < n; ++c)
+        if (colors[c].alpha() > 0)
+            out[std::size_t(c)] = overColor(packColor(colors[c]), out[std::size_t(c)]);
+}
+
+// ---- Phase D: a results layer's cell displays in 2D's paint order ---------------------------
+
+/*!
+ * \struct CellPass
+ * \brief Phase D: one display of a results layer's cells.
+ */
+struct CellPass {
+    enum class Kind {
+        DepthCells,    ///< The cell depth fill row (flat).
+        DepthSmooth,   ///< The smooth depth fill row.
+        DepthBands,    ///< The contour band row: per pixel with smooth bands, else flat.
+        DepthIsolines, ///< The isoline row.
+        RowCells,      ///< A scalar row's flat cell fill.
+        RowSmooth,     ///< A scalar row's smooth fill.
+        RowBands,      ///< A scalar row's filled contours.
+        RowIsolines    ///< A scalar row's contour lines.
+    };
+    Kind kind = Kind::DepthCells;
+    OpenSWMM::Render::ISublayer *row = nullptr; ///< The depth pass's row, or the scalar row.
+    bool field = false; ///< Drawn per pixel (buildMeshFields), else one color per cell.
+};
+
+/*!
+ * \brief \p layer's shown cell displays bottom-up, as SWMM2DResultsQSGRenderer orders its
+ *        nodes: the four depth passes at the depth row (without one, each at its own row; any
+ *        absent from the rows after them), each other scalar row's cell fill, filled contours
+ *        and contour lines at the row.
+ */
+std::vector<CellPass> cellPassesOf(const SWMM2DResultsLayer &layer)
+{
+    using namespace OpenSWMM::Render;
+    using Kind = CellPass::Kind;
+    std::vector<CellPass> passes;
+    const auto shown = [](const ISublayer *row) {
+        return row && row->isVisible() && row->opacity() > 0.0;
+    };
+    bool cells = false;
+    bool smooth = false;
+    bool bands = false;
+    bool lines = false;
+    const auto addCells = [&] {
+        CellDepthFillSublayer *row = layer.cellDepthFillSublayer();
+        if (!std::exchange(cells, true) && shown(row) && row->fillStyle())
+            passes.push_back({Kind::DepthCells, row, false});
+    };
+    const auto addSmooth = [&] {
+        SmoothDepthFillSublayer *row = layer.smoothDepthFillSublayer();
+        if (!std::exchange(smooth, true) && shown(row) && row->fillStyle())
+            passes.push_back({Kind::DepthSmooth, row, true});
+    };
+    const auto addBands = [&] {
+        ContourBandSublayer *row = layer.contourBandSublayer();
+        if (!std::exchange(bands, true) && shown(row) && row->bandStyle())
+            passes.push_back({Kind::DepthBands, row, row->bandStyle()->smoothBands()});
+    };
+    const auto addLines = [&] {
+        IsolineSublayer *row = layer.isolineSublayer();
+        if (!std::exchange(lines, true) && shown(row) && row->isolineStyle())
+            passes.push_back({Kind::DepthIsolines, row, true});
+    };
+    const ResultScalarSublayer *depthRow = layer.depthResultSublayer();
+    for (ISublayer *base : layer.sublayers()) {
+        if (auto *row = qobject_cast<ResultScalarSublayer *>(base)) {
+            if (row == depthRow) {
+                addCells();
+                addSmooth();
+                addBands();
+                addLines();
+                continue;
+            }
+            const ResultScalarStyle *style = row->fillStyle();
+            if (!shown(row) || !style)
+                continue;
+            if (style->cellFill())
+                passes.push_back({style->smoothFill() ? Kind::RowSmooth : Kind::RowCells, row,
+                                  style->smoothFill()});
+            if (style->filledContours())
+                passes.push_back({Kind::RowBands, row, true});
+            if (style->isolines())
+                passes.push_back({Kind::RowIsolines, row, true});
+        } else if (depthRow || !base) {
+            continue; // the depth passes sit at the depth row
+        } else if (base == layer.cellDepthFillSublayer()) {
+            addCells();
+        } else if (base == layer.smoothDepthFillSublayer()) {
+            addSmooth();
+        } else if (base == layer.contourBandSublayer()) {
+            addBands();
+        } else if (base == layer.isolineSublayer()) {
+            addLines();
+        }
+    }
+    addCells();
+    addSmooth();
+    addBands();
+    addLines();
+    return passes;
+}
+
+/*! \brief Phase D: flat pass \p pass over the cells' colors \p out (straight RGBA8). */
+void paintFlatPass(const SWMM2DResultsLayer &layer, const CellPass &pass, std::vector<quint32> &out)
+{
+    using namespace OpenSWMM::Render;
+    switch (pass.kind) {
+    case CellPass::Kind::DepthCells: {
+        const auto *row = static_cast<const CellDepthFillSublayer *>(pass.row);
+        depthFillColors(layer, *row->fillStyle(), std::clamp<double>(row->opacity(), 0, 1), out);
+        break;
+    }
+    case CellPass::Kind::DepthBands:
+        bandColors(layer, *static_cast<const ContourBandSublayer *>(pass.row), out);
+        break;
+    case CellPass::Kind::RowCells:
+        paintRowCells(layer, *static_cast<const ResultScalarSublayer *>(pass.row), out);
+        break;
+    default:
+        break;
+    }
+}
+
 } // namespace
 
 std::shared_ptr<const MeshColorsSnapshot> buildMeshColors(const SWMM2DMeshLayer &layer,
@@ -1121,7 +1279,8 @@ std::shared_ptr<const MeshSelectionSnapshot> buildMeshSelection(const SWMM2DMesh
 
 std::shared_ptr<const MeshColorsSnapshot> buildMeshColors(const SWMM2DResultsLayer &layer,
                                                           const SWMM2DMeshLayer *terrain,
-                                                          const MeshSnapshot *geometry)
+                                                          const MeshSnapshot *geometry,
+                                                          bool fieldsApart)
 {
     const int cellCount = layer.cellCount();
     if (cellCount <= 0 || !layer.source())
@@ -1148,6 +1307,15 @@ std::shared_ptr<const MeshColorsSnapshot> buildMeshColors(const SWMM2DResultsLay
         if (const auto *row = meshLayerEdges(*terrain, *out); row && geometry)
             edgeStrokesOf(*row, *geometry, terrain, *out);
     }
+    if (fieldsApart) {
+        // Phase D: 2D's order up to the first display drawn per pixel; buildMeshFields the rest.
+        for (const CellPass &pass : cellPassesOf(layer)) {
+            if (pass.field)
+                break;
+            paintFlatPass(layer, pass, out->colors);
+        }
+        return out;
+    }
     const OpenSWMM::Render::ResultScalarSublayer *depthRow = layer.depthResultSublayer();
     for (OpenSWMM::Render::ISublayer *base : layer.sublayers()) {
         if (!base || !base->isVisible() || base->opacity() <= 0.0)
@@ -1165,16 +1333,7 @@ std::shared_ptr<const MeshColorsSnapshot> buildMeshColors(const SWMM2DResultsLay
             const OpenSWMM::Render::ResultScalarStyle *style = row->fillStyle();
             if (row == depthRow || !style || !style->cellFill() || style->smoothFill())
                 continue;
-            const auto frame = layer.resultFrame(row->variableKey(), layer.currentTimeIndex(),
-                                                 style->fillNeedsWholeRunRange());
-            if (!frame || !frame->error.isEmpty())
-                continue;
-            const QVector<QColor> colors = row->cellColors(*frame);
-            const int n = std::min(cellCount, int(colors.size()));
-            for (int c = 0; c < n; ++c)
-                if (colors[c].alpha() > 0)
-                    out->colors[std::size_t(c)] =
-                        overColor(packColor(colors[c]), out->colors[std::size_t(c)]);
+            paintRowCells(layer, *row, out->colors);
         }
     }
     return out;
@@ -1195,6 +1354,516 @@ std::shared_ptr<const MeshSelectionSnapshot> buildMeshSelection(const SWMM2DResu
         out->flags[std::size_t(cell)] = 1u;
         ++out->selectedCount;
     }
+    return out;
+}
+
+// ---- Phase D: the displays drawn per pixel ---------------------------------------------------
+
+namespace
+{
+
+/// 2D's dry depth for the depth passes: the displayed frame drops the dry cells.
+constexpr double kDryCutoff = 0.0;
+
+using ScalarFramePtr = std::shared_ptr<const openswmmvis::io::Mesh2DScalarFrame>;
+
+/*! \brief \p color premultiplied as 2D premultiplies it, a Format_ARGB32_Premultiplied pixel. */
+QRgb premultipliedOf(const QColor &color)
+{
+    if (!color.isValid())
+        return 0;
+    const QColor c = color.toRgb();
+    const auto a = quint8(c.alpha());
+    return qRgba(OpenSWMM::Render::premul(quint8(c.red()), a),
+                 OpenSWMM::Render::premul(quint8(c.green()), a),
+                 OpenSWMM::Render::premul(quint8(c.blue()), a), a);
+}
+
+/*! \brief packColor()'s straight RGBA8 \p rgba premultiplied, as premultipliedOf(). */
+QRgb premultipliedOfPacked(quint32 rgba)
+{
+    const auto a = quint8(rgba >> 24);
+    return qRgba(OpenSWMM::Render::premul(quint8(rgba), a),
+                 OpenSWMM::Render::premul(quint8(rgba >> 8), a),
+                 OpenSWMM::Render::premul(quint8(rgba >> 16), a), a);
+}
+
+/*!
+ * \brief The displayed corner depths of every display triangle (fastSceneCorners(), else the
+ *        triangles' dv0..dv2); NaN where the triangle draws none: a NaN corner, or none above
+ *        the dry cutoff (2D's fast surface drops those). Empty when the records do not match
+ *        the triangles.
+ */
+std::vector<std::array<float, 3>> depthCorners(const SWMM2DResultsLayer &layer)
+{
+    const auto n = std::size_t(layer.m_sceneTris.size());
+    if (n != layer.triVertexIndices().size())
+        return {};
+    const std::vector<std::array<float, 3>> *fast = layer.fastSceneCorners();
+    constexpr float kNaN = std::numeric_limits<float>::quiet_NaN();
+    std::vector<std::array<float, 3>> out(n);
+    for (std::size_t i = 0; i < n; ++i) {
+        const auto &t = layer.m_sceneTris[qsizetype(i)];
+        const std::array<float, 3> d =
+            fast ? (*fast)[i] : std::array<float, 3>{t.dv0, t.dv1, t.dv2};
+        const bool drawn = std::isfinite(d[0]) && std::isfinite(d[1]) && std::isfinite(d[2]) &&
+                           double(std::max({d[0], d[1], d[2]})) > kDryCutoff;
+        out[i] = drawn ? d : std::array<float, 3>{kNaN, kNaN, kNaN};
+    }
+    return out;
+}
+
+/*! \brief Whether cell \p cell's value in \p frame is Valid. */
+bool validCell(const openswmmvis::io::Mesh2DScalarFrame &frame, int cell)
+{
+    return cell >= 0 && std::size_t(cell) < frame.status.size() &&
+           frame.status[std::size_t(cell)] == openswmmvis::io::Mesh2DValueStatus::Valid;
+}
+
+/*!
+ * \brief Scalar row \p row's frame at the layer's current time (its whole run's range with
+ *        \p wholeRun) and its vertex values: 2D's area-weighted mean over the Valid cells at
+ *        each vertex. False when either fails.
+ */
+bool rowFrame(const SWMM2DResultsLayer &layer, const OpenSWMM::Render::ResultScalarSublayer &row,
+              bool wholeRun, ScalarFramePtr &frame, std::vector<double> &vertexValues)
+{
+    frame = layer.resultFrame(row.variableKey(), layer.currentTimeIndex(), wholeRun);
+    if (!frame || !frame->error.isEmpty())
+        return false;
+    const auto geometry = layer.resultScalarGeometry(frame, {}, false, {}, true);
+    if (!geometry || !geometry->error.isEmpty())
+        return false;
+    vertexValues = geometry->vertexValues;
+    return true;
+}
+
+/*!
+ * \brief \p vertexValues at the corners of every display triangle whose cell is Valid in
+ *        \p frame (the triangles 2D contours); NaN elsewhere.
+ */
+std::vector<std::array<float, 3>> rowCorners(const SWMM2DResultsLayer &layer,
+                                             const openswmmvis::io::Mesh2DScalarFrame &frame,
+                                             const std::vector<double> &vertexValues)
+{
+    const std::vector<std::array<int, 3>> &tris = layer.triVertexIndices();
+    const std::vector<int> &cellOf = layer.triCellMap();
+    constexpr float kNaN = std::numeric_limits<float>::quiet_NaN();
+    std::vector<std::array<float, 3>> out(tris.size(), {kNaN, kNaN, kNaN});
+    for (std::size_t t = 0; t < tris.size() && t < cellOf.size(); ++t) {
+        if (!validCell(frame, cellOf[t]))
+            continue;
+        for (std::size_t k = 0; k < 3; ++k) {
+            const int v = tris[t][k];
+            if (v >= 0 && std::size_t(v) < vertexValues.size())
+                out[t][k] = float(vertexValues[std::size_t(v)]);
+        }
+    }
+    return out;
+}
+
+/*!
+ * \brief The smooth depth fill \p row over the corner depths \p corners, as 2D draws it:
+ *        classified, its classes per pixel with the below and above colors as outer bands (the
+ *        fast surface's rule); continuous, nothing at or below the dry cutoff, the below color
+ *        under where the ramp starts, the ramp at each corner (raised to its start) between (the
+ *        clipped fill's rule).
+ */
+bool smoothDepthField(const SWMM2DResultsLayer &layer,
+                      const OpenSWMM::Render::SmoothDepthFillSublayer &row,
+                      const std::vector<std::array<float, 3>> &corners, MeshFieldLayer &field)
+{
+    using namespace OpenSWMM::Render;
+    const ScalarFillStyle *style = row.fillStyle();
+    const auto [vMin, vMax] = layer.depthFillRange(style, kDryCutoff);
+    const bool classified = style->classified();
+    std::vector<double> levels;
+    int bandCount = 1;
+    if (classified) {
+        const QVector<double> samples =
+            style->scheme().rangeMode() == RangeMode::PerFrameAutoStretch
+                ? layer.currentDepthSamples(true)
+                : layer.depthClassificationSamples(style->scheme());
+        const QVector<double> edges = style->scheme().levelEdges(vMin, vMax, samples);
+        levels.assign(edges.cbegin(), edges.cend());
+        bandCount = std::max(1, int(levels.size()) - 1);
+    }
+    const double opacity = std::clamp<double>(row.opacity(), 0.0, 1.0);
+    const ClassificationColorSampler colors(style->scheme(), vMin, vMax,
+                                            classified ? bandCount : 0);
+    const auto faded = [opacity](QColor color) {
+        if (color.isValid())
+            color.setAlphaF(float(color.alphaF() * opacity));
+        return color;
+    };
+    field.values = corners;
+    if (classified && levels.size() >= 2) {
+        std::vector<double> edges = levels;
+        std::vector<QRgb> classColors;
+        for (int i = 0; i < bandCount; ++i)
+            classColors.push_back(premultipliedOf(faded(colors.classColor(i))));
+        double cutoff = std::max(kDryCutoff, vMin);
+        if (const QColor below = faded(colors.belowColor());
+            below.isValid() && kDryCutoff < levels.front()) {
+            edges.insert(edges.begin(), kDryCutoff);
+            classColors.insert(classColors.begin(), premultipliedOf(below));
+            cutoff = kDryCutoff;
+        }
+        if (const QColor above = faded(colors.aboveColor()); above.isValid()) {
+            edges.push_back(levels.back() + std::max(1e-9, levels.back() - levels.front()));
+            classColors.push_back(premultipliedOf(above));
+        }
+        field.kind = MeshFieldLayer::Kind::Bands;
+        field.cutoff = cutoff;
+        field.lowerLimit = std::max(edges.front(), cutoff);
+        field.levels.assign(edges.begin() + 1, edges.end() - 1);
+        field.levelColors = std::move(classColors);
+        return true;
+    }
+    const double lowCut = colors.lowerBound();
+    field.kind = MeshFieldLayer::Kind::Colors;
+    field.cutoff = kDryCutoff;
+    field.lowerLimit = lowCut;
+    field.belowColor = premultipliedOf(faded(colors.belowColor()));
+    field.colors.resize(corners.size());
+    for (std::size_t t = 0; t < corners.size(); ++t)
+        for (std::size_t k = 0; k < 3; ++k) {
+            const float d = corners[t][k];
+            if (std::isfinite(d))
+                field.colors[t][k] =
+                    premultipliedOf(faded(colors.valueColor(std::max(double(d), lowCut))));
+        }
+    return true;
+}
+
+/*! \brief The contour band row's smooth bands over the corner depths \p corners. */
+bool depthBandsField(const SWMM2DResultsLayer &layer,
+                     const OpenSWMM::Render::ContourBandSublayer &row,
+                     const std::vector<std::array<float, 3>> &corners, MeshFieldLayer &field)
+{
+    std::vector<double> levels;
+    std::vector<quint32> colors;
+    if (!depthBandClasses(layer, row, levels, colors))
+        return false;
+    field.kind = MeshFieldLayer::Kind::Bands;
+    field.values = corners;
+    field.cutoff = kDryCutoff;
+    field.lowerLimit = std::max(levels.front(), kDryCutoff);
+    field.levels.assign(levels.begin() + 1, levels.end() - 1);
+    for (quint32 color : colors)
+        field.levelColors.push_back(premultipliedOfPacked(color));
+    return true;
+}
+
+/*!
+ * \brief The isoline row over the corner depths \p corners: its levels from the dry cutoff to
+ *        the run's maximum depth, widths at least 0.5 px, index lines by the level mode (every
+ *        indexEvery-th from base in fixed intervals, every indexEvery-th line by count), the
+ *        color at the row's opacity. False for NoPen or no level.
+ */
+bool depthLinesField(const SWMM2DResultsLayer &layer, const OpenSWMM::Render::IsolineSublayer &row,
+                     const std::vector<std::array<float, 3>> &corners, MeshFieldLayer &field)
+{
+    using OpenSWMM::Render::IsolineStyle;
+    const IsolineStyle *style = row.isolineStyle();
+    if (style->dashPattern() == Qt::NoPen)
+        return false;
+    const double maxDepth = std::max(layer.maxDepth(), kDryCutoff + 1e-9);
+    std::vector<double> levels = style->levelsForRange(
+        kDryCutoff, maxDepth, layer.depthClassificationSamples(style->scheme()));
+    levels.erase(std::remove_if(levels.begin(), levels.end(),
+                                [](double v) { return !std::isfinite(v) || v < kDryCutoff; }),
+                 levels.end());
+    if (levels.empty())
+        return false;
+    const int every = style->indexEvery();
+    const double width = std::max(0.5, style->lineWidthPx());
+    const double indexWidth = std::max(0.5, style->indexWidthPx());
+    for (std::size_t i = 0; i < levels.size(); ++i) {
+        bool index = false;
+        if (every >= 2) {
+            if (style->levelMode() == IsolineStyle::LevelMode::FixedInterval)
+                index = std::lround((levels[i] - style->baseLevel()) /
+                                    std::max(style->levelInterval(), 1e-12)) %
+                            every ==
+                        0;
+            else
+                index = (int(i) + 1) % every == 0;
+        }
+        field.halfWidths.push_back(float(0.5 * (index ? indexWidth : width)));
+    }
+    QColor color = style->color();
+    color.setAlpha(int(qBound(0.0, color.alpha() * row.opacity(), 255.0)));
+    field.kind = MeshFieldLayer::Kind::Isolines;
+    field.values = corners;
+    field.levels = std::move(levels);
+    field.levelColors = {premultipliedOf(color)};
+    return true;
+}
+
+/*!
+ * \brief Scalar row \p row's smooth fill: valueColors() of its vertex values at each corner; a
+ *        triangle draws only when its cell is Valid and every corner has a color.
+ */
+bool rowSmoothField(const SWMM2DResultsLayer &layer,
+                    const OpenSWMM::Render::ResultScalarSublayer &row, MeshFieldLayer &field)
+{
+    ScalarFramePtr frame;
+    std::vector<double> vertexValues;
+    if (!rowFrame(layer, row, row.fillStyle()->fillNeedsWholeRunRange(), frame, vertexValues))
+        return false;
+    const QVector<QColor> colors = row.valueColors(*frame, vertexValues);
+    const std::vector<std::array<int, 3>> &tris = layer.triVertexIndices();
+    const std::vector<int> &cellOf = layer.triCellMap();
+    field.kind = MeshFieldLayer::Kind::Colors;
+    field.colors.assign(tris.size(), {0u, 0u, 0u});
+    for (std::size_t t = 0; t < tris.size() && t < cellOf.size(); ++t) {
+        if (!validCell(*frame, cellOf[t]))
+            continue;
+        std::array<QRgb, 3> corner{};
+        bool drawn = true;
+        for (std::size_t k = 0; k < 3 && drawn; ++k) {
+            const int v = tris[t][k];
+            drawn = v >= 0 && v < colors.size() && colors[v].alpha() > 0;
+            if (drawn)
+                corner[k] = premultipliedOf(colors[v]);
+        }
+        if (drawn)
+            field.colors[t] = corner;
+    }
+    return true;
+}
+
+/*!
+ * \brief Scalar row \p row's filled contours: bandStyling()'s levels and colors over its vertex
+ *        values, nothing outside the first and last level.
+ */
+bool rowBandsField(const SWMM2DResultsLayer &layer,
+                   const OpenSWMM::Render::ResultScalarSublayer &row, MeshFieldLayer &field)
+{
+    ScalarFramePtr frame;
+    std::vector<double> vertexValues;
+    if (!rowFrame(layer, row, row.fillStyle()->fillNeedsWholeRunRange(), frame, vertexValues))
+        return false;
+    std::vector<double> levels;
+    QVector<QColor> colors;
+    if (!row.bandStyling(*frame, levels, colors) || levels.size() < 2)
+        return false;
+    field.kind = MeshFieldLayer::Kind::Bands;
+    field.values = rowCorners(layer, *frame, vertexValues);
+    field.lowerLimit = levels.front();
+    field.upperLimit = levels.back();
+    field.levels.assign(levels.begin() + 1, levels.end() - 1);
+    for (const QColor &color : colors)
+        field.levelColors.push_back(premultipliedOf(color));
+    return true;
+}
+
+/*!
+ * \brief Scalar row \p row's contour lines: contourLevels() over its vertex values (the lines'
+ *        own frame), every indexEvery-th line indexWidthPx wide, the color at the row's
+ *        opacity. False for NoPen or no level.
+ */
+bool rowLinesField(const SWMM2DResultsLayer &layer,
+                   const OpenSWMM::Render::ResultScalarSublayer &row, MeshFieldLayer &field)
+{
+    const OpenSWMM::Render::ResultScalarStyle *style = row.fillStyle();
+    const OpenSWMM::Render::IsolineStyle *lines = style->contourStyle();
+    if (!lines || lines->dashPattern() == Qt::NoPen)
+        return false;
+    ScalarFramePtr frame;
+    std::vector<double> vertexValues;
+    if (!rowFrame(layer, row, style->isolinesNeedWholeRunRange(), frame, vertexValues))
+        return false;
+    std::vector<double> levels =
+        style->contourLevels(frame->minimum, frame->maximum, frame->samples);
+    if (levels.empty())
+        return false;
+    const int every = lines->indexEvery();
+    for (std::size_t i = 0; i < levels.size(); ++i) {
+        const bool index = every > 0 && (int(i) + 1) % every == 0;
+        field.halfWidths.push_back(
+            float(0.5 * (index ? lines->indexWidthPx() : lines->lineWidthPx())));
+    }
+    QColor color = lines->color();
+    color.setAlphaF(float(color.alphaF() * row.opacity()));
+    field.kind = MeshFieldLayer::Kind::Isolines;
+    field.values = rowCorners(layer, *frame, vertexValues);
+    field.levels = std::move(levels);
+    field.levelColors = {premultipliedOf(color)};
+    return true;
+}
+
+/*! \brief Flat pass \p pass as a Colors layer: each triangle its cell's color at every corner. */
+bool flatField(const SWMM2DResultsLayer &layer, const CellPass &pass, MeshFieldLayer &field)
+{
+    std::vector<quint32> cells(std::size_t(std::max(0, layer.cellCount())), 0u);
+    paintFlatPass(layer, pass, cells);
+    const std::vector<int> &cellOf = layer.triCellMap();
+    field.kind = MeshFieldLayer::Kind::Colors;
+    field.colors.assign(layer.triVertexIndices().size(), {0u, 0u, 0u});
+    for (std::size_t t = 0; t < field.colors.size() && t < cellOf.size(); ++t) {
+        const int c = cellOf[t];
+        if (c < 0 || std::size_t(c) >= cells.size())
+            continue;
+        const QRgb color = premultipliedOfPacked(cells[std::size_t(c)]);
+        field.colors[t] = {color, color, color};
+    }
+    return true;
+}
+
+} // namespace
+
+QRgb shadeMeshField(const MeshFieldLayer &layer, std::size_t triangle,
+                    const std::array<QPointF, 3> &corners, const QPointF &at)
+{
+    const QPointF &p0 = corners[0];
+    const QPointF &p1 = corners[1];
+    const QPointF &p2 = corners[2];
+    const double det =
+        (p0.x() - p2.x()) * (p1.y() - p2.y()) - (p1.x() - p2.x()) * (p0.y() - p2.y());
+    if (!(std::abs(det) > 0.0))
+        return 0;
+    // Barycentric weights, kept inside the triangle (a pixel center on its edge).
+    std::array<double, 3> w{
+        ((p1.y() - p2.y()) * (at.x() - p2.x()) + (p2.x() - p1.x()) * (at.y() - p2.y())) / det,
+        ((p2.y() - p0.y()) * (at.x() - p2.x()) + (p0.x() - p2.x()) * (at.y() - p2.y())) / det, 0.0};
+    w[2] = 1.0 - w[0] - w[1];
+    double total = 0.0;
+    for (double &weight : w) {
+        weight = std::max(weight, 0.0);
+        total += weight;
+    }
+    if (!(total > 0.0))
+        return 0;
+    for (double &weight : w)
+        weight /= total;
+    const std::array<float, 3> *values =
+        triangle < layer.values.size() ? &layer.values[triangle] : nullptr;
+    const double value = values ? w[0] * double((*values)[0]) + w[1] * double((*values)[1]) +
+                                      w[2] * double((*values)[2])
+                                : std::numeric_limits<double>::quiet_NaN();
+    switch (layer.kind) {
+    case MeshFieldLayer::Kind::Colors: {
+        if (!layer.values.empty()) {
+            if (!std::isfinite(value) || value <= layer.cutoff)
+                return 0;
+            if (value < layer.lowerLimit)
+                return layer.belowColor;
+        }
+        if (triangle >= layer.colors.size())
+            return 0;
+        const std::array<QRgb, 3> &rgb = layer.colors[triangle];
+        QRgb out = 0;
+        for (int shift : {0, 8, 16, 24}) {
+            double sum = 0.0;
+            for (std::size_t k = 0; k < 3; ++k)
+                sum += w[k] * double((rgb[k] >> shift) & 0xffu);
+            out |= QRgb(std::clamp(std::lround(sum), 0L, 255L)) << shift;
+        }
+        return out;
+    }
+    case MeshFieldLayer::Kind::Bands: {
+        if (!std::isfinite(value) || value < layer.lowerLimit || value <= layer.cutoff ||
+            value > layer.upperLimit || layer.levelColors.empty())
+            return 0;
+        const auto band =
+            std::size_t(std::upper_bound(layer.levels.begin(), layer.levels.end(), value) -
+                        layer.levels.begin());
+        return layer.levelColors[std::min(band, layer.levelColors.size() - 1)];
+    }
+    case MeshFieldLayer::Kind::Isolines: {
+        if (!std::isfinite(value) || layer.levelColors.empty())
+            return 0;
+        // The value's change per pixel: its plane's gradient over the triangle.
+        const double v0 = double((*values)[0]) - double((*values)[2]);
+        const double v1 = double((*values)[1]) - double((*values)[2]);
+        const double gx = (v0 * (p1.y() - p2.y()) - v1 * (p0.y() - p2.y())) / det;
+        const double gy = ((p0.x() - p2.x()) * v1 - (p1.x() - p2.x()) * v0) / det;
+        const double perPixel = std::max(std::hypot(gx, gy), 1e-20);
+        double coverage = 0.0;
+        for (std::size_t i = 0; i < layer.levels.size(); ++i) {
+            const double halfWidth = i < layer.halfWidths.size() ? layer.halfWidths[i] : 0.5;
+            coverage = std::max(
+                coverage, std::clamp(halfWidth + 0.5 - std::abs(value - layer.levels[i]) / perPixel,
+                                     0.0, 1.0));
+        }
+        if (coverage <= 0.0)
+            return 0;
+        const QRgb color = layer.levelColors.front();
+        QRgb out = 0;
+        for (int shift : {0, 8, 16, 24})
+            out |= QRgb(std::lround(double((color >> shift) & 0xffu) * coverage)) << shift;
+        return out;
+    }
+    }
+    return 0;
+}
+
+std::shared_ptr<const MeshFieldsSnapshot> buildMeshFields(const SWMM2DResultsLayer &layer)
+{
+    using namespace OpenSWMM::Render;
+    if (layer.cellCount() <= 0 || !layer.source())
+        return nullptr;
+    const std::vector<CellPass> passes = cellPassesOf(layer);
+    const auto first =
+        std::find_if(passes.begin(), passes.end(), [](const CellPass &pass) { return pass.field; });
+    if (first == passes.end())
+        return nullptr;
+    auto out = std::make_shared<MeshFieldsSnapshot>();
+    out->triangles = layer.triVertexIndices().size();
+    out->time = layer.currentTimeIndex();
+    out->frameRevision = layer.frameRevision();
+    out->geomRevision = layer.geomRevision();
+    out->revision = ++g_revision;
+    std::vector<std::array<float, 3>> depths;
+    bool depthsRead = false;
+    const auto depthsOf = [&]() -> const std::vector<std::array<float, 3>> & {
+        if (!std::exchange(depthsRead, true))
+            depths = depthCorners(layer);
+        return depths;
+    };
+    for (auto pass = first; pass != passes.end(); ++pass) {
+        MeshFieldLayer field;
+        field.rowId = pass->row->id();
+        bool drawn = false;
+        switch (pass->kind) {
+        case CellPass::Kind::DepthSmooth:
+            drawn = !depthsOf().empty() &&
+                    smoothDepthField(layer, *static_cast<SmoothDepthFillSublayer *>(pass->row),
+                                     depthsOf(), field);
+            break;
+        case CellPass::Kind::DepthBands:
+            drawn = pass->field
+                        ? !depthsOf().empty() &&
+                              depthBandsField(layer, *static_cast<ContourBandSublayer *>(pass->row),
+                                              depthsOf(), field)
+                        : flatField(layer, *pass, field);
+            break;
+        case CellPass::Kind::DepthIsolines:
+            drawn = !depthsOf().empty() &&
+                    depthLinesField(layer, *static_cast<IsolineSublayer *>(pass->row), depthsOf(),
+                                    field);
+            break;
+        case CellPass::Kind::RowSmooth:
+            drawn = rowSmoothField(layer, *static_cast<ResultScalarSublayer *>(pass->row), field);
+            break;
+        case CellPass::Kind::RowBands:
+            drawn = rowBandsField(layer, *static_cast<ResultScalarSublayer *>(pass->row), field);
+            break;
+        case CellPass::Kind::RowIsolines:
+            drawn = rowLinesField(layer, *static_cast<ResultScalarSublayer *>(pass->row), field);
+            break;
+        case CellPass::Kind::DepthCells:
+        case CellPass::Kind::RowCells:
+            drawn = flatField(layer, *pass, field);
+            break;
+        }
+        if (drawn)
+            out->layers.push_back(std::move(field));
+    }
+    if (out->layers.empty())
+        return nullptr;
     return out;
 }
 
