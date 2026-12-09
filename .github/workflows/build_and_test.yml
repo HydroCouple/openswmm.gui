@@ -544,9 +544,19 @@ jobs:
           # instead of 4 x 500M per commit. ccache's statistics live in the cache directory
           # and were cumulative across runs; they are zeroed below so the stats step
           # reports this run's hit rate.
+          #
+          # 2026-12-09: Windows raised to 4G. sccache never hit on Windows (0 of
+          # 965 in run 48277856008, 0 at 300M, 500M and 1G before), and its cache
+          # was full every time. sccache evicts strictly least-recently-used, and
+          # the restored entries are the oldest, so a build larger than the cap
+          # evicts each restored object before the build reaches it: 0 hits, not
+          # fewer. ccache cleans one subdirectory at a time and degrades gently
+          # instead (Linux: 90.7% at 99.9% of 1G). /GL makes MSVC objects large.
+          # The cap must exceed one whole build; trim it to about 1.25 x a build
+          # once the stats step has shown one.
           if [ "${{ runner.os }}" = "Windows" ]; then
             echo "SCCACHE_DIR=$COMPILER_CACHE_DIR"   >> "$GITHUB_ENV"
-            echo "SCCACHE_CACHE_SIZE=1G"             >> "$GITHUB_ENV"
+            echo "SCCACHE_CACHE_SIZE=4G"             >> "$GITHUB_ENV"
             # sccache keeps stats in the SERVER PROCESS's memory, not on disk, and
             # the server idles out (default 600s). On the first real run the stats
             # step ran ~146 min after the build and reported "Compile requests: 0"
