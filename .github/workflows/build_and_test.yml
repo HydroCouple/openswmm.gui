@@ -208,8 +208,9 @@ jobs:
         # PrintSupport requires on Linux (its config runs find_package(Cups)).
         # Without it the GUI Configure fails: "Failed to find required Qt
         # component PrintSupport" (PrintSupport is a required component and is
-        # linked in CMakeLists.txt).
-        run: sudo apt-get update && sudo apt-get install -y ninja-build libcups2-dev
+        # linked in CMakeLists.txt). patchelf: SWMMVis Automation's runtime
+        # staging removes the build machine's RUNPATH from the openswmm wheel.
+        run: sudo apt-get update && sudo apt-get install -y ninja-build libcups2-dev patchelf
 
       - name: Install system dependencies (macOS)
         if: runner.os == 'macOS'
@@ -708,6 +709,16 @@ jobs:
           fi
 
       # ── Build ────────────────────────────────────────────────────────────────
+      # The Python that Configure builds SWMMVis Automation's openswmm wheel with
+      # (cmake/FetchSwmmvisAutomation.cmake), at its runtime's version. Only
+      # Configure is given it, so no other step's python changes.
+      - name: Set up Python for the openswmm wheel
+        id: wheel_python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+          update-environment: false
+
       - name: Configure
         run: |
           EXTRA=""
@@ -727,9 +738,15 @@ jobs:
           # the release build rather than an inherited default — if the default
           # is ever flipped, the packages must still carry it, and the gates
           # below must be the thing that fails, not the shipped .dmg/.exe.
+          #
+          # SWMMVIS_BUNDLE_PYTHON_PLUGIN=ON for the same reason: every package
+          # carries SWMMVis Automation, whose openswmm wheel the configure builds
+          # from the engine checkout beside its install.
           bash scripts/ci_configure_retry.sh cmake --preset=${{ matrix.cmake_preset }} \
             -DSWMMVIS_BUILD_TESTS=OFF \
             -DOPENSWMMENGINE_INSTALL_DIR="${{ github.workspace }}/openswmm.engine/install/${{ matrix.cmake_preset }}" \
+            -DSWMMVIS_BUNDLE_PYTHON_PLUGIN=ON \
+            -DSWMMVIS_OPENSWMM_WHEEL_PYTHON="${{ steps.wheel_python.outputs.python-path }}" \
             -DSWMMVIS_ENABLE_ENGINE_524=ON \
             -DMESHKIT_REQUIRE_PINNED=ON \
             -DFETCHCONTENT_SOURCE_DIR_OPENSWMM_ENGINE_524="${{ github.workspace }}/openswmm.engine.v524" \
@@ -893,6 +910,33 @@ jobs:
           for name in ("LICENSE", "NOTICE", "LICENSES/Apache-2.0.txt", "LICENSES/Doxygen-Awesome-MIT.txt"):
               assert (notices / name).is_file(), f"Missing Data notice: {name}"
           print(f"Bundled Data extension: {plugins[0]}")
+          PY
+
+      # The module, its Python runtime with the external-engine openswmm wheel
+      # and the swmmvis package installed, and its license notices. On macOS the
+      # runtime is in Contents/Resources (see the root CMakeLists.txt).
+      - name: Verify bundled SWMMVis Automation
+        shell: bash
+        run: |
+          python - "dist/${{ matrix.build_subdir }}" <<'PY'
+          import pathlib, sys
+          root = pathlib.Path(sys.argv[1])
+          apps = list(root.glob("*.app"))
+          executable_dir = apps[0] / "Contents/MacOS" if apps else root / "bin"
+          plugins = [p for p in (executable_dir / "plugins/gui").glob("*swmmvis_python*")
+                     if p.suffix in (".dll", ".so", ".dylib")]
+          assert len(plugins) == 1, f"Expected one bundled Automation module: {plugins}"
+          runtime = (apps[0] / "Contents/Resources/swmmvis_python" if apps
+                     else executable_dir / "plugins/gui/swmmvis_python")
+          sites = list((runtime / "python").rglob("site-packages"))
+          assert len(sites) == 1, f"Expected one site-packages in {runtime}: {sites}"
+          for name in ("openswmm/_external_engine.py", "swmmvis", "PySide6", "numpy"):
+              assert (sites[0] / name).exists(), f"Missing from the Automation runtime: {name}"
+          notices = (apps[0] / "Contents/Resources/licenses/openswmm.gui.python" if apps
+                     else root / "share/licenses/openswmm.gui.python")
+          for name in ("LICENSE", "NOTICE", "THIRD_PARTY_NOTICES.txt"):
+              assert (notices / name).is_file(), f"Missing Automation notice: {name}"
+          print(f"Bundled SWMMVis Automation: {plugins[0]}, runtime {runtime}")
           PY
 
       - name: Stage GUI extension SDK
