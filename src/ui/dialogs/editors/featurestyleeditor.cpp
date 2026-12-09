@@ -16,6 +16,7 @@
 #include "render/sublayers/feature/featuresublayerstyle.h"
 #include "ui/dialogs/editors/kindrendererpanel.h"
 #include "ui/dialogs/editors/sizechanneleditor.h"
+#include "ui/dialogs/sublayertabhelpers.h" // PF9: bindDashList
 #include "ui/widgets/colorbutton.h"
 #include "ui/widgets/labelconfigeditor.h"
 #include "ui/widgets/dashstylecombo.h"
@@ -267,7 +268,24 @@ LineFeatureStyleEditor::LineFeatureStyleEditor(LineFeatureSublayerStyle *style, 
     lineForm->addRow(tr("&Width:"), m_widthSpin);
 
     m_dashCombo = new DashStyleCombo(this);
+    m_dashCombo->addCustomItem(); // PF9
     lineForm->addRow(tr("S&tyle:"), m_dashCombo);
+
+    // PF9 (owner 2026-12-09): a custom stroke's pattern, and the caps at the line's ends and each
+    // dash's, drawn alike by the 2D results layer and the 3D view.
+    m_dashPatternEdit =
+        bindDashList(new QLineEdit(this), style, &LineFeatureSublayerStyle::customDash,
+                     &LineFeatureSublayerStyle::setCustomDash);
+    m_dashPatternEdit->setObjectName(QStringLiteral("lineDashPattern"));
+    lineForm->addRow(tr("Dash &pattern:"), m_dashPatternEdit);
+    m_capCombo = new QComboBox(this);
+    m_capCombo->setObjectName(QStringLiteral("lineCapStyle"));
+    m_capCombo->addItem(tr("Flat"), int(Qt::FlatCap));
+    m_capCombo->addItem(tr("Square"), int(Qt::SquareCap));
+    m_capCombo->addItem(tr("Round"), int(Qt::RoundCap));
+    m_capCombo->setToolTip(
+        tr("The line's ends and each dash's: flat, or half a width past it, square or round."));
+    lineForm->addRow(tr("&Caps:"), m_capCombo);
 
     m_renderAsLineBox = new QCheckBox(tr("Render as polyline (else midpoint glyph)"), this);
     lineForm->addRow(QString(), m_renderAsLineBox);
@@ -310,6 +328,10 @@ LineFeatureStyleEditor::LineFeatureStyleEditor(LineFeatureSublayerStyle *style, 
             [this](double v) { m_lineStyle->setLineWidthPx(v); });
     connect(m_dashCombo, &DashStyleCombo::penStyleChanged, this,
             [this](Qt::PenStyle s) { m_lineStyle->setDashPattern(s); });
+    connect(m_capCombo, qOverload<int>(&QComboBox::currentIndexChanged), this, [this](int i) {
+        if (i >= 0)
+            m_lineStyle->setCapStyle(Qt::PenCapStyle(m_capCombo->itemData(i).toInt()));
+    });
     connect(m_renderAsLineBox, &QCheckBox::toggled, this,
             [this](bool v) { m_lineStyle->setRenderAsLine(v); });
     connect(m_showArrowsBox, &QCheckBox::toggled, this,
@@ -330,9 +352,12 @@ void LineFeatureStyleEditor::refreshFromModel()
     if (!m_lineStyle)
         return;
     QSignalBlocker bw(m_widthSpin), bd(m_dashCombo), bra(m_renderAsLineBox), bsa(m_showArrowsBox),
-        bal(m_arrowLenSpin), baw(m_arrowWidSpin), bac(m_arrowColorBtn);
+        bal(m_arrowLenSpin), baw(m_arrowWidSpin), bac(m_arrowColorBtn), bcap(m_capCombo);
     m_widthSpin->setValue(m_lineStyle->lineWidthPx());
     m_dashCombo->setPenStyle(m_lineStyle->dashPattern());
+    // PF9: the pattern applies to a custom stroke; bindDashList keeps the field's text.
+    m_dashPatternEdit->setEnabled(m_lineStyle->dashPattern() == Qt::CustomDashLine);
+    m_capCombo->setCurrentIndex(m_capCombo->findData(int(m_lineStyle->capStyle())));
     m_renderAsLineBox->setChecked(m_lineStyle->renderAsLine());
     m_showArrowsBox->setChecked(m_lineStyle->showFlowArrows());
     m_arrowLenSpin->setValue(m_lineStyle->arrowLengthPx());
@@ -347,7 +372,8 @@ void LineFeatureStyleEditor::updatePreview()
         return;
     m_preview->setColor(m_lineStyle->color());
     QPen pen;
-    pen.setStyle(m_lineStyle->dashPattern());
+    OpenSWMM::Render::applyLinkStroke(pen, m_lineStyle->dashPattern(), m_lineStyle->capStyle(),
+                                      m_lineStyle->customDash()); // PF9: as the map draws it
     m_preview->setStrokePen(pen);
     m_preview->setLineWidthPx(m_lineStyle->lineWidthPx());
     m_preview->setShowArrows(m_lineStyle->showFlowArrows());

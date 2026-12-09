@@ -22,6 +22,7 @@
 
 #include <QColor>
 #include <QJsonObject>
+#include <QList>
 
 namespace OpenSWMM::Render
 {
@@ -32,8 +33,10 @@ namespace OpenSWMM::Render
  * \details The colors' alpha multiplies the row's and the layer's opacity. The wall's opacity is
  *          the pipe's own, so the water shows through it. Widths are logical pixels, the same
  *          at any distance. The grade line's stroke is Qt's: its pattern in line widths (Dash
- *          {4, 2}, Dot {1, 2}, DashDot {4, 2, 1, 2}, DashDotDot {4, 2, 1, 2, 1, 2}) times the
- *          dash scale, each dash's ends flat, square or round (owner 2026-12-09).
+ *          {4, 2}, Dot {1, 2}, DashDot {4, 2, 1, 2}, DashDotDot {4, 2, 1, 2, 1, 2}; PF9: a custom
+ *          stroke's own list) times the dash scale, each dash's ends flat, square or round (owner
+ *          2026-12-09). PF9: the water is solid or hatched with one of Qt's brush patterns, its
+ *          lines in the hatch color over the water's.
  */
 class PipeFullnessStyle : public SublayerStyle
 {
@@ -48,6 +51,11 @@ public:
     Q_PROPERTY(double hglDashScale READ hglDashScale WRITE setHglDashScale NOTIFY styleChanged)
     Q_PROPERTY(
         Qt::PenCapStyle hglCapStyle READ hglCapStyle WRITE setHglCapStyle NOTIFY styleChanged)
+    Q_PROPERTY(
+        QList<qreal> hglCustomDash READ hglCustomDash WRITE setHglCustomDash NOTIFY styleChanged)
+    Q_PROPERTY(Qt::BrushStyle fillBrushStyle READ fillBrushStyle WRITE setFillBrushStyle NOTIFY
+                   styleChanged)
+    Q_PROPERTY(QColor hatchColor READ hatchColor WRITE setHatchColor NOTIFY styleChanged)
 
     static constexpr double kDefaultWallOpacity = 0.35;
     static constexpr double kMinWallOpacity = 0.05; ///< A wall is never invisible.
@@ -59,10 +67,13 @@ public:
     static constexpr double kMinHglDashScale = 0.25;
     static constexpr double kMaxHglDashScale = 8.0;
     static constexpr Qt::PenCapStyle kDefaultHglCapStyle = Qt::FlatCap;
+    static constexpr Qt::BrushStyle kDefaultFillBrushStyle = Qt::SolidPattern; ///< PF9: no hatch.
     /*! \brief The water's default color: the Profile Plot's HGL fill hue, opaque. */
     [[nodiscard]] static QColor defaultFillColor() { return QColor(0x55, 0xA8, 0xE6); }
     /*! \brief The grade line's default color: the Profile Plot's HGL pen. */
     [[nodiscard]] static QColor defaultHglColor() { return QColor(0x1F, 0x6F, 0xB7); }
+    /*! \brief The water hatch's default color: the grade line's blue, over the water's. */
+    [[nodiscard]] static QColor defaultHatchColor() { return QColor(0x1F, 0x6F, 0xB7); }
 
     explicit PipeFullnessStyle(QObject *parent = nullptr);
 
@@ -81,6 +92,13 @@ public:
     [[nodiscard]] double hglDashScale() const { return m_hglDashScale; }
     /*! \brief Each dash's ends: flat, square (half a width past) or round. */
     [[nodiscard]] Qt::PenCapStyle hglCapStyle() const { return m_hglCapStyle; }
+    /*! \brief PF9: a custom stroke's dash and gap lengths in line widths, alternating, 1 to 4
+     *         pairs; empty: none (the custom stroke draws solid). */
+    [[nodiscard]] QList<qreal> hglCustomDash() const { return m_hglCustomDash; }
+    /*! \brief PF9: the water's fill: solid, or one of Qt's patterns (Dense1 to DiagCross). */
+    [[nodiscard]] Qt::BrushStyle fillBrushStyle() const { return m_fillBrushStyle; }
+    /*! \brief PF9: the hatch's color, over the water's. */
+    [[nodiscard]] QColor hatchColor() const { return m_hatchColor; }
 
     /*! \brief Sets the water's color; an invalid one is ignored. */
     void setFillColor(const QColor &color);
@@ -89,11 +107,19 @@ public:
     /*! \brief Sets the grade line's color; an invalid one is ignored. */
     void setHglColor(const QColor &color);
     void setHglWidth(double pixels);
-    /*! \brief Sets the stroke; one the 3D line cannot draw (a custom dash) gives the default. */
+    /*! \brief Sets the stroke; an unknown one gives the default. PF9: a custom stroke draws
+     *         hglCustomDash(), solid without one. */
     void setHglPenStyle(Qt::PenStyle style);
     void setHglDashScale(double scale);
     /*! \brief Sets the dash caps; an unknown value gives the default. */
     void setHglCapStyle(Qt::PenCapStyle cap);
+    /*! \brief PF9: sets the custom list, or clears it with an empty one; a list that is not 1 to
+     *         4 pairs of finite lengths over 0 is refused, without a change or a repaint. */
+    void setHglCustomDash(const QList<qreal> &pattern);
+    /*! \brief PF9: sets the water's fill; a style that is not solid or a pattern gives solid. */
+    void setFillBrushStyle(Qt::BrushStyle style);
+    /*! \brief PF9: sets the hatch's color; an invalid one is ignored. */
+    void setHatchColor(const QColor &color);
 
     [[nodiscard]] QJsonObject toJson() const override;
     void fromJson(const QJsonObject &json) override;
@@ -107,6 +133,9 @@ private:
     Qt::PenStyle m_hglPenStyle = kDefaultHglPenStyle;
     double m_hglDashScale = kDefaultHglDashScale;
     Qt::PenCapStyle m_hglCapStyle = kDefaultHglCapStyle;
+    QList<qreal> m_hglCustomDash;
+    Qt::BrushStyle m_fillBrushStyle = kDefaultFillBrushStyle;
+    QColor m_hatchColor = defaultHatchColor();
 };
 
 /*!

@@ -204,6 +204,8 @@ private:
     OpenSWMM::Render::LineFeatureSublayerStyle *m_lineStyle = nullptr;
     QDoubleSpinBox *m_widthSpin = nullptr;
     DashStyleCombo *m_dashCombo = nullptr;
+    QLineEdit *m_dashPatternEdit = nullptr; ///< PF9: a custom stroke's pattern.
+    QComboBox *m_capCombo = nullptr;        ///< PF9: the line's and each dash's ends.
     QCheckBox *m_renderAsLineBox = nullptr;
     QCheckBox *m_showArrowsBox = nullptr;
     QDoubleSpinBox *m_arrowLenSpin = nullptr;

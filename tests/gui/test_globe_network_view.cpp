@@ -76,7 +76,9 @@
 #include "scene/terraintilesource.h"
 #include "scene/tilepyramid.h"
 #include "swmmvisprojectwindow.h"
+#include "ui/dialogs/editors/featurestyleeditor.h"
 #include "ui/dialogs/editors/swmmelementsymboleditor.h"
+#include "ui/widgets/dashstylecombo.h"
 #include "ui/widgets/planlockchip.h"
 
 #include <QDateTime>
@@ -91,6 +93,7 @@
 #include <QTimer>
 #include <QMenu>
 #include <QApplication>
+#include <QLineEdit>
 #include <QLineF>
 #include <QMetaProperty>
 #include <QMouseEvent>
@@ -536,6 +539,18 @@ QString allowedReason(const SwmmElementSymbolAdapter::KindTraits &traits, const 
 QVariantList nudgesFor(const QMetaProperty &property, const QVariant &current)
 {
     QVariantList out;
+    // PF9: a cap is flat, square or round (the generic enum nudge below is none of them); a custom
+    // dash list is 1 to 4 dash and gap pairs.
+    if (property.metaType() == QMetaType::fromType<Qt::PenCapStyle>()) {
+        for (const Qt::PenCapStyle cap : {Qt::FlatCap, Qt::SquareCap})
+            if (int(cap) != current.toInt())
+                out << QVariant::fromValue(cap);
+        return out;
+    }
+    if (property.metaType() == QMetaType::fromType<QList<qreal>>()) {
+        out << QVariant::fromValue(QList<qreal>{3.0, 1.0, 1.0, 1.0});
+        return out;
+    }
     if (property.isEnumType()) {
         const int value = current.toInt();
         out << (value == 1 ? 2 : 1); // MarkerShape: Square, else Triangle
@@ -625,6 +640,8 @@ private slots:
     void pipeFullnessFollowsTheResults();
     void extrusionFollowsTheProjectView();
     void groundMarkerEditsReachTheViewWithResults();
+    void resultRowStrokesMatch2D();
+    void lineRowEditorEditsTheStroke();
     void everyStylePropertyReachesThe3DView_data();
     void everyStylePropertyReachesThe3DView();
     void everyResultRowPropertyReachesThe3DView_data();
@@ -2665,7 +2682,10 @@ void TestGlobeNetworkView::everyResultRowPropertyReachesThe3DView()
         QList<std::function<void()>> undo;
         QString enabled;
         OpenSWMM::Render::LineFeatureSublayerStyle *lineStyle = row->lineStyle();
-        if (lineStyle && !lineStyle->renderAsLine() && name == QLatin1String("dashPattern")) {
+        const bool stroke = name == QLatin1String("dashPattern") ||
+                            name == QLatin1String("capStyle") ||
+                            name == QLatin1String("customDash"); // PF9
+        if (lineStyle && !lineStyle->renderAsLine() && stroke) {
             rebuildAfter([&] { lineStyle->setRenderAsLine(true); });
             undo.append([&] { lineStyle->setRenderAsLine(false); });
             enabled += QStringLiteral(" (drawn as a line: a dot has no dash)");
@@ -2967,6 +2987,198 @@ void TestGlobeNetworkView::groundMarkerEditsReachTheViewWithResults()
     QVERIFY2(group->toolTip().contains(QStringLiteral("At inverts")) &&
                  group->toolTip().contains(QStringLiteral("over results")),
              qPrintable(group->toolTip()));
+}
+
+void TestGlobeNetworkView::resultRowStrokesMatch2D()
+{
+    // PF9 (owner 2026-12-09: the results line rows get a cap choice and a custom pattern, "drawn
+    // the same in 2D and 3D"): the Conduits row's stroke as the 2D results layer pens C2 (when it
+    // builds its items and when a step restyles them) and as the 3D network carries it. By default
+    // round caps (2D's look from before): 3D dashes with round ends too. A custom stroke without a
+    // list is solid in both; with {3, 1, 1, 1} and square caps 2D pens Qt's custom pattern and 3D
+    // carries code 6, the list (zeros after), its period (6 widths of 6 px) and the square cap.
+    const QString folder = outputDir() + QStringLiteral("/row-strokes");
+    QVERIFY(QDir().mkpath(folder));
+    const QString inp = folder + QStringLiteral("/scene_network.inp");
+    QFile::remove(inp);
+    QVERIFY(QFile::copy(fixture(QStringLiteral("scene_network.inp")), inp));
+    const QString out = folder + QStringLiteral("/scene_network.out");
+    QCOMPARE(swmm_engine_run(inp.toUtf8().constData(),
+                             (folder + QStringLiteral("/scene_network.rpt")).toUtf8().constData(),
+                             out.toUtf8().constData(), nullptr),
+             0);
+    Harness h;
+    QVERIFY(h.open());
+    SWMMModelLayer *model = h.window->modelLayer();
+    auto *results = new SWMMResultsLayer(out, model, h.ws);
+    QList<QString> warnings, errors;
+    QVERIFY2(results->openResults(warnings, errors), qPrintable(errors.join(QLatin1Char('\n'))));
+    QVERIFY(results->totalTimeSteps() >= 2);
+    h.canvas->addLayer(results, true);
+    OpenSWMM::Render::FeatureSublayer *conduits =
+        results->featureSublayer(SWMMModelLayer::CatConduits);
+    QVERIFY(conduits && conduits->lineStyle());
+    OpenSWMM::Render::LineFeatureSublayerStyle *lines = conduits->lineStyle();
+    conduits->setVisible(true);
+    QVERIFY(lines->renderAsLine());
+    SWMMModelLayer::Category category = SWMMModelLayer::CatConduits;
+    int c2Row = -1;
+    QVERIFY(model->findObjectLocation(QStringLiteral("C2"), &category, &c2Row));
+    const int c2 = model->soaIndexAt(category, c2Row);
+
+    const auto c2Segments = [&] {
+        std::vector<NetworkSegment> found;
+        const std::shared_ptr<const NetworkSnapshot> network = h.globe->network();
+        if (!network)
+            return found;
+        for (const NetworkChunk &chunk : network->chunks)
+            for (std::size_t i = 0; i < chunk.segments.size(); ++i) {
+                const NetworkFeature &feature = network->features[chunk.segmentFeatures[i]];
+                if (feature.kind == NetworkFeature::Link && feature.index == c2)
+                    found.push_back(chunk.segments[i]);
+            }
+        return found;
+    };
+    const auto rebuildAfter = [&](const std::function<void()> &edit) {
+        const std::shared_ptr<const NetworkSnapshot> before = h.globe->network();
+        const quint64 revision = before ? before->revision : 0;
+        edit();
+        return QTest::qWaitFor(
+            [&] {
+                const std::shared_ptr<const NetworkSnapshot> now = h.globe->network();
+                return now && now->revision != revision;
+            },
+            3000);
+    };
+    // C2's 2D pen when the layer builds its items, and after a step restyles them.
+    const auto pensOf2D = [&](int step) {
+        std::pair<QPen, QPen> pens;
+        results->setCurrentTimeStep(0);
+        QGraphicsScene scene;
+        results->populateScene(&scene, MapExtent(), nullptr);
+        if (auto *item = qgraphicsitem_cast<QGraphicsPathItem *>(
+                results->m_itemByFeature[int(SWMMModelLayer::CatConduits)].value(c2Row)))
+            pens.first = item->pen();
+        results->setCurrentTimeStep(step);
+        results->restyleScene(&scene);
+        if (auto *item = qgraphicsitem_cast<QGraphicsPathItem *>(
+                results->m_itemByFeature[int(SWMMModelLayer::CatConduits)].value(c2Row)))
+            pens.second = item->pen();
+        results->depopulateScene(&scene);
+        return pens;
+    };
+    QTRY_VERIFY(!c2Segments().empty());
+    const int step = std::min(3, results->totalTimeSteps() - 1);
+
+    // The defaults: round caps in both.
+    QCOMPARE(lines->capStyle(), Qt::RoundCap);
+    QVERIFY(rebuildAfter([&] {
+        lines->setLineWidthPx(3.0);
+        lines->setDashPattern(Qt::DashLine);
+    }));
+    for (const NetworkSegment &segment : c2Segments()) {
+        QCOMPARE(segment.pattern, 2.0f);
+        QCOMPARE(segment.dashCap, 2.0f);
+    }
+    {
+        const auto [built, restyled] = pensOf2D(step);
+        QCOMPARE(built.style(), Qt::DashLine);
+        QCOMPARE(built.capStyle(), Qt::RoundCap);
+        QCOMPARE(restyled.style(), Qt::DashLine);
+        QCOMPARE(restyled.capStyle(), Qt::RoundCap);
+    }
+
+    // A custom stroke without a list: solid in both.
+    QVERIFY(rebuildAfter([&] { lines->setDashPattern(Qt::CustomDashLine); }));
+    for (const NetworkSegment &segment : c2Segments())
+        QCOMPARE(segment.pattern, 1.0f);
+    {
+        const auto [built, restyled] = pensOf2D(step);
+        QCOMPARE(built.style(), Qt::SolidLine);
+        QCOMPARE(restyled.style(), Qt::SolidLine);
+    }
+
+    // {3, 1, 1, 1} with square caps.
+    QVERIFY(rebuildAfter([&] {
+        lines->setCustomDash({3.0, 1.0, 1.0, 1.0});
+        lines->setCapStyle(Qt::SquareCap);
+    }));
+    const float expected[8] = {3.0f, 1.0f, 1.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f};
+    QVERIFY(!c2Segments().empty());
+    for (const NetworkSegment &segment : c2Segments()) {
+        QCOMPARE(segment.width, 6.0f);
+        QCOMPARE(segment.pattern, 6.0f);
+        QCOMPARE(segment.dash, 36.0f);
+        QCOMPARE(segment.dashCap, 1.0f);
+        QVERIFY(std::equal(segment.custom, segment.custom + 8, expected));
+    }
+    {
+        const auto [built, restyled] = pensOf2D(step);
+        for (const QPen &pen : {built, restyled}) {
+            QCOMPARE(pen.style(), Qt::CustomDashLine);
+            QCOMPARE(pen.dashPattern(), (QList<qreal>{3.0, 1.0, 1.0, 1.0}));
+            QCOMPARE(pen.capStyle(), Qt::SquareCap);
+        }
+    }
+    // Flat caps.
+    QVERIFY(rebuildAfter([&] { lines->setCapStyle(Qt::FlatCap); }));
+    for (const NetworkSegment &segment : c2Segments())
+        QCOMPARE(segment.dashCap, 0.0f);
+    {
+        const auto [built, restyled] = pensOf2D(step);
+        QCOMPARE(built.capStyle(), Qt::FlatCap);
+        QCOMPARE(restyled.capStyle(), Qt::FlatCap);
+    }
+}
+
+void TestGlobeNetworkView::lineRowEditorEditsTheStroke()
+{
+    // PF9 (owner 2026-12-09): a results line row's editor (its "Base symbol & labels" under a
+    // classified renderer) offers a Custom stroke whose Dash pattern field takes 1 to 4 dash and
+    // gap pairs in line widths and refuses another list, and Caps (flat, square, round) for every
+    // stroke; both live both ways with the row's style.
+    OpenSWMM::Render::FeatureSublayer row(
+        OpenSWMMVis::CatConduits, QStringLiteral("results.conduits"), QStringLiteral("Conduits"));
+    OpenSWMM::Render::LineFeatureSublayerStyle *style = row.lineStyle();
+    QVERIFY(style);
+    openswmmvis::ui::LineFeatureStyleEditor editor(style);
+    auto *stroke = editor.findChild<openswmmvis::ui::DashStyleCombo *>();
+    auto *pattern = editor.findChild<QLineEdit *>(QStringLiteral("lineDashPattern"));
+    auto *caps = editor.findChild<QComboBox *>(QStringLiteral("lineCapStyle"));
+    QVERIFY2(stroke && pattern && caps, "no stroke style, dash pattern or caps");
+    QVERIFY(stroke->findData(int(Qt::CustomDashLine)) >= 0);
+    QCOMPARE(pattern->placeholderText(), QStringLiteral("4 2 1 2"));
+    QCOMPARE(caps->count(), 3);
+    QCOMPARE(caps->itemData(0).toInt(), int(Qt::FlatCap));
+    QCOMPARE(caps->itemData(1).toInt(), int(Qt::SquareCap));
+    QCOMPARE(caps->itemData(2).toInt(), int(Qt::RoundCap));
+    QCOMPARE(caps->currentData().toInt(), int(Qt::RoundCap));
+    QVERIFY(caps->isEnabled() && !pattern->isEnabled() && pattern->text().isEmpty());
+
+    // Edits reach the style; a list that is not 1 to 4 pairs is refused.
+    stroke->setPenStyle(Qt::CustomDashLine);
+    QCOMPARE(style->dashPattern(), Qt::CustomDashLine);
+    QVERIFY(pattern->isEnabled());
+    pattern->setText(QStringLiteral("4 2 1 2"));
+    emit pattern->editingFinished();
+    QCOMPARE(style->customDash(), (QList<qreal>{4.0, 2.0, 1.0, 2.0}));
+    pattern->setText(QStringLiteral("4 2 0 2"));
+    emit pattern->editingFinished();
+    QCOMPARE(style->customDash(), (QList<qreal>{4.0, 2.0, 1.0, 2.0}));
+    QCOMPARE(pattern->text(), QStringLiteral("4 2 1 2"));
+    QVERIFY2(pattern->toolTip().contains(QStringLiteral("refused")),
+             qPrintable(pattern->toolTip()));
+    caps->setCurrentIndex(caps->findData(int(Qt::SquareCap)));
+    QCOMPARE(style->capStyle(), Qt::SquareCap);
+
+    // The style's changes reach the editor.
+    style->setCustomDash({1.0, 1.0});
+    QCOMPARE(pattern->text(), QStringLiteral("1 1"));
+    style->setCapStyle(Qt::FlatCap);
+    QCOMPARE(caps->currentData().toInt(), int(Qt::FlatCap));
+    style->setDashPattern(Qt::DotLine);
+    QCOMPARE(stroke->penStyle(), Qt::DotLine);
+    QVERIFY(!pattern->isEnabled() && caps->isEnabled());
 }
 
 void TestGlobeNetworkView::zoomCommandsFrameTheView()

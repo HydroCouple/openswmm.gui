@@ -35,7 +35,11 @@
 #include <QGroupBox>
 #include <QHBoxLayout>
 #include <QHeaderView>
+#include <QIcon>
 #include <QLabel>
+#include <QLineEdit>
+#include <QPainter>
+#include <QPixmap>
 #include <QScrollArea>
 #include <QSignalBlocker>
 #include <QSplitter>
@@ -525,6 +529,48 @@ void KindTreeSymbologyPanel::mountPipeFullnessEditor()
     wall->setObjectName(QStringLiteral("pipeFullnessWallOpacity"));
     wall->setToolTip(tr("How much of the pipe's own color its wall keeps around the water."));
     fillForm->addRow(tr("Wall &opacity:"), wall);
+    // PF9 (owner 2026-12-09): the water solid or hatched with one of Qt's brush patterns, its
+    // lines in their own color over the water's; each swatch is Qt's own pattern.
+    auto *fillBrush = new QComboBox(fillBox);
+    fillBrush->setObjectName(QStringLiteral("pipeFullnessFillBrush"));
+    fillBrush->setMinimumWidth(kComboMinWidthPx);
+    fillBrush->setIconSize(QSize(32, 16));
+    const std::pair<Qt::BrushStyle, QString> brushes[] = {
+        {Qt::SolidPattern, tr("Solid")},
+        {Qt::Dense1Pattern, tr("Dense 1")},
+        {Qt::Dense2Pattern, tr("Dense 2")},
+        {Qt::Dense3Pattern, tr("Dense 3")},
+        {Qt::Dense4Pattern, tr("Dense 4")},
+        {Qt::Dense5Pattern, tr("Dense 5")},
+        {Qt::Dense6Pattern, tr("Dense 6")},
+        {Qt::Dense7Pattern, tr("Dense 7")},
+        {Qt::HorPattern, tr("Horizontal")},
+        {Qt::VerPattern, tr("Vertical")},
+        {Qt::CrossPattern, tr("Cross")},
+        {Qt::BDiagPattern, tr("Backward diagonal")},
+        {Qt::FDiagPattern, tr("Forward diagonal")},
+        {Qt::DiagCrossPattern, tr("Diagonal cross")}};
+    for (const auto &[brush, label] : brushes) {
+        QPixmap swatch(32, 16);
+        swatch.fill(Qt::white);
+        QPainter painter(&swatch);
+        painter.fillRect(swatch.rect(), QBrush(QColor(40, 40, 40), brush));
+        painter.end();
+        fillBrush->addItem(QIcon(swatch), label, int(brush));
+    }
+    bindCombo(fillBrush, st, &PipeFullnessStyle::fillBrushStyle,
+              &PipeFullnessStyle::setFillBrushStyle);
+    fillForm->addRow(tr("&Fill style:"), fillBrush);
+    auto *hatch = bindColor(new ColorButton(fillBox), st, &PipeFullnessStyle::hatchColor,
+                            &PipeFullnessStyle::setHatchColor);
+    hatch->setObjectName(QStringLiteral("pipeFullnessHatchColor"));
+    hatch->setToolTip(tr("The pattern's lines, drawn over the water's color."));
+    fillForm->addRow(tr("&Hatch color:"), hatch);
+    const auto enableHatch = [style = QPointer<PipeFullnessStyle>(st), hatch] {
+        hatch->setEnabled(style && style->fillBrushStyle() != Qt::SolidPattern);
+    };
+    enableHatch();
+    connect(st, &OpenSWMM::Render::SublayerStyle::styleChanged, page, enableHatch);
     lay->addWidget(fillBox);
 
     // The hydraulic grade line where it rises over the crown, dashed as the Profile Plot's.
@@ -545,12 +591,17 @@ void KindTreeSymbologyPanel::mountPipeFullnessEditor()
                    st, &PipeFullnessStyle::hglWidth, &PipeFullnessStyle::setHglWidth);
     hglWidth->setObjectName(QStringLiteral("pipeFullnessHglWidth"));
     hglForm->addRow(tr("&Width:"), hglWidth);
-    // Owner 2026-12-09: the full stroke, as Qt draws it.
-    auto *hglStroke = bindDash(new DashStyleCombo(hglBox), st, &PipeFullnessStyle::hglPenStyle,
-                               &PipeFullnessStyle::setHglPenStyle);
+    // Owner 2026-12-09: the full stroke, as Qt draws it; PF9: or a custom pattern.
+    auto *hglStroke = new DashStyleCombo(hglBox);
+    hglStroke->addCustomItem();
+    bindDash(hglStroke, st, &PipeFullnessStyle::hglPenStyle, &PipeFullnessStyle::setHglPenStyle);
     hglStroke->setObjectName(QStringLiteral("pipeFullnessHglStroke"));
     hglStroke->setMinimumWidth(kComboMinWidthPx);
     hglForm->addRow(tr("St&roke style:"), hglStroke);
+    auto *hglPattern = bindDashList(new QLineEdit(hglBox), st, &PipeFullnessStyle::hglCustomDash,
+                                    &PipeFullnessStyle::setHglCustomDash);
+    hglPattern->setObjectName(QStringLiteral("pipeFullnessHglDashPattern"));
+    hglForm->addRow(tr("Dash &pattern:"), hglPattern);
     auto *hglScale = bindDouble(
         makeDSpin(hglBox, PipeFullnessStyle::kMinHglDashScale, PipeFullnessStyle::kMaxHglDashScale,
                   0.25, 2, st->hglDashScale(), tr(" x width")),
@@ -567,16 +618,18 @@ void KindTreeSymbologyPanel::mountPipeFullnessEditor()
     hglCap->setToolTip(tr("Each dash's ends: flat, or half a width past it, square or round."));
     bindCombo(hglCap, st, &PipeFullnessStyle::hglCapStyle, &PipeFullnessStyle::setHglCapStyle);
     hglForm->addRow(tr("&Caps:"), hglCap);
-    // The line's rows apply while it shows, the scale and the caps to a dashed stroke; they
-    // follow the style (bindCheck's box follows it with its signals blocked).
+    // The line's rows apply while it shows, the scale and the caps to a dashed stroke (PF9: a
+    // custom one too), the pattern to a custom stroke; they follow the style (bindCheck's box
+    // follows it with its signals blocked).
     const auto enableHgl = [style = QPointer<PipeFullnessStyle>(st), hglColor, hglWidth, hglStroke,
-                            hglScale, hglCap] {
+                            hglPattern, hglScale, hglCap] {
         const bool on = style && style->showHgl();
         const bool dashed =
             on && style->hglPenStyle() != Qt::SolidLine && style->hglPenStyle() != Qt::NoPen;
         hglColor->setEnabled(on);
         hglWidth->setEnabled(on);
         hglStroke->setEnabled(on);
+        hglPattern->setEnabled(on && style->hglPenStyle() == Qt::CustomDashLine);
         hglScale->setEnabled(dashed);
         hglCap->setEnabled(dashed);
     };

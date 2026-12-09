@@ -50,7 +50,7 @@ struct CameraView;
  * \brief One straight piece of a link or a subcatchment outline: one instance of the line pipeline.
  * \details Colors are straight (not premultiplied) RGBA8, red in the lowest byte; widths are
  *          logical pixels. A piece has a round cap at an end that is a vertex of the polyline,
- *          which also joins it to the next one, and none where a long piece was split. 64 bytes,
+ *          which also joins it to the next one, and none where a long piece was split. 96 bytes,
  *          the vertex layout of network_line.vert.
  */
 struct NetworkSegment {
@@ -71,10 +71,15 @@ struct NetworkSegment {
     float dash = 0.0f;
     /// PF8: the dash pattern, Qt::PenStyle's code: 2 Dash {4, 2}, 3 Dot {1, 2}, 4 DashDot
     /// {4, 2, 1, 2}, 5 DashDotDot {4, 2, 1, 2, 1, 2}, on and off in line widths; 1 solid; 0 B3's.
+    /// PF9: 6 (Qt::CustomDashLine) \c custom's.
     float pattern = 0.0f;
     float dashCap = 0.0f; ///< PF8: a pattern's dash ends: 0 flat, 1 square, 2 round.
+    /// PF9: a custom pattern's dash and gap lengths in line widths, alternating (Qt's
+    /// QPen::setDashPattern), 1 to 4 pairs, zeros after the last; a results row's (C3's dash
+    /// code 6 draws it) or the grade line's.
+    float custom[8] = {0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f};
 };
-static_assert(sizeof(NetworkSegment) == 64, "network_line.vert reads 64-byte instances");
+static_assert(sizeof(NetworkSegment) == 96, "network_line.vert reads 96-byte instances");
 
 /*!
  * \struct NetworkMarker
@@ -370,7 +375,7 @@ buildSurcharge(const SWMMResultsLayer &results, const NetworkSnapshot &network,
 /*!
  * \struct PipeFillPiece
  * \brief The water in one tube piece: one instance of NetworkPass's fill pipeline (owner
- *        2026-12-09). 40 bytes, the instance layout of network_fill.vert.
+ *        2026-12-09). 52 bytes, the instance layout of network_fill.vert.
  * \details The water surface is a plane through the axis ends' levels; the shader keeps the part
  *          of the capsule of \c radius around the axis that is under it.
  */
@@ -381,8 +386,12 @@ struct PipeFillPiece {
     float levelA = 0.0f;             ///< The water over the axis at a, true meters (-radius: dry).
     float levelB = 0.0f;             ///< The water over the axis at b.
     quint32 color = 0;               ///< Straight RGBA8, red in the lowest byte.
+    quint32 hatchColor = 0;          ///< PF9: the hatch's color, over the water's.
+    /// PF9: the fill style's 8x8 pattern, Qt's own, as bits: rows 0 to 3 in the first word, 4 to
+    /// 7 in the second, bit (row % 4) * 8 + column set where Qt paints; zero: no hatch.
+    quint32 hatch[2] = {0u, 0u};
 };
-static_assert(sizeof(PipeFillPiece) == 40, "network_fill.vert reads 40-byte instances");
+static_assert(sizeof(PipeFillPiece) == 52, "network_fill.vert reads 52-byte instances");
 
 /*! \struct PipeFullnessChunk \brief The water and grade line pieces on one network chunk. */
 struct PipeFullnessChunk {

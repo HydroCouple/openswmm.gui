@@ -9,6 +9,9 @@
 
 #include "render/sublayers/pipefullnesssublayer.h"
 
+#include "render/linkstroke.h"
+
+#include <QJsonArray>
 #include <QtGlobal>
 
 #include <algorithm>
@@ -83,6 +86,7 @@ void PipeFullnessStyle::setHglPenStyle(Qt::PenStyle style)
     case Qt::DotLine:
     case Qt::DashDotLine:
     case Qt::DashDotDotLine:
+    case Qt::CustomDashLine: // PF9: its list draws it
         break;
     default:
         style = kDefaultHglPenStyle;
@@ -109,8 +113,37 @@ void PipeFullnessStyle::setHglCapStyle(Qt::PenCapStyle cap)
     setDirty();
 }
 
+void PipeFullnessStyle::setHglCustomDash(const QList<qreal> &pattern)
+{
+    if ((!pattern.isEmpty() && !isDrawableDashPattern(pattern)) || pattern == m_hglCustomDash)
+        return;
+    m_hglCustomDash = pattern;
+    setDirty();
+}
+
+void PipeFullnessStyle::setFillBrushStyle(Qt::BrushStyle style)
+{
+    if (style < Qt::SolidPattern || style > Qt::DiagCrossPattern)
+        style = kDefaultFillBrushStyle;
+    if (style == m_fillBrushStyle)
+        return;
+    m_fillBrushStyle = style;
+    setDirty();
+}
+
+void PipeFullnessStyle::setHatchColor(const QColor &color)
+{
+    if (!color.isValid() || color == m_hatchColor)
+        return;
+    m_hatchColor = color;
+    setDirty();
+}
+
 QJsonObject PipeFullnessStyle::toJson() const
 {
+    QJsonArray customDash;
+    for (const qreal length : m_hglCustomDash)
+        customDash.append(length);
     return {{"fillColor", m_fillColor.name(QColor::HexArgb)},
             {"wallOpacity", m_wallOpacity},
             {"showHgl", m_showHgl},
@@ -118,7 +151,10 @@ QJsonObject PipeFullnessStyle::toJson() const
             {"hglWidth", m_hglWidth},
             {"hglPenStyle", int(m_hglPenStyle)},
             {"hglDashScale", m_hglDashScale},
-            {"hglCapStyle", int(m_hglCapStyle)}};
+            {"hglCapStyle", int(m_hglCapStyle)},
+            {"hglCustomDash", customDash},
+            {"fillBrushStyle", int(m_fillBrushStyle)},
+            {"hatchColor", m_hatchColor.name(QColor::HexArgb)}};
 }
 
 void PipeFullnessStyle::fromJson(const QJsonObject &json)
@@ -139,6 +175,18 @@ void PipeFullnessStyle::fromJson(const QJsonObject &json)
         setHglDashScale(json.value("hglDashScale").toDouble(m_hglDashScale));
     if (json.contains("hglCapStyle"))
         setHglCapStyle(Qt::PenCapStyle(json.value("hglCapStyle").toInt(int(m_hglCapStyle))));
+    // PF9: a saved list or fill style the row cannot draw is ignored (the setters refuse them).
+    if (json.contains("hglCustomDash")) {
+        QList<qreal> pattern;
+        for (const QJsonValue &length : json.value("hglCustomDash").toArray())
+            pattern.append(length.toDouble(qQNaN()));
+        setHglCustomDash(pattern);
+    }
+    if (json.contains("fillBrushStyle"))
+        setFillBrushStyle(
+            Qt::BrushStyle(json.value("fillBrushStyle").toInt(int(m_fillBrushStyle))));
+    if (json.contains("hatchColor"))
+        setHatchColor(QColor(json.value("hatchColor").toString()));
 }
 
 PipeFullnessSublayer::PipeFullnessSublayer(QString id, QObject *parent)

@@ -20,6 +20,7 @@
 #define OPENSWMMVIS_UI_DIALOGS_SUBLAYERTABHELPERS_H
 
 #include "render/isublayer.h"
+#include "render/linkstroke.h"
 #include "render/sublayerstyle.h"
 #include "render/sublayers/isolinesublayer.h"
 #include "ui/widgets/colorbutton.h"
@@ -32,6 +33,7 @@
 #include <QDoubleSpinBox>
 #include <QFormLayout>
 #include <QLabel>
+#include <QLineEdit>
 #include <QObject>
 #include <QPointer>
 #include <QScrollArea>
@@ -44,6 +46,7 @@
 
 #include <algorithm>
 #include <functional>
+#include <optional>
 #include <type_traits>
 
 namespace openswmmvis::ui
@@ -230,6 +233,49 @@ DashStyleCombo *bindDash(DashStyleCombo *dash, S *style, Get get, Set set)
         }
     });
     return dash;
+}
+/**
+ * @brief PF9: bind a dash pattern field to a custom dash list property. The field shows the
+ * lengths with spaces between ("4 2 1 2": dash and gap lengths in line widths, 1 to 4 pairs;
+ * commas are taken too). When editing finishes a pattern reaches the style and an empty field
+ * clears it; anything else is refused: the field shows the style's list again and its tool tip
+ * says why. The field follows the style unless it holds an edit not yet finished.
+ * @param get Callable `(S *) -> QList<qreal>`. @param set Callable `(S *, QList<qreal>)`.
+ * @return @p edit.
+ */
+template <class S, class Get, class Set>
+QLineEdit *bindDashList(QLineEdit *edit, S *style, Get get, Set set)
+{
+    using OpenSWMM::Render::formatDashPattern;
+    const QString hint =
+        QObject::tr("Dash and gap lengths in line widths, alternating; 1 to 4 pairs");
+    QPointer<S> p = style;
+    edit->setPlaceholderText(QStringLiteral("4 2 1 2"));
+    edit->setToolTip(hint);
+    edit->setText(formatDashPattern(std::invoke(get, style)));
+    QObject::connect(edit, &QLineEdit::editingFinished, edit, [edit, p, get, set, hint] {
+        if (!p)
+            return;
+        const QString text = edit->text();
+        const std::optional<QVector<qreal>> pattern =
+            text.trimmed().isEmpty() ? std::optional<QVector<qreal>>(QVector<qreal>())
+                                     : OpenSWMM::Render::parseDashPattern(text);
+        if (pattern) {
+            edit->setToolTip(hint);
+            std::invoke(set, p.data(), *pattern);
+        } else {
+            edit->setToolTip(QObject::tr("\"%1\" refused. %2").arg(text, hint));
+        }
+        edit->setText(formatDashPattern(std::invoke(get, p.data())));
+    });
+    QObject::connect(style, &OpenSWMM::Render::SublayerStyle::styleChanged, edit, [edit, p, get] {
+        if (!p || edit->isModified())
+            return;
+        const QString text = formatDashPattern(std::invoke(get, p.data()));
+        if (edit->text() != text)
+            edit->setText(text);
+    });
+    return edit;
 }
 /**
  * @brief Bind a combo whose item data are the property's values (enumerators as int).

@@ -18,6 +18,7 @@
 #include "core/swmmunits.h"
 #include "layers/swmmmodellayer.h"
 #include "layers/swmmresultslayer.h"
+#include "render/linkstroke.h"
 #include "render/markershape.h"
 #include "render/selectioncasing.h"
 #include "render/subcatchmentgeometry.h"
@@ -33,6 +34,8 @@
 #include <openswmm/engine/openswmm_output.h>
 
 #include <QBrush>
+#include <QImage>
+#include <QPainter>
 #include <QPen>
 
 #include <algorithm>
@@ -41,6 +44,7 @@
 #include <cmath>
 #include <limits>
 #include <map>
+#include <numeric>
 #include <optional>
 #include <tuple>
 
@@ -67,20 +71,26 @@ constexpr double kArrowAheadMeters = 10.0; ///< R13: how far ahead an arrow's to
 
 /*!
  * \brief PF8: a pen style as NetworkSegment::pattern's code, Qt's own value (2 Dash, 3 Dot,
- *        4 DashDot, 5 DashDotDot); 1 (solid) for any other.
+ *        4 DashDot, 5 DashDotDot; PF9: 6 Custom with a drawable \p custom list); 1 (solid) for
+ *        any other.
  */
-int strokeCode(Qt::PenStyle style)
+int strokeCode(Qt::PenStyle style, const QList<qreal> &custom)
 {
+    if (style == Qt::CustomDashLine)
+        return OpenSWMM::Render::isDrawableDashPattern(custom) ? int(style) : int(Qt::SolidLine);
     return style >= Qt::DashLine && style <= Qt::DashDotDotLine ? int(style) : int(Qt::SolidLine);
 }
 
 /*!
  * \brief PF8: the length of \p code's pattern in line widths ({4, 2} dashes, {1, 2} dots,
- *        {4, 2, 1, 2}, {4, 2, 1, 2, 1, 2}), as network_line.vert's dashUnits; 0: solid.
+ *        {4, 2, 1, 2}, {4, 2, 1, 2, 1, 2}; PF9: a custom stroke's \p custom list), as
+ *        network_line.vert's; 0: solid.
  */
-double strokeUnits(int code)
+double strokeUnits(int code, const QList<qreal> &custom)
 {
     switch (code) {
+    case Qt::CustomDashLine:
+        return std::accumulate(custom.cbegin(), custom.cend(), 0.0);
     case Qt::DashLine:
         return 6.0;
     case Qt::DotLine:
@@ -98,6 +108,45 @@ double strokeUnits(int code)
 float strokeCap(Qt::PenCapStyle cap)
 {
     return cap == Qt::SquareCap ? 1.0f : cap == Qt::RoundCap ? 2.0f : 0.0f;
+}
+
+/*! \brief PF9: \p custom into NetworkSegment::custom when it is a drawable list, zeros after its
+ *         last length; all zeros otherwise. */
+void putCustom(NetworkSegment &segment, const QList<qreal> &custom)
+{
+    std::fill(std::begin(segment.custom), std::end(segment.custom), 0.0f);
+    if (!OpenSWMM::Render::isDrawableDashPattern(custom))
+        return;
+    for (qsizetype i = 0; i < custom.size(); ++i)
+        segment.custom[i] = float(custom[i]);
+}
+
+/*!
+ * \brief PF9: Qt's 8x8 pattern of \p style as PipeFillPiece::hatch: rows 0 to 3 in the first
+ *        word, 4 to 7 in the second, bit (row % 4) * 8 + column where Qt paints. Read from Qt's own
+ *        raster (its brush over an 8x8 image from the origin, once per style), so the 3D water is
+ *        hatched as QPainter fills. Solid and any other style: none.
+ */
+std::array<quint32, 2> hatchMask(Qt::BrushStyle style)
+{
+    using Masks = std::array<std::array<quint32, 2>, std::size_t(Qt::DiagCrossPattern) + 1>;
+    static const Masks masks = [] {
+        Masks all{};
+        for (int s = Qt::Dense1Pattern; s <= Qt::DiagCrossPattern; ++s) {
+            QImage image(8, 8, QImage::Format_ARGB32);
+            image.fill(Qt::transparent);
+            QPainter painter(&image);
+            painter.fillRect(QRect(0, 0, 8, 8), QBrush(Qt::black, Qt::BrushStyle(s)));
+            painter.end();
+            for (int row = 0; row < 8; ++row)
+                for (int column = 0; column < 8; ++column)
+                    if (qAlpha(image.pixel(column, row)) > 0)
+                        all[std::size_t(s)][std::size_t(row / 4)] |= 1u << ((row % 4) * 8 + column);
+        }
+        return all;
+    }();
+    return style > Qt::SolidPattern && style <= Qt::DiagCrossPattern ? masks[std::size_t(style)]
+                                                                     : std::array<quint32, 2>{};
 }
 
 /*! \brief C2: a results row's marker shape as the network marker's (the same five values). */
@@ -618,9 +667,14 @@ NetworkLayerAccess::build(const SWMMModelLayer &layer, const GeoFrame &frame,
             if (lineRow && lineRow->renderAsLine()) {
                 style.width =
                     float(std::max(kMinLinkWidth, 2.0 * std::max(0.5, lineRow->lineWidthPx())));
-                const int code = strokeCode(lineRow->dashPattern());
+                const QList<qreal> custom = lineRow->customDash();
+                const int code = strokeCode(lineRow->dashPattern(), custom);
                 style.pattern = float(code);
-                style.dash = float(strokeUnits(code) * style.width);
+                style.dash = float(strokeUnits(code, custom) * style.width);
+                // PF9: the row's list (a custom stroke's, or a custom class's under C3's flag)
+                // and its caps, round by default as 2D draws the row.
+                putCustom(style, custom);
+                style.dashCap = strokeCap(lineRow->capStyle());
             }
             style.selectedColor = selectedColor;
             style.selectedWidth = std::max(float(selectedWidth), style.width);
@@ -1270,12 +1324,20 @@ std::shared_ptr<const PipeFullnessSnapshot> buildPipeFullness(const SWMMResultsL
     line.width = float(style ? style->hglWidth() : PipeFullnessStyle::kDefaultHglWidth);
     line.selectedColor = 0;
     line.selectedWidth = line.width;
-    // PF8: Qt's pattern at the line's width, times the dash scale, with the style's dash ends.
-    const int hglCode = strokeCode(hglStyle);
+    // PF8: Qt's pattern at the line's width, times the dash scale, with the style's dash ends;
+    // PF9: a custom stroke's own list.
+    const QList<qreal> hglCustom = style ? style->hglCustomDash() : QList<qreal>();
+    const int hglCode = strokeCode(hglStyle, hglCustom);
     line.pattern = float(hglCode);
+    putCustom(line, hglCustom);
     line.dashCap = strokeCap(style ? style->hglCapStyle() : PipeFullnessStyle::kDefaultHglCapStyle);
-    line.dash = float(strokeUnits(hglCode) * line.width *
+    line.dash = float(strokeUnits(hglCode, hglCustom) * line.width *
                       (style ? style->hglDashScale() : PipeFullnessStyle::kDefaultHglDashScale));
+    // PF9: the water's hatch, in its color at the water's opacities.
+    const std::array<quint32, 2> hatch =
+        hatchMask(style ? style->fillBrushStyle() : PipeFullnessStyle::kDefaultFillBrushStyle);
+    const quint32 hatchColor =
+        packColor(style ? style->hatchColor() : PipeFullnessStyle::defaultHatchColor(), opacity);
     const double metersPerLength = network.metersPerLength;
     const auto relief = [heights](double meters) {
         return heights ? heights->relief(meters) : meters;
@@ -1329,6 +1391,9 @@ std::shared_ptr<const PipeFullnessSnapshot> buildPipeFullness(const SWMMResultsL
                 fill.levelA = float(level[0] + (level[1] - level[0]) * double(piece.t0));
                 fill.levelB = float(level[0] + (level[1] - level[0]) * double(piece.t1));
                 fill.color = fillColor;
+                fill.hatchColor = hatchColor;
+                fill.hatch[0] = hatch[0];
+                fill.hatch[1] = hatch[1];
                 chunkFor(piece.chunk).fills.push_back(fill);
                 ++out->fillCount;
             }

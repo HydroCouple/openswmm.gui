@@ -6,13 +6,16 @@
 // part of the capsule's wall where the ray enters below the surface, else the surface itself
 // where the ray, entering above it, comes down to it inside the capsule; both antialiased by
 // screen derivatives. Writes its depth (reversed; a fringe at the farthest, as the solids) and is
-// lit as the solids are. Premultiplied out.
+// lit as the solids are. Premultiplied out. PF9: hatched where Qt's pattern paints, the hatch's
+// color over the water's before the light.
 
 layout(location = 0) in vec2 ndc;
 layout(location = 1) flat in vec3 solidA;
 layout(location = 2) flat in vec3 solidB;
 layout(location = 3) flat in vec4 paint;
 layout(location = 4) flat in vec3 levels;
+layout(location = 5) flat in vec4 hatchPaint; // PF9: straight RGBA of the hatch's lines
+layout(location = 6) flat in uvec2 hatchBits; // PF9: Qt's 8x8 pattern, rows 0-3 then 4-7
 
 layout(location = 0) out vec4 fragColor;
 
@@ -35,6 +38,21 @@ vec3 squash(vec3 p)
 float cover(float inside, float perPixel, float extra)
 {
     return clamp(inside / max(perPixel, 1e-9) + 0.5 + extra, 0.0, 1.0);
+}
+
+// PF9: whether Qt's pattern paints this fragment's logical pixel: 8x8 cells from the target's
+// top-left, as QPainter tiles a brush from its origin; bit (row % 4) * 8 + column of the row's
+// word. No antialiasing inside a cell, so the hatch is Qt's pixels.
+bool hatched()
+{
+    if (hatchBits.x == 0u && hatchBits.y == 0u)
+        return false;
+    float top = solid.exposure.z > 0.5 ? solid.viewport.y - gl_FragCoord.y : gl_FragCoord.y;
+    ivec2 pixel = ivec2(floor(vec2(gl_FragCoord.x, top) / solid.viewport.z));
+    int column = pixel.x & 7;
+    int row = pixel.y & 7;
+    uint word = row < 4 ? hatchBits.x : hatchBits.y;
+    return ((word >> uint((row & 3) * 8 + column)) & 1u) != 0u;
 }
 
 void main()
@@ -132,11 +150,14 @@ void main()
     vec3 toEye = ortho ? vec3(0.0, 0.0, 1.0) : normalize(-direction);
     float lit = 0.7 * max(dot(displayed, solid.light.xyz), 0.0) +
                 0.3 * clamp(dot(displayed, toEye), 0.0, 1.0);
-    vec3 rgb = paint.rgb * ((1.0 - solid.light.w) + solid.light.w * lit) * solid.exposure.x;
+    vec4 water = vec4(paint.rgb * paint.a, paint.a);
+    if (hatched())
+        water = vec4(hatchPaint.rgb * hatchPaint.a, hatchPaint.a) + water * (1.0 - hatchPaint.a);
+    float shade = ((1.0 - solid.light.w) + solid.light.w * lit) * solid.exposure.x;
 
     vec3 eyePoint = origin + direction * (along / rayScale);
     vec4 clip = solid.projection * vec4(eyePoint, 1.0);
     float windowDepth = clamp(solid.depth.x * (clip.z / clip.w) + solid.depth.y, 0.0, 1.0);
     gl_FragDepth = coverage >= 0.5 ? max(windowDepth, 2.0e-30) : 1.0e-30;
-    fragColor = vec4(rgb * paint.a, paint.a) * coverage;
+    fragColor = vec4(water.rgb * shade, water.a) * coverage;
 }

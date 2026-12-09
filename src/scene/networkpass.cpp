@@ -610,8 +610,10 @@ bool NetworkPass::ensurePipelines(QRhi *rhi, const FrameContext &frame)
                               {1, 7, QRhiVertexInputAttribute::UNormByte4, 4},
                               {0, 8, QRhiVertexInputAttribute::Float, 52},
                               {0, 9, QRhiVertexInputAttribute::Float2, 56},
+                              {0, 10, QRhiVertexInputAttribute::Float4, 64}, // PF9: custom
                               {1, 11, QRhiVertexInputAttribute::Float, 12},
-                              {1, 12, QRhiVertexInputAttribute::Float, 16}});
+                              {1, 12, QRhiVertexInputAttribute::Float, 16},
+                              {0, 13, QRhiVertexInputAttribute::Float4, 80}});
     QRhiVertexInputLayout markerLayout;
     markerLayout.setBindings({{kMarkerBytes, QRhiVertexInputBinding::PerInstance},
                               {kMarkerFlagBytes, QRhiVertexInputBinding::PerInstance}});
@@ -859,7 +861,9 @@ bool NetworkPass::ensureLayer(QRhi *rhi, const FrameContext &frame)
         layout.setAttributes({{0, 0, QRhiVertexInputAttribute::Float3, 0},
                               {0, 1, QRhiVertexInputAttribute::Float3, 12},
                               {0, 2, QRhiVertexInputAttribute::Float3, 24},
-                              {0, 3, QRhiVertexInputAttribute::UNormByte4, 36}});
+                              {0, 3, QRhiVertexInputAttribute::UNormByte4, 36},
+                              {0, 4, QRhiVertexInputAttribute::UNormByte4, 40}, // PF9: hatch
+                              {0, 5, QRhiVertexInputAttribute::UInt2, 44}});
         std::unique_ptr<QRhiGraphicsPipeline> pipeline(rhi->newGraphicsPipeline());
         pipeline->setShaderStages(
             {{QRhiShaderStage::Vertex, vert}, {QRhiShaderStage::Fragment, frag}});
@@ -970,6 +974,8 @@ void NetworkPass::writeLayerUniforms(QRhi *rhi, QRhiResourceUpdateBatch *updates
         // R38: the sun's brightness; the sun lights the solids whatever the hillshade (R30).
         block[52] = float(std::max(input.sunBrightness, 0.0));
     }
+    // PF9: network_fill.frag counts the hatch's rows from the target's top.
+    block[54] = rhi->isYUpInFramebuffer() ? 1.0f : 0.0f;
     const Mat4d viewMatrix = view.viewMatrix();
     for (std::size_t c = 0; c < m_network->chunks.size(); ++c) {
         const QMatrix4x4 viewFromAnchor =

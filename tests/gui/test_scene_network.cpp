@@ -436,6 +436,175 @@ GlobeRenderer::FrameInput inputFor(const SceneCameraModel &camera)
     return input;
 }
 
+/*!
+ * \brief PF8/PF9: C2 drawn by C3's result flag, read along its middle piece in a plan view at
+ *        100 m over C2's middle. On the globe C2 is split into pieces (kMaxSegmentMeters) and a
+ *        pattern starts again at each (B3's rule): the runs are read inside the piece at the view's
+ *        center. \c problem says why the probe cannot read (empty: it can).
+ */
+struct C2DashProbe {
+    using Run = std::pair<bool, int>; // painted, pixels
+
+    /*!
+     * \param edit Applied to each of C2's pieces in a copy of the network, if given (PF9: a list
+     *        the model's conduits do not carry).
+     */
+    C2DashProbe(SWMMModelLayer &layer, const GeoFrame *frame,
+                const std::function<void(NetworkSegment &)> &edit = {})
+        : layer(layer), device(openDevice())
+    {
+        if (!device.rhi)
+            return;
+        const Place middle = {"C2", 0.5 * (kNodes[1].x + kNodes[2].x), kNodes[1].y};
+        camera.setFrame(frame);
+        camera.setViewportSize({400, 300});
+        camera.setMode(Mode::Plan);
+        camera.lookAt(worldOf(*frame, middle), 100.0, 0.0, 0.0);
+        input = inputFor(camera);
+
+        auto built = std::make_shared<NetworkSnapshot>(*buildNetworkSnapshot(layer, *frame));
+        for (int row = 0; row < layer.categoryCount(SWMMModelLayer::CatConduits); ++row) {
+            if (layer.objectNameAt(SWMMModelLayer::CatConduits, row) != QLatin1String("C2"))
+                continue;
+            const int soa = layer.soaIndexAt(SWMMModelLayer::CatConduits, row);
+            for (std::size_t f = 0; f < built->features.size() && c2Feature < 0; ++f)
+                if (built->features[f].kind == NetworkFeature::Link &&
+                    built->features[f].index == soa)
+                    c2Feature = int(f);
+        }
+        if (c2Feature < 0) {
+            problem = QStringLiteral("no C2 in the network");
+            return;
+        }
+        // The piece of C2 nearest the view's center, its ends in pixels.
+        double nearest = 1e9;
+        for (NetworkChunk &chunk : built->chunks)
+            for (std::size_t i = 0; i < chunk.segments.size(); ++i) {
+                if (chunk.segmentFeatures[i] != quint32(c2Feature))
+                    continue;
+                NetworkSegment &piece = chunk.segments[i];
+                if (edit)
+                    edit(piece);
+                halfSelected = std::max(halfSelected, 0.5 * double(piece.selectedWidth));
+                const std::optional<QPointF> a =
+                    camera.pixelAt(chunk.anchor + Vec3d{double(piece.a[0]), double(piece.a[1]),
+                                                        double(piece.a[2])});
+                const std::optional<QPointF> b =
+                    camera.pixelAt(chunk.anchor + Vec3d{double(piece.b[0]), double(piece.b[1]),
+                                                        double(piece.b[2])});
+                if (!a || !b)
+                    continue;
+                const double off = QLineF(0.5 * (*a + *b), QPointF(200.0, 150.0)).length();
+                if (off < nearest) {
+                    nearest = off;
+                    from = a->x() < b->x() ? *a : *b;
+                    to = a->x() < b->x() ? *b : *a;
+                }
+            }
+        if (!(to.x() - from.x() > 120.0 && std::abs(to.y() - from.y()) < 1.0)) {
+            problem = QStringLiteral("C2's middle piece runs %1,%2 to %3,%4")
+                          .arg(from.x())
+                          .arg(from.y())
+                          .arg(to.x())
+                          .arg(to.y());
+            return;
+        }
+        network = built;
+        auto ownedPass = std::make_unique<NetworkPass>();
+        pass = ownedPass.get();
+        renderer.addPass(std::move(ownedPass));
+        pass->setNetwork(network);
+        pass->setSelection(buildSelectionSnapshot(layer, *network));
+    }
+
+    /*! \brief Selects C2 in the pass (the layer's selection is cleared again). */
+    void selectC2()
+    {
+        layer.setSelectedElementNames({QStringLiteral("C2")});
+        pass->setSelection(buildSelectionSnapshot(layer, *network));
+        layer.setSelectedElementNames({});
+    }
+
+    /*!
+     * \brief The painted and unpainted runs along the piece, C2's flag dashed \p code \p widthPx
+     *        wide, on the pixel row whose center lies nearest \p across px below the axis; the
+     *        image goes to outputDir()/result_dash_<name>.png. Painted: further from the sky than
+     *        half the row's strongest.
+     */
+    std::vector<Run> runs(float code, float widthPx, double across, const QString &name)
+    {
+        auto channels = std::make_shared<ResultColorsSnapshot>();
+        channels->colors.assign(network->features.size(), 0u);
+        channels->sizes.assign(network->features.size(), 0.0f);
+        channels->shapes.assign(network->features.size(), -1.0f);
+        channels->widths.assign(network->features.size(), 0.0f);
+        channels->dashes.assign(network->features.size(), -1.0f);
+        channels->widths[std::size_t(c2Feature)] = widthPx;
+        channels->dashes[std::size_t(c2Feature)] = code;
+        channels->networkRevision = network->revision;
+        channels->revision = ++revision;
+        pass->setResultColors(channels);
+        const QImage image = drawOffscreen(*device.rhi, renderer, input);
+        std::vector<Run> found;
+        if (image.isNull())
+            return found;
+        image.save(outputDir() + QStringLiteral("/result_dash_%1.png").arg(name));
+        const int row = int(std::lround(from.y() + across - 0.5));
+        const QColor sky = image.pixelColor(200, int(std::floor(from.y())) + 40);
+        const int first = int(std::ceil(from.x())) + 1;
+        const int last = int(std::floor(to.x())) - 1;
+        int strongest = 0;
+        for (int x = first; x <= last; ++x)
+            strongest = std::max(strongest, colorDistance(image.pixelColor(x, row), sky));
+        for (int x = first; x <= last; ++x) {
+            const bool painted = 2 * colorDistance(image.pixelColor(x, row), sky) > strongest;
+            if (found.empty() || found.back().first != painted)
+                found.push_back({painted, 0});
+            ++found.back().second;
+        }
+        return found;
+    }
+
+    SWMMModelLayer &layer;
+    Device device;
+    SceneCameraModel camera;
+    GlobeRenderer::FrameInput input;
+    std::shared_ptr<const NetworkSnapshot> network;
+    int c2Feature = -1;
+    double halfSelected = 0.0; ///< Half C2's selected width, logical px.
+    QPointF from{-1.0, -1.0};
+    QPointF to{-1.0, -1.0};
+    GlobeRenderer renderer; // After the device, so it goes first.
+    NetworkPass *pass = nullptr;
+    quint64 revision = 0;
+    QString problem;
+};
+
+/*!
+ * \brief PF8: empty when \p runs, past the first and last (cut by the walk's ends), are on runs
+ *        cycling through \p on from some phase with \p off runs between (each +-1 px); else the
+ *        runs.
+ */
+QString dashRunsMismatch(std::vector<C2DashProbe::Run> runs, const std::vector<int> &on, int off)
+{
+    QString all;
+    for (const C2DashProbe::Run &run : runs)
+        all += QStringLiteral("%1%2 ").arg(QLatin1Char(run.first ? '+' : '-')).arg(run.second);
+    if (runs.size() < 8)
+        return QStringLiteral("too few runs: ") + all;
+    runs.erase(runs.begin());
+    runs.pop_back();
+    for (std::size_t phase = 0; phase < on.size(); ++phase) {
+        std::size_t k = phase;
+        bool fits = true;
+        for (const C2DashProbe::Run &run : runs)
+            fits = fits && std::abs(run.second - (run.first ? on[k++ % on.size()] : off)) <= 1;
+        if (fits)
+            return QString();
+    }
+    return all;
+}
+
 } // namespace
 
 class TestSceneNetwork : public QObject
@@ -486,6 +655,8 @@ private slots:
     void resultChannelsSizeTheNetwork();
     void groundRingsKeepTheirStyleUnderResults();
     void resultDashesDrawQtsPatterns();
+    void selectedDashedLinksCasingIsDashed();
+    void customDashesDrawTheirPattern();
     void gagesAndOutletLinesFollowThe2DMap();
     void flowArrowsPointDownstream();
     void thinSymbolsWidenIn3D();
@@ -5039,128 +5210,17 @@ void TestSceneNetwork::resultDashesDrawQtsPatterns()
     // PF8 (owner 2026-12-09: the results rows draw Qt's exact patterns too): a results row's dash,
     // C3's flag carrying its Qt::PenStyle code, draws Qt's pattern along the link in the row's
     // width (4 px): Dash 16 on 8 off, Dot 4 on 8 off, DashDot 16 and 4 on in turn, DashDotDot 16,
-    // 4 and 4, 8 off between; no pen draws the link solid. On the globe C2 is split into pieces
-    // (kMaxSegmentMeters) and the pattern starts again at each (B3's rule): the runs are read
-    // inside the piece at the view's center.
-    Device device = openDevice();
-    if (!device.rhi)
-        QSKIP("No QRhi device with texture arrays");
+    // 4 and 4, 8 off between; no pen draws the link solid. Read by C2DashProbe.
     const SWMMElementSymbol conduits = m_layer->conduitSymbol();
     SWMMElementSymbol bare = conduits;
     bare.showArrows = false; // nothing over C2 between its nodes
     m_layer->setConduitSymbol(bare);
     const auto restore = qScopeGuard([&] { m_layer->setConduitSymbol(conduits); });
+    C2DashProbe probe(*m_layer, m_frame.get());
+    if (!probe.device.rhi)
+        QSKIP("No QRhi device with texture arrays");
+    QVERIFY2(probe.problem.isEmpty(), qPrintable(probe.problem));
 
-    const Place middle = {"C2", 0.5 * (kNodes[1].x + kNodes[2].x), kNodes[1].y};
-    SceneCameraModel camera;
-    camera.setFrame(m_frame.get());
-    camera.setViewportSize({400, 300});
-    camera.setMode(Mode::Plan);
-    camera.lookAt(worldOf(*m_frame, middle), 100.0, 0.0, 0.0);
-    const GlobeRenderer::FrameInput input = inputFor(camera);
-
-    const auto network = buildNetworkSnapshot(*m_layer, *m_frame);
-    int c2Feature = -1;
-    for (int row = 0; row < m_layer->categoryCount(SWMMModelLayer::CatConduits); ++row) {
-        if (m_layer->objectNameAt(SWMMModelLayer::CatConduits, row) != QLatin1String("C2"))
-            continue;
-        const int soa = m_layer->soaIndexAt(SWMMModelLayer::CatConduits, row);
-        for (std::size_t f = 0; f < network->features.size() && c2Feature < 0; ++f)
-            if (network->features[f].kind == NetworkFeature::Link &&
-                network->features[f].index == soa)
-                c2Feature = int(f);
-    }
-    QVERIFY(c2Feature >= 0);
-    // The piece of C2 nearest the view's center, its ends in pixels.
-    QPointF from(-1.0, -1.0);
-    QPointF to(-1.0, -1.0);
-    double nearest = 1e9;
-    for (const NetworkChunk &chunk : network->chunks)
-        for (std::size_t i = 0; i < chunk.segments.size(); ++i) {
-            if (chunk.segmentFeatures[i] != quint32(c2Feature))
-                continue;
-            const NetworkSegment &piece = chunk.segments[i];
-            const std::optional<QPointF> a = camera.pixelAt(
-                chunk.anchor + Vec3d{double(piece.a[0]), double(piece.a[1]), double(piece.a[2])});
-            const std::optional<QPointF> b = camera.pixelAt(
-                chunk.anchor + Vec3d{double(piece.b[0]), double(piece.b[1]), double(piece.b[2])});
-            if (!a || !b)
-                continue;
-            const double off = QLineF(0.5 * (*a + *b), QPointF(200.0, 150.0)).length();
-            if (off < nearest) {
-                nearest = off;
-                from = a->x() < b->x() ? *a : *b;
-                to = a->x() < b->x() ? *b : *a;
-            }
-        }
-    QVERIFY2(to.x() - from.x() > 120.0 && std::abs(to.y() - from.y()) < 1.0,
-             qPrintable(QStringLiteral("C2's middle piece runs %1,%2 to %3,%4")
-                            .arg(from.x())
-                            .arg(from.y())
-                            .arg(to.x())
-                            .arg(to.y())));
-    const int row = int(std::floor(from.y()));
-    GlobeRenderer renderer;
-    auto ownedPass = std::make_unique<NetworkPass>();
-    NetworkPass *pass = ownedPass.get();
-    renderer.addPass(std::move(ownedPass));
-    pass->setNetwork(network);
-    pass->setSelection(buildSelectionSnapshot(*m_layer, *network));
-
-    using Run = std::pair<bool, int>; // painted, pixels
-    quint64 revision = 0;
-    // The runs along the piece's axis, C2's row dashed \p style, 4 px wide.
-    const auto runsOf = [&](Qt::PenStyle style, const char *name) {
-        auto channels = std::make_shared<ResultColorsSnapshot>();
-        channels->colors.assign(network->features.size(), 0u);
-        channels->sizes.assign(network->features.size(), 0.0f);
-        channels->shapes.assign(network->features.size(), -1.0f);
-        channels->widths.assign(network->features.size(), 0.0f);
-        channels->dashes.assign(network->features.size(), -1.0f);
-        channels->widths[std::size_t(c2Feature)] = 4.0f;
-        channels->dashes[std::size_t(c2Feature)] = float(style);
-        channels->networkRevision = network->revision;
-        channels->revision = ++revision;
-        pass->setResultColors(channels);
-        const QImage image = drawOffscreen(*device.rhi, renderer, input);
-        std::vector<Run> runs;
-        if (image.isNull())
-            return runs;
-        image.save(outputDir() + QStringLiteral("/result_dash_%1.png").arg(QLatin1String(name)));
-        const QColor sky = image.pixelColor(200, row + 40);
-        const int first = int(std::ceil(from.x())) + 1;
-        const int last = int(std::floor(to.x())) - 1;
-        int strongest = 0;
-        for (int x = first; x <= last; ++x)
-            strongest = std::max(strongest, colorDistance(image.pixelColor(x, row), sky));
-        for (int x = first; x <= last; ++x) {
-            const bool painted = 2 * colorDistance(image.pixelColor(x, row), sky) > strongest;
-            if (runs.empty() || runs.back().first != painted)
-                runs.push_back({painted, 0});
-            ++runs.back().second;
-        }
-        return runs;
-    };
-    // Empty when the runs inside the first and last (cut by the walk's ends) are on runs cycling
-    // through \p on from some phase and \p off runs between (each +-1 px); else the runs.
-    const auto check = [](std::vector<Run> runs, const std::vector<int> &on, int off) -> QString {
-        QString all;
-        for (const Run &run : runs)
-            all += QStringLiteral("%1%2 ").arg(QLatin1Char(run.first ? '+' : '-')).arg(run.second);
-        if (runs.size() < 8)
-            return QStringLiteral("too few runs: ") + all;
-        runs.erase(runs.begin());
-        runs.pop_back();
-        for (std::size_t phase = 0; phase < on.size(); ++phase) {
-            std::size_t k = phase;
-            bool fits = true;
-            for (const Run &run : runs)
-                fits = fits && std::abs(run.second - (run.first ? on[k++ % on.size()] : off)) <= 1;
-            if (fits)
-                return QString();
-        }
-        return all;
-    };
     const struct {
         Qt::PenStyle style;
         const char *name;
@@ -5170,12 +5230,77 @@ void TestSceneNetwork::resultDashesDrawQtsPatterns()
                     {Qt::DashDotLine, "dashdot", {16, 4}},
                     {Qt::DashDotDotLine, "dashdotdot", {16, 4, 4}}};
     for (const auto &pattern : patterns) {
-        const QString why = check(runsOf(pattern.style, pattern.name), pattern.on, 8);
+        const QString why = dashRunsMismatch(
+            probe.runs(float(pattern.style), 4.0f, 0.5, QLatin1String(pattern.name)), pattern.on,
+            8);
         QVERIFY2(why.isEmpty(),
                  qPrintable(QLatin1String(pattern.name) + QStringLiteral(": ") + why));
     }
-    const std::vector<Run> none = runsOf(Qt::NoPen, "nopen");
+    const std::vector<C2DashProbe::Run> none =
+        probe.runs(float(Qt::NoPen), 4.0f, 0.5, QStringLiteral("nopen"));
     QVERIFY2(none.size() == 1 && none.front().first, "no pen: C2 is not drawn solid");
+}
+
+void TestSceneNetwork::selectedDashedLinksCasingIsDashed()
+{
+    // PF9 (the test gap PF8 left: a selected dashed link's casing): selected, C2 is drawn in its
+    // selected width with the selection's casing around it, and both follow its result dash (4 px:
+    // Dash 16 on 8 off), as 2D strokes a selected dashed link's casing with its pen's pattern. The
+    // row read lies in the casing, half the casing's 1 px past the selected half width; a solid
+    // style paints it whole.
+    C2DashProbe probe(*m_layer, m_frame.get());
+    if (!probe.device.rhi)
+        QSKIP("No QRhi device with texture arrays");
+    QVERIFY2(probe.problem.isEmpty(), qPrintable(probe.problem));
+    probe.selectC2();
+    // The casing row lies a pixel or more off the axis row (C2's selected width is 4 px).
+    QVERIFY2(probe.halfSelected >= 1.5,
+             qPrintable(QStringLiteral("C2's selected half width %1 px").arg(probe.halfSelected)));
+    const double casing = probe.halfSelected + 0.5 * NetworkPass::kCasingWidth;
+    QString why = dashRunsMismatch(
+        probe.runs(float(Qt::DashLine), 4.0f, 0.5, QStringLiteral("selected_axis")), {16}, 8);
+    QVERIFY2(why.isEmpty(), qPrintable(QStringLiteral("selected, its axis: ") + why));
+    why = dashRunsMismatch(
+        probe.runs(float(Qt::DashLine), 4.0f, casing, QStringLiteral("selected_casing")), {16}, 8);
+    QVERIFY2(why.isEmpty(), qPrintable(QStringLiteral("selected, its casing: ") + why));
+    const std::vector<C2DashProbe::Run> solid =
+        probe.runs(float(Qt::SolidLine), 4.0f, casing, QStringLiteral("selected_casing_solid"));
+    QVERIFY2(solid.size() == 1 && solid.front().first, "solid: the casing is not drawn whole");
+}
+
+void TestSceneNetwork::customDashesDrawTheirPattern()
+{
+    // PF9 (owner 2026-12-09: custom dash patterns, a dash and gap list in line widths): a piece's
+    // custom list draws under C3's flag code 6 (Qt::CustomDashLine) as Qt's pen draws it: {3, 1,
+    // 1, 1} at 4 px is 12 on 4 off 4 on 4 off, and four pairs draw whole. Code 6 without a list
+    // draws solid, as 2D's pen draws a custom style it has no pattern for.
+    C2DashProbe probe(*m_layer, m_frame.get(), [](NetworkSegment &piece) {
+        const float custom[8] = {3.0f, 1.0f, 1.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f};
+        std::copy(std::begin(custom), std::end(custom), piece.custom);
+    });
+    if (!probe.device.rhi)
+        QSKIP("No QRhi device with texture arrays");
+    QVERIFY2(probe.problem.isEmpty(), qPrintable(probe.problem));
+    const QString why = dashRunsMismatch(
+        probe.runs(float(Qt::CustomDashLine), 4.0f, 0.5, QStringLiteral("custom")), {12, 4}, 4);
+    QVERIFY2(why.isEmpty(), qPrintable(QStringLiteral("{3, 1, 1, 1}: ") + why));
+    // Four pairs, the bound: {2, 1, 1, 1, 1, 1, 1, 1} is 8 on, then 4 on three times, 4 off
+    // between.
+    C2DashProbe four(*m_layer, m_frame.get(), [](NetworkSegment &piece) {
+        const float custom[8] = {2.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f};
+        std::copy(std::begin(custom), std::end(custom), piece.custom);
+    });
+    QVERIFY2(four.problem.isEmpty(), qPrintable(four.problem));
+    const QString whyFour = dashRunsMismatch(
+        four.runs(float(Qt::CustomDashLine), 4.0f, 0.5, QStringLiteral("custom_four")),
+        {8, 4, 4, 4}, 4);
+    QVERIFY2(whyFour.isEmpty(), qPrintable(QStringLiteral("four pairs: ") + whyFour));
+
+    C2DashProbe bare(*m_layer, m_frame.get());
+    QVERIFY2(bare.problem.isEmpty(), qPrintable(bare.problem));
+    const std::vector<C2DashProbe::Run> solid =
+        bare.runs(float(Qt::CustomDashLine), 4.0f, 0.5, QStringLiteral("custom_none"));
+    QVERIFY2(solid.size() == 1 && solid.front().first, "no list: C2 is not drawn solid");
 }
 
 QTEST_MAIN(TestSceneNetwork)

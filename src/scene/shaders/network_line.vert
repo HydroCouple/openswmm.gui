@@ -14,7 +14,8 @@
 // contrast color of its paint; the paint pass then draws over it.
 //
 // PF8: a piece's stroke is its pattern code (Qt::PenStyle's) and dash cap; a results row's dash
-// flag replaces the code. The fragment shader draws Qt's exact patterns.
+// flag replaces the code. The fragment shader draws Qt's exact patterns. PF9: code 6 (custom) is
+// the piece's own list; each code's lengths go on to the fragment shader.
 
 layout(location = 0) in vec3 pointA;        // start, relative to the chunk anchor
 layout(location = 1) in vec3 pointB;        // end
@@ -26,8 +27,10 @@ layout(location = 6) in float tube;         // a tube's diameter, meters; 0: a l
 layout(location = 7) in vec4 resultColor;   // P4.6a: straight RGBA from the results; alpha 0: color
 layout(location = 8) in float dash;         // B3: dash period, logical px (4/7 on); 0: solid
 layout(location = 9) in vec2 stroke;        // PF8: pattern code (0: B3's 4/7), dash cap
+layout(location = 10) in vec4 customA;      // PF9: a custom list's first two pairs (line widths)
 layout(location = 11) in float resultWidth; // C3: logical px from the results; 0: widths.x
 layout(location = 12) in float resultDash;  // C3: Qt::PenStyle code from the results; < 0: dash
+layout(location = 13) in vec4 customB;      // PF9: its last two pairs; zeros after the last
 
 layout(location = 0) out vec2 local;          // device px: along from a, across from the axis
 layout(location = 1) flat out vec4 paint;     // straight RGBA
@@ -36,6 +39,8 @@ layout(location = 3) flat out vec4 extent;    // length, half width at a, at b, 
 layout(location = 4) flat out float shaded;   // 1: a tube
 layout(location = 5) flat out float dashPeriod; // B3: device px; 0: solid
 layout(location = 6) flat out vec2 strokeStyle; // PF8: pattern code, dash cap
+layout(location = 7) flat out vec4 patternA;    // PF9: dash and gap lengths in line widths,
+layout(location = 8) flat out vec4 patternB;    // alternating; zeros after the last
 
 layout(std140, binding = 0) uniform Draw {
     mat4 mvp;      // clip from the chunk's anchor frame
@@ -92,6 +97,8 @@ void fold()
     shaded = 0.0;
     dashPeriod = 0.0;
     strokeStyle = vec2(0.0);
+    patternA = vec4(0.0);
+    patternB = vec4(0.0);
 }
 
 // Device pixels a meter spans at a point of clip w (perspective: w is the distance).
@@ -100,11 +107,27 @@ float pixelsPerMeter(float w)
     return 1.0 / (draw.relief.y * (draw.relief.w > 0.0 ? 1.0 : max(w, 1e-6)));
 }
 
-// PF8: a Qt::PenStyle code's pattern length in line widths, as networksnapshot.cpp's strokeUnits
-// and network_line.frag's (2 Dash, 3 Dot, 4 DashDot, 5 DashDotDot); 0: solid.
-float dashUnits(int code)
+// PF8: a Qt::PenStyle code's dash and gap lengths in line widths, alternating, zeros after the
+// last: Dash {4, 2}, Dot {1, 2}, DashDot {4, 2, 1, 2}, DashDotDot {4, 2, 1, 2, 1, 2}; PF9: 6
+// (custom) the piece's own list; none for any other (solid). Their sum is networksnapshot.cpp's
+// strokeUnits.
+void patternOf(int code, out vec4 a, out vec4 b)
 {
-    return code == 2 ? 6.0 : code == 3 ? 3.0 : code == 4 ? 9.0 : code == 5 ? 12.0 : 0.0;
+    a = vec4(0.0);
+    b = vec4(0.0);
+    if (code == 2) {
+        a = vec4(4.0, 2.0, 0.0, 0.0);
+    } else if (code == 3) {
+        a = vec4(1.0, 2.0, 0.0, 0.0);
+    } else if (code == 4) {
+        a = vec4(4.0, 2.0, 1.0, 2.0);
+    } else if (code == 5) {
+        a = vec4(4.0, 2.0, 1.0, 2.0);
+        b = vec4(1.0, 2.0, 0.0, 0.0);
+    } else if (code == 6) {
+        a = customA;
+        b = customB;
+    }
 }
 
 void main()
@@ -180,10 +203,15 @@ void main()
     extent = vec4(len, innerA, innerB, casingWidth);
     shaded = (tube > 0.0 && !casingPass) ? 1.0 : 0.0;
     // C3: a result dash replaces the piece's; a result width keeps the piece's period in widths.
-    // PF8: the result's code (no pen and custom dashes have no period: solid).
+    // PF8: the result's code (no pen has no period: solid; PF9: nor a custom one without a list).
     int code = int((resultDash >= 0.0 ? resultDash : stroke.x) + 0.5);
-    float period = resultDash >= 0.0 ? dashUnits(code) * width
-                                     : dash * width / max(widths.x, 0.001);
+    vec4 a;
+    vec4 b;
+    patternOf(code, a, b);
+    float units = dot(a, vec4(1.0)) + dot(b, vec4(1.0));
+    float period = resultDash >= 0.0 ? units * width : dash * width / max(widths.x, 0.001);
     dashPeriod = tube > 0.0 ? 0.0 : period * dpr;
     strokeStyle = vec2(float(code), stroke.y);
+    patternA = a;
+    patternB = b;
 }

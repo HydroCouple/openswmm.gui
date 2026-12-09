@@ -16,6 +16,9 @@
  *                 and tinted once where pieces meet, the grade line dashed up to the crossing.
  *            PF5. its page in the results layer's style dialog: the row's show, the fill and the
  *                 grade line's editors, live both ways with the style; Cancel restores it.
+ *            PF9. (owner 2026-12-09) the grade line's custom dash list, the water's fill style
+ *                 (Qt's brush patterns) and hatch color: in the style, the editor, the snapshot
+ *                 and drawn as Qt draws them.
  *            Rendering needs a device with texture arrays (Metal on macOS); without one the
  *            offscreen cases skip. Images go to SCENE_TEST_OUTPUT/fullness.
  * @author    Caleb Buahin <caleb.buahin@gmail.com>
@@ -51,7 +54,9 @@
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QLabel>
+#include <QLineEdit>
 #include <QOffscreenSurface>
+#include <QPainter>
 #include <QPushButton>
 #include <QSet>
 #include <QSignalSpy>
@@ -63,6 +68,8 @@
 #include <openswmm/engine/openswmm_output.h>
 
 #include <algorithm>
+#include <array>
+#include <bit>
 #include <cmath>
 #include <map>
 #include <memory>
@@ -189,6 +196,37 @@ int colorDistance(const QColor &a, const QColor &b)
                      std::abs(a.blue() - b.blue())});
 }
 
+/*! \brief PF9: the water's fill styles, the editor's order: solid, then Qt's patterns. */
+const Qt::BrushStyle kFillStyles[] = {
+    Qt::SolidPattern,  Qt::Dense1Pattern, Qt::Dense2Pattern, Qt::Dense3Pattern,   Qt::Dense4Pattern,
+    Qt::Dense5Pattern, Qt::Dense6Pattern, Qt::Dense7Pattern, Qt::HorPattern,      Qt::VerPattern,
+    Qt::CrossPattern,  Qt::BDiagPattern,  Qt::FDiagPattern,  Qt::DiagCrossPattern};
+
+/*! \brief Where Qt paints \p style over \p size from the origin: its brush on a transparent image. */
+QImage qtBrushImage(Qt::BrushStyle style, const QSize &size)
+{
+    QImage image(size, QImage::Format_ARGB32);
+    image.fill(Qt::transparent);
+    QPainter painter(&image);
+    painter.fillRect(QRect(QPoint(0, 0), size), QBrush(Qt::black, style));
+    return image;
+}
+
+/*! \brief PF9: Qt's 8x8 pattern of \p style as PipeFillPiece::hatch holds it (rows 0 to 3, then 4
+ *         to 7; bit (row % 4) * 8 + column where Qt paints); solid: none. */
+std::array<quint32, 2> qtHatchMask(Qt::BrushStyle style)
+{
+    std::array<quint32, 2> mask = {0u, 0u};
+    if (style == Qt::SolidPattern)
+        return mask;
+    const QImage image = qtBrushImage(style, QSize(8, 8));
+    for (int row = 0; row < 8; ++row)
+        for (int column = 0; column < 8; ++column)
+            if (qAlpha(image.pixel(column, row)) > 0)
+                mask[std::size_t(row / 4)] |= 1u << ((row % 4) * 8 + column);
+    return mask;
+}
+
 struct Device {
     std::unique_ptr<QOffscreenSurface> surface;
     std::unique_ptr<QRhi> rhi; // Last, so it goes first.
@@ -301,6 +339,7 @@ private slots:
     void pipeFullnessFollowsTheHeads();
     void pipesFillToTheirHeads();
     void theHglDashesOverASurchargedPipe();
+    void theWaterTakesItsHatch();
 };
 
 void TestSceneFullness::initTestCase()
@@ -359,6 +398,10 @@ void TestSceneFullness::pipeFullnessRowFollowsItsStyle()
     QCOMPARE(style->hglPenStyle(), Qt::DashLine);
     QCOMPARE(style->hglDashScale(), 1.0);
     QCOMPARE(style->hglCapStyle(), Qt::FlatCap);
+    // PF9: no custom list, a solid fill, the hatch in the grade line's blue.
+    QVERIFY(style->hglCustomDash().isEmpty());
+    QCOMPARE(style->fillBrushStyle(), Qt::SolidPattern);
+    QCOMPARE(style->hatchColor(), QColor(0x1F, 0x6F, 0xB7));
 
     // The bounds; invalid colors and values that are not finite are ignored.
     style->setWallOpacity(0.0);
@@ -378,10 +421,13 @@ void TestSceneFullness::pipeFullnessRowFollowsItsStyle()
     style->setHglDashScale(qQNaN());
     QCOMPARE(style->hglDashScale(), 8.0);
     style->setHglDashScale(1.0);
-    // A stroke the 3D line cannot draw and an unknown cap give the defaults; NoPen is kept.
+    // An unknown stroke and an unknown cap give the defaults; NoPen is kept; PF9: a custom stroke
+    // is kept (its list draws it).
     style->setHglPenStyle(Qt::DotLine);
-    style->setHglPenStyle(Qt::CustomDashLine);
+    style->setHglPenStyle(Qt::MPenStyle);
     QCOMPARE(style->hglPenStyle(), Qt::DashLine);
+    style->setHglPenStyle(Qt::CustomDashLine);
+    QCOMPARE(style->hglPenStyle(), Qt::CustomDashLine);
     style->setHglPenStyle(Qt::NoPen);
     QCOMPARE(style->hglPenStyle(), Qt::NoPen);
     style->setHglPenStyle(Qt::DashLine);
@@ -392,6 +438,42 @@ void TestSceneFullness::pipeFullnessRowFollowsItsStyle()
     QCOMPARE(style->fillColor(), QColor(0x55, 0xA8, 0xE6));
     style->setHglColor(QColor());
     QCOMPARE(style->hglColor(), QColor(0x1F, 0x6F, 0xB7));
+    // PF9: a custom list is 1 to 4 dash and gap pairs in line widths, each finite and over 0;
+    // another is refused, unchanged and without a repaint; an empty list clears it.
+    {
+        QSignalSpy changed(style, &OpenSWMM::Render::SublayerStyle::styleChanged);
+        const QList<QList<qreal>> refused = {
+            {4.0},        {4.0, 2.0, 1.0}, {4.0, 2.0, 1.0, 2.0, 1.0, 2.0, 1.0, 2.0, 1.0, 2.0},
+            {4.0, 0.0},   {4.0, -2.0},     {4.0, qQNaN()},
+            {qInf(), 2.0}};
+        for (const QList<qreal> &list : refused)
+            style->setHglCustomDash(list);
+        QVERIFY(style->hglCustomDash().isEmpty());
+        QCOMPARE(changed.count(), 0);
+        style->setHglCustomDash({3.0, 1.0, 1.0, 1.0});
+        QCOMPARE(style->hglCustomDash(), (QList<qreal>{3.0, 1.0, 1.0, 1.0}));
+        QCOMPARE(changed.count(), 1);
+        style->setHglCustomDash({4.0, 2.0, 1.0});
+        QCOMPARE(style->hglCustomDash(), (QList<qreal>{3.0, 1.0, 1.0, 1.0}));
+        QCOMPARE(changed.count(), 1);
+        style->setHglCustomDash({});
+        QVERIFY(style->hglCustomDash().isEmpty());
+        style->setHglCustomDash({4.0, 2.0, 1.0, 2.0, 1.0, 2.0, 1.0, 2.0}); // four pairs: the bound
+        QCOMPARE(style->hglCustomDash().size(), 8);
+    }
+    // PF9: the fill styles are solid and Qt's patterns; another gives solid. An invalid hatch
+    // color is ignored.
+    for (const Qt::BrushStyle fillStyle : kFillStyles) {
+        style->setFillBrushStyle(fillStyle);
+        QCOMPARE(style->fillBrushStyle(), fillStyle);
+    }
+    style->setFillBrushStyle(Qt::NoBrush);
+    QCOMPARE(style->fillBrushStyle(), Qt::SolidPattern);
+    style->setFillBrushStyle(Qt::DiagCrossPattern);
+    style->setFillBrushStyle(Qt::LinearGradientPattern);
+    QCOMPARE(style->fillBrushStyle(), Qt::SolidPattern);
+    style->setHatchColor(QColor());
+    QCOMPARE(style->hatchColor(), QColor(0x1F, 0x6F, 0xB7));
 
     // Each edit and each toggle repaints the layer.
     QSignalSpy repaint(results.get(), &SWMMResultsLayer::repaintRequested);
@@ -415,10 +497,17 @@ void TestSceneFullness::pipeFullnessRowFollowsItsStyle()
     QCOMPARE(repaint.count(), 7);
     style->setHglCapStyle(Qt::RoundCap);
     QCOMPARE(repaint.count(), 8);
-    row->setOpacity(0.5);
+    const QColor hatch(200, 20, 20, 180);
+    style->setHglCustomDash({2.0, 1.0});
     QCOMPARE(repaint.count(), 9);
-    row->setVisible(false);
+    style->setFillBrushStyle(Qt::BDiagPattern);
     QCOMPARE(repaint.count(), 10);
+    style->setHatchColor(hatch);
+    QCOMPARE(repaint.count(), 11);
+    row->setOpacity(0.5);
+    QCOMPARE(repaint.count(), 12);
+    row->setVisible(false);
+    QCOMPARE(repaint.count(), 13);
     row->setVisible(true);
     row->setOpacity(1.0);
 
@@ -436,6 +525,17 @@ void TestSceneFullness::pipeFullnessRowFollowsItsStyle()
     QCOMPARE(loaded->hglPenStyle(), Qt::DotLine);
     QCOMPARE(loaded->hglDashScale(), 2.0);
     QCOMPARE(loaded->hglCapStyle(), Qt::RoundCap);
+    QCOMPARE(loaded->hglCustomDash(), (QList<qreal>{2.0, 1.0}));
+    QCOMPARE(loaded->fillBrushStyle(), Qt::BDiagPattern);
+    QCOMPARE(loaded->hatchColor().rgba(), hatch.rgba());
+    // PF9: a saved list or fill style the row cannot draw is ignored.
+    {
+        PipeFullnessStyle parsed;
+        parsed.fromJson({{QStringLiteral("hglCustomDash"), QJsonArray{4.0, 2.0, 1.0}},
+                         {QStringLiteral("fillBrushStyle"), int(Qt::TexturePattern)}});
+        QVERIFY(parsed.hglCustomDash().isEmpty());
+        QCOMPARE(parsed.fillBrushStyle(), Qt::SolidPattern);
+    }
     // A row saved without a style keeps the defaults.
     QJsonObject bare = saved;
     QJsonArray list = bare.value(QStringLiteral("sublayers")).toArray();
@@ -461,6 +561,9 @@ void TestSceneFullness::pipeFullnessRowFollowsItsStyle()
     QCOMPARE(kept->hglPenStyle(), Qt::DashLine);
     QCOMPARE(kept->hglDashScale(), 1.0);
     QCOMPARE(kept->hglCapStyle(), Qt::FlatCap);
+    QVERIFY(kept->hglCustomDash().isEmpty());
+    QCOMPARE(kept->fillBrushStyle(), Qt::SolidPattern);
+    QCOMPARE(kept->hatchColor(), QColor(0x1F, 0x6F, 0xB7));
     fresh.reset();
     other.reset();
     results.reset();
@@ -472,7 +575,8 @@ void TestSceneFullness::pipeFullnessEditorEditsTheRow()
     // show and opacity, a note that pipes fill only At inverts, the water's color and the wall's
     // opacity, then the grade line's show, color, width, stroke style, dash scale and caps (owner
     // 2026-12-09), live both ways with the style; the line's rows apply while it shows, the scale
-    // and the caps to a dashed stroke. Cancel restores the style.
+    // and the caps to a dashed stroke. Cancel restores the style. PF9: a Custom stroke and its dash
+    // pattern (refused unless 1 to 4 pairs), the water's fill style and its hatch color.
     using OpenSWMM::Render::PipeFullnessStyle;
     using openswmmvis::ui::ColorButton;
     SurchargeRun run;
@@ -504,6 +608,10 @@ void TestSceneFullness::pipeFullnessEditorEditsTheRow()
     auto *hglCap = page->findChild<QComboBox *>(QStringLiteral("pipeFullnessHglCap"));
     QVERIFY(note && fill && wall && showHgl && hglColor && hglWidth);
     QVERIFY2(hglStroke && hglScale && hglCap, "no stroke style, dash scale or caps");
+    auto *hglPattern = page->findChild<QLineEdit *>(QStringLiteral("pipeFullnessHglDashPattern"));
+    auto *fillBrush = page->findChild<QComboBox *>(QStringLiteral("pipeFullnessFillBrush"));
+    auto *hatch = page->findChild<ColorButton *>(QStringLiteral("pipeFullnessHatchColor"));
+    QVERIFY2(hglPattern && fillBrush && hatch, "no dash pattern, fill style or hatch color");
     QVERIFY(note->text().contains(QStringLiteral("At inverts")));
     QCheckBox *show = nullptr;
     for (QCheckBox *box : page->findChildren<QCheckBox *>())
@@ -524,6 +632,11 @@ void TestSceneFullness::pipeFullnessEditorEditsTheRow()
     QCOMPARE(hglCap->itemData(0).toInt(), int(Qt::FlatCap));
     QCOMPARE(hglCap->itemData(1).toInt(), int(Qt::SquareCap));
     QCOMPARE(hglCap->itemData(2).toInt(), int(Qt::RoundCap));
+    QVERIFY(hglStroke->findData(int(Qt::CustomDashLine)) >= 0);
+    QCOMPARE(hglPattern->placeholderText(), QStringLiteral("4 2 1 2"));
+    QCOMPARE(fillBrush->count(), int(std::size(kFillStyles)));
+    for (int i = 0; i < fillBrush->count(); ++i)
+        QCOMPARE(fillBrush->itemData(i).toInt(), int(kFillStyles[i]));
 
     // The style's values.
     QCOMPARE(fill->color().rgba(), PipeFullnessStyle::defaultFillColor().rgba());
@@ -537,6 +650,10 @@ void TestSceneFullness::pipeFullnessEditorEditsTheRow()
     QVERIFY(show->isChecked());
     QVERIFY(hglColor->isEnabled() && hglWidth->isEnabled() && hglStroke->isEnabled() &&
             hglScale->isEnabled() && hglCap->isEnabled());
+    QVERIFY(hglPattern->text().isEmpty() && !hglPattern->isEnabled()); // not custom
+    QCOMPARE(fillBrush->currentData().toInt(), int(Qt::SolidPattern));
+    QCOMPARE(hatch->color().rgba(), PipeFullnessStyle::defaultHatchColor().rgba());
+    QVERIFY(!hatch->isEnabled()); // a solid fill has no hatch
 
     // Edits reach the style and the row.
     fill->setColor(QColor(10, 200, 30));
@@ -553,14 +670,35 @@ void TestSceneFullness::pipeFullnessEditorEditsTheRow()
     QCOMPARE(style->hglCapStyle(), Qt::RoundCap);
     hglStroke->setPenStyle(Qt::DotLine);
     QCOMPARE(style->hglPenStyle(), Qt::DotLine);
+    // PF9: a custom stroke takes its pattern from the field; one that is not 1 to 4 pairs is
+    // refused: the style keeps its list and the field shows it again.
+    hglStroke->setPenStyle(Qt::CustomDashLine);
+    QCOMPARE(style->hglPenStyle(), Qt::CustomDashLine);
+    QVERIFY(hglPattern->isEnabled() && hglScale->isEnabled() && hglCap->isEnabled());
+    hglPattern->setText(QStringLiteral("3 1, 1 1"));
+    emit hglPattern->editingFinished();
+    QCOMPARE(style->hglCustomDash(), (QList<qreal>{3.0, 1.0, 1.0, 1.0}));
+    QCOMPARE(hglPattern->text(), QStringLiteral("3 1 1 1"));
+    hglPattern->setText(QStringLiteral("4 2 1"));
+    emit hglPattern->editingFinished();
+    QCOMPARE(style->hglCustomDash(), (QList<qreal>{3.0, 1.0, 1.0, 1.0}));
+    QCOMPARE(hglPattern->text(), QStringLiteral("3 1 1 1"));
+    QVERIFY2(hglPattern->toolTip().contains(QStringLiteral("refused")),
+             qPrintable(hglPattern->toolTip()));
+    fillBrush->setCurrentIndex(fillBrush->findData(int(Qt::BDiagPattern)));
+    QCOMPARE(style->fillBrushStyle(), Qt::BDiagPattern);
+    QVERIFY(hatch->isEnabled());
+    hatch->setColor(QColor(220, 20, 20));
+    QCOMPARE(style->hatchColor().rgba(), QColor(220, 20, 20).rgba());
     // A solid line has no dashes to scale or cap.
     hglStroke->setPenStyle(Qt::SolidLine);
     QCOMPARE(style->hglPenStyle(), Qt::SolidLine);
     QVERIFY(hglStroke->isEnabled() && !hglScale->isEnabled() && !hglCap->isEnabled());
+    QVERIFY(!hglPattern->isEnabled());
     showHgl->setChecked(false);
     QVERIFY(!style->showHgl());
     QVERIFY(!hglColor->isEnabled() && !hglWidth->isEnabled() && !hglStroke->isEnabled() &&
-            !hglScale->isEnabled() && !hglCap->isEnabled());
+            !hglScale->isEnabled() && !hglCap->isEnabled() && !hglPattern->isEnabled());
     show->setChecked(false);
     QVERIFY(!row->isVisible());
     show->setChecked(true);
@@ -583,6 +721,16 @@ void TestSceneFullness::pipeFullnessEditorEditsTheRow()
     QCOMPARE(hglScale->value(), 4.0);
     style->setHglCapStyle(Qt::SquareCap);
     QCOMPARE(hglCap->currentData().toInt(), int(Qt::SquareCap));
+    style->setHglCustomDash({2.0, 2.0});
+    QCOMPARE(hglPattern->text(), QStringLiteral("2 2"));
+    QVERIFY(!hglPattern->isEnabled()); // dash-dot, not custom
+    style->setHglPenStyle(Qt::CustomDashLine);
+    QVERIFY(hglPattern->isEnabled());
+    style->setFillBrushStyle(Qt::SolidPattern);
+    QCOMPARE(fillBrush->currentData().toInt(), int(Qt::SolidPattern));
+    QVERIFY(!hatch->isEnabled());
+    style->setHatchColor(QColor(5, 6, 7));
+    QCOMPARE(hatch->color().rgba(), QColor(5, 6, 7).rgba());
 
     // Cancel restores the style.
     auto *buttons = dialog->findChild<QDialogButtonBox *>();
@@ -596,6 +744,9 @@ void TestSceneFullness::pipeFullnessEditorEditsTheRow()
     QCOMPARE(style->hglPenStyle(), PipeFullnessStyle::kDefaultHglPenStyle);
     QCOMPARE(style->hglDashScale(), PipeFullnessStyle::kDefaultHglDashScale);
     QCOMPARE(style->hglCapStyle(), PipeFullnessStyle::kDefaultHglCapStyle);
+    QVERIFY(style->hglCustomDash().isEmpty());
+    QCOMPARE(style->fillBrushStyle(), Qt::SolidPattern);
+    QCOMPARE(style->hatchColor(), PipeFullnessStyle::defaultHatchColor());
     dialog.reset();
     results.reset();
 }
@@ -999,7 +1150,67 @@ void TestSceneFullness::pipeFullnessFollowsTheHeads()
             for (const NetworkSegment &segment : chunk.hgl)
                 QCOMPARE(segment.pattern, 1.0f);
     }
+    // PF9: a custom stroke is code 6 with its list (zeros after the last pair), its period the
+    // list's widths times the width and the scale; without a list it is solid.
+    style->setHglPenStyle(Qt::CustomDashLine);
+    {
+        const auto bare = buildPipeFullness(*results, *network, frame, &field);
+        QVERIFY(bare && bare->hglCount > 0);
+        for (const PipeFullnessChunk &chunk : bare->chunks)
+            for (const NetworkSegment &segment : chunk.hgl)
+                QCOMPARE(segment.pattern, 1.0f);
+    }
+    style->setHglCustomDash({3.0, 1.0, 1.0, 1.0});
+    {
+        const auto custom = buildPipeFullness(*results, *network, frame, &field);
+        QVERIFY(custom && custom->hglCount > 0);
+        const float expected[8] = {3.0f, 1.0f, 1.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f};
+        for (const PipeFullnessChunk &chunk : custom->chunks)
+            for (const NetworkSegment &segment : chunk.hgl) {
+                QCOMPARE(segment.pattern, 6.0f);
+                QCOMPARE(segment.dash, 36.0f); // 6 widths of 3 px, twice
+                QVERIFY(std::equal(segment.custom, segment.custom + 8, expected));
+            }
+    }
+    style->setHglCustomDash({});
     style->setHglPenStyle(Qt::DashLine);
+    // PF9: each piece of water carries its fill style's pattern, Qt's own 8x8 bits (none when
+    // solid), and the hatch color at the water's opacities.
+    {
+        const QColor hatch(220, 20, 20, 200);
+        style->setHatchColor(hatch);
+        row->setOpacity(0.5);
+        // Qt's patterns, read independently: a horizontal row, a vertical column, a checkerboard;
+        // Dense1 paints most of the cell.
+        const auto bits = [](const std::array<quint32, 2> &mask) {
+            return std::popcount(mask[0]) + std::popcount(mask[1]);
+        };
+        QCOMPARE(bits(qtHatchMask(Qt::HorPattern)), 8);
+        QCOMPARE(bits(qtHatchMask(Qt::VerPattern)), 8);
+        QCOMPARE(bits(qtHatchMask(Qt::Dense4Pattern)), 32);
+        QVERIFY(bits(qtHatchMask(Qt::Dense1Pattern)) > 48);
+        for (const Qt::BrushStyle fillStyle : kFillStyles) {
+            style->setFillBrushStyle(fillStyle);
+            const auto hatched = buildPipeFullness(*results, *network, frame, &field);
+            QVERIFY(hatched && hatched->fillCount > 0);
+            const std::array<quint32, 2> mask = qtHatchMask(fillStyle);
+            for (const PipeFullnessChunk &chunk : hatched->chunks)
+                for (const PipeFillPiece &fill : chunk.fills) {
+                    QVERIFY2(fill.hatch[0] == mask[0] && fill.hatch[1] == mask[1],
+                             qPrintable(QStringLiteral("fill style %1: %2 %3, Qt's %4 %5")
+                                            .arg(int(fillStyle))
+                                            .arg(fill.hatch[0], 8, 16, QLatin1Char('0'))
+                                            .arg(fill.hatch[1], 8, 16, QLatin1Char('0'))
+                                            .arg(mask[0], 8, 16, QLatin1Char('0'))
+                                            .arg(mask[1], 8, 16, QLatin1Char('0'))));
+                    QCOMPARE(unpack(fill.hatchColor).rgb(), hatch.rgb());
+                    QVERIFY2(std::abs(unpack(fill.hatchColor).alpha() - 100) <= 1,
+                             qPrintable(QString::number(unpack(fill.hatchColor).alpha())));
+                }
+        }
+        row->setOpacity(1.0);
+        style->setFillBrushStyle(Qt::SolidPattern);
+    }
     // None with the row or the layer hidden or transparent, or with the flat network.
     row->setVisible(false);
     QVERIFY(!buildPipeFullness(*results, *network, frame, &field));
@@ -1432,6 +1643,19 @@ void TestSceneFullness::theHglDashesOverASurchargedPipe()
     style->setHglDashScale(1.0);
     style->setHglCapStyle(Qt::RoundCap);
     expectRuns(QStringLiteral("hgl_dash_round"), {20}, 4);
+    style->setHglCapStyle(Qt::FlatCap);
+    // PF9: a custom list "3 1 1 1": 12 and 4 px dashes in turn, 4 px gaps; at scale 2 twice as
+    // long; with round caps each dash a width longer, each gap a width shorter.
+    style->setHglPenStyle(Qt::CustomDashLine);
+    style->setHglCustomDash({3.0, 1.0, 1.0, 1.0});
+    expectRuns(QStringLiteral("hgl_custom"), {12, 4}, 4);
+    style->setHglDashScale(2.0);
+    expectRuns(QStringLiteral("hgl_custom_x2"), {24, 8}, 8);
+    style->setHglCapStyle(Qt::RoundCap);
+    expectRuns(QStringLiteral("hgl_custom_x2_round"), {28, 12}, 4);
+    style->setHglCapStyle(Qt::FlatCap);
+    style->setHglDashScale(1.0);
+    style->setHglPenStyle(Qt::DashLine);
 
     // The caps' areas, 8 px wide: red pixels near the axis before the crossing.
     const auto redArea = [&](const QString &name) {
@@ -1482,6 +1706,149 @@ void TestSceneFullness::theHglDashesOverASurchargedPipe()
         QVERIFY2(runs.size() == 1 && runs.front() < 0, "a line without the line");
         QCOMPARE(pass->stats().hglSegments, 0);
     }
+    results.reset();
+}
+
+void TestSceneFullness::theWaterTakesItsHatch()
+{
+    // PF9 (owner 2026-12-09: "hatched fill for the water", Qt's patterns over the water's color):
+    // seen from straight above C2 at its fullest step, each pixel inside the water is the hatch's
+    // (red) exactly where Qt paints the same brush over an image of the view's size from its
+    // origin, and the water's (blue) elsewhere: backward and forward diagonals (which a flipped row
+    // order swaps), cross, dense 1 and 4. A solid fill has no hatch. Images go to
+    // SCENE_TEST_OUTPUT/fullness.
+    using OpenSWMM::Render::PipeFullnessStyle;
+    Device device = openDevice();
+    if (!device.rhi)
+        QSKIP("No QRhi device with texture arrays");
+    SurchargeRun run;
+    QVERIFY(run.run());
+    auto window = std::make_unique<SWMMVisProjectWindow>(m_ws, run.inp, nullptr);
+    QList<QString> warnings, errors;
+    QVERIFY2(window->loadModel(warnings, errors), qPrintable(errors.join(QLatin1Char('\n'))));
+    SWMMModelLayer *layer = window->modelLayer();
+    QVERIFY(layer);
+    SWMMElementSymbol conduitSymbol = layer->conduitSymbol();
+    conduitSymbol.showArrows = false;
+    conduitSymbol.fillColor = QColor(128, 128, 128);
+    layer->setConduitSymbol(conduitSymbol);
+    auto results = std::make_unique<SWMMResultsLayer>(run.out, layer, m_ws);
+    QVERIFY2(results->openResults(warnings, errors), qPrintable(errors.join(QLatin1Char('\n'))));
+    PipeFullnessStyle *style = results->pipeFullnessSublayer()->fullnessStyle();
+    style->setFillColor(QColor(40, 90, 230));
+    style->setHatchColor(QColor(255, 0, 0));
+    style->setWallOpacity(PipeFullnessStyle::kMinWallOpacity);
+    style->setShowHgl(false);
+    const GeoFrame frame(window->canvas()->canvasSRS());
+    PlateauHeights plateau(0.0f);
+    HeightField field;
+    field.setProvider(&plateau);
+    field.setRelief(1.0, 0.0);
+    const auto network = buildNetworkSnapshot(*layer, frame, &field);
+    QVERIFY(network->elevated);
+    const NetworkConduit *c2 = nullptr;
+    for (const NetworkConduit &c : network->conduits)
+        if (featureName(*layer, network->features[c.feature]) == QLatin1String("C2"))
+            c2 = &c;
+    QVERIFY(c2 && c2->pieces.size() == 1);
+
+    // The step whose water stands highest over C2's axis.
+    int fullest = -1;
+    double fullestLevel = -1e9;
+    for (int p = 0; p < results->totalTimeSteps(); ++p) {
+        results->setCurrentTimeStep(p);
+        const auto fullness = buildPipeFullness(*results, *network, frame, &field);
+        QVERIFY(fullness);
+        for (const PipeFullnessChunk &chunk : fullness->chunks)
+            for (const PipeFillPiece &fill : chunk.fills)
+                if (std::equal(fill.a, fill.a + 3, c2->pieces.front().a) &&
+                    0.5 * (fill.levelA + fill.levelB) > fullestLevel) {
+                    fullest = p;
+                    fullestLevel = 0.5 * (fill.levelA + fill.levelB);
+                }
+    }
+    QVERIFY2(fullest >= 0 && fullestLevel > 0.0,
+             qPrintable(QStringLiteral("C2's highest water %1 m over its axis").arg(fullestLevel)));
+    results->setCurrentTimeStep(fullest);
+
+    const Place middle = {"C2", 0.5 * (1161300.0 + 1161500.0), 7430000.0};
+    SceneCameraModel camera;
+    camera.setFrame(&frame);
+    camera.setViewportSize({400, 300});
+    camera.setMode(Mode::Plan);
+    camera.lookAt(worldAt(frame, middle, 0.0), 20.0, 0.0, 0.0);
+    const double pixelsPerMeter = camera.view().pixelsPerUnitAt(1.0);
+    const std::optional<QPointF> axisAt = camera.pixelAt(worldAt(frame, middle, 9.0));
+    QVERIFY(axisAt);
+    // Inside the water: 30 px along C2 each way, and across it to 3 px inside the fill's edges.
+    const int half = int(std::floor(0.97 * 0.5 * c2->tube * pixelsPerMeter)) - 3;
+    QVERIFY2(half >= 6, qPrintable(QString::number(half)));
+    const QRect inside(int(std::floor(axisAt->x())) - 30, int(std::floor(axisAt->y())) - half, 61,
+                       2 * half + 1);
+    QVERIFY(QRect(0, 0, 400, 300).contains(inside));
+
+    GlobeRenderer renderer;
+    renderer.setHeightProvider(&plateau);
+    auto ownedPass = std::make_unique<NetworkPass>();
+    NetworkPass *pass = ownedPass.get();
+    renderer.addPass(std::move(ownedPass));
+    pass->setNetwork(network);
+    GlobeRenderer::FrameInput input = inputFor(camera);
+    input.exaggeration = 1.0;
+    input.worldBasemap = false;
+    input.surfaceColor = QColor(244, 244, 240);
+    // The pixels inside the water that are the hatch's (red over blue), the others the water's.
+    const auto hatchOf = [&](Qt::BrushStyle fillStyle, const char *name, QString *why) {
+        style->setFillBrushStyle(fillStyle);
+        pass->setFullness(buildPipeFullness(*results, *network, frame, &field));
+        const QImage image = drawOffscreen(*device.rhi, renderer, input);
+        image.save(outputDir() + QStringLiteral("/hatch_%1.png").arg(QLatin1String(name)));
+        QImage hatched(image.size(), QImage::Format_ARGB32);
+        hatched.fill(Qt::transparent);
+        int water = 0;
+        for (int y = inside.top(); y <= inside.bottom(); ++y)
+            for (int x = inside.left(); x <= inside.right(); ++x) {
+                const QColor c = image.pixelColor(x, y);
+                if (c.red() > c.blue() + 60)
+                    hatched.setPixelColor(x, y, Qt::black);
+                else if (c.blue() > c.red() + 60)
+                    ++water;
+                else if (why->isEmpty())
+                    *why = QStringLiteral("%1 at %2,%3 is neither").arg(c.name()).arg(x).arg(y);
+            }
+        if (water == 0 && why->isEmpty())
+            *why = QStringLiteral("no water");
+        return hatched;
+    };
+    for (const auto &[fillStyle, name] :
+         {std::pair{Qt::BDiagPattern, "bdiag"}, std::pair{Qt::FDiagPattern, "fdiag"},
+          std::pair{Qt::CrossPattern, "cross"}, std::pair{Qt::Dense1Pattern, "dense1"},
+          std::pair{Qt::Dense4Pattern, "dense4"}}) {
+        QString why;
+        const QImage hatched = hatchOf(fillStyle, name, &why);
+        QVERIFY2(why.isEmpty(), qPrintable(QLatin1String(name) + QStringLiteral(": ") + why));
+        const QImage qt = qtBrushImage(fillStyle, hatched.size());
+        int wrong = 0;
+        QString first;
+        for (int y = inside.top(); y <= inside.bottom(); ++y)
+            for (int x = inside.left(); x <= inside.right(); ++x)
+                if ((qAlpha(hatched.pixel(x, y)) > 0) != (qAlpha(qt.pixel(x, y)) > 0) &&
+                    wrong++ == 0)
+                    first = QStringLiteral("%1,%2").arg(x).arg(y);
+        QVERIFY2(wrong == 0,
+                 qPrintable(QStringLiteral("%1: %2 pixels differ from Qt's, first at %3")
+                                .arg(QLatin1String(name))
+                                .arg(wrong)
+                                .arg(first)));
+    }
+    QString why;
+    const QImage solid = hatchOf(Qt::SolidPattern, "solid", &why);
+    QVERIFY2(why.isEmpty(), qPrintable(why));
+    int red = 0;
+    for (int y = inside.top(); y <= inside.bottom(); ++y)
+        for (int x = inside.left(); x <= inside.right(); ++x)
+            red += qAlpha(solid.pixel(x, y)) > 0 ? 1 : 0;
+    QCOMPARE(red, 0);
     results.reset();
 }
 

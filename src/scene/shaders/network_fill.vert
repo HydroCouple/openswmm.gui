@@ -5,18 +5,23 @@
 // pipe's, so a rim shows at the water line) and the water's level over the axis at each end, in
 // true meters. Six vertices make a quad in device pixels around the piece's projection;
 // network_fill.frag intersects the eye ray with the capsule cut by the water's surface. The same
-// squashed space as network_solid.vert: the levels are true meters there.
+// squashed space as network_solid.vert: the levels are true meters there. PF9: the hatch's color
+// and Qt's 8x8 pattern go on to the fragment shader.
 
 layout(location = 0) in vec3 pointA; // start, relative to the chunk anchor
 layout(location = 1) in vec3 pointB; // end
 layout(location = 2) in vec3 fill;   // radius (m), level over the axis at a, at b (m)
 layout(location = 3) in vec4 color;  // straight RGBA
+layout(location = 4) in vec4 hatchColor; // PF9: straight RGBA of the hatch's lines
+layout(location = 5) in uvec2 hatch;     // PF9: Qt's 8x8 pattern, rows 0-3 then 4-7; 0: solid
 
 layout(location = 0) out vec2 ndc;          // the fragment's normalized device position
 layout(location = 1) flat out vec3 solidA;  // start, squashed view space
 layout(location = 2) flat out vec3 solidB;  // end
 layout(location = 3) flat out vec4 paint;   // straight RGBA
 layout(location = 4) flat out vec3 levels;  // radius, level at a, level at b (m)
+layout(location = 5) flat out vec4 hatchPaint; // PF9: straight RGBA
+layout(location = 6) flat out uvec2 hatchBits; // PF9
 
 layout(std140, binding = 0) uniform Solid {
     mat4 viewFromAnchor; // eye space from the chunk's anchor frame
@@ -27,7 +32,8 @@ layout(std140, binding = 0) uniform Solid {
     vec4 style;          // -, -, -, orthographic (1)
     vec4 depth;          // window depth = x * ndc depth + y; least clip w drawn; unused
     vec4 light;          // the sun in eye space (xyz), Lambert share of the shading
-    vec4 exposure;       // the sun's brightness on the lit solids, -, -, -
+    vec4 exposure;       // the sun's brightness on the lit solids, -, PF9: the framebuffer's y
+                         // up (1), -
 } solid;
 
 out gl_PerVertex { vec4 gl_Position; };
@@ -48,6 +54,8 @@ void fold()
     solidB = vec3(0.0);
     paint = vec4(0.0);
     levels = vec3(0.0);
+    hatchPaint = vec4(0.0);
+    hatchBits = uvec2(0u);
 }
 
 // Device pixels a meter spans at a point of clip w (perspective: w is the distance).
@@ -101,4 +109,6 @@ void main()
     solidB = squash(viewB);
     paint = color;
     levels = fill;
+    hatchPaint = hatchColor;
+    hatchBits = hatch;
 }

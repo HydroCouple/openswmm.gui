@@ -37,6 +37,12 @@ public:
      * @param[in] s Style payload; unsupported/custom styles leave the selection unchanged.
      */
     void setPenStyle(Qt::PenStyle s);
+    /**
+     * @brief PF9 (owner 2026-12-09): append a "Custom" row (Qt::CustomDashLine), for a stroke whose
+     * dash and gap lengths a dash pattern field beside the combo holds. Combos without it are
+     * unchanged.
+     */
+    void addCustomItem();
 
 signals:
     /**

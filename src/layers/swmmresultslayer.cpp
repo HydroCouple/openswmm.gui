@@ -4292,12 +4292,13 @@ void SWMMResultsLayer::populateScene(QGraphicsScene *scene, const MapExtent &can
     using OpenSWMM::Render::LineFeatureSublayerStyle;
     using OpenSWMM::Render::PolygonFeatureSublayerStyle;
 
-    auto makeCosmeticPen = [](const QColor &c, double widthPx, Qt::PenStyle dash) {
+    // PF9: a line row's caps and custom pattern, as the 3D view draws them.
+    auto makeCosmeticPen = [](const QColor &c, double widthPx, Qt::PenStyle dash,
+                              const LineFeatureSublayerStyle &row) {
         QPen p(c);
         p.setCosmetic(true);
         p.setWidthF(widthPx);
-        p.setStyle(dash);
-        OpenSWMM::Render::configureLinkStrokePen(p);
+        OpenSWMM::Render::applyLinkStroke(p, dash, row.capStyle(), row.customDash());
         return p;
     };
 
@@ -4543,7 +4544,7 @@ void SWMMResultsLayer::populateScene(QGraphicsScene *scene, const MapExtent &can
                 for (int p = 1; p < polyMap.size(); ++p)
                     path.lineTo(toScene(polyMap[p].x(), polyMap[p].y()));
                 auto *item = new QGraphicsPathItem(path);
-                item->setPen(makeCosmeticPen(col, lineWidthPx, dash));
+                item->setPen(makeCosmeticPen(col, lineWidthPx, dash, *st));
                 item->setBrush(Qt::NoBrush);
                 scene->addItem(item);
                 tag(item);
@@ -5137,8 +5138,9 @@ void SWMMResultsLayer::restyleScene(QGraphicsScene *scene)
                         QPen pen(col);
                         pen.setCosmetic(true);
                         pen.setWidthF(lineWidthPx);
-                        pen.setStyle(dash);
-                        OpenSWMM::Render::configureLinkStrokePen(pen);
+                        // PF9: the row's caps and custom pattern, as the build path pens it.
+                        OpenSWMM::Render::applyLinkStroke(pen, dash, st->capStyle(),
+                                                          st->customDash());
                         p->setPen(pen);
                     }
                 } else {
