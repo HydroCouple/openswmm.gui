@@ -64,7 +64,9 @@
 #include "render/sublayers/meshbcsublayer.h"
 #include "render/sublayers/meshedgesublayer.h"
 #include "render/sublayers/meshnodesublayer.h"
+#include "render/sublayers/resultscalarsublayer.h"
 #include "render/sublayers/resultvectorsublayer.h"
+#include "render/sublayers/scalarfillsublayer.h"
 #include "render/sublayers/watersurfacesublayer.h"
 #include "render/sublayerstyle.h"
 #include "scene/basemaptilesource.h"
@@ -1005,6 +1007,8 @@ private slots:
     void aTileUnderTheMeshReplacesIt();
     // P5.8c
     void theViewDrivesTheStreaks();
+    // Phase D (owner 2026-12-09, "Paint into drape")
+    void aSmoothFillIsPaintedIntoTheDrape();
     // Phase E (2026-12-09), mesh side: the style matrix of the 2D rows
     void everyMeshRowPropertyReachesThe3DView_data();
     void everyMeshRowPropertyReachesThe3DView();
@@ -2613,6 +2617,63 @@ void TestGlobeMeshView::nothingDrawsWithoutARow()
     QTest::qWait(300);
     map.draw();
     QCOMPARE(drawnVertices(map.resultsRoot), 0);
+}
+
+void TestGlobeMeshView::aSmoothFillIsPaintedIntoTheDrape()
+{
+    // Phase D (owner 2026-12-09, "Paint into drape"): with the mesh painted on the ground, the
+    // depth row's smooth fill (a display 2D draws per pixel) is painted into the drape over the
+    // cells, and the cells carry only the rows under it.
+    Harness h;
+    QVERIFY(h.open());
+    QVERIFY(h.addResults());
+    QVERIFY(h.waitForMesh());
+    OpenSWMM::Render::ResultScalarSublayer *row = h.results->depthResultSublayer();
+    QVERIFY(row && row->fillStyle());
+    row->setVisible(true);
+    row->fillStyle()->setCellFill(true);
+    row->fillStyle()->setSmoothFill(true);
+    row->fillStyle()->setFilledContours(false);
+    QVERIFY(h.results->smoothDepthFillSublayer() &&
+            h.results->smoothDepthFillSublayer()->isVisible());
+    QVERIFY(h.showTime(kWetTime));
+    // The deepest cell at the step, from the results (the cells' colors carry only the rows
+    // under the fields).
+    int cell = -1;
+    float deepest = 0.0f;
+    for (int c = 0; c < kCells; ++c) {
+        float depth = 0.0f;
+        if (h.results->source()->readDepthAt(kWetTime, c, depth) && depth > deepest) {
+            deepest = depth;
+            cell = c;
+        }
+    }
+    QVERIFY2(cell >= 0, "no wet cell at the step");
+
+    h.window->terrainDisplay()->setMeshPlacement(MeshPlacement::Draped);
+    QTRY_VERIFY2(h.globe->meshDraped() && h.globe->meshFields(), "no fields while painted");
+    QVERIFY(!h.globe->meshFields()->layers.empty());
+    const quint32 under = h.globe->meshColors()->colors[std::size_t(cell)];
+    QVERIFY2((under >> 24) == 0u, "the cells still carry the depth fill under the field");
+    // The zoom-19 tile over the cell's center: the field paints it.
+    const QPointF center = h.centerOf(cell);
+    double lon = 0.0;
+    double lat = 0.0;
+    QVERIFY(h.globe->frame()->canvasToGeodetic(center.x(), center.y(), lon, lat));
+    const TileBounds b = TilePyramid::bounds(TilePyramid::tileAt(lon, lat, 19));
+    const auto mercator = [](double latDeg) { return std::asinh(std::tan(latDeg * kDegree)); };
+    const QPoint pixel(
+        int((lon - b.west) / (b.east - b.west) * 256.0),
+        int((mercator(b.north) - mercator(lat)) / (mercator(b.north) - mercator(b.south)) * 256.0));
+    // The imagery takes the new drape on its next sync.
+    const auto paintedAlpha = [&] {
+        int alpha = 0;
+        for (const BasemapTileSource::Layer &layer : h.globe->imagery()->layers())
+            if (layer.render && !layer.mask)
+                alpha = std::max(alpha, layer.render(b, 256).pixelColor(pixel).alpha());
+        return alpha;
+    };
+    QTRY_VERIFY2(paintedAlpha() > 0, "the drape does not paint the wet cell's field");
 }
 
 #include "test_globe_mesh_view.moc"

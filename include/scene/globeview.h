@@ -82,6 +82,7 @@ struct MeshArrowsSnapshot;
 struct MeshStreaksSnapshot;
 struct MeshColorsSnapshot;
 struct MeshDrapeGeometry;
+struct MeshFieldsSnapshot;
 struct MeshSelectionSnapshot;
 struct MeshSnapshot;
 struct MeshVerticesSnapshot;
@@ -144,6 +145,12 @@ public:
     [[nodiscard]] std::shared_ptr<const MeshSelectionSnapshot> meshSelection() const
     {
         return m_meshSelection;
+    }
+    /*! \brief Phase D: the displays 2D draws per pixel, painted over the cells while the mesh is
+     *  on the ground; null for none. */
+    [[nodiscard]] std::shared_ptr<const MeshFieldsSnapshot> meshFields() const
+    {
+        return m_meshFields;
     }
     /*! \brief P5.8a: the vertex markers the visible vertex rows draw in view; null for none. */
     [[nodiscard]] std::shared_ptr<const MeshVerticesSnapshot> meshVertices() const
@@ -482,6 +489,7 @@ private:
     QPointer<QObject> m_meshSource; ///< The layer m_meshSnapshot was built from (P5.5).
     std::shared_ptr<const MeshColorsSnapshot> m_meshColors;
     std::shared_ptr<const MeshSelectionSnapshot> m_meshSelection;
+    std::shared_ptr<const MeshFieldsSnapshot> m_meshFields;     ///< Phase D.
     std::shared_ptr<const MeshVerticesSnapshot> m_meshVertices; ///< P5.8a.
     std::shared_ptr<const MeshArrowsSnapshot> m_meshArrows;     ///< P5.8b.
     std::shared_ptr<const MeshStreaksSnapshot> m_meshStreaks;   ///< P5.8c.

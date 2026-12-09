@@ -583,6 +583,7 @@ void GlobeView::rebuildMesh()
             m_meshDrapeGeometry.reset();
             m_meshDrape.reset();
             m_meshColors.reset();
+            m_meshFields.reset();
             m_meshSelection.reset();
             m_meshVertices.reset();
             m_meshArrows.reset();
@@ -656,10 +657,14 @@ void GlobeView::rebuildMesh()
         m_meshOverlaysDirty = true;
     if (m_meshColorsDirty) {
         const bool covered = m_meshColors && m_meshColors->coversTerrain;
-        // C6b: with the snapshot, the colors carry the edge row's per-edge strokes.
+        // C6b: with the snapshot, the colors carry the edge row's per-edge strokes. Phase D
+        // (owner 2026-12-09, "Paint into drape"): on the ground, the displays 2D draws per pixel
+        // are painted over the cells, which carry only the rows under them.
         m_meshColors = !m_meshSnapshot ? nullptr
-                       : results ? buildMeshColors(*results, meshLayer2D(), m_meshSnapshot.get())
-                                 : buildMeshColors(*mesh, m_meshSnapshot.get());
+                       : results
+                           ? buildMeshColors(*results, meshLayer2D(), m_meshSnapshot.get(), painted)
+                           : buildMeshColors(*mesh, m_meshSnapshot.get());
+        m_meshFields = painted && m_meshSnapshot && results ? buildMeshFields(*results) : nullptr;
         m_meshColorsDirty = false;
         drapeStale = true; // a step, a style
         m_item->setMeshColors(m_meshColors);
@@ -675,10 +680,10 @@ void GlobeView::rebuildMesh()
         m_item->setMeshSelection(m_meshSelection);
     }
     if (drapeStale) {
-        // The painted state: the colors and the selection.
+        // The painted state: the colors, the selection and the fields.
         std::optional<BasemapTileSource::Layer> drape;
         if (painted) {
-            drape = drapeMesh(m_meshDrapeGeometry, m_meshColors, m_meshSelection);
+            drape = drapeMesh(m_meshDrapeGeometry, m_meshColors, m_meshSelection, m_meshFields);
             if (drape)
                 drape->renderRevision = ++m_drapeClock;
         }
