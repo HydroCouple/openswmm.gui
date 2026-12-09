@@ -728,6 +728,14 @@ jobs:
           if [ -n "$CODESIGN_IDENTITY" ]; then
             EXTRA="-DCODESIGN_IDENTITY=$CODESIGN_IDENTITY"
           fi
+          # Windows packages in C:/p. makensis's File /r fails on paths past
+          # about 260 characters, long-path support or not (NSIS bug #1304).
+          # Under build/windows/_CPack_Packages/win64/NSIS/SWMMVis-<version>-win64/
+          # SWMMVis Automation's Python runtime (jedi's typeshed stubs, debugpy's
+          # vendored pydevd) reaches about 280; under C:/p about 240.
+          if [ "${{ runner.os }}" = "Windows" ]; then
+            EXTRA="$EXTRA -DCPACK_PACKAGE_DIRECTORY=C:/p"
+          fi
           # TEMPORARY (2026-08-21): tests OFF to get the package build green on
           # all four platforms quickly — skips compiling ~130 test targets and
           # the ctest run below is gated off in lockstep. Revert BOTH together:
@@ -1385,9 +1393,17 @@ jobs:
           # real packages/ that was never created, set -e failed the leg, and the
           # upload glob packages/*.exe matched nothing. A relative path keeps
           # bash out of it and matches that glob by construction.
+          # Windows packages in C:/p, as the build step's package target does
+          # (CPACK_PACKAGE_DIRECTORY, set at Configure): staged under packages/,
+          # SWMMVis Automation's longest paths pass makensis's limit. The
+          # installer is copied to packages/ below, for the upload glob.
+          OUT=packages
+          if [ "${{ runner.os }}" = "Windows" ]; then
+            OUT=C:/p
+          fi
           attempt() {
             cpack --config build/${{ matrix.build_subdir }}/CPackConfig.cmake \
-                  -B packages
+                  -B "$OUT"
           }
           n=0; max=3
           until attempt; do
@@ -1409,8 +1425,27 @@ jobs:
           # the _CPack_Packages/ staging tree). This is the ground truth for what
           # the upload glob must match — if the installer is missing here, the
           # problem is packaging, not upload.
+          if [ "$OUT" != packages ]; then
+            mkdir -p packages
+            cp "$OUT"/*.exe packages/
+          fi
           echo "=== packages/ contents ==="
           find packages -maxdepth 1 -type f -print
+
+      # makensis writes its reason to NSISOutput.log, and CPack only names the file
+      # ("Problem compressing the directory"). Print it when the build step's
+      # package target or the Package step failed on Windows.
+      - name: Show the NSIS log (Windows, on failure)
+        if: failure() && runner.os == 'Windows'
+        shell: bash
+        run: |
+          for f in C:/p/_CPack_Packages/win64/NSIS/NSISOutput.log \
+                   "build/${{ matrix.build_subdir }}/_CPack_Packages/win64/NSIS/NSISOutput.log"; do
+            if [ -f "$f" ]; then
+              echo "=== $f"
+              tail -n 80 "$f"
+            fi
+          done
 
       # ── Windows Authenticode signing (commented out — configure secrets to enable) ──
       # To enable: set the following repository secrets:
