@@ -138,7 +138,7 @@ public:
         return m_meshColors;
     }
     /*! \brief Mesh drape (owner 2026-12-09): the mesh is painted into the imagery (its cells,
-     *  edges, selection and vertex markers) instead of drawn in 3D. */
+     *  edges and selection) instead of drawn in 3D. */
     [[nodiscard]] bool meshDraped() const { return m_meshDrape.has_value(); }
     /*! \brief P5.3: which of the mesh's cells are highlighted; null without a mesh. */
     [[nodiscard]] std::shared_ptr<const MeshSelectionSnapshot> meshSelection() const

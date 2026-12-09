@@ -607,8 +607,8 @@ void GlobeView::rebuildMesh()
         return;
     }
     // Mesh drape (owner 2026-12-09): on the ground (Draped, or Automatic on a terrain) the cells,
-    // edges, selection and vertex markers are painted into the imagery, never cut by its bumps;
-    // the 3D cells and markers are not drawn. Arrows, streaks and the water stay 3D.
+    // edges and selection are painted into the imagery, never cut by its bumps, and the 3D cells
+    // are not drawn. The vertex markers, arrows, streaks and the water stay 3D.
     const bool painted = m_frame->isGlobe() && m_heightField.meshOnGround();
     bool drapeStale = !painted;
     // The layer's geometry can land after the layer (an async source): the revision tells.
@@ -661,7 +661,7 @@ void GlobeView::rebuildMesh()
                        : results ? buildMeshColors(*results, meshLayer2D(), m_meshSnapshot.get())
                                  : buildMeshColors(*mesh, m_meshSnapshot.get());
         m_meshColorsDirty = false;
-        drapeStale = true; // a step, a style (the vertex rows restyle with the colors)
+        drapeStale = true; // a step, a style
         m_item->setMeshColors(m_meshColors);
         if ((m_meshColors && m_meshColors->coversTerrain) != covered)
             scheduleImagerySync(); // the terrain mask follows what covers it
@@ -675,15 +675,10 @@ void GlobeView::rebuildMesh()
         m_item->setMeshSelection(m_meshSelection);
     }
     if (drapeStale) {
-        // The painted state: the colors, the selection and every shown vertex row's markers
-        // (2D's gate is applied per tile, at the tile's scale, never per view).
+        // The painted state: the colors and the selection.
         std::optional<BasemapTileSource::Layer> drape;
         if (painted) {
-            SWMM2DMeshLayer *meshRows = meshLayer2D();
-            drape = drapeMesh(
-                m_meshDrapeGeometry, m_meshColors, m_meshSelection,
-                meshVertexMarks(results, meshRows, meshRows ? meshMetersPerUnit(*meshRows) : 1.0),
-                *m_frame);
+            drape = drapeMesh(m_meshDrapeGeometry, m_meshColors, m_meshSelection);
             if (drape)
                 drape->renderRevision = ++m_drapeClock;
         }
@@ -695,10 +690,10 @@ void GlobeView::rebuildMesh()
     if (m_meshOverlaysDirty) {
         SWMM2DMeshLayer *meshRows = meshLayer2D();
         const MeshViewSampling sampling = meshSampling();
-        m_meshVertices = painted ? nullptr // painted into the drape
-                                 : buildMeshVertices(results, meshRows,
-                                                     meshRows ? meshMetersPerUnit(*meshRows) : 1.0,
-                                                     sampling, *m_frame, &m_heightField);
+        // On the ground too (owner 2026-12-09: 3D markers standing on the terrain, not painted).
+        m_meshVertices =
+            buildMeshVertices(results, meshRows, meshRows ? meshMetersPerUnit(*meshRows) : 1.0,
+                              sampling, *m_frame, &m_heightField);
         m_meshArrows =
             results ? buildMeshArrows(*results, sampling, *m_frame, &m_heightField) : nullptr;
         m_meshOverlaysDirty = false;

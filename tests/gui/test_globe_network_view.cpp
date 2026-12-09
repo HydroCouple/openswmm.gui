@@ -1970,8 +1970,9 @@ void TestGlobeNetworkView::aMeshBelowTheInvertsSetsTheDatum()
 void TestGlobeNetworkView::aMeshOnTheGroundIsPaintedIntoTheImagery()
 {
     // Mesh drape (owner 2026-12-09): on the ground (Draped, or Automatic on a terrain) the mesh's
-    // cells are painted into the imagery and its vertex markers are not drawn in 3D; At bed
-    // elevations, and Automatic without a terrain, draw the mesh in 3D at its bed.
+    // cells are painted into the imagery and its vertex markers stay 3D (owner 17:30Z: painted
+    // they were specks); At bed elevations, and Automatic without a terrain, draw the mesh in 3D
+    // at its bed.
     Harness h;
     QVERIFY(h.open());
     TerrainDisplayModel *display = h.window->terrainDisplay();
@@ -2006,6 +2007,12 @@ void TestGlobeNetworkView::aMeshOnTheGroundIsPaintedIntoTheImagery()
         return false;
     };
     QVERIFY2(!paintsTheCell(), "the imagery paints the 3D mesh's cell");
+    // Near the quad, so that 2D's on-screen gate shows its vertex markers.
+    Vec3d quad;
+    QVERIFY(frame.canvasToWorld(kFreeX, kFreeY, 3.0, quad));
+    h.globe->camera()->lookAt(quad, 120.0, 0.0, 30.0);
+    QTRY_VERIFY2(h.globe->meshVertices() && h.globe->meshVertices()->count > 0,
+                 "no vertex markers near the quad at its bed");
     // The terrain's mask under the footprint: full under 3D cells that color every cell, never
     // under the painted mesh (it would cut the paint out with the terrain).
     const auto maskOpacity = [&] {
@@ -2021,7 +2028,8 @@ void TestGlobeNetworkView::aMeshOnTheGroundIsPaintedIntoTheImagery()
     display->setMeshPlacement(MeshPlacement::Draped);
     QTRY_VERIFY2(h.globe->meshDraped(), "Draped does not paint the mesh");
     QTRY_VERIFY2(paintsTheCell(), "the imagery does not paint the cell");
-    QVERIFY2(!h.globe->meshVertices(), "the vertex markers are drawn in 3D as well");
+    QTRY_VERIFY2(h.globe->meshVertices() && h.globe->meshVertices()->count > 0,
+                 "the vertex markers are gone while the mesh is painted");
     QVERIFY2(!h.globe->sceneItem()->mesh(), "the cells are drawn in 3D as well");
     QTRY_COMPARE(maskOpacity(), 0.5);
 

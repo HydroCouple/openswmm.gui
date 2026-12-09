@@ -39,7 +39,9 @@
 
 #include <algorithm>
 #include <cmath>
+#include <functional>
 #include <memory>
+#include <vector>
 
 using namespace openswmmvis::scene;
 using Mode = SceneCameraModel::Mode;
@@ -79,13 +81,19 @@ public:
     }
     std::shared_ptr<const TileImage> tileImage(const TileId &tile, bool) override
     {
-        return m_marked.value(tile, m_clear);
+        return m_withheld ? nullptr : m_marked.value(tile, m_clear);
     }
     int maxDataZoom() const override { return m_maxZoom; }
-    quint64 revision() const override { return 1; }
+    quint64 revision() const override { return m_revision; }
+    /*! \brief A new revision, as a drawn layer's next step gives BasemapTileSource. */
+    void setRevision(quint64 revision) { m_revision = revision; }
+    /*! \brief No image is ready (the new revision's are still being composed). */
+    void withhold(bool on) { m_withheld = on; }
 
 private:
     int m_maxZoom;
+    quint64 m_revision = 1;
+    bool m_withheld = false;
     std::shared_ptr<const TileImage> m_clear;
     QHash<TileId, std::shared_ptr<const TileImage>> m_marked;
 };
@@ -117,8 +125,13 @@ Device openDevice()
     return device;
 }
 
-/*! \brief Draws frames until the renderer has no uploads pending; returns the last image. */
-QImage drawOffscreen(QRhi &rhi, GlobeRenderer &renderer, const GlobeRenderer::FrameInput &input)
+/*!
+ * \brief Draws \p rounds rounds of frames on one target, calling \p before(round) first; each
+ *        round draws until the renderer has no uploads pending. Returns each round's last image.
+ */
+std::vector<QImage> drawRounds(QRhi &rhi, GlobeRenderer &renderer,
+                               const GlobeRenderer::FrameInput &input, int rounds,
+                               const std::function<void(int)> &before)
 {
     const QSize size = input.view.viewport;
     std::unique_ptr<QRhiTexture> color(
@@ -144,32 +157,45 @@ QImage drawOffscreen(QRhi &rhi, GlobeRenderer &renderer, const GlobeRenderer::Fr
     if (!target->create())
         return {};
 
-    QImage image;
-    for (int frame = 0; frame < 200; ++frame) {
-        QRhiCommandBuffer *commands = nullptr;
-        if (rhi.beginOffscreenFrame(&commands) != QRhi::FrameOpSuccess)
-            return {};
-        if (!renderer.render(&rhi, commands, target.get(), input)) {
+    std::vector<QImage> images;
+    for (int round = 0; round < rounds; ++round) {
+        if (before)
+            before(round);
+        QImage image;
+        for (int frame = 0; frame < 200; ++frame) {
+            QRhiCommandBuffer *commands = nullptr;
+            if (rhi.beginOffscreenFrame(&commands) != QRhi::FrameOpSuccess)
+                return {};
+            if (!renderer.render(&rhi, commands, target.get(), input)) {
+                rhi.endOffscreenFrame();
+                return {};
+            }
+            QRhiReadbackResult readback;
+            QRhiResourceUpdateBatch *batch = rhi.nextResourceUpdateBatch();
+            batch->readBackTexture(QRhiReadbackDescription(color.get()), &readback);
+            commands->resourceUpdate(batch);
             rhi.endOffscreenFrame();
-            return {};
+            image = QImage(reinterpret_cast<const uchar *>(readback.data.constData()),
+                           readback.pixelSize.width(), readback.pixelSize.height(),
+                           QImage::Format_RGBA8888)
+                        .copy();
+            if (rhi.isYUpInFramebuffer())
+                image = image.flipped(Qt::Vertical);
+            if (!renderer.stats().pending)
+                break;
         }
-        QRhiReadbackResult readback;
-        QRhiResourceUpdateBatch *batch = rhi.nextResourceUpdateBatch();
-        batch->readBackTexture(QRhiReadbackDescription(color.get()), &readback);
-        commands->resourceUpdate(batch);
-        rhi.endOffscreenFrame();
-        image =
-            QImage(reinterpret_cast<const uchar *>(readback.data.constData()),
-                   readback.pixelSize.width(), readback.pixelSize.height(), QImage::Format_RGBA8888)
-                .copy();
-        if (rhi.isYUpInFramebuffer())
-            image = image.flipped(Qt::Vertical);
-        if (!renderer.stats().pending)
-            break;
+        images.push_back(image);
     }
     // The renderer is done with the target: release its pipelines against this descriptor.
     renderer.release();
-    return image;
+    return images;
+}
+
+/*! \brief Draws frames until the renderer has no uploads pending; returns the last image. */
+QImage drawOffscreen(QRhi &rhi, GlobeRenderer &renderer, const GlobeRenderer::FrameInput &input)
+{
+    const std::vector<QImage> images = drawRounds(rhi, renderer, input, 1, {});
+    return images.empty() ? QImage() : images.front();
 }
 
 GlobeRenderer::FrameInput inputFor(const SceneCameraModel &camera)
@@ -235,6 +261,7 @@ private slots:
     void bundledWorldLoads();
     void theSurfaceColorShowsWithoutTheWorld();
     void thePlaneStandsAtTheBaseHeight();
+    void aNewRevisionKeepsTheDrawnImages();
 };
 
 void TestGlobeRenderer::initTestCase()
@@ -644,6 +671,49 @@ void TestGlobeRenderer::thePlaneStandsAtTheBaseHeight()
     QVERIFY2(colorDistance(high.pixel(probe), surface) <= 6,
              qPrintable(QStringLiteral("the plane 600 km up does not reach the probe: %1")
                             .arg(QColor(high.pixel(probe)).name())));
+}
+
+void TestGlobeRenderer::aNewRevisionKeepsTheDrawnImages()
+{
+    // Owner 2026-12-09, "the ground blinks each step": a drawn imagery layer's next step is a new
+    // provider revision. The tiles keep drawing their images until the new ones are ready, never
+    // the bare surface in between, and the new ones then replace them.
+    if (!m_device.rhi)
+        QSKIP("No device with texture arrays.");
+    auto cam = camera(Mode::Plan, -105.0, 39.74, 120000.0, 0.0, 0.0);
+    const TilePyramid::Selection selection =
+        TilePyramid::select(cam->view(), GlobeRenderer::kMaxTileEdgePixels, TilePyramid::kMaxZoom,
+                            GlobeRenderer::kMaxTiles);
+    MarkedTiles provider(TilePyramid::kMaxZoom);
+    for (const TileId &t : selection.tiles)
+        provider.mark(t, QColor(255, 0, 0));
+    GlobeRenderer renderer;
+    renderer.setImageProvider(&provider);
+    int idleUploads = -1;
+    const std::vector<QImage> images =
+        drawRounds(*m_device.rhi, renderer, inputFor(*cam), 4, [&](int round) {
+            if (round == 2) { // after a round with nothing new: its last frame uploaded nothing
+                idleUploads = renderer.stats().uploads;
+                provider.setRevision(2); // the next step: nothing composed yet
+                provider.withhold(true);
+            } else if (round == 3) { // composed
+                for (const TileId &t : selection.tiles)
+                    provider.mark(t, QColor(0, 0, 255));
+                provider.withhold(false);
+            }
+        });
+    QCOMPARE(int(images.size()), 4);
+    for (int i = 0; i < 4; ++i)
+        images[size_t(i)].save(outputDir() + QStringLiteral("/revision-round-%1.png").arg(i));
+    const QPoint center(320, 240);
+    QVERIFY2(isMarked(images[0].pixel(center)), "the first image is not drawn");
+    QCOMPARE(idleUploads, 0);
+    QVERIFY2(isMarked(images[2].pixel(center)),
+             qPrintable(QStringLiteral("while the new revision composes the ground shows %1")
+                            .arg(QColor(images[2].pixel(center)).name())));
+    QVERIFY2(colorDistance(images[3].pixel(center), QColor(0, 0, 255)) <= 30,
+             qPrintable(QStringLiteral("the new image never replaced the old: %1")
+                            .arg(QColor(images[3].pixel(center)).name())));
 }
 
 QTEST_MAIN(TestGlobeRenderer)

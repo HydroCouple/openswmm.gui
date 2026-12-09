@@ -596,14 +596,15 @@ bool GlobeRenderer::render(QRhi *rhi, QRhiCommandBuffer *commands, QRhiRenderTar
         m_heightSlotOfTile.clear();
     }
 
-    if (m_provider && m_provider->revision() != m_providerRevision) {
+    // A new imagery revision (owner 2026-12-09, "the ground blinks each step": a drape's next
+    // step) keeps the slots: each draws its now stale image until the tile's new one is ready and
+    // replaces it in place, instead of the bare surface while the new images are composed.
+    if (m_provider)
         m_providerRevision = m_provider->revision();
-        m_slots.resize(1);
-        m_slotOfTile.clear();
-    }
 
-    // Pass 2 helper: puts a ready image on the GPU, under the frame's budget.
-    const auto upload = [&](const TileId &tile, bool request) -> int {
+    // Pass 2 helper: puts a ready image on the GPU, under the frame's budget; into \p into when
+    // given (a stale slot of the tile), else a new slot.
+    const auto upload = [&](const TileId &tile, bool request, int into = -1) -> int {
         if (!m_provider)
             return -1;
         const auto image = m_provider->tileImage(tile, request);
@@ -613,9 +614,10 @@ bool GlobeRenderer::render(QRhi *rhi, QRhiCommandBuffer *commands, QRhiRenderTar
             m_stats.pending = true; // Ready; the next frame uploads it.
             return -1;
         }
-        const int slot = allocateSlot(tile);
+        const int slot = into >= 0 ? into : allocateSlot(tile);
         if (slot < 0)
             return -1;
+        m_slots[size_t(slot)].revision = m_providerRevision;
         QVarLengthArray<QRhiTextureUploadEntry, 16> entries;
         for (int level = 0; level < int(image->levels.size()); ++level)
             entries.append(QRhiTextureUploadEntry(
@@ -752,6 +754,8 @@ bool GlobeRenderer::render(QRhi *rhi, QRhiCommandBuffer *commands, QRhiRenderTar
                 while (wanted.z > dataZoom)
                     wanted = TilePyramid::parent(wanted);
                 int slot = slotFor(wanted);
+                if (slot >= 0 && m_slots[size_t(slot)].revision != m_providerRevision)
+                    upload(wanted, true, slot); // stale: replaced once the new image is ready
                 if (slot < 0)
                     slot = upload(wanted, true);
                 TileId source = wanted;

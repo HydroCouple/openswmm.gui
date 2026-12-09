@@ -260,6 +260,7 @@ private:
     struct Slot {
         TileId tile;
         quint64 lastFrame = 0;
+        quint64 revision = 0; ///< Imagery: the provider's revision its image came from.
     };
 
     bool ensureResources(QRhiRenderPassDescriptor *descriptor);

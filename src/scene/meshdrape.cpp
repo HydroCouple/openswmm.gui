@@ -10,14 +10,12 @@
 
 #include "scene/meshdrape.h"
 
-#include "render/markershape.h"
 #include "scene/geoframe.h"
 #include "scene/meshpass.h"
 #include "scene/meshsnapshot.h"
 #include "scene/scenemath.h"
 #include "scene/tilepyramid.h"
 
-#include <QBrush>
 #include <QColor>
 #include <QImage>
 #include <QLineF>
@@ -123,15 +121,9 @@ void visitBins(const MeshDrapeGeometry &g, const std::vector<std::vector<int>> &
 class MeshDrape
 {
 public:
-    struct Marks {
-        MeshVertexMarkGroup group;
-        std::vector<QPointF> plane; ///< Per mark; NaN where it cannot be placed.
-    };
-
     std::shared_ptr<const MeshDrapeGeometry> geometry;
     std::shared_ptr<const MeshColorsSnapshot> colors;
     std::shared_ptr<const MeshSelectionSnapshot> selection;
-    std::vector<Marks> marks;
 
     QImage render(const TileBounds &b, int size) const
     {
@@ -231,29 +223,6 @@ public:
                     painter.drawLine(pixel(g.plane[std::size_t(std::get<1>(side))]),
                                      pixel(g.plane[std::size_t(std::get<2>(side))]));
         }
-
-        // Each layer's vertex markers where 2D's gate passes at this tile's scale.
-        const double pixelsPerUnit = scale * g.degreesPerSceneUnit;
-        for (const Marks &group : marks) {
-            if (!meshMarksPass(group.group, pixelsPerUnit))
-                continue;
-            for (std::size_t i = 0; i < group.plane.size(); ++i) {
-                if (!placed(group.plane[i]))
-                    continue;
-                const MeshVertexMark &mark = group.group.marks[i];
-                const QPointF at = pixel(group.plane[i]);
-                const double reach = 0.5 * mark.sizePx + mark.outlineWidthPx;
-                if (at.x() < -reach || at.y() < -reach || at.x() > size + reach ||
-                    at.y() > size + reach)
-                    continue;
-                const QPen pen = mark.outlineWidthPx > 0.0f
-                                     ? QPen(unpack(mark.outline), mark.outlineWidthPx)
-                                     : QPen(Qt::NoPen);
-                OpenSWMM::Render::drawMarkerShape(&painter,
-                                                  OpenSWMM::Render::MarkerShape(mark.shape), at,
-                                                  mark.sizePx, QBrush(unpack(mark.fill)), pen);
-            }
-        }
         painter.end(); // before the image is copied out
         return out;
     }
@@ -340,22 +309,10 @@ std::shared_ptr<const MeshDrapeGeometry> buildMeshDrapeGeometry(const MeshTopolo
     if (triangles.empty())
         return nullptr;
     std::vector<Box> edges;
-    std::vector<double> ratios; // plane degrees per scene unit, per edge
     for (std::size_t e = 0; e < out->edges.size(); ++e) {
         const std::array<int, 2> &ends = out->edges[e];
-        if (!ok(ends[0]) || !ok(ends[1]))
-            continue;
-        edges.push_back(boxOf(*out, int(e), {ends[0], ends[1]}));
-        const double scene = QLineF(topology.scene[ends[0]], topology.scene[ends[1]]).length();
-        const double plane =
-            QLineF(out->plane[std::size_t(ends[0])], out->plane[std::size_t(ends[1])]).length();
-        if (scene > 0.0 && plane > 0.0)
-            ratios.push_back(plane / scene);
-    }
-    if (!ratios.empty()) {
-        const auto middle = ratios.begin() + std::ptrdiff_t(ratios.size() / 2);
-        std::nth_element(ratios.begin(), middle, ratios.end());
-        out->degreesPerSceneUnit = *middle;
+        if (ok(ends[0]) && ok(ends[1]))
+            edges.push_back(boxOf(*out, int(e), {ends[0], ends[1]}));
     }
 
     // The grid: about four triangles a bin, its sides in the plane's proportions.
@@ -373,8 +330,7 @@ std::shared_ptr<const MeshDrapeGeometry> buildMeshDrapeGeometry(const MeshTopolo
 std::optional<BasemapTileSource::Layer>
 drapeMesh(std::shared_ptr<const MeshDrapeGeometry> geometry,
           std::shared_ptr<const MeshColorsSnapshot> colors,
-          std::shared_ptr<const MeshSelectionSnapshot> selection,
-          const std::vector<MeshVertexMarkGroup> &marks, const GeoFrame &frame)
+          std::shared_ptr<const MeshSelectionSnapshot> selection)
 {
     if (!geometry || !colors || colors->cellCount != geometry->cellCount ||
         colors->colors.size() < std::size_t(geometry->cellCount))
@@ -383,20 +339,6 @@ drapeMesh(std::shared_ptr<const MeshDrapeGeometry> geometry,
     drape->geometry = std::move(geometry);
     drape->colors = std::move(colors);
     drape->selection = std::move(selection);
-    for (const MeshVertexMarkGroup &group : marks) {
-        if (group.gated || group.marks.empty())
-            continue;
-        MeshDrape::Marks placedMarks;
-        placedMarks.group = group;
-        placedMarks.plane.reserve(group.marks.size());
-        for (const MeshVertexMark &mark : group.marks) {
-            QPointF p(std::numeric_limits<double>::quiet_NaN(),
-                      std::numeric_limits<double>::quiet_NaN());
-            toPlane(frame, mark.scene, p);
-            placedMarks.plane.push_back(p);
-        }
-        drape->marks.push_back(std::move(placedMarks));
-    }
     BasemapTileSource::Layer out;
     out.render = [drape](const TileBounds &b, int size) { return drape->render(b, size); };
     out.opacity = 1.0; // as the 3D cells: the rows' opacities are in the colors

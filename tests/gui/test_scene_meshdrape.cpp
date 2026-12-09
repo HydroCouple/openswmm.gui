@@ -5,8 +5,8 @@
  * @details   Two 10 m squares side by side, two triangles each, in EPSG:32632. A tile around them
  *            is rendered the way BasemapTileSource composes a drawn layer, and its pixels must show
  *            what the 3D cell pass shows: the cell colors, the edges, the selection's fill and
- *            outline and the vertex markers; edges fade and markers wait for 2D's gate when the
- *            cells shrink; a tile off the mesh is empty. Images go to tests/output/globe3d/
+ *            outline; edges fade when the cells shrink; a tile off the mesh is empty. The vertex
+ *            markers are not painted (they stay 3D). Images go to tests/output/globe3d/
  *            mesh-drape.
  * @author    Caleb Buahin
  * @date      2026
@@ -15,7 +15,6 @@
  */
 
 #include "map/spatialreferencesystem.h"
-#include "render/markershape.h"
 #include "scene/geoframe.h"
 #include "scene/meshdrape.h"
 #include "scene/meshpass.h"
@@ -43,7 +42,6 @@ constexpr double kSide = 10.0;    ///< A cell's side, meters.
 constexpr int kSize = 256;        ///< The tile's edge, pixels.
 
 const QColor kRed(255, 0, 0);
-const QColor kGreen(0, 160, 0);
 
 QString outputDir()
 {
@@ -153,21 +151,6 @@ class TestSceneMeshDrape : public QObject
         selection->selectedCount = 1;
         return selection;
     }
-    /*! \brief One green 12 px circle on the northern shared vertex, gated as 2D's results row. */
-    std::vector<MeshVertexMarkGroup> marks() const
-    {
-        MeshVertexMarkGroup group;
-        MeshVertexMark mark;
-        mark.scene = QPointF(kX0 + kSide, -(kY0 + kSide));
-        mark.fill = pack(kGreen);
-        mark.sizePx = 12.0f;
-        mark.shape = int(OpenSWMM::Render::MarkerShape::Circle);
-        group.marks.push_back(mark);
-        group.sceneBox = QRectF(kX0, -(kY0 + kSide), 2.0 * kSide, kSide);
-        group.triangles = 4;
-        group.minCellAreaPx = 200.0;
-        return {group};
-    }
 
 private slots:
     void initTestCase()
@@ -191,14 +174,6 @@ private slots:
             edges += bin.size();
         QCOMPARE(triangles, std::size_t(4));
         QCOMPARE(edges, std::size_t(7));
-        // A meter in the plane: 1 / (111,319.49 m x cos(latitude)) degrees about the mesh.
-        double lon = 0.0;
-        double lat = 0.0;
-        QVERIFY(m_frame->canvasToGeodetic(kX0 + kSide, kY0 + 0.5 * kSide, lon, lat));
-        const double expected = 1.0 / (GeoFrame::kSemiMajor * kDegree * std::cos(lat * kDegree));
-        QVERIFY2(std::abs(geometry->degreesPerSceneUnit / expected - 1.0) < 0.01,
-                 qPrintable(
-                     QStringLiteral("%1 vs %2").arg(geometry->degreesPerSceneUnit).arg(expected)));
         // Nothing to place, nothing to draw.
         MeshTopology empty;
         QVERIFY(!buildMeshDrapeGeometry(empty, *m_frame));
@@ -208,7 +183,7 @@ private slots:
     {
         const auto geometry = buildMeshDrapeGeometry(twoSquares(), *m_frame);
         QVERIFY(geometry);
-        const auto layer = drapeMesh(geometry, colors(), selection(), marks(), *m_frame);
+        const auto layer = drapeMesh(geometry, colors(), selection());
         QVERIFY(layer && layer->render);
         QCOMPARE(layer->opacity, 1.0);
         // About 0.1 m a pixel: the mesh is 20 x 10 m across the tile's middle.
@@ -237,28 +212,23 @@ private slots:
         // No outline inside cell 1 (its diagonal is shared by its two triangles).
         const QColor diagonal = at(kX0 + 1.5 * kSide, kY0 + 0.5 * kSide);
         QVERIFY2(distance(diagonal, MeshPass::kSelectionFill) <= 4, qPrintable(name(diagonal)));
-        // The marker over everything at its vertex.
-        const QColor marker = at(kX0 + kSide, kY0 + kSide);
-        QVERIFY2(distance(marker, kGreen) <= 2, qPrintable(name(marker)));
         // Off the mesh, inside the tile (1.5 m west, 15 px off the western edge): nothing.
         QVERIFY(image.rect().contains(pixelOf(*m_frame, b, kX0 - 0.15 * kSide, kY0 + 0.5 * kSide)));
         QCOMPARE(at(kX0 - 0.15 * kSide, kY0 + 0.5 * kSide).alpha(), 0);
     }
 
-    void shrinkingCellsLoseTheirEdgesAndMarkers()
+    void shrinkingCellsLoseTheirEdges()
     {
         const auto geometry = buildMeshDrapeGeometry(twoSquares(), *m_frame);
         QVERIFY(geometry);
         auto plain = colors();
-        const auto layer = drapeMesh(geometry, plain, nullptr, marks(), *m_frame);
+        const auto layer = drapeMesh(geometry, plain, nullptr);
         QVERIFY(layer);
-        // About 2.5 m a pixel: a cell is 4 px, its edges under the 6 px fade size half gone, the
-        // markers below 2D's 200 px cell area.
+        // About 2.5 m a pixel: a cell is 4 px, its edges under the 6 px fade size half gone.
         const double half = 320.0 / (GeoFrame::kSemiMajor * kDegree * std::cos(55.0 * kDegree));
         const TileBounds b = squareAround(*m_frame, kX0 + kSide, kY0 + 0.5 * kSide, half);
         const QImage image = layer->render(b, kSize);
         image.save(outputDir() + QStringLiteral("/two-squares-far.png"));
-        int green = 0;
         int black = 0;
         int red = 0;
         for (int y = 0; y < kSize; ++y)
@@ -266,12 +236,10 @@ private slots:
                 const QColor c = image.pixelColor(x, y);
                 if (c.alpha() == 0)
                     continue;
-                green += c.green() > 100 && c.red() < 60 ? 1 : 0;
                 black += c.red() < 40 && c.green() < 40 && c.blue() < 40 && c.alpha() > 200 ? 1 : 0;
                 red += c.red() > 200 && c.green() < 60 ? 1 : 0;
             }
         QVERIFY2(red > 0, "cell 0 is not drawn");
-        QCOMPARE(green, 0);
         QCOMPARE(black, 0);
         // A tile well off the mesh paints nothing.
         const TileBounds away = squareAround(*m_frame, kX0 + 5000.0, kY0, half);
@@ -293,7 +261,7 @@ private slots:
         styled->edgeWidths.assign(geometry->edges.size(), 2.0f);
         styled->edgeColors[0] = pack(QColor(0, 0, 255));
         styled->edgeWidths[0] = 4.0f;
-        const auto layer = drapeMesh(geometry, styled, nullptr, {}, *m_frame);
+        const auto layer = drapeMesh(geometry, styled, nullptr);
         QVERIFY(layer);
         const double half =
             12.8 * 1.0 / (GeoFrame::kSemiMajor * kDegree * std::cos(55.0 * kDegree));
@@ -316,7 +284,7 @@ private slots:
         auto glass = colors();
         glass->colors = {pack(QColor(255, 0, 0, 100)), pack(QColor(255, 0, 0, 100))};
         glass->edgeWidth = 0.0;
-        const auto layer = drapeMesh(geometry, glass, nullptr, {}, *m_frame);
+        const auto layer = drapeMesh(geometry, glass, nullptr);
         QVERIFY(layer);
         const double meter = 1.0 / (GeoFrame::kSemiMajor * kDegree * std::cos(55.0 * kDegree));
         for (const double half : {12.8 * meter, 12800.0 * meter}) { // 0.1 and 100 m a pixel
@@ -342,8 +310,8 @@ private slots:
         auto other = colors();
         other->cellCount = 3;
         other->colors.push_back(0u);
-        QVERIFY(!drapeMesh(geometry, other, nullptr, {}, *m_frame));
-        QVERIFY(!drapeMesh(nullptr, colors(), nullptr, {}, *m_frame));
+        QVERIFY(!drapeMesh(geometry, other, nullptr));
+        QVERIFY(!drapeMesh(nullptr, colors(), nullptr));
     }
 };
 
