@@ -2451,10 +2451,10 @@ bool SWMMVisProjectWindow::saveAs(const QString &newPath, QString *errorOut, boo
     // something edited it, or when it was generated/imported this session —
     // both of which leave hasUnsavedMeshEdits() true.
     QVector<SWMM2DMeshLayer *> inlineNeedsAttrPatch;
-    // Counts alone do not certify that geometry or boundary group labels
-    // reached the engine. Serialize the selected inline layer on EVERY Save,
-    // including clean repeats, because the engine still owns its old XY and
-    // connectivity. Only the engine push retains the clean-layer fast path.
+    // Counts alone do not certify that geometry reached the engine. Serialize
+    // the selected inline layer on EVERY Save, including clean repeats,
+    // because the engine still owns its old XY and connectivity. Only the
+    // engine push retains the clean-layer fast path.
     if (chosenMesh && !chosenMesh->isExternalMesh() && pluginId.isEmpty() &&
         QFileInfo(newPath).suffix().compare(QStringLiteral("inp"), Qt::CaseInsensitive) == 0)
         inlineNeedsAttrPatch.append(chosenMesh);
@@ -2853,8 +2853,8 @@ bool SWMMVisProjectWindow::saveAs(const QString &newPath, QString *errorOut, boo
     }
 
     // Write the inline layer's complete GUI-owned payload, even when the
-    // engine accepted its indexed attributes. Geometry and BC group labels
-    // have no corresponding synchronization setters. Counts must still match:
+    // engine accepted its indexed attributes. Geometry has no corresponding
+    // synchronization setters. Counts must still match:
     // replacement/remapping of other mesh-indexed model data is separate work.
     for (SWMM2DMeshLayer *ml : inlineNeedsAttrPatch) {
         mesh::InpMeshWriter::UnitInfo units;
