@@ -97,7 +97,7 @@ QString writeFixture(const QString &tag)
            ";; HR1 is HOURLY (24 factors over two lines) so the picker's MONTHLY filter has something to drop.\n"
            "EVAP1  MONTHLY  1.0 1.0 1.0 1.0 1.0 1.0 1.0 1.0 1.0 1.0 1.0 1.0\n"
            "HR1    HOURLY   1.0 1.0 1.0 1.0 1.0 1.0 1.0 1.0 1.0 1.0 1.0 1.0\n"
-           "HR1    HOURLY   1.0 1.0 1.0 1.0 1.0 1.0 1.0 1.0 1.0 1.0 1.0 1.0\n"
+           "HR1             1.0 1.0 1.0 1.0 1.0 1.0 1.0 1.0 1.0 1.0 1.0 1.0\n"
            "\n[AQUIFERS]\n"
            ";;Name  Por  WP   FC   Ksat  Kslope  Tslope  ETu   ETs  Seep   Ebot  Egw   Umc   ETupat\n"
            "AQ1     0.5  0.15 0.30 5.0   10.0    15.0    0.35  2.0  0.002  90.0  100.0 0.35  EVAP1\n"
