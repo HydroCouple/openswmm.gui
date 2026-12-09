@@ -16,6 +16,7 @@
 #include "layers/particletracelayer.h"
 #include "layers/swmm2dresultslayer.h"
 #include "map/mapcanvas.h"
+#include "map/mapundostack.h"
 #include "map/openswmmvisscene.h"
 #include "output/particletracejob.h"
 #include "particletrace_fixture.h"
@@ -23,11 +24,17 @@
 #include "project/projectserializer.h"
 #include "swmmvisprojectwindow.h"
 #include "ui/panels/layertreecategories.h"
+#include "ui/panels/layertreepanel.h"
+#include <QApplication>
 #include <QDir>
 #include <QGraphicsItem>
 #include <QImage>
+#include <QMenu>
 #include <QPainter>
+#include <QSortFilterProxyModel>
 #include <QTest>
+#include <QTimer>
+#include <QTreeView>
 #include <cmath>
 
 using namespace openswmmvis::particles;
@@ -139,7 +146,7 @@ private slots:
         QCOMPARE(layer.extent().xMin(), 0.);
         QCOMPARE(layer.extent().xMax(), 200.);
         QCOMPARE(layer.extent().yMax(), 4.);
-        QCOMPARE(layer.sublayers().size(), 1);
+        QCOMPARE(layer.sublayers().size(), 2); // the release geometry, then the particles
         QCOMPARE(layer.particleSublayer()->legendSymbolItems().size(), 1);
         QCOMPARE(layer.sourceDescription(), m_trace);
         QVERIFY(layer.name().contains("pulse"));
@@ -200,7 +207,8 @@ private slots:
         layer->particleStyle()->setSizePx(7);
         QVERIFY(window.hasChanges());
 
-        // Hiding the particles sublayer empties the picture.
+        // With the release geometry hidden, hiding the particles sublayer empties the picture.
+        layer->releaseSublayer()->setVisible(false);
         layer->particleSublayer()->setVisible(false);
         QCOMPARE(paintedPixels(layer, {}), 0);
         layer->particleSublayer()->setVisible(true);
@@ -261,6 +269,167 @@ private slots:
         auto *results = addResultsLayer(window.canvas(), m_results);
         QVERIFY(results);
         QCOMPARE(restored->followedResults(), results);
+    }
+
+    /** The release sources the sidecar records draw beneath the particles as their own tree
+     *  row, which shows and hides them and is saved with the project. */
+    void theReleaseGeometryIsARowUnderTheTrace()
+    {
+        ParticleTraceRequest request;
+        request.resultsPath = m_results;
+        request.schedule.particleCount = 10;
+        ReleaseSource point, segment, polygon, cell;
+        point.points[0] = {3.5, 2.};
+        segment.kind = ReleaseSource::Kind::Segment;
+        segment.points[0] = {20, 1};
+        segment.points[1] = {40, 3};
+        segment.sourceId = 1;
+        polygon.kind = ReleaseSource::Kind::Polygon;
+        polygon.ring = {{100, 1}, {110, 1}, {110, 3}, {100, 3}};
+        polygon.sourceId = 2;
+        cell.kind = ReleaseSource::Kind::Cell;
+        cell.cell = 350; // row 1, column 150: centroid (150.5, 1.5)
+        cell.sourceId = 3;
+        request.sources = {point, segment, polygon, cell};
+        std::atomic_bool cancel{false};
+        const auto reply = runParticleTrace(request, cancel);
+        QVERIFY2(reply.error.isEmpty(), qPrintable(reply.error));
+
+        const QString oswp = QDir(outputDir()).filePath("particle_layer_release.oswp");
+        {
+            std::unique_ptr<OpenSWMMVisWorkspace> workspace(
+                OpenSWMMVisWorkspace::newInstance({}, nullptr));
+            SWMMVisProjectWindow window(workspace.get(), {});
+            auto *canvas = window.canvas();
+            auto *layer = new ParticleTraceLayer(reply.outputPath);
+            canvas->addLayer(layer, false);
+            QVERIFY(addResultsLayer(canvas, m_results)); // the cell outline needs its mesh
+            auto *release = layer->releaseSublayer();
+            QVERIFY(release);
+            QCOMPARE(release->displayName(), QString("Release geometry"));
+            QCOMPARE(layer->sublayers(),
+                     (QList<OpenSWMM::Render::ISublayer *>{release, layer->particleSublayer()}));
+            LayerTreePanel panel(canvas, &window);
+            QVERIFY(panel.model()->indexForSublayer(layer, release).isValid());
+
+            // Model (x, y) lands on pixel (2x, 2(4 - y)) of paintedPixels' image.
+            layer->particleSublayer()->setVisible(false);
+            const QString png = QDir(outputDir()).filePath("release_geometry.png");
+            QVERIFY(paintedPixels(layer, png) > 0);
+            const QImage image(png);
+            const auto inked = [&](double x, double y) {
+                return image.pixel(int(2 * x), int(2 * (4 - y))) != qRgb(255, 255, 255);
+            };
+            QVERIFY(inked(3.5, 2));     // the point's ring
+            QVERIFY(inked(30, 2));      // the segment's middle
+            QVERIFY(inked(105, 2));     // inside the polygon
+            QVERIFY(inked(150.5, 1.5)); // inside the cell
+            QVERIFY(!inked(180, 2));    // nothing released there
+
+            window.setHasChanges(false);
+            release->setVisible(false);
+            QVERIFY(window.hasChanges());
+            QCOMPARE(paintedPixels(layer, {}), 0);
+            layer->particleSublayer()->setVisible(true);
+            QString error;
+            QVERIFY2(ProjectSerializer::saveToFile(oswp, &window, &error), qPrintable(error));
+        }
+        std::unique_ptr<OpenSWMMVisWorkspace> workspace(
+            OpenSWMMVisWorkspace::newInstance({}, nullptr));
+        SWMMVisProjectWindow window(workspace.get(), {});
+        QString error;
+        QStringList warnings;
+        QVERIFY2(ProjectSerializer::applyFromFile(oswp, &window, &error, &warnings),
+                 qPrintable(error));
+        auto *restored = findTrace(window.canvas());
+        QVERIFY(restored);
+        QVERIFY(!restored->releaseSublayer()->isVisible());
+        QVERIFY(restored->particleSublayer()->isVisible());
+    }
+
+    /** Remove Layer on a trace's row or on one of its child rows takes the trace off the map
+     *  and out of the saved project, and Undo puts it back. */
+    void theLayerTreeRemovesATrace()
+    {
+        std::unique_ptr<OpenSWMMVisWorkspace> workspace(
+            OpenSWMMVisWorkspace::newInstance({}, nullptr));
+        SWMMVisProjectWindow window(workspace.get(), {});
+        auto *canvas = window.canvas();
+        auto *results = addResultsLayer(canvas, m_results);
+        QVERIFY(results);
+        QPointer<ParticleTraceLayer> layer(new ParticleTraceLayer(m_trace));
+        canvas->addLayer(layer, false);
+        QCOMPARE(layer->followedResults(), results);
+
+        LayerTreePanel panel(canvas, &window);
+        panel.resize(650, 500);
+        panel.show();
+        auto *view = panel.findChild<QTreeView *>();
+        QVERIFY(view);
+        auto *proxy = qobject_cast<QSortFilterProxyModel *>(view->model());
+        QVERIFY(proxy);
+        // Right-click the row and press Return on an enabled Remove Layer; the menu's
+        // entries when there is none.
+        const auto removeFrom = [&](const QModelIndex &source) -> QString {
+            view->expandAll();
+            const auto index = proxy->mapFromSource(source);
+            if (!index.isValid())
+                return "no row";
+            view->scrollTo(index);
+            QStringList names;
+            bool removed = false;
+            QTimer::singleShot(0, &panel, [&] {
+                auto *menu = qobject_cast<QMenu *>(QApplication::activePopupWidget());
+                if (!menu)
+                    return;
+                QAction *remove = nullptr;
+                for (auto *action : menu->actions()) {
+                    names.append(action->text());
+                    if (action->text() == "Remove Layer" && action->isEnabled())
+                        remove = action;
+                }
+                if (!remove) {
+                    menu->close();
+                    return;
+                }
+                removed = true;
+                menu->setActiveAction(remove);
+                QTest::keyClick(menu, Qt::Key_Return);
+            });
+            QMetaObject::invokeMethod(&panel, "onContextMenuRequested", Qt::DirectConnection,
+                                      Q_ARG(QPoint, view->visualRect(index).center()));
+            return removed ? QString() : names.join(" | ");
+        };
+
+        for (auto *row : layer->sublayers()) {
+            window.setHasChanges(false);
+            const QString missing = removeFrom(panel.model()->indexForSublayer(layer, row));
+            QVERIFY2(missing.isEmpty(), qPrintable(row->displayName() + ": " + missing));
+            QVERIFY(!canvas->layers().contains(layer.data()));
+            QVERIFY(window.hasChanges());
+            canvas->undoStack()->undo();
+            QVERIFY(layer);
+            QVERIFY(canvas->layers().contains(layer.data()));
+        }
+
+        window.setHasChanges(false);
+        const QString missing = removeFrom(panel.model()->indexForLayer(layer));
+        QVERIFY2(missing.isEmpty(), qPrintable(missing));
+        QVERIFY(!canvas->layers().contains(layer.data()));
+        QVERIFY(!panel.model()->indexForLayer(layer).isValid());
+        QVERIFY(window.hasChanges());
+
+        const QString oswp = QDir(outputDir()).filePath("particle_layer_removed.oswp");
+        QString error;
+        QVERIFY2(ProjectSerializer::saveToFile(oswp, &window, &error), qPrintable(error));
+        QFile saved(oswp);
+        QVERIFY(saved.open(QIODevice::ReadOnly));
+        QVERIFY(!saved.readAll().contains("ptrace-1.h5"));
+
+        canvas->undoStack()->undo();
+        QVERIFY(layer);
+        QVERIFY(canvas->layers().contains(layer.data()));
+        QVERIFY(panel.model()->indexForLayer(layer).isValid());
     }
 
     /** A project whose sidecar is gone reports it and keeps loading. */

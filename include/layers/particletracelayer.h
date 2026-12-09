@@ -22,6 +22,7 @@
 #include "render/isublayerhost.h"
 #include "render/sublayerstyle.h"
 #include <QColor>
+#include <QPainterPath>
 #include <QPointer>
 #include <QRectF>
 #include <QVector>
@@ -87,7 +88,7 @@ private:
 
 class ParticleTraceLayer;
 
-/** @brief The layer's one tree row: the particle markers. */
+/** @brief The tree row of the particle markers. */
 class ParticleSublayer final : public OpenSWMM::Render::ISublayer
 {
     Q_OBJECT
@@ -111,6 +112,34 @@ public:
 
 private:
     ParticleTraceLayer *m_owner;
+    bool m_visible = true;
+    qreal m_opacity = 1;
+};
+
+/** @brief The tree row of the release geometry: the points, lines, polygons and cells the
+ *  particles were released from, as recorded in the sidecar. A fixed style; no style bag. */
+class ReleaseSublayer final : public OpenSWMM::Render::ISublayer
+{
+    Q_OBJECT
+public:
+    explicit ReleaseSublayer(QObject *owner) : ISublayer(owner) {}
+    Kind kind() const override { return LineKind; }
+    QString id() const override { return QStringLiteral("release"); }
+    QString displayName() const override;
+    bool isVisible() const override { return m_visible; }
+    void setVisible(bool v) override;
+    qreal opacity() const override { return m_opacity; }
+    void setOpacity(qreal v) override;
+    bool isDynamic() const override { return false; }
+    OpenSWMM::Render::SublayerStyle *style() override { return nullptr; }
+    QList<OpenSWMM::Render::LegendSymbolItem> legendSymbolItems() const override;
+    /** @return Null: the layer paints through a QGraphicsItem. */
+    QSGNode *buildOrUpdateNode(QSGNode *, const OpenSWMM::Render::SublayerContext &) override
+    {
+        return nullptr;
+    }
+
+private:
     bool m_visible = true;
     qreal m_opacity = 1;
 };
@@ -154,12 +183,14 @@ public:
 
     [[nodiscard]] ParticleStyle *particleStyle() const { return m_style; }
     [[nodiscard]] ParticleSublayer *particleSublayer() const { return m_particles; }
+    [[nodiscard]] ReleaseSublayer *releaseSublayer() const { return m_release; }
     /** @return Sublayer visibility, opacity and style, for the project file. */
     [[nodiscard]] QJsonObject savedStyle() const;
     void restoreStyle(const QJsonObject &j);
 
     // ISublayerHost
     QList<OpenSWMM::Render::ISublayer *> sublayers() const override;
+    bool moveSublayer(int from, int to) override;
 
     // OpenSWMMVisLayer
     QString sourceDescription() const override { return m_path; }
@@ -173,7 +204,8 @@ public:
     [[nodiscard]] QRectF sceneBounds() const { return m_sceneBounds; }
     /** @return The loaded frame's particle positions in scene coordinates. */
     [[nodiscard]] const QVector<QPointF> &scenePoints() const { return m_scenePoints; }
-    /** @brief Paint the loaded frame's markers; @p p is the scene painter. */
+    /** @brief Paint the release geometry and the loaded frame's markers in sublayer order;
+     *  @p p is the scene painter. */
     void paint(QPainter *p) const;
 
 signals:
@@ -184,6 +216,10 @@ private:
     [[nodiscard]] double modelUnitsPerStored() const;
     void updateExtent();
     void projectFrame();
+    /** Project the sidecar's release sources to the scene; cells need the followed layer. */
+    void projectRelease();
+    void paintRelease(QPainter *p) const;
+    void paintParticles(QPainter *p) const;
     void resetTransform();
 
     QString m_path, m_error;
@@ -192,11 +228,15 @@ private:
     int m_frameIndex = -1;
     ParticleStyle *m_style;
     ParticleSublayer *m_particles;
+    ReleaseSublayer *m_release;
+    QList<OpenSWMM::Render::ISublayer *> m_order; ///< paint order, bottom first
     QPointer<::SWMM2DResultsLayer> m_results; // `::`: the enumerator shadows the class here
     OGRCoordinateTransformation *m_transform = nullptr;
     bool m_transformValid = true;
     QRectF m_sceneBounds;
     QVector<QPointF> m_scenePoints;
+    QVector<QPointF> m_releasePoints;            ///< scene
+    QPainterPath m_releaseLines, m_releaseAreas; ///< scene
     QGraphicsItem *m_item = nullptr;
 };
 

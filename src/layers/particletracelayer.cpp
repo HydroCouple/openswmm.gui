@@ -20,6 +20,7 @@
 #include <QFileInfo>
 #include <QGraphicsItem>
 #include <QGraphicsScene>
+#include <QJsonArray>
 #include <QJsonObject>
 #include <QPainter>
 #include <QPen>
@@ -188,18 +189,52 @@ QList<LegendSymbolItem> ParticleSublayer::legendSymbolItems() const
 }
 
 // ---------------------------------------------------------------------------
+// ReleaseSublayer
+// ---------------------------------------------------------------------------
+
+QString ReleaseSublayer::displayName() const
+{
+    return tr("Release geometry");
+}
+
+void ReleaseSublayer::setVisible(bool v)
+{
+    if (v == m_visible)
+        return;
+    m_visible = v;
+    invalidate();
+}
+
+void ReleaseSublayer::setOpacity(qreal v)
+{
+    v = std::clamp(v, 0., 1.);
+    if (qFuzzyCompare(v, m_opacity))
+        return;
+    m_opacity = v;
+    invalidate();
+}
+
+QList<LegendSymbolItem> ReleaseSublayer::legendSymbolItems() const
+{
+    return {};
+}
+
+// ---------------------------------------------------------------------------
 // ParticleTraceLayer
 // ---------------------------------------------------------------------------
 
 ParticleTraceLayer::ParticleTraceLayer(const QString &tracePath, OpenSWMMVisWorkspace *workspace)
     : OpenSWMMVisLayer(QFileInfo(tracePath).completeBaseName(), workspace), m_path(tracePath),
-      m_style(new ParticleStyle(this)), m_particles(new ParticleSublayer(this))
+      m_style(new ParticleStyle(this)), m_particles(new ParticleSublayer(this)),
+      m_release(new ReleaseSublayer(this)), m_order{m_release, m_particles}
 {
     setLayerType(SWMMParticleTraceLayer);
     connect(m_style, &SublayerStyle::styleChanged, m_particles, &ISublayer::invalidate);
     connect(m_particles, &ISublayer::invalidated, this, &OpenSWMMVisLayer::repaintRequested);
+    connect(m_release, &ISublayer::invalidated, this, &OpenSWMMVisLayer::repaintRequested);
     if (!m_reader.open(tracePath, &m_error))
         return;
+    projectRelease();
     const auto &schedule = m_reader.header().schedule;
     const QString mode = schedule.value("mode").toString();
     setName(tr("Particle trace %1 (%2)")
@@ -264,6 +299,7 @@ void ParticleTraceLayer::followResults(::SWMM2DResultsLayer *results)
         disconnect(m_results, nullptr, this, nullptr);
     m_results = results;
     updateExtent();
+    projectRelease();
     if (!results)
         return;
     connect(results, &::SWMM2DResultsLayer::currentTimeChanged, this,
@@ -271,11 +307,13 @@ void ParticleTraceLayer::followResults(::SWMM2DResultsLayer *results)
     connect(results, &::SWMM2DResultsLayer::sourceChanged, this, [this] {
         updateExtent();
         projectFrame();
+        projectRelease();
         emit repaintRequested();
     });
     connect(results, &QObject::destroyed, this, [this] {
         m_results = nullptr;
         updateExtent();
+        projectRelease();
     });
     if (results->currentTimeIndex() >= 0)
         setResultsFrame(results->currentTimeIndex());
@@ -293,7 +331,16 @@ void ParticleTraceLayer::restoreStyle(const QJsonObject &j)
 
 QList<ISublayer *> ParticleTraceLayer::sublayers() const
 {
-    return {m_particles};
+    return m_order;
+}
+
+bool ParticleTraceLayer::moveSublayer(int from, int to)
+{
+    if (from == to || from < 0 || to < 0 || from >= m_order.size() || to >= m_order.size())
+        return false;
+    m_order.move(from, to);
+    emit repaintRequested();
+    return true;
 }
 
 QVector<QPair<QString, QString>> ParticleTraceLayer::extendedMetadata() const
@@ -371,6 +418,62 @@ void ParticleTraceLayer::projectFrame()
         m_sceneBounds = boundsOf(m_scenePoints).adjusted(-1, -1, 1, 1);
 }
 
+void ParticleTraceLayer::projectRelease()
+{
+    m_releasePoints.clear();
+    m_releaseLines = QPainterPath();
+    m_releaseAreas = QPainterPath();
+    const double s = modelUnitsPerStored();
+    const auto scene = [&](QPointF p) {
+        double x = p.x() * s, y = p.y() * s;
+        if (m_transform)
+            m_transform->Transform(1, &x, &y);
+        return QPointF(x, -y);
+    };
+    QPainterPath cells; // display triangles, merged below so a cell shows no fan diagonals
+    for (const QJsonValue &value : m_reader.header().sources) {
+        const ReleaseSource source = sourceFromJson(value.toObject());
+        switch (source.kind) {
+        case ReleaseSource::Kind::Point:
+            m_releasePoints.append(scene(source.points[0]));
+            break;
+        case ReleaseSource::Kind::Segment:
+            m_releaseLines.moveTo(scene(source.points[0]));
+            m_releaseLines.lineTo(scene(source.points[1]));
+            break;
+        case ReleaseSource::Kind::Triangle:
+            m_releaseAreas.addPolygon(QPolygonF(
+                {scene(source.points[0]), scene(source.points[1]), scene(source.points[2])}));
+            m_releaseAreas.closeSubpath();
+            break;
+        case ReleaseSource::Kind::Polygon: {
+            QPolygonF ring;
+            for (const QPointF &p : source.ring)
+                ring.append(scene(p));
+            m_releaseAreas.addPolygon(ring);
+            m_releaseAreas.closeSubpath();
+            break;
+        }
+        case ReleaseSource::Kind::Cell: {
+            if (!m_results)
+                break;
+            // The results layer's display triangles are already in scene coordinates.
+            const auto &first = m_results->cellTriRange();
+            if (source.cell < 0 || size_t(source.cell) + 1 >= first.size())
+                break;
+            for (int t = first[size_t(source.cell)];
+                 t < first[size_t(source.cell) + 1] && t < m_results->m_sceneTris.size(); ++t) {
+                const auto &tri = m_results->m_sceneTris[t];
+                cells.addPolygon(QPolygonF({tri.a, tri.b, tri.c, tri.a}));
+            }
+            break;
+        }
+        }
+    }
+    if (!cells.isEmpty())
+        m_releaseAreas.addPath(cells.simplified());
+}
+
 void ParticleTraceLayer::populateScene(QGraphicsScene *scene, const MapExtent &,
                                        const SpatialReferenceSystem *canvas)
 {
@@ -399,6 +502,7 @@ void ParticleTraceLayer::populateScene(QGraphicsScene *scene, const MapExtent &,
         m_sceneBounds.adjust(-margin, -margin, margin, margin);
     }
     projectFrame();
+    projectRelease();
     auto *item = new Item(this);
     item->setData(0, QVariant::fromValue(reinterpret_cast<quintptr>(this)));
     item->setZValue(layerZValue());
@@ -413,6 +517,45 @@ void ParticleTraceLayer::depopulateScene(QGraphicsScene *scene)
 }
 
 void ParticleTraceLayer::paint(QPainter *p) const
+{
+    for (const ISublayer *part : m_order)
+        part == m_release ? paintRelease(p) : paintParticles(p);
+}
+
+void ParticleTraceLayer::paintRelease(QPainter *p) const
+{
+    if (!m_release->isVisible() ||
+        (m_releasePoints.isEmpty() && m_releaseLines.isEmpty() && m_releaseAreas.isEmpty()))
+        return;
+    // Dark strokes over a light halo read on the depth colors and on imagery alike; points
+    // are rings, unlike the solid particle markers.
+    const qreal alpha = opacity() * m_release->opacity();
+    QColor ink(0x1b, 0x1f, 0x2a), halo(Qt::white), fill(ink);
+    ink.setAlphaF(.9 * alpha);
+    halo.setAlphaF(.75 * alpha);
+    fill.setAlphaF(.18 * alpha);
+    const auto pen = [](const QColor &color, qreal width) {
+        QPen pen(color, width);
+        pen.setCosmetic(true); // screen-size strokes at every zoom
+        pen.setCapStyle(Qt::RoundCap);
+        pen.setJoinStyle(Qt::RoundJoin);
+        return pen;
+    };
+    p->save();
+    p->setRenderHint(QPainter::Antialiasing, true);
+    p->fillPath(m_releaseAreas, fill);
+    for (const auto &[color, width] : {std::pair{halo, 4.5}, std::pair{ink, 2.}}) {
+        p->strokePath(m_releaseAreas, pen(color, width));
+        p->strokePath(m_releaseLines, pen(color, width));
+    }
+    p->setPen(pen(ink, 11));
+    p->drawPoints(m_releasePoints.constData(), m_releasePoints.size());
+    p->setPen(pen(halo, 6));
+    p->drawPoints(m_releasePoints.constData(), m_releasePoints.size());
+    p->restore();
+}
+
+void ParticleTraceLayer::paintParticles(QPainter *p) const
 {
     if (!m_particles->isVisible() || m_scenePoints.isEmpty())
         return;

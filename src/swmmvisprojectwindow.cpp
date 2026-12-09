@@ -258,7 +258,8 @@ SWMMVisProjectWindow::SWMMVisProjectWindow(OpenSWMMVisWorkspace *workspace, cons
         }
     });
     connect(mCanvas, &MapCanvas::layerRemoved, this, [this](OpenSWMMVisLayer *layer) {
-        if (qobject_cast<OpenSWMMVisAnnotationLayer *>(layer))
+        if (qobject_cast<OpenSWMMVisAnnotationLayer *>(layer) ||
+            qobject_cast<openswmmvis::particles::ParticleTraceLayer *>(layer))
             setHasChanges(true);
         if (auto *rl = qobject_cast<SWMMResultsLayer *>(layer)) {
             mStatsRegistry->unregisterLayer(rl);

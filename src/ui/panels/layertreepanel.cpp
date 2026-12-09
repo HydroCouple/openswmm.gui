@@ -2908,11 +2908,22 @@ void LayerTreePanel::onContextMenuRequested(const QPoint &pos)
         actUp->setEnabled(movable && sibling > 0);
         actDown->setEnabled(movable && sibling < nSiblings - 1);
         actBottom->setEnabled(movable && sibling < nSiblings - 1);
+        // A particle trace's rows are parts of the one trace: removing a row removes the trace.
+        QAction *actRemoveS = nullptr;
+        if (parentLayer && parentLayer->layerType() == OpenSWMMVisLayer::SWMMParticleTraceLayer) {
+            subMenu.addSeparator();
+            actRemoveS = subMenu.addAction(
+                openswmmvis::ui::IconFactory::icon(QStringLiteral("Clear")), tr("Remove Layer"));
+        }
 
         QAction *picked = subMenu.exec(m_treeView->viewport()->mapToGlobal(pos));
         if (!picked)
             return;
-        if (plotObjects && picked->parent() == plotObjects) {
+        if (picked == actRemoveS) {
+            const int row = m_canvas ? m_canvas->layers().indexOf(parentLayer) : -1;
+            if (row >= 0)
+                m_canvas->takeLayer(row); // undoable, as from the layer's own row
+        } else if (plotObjects && picked->parent() == plotObjects) {
             emit plotKindObjectRequested(int(feature->category()), picked->text(), output);
         } else if (picked == actAttrTableS) {
             emit attributeTableRequested(subTable);
