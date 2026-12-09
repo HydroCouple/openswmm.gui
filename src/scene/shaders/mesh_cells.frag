@@ -5,12 +5,15 @@
 // distance to the triangle's edges that are not a quad's diagonal (fading as the cells shrink on
 // the screen), the 2D highlight fill and outline on selected cells, and the R30 sun on the face's
 // normal (from the eye-space position's derivatives) through the tiles' hillshade normalization,
-// so a level face keeps its color.
+// so a level face keeps its color. C6b: when the colors carry per-edge strokes (mesh.edge.w),
+// the nearest edge's own color and width come from the edge textures (2D's slope emphasis, the
+// mesh layer's attribute colors and widths); alpha 0 there draws no edge.
 
 layout(location = 0) in vec3 eyePosition;
 layout(location = 1) in vec3 barycentric;
 layout(location = 2) flat in uint cell;
 layout(location = 3) flat in uint diagonalMask;
+layout(location = 4) flat in uvec3 edgeIds;
 
 layout(location = 0) out vec4 fragColor;
 
@@ -30,6 +33,8 @@ layout(std140, binding = 0) uniform Mesh {
 
 layout(binding = 1) uniform sampler2D cellColors;
 layout(binding = 2) uniform sampler2D cellFlags;
+layout(binding = 3) uniform sampler2D edgeColors; // C6b: one straight RGBA per edge
+layout(binding = 4) uniform sampler2D edgeWidths; // C6b: one width (logical px) per edge
 
 // Straight-alpha compositing of top over under.
 vec4 over(vec4 top, vec4 under)
@@ -73,9 +78,22 @@ void main()
                 max((1.0 - s) + s * max(dot(mesh.up.xyz, mesh.light.xyz), 0.0), 1e-3);
     color.rgb *= lit * mesh.exposure.x; // R38: the sun's brightness
 
-    if (edges) {
-        float edgeMix = (1.0 - smoothstep(mesh.edge.x - 0.5, mesh.edge.x + 0.5, nearest)) * fade;
-        color = over(vec4(mesh.edgeColor.rgb, mesh.edgeColor.a * edgeMix), color);
+    // C6b: the nearest edge's own stroke when the colors carry one per edge.
+    vec4 edgeColor = mesh.edgeColor;
+    float edgeHalf = mesh.edge.x;
+    if (edges && mesh.edge.w > 0.5) {
+        uint id = distance.x <= distance.y && distance.x <= distance.z
+                      ? edgeIds.x
+                      : (distance.y <= distance.z ? edgeIds.y : edgeIds.z);
+        if (id != 0xffffffffu) {
+            ivec2 at = ivec2(int(id % 2048u), int(id / 2048u));
+            edgeColor = texelFetch(edgeColors, at, 0);
+            edgeHalf = 0.5 * texelFetch(edgeWidths, at, 0).r * mesh.viewport.z;
+        }
+    }
+    if (edges && edgeColor.a > 0.0 && edgeHalf > 0.0) {
+        float edgeMix = (1.0 - smoothstep(edgeHalf - 0.5, edgeHalf + 0.5, nearest)) * fade;
+        color = over(vec4(edgeColor.rgb, edgeColor.a * edgeMix), color);
     }
     if (selected) {
         color = over(mesh.selectionFill, color);

@@ -29,6 +29,7 @@
 #include "render/sublayers/resultscalarsublayer.h"
 #include "render/sublayers/resultvectorsublayer.h"
 #include "render/sublayers/scalarfillsublayer.h"
+#include "render/sublayers/velocityvectorsublayer.h"
 #include "render/sublayers/watersurfacesublayer.h"
 #include "scene/geoframe.h"
 #include "scene/heightfield.h"
@@ -197,9 +198,39 @@ bool placeAtBed(const QPointF &scene, double z, const GeoFrame &frame, const Hei
            placeAt(scene, meshDisplayedHeight(scene, z, frame, relief), frame, world);
 }
 
-/*! \brief Appends one triangle of \p cell to \p chunk, its corners \p a, \p b, \p c. */
+/*! \brief C6b: a triangle without edges in the table: a skirt wall. */
+constexpr std::array<quint32, 3> kNoEdges{kNoMeshEdge, kNoMeshEdge, kNoMeshEdge};
+
+/*!
+ * \struct EdgeTable
+ * \brief C6b: the mesh's unique edges by their vertex pair, each at the index 2D's wireframe
+ *        gives it (SWMM2DMeshLayer's and SWMM2DResultsLayer's m_sceneEdges: every cell's
+ *        polygon edges in cell order, the first writer keeping a shared edge), so the mesh
+ *        layer's edge attribute values, parallel to its wireframe, read by the same index.
+ */
+struct EdgeTable {
+    std::unordered_map<quint64, quint32> index; ///< edgeKey(a, b) to the edge's index.
+
+    /*! \brief Files the edge \p a to \p b when new (2D's pushEdge: never a == b). */
+    void add(int a, int b)
+    {
+        if (a != b)
+            index.try_emplace(edgeKey(a, b), quint32(index.size()));
+    }
+    /*! \brief The index of the edge \p a to \p b; kNoMeshEdge when the table has none. */
+    [[nodiscard]] quint32 find(int a, int b) const
+    {
+        const auto it = index.find(edgeKey(a, b));
+        return it == index.end() ? kNoMeshEdge : it->second;
+    }
+};
+
+/*!
+ * \brief Appends one triangle of \p cell to \p chunk, its corners \p a, \p b, \p c.
+ * \param edges The triangle's edges in the edge table, edges[k] opposite corner k (C6b).
+ */
 void appendTriangle(MeshChunk &chunk, const Vec3d &a, const Vec3d &b, const Vec3d &c, quint32 cell,
-                    quint32 diagonalMask)
+                    quint32 diagonalMask, const std::array<quint32, 3> &edges)
 {
     quint32 k = 0;
     for (const Vec3d *p : {&a, &b, &c}) {
@@ -209,6 +240,7 @@ void appendTriangle(MeshChunk &chunk, const Vec3d &a, const Vec3d &b, const Vec3
         vertex.position[1] = float(offset.y);
         vertex.position[2] = float(offset.z);
         vertex.packed = packMeshVertex(cell, k++, diagonalMask);
+        std::copy(edges.begin(), edges.end(), vertex.edges);
         chunk.vertices.push_back(vertex);
     }
 }
@@ -221,12 +253,14 @@ void appendTriangle(MeshChunk &chunk, const Vec3d &a, const Vec3d &b, const Vec3
  * \param fan The display triangles, three vertex indices each.
  * \param triCell Each display triangle's cell.
  * \param cellTri0 Each cell's first display triangle, cellCount + 1 offsets.
+ * \param edges The layer's edges in its wireframe order (C6b): the vertices carry their
+ *        triangle's indices in it, the snapshot each edge's relative slope.
  */
 std::shared_ptr<const MeshSnapshot>
 buildFromFan(const QVector<QPointF> &scene, const std::vector<double> &bed,
              const std::vector<std::array<int, 3>> &fan, const std::vector<int> &triCell,
              const std::vector<int> &cellTri0, int cellCount, quint64 geomRevision,
-             const GeoFrame &frame, const HeightField *relief)
+             const GeoFrame &frame, const HeightField *relief, const EdgeTable &edges)
 {
     const int vertexCount = scene.size();
     if (vertexCount == 0 || fan.empty() || bed.size() != std::size_t(vertexCount) ||
@@ -289,17 +323,43 @@ buildFromFan(const QVector<QPointF> &scene, const std::vector<double> &bed,
     out->geomRevision = geomRevision;
     out->meanHeight = placed > 0 ? heightSum / placed : 0.0;
 
+    // C6b: each edge's slope (its bed difference over its length in the canvas CRS, as 2D's
+    // wireframe takes it) as a share of the steepest edge's; 0 everywhere on a level mesh.
+    out->edgeSlopes.assign(edges.index.size(), 0.0f);
+    float steepest = 0.0f;
+    for (const auto &[key, id] : edges.index) {
+        const int a = int(key >> 32);
+        const int b = int(key & 0xffffffffu);
+        if (a < 0 || a >= vertexCount || b < 0 || b >= vertexCount)
+            continue;
+        const double dx = scene[a].x() - scene[b].x();
+        const double dy = scene[a].y() - scene[b].y();
+        const double length = std::sqrt(dx * dx + dy * dy);
+        const double dz = std::abs(bed[std::size_t(a)] - bed[std::size_t(b)]);
+        const float slope = length > 1e-9 && std::isfinite(dz) ? float(dz / length) : 0.0f;
+        out->edgeSlopes[id] = slope;
+        steepest = std::max(steepest, slope);
+    }
+    if (steepest > 0.0f)
+        for (float &slope : out->edgeSlopes)
+            slope /= steepest;
+
     // Triangles filed by the anchor cell of their first vertex; a full chunk is followed by
-    // another with the same anchor.
+    // another with the same anchor. Each carries its edges' indices, none for a diagonal.
     const double span = anchorSpan(frame);
     std::map<std::array<long long, 3>, std::size_t> openChunk;
     for (std::size_t t = 0; t < fan.size(); ++t) {
         if (!triangleOk[t])
             continue;
         const auto &tri = fan[t];
+        std::array<quint32, 3> edgeIds = kNoEdges;
+        for (int k = 0; k < 3; ++k)
+            if ((diagonalMask[t] & (1u << k)) == 0)
+                edgeIds[std::size_t(k)] =
+                    edges.find(tri[std::size_t((k + 1) % 3)], tri[std::size_t((k + 2) % 3)]);
         MeshChunk &chunk = chunkFor(out->chunks, openChunk, world[std::size_t(tri[0])], span);
         appendTriangle(chunk, world[std::size_t(tri[0])], world[std::size_t(tri[1])],
-                       world[std::size_t(tri[2])], quint32(triCell[t]), diagonalMask[t]);
+                       world[std::size_t(tri[2])], quint32(triCell[t]), diagonalMask[t], edgeIds);
     }
 
     // P5.3 (R1): the boundary, and the skirt from it to the base height. A skirt wall carries the
@@ -327,8 +387,8 @@ buildFromFan(const QVector<QPointF> &scene, const std::vector<double> &bed,
             const Vec3d &topB = world[std::size_t(b)];
             const auto cell = quint32(triCell[std::size_t(loop.triangles[i])]);
             MeshChunk &chunk = chunkFor(out->skirt, openSkirtChunk, topA, span);
-            appendTriangle(chunk, topA, topB, baseB, cell, 7u);
-            appendTriangle(chunk, topA, baseB, baseA, cell, 7u);
+            appendTriangle(chunk, topA, topB, baseB, cell, 7u, kNoEdges);
+            appendTriangle(chunk, topA, baseB, baseA, cell, 7u, kNoEdges);
         }
         out->boundaryLoops.push_back(std::move(points));
         out->boundaryLoopsCanvas.push_back(std::move(canvas));
@@ -360,9 +420,22 @@ std::size_t MeshSnapshot::vertexCount() const
 std::shared_ptr<const MeshSnapshot>
 buildMeshSnapshot(const SWMM2DResultsLayer &layer, const GeoFrame &frame, const HeightField *relief)
 {
+    // C6b: the edges as the layer's wireframe files them (its m_sceneEdges walk): each cell's
+    // polygon edges in cell order, the first writer keeping a shared edge.
+    EdgeTable edges;
+    const int vertexCount = layer.m_sceneVerts.size();
+    for (const std::array<int, 4> &cell : layer.cellVertexIndices()) {
+        const int nv = cell[3] >= 0 ? 4 : 3;
+        for (int k = 0; k < nv; ++k) {
+            const int a = cell[std::size_t(k)];
+            const int b = cell[std::size_t((k + 1) % nv)];
+            if (a >= 0 && b >= 0 && a < vertexCount && b < vertexCount)
+                edges.add(a, b);
+        }
+    }
     return buildFromFan(layer.m_sceneVerts, layer.vertexBedElevations(), layer.triVertexIndices(),
                         layer.triCellMap(), layer.cellTriRange(), layer.cellCount(),
-                        layer.geomRevision(), frame, relief);
+                        layer.geomRevision(), frame, relief, edges);
 }
 
 std::shared_ptr<const MeshSnapshot> buildMeshSnapshot(const SWMM2DMeshLayer &layer,
@@ -400,8 +473,27 @@ std::shared_ptr<const MeshSnapshot> buildMeshSnapshot(const SWMM2DMeshLayer &lay
         }
     }
     cellTri0[std::size_t(cellCount)] = int(fan.size());
+    // C6b: the edges as the layer's wireframe files them (buildMeshHeavyGeom's walk over every
+    // cell with its vertices in range): the cell's polygon edges in order, the first writer
+    // keeping a shared edge, so an edge's index reads its attribute values.
+    EdgeTable edges;
+    for (int c = 0; c < cellCount; ++c) {
+        const mesh::MeshTriangle &t = mesh.triangles[c];
+        const int nv = t.vertexCount();
+        bool valid = true;
+        for (int k = 0; k < nv && valid; ++k)
+            valid = t.vertex(k) >= 0 && t.vertex(k) < vertexCount;
+        if (!valid)
+            continue;
+        for (int j = 0; j < nv; ++j) {
+            int a = -1;
+            int b = -1;
+            mesh::edgeEndpoints(t, (j + nv - 1) % nv, a, b);
+            edges.add(a, b);
+        }
+    }
     return buildFromFan(scene, bed, fan, triCell, cellTri0, cellCount, layer.geomRevision(), frame,
-                        relief);
+                        relief, edges);
 }
 
 namespace
@@ -737,14 +829,147 @@ bool edgeStyleOf(const OpenSWMM::Render::MeshEdgeSublayer *row, double &width, Q
     return true;
 }
 
-/*! \brief The topmost edge row of \p layer that draws edges into \p out; false for none. */
-bool meshLayerEdges(const SWMM2DMeshLayer &layer, MeshColorsSnapshot &out)
+/*! \brief The topmost edge row of \p layer that draws edges, into \p out; null for none. */
+const OpenSWMM::Render::MeshEdgeSublayer *meshLayerEdges(const SWMM2DMeshLayer &layer,
+                                                         MeshColorsSnapshot &out)
 {
     const QList<OpenSWMM::Render::MeshEdgeSublayer *> rows = layer.edgeRows();
     for (auto it = rows.crbegin(); it != rows.crend(); ++it)
         if (edgeStyleOf(*it, out.edgeWidth, out.edgeColor))
-            return true;
-    return false;
+            return *it;
+    return nullptr;
+}
+
+/*!
+ * \brief C6b: the per-edge strokes of \p row over \p geometry's edges, as 2D draws the row
+ *        (SWMM2DResultsQSGRenderer's wireframe, SWMM2DMeshQSGRenderer's edge rows). A row
+ *        colored or sized by an edge attribute (\p mesh given: the layer whose values the keys
+ *        read, parallel to the geometry's edges) takes the scheme's or the palette's color and
+ *        the width from widthMinPx to widthMaxPx along the key's range, the no-data color and
+ *        the base width without a value, nothing (alpha 0) for a hidden category. Otherwise,
+ *        with the slope emphasis on and a sloping mesh, the edges over the slope break (a
+ *        share of the steepest edge) take the wide width and color; the mesh layer's row
+ *        takes its customized scheme's break and end colors. Leaves \p out's arrays empty
+ *        when every edge draws the base stroke.
+ * \param mesh The mesh layer the row's attribute keys read, or null (the results layer's
+ *        row has none; 2D draws it by slope alone).
+ */
+void edgeStrokesOf(const OpenSWMM::Render::MeshEdgeSublayer &row, const MeshSnapshot &geometry,
+                   const SWMM2DMeshLayer *mesh, MeshColorsSnapshot &out)
+{
+    using OpenSWMM::Render::ClassificationScheme;
+    const OpenSWMM::Render::MeshEdgeStyle *style = row.edgeStyle();
+    const std::size_t count = geometry.edgeSlopes.size();
+    if (!style || count == 0)
+        return;
+    const double opacity = std::clamp<double>(row.opacity(), 0.0, 1.0);
+    const auto packAt = [&](const QColor &color) { // straight RGBA8 at the row's opacity
+        QColor rgb = color.toRgb();
+        rgb.setAlpha(int(std::lround(rgb.alpha() * opacity)));
+        return packColor(rgb);
+    };
+    const ClassificationScheme &scheme = style->scheme();
+    const QByteArray colorKey = mesh ? style->colorByAttributeKey() : QByteArray();
+    const QByteArray widthKey = mesh ? style->widthByAttributeKey() : QByteArray();
+    if (!colorKey.isEmpty() || !widthKey.isEmpty()) {
+        // The keyed row (AttributeColorer and AttributeScaler): a key whose values are not the
+        // geometry's edges (another mesh) reads as no values, the base color and width.
+        const auto valuesOf = [&](const QByteArray &key) -> const QVector<float> * {
+            if (key.isEmpty())
+                return nullptr;
+            const QVector<float> &values = mesh->edgeAttributeValues(key);
+            return values.size() == int(count) ? &values : nullptr;
+        };
+        const QVector<float> *colorValues = valuesOf(colorKey);
+        const bool category = colorValues && style->colorsByCategory();
+        double lo = 0.0;
+        double hi = 1.0;
+        bool classified = false;
+        QVector<double> classEdges;
+        if (colorValues) {
+            if (!mesh->edgeAttributeRange(colorKey, &lo, &hi)) {
+                lo = 0.0;
+                hi = 1.0;
+            }
+            if (!(hi > lo))
+                hi = lo + 1.0;
+            classified = !category && scheme.mode() == ClassificationScheme::ClassMode::Classified;
+            if (classified)
+                classEdges = scheme.levelEdges(lo, hi,
+                                               schemeNeedsSamples(scheme)
+                                                   ? mesh->edgeAttributeSamples(colorKey)
+                                                   : QVector<double>{});
+        }
+        const QVector<float> *widthValues = valuesOf(widthKey);
+        double widthLo = 0.0;
+        double widthHi = 1.0;
+        const bool sized = widthValues && mesh->edgeAttributeRange(widthKey, &widthLo, &widthHi);
+        out.edgeColors.assign(count, 0u);
+        out.edgeWidths.assign(count, float(style->lineWidthPx()));
+        for (std::size_t e = 0; e < count; ++e) {
+            QColor color = style->color();
+            if (colorValues) {
+                const float value = (*colorValues)[int(e)];
+                if (!std::isfinite(value)) {
+                    color = style->noDataColor();
+                } else if (category) {
+                    const int c = int(std::lround(value));
+                    if (!style->categoryVisible(c))
+                        continue; // alpha 0: not drawn
+                    color = style->categoryColorForValue(c);
+                } else {
+                    color = classified ? scheme.colorForClassified(double(value), classEdges)
+                                       : scheme.colorForValue(double(value), lo, hi);
+                }
+            }
+            out.edgeColors[e] = packAt(color);
+            if (sized && std::isfinite((*widthValues)[int(e)])) {
+                const double t = widthHi > widthLo
+                                     ? std::clamp((double((*widthValues)[int(e)]) - widthLo) /
+                                                      (widthHi - widthLo),
+                                                  0.0, 1.0)
+                                     : 0.0;
+                out.edgeWidths[e] =
+                    float(style->widthMinPx() + (style->widthMaxPx() - style->widthMinPx()) * t);
+            }
+        }
+        return;
+    }
+    // The slope emphasis: over a share of the steepest edge; a level mesh (no edge slopes) has
+    // none, and the mesh layer's row needs its relief (hasElev) as its 2D renderer does.
+    if (!style->useSlopeDrivenWidth() ||
+        std::none_of(geometry.edgeSlopes.cbegin(), geometry.edgeSlopes.cend(),
+                     [](float s) { return s > 0.0f; }) ||
+        (mesh && !(mesh->zMax() > mesh->zMin())))
+        return;
+    double split = style->slopeBreak();
+    QColor thin = style->color();
+    QColor wide = style->wideColor();
+    if (mesh) {
+        // slopeLookOf: a customized scheme (not the seeded two manual classes) gives the break
+        // (its first interior level over 0 to 1) and its first and last class colors.
+        const bool customized =
+            scheme.mode() == ClassificationScheme::ClassMode::Classified &&
+            (scheme.classCount() != 2 || scheme.method() != OpenSWMM::Render::BinMethod::Manual);
+        if (customized && scheme.classCount() >= 2) {
+            const QVector<double> levels = scheme.levelEdges(0.0, 1.0, {});
+            if (levels.size() >= 3)
+                split = levels[1];
+            thin = scheme.colorForClass(0, scheme.classCount());
+            wide = scheme.colorForClass(scheme.classCount() - 1, scheme.classCount());
+        }
+    }
+    const quint32 thinColor = packAt(thin);
+    const quint32 wideColor = packAt(wide);
+    const float thinWidth = float(std::max(0.1, style->lineWidthPx()));
+    const float wideWidth = float(std::max(0.1, style->wideWidthPx()));
+    out.edgeColors.resize(count);
+    out.edgeWidths.resize(count);
+    for (std::size_t e = 0; e < count; ++e) {
+        const bool steep = geometry.edgeSlopes[e] > float(split);
+        out.edgeColors[e] = steep ? wideColor : thinColor;
+        out.edgeWidths[e] = steep ? wideWidth : thinWidth;
+    }
 }
 
 /*! \brief The mesh layer's cells' corner-mean beds, in its units, and its bed range. */
@@ -817,7 +1042,8 @@ bool paintMeshLayerRows(const SWMM2DMeshLayer &layer, std::vector<quint32> &out)
 
 } // namespace
 
-std::shared_ptr<const MeshColorsSnapshot> buildMeshColors(const SWMM2DMeshLayer &layer)
+std::shared_ptr<const MeshColorsSnapshot> buildMeshColors(const SWMM2DMeshLayer &layer,
+                                                          const MeshSnapshot *geometry)
 {
     const int cellCount = int(layer.mesh().triangles.size());
     if (cellCount <= 0)
@@ -827,7 +1053,8 @@ std::shared_ptr<const MeshColorsSnapshot> buildMeshColors(const SWMM2DMeshLayer 
     out->cellCount = cellCount;
     out->revision = ++g_revision;
     out->coversTerrain = paintMeshLayerRows(layer, out->colors);
-    meshLayerEdges(layer, *out);
+    if (const auto *row = meshLayerEdges(layer, *out); row && geometry)
+        edgeStrokesOf(*row, *geometry, &layer, *out);
     return out;
 }
 
@@ -850,7 +1077,8 @@ std::shared_ptr<const MeshSelectionSnapshot> buildMeshSelection(const SWMM2DMesh
 }
 
 std::shared_ptr<const MeshColorsSnapshot> buildMeshColors(const SWMM2DResultsLayer &layer,
-                                                          const SWMM2DMeshLayer *terrain)
+                                                          const SWMM2DMeshLayer *terrain,
+                                                          const MeshSnapshot *geometry)
 {
     const int cellCount = layer.cellCount();
     if (cellCount <= 0 || !layer.source())
@@ -868,8 +1096,15 @@ std::shared_ptr<const MeshColorsSnapshot> buildMeshColors(const SWMM2DResultsLay
                               int(terrain->mesh().triangles.size()) == cellCount;
     if (terrainShown)
         out->coversTerrain = paintMeshLayerRows(*terrain, out->colors);
-    if (!edgeStyleOf(layer.meshEdgeSublayer(), out->edgeWidth, out->edgeColor) && terrainShown)
-        meshLayerEdges(*terrain, *out);
+    // C6b: the drawing row's per-edge strokes over the layer's geometry; the terrain's row
+    // reads its attribute values by that geometry's edge order (its cells are the layer's).
+    if (edgeStyleOf(layer.meshEdgeSublayer(), out->edgeWidth, out->edgeColor)) {
+        if (geometry)
+            edgeStrokesOf(*layer.meshEdgeSublayer(), *geometry, nullptr, *out);
+    } else if (terrainShown) {
+        if (const auto *row = meshLayerEdges(*terrain, *out); row && geometry)
+            edgeStrokesOf(*row, *geometry, terrain, *out);
+    }
     const OpenSWMM::Render::ResultScalarSublayer *depthRow = layer.depthResultSublayer();
     for (OpenSWMM::Render::ISublayer *base : layer.sublayers()) {
         if (!base || !base->isVisible() || base->opacity() <= 0.0)
@@ -1111,6 +1346,101 @@ quint32 packWithOpacity(const QColor &color, double opacity)
 }
 
 /*! \brief Whether 2D's LOD gate draws a layer's markers: its box over its display triangles. */
+/*!
+ * \struct VertexLook
+ * \brief C6a (2026-12-09): how the mesh layer's vertex row colors and sizes each marker by its
+ *        attribute keys, as SWMM2DMeshQSGRenderer's AttributeColorer and AttributeScaler do: the
+ *        key's values (parallel to the vertices), its observed range and, for a classified
+ *        scheme, the class edges; without values the style's uniform color and size, which is
+ *        what the results layer's row draws in 2D.
+ */
+struct VertexLook {
+    const QVector<float> *colorValues = nullptr;
+    bool category = false;
+    bool classified = false;
+    double lo = 0.0;
+    double hi = 1.0;
+    QVector<double> classEdges;
+    const QVector<float> *sizeValues = nullptr;
+    bool sized = false;
+    double sizeLo = 0.0;
+    double sizeHi = 1.0;
+};
+
+VertexLook vertexLookOf(const OpenSWMM::Render::MeshNodeStyle &style, const SWMM2DMeshLayer &mesh)
+{
+    VertexLook look;
+    const QByteArray colorKey = style.colorByAttributeKey();
+    if (!colorKey.isEmpty()) {
+        look.colorValues = &mesh.vertexAttributeValues(colorKey);
+        look.category = style.colorsByCategory();
+        double lo = 0.0;
+        double hi = 1.0;
+        if (mesh.vertexAttributeRange(colorKey, &lo, &hi)) {
+            look.lo = lo;
+            look.hi = hi;
+        }
+        if (!(look.hi > look.lo))
+            look.hi = look.lo + 1.0;
+        const OpenSWMM::Render::ClassificationScheme &scheme = style.scheme();
+        look.classified =
+            !look.category &&
+            scheme.mode() == OpenSWMM::Render::ClassificationScheme::ClassMode::Classified;
+        if (look.classified)
+            look.classEdges =
+                scheme.levelEdges(look.lo, look.hi,
+                                  schemeNeedsSamples(scheme) ? mesh.vertexAttributeSamples(colorKey)
+                                                             : QVector<double>{});
+    }
+    const QByteArray sizeKey = style.sizeByAttributeKey();
+    if (!sizeKey.isEmpty()) {
+        look.sizeValues = &mesh.vertexAttributeValues(sizeKey);
+        look.sized = mesh.vertexAttributeRange(sizeKey, &look.sizeLo, &look.sizeHi);
+    }
+    return look;
+}
+
+/*! \brief The fill of vertex \p v's marker under \p look, else the style's color; false for a
+ *         hidden category (2D draws none). */
+bool vertexFill(const OpenSWMM::Render::MeshNodeStyle &style, const VertexLook &look, int v,
+                QColor &fill)
+{
+    fill = style.color();
+    if (!look.colorValues)
+        return true;
+    const float value = v < look.colorValues->size() ? (*look.colorValues)[v]
+                                                     : std::numeric_limits<float>::quiet_NaN();
+    if (!std::isfinite(value)) {
+        fill = style.noDataColor();
+        return true;
+    }
+    if (look.category) {
+        const int c = int(std::lround(value));
+        if (!style.categoryVisible(c))
+            return false;
+        fill = style.categoryColorForValue(c);
+        return true;
+    }
+    fill = look.classified ? style.scheme().colorForClassified(double(value), look.classEdges)
+                           : style.scheme().colorForValue(double(value), look.lo, look.hi);
+    return true;
+}
+
+/*! \brief The size in px of vertex \p v's marker under \p look: linear from sizeMinPx at the key's
+ *         minimum to sizeMaxPx at its maximum; the style's size without a value. */
+double vertexSizePx(const OpenSWMM::Render::MeshNodeStyle &style, const VertexLook &look, int v)
+{
+    if (!look.sized || !look.sizeValues || v < 0 || v >= look.sizeValues->size() ||
+        !std::isfinite((*look.sizeValues)[v]))
+        return style.markerSizePx();
+    const double t = look.sizeHi > look.sizeLo
+                         ? std::clamp((double((*look.sizeValues)[v]) - look.sizeLo) /
+                                          (look.sizeHi - look.sizeLo),
+                                      0.0, 1.0)
+                         : 0.0;
+    return style.sizeMinPx() + (style.sizeMaxPx() - style.sizeMinPx()) * t;
+}
+
 bool markersPass(const QRectF &box, std::size_t triangles, double pixelsPerUnit,
                  double minCellAreaPx)
 {
@@ -1147,9 +1477,14 @@ buildMeshVertices(const SWMM2DResultsLayer *results, const SWMM2DMeshLayer *mesh
     out->revision = ++g_revision;
     const double span = anchorSpan(frame);
     std::map<std::array<long long, 3>, std::size_t> chunkOf;
-    const auto add = [&](const QPointF &scene, double z, const MeshNodeSublayer &row) {
+    const auto add = [&](const QPointF &scene, double z, const MeshNodeSublayer &row,
+                         const VertexLook &look, int v) {
         if (!view.footprint.contains(scene))
             return;
+        const OpenSWMM::Render::MeshNodeStyle &style = *row.nodeStyle();
+        QColor fill;
+        if (!vertexFill(style, look, v, fill))
+            return; // C6a: a hidden category is not drawn
         Vec3d world;
         if (!placeAtBed(scene, z, frame, relief, world))
             return;
@@ -1165,14 +1500,13 @@ buildMeshVertices(const SWMM2DResultsLayer *results, const SWMM2DMeshLayer *mesh
             found = chunkOf.emplace(key, out->chunks.size() - 1).first;
         }
         MeshMarkerChunk &chunk = out->chunks[found->second];
-        const OpenSWMM::Render::MeshNodeStyle &style = *row.nodeStyle();
         NetworkMarker marker;
         marker.position[0] = float(world.x - chunk.anchor.x);
         marker.position[1] = float(world.y - chunk.anchor.y);
         marker.position[2] = float(world.z - chunk.anchor.z);
-        marker.fill = packWithOpacity(style.color(), row.opacity());
+        marker.fill = packWithOpacity(fill, row.opacity());
         marker.outline = packWithOpacity(style.outlineColor(), row.opacity());
-        marker.size = float(style.markerSizePx());
+        marker.size = float(vertexSizePx(style, look, v));
         marker.outlineWidth = float(style.outlineWidthPx());
         marker.shape = float(int(style.shape()));
         chunk.markers.push_back(marker);
@@ -1188,9 +1522,10 @@ buildMeshVertices(const SWMM2DResultsLayer *results, const SWMM2DMeshLayer *mesh
             const QVector<QPointF> &scene = results->m_sceneVerts;
             const std::vector<double> &bed = results->vertexBedElevations();
             const int n = std::min(int(scene.size()), int(bed.size()));
+            // The results layer's row is uniform (2D draws it so: it has no mesh attributes).
             for (const MeshNodeSublayer *row : resultRows)
                 for (int v = 0; v < n; ++v)
-                    add(scene[v], bed[std::size_t(v)], *row);
+                    add(scene[v], bed[std::size_t(v)], *row, VertexLook{}, v);
         }
     }
     if (!meshRows.isEmpty()) {
@@ -1200,9 +1535,12 @@ buildMeshVertices(const SWMM2DResultsLayer *results, const SWMM2DMeshLayer *mesh
         } else {
             const auto &vertices = mesh->mesh().vertices;
             const int n = std::min(int(vertices.size()), int(mesh->m_sceneNodes.size()));
-            for (const MeshNodeSublayer *row : meshRows)
+            for (const MeshNodeSublayer *row : meshRows) {
+                // C6a: colored and sized by the row's attribute keys, as 2D draws it.
+                const VertexLook look = vertexLookOf(*row->nodeStyle(), *mesh);
                 for (int v = 0; v < n; ++v)
-                    add(mesh->m_sceneNodes[v].pt, vertices[v].z * meshMetersPerUnit, *row);
+                    add(mesh->m_sceneNodes[v].pt, vertices[v].z * meshMetersPerUnit, *row, look, v);
+            }
         }
     }
     if (out->count > kMaxMeshMarkers) {
@@ -1212,6 +1550,92 @@ buildMeshVertices(const SWMM2DResultsLayer *results, const SWMM2DMeshLayer *mesh
     }
     return out;
 }
+
+namespace
+{
+
+/*! \brief C6d: one row's arrows in scene coordinates, with their shaft's half-width and head's
+ *         length in scene units. */
+struct SceneArrows {
+    std::vector<OpenSWMM::Render::ResultVectorArrow> arrows;
+    double shaftHalf = 0.0;
+    double headScene = 0.0;
+};
+
+/*!
+ * \brief C6d: the Flow Velocity row's glyphs (2D's legacy arrows) as 2D's Pass 4
+ *        (swmm2dresultsqsgrenderer.cpp) draws them: at the points of a grid at the style's
+ *        spacing from the corner of the view's footprint within the mesh, the velocity
+ *        interpolated there; with a 1 px spacing where 2D's level of detail allows its dense
+ *        mode, each display triangle's own at its centroid, none under the style's dry-depth
+ *        cutoff. The tail at the point; the length and color the style's for the speed, the color
+ *        at the row's opacity. The grid coarsens to 2D's glyph cap: the footprint of a tilted 3D
+ *        view can be far wider than a screen.
+ */
+SceneArrows flowVelocityGlyphs(const SWMM2DResultsLayer &results,
+                               const OpenSWMM::Render::VelocityVectorSublayer &row,
+                               const MeshViewSampling &view)
+{
+    const OpenSWMM::Render::VelocityVectorStyle &style = *row.vectorStyle();
+    SceneArrows out;
+    out.shaftHalf = 0.5 * style.shaftWidthPx() / view.pixelsPerUnit;
+    out.headScene = style.headSizePx() / view.pixelsPerUnit;
+    const QRectF box = results.m_sceneBBox;
+    const QRectF seen = view.footprint.intersected(box);
+    if (seen.isEmpty())
+        return out;
+    const double opacity = std::clamp<double>(row.opacity(), 0.0, 1.0);
+    const double skip = std::max(std::max(results.maxVelocity(), 1e-6) * 1e-4, 1e-9);
+    const auto glyph = [&](const QPointF &at, double vx, double vy, double speed) {
+        const double length = style.glyphLengthPxForSpeed(speed) / view.pixelsPerUnit;
+        if (!(speed > 0.0) || !(length > 0.0))
+            return;
+        QColor color = style.colorForSpeed(speed).toRgb();
+        color.setAlpha(int(std::lround(color.alpha() * opacity)));
+        out.arrows.push_back({at, at + QPointF(vx, vy) / speed * length, color});
+    };
+    const int triangles = int(results.m_sceneTris.size());
+    OpenSWMM::Render::Qsg2DLodInputs lod;
+    lod.viewportWidthPx = view.footprint.width() * view.pixelsPerUnit;
+    lod.viewportHeightPx = view.footprint.height() * view.pixelsPerUnit;
+    lod.extentWidth = view.footprint.width();
+    lod.extentHeight = view.footprint.height();
+    lod.cellCount = triangles;
+    lod.meshBBoxArea = box.width() * box.height();
+    lod.visibleFraction =
+        lod.meshBBoxArea > 0.0 ? seen.width() * seen.height() / lod.meshBBoxArea : 1.0;
+    lod.wantVelocity = true;
+    const OpenSWMM::Render::Qsg2DLodDecision decision =
+        OpenSWMM::Render::Qsg2DLodPolicy::decide(lod);
+    if (style.glyphSpacingPx() <= 1.0 && decision.denseVelocityAllowed) {
+        const double dryCut = style.dryDepthCutoff();
+        for (int t = 0; t < triangles; ++t) {
+            const SWMM2DResultsLayer::SceneTri &tri = results.m_sceneTris[t];
+            if (seen.contains(tri.centroid) && results.sceneTriangleDepth(t) >= dryCut &&
+                tri.vmag >= skip)
+                glyph(tri.centroid, tri.vx, tri.vy, tri.vmag);
+        }
+        return out;
+    }
+    double step =
+        (style.glyphSpacingPx() > 1.0 ? style.glyphSpacingPx() : 8.0) / view.pixelsPerUnit;
+    const double points = (seen.width() / step + 1.0) * (seen.height() / step + 1.0);
+    if (decision.maxVelocityGlyphs > 0 && points > double(decision.maxVelocityGlyphs))
+        step *= std::sqrt(points / double(decision.maxVelocityGlyphs));
+    for (double y = seen.top(); y <= seen.bottom(); y += step)
+        for (double x = seen.left(); x <= seen.right(); x += step) {
+            float vx = 0.0f;
+            float vy = 0.0f;
+            if (!results.velocityAtScene(QPointF(x, y), vx, vy))
+                continue;
+            const double speed = std::hypot(double(vx), double(vy));
+            if (speed >= skip)
+                glyph(QPointF(x, y), vx, vy, speed);
+        }
+    return out;
+}
+
+} // namespace
 
 std::shared_ptr<const MeshArrowsSnapshot> buildMeshArrows(const SWMM2DResultsLayer &results,
                                                           const MeshViewSampling &view,
@@ -1226,7 +1650,12 @@ std::shared_ptr<const MeshArrowsSnapshot> buildMeshArrows(const SWMM2DResultsLay
         if (const auto *row = qobject_cast<const ResultVectorSublayer *>(sub);
             row && row->isVisible() && row->opacity() > 0.0 && row->vectorStyle()->arrows())
             rows.append(row);
-    if (rows.isEmpty())
+    // C6d: the Flow Velocity row (2D's legacy arrows), while the layer has a velocity.
+    const OpenSWMM::Render::VelocityVectorSublayer *glyphRow = results.velocityVectorSublayer();
+    if (glyphRow && !(glyphRow->isVisible() && glyphRow->opacity() > 0.0 &&
+                      glyphRow->vectorStyle() && results.hasVelocityData()))
+        glyphRow = nullptr;
+    if (rows.isEmpty() && !glyphRow)
         return nullptr;
 
     // The displayed water level of the cell under a scene point.
@@ -1241,13 +1670,20 @@ std::shared_ptr<const MeshArrowsSnapshot> buildMeshArrows(const SWMM2DResultsLay
     // The corners of an arrow, as 2D's (swmm2dresultsqsgrenderer.cpp) draws it: the shaft's
     // two triangles, then the head, its tip first.
     constexpr std::array<int, kMeshArrowCorners> kCorner = {0, 1, 2, 0, 2, 3, 4, 5, 6};
+    std::vector<SceneArrows> batches;
     for (const ResultVectorSublayer *row : rows) {
         const OpenSWMM::Render::ResultVectorStyle *style = row->vectorStyle();
-        const double shaftHalf = 0.5 * style->shaftWidthPx() / view.pixelsPerUnit;
-        const double headScene = style->headSizePx() / view.pixelsPerUnit;
-        const OpenSWMM::Render::ResultVectorGeometry geometry =
-            results.resultVectorGeometry(row, view.footprint, view.pixelsPerUnit);
-        for (const OpenSWMM::Render::ResultVectorArrow &arrow : geometry.arrows) {
+        batches.push_back(
+            {results.resultVectorGeometry(row, view.footprint, view.pixelsPerUnit).arrows,
+             0.5 * style->shaftWidthPx() / view.pixelsPerUnit,
+             style->headSizePx() / view.pixelsPerUnit});
+    }
+    if (glyphRow)
+        batches.push_back(flowVelocityGlyphs(results, *glyphRow, view));
+    for (const SceneArrows &batch : batches) {
+        const double shaftHalf = batch.shaftHalf;
+        const double headScene = batch.headScene;
+        for (const OpenSWMM::Render::ResultVectorArrow &arrow : batch.arrows) {
             const QPointF axis = arrow.tip - arrow.tail;
             const double length = std::hypot(axis.x(), axis.y());
             double level = 0.0;

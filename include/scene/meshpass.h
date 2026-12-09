@@ -8,7 +8,10 @@
  *            cell, 2,048 wide) and its selection flag from another, so a time step uploads colors
  *            only. Edges come from the corners' barycentric coordinates (a quad's diagonal is no
  *            edge), fade when the cells are small on the screen, and selected cells wear the 2D
- *            renderer's highlight fill and outline. Faces are lit by the R30 sun through the
+ *            renderer's highlight fill and outline. C6b: when the colors carry per-edge strokes
+ *            (2D's slope emphasis, the mesh layer's attribute colors and widths), two more
+ *            textures hold one color and one width per edge, and the nearest edge's own stroke
+ *            draws in place of the uniform one. Faces are lit by the R30 sun through the
  *            tiles' hillshade normalization (level ground keeps its color), off with the hillshade.
  * @author    Caleb Buahin <caleb.buahin@gmail.com>
  * @date      2026
@@ -83,6 +86,8 @@ public:
         bool uploadedGeometry = false;  ///< The mesh's vertex buffer was (re)made this frame.
         bool uploadedColors = false;    ///< The colors texture was written this frame.
         bool uploadedSelection = false; ///< The flags texture was written this frame.
+        bool uploadedEdges = false;     ///< C6b: the edge stroke textures were written.
+        int styledEdges = 0; ///< C6b: edges drawn with their own stroke (0: the uniform one).
     };
 
     MeshPass();
@@ -142,13 +147,18 @@ private:
 
     std::unique_ptr<QRhiBuffer> m_vertices;
     std::unique_ptr<QRhiBuffer> m_uniforms;
-    std::unique_ptr<QRhiTexture> m_colorTexture; ///< RGBA8, kCellTextureWidth wide.
-    std::unique_ptr<QRhiTexture> m_flagTexture;  ///< R8, kCellTextureWidth wide.
+    std::unique_ptr<QRhiTexture> m_colorTexture;     ///< RGBA8, kCellTextureWidth wide.
+    std::unique_ptr<QRhiTexture> m_flagTexture;      ///< R8, kCellTextureWidth wide.
+    std::unique_ptr<QRhiTexture> m_edgeColorTexture; ///< C6b: RGBA8 per edge, 2,048 wide.
+    std::unique_ptr<QRhiTexture> m_edgeWidthTexture; ///< C6b: R32F per edge, 2,048 wide.
     std::unique_ptr<QRhiSampler> m_sampler;
     std::unique_ptr<QRhiShaderResourceBindings> m_bindings;
     std::unique_ptr<QRhiGraphicsPipeline> m_pipeline;
     int m_textureRows = 0;
     int m_textureCells = 0;
+    int m_edgeTextureRows = 0;  ///< C6b: rows of the edge textures.
+    int m_edgeTextureEdges = 0; ///< C6b: the edges they were sized for.
+    bool m_perEdge = false;     ///< C6b: the uploaded colors carry per-edge strokes.
     quint32 m_uniformStride = 0;
     quint32 m_uniformSlots = 0;
     bool m_bindingsChanged = false;

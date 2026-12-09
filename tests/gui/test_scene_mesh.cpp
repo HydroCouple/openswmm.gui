@@ -30,6 +30,11 @@
  *            wide as 2D draws them at that scale, in the row's color and opacity, turning with the
  *            flow at a step; none while the row, its Arrows or the layer is off; drawn by
  *            MeshOverlayPass pointing the way the water runs.
+ *            C6d: the Flow Velocity row's glyphs (2D's legacy arrows) as 2D's Pass 4 draws them:
+ *            on a grid at the row's spacing, each tail at its grid point, the length and color
+ *            the style's for the speed, at the row's opacity; one per display triangle in the
+ *            dense mode, none under the dry-depth cutoff; none while the row is off or the layer
+ *            has no velocity.
  * @author    Caleb Buahin <caleb.buahin@gmail.com>
  * @copyright Copyright (c) 2026 Caleb Buahin. All rights reserved.
  * @license   GPL-3.0-or-later
@@ -48,6 +53,7 @@
 #include "render/sublayers/meshnodesublayer.h"
 #include "render/sublayers/resultvectorsublayer.h"
 #include "render/sublayers/scalarfillsublayer.h"
+#include "render/sublayers/velocityvectorsublayer.h"
 #include "render/sublayers/watersurfacesublayer.h"
 #include "scene/basemaptilesource.h"
 #include "scene/drapelayers.h"
@@ -133,6 +139,25 @@ public:
     {
         m_east = std::move(east);
         m_north = std::move(north);
+    }
+
+    /*! \brief C6d: the velocity frames are also the source's stored face velocities
+     *         (Mesh2_face_vx, Mesh2_face_vy), which the layer's own velocity reads. */
+    void storeVelocity() { m_stored = true; }
+
+    bool hasFaceField(const char *dataset) const override
+    {
+        return m_stored &&
+               (qstrcmp(dataset, "Mesh2_face_vx") == 0 || qstrcmp(dataset, "Mesh2_face_vy") == 0);
+    }
+
+    bool readFaceFieldAt(const char *dataset, int t, std::vector<float> &values) override
+    {
+        const auto &frames = qstrcmp(dataset, "Mesh2_face_vx") == 0 ? m_east : m_north;
+        if (!hasFaceField(dataset) || t < 0 || std::size_t(t) >= frames.size())
+            return false;
+        values = frames[std::size_t(t)];
+        return true;
     }
 
     QVector<openswmmvis::io::Mesh2DResultVariable>
@@ -235,6 +260,7 @@ private:
     std::vector<std::array<int, 4>> m_cells;
     std::vector<std::vector<float>> m_frames;
     std::vector<std::vector<float>> m_east, m_north;
+    bool m_stored = false;
 };
 
 /*!
@@ -783,6 +809,12 @@ private slots:
     void verticesSitAtTheBed();
     void verticesFollowTheirRows();
     void verticesWaitForTheZoom();
+    // C6a (2026-12-09): the mesh layer's vertex row by attribute
+    void verticesTakeTheirRowsAttributes();
+    // C6b (2026-12-09): per-edge widths and colors in the cell pass
+    void edgesIndexTheWireframe();
+    void steepEdgesDrawWide();
+    void edgesTakeTheirRowsAttributes();
     void aVertexMarkerIsDrawn();
     // P5.8b
     void arrowsMatch2D();
@@ -790,6 +822,9 @@ private slots:
     void arrowsFollowTheirRow();
     void arrowsPointWithTheFlow();
     void anArrowIsDrawn();
+    // C6d (2026-12-09): the Flow Velocity row's glyphs (2D's legacy arrows)
+    void flowVelocityGlyphsMatch2D();
+    void flowVelocityGlyphsFollowTheirStyle();
     // Owner 2026-12-08: the mesh on the terrain (option 1)
     void everythingSitsOnTheTerrain();
     void thePickMeetsTheDrapedMesh();
@@ -3410,6 +3445,703 @@ void TestSceneMesh::aStreakIsDrawn()
     QCOMPARE(pass->stats().streakPieces, 0);
     QVERIFY(colorDistance(cleared.pixelColor(byHead), ground.pixelColor(byHead)) <= 2);
     renderer.release();
+}
+
+void TestSceneMesh::verticesTakeTheirRowsAttributes()
+{
+    // C6a (2026-12-09): the mesh layer's vertex row colors and sizes each marker by its attribute
+    // keys as SWMM2DMeshQSGRenderer does: the scheme's color over the key's observed range, the
+    // size linear from sizeMinPx at the minimum to sizeMaxPx at the maximum, the no-data color
+    // (and the style's size) where the key has no value, a hidden category drawn by none. The
+    // results layer's row stays uniform (2D draws it so).
+    SpatialReferenceSystem srs(QStringLiteral("EPSG"), 32632);
+    GeoFrame frame(&srs);
+    std::unique_ptr<FakeSource> source = squaresPlusQuad();
+    SWMM2DMeshLayer meshLayer(meshResultOf(*source));
+    SWMM2DResultsLayer layer;
+    showDepthFill(layer, std::move(source), {std::vector<float>(9, 1.0f)});
+    auto *resultsRow = showVertices(layer);
+    QVERIFY(resultsRow);
+    resultsRow->setVisible(false);
+    auto *row = meshLayer.meshNodeSublayer();
+    QVERIFY(row);
+    row->setVisible(true);
+    row->setOpacity(1.0);
+    OpenSWMM::Render::MeshNodeStyle *style = row->nodeStyle();
+    style->setColor(QColor(30, 30, 200));
+    style->setMarkerSizePx(4.0);
+    style->setSizeMinPx(2.0);
+    style->setSizeMaxPx(10.0);
+    OpenSWMM::Render::ClassificationScheme scheme = style->scheme();
+    scheme.setRampName(QStringLiteral("viridis"));
+    style->setScheme(scheme);
+
+    // By elevation: the bed rises east and north (bedAt), so the colors and sizes spread.
+    const QVector<float> &z = meshLayer.vertexAttributeValues("z");
+    QCOMPARE(z.size(), 11);
+    double lo = 0.0;
+    double hi = 0.0;
+    QVERIFY(meshLayer.vertexAttributeRange("z", &lo, &hi));
+    QVERIFY(hi > lo);
+    style->setColorByAttributeKey("z");
+    style->setSizeByAttributeKey("z");
+    QCOMPARE(style->sizeByAttributeKey(), QByteArray("z"));
+    const auto byZ = buildMeshVertices(nullptr, &meshLayer, 1.0, wholeMesh(layer), frame, nullptr);
+    QVERIFY(byZ);
+    QCOMPARE(byZ->count, 11);
+    // (size, fill) per vertex as 2D computes them, matched as sorted lists (two vertices at one
+    // elevation draw alike).
+    using Drawn = std::pair<double, QRgb>;
+    std::vector<Drawn> expected;
+    for (int v = 0; v < z.size(); ++v) {
+        const double t = (double(z[v]) - lo) / (hi - lo);
+        expected.emplace_back(2.0 + 8.0 * t,
+                              style->scheme().colorForValue(double(z[v]), lo, hi).rgba());
+    }
+    std::vector<Drawn> drawn;
+    for (const auto &[world, marker] : markersOf(*byZ)) {
+        Q_UNUSED(world);
+        drawn.emplace_back(double(marker.size), unpack(marker.fill).rgba());
+    }
+    std::sort(expected.begin(), expected.end());
+    std::sort(drawn.begin(), drawn.end());
+    QCOMPARE(drawn.size(), expected.size());
+    std::set<QRgb> distinct;
+    for (std::size_t i = 0; i < drawn.size(); ++i) {
+        QVERIFY2(
+            qAbs(drawn[i].first - expected[i].first) < 0.01,
+            qPrintable(
+                QStringLiteral("size %1, expected %2").arg(drawn[i].first).arg(expected[i].first)));
+        QVERIFY2(drawn[i].second == expected[i].second,
+                 qPrintable(QStringLiteral("fill %1, expected %2")
+                                .arg(QColor::fromRgba(drawn[i].second).name(QColor::HexArgb),
+                                     QColor::fromRgba(expected[i].second).name(QColor::HexArgb))));
+        distinct.insert(drawn[i].second);
+    }
+    QVERIFY(distinct.size() >= 5);
+
+    // A key without values here (no vertex is coupled): every fill the no-data color, the size
+    // the style's.
+    style->setNoDataColor(QColor(90, 90, 90));
+    style->setColorByAttributeKey("couplingCd");
+    style->setSizeByAttributeKey("couplingCd");
+    const auto noData =
+        buildMeshVertices(nullptr, &meshLayer, 1.0, wholeMesh(layer), frame, nullptr);
+    QVERIFY(noData);
+    QCOMPARE(noData->count, 11);
+    for (const auto &[world, marker] : markersOf(*noData)) {
+        Q_UNUSED(world);
+        QCOMPARE(unpack(marker.fill).rgba(), QColor(90, 90, 90).rgba());
+        QCOMPARE(double(marker.size), 4.0);
+    }
+
+    // A category key (Marker: every vertex carries marker 0 here, one category): the palette's
+    // color; hidden, none is drawn.
+    style->setColorByAttributeKey("Marker");
+    QVERIFY(style->colorsByCategory());
+    const QVector<float> &markers = meshLayer.vertexAttributeValues("Marker");
+    QCOMPARE(markers.size(), 11);
+    QVERIFY(std::isfinite(markers[0]));
+    const int category = int(std::lround(markers[0]));
+    const auto byCategory =
+        buildMeshVertices(nullptr, &meshLayer, 1.0, wholeMesh(layer), frame, nullptr);
+    QVERIFY(byCategory);
+    QCOMPARE(byCategory->count, 11);
+    for (const auto &[world, marker] : markersOf(*byCategory)) {
+        Q_UNUSED(world);
+        QCOMPARE(unpack(marker.fill).rgba(), style->categoryColorForValue(category).rgba());
+    }
+    style->setCategoryHidden(category, true);
+    const auto hidden =
+        buildMeshVertices(nullptr, &meshLayer, 1.0, wholeMesh(layer), frame, nullptr);
+    QVERIFY(hidden);
+    QCOMPARE(hidden->count, 0);
+    style->setCategoryHidden(category, false);
+
+    // The results layer's row ignores the keys (2D draws it uniform): its 11 keep showVertices'
+    // red at 9 px beside the mesh layer's 11 by elevation.
+    style->setColorByAttributeKey("z");
+    resultsRow->setVisible(true);
+    resultsRow->nodeStyle()->setColorByAttributeKey("z");
+    resultsRow->nodeStyle()->setSizeByAttributeKey("z");
+    const auto both = buildMeshVertices(&layer, &meshLayer, 1.0, wholeMesh(layer), frame, nullptr);
+    QVERIFY(both);
+    QCOMPARE(both->count, 22);
+    int uniform = 0;
+    for (const auto &[world, marker] : markersOf(*both)) {
+        Q_UNUSED(world);
+        if (unpack(marker.fill).rgba() == QColor(200, 30, 30).rgba() &&
+            qFuzzyCompare(double(marker.size), 9.0))
+            ++uniform;
+    }
+    QCOMPARE(uniform, 11);
+}
+
+namespace
+{
+
+/*! \brief C6b: the edge index the snapshot gives the edge \p a to \p b (scene vertices), or
+ *         kNoMeshEdge: found through the triangle that holds both as consecutive corners. */
+quint32 edgeIndexOf(const MeshSnapshot &snapshot, const GeoFrame &frame, const QPointF &a,
+                    double bedA, const QPointF &b, double bedB)
+{
+    Vec3d wa;
+    Vec3d wb;
+    if (!frame.canvasToWorld(a.x(), -a.y(), bedA, wa) ||
+        !frame.canvasToWorld(b.x(), -b.y(), bedB, wb))
+        return kNoMeshEdge;
+    const auto same = [](const Vec3d &p, const Vec3d &q) { return (p - q).length() < 1e-2; };
+    for (const MeshChunk &chunk : snapshot.chunks)
+        for (std::size_t i = 0; i + 2 < chunk.vertices.size(); i += 3)
+            for (std::size_t k = 0; k < 3; ++k) {
+                const float *p = chunk.vertices[i + (k + 1) % 3].position;
+                const float *q = chunk.vertices[i + (k + 2) % 3].position;
+                const Vec3d wp = chunk.anchor + Vec3d(p[0], p[1], p[2]);
+                const Vec3d wq = chunk.anchor + Vec3d(q[0], q[1], q[2]);
+                if ((same(wp, wa) && same(wq, wb)) || (same(wp, wb) && same(wq, wa)))
+                    return chunk.vertices[i].edges[k];
+            }
+    return kNoMeshEdge;
+}
+
+/*! \brief C6b: the results layer's edge row shown with a stroke the pixels can tell: 1 px black,
+ *         wide edges 4 px red over the slope break \p slopeBreak. */
+OpenSWMM::Render::MeshEdgeStyle *showEdges(SWMM2DResultsLayer &layer, double slopeBreak)
+{
+    auto *row = layer.meshEdgeSublayer();
+    row->setVisible(true);
+    row->setOpacity(1.0);
+    auto *style = row->edgeStyle();
+    style->setColor(QColor(0, 0, 0, 220));
+    style->setLineWidthPx(1.0);
+    style->setUseSlopeDrivenWidth(true);
+    style->setSlopeBreak(slopeBreak);
+    style->setWideWidthPx(4.0);
+    style->setWideColor(QColor(220, 30, 30));
+    return style;
+}
+
+bool reddish(const QColor &c)
+{
+    return c.red() > 150 && c.green() < 90 && c.blue() < 90;
+}
+
+} // namespace
+
+void TestSceneMesh::edgesIndexTheWireframe()
+{
+    // C6b: the snapshot's edge table is the layer's wireframe (m_sceneEdges) in its order, each
+    // edge's slope over the steepest, and every triangle corner names the edge opposite it (none
+    // for a quad's diagonal and the skirt). The bed rises 0.1 m/m east and 0.05 m/m north: the
+    // diagonals are steepest (1.5 m over 14.1 m), the east-west edges 0.943 of it, the
+    // north-south 0.471.
+    SpatialReferenceSystem srs(QStringLiteral("EPSG"), 32632);
+    GeoFrame frame(&srs);
+    std::unique_ptr<FakeSource> source = squaresPlusQuad();
+    SWMM2DMeshLayer meshLayer(meshResultOf(*source));
+    SWMM2DResultsLayer layer;
+    showDepthFill(layer, std::move(source), {std::vector<float>(9, 1.0f)});
+    const auto results = buildMeshSnapshot(layer, frame, nullptr);
+    QVERIFY(results);
+    // 6 east-west, 6 north-south, 4 diagonals, the quad's 3 own edges.
+    QCOMPARE(results->edgeSlopes.size(), std::size_t(19));
+    QCOMPARE(layer.m_sceneEdges.size(), 19);
+    QVERIFY(layer.m_maxEdgeSlope > 0.0f);
+    for (int e = 0; e < 19; ++e)
+        QVERIFY2(qAbs(results->edgeSlopes[std::size_t(e)] -
+                      layer.m_sceneEdges[e].slope / layer.m_maxEdgeSlope) < 1e-4,
+                 qPrintable(QStringLiteral("edge %1: %2, 2D %3")
+                                .arg(e)
+                                .arg(results->edgeSlopes[std::size_t(e)])
+                                .arg(layer.m_sceneEdges[e].slope / layer.m_maxEdgeSlope)));
+    // Cell 0 is {0, 1, 4}: its edges file first as (0, 1) east-west, (1, 4) north-south, (4, 0)
+    // the diagonal; corner k names the edge opposite it.
+    const double steepest = 1.5 / std::hypot(10.0, 10.0); // the diagonal's slope
+    QVERIFY(qAbs(results->edgeSlopes[0] - 0.1 / steepest) < 1e-4);
+    QVERIFY(qAbs(results->edgeSlopes[1] - 0.05 / steepest) < 1e-4);
+    QCOMPARE(results->edgeSlopes[2], 1.0f);
+    const MeshVertex &first = results->chunks.front().vertices.front();
+    QCOMPARE(first.edges[0], 1u);
+    QCOMPARE(first.edges[1], 2u);
+    QCOMPARE(first.edges[2], 0u);
+    for (const MeshVertex &v : results->chunks.front().vertices) {
+        const quint32 mask = meshDiagonalMaskOf(v.packed);
+        for (quint32 k = 0; k < 3; ++k)
+            QCOMPARE(v.edges[k] == kNoMeshEdge, (mask & (1u << k)) != 0u);
+    }
+    for (const MeshChunk &chunk : results->skirt)
+        for (const MeshVertex &v : chunk.vertices)
+            for (quint32 id : v.edges)
+                QCOMPARE(id, kNoMeshEdge);
+    // The same mesh as a 2D mesh layer: its own wireframe order and slopes.
+    const auto mesh = buildMeshSnapshot(meshLayer, frame, nullptr, 1.0);
+    QVERIFY(mesh);
+    QCOMPARE(mesh->edgeSlopes.size(), std::size_t(19));
+    QCOMPARE(meshLayer.m_sceneEdges.size(), 19);
+    QVERIFY(meshLayer.maxSlope() > 0.0);
+    for (int e = 0; e < 19; ++e)
+        QVERIFY2(qAbs(double(mesh->edgeSlopes[std::size_t(e)]) -
+                      double(meshLayer.m_sceneEdges[e].slope) / meshLayer.maxSlope()) < 1e-4,
+                 qPrintable(QStringLiteral("mesh edge %1").arg(e)));
+    // An edge's index reads its attribute: the length of every edge of the table.
+    const QVector<float> &lengths = meshLayer.edgeAttributeValues("Length");
+    QCOMPARE(lengths.size(), 19);
+    const mesh::MeshResult &result = meshLayer.mesh();
+    QCOMPARE(mesh->vertexCount(), std::size_t(30)); // 8 triangles and the quad's 2, 3 corners each
+    for (int e = 0; e < 19; ++e) {
+        const QLineF &line = meshLayer.m_sceneEdges[e].line;
+        // The scene edge's ends as mesh vertices (the layer's scene points, one per vertex).
+        int a = -1;
+        int b = -1;
+        for (int v = 0; v < meshLayer.m_sceneNodes.size(); ++v) {
+            if (meshLayer.m_sceneNodes[v].pt == line.p1())
+                a = v;
+            if (meshLayer.m_sceneNodes[v].pt == line.p2())
+                b = v;
+        }
+        QVERIFY(a >= 0 && b >= 0);
+        const quint32 id =
+            edgeIndexOf(*mesh, frame, meshLayer.m_sceneNodes[a].pt, result.vertices[a].z,
+                        meshLayer.m_sceneNodes[b].pt, result.vertices[b].z);
+        QVERIFY2(id == quint32(e),
+                 qPrintable(QStringLiteral("edge %1 filed as %2").arg(e).arg(id)));
+        QVERIFY(qAbs(double(lengths[e]) - line.length()) < 1e-6);
+    }
+}
+
+void TestSceneMesh::steepEdgesDrawWide()
+{
+    // C6b: 2D's slope emphasis in 3D: with the results layer's edge row over the slope break
+    // 0.7, the east-west edges (0.943 of the steepest) and the diagonals (1) draw 4 px red, the
+    // north-south edges (0.471) 1 px black; the colors carry the strokes per edge, the shader
+    // draws the nearest edge's. With the emphasis off every edge draws the base stroke and the
+    // colors carry none. The results' row ignores attribute keys (2D draws it by slope alone).
+    Device device = openDevice();
+    if (!device.rhi)
+        QSKIP("No QRhi device with texture arrays");
+    SpatialReferenceSystem srs(QStringLiteral("EPSG"), 32632);
+    GeoFrame frame(&srs);
+    SWMM2DResultsLayer layer;
+    showDepthFill(layer, squaresPlusQuad(), {std::vector<float>(9, 1.0f)});
+    OpenSWMM::Render::MeshEdgeStyle *style = showEdges(layer, 0.7);
+    const auto snapshot = buildMeshSnapshot(layer, frame, nullptr);
+    QVERIFY(snapshot);
+    auto colors = buildMeshColors(layer, nullptr, snapshot.get());
+    QVERIFY(colors);
+    QCOMPARE(colors->edgeWidth, 1.0);
+    QCOMPARE(colors->edgeColor, QColor(0, 0, 0, 220));
+    QCOMPARE(colors->edgeColors.size(), std::size_t(19));
+    QCOMPARE(colors->edgeWidths.size(), std::size_t(19));
+    int wide = 0;
+    for (std::size_t e = 0; e < 19; ++e) {
+        const bool steep = snapshot->edgeSlopes[e] > 0.7f;
+        wide += steep ? 1 : 0;
+        QCOMPARE(double(colors->edgeWidths[e]), steep ? 4.0 : 1.0);
+        QCOMPARE(unpack(colors->edgeColors[e]).rgba(),
+                 steep ? QColor(220, 30, 30).rgba() : QColor(0, 0, 0, 220).rgba());
+    }
+    QCOMPARE(wide, 12); // 6 east-west edges, 4 diagonals, the quad's 2 east-west edges
+    // Without the colors' geometry, no strokes per edge; the base stroke alone.
+    const auto plain = buildMeshColors(layer);
+    QVERIFY(plain);
+    QVERIFY(plain->edgeColors.empty());
+    QVERIFY(plain->edgeWidths.empty());
+
+    SceneCameraModel camera;
+    lookDown(camera, frame);
+    const GlobeRenderer::FrameInput input = inputFor(camera);
+    Offscreen offscreen(*device.rhi, {400, 300});
+    QVERIFY(offscreen.ok);
+    GlobeRenderer renderer;
+    auto ownedPass = std::make_unique<MeshPass>();
+    MeshPass *pass = ownedPass.get();
+    renderer.addPass(std::move(ownedPass));
+    pass->setMesh(snapshot);
+    pass->setColors(colors);
+    pass->setEdgeStyle(colors->edgeWidth, colors->edgeColor);
+    QImage image = offscreen.draw(renderer, input);
+    QVERIFY(!image.isNull());
+    image.save(outputDir() + QStringLiteral("/edges-slope.png"));
+    QCOMPARE(pass->stats().styledEdges, 19);
+    QVERIFY(pass->stats().uploadedEdges);
+    // Interior edges: 3 to 4 east-west (y = 10 m), 1 to 4 north-south (x = 10 m), 0 to 4 diagonal.
+    const QColor cell = image.pixelColor(pixelOf(camera, cellCenter(layer, frame, 0)));
+    QVERIFY2(!reddish(cell),
+             qPrintable(QStringLiteral("the cell itself is red: %1").arg(cell.name())));
+    const QColor eastWest = image.pixelColor(pixelOf(camera, edgeMidpoint(layer, frame, 3, 4)));
+    const QColor northSouth = image.pixelColor(pixelOf(camera, edgeMidpoint(layer, frame, 1, 4)));
+    const QColor diagonal = image.pixelColor(pixelOf(camera, edgeMidpoint(layer, frame, 0, 4)));
+    QVERIFY2(reddish(eastWest),
+             qPrintable(QStringLiteral("east-west edge %1").arg(eastWest.name())));
+    QVERIFY2(reddish(diagonal), qPrintable(QStringLiteral("diagonal %1").arg(diagonal.name())));
+    QVERIFY2(!reddish(northSouth),
+             qPrintable(QStringLiteral("north-south edge %1").arg(northSouth.name())));
+    // The second frame uploads nothing.
+    offscreen.draw(renderer, input);
+    QVERIFY(!pass->stats().uploadedEdges);
+    QCOMPARE(pass->stats().styledEdges, 19);
+
+    // The emphasis off: every edge the base stroke; the textures are cleared once, then rest.
+    style->setUseSlopeDrivenWidth(false);
+    colors = buildMeshColors(layer, nullptr, snapshot.get());
+    QVERIFY(colors);
+    QVERIFY(colors->edgeColors.empty());
+    pass->setColors(colors);
+    image = offscreen.draw(renderer, input);
+    QVERIFY(pass->stats().uploadedEdges);
+    QCOMPARE(pass->stats().styledEdges, 0);
+    const QColor thin = image.pixelColor(pixelOf(camera, edgeMidpoint(layer, frame, 3, 4)));
+    QVERIFY2(!reddish(thin), qPrintable(QStringLiteral("east-west edge %1").arg(thin.name())));
+    offscreen.draw(renderer, input);
+    QVERIFY(!pass->stats().uploadedEdges);
+
+    // A key on the results' row changes nothing: 2D has no edge attributes there.
+    style->setUseSlopeDrivenWidth(true);
+    style->setColorByAttributeKey("Length");
+    style->setWidthByAttributeKey("Length");
+    colors = buildMeshColors(layer, nullptr, snapshot.get());
+    QVERIFY(colors);
+    QCOMPARE(colors->edgeColors.size(), std::size_t(19));
+    QCOMPARE(double(colors->edgeWidths[0]), 4.0); // (0, 1) east-west: wide
+    QCOMPARE(double(colors->edgeWidths[1]), 1.0); // (1, 4) north-south: thin
+    renderer.release();
+}
+
+void TestSceneMesh::edgesTakeTheirRowsAttributes()
+{
+    // C6b: the mesh layer's edge row by attribute, as SWMM2DMeshQSGRenderer's keyed row: the
+    // scheme's color over the key's range, the width from widthMinPx to widthMaxPx along it, the
+    // no-data color where the key has no value, a hidden category drawn by none; unkeyed, the
+    // slope emphasis with the scheme's customization. Under results, the terrain's row reads
+    // its values by the results' geometry (the same cells).
+    Device device = openDevice();
+    if (!device.rhi)
+        QSKIP("No QRhi device with texture arrays");
+    SpatialReferenceSystem srs(QStringLiteral("EPSG"), 32632);
+    GeoFrame frame(&srs);
+    std::unique_ptr<FakeSource> source = squaresPlusQuad();
+    SWMM2DMeshLayer meshLayer(meshResultOf(*source));
+    SWMM2DResultsLayer layer;
+    showDepthFill(layer, std::move(source), {std::vector<float>(9, 1.0f)});
+    layer.meshEdgeSublayer()->setVisible(false);
+    auto *row = meshLayer.meshEdgeSublayer();
+    QVERIFY(row);
+    row->setVisible(true);
+    row->setOpacity(1.0);
+    OpenSWMM::Render::MeshEdgeStyle *style = row->edgeStyle();
+    style->setColor(QColor(0, 0, 0, 220));
+    style->setLineWidthPx(1.0);
+    style->setWidthMinPx(1.0);
+    style->setWidthMaxPx(5.0);
+    const auto snapshot = buildMeshSnapshot(meshLayer, frame, nullptr, 1.0);
+    QVERIFY(snapshot);
+    QCOMPARE(snapshot->edgeSlopes.size(), std::size_t(19));
+
+    // By length: 10 m edges take the low end, the 14.1 m diagonals the high end and 5 px.
+    const QVector<float> &lengths = meshLayer.edgeAttributeValues("Length");
+    QCOMPARE(lengths.size(), 19);
+    double lo = 0.0;
+    double hi = 0.0;
+    QVERIFY(meshLayer.edgeAttributeRange("Length", &lo, &hi));
+    QVERIFY(hi > lo);
+    style->setColorByAttributeKey("Length");
+    style->setWidthByAttributeKey("Length");
+    // Keying the color resets the row's scheme to attribute classes over the key's range (the
+    // panel does the same); continuous viridis here, as a user sets it after picking the key.
+    OpenSWMM::Render::ClassificationScheme scheme = style->scheme();
+    scheme.setMode(OpenSWMM::Render::ClassificationScheme::ClassMode::Continuous);
+    scheme.setRampName(QStringLiteral("viridis"));
+    style->setScheme(scheme);
+    auto colors = buildMeshColors(meshLayer, snapshot.get());
+    QVERIFY(colors);
+    QCOMPARE(colors->edgeColors.size(), std::size_t(19));
+    QCOMPARE(colors->edgeWidths.size(), std::size_t(19));
+    int diagonals = 0;
+    for (int e = 0; e < 19; ++e) {
+        const double t = (double(lengths[e]) - lo) / (hi - lo);
+        QCOMPARE(unpack(colors->edgeColors[std::size_t(e)]).rgba(),
+                 style->scheme().colorForValue(double(lengths[e]), lo, hi).rgba());
+        QVERIFY2(qAbs(double(colors->edgeWidths[std::size_t(e)]) - (1.0 + 4.0 * t)) < 0.01,
+                 qPrintable(QStringLiteral("edge %1 width %2").arg(e).arg(colors->edgeWidths[e])));
+        diagonals += t > 0.99 ? 1 : 0;
+    }
+    QCOMPARE(diagonals, 4);
+    const QColor high = style->scheme().colorForValue(hi, lo, hi);
+
+    // Drawn: a diagonal's midpoint shows the high color, 5 px wide.
+    SceneCameraModel camera;
+    lookDown(camera, frame);
+    const GlobeRenderer::FrameInput input = inputFor(camera);
+    Offscreen offscreen(*device.rhi, {400, 300});
+    QVERIFY(offscreen.ok);
+    GlobeRenderer renderer;
+    auto ownedPass = std::make_unique<MeshPass>();
+    MeshPass *pass = ownedPass.get();
+    renderer.addPass(std::move(ownedPass));
+    pass->setMesh(snapshot);
+    pass->setColors(colors);
+    pass->setEdgeStyle(colors->edgeWidth, colors->edgeColor);
+    const QImage image = offscreen.draw(renderer, input);
+    QVERIFY(!image.isNull());
+    image.save(outputDir() + QStringLiteral("/edges-attribute.png"));
+    QCOMPARE(pass->stats().styledEdges, 19);
+    const QColor diagonal = image.pixelColor(pixelOf(camera, edgeMidpoint(layer, frame, 0, 4)));
+    QVERIFY2(
+        colorDistance(diagonal, high) <= 12,
+        qPrintable(QStringLiteral("diagonal %1, expected %2").arg(diagonal.name(), high.name())));
+    renderer.release();
+
+    // A key without values here (every edge is a wall: no stage): the no-data color, the base
+    // width.
+    style->setNoDataColor(QColor(90, 90, 90));
+    style->setColorByAttributeKey("head");
+    style->setWidthByAttributeKey(QByteArray());
+    colors = buildMeshColors(meshLayer, snapshot.get());
+    QVERIFY(colors);
+    QCOMPARE(colors->edgeColors.size(), std::size_t(19));
+    for (std::size_t e = 0; e < 19; ++e) {
+        QCOMPARE(unpack(colors->edgeColors[e]).rgba(), QColor(90, 90, 90).rgba());
+        QCOMPARE(double(colors->edgeWidths[e]), 1.0);
+    }
+
+    // A category key (Boundary: 1 on the outline, 0 inside): the palette's colors; a hidden
+    // category is not drawn (alpha 0).
+    style->setColorByAttributeKey("Boundary");
+    QVERIFY(style->colorsByCategory());
+    const QVector<float> &boundary = meshLayer.edgeAttributeValues("Boundary");
+    QCOMPARE(boundary.size(), 19);
+    colors = buildMeshColors(meshLayer, snapshot.get());
+    QVERIFY(colors);
+    int onOutline = 0;
+    for (int e = 0; e < 19; ++e) {
+        const int category = int(std::lround(boundary[e]));
+        onOutline += category == 1 ? 1 : 0;
+        QCOMPARE(unpack(colors->edgeColors[std::size_t(e)]).rgba(),
+                 style->categoryColorForValue(category).rgba());
+    }
+    QCOMPARE(onOutline, 10); // the grid's 8 outer edges less the quad's shared one, plus its 3
+    style->setCategoryHidden(1, true);
+    colors = buildMeshColors(meshLayer, snapshot.get());
+    QVERIFY(colors);
+    for (int e = 0; e < 19; ++e)
+        QCOMPARE(colors->edgeColors[std::size_t(e)] >> 24 == 0u, std::lround(boundary[e]) == 1);
+    style->setCategoryHidden(1, false);
+
+    // Unkeyed: the slope emphasis (the bed rises: hasElev), then the scheme's customization: a
+    // three-class equal-interval scheme breaks at 1/3, so the north-south edges (0.471) go wide
+    // too, in the scheme's last class color.
+    style->setColorByAttributeKey(QByteArray());
+    style->setUseSlopeDrivenWidth(true);
+    style->setSlopeBreak(0.7);
+    style->setWideWidthPx(4.0);
+    style->setWideColor(QColor(220, 30, 30));
+    colors = buildMeshColors(meshLayer, snapshot.get());
+    QVERIFY(colors);
+    QCOMPARE(colors->edgeColors.size(), std::size_t(19));
+    int wide = 0;
+    for (std::size_t e = 0; e < 19; ++e) {
+        const bool steep = snapshot->edgeSlopes[e] > 0.7f;
+        wide += steep ? 1 : 0;
+        QCOMPARE(double(colors->edgeWidths[e]), steep ? 4.0 : 1.0);
+        QCOMPARE(unpack(colors->edgeColors[e]).rgba(),
+                 steep ? QColor(220, 30, 30).rgba() : QColor(0, 0, 0, 220).rgba());
+    }
+    QVERIFY(wide > 0 && wide < 19);
+    scheme = style->scheme();
+    scheme.setMode(OpenSWMM::Render::ClassificationScheme::ClassMode::Classified);
+    scheme.setMethod(OpenSWMM::Render::BinMethod::EqualInterval);
+    scheme.setClassCount(3);
+    style->setScheme(scheme);
+    colors = buildMeshColors(meshLayer, snapshot.get());
+    QVERIFY(colors);
+    const QColor last = style->scheme().colorForClass(2, 3);
+    for (std::size_t e = 0; e < 19; ++e) {
+        QCOMPARE(double(colors->edgeWidths[e]), 4.0);
+        QCOMPARE(unpack(colors->edgeColors[e]).rgba(), last.rgba());
+    }
+
+    // Under results (the results' geometry, the same cells), the terrain's row reads its values
+    // by that geometry's edges: the length colors again.
+    style->setColorByAttributeKey("Length");
+    scheme = style->scheme(); // reset by the key again
+    scheme.setMode(OpenSWMM::Render::ClassificationScheme::ClassMode::Continuous);
+    scheme.setRampName(QStringLiteral("viridis"));
+    style->setScheme(scheme);
+    const auto results = buildMeshSnapshot(layer, frame, nullptr);
+    QVERIFY(results);
+    const auto under = buildMeshColors(layer, &meshLayer, results.get());
+    QVERIFY(under);
+    QCOMPARE(under->edgeColors.size(), std::size_t(19));
+    for (int e = 0; e < 19; ++e)
+        QCOMPARE(unpack(under->edgeColors[std::size_t(e)]).rgba(),
+                 style->scheme().colorForValue(double(lengths[e]), lo, hi).rgba());
+}
+
+namespace
+{
+
+/*!
+ * \brief C6d: the Flow Velocity row (2D's legacy arrows) shown alone over the small mesh, the
+ *        water \p depths deep (one per cell) running east at 1 m/s, stored in the source as the
+ *        layer reads it: 20 px per m/s (linear, no length bounds), 70 px apart, an 8 px head on a
+ *        3 px shaft, in one color; the velocity row's own arrows off.
+ */
+OpenSWMM::Render::VelocityVectorSublayer *showGlyphs(SWMM2DResultsLayer &layer)
+{
+    auto source = squaresPlusQuad();
+    source->setVelocity({std::vector<float>(9, 1.0f)}, {std::vector<float>(9, 0.0f)});
+    source->storeVelocity();
+    showDepthFill(layer, std::move(source), {std::vector<float>(9, 1.0f)});
+    if (auto *vectors = layer.velocityResultSublayer())
+        vectors->vectorStyle()->setArrows(false);
+    auto *row = layer.velocityVectorSublayer();
+    if (!row)
+        return nullptr;
+    row->setVisible(true);
+    row->setOpacity(1.0);
+    using Style = OpenSWMM::Render::VelocityVectorStyle;
+    Style *style = row->vectorStyle();
+    style->setLengthScaling(Style::LengthScaling::Linear);
+    style->setGlyphLengthScalePxPerMps(20.0);
+    style->setGlyphLengthMinPx(0.0);
+    style->setGlyphLengthMaxPx(100.0);
+    style->setGlyphSpacingPx(70.0);
+    style->setHeadSizePx(8.0);
+    style->setShaftWidthPx(3.0);
+    style->setColorByMagnitude(false);
+    style->setColor(QColor(200, 40, 40));
+    return row;
+}
+
+/*! \brief C6d: the grid points of the glyph tests' view that lie in a cell. */
+std::array<QPointF, 5> glyphTails()
+{
+    return {QPointF(kX0 + 3.0, -(kY0 + 17.0)), QPointF(kX0 + 13.0, -(kY0 + 17.0)),
+            QPointF(kX0 + 3.0, -(kY0 + 7.0)), QPointF(kX0 + 13.0, -(kY0 + 7.0)),
+            QPointF(kX0 + 23.0, -(kY0 + 7.0))};
+}
+
+/*! \brief C6d: the drawn glyph with its tail at scene point \p tail, pointing east \p length
+ *         scene units, on the water 1 m deep; null when none is there. */
+const WorldArrow *eastGlyphAt(const SWMM2DResultsLayer &layer, const GeoFrame &frame,
+                              const std::vector<WorldArrow> &drawn, const QPointF &tail,
+                              double length)
+{
+    const OpenSWMM::Render::ResultVectorArrow arrow{tail, tail + QPointF(length, 0.0), QColor()};
+    const WorldArrow *match = arrowAt(
+        drawn, onTheWater(layer, frame, arrow, arrow.tip, 1.0, nullptr), 2.0 * kFloatBudget);
+    if (!match || (match->tail() - onTheWater(layer, frame, arrow, tail, 1.0, nullptr)).length() >
+                      2.0 * kFloatBudget)
+        return nullptr;
+    return match;
+}
+
+} // namespace
+
+void TestSceneMesh::flowVelocityGlyphsMatch2D()
+{
+    // C6d: the Flow Velocity row's glyphs as 2D's Pass 4 draws them: on a grid at the row's
+    // spacing (70 px: 10 m at 7 px/m) from the corner of the view's footprint within the mesh,
+    // each with its tail at its grid point and the velocity interpolated there (east at 1 m/s),
+    // 20 px long, lying on the water of its cell (1 m over the bed), its shaft 3 px wide at the
+    // view's scale, in the row's color at its opacity. The footprint starts 3 m into the mesh so
+    // no grid point sits on an edge: x 3, 13, 23 m by y 17, 7 m, five of them in a cell.
+    SpatialReferenceSystem srs(QStringLiteral("EPSG"), 32632);
+    GeoFrame frame(&srs);
+    SWMM2DResultsLayer layer;
+    auto *row = showGlyphs(layer);
+    QVERIFY2(row, "the layer has no Flow Velocity row");
+    QVERIFY2(layer.hasVelocityData(), "the layer read no velocity from the source");
+    const MeshViewSampling view{QRectF(kX0 + 3.0, -(kY0 + 17.0), 21.0, 11.0), 7.0};
+    const auto arrows = buildMeshArrows(layer, view, frame, nullptr);
+    QVERIFY2(arrows, "no glyphs with the Flow Velocity row on");
+    QCOMPARE(arrows->count, 5);
+    const std::vector<WorldArrow> drawn = arrowsOf(*arrows);
+    for (const QPointF &tail : glyphTails()) {
+        const WorldArrow *match = eastGlyphAt(layer, frame, drawn, tail, 20.0 / 7.0);
+        QVERIFY2(match, qPrintable(QStringLiteral("no glyph from (%1, %2) m")
+                                       .arg(tail.x() - kX0)
+                                       .arg(-tail.y() - kY0)));
+        const double width = (match->corners[0] - match->corners[1]).length();
+        QVERIFY2(std::abs(width - 3.0 / 7.0) <= 2.0 * kFloatBudget,
+                 qPrintable(QStringLiteral("the shaft is %1 m wide").arg(width)));
+        QCOMPARE(unpack(match->color).rgba(), QColor(200, 40, 40).rgba());
+    }
+    // At half opacity: the row's color at half its alpha.
+    row->setOpacity(0.5);
+    const auto faded = buildMeshArrows(layer, view, frame, nullptr);
+    QVERIFY(faded);
+    QCOMPARE(faded->count, 5);
+    for (const WorldArrow &glyph : arrowsOf(*faded))
+        QCOMPARE(unpack(glyph.color).alpha(), 128);
+}
+
+void TestSceneMesh::flowVelocityGlyphsFollowTheirStyle()
+{
+    // C6d: the row's style reaches its glyphs as in 2D: the length by the speed through the
+    // scaling (log: 20 px x ln 2 at 1 m/s), the color by the speed through the row's scheme, the
+    // dense mode at a 1 px spacing (a glyph from each display triangle's centroid where the
+    // water is at least the dry-depth cutoff deep); none while the row is off or transparent, or
+    // while the layer has no velocity.
+    SpatialReferenceSystem srs(QStringLiteral("EPSG"), 32632);
+    GeoFrame frame(&srs);
+    SWMM2DResultsLayer layer;
+    auto *row = showGlyphs(layer);
+    QVERIFY(row);
+    using Style = OpenSWMM::Render::VelocityVectorStyle;
+    Style *style = row->vectorStyle();
+    const MeshViewSampling view{QRectF(kX0 + 3.0, -(kY0 + 17.0), 21.0, 11.0), 7.0};
+    const double logLength = 20.0 * std::log1p(1.0) / 7.0;
+
+    style->setLengthScaling(Style::LengthScaling::Log);
+    auto arrows = buildMeshArrows(layer, view, frame, nullptr);
+    QVERIFY(arrows);
+    QCOMPARE(arrows->count, 5);
+    std::vector<WorldArrow> drawn = arrowsOf(*arrows);
+    for (const QPointF &tail : glyphTails())
+        QVERIFY2(eastGlyphAt(layer, frame, drawn, tail, logLength),
+                 "a glyph is not 20 px x ln 2 long");
+
+    style->setColorByMagnitude(true);
+    const QColor bySpeed = style->colorForSpeed(1.0);
+    QVERIFY(bySpeed.rgba() != QColor(200, 40, 40).rgba());
+    arrows = buildMeshArrows(layer, view, frame, nullptr);
+    QVERIFY(arrows);
+    for (const WorldArrow &glyph : arrowsOf(*arrows))
+        QCOMPARE(unpack(glyph.color).rgba(), bySpeed.rgba());
+
+    // The dense mode: a glyph from each display triangle's centroid (the quad has two), none
+    // once the dry-depth cutoff is deeper than the water.
+    style->setGlyphSpacingPx(1.0);
+    const MeshViewSampling whole = wholeMesh(layer);
+    arrows = buildMeshArrows(layer, whole, frame, nullptr);
+    QVERIFY(arrows);
+    QCOMPARE(arrows->count, 10);
+    QCOMPARE(int(layer.m_sceneTris.size()), 10);
+    drawn = arrowsOf(*arrows);
+    for (const SWMM2DResultsLayer::SceneTri &tri : layer.m_sceneTris)
+        QVERIFY2(eastGlyphAt(layer, frame, drawn, tri.centroid, logLength),
+                 qPrintable(QStringLiteral("no glyph from the centroid (%1, %2) m")
+                                .arg(tri.centroid.x() - kX0)
+                                .arg(-tri.centroid.y() - kY0)));
+    style->setDryDepthCutoff(2.0); // deeper than the water (1 m)
+    arrows = buildMeshArrows(layer, whole, frame, nullptr);
+    QVERIFY(arrows);
+    QCOMPARE(arrows->count, 0);
+    style->setDryDepthCutoff(0.01);
+
+    // Off: the row transparent or hidden, or the layer without a velocity.
+    row->setOpacity(0.0);
+    QVERIFY2(!buildMeshArrows(layer, view, frame, nullptr), "glyphs from a transparent row");
+    row->setOpacity(1.0);
+    row->setVisible(false);
+    QVERIFY2(!buildMeshArrows(layer, view, frame, nullptr), "glyphs from a hidden row");
+    SWMM2DResultsLayer still;
+    showDepthFill(still, squaresPlusQuad(), {std::vector<float>(9, 1.0f)});
+    QVERIFY(still.velocityVectorSublayer());
+    still.velocityVectorSublayer()->setVisible(true);
+    QVERIFY(!still.hasVelocityData());
+    QVERIFY2(!buildMeshArrows(still, view, frame, nullptr), "glyphs without a velocity");
 }
 
 QTEST_MAIN(TestSceneMesh)

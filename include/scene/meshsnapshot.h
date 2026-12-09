@@ -55,6 +55,8 @@ inline constexpr quint32 kMaxMeshCells = (1u << kMeshCellBits) - 1u;
 inline constexpr quint32 kMeshCornerShift = 24;
 /*! \brief Shift of the diagonal mask in MeshVertex::packed. */
 inline constexpr quint32 kMeshDiagonalShift = 26;
+/*! \brief C6b: MeshVertex::edges' value for no edge: a quad's diagonal, a skirt wall. */
+inline constexpr quint32 kNoMeshEdge = 0xffffffffu;
 
 /*!
  * \brief Packs a vertex's cell, its corner in its triangle and the triangle's diagonal mask.
@@ -87,13 +89,17 @@ inline constexpr quint32 kMeshDiagonalShift = 26;
  * \details The position is the bed (exaggerated as the terrain is) relative to the chunk anchor.
  *          The packed word names the cell, the corner (so the shader can build barycentric
  *          coordinates for the edges) and which edges of the triangle are a quad's diagonal; the
- *          three vertices of a triangle carry the same mask.
+ *          three vertices of a triangle carry the same mask. C6b: the triangle's three edges in
+ *          MeshSnapshot::edgeSlopes' order (the layer's wireframe order), edges[k] opposite
+ *          corner k (the edge the k-th barycentric coordinate is 0 on), kNoMeshEdge for a
+ *          diagonal or a skirt wall; the same three on a triangle's vertices.
  */
 struct MeshVertex {
     float position[3] = {0.0f, 0.0f, 0.0f}; ///< Relative to the chunk anchor.
     quint32 packed = 0;                     ///< packMeshVertex(cell, corner, diagonalMask).
+    quint32 edges[3] = {kNoMeshEdge, kNoMeshEdge, kNoMeshEdge}; ///< Per corner, opposite.
 };
-static_assert(sizeof(MeshVertex) == 16, "mesh_cells.vert reads 16-byte vertices");
+static_assert(sizeof(MeshVertex) == 28, "mesh_cells.vert reads 28-byte vertices");
 
 /*!
  * \struct MeshChunk
@@ -119,6 +125,14 @@ struct MeshSnapshot {
      */
     std::vector<MeshChunk> skirt;
     int cellCount = 0; ///< The layer's cells; MeshVertex::packed indexes them.
+    /*!
+     * \brief C6b: the mesh's edges in the layer's wireframe order (the mesh layer's
+     *        m_sceneEdges, the results layer's m_sceneEdges: each cell's polygon edges in cell
+     *        order, the first writer keeping a shared edge), each one's slope, bed difference
+     *        over length, as a share of the steepest edge's (0 to 1; all 0 on a level mesh).
+     *        MeshVertex::edges index it; the edge textures take one texel per entry.
+     */
+    std::vector<float> edgeSlopes;
     /*!
      * \brief The mesh's boundary: each loop the world positions (at the bed) of the vertices
      *        along a closed run of edges that belong to one triangle only, the last joined to the
@@ -157,6 +171,18 @@ struct MeshColorsSnapshot {
      */
     double edgeWidth = 0.0;
     QColor edgeColor; ///< The row's straight color with its opacity applied; invalid for none.
+    /*!
+     * \brief C6b: each edge's own stroke where the row's edges differ along the mesh, as 2D
+     *        draws them: the slope emphasis (edges over the slope break, a share of the
+     *        steepest, take the wide width and color) and the mesh layer's edges colored by an
+     *        attribute (the scheme, the palette, the no-data color) or sized by one (widthMinPx
+     *        to widthMaxPx along the key's range). One straight RGBA8 at the row's opacity and
+     *        one width in logical pixels per edge of the MeshSnapshot the colors were built
+     *        with (buildMeshColors's geometry), alpha 0 for an edge not drawn (a hidden
+     *        category). Empty when every edge draws edgeWidth in edgeColor.
+     */
+    std::vector<quint32> edgeColors;
+    std::vector<float> edgeWidths;
     /*!
      * \brief Owner 2026-12-08: a shown 2D mesh layer's cell rows color every cell, so the 3D
      *        terrain is cut out under the mesh (R1) and no cell leaves a hole. False otherwise:
@@ -298,21 +324,26 @@ buildWaterLevels(const SWMM2DResultsLayer &layer);
  *          \p terrain's visible cell rows when it is shown and has the layer's cell count,
  *          coversTerrain when they color every cell; else nothing (owner 2026-12-08: the results
  *          layer's own mesh row is in no tree and 2D never draws it). The edges are the layer's
- *          edge row, else \p terrain's. Null when the layer has no cells or no source.
+ *          edge row, else \p terrain's; with \p geometry, the row's per-edge strokes (C6b):
+ *          \p terrain's attribute values are read by \p geometry's edge order, the same when
+ *          its cells are the layer's. Null when the layer has no cells or no source.
  * \param terrain The topmost 2D mesh layer, or null.
+ * \param geometry The layer's mesh snapshot, for the per-edge strokes; null for none.
  */
 [[nodiscard]] std::shared_ptr<const MeshColorsSnapshot>
-buildMeshColors(const SWMM2DResultsLayer &layer, const SWMM2DMeshLayer *terrain = nullptr);
+buildMeshColors(const SWMM2DResultsLayer &layer, const SWMM2DMeshLayer *terrain = nullptr,
+                const MeshSnapshot *geometry = nullptr);
 
 /*!
  * \brief P5.5 (R2): the colors of a 2D mesh layer drawn without results: its visible cell rows in
  *        paint order, each over the ones under it, by SWMM2DMeshQSGRenderer's fill rules (flat,
  *        or the row's attribute through its scheme or categories), one color per cell at the
- *        row's opacity; its topmost visible edge row's edges; coversTerrain when the rows color
- *        every cell. GUI thread. Null without cells.
+ *        row's opacity; its topmost visible edge row's edges, with \p geometry (the layer's
+ *        snapshot) that row's per-edge strokes (C6b); coversTerrain when the rows color every
+ *        cell. GUI thread. Null without cells.
  */
 [[nodiscard]] std::shared_ptr<const MeshColorsSnapshot>
-buildMeshColors(const SWMM2DMeshLayer &layer);
+buildMeshColors(const SWMM2DMeshLayer &layer, const MeshSnapshot *geometry = nullptr);
 
 /*! \brief The layer's highlighted cells as flags. GUI thread. Null when the layer has no cells. */
 [[nodiscard]] std::shared_ptr<const MeshSelectionSnapshot>
@@ -402,8 +433,9 @@ struct MeshVerticesSnapshot {
  *        color, outline, size and shape at the row's opacity. A row draws only while 2D's LOD
  *        gate at the view's scale passes (the mean cell, the layer's box over its display
  *        triangles, covers the marker threshold: 200 px2 for the results, the mesh layer's own).
- *        Colors and sizes by attribute are not drawn (uniform). GUI thread. Null when no row is
- *        visible (a hidden layer's rows are not).
+ *        The mesh layer's rows color and size each marker by their attribute keys as 2D does
+ *        (C6a); the results' row is uniform, as in 2D. GUI thread. Null when no row is visible
+ *        (a hidden layer's rows are not).
  * \param meshMetersPerUnit The mesh layer's meters per elevation unit (buildMeshSnapshot's).
  */
 [[nodiscard]] std::shared_ptr<const MeshVerticesSnapshot>
@@ -450,8 +482,10 @@ struct MeshArrowsSnapshot {
  *        current time: the row's spacing, lengths, colors and opacity), each laid flat at its
  *        cell's water level (the corners' mean bed plus the depth, exaggerated about the base
  *        height with \p relief as the water is), its shaft and head as wide in meters as 2D's are
- *        in pixels at the view's scale. GUI thread. Null when no row draws arrows (the layer or
- *        the row hidden or transparent, or its Arrows off).
+ *        in pixels at the view's scale. C6d: with them, the shown Flow Velocity row's glyphs
+ *        (2D's legacy arrows, as its Pass 4 draws them) while the layer has a velocity. GUI
+ *        thread. Null when no row draws arrows (the layer or the row hidden or transparent, its
+ *        Arrows off, or no velocity for the Flow Velocity row).
  */
 [[nodiscard]] std::shared_ptr<const MeshArrowsSnapshot>
 buildMeshArrows(const SWMM2DResultsLayer &results, const MeshViewSampling &view,

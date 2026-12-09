@@ -97,6 +97,8 @@ void MeshPass::release()
     m_uniforms.reset();
     m_colorTexture.reset();
     m_flagTexture.reset();
+    m_edgeColorTexture.reset();
+    m_edgeWidthTexture.reset();
     m_sampler.reset();
     m_geometryRevision = 0;
     m_colorsRevision = 0;
@@ -106,6 +108,9 @@ void MeshPass::release()
     m_sampleCount = 0;
     m_textureRows = 0;
     m_textureCells = 0;
+    m_edgeTextureRows = 0;
+    m_edgeTextureEdges = 0;
+    m_perEdge = false;
     m_uniformStride = 0;
     m_uniformSlots = 0;
     m_bindingsChanged = false;
@@ -198,6 +203,23 @@ bool MeshPass::ensureTextures(QRhi *rhi, QRhiResourceUpdateBatch *updates)
         m_selectionRevision = 0;
         m_bindingsChanged = true;
     }
+    // C6b: the per-edge strokes, one texel per edge of the mesh (one row at least, so the
+    // bindings always hold a texture); read only while the colors carry them (mesh.edge.w).
+    const int edges = std::max(1, int(m_mesh->edgeSlopes.size()));
+    const int edgeRows = (edges + kCellTextureWidth - 1) / kCellTextureWidth;
+    if (!m_edgeColorTexture || !m_edgeWidthTexture || edgeRows != m_edgeTextureRows ||
+        edges != m_edgeTextureEdges) {
+        m_edgeColorTexture.reset(
+            rhi->newTexture(QRhiTexture::RGBA8, QSize(kCellTextureWidth, edgeRows)));
+        m_edgeWidthTexture.reset(
+            rhi->newTexture(QRhiTexture::R32F, QSize(kCellTextureWidth, edgeRows)));
+        if (!m_edgeColorTexture->create() || !m_edgeWidthTexture->create())
+            return false;
+        m_edgeTextureRows = edgeRows;
+        m_edgeTextureEdges = edges;
+        m_colorsRevision = 0;
+        m_bindingsChanged = true;
+    }
     const std::size_t texelCount = std::size_t(kCellTextureWidth) * std::size_t(rows);
     const bool colorsFit = m_colors && m_colors->cellCount == m_mesh->cellCount &&
                            m_colors->colors.size() >= std::size_t(m_mesh->cellCount);
@@ -211,9 +233,40 @@ bool MeshPass::ensureTextures(QRhi *rhi, QRhiResourceUpdateBatch *updates)
             QRhiTextureUploadEntry(0, 0,
                                    QRhiTextureSubresourceUploadDescription(
                                        texels.data(), quint32(texels.size() * sizeof(quint32)))));
+        // C6b: the edge strokes travel with the colors; without any, the flag goes off (the
+        // textures are rewritten only to clear strokes they held).
+        const std::size_t edgeCount = m_mesh->edgeSlopes.size();
+        const bool edgesFit = colorsFit && edgeCount > 0 &&
+                              m_colors->edgeColors.size() == edgeCount &&
+                              m_colors->edgeWidths.size() == edgeCount;
+        if (edgesFit || m_perEdge) {
+            const std::size_t edgeTexels =
+                std::size_t(kCellTextureWidth) * std::size_t(m_edgeTextureRows);
+            std::vector<quint32> edgeColors(edgeTexels, 0u);
+            std::vector<float> edgeWidths(edgeTexels, 0.0f);
+            if (edgesFit) {
+                std::copy_n(m_colors->edgeColors.cbegin(), edgeCount, edgeColors.begin());
+                std::copy_n(m_colors->edgeWidths.cbegin(), edgeCount, edgeWidths.begin());
+            }
+            updates->uploadTexture(
+                m_edgeColorTexture.get(),
+                QRhiTextureUploadEntry(
+                    0, 0,
+                    QRhiTextureSubresourceUploadDescription(
+                        edgeColors.data(), quint32(edgeColors.size() * sizeof(quint32)))));
+            updates->uploadTexture(
+                m_edgeWidthTexture.get(),
+                QRhiTextureUploadEntry(
+                    0, 0,
+                    QRhiTextureSubresourceUploadDescription(
+                        edgeWidths.data(), quint32(edgeWidths.size() * sizeof(float)))));
+            m_stats.uploadedEdges = true;
+        }
+        m_perEdge = edgesFit;
         m_colorsRevision = wantColors;
         m_stats.uploadedColors = true;
     }
+    m_stats.styledEdges = m_perEdge ? int(m_mesh->edgeSlopes.size()) : 0;
     const bool flagsFit = m_selection && m_selection->cellCount == m_mesh->cellCount &&
                           m_selection->flags.size() >= std::size_t(m_mesh->cellCount);
     const quint64 wantFlags = flagsFit ? m_selection->revision : 0;
@@ -255,7 +308,11 @@ bool MeshPass::ensureUniforms(QRhi *rhi)
              QRhiShaderResourceBinding::sampledTexture(1, QRhiShaderResourceBinding::FragmentStage,
                                                        m_colorTexture.get(), m_sampler.get()),
              QRhiShaderResourceBinding::sampledTexture(2, QRhiShaderResourceBinding::FragmentStage,
-                                                       m_flagTexture.get(), m_sampler.get())});
+                                                       m_flagTexture.get(), m_sampler.get()),
+             QRhiShaderResourceBinding::sampledTexture(3, QRhiShaderResourceBinding::FragmentStage,
+                                                       m_edgeColorTexture.get(), m_sampler.get()),
+             QRhiShaderResourceBinding::sampledTexture(4, QRhiShaderResourceBinding::FragmentStage,
+                                                       m_edgeWidthTexture.get(), m_sampler.get())});
         if (!m_bindings->create())
             return false;
         m_bindingsChanged = false;
@@ -287,8 +344,9 @@ bool MeshPass::ensurePipeline(QRhi *rhi, const FrameContext &frame)
     pipeline->setShaderStages({{QRhiShaderStage::Vertex, vert}, {QRhiShaderStage::Fragment, frag}});
     QRhiVertexInputLayout layout;
     layout.setBindings({{kVertexBytes}});
-    layout.setAttributes(
-        {{0, 0, QRhiVertexInputAttribute::Float3, 0}, {0, 1, QRhiVertexInputAttribute::UInt, 12}});
+    layout.setAttributes({{0, 0, QRhiVertexInputAttribute::Float3, 0},
+                          {0, 1, QRhiVertexInputAttribute::UInt, 12},
+                          {0, 2, QRhiVertexInputAttribute::UInt3, 16}}); // C6b: the edges
     pipeline->setVertexInputLayout(layout);
     pipeline->setShaderResourceBindings(m_bindings.get());
     pipeline->setRenderPassDescriptor(frame.descriptor);
@@ -356,6 +414,7 @@ void MeshPass::writeUniforms(QRhi *rhi, QRhiResourceUpdateBatch *updates, const 
     block[44] = float(0.5 * m_edgeWidth * dpr);         // edge half width, device px
     block[45] = float(0.5 * kSelectionEdgeWidth * dpr); // selection outline half width
     block[46] = float(kEdgeFadePixels * dpr);           // edges fade under this cell size
+    block[47] = m_perEdge ? 1.0f : 0.0f;                // C6b: strokes per edge in the textures
     putColor(block + 48, m_edgeColor);
     putColor(block + 52, kSelectionFill);
     putColor(block + 56, kSelectionEdge);

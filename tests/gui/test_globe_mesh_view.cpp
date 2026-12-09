@@ -543,6 +543,12 @@ struct Scene3D {
             f.mix(quint64(qHashBits(colors->colors.data(), colors->colors.size() * 4)));
             f.mix(colors->edgeWidth);
             f.mix(quint64(colors->edgeColor.isValid() ? colors->edgeColor.rgba() : 0u));
+            // C6b: the strokes per edge.
+            f.mix(quint64(colors->edgeColors.size()));
+            if (!colors->edgeColors.empty())
+                f.mix(quint64(qHashBits(colors->edgeColors.data(), colors->edgeColors.size() * 4)));
+            if (!colors->edgeWidths.empty())
+                f.mix(quint64(qHashBits(colors->edgeWidths.data(), colors->edgeWidths.size() * 4)));
             s.cells = f.h;
         }
         if (const auto water = item->water()) {
@@ -637,7 +643,9 @@ QVariantList meshNudgesFor(const QMetaProperty &property, const QVariant &curren
         out << !current.toBool();
         break;
     case QMetaType::Int:
-        out << current.toInt() + 1;
+        // Two steps up as well: a count may read 0 and 1 alike (the Flow Velocity row's class
+        // count is a continuous ramp below 2).
+        out << current.toInt() + 1 << current.toInt() + 2;
         if (current.toInt() > 0)
             out << current.toInt() - 1;
         break;
@@ -678,14 +686,27 @@ QString describeValue(const QVariant &value)
 }
 
 /*!
- * \brief Why a mesh row style's property (the style's class without its namespace) changes
- *        nothing in the 3D view; empty when it must reach.
+ * \brief Why a row style's property (the style's class without its namespace; the row by its
+ *        layer and id) changes nothing in the 3D view; empty when it must reach. Named, never
+ *        skipped: what 2D does not draw either, what another row draws, and the displays still to
+ *        be built (Phase D's P5.6, C6).
  */
-QString allowedMeshReason(const QString &style, const QString &name)
+QString allowedMeshReason(const QString &layerKind, const QString &rowId, const QString &style,
+                          const QString &name)
 {
+    const bool results = layerKind == QLatin1String("results");
     const bool label =
         name == QLatin1String("showLabels") || name.startsWith(QLatin1String("label"));
+    const bool keyed =
+        name == QLatin1String("colorByAttribute") || name == QLatin1String("noDataColor") ||
+        name == QLatin1String("categoryPalette") || name == QLatin1String("widthByAttribute") ||
+        name == QLatin1String("widthMinPx") || name == QLatin1String("widthMaxPx") ||
+        name == QLatin1String("sizeByAttribute") || name == QLatin1String("sizeMinPx") ||
+        name == QLatin1String("sizeMaxPx");
     if (style == QLatin1String("MeshFillStyle")) {
+        if (results)
+            return QStringLiteral("owner 2026-12-08: the terrain under the results is the mesh "
+                                  "layer's rows alone (this row is in no tree)");
         if (name == QLatin1String("hillshadeStrength"))
             return QStringLiteral("2D hillshade; the 3D terrain shades by Sun and Lighting");
         if (label)
@@ -695,8 +716,44 @@ QString allowedMeshReason(const QString &style, const QString &name)
         if (name == QLatin1String("filledContours"))
             return QStringLiteral("P5.6 filled contours (Phase D, pending)");
     }
-    if (style == QLatin1String("ContourBandStyle") && name == QLatin1String("smoothBands"))
-        return QStringLiteral("P5.6 band smoothing (Phase D, pending)");
+    if (rowId == QLatin1String("results2d.smoothDepthFill"))
+        return QStringLiteral("P5.6 smooth fill (Phase D, pending)");
+    if (style == QLatin1String("ResultScalarStyle")) {
+        if (name == QLatin1String("isolines"))
+            return QStringLiteral("P5.6 isolines (Phase D, pending)");
+        if (name == QLatin1String("cellLabels"))
+            return QStringLiteral("P5.6 cell labels (Phase D, pending)");
+        if (name == QLatin1String("classified") || name == QLatin1String("bandCount") ||
+            name == QLatin1String("colorRampName") || name == QLatin1String("invertRamp") ||
+            name == QLatin1String("lowColor") || name == QLatin1String("highColor") ||
+            name == QLatin1String("useCustomRange") || name == QLatin1String("rangeMin") ||
+            name == QLatin1String("rangeMax") || name == QLatin1String("missingColor") ||
+            name == QLatin1String("waterlessColor") || name == QLatin1String("notApplicableColor"))
+            return QStringLiteral("the depth row draws only labels in 2D; its fills are the depth "
+                                  "passes' rows (Cell Depth Fill, Depth Contours)");
+    }
+    if (style == QLatin1String("ScalarFillStyle") && name == QLatin1String("attribute"))
+        return QStringLiteral("depth by construction (2D reads the depth frame)");
+    if (style == QLatin1String("ContourBandStyle")) {
+        if (name == QLatin1String("smoothBands"))
+            return QStringLiteral("P5.6 band smoothing (Phase D, pending)");
+        if (name == QLatin1String("attribute"))
+            return QStringLiteral(
+                "2D bands are depth only too (ContourBandStyle::attribute is not read)");
+    }
+    if (style == QLatin1String("MeshEdgeStyle")) {
+        if (name == QLatin1String("dashPattern"))
+            return QStringLiteral("the cell shader draws the edges from barycentric distances, "
+                                  "which carry no along-edge position for dashes (C6b)");
+        // C6b: the slope emphasis reaches on both layers' rows, the attribute keys on the mesh
+        // layer's (edgesTakeTheirRowsAttributes, steepEdgesDrawWide).
+        if (keyed && results)
+            return QStringLiteral("the results layer's edge row has no mesh attributes (2D "
+                                  "draws it by slope only)");
+    }
+    if (style == QLatin1String("MeshNodeStyle") && results && keyed)
+        return QStringLiteral(
+            "the results layer's vertex row has no mesh attributes (2D draws it uniform)");
     if (style == QLatin1String("IsolineStyle"))
         return QStringLiteral("P5.6 isolines (Phase D, pending)");
     if (style == QLatin1String("WaterSurfaceStyle") && name == QLatin1String("animate"))
@@ -706,11 +763,118 @@ QString allowedMeshReason(const QString &style, const QString &name)
     if (style == QLatin1String("FlowStreakStyle"))
         return QStringLiteral(
             "P5.8c streak style (the peer's streak tests); Scene3D::streaks is whether, not which");
-    if (style == QLatin1String("MeshBcStyle") || style == QLatin1String("CoupledNodeStyle") ||
-        style == QLatin1String("CoupledCellStyle") ||
+    if (style == QLatin1String("MeshBcStyle"))
+        return QStringLiteral("C6 pending: boundary conditions are drawn in 2D only today");
+    if (style == QLatin1String("CoupledNodeStyle") || style == QLatin1String("CoupledCellStyle") ||
         style == QLatin1String("GroundwaterMarkerStyle"))
-        return QStringLiteral("C6 pending: the mesh layer's markers are drawn in 2D only today");
+        return QStringLiteral(
+            "nothing in the fixture to draw (no coupling, no groundwater); C6 pending");
     return {};
+}
+
+/*!
+ * \brief Phase E: real attribute keys and palette names for a key property (its setter drops an
+ *        unknown name, so the generic nudge would change nothing).
+ */
+QStringList meshKeyCandidates(const QString &style, const QString &name)
+{
+    if (name == QLatin1String("categoryPalette"))
+        return {QStringLiteral("dark24")};
+    if (style == QLatin1String("MeshNodeStyle") &&
+        (name == QLatin1String("colorByAttribute") || name == QLatin1String("sizeByAttribute")))
+        return {QStringLiteral("z")};
+    if (style == QLatin1String("MeshFillStyle") && name == QLatin1String("colorByAttribute"))
+        return {QStringLiteral("Area")};
+    if (style == QLatin1String("MeshEdgeStyle") &&
+        (name == QLatin1String("colorByAttribute") || name == QLatin1String("widthByAttribute")))
+        return {QStringLiteral("Length")};
+    if (style == QLatin1String("ResultVectorStyle") &&
+        (name == QLatin1String("sizeKey") || name == QLatin1String("colorKey")))
+        return {QStringLiteral("surface:Mesh2_face_depth")};
+    return {};
+}
+
+/*!
+ * \brief Phase E: the settings under which a property counts, as 2D reads them (a classified
+ *        scheme for its band count, a custom range for its bounds, the two-color ramp for its
+ *        colors, arrows on for their geometry, an attribute key for its no-data color, palette
+ *        and size range). The matrix opens the gate, nudges, and closes it again.
+ */
+QList<QPair<QByteArray, QVariant>> meshGatesFor(const QString &layerKind, const QString &style,
+                                                const QString &name)
+{
+    using Gate = QPair<QByteArray, QVariant>;
+    using OpenSWMM::Render::ResultVectorStyle;
+    QList<Gate> gates;
+    const bool mesh = layerKind == QLatin1String("mesh");
+    if (style == QLatin1String("ScalarFillStyle")) {
+        if (name == QLatin1String("bandCount"))
+            gates << Gate("classified", true);
+        else if (name == QLatin1String("rangeMin") || name == QLatin1String("rangeMax"))
+            gates << Gate("useCustomRange", true);
+        else if (name == QLatin1String("lowColor") || name == QLatin1String("highColor"))
+            gates << Gate("colorRampName", QString());
+    } else if (style == QLatin1String("ContourBandStyle")) {
+        if (name == QLatin1String("rangeMin") || name == QLatin1String("rangeMax") ||
+            name == QLatin1String("belowMinColor") || name == QLatin1String("aboveMaxColor"))
+            gates << Gate("useCustomRange", true) << Gate("rangeMin", 0.01)
+                  << Gate("rangeMax", 0.05);
+        else if (name == QLatin1String("lowColor") || name == QLatin1String("highColor"))
+            gates << Gate("colorRampName", QString());
+    } else if (style == QLatin1String("ResultVectorStyle")) {
+        // vectorKey too: another key (an unknown one here) selects another variable's vectors,
+        // none for an unknown key, in 2D as in 3D.
+        if (name != QLatin1String("arrows") && name != QLatin1String("streaks"))
+            gates << Gate("arrows", true);
+        if (name == QLatin1String("color"))
+            gates << Gate("colorMode", int(ResultVectorStyle::ColorMode::Constant));
+        if (name == QLatin1String("colorKey"))
+            gates << Gate("colorMode", int(ResultVectorStyle::ColorMode::Scalar));
+        if (name == QLatin1String("minLengthPx") || name == QLatin1String("maxLengthPx"))
+            gates << Gate("sizeMode", int(ResultVectorStyle::SizeMode::Magnitude));
+        if (name == QLatin1String("sizeKey") || name == QLatin1String("sizeUseCustomRange") ||
+            name == QLatin1String("sizeRangeMin") || name == QLatin1String("sizeRangeMax"))
+            gates << Gate("sizeMode", int(ResultVectorStyle::SizeMode::Scalar));
+        if (name == QLatin1String("sizeUseCustomRange") || name == QLatin1String("sizeRangeMin") ||
+            name == QLatin1String("sizeRangeMax"))
+            gates << Gate("sizeKey", QStringLiteral("surface:Mesh2_face_depth"));
+        if (name == QLatin1String("sizeRangeMin") || name == QLatin1String("sizeRangeMax"))
+            gates << Gate("sizeUseCustomRange", true);
+    } else if (style == QLatin1String("VelocityVectorStyle")) {
+        // C6d: the fixture's speeds (to 0.55 m/s) all draw at the 20 px minimum length; the
+        // dry-depth cutoff is read in the dense mode only (2D's Pass 4).
+        if (name == QLatin1String("glyphLengthScalePxPerMps") ||
+            name == QLatin1String("lengthScaling"))
+            gates << Gate("glyphLengthMinPx", 0.0);
+        else if (name == QLatin1String("color"))
+            gates << Gate("colorByMagnitude", false);
+        else if (name == QLatin1String("dryDepthCutoff"))
+            gates << Gate("glyphSpacingPx", 1.0);
+    } else if (mesh && style == QLatin1String("MeshFillStyle")) {
+        if (name == QLatin1String("fillColor"))
+            gates << Gate("useElevationRamp", false);
+        else if (name == QLatin1String("noDataColor"))
+            gates << Gate("colorByAttribute", QStringLiteral("tag")); // no cell is tagged here
+        else if (name == QLatin1String("categoryPalette"))
+            gates << Gate("colorByAttribute", QStringLiteral("Vertices"));
+    } else if (mesh && style == QLatin1String("MeshNodeStyle")) {
+        if (name == QLatin1String("noDataColor"))
+            gates << Gate("colorByAttribute", QStringLiteral("couplingCd")); // no coupling here
+        else if (name == QLatin1String("categoryPalette"))
+            gates << Gate("colorByAttribute", QStringLiteral("Marker"));
+        else if (name == QLatin1String("sizeMinPx") || name == QLatin1String("sizeMaxPx"))
+            gates << Gate("sizeByAttribute", QStringLiteral("z"));
+    } else if (mesh && style == QLatin1String("MeshEdgeStyle")) {
+        // C6b: every edge is a wall here (no stage: the no-data color everywhere); Boundary is
+        // the outline's category against the interior's.
+        if (name == QLatin1String("noDataColor"))
+            gates << Gate("colorByAttribute", QStringLiteral("head"));
+        else if (name == QLatin1String("categoryPalette"))
+            gates << Gate("colorByAttribute", QStringLiteral("Boundary"));
+        else if (name == QLatin1String("widthMinPx") || name == QLatin1String("widthMaxPx"))
+            gates << Gate("widthByAttribute", QStringLiteral("Length"));
+    }
+    return gates;
 }
 
 /*! \brief Every checkable row of the tree, depth first, top to bottom. */
@@ -1712,8 +1876,20 @@ void TestGlobeMeshView::everyMeshRowPropertyReachesThe3DView()
         QString::fromLatin1(style->metaObject()->className()).section(QStringLiteral("::"), -1);
     const bool wasVisible = row->isVisible();
     row->setVisible(true);
+    // The cells carry one set of edges (the results' row, else the mesh layer's; pendingFor): the
+    // mesh layer's edge row is checked with the results' row hidden.
+    OpenSWMM::Render::ISublayer *resultsEdges = h.results->meshEdgeSublayer();
+    const bool hideResultsEdges = layerKind == QLatin1String("mesh") &&
+                                  styleClass == QLatin1String("MeshEdgeStyle") && resultsEdges;
+    const bool resultsEdgesWereVisible = resultsEdges && resultsEdges->isVisible();
+    if (hideResultsEdges)
+        resultsEdges->setVisible(false);
 
-    const auto look = [&] { return Scene3D::of(*h.globe); };
+    const auto look = [&] {
+        Scene3D s = Scene3D::of(*h.globe);
+        s.streaks = false; // the trails move every tick (P5.8c): theirs to test, not the matrix's
+        return s;
+    };
     const auto until = [&](const std::function<bool(const Scene3D &)> &done, int ms) {
         Scene3D now = look();
         QElapsedTimer clock;
@@ -1724,9 +1900,9 @@ void TestGlobeMeshView::everyMeshRowPropertyReachesThe3DView()
         }
         return now;
     };
-    const auto steady = [&] {
+    const auto steady = [&](int samples = 60) {
         Scene3D last = look();
-        for (int i = 0; i < 60; ++i) {
+        for (int i = 0; i < samples; ++i) {
             QTest::qWait(30);
             const Scene3D now = look();
             if (now == last)
@@ -1749,12 +1925,13 @@ void TestGlobeMeshView::everyMeshRowPropertyReachesThe3DView()
         out << "3D view style matrix, mesh rows (everyMeshRowPropertyReachesThe3DView, "
             << QDateTime::currentDateTime().toString(Qt::ISODate) << ", time " << kWetTime << ")\n"
             << "row | property | reaches | from -> to\n"
-            << "reaches: mesh / cells / water / vertices / arrows / streaks = that part of the "
-               "scene changed; none = nothing changed (allowed: with the reason; UNEXPECTED "
-               "otherwise)\n";
+            << "reaches: mesh / cells / water / vertices / arrows = that part of the scene "
+               "changed (the streaks move every tick and are not compared); none = nothing "
+               "changed (allowed: with the reason; UNEXPECTED otherwise); gate = the settings "
+               "the property counts under, opened for its nudge\n";
     started = true;
     out << "\n[" << layerKind << " " << rowId << "] " << row->displayName() << " (" << styleClass
-        << ")\n";
+        << ")" << (hideResultsEdges ? " with the results' edge row hidden" : "") << "\n";
 
     QStringList failures;
     int reaching = 0;
@@ -1766,9 +1943,30 @@ void TestGlobeMeshView::everyMeshRowPropertyReachesThe3DView()
         if (!property.isWritable())
             continue;
         const QString name = QLatin1String(property.name());
-        const QString reason = allowedMeshReason(styleClass, name);
+        const QString reason = allowedMeshReason(layerKind, rowId, styleClass, name);
         const QVariant original = property.read(style);
-        const QVariantList candidates = meshNudgesFor(property, original);
+        QVariantList candidates;
+        for (const QString &key : meshKeyCandidates(styleClass, name))
+            if (key != original.toString())
+                candidates << key;
+        if (candidates.isEmpty())
+            candidates = meshNudgesFor(property, original);
+        // The property's gate (meshGatesFor) opens before the nudge and closes after it, the
+        // baseline following both.
+        const QList<QPair<QByteArray, QVariant>> gates = meshGatesFor(layerKind, styleClass, name);
+        QVariantList gateOriginals;
+        for (const auto &gate : gates) {
+            gateOriginals << style->property(gate.first.constData());
+            QVERIFY2(style->setProperty(gate.first.constData(), gate.second),
+                     qPrintable(name + QStringLiteral(" gate ") + QString::fromLatin1(gate.first)));
+        }
+        const Scene3D ungated = baseline;
+        if (!gates.isEmpty()) {
+            // The gate itself changes the scene (arrows appear, a range moves): settle on it
+            // briefly; the per-row budget is 30 s.
+            until([&](const Scene3D &s) { return !(s == ungated); }, 700);
+            baseline = steady(15);
+        }
         QString how;
         QString note;
         if (candidates.isEmpty())
@@ -1786,6 +1984,19 @@ void TestGlobeMeshView::everyMeshRowPropertyReachesThe3DView()
                 how = reaches;
                 break;
             }
+        }
+        if (!gates.isEmpty()) {
+            QStringList gateNames;
+            for (int g = 0; g < gates.size(); ++g) {
+                QVERIFY2(style->setProperty(gates[g].first.constData(), gateOriginals[g]),
+                         qPrintable(name));
+                gateNames << QString::fromLatin1(gates[g].first) + QLatin1Char('=') +
+                                 describeValue(gates[g].second);
+            }
+            const Scene3D back = until([&](const Scene3D &s) { return s == ungated; }, 2500);
+            baseline = back == ungated ? back : steady();
+            note +=
+                QStringLiteral(" (gate ") + gateNames.join(QStringLiteral(", ")) + QLatin1Char(')');
         }
         if (how.isEmpty()) {
             if (candidates.isEmpty()) {
@@ -1810,6 +2021,8 @@ void TestGlobeMeshView::everyMeshRowPropertyReachesThe3DView()
         << rowId << ": " << reaching << " properties reach the 3D view, " << allowed
         << " allowed with a reason, " << failures.size() << " unexpected\n";
     row->setVisible(wasVisible);
+    if (hideResultsEdges)
+        resultsEdges->setVisible(resultsEdgesWereVisible);
     QVERIFY2(failures.isEmpty(), qPrintable(failures.join(QStringLiteral(", "))));
 }
 
