@@ -3891,6 +3891,20 @@ add_swmmvis_gui_test(test_globe_particle_view
 swmmvis_link_full_app_deps(test_globe_particle_view)
 target_compile_definitions(test_globe_particle_view PRIVATE
     SWMMVIS_GLOBE_TEST_OUTPUT="${CMAKE_SOURCE_DIR}/tests/output/globe3d/particles")
+# ParticlePass drawn on a device: the renderer's own, the particles' and the release geometry's.
+qt_add_shaders(test_globe_particle_view "test_globe_particle_view_shaders"
+    GLSL "300es,330"
+    PREFIX "/scene"
+    BASE "${CMAKE_SOURCE_DIR}/src/scene"
+    FILES
+        ${CMAKE_SOURCE_DIR}/src/scene/shaders/globe_tile.vert
+        ${CMAKE_SOURCE_DIR}/src/scene/shaders/globe_tile.frag
+        ${CMAKE_SOURCE_DIR}/src/scene/shaders/globe_sky.vert
+        ${CMAKE_SOURCE_DIR}/src/scene/shaders/globe_sky.frag
+        ${CMAKE_SOURCE_DIR}/src/scene/shaders/mesh_vertex.vert
+        ${CMAKE_SOURCE_DIR}/src/scene/shaders/network_marker.frag
+        ${CMAKE_SOURCE_DIR}/src/scene/shaders/mesh_streak.vert
+        ${CMAKE_SOURCE_DIR}/src/scene/shaders/mesh_streak.frag)
 
 # 3D globe viewer P2.7 fidelity: the real main window's 3D view in the mocks' states, captured on
 # the native display for review. Labeled "capture", so the gui suite (-L gui) never runs it:

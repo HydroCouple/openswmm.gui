@@ -204,6 +204,11 @@ public:
     [[nodiscard]] QRectF sceneBounds() const { return m_sceneBounds; }
     /** @return The loaded frame's particle positions in scene coordinates. */
     [[nodiscard]] const QVector<QPointF> &scenePoints() const { return m_scenePoints; }
+    /** @return The release geometry in scene coordinates, as the map draws it: its points, its
+     *  segments as open subpaths, and its triangles, polygons and merged cells as closed rings. */
+    [[nodiscard]] const QVector<QPointF> &releasePoints() const { return m_releasePoints; }
+    [[nodiscard]] const QPainterPath &releaseLines() const { return m_releaseLines; }
+    [[nodiscard]] const QPainterPath &releaseAreas() const { return m_releaseAreas; }
     /** @brief Paint the release geometry and the loaded frame's markers in sublayer order;
      *  @p p is the scene painter. */
     void paint(QPainter *p) const;
@@ -230,7 +235,7 @@ private:
     ParticleSublayer *m_particles;
     ReleaseSublayer *m_release;
     QList<OpenSWMM::Render::ISublayer *> m_order; ///< paint order, bottom first
-    QPointer<::SWMM2DResultsLayer> m_results; // `::`: the enumerator shadows the class here
+    QPointer<::SWMM2DResultsLayer> m_results;     // `::`: the enumerator shadows the class here
     OGRCoordinateTransformation *m_transform = nullptr;
     bool m_transformValid = true;
     QRectF m_sceneBounds;

@@ -7,7 +7,11 @@
  *            water levels: the bed plus the depth, as displayed), else on the mesh as it is drawn
  *            (the ground under a draped mesh, else the bed), lifted by the style's height offset. Drawn by ParticlePass as NetworkMarker
  *            instances (mesh_vertex.vert and network_marker.frag), one chunk per anchor cell as
- *            the mesh overlays are. Several trace layers' particles share one snapshot.
+ *            the mesh overlays are. Several trace layers' particles share one snapshot. A
+ *            trace's release geometry (its "Release geometry" row) is placed the same way: its
+ *            points as rings, its lines and outlines as pieces on the surface (mesh_streak.vert's
+ *            instances, a light casing under each dark line), split at about a cell's side so
+ *            they follow it.
  * @author    Caleb Buahin <caleb.buahin@gmail.com>
  * @date      2026
  * @copyright Copyright (c) 2026 Caleb Buahin. All rights reserved.
@@ -17,6 +21,7 @@
 #ifndef OPENSWMMVIS_SCENE_PARTICLESNAPSHOT_H
 #define OPENSWMMVIS_SCENE_PARTICLESNAPSHOT_H
 
+#include "scene/meshsnapshot.h" // MeshStreakPiece
 #include "scene/networksnapshot.h"
 #include "scene/scenemath.h"
 
@@ -46,6 +51,9 @@ struct WaterLevelsSnapshot;
 struct ParticleChunk {
     Vec3d anchor;                       ///< World position the offsets are relative to.
     std::vector<NetworkMarker> markers; ///< Only fill, outline, size, outlineWidth, shape read.
+    std::vector<MeshStreakPiece> releaseCasing; ///< Under releaseLines, piece for piece.
+    std::vector<MeshStreakPiece> releaseLines;  ///< Release lines and outlines.
+    std::vector<NetworkMarker> releasePoints;   ///< Release points as rings, under the particles.
 };
 
 /*!
@@ -54,9 +62,11 @@ struct ParticleChunk {
  */
 struct ParticlesSnapshot {
     std::vector<ParticleChunk> chunks;
-    int count = 0;        ///< Markers in all chunks.
-    int unplaced = 0;     ///< Particles with no finite place in the frame (left out).
-    quint64 revision = 0; ///< New for every build.
+    int count = 0;         ///< Particle markers in all chunks.
+    int releasePieces = 0; ///< Release line pieces in all chunks (each with its casing).
+    int releasePoints = 0; ///< Release point rings in all chunks.
+    int unplaced = 0;      ///< Particles with no finite place in the frame (left out).
+    quint64 revision = 0;  ///< New for every build.
 };
 
 /*!
@@ -71,7 +81,8 @@ struct ParticlesSnapshot {
  *        mesh lies on it, else the bed). Then lifted by the style's height offset (display
  *        meters). A particle with no bed
  *        under it stands on the terrain, or on the datum. Stranded particles are left out when
- *        the style hides them.
+ *        the style hides them. With the trace's release row shown, its release geometry, placed
+ *        by the same rule and lifted by the same offset.
  * \param relief The view's height field: the terrain and the display's exaggeration.
  */
 [[nodiscard]] std::shared_ptr<const ParticlesSnapshot> buildParticlesSnapshot(

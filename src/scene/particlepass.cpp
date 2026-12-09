@@ -28,7 +28,8 @@ namespace
 {
 
 constexpr quint32 kMarkerBytes = sizeof(NetworkMarker);
-constexpr quint32 kUniformBytes = 64 + 3 * 16; ///< The Draw block of mesh_vertex.vert.
+constexpr quint32 kPieceBytes = sizeof(MeshStreakPiece);
+constexpr quint32 kUniformBytes = 64 + 3 * 16; ///< The Draw block of mesh_vertex/streak.vert.
 constexpr double kDepthBias = 1.0e-4;          ///< Of the depth, toward the eye (the network's).
 constexpr double kMaxTanTilt = 8.0;            ///< The slope bias stops growing past this.
 
@@ -36,6 +37,12 @@ QShader loadShader(const char *name)
 {
     QFile file(QStringLiteral(":/scene/shaders/%1.qsb").arg(QLatin1String(name)));
     return file.open(QIODevice::ReadOnly) ? QShader::fromSerialized(file.readAll()) : QShader();
+}
+
+/*! \brief Instances of a snapshot drawn: particles, release rings and release pieces. */
+int drawnIn(const ParticlesSnapshot *particles)
+{
+    return particles ? particles->count + particles->releasePoints + particles->releasePieces : 0;
 }
 
 /*! \brief Premultiplied source over the target, as the mesh overlays. */
@@ -66,6 +73,9 @@ void ParticlePass::setParticles(std::shared_ptr<const ParticlesSnapshot> particl
 
 void ParticlePass::release()
 {
+    m_linePipeline.reset();
+    m_pieces.reset();
+    m_pieceCapacity = 0;
     m_pipeline.reset();
     m_bindings.reset();
     m_uniforms.reset();
@@ -88,7 +98,7 @@ bool ParticlePass::prepare(QRhi *rhi, QRhiResourceUpdateBatch *updates, const Fr
         release();
         m_rhi = rhi;
     }
-    if (!m_particles || m_particles->count <= 0) {
+    if (drawnIn(m_particles.get()) <= 0) {
         m_ranges.clear();
         m_revision = 0;
         return true;
@@ -96,17 +106,33 @@ bool ParticlePass::prepare(QRhi *rhi, QRhiResourceUpdateBatch *updates, const Fr
     if (!rhi || !updates || !frame.descriptor)
         return false;
 
-    // The markers change with every step: one instance buffer, rewritten in place while it
-    // holds them, a range per anchor.
-    if (!m_markers || m_revision != m_particles->revision) {
+    // The markers and pieces change with every step: an instance buffer each, rewritten in
+    // place while it holds them, a range per anchor.
+    if (m_revision != m_particles->revision) {
         m_ranges.clear();
         std::vector<NetworkMarker> all;
-        all.reserve(std::size_t(m_particles->count));
+        all.reserve(std::size_t(m_particles->count + m_particles->releasePoints));
+        std::vector<MeshStreakPiece> pieces;
+        pieces.reserve(2 * std::size_t(m_particles->releasePieces));
         for (const ParticleChunk &chunk : m_particles->chunks) {
-            if (chunk.markers.empty())
+            if (chunk.markers.empty() && chunk.releasePoints.empty() && chunk.releaseLines.empty())
                 continue;
-            m_ranges.push_back({chunk.anchor, quint32(all.size()), quint32(chunk.markers.size())});
+            Range range;
+            range.anchor = chunk.anchor;
+            range.ringFirst = quint32(all.size());
+            range.ringCount = quint32(chunk.releasePoints.size());
+            all.insert(all.end(), chunk.releasePoints.cbegin(), chunk.releasePoints.cend());
+            range.first = quint32(all.size());
+            range.count = quint32(chunk.markers.size());
             all.insert(all.end(), chunk.markers.cbegin(), chunk.markers.cend());
+            range.pieceFirst = quint32(pieces.size());
+            range.pieceCount =
+                quint32(std::min(chunk.releaseCasing.size(), chunk.releaseLines.size()));
+            pieces.insert(pieces.end(), chunk.releaseCasing.cbegin(),
+                          chunk.releaseCasing.cbegin() + range.pieceCount);
+            pieces.insert(pieces.end(), chunk.releaseLines.cbegin(),
+                          chunk.releaseLines.cbegin() + range.pieceCount);
+            m_ranges.push_back(range);
         }
         if (!all.empty()) {
             if (!m_markers || m_capacity < all.size()) {
@@ -118,9 +144,21 @@ bool ParticlePass::prepare(QRhi *rhi, QRhiResourceUpdateBatch *updates, const Fr
             }
             updates->uploadStaticBuffer(m_markers.get(), 0, quint32(all.size()) * kMarkerBytes,
                                         all.data());
-            m_revision = m_particles->revision;
-            m_stats.uploaded = true;
         }
+        if (!pieces.empty()) {
+            if (!m_pieces || m_pieceCapacity < pieces.size()) {
+                m_pieceCapacity =
+                    quint32(std::max<std::size_t>(pieces.size(), 2 * m_pieceCapacity));
+                m_pieces.reset(rhi->newBuffer(QRhiBuffer::Static, QRhiBuffer::VertexBuffer,
+                                              m_pieceCapacity * kPieceBytes));
+                if (!m_pieces->create())
+                    return false;
+            }
+            updates->uploadStaticBuffer(m_pieces.get(), 0, quint32(pieces.size()) * kPieceBytes,
+                                        pieces.data());
+        }
+        m_revision = m_particles->revision;
+        m_stats.uploaded = true;
     }
     const quint32 needed = quint32(m_ranges.size());
     if (needed == 0)
@@ -143,6 +181,7 @@ bool ParticlePass::prepare(QRhi *rhi, QRhiResourceUpdateBatch *updates, const Fr
         if (!m_bindings->create())
             return false;
         m_pipeline.reset(); // Built against the bindings' layout.
+        m_linePipeline.reset();
     }
 
     // The pipeline: on the cells, the water and the terrain (reversed depth: nearer is greater),
@@ -155,6 +194,7 @@ bool ParticlePass::prepare(QRhi *rhi, QRhiResourceUpdateBatch *updates, const Fr
     if (frame.descriptor != m_descriptor || format != m_descriptorFormat ||
         sampleCount != m_sampleCount) {
         m_pipeline.reset();
+        m_linePipeline.reset();
         m_descriptor = frame.descriptor;
         m_descriptorFormat = format;
         m_sampleCount = sampleCount;
@@ -185,6 +225,35 @@ bool ParticlePass::prepare(QRhi *rhi, QRhiResourceUpdateBatch *updates, const Fr
         if (!pipeline->create())
             return false;
         m_pipeline = std::move(pipeline);
+    }
+    if (m_particles->releasePieces > 0 && !m_linePipeline) {
+        // The release lines: the water streaks' quads, with the same states as the markers.
+        const QShader vert = loadShader("mesh_streak.vert");
+        const QShader frag = loadShader("mesh_streak.frag");
+        if (!vert.isValid() || !frag.isValid())
+            return false;
+        QRhiVertexInputLayout layout;
+        layout.setBindings({{kPieceBytes, QRhiVertexInputBinding::PerInstance}});
+        layout.setAttributes({{0, 0, QRhiVertexInputAttribute::Float3, 0},
+                              {0, 1, QRhiVertexInputAttribute::Float3, 12},
+                              {0, 2, QRhiVertexInputAttribute::UNormByte4, 24},
+                              {0, 3, QRhiVertexInputAttribute::UNormByte4, 28},
+                              {0, 4, QRhiVertexInputAttribute::Float2, 32}});
+        std::unique_ptr<QRhiGraphicsPipeline> pipeline(rhi->newGraphicsPipeline());
+        pipeline->setShaderStages(
+            {{QRhiShaderStage::Vertex, vert}, {QRhiShaderStage::Fragment, frag}});
+        pipeline->setVertexInputLayout(layout);
+        pipeline->setShaderResourceBindings(m_bindings.get());
+        pipeline->setRenderPassDescriptor(frame.descriptor);
+        pipeline->setSampleCount(sampleCount);
+        pipeline->setDepthTest(true);
+        pipeline->setDepthOp(QRhiGraphicsPipeline::GreaterOrEqual);
+        pipeline->setDepthWrite(false);
+        pipeline->setCullMode(QRhiGraphicsPipeline::None);
+        pipeline->setTargetBlends({premultipliedOver()});
+        if (!pipeline->create())
+            return false;
+        m_linePipeline = std::move(pipeline);
     }
 
     // The uniforms, as the mesh overlays take them.
@@ -222,28 +291,49 @@ bool ParticlePass::prepare(QRhi *rhi, QRhiResourceUpdateBatch *updates, const Fr
     }
     m_stats.chunks = int(m_ranges.size());
     m_stats.markers = m_particles->count;
+    m_stats.releasePieces = m_particles->releasePieces;
+    m_stats.releasePoints = m_particles->releasePoints;
     return true;
 }
 
 void ParticlePass::record(QRhiCommandBuffer *commands, const FrameContext &frame)
 {
-    if (!commands || !m_markers || !m_pipeline || m_ranges.empty() || !m_particles ||
-        m_particles->count <= 0)
+    if (!commands || !m_pipeline || m_ranges.empty() || drawnIn(m_particles.get()) <= 0)
         return;
     const QRhiViewport viewport(0.0f, 0.0f, float(frame.pixelSize.width()),
                                 float(frame.pixelSize.height()));
-    commands->setGraphicsPipeline(m_pipeline.get());
-    commands->setViewport(viewport);
-    for (std::size_t c = 0; c < m_ranges.size(); ++c) {
+    // Draws \p count instances of \p buffer from \p first with chunk \p c's uniform slot.
+    const auto draw = [&](std::size_t c, QRhiBuffer *buffer, quint32 bytes, quint32 first,
+                          quint32 count) {
+        if (count == 0)
+            return;
         const QRhiCommandBuffer::DynamicOffset offset(0, quint32(c) * m_uniformStride);
         // The resources before the vertex input: Metal places the vertex buffers after the bound
         // resources' highest binding.
         commands->setShaderResources(m_bindings.get(), 1, &offset);
-        const QRhiCommandBuffer::VertexInput input(m_markers.get(),
-                                                   m_ranges[c].first * kMarkerBytes);
+        const QRhiCommandBuffer::VertexInput input(buffer, first * bytes);
         commands->setVertexInput(0, 1, &input);
-        commands->draw(6, m_ranges[c].count);
+        commands->draw(6, count);
+    };
+    // The release lines under the markers: every casing, then every line, so a casing never
+    // covers a line where two chunks meet.
+    if (m_pieces && m_linePipeline) {
+        commands->setGraphicsPipeline(m_linePipeline.get());
+        commands->setViewport(viewport);
+        for (std::size_t c = 0; c < m_ranges.size(); ++c)
+            draw(c, m_pieces.get(), kPieceBytes, m_ranges[c].pieceFirst, m_ranges[c].pieceCount);
+        for (std::size_t c = 0; c < m_ranges.size(); ++c)
+            draw(c, m_pieces.get(), kPieceBytes, m_ranges[c].pieceFirst + m_ranges[c].pieceCount,
+                 m_ranges[c].pieceCount);
     }
+    if (!m_markers)
+        return;
+    commands->setGraphicsPipeline(m_pipeline.get());
+    commands->setViewport(viewport);
+    for (std::size_t c = 0; c < m_ranges.size(); ++c)
+        draw(c, m_markers.get(), kMarkerBytes, m_ranges[c].ringFirst, m_ranges[c].ringCount);
+    for (std::size_t c = 0; c < m_ranges.size(); ++c)
+        draw(c, m_markers.get(), kMarkerBytes, m_ranges[c].first, m_ranges[c].count);
 }
 
 } // namespace openswmmvis::scene

@@ -18,6 +18,8 @@
 #include "scene/meshsnapshot.h"
 
 #include <QColor>
+#include <QLineF>
+#include <QPolygonF>
 
 #include <algorithm>
 #include <array>
@@ -110,12 +112,31 @@ buildParticlesSnapshot(const std::vector<const particles::ParticleTraceLayer *> 
     const double span = anchorSpan(frame);
     const double heightScale = relief ? relief->exaggeration() : 1.0;
     std::map<std::array<long long, 3>, std::size_t> chunkOf;
+    // The chunk of the anchor cell \p world lies in; valid until the next call.
+    const auto chunkAt = [&](const Vec3d &world) -> ParticleChunk & {
+        const std::array<long long, 3> key = {(long long)std::floor(world.x / span),
+                                              (long long)std::floor(world.y / span),
+                                              (long long)std::floor(world.z / span)};
+        auto found = chunkOf.find(key);
+        if (found == chunkOf.end()) {
+            ParticleChunk chunk;
+            chunk.anchor = Vec3d((double(key[0]) + 0.5) * span, (double(key[1]) + 0.5) * span,
+                                 (double(key[2]) + 0.5) * span);
+            out->chunks.push_back(std::move(chunk));
+            found = chunkOf.emplace(key, out->chunks.size() - 1).first;
+        }
+        return out->chunks[found->second];
+    };
     for (const ParticleTraceLayer *layer : layers) {
         if (!layer || !layer->isVisible() || layer->opacity() <= 0.0)
             continue;
         const particles::ParticleSublayer *row = layer->particleSublayer();
+        const particles::ReleaseSublayer *releaseRow = layer->releaseSublayer();
         const ParticleStyle *style = layer->particleStyle();
-        if (!row || !style || !row->isVisible() || row->opacity() <= 0.0)
+        const bool showParticles = row && style && row->isVisible() && row->opacity() > 0.0;
+        const bool showRelease =
+            releaseRow && style && releaseRow->isVisible() && releaseRow->opacity() > 0.0;
+        if (!showParticles && !showRelease)
             continue;
         const QVector<QPointF> &points = layer->scenePoints();
         const particles::ParticleFrameData &data = layer->frame();
@@ -162,7 +183,7 @@ buildParticlesSnapshot(const std::vector<const particles::ParticleTraceLayer *> 
                          : meshDisplayedHeight(p, bed, frame, relief);
             return std::isfinite(height);
         };
-        for (int i = 0; i < points.size(); ++i) {
+        for (int i = 0; showParticles && i < points.size(); ++i) {
             if (!style->showStranded() && i < int(data.state.size()) &&
                 data.state[std::size_t(i)] != quint8(ParticleState::Active))
                 continue;
@@ -176,18 +197,7 @@ buildParticlesSnapshot(const std::vector<const particles::ParticleTraceLayer *> 
                 ++out->unplaced;
                 continue;
             }
-            const std::array<long long, 3> key = {(long long)std::floor(world.x / span),
-                                                  (long long)std::floor(world.y / span),
-                                                  (long long)std::floor(world.z / span)};
-            auto found = chunkOf.find(key);
-            if (found == chunkOf.end()) {
-                ParticleChunk chunk;
-                chunk.anchor = Vec3d((double(key[0]) + 0.5) * span, (double(key[1]) + 0.5) * span,
-                                     (double(key[2]) + 0.5) * span);
-                out->chunks.push_back(std::move(chunk));
-                found = chunkOf.emplace(key, out->chunks.size() - 1).first;
-            }
-            ParticleChunk &chunk = out->chunks[found->second];
+            ParticleChunk &chunk = chunkAt(world);
             NetworkMarker marker;
             marker.position[0] = float(world.x - chunk.anchor.x);
             marker.position[1] = float(world.y - chunk.anchor.y);
@@ -199,6 +209,84 @@ buildParticlesSnapshot(const std::vector<const particles::ParticleTraceLayer *> 
             marker.shape = float(int(OpenSWMM::Render::MarkerShape::Circle));
             chunk.markers.push_back(marker);
             ++out->count;
+        }
+        if (!showRelease)
+            continue;
+
+        // The release geometry, as the map draws it (ParticleTraceLayer::paintRelease): dark
+        // lines over a light casing, the points as rings; placed as the particles are.
+        const double alpha = layer->opacity() * releaseRow->opacity();
+        const quint32 ink = packWithOpacity(QColor(0x1b, 0x1f, 0x2a), 0.9 * alpha);
+        const quint32 casing = packWithOpacity(QColor(Qt::white), 0.75 * alpha);
+        const auto place = [&](const QPointF &p, Vec3d &world) {
+            double height = 0.0;
+            return heightAt(-1, p, height) && std::isfinite(height + lift) &&
+                   frame.canvasToWorld(p.x(), -p.y(), height + lift, world) &&
+                   std::isfinite(world.x) && std::isfinite(world.y) && std::isfinite(world.z);
+        };
+        for (const QPointF &p : layer->releasePoints()) {
+            Vec3d world;
+            if (!place(p, world))
+                continue;
+            ParticleChunk &chunk = chunkAt(world);
+            NetworkMarker ring;
+            ring.position[0] = float(world.x - chunk.anchor.x);
+            ring.position[1] = float(world.y - chunk.anchor.y);
+            ring.position[2] = float(world.z - chunk.anchor.z);
+            ring.fill = casing;
+            ring.outline = ink;
+            ring.size = 11.0f;
+            ring.outlineWidth = 2.5f;
+            ring.shape = float(int(OpenSWMM::Render::MarkerShape::Circle));
+            chunk.releasePoints.push_back(ring);
+            ++out->releasePoints;
+        }
+        // Pieces about a cell's side long, so a line follows the water or the mesh under it.
+        double step = 0.0;
+        if (results && results->cellCount() > 0) {
+            const QRectF box = results->m_sceneBBox;
+            step = std::sqrt(std::abs(box.width() * box.height()) / results->cellCount());
+        }
+        const auto addPolyline = [&](const QPolygonF &line) {
+            for (int k = 0; k + 1 < line.size(); ++k) {
+                const QPointF a = line[k];
+                const QPointF b = line[k + 1];
+                const double length = QLineF(a, b).length();
+                const int pieces =
+                    step > 0.0 ? std::clamp(int(std::ceil(length / step)), 1, 256) : 1;
+                Vec3d from;
+                bool hasFrom = place(a, from);
+                for (int j = 1; j <= pieces; ++j) {
+                    Vec3d to;
+                    const bool hasTo = place(a + (b - a) * (double(j) / pieces), to);
+                    if (hasFrom && hasTo) {
+                        ParticleChunk &chunk = chunkAt(from);
+                        MeshStreakPiece piece;
+                        piece.a[0] = float(from.x - chunk.anchor.x);
+                        piece.a[1] = float(from.y - chunk.anchor.y);
+                        piece.a[2] = float(from.z - chunk.anchor.z);
+                        piece.b[0] = float(to.x - chunk.anchor.x);
+                        piece.b[1] = float(to.y - chunk.anchor.y);
+                        piece.b[2] = float(to.z - chunk.anchor.z);
+                        piece.colorA = piece.colorB = casing;
+                        piece.widthA = piece.widthB = 4.5f;
+                        chunk.releaseCasing.push_back(piece);
+                        piece.colorA = piece.colorB = ink;
+                        piece.widthA = piece.widthB = 2.0f;
+                        chunk.releaseLines.push_back(piece);
+                        ++out->releasePieces;
+                    }
+                    from = to;
+                    hasFrom = hasTo;
+                }
+            }
+        };
+        for (const QPolygonF &line : layer->releaseLines().toSubpathPolygons())
+            addPolyline(line);
+        for (QPolygonF ring : layer->releaseAreas().toSubpathPolygons()) {
+            if (!ring.isEmpty() && ring.first() != ring.last())
+                ring.append(ring.first());
+            addPolyline(ring);
         }
     }
     return out;

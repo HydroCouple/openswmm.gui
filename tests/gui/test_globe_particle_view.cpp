@@ -20,7 +20,11 @@
  *              points where they hit the map (owner 2026-12-09: the point select);
  *            - on a mesh draped on the reference plane, the particles on the water ride its true
  *              level (the bed plus the depth, as displayed) like the water, not the plane plus the
- *              depth; with the Terrain surface they stand on the drawn mesh (owner 2026-12-09).
+ *              depth; with the Terrain surface they stand on the drawn mesh (owner 2026-12-09);
+ *            - the trace's release geometry (its "Release geometry" row, owner 2026-12-09) lies
+ *              where the particles do: its points as rings, its lines and the cell's outline as
+ *              pieces about a cell long, a light casing under each dark line; its row shows and
+ *              hides it apart from the particles; and ParticlePass draws it on a device.
  *            Outputs go to tests/output/globe3d/particles.
  * @author    Caleb Buahin <caleb.buahin@gmail.com>
  * @date      2026
@@ -40,11 +44,14 @@
 #include "project/openswmmvisworkspace.h"
 #include "render/sublayers/watersurfacesublayer.h"
 #include "scene/geoframe.h"
+#include "scene/globerenderer.h"
 #include "scene/heightfield.h"
 #include "scene/globesceneitem.h"
 #include "scene/globeview.h"
 #include "scene/meshsnapshot.h"
+#include "scene/particlepass.h"
 #include "scene/particlesnapshot.h"
+#include "scene/scenecameramodel.h"
 #include "scene/surfacekind.h"
 #include "scene/terraindisplaymodel.h"
 #include "swmmvisprojectwindow.h"
@@ -52,17 +59,23 @@
 
 #include <QDir>
 #include <QFile>
+#include <QImage>
 #include <QJsonObject>
 #include <QLineF>
 #include <QMetaProperty>
+#include <QOffscreenSurface>
 #include <QPushButton>
 #include <QSettings>
 #include <QTest>
 
+#include <rhi/qrhi.h>
+
 #include <atomic>
 #include <cmath>
 #include <functional>
+#include <limits>
 #include <memory>
+#include <optional>
 #include <vector>
 
 using namespace openswmmvis::scene;
@@ -185,8 +198,9 @@ struct Harness {
             5000);
     }
 
-    /*! \brief A pulse of kParticles into kReleaseCell at the results' start, no dispersion. */
-    bool runTrace()
+    /*! \brief A pulse of kParticles at the results' start, no dispersion, from \p sources;
+     *  none: into kReleaseCell. */
+    bool runTrace(std::vector<ReleaseSource> sources = {})
     {
         ParticleTraceRequest request;
         request.resultsPath = resultsPath;
@@ -198,7 +212,7 @@ struct Harness {
         source.kind = ReleaseSource::Kind::Cell;
         source.cell = kReleaseCell;
         source.sourceId = 1;
-        request.sources = {source};
+        request.sources = sources.empty() ? std::vector<ReleaseSource>{source} : sources;
         std::atomic_bool cancel{false};
         const ParticleTraceReply reply = openswmmvis::particles::runParticleTrace(request, cancel);
         if (!reply.error.isEmpty()) {
@@ -268,12 +282,156 @@ struct Harness {
         return out;
     }
 
+    /*! \brief A world position back in the canvas CRS. */
+    Placed back(const Vec3d &world) const
+    {
+        Placed at;
+        if (!globe->frame()->worldToCanvas(world, at.x, at.y, at.height))
+            at.height = std::numeric_limits<double>::quiet_NaN();
+        return at;
+    }
+
+    /*! \brief The release geometry of the view's snapshot back in the canvas CRS: the rings'
+     *  centers, then both ends of every line piece. */
+    std::vector<Placed> placedRelease() const
+    {
+        std::vector<Placed> out;
+        const auto p = globe->particles();
+        if (!p)
+            return out;
+        const auto at = [](const Vec3d &anchor, const float *offset) {
+            return Vec3d(anchor.x + offset[0], anchor.y + offset[1], anchor.z + offset[2]);
+        };
+        for (const ParticleChunk &chunk : p->chunks)
+            for (const NetworkMarker &ring : chunk.releasePoints)
+                out.push_back(back(at(chunk.anchor, ring.position)));
+        for (const ParticleChunk &chunk : p->chunks)
+            for (const MeshStreakPiece &piece : chunk.releaseLines) {
+                out.push_back(back(at(chunk.anchor, piece.a)));
+                out.push_back(back(at(chunk.anchor, piece.b)));
+            }
+        return out;
+    }
+
     ~Harness()
     {
         delete window;
         delete ws;
     }
 };
+
+struct Device {
+    std::unique_ptr<QOffscreenSurface> surface;
+    std::unique_ptr<QRhi> rhi; // Last, so it goes first.
+};
+
+/*! \brief Metal on macOS, else GL (test_scene_mesh's device). */
+Device openDevice()
+{
+    Device device;
+#if defined(Q_OS_MACOS)
+    QRhiMetalInitParams metal;
+    device.rhi.reset(QRhi::create(QRhi::Metal, &metal));
+#endif
+    if (!device.rhi) {
+        QSurfaceFormat format = QSurfaceFormat::defaultFormat();
+        format.setVersion(3, 3);
+        format.setProfile(QSurfaceFormat::CoreProfile);
+        device.surface.reset(QRhiGles2InitParams::newFallbackSurface(format));
+        QRhiGles2InitParams gles;
+        gles.format = format;
+        gles.fallbackSurface = device.surface.get();
+        device.rhi.reset(QRhi::create(QRhi::OpenGLES2, &gles));
+    }
+    return device;
+}
+
+/*! \brief One color target with depth; a frame of the renderer read back (test_scene_mesh's). */
+struct Offscreen {
+    QRhi &rhi;
+    std::unique_ptr<QRhiTexture> color;
+    std::unique_ptr<QRhiTexture> depth;
+    std::unique_ptr<QRhiRenderBuffer> depthBuffer;
+    std::unique_ptr<QRhiTextureRenderTarget> target;
+    std::unique_ptr<QRhiRenderPassDescriptor> pass;
+    bool ok = false;
+
+    Offscreen(QRhi &device, const QSize &size) : rhi(device)
+    {
+        color.reset(rhi.newTexture(QRhiTexture::RGBA8, size, 1,
+                                   QRhiTexture::RenderTarget | QRhiTexture::UsedAsTransferSource));
+        if (!color->create())
+            return;
+        QRhiTextureRenderTargetDescription description{QRhiColorAttachment(color.get())};
+        depth.reset(rhi.newTexture(QRhiTexture::D32F, size, 1, QRhiTexture::RenderTarget));
+        if (rhi.isTextureFormatSupported(QRhiTexture::D32F) && depth->create()) {
+            description.setDepthTexture(depth.get());
+        } else {
+            depthBuffer.reset(rhi.newRenderBuffer(QRhiRenderBuffer::DepthStencil, size, 1));
+            if (!depthBuffer->create())
+                return;
+            description.setDepthStencilBuffer(depthBuffer.get());
+        }
+        target.reset(rhi.newTextureRenderTarget(description));
+        pass.reset(target->newCompatibleRenderPassDescriptor());
+        target->setRenderPassDescriptor(pass.get());
+        ok = target->create();
+    }
+
+    QImage draw(GlobeRenderer &renderer, const GlobeRenderer::FrameInput &input)
+    {
+        QImage image;
+        for (int frame = 0; frame < 20; ++frame) {
+            QRhiCommandBuffer *commands = nullptr;
+            if (rhi.beginOffscreenFrame(&commands) != QRhi::FrameOpSuccess)
+                return {};
+            if (!renderer.render(&rhi, commands, target.get(), input)) {
+                rhi.endOffscreenFrame();
+                return {};
+            }
+            QRhiReadbackResult readback;
+            QRhiResourceUpdateBatch *batch = rhi.nextResourceUpdateBatch();
+            batch->readBackTexture(QRhiReadbackDescription(color.get()), &readback);
+            commands->resourceUpdate(batch);
+            rhi.endOffscreenFrame();
+            image = QImage(reinterpret_cast<const uchar *>(readback.data.constData()),
+                           readback.pixelSize.width(), readback.pixelSize.height(),
+                           QImage::Format_RGBA8888)
+                        .copy();
+            if (rhi.isYUpInFramebuffer())
+                image = image.flipped(Qt::Vertical);
+            if (!renderer.stats().pending)
+                break;
+        }
+        return image;
+    }
+};
+
+GlobeRenderer::FrameInput inputFor(const SceneCameraModel &camera)
+{
+    GlobeRenderer::FrameInput input;
+    input.view = camera.view();
+    input.globe = camera.frame()->isGlobe();
+    input.eyeAltitude = camera.eyeAltitude();
+    input.range = camera.range();
+    input.target = camera.target();
+    input.zenith = camera.frame()->upAt(input.view.eye);
+    input.devicePixelRatio = 1.0;
+    input.hillshade = false;
+    return input;
+}
+
+QPoint pixelOf(const SceneCameraModel &camera, const Vec3d &world)
+{
+    const std::optional<QPointF> at = camera.pixelAt(world);
+    return at ? QPoint(int(std::floor(at->x())), int(std::floor(at->y()))) : QPoint(-1, -1);
+}
+
+int colorDistance(const QColor &a, const QColor &b)
+{
+    return std::max({std::abs(a.red() - b.red()), std::abs(a.green() - b.green()),
+                     std::abs(a.blue() - b.blue())});
+}
 
 } // namespace
 
@@ -287,6 +445,8 @@ private slots:
     void the3DOptionsAreStyleProperties();
     void clicksOnThe3DViewLandAsReleasePoints();
     void onADrapedMeshTheyRideTheWaterAtItsTrueLevel();
+    void theReleaseGeometryLiesWhereTheParticlesDo();
+    void thePassDrawsTheReleaseGeometry();
 };
 
 void TestGlobeParticleView::initTestCase()
@@ -557,6 +717,206 @@ void TestGlobeParticleView::onADrapedMeshTheyRideTheWaterAtItsTrueLevel()
     };
     QVERIFY2(allAt(drawn), qPrintable(describe()));
     QVERIFY(std::abs(drawn(h.placed().front()) - plane) < kHeightTolerance);
+}
+
+void TestGlobeParticleView::theReleaseGeometryLiesWhereTheParticlesDo()
+{
+    // Owner 2026-12-09: the release geometry in the 3D view too. A point, a 20 m segment and the
+    // release cell, on the channel's water (1 m over the bed) as the particles are.
+    Harness h;
+    QVERIFY(h.open());
+    QVERIFY(h.addChannel());
+    QVERIFY(h.waitForMesh());
+    QVERIFY(h.showTime(1));
+    QVERIFY2(QTest::qWaitFor([&] { return h.globe->water() && h.globe->waterLevels(); }, 10000),
+             "the view drew no water for the channel");
+    ReleaseSource cell, point, segment;
+    cell.kind = ReleaseSource::Kind::Cell;
+    cell.cell = kReleaseCell; // x 20..21, y 1..2 from the origin
+    cell.sourceId = 1;
+    point.points[0] = kOrigin + QPointF(50.5, 2.0);
+    point.sourceId = 2;
+    segment.kind = ReleaseSource::Kind::Segment;
+    segment.points[0] = kOrigin + QPointF(60.0, 1.0);
+    segment.points[1] = kOrigin + QPointF(80.0, 3.0);
+    segment.sourceId = 3;
+    QVERIFY(h.runTrace({cell, point, segment}));
+    QVERIFY(h.addTrace());
+
+    // The ring and the pieces: the segment in about a cell's length each (21), the cell's
+    // outline in its four sides.
+    auto snapshot = h.globe->particles();
+    QCOMPARE(snapshot->releasePoints, 1);
+    QVERIFY2(snapshot->releasePieces >= 25 && snapshot->releasePieces <= 30,
+             qPrintable(QString::number(snapshot->releasePieces)));
+    const QColor ink(0x1b, 0x1f, 0x2a, 230);
+    const QColor casing(255, 255, 255, 191);
+    int casings = 0;
+    for (const ParticleChunk &chunk : snapshot->chunks) {
+        QCOMPARE(chunk.releaseCasing.size(), chunk.releaseLines.size());
+        casings += int(chunk.releaseCasing.size());
+        for (const MeshStreakPiece &piece : chunk.releaseLines) {
+            QCOMPARE(piece.colorA, packed(ink));
+            QCOMPARE(piece.widthA, 2.0f);
+        }
+        for (const MeshStreakPiece &piece : chunk.releaseCasing) {
+            QCOMPARE(piece.colorA, packed(casing));
+            QCOMPARE(piece.widthA, 4.5f);
+        }
+        for (const NetworkMarker &ring : chunk.releasePoints) {
+            QCOMPARE(ring.fill, packed(casing));
+            QCOMPARE(ring.outline, packed(ink));
+        }
+    }
+    QCOMPARE(casings, snapshot->releasePieces);
+
+    // On the water, inside the channel; the ring at its point.
+    const double water = h.shown(0.0) + kDepth * h.exaggeration();
+    const std::vector<Placed> onWater = h.placedRelease();
+    QCOMPARE(int(onWater.size()), 1 + 2 * snapshot->releasePieces);
+    QVERIFY(std::abs(onWater[0].x - (kOrigin.x() + 50.5)) < 0.01);
+    QVERIFY(std::abs(onWater[0].y - (kOrigin.y() + 2.0)) < 0.01);
+    for (const Placed &at : onWater) {
+        QVERIFY2(std::abs(at.height - water) < kHeightTolerance,
+                 qPrintable(QStringLiteral("height %1, water at %2").arg(at.height).arg(water)));
+        QVERIFY(at.x > kOrigin.x() - 0.01 && at.x < kOrigin.x() + kNx + 0.01);
+        QVERIFY(at.y > kOrigin.y() - 0.01 && at.y < kOrigin.y() + kNy + 0.01);
+    }
+
+    // The Terrain surface takes it to the bed with the particles.
+    quint64 revision = snapshot->revision;
+    h.trace->particleStyle()->setSurface3D(ParticleStyle::Surface3D::Terrain);
+    QVERIFY(h.waitForParticlesAfter(revision));
+    for (const Placed &at : h.placedRelease())
+        QVERIFY2(
+            std::abs(at.height - h.shown(0.0)) < kHeightTolerance,
+            qPrintable(QStringLiteral("height %1, bed at %2").arg(at.height).arg(h.shown(0.0))));
+
+    // Its row shows and hides it apart from the particles.
+    revision = h.globe->particles()->revision;
+    h.trace->particleSublayer()->setVisible(false);
+    QVERIFY(h.waitForParticlesAfter(revision));
+    QCOMPARE(h.globe->particles()->count, 0);
+    QCOMPARE(h.globe->particles()->releasePieces, snapshot->releasePieces);
+    QCOMPARE(h.globe->particles()->releasePoints, 1);
+    revision = h.globe->particles()->revision;
+    h.trace->releaseSublayer()->setVisible(false);
+    QVERIFY(h.waitForParticlesAfter(revision));
+    QCOMPARE(h.globe->particles()->releasePieces, 0);
+    QCOMPARE(h.globe->particles()->releasePoints, 0);
+    revision = h.globe->particles()->revision;
+    h.trace->particleSublayer()->setVisible(true);
+    QVERIFY(h.waitForParticlesAfter(revision));
+    QCOMPARE(h.globe->particles()->count, kParticles);
+    QCOMPARE(h.globe->particles()->releasePieces, 0);
+}
+
+void TestGlobeParticleView::thePassDrawsTheReleaseGeometry()
+{
+    // ParticlePass in plan view, about 7 px per meter: a 20 m release line, dark on a light
+    // casing, and a release ring 6 m north of its middle; the ground shows beside them.
+    Device device = openDevice();
+    if (!device.rhi)
+        QSKIP("No QRhi device");
+    SpatialReferenceSystem srs(QStringLiteral("EPSG"), 32632);
+    GeoFrame frame(&srs);
+    SceneCameraModel camera;
+    camera.setFrame(&frame);
+    camera.setViewportSize({400, 300});
+    camera.setMode(SceneCameraModel::Mode::Plan);
+    const auto world = [&](double x, double y) {
+        Vec3d w;
+        frame.canvasToWorld(kOrigin.x() + x, kOrigin.y() + y, 0.0, w);
+        return w;
+    };
+    const Vec3d center = world(15.0, 2.0);
+    camera.lookAt(center, 45.0, 0.0, 0.0);
+    Offscreen offscreen(*device.rhi, {400, 300});
+    QVERIFY(offscreen.ok);
+    GlobeRenderer renderer;
+    auto owned = std::make_unique<ParticlePass>();
+    ParticlePass *pass = owned.get();
+    renderer.addPass(std::move(owned));
+    const GlobeRenderer::FrameInput input = inputFor(camera);
+    const QImage ground = offscreen.draw(renderer, input);
+    QVERIFY(!ground.isNull());
+
+    // As buildParticlesSnapshot packs them.
+    const QColor ink(0x1b, 0x1f, 0x2a, 230);
+    const QColor casing(255, 255, 255, 191);
+    const auto offset = [&](const Vec3d &w, float *out) {
+        out[0] = float(w.x - center.x);
+        out[1] = float(w.y - center.y);
+        out[2] = float(w.z - center.z);
+    };
+    ParticleChunk chunk;
+    chunk.anchor = center;
+    MeshStreakPiece piece;
+    offset(world(5.0, 2.0), piece.a);
+    offset(world(25.0, 2.0), piece.b);
+    piece.colorA = piece.colorB = packed(casing);
+    piece.widthA = piece.widthB = 4.5f;
+    chunk.releaseCasing.push_back(piece);
+    piece.colorA = piece.colorB = packed(ink);
+    piece.widthA = piece.widthB = 2.0f;
+    chunk.releaseLines.push_back(piece);
+    NetworkMarker ring;
+    offset(world(15.0, 8.0), ring.position);
+    ring.fill = packed(casing);
+    ring.outline = packed(ink);
+    ring.size = 11.0f;
+    ring.outlineWidth = 2.5f;
+    ring.shape = 0.0f;
+    chunk.releasePoints.push_back(ring);
+    auto snapshot = std::make_shared<ParticlesSnapshot>();
+    snapshot->chunks.push_back(chunk);
+    snapshot->releasePieces = 1;
+    snapshot->releasePoints = 1;
+    snapshot->revision = 1;
+    pass->setParticles(snapshot);
+    const QImage image = offscreen.draw(renderer, input);
+    QVERIFY(!image.isNull());
+    ground.save(QDir(outputDir()).filePath(QStringLiteral("release-none.png")));
+    image.save(QDir(outputDir()).filePath(QStringLiteral("release.png")));
+    QCOMPARE(pass->stats().releasePieces, 1);
+    QCOMPARE(pass->stats().releasePoints, 1);
+    QCOMPARE(pass->stats().markers, 0);
+
+    const auto seen = [&](const QPoint &at) { return image.pixelColor(at); };
+    const auto lighter = [&](const QPoint &at) {
+        return seen(at).lightness() - ground.pixelColor(at).lightness();
+    };
+    // The line's axis is ink; 2 px off it only the casing reaches, lighter than the ground.
+    const QPoint axis = pixelOf(camera, world(15.0, 2.0));
+    QVERIFY2(colorDistance(seen(axis), ink) <= 40,
+             qPrintable(QStringLiteral("the line shows %1").arg(seen(axis).name())));
+    QVERIFY2(lighter(axis + QPoint(0, 2)) > 40 || lighter(axis - QPoint(0, 2)) > 40,
+             qPrintable(QStringLiteral("beside the line %1 and %2 over the ground %3")
+                            .arg(seen(axis + QPoint(0, 2)).name(), seen(axis - QPoint(0, 2)).name(),
+                                 ground.pixelColor(axis).name())));
+    // The ring: light inside, ink on its outline 3 to 6 px from its center (11 px across).
+    const QPoint ringCenter = pixelOf(camera, world(15.0, 8.0));
+    QVERIFY2(lighter(ringCenter) > 40,
+             qPrintable(QStringLiteral("the ring's center %1 over the ground %2")
+                            .arg(seen(ringCenter).name(), ground.pixelColor(ringCenter).name())));
+    int outline = 255;
+    for (int d = 3; d <= 6; ++d)
+        outline = std::min(outline, colorDistance(seen(ringCenter + QPoint(d, 0)), ink));
+    QVERIFY2(outline <= 40,
+             qPrintable(QStringLiteral("the ring's outline is %1 off the ink").arg(outline)));
+    // Nothing elsewhere.
+    for (const QPoint &at : {pixelOf(camera, world(15.0, -8.0)), pixelOf(camera, world(30.0, 2.0))})
+        QVERIFY2(colorDistance(seen(at), ground.pixelColor(at)) <= 2,
+                 qPrintable(QStringLiteral("(%1, %2) shows %3, the ground %4")
+                                .arg(at.x())
+                                .arg(at.y())
+                                .arg(seen(at).name(), ground.pixelColor(at).name())));
+
+    pass->setParticles(nullptr);
+    const QImage cleared = offscreen.draw(renderer, input);
+    QCOMPARE(pass->stats().releasePieces, 0);
+    QVERIFY(colorDistance(cleared.pixelColor(axis), ground.pixelColor(axis)) <= 2);
+    renderer.release();
 }
 
 QTEST_MAIN(TestGlobeParticleView)
