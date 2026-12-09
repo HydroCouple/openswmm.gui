@@ -9,7 +9,9 @@
  *            - the sky's colors per design spec section 12, from orbit, near the ground and in the
  *              flat frame;
  *            - reversed depth: from orbit the near side hides the far side;
- *            - the bundled world tiles load.
+ *            - the bundled world tiles load;
+ *            - P4.7 (R23): without the world basemap the globe and the flat frame show the
+ *              surface color.
  *            Rendering needs a device with texture arrays (Metal on macOS); without one those cases
  *            skip. Images and a report go to SCENE_TEST_OUTPUT/renderer.
  * @author    Caleb Buahin <caleb.buahin@gmail.com>
@@ -231,6 +233,7 @@ private slots:
     void flatFrameGroundAndSky();
     void nearSideHidesFarSide();
     void bundledWorldLoads();
+    void theSurfaceColorShowsWithoutTheWorld();
 };
 
 void TestGlobeRenderer::initTestCase()
@@ -555,6 +558,48 @@ void TestGlobeRenderer::bundledWorldLoads()
     QCOMPARE(qAlpha(denver.pixel(px, py)), 255);
     const QImage pacific = BasemapTileSource::bundledImage(TilePyramid::tileAt(-150.0, 0.0, 3));
     QCOMPARE(qAlpha(pacific.pixel(128, 128)), 0);
+}
+
+void TestGlobeRenderer::theSurfaceColorShowsWithoutTheWorld()
+{
+    if (!m_device.rhi)
+        QSKIP("No device with texture arrays.");
+    // R23 (owner, 2026-12-08): with no imagery, the world basemap off shows the surface color, on
+    // the globe (plan view near the ground, over the ocean shading's place) and in the flat frame;
+    // on, the ocean shading as before.
+    const QColor surface(250, 240, 230);
+    auto cam = camera(Mode::Plan, 10.3, 55.3, 600.0, 0.0, 0.0, {320, 240});
+    GlobeRenderer renderer;
+    GlobeRenderer::FrameInput input = inputFor(*cam);
+    input.worldBasemap = false;
+    input.surfaceColor = surface;
+    const QImage plain = drawOffscreen(*m_device.rhi, renderer, input);
+    QVERIFY(!plain.isNull());
+    plain.save(outputDir() + QStringLiteral("/surface-globe.png"));
+    const QPoint center(plain.width() / 2, plain.height() / 2);
+    QVERIFY2(colorDistance(plain.pixel(center), surface) <= 3,
+             qPrintable(QColor(plain.pixel(center)).name()));
+    input.worldBasemap = true;
+    GlobeRenderer world;
+    const QImage ocean = drawOffscreen(*m_device.rhi, world, input);
+    QVERIFY(!ocean.isNull());
+    QVERIFY2(colorDistance(ocean.pixel(center), surface) > 100,
+             qPrintable(QColor(ocean.pixel(center)).name()));
+
+    SceneCameraModel flat;
+    flat.setFrame(m_flat.get());
+    flat.setViewportSize({320, 240});
+    flat.setMode(Mode::Plan);
+    flat.lookAt(Vec3d{500.0, 300.0, 0.0}, 400.0, 0.0, 0.0);
+    GlobeRenderer::FrameInput flatInput = inputFor(flat);
+    flatInput.worldBasemap = false;
+    flatInput.surfaceColor = surface;
+    GlobeRenderer flatRenderer;
+    const QImage ground = drawOffscreen(*m_device.rhi, flatRenderer, flatInput);
+    QVERIFY(!ground.isNull());
+    ground.save(outputDir() + QStringLiteral("/surface-flat.png"));
+    QVERIFY2(colorDistance(ground.pixel(center), surface) <= 3,
+             qPrintable(QColor(ground.pixel(center)).name()));
 }
 
 QTEST_MAIN(TestGlobeRenderer)

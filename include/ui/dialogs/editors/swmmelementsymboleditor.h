@@ -17,9 +17,12 @@
 #include "ui/dialogs/istyleeditorwidget.h"
 
 class QCheckBox;
+class QComboBox;
 class QDoubleSpinBox;
 class QFontComboBox;
+class QGroupBox;
 class QLineEdit;
+class QSpinBox;
 
 class SwmmElementSymbolAdapter;
 
@@ -64,6 +67,8 @@ private:
      * fonts, arrow dimensions/color or change the swatch into a line-kind preview.
      */
     void updatePreview();
+    /*! \brief The extrusion's rows that apply: the attribute for its source, the range when fixed. */
+    void updateExtrusionEnables();
 
     SwmmElementSymbolAdapter *m_adapter = nullptr;
 
@@ -84,6 +89,28 @@ private:
     QDoubleSpinBox *m_arrowWidSpin = nullptr;  ///< width ACROSS the link
     ColorButton *m_arrowColorBtn = nullptr;
     QCheckBox *m_arrowsFlowPosBox = nullptr;
+
+    // 3D globe viewer R39: the ground marker (node kinds only)
+    QGroupBox *m_groundBox = nullptr;
+    QCheckBox *m_groundShowBox = nullptr;
+    QComboBox *m_groundStyleCombo = nullptr; ///< Ring, Glyph
+    QDoubleSpinBox *m_groundSizeSpin = nullptr;
+    ColorButton *m_groundFillBtn = nullptr;
+    ColorButton *m_groundOutlineBtn = nullptr;
+    QDoubleSpinBox *m_groundOutlineWSpin = nullptr;
+    QSpinBox *m_groundOpacitySpin = nullptr; ///< Percent
+
+    // 3D globe viewer (2026-12-09): the extrusion (Subcatchments only)
+    QGroupBox *m_extrusionBox = nullptr;
+    QCheckBox *m_extrusionShowBox = nullptr;
+    QComboBox *m_extrusionSourceCombo = nullptr;    ///< Attribute, Result
+    QComboBox *m_extrusionAttributeCombo = nullptr; ///< kExtrusionAttributes, key as user data
+    QComboBox *m_extrusionTransformCombo = nullptr; ///< Linear, Square root, Logarithmic
+    QDoubleSpinBox *m_extrusionMinSpin = nullptr;
+    QDoubleSpinBox *m_extrusionMaxSpin = nullptr;
+    QCheckBox *m_extrusionFixedBox = nullptr;
+    QDoubleSpinBox *m_extrusionRangeMinSpin = nullptr;
+    QDoubleSpinBox *m_extrusionRangeMaxSpin = nullptr;
 
     StylePreviewSwatch *m_preview = nullptr;
 };

@@ -144,6 +144,8 @@ private slots:
     void gpuDeviceIsAComputerPreferenceTheEngineFollows();
     void plotDefaultsUseFormatDecimalsAndCustomRows();
     void keyboardPageShowsTheCommandColumn();
+    void lockPlanWhileEditingPersists();
+    void lightingPersists();
     void installedExtensionsWaitForApply();
 };
 
@@ -223,6 +225,7 @@ void TestPreferencesDialogRoundtrip::structure()
         QStringLiteral("Simulation Defaults"),
         QStringLiteral("Object Defaults"),
         QStringLiteral("Map Display"),
+        QStringLiteral("3D View"), // P4.5 (3D globe viewer P4 sub-plan R8)
         QStringLiteral("Measure Tool"),
         QStringLiteral("Plots"),
         QStringLiteral("Naming"),
@@ -731,6 +734,114 @@ void TestPreferencesDialogRoundtrip::plotDefaultsUseFormatDecimalsAndCustomRows(
     prefs->setPlotYAxisFormatMode(5);
     prefs->setPlotYAxisPrecision(2);
     prefs->setPlotYAxisCustomFormat(QStringLiteral("%g"));
+}
+
+/** @brief 3D globe viewer P4.5 (P4 sub-plan R8): 3D View › Lock plan view while editing, off by
+ *  default, reaches PreferencesManager on Apply and shows again on reopen. */
+void TestPreferencesDialogRoundtrip::lockPlanWhileEditingPersists()
+{
+    PreferencesManager *prefs = PreferencesManager::instance();
+    QVERIFY(!prefs->lockPlanWhileEditing());
+    PreferencesDialog dialog(nullptr);
+    auto *box = dialog.findChild<QCheckBox *>(QStringLiteral("lockPlanWhileEditing"));
+    QVERIFY(box);
+    QCOMPARE(box->text(), QStringLiteral("Lock plan view while editing"));
+    QVERIFY(!box->isChecked());
+    box->setChecked(true);
+    QVERIFY(QMetaObject::invokeMethod(&dialog, "onApply", Qt::DirectConnection));
+    QVERIFY(prefs->lockPlanWhileEditing());
+    PreferencesDialog reopened(nullptr);
+    auto *again = reopened.findChild<QCheckBox *>(QStringLiteral("lockPlanWhileEditing"));
+    QVERIFY(again && again->isChecked());
+    again->setChecked(false);
+    QVERIFY(QMetaObject::invokeMethod(&reopened, "onApply", Qt::DirectConnection));
+    QVERIFY(!prefs->lockPlanWhileEditing());
+}
+
+/*! 3D globe viewer P4 sub-plan R30: the sun's azimuth, altitude and the shading strength live on
+ *  the 3D View page, default 315 / 45 / 65 %, and round-trip through Apply and Reset. R38 (owner
+ *  2026-12-08): the sun's brightness joins them, 50-150 %, default 100 %. */
+void TestPreferencesDialogRoundtrip::lightingPersists()
+{
+    PreferencesManager *prefs = PreferencesManager::instance();
+    QCOMPARE(prefs->sunAzimuth(), 315.0);
+    QCOMPARE(prefs->sunAltitude(), 45.0);
+    QCOMPARE(prefs->shadingStrength(), 0.65);
+    QCOMPARE(prefs->sunBrightness(), 1.0);
+    PreferencesDialog dialog(nullptr);
+    auto *azimuth = dialog.findChild<QDoubleSpinBox *>(QStringLiteral("sunAzimuth"));
+    auto *altitude = dialog.findChild<QDoubleSpinBox *>(QStringLiteral("sunAltitude"));
+    auto *strength = dialog.findChild<QSpinBox *>(QStringLiteral("shadingStrength"));
+    auto *brightness = dialog.findChild<QSpinBox *>(QStringLiteral("sunBrightness"));
+    QVERIFY(azimuth && altitude && strength && brightness);
+    // All four sit on the 3D View page, in a "Lighting" group.
+    auto *group = qobject_cast<QGroupBox *>(azimuth->parentWidget());
+    QVERIFY(group);
+    QCOMPARE(group->title(), QStringLiteral("Lighting"));
+    QCOMPARE(altitude->parentWidget(), group);
+    QCOMPARE(strength->parentWidget(), group);
+    QCOMPARE(brightness->parentWidget(), group);
+    QCOMPARE(azimuth->value(), 315.0);
+    QCOMPARE(altitude->value(), 45.0);
+    QCOMPARE(strength->value(), 65);
+    QCOMPARE(brightness->value(), 100);
+    QCOMPARE(azimuth->maximum(), 360.0);
+    QCOMPARE(altitude->maximum(), 90.0);
+    QCOMPARE(strength->maximum(), 100);
+    QCOMPARE(brightness->minimum(), 50);
+    QCOMPARE(brightness->maximum(), 150);
+    QCOMPARE(brightness->suffix(), QStringLiteral(" %"));
+
+    int changes = 0;
+    connect(prefs, &PreferencesManager::preferenceChanged, this,
+            [&](const QString &group, const QString &key) {
+                if (group == QLatin1String("View3D") && key.startsWith(QLatin1String("Sun")))
+                    ++changes;
+                if (group == QLatin1String("View3D") && key == QLatin1String("ShadingStrength"))
+                    ++changes;
+            });
+    azimuth->setValue(90.0);
+    altitude->setValue(20.0);
+    strength->setValue(100);
+    brightness->setValue(130);
+    QVERIFY(QMetaObject::invokeMethod(&dialog, "onApply", Qt::DirectConnection));
+    QCOMPARE(prefs->sunAzimuth(), 90.0);
+    QCOMPARE(prefs->sunAltitude(), 20.0);
+    QCOMPARE(prefs->shadingStrength(), 1.0);
+    QCOMPARE(prefs->sunBrightness(), 1.3);
+    QCOMPARE(changes, 4);
+
+    PreferencesDialog reopened(nullptr);
+    auto *again = reopened.findChild<QDoubleSpinBox *>(QStringLiteral("sunAzimuth"));
+    QVERIFY(again);
+    QCOMPARE(again->value(), 90.0);
+    QCOMPARE(reopened.findChild<QDoubleSpinBox *>(QStringLiteral("sunAltitude"))->value(), 20.0);
+    QCOMPARE(reopened.findChild<QSpinBox *>(QStringLiteral("shadingStrength"))->value(), 100);
+    QCOMPARE(reopened.findChild<QSpinBox *>(QStringLiteral("sunBrightness"))->value(), 130);
+    QVERIFY(QMetaObject::invokeMethod(&reopened, "onResetToDefaults", Qt::DirectConnection));
+    QCOMPARE(again->value(), 315.0);
+    QCOMPARE(reopened.findChild<QSpinBox *>(QStringLiteral("sunBrightness"))->value(), 100);
+    QVERIFY(QMetaObject::invokeMethod(&reopened, "onApply", Qt::DirectConnection));
+    QCOMPARE(prefs->sunAzimuth(), 315.0);
+    QCOMPARE(prefs->sunAltitude(), 45.0);
+    QCOMPARE(prefs->shadingStrength(), 0.65);
+    QCOMPARE(prefs->sunBrightness(), 1.0);
+    // Out-of-range values are clamped by the manager, not stored.
+    prefs->setSunAltitude(120.0);
+    QCOMPARE(prefs->sunAltitude(), 90.0);
+    prefs->setShadingStrength(-1.0);
+    QCOMPARE(prefs->shadingStrength(), 0.0);
+    prefs->setSunBrightness(3.0);
+    QCOMPARE(prefs->sunBrightness(), 1.5);
+    prefs->setSunBrightness(0.1);
+    QCOMPARE(prefs->sunBrightness(), 0.5);
+    // R38: the sun popover's Reset puts all four back at once.
+    prefs->setSunAzimuth(10.0);
+    prefs->resetLighting();
+    QCOMPARE(prefs->sunAzimuth(), 315.0);
+    QCOMPARE(prefs->sunAltitude(), 45.0);
+    QCOMPARE(prefs->shadingStrength(), 0.65);
+    QCOMPARE(prefs->sunBrightness(), 1.0);
 }
 
 /** @brief Preferences → Extensions → Installed writes an extension's enable switch on Apply only,

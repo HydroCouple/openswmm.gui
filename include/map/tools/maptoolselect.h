@@ -310,6 +310,9 @@ private:
      * @param[in] pixel Widget click point.
      * @param[in] mods Shift adds BEFORE Control subtracts; otherwise Replace (other modifiers do
      *   not suppress replace).
+     * @note A surface that names the object drawn under the pixel (IMapSurface::pickFeatureAt,
+     *   the 3D view with the network at its elevations) decides the hit first, with the model's
+     *   topmost visible results layer as the picked output; otherwise the map search below.
      * @note Tolerance=max(stored radius, visible model marker halfbound+4), converted via max-axis
      *   map delta with integer pixel arguments. Shared results-first network pick can prepend
      *   its preferred output; remaining visible layers are queried topmost first (descending
@@ -319,7 +322,8 @@ private:
      * @note Hit changes only selected layer, emits selectionChanged (and resultsLayerPicked when
      *   output). Miss with no Shift/Control clears nonempty SWMM/GIS selections across ALL layers
      *   including hidden. Editable FeatureLayer inherits GIS picking; mesh/raster are unsupported
-     *   on this click path. No undo/repaint directly here; release caller invalidates.
+     *   on this click path (a cell the surface names is left to the mesh selection tools). No
+     *   undo/repaint directly here; release caller invalidates.
      */
     void selectAtPoint(const QPoint &pixel, Qt::KeyboardModifiers mods);
     /**

@@ -15,6 +15,7 @@ layout(std140, binding = 0) uniform Sky {
     vec4 forwardW; // world view direction; w = elevation of the screen's top edge above the horizon (rad)
     vec4 zenith;   // local up at the eye; w = dip of the horizon (rad)
     vec4 viewport; // device width, height, radians per device pixel, device pixel ratio
+    vec4 sun;      // R30's sun in world space (its disc and glow); w = 1 when set
 } sky;
 
 out gl_PerVertex { vec4 gl_Position; };

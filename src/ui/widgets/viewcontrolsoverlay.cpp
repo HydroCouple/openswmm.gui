@@ -13,6 +13,7 @@
 #include "ui/theme/reducedmotion.h"
 #include "ui/theme/thememanager.h"
 #include "ui/widgets/overlaychrome.h"
+#include "ui/widgets/sunpopover.h"
 #include "ui/widgets/terrainpopover.h"
 
 #include <QApplication>
@@ -149,15 +150,24 @@ protected:
     [[nodiscard]] bool hovered() const { return isEnabled() && underMouse(); }
 };
 
-/*! \brief Perspective, Ortho or Plan: a raised pill when current (spec section 2). */
+/*!
+ * \brief Perspective, Ortho or Plan: a glyph, on a raised pill when current (spec section 2;
+ *        owner 2026-12-09: illustrative icons instead of the words, so the row shrinks). The
+ *        text stays as the accessible name, the tooltip names the mode in full.
+ */
 class SegmentButton final : public OverlayButton
 {
 public:
-    SegmentButton(const QString &text, QWidget *parent) : OverlayButton(parent)
+    static constexpr double kGlyphSize = 16.0;
+
+    SegmentButton(const OverlayGlyph &glyph, const QString &text, const QString &tip,
+                  QWidget *parent)
+        : OverlayButton(parent), m_glyph(glyph)
     {
         setText(text);
         setCheckable(true);
         setAccessibleName(text);
+        setToolTip(tip);
     }
 
 protected:
@@ -165,7 +175,7 @@ protected:
     {
         const OverlayColors colors = OverlayColors::current();
         QPainter p(this);
-        p.setRenderHints(QPainter::Antialiasing | QPainter::TextAntialiasing);
+        p.setRenderHints(QPainter::Antialiasing);
         const QRectF r = QRectF(rect());
         p.setPen(Qt::NoPen);
         if (isChecked()) {
@@ -175,12 +185,17 @@ protected:
             p.setBrush(colors.accentSoft);
             p.drawRoundedRect(r, 6.0, 6.0);
         }
-        p.setFont(overlayFont(12.5, isChecked() ? QFont::DemiBold : QFont::Medium));
-        p.setPen(isChecked() ? colors.text : colors.hint);
-        p.drawText(r, Qt::AlignCenter, text());
+        const QRectF box(r.center().x() - kGlyphSize / 2.0, r.center().y() - kGlyphSize / 2.0,
+                         kGlyphSize, kGlyphSize);
+        // The current mode in the text tone with its accent; the others in the hint tone only.
+        paintGlyph(p, box, m_glyph, isChecked() ? colors.text : colors.hint,
+                   isChecked() ? colors.accent : colors.hint);
         if (hasFocus())
             paintFocusRing(p, r, 6.0, colors);
     }
+
+private:
+    OverlayGlyph m_glyph;
 };
 
 /*! \brief Lock, Terrain or Collapse: a glyph button of the row. */
@@ -401,8 +416,9 @@ ViewControlsOverlay::ViewControlsOverlay(QWidget *map, scene::SceneCameraModel *
             m_navigation->faceNorth();
     });
 
-    const auto segment = [this](const QString &text, const char *name, Mode mode) {
-        auto *button = new SegmentButton(text, this);
+    const auto segment = [this](const OverlayGlyph &glyph, const QString &text, const QString &tip,
+                                const char *name, Mode mode) {
+        auto *button = new SegmentButton(glyph, text, tip, this);
         button->setObjectName(QLatin1String(name));
         connect(button, &QAbstractButton::clicked, this, [this, mode] {
             if (m_navigation)
@@ -411,9 +427,12 @@ ViewControlsOverlay::ViewControlsOverlay(QWidget *map, scene::SceneCameraModel *
         });
         return button;
     };
-    m_perspective = segment(tr("Perspective"), "viewControlsPerspective", Mode::Perspective);
-    m_ortho = segment(tr("Ortho"), "viewControlsOrtho", Mode::Ortho);
-    m_plan = segment(tr("Plan"), "viewControlsPlan", Mode::Plan);
+    m_perspective = segment(kGlyphPerspective, tr("Perspective"), tr("Perspective view"),
+                            "viewControlsPerspective", Mode::Perspective);
+    m_ortho = segment(kGlyphOrtho, tr("Ortho"), tr("Orthographic view"), "viewControlsOrtho",
+                      Mode::Ortho);
+    m_plan = segment(kGlyphPlan, tr("Plan"), tr("Plan view: straight down, north up"),
+                     "viewControlsPlan", Mode::Plan);
 
     m_lock = new GlyphButton(kGlyphLock, 15.0, this);
     m_lock->setObjectName(QStringLiteral("viewControlsLock"));
@@ -447,6 +466,26 @@ ViewControlsOverlay::ViewControlsOverlay(QWidget *map, scene::SceneCameraModel *
             m_popover->dismiss();
     });
 
+    // R38: the application's sun, so always enabled; checked while its popover is open.
+    m_sun = new GlyphButton(kGlyphSun, 16.0, this);
+    m_sun->setObjectName(QStringLiteral("viewControlsSun"));
+    m_sun->setAccessibleName(tr("Sun and lighting"));
+    m_sun->setToolTip(tr("Sun and lighting"));
+    m_sun->setCheckable(true);
+    if (m_map) {
+        m_sunPopover = new SunPopover(m_map);
+        m_sunPopover->setPassThrough(m_sun);
+        connect(m_sunPopover, &SunPopover::closed, this, [this] { m_sun->setChecked(false); });
+    }
+    connect(m_sun, &QAbstractButton::toggled, this, [this](bool open) {
+        if (!m_sunPopover)
+            return;
+        if (open)
+            m_sunPopover->openAbove(rowRect());
+        else
+            m_sunPopover->dismiss();
+    });
+
     m_collapse = new GlyphButton(kGlyphChevronRight, 12.0, this);
     m_collapse->setObjectName(QStringLiteral("viewControlsCollapse"));
     m_collapse->setAccessibleName(tr("Collapse view controls"));
@@ -459,7 +498,8 @@ ViewControlsOverlay::ViewControlsOverlay(QWidget *map, scene::SceneCameraModel *
     connect(m_pill, &QAbstractButton::clicked, this,
             [] { ViewControlsState::instance()->setCollapsed(false); });
 
-    for (QAbstractButton *button : {m_perspective, m_ortho, m_plan, m_lock, m_collapse, m_pill})
+    for (QAbstractButton *button :
+         {m_perspective, m_ortho, m_plan, m_lock, m_sun, m_collapse, m_pill})
         button->setCursor(Qt::PointingHandCursor);
 
     m_animation = new QVariantAnimation(this);
@@ -536,19 +576,10 @@ double ViewControlsOverlay::needleAngle() const
     return angle < 0.0 ? angle + 360.0 : angle;
 }
 
-int ViewControlsOverlay::segmentWidth(const QString &text, bool current) const
-{
-    const QFontMetricsF metrics(overlayFont(12.5, current ? QFont::DemiBold : QFont::Medium));
-    return int(std::ceil(metrics.horizontalAdvance(text))) + 2 * kSegmentPadding;
-}
-
 QSize ViewControlsOverlay::rowSize() const
 {
-    const Mode mode = m_camera ? m_camera->mode() : Mode::Plan;
-    int width = segmentWidth(m_perspective->text(), mode == Mode::Perspective) +
-                segmentWidth(m_ortho->text(), mode == Mode::Ortho) +
-                segmentWidth(m_plan->text(), mode == Mode::Plan) + kLockWidth +
-                (1 + 2 * kSeparatorMargin) + kLockWidth + kCollapseWidth + 6 * kItemGap;
+    int width = 3 * kSegmentWidth + kLockWidth + (1 + 2 * kSeparatorMargin) + kLockWidth +
+                kLockWidth + kCollapseWidth + 7 * kItemGap;
     width += 2 * kRowPadding + 2;
     return {width, kItemHeight + 2 * kRowPadding + 2};
 }
@@ -591,6 +622,7 @@ QList<QAbstractButton *> ViewControlsOverlay::rowItems() const
     QList<QAbstractButton *> items{m_compass, m_perspective, m_ortho, m_plan, m_lock};
     if (m_terrain->isEnabled())
         items.append(m_terrain);
+    items.append(m_sun);
     items.append(m_collapse);
     return items;
 }
@@ -620,6 +652,13 @@ void ViewControlsOverlay::applyCollapsed(bool collapsed, bool animate)
     m_fromSize = rowRect().size();
     m_collapsed = collapsed;
     m_animation->stop();
+    // Collapsing closes the row's popovers with it; the pill then stands alone.
+    if (collapsed) {
+        if (m_popover)
+            m_popover->dismiss();
+        if (m_sunPopover)
+            m_sunPopover->dismiss();
+    }
     if (animate && !motionReduced() && isVisible()) {
         m_animation->setStartValue(m_expanded);
         m_animation->setEndValue(collapsed ? 0.0 : 1.0);
@@ -642,33 +681,41 @@ void ViewControlsOverlay::relayout()
     const bool animating = m_animation->state() == QAbstractAnimation::Running;
 
     const bool showRow = !m_collapsed && !animating;
-    for (QAbstractButton *b : {m_perspective, m_ortho, m_plan, m_lock, m_terrain, m_collapse})
+    for (QAbstractButton *b :
+         {m_perspective, m_ortho, m_plan, m_lock, m_terrain, m_sun, m_collapse})
         b->setVisible(showRow);
     m_pill->setVisible(m_collapsed && !animating);
     if (m_collapsed) {
         m_pill->setGeometry(row);
     } else {
-        const Mode mode = m_camera ? m_camera->mode() : Mode::Plan;
         int x = row.left() + 1 + kRowPadding;
         const int y = row.top() + 1 + kRowPadding;
         const auto place = [&](QAbstractButton *b, int w) {
             b->setGeometry(x, y, w, kItemHeight);
             x += w + kItemGap;
         };
-        place(m_perspective, segmentWidth(m_perspective->text(), mode == Mode::Perspective));
-        place(m_ortho, segmentWidth(m_ortho->text(), mode == Mode::Ortho));
-        place(m_plan, segmentWidth(m_plan->text(), mode == Mode::Plan));
+        place(m_perspective, kSegmentWidth);
+        place(m_ortho, kSegmentWidth);
+        place(m_plan, kSegmentWidth);
         place(m_lock, kLockWidth);
         x += 1 + 2 * kSeparatorMargin + kItemGap; // the separator
         place(m_terrain, kLockWidth);
+        place(m_sun, kLockWidth);
         place(m_collapse, kCollapseWidth);
     }
-    // The popover follows its row, and closes with it.
+    // The popovers follow their row (the pill, when the sun card was opened by a command while
+    // collapsed), and close while the row turns into the pill: applyCollapsed() closes them.
     if (m_popover && m_popover->isVisible()) {
-        if (showRow)
-            m_popover->openAbove(row);
-        else
+        if (animating)
             m_popover->dismiss();
+        else
+            m_popover->openAbove(row);
+    }
+    if (m_sunPopover && m_sunPopover->isVisible()) {
+        if (animating)
+            m_sunPopover->dismiss();
+        else
+            m_sunPopover->openAbove(row);
     }
 
     // Input only over the cards and their shadows; elsewhere the map below takes it.
@@ -785,6 +832,16 @@ void ViewControlsOverlay::setTerrainModel(scene::TerrainDisplayModel *model)
     m_terrain->setChecked(false);
     m_terrain->setEnabled(m_popover != nullptr);
     relayout();
+}
+
+void ViewControlsOverlay::openSunPopover()
+{
+    if (!m_sunPopover)
+        return;
+    if (m_sun->isChecked())
+        m_sunPopover->openAbove(rowRect()); // already open: bring it back to its place
+    else
+        m_sun->setChecked(true); // toggled() opens it above the row, or the pill
 }
 
 void ViewControlsOverlay::focusControls()

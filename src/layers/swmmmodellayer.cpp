@@ -418,6 +418,30 @@ SymbolStyle styleFromElementSymbol(const SWMMElementSymbol &s, SWMMModelLayer::C
         layer.props.insert(QStringLiteral("arrowColor"), QVariant::fromValue(s.arrowColor));
         layer.props.insert(QStringLiteral("arrowOnlyWhenFlowPos"), s.arrowOnlyWhenFlowPos);
     }
+    // 3D globe viewer R39: the node kinds' ground marker, lossless as the arrows.
+    if (layer.kind == SymbolLayerKind::SimpleMarker && c != SWMMModelLayer::CatRainGages) {
+        layer.props.insert(QStringLiteral("groundMarkerShown"), s.showGroundMarker);
+        layer.props.insert(QStringLiteral("groundMarker"), int(s.groundMarker));
+        layer.props.insert(QStringLiteral("groundMarkerSize"), s.groundSize);
+        layer.props.insert(QStringLiteral("groundMarkerFillColor"),
+                           QVariant::fromValue(s.groundFillColor));
+        layer.props.insert(QStringLiteral("groundMarkerOutlineColor"),
+                           QVariant::fromValue(s.groundOutlineColor));
+        layer.props.insert(QStringLiteral("groundMarkerOutlineWidth"), s.groundOutlineWidth);
+        layer.props.insert(QStringLiteral("groundMarkerOpacity"), s.groundOpacity);
+    }
+    // 3D globe viewer (2026-12-09): the Subcatchments' extrusion, lossless as the ground marker.
+    if (c == SWMMModelLayer::CatSubcatchments) {
+        layer.props.insert(QStringLiteral("extrusionEnabled"), s.extrusionEnabled);
+        layer.props.insert(QStringLiteral("extrusionSource"), s.extrusionSource);
+        layer.props.insert(QStringLiteral("extrusionAttribute"), s.extrusionAttribute);
+        layer.props.insert(QStringLiteral("extrusionTransform"), s.extrusionTransform);
+        layer.props.insert(QStringLiteral("extrusionMinMeters"), s.extrusionMinMeters);
+        layer.props.insert(QStringLiteral("extrusionMaxMeters"), s.extrusionMaxMeters);
+        layer.props.insert(QStringLiteral("extrusionFixedRange"), s.extrusionFixedRange);
+        layer.props.insert(QStringLiteral("extrusionRangeMin"), s.extrusionRangeMin);
+        layer.props.insert(QStringLiteral("extrusionRangeMax"), s.extrusionRangeMax);
+    }
     style.layers.append(layer);
     return style;
 }
@@ -524,6 +548,46 @@ SWMMElementSymbol elementSymbolFromStyle(const SymbolStyle &style,
     if (layer.props.contains(QStringLiteral("arrowOnlyWhenFlowPos")))
         out.arrowOnlyWhenFlowPos =
             layer.props.value(QStringLiteral("arrowOnlyWhenFlowPos")).toBool();
+    // R39: absent in projects written before the ground marker: the fallback's (seeded) values.
+    if (layer.props.contains(QStringLiteral("groundMarkerShown")))
+        out.showGroundMarker = layer.props.value(QStringLiteral("groundMarkerShown")).toBool();
+    if (layer.props.contains(QStringLiteral("groundMarker")))
+        out.groundMarker = layer.props.value(QStringLiteral("groundMarker")).toInt() == 1
+                               ? SWMMElementSymbol::GroundMarker::Glyph
+                               : SWMMElementSymbol::GroundMarker::Ring;
+    if (layer.props.contains(QStringLiteral("groundMarkerSize")))
+        out.groundSize = layer.props.value(QStringLiteral("groundMarkerSize")).toDouble();
+    if (const QColor c = propColor(layer.props, "groundMarkerFillColor"); c.isValid())
+        out.groundFillColor = c;
+    if (const QColor c = propColor(layer.props, "groundMarkerOutlineColor"); c.isValid())
+        out.groundOutlineColor = c;
+    if (layer.props.contains(QStringLiteral("groundMarkerOutlineWidth")))
+        out.groundOutlineWidth =
+            layer.props.value(QStringLiteral("groundMarkerOutlineWidth")).toDouble();
+    if (layer.props.contains(QStringLiteral("groundMarkerOpacity")))
+        out.groundOpacity = layer.props.value(QStringLiteral("groundMarkerOpacity")).toDouble();
+    // Absent in projects written before the extrusion: the fallback's (default) values.
+    if (layer.props.contains(QStringLiteral("extrusionEnabled")))
+        out.extrusionEnabled = layer.props.value(QStringLiteral("extrusionEnabled")).toBool();
+    if (layer.props.contains(QStringLiteral("extrusionSource")))
+        out.extrusionSource =
+            layer.props.value(QStringLiteral("extrusionSource")).toInt() == 1 ? 1 : 0;
+    if (layer.props.contains(QStringLiteral("extrusionAttribute")))
+        out.extrusionAttribute = layer.props.value(QStringLiteral("extrusionAttribute")).toString();
+    if (layer.props.contains(QStringLiteral("extrusionTransform"))) {
+        const int transform = layer.props.value(QStringLiteral("extrusionTransform")).toInt();
+        out.extrusionTransform = transform >= 0 && transform <= 2 ? transform : 0;
+    }
+    if (layer.props.contains(QStringLiteral("extrusionMinMeters")))
+        out.extrusionMinMeters = layer.props.value(QStringLiteral("extrusionMinMeters")).toDouble();
+    if (layer.props.contains(QStringLiteral("extrusionMaxMeters")))
+        out.extrusionMaxMeters = layer.props.value(QStringLiteral("extrusionMaxMeters")).toDouble();
+    if (layer.props.contains(QStringLiteral("extrusionFixedRange")))
+        out.extrusionFixedRange = layer.props.value(QStringLiteral("extrusionFixedRange")).toBool();
+    if (layer.props.contains(QStringLiteral("extrusionRangeMin")))
+        out.extrusionRangeMin = layer.props.value(QStringLiteral("extrusionRangeMin")).toDouble();
+    if (layer.props.contains(QStringLiteral("extrusionRangeMax")))
+        out.extrusionRangeMax = layer.props.value(QStringLiteral("extrusionRangeMax")).toDouble();
 
     // P1 — line archetype override. The legacy painter draws links with the
     // *pen* (outlineColor / outlineWidth); LineSymbolStyleAdapter writes the
@@ -605,6 +669,15 @@ SWMMModelLayer::SWMMModelLayer(const QString &modelFilePath, OpenSWMMVisWorkspac
     m_dividerSym.fillColor = Qt::green;
     m_dividerSym.size = 8.0;
     m_dividerSym.markerShape = Marker::Diamond;
+    // 3D globe viewer R39: where a node meets the terrain, a ring in the type's color, its fill a
+    // quarter of it. A virtual junction is a break point in a pipe, not a manhole: its glyph.
+    for (SWMMElementSymbol *node : {&m_junctionSym, &m_virtualJunctionSym, &m_inletJunctionSym,
+                                    &m_outfallSym, &m_storageSym, &m_dividerSym}) {
+        node->groundOutlineColor = node->fillColor;
+        node->groundFillColor = node->fillColor;
+        node->groundFillColor.setAlpha(64);
+    }
+    m_virtualJunctionSym.groundMarker = SWMMElementSymbol::GroundMarker::Glyph;
     // Link kinds paint from the per-kind symbol's fillColor (line color) and
     // size (line width in px) — see linkPenForType() in swmmlayeritem.cpp and
     // the QSG link pass. The fill colors below already match the global
@@ -3001,12 +3074,17 @@ void SWMMModelLayer::syncSingleRendererFromStruct(Category c, const SWMMElementS
 // every mounted editor reflects changes made through ANY path (renderer
 // back-write, style import, Cancel rollback). resyncSymbolAdapter never
 // re-invokes the writer, so there is no recursion.
+// Each setter emits presentationChanged as well as repaintRequested: the 2D canvas
+// repaints on the latter, and the 3D view (GlobeView) rebuilds its network snapshot,
+// labels and subcatchment drape on the former (owner 2026-12-09: style edits did not
+// reach the 3D view).
 void SWMMModelLayer::setJunctionSymbol(const SWMMElementSymbol &s)
 {
     m_junctionSym = s;
     syncSingleRendererFromStruct(CatJunctions, s);
     resyncSymbolAdapter(QStringLiteral("model.junctions"), s);
     m_needsRebuild = true;
+    emit presentationChanged(); // the 3D view rebuilds its network on this
     emit repaintRequested();
 }
 void SWMMModelLayer::setOutfallSymbol(const SWMMElementSymbol &s)
@@ -3015,6 +3093,7 @@ void SWMMModelLayer::setOutfallSymbol(const SWMMElementSymbol &s)
     syncSingleRendererFromStruct(CatOutfalls, s);
     resyncSymbolAdapter(QStringLiteral("model.outfalls"), s);
     m_needsRebuild = true;
+    emit presentationChanged(); // the 3D view rebuilds its network on this
     emit repaintRequested();
 }
 void SWMMModelLayer::setStorageSymbol(const SWMMElementSymbol &s)
@@ -3023,6 +3102,7 @@ void SWMMModelLayer::setStorageSymbol(const SWMMElementSymbol &s)
     syncSingleRendererFromStruct(CatStorage, s);
     resyncSymbolAdapter(QStringLiteral("model.storage"), s);
     m_needsRebuild = true;
+    emit presentationChanged(); // the 3D view rebuilds its network on this
     emit repaintRequested();
 }
 void SWMMModelLayer::setDividerSymbol(const SWMMElementSymbol &s)
@@ -3031,6 +3111,7 @@ void SWMMModelLayer::setDividerSymbol(const SWMMElementSymbol &s)
     syncSingleRendererFromStruct(CatDividers, s);
     resyncSymbolAdapter(QStringLiteral("model.dividers"), s);
     m_needsRebuild = true;
+    emit presentationChanged(); // the 3D view rebuilds its network on this
     emit repaintRequested();
 }
 // Virtual junctions share CatJunctions (D-G1: no persisted 5th category), so
@@ -3041,6 +3122,7 @@ void SWMMModelLayer::setVirtualJunctionSymbol(const SWMMElementSymbol &s)
     m_virtualJunctionSym = s;
     resyncSymbolAdapter(QStringLiteral("model.virtualjunctions"), s);
     m_needsRebuild = true;
+    emit presentationChanged(); // the 3D view rebuilds its network on this
     emit repaintRequested();
 }
 // Inlet junctions share CatJunctions too — same no-renderer-sync contract.
@@ -3049,6 +3131,7 @@ void SWMMModelLayer::setInletJunctionSymbol(const SWMMElementSymbol &s)
     m_inletJunctionSym = s;
     resyncSymbolAdapter(QStringLiteral("model.inletjunctions"), s);
     m_needsRebuild = true;
+    emit presentationChanged(); // the 3D view rebuilds its network on this
     emit repaintRequested();
 }
 // The connector overlay has no features and no category; only a repaint.
@@ -3056,6 +3139,7 @@ void SWMMModelLayer::setInletConnectorSymbol(const SWMMElementSymbol &s)
 {
     m_inletConnectorSym = s;
     resyncSymbolAdapter(QStringLiteral("model.inletconnectors"), s);
+    emit presentationChanged(); // the 3D view rebuilds its network on this
     emit repaintRequested();
 }
 void SWMMModelLayer::setConduitSymbol(const SWMMElementSymbol &s)
@@ -3064,6 +3148,7 @@ void SWMMModelLayer::setConduitSymbol(const SWMMElementSymbol &s)
     syncSingleRendererFromStruct(CatConduits, s);
     resyncSymbolAdapter(QStringLiteral("model.conduits"), s);
     m_needsRebuild = true;
+    emit presentationChanged(); // the 3D view rebuilds its network on this
     emit repaintRequested();
 }
 void SWMMModelLayer::setPumpSymbol(const SWMMElementSymbol &s)
@@ -3072,6 +3157,7 @@ void SWMMModelLayer::setPumpSymbol(const SWMMElementSymbol &s)
     syncSingleRendererFromStruct(CatPumps, s);
     resyncSymbolAdapter(QStringLiteral("model.pumps"), s);
     m_needsRebuild = true;
+    emit presentationChanged(); // the 3D view rebuilds its network on this
     emit repaintRequested();
 }
 void SWMMModelLayer::setOrificeSymbol(const SWMMElementSymbol &s)
@@ -3080,6 +3166,7 @@ void SWMMModelLayer::setOrificeSymbol(const SWMMElementSymbol &s)
     syncSingleRendererFromStruct(CatOrifices, s);
     resyncSymbolAdapter(QStringLiteral("model.orifices"), s);
     m_needsRebuild = true;
+    emit presentationChanged(); // the 3D view rebuilds its network on this
     emit repaintRequested();
 }
 void SWMMModelLayer::setWeirSymbol(const SWMMElementSymbol &s)
@@ -3088,6 +3175,7 @@ void SWMMModelLayer::setWeirSymbol(const SWMMElementSymbol &s)
     syncSingleRendererFromStruct(CatWeirs, s);
     resyncSymbolAdapter(QStringLiteral("model.weirs"), s);
     m_needsRebuild = true;
+    emit presentationChanged(); // the 3D view rebuilds its network on this
     emit repaintRequested();
 }
 void SWMMModelLayer::setOutletSymbol(const SWMMElementSymbol &s)
@@ -3096,6 +3184,7 @@ void SWMMModelLayer::setOutletSymbol(const SWMMElementSymbol &s)
     syncSingleRendererFromStruct(CatOutlets, s);
     resyncSymbolAdapter(QStringLiteral("model.outlets"), s);
     m_needsRebuild = true;
+    emit presentationChanged(); // the 3D view rebuilds its network on this
     emit repaintRequested();
 }
 void SWMMModelLayer::setSubcatchmentSymbol(const SWMMElementSymbol &s)
@@ -3104,6 +3193,7 @@ void SWMMModelLayer::setSubcatchmentSymbol(const SWMMElementSymbol &s)
     syncSingleRendererFromStruct(CatSubcatchments, s);
     resyncSymbolAdapter(QStringLiteral("model.subcatchments"), s);
     m_needsRebuild = true;
+    emit presentationChanged(); // the 3D view rebuilds its network on this
     emit repaintRequested();
 }
 void SWMMModelLayer::setRainGageSymbol(const SWMMElementSymbol &s)
@@ -3112,6 +3202,7 @@ void SWMMModelLayer::setRainGageSymbol(const SWMMElementSymbol &s)
     syncSingleRendererFromStruct(CatRainGages, s);
     resyncSymbolAdapter(QStringLiteral("model.raingages"), s);
     m_needsRebuild = true;
+    emit presentationChanged(); // the 3D view rebuilds its network on this
     emit repaintRequested();
 }
 
@@ -3121,6 +3212,46 @@ void SWMMModelLayer::resyncSymbolAdapter(const QString &routingId, const SWMMEle
     if (it != m_symbolAdapters.constEnd() && it.value())
         it.value()->resyncFrom(s);
 }
+
+namespace
+{
+/*! \brief The fields a kind draws (the symbol editor offers only those), by routing id. */
+SwmmElementSymbolAdapter::KindTraits kindTraitsFor(const QString &routingId)
+{
+    using Traits = SwmmElementSymbolAdapter::KindTraits;
+    Traits t;
+    if (routingId == QLatin1String("model.conduits") || routingId == QLatin1String("model.pumps") ||
+        routingId == QLatin1String("model.orifices") || routingId == QLatin1String("model.weirs")) {
+        // A link is a line in the kind's fill color, `size` wide, with flow arrows.
+        t.outlineColor = false;
+        t.outlineWidth = false;
+        t.sizeIsLineWidth = true;
+        t.arrows = true;
+    } else if (routingId == QLatin1String("model.outlets")) {
+        // The outlet pen is the preferences' (linkPenForType): only labels and arrows are its own.
+        t.fill = false;
+        t.outlineColor = false;
+        t.outlineWidth = false;
+        t.size = false;
+        t.arrows = true;
+    } else if (routingId == QLatin1String("model.subcatchments")) {
+        t.size = false;     // an area has no marker size
+        t.extrusion = true; // 2026-12-09: it can rise to a value in 3D
+    } else if (routingId == QLatin1String("model.inletconnectors")) {
+        // A dashed line in the fill color, outlineWidth wide; no features, so no labels.
+        t.outlineColor = false;
+        t.size = false;
+        t.labels = false;
+    } else if (routingId == QLatin1String("model.virtualjunctions") ||
+               routingId == QLatin1String("model.inletjunctions")) {
+        t.labels = false; // they share CatJunctions: the Junctions' labels apply
+        t.groundMarker = true;
+    } else if (routingId != QLatin1String("model.raingages")) {
+        t.groundMarker = true; // R39: junctions, outfalls, storage, dividers meet the ground
+    }
+    return t;
+}
+} // namespace
 
 SwmmElementSymbolAdapter *SWMMModelLayer::elementSymbolAdapter(const QString &routingId)
 {
@@ -3173,6 +3304,7 @@ SwmmElementSymbolAdapter *SWMMModelLayer::elementSymbolAdapter(const QString &ro
         auto *adapter = new SwmmElementSymbolAdapter(
             (this->*b.read)(), [this, write](const SWMMElementSymbol &s) { (this->*write)(s); },
             this);
+        adapter->setKindTraits(kindTraitsFor(routingId));
         m_symbolAdapters.insert(routingId, adapter);
         return adapter;
     }
@@ -3322,6 +3454,7 @@ void SWMMModelLayer::setLinkArrowsEnabled(Category c, bool enabled)
         return;
     sym->showArrows = enabled;
     resyncSymbolAdapter(linkKindRoutingId(c), *sym);
+    emit presentationChanged(); // the 3D view rebuilds its network on this
     emit repaintRequested();
 }
 
@@ -3371,6 +3504,7 @@ void SWMMModelLayer::setLinkArrowSize(Category c, double pixels)
         return;
     sym->arrowSize = pixels;
     resyncSymbolAdapter(linkKindRoutingId(c), *sym);
+    emit presentationChanged(); // the 3D view rebuilds its network on this
     emit repaintRequested();
 }
 
@@ -3418,6 +3552,7 @@ void SWMMModelLayer::setLinkArrowWidth(Category c, double pixels)
         return;
     sym->arrowWidth = pixels;
     resyncSymbolAdapter(linkKindRoutingId(c), *sym);
+    emit presentationChanged(); // the 3D view rebuilds its network on this
     emit repaintRequested();
 }
 
@@ -3467,6 +3602,7 @@ void SWMMModelLayer::setLinkArrowColor(Category c, const QColor &col)
         return;
     sym->arrowColor = col;
     resyncSymbolAdapter(linkKindRoutingId(c), *sym);
+    emit presentationChanged(); // the 3D view rebuilds its network on this
     emit repaintRequested();
 }
 
@@ -3514,6 +3650,7 @@ void SWMMModelLayer::setLinkArrowOnlyWhenFlowPos(Category c, bool onlyPos)
         return;
     sym->arrowOnlyWhenFlowPos = onlyPos;
     resyncSymbolAdapter(linkKindRoutingId(c), *sym);
+    emit presentationChanged(); // the 3D view rebuilds its network on this
     emit repaintRequested();
 }
 

@@ -14,6 +14,7 @@
 #include "scene/scenecameramodel.h"
 #include "scene/scenenavigationcontroller.h"
 #include "swmmvisprojectwindow.h"
+#include "ui/theme/iconfactory.h"
 #include "ui/widgets/viewcontrolsoverlay.h"
 
 #include <QAction>
@@ -52,6 +53,11 @@ SceneViewActions::SceneViewActions(QWidget *mainWindow, QMdiArea *area, WindowPr
              tr("Switch the 3D view between perspective and orthographic"), false);
     m_showViewControls = make(tr("&View Controls"), "actionShowViewControls",
                               tr("Show the 3D view controls on every 3D map"), true);
+    m_lighting =
+        make(tr("&Sun and Lighting…"), "actionView3DLighting",
+             tr("Set the sun's direction, shading and brightness for every 3D view"), false);
+    m_lighting->setIcon(ui::IconFactory::icon(QStringLiteral("Lighting")));
+    m_lighting->setIconText(tr("Lighting"));
     m_renderer2D = make(tr("&2D Canvas"), "actionMapRenderer2D",
                         tr("Show this document's map on the 2D canvas"), true);
     m_renderer3D = make(tr("&3D Scene"), "actionMapRenderer3D",
@@ -78,6 +84,8 @@ SceneViewActions::SceneViewActions(QWidget *mainWindow, QMdiArea *area, WindowPr
     m_view3DMenu->addAction(m_lockPlan);
     m_view3DMenu->addAction(m_northUp);
     m_view3DMenu->addAction(m_toggleProjection);
+    m_view3DMenu->addSeparator();
+    m_view3DMenu->addAction(m_lighting);
     m_rendererMenu = new QMenu(tr("Map &Renderer"), mainWindow);
     m_rendererMenu->setObjectName(QStringLiteral("menuMapRenderer"));
     m_rendererMenu->addAction(m_renderer2D);
@@ -109,6 +117,11 @@ SceneViewActions::SceneViewActions(QWidget *mainWindow, QMdiArea *area, WindowPr
     connect(m_northUp, &QAction::triggered, this, [this] {
         if (GlobeView *globe = shownGlobe())
             globe->navigation()->faceNorth();
+    });
+    connect(m_lighting, &QAction::triggered, this, [this] {
+        GlobeView *globe = shownGlobe();
+        if (globe && globe->viewControls())
+            globe->viewControls()->openSunPopover();
     });
 
     ui::ViewControlsState *state = ui::ViewControlsState::instance();
@@ -192,8 +205,8 @@ void SceneViewActions::refresh()
     const SceneCameraModel *camera = globe ? globe->camera() : nullptr;
     const Mode mode = camera ? camera->mode() : Mode::Plan;
     const bool locked = camera && camera->isPlanLocked();
-    for (QAction *action :
-         {m_perspective, m_ortho, m_plan, m_lockPlan, m_toggleProjection, m_showViewControls})
+    for (QAction *action : {m_perspective, m_ortho, m_plan, m_lockPlan, m_toggleProjection,
+                            m_showViewControls, m_lighting})
         action->setEnabled(camera != nullptr);
     m_northUp->setEnabled(camera && !locked && mode != Mode::Plan);
     m_perspective->setChecked(camera && mode == Mode::Perspective);

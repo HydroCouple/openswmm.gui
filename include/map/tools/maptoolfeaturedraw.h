@@ -88,6 +88,8 @@ public:
      * @return Crosshair regardless of drawing/target readiness, no widget mutation.
      */
     [[nodiscard]] QCursor cursor() const override;
+    /*! \brief Places or moves geometry: the 3D view offers the plan lock (P4 sub-plan R8). */
+    [[nodiscard]] bool editsGeometry() const override { return true; }
 
     /**
      * @brief Cancel pending vertices/snaps and invalidate Overlay, then activate base. Does not

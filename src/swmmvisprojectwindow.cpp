@@ -9,6 +9,7 @@
 #include <QMessageBox>
 #include <openswmm/engine/openswmm_infrastructure.h>
 #include "layers/traceanalysislayer.h"
+#include "layers/particletracelayer.h"
 /**
  * @file      swmmvisprojectwindow.cpp
  * @brief     MDI sub-window that hosts a single SWMM model session.
@@ -225,6 +226,34 @@ SWMMVisProjectWindow::SWMMVisProjectWindow(OpenSWMMVisWorkspace *workspace, cons
             for (auto *part : trace->sublayers())
                 connect(part, &OpenSWMM::Render::ISublayer::invalidated, this,
                         [this] { setHasChanges(true); });
+        }
+        // A particle trace follows the frame cursor of the 2D results layer it was computed
+        // from, whichever of the two the canvas receives first. Frame changes do not dirty
+        // the project; style, visibility, opacity and name edits do.
+        using openswmmvis::particles::ParticleTraceLayer;
+        if (auto *trace = qobject_cast<ParticleTraceLayer *>(layer)) {
+            for (auto *other : mCanvas->layers())
+                if (auto *results = qobject_cast<SWMM2DResultsLayer *>(other);
+                    results && trace->belongsTo(results->property("snoopy_h5_path").toString())) {
+                    trace->followResults(results);
+                    break;
+                }
+            connect(trace, &OpenSWMMVisLayer::nameChanged, this, [this] { setHasChanges(true); });
+            connect(trace, &OpenSWMMVisLayer::visibilityChanged, this,
+                    [this] { setHasChanges(true); });
+            connect(trace, &OpenSWMMVisLayer::opacityChanged, this,
+                    [this] { setHasChanges(true); });
+            for (auto *part : trace->sublayers())
+                connect(part, &OpenSWMM::Render::ISublayer::invalidated, this,
+                        [this] { setHasChanges(true); });
+            setHasChanges(true);
+        }
+        if (auto *results = qobject_cast<SWMM2DResultsLayer *>(layer)) {
+            const QString h5 = results->property("snoopy_h5_path").toString();
+            for (auto *other : mCanvas->layers())
+                if (auto *trace = qobject_cast<ParticleTraceLayer *>(other);
+                    trace && !trace->followedResults() && trace->belongsTo(h5))
+                    trace->followResults(results);
         }
     });
     connect(mCanvas, &MapCanvas::layerRemoved, this, [this](OpenSWMMVisLayer *layer) {

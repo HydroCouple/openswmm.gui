@@ -14,6 +14,7 @@
 #ifndef OPENSWMMVIS_SCENE_TERRAINDISPLAYMODEL_H
 #define OPENSWMMVIS_SCENE_TERRAINDISPLAYMODEL_H
 
+#include <QColor>
 #include <QObject>
 #include <QString>
 
@@ -33,6 +34,16 @@ struct TerrainSource {
                name == o.name;
     }
     bool operator!=(const TerrainSource &o) const { return !(*this == o); }
+};
+
+/*!
+ * \enum NetworkPlacement
+ * \brief P4.7 (R17): where a terrain puts the model's network in 3D.
+ */
+enum class NetworkPlacement : int {
+    OnSurface = 0,           ///< On the terrain, the 2D symbols, drawn on top: always whole.
+    AtInverts = 1,           ///< At the model's elevations; what the terrain hides is ghosted.
+    AtInvertsSeeThrough = 2, ///< At the model's elevations, drawn on top of the terrain.
 };
 
 /*!
@@ -56,11 +67,21 @@ public:
         double opacity = 1.0;      ///< 0 to 1.
         bool hillshade = true;
         bool elevationTint = false;
+        /// P4.7 (R23): the bundled world (Natural Earth land over the ocean shading) under the
+        /// imagery; off, the surface color shows where no imagery covers.
+        bool worldBasemap = false;
+        /// R23: the 3D surface's color without the world; invalid: the 2D map's background.
+        /// Opaque.
+        QColor surfaceColor;
+        /// P4.7 (R17): where a terrain puts the network.
+        NetworkPlacement networkPlacement = NetworkPlacement::OnSurface;
 
         bool operator==(const Display &o) const
         {
             return exaggeration == o.exaggeration && opacity == o.opacity &&
-                   hillshade == o.hillshade && elevationTint == o.elevationTint;
+                   hillshade == o.hillshade && elevationTint == o.elevationTint &&
+                   worldBasemap == o.worldBasemap && surfaceColor == o.surfaceColor &&
+                   networkPlacement == o.networkPlacement;
         }
         bool operator!=(const Display &o) const { return !(*this == o); }
     };
@@ -75,6 +96,13 @@ public:
     void setHillshade(bool on);
     [[nodiscard]] bool elevationTint() const { return m_display.elevationTint; }
     void setElevationTint(bool on);
+    [[nodiscard]] bool worldBasemap() const { return m_display.worldBasemap; }
+    void setWorldBasemap(bool on);
+    [[nodiscard]] QColor surfaceColor() const { return m_display.surfaceColor; }
+    /*! \brief R23: \p color made opaque; an invalid color follows the 2D map's background. */
+    void setSurfaceColor(const QColor &color);
+    [[nodiscard]] NetworkPlacement networkPlacement() const { return m_display.networkPlacement; }
+    void setNetworkPlacement(NetworkPlacement placement);
     [[nodiscard]] const Display &display() const { return m_display; }
     /*! \brief Sets every display value at once (clamped); one displayChanged. */
     void setDisplay(const Display &display);

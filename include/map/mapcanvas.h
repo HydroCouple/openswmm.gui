@@ -545,6 +545,8 @@ public:
      * @note Transition invalidates Overlay; no ownership or lifetime guard.
      */
     void setProfilePathOverlay(ProfilePathOverlay *overlay) override;
+    /*! \brief The bound 1D profile-path overlay; null when none (R35: the 3D view paints it). */
+    [[nodiscard]] ProfilePathOverlay *profilePathOverlay() const { return m_profilePathOverlay; }
 
     /*! \brief Locator for the current selection — flashes on change, then
      *  leaves a fixed-size beacon so a selected feature stays findable at
@@ -823,6 +825,13 @@ signals:
      *   invalidation; resize itself emits only scaleChanged.
      */
     void extentChanged(const MapExtent &extent);
+    /**
+     * @brief 3D globe viewer (owner 2026-12-09): a zoom command (zoomToExtent, and through it
+     *   zoomToSelection; zoomToFullExtent) framed \p extent; a view shown over the canvas frames
+     *   it too, or the command would move only the hidden map.
+     * @param[in] extent The framed canvas-map bounds, margin included.
+     */
+    void zoomFramed(const MapExtent &extent);
     /**
      * @param[in] scale Current 1:N denominator, scale() semantics.
      * @note May repeat unchanged value; not meters per pixel or GPU completion.

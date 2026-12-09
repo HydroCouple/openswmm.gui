@@ -30,6 +30,7 @@
 #include "layers/timeserieslayer.h"
 #include "layers/unavailablelayer.h"
 #include "layers/openswmmvislayer.h"
+#include "layers/particletracelayer.h"
 #include "layers/swmm2dmeshlayer.h"
 #include "layers/swmm2dresultslayer.h"
 #include "layers/swmmmodellayer.h"
@@ -133,8 +134,9 @@ const QString kLayerOrder = QStringLiteral("layerOrder");
 // in 3D, in plan view on their extent.
 const QString kMapRenderer = QStringLiteral("renderer");
 const QString kCamera = QStringLiteral("camera");
-// 3D globe viewer (P3, R9): the terrain display (exaggeration, opacity, hillshade, elevationTint)
-// when it is not the default; inside the canvas block and purely additive.
+// 3D globe viewer (P3, R9): the terrain display (exaggeration, opacity, hillshade, elevationTint;
+// P4.7 R23: worldBasemap, surfaceColor; R17: networkPlacement) when it is not the default; inside
+// the canvas block and purely additive.
 const QString kTerrainDisplay = QStringLiteral("terrainDisplay");
 const QString kResultLayers = QStringLiteral("resultLayers");
 // Slice S6.1 (RENDERING_OUTPUT_SUBLAYERS_PLAN.md) — companion to kResultLayers.
@@ -226,6 +228,11 @@ const QString kResults2DDryDepth = QStringLiteral("dryDepth");
 const QString kResults2DMaxDepth = QStringLiteral("maxDepth");
 const QString kResults2DMaxVel = QStringLiteral("maxVelocity");
 const QString kResults2DSublayers = QStringLiteral("sublayers");
+// Particle trace layers (PARTICLE_TRACER_PLAN_2026-12-09.md phase 5). Each entry reopens a
+// `.ptrace-<n>.h5` sidecar as a ParticleTraceLayer. The sidecar is self-describing, so the
+// layer is created in applySession itself; it binds to its 2D results layer's frame cursor
+// when that layer appears (SWMMVisProjectWindow's layerAdded hook).
+const QString kParticleTraceLayers = QStringLiteral("particleTraceLayers");
 
 // Slice X.14 — per-kind IFeatureRenderer JSON for SWMMModelLayer /
 // SWMMResultsLayer.  Mapped object keyed by the kind name returned by
@@ -936,6 +943,22 @@ QJsonObject ProjectSerializer::serializeSession(SWMMVisProjectWindow *pw, const 
         }
         if (!r2dArr.isEmpty())
             obj[kResults2D] = r2dArr;
+
+        QJsonArray particleTraces;
+        for (OpenSWMMVisLayer *l : canvas->layers()) {
+            auto *trace = qobject_cast<openswmmvis::particles::ParticleTraceLayer *>(l);
+            if (!trace || trace->isTemporary() || !QFileInfo::exists(trace->tracePath()))
+                continue;
+            particleTraces.append(
+                QJsonObject{{"path", toRelativePath(trace->tracePath(), oswpFile)},
+                            {"id", trace->layerId()},
+                            {"name", trace->name()},
+                            {"visible", trace->isVisible()},
+                            {"opacity", trace->opacity()},
+                            {"style", trace->savedStyle()}});
+        }
+        if (!particleTraces.isEmpty())
+            obj[kParticleTraceLayers] = particleTraces;
     }
 
     // Slice BB Phase 8.6.16 — on-canvas legend overlay chrome. Persisted
@@ -1444,6 +1467,32 @@ bool ProjectSerializer::applySession(const QJsonObject &sessionObj, SWMMVisProje
             pw->setPending2DResultsRestore(stash);
     }
 
+    for (const QJsonValue &value : sessionObj.value(kParticleTraceLayers).toArray()) {
+        const QJsonObject row = value.toObject();
+        const QString path = resolveStoredPath(row.value("path").toString(), oswpFile);
+        auto *layer = new openswmmvis::particles::ParticleTraceLayer(path);
+        if (!layer->isOpen()) {
+            if (warningsOut)
+                warningsOut->append(QObject::tr("Cannot restore particle trace %1: %2")
+                                        .arg(row.value("name").toString(), layer->error()));
+            delete layer;
+            continue;
+        }
+        layer->restoreLayerId(row.value("id").toString());
+        if (row.contains("name"))
+            layer->setName(row.value("name").toString());
+        layer->setVisible(row.value("visible").toBool(true));
+        layer->setOpacity(row.value("opacity").toDouble(1));
+        layer->restoreStyle(row.value("style").toObject());
+        // Same CRS rule as the 2D auto-load: outputs inherit the model's.
+        if (pw->modelLayer() && pw->modelLayer()->srs())
+            layer->setSRS(new SpatialReferenceSystem(*pw->modelLayer()->srs(), layer), true);
+        if (pw->canvas())
+            pw->canvas()->addLayer(layer, false);
+        else
+            delete layer;
+    }
+
     // Slice BB Phase 8.6.16 — restore on-canvas legend overlay chrome.
     // If no overlay exists yet (user hasn't toggled actionShowLegend in
     // this session), create one so the saved style takes effect the next
@@ -1717,6 +1766,18 @@ bool ProjectSerializer::writeRootJson(const QString &oswpPath,
             terrainObj[QStringLiteral("opacity")] = d.opacity;
             terrainObj[QStringLiteral("hillshade")] = d.hillshade;
             terrainObj[QStringLiteral("elevationTint")] = d.elevationTint;
+            // P4.7 (R23): the world basemap; the surface color only once one is chosen.
+            terrainObj[QStringLiteral("worldBasemap")] = d.worldBasemap;
+            if (d.surfaceColor.isValid())
+                terrainObj[QStringLiteral("surfaceColor")] = d.surfaceColor.name(QColor::HexRgb);
+            // R17: where a terrain puts the network.
+            using openswmmvis::scene::NetworkPlacement;
+            terrainObj[QStringLiteral("networkPlacement")] =
+                d.networkPlacement == NetworkPlacement::AtInverts
+                    ? QStringLiteral("inverts")
+                    : (d.networkPlacement == NetworkPlacement::AtInvertsSeeThrough
+                           ? QStringLiteral("seeThrough")
+                           : QStringLiteral("surface"));
             canvasObj[kTerrainDisplay] = terrainObj;
         }
         if (!canvasObj.isEmpty())
@@ -2059,6 +2120,18 @@ bool ProjectSerializer::applyFromFile(const QString &oswpPath, SWMMVisProjectWin
             d.hillshade = terrainObj.value(QStringLiteral("hillshade")).toBool(d.hillshade);
             d.elevationTint =
                 terrainObj.value(QStringLiteral("elevationTint")).toBool(d.elevationTint);
+            d.worldBasemap =
+                terrainObj.value(QStringLiteral("worldBasemap")).toBool(d.worldBasemap);
+            if (const QColor surface(terrainObj.value(QStringLiteral("surfaceColor")).toString());
+                surface.isValid())
+                d.surfaceColor = surface;
+            using openswmmvis::scene::NetworkPlacement;
+            const QString placement =
+                terrainObj.value(QStringLiteral("networkPlacement")).toString();
+            if (placement == QLatin1String("inverts"))
+                d.networkPlacement = NetworkPlacement::AtInverts;
+            else if (placement == QLatin1String("seeThrough"))
+                d.networkPlacement = NetworkPlacement::AtInvertsSeeThrough;
             terrain->setDisplay(d);
         }
     }

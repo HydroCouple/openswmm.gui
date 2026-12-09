@@ -11,16 +11,25 @@
 
 #include "layers/gisrasterlayer.h"
 #include "layers/gisvectorlayer.h"
+#include "layers/swmm2dmeshlayer.h"
+#include "layers/swmm2dresultslayer.h"
 #include "layers/swmmmodellayer.h"
+#include "layers/swmmresultslayer.h"
 #include "layers/xyztilelayer.h"
+#include "render/flowparticles.h"
+#include "render/sublayers/resultvectorsublayer.h"
+#include "render/sublayers/watersurfacesublayer.h"
 #include "map/mapcanvas.h"
 #include "map/mapsurfacenotifier.h"
 #include "map/tools/maptool.h"
 #include "map/tools/maptoolpan.h"
 #include "scene/basemaptilesource.h"
 #include "scene/drapelayers.h"
+#include "scene/extrusionsnapshot.h"
 #include "scene/geoframe.h"
 #include "scene/globesceneitem.h"
+#include "scene/meshpick.h"
+#include "scene/meshsnapshot.h"
 #include "scene/modelmarker.h"
 #include "scene/networksnapshot.h"
 #include "scene/scenecameramodel.h"
@@ -28,6 +37,8 @@
 #include "scene/sceneoverlaywidget.h"
 #include "scene/terraindisplaymodel.h"
 #include "scene/terraintilesource.h"
+#include "core/preferencesmanager.h"
+#include "core/swmmunits.h"
 #include "core/unitsystem.h"
 #include "ui/widgets/planlockchip.h"
 #include "ui/widgets/viewcontrolsoverlay.h"
@@ -60,6 +71,7 @@ namespace
 constexpr int kViewSignalMs = 50;         ///< extentChanged and scaleChanged, at most this often.
 constexpr int kOffScreen = -100000;       ///< toPixelCoords for a point behind the eye.
 constexpr double kPadFraction = 0.1;      ///< zoomToExtent's margin, as MapCanvas.
+constexpr double kClickSlop = 4.0; ///< Owner 2026-12-09: a right press moved less is a click, px.
 constexpr double kPointPadMeters = 100.0; ///< zoomToExtent's margin around a point, as MapCanvas.
 constexpr double kGridPixels = 100.0;     ///< The flat frame's grid and the scale bar's step.
 
@@ -78,6 +90,28 @@ double niceStep(double value)
     const double m = value / decade;
     return decade * (m <= 1.0 ? 1.0 : m <= 2.0 ? 2.0 : m <= 5.0 ? 5.0 : 10.0);
 }
+
+/*! \brief \p e (canvas CRS) in degrees, over its corners; none off the frame or when invalid. */
+std::optional<TileBounds> geodeticBounds(const MapExtent &e, const GeoFrame &frame)
+{
+    if (!e.isValid())
+        return std::nullopt;
+    TileBounds b{1.0e9, 1.0e9, -1.0e9, -1.0e9};
+    for (const auto [x, y] : {std::pair{e.xMin(), e.yMin()}, std::pair{e.xMax(), e.yMin()},
+                              std::pair{e.xMin(), e.yMax()}, std::pair{e.xMax(), e.yMax()}}) {
+        double lon = 0.0;
+        double lat = 0.0;
+        if (!frame.canvasToGeodetic(x, y, lon, lat))
+            return std::nullopt;
+        b.west = std::min(b.west, lon);
+        b.east = std::max(b.east, lon);
+        b.south = std::min(b.south, lat);
+        b.north = std::max(b.north, lat);
+    }
+    return b;
+}
+
+constexpr int kDrapeSettleMs = 150; ///< A burst of terrain tiles under the mesh re-places it once.
 
 } // namespace
 
@@ -135,6 +169,8 @@ GlobeView::GlobeView(MapCanvas *canvas) : QWidget(canvas), m_canvas(canvas)
     // The 3D view's chrome over the scene, the tool feedback and the marker (spec 2, 4 and 5).
     m_readout = new ui::ViewReadout(this);
     m_lockChip = new ui::PlanLockChip(this, m_camera);
+    connect(m_lockChip, &ui::PlanLockChip::lockRequested, this,
+            [this] { m_navigation->changeMode(SceneCameraModel::Mode::Plan, true); });
     m_viewControls = new ui::ViewControlsOverlay(this, m_camera, m_navigation);
     connect(m_viewControls, &ui::ViewControlsOverlay::escaped, this,
             [this] { setFocus(Qt::ShortcutFocusReason); });
@@ -155,6 +191,11 @@ GlobeView::GlobeView(MapCanvas *canvas) : QWidget(canvas), m_canvas(canvas)
         if (pixelsPerMeter > 0.0 && dpi > 0.0)
             emit m_notifier->scaleChanged((1.0 / pixelsPerMeter) / (0.0254 / dpi));
         emit viewChanged();
+        // P5.8: the markers and the arrows follow the footprint and the scale.
+        if (m_meshVertices || m_meshArrows) {
+            m_meshOverlaysDirty = true;
+            m_meshTimer->start();
+        }
     });
     m_imageryTimer = new QTimer(this);
     m_imageryTimer->setSingleShot(true);
@@ -164,6 +205,29 @@ GlobeView::GlobeView(MapCanvas *canvas) : QWidget(canvas), m_canvas(canvas)
     m_networkTimer->setSingleShot(true);
     m_networkTimer->setInterval(0);
     connect(m_networkTimer, &QTimer::timeout, this, &GlobeView::rebuildNetwork);
+    // Owner 2026-12-09: the canvas's zoom commands (Zoom to Layer, Zoom to Selection, Zoom to
+    // Full Extent) frame this view while it is shown, as they frame the 2D map.
+    connect(canvas, &MapCanvas::zoomFramed, this, [this](const MapExtent &framed) {
+        if (m_shown)
+            setExtent(framed);
+    });
+    m_meshTimer = new QTimer(this);
+    m_meshTimer->setSingleShot(true);
+    m_meshTimer->setInterval(0);
+    connect(m_meshTimer, &QTimer::timeout, this, &GlobeView::rebuildMesh);
+    // P5.8c: the streaks run on 2D's clock while the view is shown (the canvas's stops under it).
+    m_streakTimer = new QTimer(this);
+    m_streakTimer->setObjectName(QStringLiteral("globeStreakTimer"));
+    m_streakTimer->setInterval(16);
+    m_streakTimer->setTimerType(Qt::PreciseTimer);
+    connect(m_streakTimer, &QTimer::timeout, this, &GlobeView::stepStreaks);
+    m_drapeTimer = new QTimer(this);
+    m_drapeTimer->setSingleShot(true);
+    m_drapeTimer->setInterval(kDrapeSettleMs);
+    connect(m_drapeTimer, &QTimer::timeout, this, &GlobeView::invalidateMesh);
+    m_waterTimer = new QTimer(this);
+    m_waterTimer->setInterval(33); // P5.7d: the ripples at 30 Hz
+    connect(m_waterTimer, &QTimer::timeout, this, &GlobeView::advanceWaterClock);
 
     connect(m_camera, &SceneCameraModel::changed, this, &GlobeView::onCameraChanged);
     connect(canvas, &MapCanvas::canvasSRSChanged, this, [this] {
@@ -173,6 +237,7 @@ GlobeView::GlobeView(MapCanvas *canvas) : QWidget(canvas), m_canvas(canvas)
     connect(canvas, &MapCanvas::activeToolChanged, this, [this](OpenSWMMVisMapTool *tool) {
         if (m_shown)
             attachTool(tool);
+        offerPlanLock(tool);
         m_navigation->setPanToolActive(qobject_cast<OpenSWMMVisMapToolPan *>(tool) != nullptr);
         updateCursor();
         m_overlay->update();
@@ -185,11 +250,16 @@ GlobeView::GlobeView(MapCanvas *canvas) : QWidget(canvas), m_canvas(canvas)
             [this](OpenSWMMVisLayer *layer) { m_drapes.remove(layer); });
     connect(canvas, &MapCanvas::layerRemoved, this, &GlobeView::scheduleImagerySync);
     connect(canvas, &MapCanvas::layerRemoved, this, &GlobeView::invalidateNetwork);
+    connect(canvas, &MapCanvas::layerRemoved, this, &GlobeView::invalidateMesh);
     connect(canvas, &MapCanvas::layerOrderChanged, this, &GlobeView::scheduleImagerySync);
+    connect(canvas, &MapCanvas::layerOrderChanged, this, &GlobeView::invalidateResultColors);
+    connect(canvas, &MapCanvas::layerOrderChanged, this, &GlobeView::invalidateMesh);
     connect(canvas, &MapCanvas::extentChanged, this, [this] {
         if (!m_cameraOwned)
             followCanvas();
     });
+    // R23: the surface follows the 2D map's background until a color is chosen.
+    connect(canvas, &MapCanvas::backgroundColorChanged, this, &GlobeView::syncRelief);
     for (OpenSWMMVisLayer *layer : canvas->layers())
         watchLayer(layer);
 
@@ -197,6 +267,13 @@ GlobeView::GlobeView(MapCanvas *canvas) : QWidget(canvas), m_canvas(canvas)
     setGeometry(canvas->rect());
     rebuildFrame();
     syncImagery();
+    syncLighting();
+    connect(PreferencesManager::instance(), &PreferencesManager::preferenceChanged, this,
+            [this](const QString &group, const QString &) {
+                if (group == QLatin1String("View3D"))
+                    syncLighting();
+            });
+    syncRelief(); // R23: the default display (no world, the map's background) before a model
     m_navigation->setPanToolActive(qobject_cast<OpenSWMMVisMapToolPan *>(canvas->activeTool()) !=
                                    nullptr);
     hide();
@@ -236,8 +313,10 @@ void GlobeView::rebuildFrame()
     m_modelExtent.reset();
     m_extent.reset();
     m_drapes.clear(); // P3.5: built against the frame
+    m_meshMask.reset();
     followCanvas();
     invalidateNetwork();
+    invalidateMesh();
 }
 
 void GlobeView::watchLayer(OpenSWMMVisLayer *layer)
@@ -282,6 +361,78 @@ void GlobeView::watchLayer(OpenSWMMVisLayer *layer)
         connect(vector, &OpenSWMMVisLayer::srsChanged, this, &GlobeView::onDrapedLayerChanged,
                 Qt::UniqueConnection);
     }
+    if (auto *results = qobject_cast<SWMMResultsLayer *>(layer)) {
+        // P4.6a (R11): the network takes the colors the results layer paints. A step, a style or
+        // renderer change and a range scan's end all repaint it; showing it makes it the
+        // topmost.
+        connect(results, &OpenSWMMVisLayer::repaintRequested, this,
+                &GlobeView::invalidateResultColors, Qt::UniqueConnection);
+        connect(results, &OpenSWMMVisLayer::visibilityChanged, this,
+                &GlobeView::invalidateResultColors, Qt::UniqueConnection);
+        connect(results, &OpenSWMMVisLayer::opacityChanged, this,
+                &GlobeView::invalidateResultColors, Qt::UniqueConnection);
+        // C2: a shown row's static style is built into the network: a row's style, visibility or
+        // opacity change and the layer's showing rebuild it (a step only recolors).
+        for (int c = 0; c < int(SWMMModelLayer::NumCategories); ++c)
+            if (OpenSWMM::Render::FeatureSublayer *row =
+                    results->featureSublayer(SWMMModelLayer::Category(c)))
+                connect(row, &OpenSWMM::Render::ISublayer::invalidated, this,
+                        &GlobeView::invalidateNetwork, Qt::UniqueConnection);
+        connect(results, &OpenSWMMVisLayer::visibilityChanged, this, &GlobeView::invalidateNetwork,
+                Qt::UniqueConnection);
+        connect(results, &OpenSWMMVisLayer::opacityChanged, this, &GlobeView::invalidateNetwork,
+                Qt::UniqueConnection);
+        // C4: the drape takes the Subcatchments row's colors each step, and drops them when the
+        // layer hides.
+        connect(results, &OpenSWMMVisLayer::repaintRequested, this,
+                &GlobeView::invalidateModelDrape, Qt::UniqueConnection);
+        connect(results, &OpenSWMMVisLayer::visibilityChanged, this,
+                &GlobeView::invalidateModelDrape, Qt::UniqueConnection);
+        connect(results, &OpenSWMMVisLayer::opacityChanged, this, &GlobeView::invalidateModelDrape,
+                Qt::UniqueConnection);
+        invalidateModelDrape();
+        invalidateNetwork();
+        invalidateResultColors();
+    }
+    if (auto *results2D = qobject_cast<SWMM2DResultsLayer *>(layer)) {
+        // P5.3: the 2D mesh on the globe. A new source or the frame rebuilds the geometry; a
+        // step, a row or style change (repaintRequested) recolors; the highlights reflag.
+        connect(results2D, &SWMM2DResultsLayer::sourceChanged, this, &GlobeView::invalidateMesh,
+                Qt::UniqueConnection);
+        connect(results2D, &OpenSWMMVisLayer::visibilityChanged, this, &GlobeView::invalidateMesh,
+                Qt::UniqueConnection);
+        connect(results2D, &OpenSWMMVisLayer::opacityChanged, this, &GlobeView::invalidateMesh,
+                Qt::UniqueConnection);
+        connect(results2D, &SWMM2DResultsLayer::currentTimeChanged, this,
+                &GlobeView::invalidateMeshColors, Qt::UniqueConnection);
+        connect(results2D, &SWMM2DResultsLayer::resultSublayersChanged, this,
+                &GlobeView::invalidateMeshColors, Qt::UniqueConnection);
+        connect(results2D, &SWMM2DResultsLayer::rendererChanged, this,
+                &GlobeView::invalidateMeshColors, Qt::UniqueConnection);
+        connect(results2D, &OpenSWMMVisLayer::repaintRequested, this,
+                &GlobeView::invalidateMeshColors, Qt::UniqueConnection);
+        connect(results2D, &SWMM2DResultsLayer::highlightedCellsChanged, this,
+                &GlobeView::invalidateMeshSelection, Qt::UniqueConnection);
+        invalidateMesh();
+    }
+    if (auto *mesh = qobject_cast<SWMM2DMeshLayer *>(layer)) {
+        // P5.5 (R2): a mesh layer is drawn alone, or as the terrain under the results. Its
+        // geometry (late from a progressive load) rebuilds; a row, style, edit or highlight
+        // change (repaintRequested) recolors and reflags.
+        connect(mesh, &SWMM2DMeshLayer::sceneGeometryReady, this, &GlobeView::invalidateMesh,
+                Qt::UniqueConnection);
+        connect(mesh, &OpenSWMMVisLayer::visibilityChanged, this, &GlobeView::invalidateMesh,
+                Qt::UniqueConnection);
+        connect(mesh, &OpenSWMMVisLayer::opacityChanged, this, &GlobeView::invalidateMesh,
+                Qt::UniqueConnection);
+        connect(mesh, &OpenSWMMVisLayer::srsChanged, this, &GlobeView::invalidateMesh,
+                Qt::UniqueConnection);
+        connect(mesh, &OpenSWMMVisLayer::repaintRequested, this, &GlobeView::invalidateMeshColors,
+                Qt::UniqueConnection);
+        connect(mesh, &OpenSWMMVisLayer::repaintRequested, this,
+                &GlobeView::invalidateMeshSelection, Qt::UniqueConnection);
+        invalidateMesh();
+    }
     if (auto *model = qobject_cast<SWMMModelLayer *>(layer)) {
         // The network on the globe (P4a): what changes the drawing, as the layer emits it. Kind
         // symbol setters emit only repaintRequested, which also fires on selection and playback,
@@ -317,6 +468,11 @@ void GlobeView::watchLayer(OpenSWMMVisLayer *layer)
                 Qt::UniqueConnection);
         connect(model, &SWMMModelLayer::selectionChanged, m_networkTimer,
                 qOverload<>(&QTimer::start), Qt::UniqueConnection);
+        // P4.3: the overlay's labels follow the label settings.
+        connect(model, &SWMMModelLayer::showLabelsChanged, m_overlay, qOverload<>(&QWidget::update),
+                Qt::UniqueConnection);
+        connect(model, &OpenSWMMVisLayer::labelConfigChanged, m_overlay,
+                qOverload<>(&QWidget::update), Qt::UniqueConnection);
         invalidateNetwork();
     }
 }
@@ -327,10 +483,297 @@ void GlobeView::invalidateNetwork()
     m_networkTimer->start();
 }
 
+void GlobeView::invalidateResultColors()
+{
+    m_resultColorsDirty = true;
+    m_networkTimer->start();
+}
+
+void GlobeView::invalidateMesh()
+{
+    m_meshDirty = true;
+    m_meshTimer->start();
+}
+
+void GlobeView::invalidateMeshColors()
+{
+    m_meshColorsDirty = true;
+    m_meshTimer->start();
+}
+
+void GlobeView::invalidateMeshSelection()
+{
+    m_meshSelectionDirty = true;
+    m_meshTimer->start();
+}
+
+SWMM2DResultsLayer *GlobeView::mesh2DLayer() const
+{
+    const QList<OpenSWMMVisLayer *> &layers = m_canvas->layers(); // Bottom to top.
+    for (auto it = layers.crbegin(); it != layers.crend(); ++it) {
+        auto *results = qobject_cast<SWMM2DResultsLayer *>(*it);
+        if (results && results->isVisible() && results->opacity() > 0.0)
+            return results;
+    }
+    return nullptr;
+}
+
+SWMM2DMeshLayer *GlobeView::meshLayer2D() const
+{
+    const QList<OpenSWMMVisLayer *> &layers = m_canvas->layers(); // Bottom to top.
+    for (auto it = layers.crbegin(); it != layers.crend(); ++it) {
+        auto *mesh = qobject_cast<SWMM2DMeshLayer *>(*it);
+        if (mesh && mesh->isVisible() && mesh->opacity() > 0.0)
+            return mesh;
+    }
+    return nullptr;
+}
+
+double GlobeView::meshMetersPerUnit(const SWMM2DMeshLayer &mesh) const
+{
+    // The network's rule (networksnapshot.cpp), unless the mesh declares itself SI.
+    if (mesh.meshUnitsSI())
+        return 1.0;
+    const auto *model = qobject_cast<const SWMMModelLayer *>(modelLayer());
+    if (!model)
+        return 1.0;
+    const QString flowUnits =
+        model->getOption(QByteArrayLiteral("FLOW_UNITS"), QStringLiteral("CFS")).toUpper();
+    return (flowUnits == QLatin1String("CMS") || flowUnits == QLatin1String("LPS") ||
+            flowUnits == QLatin1String("MLD"))
+               ? 1.0
+               : core::units::kFtToM;
+}
+
+void GlobeView::rebuildMesh()
+{
+    if (!m_shown)
+        return; // Built when the view shows (setShownOverCanvas).
+    // P5.5: the results draw the mesh when shown, over the mesh layer's rows; else the mesh layer.
+    SWMM2DResultsLayer *results = mesh2DLayer();
+    SWMM2DMeshLayer *mesh = results ? nullptr : meshLayer2D();
+    QObject *source = results ? static_cast<QObject *>(results) : mesh;
+    if (!source || !m_frame) {
+        if (m_meshSnapshot || m_meshColors || m_meshSelection || m_meshVertices || m_meshArrows ||
+            m_meshStreaks) {
+            m_meshSnapshot.reset();
+            m_meshColors.reset();
+            m_meshSelection.reset();
+            m_meshVertices.reset();
+            m_meshArrows.reset();
+            m_meshStreaks.reset();
+            m_meshMask.reset();
+            m_item->setMesh(nullptr);
+            m_item->setMeshColors(nullptr);
+            m_item->setMeshSelection(nullptr);
+            m_item->setMeshVertices(nullptr);
+            m_item->setMeshArrows(nullptr);
+            m_item->setMeshStreaks(nullptr);
+            scheduleImagerySync(); // the terrain mask goes with the mesh
+        }
+        m_terrain->setDrapeExtent(std::nullopt);
+        m_meshSource = nullptr;
+        m_meshDirty = m_meshColorsDirty = m_meshSelectionDirty = m_meshOverlaysDirty = false;
+        m_streakTimer->stop();
+        publishWater(nullptr);
+        return;
+    }
+    // The layer's geometry can land after the layer (an async source): the revision tells.
+    const quint64 geomRevision = results ? results->geomRevision() : mesh->geomRevision();
+    if (m_meshDirty || !m_meshSnapshot || m_meshSource != source ||
+        m_meshSnapshot->geomRevision != geomRevision) {
+        // The mesh sits on the terrain (owner 2026-12-08, option 1): the tiles under it re-place
+        // it. The revision is taken before the build, so a tile stored meanwhile rebuilds.
+        const OpenSWMMVisLayer *layer =
+            results ? static_cast<const OpenSWMMVisLayer *>(results) : mesh;
+        m_terrain->setDrapeExtent(
+            m_frame->isGlobe() ? geodeticBounds(m_canvas->layerExtentInCanvasCRS(layer), *m_frame)
+                               : std::nullopt);
+        m_meshTerrainRevision = m_terrain->drapeRevision();
+        m_meshSnapshot =
+            results ? buildMeshSnapshot(*results, *m_frame, &m_heightField)
+                    : buildMeshSnapshot(*mesh, *m_frame, &m_heightField, meshMetersPerUnit(*mesh));
+        m_meshSource = source;
+        m_meshDirty = false;
+        m_meshColorsDirty = m_meshSelectionDirty = true;
+        m_item->setMesh(m_meshSnapshot);
+        scheduleImagerySync(); // the terrain mask follows the footprint
+    }
+    // P5.8: the vertex and vector rows restyle and step with the colors (the same layer signals)
+    // and follow the view.
+    if (m_meshColorsDirty)
+        m_meshOverlaysDirty = true;
+    if (m_meshColorsDirty) {
+        const bool covered = m_meshColors && m_meshColors->coversTerrain;
+        m_meshColors = !m_meshSnapshot ? nullptr
+                       : results       ? buildMeshColors(*results, meshLayer2D())
+                                       : buildMeshColors(*mesh);
+        m_meshColorsDirty = false;
+        m_item->setMeshColors(m_meshColors);
+        if ((m_meshColors && m_meshColors->coversTerrain) != covered)
+            scheduleImagerySync(); // the terrain mask follows what covers it
+    }
+    if (m_meshSelectionDirty) {
+        m_meshSelection = !m_meshSnapshot ? nullptr
+                          : results       ? buildMeshSelection(*results)
+                                          : buildMeshSelection(*mesh);
+        m_meshSelectionDirty = false;
+        m_item->setMeshSelection(m_meshSelection);
+    }
+    if (m_meshOverlaysDirty) {
+        SWMM2DMeshLayer *meshRows = meshLayer2D();
+        const MeshViewSampling sampling = meshSampling();
+        m_meshVertices =
+            buildMeshVertices(results, meshRows, meshRows ? meshMetersPerUnit(*meshRows) : 1.0,
+                              sampling, *m_frame, &m_heightField);
+        m_meshArrows =
+            results ? buildMeshArrows(*results, sampling, *m_frame, &m_heightField) : nullptr;
+        m_meshOverlaysDirty = false;
+        m_item->setMeshVertices(m_meshVertices);
+        m_item->setMeshArrows(m_meshArrows);
+    }
+    publishWater(results);
+    stepStreaks(); // P5.8c: a row or the layer turned on or off, a step, a style
+}
+
+void GlobeView::stepStreaks()
+{
+    auto *results = m_shown && m_meshSnapshot && m_meshSource
+                        ? qobject_cast<SWMM2DResultsLayer *>(m_meshSource.data())
+                        : nullptr;
+    const bool native = results && results->flowStreaksEnabled();
+    const QList<OpenSWMM::Render::ResultVectorSublayer *> rows =
+        results ? results->animatedStreakRows() : QList<OpenSWMM::Render::ResultVectorSublayer *>();
+    if (!m_frame || !results || (!native && rows.isEmpty())) {
+        m_streakTimer->stop();
+        m_streakFrames.clear();
+        if (m_meshStreaks) {
+            m_meshStreaks.reset();
+            m_item->setMeshStreaks(nullptr);
+        }
+        return;
+    }
+    // The particles run the time since the last tick (the controllers ignore it while they
+    // stand), as MapCanvas::advanceFlowAnimation runs them in 2D.
+    if (m_streakTimer->isActive()) {
+        results->advanceFlowStreaks(double(m_streakClock.restart()) / 1000.0);
+    } else {
+        m_streakClock.start();
+        m_streakTimer->start();
+    }
+    const MeshViewSampling sampling = meshSampling();
+    std::vector<MeshStreakInput> inputs;
+    const auto add = [&](OpenSWMM::Render::ResultVectorSublayer *row) {
+        std::shared_ptr<const OpenSWMM::Render::FlowParticleFrame> frame = results->flowParticles(
+            row, sampling.footprint, sampling.pixelsPerUnit, results->frameRevision());
+        // Owner 2026-12-09 (the streaks flashed while the results played): a step's particles
+        // come some ticks after the step (the controller has no frame of the new revision until
+        // then); the last frame stays drawn meanwhile, as 2D keeps its old coherent pair.
+        std::shared_ptr<const OpenSWMM::Render::FlowParticleFrame> &last = m_streakFrames[row];
+        if (frame)
+            last = frame;
+        else
+            frame = last;
+        if (frame)
+            inputs.push_back({frame, results->flowStreakStyle(row), results->flowStreakOpacity(row),
+                              results->flowParticleInterpolation(row, frame)});
+    };
+    if (native)
+        add(nullptr);
+    for (OpenSWMM::Render::ResultVectorSublayer *row : rows)
+        add(row);
+    // Owner 2026-12-09: on the water where it is drawn, else on the terrain (the draped mesh).
+    m_meshStreaks = buildMeshStreaks(*results, inputs, sampling, *m_frame, &m_heightField,
+                                     m_waterSnapshot ? m_waterLevels.get() : nullptr);
+    m_item->setMeshStreaks(m_meshStreaks);
+}
+
+void GlobeView::publishWater(SWMM2DResultsLayer *results)
+{
+    const OpenSWMM::Render::WaterSurfaceSublayer *row =
+        results && m_meshSnapshot && m_meshSource == results ? results->waterSurfaceSublayer()
+                                                             : nullptr;
+    if (row && row->isVisible() && row->opacity() > 0.0 &&
+        (!m_waterSnapshot || m_waterMeshRevision != m_meshSnapshot->revision)) {
+        m_waterSnapshot = buildWaterSnapshot(*results, *m_frame, &m_heightField);
+        m_waterMeshRevision = m_meshSnapshot->revision;
+        m_waterLevels.reset();
+        m_item->setWater(m_waterSnapshot);
+    }
+    if (!row || !row->isVisible() || row->opacity() <= 0.0 || !m_waterSnapshot) {
+        if (m_waterSnapshot || m_waterLevels) {
+            m_waterSnapshot.reset();
+            m_waterLevels.reset();
+            m_item->setWater(nullptr);
+            m_item->setWaterLevels(nullptr);
+        }
+        m_waterAnimate = false;
+        updateWaterClock();
+        setWaterOverTerrain(false);
+        return;
+    }
+    if (!m_waterLevels || m_waterLevels->frameRevision != results->frameRevision() ||
+        m_waterLevels->time != results->currentTimeIndex() ||
+        m_waterDryDepth != results->dryDepth()) {
+        m_waterLevels = buildWaterLevels(*results);
+        m_waterDryDepth = results->dryDepth();
+        m_item->setWaterLevels(m_waterLevels);
+    }
+    m_item->setWaterLook(buildWaterLook(*results));
+    m_waterAnimate = row->waterStyle()->animate();
+    updateWaterClock();
+    setWaterOverTerrain(row->waterStyle()->drawOverTerrain());
+}
+
+void GlobeView::setWaterOverTerrain(bool over)
+{
+    m_item->setMeshColors(over ? nullptr : m_meshColors);
+    if (over == m_waterOverTerrain)
+        return;
+    m_waterOverTerrain = over;
+    scheduleImagerySync(); // the terrain mask goes, or comes back
+}
+
+void GlobeView::updateWaterClock()
+{
+    const bool run = m_shown && m_waterSnapshot && m_waterAnimate;
+    if (run == m_waterTimer->isActive())
+        return;
+    if (run) {
+        m_waterTimeBase = m_waterTime; // runs on from where it stood
+        m_waterClock.start();
+        m_waterTimer->start();
+    } else {
+        advanceWaterClock();
+        m_waterTimer->stop();
+    }
+}
+
+void GlobeView::advanceWaterClock()
+{
+    m_waterTime = m_waterTimeBase + double(m_waterClock.elapsed()) / 1000.0;
+    m_item->setWaterTime(m_waterTime);
+}
+
+SWMMResultsLayer *GlobeView::resultsLayer() const
+{
+    const OpenSWMMVisLayer *model = modelLayer();
+    const QList<OpenSWMMVisLayer *> &layers = m_canvas->layers(); // Bottom to top.
+    for (auto it = layers.crbegin(); it != layers.crend(); ++it) {
+        auto *results = qobject_cast<SWMMResultsLayer *>(*it);
+        if (results && model && results->modelLayer() == model && results->isVisible())
+            return results;
+    }
+    return nullptr;
+}
+
 void GlobeView::onTerrainTileReady()
 {
     if (m_terrain->modelRevision() != m_networkTerrainRevision)
         invalidateNetwork();
+    if (m_meshSnapshot && m_terrain->drapeRevision() != m_meshTerrainRevision &&
+        !m_drapeTimer->isActive())
+        m_drapeTimer->start();
 }
 
 void GlobeView::rebuildNetwork()
@@ -340,18 +783,59 @@ void GlobeView::rebuildNetwork()
     auto *layer = qobject_cast<SWMMModelLayer *>(modelLayer());
     if (!layer || !m_frame) {
         m_networkSnapshot.reset();
+        m_resultColors.reset();
+        m_surcharge.reset();
+        m_fullness.reset();
+        m_extrusion.reset();
+        m_extrusionValues.reset();
         m_item->setNetwork(nullptr);
         m_item->setSelection(nullptr);
+        m_item->setResultColors(nullptr);
+        m_item->setSurcharge(nullptr);
+        m_item->setFullness(nullptr);
+        m_item->setExtrusion(nullptr);
+        m_item->setExtrusionValues(nullptr);
         return;
     }
-    if (m_networkDirty || !m_networkSnapshot) {
+    // R34: with the model hidden, its shown results still draw the network, alone (as in 2D).
+    const bool resultsOnly = !layer->isVisible() && resultsLayer();
+    if (m_networkDirty || !m_networkSnapshot || resultsOnly != m_networkResultsOnly) {
         m_networkTerrainRevision = m_terrain->modelRevision(); // Before the build: a tile stored
-        m_networkSnapshot =
-            buildNetworkSnapshot(*layer, *m_frame, &m_heightField); // meanwhile rebuilds.
+        m_networkSnapshot = buildNetworkSnapshot(              // meanwhile rebuilds.
+            *layer, *m_frame, &m_heightField,
+            m_terrainDisplay ? m_terrainDisplay->networkPlacement() : NetworkPlacement::OnSurface,
+            resultsOnly, resultsLayer()); // C2: the shown rows' static styles
+        m_networkResultsOnly = resultsOnly;
         m_networkDirty = false;
+        m_resultColorsDirty = true;
         m_item->setNetwork(m_networkSnapshot);
+        // Owner 2026-12-09: the prisms are placed with the network (style, terrain, relief).
+        m_extrusion = buildExtrusionSnapshot(*layer, *m_frame, &m_heightField);
+        m_item->setExtrusion(m_extrusion);
     }
-    m_item->setSelection(buildSelectionSnapshot(*layer, *m_networkSnapshot));
+    // The model's items draw its selection in 2D: none while it is hidden.
+    m_item->setSelection(resultsOnly ? nullptr
+                                     : buildSelectionSnapshot(*layer, *m_networkSnapshot));
+    if (m_resultColorsDirty) {
+        SWMMResultsLayer *results = resultsLayer();
+        m_resultColors = results ? buildResultColors(*results, *m_networkSnapshot) : nullptr;
+        // R40: the cones on the nodes the step surcharges, with the colors.
+        m_surcharge = results ? buildSurcharge(*results, *m_networkSnapshot, *m_frame) : nullptr;
+        m_resultColorsDirty = false;
+        m_item->setResultColors(m_resultColors);
+        m_item->setSurcharge(m_surcharge);
+        // Owner 2026-12-09: the water in the tubes and the grade line over the crowns.
+        m_fullness = results
+                         ? buildPipeFullness(*results, *m_networkSnapshot, *m_frame, &m_heightField)
+                         : nullptr;
+        m_item->setFullness(m_fullness);
+    }
+    // The prisms' heights and colors follow the step, the results' colors and the selection.
+    m_extrusionValues = m_extrusion ? buildExtrusionValues(*layer, resultsLayer(), *m_extrusion,
+                                                           *m_frame, &m_heightField)
+                                    : nullptr;
+    m_item->setExtrusionValues(m_extrusionValues);
+    m_overlay->update(); // P4.3: the labels follow the network.
 }
 
 void GlobeView::scheduleImagerySync()
@@ -385,6 +869,21 @@ void GlobeView::syncImagery()
                 layers.append(*drape);
             }
         }
+        // P5.3 (R1): the terrain is cut out under the 2D mesh; the mask follows the snapshot.
+        // P5.7e: not while the water is drawn over the terrain. Owner 2026-12-08: only while a
+        // mesh layer's cells cover every cell; else the terrain shows under them, as in 2D.
+        // Owner 2026-12-09 (the cells cut by the terrain): then it stays but goes back from the
+        // eye under the footprint (a half mask), so the cells draped on it, flat between their
+        // corners, and what lies on them stay over its finer bumps.
+        if (m_meshSnapshot && !m_meshSnapshot->boundaryLoopsCanvas.empty() && !m_waterOverTerrain) {
+            if (!m_meshMask || m_meshMask->renderRevision != m_meshSnapshot->revision)
+                m_meshMask = drapeMeshMask(*m_meshSnapshot, *m_frame);
+            if (m_meshMask) {
+                BasemapTileSource::Layer mask = *m_meshMask;
+                mask.opacity = m_meshColors && m_meshColors->coversTerrain ? 1.0 : 0.5;
+                layers.append(mask);
+            }
+        }
     }
     m_imageryNames = names;
     if (layers != m_imagery->layers())
@@ -408,8 +907,14 @@ std::optional<BasemapTileSource::Layer> GlobeView::drapeOf(OpenSWMMVisLayer *lay
             drape.layer = drapeRaster(*raster, m_canvas->layerExtentInCanvasCRS(raster), *m_frame);
         else if (vector)
             drape.layer = drapePolygons(*vector, *m_frame);
-        else
-            drape.layer = drapeSubcatchments(*model, *m_frame);
+        else {
+            // C4: the shown results layer's Subcatchments row colors the drape.
+            SWMMResultsLayer *results = resultsLayer();
+            const OpenSWMM::Render::FeatureSublayer *row =
+                results ? results->featureSublayer(SWMMModelLayer::CatSubcatchments) : nullptr;
+            drape.resultColors = row && row->isVisible() && row->opacity() > 0.0;
+            drape.layer = drapeSubcatchments(*model, *m_frame, results);
+        }
         if (drape.layer)
             drape.layer->renderRevision = drape.revision;
     }
@@ -432,6 +937,21 @@ void GlobeView::onDrapedLayerChanged()
         invalidateDrape(layer);
 }
 
+void GlobeView::invalidateModelDrape()
+{
+    const OpenSWMMVisLayer *model = modelLayer();
+    if (!model)
+        return;
+    SWMMResultsLayer *results = resultsLayer();
+    const OpenSWMM::Render::FeatureSublayer *row =
+        results ? results->featureSublayer(SWMMModelLayer::CatSubcatchments) : nullptr;
+    const bool shown = row && row->isVisible() && row->opacity() > 0.0;
+    const auto it = m_drapes.constFind(model);
+    if (!shown && it != m_drapes.cend() && !it->resultColors)
+        return; // The row never colored this drape: a step changes nothing on it.
+    invalidateDrape(model);
+}
+
 void GlobeView::syncTerrain()
 {
     // P3: the active terrain's raster is sampled on the globe only; the base height is taken over
@@ -441,41 +961,41 @@ void GlobeView::syncTerrain()
     if (m_frame && m_frame->isGlobe()) {
         if (m_terrainDisplay)
             source = m_terrainDisplay->source();
-        const MapExtent e = modelExtent();
-        if (e.isValid()) {
-            TileBounds b{1.0e9, 1.0e9, -1.0e9, -1.0e9};
-            bool ok = true;
-            for (const auto [x, y] :
-                 {std::pair{e.xMin(), e.yMin()}, std::pair{e.xMax(), e.yMin()},
-                  std::pair{e.xMin(), e.yMax()}, std::pair{e.xMax(), e.yMax()}}) {
-                double lon = 0.0;
-                double lat = 0.0;
-                if (!m_frame->canvasToGeodetic(x, y, lon, lat)) {
-                    ok = false;
-                    break;
-                }
-                b.west = std::min(b.west, lon);
-                b.east = std::max(b.east, lon);
-                b.south = std::min(b.south, lat);
-                b.north = std::max(b.north, lat);
-            }
-            if (ok)
-                extent = b;
-        }
+        extent = geodeticBounds(modelExtent(), *m_frame);
     }
-    m_terrain->setModelExtent(extent);
-    m_terrain->setSource(source);
-    invalidateNetwork();
+    // The network's elevations come from the terrain: rebuild only when its inputs changed, not
+    // on every imagery sync (a layer's visibility or opacity), which stepped the network's
+    // revision under the results-color tests.
+    const bool extentChanged = m_terrain->setModelExtent(extent);
+    const bool sourceChanged = m_terrain->setSource(source);
+    if (extentChanged || sourceChanged)
+        invalidateNetwork();
 }
 
 void GlobeView::syncRelief()
 {
-    m_item->setDisplay(m_terrainDisplay ? m_terrainDisplay->display()
-                                        : TerrainDisplayModel::Display{},
-                       m_terrainDisplay ? m_terrainDisplay->baseHeight() : 0.0);
+    TerrainDisplayModel::Display display =
+        m_terrainDisplay ? m_terrainDisplay->display() : TerrainDisplayModel::Display{};
+    // R23: without a chosen color the surface is the 2D map's background.
+    if (!display.surfaceColor.isValid())
+        display.surfaceColor = m_canvas->backgroundColor();
+    m_imagery->setWorldBasemap(display.worldBasemap);
+    m_item->setDisplay(display, m_terrainDisplay ? m_terrainDisplay->baseHeight() : 0.0);
     m_heightField.setRelief(m_terrainDisplay ? m_terrainDisplay->exaggeration() : 1.0,
                             m_terrainDisplay ? m_terrainDisplay->baseHeight() : 0.0);
     invalidateNetwork();
+    invalidateMesh(); // P5.3: the bed and the skirt follow the exaggeration and base height
+}
+
+void GlobeView::syncLighting()
+{
+    const PreferencesManager *prefs = PreferencesManager::instance();
+    GlobeSceneItem::Lighting lighting;
+    lighting.sunAzimuth = prefs->sunAzimuth();
+    lighting.sunAltitude = prefs->sunAltitude();
+    lighting.shadingStrength = prefs->shadingStrength();
+    lighting.brightness = prefs->sunBrightness();
+    m_item->setLighting(lighting);
 }
 
 OpenSWMMVisLayer *GlobeView::modelLayer() const
@@ -511,14 +1031,20 @@ void GlobeView::setShownOverCanvas(bool shown)
         restack();
         show();
         attachTool(m_canvas->activeTool());
+        offerPlanLock(m_canvas->activeTool());
         if (hadFocus)
             setFocus(Qt::OtherFocusReason);
         if (!m_cameraOwned)
             followCanvas();
         m_networkTimer->start();
+        m_meshTimer->start();
     } else {
         m_navigation->stopAnimation();
         detachTools();
+        offerPlanLock(nullptr);
+        updateWaterClock();    // P5.7d: the ripples stand while hidden
+        m_streakTimer->stop(); // P5.8c: the canvas runs the streaks again
+        m_streakFrames.clear();
         hide();
         if (hadFocus)
             m_canvas->setFocus(Qt::OtherFocusReason);
@@ -545,6 +1071,17 @@ void GlobeView::attachTool(OpenSWMMVisMapTool *tool)
         return;
     tool->setCanvas(this);
     m_attached.append(tool);
+}
+
+void GlobeView::offerPlanLock(OpenSWMMVisMapTool *tool)
+{
+    const bool offer = m_shown && tool && tool->editsGeometry() && !m_camera->isPlanLocked();
+    if (offer && PreferencesManager::instance()->lockPlanWhileEditing()) {
+        m_lockChip->setOffered(false);
+        m_navigation->changeMode(SceneCameraModel::Mode::Plan, true);
+        return;
+    }
+    m_lockChip->setOffered(offer);
 }
 
 void GlobeView::detachTools()
@@ -651,6 +1188,19 @@ void GlobeView::onCameraChanged()
     m_overlay->repaintForCamera();
     if (!m_viewTimer->isActive())
         m_viewTimer->start();
+}
+
+MeshViewSampling GlobeView::meshSampling() const
+{
+    // The surface under the view, a little wider: the bed stands off the surface extent() meets.
+    const MapExtent seen = extent();
+    const double padX = 0.05 * seen.width();
+    const double padY = 0.05 * seen.height();
+    MeshViewSampling sampling;
+    sampling.footprint = QRectF(seen.xMin() - padX, -seen.yMax() - padY, seen.width() + 2 * padX,
+                                seen.height() + 2 * padY);
+    sampling.pixelsPerUnit = pixelsPerCanvasUnit();
+    return sampling;
 }
 
 double GlobeView::pixelsPerCanvasUnit() const
@@ -796,6 +1346,18 @@ QWidget *GlobeView::surfaceWidget() const
 void GlobeView::toMapCoords(int px, int py, double &mapX, double &mapY) const
 {
     double height = 0.0;
+    // P4.2 (R10): with the network at its elevations, the point of what is drawn under the pixel,
+    // so the 2D tools pick a buried pipe. In plan view the terrain point is over it already.
+    if (m_frame && m_networkSnapshot && m_networkSnapshot->elevated &&
+        m_camera->mode() != SceneCameraModel::Mode::Plan) {
+        if (const std::optional<NetworkPick> pick = pickNetwork(
+                *m_networkSnapshot, m_camera->view(), QPointF(px, py), *m_frame, &m_heightField);
+            pick && m_frame->worldToCanvas(pick->world, mapX, mapY, height)) {
+            m_lastMapX = mapX;
+            m_lastMapY = mapY;
+            return;
+        }
+    }
     if (const std::optional<Vec3d> hit = m_camera->worldAt(QPointF(px, py));
         hit && m_frame && m_frame->worldToCanvas(*hit, mapX, mapY, height)) {
         m_lastMapX = mapX;
@@ -805,6 +1367,85 @@ void GlobeView::toMapCoords(int px, int py, double &mapX, double &mapY) const
     // Above the horizon: the last point on the surface (plan section 4.2).
     mapX = m_lastMapX;
     mapY = m_lastMapY;
+}
+
+std::optional<MapSurfacePick> GlobeView::pickFeatureAt(const QPoint &pixel) const
+{
+    if (!m_frame)
+        return std::nullopt;
+    const CameraView view = m_camera->view();
+    auto *layer = qobject_cast<SWMMModelLayer *>(modelLayer());
+    const bool elevated = layer && m_networkSnapshot && m_networkSnapshot->elevated;
+    // P4.8 (R29): with the network at its elevations, what is drawn under the pixel.
+    std::optional<NetworkPick> network;
+    if (elevated) {
+        network = pickNetwork(*m_networkSnapshot, view, QPointF(pixel), *m_frame, &m_heightField);
+        if (network && network->feature >= m_networkSnapshot->features.size())
+            network.reset();
+    }
+    // P5.4 (R8): the cell whose bed the ray meets.
+    std::optional<MeshPick> mesh;
+    SWMM2DResultsLayer *results = m_meshSnapshot ? mesh2DLayer() : nullptr;
+    if (results && results == m_meshSource && results->cellCount() == m_meshSnapshot->cellCount)
+        mesh = pickMeshCell(*results, view, QPointF(pixel), *m_frame, &m_heightField,
+                            m_meshSnapshot->meanHeight);
+    if (mesh && !elevated && m_networkSnapshot &&
+        pickNetwork(*m_networkSnapshot, view, QPointF(pixel), *m_frame, nullptr))
+        return std::nullopt; // A glyph on the surface over the cell: the 2D tools' search decides.
+    // Owner 2026-12-09: what the network draws under the pixel wins over the mesh, the terrain
+    // hiding it or not: its ghost shows through the terrain and the mesh on it, as the 2D map
+    // draws the network over the mesh.
+    if (network)
+        mesh.reset();
+    // Owner 2026-12-09: a subcatchment's prism under the pixel wins over the cell behind it (the
+    // 2D search would look at the ground under the cap, another place), unless a glyph on the
+    // surface is drawn over it.
+    if (!network && layer && m_extrusion && m_extrusionValues) {
+        const std::optional<ExtrusionPick> prism =
+            pickExtrusion(*m_extrusion, *m_extrusionValues, view, QPointF(pixel));
+        const auto depth = [&](const Vec3d &world) { return (world - view.eye).dot(view.forward); };
+        if (prism && (!mesh || depth(prism->world) <= depth(mesh->world))) {
+            if (!elevated && m_networkSnapshot &&
+                pickNetwork(*m_networkSnapshot, view, QPointF(pixel), *m_frame, nullptr))
+                return std::nullopt;
+            MapSurfacePick result;
+            result.layer = layer;
+            result.elementType = QStringLiteral("Subcatchment");
+            result.name = featureName(*layer, {NetworkFeature::Subcatchment, prism->index});
+            if (!result.name.isEmpty())
+                return result;
+        }
+    }
+    if (mesh) {
+        MapSurfacePick result;
+        result.layer = results;
+        result.elementType = QStringLiteral("Cell");
+        result.name = QString::number(mesh->cell);
+        return result;
+    }
+    if (!network)
+        return std::nullopt;
+    const NetworkFeature &feature = m_networkSnapshot->features[network->feature];
+    MapSurfacePick result;
+    result.layer = layer;
+    result.name = featureName(*layer, feature);
+    switch (feature.kind) {
+    case NetworkFeature::Node:
+        result.elementType = QStringLiteral("Node");
+        break;
+    case NetworkFeature::Link:
+        result.elementType = QStringLiteral("Link");
+        break;
+    case NetworkFeature::Subcatchment:
+        result.elementType = QStringLiteral("Subcatchment");
+        break;
+    case NetworkFeature::Gage:
+        result.elementType = QStringLiteral("RainGage");
+        break;
+    }
+    if (result.name.isEmpty())
+        return std::nullopt;
+    return result;
 }
 
 void GlobeView::toPixelCoords(double mapX, double mapY, int &px, int &py) const
@@ -825,6 +1466,38 @@ void GlobeView::toPixelCoords(double mapX, double mapY, int &px, int &py) const
         }
     }
     px = py = kOffScreen;
+}
+
+std::optional<QPointF> GlobeView::visiblePixel(double mapX, double mapY) const
+{
+    if (!m_frame)
+        return std::nullopt;
+    double lon = 0.0;
+    double lat = 0.0;
+    const double height = m_frame->isGlobe() && m_frame->canvasToGeodetic(mapX, mapY, lon, lat)
+                              ? m_heightField.heightAt(lon, lat)
+                              : 0.0;
+    Vec3d world;
+    if (!m_frame->canvasToWorld(mapX, mapY, height, world))
+        return std::nullopt;
+    const CameraView view = m_camera->view();
+    const std::optional<QPointF> pixel = view.pixelAt(world);
+    if (!pixel || !QRectF(rect()).contains(*pixel))
+        return std::nullopt;
+    if (m_frame->isGlobe() &&
+        (beyondTheHorizon(view, world) || behindTheTerrain(view, *m_frame, m_heightField, world)))
+        return std::nullopt;
+    return pixel;
+}
+
+double GlobeView::scaleDenominator() const
+{
+    const double perUnit = pixelsPerCanvasUnit();
+    const MapExtent extent = m_canvas->extent();
+    if (perUnit <= 0.0 || m_canvas->width() <= 0 || !extent.isValid() || extent.width() <= 0.0)
+        return 0.0;
+    // The canvas's scale with its canvas units per pixel swapped for the 3D view's at the target.
+    return m_canvas->scaleDenominator() / (perUnit * extent.width() / m_canvas->width());
 }
 
 const QList<OpenSWMMVisLayer *> &GlobeView::layers() const
@@ -1080,6 +1753,10 @@ bool GlobeView::eventFilter(QObject *watched, QEvent *event)
 
 void GlobeView::mousePressEvent(QMouseEvent *event)
 {
+    // Owner 2026-12-09: a right press may be a click (the tool's context menu, as in 2D) or the
+    // start of an orbit; the release tells.
+    if (event->button() == Qt::RightButton)
+        m_rightClickAt = event->position();
     if (navigate(event)) {
         event->accept();
         return;
@@ -1090,6 +1767,8 @@ void GlobeView::mousePressEvent(QMouseEvent *event)
 
 void GlobeView::mouseMoveEvent(QMouseEvent *event)
 {
+    if (m_rightClickAt && (event->position() - *m_rightClickAt).manhattanLength() > kClickSlop)
+        m_rightClickAt.reset(); // a right drag: the orbit's
     double mapX = 0.0;
     double mapY = 0.0;
     toMapCoords(event->pos().x(), event->pos().y(), mapX, mapY);
@@ -1104,10 +1783,26 @@ void GlobeView::mouseMoveEvent(QMouseEvent *event)
 
 void GlobeView::mouseReleaseEvent(QMouseEvent *event)
 {
+    const bool rightClick = event->button() == Qt::RightButton && m_rightClickAt;
+    m_rightClickAt.reset();
     const bool wasDragging = m_navigation->isDragging();
     if (navigate(event) || wasDragging) {
         updateCursor();
         event->accept();
+        // Owner 2026-12-09: a right click without a drag is the tool's, as 2D delivers it (the
+        // Select tool's object menu with its plots; a drawing tool's finish or cancel).
+        if (rightClick) {
+            if (OpenSWMMVisMapTool *tool = attachedTool()) {
+                QMouseEvent press(QEvent::MouseButtonPress, event->position(),
+                                  event->globalPosition(), Qt::RightButton, Qt::RightButton,
+                                  event->modifiers());
+                tool->mousePressEvent(&press);
+                QMouseEvent release(QEvent::MouseButtonRelease, event->position(),
+                                    event->globalPosition(), Qt::RightButton, Qt::NoButton,
+                                    event->modifiers());
+                tool->mouseReleaseEvent(&release);
+            }
+        }
         return;
     }
     if (OpenSWMMVisMapTool *tool = attachedTool())

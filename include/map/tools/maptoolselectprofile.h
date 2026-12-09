@@ -194,12 +194,14 @@ private:
     // Computes the click tolerance in map units for the current viewport
     // (12-pixel target like MapToolSelect).
     /**
+     * @param[in] pixel The clicked pixel; the effective pixels are measured from it (R35: in a
+     *   tilted 3D view the view's corner can be sky, which has no map point).
      * @return Max axis canvas-map delta for integer-converted effective pixels=max(preference click
      *   radius, largest visible model marker halfbound+4). Fallback1 when no canvas/nonpositive
      *   width; invalid extent conversion can give0. Not fixed12pixels despite old helper comment;
      *   no hit/model mutation.
      */
-    [[nodiscard]] double clickTolerance() const;
+    [[nodiscard]] double clickTolerance(const QPoint &pixel) const;
 
     // Materializes the candidate paths via ProfileNetworkAdapter +
     // ProfileRouter on a worker thread.  Returns immediately after

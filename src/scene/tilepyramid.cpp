@@ -196,7 +196,7 @@ std::array<TileId, 4> TilePyramid::children(const TileId &tile)
 }
 
 TilePyramid::Selection TilePyramid::select(const CameraView &view, double maxEdgePixels,
-                                           int maxZoom, int maxTiles)
+                                           int maxZoom, int maxTiles, double maxHeight)
 {
     Selection out;
     double subLon = 0.0;
@@ -217,6 +217,10 @@ TilePyramid::Selection TilePyramid::select(const CameraView &view, double maxEdg
         const double height = std::max(0.0, sub.height);
         horizonAngle = std::acos(GeoFrame::kSemiMinor / (GeoFrame::kSemiMajor + height));
     }
+    // P4.1: a terrain raised up to maxHeight shows over the ellipsoid's horizon by the horizon
+    // angle of that height, and stands into the view above the footprint the hulls are made of.
+    const double raise = std::max(0.0, maxHeight);
+    horizonAngle += std::acos(GeoFrame::kSemiMajor / (GeoFrame::kSemiMajor + raise));
     const Vec3d subUnit = unitAt(subLon, subLat);
 
     // Refinement is most magnified first: a max-heap on the screen edge over maxEdgePixels. When
@@ -244,7 +248,7 @@ TilePyramid::Selection TilePyramid::select(const CameraView &view, double maxEdg
             return;
         }
         const TileHull hull = hullOf(b);
-        if (outsideFrustum(view, hull.center, hull.radius)) {
+        if (outsideFrustum(view, hull.center, hull.radius + raise)) {
             ++out.culledFrustum;
             return;
         }

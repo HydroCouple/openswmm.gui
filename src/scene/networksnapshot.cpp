@@ -15,11 +15,22 @@
 #include "scene/heightfield.h"
 
 #include "core/preferencesmanager.h"
+#include "core/swmmunits.h"
 #include "layers/swmmmodellayer.h"
+#include "layers/swmmresultslayer.h"
 #include "render/markershape.h"
 #include "render/selectioncasing.h"
 #include "render/subcatchmentgeometry.h"
+#include "render/sublayers/feature/featuresublayer.h"
+#include "render/sublayers/feature/featuresublayerstyle.h"
+#include "render/sublayers/surchargesublayer.h"
 #include "scene/geoframe.h"
+#include "scene/scenecameramodel.h"
+#include "ui/sectionview/xsectsampler.h" // linkFullDepth, as the Profile Plot
+
+#include <openswmm/engine/openswmm_links.h>
+#include <openswmm/engine/openswmm_nodes.h>
+#include <openswmm/engine/openswmm_output.h>
 
 #include <QBrush>
 #include <QPen>
@@ -28,7 +39,10 @@
 #include <array>
 #include <atomic>
 #include <cmath>
+#include <limits>
 #include <map>
+#include <optional>
+#include <tuple>
 
 namespace openswmmvis::scene
 {
@@ -37,9 +51,71 @@ namespace
 {
 
 constexpr int kMaxPiecesPerSegment = 64; ///< Pieces one straight segment is split into, at most.
-constexpr double kMinLinkWidth = 1.5;    ///< Thinnest link, logical pixels.
+constexpr double kMinLinkWidth = 3.0;    ///< Thinnest link, logical pixels (R20).
 constexpr double kSelectedOutlineWidth = 3.0; ///< Selected subcatchment edge (selEdgeHW 1.5 in 2D).
 constexpr double kMinNodeRadius = 1.0;        ///< Smaller glyphs are not drawn (kMinPx in 2D).
+constexpr double kStemWidth = 2.0;            ///< Node stem (R4, R20), logical pixels.
+constexpr double kSelectedStemWidth = 3.0;    ///< Selected node stem, logical pixels.
+constexpr double kMinBodyDiameter = 1.2;      ///< P4.8 (R25): a node body's least diameter, meters.
+constexpr double kBodyOverSection = 1.25;     ///< A body over the deepest section that joins it.
+constexpr double kMinStubHeight = 0.5;        ///< A body without a depth (an outfall), meters.
+constexpr double kStemTolerance = 0.05;  ///< No stem where the rim is this near the terrain, m.
+constexpr double kOutletLineWidth = 3.0; ///< R12: the 2D outlet line (1.5), R20's 3D minimum.
+constexpr double kSelectedOutletLineWidth = 3.0; ///< The 2D 2.0, no thinner than the line.
+constexpr double kMinGageRadius = 1.0;     ///< SWMMLayerQSGRenderer draws no smaller gage, pixels.
+constexpr double kArrowAheadMeters = 10.0; ///< R13: how far ahead an arrow's toward point lies.
+
+/*!
+ * \brief PF8: a pen style as NetworkSegment::pattern's code, Qt's own value (2 Dash, 3 Dot,
+ *        4 DashDot, 5 DashDotDot); 1 (solid) for any other.
+ */
+int strokeCode(Qt::PenStyle style)
+{
+    return style >= Qt::DashLine && style <= Qt::DashDotDotLine ? int(style) : int(Qt::SolidLine);
+}
+
+/*!
+ * \brief PF8: the length of \p code's pattern in line widths ({4, 2} dashes, {1, 2} dots,
+ *        {4, 2, 1, 2}, {4, 2, 1, 2, 1, 2}), as network_line.vert's dashUnits; 0: solid.
+ */
+double strokeUnits(int code)
+{
+    switch (code) {
+    case Qt::DashLine:
+        return 6.0;
+    case Qt::DotLine:
+        return 3.0;
+    case Qt::DashDotLine:
+        return 9.0;
+    case Qt::DashDotDotLine:
+        return 12.0;
+    default:
+        return 0.0;
+    }
+}
+
+/*! \brief PF8: a pen cap as NetworkSegment::dashCap: 0 flat, 1 square, 2 round. */
+float strokeCap(Qt::PenCapStyle cap)
+{
+    return cap == Qt::SquareCap ? 1.0f : cap == Qt::RoundCap ? 2.0f : 0.0f;
+}
+
+/*! \brief C2: a results row's marker shape as the network marker's (the same five values). */
+int rowMarkerShape(OpenSWMM::Render::PointFeatureSublayerStyle::MarkerShape shape)
+{
+    using Row = OpenSWMM::Render::PointFeatureSublayerStyle;
+    using Shape = OpenSWMM::Render::MarkerShape;
+    static_assert(int(Row::Circle) == int(Shape::Circle) &&
+                  int(Row::Square) == int(Shape::Square) &&
+                  int(Row::Triangle) == int(Shape::Triangle) &&
+                  int(Row::Diamond) == int(Shape::Diamond) && int(Row::Star) == int(Shape::Star));
+    return int(shape);
+}
+constexpr double kMinGlyphSize = 8.0; ///< R20: node and gage glyphs drawn at least this across, px.
+constexpr double kFudgeFeet = 0.0001; ///< R40: SWMM's FUDGE on the surcharge test, feet.
+constexpr double kTinyDepth = 1.0e-6; ///< R40: an outlet's or a dummy section's full depth.
+/// Pipe fullness: the water's radius over the tube's, so the wall shows a rim at the water line.
+constexpr double kFillShare = 0.97;
 
 std::atomic<quint64> g_revision{0};
 
@@ -78,6 +154,33 @@ QPointF canvasOf(const QPointF &scene)
 }
 
 /*!
+ * \brief Pipe fullness: where water stands in a link drawn as a tube, by the Profile Plot's rules
+ *        (hglInletOutletInv, hglEdgeCrown), project length units (NetworkConduit).
+ * \param type The link's type: 0 a conduit, 2 an orifice, 3 a weir.
+ * \param crest A weir's crest height over its from-node's invert.
+ * \param openTop The section is open (an open channel or a street): no crown.
+ */
+NetworkConduit conduitLevels(int type, double invertFrom, double invertTo, double offsetUp,
+                             double offsetDown, double crest, double yFull, bool openTop)
+{
+    NetworkConduit conduit;
+    if (type == 0) {
+        conduit.floor[0] = invertFrom + offsetUp;
+        conduit.floor[1] = invertTo + offsetDown;
+    } else {
+        // An orifice's sill or a weir's crest: over the from-node's invert, at both ends.
+        conduit.floor[0] = conduit.floor[1] = invertFrom + (type == 2 ? offsetUp : crest);
+    }
+    for (int end = 0; end < 2; ++end) {
+        conduit.axis[end] = conduit.floor[end] + 0.5 * yFull;
+        if (type != 3 && !openTop)
+            conduit.crown[end] = conduit.floor[end] + yFull;
+    }
+    conduit.yFull = yFull;
+    return conduit;
+}
+
+/*!
  * \class Accumulator
  * \brief Places instances in the world and files them by anchor cell.
  */
@@ -102,31 +205,46 @@ public:
      * \brief Adds the straight canvas segment \p a to \p b, split so no piece is longer than
      *        kMaxSegmentMeters on the globe. The caps go on the segment's own ends.
      * \param outline The segment is a subcatchment outline (they precede the links in a chunk).
+     * \param heightA, heightB The ends' heights over the ellipsoid, meters, both or neither
+     *        (D14: a model elevation); the points between are interpolated. None: on the terrain.
+     * \param conduitPieces Pipe fullness: where to record each piece, with its share of the
+     *        link's length between \p tA at \p a and \p tB at \p b; null: nowhere.
      */
     void segment(const QPointF &a, const QPointF &b, quint32 feature, const NetworkSegment &style,
-                 bool outline)
+                 bool outline, std::optional<double> heightA = {},
+                 std::optional<double> heightB = {},
+                 std::vector<NetworkConduitPiece> *conduitPieces = nullptr, double tA = 0.0,
+                 double tB = 1.0)
     {
+        if (!heightA || !heightB)
+            heightA = heightB = std::nullopt;
         Vec3d start;
         Vec3d end;
-        if (!world(a, start) || !world(b, end))
+        if (!world(a, heightA, start) || !world(b, heightB, end))
             return;
         int pieces = 1;
         if (m_frame.isGlobe())
-            pieces = std::clamp(int(std::ceil((end - start).length() / kMaxSegmentMeters)), 1,
-                                kMaxPiecesPerSegment);
+            pieces = std::clamp(
+                int(std::ceil((end - start).length() /
+                              (heightA ? kMaxElevatedSegmentMeters : kMaxSegmentMeters))),
+                1, kMaxPiecesPerSegment);
         Vec3d from = start;
         for (int i = 1; i <= pieces; ++i) {
             Vec3d to = end;
             if (i < pieces) {
                 const double t = double(i) / pieces;
-                if (!world(a + (b - a) * t, to))
+                std::optional<double> height;
+                if (heightA)
+                    height = *heightA + (*heightB - *heightA) * t;
+                if (!world(a + (b - a) * t, height, to))
                     return;
             }
             NetworkChunk &chunk = chunkFor(from);
             NetworkSegment piece = style;
             put(piece.a, from - chunk.anchor);
             put(piece.b, to - chunk.anchor);
-            piece.caps = float((i == 1 ? 1 : 0) + (i == pieces ? 2 : 0));
+            if (style.caps != kBodyCaps)
+                piece.caps = float((i == 1 ? 1 : 0) + (i == pieces ? 2 : 0));
             const auto at = outline ? chunk.segments.begin() + std::ptrdiff_t(chunk.outlineSegments)
                                     : chunk.segments.end();
             const auto featureAt =
@@ -136,6 +254,15 @@ public:
             chunk.segmentFeatures.insert(featureAt, feature);
             if (outline)
                 ++chunk.outlineSegments;
+            if (conduitPieces) {
+                NetworkConduitPiece record;
+                record.chunk = quint32(&chunk - m_out.chunks.data());
+                std::copy(piece.a, piece.a + 3, record.a);
+                std::copy(piece.b, piece.b + 3, record.b);
+                record.t0 = float(i == 1 ? tA : tA + (tB - tA) * double(i - 1) / pieces);
+                record.t1 = float(i == pieces ? tB : tA + (tB - tA) * double(i) / pieces);
+                conduitPieces->push_back(record);
+            }
             from = to;
         }
     }
@@ -144,7 +271,7 @@ public:
     void marker(const QPointF &p, quint32 feature, const NetworkMarker &style)
     {
         Vec3d position;
-        if (!world(p, position))
+        if (!world(p, std::nullopt, position))
             return;
         NetworkChunk &chunk = chunkFor(position);
         NetworkMarker marker = style;
@@ -153,18 +280,56 @@ public:
         chunk.markerFeatures.push_back(feature);
     }
 
-private:
-    bool world(const QPointF &canvas, Vec3d &out) const
+    /*!
+     * \brief R40: a node's station at canvas position \p p, \p height over the ellipsoid (none:
+     *        where its glyph sits, on the terrain).
+     */
+    void station(const QPointF &p, quint32 feature, double surchargeHead,
+                 std::optional<double> height)
     {
-        // P3 (R3): on the terrain's displayed surface where there is one.
-        double height = 0.0;
+        NetworkStation station;
+        if (!world(p, height, station.ground))
+            return;
+        station.feature = feature;
+        station.surchargeHead = surchargeHead;
+        m_out.stations.push_back(station);
+    }
+
+    /*!
+     * \brief Adds a link's arrowhead at canvas position \p at, its tip toward canvas \p toward,
+     *        both at \p height over the ellipsoid (none: on the terrain).
+     */
+    void arrow(const QPointF &at, const QPointF &toward, std::optional<double> height,
+               const NetworkArrow &style)
+    {
+        Vec3d position;
+        Vec3d ahead;
+        if (!world(at, height, position) || !world(toward, height, ahead))
+            return;
+        NetworkChunk &chunk = chunkFor(position);
+        NetworkArrow arrow = style;
+        put(arrow.position, position - chunk.anchor);
+        put(arrow.toward, ahead - chunk.anchor);
+        chunk.arrows.push_back(arrow);
+    }
+
+    /*! \brief The terrain's displayed height under canvas position \p p, meters; 0 without one. */
+    [[nodiscard]] double surfaceAt(const QPointF &p) const
+    {
         double lon = 0.0;
         double lat = 0.0;
-        if (m_heights && m_frame.isGlobe() &&
-            m_frame.canvasToGeodetic(canvas.x(), canvas.y(), lon, lat))
-            height = m_heights->heightAt(lon, lat);
-        return m_frame.canvasToWorld(canvas.x(), canvas.y(), height, out) && std::isfinite(out.x) &&
-               std::isfinite(out.y) && std::isfinite(out.z);
+        if (m_heights && m_frame.isGlobe() && m_frame.canvasToGeodetic(p.x(), p.y(), lon, lat))
+            return m_heights->heightAt(lon, lat);
+        return 0.0;
+    }
+
+private:
+    /*! \brief \p canvas at \p height over the ellipsoid, or on the terrain (P3, R3) without one. */
+    bool world(const QPointF &canvas, std::optional<double> height, Vec3d &out) const
+    {
+        return m_frame.canvasToWorld(canvas.x(), canvas.y(), height ? *height : surfaceAt(canvas),
+                                     out) &&
+               std::isfinite(out.x) && std::isfinite(out.y) && std::isfinite(out.z);
     }
 
     static void put(float (&dst)[3], const Vec3d &v)
@@ -205,22 +370,132 @@ private:
  */
 struct NetworkLayerAccess {
     static std::shared_ptr<const NetworkSnapshot>
-    build(const SWMMModelLayer &layer, const GeoFrame &frame, const HeightField *heights);
+    build(const SWMMModelLayer &layer, const GeoFrame &frame, const HeightField *heights,
+          NetworkPlacement placement, bool resultsOnly, const SWMMResultsLayer *results);
     static std::shared_ptr<const SelectionSnapshot> selection(const SWMMModelLayer &layer,
                                                               const NetworkSnapshot &network);
-    static SubcatchmentFills fills(const SWMMModelLayer &layer);
+    static SubcatchmentFills fills(const SWMMModelLayer &layer, SWMMResultsLayer *results);
+    static QString name(const SWMMModelLayer &layer, const NetworkFeature &feature);
 };
 
-std::shared_ptr<const NetworkSnapshot> NetworkLayerAccess::build(const SWMMModelLayer &layer,
-                                                                 const GeoFrame &frame,
-                                                                 const HeightField *heights)
+QString NetworkLayerAccess::name(const SWMMModelLayer &layer, const NetworkFeature &feature)
+{
+    const auto rowName = [&](const auto &rows) {
+        return feature.index >= 0 && feature.index < rows.size() ? rows[feature.index].name
+                                                                 : QString();
+    };
+    switch (feature.kind) {
+    case NetworkFeature::Node:
+        return rowName(layer.m_nodes);
+    case NetworkFeature::Link:
+        return rowName(layer.m_links);
+    case NetworkFeature::Subcatchment:
+        return rowName(layer.m_catchments);
+    case NetworkFeature::Gage:
+        return rowName(layer.m_gages);
+    }
+    return {};
+}
+
+std::shared_ptr<const NetworkSnapshot>
+NetworkLayerAccess::build(const SWMMModelLayer &layer, const GeoFrame &frame,
+                          const HeightField *heights, NetworkPlacement placement, bool resultsOnly,
+                          const SWMMResultsLayer *results)
 {
     auto out = std::make_shared<NetworkSnapshot>();
     out->revision = nextRevision();
-    if (!layer.isVisible())
+    if (!layer.isVisible() && !resultsOnly)
         return out;
-    const double layerOpacity = std::clamp(layer.opacity(), 0.0, 1.0);
+    // R34: for the results alone every model color is transparent.
+    const double layerOpacity = resultsOnly ? 0.0 : std::clamp(layer.opacity(), 0.0, 1.0);
     Accumulator accumulator(frame, heights, *out);
+    // C2: a shown results row replaces its kind's static style (the 2D results layer paints its
+    // items over the model's); the per-step colors stay ResultColorsSnapshot's.
+    const double resultsOpacity = results ? std::clamp(results->opacity(), 0.0, 1.0) : 0.0;
+    const auto shownRow =
+        [&](SWMMModelLayer::Category category) -> const OpenSWMM::Render::FeatureSublayer * {
+        const OpenSWMM::Render::FeatureSublayer *row =
+            results ? results->featureSublayer(category) : nullptr;
+        return row && row->isVisible() && row->opacity() > 0.0 ? row : nullptr;
+    };
+
+    // Plan D14: with a terrain the model's elevations. The engine's lengths are project units.
+    SWMM_Engine engine = layer.engine();
+    // P4.7 (R17): On surface keeps every point on the terrain (no stems, no tubes); see-through
+    // elevates the network but draws it on top of the terrain.
+    out->elevated = heights && heights->hasTerrain() && frame.isGlobe() && engine &&
+                    placement != NetworkPlacement::OnSurface;
+    out->onTop = !out->elevated || placement == NetworkPlacement::AtInvertsSeeThrough;
+    const QString flowUnits =
+        layer.getOption(QByteArrayLiteral("FLOW_UNITS"), QStringLiteral("CFS")).toUpper();
+    const double metersPerLength =
+        (flowUnits == QLatin1String("CMS") || flowUnits == QLatin1String("LPS") ||
+         flowUnits == QLatin1String("MLD"))
+            ? 1.0
+            : core::units::kFtToM;
+    out->metersPerLength = metersPerLength;
+    // P4.8 (R25): the deepest section that joins each node, meters, for its body's width.
+    std::vector<double> joinedDepth(out->elevated ? std::size_t(layer.m_nodes.size()) : 0, 0.0);
+    // A node's invert as displayed (R2, R3).
+    const auto displayedInvert = [&](int node, double offset) {
+        double invert = 0.0;
+        swmm_node_get_invert_elev(engine, node, &invert);
+        return heights->relief((invert + offset) * metersPerLength);
+    };
+    // R40: the head (project length units) at which each node is surcharged, by the engine's rule
+    // (NetworkStation). The engine sets its own crowns only when a run initializes, and the GUI's
+    // engine stays opened, so they are worked out here as SWMMEngine::initGeometry does.
+    std::vector<double> surchargeHead(std::size_t(layer.m_nodes.size()),
+                                      std::numeric_limits<double>::quiet_NaN());
+    // Owner 2026-12-09: under the finite-volume routing too, which pressurizes as dynamic wave
+    // does (the engine's statistics count dynamic wave only).
+    const QString routing =
+        layer.getOption(QByteArrayLiteral("FLOW_ROUTING"), QStringLiteral("KINWAVE")).toUpper();
+    if (engine && (routing == QLatin1String("DYNWAVE") || routing == QLatin1String("FV"))) {
+        const auto &nodes = layer.m_nodes;
+        std::vector<double> crown(std::size_t(nodes.size()), 0.0);
+        for (int n = 0; n < nodes.size(); ++n)
+            swmm_node_get_invert_elev(engine, n, &crown[std::size_t(n)]);
+        const auto &links = layer.m_links;
+        for (int i = 0; i < links.size(); ++i) {
+            const int ends[2] = {links[i].fromNodeIdx, links[i].toNodeIdx};
+            if (ends[0] < 0 || ends[1] < 0 || ends[0] >= nodes.size() || ends[1] >= nodes.size())
+                continue;
+            // A pump's offsets and full depth are 0: its ends raise nothing.
+            if (links[i].linkType == 1)
+                continue;
+            double offsets[2] = {0.0, 0.0}; // From-node: a weir's or an outlet's crest height.
+            swmm_link_get_offset_up(engine, i, &offsets[0]);
+            swmm_link_get_offset_dn(engine, i, &offsets[1]);
+            int shape = SWMM_XSECT_DUMMY;
+            double g1 = 0.0, g2 = 0.0, g3 = 0.0, g4 = 0.0;
+            double depth = 0.0;
+            if (links[i].linkType != 4 &&
+                swmm_link_get_xsect(engine, i, &shape, &g1, &g2, &g3, &g4) == SWMM_OK &&
+                shape != SWMM_XSECT_DUMMY)
+                depth = openswmmvis::sectionview::linkFullDepth(engine, i, shape, g1, g2, g3, g4,
+                                                                metersPerLength == 1.0);
+            if (!std::isfinite(depth) || !(depth > 0.0))
+                depth = kTinyDepth; // An outlet's or a dummy section's.
+            for (int end = 0; end < 2; ++end) {
+                double invert = 0.0;
+                swmm_node_get_invert_elev(engine, ends[end], &invert);
+                double &top = crown[std::size_t(ends[end])];
+                top = std::max(top, invert + offsets[end] + depth);
+            }
+        }
+        const double fudge = kFudgeFeet * (metersPerLength == 1.0 ? core::units::kFtToM : 1.0);
+        for (int n = 0; n < nodes.size(); ++n) {
+            if (nodes[n].nodeType == 1)
+                continue; // An outfall is never surcharged.
+            double surchargeDepth = 0.0;
+            if (nodes[n].nodeType == 2 &&
+                (swmm_node_get_surcharge_depth(engine, n, &surchargeDepth) != SWMM_OK ||
+                 !(surchargeDepth > 0.0)))
+                continue; // A storage unit only with a surcharge depth.
+            surchargeHead[std::size_t(n)] = crown[std::size_t(n)] - fudge;
+        }
+    }
 
     // Subcatchment outlines: the kind's outline color and width; selected, the selection pen.
     if (layer.showSubcatchments()) {
@@ -232,8 +507,10 @@ std::shared_ptr<const NetworkSnapshot> NetworkLayerAccess::build(const SWMMModel
             style.width > 0.0f ? packColor(symbol.outlineColor, kindOpacity * layerOpacity) : 0;
         style.selectedColor = packColor(selectionPenColor("subcatchment"), layerOpacity);
         style.selectedWidth = float(kSelectedOutlineWidth);
+        style.onSurface = 1.0f;
         const auto &hidden = layer.m_catchHiddenFlag;
         const auto &polygons = layer.m_catchScenePts;
+        std::vector<int> features(std::size_t(polygons.size()), -1);
         for (int i = 0; i < polygons.size(); ++i) {
             if (size_t(i) < hidden.size() && hidden[size_t(i)])
                 continue;
@@ -241,11 +518,33 @@ std::shared_ptr<const NetworkSnapshot> NetworkLayerAccess::build(const SWMMModel
             if (polygon.size() < 3)
                 continue;
             const quint32 feature = accumulator.feature(NetworkFeature::Subcatchment, i);
+            features[std::size_t(i)] = int(feature);
+            if (symbol.extrusionEnabled)
+                continue; // Owner 2026-12-09: the prism draws its rim (ExtrusionPass).
             for (const auto &ring : OpenSWMM::Render::SubcatchmentGeometry::rings(polygon))
                 for (int j = 0; j < ring.count; ++j)
                     accumulator.segment(canvasOf(polygon[ring.first + j]),
                                         canvasOf(polygon[ring.first + (j + 1) % ring.count]),
                                         feature, style, true);
+        }
+        // R12: each one's outlet line, from inside it to its outlet, among the outlines in the 2D
+        // outlet-line pens (solid: the line pipeline draws no dashes).
+        NetworkSegment outlet;
+        outlet.color = packColor(QColor(110, 110, 110, 200), layerOpacity);
+        outlet.width = float(kOutletLineWidth);
+        outlet.selectedColor = packColor(QColor(255, 140, 0, 230), layerOpacity);
+        outlet.selectedWidth = float(kSelectedOutletLineWidth);
+        outlet.onSurface = 1.0f;
+        for (const auto &line : layer.m_catchOutletLines) {
+            const int i = line.catchIdx;
+            if (i < 0 || std::size_t(i) >= features.size() ||
+                (size_t(i) < hidden.size() && hidden[size_t(i)]))
+                continue;
+            if (features[std::size_t(i)] < 0)
+                features[std::size_t(i)] =
+                    int(accumulator.feature(NetworkFeature::Subcatchment, i));
+            accumulator.segment(canvasOf(line.line.p1()), canvasOf(line.line.p2()),
+                                quint32(features[std::size_t(i)]), outlet, true);
         }
     }
 
@@ -283,6 +582,11 @@ std::shared_ptr<const NetworkSnapshot> NetworkLayerAccess::build(const SWMMModel
                                     kindStyle("outlet", nullptr)};
         const double selectedWidth = 2.0 * ((conduit.size > 0.0 ? conduit.size : 1.0) + 1.0);
         const quint32 selectedColor = packColor(selectionPenColor("link"), layerOpacity);
+        // R13: each kind's flow-direction arrowheads, as SWMMLayerQSGRenderer draws them (outlets
+        // by their own symbol), faded by the kind's opacity.
+        const SWMMElementSymbol *arrowSymbols[5] = {&conduit, &pump, &orifice, &weir,
+                                                    &layer.m_outletSym};
+        const double aheadUnits = kArrowAheadMeters / std::max(frame.metersPerUnit(), 1e-12);
 
         const auto &links = layer.m_links;
         const auto &hidden = layer.m_linkHiddenFlag;
@@ -307,13 +611,185 @@ std::shared_ptr<const NetworkSnapshot> NetworkLayerAccess::build(const SWMMModel
                                     layer.categoryOpacity(category) * layerOpacity);
             style.width = float(std::max(
                 kMinLinkWidth, 2.0 * (sizeOverride > 0.0 ? sizeOverride : kinds[type].size)));
+            // C2: a shown results row's line width and dash; none when it draws a dot instead.
+            const OpenSWMM::Render::FeatureSublayer *resultRow = shownRow(category);
+            const OpenSWMM::Render::LineFeatureSublayerStyle *lineRow =
+                resultRow ? resultRow->lineStyle() : nullptr;
+            if (lineRow && lineRow->renderAsLine()) {
+                style.width =
+                    float(std::max(kMinLinkWidth, 2.0 * std::max(0.5, lineRow->lineWidthPx())));
+                const int code = strokeCode(lineRow->dashPattern());
+                style.pattern = float(code);
+                style.dash = float(strokeUnits(code) * style.width);
+            }
             style.selectedColor = selectedColor;
-            style.selectedWidth = float(selectedWidth);
+            style.selectedWidth = std::max(float(selectedWidth), style.width);
             const quint32 feature = accumulator.feature(NetworkFeature::Link, int(i));
             const double *p = flat.data() + size_t(offsets[i]) * 2;
+            // R1, P4.8: elevated by the Profile Plot's rules (profileplotwidget.cpp), along the
+            // canvas length: a conduit from the from-node's invert plus the inlet offset to the
+            // to-node's plus the outlet offset; an orifice level at the from-node's invert plus
+            // its offset (its sill); a weir and an outlet level at the from-node's invert plus
+            // the crest height; a pump from invert to invert. P4.4: on the axis, half the
+            // section's full depth higher (linkFullDepth, as the profile: geom1 is a table index
+            // for irregular and street sections), as a tube of that diameter; pumps, outlets and
+            // dummies have no section: lines.
+            std::optional<double> up;
+            std::optional<double> down;
+            NetworkSegment linkStyle = style;
+            NetworkConduit *tubeLevels = nullptr; // Pipe fullness: the tube's levels and pieces.
+            if (out->elevated && int(i) < links.size() && links[int(i)].fromNodeIdx >= 0 &&
+                links[int(i)].toNodeIdx >= 0) {
+                double offsetUp = 0.0;
+                double offsetDown = 0.0;
+                swmm_link_get_offset_up(engine, int(i), &offsetUp);
+                swmm_link_get_offset_dn(engine, int(i), &offsetDown);
+                int shape = SWMM_XSECT_DUMMY;
+                double g1 = 0.0, g2 = 0.0, g3 = 0.0, g4 = 0.0;
+                double depth = 0.0;
+                bool openTop = false;
+                if (type != 1 && type != 4 &&
+                    swmm_link_get_xsect(engine, int(i), &shape, &g1, &g2, &g3, &g4) == SWMM_OK &&
+                    shape != SWMM_XSECT_DUMMY)
+                    depth = openswmmvis::sectionview::linkFullDepth(
+                        engine, int(i), shape, g1, g2, g3, g4, metersPerLength == 1.0, &openTop);
+                if (!std::isfinite(depth) || !(depth > 0.0))
+                    depth = 0.0;
+                const int from = links[int(i)].fromNodeIdx;
+                const int to = links[int(i)].toNodeIdx;
+                if (type == 0) {
+                    up = displayedInvert(from, offsetUp + 0.5 * depth);
+                    down = displayedInvert(to, offsetDown + 0.5 * depth);
+                } else if (type == 1) {
+                    up = displayedInvert(from, 0.0);
+                    down = displayedInvert(to, 0.0);
+                } else {
+                    double level = offsetUp; // an orifice's sill
+                    if (type != 2)
+                        swmm_link_get_crest_height(engine, int(i), &level);
+                    up = down = displayedInvert(from, level + 0.5 * depth);
+                }
+                linkStyle.tube = float(depth * metersPerLength);
+                // Pipe fullness: where water stands in the tube, by the Profile Plot's rules.
+                if (depth > 0.0) {
+                    double invert[2] = {0.0, 0.0};
+                    swmm_node_get_invert_elev(engine, from, &invert[0]);
+                    swmm_node_get_invert_elev(engine, to, &invert[1]);
+                    double crest = 0.0;
+                    if (type == 3)
+                        swmm_link_get_crest_height(engine, int(i), &crest);
+                    out->conduits.push_back(conduitLevels(type, invert[0], invert[1], offsetUp,
+                                                          offsetDown, crest, depth, openTop));
+                    tubeLevels = &out->conduits.back();
+                    tubeLevels->feature = feature;
+                    tubeLevels->node[0] = from;
+                    tubeLevels->node[1] = to;
+                    tubeLevels->tube = linkStyle.tube;
+                }
+                for (const int node : {from, to})
+                    if (std::size_t(node) < joinedDepth.size())
+                        joinedDepth[std::size_t(node)] =
+                            std::max(joinedDepth[std::size_t(node)], depth * metersPerLength);
+            }
+            double total = 0.0;
             for (uint32_t v = 0; v + 1 < count; ++v)
-                accumulator.segment(QPointF(p[2 * v], -p[2 * v + 1]),
-                                    QPointF(p[2 * v + 2], -p[2 * v + 3]), feature, style, false);
+                total += std::hypot(p[2 * v + 2] - p[2 * v], p[2 * v + 3] - p[2 * v + 1]);
+            const auto heightAlong = [&](double run) -> std::optional<double> {
+                if (!up || !down)
+                    return std::nullopt;
+                return *up + (*down - *up) * (total > 0.0 ? run / total : 0.0);
+            };
+            double run = 0.0;
+            for (uint32_t v = 0; v + 1 < count; ++v) {
+                const double next =
+                    run + std::hypot(p[2 * v + 2] - p[2 * v], p[2 * v + 3] - p[2 * v + 1]);
+                accumulator.segment(
+                    QPointF(p[2 * v], -p[2 * v + 1]), QPointF(p[2 * v + 2], -p[2 * v + 3]), feature,
+                    linkStyle, false, heightAlong(run), heightAlong(next),
+                    tubeLevels ? &tubeLevels->pieces : nullptr, total > 0.0 ? run / total : 0.0,
+                    total > 0.0 ? next / total : 0.0);
+                run = next;
+            }
+
+            // R13: the arrowhead at half the length, along the piece that reaches it (from the
+            // from-node toward the to-node), on the link's axis when elevated.
+            const auto arrowAtHalfLength = [&](const NetworkArrow &arrow) {
+                double reached = 0.0;
+                for (uint32_t v = 0; v + 1 < count; ++v) {
+                    const QPointF a(p[2 * v], -p[2 * v + 1]);
+                    const QPointF b(p[2 * v + 2], -p[2 * v + 3]);
+                    const double piece = std::hypot(b.x() - a.x(), b.y() - a.y());
+                    if (reached + piece < 0.5 * total || piece <= 0.0) {
+                        reached += piece;
+                        continue;
+                    }
+                    const QPointF at = a + (b - a) * ((0.5 * total - reached) / piece);
+                    accumulator.arrow(at, at + (b - a) * std::min(0.5, aheadUnits / piece),
+                                      heightAlong(0.5 * total), arrow);
+                    break;
+                }
+            };
+            const SWMMElementSymbol &arrowSymbol = *arrowSymbols[type];
+            if (arrowSymbol.showArrows && total > 0.0 &&
+                !(arrowSymbol.arrowOnlyWhenFlowPos && layer.linkFlow(int(i)) <= 0.0)) {
+                NetworkArrow arrow;
+                arrow.color = packColor(arrowSymbol.arrowColor,
+                                        layer.categoryOpacity(category) * layerOpacity);
+                arrow.length = float(arrowSymbol.arrowSize);
+                arrow.width = float(arrowSymbol.arrowWidth > 0.0 ? arrowSymbol.arrowWidth
+                                                                 : 1.2 * arrowSymbol.arrowSize);
+                arrowAtHalfLength(arrow);
+            }
+            // C2: the row's own arrowheads beside the model's, as the 2D results layer draws them
+            // (downstream; the step's flow sign and size scaling come with C3).
+            if (lineRow && lineRow->showFlowArrows() && total > 0.0) {
+                NetworkArrow arrow;
+                arrow.color =
+                    packColor(lineRow->arrowColor(), resultRow->opacity() * resultsOpacity);
+                arrow.length = float(std::max(2.0, lineRow->arrowLengthPx()));
+                arrow.width = float(std::max(1.0, lineRow->arrowWidthPx()));
+                arrowAtHalfLength(arrow);
+            }
+            // C2: a row not drawn as a line puts a dot at the link's middle vertex (2D:
+            // elementPosition), on the terrain, with its own feature entry after the link's: so
+            // buildResultColors (the last entry of an index wins) colors the dot, and the line
+            // keeps the model's color, as in 2D.
+            if (lineRow && !lineRow->renderAsLine()) {
+                NetworkMarker dot;
+                dot.fill = packColor(lineRow->color(), resultRow->opacity() * resultsOpacity);
+                dot.outline = 0;
+                dot.outlineWidth = 0.0f;
+                dot.selectedFill = selectedColor;
+                dot.selectedOutline = selectedColor;
+                dot.size = float(std::max(2.0, 2.0 * std::max(0.5, lineRow->lineWidthPx())));
+                dot.shape = float(int(OpenSWMM::Render::MarkerShape::Circle));
+                const uint32_t middle = count / 2;
+                accumulator.marker(QPointF(p[2 * middle], -p[2 * middle + 1]),
+                                   accumulator.feature(NetworkFeature::Link, int(i)), dot);
+            }
+        }
+    }
+
+    // B3 (owner 2026-12-09): the inlet connectors, as the 2D map draws them (SWMMLayerItem): a
+    // dashed line from each inlet's host (a street conduit's midpoint, or the inlet junction) to
+    // its capture node, in the Inlet Connectors symbol's color and width, over the links and
+    // under the nodes, on the surface. Not a feature: never selected or picked.
+    {
+        const auto &connectors = layer.inletConnectors();
+        if (!connectors.isEmpty()) {
+            const SWMMElementSymbol symbol = layer.inletConnectorSymbol();
+            NetworkSegment style;
+            style.width = float(
+                std::max(kMinLinkWidth, symbol.outlineWidth > 0.0 ? symbol.outlineWidth : 1.5));
+            style.color = packColor(symbol.fillColor, layerOpacity);
+            style.selectedColor = 0;
+            style.selectedWidth = style.width;
+            style.dash = 7.0f * style.width; // Qt's {4, 3} pattern, in pen widths
+            style.onSurface = 1.0f;
+            const quint32 feature = accumulator.feature(NetworkFeature::Node, -1);
+            for (const auto &connector : connectors)
+                accumulator.segment(canvasOf(connector.host), canvasOf(connector.capture), feature,
+                                    style, false);
         }
     }
 
@@ -366,9 +842,122 @@ std::shared_ptr<const NetworkSnapshot> NetworkLayerAccess::build(const SWMMModel
             marker.selectedFill = packColor(selectedFill, layerOpacity);
             marker.selectedOutline = packColor(selectedOutline, layerOpacity);
             marker.selectedOutlineWidth = selectedOutlineWidth;
-            marker.size = float(size);
+            marker.size = float(std::max(size, kMinGlyphSize));
             marker.shape = float(shapeOverride >= 0 ? shapeOverride : int(symbol.markerShape));
-            accumulator.marker(canvasOf(points[i]), accumulator.feature(NetworkFeature::Node, i),
+            const quint32 feature = accumulator.feature(NetworkFeature::Node, i);
+            const QPointF at = canvasOf(points[i]);
+            // R40 (owner 2026-12-09): with a terrain the station is on the node's top, the higher
+            // of its rim (its invert without a body) and the surface; without one, at the glyph.
+            std::optional<double> top;
+            if (out->elevated) {
+                NetworkSegment stem;
+                stem.color = marker.fill;
+                stem.width = float(kStemWidth);
+                stem.selectedColor = packColor(selectionPen.color(), layerOpacity);
+                stem.selectedWidth = float(kSelectedStemWidth);
+                const std::optional<double> surface = accumulator.surfaceAt(at);
+                if (isVirtual || type == 1) {
+                    // A virtual junction is a break point in a pipe, not a manhole (the profile
+                    // draws none), and an outfall is a spill point (owner, 2026-12-08): no body,
+                    // R4's stem from the glyph down to the invert.
+                    accumulator.segment(at, at, feature, stem, false, surface,
+                                        displayedInvert(i, 0.0));
+                    top = displayedInvert(i, 0.0);
+                } else {
+                    // P4.8 (R25): a body from the invert to the rim (the profile's manhole), wide
+                    // enough that every section that joins it ends inside; a node without a
+                    // depth gets a stub over its links. A stem joins the glyph on the terrain
+                    // and the rim where they differ.
+                    const double joined =
+                        std::size_t(i) < joinedDepth.size() ? joinedDepth[std::size_t(i)] : 0.0;
+                    double depth = 0.0;
+                    swmm_node_get_max_depth(engine, i, &depth);
+                    depth *= metersPerLength;
+                    if (!std::isfinite(depth) || !(depth > 0.0))
+                        depth = std::max(kBodyOverSection * joined, kMinStubHeight);
+                    const double rim = displayedInvert(i, depth / metersPerLength);
+                    NetworkSegment body = stem;
+                    body.caps = kBodyCaps;
+                    body.tube = float(std::max(kMinBodyDiameter, kBodyOverSection * joined));
+                    accumulator.segment(at, at, feature, body, false, displayedInvert(i, 0.0), rim);
+                    if (surface && std::abs(*surface - rim) > kStemTolerance)
+                        accumulator.segment(at, at, feature, stem, false, surface, rim);
+                    top = rim;
+                }
+                if (surface)
+                    top = std::max(*top, *surface);
+            }
+            accumulator.station(at, feature,
+                                std::size_t(i) < surchargeHead.size()
+                                    ? surchargeHead[std::size_t(i)]
+                                    : std::numeric_limits<double>::quiet_NaN(),
+                                top);
+            // R39: with a terrain, where the node meets the ground: its type's ground marker (a
+            // ring lying on the terrain in the type's shape, or the glyph) or nothing. The stem and
+            // body above keep the symbol's color.
+            if (out->elevated && !symbol.showGroundMarker)
+                continue;
+            if (out->elevated && symbol.groundMarker == SWMMElementSymbol::GroundMarker::Ring) {
+                const double groundOpacity =
+                    std::clamp(symbol.groundOpacity, 0.0, 1.0) * kindOpacity * layerOpacity;
+                marker.fill = packColor(symbol.groundFillColor, groundOpacity);
+                marker.outline = packColor(symbol.groundOutlineColor, groundOpacity);
+                marker.outlineWidth = float(std::max(0.0, symbol.groundOutlineWidth));
+                marker.size = float(std::max(symbol.groundSize, kMinGlyphSize));
+                marker.ground = 1.0f;
+            } else if (const OpenSWMM::Render::FeatureSublayer *row = shownRow(category)) {
+                // C2: a shown results row's marker size and shape (its item draws over the
+                // model's). A ring keeps its ground style (R39's editor; owner 2026-12-09): the
+                // results reach the glyph, the body and the stem.
+                if (const OpenSWMM::Render::PointFeatureSublayerStyle *pointRow =
+                        row->pointStyle()) {
+                    marker.size = float(std::max(2.0, pointRow->markerSizePx()));
+                    marker.shape = float(rowMarkerShape(pointRow->shape()));
+                }
+            }
+            accumulator.marker(at, feature, marker);
+        }
+    }
+
+    // R12: rain gages on the terrain, as the 2D renderer draws them: the kind's symbol, the
+    // feature's color and size over it; selected, the gage selection brush in its casing tone.
+    if (layer.showRainGages()) {
+        const SWMMElementSymbol symbol = layer.rainGageSymbol();
+        const double kindOpacity = layer.categoryOpacity(SWMMModelLayer::CatRainGages);
+        const QColor selectedFill = selectionBrushColor("gage");
+        const auto &gages = layer.m_gages;
+        const auto &points = layer.m_gageScenePts;
+        const auto &hidden = layer.m_gageHiddenFlag;
+        for (int i = 0; i < gages.size() && i < points.size(); ++i) {
+            if (size_t(i) < hidden.size() && hidden[size_t(i)])
+                continue;
+            const double sizeOverride = layer.featureSize(SWMMModelLayer::CatRainGages, i);
+            const double size = sizeOverride > 0.0 ? sizeOverride : symbol.size;
+            if (0.5 * size < kMinGageRadius)
+                continue;
+            const QColor colorOverride = layer.featureColor(SWMMModelLayer::CatRainGages, i);
+            NetworkMarker marker;
+            marker.fill = packColor(colorOverride.isValid() ? colorOverride : symbol.fillColor,
+                                    kindOpacity * layerOpacity);
+            marker.outline = packColor(symbol.outlineColor, kindOpacity * layerOpacity);
+            marker.outlineWidth = float(std::max(0.0, symbol.outlineWidth));
+            marker.selectedFill = packColor(selectedFill, layerOpacity);
+            marker.selectedOutline =
+                packColor(OpenSWMM::Render::selectionCasingColor(selectedFill), layerOpacity);
+            marker.selectedOutlineWidth = 1.5f * OpenSWMM::Render::kSelectionCasingPx;
+            marker.size = float(std::max(size, kMinGlyphSize));
+            const int shapeOverride = layer.featureShape(SWMMModelLayer::CatRainGages, i);
+            marker.shape = float(shapeOverride >= 0 ? shapeOverride : int(symbol.markerShape));
+            // C2: the rain gage row's marker size and shape.
+            if (const OpenSWMM::Render::FeatureSublayer *row =
+                    shownRow(SWMMModelLayer::CatRainGages)) {
+                if (const OpenSWMM::Render::PointFeatureSublayerStyle *pointRow =
+                        row->pointStyle()) {
+                    marker.size = float(std::max(2.0, pointRow->markerSizePx()));
+                    marker.shape = float(rowMarkerShape(pointRow->shape()));
+                }
+            }
+            accumulator.marker(canvasOf(points[i]), accumulator.feature(NetworkFeature::Gage, i),
                                marker);
         }
     }
@@ -385,10 +974,10 @@ NetworkLayerAccess::selection(const SWMMModelLayer &layer, const NetworkSnapshot
     for (size_t f = 0; f < network.features.size(); ++f) {
         const NetworkFeature &feature = network.features[f];
         const std::vector<uint8_t> &flags =
-            feature.kind == NetworkFeature::Node
-                ? layer.m_nodeSelectedFlag
-                : (feature.kind == NetworkFeature::Link ? layer.m_linkSelectedFlag
-                                                        : layer.m_catchSelectedFlag);
+            feature.kind == NetworkFeature::Node   ? layer.m_nodeSelectedFlag
+            : feature.kind == NetworkFeature::Link ? layer.m_linkSelectedFlag
+            : feature.kind == NetworkFeature::Gage ? layer.m_gageSelectedFlag
+                                                   : layer.m_catchSelectedFlag;
         out->flags[f] = feature.index >= 0 && size_t(feature.index) < flags.size() &&
                                 flags[size_t(feature.index)]
                             ? 1
@@ -413,10 +1002,23 @@ std::size_t NetworkSnapshot::markerCount() const
     return n;
 }
 
-std::shared_ptr<const NetworkSnapshot>
-buildNetworkSnapshot(const SWMMModelLayer &layer, const GeoFrame &frame, const HeightField *heights)
+std::size_t NetworkSnapshot::arrowCount() const
 {
-    return NetworkLayerAccess::build(layer, frame, heights);
+    std::size_t n = 0;
+    for (const NetworkChunk &chunk : chunks)
+        n += chunk.arrows.size();
+    return n;
+}
+
+std::shared_ptr<const NetworkSnapshot>
+buildNetworkSnapshot(const SWMMModelLayer &layer, const GeoFrame &frame, const HeightField *heights,
+                     NetworkPlacement placement, bool resultsOnly, const SWMMResultsLayer *results)
+{
+    // C2: only a shown results layer of this model styles its rows.
+    if (results &&
+        (!results->isVisible() || results->opacity() <= 0.0 || results->modelLayer() != &layer))
+        results = nullptr;
+    return NetworkLayerAccess::build(layer, frame, heights, placement, resultsOnly, results);
 }
 
 std::shared_ptr<const SelectionSnapshot> buildSelectionSnapshot(const SWMMModelLayer &layer,
@@ -425,10 +1027,12 @@ std::shared_ptr<const SelectionSnapshot> buildSelectionSnapshot(const SWMMModelL
     return NetworkLayerAccess::selection(layer, network);
 }
 
-SubcatchmentFills NetworkLayerAccess::fills(const SWMMModelLayer &layer)
+SubcatchmentFills NetworkLayerAccess::fills(const SWMMModelLayer &layer, SWMMResultsLayer *results)
 {
     SubcatchmentFills out;
-    if (!layer.isVisible() || !layer.showSubcatchments())
+    // Owner 2026-12-09: an extruded subcatchment's cap carries its color (ExtrusionPass).
+    if (!layer.isVisible() || !layer.showSubcatchments() ||
+        layer.subcatchmentSymbol().extrusionEnabled)
         return out;
     out.color = layer.subcatchmentSymbol().fillColor;
     out.color.setAlphaF(
@@ -436,18 +1040,459 @@ SubcatchmentFills NetworkLayerAccess::fills(const SWMMModelLayer &layer)
         std::clamp<double>(layer.categoryOpacity(SWMMModelLayer::CatSubcatchments), 0.0, 1.0));
     const auto &hidden = layer.m_catchHiddenFlag;
     const auto &polygons = layer.m_catchScenePts;
+    // C4: the shown Subcatchments results row colors the polygons as 2D paints them.
+    QVector<QColor> rowColors;
+    if (results && results->isVisible() && results->opacity() > 0.0 &&
+        results->modelLayer() == &layer) {
+        const OpenSWMM::Render::FeatureSublayer *row =
+            results->featureSublayer(SWMMModelLayer::CatSubcatchments);
+        if (row && row->isVisible() && row->opacity() > 0.0) {
+            const QVector<QColor> displayed =
+                results->displayedColors(SWMMModelLayer::CatSubcatchments);
+            rowColors.resize(polygons.size());
+            for (int r = 0; r < displayed.size(); ++r) {
+                const int soa = layer.soaIndexAt(SWMMModelLayer::CatSubcatchments, r);
+                if (soa < 0 || soa >= rowColors.size() || !displayed[r].isValid())
+                    continue;
+                QColor color = displayed[r];
+                color.setAlphaF(color.alphaF() * std::clamp(results->opacity(), 0.0, 1.0));
+                rowColors[soa] = color;
+            }
+        }
+    }
     for (int i = 0; i < polygons.size(); ++i) {
         if (size_t(i) < hidden.size() && hidden[size_t(i)])
             continue;
-        if (polygons[i].size() >= 3)
+        if (polygons[i].size() >= 3) {
             out.polygons.append(polygons[i]);
+            out.colors.append(rowColors.value(i)); // invalid without a shown row
+        }
     }
     return out;
 }
 
-SubcatchmentFills subcatchmentFills(const SWMMModelLayer &layer)
+std::shared_ptr<const ResultColorsSnapshot> buildResultColors(SWMMResultsLayer &results,
+                                                              const NetworkSnapshot &network)
 {
-    return NetworkLayerAccess::fills(layer);
+    const SWMMModelLayer *layer = results.modelLayer();
+    if (!layer || !results.isVisible() || results.opacity() <= 0.0)
+        return nullptr;
+    // The feature table index of each node, link and gage SoA index.
+    std::vector<int> nodeFeature;
+    std::vector<int> linkFeature;
+    std::vector<int> gageFeature;
+    for (std::size_t f = 0; f < network.features.size(); ++f) {
+        const NetworkFeature &feature = network.features[f];
+        std::vector<int> *byIndex = feature.kind == NetworkFeature::Node   ? &nodeFeature
+                                    : feature.kind == NetworkFeature::Link ? &linkFeature
+                                    : feature.kind == NetworkFeature::Gage ? &gageFeature
+                                                                           : nullptr;
+        if (!byIndex || feature.index < 0)
+            continue;
+        if (std::size_t(feature.index) >= byIndex->size())
+            byIndex->resize(std::size_t(feature.index) + 1, -1);
+        (*byIndex)[std::size_t(feature.index)] = int(f);
+    }
+
+    auto out = std::make_shared<ResultColorsSnapshot>();
+    out->colors.assign(network.features.size(), 0u);
+    out->sizes.assign(network.features.size(), 0.0f);
+    out->shapes.assign(network.features.size(), -1.0f);
+    out->widths.assign(network.features.size(), 0.0f);
+    out->dashes.assign(network.features.size(), -1.0f);
+    out->networkRevision = network.revision;
+    out->revision = nextRevision();
+    const double opacity = results.opacity();
+    // Four node kinds, five link kinds, then the rain gages (C1: their row has no result feed,
+    // so 2D paints every gage in the row's color; 3D follows). Subcatchment rows color the drape
+    // (drapeSubcatchments), not the outlines (R11).
+    static constexpr std::array<SWMMModelLayer::Category, 10> kKinds = {
+        SWMMModelLayer::CatJunctions, SWMMModelLayer::CatOutfalls, SWMMModelLayer::CatStorage,
+        SWMMModelLayer::CatDividers,  SWMMModelLayer::CatConduits, SWMMModelLayer::CatPumps,
+        SWMMModelLayer::CatOrifices,  SWMMModelLayer::CatWeirs,    SWMMModelLayer::CatOutlets,
+        SWMMModelLayer::CatRainGages};
+    for (std::size_t k = 0; k < kKinds.size(); ++k) {
+        const SWMMModelLayer::Category category = kKinds[k];
+        const std::vector<int> &byIndex = k < 4 ? nodeFeature : k < 9 ? linkFeature : gageFeature;
+        const QVector<QColor> colors = results.displayedColors(category);
+        // C3: a link row drawn as dots (C2) puts the row's width into its dot's size, as 2D does.
+        const OpenSWMM::Render::FeatureSublayer *lineRow =
+            k >= 4 && k < 9 ? results.featureSublayer(category) : nullptr;
+        const bool dots = lineRow && lineRow->lineStyle() && !lineRow->lineStyle()->renderAsLine();
+        for (int row = 0; row < colors.size(); ++row) {
+            const int soa = layer->soaIndexAt(category, row);
+            if (soa < 0 || std::size_t(soa) >= byIndex.size() || byIndex[std::size_t(soa)] < 0)
+                continue;
+            const std::size_t f = std::size_t(byIndex[std::size_t(soa)]);
+            if (colors[row].isValid())
+                out->colors[f] = packColor(colors[row], opacity);
+            // C3: the row's renderer or size channel sizes, shapes, widens or dashes the feature,
+            // as 2D paints it (restyleScene's override cache); the dash travels as its
+            // Qt::PenStyle code, the shaders own the periods.
+            if (k < 4 || k == 9) {
+                const double size = results.featureSizeOverride(category, row);
+                if (size > 0.0)
+                    out->sizes[f] = float(std::max(2.0, size));
+                const int shape = results.featureShapeOverride(category, row);
+                if (shape >= 0)
+                    out->shapes[f] = float(rowMarkerShape(
+                        OpenSWMM::Render::PointFeatureSublayerStyle::MarkerShape(shape)));
+            } else {
+                const double width = results.featureWidthOverride(category, row);
+                if (width > 0.0 && dots)
+                    out->sizes[f] = float(std::max(2.0, 2.0 * std::max(0.5, width)));
+                else if (width > 0.0)
+                    out->widths[f] = float(std::max(kMinLinkWidth, 2.0 * std::max(0.5, width)));
+                const int dash = results.featureDashOverride(category, row);
+                if (dash >= 0 && !dots)
+                    out->dashes[f] = float(dash);
+            }
+        }
+    }
+    return out;
+}
+
+std::shared_ptr<const SurchargeSnapshot> buildSurcharge(const SWMMResultsLayer &results,
+                                                        const NetworkSnapshot &network,
+                                                        const GeoFrame &frame)
+{
+    const SWMMModelLayer *layer = results.modelLayer();
+    const OpenSWMM::Render::SurchargeSublayer *row = results.surchargeSublayer();
+    SWMM_Output handle = results.outputHandle();
+    const int step = results.currentTimeStep();
+    if (!layer || !row || !handle || !results.isVisible() || results.opacity() <= 0.0 ||
+        !row->isVisible() || row->opacity() <= 0.0 || step < 0 || step >= results.totalTimeSteps())
+        return nullptr;
+    // R40b: the row's style: the color, the sizes and which nodes. Flooding reads the overflow
+    // (the flooding rate), Surcharged the head.
+    const OpenSWMM::Render::SurchargeStyle *style = row->surchargeStyle();
+    const bool flooding = style && style->rule() == OpenSWMM::Render::SurchargeStyle::Flooding;
+    // Every node's value at the step, in the file's order.
+    const int nodeCount = swmm_output_get_node_count(handle);
+    std::vector<float> values(std::size_t(std::max(nodeCount, 0)));
+    if (nodeCount <= 0 || swmm_output_get_node_result(
+                              handle, step, flooding ? SWMM_OUT_NODE_OVERFLOW : SWMM_OUT_NODE_HEAD,
+                              values.data()) != 0)
+        return nullptr;
+
+    auto out = std::make_shared<SurchargeSnapshot>();
+    out->networkRevision = network.revision;
+    out->revision = nextRevision();
+    if (style) {
+        out->baseSize = float(style->baseSize());
+        out->height = float(style->height());
+    }
+    const quint32 color = packColor(style ? style->color() : surchargeConeColor(),
+                                    row->opacity() * results.opacity());
+    // Anchors as the network's (Accumulator): cells of GeoFrame::kAnchorSpan.
+    const double span = frame.isGlobe()
+                            ? GeoFrame::kAnchorSpan
+                            : GeoFrame::kAnchorSpan / std::max(frame.metersPerUnit(), 1e-12);
+    std::map<std::array<long long, 3>, std::size_t> chunkOf;
+    for (const NetworkStation &station : network.stations) {
+        if (station.feature >= network.features.size() ||
+            (!flooding && !std::isfinite(station.surchargeHead)))
+            continue;
+        const int index =
+            results.nodeOutputIndex(featureName(*layer, network.features[station.feature]));
+        if (index < 0 || index >= nodeCount)
+            continue;
+        const double value = values[std::size_t(index)];
+        if (!std::isfinite(value) || (flooding ? !(value > 0.0) : value < station.surchargeHead))
+            continue;
+        const Vec3d &p = station.ground;
+        const std::array<long long, 3> cell = {(long long)std::floor(p.x / span),
+                                               (long long)std::floor(p.y / span),
+                                               (long long)std::floor(p.z / span)};
+        auto found = chunkOf.find(cell);
+        if (found == chunkOf.end()) {
+            SurchargeChunk chunk;
+            chunk.anchor = Vec3d((double(cell[0]) + 0.5) * span, (double(cell[1]) + 0.5) * span,
+                                 (double(cell[2]) + 0.5) * span);
+            out->chunks.push_back(std::move(chunk));
+            found = chunkOf.emplace(cell, out->chunks.size() - 1).first;
+        }
+        SurchargeChunk &chunk = out->chunks[found->second];
+        SurchargeCone cone;
+        const Vec3d offset = p - chunk.anchor;
+        const Vec3d up = frame.upAt(p);
+        cone.position[0] = float(offset.x);
+        cone.position[1] = float(offset.y);
+        cone.position[2] = float(offset.z);
+        cone.color = color;
+        cone.up[0] = float(up.x);
+        cone.up[1] = float(up.y);
+        cone.up[2] = float(up.z);
+        chunk.cones.push_back(cone);
+        chunk.features.push_back(station.feature);
+        ++out->count;
+    }
+    return out;
+}
+
+std::shared_ptr<const PipeFullnessSnapshot> buildPipeFullness(const SWMMResultsLayer &results,
+                                                              const NetworkSnapshot &network,
+                                                              const GeoFrame &frame,
+                                                              const HeightField *heights)
+{
+    using OpenSWMM::Render::PipeFullnessStyle;
+    const SWMMModelLayer *layer = results.modelLayer();
+    const OpenSWMM::Render::PipeFullnessSublayer *row = results.pipeFullnessSublayer();
+    SWMM_Output handle = results.outputHandle();
+    const int step = results.currentTimeStep();
+    if (!layer || !row || !handle || !results.isVisible() || results.opacity() <= 0.0 ||
+        !row->isVisible() || row->opacity() <= 0.0 || step < 0 ||
+        step >= results.totalTimeSteps() || !network.elevated || network.conduits.empty())
+        return nullptr;
+    // Every node's head at the step, in the file's order.
+    const int nodeCount = swmm_output_get_node_count(handle);
+    std::vector<float> heads(std::size_t(std::max(nodeCount, 0)));
+    if (nodeCount <= 0 ||
+        swmm_output_get_node_result(handle, step, SWMM_OUT_NODE_HEAD, heads.data()) != 0)
+        return nullptr;
+
+    const PipeFullnessStyle *style = row->fullnessStyle();
+    auto out = std::make_shared<PipeFullnessSnapshot>();
+    out->networkRevision = network.revision;
+    out->revision = nextRevision();
+    out->walls.assign(network.features.size(), 0);
+    if (style)
+        out->wallOpacity = float(style->wallOpacity());
+    const double opacity = row->opacity() * results.opacity();
+    const quint32 fillColor =
+        packColor(style ? style->fillColor() : PipeFullnessStyle::defaultFillColor(), opacity);
+    const Qt::PenStyle hglStyle =
+        style ? style->hglPenStyle() : PipeFullnessStyle::kDefaultHglPenStyle;
+    const bool showHgl = (!style || style->showHgl()) && hglStyle != Qt::NoPen;
+    NetworkSegment line; // Not a feature: never selected or picked.
+    line.color =
+        packColor(style ? style->hglColor() : PipeFullnessStyle::defaultHglColor(), opacity);
+    line.width = float(style ? style->hglWidth() : PipeFullnessStyle::kDefaultHglWidth);
+    line.selectedColor = 0;
+    line.selectedWidth = line.width;
+    // PF8: Qt's pattern at the line's width, times the dash scale, with the style's dash ends.
+    const int hglCode = strokeCode(hglStyle);
+    line.pattern = float(hglCode);
+    line.dashCap = strokeCap(style ? style->hglCapStyle() : PipeFullnessStyle::kDefaultHglCapStyle);
+    line.dash = float(strokeUnits(hglCode) * line.width *
+                      (style ? style->hglDashScale() : PipeFullnessStyle::kDefaultHglDashScale));
+    const double metersPerLength = network.metersPerLength;
+    const auto relief = [heights](double meters) {
+        return heights ? heights->relief(meters) : meters;
+    };
+    std::map<std::size_t, std::size_t> chunkOf; // Network chunk -> out->chunks index.
+    const auto chunkFor = [&](std::size_t networkChunk) -> PipeFullnessChunk & {
+        auto found = chunkOf.find(networkChunk);
+        if (found == chunkOf.end()) {
+            PipeFullnessChunk chunk;
+            chunk.networkChunk = networkChunk;
+            out->chunks.push_back(std::move(chunk));
+            found = chunkOf.emplace(networkChunk, out->chunks.size() - 1).first;
+        }
+        return out->chunks[found->second];
+    };
+    const auto put = [](float(&dst)[3], const Vec3d &v) {
+        dst[0] = float(v.x);
+        dst[1] = float(v.y);
+        dst[2] = float(v.z);
+    };
+
+    for (const NetworkConduit &conduit : network.conduits) {
+        if (conduit.feature < out->walls.size())
+            out->walls[conduit.feature] = 1;
+        // hglPolylineForLink: the higher of each end node's head and the end's floor.
+        double hgl[2] = {0.0, 0.0};
+        bool known = true;
+        for (int end = 0; end < 2; ++end) {
+            const int index = results.nodeOutputIndex(
+                featureName(*layer, NetworkFeature{NetworkFeature::Node, conduit.node[end]}));
+            const double head = index >= 0 && index < nodeCount
+                                    ? double(heads[std::size_t(index)])
+                                    : std::numeric_limits<double>::quiet_NaN();
+            known = known && std::isfinite(head);
+            hgl[end] = std::max(head, conduit.floor[end]);
+        }
+        if (!known)
+            continue;
+        // The water over the axis in true meters: the fill shader cuts the tube in the solids'
+        // space, where heights are true and the tube is round, so the exaggeration never enters.
+        // None when both ends are under the fill's bottom (buildHglFillTop's dry link).
+        const double radius = kFillShare * 0.5 * double(conduit.tube);
+        const double level[2] = {(hgl[0] - conduit.axis[0]) * metersPerLength,
+                                 (hgl[1] - conduit.axis[1]) * metersPerLength};
+        if (radius > 0.0 && (level[0] > -radius || level[1] > -radius))
+            for (const NetworkConduitPiece &piece : conduit.pieces) {
+                PipeFillPiece fill;
+                std::copy(piece.a, piece.a + 3, fill.a);
+                std::copy(piece.b, piece.b + 3, fill.b);
+                fill.radius = float(radius);
+                fill.levelA = float(level[0] + (level[1] - level[0]) * double(piece.t0));
+                fill.levelB = float(level[0] + (level[1] - level[0]) * double(piece.t1));
+                fill.color = fillColor;
+                chunkFor(piece.chunk).fills.push_back(fill);
+                ++out->fillCount;
+            }
+
+        // The grade line where the head is over the crown, clipped where it crosses it
+        // (buildHglFillTop's crossing); not crown-clamped, as the profile's line. None for a weir
+        // or an open section (no crown).
+        if (!showHgl || !std::isfinite(conduit.crown[0]) || !std::isfinite(conduit.crown[1]))
+            continue;
+        const bool over[2] = {hgl[0] > conduit.crown[0], hgl[1] > conduit.crown[1]};
+        if (!over[0] && !over[1])
+            continue;
+        double lo = 0.0;
+        double hi = 1.0;
+        if (over[0] != over[1])
+            (over[0] ? hi : lo) = (conduit.crown[0] - hgl[0]) /
+                                  ((hgl[1] - hgl[0]) - (conduit.crown[1] - conduit.crown[0]));
+        for (const NetworkConduitPiece &piece : conduit.pieces) {
+            const double ta = std::max<double>(piece.t0, lo);
+            const double tb = std::min<double>(piece.t1, hi);
+            if (!(tb > ta) || piece.chunk >= network.chunks.size())
+                continue;
+            const Vec3d anchor = network.chunks[piece.chunk].anchor;
+            const Vec3d a = anchor + Vec3d(piece.a[0], piece.a[1], piece.a[2]);
+            const Vec3d b = anchor + Vec3d(piece.b[0], piece.b[1], piece.b[2]);
+            // Over the axis at t by the head's height over it, as displayed.
+            const auto lifted = [&](double t) {
+                const Vec3d axis = a + (b - a) * ((t - piece.t0) / (piece.t1 - piece.t0));
+                const double head = hgl[0] + (hgl[1] - hgl[0]) * t;
+                const double center = conduit.axis[0] + (conduit.axis[1] - conduit.axis[0]) * t;
+                return axis + frame.upAt(axis) * (relief(head * metersPerLength) -
+                                                  relief(center * metersPerLength));
+            };
+            NetworkSegment segment = line;
+            put(segment.a, lifted(ta) - anchor);
+            put(segment.b, lifted(tb) - anchor);
+            segment.caps = float((ta == lo ? 1 : 0) + (tb == hi ? 2 : 0));
+            chunkFor(piece.chunk).hgl.push_back(segment);
+            ++out->hglCount;
+        }
+    }
+    return out;
+}
+
+SubcatchmentFills subcatchmentFills(const SWMMModelLayer &layer, SWMMResultsLayer *results)
+{
+    return NetworkLayerAccess::fills(layer, results);
+}
+
+bool beyondTheHorizon(const CameraView &view, const Vec3d &world)
+{
+    const GeoPoint at = GeoFrame::geodeticFromEcef(world);
+    const Vec3d normal = GeoFrame::normalAt(at.lon, at.lat);
+    if (view.orthographic)
+        return normal.dot(view.forward) > 0.0;
+    return (view.eye - world).dot(normal) + at.height < 0.0;
+}
+
+bool behindTheTerrain(const CameraView &view, const GeoFrame &frame, const HeightField &heights,
+                      const Vec3d &world)
+{
+    if (!heights.hasTerrain())
+        return false;
+    const std::optional<QPointF> at = view.pixelAt(world);
+    if (!at)
+        return false;
+    Vec3d origin;
+    Vec3d direction;
+    view.rayAt(*at, origin, direction);
+    const std::optional<Vec3d> ground = heights.hit(frame, origin, direction);
+    if (!ground)
+        return false;
+    const double along = (world - origin).dot(direction);
+    return (*ground - origin).dot(direction) < along - (1.0 + 1e-3 * along);
+}
+
+namespace
+{
+
+/*! \brief The parameter of the point of segment \p a \p b nearest the ray, in [0, 1]. */
+double nearestOnSegment(const Vec3d &a, const Vec3d &b, const Vec3d &origin, const Vec3d &direction)
+{
+    const Vec3d u = b - a;
+    const Vec3d w = a - origin;
+    const double uu = u.dot(u);
+    const double ud = u.dot(direction);
+    const double denominator = uu - ud * ud; // |u|^2 sin^2 of the angle to the unit ray.
+    if (denominator <= 1e-12 * uu || uu <= 0.0)
+        return 0.0;
+    return std::clamp((ud * direction.dot(w) - u.dot(w)) / denominator, 0.0, 1.0);
+}
+
+} // namespace
+
+std::optional<NetworkPick> pickNetwork(const NetworkSnapshot &network, const CameraView &view,
+                                       const QPointF &pixel, const GeoFrame &frame,
+                                       const HeightField *heights)
+{
+    // Drawn on top (R17), nothing is behind the terrain.
+    const bool terrain = network.elevated && !network.onTop && heights;
+
+    struct Candidate {
+        NetworkPick pick;
+        bool line = false;
+        double distance = 0.0;
+    };
+    std::optional<Candidate> best;
+    const auto offer = [&](quint32 feature, const Vec3d &world, const QPointF &at, double reach,
+                           bool line) {
+        const double distance = std::hypot(at.x() - pixel.x(), at.y() - pixel.y());
+        if (distance > reach + kPickSlackPixels)
+            return;
+        if (frame.isGlobe() && beyondTheHorizon(view, world))
+            return;
+        const Candidate candidate{
+            {feature, world, terrain && behindTheTerrain(view, frame, *heights, world)},
+            line,
+            distance};
+        const auto rank = [](const Candidate &c) {
+            return std::tuple(c.pick.hidden, c.line, c.distance);
+        };
+        if (!best || rank(candidate) < rank(*best))
+            best = candidate;
+    };
+
+    Vec3d origin;
+    Vec3d direction;
+    view.rayAt(pixel, origin, direction);
+    for (const NetworkChunk &chunk : network.chunks) {
+        for (std::size_t m = 0; m < chunk.markers.size(); ++m) {
+            const NetworkMarker &marker = chunk.markers[m];
+            const Vec3d world =
+                chunk.anchor + Vec3d(marker.position[0], marker.position[1], marker.position[2]);
+            if (const std::optional<QPointF> at = view.pixelAt(world))
+                offer(chunk.markerFeatures[m], world, *at,
+                      0.5 * (marker.size +
+                             std::max(marker.outlineWidth, marker.selectedOutlineWidth)),
+                      false);
+        }
+        // Outlines come first and are not picked; nor is what is no feature (B3: a connector).
+        for (std::size_t s = chunk.outlineSegments; s < chunk.segments.size(); ++s) {
+            if (network.features[chunk.segmentFeatures[s]].index < 0)
+                continue;
+            const NetworkSegment &segment = chunk.segments[s];
+            const Vec3d a = chunk.anchor + Vec3d(segment.a[0], segment.a[1], segment.a[2]);
+            const Vec3d b = chunk.anchor + Vec3d(segment.b[0], segment.b[1], segment.b[2]);
+            const Vec3d world = a + (b - a) * nearestOnSegment(a, b, origin, direction);
+            // P4.4: a tube is drawn as wide as its diameter at its distance, if that is wider.
+            const double depth = (world - view.eye).dot(view.forward);
+            if (const std::optional<QPointF> at = view.pixelAt(world))
+                offer(chunk.segmentFeatures[s], world, *at,
+                      0.5 * std::max({double(segment.width), double(segment.selectedWidth),
+                                      segment.tube * view.pixelsPerUnitAt(depth)}),
+                      true);
+        }
+    }
+    if (!best)
+        return std::nullopt;
+    return best->pick;
+}
+
+QString featureName(const SWMMModelLayer &layer, const NetworkFeature &feature)
+{
+    return NetworkLayerAccess::name(layer, feature);
 }
 
 } // namespace openswmmvis::scene

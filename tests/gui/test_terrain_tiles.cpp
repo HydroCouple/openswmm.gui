@@ -11,6 +11,8 @@
  *            - The renderer lifts a tile by its heights (Metal, offscreen): a 3 km plateau under
  *              the target moves its image up on screen; exaggeration about the base height moves
  *              it further; the stats count the tile and give the texel spacing.
+ *            - P4.1: the selection keeps the tiles a terrain raises into view (300 m over a
+ *              1,000 m plateau, tilted 60 degrees: a tile under every pixel that sees it).
  *            Rasters and images go to tests/output/globe3d/p3/tiles (reviewable).
  * @author    Caleb Buahin <caleb.buahin@gmail.com>
  * @date      2026
@@ -395,10 +397,14 @@ private slots:
     void probeGivesZoomBoundsAndBaseHeight();
     void newSourceDropsTheOldTiles();
     void modelRevisionFollowsTilesUnderTheModel();
+    void drapeRevisionFollowsTilesUnderTheMesh();
     void heightsRaiseTheSurface();
     void slopesFromTheRaster();
     void hillshadeLightsTheSlopes();
+    void theSunFollowsTheLightingInput();
+    void brightnessScalesTheSunlitRelief();
     void tintAndOpacity();
+    void raisedTilesNearTheEyeAreSelected();
 };
 
 void TestTerrainTiles::initTestCase()
@@ -659,6 +665,46 @@ void TestTerrainTiles::modelRevisionFollowsTilesUnderTheModel()
     QCOMPARE(source.modelRevision(), under);
 }
 
+void TestTerrainTiles::drapeRevisionFollowsTilesUnderTheMesh()
+{
+    // Owner 2026-12-08 (the mesh on the terrain): the view re-places the 2D mesh when the heights
+    // under the mesh's extent may have changed (a new source, its probe, a stored tile with data
+    // that touches it), which the model's extent need not cover; the base height still comes from
+    // the model's extent alone.
+    const QString path = planeRaster(QStringLiteral("plane.tif"), false);
+    QVERIFY(!path.isEmpty());
+    TerrainTileSource source;
+    source.setModelExtent(TileBounds{10.45, 50.45, 10.55, 50.55});
+    QVERIFY(source.setDrapeExtent(TileBounds{10.85, 50.85, 10.95, 50.95}));
+    QVERIFY(!source.setDrapeExtent(TileBounds{10.85, 50.85, 10.95, 50.95}));
+    const quint64 none = source.drapeRevision();
+    TerrainSource s;
+    s.path = path;
+    s.name = QStringLiteral("plane");
+    source.setSource(s);
+    QVERIFY(source.drapeRevision() > none);
+    QVERIFY(waitForProbe(source));
+    const quint64 probed = source.drapeRevision();
+    const double base = source.baseHeight();
+    // A tile wholly outside the raster is stored empty: nothing under the mesh changed.
+    QVERIFY(fetch(source, TilePyramid::tileAt(0.5, 0.5, 12)));
+    QCOMPARE(source.drapeRevision(), probed);
+    // A tile with data under the model, away from the mesh.
+    QVERIFY(fetch(source, TilePyramid::tileAt(10.5, 50.5, 12)));
+    QCOMPARE(source.drapeRevision(), probed);
+    // A tile under the mesh, outside the model's extent: the drape moves, the model does not.
+    const quint64 model = source.modelRevision();
+    QVERIFY(fetch(source, TilePyramid::tileAt(10.9, 50.9, 12)));
+    QVERIFY(source.drapeRevision() > probed);
+    QCOMPARE(source.modelRevision(), model);
+    QCOMPARE(source.baseHeight(), base);
+    // Without a mesh nothing moves it.
+    QVERIFY(source.setDrapeExtent(std::nullopt));
+    const quint64 cleared = source.drapeRevision();
+    QVERIFY(fetch(source, TilePyramid::tileAt(10.91, 50.91, 13)));
+    QCOMPARE(source.drapeRevision(), cleared);
+}
+
 void TestTerrainTiles::heightsRaiseTheSurface()
 {
     if (!m_device.rhi)
@@ -840,6 +886,111 @@ void TestTerrainTiles::hillshadeLightsTheSlopes()
         qPrintable(QStringLiteral("off %1 / %2, level %3").arg(offTo).arg(offFrom).arg(level)));
 }
 
+/*! 3D globe viewer P4 sub-plan R30: the sun comes from FrameInput, not a shader constant. A
+ *  west-facing slope is bright under a western sun and dark under an eastern one; level ground
+ *  keeps its color under any sun; shading strength 0 is flat like hillshade off,
+ *  and 1 leaves no ambient light on the slope facing away. */
+void TestTerrainTiles::theSunFollowsTheLightingInput()
+{
+    if (!m_device.rhi)
+        QSKIP("No device with texture arrays.");
+    const Scene scene = sceneOver(m_globe.get());
+    QVERIFY(scene.mark.z >= 0);
+    MarkedTiles imagery(TilePyramid::kMaxZoom);
+    imagery.mark(scene.mark, QColor(160, 0, 0));
+    const GlobeRenderer::FrameInput input = inputFor(*scene.camera);
+    // A slope rising to the east faces west (its normal leans west).
+    auto redOf = [&](float slopeEast, double azimuth, double altitude, double strength,
+                     const QString &name) {
+        FixedHeights heights(scene.mark.z);
+        heights.plateau(scene.mark, 1000.0f, slopeEast, 0.0f);
+        GlobeRenderer renderer;
+        renderer.setImageProvider(&imagery);
+        renderer.setHeightProvider(&heights);
+        GlobeRenderer::FrameInput lit = input;
+        lit.hillshade = true;
+        lit.sunAzimuth = azimuth;
+        lit.sunAltitude = altitude;
+        lit.shadingStrength = strength;
+        const QImage image = drawOffscreen(*m_device.rhi, renderer, lit);
+        image.save(outputDir() + QStringLiteral("/sun_%1.png").arg(name));
+        const QVector<QPoint> at = tilePixels(image);
+        return at.size() > 500 ? meanChannel(image, at, 0) : -1.0;
+    };
+    const double level = redOf(0.0f, 270.0, 45.0, 0.65, QStringLiteral("level"));
+    QVERIFY2(std::abs(level - 160.0) < 3.0, qPrintable(QStringLiteral("level %1").arg(level)));
+    const double westSun = redOf(1.0f, 270.0, 45.0, 0.65, QStringLiteral("west"));
+    const double eastSun = redOf(1.0f, 90.0, 45.0, 0.65, QStringLiteral("east"));
+    QVERIFY2(westSun > level + 20.0,
+             qPrintable(QStringLiteral("west sun %1, level %2").arg(westSun).arg(level)));
+    QVERIFY2(eastSun < level - 40.0,
+             qPrintable(QStringLiteral("east sun %1, level %2").arg(eastSun).arg(level)));
+    // The normalization keeps level ground at the imagery's color under a low sun too, and the
+    // west face stays in its shade (the ambient share is divided by less, so it is lighter than
+    // under a high sun, not darker: the whole relief brightens as level ground is held).
+    const double lowLevel = redOf(0.0f, 90.0, 10.0, 0.65, QStringLiteral("level_low"));
+    const double lowEast = redOf(1.0f, 90.0, 10.0, 0.65, QStringLiteral("east_low"));
+    QVERIFY2(std::abs(lowLevel - 160.0) < 3.0,
+             qPrintable(QStringLiteral("low level %1").arg(lowLevel)));
+    QVERIFY2(
+        lowEast < level - 20.0 && lowEast > eastSun,
+        qPrintable(
+            QStringLiteral("low east %1, east %2, level %3").arg(lowEast).arg(eastSun).arg(level)));
+    // Strength 0: flat, whatever the sun. Strength 1: the face away from the sun is black.
+    const double flat = redOf(1.0f, 90.0, 45.0, 0.0, QStringLiteral("flat"));
+    QVERIFY2(std::abs(flat - level) < 3.0,
+             qPrintable(QStringLiteral("flat %1, level %2").arg(flat).arg(level)));
+    const double noAmbient = redOf(1.0f, 90.0, 10.0, 1.0, QStringLiteral("no_ambient"));
+    QVERIFY2(noAmbient < 8.0, qPrintable(QStringLiteral("no ambient %1").arg(noAmbient)));
+}
+
+/*! R38 (owner 2026-12-08: the sun's brightness): with the hillshade on, the brightness scales
+ *  what the sun lights: level ground in mid red (160) goes to 208 at 130 % and 112 at 70 %, with
+ *  heights or without (no seam at a terrain's edge). With the hillshade off the sun lights
+ *  nothing, and the brightness changes nothing. */
+void TestTerrainTiles::brightnessScalesTheSunlitRelief()
+{
+    if (!m_device.rhi)
+        QSKIP("No device with texture arrays.");
+    const Scene scene = sceneOver(m_globe.get());
+    QVERIFY(scene.mark.z >= 0);
+    MarkedTiles imagery(TilePyramid::kMaxZoom);
+    imagery.mark(scene.mark, QColor(160, 0, 0));
+    const GlobeRenderer::FrameInput input = inputFor(*scene.camera);
+    auto redOf = [&](bool withHeights, bool hillshade, double brightness, const QString &name) {
+        FixedHeights heights(scene.mark.z);
+        heights.plateau(scene.mark, 1000.0f);
+        GlobeRenderer renderer;
+        renderer.setImageProvider(&imagery);
+        if (withHeights)
+            renderer.setHeightProvider(&heights);
+        GlobeRenderer::FrameInput lit = input;
+        lit.hillshade = hillshade;
+        lit.sunBrightness = brightness;
+        const QImage image = drawOffscreen(*m_device.rhi, renderer, lit);
+        image.save(outputDir() + QStringLiteral("/brightness_%1.png").arg(name));
+        const QVector<QPoint> at = tilePixels(image);
+        return at.size() > 500 ? meanChannel(image, at, 0) : -1.0;
+    };
+    struct Case {
+        const char *name;
+        bool heights;
+        bool hillshade;
+        double brightness;
+        double red;
+    };
+    for (const Case &c :
+         {Case{"level_100", true, true, 1.0, 160.0}, Case{"level_130", true, true, 1.3, 208.0},
+          Case{"level_70", true, true, 0.7, 112.0}, Case{"no_heights_130", false, true, 1.3, 208.0},
+          Case{"off_130", true, false, 1.3, 160.0}, Case{"off_70", true, false, 0.7, 160.0}}) {
+        const double red = redOf(c.heights, c.hillshade, c.brightness, QLatin1String(c.name));
+        QVERIFY2(std::abs(red - c.red) < 3.0, qPrintable(QStringLiteral("%1: red %2, expected %3")
+                                                             .arg(QLatin1String(c.name))
+                                                             .arg(red)
+                                                             .arg(c.red)));
+    }
+}
+
 void TestTerrainTiles::tintAndOpacity()
 {
     if (!m_device.rhi)
@@ -899,6 +1050,53 @@ void TestTerrainTiles::tintAndOpacity()
             qPrintable(
                 QStringLiteral("channel %1: %2, expected %3").arg(channel).arg(got).arg(expected)));
     }
+}
+
+void TestTerrainTiles::raisedTilesNearTheEyeAreSelected()
+{
+    // A terrain raises the tiles toward the eye. 300 m over a 1,000 m plateau and tilted 60
+    // degrees, every pixel down the view's center column sees the plateau, at points whose tiles'
+    // footprints on the ellipsoid lie below the view: the selection must keep a tile under each
+    // (P4.1 found the near tiles culled, and the sky, without depth, in their place).
+    constexpr double kPlateau = 1000.0;
+    SceneCameraModel camera;
+    camera.setFrame(m_globe.get());
+    camera.setViewportSize(QSize(400, 300));
+    camera.setMode(Mode::Perspective);
+    camera.lookAt(GeoFrame::ecefFromGeodetic(10.5, 50.5, kPlateau), 600.0, 0.0, 60.0);
+    const TilePyramid::Selection selection =
+        TilePyramid::select(camera.view(), GlobeRenderer::kMaxTileEdgePixels, TilePyramid::kMaxZoom,
+                            GlobeRenderer::kMaxTiles, kPlateau);
+    int seen = 0;
+    for (int y = 120; y < 300; y += 10) {
+        Vec3d origin;
+        Vec3d direction;
+        camera.rayAt(QPointF(200.5, y + 0.5), origin, direction);
+        // Where the ray comes down to the plateau: bisection on the height along it.
+        double near = 0.0;
+        double far = 1.0e5;
+        if (GeoFrame::geodeticFromEcef(origin + direction * far).height > kPlateau)
+            continue;
+        for (int i = 0; i < 60; ++i) {
+            const double mid = 0.5 * (near + far);
+            (GeoFrame::geodeticFromEcef(origin + direction * mid).height > kPlateau ? near : far) =
+                mid;
+        }
+        const GeoPoint at = GeoFrame::geodeticFromEcef(origin + direction * far);
+        ++seen;
+        const bool covered =
+            std::any_of(selection.tiles.cbegin(), selection.tiles.cend(), [&](const TileId &t) {
+                const TileBounds b = TilePyramid::bounds(t);
+                return at.lon >= b.west && at.lon < b.east && at.lat >= b.south && at.lat < b.north;
+            });
+        QVERIFY2(covered, qPrintable(QStringLiteral("row %1 sees %2, %3: no tile (%4 culled by "
+                                                    "the frustum)")
+                                         .arg(y)
+                                         .arg(at.lon, 0, 'f', 5)
+                                         .arg(at.lat, 0, 'f', 5)
+                                         .arg(selection.culledFrustum)));
+    }
+    QVERIFY(seen > 10);
 }
 
 QTEST_MAIN(TestTerrainTiles)

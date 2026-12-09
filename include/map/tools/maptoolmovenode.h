@@ -58,6 +58,8 @@ public:
      * @return SizeAll cursor regardless of dragging/eligible hit, no widget mutation.
      */
     [[nodiscard]] QCursor cursor() const override;
+    /*! \brief Places or moves geometry: the 3D view offers the plan lock (P4 sub-plan R8). */
+    [[nodiscard]] bool editsGeometry() const override { return true; }
 
     /**
      * @brief Restore cached pre-drag coordinates and clear drag target, invalidate Scene/Overlay as

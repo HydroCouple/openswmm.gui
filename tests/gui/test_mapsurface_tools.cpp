@@ -5,7 +5,9 @@
  * Plan section 7, P1: tools reach a map view only through IMapSurface, so a second view (the
  * globe, P2) can host them unchanged. These cases construct each concrete tool on a fake surface
  * with a fixed affine transform and drive the base coordinate helpers through it, and check that
- * MapCanvas relays its signals through IMapSurface::notifier().
+ * MapCanvas relays its signals through IMapSurface::notifier(). P4.5 (P4 sub-plan): every tool
+ * also constructs on a GlobeView and round-trips its target pixel within 1 mm in plan view, and
+ * the tools that place or move geometry say so (editsGeometry(): they offer the plan lock).
  *
  * @author    Caleb Buahin <caleb.buahin@gmail.com>
  * @copyright Copyright (c) 2026 Caleb Buahin. All rights reserved.
@@ -45,7 +47,11 @@
 #include "map/tools/maptoolselectpolygon.h"
 #include "map/tools/maptoolselectprofile.h"
 #include "map/tools/maptoolzoom.h"
+#include "scene/geoframe.h"
+#include "scene/globeview.h"
+#include "scene/scenecameramodel.h"
 
+#include <cmath>
 #include <functional>
 #include <memory>
 #include <vector>
@@ -57,6 +63,7 @@ using ToolFactory = std::function<OpenSWMMVisMapTool *(IMapSurface *)>;
 struct ToolCase {
     const char *name;
     ToolFactory make;
+    bool edits = false; ///< Places or moves geometry (P4.5: offers the plan lock in 3D).
 };
 
 /** @brief Every concrete tool class the app builds, on \p surface with neutral extra arguments.
@@ -64,28 +71,32 @@ struct ToolCase {
 const std::vector<ToolCase> &toolCases()
 {
     static const std::vector<ToolCase> cases = {
-        {"AddGage", [](IMapSurface *s) { return new OpenSWMMVisMapToolAddGage(s); }},
-        {"AddInletNode", [](IMapSurface *s) { return new OpenSWMMVisMapToolAddInletNode(s); }},
+        {"AddGage", [](IMapSurface *s) { return new OpenSWMMVisMapToolAddGage(s); }, true},
+        {"AddInletNode", [](IMapSurface *s) { return new OpenSWMMVisMapToolAddInletNode(s); },
+         true},
         {"AddLink",
          [](IMapSurface *s) {
              return new OpenSWMMVisMapToolAddLink(s, 0, QStringLiteral("CONDUIT"));
-         }},
+         },
+         true},
         {"AddNode",
          [](IMapSurface *s) {
              return new OpenSWMMVisMapToolAddNode(s, 0, QStringLiteral("JUNCTION"));
-         }},
-        {"AddSubcatchment",
-         [](IMapSurface *s) { return new OpenSWMMVisMapToolAddSubcatchment(s); }},
-        {"AddText", [](IMapSurface *s) { return new OpenSWMMVisMapToolAddText(s, nullptr); }},
-        {"AddVirtualNode", [](IMapSurface *s) { return new OpenSWMMVisMapToolAddVirtualNode(s); }},
-        {"DrawPoint", [](IMapSurface *s) { return new OpenSWMMVisMapToolDrawPoint(s); }},
-        {"DrawLine", [](IMapSurface *s) { return new OpenSWMMVisMapToolDrawLine(s); }},
-        {"DrawPolygon", [](IMapSurface *s) { return new OpenSWMMVisMapToolDrawPolygon(s); }},
-        {"AddHole", [](IMapSurface *s) { return new OpenSWMMVisMapToolAddHole(s); }},
-        {"AddPart", [](IMapSurface *s) { return new OpenSWMMVisMapToolAddPart(s); }},
+         },
+         true},
+        {"AddSubcatchment", [](IMapSurface *s) { return new OpenSWMMVisMapToolAddSubcatchment(s); },
+         true},
+        {"AddText", [](IMapSurface *s) { return new OpenSWMMVisMapToolAddText(s, nullptr); }, true},
+        {"AddVirtualNode", [](IMapSurface *s) { return new OpenSWMMVisMapToolAddVirtualNode(s); },
+         true},
+        {"DrawPoint", [](IMapSurface *s) { return new OpenSWMMVisMapToolDrawPoint(s); }, true},
+        {"DrawLine", [](IMapSurface *s) { return new OpenSWMMVisMapToolDrawLine(s); }, true},
+        {"DrawPolygon", [](IMapSurface *s) { return new OpenSWMMVisMapToolDrawPolygon(s); }, true},
+        {"AddHole", [](IMapSurface *s) { return new OpenSWMMVisMapToolAddHole(s); }, true},
+        {"AddPart", [](IMapSurface *s) { return new OpenSWMMVisMapToolAddPart(s); }, true},
         {"EditFeatureVertex",
-         [](IMapSurface *s) { return new OpenSWMMVisMapToolEditFeatureVertex(s); }},
-        {"MoveFeature", [](IMapSurface *s) { return new OpenSWMMVisMapToolMoveFeature(s); }},
+         [](IMapSurface *s) { return new OpenSWMMVisMapToolEditFeatureVertex(s); }, true},
+        {"MoveFeature", [](IMapSurface *s) { return new OpenSWMMVisMapToolMoveFeature(s); }, true},
         {"Identify", [](IMapSurface *s) { return new OpenSWMMVisMapToolIdentify(s); }},
         {"Measure", [](IMapSurface *s) { return new OpenSWMMVisMapToolMeasure(s); }},
         {"MeshProfile", [](IMapSurface *s) { return new MapToolMeshProfile(s); }},
@@ -116,6 +127,8 @@ private slots:
     void toolCoordinateRoundTrip_data();
     void toolCoordinateRoundTrip();
     void canvasNotifierRelaysSignals();
+    void toolsWorkOnTheGlobe_data();
+    void toolsWorkOnTheGlobe();
 
 private:
     static void addToolRows();
@@ -142,6 +155,7 @@ void TestMapSurfaceTools::toolsConstructOnASurface()
     std::unique_ptr<OpenSWMMVisMapTool> tool(toolCases()[index].make(&surface));
     QVERIFY(tool);
     QCOMPARE(tool->canvas(), static_cast<IMapSurface *>(&surface));
+    QCOMPARE(tool->editsGeometry(), toolCases()[index].edits);
 }
 
 void TestMapSurfaceTools::toolCoordinateRoundTrip_data()
@@ -258,6 +272,45 @@ void TestMapSurfaceTools::canvasNotifierRelaysSignals()
     QCOMPARE(cursorSpy.count(), 1);
     QCOMPARE(cursorSpy.at(0).at(0).toDouble(), 500100.5);
     QCOMPARE(cursorSpy.at(0).at(1).toDouble(), 6100200.25);
+}
+
+void TestMapSurfaceTools::toolsWorkOnTheGlobe_data()
+{
+    addToolRows();
+}
+
+/** @brief P4.5: each tool runs on a GlobeView: its target pixel round-trips within 1 mm. */
+void TestMapSurfaceTools::toolsWorkOnTheGlobe()
+{
+    QFETCH(int, index);
+    MapCanvas canvas;
+    canvas.setCanvasSRS(SpatialReferenceSystem::fromAuthCode(QStringLiteral("EPSG"), 3857), true);
+    openswmmvis::scene::GlobeView globe(&canvas);
+    QVERIFY(globe.frame() && globe.frame()->isGlobe());
+    constexpr double kX = 1161400.0; // EPSG:3857, Denmark
+    constexpr double kY = 7430000.0;
+    openswmmvis::scene::Vec3d target;
+    QVERIFY(globe.frame()->canvasToWorld(kX, kY, 0.0, target));
+    openswmmvis::scene::SceneCameraModel *camera = globe.camera();
+    camera->setViewportSize({400, 300});
+    camera->setMode(openswmmvis::scene::SceneCameraModel::Mode::Plan);
+    camera->lookAt(target, 600.0, 0.0, 0.0);
+
+    std::unique_ptr<OpenSWMMVisMapTool> tool(toolCases()[index].make(&globe));
+    QVERIFY(tool);
+    QCOMPARE(tool->canvas(), static_cast<IMapSurface *>(&globe));
+    double mapX = 0.0;
+    double mapY = 0.0;
+    tool->toMapCoords(200, 150, mapX, mapY);
+    QVERIFY2(std::hypot(mapX - kX, mapY - kY) < 1e-3,
+             qPrintable(QStringLiteral("the target pixel is (%1, %2)")
+                            .arg(mapX, 0, 'f', 4)
+                            .arg(mapY, 0, 'f', 4)));
+    int px = -1;
+    int py = -1;
+    tool->toPixelCoords(kX, kY, px, py);
+    QVERIFY2(std::abs(px - 200) <= 1 && std::abs(py - 150) <= 1,
+             qPrintable(QStringLiteral("the target maps to %1,%2").arg(px).arg(py)));
 }
 
 QTEST_MAIN(TestMapSurfaceTools)

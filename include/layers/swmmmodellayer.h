@@ -87,6 +87,7 @@ class SwmmElementSymbolAdapter;
 namespace openswmmvis::scene
 {
 struct NetworkLayerAccess; // 3D network snapshot builder (include/scene/networksnapshot.h)
+struct ExtrusionLayerAccess; // 3D subcatchment prisms (include/scene/extrusionsnapshot.h)
 }
 
 /*!
@@ -131,6 +132,33 @@ struct SWMMElementSymbol {
     // independent of whether a sim has run. The flow-positive filter
     // remains opt-in via the Arrows tab → "Only when flow > 0".
     bool arrowOnlyWhenFlowPos = false;
+
+    /*! 3D globe viewer R39: what marks a node where it meets the terrain in the 3D view. */
+    enum class GroundMarker {
+        Ring = 0, ///< A ring lying on the ground in the type's shape, like a cover's rim.
+        Glyph = 1 ///< The 2D glyph, facing the screen.
+    };
+    // R39: node kinds only; ignored for links, areas and gages. Seeded per kind in the
+    // SWMMModelLayer constructor.
+    bool showGroundMarker = true;
+    GroundMarker groundMarker = GroundMarker::Ring;
+    double groundSize = 16.0;        /*!< The ring's outer diameter seen from above, pixels. */
+    QColor groundFillColor;          /*!< Inside the ring. */
+    QColor groundOutlineColor;       /*!< The ring. */
+    double groundOutlineWidth = 2.0; /*!< Pixels. */
+    double groundOpacity = 1.0;      /*!< Multiplies both colors' alpha. Range [0,1]. */
+
+    // 3D globe viewer (owner 2026-12-09): subcatchments rise in the 3D view to a height that
+    // encodes an attribute or the shown results' variable at the step. Subcatchments only.
+    bool extrusionEnabled = false;
+    int extrusionSource = 0; /*!< 0 an attribute, 1 the results layer's subcatchment variable. */
+    QString extrusionAttribute = QStringLiteral("area"); /*!< Key of extrusionsnapshot.h's table. */
+    int extrusionTransform = 0;       /*!< SizeChannel::Transform order: 0 linear, 1 sqrt, 2 log. */
+    double extrusionMinMeters = 0.0;  /*!< Height at the range's low end. */
+    double extrusionMaxMeters = 50.0; /*!< Height at the range's high end. */
+    bool extrusionFixedRange = false; /*!< Use extrusionRangeMin/Max, not the values' span. */
+    double extrusionRangeMin = 0.0;
+    double extrusionRangeMax = 1.0;
 };
 
 /*!
@@ -160,6 +188,8 @@ class SWMMModelLayer : public OpenSWMMVisLayer,
     friend class SWMMLayerQSGRenderer;
     // 3D globe viewer P4a: the network snapshot builder reads the same scene cache.
     friend struct openswmmvis::scene::NetworkLayerAccess;
+    // 3D globe viewer (2026-12-09): the subcatchment prisms read the same scene cache.
+    friend struct openswmmvis::scene::ExtrusionLayerAccess;
 
 public:
     /*!

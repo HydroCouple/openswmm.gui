@@ -4,6 +4,8 @@
  * @details   Height 30, fully round, `accentSoft` with a 1 px `accent` border and the overlay shadow:
  *            a lock glyph, "Plan view locked · grid north" ("Plan locked" on a map narrower than
  *            520), and a key cap with Lock Plan View's current shortcut. A click unlocks.
+ *            P4.5: while unlocked the chip can offer the lock, "Lock plan view for editing?"
+ *            ("Lock plan view?" when narrow); a click then asks for it (lockRequested()).
  * @author    Caleb Buahin <caleb.buahin@gmail.com>
  * @date      2026
  * @copyright Copyright (c) 2026 Caleb Buahin. All rights reserved.
@@ -43,6 +45,15 @@ public:
 
     PlanLockChip(QWidget *map, scene::SceneCameraModel *camera);
 
+    /*! \brief Whether the chip offers the lock (P4.5); see setOffered(). */
+    [[nodiscard]] bool isOffered() const { return m_offered; }
+    /*!
+     * \brief Offers the lock, or takes the offer away (P4 sub-plan R8).
+     * \details The chip shows while plan view is locked or the lock is offered. Locking takes the
+     *          offer away.
+     */
+    void setOffered(bool offered);
+
     /*! \brief The words shown, by the map's width. */
     [[nodiscard]] QString label() const;
     /*! \brief The key cap's text, empty without a shortcut. */
@@ -51,6 +62,10 @@ public:
     [[nodiscard]] QRect chipRect() const;
 
     [[nodiscard]] QSize sizeHint() const override;
+
+signals:
+    /*! \brief The offer was taken: whoever offered it locks plan view. */
+    void lockRequested();
 
 protected:
     void paintEvent(QPaintEvent *event) override;
@@ -63,6 +78,7 @@ private:
 
     QPointer<QWidget> m_map;
     QPointer<scene::SceneCameraModel> m_camera;
+    bool m_offered = false;
 };
 
 } // namespace openswmmvis::ui

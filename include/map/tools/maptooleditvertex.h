@@ -61,6 +61,8 @@ public:
      * @return Crosshair independent of active link/handle/drag state; no widget mutation.
      */
     [[nodiscard]] QCursor cursor() const override;
+    /*! \brief Places or moves geometry: the 3D view offers the plan lock (P4 sub-plan R8). */
+    [[nodiscard]] bool editsGeometry() const override { return true; }
 
     /**
      * @brief Discard local pending drag/active link, clear handles/snaps, invalidate Scene/Overlay

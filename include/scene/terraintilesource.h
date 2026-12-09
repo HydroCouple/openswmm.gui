@@ -73,11 +73,13 @@ public:
     explicit TerrainTileSource(QObject *parent = nullptr);
     ~TerrainTileSource() override;
 
-    /*! \brief The raster to sample; an empty path means no terrain. A change drops every tile. */
-    void setSource(const TerrainSource &source);
+    /*! \brief The raster to sample; an empty path means no terrain. A change drops every tile.
+     *  \return True when the source changed. */
+    bool setSource(const TerrainSource &source);
     [[nodiscard]] TerrainSource source() const;
-    /*! \brief The model's extent in degrees, over which the base height is taken (R6). */
-    void setModelExtent(const std::optional<TileBounds> &extent);
+    /*! \brief The model's extent in degrees, over which the base height is taken (R6).
+     *  \return True when the extent changed. */
+    bool setModelExtent(const std::optional<TileBounds> &extent);
     /*! \brief The raster's minimum over the model's extent, meters; 0 without one. */
     [[nodiscard]] double baseHeight() const;
     /*! \brief The last probe of the current source; not ok until the probe ran. */
@@ -100,6 +102,12 @@ public:
      *        probe, a stored tile with data over the extent. The view rebuilds its network snapshot
      *        on a change, not on every tile a turn brings in (P3.6). */
     [[nodiscard]] quint64 modelRevision() const;
+    /*! \brief Owner 2026-12-08 (the mesh on the terrain): the shown 2D mesh's extent in degrees,
+     *        which the model's need not cover; it sets no base height. \return True when it
+     *        changed. */
+    bool setDrapeExtent(const std::optional<TileBounds> &extent);
+    /*! \brief As modelRevision(), over the drape extent: the view re-places the mesh on a change. */
+    [[nodiscard]] quint64 drapeRevision() const;
 
 signals:
     /*! \brief A requested tile is ready, or the source changed (queued to the source's thread). */
@@ -141,6 +149,8 @@ private:
     QSet<TileId> m_sampling;     ///< Jobs started and not yet stored.
     int m_sampled = 0;           ///< Jobs started, ever.
     quint64 m_modelRevision = 1; ///< See modelRevision().
+    std::optional<TileBounds> m_drapeExtent;              ///< See setDrapeExtent().
+    quint64 m_drapeRevision = 1;                          ///< See drapeRevision().
     std::vector<std::unique_ptr<Sampler>> m_idleSamplers; ///< Opened rasters between jobs.
 
     // Owned by the source's thread.

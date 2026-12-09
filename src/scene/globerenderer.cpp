@@ -30,10 +30,15 @@ namespace
 
 constexpr int kTileImageSize = 256;
 constexpr quint32 kTileUniformBytes = 64 + 64 + 5 * 16;
-constexpr quint32 kFrameUniformBytes = 5 * 16;
+constexpr quint32 kFrameUniformBytes = 7 * 16;
+/*! Owner 2026-12-09: how far the terrain under a 2D mesh's half mask goes back from the eye, so
+ *  the cells draped on it (flat between their corners) stay over its finer bumps: meters, and a
+ *  share of the distance (the farther tiles are coarser). */
+constexpr double kDrapeMarginMeters = 2.0;
+constexpr double kDrapeMarginShare = 2.0e-3;
 constexpr quint32 kHeightTileBytes =
     quint32(HeightTile::kSize * HeightTile::kSize * HeightTile::kChannels * sizeof(float));
-constexpr quint32 kSkyUniformBytes = 9 * 16;
+constexpr quint32 kSkyUniformBytes = 10 * 16;
 constexpr double kGraticuleDegrees = 30.0;
 constexpr double kLineWidth = 0.6;      ///< Graticule and grid, logical pixels (scene_orbit.svg).
 constexpr double kLineAlpha = 0.22;     ///< Graticule and grid opacity (scene_orbit.svg).
@@ -97,7 +102,7 @@ Vec3d sphereUnits(const Vec3d &v)
 
 } // namespace
 
-std::shared_ptr<const TileImage> TileImage::fromImage(const QImage &image)
+std::shared_ptr<const TileImage> TileImage::fromImage(const QImage &image, const QImage &mask)
 {
     auto out = std::make_shared<TileImage>();
     QImage level = image.convertToFormat(QImage::Format_RGBA8888_Premultiplied);
@@ -108,6 +113,12 @@ std::shared_ptr<const TileImage> TileImage::fromImage(const QImage &image)
     for (int size = kTileImageSize / 2; size >= 1; size /= 2) {
         level = level.scaled(size, size, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
         out->levels.push_back(level);
+    }
+    if (!mask.isNull()) {
+        out->mask = mask.convertToFormat(QImage::Format_Grayscale8);
+        if (out->mask.size() != QSize(kTileImageSize, kTileImageSize))
+            out->mask = out->mask.scaled(kTileImageSize, kTileImageSize, Qt::IgnoreAspectRatio,
+                                         Qt::SmoothTransformation);
     }
     return out;
 }
@@ -142,6 +153,8 @@ void GlobeRenderer::release()
     m_imagery.reset();
     m_heightSampler.reset();
     m_heights.reset();
+    m_maskSampler.reset();
+    m_masks.reset();
     m_skyUniforms.reset();
     m_frameUniforms.reset();
     m_tileUniforms.reset();
@@ -188,9 +201,16 @@ bool GlobeRenderer::ensureResources(QRhiRenderPassDescriptor *descriptor)
         m_heightSampler.reset(rhi->newSampler(QRhiSampler::Nearest, QRhiSampler::Nearest,
                                               QRhiSampler::None, QRhiSampler::ClampToEdge,
                                               QRhiSampler::ClampToEdge));
+        // P5.3 (R1): each imagery slot's terrain mask, read with the image's uv.
+        m_masks.reset(rhi->newTextureArray(QRhiTexture::R8, kTextureSlots,
+                                           QSize(kTileImageSize, kTileImageSize), 1, {}));
+        m_maskSampler.reset(rhi->newSampler(QRhiSampler::Linear, QRhiSampler::Linear,
+                                            QRhiSampler::None, QRhiSampler::ClampToEdge,
+                                            QRhiSampler::ClampToEdge));
         if (!m_gridVertices->create() || !m_gridIndices->create() || !m_tileUniforms->create() ||
             !m_frameUniforms->create() || !m_skyUniforms->create() || !m_imagery->create() ||
-            !m_sampler->create() || !m_heights->create() || !m_heightSampler->create())
+            !m_sampler->create() || !m_heights->create() || !m_heightSampler->create() ||
+            !m_masks->create() || !m_maskSampler->create())
             return false;
 
         m_tileBindings.reset(rhi->newShaderResourceBindings());
@@ -203,7 +223,9 @@ bool GlobeRenderer::ensureResources(QRhiRenderPassDescriptor *descriptor)
              QRhiShaderResourceBinding::sampledTexture(2, QRhiShaderResourceBinding::FragmentStage,
                                                        m_imagery.get(), m_sampler.get()),
              QRhiShaderResourceBinding::sampledTexture(3, stages, m_heights.get(),
-                                                       m_heightSampler.get())});
+                                                       m_heightSampler.get()),
+             QRhiShaderResourceBinding::sampledTexture(4, QRhiShaderResourceBinding::FragmentStage,
+                                                       m_masks.get(), m_maskSampler.get())});
         m_skyBindings.reset(rhi->newShaderResourceBindings());
         m_skyBindings->setBindings({QRhiShaderResourceBinding::uniformBufferWithDynamicOffset(
             0, stages, m_skyUniforms.get(), kSkyUniformBytes)});
@@ -366,6 +388,15 @@ void GlobeRenderer::writeTileUniforms(QRhiResourceUpdateBatch *updates, int inde
                                  kTileUniformBytes, u);
 }
 
+Vec3d GlobeRenderer::sunDirection(const FrameInput &input)
+{
+    constexpr double kDegree = M_PI / 180.0;
+    const double azimuth = input.sunAzimuth * kDegree;
+    const double altitude = std::clamp(input.sunAltitude, 0.0, 90.0) * kDegree;
+    return Vec3d(std::cos(altitude) * std::sin(azimuth), std::cos(altitude) * std::cos(azimuth),
+                 std::sin(altitude));
+}
+
 void GlobeRenderer::writeFrameUniforms(QRhiResourceUpdateBatch *updates, const FrameInput &input,
                                        QRhi *rhi)
 {
@@ -393,11 +424,29 @@ void GlobeRenderer::writeFrameUniforms(QRhiResourceUpdateBatch *updates, const F
         hazeStrength = 0.5 * (1.0 - orbitLook(input));
     putVec4(u + 4, lineAlpha, hazeStrength, 0.15 * hazeEnd, std::max(hazeEnd, 1.0e-3));
     putVec4(u + 8, gridStep, kLineWidth, 0.0, 0.0);
-    putVec4(u + 12, kGround[0], kGround[1], kGround[2], 1.0);
+    // R23: the world's look (alpha 1: the globe's ocean shading, the flat frame's ground) or the
+    // surface color (alpha 0).
+    if (input.worldBasemap) {
+        putVec4(u + 12, kGround[0], kGround[1], kGround[2], 1.0);
+    } else {
+        const QColor surface =
+            input.surfaceColor.isValid() ? input.surfaceColor.toRgb() : QColor(Qt::white);
+        putVec4(u + 12, surface.redF(), surface.greenF(), surface.blueF(), 0.0);
+    }
     // P3 relief: exaggeration, base height, flags (1 hillshade, 2 elevation tint), opacity.
     putVec4(u + 16, std::max(input.exaggeration, 0.0), input.baseHeight,
             (input.hillshade ? 1.0 : 0.0) + (input.elevationTint ? 2.0 : 0.0),
             std::clamp(input.opacity, 0.0, 1.0));
+    // R30: the sun in the tile's east-north-up frame, and the Lambert share of the shading.
+    const Vec3d sun = sunDirection(input);
+    putVec4(u + 20, sun.x, sun.y, sun.z, std::clamp(input.shadingStrength, 0.0, 1.0));
+    // R38: the sun's brightness (the shader leaves it out with the hillshade off). Owner
+    // 2026-12-09: the drape margin under a 2D mesh's half mask: meters (exaggerated as the
+    // relief is), a share of the distance, the orthographic depth per meter.
+    const double depthRange = std::max(input.view.farPlane - input.view.nearPlane, 1e-9);
+    putVec4(u + 24, std::max(input.sunBrightness, 0.0),
+            kDrapeMarginMeters * std::max(input.exaggeration, 1.0), kDrapeMarginShare,
+            input.view.orthographic ? 1.0 / depthRange : 0.0);
     updates->updateDynamicBuffer(m_frameUniforms.get(), 0, kFrameUniformBytes, u);
 }
 
@@ -434,6 +483,17 @@ void GlobeRenderer::writeSkyUniforms(QRhiResourceUpdateBatch *updates, const Fra
     const double dpr = input.devicePixelRatio;
     const double deviceHeight = std::max(1.0, v.viewport.height() * dpr);
     putVec4(u + 32, v.viewport.width() * dpr, deviceHeight, 2.0 * tanY / deviceHeight, dpr);
+    // R30's sun in world space (its disc and glow): east-north-up at the eye, as the passes take it.
+    {
+        const Vec3d up = input.zenith;
+        Vec3d north = input.globe ? Vec3d(0.0, 0.0, 1.0) - up * up.z : Vec3d(0.0, 1.0, 0.0);
+        if (north.length() < 1e-9)
+            north = Vec3d(0.0, 1.0, 0.0);
+        north = north.normalized();
+        const Vec3d east = north.cross(up);
+        const Vec3d local = sunDirection(input);
+        putVec4(u + 36, east * local.x + north * local.y + up * local.z, 1.0);
+    }
     updates->updateDynamicBuffer(m_skyUniforms.get(), 0, kSkyUniformBytes, u);
     u[11] = 1.0f; // upS.w: the haze line pass
     updates->updateDynamicBuffer(m_skyUniforms.get(), m_skyStride, kSkyUniformBytes, u);
@@ -515,6 +575,13 @@ bool GlobeRenderer::render(QRhi *rhi, QRhiCommandBuffer *commands, QRhiRenderTar
         QRhiTextureUploadDescription description;
         description.setEntries(entries.cbegin(), entries.cend());
         updates->uploadTexture(m_imagery.get(), description);
+        // Mask slot 0: nothing masked (P5.3).
+        const std::vector<quint8> noMask(size_t(kTileImageSize) * kTileImageSize, 0);
+        updates->uploadTexture(
+            m_masks.get(),
+            QRhiTextureUploadDescription(QRhiTextureUploadEntry(
+                0, 0,
+                QRhiTextureSubresourceUploadDescription(noMask.data(), quint32(noMask.size())))));
         // Height slot 0: zeros, the ellipsoid (P3).
         const std::vector<float> zeros(size_t(kHeightTileBytes / sizeof(float)), 0.0f);
         updates->uploadTexture(
@@ -560,6 +627,23 @@ bool GlobeRenderer::render(QRhi *rhi, QRhiCommandBuffer *commands, QRhiRenderTar
         ++m_stats.uploads;
         for (const QImage &level : image->levels)
             m_stats.uploadBytes += level.sizeInBytes();
+        // P5.3: the slot's terrain mask, cleared where the tile carries none.
+        if (image->mask.isNull()) {
+            static const std::vector<quint8> noMask(size_t(kTileImageSize) * kTileImageSize, 0);
+            updates->uploadTexture(m_masks.get(),
+                                   QRhiTextureUploadDescription(QRhiTextureUploadEntry(
+                                       slot, 0,
+                                       QRhiTextureSubresourceUploadDescription(
+                                           noMask.data(), quint32(noMask.size())))));
+        } else {
+            updates->uploadTexture(
+                m_masks.get(),
+                QRhiTextureUploadDescription(QRhiTextureUploadEntry(
+                    slot, 0,
+                    QRhiTextureSubresourceUploadDescription(image->mask.constBits(),
+                                                            quint32(image->mask.sizeInBytes())))));
+            m_stats.uploadBytes += image->mask.sizeInBytes();
+        }
         return slot;
     };
 
@@ -602,8 +686,14 @@ bool GlobeRenderer::render(QRhi *rhi, QRhiCommandBuffer *commands, QRhiRenderTar
     std::vector<Draw> draws;
     if (input.globe) {
         const double maxEdge = kMaxTileEdgePixels / std::max(input.devicePixelRatio, 0.5);
-        const TilePyramid::Selection selection =
-            TilePyramid::select(input.view, maxEdge, TilePyramid::kMaxZoom, kMaxTiles);
+        // P4.1: the selection takes the terrain's raised surface (exaggerated about the base).
+        const double raised =
+            m_heightProvider
+                ? input.baseHeight +
+                      (m_heightProvider->maxCachedHeight() - input.baseHeight) * input.exaggeration
+                : 0.0;
+        const TilePyramid::Selection selection = TilePyramid::select(
+            input.view, maxEdge, TilePyramid::kMaxZoom, kMaxTiles, std::max(0.0, raised));
         m_stats.tilesSelected = int(selection.tiles.size());
         m_stats.budgetReached = selection.budgetReached;
         const int dataZoom =
@@ -728,6 +818,16 @@ bool GlobeRenderer::render(QRhi *rhi, QRhiCommandBuffer *commands, QRhiRenderTar
     for (const auto &pass : m_passes)
         if (pass->prepare(rhi, updates, frame))
             recording.push_back(pass.get());
+    // P4.8 (R27): passes that draw into targets of their own first; their draws need the
+    // frame's uploads, so those are committed here instead of with the scene's pass.
+    if (std::any_of(recording.cbegin(), recording.cend(),
+                    [](const ScenePass *pass) { return pass->drawsBefore(); })) {
+        commands->resourceUpdate(updates);
+        updates = nullptr;
+        for (ScenePass *pass : recording)
+            if (pass->drawsBefore())
+                pass->recordBefore(commands, frame);
+    }
     commands->beginPass(target, QColor(0x04, 0x0a, 0x12), {0.0f, 0}, updates);
     const QRhiViewport viewport(0, 0, float(pixels.width()), float(pixels.height()));
 

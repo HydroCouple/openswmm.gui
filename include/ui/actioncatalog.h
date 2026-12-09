@@ -305,6 +305,8 @@ inline constexpr ActionCatalogEntry kActionCatalog[] = {
      "TravelTimeDownstream", "analysis", "Analysis", NoTags},
     {"analysis.travelTimeUp", "actionTravelTimeUpstream", "Analysis", "", "TravelTimeUpstream",
      "analysis", "Analysis", NoTags},
+    {"analysis.particleTracer", "actionParticleTracer", "Analysis", "", "ParticleTracer",
+     "analysis", "Analysis", NoTags},
     // Menu-only: it opens the same report viewer as Report, so a second
     // ribbon face would be a duplicate (process-aware editing plan §3.2).
     {"analysis.massBalance", "actionShowMassBalance", "Analysis", "", "Chartpie", "", "Analysis",
@@ -462,6 +464,9 @@ inline constexpr ActionCatalogEntry kActionCatalog[] = {
     {"view3d.northUp", "actionView3DNorthUp", "View", "N", "CompassNorth", "", "View/3D View",
      NoTags},
     {"view3d.toggleProjection", "actionView3DToggleProjection", "View", "O", "", "", "View/3D View",
+     NoTags},
+    // The sun is the application's (every 3D view): the menu, and a Home ▸ Navigate face.
+    {"view3d.lighting", "actionView3DLighting", "View", "", "Lighting", "home", "View/3D View",
      NoTags},
     {"view.mapRenderer2D", "actionMapRenderer2D", "View", "", "", "", "View/Map Renderer", NoTags},
     {"view.mapRenderer3D", "actionMapRenderer3D", "View", "", "", "", "View/Map Renderer", NoTags},

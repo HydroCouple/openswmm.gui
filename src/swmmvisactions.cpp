@@ -565,6 +565,7 @@ void SWMMVis::initializeCompactToolbar()
         {"actionFlowBalanceUpstream", QT_TR_NOOP("Flow Balance Upstream")},
         {"actionTravelTimeDownstream", QT_TR_NOOP("Travel Time Downstream")},
         {"actionTravelTimeUpstream", QT_TR_NOOP("Travel Time Upstream")},
+        {"actionParticleTracer", QT_TR_NOOP("Particle\nTracer")},
         {"actionExport2DResults", QT_TR_NOOP("Export\n2D Results")},
         {"actionToggleDockToolbox", QT_TR_NOOP("Analysis\nToolbox")},
         // Animation
@@ -585,8 +586,11 @@ void SWMMVis::initializeCompactToolbar()
     mToolBarHome->setObjectName(QStringLiteral("toolBarHome"));
     addStacks(addGroup(mToolBarHome, tr("Project"), {"actionNew", "actionOpen", "actionSave"}),
               {{"actionSaveAs", "actionExportMap"}, {"actionCopy"}});
+    // Lighting is the 3D sun (every 3D view, so not a Terrain control): it opens the view's sun
+    // popover and is enabled while the active document shows the 3D scene.
     addGroup(mToolBarHome, tr("Navigate"),
-             {"actionZoomIn", "actionZoomOut", "actionZoomToSelection", "actionMeasure"});
+             {"actionZoomIn", "actionZoomOut", "actionZoomToSelection", "actionMeasure",
+              "actionView3DLighting"});
     // Select by Location and Search keep large faces; the three one-click commands share
     // stacks so the group fits the Home row at common widths.
     {
@@ -715,6 +719,7 @@ void SWMMVis::initializeCompactToolbar()
     addStacks(addGroup(mToolBarAnalysis, tr("Network"), {}),
               {{"actionFlowBalanceDownstream", "actionFlowBalanceUpstream"},
                {"actionTravelTimeDownstream", "actionTravelTimeUpstream"}});
+    addGroup(mToolBarAnalysis, tr("2D"), {"actionParticleTracer"});
     addGroup(mToolBarAnalysis, tr("Export"), {"actionExport2DResults"});
     addGroup(mToolBarAnalysis, tr("Toolbox"), {"actionToggleDockToolbox"});
 

@@ -18,6 +18,8 @@
 #include <QString>
 #include <QWidget>
 
+#include <optional>
+
 class MapSurfaceNotifier;
 class MapUndoStack;
 class MeshProfileOverlay;
@@ -27,6 +29,19 @@ class ProfilePathOverlay;
 class QObject;
 class QPoint;
 class SpatialReferenceSystem;
+
+/*!
+ * \struct MapSurfacePick
+ * \brief A model object a surface drew under a pixel (3D globe viewer P4.8, R29): the 3D view
+ *        knows what its picture shows where the 2D tools' map-distance search would not (a buried
+ *        pipe beside a manhole). Named as SWMMModelLayer::identifyAt names a hit.
+ */
+struct MapSurfacePick {
+    /*! \brief The SWMMModelLayer the object belongs to, or the SWMM2DResultsLayer of a cell. */
+    OpenSWMMVisLayer *layer = nullptr;
+    QString elementType; ///< "Node", "Link", "Subcatchment", "RainGage" or "Cell" (P5.4).
+    QString name;        ///< The object's name in that layer; a cell's index.
+};
 
 /*!
  * \class IMapSurface
@@ -68,6 +83,17 @@ public:
     /*! \brief Canvas-CRS map coordinates (Y up) to a pixel of surfaceWidget() (Y down), truncated
      *         toward zero. */
     virtual void toPixelCoords(double mapX, double mapY, int &px, int &py) const = 0;
+
+    /*!
+     * \brief The model object drawn under logical pixel \p pixel of surfaceWidget(), when the
+     *        surface knows what it drew there; nothing by default, and the tools search the map
+     *        around toMapCoords() as they always have.
+     */
+    [[nodiscard]] virtual std::optional<MapSurfacePick> pickFeatureAt(const QPoint &pixel) const
+    {
+        Q_UNUSED(pixel);
+        return std::nullopt;
+    }
 
     /*! \brief The document's layers, bottom to top. */
     [[nodiscard]] virtual const QList<OpenSWMMVisLayer *> &layers() const = 0;

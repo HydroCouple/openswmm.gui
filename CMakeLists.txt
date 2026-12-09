@@ -335,6 +335,9 @@ set(
         include/render/sublayers/meshbcsublayer.h
         include/render/sublayers/couplednodesublayer.h
         include/render/sublayers/coupledcellsublayer.h
+        include/render/sublayers/watersurfacesublayer.h
+        include/render/sublayers/surchargesublayer.h
+        include/render/sublayers/pipefullnesssublayer.h
         include/render/sublayers/groundwatermarkersublayer.h
         include/layers/groundwatermapmarkers.h
         # Slice Z.1 — layer-scope Rule + RuleList (Q_OBJECT classes;
@@ -575,6 +578,7 @@ set(
         include/map/nodepicksession.h
         include/map/tools/maptoolpick2dcells.h
         include/map/tools/maptoolmeshprofile.h
+        include/map/tools/maptoolparticlerelease.h
         include/map/tools/maptoolmeshselectvertex.h
         include/map/tools/maptoolmeshselectedge.h
         include/map/tools/maptoolidentify.h
@@ -748,10 +752,18 @@ set(
         # ── Output (Slice QA) ────────────────────────────────────────────────
         include/output/outputstatsregistry.h
         include/layers/traceanalysislayer.h
+        include/layers/particletracelayer.h
+        include/output/particletracecontroller.h
+        include/ui/dialogs/particletracedialog.h
         include/ui/dialogs/traceanalysisdialog.h
         include/output/tracecontroller.h
         include/output/tracedata.h
         include/output/traceanalysisstore.h
+        include/output/particletracesolver.h
+        include/output/particletracerun.h
+        include/output/particletracefile.h
+        include/output/particletracejob.h
+        include/io/hdf5lock.h
 
         # ── Simulation ───────────────────────────────────────────────────────
         include/simulation/runpathresolver.h
@@ -923,6 +935,7 @@ set(
         include/ui/widgets/viewcontrolsoverlay.h
         include/ui/widgets/planlockchip.h
         include/ui/widgets/terrainpopover.h
+        include/ui/widgets/sunpopover.h
         include/ui/widgets/viewreadout.h
         include/ui/widgets/playbackstrip.h
         include/ui/widgets/timeoverlay.h
@@ -1279,6 +1292,9 @@ set(
         src/render/sublayers/meshbcsublayer.cpp
         src/render/sublayers/couplednodesublayer.cpp
         src/render/sublayers/coupledcellsublayer.cpp
+        src/render/sublayers/watersurfacesublayer.cpp
+        src/render/sublayers/surchargesublayer.cpp
+        src/render/sublayers/pipefullnesssublayer.cpp
         src/render/sublayers/groundwatermarkersublayer.cpp
         src/layers/groundwatermapmarkers.cpp
 
@@ -1414,6 +1430,14 @@ set(
         src/scene/scenenavigationcontroller.cpp
         src/scene/globerenderer.cpp
         src/scene/networksnapshot.cpp
+        src/scene/extrusionsnapshot.cpp
+        src/scene/meshsnapshot.cpp
+        src/scene/meshpick.cpp
+        src/scene/meshpass.cpp
+        src/scene/extrusionpass.cpp
+        src/scene/meshoverlaypass.cpp
+        src/scene/surchargepass.cpp
+        src/scene/waterpass.cpp
         src/scene/networkpass.cpp
         src/scene/globesceneitem.cpp
         src/scene/basemaptilesource.cpp
@@ -1458,6 +1482,7 @@ set(
         src/map/nodepicksession.cpp
         src/map/tools/maptoolpick2dcells.cpp
         src/map/tools/maptoolmeshprofile.cpp
+        src/map/tools/maptoolparticlerelease.cpp
         src/map/tools/maptoolmeshselectvertex.cpp
         src/map/tools/maptoolmeshselectedge.cpp
         src/map/tools/maptoolidentify.cpp
@@ -1651,11 +1676,18 @@ set(
         # Output (Slice QA)
         src/output/outputstatsregistry.cpp
         src/layers/traceanalysislayer.cpp
+        src/layers/particletracelayer.cpp
+        src/output/particletracecontroller.cpp
+        src/ui/dialogs/particletracedialog.cpp
         src/ui/dialogs/traceanalysisdialog.cpp
         src/output/tracecontroller.cpp
         src/output/tracedata.cpp
         src/output/tracesnapshot.cpp
         src/output/traceanalysisstore.cpp
+        src/output/particletracesolver.cpp
+        src/output/particletracerun.cpp
+        src/output/particletracefile.cpp
+        src/output/particletracejob.cpp
 
         # Simulation
         src/simulation/runpathresolver.cpp
@@ -1980,6 +2012,7 @@ set(
         src/ui/widgets/viewcontrolsoverlay.cpp
         src/ui/widgets/planlockchip.cpp
         src/ui/widgets/terrainpopover.cpp
+        src/ui/widgets/sunpopover.cpp
         src/ui/widgets/viewreadout.cpp
         src/ui/widgets/playbackstrip.cpp
         src/ui/widgets/timeoverlay.cpp
@@ -2062,6 +2095,27 @@ if(${QT_VERSION_MAJOR} GREATER_EQUAL 6)
             src/scene/shaders/network_line.frag
             src/scene/shaders/network_marker.vert
             src/scene/shaders/network_marker.frag
+            src/scene/shaders/network_arrow.vert
+            src/scene/shaders/network_arrow.frag
+            src/scene/shaders/network_solid.vert
+            src/scene/shaders/network_solid.frag
+            src/scene/shaders/network_layer.vert
+            src/scene/shaders/network_layer.frag
+            src/scene/shaders/mesh_cells.vert
+            src/scene/shaders/mesh_cells.frag
+            src/scene/shaders/mesh_water.vert
+            src/scene/shaders/mesh_water.frag
+            src/scene/shaders/mesh_vertex.vert
+            src/scene/shaders/mesh_arrow.vert
+            src/scene/shaders/mesh_arrow.frag
+            src/scene/shaders/mesh_streak.vert
+            src/scene/shaders/mesh_streak.frag
+            src/scene/shaders/surcharge_cone.vert
+            src/scene/shaders/surcharge_cone.frag
+            src/scene/shaders/network_fill.vert
+            src/scene/shaders/network_fill.frag
+            src/scene/shaders/extrusion.vert
+            src/scene/shaders/extrusion.frag
     )
     # Compile translation/*.ts and embed the .qm files under :/i18n, where main.cpp's loader
     # looks; also gives translators the SWMMVis_lupdate / update_translations targets.

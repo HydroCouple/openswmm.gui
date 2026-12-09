@@ -84,6 +84,13 @@ public:
     [[nodiscard]] virtual QCursor cursor() const;
 
     /*!
+     * \brief Whether the tool places or moves geometry: the 3D view then offers to lock plan view
+     *        (3D globe viewer P4 sub-plan R8).
+     * @return False in the base; the add, draw, edit-vertex and move tools return true.
+     */
+    [[nodiscard]] virtual bool editsGeometry() const { return false; }
+
+    /*!
      * \brief Returns true when this tool is the active tool on its canvas.
      * @return Stored active flag, initially false; may differ from canvas pointer state if
      *   activate/deactivate called directly. No live canvas query.

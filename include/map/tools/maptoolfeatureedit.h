@@ -212,6 +212,8 @@ public:
      *   check or widget mutation.
      */
     [[nodiscard]] QCursor cursor() const override;
+    /*! \brief Places or moves geometry: the 3D view offers the plan lock (P4 sub-plan R8). */
+    [[nodiscard]] bool editsGeometry() const override { return true; }
     /**
      * @brief Reload sole selected feature/local geometry, clear hover/drag and redraw, then
      *   activate base.
@@ -366,6 +368,8 @@ public:
      * @return Closed hand while moving flag true, otherwise open; no widget mutation.
      */
     [[nodiscard]] QCursor cursor() const override;
+    /*! \brief Places or moves geometry: the 3D view offers the plan lock (P4 sub-plan R8). */
+    [[nodiscard]] bool editsGeometry() const override { return true; }
     /**
      * @brief Clear moving/feature ID and deactivate base; no store mutation, cursor signal or
      *   explicit repaint.

@@ -14,6 +14,7 @@
 
 #include "layers/swmm2dresultslayer.h"
 #include "render/sublayers/resultscalarsublayer.h"
+#include "render/sublayers/watersurfacesublayer.h"
 #include "render/classificationcolorsampler.h"
 #include "render/qsg2drenderstats.h"
 #include <QScopeGuard>
@@ -2452,6 +2453,12 @@ SWMM2DResultsLayer::SWMM2DResultsLayer(const QString &name, OpenSWMMVisWorkspace
         QStringLiteral("results2d.cellDepthFill"), this);
     m_smoothDepthFillSublayer = new OpenSWMM::Render::SmoothDepthFillSublayer(
         QStringLiteral("results2d.smoothDepthFill"), this);
+    // 3D globe viewer P5.7: the water surface the 3D view draws over the wet cells (static; the
+    // 2D renderers draw nothing for it). Its edits repaint, so a shown 3D view hears them.
+    m_waterSurfaceSublayer =
+        new OpenSWMM::Render::WaterSurfaceSublayer(QStringLiteral("results2d.waterSurface"), this);
+    connect(m_waterSurfaceSublayer, &OpenSWMM::Render::ISublayer::invalidated, this,
+            &SWMM2DResultsLayer::repaintRequested);
 
     // 2026-07-31 — default the depth fill to CONTOUR BANDS rather than the
     // per-vertex Gouraud smooth fill (user decision; reverses 2026-07-24,
@@ -2573,6 +2580,7 @@ QList<OpenSWMM::Render::ISublayer *> SWMM2DResultsLayer::sublayers() const
             m_meshFillSublayer,
             m_cellDepthFillSublayer,   // flat per-cell depth fill (base)
             m_smoothDepthFillSublayer, // Gouraud smooth depth fill (base)
+            m_waterSurfaceSublayer,    // 3D only (P5.7): nothing in 2D
             m_contourBandSublayer,     m_meshEdgeSublayer,       m_isolineSublayer,
             m_meshNodeSublayer,        m_velocityVectorSublayer, m_flowStreakSublayer,
         };
@@ -4249,6 +4257,39 @@ int SWMM2DResultsLayer::pickCellAt(const QPointF &scenePt) const
     return triCell_[size_t(tri)];
 }
 
+QVariantMap SWMM2DResultsLayer::identifyCell(int cell) const
+{
+    QVariantMap m;
+    if (cell < 0 || cell >= cellCount())
+        return m;
+    m.insert(QStringLiteral("Type"), QStringLiteral("Cell"));
+    m.insert(QStringLiteral("Name"), QString::number(cell));
+    m.insert(QStringLiteral("Cell"), cell);
+    double bed = 0.0;
+    int corners = 0;
+    for (int v : cells_[size_t(cell)])
+        if (v >= 0 && size_t(v) < vz_.size() && std::isfinite(vz_[size_t(v)])) {
+            bed += vz_[size_t(v)];
+            ++corners;
+        }
+    if (corners > 0)
+        bed /= corners;
+    float depth = std::numeric_limits<float>::quiet_NaN();
+    if (!(source_ && source_->readDepthAt(current_time_idx_, cell, depth)) &&
+        size_t(cell) + 1 < cellTri0_.size() &&
+        cellTri0_[size_t(cell)] < cellTri0_[size_t(cell) + 1])
+        depth = sceneTriangleDepth(cellTri0_[size_t(cell)]);
+    if (corners > 0)
+        m.insert(QStringLiteral("Bed elevation (m)"), bed);
+    if (std::isfinite(depth)) {
+        m.insert(QStringLiteral("Depth (m)"), double(depth));
+        if (corners > 0)
+            m.insert(QStringLiteral("Water level (m)"), bed + double(depth));
+    }
+    m.insert(QStringLiteral("Time index"), current_time_idx_);
+    return m;
+}
+
 int SWMM2DResultsLayer::pickDisplayTriAt_(const QPointF &scenePt) const
 {
     // Fast path: the spatial grid narrows the search to the one cell containing
@@ -5618,9 +5659,11 @@ void SWMM2DResultsLayer::onCanvasCRSChanged(const SpatialReferenceSystem *newCan
                                                         newCanvasSRS->ogrSpatialReference());
     }
 
-    const bool wasRegional = bool(published_region_);
     rebuildSceneGeometry_();
-    if (wasRegional && source_ && current_time_idx_ >= 0) {
+    // The rebuild drops the published surface: reload the shown frame (asking for it again loads
+    // nothing), or the native flow streaks wait for a step for their field (3D globe viewer
+    // P5.8c: the window's layer never got particles).
+    if (source_ && current_time_idx_ >= 0) {
         loadFrame_(current_time_idx_);
         return;
     }

@@ -5,7 +5,7 @@
  * @details   Plan section 4.5 and P2 reading R3. Every tile's image is the bundled Natural Earth
  *            world (z0-z3, resources/basemap/world_z0-3, built by scripts/build_world_basemap.py)
  *            with each visible EPSG:3857 tile layer drawn over it at its opacity, bottom layer
- *            first. The layers arrive as snapshots (setLayers), so the source never reads a live
+ *            first. P4.7 (R23): the world can be switched off; then a tile holds the layers only. The layers arrive as snapshots (setLayers), so the source never reads a live
  *            layer. Images are composed on worker threads; a deeper tile than a layer serves uses
  *            that layer's deepest ancestor, cropped.
  *
@@ -93,12 +93,22 @@ public:
         /*! \brief Stands for a drawn layer and its state in operator== (a function has no
          *  equality): the view hands out a new one when the layer's style or geometry changes. */
         quint64 renderRevision = 0;
+        /*!
+         * \brief P5.3 (R1): a drawn layer that marks the terrain mask instead of painting: what
+         *        it draws goes into the tile's TileImage::mask (its coverage as gray, times its
+         *        opacity). Where the mask is full the tile pass leaves the terrain out; owner
+         *        2026-12-09: where it is half (opacity 0.5) the terrain stays but goes back from
+         *        the eye by the drape margin (GlobeRenderer), so the cells draped on it stay over
+         *        its finer bumps.
+         */
+        bool mask = false;
 
         bool operator==(const Layer &o) const
         {
             return urlTemplate == o.urlTemplate && axisOrder == o.axisOrder &&
                    headers == o.headers && opacity == o.opacity && maxZoom == o.maxZoom &&
-                   bool(render) == bool(o.render) && renderRevision == o.renderRevision;
+                   bool(render) == bool(o.render) && renderRevision == o.renderRevision &&
+                   mask == o.mask;
         }
     };
 
@@ -121,6 +131,10 @@ public:
     void setLayers(const QList<Layer> &layers);
     /*! \brief The current snapshots. */
     [[nodiscard]] QList<Layer> layers() const;
+    /*! \brief P4.7 (R23): compose the bundled world under the layers (the default). A change
+     *  drops every composed image. */
+    void setWorldBasemap(bool on);
+    [[nodiscard]] bool worldBasemap() const { return m_world.load(); }
 
     std::shared_ptr<const TileImage> tileImage(const TileId &tile, bool request) override;
     /*! \brief The frame is drawn: its requests, in order, become the queue. */
@@ -162,11 +176,14 @@ private:
     void compose(const TileId &tile, quint64 revision, QList<Layer> layers,
                  QList<QByteArray> layerBytes);
     void store(const TileId &tile, quint64 revision, std::shared_ptr<const TileImage> image);
+    /*! \brief A new revision: every composed image, ask and queued request goes. */
+    void dropImages();
     QString urlFor(const Layer &layer, const TileId &tile);
 
     mutable QMutex m_mutex; ///< Guards everything below that the render thread reads.
     QList<Layer> m_layers;
     std::atomic<quint64> m_revision{1};
+    std::atomic<bool> m_world{true}; ///< R23: the bundled world under the layers.
     struct Entry {
         std::shared_ptr<const TileImage> image;
         qint64 bytes = 0;

@@ -160,7 +160,7 @@ public:
         SWMMImageryLayer = 6,            /*!< Background imagery (WMS/WMTS). */
         SWMMTabularDataLayer = 7,        /*!< Attribute-only tabular data. */
         SWMMTabularyTimeSeriesLayer = 8, /*!< Legacy spelling, retained for source compatibility. */
-        SWMMTimeSeriesLayer = 8,        /*!< Native persistent observation collection. */
+        SWMMTimeSeriesLayer = 8,         /*!< Native persistent observation collection. */
         SWMMSubProjectLayer = 9,         /*!< Collection of layers for one SWMM sub-project. */
         SWMMWMSLayer = 10,               /*!< OGC WMS service. */
         SWMMWMTSLayer = 11,              /*!< OGC WMTS service. */
@@ -169,6 +169,8 @@ public:
         SWMMAnnotationLayer = 14, /*!< User-placed text annotations (styled labels). */
         SWMMFeatureLayer = 15,    /*!< Editable, GeoPackage-backed user-drawn features
                                          *   (MESH_DIALOG_TABS_AND_FEATURE_LAYERS_PLAN §3). */
+        SWMMParticleTraceLayer = 16, /*!< Particle tracer release over saved 2D results, read from
+                                      *   a `.ptrace-<n>.h5` sidecar beside the results. */
     };
 
     // ----- Constructors ----------------------------------------------------

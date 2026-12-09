@@ -10,9 +10,14 @@
 #include "scene/globesceneitem.h"
 
 #include "scene/basemaptilesource.h"
+#include "scene/extrusionpass.h"
+#include "scene/meshpass.h"
 #include "scene/networkpass.h"
+#include "scene/surchargepass.h"
 #include "scene/scenecameramodel.h"
 #include "scene/terraintilesource.h"
+#include "scene/meshoverlaypass.h"
+#include "scene/waterpass.h"
 
 #include <QLoggingCategory>
 #include <QQuickWindow>
@@ -47,9 +52,29 @@ class GlobeItemRenderer : public QQuickRhiItemRenderer
 public:
     GlobeItemRenderer()
     {
+        // P5.3: the mesh before the network, so the network's layer composites over its cells.
+        auto mesh = std::make_unique<MeshPass>();
+        m_mesh = mesh.get();
+        m_renderer.addPass(std::move(mesh));
+        // P5.7d: the water over the cells, under the network.
+        auto water = std::make_unique<WaterPass>();
+        m_water = water.get();
+        m_renderer.addPass(std::move(water));
+        // P5.8: what lies on the mesh, over the water, under the network.
+        auto overlay = std::make_unique<MeshOverlayPass>();
+        m_overlay = overlay.get();
+        m_renderer.addPass(std::move(overlay));
+        // Owner 2026-12-09: the subcatchments' prisms on the terrain, under the network.
+        auto extrusion = std::make_unique<ExtrusionPass>();
+        m_extrusion = extrusion.get();
+        m_renderer.addPass(std::move(extrusion));
         auto pass = std::make_unique<NetworkPass>();
         m_network = pass.get();
         m_renderer.addPass(std::move(pass));
+        // R40: the surcharge cones stand on the network's nodes, over everything.
+        auto surcharge = std::make_unique<SurchargePass>();
+        m_surcharge = surcharge.get();
+        m_renderer.addPass(std::move(surcharge));
     }
 
     void initialize(QRhiCommandBuffer *) override
@@ -78,6 +103,24 @@ public:
         m_renderer.setHeightProvider(item->m_heightSource.data());
         m_network->setNetwork(item->m_network);
         m_network->setSelection(item->m_selection);
+        m_network->setResultColors(item->m_resultColors);
+        m_network->setFullness(item->m_fullness);
+        m_extrusion->setGeometry(item->m_extrusion);
+        m_extrusion->setValues(item->m_extrusionValues);
+        m_surcharge->setSurcharge(item->m_surcharge);
+        m_mesh->setMesh(item->m_mesh);
+        m_mesh->setColors(item->m_meshColors);
+        // P5.5: the edges the snapshot's topmost edge row draws; none without colors.
+        m_mesh->setEdgeStyle(item->m_meshColors ? item->m_meshColors->edgeWidth : 0.0,
+                             item->m_meshColors ? item->m_meshColors->edgeColor : QColor());
+        m_mesh->setSelection(item->m_meshSelection);
+        m_water->setWater(item->m_water);
+        m_water->setLevels(item->m_waterLevels);
+        m_water->setLook(item->m_waterLook);
+        m_water->setTime(item->m_waterTime);
+        m_overlay->setVertices(item->m_meshVertices);
+        m_overlay->setArrows(item->m_meshArrows);
+        m_overlay->setStreaks(item->m_meshStreaks);
         m_valid = false;
         const SceneCameraModel *camera = item->m_camera.data();
         if (!camera || !camera->frame())
@@ -96,6 +139,12 @@ public:
         m_input.hillshade = item->m_display.hillshade;
         m_input.elevationTint = item->m_display.elevationTint;
         m_input.opacity = item->m_display.opacity;
+        m_input.worldBasemap = item->m_display.worldBasemap;
+        m_input.surfaceColor = item->m_display.surfaceColor;
+        m_input.sunAzimuth = item->m_lighting.sunAzimuth;
+        m_input.sunAltitude = item->m_lighting.sunAltitude;
+        m_input.shadingStrength = item->m_lighting.shadingStrength;
+        m_input.sunBrightness = item->m_lighting.brightness;
         m_valid = true;
     }
 
@@ -157,7 +206,12 @@ private:
     std::unique_ptr<QRhiTextureRenderTarget> m_target;
     std::unique_ptr<QRhiRenderPassDescriptor> m_descriptor;
     GlobeRenderer m_renderer;
+    MeshPass *m_mesh = nullptr;           ///< Owned by m_renderer (P5.3).
+    WaterPass *m_water = nullptr;         ///< Owned by m_renderer (P5.7d).
+    MeshOverlayPass *m_overlay = nullptr; ///< Owned by m_renderer (P5.8).
+    ExtrusionPass *m_extrusion = nullptr; ///< Owned by m_renderer (owner 2026-12-09).
     NetworkPass *m_network = nullptr; ///< Owned by m_renderer.
+    SurchargePass *m_surcharge = nullptr; ///< R40, owned by m_renderer.
     GlobeRenderer::FrameInput m_input;
     bool m_valid = false;
     bool m_rendered = false;
@@ -214,6 +268,14 @@ void GlobeSceneItem::setDisplay(const TerrainDisplayModel::Display &display, dou
     update();
 }
 
+void GlobeSceneItem::setLighting(const Lighting &lighting)
+{
+    if (lighting == m_lighting)
+        return;
+    m_lighting = lighting;
+    update();
+}
+
 void GlobeSceneItem::setGridStep(double step)
 {
     if (step == m_gridStep)
@@ -235,6 +297,126 @@ void GlobeSceneItem::setSelection(std::shared_ptr<const SelectionSnapshot> selec
     if (selection == m_selection)
         return;
     m_selection = std::move(selection);
+    update();
+}
+
+void GlobeSceneItem::setResultColors(std::shared_ptr<const ResultColorsSnapshot> colors)
+{
+    if (colors == m_resultColors)
+        return;
+    m_resultColors = std::move(colors);
+    update();
+}
+
+void GlobeSceneItem::setSurcharge(std::shared_ptr<const SurchargeSnapshot> surcharge)
+{
+    if (surcharge == m_surcharge)
+        return;
+    m_surcharge = std::move(surcharge);
+    update();
+}
+
+void GlobeSceneItem::setFullness(std::shared_ptr<const PipeFullnessSnapshot> fullness)
+{
+    if (fullness == m_fullness)
+        return;
+    m_fullness = std::move(fullness);
+    update();
+}
+
+void GlobeSceneItem::setExtrusion(std::shared_ptr<const ExtrusionSnapshot> extrusion)
+{
+    if (extrusion == m_extrusion)
+        return;
+    m_extrusion = std::move(extrusion);
+    update();
+}
+
+void GlobeSceneItem::setExtrusionValues(std::shared_ptr<const ExtrusionValuesSnapshot> values)
+{
+    if (values == m_extrusionValues)
+        return;
+    m_extrusionValues = std::move(values);
+    update();
+}
+
+void GlobeSceneItem::setMesh(std::shared_ptr<const MeshSnapshot> mesh)
+{
+    if (mesh == m_mesh)
+        return;
+    m_mesh = std::move(mesh);
+    update();
+}
+
+void GlobeSceneItem::setMeshColors(std::shared_ptr<const MeshColorsSnapshot> colors)
+{
+    if (colors == m_meshColors)
+        return;
+    m_meshColors = std::move(colors);
+    update();
+}
+
+void GlobeSceneItem::setMeshSelection(std::shared_ptr<const MeshSelectionSnapshot> selection)
+{
+    if (selection == m_meshSelection)
+        return;
+    m_meshSelection = std::move(selection);
+    update();
+}
+
+void GlobeSceneItem::setMeshVertices(std::shared_ptr<const MeshVerticesSnapshot> vertices)
+{
+    if (vertices == m_meshVertices)
+        return;
+    m_meshVertices = std::move(vertices);
+    update();
+}
+
+void GlobeSceneItem::setMeshArrows(std::shared_ptr<const MeshArrowsSnapshot> arrows)
+{
+    if (arrows == m_meshArrows)
+        return;
+    m_meshArrows = std::move(arrows);
+    update();
+}
+
+void GlobeSceneItem::setMeshStreaks(std::shared_ptr<const MeshStreaksSnapshot> streaks)
+{
+    if (streaks == m_meshStreaks)
+        return;
+    m_meshStreaks = std::move(streaks);
+    update();
+}
+
+void GlobeSceneItem::setWater(std::shared_ptr<const WaterSnapshot> water)
+{
+    if (water == m_water)
+        return;
+    m_water = std::move(water);
+    update();
+}
+
+void GlobeSceneItem::setWaterLevels(std::shared_ptr<const WaterLevelsSnapshot> levels)
+{
+    if (levels == m_waterLevels)
+        return;
+    m_waterLevels = std::move(levels);
+    update();
+}
+
+void GlobeSceneItem::setWaterLook(const WaterLook &look)
+{
+    if (look == m_waterLook)
+        return;
+    m_waterLook = look;
+    update();
+}
+
+void GlobeSceneItem::setWaterTime(double seconds)
+{
+    if (seconds == m_waterTime)
+        return;
+    m_waterTime = seconds;
     update();
 }
 

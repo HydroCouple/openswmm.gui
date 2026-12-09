@@ -12,10 +12,13 @@
 #include "map/mapextent.h"
 #include "layers/openswmmvislayer.h"
 #include "layers/gisvectorlayer.h"
+#include "layers/swmm2dresultslayer.h"
 #include "layers/swmmmodellayer.h"
 
 #include <QMouseEvent>
 #include <QPainter>
+
+#include <optional>
 
 OpenSWMMVisMapToolIdentify::OpenSWMMVisMapToolIdentify(IMapSurface *canvas, QObject *parent)
     : OpenSWMMVisMapTool(QStringLiteral("Identify"), canvas, parent)
@@ -73,6 +76,10 @@ void OpenSWMMVisMapToolIdentify::mousePressEvent(QMouseEvent *event)
     toMapCoords(event->pos().x(), event->pos().y(), m_lastX, m_lastY);
     m_hasResult = true;
 
+    // 3D globe viewer P5.4 (R8): a surface that knows what it drew under the pixel names the
+    // mesh cell there, where the map point under the pixel lies on the terrain over the bed.
+    const std::optional<MapSurfacePick> picked = m_canvas->pickFeatureAt(event->pos());
+
     QList<IdentifyResult> results;
 
     const QList<OpenSWMMVisLayer *> &layers = m_canvas->layers();
@@ -90,6 +97,15 @@ void OpenSWMMVisMapToolIdentify::mousePressEvent(QMouseEvent *event)
             result.features = vl->identifyAt(m_lastX, m_lastY, m_canvas->canvasSRS(), m_tolerance);
         } else if (auto *ml = qobject_cast<SWMMModelLayer *>(layer)) {
             QVariantMap feat = ml->identifyAt(m_lastX, m_lastY, m_tolerance);
+            if (!feat.isEmpty())
+                result.features.append(feat);
+        } else if (auto *results2D = qobject_cast<SWMM2DResultsLayer *>(layer)) {
+            const bool pickedHere = picked && picked->layer == results2D &&
+                                    picked->elementType == QLatin1String("Cell");
+            // The layer's scene is the canvas CRS with y down.
+            const int cell = pickedHere ? picked->name.toInt()
+                                        : results2D->pickCellAt(QPointF(m_lastX, -m_lastY));
+            const QVariantMap feat = results2D->identifyCell(cell);
             if (!feat.isEmpty())
                 result.features.append(feat);
         }

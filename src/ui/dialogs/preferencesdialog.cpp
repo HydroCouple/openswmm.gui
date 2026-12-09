@@ -40,6 +40,8 @@
 #include <QThread>
 #include <QTreeView>
 
+#include <cmath>
+
 #include <QButtonGroup>
 #include <QCheckBox>
 #include <QColorDialog>
@@ -124,6 +126,7 @@ void PreferencesDialog::buildUi()
     addCategory(tr("Simulation Defaults"), buildSimulationDefaultsPage());
     addCategory(tr("Object Defaults"), buildObjectDefaultsPage());
     addCategory(tr("Map Display"), buildMapDisplayPage());
+    addCategory(tr("3D View"), build3DViewPage());
     addCategory(tr("Measure Tool"), buildMeasureToolPage());
     addCategory(tr("Plots"), buildPlotsPage());
     addCategory(tr("Naming"), buildNamingPage());
@@ -1448,6 +1451,68 @@ QWidget *PreferencesDialog::buildMapDisplayPage()
     return page;
 }
 
+QWidget *PreferencesDialog::build3DViewPage()
+{
+    auto *page = new QWidget(this);
+    auto *outer = new QVBoxLayout(page);
+    outer->setContentsMargins(0, 0, 0, 0);
+    outer->setSpacing(12);
+
+    auto *group = new QGroupBox(tr("Editing"), page);
+    auto *f = new QFormLayout(group);
+    m_lockPlanWhileEditingBox = new QCheckBox(tr("Lock plan view while editing"), group);
+    m_lockPlanWhileEditingBox->setObjectName(QStringLiteral("lockPlanWhileEditing"));
+    m_lockPlanWhileEditingBox->setToolTip(
+        tr("When checked, choosing a tool that places or moves objects in the 3D view switches "
+           "it to a north-up plan view and locks the camera there.\n"
+           "When unchecked, the 3D view offers the lock instead and the camera stays free."));
+    f->addRow(QString(), m_lockPlanWhileEditingBox);
+
+    // 3D globe viewer P4 sub-plan R30: the sun that lights the terrain, the pipes and the manholes.
+    auto *lighting = new QGroupBox(tr("Lighting"), page);
+    auto *lf = new QFormLayout(lighting);
+    m_sunAzimuthSpin = new QDoubleSpinBox(lighting);
+    m_sunAzimuthSpin->setObjectName(QStringLiteral("sunAzimuth"));
+    m_sunAzimuthSpin->setRange(0.0, 360.0);
+    m_sunAzimuthSpin->setDecimals(0);
+    m_sunAzimuthSpin->setSingleStep(15.0);
+    m_sunAzimuthSpin->setWrapping(true);
+    m_sunAzimuthSpin->setSuffix(QStringLiteral("\u00b0"));
+    m_sunAzimuthSpin->setToolTip(tr("Where the sun is, clockwise from north: 0 north, 90 east, "
+                                    "180 south, 270 west."));
+    lf->addRow(tr("Sun azimuth"), m_sunAzimuthSpin);
+    m_sunAltitudeSpin = new QDoubleSpinBox(lighting);
+    m_sunAltitudeSpin->setObjectName(QStringLiteral("sunAltitude"));
+    m_sunAltitudeSpin->setRange(0.0, 90.0);
+    m_sunAltitudeSpin->setDecimals(0);
+    m_sunAltitudeSpin->setSingleStep(5.0);
+    m_sunAltitudeSpin->setSuffix(QStringLiteral("\u00b0"));
+    m_sunAltitudeSpin->setToolTip(tr("How high the sun is: 0 on the horizon, 90 overhead."));
+    lf->addRow(tr("Sun altitude"), m_sunAltitudeSpin);
+    m_shadingStrengthSpin = new QSpinBox(lighting);
+    m_shadingStrengthSpin->setObjectName(QStringLiteral("shadingStrength"));
+    m_shadingStrengthSpin->setRange(0, 100);
+    m_shadingStrengthSpin->setSingleStep(5);
+    m_shadingStrengthSpin->setSuffix(QStringLiteral(" %"));
+    m_shadingStrengthSpin->setToolTip(
+        tr("How much the sun shapes the relief, pipes and manholes: 0 % is flat, 100 % leaves "
+           "no ambient light."));
+    lf->addRow(tr("Shading strength"), m_shadingStrengthSpin);
+    m_sunBrightnessSpin = new QSpinBox(lighting);
+    m_sunBrightnessSpin->setObjectName(QStringLiteral("sunBrightness"));
+    m_sunBrightnessSpin->setRange(50, 150);
+    m_sunBrightnessSpin->setSingleStep(5);
+    m_sunBrightnessSpin->setSuffix(QStringLiteral(" %"));
+    m_sunBrightnessSpin->setToolTip(
+        tr("How bright the sun is on what it lights: 100 % as drawn, less darker, more brighter."));
+    lf->addRow(tr("Sun brightness"), m_sunBrightnessSpin);
+    outer->addWidget(lighting);
+
+    outer->addWidget(group);
+    outer->addStretch(1);
+    return page;
+}
+
 QWidget *PreferencesDialog::buildMeasureToolPage()
 {
     auto *page = new QWidget(this);
@@ -1923,6 +1988,11 @@ void PreferencesDialog::readFromManager()
     m_clickTolerancePxSpin->setValue(p->clickTolerancePx());
     m_dragThresholdPxSpin->setValue(p->dragThresholdPx());
     m_clearOnMissBox->setChecked(p->clearSelectionOnMiss());
+    m_lockPlanWhileEditingBox->setChecked(p->lockPlanWhileEditing());
+    m_sunAzimuthSpin->setValue(p->sunAzimuth());
+    m_sunAltitudeSpin->setValue(p->sunAltitude());
+    m_shadingStrengthSpin->setValue(int(std::lround(p->shadingStrength() * 100.0)));
+    m_sunBrightnessSpin->setValue(int(std::lround(p->sunBrightness() * 100.0)));
 
     /**
      * @brief Copy a color into pending state and update its swatch. Argument `btn`: required
@@ -2194,6 +2264,11 @@ void PreferencesDialog::writeToManager()
     p->setClickTolerancePx(m_clickTolerancePxSpin->value());
     p->setDragThresholdPx(m_dragThresholdPxSpin->value());
     p->setClearSelectionOnMiss(m_clearOnMissBox->isChecked());
+    p->setLockPlanWhileEditing(m_lockPlanWhileEditingBox->isChecked());
+    p->setSunAzimuth(m_sunAzimuthSpin->value());
+    p->setSunAltitude(m_sunAltitudeSpin->value());
+    p->setShadingStrength(m_shadingStrengthSpin->value() / 100.0);
+    p->setSunBrightness(m_sunBrightnessSpin->value() / 100.0);
 
     // Selection pens + brushes were written through SelectionRendering-
     // Prefs's Q_PROPERTY setters at edit time — nothing to flush here.
@@ -2442,6 +2517,11 @@ void PreferencesDialog::onResetToDefaults()
     m_clickTolerancePxSpin->setValue(16);
     m_dragThresholdPxSpin->setValue(8);
     m_clearOnMissBox->setChecked(true);
+    m_lockPlanWhileEditingBox->setChecked(false);
+    m_sunAzimuthSpin->setValue(315.0);
+    m_sunAltitudeSpin->setValue(45.0);
+    m_shadingStrengthSpin->setValue(65);
+    m_sunBrightnessSpin->setValue(100);
 
     // Selection pens + brushes — wipe per-class keys so the next read
     // falls back to defaultSelectionPen / defaultSelectionBrush in

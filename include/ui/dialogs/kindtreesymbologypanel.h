@@ -119,6 +119,14 @@ private:
      */
     void mountSubjectEditor(const QString &routingId);
     /**
+     * @brief 3D globe viewer R40b: replace the page with the results layer's "Surcharge (3D)" row
+     * page: the row's show and opacity, then the cone's color, base, height and rule, bound both
+     * ways to its SurchargeStyle. Results layers only; otherwise the old page stays.
+     */
+    void mountSurchargeEditor();
+    /*! 3D globe viewer (2026-12-09): the "Pipe fullness (3D)" row's page. */
+    void mountPipeFullnessEditor();
+    /**
      * @brief Read the current model/results renderer class badge without transferring ownership.
      * @param[in] cat Kind used to query the layer renderer.
      * @return S for no renderer, the recognized ID badge, or empty for an unrecognized renderer ID.

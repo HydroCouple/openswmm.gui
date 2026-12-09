@@ -1282,6 +1282,13 @@ private slots:
      * Dialog/controller owns source fallback, validation and calculations; no ownership transfer.
      */
     void onTravelTime(bool upstream);
+    /**
+     * @brief Open the project's Particle Tracer dialog for the selected 2D results layer, after
+     * wiring its controller's progress and messages to the status bar and the message log once.
+     * Refused with a log warning while a simulation runs, since it may still be writing the
+     * results file the tracer would read.
+     */
+    void onParticleTracer();
 
     /**
      * @brief Run the active model's User Flags manager and mark project dirty when it reports

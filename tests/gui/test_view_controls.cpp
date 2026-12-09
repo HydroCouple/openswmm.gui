@@ -8,6 +8,8 @@
  *              the readout at the bottom left. Checked in light, dark and high contrast, with the
  *              card fills sampled from the real widgets against the theme's tokens.
  *            - States: mode segments, lock, the disabled Terrain button (R8), the compass needle.
+ *            - R38 (owner 2026-12-08): the Sun button right of Terrain and its popover over the
+ *              Preferences' lighting.
  *            - Collapse and Visible are kept in SWMMVis::ViewControls.
  *            - Keyboard: Left and Right move along the row, Enter activates, Esc returns to the map.
  *            - Accessible names.
@@ -19,8 +21,10 @@
  * @license   GPL-3.0-or-later
  */
 
+#include "core/preferencesmanager.h"
 #include "map/mapcanvas.h"
 #include "project/openswmmvisworkspace.h"
+#include "scene/globesceneitem.h"
 #include "scene/globeview.h"
 #include "scene/scenecameramodel.h"
 #include "scene/scenenavigationcontroller.h"
@@ -29,6 +33,8 @@
 #include "ui/theme/thememanager.h"
 #include "ui/widgets/overlaychrome.h"
 #include "ui/widgets/planlockchip.h"
+#include "ui/widgets/sunpopover.h"
+#include "ui/widgets/terrainpopover.h"
 #include "ui/widgets/viewcontrolsoverlay.h"
 #include "ui/widgets/viewreadout.h"
 
@@ -42,6 +48,7 @@
 #include <QPointer>
 #include <QRegularExpression>
 #include <QSettings>
+#include <QSlider>
 #include <QTest>
 
 #include <cmath>
@@ -51,6 +58,7 @@ using openswmmvis::scene::SceneCameraModel;
 using openswmmvis::scene::SceneViewActions;
 using openswmmvis::ui::OverlayColors;
 using openswmmvis::ui::PlanLockChip;
+using openswmmvis::ui::SunPopover;
 using openswmmvis::ui::ThemeManager;
 using openswmmvis::ui::ViewControlsOverlay;
 using openswmmvis::ui::ViewControlsState;
@@ -105,14 +113,6 @@ QAbstractButton *button(ViewControlsOverlay *controls, const char *name)
     return controls->findChild<QAbstractButton *>(QLatin1String(name));
 }
 
-int segmentWidth(const QString &text, bool current)
-{
-    const QFontMetricsF metrics(
-        openswmmvis::ui::overlayFont(12.5, current ? QFont::DemiBold : QFont::Medium));
-    return int(std::ceil(metrics.horizontalAdvance(text))) +
-           2 * ViewControlsOverlay::kSegmentPadding;
-}
-
 /*! \brief The widget's own pixel at \p at (its coordinates), as painted with its children. */
 QColor pixel(QWidget *widget, const QPoint &at)
 {
@@ -147,6 +147,7 @@ private slots:
     void planLockChip();
     void collapseAndVisibleAreSaved();
     void keyboardAlongTheRow();
+    void sunPopoverPerSpec();
     void readoutByMode();
     void commandsFollowTheDocument();
 };
@@ -215,26 +216,50 @@ void TestViewControls::geometryAndFillsInEveryTheme()
     QAbstractButton *perspective = controls->modeButton(Mode::Perspective);
     QAbstractButton *ortho = controls->modeButton(Mode::Ortho);
     QAbstractButton *plan = controls->modeButton(Mode::Plan);
+    // Owner 2026-12-09: the modes are glyphs, 28 wide like the Lock button, named by their
+    // accessible text and tooltips, so the row is as narrow as its icons.
     QCOMPARE(perspective->text(), QStringLiteral("Perspective"));
     QCOMPARE(ortho->text(), QStringLiteral("Ortho"));
     QCOMPARE(plan->text(), QStringLiteral("Plan"));
+    QCOMPARE(perspective->toolTip(), QStringLiteral("Perspective view"));
+    QCOMPARE(ortho->toolTip(), QStringLiteral("Orthographic view"));
+    QCOMPARE(plan->toolTip(), QStringLiteral("Plan view: straight down, north up"));
     QCOMPARE(perspective->geometry().topLeft(), row.topLeft() + QPoint(1 + 3, 1 + 3));
-    QCOMPARE(perspective->width(), segmentWidth(QStringLiteral("Perspective"), false));
-    QCOMPARE(ortho->width(), segmentWidth(QStringLiteral("Ortho"), false));
-    QCOMPARE(plan->width(), segmentWidth(QStringLiteral("Plan"), true));
+    for (QAbstractButton *segment : {perspective, ortho, plan})
+        QCOMPARE(segment->width(), ViewControlsOverlay::kSegmentWidth);
+    QCOMPARE(row.width(), 2 + 2 * 3 + 3 * 28 + 28 + (1 + 2 * 2) + 28 + 28 + 22 + 7 * 2);
+    // The glyphs paint: the current segment draws its glyph in the text tone, the others in the
+    // hint tone, so each button has a pixel that is neither its own fill nor the row's.
+    const OverlayColors tones = OverlayColors::current();
+    for (QAbstractButton *segment : {perspective, ortho, plan}) {
+        const QImage image = segment->grab().toImage();
+        int inked = 0;
+        for (int y = 0; y < image.height(); ++y)
+            for (int x = 0; x < image.width(); ++x) {
+                const QColor c = image.pixelColor(x, y);
+                if (c.alpha() > 0 && !near(c, tones.raised, 8) && !near(c, tones.sunken, 8))
+                    ++inked;
+            }
+        QVERIFY2(inked > 20,
+                 qPrintable(segment->objectName() + QStringLiteral(" paints no glyph")));
+    }
     QAbstractButton *lock = controls->lockButton();
     QAbstractButton *terrain = controls->terrainButton();
+    QAbstractButton *sun = controls->sunButton();
     QAbstractButton *collapse = controls->collapseButton();
     QCOMPARE(lock->size(), QSize(28, 26));
     QCOMPARE(terrain->size(), QSize(28, 26));
+    QCOMPARE(sun->size(), QSize(28, 26));
     QCOMPARE(collapse->size(), QSize(22, 26));
     const QList<QAbstractButton *> items{perspective, ortho, plan, lock};
     for (int i = 1; i < items.size(); ++i)
         QCOMPARE(items[i]->x() - (items[i - 1]->geometry().right() + 1), 2);
     QCOMPARE(terrain->x() - (lock->geometry().right() + 1), 2 + 2 + 1 + 2 + 2);
-    QCOMPARE(collapse->x() - (terrain->geometry().right() + 1), 2);
+    // R38: the Sun button right of Terrain.
+    QCOMPARE(sun->x() - (terrain->geometry().right() + 1), 2);
+    QCOMPARE(collapse->x() - (sun->geometry().right() + 1), 2);
     QCOMPARE(collapse->geometry().right() + 1 + 3 + 1, row.right() + 1);
-    for (QAbstractButton *item : {perspective, ortho, plan, lock, terrain, collapse})
+    for (QAbstractButton *item : {perspective, ortho, plan, lock, terrain, sun, collapse})
         QCOMPARE(item->height(), 26);
 
     // Fills, sampled from the painted widgets: the row is sunken, the current segment raised.
@@ -257,6 +282,9 @@ void TestViewControls::geometryAndFillsInEveryTheme()
     QCOMPARE(lock->accessibleName(), QStringLiteral("Lock plan view"));
     QCOMPARE(collapse->accessibleName(), QStringLiteral("Collapse view controls"));
     QVERIFY(terrain->isEnabled()); // P3: enabled once the document's terrain display is bound
+    QCOMPARE(sun->accessibleName(), QStringLiteral("Sun and lighting"));
+    QCOMPARE(sun->toolTip(), QStringLiteral("Sun and lighting"));
+    QVERIFY(sun->isEnabled()); // the sun is the application's: always there
 }
 
 void TestViewControls::modesLockAndCompass()
@@ -272,9 +300,8 @@ void TestViewControls::modesLockAndCompass()
     QCOMPARE(camera->mode(), Mode::Perspective);
     QVERIFY(controls->modeButton(Mode::Perspective)->isChecked());
     QVERIFY(!controls->modeButton(Mode::Plan)->isChecked());
-    // The current segment is semibold, so it widens.
-    QCOMPARE(controls->modeButton(Mode::Perspective)->width(),
-             segmentWidth(QStringLiteral("Perspective"), true));
+    // A glyph segment keeps its width when it becomes current.
+    QCOMPARE(controls->modeButton(Mode::Perspective)->width(), ViewControlsOverlay::kSegmentWidth);
 
     // Orbit, then the needle points to north on screen; a click faces north.
     camera->orbitAbout(camera->target(), 40.0, 30.0);
@@ -394,10 +421,12 @@ void TestViewControls::keyboardAlongTheRow()
     QVERIFY(controls->modeButton(Mode::Perspective)->hasFocus());
     QTest::keyClick(QApplication::focusWidget(), Qt::Key_Space);
     QCOMPARE(h.globe->camera()->mode(), Mode::Perspective);
-    // Past Lock comes Terrain (enabled since P3), then Collapse.
+    // Past Lock comes Terrain (enabled since P3), then Sun (R38), then Collapse.
     for (int i = 0; i < 4; ++i)
         QTest::keyClick(QApplication::focusWidget(), Qt::Key_Right);
     QVERIFY(controls->terrainButton()->hasFocus());
+    QTest::keyClick(QApplication::focusWidget(), Qt::Key_Right);
+    QVERIFY(controls->sunButton()->hasFocus());
     QTest::keyClick(QApplication::focusWidget(), Qt::Key_Right);
     QVERIFY(controls->collapseButton()->hasFocus());
     QTest::keyClick(QApplication::focusWidget(), Qt::Key_Escape);
@@ -408,6 +437,142 @@ void TestViewControls::keyboardAlongTheRow()
     QVERIFY(controls->hasFocusInside());
     h.canvas->setFocus(Qt::OtherFocusReason);
     QVERIFY(h.globe->hasFocus());
+}
+
+void TestViewControls::sunPopoverPerSpec()
+{
+    // R38 (owner 2026-12-08: "a sun icon for configuring position of the sun, brightness, etc
+    // from a pop up panel like the terrain settings"): the Sun button opens a card like the
+    // terrain popover over the Preferences' lighting (one model, both ways): a header with Reset,
+    // then Azimuth, Altitude, Shading and Brightness sliders.
+    PreferencesManager *prefs = PreferencesManager::instance();
+    prefs->resetLighting();
+    Harness h;
+    QVERIFY(h.open());
+    ViewControlsOverlay *controls = h.globe->viewControls();
+    QAbstractButton *sun = controls->sunButton();
+    SunPopover *popover = controls->sunPopover();
+    QVERIFY(popover);
+    QVERIFY(!popover->isVisible());
+    QVERIFY(!sun->isChecked());
+    QCOMPARE(popover->accessibleName(), QStringLiteral("Sun and lighting"));
+    QTest::mouseClick(sun, Qt::LeftButton);
+    QVERIFY(popover->isVisible());
+    QVERIFY(sun->isChecked());
+
+    // The card: 252 wide, five 26-high rows 8 apart in the 12 padding, right edges aligned with
+    // the row, 8 above it.
+    const QRect row = controls->rowRect();
+    const QRect card = popover->cardRect().translated(popover->pos());
+    QCOMPARE(card.width(), 252);
+    QCOMPARE(card.height(), 2 * 12 + 5 * 26 + 4 * 8);
+    QCOMPARE(card.right(), row.right());
+    QCOMPARE(row.top() - (card.bottom() + 1), 8);
+    QCOMPARE(popover->rowRect(0).topLeft() - popover->cardRect().topLeft(), QPoint(12, 12));
+    for (int r = 1; r < SunPopover::kRows; ++r)
+        QCOMPARE(popover->rowRect(r).top() - (popover->rowRect(r - 1).bottom() + 1), 8);
+    QCOMPARE(popover->labelText(SunPopover::Header), QStringLiteral("Sun"));
+    QCOMPARE(popover->labelText(SunPopover::Azimuth), QStringLiteral("Azimuth"));
+    QCOMPARE(popover->labelText(SunPopover::Altitude), QStringLiteral("Altitude"));
+    QCOMPARE(popover->labelText(SunPopover::Shading), QStringLiteral("Shading"));
+    QCOMPARE(popover->labelText(SunPopover::Brightness), QStringLiteral("Brightness"));
+    QCOMPARE(popover->valueText(SunPopover::Azimuth), QString::fromUtf8("315°"));
+    QCOMPARE(popover->valueText(SunPopover::Altitude), QString::fromUtf8("45°"));
+    QCOMPARE(popover->valueText(SunPopover::Shading), QStringLiteral("65 %"));
+    QCOMPARE(popover->valueText(SunPopover::Brightness), QStringLiteral("100 %"));
+    // Slider rows as the terrain popover's: an 86 label, the slider, a 40 value.
+    for (int r : {int(SunPopover::Azimuth), int(SunPopover::Altitude), int(SunPopover::Shading),
+                  int(SunPopover::Brightness)}) {
+        QSlider *slider = popover->slider(r);
+        QVERIFY(slider);
+        QCOMPARE(slider->geometry().left(), popover->rowRect(r).left() + 86 + 8);
+        QCOMPARE(slider->geometry().right(), popover->rowRect(r).right() - 40 - 8);
+    }
+    QCOMPARE(popover->slider(SunPopover::Azimuth)->minimum(), 0);
+    QCOMPARE(popover->slider(SunPopover::Azimuth)->maximum(), 359);
+    QCOMPARE(popover->slider(SunPopover::Altitude)->maximum(), 90);
+    QCOMPARE(popover->slider(SunPopover::Shading)->maximum(), 100);
+    QCOMPARE(popover->slider(SunPopover::Brightness)->minimum(), 50);
+    QCOMPARE(popover->slider(SunPopover::Brightness)->maximum(), 150);
+    QVERIFY(popover->resetButton());
+    QCOMPARE(popover->resetButton()->text(), QStringLiteral("Reset"));
+    QVERIFY(popover->resetButton()->geometry().right() <= popover->rowRect(0).right());
+    {
+        const QRect corner = card.united(row).adjusted(-30, -30, 30, 30);
+        h.globe->grab(corner.intersected(h.globe->rect()))
+            .save(QStringLiteral(SWMMVIS_GLOBE_TEST_OUTPUT) + QStringLiteral("/sun_popover.png"));
+    }
+
+    // Live, both ways: the preferences move the sliders, the sliders the preferences.
+    prefs->setSunAzimuth(90.0);
+    QCOMPARE(popover->slider(SunPopover::Azimuth)->value(), 90);
+    QCOMPARE(popover->valueText(SunPopover::Azimuth), QString::fromUtf8("90°"));
+    popover->slider(SunPopover::Altitude)->setValue(20);
+    QCOMPARE(prefs->sunAltitude(), 20.0);
+    popover->slider(SunPopover::Shading)->setValue(100);
+    QCOMPARE(prefs->shadingStrength(), 1.0);
+    popover->slider(SunPopover::Brightness)->setValue(130);
+    QCOMPARE(prefs->sunBrightness(), 1.3);
+    QCOMPARE(popover->valueText(SunPopover::Brightness), QStringLiteral("130 %"));
+    QCOMPARE(h.globe->sceneItem()->lighting().brightness, 1.3);
+    // Reset: R30's sun and full brightness.
+    QTest::mouseClick(popover->resetButton(), Qt::LeftButton);
+    QCOMPARE(prefs->sunAzimuth(), 315.0);
+    QCOMPARE(prefs->sunAltitude(), 45.0);
+    QCOMPARE(prefs->shadingStrength(), 0.65);
+    QCOMPARE(prefs->sunBrightness(), 1.0);
+    QCOMPARE(popover->slider(SunPopover::Azimuth)->value(), 315);
+    QVERIFY(popover->isVisible()); // Reset keeps the card open
+
+    // Esc closes it and releases the button; a press outside closes; the button toggles; the
+    // Terrain popover and this one take turns; collapsing the row closes it.
+    QTest::keyClick(popover, Qt::Key_Escape);
+    QVERIFY(!popover->isVisible());
+    QVERIFY(!sun->isChecked());
+    QTest::mouseClick(sun, Qt::LeftButton);
+    QVERIFY(popover->isVisible());
+    QTest::mouseClick(h.globe, Qt::LeftButton, Qt::NoModifier, QPoint(20, 20));
+    QVERIFY(!popover->isVisible());
+    QVERIFY(!sun->isChecked());
+    QTest::mouseClick(sun, Qt::LeftButton);
+    QVERIFY(popover->isVisible());
+    QTest::mouseClick(sun, Qt::LeftButton);
+    QVERIFY(!popover->isVisible());
+    QTest::mouseClick(controls->terrainButton(), Qt::LeftButton);
+    QVERIFY(controls->terrainPopover()->isVisible());
+    QTest::mouseClick(sun, Qt::LeftButton);
+    QVERIFY(popover->isVisible());
+    QVERIFY(!controls->terrainPopover()->isVisible());
+    QVERIFY(!controls->terrainButton()->isChecked());
+    ViewControlsState::instance()->setCollapsed(true);
+    QVERIFY(!popover->isVisible());
+    QVERIFY(!sun->isChecked());
+
+    // Owner 2026-12-09: the menu and ribbon commands open the same popover through
+    // openSunPopover(): while collapsed it sits above the pill; expanding keeps it, above the row;
+    // with the controls hidden it still opens, at the row's place.
+    controls->openSunPopover();
+    QVERIFY(popover->isVisible());
+    QVERIFY(sun->isChecked());
+    QRect opened = popover->cardRect().translated(popover->pos());
+    QCOMPARE(opened.right(), controls->rowRect().right());
+    QCOMPARE(controls->rowRect().top() - (opened.bottom() + 1), 8);
+    QCOMPARE(controls->rowRect().height(), ViewControlsOverlay::kPillHeight);
+    ViewControlsState::instance()->setCollapsed(false);
+    QVERIFY(popover->isVisible());
+    opened = popover->cardRect().translated(popover->pos());
+    QCOMPARE(controls->rowRect().top() - (opened.bottom() + 1), 8);
+    controls->openSunPopover(); // a second command keeps it open
+    QVERIFY(popover->isVisible() && sun->isChecked());
+    QTest::keyClick(popover, Qt::Key_Escape);
+    QVERIFY(!popover->isVisible());
+    ViewControlsState::instance()->setVisible(false);
+    QVERIFY(!controls->isVisible());
+    controls->openSunPopover();
+    QVERIFY(popover->isVisible());
+    QTest::keyClick(popover, Qt::Key_Escape);
+    ViewControlsState::instance()->setVisible(true);
+    prefs->resetLighting();
 }
 
 void TestViewControls::readoutByMode()
@@ -470,12 +635,18 @@ void TestViewControls::commandsFollowTheDocument()
     QAction *renderer2D = action("actionMapRenderer2D");
     QAction *renderer3D = action("actionMapRenderer3D");
     QAction *viewControls = action("actionShowViewControls");
-    for (QAction *a :
-         {perspective, plan, lockPlan, northUp, toggle, renderer2D, renderer3D, viewControls})
+    QAction *lighting = action("actionView3DLighting");
+    for (QAction *a : {perspective, plan, lockPlan, northUp, toggle, renderer2D, renderer3D,
+                       viewControls, lighting})
         QVERIFY(a);
-    // Three modes, separator, lock, north, then the O toggle (owner, 2026-12-07).
-    QCOMPARE(actions->view3DMenu()->actions().size(), 7);
-    QCOMPARE(actions->view3DMenu()->actions().last(), toggle);
+    // Three modes, separator, lock, north, the O toggle (owner, 2026-12-07), then a separator and
+    // Sun and Lighting (owner, 2026-12-09: the sun is system-wide, so it has a menu home).
+    QCOMPARE(actions->view3DMenu()->actions().size(), 9);
+    QCOMPARE(actions->view3DMenu()->actions().at(6), toggle);
+    QCOMPARE(actions->view3DMenu()->actions().last(), lighting);
+    QCOMPARE(lighting->text(), QString::fromUtf8("&Sun and Lighting…"));
+    QCOMPARE(lighting->iconText(), QStringLiteral("Lighting")); // the ribbon face's label
+    QVERIFY(!lighting->isCheckable()); // its icon: test_icon_factory renders every catalog alias
     QCOMPARE(actions->rendererMenu()->actions().size(), 2);
     // The map carries the single-key commands, scoped to it.
     QVERIFY(h.canvas->actions().contains(lockPlan));
@@ -497,12 +668,21 @@ void TestViewControls::commandsFollowTheDocument()
     QCOMPARE(h.globe->camera()->mode(), Mode::Ortho);
     toggle->trigger();
     QCOMPARE(h.globe->camera()->mode(), Mode::Perspective);
+    // Sun and Lighting opens the view controls' sun popover and checks its button.
+    QVERIFY(lighting->isEnabled());
+    ViewControlsOverlay *controls = h.globe->viewControls();
+    QVERIFY(!controls->sunPopover()->isVisible());
+    lighting->trigger();
+    QVERIFY(controls->sunPopover()->isVisible());
+    QVERIFY(controls->sunButton()->isChecked());
+    QTest::keyClick(controls->sunPopover(), Qt::Key_Escape);
+    QVERIFY(!controls->sunPopover()->isVisible());
 
     // The 2D Canvas: the 3D commands and View Controls are disabled.
     renderer2D->trigger();
     QCOMPARE(h.window->mapRenderer(), SWMMVisProjectWindow::MapRenderer::Canvas2D);
     QVERIFY(renderer2D->isChecked());
-    for (QAction *a : {perspective, plan, lockPlan, northUp, toggle, viewControls})
+    for (QAction *a : {perspective, plan, lockPlan, northUp, toggle, viewControls, lighting})
         QVERIFY(!a->isEnabled());
     renderer3D->trigger();
     QVERIFY(perspective->isEnabled());

@@ -1,0 +1,3416 @@
+/**
+ * @file      test_scene_mesh.cpp
+ * @brief     3D globe viewer P5.1: the 2D mesh snapshot built from the results layer.
+ * @details   P5 sub-plan section 2, P5.1, on a synthetic mesh (a FakeSource over IMesh2DSource in
+ *            EPSG:32632: a 2 x 2 grid of 10 m squares split into 8 triangles plus one quad to
+ *            the east, 11 vertices, 9 cells, a 10-triangle display fan, the bed sloping up to the
+ *            east and north):
+ *            1. one chunk of 30 vertices, three per display triangle; every vertex within the
+ *               float budget of GeoFrame::canvasToWorld at its bed height; its cell and corner
+ *               packed; with a HeightField the heights are exaggerated about the base height;
+ *            2. the quad's two triangles flag the edge they share and nothing else;
+ *            3. a 30,258-cell synthetic splits into chunks of at most 65,536 vertices that
+ *               together hold every triangle once;
+ *            4. the boundary loops close: the small mesh gives one loop of 10 points along its
+ *               boundary edges, the large one a loop around the grid;
+ *            5. revisions: new on every build, the layer's geometry revision carried.
+ *            P5.5 (R2): the same cells as a 2D mesh layer (SWMM2DMeshLayer) without results: its
+ *            own geometry, its cell row's elevation classes, a flat fill, its edge row's color and
+ *            visibility; under results, a dry cell shows the mesh layer's fill.
+ *            Owner 2026-12-08 (the mesh representation would not turn off): the mesh layer's rows
+ *            alone draw it, never the results layer's own mesh row (in no tree, as in 2D); the
+ *            terrain is cut out only while they color every cell (coversTerrain); edges draw over
+ *            cells that show no color.
+ *            P5.8a: the mesh vertices (the results layer's "Mesh Vertices" row and the mesh
+ *            layer's vertex rows) as markers at the bed, in their rows' color, size, shape and
+ *            outline, culled to the view's footprint, held back while the cells are small on the
+ *            screen (2D's LOD gate at the view's scale), drawn by MeshOverlayPass.
+ *            P5.8b: the velocity row's arrows, one for one 2D's for the view's footprint and
+ *            scale, lying on the water of the cell under each (exaggerated as the water is), as
+ *            wide as 2D draws them at that scale, in the row's color and opacity, turning with the
+ *            flow at a step; none while the row, its Arrows or the layer is off; drawn by
+ *            MeshOverlayPass pointing the way the water runs.
+ * @author    Caleb Buahin <caleb.buahin@gmail.com>
+ * @copyright Copyright (c) 2026 Caleb Buahin. All rights reserved.
+ * @license   GPL-3.0-or-later
+ */
+
+#include "layers/swmm2dmeshlayer.h"
+#include "layers/swmm2dresultslayer.h"
+#include "map/spatialreferencesystem.h"
+#include "render/classificationcolorsampler.h"
+#include "render/classificationscheme.h"
+#include "render/flowparticles.h"
+#include "render/sublayers/contourbandsublayer.h"
+#include "render/sublayers/flowstreaksublayer.h"
+#include "render/sublayers/meshedgesublayer.h"
+#include "render/sublayers/meshfillsublayer.h"
+#include "render/sublayers/meshnodesublayer.h"
+#include "render/sublayers/resultvectorsublayer.h"
+#include "render/sublayers/scalarfillsublayer.h"
+#include "render/sublayers/watersurfacesublayer.h"
+#include "scene/basemaptilesource.h"
+#include "scene/drapelayers.h"
+#include "scene/geoframe.h"
+#include "scene/globerenderer.h"
+#include "scene/heightfield.h"
+#include "scene/meshoverlaypass.h"
+#include "scene/meshpass.h"
+#include "scene/meshpick.h"
+#include "scene/meshsnapshot.h"
+#include "scene/scenecameramodel.h"
+
+#include <QDateTime>
+#include <QDir>
+#include <QImage>
+#include <QOffscreenSurface>
+#include <QTest>
+#include <QTimeZone>
+
+#include <rhi/qrhi.h>
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <map>
+#include <memory>
+#include <set>
+#include <tuple>
+#include <utility>
+#include <vector>
+
+using namespace openswmmvis::scene;
+
+namespace
+{
+
+constexpr double kFloatBudget = 1.1e-3; ///< Float offsets from a 32 km cell's center, meters.
+constexpr double kX0 = 500000.0;        ///< EPSG:32632 easting of the mesh's southwest corner.
+constexpr double kY0 = 6100000.0;       ///< EPSG:32632 northing of the mesh's southwest corner.
+constexpr double kSpacing = 10.0;       ///< Vertex spacing, meters.
+constexpr double kBaseHeight = 20.0;    ///< The bed at the southwest corner, meters.
+
+/*! \brief The bed: 0.1 m/m up to the east, 0.05 m/m up to the north. */
+double bedAt(double x, double y)
+{
+    return kBaseHeight + 0.1 * (x - kX0) + 0.05 * (y - kY0);
+}
+
+/*! \brief P5.8b: a reported surface dataset of \p frames frames, as an engine's .h5 lists one. */
+openswmmvis::io::Mesh2DResultVariable surfaceVariable(const QString &dataset, const QString &label,
+                                                      const QString &units, int frames)
+{
+    openswmmvis::io::Mesh2DResultVariable v;
+    v.dataset = dataset;
+    v.domain = openswmmvis::io::Mesh2DResultVariable::Domain::Surface;
+    v.label = label;
+    v.units = units;
+    v.unitsKnown = true;
+    v.temporal = openswmmvis::io::Mesh2DResultVariable::Temporal::Reported;
+    v.frameCount = frames;
+    return v;
+}
+
+/*! \brief A mesh in EPSG:32632 meters with one dry frame; the cells as given. */
+class FakeSource : public IMesh2DSource
+{
+public:
+    FakeSource(std::vector<double> vx, std::vector<double> vy,
+               std::vector<std::array<int, 4>> cells)
+        : m_vx(std::move(vx)), m_vy(std::move(vy)), m_cells(std::move(cells))
+    {
+        m_vz.reserve(m_vx.size());
+        for (std::size_t i = 0; i < m_vx.size(); ++i)
+            m_vz.push_back(bedAt(m_vx[i], m_vy[i]));
+    }
+
+    /*! \brief The depth frames (one value per cell each); one dry frame until set. */
+    void setFrames(std::vector<std::vector<float>> frames) { m_frames = std::move(frames); }
+
+    /*! \brief P5.8b: the velocity frames, east and north (one value per cell each); with them
+     *         the source lists its depth and velocity datasets. */
+    void setVelocity(std::vector<std::vector<float>> east, std::vector<std::vector<float>> north)
+    {
+        m_east = std::move(east);
+        m_north = std::move(north);
+    }
+
+    QVector<openswmmvis::io::Mesh2DResultVariable>
+    faceVariables(QStringList *warnings = nullptr) const override
+    {
+        if (warnings)
+            warnings->clear();
+        if (m_east.empty())
+            return {};
+        const int frames = timeCount();
+        return {surfaceVariable(QStringLiteral("Mesh2_face_depth"),
+                                QStringLiteral("Surface — overland flow depth"),
+                                QStringLiteral("m"), frames),
+                surfaceVariable(QStringLiteral("Mesh2_face_vx"),
+                                QStringLiteral("Surface — cell velocity X"),
+                                QStringLiteral("m s-1"), frames),
+                surfaceVariable(QStringLiteral("Mesh2_face_vy"),
+                                QStringLiteral("Surface — cell velocity Y"),
+                                QStringLiteral("m s-1"), frames)};
+    }
+
+    bool readFaceVariableAt(const openswmmvis::io::Mesh2DResultVariable &variable, int t,
+                            std::vector<float> &values,
+                            std::vector<openswmmvis::io::Mesh2DValueStatus> &status) override
+    {
+        values.clear();
+        status.clear();
+        if (t < 0 || t >= timeCount())
+            return false;
+        if (variable.dataset == QLatin1String("Mesh2_face_depth")) {
+            if (!readDepthsAt(t, values))
+                return false;
+        } else if (variable.dataset == QLatin1String("Mesh2_face_vx") &&
+                   std::size_t(t) < m_east.size()) {
+            values = m_east[std::size_t(t)];
+        } else if (variable.dataset == QLatin1String("Mesh2_face_vy") &&
+                   std::size_t(t) < m_north.size()) {
+            values = m_north[std::size_t(t)];
+        } else {
+            return false;
+        }
+        status.assign(values.size(), openswmmvis::io::Mesh2DValueStatus::Valid);
+        return true;
+    }
+
+    int vertexCount() const override { return int(m_vx.size()); }
+    int triangleCount() const override { return int(m_cells.size()); }
+    int timeCount() const override { return std::max(1, int(m_frames.size())); }
+
+    bool readMeshGeometry(std::vector<double> &vx, std::vector<double> &vy, std::vector<double> &vz,
+                          std::vector<std::array<int, 3>> &tris) override
+    {
+        vx = m_vx;
+        vy = m_vy;
+        vz = m_vz;
+        tris.clear();
+        for (const auto &cell : m_cells)
+            tris.push_back({cell[0], cell[1], cell[2]});
+        return true;
+    }
+
+    bool readCells(std::vector<double> &vx, std::vector<double> &vy, std::vector<double> &vz,
+                   std::vector<std::array<int, 4>> &cells) override
+    {
+        vx = m_vx;
+        vy = m_vy;
+        vz = m_vz;
+        cells = m_cells;
+        return true;
+    }
+
+    openswmmvis::io::CoordinateReference coordinateReference() const override
+    {
+        openswmmvis::io::CoordinateReference ref;
+        ref.crs = QStringLiteral("EPSG:32632");
+        ref.metresPerModelUnit = 1.0;
+        ref.storedUnits = QStringLiteral("m");
+        ref.declared = true;
+        return ref;
+    }
+
+    bool readDepthsAt(int t, std::vector<float> &depths) override
+    {
+        if (t < 0 || t >= timeCount())
+            return false;
+        if (m_frames.empty())
+            depths.assign(m_cells.size(), 0.0f);
+        else
+            depths = m_frames[std::size_t(t)];
+        return true;
+    }
+
+    QDateTime simTimeAt(int t) const override
+    {
+        return QDateTime(QDate(2026, 1, 1), QTime(0, 0), QTimeZone::UTC).addSecs(qint64(t) * 300);
+    }
+
+private:
+    std::vector<double> m_vx, m_vy, m_vz;
+    std::vector<std::array<int, 4>> m_cells;
+    std::vector<std::vector<float>> m_frames;
+    std::vector<std::vector<float>> m_east, m_north;
+};
+
+/*!
+ * \brief The small mesh: vertices 0..8 the 3 x 3 grid (row by row from the southwest), 9 and 10
+ *        the quad's east corners at x = 30 m; cells 0..7 the triangles, 8 the quad
+ *        {(20,0), (30,0), (30,10), (20,10)}.
+ */
+std::unique_ptr<FakeSource> squaresPlusQuad()
+{
+    std::vector<double> vx;
+    std::vector<double> vy;
+    for (int j = 0; j <= 2; ++j)
+        for (int i = 0; i <= 2; ++i) {
+            vx.push_back(kX0 + i * kSpacing);
+            vy.push_back(kY0 + j * kSpacing);
+        }
+    vx.push_back(kX0 + 3 * kSpacing);
+    vy.push_back(kY0);
+    vx.push_back(kX0 + 3 * kSpacing);
+    vy.push_back(kY0 + kSpacing);
+    const auto vid = [](int i, int j) { return j * 3 + i; };
+    std::vector<std::array<int, 4>> cells;
+    for (int j = 0; j < 2; ++j)
+        for (int i = 0; i < 2; ++i) {
+            cells.push_back({vid(i, j), vid(i + 1, j), vid(i + 1, j + 1), -1});
+            cells.push_back({vid(i, j), vid(i + 1, j + 1), vid(i, j + 1), -1});
+        }
+    cells.push_back({vid(2, 0), 9, 10, vid(2, 1)});
+    return std::make_unique<FakeSource>(std::move(vx), std::move(vy), std::move(cells));
+}
+
+/*! \brief An n x n grid of squares, two triangles each. */
+std::unique_ptr<FakeSource> grid(int n)
+{
+    std::vector<double> vx;
+    std::vector<double> vy;
+    for (int j = 0; j <= n; ++j)
+        for (int i = 0; i <= n; ++i) {
+            vx.push_back(kX0 + i * kSpacing);
+            vy.push_back(kY0 + j * kSpacing);
+        }
+    const auto vid = [n](int i, int j) { return j * (n + 1) + i; };
+    std::vector<std::array<int, 4>> cells;
+    for (int j = 0; j < n; ++j)
+        for (int i = 0; i < n; ++i) {
+            cells.push_back({vid(i, j), vid(i + 1, j), vid(i + 1, j + 1), -1});
+            cells.push_back({vid(i, j), vid(i + 1, j + 1), vid(i, j + 1), -1});
+        }
+    return std::make_unique<FakeSource>(std::move(vx), std::move(vy), std::move(cells));
+}
+
+/*! \brief The source's cells as a 2D mesh layer's mesh, as the app reads one from an .inp. */
+mesh::MeshResult meshResultOf(IMesh2DSource &source)
+{
+    std::vector<double> vx;
+    std::vector<double> vy;
+    std::vector<double> vz;
+    std::vector<std::array<int, 4>> cells;
+    mesh::MeshResult result;
+    if (!source.readCells(vx, vy, vz, cells))
+        return result;
+    for (std::size_t i = 0; i < vx.size(); ++i) {
+        mesh::MeshVertex vertex;
+        vertex.xy = QPointF(vx[i], vy[i]);
+        vertex.z = vz[i];
+        result.vertices.append(vertex);
+    }
+    for (const auto &cell : cells) {
+        mesh::MeshTriangle triangle;
+        triangle.v0 = cell[0];
+        triangle.v1 = cell[1];
+        triangle.v2 = cell[2];
+        triangle.v3 = cell[3];
+        result.triangles.append(triangle);
+    }
+    return result;
+}
+
+/*! \brief A cell's corner-mean bed in the mesh layer's units. */
+double cellBedOf(const SWMM2DMeshLayer &layer, int cell)
+{
+    const mesh::MeshTriangle &t = layer.mesh().triangles[cell];
+    double sum = 0.0;
+    int n = 0;
+    for (int v : {t.v0, t.v1, t.v2, t.v3})
+        if (v >= 0) {
+            sum += layer.mesh().vertices[v].z;
+            ++n;
+        }
+    return sum / n;
+}
+
+/*! \brief Where the frame puts the layer's vertex \p v at height \p height. */
+Vec3d placed(const SWMM2DResultsLayer &layer, const GeoFrame &frame, int v, double height)
+{
+    const QPointF scene = layer.m_sceneVerts[v];
+    Vec3d world;
+    if (!frame.canvasToWorld(scene.x(), -scene.y(), height, world))
+        return Vec3d(NAN, NAN, NAN);
+    return world;
+}
+
+/*! \brief The layer's vertex nearest to the chunk vertex \p vertex, and how far, per component. */
+std::pair<int, double> nearestVertex(const SWMM2DResultsLayer &layer, const GeoFrame &frame,
+                                     const HeightField *relief, const MeshChunk &chunk,
+                                     const MeshVertex &vertex)
+{
+    const Vec3d world =
+        chunk.anchor + Vec3d(vertex.position[0], vertex.position[1], vertex.position[2]);
+    const std::vector<double> &bed = layer.vertexBedElevations();
+    int best = -1;
+    double bestError = INFINITY;
+    for (int v = 0; v < layer.m_sceneVerts.size(); ++v) {
+        const double height = relief ? relief->relief(bed[std::size_t(v)]) : bed[std::size_t(v)];
+        const Vec3d expected = placed(layer, frame, v, height);
+        const Vec3d d = expected - world;
+        const double error = std::max({std::abs(d.x), std::abs(d.y), std::abs(d.z)});
+        if (error < bestError) {
+            bestError = error;
+            best = v;
+        }
+    }
+    return {best, bestError};
+}
+
+using Edge = std::pair<int, int>;
+
+Edge edgeOf(int a, int b)
+{
+    return a < b ? Edge{a, b} : Edge{b, a};
+}
+
+/*! \brief The edges of the layer's display fan that belong to exactly one triangle. */
+std::set<Edge> boundaryEdges(const SWMM2DResultsLayer &layer)
+{
+    std::map<Edge, int> count;
+    for (const auto &tri : layer.triVertexIndices()) {
+        if (tri[0] < 0)
+            continue;
+        for (int k = 0; k < 3; ++k)
+            ++count[edgeOf(tri[k], tri[(k + 1) % 3])];
+    }
+    std::set<Edge> out;
+    for (const auto &[edge, n] : count)
+        if (n == 1)
+            out.insert(edge);
+    return out;
+}
+
+// ---- P5.2: offscreen drawing (test_scene_network.cpp's device and draw) ----------------------
+
+QString outputDir()
+{
+    const QString dir = QStringLiteral(SCENE_TEST_OUTPUT "/mesh");
+    QDir().mkpath(dir);
+    return dir;
+}
+
+struct Device {
+    std::unique_ptr<QOffscreenSurface> surface;
+    std::unique_ptr<QRhi> rhi; // Last, so it goes first.
+};
+
+/*! \brief Metal on macOS, else GL with texture arrays. */
+Device openDevice()
+{
+    Device device;
+#if defined(Q_OS_MACOS)
+    QRhiMetalInitParams metal;
+    device.rhi.reset(QRhi::create(QRhi::Metal, &metal));
+#endif
+    if (!device.rhi) {
+        QSurfaceFormat format = QSurfaceFormat::defaultFormat();
+        format.setVersion(3, 3);
+        format.setProfile(QSurfaceFormat::CoreProfile);
+        device.surface.reset(QRhiGles2InitParams::newFallbackSurface(format));
+        QRhiGles2InitParams gles;
+        gles.format = format;
+        gles.fallbackSurface = device.surface.get();
+        device.rhi.reset(QRhi::create(QRhi::OpenGLES2, &gles));
+    }
+    if (device.rhi && !device.rhi->isFeatureSupported(QRhi::TextureArrays))
+        device.rhi.reset();
+    return device;
+}
+
+/*! \brief One render target kept across draws, so a pass's uploads can be watched frame by frame. */
+struct Offscreen {
+    QRhi &rhi;
+    std::unique_ptr<QRhiTexture> color;
+    std::unique_ptr<QRhiTexture> depth;
+    std::unique_ptr<QRhiRenderBuffer> depthBuffer;
+    std::unique_ptr<QRhiTextureRenderTarget> target;
+    std::unique_ptr<QRhiRenderPassDescriptor> pass;
+    bool ok = false;
+
+    Offscreen(QRhi &device, const QSize &size) : rhi(device)
+    {
+        color.reset(rhi.newTexture(QRhiTexture::RGBA8, size, 1,
+                                   QRhiTexture::RenderTarget | QRhiTexture::UsedAsTransferSource));
+        if (!color->create())
+            return;
+        QRhiTextureRenderTargetDescription description{QRhiColorAttachment(color.get())};
+        depth.reset(rhi.newTexture(QRhiTexture::D32F, size, 1, QRhiTexture::RenderTarget));
+        if (rhi.isTextureFormatSupported(QRhiTexture::D32F) && depth->create()) {
+            description.setDepthTexture(depth.get());
+        } else {
+            depthBuffer.reset(rhi.newRenderBuffer(QRhiRenderBuffer::DepthStencil, size, 1));
+            if (!depthBuffer->create())
+                return;
+            description.setDepthStencilBuffer(depthBuffer.get());
+        }
+        target.reset(rhi.newTextureRenderTarget(description));
+        pass.reset(target->newCompatibleRenderPassDescriptor());
+        target->setRenderPassDescriptor(pass.get());
+        ok = target->create();
+    }
+
+    /*! \brief One frame; the image as it stands after it. */
+    QImage drawOnce(GlobeRenderer &renderer, const GlobeRenderer::FrameInput &input)
+    {
+        QRhiCommandBuffer *commands = nullptr;
+        if (rhi.beginOffscreenFrame(&commands) != QRhi::FrameOpSuccess)
+            return {};
+        if (!renderer.render(&rhi, commands, target.get(), input)) {
+            rhi.endOffscreenFrame();
+            return {};
+        }
+        QRhiReadbackResult readback;
+        QRhiResourceUpdateBatch *batch = rhi.nextResourceUpdateBatch();
+        batch->readBackTexture(QRhiReadbackDescription(color.get()), &readback);
+        commands->resourceUpdate(batch);
+        rhi.endOffscreenFrame();
+        QImage image =
+            QImage(reinterpret_cast<const uchar *>(readback.data.constData()),
+                   readback.pixelSize.width(), readback.pixelSize.height(), QImage::Format_RGBA8888)
+                .copy();
+        if (rhi.isYUpInFramebuffer())
+            image = image.flipped(Qt::Vertical);
+        return image;
+    }
+
+    /*! \brief Frames until no upload is pending. */
+    QImage draw(GlobeRenderer &renderer, const GlobeRenderer::FrameInput &input)
+    {
+        QImage image;
+        for (int frame = 0; frame < 200; ++frame) {
+            image = drawOnce(renderer, input);
+            if (image.isNull() || !renderer.stats().pending)
+                break;
+        }
+        return image;
+    }
+};
+
+/*! \brief A terrain at one height everywhere (test_scene_network's), for the mask (P5.3). */
+class PlateauHeights : public HeightTileProvider
+{
+public:
+    explicit PlateauHeights(float height) : m_height(height)
+    {
+        m_tile = std::make_shared<HeightTile>();
+        auto &t = *m_tile;
+        t.texels.assign(size_t(HeightTile::kSize * HeightTile::kSize * HeightTile::kChannels),
+                        0.0f);
+        for (int k = 0; k < HeightTile::kSize * HeightTile::kSize; ++k) {
+            t.texels[size_t(k * HeightTile::kChannels)] = height;
+            t.texels[size_t(k * HeightTile::kChannels + 1)] = 1.0f;
+        }
+        t.minHeight = t.maxHeight = height;
+        t.anyValid = true;
+    }
+    std::shared_ptr<const HeightTile> heightTile(const TileId &, bool) override { return m_tile; }
+    int maxDataZoom() const override { return 10; }
+    double maxCachedHeight() const override { return m_height; }
+    quint64 revision() const override { return 1; }
+
+private:
+    float m_height;
+    std::shared_ptr<HeightTile> m_tile;
+};
+
+/*!
+ * \brief Owner 2026-12-08 (the mesh on the terrain): a terrain that ramps across every tile, at
+ *        a zoom deep enough (20: tiles about 22 m wide at the fixture) that the mesh's vertices
+ *        each stand on a different height.
+ */
+class RampHeights : public HeightTileProvider
+{
+public:
+    RampHeights()
+    {
+        m_tile = std::make_shared<HeightTile>();
+        auto &t = *m_tile;
+        t.texels.assign(size_t(HeightTile::kSize * HeightTile::kSize * HeightTile::kChannels),
+                        0.0f);
+        for (int j = 0; j < HeightTile::kSize; ++j)
+            for (int i = 0; i < HeightTile::kSize; ++i) {
+                const std::size_t k =
+                    std::size_t((j * HeightTile::kSize + i) * HeightTile::kChannels);
+                t.texels[k] = float(120.0 + 0.5 * i + 0.25 * j);
+                t.texels[k + 1] = 1.0f;
+            }
+        t.minHeight = 120.0f;
+        t.maxHeight = float(120.0 + 0.75 * (HeightTile::kSize - 1));
+        t.anyValid = true;
+    }
+    std::shared_ptr<const HeightTile> heightTile(const TileId &, bool) override { return m_tile; }
+    int maxDataZoom() const override { return 20; }
+    double maxCachedHeight() const override { return m_tile->maxHeight; }
+    quint64 revision() const override { return 1; }
+
+private:
+    std::shared_ptr<HeightTile> m_tile;
+};
+
+/*!
+ * \brief Owner 2026-12-09 (the draped mesh cut by the terrain): a terrain of bumps smaller than
+ *        the mesh's cells, \p amplitude meters about \p base every \p period meters each way
+ *        around (lon0, lat0), so the cells draped on it (flat between their corners) pass under
+ *        its crests.
+ */
+class BumpHeights : public HeightTileProvider
+{
+public:
+    BumpHeights(double base, double amplitude, double period, double lon0, double lat0)
+        : m_base(base), m_amplitude(amplitude), m_period(period), m_lon0(lon0), m_lat0(lat0)
+    {
+    }
+    std::shared_ptr<const HeightTile> heightTile(const TileId &id, bool) override
+    {
+        const auto key = std::tuple(id.z, id.x, id.y);
+        auto &slot = m_tiles[key];
+        if (slot)
+            return slot;
+        auto tile = std::make_shared<HeightTile>();
+        tile->texels.assign(
+            std::size_t(HeightTile::kSize * HeightTile::kSize * HeightTile::kChannels), 0.0f);
+        const TileBounds b = TilePyramid::bounds(id);
+        const auto mercator = [](double latDeg) {
+            return std::log(std::tan(M_PI / 4.0 + latDeg * M_PI / 360.0));
+        };
+        const double yNorth = mercator(b.north);
+        const double ySouth = mercator(b.south);
+        constexpr double n = HeightTile::kSize - 1;
+        const double eastMeters = 111320.0 * std::cos(m_lat0 * M_PI / 180.0);
+        for (int j = 0; j < HeightTile::kSize; ++j)
+            for (int i = 0; i < HeightTile::kSize; ++i) {
+                const double lon = b.west + (b.east - b.west) * i / n;
+                const double y = yNorth - (yNorth - ySouth) * j / n;
+                const double lat = (2.0 * std::atan(std::exp(y)) - M_PI / 2.0) * 180.0 / M_PI;
+                const double dx = (lon - m_lon0) * eastMeters;
+                const double dy = (lat - m_lat0) * 110540.0;
+                const std::size_t k =
+                    std::size_t((j * HeightTile::kSize + i) * HeightTile::kChannels);
+                tile->texels[k] =
+                    float(m_base + m_amplitude * std::sin(2.0 * M_PI * dx / m_period) *
+                                       std::sin(2.0 * M_PI * dy / m_period));
+                tile->texels[k + 1] = 1.0f;
+            }
+        tile->minHeight = float(m_base - m_amplitude);
+        tile->maxHeight = float(m_base + m_amplitude);
+        tile->anyValid = true;
+        slot = tile;
+        return tile;
+    }
+    int maxDataZoom() const override { return 21; }
+    double maxCachedHeight() const override { return m_base + m_amplitude; }
+    quint64 revision() const override { return 1; }
+
+private:
+    double m_base = 0.0;
+    double m_amplitude = 0.0;
+    double m_period = 1.0;
+    double m_lon0 = 0.0;
+    double m_lat0 = 0.0;
+    std::map<std::tuple<int, int, int>, std::shared_ptr<const HeightTile>> m_tiles;
+};
+
+/*!
+ * \brief Frames until every tile in view is drawn with its own composed image and nothing is
+ *        pending (the imagery composes on workers between frames); null when that never comes.
+ */
+QImage drawWithTiles(Offscreen &offscreen, GlobeRenderer &renderer,
+                     const GlobeRenderer::FrameInput &input)
+{
+    QImage image;
+    const bool done = QTest::qWaitFor(
+        [&] {
+            image = offscreen.drawOnce(renderer, input);
+            const GlobeRenderer::Stats &s = renderer.stats();
+            return image.isNull() ||
+                   (!s.pending && s.tilesSelected > 0 && s.tilesBare == 0 && s.tilesAncestor == 0);
+        },
+        15000);
+    return done ? image : QImage();
+}
+
+GlobeRenderer::FrameInput inputFor(const SceneCameraModel &camera)
+{
+    GlobeRenderer::FrameInput input;
+    input.view = camera.view();
+    input.globe = camera.frame()->isGlobe();
+    input.eyeAltitude = camera.eyeAltitude();
+    input.range = camera.range();
+    input.target = camera.target();
+    input.zenith = camera.frame()->upAt(input.view.eye);
+    input.devicePixelRatio = 1.0;
+    input.hillshade = false;
+    return input;
+}
+
+QColor unpack(quint32 c)
+{
+    return QColor(int(c & 0xff), int((c >> 8) & 0xff), int((c >> 16) & 0xff), int(c >> 24));
+}
+
+int colorDistance(const QColor &a, const QColor &b)
+{
+    return std::max({std::abs(a.red() - b.red()), std::abs(a.green() - b.green()),
+                     std::abs(a.blue() - b.blue())});
+}
+
+/*! \brief \p top over \p under, straight colors. */
+QColor over(const QColor &top, const QColor &under)
+{
+    const double a = top.alphaF();
+    return QColor::fromRgbF(float(top.redF() * a + under.redF() * (1.0 - a)),
+                            float(top.greenF() * a + under.greenF() * (1.0 - a)),
+                            float(top.blueF() * a + under.blueF() * (1.0 - a)));
+}
+
+/*! \brief The world position over cell \p cell's center, at its mean bed height. */
+Vec3d cellCenter(const SWMM2DResultsLayer &layer, const GeoFrame &frame, int cell)
+{
+    const auto &corners = layer.cellVertexIndices()[std::size_t(cell)];
+    const std::vector<double> &bed = layer.vertexBedElevations();
+    double x = 0.0, y = 0.0, z = 0.0;
+    int n = 0;
+    for (int v : corners) {
+        if (v < 0)
+            continue;
+        x += layer.m_sceneVerts[v].x();
+        y += -layer.m_sceneVerts[v].y();
+        z += bed[std::size_t(v)];
+        ++n;
+    }
+    Vec3d world;
+    frame.canvasToWorld(x / n, y / n, z / n, world);
+    return world;
+}
+
+/*! \brief The world position of the midpoint of the mesh edge \p a to \p b, on the bed. */
+Vec3d edgeMidpoint(const SWMM2DResultsLayer &layer, const GeoFrame &frame, int a, int b)
+{
+    const std::vector<double> &bed = layer.vertexBedElevations();
+    const QPointF p = (layer.m_sceneVerts[a] + layer.m_sceneVerts[b]) / 2.0;
+    Vec3d world;
+    frame.canvasToWorld(p.x(), -p.y(), (bed[std::size_t(a)] + bed[std::size_t(b)]) / 2.0, world);
+    return world;
+}
+
+QPoint pixelOf(const SceneCameraModel &camera, const Vec3d &world)
+{
+    const std::optional<QPointF> at = camera.pixelAt(world);
+    return at ? QPoint(int(std::floor(at->x())), int(std::floor(at->y()))) : QPoint(-1, -1);
+}
+
+/*!
+ * \brief A results layer over the small mesh with the given cell depths, its cell depth fill row
+ *        shown (classified, 4 classes over 0-2 m) and the other depth passes hidden.
+ */
+void showDepthFill(SWMM2DResultsLayer &layer, std::unique_ptr<FakeSource> source,
+                   std::vector<std::vector<float>> frames)
+{
+    source->setFrames(std::move(frames));
+    layer.setSource(std::move(source));
+    layer.setCurrentTimeIndex(0);
+    if (auto *bands = layer.contourBandSublayer())
+        bands->setVisible(false);
+    if (auto *smooth = layer.smoothDepthFillSublayer())
+        smooth->setVisible(false);
+    if (auto *meshFill = layer.meshFillSublayer())
+        meshFill->setVisible(false); // dry cells show nothing (P5.3 shows it where it wants)
+    auto *fill = layer.cellDepthFillSublayer();
+    fill->setVisible(true);
+    auto *style = fill->fillStyle();
+    style->setClassified(true);
+    style->setBandCount(4);
+    style->setUseCustomRange(true);
+    style->setRangeMin(0.0);
+    style->setRangeMax(2.0);
+}
+
+/*! \brief The color the 2D renderer's flat depth fill gives a cell of depth \p depth. */
+QColor expectedDepthColor(const SWMM2DResultsLayer &layer, double depth)
+{
+    const auto *style = layer.cellDepthFillSublayer()->fillStyle();
+    const auto [vMin, vMax] = layer.depthFillRange(style, layer.dryDepth());
+    const QVector<double> edges =
+        style->scheme().levelEdges(vMin, vMax, layer.depthClassificationSamples(style->scheme()));
+    const OpenSWMM::Render::ClassificationColorSampler palette(style->scheme(), vMin, vMax,
+                                                               std::max(1, int(edges.size()) - 1));
+    return palette.classifiedColor(depth, edges);
+}
+
+/*! \brief A plan view over the small mesh: 400 x 300 logical pixels, about 7 px per meter. */
+void lookDown(SceneCameraModel &camera, const GeoFrame &frame)
+{
+    camera.setFrame(&frame);
+    camera.setViewportSize({400, 300});
+    camera.setMode(SceneCameraModel::Mode::Plan);
+    Vec3d center;
+    frame.canvasToWorld(kX0 + 15.0, kY0 + 10.0, bedAt(kX0 + 15.0, kY0 + 10.0), center);
+    camera.lookAt(center, 45.0, 0.0, 0.0);
+}
+
+} // namespace
+
+class TestSceneMesh : public QObject
+{
+    Q_OBJECT
+
+private slots:
+    void snapshotPlacesEveryVertex();
+    void quadDiagonalIsFlagged();
+    void chunksStayUnder65536();
+    void boundaryLoopsClose();
+    void revisionsFollowTheBuilds();
+    // P5.2
+    void cellsTakeTheirClassColors();
+    void edgesSkipTheDiagonal();
+    void aStepChangesColorsOnly();
+    void selectedCellsAreOutlined();
+    void theSunShadesTheSlope();
+    void brightnessScalesTheSunlitCells();
+    // P5.3
+    void theTerrainIsMaskedUnderTheMesh();
+    void theSkirtClosesTheEdge();
+    // P5.5
+    void meshFillFollowsItsStyle();
+    void dryCellsShowTheMeshFill();
+    // Owner 2026-12-08: the mesh representation turns off
+    void edgesDrawOverCellsWithoutColor();
+    // P5.8a: mesh vertices
+    void verticesSitAtTheBed();
+    void verticesFollowTheirRows();
+    void verticesWaitForTheZoom();
+    void aVertexMarkerIsDrawn();
+    // P5.8b
+    void arrowsMatch2D();
+    void arrowsLieOnTheWater();
+    void arrowsFollowTheirRow();
+    void arrowsPointWithTheFlow();
+    void anArrowIsDrawn();
+    // Owner 2026-12-08: the mesh on the terrain (option 1)
+    void everythingSitsOnTheTerrain();
+    void thePickMeetsTheDrapedMesh();
+    void theDrapedCellsCoverTheirTerrain();
+    void arrowsStayOverTheDrapedCells();
+    // P5.8c
+    void streaksFollowTheParticles();
+    void streaksKeepTheirWindow();
+    void streaksFadeAsTheirParticles();
+    void streaksLieOnTheWaterOrTheTerrain();
+    void streaksSitOnTheDrapedTerrain();
+    void theDrapedCellsStayOverTheTerrainBetweenTheirCorners();
+    void aStreakIsDrawn();
+};
+
+void TestSceneMesh::snapshotPlacesEveryVertex()
+{
+    SpatialReferenceSystem srs(QStringLiteral("EPSG"), 32632);
+    GeoFrame frame(&srs);
+    QVERIFY(frame.isGlobe());
+    SWMM2DResultsLayer layer;
+    layer.setSource(squaresPlusQuad());
+    QCOMPARE(layer.cellCount(), 9);
+    QCOMPARE(layer.triVertexIndices().size(), std::size_t(10));
+    QCOMPARE(layer.m_sceneVerts.size(), 11);
+
+    const auto snapshot = buildMeshSnapshot(layer, frame, nullptr);
+    QVERIFY(snapshot);
+    QCOMPARE(snapshot->cellCount, 9);
+    QCOMPARE(snapshot->chunks.size(), std::size_t(1));
+    QCOMPARE(snapshot->vertexCount(), std::size_t(30));
+    const MeshChunk &chunk = snapshot->chunks.front();
+    QCOMPARE(chunk.vertices.size(), std::size_t(30));
+
+    // Three vertices per triangle, corners 0, 1, 2 in order; every one on a vertex of its cell.
+    std::map<int, int> verticesPerCell;
+    for (std::size_t i = 0; i < chunk.vertices.size(); ++i) {
+        const MeshVertex &vertex = chunk.vertices[i];
+        QCOMPARE(meshCornerOf(vertex.packed), quint32(i % 3));
+        const int cell = int(meshCellOf(vertex.packed));
+        QVERIFY2(cell >= 0 && cell < 9, qPrintable(QStringLiteral("cell %1").arg(cell)));
+        ++verticesPerCell[cell];
+        const auto [nearest, error] = nearestVertex(layer, frame, nullptr, chunk, vertex);
+        QVERIFY2(
+            error <= kFloatBudget,
+            qPrintable(
+                QStringLiteral("vertex %1: %2 m off vertex %3").arg(i).arg(error).arg(nearest)));
+        const auto &corners = layer.cellVertexIndices()[std::size_t(cell)];
+        QVERIFY2(std::find(corners.begin(), corners.end(), nearest) != corners.end(),
+                 qPrintable(QStringLiteral("vertex %1 sits on vertex %2, not one of cell %3's")
+                                .arg(i)
+                                .arg(nearest)
+                                .arg(cell)));
+    }
+    for (int cell = 0; cell < 8; ++cell)
+        QCOMPARE(verticesPerCell[cell], 3);
+    QCOMPARE(verticesPerCell[8], 6);
+
+    // The bed is not flat: the northeast vertex of the quad stands 4.5 m over the southwest corner.
+    const Vec3d southwest =
+        chunk.anchor + Vec3d(chunk.vertices[0].position[0], chunk.vertices[0].position[1],
+                             chunk.vertices[0].position[2]);
+    const GeoPoint sw = GeoFrame::geodeticFromEcef(southwest);
+    QVERIFY2(std::abs(sw.height - kBaseHeight) < 0.01,
+             qPrintable(QStringLiteral("southwest height %1").arg(sw.height)));
+
+    // Exaggeration about the base height, as the terrain and the network are drawn.
+    HeightField relief;
+    relief.setRelief(3.0, kBaseHeight);
+    const auto exaggerated = buildMeshSnapshot(layer, frame, &relief);
+    QVERIFY(exaggerated);
+    QCOMPARE(exaggerated->vertexCount(), std::size_t(30));
+    const MeshChunk &tall = exaggerated->chunks.front();
+    double highest = -INFINITY;
+    for (std::size_t i = 0; i < tall.vertices.size(); ++i) {
+        const auto [nearest, error] = nearestVertex(layer, frame, &relief, tall, tall.vertices[i]);
+        QVERIFY2(error <= kFloatBudget,
+                 qPrintable(QStringLiteral("exaggerated vertex %1: %2 m off").arg(i).arg(error)));
+        const Vec3d world =
+            tall.anchor + Vec3d(tall.vertices[i].position[0], tall.vertices[i].position[1],
+                                tall.vertices[i].position[2]);
+        highest = std::max(highest, GeoFrame::geodeticFromEcef(world).height);
+    }
+    // Vertex 10 at (30, 10): bed 20 + 3 + 0.5 = 23.5, exaggerated 20 + 3.5 * 3 = 30.5.
+    QVERIFY2(std::abs(highest - 30.5) < 0.01,
+             qPrintable(QStringLiteral("highest %1").arg(highest)));
+}
+
+void TestSceneMesh::quadDiagonalIsFlagged()
+{
+    SpatialReferenceSystem srs(QStringLiteral("EPSG"), 32632);
+    GeoFrame frame(&srs);
+    SWMM2DResultsLayer layer;
+    layer.setSource(squaresPlusQuad());
+    const auto snapshot = buildMeshSnapshot(layer, frame, nullptr);
+    QVERIFY(snapshot);
+    QCOMPARE(snapshot->chunks.size(), std::size_t(1));
+    const MeshChunk &chunk = snapshot->chunks.front();
+
+    // The diagonal: the edge the quad's two display triangles share.
+    const auto &range = layer.cellTriRange();
+    QCOMPARE(range[9] - range[8], 2);
+    const auto &fan = layer.triVertexIndices();
+    std::set<int> first(fan[std::size_t(range[8])].begin(), fan[std::size_t(range[8])].end());
+    std::vector<int> shared;
+    for (int v : fan[std::size_t(range[8]) + 1])
+        if (first.count(v))
+            shared.push_back(v);
+    QCOMPARE(shared.size(), std::size_t(2));
+    const Edge diagonal = edgeOf(shared[0], shared[1]);
+
+    int flaggedTriangles = 0;
+    for (std::size_t t = 0; t < chunk.vertices.size() / 3; ++t) {
+        std::array<int, 3> ids{};
+        std::array<quint32, 3> masks{};
+        for (int k = 0; k < 3; ++k) {
+            const MeshVertex &vertex = chunk.vertices[t * 3 + std::size_t(k)];
+            ids[std::size_t(k)] = nearestVertex(layer, frame, nullptr, chunk, vertex).first;
+            masks[std::size_t(k)] = meshDiagonalMaskOf(vertex.packed);
+        }
+        QVERIFY2(masks[0] == masks[1] && masks[1] == masks[2],
+                 qPrintable(QStringLiteral("triangle %1 masks differ").arg(t)));
+        const int cell = int(meshCellOf(chunk.vertices[t * 3].packed));
+        if (cell != 8) {
+            QCOMPARE(masks[0], 0u);
+            continue;
+        }
+        ++flaggedTriangles;
+        for (int k = 0; k < 3; ++k) {
+            const Edge opposite =
+                edgeOf(ids[std::size_t((k + 1) % 3)], ids[std::size_t((k + 2) % 3)]);
+            const bool flagged = (masks[0] >> k) & 1u;
+            QVERIFY2(flagged == (opposite == diagonal),
+                     qPrintable(QStringLiteral("triangle %1 corner %2: flag %3, diagonal %4")
+                                    .arg(t)
+                                    .arg(k)
+                                    .arg(flagged)
+                                    .arg(opposite == diagonal)));
+        }
+    }
+    QCOMPARE(flaggedTriangles, 2);
+}
+
+void TestSceneMesh::chunksStayUnder65536()
+{
+    SpatialReferenceSystem srs(QStringLiteral("EPSG"), 32632);
+    GeoFrame frame(&srs);
+    SWMM2DResultsLayer layer;
+    layer.setSource(grid(123)); // 30,258 cells, 90,774 fan vertices.
+    QCOMPARE(layer.cellCount(), 30258);
+    const auto snapshot = buildMeshSnapshot(layer, frame, nullptr);
+    QVERIFY(snapshot);
+    QCOMPARE(snapshot->cellCount, 30258);
+    QCOMPARE(snapshot->vertexCount(), std::size_t(90774));
+    QVERIFY2(snapshot->chunks.size() >= 2,
+             qPrintable(QStringLiteral("%1 chunk(s)").arg(snapshot->chunks.size())));
+    std::vector<int> trianglesOfCell(30258, 0);
+    for (const MeshChunk &chunk : snapshot->chunks) {
+        QVERIFY2(chunk.vertices.size() <= kMaxMeshChunkVertices,
+                 qPrintable(QStringLiteral("%1 vertices").arg(chunk.vertices.size())));
+        QCOMPARE(chunk.vertices.size() % 3, std::size_t(0));
+        for (std::size_t t = 0; t < chunk.vertices.size(); t += 3)
+            ++trianglesOfCell[meshCellOf(chunk.vertices[t].packed)];
+    }
+    for (int cell = 0; cell < 30258; ++cell)
+        QCOMPARE(trianglesOfCell[std::size_t(cell)], 1);
+}
+
+void TestSceneMesh::boundaryLoopsClose()
+{
+    SpatialReferenceSystem srs(QStringLiteral("EPSG"), 32632);
+    GeoFrame frame(&srs);
+    {
+        SWMM2DResultsLayer layer;
+        layer.setSource(squaresPlusQuad());
+        const auto snapshot = buildMeshSnapshot(layer, frame, nullptr);
+        QVERIFY(snapshot);
+        QCOMPARE(snapshot->boundaryLoops.size(), std::size_t(1));
+        const std::vector<Vec3d> &loop = snapshot->boundaryLoops.front();
+        QCOMPARE(loop.size(), std::size_t(10));
+        const std::set<Edge> boundary = boundaryEdges(layer);
+        QCOMPARE(boundary.size(), std::size_t(10));
+        // Each point is a mesh vertex, consecutive points (the last and the first too) span a
+        // boundary edge, and every boundary edge is walked once.
+        const std::vector<double> &bed = layer.vertexBedElevations();
+        std::set<Edge> walked;
+        std::vector<int> ids;
+        for (const Vec3d &point : loop) {
+            int best = -1;
+            double bestError = INFINITY;
+            for (int v = 0; v < layer.m_sceneVerts.size(); ++v) {
+                const Vec3d d = placed(layer, frame, v, bed[std::size_t(v)]) - point;
+                const double error = std::max({std::abs(d.x), std::abs(d.y), std::abs(d.z)});
+                if (error < bestError) {
+                    bestError = error;
+                    best = v;
+                }
+            }
+            QVERIFY2(bestError <= kFloatBudget,
+                     qPrintable(QStringLiteral("loop point %1 m off a vertex").arg(bestError)));
+            ids.push_back(best);
+        }
+        for (std::size_t i = 0; i < ids.size(); ++i) {
+            const Edge edge = edgeOf(ids[i], ids[(i + 1) % ids.size()]);
+            QVERIFY2(boundary.count(edge), qPrintable(QStringLiteral("%1-%2 is not a boundary edge")
+                                                          .arg(edge.first)
+                                                          .arg(edge.second)));
+            walked.insert(edge);
+        }
+        QCOMPARE(walked.size(), boundary.size());
+    }
+    {
+        SWMM2DResultsLayer layer;
+        layer.setSource(grid(123));
+        const auto snapshot = buildMeshSnapshot(layer, frame, nullptr);
+        QVERIFY(snapshot);
+        QCOMPARE(snapshot->boundaryLoops.size(), std::size_t(1));
+        QCOMPARE(snapshot->boundaryLoops.front().size(), std::size_t(4 * 123));
+    }
+}
+
+void TestSceneMesh::revisionsFollowTheBuilds()
+{
+    SpatialReferenceSystem srs(QStringLiteral("EPSG"), 32632);
+    GeoFrame frame(&srs);
+    SWMM2DResultsLayer layer;
+    layer.setSource(squaresPlusQuad());
+    const auto first = buildMeshSnapshot(layer, frame, nullptr);
+    const auto second = buildMeshSnapshot(layer, frame, nullptr);
+    QVERIFY(first && second);
+    QVERIFY(first->revision != second->revision);
+    QCOMPARE(first->geomRevision, layer.geomRevision());
+    QCOMPARE(second->geomRevision, layer.geomRevision());
+
+    // No geometry: no snapshot.
+    SWMM2DResultsLayer empty;
+    QVERIFY(!buildMeshSnapshot(empty, frame, nullptr));
+}
+
+void TestSceneMesh::cellsTakeTheirClassColors()
+{
+    Device device = openDevice();
+    if (!device.rhi)
+        QSKIP("No QRhi device with texture arrays");
+    SpatialReferenceSystem srs(QStringLiteral("EPSG"), 32632);
+    GeoFrame frame(&srs);
+    // Cells 0..7 wet, one class deeper each pair; the quad dry.
+    std::vector<float> depths(9, 0.0f);
+    for (int c = 0; c < 8; ++c)
+        depths[std::size_t(c)] = 0.25f * float(c + 1);
+    SWMM2DResultsLayer layer;
+    showDepthFill(layer, squaresPlusQuad(), {depths});
+
+    const auto colors = buildMeshColors(layer);
+    QVERIFY(colors);
+    QCOMPARE(colors->cellCount, 9);
+    QCOMPARE(colors->time, 0);
+    for (int c = 0; c < 8; ++c) {
+        const QColor expected = expectedDepthColor(layer, depths[std::size_t(c)]);
+        QVERIFY2(expected.alpha() > 0, "the class color is transparent");
+        // RGBA8 texels: compare at 8 bits, not QColor's 16-bit internals.
+        QVERIFY2(unpack(colors->colors[std::size_t(c)]).rgba() == expected.rgba(),
+                 qPrintable(QStringLiteral("cell %1: %2, expected %3")
+                                .arg(c)
+                                .arg(unpack(colors->colors[std::size_t(c)]).name(QColor::HexArgb))
+                                .arg(expected.name(QColor::HexArgb))));
+    }
+    QCOMPARE(colors->colors[8] >> 24, 0u); // dry: nothing drawn
+    // Cells of different classes differ.
+    QVERIFY(colorDistance(unpack(colors->colors[0]), unpack(colors->colors[7])) > 20);
+
+    SceneCameraModel camera;
+    lookDown(camera, frame);
+    const GlobeRenderer::FrameInput input = inputFor(camera);
+    Offscreen offscreen(*device.rhi, {400, 300});
+    QVERIFY(offscreen.ok);
+    GlobeRenderer plain;
+    const QImage without = offscreen.draw(plain, input);
+    QVERIFY(!without.isNull());
+    plain.release();
+
+    GlobeRenderer renderer;
+    auto ownedPass = std::make_unique<MeshPass>();
+    MeshPass *pass = ownedPass.get();
+    renderer.addPass(std::move(ownedPass));
+    const auto mesh = buildMeshSnapshot(layer, frame, nullptr);
+    QVERIFY(mesh);
+    pass->setMesh(mesh);
+    pass->setColors(colors);
+    pass->setEdgeStyle(0.0, Qt::transparent);
+    const QImage with = offscreen.draw(renderer, input);
+    QVERIFY(!with.isNull());
+    without.save(outputDir() + QStringLiteral("/colors-without.png"));
+    with.save(outputDir() + QStringLiteral("/colors-with.png"));
+    QCOMPARE(pass->stats().triangles, 10);
+    QCOMPARE(pass->stats().chunks, 2); // the cells' and the skirt's (P5.3)
+
+    // The mesh spans a good part of the view.
+    const QPoint southwest = pixelOf(camera, edgeMidpoint(layer, frame, 0, 0));
+    const QPoint northeast = pixelOf(camera, edgeMidpoint(layer, frame, 10, 10));
+    QVERIFY2(
+        (northeast - southwest).manhattanLength() > 150,
+        qPrintable(
+            QStringLiteral("mesh spans %1 px").arg((northeast - southwest).manhattanLength())));
+    for (int c = 0; c < 9; ++c) {
+        const QPoint pixel = pixelOf(camera, cellCenter(layer, frame, c));
+        QVERIFY(with.rect().contains(pixel));
+        const QColor background = without.pixelColor(pixel);
+        const QColor shown = with.pixelColor(pixel);
+        const QColor expected =
+            c < 8 ? over(expectedDepthColor(layer, depths[std::size_t(c)]), background)
+                  : background;
+        QVERIFY2(colorDistance(shown, expected) <= 8,
+                 qPrintable(QStringLiteral("cell %1 at %2,%3: %4, expected %5")
+                                .arg(c)
+                                .arg(pixel.x())
+                                .arg(pixel.y())
+                                .arg(shown.name())
+                                .arg(expected.name())));
+        if (c < 8)
+            QVERIFY2(colorDistance(shown, background) > 20, "the cell matches the ground");
+    }
+    renderer.release();
+}
+
+void TestSceneMesh::edgesSkipTheDiagonal()
+{
+    Device device = openDevice();
+    if (!device.rhi)
+        QSKIP("No QRhi device with texture arrays");
+    SpatialReferenceSystem srs(QStringLiteral("EPSG"), 32632);
+    GeoFrame frame(&srs);
+    SWMM2DResultsLayer layer;
+    showDepthFill(layer, squaresPlusQuad(), {std::vector<float>(9, 1.0f)}); // all one class
+    SceneCameraModel camera;
+    lookDown(camera, frame);
+    const GlobeRenderer::FrameInput input = inputFor(camera);
+    Offscreen offscreen(*device.rhi, {400, 300});
+    QVERIFY(offscreen.ok);
+    GlobeRenderer renderer;
+    auto ownedPass = std::make_unique<MeshPass>();
+    MeshPass *pass = ownedPass.get();
+    renderer.addPass(std::move(ownedPass));
+    pass->setMesh(buildMeshSnapshot(layer, frame, nullptr));
+    pass->setColors(buildMeshColors(layer));
+    pass->setEdgeStyle(3.0, QColor(0, 0, 0, 220));
+    const QImage image = offscreen.draw(renderer, input);
+    QVERIFY(!image.isNull());
+    image.save(outputDir() + QStringLiteral("/edges.png"));
+
+    const QColor cell = image.pixelColor(pixelOf(camera, cellCenter(layer, frame, 0)));
+    // The edge vertex 1 to vertex 4 lies between cells 0 and 3: dark.
+    const QColor edge = image.pixelColor(pixelOf(camera, edgeMidpoint(layer, frame, 1, 4)));
+    QVERIFY2(edge.lightness() + 40 < cell.lightness(),
+             qPrintable(QStringLiteral("edge %1, cell %2").arg(edge.name(), cell.name())));
+    // The quad's outer edge (vertices 9 to 10): dark; its diagonal: the cell's color.
+    const QColor outer = image.pixelColor(pixelOf(camera, edgeMidpoint(layer, frame, 9, 10)));
+    QVERIFY2(outer.lightness() + 40 < cell.lightness(),
+             qPrintable(QStringLiteral("outer edge %1, cell %2").arg(outer.name(), cell.name())));
+    const auto &range = layer.cellTriRange();
+    const auto &fan = layer.triVertexIndices();
+    std::vector<int> shared;
+    for (int v : fan[std::size_t(range[8]) + 1])
+        if (std::find(fan[std::size_t(range[8])].begin(), fan[std::size_t(range[8])].end(), v) !=
+            fan[std::size_t(range[8])].end())
+            shared.push_back(v);
+    QCOMPARE(shared.size(), std::size_t(2));
+    const QColor diagonal =
+        image.pixelColor(pixelOf(camera, edgeMidpoint(layer, frame, shared[0], shared[1])));
+    const QColor quad = image.pixelColor(pixelOf(camera, cellCenter(layer, frame, 8)));
+    QVERIFY2(colorDistance(diagonal, quad) <= 8,
+             qPrintable(QStringLiteral("diagonal %1, quad %2").arg(diagonal.name(), quad.name())));
+    QVERIFY2(colorDistance(quad, cell) <= 8, "the quad and cell 0 are one class");
+    renderer.release();
+}
+
+void TestSceneMesh::aStepChangesColorsOnly()
+{
+    Device device = openDevice();
+    if (!device.rhi)
+        QSKIP("No QRhi device with texture arrays");
+    SpatialReferenceSystem srs(QStringLiteral("EPSG"), 32632);
+    GeoFrame frame(&srs);
+    SWMM2DResultsLayer layer;
+    showDepthFill(layer, squaresPlusQuad(),
+                  {std::vector<float>(9, 0.5f), std::vector<float>(9, 1.75f)});
+    SceneCameraModel camera;
+    lookDown(camera, frame);
+    const GlobeRenderer::FrameInput input = inputFor(camera);
+    Offscreen offscreen(*device.rhi, {400, 300});
+    QVERIFY(offscreen.ok);
+    GlobeRenderer renderer;
+    auto ownedPass = std::make_unique<MeshPass>();
+    MeshPass *pass = ownedPass.get();
+    renderer.addPass(std::move(ownedPass));
+    const auto mesh = buildMeshSnapshot(layer, frame, nullptr);
+    const auto first = buildMeshColors(layer);
+    pass->setMesh(mesh);
+    pass->setColors(first);
+    pass->setEdgeStyle(0.0, Qt::transparent);
+    const QImage before = offscreen.draw(renderer, input);
+    QVERIFY(!before.isNull());
+    // Nothing changed: nothing uploaded.
+    offscreen.drawOnce(renderer, input);
+    QVERIFY(!pass->stats().uploadedGeometry);
+    QVERIFY(!pass->stats().uploadedColors);
+
+    layer.setCurrentTimeIndex(1);
+    const auto second = buildMeshColors(layer);
+    QVERIFY(second);
+    QCOMPARE(second->time, 1);
+    QVERIFY(second->revision != first->revision);
+    QVERIFY(unpack(second->colors[0]) != unpack(first->colors[0]));
+    pass->setColors(second);
+    const QImage after = offscreen.drawOnce(renderer, input);
+    QVERIFY(!after.isNull());
+    QVERIFY(pass->stats().uploadedColors);
+    QVERIFY(!pass->stats().uploadedGeometry);
+    before.save(outputDir() + QStringLiteral("/step-before.png"));
+    after.save(outputDir() + QStringLiteral("/step-after.png"));
+    const QPoint pixel = pixelOf(camera, cellCenter(layer, frame, 4));
+    QVERIFY2(colorDistance(before.pixelColor(pixel), after.pixelColor(pixel)) > 20,
+             qPrintable(QStringLiteral("before %1, after %2")
+                            .arg(before.pixelColor(pixel).name(), after.pixelColor(pixel).name())));
+    QVERIFY2(colorDistance(after.pixelColor(pixel), unpack(second->colors[4])) <= 8,
+             qPrintable(after.pixelColor(pixel).name()));
+    renderer.release();
+}
+
+void TestSceneMesh::selectedCellsAreOutlined()
+{
+    Device device = openDevice();
+    if (!device.rhi)
+        QSKIP("No QRhi device with texture arrays");
+    SpatialReferenceSystem srs(QStringLiteral("EPSG"), 32632);
+    GeoFrame frame(&srs);
+    SWMM2DResultsLayer layer;
+    showDepthFill(layer, squaresPlusQuad(), {std::vector<float>(9, 1.0f)});
+    SceneCameraModel camera;
+    lookDown(camera, frame);
+    const GlobeRenderer::FrameInput input = inputFor(camera);
+    Offscreen offscreen(*device.rhi, {400, 300});
+    QVERIFY(offscreen.ok);
+    GlobeRenderer renderer;
+    auto ownedPass = std::make_unique<MeshPass>();
+    MeshPass *pass = ownedPass.get();
+    renderer.addPass(std::move(ownedPass));
+    pass->setMesh(buildMeshSnapshot(layer, frame, nullptr));
+    const auto colors = buildMeshColors(layer);
+    pass->setColors(colors);
+    pass->setEdgeStyle(0.0, Qt::transparent);
+    const QImage plain = offscreen.draw(renderer, input);
+    QVERIFY(!plain.isNull());
+
+    layer.highlightCells({3});
+    const auto selection = buildMeshSelection(layer);
+    QVERIFY(selection);
+    QCOMPARE(selection->selectedCount, 1);
+    QCOMPARE(selection->flags[3], quint8(1));
+    pass->setSelection(selection);
+    const QImage selected = offscreen.draw(renderer, input);
+    QVERIFY(!selected.isNull());
+    QCOMPARE(pass->stats().selected, 1);
+    plain.save(outputDir() + QStringLiteral("/selection-none.png"));
+    selected.save(outputDir() + QStringLiteral("/selection-cell3.png"));
+
+    // Cell 3 {1, 5, 4}: its center wears the highlight fill, its edge to cell 0 the gold outline;
+    // cell 0 is as it was.
+    const QPoint center3 = pixelOf(camera, cellCenter(layer, frame, 3));
+    const QColor expectedFill = over(MeshPass::kSelectionFill, plain.pixelColor(center3));
+    QVERIFY2(colorDistance(selected.pixelColor(center3), expectedFill) <= 8,
+             qPrintable(QStringLiteral("center %1, expected %2")
+                            .arg(selected.pixelColor(center3).name(), expectedFill.name())));
+    const QPoint edge = pixelOf(camera, edgeMidpoint(layer, frame, 1, 4));
+    const QColor expectedEdge = over(MeshPass::kSelectionEdge, plain.pixelColor(edge));
+    QVERIFY2(colorDistance(selected.pixelColor(edge), expectedEdge) <= 24,
+             qPrintable(QStringLiteral("edge %1, expected %2")
+                            .arg(selected.pixelColor(edge).name(), expectedEdge.name())));
+    const QPoint center0 = pixelOf(camera, cellCenter(layer, frame, 0));
+    QVERIFY(colorDistance(selected.pixelColor(center0), plain.pixelColor(center0)) <= 2);
+
+    layer.clearHighlights();
+    pass->setSelection(buildMeshSelection(layer));
+    const QImage cleared = offscreen.draw(renderer, input);
+    QVERIFY(colorDistance(cleared.pixelColor(center3), plain.pixelColor(center3)) <= 2);
+    renderer.release();
+}
+
+void TestSceneMesh::theSunShadesTheSlope()
+{
+    Device device = openDevice();
+    if (!device.rhi)
+        QSKIP("No QRhi device with texture arrays");
+    SpatialReferenceSystem srs(QStringLiteral("EPSG"), 32632);
+    GeoFrame frame(&srs);
+    SWMM2DResultsLayer layer;
+    showDepthFill(layer, squaresPlusQuad(), {std::vector<float>(9, 1.0f)});
+    SceneCameraModel camera;
+    lookDown(camera, frame);
+    Offscreen offscreen(*device.rhi, {400, 300});
+    QVERIFY(offscreen.ok);
+    const QPoint pixel = pixelOf(camera, cellCenter(layer, frame, 0));
+    GlobeRenderer plain;
+    const QColor background = offscreen.draw(plain, inputFor(camera)).pixelColor(pixel);
+    plain.release();
+
+    GlobeRenderer renderer;
+    auto ownedPass = std::make_unique<MeshPass>();
+    MeshPass *pass = ownedPass.get();
+    renderer.addPass(std::move(ownedPass));
+    pass->setMesh(buildMeshSnapshot(layer, frame, nullptr));
+    pass->setColors(buildMeshColors(layer));
+    pass->setEdgeStyle(0.0, Qt::transparent);
+    const auto lightnessUnder = [&](bool hillshade, double azimuth) {
+        GlobeRenderer::FrameInput input = inputFor(camera);
+        input.hillshade = hillshade;
+        input.shadingStrength = 1.0;
+        input.sunAzimuth = azimuth;
+        input.sunAltitude = 30.0;
+        const QImage image = offscreen.draw(renderer, input);
+        image.save(outputDir() + QStringLiteral("/sun-%1-%2.png").arg(hillshade).arg(int(azimuth)));
+        return image.pixelColor(pixel);
+    };
+    const QColor unlit = lightnessUnder(false, 270.0);
+    const QColor westSun = lightnessUnder(true, 270.0);
+    const QColor eastSun = lightnessUnder(true, 90.0);
+    // Shading off: the cell shows its class color (over the ground) untouched.
+    const QColor flat = over(unpack(buildMeshColors(layer)->colors[0]), background);
+    QVERIFY2(colorDistance(unlit, flat) <= 8,
+             qPrintable(QStringLiteral("%1, expected %2").arg(unlit.name(), flat.name())));
+    // The bed rises to the east, so its faces lean west: brighter under a west sun than an east.
+    QVERIFY2(westSun.lightness() > eastSun.lightness() + 10,
+             qPrintable(QStringLiteral("west %1, east %2").arg(westSun.name(), eastSun.name())));
+    QVERIFY2(westSun.lightness() > unlit.lightness(),
+             qPrintable(QStringLiteral("west %1, unlit %2").arg(westSun.name(), unlit.name())));
+    renderer.release();
+}
+
+void TestSceneMesh::brightnessScalesTheSunlitCells()
+{
+    // R38 (owner 2026-12-08: the sun's brightness): with the hillshade on, opaque gray cells lit by
+    // the sun are 1.3 times as bright at 130 %; with it off the sun lights nothing, and the
+    // brightness changes nothing.
+    Device device = openDevice();
+    if (!device.rhi)
+        QSKIP("No QRhi device with texture arrays");
+    SpatialReferenceSystem srs(QStringLiteral("EPSG"), 32632);
+    GeoFrame frame(&srs);
+    SWMM2DResultsLayer layer;
+    layer.setSource(squaresPlusQuad());
+    auto gray = std::make_shared<MeshColorsSnapshot>();
+    gray->colors.assign(9, 0xff606060u);
+    gray->cellCount = 9;
+    gray->revision = 1;
+    SceneCameraModel camera;
+    lookDown(camera, frame);
+    Offscreen offscreen(*device.rhi, {400, 300});
+    QVERIFY(offscreen.ok);
+    const QPoint pixel = pixelOf(camera, cellCenter(layer, frame, 0));
+    GlobeRenderer renderer;
+    auto ownedPass = std::make_unique<MeshPass>();
+    MeshPass *pass = ownedPass.get();
+    renderer.addPass(std::move(ownedPass));
+    pass->setMesh(buildMeshSnapshot(layer, frame, nullptr));
+    pass->setColors(gray);
+    pass->setEdgeStyle(0.0, Qt::transparent);
+    const auto colorUnder = [&](bool hillshade, double brightness) {
+        GlobeRenderer::FrameInput input = inputFor(camera);
+        input.hillshade = hillshade;
+        input.sunAzimuth = 270.0;
+        input.sunBrightness = brightness;
+        const QImage image = offscreen.draw(renderer, input);
+        image.save(outputDir() + QStringLiteral("/brightness-%1-%2.png")
+                                     .arg(hillshade)
+                                     .arg(int(std::lround(brightness * 100.0))));
+        return image.pixelColor(pixel);
+    };
+    const QColor lit = colorUnder(true, 1.0);
+    const QColor bright = colorUnder(true, 1.3);
+    QVERIFY2(lit.green() > 60 && lit.green() < 180, qPrintable(lit.name()));
+    for (const auto channel : {&QColor::red, &QColor::green, &QColor::blue})
+        QVERIFY2(std::abs((bright.*channel)() - 1.3 * (lit.*channel)()) <= 3.0,
+                 qPrintable(QStringLiteral("at 130 % %1, lit %2").arg(bright.name(), lit.name())));
+    const QColor unlit = colorUnder(false, 1.0);
+    const QColor unlitBright = colorUnder(false, 1.3);
+    QVERIFY2(colorDistance(unlit, unpack(0xff606060u)) <= 2, qPrintable(unlit.name()));
+    QVERIFY2(colorDistance(unlitBright, unlit) <= 2,
+             qPrintable(QStringLiteral("hillshade off: %1 at 130 %, %2 at 100 %")
+                            .arg(unlitBright.name(), unlit.name())));
+    renderer.release();
+}
+
+void TestSceneMesh::theTerrainIsMaskedUnderTheMesh()
+{
+    // R1: a terrain above the bed is cut out inside the footprint, so the cells show; a dry
+    // cell shows the mesh layer's fill under the results (owner 2026-12-08: the mesh layer's,
+    // which covers every cell); outside the footprint the terrain stays.
+    Device device = openDevice();
+    if (!device.rhi)
+        QSKIP("No QRhi device with texture arrays");
+    SpatialReferenceSystem srs(QStringLiteral("EPSG"), 32632);
+    GeoFrame frame(&srs);
+    std::unique_ptr<FakeSource> source = squaresPlusQuad();
+    SWMM2DMeshLayer meshLayer(meshResultOf(*source));
+    SWMM2DResultsLayer layer;
+    std::vector<float> depths(9, 1.0f);
+    depths[8] = 0.0f; // the quad is dry
+    showDepthFill(layer, std::move(source), {depths});
+    const QColor bedColor(150, 120, 90);
+    auto *meshFill = meshLayer.meshFillSublayer()->fillStyle();
+    meshFill->setUseElevationRamp(false); // a flat bed: the row classifies it (P5.5)
+    meshFill->setFillColor(bedColor);
+    const auto colors = buildMeshColors(layer, &meshLayer);
+    QVERIFY(colors);
+    QVERIFY2(colors->coversTerrain, "the mesh fill colors every cell, yet does not cover");
+    QCOMPARE(unpack(colors->colors[8]).rgba(), bedColor.rgba());
+
+    SceneCameraModel camera;
+    lookDown(camera, frame);
+    const GlobeRenderer::FrameInput input = inputFor(camera);
+    PlateauHeights plateau(float(kBaseHeight + 30.0)); // above the whole bed (20-24 m)
+    Offscreen offscreen(*device.rhi, {400, 300});
+    QVERIFY(offscreen.ok);
+    const QPoint center0 = pixelOf(camera, cellCenter(layer, frame, 0));
+    const QPoint center8 = pixelOf(camera, cellCenter(layer, frame, 8));
+    Vec3d west;
+    QVERIFY(frame.canvasToWorld(kX0 - 8.0, kY0 + 10.0, kBaseHeight + 30.0, west));
+    const QPoint outside = pixelOf(camera, west);
+
+    // The terrain alone (no imagery, so no mask): the plateau covers the cells.
+    GlobeRenderer plain;
+    plain.setHeightProvider(&plateau);
+    const QImage ground = offscreen.draw(plain, input);
+    QVERIFY(!ground.isNull());
+    plain.release();
+    const QColor terrain = ground.pixelColor(center0);
+
+    const auto mesh = buildMeshSnapshot(layer, frame, nullptr);
+    QVERIFY(mesh);
+    const std::optional<BasemapTileSource::Layer> mask = drapeMeshMask(*mesh, frame);
+    QVERIFY(mask);
+    QVERIFY(mask->mask);
+    QCOMPARE(mask->renderRevision, mesh->revision);
+    BasemapTileSource imagery;
+    imagery.setWorldBasemap(false);
+    imagery.setLayers({*mask});
+    GlobeRenderer renderer;
+    renderer.setHeightProvider(&plateau);
+    renderer.setImageProvider(&imagery);
+    auto ownedPass = std::make_unique<MeshPass>();
+    MeshPass *pass = ownedPass.get();
+    renderer.addPass(std::move(ownedPass));
+    pass->setMesh(mesh);
+    pass->setColors(colors);
+    pass->setEdgeStyle(0.0, Qt::transparent);
+    const QImage image = drawWithTiles(offscreen, renderer, input);
+    QVERIFY(!image.isNull());
+    ground.save(outputDir() + QStringLiteral("/mask-terrain.png"));
+    image.save(outputDir() + QStringLiteral("/mask-with.png"));
+    QVERIFY(imagery.counters().composed > 0);
+
+    const QColor shown0 = image.pixelColor(center0);
+    QVERIFY2(colorDistance(shown0, unpack(colors->colors[0])) <= 8,
+             qPrintable(QStringLiteral("cell 0 shows %1, its color %2, the terrain %3")
+                            .arg(shown0.name(), unpack(colors->colors[0]).name(), terrain.name())));
+    QVERIFY2(colorDistance(shown0, terrain) > 20, "the terrain still covers cell 0");
+    const QColor shown8 = image.pixelColor(center8);
+    QVERIFY2(colorDistance(shown8, bedColor) <= 8,
+             qPrintable(QStringLiteral("the dry quad shows %1, the bed %2")
+                            .arg(shown8.name(), bedColor.name())));
+    QVERIFY2(
+        colorDistance(image.pixelColor(outside), ground.pixelColor(outside)) <= 2,
+        qPrintable(QStringLiteral("outside the footprint %1, the terrain %2")
+                       .arg(image.pixelColor(outside).name(), ground.pixelColor(outside).name())));
+    renderer.release();
+}
+
+void TestSceneMesh::theSkirtClosesTheEdge()
+{
+    // R1: the mesh stands 20 m over the ellipsoid; seen from the south at a tilt, the wall from
+    // its south edge down to the ground shows the edge's cell, not what lies under the mesh.
+    Device device = openDevice();
+    if (!device.rhi)
+        QSKIP("No QRhi device with texture arrays");
+    SpatialReferenceSystem srs(QStringLiteral("EPSG"), 32632);
+    GeoFrame frame(&srs);
+    SWMM2DResultsLayer layer;
+    showDepthFill(layer, squaresPlusQuad(), {std::vector<float>(9, 1.0f)});
+    const auto colors = buildMeshColors(layer);
+    const auto mesh = buildMeshSnapshot(layer, frame, nullptr);
+    QVERIFY(mesh);
+    QVERIFY2(!mesh->skirt.empty(), "no skirt");
+    // Vertices 0 and 1 span the south edge of cell 0, the wall's top.
+    QCOMPARE(-layer.m_sceneVerts[0].y(), kY0);
+    QCOMPARE(-layer.m_sceneVerts[1].y(), kY0);
+
+    SceneCameraModel camera;
+    camera.setFrame(&frame);
+    camera.setViewportSize({400, 300});
+    camera.setMode(SceneCameraModel::Mode::Perspective);
+    Vec3d target;
+    QVERIFY(frame.canvasToWorld(kX0 + 15.0, kY0 + 10.0, bedAt(kX0 + 15.0, kY0 + 10.0), target));
+    camera.lookAt(target, 80.0, 0.0, 60.0);
+    double eyeX = 0.0;
+    double eyeY = 0.0;
+    double eyeHeight = 0.0;
+    QVERIFY(frame.worldToCanvas(camera.view().eye, eyeX, eyeY, eyeHeight));
+    if (eyeY > kY0 + 10.0) // the heading names where the camera looks: stand to the south
+        camera.lookAt(target, 80.0, 180.0, 60.0);
+    QVERIFY(frame.worldToCanvas(camera.view().eye, eyeX, eyeY, eyeHeight));
+    QVERIFY2(eyeY < kY0, qPrintable(QStringLiteral("eye at y %1").arg(eyeY - kY0)));
+
+    const std::optional<BasemapTileSource::Layer> mask = drapeMeshMask(*mesh, frame);
+    QVERIFY(mask);
+    BasemapTileSource imagery;
+    imagery.setWorldBasemap(false);
+    imagery.setLayers({*mask});
+    GlobeRenderer renderer;
+    renderer.setImageProvider(&imagery);
+    auto ownedPass = std::make_unique<MeshPass>();
+    MeshPass *pass = ownedPass.get();
+    renderer.addPass(std::move(ownedPass));
+    pass->setMesh(mesh);
+    pass->setColors(colors);
+    pass->setEdgeStyle(0.0, Qt::transparent);
+    Offscreen offscreen(*device.rhi, {400, 300});
+    QVERIFY(offscreen.ok);
+    const QImage image = drawWithTiles(offscreen, renderer, inputFor(camera));
+    QVERIFY(!image.isNull());
+    image.save(outputDir() + QStringLiteral("/skirt.png"));
+    QCOMPARE(pass->stats().skirtTriangles, 2 * 10); // 10 boundary edges, two triangles each
+
+    // Halfway down the wall under the south edge's midpoint.
+    Vec3d wall;
+    QVERIFY(frame.canvasToWorld(kX0 + 5.0, kY0, 0.5 * bedAt(kX0 + 5.0, kY0), wall));
+    const QPoint pixel = pixelOf(camera, wall);
+    QVERIFY(image.rect().contains(pixel));
+    const QColor shown = image.pixelColor(pixel);
+    QVERIFY2(colorDistance(shown, unpack(colors->colors[0])) <= 8,
+             qPrintable(QStringLiteral("the wall shows %1, cell 0 is %2")
+                            .arg(shown.name(), unpack(colors->colors[0]).name())));
+    renderer.release();
+}
+
+void TestSceneMesh::meshFillFollowsItsStyle()
+{
+    // R2 (P5.5): without results, the mesh layer's own cells stand on its bed and take its cell
+    // row's elevation classes or flat fill; its edge row gives the edges' color, opacity and
+    // visibility; its highlighted triangles are the selection.
+    SpatialReferenceSystem srs(QStringLiteral("EPSG"), 32632);
+    GeoFrame frame(&srs);
+    std::unique_ptr<FakeSource> source = squaresPlusQuad();
+    SWMM2DMeshLayer meshLayer(meshResultOf(*source));
+    QCOMPARE(meshLayer.triangleCount(), 9);
+    SWMM2DResultsLayer reference; // the same cells through the results path, for the checks
+    reference.setSource(std::move(source));
+
+    // The geometry: the 10-triangle fan of the 9 cells, every vertex on a corner of its cell.
+    const auto snapshot = buildMeshSnapshot(meshLayer, frame, nullptr, 1.0);
+    QVERIFY2(snapshot, "no snapshot of the mesh layer");
+    QCOMPARE(snapshot->cellCount, 9);
+    QCOMPARE(snapshot->vertexCount(), std::size_t(30));
+    QCOMPARE(snapshot->geomRevision, meshLayer.geomRevision());
+    QCOMPARE(snapshot->boundaryLoops.size(), std::size_t(1));
+    QVERIFY2(!snapshot->skirt.empty(), "no skirt");
+    int quadTriangles = 0;
+    for (const MeshChunk &chunk : snapshot->chunks)
+        for (std::size_t i = 0; i < chunk.vertices.size(); ++i) {
+            const MeshVertex &vertex = chunk.vertices[i];
+            const int cell = int(meshCellOf(vertex.packed));
+            QVERIFY(cell >= 0 && cell < 9);
+            const auto [nearest, error] = nearestVertex(reference, frame, nullptr, chunk, vertex);
+            QVERIFY2(error <= kFloatBudget,
+                     qPrintable(QStringLiteral("vertex %1 of cell %2: %3 m off vertex %4")
+                                    .arg(i)
+                                    .arg(cell)
+                                    .arg(error)
+                                    .arg(nearest)));
+            const auto &corners = reference.cellVertexIndices()[std::size_t(cell)];
+            QVERIFY(std::find(corners.begin(), corners.end(), nearest) != corners.end());
+            if (i % 3 == 0 && cell == 8) {
+                ++quadTriangles;
+                const quint32 mask = meshDiagonalMaskOf(vertex.packed);
+                QVERIFY2(mask == 1u || mask == 2u || mask == 4u,
+                         qPrintable(QStringLiteral("quad triangle mask %1").arg(mask)));
+            }
+        }
+    QCOMPARE(quadTriangles, 2);
+    // Heights are the layer's elevations times the meters per mesh unit.
+    const auto expected = buildMeshSnapshot(reference, frame, nullptr);
+    QVERIFY(expected);
+    QVERIFY2(std::abs(snapshot->meanHeight - expected->meanHeight) < 1e-9,
+             qPrintable(QStringLiteral("mean height %1, the results' %2")
+                            .arg(snapshot->meanHeight)
+                            .arg(expected->meanHeight)));
+    const auto feet = buildMeshSnapshot(meshLayer, frame, nullptr, 0.3048);
+    QVERIFY(feet);
+    QVERIFY2(std::abs(feet->meanHeight - 0.3048 * snapshot->meanHeight) < 1e-9,
+             qPrintable(QStringLiteral("mean height in feet %1").arg(feet->meanHeight)));
+
+    // Elevation classes: two classes over the bed's 20 to 23.5 m, split at 21.75 m.
+    auto *cells = meshLayer.meshFillSublayer();
+    QVERIFY(cells);
+    auto *fill = cells->fillStyle();
+    QVERIFY(fill->colorsByElevation() && fill->useElevationRamp());
+    OpenSWMM::Render::ClassificationScheme scheme = fill->scheme();
+    scheme.setMode(OpenSWMM::Render::ClassificationScheme::ClassMode::Classified);
+    scheme.setClassCount(2);
+    fill->setScheme(scheme);
+    auto *edges = meshLayer.meshEdgeSublayer();
+    QVERIFY(edges);
+    edges->setVisible(true);
+    edges->setOpacity(1.0);
+    edges->edgeStyle()->setColor(QColor(255, 255, 255, 230));
+    edges->edgeStyle()->setLineWidthPx(3.0);
+    const auto classes = buildMeshColors(meshLayer);
+    QVERIFY2(classes, "no colors for the mesh layer");
+    QCOMPARE(classes->cellCount, 9);
+    const QVector<double> levels = fill->scheme().levelEdges(meshLayer.zMin(), meshLayer.zMax());
+    for (int c = 0; c < 9; ++c) {
+        const QColor expectedColor =
+            fill->scheme().colorForClassified(cellBedOf(meshLayer, c), levels);
+        QVERIFY2(unpack(classes->colors[std::size_t(c)]).rgba() == expectedColor.rgba(),
+                 qPrintable(QStringLiteral("cell %1 (bed %2): %3, expected %4")
+                                .arg(c)
+                                .arg(cellBedOf(meshLayer, c))
+                                .arg(unpack(classes->colors[std::size_t(c)]).name(QColor::HexArgb))
+                                .arg(expectedColor.name(QColor::HexArgb))));
+    }
+    QVERIFY2(colorDistance(unpack(classes->colors[0]), unpack(classes->colors[8])) > 20,
+             "the lowest and the highest cell share a class");
+    QCOMPARE(classes->edgeWidth, 3.0);
+    QCOMPARE(classes->edgeColor.rgba(), QColor(255, 255, 255, 230).rgba());
+
+    // Drawn: the cells in their classes, the edge between cells 0 and 3 in the edge color.
+    Device device = openDevice();
+    if (device.rhi) {
+        SceneCameraModel camera;
+        lookDown(camera, frame);
+        Offscreen offscreen(*device.rhi, {400, 300});
+        QVERIFY(offscreen.ok);
+        GlobeRenderer renderer;
+        auto ownedPass = std::make_unique<MeshPass>();
+        MeshPass *pass = ownedPass.get();
+        renderer.addPass(std::move(ownedPass));
+        pass->setMesh(snapshot);
+        pass->setColors(classes);
+        pass->setEdgeStyle(classes->edgeWidth, classes->edgeColor);
+        const QImage image = offscreen.draw(renderer, inputFor(camera));
+        QVERIFY(!image.isNull());
+        image.save(outputDir() + QStringLiteral("/mesh-layer.png"));
+        for (int c : {0, 8}) {
+            const QColor shown = image.pixelColor(pixelOf(camera, cellCenter(reference, frame, c)));
+            QVERIFY2(
+                colorDistance(shown, unpack(classes->colors[std::size_t(c)])) <= 8,
+                qPrintable(QStringLiteral("cell %1 shows %2, its class %3")
+                               .arg(c)
+                               .arg(shown.name(), unpack(classes->colors[std::size_t(c)]).name())));
+        }
+        const QColor cell = image.pixelColor(pixelOf(camera, cellCenter(reference, frame, 0)));
+        const QColor edge = image.pixelColor(pixelOf(camera, edgeMidpoint(reference, frame, 1, 4)));
+        QVERIFY2(edge.lightness() > cell.lightness() + 40,
+                 qPrintable(QStringLiteral("edge %1, cell %2").arg(edge.name(), cell.name())));
+        renderer.release();
+    }
+
+    // A flat fill is flat, at the row's opacity.
+    fill->setUseElevationRamp(false);
+    fill->setFillColor(QColor(200, 100, 50));
+    cells->setOpacity(0.5);
+    const auto flat = buildMeshColors(meshLayer);
+    QVERIFY(flat);
+    for (int c = 0; c < 9; ++c)
+        QVERIFY2(unpack(flat->colors[std::size_t(c)]).rgba() == QColor(200, 100, 50, 128).rgba(),
+                 qPrintable(QStringLiteral("cell %1: %2")
+                                .arg(c)
+                                .arg(unpack(flat->colors[std::size_t(c)]).name(QColor::HexArgb))));
+
+    // The edges follow the row's opacity, its stroke and its visibility.
+    edges->setOpacity(0.5);
+    QCOMPARE(buildMeshColors(meshLayer)->edgeColor.rgba(), QColor(255, 255, 255, 115).rgba());
+    edges->edgeStyle()->setDashPattern(Qt::NoPen);
+    QCOMPARE(buildMeshColors(meshLayer)->edgeWidth, 0.0);
+    edges->edgeStyle()->setDashPattern(Qt::SolidLine);
+    edges->setVisible(false);
+    QCOMPARE(buildMeshColors(meshLayer)->edgeWidth, 0.0);
+
+    // A hidden row draws nothing.
+    cells->setVisible(false);
+    const auto hidden = buildMeshColors(meshLayer);
+    QVERIFY(hidden);
+    for (int c = 0; c < 9; ++c)
+        QCOMPARE(hidden->colors[std::size_t(c)] >> 24, 0u);
+
+    // The highlighted triangles are the selection.
+    meshLayer.setHighlightedTriangles({2, 8});
+    const auto selection = buildMeshSelection(meshLayer);
+    QVERIFY(selection);
+    QCOMPARE(selection->cellCount, 9);
+    QCOMPARE(selection->selectedCount, 2);
+    QCOMPARE(selection->flags[8], quint8(1));
+    QCOMPARE(selection->flags[0], quint8(0));
+}
+
+void TestSceneMesh::dryCellsShowTheMeshFill()
+{
+    // R2 (P5.5): in 2D the mesh layer draws the terrain under the results (the results layer's
+    // own mesh row is never drawn), so a dry cell shows the mesh layer's fill and a wet cell its
+    // depth class over it; the edges are the results layer's edge row, else the mesh layer's.
+    // Owner 2026-12-08 (the mesh representation would not turn off): without a shown mesh layer
+    // of these cells a dry cell shows nothing, even with the results layer's own mesh row on (2D
+    // never draws it), and the terrain is cut out only while the mesh layer's rows color every
+    // cell.
+    std::unique_ptr<FakeSource> source = squaresPlusQuad();
+    SWMM2DMeshLayer meshLayer(meshResultOf(*source));
+    SWMM2DResultsLayer layer;
+    std::vector<float> depths(9, 1.0f);
+    depths[8] = 0.0f; // the quad is dry
+    showDepthFill(layer, std::move(source), {depths});
+    const QColor terrain(60, 140, 60);
+    auto *fill = meshLayer.meshFillSublayer()->fillStyle();
+    fill->setUseElevationRamp(false);
+    fill->setFillColor(terrain);
+
+    const auto colors = buildMeshColors(layer, &meshLayer);
+    QVERIFY(colors);
+    QVERIFY2(colors->coversTerrain, "the mesh fill colors every cell, yet does not cover");
+    QVERIFY2(unpack(colors->colors[8]).rgba() == terrain.rgba(),
+             qPrintable(QStringLiteral("the dry quad shows %1, the mesh fill %2")
+                            .arg(unpack(colors->colors[8]).name(QColor::HexArgb),
+                                 terrain.name(QColor::HexArgb))));
+    const QColor wet = over(expectedDepthColor(layer, 1.0), terrain);
+    QVERIFY2((colors->colors[0] >> 24) == 255u &&
+                 colorDistance(unpack(colors->colors[0]), wet) <= 1,
+             qPrintable(QStringLiteral("wet cell 0 shows %1, expected %2")
+                            .arg(unpack(colors->colors[0]).name(QColor::HexArgb), wet.name())));
+
+    // The edges: the results layer's row on top, else the mesh layer's.
+    auto *resultsEdges = layer.meshEdgeSublayer();
+    auto *meshEdges = meshLayer.meshEdgeSublayer();
+    QVERIFY(resultsEdges && meshEdges);
+    resultsEdges->setVisible(true);
+    resultsEdges->setOpacity(1.0);
+    resultsEdges->edgeStyle()->setLineWidthPx(2.0);
+    meshEdges->setVisible(true);
+    meshEdges->setOpacity(1.0);
+    meshEdges->edgeStyle()->setLineWidthPx(1.5);
+    QCOMPARE(buildMeshColors(layer, &meshLayer)->edgeWidth, 2.0);
+    resultsEdges->setVisible(false);
+    QCOMPARE(buildMeshColors(layer, &meshLayer)->edgeWidth, 1.5);
+
+    // The mesh layer's cell row hidden (its edges alone): the dry quad shows nothing, and
+    // nothing covers the terrain, with results or without.
+    meshLayer.meshFillSublayer()->setVisible(false);
+    const auto edgesOnly = buildMeshColors(layer, &meshLayer);
+    QVERIFY(edgesOnly);
+    QCOMPARE(edgesOnly->colors[8] >> 24, 0u);
+    QVERIFY(!edgesOnly->coversTerrain);
+    QVERIFY(!buildMeshColors(meshLayer)->coversTerrain);
+    meshLayer.meshFillSublayer()->setVisible(true);
+    QVERIFY(buildMeshColors(meshLayer)->coversTerrain);
+
+    // A hidden mesh layer: the dry quad shows nothing; a wet cell its depth class alone...
+    meshLayer.setVisible(false);
+    const auto hidden = buildMeshColors(layer, &meshLayer);
+    QVERIFY(hidden);
+    QCOMPARE(hidden->colors[8] >> 24, 0u);
+    QCOMPARE(hidden->edgeWidth, 0.0);
+    QVERIFY(!hidden->coversTerrain);
+    QVERIFY2(colorDistance(unpack(hidden->colors[0]), expectedDepthColor(layer, 1.0)) <= 1,
+             qPrintable(QStringLiteral("wet cell 0 shows %1, its depth class %2")
+                            .arg(unpack(hidden->colors[0]).name(QColor::HexArgb),
+                                 expectedDepthColor(layer, 1.0).name(QColor::HexArgb))));
+    // ...even with the results layer's own mesh row on: it is in no tree, and 2D never draws it.
+    layer.meshFillSublayer()->setVisible(true);
+    layer.meshFillSublayer()->setOpacity(1.0);
+    const auto own = buildMeshColors(layer, &meshLayer);
+    QVERIFY(own);
+    QVERIFY2((own->colors[8] >> 24) == 0u,
+             qPrintable(QStringLiteral("the dry quad shows %1 from the results' own mesh row")
+                            .arg(unpack(own->colors[8]).name(QColor::HexArgb))));
+    QVERIFY(!own->coversTerrain);
+    QVERIFY(!buildMeshColors(layer)->coversTerrain);
+
+    // A shown mesh layer of other cells is not this mesh's terrain.
+    std::unique_ptr<FakeSource> other = grid(2);
+    SWMM2DMeshLayer otherLayer(meshResultOf(*other));
+    QCOMPARE(otherLayer.triangleCount(), 8);
+    otherLayer.meshFillSublayer()->fillStyle()->setUseElevationRamp(false);
+    otherLayer.meshFillSublayer()->fillStyle()->setFillColor(terrain);
+    const auto others = buildMeshColors(layer, &otherLayer);
+    QCOMPARE(others->colors[8] >> 24, 0u);
+    QVERIFY(!others->coversTerrain);
+}
+
+void TestSceneMesh::edgesDrawOverCellsWithoutColor()
+{
+    // Owner 2026-12-08: with the mesh layer off, an edge row still draws every cell's edges, as
+    // in 2D, over dry cells that show no color; their insides show what lies under them.
+    Device device = openDevice();
+    if (!device.rhi)
+        QSKIP("No QRhi device with texture arrays");
+    SpatialReferenceSystem srs(QStringLiteral("EPSG"), 32632);
+    GeoFrame frame(&srs);
+    SWMM2DResultsLayer layer;
+    showDepthFill(layer, squaresPlusQuad(), {std::vector<float>(9, 0.0f)}); // all dry
+    const auto colors = buildMeshColors(layer);
+    QVERIFY(colors);
+    QVERIFY2(std::all_of(colors->colors.cbegin(), colors->colors.cend(),
+                         [](quint32 c) { return (c >> 24) == 0u; }),
+             "a dry cell is colored");
+    SceneCameraModel camera;
+    lookDown(camera, frame);
+    const GlobeRenderer::FrameInput input = inputFor(camera);
+    Offscreen offscreen(*device.rhi, {400, 300});
+    QVERIFY(offscreen.ok);
+    GlobeRenderer renderer;
+    auto ownedPass = std::make_unique<MeshPass>();
+    MeshPass *pass = ownedPass.get();
+    renderer.addPass(std::move(ownedPass));
+    pass->setMesh(buildMeshSnapshot(layer, frame, nullptr));
+    pass->setColors(colors);
+    pass->setEdgeStyle(0.0, Qt::transparent);
+    const QImage ground = offscreen.draw(renderer, input);
+    QVERIFY(!ground.isNull());
+    const QColor edgeColor(0, 0, 0, 220);
+    pass->setEdgeStyle(3.0, edgeColor);
+    const QImage image = offscreen.draw(renderer, input);
+    QVERIFY(!image.isNull());
+    ground.save(outputDir() + QStringLiteral("/edges-dry-none.png"));
+    image.save(outputDir() + QStringLiteral("/edges-dry.png"));
+
+    // The edge vertex 1 to vertex 4 (cells 0 and 3): the edge color over the ground.
+    const QPoint edge = pixelOf(camera, edgeMidpoint(layer, frame, 1, 4));
+    const QColor expected = over(edgeColor, ground.pixelColor(edge));
+    QVERIFY2(colorDistance(image.pixelColor(edge), expected) <= 24 &&
+                 colorDistance(image.pixelColor(edge), ground.pixelColor(edge)) > 40,
+             qPrintable(QStringLiteral("edge %1, expected %2 over the ground %3")
+                            .arg(image.pixelColor(edge).name(), expected.name(),
+                                 ground.pixelColor(edge).name())));
+    // Cell 0's inside: the ground, as without edges.
+    const QPoint center = pixelOf(camera, cellCenter(layer, frame, 0));
+    QVERIFY2(
+        colorDistance(image.pixelColor(center), ground.pixelColor(center)) <= 2,
+        qPrintable(QStringLiteral("cell 0's inside %1, the ground %2")
+                       .arg(image.pixelColor(center).name(), ground.pixelColor(center).name())));
+    renderer.release();
+}
+
+namespace
+{
+
+/*! \brief P5.8a: the results layer's vertex row, shown in a red square with a black outline. */
+OpenSWMM::Render::MeshNodeSublayer *showVertices(SWMM2DResultsLayer &layer)
+{
+    auto *row = layer.meshNodeSublayer();
+    if (!row)
+        return nullptr;
+    row->setVisible(true);
+    row->setOpacity(1.0);
+    auto *style = row->nodeStyle();
+    style->setColor(QColor(200, 30, 30));
+    style->setMarkerSizePx(9.0);
+    style->setShape(OpenSWMM::Render::MeshNodeStyle::Square);
+    style->setOutlineColor(QColor(0, 0, 0));
+    style->setOutlineWidthPx(1.5);
+    return row;
+}
+
+/*! \brief The whole small mesh, at about the plan view's 7 px per meter. */
+MeshViewSampling wholeMesh(const SWMM2DResultsLayer &layer, double pixelsPerUnit = 7.0)
+{
+    return MeshViewSampling{layer.m_sceneBBox.adjusted(-1.0, -1.0, 1.0, 1.0), pixelsPerUnit};
+}
+
+/*! \brief Every marker of \p vertices with its world position. */
+std::vector<std::pair<Vec3d, NetworkMarker>> markersOf(const MeshVerticesSnapshot &vertices)
+{
+    std::vector<std::pair<Vec3d, NetworkMarker>> out;
+    for (const MeshMarkerChunk &chunk : vertices.chunks)
+        for (const NetworkMarker &m : chunk.markers)
+            out.emplace_back(Vec3d(chunk.anchor.x + m.position[0], chunk.anchor.y + m.position[1],
+                                   chunk.anchor.z + m.position[2]),
+                             m);
+    return out;
+}
+
+} // namespace
+
+void TestSceneMesh::verticesSitAtTheBed()
+{
+    // P5.8a: one marker per vertex at its bed, as the cells stand, in the row's style.
+    SpatialReferenceSystem srs(QStringLiteral("EPSG"), 32632);
+    GeoFrame frame(&srs);
+    SWMM2DResultsLayer layer;
+    showDepthFill(layer, squaresPlusQuad(), {std::vector<float>(9, 1.0f)});
+    QVERIFY(showVertices(layer));
+    const auto vertices = buildMeshVertices(&layer, nullptr, 1.0, wholeMesh(layer), frame, nullptr);
+    QVERIFY(vertices);
+    QVERIFY(!vertices->gated);
+    QCOMPARE(vertices->count, 11);
+    const auto markers = markersOf(*vertices);
+    QCOMPARE(int(markers.size()), 11);
+    std::vector<bool> matched(11, false);
+    for (const auto &[world, marker] : markers) {
+        double best = 1e30;
+        int nearest = -1;
+        for (int v = 0; v < 11; ++v) {
+            const QPointF scene = layer.m_sceneVerts[v];
+            Vec3d expected;
+            QVERIFY(frame.canvasToWorld(scene.x(), -scene.y(),
+                                        layer.vertexBedElevations()[std::size_t(v)], expected));
+            const double d = (world - expected).length();
+            if (d < best) {
+                best = d;
+                nearest = v;
+            }
+        }
+        QVERIFY2(best <= kFloatBudget,
+                 qPrintable(QStringLiteral("a marker %1 m off vertex %2").arg(best).arg(nearest)));
+        QVERIFY2(!matched[std::size_t(nearest)],
+                 qPrintable(QStringLiteral("vertex %1 twice").arg(nearest)));
+        matched[std::size_t(nearest)] = true;
+        QCOMPARE(unpack(marker.fill).rgba(), QColor(200, 30, 30).rgba());
+        QCOMPARE(unpack(marker.outline).rgba(), QColor(0, 0, 0).rgba());
+        QCOMPARE(marker.size, 9.0f);
+        QCOMPARE(marker.outlineWidth, 1.5f);
+        QCOMPARE(marker.shape, float(OpenSWMM::Render::MeshNodeStyle::Square));
+    }
+    // With a relief, exaggerated about the base height as the cells are.
+    HeightField relief;
+    relief.setRelief(3.0, kBaseHeight);
+    const auto raised = buildMeshVertices(&layer, nullptr, 1.0, wholeMesh(layer), frame, &relief);
+    QVERIFY(raised);
+    QCOMPARE(raised->count, 11);
+    const auto cells = buildMeshSnapshot(layer, frame, &relief);
+    QVERIFY(cells);
+    for (const auto &[world, marker] : markersOf(*raised)) {
+        Q_UNUSED(marker);
+        bool onACorner = false;
+        for (const MeshChunk &chunk : cells->chunks)
+            for (const MeshVertex &v : chunk.vertices) {
+                const Vec3d corner(chunk.anchor.x + v.position[0], chunk.anchor.y + v.position[1],
+                                   chunk.anchor.z + v.position[2]);
+                onACorner = onACorner || (corner - world).length() <= kFloatBudget;
+            }
+        QVERIFY2(onACorner, "a raised marker is on no corner of the raised cells");
+    }
+}
+
+void TestSceneMesh::verticesFollowTheirRows()
+{
+    // P5.8a: the row's opacity; the footprint culls; a hidden row draws none; the mesh layer's
+    // vertex rows draw too (2D draws both layers' rows), not while that layer is hidden.
+    SpatialReferenceSystem srs(QStringLiteral("EPSG"), 32632);
+    GeoFrame frame(&srs);
+    std::unique_ptr<FakeSource> source = squaresPlusQuad();
+    SWMM2DMeshLayer meshLayer(meshResultOf(*source));
+    SWMM2DResultsLayer layer;
+    showDepthFill(layer, std::move(source), {std::vector<float>(9, 1.0f)});
+    auto *row = showVertices(layer);
+    QVERIFY(row);
+
+    row->setOpacity(0.5);
+    const auto half = buildMeshVertices(&layer, nullptr, 1.0, wholeMesh(layer), frame, nullptr);
+    QVERIFY(half);
+    for (const auto &[world, marker] : markersOf(*half)) {
+        Q_UNUSED(world);
+        QCOMPARE(unpack(marker.fill).alpha(), 128);
+        QCOMPARE(unpack(marker.outline).alpha(), 128);
+    }
+    row->setOpacity(1.0);
+
+    // The west two columns (x 0 and 10 m) of the 3 x 3 grid: 6 vertices.
+    const MeshViewSampling west{QRectF(kX0 - 1.0, -(kY0 + 25.0), 11.5, 30.0), 7.0};
+    const auto culled = buildMeshVertices(&layer, nullptr, 1.0, west, frame, nullptr);
+    QVERIFY(culled);
+    QCOMPARE(culled->count, 6);
+
+    // The mesh layer's row, in blue, with the results' row: both.
+    auto *meshRow = meshLayer.meshNodeSublayer();
+    QVERIFY(meshRow);
+    meshRow->setVisible(true);
+    meshRow->setOpacity(1.0);
+    meshRow->nodeStyle()->setColor(QColor(30, 30, 200));
+    const auto both = buildMeshVertices(&layer, &meshLayer, 1.0, wholeMesh(layer), frame, nullptr);
+    QVERIFY(both);
+    QCOMPARE(both->count, 22);
+    int blue = 0;
+    for (const auto &[world, marker] : markersOf(*both)) {
+        Q_UNUSED(world);
+        blue += unpack(marker.fill).rgba() == QColor(30, 30, 200).rgba() ? 1 : 0;
+    }
+    QCOMPARE(blue, 11);
+    // The results' row hidden: the mesh layer's alone; the mesh layer hidden too: none.
+    row->setVisible(false);
+    const auto meshOnly =
+        buildMeshVertices(&layer, &meshLayer, 1.0, wholeMesh(layer), frame, nullptr);
+    QVERIFY(meshOnly);
+    QCOMPARE(meshOnly->count, 11);
+    QVERIFY(buildMeshVertices(&layer, nullptr, 1.0, wholeMesh(layer), frame, nullptr) == nullptr);
+    meshLayer.setVisible(false);
+    QVERIFY(buildMeshVertices(&layer, &meshLayer, 1.0, wholeMesh(layer), frame, nullptr) ==
+            nullptr);
+    // Without results, the mesh layer's rows alone.
+    meshLayer.setVisible(true);
+    const auto alone =
+        buildMeshVertices(nullptr, &meshLayer, 1.0, wholeMesh(layer), frame, nullptr);
+    QVERIFY(alone);
+    QCOMPARE(alone->count, 11);
+}
+
+void TestSceneMesh::verticesWaitForTheZoom()
+{
+    // P5.8a: 2D's LOD gate at the view's scale: markers only while a mean cell (the box's area
+    // over the display triangles: 600 m2 / 10) covers 200 px2, so from 1.826 px per meter.
+    SpatialReferenceSystem srs(QStringLiteral("EPSG"), 32632);
+    GeoFrame frame(&srs);
+    SWMM2DResultsLayer layer;
+    showDepthFill(layer, squaresPlusQuad(), {std::vector<float>(9, 1.0f)});
+    QVERIFY(showVertices(layer));
+    QCOMPARE(int(layer.triVertexIndices().size()), 10);
+    const auto far = buildMeshVertices(&layer, nullptr, 1.0, wholeMesh(layer, 1.8), frame, nullptr);
+    QVERIFY(far);
+    QVERIFY(far->gated);
+    QCOMPARE(far->count, 0);
+    const auto near =
+        buildMeshVertices(&layer, nullptr, 1.0, wholeMesh(layer, 1.85), frame, nullptr);
+    QVERIFY(near);
+    QVERIFY(!near->gated);
+    QCOMPARE(near->count, 11);
+}
+
+void TestSceneMesh::aVertexMarkerIsDrawn()
+{
+    // P5.8a: MeshOverlayPass draws the markers over the ground: the center vertex shows the
+    // row's fill; 12 px away (vertices are 70 px apart) the ground shows.
+    Device device = openDevice();
+    if (!device.rhi)
+        QSKIP("No QRhi device with texture arrays");
+    SpatialReferenceSystem srs(QStringLiteral("EPSG"), 32632);
+    GeoFrame frame(&srs);
+    SWMM2DResultsLayer layer;
+    showDepthFill(layer, squaresPlusQuad(), {std::vector<float>(9, 1.0f)});
+    QVERIFY(showVertices(layer));
+    const auto vertices = buildMeshVertices(&layer, nullptr, 1.0, wholeMesh(layer), frame, nullptr);
+    QVERIFY(vertices);
+    SceneCameraModel camera;
+    lookDown(camera, frame);
+    const GlobeRenderer::FrameInput input = inputFor(camera);
+    Offscreen offscreen(*device.rhi, {400, 300});
+    QVERIFY(offscreen.ok);
+    GlobeRenderer renderer;
+    auto ownedPass = std::make_unique<MeshOverlayPass>();
+    MeshOverlayPass *pass = ownedPass.get();
+    renderer.addPass(std::move(ownedPass));
+    const QImage ground = offscreen.draw(renderer, input);
+    QVERIFY(!ground.isNull());
+    pass->setVertices(vertices);
+    const QImage image = offscreen.draw(renderer, input);
+    QVERIFY(!image.isNull());
+    QCOMPARE(pass->stats().markers, 11);
+    ground.save(outputDir() + QStringLiteral("/vertices-none.png"));
+    image.save(outputDir() + QStringLiteral("/vertices.png"));
+
+    Vec3d center;
+    QVERIFY(frame.canvasToWorld(kX0 + 10.0, kY0 + 10.0, bedAt(kX0 + 10.0, kY0 + 10.0), center));
+    const QPoint at = pixelOf(camera, center);
+    QVERIFY2(
+        colorDistance(image.pixelColor(at), QColor(200, 30, 30)) <= 8,
+        qPrintable(QStringLiteral("the center vertex shows %1").arg(image.pixelColor(at).name())));
+    const QPoint beside = at + QPoint(12, 0);
+    QVERIFY2(
+        colorDistance(image.pixelColor(beside), ground.pixelColor(beside)) <= 2,
+        qPrintable(QStringLiteral("12 px east %1, the ground %2")
+                       .arg(image.pixelColor(beside).name(), ground.pixelColor(beside).name())));
+    pass->setVertices(nullptr);
+    const QImage cleared = offscreen.draw(renderer, input);
+    QVERIFY(colorDistance(cleared.pixelColor(at), ground.pixelColor(at)) <= 2);
+    renderer.release();
+}
+
+namespace
+{
+
+/*!
+ * \brief P5.8b: the small mesh \p depth meters deep in two frames, its water running east at
+ *        1 m/s in the first and north at 1 m/s in the second; the velocity row shown with its
+ *        arrows in one color, one per 10 m at 7 px per meter, 60 px long, a 16 px head on a
+ *        3 px shaft.
+ */
+OpenSWMM::Render::ResultVectorSublayer *showArrows(SWMM2DResultsLayer &layer, float depth = 1.0f)
+{
+    auto source = squaresPlusQuad();
+    source->setVelocity({std::vector<float>(9, 1.0f), std::vector<float>(9, 0.0f)},
+                        {std::vector<float>(9, 0.0f), std::vector<float>(9, 1.0f)});
+    showDepthFill(layer, std::move(source),
+                  {std::vector<float>(9, depth), std::vector<float>(9, depth)});
+    auto *row = layer.velocityResultSublayer();
+    if (!row)
+        return nullptr;
+    row->setVisible(true);
+    row->setOpacity(1.0);
+    using Style = OpenSWMM::Render::ResultVectorStyle;
+    Style *style = row->vectorStyle();
+    style->setArrows(true);
+    style->setStreaks(false);
+    style->setSpacingPx(70.0);
+    style->setSizeMode(Style::SizeMode::Constant);
+    style->setMaxLengthPx(60.0);
+    style->setHeadSizePx(16.0);
+    style->setShaftWidthPx(3.0);
+    style->setColorMode(Style::ColorMode::Constant);
+    style->setColor(QColor(20, 90, 220));
+    return row;
+}
+
+/*! \brief One arrow of a snapshot: its corners in the world and its color. */
+struct WorldArrow {
+    std::array<Vec3d, kMeshArrowCorners> corners;
+    quint32 color = 0;
+    /*! \brief The middle of the shaft's tail end. */
+    [[nodiscard]] Vec3d tail() const { return (corners[0] + corners[1]) * 0.5; }
+    [[nodiscard]] Vec3d tip() const { return corners[6]; }
+};
+
+std::vector<WorldArrow> arrowsOf(const MeshArrowsSnapshot &arrows)
+{
+    std::vector<WorldArrow> out;
+    for (const MeshArrowChunk &chunk : arrows.chunks)
+        for (std::size_t i = 0; i + kMeshArrowCorners <= chunk.vertices.size();
+             i += kMeshArrowCorners) {
+            WorldArrow arrow;
+            for (int k = 0; k < kMeshArrowCorners; ++k) {
+                const MeshArrowVertex &v = chunk.vertices[i + std::size_t(k)];
+                arrow.corners[std::size_t(k)] =
+                    Vec3d(chunk.anchor.x + v.position[0], chunk.anchor.y + v.position[1],
+                          chunk.anchor.z + v.position[2]);
+            }
+            arrow.color = chunk.vertices[i].color;
+            out.push_back(arrow);
+        }
+    return out;
+}
+
+/*! \brief The results cell's mean corner bed, meters. */
+double resultsCellBed(const SWMM2DResultsLayer &layer, int cell)
+{
+    const std::vector<double> &bed = layer.vertexBedElevations();
+    double sum = 0.0;
+    int n = 0;
+    for (int v : layer.cellVertexIndices()[std::size_t(cell)])
+        if (v >= 0) {
+            sum += bed[std::size_t(v)];
+            ++n;
+        }
+    return sum / n;
+}
+
+/*! \brief Where 2D's \p arrow lies in 3D: a scene point of it on the water of the cell under its
+ *         middle, \p depth over the cell's bed, through \p relief. */
+Vec3d onTheWater(const SWMM2DResultsLayer &layer, const GeoFrame &frame,
+                 const OpenSWMM::Render::ResultVectorArrow &arrow, const QPointF &scene,
+                 double depth, const HeightField *relief)
+{
+    const int cell = layer.pickCellAt((arrow.tail + arrow.tip) / 2.0);
+    const double level = resultsCellBed(layer, cell) + depth;
+    Vec3d world;
+    frame.canvasToWorld(scene.x(), -scene.y(), relief ? relief->relief(level) : level, world);
+    return world;
+}
+
+/*! \brief The drawn arrow whose tip is within \p tolerance of \p tip, or null. */
+const WorldArrow *arrowAt(const std::vector<WorldArrow> &drawn, const Vec3d &tip, double tolerance)
+{
+    for (const WorldArrow &arrow : drawn)
+        if ((arrow.tip() - tip).length() <= tolerance)
+            return &arrow;
+    return nullptr;
+}
+
+} // namespace
+
+void TestSceneMesh::arrowsMatch2D()
+{
+    // P5.8b: 2D's arrows for the view's footprint and scale, one for one: tails and tips where 2D
+    // puts them, on the water of the cell under each (1 m over its bed), the shaft as wide as 2D
+    // draws it at that scale, in the row's color. Two samplings: the whole mesh at 7 px/m (one
+    // arrow per 10 m cell) and its west half at 14 px/m (one per 5 m).
+    SpatialReferenceSystem srs(QStringLiteral("EPSG"), 32632);
+    GeoFrame frame(&srs);
+    SWMM2DResultsLayer layer;
+    auto *row = showArrows(layer);
+    QVERIFY2(row, "the source's velocity gave no velocity row");
+    const QRectF box = layer.m_sceneBBox;
+    const MeshViewSampling westHalf{
+        QRectF(box.left() - 1.0, box.top() - 1.0, box.width() / 2.0 + 1.0, box.height() + 2.0),
+        14.0};
+    int counted = 0;
+    for (const MeshViewSampling &view : {wholeMesh(layer), westHalf}) {
+        const auto geometry = layer.resultVectorGeometry(row, view.footprint, view.pixelsPerUnit);
+        QVERIFY2(!geometry.arrows.empty(), qPrintable(geometry.error));
+        const auto arrows = buildMeshArrows(layer, view, frame, nullptr);
+        QVERIFY(arrows);
+        QCOMPARE(arrows->count, int(geometry.arrows.size()));
+        QVERIFY(arrows->count != counted); // the two samplings differ
+        counted = arrows->count;
+        const std::vector<WorldArrow> drawn = arrowsOf(*arrows);
+        QCOMPARE(int(drawn.size()), arrows->count);
+        for (const auto &arrow : geometry.arrows) {
+            const Vec3d tip = onTheWater(layer, frame, arrow, arrow.tip, 1.0, nullptr);
+            const WorldArrow *match = arrowAt(drawn, tip, 2.0 * kFloatBudget);
+            QVERIFY2(match, qPrintable(QStringLiteral("2D's arrow to (%1, %2) is not drawn")
+                                           .arg(arrow.tip.x(), 0, 'f', 2)
+                                           .arg(arrow.tip.y(), 0, 'f', 2)));
+            const Vec3d tail = onTheWater(layer, frame, arrow, arrow.tail, 1.0, nullptr);
+            QVERIFY2((match->tail() - tail).length() <= 2.0 * kFloatBudget,
+                     qPrintable(
+                         QStringLiteral("tail off by %1 m").arg((match->tail() - tail).length())));
+            const double width = (match->corners[0] - match->corners[1]).length();
+            QVERIFY2(std::abs(width - 3.0 / view.pixelsPerUnit) <= 2.0 * kFloatBudget,
+                     qPrintable(QStringLiteral("the shaft is %1 m wide, not %2")
+                                    .arg(width)
+                                    .arg(3.0 / view.pixelsPerUnit)));
+            QCOMPARE(unpack(match->color), QColor(20, 90, 220));
+        }
+    }
+}
+
+void TestSceneMesh::arrowsLieOnTheWater()
+{
+    // P5.8b: each arrow lies at its cell's water level, exaggerated as the water is: every
+    // corner 1 m over the bed through a threefold relief; in water 2.5 m deep, 2.5 m over it.
+    SpatialReferenceSystem srs(QStringLiteral("EPSG"), 32632);
+    GeoFrame frame(&srs);
+    HeightField relief;
+    relief.setRelief(3.0, kBaseHeight);
+    for (const float depth : {1.0f, 2.5f}) {
+        SWMM2DResultsLayer layer;
+        auto *row = showArrows(layer, depth);
+        QVERIFY(row);
+        const MeshViewSampling view = wholeMesh(layer);
+        const auto geometry = layer.resultVectorGeometry(row, view.footprint, view.pixelsPerUnit);
+        QVERIFY(!geometry.arrows.empty());
+        const auto arrows = buildMeshArrows(layer, view, frame, &relief);
+        QVERIFY(arrows);
+        const std::vector<WorldArrow> drawn = arrowsOf(*arrows);
+        QCOMPARE(int(drawn.size()), int(geometry.arrows.size()));
+        for (const auto &arrow : geometry.arrows) {
+            const Vec3d tip = onTheWater(layer, frame, arrow, arrow.tip, depth, &relief);
+            const WorldArrow *match = arrowAt(drawn, tip, 2.0 * kFloatBudget);
+            QVERIFY2(match, qPrintable(QStringLiteral("no arrow tip on the %1 m water at "
+                                                      "(%2, %3)")
+                                           .arg(depth)
+                                           .arg(arrow.tip.x(), 0, 'f', 2)
+                                           .arg(arrow.tip.y(), 0, 'f', 2)));
+            const Vec3d up = frame.upAt(tip);
+            for (const Vec3d &corner : match->corners)
+                QVERIFY2(std::abs((corner - tip).dot(up)) <= 2.0 * kFloatBudget,
+                         "a corner is off the water's level");
+        }
+    }
+}
+
+void TestSceneMesh::arrowsFollowTheirRow()
+{
+    // P5.8b: the row's Arrows display, the row and the layer each turn the arrows off; the row's
+    // opacity fades them.
+    SpatialReferenceSystem srs(QStringLiteral("EPSG"), 32632);
+    GeoFrame frame(&srs);
+    SWMM2DResultsLayer layer;
+    auto *row = showArrows(layer);
+    QVERIFY(row);
+    const MeshViewSampling view = wholeMesh(layer);
+    const auto build = [&] { return buildMeshArrows(layer, view, frame, nullptr); };
+    const auto shown = build();
+    QVERIFY(shown && shown->count > 0);
+
+    row->vectorStyle()->setArrows(false);
+    QVERIFY2(!build(), "arrows with the row's Arrows off");
+    row->vectorStyle()->setArrows(true);
+    row->setVisible(false);
+    QVERIFY2(!build(), "arrows with the row hidden");
+    row->setVisible(true);
+    layer.setVisible(false);
+    QVERIFY2(!build(), "arrows with the layer hidden");
+    layer.setVisible(true);
+    row->setOpacity(0.0);
+    QVERIFY2(!build(), "arrows with the row transparent");
+
+    row->setOpacity(0.5);
+    const auto faded = build();
+    QVERIFY(faded && faded->count == shown->count);
+    for (const WorldArrow &arrow : arrowsOf(*faded)) {
+        const QColor color = unpack(arrow.color);
+        QVERIFY2(std::abs(color.alpha() - 128) <= 1 &&
+                     colorDistance(color, QColor(20, 90, 220)) == 0,
+                 qPrintable(QStringLiteral("a half-transparent arrow is %1 at alpha %2")
+                                .arg(color.name())
+                                .arg(color.alpha())));
+    }
+}
+
+void TestSceneMesh::arrowsPointWithTheFlow()
+{
+    // P5.8b: the first frame runs east, the second north; a step turns the arrows.
+    SpatialReferenceSystem srs(QStringLiteral("EPSG"), 32632);
+    GeoFrame frame(&srs);
+    SWMM2DResultsLayer layer;
+    QVERIFY(showArrows(layer));
+    const MeshViewSampling view = wholeMesh(layer);
+    for (const int time : {0, 1}) {
+        layer.setCurrentTimeIndex(time);
+        const auto arrows = buildMeshArrows(layer, view, frame, nullptr);
+        QVERIFY(arrows && arrows->count > 0);
+        for (const WorldArrow &arrow : arrowsOf(*arrows)) {
+            const Vec3d along = (arrow.tip() - arrow.tail()).normalized();
+            const Vec3d flow = time == 0 ? frame.eastAt(arrow.tip()) : frame.northAt(arrow.tip());
+            QVERIFY2(along.dot(flow) > 0.999,
+                     qPrintable(QStringLiteral("frame %1: an arrow points %2 off the flow")
+                                    .arg(time)
+                                    .arg(std::acos(std::clamp(along.dot(flow), -1.0, 1.0)) * 180.0 /
+                                         M_PI)));
+        }
+    }
+}
+
+void TestSceneMesh::anArrowIsDrawn()
+{
+    // P5.8b: MeshOverlayPass draws an arrow pointing the way the water runs, in plan view (grid
+    // north up) and in an orthographic view turned to heading 90 (east up the screen): its shaft
+    // and head show the row's color; beside the shaft's tail, where a head pointing the other way
+    // would be, the ground shows.
+    Device device = openDevice();
+    if (!device.rhi)
+        QSKIP("No QRhi device with texture arrays");
+    SpatialReferenceSystem srs(QStringLiteral("EPSG"), 32632);
+    GeoFrame frame(&srs);
+    SWMM2DResultsLayer layer;
+    auto *row = showArrows(layer);
+    QVERIFY(row);
+    const QColor color(20, 90, 220);
+    SceneCameraModel camera;
+    lookDown(camera, frame);
+    Offscreen offscreen(*device.rhi, {400, 300});
+    QVERIFY(offscreen.ok);
+    GlobeRenderer renderer;
+    auto ownedPass = std::make_unique<MeshOverlayPass>();
+    MeshOverlayPass *pass = ownedPass.get();
+    renderer.addPass(std::move(ownedPass));
+
+    Vec3d center;
+    frame.canvasToWorld(kX0 + 15.0, kY0 + 10.0, bedAt(kX0 + 15.0, kY0 + 10.0), center);
+    for (const double heading : {0.0, 90.0}) {
+        // Plan keeps grid north up; Ortho turns with the heading.
+        camera.setMode(heading == 0.0 ? SceneCameraModel::Mode::Plan
+                                      : SceneCameraModel::Mode::Ortho);
+        camera.lookAt(center, 45.0, heading, 0.0);
+        const GlobeRenderer::FrameInput input = inputFor(camera);
+        // The view's scale, measured: the pixels between two points 1 m apart.
+        Vec3d a;
+        Vec3d b;
+        frame.canvasToWorld(kX0 + 15.0, kY0 + 5.0, bedAt(kX0 + 15.0, kY0 + 5.0) + 1.0, a);
+        frame.canvasToWorld(kX0 + 16.0, kY0 + 5.0, bedAt(kX0 + 15.0, kY0 + 5.0) + 1.0, b);
+        const QPointF pa = *camera.pixelAt(a);
+        const QPointF pb = *camera.pixelAt(b);
+        const double pixelsPerMeter = std::hypot(pb.x() - pa.x(), pb.y() - pa.y());
+        QVERIFY(pixelsPerMeter > 1.0);
+        const MeshViewSampling view{layer.m_sceneBBox.adjusted(-1.0, -1.0, 1.0, 1.0),
+                                    pixelsPerMeter};
+        const auto arrows = buildMeshArrows(layer, view, frame, nullptr);
+        QVERIFY(arrows && arrows->count > 0);
+        const auto geometry = layer.resultVectorGeometry(row, view.footprint, pixelsPerMeter);
+        // The arrow over the cell at (15, 5).
+        const QPointF want(kX0 + 15.0, -(kY0 + 5.0));
+        const auto nearest = std::min_element(
+            geometry.arrows.cbegin(), geometry.arrows.cend(), [&](const auto &p, const auto &q) {
+                const QPointF dp = (p.tail + p.tip) / 2.0 - want;
+                const QPointF dq = (q.tail + q.tip) / 2.0 - want;
+                return QPointF::dotProduct(dp, dp) < QPointF::dotProduct(dq, dq);
+            });
+        QVERIFY(nearest != geometry.arrows.cend());
+        const auto &arrow = *nearest;
+        const QPointF axis = arrow.tip - arrow.tail;
+        const double length = std::hypot(axis.x(), axis.y());
+        const QPointF unit = axis / length;
+        const QPointF normal(-unit.y(), unit.x());
+        const double px = 1.0 / pixelsPerMeter; // scene units per pixel
+        const double head = 16.0 * px;
+        const auto pixel = [&](const QPointF &scene) {
+            return pixelOf(camera, onTheWater(layer, frame, arrow, scene, 1.0, nullptr));
+        };
+        const QPoint shaft = pixel(arrow.tail + unit * (0.5 * (length - head)));
+        const QPoint inHead = pixel(arrow.tip - unit * (0.5 * head) + normal * (3.0 * px));
+        const QPoint byTail = pixel(arrow.tail + unit * (0.5 * head) + normal * (3.0 * px));
+        const QPoint beside =
+            pixel(arrow.tail + unit * (0.5 * (length - head)) + normal * (6.0 * px));
+        // The arrow runs across the screen in plan view, up or down it at heading 90.
+        const QPoint onScreen = pixel(arrow.tip) - pixel(arrow.tail);
+        QVERIFY2(heading == 0.0 ? std::abs(onScreen.x()) > 4 * std::abs(onScreen.y())
+                                : std::abs(onScreen.y()) > 4 * std::abs(onScreen.x()),
+                 qPrintable(QStringLiteral("heading %1: the arrow runs (%2, %3) px on the screen")
+                                .arg(heading)
+                                .arg(onScreen.x())
+                                .arg(onScreen.y())));
+
+        pass->setArrows(nullptr);
+        const QImage ground = offscreen.draw(renderer, input);
+        QVERIFY(!ground.isNull());
+        pass->setArrows(arrows);
+        const QImage image = offscreen.draw(renderer, input);
+        QVERIFY(!image.isNull());
+        QCOMPARE(pass->stats().arrows, arrows->count);
+        image.save(outputDir() + QStringLiteral("/arrows-heading%1.png").arg(int(heading)));
+        const auto shows = [&](const QPoint &at, const QColor &expected, int tolerance,
+                               const char *what) {
+            const QColor seen = image.pixelColor(at);
+            return colorDistance(seen, expected) <= tolerance
+                       ? QString()
+                       : QStringLiteral("heading %1: %2 at (%3, %4) shows %5, not %6")
+                             .arg(heading)
+                             .arg(QLatin1String(what))
+                             .arg(at.x())
+                             .arg(at.y())
+                             .arg(seen.name(), expected.name());
+        };
+        for (const QString &failure :
+             {shows(shaft, color, 8, "the shaft"), shows(inHead, color, 8, "the head"),
+              shows(byTail, ground.pixelColor(byTail), 2, "beside the tail"),
+              shows(beside, ground.pixelColor(beside), 2, "beside the shaft")})
+            QVERIFY2(failure.isEmpty(), qPrintable(failure));
+    }
+    pass->setArrows(nullptr);
+    const QImage cleared = offscreen.draw(renderer, inputFor(camera));
+    QCOMPARE(pass->stats().arrows, 0);
+    QVERIFY(!cleared.isNull());
+    renderer.release();
+}
+
+void TestSceneMesh::everythingSitsOnTheTerrain()
+{
+    // Owner 2026-12-08 ("the mesh should be rendered on the surface of the terrain irrespective of
+    // the z elevation", option 1): with a terrain, every vertex stands on the displayed terrain
+    // under it, whatever its bed (20-24.5 m here, the terrain 120 m and up, exaggerated twice
+    // about 100 m): the cells and edges, the water's base (the shader raises it by depth x
+    // exaggeration), the vertex markers, and each arrow at its cell's corner mean of those
+    // heights + depth x exaggeration.
+    constexpr double kExaggeration = 2.0;
+    constexpr float kDepth = 1.5f;
+    constexpr double kTolerance = 0.02;
+    SpatialReferenceSystem srs(QStringLiteral("EPSG"), 32632);
+    GeoFrame frame(&srs);
+    RampHeights ramp;
+    HeightField relief;
+    relief.setProvider(&ramp);
+    relief.setRelief(kExaggeration, 100.0);
+    QVERIFY(relief.hasTerrain());
+    const auto terrainUnder = [&](const Vec3d &world) {
+        const GeoPoint g = GeoFrame::geodeticFromEcef(world);
+        return relief.heightAt(g.lon, g.lat);
+    };
+    const auto heightOf = [](const Vec3d &world) {
+        return GeoFrame::geodeticFromEcef(world).height;
+    };
+    SWMM2DResultsLayer layer;
+    auto *row = showArrows(layer, kDepth);
+    QVERIFY(row);
+    QVERIFY(showVertices(layer));
+
+    // The cells and their edges: one geometry.
+    const auto mesh = buildMeshSnapshot(layer, frame, &relief);
+    QVERIFY(mesh);
+    double lowest = INFINITY;
+    double highest = -INFINITY;
+    double sum = 0.0;
+    int n = 0;
+    for (const MeshChunk &chunk : mesh->chunks)
+        for (const MeshVertex &vertex : chunk.vertices) {
+            const Vec3d world =
+                chunk.anchor + Vec3d(vertex.position[0], vertex.position[1], vertex.position[2]);
+            const double terrain = terrainUnder(world);
+            QVERIFY2(std::abs(heightOf(world) - terrain) <= kTolerance,
+                     qPrintable(QStringLiteral("a cell corner at %1 m, the terrain under it %2 m")
+                                    .arg(heightOf(world), 0, 'f', 3)
+                                    .arg(terrain, 0, 'f', 3)));
+            lowest = std::min(lowest, terrain);
+            highest = std::max(highest, terrain);
+            sum += terrain;
+            ++n;
+        }
+    QVERIFY2(highest - lowest > 1.0, "the terrain under the mesh is flat: the test shows nothing");
+    QVERIFY2(
+        std::abs(mesh->meanHeight - sum / n) < 5.0,
+        qPrintable(
+            QStringLiteral("mean height %1, the terrain's %2").arg(mesh->meanHeight).arg(sum / n)));
+
+    // The water's base.
+    const auto water = buildWaterSnapshot(layer, frame, &relief);
+    QVERIFY(water);
+    QCOMPARE(water->heightScale, kExaggeration);
+    int waterCorners = 0;
+    for (const WaterChunk &chunk : water->chunks)
+        for (const WaterVertex &vertex : chunk.vertices) {
+            const Vec3d world =
+                chunk.anchor + Vec3d(vertex.position[0], vertex.position[1], vertex.position[2]);
+            QVERIFY2(std::abs(heightOf(world) - terrainUnder(world)) <= kTolerance,
+                     "a water corner is off the terrain");
+            ++waterCorners;
+        }
+    QVERIFY(waterCorners > 0);
+
+    // The vertex markers.
+    const auto markers = buildMeshVertices(&layer, nullptr, 1.0, wholeMesh(layer), frame, &relief);
+    QVERIFY(markers);
+    QCOMPARE(markers->count, 11);
+    for (const MeshMarkerChunk &chunk : markers->chunks)
+        for (const NetworkMarker &marker : chunk.markers) {
+            const Vec3d world =
+                chunk.anchor + Vec3d(marker.position[0], marker.position[1], marker.position[2]);
+            QVERIFY2(std::abs(heightOf(world) - terrainUnder(world)) <= kTolerance,
+                     "a vertex marker is off the terrain");
+        }
+
+    // The arrows: on the water of the cell under each, over the cell's draped corners.
+    const MeshViewSampling view = wholeMesh(layer);
+    const auto geometry = layer.resultVectorGeometry(row, view.footprint, view.pixelsPerUnit);
+    QVERIFY(!geometry.arrows.empty());
+    const auto arrows = buildMeshArrows(layer, view, frame, &relief);
+    QVERIFY(arrows);
+    const std::vector<WorldArrow> drawn = arrowsOf(*arrows);
+    QCOMPARE(int(drawn.size()), int(geometry.arrows.size()));
+    for (const auto &arrow : geometry.arrows) {
+        const int cell = layer.pickCellAt((arrow.tail + arrow.tip) / 2.0);
+        QVERIFY(cell >= 0);
+        double corners = 0.0;
+        int k = 0;
+        for (int v : layer.cellVertexIndices()[std::size_t(cell)])
+            if (v >= 0) {
+                Vec3d corner;
+                QVERIFY(frame.canvasToWorld(layer.m_sceneVerts[v].x(), -layer.m_sceneVerts[v].y(),
+                                            0.0, corner));
+                corners += terrainUnder(corner);
+                ++k;
+            }
+        const double level = corners / k + kDepth * kExaggeration;
+        Vec3d tip;
+        QVERIFY(frame.canvasToWorld(arrow.tip.x(), -arrow.tip.y(), level, tip));
+        const WorldArrow *match = arrowAt(drawn, tip, kTolerance);
+        QVERIFY2(match, qPrintable(QStringLiteral("no arrow tip on the water over the terrain at "
+                                                  "(%1, %2), level %3 m")
+                                       .arg(arrow.tip.x(), 0, 'f', 2)
+                                       .arg(arrow.tip.y(), 0, 'f', 2)
+                                       .arg(level, 0, 'f', 2)));
+    }
+}
+
+void TestSceneMesh::thePickMeetsTheDrapedMesh()
+{
+    // Owner 2026-12-08 (option 1): the pick iterates on the heights the cells are drawn at. A
+    // terrain at 27 m stands 2.5-7 m over the beds; from 60 degrees off straight down a ray
+    // through a point 1 m inside a cell's edge that faces away from the eye, re-intersected at
+    // the cell's bed, lands 4-12 m further on, in the next cell. Both headings, a point on
+    // each side of the middle row's edge.
+    SpatialReferenceSystem srs(QStringLiteral("EPSG"), 32632);
+    GeoFrame frame(&srs);
+    PlateauHeights plateau(27.0f);
+    HeightField relief;
+    relief.setProvider(&plateau);
+    QVERIFY(relief.hasTerrain());
+    SWMM2DResultsLayer layer;
+    layer.setSource(squaresPlusQuad());
+    const auto mesh = buildMeshSnapshot(layer, frame, &relief);
+    QVERIFY(mesh);
+    SceneCameraModel camera;
+    camera.setFrame(&frame);
+    camera.setViewportSize({400, 300});
+    camera.setMode(SceneCameraModel::Mode::Perspective);
+    for (const double heading : {0.0, 180.0})
+        for (const QPointF &at : {QPointF(kX0 + 2.0, kY0 + 9.0), QPointF(kX0 + 2.0, kY0 + 11.0)}) {
+            const int expected = layer.pickCellAt(QPointF(at.x(), -at.y()));
+            QVERIFY(expected >= 0);
+            Vec3d target;
+            QVERIFY(frame.canvasToWorld(at.x(), at.y(), 27.0, target));
+            camera.lookAt(target, 40.0, heading, 60.0);
+            const std::optional<QPointF> pixel = camera.view().pixelAt(target);
+            QVERIFY(pixel);
+            const std::optional<MeshPick> pick =
+                pickMeshCell(layer, camera.view(), *pixel, frame, &relief, mesh->meanHeight);
+            QVERIFY2(pick, "the pick names nothing over the draped mesh");
+            QVERIFY2(pick->cell == expected,
+                     qPrintable(QStringLiteral("heading %1, (%2, %3): cell %4, not %5")
+                                    .arg(heading)
+                                    .arg(at.x() - kX0)
+                                    .arg(at.y() - kY0)
+                                    .arg(pick->cell)
+                                    .arg(expected)));
+        }
+}
+
+void TestSceneMesh::theDrapedCellsCoverTheirTerrain()
+{
+    // Owner 2026-12-08 (option 1, D5): the cells stand at the terrain's own heights, so on flat
+    // ground the two meet in one plane; the cells take a depth bias toward the eye and cover the
+    // terrain at every point inside the mesh (no terrain mask here: no imagery), in plan, in a
+    // tilted orthographic view and in a tilted perspective.
+    Device device = openDevice();
+    if (!device.rhi)
+        QSKIP("No QRhi device with texture arrays");
+    SpatialReferenceSystem srs(QStringLiteral("EPSG"), 32632);
+    GeoFrame frame(&srs);
+    constexpr float kTerrain = 27.0f;
+    PlateauHeights plateau(kTerrain);
+    HeightField relief;
+    relief.setProvider(&plateau);
+    QVERIFY(relief.hasTerrain());
+    SWMM2DResultsLayer layer;
+    showDepthFill(layer, squaresPlusQuad(), {std::vector<float>(9, 1.0f)});
+    const auto colors = buildMeshColors(layer);
+    QVERIFY(colors);
+    const QColor cellColor = unpack(colors->colors[0]);
+    for (int c = 1; c < 9; ++c)
+        QCOMPARE(colors->colors[std::size_t(c)], colors->colors[0]);
+    const auto mesh = buildMeshSnapshot(layer, frame, &relief);
+    QVERIFY(mesh);
+    QVERIFY(std::abs(mesh->meanHeight - kTerrain) < 0.01);
+    Offscreen offscreen(*device.rhi, {400, 300});
+    QVERIFY(offscreen.ok);
+    Vec3d center;
+    QVERIFY(frame.canvasToWorld(kX0 + 15.0, kY0 + 10.0, kTerrain, center));
+
+    struct View {
+        const char *name;
+        SceneCameraModel::Mode mode;
+        double heading;
+        double tilt;
+    };
+    for (const View &v : {View{"plan", SceneCameraModel::Mode::Plan, 0.0, 0.0},
+                          View{"ortho", SceneCameraModel::Mode::Ortho, 30.0, 60.0},
+                          View{"perspective", SceneCameraModel::Mode::Perspective, 30.0, 60.0}}) {
+        SceneCameraModel camera;
+        camera.setFrame(&frame);
+        camera.setViewportSize({400, 300});
+        camera.setMode(v.mode);
+        camera.lookAt(center, 45.0, v.heading, v.tilt);
+        const GlobeRenderer::FrameInput input = inputFor(camera);
+        GlobeRenderer plain;
+        plain.setHeightProvider(&plateau);
+        const QImage ground = offscreen.draw(plain, input);
+        QVERIFY(!ground.isNull());
+        plain.release();
+        GlobeRenderer renderer;
+        renderer.setHeightProvider(&plateau);
+        auto ownedPass = std::make_unique<MeshPass>();
+        MeshPass *pass = ownedPass.get();
+        renderer.addPass(std::move(ownedPass));
+        pass->setMesh(mesh);
+        pass->setColors(colors);
+        pass->setEdgeStyle(0.0, Qt::transparent);
+        const QImage image = offscreen.draw(renderer, input);
+        QVERIFY(!image.isNull());
+        renderer.release();
+        const QString name = QLatin1String(v.name);
+        ground.save(outputDir() + QStringLiteral("/drape-cover-%1-terrain.png").arg(name));
+        image.save(outputDir() + QStringLiteral("/drape-cover-%1.png").arg(name));
+        const QPoint middle = pixelOf(camera, center);
+        QVERIFY(ground.rect().contains(middle));
+        QVERIFY2(colorDistance(ground.pixelColor(middle), cellColor) > 20,
+                 "the cells' color matches the terrain");
+
+        // Every point at least 0.75 m inside the mesh's edge (the 20 x 20 m grid and the quad
+        // east of its south half), every half meter.
+        int samples = 0;
+        int lost = 0;
+        QString first;
+        for (double dy = 0.75; dy <= 19.25; dy += 0.5)
+            for (double dx = 0.75; dx <= 29.25; dx += 0.5) {
+                if (dx > 19.25 && dy > 9.25)
+                    continue; // north of the quad: no mesh
+                Vec3d world;
+                QVERIFY(frame.canvasToWorld(kX0 + dx, kY0 + dy, kTerrain, world));
+                const QPoint pixel = pixelOf(camera, world);
+                if (!image.rect().contains(pixel))
+                    continue;
+                ++samples;
+                const QColor expected = over(cellColor, ground.pixelColor(pixel));
+                if (colorDistance(image.pixelColor(pixel), expected) > 8) {
+                    if (lost++ == 0)
+                        first = QStringLiteral("(%1, %2) at %3,%4: %5, expected %6")
+                                    .arg(dx)
+                                    .arg(dy)
+                                    .arg(pixel.x())
+                                    .arg(pixel.y())
+                                    .arg(image.pixelColor(pixel).name(), expected.name());
+                }
+            }
+        QVERIFY2(samples > 1000,
+                 qPrintable(QStringLiteral("%1: %2 samples in view").arg(name).arg(samples)));
+        QVERIFY2(lost == 0, qPrintable(QStringLiteral("%1: the terrain shows at %2 of %3 points, "
+                                                      "first %4")
+                                           .arg(name)
+                                           .arg(lost)
+                                           .arg(samples)
+                                           .arg(first)));
+    }
+}
+
+void TestSceneMesh::arrowsStayOverTheDrapedCells()
+{
+    // Owner 2026-12-08 (D5): the cells' depth bias does not reach the arrows on them. On 2 mm of
+    // water (the row set to draw from 1 mm) over cells draped on a flat terrain, seen in an
+    // orthographic view tilted 60 degrees
+    // (where the bias is taken over a share of the depth range), the shaft of the arrow over each
+    // cell shows the arrow's color.
+    Device device = openDevice();
+    if (!device.rhi)
+        QSKIP("No QRhi device with texture arrays");
+    constexpr float kTerrain = 27.0f;
+    constexpr float kDepth = 0.002f;
+    SpatialReferenceSystem srs(QStringLiteral("EPSG"), 32632);
+    GeoFrame frame(&srs);
+    PlateauHeights plateau(kTerrain);
+    HeightField relief;
+    relief.setProvider(&plateau);
+    QVERIFY(relief.hasTerrain());
+    SWMM2DResultsLayer layer;
+    auto *row = showArrows(layer, kDepth);
+    QVERIFY(row);
+    row->vectorStyle()->setDryDepthCutoff(0.001);
+    const QColor color(20, 90, 220);
+    const auto colors = buildMeshColors(layer);
+    QVERIFY(colors);
+    QVERIFY2(colorDistance(unpack(colors->colors[0]), color) > 40,
+             "the cells' color matches the arrows'");
+    const auto mesh = buildMeshSnapshot(layer, frame, &relief);
+    QVERIFY(mesh);
+
+    SceneCameraModel camera;
+    camera.setFrame(&frame);
+    camera.setViewportSize({400, 300});
+    camera.setMode(SceneCameraModel::Mode::Ortho);
+    Vec3d center;
+    QVERIFY(frame.canvasToWorld(kX0 + 15.0, kY0 + 10.0, kTerrain, center));
+    camera.lookAt(center, 45.0, 0.0, 60.0);
+    const GlobeRenderer::FrameInput input = inputFor(camera);
+    // The view's scale east-west (the arrows run east): the pixels between two points 1 m apart.
+    Vec3d a;
+    Vec3d b;
+    QVERIFY(frame.canvasToWorld(kX0 + 15.0, kY0 + 10.0, kTerrain, a));
+    QVERIFY(frame.canvasToWorld(kX0 + 16.0, kY0 + 10.0, kTerrain, b));
+    const QPointF pa = *camera.pixelAt(a);
+    const QPointF pb = *camera.pixelAt(b);
+    const double pixelsPerMeter = std::hypot(pb.x() - pa.x(), pb.y() - pa.y());
+    QVERIFY(pixelsPerMeter > 1.0);
+    const MeshViewSampling view{layer.m_sceneBBox.adjusted(-1.0, -1.0, 1.0, 1.0), pixelsPerMeter};
+    const auto arrows = buildMeshArrows(layer, view, frame, &relief);
+    QVERIFY(arrows && arrows->count > 0);
+    const auto geometry = layer.resultVectorGeometry(row, view.footprint, pixelsPerMeter);
+    QVERIFY(!geometry.arrows.empty());
+
+    GlobeRenderer renderer;
+    renderer.setHeightProvider(&plateau);
+    auto ownedCells = std::make_unique<MeshPass>();
+    MeshPass *cells = ownedCells.get();
+    renderer.addPass(std::move(ownedCells));
+    auto ownedOverlay = std::make_unique<MeshOverlayPass>();
+    MeshOverlayPass *overlay = ownedOverlay.get();
+    renderer.addPass(std::move(ownedOverlay));
+    cells->setMesh(mesh);
+    cells->setColors(colors);
+    cells->setEdgeStyle(0.0, Qt::transparent);
+    overlay->setArrows(arrows);
+    Offscreen offscreen(*device.rhi, {400, 300});
+    QVERIFY(offscreen.ok);
+    const QImage image = offscreen.draw(renderer, input);
+    QVERIFY(!image.isNull());
+    image.save(outputDir() + QStringLiteral("/drape-arrows-ortho.png"));
+    QCOMPARE(overlay->stats().arrows, arrows->count);
+
+    int shafts = 0;
+    for (const auto &arrow : geometry.arrows) {
+        const QPointF axis = arrow.tip - arrow.tail;
+        const double length = std::hypot(axis.x(), axis.y());
+        if (length <= 0.0)
+            continue;
+        const double head = 16.0 / pixelsPerMeter;
+        const QPointF shaft = arrow.tail + axis / length * (0.5 * (length - head));
+        Vec3d world;
+        QVERIFY(frame.canvasToWorld(shaft.x(), -shaft.y(), kTerrain + kDepth, world));
+        const QPoint pixel = pixelOf(camera, world);
+        if (!image.rect().contains(pixel))
+            continue;
+        ++shafts;
+        QVERIFY2(colorDistance(image.pixelColor(pixel), color) <= 8,
+                 qPrintable(QStringLiteral("the shaft at (%1, %2) shows %3, not the arrow's %4")
+                                .arg(shaft.x() - kX0)
+                                .arg(-shaft.y() - kY0)
+                                .arg(image.pixelColor(pixel).name(), color.name())));
+    }
+    QVERIFY(shafts > 0);
+    renderer.release();
+}
+
+namespace
+{
+
+/*! \brief P5.8c: the scene point (y down) \p meters east of the small mesh's west edge, 5 m north
+ *         of its south edge: inside cells 0 to 3 and the quad, on no cell's edge for x + 0.5. */
+QPointF alongTheMesh(double meters)
+{
+    return QPointF(kX0 + meters, -(kY0 + 5.0));
+}
+
+/*!
+ * \brief P5.8c: a hand-made particle frame. Each history is one particle's samples, \p step
+ *        seconds apart, the last at its age; each sample in the cell under it at 1 m/s. The
+ *        particles live 60 s; the clock is at 10 s.
+ */
+std::shared_ptr<OpenSWMM::Render::FlowParticleFrame>
+particleFrame(const SWMM2DResultsLayer &layer, const std::vector<std::vector<QPointF>> &histories,
+              double step)
+{
+    auto frame = std::make_shared<OpenSWMM::Render::FlowParticleFrame>();
+    quint64 id = 0;
+    for (const std::vector<QPointF> &history : histories) {
+        OpenSWMM::Render::FlowParticle particle;
+        particle.id = ++id;
+        for (std::size_t i = 0; i < history.size(); ++i) {
+            OpenSWMM::Render::FlowParticleSample sample;
+            sample.position = history[i];
+            sample.age = step * double(i);
+            sample.cell = layer.pickCellAt(history[i]);
+            sample.speed = 1.0f;
+            particle.history.push_back(sample);
+        }
+        particle.position = history.back();
+        particle.cell = layer.pickCellAt(history.back());
+        particle.age = particle.previousAge = step * double(history.size() - 1);
+        particle.lifetime = 60.0;
+        frame->particles.push_back(std::move(particle));
+    }
+    frame->clock = frame->previousClock = 10.0;
+    return frame;
+}
+
+/*! \brief \p count samples 1 m apart running east from 2.5 m. */
+std::vector<QPointF> eastward(int count, double spacing = 1.0)
+{
+    std::vector<QPointF> out;
+    for (int i = 0; i < count; ++i)
+        out.push_back(alongTheMesh(2.5 + spacing * i));
+    return out;
+}
+
+/*! \brief A streak style: opaque red-orange, 4 px wide to a 6 px head, a 3 s trail. */
+void styleStreaks(OpenSWMM::Render::FlowStreakStyle &style)
+{
+    style.setColor(QColor(255, 60, 20));
+    style.setWidthPx(4.0);
+    style.setHeadWidthPx(6.0);
+    style.setTrailDurationSeconds(3.0);
+    style.setColorByMagnitude(false);
+}
+
+/*! \brief One piece of a snapshot in the world. */
+struct WorldPiece {
+    Vec3d a;
+    Vec3d b;
+    QColor colorA;
+    QColor colorB;
+    float widthA = 0.0f;
+    float widthB = 0.0f;
+};
+
+std::vector<WorldPiece> piecesOf(const MeshStreaksSnapshot &streaks)
+{
+    std::vector<WorldPiece> out;
+    for (const MeshStreakChunk &chunk : streaks.chunks)
+        for (const MeshStreakPiece &p : chunk.pieces)
+            out.push_back({chunk.anchor + Vec3d(p.a[0], p.a[1], p.a[2]),
+                           chunk.anchor + Vec3d(p.b[0], p.b[1], p.b[2]), unpack(p.colorA),
+                           unpack(p.colorB), p.widthA, p.widthB});
+    return out;
+}
+
+/*!
+ * \brief Owner 2026-12-09: where a trail point is drawn: on the water surface where the water
+ *        draws it (\p levels given, the display triangle's three corners wet and their depth
+ *        there at least \p minimumDepth: mesh_water.vert raises each corner of the draped mesh by
+ *        its depth, scaled as the relief scales heights), else on the draped mesh (the terrain, or
+ *        the bed through \p relief), each interpolated across the display triangle under it; and
+ *        never under the terrain at the point (the draped mesh is the terrain at its vertices
+ *        only).
+ */
+Vec3d onTheSurfaceAt(const SWMM2DResultsLayer &layer, const GeoFrame &frame, const QPointF &scene,
+                     const HeightField *relief, const WaterLevelsSnapshot *levels = nullptr,
+                     double minimumDepth = 0.05)
+{
+    const int cell = layer.pickCellAt(scene);
+    const std::vector<int> &range = layer.cellTriRange();
+    double height = std::numeric_limits<double>::quiet_NaN();
+    for (int t = range[std::size_t(cell)]; t < range[std::size_t(cell) + 1]; ++t) {
+        const std::array<int, 3> &tri = layer.triVertexIndices()[std::size_t(t)];
+        const QPointF a = layer.m_sceneVerts[tri[0]];
+        const QPointF b = layer.m_sceneVerts[tri[1]];
+        const QPointF c = layer.m_sceneVerts[tri[2]];
+        const double area = (b.x() - a.x()) * (c.y() - a.y()) - (c.x() - a.x()) * (b.y() - a.y());
+        const double l1 =
+            ((scene.x() - a.x()) * (c.y() - a.y()) - (c.x() - a.x()) * (scene.y() - a.y())) / area;
+        const double l2 =
+            ((b.x() - a.x()) * (scene.y() - a.y()) - (scene.x() - a.x()) * (b.y() - a.y())) / area;
+        const std::array<double, 3> l = {1.0 - l1 - l2, l1, l2};
+        if (std::min({l[0], l[1], l[2]}) < -1e-9)
+            continue;
+        double base = 0.0;
+        double depth = 0.0;
+        bool wet = levels != nullptr;
+        for (int k = 0; k < 3; ++k) {
+            const int v = tri[std::size_t(k)];
+            base += l[std::size_t(k)] *
+                    meshDisplayedHeight(layer.m_sceneVerts[v],
+                                        layer.vertexBedElevations()[std::size_t(v)], frame, relief);
+            if (levels) {
+                wet = wet && levels->texels[std::size_t(4 * v + 3)] > 0.5f;
+                depth += l[std::size_t(k)] * levels->texels[std::size_t(4 * v)];
+            }
+        }
+        height =
+            base +
+            (wet && depth >= minimumDepth ? depth * (relief ? relief->exaggeration() : 1.0) : 0.0);
+        break;
+    }
+    double lon = 0.0;
+    double lat = 0.0;
+    if (relief && relief->hasTerrain() && frame.isGlobe() &&
+        frame.canvasToGeodetic(scene.x(), -scene.y(), lon, lat))
+        height = std::max(height, relief->heightAt(lon, lat));
+    Vec3d world;
+    frame.canvasToWorld(scene.x(), -scene.y(), height, world);
+    return world;
+}
+
+/*! \brief The pieces of \p streaks joined tail to head into one trail; empty when they are not
+ *         one chain. */
+std::vector<WorldPiece> oneTrail(const MeshStreaksSnapshot &streaks)
+{
+    std::vector<WorldPiece> pieces = piecesOf(streaks);
+    for (std::size_t i = 1; i < pieces.size(); ++i)
+        if ((pieces[i].a - pieces[i - 1].b).length() > 2.0 * kFloatBudget)
+            return {};
+    return pieces;
+}
+
+} // namespace
+
+void TestSceneMesh::streaksFollowTheParticles()
+{
+    // P5.8c: a particle's trail as 2D draws it (paintStreakFrame_): its history from tail to
+    // head, running east as the particle did, each end on what is drawn under it (no water
+    // drawn: the mesh's bed, through a threefold relief too), its alpha rising
+    // from the tail (the trail's share there) to the head, its width from the body's to the
+    // head's, in the style's color.
+    SpatialReferenceSystem srs(QStringLiteral("EPSG"), 32632);
+    GeoFrame frame(&srs);
+    SWMM2DResultsLayer layer;
+    QVERIFY(showArrows(layer));
+    OpenSWMM::Render::FlowStreakStyle style;
+    styleStreaks(style);
+    const std::vector<QPointF> history = eastward(25); // ages 0 to 2.4 s
+    const MeshStreakInput input{particleFrame(layer, {history}, 0.1), &style, 1.0, 1.0};
+    HeightField threefold;
+    threefold.setRelief(3.0, kBaseHeight);
+    for (const HeightField *relief : {static_cast<const HeightField *>(nullptr),
+                                      static_cast<const HeightField *>(&threefold)}) {
+        const auto streaks = buildMeshStreaks(layer, {input}, wholeMesh(layer), frame, relief);
+        QVERIFY(streaks);
+        QCOMPARE(streaks->trails, 1);
+        QCOMPARE(streaks->pieces, 24);
+        const std::vector<WorldPiece> trail = oneTrail(*streaks);
+        QCOMPARE(int(trail.size()), 24);
+        for (int i = 0; i < 24; ++i) {
+            const WorldPiece &piece = trail[std::size_t(i)];
+            const Vec3d a = onTheSurfaceAt(layer, frame, history[std::size_t(i)], relief);
+            const Vec3d b = onTheSurfaceAt(layer, frame, history[std::size_t(i + 1)], relief);
+            QVERIFY2((piece.a - a).length() <= 2.0 * kFloatBudget &&
+                         (piece.b - b).length() <= 2.0 * kFloatBudget,
+                     qPrintable(QStringLiteral("piece %1 is %2 and %3 m off the surface")
+                                    .arg(i)
+                                    .arg((piece.a - a).length())
+                                    .arg((piece.b - b).length())));
+            // Along the flow: east, as the particle ran (seen from above: the bed climbs east).
+            const Vec3d up = frame.upAt(piece.a);
+            const Vec3d along = (piece.b - piece.a) - up * (piece.b - piece.a).dot(up);
+            QVERIFY(along.dot(frame.eastAt(piece.a)) > 0.99 * along.length());
+            // The fade: the share of the trail behind each end, 2.4 s of 3 s at the oldest.
+            const double fractionA = 1.0 - (2.4 - 0.1 * i) / 3.0;
+            const double fractionB = 1.0 - (2.4 - 0.1 * (i + 1)) / 3.0;
+            QVERIFY2(std::abs(piece.colorA.alpha() - 255.0 * fractionA) <= 1.5 &&
+                         std::abs(piece.colorB.alpha() - 255.0 * fractionB) <= 1.5,
+                     qPrintable(QStringLiteral("piece %1's alphas %2 and %3, not %4 and %5")
+                                    .arg(i)
+                                    .arg(piece.colorA.alpha())
+                                    .arg(piece.colorB.alpha())
+                                    .arg(255.0 * fractionA)
+                                    .arg(255.0 * fractionB)));
+            QCOMPARE(piece.colorA.rgb(), QColor(255, 60, 20).rgb());
+            QCOMPARE(piece.colorB.rgb(), QColor(255, 60, 20).rgb());
+            QVERIFY(std::abs(piece.widthA - style.widthAtFraction(fractionA)) < 1e-4);
+            QVERIFY(std::abs(piece.widthB - style.widthAtFraction(fractionB)) < 1e-4);
+        }
+        QVERIFY(std::abs(trail.back().widthB - 6.0f) < 1e-4); // the head's width
+    }
+    // Nothing to draw: no snapshot.
+    QVERIFY(!buildMeshStreaks(layer, {}, wholeMesh(layer), frame, nullptr));
+}
+
+void TestSceneMesh::streaksKeepTheirWindow()
+{
+    // P5.8c: a trail shows its last trailDurationSeconds only, from a point between two samples
+    // when the window starts between them, at a share of 0 there; a long history is thinned to
+    // at most kMaxStreakPieces pieces, its tail and head kept.
+    SpatialReferenceSystem srs(QStringLiteral("EPSG"), 32632);
+    GeoFrame frame(&srs);
+    SWMM2DResultsLayer layer;
+    QVERIFY(showArrows(layer));
+    OpenSWMM::Render::FlowStreakStyle style;
+    styleStreaks(style);
+    style.setTrailDurationSeconds(0.55); // from age 1.85: halfway between 20.5 m and 21.5 m
+    const std::vector<QPointF> history = eastward(25);
+    {
+        const MeshStreakInput input{particleFrame(layer, {history}, 0.1), &style, 1.0, 1.0};
+        const auto streaks = buildMeshStreaks(layer, {input}, wholeMesh(layer), frame, nullptr);
+        QVERIFY(streaks);
+        const std::vector<WorldPiece> trail = oneTrail(*streaks);
+        QCOMPARE(int(trail.size()), 6);
+        const Vec3d tail = onTheSurfaceAt(layer, frame, alongTheMesh(21.0), nullptr);
+        QVERIFY2((trail.front().a - tail).length() <= 0.01,
+                 qPrintable(QStringLiteral("the tail is %1 m from 21 m")
+                                .arg((trail.front().a - tail).length())));
+        QVERIFY(trail.front().colorA.alpha() <= 1);
+        const Vec3d head = onTheSurfaceAt(layer, frame, history.back(), nullptr);
+        QVERIFY((trail.back().b - head).length() <= 2.0 * kFloatBudget);
+        QCOMPARE(trail.back().colorB.alpha(), 255);
+    }
+    // 200 samples 0.12 m apart: thinned, the ends kept.
+    style.setTrailDurationSeconds(3.0);
+    const std::vector<QPointF> dense = eastward(200, 0.12);
+    const MeshStreakInput input{particleFrame(layer, {dense}, 0.01), &style, 1.0, 1.0};
+    const auto streaks = buildMeshStreaks(layer, {input}, wholeMesh(layer), frame, nullptr);
+    QVERIFY(streaks);
+    const std::vector<WorldPiece> trail = oneTrail(*streaks);
+    QVERIFY2(!trail.empty() && int(trail.size()) <= kMaxStreakPieces,
+             qPrintable(QStringLiteral("%1 pieces").arg(trail.size())));
+    QVERIFY(int(trail.size()) >= kMaxStreakPieces / 2);
+    QVERIFY((trail.front().a - onTheSurfaceAt(layer, frame, dense.front(), nullptr)).length() <=
+            2.0 * kFloatBudget);
+    QVERIFY((trail.back().b - onTheSurfaceAt(layer, frame, dense.back(), nullptr)).length() <=
+            2.0 * kFloatBudget);
+}
+
+void TestSceneMesh::streaksFadeAsTheirParticles()
+{
+    // P5.8c: as 2D's: the input's opacity (the row's times its reveal fade) and a particle's
+    // retirement fade scale every alpha; a particle newer than its fade fades in; with
+    // colorByMagnitude the trail takes the speed palette's color at its head's speed. A trail
+    // shorter than 2 px on the screen is not drawn.
+    SpatialReferenceSystem srs(QStringLiteral("EPSG"), 32632);
+    GeoFrame frame(&srs);
+    SWMM2DResultsLayer layer;
+    QVERIFY(showArrows(layer));
+    OpenSWMM::Render::FlowStreakStyle style;
+    styleStreaks(style);
+    const std::vector<QPointF> history = eastward(25);
+    const auto headAlpha = [&](const MeshStreakInput &input, const MeshViewSampling &view) {
+        const auto streaks = buildMeshStreaks(layer, {input}, view, frame, nullptr);
+        const std::vector<WorldPiece> trail =
+            streaks ? oneTrail(*streaks) : std::vector<WorldPiece>{};
+        return trail.empty() ? -1 : trail.back().colorB.alpha();
+    };
+    const auto frameOf = [&] { return particleFrame(layer, {history}, 0.1); };
+    QCOMPARE(headAlpha({frameOf(), &style, 1.0, 1.0}, wholeMesh(layer)), 255);
+    // The input's opacity.
+    QVERIFY(std::abs(headAlpha({frameOf(), &style, 0.5, 1.0}, wholeMesh(layer)) - 128) <= 1);
+    // Retired half a fade ago: 1 - smoothstep(0.5) = 0.5.
+    {
+        auto retired = frameOf();
+        for (auto &particle : retired->particles)
+            particle.stoppedAt = retired->clock - 0.5 * style.lifetimeFadeSeconds();
+        QVERIFY(std::abs(headAlpha({retired, &style, 1.0, 1.0}, wholeMesh(layer)) - 128) <= 1);
+    }
+    // Born a quarter of the fade ago: smoothstep(0.25) = 0.15625.
+    {
+        auto newborn = frameOf();
+        for (auto &particle : newborn->particles)
+            particle.age = particle.previousAge = 0.25 * style.lifetimeFadeSeconds();
+        const int alpha = headAlpha({newborn, &style, 1.0, 1.0}, wholeMesh(layer));
+        QVERIFY2(std::abs(alpha - 255.0 * 0.15625) <= 1.5, qPrintable(QString::number(alpha)));
+    }
+    // Under 2 px across at a hundredth of a pixel per meter (24 m): none.
+    QCOMPARE(headAlpha({frameOf(), &style, 1.0, 1.0}, wholeMesh(layer, 0.01)), -1);
+    // The speed palette.
+    style.setColorByMagnitude(true);
+    const auto streaks =
+        buildMeshStreaks(layer, {{frameOf(), &style, 1.0, 1.0}}, wholeMesh(layer), frame, nullptr);
+    QVERIFY(streaks);
+    const std::vector<WorldPiece> trail = oneTrail(*streaks);
+    QVERIFY(!trail.empty());
+    QCOMPARE(trail.back().colorB.rgb(), style.colorForSpeed(1.0).rgb());
+    QVERIFY(style.colorForSpeed(1.0).rgb() != QColor(255, 60, 20).rgb());
+}
+
+void TestSceneMesh::streaksLieOnTheWaterOrTheTerrain()
+{
+    // Owner 2026-12-09 ("the streaks appear to be hovering over the terrain. They need to be
+    // rendered over the terrain except in places with 3D depth surface in which case they need to
+    // be aligned with that surface"): where the water row draws the water, a trail lies on its
+    // surface as mesh_water.vert raises it (each corner's depth over the draped mesh, 1 m deep
+    // here, three times through the relief); where it does not (the row hidden, or the water
+    // shallower than the row's minimum depth), on the mesh under it. Never dropped.
+    SpatialReferenceSystem srs(QStringLiteral("EPSG"), 32632);
+    GeoFrame frame(&srs);
+    HeightField relief;
+    relief.setRelief(3.0, kBaseHeight);
+    SWMM2DResultsLayer layer;
+    QVERIFY(showArrows(layer));
+    auto *water = layer.waterSurfaceSublayer();
+    QVERIFY(water);
+    water->setVisible(true);
+    water->setOpacity(1.0);
+    const auto levels = buildWaterLevels(layer);
+    QVERIFY(levels && levels->wetCells > 0);
+    OpenSWMM::Render::FlowStreakStyle style;
+    styleStreaks(style);
+    const std::vector<QPointF> history = eastward(25);
+    const auto check = [&](const WaterLevelsSnapshot *drawn, double minimumDepth, bool onWater) {
+        water->waterStyle()->setMinimumDepth(minimumDepth);
+        const MeshStreakInput input{particleFrame(layer, {history}, 0.1), &style, 1.0, 1.0};
+        const auto streaks =
+            buildMeshStreaks(layer, {input}, wholeMesh(layer), frame, &relief, drawn);
+        if (!streaks)
+            return QStringLiteral("no streaks");
+        const std::vector<WorldPiece> trail = oneTrail(*streaks);
+        if (trail.size() != 24)
+            return QStringLiteral("%1 pieces").arg(trail.size());
+        for (int i = 0; i <= 24; ++i) {
+            const QPointF at = history[std::size_t(i)];
+            const Vec3d end = i < 24 ? trail[std::size_t(i)].a : trail.back().b;
+            const Vec3d expected =
+                onTheSurfaceAt(layer, frame, at, &relief, onWater ? drawn : nullptr, minimumDepth);
+            if ((end - expected).length() > 2.0 * kFloatBudget)
+                return QStringLiteral("point %1 is %2 m off").arg(i).arg((end - expected).length());
+            // On the water it stands well over the mesh (about 3 m: 1 m of water, three times).
+            const double over =
+                (end - onTheSurfaceAt(layer, frame, at, &relief)).dot(frame.upAt(end));
+            if (onWater ? over < 2.0 : std::abs(over) > 2.0 * kFloatBudget)
+                return QStringLiteral("point %1 is %2 m over the mesh").arg(i).arg(over);
+        }
+        return QString();
+    };
+    QString failure = check(levels.get(), 0.05, true);
+    QVERIFY2(failure.isEmpty(), qPrintable(QStringLiteral("water drawn: ") + failure));
+    // 3 m: over every corner's depth (on the fixture's slope some reach about 1.5 m).
+    failure = check(levels.get(), 10.0, false); // over every corner's depth
+    QVERIFY2(failure.isEmpty(), qPrintable(QStringLiteral("water under the minimum: ") + failure));
+    failure = check(nullptr, 0.05, false);
+    QVERIFY2(failure.isEmpty(), qPrintable(QStringLiteral("no water drawn: ") + failure));
+}
+
+void TestSceneMesh::streaksSitOnTheDrapedTerrain()
+{
+    // Owner 2026-12-09: with a terrain and no water drawn, a trail lies on the terrain: on the
+    // mesh draped on it, as its cells are drawn (each vertex at the displayed terrain under it,
+    // everythingSitsOnTheTerrain; the beds 20-24.5 m, the terrain 120 m and up, twice about
+    // 100 m), interpolated under each point, and never under the terrain itself, which between
+    // the vertices can stand over the draped mesh (RampHeights repeats per tile: meters within a
+    // cell).
+    SpatialReferenceSystem srs(QStringLiteral("EPSG"), 32632);
+    GeoFrame frame(&srs);
+    RampHeights ramp;
+    HeightField relief;
+    relief.setProvider(&ramp);
+    relief.setRelief(2.0, 100.0);
+    QVERIFY(relief.hasTerrain());
+    SWMM2DResultsLayer layer;
+    QVERIFY(showArrows(layer));
+    OpenSWMM::Render::FlowStreakStyle style;
+    styleStreaks(style);
+    const std::vector<QPointF> history = eastward(25);
+    const auto streaks =
+        buildMeshStreaks(layer, {{particleFrame(layer, {history}, 0.1), &style, 1.0, 1.0}},
+                         wholeMesh(layer), frame, &relief);
+    QVERIFY(streaks);
+    const std::vector<WorldPiece> trail = oneTrail(*streaks);
+    QCOMPARE(int(trail.size()), 24);
+    for (int i = 0; i <= 24; ++i) {
+        const Vec3d end = i < 24 ? trail[std::size_t(i)].a : trail.back().b;
+        const Vec3d expected = onTheSurfaceAt(layer, frame, history[std::size_t(i)], &relief);
+        QVERIFY2((end - expected).length() <= 2.0 * kFloatBudget,
+                 qPrintable(QStringLiteral("point %1 is %2 m off the drawn surface")
+                                .arg(i)
+                                .arg((end - expected).length())));
+        const GeoPoint g = GeoFrame::geodeticFromEcef(end);
+        QVERIFY2(g.height >= relief.heightAt(g.lon, g.lat) - 0.01,
+                 qPrintable(QStringLiteral("point %1 stands %2 m under the terrain")
+                                .arg(i)
+                                .arg(relief.heightAt(g.lon, g.lat) - g.height)));
+    }
+}
+
+void TestSceneMesh::theDrapedCellsStayOverTheTerrainBetweenTheirCorners()
+{
+    // Owner 2026-12-09 ("draping of the mesh and attributes on the terrain ... are being truncated
+    // by the terrain sometimes ... for both the mesh layer and 2D output"): the cells stand on the
+    // terrain at their corners and are flat between them, where a terrain finer than the mesh
+    // (0.5 m bumps every 4 m under 10 m cells) rises over them. Under the mesh's footprint a half
+    // mask (no mesh layer covers the cells) keeps the terrain but sends it back from the eye by
+    // the drape margin, so every wet cell shows whole in a tilted view, as without any terrain,
+    // and the dry quad, drawn by no row, shows the terrain, as in 2D (a full mask would cut it).
+    Device device = openDevice();
+    if (!device.rhi)
+        QSKIP("No QRhi device with texture arrays");
+    SpatialReferenceSystem srs(QStringLiteral("EPSG"), 32632);
+    GeoFrame frame(&srs);
+    SWMM2DResultsLayer layer;
+    std::vector<float> depths(9, 1.0f);
+    depths[8] = 0.0f; // the quad is dry: no row draws it
+    showDepthFill(layer, squaresPlusQuad(), {depths});
+    double lon0 = 0.0;
+    double lat0 = 0.0;
+    QVERIFY(frame.canvasToGeodetic(kX0, kY0, lon0, lat0));
+    BumpHeights bumps(30.0, 0.5, 4.0, lon0, lat0);
+    HeightField relief;
+    relief.setProvider(&bumps);
+    QVERIFY(relief.hasTerrain());
+    const auto mesh = buildMeshSnapshot(layer, frame, &relief);
+    const auto colors = buildMeshColors(layer);
+    QVERIFY(mesh && colors);
+    QVERIFY(!colors->coversTerrain);
+    std::optional<BasemapTileSource::Layer> mask = drapeMeshMask(*mesh, frame);
+    QVERIFY(mask);
+    mask->opacity = 0.5; // the half mask, as GlobeView sets it without a covering mesh layer
+
+    SceneCameraModel camera;
+    lookDown(camera, frame);
+    Vec3d center;
+    QVERIFY(frame.canvasToWorld(kX0 + 15.0, kY0 + 10.0, 30.0, center));
+    camera.setMode(SceneCameraModel::Mode::Perspective);
+    camera.lookAt(center, 60.0, 30.0, 60.0);
+    const GlobeRenderer::FrameInput input = inputFor(camera);
+    Offscreen offscreen(*device.rhi, {400, 300});
+    QVERIFY(offscreen.ok);
+
+    // The cells with nothing in front of them: no terrain.
+    GlobeRenderer bare;
+    auto ownedBare = std::make_unique<MeshPass>();
+    ownedBare->setMesh(mesh);
+    ownedBare->setColors(colors);
+    ownedBare->setEdgeStyle(0.0, Qt::transparent);
+    bare.addPass(std::move(ownedBare));
+    const QImage alone = offscreen.draw(bare, input);
+    QVERIFY(!alone.isNull());
+    bare.release();
+    // The terrain alone (its colors under the dry quad).
+    GlobeRenderer plain;
+    plain.setHeightProvider(&bumps);
+    const QImage terrain = offscreen.draw(plain, input);
+    QVERIFY(!terrain.isNull());
+    plain.release();
+
+    // On the bumps, with the half mask under the footprint.
+    BasemapTileSource imagery;
+    imagery.setWorldBasemap(false);
+    imagery.setLayers({*mask});
+    GlobeRenderer renderer;
+    renderer.setHeightProvider(&bumps);
+    renderer.setImageProvider(&imagery);
+    auto ownedPass = std::make_unique<MeshPass>();
+    ownedPass->setMesh(mesh);
+    ownedPass->setColors(colors);
+    ownedPass->setEdgeStyle(0.0, Qt::transparent);
+    renderer.addPass(std::move(ownedPass));
+    const QImage draped = drawWithTiles(offscreen, renderer, input);
+    QVERIFY(!draped.isNull());
+    alone.save(outputDir() + QStringLiteral("/drape-bumps-alone.png"));
+    draped.save(outputDir() + QStringLiteral("/drape-bumps.png"));
+
+    // Points inside each display triangle, a fifth of the way in from its edges: the cell's own
+    // pixels in both frames.
+    const QVector<QPointF> &scene = layer.m_sceneVerts;
+    const std::vector<double> &bed = layer.vertexBedElevations();
+    int checked = 0;
+    int dryChecked = 0;
+    QStringList cut;
+    QStringList gone;
+    for (std::size_t t = 0; t < layer.triVertexIndices().size(); ++t) {
+        const std::array<int, 3> &tri = layer.triVertexIndices()[t];
+        const bool dry = layer.triCellMap()[t] == 8;
+        std::array<Vec3d, 3> corner;
+        for (int k = 0; k < 3; ++k) {
+            const int v = tri[std::size_t(k)];
+            QVERIFY(frame.canvasToWorld(
+                scene[v].x(), -scene[v].y(),
+                meshDisplayedHeight(scene[v], bed[std::size_t(v)], frame, &relief),
+                corner[std::size_t(k)]));
+        }
+        for (const std::array<double, 3> &w :
+             {std::array<double, 3>{1.0 / 3.0, 1.0 / 3.0, 1.0 / 3.0},
+              std::array<double, 3>{0.6, 0.2, 0.2}, std::array<double, 3>{0.2, 0.6, 0.2},
+              std::array<double, 3>{0.2, 0.2, 0.6}}) {
+            const Vec3d at = corner[0] * w[0] + corner[1] * w[1] + corner[2] * w[2];
+            const std::optional<QPointF> p = camera.pixelAt(at);
+            if (!p || !QRect(2, 2, 396, 296).contains(p->toPoint()))
+                continue;
+            const QPoint pixel(int(std::lround(p->x())), int(std::lround(p->y())));
+            if (dry) {
+                ++dryChecked;
+                if (colorDistance(draped.pixelColor(pixel), terrain.pixelColor(pixel)) > 12)
+                    gone << QStringLiteral("(%1, %2) %3 for %4")
+                                .arg(pixel.x())
+                                .arg(pixel.y())
+                                .arg(draped.pixelColor(pixel).name(),
+                                     terrain.pixelColor(pixel).name());
+                continue;
+            }
+            ++checked;
+            if (colorDistance(draped.pixelColor(pixel), alone.pixelColor(pixel)) > 12)
+                cut << QStringLiteral("(%1, %2) %3 for %4")
+                           .arg(pixel.x())
+                           .arg(pixel.y())
+                           .arg(draped.pixelColor(pixel).name(), alone.pixelColor(pixel).name());
+        }
+    }
+    QVERIFY2(checked > 20, qPrintable(QString::number(checked)));
+    QVERIFY2(cut.isEmpty(), qPrintable(QStringLiteral("%1 of %2 cell points show the terrain: %3")
+                                           .arg(cut.size())
+                                           .arg(checked)
+                                           .arg(cut.mid(0, 6).join(QStringLiteral("; ")))));
+    QVERIFY2(dryChecked > 2, qPrintable(QString::number(dryChecked)));
+    QVERIFY2(
+        gone.isEmpty(),
+        qPrintable(QStringLiteral("%1 of %2 points of the dry quad do not show the terrain: %3")
+                       .arg(gone.size())
+                       .arg(dryChecked)
+                       .arg(gone.mid(0, 6).join(QStringLiteral("; ")))));
+    renderer.release();
+}
+
+void TestSceneMesh::aStreakIsDrawn()
+{
+    // P5.8c: MeshOverlayPass draws a trail in plan view: by its head it shows the style's color;
+    // 3 m past the head, and 3 m beside the trail, the ground shows; its tail fades into it.
+    Device device = openDevice();
+    if (!device.rhi)
+        QSKIP("No QRhi device with texture arrays");
+    SpatialReferenceSystem srs(QStringLiteral("EPSG"), 32632);
+    GeoFrame frame(&srs);
+    SWMM2DResultsLayer layer;
+    QVERIFY(showArrows(layer));
+    OpenSWMM::Render::FlowStreakStyle style;
+    styleStreaks(style);
+    SceneCameraModel camera;
+    lookDown(camera, frame);
+    Vec3d center;
+    frame.canvasToWorld(kX0 + 15.0, kY0 + 5.0, bedAt(kX0 + 15.0, kY0 + 5.0), center);
+    camera.setMode(SceneCameraModel::Mode::Plan);
+    camera.lookAt(center, 45.0, 0.0, 0.0);
+    Offscreen offscreen(*device.rhi, {400, 300});
+    QVERIFY(offscreen.ok);
+    GlobeRenderer renderer;
+    auto ownedPass = std::make_unique<MeshOverlayPass>();
+    MeshOverlayPass *pass = ownedPass.get();
+    renderer.addPass(std::move(ownedPass));
+    const GlobeRenderer::FrameInput input = inputFor(camera);
+
+    const std::vector<QPointF> history = eastward(23); // 2.5 m to 24.5 m
+    const auto streaks =
+        buildMeshStreaks(layer, {{particleFrame(layer, {history}, 0.1), &style, 1.0, 1.0}},
+                         wholeMesh(layer), frame, nullptr);
+    QVERIFY(streaks && streaks->pieces == 22);
+    const QImage ground = offscreen.draw(renderer, input);
+    QVERIFY(!ground.isNull());
+    pass->setStreaks(streaks);
+    const QImage image = offscreen.draw(renderer, input);
+    QVERIFY(!image.isNull());
+    QCOMPARE(pass->stats().streakPieces, 22);
+    ground.save(outputDir() + QStringLiteral("/streak-none.png"));
+    image.save(outputDir() + QStringLiteral("/streak.png"));
+
+    const auto pixel = [&](double meters, double north) {
+        return pixelOf(camera, onTheSurfaceAt(layer, frame,
+                                              alongTheMesh(meters) - QPointF(0.0, north), nullptr));
+    };
+    const QPoint byHead = pixel(23.5, 0.0);
+    const QPoint pastHead = pixel(27.5, 0.0);
+    const QPoint beside = pixel(15.0, 3.0);
+    const QPoint atTail = pixel(2.6, 0.0);
+    const QColor color(255, 60, 20);
+    const QColor seenHead = image.pixelColor(byHead);
+    QVERIFY2(colorDistance(seenHead, color) <= 40,
+             qPrintable(QStringLiteral("by the head %1").arg(seenHead.name())));
+    // As wide as the style's head there (about 6 px): 2 px off its axis, the color too.
+    for (const QPoint &side : {byHead + QPoint(0, 2), byHead - QPoint(0, 2)})
+        QVERIFY2(colorDistance(image.pixelColor(side), color) <= 40,
+                 qPrintable(
+                     QStringLiteral("2 px beside the head %1").arg(image.pixelColor(side).name())));
+    for (const QPoint &at : {pastHead, beside})
+        QVERIFY2(colorDistance(image.pixelColor(at), ground.pixelColor(at)) <= 2,
+                 qPrintable(QStringLiteral("(%1, %2) shows %3, the ground %4")
+                                .arg(at.x())
+                                .arg(at.y())
+                                .arg(image.pixelColor(at).name(), ground.pixelColor(at).name())));
+    // The tail, at 27 % of the head's alpha (2.2 s of a 3 s trail behind it), is nearer the ground
+    // than the color.
+    QVERIFY2(colorDistance(image.pixelColor(atTail), ground.pixelColor(atTail)) <
+                 colorDistance(image.pixelColor(atTail), color),
+             qPrintable(QStringLiteral("the tail shows %1").arg(image.pixelColor(atTail).name())));
+    pass->setStreaks(nullptr);
+    const QImage cleared = offscreen.draw(renderer, input);
+    QCOMPARE(pass->stats().streakPieces, 0);
+    QVERIFY(colorDistance(cleared.pixelColor(byHead), ground.pixelColor(byHead)) <= 2);
+    renderer.release();
+}
+
+QTEST_MAIN(TestSceneMesh)
+#include "test_scene_mesh.moc"

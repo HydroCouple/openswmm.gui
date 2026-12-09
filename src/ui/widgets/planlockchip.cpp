@@ -38,14 +38,20 @@ PlanLockChip::PlanLockChip(QWidget *map, scene::SceneCameraModel *camera)
     setCursor(Qt::PointingHandCursor);
     setAttribute(Qt::WA_TranslucentBackground);
     setAttribute(Qt::WA_Hover);
-    setAccessibleName(tr("Plan view is locked. Unlock"));
-    setToolTip(tr("Unlock plan view"));
     connect(this, &QAbstractButton::clicked, this, [this] {
-        if (m_camera)
+        if (m_camera && m_camera->isPlanLocked()) {
             m_camera->setPlanLocked(false);
+        } else if (m_offered) {
+            setOffered(false);
+            emit lockRequested();
+        }
     });
     if (m_camera)
-        connect(m_camera, &scene::SceneCameraModel::planLockedChanged, this, &PlanLockChip::sync);
+        connect(m_camera, &scene::SceneCameraModel::planLockedChanged, this, [this](bool locked) {
+            if (locked)
+                m_offered = false;
+            sync();
+        });
     connect(ActionRegistry::instance(), &ActionRegistry::shortcutChanged, this,
             [this](const QString &id) {
                 if (id == QLatin1String(kLockActionId))
@@ -57,9 +63,19 @@ PlanLockChip::PlanLockChip(QWidget *map, scene::SceneCameraModel *camera)
     sync();
 }
 
+void PlanLockChip::setOffered(bool offered)
+{
+    if (offered == m_offered)
+        return;
+    m_offered = offered;
+    sync();
+}
+
 QString PlanLockChip::label() const
 {
     const bool narrow = m_map && m_map->width() < kNarrowMap;
+    if (m_offered && !(m_camera && m_camera->isPlanLocked()))
+        return narrow ? tr("Lock plan view?") : tr("Lock plan view for editing?");
     return narrow ? tr("Plan locked") : tr("Plan view locked · grid north");
 }
 
@@ -102,9 +118,12 @@ void PlanLockChip::relayout()
 void PlanLockChip::sync()
 {
     const bool locked = m_camera && m_camera->isPlanLocked();
+    setAccessibleName(locked ? tr("Plan view is locked. Unlock")
+                             : tr("Lock plan view for editing"));
+    setToolTip(locked ? tr("Unlock plan view") : tr("Lock plan view while editing"));
     relayout();
-    setVisible(locked);
-    if (locked)
+    setVisible(locked || m_offered);
+    if (locked || m_offered)
         raise();
 }
 

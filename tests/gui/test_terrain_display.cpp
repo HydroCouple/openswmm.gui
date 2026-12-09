@@ -12,6 +12,11 @@
  *            - The Layers dock tags the active terrain's row "terrain"; the document's model
  *              source follows the active terrain and its vertical unit.
  *            - The display values survive save and reopen; defaults are not written.
+ *            - P4.7 (R23): the world basemap (off by default) and the surface color (by default the
+ *              2D map's background): the model, the 3D Display group's World Basemap and Surface
+ *              Color, and what the 3D view hands its renderer and imagery.
+ *            - P4.7 (R17): the network placement (On surface by default): the model, the 3D
+ *              Display group's Network list, save and reopen.
  *            Settings live in tests/output/globe3d/p3/p3.1/settings (reviewable).
  * @author    Caleb Buahin <caleb.buahin@gmail.com>
  * @date      2026
@@ -23,6 +28,8 @@
 #include "map/mapcanvas.h"
 #include "project/openswmmvisworkspace.h"
 #include "project/projectserializer.h"
+#include "scene/basemaptilesource.h"
+#include "scene/globesceneitem.h"
 #include "scene/globeview.h"
 #include "scene/terraindisplaymodel.h"
 #include "swmmvisprojectwindow.h"
@@ -36,6 +43,9 @@
 
 #include <QAbstractButton>
 #include <QAction>
+#include <QApplication>
+#include <QColorDialog>
+#include <QComboBox>
 #include <QCheckBox>
 #include <QDir>
 #include <QDoubleSpinBox>
@@ -45,6 +55,7 @@
 #include <QSettings>
 #include <QSignalSpy>
 #include <QSlider>
+#include <QTimer>
 #include <QSortFilterProxyModel>
 #include <QTest>
 #include <QTreeView>
@@ -172,6 +183,8 @@ private slots:
     void tabGroupAndPopoverShareTheModel();
     void layersTagAndTheDocumentsSource();
     void displaySurvivesSaveAndReopen();
+    void worldBasemapAndSurfaceColor();
+    void networkPlacementChoosesTheMode();
 };
 
 void TestTerrainDisplay::initTestCase()
@@ -509,6 +522,9 @@ void TestTerrainDisplay::displaySurvivesSaveAndReopen()
         d.opacity = 0.45;
         d.hillshade = false;
         d.elevationTint = true;
+        d.worldBasemap = true;
+        d.surfaceColor = QColor(250, 240, 230);
+        d.networkPlacement = openswmmvis::scene::NetworkPlacement::AtInvertsSeeThrough;
         h.window->terrainDisplay()->setDisplay(d);
         QVERIFY2(ProjectSerializer::saveToFile(oswp, h.window, &error), qPrintable(error));
     }
@@ -522,11 +538,103 @@ void TestTerrainDisplay::displaySurvivesSaveAndReopen()
         QCOMPARE(d.opacity, 0.45);
         QVERIFY(!d.hillshade);
         QVERIFY(d.elevationTint);
+        QVERIFY(d.worldBasemap);
+        QCOMPARE(d.surfaceColor, QColor(250, 240, 230));
+        QVERIFY(d.networkPlacement == openswmmvis::scene::NetworkPlacement::AtInvertsSeeThrough);
         // Defaults are not written.
         h.window->terrainDisplay()->setDisplay(TerrainDisplayModel::Display{});
         QVERIFY2(ProjectSerializer::saveToFile(plain, h.window, &error), qPrintable(error));
     }
     QVERIFY(!canvasBlock(plain).contains(QStringLiteral("terrainDisplay")));
+}
+
+void TestTerrainDisplay::worldBasemapAndSurfaceColor()
+{
+    TerrainDisplayModel model;
+    QVERIFY(!model.worldBasemap());
+    QVERIFY(!model.surfaceColor().isValid());
+    QSignalSpy display(&model, &TerrainDisplayModel::displayChanged);
+    model.setWorldBasemap(true);
+    QCOMPARE(display.count(), 1);
+    model.setWorldBasemap(true);
+    QCOMPARE(display.count(), 1);
+    QVERIFY(!model.isDefaultDisplay());
+    model.setSurfaceColor(QColor(250, 240, 230, 100)); // the surface is opaque
+    QCOMPARE(display.count(), 2);
+    QCOMPARE(model.surfaceColor(), QColor(250, 240, 230));
+    model.setDisplay(TerrainDisplayModel::Display{});
+    QVERIFY(model.isDefaultDisplay());
+    QVERIFY(!model.surfaceColor().isValid());
+
+    // The 3D Display group: World Basemap beside Hillshade, Surface Color picks the color.
+    TerrainToolbar toolbar(QStringLiteral("Terrain"));
+    toolbar.setDisplayModel(&model);
+    QAction *world = toolbar.worldBasemapAction();
+    QAction *surface = toolbar.surfaceColorAction();
+    QVERIFY(world && surface);
+    QCOMPARE(world->text(), QStringLiteral("World Basemap"));
+    QCOMPARE(surface->text(), QStringLiteral("Surface Color"));
+    QVERIFY(world->isCheckable() && !world->isChecked());
+    QVERIFY(!surface->isCheckable());
+    QVERIFY(!world->icon().isNull() && !surface->icon().isNull());
+    world->trigger();
+    QVERIFY(model.worldBasemap());
+    model.setWorldBasemap(false);
+    QVERIFY(!world->isChecked());
+    const QColor picked(240, 248, 255);
+    QTimer::singleShot(0, this, [picked] {
+        auto *dialog = qobject_cast<QColorDialog *>(QApplication::activeModalWidget());
+        if (!dialog)
+            return;
+        dialog->setCurrentColor(picked);
+        dialog->accept();
+    });
+    surface->trigger();
+    QCOMPARE(model.surfaceColor(), picked);
+
+    // The 3D view: the world flag reaches the imagery; the surface follows the 2D map's background
+    // until a color is chosen.
+    Harness h;
+    QVERIFY(h.open());
+    TerrainDisplayModel *document = h.window->terrainDisplay();
+    QVERIFY(document && document->isDefaultDisplay());
+    QVERIFY(!h.globe->imagery()->worldBasemap());
+    QVERIFY(!h.globe->sceneItem()->display().worldBasemap);
+    QCOMPARE(h.globe->sceneItem()->display().surfaceColor, h.canvas->backgroundColor());
+    h.canvas->setBackgroundColor(QColor(10, 20, 30));
+    QCOMPARE(h.globe->sceneItem()->display().surfaceColor, QColor(10, 20, 30));
+    document->setSurfaceColor(QColor(250, 240, 230));
+    QCOMPARE(h.globe->sceneItem()->display().surfaceColor, QColor(250, 240, 230));
+    document->setWorldBasemap(true);
+    QVERIFY(h.globe->imagery()->worldBasemap());
+    QVERIFY(h.globe->sceneItem()->display().worldBasemap);
+}
+
+void TestTerrainDisplay::networkPlacementChoosesTheMode()
+{
+    using openswmmvis::scene::NetworkPlacement;
+    TerrainDisplayModel model;
+    QVERIFY(model.networkPlacement() == NetworkPlacement::OnSurface);
+    QSignalSpy display(&model, &TerrainDisplayModel::displayChanged);
+    model.setNetworkPlacement(NetworkPlacement::AtInverts);
+    QCOMPARE(display.count(), 1);
+    model.setNetworkPlacement(NetworkPlacement::AtInverts);
+    QCOMPARE(display.count(), 1);
+    QVERIFY(!model.isDefaultDisplay());
+
+    TerrainToolbar toolbar(QStringLiteral("Terrain"));
+    toolbar.setDisplayModel(&model);
+    QComboBox *network = toolbar.networkPlacementCombo();
+    QVERIFY(network);
+    QCOMPARE(network->count(), 3);
+    QCOMPARE(network->itemText(0), QStringLiteral("On surface"));
+    QCOMPARE(network->itemText(1), QStringLiteral("At inverts"));
+    QCOMPARE(network->itemText(2), QStringLiteral("At inverts, see-through"));
+    QCOMPARE(network->currentIndex(), 1);
+    network->setCurrentIndex(2);
+    QVERIFY(model.networkPlacement() == NetworkPlacement::AtInvertsSeeThrough);
+    model.setNetworkPlacement(NetworkPlacement::OnSurface);
+    QCOMPARE(network->currentIndex(), 0);
 }
 
 QTEST_MAIN(TestTerrainDisplay)

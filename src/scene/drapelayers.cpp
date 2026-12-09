@@ -16,6 +16,7 @@
 #include "map/spatialreferencesystem.h"
 #include "render/subcatchmentgeometry.h"
 #include "scene/geoframe.h"
+#include "scene/meshsnapshot.h"
 #include "scene/networksnapshot.h"
 #include "scene/scenemath.h"
 #include "scene/tilepyramid.h"
@@ -82,16 +83,18 @@ public:
     struct Item {
         QRectF bounds;
         QPainterPath path;
+        QBrush fill; ///< C4: its own fill (a results row's color), else the shared one.
     };
 
     std::vector<Item> items;
     QBrush fill;
     QPen outline = QPen(Qt::NoPen);
 
-    void add(const QPainterPath &path)
+    void add(const QPainterPath &path) { add(path, fill); }
+    void add(const QPainterPath &path, const QBrush &brush)
     {
         if (!path.isEmpty())
-            items.push_back({path.boundingRect(), path});
+            items.push_back({path.boundingRect(), path, brush});
     }
 
     QImage render(const TileBounds &b, int size) const
@@ -111,7 +114,7 @@ public:
         for (const Item &item : items) {
             if (!item.bounds.intersects(tile))
                 continue;
-            painter.fillPath(item.path, fill);
+            painter.fillPath(item.path, item.fill);
             if (pen.style() != Qt::NoPen)
                 painter.strokePath(item.path, pen);
         }
@@ -272,15 +275,20 @@ std::optional<BasemapTileSource::Layer> drapePolygons(const GISVectorLayer &laye
     return layerOf(polygons, layer.opacity());
 }
 
-std::optional<BasemapTileSource::Layer> drapeSubcatchments(const SWMMModelLayer &layer,
-                                                           const GeoFrame &frame)
+std::optional<BasemapTileSource::Layer>
+drapeSubcatchments(const SWMMModelLayer &layer, const GeoFrame &frame, SWMMResultsLayer *results)
 {
-    const SubcatchmentFills fills = subcatchmentFills(layer);
-    if (fills.polygons.isEmpty() || fills.color.alpha() == 0)
+    const SubcatchmentFills fills = subcatchmentFills(layer, results);
+    if (fills.polygons.isEmpty())
         return std::nullopt;
     auto polygons = std::make_shared<Polygons>();
     polygons->fill = fills.color;
-    for (const QVector<QPointF> &polygon : fills.polygons) {
+    for (int i = 0; i < fills.polygons.size(); ++i) {
+        // C4: the results row's color where it paints one, the kind's fill elsewhere.
+        const QColor color = fills.colors.value(i).isValid() ? fills.colors.at(i) : fills.color;
+        if (color.alpha() == 0)
+            continue;
+        const QVector<QPointF> &polygon = fills.polygons.at(i);
         QPainterPath path;
         path.setFillRule(Qt::OddEvenFill);
         bool placed = true;
@@ -297,11 +305,44 @@ std::optional<BasemapTileSource::Layer> drapeSubcatchments(const SWMMModelLayer 
             path.closeSubpath();
         }
         if (placed)
-            polygons->add(path);
+            polygons->add(path, QBrush(color));
     }
     if (polygons->items.empty())
         return std::nullopt;
     return layerOf(polygons, layer.opacity());
+}
+
+std::optional<BasemapTileSource::Layer> drapeMeshMask(const MeshSnapshot &mesh,
+                                                      const GeoFrame &frame)
+{
+    // Every loop is one subpath; odd-even leaves the holes (inner loops) out of the mask.
+    QPainterPath plane;
+    plane.setFillRule(Qt::OddEvenFill);
+    for (const std::vector<QPointF> &loop : mesh.boundaryLoopsCanvas) {
+        if (loop.size() < 3)
+            continue;
+        bool placed = true;
+        for (std::size_t i = 0; i < loop.size() && placed; ++i) {
+            QPointF p;
+            placed = toPlane(frame, loop[i].x(), loop[i].y(), p);
+            if (i == 0)
+                plane.moveTo(p);
+            else
+                plane.lineTo(p);
+        }
+        if (!placed)
+            return std::nullopt;
+        plane.closeSubpath();
+    }
+    if (plane.isEmpty())
+        return std::nullopt;
+    auto polygons = std::make_shared<Polygons>();
+    polygons->fill = QBrush(Qt::white);
+    polygons->add(plane);
+    BasemapTileSource::Layer out = layerOf(polygons, 1.0);
+    out.mask = true;
+    out.renderRevision = mesh.revision;
+    return out;
 }
 
 } // namespace openswmmvis::scene

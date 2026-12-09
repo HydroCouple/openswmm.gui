@@ -1,0 +1,532 @@
+/**
+ * @file      meshsnapshot.h
+ * @brief     What the 3D mesh pass draws of a 2D mesh: its display triangles as immutable vertex
+ *            arrays standing on the bed, and the mesh's boundary.
+ * @details   3D globe viewer P5 sub-plan, P5.1 (model side). The renderer never reads a live
+ *            layer; it receives shared_ptr<const ...> snapshots built from SWMM2DResultsLayer's
+ *            scene cache, the same display fan the 2D renderer paints (one triangle per triangle
+ *            cell, two per quad on the engine's diagonal). Vertices are non-indexed (plan P0.4: 16
+ *            bytes each, three per triangle) as float offsets from a per-chunk anchor (plan
+ *            section 4.6): a chunk lies in one cell of GeoFrame::kAnchorSpan and holds at most
+ *            kMaxMeshChunkVertices vertices. The cell's values and colors travel separately
+ *            (P5.2), so a time step changes no geometry.
+ * @author    Caleb Buahin <caleb.buahin@gmail.com>
+ * @date      2026
+ * @copyright Copyright (c) 2026 Caleb Buahin. All rights reserved.
+ * @license   GPL-3.0-or-later
+ */
+
+#ifndef OPENSWMMVIS_SCENE_MESHSNAPSHOT_H
+#define OPENSWMMVIS_SCENE_MESHSNAPSHOT_H
+
+#include "scene/networksnapshot.h" // NetworkMarker
+#include "scene/scenemath.h"
+
+#include <QColor>
+#include <QPointF>
+#include <QRectF>
+#include <QtGlobal>
+
+#include <memory>
+#include <vector>
+
+class SWMM2DMeshLayer;
+class SWMM2DResultsLayer;
+
+namespace OpenSWMM::Render
+{
+struct FlowParticleFrame;
+class FlowStreakStyle;
+} // namespace OpenSWMM::Render
+
+namespace openswmmvis::scene
+{
+
+class GeoFrame;
+class HeightField;
+
+/*! \brief Most vertices in one chunk: one upload and one draw each. */
+inline constexpr std::size_t kMaxMeshChunkVertices = 65536;
+/*! \brief Bits of MeshVertex::packed that hold the cell index. */
+inline constexpr quint32 kMeshCellBits = 24;
+/*! \brief Largest cell index a vertex can name: 16,777,215. Cells past it are not drawn. */
+inline constexpr quint32 kMaxMeshCells = (1u << kMeshCellBits) - 1u;
+/*! \brief Shift of the triangle corner (0, 1, 2) in MeshVertex::packed. */
+inline constexpr quint32 kMeshCornerShift = 24;
+/*! \brief Shift of the diagonal mask in MeshVertex::packed. */
+inline constexpr quint32 kMeshDiagonalShift = 26;
+
+/*!
+ * \brief Packs a vertex's cell, its corner in its triangle and the triangle's diagonal mask.
+ * \param diagonalMask Bit k set: the edge opposite corner k is a quad's diagonal, not a mesh edge.
+ */
+[[nodiscard]] constexpr quint32 packMeshVertex(quint32 cell, quint32 corner, quint32 diagonalMask)
+{
+    return (cell & kMaxMeshCells) | ((corner & 3u) << kMeshCornerShift) |
+           ((diagonalMask & 7u) << kMeshDiagonalShift);
+}
+/*! \brief The cell index of a packed vertex. */
+[[nodiscard]] constexpr quint32 meshCellOf(quint32 packed)
+{
+    return packed & kMaxMeshCells;
+}
+/*! \brief The corner (0, 1, 2) of a packed vertex in its triangle. */
+[[nodiscard]] constexpr quint32 meshCornerOf(quint32 packed)
+{
+    return (packed >> kMeshCornerShift) & 3u;
+}
+/*! \brief The diagonal mask of a packed vertex's triangle. */
+[[nodiscard]] constexpr quint32 meshDiagonalMaskOf(quint32 packed)
+{
+    return (packed >> kMeshDiagonalShift) & 7u;
+}
+
+/*!
+ * \struct MeshVertex
+ * \brief One corner of one display triangle: the vertex layout of mesh_cells.vert.
+ * \details The position is the bed (exaggerated as the terrain is) relative to the chunk anchor.
+ *          The packed word names the cell, the corner (so the shader can build barycentric
+ *          coordinates for the edges) and which edges of the triangle are a quad's diagonal; the
+ *          three vertices of a triangle carry the same mask.
+ */
+struct MeshVertex {
+    float position[3] = {0.0f, 0.0f, 0.0f}; ///< Relative to the chunk anchor.
+    quint32 packed = 0;                     ///< packMeshVertex(cell, corner, diagonalMask).
+};
+static_assert(sizeof(MeshVertex) == 16, "mesh_cells.vert reads 16-byte vertices");
+
+/*!
+ * \struct MeshChunk
+ * \brief The triangles that share one anchor: whole triangles, three vertices each, at most
+ *        kMaxMeshChunkVertices.
+ */
+struct MeshChunk {
+    Vec3d anchor;                     ///< World position the offsets are relative to.
+    std::vector<MeshVertex> vertices; ///< Three per triangle, corners 0, 1, 2 in order.
+};
+
+/*!
+ * \struct MeshSnapshot
+ * \brief A 2D mesh, ready to upload; one revision per build.
+ */
+struct MeshSnapshot {
+    std::vector<MeshChunk> chunks;
+    /*!
+     * \brief P5.3 (R1): the skirt, chunked like the cells: a wall from every boundary edge down
+     *        (or up) to the base height, two triangles each, in the adjacent cell's index with
+     *        every edge masked, so it takes that cell's color and draws no edge lines. It closes
+     *        the gap between the mesh standing at its bed and the ground around the footprint.
+     */
+    std::vector<MeshChunk> skirt;
+    int cellCount = 0; ///< The layer's cells; MeshVertex::packed indexes them.
+    /*!
+     * \brief The mesh's boundary: each loop the world positions (at the bed) of the vertices
+     *        along a closed run of edges that belong to one triangle only, the last joined to the
+     *        first. For the skirt and the terrain mask (P5.3).
+     */
+    std::vector<std::vector<Vec3d>> boundaryLoops;
+    /*! \brief The same loops in the canvas CRS (y up), for the terrain mask (P5.3). */
+    std::vector<std::vector<QPointF>> boundaryLoopsCanvas;
+    quint64 revision = 0;     ///< New for every build.
+    quint64 geomRevision = 0; ///< SWMM2DResultsLayer::geomRevision the geometry came from.
+    /*! \brief The mean of the placed vertices' heights as shown (exaggerated): the first guess of
+     *         a pick's bed height where no terrain is under the pixel (P5.4, R8). */
+    double meanHeight = 0.0;
+
+    /*! \brief Number of cell vertices over every chunk (three per triangle); not the skirt's. */
+    [[nodiscard]] std::size_t vertexCount() const;
+};
+
+/*!
+ * \struct MeshColorsSnapshot
+ * \brief What the cells show this step (P5.2, R2, R3): one straight RGBA8 per cell, red in the
+ *        lowest byte, alpha 0 where nothing is drawn (dry, below the range without a below color,
+ *        or no visible fill row). Resolved on the GUI thread by the 2D renderer's rules for every
+ *        visible fill row in paint order, so a step changes this snapshot only, never the geometry.
+ */
+struct MeshColorsSnapshot {
+    std::vector<quint32> colors; ///< One per cell of the MeshSnapshot with the same cellCount.
+    int cellCount = 0;           ///< The cells the colors were built for.
+    int time = -1;               ///< The results' current time index when built; -1 for a mesh.
+    quint64 frameRevision = 0;   ///< SWMM2DResultsLayer::frameRevision when built.
+    quint64 revision = 0;        ///< New for every build.
+    /*!
+     * \brief P5.5: the mesh edges over the cells, from the topmost visible edge row (the
+     *        results layer's, else the mesh layer's): its line width in logical pixels, 0 when
+     *        no row draws edges.
+     */
+    double edgeWidth = 0.0;
+    QColor edgeColor; ///< The row's straight color with its opacity applied; invalid for none.
+    /*!
+     * \brief Owner 2026-12-08: a shown 2D mesh layer's cell rows color every cell, so the 3D
+     *        terrain is cut out under the mesh (R1) and no cell leaves a hole. False otherwise:
+     *        the terrain stays whole under the cells, as the basemap shows under them in 2D.
+     */
+    bool coversTerrain = false;
+};
+
+/*!
+ * \struct MeshSelectionSnapshot
+ * \brief Which cells are highlighted (P5.2, R8): the layer's highlightedCells as one flag per cell.
+ */
+struct MeshSelectionSnapshot {
+    std::vector<quint8> flags; ///< One per cell; bit 0: selected.
+    int cellCount = 0;
+    int selectedCount = 0;
+    quint64 revision = 0; ///< New for every build.
+};
+
+/*!
+ * \struct WaterVertex
+ * \brief P5.7: one corner of one display triangle of the water surface: mesh_water.vert's layout.
+ * \details The position is the bed as the cells stand (exaggerated as the terrain is) relative to
+ *          the chunk anchor; the shader raises it by the vertex's depth from the levels.
+ */
+struct WaterVertex {
+    float position[3] = {0.0f, 0.0f, 0.0f}; ///< Relative to the chunk anchor.
+    quint32 vertex = 0;                     ///< The mesh vertex: its texel in the levels.
+};
+static_assert(sizeof(WaterVertex) == 16, "mesh_water.vert reads 16-byte vertices");
+
+/*!
+ * \struct WaterChunk
+ * \brief The water triangles that share one anchor (as MeshChunk), with what the shader needs to
+ *        raise them and to place the ripples.
+ */
+struct WaterChunk {
+    Vec3d anchor;   ///< World position the offsets are relative to.
+    Vec3d up;       ///< The frame's up at the anchor: the surface rises along it.
+    QPointF planar; ///< The anchor in the snapshot's planar frame: meters east and north.
+    std::vector<WaterVertex> vertices; ///< Three per triangle.
+};
+
+/*!
+ * \struct WaterSnapshot
+ * \brief P5.7 (static, per geometry revision): the display triangles the water surface may cover,
+ *        every one, ready to upload. Whether a triangle draws, and how high, is the levels'.
+ * \details The planar frame is the local east and north at the first chunk's anchor, so a corner's
+ *          planar position, chunk.planar + (offset . east, offset . north) x metersPerUnit, is the
+ *          same from every chunk that holds its vertex and the ripples run on across chunks.
+ */
+struct WaterSnapshot {
+    std::vector<WaterChunk> chunks;
+    Vec3d east;                 ///< The planar frame's east axis, a world unit vector.
+    Vec3d north;                ///< Its north axis.
+    double metersPerUnit = 1.0; ///< Meters per world unit along the plane: 1 on the globe.
+    double heightScale = 1.0;   ///< World height per meter of depth: the relief's exaggeration.
+    int vertexCount = 0;        ///< The mesh's vertices: the texels the levels hold.
+    quint64 revision = 0;       ///< New for every build.
+    quint64 geomRevision = 0;   ///< SWMM2DResultsLayer::geomRevision the geometry came from.
+};
+
+/*! \brief Texels per row of the water levels texture (RGBA32F). */
+inline constexpr int kWaterLevelsWidth = 2048;
+
+/*!
+ * \struct WaterLevelsSnapshot
+ * \brief P5.7 (per step): each mesh vertex's water as four floats, in whole rows of
+ *        kWaterLevelsWidth texels: the depth (its level less its bed, meters; NaN: no water),
+ *        the flow velocity east and north (m/s), and 1 where the vertex has water, else 0 (the
+ *        shader reads this flag, never the NaN: Metal's fast math may fold isnan away).
+ */
+struct WaterLevelsSnapshot {
+    std::vector<float> texels;
+    int vertexCount = 0;       ///< The mesh vertices the texels begin with; the rest are padding.
+    int wetCells = 0;          ///< Cells deeper than the layer's dry depth.
+    int time = -1;             ///< The results' current time index when built.
+    quint64 frameRevision = 0; ///< SWMM2DResultsLayer::frameRevision when built.
+    quint64 revision = 0;      ///< New for every build.
+};
+
+/*!
+ * \struct WaterLook
+ * \brief P5.7: how the water pass draws the water: the row's style and opacity as plain values
+ *        (the render thread never reads the row). The defaults are the River preset.
+ */
+struct WaterLook {
+    QColor shallow{115, 158, 140}; ///< In-scatter over shallow water.
+    QColor deep{13, 51, 64};       ///< In-scatter the water tends to with depth.
+    double clarity = 1.0;          ///< Meters through which the bed fades to 1/e.
+    double waves = 1.0;            ///< Ripple strength; 0 is a mirror.
+    double glint = 1.0;            ///< The sun's highlight.
+    bool shoreline = false;        ///< Foam within shorelineWidth over minimumDepth.
+    double shorelineWidth = 0.05;  ///< Meters of depth.
+    double minimumDepth = 0.05;    ///< R37: the water draws where it is deeper, meters.
+    double edgeWidth = 1.5;        ///< R37: the boundary line, logical pixels; 0 none.
+    QColor edgeColor{14, 56, 140}; ///< R37: the boundary line's color.
+    double minimumOpacity = 0.55;  ///< R37: the least share of what is under it the water hides.
+    double opacity = 1.0;          ///< The row's opacity; 0 draws nothing.
+    bool operator==(const WaterLook &) const = default;
+};
+
+/*!
+ * \brief P5.7: the water surface's triangles: \p layer's display fan at the bed, placed as
+ *        buildMeshSnapshot places the cells. The frame's thread (GUI). Null without geometry.
+ */
+[[nodiscard]] std::shared_ptr<const WaterSnapshot>
+buildWaterSnapshot(const SWMM2DResultsLayer &layer, const GeoFrame &frame,
+                   const HeightField *relief = nullptr);
+
+/*!
+ * \brief P5.7: the water at the layer's current time. GUI thread. Null without cells.
+ * \details A cell is wet when its displayed depth is over dryDepth(); its level is its corner-mean
+ *          bed plus that depth (identifyCell's water level). A vertex of wet cells takes the mean
+ *          of their levels and of their velocities (north up). One ring out (owner choice A), a
+ *          vertex of any cell with a leveled corner takes the highest level among those corners
+ *          and no velocity, so the surface runs on into the dry cells beside the water and meets
+ *          the bed inside them; every other vertex has no water.
+ */
+[[nodiscard]] std::shared_ptr<const WaterLevelsSnapshot>
+buildWaterLevels(const SWMM2DResultsLayer &layer);
+
+/*!
+ * \brief P5.7d: the look of \p layer's water surface row for the water pass: its style and its
+ *        opacity (the cells take their rows' opacity alone, as here). The GUI thread.
+ */
+[[nodiscard]] WaterLook buildWaterLook(const SWMM2DResultsLayer &layer);
+
+/*!
+ * \brief The colors \p layer's visible fill rows give the cells at the layer's current time, in
+ *        the rows' paint order (SWMM2DResultsLayer::sublayers), each row over the ones under it.
+ *        GUI thread.
+ * \details As SWMM2DResultsQSGRenderer paints flat cells: the cell depth fill row through
+ *          depthFillRange and the row's scheme (dry and below-range cells transparent unless the
+ *          scheme has a below color); the contour band row as its flat per-cell classification
+ *          against the band levels (the band row's smooth bands are P5.6); every other
+ *          ResultScalarSublayer with the cell fill on through its cellColors. The depth row's own
+ *          fills are those passes, as in 2D. Under them (P5.5, R2) the terrain as 2D draws it:
+ *          \p terrain's visible cell rows when it is shown and has the layer's cell count,
+ *          coversTerrain when they color every cell; else nothing (owner 2026-12-08: the results
+ *          layer's own mesh row is in no tree and 2D never draws it). The edges are the layer's
+ *          edge row, else \p terrain's. Null when the layer has no cells or no source.
+ * \param terrain The topmost 2D mesh layer, or null.
+ */
+[[nodiscard]] std::shared_ptr<const MeshColorsSnapshot>
+buildMeshColors(const SWMM2DResultsLayer &layer, const SWMM2DMeshLayer *terrain = nullptr);
+
+/*!
+ * \brief P5.5 (R2): the colors of a 2D mesh layer drawn without results: its visible cell rows in
+ *        paint order, each over the ones under it, by SWMM2DMeshQSGRenderer's fill rules (flat,
+ *        or the row's attribute through its scheme or categories), one color per cell at the
+ *        row's opacity; its topmost visible edge row's edges; coversTerrain when the rows color
+ *        every cell. GUI thread. Null without cells.
+ */
+[[nodiscard]] std::shared_ptr<const MeshColorsSnapshot>
+buildMeshColors(const SWMM2DMeshLayer &layer);
+
+/*! \brief The layer's highlighted cells as flags. GUI thread. Null when the layer has no cells. */
+[[nodiscard]] std::shared_ptr<const MeshSelectionSnapshot>
+buildMeshSelection(const SWMM2DResultsLayer &layer);
+
+/*! \brief P5.5: a 2D mesh layer's highlighted triangles (cells) as flags. Null without cells. */
+[[nodiscard]] std::shared_ptr<const MeshSelectionSnapshot>
+buildMeshSelection(const SWMM2DMeshLayer &layer);
+
+/*!
+ * \brief Owner 2026-12-08 (the mesh on the terrain, option 1): the height a mesh vertex is drawn
+ *        at, meters over the ellipsoid. In the globe frame with a terrain, the displayed terrain
+ *        under it (HeightField::heightAt), whatever its bed; otherwise its bed, exaggerated about
+ *        the base height when \p relief is given (as the terrain and the network are drawn).
+ * \param scene The vertex in the canvas CRS, y down.
+ * \param bed Its bed, meters.
+ */
+[[nodiscard]] double meshDisplayedHeight(const QPointF &scene, double bed, const GeoFrame &frame,
+                                         const HeightField *relief);
+
+/*!
+ * \brief Builds the mesh snapshot of \p layer in \p frame's world. The frame's thread (GUI).
+ * \details The layer's scene vertices (canvas CRS, y down) are un-flipped and placed through the
+ *          frame at meshDisplayedHeight(): on the terrain when there is one, else at their bed
+ *          elevation, exaggerated about the base height when \p relief is given. Triangles with a vertex the frame cannot
+ *          place, and cells past kMaxMeshCells, are left out. The skirt runs from the boundary
+ *          to \p relief's base height (0, the ellipsoid, without one). Null when the layer has no
+ *          geometry.
+ * \param layer The results layer; its scene cache must be current (the 2D renderer reads the same).
+ * \param frame The scene's frame for the canvas CRS.
+ * \param relief The displayed terrain's exaggeration and base height; null for the bed as it is.
+ */
+[[nodiscard]] std::shared_ptr<const MeshSnapshot>
+buildMeshSnapshot(const SWMM2DResultsLayer &layer, const GeoFrame &frame,
+                  const HeightField *relief = nullptr);
+
+/*!
+ * \brief P5.5 (R2): the snapshot of a 2D mesh layer drawn without results: its scene vertices
+ *        (the canvas CRS, y down) at their elevation times \p metersPerUnit, each cell's display
+ *        fan as mesh::cellGeom splits it (the layer's own fan). As the results' overload
+ *        otherwise. Null when the layer has no geometry.
+ * \param metersPerUnit Meters per mesh elevation unit: 1 for a mesh declared SI or a metric
+ *        project, 0.3048 otherwise (the network's rule).
+ */
+[[nodiscard]] std::shared_ptr<const MeshSnapshot>
+buildMeshSnapshot(const SWMM2DMeshLayer &layer, const GeoFrame &frame,
+                  const HeightField *relief = nullptr, double metersPerUnit = 1.0);
+
+/*!
+ * \struct MeshViewSampling
+ * \brief P5.8: what the 3D view sees of the mesh, as 2D's sampling needs it: the footprint and
+ *        the scale at the view's center (3D has no single scale).
+ */
+struct MeshViewSampling {
+    QRectF footprint;           ///< Scene coordinates (the canvas CRS, y down).
+    double pixelsPerUnit = 0.0; ///< Logical pixels per scene unit at the view's center.
+};
+
+/*! \brief P5.8a: markers past this many draw none (MeshVerticesSnapshot::capped). */
+constexpr int kMaxMeshMarkers = 250000;
+
+/*!
+ * \struct MeshMarkerChunk
+ * \brief Vertex markers that share one anchor (P5.8a); NetworkMarker's layout and conventions.
+ */
+struct MeshMarkerChunk {
+    Vec3d anchor;                       ///< World position the offsets are relative to.
+    std::vector<NetworkMarker> markers; ///< Only fill, outline, size, outlineWidth, shape read.
+};
+
+/*!
+ * \struct MeshVerticesSnapshot
+ * \brief P5.8a: the mesh vertices the visible vertex rows draw, as markers at the bed.
+ */
+struct MeshVerticesSnapshot {
+    std::vector<MeshMarkerChunk> chunks;
+    int count = 0;        ///< Markers in the chunks.
+    bool gated = false;   ///< A shown row's markers wait for the zoom (2D's LOD gate).
+    bool capped = false;  ///< Past kMaxMeshMarkers in the footprint: none drawn.
+    quint64 revision = 0; ///< New for every build.
+};
+
+/*!
+ * \brief P5.8a: the markers of the visible vertex rows: \p results' "Mesh Vertices" row and
+ *        \p mesh's vertex rows (2D draws both layers'), each vertex in the footprint at its bed
+ *        as the cells are placed (exaggerated about the base height with \p relief), in the row's
+ *        color, outline, size and shape at the row's opacity. A row draws only while 2D's LOD
+ *        gate at the view's scale passes (the mean cell, the layer's box over its display
+ *        triangles, covers the marker threshold: 200 px2 for the results, the mesh layer's own).
+ *        Colors and sizes by attribute are not drawn (uniform). GUI thread. Null when no row is
+ *        visible (a hidden layer's rows are not).
+ * \param meshMetersPerUnit The mesh layer's meters per elevation unit (buildMeshSnapshot's).
+ */
+[[nodiscard]] std::shared_ptr<const MeshVerticesSnapshot>
+buildMeshVertices(const SWMM2DResultsLayer *results, const SWMM2DMeshLayer *mesh,
+                  double meshMetersPerUnit, const MeshViewSampling &view, const GeoFrame &frame,
+                  const HeightField *relief = nullptr);
+
+/*!
+ * \struct MeshArrowVertex
+ * \brief P5.8b: one corner of an arrow's triangles, relative to its chunk's anchor, with the
+ *        arrow's straight RGBA (packed as MeshColorsSnapshot's colors, the row's opacity in it).
+ */
+struct MeshArrowVertex {
+    float position[3] = {0.0f, 0.0f, 0.0f};
+    quint32 color = 0;
+};
+static_assert(sizeof(MeshArrowVertex) == 16, "mesh_arrow.vert reads 16-byte vertices");
+
+/*! \brief P5.8b: corners of one arrow: the shaft's two triangles, then the head, its tip first. */
+constexpr int kMeshArrowCorners = 9;
+
+/*!
+ * \struct MeshArrowChunk
+ * \brief Arrows that share one anchor (P5.8b), kMeshArrowCorners corners each.
+ */
+struct MeshArrowChunk {
+    Vec3d anchor; ///< World position the offsets are relative to.
+    std::vector<MeshArrowVertex> vertices;
+};
+
+/*!
+ * \struct MeshArrowsSnapshot
+ * \brief P5.8b: the arrows of the results layer's vector rows, lying on the water.
+ */
+struct MeshArrowsSnapshot {
+    std::vector<MeshArrowChunk> chunks;
+    int count = 0;        ///< Arrows in the chunks.
+    quint64 revision = 0; ///< New for every build.
+};
+
+/*!
+ * \brief P5.8b: 2D's arrows of each shown vector row with its Arrows display on
+ *        (SWMM2DResultsLayer::resultVectorGeometry over the view's footprint at its scale, at the
+ *        current time: the row's spacing, lengths, colors and opacity), each laid flat at its
+ *        cell's water level (the corners' mean bed plus the depth, exaggerated about the base
+ *        height with \p relief as the water is), its shaft and head as wide in meters as 2D's are
+ *        in pixels at the view's scale. GUI thread. Null when no row draws arrows (the layer or
+ *        the row hidden or transparent, or its Arrows off).
+ */
+[[nodiscard]] std::shared_ptr<const MeshArrowsSnapshot>
+buildMeshArrows(const SWMM2DResultsLayer &results, const MeshViewSampling &view,
+                const GeoFrame &frame, const HeightField *relief = nullptr);
+
+/*!
+ * \struct MeshStreakPiece
+ * \brief P5.8c: one straight piece of a flow streak lying on the water, relative to its chunk's
+ *        anchor: its end toward the tail (a) and toward the head (b), each with its straight RGBA
+ *        (the trail's fade and the row's opacity in the alpha) and its width in logical pixels.
+ *        40 bytes, the instance layout of mesh_streak.vert.
+ */
+struct MeshStreakPiece {
+    float a[3] = {0.0f, 0.0f, 0.0f};
+    float b[3] = {0.0f, 0.0f, 0.0f};
+    quint32 colorA = 0;
+    quint32 colorB = 0;
+    float widthA = 0.0f;
+    float widthB = 0.0f;
+};
+static_assert(sizeof(MeshStreakPiece) == 40, "mesh_streak.vert reads 40-byte instances");
+
+/*! \brief P5.8c: a trail's pieces at most; a longer one is thinned, its ends kept. */
+constexpr int kMaxStreakPieces = 32;
+
+/*!
+ * \struct MeshStreakChunk
+ * \brief Streak pieces that share one anchor (P5.8c); a trail's pieces stay in one chunk, in
+ *        order from its tail.
+ */
+struct MeshStreakChunk {
+    Vec3d anchor; ///< World position the offsets are relative to.
+    std::vector<MeshStreakPiece> pieces;
+};
+
+/*!
+ * \struct MeshStreaksSnapshot
+ * \brief P5.8c: the flow streaks of the results layer's animated rows, lying on the water.
+ */
+struct MeshStreaksSnapshot {
+    std::vector<MeshStreakChunk> chunks;
+    int trails = 0;       ///< Trails with a piece drawn.
+    int pieces = 0;       ///< Pieces in the chunks.
+    quint64 revision = 0; ///< New for every build.
+};
+
+/*!
+ * \struct MeshStreakInput
+ * \brief P5.8c: one animated row's particles and how 2D draws them.
+ */
+struct MeshStreakInput {
+    std::shared_ptr<const OpenSWMM::Render::FlowParticleFrame> frame;
+    const OpenSWMM::Render::FlowStreakStyle *style = nullptr;
+    double opacity = 1.0; ///< SWMM2DResultsLayer::flowStreakOpacity: the row's, its reveal fade.
+    double interpolation = 1.0; ///< Between the frame's two clocks (flowParticleInterpolation).
+};
+
+/*!
+ * \brief P5.8c: the trails of \p inputs, as 2D's paintStreakFrame_ draws them: each
+ *        particle's history over the style's trail duration (from a point between two samples),
+ *        thinned to kMaxStreakPieces pieces; each point on what is drawn under it, interpolated
+ *        across its display triangle (owner 2026-12-09): with \p water (the levels the water pass
+ *        draws, given while the water row shows) the water surface where the triangle's corners
+ *        are wet and their depth reaches the row's minimum, as mesh_water.vert raises the draped
+ *        mesh, else the draped mesh (the terrain, or the bed); never under the terrain at the point; the alpha the style's color (or its speed palette's at the head's speed)
+ *        times the input's opacity, the trail's visibility at the view's scale (none under 2 px
+ *        across), its birth, death and retirement fades, and its share of the trail (0 at a
+ *        full trail's tail, 1 at the head); the width the style's at that share. A point off the
+ *        mesh breaks the trail. GUI thread. Null when no piece is drawn.
+ */
+[[nodiscard]] std::shared_ptr<const MeshStreaksSnapshot>
+buildMeshStreaks(const SWMM2DResultsLayer &results, const std::vector<MeshStreakInput> &inputs,
+                 const MeshViewSampling &view, const GeoFrame &frame,
+                 const HeightField *relief = nullptr, const WaterLevelsSnapshot *water = nullptr);
+
+} // namespace openswmmvis::scene
+
+#endif // OPENSWMMVIS_SCENE_MESHSNAPSHOT_H

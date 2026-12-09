@@ -44,6 +44,11 @@ public:
     void setRelief(double exaggeration, double baseHeight);
     [[nodiscard]] double exaggeration() const { return m_exaggeration; }
     [[nodiscard]] double baseHeight() const { return m_baseHeight; }
+    /*! \brief A height over the ellipsoid as the display shows it: exaggerated about the base. */
+    [[nodiscard]] double relief(double meters) const
+    {
+        return m_baseHeight + (meters - m_baseHeight) * m_exaggeration;
+    }
 
     /*! \brief A provider with a terrain is set. */
     [[nodiscard]] bool hasTerrain() const;

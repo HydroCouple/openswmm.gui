@@ -40,6 +40,7 @@
 #include <QFuture>
 #include <QLineF>
 #include <QPointF>
+#include <QVariantMap>
 #include <QPointer>
 #include <QPolygonF>
 #include <QRectF>
@@ -67,6 +68,7 @@ namespace OpenSWMM::Render
 {
 class ResultScalarSublayer;
 class ResultVectorSublayer;
+class WaterSurfaceSublayer;
 class IFeatureRenderer;
 class RuleList; // Slice B.5b — see ruleList() override below.
 struct RuleStyleBinding;
@@ -2087,6 +2089,15 @@ public:
      */
     [[nodiscard]] int pickCellAt(const QPointF &scenePt) const;
 
+    /*! The cell's identity and values at the current time, for the Identify tool (3D globe viewer
+     *  P5.4): "Type" "Cell", "Name" and "Cell" (the index), "Bed elevation (m)" (corner mean),
+     *  "Depth (m)" and "Water level (m)" read from the source at the current time index (the
+     *  displayed frame's cell depth when the source cannot be read), "Time index".
+     * @param[in] cell Original cell index.
+     * @return The map; empty for a cell out of range.
+     */
+    [[nodiscard]] QVariantMap identifyCell(int cell) const;
+
     // Stored cell-mean depth (SI meters), for consumers that need V/A.
     /**
      * @param[in] scenePt Scene-map query point.
@@ -2520,6 +2531,12 @@ public:
      *   invalidated by rebuild/source replacement/destruction; copy for workers.
      */
     [[nodiscard]] int cellCount() const noexcept { return static_cast<int>(cells_.size()); }
+
+    /*! Bed elevation of every source vertex, SI meters, parallel to m_sceneVerts (3D globe viewer
+     *  P5.1: the mesh snapshot stands the cells on the bed). Empty before a geometry rebuild.
+     * @return Borrowed vertex elevations; invalidated by rebuild/source replacement/destruction.
+     */
+    [[nodiscard]] const std::vector<double> &vertexBedElevations() const noexcept { return vz_; }
 
     /*! QSG-2D-1M — bumped every rebuildSceneGeometry_. Lets the QSG
      *  renderer classify an ambiguous repaint into "geometry changed"
@@ -3162,6 +3179,7 @@ private:
     OpenSWMM::Render::ContourBandSublayer *m_contourBandSublayer = nullptr;
     OpenSWMM::Render::CellDepthFillSublayer *m_cellDepthFillSublayer = nullptr;
     OpenSWMM::Render::SmoothDepthFillSublayer *m_smoothDepthFillSublayer = nullptr;
+    OpenSWMM::Render::WaterSurfaceSublayer *m_waterSurfaceSublayer = nullptr; ///< 3D P5.7
     OpenSWMM::Render::IsolineSublayer *m_isolineSublayer = nullptr;
     OpenSWMM::Render::VelocityVectorSublayer *m_velocityVectorSublayer = nullptr;
     bool m_flowOnlyRepaint = false;
@@ -3407,6 +3425,15 @@ public:
     OpenSWMM::Render::FlowStreakSublayer *flowStreakSublayer() const
     {
         return m_flowStreakSublayer;
+    }
+    /**
+     * @return Borrowed QObject child created with layer (3D globe viewer P5.7): the water surface
+     *   the 3D view draws over the wet cells; the 2D renderers draw nothing for it. Its edits
+     *   emit repaintRequested. Do not delete or outlive layer.
+     */
+    [[nodiscard]] OpenSWMM::Render::WaterSurfaceSublayer *waterSurfaceSublayer() const
+    {
+        return m_waterSurfaceSublayer;
     }
     // ----- Flow streaks of every vector row -----------------------------------------------
     // The surface velocity row animates on the native engine (flowStreakSublayer(), RT0 edge

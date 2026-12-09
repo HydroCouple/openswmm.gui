@@ -36,11 +36,13 @@ class GISRasterLayer;
 class GISVectorLayer;
 class MapExtent;
 class SWMMModelLayer;
+class SWMMResultsLayer;
 
 namespace openswmmvis::scene
 {
 
 class GeoFrame;
+struct MeshSnapshot;
 
 /*!
  * \brief The raster's drape; nothing when its file does not open.
@@ -53,9 +55,20 @@ drapeRaster(const GISRasterLayer &layer, const MapExtent &extent, const GeoFrame
 [[nodiscard]] std::optional<BasemapTileSource::Layer> drapePolygons(const GISVectorLayer &layer,
                                                                     const GeoFrame &frame);
 
-/*! \brief The model's subcatchment fills; nothing when the kind is hidden or there are none. */
+/*! \brief The model's subcatchment fills; nothing when the kind is hidden or there are none.
+ *  \param results C4: \p layer's shown results layer, or null; its shown Subcatchments row colors
+ *    each polygon as 2D paints it (subcatchmentFills), the kind's fill where it paints none. */
 [[nodiscard]] std::optional<BasemapTileSource::Layer>
-drapeSubcatchments(const SWMMModelLayer &layer, const GeoFrame &frame);
+drapeSubcatchments(const SWMMModelLayer &layer, const GeoFrame &frame,
+                   SWMMResultsLayer *results = nullptr);
+
+/*!
+ * \brief P5.3 (R1): the terrain mask of a 2D mesh: a mask layer (BasemapTileSource::Layer::mask)
+ *        that fills the footprint inside \p mesh's boundary loops (holes left out), with
+ *        renderRevision the snapshot's revision. Nothing when the mesh has no boundary.
+ */
+[[nodiscard]] std::optional<BasemapTileSource::Layer> drapeMeshMask(const MeshSnapshot &mesh,
+                                                                    const GeoFrame &frame);
 
 } // namespace openswmmvis::scene
 

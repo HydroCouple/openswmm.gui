@@ -34,6 +34,8 @@ layout(std140, binding = 1) uniform Frame {
     vec4 grid;     // grid spacing (degrees or canvas units), line width (logical px), unused, unused
     vec4 ground;   // flat frame ground color, unused
     vec4 relief;   // exaggeration, base height (m), flags (1 hillshade, 2 tint), opacity
+    vec4 light;    // R30: the sun in the east-north-up frame (xyz), Lambert share of the shading
+    vec4 exposure; // R38: the sun's brightness on what it lights, -, -, -
 } frame;
 
 // (height m, apron weight, slope east m/m, slope north m/m) per texel.
@@ -53,17 +55,24 @@ vec4 heightAt(vec2 st, int layer)
     return mix(mix(h00, h10, f.x), mix(h01, h11, f.x), f.y);
 }
 
-// P3.3: the relief lit from azimuth 315 degrees, 45 degrees up, as 0.35 ambient + 0.65 Lambert,
-// normalized so level ground keeps the imagery's color; 1 with hillshade off or without heights.
-const vec3 SUN = vec3(-0.5, 0.5, 0.70710678);
+// P3.3: the relief lit by the sun (R30: frame.light, default azimuth 315 degrees, 45 degrees up)
+// as ambient + Lambert in the shading strength's proportion (default 0.35 + 0.65), normalized so
+// level ground keeps the imagery's color, times the sun's brightness (R38: ground without heights
+// too, so a terrain's edge shows no seam); 1 with hillshade off.
+float sunBrightness()
+{
+    return mod(frame.relief.z, 2.0) < 1.0 ? 1.0 : frame.exposure.x;
+}
 
 float hillshadeOf(vec4 hw)
 {
     if (mod(frame.relief.z, 2.0) < 1.0 || tile.height.w < 0.5)
-        return 1.0;
+        return sunBrightness();
     vec3 n = normalize(vec3(-hw.z * frame.relief.x, -hw.w * frame.relief.x, 1.0));
-    float lit = (0.35 + 0.65 * max(dot(n, SUN), 0.0)) / (0.35 + 0.65 * SUN.z);
-    return mix(1.0, lit, hw.y);
+    vec3 sun = frame.light.xyz;
+    float s = frame.light.w;
+    float lit = ((1.0 - s) + s * max(dot(n, sun), 0.0)) / max((1.0 - s) + s * max(sun.z, 0.0), 1e-3);
+    return sunBrightness() * mix(1.0, lit, hw.y);
 }
 
 out gl_PerVertex { vec4 gl_Position; };
@@ -97,7 +106,7 @@ void main()
     float height = frame.relief.w < 0.999 ? 0.0 : -grid.z * tile.misc.y;
     vec3 p;
     vec3 n;
-    terrain = vec3(1.0, 0.0, 0.0);
+    terrain = vec3(sunBrightness(), 0.0, 0.0);
     if (frame.viewport.w < 0.5) {
         // P3: the relief, exaggerated about the base height, feathered by the apron weight.
         vec4 hw = heightAt(tile.height.xy + grid.xy * tile.height.z, int(tile.height.w + 0.5));

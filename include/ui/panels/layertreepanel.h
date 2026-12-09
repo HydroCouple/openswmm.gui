@@ -350,6 +350,26 @@ public:
     [[nodiscard]] QList<OpenSWMM::Render::ISublayer *>
     sublayerSiblings(const QModelIndex &index) const;
 
+    /*! 3D globe viewer P5 sub-plan, R36b: true if \p index is a display row, a child of a result
+     *  row checked as one of its style's display toggles (a scalar row's Fill, Filled contours,
+     *  Contour lines and Labels; a vector row's Arrows and Streaks).
+     * @param[in] index Expected current model index, invalid is supported.
+     */
+    [[nodiscard]] bool isDisplayIndex(const QModelIndex &index) const;
+
+    /*! R36b: the result row a display row belongs to.
+     * @param[in] index Expected current model index.
+     * @return Borrowed sublayer for a display row, null otherwise.
+     */
+    [[nodiscard]] OpenSWMM::Render::ISublayer *displayRowSublayer(const QModelIndex &index) const;
+
+    /*! R36b: where the style dialog opens for a display row: "<row id>#<page>", the page being
+     *  the result style panel's tab of that display (Swmm2DResultsStylePanel::focusResult()).
+     * @param[in] index Expected current model index.
+     * @return The routing id of a display row, empty otherwise.
+     */
+    [[nodiscard]] QString displayRoutingId(const QModelIndex &index) const;
+
     /*!
      * \brief Slice LTR-2026-09-19 — moves the category group \p categoryId
      *        (an openswmmvis::ui::CategoryId currently shown in the tree) to
@@ -567,6 +587,26 @@ private:
     // ungrouped sublayer rows. Vector sized once per rebuild.
     QHash<OpenSWMMVisLayer *, std::vector<SublayerGroupRow>> m_sublayerGroupStorage;
     QSet<const void *> m_sublayerGroupPtrSet;
+    // R36b: a result row's displays, each its style's bool toggle. Built after the sublayer rows
+    // (whose addresses they keep) and sized once per rebuild, so addresses stay stable too.
+    struct DisplayRow {
+        const SublayerRow *row = nullptr;
+        const char *property = nullptr; // the style's toggle
+        QString label;
+        const char *page = nullptr; // the result style panel's tab
+    };
+    QHash<const SublayerRow *, std::vector<DisplayRow>> m_displayRowStorage;
+    QSet<const void *> m_displayRowPtrSet;
+    /**
+     * @param[in] row A sublayer row's address (not dereferenced).
+     * @return Its display rows, or null when it has none.
+     */
+    const std::vector<DisplayRow> *displayRowsOf(const void *row) const;
+    /**
+     * @param[in] row A current sublayer row.
+     * @return Its index (its heading's slice or the layer's ungrouped rows), or invalid.
+     */
+    QModelIndex indexForSublayerRow(const SublayerRow *row) const;
     /**
      * @param[in] layer Host pointer identity.
      * @return Number of sublayer rows shown directly under the layer (before its headings).
@@ -977,13 +1017,14 @@ private:
     };
     RememberedRow m_remembered;
 
-    // Sublayer headings the user collapsed, keyed by layer address + title.
-    // Every reset expands the whole tree; these collapse again afterwards.
+    // Sublayer headings (layer address + title) and result rows (layer address + sublayer id;
+    // R36b: they hold display rows) the user collapsed. Every reset expands the whole tree;
+    // these collapse again afterwards.
     QSet<QString> m_collapsedHeadings;
     bool m_expandingTree = false;
     /**
-     * @param[in] sourceIndex Heading row of the source model.
-     * @return Identity of the heading that survives model resets.
+     * @param[in] sourceIndex Heading or sublayer row of the source model.
+     * @return Identity of the heading or row that survives model resets.
      */
     QString headingKey(const QModelIndex &sourceIndex) const;
     /** @note Expand the whole tree (after resets and filtering), then collapse the remembered

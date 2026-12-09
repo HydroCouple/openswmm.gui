@@ -10,17 +10,24 @@
 #include "ui/dialogs/editors/swmmelementsymboleditor.h"
 
 #include "layers/swmmelementsymboladapter.h"
+#include "scene/extrusionsnapshot.h" // kExtrusionAttributes
 #include "ui/widgets/colorbutton.h"
 #include "ui/widgets/stylepreviewswatch.h"
 
 #include <QCheckBox>
+#include <QComboBox>
+#include <QCoreApplication>
 #include <QDoubleSpinBox>
 #include <QFontComboBox>
 #include <QFormLayout>
 #include <QGroupBox>
 #include <QLineEdit>
 #include <QSignalBlocker>
+#include <QSpinBox>
 #include <QVBoxLayout>
+
+#include <algorithm>
+#include <cmath>
 
 namespace openswmmvis::ui
 {
@@ -31,8 +38,15 @@ SwmmElementSymbolEditor::SwmmElementSymbolEditor(SwmmElementSymbolAdapter *adapt
     auto *root = new QVBoxLayout(this);
     root->setContentsMargins(8, 8, 8, 8);
 
+    // Owner 2026-12-09: every group and row shows only for the kinds that draw it (the layer's
+    // KindTraits): no flow arrows on nodes, areas or gages, no outline on links, no size on
+    // areas, no fill or size on outlets.
+    const SwmmElementSymbolAdapter::KindTraits traits =
+        m_adapter ? m_adapter->kindTraits() : SwmmElementSymbolAdapter::KindTraits{};
+
     // ── Symbology group ────────────────────────────────────────────────
     auto *symBox = new QGroupBox(tr("Symbology"), this);
+    symBox->setObjectName(QStringLiteral("symbologyGroup"));
     auto *symForm = new QFormLayout(symBox);
 
     m_fillBtn = new ColorButton(this);
@@ -56,12 +70,19 @@ SwmmElementSymbolEditor::SwmmElementSymbolEditor(SwmmElementSymbolAdapter *adapt
     m_sizeSpin->setDecimals(1);
     m_sizeSpin->setSingleStep(0.5);
     m_sizeSpin->setSuffix(tr(" px"));
-    symForm->addRow(tr("Si&ze / line width:"), m_sizeSpin);
+    symForm->addRow(traits.sizeIsLineWidth ? tr("&Line width:") : tr("Si&ze:"), m_sizeSpin);
 
+    symForm->setRowVisible(m_fillBtn, traits.fill);
+    symForm->setRowVisible(m_outlineBtn, traits.outlineColor);
+    symForm->setRowVisible(m_outlineWSpin, traits.outlineWidth);
+    symForm->setRowVisible(m_sizeSpin, traits.size);
+    symBox->setVisible(traits.fill || traits.outlineColor || traits.outlineWidth || traits.size);
     root->addWidget(symBox);
 
     // ── Labels group ───────────────────────────────────────────────────
     auto *labelBox = new QGroupBox(tr("Labels"), this);
+    labelBox->setObjectName(QStringLiteral("labelsGroup"));
+    labelBox->setVisible(traits.labels);
     auto *labelForm = new QFormLayout(labelBox);
 
     m_showLabelBox = new QCheckBox(tr("Show element labels"), this);
@@ -75,10 +96,10 @@ SwmmElementSymbolEditor::SwmmElementSymbolEditor(SwmmElementSymbolAdapter *adapt
 
     root->addWidget(labelBox);
 
-    // ── Flow arrows group (only meaningful for link kinds, but we surface
-    // the controls unconditionally; the adapter's writer is a no-op when
-    // the underlying kind doesn't use them). ───────────────────────────
+    // ── Flow arrows group: the link kinds only ─────────────────────────
     auto *arrowBox = new QGroupBox(tr("Flow direction arrows"), this);
+    arrowBox->setObjectName(QStringLiteral("flowArrowsGroup"));
+    arrowBox->setVisible(traits.arrows);
     auto *arrowForm = new QFormLayout(arrowBox);
 
     m_showArrowsBox = new QCheckBox(tr("Show flow arrows"), this);
@@ -108,11 +129,136 @@ SwmmElementSymbolEditor::SwmmElementSymbolEditor(SwmmElementSymbolAdapter *adapt
 
     root->addWidget(arrowBox);
 
+    // ── 3D globe viewer R39: the ground marker, node kinds only ─────────
+    m_groundBox = new QGroupBox(tr("Ground marker (3D)"), this);
+    m_groundBox->setObjectName(QStringLiteral("groundMarkerGroup"));
+    m_groundBox->setToolTip(tr("Where a node meets the terrain in the 3D view, with Network At "
+                               "inverts (Terrain tab); a ring keeps its own style over results"));
+    auto *groundForm = new QFormLayout(m_groundBox);
+
+    m_groundShowBox = new QCheckBox(tr("Show ground marker"), this);
+    m_groundShowBox->setObjectName(QStringLiteral("groundMarkerShow"));
+    groundForm->addRow(QString(), m_groundShowBox);
+
+    m_groundStyleCombo = new QComboBox(this);
+    m_groundStyleCombo->setObjectName(QStringLiteral("groundMarkerStyle"));
+    m_groundStyleCombo->addItem(tr("Ring")); // SWMMElementSymbol::GroundMarker::Ring
+    m_groundStyleCombo->addItem(tr("Glyph"));
+    m_groundStyleCombo->setItemData(0, tr("A ring lying on the ground in the type's shape"),
+                                    Qt::ToolTipRole);
+    m_groundStyleCombo->setItemData(1, tr("The 2D glyph, facing the screen"), Qt::ToolTipRole);
+    groundForm->addRow(tr("St&yle:"), m_groundStyleCombo);
+
+    m_groundSizeSpin = new QDoubleSpinBox(this);
+    m_groundSizeSpin->setObjectName(QStringLiteral("groundMarkerSize"));
+    m_groundSizeSpin->setRange(2.0, 60.0);
+    m_groundSizeSpin->setDecimals(1);
+    m_groundSizeSpin->setSingleStep(0.5);
+    m_groundSizeSpin->setSuffix(tr(" px"));
+    groundForm->addRow(tr("Siz&e:"), m_groundSizeSpin);
+
+    m_groundFillBtn = new ColorButton(this);
+    m_groundFillBtn->setObjectName(QStringLiteral("groundMarkerFill"));
+    groundForm->addRow(tr("&Fill color:"), m_groundFillBtn);
+
+    m_groundOutlineBtn = new ColorButton(this);
+    m_groundOutlineBtn->setObjectName(QStringLiteral("groundMarkerOutline"));
+    groundForm->addRow(tr("Rin&g color:"), m_groundOutlineBtn);
+
+    m_groundOutlineWSpin = new QDoubleSpinBox(this);
+    m_groundOutlineWSpin->setObjectName(QStringLiteral("groundMarkerOutlineWidth"));
+    m_groundOutlineWSpin->setRange(0.0, 20.0);
+    m_groundOutlineWSpin->setDecimals(2);
+    m_groundOutlineWSpin->setSingleStep(0.25);
+    m_groundOutlineWSpin->setSuffix(tr(" px"));
+    groundForm->addRow(tr("Ring wi&dth:"), m_groundOutlineWSpin);
+
+    m_groundOpacitySpin = new QSpinBox(this);
+    m_groundOpacitySpin->setObjectName(QStringLiteral("groundMarkerOpacity"));
+    m_groundOpacitySpin->setRange(0, 100);
+    m_groundOpacitySpin->setSingleStep(5);
+    m_groundOpacitySpin->setSuffix(tr(" %"));
+    groundForm->addRow(tr("O&pacity:"), m_groundOpacitySpin);
+
+    m_groundBox->setVisible(traits.groundMarker);
+    root->addWidget(m_groundBox);
+
+    // ── 3D globe viewer (2026-12-09): the extrusion, Subcatchments only ──
+    m_extrusionBox = new QGroupBox(tr("Extrusion (3D)"), this);
+    m_extrusionBox->setObjectName(QStringLiteral("extrusionGroup"));
+    m_extrusionBox->setToolTip(
+        tr("Raise each subcatchment in the 3D view to a height that encodes a value"));
+    auto *extrusionForm = new QFormLayout(m_extrusionBox);
+
+    m_extrusionShowBox = new QCheckBox(tr("Extrude by value"), this);
+    m_extrusionShowBox->setObjectName(QStringLiteral("extrusionShow"));
+    extrusionForm->addRow(QString(), m_extrusionShowBox);
+
+    m_extrusionSourceCombo = new QComboBox(this);
+    m_extrusionSourceCombo->setObjectName(QStringLiteral("extrusionSource"));
+    m_extrusionSourceCombo->addItem(tr("Attribute"));
+    m_extrusionSourceCombo->addItem(tr("Result"));
+    m_extrusionSourceCombo->setItemData(
+        1, tr("The shown results layer's subcatchment variable at the current time step"),
+        Qt::ToolTipRole);
+    extrusionForm->addRow(tr("Sou&rce:"), m_extrusionSourceCombo);
+
+    m_extrusionAttributeCombo = new QComboBox(this);
+    m_extrusionAttributeCombo->setObjectName(QStringLiteral("extrusionAttribute"));
+    for (const auto &attribute : openswmmvis::scene::kExtrusionAttributes)
+        m_extrusionAttributeCombo->addItem(
+            QCoreApplication::translate("ExtrusionAttribute", attribute.label),
+            QString::fromLatin1(attribute.key));
+    extrusionForm->addRow(tr("A&ttribute:"), m_extrusionAttributeCombo);
+
+    m_extrusionTransformCombo = new QComboBox(this);
+    m_extrusionTransformCombo->setObjectName(QStringLiteral("extrusionTransform"));
+    m_extrusionTransformCombo->addItem(tr("Linear"));
+    m_extrusionTransformCombo->addItem(tr("Square root"));
+    m_extrusionTransformCombo->addItem(tr("Logarithmic"));
+    extrusionForm->addRow(tr("Sca&le:"), m_extrusionTransformCombo);
+
+    const auto heightSpin = [this](const char *name) {
+        auto *spin = new QDoubleSpinBox(this);
+        spin->setObjectName(QLatin1String(name));
+        spin->setRange(0.0, 10000.0);
+        spin->setDecimals(1);
+        spin->setSingleStep(1.0);
+        spin->setSuffix(tr(" m"));
+        return spin;
+    };
+    m_extrusionMinSpin = heightSpin("extrusionMinHeight");
+    extrusionForm->addRow(tr("&Minimum height:"), m_extrusionMinSpin);
+    m_extrusionMaxSpin = heightSpin("extrusionMaxHeight");
+    extrusionForm->addRow(tr("Ma&ximum height:"), m_extrusionMaxSpin);
+
+    m_extrusionFixedBox = new QCheckBox(tr("Fixed value range"), this);
+    m_extrusionFixedBox->setObjectName(QStringLiteral("extrusionFixedRange"));
+    m_extrusionFixedBox->setToolTip(tr(
+        "Map this range to the heights; otherwise the values' own span (a result's over the run)"));
+    extrusionForm->addRow(QString(), m_extrusionFixedBox);
+
+    const auto rangeSpin = [this](const char *name) {
+        auto *spin = new QDoubleSpinBox(this);
+        spin->setObjectName(QLatin1String(name));
+        spin->setRange(-1e9, 1e9);
+        spin->setDecimals(4);
+        return spin;
+    };
+    m_extrusionRangeMinSpin = rangeSpin("extrusionRangeMin");
+    extrusionForm->addRow(tr("Range f&rom:"), m_extrusionRangeMinSpin);
+    m_extrusionRangeMaxSpin = rangeSpin("extrusionRangeMax");
+    extrusionForm->addRow(tr("Range t&o:"), m_extrusionRangeMaxSpin);
+
+    m_extrusionBox->setVisible(traits.extrusion);
+    root->addWidget(m_extrusionBox);
+
     // ── Live preview ───────────────────────────────────────────────────
     auto *previewBox = new QGroupBox(tr("Preview"), this);
     auto *previewLay = new QVBoxLayout(previewBox);
     m_preview = new StylePreviewSwatch(previewBox);
-    m_preview->setKind(StylePreviewSwatch::PointKind);
+    m_preview->setKind(traits.sizeIsLineWidth || traits.arrows ? StylePreviewSwatch::LineKind
+                                                               : StylePreviewSwatch::PointKind);
     previewLay->addWidget(m_preview);
     root->addWidget(previewBox);
 
@@ -144,6 +290,42 @@ SwmmElementSymbolEditor::SwmmElementSymbolEditor(SwmmElementSymbolAdapter *adapt
     connect(m_arrowsFlowPosBox, &QCheckBox::toggled, this,
             [this](bool v) { m_adapter->setArrowOnlyWhenFlowPos(v); });
 
+    connect(m_groundShowBox, &QCheckBox::toggled, this,
+            [this](bool v) { m_adapter->setShowGroundMarker(v); });
+    connect(m_groundStyleCombo, qOverload<int>(&QComboBox::currentIndexChanged), this,
+            [this](int i) { m_adapter->setGroundMarker(i); });
+    connect(m_groundSizeSpin, qOverload<double>(&QDoubleSpinBox::valueChanged), this,
+            [this](double v) { m_adapter->setGroundSize(v); });
+    connect(m_groundFillBtn, &ColorButton::colorChanged, this,
+            [this](const QColor &c) { m_adapter->setGroundFillColor(c); });
+    connect(m_groundOutlineBtn, &ColorButton::colorChanged, this,
+            [this](const QColor &c) { m_adapter->setGroundOutlineColor(c); });
+    connect(m_groundOutlineWSpin, qOverload<double>(&QDoubleSpinBox::valueChanged), this,
+            [this](double v) { m_adapter->setGroundOutlineWidth(v); });
+    connect(m_groundOpacitySpin, qOverload<int>(&QSpinBox::valueChanged), this,
+            [this](int v) { m_adapter->setGroundOpacity(v / 100.0); });
+
+    connect(m_extrusionShowBox, &QCheckBox::toggled, this,
+            [this](bool v) { m_adapter->setExtrusionEnabled(v); });
+    connect(m_extrusionSourceCombo, qOverload<int>(&QComboBox::currentIndexChanged), this,
+            [this](int i) { m_adapter->setExtrusionSource(i); });
+    connect(m_extrusionAttributeCombo, qOverload<int>(&QComboBox::currentIndexChanged), this,
+            [this](int i) {
+                m_adapter->setExtrusionAttribute(m_extrusionAttributeCombo->itemData(i).toString());
+            });
+    connect(m_extrusionTransformCombo, qOverload<int>(&QComboBox::currentIndexChanged), this,
+            [this](int i) { m_adapter->setExtrusionTransform(i); });
+    connect(m_extrusionMinSpin, qOverload<double>(&QDoubleSpinBox::valueChanged), this,
+            [this](double v) { m_adapter->setExtrusionMinMeters(v); });
+    connect(m_extrusionMaxSpin, qOverload<double>(&QDoubleSpinBox::valueChanged), this,
+            [this](double v) { m_adapter->setExtrusionMaxMeters(v); });
+    connect(m_extrusionFixedBox, &QCheckBox::toggled, this,
+            [this](bool v) { m_adapter->setExtrusionFixedRange(v); });
+    connect(m_extrusionRangeMinSpin, qOverload<double>(&QDoubleSpinBox::valueChanged), this,
+            [this](double v) { m_adapter->setExtrusionRangeMin(v); });
+    connect(m_extrusionRangeMaxSpin, qOverload<double>(&QDoubleSpinBox::valueChanged), this,
+            [this](double v) { m_adapter->setExtrusionRangeMax(v); });
+
     connect(m_adapter, &SwmmElementSymbolAdapter::symbolChanged, this,
             &SwmmElementSymbolEditor::refreshFromModel, Qt::UniqueConnection);
 
@@ -156,7 +338,12 @@ void SwmmElementSymbolEditor::refreshFromModel()
         return;
     QSignalBlocker b1(m_fillBtn), b2(m_outlineBtn), b3(m_outlineWSpin), b4(m_sizeSpin),
         b5(m_showLabelBox), b6(m_labelFontCombo), b7(m_labelColorBtn), b8(m_showArrowsBox),
-        b9(m_arrowSizeSpin), b10(m_arrowColorBtn), b11(m_arrowsFlowPosBox), b12(m_arrowWidSpin);
+        b9(m_arrowSizeSpin), b10(m_arrowColorBtn), b11(m_arrowsFlowPosBox), b12(m_arrowWidSpin),
+        b13(m_groundShowBox), b14(m_groundStyleCombo), b15(m_groundSizeSpin), b16(m_groundFillBtn),
+        b17(m_groundOutlineBtn), b18(m_groundOutlineWSpin), b19(m_groundOpacitySpin),
+        b20(m_extrusionShowBox), b21(m_extrusionSourceCombo), b22(m_extrusionAttributeCombo),
+        b23(m_extrusionTransformCombo), b24(m_extrusionMinSpin), b25(m_extrusionMaxSpin),
+        b26(m_extrusionFixedBox), b27(m_extrusionRangeMinSpin), b28(m_extrusionRangeMaxSpin);
 
     m_fillBtn->setColor(m_adapter->fillColor());
     m_outlineBtn->setColor(m_adapter->outlineColor());
@@ -173,7 +360,35 @@ void SwmmElementSymbolEditor::refreshFromModel()
     m_arrowColorBtn->setColor(m_adapter->arrowColor());
     m_arrowsFlowPosBox->setChecked(m_adapter->arrowOnlyWhenFlowPos());
 
+    m_groundShowBox->setChecked(m_adapter->showGroundMarker());
+    m_groundStyleCombo->setCurrentIndex(m_adapter->groundMarker() == 1 ? 1 : 0);
+    m_groundSizeSpin->setValue(m_adapter->groundSize());
+    m_groundFillBtn->setColor(m_adapter->groundFillColor());
+    m_groundOutlineBtn->setColor(m_adapter->groundOutlineColor());
+    m_groundOutlineWSpin->setValue(m_adapter->groundOutlineWidth());
+    m_groundOpacitySpin->setValue(int(std::lround(m_adapter->groundOpacity() * 100.0)));
+
+    m_extrusionShowBox->setChecked(m_adapter->extrusionEnabled());
+    m_extrusionSourceCombo->setCurrentIndex(m_adapter->extrusionSource() == 1 ? 1 : 0);
+    const int attribute = m_extrusionAttributeCombo->findData(m_adapter->extrusionAttribute());
+    m_extrusionAttributeCombo->setCurrentIndex(std::max(attribute, 0));
+    m_extrusionTransformCombo->setCurrentIndex(std::clamp(m_adapter->extrusionTransform(), 0, 2));
+    m_extrusionMinSpin->setValue(m_adapter->extrusionMinMeters());
+    m_extrusionMaxSpin->setValue(m_adapter->extrusionMaxMeters());
+    m_extrusionFixedBox->setChecked(m_adapter->extrusionFixedRange());
+    m_extrusionRangeMinSpin->setValue(m_adapter->extrusionRangeMin());
+    m_extrusionRangeMaxSpin->setValue(m_adapter->extrusionRangeMax());
+    updateExtrusionEnables();
+
     updatePreview();
+}
+
+void SwmmElementSymbolEditor::updateExtrusionEnables()
+{
+    m_extrusionAttributeCombo->setEnabled(m_extrusionSourceCombo->currentIndex() == 0);
+    const bool fixed = m_extrusionFixedBox->isChecked();
+    m_extrusionRangeMinSpin->setEnabled(fixed);
+    m_extrusionRangeMaxSpin->setEnabled(fixed);
 }
 
 void SwmmElementSymbolEditor::updatePreview()

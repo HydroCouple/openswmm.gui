@@ -24,6 +24,7 @@ layout(std140, binding = 0) uniform Sky {
     vec4 forwardW;
     vec4 zenith;
     vec4 viewport;
+    vec4 sun;
 } sky;
 
 const vec3 SPACE_0 = vec3(0x0b, 0x1a, 0x2a) / 255.0;
@@ -35,6 +36,7 @@ const vec3 SKY_TOP = vec3(0x07, 0x13, 0x20) / 255.0;
 const vec3 SKY_MID = vec3(0x12, 0x30, 0x4b) / 255.0;
 const vec3 SKY_HORIZON = vec3(0x3b, 0x6f, 0x9c) / 255.0;
 const vec3 HAZE_LINE = vec3(0x8c, 0xc4, 0xf0) / 255.0;
+const vec3 SUN_GLOW = vec3(1.0, 0.86, 0.62); // the sun's disc and glow (mesh_water.frag mirrors it)
 const float PI = 3.14159265358979;
 
 float hash(vec2 p)
@@ -90,6 +92,12 @@ void main()
 
     float t = clamp(elevation / max(sky.forwardW.w, 1e-4), 0.0, 1.0);
     vec3 ground = t < 0.28 ? mix(SKY_HORIZON, SKY_MID, t / 0.28) : mix(SKY_MID, SKY_TOP, (t - 0.28) / 0.72);
+    // R30's sun over the horizon (owner 2026-12-09): a disc about half a degree across and a warm
+    // glow around it, so the water's reflection has a sun to mirror.
+    float sunUp = sky.sun.w * smoothstep(0.0, 0.05, dot(sky.sun.xyz, sky.zenith.xyz));
+    float toSun = dot(dirW, sky.sun.xyz);
+    ground += SUN_GLOW * sunUp *
+              (0.35 * pow(max(toSun, 0.0), 40.0) + smoothstep(0.99985, 0.99996, toSun));
 
     vec3 color = ground;
     if (!flatFrame && orbit > 0.0) {

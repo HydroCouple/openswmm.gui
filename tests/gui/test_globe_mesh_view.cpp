@@ -1,0 +1,2402 @@
+/**
+ * @file      test_globe_mesh_view.cpp
+ * @brief     3D globe viewer P5.3/P5.4: a 2D results layer in a real project window's 3D view.
+ * @details   A project window on globe3d_mesh/mesh2d.inp (EPSG:32632, written by
+ *            tests/tools/make_synthetic_2d_project.py) with the 3D Scene shown, and the synthetic
+ *            800-cell results file added as a 2D results layer, as the app adds one. Offscreen
+ *            the scene does not render, so the cases read what the view hands the scene item:
+ *            - the mesh appears: the view builds the mesh snapshot (800 cells, a skirt), its
+ *              colors at the layer's current time; owner 2026-12-08: alone the results color
+ *              their wet cells only and the terrain stays whole; a mesh layer's fill under them
+ *              covers every cell and puts the terrain mask among the imagery layers (P5.3,
+ *              sub-plan R1 and R2); its cell row hidden, the mask goes;
+ *            - a step recolors: a change of the current time replaces the colors and keeps the
+ *              mesh snapshot (R3);
+ *            - hiding the layer removes the mesh and its colors; showing it brings them back;
+ *            - P5.4 (R8): the surface names the cell under a pixel; a tilted pick iterates to
+ *              the cell's own bed; the Identify tool names the cell and its depth, in 3D and 2D.
+ *              Owner 2026-12-08: the general Select tool selects no cell (the mesh has its own
+ *              selection tools); a mesh selection made with those shows in the view's flags and
+ *              stays through the Select tool's clicks on cells and on bare ground.
+ *            - P5.5 (R2): a 2D mesh layer of the same cells alone is drawn from its own geometry,
+ *              cell row and edge row; results over it take the mesh with its fill under their
+ *              dry cells; hiding the results brings the mesh layer back; hiding it removes the
+ *              mesh and the mask.
+ *            - Owner 2026-12-08 ("I want an exhaustive check to make sure each rendered layer can be
+ *              toggled on or off"): every checkable row of the layer tree (categories, layers,
+ *              kinds, sublayer rows, display rows), toggled and back, changes what the 2D map's
+ *              renderers build (offscreen, no window: scene-graph content, not pixels) and what
+ *              the 3D view hands its scene, and toggling back restores both exactly; rows whose
+ *              3D display is still to be built (sub-plan P5.6, P5.8) are named, not skipped; with
+ *              every row of the results off and the mesh layer hidden, neither view draws any
+ *              of the results. Tables in tests/output/globe3d/p5/rows.
+ *            - P5.8a: the results' "Mesh Vertices" row and the mesh layer's vertex rows draw
+ *              markers at the vertices the view sees once the cells are large on the screen
+ *              (2D's gate, at the view's scale); each row adds or removes its own; the scene item
+ *              holds what the view built.
+ *            - P5.8b: the velocity row's arrows show with its Arrows display on and go with it or
+ *              the row; a step and a settled camera rebuild them; the scene item holds them.
+ *            Fixtures go to tests/output/globe3d/p5/view.
+ * @author    Caleb Buahin <caleb.buahin@gmail.com>
+ * @date      2026
+ * @copyright Copyright (c) 2026 Caleb Buahin. All rights reserved.
+ * @license   GPL-3.0-or-later
+ */
+
+#include "layers/swmm2dmeshlayer.h"
+#include "layers/swmm2dresultslayer.h"
+#include "layers/swmmmodellayer.h"
+#include "map/imapsurface.h"
+#include "map/mapcanvas.h"
+#include "map/flowparticlenode.h"
+#include "map/mapextent.h"
+#include "map/spatialreferencesystem.h"
+#include "map/swmm2dmeshqsgrenderer.h"
+#include "map/swmm2dresultsqsgrenderer.h"
+#include "map/swmmlayerqsgrenderer.h"
+#include "map/tools/maptoolidentify.h"
+#include "mesh/meshobjectref.h"
+#include "project/openswmmvisworkspace.h"
+#include "render/isublayer.h"
+#include "render/sublayers/coupledcellsublayer.h"
+#include "render/sublayers/couplednodesublayer.h"
+#include "render/sublayers/groundwatermarkersublayer.h"
+#include "render/sublayers/meshbcsublayer.h"
+#include "render/sublayers/meshedgesublayer.h"
+#include "render/sublayers/meshnodesublayer.h"
+#include "render/sublayers/resultvectorsublayer.h"
+#include "render/sublayers/watersurfacesublayer.h"
+#include "render/sublayerstyle.h"
+#include "scene/basemaptilesource.h"
+#include "scene/geoframe.h"
+#include "scene/globesceneitem.h"
+#include "scene/globeview.h"
+#include "scene/meshsnapshot.h"
+#include "scene/networksnapshot.h"
+#include "scene/scenecameramodel.h"
+#include "scene/terraindisplaymodel.h"
+#include "scene/terraintilesource.h"
+#include "scene/tilepyramid.h"
+#include "selection/selectionmanager.h"
+#include "ui/panels/layertreepanel.h"
+#include "swmmvisprojectwindow.h"
+
+#include <QDir>
+#include <cpl_conv.h>
+#include <gdal_priv.h>
+#include <ogr_spatialref.h>
+#include <QElapsedTimer>
+#include <QFile>
+#include <QFileInfo>
+#include <QMetaProperty>
+#include <QMouseEvent>
+#include <QPersistentModelIndex>
+#include <QSGFlatColorMaterial>
+#include <QSGGeometryNode>
+#include <QSGOpacityNode>
+#include <QSettings>
+#include <QTest>
+#include <QTextStream>
+#include <QTimer>
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstring>
+#include <limits>
+#include <memory>
+#include <optional>
+#include <vector>
+
+using namespace openswmmvis::scene;
+
+namespace
+{
+
+constexpr int kCells = 800; ///< make_synthetic_2d_project.py --side 20.
+constexpr int kWetTime = 5; ///< The fixture's last frame: 70 % of the cells are wet.
+constexpr double kDepthTolerance = 1e-5;
+constexpr double kNearRange = 30.0; ///< P5.8a: meters; the 2 m cells pass 2D's marker gate.
+
+QString fixture(const QString &name)
+{
+    return QDir(qEnvironmentVariable("SWMMVIS_GUI_TEST_DATA", QStringLiteral(".")))
+        .filePath(QStringLiteral("globe3d_mesh/") + name);
+}
+
+/*! \brief Whether the imagery holds the mesh's terrain mask that cuts the terrain out (a full
+ *         mask; owner 2026-12-09: a half one only pushes it back, hasHalfMask). */
+bool hasMask(const GlobeView &globe)
+{
+    const QList<BasemapTileSource::Layer> layers = globe.imagery()->layers();
+    return std::any_of(layers.cbegin(), layers.cend(), [](const BasemapTileSource::Layer &layer) {
+        return layer.mask && layer.opacity > 0.75;
+    });
+}
+
+/*! \brief Owner 2026-12-09: whether the imagery holds a half mask: the terrain under the mesh
+ *         stays, pushed back from the eye. */
+bool hasHalfMask(const GlobeView &globe)
+{
+    const QList<BasemapTileSource::Layer> layers = globe.imagery()->layers();
+    return std::any_of(layers.cbegin(), layers.cend(), [](const BasemapTileSource::Layer &layer) {
+        return layer.mask && layer.opacity > 0.25 && layer.opacity <= 0.75;
+    });
+}
+
+/*! \brief A shown project window on mesh2d.inp with the 3D Scene and its 2D results layer. */
+struct Harness {
+    OpenSWMMVisWorkspace *ws = nullptr;
+    SWMMVisProjectWindow *window = nullptr;
+    MapCanvas *canvas = nullptr;
+    GlobeView *globe = nullptr;
+    SWMM2DResultsLayer *results = nullptr;
+    SWMM2DMeshLayer *meshLayer = nullptr;
+
+    bool open()
+    {
+        ws = OpenSWMMVisWorkspace::newInstance(QString(), nullptr);
+        window = new SWMMVisProjectWindow(ws, fixture(QStringLiteral("mesh2d.inp")), nullptr);
+        QList<QString> warnings, errors;
+        if (!window->loadModel(warnings, errors))
+            return false;
+        window->resize(900, 700);
+        window->show();
+        if (!QTest::qWaitForWindowExposed(window))
+            return false;
+        canvas = window->canvas();
+        window->setMapRenderer(SWMMVisProjectWindow::MapRenderer::Scene3D);
+        globe = window->globeView();
+        QTest::qWait(50);
+        return canvas && window->modelLayer() && globe && globe->frame() &&
+               globe->frame()->isGlobe();
+    }
+
+    /*! \brief Adds the results file as the app does (SI project: no coordinate scaling). */
+    bool addResults()
+    {
+        auto source = std::make_unique<HDF5Mesh2DSource>();
+        if (!source->open(fixture(QStringLiteral("mesh2d.2d.h5"))))
+            return false;
+        results = new SWMM2DResultsLayer(QStringLiteral("2D Results"), nullptr);
+        results->setFallbackCoordinateScale(1.0);
+        results->setSource(std::move(source));
+        if (window->modelLayer() && window->modelLayer()->srs())
+            results->setSRS(new SpatialReferenceSystem(*window->modelLayer()->srs(), results),
+                            true);
+        canvas->addLayer(results, false);
+        return QTest::qWaitFor([&] { return results->cellCount() == kCells; }, 10000);
+    }
+
+    /*! \brief Adds the results file's cells as a 2D mesh layer, as the app adds an .inp's mesh
+     *         (in the model's CRS; SI meters). */
+    bool addMeshLayer()
+    {
+        HDF5Mesh2DSource source;
+        if (!source.open(fixture(QStringLiteral("mesh2d.2d.h5"))))
+            return false;
+        std::vector<double> vx;
+        std::vector<double> vy;
+        std::vector<double> vz;
+        std::vector<std::array<int, 4>> cells;
+        if (!source.readCells(vx, vy, vz, cells))
+            return false;
+        mesh::MeshResult result;
+        for (std::size_t i = 0; i < vx.size(); ++i) {
+            mesh::MeshVertex vertex;
+            vertex.xy = QPointF(vx[i], vy[i]);
+            vertex.z = vz[i];
+            result.vertices.append(vertex);
+        }
+        for (const auto &cell : cells) {
+            mesh::MeshTriangle triangle;
+            triangle.v0 = cell[0];
+            triangle.v1 = cell[1];
+            triangle.v2 = cell[2];
+            triangle.v3 = cell[3];
+            result.triangles.append(triangle);
+        }
+        meshLayer = new SWMM2DMeshLayer(std::move(result), QString(), nullptr);
+        if (window->modelLayer() && window->modelLayer()->srs())
+            meshLayer->setSRS(new SpatialReferenceSystem(*window->modelLayer()->srs(), meshLayer),
+                              true);
+        canvas->addLayer(meshLayer, false);
+        return meshLayer->triangleCount() == kCells;
+    }
+
+    /*! \brief Until the view holds a mesh snapshot and its colors. */
+    bool waitForMesh()
+    {
+        return QTest::qWaitFor([&] { return globe->mesh() && globe->meshColors(); }, 10000);
+    }
+
+    /*! \brief P5.7d: until the view holds the water and its levels. */
+    bool waitForWater()
+    {
+        return QTest::qWaitFor([&] { return globe->water() && globe->waterLevels(); }, 10000);
+    }
+
+    /*! \brief Steps the layer to \p time and waits for that step's colors. */
+    bool showTime(int time)
+    {
+        results->setCurrentTimeIndex(time);
+        return QTest::qWaitFor(
+            [&] {
+                const auto colors = globe->meshColors();
+                return colors && colors->time == time;
+            },
+            5000);
+    }
+
+    /*! \brief The first cell at or after \p from that the current colors draw (a wet cell). */
+    int wetCellFrom(int from) const
+    {
+        const auto colors = globe->meshColors();
+        for (int c = std::max(from, 0); colors && c < colors->cellCount; ++c)
+            if ((colors->colors[std::size_t(c)] >> 24) != 0)
+                return c;
+        return -1;
+    }
+
+    /*! \brief A cell's corners in the canvas CRS (y up). */
+    std::vector<QPointF> cornersOf(int cell) const
+    {
+        std::vector<QPointF> corners;
+        for (int v : results->cellVertexIndices()[std::size_t(cell)])
+            if (v >= 0)
+                corners.emplace_back(results->m_sceneVerts[v].x(), -results->m_sceneVerts[v].y());
+        return corners;
+    }
+
+    /*! \brief A cell's corner-mean center in the canvas CRS (y up). */
+    QPointF centerOf(int cell) const
+    {
+        QPointF sum;
+        const std::vector<QPointF> corners = cornersOf(cell);
+        for (const QPointF &p : corners)
+            sum += p;
+        return sum / double(corners.size());
+    }
+
+    /*! \brief A cell's corner-mean bed, SI meters. */
+    double bedOf(int cell) const
+    {
+        double sum = 0.0;
+        int n = 0;
+        for (int v : results->cellVertexIndices()[std::size_t(cell)])
+            if (v >= 0) {
+                sum += results->vertexBedElevations()[std::size_t(v)];
+                ++n;
+            }
+        return sum / n;
+    }
+
+    /*! \brief A height as the display shows it: exaggerated about the base height (R6). */
+    double shown(double height) const
+    {
+        const TerrainDisplayModel *display = window->terrainDisplay();
+        return display->baseHeight() + (height - display->baseHeight()) * display->exaggeration();
+    }
+
+    /*! \brief Where a canvas point at a shown height is, in the canvas widget's pixels. */
+    std::optional<QPoint> pixelOf(const QPointF &canvasPoint, double height) const
+    {
+        Vec3d world;
+        if (!globe->frame()->canvasToWorld(canvasPoint.x(), canvasPoint.y(), height, world))
+            return std::nullopt;
+        const std::optional<QPointF> pixel = globe->camera()->view().pixelAt(world);
+        if (!pixel)
+            return std::nullopt;
+        return globe->mapTo(canvas,
+                            QPoint(int(std::lround(pixel->x())), int(std::lround(pixel->y()))));
+    }
+
+    /*! \brief The pixel of a cell's center at its bed. */
+    std::optional<QPoint> pixelOfCell(int cell) const
+    {
+        return pixelOf(centerOf(cell), shown(bedOf(cell)));
+    }
+
+    /*! \brief Looks straight down at a canvas point from \p range. */
+    void lookDownAt(const QPointF &canvasPoint, double height, double range) const
+    {
+        Vec3d target;
+        QVERIFY(globe->frame()->canvasToWorld(canvasPoint.x(), canvasPoint.y(), height, target));
+        globe->camera()->setMode(SceneCameraModel::Mode::Plan);
+        globe->camera()->lookAt(target, range, 0.0, 0.0);
+    }
+
+    /*! \brief A click on the widget under \p at (canvas pixels), as Qt delivers it. */
+    void clickAt(const QPoint &at, Qt::KeyboardModifiers modifiers = Qt::NoModifier) const
+    {
+        QWidget *under = canvas->childAt(at);
+        QWidget *target = under ? under : canvas;
+        QTest::mouseClick(target, Qt::LeftButton, modifiers, target->mapFrom(canvas, at));
+    }
+
+    /*! \brief What the surface names under a canvas pixel. */
+    std::optional<MapSurfacePick> pickAt(const QPoint &at) const
+    {
+        return globe->pickFeatureAt(globe->mapFrom(canvas, at));
+    }
+
+    ~Harness()
+    {
+        delete window;
+        delete ws;
+    }
+};
+
+// ---- Owner 2026-12-08: every checkbox in the layer tree turns what it draws on and off ------
+
+class ModelRenderer2D : public SWMMLayerQSGRenderer
+{
+public:
+    QSGNode *sync(QSGNode *old) { return updatePaintNode(old, nullptr); }
+};
+class ResultsRenderer2D : public SWMM2DResultsQSGRenderer
+{
+public:
+    QSGNode *sync(QSGNode *old) { return updatePaintNode(old, nullptr); }
+};
+class MeshRenderer2D : public SWMM2DMeshQSGRenderer
+{
+public:
+    QSGNode *sync(QSGNode *old) { return updatePaintNode(old, nullptr); }
+};
+
+/*! \brief FNV-1a over 64-bit words. */
+struct Fnv {
+    quint64 h = 1469598103934665603ull;
+    void mix(quint64 v) { h = (h ^ v) * 1099511628211ull; }
+    void mix(double v)
+    {
+        quint64 bits = 0;
+        std::memcpy(&bits, &v, sizeof bits);
+        mix(bits);
+    }
+};
+
+/*! \brief P5.8b: the arrows' corners, colors and count. */
+quint64 hashOf(const MeshArrowsSnapshot &arrows)
+{
+    Fnv f;
+    for (const MeshArrowChunk &chunk : arrows.chunks)
+        f.mix(quint64(
+            qHashBits(chunk.vertices.data(), chunk.vertices.size() * sizeof(MeshArrowVertex))));
+    f.mix(quint64(arrows.count));
+    return f.h;
+}
+
+/*!
+ * \brief What a scene-graph tree draws: each non-empty geometry node's vertices, indices and
+ *        material (a flat color's color), each opacity node's opacity; subtrees under a zero
+ *        opacity or blocked draw nothing. The animated streak particles are left out (they move
+ *        every frame, and offscreen their worker never settles: Map2D reads the streak pass).
+ */
+quint64 drawnHash(QSGNode *root)
+{
+    Fnv f;
+    std::vector<QSGNode *> pending{root};
+    while (!pending.empty()) {
+        QSGNode *node = pending.back();
+        pending.pop_back();
+        if (!node || node->isSubtreeBlocked())
+            continue;
+        if (node->type() == QSGNode::OpacityNodeType) {
+            const double opacity = static_cast<QSGOpacityNode *>(node)->opacity();
+            if (opacity <= 0.0)
+                continue;
+            f.mix(opacity);
+        }
+        if (node->type() == QSGNode::GeometryNodeType) {
+            auto *g = static_cast<QSGGeometryNode *>(node);
+            const QSGGeometry *geo = g->geometry();
+            if (geo && geo->vertexCount() > 0) {
+                if (!dynamic_cast<FlowParticleNode *>(g)) {
+                    f.mix(quint64(geo->vertexCount()));
+                    f.mix(quint64(geo->indexCount()));
+                    f.mix(quint64(qHashBits(geo->vertexData(), size_t(geo->vertexCount()) *
+                                                                   size_t(geo->sizeOfVertex()))));
+                    if (geo->indexCount() > 0)
+                        f.mix(quint64(qHashBits(geo->indexData(), size_t(geo->indexCount()) *
+                                                                      size_t(geo->sizeOfIndex()))));
+                    if (auto *flat = dynamic_cast<QSGFlatColorMaterial *>(g->material()))
+                        f.mix(quint64(flat->color().rgba()));
+                }
+            }
+        }
+        for (QSGNode *c = node->firstChild(); c; c = c->nextSibling())
+            pending.push_back(c);
+    }
+    return f.h;
+}
+
+/*! \brief The 2D map's renderers of the model, the results and the mesh layer, driven offscreen
+ *         (no window: what each builds, not pixels), each given its layer only while the layer
+ *         is shown, as MapCanvas hands them the visible layers. */
+struct Map2D {
+    ModelRenderer2D model;
+    ResultsRenderer2D results;
+    MeshRenderer2D mesh;
+    QSGNode *modelRoot = nullptr;
+    QSGNode *resultsRoot = nullptr;
+    QSGNode *meshRoot = nullptr;
+    const Harness *harness = nullptr;
+    QRectF view;
+
+    struct Drawn {
+        quint64 model = 0;
+        quint64 results = 0;
+        quint64 mesh = 0;
+        bool streaks = false; ///< The streak pass runs (the particles need a window to draw).
+        bool operator==(const Drawn &) const = default;
+    };
+
+    void attach(const Harness &h)
+    {
+        harness = &h;
+        view = h.results->m_sceneBBox;
+        const MapExtent extent(view.left(), -view.bottom(), view.right(), -view.top());
+        for (QQuickItem *item : std::initializer_list<QQuickItem *>{&model, &results, &mesh}) {
+            item->setWidth(800);
+            item->setHeight(800);
+        }
+        model.setMapExtent(extent);
+        results.setMapExtent(extent);
+        mesh.setMapExtent(extent);
+    }
+
+    Drawn draw()
+    {
+        auto *modelLayer = qobject_cast<SWMMModelLayer *>(harness->window->modelLayer());
+        model.setLayer(modelLayer && modelLayer->isVisible() ? modelLayer : nullptr);
+        results.setLayer(harness->results->isVisible() ? harness->results : nullptr);
+        mesh.setLayer(harness->meshLayer->isVisible() ? harness->meshLayer : nullptr);
+        modelRoot = model.sync(modelRoot);
+        resultsRoot = results.sync(resultsRoot);
+        meshRoot = mesh.sync(meshRoot);
+        Drawn d;
+        d.model = modelRoot ? drawnHash(modelRoot) : 0;
+        d.results = resultsRoot ? drawnHash(resultsRoot) : 0;
+        // What the renderer's streak pass reads: the velocity row's, and each vector row's own.
+        SWMM2DResultsLayer *layer = harness->results;
+        d.streaks = layer->isVisible() && layer->flowStreaksEnabled();
+        for (OpenSWMM::Render::ISublayer *sub : layer->sublayers())
+            if (auto *row = qobject_cast<OpenSWMM::Render::ResultVectorSublayer *>(sub);
+                row && row != layer->velocityResultSublayer())
+                d.streaks = d.streaks || (layer->isVisible() && layer->flowStreaksEnabled(row));
+        d.mesh = meshRoot ? drawnHash(meshRoot) : 0;
+        return d;
+    }
+
+    ~Map2D()
+    {
+        delete modelRoot;
+        delete resultsRoot;
+        delete meshRoot;
+    }
+};
+
+/*! \brief Which parts of the 2D map differ. */
+QString differs2D(const Map2D::Drawn &a, const Map2D::Drawn &b)
+{
+    QStringList what;
+    if (a.model != b.model)
+        what << QStringLiteral("network");
+    if (a.results != b.results)
+        what << QStringLiteral("results");
+    if (a.mesh != b.mesh)
+        what << QStringLiteral("mesh");
+    if (a.streaks != b.streaks)
+        what << QStringLiteral("streaks");
+    return what.join(QLatin1Char('+'));
+}
+
+/*! \brief What the 3D view hands its scene, by content (rebuilt snapshots of the same content
+ *         compare equal). */
+struct Scene3D {
+    quint64 mesh = 0;     ///< The mesh: cells and skirt sizes.
+    quint64 cells = 0;    ///< The cell colors the mesh pass draws and the edges.
+    quint64 water = 0;    ///< The water surface, its levels and look.
+    quint64 network = 0;  ///< The network's segments, markers and arrows.
+    quint64 results = 0;  ///< The 1D results' colors of the network.
+    quint64 imagery = 0;  ///< The imagery layers: count, URLs, opacity, the mesh mask.
+    quint64 vertices = 0; ///< P5.8a: the vertex markers drawn.
+    quint64 arrows = 0;   ///< P5.8b: the velocity arrows drawn.
+    bool streaks = false; ///< P5.8c: trails drawn (they move every tick: whether, not which).
+    bool operator==(const Scene3D &) const = default;
+
+    static Scene3D of(const GlobeView &globe)
+    {
+        Scene3D s;
+        const GlobeSceneItem *item = globe.sceneItem();
+        if (const auto mesh = globe.mesh()) {
+            Fnv f;
+            f.mix(quint64(mesh->cellCount));
+            f.mix(quint64(mesh->vertexCount()));
+            f.mix(quint64(mesh->skirt.size()));
+            s.mesh = f.h;
+        }
+        if (const auto colors = item->meshColors()) {
+            Fnv f;
+            f.mix(quint64(qHashBits(colors->colors.data(), colors->colors.size() * 4)));
+            f.mix(colors->edgeWidth);
+            f.mix(quint64(colors->edgeColor.isValid() ? colors->edgeColor.rgba() : 0u));
+            s.cells = f.h;
+        }
+        if (const auto water = item->water()) {
+            const WaterLook &look = item->waterLook();
+            Fnv f;
+            f.mix(quint64(water->vertexCount));
+            f.mix(quint64(item->waterLevels() ? 1 : 0));
+            for (double v : {look.clarity, look.waves, look.glint, look.shorelineWidth,
+                             look.minimumDepth, look.edgeWidth, look.minimumOpacity, look.opacity})
+                f.mix(v);
+            for (const QColor &c : {look.shallow, look.deep, look.edgeColor})
+                f.mix(quint64(c.rgba()));
+            f.mix(quint64(look.shoreline ? 1 : 0));
+            s.water = f.h;
+        }
+        if (const auto network = globe.network()) {
+            Fnv f;
+            for (const NetworkChunk &chunk : network->chunks) {
+                f.mix(quint64(chunk.segments.size()));
+                f.mix(quint64(chunk.markers.size()));
+                f.mix(quint64(chunk.arrows.size()));
+            }
+            f.mix(quint64(network->features.size()));
+            s.network = f.h;
+        }
+        if (const auto colors = globe.resultColors())
+            s.results = quint64(qHashBits(colors->colors.data(), colors->colors.size() * 4)) | 1u;
+        {
+            Fnv f;
+            for (const BasemapTileSource::Layer &layer : globe.imagery()->layers()) {
+                f.mix(quint64(layer.mask ? 1 : 2));
+                f.mix(quint64(qHash(layer.urlTemplate)));
+                f.mix(layer.opacity);
+            }
+            s.imagery = f.h;
+        }
+        if (const auto vertices = globe.meshVertices()) {
+            Fnv f;
+            for (const MeshMarkerChunk &chunk : vertices->chunks)
+                f.mix(quint64(
+                    qHashBits(chunk.markers.data(), chunk.markers.size() * sizeof(NetworkMarker))));
+            f.mix(quint64(vertices->count));
+            s.vertices = f.h;
+        }
+        if (const auto arrows = globe.meshArrows())
+            s.arrows = hashOf(*arrows);
+        s.streaks = globe.meshStreaks() != nullptr;
+        return s;
+    }
+};
+
+QString differs3D(const Scene3D &a, const Scene3D &b)
+{
+    QStringList what;
+    if (a.mesh != b.mesh)
+        what << QStringLiteral("mesh");
+    if (a.cells != b.cells)
+        what << QStringLiteral("cells");
+    if (a.water != b.water)
+        what << QStringLiteral("water");
+    if (a.network != b.network)
+        what << QStringLiteral("network");
+    if (a.results != b.results)
+        what << QStringLiteral("results");
+    if (a.imagery != b.imagery)
+        what << QStringLiteral("imagery");
+    if (a.vertices != b.vertices)
+        what << QStringLiteral("vertices");
+    if (a.arrows != b.arrows)
+        what << QStringLiteral("arrows");
+    if (a.streaks != b.streaks)
+        what << QStringLiteral("streaks");
+    return what.join(QLatin1Char('+'));
+}
+
+/*!
+ * \brief Phase E (2026-12-09), mesh side: values to write into a row style's property that 2D
+ *        draws differently from the current one; none for a type the matrix cannot nudge.
+ */
+QVariantList meshNudgesFor(const QMetaProperty &property, const QVariant &current)
+{
+    QVariantList out;
+    if (property.isEnumType()) {
+        const int value = current.toInt();
+        out << (value == 1 ? 2 : 1);
+        if (value != 0 && value != 1)
+            out << 0;
+        return out;
+    }
+    switch (property.metaType().id()) {
+    case QMetaType::Bool:
+        out << !current.toBool();
+        break;
+    case QMetaType::Int:
+        out << current.toInt() + 1;
+        if (current.toInt() > 0)
+            out << current.toInt() - 1;
+        break;
+    case QMetaType::Double: {
+        const double v = current.toDouble();
+        for (double candidate : {v + 3.0, 0.5 * v + 0.25, 0.6})
+            if (!qFuzzyCompare(candidate + 1.0, v + 1.0))
+                out << candidate;
+        break;
+    }
+    case QMetaType::QColor: {
+        const QColor v = current.value<QColor>();
+        for (const QColor &candidate : {QColor(17, 203, 91), QColor(203, 17, 91)})
+            if (candidate != v)
+                out << QVariant::fromValue(candidate);
+        break;
+    }
+    case QMetaType::QString:
+        out << current.toString() + QLatin1Char('x');
+        break;
+    default:
+        break;
+    }
+    return out;
+}
+
+/*! \brief A property value for the matrix file. */
+QString describeValue(const QVariant &value)
+{
+    switch (value.metaType().id()) {
+    case QMetaType::QColor:
+        return value.value<QColor>().name(QColor::HexArgb);
+    case QMetaType::Double:
+        return QString::number(value.toDouble());
+    default:
+        return value.toString();
+    }
+}
+
+/*!
+ * \brief Why a mesh row style's property (the style's class without its namespace) changes
+ *        nothing in the 3D view; empty when it must reach.
+ */
+QString allowedMeshReason(const QString &style, const QString &name)
+{
+    const bool label =
+        name == QLatin1String("showLabels") || name.startsWith(QLatin1String("label"));
+    if (style == QLatin1String("MeshFillStyle")) {
+        if (name == QLatin1String("hillshadeStrength"))
+            return QStringLiteral("2D hillshade; the 3D terrain shades by Sun and Lighting");
+        if (label)
+            return QStringLiteral("P5.6 cell labels (Phase D, pending)");
+        if (name == QLatin1String("isolines"))
+            return QStringLiteral("P5.6 isolines (Phase D, pending)");
+        if (name == QLatin1String("filledContours"))
+            return QStringLiteral("P5.6 filled contours (Phase D, pending)");
+    }
+    if (style == QLatin1String("ContourBandStyle") && name == QLatin1String("smoothBands"))
+        return QStringLiteral("P5.6 band smoothing (Phase D, pending)");
+    if (style == QLatin1String("IsolineStyle"))
+        return QStringLiteral("P5.6 isolines (Phase D, pending)");
+    if (style == QLatin1String("WaterSurfaceStyle") && name == QLatin1String("animate"))
+        return QStringLiteral("the water clock (animateRunsTheWaterClock)");
+    if (style == QLatin1String("ResultVectorStyle") && name == QLatin1String("streaks"))
+        return QStringLiteral("P5.8c streaks (theViewDrivesTheStreaks)");
+    if (style == QLatin1String("FlowStreakStyle"))
+        return QStringLiteral(
+            "P5.8c streak style (the peer's streak tests); Scene3D::streaks is whether, not which");
+    if (style == QLatin1String("MeshBcStyle") || style == QLatin1String("CoupledNodeStyle") ||
+        style == QLatin1String("CoupledCellStyle") ||
+        style == QLatin1String("GroundwaterMarkerStyle"))
+        return QStringLiteral("C6 pending: the mesh layer's markers are drawn in 2D only today");
+    return {};
+}
+
+/*! \brief Every checkable row of the tree, depth first, top to bottom. */
+std::vector<QPersistentModelIndex> checkableRows(LayerTreeModel *m, const QModelIndex &parent = {})
+{
+    std::vector<QPersistentModelIndex> out;
+    if (m->canFetchMore(parent))
+        m->fetchMore(parent);
+    for (int r = 0; r < m->rowCount(parent); ++r) {
+        const QModelIndex row = m->index(r, 0, parent);
+        if (m->flags(row) & Qt::ItemIsUserCheckable)
+            out.emplace_back(row);
+        const auto below = checkableRows(m, row);
+        out.insert(out.end(), below.begin(), below.end());
+    }
+    return out;
+}
+
+/*! \brief A row's label for the report: its parents' names, then its own. */
+QString rowPath(const QModelIndex &row)
+{
+    QStringList names;
+    for (QModelIndex at = row; at.isValid(); at = at.parent())
+        names.prepend(at.data().toString().trimmed());
+    return names.join(QStringLiteral(" / "));
+}
+
+/*!
+ * \brief Why a row is not expected to change a view, or empty. Named, never skipped:
+ *        - a kind with no features, a mesh row with nothing in this fixture (no groundwater, no
+ *          coupling);
+ *        - the 2D map's labels (text nodes need a window: the cocoa capture);
+ *        - the 3D displays still to be built (sub-plan P5.6: contour lines, labels) or not in
+ *          P5 (boundary conditions, coupling markers);
+ *        - in 3D, one edge row while the other layer's is on: the cells carry one set of edges
+ *          (the results' row, else the mesh layer's), so the other row still draws them, as the
+ *          other 2D renderer does in 2D;
+ *        - a heading whose rows all have a reason.
+ */
+QString pendingFor(LayerTreeModel *m, const QModelIndex &row, bool in3D)
+{
+    if (m->isSublayerGroupIndex(row)) {
+        QStringList reasons;
+        for (int r = 0; r < m->rowCount(row); ++r) {
+            const QModelIndex child = m->index(r, 0, row);
+            const QString why = pendingFor(m, child, in3D);
+            if (why.isEmpty())
+                return {};
+            if (!reasons.contains(why))
+                reasons << why;
+        }
+        return reasons.join(QStringLiteral(", "));
+    }
+    if (m->isKindIndex(row) && row.data().toString().trimmed().endsWith(QStringLiteral("(0)")))
+        return QStringLiteral("no features");
+    const bool display = m->isDisplayIndex(row);
+    OpenSWMM::Render::ISublayer *sub =
+        display ? m->displayRowSublayer(row) : m->sublayerForIndex(row);
+    if (!sub)
+        return {};
+    if (qobject_cast<OpenSWMM::Render::GroundwaterMarkerSublayer *>(sub) ||
+        qobject_cast<OpenSWMM::Render::CoupledCellSublayer *>(sub) ||
+        qobject_cast<OpenSWMM::Render::CoupledNodeSublayer *>(sub))
+        return QStringLiteral("nothing in the fixture");
+    // A result row's display rows sit under it; the row a sublayer row stands for otherwise.
+    const QString page =
+        display ? m->displayRoutingId(row).section(QLatin1Char('#'), 1) : QString();
+    if (!in3D) {
+        if (sub->id() == QLatin1String("results2d.waterSurface"))
+            return QStringLiteral("3D only");
+        if (page == QLatin1String("resultLabelsTab"))
+            return QStringLiteral("2D labels need a window");
+        return {};
+    }
+    if (qobject_cast<OpenSWMM::Render::MeshBcSublayer *>(sub))
+        return QStringLiteral("boundary conditions: not in P5");
+    if (page == QLatin1String("resultContourLinesTab"))
+        return QStringLiteral("P5.6 contour lines");
+    if (page == QLatin1String("resultLabelsTab"))
+        return QStringLiteral("P5.6 labels");
+    if (qobject_cast<OpenSWMM::Render::MeshEdgeSublayer *>(sub)) {
+        // Another layer's edge row on: it still draws the edges.
+        int shown = 0;
+        for (const QPersistentModelIndex &other : checkableRows(m))
+            if (auto *edges =
+                    qobject_cast<OpenSWMM::Render::MeshEdgeSublayer *>(m->sublayerForIndex(other));
+                edges && edges != sub && edges->isVisible())
+                ++shown;
+        if (shown > 0)
+            return QStringLiteral("the other layer's edges");
+    }
+    return {};
+}
+
+} // namespace
+
+class TestGlobeMeshView : public QObject
+{
+    Q_OBJECT
+
+private slots:
+    void initTestCase();
+
+    void theMeshAppearsInTheScene();
+    void aStepRecolors();
+    void hidingTheLayerRemovesIt();
+    void theSelectToolLeavesTheMesh();
+    void aBuriedPipeUnderTheMeshIsPicked();
+    void aTiltedPickMeetsTheBed();
+    void identifyNamesTheCell();
+    void aMeshLayerAloneIsDrawn();
+    // P5.7d
+    void theWaterFollowsTheCells();
+    void aStepChangesTheWaterLevelsOnly();
+    void theWaterRowStylesAndHidesIt();
+    void animateRunsTheWaterClock();
+    // P5.7e
+    void drawOverTerrainShowsTheTerrainUnderTheWater();
+    // P5.8a
+    void meshVerticesFollowTheirRows();
+    // P5.8b
+    void meshArrowsFollowTheirRow();
+    // Owner 2026-12-08: every checkbox in the layer tree turns what it draws on and off.
+    void everyRowTogglesThe2DMap();
+    void everyRowTogglesThe3DView();
+    void nothingDrawsWithoutARow();
+    // Owner 2026-12-08: the mesh on the terrain (option 1)
+    void aTileUnderTheMeshReplacesIt();
+    // P5.8c
+    void theViewDrivesTheStreaks();
+    // Phase E (2026-12-09), mesh side: the style matrix of the 2D rows
+    void everyMeshRowPropertyReachesThe3DView_data();
+    void everyMeshRowPropertyReachesThe3DView();
+};
+
+void TestGlobeMeshView::initTestCase()
+{
+    QCoreApplication::setOrganizationName(QStringLiteral("OpenSWMMGlobeMeshViewTests"));
+    QCoreApplication::setApplicationName(QStringLiteral("GlobeMeshView"));
+    QSettings::setDefaultFormat(QSettings::IniFormat);
+    QSettings::setPath(QSettings::IniFormat, QSettings::UserScope,
+                       QStringLiteral(SWMMVIS_GLOBE_TEST_OUTPUT) + QStringLiteral("/settings"));
+    QSettings().clear();
+}
+
+void TestGlobeMeshView::theMeshAppearsInTheScene()
+{
+    Harness h;
+    QVERIFY(h.open());
+    QVERIFY(!h.globe->mesh());
+    QVERIFY(h.addResults());
+    QVERIFY2(h.waitForMesh(), "the view built no mesh for the 2D results layer");
+    const auto mesh = h.globe->mesh();
+    QCOMPARE(mesh->cellCount, kCells);
+    QCOMPARE(mesh->vertexCount(), std::size_t(3 * kCells));
+    QCOMPARE(mesh->geomRevision, h.results->geomRevision());
+    QVERIFY2(!mesh->skirt.empty(), "no skirt");
+    QCOMPARE(mesh->boundaryLoops.size(), std::size_t(1));
+    const auto colors = h.globe->meshColors();
+    QCOMPARE(colors->cellCount, kCells);
+    QCOMPARE(colors->time, h.results->currentTimeIndex());
+    const int wet = int(std::count_if(colors->colors.cbegin(), colors->colors.cend(),
+                                      [](quint32 c) { return (c >> 24) != 0; }));
+    QVERIFY2(wet > 0, "no cell is colored at the current time");
+
+    // Owner 2026-12-08 (the mesh representation would not turn off): alone, the results color
+    // their wet cells only, as in 2D (the results layer's own mesh row is in no tree), so the
+    // terrain is not cut out under cells that show nothing.
+    QVERIFY(h.showTime(kWetTime));
+    const auto alone = h.globe->meshColors();
+    const int dry = int(std::count_if(alone->colors.cbegin(), alone->colors.cend(),
+                                      [](quint32 c) { return (c >> 24) == 0u; }));
+    QVERIFY2(dry > 0, "every cell is colored at a time when 30 % of them are dry");
+    QVERIFY(!alone->coversTerrain);
+    QTest::qWait(100); // the imagery sync runs on a zero timer
+    QVERIFY2(!hasMask(*h.globe), "the terrain is cut out under cells that show nothing");
+    // Owner 2026-12-09 (the cells cut by the terrain): a half mask keeps it, pushed back from the
+    // eye under the footprint.
+    QVERIFY2(hasHalfMask(*h.globe), "no half mask under cells that do not cover the terrain");
+    // The mesh layer's fill under them covers every cell: the terrain is cut out (R1).
+    QVERIFY(h.addMeshLayer());
+    QVERIFY2(QTest::qWaitFor([&] { return hasMask(*h.globe); }, 5000),
+             "the imagery holds no terrain mask under the mesh layer's fill");
+    QVERIFY(h.globe->meshColors()->coversTerrain);
+    // Its cell row hidden, the terrain comes back; shown, it is cut out again.
+    h.meshLayer->meshFillSublayer()->setVisible(false);
+    QVERIFY2(QTest::qWaitFor([&] { return !hasMask(*h.globe); }, 5000),
+             "the mask stayed with the mesh layer's cells hidden");
+    QVERIFY2(hasHalfMask(*h.globe), "no half mask with the mesh layer's cells hidden");
+    h.meshLayer->meshFillSublayer()->setVisible(true);
+    QVERIFY2(QTest::qWaitFor([&] { return hasMask(*h.globe); }, 5000),
+             "the mask did not come back with the mesh layer's cells");
+}
+
+void TestGlobeMeshView::aStepRecolors()
+{
+    Harness h;
+    QVERIFY(h.open());
+    QVERIFY(h.addResults());
+    QVERIFY(h.waitForMesh());
+    const auto mesh = h.globe->mesh();
+    const auto before = h.globe->meshColors();
+    const int from = h.results->currentTimeIndex();
+    const int to = from == 0 ? 1 : 0;
+    h.results->setCurrentTimeIndex(to);
+    QVERIFY2(QTest::qWaitFor([&] { return h.globe->meshColors() != before; }, 5000),
+             "the step changed no colors");
+    const auto after = h.globe->meshColors();
+    QCOMPARE(after->time, to);
+    QVERIFY2(h.globe->mesh() == mesh, "the step rebuilt the mesh");
+    QVERIFY2(after->colors != before->colors, "the colors are the same as before the step");
+}
+
+void TestGlobeMeshView::hidingTheLayerRemovesIt()
+{
+    Harness h;
+    QVERIFY(h.open());
+    QVERIFY(h.addResults());
+    QVERIFY(h.waitForMesh());
+    h.results->setVisible(false);
+    QVERIFY2(QTest::qWaitFor([&] { return !h.globe->mesh(); }, 5000), "the mesh stayed");
+    QVERIFY(!h.globe->meshColors());
+    h.results->setVisible(true);
+    QVERIFY2(h.waitForMesh(), "the mesh did not come back");
+    // The mask going with the mesh: aMeshLayerAloneIsDrawn (owner 2026-12-08: only a mesh
+    // layer's fill cuts the terrain out).
+}
+
+void TestGlobeMeshView::theSelectToolLeavesTheMesh()
+{
+    // Owner 2026-12-08 ("Mesh selection has its own selection tools and should not be selectable
+    // with the general purpose selection tool"): the Select tool's clicks on cells, plain, Shift
+    // or Control, select no cell and leave the mesh selection the mesh tools made (a MeshCell ref
+    // on the project's selection bus, shown by the active 2D results layer and the view's flags);
+    // a click on bare ground leaves it too. The tool still selects the pipe drawn over the mesh.
+    Harness h;
+    QVERIFY(h.open());
+    QVERIFY(h.addResults());
+    QVERIFY(h.waitForMesh());
+    QVERIFY(h.showTime(kWetTime));
+    h.window->setActive2DResultsLayer(h.results); // As the app does when it adds the layer.
+    SelectionManager *bus = h.window->selectionManager();
+    SWMMModelLayer *model = h.window->modelLayer();
+    QVERIFY(bus && model);
+
+    // C1 crosses the mesh at y = 6100020: cells within 8 m of it are left out, so the tool's
+    // tolerance search cannot take a click on a cell for the pipe.
+    const double pipeY = 6100020.0;
+    const auto awayFromThePipe = [&](int from) {
+        for (int c = h.wetCellFrom(from); c >= 0; c = h.wetCellFrom(c + 1))
+            if (std::abs(h.centerOf(c).y() - pipeY) > 8.0)
+                return c;
+        return -1;
+    };
+    const int a = awayFromThePipe(0);
+    QVERIFY(a >= 0);
+    const int b = awayFromThePipe(a + 1);
+    QVERIFY(b >= 0);
+
+    // The mesh tools' selection: cell a.
+    const SWMMObjectRef refA = mesh::MeshObjectRef::cell(QString(), a);
+    bus->select(refA, SelectionManager::Replace);
+    QTRY_COMPARE(h.results->highlightedCells(), (QSet<int>{a}));
+    QTRY_VERIFY(h.globe->meshSelection() && h.globe->meshSelection()->selectedCount == 1);
+
+    h.lookDownAt(h.centerOf(b), h.shown(h.bedOf(b)), 60.0);
+    h.window->activateSelectTool();
+    const std::optional<QPoint> pb = h.pixelOfCell(b);
+    QVERIFY(pb);
+    const QSet<SWMMObjectRef> before = bus->selection();
+    for (const Qt::KeyboardModifiers modifiers :
+         {Qt::KeyboardModifiers(Qt::NoModifier), Qt::KeyboardModifiers(Qt::ShiftModifier),
+          Qt::KeyboardModifiers(Qt::ControlModifier)}) {
+        h.clickAt(*pb, modifiers);
+        QCoreApplication::processEvents();
+        QVERIFY2(!bus->contains(mesh::MeshObjectRef::cell(QString(), b)),
+                 qPrintable(QStringLiteral("the Select tool selected cell %1 (modifiers %2)")
+                                .arg(b)
+                                .arg(int(modifiers))));
+        QVERIFY2(bus->selection() == before,
+                 qPrintable(QStringLiteral("the Select tool's click on a cell changed the "
+                                           "selection (modifiers %1)")
+                                .arg(int(modifiers))));
+        QCOMPARE(h.results->highlightedCells(), (QSet<int>{a}));
+        QVERIFY(model->selectedElementNames().isEmpty());
+    }
+    QVERIFY(h.globe->meshSelection() && h.globe->meshSelection()->selectedCount == 1);
+    QCOMPARE(h.globe->meshSelection()->flags[std::size_t(a)], quint8(1));
+
+    // A click on the ground outside the mesh leaves the mesh selection.
+    double west = std::numeric_limits<double>::max();
+    for (const QPointF &p : h.results->m_sceneVerts)
+        west = std::min(west, p.x());
+    h.lookDownAt(QPointF(west - 400.0, h.centerOf(a).y()), 0.0, 300.0);
+    h.clickAt(h.canvas->rect().center());
+    QCoreApplication::processEvents();
+    QVERIFY2(bus->contains(refA), "the Select tool's click on bare ground cleared the mesh cells");
+    QCOMPARE(h.results->highlightedCells(), (QSet<int>{a}));
+
+    // The pipe drawn over the mesh is still the Select tool's.
+    h.lookDownAt(QPointF(500020.0, pipeY), 0.0, 60.0);
+    h.clickAt(h.canvas->rect().center());
+    QTRY_COMPARE(model->selectedElementNames(), QStringList{QStringLiteral("C1")});
+}
+
+void TestGlobeMeshView::aBuriedPipeUnderTheMeshIsPicked()
+{
+    // Owner 2026-12-09 ("The link selection appears to be an issue for items below the terrain.
+    // I want to be able to select them."): the network at its inverts under a flat 20 m terrain,
+    // the mesh draped on it over the buried pipe C1, whose ghost the network draws over the mesh.
+    // The pick named the cell (a feature the terrain hid lost to the mesh), so the Select tool
+    // fell back to the map search around the pipe, where the node J1 within the click tolerance
+    // won. Seen from the east 60 degrees off straight down, C1 3 m inside the mesh's west edge
+    // (13 m from J1) is the pick's and the Select tool's; the cell beside it is still the pick's.
+    constexpr double kGround = 20.0;
+    constexpr double kPipeX = 500003.0;
+    constexpr double kPipeY = 6100020.0;
+    // C1 runs from J1 (invert 9, x 499990) to O1 (invert 8, x 500050); its axis is 0.5 m up.
+    const double axis = 9.0 - (kPipeX - 499990.0) / 60.0 + 0.5;
+    Harness h;
+    QVERIFY(h.open());
+    QVERIFY(h.addResults());
+    QVERIFY(h.waitForMesh());
+    QVERIFY(h.showTime(kWetTime));
+    const GeoFrame &frame = *h.globe->frame();
+    SceneCameraModel *camera = h.globe->camera();
+
+    // A flat Float32 GeoTIFF in WGS84, half a degree each way around the mesh.
+    double lon = 0.0;
+    double lat = 0.0;
+    QVERIFY(frame.canvasToGeodetic(kPipeX, kPipeY, lon, lat));
+    const double west = std::floor(lon) - 0.5;
+    const double north = std::ceil(lat) + 0.5;
+    const QString path =
+        QStringLiteral(SWMMVIS_GLOBE_TEST_OUTPUT) + QStringLiteral("/buried-pipe-flat-20m.tif");
+    {
+        GDALAllRegister();
+        GDALDriver *driver = GetGDALDriverManager()->GetDriverByName("GTiff");
+        QVERIFY(driver);
+        constexpr int kPixels = 400; // 0.005 degrees each
+        GDALDataset *ds =
+            driver->Create(path.toUtf8().constData(), kPixels, kPixels, 1, GDT_Float32, nullptr);
+        QVERIFY(ds);
+        double transform[6] = {west, 2.0 / kPixels, 0.0, north, 0.0, -2.0 / kPixels};
+        ds->SetGeoTransform(transform);
+        OGRSpatialReference wgs84;
+        wgs84.importFromEPSG(4326);
+        char *wkt = nullptr;
+        wgs84.exportToWkt(&wkt);
+        ds->SetProjection(wkt);
+        CPLFree(wkt);
+        std::vector<float> heights(std::size_t(kPixels) * kPixels, float(kGround));
+        const CPLErr written = ds->GetRasterBand(1)->RasterIO(
+            GF_Write, 0, 0, kPixels, kPixels, heights.data(), kPixels, kPixels, GDT_Float32, 0, 0);
+        GDALClose(ds);
+        QCOMPARE(written, CE_None);
+    }
+    TerrainSource source;
+    source.path = path;
+    source.name = QStringLiteral("flat");
+    h.window->terrainDisplay()->setSource(source);
+    TerrainTileSource *terrain = h.globe->terrain();
+    QVERIFY(terrain);
+    QVERIFY2(QTest::qWaitFor([&] { return terrain->probe().ok; }, 10000), "no probe");
+
+    Vec3d target;
+    QVERIFY(frame.canvasToWorld(kPipeX, kPipeY, kGround, target));
+    camera->setMode(SceneCameraModel::Mode::Perspective);
+    camera->lookAt(target, 120.0, 270.0, 60.0);
+    // The tiles under the mesh, the nodes and the eye, as the renderer's frames would ask.
+    const int zoom = terrain->maxDataZoom();
+    QVERIFY(zoom >= 0);
+    QSet<TileId> tiles;
+    for (const QPointF &p :
+         {QPointF(499990.0, kPipeY), QPointF(500050.0, kPipeY), QPointF(500000.0, 6100000.0),
+          QPointF(500040.0, 6100040.0), QPointF(500200.0, kPipeY)}) {
+        QVERIFY(frame.canvasToGeodetic(p.x(), p.y(), lon, lat));
+        tiles.insert(TilePyramid::tileAt(lon, lat, zoom));
+    }
+    const QPointF center(0.5 * camera->view().viewport.width(),
+                         0.5 * camera->view().viewport.height());
+    QVERIFY2(QTest::qWaitFor(
+                 [&] {
+                     for (const TileId &tile : tiles)
+                         (void)terrain->heightTile(tile, true);
+                     terrain->endFrame();
+                     double x = 0.0;
+                     double y = 0.0;
+                     double height = 0.0;
+                     const std::optional<Vec3d> hit = camera->worldAt(center);
+                     return hit && frame.worldToCanvas(*hit, x, y, height) &&
+                            std::abs(height - kGround) < 0.5;
+                 },
+                 20000),
+             "the terrain never reached the 3D view");
+    // The mesh on the terrain, the network at its inverts.
+    QVERIFY2(QTest::qWaitFor(
+                 [&] {
+                     const auto mesh = h.globe->mesh();
+                     if (!mesh || mesh->chunks.empty() || mesh->chunks.front().vertices.empty())
+                         return false;
+                     const MeshChunk &chunk = mesh->chunks.front();
+                     const MeshVertex &vertex = chunk.vertices.front();
+                     return std::abs(
+                                GeoFrame::geodeticFromEcef(chunk.anchor + Vec3d(vertex.position[0],
+                                                                                vertex.position[1],
+                                                                                vertex.position[2]))
+                                    .height -
+                                kGround) < 0.05;
+                 },
+                 5000),
+             "the mesh never stood on the terrain");
+    // The fixture's two nodes share a row, so the model's extent is a line (MapExtent rejects it)
+    // and no stored tile re-places the network: it is placed at its inverts once the tiles are in.
+    // Its nodes' rings then lie on the terrain.
+    h.window->terrainDisplay()->setNetworkPlacement(NetworkPlacement::AtInverts);
+    QVERIFY2(QTest::qWaitFor(
+                 [&] {
+                     const auto network = h.globe->network();
+                     if (!network || !network->elevated || network->onTop)
+                         return false;
+                     int rings = 0;
+                     for (const NetworkChunk &chunk : network->chunks)
+                         for (const NetworkMarker &marker : chunk.markers) {
+                             const Vec3d at =
+                                 chunk.anchor +
+                                 Vec3d(marker.position[0], marker.position[1], marker.position[2]);
+                             if (std::abs(GeoFrame::geodeticFromEcef(at).height - kGround) > 0.05)
+                                 return false;
+                             ++rings;
+                         }
+                     return rings == 2;
+                 },
+                 5000),
+             "the nodes' rings never lay on the terrain");
+
+    const std::optional<QPoint> pipe = h.pixelOf(QPointF(kPipeX, kPipeY), axis);
+    QVERIFY(pipe && h.canvas->rect().contains(*pipe));
+    // Under that pixel the ray meets the terrain (the mesh on it) first, inside the mesh: the pipe
+    // is buried there.
+    {
+        const std::optional<Vec3d> hit =
+            camera->worldAt(QPointF(h.globe->mapFrom(h.canvas, *pipe)));
+        QVERIFY(hit);
+        double x = 0.0;
+        double y = 0.0;
+        double height = 0.0;
+        QVERIFY(frame.worldToCanvas(*hit, x, y, height));
+        QVERIFY2(std::abs(height - kGround) < 0.5 && x > 500002.0 && x < 500038.0 &&
+                     y > 6100002.0 && y < 6100038.0,
+                 qPrintable(QStringLiteral("the ray meets the surface at (%1, %2, %3)")
+                                .arg(x, 0, 'f', 2)
+                                .arg(y, 0, 'f', 2)
+                                .arg(height, 0, 'f', 2)));
+    }
+    const auto describe = [](const std::optional<MapSurfacePick> &pick) {
+        return pick ? pick->elementType + QLatin1Char(' ') + pick->name : QStringLiteral("nothing");
+    };
+    // Beside the pipe, the cell.
+    const std::optional<MapSurfacePick> beside = h.pickAt(*pipe + QPoint(25, 0));
+    QVERIFY2(beside && beside->elementType == QLatin1String("Cell"), qPrintable(describe(beside)));
+    // On the pipe, the pipe.
+    const std::optional<MapSurfacePick> onPipe = h.pickAt(*pipe);
+    QVERIFY2(onPipe && onPipe->elementType == QLatin1String("Link") &&
+                 onPipe->name == QLatin1String("C1"),
+             qPrintable(describe(onPipe)));
+
+    SWMMModelLayer *model = h.window->modelLayer();
+    QVERIFY(model);
+    model->clearSelection();
+    h.window->activateSelectTool();
+    h.clickAt(*pipe);
+    QTRY_COMPARE(model->selectedElementNames(), QStringList{QStringLiteral("C1")});
+}
+
+void TestGlobeMeshView::aTiltedPickMeetsTheBed()
+{
+    // R8: the ray meets the bed by iteration. From 60° off straight down, a ray through a point
+    // 0.3 m inside the edge of a 2 m cell that faces the eye crosses the mean bed's surface
+    // nearer the eye, outside the cell, wherever the cell's bed lies more than 0.025 m below the
+    // mean: the pick must re-intersect at the cell's own bed. The exaggeration (10x) spreads the
+    // fixture's 0.3 m bed range so the first guess is wrong by more than the margin while the
+    // neighbors' beds (0.012 m apart) keep the re-intersection inside the cell.
+    constexpr double kExaggeration = 10.0;
+    constexpr double kMargin = 0.3;
+    constexpr double kRange = 30.0;
+    constexpr double kTilt = 60.0;
+    Harness h;
+    QVERIFY(h.open());
+    QVERIFY(h.addResults());
+    QVERIFY(h.waitForMesh());
+    const auto flat = h.globe->mesh();
+    h.window->terrainDisplay()->setExaggeration(kExaggeration);
+    QVERIFY2(QTest::qWaitFor([&] { return h.globe->mesh() && h.globe->mesh() != flat; }, 5000),
+             "the exaggeration rebuilt no mesh");
+
+    const GeoFrame &frame = *h.globe->frame();
+    SceneCameraModel *camera = h.globe->camera();
+    camera->setMode(SceneCameraModel::Mode::Perspective);
+
+    // The cells whose bed lies furthest below the mean.
+    double meanBed = 0.0;
+    for (int c = 0; c < kCells; ++c)
+        meanBed += h.bedOf(c);
+    meanBed /= kCells;
+    std::vector<int> cells(kCells);
+    for (int c = 0; c < kCells; ++c)
+        cells[std::size_t(c)] = c;
+    std::sort(cells.begin(), cells.end(), [&](int x, int y) { return h.bedOf(x) < h.bedOf(y); });
+    cells.resize(8);
+    QVERIFY2(meanBed - h.bedOf(cells.back()) > 0.03,
+             qPrintable(QStringLiteral("the fixture's bed is too flat: %1 under the mean")
+                            .arg(meanBed - h.bedOf(cells.back()))));
+
+    int tested = 0;
+    for (int cell : cells) {
+        const QPointF center = h.centerOf(cell);
+        const double bed = h.shown(h.bedOf(cell));
+        Vec3d target;
+        QVERIFY(frame.canvasToWorld(center.x(), center.y(), bed, target));
+        camera->lookAt(target, kRange, 0.0, kTilt);
+        double eyeX = 0.0;
+        double eyeY = 0.0;
+        double eyeHeight = 0.0;
+        QVERIFY(frame.worldToCanvas(camera->view().eye, eyeX, eyeY, eyeHeight));
+        const QPointF toEye = QPointF(eyeX, eyeY) - center;
+        // The edge facing the eye: the largest outward-normal component along toEye.
+        const std::vector<QPointF> corners = h.cornersOf(cell);
+        QCOMPARE(corners.size(), std::size_t(3));
+        QPointF edgeMid;
+        double best = -1.0;
+        double distance = 0.0;
+        for (std::size_t i = 0; i < 3; ++i) {
+            const QPointF p = corners[i];
+            const QPointF q = corners[(i + 1) % 3];
+            const QPointF mid = 0.5 * (p + q);
+            QPointF normal(q.y() - p.y(), -(q.x() - p.x()));
+            if (QPointF::dotProduct(normal, mid - center) < 0.0)
+                normal = -normal;
+            const double length = std::hypot(normal.x(), normal.y());
+            const double facing =
+                QPointF::dotProduct(normal, toEye) / (length * std::hypot(toEye.x(), toEye.y()));
+            if (facing > best) {
+                best = facing;
+                edgeMid = mid;
+                distance = QPointF::dotProduct(normal, mid - center) / length;
+            }
+        }
+        QVERIFY(distance > kMargin);
+        const QPointF inside = center + (edgeMid - center) * ((distance - kMargin) / distance);
+        Vec3d point;
+        QVERIFY(frame.canvasToWorld(inside.x(), inside.y(), bed, point));
+        camera->lookAt(point, kRange, 0.0, kTilt);
+        const std::optional<QPoint> pixel = h.pixelOf(inside, bed);
+        QVERIFY(pixel);
+        const std::optional<MapSurfacePick> pick = h.pickAt(*pixel);
+        QVERIFY2(pick && pick->elementType == QStringLiteral("Cell"),
+                 qPrintable(QStringLiteral("cell %1: nothing picked").arg(cell)));
+        QVERIFY2(pick->name.toInt() == cell,
+                 qPrintable(QStringLiteral("cell %1 (bed %2 m under the mean): picked %3")
+                                .arg(cell)
+                                .arg(meanBed - h.bedOf(cell))
+                                .arg(pick->name)));
+        ++tested;
+    }
+    QCOMPARE(tested, 8);
+}
+
+void TestGlobeMeshView::identifyNamesTheCell()
+{
+    // The Identify tool names the cell under the pixel and its depth at the current time: in 3D
+    // through the surface's pick, in 2D through the cell under the map point.
+    Harness h;
+    QVERIFY(h.open());
+    QVERIFY(h.addResults());
+    QVERIFY(h.waitForMesh());
+    QVERIFY(h.showTime(kWetTime));
+    const int a = h.wetCellFrom(0);
+    QVERIFY(a >= 0);
+    float depth = 0.0f;
+    QVERIFY(h.results->source()->readDepthAt(kWetTime, a, depth));
+    QVERIFY(depth > 0.0f);
+
+    OpenSWMMVisMapToolIdentify identify(h.canvas);
+    QList<IdentifyResult> got;
+    int fired = 0;
+    connect(&identify, &OpenSWMMVisMapToolIdentify::identifyResult, &identify,
+            [&](const QList<IdentifyResult> &results) {
+                got = results;
+                ++fired;
+            });
+    const auto cellResult = [&]() -> std::optional<QVariantMap> {
+        for (const IdentifyResult &result : got)
+            if (result.layerName == h.results->name() && !result.features.isEmpty())
+                return result.features.first();
+        return std::nullopt;
+    };
+    const auto check = [&](const QVariantMap &feature) {
+        QCOMPARE(feature.value(QStringLiteral("Type")).toString(), QStringLiteral("Cell"));
+        QCOMPARE(feature.value(QStringLiteral("Name")).toInt(), a);
+        QCOMPARE(feature.value(QStringLiteral("Cell")).toInt(), a);
+        QVERIFY(std::abs(feature.value(QStringLiteral("Depth (m)")).toDouble() - double(depth)) <
+                kDepthTolerance);
+        QVERIFY(std::abs(feature.value(QStringLiteral("Bed elevation (m)")).toDouble() -
+                         h.bedOf(a)) < kDepthTolerance);
+        QVERIFY(std::abs(feature.value(QStringLiteral("Water level (m)")).toDouble() -
+                         (h.bedOf(a) + double(depth))) < kDepthTolerance);
+        QCOMPARE(feature.value(QStringLiteral("Time index")).toInt(), kWetTime);
+    };
+
+    // 3D: the pick names the cell under the pixel.
+    h.lookDownAt(h.centerOf(a), h.shown(h.bedOf(a)), 60.0);
+    h.canvas->setActiveTool(&identify);
+    const std::optional<QPoint> pa = h.pixelOfCell(a);
+    QVERIFY(pa);
+    h.clickAt(*pa);
+    QTRY_COMPARE(fired, 1);
+    std::optional<QVariantMap> feature = cellResult();
+    QVERIFY2(feature, "identify in 3D reported nothing for the 2D results layer");
+    check(*feature);
+
+    // 2D: the cell under the map point, with the canvas over the mesh (a pixel a few centimeters).
+    h.window->setMapRenderer(SWMMVisProjectWindow::MapRenderer::Canvas2D);
+    QTest::qWait(50);
+    QCOMPARE(identify.canvas(), static_cast<IMapSurface *>(h.canvas));
+    double west = std::numeric_limits<double>::max();
+    double east = std::numeric_limits<double>::lowest();
+    double south = std::numeric_limits<double>::max();
+    double north = std::numeric_limits<double>::lowest();
+    for (const QPointF &p : h.results->m_sceneVerts) {
+        west = std::min(west, p.x());
+        east = std::max(east, p.x());
+        south = std::min(south, -p.y());
+        north = std::max(north, -p.y());
+    }
+    h.canvas->setExtent(MapExtent(west - 2.0, south - 2.0, east + 2.0, north + 2.0), false);
+    QTest::qWait(50);
+    const QPointF center = h.centerOf(a);
+    int px = 0;
+    int py = 0;
+    h.canvas->toPixelCoords(center.x(), center.y(), px, py);
+    QMouseEvent press(QEvent::MouseButtonPress, QPointF(px, py), QPointF(px, py),
+                      h.canvas->mapToGlobal(QPoint(px, py)), Qt::LeftButton, Qt::LeftButton,
+                      Qt::NoModifier);
+    identify.mousePressEvent(&press);
+    QCOMPARE(fired, 2);
+    feature = cellResult();
+    double mapX = 0.0;
+    double mapY = 0.0;
+    h.canvas->toMapCoords(px, py, mapX, mapY);
+    QVERIFY2(feature, qPrintable(QStringLiteral("identify in 2D reported nothing for the 2D "
+                                                "results layer: pixel (%1, %2) is map (%3, %4), "
+                                                "cell %5; the center is (%6, %7)")
+                                     .arg(px)
+                                     .arg(py)
+                                     .arg(mapX, 0, 'f', 3)
+                                     .arg(mapY, 0, 'f', 3)
+                                     .arg(h.results->pickCellAt(QPointF(mapX, -mapY)))
+                                     .arg(center.x(), 0, 'f', 3)
+                                     .arg(center.y(), 0, 'f', 3)));
+    check(*feature);
+    h.canvas->setActiveTool(nullptr);
+}
+
+void TestGlobeMeshView::aMeshLayerAloneIsDrawn()
+{
+    // P5.5 (R2): a 2D mesh layer without results shows its own cells in its cell row's colors
+    // (the default Terrain fill: every cell drawn) with its edge row; results added over it take
+    // the mesh and keep the mesh layer's fill under their dry cells; hiding the results brings
+    // the mesh layer's own mesh back, hiding the mesh layer removes it.
+    Harness h;
+    QVERIFY(h.open());
+    QVERIFY(h.addMeshLayer());
+    QVERIFY2(h.waitForMesh(), "the view built no mesh for the 2D mesh layer");
+    const auto alone = h.globe->mesh();
+    QCOMPARE(alone->cellCount, kCells);
+    QCOMPARE(alone->vertexCount(), std::size_t(3 * kCells));
+    QCOMPARE(alone->geomRevision, h.meshLayer->geomRevision());
+    QVERIFY2(!alone->skirt.empty(), "no skirt");
+    const auto aloneColors = h.globe->meshColors();
+    QCOMPARE(aloneColors->cellCount, kCells);
+    QCOMPARE(aloneColors->time, -1);
+    QVERIFY2(std::all_of(aloneColors->colors.cbegin(), aloneColors->colors.cend(),
+                         [](quint32 c) { return (c >> 24) == 255u; }),
+             "a cell of the mesh fill is not drawn");
+    QVERIFY2(QTest::qWaitFor([&] { return hasMask(*h.globe); }, 5000),
+             "the imagery holds no terrain mask");
+
+    // Its edges follow its edge row.
+    auto *edges = h.meshLayer->meshEdgeSublayer();
+    QVERIFY(edges);
+    edges->setVisible(true);
+    edges->setOpacity(1.0);
+    edges->edgeStyle()->setLineWidthPx(1.5);
+    QVERIFY2(QTest::qWaitFor(
+                 [&] {
+                     const auto colors = h.globe->meshColors();
+                     return colors && colors->edgeWidth == 1.5;
+                 },
+                 5000),
+             "the edges do not follow the edge row");
+    edges->setVisible(false);
+    QVERIFY2(QTest::qWaitFor(
+                 [&] {
+                     const auto colors = h.globe->meshColors();
+                     return colors && colors->edgeWidth == 0.0;
+                 },
+                 5000),
+             "hidden edges are drawn");
+
+    // Results over it take the mesh; the first frame is dry, so every cell shows the mesh fill.
+    QVERIFY(h.addResults());
+    QVERIFY2(QTest::qWaitFor(
+                 [&] {
+                     const auto mesh = h.globe->mesh();
+                     const auto colors = h.globe->meshColors();
+                     return mesh && mesh != alone && colors && colors->time >= 0;
+                 },
+                 10000),
+             "the results did not take the mesh");
+    QVERIFY(h.showTime(0));
+    QVERIFY2(std::abs(h.globe->mesh()->meanHeight - alone->meanHeight) < 1e-6,
+             qPrintable(QStringLiteral("the results stand at %1 m, the mesh layer at %2 m")
+                            .arg(h.globe->mesh()->meanHeight)
+                            .arg(alone->meanHeight)));
+    const auto dry = h.globe->meshColors();
+    for (int c = 0; c < kCells; ++c)
+        QVERIFY2(
+            dry->colors[std::size_t(c)] == aloneColors->colors[std::size_t(c)],
+            qPrintable(QStringLiteral("dry cell %1 shows %2, the mesh fill %3")
+                           .arg(c)
+                           .arg(dry->colors[std::size_t(c)], 8, 16, QLatin1Char('0'))
+                           .arg(aloneColors->colors[std::size_t(c)], 8, 16, QLatin1Char('0'))));
+
+    // Hiding the results brings the mesh layer's own mesh back; hiding it removes the mesh.
+    h.results->setVisible(false);
+    QVERIFY2(QTest::qWaitFor(
+                 [&] {
+                     const auto colors = h.globe->meshColors();
+                     return h.globe->mesh() && colors && colors->time == -1;
+                 },
+                 5000),
+             "the mesh layer did not come back");
+    QCOMPARE(h.globe->mesh()->cellCount, kCells);
+    QVERIFY(QTest::qWaitFor([&] { return hasMask(*h.globe); }, 5000));
+    h.meshLayer->setVisible(false);
+    QVERIFY2(QTest::qWaitFor([&] { return !h.globe->mesh(); }, 5000), "the mesh stayed");
+    QVERIFY(!h.globe->meshColors());
+    QVERIFY2(QTest::qWaitFor([&] { return !hasMask(*h.globe); }, 5000), "the mask stayed");
+}
+
+void TestGlobeMeshView::aTileUnderTheMeshReplacesIt()
+{
+    // Owner 2026-12-08 (the mesh on the terrain, D4): with a terrain chosen, a height tile stored
+    // under the mesh re-places it: every vertex of a flat 50 m raster's mesh goes to 50 m (its
+    // beds are about 10 m) once a tile over the mesh is in the cache, as a frame would ask for it.
+    // The tiles are asked for only once the probed terrain has put the mesh on the ellipsoid, so
+    // the tile's arrival, not the probe's, is what lifts it.
+    constexpr double kGround = 50.0;
+    Harness h;
+    QVERIFY(h.open());
+    QVERIFY(h.addResults());
+    QVERIFY(h.waitForMesh());
+    const GeoFrame &frame = *h.globe->frame();
+    QVERIFY(frame.isGlobe());
+    std::vector<std::pair<double, double>> lonLat;
+    for (const QPointF &p : h.results->m_sceneVerts) {
+        double lon = 0.0;
+        double lat = 0.0;
+        QVERIFY(frame.canvasToGeodetic(p.x(), -p.y(), lon, lat));
+        lonLat.emplace_back(lon, lat);
+    }
+    QVERIFY(!lonLat.empty());
+    // A flat Float32 GeoTIFF in WGS84, half a degree each way around the mesh.
+    const double west = std::floor(lonLat.front().first) - 0.5;
+    const double north = std::ceil(lonLat.front().second) + 0.5;
+    const QString path =
+        QStringLiteral(SWMMVIS_GLOBE_TEST_OUTPUT) + QStringLiteral("/drape-flat-50m.tif");
+    {
+        GDALAllRegister();
+        GDALDriver *driver = GetGDALDriverManager()->GetDriverByName("GTiff");
+        QVERIFY(driver);
+        constexpr int kPixels = 400; // 0.005 degrees each
+        GDALDataset *ds =
+            driver->Create(path.toUtf8().constData(), kPixels, kPixels, 1, GDT_Float32, nullptr);
+        QVERIFY(ds);
+        double transform[6] = {west, 2.0 / kPixels, 0.0, north, 0.0, -2.0 / kPixels};
+        ds->SetGeoTransform(transform);
+        OGRSpatialReference wgs84;
+        wgs84.importFromEPSG(4326);
+        char *wkt = nullptr;
+        wgs84.exportToWkt(&wkt);
+        ds->SetProjection(wkt);
+        CPLFree(wkt);
+        std::vector<float> heights(std::size_t(kPixels) * kPixels, float(kGround));
+        const CPLErr written = ds->GetRasterBand(1)->RasterIO(
+            GF_Write, 0, 0, kPixels, kPixels, heights.data(), kPixels, kPixels, GDT_Float32, 0, 0);
+        GDALClose(ds);
+        QCOMPARE(written, CE_None);
+    }
+    TerrainSource source;
+    source.path = path;
+    source.name = QStringLiteral("flat");
+    h.window->terrainDisplay()->setSource(source);
+    TerrainTileSource *terrain = h.globe->terrain();
+    QVERIFY(terrain);
+    QVERIFY2(QTest::qWaitFor([&] { return terrain->probe().ok; }, 10000), "no probe");
+    double lowest = INFINITY;
+    double highest = -INFINITY;
+    const auto standsAt = [&](double ground) {
+        const auto mesh = h.globe->mesh();
+        if (!mesh)
+            return false;
+        lowest = INFINITY;
+        highest = -INFINITY;
+        for (const MeshChunk &chunk : mesh->chunks) // the cells (the skirt is apart)
+            for (const MeshVertex &vertex : chunk.vertices) {
+                const double height =
+                    GeoFrame::geodeticFromEcef(chunk.anchor + Vec3d(vertex.position[0],
+                                                                    vertex.position[1],
+                                                                    vertex.position[2]))
+                        .height;
+                lowest = std::min(lowest, height);
+                highest = std::max(highest, height);
+            }
+        return std::abs(lowest - ground) <= 0.05 && std::abs(highest - ground) <= 0.05;
+    };
+    // The terrain is known and no tile of it is cached yet: the mesh follows the displayed
+    // surface, the ellipsoid (D1). Only a tile stored from now on can lift it.
+    QVERIFY2(QTest::qWaitFor([&] { return standsAt(0.0); }, 5000),
+             qPrintable(QStringLiteral("before any tile the mesh stands from %1 to %2 m, not at 0")
+                            .arg(lowest, 0, 'f', 3)
+                            .arg(highest, 0, 'f', 3)));
+    const int zoom = terrain->maxDataZoom();
+    QVERIFY(zoom >= 0);
+    QSet<TileId> tiles;
+    for (const auto &[lon, lat] : lonLat)
+        tiles.insert(TilePyramid::tileAt(lon, lat, zoom));
+    for (const TileId &tile : tiles)
+        terrain->heightTile(tile, true);
+    terrain->endFrame();
+    QVERIFY2(QTest::qWaitFor(
+                 [&] {
+                     for (const TileId &tile : tiles)
+                         if (!terrain->heightTile(tile, false))
+                             return false;
+                     return true;
+                 },
+                 10000),
+             "the tiles over the mesh never came");
+    const auto onTheGround = [&] { return standsAt(kGround); };
+    QVERIFY2(QTest::qWaitFor(onTheGround, 5000),
+             qPrintable(QStringLiteral("the mesh stands from %1 to %2 m, the terrain at %3 m")
+                            .arg(lowest, 0, 'f', 3)
+                            .arg(highest, 0, 'f', 3)
+                            .arg(kGround)));
+}
+
+void TestGlobeMeshView::theViewDrivesTheStreaks()
+{
+    // P5.8c: while the 3D view is shown with the results' Flow Streaks row on, the view runs the
+    // particles (its own 16 ms timer) and draws their trails on the water, new ones as they move;
+    // the 2D canvas's flow timer stays off under it, so the particles do not run twice as fast.
+    // The row hidden, the view's timer stops and no trail is drawn. Back on the 2D map, the
+    // view's timer stops and the canvas's runs them again.
+    Harness h;
+    QVERIFY(h.open());
+    QVERIFY(h.addResults());
+    QVERIFY(h.waitForMesh());
+    QVERIFY(h.showTime(kWetTime));
+    h.lookDownAt(h.centerOf(kCells / 2), h.bedOf(kCells / 2), 120.0);
+    auto *streaks = h.results->flowStreakSublayer();
+    QVERIFY(streaks);
+    QTimer *viewTimer = h.globe->findChild<QTimer *>(QStringLiteral("globeStreakTimer"));
+    QTimer *canvasTimer = h.canvas->findChild<QTimer *>(QStringLiteral("flowAnimationTimer"));
+    QVERIFY(canvasTimer);
+    streaks->setVisible(true);
+    QVERIFY(h.results->flowStreaksEnabled() && h.results->flowAnimationActive());
+    // The canvas still paints under the view now and then (a resize, a dialog closing); its
+    // paint restarts its flow timer when the streaks move.
+    h.canvas->repaint();
+    QTest::qWait(200);
+    QVERIFY2(!canvasTimer->isActive(), "the 2D canvas runs the particles under the 3D view");
+    QVERIFY2(viewTimer, "the 3D view has no streak timer");
+    QTRY_VERIFY(viewTimer->isActive());
+    QVERIFY2(QTest::qWaitFor(
+                 [&] {
+                     const auto s = h.globe->meshStreaks();
+                     return s && s->pieces > 0;
+                 },
+                 10000),
+             "no trail drawn");
+    QVERIFY(h.globe->sceneItem()->meshStreaks() == h.globe->meshStreaks());
+    const auto piecesHash = [](const MeshStreaksSnapshot &s) {
+        Fnv f;
+        for (const MeshStreakChunk &chunk : s.chunks)
+            f.mix(quint64(
+                qHashBits(chunk.pieces.data(), chunk.pieces.size() * sizeof(MeshStreakPiece))));
+        return f.h;
+    };
+    const quint64 first = piecesHash(*h.globe->meshStreaks());
+    QVERIFY2(QTest::qWaitFor(
+                 [&] {
+                     const auto s = h.globe->meshStreaks();
+                     return s && piecesHash(*s) != first;
+                 },
+                 3000),
+             "the trails stood still");
+
+    // Owner 2026-12-09 ("The flashing behaviour for the streaks that were previously addressed in
+    // the 2D are back"; "appears only during animation"): a step's particles come some ticks after
+    // the step, and meanwhile the last trails stay drawn, as 2D keeps its old coherent pair.
+    // Sampled every few milliseconds through two steps.
+    for (const int time : {kWetTime - 1, kWetTime}) {
+        h.results->setCurrentTimeIndex(time);
+        QElapsedTimer clock;
+        clock.start();
+        int gaps = 0;
+        int samples = 0;
+        while (clock.elapsed() < 1500) {
+            QTest::qWait(4);
+            ++samples;
+            if (!h.globe->meshStreaks())
+                ++gaps;
+        }
+        QVERIFY2(gaps == 0, qPrintable(QStringLiteral("no trail drawn at %1 of %2 samples after "
+                                                      "the step to %3")
+                                           .arg(gaps)
+                                           .arg(samples)
+                                           .arg(time)));
+    }
+
+    streaks->setVisible(false);
+    QTRY_VERIFY(!viewTimer->isActive());
+    QVERIFY(!h.globe->meshStreaks());
+    QVERIFY(!h.globe->sceneItem()->meshStreaks());
+
+    streaks->setVisible(true);
+    QTRY_VERIFY(viewTimer->isActive());
+    h.window->setMapRenderer(SWMMVisProjectWindow::MapRenderer::Canvas2D);
+    // At once: a tick more would run the particles beside the canvas's own clock.
+    QVERIFY2(!viewTimer->isActive(), "the view's streak timer still runs on the 2D map");
+    QTRY_VERIFY2(canvasTimer->isActive(), "back in 2D the canvas does not run the particles");
+}
+
+void TestGlobeMeshView::everyMeshRowPropertyReachesThe3DView_data()
+{
+    // One data row per sub-layer row of the 2D results layer and of the mesh layer.
+    QTest::addColumn<QString>("layerKind");
+    QTest::addColumn<QString>("rowId");
+    Harness h;
+    QVERIFY(h.open());
+    QVERIFY(h.addResults());
+    QVERIFY(h.addMeshLayer());
+    for (OpenSWMM::Render::ISublayer *row : h.results->sublayers())
+        if (row && row->style())
+            QTest::newRow(qPrintable(QStringLiteral("results ") + row->id()))
+                << QStringLiteral("results") << row->id();
+    for (OpenSWMM::Render::ISublayer *row : h.meshLayer->sublayers())
+        if (row && row->style())
+            QTest::newRow(qPrintable(QStringLiteral("mesh ") + row->id()))
+                << QStringLiteral("mesh") << row->id();
+}
+
+void TestGlobeMeshView::everyMeshRowPropertyReachesThe3DView()
+{
+    // Phase E (2026-12-09), mesh side: every writable Q_PROPERTY of a 2D row's style changes
+    // what the 3D view draws (Scene3D: the mesh, its cell colors and edges, the water's look,
+    // the vertex markers, the arrows, the streaks), or sits in allowedMeshReason() with why. The
+    // matrix goes to tests/output/globe3d/p6/styles/style-matrix-3d-mesh.txt.
+    QFETCH(QString, layerKind);
+    QFETCH(QString, rowId);
+    Harness h;
+    QVERIFY(h.open());
+    QVERIFY(h.addResults());
+    QVERIFY(h.addMeshLayer());
+    QVERIFY(h.waitForMesh());
+    QVERIFY(h.waitForWater());
+    QVERIFY(h.showTime(kWetTime));
+    // Near enough for the vertex markers (2D's gate), once the view has re-sampled.
+    h.lookDownAt(h.centerOf(kCells / 2), h.bedOf(kCells / 2), kNearRange);
+    QVERIFY2(QTest::qWaitFor(
+                 [&] {
+                     const auto v = h.globe->meshVertices();
+                     return v && !v->gated;
+                 },
+                 5000),
+             "the view never re-sampled near the mesh");
+    using OpenSWMM::Render::ISublayer;
+    ISublayer *row = nullptr;
+    const QList<ISublayer *> rows =
+        layerKind == QLatin1String("results") ? h.results->sublayers() : h.meshLayer->sublayers();
+    for (ISublayer *candidate : rows)
+        if (candidate && candidate->id() == rowId)
+            row = candidate;
+    QVERIFY2(row && row->style(), "the layer lost the row");
+    OpenSWMM::Render::SublayerStyle *style = row->style();
+    const QString styleClass =
+        QString::fromLatin1(style->metaObject()->className()).section(QStringLiteral("::"), -1);
+    const bool wasVisible = row->isVisible();
+    row->setVisible(true);
+
+    const auto look = [&] { return Scene3D::of(*h.globe); };
+    const auto until = [&](const std::function<bool(const Scene3D &)> &done, int ms) {
+        Scene3D now = look();
+        QElapsedTimer clock;
+        clock.start();
+        while (!done(now) && clock.elapsed() < ms) {
+            QTest::qWait(30);
+            now = look();
+        }
+        return now;
+    };
+    const auto steady = [&] {
+        Scene3D last = look();
+        for (int i = 0; i < 60; ++i) {
+            QTest::qWait(30);
+            const Scene3D now = look();
+            if (now == last)
+                return now;
+            last = now;
+        }
+        return last;
+    };
+
+    const QString root = QStringLiteral(SWMMVIS_GLOBE_TEST_OUTPUT);
+    const QString matrixDir =
+        root.left(root.indexOf(QStringLiteral("/globe3d/"))) + QStringLiteral("/globe3d/p6/styles");
+    QDir().mkpath(matrixDir);
+    static bool started = false; // the first data row starts the file
+    QFile matrix(matrixDir + QStringLiteral("/style-matrix-3d-mesh.txt"));
+    QVERIFY(matrix.open(QIODevice::WriteOnly | QIODevice::Text |
+                        (started ? QIODevice::Append : QIODevice::Truncate)));
+    QTextStream out(&matrix);
+    if (!started)
+        out << "3D view style matrix, mesh rows (everyMeshRowPropertyReachesThe3DView, "
+            << QDateTime::currentDateTime().toString(Qt::ISODate) << ", time " << kWetTime << ")\n"
+            << "row | property | reaches | from -> to\n"
+            << "reaches: mesh / cells / water / vertices / arrows / streaks = that part of the "
+               "scene changed; none = nothing changed (allowed: with the reason; UNEXPECTED "
+               "otherwise)\n";
+    started = true;
+    out << "\n[" << layerKind << " " << rowId << "] " << row->displayName() << " (" << styleClass
+        << ")\n";
+
+    QStringList failures;
+    int reaching = 0;
+    int allowed = 0;
+    Scene3D baseline = steady();
+    const QMetaObject *meta = style->metaObject();
+    for (int p = QObject::staticMetaObject.propertyCount(); p < meta->propertyCount(); ++p) {
+        const QMetaProperty property = meta->property(p);
+        if (!property.isWritable())
+            continue;
+        const QString name = QLatin1String(property.name());
+        const QString reason = allowedMeshReason(styleClass, name);
+        const QVariant original = property.read(style);
+        const QVariantList candidates = meshNudgesFor(property, original);
+        QString how;
+        QString note;
+        if (candidates.isEmpty())
+            note = QStringLiteral("no nudge for ") + QLatin1String(property.typeName());
+        for (const QVariant &candidate : candidates) {
+            QVERIFY2(property.write(style, candidate), qPrintable(name));
+            const Scene3D changed = until([&](const Scene3D &s) { return !(s == baseline); }, 700);
+            const QString reaches = differs3D(baseline, changed);
+            QVERIFY2(property.write(style, original), qPrintable(name));
+            const Scene3D back = until([&](const Scene3D &s) { return s == baseline; }, 2500);
+            if (!(back == baseline))
+                baseline = steady();
+            note = describeValue(original) + QStringLiteral(" -> ") + describeValue(candidate);
+            if (!reaches.isEmpty()) {
+                how = reaches;
+                break;
+            }
+        }
+        if (how.isEmpty()) {
+            if (candidates.isEmpty()) {
+                how = QStringLiteral("none allowed: ") + note;
+                ++allowed;
+            } else if (reason.isEmpty()) {
+                how = QStringLiteral("none UNEXPECTED");
+                failures << rowId + QLatin1Char('.') + name;
+            } else {
+                how = QStringLiteral("none allowed: ") + reason;
+                ++allowed;
+            }
+        } else {
+            ++reaching;
+            if (!reason.isEmpty())
+                how +=
+                    QStringLiteral(" (allow-listed, yet it reaches: ") + reason + QLatin1Char(')');
+        }
+        out << "  " << name << " | " << how << " | " << note << "\n";
+    }
+    out << "\n"
+        << rowId << ": " << reaching << " properties reach the 3D view, " << allowed
+        << " allowed with a reason, " << failures.size() << " unexpected\n";
+    row->setVisible(wasVisible);
+    QVERIFY2(failures.isEmpty(), qPrintable(failures.join(QStringLiteral(", "))));
+}
+
+QTEST_MAIN(TestGlobeMeshView)
+namespace
+{
+
+/*! \brief Whether two levels hold the same bytes (NaN marks no water, so == will not do). */
+bool sameTexels(const WaterLevelsSnapshot &a, const WaterLevelsSnapshot &b)
+{
+    return a.texels.size() == b.texels.size() &&
+           std::memcmp(a.texels.data(), b.texels.data(), a.texels.size() * sizeof(float)) == 0;
+}
+
+} // namespace
+
+void TestGlobeMeshView::theWaterFollowsTheCells()
+{
+    // P5.7d: beside the mesh, the view publishes the results' water: the display fan and the
+    // current step's levels, drawn by the scene item with the row's look.
+    Harness h;
+    QVERIFY(h.open());
+    QVERIFY(!h.globe->water());
+    QVERIFY(h.addResults());
+    QVERIFY(h.waitForMesh());
+    QVERIFY2(h.waitForWater(), "the view published no water");
+    const auto water = h.globe->water();
+    const auto levels = h.globe->waterLevels();
+    QCOMPARE(water->geomRevision, h.results->geomRevision());
+    QCOMPARE(water->vertexCount, int(h.results->vertexBedElevations().size()));
+    QCOMPARE(levels->vertexCount, water->vertexCount);
+    QCOMPARE(levels->time, h.results->currentTimeIndex());
+    QVERIFY2(levels->wetCells > 0, "no wet cell at the current time");
+    // The cells' depths: the levels the layer gives now, and water at a wet cell's corners.
+    QVERIFY(sameTexels(*levels, *buildWaterLevels(*h.results)));
+    const int wet = h.wetCellFrom(0);
+    QVERIFY(wet >= 0);
+    for (int v : h.results->cellVertexIndices()[std::size_t(wet)])
+        if (v >= 0)
+            QCOMPARE(levels->texels[std::size_t(v) * 4 + 3], 1.0f);
+    GlobeSceneItem *item = h.globe->sceneItem();
+    QVERIFY(item->water() == water);
+    QVERIFY(item->waterLevels() == levels);
+    QVERIFY(item->waterLook() == buildWaterLook(*h.results));
+    QCOMPARE(item->waterLook().deep, h.results->waterSurfaceSublayer()->waterStyle()->deepColor());
+}
+
+void TestGlobeMeshView::aStepChangesTheWaterLevelsOnly()
+{
+    Harness h;
+    QVERIFY(h.open());
+    QVERIFY(h.addResults());
+    QVERIFY(h.waitForMesh());
+    QVERIFY(h.waitForWater());
+    const auto water = h.globe->water();
+    const auto before = h.globe->waterLevels();
+    const int to = before->time == 0 ? 1 : 0;
+    h.results->setCurrentTimeIndex(to);
+    QVERIFY2(QTest::qWaitFor(
+                 [&] {
+                     const auto levels = h.globe->waterLevels();
+                     return levels && levels->time == to;
+                 },
+                 5000),
+             "the step changed no levels");
+    const auto after = h.globe->waterLevels();
+    QVERIFY2(h.globe->water() == water, "the step rebuilt the surface");
+    QVERIFY(h.globe->sceneItem()->water() == water);
+    QVERIFY(h.globe->sceneItem()->waterLevels() == after);
+    QVERIFY2(!sameTexels(*after, *before), "the levels are the same as before the step");
+    QVERIFY(sameTexels(*after, *buildWaterLevels(*h.results)));
+    // A style edit reaches the item and leaves the levels.
+    h.results->waterSurfaceSublayer()->waterStyle()->setWaterType(
+        OpenSWMM::Render::WaterSurfaceStyle::Floodwater);
+    QVERIFY2(
+        QTest::qWaitFor(
+            [&] { return h.globe->sceneItem()->waterLook().deep == QColor(77, 56, 31); }, 5000),
+        "the style did not reach the scene item");
+    QVERIFY2(h.globe->waterLevels() == after, "a style edit rebuilt the levels");
+    QVERIFY2(h.globe->water() == water, "a style edit rebuilt the surface");
+}
+
+void TestGlobeMeshView::theWaterRowStylesAndHidesIt()
+{
+    Harness h;
+    QVERIFY(h.open());
+    QVERIFY(h.addResults());
+    QVERIFY(h.waitForMesh());
+    QVERIFY(h.waitForWater());
+    OpenSWMM::Render::WaterSurfaceSublayer *row = h.results->waterSurfaceSublayer();
+    GlobeSceneItem *item = h.globe->sceneItem();
+    row->setOpacity(0.4);
+    QVERIFY2(
+        QTest::qWaitFor([&] { return std::abs(item->waterLook().opacity - 0.4) < 1e-9; }, 5000),
+        "the row's opacity did not reach the scene item");
+    row->setVisible(false);
+    QVERIFY2(QTest::qWaitFor([&] { return !h.globe->water() && !h.globe->waterLevels(); }, 5000),
+             "the water stayed");
+    QVERIFY(!item->water() && !item->waterLevels());
+    QVERIFY2(h.globe->mesh() && h.globe->meshColors(), "hiding the water hid the cells");
+    row->setVisible(true);
+    QVERIFY2(h.waitForWater(), "the water did not come back");
+    QVERIFY(item->water() == h.globe->water());
+    // Hiding the layer takes the water with the cells.
+    h.results->setVisible(false);
+    QVERIFY2(QTest::qWaitFor([&] { return !h.globe->water() && !item->water(); }, 5000),
+             "the water outlived its layer");
+}
+
+void TestGlobeMeshView::animateRunsTheWaterClock()
+{
+    Harness h;
+    QVERIFY(h.open());
+    QVERIFY(h.addResults());
+    QVERIFY(h.waitForMesh());
+    QVERIFY(h.waitForWater());
+    GlobeSceneItem *item = h.globe->sceneItem();
+    OpenSWMM::Render::WaterSurfaceStyle *style = h.results->waterSurfaceSublayer()->waterStyle();
+    QVERIFY(style->animate());
+    const double start = item->waterTime();
+    QVERIFY2(QTest::qWaitFor([&] { return item->waterTime() > start + 0.2; }, 3000),
+             "the water's clock does not run");
+
+    // Off: the clock stands.
+    style->setAnimate(false);
+    QTest::qWait(100);
+    const double stopped = item->waterTime();
+    QTest::qWait(300);
+    QCOMPARE(item->waterTime(), stopped);
+
+    // On again: it runs on from there (no jump back), and stands while the view is hidden.
+    style->setAnimate(true);
+    QVERIFY2(QTest::qWaitFor([&] { return item->waterTime() != stopped; }, 3000),
+             "the clock did not restart");
+    QVERIFY2(
+        item->waterTime() > stopped && item->waterTime() < stopped + 0.5,
+        qPrintable(
+            QStringLiteral("stood at %1, restarted at %2").arg(stopped).arg(item->waterTime())));
+    h.window->setMapRenderer(SWMMVisProjectWindow::MapRenderer::Canvas2D);
+    QVERIFY(!h.globe->isShownOverCanvas());
+    QTest::qWait(100);
+    const double hidden = item->waterTime();
+    QTest::qWait(300);
+    QCOMPARE(item->waterTime(), hidden);
+}
+
+void TestGlobeMeshView::drawOverTerrainShowsTheTerrainUnderTheWater()
+{
+    // P5.7e (option B, an illustration): the cells give way to the terrain, unmasked, so the DEM
+    // and its imagery show under the water and cut it; the water keeps the mesh bed's depths.
+    // The mesh layer's fill is under the results, so the terrain is cut out (owner 2026-12-08).
+    Harness h;
+    QVERIFY(h.open());
+    QVERIFY(h.addMeshLayer());
+    QVERIFY(h.addResults());
+    QVERIFY(h.waitForMesh());
+    QVERIFY(h.waitForWater());
+    QVERIFY(QTest::qWaitFor([&] { return hasMask(*h.globe); }, 5000));
+    GlobeSceneItem *item = h.globe->sceneItem();
+    QVERIFY(item->meshColors() == h.globe->meshColors());
+    const auto water = h.globe->water();
+    const auto levels = h.globe->waterLevels();
+    OpenSWMM::Render::WaterSurfaceSublayer *row = h.results->waterSurfaceSublayer();
+    QVERIFY(!row->waterStyle()->drawOverTerrain());
+
+    row->waterStyle()->setDrawOverTerrain(true);
+    QVERIFY2(QTest::qWaitFor([&] { return !item->meshColors(); }, 5000), "the cells still draw");
+    QVERIFY2(QTest::qWaitFor([&] { return !hasMask(*h.globe); }, 5000),
+             "the terrain is still masked");
+    QVERIFY(h.globe->water() == water && item->water() == water);
+    QVERIFY(h.globe->waterLevels() == levels && item->waterLevels() == levels);
+    // The view keeps the cells (picking and Identify read them).
+    QVERIFY(h.globe->mesh() && h.globe->meshColors());
+
+    row->waterStyle()->setDrawOverTerrain(false);
+    QVERIFY2(QTest::qWaitFor([&] { return item->meshColors() == h.globe->meshColors(); }, 5000),
+             "the cells did not come back");
+    QVERIFY2(QTest::qWaitFor([&] { return hasMask(*h.globe); }, 5000),
+             "the mask did not come back");
+
+    // Without the water there is nothing to illustrate: the cells draw.
+    row->waterStyle()->setDrawOverTerrain(true);
+    QVERIFY(QTest::qWaitFor([&] { return !item->meshColors(); }, 5000));
+    row->setVisible(false);
+    QVERIFY2(QTest::qWaitFor(
+                 [&] {
+                     return item->meshColors() && item->meshColors() == h.globe->meshColors() &&
+                            hasMask(*h.globe);
+                 },
+                 5000),
+             "with the water hidden the cells stayed hidden");
+}
+
+void TestGlobeMeshView::meshVerticesFollowTheirRows()
+{
+    // P5.8a: markers at the vertices the view sees, from the results' "Mesh Vertices" row and
+    // the mesh layer's vertex rows, once the cells are large on the screen (2D's gate).
+    Harness h;
+    QVERIFY(h.open());
+    QVERIFY(h.addMeshLayer());
+    QVERIFY(h.addResults());
+    QVERIFY(h.waitForMesh());
+    auto *meshRow = h.meshLayer->meshNodeSublayer();
+    auto *row = h.results->meshNodeSublayer();
+    QVERIFY(meshRow && row);
+    meshRow->setVisible(false); // shown by default; the results' row first, alone
+    QVERIFY2(QTest::qWaitFor([&] { return !h.globe->meshVertices(); }, 5000),
+             "markers with no vertex row shown");
+    const int cell = kCells / 2;
+
+    // Far away the gate holds them back.
+    h.lookDownAt(h.centerOf(cell), h.bedOf(cell), 2000.0);
+    row->setVisible(true);
+    row->setOpacity(1.0);
+    QVERIFY2(QTest::qWaitFor(
+                 [&] {
+                     const auto v = h.globe->meshVertices();
+                     return v && v->gated && v->count == 0;
+                 },
+                 5000),
+             "far away the markers are not held back");
+
+    // Near: the vertices in view, not all 441.
+    h.lookDownAt(h.centerOf(cell), h.bedOf(cell), kNearRange);
+    QVERIFY2(QTest::qWaitFor(
+                 [&] {
+                     const auto v = h.globe->meshVertices();
+                     return v && !v->gated && v->count > 0;
+                 },
+                 5000),
+             "near, no markers");
+    const auto near = h.globe->meshVertices();
+    QVERIFY2(near->count < int(h.results->m_sceneVerts.size()),
+             qPrintable(QStringLiteral("%1 markers of %2 vertices: the view's footprint is not "
+                                       "culled")
+                            .arg(near->count)
+                            .arg(h.results->m_sceneVerts.size())));
+    QVERIFY(h.globe->sceneItem()->meshVertices() == near);
+    const int one = near->count;
+
+    // The mesh layer's row adds its own; each row hidden takes its own away.
+    meshRow->setVisible(true);
+    QVERIFY2(QTest::qWaitFor(
+                 [&] {
+                     const auto v = h.globe->meshVertices();
+                     return v && v->count == 2 * one;
+                 },
+                 5000),
+             "the mesh layer's row added no markers");
+    row->setVisible(false);
+    QVERIFY2(QTest::qWaitFor(
+                 [&] {
+                     const auto v = h.globe->meshVertices();
+                     return v && v->count == one;
+                 },
+                 5000),
+             "the results' row hidden left its markers");
+    meshRow->setVisible(false);
+    QVERIFY2(QTest::qWaitFor([&] { return !h.globe->meshVertices(); }, 5000),
+             "markers with every vertex row hidden");
+    QVERIFY(!h.globe->sceneItem()->meshVertices());
+}
+
+namespace
+{
+
+/*! \brief A row by its position from the tree's root, and its label, so a reset cannot lose it. */
+struct RowRef {
+    std::vector<int> path;
+    QString label;
+};
+
+std::vector<RowRef> rowRefs(LayerTreeModel *m)
+{
+    std::vector<RowRef> out;
+    for (const QPersistentModelIndex &row : checkableRows(m)) {
+        RowRef ref;
+        for (QModelIndex at = row; at.isValid(); at = at.parent())
+            ref.path.insert(ref.path.begin(), at.row());
+        ref.label = rowPath(row);
+        out.push_back(std::move(ref));
+    }
+    return out;
+}
+
+QModelIndex resolve(LayerTreeModel *m, const RowRef &ref, bool sameLabel = false)
+{
+    QModelIndex at;
+    for (int r : ref.path) {
+        if (m->canFetchMore(at))
+            m->fetchMore(at);
+        at = m->index(r, 0, at);
+        if (!at.isValid())
+            return {};
+    }
+    return !sameLabel || rowPath(at) == ref.label ? at : QModelIndex();
+}
+
+/*!
+ * \brief Toggles every checkable row and back. A row must change what \p look sees (unless
+ *        pendingFor names why not yet) and toggling it back must restore it exactly. A display
+ *        row is toggled with its result row shown. Writes the table to \p file.
+ */
+template <typename Look, typename Differs>
+QStringList toggleEveryRow(LayerTreeModel *m, Look look, Differs differs, bool in3D,
+                           const QString &file)
+{
+    using Seen = decltype(look());
+    const auto settle = [&](const auto &until) {
+        Seen now = look();
+        QElapsedTimer clock;
+        clock.start();
+        while (!until(now) && clock.elapsed() < 2500) {
+            QTest::qWait(30);
+            now = look();
+        }
+        return now;
+    };
+    const auto steady = [&] {
+        Seen last = look();
+        for (int i = 0; i < 100; ++i) {
+            QTest::qWait(30);
+            const Seen now = look();
+            if (now == last)
+                return now;
+            last = now;
+        }
+        return last;
+    };
+    QStringList failures;
+    QStringList report{QStringLiteral("row | was | changed | restored | not yet")};
+    for (const RowRef &ref : rowRefs(m)) {
+        // The label too: a row's name may carry its displays ("— filled contours").
+        QModelIndex row = resolve(m, ref, true);
+        if (!row.isValid()) {
+            failures << ref.label + QStringLiteral(": the tree lost the row");
+            continue;
+        }
+        QModelIndex owner;
+        if (m->isDisplayIndex(row) &&
+            row.parent().data(Qt::CheckStateRole).toInt() != Qt::Checked) {
+            owner = row.parent();
+            m->setData(owner, Qt::Checked, Qt::CheckStateRole);
+            row = resolve(m, ref);
+        }
+        const QString pending = pendingFor(m, row, in3D);
+        const Seen before = steady();
+        const bool checked = row.data(Qt::CheckStateRole).toInt() == Qt::Checked;
+        m->setData(row, checked ? Qt::Unchecked : Qt::Checked, Qt::CheckStateRole);
+        const Seen after =
+            pending.isEmpty() ? settle([&](const Seen &s) { return !(s == before); }) : steady();
+        row = resolve(m, ref);
+        if (row.isValid())
+            m->setData(row, checked ? Qt::Checked : Qt::Unchecked, Qt::CheckStateRole);
+        const Seen back = settle([&](const Seen &s) { return s == before; });
+        if (owner.isValid()) {
+            const QModelIndex o = resolve(m, ref).parent();
+            if (o.isValid())
+                m->setData(o, Qt::Unchecked, Qt::CheckStateRole);
+            steady();
+        }
+        const QString changed = differs(before, after);
+        const bool restored = back == before;
+        report << QStringLiteral("%1 | %2 | %3 | %4 | %5")
+                      .arg(ref.label, checked ? QStringLiteral("on") : QStringLiteral("off"),
+                           changed.isEmpty() ? QStringLiteral("NOTHING") : changed,
+                           restored ? QStringLiteral("yes")
+                                    : QStringLiteral("NO (%1)").arg(differs(before, back)),
+                           pending);
+        if (pending.isEmpty() && changed.isEmpty())
+            failures << ref.label + QStringLiteral(": turning it ") +
+                            (checked ? QStringLiteral("off") : QStringLiteral("on")) +
+                            QStringLiteral(" changed nothing");
+        if (!restored)
+            failures << ref.label + QStringLiteral(": not restored (") + differs(before, back) +
+                            QLatin1Char(')');
+    }
+    QDir().mkpath(QFileInfo(file).absolutePath());
+    QFile out(file);
+    if (out.open(QIODevice::WriteOnly | QIODevice::Truncate | QIODevice::Text))
+        out.write(report.join(QLatin1Char('\n')).toUtf8() + "\n");
+    for (const QString &line : report)
+        qInfo().noquote() << line;
+    return failures;
+}
+
+/*! \brief Vertices a scene-graph tree draws (zero-opacity and blocked subtrees left out). */
+int drawnVertices(QSGNode *root)
+{
+    int n = 0;
+    std::vector<QSGNode *> pending{root};
+    while (!pending.empty()) {
+        QSGNode *node = pending.back();
+        pending.pop_back();
+        if (!node || node->isSubtreeBlocked())
+            continue;
+        if (node->type() == QSGNode::OpacityNodeType &&
+            static_cast<QSGOpacityNode *>(node)->opacity() <= 0.0)
+            continue;
+        if (node->type() == QSGNode::GeometryNodeType)
+            if (const QSGGeometry *geo = static_cast<QSGGeometryNode *>(node)->geometry())
+                n += geo->vertexCount();
+        for (QSGNode *c = node->firstChild(); c; c = c->nextSibling())
+            pending.push_back(c);
+    }
+    return n;
+}
+
+const QString kRowsOut = QStringLiteral(SWMMVIS_GLOBE_TEST_OUTPUT "/rows");
+
+} // namespace
+
+void TestGlobeMeshView::meshArrowsFollowTheirRow()
+{
+    // P5.8b: the velocity row's arrows with its Arrows display on, in the view's footprint; a step
+    // and a settled camera rebuild them; the display or the row off removes them; the scene item
+    // holds what the view built.
+    Harness h;
+    QVERIFY(h.open());
+    QVERIFY(h.addResults());
+    QVERIFY(h.waitForMesh());
+    QVERIFY(h.showTime(kWetTime));
+    auto *row = h.results->velocityResultSublayer();
+    QVERIFY(row);
+    auto *style = row->vectorStyle();
+    style->setArrows(false); // the fixture's row shows its streaks only
+    row->setVisible(true);
+    row->setOpacity(1.0);
+    QVERIFY2(QTest::qWaitFor([&] { return !h.globe->meshArrows(); }, 5000),
+             "arrows with the row's Arrows off");
+    const int cell = kCells / 2;
+    h.lookDownAt(h.centerOf(cell), h.bedOf(cell), kNearRange);
+    style->setArrows(true);
+    QVERIFY2(QTest::qWaitFor(
+                 [&] {
+                     const auto a = h.globe->meshArrows();
+                     return a && a->count > 0;
+                 },
+                 5000),
+             "no arrows with the row's Arrows on");
+    const auto first = h.globe->meshArrows();
+    QVERIFY(h.globe->sceneItem()->meshArrows() == first);
+
+    // A step: the earlier frame's arrows.
+    QVERIFY(h.showTime(kWetTime - 1));
+    QVERIFY2(QTest::qWaitFor(
+                 [&] {
+                     const auto a = h.globe->meshArrows();
+                     return a && a != first && hashOf(*a) != hashOf(*first);
+                 },
+                 5000),
+             "a step left the arrows");
+    const auto stepped = h.globe->meshArrows();
+
+    // The camera settled over another part of the mesh: the arrows there.
+    const int other = cell / 4;
+    h.lookDownAt(h.centerOf(other), h.bedOf(other), kNearRange);
+    QVERIFY2(QTest::qWaitFor(
+                 [&] {
+                     const auto a = h.globe->meshArrows();
+                     return a && hashOf(*a) != hashOf(*stepped);
+                 },
+                 5000),
+             "the view moved and the arrows stayed");
+
+    style->setArrows(false);
+    QVERIFY2(QTest::qWaitFor([&] { return !h.globe->meshArrows(); }, 5000),
+             "arrows with the row's Arrows turned off");
+    style->setArrows(true);
+    QVERIFY(QTest::qWaitFor([&] { return h.globe->meshArrows() != nullptr; }, 5000));
+    row->setVisible(false);
+    QVERIFY2(QTest::qWaitFor([&] { return !h.globe->meshArrows(); }, 5000),
+             "arrows with the row hidden");
+    QVERIFY(!h.globe->sceneItem()->meshArrows());
+}
+
+void TestGlobeMeshView::everyRowTogglesThe2DMap()
+{
+    Harness h;
+    QVERIFY(h.open());
+    QVERIFY(h.addResults());
+    QVERIFY(h.addMeshLayer());
+    QVERIFY(h.waitForMesh());
+    QVERIFY(h.showTime(kWetTime));
+    h.window->setMapRenderer(SWMMVisProjectWindow::MapRenderer::Canvas2D);
+    QTest::qWait(100);
+    LayerTreePanel tree;
+    tree.setCanvas(h.canvas);
+    Map2D map;
+    map.attach(h);
+    QVERIFY2(map.draw().streaks, "the 2D map's streak pass is off with the velocity row's on");
+    const QStringList failures = toggleEveryRow(
+        tree.model(), [&] { return map.draw(); }, differs2D, false,
+        kRowsOut + QStringLiteral("/row-toggles-2d.txt"));
+    QVERIFY2(failures.isEmpty(), qPrintable(failures.join(QLatin1Char('\n'))));
+}
+
+void TestGlobeMeshView::everyRowTogglesThe3DView()
+{
+    Harness h;
+    QVERIFY(h.open());
+    QVERIFY(h.addResults());
+    QVERIFY(h.addMeshLayer());
+    QVERIFY(h.waitForMesh());
+    QVERIFY(h.waitForWater());
+    QVERIFY(h.showTime(kWetTime));
+    // P5.8a: near enough for the vertex markers (2D's gate), once the view has re-sampled.
+    h.lookDownAt(h.centerOf(kCells / 2), h.bedOf(kCells / 2), kNearRange);
+    QVERIFY2(QTest::qWaitFor(
+                 [&] {
+                     const auto v = h.globe->meshVertices();
+                     return v && !v->gated && v->count > 0;
+                 },
+                 5000),
+             "no vertex markers near the mesh");
+    LayerTreePanel tree;
+    tree.setCanvas(h.canvas);
+    const QStringList failures = toggleEveryRow(
+        tree.model(), [&] { return Scene3D::of(*h.globe); }, differs3D, true,
+        kRowsOut + QStringLiteral("/row-toggles-3d.txt"));
+    QVERIFY2(failures.isEmpty(), qPrintable(failures.join(QLatin1Char('\n'))));
+}
+
+void TestGlobeMeshView::nothingDrawsWithoutARow()
+{
+    Harness h;
+    QVERIFY(h.open());
+    QVERIFY(h.addResults());
+    QVERIFY(h.addMeshLayer());
+    QVERIFY(h.waitForMesh());
+    QVERIFY(h.waitForWater());
+    QVERIFY(h.showTime(kWetTime));
+    LayerTreePanel tree;
+    tree.setCanvas(h.canvas);
+    LayerTreeModel *m = tree.model();
+    // Every row of the results unchecked and the mesh layer hidden: the results layer is shown
+    // and nothing of it is.
+    const QModelIndex layerIdx = m->indexForLayer(h.results);
+    QVERIFY(layerIdx.isValid());
+    std::vector<QPersistentModelIndex> rows;
+    for (int r = 0; r < m->rowCount(layerIdx); ++r) {
+        const QModelIndex row = m->index(r, 0, layerIdx);
+        if (m->isSublayerGroupIndex(row)) {
+            for (int c = 0; c < m->rowCount(row); ++c)
+                rows.emplace_back(m->index(c, 0, row));
+        } else {
+            rows.emplace_back(row);
+        }
+    }
+    QVERIFY(!rows.empty());
+    for (const QPersistentModelIndex &row : rows)
+        m->setData(row, Qt::Unchecked, Qt::CheckStateRole);
+    h.meshLayer->setVisible(false);
+    QVERIFY(h.results->isVisible());
+    QTest::qWait(300);
+
+    // 3D: no cell drawn, no edge, no water.
+    const auto drawnCells = [&] {
+        const auto colors = h.globe->sceneItem()->meshColors();
+        int n = 0;
+        for (std::size_t c = 0; colors && c < colors->colors.size(); ++c)
+            n += (colors->colors[c] >> 24) != 0 ? 1 : 0;
+        return n;
+    };
+    const auto edges = [&] {
+        const auto colors = h.globe->sceneItem()->meshColors();
+        return colors && colors->edgeWidth > 0.0 && colors->edgeColor.isValid() &&
+               colors->edgeColor.alpha() > 0;
+    };
+    (void)QTest::qWaitFor([&] { return drawnCells() == 0 && !edges(); }, 3000);
+    QVERIFY2(drawnCells() == 0,
+             qPrintable(QStringLiteral("3D draws %1 cells with every row off").arg(drawnCells())));
+    QVERIFY2(!edges(), "3D draws mesh edges with every row off");
+    QVERIFY2(!h.globe->sceneItem()->water(), "3D draws water with every row off");
+    QVERIFY2(!h.globe->meshVertices() || h.globe->meshVertices()->count == 0,
+             "3D draws mesh vertices with every row off");
+    QVERIFY2(!h.globe->meshStreaks(), "3D draws flow streaks with every row off");
+
+    // 2D: the results renderer draws nothing.
+    h.window->setMapRenderer(SWMMVisProjectWindow::MapRenderer::Canvas2D);
+    QTest::qWait(100);
+    Map2D map;
+    map.attach(h);
+    map.draw();
+    QTest::qWait(300);
+    map.draw();
+    QCOMPARE(drawnVertices(map.resultsRoot), 0);
+}
+
+#include "test_globe_mesh_view.moc"

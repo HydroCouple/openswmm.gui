@@ -63,6 +63,18 @@ inline constexpr OverlayGlyph kGlyphLock{
     "0 0 1 6.5 11z",
     "M8.5 11V8a3.5 3.5 0 0 1 7 0v3"};
 inline constexpr OverlayGlyph kGlyphTerrain{"M3 19.5 9.5 8l4 6.5 2.5-3.5 5 8.5z", "M7.2 12h4.6"};
+/*! \brief R38: the sun, eight rays in the glyph tone around an accent disk. */
+inline constexpr OverlayGlyph kGlyphSun{
+    "M12 2.75v1.5M12 19.75v1.5M2.75 12h1.5M19.75 12h1.5M5.46 5.46l1.06 1.06M17.48 17.48l1.06 "
+    "1.06M5.46 18.54l1.06-1.06M17.48 6.52l1.06-1.06",
+    "M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0z"};
+/*! \brief Perspective: a plane receding to a vanishing point, an accent rung across it. */
+inline constexpr OverlayGlyph kGlyphPerspective{"M3 19h18M5.5 19l4-11h5l4 11", "M7.6 14.5h8.8"};
+/*! \brief Orthographic: a cube whose edges stay parallel, the accent edges meeting at the front. */
+inline constexpr OverlayGlyph kGlyphOrtho{"M12 3l8 4.5v9L12 21l-8-4.5v-9z",
+                                          "M4 7.5l8 4.5 8-4.5M12 12v9"};
+/*! \brief Plan: the ground square seen from above, an accent north arrow on it. */
+inline constexpr OverlayGlyph kGlyphPlan{"M4.5 4.5h15v15h-15z", "M12 16.5v-8M9 11.5l3-3 3 3"};
 inline constexpr OverlayGlyph kGlyphChevronRight{"M9 6l6 6-6 6", nullptr};
 inline constexpr OverlayGlyph kGlyphChevronLeft{"M15 6l-6 6 6 6", nullptr};
 

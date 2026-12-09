@@ -411,6 +411,7 @@
     <addaction name="actionFlowBalanceUpstream"/>
     <addaction name="actionTravelTimeDownstream"/>
     <addaction name="actionTravelTimeUpstream"/>
+    <addaction name="actionParticleTracer"/>
     <addaction name="actionShowMassBalance"/>
    </widget>
    <widget class="QMenu" name="menuResults">
@@ -1506,6 +1507,21 @@
    </property>
    <property name="toolTip">
     <string>Travel Time Upstream</string>
+   </property>
+   <property name="menuRole">
+    <enum>QAction::TextHeuristicRole</enum>
+   </property>
+  </action>
+  <action name="actionParticleTracer">
+   <property name="icon">
+    <iconset resource="../resources/swmmvis.qrc">
+     <normaloff>:/swmmvis/ParticleTracer</normaloff>:/swmmvis/ParticleTracer</iconset>
+   </property>
+   <property name="text">
+    <string>Particle Tracer…</string>
+   </property>
+   <property name="toolTip">
+    <string>Release mass-tracer particles into saved 2D results and track them as a layer</string>
    </property>
    <property name="menuRole">
     <enum>QAction::TextHeuristicRole</enum>

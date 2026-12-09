@@ -112,6 +112,8 @@ static_assert(static_cast<int>(openswmmvis::ui::LayerTypeOrdinal::SWMMAnnotation
               OpenSWMMVisLayer::SWMMAnnotationLayer);
 static_assert(static_cast<int>(openswmmvis::ui::LayerTypeOrdinal::SWMMFeatureLayer) ==
               OpenSWMMVisLayer::SWMMFeatureLayer);
+static_assert(static_cast<int>(openswmmvis::ui::LayerTypeOrdinal::SWMMParticleTraceLayer) ==
+              OpenSWMMVisLayer::SWMMParticleTraceLayer);
 
 namespace
 {
@@ -369,13 +371,17 @@ QString iconAliasForSublayer(const OpenSWMM::Render::ISublayer *s, OpenSWMMVisLa
         {"OpenSWMM::Render::MeshBcSublayer", QStringLiteral(":/swmmvis/MeshBoundary")},
         {"OpenSWMM::Render::CoupledNodeSublayer", QStringLiteral(":/swmmvis/CoupledNodes")},
         {"OpenSWMM::Render::CoupledCellSublayer", QStringLiteral(":/swmmvis/CoupledCells")},
-        {"OpenSWMM::Render::GroundwaterMarkerSublayer", QStringLiteral(":/swmmvis/GroundwaterWell")},
+        {"OpenSWMM::Render::GroundwaterMarkerSublayer",
+         QStringLiteral(":/swmmvis/GroundwaterWell")},
         {"OpenSWMM::Render::DepthColorRampSublayer", QStringLiteral(":/swmmvis/DepthFill")},
         {"OpenSWMM::Render::CellDepthFillSublayer", QStringLiteral(":/swmmvis/DepthFill")},
         {"OpenSWMM::Render::SmoothDepthFillSublayer", QStringLiteral(":/swmmvis/DepthFill")},
         {"OpenSWMM::Render::VelocityVectorSublayer", QStringLiteral(":/swmmvis/VelocityVectors")},
         {"OpenSWMM::Render::FlowArrowSublayer", QStringLiteral(":/swmmvis/FlowArrows")},
         {"OpenSWMM::Render::FlowStreakSublayer", QStringLiteral(":/swmmvis/FlowStreaks")},
+        {"OpenSWMM::Render::WaterSurfaceSublayer", QStringLiteral(":/swmmvis/WaterSurface")},
+        {"OpenSWMM::Render::SurchargeSublayer", QStringLiteral(":/swmmvis/SurchargeCone")},
+        {"OpenSWMM::Render::PipeFullnessSublayer", QStringLiteral(":/swmmvis/PipeFullness")},
     };
     if (const auto it = byClass.constFind(QByteArray(s->metaObject()->className()));
         it != byClass.cend())
@@ -777,6 +783,8 @@ void LayerTreeModel::rebuildSublayerRows()
     m_sublayerRowPtrSet.clear();
     m_sublayerGroupStorage.clear();
     m_sublayerGroupPtrSet.clear();
+    m_displayRowStorage.clear();
+    m_displayRowPtrSet.clear();
 
     for (const Category &cat : m_categories) {
         for (OpenSWMMVisLayer *layer : cat.layers) {
@@ -831,6 +839,33 @@ void LayerTreeModel::rebuildSublayerRows()
                 for (const auto &heading : stored)
                     m_sublayerGroupPtrSet.insert(static_cast<const void *>(&heading));
             }
+            // R36b: a result row's displays, each its style's toggle and the style panel's tab
+            // that edits it (the rows' storage is final here, so their addresses are).
+            for (const SublayerRow &row : storage) {
+                struct Display {
+                    const char *property;
+                    QString label;
+                    const char *page;
+                };
+                std::vector<Display> displays;
+                if (qobject_cast<OpenSWMM::Render::ResultScalarSublayer *>(row.sublayer))
+                    displays = {
+                        {"cellFill", tr("Fill"), "resultFillTab"},
+                        {"filledContours", tr("Filled contours"), "resultFilledContoursTab"},
+                        {"isolines", tr("Contour lines"), "resultContourLinesTab"},
+                        {"cellLabels", tr("Labels"), "resultLabelsTab"}};
+                else if (qobject_cast<OpenSWMM::Render::ResultVectorSublayer *>(row.sublayer))
+                    displays = {{"arrows", tr("Arrows"), "resultArrowsTab"},
+                                {"streaks", tr("Streaks"), "resultStreaksTab"}};
+                if (displays.empty())
+                    continue;
+                auto &rows = m_displayRowStorage[&row];
+                rows.reserve(displays.size());
+                for (const Display &display : displays) {
+                    rows.push_back({&row, display.property, display.label, display.page});
+                    m_displayRowPtrSet.insert(static_cast<const void *>(&rows.back()));
+                }
+            }
 
             // Live update: re-emit dataChanged when any sublayer of this
             // host invalidates (style edit, opacity change, animation tick).
@@ -869,6 +904,19 @@ void LayerTreeModel::rebuildSublayerRows()
                                 emit dataChanged(index(0, 0, heading),
                                                  index(n - 1, columnCount() - 1, heading));
                         }
+                        // R36b: the display rows under the result rows (their toggles).
+                        const auto sublayerRows = m_sublayerRowStorage.constFind(layer);
+                        if (sublayerRows == m_sublayerRowStorage.constEnd())
+                            return;
+                        for (const SublayerRow &row : sublayerRows.value()) {
+                            const auto *displays = displayRowsOf(&row);
+                            const QModelIndex parent =
+                                displays ? indexForSublayerRow(&row) : QModelIndex();
+                            if (parent.isValid())
+                                emit dataChanged(
+                                    index(0, 0, parent),
+                                    index(int(displays->size()) - 1, columnCount() - 1, parent));
+                        }
                     });
             }
         }
@@ -901,6 +949,28 @@ int LayerTreeModel::sublayerRowIndex(const void *p) const
         if (&vec[i] == row)
             return static_cast<int>(i);
     return -1;
+}
+
+const std::vector<LayerTreeModel::DisplayRow> *LayerTreeModel::displayRowsOf(const void *row) const
+{
+    const auto it = m_displayRowStorage.constFind(static_cast<const SublayerRow *>(row));
+    return it == m_displayRowStorage.constEnd() ? nullptr : &it.value();
+}
+
+QModelIndex LayerTreeModel::indexForSublayerRow(const SublayerRow *row) const
+{
+    const int i = sublayerRowIndex(row);
+    if (i < 0)
+        return {};
+    int r = i;
+    if (row->group >= 0) {
+        const auto headings = m_sublayerGroupStorage.constFind(row->layer);
+        if (headings == m_sublayerGroupStorage.constEnd() ||
+            row->group >= int(headings.value().size()))
+            return {};
+        r = i - headings.value()[size_t(row->group)].first;
+    }
+    return createIndex(r, 0, const_cast<void *>(static_cast<const void *>(row)));
 }
 
 // ---------------------------------------------------------------------------
@@ -938,6 +1008,17 @@ QModelIndex LayerTreeModel::index(int row, int column, const QModelIndex &parent
                            const_cast<void *>(static_cast<const void *>(
                                &rows.value()[size_t(heading->first + row)])));
     }
+
+    // Parent is a result row → its display rows (R36b); a display row has none.
+    if (m_sublayerRowPtrSet.contains(parent.internalPointer())) {
+        const auto *displays = displayRowsOf(parent.internalPointer());
+        if (!displays || row < 0 || row >= int(displays->size()))
+            return {};
+        return createIndex(
+            row, column, const_cast<void *>(static_cast<const void *>(&(*displays)[size_t(row)])));
+    }
+    if (m_displayRowPtrSet.contains(parent.internalPointer()))
+        return {};
 
     // Parent is a layer row → check whether this layer has kind sub-rows
     // (SWMMModelLayer does, others don't). If so, return a kind-row index
@@ -986,6 +1067,10 @@ QModelIndex LayerTreeModel::parent(const QModelIndex &child) const
         return {}; // child is a category — no parent
 
     if (m_seriesRowPtrs.contains(p)) return indexForLayer(static_cast<SeriesRow *>(p)->layer);
+
+    // R36b — display row: parent is its result row.
+    if (m_displayRowPtrSet.contains(p))
+        return indexForSublayerRow(static_cast<const DisplayRow *>(p)->row);
 
     // Slice BI-MK.LT — kind row: parent is the layer row.
     if (m_kindRowPtrSet.contains(p)) {
@@ -1049,6 +1134,13 @@ int LayerTreeModel::rowCount(const QModelIndex &parent) const
     if (m_seriesRowPtrs.contains(parent.internalPointer())) return 0;
     if (m_sublayerGroupPtrSet.contains(parent.internalPointer()))
         return static_cast<const SublayerGroupRow *>(parent.internalPointer())->count;
+    // R36b — a result row holds its display rows; a display row is a leaf.
+    if (m_displayRowPtrSet.contains(parent.internalPointer()))
+        return 0;
+    if (m_sublayerRowPtrSet.contains(parent.internalPointer())) {
+        const auto *displays = displayRowsOf(parent.internalPointer());
+        return displays && parent.column() == 0 ? int(displays->size()) : 0;
+    }
     const auto seriesIt = m_seriesRows.find(static_cast<OpenSWMMVisLayer *>(parent.internalPointer()));
     if (seriesIt != m_seriesRows.end()) return int(seriesIt->second.size());
     // Slice BI-MK.LT / S3 — layer row: has kind sub-rows for multi-kind
@@ -1080,9 +1172,12 @@ bool LayerTreeModel::hasChildren(const QModelIndex &parent) const
 bool LayerTreeModel::canFetchMore(const QModelIndex &parent) const
 {
     if (!parent.isValid() || parent.column() != 0 || !parent.internalPointer() ||
-        m_seriesRowPtrs.contains(parent.internalPointer()) || m_kindRowPtrSet.contains(parent.internalPointer()) ||
+        m_seriesRowPtrs.contains(parent.internalPointer()) ||
+        m_kindRowPtrSet.contains(parent.internalPointer()) ||
         m_sublayerRowPtrSet.contains(parent.internalPointer()) ||
-        m_sublayerGroupPtrSet.contains(parent.internalPointer())) return false;
+        m_sublayerGroupPtrSet.contains(parent.internalPointer()) ||
+        m_displayRowPtrSet.contains(parent.internalPointer()))
+        return false;
     auto *layer = qobject_cast<TimeSeriesLayer *>(static_cast<OpenSWMMVisLayer *>(parent.internalPointer()));
     if (!layer || !layer->dataset()) return false;
     const auto it = m_seriesRows.find(layer);
@@ -1128,6 +1223,26 @@ QVariant LayerTreeModel::data(const QModelIndex &index, int role) const
             return openswmmvis::ui::IconFactory::icon(QStringLiteral("Chart"));
         if (role == Qt::UserRole) return row->id;
         if (role == Qt::ToolTipRole) return layer->associationStatus(row->id);
+        return {};
+    }
+
+    // ---- Display row (R36b): a result row's display, its style's toggle ---------
+    if (p && m_displayRowPtrSet.contains(p)) {
+        const auto *display = static_cast<const DisplayRow *>(p);
+        OpenSWMM::Render::ISublayer *s = display->row->sublayer;
+        if (!s || index.column() != 0)
+            return {};
+        switch (role) {
+        case Qt::DisplayRole:
+            return display->label;
+        case Qt::CheckStateRole: {
+            const QObject *style = s->style();
+            return style && style->property(display->property).toBool() ? Qt::Checked
+                                                                        : Qt::Unchecked;
+        }
+        case Qt::ToolTipRole:
+            return tr("%1 of %2").arg(display->label, s->displayName());
+        }
         return {};
     }
 
@@ -1309,6 +1424,8 @@ QVariant LayerTreeModel::data(const QModelIndex &index, int role) const
             case OpenSWMMVisLayer::SWMM2DMeshLayer:
             case OpenSWMMVisLayer::SWMM2DResultsLayer:
                 return openswmmvis::ui::IconFactory::icon(QStringLiteral("CreateMesh"));
+            case OpenSWMMVisLayer::SWMMParticleTraceLayer:
+                return openswmmvis::ui::IconFactory::icon(QStringLiteral("ParticleTracer"));
             default:
                 return openswmmvis::ui::IconFactory::icon(QStringLiteral("Layers"));
             }
@@ -1336,6 +1453,19 @@ bool LayerTreeModel::setData(const QModelIndex &index, const QVariant &value, in
 
     void *p = index.internalPointer();
     if (m_seriesRowPtrs.contains(p)) return false;
+
+    // R36b — a display row's check sets its style's toggle.
+    if (p && m_displayRowPtrSet.contains(p)) {
+        if (index.column() != 0 || role != Qt::CheckStateRole)
+            return false;
+        const auto *display = static_cast<const DisplayRow *>(p);
+        QObject *style = display->row->sublayer ? display->row->sublayer->style() : nullptr;
+        if (!style)
+            return false;
+        style->setProperty(display->property, value.toInt() == Qt::Checked);
+        emit dataChanged(index, index, {Qt::CheckStateRole});
+        return true;
+    }
 
     // Slice S3 — sublayer-row check-state toggles per-sublayer visibility;
     // column 1 edits per-sublayer opacity.
@@ -1442,6 +1572,14 @@ Qt::ItemFlags LayerTreeModel::flags(const QModelIndex &index) const
     void *p = index.internalPointer();
     if (m_seriesRowPtrs.contains(p)) return Qt::ItemIsEnabled | Qt::ItemIsSelectable;
 
+    // R36b — display row: checkable (its toggle); no opacity, no drag, no drop.
+    if (p && m_displayRowPtrSet.contains(p)) {
+        Qt::ItemFlags f = Qt::ItemIsEnabled | Qt::ItemIsSelectable;
+        if (index.column() == 0)
+            f |= Qt::ItemIsUserCheckable;
+        return f;
+    }
+
     // Slice S3 — sublayer sub-row: column 0 checkable (visibility), column 1
     // editable (opacity), enabled + selectable.
     // Slice GUI-2026-05-30 §2 — col 0 also drag-enabled (sublayer reorder
@@ -1533,7 +1671,9 @@ QMimeData *LayerTreeModel::mimeData(const QModelIndexList &indexes) const
 
     const QModelIndex first = indexes.first();
     void *p = first.internalPointer();
-    if (m_seriesRowPtrs.contains(p) || m_sublayerGroupPtrSet.contains(p)) return nullptr;
+    if (m_seriesRowPtrs.contains(p) || m_sublayerGroupPtrSet.contains(p) ||
+        m_displayRowPtrSet.contains(p))
+        return nullptr;
     auto *mime = new QMimeData;
     QByteArray encoded;
     QDataStream stream(&encoded, QIODevice::WriteOnly);
@@ -1713,7 +1853,9 @@ bool LayerTreeModel::reorderCategory(int categoryId, int dstTreeRow)
 bool LayerTreeModel::dropMimeData(const QMimeData *data, Qt::DropAction action, int row,
                                   int /*column*/, const QModelIndex &parent)
 {
-    if (parent.isValid() && m_seriesRowPtrs.contains(parent.internalPointer())) return false;
+    if (parent.isValid() && (m_seriesRowPtrs.contains(parent.internalPointer()) ||
+                             m_displayRowPtrSet.contains(parent.internalPointer())))
+        return false;
     if (!m_canvas || action != Qt::MoveAction)
         return false;
 
@@ -1861,6 +2003,8 @@ OpenSWMMVisLayer *LayerTreeModel::layerForIndex(const QModelIndex &index) const
         return static_cast<const SublayerRow *>(p)->layer;
     if (m_sublayerGroupPtrSet.contains(p))
         return static_cast<const SublayerGroupRow *>(p)->layer;
+    if (m_displayRowPtrSet.contains(p))
+        return static_cast<const DisplayRow *>(p)->row->layer;
     return static_cast<OpenSWMMVisLayer *>(p);
 }
 
@@ -1963,6 +2107,29 @@ bool LayerTreeModel::isSublayerGroupIndex(const QModelIndex &index) const
 {
     return index.isValid() && index.internalPointer() != nullptr &&
            m_sublayerGroupPtrSet.contains(index.internalPointer());
+}
+
+bool LayerTreeModel::isDisplayIndex(const QModelIndex &index) const
+{
+    return index.isValid() && index.internalPointer() != nullptr &&
+           m_displayRowPtrSet.contains(index.internalPointer());
+}
+
+OpenSWMM::Render::ISublayer *LayerTreeModel::displayRowSublayer(const QModelIndex &index) const
+{
+    return isDisplayIndex(index)
+               ? static_cast<const DisplayRow *>(index.internalPointer())->row->sublayer
+               : nullptr;
+}
+
+QString LayerTreeModel::displayRoutingId(const QModelIndex &index) const
+{
+    if (!isDisplayIndex(index))
+        return {};
+    const auto *display = static_cast<const DisplayRow *>(index.internalPointer());
+    return display->row->sublayer
+               ? display->row->sublayer->id() + QLatin1Char('#') + QLatin1String(display->page)
+               : QString();
 }
 
 QList<OpenSWMM::Render::ISublayer *> LayerTreeModel::sublayerSiblings(const QModelIndex &index) const
@@ -2185,12 +2352,13 @@ void LayerTreePanel::setupUi()
     connect(m_proxy, &QAbstractItemModel::layoutChanged, this, &LayerTreePanel::expandTree);
     connect(m_treeView, &QTreeView::collapsed, this, [this](const QModelIndex &index) {
         const QModelIndex src = toSourceIndex(index);
-        if (m_model->isSublayerGroupIndex(src))
+        if (m_model->isSublayerGroupIndex(src) || m_model->isSublayerIndex(src))
             m_collapsedHeadings.insert(headingKey(src));
     });
     connect(m_treeView, &QTreeView::expanded, this, [this](const QModelIndex &index) {
         const QModelIndex src = toSourceIndex(index);
-        if (!m_expandingTree && m_model->isSublayerGroupIndex(src))
+        if (!m_expandingTree &&
+            (m_model->isSublayerGroupIndex(src) || m_model->isSublayerIndex(src)))
             m_collapsedHeadings.remove(headingKey(src));
     });
 
@@ -2405,8 +2573,11 @@ void LayerTreePanel::restoreRememberedRow()
 
 QString LayerTreePanel::headingKey(const QModelIndex &sourceIndex) const
 {
+    // A result row (R36b: it holds its display rows) by its sublayer's id, a heading by title.
+    const OpenSWMM::Render::ISublayer *sub = m_model->sublayerForIndex(sourceIndex);
     return QString::number(quintptr(m_model->layerForIndex(sourceIndex))) + QLatin1Char('/') +
-           sourceIndex.data(Qt::DisplayRole).toString();
+           (sub ? QStringLiteral("row:") + sub->id()
+                : sourceIndex.data(Qt::DisplayRole).toString());
 }
 
 void LayerTreePanel::expandTree()
@@ -2425,9 +2596,15 @@ void LayerTreePanel::expandTree()
             const QModelIndex layer = m_model->index(l, 0, category);
             for (int r = 0; r < m_model->rowCount(layer); ++r) {
                 const QModelIndex row = m_model->index(r, 0, layer);
-                if (m_model->isSublayerGroupIndex(row) &&
-                    m_collapsedHeadings.contains(headingKey(row)))
-                    m_treeView->collapse(m_proxy->mapFromSource(row));
+                // A heading, its rows, or a row directly under the layer.
+                QList<QModelIndex> nodes{row};
+                if (m_model->isSublayerGroupIndex(row))
+                    for (int c = 0; c < m_model->rowCount(row); ++c)
+                        nodes << m_model->index(c, 0, row);
+                for (const QModelIndex &node : nodes)
+                    if ((m_model->isSublayerGroupIndex(node) || m_model->isSublayerIndex(node)) &&
+                        m_collapsedHeadings.contains(headingKey(node)))
+                        m_treeView->collapse(m_proxy->mapFromSource(node));
             }
         }
     }
@@ -2455,6 +2632,16 @@ void LayerTreePanel::onLayerDoubleClicked(const QModelIndex &index)
     if (!seriesId.isEmpty()) {
         if (auto *collection = qobject_cast<TimeSeriesLayer *>(m_model->layerForIndex(toSourceIndex(index))))
             collection->requestPlot({seriesId}, this);
+        return;
+    }
+
+    // R36b: a display row opens the layer's style at that display's tab.
+    if (const QString route = m_model->displayRoutingId(toSourceIndex(index)); !route.isEmpty()) {
+        if (OpenSWMMVisLayer *layer = m_model->layerForIndex(toSourceIndex(index))) {
+            auto *dlg = new openswmmvis::ui::LayerStyleDialog(layer, route, this);
+            dlg->setAttribute(Qt::WA_DeleteOnClose);
+            dlg->show();
+        }
         return;
     }
 
@@ -2499,6 +2686,20 @@ void LayerTreePanel::onContextMenuRequested(const QPoint &pos)
     // Headings only group rows; their check box toggles them. No layer menu.
     if (m_model->isSublayerGroupIndex(idx))
         return;
+    // R36b: a display row's check box shows and hides it; its menu opens its style.
+    if (const QString route = m_model->displayRoutingId(idx); !route.isEmpty()) {
+        QMenu menu(this);
+        QAction *properties =
+            menu.addAction(QApplication::style()->standardIcon(QStyle::SP_FileDialogDetailedView),
+                           tr("Properties…"));
+        if (menu.exec(m_treeView->viewport()->mapToGlobal(pos)) == properties)
+            if (OpenSWMMVisLayer *layer = m_model->layerForIndex(idx)) {
+                auto *dlg = new openswmmvis::ui::LayerStyleDialog(layer, route, this);
+                dlg->setAttribute(Qt::WA_DeleteOnClose);
+                dlg->show();
+            }
+        return;
+    }
 
     // ── Category row ────────────────────────────────────────────────────
     if (m_model->isCategoryIndex(idx)) {

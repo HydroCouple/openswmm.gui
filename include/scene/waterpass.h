@@ -1,0 +1,137 @@
+/**
+ * @file      waterpass.h
+ * @brief     Draws the 2D results' water as a surface over the bed: depth color, sky, sun, ripples.
+ * @details   3D globe viewer P5 sub-plan, P5.7c ("true water"). The surface is the mesh's display
+ *            fan (WaterSnapshot), lifted in the vertex shader from the bed by each vertex's depth
+ *            (WaterLevelsSnapshot, an RGBA32F texture, so a time step uploads the levels only).
+ *            A triangle draws where its three vertices have water and the interpolated depth is
+ *            positive, so the shoreline falls where the level meets the bed. Each fragment mixes
+ *            the sky reflected by Schlick's Fresnel (F0 0.02) with the water's body: the bed shows
+ *            through the transmittance exp(-depth / clarity), the rest scatters the shallow color
+ *            tending to the deep one. Procedural ripples (four directional waves and a fine chop,
+ *            advected by a two-phase flow map along the vertices' velocity) bend the normal; the
+ *            sun mirrored into the eye glints; foam marks the shoreline. The row's opacity scales
+ *            it all. Drawn after the mesh pass, depth-tested against it, writing no depth.
+ * @author    Caleb Buahin <caleb.buahin@gmail.com>
+ * @date      2026
+ * @copyright Copyright (c) 2026 Caleb Buahin. All rights reserved.
+ * @license   GPL-3.0-or-later
+ */
+
+#ifndef OPENSWMMVIS_SCENE_WATERPASS_H
+#define OPENSWMMVIS_SCENE_WATERPASS_H
+
+#include "scene/meshsnapshot.h"
+#include "scene/scenepass.h"
+
+#include <QtGlobal>
+
+#include <memory>
+#include <vector>
+
+class QRhi;
+class QRhiBuffer;
+class QRhiCommandBuffer;
+class QRhiGraphicsPipeline;
+class QRhiRenderPassDescriptor;
+class QRhiResourceUpdateBatch;
+class QRhiSampler;
+class QRhiShaderResourceBindings;
+class QRhiTexture;
+
+namespace openswmmvis::scene
+{
+
+/*!
+ * \class WaterPass
+ * \brief The water's QRhi pass. Created and used on the render thread; the snapshots, the look and
+ *        the time are set while the GUI thread is held (GlobeSceneItem's synchronize).
+ */
+class WaterPass : public ScenePass
+{
+public:
+    static constexpr double kFlowPeriod = 3.0; ///< Seconds of one flow-map phase.
+
+    /*!
+     * \struct Stats
+     * \brief What the last prepare() found, for tests.
+     */
+    struct Stats {
+        int chunks = 0;    ///< Anchors drawn.
+        int triangles = 0; ///< Display triangles drawn (wet or not: the shader decides).
+        bool uploadedGeometry = false; ///< The vertex buffer was (re)made this frame.
+        bool uploadedLevels = false;   ///< The levels texture was written this frame.
+    };
+
+    WaterPass();
+    ~WaterPass() override;
+    WaterPass(const WaterPass &) = delete;
+    WaterPass &operator=(const WaterPass &) = delete;
+
+    /*! \brief The surface's triangles; null draws nothing. */
+    void setWater(std::shared_ptr<const WaterSnapshot> water);
+    /*! \brief The vertices' water; null, or another vertex count's, draws nothing. */
+    void setLevels(std::shared_ptr<const WaterLevelsSnapshot> levels);
+    /*! \brief How the water looks; an opacity of 0 draws nothing. */
+    void setLook(const WaterLook &look) { m_look = look; }
+    [[nodiscard]] const WaterLook &look() const { return m_look; }
+    /*! \brief Seconds on the ripples' clock (GlobeView advances it while the row animates). */
+    void setTime(double seconds) { m_time = seconds; }
+    [[nodiscard]] double time() const { return m_time; }
+
+    bool prepare(QRhi *rhi, QRhiResourceUpdateBatch *updates, const FrameContext &frame) override;
+    void record(QRhiCommandBuffer *commands, const FrameContext &frame) override;
+    void release() override;
+
+    /*! \brief What the last prepare() found. */
+    [[nodiscard]] const Stats &stats() const { return m_stats; }
+
+private:
+    /*! \brief One chunk's vertices in the shared buffer. */
+    struct Range {
+        Vec3d anchor;
+        Vec3d up;       ///< The local vertical at the anchor (world).
+        QPointF planar; ///< The anchor east and north of the snapshot's first one, meters.
+        quint32 firstVertex = 0;
+        quint32 vertices = 0;
+    };
+
+    bool ensureGeometry(QRhi *rhi, QRhiResourceUpdateBatch *updates);
+    bool ensureLevels(QRhi *rhi, QRhiResourceUpdateBatch *updates);
+    bool ensureUniforms(QRhi *rhi);
+    bool ensurePipeline(QRhi *rhi, const FrameContext &frame);
+    void writeUniforms(QRhi *rhi, QRhiResourceUpdateBatch *updates, const FrameContext &frame);
+
+    std::shared_ptr<const WaterSnapshot> m_water;
+    std::shared_ptr<const WaterLevelsSnapshot> m_levels;
+    WaterLook m_look;
+    double m_time = 0.0;
+
+    quint64 m_geometryRevision = 0; ///< Water revision whose vertices are on the GPU.
+    quint64 m_levelsRevision = 0;   ///< Levels revision on the GPU (0: none).
+
+    QRhi *m_rhi = nullptr;
+    QRhiRenderPassDescriptor *m_descriptor = nullptr;
+    std::vector<quint32> m_descriptorFormat;
+    int m_sampleCount = 0;
+
+    std::unique_ptr<QRhiBuffer> m_vertices;
+    std::unique_ptr<QRhiBuffer> m_uniforms;
+    std::unique_ptr<QRhiTexture> m_levelsTexture; ///< RGBA32F, kWaterLevelsWidth wide.
+    std::unique_ptr<QRhiSampler> m_sampler;
+    std::unique_ptr<QRhiShaderResourceBindings> m_bindings;
+    std::unique_ptr<QRhiGraphicsPipeline> m_pipeline;
+    int m_textureRows = 0;
+    quint32 m_uniformStride = 0;
+    quint32 m_uniformSlots = 0;
+    bool m_bindingsChanged = false;
+
+    std::vector<Range> m_ranges;
+    quint32 m_vertexCount = 0;
+    bool m_draw = false; ///< prepare() left something to record.
+    Stats m_stats;
+};
+
+} // namespace openswmmvis::scene
+
+#endif // OPENSWMMVIS_SCENE_WATERPASS_H

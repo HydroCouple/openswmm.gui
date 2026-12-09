@@ -99,6 +99,21 @@ void BasemapTileSource::setLayers(const QList<Layer> &layers)
         if (layers == m_layers)
             return;
         m_layers = layers;
+    }
+    dropImages();
+}
+
+void BasemapTileSource::setWorldBasemap(bool on)
+{
+    if (m_world.exchange(on) == on)
+        return;
+    dropImages();
+}
+
+void BasemapTileSource::dropImages()
+{
+    {
+        QMutexLocker lock(&m_mutex);
         m_revision.fetch_add(1);
         m_cache.clear();
         m_cacheBytes = 0;
@@ -318,14 +333,18 @@ void BasemapTileSource::compose(const TileId &tile, quint64 revision, QList<Laye
         return;
     QImage out(kTileSize, kTileSize, QImage::Format_RGBA8888_Premultiplied);
     out.fill(Qt::transparent);
+    QImage mask; // P5.3: gray where a mask layer draws; null while none does.
     {
         QPainter painter(&out);
         painter.setRenderHint(QPainter::SmoothPixmapTransform);
         const QRectF whole(0, 0, kTileSize, kTileSize);
-        const TileId world = ancestorAt(tile, kBundledMaxZoom);
-        const QImage bundled = bundledImage(world);
-        if (!bundled.isNull())
-            painter.drawImage(whole, bundled, cropOf(tile, world, bundled.size()));
+        // R23: the bundled world only when it is on; a change drops this job's revision.
+        if (m_world.load()) {
+            const TileId world = ancestorAt(tile, kBundledMaxZoom);
+            const QImage bundled = bundledImage(world);
+            if (!bundled.isNull())
+                painter.drawImage(whole, bundled, cropOf(tile, world, bundled.size()));
+        }
         for (int i = 0; i < int(layers.size()); ++i) {
             const Layer &layer = layers[i];
             QImage image;
@@ -344,11 +363,23 @@ void BasemapTileSource::compose(const TileId &tile, quint64 revision, QList<Laye
                     continue;
                 part = cropOf(tile, ancestorAt(tile, layer.maxZoom), image.size());
             }
+            if (layer.mask) {
+                // The coverage lands in the mask: an opaque fill over black reads as white, a
+                // half-opaque one as mid gray (owner 2026-12-09: the terrain pushed back).
+                if (mask.isNull()) {
+                    mask = QImage(kTileSize, kTileSize, QImage::Format_Grayscale8);
+                    mask.fill(Qt::black);
+                }
+                QPainter maskPainter(&mask);
+                maskPainter.setOpacity(std::clamp(layer.opacity, 0.0, 1.0));
+                maskPainter.drawImage(whole, image, part);
+                continue;
+            }
             painter.setOpacity(std::clamp(layer.opacity, 0.0, 1.0));
             painter.drawImage(whole, image, part);
         }
     }
-    store(tile, revision, TileImage::fromImage(out));
+    store(tile, revision, TileImage::fromImage(out, mask));
 }
 
 void BasemapTileSource::store(const TileId &tile, quint64 revision,

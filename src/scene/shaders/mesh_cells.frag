@@ -1,0 +1,88 @@
+#version 440
+
+// 3D globe viewer P5.2: a cell's color from the colors texture (one RGBA8 per cell, 2,048 wide;
+// alpha 0 draws nothing but the edges), its selection from the flags texture, mesh edges from the barycentric
+// distance to the triangle's edges that are not a quad's diagonal (fading as the cells shrink on
+// the screen), the 2D highlight fill and outline on selected cells, and the R30 sun on the face's
+// normal (from the eye-space position's derivatives) through the tiles' hillshade normalization,
+// so a level face keeps its color.
+
+layout(location = 0) in vec3 eyePosition;
+layout(location = 1) in vec3 barycentric;
+layout(location = 2) flat in uint cell;
+layout(location = 3) flat in uint diagonalMask;
+
+layout(location = 0) out vec4 fragColor;
+
+layout(std140, binding = 0) uniform Mesh {
+    mat4 viewFromAnchor;
+    mat4 projection;
+    vec4 viewport;
+    vec4 up;
+    vec4 light;
+    vec4 edge;
+    vec4 edgeColor;
+    vec4 selectionFill;
+    vec4 selectionEdge;
+    vec4 depth; // the vertex shader's
+    vec4 exposure;
+} mesh;
+
+layout(binding = 1) uniform sampler2D cellColors;
+layout(binding = 2) uniform sampler2D cellFlags;
+
+// Straight-alpha compositing of top over under.
+vec4 over(vec4 top, vec4 under)
+{
+    float a = top.a + under.a * (1.0 - top.a);
+    vec3 rgb = a > 0.0 ? (top.rgb * top.a + under.rgb * under.a * (1.0 - top.a)) / a : vec3(0.0);
+    return vec4(rgb, a);
+}
+
+void main()
+{
+    ivec2 texel = ivec2(int(cell % 2048u), int(cell / 2048u));
+    vec4 color = texelFetch(cellColors, texel, 0);
+    bool selected = texelFetch(cellFlags, texel, 0).r * 255.0 >= 0.5;
+    // Owner 2026-12-08: edges draw over cells that show no color, as in 2D.
+    bool edges = mesh.edgeColor.a > 0.0 && mesh.edge.x > 0.0;
+    if (color.a <= 0.0 && !selected && !edges)
+        discard;
+
+    // Device pixels from each edge; a quad's diagonal is no edge.
+    vec3 width = max(fwidth(barycentric), vec3(1e-6));
+    vec3 distance = barycentric / width;
+    if ((diagonalMask & 1u) != 0u)
+        distance.x = 1e9;
+    if ((diagonalMask & 2u) != 0u)
+        distance.y = 1e9;
+    if ((diagonalMask & 4u) != 0u)
+        distance.z = 1e9;
+    float nearest = min(distance.x, min(distance.y, distance.z));
+    // The triangle's size on the screen, about: edges fade out as it shrinks below the fade size.
+    float extent = 1.0 / max(max(width.x, width.y), width.z);
+    float fade = clamp(extent / max(mesh.edge.z, 1e-3) - 0.5, 0.0, 1.0);
+
+    // The sun on the face, normalized so a level face keeps its color (globe_tile.frag's rule).
+    vec3 normal = normalize(cross(dFdx(eyePosition), dFdy(eyePosition)));
+    vec3 toEye = mesh.viewport.w > 0.5 ? vec3(0.0, 0.0, 1.0) : normalize(-eyePosition);
+    if (dot(normal, toEye) < 0.0)
+        normal = -normal;
+    float s = mesh.light.w;
+    float lit = ((1.0 - s) + s * max(dot(normal, mesh.light.xyz), 0.0)) /
+                max((1.0 - s) + s * max(dot(mesh.up.xyz, mesh.light.xyz), 0.0), 1e-3);
+    color.rgb *= lit * mesh.exposure.x; // R38: the sun's brightness
+
+    if (edges) {
+        float edgeMix = (1.0 - smoothstep(mesh.edge.x - 0.5, mesh.edge.x + 0.5, nearest)) * fade;
+        color = over(vec4(mesh.edgeColor.rgb, mesh.edgeColor.a * edgeMix), color);
+    }
+    if (selected) {
+        color = over(mesh.selectionFill, color);
+        float outline = 1.0 - smoothstep(mesh.edge.y - 0.5, mesh.edge.y + 0.5, nearest);
+        color = over(vec4(mesh.selectionEdge.rgb, mesh.selectionEdge.a * outline), color);
+    }
+    if (color.a <= 0.0)
+        discard;
+    fragColor = vec4(color.rgb * color.a, color.a);
+}

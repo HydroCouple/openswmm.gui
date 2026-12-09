@@ -220,7 +220,7 @@ void OpenSWMMVisMapToolSelectProfile::mousePressEvent(QMouseEvent *event)
 
     double mx = 0.0, my = 0.0;
     toMapCoords(event->pos().x(), event->pos().y(), mx, my);
-    const double tol = clickTolerance();
+    const double tol = clickTolerance(event->pos());
     const int hitNode = resolveNodeAt(mx, my, tol);
     if (hitNode < 0) {
         // Click on empty space (no node / link under cursor).  If a
@@ -311,7 +311,7 @@ void OpenSWMMVisMapToolSelectProfile::keyPressEvent(QKeyEvent *event)
 // Hit-testing
 // ---------------------------------------------------------------------------
 
-double OpenSWMMVisMapToolSelectProfile::clickTolerance() const
+double OpenSWMMVisMapToolSelectProfile::clickTolerance(const QPoint &pixel) const
 {
     if (!canvas() || canvas()->surfaceWidget()->width() <= 0)
         return 1.0;
@@ -340,9 +340,11 @@ double OpenSWMMVisMapToolSelectProfile::clickTolerance() const
 
     double mx1 = 0.0, my1 = 0.0;
     double mx2 = 0.0, my2 = 0.0;
-    const_cast<OpenSWMMVisMapToolSelectProfile *>(this)->toMapCoords(0, 0, mx1, my1);
-    const_cast<OpenSWMMVisMapToolSelectProfile *>(this)->toMapCoords(effectivePx, effectivePx, mx2,
-                                                                     my2);
+    // Measured at the click: in a tilted 3D view the view's corner can be sky (R35).
+    const_cast<OpenSWMMVisMapToolSelectProfile *>(this)->toMapCoords(pixel.x(), pixel.y(), mx1,
+                                                                     my1);
+    const_cast<OpenSWMMVisMapToolSelectProfile *>(this)->toMapCoords(
+        pixel.x() + effectivePx, pixel.y() + effectivePx, mx2, my2);
     return std::max(std::abs(mx2 - mx1), std::abs(my2 - my1));
 }
 

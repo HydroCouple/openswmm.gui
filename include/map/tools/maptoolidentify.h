@@ -106,10 +106,13 @@ public:
      * @param[in] event Required borrowed left mouse event; null is not guarded.
      * @brief Query clicked canvas location across supported visible layers from highest stack index
      *   downward.
-     * @note Only GISVectorLayer and SWMMModelLayer recognized; no opacity/scale/show-kind gating
-     *   beyond delegated queries. Vector queries receive the canvas SRS and tolerance in canvas
-     *   units; model queries use their prepared cached inverse. Model results are lightweight
-     *   identity maps, not full static properties.
+     * @note GISVectorLayer, SWMMModelLayer and SWMM2DResultsLayer recognized; no opacity/scale/
+     *   show-kind gating beyond delegated queries. Vector queries receive the canvas SRS and
+     *   tolerance in canvas units; model queries use their prepared cached inverse. Model results
+     *   are lightweight identity maps, not full static properties. A 2D results layer reports the
+     *   cell the surface names under the pixel (IMapSurface::pickFeatureAt, the 3D view: the cell
+     *   whose bed the ray meets), else the cell under the map point (SWMM2DResultsLayer::identifyCell,
+     *   3D globe viewer P5.4).
      * @note Omits empty result layers; false queryAll stops at first hit, not first visible layer.
      *   Emits identifyResult even empty, sets marker present even miss, then invalidates Overlay.
      *   No model selection/edit or undo; event not accepted.

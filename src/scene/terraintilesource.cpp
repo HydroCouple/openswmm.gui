@@ -189,16 +189,17 @@ TerrainTileSource::~TerrainTileSource()
     samplePool()->waitForDone();
 }
 
-void TerrainTileSource::setSource(const TerrainSource &source)
+bool TerrainTileSource::setSource(const TerrainSource &source)
 {
     quint64 revision = 0;
     {
         QMutexLocker lock(&m_mutex);
         if (source == m_source)
-            return;
+            return false;
         m_source = source;
         revision = m_revision.fetch_add(1) + 1;
         ++m_modelRevision;
+        ++m_drapeRevision;
         m_probe = Probe{};
         m_baseHeight = 0.0;
         m_cache.clear();
@@ -212,6 +213,7 @@ void TerrainTileSource::setSource(const TerrainSource &source)
     if (!source.path.isEmpty())
         startProbe(revision);
     emit tileReady();
+    return true;
 }
 
 TerrainSource TerrainTileSource::source() const
@@ -220,19 +222,20 @@ TerrainSource TerrainTileSource::source() const
     return m_source;
 }
 
-void TerrainTileSource::setModelExtent(const std::optional<TileBounds> &extent)
+bool TerrainTileSource::setModelExtent(const std::optional<TileBounds> &extent)
 {
     quint64 revision = 0;
     {
         QMutexLocker lock(&m_mutex);
         if (sameBounds(extent, m_extent))
-            return;
+            return false;
         m_extent = extent;
         if (m_source.path.isEmpty())
-            return;
+            return true;
         revision = m_revision.load();
     }
     startProbe(revision); // The base height follows the extent.
+    return true;
 }
 
 double TerrainTileSource::baseHeight() const
@@ -281,6 +284,21 @@ quint64 TerrainTileSource::modelRevision() const
 {
     QMutexLocker lock(&m_mutex);
     return m_modelRevision;
+}
+
+bool TerrainTileSource::setDrapeExtent(const std::optional<TileBounds> &extent)
+{
+    QMutexLocker lock(&m_mutex);
+    if (sameBounds(extent, m_drapeExtent))
+        return false;
+    m_drapeExtent = extent;
+    return true;
+}
+
+quint64 TerrainTileSource::drapeRevision() const
+{
+    QMutexLocker lock(&m_mutex);
+    return m_drapeRevision;
 }
 
 std::shared_ptr<const HeightTile> TerrainTileSource::heightTile(const TileId &tile, bool request)
@@ -489,6 +507,7 @@ void TerrainTileSource::runProbe(quint64 revision, const TerrainSource &source,
             return;
         m_probe = probe;
         ++m_modelRevision;
+        ++m_drapeRevision;
         baseChanged = baseHeight != m_baseHeight;
         m_baseHeight = baseHeight;
     }
@@ -620,6 +639,9 @@ void TerrainTileSource::store(const TileId &tile, quint64 revision,
         m_maxCachedHeight = std::max(m_maxCachedHeight, double(tile_->maxHeight));
         if (tile_->anyValid && m_extent && intersects(TilePyramid::bounds(tile), *m_extent))
             ++m_modelRevision;
+        if (tile_->anyValid && m_drapeExtent &&
+            intersects(TilePyramid::bounds(tile), *m_drapeExtent))
+            ++m_drapeRevision;
         Entry &entry = m_cache[tile];
         if (entry.tile)
             m_cacheBytes -= kTileBytes;

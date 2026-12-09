@@ -57,6 +57,20 @@ public:
      */
     virtual bool prepare(QRhi *rhi, QRhiResourceUpdateBatch *updates,
                          const FrameContext &frame) = 0;
+    /*!
+     * \brief Whether recordBefore() has something to draw this frame (after a true prepare()).
+     *        The renderer then commits the frame's uploads before the scene's render pass.
+     */
+    [[nodiscard]] virtual bool drawsBefore() const { return false; }
+    /*!
+     * \brief Before the scene's render pass: render passes of the pass's own, into its own
+     *        targets (P4.8, R27: the network's layer). Every upload of the frame is committed.
+     */
+    virtual void recordBefore(QRhiCommandBuffer *commands, const FrameContext &frame)
+    {
+        Q_UNUSED(commands);
+        Q_UNUSED(frame);
+    }
     /*! \brief Inside the render pass, after the tiles: pipeline, viewport, bindings, draws. */
     virtual void record(QRhiCommandBuffer *commands, const FrameContext &frame) = 0;
     /*! \brief Drops every GPU resource; called when the QRhi changes and before destruction. */

@@ -19,6 +19,7 @@
 #include "layers/featurelayer.h"
 #include "layers/swmm2dresultslayer.h"
 #include "map/mapcanvas.h"
+#include "scene/globeview.h"
 #include "swmmvis.h"
 #include "swmmvisprojectwindow.h"
 #include "ui/models/maptoolsmodel.h"
@@ -1143,6 +1144,99 @@ private slots:
         check(select, QStringLiteral("set by the map"));
         QVERIFY2(failures.isEmpty(),
                  qPrintable(QStringLiteral("\n  ") + failures.join(QStringLiteral("\n  "))));
+    }
+
+    /** @brief Over the 3D view (P2 D2), as the owner does it with the mouse: Zoom In picked on
+     *  the wheel and clicked on the map, then Select picked on the wheel, then Zoom In and Select
+     *  again from the ribbon. Each pick reaches the map (owner report 2026-12-07: "When I click
+     *  zoom in, it does not allow clicking select again"). */
+    void zoomInThenSelectOverThe3DView()
+    {
+        QVERIFY(showTab(QStringLiteral("home")));
+        QAction *select = action("actionSelect");
+        QAction *zoomIn = action("actionZoomIn");
+        select->trigger();
+        m_project->setMapRenderer(SWMMVisProjectWindow::MapRenderer::Scene3D);
+        const auto restore = qScopeGuard([this] {
+            m_project->setMapRenderer(SWMMVisProjectWindow::MapRenderer::Canvas2D);
+            action("actionSelect")->trigger();
+        });
+        MapCanvas *canvas = m_project->canvas();
+        auto *globe = canvas->findChild<openswmmvis::scene::GlobeView *>();
+        QVERIFY(globe);
+        QTRY_VERIFY(globe->isVisible());
+        const auto activeKey = [this, canvas] {
+            return m_project->toolActionKeys().value(canvas->activeTool());
+        };
+        // What a real click reaches: the widget under the point, masks and
+        // transparent-for-mouse widgets skipped, as Qt routes it.
+        const auto clickOnTheMap = [canvas](const QPoint &at) {
+            QWidget *under = canvas->childAt(at);
+            QWidget *target = under ? under : canvas;
+            QTest::mouseClick(target, Qt::LeftButton, Qt::NoModifier, target->mapFrom(canvas, at));
+            return target;
+        };
+        const auto pickOnTheWheel = [&](QAction *tool) {
+            QTest::mouseClick(m_wheel->hub(), Qt::LeftButton, Qt::NoModifier,
+                              m_wheel->hub()->rect().center());
+            if (!QTest::qWaitFor([this] { return m_wheel->isOpen() && !m_wheel->isAnimating(); }))
+                return QStringLiteral("the wheel did not open");
+            QToolButton *item = wheelItem(tool);
+            if (!item || !item->isVisible())
+                return QStringLiteral("no visible item for %1").arg(tool->objectName());
+            const QPoint at = item->mapTo(canvas, item->rect().center());
+            QWidget *receiver = clickOnTheMap(at);
+            if (receiver != item)
+                return QStringLiteral("a click on %1 reached %2 (%3)")
+                    .arg(tool->objectName(), receiver->objectName(),
+                         QLatin1String(receiver->metaObject()->className()));
+            return QString();
+        };
+        const QPoint middle(canvas->width() / 3, canvas->height() / 2);
+
+        QString failed = pickOnTheWheel(zoomIn);
+        QVERIFY2(failed.isEmpty(), qPrintable(failed));
+        QTRY_COMPARE(activeKey(), QStringLiteral("actionZoomIn"));
+        QTRY_VERIFY(!m_wheel->isAnimating()); // the fold covers the map until it lands
+        QWidget *mapTarget = clickOnTheMap(middle);
+        QVERIFY2(mapTarget == globe, qPrintable(mapTarget->objectName()));
+        QTRY_VERIFY(!m_wheel->isAnimating());
+        failed = pickOnTheWheel(select);
+        QVERIFY2(failed.isEmpty(), qPrintable(failed));
+        QTRY_COMPARE(activeKey(), QStringLiteral("actionSelect"));
+        QCOMPARE(shownEverywhere(select), QString());
+
+        // The ribbon: Zoom In, a click on the map, Select.
+        QVERIFY(chooseOutsideTheWheel(zoomIn));
+        QTRY_COMPARE(activeKey(), QStringLiteral("actionZoomIn"));
+        clickOnTheMap(middle);
+        chooseOutsideTheWheel(select); // Home shows Select in a family: then the action itself
+        QTRY_COMPARE(activeKey(), QStringLiteral("actionSelect"));
+        QCOMPARE(shownEverywhere(select), QString());
+    }
+
+    /** @brief P4.7 R16: a mouse press on a wheel item gives the map focus, and in 3D the map's
+     *  focus goes to the globe view (the canvas's focus proxy). The wheel must stay open then, as
+     *  in 2D: folding moves the item out from under the mouse before the release, and the tool
+     *  is never picked (owner's trace 2026-12-08: presses on wheel items, no pick). */
+    void theWheelStaysOpenWhenThe3DViewTakesFocus()
+    {
+        m_project->setMapRenderer(SWMMVisProjectWindow::MapRenderer::Scene3D);
+        const auto restore = qScopeGuard([this] {
+            if (m_wheel->isOpen())
+                closeAndSettle();
+            m_project->setMapRenderer(SWMMVisProjectWindow::MapRenderer::Canvas2D);
+        });
+        MapCanvas *canvas = m_project->canvas();
+        auto *globe = canvas->findChild<openswmmvis::scene::GlobeView *>();
+        QVERIFY(globe);
+        QTRY_VERIFY(globe->isVisible());
+        m_wheel->hub()->setFocus(Qt::TabFocusReason);
+        QTRY_COMPARE(QApplication::focusWidget(), m_wheel->hub());
+        QVERIFY(openAndSettle());
+        canvas->setFocus(Qt::MouseFocusReason); // what a press on an item does
+        QCOMPARE(QApplication::focusWidget(), globe);
+        QVERIFY(m_wheel->isOpen());
     }
 
     /** @brief Dark theme repaints the wheel from the dark tokens (screenshots for review). */

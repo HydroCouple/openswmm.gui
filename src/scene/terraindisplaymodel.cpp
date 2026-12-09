@@ -27,6 +27,10 @@ TerrainDisplayModel::Display clamped(TerrainDisplayModel::Display d)
     d.exaggeration = std::clamp(d.exaggeration, TerrainDisplayModel::kMinExaggeration,
                                 TerrainDisplayModel::kMaxExaggeration);
     d.opacity = std::clamp(d.opacity, 0.0, 1.0);
+    if (d.surfaceColor.isValid())
+        d.surfaceColor = d.surfaceColor.toRgb();
+    if (d.surfaceColor.isValid())
+        d.surfaceColor.setAlpha(255);
     return d;
 }
 
@@ -59,6 +63,27 @@ void TerrainDisplayModel::setElevationTint(bool on)
 {
     Display d = m_display;
     d.elevationTint = on;
+    setDisplay(d);
+}
+
+void TerrainDisplayModel::setWorldBasemap(bool on)
+{
+    Display d = m_display;
+    d.worldBasemap = on;
+    setDisplay(d);
+}
+
+void TerrainDisplayModel::setSurfaceColor(const QColor &color)
+{
+    Display d = m_display;
+    d.surfaceColor = color.isValid() ? color : QColor();
+    setDisplay(d);
+}
+
+void TerrainDisplayModel::setNetworkPlacement(NetworkPlacement placement)
+{
+    Display d = m_display;
+    d.networkPlacement = placement;
     setDisplay(d);
 }
 

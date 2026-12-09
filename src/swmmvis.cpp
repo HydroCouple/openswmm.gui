@@ -4,6 +4,8 @@
 #include "core/displaynumber.h"
 #include "ui/dialogs/traceanalysisdialog.h"
 #include "output/tracecontroller.h"
+#include "output/particletracecontroller.h"
+#include "ui/dialogs/particletracedialog.h"
 /**
  * @file      swmmvis.cpp
  * @brief     SWMMVis is a QMainWindow MDI host that coordinates: - Multiple SWMMVisProjectWindow
@@ -5915,6 +5917,8 @@ void SWMMVis::initializeMenus()
     if (ui->actionTravelTimeDownstream)
         connect(ui->actionTravelTimeDownstream, &QAction::triggered, this,
                 [this]() { onTravelTime(/*upstream=*/false); });
+    if (ui->actionParticleTracer)
+        connect(ui->actionParticleTracer, &QAction::triggered, this, &SWMMVis::onParticleTracer);
 
     // Slice AU.4 — Generate Mesh tool launches MeshGenerationDialog.
     if (ui->actionGenerateMesh)
@@ -6818,8 +6822,6 @@ SWMMVisProjectWindow *SWMMVis::createProjectWindow(const QString &filePath, cons
     // The tab's icon says it holds a model.
     window->setWindowIcon(openswmmvis::ui::IconFactory::icon(QStringLiteral("ModelDocument")));
     ui->mdiAreaCentral->addSubWindow(window);
-    // A model tab has no close button: File > Close or the tab's right-click Close closes it.
-    openswmmvis::ui::removeSubWindowTabCloseButton(ui->mdiAreaCentral, window);
     return window;
 }
 
@@ -10487,6 +10489,50 @@ void SWMMVis::onTravelTime(bool upstream)
                            : nullptr;
         openswmmvis::trace::TraceAnalysisDialog::showFor(pw, upstream, true, {}, output);
     }
+}
+
+void SWMMVis::onParticleTracer()
+{
+    using openswmmvis::particles::ParticleTraceController;
+    auto *pw = activeProjectWindow();
+    if (!pw)
+        return;
+    if (!mRunningSimProgress.isEmpty()) {
+        onLogMessage(tr("Wait for the running simulation to finish before releasing particles "
+                        "into its results."),
+                     OpenSWMMVisLogMessage::Warning);
+        return;
+    }
+    auto *controller = ParticleTraceController::forProject(pw, false);
+    if (!controller) {
+        // First use in this project: the run reports through the same status-bar progress
+        // entry and message log as extension operations.
+        controller = ParticleTraceController::forProject(pw);
+        const QUuid progressId = QUuid::createUuid();
+        connect(controller, &ParticleTraceController::started, this,
+                [this, progressId](const QString &title) {
+                    mExtensionProgress.insert(progressId, {title, 0., tr("Starting")});
+                    applyProgressBarState();
+                });
+        connect(controller, &ParticleTraceController::progress, this,
+                [this, progressId](double fraction, const QString &stage) {
+                    const auto it = mExtensionProgress.find(progressId);
+                    if (it == mExtensionProgress.end())
+                        return;
+                    it->fraction = fraction;
+                    it->stage = stage;
+                    applyProgressBarState();
+                });
+        connect(controller, &ParticleTraceController::finished, this, [this, progressId] {
+            mExtensionProgress.remove(progressId);
+            applyProgressBarState();
+        });
+        connect(controller, &ParticleTraceController::message, this, &SWMMVis::onLogMessage);
+    }
+    auto *selected = mLayerTreePanel
+                         ? qobject_cast<SWMM2DResultsLayer *>(mLayerTreePanel->selectedLayer())
+                         : nullptr;
+    openswmmvis::particles::ParticleTraceDialog::showFor(pw, selected);
 }
 
 void SWMMVis::onUserFlags()

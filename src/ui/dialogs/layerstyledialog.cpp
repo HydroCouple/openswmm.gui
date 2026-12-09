@@ -475,6 +475,8 @@ const char *layerTypeLabel(int t)
         return "2D Mesh / TIN";
     case L::SWMM2DResultsLayer:
         return "2D Results";
+    case L::SWMMParticleTraceLayer:
+        return "Particle Trace";
     case L::SWMMDefaultLayer:
     default:
         return "Unknown";
@@ -530,6 +532,7 @@ LayerCapabilities layerCapabilities(OpenSWMMVisLayer *layer)
     case L::SWMMRasterLayer:
     case L::SWMM2DMeshLayer:
     case L::SWMM2DResultsLayer:
+    case L::SWMMParticleTraceLayer:
         caps |= LayerCapability::Symbology;
         break;
     default:

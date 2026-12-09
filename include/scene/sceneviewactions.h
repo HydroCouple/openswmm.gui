@@ -3,8 +3,10 @@
  * @brief     The 3D view's menu commands, kept in step with the active document (design spec
  *            section 9).
  * @details   View ▸ 3D View ▸ Perspective · Orthographic · Plan · Lock Plan View · North Up ·
- *            Toggle Perspective / Orthographic, View ▸ View Controls and View ▸ Map Renderer ▸
- *            2D Canvas · 3D Scene. The 3D View commands act on the active
+ *            Toggle Perspective / Orthographic · Sun and Lighting, View ▸ View Controls and
+ *            View ▸ Map Renderer ▸ 2D Canvas · 3D Scene. Sun and Lighting (also the Home
+ *            ribbon's Lighting face) opens the view controls' sun popover, which edits the
+ *            application's lighting preferences. The 3D View commands act on the active
  *            document's camera through its navigation controller, and are enabled only while that
  *            document shows the 3D scene. Their single-key shortcuts (P, O, N) work only while the
  *            keyboard focus is in the map: each project window's MapCanvas carries the actions
@@ -57,6 +59,7 @@ public:
     [[nodiscard]] QMenu *view3DMenu() const { return m_view3DMenu; }     ///< View ▸ 3D View.
     [[nodiscard]] QMenu *rendererMenu() const { return m_rendererMenu; } ///< View ▸ Map Renderer.
     [[nodiscard]] QAction *showViewControls() const { return m_showViewControls; }
+    [[nodiscard]] QAction *lighting() const { return m_lighting; } ///< Sun and Lighting.
 
     /*! \brief Re-reads the active window and the enable and check states. */
     void refresh();
@@ -81,6 +84,7 @@ private:
     QAction *m_northUp = nullptr;
     QAction *m_toggleProjection = nullptr;
     QAction *m_showViewControls = nullptr;
+    QAction *m_lighting = nullptr;
     QAction *m_renderer2D = nullptr;
     QAction *m_renderer3D = nullptr;
 };

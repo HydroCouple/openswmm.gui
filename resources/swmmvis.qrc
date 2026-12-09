@@ -144,6 +144,7 @@
         <file alias="Node">images/node.svg</file>
         <file alias="Rainfall">images/rainfall.svg</file>
         <file alias="Sun">images/sun.svg</file>
+        <file alias="Lighting">images/lighting.svg</file>
         <file alias="Thermometer">images/thermometer.svg</file>
         <file alias="Wind">images/wind.svg</file>
         <file alias="Divider">images/divider.svg</file>
@@ -167,6 +168,7 @@
         <file alias="TravelTimeUpstream">images/travel_time_upstream.svg</file>
         <file alias="FlowBalanceDownstream">images/trace_mass_downstream.svg</file>
         <file alias="FlowBalanceUpstream">images/trace_mass_upstream.svg</file>
+        <file alias="ParticleTracer">images/particle_tracer.svg</file>
         <file alias="Legend">images/legend.svg</file>
         <file alias="Evaporation">images/evaporation.svg</file>
         <file alias="splashscreen">images/swmm_collage.png</file>
@@ -222,6 +224,8 @@
         <file alias="FlowArrows">images/flow_arrows.svg</file>
         <file alias="FlowStreaks">images/flow_streaks.svg</file>
         <file alias="WaterSurface">images/water_surface.svg</file>
+        <file alias="SurchargeCone">images/surcharge_cone.svg</file>
+        <file alias="PipeFullness">images/pipe_fullness.svg</file>
         <file alias="VelocityMagnitude">images/velocity_magnitude.svg</file>
         <file alias="Infiltration">images/infiltration.svg</file>
         <file alias="GroundwaterTable">images/groundwater_table.svg</file>

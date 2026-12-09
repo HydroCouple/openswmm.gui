@@ -4,13 +4,16 @@
  * @details   A column, right-aligned 14 px from the map's right and bottom edges:
  *            - the compass, a 64 px round button whose needle shows north on screen; drag it to
  *              orbit, click it to face north;
- *            - under it, 8 px apart, the mode row (Perspective, Ortho, Plan, Lock, Terrain,
- *              Collapse) or, collapsed, one pill naming the mode.
+ *            - under it, 8 px apart, the mode row (Perspective, Ortho, Plan as glyphs, Lock,
+ *              Terrain, Collapse) or, collapsed, one pill naming the mode.
  *            Every control edits the one SceneCameraModel, through the SceneNavigationController for
  *            eased moves. Visible and Collapsed are application settings (`SWMMVis::ViewControls`)
  *            held by ViewControlsState, which every document's overlay and View ▸ View Controls
  *            share. The Terrain button opens the TerrainPopover once the document's terrain
  *            display is bound (setTerrainModel, P3); until then it is drawn and disabled (R8).
+ *            The Sun button (R38) right of it opens the SunPopover over the application's
+ *            lighting preferences; View ▸ 3D View ▸ Sun and Lighting and the Home ribbon's
+ *            Lighting face open the same popover through openSunPopover().
  * @author    Caleb Buahin <caleb.buahin@gmail.com>
  * @date      2026
  * @copyright Copyright (c) 2026 Caleb Buahin. All rights reserved.
@@ -37,6 +40,7 @@ class SceneNavigationController;
 namespace openswmmvis::ui
 {
 
+class SunPopover;
 class TerrainPopover;
 
 /*!
@@ -89,8 +93,8 @@ public:
     static constexpr int kRowPadding = 3;      ///< Row padding.
     static constexpr int kItemHeight = 26;     ///< Row items.
     static constexpr int kItemGap = 2;         ///< Between row items.
-    static constexpr int kSegmentPadding = 10; ///< Segment side padding.
-    static constexpr int kLockWidth = 28;      ///< Lock and Terrain buttons.
+    static constexpr int kSegmentWidth = 28;   ///< Perspective, Ortho and Plan glyph segments.
+    static constexpr int kLockWidth = 28;      ///< Lock, Terrain and Sun buttons.
     static constexpr int kCollapseWidth = 22;  ///< Collapse button.
     static constexpr int kSeparatorMargin = 2; ///< Each side of the separator.
     static constexpr int kPillHeight = 24;     ///< Collapsed pill.
@@ -107,6 +111,7 @@ public:
     [[nodiscard]] QAbstractButton *modeButton(Mode mode) const;
     [[nodiscard]] QAbstractButton *lockButton() const { return m_lock; }
     [[nodiscard]] QAbstractButton *terrainButton() const { return m_terrain; }
+    [[nodiscard]] QAbstractButton *sunButton() const { return m_sun; }
     [[nodiscard]] QAbstractButton *collapseButton() const { return m_collapse; }
     [[nodiscard]] QAbstractButton *expandPill() const { return m_pill; }
 
@@ -117,6 +122,13 @@ public:
     void setTerrainModel(scene::TerrainDisplayModel *model);
     /*! \brief The Terrain button's popover; null until setTerrainModel(). */
     [[nodiscard]] TerrainPopover *terrainPopover() const { return m_popover; }
+    /*! \brief The Sun button's popover (R38); null without a map. */
+    [[nodiscard]] SunPopover *sunPopover() const { return m_sunPopover; }
+    /*!
+     * \brief Opens the sun popover as the Sun button does (the menu and ribbon commands): the
+     *        button is checked, and the card sits above the row, or above the pill when collapsed.
+     */
+    void openSunPopover();
 
     /*! \brief The compass's card, in this widget (the map's coordinates). */
     [[nodiscard]] QRect compassRect() const;
@@ -146,7 +158,6 @@ private:
     void syncState();
     void applyCollapsed(bool collapsed, bool animate);
     [[nodiscard]] QList<QAbstractButton *> rowItems() const;
-    [[nodiscard]] int segmentWidth(const QString &text, bool current) const;
     [[nodiscard]] QSize rowSize() const;
     [[nodiscard]] QSize pillSize() const;
 
@@ -160,10 +171,12 @@ private:
     QAbstractButton *m_plan = nullptr;
     QAbstractButton *m_lock = nullptr;
     QAbstractButton *m_terrain = nullptr;
+    QAbstractButton *m_sun = nullptr;
     QAbstractButton *m_collapse = nullptr;
     QAbstractButton *m_pill = nullptr;
     QPointer<scene::TerrainDisplayModel> m_terrainModel;
     TerrainPopover *m_popover = nullptr; ///< A child of the map, above this overlay.
+    SunPopover *m_sunPopover = nullptr;  ///< R38: a child of the map, above this overlay.
     QVariantAnimation *m_animation = nullptr;
     double m_expanded = 1.0; ///< 1 expanded, 0 collapsed; between while animating.
     QSize m_fromSize;        ///< The card's size when the animation started.

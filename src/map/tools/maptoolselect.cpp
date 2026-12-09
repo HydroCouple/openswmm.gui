@@ -1212,6 +1212,57 @@ void OpenSWMMVisMapToolSelect::selectAtPoint(const QPoint &pixel, Qt::KeyboardMo
     double mapX, mapY;
     toMapCoords(pixel.x(), pixel.y(), mapX, mapY);
 
+    // Shift adds, Control subtracts, otherwise the click replaces the selection.
+    const auto apply = [&](SWMMModelLayer *sl, const QString &name, quint8 kind) {
+        QVector<SWMMModelLayer::SelectedElement> sel = sl->selectedElements();
+        if (mods & Qt::ShiftModifier) {
+            bool merged = false;
+            for (auto &e : sel)
+                if (e.name == name) {
+                    e.kinds |= kind;
+                    merged = true;
+                    break;
+                }
+            if (!merged)
+                sel.append({name, kind});
+        } else if (mods & Qt::ControlModifier) {
+            for (int i = sel.size() - 1; i >= 0; --i) {
+                if (sel[i].name != name)
+                    continue;
+                sel[i].kinds &= ~kind;
+                if (sel[i].kinds == 0)
+                    sel.remove(i);
+            }
+        } else {
+            sel = {{name, kind}};
+        }
+        sl->setSelectedElements(sel);
+        emit selectionChanged(sl);
+    };
+
+    // 3D globe viewer P4.8 (R29): a surface that knows what it drew under the pixel names the
+    // object. The map-distance search below lets a node within the tolerance take a click on the
+    // pipe beside it, which is right for the 2D map's flat glyphs and wrong for a buried pipe.
+    if (const std::optional<MapSurfacePick> picked = m_canvas->pickFeatureAt(pixel)) {
+        auto *sl = qobject_cast<SWMMModelLayer *>(picked->layer);
+        if (sl && sl->isVisible() && !picked->name.isEmpty()) {
+            // The results layer that colors the network (the topmost visible one of the model),
+            // as a results-layer hit reports it below.
+            const auto layers = m_canvas->layers();
+            for (auto it = layers.crbegin(); it != layers.crend(); ++it) {
+                auto *output = qobject_cast<SWMMResultsLayer *>(*it);
+                if (output && output->isVisible() && output->modelLayer() == sl) {
+                    emit resultsLayerPicked(output);
+                    break;
+                }
+            }
+            apply(sl, picked->name, kindBitForElementType(picked->elementType));
+            return;
+        }
+        // Owner 2026-12-08: a mesh cell is not this tool's (the mesh has its own selection
+        // tools); the search below decides, as on the 2D map.
+    }
+
     // Effective pixel tolerance = user preference floored at the
     // largest rendered marker's half-bound, plus a small 4 px halo.
     // This guarantees any click inside a visible glyph picks the
@@ -1272,30 +1323,7 @@ void OpenSWMMVisMapToolSelect::selectAtPoint(const QPoint &pixel, Qt::KeyboardMo
             if (output)
                 emit resultsLayerPicked(output);
 
-            QVector<SWMMModelLayer::SelectedElement> sel = sl->selectedElements();
-            if (mods & Qt::ShiftModifier) {
-                bool merged = false;
-                for (auto &e : sel)
-                    if (e.name == name) {
-                        e.kinds |= kind;
-                        merged = true;
-                        break;
-                    }
-                if (!merged)
-                    sel.append({name, kind});
-            } else if (mods & Qt::ControlModifier) {
-                for (int i = sel.size() - 1; i >= 0; --i) {
-                    if (sel[i].name != name)
-                        continue;
-                    sel[i].kinds &= ~kind;
-                    if (sel[i].kinds == 0)
-                        sel.remove(i);
-                }
-            } else {
-                sel = {{name, kind}};
-            }
-            sl->setSelectedElements(sel);
-            emit selectionChanged(sl);
+            apply(sl, name, kind);
             return; // one click selects one object across all layers
         }
 
@@ -1480,7 +1508,34 @@ void OpenSWMMVisMapToolSelect::showContextMenu(const QPoint &pixel)
     toMapCoords(pixel.x() + m_pixelTol, pixel.y() + m_pixelTol, mapX2, mapY2);
     const double tol = std::max(std::abs(mapX2 - mapX), std::abs(mapY2 - mapY));
 
-    const auto plotHit = openswmmvis::pickNetworkForPlot(m_canvas, mapX, mapY, tol);
+    auto plotHit = openswmmvis::pickNetworkForPlot(m_canvas, mapX, mapY, tol);
+    // 3D globe viewer (owner 2026-12-09), as selectAtPoint's R29: a surface that knows what it
+    // drew under the pixel names the object (the map search beside a buried pipe names the node
+    // within the tolerance), with the results layer that colors its model.
+    if (const std::optional<MapSurfacePick> picked = m_canvas->pickFeatureAt(pixel)) {
+        auto *drawnModel = qobject_cast<SWMMModelLayer *>(picked->layer);
+        if (drawnModel && !picked->name.isEmpty()) {
+            openswmmvis::NetworkPlotPick drawn;
+            drawn.object.valid = true;
+            drawn.object.name = picked->name;
+            drawn.object.cat =
+                picked->elementType == QLatin1String("Link") ? SWMMModelLayer::CatConduits
+                : picked->elementType == QLatin1String("Subcatchment")
+                    ? SWMMModelLayer::CatSubcatchments
+                : picked->elementType == QLatin1String("RainGage") ? SWMMModelLayer::CatRainGages
+                                                                   : SWMMModelLayer::CatJunctions;
+            drawn.model = drawnModel;
+            const auto layers = m_canvas->layers();
+            for (auto it = layers.crbegin(); it != layers.crend(); ++it) {
+                auto *output = qobject_cast<SWMMResultsLayer *>(*it);
+                if (output && output->isVisible() && output->modelLayer() == drawnModel) {
+                    drawn.results = output;
+                    break;
+                }
+            }
+            plotHit = drawn;
+        }
+    }
     const SWMMObjectRef ref = plotHit.ref();
     SWMMModelLayer *hitLayer = plotHit.model;
     auto *widget = m_canvas ? m_canvas->surfaceWidget() : nullptr;
@@ -1803,15 +1858,21 @@ void OpenSWMMVisMapToolSelect::showContextMenu(const QPoint &pixel)
         const QStringList targets =
             (sel.size() > 1 && sel.contains(ref.name)) ? sel : QStringList{ref.name};
 
+        // Owner 2026-12-09: a node's extent is a point and a link along an axis a line; neither
+        // is a valid (two-dimensional) extent, yet each is zoomed to (the point buffer below,
+        // the canvas's margin for a line).
         MapExtent combined;
+        bool any = false;
         for (const QString &name : targets) {
             const MapExtent obj =
                 m_canvas->extentInCanvasCRS(hitLayer, hitLayer->objectExtent(name));
-            if (!std::isfinite(obj.xMin()))
+            if (!std::isfinite(obj.xMin()) || !std::isfinite(obj.yMin()) ||
+                !std::isfinite(obj.xMax()) || !std::isfinite(obj.yMax()))
                 continue;
-            combined = combined.isValid() ? combined.united(obj) : obj;
+            combined = any ? combined.united(obj) : obj;
+            any = true;
         }
-        if (!combined.isValid())
+        if (!any)
             return;
 
         double x0 = combined.xMin(), y0 = combined.yMin();

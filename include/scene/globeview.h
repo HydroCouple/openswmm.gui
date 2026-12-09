@@ -38,21 +38,31 @@
 #include "scene/heightfield.h"
 #include "scene/terraindisplaymodel.h" // QPointer<TerrainDisplayModel> needs the complete type
 
+#include <QElapsedTimer>
 #include <QHash>
 #include <QList>
 #include <QPointer>
 #include <QStringList>
 #include <QWidget>
 
+#include <map>
 #include <memory>
 #include <optional>
 
 class MapCanvas;
 class OpenSWMMVisMapTool;
 class SWMMModelLayer;
+class SWMMResultsLayer;
+class SWMM2DMeshLayer;
+class SWMM2DResultsLayer;
 class QQuickWidget;
 class QTimer;
 class UnitSystem;
+
+namespace OpenSWMM::Render
+{
+struct FlowParticleFrame;
+} // namespace OpenSWMM::Render
 
 namespace openswmmvis::ui
 {
@@ -67,7 +77,21 @@ namespace openswmmvis::scene
 class GeoFrame;
 class GlobeSceneItem;
 class ModelMarker;
+struct MeshArrowsSnapshot;
+struct MeshStreaksSnapshot;
+struct MeshColorsSnapshot;
+struct MeshSelectionSnapshot;
+struct MeshSnapshot;
+struct MeshVerticesSnapshot;
+struct MeshViewSampling;
 struct NetworkSnapshot;
+struct ResultColorsSnapshot;
+struct SurchargeSnapshot;
+struct ExtrusionSnapshot;
+struct ExtrusionValuesSnapshot;
+struct PipeFullnessSnapshot;
+struct WaterLevelsSnapshot;
+struct WaterSnapshot;
 class SceneCameraModel;
 class SceneNavigationController;
 class SceneOverlayWidget;
@@ -98,6 +122,65 @@ public:
     [[nodiscard]] BasemapTileSource *imagery() const { return m_imagery; }
     /*! \brief The scene item. */
     [[nodiscard]] GlobeSceneItem *sceneItem() const { return m_item; }
+    /*! \brief The network on the globe (P4a); null while hidden or without a model. */
+    [[nodiscard]] std::shared_ptr<const NetworkSnapshot> network() const
+    {
+        return m_networkSnapshot;
+    }
+    /*! \brief P5.3: the 2D mesh on the globe; null without a shown 2D results layer. */
+    [[nodiscard]] std::shared_ptr<const MeshSnapshot> mesh() const { return m_meshSnapshot; }
+    /*! \brief P5.3: the mesh's cell colors at the layer's current time; null without a mesh. */
+    [[nodiscard]] std::shared_ptr<const MeshColorsSnapshot> meshColors() const
+    {
+        return m_meshColors;
+    }
+    /*! \brief P5.3: which of the mesh's cells are highlighted; null without a mesh. */
+    [[nodiscard]] std::shared_ptr<const MeshSelectionSnapshot> meshSelection() const
+    {
+        return m_meshSelection;
+    }
+    /*! \brief P5.8a: the vertex markers the visible vertex rows draw in view; null for none. */
+    [[nodiscard]] std::shared_ptr<const MeshVerticesSnapshot> meshVertices() const
+    {
+        return m_meshVertices;
+    }
+    /*! \brief P5.8b: the vector rows' arrows in view, on the water; null for none. */
+    [[nodiscard]] std::shared_ptr<const MeshArrowsSnapshot> meshArrows() const
+    {
+        return m_meshArrows;
+    }
+    /*! \brief P5.8c: the flow streaks drawn, or null. */
+    [[nodiscard]] std::shared_ptr<const MeshStreaksSnapshot> meshStreaks() const
+    {
+        return m_meshStreaks;
+    }
+    /*! \brief P5.7d: the water over the 2D results' cells; null without its row shown. */
+    [[nodiscard]] std::shared_ptr<const WaterSnapshot> water() const { return m_waterSnapshot; }
+    /*! \brief P5.7d: the water's levels at the layer's current time; null without water. */
+    [[nodiscard]] std::shared_ptr<const WaterLevelsSnapshot> waterLevels() const
+    {
+        return m_waterLevels;
+    }
+    /*! \brief The network's result colors (P4.6a); null without a shown results layer. */
+    [[nodiscard]] std::shared_ptr<const ResultColorsSnapshot> resultColors() const
+    {
+        return m_resultColors;
+    }
+    /*! \brief R40: the cones on the surcharged nodes; null without a shown results layer. */
+    [[nodiscard]] std::shared_ptr<const SurchargeSnapshot> surcharge() const { return m_surcharge; }
+    /*! \brief Pipe fullness (owner 2026-12-09): null without a shown results layer, its
+     *         "Pipe fullness (3D)" row or the network at its inverts. */
+    [[nodiscard]] std::shared_ptr<const PipeFullnessSnapshot> fullness() const
+    {
+        return m_fullness;
+    }
+    /*! \brief The subcatchments' prisms (owner 2026-12-09); null with the extrusion off. */
+    [[nodiscard]] std::shared_ptr<const ExtrusionSnapshot> extrusion() const { return m_extrusion; }
+    /*! \brief The prisms' heights and colors at the current step; null without prisms. */
+    [[nodiscard]] std::shared_ptr<const ExtrusionValuesSnapshot> extrusionValues() const
+    {
+        return m_extrusionValues;
+    }
     /*! \brief The world frame. */
     [[nodiscard]] const GeoFrame *frame() const { return m_frame.get(); }
     /*! \brief The overlay that paints the active tool and the model marker. */
@@ -169,6 +252,27 @@ public:
     [[nodiscard]] QWidget *surfaceWidget() const override;
     [[nodiscard]] MapSurfaceNotifier *notifier() const override { return m_notifier; }
     void toMapCoords(int px, int py, double &mapX, double &mapY) const override;
+    /*!
+     * \brief P4.8 (R29): with the network at its elevations, the node, link or gage drawn under the
+     *        pixel (pickNetwork); nothing on the surface, where the picture is the 2D map's.
+     *        P5.4 (R8): the 2D results layer's cell whose bed the ray meets ("Cell", the index),
+     *        unless the network draws a feature under the pixel (owner 2026-12-09: buried or not,
+     *        it wins), or a glyph drawn on the surface lies under the pixel (then nothing: the 2D
+     *        tools' search decides, as on the surface).
+     */
+    [[nodiscard]] std::optional<MapSurfacePick> pickFeatureAt(const QPoint &pixel) const override;
+    /*!
+     * \brief Where the surface point at a canvas point shows, in logical pixels: nothing outside
+     *        the view, behind the eye, beyond the horizon or behind the terrain (P4.3 labels).
+     */
+    [[nodiscard]] std::optional<QPointF> visiblePixel(double mapX, double mapY) const;
+    /*! \brief The map scale denominator at the target: the canvas's, at the 3D view's pixels. */
+    [[nodiscard]] double scaleDenominator() const;
+    /*! \brief The document's model layer, or null. */
+    [[nodiscard]] OpenSWMMVisLayer *modelLayer() const;
+    /*! \brief The topmost visible results layer of the model, which colors the network (R11) and
+     *        labels it (C5: the overlay reads it). */
+    [[nodiscard]] SWMMResultsLayer *resultsLayer() const;
     void toPixelCoords(double mapX, double mapY, int &px, int &py) const override;
     [[nodiscard]] const QList<OpenSWMMVisLayer *> &layers() const override;
     [[nodiscard]] MapUndoStack *undoStack() const override;
@@ -215,6 +319,9 @@ private slots:
     void scheduleImagerySync();
     /*! \brief P3.5: a draped layer (the sender) changed its style, source or geometry. */
     void onDrapedLayerChanged();
+    /*! \brief C4: the results layer stepped, showed, hid or changed opacity: the model's drape
+     *         takes (or drops) its Subcatchments row's colors; nothing when no row ever colored it. */
+    void invalidateModelDrape();
 
 private:
     void rebuildFrame();
@@ -228,16 +335,64 @@ private:
     void syncTerrain();
     /*! \brief Hands the item the model's exaggeration and base height (P3). */
     void syncRelief();
+    /*! \brief P4.9 (R30): hands the item the sun from the preferences. */
+    void syncLighting();
     void watchLayer(OpenSWMMVisLayer *layer);
+    /*! \brief P5.3: the 2D mesh's geometry, layer or frame changed: rebuilt at the next turn. */
+    void invalidateMesh();
+    /*! \brief P5.3: the 2D results stepped or restyled: the cell colors are rebuilt. */
+    void invalidateMeshColors();
+    /*! \brief P5.3: the 2D results' highlighted cells changed: the selection flags are rebuilt. */
+    void invalidateMeshSelection();
+    /*! \brief P5.3: hands the item the mesh, color and selection snapshots of mesh2DLayer(). */
+    void rebuildMesh();
+    /*!
+     * \brief P5.7d: hands the item \p results' water while its row is shown over the mesh the
+     *        results draw (null: none): the surface follows the mesh's builds, a step rebuilds
+     *        the levels only, a style edit the look.
+     */
+    void publishWater(SWMM2DResultsLayer *results);
+    /*!
+     * \brief P5.8c: one tick of the flow streaks: while the results drawing the mesh show
+     *        streaks (the velocity row's, every other vector row's with them on), runs their
+     *        particles the time since the last tick (when they move) and rebuilds the trails over
+     *        the view's footprint; otherwise stops the streak timer and draws none.
+     */
+    void stepStreaks();
+    /*! \brief P5.7d: the water's clock runs while the view is shown and the row animates. */
+    void updateWaterClock();
+    /*! \brief P5.7d: hands the item the water's time now. */
+    void advanceWaterClock();
+    /*!
+     * \brief P5.7e (option B): with \p over, the item draws no cells and the terrain loses its
+     *        mask, so the DEM and its imagery show under the water; else the cells' colors.
+     */
+    void setWaterOverTerrain(bool over);
+    /*! \brief P5.3: the topmost visible 2D results layer, whose mesh the scene draws. */
+    [[nodiscard]] SWMM2DResultsLayer *mesh2DLayer() const;
+    /*! \brief P5.5 (R2): the topmost shown 2D mesh layer: drawn alone without results, its cell
+     *         rows under them. */
+    [[nodiscard]] SWMM2DMeshLayer *meshLayer2D() const;
+    /*! \brief P5.5: meters per elevation unit of \p mesh: 1 for a mesh declared SI or a metric
+     *         FLOW_UNITS, else 0.3048 (the network's rule). */
+    [[nodiscard]] double meshMetersPerUnit(const SWMM2DMeshLayer &mesh) const;
+    /*! \brief P5.8: what the view sees of the mesh: extent() (scene y down) and the scale. */
+    [[nodiscard]] MeshViewSampling meshSampling() const;
     /*! \brief The model's geometry or style changed: the network is rebuilt at the next turn. */
     void invalidateNetwork();
     /*! \brief A terrain tile landed: the network is rebuilt only when the heights under the model
      *        changed (TerrainTileSource::modelRevision), not for every tile a turn brings in. */
     void onTerrainTileReady();
-    /*! \brief Hands the item the network and selection snapshots (P4a); nothing while hidden. */
+    /*! \brief Hands the item the network and selection snapshots (P4a), and the result colors when
+     *        they changed (P4.6a); nothing while hidden. */
     void rebuildNetwork();
+    /*! \brief A results layer repainted, showed, hid or changed opacity: recolor next turn. */
+    void invalidateResultColors();
     void attachTool(OpenSWMMVisMapTool *tool);
     void detachTools();
+    /*! \brief A tool that places or moves geometry offers the plan lock while the view shows, or
+     *        takes it at once with the Lock Plan View While Editing preference (P4 sub-plan R8). */
+    void offerPlanLock(OpenSWMMVisMapTool *tool);
     void updateCursor();
     void updateMarker();
     void restack();
@@ -245,7 +400,6 @@ private:
     void followCanvas();
     bool navigate(QEvent *event);
     [[nodiscard]] OpenSWMMVisMapTool *attachedTool() const;
-    [[nodiscard]] OpenSWMMVisLayer *modelLayer() const;
     [[nodiscard]] MapExtent modelExtent() const;
     [[nodiscard]] double rangeToFit(const MapExtent &extent) const;
 
@@ -267,7 +421,51 @@ private:
     bool m_networkDirty = true;       ///< The network snapshot is stale (the selection may not be).
     quint64 m_networkTerrainRevision =
         0; ///< The terrain's modelRevision() the snapshot was built on.
+    bool m_networkResultsOnly = false; ///< R34: built for the results over the hidden model.
     std::shared_ptr<const NetworkSnapshot> m_networkSnapshot;
+    std::shared_ptr<const ResultColorsSnapshot> m_resultColors;
+    std::shared_ptr<const SurchargeSnapshot> m_surcharge;   ///< R40, built with the result colors.
+    std::shared_ptr<const PipeFullnessSnapshot> m_fullness; ///< Built with the result colors.
+    std::shared_ptr<const ExtrusionSnapshot> m_extrusion;   ///< Built with the network.
+    std::shared_ptr<const ExtrusionValuesSnapshot> m_extrusionValues; ///< Every rebuildNetwork().
+    // P5.3: the 2D mesh, its colors and its selection, rebuilt by rebuildMesh().
+    QTimer *m_meshTimer = nullptr;   ///< Coalesces mesh, color and selection changes to one build.
+    QTimer *m_streakTimer = nullptr; ///< P5.8c: 2D's 16 ms streak clock, while shown.
+    std::optional<QPointF> m_rightClickAt; ///< Owner 2026-12-09: a right press not yet a drag.
+    QElapsedTimer m_streakClock;           ///< P5.8c: since the last streak tick.
+    /*! P5.8c (owner 2026-12-09): each animated row's last particle frame (null key: the
+     *  velocity row's), drawn while a step's particles are still being made. */
+    std::map<const QObject *, std::shared_ptr<const OpenSWMM::Render::FlowParticleFrame>>
+        m_streakFrames;
+    /// The terrain's drapeRevision() m_meshSnapshot was built on: the mesh sits on the terrain.
+    quint64 m_meshTerrainRevision = 0;
+    QTimer *m_drapeTimer = nullptr; ///< Re-places the mesh once a burst of tiles under it lands.
+    bool m_meshDirty = true;
+    bool m_meshColorsDirty = true;
+    bool m_meshSelectionDirty = true;
+    /// P5.8: the vertex markers and the arrows; also set when the camera settles (the footprint
+    /// and the scale may have moved).
+    bool m_meshOverlaysDirty = true;
+    std::shared_ptr<const MeshSnapshot> m_meshSnapshot;
+    QPointer<QObject> m_meshSource; ///< The layer m_meshSnapshot was built from (P5.5).
+    std::shared_ptr<const MeshColorsSnapshot> m_meshColors;
+    std::shared_ptr<const MeshSelectionSnapshot> m_meshSelection;
+    std::shared_ptr<const MeshVerticesSnapshot> m_meshVertices; ///< P5.8a.
+    std::shared_ptr<const MeshArrowsSnapshot> m_meshArrows;     ///< P5.8b.
+    std::shared_ptr<const MeshStreaksSnapshot> m_meshStreaks;   ///< P5.8c.
+    std::optional<BasemapTileSource::Layer> m_meshMask; ///< The terrain mask of m_meshSnapshot.
+    // P5.7d: the water over the 2D results, published by publishWater().
+    std::shared_ptr<const WaterSnapshot> m_waterSnapshot;
+    std::shared_ptr<const WaterLevelsSnapshot> m_waterLevels;
+    quint64 m_waterMeshRevision = 0; ///< The mesh snapshot's revision m_waterSnapshot follows.
+    double m_waterDryDepth = 0.0;    ///< The layer's dry depth m_waterLevels was built with.
+    bool m_waterAnimate = false;     ///< The row's animate, while the water is published.
+    QTimer *m_waterTimer = nullptr;  ///< 30 Hz while the water's clock runs.
+    QElapsedTimer m_waterClock;      ///< Since the clock last started.
+    double m_waterTimeBase = 0.0;    ///< The water's time when m_waterClock started.
+    double m_waterTime = 0.0;        ///< Seconds on the ripples' clock.
+    bool m_waterOverTerrain = false; ///< P5.7e: the water is drawn over the terrain, no cells.
+    bool m_resultColorsDirty = true;
     ui::ViewReadout *m_readout = nullptr;
     ui::PlanLockChip *m_lockChip = nullptr;
     ui::ViewControlsOverlay *m_viewControls = nullptr;
@@ -278,6 +476,7 @@ private:
     struct Drape {
         quint64 revision = 0;                          ///< Handed out when built.
         std::optional<BasemapTileSource::Layer> layer; ///< Empty: nothing to draw.
+        bool resultColors = false;                     ///< C4: a results row colored it.
     };
     QHash<const OpenSWMMVisLayer *, Drape> m_drapes; ///< P3.5: the draped layers' snapshots.
     quint64 m_drapeClock = 0;                        ///< Drape revisions handed out.

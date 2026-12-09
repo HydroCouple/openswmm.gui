@@ -156,6 +156,12 @@ public:
     [[nodiscard]] QSlider *opacitySlider() const { return m_opacitySlider; }
     [[nodiscard]] QAction *hillshadeAction() const { return m_hillshadeAction; }
     [[nodiscard]] QAction *elevationTintAction() const { return m_tintAction; }
+    /*! \brief P4.7 (R23): the bundled world under the 3D imagery. */
+    [[nodiscard]] QAction *worldBasemapAction() const { return m_worldAction; }
+    /*! \brief R23: picks the 3D surface's color (shown without the world). */
+    [[nodiscard]] QAction *surfaceColorAction() const { return m_surfaceAction; }
+    /*! \brief P4.7 (R17): where a terrain puts the network (On surface, At inverts, see-through). */
+    [[nodiscard]] QComboBox *networkPlacementCombo() const { return m_networkCombo; }
 
 signals:
     /*! Emitted when the selected terrain raster changes.  \p layer is nullptr
@@ -247,6 +253,7 @@ private:
 
     QComboBox *m_terrainCombo = nullptr;
     QComboBox *m_verticalUnitCombo = nullptr;
+    QComboBox *m_networkCombo = nullptr;
     QLabel *m_conversionLabel = nullptr;    // "m → ft" unit arrow
     QDoubleSpinBox *m_factorSpin = nullptr; // user-editable conversion factor
     QDoubleSpinBox *m_nodeOffsetSpin = nullptr;
@@ -260,6 +267,8 @@ private:
     QLabel *m_opacityValue = nullptr;
     QAction *m_hillshadeAction = nullptr;
     QAction *m_tintAction = nullptr;
+    QAction *m_worldAction = nullptr;
+    QAction *m_surfaceAction = nullptr;
     QPointer<openswmmvis::scene::TerrainDisplayModel> m_displayModel; // the project window's
     bool m_syncingDisplay = false;    // syncDisplayFromModel() is writing the controls
     QPointer<MapCanvas> m_canvas;     // canvas dies with its project window; we outlive it

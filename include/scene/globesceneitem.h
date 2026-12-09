@@ -15,6 +15,7 @@
 #define OPENSWMMVIS_SCENE_GLOBESCENEITEM_H
 
 #include "scene/globerenderer.h"
+#include "scene/meshsnapshot.h" // WaterLook, held by value (P5.7d)
 #include "scene/terraindisplaymodel.h"
 
 #include <QPointer>
@@ -33,8 +34,16 @@ class SceneCameraModel;
  * \class GlobeSceneItem
  * \brief Hosts GlobeRenderer in the scene graph; redraws when the camera or imagery changes.
  */
+struct MeshColorsSnapshot;
+struct MeshSelectionSnapshot;
+struct MeshSnapshot;
 struct NetworkSnapshot;
+struct ResultColorsSnapshot;
 struct SelectionSnapshot;
+struct SurchargeSnapshot;
+struct ExtrusionSnapshot;
+struct ExtrusionValuesSnapshot;
+struct PipeFullnessSnapshot;
 
 class GlobeSceneItem : public QQuickRhiItem
 {
@@ -52,6 +61,25 @@ public:
     void setHeightSource(TerrainTileSource *source);
     /*! \brief The terrain display (P3): exaggeration about the base height (R6), shading, opacity. */
     void setDisplay(const TerrainDisplayModel::Display &display, double baseHeight);
+    /*! \brief What the renderer gets: R23's surface color is resolved (never invalid). */
+    [[nodiscard]] const TerrainDisplayModel::Display &display() const { return m_display; }
+    /*!
+     * \struct Lighting
+     * \brief P4.9 (R30): the sun, from the preferences (GlobeRenderer::FrameInput's terms).
+     */
+    struct Lighting {
+        double sunAzimuth = 315.0;
+        double sunAltitude = 45.0;
+        double shadingStrength = 0.65;
+        double brightness = 1.0; ///< R38: FrameInput::sunBrightness.
+        bool operator==(const Lighting &o) const
+        {
+            return sunAzimuth == o.sunAzimuth && sunAltitude == o.sunAltitude &&
+                   shadingStrength == o.shadingStrength && brightness == o.brightness;
+        }
+    };
+    void setLighting(const Lighting &lighting);
+    [[nodiscard]] const Lighting &lighting() const { return m_lighting; }
     /*! \brief Flat frame grid spacing in canvas units; 0 draws none. */
     void setGridStep(double step);
     /*!
@@ -61,9 +89,81 @@ public:
     void setNetwork(std::shared_ptr<const NetworkSnapshot> network);
     /*! \brief Which of the network's features are selected, in the snapshot's feature order. */
     void setSelection(std::shared_ptr<const SelectionSnapshot> selection);
+    /*! \brief The results' colors of the network's features (P4.6a); null keeps their own. */
+    void setResultColors(std::shared_ptr<const ResultColorsSnapshot> colors);
+    /*! \brief R40: the cones on the surcharged nodes; null draws none. */
+    void setSurcharge(std::shared_ptr<const SurchargeSnapshot> surcharge);
+    /*! \brief Pipe fullness (owner 2026-12-09): the water in the tubes, their see-through walls
+     *         and the grade line over the crowns; null draws none. */
+    void setFullness(std::shared_ptr<const PipeFullnessSnapshot> fullness);
+    /*! \brief The subcatchments' prisms (owner 2026-12-09), or null for none. */
+    void setExtrusion(std::shared_ptr<const ExtrusionSnapshot> extrusion);
+    /*! \brief The prisms' heights and colors at the current step; null draws no prism. */
+    void setExtrusionValues(std::shared_ptr<const ExtrusionValuesSnapshot> values);
+    /*! \brief P5.3: the 2D mesh to draw, or null for none; handed to the mesh pass in synchronize(). */
+    void setMesh(std::shared_ptr<const MeshSnapshot> mesh);
+    /*! \brief P5.3: the mesh's cell colors at the current step; null draws no cell. */
+    void setMeshColors(std::shared_ptr<const MeshColorsSnapshot> colors);
+    /*! \brief P5.3: which of the mesh's cells are highlighted; null for none. */
+    void setMeshSelection(std::shared_ptr<const MeshSelectionSnapshot> selection);
+    /*! \brief P5.7d: the water surface over the mesh, or null for none (the water pass's). */
+    void setWater(std::shared_ptr<const WaterSnapshot> water);
+    /*! \brief P5.7d: the water's levels at the current step; null draws no water. */
+    void setWaterLevels(std::shared_ptr<const WaterLevelsSnapshot> levels);
+    /*! \brief P5.7d: how the water looks (the row's style and opacity). */
+    void setWaterLook(const WaterLook &look);
+    /*! \brief P5.7d: seconds on the ripples' clock. */
+    void setWaterTime(double seconds);
+    /*! \brief P5.8a: the mesh vertex markers (the overlay pass's), or null for none. */
+    void setMeshVertices(std::shared_ptr<const MeshVerticesSnapshot> vertices);
+    [[nodiscard]] std::shared_ptr<const MeshVerticesSnapshot> meshVertices() const
+    {
+        return m_meshVertices;
+    }
+    /*! \brief P5.8b: the velocity arrows (the overlay pass's), or null for none. */
+    void setMeshArrows(std::shared_ptr<const MeshArrowsSnapshot> arrows);
+    [[nodiscard]] std::shared_ptr<const MeshArrowsSnapshot> meshArrows() const
+    {
+        return m_meshArrows;
+    }
+    /*! \brief P5.8c: the flow streaks (the overlay pass's), or null for none. */
+    void setMeshStreaks(std::shared_ptr<const MeshStreaksSnapshot> streaks);
+    [[nodiscard]] std::shared_ptr<const MeshStreaksSnapshot> meshStreaks() const
+    {
+        return m_meshStreaks;
+    }
+    /*! \brief The cell colors the mesh pass draws (P5.7e: none while the water is drawn over
+     *         the terrain). */
+    [[nodiscard]] std::shared_ptr<const MeshColorsSnapshot> meshColors() const
+    {
+        return m_meshColors;
+    }
+    [[nodiscard]] std::shared_ptr<const WaterSnapshot> water() const { return m_water; }
+    /*! \brief R40: what setSurcharge() last gave. */
+    [[nodiscard]] std::shared_ptr<const SurchargeSnapshot> surcharge() const { return m_surcharge; }
+    /*! \brief What setFullness() last gave. */
+    [[nodiscard]] std::shared_ptr<const PipeFullnessSnapshot> fullness() const
+    {
+        return m_fullness;
+    }
+    /*! \brief What setExtrusion() last gave. */
+    [[nodiscard]] std::shared_ptr<const ExtrusionSnapshot> extrusion() const { return m_extrusion; }
+    /*! \brief What setExtrusionValues() last gave. */
+    [[nodiscard]] std::shared_ptr<const ExtrusionValuesSnapshot> extrusionValues() const
+    {
+        return m_extrusionValues;
+    }
+    [[nodiscard]] std::shared_ptr<const WaterLevelsSnapshot> waterLevels() const
+    {
+        return m_waterLevels;
+    }
+    [[nodiscard]] const WaterLook &waterLook() const { return m_waterLook; }
+    [[nodiscard]] double waterTime() const { return m_waterTime; }
 
     /*! \brief What the last rendered frame did. */
     [[nodiscard]] GlobeRenderer::Stats lastStats() const { return m_stats; }
+    /*! \brief The network selection handed to the renderer (R34: none with the model hidden). */
+    [[nodiscard]] std::shared_ptr<const SelectionSnapshot> selection() const { return m_selection; }
     /*! \brief Frames rendered so far. */
     [[nodiscard]] quint64 framesRendered() const { return m_frames; }
 
@@ -84,10 +184,26 @@ private:
     QMetaObject::Connection m_sourceConnection;
     QMetaObject::Connection m_heightConnection;
     TerrainDisplayModel::Display m_display;
+    Lighting m_lighting;
     double m_baseHeight = 0.0;
     double m_gridStep = 0.0;
     std::shared_ptr<const NetworkSnapshot> m_network;
     std::shared_ptr<const SelectionSnapshot> m_selection;
+    std::shared_ptr<const ResultColorsSnapshot> m_resultColors;
+    std::shared_ptr<const SurchargeSnapshot> m_surcharge; ///< R40
+    std::shared_ptr<const PipeFullnessSnapshot> m_fullness;
+    std::shared_ptr<const ExtrusionSnapshot> m_extrusion;
+    std::shared_ptr<const ExtrusionValuesSnapshot> m_extrusionValues;
+    std::shared_ptr<const MeshSnapshot> m_mesh;
+    std::shared_ptr<const MeshColorsSnapshot> m_meshColors;
+    std::shared_ptr<const MeshSelectionSnapshot> m_meshSelection;
+    std::shared_ptr<const WaterSnapshot> m_water;
+    std::shared_ptr<const WaterLevelsSnapshot> m_waterLevels;
+    WaterLook m_waterLook;
+    double m_waterTime = 0.0;
+    std::shared_ptr<const MeshVerticesSnapshot> m_meshVertices; ///< P5.8a.
+    std::shared_ptr<const MeshArrowsSnapshot> m_meshArrows;     ///< P5.8b.
+    std::shared_ptr<const MeshStreaksSnapshot> m_meshStreaks;   ///< P5.8c.
     GlobeRenderer::Stats m_stats;
     quint64 m_frames = 0;
 };

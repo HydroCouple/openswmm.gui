@@ -125,6 +125,7 @@ private slots:
     void bundledTilesNeedNoNetwork();
     void aDrawnLayerNeedsNoNetwork();
     void aDrawnLayersRevisionDropsTheImages();
+    void theWorldCanBeSwitchedOff();
 };
 
 void TestBasemapTileSource::newestFrameDecidesTheQueue()
@@ -272,6 +273,36 @@ void TestBasemapTileSource::aDrawnLayersRevisionDropsTheImages()
     std::shared_ptr<const TileImage> image;
     QTRY_VERIFY_WITH_TIMEOUT((image = source.tileImage(TileId{10, 0, 5}, false)) != nullptr, 10000);
     QVERIFY(image->levels[0].pixelColor(128, 128).blue() > 200);
+}
+
+void TestBasemapTileSource::theWorldCanBeSwitchedOff()
+{
+    // R23 (owner, 2026-12-08): without the world basemap a tile with no layers is composed empty
+    // (the surface color shows through); switching it on drops the images and composes the land.
+    BasemapTileSource source;
+    QVERIFY(source.worldBasemap());
+    source.setWorldBasemap(false);
+    QVERIFY(!source.worldBasemap());
+    const TileId tile{2, 1, 1}; // the Atlantic between the Americas and Africa
+    const auto opaquePixels = [](const QImage &image) {
+        int n = 0;
+        for (int y = 0; y < image.height(); y += 4)
+            for (int x = 0; x < image.width(); x += 4)
+                n += qAlpha(image.pixel(x, y)) > 0 ? 1 : 0;
+        return n;
+    };
+    frame(source, {tile});
+    std::shared_ptr<const TileImage> image;
+    QTRY_VERIFY_WITH_TIMEOUT((image = source.tileImage(tile, false)) != nullptr, 10000);
+    QCOMPARE(opaquePixels(image->levels[0]), 0);
+
+    const quint64 before = source.revision();
+    source.setWorldBasemap(true);
+    QVERIFY(source.revision() != before);
+    QVERIFY(source.tileImage(tile, false) == nullptr);
+    frame(source, {tile});
+    QTRY_VERIFY_WITH_TIMEOUT((image = source.tileImage(tile, false)) != nullptr, 10000);
+    QVERIFY(opaquePixels(image->levels[0]) > 100);
 }
 
 QTEST_MAIN(TestBasemapTileSource)

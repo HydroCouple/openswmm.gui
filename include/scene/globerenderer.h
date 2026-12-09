@@ -59,9 +59,15 @@ namespace openswmmvis::scene
  */
 struct TileImage {
     std::vector<QImage> levels; ///< Format_RGBA8888_Premultiplied, level 0 = 256 x 256.
+    /*!
+     * \brief P5.3 (R1): the terrain mask, Format_Grayscale8 at 256 x 256, white where the tile
+     *        lies under a 2D mesh and the terrain is not drawn; null where nothing is masked.
+     */
+    QImage mask;
 
-    /*! \brief The mip chain of \p image, scaled to 256 x 256 first. */
-    static std::shared_ptr<const TileImage> fromImage(const QImage &image);
+    /*! \brief The mip chain of \p image, scaled to 256 x 256 first; \p mask scaled the same. */
+    static std::shared_ptr<const TileImage> fromImage(const QImage &image,
+                                                      const QImage &mask = QImage());
 };
 
 /*!
@@ -180,6 +186,20 @@ public:
         bool hillshade = true;      ///< P3: light the relief (sun at 315 degrees, 45 degrees up).
         bool elevationTint = false; ///< P3: the hypsometric tint under the imagery's alpha.
         double opacity = 1.0;       ///< P3: the surface over the sky, 0-1 (R7).
+        /// P4.7 (R23): the world's look under the imagery (the globe's ocean shading, the flat
+        /// frame's ground); false: surfaceColor. The app passes its document's setting (off by
+        /// default); the renderer's own default keeps the world.
+        bool worldBasemap = true;
+        QColor surfaceColor = Qt::white; ///< R23: opaque; shown without the world.
+        /// P4.9 (R30): the sun that lights the relief and the network's solids: degrees
+        /// clockwise from north, degrees above the horizon, and the Lambert share of the shading
+        /// (the rest is ambient; 0 is flat).
+        double sunAzimuth = 315.0;
+        double sunAltitude = 45.0;
+        double shadingStrength = 0.65;
+        /// R38: a factor on what the sun lights (the relief and the mesh while the hillshade is
+        /// on, the network's solids always); 1 as R30 drew it.
+        double sunBrightness = 1.0;
     };
 
     /*!
@@ -252,6 +272,15 @@ private:
                            const TileId &heightTile, const HeightTile *heights,
                            const FrameInput &input);
     void writeFrameUniforms(QRhiResourceUpdateBatch *updates, const FrameInput &input, QRhi *rhi);
+
+public:
+    /*!
+     * \brief R30: the unit direction to the sun in a local east-north-up frame, from
+     *        FrameInput::sunAzimuth (clockwise from north) and sunAltitude.
+     */
+    [[nodiscard]] static Vec3d sunDirection(const FrameInput &input);
+
+private:
     void writeSkyUniforms(QRhiResourceUpdateBatch *updates, const FrameInput &input, QRhi *rhi);
 
     TileImageProvider *m_provider = nullptr;
@@ -269,6 +298,8 @@ private:
     std::unique_ptr<QRhiSampler> m_sampler;
     std::unique_ptr<QRhiTexture> m_heights; ///< P3: RGBA32F array, kHeightSlots x 65 x 65.
     std::unique_ptr<QRhiSampler> m_heightSampler;
+    std::unique_ptr<QRhiTexture> m_masks; ///< P5.3: R8 array parallel to m_imagery's slots.
+    std::unique_ptr<QRhiSampler> m_maskSampler;
     std::unique_ptr<QRhiShaderResourceBindings> m_tileBindings;
     std::unique_ptr<QRhiShaderResourceBindings> m_skyBindings;
     std::unique_ptr<QRhiGraphicsPipeline> m_tilePipeline;

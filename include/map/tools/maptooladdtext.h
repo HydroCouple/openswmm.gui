@@ -41,6 +41,8 @@ public:
      * @return Crosshair independent of hover/gesture state; no direct widget cursor change.
      */
     [[nodiscard]] QCursor cursor() const override;
+    /*! \brief Places or moves geometry: the 3D view offers the plan lock (P4 sub-plan R8). */
+    [[nodiscard]] bool editsGeometry() const override { return true; }
 
     /**
      * @param[in] layer Optional new annotation target guarded by QPointer.

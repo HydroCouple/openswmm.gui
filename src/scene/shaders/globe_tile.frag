@@ -34,9 +34,14 @@ layout(std140, binding = 1) uniform Frame {
     vec4 grid;
     vec4 ground;
     vec4 relief;
+    vec4 light;    // R30: the sun in the east-north-up frame (xyz), Lambert share of the shading
+    vec4 exposure; // R38: the sun's brightness on what it lights (globe_tile.vert); owner
+                   // 2026-12-09: the drape margin (m), its share of the distance, the
+                   // orthographic depth per meter (0: perspective)
 } frame;
 
 layout(binding = 2) uniform sampler2DArray imagery;
+layout(binding = 4) uniform sampler2DArray masks; // P5.3: the terrain mask under a 2D mesh
 
 const vec3 OCEAN_0 = vec3(0x17, 0x45, 0x6e) / 255.0;
 const vec3 OCEAN_1 = vec3(0x0e, 0x2c, 0x4a) / 255.0;
@@ -56,10 +61,27 @@ float lineCoverage(float d, float w)
 
 void main()
 {
+    // P5.3 (R1): inside a 2D mesh's footprint the terrain is left out where the mask is full;
+    // the mesh's bed stands in for it (the mesh pass). Owner 2026-12-09: where it is half, the
+    // terrain stays but goes back from the eye by the drape margin, so the cells draped on it
+    // (flat between their corners) and what lies on them stay over its finer bumps. Reversed
+    // depth: nearer is greater.
+    float masked = texture(masks, vec3(imageUv, tile.misc.x)).r;
+    if (masked > 0.75)
+        discard;
+    float depth = gl_FragCoord.z;
+    if (masked > 0.25) {
+        float distance = length(viewPosition);
+        float margin = frame.exposure.y + frame.exposure.z * distance;
+        depth = frame.exposure.w > 0.0 ? depth - margin * frame.exposure.w
+                                       : depth * distance / (distance + margin);
+    }
+    gl_FragDepth = depth;
     vec4 image = texture(imagery, vec3(imageUv, tile.misc.x));
     vec3 color;
     float shade = 0.0;
-    if (frame.viewport.w > 0.5) {
+    // P4.7 (R23): ground.a 0 is the surface color without the world, on the globe too.
+    if (frame.viewport.w > 0.5 || frame.ground.a < 0.5) {
         color = frame.ground.rgb;
     } else {
         vec3 n = normalize(viewNormal);

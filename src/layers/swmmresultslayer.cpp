@@ -35,6 +35,8 @@
 #include "render/sublayers/feature/featuresublayer.h"
 // Slice SS.5 — Rule → FeatureSublayerStyle back-propagation.
 #include "render/sublayers/feature/featuresublayerstyle.h"
+#include "render/sublayers/pipefullnesssublayer.h"
+#include "render/sublayers/surchargesublayer.h"
 #include "render/linesymbollayer.h"
 #include "render/linkstroke.h"
 #include "render/markersymbollayer.h"
@@ -574,6 +576,18 @@ SWMMResultsLayer::SWMMResultsLayer(const QString &resultsFilePath, class SWMMMod
     };
     for (auto *s : m_featureSublayers)
         wireRefresh(s);
+    // 3D globe viewer (owner 2026-12-09): the water in the pipes and the dashed grade line over
+    // surcharged crowns (static; the 2D renderers draw nothing for it), before the cones' row.
+    m_pipeFullnessSublayer =
+        new OpenSWMM::Render::PipeFullnessSublayer(QStringLiteral("results.pipeFullness3d"), this);
+    connect(m_pipeFullnessSublayer, &OpenSWMM::Render::ISublayer::invalidated, this,
+            &SWMMResultsLayer::repaintRequested);
+    // 3D globe viewer R40: the cones the 3D view stands on surcharged nodes (static; the 2D
+    // renderers draw nothing for it). Its toggles repaint, so a shown 3D view hears them.
+    m_surchargeSublayer =
+        new OpenSWMM::Render::SurchargeSublayer(QStringLiteral("results.surcharge3d"), this);
+    connect(m_surchargeSublayer, &OpenSWMM::Render::ISublayer::invalidated, this,
+            &SWMMResultsLayer::repaintRequested);
 
     // Output picks share the source model's typed selection. Refresh the
     // output itself even when that model is hidden beneath the results.
@@ -619,6 +633,10 @@ QList<OpenSWMM::Render::ISublayer *> SWMMResultsLayer::sublayers() const
         for (auto c : kOrder)
             if (auto *s = m_featureSublayers[static_cast<int>(c)])
                 m_sublayerOrder.append(s);
+        if (m_pipeFullnessSublayer)
+            m_sublayerOrder.append(m_pipeFullnessSublayer); // 3D only: nothing in 2D
+        if (m_surchargeSublayer)
+            m_sublayerOrder.append(m_surchargeSublayer); // 3D only (R40): nothing in 2D
     }
     return m_sublayerOrder;
 }
@@ -679,6 +697,22 @@ double SWMMResultsLayer::featureSizeOverride(SWMMModelLayer::Category c, int row
     if (idx < 0 || idx >= SWMMModelLayer::NumCategories)
         return -1.0;
     return m_kindFeatureSizes[idx].value(row, -1.0);
+}
+
+int SWMMResultsLayer::featureShapeOverride(SWMMModelLayer::Category c, int row) const
+{
+    const int idx = static_cast<int>(c);
+    if (idx < 0 || idx >= SWMMModelLayer::NumCategories)
+        return -1;
+    return m_kindFeatureShapes[idx].value(row, -1);
+}
+
+int SWMMResultsLayer::featureDashOverride(SWMMModelLayer::Category c, int row) const
+{
+    const int idx = static_cast<int>(c);
+    if (idx < 0 || idx >= SWMMModelLayer::NumCategories)
+        return -1;
+    return m_kindFeatureDashes[idx].value(row, -1);
 }
 
 QColor SWMMResultsLayer::featureColorOverride(SWMMModelLayer::Category c, int row) const
@@ -1071,6 +1105,23 @@ int SWMMResultsLayer::linkOutputIndex(const QString &name) const
 int SWMMResultsLayer::subcatchOutputIndex(const QString &name) const
 {
     return m_subcatchOutputIdx.value(name, -1);
+}
+
+int SWMMResultsLayer::subcatchOutCode(const QString &attribute) const
+{
+    return attribute.isEmpty() ? -1 : subcatchOutCodeForAttribute(attribute, speciesNames());
+}
+
+std::optional<QPair<double, double>> SWMMResultsLayer::subcatchRunRange(int code)
+{
+    if (code < 0 || !m_handle || m_totalSteps <= 0)
+        return std::nullopt;
+    // While the scan runs ensureSubcatchAttributeRange answers {0, 1}: never that placeholder.
+    ensureSubcatchAttributeRange(code);
+    const auto it = m_subcatchAttributeRange.constFind(code);
+    if (it == m_subcatchAttributeRange.constEnd())
+        return std::nullopt;
+    return it.value();
 }
 
 int SWMMResultsLayer::flowUnits() const
@@ -4806,6 +4857,109 @@ void SWMMResultsLayer::refreshScene(QGraphicsScene *scene, const MapExtent &canv
     m_sceneDirty = SceneDirty::Clean;
 }
 
+QVector<QColor> SWMMResultsLayer::displayedColors(SWMMModelLayer::Category c)
+{
+    // restyleScene()'s resolution, for one kind and without its items.
+    using OpenSWMM::Render::FeatureSublayer;
+    const QStringList species = speciesNames();
+    if (!isVisible() || !m_modelLayer || opacity() <= 0.0 || !m_handle || m_totalSteps <= 0)
+        return {};
+    FeatureSublayer *sub = featureSublayer(c);
+    if (!sub || !sub->isVisible() || sub->opacity() <= 0.0)
+        return {};
+    const int catIdx = static_cast<int>(c);
+    const int count = m_modelLayer->categoryCount(c);
+    if (count <= 0)
+        return {};
+
+    QColor singleCol;
+    bool useRamp = false;
+    double fillAlphaMul = -1.0; // Polygons: the fill's opacity; others keep the color's alpha.
+    QVector<float> results;
+    RasterColorRamp ramp = m_colorRamp;
+    int (SWMMResultsLayer::*outputIndex)(const QString &) const = nullptr;
+    switch (sub->archetype()) {
+    case FeatureSublayer::Archetype::Point: {
+        const auto *st = sub->pointStyle();
+        if (!st)
+            return {};
+        singleCol = st->color();
+        useRamp = st->useColorRamp();
+        const int outCode = nodeOutCodeForAttribute(st->attribute(), species);
+        if (!st->attribute().isEmpty() && outCode >= 0)
+            results = m_nodeResultsByVar.value(outCode);
+        if (!results.isEmpty()) {
+            const auto r = ensureNodeAttributeRange(outCode);
+            ramp.minValue = r.first;
+            ramp.maxValue = r.second;
+        }
+        outputIndex = &SWMMResultsLayer::nodeOutputIndex;
+        break;
+    }
+    case FeatureSublayer::Archetype::Line: {
+        const auto *st = sub->lineStyle();
+        if (!st)
+            return {};
+        singleCol = st->color();
+        useRamp = st->useColorRamp();
+        const int outCode = linkOutCodeForAttribute(st->attribute(), species);
+        if (!st->attribute().isEmpty() && outCode >= 0)
+            results = m_linkResultsByVar.value(outCode);
+        if (!results.isEmpty()) {
+            const auto r = ensureLinkAttributeRange(outCode);
+            ramp.minValue = r.first;
+            ramp.maxValue = r.second;
+        }
+        outputIndex = &SWMMResultsLayer::linkOutputIndex;
+        break;
+    }
+    case FeatureSublayer::Archetype::Polygon: {
+        const auto *st = sub->polygonStyle();
+        if (!st)
+            return {};
+        singleCol = st->color();
+        useRamp = st->useColorRamp();
+        fillAlphaMul = std::clamp(st->fillOpacity(), 0.0, 1.0);
+        const int outCode = subcatchOutCodeForAttribute(st->attribute(), species);
+        if (!st->attribute().isEmpty() && outCode >= 0)
+            results = m_subcatchResultsByVar.value(outCode);
+        if (!results.isEmpty()) {
+            const auto r = ensureSubcatchAttributeRange(outCode);
+            ramp.minValue = r.first;
+            ramp.maxValue = r.second;
+        }
+        outputIndex = &SWMMResultsLayer::subcatchOutputIndex;
+        break;
+    }
+    }
+
+    const bool useOverride =
+        m_kindUsesOverrides[catIdx] && m_kindFeatureColors[catIdx].size() == count;
+    const qreal opMul = sub->opacity();
+    QVector<QColor> colors(count);
+    for (int row = 0; row < count; ++row) {
+        QColor col = singleCol;
+        if (useOverride) {
+            col = m_kindFeatureColors[catIdx][row];
+        } else if (useRamp && !results.isEmpty()) {
+            const int outIdx = (this->*outputIndex)(m_modelLayer->objectNameAt(c, row));
+            if (outIdx < 0 || outIdx >= results.size() || !std::isfinite(results[outIdx]))
+                continue;
+            col = ramp.colorForValue(static_cast<double>(results[outIdx]));
+            if (col.alpha() == 0)
+                continue;
+        }
+        if (!col.isValid())
+            continue;
+        if (fillAlphaMul >= 0.0)
+            col.setAlpha(std::clamp(int(255.0 * fillAlphaMul * opMul), 0, 255));
+        else if (opMul < 1.0)
+            col.setAlphaF(std::clamp(col.alphaF() * opMul, 0.0, 1.0));
+        colors[row] = col;
+    }
+    return colors;
+}
+
 void SWMMResultsLayer::restyleScene(QGraphicsScene *scene)
 {
     // Y2a — resolved once per call: species attributes ("qual:<name>")
@@ -5193,6 +5347,118 @@ void SWMMResultsLayer::setLabelConfig(const OpenSWMM::Render::LabelConfig &cfg)
     escalateSceneDirty(SceneDirty::Values);
 }
 
+QString SWMMResultsLayer::fieldValueString(int scope, const QString &field, const QString &name,
+                                           int decimals, const QStringList &species) const
+{
+    const QVector<float> *vec = nullptr;
+    if (scope == 0) {
+        const int oc = nodeOutCodeForAttribute(field, species);
+        if (oc >= 0) {
+            const auto it = m_nodeResultsByVar.constFind(oc);
+            if (it != m_nodeResultsByVar.constEnd())
+                vec = &it.value();
+        }
+    } else if (scope == 1) {
+        const int oc = linkOutCodeForAttribute(field, species);
+        if (oc >= 0) {
+            const auto it = m_linkResultsByVar.constFind(oc);
+            if (it != m_linkResultsByVar.constEnd())
+                vec = &it.value();
+        }
+    } else {
+        const int oc = subcatchOutCodeForAttribute(field, species);
+        if (oc >= 0) {
+            const auto it = m_subcatchResultsByVar.constFind(oc);
+            if (it != m_subcatchResultsByVar.constEnd())
+                vec = &it.value();
+        }
+    }
+    if (!vec)
+        return QString();
+    const int oi = (scope == 0)   ? nodeOutputIndex(name)
+                   : (scope == 1) ? linkOutputIndex(name)
+                                  : subcatchOutputIndex(name);
+    if (oi < 0 || oi >= vec->size())
+        return QString();
+    return OpenSWMM::Render::LabelConfig::formatValue(double((*vec)[oi]), decimals);
+}
+
+QString SWMMResultsLayer::labelExpressionText(const QString &expr, int scope, const QString &name,
+                                              int decimals, const QStringList &species) const
+{
+    QString out;
+    int i = 0;
+    while (i < expr.size()) {
+        if (expr.at(i) == QLatin1Char('{')) {
+            const int j = expr.indexOf(QLatin1Char('}'), i + 1);
+            if (j < 0) {
+                out += expr.mid(i);
+                break;
+            }
+            const QString tok = expr.mid(i + 1, j - i - 1).trimmed();
+            if (tok.compare(QLatin1String("name"), Qt::CaseInsensitive) == 0)
+                out += name;
+            else
+                out += fieldValueString(scope, tok, name, decimals, species);
+            i = j + 1;
+        } else {
+            out += expr.at(i);
+            ++i;
+        }
+    }
+    return out;
+}
+
+std::optional<SWMMResultsLayer::RowLabels>
+SWMMResultsLayer::rowLabels(SWMMModelLayer::Category cat) const
+{
+    using OpenSWMM::Render::FeatureSublayer;
+    const FeatureSublayer *sub = featureSublayer(cat);
+    if (!sub || !sub->isVisible() || sub->opacity() <= 0.0 || !sub->featureStyle())
+        return std::nullopt;
+    // The row's own config when it is on, else the layer's (refreshLabels' rule).
+    const OpenSWMM::Render::LabelConfig &rowConfig = sub->featureStyle()->labelConfig();
+    const OpenSWMM::Render::LabelConfig &config = rowConfig.enabled ? rowConfig : labelConfig();
+    if (!config.enabled)
+        return std::nullopt;
+    RowLabels row;
+    row.config = config;
+    row.scope = 2;
+    if (sub->archetype() == FeatureSublayer::Archetype::Point)
+        row.scope = 0;
+    else if (sub->archetype() == FeatureSublayer::Archetype::Line)
+        row.scope = 1;
+    row.attribute =
+        config.fieldName.isEmpty() ? sub->featureStyle()->attribute() : config.fieldName;
+    if (config.expression.isEmpty())
+        for (const auto &field : availableAttributes(cat))
+            if (field.name == row.attribute) {
+                row.unit = field.unit;
+                break;
+            }
+    row.species = speciesNames();
+    return row;
+}
+
+QString SWMMResultsLayer::rowLabelText(const RowLabels &row, const QString &name) const
+{
+    const OpenSWMM::Render::LabelConfig &config = row.config;
+    if (!config.expression.isEmpty())
+        return labelExpressionText(config.expression, row.scope, name, config.decimals,
+                                   row.species);
+    const QString value =
+        fieldValueString(row.scope, row.attribute, name, config.decimals, row.species);
+    if (!config.fieldName.isEmpty())
+        return config.fieldName == QLatin1String("name") ? name : value;
+    QString text = name;
+    if (!value.isEmpty()) {
+        text += QStringLiteral(": ") + value;
+        if (!row.unit.isEmpty())
+            text += QChar(' ') + row.unit;
+    }
+    return text;
+}
+
 void SWMMResultsLayer::refreshLabels(QGraphicsScene *scene)
 {
     // L-1 — per-sublayer labels. Each FeatureSublayer carries its own
@@ -5217,64 +5483,13 @@ void SWMMResultsLayer::refreshLabels(QGraphicsScene *scene)
     // (-1 = 6 significant digits).
     auto fieldValueStr = [&](int scope, const QString &field, const QString &name,
                              int decimals) -> QString {
-        const QVector<float> *vec = nullptr;
-        if (scope == 0) {
-            const int oc = nodeOutCodeForAttribute(field, species);
-            if (oc >= 0) {
-                const auto it = m_nodeResultsByVar.constFind(oc);
-                if (it != m_nodeResultsByVar.constEnd())
-                    vec = &it.value();
-            }
-        } else if (scope == 1) {
-            const int oc = linkOutCodeForAttribute(field, species);
-            if (oc >= 0) {
-                const auto it = m_linkResultsByVar.constFind(oc);
-                if (it != m_linkResultsByVar.constEnd())
-                    vec = &it.value();
-            }
-        } else {
-            const int oc = subcatchOutCodeForAttribute(field, species);
-            if (oc >= 0) {
-                const auto it = m_subcatchResultsByVar.constFind(oc);
-                if (it != m_subcatchResultsByVar.constEnd())
-                    vec = &it.value();
-            }
-        }
-        if (!vec)
-            return QString();
-        const int oi = (scope == 0)   ? nodeOutputIndex(name)
-                       : (scope == 1) ? linkOutputIndex(name)
-                                      : subcatchOutputIndex(name);
-        if (oi < 0 || oi >= vec->size())
-            return QString();
-        const float v = (*vec)[oi];
-        return OpenSWMM::Render::LabelConfig::formatValue(double(v), decimals);
+        return fieldValueString(scope, field, name, decimals, species);
     };
 
     // Substitute {token} placeholders in an expression.
     auto evalExpr = [&](const QString &expr, int scope, const QString &name,
                         int decimals) -> QString {
-        QString out;
-        int i = 0;
-        while (i < expr.size()) {
-            if (expr.at(i) == QLatin1Char('{')) {
-                const int j = expr.indexOf(QLatin1Char('}'), i + 1);
-                if (j < 0) {
-                    out += expr.mid(i);
-                    break;
-                }
-                const QString tok = expr.mid(i + 1, j - i - 1).trimmed();
-                if (tok.compare(QLatin1String("name"), Qt::CaseInsensitive) == 0)
-                    out += name;
-                else
-                    out += fieldValueStr(scope, tok, name, decimals);
-                i = j + 1;
-            } else {
-                out += expr.at(i);
-                ++i;
-            }
-        }
-        return out;
+        return labelExpressionText(expr, scope, name, decimals, species);
     };
 
     auto offsetFor = [](OpenSWMM::Render::LabelConfig::Placement pl, qreal w, qreal h) -> QPointF {

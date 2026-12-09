@@ -19,15 +19,36 @@
 #include "ui/widgets/overlaychrome.h" // overlayFixedFont: the spin box's fixed font (spec section 8)
 
 #include <QAction>
+#include <QColorDialog>
 #include <QComboBox>
 #include <QDoubleSpinBox>
 #include <QGridLayout>
 #include <QHBoxLayout>
 #include <QLabel>
+#include <QPainter>
 #include <QSizePolicy>
 #include <QSlider>
 
 namespace swmmunits = openswmmvis::core::units;
+
+namespace
+{
+
+/*! \brief P4.7 (R23): Surface Color's icon, a rounded swatch of \p color; without one (the 2D
+ *  map's background) white, outlined. */
+QIcon surfaceSwatch(const QColor &color)
+{
+    QPixmap pixmap(32, 32);
+    pixmap.fill(Qt::transparent);
+    QPainter painter(&pixmap);
+    painter.setRenderHint(QPainter::Antialiasing);
+    painter.setPen(QPen(QColor(0, 0, 0, 90), 2.0));
+    painter.setBrush(color.isValid() ? color : QColor(Qt::white));
+    painter.drawRoundedRect(QRectF(4, 4, 24, 24), 5, 5);
+    return QIcon(pixmap);
+}
+
+} // namespace
 
 static const int kNoneIndex = 0;
 
@@ -210,13 +231,39 @@ TerrainToolbar::TerrainToolbar(const QString &title, QWidget *parent) : QToolBar
     m_hillshadeAction->setCheckable(true);
     m_hillshadeAction->setChecked(true);
     m_hillshadeAction->setToolTip(
-        tr("Shade the 3D terrain by a sun at 315° azimuth and 45° altitude."));
+        tr("Shade the 3D terrain by the sun set under View ▸ 3D View ▸ Sun and Lighting."));
     m_tintAction = new QAction(openswmmvis::ui::IconFactory::icon(QStringLiteral("ElevationBands")),
                                tr("Elevation Tint"), this);
     m_tintAction->setObjectName(QStringLiteral("actionTerrainElevationTint"));
     m_tintAction->setCheckable(true);
     m_tintAction->setToolTip(tr("Tint the 3D terrain by elevation."));
     m_groupDisplay->addStack({m_hillshadeAction, m_tintAction}); // column 2
+    // P4.7 (R23): the bundled world under the 3D imagery (off by default) and the surface color
+    // shown without it.
+    m_worldAction = new QAction(openswmmvis::ui::IconFactory::icon(QStringLiteral("Globe")),
+                                tr("World Basemap"), this);
+    m_worldAction->setObjectName(QStringLiteral("actionTerrainWorldBasemap"));
+    m_worldAction->setCheckable(true);
+    m_worldAction->setToolTip(tr("Show the bundled world map under the 3D imagery. Off, the "
+                                 "surface color shows where no imagery covers."));
+    m_surfaceAction = new QAction(surfaceSwatch(QColor()), tr("Surface Color"), this);
+    m_surfaceAction->setObjectName(QStringLiteral("actionTerrainSurfaceColor"));
+    m_surfaceAction->setToolTip(tr("Color of the 3D surface where no imagery covers it, without "
+                                   "the world basemap. Until one is chosen, the 2D map's "
+                                   "background."));
+    m_groupDisplay->addStack({m_worldAction, m_surfaceAction}); // column 3
+    // P4.7 (R17): where a terrain puts the network.
+    m_networkCombo = new QComboBox(this);
+    m_networkCombo->setObjectName(QStringLiteral("terrainNetworkPlacementCombo"));
+    m_networkCombo->setToolTip(
+        tr("Where the 3D view draws the network over a terrain: on the surface with the 2D "
+           "symbols, at the model's inverts with what the terrain hides ghosted, or at the "
+           "inverts and seen through the terrain."));
+    m_networkCombo->addItem(tr("On surface"));
+    m_networkCombo->addItem(tr("At inverts"));
+    m_networkCombo->addItem(tr("At inverts, see-through"));
+    m_networkCombo->setFixedHeight(openswmmvis::ui::kRibbonStackRowHeight);
+    m_groupDisplay->addLabeledWidget(tr("Network"), m_networkCombo); // column 4
     // Spec section 8: default fold priority, so the trailing group folds first. Folded, it lists
     // Hillshade and Elevation Tint; exaggeration and opacity stay in the 3D view's popover.
     m_groupDisplay->foldToActions();
@@ -238,6 +285,23 @@ TerrainToolbar::TerrainToolbar(const QString &title, QWidget *parent) : QToolBar
     connect(m_tintAction, &QAction::toggled, this, [this](bool on) {
         if (!m_syncingDisplay && m_displayModel)
             m_displayModel->setElevationTint(on);
+    });
+    connect(m_networkCombo, &QComboBox::currentIndexChanged, this, [this](int index) {
+        if (!m_syncingDisplay && m_displayModel && index >= 0)
+            m_displayModel->setNetworkPlacement(openswmmvis::scene::NetworkPlacement(index));
+    });
+    connect(m_worldAction, &QAction::toggled, this, [this](bool on) {
+        if (!m_syncingDisplay && m_displayModel)
+            m_displayModel->setWorldBasemap(on);
+    });
+    connect(m_surfaceAction, &QAction::triggered, this, [this] {
+        if (!m_displayModel)
+            return;
+        const QColor current = m_displayModel->surfaceColor();
+        const QColor picked = QColorDialog::getColor(
+            current.isValid() ? current : QColor(Qt::white), this, tr("3D Surface Color"));
+        if (picked.isValid())
+            m_displayModel->setSurfaceColor(picked);
     });
 
     // Mount the groups; leftover row width pools behind them.
@@ -538,5 +602,8 @@ void TerrainToolbar::syncDisplayFromModel()
     m_opacitySlider->setValue(qRound(m_displayModel->opacity() * 100.0));
     m_hillshadeAction->setChecked(m_displayModel->hillshade());
     m_tintAction->setChecked(m_displayModel->elevationTint());
+    m_worldAction->setChecked(m_displayModel->worldBasemap());
+    m_networkCombo->setCurrentIndex(int(m_displayModel->networkPlacement()));
+    m_surfaceAction->setIcon(surfaceSwatch(m_displayModel->surfaceColor()));
     m_syncingDisplay = false;
 }

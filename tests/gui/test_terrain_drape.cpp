@@ -26,6 +26,7 @@
 #include "scene/basemaptilesource.h"
 #include "scene/geoframe.h"
 #include "scene/globeview.h"
+#include "scene/networksnapshot.h"
 #include "scene/scenemath.h"
 #include "scene/tilepyramid.h"
 #include "swmmvisprojectwindow.h"
@@ -298,6 +299,7 @@ private slots:
     void initTestCase();
 
     void subcatchmentFillsShowTheirColor();
+    void extrudedFillsLeaveTheDrape();
     void polygonLayerFillsHideAndOrder();
     void rasterInUtmDrapesInPlace();
 };
@@ -317,6 +319,8 @@ void TestTerrainDrape::subcatchmentFillsShowTheirColor()
     Harness h;
     QVERIFY(h.open());
     QVERIFY(h.model->showSubcatchments());
+    // The fills over the bundled world's land (P4.7 R23: the world is off by default).
+    h.window->terrainDisplay()->setWorldBasemap(true);
     // A fill unlike the world's land. Kind symbol setters emit only repaintRequested (as the P4a
     // network): the show toggle is the style change the drape waits for.
     SWMMElementSymbol symbol = h.model->subcatchmentSymbol();
@@ -346,6 +350,40 @@ void TestTerrainDrape::subcatchmentFillsShowTheirColor()
     QVERIFY2(near(mixed, expected), mismatch("layer opacity 0.5", mixed, expected));
 
     QVERIFY(h.globe->imageryNames().isEmpty()); // attribution: the tile layers only
+}
+
+void TestTerrainDrape::extrudedFillsLeaveTheDrape()
+{
+    // Owner 2026-12-09 (EX5): an extruded subcatchment's cap carries its fill (the extrusion
+    // pass), so the drape leaves it out, through the symbol change alone (B1); off, it is back.
+    Harness h;
+    QVERIFY(h.open());
+    h.window->terrainDisplay()->setWorldBasemap(true);
+    SWMMElementSymbol symbol = h.model->subcatchmentSymbol();
+    symbol.fillColor = QColor(230, 40, 40);
+    h.model->setSubcatchmentSymbol(symbol);
+    h.model->setShowSubcatchments(false);
+    h.model->setShowSubcatchments(true);
+    const QColor fill = symbol.fillColor;
+    const double cx = (kS1West + kS1East) / 2.0;
+    const double cy = (kS1South + kS1North) / 2.0;
+    const QColor flat = pixelAt(*h.globe, cx, cy);
+    QVERIFY2(near(flat, fill), mismatch("inside S1", flat, fill));
+    const QColor beside = pixelAt(*h.globe, kS1West - 100.0, cy);
+    QVERIFY2(beside.isValid() && !near(beside, fill),
+             qPrintable(QStringLiteral("beside S1: ") + describe(beside)));
+
+    symbol.extrusionEnabled = true;
+    h.model->setSubcatchmentSymbol(symbol);
+    QVERIFY(subcatchmentFills(*h.model).polygons.isEmpty());
+    const QColor extruded = pixelAt(*h.globe, cx, cy);
+    QVERIFY2(near(extruded, beside), mismatch("extruded", extruded, beside));
+
+    symbol.extrusionEnabled = false;
+    h.model->setSubcatchmentSymbol(symbol);
+    QCOMPARE(subcatchmentFills(*h.model).polygons.size(), 1);
+    const QColor back = pixelAt(*h.globe, cx, cy);
+    QVERIFY2(near(back, fill), mismatch("extrusion off", back, fill));
 }
 
 void TestTerrainDrape::polygonLayerFillsHideAndOrder()

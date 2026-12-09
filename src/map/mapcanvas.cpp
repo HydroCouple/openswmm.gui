@@ -1034,6 +1034,7 @@ void MapCanvas::zoomToFullExtent(bool pushUndo)
     // canvas border. A 1.08 multiplier adds 4% of the original span on each side.
     fe = fe.scaled(1.08);
     setExtent(fe, pushUndo);
+    emit zoomFramed(fe);
 }
 
 bool MapCanvas::zoomToExtent(const MapExtent &bounds)
@@ -1062,6 +1063,7 @@ bool MapCanvas::zoomToExtent(const MapExtent &bounds)
     if (!framed.isValid())
         return false;
     setExtent(framed);
+    emit zoomFramed(framed);
     return true;
 }
 

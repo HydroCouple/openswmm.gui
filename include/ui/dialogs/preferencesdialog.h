@@ -216,6 +216,13 @@ private:
      */
     QWidget *buildMapDisplayPage();
     /**
+     * @brief Create the draft 3D view options: lock the plan view while an editing tool is
+     * active (P4 sub-plan R8).
+     * @return Newly allocated dialog-owned page (reparented into a scrolling stack); child
+     * controls/models remain Qt-owned.
+     */
+    QWidget *build3DViewPage();
+    /**
      * @brief Create draft measurement line/fill colors, label font/precision [0,6] and fill opacity
      * [0,100] percent. Color/font cancellation preserves pending values; no map measurement is
      * performed.
@@ -286,6 +293,12 @@ private:
     QSpinBox *m_clickTolerancePxSpin = nullptr;
     QSpinBox *m_dragThresholdPxSpin = nullptr;
     QCheckBox *m_clearOnMissBox = nullptr;
+    // 3D View
+    QCheckBox *m_lockPlanWhileEditingBox = nullptr;
+    QDoubleSpinBox *m_sunAzimuthSpin = nullptr;  // R30
+    QDoubleSpinBox *m_sunAltitudeSpin = nullptr; // R30
+    QSpinBox *m_shadingStrengthSpin = nullptr;   // R30, percent
+    QSpinBox *m_sunBrightnessSpin = nullptr;     // R38, percent
     // Per-class pens + brushes are edited through a QPropertyModel-
     // backed QTreeView. Edits route through SelectionRenderingPrefs's
     // setters directly into PreferencesManager, so writeToManager()

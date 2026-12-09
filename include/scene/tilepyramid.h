@@ -123,9 +123,12 @@ public:
      * \param maxEdgePixels A tile is split while an edge spans more logical pixels than this.
      * \param maxZoom       Deepest zoom.
      * \param maxTiles      Splitting stops before the selection would exceed this.
+     * \param maxHeight     The most a terrain raises the surface, meters (P4.1): the frustum and
+     *                      horizon tests take tiles up to this high.
      */
     [[nodiscard]] static Selection select(const CameraView &view, double maxEdgePixels,
-                                          int maxZoom = kMaxZoom, int maxTiles = 600);
+                                          int maxZoom = kMaxZoom, int maxTiles = 600,
+                                          double maxHeight = 0.0);
 };
 
 } // namespace openswmmvis::scene

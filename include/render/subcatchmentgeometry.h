@@ -65,7 +65,10 @@ inline bool contains(const QVector<QPointF> &points, const QPointF &point)
 // the same even/odd rule used by QPainter, preserving holes and disjoint parts.
 // New edge-intersection vertices are returned as triangle triples. O(n² log n) in the worst case,
 // cached by the renderer's geometry revision, like the previous ear clipper.
-inline QVector<QPointF> triangulate(const QVector<QPointF> &points)
+// rimMasks, when given, receives one mask per triangle: bit k set when the edge opposite corner k
+// lies on a ring (a slab's side; a horizontal ring edge is not marked).
+inline QVector<QPointF> triangulate(const QVector<QPointF> &points,
+                                    QVector<unsigned char> *rimMasks = nullptr)
 {
     struct Edge {
         QPointF a, b;
@@ -99,10 +102,16 @@ inline QVector<QPointF> triangulate(const QVector<QPointF> &points)
             const Edge &left = *active[j - 1], &right = *active[j];
             const QPointF a(left.x(lo), lo), b(right.x(lo), lo);
             const QPointF c(right.x(hi), hi), d(left.x(hi), hi);
-            if (a != b)
+            if (a != b) {
                 result << a << b << c;
-            if (c != d)
+                if (rimMasks)
+                    rimMasks->append(1); // b-c: the right side
+            }
+            if (c != d) {
                 result << a << c << d;
+                if (rimMasks)
+                    rimMasks->append(2); // d-a: the left side
+            }
         }
     }
     return result;

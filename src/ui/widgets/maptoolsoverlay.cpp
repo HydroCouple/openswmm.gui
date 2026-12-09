@@ -451,10 +451,10 @@ MapToolsOverlay::MapToolsOverlay(QWidget *canvas, MapToolsModel *model)
     // Fold when focus leaves for something else. The map itself does not count: the hub and the
     // items take only keyboard focus, so a mouse press on one of them gives the map focus, and
     // folding then would move the item out from under the mouse before the release lands. A
-    // family's menu is part of the wheel.
+    // family's menu is part of the wheel. The map's focus proxy (the 3D view) is the map.
     connect(qApp, &QApplication::focusChanged, this, [this](QWidget *, QWidget *now) {
-        if (mOpen && now && now != mCanvas.data() && !isAncestorOf(now) &&
-            !qobject_cast<QMenu *>(now))
+        if (mOpen && now && now != mCanvas.data() && !(mCanvas && now == mCanvas->focusProxy()) &&
+            !isAncestorOf(now) && !qobject_cast<QMenu *>(now))
             closeWheel(false);
     });
     if (mCanvas) {
