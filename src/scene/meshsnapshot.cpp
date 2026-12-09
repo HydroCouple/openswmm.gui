@@ -216,6 +216,15 @@ bool placeAtBed(const QPointF &scene, double z, const GeoFrame &frame, const Hei
            placeAt(scene, meshDisplayedHeight(scene, z, frame, relief), frame, world);
 }
 
+/*!
+ * \brief Owner 2026-12-09 ("3d water surface must be at correct elevations"): bed \p z where the
+ *        water stands on it, through \p relief whatever the mesh's placement.
+ */
+double bedHeight(double z, const HeightField *relief)
+{
+    return relief ? relief->relief(z) : z;
+}
+
 /*! \brief C6b: a triangle without edges in the table: a skirt wall. */
 constexpr std::array<quint32, 3> kNoEdges{kNoMeshEdge, kNoMeshEdge, kNoMeshEdge};
 
@@ -570,24 +579,23 @@ float cellDepth(const SWMM2DResultsLayer &layer, int c)
 }
 
 /*!
- * \brief The displayed water level of results cell \p c (P5.8b): its corners' mean
- *        displayed height (on the ground while the mesh lies on it) plus its depth, exaggerated
- *        as the water is. False when the cell has no corner with a bed.
+ * \brief The displayed water level of results cell \p c (P5.8b): its corners' mean bed through
+ *        \p relief whatever the mesh's placement (owner 2026-12-09: the water at its level),
+ *        plus its depth, exaggerated as the water is. False when the cell has no corner with a
+ *        bed.
  */
-bool cellWaterLevel(const SWMM2DResultsLayer &results, int c, const GeoFrame &frame,
-                    const HeightField *relief, double &level)
+bool cellWaterLevel(const SWMM2DResultsLayer &results, int c, const HeightField *relief,
+                    double &level)
 {
     const std::vector<std::array<int, 4>> &cells = results.cellVertexIndices();
     if (c < 0 || std::size_t(c) >= cells.size())
         return false;
     const std::vector<double> &bed = results.vertexBedElevations();
-    const QVector<QPointF> &vertices = results.m_sceneVerts;
     double sum = 0.0;
     int corners = 0;
     for (int v : cells[std::size_t(c)])
-        if (v >= 0 && std::size_t(v) < bed.size() && v < vertices.size() &&
-            std::isfinite(bed[std::size_t(v)])) {
-            sum += meshDisplayedHeight(vertices[v], bed[std::size_t(v)], frame, relief);
+        if (v >= 0 && std::size_t(v) < bed.size() && std::isfinite(bed[std::size_t(v)])) {
+            sum += bedHeight(bed[std::size_t(v)], relief);
             ++corners;
         }
     if (corners == 0)
@@ -1203,9 +1211,15 @@ std::shared_ptr<const WaterSnapshot> buildWaterSnapshot(const SWMM2DResultsLayer
 
     std::vector<Vec3d> world(static_cast<std::size_t>(vertexCount));
     std::vector<char> vertexOk(std::size_t(vertexCount), 0);
+    // Owner 2026-12-09 ("3d water surface must be at correct elevations"): the water's base is
+    // its bed through the relief whatever the mesh's placement, so mesh_water.vert raises it to
+    // its level (the bed plus the depth, exaggerated alike).
     for (int v = 0; v < vertexCount; ++v)
-        vertexOk[std::size_t(v)] =
-            placeAtBed(scene[v], bed[std::size_t(v)], frame, relief, world[std::size_t(v)]) ? 1 : 0;
+        vertexOk[std::size_t(v)] = std::isfinite(bed[std::size_t(v)]) &&
+                                           placeAt(scene[v], bedHeight(bed[std::size_t(v)], relief),
+                                                   frame, world[std::size_t(v)])
+                                       ? 1
+                                       : 0;
 
     auto out = std::make_shared<WaterSnapshot>();
     out->vertexCount = vertexCount;
@@ -1707,6 +1721,80 @@ SceneArrows flowVelocityGlyphs(const SWMM2DResultsLayer &results,
     return out;
 }
 
+/*!
+ * \brief The display triangle of results cell \p c that \p p is in, or the one it is nearest to
+ *        being in (as a point between two samples may lie just outside), in \p best (-1 without
+ *        one) with \p p's barycentric \p weights in it; false without one or when \p p lies
+ *        outside it.
+ */
+bool triangleOf(const SWMM2DResultsLayer &results, int c, const QPointF &p, int &best,
+                std::array<double, 3> &weights)
+{
+    const std::vector<std::array<int, 3>> &triangles = results.triVertexIndices();
+    const std::vector<int> &cellTris = results.cellTriRange();
+    const QVector<QPointF> &vertices = results.m_sceneVerts;
+    const int vertexCount =
+        std::min(int(results.vertexBedElevations().size()), int(vertices.size()));
+    best = -1;
+    double inside = -std::numeric_limits<double>::infinity();
+    if (c < 0 || std::size_t(c) + 1 >= cellTris.size())
+        return false;
+    for (int t = cellTris[std::size_t(c)]; t < cellTris[std::size_t(c) + 1]; ++t) {
+        if (t < 0 || std::size_t(t) >= triangles.size())
+            continue;
+        const std::array<int, 3> &tri = triangles[std::size_t(t)];
+        if (std::min({tri[0], tri[1], tri[2]}) < 0 ||
+            std::max({tri[0], tri[1], tri[2]}) >= vertexCount)
+            continue;
+        const QPointF a = vertices[tri[0]];
+        const QPointF b = vertices[tri[1]];
+        const QPointF d = vertices[tri[2]];
+        const double area = (b.x() - a.x()) * (d.y() - a.y()) - (d.x() - a.x()) * (b.y() - a.y());
+        if (std::abs(area) < 1e-12)
+            continue;
+        const double l1 =
+            ((p.x() - a.x()) * (d.y() - a.y()) - (d.x() - a.x()) * (p.y() - a.y())) / area;
+        const double l2 =
+            ((b.x() - a.x()) * (p.y() - a.y()) - (p.x() - a.x()) * (b.y() - a.y())) / area;
+        const std::array<double, 3> l = {1.0 - l1 - l2, l1, l2};
+        const double least = std::min({l[0], l[1], l[2]});
+        if (least > inside) {
+            inside = least;
+            best = t;
+            weights = l;
+        }
+    }
+    return best >= 0 && inside > -1e-6;
+}
+
+/*!
+ * \brief Owner 2026-12-09 ("Ride the water"): the bed under \p p through \p relief
+ *        (bedHeight), interpolated across the display triangle there: the one under \p p, else
+ *        the nearest of cell \p c, extended past it. False without one or where a corner has no
+ *        bed; \p height is then left as it was.
+ */
+bool bedUnder(const SWMM2DResultsLayer &results, int c, const QPointF &p, const HeightField *relief,
+              double &height)
+{
+    int t = -1;
+    std::array<double, 3> weights{};
+    if (!triangleOf(results, results.pickCellAt(p), p, t, weights))
+        triangleOf(results, c, p, t, weights);
+    if (t < 0)
+        return false;
+    const std::array<int, 3> &tri = results.triVertexIndices()[std::size_t(t)];
+    const std::vector<double> &bed = results.vertexBedElevations();
+    double sum = 0.0;
+    for (int k = 0; k < 3; ++k) {
+        const double z = bed[std::size_t(tri[std::size_t(k)])];
+        if (!std::isfinite(z))
+            return false;
+        sum += weights[std::size_t(k)] * bedHeight(z, relief);
+    }
+    height = sum;
+    return true;
+}
+
 } // namespace
 
 std::shared_ptr<const MeshArrowsSnapshot> buildMeshArrows(const SWMM2DResultsLayer &results,
@@ -1758,7 +1846,7 @@ std::shared_ptr<const MeshArrowsSnapshot> buildMeshArrows(const SWMM2DResultsLay
             // The displayed water level of the cell under the arrow's middle.
             const int cell = results.pickCellAt((arrow.tail + arrow.tip) / 2.0);
             double level = 0.0;
-            if (!(length > 0.0) || !cellWaterLevel(results, cell, frame, relief, level))
+            if (!(length > 0.0) || !cellWaterLevel(results, cell, relief, level))
                 continue;
             const float depth = cellDepth(results, cell);
             const double lift =
@@ -1777,10 +1865,11 @@ std::shared_ptr<const MeshArrowsSnapshot> buildMeshArrows(const SWMM2DResultsLay
             std::array<Vec3d, 7> world;
             bool placed = true;
             for (std::size_t i = 0; i < scene.size() && placed; ++i) {
-                // Mesh drape (owner 2026-12-09): on the ground, each corner over the ground under
-                // it by the cell's depth; else every corner at the cell's level.
+                // Owner 2026-12-09 ("Ride the water"): each corner on the water at its level, the
+                // bed under it plus the cell's depth, exaggerated alike, whatever the mesh's
+                // placement; the cell's level where no bed is under it.
                 double height = level;
-                if (groundUnder(scene[i], frame, relief, height))
+                if (bedUnder(results, cell, scene[i], relief, height))
                     height += lift;
                 placed = placeAt(scene[i], height, frame, world[i]);
             }
@@ -1823,14 +1912,13 @@ buildMeshStreaks(const SWMM2DResultsLayer &results, const std::vector<MeshStreak
     using OpenSWMM::Render::FlowParticleSample;
     // Owner 2026-12-09: a point lies on what is drawn under it, interpolated across the display
     // triangle there: the water surface where the water draws it (the triangle's three corners
-    // wet and their depth at the point at least the water row's minimum: mesh_water.vert raises
-    // each corner of the mesh by its depth, scaled as the relief scales heights), else the mesh
-    // itself: the ground under the point while the mesh lies on it (mesh drape), else the bed.
+    // wet and their depth at the point at least the water row's minimum), at its level: the bed
+    // through the relief plus the depth, exaggerated alike, whatever the mesh's placement ("Ride
+    // the water", as mesh_water.vert raises the water's base); else the mesh itself: the ground
+    // under the point while the mesh lies on it (mesh drape), else the bed.
     const std::vector<std::array<int, 3>> &triangles = results.triVertexIndices();
-    const std::vector<int> &cellTris = results.cellTriRange();
     const std::vector<double> &bed = results.vertexBedElevations();
     const QVector<QPointF> &vertices = results.m_sceneVerts;
-    const int vertexCount = std::min(int(bed.size()), int(vertices.size()));
     const double heightScale = relief ? relief->exaggeration() : 1.0;
     const OpenSWMM::Render::WaterSurfaceSublayer *waterRow = results.waterSurfaceSublayer();
     const double minimumDepth =
@@ -1842,54 +1930,21 @@ buildMeshStreaks(const SWMM2DResultsLayer &results, const std::vector<MeshStreak
             found->second = meshDisplayedHeight(vertices[v], bed[std::size_t(v)], frame, relief);
         return found->second;
     };
-    // The display triangle of cell c the point is in (the nearest when it lies just outside, as
-    // a point between two samples may); false without one.
-    const auto triangleOf = [&](int c, const QPointF &p, int &best,
-                                std::array<double, 3> &weights) {
-        best = -1;
-        double inside = -std::numeric_limits<double>::infinity();
-        if (c < 0 || std::size_t(c) + 1 >= cellTris.size())
-            return false;
-        for (int t = cellTris[std::size_t(c)]; t < cellTris[std::size_t(c) + 1]; ++t) {
-            if (t < 0 || std::size_t(t) >= triangles.size())
-                continue;
-            const std::array<int, 3> &tri = triangles[std::size_t(t)];
-            if (std::min({tri[0], tri[1], tri[2]}) < 0 ||
-                std::max({tri[0], tri[1], tri[2]}) >= vertexCount)
-                continue;
-            const QPointF a = vertices[tri[0]];
-            const QPointF b = vertices[tri[1]];
-            const QPointF d = vertices[tri[2]];
-            const double area =
-                (b.x() - a.x()) * (d.y() - a.y()) - (d.x() - a.x()) * (b.y() - a.y());
-            if (std::abs(area) < 1e-12)
-                continue;
-            const double l1 =
-                ((p.x() - a.x()) * (d.y() - a.y()) - (d.x() - a.x()) * (p.y() - a.y())) / area;
-            const double l2 =
-                ((b.x() - a.x()) * (p.y() - a.y()) - (p.x() - a.x()) * (b.y() - a.y())) / area;
-            const std::array<double, 3> l = {1.0 - l1 - l2, l1, l2};
-            const double least = std::min({l[0], l[1], l[2]});
-            if (least > inside) {
-                inside = least;
-                best = t;
-                weights = l;
-            }
-        }
-        return best >= 0 && inside > -1e-6;
-    };
     const auto heightAt = [&](int cell, const QPointF &p, double &height) {
         int t = -1;
         std::array<double, 3> l{};
-        if (!triangleOf(cell, p, t, l) && !triangleOf(results.pickCellAt(p), p, t, l))
+        if (!triangleOf(results, cell, p, t, l) &&
+            !triangleOf(results, results.pickCellAt(p), p, t, l))
             return false;
         const std::array<int, 3> &tri = triangles[std::size_t(t)];
         double base = 0.0;
+        double beds = 0.0;
         double depth = 0.0;
         bool wet = water != nullptr;
         for (int k = 0; k < 3; ++k) {
             const int v = tri[std::size_t(k)];
             base += l[std::size_t(k)] * baseOf(v);
+            beds += l[std::size_t(k)] * bedHeight(bed[std::size_t(v)], relief);
             if (wet) {
                 const std::size_t texel = 4 * std::size_t(v);
                 wet = texel + 3 < water->texels.size() && water->texels[texel + 3] > 0.5f;
@@ -1897,9 +1952,13 @@ buildMeshStreaks(const SWMM2DResultsLayer &results, const std::vector<MeshStreak
                     depth += l[std::size_t(k)] * double(water->texels[texel]);
             }
         }
-        // Mesh drape (owner 2026-12-09): on the ground, the ground under the point itself.
-        groundUnder(p, frame, relief, base);
-        height = base + (wet && depth >= minimumDepth ? depth * heightScale : 0.0);
+        if (wet && depth >= minimumDepth) {
+            height = beds + depth * heightScale;
+        } else {
+            // Mesh drape (owner 2026-12-09): on the ground, the ground under the point itself.
+            groundUnder(p, frame, relief, base);
+            height = base;
+        }
         return std::isfinite(height);
     };
     const auto smooth = [](double x) {

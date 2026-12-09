@@ -288,8 +288,10 @@ struct WaterLook {
 };
 
 /*!
- * \brief P5.7: the water surface's triangles: \p layer's display fan at the bed, placed as
- *        buildMeshSnapshot places the cells. The frame's thread (GUI). Null without geometry.
+ * \brief P5.7: the water surface's triangles: \p layer's display fan at its beds through
+ *        \p relief whatever the mesh's placement (owner 2026-12-09: the water stands at its
+ *        level; mesh_water.vert raises it by the depth, exaggerated alike). The frame's thread
+ *        (GUI). Null without geometry.
  */
 [[nodiscard]] std::shared_ptr<const WaterSnapshot>
 buildWaterSnapshot(const SWMM2DResultsLayer &layer, const GeoFrame &frame,
@@ -561,11 +563,11 @@ struct MeshArrowsSnapshot {
 /*!
  * \brief P5.8b: 2D's arrows of each shown vector row with its Arrows display on
  *        (SWMM2DResultsLayer::resultVectorGeometry over the view's footprint at its scale, at the
- *        current time: the row's spacing, lengths, colors and opacity), each laid flat at its
- *        cell's water level (the corners' mean bed plus the depth, exaggerated about the base
- *        height with \p relief as the water is); while the mesh lies on the ground
- *        (HeightField::meshOnGround), each corner at the ground under it plus the cell's depth
- *        (mesh drape, owner 2026-12-09). The shaft and head as wide in meters as 2D's are
+ *        current time: the row's spacing, lengths, colors and opacity), each on the water at
+ *        its level whatever the mesh's placement (owner 2026-12-09, "Ride the water"): each
+ *        corner at the bed under it plus its cell's depth, exaggerated about the base height with
+ *        \p relief as the water is (a finer terrain over the water hides it, as it hides the
+ *        water). The shaft and head as wide in meters as 2D's are
  *        in pixels at the view's scale. C6d: with them, the shown Flow Velocity row's glyphs
  *        (2D's legacy arrows, as its Pass 4 draws them) while the layer has a velocity. GUI
  *        thread. Null when no row draws arrows (the layer or the row hidden or transparent, its
@@ -631,12 +633,13 @@ struct MeshStreakInput {
  * \brief P5.8c: the trails of \p inputs, as 2D's paintStreakFrame_ draws them: each
  *        particle's history over the style's trail duration (from a point between two samples),
  *        thinned to kMaxStreakPieces pieces; each point on what is drawn under it, interpolated
- *        across its display triangle (owner 2026-12-09): the mesh as drawn, raised, with \p water
- *        (the levels the water pass draws, given while the water row shows), by the water's depth
- *        where the triangle's corners are wet and their depth reaches the row's minimum, scaled
- *        as mesh_water.vert raises the mesh; while the mesh lies on the ground
- *        (HeightField::meshOnGround) the ground under the point itself in the mesh's place (mesh
- *        drape, owner 2026-12-09); the alpha the style's color (or its speed palette's at the
+ *        across its display triangle (owner 2026-12-09): with \p water (the levels the water
+ *        pass draws, given while the water row shows), where the triangle's corners are wet and
+ *        their depth reaches the row's minimum, on the water at its level: the bed through
+ *        \p relief plus the depth, exaggerated alike, whatever the mesh's placement, as
+ *        mesh_water.vert raises the water ("Ride the water"); else on the mesh as drawn: the
+ *        ground under the point itself while the mesh lies on the ground
+ *        (HeightField::meshOnGround, mesh drape), else the bed; the alpha the style's color (or its speed palette's at the
  *        head's speed)
  *        times the input's opacity, the trail's visibility at the view's scale (none under 2 px
  *        across), its birth, death and retirement fades, and its share of the trail (0 at a

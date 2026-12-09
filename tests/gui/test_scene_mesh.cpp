@@ -827,23 +827,24 @@ private slots:
     void flowVelocityGlyphsMatch2D();
     void flowVelocityGlyphsFollowTheirStyle();
     // Owner 2026-12-08: the mesh on the terrain (option 1)
-    void everythingSitsOnTheTerrain();
+    void theCellsSitOnTheTerrainAndTheWaterAtItsLevel();
     void thePickMeetsTheDrapedMesh();
     void theDrapedCellsCoverTheirTerrain();
-    void arrowsStayOverTheDrapedCells();
+    void arrowsStayOverTheCells();
     // P5.8c
     void streaksFollowTheParticles();
     void streaksKeepTheirWindow();
     void streaksFadeAsTheirParticles();
     void streaksLieOnTheWaterOrTheTerrain();
     void streaksSitOnTheDrapedTerrain();
+    void streaksRideTheWaterOverTheTerrain();
     void theDrapedCellsStayOverTheTerrainBetweenTheirCorners();
     void aStreakIsDrawn();
     // Mesh drape (owner 2026-12-09)
     void meshTopologyIsTheWireframe();
     void vertexMarksCarryTheRowsLook();
     void theMeshTakesItsPlacement();
-    void onTheGroundArrowsFollowTheTerrain();
+    void arrowsRideTheWaterInEveryPlacement();
 };
 
 void TestSceneMesh::snapshotPlacesEveryVertex()
@@ -2176,31 +2177,30 @@ std::vector<WorldArrow> arrowsOf(const MeshArrowsSnapshot &arrows)
     return out;
 }
 
-/*! \brief The results cell's mean corner bed, meters. */
-double resultsCellBed(const SWMM2DResultsLayer &layer, int cell)
+/*! \brief Where an arrow's \p scene point lies in 3D (owner 2026-12-09, "Ride the water"): on
+ *         the water \p depth over the bed under it (the fixture's bed is a plane, so bedAt is the
+ *         display triangle's interpolation there), through \p relief. */
+Vec3d onTheWater(const GeoFrame &frame, const QPointF &scene, double depth,
+                 const HeightField *relief)
 {
-    const std::vector<double> &bed = layer.vertexBedElevations();
-    double sum = 0.0;
-    int n = 0;
-    for (int v : layer.cellVertexIndices()[std::size_t(cell)])
-        if (v >= 0) {
-            sum += bed[std::size_t(v)];
-            ++n;
-        }
-    return sum / n;
-}
-
-/*! \brief Where 2D's \p arrow lies in 3D: a scene point of it on the water of the cell under its
- *         middle, \p depth over the cell's bed, through \p relief. */
-Vec3d onTheWater(const SWMM2DResultsLayer &layer, const GeoFrame &frame,
-                 const OpenSWMM::Render::ResultVectorArrow &arrow, const QPointF &scene,
-                 double depth, const HeightField *relief)
-{
-    const int cell = layer.pickCellAt((arrow.tail + arrow.tip) / 2.0);
-    const double level = resultsCellBed(layer, cell) + depth;
+    const double level = bedAt(scene.x(), -scene.y()) + depth;
     Vec3d world;
     frame.canvasToWorld(scene.x(), -scene.y(), relief ? relief->relief(level) : level, world);
     return world;
+}
+
+/*! \brief How far \p world stands over the water \p depth deep on the bed under it, through
+ *         \p relief, meters; NaN when it cannot be placed. */
+double overTheWater(const GeoFrame &frame, const Vec3d &world, double depth,
+                    const HeightField *relief)
+{
+    double x = 0.0;
+    double y = 0.0;
+    double height = 0.0;
+    if (!frame.worldToCanvas(world, x, y, height))
+        return std::numeric_limits<double>::quiet_NaN();
+    const double level = bedAt(x, y) + depth;
+    return height - (relief ? relief->relief(level) : level);
 }
 
 /*! \brief The drawn arrow whose tip is within \p tolerance of \p tip, or null. */
@@ -2241,12 +2241,12 @@ void TestSceneMesh::arrowsMatch2D()
         const std::vector<WorldArrow> drawn = arrowsOf(*arrows);
         QCOMPARE(int(drawn.size()), arrows->count);
         for (const auto &arrow : geometry.arrows) {
-            const Vec3d tip = onTheWater(layer, frame, arrow, arrow.tip, 1.0, nullptr);
+            const Vec3d tip = onTheWater(frame, arrow.tip, 1.0, nullptr);
             const WorldArrow *match = arrowAt(drawn, tip, 2.0 * kFloatBudget);
             QVERIFY2(match, qPrintable(QStringLiteral("2D's arrow to (%1, %2) is not drawn")
                                            .arg(arrow.tip.x(), 0, 'f', 2)
                                            .arg(arrow.tip.y(), 0, 'f', 2)));
-            const Vec3d tail = onTheWater(layer, frame, arrow, arrow.tail, 1.0, nullptr);
+            const Vec3d tail = onTheWater(frame, arrow.tail, 1.0, nullptr);
             QVERIFY2((match->tail() - tail).length() <= 2.0 * kFloatBudget,
                      qPrintable(
                          QStringLiteral("tail off by %1 m").arg((match->tail() - tail).length())));
@@ -2262,8 +2262,9 @@ void TestSceneMesh::arrowsMatch2D()
 
 void TestSceneMesh::arrowsLieOnTheWater()
 {
-    // P5.8b: each arrow lies at its cell's water level, exaggerated as the water is: every
-    // corner 1 m over the bed through a threefold relief; in water 2.5 m deep, 2.5 m over it.
+    // P5.8b, owner 2026-12-09 ("Ride the water"): each arrow lies on the water at its level,
+    // exaggerated as the water is: every corner 1 m over the bed under it through a threefold
+    // relief; in water 2.5 m deep, 2.5 m over it.
     SpatialReferenceSystem srs(QStringLiteral("EPSG"), 32632);
     GeoFrame frame(&srs);
     HeightField relief;
@@ -2280,16 +2281,16 @@ void TestSceneMesh::arrowsLieOnTheWater()
         const std::vector<WorldArrow> drawn = arrowsOf(*arrows);
         QCOMPARE(int(drawn.size()), int(geometry.arrows.size()));
         for (const auto &arrow : geometry.arrows) {
-            const Vec3d tip = onTheWater(layer, frame, arrow, arrow.tip, depth, &relief);
+            const Vec3d tip = onTheWater(frame, arrow.tip, depth, &relief);
             const WorldArrow *match = arrowAt(drawn, tip, 2.0 * kFloatBudget);
             QVERIFY2(match, qPrintable(QStringLiteral("no arrow tip on the %1 m water at "
                                                       "(%2, %3)")
                                            .arg(depth)
                                            .arg(arrow.tip.x(), 0, 'f', 2)
                                            .arg(arrow.tip.y(), 0, 'f', 2)));
-            const Vec3d up = frame.upAt(tip);
             for (const Vec3d &corner : match->corners)
-                QVERIFY2(std::abs((corner - tip).dot(up)) <= 2.0 * kFloatBudget,
+                QVERIFY2(std::abs(overTheWater(frame, corner, depth, &relief)) <=
+                             2.0 * kFloatBudget,
                          "a corner is off the water's level");
         }
     }
@@ -2336,7 +2337,8 @@ void TestSceneMesh::arrowsFollowTheirRow()
 
 void TestSceneMesh::arrowsPointWithTheFlow()
 {
-    // P5.8b: the first frame runs east, the second north; a step turns the arrows.
+    // P5.8b: the first frame runs east, the second north; a step turns the arrows (over the ground:
+    // owner 2026-12-09, they lie on the water, which slopes with the bed).
     SpatialReferenceSystem srs(QStringLiteral("EPSG"), 32632);
     GeoFrame frame(&srs);
     SWMM2DResultsLayer layer;
@@ -2347,7 +2349,9 @@ void TestSceneMesh::arrowsPointWithTheFlow()
         const auto arrows = buildMeshArrows(layer, view, frame, nullptr);
         QVERIFY(arrows && arrows->count > 0);
         for (const WorldArrow &arrow : arrowsOf(*arrows)) {
-            const Vec3d along = (arrow.tip() - arrow.tail()).normalized();
+            const Vec3d up = frame.upAt(arrow.tip());
+            Vec3d along = arrow.tip() - arrow.tail();
+            along = (along - up * along.dot(up)).normalized();
             const Vec3d flow = time == 0 ? frame.eastAt(arrow.tip()) : frame.northAt(arrow.tip());
             QVERIFY2(along.dot(flow) > 0.999,
                      qPrintable(QStringLiteral("frame %1: an arrow points %2 off the flow")
@@ -2421,7 +2425,7 @@ void TestSceneMesh::anArrowIsDrawn()
         const double px = 1.0 / pixelsPerMeter; // scene units per pixel
         const double head = 16.0 * px;
         const auto pixel = [&](const QPointF &scene) {
-            return pixelOf(camera, onTheWater(layer, frame, arrow, scene, 1.0, nullptr));
+            return pixelOf(camera, onTheWater(frame, scene, 1.0, nullptr));
         };
         const QPoint shaft = pixel(arrow.tail + unit * (0.5 * (length - head)));
         const QPoint inHead = pixel(arrow.tip - unit * (0.5 * head) + normal * (3.0 * px));
@@ -2470,14 +2474,16 @@ void TestSceneMesh::anArrowIsDrawn()
     renderer.release();
 }
 
-void TestSceneMesh::everythingSitsOnTheTerrain()
+void TestSceneMesh::theCellsSitOnTheTerrainAndTheWaterAtItsLevel()
 {
     // Owner 2026-12-08 ("the mesh should be rendered on the surface of the terrain irrespective of
     // the z elevation", option 1): with a terrain, every vertex stands on the displayed terrain
     // under it, whatever its bed (20-24.5 m here, the terrain 120 m and up, exaggerated twice
-    // about 100 m): the cells and edges, the water's base (the shader raises it by depth x
-    // exaggeration), the vertex markers; and each arrow's corners over the terrain under them by
-    // depth x exaggeration (the mesh drape, owner 2026-12-09: point by point).
+    // about 100 m): the cells and edges, the vertex markers. Owner 2026-12-09 ("3d water surface
+    // must be at correct elevations", "Ride the water"): the water's base stays at its bed
+    // through the relief in every placement (the shader raises it by depth x exaggeration), and
+    // each arrow's corners the depth over the bed under them, as the water: far under the
+    // terrain here, which hides them.
     constexpr double kExaggeration = 2.0;
     constexpr float kDepth = 1.5f;
     constexpr double kTolerance = 0.02;
@@ -2527,20 +2533,33 @@ void TestSceneMesh::everythingSitsOnTheTerrain()
         qPrintable(
             QStringLiteral("mean height %1, the terrain's %2").arg(mesh->meanHeight).arg(sum / n)));
 
-    // The water's base.
-    const auto water = buildWaterSnapshot(layer, frame, &relief);
-    QVERIFY(water);
-    QCOMPARE(water->heightScale, kExaggeration);
-    int waterCorners = 0;
-    for (const WaterChunk &chunk : water->chunks)
-        for (const WaterVertex &vertex : chunk.vertices) {
-            const Vec3d world =
-                chunk.anchor + Vec3d(vertex.position[0], vertex.position[1], vertex.position[2]);
-            QVERIFY2(std::abs(heightOf(world) - terrainUnder(world)) <= kTolerance,
-                     "a water corner is off the terrain");
-            ++waterCorners;
-        }
-    QVERIFY(waterCorners > 0);
+    // The water's base: its bed through the relief, whatever the placement.
+    const std::vector<double> &beds = layer.vertexBedElevations();
+    for (const MeshPlacement placement :
+         {MeshPlacement::Automatic, MeshPlacement::Draped, MeshPlacement::AtBed}) {
+        relief.setMeshPlacement(placement);
+        const auto water = buildWaterSnapshot(layer, frame, &relief);
+        QVERIFY(water);
+        QCOMPARE(water->heightScale, kExaggeration);
+        int waterCorners = 0;
+        for (const WaterChunk &chunk : water->chunks)
+            for (const WaterVertex &vertex : chunk.vertices) {
+                const Vec3d world = chunk.anchor + Vec3d(vertex.position[0], vertex.position[1],
+                                                         vertex.position[2]);
+                const double expected = relief.relief(beds[std::size_t(vertex.vertex)]);
+                QVERIFY2(std::abs(heightOf(world) - expected) <= kTolerance,
+                         qPrintable(QStringLiteral("placement %1: a water corner at %2 m, its bed "
+                                                   "through the relief %3 m")
+                                        .arg(int(placement))
+                                        .arg(heightOf(world), 0, 'f', 3)
+                                        .arg(expected, 0, 'f', 3)));
+                QVERIFY2(terrainUnder(world) - heightOf(world) > 100.0,
+                         "a water corner is not far under the terrain: the test shows nothing");
+                ++waterCorners;
+            }
+        QVERIFY(waterCorners > 0);
+    }
+    relief.setMeshPlacement(MeshPlacement::Automatic);
 
     // The vertex markers.
     const auto markers = buildMeshVertices(&layer, nullptr, 1.0, wholeMesh(layer), frame, &relief);
@@ -2554,7 +2573,7 @@ void TestSceneMesh::everythingSitsOnTheTerrain()
                      "a vertex marker is off the terrain");
         }
 
-    // The arrows: each corner over the terrain under it by the depth, as the water is raised.
+    // The arrows: each corner on the water at its level, the depth over the bed under it.
     const MeshViewSampling view = wholeMesh(layer);
     const auto geometry = layer.resultVectorGeometry(row, view.footprint, view.pixelsPerUnit);
     QVERIFY(!geometry.arrows.empty());
@@ -2564,12 +2583,10 @@ void TestSceneMesh::everythingSitsOnTheTerrain()
     QCOMPARE(int(drawn.size()), int(geometry.arrows.size()));
     for (const WorldArrow &arrow : drawn)
         for (const Vec3d &corner : arrow.corners) {
-            const double expected = terrainUnder(corner) + kDepth * kExaggeration;
-            QVERIFY2(std::abs(heightOf(corner) - expected) <= kTolerance,
-                     qPrintable(QStringLiteral("an arrow corner at %1 m, the terrain under it and "
-                                               "the depth %2 m")
-                                    .arg(heightOf(corner), 0, 'f', 3)
-                                    .arg(expected, 0, 'f', 3)));
+            const double off = overTheWater(frame, corner, kDepth, &relief);
+            QVERIFY2(std::abs(off) <= kTolerance,
+                     qPrintable(QStringLiteral("an arrow corner %1 m off the water's level")
+                                    .arg(off, 0, 'f', 3)));
         }
 }
 
@@ -2723,17 +2740,18 @@ void TestSceneMesh::theDrapedCellsCoverTheirTerrain()
     }
 }
 
-void TestSceneMesh::arrowsStayOverTheDrapedCells()
+void TestSceneMesh::arrowsStayOverTheCells()
 {
     // Owner 2026-12-08 (D5): the cells' depth bias does not reach the arrows on them. On 2 mm of
-    // water (the row set to draw from 1 mm) over cells draped on a flat terrain, seen in an
-    // orthographic view tilted 60 degrees
+    // water (the row set to draw from 1 mm) over cells at their beds (20-24.5 m), a flat terrain
+    // under them (15 m), seen in an orthographic view tilted 60 degrees
     // (where the bias is taken over a share of the depth range), the shaft of the arrow over each
-    // cell shows the arrow's color.
+    // cell shows the arrow's color. (The arrows ride the water at its level, owner 2026-12-09: a
+    // terrain over the beds hides them, and cells draped on it would lie over them.)
     Device device = openDevice();
     if (!device.rhi)
         QSKIP("No QRhi device with texture arrays");
-    constexpr float kTerrain = 27.0f;
+    constexpr float kTerrain = 15.0f;
     constexpr float kDepth = 0.002f;
     SpatialReferenceSystem srs(QStringLiteral("EPSG"), 32632);
     GeoFrame frame(&srs);
@@ -2741,6 +2759,7 @@ void TestSceneMesh::arrowsStayOverTheDrapedCells()
     HeightField relief;
     relief.setProvider(&plateau);
     QVERIFY(relief.hasTerrain());
+    relief.setMeshPlacement(MeshPlacement::AtBed);
     SWMM2DResultsLayer layer;
     auto *row = showArrows(layer, kDepth);
     QVERIFY(row);
@@ -2758,14 +2777,15 @@ void TestSceneMesh::arrowsStayOverTheDrapedCells()
     camera.setViewportSize({400, 300});
     camera.setMode(SceneCameraModel::Mode::Ortho);
     Vec3d center;
-    QVERIFY(frame.canvasToWorld(kX0 + 15.0, kY0 + 10.0, kTerrain, center));
+    const double centerBed = bedAt(kX0 + 15.0, kY0 + 10.0);
+    QVERIFY(frame.canvasToWorld(kX0 + 15.0, kY0 + 10.0, centerBed, center));
     camera.lookAt(center, 45.0, 0.0, 60.0);
     const GlobeRenderer::FrameInput input = inputFor(camera);
     // The view's scale east-west (the arrows run east): the pixels between two points 1 m apart.
     Vec3d a;
     Vec3d b;
-    QVERIFY(frame.canvasToWorld(kX0 + 15.0, kY0 + 10.0, kTerrain, a));
-    QVERIFY(frame.canvasToWorld(kX0 + 16.0, kY0 + 10.0, kTerrain, b));
+    QVERIFY(frame.canvasToWorld(kX0 + 15.0, kY0 + 10.0, centerBed, a));
+    QVERIFY(frame.canvasToWorld(kX0 + 16.0, kY0 + 10.0, centerBed, b));
     const QPointF pa = *camera.pixelAt(a);
     const QPointF pb = *camera.pixelAt(b);
     const double pixelsPerMeter = std::hypot(pb.x() - pa.x(), pb.y() - pa.y());
@@ -2804,7 +2824,8 @@ void TestSceneMesh::arrowsStayOverTheDrapedCells()
         const double head = 16.0 / pixelsPerMeter;
         const QPointF shaft = arrow.tail + axis / length * (0.5 * (length - head));
         Vec3d world;
-        QVERIFY(frame.canvasToWorld(shaft.x(), -shaft.y(), kTerrain + kDepth, world));
+        QVERIFY(frame.canvasToWorld(shaft.x(), -shaft.y(), bedAt(shaft.x(), -shaft.y()) + kDepth,
+                                    world));
         const QPoint pixel = pixelOf(camera, world);
         if (!image.rect().contains(pixel))
             continue;
@@ -2904,11 +2925,11 @@ std::vector<WorldPiece> piecesOf(const MeshStreaksSnapshot &streaks)
 /*!
  * \brief Owner 2026-12-09: where a trail point is drawn: on the water surface where the water
  *        draws it (\p levels given, the display triangle's three corners wet and their depth
- *        there at least \p minimumDepth: mesh_water.vert raises each corner of the draped mesh by
- *        its depth, scaled as the relief scales heights), else on the mesh (the bed through
- *        \p relief), each interpolated across the display triangle under it; while the mesh lies
- *        on the ground (the mesh drape, owner 2026-12-09), the ground under the point itself in
- *        the mesh's place.
+ *        there at least \p minimumDepth), at its level ("Ride the water": the bed through
+ *        \p relief plus the depth, exaggerated alike, whatever the mesh's placement); else on the
+ *        mesh as drawn (the bed through \p relief), each interpolated across the display triangle
+ *        under it; while the mesh lies on the ground (the mesh drape), the ground under the point
+ *        itself in the mesh's place.
  */
 Vec3d onTheSurfaceAt(const SWMM2DResultsLayer &layer, const GeoFrame &frame, const QPointF &scene,
                      const HeightField *relief, const WaterLevelsSnapshot *levels = nullptr,
@@ -2931,13 +2952,15 @@ Vec3d onTheSurfaceAt(const SWMM2DResultsLayer &layer, const GeoFrame &frame, con
         if (std::min({l[0], l[1], l[2]}) < -1e-9)
             continue;
         double base = 0.0;
+        double beds = 0.0;
         double depth = 0.0;
         bool wet = levels != nullptr;
         for (int k = 0; k < 3; ++k) {
             const int v = tri[std::size_t(k)];
-            base += l[std::size_t(k)] *
-                    meshDisplayedHeight(layer.m_sceneVerts[v],
-                                        layer.vertexBedElevations()[std::size_t(v)], frame, relief);
+            const double bed = layer.vertexBedElevations()[std::size_t(v)];
+            base +=
+                l[std::size_t(k)] * meshDisplayedHeight(layer.m_sceneVerts[v], bed, frame, relief);
+            beds += l[std::size_t(k)] * (relief ? relief->relief(bed) : bed);
             if (levels) {
                 wet = wet && levels->texels[std::size_t(4 * v + 3)] > 0.5f;
                 depth += l[std::size_t(k)] * levels->texels[std::size_t(4 * v)];
@@ -2945,12 +2968,13 @@ Vec3d onTheSurfaceAt(const SWMM2DResultsLayer &layer, const GeoFrame &frame, con
         }
         double lon = 0.0;
         double lat = 0.0;
-        if (relief && relief->meshOnGround() && frame.isGlobe() &&
-            frame.canvasToGeodetic(scene.x(), -scene.y(), lon, lat))
-            base = relief->heightAt(lon, lat);
-        height =
-            base +
-            (wet && depth >= minimumDepth ? depth * (relief ? relief->exaggeration() : 1.0) : 0.0);
+        if (wet && depth >= minimumDepth)
+            height = beds + depth * (relief ? relief->exaggeration() : 1.0);
+        else if (relief && relief->meshOnGround() && frame.isGlobe() &&
+                 frame.canvasToGeodetic(scene.x(), -scene.y(), lon, lat))
+            height = relief->heightAt(lon, lat);
+        else
+            height = base;
         break;
     }
     Vec3d world;
@@ -3242,6 +3266,59 @@ void TestSceneMesh::streaksSitOnTheDrapedTerrain()
                  qPrintable(QStringLiteral("at bed, point %1 stands %2 m under the terrain")
                                 .arg(i)
                                 .arg(relief.heightAt(g.lon, g.lat) - g.height)));
+    }
+}
+
+void TestSceneMesh::streaksRideTheWaterOverTheTerrain()
+{
+    // Owner 2026-12-09 ("Ride the water"): where the water is drawn, a trail lies on it at its
+    // level, the bed through the relief plus the depth, whatever the mesh's placement: over
+    // RampHeights (120 m and up; the beds 20-24.5 m, twice about 100 m) far under the terrain,
+    // the same in every placement.
+    SpatialReferenceSystem srs(QStringLiteral("EPSG"), 32632);
+    GeoFrame frame(&srs);
+    RampHeights ramp;
+    HeightField relief;
+    relief.setProvider(&ramp);
+    relief.setRelief(2.0, 100.0);
+    QVERIFY(relief.hasTerrain());
+    SWMM2DResultsLayer layer;
+    QVERIFY(showArrows(layer));
+    auto *water = layer.waterSurfaceSublayer();
+    QVERIFY(water);
+    water->setVisible(true);
+    water->setOpacity(1.0);
+    const auto levels = buildWaterLevels(layer);
+    QVERIFY(levels && levels->wetCells > 0);
+    const double minimumDepth = water->waterStyle()->minimumDepth();
+    OpenSWMM::Render::FlowStreakStyle style;
+    styleStreaks(style);
+    const std::vector<QPointF> history = eastward(25);
+    for (const MeshPlacement placement :
+         {MeshPlacement::Automatic, MeshPlacement::Draped, MeshPlacement::AtBed}) {
+        relief.setMeshPlacement(placement);
+        const auto streaks =
+            buildMeshStreaks(layer, {{particleFrame(layer, {history}, 0.1), &style, 1.0, 1.0}},
+                             wholeMesh(layer), frame, &relief, levels.get());
+        QVERIFY(streaks);
+        const std::vector<WorldPiece> trail = oneTrail(*streaks);
+        QCOMPARE(int(trail.size()), 24);
+        for (int i = 0; i <= 24; ++i) {
+            const Vec3d end = i < 24 ? trail[std::size_t(i)].a : trail.back().b;
+            const Vec3d expected = onTheSurfaceAt(layer, frame, history[std::size_t(i)], &relief,
+                                                  levels.get(), minimumDepth);
+            QVERIFY2((end - expected).length() <= 2.0 * kFloatBudget,
+                     qPrintable(QStringLiteral("placement %1: point %2 is %3 m off the water")
+                                    .arg(int(placement))
+                                    .arg(i)
+                                    .arg((end - expected).length())));
+            const GeoPoint g = GeoFrame::geodeticFromEcef(end);
+            QVERIFY2(relief.heightAt(g.lon, g.lat) - g.height > 100.0,
+                     qPrintable(QStringLiteral("placement %1: point %2 is not far under the "
+                                               "terrain")
+                                    .arg(int(placement))
+                                    .arg(i)));
+        }
     }
 }
 
@@ -4035,15 +4112,14 @@ std::array<QPointF, 5> glyphTails()
 
 /*! \brief C6d: the drawn glyph with its tail at scene point \p tail, pointing east \p length
  *         scene units, on the water 1 m deep; null when none is there. */
-const WorldArrow *eastGlyphAt(const SWMM2DResultsLayer &layer, const GeoFrame &frame,
-                              const std::vector<WorldArrow> &drawn, const QPointF &tail,
-                              double length)
+const WorldArrow *eastGlyphAt(const GeoFrame &frame, const std::vector<WorldArrow> &drawn,
+                              const QPointF &tail, double length)
 {
     const OpenSWMM::Render::ResultVectorArrow arrow{tail, tail + QPointF(length, 0.0), QColor()};
-    const WorldArrow *match = arrowAt(
-        drawn, onTheWater(layer, frame, arrow, arrow.tip, 1.0, nullptr), 2.0 * kFloatBudget);
-    if (!match || (match->tail() - onTheWater(layer, frame, arrow, tail, 1.0, nullptr)).length() >
-                      2.0 * kFloatBudget)
+    const WorldArrow *match =
+        arrowAt(drawn, onTheWater(frame, arrow.tip, 1.0, nullptr), 2.0 * kFloatBudget);
+    if (!match ||
+        (match->tail() - onTheWater(frame, tail, 1.0, nullptr)).length() > 2.0 * kFloatBudget)
         return nullptr;
     return match;
 }
@@ -4070,7 +4146,7 @@ void TestSceneMesh::flowVelocityGlyphsMatch2D()
     QCOMPARE(arrows->count, 5);
     const std::vector<WorldArrow> drawn = arrowsOf(*arrows);
     for (const QPointF &tail : glyphTails()) {
-        const WorldArrow *match = eastGlyphAt(layer, frame, drawn, tail, 20.0 / 7.0);
+        const WorldArrow *match = eastGlyphAt(frame, drawn, tail, 20.0 / 7.0);
         QVERIFY2(match, qPrintable(QStringLiteral("no glyph from (%1, %2) m")
                                        .arg(tail.x() - kX0)
                                        .arg(-tail.y() - kY0)));
@@ -4111,8 +4187,7 @@ void TestSceneMesh::flowVelocityGlyphsFollowTheirStyle()
     QCOMPARE(arrows->count, 5);
     std::vector<WorldArrow> drawn = arrowsOf(*arrows);
     for (const QPointF &tail : glyphTails())
-        QVERIFY2(eastGlyphAt(layer, frame, drawn, tail, logLength),
-                 "a glyph is not 20 px x ln 2 long");
+        QVERIFY2(eastGlyphAt(frame, drawn, tail, logLength), "a glyph is not 20 px x ln 2 long");
 
     style->setColorByMagnitude(true);
     const QColor bySpeed = style->colorForSpeed(1.0);
@@ -4132,7 +4207,7 @@ void TestSceneMesh::flowVelocityGlyphsFollowTheirStyle()
     QCOMPARE(int(layer.m_sceneTris.size()), 10);
     drawn = arrowsOf(*arrows);
     for (const SWMM2DResultsLayer::SceneTri &tri : layer.m_sceneTris)
-        QVERIFY2(eastGlyphAt(layer, frame, drawn, tri.centroid, logLength),
+        QVERIFY2(eastGlyphAt(frame, drawn, tri.centroid, logLength),
                  qPrintable(QStringLiteral("no glyph from the centroid (%1, %2) m")
                                 .arg(tri.centroid.x() - kX0)
                                 .arg(-tri.centroid.y() - kY0)));
@@ -4375,14 +4450,13 @@ void TestSceneMesh::theMeshTakesItsPlacement()
     QCOMPARE(meshDisplayedHeight(scene, kBed, frame, nullptr), kBed); // no relief: the bed as is
 }
 
-void TestSceneMesh::onTheGroundArrowsFollowTheTerrain()
+void TestSceneMesh::arrowsRideTheWaterInEveryPlacement()
 {
-    // Mesh drape (owner 2026-12-09: arrows "stay 3D but take the terrain height point by
-    // point"): while the mesh lies on the ground, each corner of an arrow stands over the ground
-    // under it by its cell's depth x exaggeration (RampHeights: the ground differs across one
-    // arrow), over the plane at the base height for Draped without a terrain; At bed elevations,
-    // the arrow lies flat at its cell's level as before (the corners' mean bed through the
-    // relief, plus the depth), the terrain under it or not.
+    // Owner 2026-12-09 ("Ride the water"): whatever the mesh's placement, each corner of an arrow
+    // stands on the water at its level: its cell's depth over the bed under it, exaggerated about
+    // the base height as the water is (the bed slopes across one arrow, so its corners differ),
+    // never on the ground: over RampHeights (120 m and up; the beds 20-24.5 m) the arrows lie far
+    // under the terrain, which hides them as it hides the water.
     constexpr double kExaggeration = 2.0;
     constexpr double kBase = 100.0;
     constexpr float kDepth = 1.5f;
@@ -4395,15 +4469,13 @@ void TestSceneMesh::onTheGroundArrowsFollowTheTerrain()
     const MeshViewSampling view = wholeMesh(layer);
     const auto geometry = layer.resultVectorGeometry(row, view.footprint, view.pixelsPerUnit);
     QVERIFY(!geometry.arrows.empty());
-    const double lift = kDepth * kExaggeration;
-    const auto heightOf = [](const Vec3d &world) {
-        return GeoFrame::geodeticFromEcef(world).height;
-    };
-    // Empty when every 2D arrow is drawn as `onGround` says; spread: the most an arrow's corner
-    // heights differ.
+    // Empty when every 2D arrow is drawn on the water; spread: the most an arrow's corner heights
+    // differ; under: the least a corner lies under the terrain.
     double spread = 0.0;
-    const auto check = [&](const HeightField &relief, bool onGround) {
+    double under = INFINITY;
+    const auto check = [&](const HeightField &relief) {
         spread = 0.0;
+        under = INFINITY;
         const auto arrows = buildMeshArrows(layer, view, frame, &relief);
         if (!arrows)
             return QStringLiteral("no arrows");
@@ -4411,40 +4483,23 @@ void TestSceneMesh::onTheGroundArrowsFollowTheTerrain()
         if (drawn.size() != geometry.arrows.size())
             return QStringLiteral("%1 arrows, 2D %2").arg(drawn.size()).arg(geometry.arrows.size());
         for (const auto &arrow : geometry.arrows) {
-            const int cell = layer.pickCellAt((arrow.tail + arrow.tip) / 2.0);
-            if (cell < 0)
-                return QStringLiteral("an arrow off the mesh");
-            double beds = 0.0;
-            int corners = 0;
-            for (int v : layer.cellVertexIndices()[std::size_t(cell)])
-                if (v >= 0) {
-                    beds += relief.relief(layer.vertexBedElevations()[std::size_t(v)]);
-                    ++corners;
-                }
-            double level = beds / corners + lift;
-            double lon = 0.0;
-            double lat = 0.0;
-            if (onGround && frame.canvasToGeodetic(arrow.tip.x(), -arrow.tip.y(), lon, lat))
-                level = relief.heightAt(lon, lat) + lift;
-            Vec3d tip;
-            frame.canvasToWorld(arrow.tip.x(), -arrow.tip.y(), level, tip);
-            const WorldArrow *match = arrowAt(drawn, tip, kTolerance);
+            const WorldArrow *match =
+                arrowAt(drawn, onTheWater(frame, arrow.tip, kDepth, &relief), kTolerance);
             if (!match)
-                return QStringLiteral("no arrow tip at (%1, %2), %3 m")
+                return QStringLiteral("no arrow tip on the water at (%1, %2)")
                     .arg(arrow.tip.x(), 0, 'f', 2)
-                    .arg(arrow.tip.y(), 0, 'f', 2)
-                    .arg(level, 0, 'f', 2);
+                    .arg(arrow.tip.y(), 0, 'f', 2);
             double low = INFINITY;
             double high = -INFINITY;
             for (const Vec3d &corner : match->corners) {
+                const double off = overTheWater(frame, corner, kDepth, &relief);
+                if (!(std::abs(off) <= kTolerance))
+                    return QStringLiteral("a corner %1 m off the water's level")
+                        .arg(off, 0, 'f', 3);
                 const GeoPoint g = GeoFrame::geodeticFromEcef(corner);
-                const double expected = onGround ? relief.heightAt(g.lon, g.lat) + lift : level;
-                if (std::abs(heightOf(corner) - expected) > kTolerance)
-                    return QStringLiteral("a corner at %1 m, expected %2 m")
-                        .arg(heightOf(corner), 0, 'f', 3)
-                        .arg(expected, 0, 'f', 3);
-                low = std::min(low, heightOf(corner));
-                high = std::max(high, heightOf(corner));
+                low = std::min(low, g.height);
+                high = std::max(high, g.height);
+                under = std::min(under, relief.heightAt(g.lon, g.lat) - g.height);
             }
             spread = std::max(spread, high - low);
         }
@@ -4455,23 +4510,20 @@ void TestSceneMesh::onTheGroundArrowsFollowTheTerrain()
     HeightField relief;
     relief.setProvider(&ramp);
     relief.setRelief(kExaggeration, kBase);
-    QVERIFY(relief.meshOnGround()); // Automatic over a terrain
-    QString failure = check(relief, true);
-    QVERIFY2(failure.isEmpty(), qPrintable(QStringLiteral("automatic: ") + failure));
-    QVERIFY2(spread > 0.1, "the ground is level across every arrow: the test shows nothing");
-    relief.setMeshPlacement(MeshPlacement::Draped);
-    failure = check(relief, true);
-    QVERIFY2(failure.isEmpty(), qPrintable(QStringLiteral("draped: ") + failure));
-    relief.setMeshPlacement(MeshPlacement::AtBed);
-    QVERIFY(!relief.meshOnGround());
-    failure = check(relief, false);
-    QVERIFY2(failure.isEmpty(), qPrintable(QStringLiteral("at bed: ") + failure));
-    QVERIFY(spread <= 2.0 * kTolerance);
+    for (const MeshPlacement placement :
+         {MeshPlacement::Automatic, MeshPlacement::Draped, MeshPlacement::AtBed}) {
+        relief.setMeshPlacement(placement);
+        const QString failure = check(relief);
+        QVERIFY2(failure.isEmpty(),
+                 qPrintable(QStringLiteral("placement %1: ").arg(int(placement)) + failure));
+        QVERIFY2(spread > 0.1, "the bed is level across every arrow: the test shows nothing");
+        QVERIFY2(under > 100.0, "an arrow is not far under the terrain: the test shows nothing");
+    }
     HeightField plane;
     plane.setRelief(kExaggeration, kBase);
     plane.setMeshPlacement(MeshPlacement::Draped);
     QVERIFY(!plane.hasTerrain() && plane.meshOnGround());
-    failure = check(plane, true);
+    const QString failure = check(plane);
     QVERIFY2(failure.isEmpty(), qPrintable(QStringLiteral("draped on the plane: ") + failure));
 }
 
