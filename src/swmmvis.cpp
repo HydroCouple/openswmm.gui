@@ -3019,7 +3019,6 @@ void SWMMVis::initializeLegendDockWidget()
     mLayerStylingDock = new openswmmvis::ui::LayerStylingDock(this);
     addDockWidget(Qt::RightDockWidgetArea, mLayerStylingDock);
     mLayerStylingDock->hide();
-}
 
     // Particle Tracer (PARTICLE_TRACER_PLAN_2026-12-09.md): one panel per project, the active
     // project's shown; opened from Analysis > 2D > Particle Tracer or View > Panels.
@@ -3029,6 +3028,7 @@ void SWMMVis::initializeLegendDockWidget()
     mParticleTraceDock->hide();
     connect(mParticleTraceDock, &openswmmvis::particles::ParticleTraceDock::panelCreated, this,
             &SWMMVis::watchParticleTracePanel);
+}
 
 void SWMMVis::initializeLayersDockWidget()
 {
@@ -8046,9 +8046,9 @@ void SWMMVis::onActiveSubWindowChanged(QMdiSubWindow *window)
         for (auto *dock : {mTimeSeriesDock, mProfiles1DDock, mProfiles2DDock, mTerrainProfilesDock})
             if (dock)
                 dock->setActiveContext(nullptr);
-        // Real "all projects closed" — clear bindings.
         if (mParticleTraceDock)
             mParticleTraceDock->setProject(nullptr);
+        // Real "all projects closed" — clear bindings.
         setWindowTitle(QStringLiteral("SWMMVis"));
         UnitSystem::setActiveProject(nullptr);
         mCheckBoxLevelOffsetMode->setEnabled(false);
@@ -8530,10 +8530,10 @@ void SWMMVis::onActiveSubWindowChanged(QMdiSubWindow *window)
     // Slice SP.4 — same binding for the Section View dock.
     if (mSectionViewPanel)
         mSectionViewPanel->setProject(pw->modelLayer());
-
-    // Rebind the Attribute Table to this project. setProject rebuilds the
     if (mParticleTraceDock)
         mParticleTraceDock->setProject(pw);
+
+    // Rebind the Attribute Table to this project. setProject rebuilds the
     // model, so the dynamics source has to be re-applied after it — each tab
     // carries its own active run.
     if (mAttributeTablePanel) {
