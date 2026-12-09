@@ -1,0 +1,449 @@
+/**
+ * @file      test_globe_particle_view.cpp
+ * @brief     Particle Tracer (PARTICLE_TRACER_PLAN_2026-12-09.md, 3D): a particle trace layer in a
+ *            real project window's 3D view.
+ * @details   A project window on globe3d_mesh/mesh2d.inp (EPSG:32632) with the 3D Scene shown; a
+ *            synthetic 2D results channel (particletrace_fixture.h: unit quads, a bed at 0, 1 m of
+ *            water flowing east at 0.5 m/s, placed beside the model) added as the app adds one, a
+ *            particle trace run on it and its layer added following the results. Offscreen the
+ *            scene does not render, so the cases read what the view hands the scene item:
+ *            - the particles appear: a marker per particle of the trace's current frame in the
+ *              style's color and size, standing on the water (the channel's depth over the bed's
+ *              displayed height) with the Water surface and the water row shown, on the bed with
+ *              the Terrain surface, lifted by the height offset; stranded ones left out when the
+ *              style hides them;
+ *            - a results step moves them; hiding the layer removes them and showing it brings them
+ *              back; hiding its row draws none; removing the layer removes them;
+ *            - the 3D options are properties of the style (the layer style dialog's grid) and
+ *              round-trip through its JSON.
+ *            Outputs go to tests/output/globe3d/particles.
+ * @author    Caleb Buahin <caleb.buahin@gmail.com>
+ * @date      2026
+ * @copyright Copyright (c) 2026 Caleb Buahin. All rights reserved.
+ * @license   GPL-3.0-or-later
+ */
+
+#include "layers/particletracelayer.h"
+#include "layers/swmm2dresultslayer.h"
+#include "layers/swmmmodellayer.h"
+#include "map/mapcanvas.h"
+#include "map/spatialreferencesystem.h"
+#include "output/particletracejob.h"
+#include "output/particletracerun.h"
+#include "particletrace_fixture.h"
+#include "project/openswmmvisworkspace.h"
+#include "render/sublayers/watersurfacesublayer.h"
+#include "scene/geoframe.h"
+#include "scene/globesceneitem.h"
+#include "scene/globeview.h"
+#include "scene/particlesnapshot.h"
+#include "scene/terraindisplaymodel.h"
+#include "swmmvisprojectwindow.h"
+
+#include <QDir>
+#include <QFile>
+#include <QJsonObject>
+#include <QMetaProperty>
+#include <QSettings>
+#include <QTest>
+
+#include <atomic>
+#include <cmath>
+#include <memory>
+#include <vector>
+
+using namespace openswmmvis::scene;
+using openswmmvis::particles::ParticleState;
+using openswmmvis::particles::ParticleStyle;
+using openswmmvis::particles::ParticleTraceLayer;
+using openswmmvis::particles::ParticleTraceReply;
+using openswmmvis::particles::ParticleTraceRequest;
+using openswmmvis::particles::ReleaseSource;
+
+namespace
+{
+
+constexpr int kNx = 200;       ///< The channel: 200 m long ...
+constexpr int kNy = 4;         ///< ... and 4 m wide, unit quads.
+constexpr int kFrames = 5;     ///< 60 s apart.
+constexpr double kStep = 60.0; ///< s.
+constexpr double kDepth = 1.0; ///< m, every cell, every frame.
+constexpr int kParticles = 40;
+constexpr int kReleaseCell = 1 * kNx + 20; ///< Row 1, column 20: 20 m along the channel.
+constexpr double kHeightTolerance = 0.05;  ///< m: the anchors are float offsets over 32 km.
+/// Beside the model (J1 at 499990, 6100020): the channel runs x 499900..500100, y 6099990..94.
+const QPointF kOrigin(499900.0, 6099990.0);
+
+QString fixture(const QString &name)
+{
+    return QDir(qEnvironmentVariable("SWMMVIS_GUI_TEST_DATA", QStringLiteral(".")))
+        .filePath(QStringLiteral("globe3d_mesh/") + name);
+}
+
+QString outputDir()
+{
+    QDir().mkpath(QStringLiteral(SWMMVIS_GLOBE_TEST_OUTPUT));
+    return QStringLiteral(SWMMVIS_GLOBE_TEST_OUTPUT);
+}
+
+/*! \brief Straight RGBA8 as the snapshot packs a marker's fill. */
+quint32 packed(const QColor &color)
+{
+    const QColor rgb = color.toRgb();
+    return quint32(rgb.red()) | (quint32(rgb.green()) << 8) | (quint32(rgb.blue()) << 16) |
+           (quint32(rgb.alpha()) << 24);
+}
+
+/*! \brief One marker, back in the canvas CRS: its position and displayed height. */
+struct Placed {
+    double x = 0.0;
+    double y = 0.0;
+    double height = 0.0;
+};
+
+/*! \brief A shown project window on mesh2d.inp with the 3D Scene, the channel and its trace. */
+struct Harness {
+    OpenSWMMVisWorkspace *ws = nullptr;
+    SWMMVisProjectWindow *window = nullptr;
+    MapCanvas *canvas = nullptr;
+    GlobeView *globe = nullptr;
+    SWMM2DResultsLayer *results = nullptr;
+    ParticleTraceLayer *trace = nullptr;
+    QString resultsPath;
+    QString tracePath;
+
+    bool open()
+    {
+        ws = OpenSWMMVisWorkspace::newInstance(QString(), nullptr);
+        window = new SWMMVisProjectWindow(ws, fixture(QStringLiteral("mesh2d.inp")), nullptr);
+        QList<QString> warnings, errors;
+        if (!window->loadModel(warnings, errors))
+            return false;
+        window->resize(900, 700);
+        window->show();
+        if (!QTest::qWaitForWindowExposed(window))
+            return false;
+        canvas = window->canvas();
+        window->setMapRenderer(SWMMVisProjectWindow::MapRenderer::Scene3D);
+        globe = window->globeView();
+        QTest::qWait(50);
+        return canvas && window->modelLayer() && globe && globe->frame() &&
+               globe->frame()->isGlobe();
+    }
+
+    /*! \brief Writes the channel and adds it as the app adds a results file (SI, the model's CRS). */
+    bool addChannel()
+    {
+        QDir(outputDir()).remove(QStringLiteral("channel_results.h5"));
+        resultsPath =
+            particletrace_fixture::writeResults(outputDir(), "channel_results.h5", kNx, kNy,
+                                                QPointF(0.5, 0.0), kFrames, kStep, true, kOrigin)
+                .path;
+        auto source = std::make_unique<HDF5Mesh2DSource>();
+        if (!source->open(resultsPath))
+            return false;
+        results = new SWMM2DResultsLayer(QStringLiteral("2D Results"), nullptr);
+        results->setFallbackCoordinateScale(1.0);
+        results->setSource(std::move(source));
+        if (window->modelLayer() && window->modelLayer()->srs())
+            results->setSRS(new SpatialReferenceSystem(*window->modelLayer()->srs(), results),
+                            true);
+        canvas->addLayer(results, false);
+        return QTest::qWaitFor([&] { return results->cellCount() == kNx * kNy; }, 10000);
+    }
+
+    bool waitForMesh()
+    {
+        return QTest::qWaitFor([&] { return globe->mesh() && globe->meshColors(); }, 10000);
+    }
+
+    /*! \brief Steps the results to \p time and waits for that step's colors. */
+    bool showTime(int time)
+    {
+        results->setCurrentTimeIndex(time);
+        return QTest::qWaitFor(
+            [&] {
+                const auto colors = globe->meshColors();
+                return colors && colors->time == time;
+            },
+            5000);
+    }
+
+    /*! \brief A pulse of kParticles into kReleaseCell at the results' start, no dispersion. */
+    bool runTrace()
+    {
+        ParticleTraceRequest request;
+        request.resultsPath = resultsPath;
+        request.outputPath =
+            QDir(outputDir()).filePath(QStringLiteral("channel_results.ptrace-1.h5"));
+        QFile::remove(request.outputPath);
+        request.schedule.particleCount = kParticles;
+        ReleaseSource source;
+        source.kind = ReleaseSource::Kind::Cell;
+        source.cell = kReleaseCell;
+        source.sourceId = 1;
+        request.sources = {source};
+        std::atomic_bool cancel{false};
+        const ParticleTraceReply reply = openswmmvis::particles::runParticleTrace(request, cancel);
+        if (!reply.error.isEmpty()) {
+            qWarning() << reply.error;
+            return false;
+        }
+        tracePath = reply.outputPath;
+        return true;
+    }
+
+    /*! \brief Adds the trace as the controller adds one: the results' CRS, following them. */
+    bool addTrace()
+    {
+        trace = new ParticleTraceLayer(tracePath);
+        if (!trace->isOpen()) {
+            qWarning() << trace->error();
+            return false;
+        }
+        if (results->srs())
+            trace->setSRS(new SpatialReferenceSystem(*results->srs(), trace), true);
+        trace->followResults(results);
+        canvas->addLayer(trace, false);
+        return QTest::qWaitFor(
+            [&] {
+                const auto p = globe->particles();
+                return p && p->count > 0;
+            },
+            10000);
+    }
+
+    /*! \brief Until the view publishes a snapshot other than \p revision. */
+    bool waitForParticlesAfter(quint64 revision)
+    {
+        return QTest::qWaitFor(
+            [&] {
+                const auto p = globe->particles();
+                return p && p->revision != revision;
+            },
+            5000);
+    }
+
+    /*! \brief A height as the display shows it: exaggerated about the base height (R6). */
+    double shown(double height) const
+    {
+        const TerrainDisplayModel *display = window->terrainDisplay();
+        return display->baseHeight() + (height - display->baseHeight()) * display->exaggeration();
+    }
+
+    double exaggeration() const { return window->terrainDisplay()->exaggeration(); }
+
+    /*! \brief Every marker of the view's snapshot back in the canvas CRS, in snapshot order. */
+    std::vector<Placed> placed() const
+    {
+        std::vector<Placed> out;
+        const auto p = globe->particles();
+        if (!p)
+            return out;
+        for (const ParticleChunk &chunk : p->chunks)
+            for (const NetworkMarker &marker : chunk.markers) {
+                const Vec3d world(chunk.anchor.x + marker.position[0],
+                                  chunk.anchor.y + marker.position[1],
+                                  chunk.anchor.z + marker.position[2]);
+                Placed at;
+                if (globe->frame()->worldToCanvas(world, at.x, at.y, at.height))
+                    out.push_back(at);
+            }
+        return out;
+    }
+
+    ~Harness()
+    {
+        delete window;
+        delete ws;
+    }
+};
+
+} // namespace
+
+class TestGlobeParticleView : public QObject
+{
+    Q_OBJECT
+private slots:
+    void initTestCase();
+    void theParticlesStandOnTheWaterOrTheBed();
+    void aStepMovesThemAndHidingRemovesThem();
+    void the3DOptionsAreStyleProperties();
+};
+
+void TestGlobeParticleView::initTestCase()
+{
+    QCoreApplication::setOrganizationName(QStringLiteral("OpenSWMMGlobeParticleViewTests"));
+    QCoreApplication::setApplicationName(QStringLiteral("GlobeParticleView"));
+    QSettings::setDefaultFormat(QSettings::IniFormat);
+    QSettings::setPath(QSettings::IniFormat, QSettings::UserScope,
+                       QStringLiteral(SWMMVIS_GLOBE_TEST_OUTPUT) + QStringLiteral("/settings"));
+    QSettings().clear();
+}
+
+void TestGlobeParticleView::theParticlesStandOnTheWaterOrTheBed()
+{
+    Harness h;
+    QVERIFY(h.open());
+    QVERIFY(!h.globe->particles());
+    QVERIFY(h.addChannel());
+    QVERIFY2(h.waitForMesh(), "the view built no mesh for the channel");
+    QVERIFY(h.showTime(1));
+    QVERIFY(h.results->waterSurfaceSublayer()->isVisible());
+    QVERIFY2(QTest::qWaitFor([&] { return h.globe->water() && h.globe->waterLevels(); }, 10000),
+             "the view drew no water for the channel");
+    QVERIFY(h.runTrace());
+    QVERIFY2(h.addTrace(), "the view drew no particles for the trace layer");
+
+    // One marker per particle of the trace's frame at the results' step, in the style's look.
+    auto snapshot = h.globe->particles();
+    QCOMPARE(h.trace->currentFrame(), 1);
+    QCOMPARE(snapshot->count, h.trace->frame().size());
+    QCOMPARE(snapshot->count, kParticles);
+    QCOMPARE(snapshot->unplaced, 0);
+    QVERIFY(h.globe->sceneItem()->particles() == snapshot);
+    const ParticleStyle *style = h.trace->particleStyle();
+    for (const ParticleChunk &chunk : snapshot->chunks)
+        for (const NetworkMarker &marker : chunk.markers) {
+            QCOMPARE(marker.fill, packed(style->color()));
+            QCOMPARE(double(marker.size), style->sizePx());
+            QCOMPARE(marker.shape, 0.0f); // a circle
+        }
+
+    // The Water surface (the default): the channel's depth over the bed's displayed height, as
+    // the water pass raises the draped mesh; the particles lie inside the channel.
+    QCOMPARE(style->surface3D(), ParticleStyle::Surface3D::WaterSurface);
+    const std::vector<Placed> onWater = h.placed();
+    QCOMPARE(int(onWater.size()), kParticles);
+    const double bed = h.shown(0.0);
+    for (const Placed &at : onWater) {
+        QVERIFY2(std::abs(at.height - (bed + kDepth * h.exaggeration())) < kHeightTolerance,
+                 qPrintable(QStringLiteral("height %1, water at %2")
+                                .arg(at.height)
+                                .arg(bed + kDepth * h.exaggeration())));
+        QVERIFY(at.x > kOrigin.x() && at.x < kOrigin.x() + kNx);
+        QVERIFY(at.y > kOrigin.y() && at.y < kOrigin.y() + kNy);
+    }
+
+    // The Terrain surface: on the bed, the water's depth lower.
+    quint64 revision = snapshot->revision;
+    h.trace->particleStyle()->setSurface3D(ParticleStyle::Surface3D::Terrain);
+    QVERIFY2(h.waitForParticlesAfter(revision), "the surface option rebuilt no particles");
+    const std::vector<Placed> onBed = h.placed();
+    QCOMPARE(onBed.size(), onWater.size());
+    for (std::size_t i = 0; i < onBed.size(); ++i) {
+        // The same particles in the same order; float offsets over 32 km anchors hold millimeters.
+        QVERIFY(std::abs(onBed[i].x - onWater[i].x) < 0.01);
+        QVERIFY(std::abs(onBed[i].y - onWater[i].y) < 0.01);
+        QVERIFY2(std::abs(onBed[i].height - bed) < kHeightTolerance,
+                 qPrintable(QStringLiteral("height %1, bed at %2").arg(onBed[i].height).arg(bed)));
+    }
+
+    // The height offset lifts them, in display meters.
+    revision = h.globe->particles()->revision;
+    h.trace->particleStyle()->setHeightOffset3D(2.5);
+    QVERIFY2(h.waitForParticlesAfter(revision), "the offset rebuilt no particles");
+    const std::vector<Placed> lifted = h.placed();
+    QCOMPARE(lifted.size(), onBed.size());
+    for (std::size_t i = 0; i < lifted.size(); ++i)
+        QVERIFY2(std::abs(lifted[i].height - (bed + 2.5 * h.exaggeration())) < kHeightTolerance,
+                 qPrintable(QStringLiteral("height %1 with a 2.5 m offset over the bed at %2")
+                                .arg(lifted[i].height)
+                                .arg(bed)));
+
+    // Stranded particles hidden: the active ones stay (the channel never dries: all of them).
+    revision = h.globe->particles()->revision;
+    h.trace->particleStyle()->setShowStranded(false);
+    QVERIFY(h.waitForParticlesAfter(revision));
+    int active = 0;
+    for (quint8 state : h.trace->frame().state)
+        if (state == quint8(ParticleState::Active))
+            ++active;
+    QCOMPARE(h.globe->particles()->count, active);
+    QCOMPARE(active, kParticles);
+}
+
+void TestGlobeParticleView::aStepMovesThemAndHidingRemovesThem()
+{
+    Harness h;
+    QVERIFY(h.open());
+    QVERIFY(h.addChannel());
+    QVERIFY(h.waitForMesh());
+    QVERIFY(h.showTime(1));
+    QVERIFY(h.runTrace());
+    QVERIFY(h.addTrace());
+    const auto meanX = [](const std::vector<Placed> &placed) {
+        double sum = 0.0;
+        for (const Placed &at : placed)
+            sum += at.x;
+        return placed.empty() ? 0.0 : sum / double(placed.size());
+    };
+    const double before = meanX(h.placed());
+
+    // A step: the trace follows the results (two frames on: 120 s east at 0.5 m/s).
+    quint64 revision = h.globe->particles()->revision;
+    QVERIFY(h.showTime(3));
+    QTRY_COMPARE(h.trace->currentFrame(), 3);
+    QVERIFY2(h.waitForParticlesAfter(revision), "the step rebuilt no particles");
+    const double after = meanX(h.placed());
+    QVERIFY2(after - before > 30.0,
+             qPrintable(QStringLiteral("mean x moved %1 m over two 60 s frames at 0.5 m/s")
+                            .arg(after - before)));
+
+    // Hiding the layer removes them; showing it brings them back.
+    h.trace->setVisible(false);
+    QTRY_VERIFY2(!h.globe->particles(), "the hidden trace layer still draws particles");
+    QVERIFY(!h.globe->sceneItem()->particles());
+    h.trace->setVisible(true);
+    QTRY_VERIFY(h.globe->particles() && h.globe->particles()->count == kParticles);
+
+    // Its row hidden: none drawn.
+    revision = h.globe->particles()->revision;
+    h.trace->particleSublayer()->setVisible(false);
+    QVERIFY(h.waitForParticlesAfter(revision));
+    QCOMPARE(h.globe->particles()->count, 0);
+    h.trace->particleSublayer()->setVisible(true);
+    QTRY_VERIFY(h.globe->particles() && h.globe->particles()->count == kParticles);
+
+    // Removing the layer removes them.
+    const int index = h.canvas->layers().indexOf(h.trace);
+    QVERIFY(index >= 0);
+    OpenSWMMVisLayer *taken = h.canvas->takeLayer(index, false);
+    QCOMPARE(taken, h.trace);
+    QTRY_VERIFY2(!h.globe->particles(), "the removed trace layer still draws particles");
+    delete taken;
+    h.trace = nullptr;
+}
+
+void TestGlobeParticleView::the3DOptionsAreStyleProperties()
+{
+    // The layer style dialog edits the style's properties by group: the 3D ones are there.
+    const QMetaObject &meta = ParticleStyle::staticMetaObject;
+    const int surface = meta.indexOfProperty("surface3D");
+    const int offset = meta.indexOfProperty("heightOffset3D");
+    QVERIFY(surface >= 0);
+    QVERIFY(offset >= 0);
+    QVERIFY(meta.property(surface).isEnumType());
+    QCOMPARE(meta.property(offset).typeName(), "double");
+    QCOMPARE(QString::fromLatin1(meta.classInfo(meta.indexOfClassInfo("group:surface3D")).value()),
+             QStringLiteral("3D"));
+    QCOMPARE(
+        QString::fromLatin1(meta.classInfo(meta.indexOfClassInfo("group:heightOffset3D")).value()),
+        QStringLiteral("3D"));
+
+    // They round-trip through the style's JSON (the project file).
+    ParticleStyle saved;
+    QCOMPARE(saved.surface3D(), ParticleStyle::Surface3D::WaterSurface);
+    QCOMPARE(saved.heightOffset3D(), 0.0);
+    saved.setSurface3D(ParticleStyle::Surface3D::Terrain);
+    saved.setHeightOffset3D(1.5);
+    ParticleStyle restored;
+    restored.fromJson(saved.toJson());
+    QCOMPARE(restored.surface3D(), ParticleStyle::Surface3D::Terrain);
+    QCOMPARE(restored.heightOffset3D(), 1.5);
+    restored.setHeightOffset3D(1000.0); // clamped
+    QCOMPARE(restored.heightOffset3D(), 100.0);
+}
+
+QTEST_MAIN(TestGlobeParticleView)
+#include "test_globe_particle_view.moc"

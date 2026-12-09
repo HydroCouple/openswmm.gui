@@ -17,6 +17,7 @@
 #include "scene/scenecameramodel.h"
 #include "scene/terraintilesource.h"
 #include "scene/meshoverlaypass.h"
+#include "scene/particlepass.h"
 #include "scene/waterpass.h"
 
 #include <QLoggingCategory>
@@ -64,6 +65,10 @@ public:
         auto overlay = std::make_unique<MeshOverlayPass>();
         m_overlay = overlay.get();
         m_renderer.addPass(std::move(overlay));
+        // Particle Tracer (2026-12-09): the trace layers' particles on the water or the terrain.
+        auto particles = std::make_unique<ParticlePass>();
+        m_particles = particles.get();
+        m_renderer.addPass(std::move(particles));
         // Owner 2026-12-09: the subcatchments' prisms on the terrain, under the network.
         auto extrusion = std::make_unique<ExtrusionPass>();
         m_extrusion = extrusion.get();
@@ -121,6 +126,7 @@ public:
         m_overlay->setVertices(item->m_meshVertices);
         m_overlay->setArrows(item->m_meshArrows);
         m_overlay->setStreaks(item->m_meshStreaks);
+        m_particles->setParticles(item->m_particles);
         m_valid = false;
         const SceneCameraModel *camera = item->m_camera.data();
         if (!camera || !camera->frame())
@@ -209,6 +215,7 @@ private:
     MeshPass *m_mesh = nullptr;           ///< Owned by m_renderer (P5.3).
     WaterPass *m_water = nullptr;         ///< Owned by m_renderer (P5.7d).
     MeshOverlayPass *m_overlay = nullptr; ///< Owned by m_renderer (P5.8).
+    ParticlePass *m_particles = nullptr;  ///< Owned by m_renderer (Particle Tracer).
     ExtrusionPass *m_extrusion = nullptr; ///< Owned by m_renderer (owner 2026-12-09).
     NetworkPass *m_network = nullptr; ///< Owned by m_renderer.
     SurchargePass *m_surcharge = nullptr; ///< R40, owned by m_renderer.
@@ -385,6 +392,14 @@ void GlobeSceneItem::setMeshStreaks(std::shared_ptr<const MeshStreaksSnapshot> s
     if (streaks == m_meshStreaks)
         return;
     m_meshStreaks = std::move(streaks);
+    update();
+}
+
+void GlobeSceneItem::setParticles(std::shared_ptr<const ParticlesSnapshot> particles)
+{
+    if (particles == m_particles)
+        return;
+    m_particles = std::move(particles);
     update();
 }
 

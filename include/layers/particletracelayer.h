@@ -38,12 +38,25 @@ namespace openswmmvis::particles
 class ParticleStyle final : public OpenSWMM::Render::SublayerStyle
 {
     Q_OBJECT
+public:
+    /** @brief What a particle stands on in the 3D view: the water where the view draws it, else
+     *  the terrain (the bed without one); or always the terrain. */
+    enum class Surface3D { WaterSurface, Terrain };
+    Q_ENUM(Surface3D)
+
+private:
     Q_PROPERTY(QColor color READ color WRITE setColor NOTIFY styleChanged)
     Q_PROPERTY(double sizePx READ sizePx WRITE setSizePx NOTIFY styleChanged)
     Q_PROPERTY(bool showStranded READ showStranded WRITE setShowStranded NOTIFY styleChanged)
+    Q_PROPERTY(openswmmvis::particles::ParticleStyle::Surface3D surface3D READ surface3D WRITE
+                   setSurface3D NOTIFY styleChanged)
+    Q_PROPERTY(
+        double heightOffset3D READ heightOffset3D WRITE setHeightOffset3D NOTIFY styleChanged)
     Q_CLASSINFO("group:color", "Markers")
     Q_CLASSINFO("group:sizePx", "Markers")
     Q_CLASSINFO("group:showStranded", "Markers")
+    Q_CLASSINFO("group:surface3D", "3D")
+    Q_CLASSINFO("group:heightOffset3D", "3D")
 public:
     explicit ParticleStyle(QObject *parent = nullptr) : SublayerStyle(parent) {}
     [[nodiscard]] QColor color() const { return m_color; }
@@ -54,6 +67,12 @@ public:
     /** @return Whether particles held on a dry cell are drawn. */
     [[nodiscard]] bool showStranded() const { return m_showStranded; }
     void setShowStranded(bool v);
+    /** @return What the particles stand on in the 3D view. */
+    [[nodiscard]] Surface3D surface3D() const { return m_surface3D; }
+    void setSurface3D(Surface3D v);
+    /** @return Height over that surface in the 3D view, display meters, [-100, 100]. */
+    [[nodiscard]] double heightOffset3D() const { return m_heightOffset3D; }
+    void setHeightOffset3D(double v);
     [[nodiscard]] QJsonObject toJson() const override;
     void fromJson(const QJsonObject &j) override;
 
@@ -61,6 +80,8 @@ private:
     QColor m_color = QColor(0xd6, 0x3a, 0x1f, 230);
     double m_sizePx = 4;
     bool m_showStranded = true;
+    Surface3D m_surface3D = Surface3D::WaterSurface;
+    double m_heightOffset3D = 0;
 };
 
 class ParticleTraceLayer;

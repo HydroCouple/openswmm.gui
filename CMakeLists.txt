@@ -538,6 +538,8 @@ set(
         include/scene/drapelayers.h
         include/scene/globeview.h
         include/scene/heightfield.h
+        include/scene/meshbed.h
+        include/scene/surfacekind.h
         include/scene/terraindisplaymodel.h
         include/scene/terraintilesource.h
         include/scene/sceneoverlaywidget.h
@@ -918,6 +920,7 @@ set(
         include/ui/toolbars/ribbonlayoutsolver.h
         include/ui/toolbars/ribbonsplitbutton.h
         include/ui/toolbars/terraintoolbar.h
+        include/ui/toolbars/viewtoolbar.h
 
         # ── UI widgets ───────────────────────────────────────────────────────
         include/ui/widgets/commandpalette.h
@@ -1432,10 +1435,12 @@ set(
         src/scene/networksnapshot.cpp
         src/scene/extrusionsnapshot.cpp
         src/scene/meshsnapshot.cpp
+        src/scene/particlesnapshot.cpp
         src/scene/meshpick.cpp
         src/scene/meshpass.cpp
         src/scene/extrusionpass.cpp
         src/scene/meshoverlaypass.cpp
+        src/scene/particlepass.cpp
         src/scene/surchargepass.cpp
         src/scene/waterpass.cpp
         src/scene/networkpass.cpp
@@ -1444,6 +1449,7 @@ set(
         src/scene/drapelayers.cpp
         src/scene/globeview.cpp
         src/scene/heightfield.cpp
+        src/scene/meshbed.cpp
         src/scene/terraindisplaymodel.cpp
         src/scene/terraintilesource.cpp
         src/scene/sceneoverlaywidget.cpp
@@ -2000,6 +2006,7 @@ set(
         src/ui/toolbars/ribbongroup.cpp
         src/ui/toolbars/ribbonsplitbutton.cpp
         src/ui/toolbars/terraintoolbar.cpp
+        src/ui/toolbars/viewtoolbar.cpp
 
         # Widgets
         src/ui/widgets/basemaphttpheaderswidget.cpp

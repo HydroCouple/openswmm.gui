@@ -3750,6 +3750,16 @@ qt_add_shaders(test_scene_extrusion "test_scene_extrusion_shaders"
         ${CMAKE_SOURCE_DIR}/src/scene/shaders/extrusion.vert
         ${CMAKE_SOURCE_DIR}/src/scene/shaders/extrusion.frag)
 
+# 3D globe viewer, datum round (owner 2026-12-09, workplans/3D_GLOBE_VIEWER_VIEW_TAB_AND_DATUM_
+# 2026-12-09.md, A5): LayerMeshBed, the 2D mesh's bed as the HeightField's ground without a terrain,
+# read from the 2D results layer (its cells' beds) or the 2D mesh layer (its barycentric bed).
+add_swmmvis_gui_test(test_scene_meshbed
+    test_scene_meshbed.cpp
+    ${SWMMVIS_TEST_SOURCES}
+    ${SWMMVIS_TEST_EXTRA_SOURCES}
+)
+swmmvis_link_full_app_deps(test_scene_meshbed)
+
 # 3D globe viewer P3.2: height tiles. TerrainTileSource samples synthetic GeoTIFFs (written to
 # tests/output/globe3d/p3/tiles) at a tile's vertices, feathers edges and nodata, probes the pixel
 # size and the base height; the renderer lifts the surface by the heights (Metal, offscreen).
@@ -3842,6 +3852,19 @@ target_compile_definitions(test_globe_mesh_view PRIVATE
 # The row-toggle cases toggle every checkable tree row, waiting for each view to follow.
 set_tests_properties(test_globe_mesh_view PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen;SWMMVIS_GUI_TEST_DATA=${GUI_TEST_DATA_DIR};QTEST_FUNCTION_TIMEOUT=300000")
+
+# Particle Tracer (PARTICLE_TRACER_PLAN_2026-12-09.md, 3D): a particle trace layer's markers in
+# the 3D view, on the water or the bed as its 3D style options ask; outputs in
+# tests/output/globe3d/particles.
+add_swmmvis_gui_test(test_globe_particle_view
+    test_globe_particle_view.cpp
+    ${CMAKE_SOURCE_DIR}/resources/basemap/world_basemap.qrc
+    ${SWMMVIS_TEST_SOURCES}
+    ${SWMMVIS_TEST_EXTRA_SOURCES}
+)
+swmmvis_link_full_app_deps(test_globe_particle_view)
+target_compile_definitions(test_globe_particle_view PRIVATE
+    SWMMVIS_GLOBE_TEST_OUTPUT="${CMAKE_SOURCE_DIR}/tests/output/globe3d/particles")
 
 # 3D globe viewer P2.7 fidelity: the real main window's 3D view in the mocks' states, captured on
 # the native display for review. Labeled "capture", so the gui suite (-L gui) never runs it:

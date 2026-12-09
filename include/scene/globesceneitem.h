@@ -16,6 +16,7 @@
 
 #include "scene/globerenderer.h"
 #include "scene/meshsnapshot.h" // WaterLook, held by value (P5.7d)
+#include "scene/particlesnapshot.h"
 #include "scene/terraindisplaymodel.h"
 
 #include <QPointer>
@@ -132,6 +133,9 @@ public:
     {
         return m_meshStreaks;
     }
+    /*! \brief Particle Tracer: the trace layers' particles (the particle pass's), or null. */
+    void setParticles(std::shared_ptr<const ParticlesSnapshot> particles);
+    [[nodiscard]] std::shared_ptr<const ParticlesSnapshot> particles() const { return m_particles; }
     /*! \brief The cell colors the mesh pass draws (P5.7e: none while the water is drawn over
      *         the terrain). */
     [[nodiscard]] std::shared_ptr<const MeshColorsSnapshot> meshColors() const
@@ -204,6 +208,7 @@ private:
     std::shared_ptr<const MeshVerticesSnapshot> m_meshVertices; ///< P5.8a.
     std::shared_ptr<const MeshArrowsSnapshot> m_meshArrows;     ///< P5.8b.
     std::shared_ptr<const MeshStreaksSnapshot> m_meshStreaks;   ///< P5.8c.
+    std::shared_ptr<const ParticlesSnapshot> m_particles;       ///< Particle Tracer.
     GlobeRenderer::Stats m_stats;
     quint64 m_frames = 0;
 };

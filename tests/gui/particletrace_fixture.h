@@ -51,11 +51,12 @@ struct Fixture {
     std::vector<double> days;
 };
 
-/** @brief nx by ny unit quads, uniform flow @p u (m/s) with depth 1 m, @p frames frames
- * @p stepSeconds apart, open boundaries. Edge e of a cell joins v[(e+1)%4], v[(e+2)%4].
+/** @brief nx by ny unit quads from @p origin, uniform flow @p u (m/s) with depth 1 m, @p frames
+ * frames @p stepSeconds apart, open boundaries. Edge e of a cell joins v[(e+1)%4], v[(e+2)%4].
  * Written as @p dir / @p name. */
 inline Fixture writeResults(const QString &dir, const QString &name, int nx, int ny, QPointF u,
-                            int frames, double stepSeconds, bool withEdgeFlux = true)
+                            int frames, double stepSeconds, bool withEdgeFlux = true,
+                            QPointF origin = QPointF())
 {
     Fixture f;
     f.nx = nx;
@@ -66,8 +67,8 @@ inline Fixture writeResults(const QString &dir, const QString &name, int nx, int
     std::vector<double> x, y, z;
     for (int j = 0; j <= ny; ++j)
         for (int i = 0; i <= nx; ++i) {
-            x.push_back(i);
-            y.push_back(j);
+            x.push_back(origin.x() + i);
+            y.push_back(origin.y() + j);
             z.push_back(0);
         }
     const hsize_t nv = x.size(), nc = hsize_t(nx) * ny;
@@ -82,7 +83,7 @@ inline Fixture writeResults(const QString &dir, const QString &name, int nx, int
         for (int i = 0; i < nx; ++i) {
             const int v[4] = {id(i, j), id(i + 1, j), id(i + 1, j + 1), id(i, j + 1)};
             nodes.insert(nodes.end(), v, v + 4);
-            const QPointF centroid(i + .5, j + .5);
+            const QPointF centroid(origin.x() + i + .5, origin.y() + j + .5);
             for (int e = 0; e < 4; ++e) {
                 const QPointF a(x[size_t(v[(e + 1) % 4])], y[size_t(v[(e + 1) % 4])]),
                     b(x[size_t(v[(e + 2) % 4])], y[size_t(v[(e + 2) % 4])]);

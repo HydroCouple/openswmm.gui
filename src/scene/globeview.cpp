@@ -11,6 +11,7 @@
 
 #include "layers/gisrasterlayer.h"
 #include "layers/gisvectorlayer.h"
+#include "layers/particletracelayer.h"
 #include "layers/swmm2dmeshlayer.h"
 #include "layers/swmm2dresultslayer.h"
 #include "layers/swmmmodellayer.h"
@@ -32,6 +33,7 @@
 #include "scene/meshsnapshot.h"
 #include "scene/modelmarker.h"
 #include "scene/networksnapshot.h"
+#include "scene/particlesnapshot.h"
 #include "scene/scenecameramodel.h"
 #include "scene/scenenavigationcontroller.h"
 #include "scene/sceneoverlaywidget.h"
@@ -142,10 +144,10 @@ GlobeView::GlobeView(MapCanvas *canvas) : QWidget(canvas), m_canvas(canvas)
     m_navigation = new SceneNavigationController(m_camera, this);
     m_imagery = new BasemapTileSource(this);
     m_terrain = new TerrainTileSource(this);
-    connect(m_terrain, &TerrainTileSource::baseHeightChanged, this, [this](double height) {
-        if (m_terrainDisplay)
-            m_terrainDisplay->setBaseHeight(height);
-    });
+    // Datum (owner 2026-12-09): the probe's minimum is the datum with a terrain; the probe also
+    // decides the surface kind (a terrain has tiles only once probed).
+    connect(m_terrain, &TerrainTileSource::baseHeightChanged, this, &GlobeView::syncReference);
+    connect(m_terrain, &TerrainTileSource::probed, this, &GlobeView::syncReference);
 
     m_quick = new QQuickWidget(this);
     m_quick->setObjectName(QStringLiteral("globeSceneHost"));
@@ -158,6 +160,7 @@ GlobeView::GlobeView(MapCanvas *canvas) : QWidget(canvas), m_canvas(canvas)
     m_item->setHeightSource(m_terrain);
     // P3.4: picks meet the terrain, and the network sits on it (rebuilt as its tiles arrive).
     m_heightField.setProvider(m_terrain);
+    m_heightField.setMeshBed(&m_meshBed); // Datum: the 2D mesh's bed is the ground without a DEM
     m_camera->setHeightField(&m_heightField);
     connect(m_terrain, &TerrainTileSource::tileReady, this, &GlobeView::onTerrainTileReady);
 
@@ -251,6 +254,7 @@ GlobeView::GlobeView(MapCanvas *canvas) : QWidget(canvas), m_canvas(canvas)
     connect(canvas, &MapCanvas::layerRemoved, this, &GlobeView::scheduleImagerySync);
     connect(canvas, &MapCanvas::layerRemoved, this, &GlobeView::invalidateNetwork);
     connect(canvas, &MapCanvas::layerRemoved, this, &GlobeView::invalidateMesh);
+    connect(canvas, &MapCanvas::layerRemoved, this, &GlobeView::invalidateParticles);
     connect(canvas, &MapCanvas::layerOrderChanged, this, &GlobeView::scheduleImagerySync);
     connect(canvas, &MapCanvas::layerOrderChanged, this, &GlobeView::invalidateResultColors);
     connect(canvas, &MapCanvas::layerOrderChanged, this, &GlobeView::invalidateMesh);
@@ -314,6 +318,7 @@ void GlobeView::rebuildFrame()
     m_extent.reset();
     m_drapes.clear(); // P3.5: built against the frame
     m_meshMask.reset();
+    m_meshBed.clear(); // Datum: the sampler converts through the frame; rebuildMesh re-sets it
     followCanvas();
     invalidateNetwork();
     invalidateMesh();
@@ -414,6 +419,19 @@ void GlobeView::watchLayer(OpenSWMMVisLayer *layer)
         connect(results2D, &SWMM2DResultsLayer::highlightedCellsChanged, this,
                 &GlobeView::invalidateMeshSelection, Qt::UniqueConnection);
         invalidateMesh();
+    }
+    if (auto *trace = qobject_cast<particles::ParticleTraceLayer *>(layer)) {
+        // Particle Tracer: the particles follow the trace's frame (the results' step), its style
+        // (repaintRequested) and its showing.
+        connect(trace, &particles::ParticleTraceLayer::currentFrameChanged, this,
+                &GlobeView::invalidateParticles, Qt::UniqueConnection);
+        connect(trace, &OpenSWMMVisLayer::repaintRequested, this, &GlobeView::invalidateParticles,
+                Qt::UniqueConnection);
+        connect(trace, &OpenSWMMVisLayer::visibilityChanged, this, &GlobeView::invalidateParticles,
+                Qt::UniqueConnection);
+        connect(trace, &OpenSWMMVisLayer::opacityChanged, this, &GlobeView::invalidateParticles,
+                Qt::UniqueConnection);
+        invalidateParticles();
     }
     if (auto *mesh = qobject_cast<SWMM2DMeshLayer *>(layer)) {
         // P5.5 (R2): a mesh layer is drawn alone, or as the terrain under the results. Its
@@ -573,9 +591,12 @@ void GlobeView::rebuildMesh()
         }
         m_terrain->setDrapeExtent(std::nullopt);
         m_meshSource = nullptr;
+        m_meshBed.clear(); // Datum: no mesh, no bed under the network
+        syncReference();
         m_meshDirty = m_meshColorsDirty = m_meshSelectionDirty = m_meshOverlaysDirty = false;
         m_streakTimer->stop();
         publishWater(nullptr);
+        publishParticles(); // on the terrain, without a mesh
         return;
     }
     // The layer's geometry can land after the layer (an async source): the revision tells.
@@ -589,6 +610,18 @@ void GlobeView::rebuildMesh()
         m_terrain->setDrapeExtent(
             m_frame->isGlobe() ? geodeticBounds(m_canvas->layerExtentInCanvasCRS(layer), *m_frame)
                                : std::nullopt);
+        // Datum (owner 2026-12-09): without a terrain the bed is the ground under the network,
+        // and the datum follows it; set before the build so the mesh stands about the new datum.
+        // A new bed re-places the network (its stems, rings and glyphs meet the bed).
+        const bool bedChanged =
+            m_meshBed.source() != source || m_meshBed.geomRevision() != geomRevision;
+        if (results)
+            m_meshBed.setResults(results, m_frame.get());
+        else
+            m_meshBed.setMesh(mesh, meshMetersPerUnit(*mesh), m_frame.get());
+        syncReference();
+        if (bedChanged)
+            invalidateNetwork();
         m_meshTerrainRevision = m_terrain->drapeRevision();
         m_meshSnapshot =
             results ? buildMeshSnapshot(*results, *m_frame, &m_heightField)
@@ -605,9 +638,10 @@ void GlobeView::rebuildMesh()
         m_meshOverlaysDirty = true;
     if (m_meshColorsDirty) {
         const bool covered = m_meshColors && m_meshColors->coversTerrain;
+        // C6b: with the snapshot, the colors carry the edge row's per-edge strokes.
         m_meshColors = !m_meshSnapshot ? nullptr
-                       : results       ? buildMeshColors(*results, meshLayer2D())
-                                       : buildMeshColors(*mesh);
+                       : results ? buildMeshColors(*results, meshLayer2D(), m_meshSnapshot.get())
+                                 : buildMeshColors(*mesh, m_meshSnapshot.get());
         m_meshColorsDirty = false;
         m_item->setMeshColors(m_meshColors);
         if ((m_meshColors && m_meshColors->coversTerrain) != covered)
@@ -634,6 +668,34 @@ void GlobeView::rebuildMesh()
     }
     publishWater(results);
     stepStreaks(); // P5.8c: a row or the layer turned on or off, a step, a style
+    publishParticles();
+}
+
+void GlobeView::invalidateParticles()
+{
+    m_meshTimer->start();
+}
+
+void GlobeView::publishParticles()
+{
+    std::vector<const particles::ParticleTraceLayer *> layers;
+    for (OpenSWMMVisLayer *layer : m_canvas->layers())
+        if (auto *trace = qobject_cast<particles::ParticleTraceLayer *>(layer);
+            trace && trace->isVisible() && trace->opacity() > 0.0)
+            layers.push_back(trace);
+    if (layers.empty() || !m_frame) {
+        if (m_particles) {
+            m_particles.reset();
+            m_item->setParticles(nullptr);
+        }
+        return;
+    }
+    // On the water where it is drawn: the levels are those of the results the mesh is built from.
+    auto *waterOf =
+        m_waterSnapshot ? qobject_cast<SWMM2DResultsLayer *>(m_meshSource.data()) : nullptr;
+    m_particles = buildParticlesSnapshot(layers, *m_frame, &m_heightField, waterOf,
+                                         waterOf ? m_waterLevels.get() : nullptr);
+    m_item->setParticles(m_particles);
 }
 
 void GlobeView::stepStreaks()
@@ -795,15 +857,21 @@ void GlobeView::rebuildNetwork()
         m_item->setFullness(nullptr);
         m_item->setExtrusion(nullptr);
         m_item->setExtrusionValues(nullptr);
+        m_networkLowest.reset(); // Datum: no network, no inverts to rest the plane on
+        syncReference();
         return;
     }
     // R34: with the model hidden, its shown results still draw the network, alone (as in 2D).
     const bool resultsOnly = !layer->isVisible() && resultsLayer();
     if (m_networkDirty || !m_networkSnapshot || resultsOnly != m_networkResultsOnly) {
+        // Datum (owner 2026-12-09): the plane rests on the lowest invert without a terrain; the
+        // relief follows before the build (syncReference writes the model, which syncs it).
+        m_networkLowest = lowestNetworkElevation(*layer);
+        syncReference();
         m_networkTerrainRevision = m_terrain->modelRevision(); // Before the build: a tile stored
         m_networkSnapshot = buildNetworkSnapshot(              // meanwhile rebuilds.
             *layer, *m_frame, &m_heightField,
-            m_terrainDisplay ? m_terrainDisplay->networkPlacement() : NetworkPlacement::OnSurface,
+            m_terrainDisplay ? m_terrainDisplay->networkPlacement() : NetworkPlacement::Automatic,
             resultsOnly, resultsLayer()); // C2: the shown rows' static styles
         m_networkResultsOnly = resultsOnly;
         m_networkDirty = false;
@@ -961,6 +1029,10 @@ void GlobeView::syncTerrain()
     if (m_frame && m_frame->isGlobe()) {
         if (m_terrainDisplay)
             source = m_terrainDisplay->source();
+        // Datum: the Surface combo set to the mesh bed or the reference plane leaves the terrain
+        // out, as Active Terrain "(none)" does.
+        if (m_terrainDisplay && m_terrainDisplay->heightSource() != HeightSource::Automatic)
+            source = TerrainSource{};
         extent = geodeticBounds(modelExtent(), *m_frame);
     }
     // The network's elevations come from the terrain: rebuild only when its inputs changed, not
@@ -980,11 +1052,42 @@ void GlobeView::syncRelief()
     if (!display.surfaceColor.isValid())
         display.surfaceColor = m_canvas->backgroundColor();
     m_imagery->setWorldBasemap(display.worldBasemap);
-    m_item->setDisplay(display, m_terrainDisplay ? m_terrainDisplay->baseHeight() : 0.0);
-    m_heightField.setRelief(m_terrainDisplay ? m_terrainDisplay->exaggeration() : 1.0,
-                            m_terrainDisplay ? m_terrainDisplay->baseHeight() : 0.0);
+    // Datum (owner 2026-12-09): the Surface combo chooses the ground (the terrain goes through
+    // syncTerrain); the kind and the datum follow, then the relief.
+    m_heightField.setMeshBed(display.heightSource == HeightSource::ReferencePlane ? nullptr
+                                                                                  : &m_meshBed);
+    syncTerrain();
+    syncReference();
+    const double base =
+        m_terrainDisplay ? m_terrainDisplay->baseHeight() : m_heightField.baseHeight();
+    m_item->setDisplay(display, base);
+    m_heightField.setRelief(m_terrainDisplay ? m_terrainDisplay->exaggeration() : 1.0, base);
     invalidateNetwork();
     invalidateMesh(); // P5.3: the bed and the skirt follow the exaggeration and base height
+}
+
+void GlobeView::syncReference()
+{
+    const HeightField::SurfaceKind kind = m_heightField.kind();
+    double base = 0.0;
+    if (kind == HeightField::SurfaceKind::Terrain) {
+        base = m_terrain->baseHeight(); // the probe's minimum over the model's extent
+    } else {
+        std::optional<double> datum = m_networkLowest;
+        if (kind == HeightField::SurfaceKind::Mesh)
+            datum = std::min(datum.value_or(m_meshBed.minBed()), m_meshBed.minBed());
+        base = datum.value_or(0.0);
+    }
+    if (kind != m_surfaceKind) {
+        m_surfaceKind = kind;
+        invalidateNetwork(); // the stems, the rings and the glyphs meet a different ground
+    }
+    if (m_terrainDisplay) {
+        m_terrainDisplay->setSurfaceKind(kind);
+        m_terrainDisplay->setBaseHeight(base); // baseHeightChanged -> syncRelief
+    } else {
+        m_heightField.setRelief(m_heightField.exaggeration(), base);
+    }
 }
 
 void GlobeView::syncLighting()
@@ -1120,7 +1223,8 @@ double GlobeView::rangeToFit(const MapExtent &e) const
         for (int i = 0; i <= kSegments; ++i) {
             const double t = double(i) / kSegments;
             Vec3d p;
-            if (!m_frame->canvasToWorld(x0 + (x1 - x0) * t, y0 + (y1 - y0) * t, 0.0, p))
+            if (!m_frame->canvasToWorld(x0 + (x1 - x0) * t, y0 + (y1 - y0) * t,
+                                        m_heightField.baseHeight(), p))
                 continue;
             if (have)
                 length += (p - previous).length();
@@ -1264,7 +1368,7 @@ bool GlobeView::modelMarker(QString &name, QPointF &lonLat, QPointF &pixel) cons
     double lat = 0.0;
     Vec3d center;
     if (!m_frame->canvasToGeodetic(e.centerX(), e.centerY(), lon, lat) ||
-        !m_frame->canvasToWorld(e.centerX(), e.centerY(), 0.0, center))
+        !m_frame->canvasToWorld(e.centerX(), e.centerY(), m_heightField.baseHeight(), center))
         return false;
     const CameraView view = m_camera->view();
     // Facing the camera: not on the far side of the Earth.
@@ -1281,7 +1385,7 @@ bool GlobeView::modelMarker(QString &name, QPointF &lonLat, QPointF &pixel) cons
     for (double x : xs)
         for (double y : ys) {
             Vec3d corner;
-            if (!m_frame->canvasToWorld(x, y, 0.0, corner))
+            if (!m_frame->canvasToWorld(x, y, m_heightField.baseHeight(), corner))
                 return false;
             const std::optional<QPointF> p = view.pixelAt(corner);
             if (!p)
@@ -1324,7 +1428,7 @@ void GlobeView::flyToModel()
     if (!m_frame || !finiteExtent(e))
         return;
     Vec3d target;
-    if (!m_frame->canvasToWorld(e.centerX(), e.centerY(), 0.0, target))
+    if (!m_frame->canvasToWorld(e.centerX(), e.centerY(), m_heightField.baseHeight(), target))
         return;
     const double padX = e.width() > 0.0 ? e.width() * kPadFraction : 0.0;
     const double padY = e.height() > 0.0 ? e.height() * kPadFraction : 0.0;
@@ -1564,7 +1668,9 @@ void GlobeView::setExtent(const MapExtent &extent, bool /*pushUndo*/)
         return;
     Vec3d target;
     const double range = rangeToFit(extent);
-    if (!m_frame->canvasToWorld(extent.centerX(), extent.centerY(), 0.0, target) || !(range > 0.0))
+    if (!m_frame->canvasToWorld(extent.centerX(), extent.centerY(), m_heightField.baseHeight(),
+                                target) ||
+        !(range > 0.0))
         return;
     m_cameraOwned = true;
     m_navigation->stopAnimation();
@@ -1585,7 +1691,9 @@ bool GlobeView::zoomToExtent(const MapExtent &bounds)
                            bounds.yMax() + padY);
     Vec3d target;
     const double range = rangeToFit(framed);
-    if (!m_frame->canvasToWorld(framed.centerX(), framed.centerY(), 0.0, target) || !(range > 0.0))
+    if (!m_frame->canvasToWorld(framed.centerX(), framed.centerY(), m_heightField.baseHeight(),
+                                target) ||
+        !(range > 0.0))
         return false;
     m_cameraOwned = true;
     m_navigation->flyTo(target, range);

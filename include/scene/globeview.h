@@ -36,6 +36,7 @@
 #include "map/imapsurface.h"
 #include "scene/basemaptilesource.h"
 #include "scene/heightfield.h"
+#include "scene/meshbed.h"
 #include "scene/terraindisplaymodel.h" // QPointer<TerrainDisplayModel> needs the complete type
 
 #include <QElapsedTimer>
@@ -85,6 +86,7 @@ struct MeshSnapshot;
 struct MeshVerticesSnapshot;
 struct MeshViewSampling;
 struct NetworkSnapshot;
+struct ParticlesSnapshot;
 struct ResultColorsSnapshot;
 struct SurchargeSnapshot;
 struct ExtrusionSnapshot;
@@ -154,6 +156,8 @@ public:
     {
         return m_meshStreaks;
     }
+    /*! \brief Particle Tracer: the shown trace layers' particles drawn; null without one. */
+    [[nodiscard]] std::shared_ptr<const ParticlesSnapshot> particles() const { return m_particles; }
     /*! \brief P5.7d: the water over the 2D results' cells; null without its row shown. */
     [[nodiscard]] std::shared_ptr<const WaterSnapshot> water() const { return m_waterSnapshot; }
     /*! \brief P5.7d: the water's levels at the layer's current time; null without water. */
@@ -203,6 +207,11 @@ public:
     [[nodiscard]] TerrainDisplayModel *terrainDisplay() const { return m_terrainDisplay; }
     /*! \brief The height tiles the scene draws (P3). */
     [[nodiscard]] TerrainTileSource *terrain() const { return m_terrain; }
+    /*!
+     * \brief The displayed surface: the terrain, the 2D mesh's bed or the reference plane, with
+     *        the datum (base height) and the exaggeration (datum round, owner 2026-12-09).
+     */
+    [[nodiscard]] const HeightField &heightField() const { return m_heightField; }
 
     /*!
      * \brief Plan view, unlocked, framed on \p extent (canvas CRS), as a document first opens.
@@ -335,6 +344,12 @@ private:
     void syncTerrain();
     /*! \brief Hands the item the model's exaggeration and base height (P3). */
     void syncRelief();
+    /*!
+     * \brief Datum (owner 2026-12-09): resolves the surface kind and the datum and hands them to
+     *        the display model: the terrain's minimum with a terrain; else the lowest of the mesh
+     *        bed and the network's inverts; 0 with neither. A kind change rebuilds the network.
+     */
+    void syncReference();
     /*! \brief P4.9 (R30): hands the item the sun from the preferences. */
     void syncLighting();
     void watchLayer(OpenSWMMVisLayer *layer);
@@ -359,6 +374,15 @@ private:
      *        the view's footprint; otherwise stops the streak timer and draws none.
      */
     void stepStreaks();
+    /*! \brief Particle Tracer: a trace layer stepped, restyled, showed or hid, or a layer went:
+     *         the particles are rebuilt with the mesh at the next turn. */
+    void invalidateParticles();
+    /*!
+     * \brief Particle Tracer: hands the item the shown trace layers' particles of their current
+     *        frames: on the water where it is drawn (the levels of the results the mesh is built
+     *        from), else the terrain or the bed; null without a shown trace layer.
+     */
+    void publishParticles();
     /*! \brief P5.7d: the water's clock runs while the view is shown and the row animates. */
     void updateWaterClock();
     /*! \brief P5.7d: hands the item the water's time now. */
@@ -411,6 +435,10 @@ private:
     BasemapTileSource *m_imagery = nullptr;
     TerrainTileSource *m_terrain = nullptr;
     HeightField m_heightField; ///< P3: the displayed surface, read from m_terrain's cache.
+    LayerMeshBed m_meshBed;    ///< Datum: the 2D mesh's bed, m_heightField's ground without a DEM.
+    std::optional<double> m_networkLowest; ///< Datum: the model's lowest invert, meters.
+    HeightField::SurfaceKind m_surfaceKind =
+        HeightField::SurfaceKind::Reference; ///< The kind the network was last built for.
     QQuickWidget *m_quick = nullptr;
     GlobeSceneItem *m_item = nullptr;
     SceneOverlayWidget *m_overlay = nullptr;
@@ -453,6 +481,7 @@ private:
     std::shared_ptr<const MeshVerticesSnapshot> m_meshVertices; ///< P5.8a.
     std::shared_ptr<const MeshArrowsSnapshot> m_meshArrows;     ///< P5.8b.
     std::shared_ptr<const MeshStreaksSnapshot> m_meshStreaks;   ///< P5.8c.
+    std::shared_ptr<const ParticlesSnapshot> m_particles;       ///< Particle Tracer.
     std::optional<BasemapTileSource::Layer> m_meshMask; ///< The terrain mask of m_meshSnapshot.
     // P5.7d: the water over the 2D results, published by publishWater().
     std::shared_ptr<const WaterSnapshot> m_waterSnapshot;

@@ -94,11 +94,31 @@ void ParticleStyle::setShowStranded(bool v)
     setDirty();
 }
 
+void ParticleStyle::setSurface3D(Surface3D v)
+{
+    if (v == m_surface3D)
+        return;
+    m_surface3D = v;
+    setDirty();
+}
+
+void ParticleStyle::setHeightOffset3D(double v)
+{
+    v = std::clamp(v, -100., 100.);
+    if (qFuzzyCompare(v + 1000., m_heightOffset3D + 1000.))
+        return;
+    m_heightOffset3D = v;
+    setDirty();
+}
+
 QJsonObject ParticleStyle::toJson() const
 {
     return {{"color", m_color.name(QColor::HexArgb)},
             {"sizePx", m_sizePx},
-            {"showStranded", m_showStranded}};
+            {"showStranded", m_showStranded},
+            {"surface3D", m_surface3D == Surface3D::Terrain ? QStringLiteral("terrain")
+                                                            : QStringLiteral("water")},
+            {"heightOffset3D", m_heightOffset3D}};
 }
 
 void ParticleStyle::fromJson(const QJsonObject &j)
@@ -110,6 +130,12 @@ void ParticleStyle::fromJson(const QJsonObject &j)
         m_sizePx = std::clamp(j.value("sizePx").toDouble(), 1., 40.);
     if (j.value("showStranded").isBool())
         m_showStranded = j.value("showStranded").toBool();
+    if (j.value("surface3D").isString())
+        m_surface3D = j.value("surface3D").toString() == QLatin1String("terrain")
+                          ? Surface3D::Terrain
+                          : Surface3D::WaterSurface;
+    if (j.value("heightOffset3D").isDouble())
+        m_heightOffset3D = std::clamp(j.value("heightOffset3D").toDouble(), -100., 100.);
     setDirty();
 }
 
