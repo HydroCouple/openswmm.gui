@@ -22,10 +22,18 @@
 #define OPENSWMMVIS_UI_DIALOGS_IMPORT_IMPORTMAPPINGMODEL_H
 
 #include "ui/dialogs/import/importmapping.h"
+#include "ui/panels/swmmattributetablemodel.h"
 
 #include <QAbstractTableModel>
+#include <QHash>
+#include <QPointer>
 #include <QStringList>
 #include <QStyledItemDelegate>
+
+#include <functional>
+#include <optional>
+
+class SWMMModelLayer;
 
 namespace openswmmvis::import
 {
@@ -37,6 +45,10 @@ class ImportMappingModel : public QAbstractTableModel
 public:
     enum Column { TargetCol = 0, SourceCol = 1, DefaultCol = 2, ColCount = 3 };
 
+    /*! Item role of every column: the row binding's derive flag (bool). Setting it true on the
+     *  Source Column clears the column and computes the value; false leaves the default. */
+    static constexpr int DeriveRole = Qt::UserRole + 1;
+
     /**
      * @param[in] parent Optional QObject owner; model OWNS its ImportMapping/spec/field-list
      *   values, no source-layer/provider ownership.
@@ -45,6 +57,36 @@ public:
      */
     explicit ImportMappingModel(QObject *parent = nullptr);
 
+    /*! Supplies the bindings a kind starts from (prefilledBindings with the project's object
+     *  defaults, terrain and curves). Unset, rows start unbound. */
+    using PrefillProvider = std::function<QVector<AttributeBinding>(TargetKind)>;
+
+    /*! Set the provider used by reset() and applyBindings(); takes effect at the next call.
+     * @param[in] provider Copied; may be empty.
+     */
+    void setPrefillProvider(PrefillProvider provider) { m_prefill = std::move(provider); }
+
+    /*! Name of the project's active terrain, shown on terrain-derived rows; empty when the
+     *  project has none.
+     * @param[in] name Display name, copied.
+     */
+    void setTerrainName(const QString &name);
+
+    /*! The editor spec of row \p row's Default Value, from the Attribute Table column of the
+     *  row's setter tag (range, decimals, step, unit, enum labels) — the property grid's editor.
+     *  Enum rows list exactly the codes the import accepts, with the table's labels.
+     * @param[in] row Row of attributes().
+     * @return Numeric, Integer or Enum spec; nullopt for text and curve / series rows (and an
+     *   out-of-range row).
+     */
+    [[nodiscard]] std::optional<openswmmvis::ColumnSpec> defaultSpec(int row) const;
+
+    /*! Source Column text of row \p row's derived value, e.g. "(Auto: from geometry)".
+     * @param[in] row Row of attributes().
+     * @return Label, empty for a row that derives nothing.
+     */
+    [[nodiscard]] QString autoLabel(int row) const;
+
     /*! Rebuild rows for \p kind, preserving bindings whose target keys
      *  survive the kind switch, and re-list \p sourceFields in the
      *  combo delegate.
@@ -52,10 +94,12 @@ public:
      *   metadata.
      * @param[in] sourceFields Copied raw field-name list in delegate order, exact membership used
      *   to keep source bindings.
-     * @note Reset rows, preserve FIRST old binding for surviving exact target key, clearing
-     *   sourceField if absent exact-case new list, retaining its default. New attributes unbound,
-     *   disappeared keys discarded, nonbinding options preserved. End reset then mappingEdited
-     *   always; no autoMatch, default conversion/source validation or engine write.
+     * @note Each row starts from the prefill provider's binding for it (or unbound). An old
+     *   binding with the same target key then wins: the whole binding when the kind is
+     *   unchanged (a new source layer), only its source field when the kind changed (defaults
+     *   differ between kinds). A source field absent from the new list is cleared. Nonbinding
+     *   options preserved. End reset then mappingEdited always; no autoMatch, default
+     *   conversion/source validation or engine write.
      */
     void reset(TargetKind kind, const QStringList &sourceFields);
 
@@ -66,10 +110,11 @@ public:
      *   each existing target, unknown keys ignored.
      * @param[out] droppedOut Optional list APPENDED with absent nonempty source-field names, not
      *   cleared/deduplicated.
-     * @note Reset table, clear every current binding then copy matching default and exact-present
-     *   source field. Missing source field cleared but default retained; mapped target
-     *   rows/specs/options not replaced. Always mappingEdited after reset, no coercion/source write
-     *   or validation gate.
+     * @note Reset table; each row takes the matching preset binding (default, derive flag and
+     *   exact-present source field), or the prefill provider's binding when the preset has none
+     *   for it. Missing source field cleared but default retained; mapped target rows/specs/options
+     *   not replaced. Always mappingEdited after reset, no coercion/source write or validation
+     *   gate.
      */
     void applyBindings(const QVector<AttributeBinding> &bindings,
                        QStringList *droppedOut = nullptr);
@@ -79,8 +124,9 @@ public:
      *  number of rows matched.
      * @return Count of rows newly assigned a field, zero emits no mappingEdited.
      * @note For sourceField-empty rows (even ones with default), choose FIRST source field matching
-     *   key/translated label case-insensitively; name also accepts id. No trim/punctuation
-     *   normalization or exact-case priority pass. Preserve default, emit per-source-cell
+     *   key/translated label, comparing letters and digits only, case-insensitively (a GIS
+     *   export's "Cross_section_Shape" matches "Cross-Section Shape"); name also accepts id. No
+     *   exact-case priority pass. Preserve default, emit per-source-cell
      *   dataChanged then one mappingEdited if any, no source mutation.
      */
     int autoMatch();
@@ -115,7 +161,11 @@ public:
      *  human-readable reason (drives the dialog's inline error label +
      *  Preview/Import enablement).
      * @return First required mapping error, enforcing name source-column (constant forbidden), then
-     *   fields-only link endpoints requirement. Empty when these MAPPING checks pass, not proof
+     *   every required row bound (column, derived or default), then fields-only link endpoints
+     *   requirement. A conditional row counts only when its condition holds for the default of
+     *   its controlling row; when that row is mapped to a column the planner checks each feature.
+     *   Curve / series rows are not enforced: the planner warns per object instead, since a
+     *   project may have no curve to pick yet. Empty when these MAPPING checks pass, not proof
      *   source values/geometry/names/default coercion/snap strategy can succeed. All endpoint
      *   strategies disabled can pass and later planner errors. No mutation.
      */
@@ -135,11 +185,12 @@ public:
     /**
      * @param[in] idx Expected current model index, invalid/out-of-upper-row-range empty;
      *   foreign/stale indexes unsupported.
-     * @param[in] role Display/Edit, required Target Font or Target Tooltip; others invalid.
-     * @return Target label with required bullet, raw source name or translated (not mapped) for
-     *   BOTH Display/Edit, raw default QVariant. Target tooltip enum codes, fixed-stage side
-     *   effect, otherwise project-unit claim. Heat metadata actually SI/°C per registry, no unit
-     *   conversion here. Does not coerce defaults/read source/engine or mutate mapping.
+     * @param[in] role Display, Edit, DeriveRole, Font (bold required rows that apply), Foreground
+     *   (grayed rows the default type / shape leaves unused) or ToolTip.
+     * @return Target: label (geometry meaning for the default shape), unit and required bullet.
+     *   Source: the field, the row's "(Auto: …)" label when it derives, else "(Default value)" or
+     *   "(not mapped)". Default: Display = enum label, number to the column's decimals with unit,
+     *   or name; Edit = the raw stored value for the editors. No source/engine read or mutation.
      */
     [[nodiscard]] QVariant data(const QModelIndex &idx, int role) const override;
     /**
@@ -160,15 +211,14 @@ public:
     /**
      * @param[in] idx Current model Source/Default cell, invalid/out-of-upper-row-range/other col
      *   rejected.
-     * @param[in] value Source exact name/empty/(not mapped) sentinel; default converted to TRIMMED
-     *   QString regardless initial numeric type, blank invalid.
-     * @param[in] role EditRole only accepted.
-     * @return True accepted source/default update or equal source; false unsupported/missing source
-     *   field. Equality source no notification; Default emits even same normalized value.
-     * @note ensureBinding can append missing row before later column rejection if caller broke
-     *   mapping alignment. Source checks exact field list, translated sentinel maps empty. Emit
-     *   dataChanged and mappingEdited after change, no coercion/required gate or engine/source
-     *   write.
+     * @param[in] value Source: exact field name, or empty / "(not mapped)" / "(Default value)"
+     *   for the default (which also turns derivation off). Default: a value coerced to the row's
+     *   type (number, enum code or label, name); blank clears it. DeriveRole: bool.
+     * @param[in] role EditRole, or DeriveRole on the Source Column (true clears the field).
+     * @return True when accepted; false for an unknown field, a value that does not coerce, or
+     *   DeriveRole on a row that derives nothing.
+     * @note Emits dataChanged for the whole table (a default can relabel or gray other rows) and
+     *   mappingEdited. No engine/source write.
      */
     bool setData(const QModelIndex &idx, const QVariant &value, int role) override;
 
@@ -181,13 +231,51 @@ signals:
     void mappingEdited();
 
 private:
+    /**
+     * @param[in] kind Kind whose prefilled bindings are wanted.
+     * @return The provider's bindings, or empty without a provider.
+     */
+    [[nodiscard]] QVector<AttributeBinding> prefill(TargetKind kind) const;
+
+    /**
+     * @return Target key → coerced default of every row without a source column: the values a
+     *   row's condition and the geometry labels are judged by.
+     */
+    [[nodiscard]] QVariantMap defaultValues() const;
+
+    /**
+     * @param[in] ta Row.
+     * @param[in] defaults Result of defaultValues().
+     * @return False when ta's condition rules it out for the defaults of an unmapped controlling
+     *   row; true otherwise (a mapped controller varies per feature).
+     */
+    [[nodiscard]] bool rowApplies(const TargetAttribute &ta, const QVariantMap &defaults) const;
+
+    /**
+     * @param[in] row Row index.
+     * @param[in] defaults Result of defaultValues().
+     * @return Target Column text: label, geometry meaning for the default shape, unit, and the
+     *   required bullet.
+     */
+    [[nodiscard]] QString targetText(int row, const QVariantMap &defaults) const;
+
+    /**
+     * @param[in] row Row index.
+     * @return Default Value text: enum label, number to the column's decimals with its unit,
+     *   curve name ("*" as the ideal pump), or the text.
+     */
+    [[nodiscard]] QString defaultText(int row) const;
+
     ImportMapping m_mapping;
     QVector<TargetAttribute> m_attributes;
+    QVector<std::optional<openswmmvis::ColumnSpec>> m_specs; ///< parallel to m_attributes
     QStringList m_sourceFields;
+    PrefillProvider m_prefill;
+    QString m_terrainName;
 };
 
-/*! Combo-box delegate for the Source Column cells: field names plus a
- *  leading "(not mapped)" entry. */
+/*! Combo-box delegate for the Source Column cells: a leading "(Default value)" entry, an
+ *  "(Auto: …)" entry on rows the import can compute, then the field names. */
 class SourceFieldDelegate : public QStyledItemDelegate
 {
     Q_OBJECT
@@ -206,8 +294,8 @@ public:
      * @param[in] parent Optional QWidget owner for returned combo.
      * @param[in] opt Ignored style option, implementation unnamed.
      * @param[in] idx Ignored source index, implementation unnamed.
-     * @return New noneditable combo with translated not-mapped first then bound model source field
-     *   names snapshot, no per-cell validation/source query or model write. Caller/view owns
+     * @return New noneditable combo: "(Default value)", the row's "(Auto: …)" entry when it
+     *   derives a value, then the model's source field names; no model write. Caller/view owns
      *   editor.
      */
     QWidget *createEditor(QWidget *parent, const QStyleOptionViewItem &opt,
@@ -215,8 +303,8 @@ public:
     /**
      * @param[in] editor Optional borrowed combo, wrong/null ignored.
      * @param[in] idx Current cell EditRole string, exact-text lookup.
-     * @note Choose matching field or row zero fallback, no signal blocker/coercion or source/model
-     *   write. Unknown current value silently represented not mapped.
+     * @note Select the bound field, else the Auto entry when the row derives, else the first
+     *   entry. No model write.
      */
     void setEditorData(QWidget *editor, const QModelIndex &idx) const override;
     /**
@@ -224,14 +312,57 @@ public:
      * @param[in] model Optional mutable destination, null no-op; may differ from model used for
      *   choices.
      * @param[in] idx Current destination forwarded unchanged.
-     * @note Submit empty QString for combo index zero, otherwise currentText via EditRole, ignoring
-     *   setter result. No own undo, validation/source write or ownership transfer.
+     * @note The Auto entry sets DeriveRole true; the first entry submits an empty QString (the
+     *   default value); a field submits its name, all via setData. No own undo.
      */
     void setModelData(QWidget *editor, QAbstractItemModel *model,
                       const QModelIndex &idx) const override;
 
 private:
     ImportMappingModel *m_model = nullptr;
+};
+
+/*! Delegate for the Default Value cells, matching the property grid's editors row by row: a
+ *  spin box with the Attribute Table column's range, decimals and step for numeric rows, a combo
+ *  of the accepted codes for enum rows (openswmmvis::createAttributeDelegate with
+ *  ImportMappingModel::defaultSpec), the curve / time-series picker filtered to the row's kind
+ *  for reference rows (DataObjectPickerEditor), and a line edit for text. */
+class DefaultValueDelegate : public QStyledItemDelegate
+{
+    Q_OBJECT
+
+public:
+    /**
+     * @param[in] model Borrowed mapping model; must outlive the delegate.
+     * @param[in] layer Borrowed model layer whose curves and series the picker lists; guarded.
+     * @param[in] parent Optional QObject owner.
+     */
+    DefaultValueDelegate(ImportMappingModel *model, SWMMModelLayer *layer,
+                         QObject *parent = nullptr);
+
+    /**
+     * @param[in] row Row of the mapping model.
+     * @return The attribute delegate that edits the row (owned by this delegate, rebuilt after a
+     *   model reset), or null for reference and text rows.
+     */
+    [[nodiscard]] QStyledItemDelegate *rowDelegate(int row) const;
+
+    /** @return The row's editor: the row delegate's, a DataObjectPickerEditor, or a line edit. */
+    QWidget *createEditor(QWidget *parent, const QStyleOptionViewItem &opt,
+                          const QModelIndex &idx) const override;
+    /** @note Loads the cell's EditRole value; a picker gets a reference of the row's kind. */
+    void setEditorData(QWidget *editor, const QModelIndex &idx) const override;
+    /** @note Writes the edited value through setData (a picker writes the picked name). */
+    void setModelData(QWidget *editor, QAbstractItemModel *model,
+                      const QModelIndex &idx) const override;
+    /** @note Forwards to the row delegate when there is one. */
+    void updateEditorGeometry(QWidget *editor, const QStyleOptionViewItem &opt,
+                              const QModelIndex &idx) const override;
+
+private:
+    ImportMappingModel *m_model = nullptr;
+    QPointer<SWMMModelLayer> m_layer;
+    mutable QHash<int, QStyledItemDelegate *> m_rows; ///< row → delegate; null = none
 };
 
 } // namespace openswmmvis::import

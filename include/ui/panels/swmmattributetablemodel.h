@@ -146,6 +146,22 @@ struct ColumnSpec {
  */
 [[nodiscard]] std::optional<ColumnSpec> columnSpecForProperty(const QString &propertyName);
 
+/*! The Attribute Table column of category \p cat whose setter tag is \p setter: the editor,
+ *  range, decimals, step, unit and enum labels the table and property grid use for it.
+ * @param[in] cat Object category whose base schema is scanned.
+ * @param[in] setter Exact setter tag, e.g. "node_invert_elev".
+ * @return Copy of the first matching column, or nullopt (empty tag, or none in the schema).
+ */
+[[nodiscard]] std::optional<ColumnSpec> columnSpecForSetter(SWMMModelLayer::Category cat,
+                                                            const QString &setter);
+
+/*! Display label of \p kind for the project's current unit system ("ft", "m²", "in/hr", …), as
+ *  the Attribute Table headers show it.
+ * @param[in] kind Semantic unit class.
+ * @return Label, empty for UnitKind::None.
+ */
+[[nodiscard]] QString columnUnitLabel(UnitKind kind);
+
 } // namespace openswmmvis
 
 class SWMMAttributeTableModel : public QAbstractTableModel

@@ -36,7 +36,7 @@ AttributeBinding &ImportMapping::ensureBinding(const QString &targetKey)
 QJsonObject ImportMapping::toJson() const
 {
     QJsonObject j;
-    j.insert(QStringLiteral("version"), 1);
+    j.insert(QStringLiteral("version"), 2);
     j.insert(QStringLiteral("kind"), static_cast<int>(kind));
 
     QJsonArray arr;
@@ -49,6 +49,8 @@ QJsonObject ImportMapping::toJson() const
             bo.insert(QStringLiteral("field"), b.sourceField);
         if (b.defaultValue.isValid())
             bo.insert(QStringLiteral("default"), QJsonValue::fromVariant(b.defaultValue));
+        if (b.derive)
+            bo.insert(QStringLiteral("derive"), true);
         arr.append(bo);
     }
     j.insert(QStringLiteral("bindings"), arr);
@@ -102,7 +104,19 @@ std::optional<ImportMapping> ImportMapping::fromJson(const QJsonObject &j, QStri
         b.sourceField = bo.value(QStringLiteral("field")).toString();
         if (bo.contains(QStringLiteral("default")))
             b.defaultValue = bo.value(QStringLiteral("default")).toVariant();
+        b.derive = bo.value(QStringLiteral("derive")).toBool(false);
         m.bindings.append(b);
+    }
+
+    if (j.value(QStringLiteral("version")).toInt(1) < 2) {
+        // Version 1 had no derived values: derive what it left unbound.
+        for (const TargetAttribute &ta : ImportTargetRegistry::attributesFor(m.kind)) {
+            if (ta.derive == Derivation::None)
+                continue;
+            AttributeBinding &b = m.ensureBinding(ta.key);
+            if (b.sourceField.isEmpty() && !b.defaultValue.isValid())
+                b.derive = true;
+        }
     }
 
     const QJsonObject ep = j.value(QStringLiteral("endpoints")).toObject();

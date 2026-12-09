@@ -76,6 +76,11 @@ namespace openswmmvis::ui
 class UserFlagsModel; // [USER_FLAGS] / [USER_FLAG_VALUES] store — see ensureUserFlagsModel().
 }
 
+namespace openswmmvis::geometry
+{
+struct LengthFrame; // lengthFrame() — core/polylinemeasure.h
+}
+
 // Persistent per-kind symbol adapter set — see elementSymbolAdapter().
 class SwmmElementSymbolAdapter;
 
@@ -2397,9 +2402,19 @@ public:
      * @return Zero for fewer than 2 points; otherwise cumulative length converted to engine
      *   FLOW_UNITS feet/meters. Geographic CRS uses 6378137m spherical haversine per segment (not
      *   ellipsoidal geodesic); projected uses CRS meters-per-unit, undeclared/local fallback
-     *   assumes raw meters. Missing flow units defaults CFS/feet. No engine write.
+     *   assumes raw meters. Missing flow units defaults CFS/feet. No engine write. Same math
+     *   as openswmmvis::geometry::polylineLengthModelUnits with lengthFrame().
      */
     [[nodiscard]] double polylineLengthInModelUnits(const QVector<QPointF> &vertices) const;
+
+    /*!
+     * \brief How this model measures polylines: geographic or projected layer CRS, the
+     *        projected linear unit, and the FLOW_UNITS length unit.
+     * @return Plain value for openswmmvis::geometry::polylineLengthModelUnits (include
+     *   core/polylinemeasure.h), so a worker thread can measure without the layer. No SRS: planar
+     *   with factor 1; missing FLOW_UNITS: US (feet). Read on the GUI thread.
+     */
+    [[nodiscard]] openswmmvis::geometry::LengthFrame lengthFrame() const;
 
     /*!
      * \brief Returns true when the link at \p linkIdx is a conduit (the

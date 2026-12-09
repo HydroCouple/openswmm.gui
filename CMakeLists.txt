@@ -1049,6 +1049,7 @@ set(
         include/ui/dialogs/import/importmapping.h
         include/ui/dialogs/import/importplan.h
         include/ui/dialogs/import/importplanning.h
+        include/ui/dialogs/import/importdefaults.h
         include/ui/dialogs/import/featurelayerimporter.h
         include/ui/dialogs/import/importmappingmodel.h
         include/ui/dialogs/import/importpreviewmodel.h
@@ -1884,6 +1885,7 @@ set(
         src/ui/dialogs/import/importtargetregistry.cpp
         src/ui/dialogs/import/importmapping.cpp
         src/ui/dialogs/import/importplanning.cpp
+        src/ui/dialogs/import/importdefaults.cpp
         src/ui/dialogs/import/featurelayerimporter.cpp
         src/ui/dialogs/import/importmappingmodel.cpp
         src/ui/dialogs/import/importpreviewmodel.cpp

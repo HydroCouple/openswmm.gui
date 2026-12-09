@@ -7,7 +7,6 @@
  * @license   GPL-3.0-or-later
  */
 
-#include "core/swmmunits.h"
 #include "layers/swmmmodellayer.h"
 #include "io/engineinputplugin.h"
 #include "ui/properties/linkendpointref.h"
@@ -34,6 +33,7 @@
 #include "timeseries/timeseriesprovider.h"
 #include "core/crsreproject.h"
 #include "core/editgeometry.h"
+#include "core/polylinemeasure.h"
 #include "render/subcatchmentgeometry.h"
 #include "core/preferencesmanager.h"
 #include "core/swmmidentifier.h"
@@ -105,8 +105,6 @@
 #include <openswmm/engine/openswmm_inflows.h>
 
 #include <nanoflann.hpp>
-
-namespace swmmunits = openswmmvis::core::units;
 
 // Load-phase profiling (opt-in). Enable with:
 //   QT_LOGGING_RULES="openswmm.load.*=true"
@@ -5461,39 +5459,24 @@ double SWMMModelLayer::polylineLengthInModelUnits(const QVector<QPointF> &vertic
 {
     if (vertices.size() < 2)
         return 0.0;
+    return openswmmvis::geometry::polylineLengthModelUnits(vertices, lengthFrame());
+}
 
+openswmmvis::geometry::LengthFrame SWMMModelLayer::lengthFrame() const
+{
+    openswmmvis::geometry::LengthFrame frame;
     auto *crs = srs();
-
-    // Sum segment lengths in meters. For geographic CRSes we use WGS-84
-    // great-circle distance per segment so lon/lat polylines don't get
-    // multiplied by a meaningless degrees-to-meters factor.
-    double metres = 0.0;
-    if (crs && crs->isGeographic()) {
-        constexpr double R = 6378137.0; // WGS-84 sphere
-        for (int i = 1; i < vertices.size(); ++i) {
-            const double lon1 = qDegreesToRadians(vertices[i - 1].x());
-            const double lat1 = qDegreesToRadians(vertices[i - 1].y());
-            const double lon2 = qDegreesToRadians(vertices[i].x());
-            const double lat2 = qDegreesToRadians(vertices[i].y());
-            const double dlat = lat2 - lat1;
-            const double dlon = lon2 - lon1;
-            const double a =
-                std::sin(dlat / 2) * std::sin(dlat / 2) +
-                std::cos(lat1) * std::cos(lat2) * std::sin(dlon / 2) * std::sin(dlon / 2);
-            metres += R * 2.0 * std::atan2(std::sqrt(a), std::sqrt(1.0 - a));
-        }
-    } else {
-        const double raw = EditGeometry::polylineLength(vertices);
-        const double toMetres = (crs && crs->isProjected()) ? crs->linearUnitsToMetres() : 1.0;
-        metres = raw * toMetres;
-    }
+    // Geographic: great-circle distance per segment, so lon/lat polylines don't get multiplied
+    // by a meaningless degrees-to-meters factor.
+    frame.geographic = crs && crs->isGeographic();
+    frame.toMeters = (crs && crs->isProjected()) ? crs->linearUnitsToMetres() : 1.0;
 
     // SWMM stores conduit length in the FLOW_UNITS system's linear unit:
     // feet for US-customary (CFS/GPM/MGD), meters for SI (CMS/LPS/MLD).
     const QString fu = getOption(QByteArrayLiteral("FLOW_UNITS"), QStringLiteral("CFS")).toUpper();
-    const bool isSI =
+    frame.si =
         (fu == QLatin1String("CMS") || fu == QLatin1String("LPS") || fu == QLatin1String("MLD"));
-    return isSI ? metres : metres / swmmunits::kFtToM;
+    return frame;
 }
 
 // ---------------------------------------------------------------------------
@@ -7005,6 +6988,13 @@ bool SWMMModelLayer::rollbackTailNodeAdd(const QString &name)
         return false;
 
     m_nodes.removeLast();
+    // Same bulk contract as applyNodeDelete / rollbackTailGageAdd: endBulkEdit rebuilds the
+    // cache once, so undoing a batch of adds (an import) does not rebuild the category index
+    // once per removed node.
+    if (bulkEditActive()) {
+        m_bulkDirty = true;
+        return true;
+    }
     rebuildCategoryIndex();
 
     // Trim the scene-coord and flag arrays to match the reduced m_nodes size.
@@ -7119,6 +7109,12 @@ bool SWMMModelLayer::rollbackTailLinkAdd(const QString &name)
 
     const int removedIdx = m_links.size() - 1;
     m_links.removeLast();
+    // See rollbackTailNodeAdd: inside a BulkEdit the compaction (a full link-grid rebuild) and
+    // the category index wait for endBulkEdit.
+    if (bulkEditActive()) {
+        m_bulkDirty = true;
+        return true;
+    }
     compactLinkSceneEntry(removedIdx);
     rebuildCategoryIndex(); // O(N) hash, no OGR transforms.
     m_needsRebuild = true;

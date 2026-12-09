@@ -15,11 +15,68 @@
 #include "ui/properties/swmmnodepropertyadapter.h"
 #include "ui/properties/swmmlinkpropertyadapter.h"
 #include "ui/properties/swmmraingagepropertyadapter.h"
+#include "ui/properties/dataobjectref.h"
+#include "ui/properties/xsectshapegeom.h"
 
 #include <openswmm/engine/openswmm_engine.h>
 #include <openswmm/engine/openswmm_nodes.h>
 #include <openswmm/engine/openswmm_links.h>
 #include <openswmm/engine/openswmm_gages.h>
+
+#include <QMetaProperty>
+
+#include <algorithm>
+#include <utility>
+
+namespace
+{
+
+/// Pseudo property: a link's cross-section shape, which no adapter exposes as a Q_PROPERTY.
+const QString kXsectShapeKey = QStringLiteral("xsectShape");
+
+/*! Write order of one key: curve / series references first, then the selectors whose value
+ *  changes what other rows mean (types, shapes, sources; enum-typed properties), then plain
+ *  values. A storage shape switch keeps a curve already set and seeds valid dimensions that the
+ *  dimension rows then overwrite; geometry rows follow the cross-section shape.
+ */
+int writeRank(const QMetaObject *mo, const QString &key)
+{
+    if (key == kXsectShapeKey)
+        return 1;
+    const int pi = mo->indexOfProperty(key.toUtf8().constData());
+    if (pi < 0)
+        return 2;
+    const QMetaProperty mp = mo->property(pi);
+    if (mp.metaType() == QMetaType::fromType<DataObjectRef>())
+        return 0;
+    return mp.isEnumType() ? 1 : 2;
+}
+
+/*! Set the shape of link \p name, keeping its four geometry values. */
+void writeXsectShape(SWMM_Engine eng, const QString &name, int shape)
+{
+    const int idx = swmm_link_index(eng, name.toUtf8().constData());
+    if (idx < 0)
+        return;
+    int current = 0;
+    double g1 = 0.0, g2 = 0.0, g3 = 0.0, g4 = 0.0;
+    if (swmm_link_get_xsect(eng, idx, &current, &g1, &g2, &g3, &g4) != SWMM_OK || current == shape)
+        return;
+    swmm_link_set_xsect(eng, idx, shape, g1, g2, g3, g4);
+}
+
+/*! The shape of link \p name, or an invalid QVariant when it cannot be read. */
+QVariant readXsectShape(SWMM_Engine eng, const QString &name)
+{
+    const int idx = swmm_link_index(eng, name.toUtf8().constData());
+    int shape = 0;
+    if (idx < 0 ||
+        swmm_link_get_xsect(eng, idx, &shape, nullptr, nullptr, nullptr, nullptr) != SWMM_OK)
+        return {};
+    return shape;
+}
+
+} // namespace
 
 // ===========================================================================
 // SetAdapterPropertiesCommand
@@ -118,13 +175,65 @@ void SetAdapterPropertiesCommand::apply(const QVariantMap &values)
     if (!adapter)
         return; // object vanished (e.g. undone add) — clean no-op
 
+    // With a layer attached, the orifice / weir / outlet setters push their own structure-edit
+    // command onto the canvas stack, which must not happen while this command replays.
+    const bool link = m_kind == SWMMModelLayer::kKindLink;
+    if (link)
+        static_cast<SWMMLinkPropertyAdapter *>(adapter)->setModelLayer(nullptr);
+    SWMM_Engine eng = m_layer->engine();
+
+    const QMetaObject *mo = adapter->metaObject();
+    QVector<std::pair<int, QString>> order;
+    order.reserve(values.size());
     for (auto it = values.constBegin(); it != values.constEnd(); ++it)
-        adapter->setProperty(it.key().toUtf8().constData(), it.value());
+        order.append({writeRank(mo, it.key()), it.key()});
+    std::stable_sort(order.begin(), order.end(),
+                     [](const auto &a, const auto &b) { return a.first < b.first; });
+
+    for (const auto &[rank, key] : order) {
+        QVariant v = values.value(key);
+        if (key == kXsectShapeKey) {
+            if (link)
+                writeXsectShape(eng, m_name, v.toInt());
+            continue;
+        }
+        if (rank == 0 && v.metaType() != QMetaType::fromType<DataObjectRef>()) {
+            // A name from the import: "*" (the ideal pump) and "" clear the reference.
+            DataObjectRef ref;
+            ref.engine = eng;
+            const QString name = v.toString();
+            ref.currentName = name == QLatin1String("*") ? QString() : name;
+            v = QVariant::fromValue(ref);
+        }
+        adapter->setProperty(key.toUtf8().constData(), v);
+        // The attribute table keeps a weir's shape in step with its type; so does the import.
+        if (link && key == QLatin1String("weirType"))
+            writeXsectShape(eng, m_name, openswmmvis::weirXsectShape(v.toInt()));
+    }
 
     delete adapter;
 
     if (m_canvas)
         m_canvas->invalidate(IMapSurface::Scene, QStringLiteral("import-set-attributes"));
+}
+
+QVariantMap SetAdapterPropertiesCommand::readValues(SWMMModelLayer *layer, quint8 kind,
+                                                    const QString &name, const QVariantMap &keys)
+{
+    QVariantMap old;
+    QObject *adapter = createAdapter(layer, kind, name);
+    if (!adapter)
+        return old;
+    for (auto it = keys.constBegin(); it != keys.constEnd(); ++it) {
+        if (it.key() == kXsectShapeKey) {
+            if (kind == SWMMModelLayer::kKindLink)
+                old.insert(it.key(), readXsectShape(layer->engine(), name));
+            continue;
+        }
+        old.insert(it.key(), adapter->property(it.key().toUtf8().constData()));
+    }
+    delete adapter;
+    return old;
 }
 
 void SetAdapterPropertiesCommand::redo()
@@ -134,6 +243,42 @@ void SetAdapterPropertiesCommand::redo()
 void SetAdapterPropertiesCommand::undo()
 {
     apply(m_oldValues);
+}
+
+// ===========================================================================
+// ImportBatchCommand
+// ===========================================================================
+
+ImportBatchCommand::ImportBatchCommand(SWMMModelLayer *layer, IMapSurface *canvas,
+                                       const QString &text, QUndoCommand *parent)
+    : BulkEditCommand(layer, text, parent), m_model(layer), m_canvas(canvas),
+      m_canvasWidget(canvas ? canvas->surfaceWidget() : nullptr)
+{
+}
+
+void ImportBatchCommand::redo()
+{
+    if (m_firstRedo) {
+        m_firstRedo = false;
+        return; // the executor applied every child while building them
+    }
+    BulkEditCommand::redo();
+    announce();
+}
+
+void ImportBatchCommand::undo()
+{
+    BulkEditCommand::undo();
+    announce();
+}
+
+void ImportBatchCommand::announce()
+{
+    if (m_model)
+        m_model->markEdited();
+    if (m_canvas && m_canvasWidget)
+        m_canvas->invalidate(IMapSurface::Scene | IMapSurface::Overlay,
+                             QStringLiteral("feature-import"));
 }
 
 // ===========================================================================

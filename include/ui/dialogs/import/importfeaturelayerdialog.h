@@ -19,6 +19,7 @@
 
 #include "ui/dialogs/import/importmapping.h"
 #include "ui/dialogs/import/importplan.h"
+#include "ui/dialogs/import/importplanning.h"
 
 #include <QDialog>
 #include <QFutureWatcher>
@@ -162,6 +163,8 @@ private:
         ImportPlan plan;
         QString error;
         int featureCount = 0;
+        TargetKind kind = TargetKind::Junction; ///< kind the plan was built for
+        ModelSnapshot snapshot; ///< the plan's snapshot, for the terrain pass on the GUI thread
     };
 
     /**

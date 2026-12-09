@@ -11,10 +11,12 @@
 #include "ui/dialogs/import/featurelayerimporter.h"
 #include "ui/heatpropertyedit.h"
 
+#include "layers/gisrasterlayer.h"
 #include "layers/gisvectorlayer.h"
 #include "layers/swmmmodellayer.h"
 #include "map/importcommands.h"
 #include "map/imapsurface.h"
+#include "map/mapcanvas.h"
 #include "map/mapundostack.h"
 #include "map/spatialreferencesystem.h"
 
@@ -28,8 +30,15 @@
 #include <ogrsf_frmts.h>
 
 #include <QDateTime>
+#include <QElapsedTimer>
+#include <QHash>
+#include <QPointer>
+#include <QSet>
 
+#include <algorithm>
+#include <cmath>
 #include <memory>
+#include <optional>
 
 namespace openswmmvis::import
 {
@@ -68,6 +77,11 @@ SourceSpec FeatureLayerImporter::sourceSpec() const
     if (m_target)
         if (const SpatialReferenceSystem *dst = m_target->srs())
             spec.targetWkt = dst->toWkt();
+
+    // The planner reads only bound columns (endpoint columns are bindings too).
+    for (const AttributeBinding &b : m_mapping.bindings)
+        if (!b.sourceField.isEmpty() && !spec.neededFields.contains(b.sourceField))
+            spec.neededFields.append(b.sourceField);
     return spec;
 }
 
@@ -92,6 +106,9 @@ ModelSnapshot FeatureLayerImporter::captureModelSnapshot() const
         swmm_node_get_type(eng, i, &type);
         snap.nodes.insert(name, QPointF(x, y));
         snap.nodeTypes.insert(name, type);
+        double invert = 0.0;
+        swmm_node_get_invert_elev(eng, i, &invert);
+        snap.nodeInverts.insert(name, invert);
     }
 
     const int nGages = swmm_gage_count(eng);
@@ -130,7 +147,43 @@ ModelSnapshot FeatureLayerImporter::captureModelSnapshot() const
             geom.interior = poly.mid(1, poly.size() - 2);
         snap.linkGeoms.insert(name, geom);
     }
+
+    snap.lengthFrame = m_target->lengthFrame();
+    const QHash<int, QStringList> refs = referenceNames(m_target);
+    for (auto it = refs.constBegin(); it != refs.constEnd(); ++it)
+        snap.refNames.insert(it.key(), QSet<QString>(it.value().begin(), it.value().end()));
     return snap;
+}
+
+TerrainSampler FeatureLayerImporter::terrainSampler(GISRasterLayer *terrain,
+                                                    const SWMMModelLayer *model)
+{
+    if (!terrain || !model)
+        return {};
+    const QPointer<GISRasterLayer> guard(terrain);
+    const SpatialReferenceSystem *srs = model->srs();
+    return [guard, srs](const QPointF &p) -> std::optional<double> {
+        if (!guard)
+            return std::nullopt;
+        bool ok = false;
+        const double z = guard->valueAt(p.x(), p.y(), srs, 1, &ok);
+        return ok ? std::optional<double>(z) : std::nullopt;
+    };
+}
+
+QHash<int, QStringList> FeatureLayerImporter::referenceNames(const SWMMModelLayer *layer)
+{
+    QHash<int, QStringList> names;
+    if (!layer)
+        return names;
+    // The picker's table-type filters (DataObjectPickerEditor): TIDAL 6, STORAGE 1,
+    // PUMP1..5 7-11, RATING 3, TIMESERIES 0.
+    names.insert(kRefTidalCurve, layer->tableIdsOfType(6));
+    names.insert(kRefStorageCurve, layer->tableIdsOfType(1));
+    names.insert(kRefPumpCurve, layer->tableIdsOfTypes({7, 8, 9, 10, 11}));
+    names.insert(kRefRatingCurve, layer->tableIdsOfType(3));
+    names.insert(kRefTimeSeries, layer->tableIdsOfType(0));
+    return names;
 }
 
 // ===========================================================================
@@ -211,8 +264,19 @@ QVector<SourceFeature> FeatureLayerImporter::readSourceFeatures(const SourceSpec
         }
     }
 
+    // Field index → attribute name, resolved once: only the columns the mapping reads.
     const OGRFeatureDefn *layerDefn = layer->GetLayerDefn();
-    const int fieldCount = layerDefn->GetFieldCount();
+    QVector<QPair<int, QString>> fieldsToRead;
+    if (spec.neededFields.isEmpty()) {
+        for (int i = 0; i < layerDefn->GetFieldCount(); ++i)
+            fieldsToRead.append({i, QString::fromUtf8(layerDefn->GetFieldDefn(i)->GetNameRef())});
+    } else {
+        for (const QString &name : spec.neededFields) {
+            const int i = layerDefn->GetFieldIndex(name.toUtf8().constData());
+            if (i >= 0)
+                fieldsToRead.append({i, name});
+        }
+    }
 
     layer->ResetReading();
     OGRFeature *feat = nullptr;
@@ -227,10 +291,8 @@ QVector<SourceFeature> FeatureLayerImporter::readSourceFeatures(const SourceSpec
         SourceFeature sf;
         sf.fid = fid;
 
-        for (int i = 0; i < fieldCount; ++i) {
-            const OGRFieldDefn *fd = feat->GetFieldDefnRef(i);
-            sf.attrs.insert(QString::fromUtf8(fd->GetNameRef()), ogrFieldToVariant(feat, i));
-        }
+        for (const auto &[index, name] : fieldsToRead)
+            sf.attrs.insert(name, ogrFieldToVariant(feat, index));
 
         OGRGeometry *g = feat->GetGeometryRef();
         if (!g || g->IsEmpty()) {
@@ -311,47 +373,51 @@ QVector<SourceFeature> FeatureLayerImporter::readSourceFeatures(const SourceSpec
 namespace
 {
 
+/*! Target key → adapter property for one kind, built once per execute (the registry's
+ *  attribute() lookup rebuilds and translates the whole attribute list on every call).
+ * @param[in] kind Target kind whose registry rows are read.
+ * @return Keys of rows with a nonempty adapterProperty, excluding heat.* rows (those go through
+ *   the heat edit funnel).
+ */
+QHash<QString, QString> adapterPropertyByKey(TargetKind kind)
+{
+    QHash<QString, QString> byKey;
+    for (const TargetAttribute &ta : ImportTargetRegistry::attributesFor(kind))
+        if (!ta.adapterProperty.isEmpty() && !ta.key.startsWith(QLatin1String("heat.")))
+            byKey.insert(ta.key, ta.adapterProperty);
+    return byKey;
+}
+
 /*! Translate targetKey → adapter-property map for one item.
- * @param[in] kind Target metadata context, no live engine required.
+ * @param[in] propertyByKey Lookup from adapterPropertyByKey for the plan's kind.
  * @param[in] byTargetKey Borrowed coerced target-key/value map, not modified.
- * @return New map keyed by nonempty adapterProperty, excluding heat.* and unknown/ctor keys.
- *   QVariantMap iteration gives key order, later duplicate adapter property overwrites earlier. No
+ * @return New map keyed by adapter property, without heat.* and unknown keys. QVariantMap
+ *   iteration gives key order; a later duplicate adapter property overwrites an earlier one. No
  *   setter invoked, source/engine write or unit conversion.
  */
-QVariantMap adapterValues(TargetKind kind, const QVariantMap &byTargetKey)
+QVariantMap adapterValues(const QHash<QString, QString> &propertyByKey,
+                          const QVariantMap &byTargetKey)
 {
     QVariantMap byProperty;
     for (auto it = byTargetKey.constBegin(); it != byTargetKey.constEnd(); ++it) {
-        const TargetAttribute ta = ImportTargetRegistry::attribute(kind, it.key());
-        if (!ta.adapterProperty.isEmpty() && !ta.key.startsWith(QLatin1String("heat.")))
-            byProperty.insert(ta.adapterProperty, it.value());
+        const auto property = propertyByKey.constFind(it.key());
+        if (property != propertyByKey.constEnd())
+            byProperty.insert(property.value(), it.value());
     }
     return byProperty;
 }
 
-/*! Read the current values of \p keys through a fresh adapter (used to
- *  capture undo state — engine defaults after a create, prior values
- *  before an update).
- * @param[in] layer Borrowed current SWMM source used by command factory.
- * @param[in] kind Layer kind BIT mask Node/Link/Gage, not TargetKind enum.
- * @param[in] name Exact existing object name, passed to adapter factory.
- * @param[in] keys Property-name map, VALUES ignored; keys determine QObject property reads.
- * @return Property snapshot map, invalid values for missing properties; empty if adapter factory
- *   fails (or keys empty). Fresh unparented adapter deleted before return; no source ownership or
- *   explicit engine mutation, getters may query current engine. Caller handles lifecycle/state
- *   failures.
+/*! Whether the engine holds an object of \p kindBit named \p name. Used instead of the layer's
+ *  name maps, which are stale for objects added inside a BulkEdit scope.
  */
-QVariantMap readAdapterValues(SWMMModelLayer *layer, quint8 kind, const QString &name,
-                              const QVariantMap &keys)
+bool engineHas(SWMM_Engine eng, quint8 kindBit, const QString &name)
 {
-    QVariantMap old;
-    QObject *adapter = SetAdapterPropertiesCommand::createAdapter(layer, kind, name);
-    if (!adapter)
-        return old;
-    for (auto it = keys.constBegin(); it != keys.constEnd(); ++it)
-        old.insert(it.key(), adapter->property(it.key().toUtf8().constData()));
-    delete adapter;
-    return old;
+    const QByteArray id = name.toUtf8();
+    if (kindBit == SWMMModelLayer::kKindLink)
+        return swmm_link_index(eng, id.constData()) >= 0;
+    if (kindBit == SWMMModelLayer::kKindGage)
+        return swmm_gage_index(eng, id.constData()) >= 0;
+    return swmm_node_index(eng, id.constData()) >= 0;
 }
 
 } // namespace
@@ -362,6 +428,9 @@ ImportPlan FeatureLayerImporter::execute(const ImportPlan &plan,
     ImportPlan result = plan;
     if (!m_target || !m_canvas || !m_canvas->undoStack())
         return result;
+    SWMM_Engine eng = m_target->engine();
+    if (!eng)
+        return result;
 
     const TargetKind kind = m_mapping.kind;
     const bool linkKind = ImportTargetRegistry::isLinkKind(kind);
@@ -369,18 +438,51 @@ ImportPlan FeatureLayerImporter::execute(const ImportPlan &plan,
     const quint8 kindBit = linkKind   ? SWMMModelLayer::kKindLink
                            : gageKind ? SWMMModelLayer::kKindGage
                                       : SWMMModelLayer::kKindNode;
+    const QHash<QString, QString> propertyByKey = adapterPropertyByKey(kind);
 
     QUndoStack *stack = m_canvas->undoStack();
     const int total = result.items.size();
+    const QString label = tr("Import %1 %2 object(s)")
+                              .arg(result.createCount + result.updateCount)
+                              .arg(ImportTargetRegistry::kindLabel(kind));
 
-    stack->beginMacro(tr("Import %1 %2 object(s)")
-                          .arg(result.createCount + result.updateCount)
-                          .arg(ImportTargetRegistry::kindLabel(kind)));
+    // Every child is created with the batch as parent and applied at once; the batch replays
+    // them inside one bulk scope on undo/redo.
+    auto *batch = new ImportBatchCommand(m_target, m_canvas, label);
 
-    int done = 0;
-    for (PlannedItem &item : result.items) {
-        ++done;
-        const bool keepGoing = !progress || progress(done, total);
+    // Heat values go through one shared-funnel call after the loop (one heat snapshot instead
+    // of one per item); remember which items carried them.
+    QVector<OpenSWMMVis::HeatPropertyEdit> heatEdits;
+    QVector<int> heatItems;
+
+    // The layer's per-add cache rebuilds and signals wait for the bulk scope to close. The
+    // scope closes before each progress report: the callback may pump events (a modal
+    // progress dialog does), and paint must never see the caches mid-batch. Reports are
+    // throttled so the scope closes — an O(model) rebuild — rarely; the interval grows when
+    // a close is slow so the rebuilds stay a small share of the run.
+    std::optional<SWMMModelLayer::BulkEdit> bulk(std::in_place, m_target);
+    ObjectDefaultsApplier::BatchScope defaults;
+    // Only the 2D canvas has refresh timers to hold; the 3D surface has none.
+    auto *mapCanvas = qobject_cast<MapCanvas *>(m_canvas->surfaceWidget());
+    if (mapCanvas)
+        mapCanvas->suspendRefresh();
+    QElapsedTimer sinceReport;
+    sinceReport.start();
+    qint64 reportEveryMs = 100;
+
+    for (int i = 0; i < total; ++i) {
+        PlannedItem &item = result.items[i];
+        const int done = i + 1;
+        bool keepGoing = true;
+        if (progress && (done == 1 || sinceReport.elapsed() >= reportEveryMs)) {
+            QElapsedTimer closeCost;
+            closeCost.start();
+            bulk.reset();
+            reportEveryMs = std::max<qint64>(100, 4 * closeCost.elapsed());
+            keepGoing = progress(done, total);
+            bulk.emplace(m_target);
+            sinceReport.restart();
+        }
 
         if (item.action == PlannedItem::Action::Skip || item.action == PlannedItem::Action::Error) {
             if (!keepGoing)
@@ -390,16 +492,26 @@ ImportPlan FeatureLayerImporter::execute(const ImportPlan &plan,
 
         if (item.action == PlannedItem::Action::Create) {
             // Auto-created endpoint junctions first (links only).
-            for (int i = 0; i < item.autoNodeNames.size(); ++i) {
-                stack->push(new AddNodeCommand(m_target, item.autoNodeNames.at(i), /*Junction*/ 0,
-                                               item.autoNodePos.at(i).x(),
-                                               item.autoNodePos.at(i).y(), m_canvas));
-                if (m_target->nodeIndex(item.autoNodeNames.at(i)) < 0) {
+            // Terrain values from the preview's terrain pass, when it found any.
+            for (int n = 0; n < item.autoNodeNames.size(); ++n) {
+                const QString &nodeName = item.autoNodeNames.at(n);
+                const double invert =
+                    n < item.autoNodeInverts.size() ? item.autoNodeInverts[n] : 0.0;
+                (new AddNodeCommand(m_target, nodeName, /*Junction*/ 0, item.autoNodePos.at(n).x(),
+                                    item.autoNodePos.at(n).y(), m_canvas,
+                                    std::isfinite(invert) ? invert : 0.0, batch))
+                    ->redo();
+                if (!engineHas(eng, SWMMModelLayer::kKindNode, nodeName)) {
                     item.action = PlannedItem::Action::Error;
-                    item.messages
-                        << tr("engine rejected junction \"%1\"").arg(item.autoNodeNames.at(i));
+                    item.messages << tr("engine rejected junction \"%1\"").arg(nodeName);
                     break;
                 }
+                if (n < item.autoNodeMaxDepths.size() && std::isfinite(item.autoNodeMaxDepths[n]))
+                    (new SetAdapterPropertiesCommand(
+                         m_target, SWMMModelLayer::kKindNode, nodeName,
+                         {{QStringLiteral("maxDepth"), item.autoNodeMaxDepths[n]}}, {}, m_canvas,
+                         batch))
+                        ->redo();
             }
             if (item.action == PlannedItem::Action::Error) {
                 if (!keepGoing)
@@ -407,24 +519,20 @@ ImportPlan FeatureLayerImporter::execute(const ImportPlan &plan,
                 continue;
             }
 
-            bool created = false;
-            if (linkKind) {
-                stack->push(new AddLinkCommand(
+            QUndoCommand *add = nullptr;
+            if (linkKind)
+                add = new AddLinkCommand(
                     m_target, item.name, ImportTargetRegistry::swmmLinkType(kind), item.fromNode,
-                    item.toNode, item.interiorVertices, m_canvas));
-                created = m_target->linkIndex(item.name) >= 0;
-            } else if (gageKind) {
-                stack->push(new AddGageCommand(m_target, item.name, item.x, item.y, m_canvas));
-                created = SetAdapterPropertiesCommand::createAdapter(m_target, kindBit,
-                                                                     item.name) != nullptr;
-            } else {
-                stack->push(new AddNodeCommand(m_target, item.name,
-                                               ImportTargetRegistry::swmmNodeType(kind), item.x,
-                                               item.y, m_canvas));
-                created = m_target->nodeIndex(item.name) >= 0;
-            }
+                    item.toNode, item.interiorVertices, m_canvas, 0.0, 0.0, batch);
+            else if (gageKind)
+                add = new AddGageCommand(m_target, item.name, item.x, item.y, m_canvas, batch);
+            else
+                add = new AddNodeCommand(m_target, item.name,
+                                         ImportTargetRegistry::swmmNodeType(kind), item.x, item.y,
+                                         m_canvas, 0.0, batch);
+            add->redo();
 
-            if (!created) {
+            if (!engineHas(eng, kindBit, item.name)) {
                 item.action = PlannedItem::Action::Error;
                 item.messages << tr("engine rejected \"%1\"").arg(item.name);
                 if (!keepGoing)
@@ -432,18 +540,17 @@ ImportPlan FeatureLayerImporter::execute(const ImportPlan &plan,
                 continue;
             }
 
-            const QVariantMap newVals = adapterValues(kind, item.attributeValues);
-            if (!newVals.isEmpty()) {
-                const QVariantMap oldVals =
-                    readAdapterValues(m_target, kindBit, item.name, newVals);
-                stack->push(new SetAdapterPropertiesCommand(m_target, kindBit, item.name, newVals,
-                                                            oldVals, m_canvas));
-            }
+            // No old values: undoing the add removes the object and its values together.
+            const QVariantMap newVals = adapterValues(propertyByKey, item.attributeValues);
+            if (!newVals.isEmpty())
+                (new SetAdapterPropertiesCommand(m_target, kindBit, item.name, newVals, {},
+                                                 m_canvas, batch))
+                    ->redo();
         } else { // Update
-            const QVariantMap newVals = adapterValues(kind, item.attributeValues);
+            const QVariantMap newVals = adapterValues(propertyByKey, item.attributeValues);
             if (!newVals.isEmpty()) {
                 const QVariantMap oldVals =
-                    readAdapterValues(m_target, kindBit, item.name, newVals);
+                    SetAdapterPropertiesCommand::readValues(m_target, kindBit, item.name, newVals);
                 if (oldVals.isEmpty()) {
                     item.action = PlannedItem::Action::Error;
                     item.messages << tr("\"%1\" no longer exists").arg(item.name);
@@ -451,10 +558,13 @@ ImportPlan FeatureLayerImporter::execute(const ImportPlan &plan,
                         break;
                     continue;
                 }
-                stack->push(new SetAdapterPropertiesCommand(m_target, kindBit, item.name, newVals,
-                                                            oldVals, m_canvas));
+                (new SetAdapterPropertiesCommand(m_target, kindBit, item.name, newVals, oldVals,
+                                                 m_canvas, batch))
+                    ->redo();
             }
 
+            // Updated objects existed before this run and adds only append, so the layer's
+            // name maps still resolve them inside the bulk scope.
             if (item.geometryDiffers && m_mapping.updateGeometry) {
                 if (linkKind) {
                     const int idx = m_target->linkIndex(item.name);
@@ -462,15 +572,17 @@ ImportPlan FeatureLayerImporter::execute(const ImportPlan &plan,
                         const QVector<QPointF> poly = m_target->cachedLinkPolyline(idx);
                         const QVector<QPointF> oldInterior =
                             poly.size() > 2 ? poly.mid(1, poly.size() - 2) : QVector<QPointF>();
-                        stack->push(new SetLinkVerticesCommand(m_target, item.name, oldInterior,
-                                                               item.interiorVertices, m_canvas));
+                        (new SetLinkVerticesCommand(m_target, item.name, oldInterior,
+                                                    item.interiorVertices, m_canvas, batch))
+                            ->redo();
                     }
                 } else if (!gageKind) {
                     const int idx = m_target->nodeIndex(item.name);
                     double oldX = 0.0, oldY = 0.0;
                     if (idx >= 0 && m_target->cachedNodeCoord(idx, &oldX, &oldY)) {
-                        stack->push(new MoveNodeCommand(m_target, idx, oldX, oldY, item.x, item.y,
-                                                        {}, m_canvas));
+                        (new MoveNodeCommand(m_target, idx, oldX, oldY, item.x, item.y, {},
+                                             m_canvas, batch))
+                            ->redo();
                     }
                 }
                 // Rain-gage geometry updates are deferred (no
@@ -479,30 +591,45 @@ ImportPlan FeatureLayerImporter::execute(const ImportPlan &plan,
             }
         }
 
-        if (item.action != PlannedItem::Action::Error) {
-            QVector<OpenSWMMVis::HeatPropertyEdit> edits;
-            for (auto it = item.attributeValues.cbegin(); it != item.attributeValues.cend(); ++it) {
-                const int attr = OpenSWMMVis::heatPropertyIndex(it.key());
-                if (attr >= 0)
-                    edits.append({attr, linkKind ? SWMM_HEAT_SCOPE_LINK : SWMM_HEAT_SCOPE_NODE,
+        bool carriesHeat = false;
+        for (auto it = item.attributeValues.cbegin(); it != item.attributeValues.cend(); ++it) {
+            const int attr = OpenSWMMVis::heatPropertyIndex(it.key());
+            if (attr >= 0) {
+                heatEdits.append({attr, linkKind ? SWMM_HEAT_SCOPE_LINK : SWMM_HEAT_SCOPE_NODE,
                                   item.name, it.value()});
-            }
-            QString error;
-            if (!edits.isEmpty() &&
-                !OpenSWMMVis::applyHeatPropertyEdits(
-                    m_target, edits, stack,
-                    tr("Assign heat properties from %1 to %2")
-                        .arg(m_source ? m_source->name() : tr("feature layer"), item.name),
-                    &error)) {
-                item.action = PlannedItem::Action::Error;
-                item.messages.append(error);
+                carriesHeat = true;
             }
         }
+        if (carriesHeat)
+            heatItems.append(i);
         if (!keepGoing)
             break;
     }
 
-    stack->endMacro();
+    bulk.reset(); // one cache rebuild + one set of signals for the whole tail of the run
+    if (mapCanvas)
+        mapCanvas->resumeRefresh();
+
+    if (batch->childCount() == 0 && heatEdits.isEmpty()) {
+        delete batch; // nothing applied: no empty undo step
+    } else {
+        // One undo step: the batch, plus the heat edits the shared funnel pushes after it.
+        stack->beginMacro(label);
+        stack->push(batch); // first redo is a no-op; the children are already applied
+        QString error;
+        if (!heatEdits.isEmpty() && !OpenSWMMVis::applyHeatPropertyEdits(
+                                        m_target, heatEdits, stack,
+                                        tr("Assign heat properties from %1")
+                                            .arg(m_source ? m_source->name() : tr("feature layer")),
+                                        &error)) {
+            for (int i : heatItems) {
+                result.items[i].action = PlannedItem::Action::Error;
+                result.items[i].messages.append(error);
+            }
+        }
+        stack->endMacro();
+        m_target->markEdited();
+    }
 
     m_canvas->invalidate(IMapSurface::Scene | IMapSurface::Overlay,
                          QStringLiteral("feature-import"));
