@@ -23,6 +23,11 @@ its own Python.
 The run commands (**Run Script**, **Run Interactive**, **Run Isolated** and
 **Stop**) are on the editor's toolbar and in the **Workspace** dock.
 
+The Automation docks start hidden. **Panels** → **Workspace** opens the
+Workspace on the right side of the window, and **Python Console** opens the
+console at the bottom with **Output**. SWMMVis keeps each dock where you
+leave it, open or closed, the next time it starts.
+
 ## Step-by-step
 
 ### Installation

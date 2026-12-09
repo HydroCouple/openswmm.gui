@@ -49,7 +49,7 @@ public:
     virtual QString id() const = 0;
     /** @brief Supply a translated dock caption. @return User-facing title. */
     virtual QString title() const = 0;
-    /** @brief Choose initial placement before saved layout restore. @return Qt dock area. */
+    /** @brief Choose the side a dock starts on when the saved layout does not place it. @return Qt dock area. */
     virtual Qt::DockWidgetArea defaultArea() const { return Qt::RightDockWidgetArea; }
     /** @brief Request tabification beside an existing dock. @return Exact host dock objectName, or empty. */
     virtual QString tabifyWith() const { return {}; }
@@ -133,6 +133,8 @@ public:
      * @param[in] id Extension-local contribution identity; other plugins remain available. */
     virtual void unregisterRibbonTab(const QString &id) = 0;
     /** @brief Instantiate and mount a dock with View-menu and layout persistence.
+     * @details A dock the saved window layout does not place starts hidden, on its factory's
+     * defaultArea(); showDock() or the View menu shows it, and the layout saved then keeps it.
      * @param[in] factory Borrowed factory during this call; returned widget becomes host-owned.
      * @return False for null/duplicate IDs, missing main window or failed widget creation. */
     virtual bool registerDockPanelFactory(IDockPanelFactory *factory) = 0;
