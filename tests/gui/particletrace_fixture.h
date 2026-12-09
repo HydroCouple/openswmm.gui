@@ -51,12 +51,12 @@ struct Fixture {
     std::vector<double> days;
 };
 
-/** @brief nx by ny unit quads from @p origin, uniform flow @p u (m/s) with depth 1 m, @p frames
- * frames @p stepSeconds apart, open boundaries. Edge e of a cell joins v[(e+1)%4], v[(e+2)%4].
- * Written as @p dir / @p name. */
+/** @brief nx by ny unit quads from @p origin on a flat bed at @p bed (m), uniform flow @p u (m/s)
+ * with depth 1 m, @p frames frames @p stepSeconds apart, open boundaries. Edge e of a cell joins
+ * v[(e+1)%4], v[(e+2)%4]. Written as @p dir / @p name. */
 inline Fixture writeResults(const QString &dir, const QString &name, int nx, int ny, QPointF u,
                             int frames, double stepSeconds, bool withEdgeFlux = true,
-                            QPointF origin = QPointF())
+                            QPointF origin = QPointF(), double bed = 0.0)
 {
     Fixture f;
     f.nx = nx;
@@ -69,7 +69,7 @@ inline Fixture writeResults(const QString &dir, const QString &name, int nx, int
         for (int i = 0; i <= nx; ++i) {
             x.push_back(origin.x() + i);
             y.push_back(origin.y() + j);
-            z.push_back(0);
+            z.push_back(bed);
         }
     const hsize_t nv = x.size(), nc = hsize_t(nx) * ny;
     writeDataset(file, "Mesh2_node_x", H5T_NATIVE_DOUBLE, {nv}, x);

@@ -25,7 +25,6 @@
 #include <cmath>
 #include <limits>
 #include <map>
-#include <unordered_map>
 
 namespace openswmmvis::scene
 {
@@ -131,17 +130,6 @@ buildParticlesSnapshot(const std::vector<const particles::ParticleTraceLayer *> 
         const quint32 fill = packWithOpacity(style->color(), layer->opacity() * row->opacity());
         const float size = float(style->sizePx());
         const double lift = style->heightOffset3D() * heightScale;
-        std::unordered_map<int, double> bases; // each vertex's displayed height, as needed
-        const auto baseOf = [&](int v) {
-            auto [found, fresh] = bases.try_emplace(v, std::numeric_limits<double>::quiet_NaN());
-            if (fresh) {
-                const double bed = results->vertexBedElevations()[std::size_t(v)];
-                if (std::isfinite(bed))
-                    found->second =
-                        meshDisplayedHeight(results->m_sceneVerts[v], bed, frame, relief);
-            }
-            return found->second;
-        };
         const auto heightAt = [&](int cell, const QPointF &p, double &height) {
             int t = -1;
             std::array<double, 3> l{};
@@ -152,12 +140,12 @@ buildParticlesSnapshot(const std::vector<const particles::ParticleTraceLayer *> 
                 return std::isfinite(height);
             }
             const std::array<int, 3> &tri = results->triVertexIndices()[std::size_t(t)];
-            double base = 0.0;
+            double bed = 0.0;
             double depth = 0.0;
             bool wet = onWater;
             for (int k = 0; k < 3; ++k) {
                 const int v = tri[std::size_t(k)];
-                base += l[std::size_t(k)] * baseOf(v);
+                bed += l[std::size_t(k)] * results->vertexBedElevations()[std::size_t(v)];
                 if (wet) {
                     const std::size_t texel = 4 * std::size_t(v);
                     wet = texel + 3 < water->texels.size() && water->texels[texel + 3] > 0.5f;
@@ -165,13 +153,13 @@ buildParticlesSnapshot(const std::vector<const particles::ParticleTraceLayer *> 
                         depth += l[std::size_t(k)] * double(water->texels[texel]);
                 }
             }
-            height = base + (wet && depth >= minimumDepth ? depth * heightScale : 0.0);
-            // Never under the terrain: the draped mesh is the terrain at its vertices only.
-            double lon = 0.0;
-            double lat = 0.0;
-            if (relief && relief->hasTerrain() && frame.isGlobe() &&
-                frame.canvasToGeodetic(p.x(), -p.y(), lon, lat))
-                height = std::max(height, relief->heightAt(lon, lat));
+            // Owner 2026-12-09: the water stands at its true level, the bed plus the depth as
+            // displayed, whatever the mesh placement; the particles on it too. Off the water, on
+            // the mesh as drawn: the ground under the particle while the mesh lies on it, else
+            // the bed. The water's streaks follow the same rule.
+            height = wet && depth >= minimumDepth
+                         ? (relief ? relief->relief(bed + depth) : bed + depth)
+                         : meshDisplayedHeight(p, bed, frame, relief);
             return std::isfinite(height);
         };
         for (int i = 0; i < points.size(); ++i) {

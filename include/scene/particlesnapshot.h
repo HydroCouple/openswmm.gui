@@ -3,9 +3,9 @@
  * @brief     Particle Tracer (PARTICLE_TRACER_PLAN_2026-12-09.md, 3D): a trace layer's particles
  *            of its current frame as markers in the 3D scene.
  * @details   Built on the GUI thread from ParticleTraceLayer's scene points and frame, placed as
- *            the layer's 3D style asks: on the water where the water pass draws it (the followed
- *            2D results' water levels), else on the draped mesh (the terrain, or the bed without
- *            one), lifted by the style's height offset. Drawn by ParticlePass as NetworkMarker
+ *            the layer's 3D style asks: on the water at its true level (the followed 2D results'
+ *            water levels: the bed plus the depth, as displayed), else on the mesh as it is drawn
+ *            (the ground under a draped mesh, else the bed), lifted by the style's height offset. Drawn by ParticlePass as NetworkMarker
  *            instances (mesh_vertex.vert and network_marker.frag), one chunk per anchor cell as
  *            the mesh overlays are. Several trace layers' particles share one snapshot.
  * @author    Caleb Buahin <caleb.buahin@gmail.com>
@@ -62,11 +62,14 @@ struct ParticlesSnapshot {
 /*!
  * \brief The particles of \p layers (each shown, its row shown), placed for the view: on the
  *        display triangle of the particle's cell in its followed 2D results (the nearest when it
- *        lies just outside), at the mesh's displayed height there; with the layer's surface on
- *        the water, \p water (the levels the water pass draws of \p waterOf, given while its row
- *        shows) raises it by the depth there, as mesh_water.vert raises the draped mesh, when the
- *        corners are wet and the depth reaches the water row's minimum; never under the terrain;
- *        then lifted by the style's height offset (display meters). A particle with no bed
+ *        lies just outside). With the layer's surface on the water, where \p water (the levels
+ *        the water pass draws of \p waterOf, given while its row shows) has the corners wet and
+ *        the depth reaches the water row's minimum, at the water's true level: the bed plus the
+ *        depth, as displayed (\p relief's exaggeration), whatever the mesh placement (owner
+ *        2026-12-09, as the water, its arrows and its streaks). Otherwise on the mesh as drawn
+ *        (meshDisplayedHeight at the interpolated bed: the ground under the particle while the
+ *        mesh lies on it, else the bed). Then lifted by the style's height offset (display
+ *        meters). A particle with no bed
  *        under it stands on the terrain, or on the datum. Stranded particles are left out when
  *        the style hides them.
  * \param relief The view's height field: the terrain and the display's exaggeration.

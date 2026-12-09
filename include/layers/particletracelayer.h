@@ -39,8 +39,9 @@ class ParticleStyle final : public OpenSWMM::Render::SublayerStyle
 {
     Q_OBJECT
 public:
-    /** @brief What a particle stands on in the 3D view: the water where the view draws it, else
-     *  the terrain (the bed without one); or always the terrain. */
+    /** @brief What a particle stands on in the 3D view: the water at its true level (the bed plus
+     *  the depth) where the view draws it, else the 2D mesh as drawn (the ground under a draped
+     *  mesh, else the bed); or always the mesh as drawn. */
     enum class Surface3D { WaterSurface, Terrain };
     Q_ENUM(Surface3D)
 

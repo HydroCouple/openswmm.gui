@@ -9,6 +9,7 @@
 #include "map/tools/maptoolselect.h"
 #include "output/particletracecontroller.h"
 #include "swmmvisprojectwindow.h"
+#include "ui/theme/themehelpers.h"
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDoubleSpinBox>
@@ -774,7 +775,7 @@ void ParticleTracePanel::browseOutput()
 void ParticleTracePanel::setStatus(const QString &text, bool warning)
 {
     m_status->setText(text);
-    m_status->setStyleSheet(warning ? QStringLiteral("color: #b3261e;") : QString());
+    m_status->setStyleSheet(warning ? openswmmvis::ui::theme::errorTextStyle() : QString());
 }
 
 ParticleTraceRequest ParticleTracePanel::request() const

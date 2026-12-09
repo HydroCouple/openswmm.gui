@@ -17,7 +17,10 @@
  *            - the 3D options are properties of the style (the layer style dialog's grid) and
  *              round-trip through its JSON;
  *            - clicks on the 3D view with the Particle Tracer's Add points pressed land as release
- *              points where they hit the map (owner 2026-12-09: the point select).
+ *              points where they hit the map (owner 2026-12-09: the point select);
+ *            - on a mesh draped on the reference plane, the particles on the water ride its true
+ *              level (the bed plus the depth, as displayed) like the water, not the plane plus the
+ *              depth; with the Terrain surface they stand on the drawn mesh (owner 2026-12-09).
  *            Outputs go to tests/output/globe3d/particles.
  * @author    Caleb Buahin <caleb.buahin@gmail.com>
  * @date      2026
@@ -37,9 +40,12 @@
 #include "project/openswmmvisworkspace.h"
 #include "render/sublayers/watersurfacesublayer.h"
 #include "scene/geoframe.h"
+#include "scene/heightfield.h"
 #include "scene/globesceneitem.h"
 #include "scene/globeview.h"
+#include "scene/meshsnapshot.h"
 #include "scene/particlesnapshot.h"
+#include "scene/surfacekind.h"
 #include "scene/terraindisplaymodel.h"
 #include "swmmvisprojectwindow.h"
 #include "ui/panels/particletracepanel.h"
@@ -55,6 +61,7 @@
 
 #include <atomic>
 #include <cmath>
+#include <functional>
 #include <memory>
 #include <vector>
 
@@ -77,6 +84,9 @@ constexpr double kDepth = 1.0; ///< m, every cell, every frame.
 constexpr int kParticles = 40;
 constexpr int kReleaseCell = 1 * kNx + 20; ///< Row 1, column 20: 20 m along the channel.
 constexpr double kHeightTolerance = 0.05;  ///< m: the anchors are float offsets over 32 km.
+/// A channel bed above the model's lowest invert (O1 at 8 m), so the reference plane, at that
+/// invert, lies under it.
+constexpr double kRaisedBed = 20.0;
 /// Beside the model (J1 at 499990, 6100020): the channel runs x 499900..500100, y 6099990..94.
 const QPointF kOrigin(499900.0, 6099990.0);
 
@@ -138,13 +148,13 @@ struct Harness {
     }
 
     /*! \brief Writes the channel and adds it as the app adds a results file (SI, the model's CRS). */
-    bool addChannel()
+    bool addChannel(double bed = 0.0)
     {
         QDir(outputDir()).remove(QStringLiteral("channel_results.h5"));
-        resultsPath =
-            particletrace_fixture::writeResults(outputDir(), "channel_results.h5", kNx, kNy,
-                                                QPointF(0.5, 0.0), kFrames, kStep, true, kOrigin)
-                .path;
+        resultsPath = particletrace_fixture::writeResults(outputDir(), "channel_results.h5", kNx,
+                                                          kNy, QPointF(0.5, 0.0), kFrames, kStep,
+                                                          true, kOrigin, bed)
+                          .path;
         auto source = std::make_unique<HDF5Mesh2DSource>();
         if (!source->open(resultsPath))
             return false;
@@ -276,6 +286,7 @@ private slots:
     void aStepMovesThemAndHidingRemovesThem();
     void the3DOptionsAreStyleProperties();
     void clicksOnThe3DViewLandAsReleasePoints();
+    void onADrapedMeshTheyRideTheWaterAtItsTrueLevel();
 };
 
 void TestGlobeParticleView::initTestCase()
@@ -488,6 +499,64 @@ void TestGlobeParticleView::clicksOnThe3DViewLandAsReleasePoints()
     QCOMPARE(h.canvas->activeTool(), select);
     QVERIFY(!addPoints->isChecked());
     QCOMPARE(int(panel.request().sources.size()), 2);
+}
+
+void TestGlobeParticleView::onADrapedMeshTheyRideTheWaterAtItsTrueLevel()
+{
+    Harness h;
+    QVERIFY(h.open());
+    QVERIFY(h.addChannel(kRaisedBed));
+    QVERIFY2(h.waitForMesh(), "the view built no mesh for the channel");
+    QVERIFY(h.showTime(1));
+    QVERIFY2(QTest::qWaitFor([&] { return h.globe->water() && h.globe->waterLevels(); }, 10000),
+             "the view drew no water for the channel");
+    QVERIFY(h.runTrace());
+    QVERIFY2(h.addTrace(), "the view drew no particles for the trace layer");
+
+    // The mesh painted on the reference plane, which stands at the model's lowest invert.
+    TerrainDisplayModel *display = h.window->terrainDisplay();
+    display->setHeightSource(HeightSource::ReferencePlane);
+    display->setMeshPlacement(MeshPlacement::Draped);
+    QTRY_VERIFY(h.globe->heightField().meshOnGround());
+    const double plane = display->baseHeight();
+    QVERIFY2(plane < kRaisedBed - 1.0, qPrintable(QString::number(plane)));
+    const auto allAt = [&](const std::function<double(const Placed &)> &expected) {
+        const std::vector<Placed> at = h.placed();
+        if (int(at.size()) != kParticles)
+            return false;
+        for (const Placed &p : at)
+            if (std::abs(p.height - expected(p)) > kHeightTolerance)
+                return false;
+        return true;
+    };
+    const auto describe = [&] {
+        const std::vector<Placed> at = h.placed();
+        return at.empty() ? QStringLiteral("none placed")
+                          : QStringLiteral("%1 placed, first at %2 m")
+                                .arg(at.size())
+                                .arg(at.front().height, 0, 'f', 3);
+    };
+
+    // On the water: its true level, as displayed, not the plane plus the depth. Read from a
+    // snapshot built on the drape (one built before it has them there under either rule).
+    const double water = h.shown(kRaisedBed + kDepth);
+    QVERIFY(std::abs(water - (plane + kDepth * h.exaggeration())) > 1.0);
+    quint64 revision = h.globe->particles()->revision;
+    QVERIFY(h.showTime(2));
+    QVERIFY(h.waitForParticlesAfter(revision));
+    QVERIFY2(allAt([&](const Placed &) { return water; }),
+             qPrintable(QStringLiteral("expected %1 m; ").arg(water) + describe()));
+
+    // With the Terrain surface: on the mesh as drawn, here the plane under the drape.
+    revision = h.globe->particles()->revision;
+    h.trace->particleStyle()->setSurface3D(ParticleStyle::Surface3D::Terrain);
+    QVERIFY(h.waitForParticlesAfter(revision));
+    const auto drawn = [&](const Placed &p) {
+        return meshDisplayedHeight(QPointF(p.x, -p.y), kRaisedBed, *h.globe->frame(),
+                                   &h.globe->heightField());
+    };
+    QVERIFY2(allAt(drawn), qPrintable(describe()));
+    QVERIFY(std::abs(drawn(h.placed().front()) - plane) < kHeightTolerance);
 }
 
 QTEST_MAIN(TestGlobeParticleView)
