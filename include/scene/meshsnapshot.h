@@ -25,8 +25,10 @@
 #include <QColor>
 #include <QPointF>
 #include <QRectF>
+#include <QVector>
 #include <QtGlobal>
 
+#include <array>
 #include <memory>
 #include <vector>
 
@@ -354,10 +356,12 @@ buildMeshSelection(const SWMM2DResultsLayer &layer);
 buildMeshSelection(const SWMM2DMeshLayer &layer);
 
 /*!
- * \brief Owner 2026-12-08 (the mesh on the terrain, option 1): the height a mesh vertex is drawn
- *        at, meters over the ellipsoid. In the globe frame with a terrain, the displayed terrain
- *        under it (HeightField::heightAt), whatever its bed; otherwise its bed, exaggerated about
- *        the base height when \p relief is given (as the terrain and the network are drawn).
+ * \brief Owner 2026-12-08 (the mesh on the terrain, option 1) and 2026-12-09 (the mesh drape):
+ *        the height a mesh vertex is drawn at, meters over the ellipsoid. In the globe frame
+ *        while the mesh lies on the ground (HeightField::meshOnGround: Draped, or Automatic over
+ *        a terrain), the ground under it (HeightField::heightAt: the displayed terrain, or the
+ *        plane without one), whatever its bed; otherwise its bed, exaggerated about the base
+ *        height when \p relief is given (as the terrain and the network are drawn).
  * \param scene The vertex in the canvas CRS, y down.
  * \param bed Its bed, meters.
  */
@@ -367,9 +371,10 @@ buildMeshSelection(const SWMM2DMeshLayer &layer);
 /*!
  * \brief Builds the mesh snapshot of \p layer in \p frame's world. The frame's thread (GUI).
  * \details The layer's scene vertices (canvas CRS, y down) are un-flipped and placed through the
- *          frame at meshDisplayedHeight(): on the terrain when there is one, else at their bed
- *          elevation, exaggerated about the base height when \p relief is given. Triangles with a vertex the frame cannot
- *          place, and cells past kMaxMeshCells, are left out. The skirt runs from the boundary
+ *          frame at meshDisplayedHeight(): on the ground while the mesh lies on it, else at
+ *          their bed elevation, exaggerated about the base height when \p relief is given.
+ *          Triangles with a vertex the frame cannot place, and cells past kMaxMeshCells, are
+ *          left out. The skirt runs from the boundary
  *          to \p relief's base height (0, the ellipsoid, without one). Null when the layer has no
  *          geometry.
  * \param layer The results layer; its scene cache must be current (the 2D renderer reads the same).
@@ -379,6 +384,37 @@ buildMeshSelection(const SWMM2DMeshLayer &layer);
 [[nodiscard]] std::shared_ptr<const MeshSnapshot>
 buildMeshSnapshot(const SWMM2DResultsLayer &layer, const GeoFrame &frame,
                   const HeightField *relief = nullptr);
+
+/*!
+ * \struct MeshTopology
+ * \brief Mesh drape (owner 2026-12-09): a 2D mesh as the 3D view draws it, the one source for
+ *        the cells' snapshot (buildMeshSnapshot) and the painted drape (meshdrape.h), so the
+ *        edges the drape paints are in the order MeshColorsSnapshot's edge colors index.
+ */
+struct MeshTopology {
+    QVector<QPointF> scene;  ///< Per vertex, scene coordinates (canvas CRS, y down).
+    std::vector<double> bed; ///< Per vertex, meters (NaN: none).
+    /// The display triangles (a quad's two, as the layer splits it).
+    std::vector<std::array<int, 3>> triangles;
+    std::vector<int> triangleCell;  ///< Per triangle, its cell.
+    std::vector<int> cellTriangle0; ///< Per cell, its first triangle; cellCount + 1 entries.
+    /// The unique edges in the wireframe's order (C6b): MeshSnapshot::edgeSlopes' and
+    /// MeshColorsSnapshot::edgeColors' and edgeWidths' index; each cell's polygon edges in cell
+    /// order, the first writer keeping a shared edge.
+    std::vector<std::array<int, 2>> edges;
+    int cellCount = 0;
+    quint64 geomRevision = 0;
+};
+
+/*! \brief The topology of results layer \p layer (its scene cache must be current). */
+[[nodiscard]] MeshTopology meshTopology(const SWMM2DResultsLayer &layer);
+
+/*!
+ * \brief The topology of mesh layer \p layer: its scene vertices, their elevation times
+ *        \p metersPerUnit, each cell's display fan as mesh::cellGeom splits it. Empty (no
+ *        vertices) when the layer has no geometry.
+ */
+[[nodiscard]] MeshTopology meshTopology(const SWMM2DMeshLayer &layer, double metersPerUnit);
 
 /*!
  * \brief P5.5 (R2): the snapshot of a 2D mesh layer drawn without results: its scene vertices
@@ -427,6 +463,52 @@ struct MeshVerticesSnapshot {
 };
 
 /*!
+ * \struct MeshVertexMark
+ * \brief Mesh drape (owner 2026-12-09): one vertex marker as 2D draws it, not yet placed in 3D:
+ *        what buildMeshVertices raises and the drape paints.
+ */
+struct MeshVertexMark {
+    QPointF scene;               ///< Scene coordinates (canvas CRS, y down).
+    double bed = 0.0;            ///< Meters (NaN: none; buildMeshVertices then places none).
+    quint32 fill = 0;            ///< Straight RGBA8 at the row's opacity (NetworkMarker's packing).
+    quint32 outline = 0;         ///< Likewise.
+    float sizePx = 0.0f;         ///< Logical px.
+    float outlineWidthPx = 0.0f; ///< Logical px.
+    int shape = 0;               ///< int(OpenSWMM::Render::MarkerShape).
+};
+
+/*!
+ * \struct MeshVertexMarkGroup
+ * \brief One layer's shown vertex rows, with the inputs of 2D's LOD gate (meshMarksPass).
+ */
+struct MeshVertexMarkGroup {
+    /// Rows in paint order, then vertices; a hidden category gives no mark.
+    std::vector<MeshVertexMark> marks;
+    QRectF sceneBox;            ///< The layer's scene box,
+    std::size_t triangles = 0;  ///< its display triangles,
+    double minCellAreaPx = 0.0; ///< the threshold (200 px2 for the results, the mesh layer's own).
+    bool gated = false; ///< Set only when a scale was given and the gate failed (then no marks).
+};
+
+/*!
+ * \brief Mesh drape (owner 2026-12-09): the markers of the shown vertex rows, as
+ *        buildMeshVertices draws them: \p results' group first, then \p mesh's, each only with a
+ *        shown row (a hidden layer's rows are not); each marker in its row's color (the mesh
+ *        layer's by its attribute keys, C6a), outline, size and shape at the row's opacity.
+ * \param meshMetersPerUnit The mesh layer's meters per elevation unit (buildMeshSnapshot's).
+ * \param within Keeps only the markers inside this scene box; null: all.
+ * \param pixelsPerUnit Above 0, applies 2D's LOD gate at this scale (meshMarksPass).
+ */
+[[nodiscard]] std::vector<MeshVertexMarkGroup> meshVertexMarks(const SWMM2DResultsLayer *results,
+                                                               const SWMM2DMeshLayer *mesh,
+                                                               double meshMetersPerUnit,
+                                                               const QRectF *within = nullptr,
+                                                               double pixelsPerUnit = 0.0);
+
+/*! \brief 2D's LOD gate (markersPass): \p group's mean cell covers its threshold at the scale. */
+[[nodiscard]] bool meshMarksPass(const MeshVertexMarkGroup &group, double pixelsPerUnit);
+
+/*!
  * \brief P5.8a: the markers of the visible vertex rows: \p results' "Mesh Vertices" row and
  *        \p mesh's vertex rows (2D draws both layers'), each vertex in the footprint at its bed
  *        as the cells are placed (exaggerated about the base height with \p relief), in the row's
@@ -434,8 +516,8 @@ struct MeshVerticesSnapshot {
  *        gate at the view's scale passes (the mean cell, the layer's box over its display
  *        triangles, covers the marker threshold: 200 px2 for the results, the mesh layer's own).
  *        The mesh layer's rows color and size each marker by their attribute keys as 2D does
- *        (C6a); the results' row is uniform, as in 2D. GUI thread. Null when no row is visible
- *        (a hidden layer's rows are not).
+ *        (C6a); the results' row is uniform, as in 2D. Built from meshVertexMarks(). GUI thread.
+ *        Null when no row is visible (a hidden layer's rows are not).
  * \param meshMetersPerUnit The mesh layer's meters per elevation unit (buildMeshSnapshot's).
  */
 [[nodiscard]] std::shared_ptr<const MeshVerticesSnapshot>
@@ -481,7 +563,9 @@ struct MeshArrowsSnapshot {
  *        (SWMM2DResultsLayer::resultVectorGeometry over the view's footprint at its scale, at the
  *        current time: the row's spacing, lengths, colors and opacity), each laid flat at its
  *        cell's water level (the corners' mean bed plus the depth, exaggerated about the base
- *        height with \p relief as the water is), its shaft and head as wide in meters as 2D's are
+ *        height with \p relief as the water is); while the mesh lies on the ground
+ *        (HeightField::meshOnGround), each corner at the ground under it plus the cell's depth
+ *        (mesh drape, owner 2026-12-09). The shaft and head as wide in meters as 2D's are
  *        in pixels at the view's scale. C6d: with them, the shown Flow Velocity row's glyphs
  *        (2D's legacy arrows, as its Pass 4 draws them) while the layer has a velocity. GUI
  *        thread. Null when no row draws arrows (the layer or the row hidden or transparent, its
@@ -547,10 +631,13 @@ struct MeshStreakInput {
  * \brief P5.8c: the trails of \p inputs, as 2D's paintStreakFrame_ draws them: each
  *        particle's history over the style's trail duration (from a point between two samples),
  *        thinned to kMaxStreakPieces pieces; each point on what is drawn under it, interpolated
- *        across its display triangle (owner 2026-12-09): with \p water (the levels the water pass
- *        draws, given while the water row shows) the water surface where the triangle's corners
- *        are wet and their depth reaches the row's minimum, as mesh_water.vert raises the draped
- *        mesh, else the draped mesh (the terrain, or the bed); never under the terrain at the point; the alpha the style's color (or its speed palette's at the head's speed)
+ *        across its display triangle (owner 2026-12-09): the mesh as drawn, raised, with \p water
+ *        (the levels the water pass draws, given while the water row shows), by the water's depth
+ *        where the triangle's corners are wet and their depth reaches the row's minimum, scaled
+ *        as mesh_water.vert raises the mesh; while the mesh lies on the ground
+ *        (HeightField::meshOnGround) the ground under the point itself in the mesh's place (mesh
+ *        drape, owner 2026-12-09); the alpha the style's color (or its speed palette's at the
+ *        head's speed)
  *        times the input's opacity, the trail's visibility at the view's scale (none under 2 px
  *        across), its birth, death and retirement fades, and its share of the trail (0 at a
  *        full trail's tail, 1 at the head); the width the style's at that share. A point off the

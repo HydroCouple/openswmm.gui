@@ -46,6 +46,7 @@
 #include "render/classificationcolorsampler.h"
 #include "render/classificationscheme.h"
 #include "render/flowparticles.h"
+#include "render/qsg2dlodpolicy.h"
 #include "render/sublayers/contourbandsublayer.h"
 #include "render/sublayers/flowstreaksublayer.h"
 #include "render/sublayers/meshedgesublayer.h"
@@ -838,6 +839,11 @@ private slots:
     void streaksSitOnTheDrapedTerrain();
     void theDrapedCellsStayOverTheTerrainBetweenTheirCorners();
     void aStreakIsDrawn();
+    // Mesh drape (owner 2026-12-09)
+    void meshTopologyIsTheWireframe();
+    void vertexMarksCarryTheRowsLook();
+    void theMeshTakesItsPlacement();
+    void onTheGroundArrowsFollowTheTerrain();
 };
 
 void TestSceneMesh::snapshotPlacesEveryVertex()
@@ -2470,8 +2476,8 @@ void TestSceneMesh::everythingSitsOnTheTerrain()
     // the z elevation", option 1): with a terrain, every vertex stands on the displayed terrain
     // under it, whatever its bed (20-24.5 m here, the terrain 120 m and up, exaggerated twice
     // about 100 m): the cells and edges, the water's base (the shader raises it by depth x
-    // exaggeration), the vertex markers, and each arrow at its cell's corner mean of those
-    // heights + depth x exaggeration.
+    // exaggeration), the vertex markers; and each arrow's corners over the terrain under them by
+    // depth x exaggeration (the mesh drape, owner 2026-12-09: point by point).
     constexpr double kExaggeration = 2.0;
     constexpr float kDepth = 1.5f;
     constexpr double kTolerance = 0.02;
@@ -2548,7 +2554,7 @@ void TestSceneMesh::everythingSitsOnTheTerrain()
                      "a vertex marker is off the terrain");
         }
 
-    // The arrows: on the water of the cell under each, over the cell's draped corners.
+    // The arrows: each corner over the terrain under it by the depth, as the water is raised.
     const MeshViewSampling view = wholeMesh(layer);
     const auto geometry = layer.resultVectorGeometry(row, view.footprint, view.pixelsPerUnit);
     QVERIFY(!geometry.arrows.empty());
@@ -2556,29 +2562,15 @@ void TestSceneMesh::everythingSitsOnTheTerrain()
     QVERIFY(arrows);
     const std::vector<WorldArrow> drawn = arrowsOf(*arrows);
     QCOMPARE(int(drawn.size()), int(geometry.arrows.size()));
-    for (const auto &arrow : geometry.arrows) {
-        const int cell = layer.pickCellAt((arrow.tail + arrow.tip) / 2.0);
-        QVERIFY(cell >= 0);
-        double corners = 0.0;
-        int k = 0;
-        for (int v : layer.cellVertexIndices()[std::size_t(cell)])
-            if (v >= 0) {
-                Vec3d corner;
-                QVERIFY(frame.canvasToWorld(layer.m_sceneVerts[v].x(), -layer.m_sceneVerts[v].y(),
-                                            0.0, corner));
-                corners += terrainUnder(corner);
-                ++k;
-            }
-        const double level = corners / k + kDepth * kExaggeration;
-        Vec3d tip;
-        QVERIFY(frame.canvasToWorld(arrow.tip.x(), -arrow.tip.y(), level, tip));
-        const WorldArrow *match = arrowAt(drawn, tip, kTolerance);
-        QVERIFY2(match, qPrintable(QStringLiteral("no arrow tip on the water over the terrain at "
-                                                  "(%1, %2), level %3 m")
-                                       .arg(arrow.tip.x(), 0, 'f', 2)
-                                       .arg(arrow.tip.y(), 0, 'f', 2)
-                                       .arg(level, 0, 'f', 2)));
-    }
+    for (const WorldArrow &arrow : drawn)
+        for (const Vec3d &corner : arrow.corners) {
+            const double expected = terrainUnder(corner) + kDepth * kExaggeration;
+            QVERIFY2(std::abs(heightOf(corner) - expected) <= kTolerance,
+                     qPrintable(QStringLiteral("an arrow corner at %1 m, the terrain under it and "
+                                               "the depth %2 m")
+                                    .arg(heightOf(corner), 0, 'f', 3)
+                                    .arg(expected, 0, 'f', 3)));
+        }
 }
 
 void TestSceneMesh::thePickMeetsTheDrapedMesh()
@@ -2913,10 +2905,10 @@ std::vector<WorldPiece> piecesOf(const MeshStreaksSnapshot &streaks)
  * \brief Owner 2026-12-09: where a trail point is drawn: on the water surface where the water
  *        draws it (\p levels given, the display triangle's three corners wet and their depth
  *        there at least \p minimumDepth: mesh_water.vert raises each corner of the draped mesh by
- *        its depth, scaled as the relief scales heights), else on the draped mesh (the terrain, or
- *        the bed through \p relief), each interpolated across the display triangle under it; and
- *        never under the terrain at the point (the draped mesh is the terrain at its vertices
- *        only).
+ *        its depth, scaled as the relief scales heights), else on the mesh (the bed through
+ *        \p relief), each interpolated across the display triangle under it; while the mesh lies
+ *        on the ground (the mesh drape, owner 2026-12-09), the ground under the point itself in
+ *        the mesh's place.
  */
 Vec3d onTheSurfaceAt(const SWMM2DResultsLayer &layer, const GeoFrame &frame, const QPointF &scene,
                      const HeightField *relief, const WaterLevelsSnapshot *levels = nullptr,
@@ -2951,16 +2943,16 @@ Vec3d onTheSurfaceAt(const SWMM2DResultsLayer &layer, const GeoFrame &frame, con
                 depth += l[std::size_t(k)] * levels->texels[std::size_t(4 * v)];
             }
         }
+        double lon = 0.0;
+        double lat = 0.0;
+        if (relief && relief->meshOnGround() && frame.isGlobe() &&
+            frame.canvasToGeodetic(scene.x(), -scene.y(), lon, lat))
+            base = relief->heightAt(lon, lat);
         height =
             base +
             (wet && depth >= minimumDepth ? depth * (relief ? relief->exaggeration() : 1.0) : 0.0);
         break;
     }
-    double lon = 0.0;
-    double lat = 0.0;
-    if (relief && relief->hasTerrain() && frame.isGlobe() &&
-        frame.canvasToGeodetic(scene.x(), -scene.y(), lon, lat))
-        height = std::max(height, relief->heightAt(lon, lat));
     Vec3d world;
     frame.canvasToWorld(scene.x(), -scene.y(), height, world);
     return world;
@@ -3194,12 +3186,12 @@ void TestSceneMesh::streaksLieOnTheWaterOrTheTerrain()
 
 void TestSceneMesh::streaksSitOnTheDrapedTerrain()
 {
-    // Owner 2026-12-09: with a terrain and no water drawn, a trail lies on the terrain: on the
-    // mesh draped on it, as its cells are drawn (each vertex at the displayed terrain under it,
-    // everythingSitsOnTheTerrain; the beds 20-24.5 m, the terrain 120 m and up, twice about
-    // 100 m), interpolated under each point, and never under the terrain itself, which between
-    // the vertices can stand over the draped mesh (RampHeights repeats per tile: meters within a
-    // cell).
+    // Owner 2026-12-09: with a terrain and no water drawn, a trail lies on the terrain under each
+    // point itself (the mesh drape, owner 2026-12-09: point by point), not on the cells' draped
+    // corners interpolated, which between the vertices can stand under or over it (RampHeights
+    // repeats per tile: meters within a cell; the beds 20-24.5 m, the terrain 120 m and up,
+    // twice about 100 m). At bed elevations the trail lies on the beds through the relief, far
+    // under the terrain (which is cut out there).
     SpatialReferenceSystem srs(QStringLiteral("EPSG"), 32632);
     GeoFrame frame(&srs);
     RampHeights ramp;
@@ -3226,8 +3218,28 @@ void TestSceneMesh::streaksSitOnTheDrapedTerrain()
                                 .arg(i)
                                 .arg((end - expected).length())));
         const GeoPoint g = GeoFrame::geodeticFromEcef(end);
-        QVERIFY2(g.height >= relief.heightAt(g.lon, g.lat) - 0.01,
-                 qPrintable(QStringLiteral("point %1 stands %2 m under the terrain")
+        QVERIFY2(std::abs(g.height - relief.heightAt(g.lon, g.lat)) <= 0.01,
+                 qPrintable(QStringLiteral("point %1 stands %2 m off the terrain")
+                                .arg(i)
+                                .arg(g.height - relief.heightAt(g.lon, g.lat))));
+    }
+    relief.setMeshPlacement(MeshPlacement::AtBed);
+    const auto atBed =
+        buildMeshStreaks(layer, {{particleFrame(layer, {history}, 0.1), &style, 1.0, 1.0}},
+                         wholeMesh(layer), frame, &relief);
+    QVERIFY(atBed);
+    const std::vector<WorldPiece> onTheBeds = oneTrail(*atBed);
+    QCOMPARE(int(onTheBeds.size()), 24);
+    for (int i = 0; i <= 24; ++i) {
+        const Vec3d end = i < 24 ? onTheBeds[std::size_t(i)].a : onTheBeds.back().b;
+        const Vec3d expected = onTheSurfaceAt(layer, frame, history[std::size_t(i)], &relief);
+        QVERIFY2((end - expected).length() <= 2.0 * kFloatBudget,
+                 qPrintable(QStringLiteral("at bed, point %1 is %2 m off the beds")
+                                .arg(i)
+                                .arg((end - expected).length())));
+        const GeoPoint g = GeoFrame::geodeticFromEcef(end);
+        QVERIFY2(g.height < relief.heightAt(g.lon, g.lat) - 100.0,
+                 qPrintable(QStringLiteral("at bed, point %1 stands %2 m under the terrain")
                                 .arg(i)
                                 .arg(relief.heightAt(g.lon, g.lat) - g.height)));
     }
@@ -4142,6 +4154,325 @@ void TestSceneMesh::flowVelocityGlyphsFollowTheirStyle()
     still.velocityVectorSublayer()->setVisible(true);
     QVERIFY(!still.hasVelocityData());
     QVERIFY2(!buildMeshArrows(still, view, frame, nullptr), "glyphs without a velocity");
+}
+
+void TestSceneMesh::meshTopologyIsTheWireframe()
+{
+    // Mesh drape (owner 2026-12-09): the topology the cells' snapshot and the painted drape both
+    // read: the layer's vertices, beds and display fan, and its unique edges in the wireframe's
+    // order (m_sceneEdges), so the drape's edge e is the one the snapshot's slopes and the edge
+    // colors index as e. Both layers.
+    SpatialReferenceSystem srs(QStringLiteral("EPSG"), 32632);
+    GeoFrame frame(&srs);
+    std::unique_ptr<FakeSource> source = squaresPlusQuad();
+    SWMM2DMeshLayer meshLayer(meshResultOf(*source));
+    SWMM2DResultsLayer layer;
+    showDepthFill(layer, std::move(source), {std::vector<float>(9, 1.0f)});
+    const auto sameEnds = [](const QPointF &a, const QPointF &b, const QPointF &p,
+                             const QPointF &q) { return (a == p && b == q) || (a == q && b == p); };
+
+    const MeshTopology results = meshTopology(layer);
+    QCOMPARE(results.scene, layer.m_sceneVerts);
+    QVERIFY(results.bed == layer.vertexBedElevations());
+    QVERIFY(results.triangles == layer.triVertexIndices());
+    QVERIFY(results.triangleCell == layer.triCellMap());
+    QVERIFY(results.cellTriangle0 == layer.cellTriRange());
+    QCOMPARE(results.cellCount, layer.cellCount());
+    QCOMPARE(results.geomRevision, layer.geomRevision());
+    QCOMPARE(int(results.edges.size()), layer.m_sceneEdges.size());
+    for (int e = 0; e < layer.m_sceneEdges.size(); ++e) {
+        const std::array<int, 2> &edge = results.edges[std::size_t(e)];
+        QVERIFY2(sameEnds(results.scene[edge[0]], results.scene[edge[1]], layer.m_sceneEdges[e].a,
+                          layer.m_sceneEdges[e].b),
+                 qPrintable(QStringLiteral("results edge %1").arg(e)));
+    }
+    const auto resultsSnapshot = buildMeshSnapshot(layer, frame, nullptr);
+    QVERIFY(resultsSnapshot);
+    QCOMPARE(resultsSnapshot->edgeSlopes.size(), results.edges.size());
+
+    constexpr double kMetersPerUnit = 0.5;
+    const MeshTopology mesh = meshTopology(meshLayer, kMetersPerUnit);
+    const mesh::MeshResult &result = meshLayer.mesh();
+    QCOMPARE(mesh.scene.size(), int(result.vertices.size()));
+    for (int v = 0; v < mesh.scene.size(); ++v) {
+        QCOMPARE(mesh.scene[v], meshLayer.m_sceneNodes[v].pt);
+        QCOMPARE(mesh.bed[std::size_t(v)], double(result.vertices[v].z) * kMetersPerUnit);
+    }
+    QCOMPARE(mesh.cellCount, int(result.triangles.size()));
+    QCOMPARE(mesh.triangles.size(), std::size_t(10)); // 8 triangles and the quad's 2
+    QCOMPARE(mesh.triangleCell.size(), mesh.triangles.size());
+    QCOMPARE(mesh.cellTriangle0.size(), std::size_t(mesh.cellCount) + 1);
+    QCOMPARE(std::size_t(mesh.cellTriangle0.back()), mesh.triangles.size());
+    for (int c = 0; c < mesh.cellCount; ++c)
+        for (int t = mesh.cellTriangle0[std::size_t(c)]; t < mesh.cellTriangle0[std::size_t(c) + 1];
+             ++t)
+            QCOMPARE(mesh.triangleCell[std::size_t(t)], c);
+    QCOMPARE(mesh.geomRevision, meshLayer.geomRevision());
+    QCOMPARE(int(mesh.edges.size()), meshLayer.m_sceneEdges.size());
+    for (int e = 0; e < meshLayer.m_sceneEdges.size(); ++e) {
+        const std::array<int, 2> &edge = mesh.edges[std::size_t(e)];
+        QVERIFY2(sameEnds(mesh.scene[edge[0]], mesh.scene[edge[1]],
+                          meshLayer.m_sceneEdges[e].line.p1(), meshLayer.m_sceneEdges[e].line.p2()),
+                 qPrintable(QStringLiteral("mesh edge %1").arg(e)));
+    }
+    const auto meshSnapshot = buildMeshSnapshot(meshLayer, frame, nullptr, kMetersPerUnit);
+    QVERIFY(meshSnapshot);
+    QCOMPARE(meshSnapshot->edgeSlopes.size(), mesh.edges.size());
+}
+
+void TestSceneMesh::vertexMarksCarryTheRowsLook()
+{
+    // Mesh drape (owner 2026-12-09): the marks the drape paints are the markers 3D raises, one
+    // for one: the results' group first, then the mesh layer's, each with its layer's gate
+    // inputs; each mark at its vertex and bed, in its row's fill, outline, size and shape at the
+    // row's opacity (the mesh layer's by its keys, C6a); a hidden category gives none; `within`
+    // keeps the box's; a scale applies 2D's gate (a gated group keeps no marks), none keeps all.
+    SpatialReferenceSystem srs(QStringLiteral("EPSG"), 32632);
+    GeoFrame frame(&srs);
+    std::unique_ptr<FakeSource> source = squaresPlusQuad();
+    SWMM2DMeshLayer meshLayer(meshResultOf(*source));
+    SWMM2DResultsLayer layer;
+    showDepthFill(layer, std::move(source), {std::vector<float>(9, 1.0f)});
+    auto *resultsRow = showVertices(layer);
+    QVERIFY(resultsRow);
+    resultsRow->setOpacity(0.5);
+    auto *row = meshLayer.meshNodeSublayer();
+    QVERIFY(row);
+    row->setVisible(true);
+    row->setOpacity(1.0);
+    OpenSWMM::Render::MeshNodeStyle *style = row->nodeStyle();
+    style->setShape(OpenSWMM::Render::MeshNodeStyle::Square);
+    style->setSizeMinPx(2.0);
+    style->setSizeMaxPx(10.0);
+    style->setColorByAttributeKey("z");
+    style->setSizeByAttributeKey("z");
+
+    const std::vector<MeshVertexMarkGroup> groups = meshVertexMarks(&layer, &meshLayer, 1.0);
+    QCOMPARE(groups.size(), std::size_t(2));
+    QCOMPARE(groups[0].sceneBox, layer.m_sceneBBox);
+    QCOMPARE(groups[0].triangles, layer.triVertexIndices().size());
+    QCOMPARE(groups[0].minCellAreaPx, OpenSWMM::Render::Qsg2DLodPolicy::kMarkerMinCellAreaPx);
+    QCOMPARE(groups[1].sceneBox, meshLayer.m_sceneBBox);
+    QCOMPARE(groups[1].triangles, std::size_t(meshLayer.m_sceneTris.size()));
+    QCOMPARE(groups[1].minCellAreaPx, meshLayer.vertexMinCellAreaPx());
+    QVERIFY(!groups[0].gated && !groups[1].gated);
+    QCOMPARE(groups[0].marks.size(), std::size_t(11));
+    QCOMPARE(groups[1].marks.size(), std::size_t(11));
+    std::set<quint32> meshFills;
+    for (int v = 0; v < 11; ++v) {
+        const MeshVertexMark &uniform = groups[0].marks[std::size_t(v)];
+        QCOMPARE(uniform.scene, layer.m_sceneVerts[v]);
+        QCOMPARE(uniform.bed, layer.vertexBedElevations()[std::size_t(v)]);
+        QCOMPARE(unpack(uniform.fill).rgb(), QColor(200, 30, 30).rgb());
+        QCOMPARE(unpack(uniform.fill).alpha(), 128); // half the row's opacity
+        QCOMPARE(unpack(uniform.outline).alpha(), 128);
+        QCOMPARE(uniform.sizePx, 9.0f);
+        QCOMPARE(uniform.outlineWidthPx, 1.5f);
+        QCOMPARE(uniform.shape, int(OpenSWMM::Render::MeshNodeStyle::Square));
+        const MeshVertexMark &keyed = groups[1].marks[std::size_t(v)];
+        QCOMPARE(keyed.scene, meshLayer.m_sceneNodes[v].pt);
+        QCOMPARE(keyed.bed, double(meshLayer.mesh().vertices[v].z));
+        meshFills.insert(keyed.fill);
+    }
+    QVERIFY2(meshFills.size() >= 5, "the mesh layer's marks are not colored by elevation");
+
+    // One for one with the markers 3D raises.
+    using Look = std::tuple<quint32, quint32, float, float, int>;
+    std::vector<Look> marked;
+    for (const MeshVertexMarkGroup &group : groups)
+        for (const MeshVertexMark &mark : group.marks)
+            marked.emplace_back(mark.fill, mark.outline, mark.sizePx, mark.outlineWidthPx,
+                                mark.shape);
+    const auto vertices =
+        buildMeshVertices(&layer, &meshLayer, 1.0, wholeMesh(layer), frame, nullptr);
+    QVERIFY(vertices);
+    std::vector<Look> drawn;
+    for (const auto &[world, marker] : markersOf(*vertices)) {
+        Q_UNUSED(world);
+        drawn.emplace_back(marker.fill, marker.outline, marker.size, marker.outlineWidth,
+                           int(marker.shape));
+    }
+    std::sort(marked.begin(), marked.end());
+    std::sort(drawn.begin(), drawn.end());
+    QCOMPARE(drawn.size(), std::size_t(22));
+    QVERIFY(drawn == marked);
+
+    // Within a box west of the middle: its vertices only.
+    const QRectF box = layer.m_sceneBBox;
+    const QRectF west(box.left() - 1.0, box.top() - 1.0, 11.0, box.height() + 2.0);
+    const auto inWest = std::count_if(layer.m_sceneVerts.begin(), layer.m_sceneVerts.end(),
+                                      [&](const QPointF &p) { return west.contains(p); });
+    QVERIFY(inWest > 0 && inWest < 11);
+    const std::vector<MeshVertexMarkGroup> western =
+        meshVertexMarks(&layer, &meshLayer, 1.0, &west);
+    QCOMPARE(western.size(), std::size_t(2));
+    for (const MeshVertexMarkGroup &group : western) {
+        QCOMPARE(qsizetype(group.marks.size()), qsizetype(inWest));
+        for (const MeshVertexMark &mark : group.marks)
+            QVERIFY(west.contains(mark.scene));
+    }
+
+    // The gate (verticesWaitForTheZoom's scales): far, the results' group keeps no marks.
+    const std::vector<MeshVertexMarkGroup> far =
+        meshVertexMarks(&layer, nullptr, 1.0, nullptr, 1.8);
+    QCOMPARE(far.size(), std::size_t(1));
+    QVERIFY(far[0].gated);
+    QVERIFY(far[0].marks.empty());
+    QVERIFY(!meshMarksPass(far[0], 1.8));
+    QVERIFY(meshMarksPass(far[0], 1.85));
+    const std::vector<MeshVertexMarkGroup> near =
+        meshVertexMarks(&layer, nullptr, 1.0, nullptr, 1.85);
+    QCOMPARE(near.size(), std::size_t(1));
+    QVERIFY(!near[0].gated);
+    QCOMPARE(near[0].marks.size(), std::size_t(11));
+
+    // A hidden category (every vertex carries marker 0 here): the mesh layer's group, no mark.
+    style->setColorByAttributeKey("Marker");
+    QVERIFY(style->colorsByCategory());
+    const int category = int(std::lround(meshLayer.vertexAttributeValues("Marker")[0]));
+    style->setCategoryHidden(category, true);
+    const std::vector<MeshVertexMarkGroup> hidden = meshVertexMarks(&layer, &meshLayer, 1.0);
+    QCOMPARE(hidden.size(), std::size_t(2));
+    QCOMPARE(hidden[0].marks.size(), std::size_t(11));
+    QVERIFY(hidden[1].marks.empty());
+
+    // No shown row, no group.
+    resultsRow->setVisible(false);
+    row->setVisible(false);
+    QVERIFY(meshVertexMarks(&layer, &meshLayer, 1.0).empty());
+}
+
+void TestSceneMesh::theMeshTakesItsPlacement()
+{
+    // Mesh drape (owner 2026-12-09, the Mesh combo on View > 3D Display): Automatic stands a
+    // vertex on the terrain where there is one and at its bed without one; Draped on the ground
+    // either way (the terrain, else the plane at the base height); At bed elevations at its bed
+    // even over a terrain. A bed of 22 m, a terrain at 27 m, both twice about 10 m.
+    SpatialReferenceSystem srs(QStringLiteral("EPSG"), 32632);
+    GeoFrame frame(&srs);
+    QVERIFY(frame.isGlobe());
+    const QPointF scene(kX0 + 5.0, -(kY0 + 5.0));
+    constexpr double kBed = 22.0;
+    constexpr double kAtBed = 10.0 + (kBed - 10.0) * 2.0;     // 34 m
+    constexpr double kOnTerrain = 10.0 + (27.0 - 10.0) * 2.0; // 44 m
+    HeightField relief;
+    relief.setRelief(2.0, 10.0);
+    QCOMPARE(relief.meshPlacement(), MeshPlacement::Automatic);
+    const auto height = [&](MeshPlacement placement) {
+        relief.setMeshPlacement(placement);
+        return meshDisplayedHeight(scene, kBed, frame, &relief);
+    };
+    QVERIFY(!relief.hasTerrain());
+    QCOMPARE(height(MeshPlacement::Automatic), kAtBed);
+    QCOMPARE(height(MeshPlacement::Draped), 10.0);
+    QCOMPARE(height(MeshPlacement::AtBed), kAtBed);
+    PlateauHeights plateau(27.0f);
+    relief.setProvider(&plateau);
+    QVERIFY(relief.hasTerrain());
+    QCOMPARE(height(MeshPlacement::Automatic), kOnTerrain);
+    QCOMPARE(height(MeshPlacement::Draped), kOnTerrain);
+    QCOMPARE(height(MeshPlacement::AtBed), kAtBed);
+    QCOMPARE(meshDisplayedHeight(scene, kBed, frame, nullptr), kBed); // no relief: the bed as is
+}
+
+void TestSceneMesh::onTheGroundArrowsFollowTheTerrain()
+{
+    // Mesh drape (owner 2026-12-09: arrows "stay 3D but take the terrain height point by
+    // point"): while the mesh lies on the ground, each corner of an arrow stands over the ground
+    // under it by its cell's depth x exaggeration (RampHeights: the ground differs across one
+    // arrow), over the plane at the base height for Draped without a terrain; At bed elevations,
+    // the arrow lies flat at its cell's level as before (the corners' mean bed through the
+    // relief, plus the depth), the terrain under it or not.
+    constexpr double kExaggeration = 2.0;
+    constexpr double kBase = 100.0;
+    constexpr float kDepth = 1.5f;
+    constexpr double kTolerance = 0.02;
+    SpatialReferenceSystem srs(QStringLiteral("EPSG"), 32632);
+    GeoFrame frame(&srs);
+    SWMM2DResultsLayer layer;
+    auto *row = showArrows(layer, kDepth);
+    QVERIFY(row);
+    const MeshViewSampling view = wholeMesh(layer);
+    const auto geometry = layer.resultVectorGeometry(row, view.footprint, view.pixelsPerUnit);
+    QVERIFY(!geometry.arrows.empty());
+    const double lift = kDepth * kExaggeration;
+    const auto heightOf = [](const Vec3d &world) {
+        return GeoFrame::geodeticFromEcef(world).height;
+    };
+    // Empty when every 2D arrow is drawn as `onGround` says; spread: the most an arrow's corner
+    // heights differ.
+    double spread = 0.0;
+    const auto check = [&](const HeightField &relief, bool onGround) {
+        spread = 0.0;
+        const auto arrows = buildMeshArrows(layer, view, frame, &relief);
+        if (!arrows)
+            return QStringLiteral("no arrows");
+        const std::vector<WorldArrow> drawn = arrowsOf(*arrows);
+        if (drawn.size() != geometry.arrows.size())
+            return QStringLiteral("%1 arrows, 2D %2").arg(drawn.size()).arg(geometry.arrows.size());
+        for (const auto &arrow : geometry.arrows) {
+            const int cell = layer.pickCellAt((arrow.tail + arrow.tip) / 2.0);
+            if (cell < 0)
+                return QStringLiteral("an arrow off the mesh");
+            double beds = 0.0;
+            int corners = 0;
+            for (int v : layer.cellVertexIndices()[std::size_t(cell)])
+                if (v >= 0) {
+                    beds += relief.relief(layer.vertexBedElevations()[std::size_t(v)]);
+                    ++corners;
+                }
+            double level = beds / corners + lift;
+            double lon = 0.0;
+            double lat = 0.0;
+            if (onGround && frame.canvasToGeodetic(arrow.tip.x(), -arrow.tip.y(), lon, lat))
+                level = relief.heightAt(lon, lat) + lift;
+            Vec3d tip;
+            frame.canvasToWorld(arrow.tip.x(), -arrow.tip.y(), level, tip);
+            const WorldArrow *match = arrowAt(drawn, tip, kTolerance);
+            if (!match)
+                return QStringLiteral("no arrow tip at (%1, %2), %3 m")
+                    .arg(arrow.tip.x(), 0, 'f', 2)
+                    .arg(arrow.tip.y(), 0, 'f', 2)
+                    .arg(level, 0, 'f', 2);
+            double low = INFINITY;
+            double high = -INFINITY;
+            for (const Vec3d &corner : match->corners) {
+                const GeoPoint g = GeoFrame::geodeticFromEcef(corner);
+                const double expected = onGround ? relief.heightAt(g.lon, g.lat) + lift : level;
+                if (std::abs(heightOf(corner) - expected) > kTolerance)
+                    return QStringLiteral("a corner at %1 m, expected %2 m")
+                        .arg(heightOf(corner), 0, 'f', 3)
+                        .arg(expected, 0, 'f', 3);
+                low = std::min(low, heightOf(corner));
+                high = std::max(high, heightOf(corner));
+            }
+            spread = std::max(spread, high - low);
+        }
+        return QString();
+    };
+
+    RampHeights ramp;
+    HeightField relief;
+    relief.setProvider(&ramp);
+    relief.setRelief(kExaggeration, kBase);
+    QVERIFY(relief.meshOnGround()); // Automatic over a terrain
+    QString failure = check(relief, true);
+    QVERIFY2(failure.isEmpty(), qPrintable(QStringLiteral("automatic: ") + failure));
+    QVERIFY2(spread > 0.1, "the ground is level across every arrow: the test shows nothing");
+    relief.setMeshPlacement(MeshPlacement::Draped);
+    failure = check(relief, true);
+    QVERIFY2(failure.isEmpty(), qPrintable(QStringLiteral("draped: ") + failure));
+    relief.setMeshPlacement(MeshPlacement::AtBed);
+    QVERIFY(!relief.meshOnGround());
+    failure = check(relief, false);
+    QVERIFY2(failure.isEmpty(), qPrintable(QStringLiteral("at bed: ") + failure));
+    QVERIFY(spread <= 2.0 * kTolerance);
+    HeightField plane;
+    plane.setRelief(kExaggeration, kBase);
+    plane.setMeshPlacement(MeshPlacement::Draped);
+    QVERIFY(!plane.hasTerrain() && plane.meshOnGround());
+    failure = check(plane, true);
+    QVERIFY2(failure.isEmpty(), qPrintable(QStringLiteral("draped on the plane: ") + failure));
 }
 
 QTEST_MAIN(TestSceneMesh)

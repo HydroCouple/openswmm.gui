@@ -188,8 +188,26 @@ bool placeAt(const QPointF &scene, double height, const GeoFrame &frame, Vec3d &
 }
 
 /*!
- * \brief Places a vertex of bed \p z where meshDisplayedHeight() puts it: on the terrain when
- *        there is one; false when it cannot be placed or its bed is not finite.
+ * \brief Mesh drape (owner 2026-12-09): the ground's height under \p scene
+ *        (HeightField::heightAt: the displayed terrain, or the plane without one) while the mesh
+ *        lies on the ground (HeightField::meshOnGround) in the globe frame; false otherwise, and
+ *        \p height is left as it was.
+ */
+bool groundUnder(const QPointF &scene, const GeoFrame &frame, const HeightField *relief,
+                 double &height)
+{
+    double lon = 0.0;
+    double lat = 0.0;
+    if (!relief || !relief->meshOnGround() || !frame.isGlobe() ||
+        !frame.canvasToGeodetic(scene.x(), -scene.y(), lon, lat))
+        return false;
+    height = relief->heightAt(lon, lat);
+    return true;
+}
+
+/*!
+ * \brief Places a vertex of bed \p z where meshDisplayedHeight() puts it: on the ground while
+ *        the mesh lies on it; false when it cannot be placed or its bed is not finite.
  */
 bool placeAtBed(const QPointF &scene, double z, const GeoFrame &frame, const HeightField *relief,
                 Vec3d &world)
@@ -211,11 +229,10 @@ constexpr std::array<quint32, 3> kNoEdges{kNoMeshEdge, kNoMeshEdge, kNoMeshEdge}
 struct EdgeTable {
     std::unordered_map<quint64, quint32> index; ///< edgeKey(a, b) to the edge's index.
 
-    /*! \brief Files the edge \p a to \p b when new (2D's pushEdge: never a == b). */
-    void add(int a, int b)
+    /*! \brief Files the edge \p a to \p b when new (2D's pushEdge: never a == b); true then. */
+    bool add(int a, int b)
     {
-        if (a != b)
-            index.try_emplace(edgeKey(a, b), quint32(index.size()));
+        return a != b && index.try_emplace(edgeKey(a, b), quint32(index.size())).second;
     }
     /*! \brief The index of the edge \p a to \p b; kNoMeshEdge when the table has none. */
     [[nodiscard]] quint32 find(int a, int b) const
@@ -246,22 +263,22 @@ void appendTriangle(MeshChunk &chunk, const Vec3d &a, const Vec3d &b, const Vec3
 }
 
 /*!
- * \brief The snapshot of a 2D mesh given as its display fan (P5.5: shared by the results layer
- *        and the mesh layer).
- * \param scene The vertices in the canvas CRS, y down.
- * \param bed Each vertex's bed, meters.
- * \param fan The display triangles, three vertex indices each.
- * \param triCell Each display triangle's cell.
- * \param cellTri0 Each cell's first display triangle, cellCount + 1 offsets.
- * \param edges The layer's edges in its wireframe order (C6b): the vertices carry their
- *        triangle's indices in it, the snapshot each edge's relative slope.
+ * \brief The snapshot of a 2D mesh given as its topology (P5.5: shared by the results layer and
+ *        the mesh layer). The vertices carry their triangle's edges' indices in the topology's
+ *        wireframe order (C6b), the snapshot each edge's relative slope.
  */
-std::shared_ptr<const MeshSnapshot>
-buildFromFan(const QVector<QPointF> &scene, const std::vector<double> &bed,
-             const std::vector<std::array<int, 3>> &fan, const std::vector<int> &triCell,
-             const std::vector<int> &cellTri0, int cellCount, quint64 geomRevision,
-             const GeoFrame &frame, const HeightField *relief, const EdgeTable &edges)
+std::shared_ptr<const MeshSnapshot> buildFromFan(const MeshTopology &topology,
+                                                 const GeoFrame &frame, const HeightField *relief)
 {
+    const QVector<QPointF> &scene = topology.scene;
+    const std::vector<double> &bed = topology.bed;
+    const std::vector<std::array<int, 3>> &fan = topology.triangles;
+    const std::vector<int> &triCell = topology.triangleCell;
+    const std::vector<int> &cellTri0 = topology.cellTriangle0;
+    const int cellCount = topology.cellCount;
+    EdgeTable edges;
+    for (const std::array<int, 2> &edge : topology.edges)
+        edges.add(edge[0], edge[1]);
     const int vertexCount = scene.size();
     if (vertexCount == 0 || fan.empty() || bed.size() != std::size_t(vertexCount) ||
         triCell.size() != fan.size() || cellTri0.size() != std::size_t(cellCount) + 1)
@@ -320,7 +337,7 @@ buildFromFan(const QVector<QPointF> &scene, const std::vector<double> &bed,
     auto out = std::make_shared<MeshSnapshot>();
     out->cellCount = cellCount;
     out->revision = ++g_revision;
-    out->geomRevision = geomRevision;
+    out->geomRevision = topology.geomRevision;
     out->meanHeight = placed > 0 ? heightSum / placed : 0.0;
 
     // C6b: each edge's slope (its bed difference over its length in the canvas CRS, as 2D's
@@ -401,11 +418,9 @@ buildFromFan(const QVector<QPointF> &scene, const std::vector<double> &bed,
 double meshDisplayedHeight(const QPointF &scene, double bed, const GeoFrame &frame,
                            const HeightField *relief)
 {
-    double lon = 0.0;
-    double lat = 0.0;
-    if (relief && relief->hasTerrain() && frame.isGlobe() &&
-        frame.canvasToGeodetic(scene.x(), -scene.y(), lon, lat))
-        return relief->heightAt(lon, lat);
+    double ground = 0.0;
+    if (groundUnder(scene, frame, relief, ground))
+        return ground;
     return relief ? relief->relief(bed) : bed;
 }
 
@@ -417,9 +432,16 @@ std::size_t MeshSnapshot::vertexCount() const
     return n;
 }
 
-std::shared_ptr<const MeshSnapshot>
-buildMeshSnapshot(const SWMM2DResultsLayer &layer, const GeoFrame &frame, const HeightField *relief)
+MeshTopology meshTopology(const SWMM2DResultsLayer &layer)
 {
+    MeshTopology topology;
+    topology.scene = layer.m_sceneVerts;
+    topology.bed = layer.vertexBedElevations();
+    topology.triangles = layer.triVertexIndices();
+    topology.triangleCell = layer.triCellMap();
+    topology.cellTriangle0 = layer.cellTriRange();
+    topology.cellCount = layer.cellCount();
+    topology.geomRevision = layer.geomRevision();
     // C6b: the edges as the layer's wireframe files them (its m_sceneEdges walk): each cell's
     // polygon edges in cell order, the first writer keeping a shared edge.
     EdgeTable edges;
@@ -429,37 +451,34 @@ buildMeshSnapshot(const SWMM2DResultsLayer &layer, const GeoFrame &frame, const 
         for (int k = 0; k < nv; ++k) {
             const int a = cell[std::size_t(k)];
             const int b = cell[std::size_t((k + 1) % nv)];
-            if (a >= 0 && b >= 0 && a < vertexCount && b < vertexCount)
-                edges.add(a, b);
+            if (a >= 0 && b >= 0 && a < vertexCount && b < vertexCount && edges.add(a, b))
+                topology.edges.push_back({a, b});
         }
     }
-    return buildFromFan(layer.m_sceneVerts, layer.vertexBedElevations(), layer.triVertexIndices(),
-                        layer.triCellMap(), layer.cellTriRange(), layer.cellCount(),
-                        layer.geomRevision(), frame, relief, edges);
+    return topology;
 }
 
-std::shared_ptr<const MeshSnapshot> buildMeshSnapshot(const SWMM2DMeshLayer &layer,
-                                                      const GeoFrame &frame,
-                                                      const HeightField *relief,
-                                                      double metersPerUnit)
+MeshTopology meshTopology(const SWMM2DMeshLayer &layer, double metersPerUnit)
 {
+    MeshTopology topology;
     const mesh::MeshResult &mesh = layer.mesh();
     const int vertexCount = int(mesh.vertices.size());
     const int cellCount = int(mesh.triangles.size());
     const QVector<qint32> &start = layer.m_cellSceneStart;
     if (vertexCount == 0 || layer.m_sceneNodes.size() != vertexCount ||
         start.size() != cellCount + 1)
-        return nullptr;
-    QVector<QPointF> scene(vertexCount);
-    std::vector<double> bed(static_cast<std::size_t>(vertexCount));
+        return topology;
+    topology.scene.resize(vertexCount);
+    topology.bed.resize(static_cast<std::size_t>(vertexCount));
     for (int v = 0; v < vertexCount; ++v) {
-        scene[v] = layer.m_sceneNodes[v].pt;
-        bed[std::size_t(v)] = mesh.vertices[v].z * metersPerUnit;
+        topology.scene[v] = layer.m_sceneNodes[v].pt;
+        topology.bed[std::size_t(v)] = mesh.vertices[v].z * metersPerUnit;
     }
     // The cells the layer draws (a non-empty fan range), split as its own fan is.
-    std::vector<std::array<int, 3>> fan;
-    std::vector<int> triCell;
-    std::vector<int> cellTri0(std::size_t(cellCount) + 1, 0);
+    std::vector<std::array<int, 3>> &fan = topology.triangles;
+    std::vector<int> &triCell = topology.triangleCell;
+    std::vector<int> &cellTri0 = topology.cellTriangle0;
+    cellTri0.assign(std::size_t(cellCount) + 1, 0);
     fan.reserve(std::size_t(layer.m_sceneTris.size()));
     triCell.reserve(std::size_t(layer.m_sceneTris.size()));
     for (int c = 0; c < cellCount; ++c) {
@@ -473,6 +492,8 @@ std::shared_ptr<const MeshSnapshot> buildMeshSnapshot(const SWMM2DMeshLayer &lay
         }
     }
     cellTri0[std::size_t(cellCount)] = int(fan.size());
+    topology.cellCount = cellCount;
+    topology.geomRevision = layer.geomRevision();
     // C6b: the edges as the layer's wireframe files them (buildMeshHeavyGeom's walk over every
     // cell with its vertices in range): the cell's polygon edges in order, the first writer
     // keeping a shared edge, so an edge's index reads its attribute values.
@@ -489,11 +510,25 @@ std::shared_ptr<const MeshSnapshot> buildMeshSnapshot(const SWMM2DMeshLayer &lay
             int a = -1;
             int b = -1;
             mesh::edgeEndpoints(t, (j + nv - 1) % nv, a, b);
-            edges.add(a, b);
+            if (edges.add(a, b))
+                topology.edges.push_back({a, b});
         }
     }
-    return buildFromFan(scene, bed, fan, triCell, cellTri0, cellCount, layer.geomRevision(), frame,
-                        relief, edges);
+    return topology;
+}
+
+std::shared_ptr<const MeshSnapshot>
+buildMeshSnapshot(const SWMM2DResultsLayer &layer, const GeoFrame &frame, const HeightField *relief)
+{
+    return buildFromFan(meshTopology(layer), frame, relief);
+}
+
+std::shared_ptr<const MeshSnapshot> buildMeshSnapshot(const SWMM2DMeshLayer &layer,
+                                                      const GeoFrame &frame,
+                                                      const HeightField *relief,
+                                                      double metersPerUnit)
+{
+    return buildFromFan(meshTopology(layer, metersPerUnit), frame, relief);
 }
 
 namespace
@@ -536,8 +571,8 @@ float cellDepth(const SWMM2DResultsLayer &layer, int c)
 
 /*!
  * \brief The displayed water level of results cell \p c (P5.8b): its corners' mean
- *        displayed height (on the terrain when there is one) plus its depth, exaggerated as the
- *        water is. False when the cell has no corner with a bed.
+ *        displayed height (on the ground while the mesh lies on it) plus its depth, exaggerated
+ *        as the water is. False when the cell has no corner with a bed.
  */
 bool cellWaterLevel(const SWMM2DResultsLayer &results, int c, const GeoFrame &frame,
                     const HeightField *relief, double &level)
@@ -1452,10 +1487,15 @@ bool markersPass(const QRectF &box, std::size_t triangles, double pixelsPerUnit,
 
 } // namespace
 
-std::shared_ptr<const MeshVerticesSnapshot>
-buildMeshVertices(const SWMM2DResultsLayer *results, const SWMM2DMeshLayer *mesh,
-                  double meshMetersPerUnit, const MeshViewSampling &view, const GeoFrame &frame,
-                  const HeightField *relief)
+bool meshMarksPass(const MeshVertexMarkGroup &group, double pixelsPerUnit)
+{
+    return markersPass(group.sceneBox, group.triangles, pixelsPerUnit, group.minCellAreaPx);
+}
+
+std::vector<MeshVertexMarkGroup> meshVertexMarks(const SWMM2DResultsLayer *results,
+                                                 const SWMM2DMeshLayer *mesh,
+                                                 double meshMetersPerUnit, const QRectF *within,
+                                                 double pixelsPerUnit)
 {
     using OpenSWMM::Render::MeshNodeSublayer;
     const auto shown = [](const MeshNodeSublayer *row) {
@@ -1470,77 +1510,109 @@ buildMeshVertices(const SWMM2DResultsLayer *results, const SWMM2DMeshLayer *mesh
         for (const MeshNodeSublayer *row : mesh->vertexRows())
             if (shown(row))
                 meshRows.append(row);
-    if (resultRows.isEmpty() && meshRows.isEmpty())
-        return nullptr;
-
-    auto out = std::make_shared<MeshVerticesSnapshot>();
-    out->revision = ++g_revision;
-    const double span = anchorSpan(frame);
-    std::map<std::array<long long, 3>, std::size_t> chunkOf;
-    const auto add = [&](const QPointF &scene, double z, const MeshNodeSublayer &row,
-                         const VertexLook &look, int v) {
-        if (!view.footprint.contains(scene))
+    std::vector<MeshVertexMarkGroup> groups;
+    groups.reserve(2);
+    const auto mark = [&](MeshVertexMarkGroup &group, const QPointF &scene, double bed,
+                          const MeshNodeSublayer &row, const VertexLook &look, int v) {
+        if (within && !within->contains(scene))
             return;
         const OpenSWMM::Render::MeshNodeStyle &style = *row.nodeStyle();
         QColor fill;
         if (!vertexFill(style, look, v, fill))
             return; // C6a: a hidden category is not drawn
-        Vec3d world;
-        if (!placeAtBed(scene, z, frame, relief, world))
-            return;
-        const std::array<long long, 3> key = {(long long)std::floor(world.x / span),
-                                              (long long)std::floor(world.y / span),
-                                              (long long)std::floor(world.z / span)};
-        auto found = chunkOf.find(key);
-        if (found == chunkOf.end()) {
-            MeshMarkerChunk chunk;
-            chunk.anchor = Vec3d((double(key[0]) + 0.5) * span, (double(key[1]) + 0.5) * span,
-                                 (double(key[2]) + 0.5) * span);
-            out->chunks.push_back(std::move(chunk));
-            found = chunkOf.emplace(key, out->chunks.size() - 1).first;
-        }
-        MeshMarkerChunk &chunk = out->chunks[found->second];
-        NetworkMarker marker;
-        marker.position[0] = float(world.x - chunk.anchor.x);
-        marker.position[1] = float(world.y - chunk.anchor.y);
-        marker.position[2] = float(world.z - chunk.anchor.z);
-        marker.fill = packWithOpacity(fill, row.opacity());
-        marker.outline = packWithOpacity(style.outlineColor(), row.opacity());
-        marker.size = float(vertexSizePx(style, look, v));
-        marker.outlineWidth = float(style.outlineWidthPx());
-        marker.shape = float(int(style.shape()));
-        chunk.markers.push_back(marker);
-        ++out->count;
+        group.marks.push_back({scene, bed, packWithOpacity(fill, row.opacity()),
+                               packWithOpacity(style.outlineColor(), row.opacity()),
+                               float(vertexSizePx(style, look, v)), float(style.outlineWidthPx()),
+                               int(style.shape())});
+    };
+    // A layer's group with its gate inputs, gated when a scale is given and 2D's gate fails.
+    const auto open = [&](const QRectF &box, std::size_t triangles,
+                          double minCellAreaPx) -> MeshVertexMarkGroup & {
+        MeshVertexMarkGroup &group = groups.emplace_back();
+        group.sceneBox = box;
+        group.triangles = triangles;
+        group.minCellAreaPx = minCellAreaPx;
+        group.gated = pixelsPerUnit > 0.0 && !meshMarksPass(group, pixelsPerUnit);
+        return group;
     };
 
     if (!resultRows.isEmpty()) {
-        if (!markersPass(results->m_sceneBBox, results->triVertexIndices().size(),
-                         view.pixelsPerUnit,
-                         OpenSWMM::Render::Qsg2DLodPolicy::kMarkerMinCellAreaPx)) {
-            out->gated = true;
-        } else {
+        MeshVertexMarkGroup &group = open(results->m_sceneBBox, results->triVertexIndices().size(),
+                                          OpenSWMM::Render::Qsg2DLodPolicy::kMarkerMinCellAreaPx);
+        if (!group.gated) {
             const QVector<QPointF> &scene = results->m_sceneVerts;
             const std::vector<double> &bed = results->vertexBedElevations();
             const int n = std::min(int(scene.size()), int(bed.size()));
             // The results layer's row is uniform (2D draws it so: it has no mesh attributes).
             for (const MeshNodeSublayer *row : resultRows)
                 for (int v = 0; v < n; ++v)
-                    add(scene[v], bed[std::size_t(v)], *row, VertexLook{}, v);
+                    mark(group, scene[v], bed[std::size_t(v)], *row, VertexLook{}, v);
         }
     }
     if (!meshRows.isEmpty()) {
-        if (!markersPass(mesh->m_sceneBBox, std::size_t(mesh->m_sceneTris.size()),
-                         view.pixelsPerUnit, mesh->vertexMinCellAreaPx())) {
-            out->gated = true;
-        } else {
+        MeshVertexMarkGroup &group = open(mesh->m_sceneBBox, std::size_t(mesh->m_sceneTris.size()),
+                                          mesh->vertexMinCellAreaPx());
+        if (!group.gated) {
             const auto &vertices = mesh->mesh().vertices;
             const int n = std::min(int(vertices.size()), int(mesh->m_sceneNodes.size()));
             for (const MeshNodeSublayer *row : meshRows) {
                 // C6a: colored and sized by the row's attribute keys, as 2D draws it.
                 const VertexLook look = vertexLookOf(*row->nodeStyle(), *mesh);
                 for (int v = 0; v < n; ++v)
-                    add(mesh->m_sceneNodes[v].pt, vertices[v].z * meshMetersPerUnit, *row, look, v);
+                    mark(group, mesh->m_sceneNodes[v].pt, vertices[v].z * meshMetersPerUnit, *row,
+                         look, v);
             }
+        }
+    }
+    return groups;
+}
+
+std::shared_ptr<const MeshVerticesSnapshot>
+buildMeshVertices(const SWMM2DResultsLayer *results, const SWMM2DMeshLayer *mesh,
+                  double meshMetersPerUnit, const MeshViewSampling &view, const GeoFrame &frame,
+                  const HeightField *relief)
+{
+    // 2D's LOD gate at the view's scale; a view without a scale draws no marker (markersPass).
+    const bool scaled = view.pixelsPerUnit > 0.0;
+    const QRectF nowhere;
+    const std::vector<MeshVertexMarkGroup> groups = meshVertexMarks(
+        results, mesh, meshMetersPerUnit, scaled ? &view.footprint : &nowhere, view.pixelsPerUnit);
+    if (groups.empty())
+        return nullptr;
+
+    auto out = std::make_shared<MeshVerticesSnapshot>();
+    out->revision = ++g_revision;
+    const double span = anchorSpan(frame);
+    std::map<std::array<long long, 3>, std::size_t> chunkOf;
+    for (const MeshVertexMarkGroup &group : groups) {
+        out->gated = out->gated || group.gated || !scaled;
+        for (const MeshVertexMark &mark : group.marks) {
+            Vec3d world;
+            if (!placeAtBed(mark.scene, mark.bed, frame, relief, world))
+                continue;
+            const std::array<long long, 3> key = {(long long)std::floor(world.x / span),
+                                                  (long long)std::floor(world.y / span),
+                                                  (long long)std::floor(world.z / span)};
+            auto found = chunkOf.find(key);
+            if (found == chunkOf.end()) {
+                MeshMarkerChunk chunk;
+                chunk.anchor = Vec3d((double(key[0]) + 0.5) * span, (double(key[1]) + 0.5) * span,
+                                     (double(key[2]) + 0.5) * span);
+                out->chunks.push_back(std::move(chunk));
+                found = chunkOf.emplace(key, out->chunks.size() - 1).first;
+            }
+            MeshMarkerChunk &chunk = out->chunks[found->second];
+            NetworkMarker marker;
+            marker.position[0] = float(world.x - chunk.anchor.x);
+            marker.position[1] = float(world.y - chunk.anchor.y);
+            marker.position[2] = float(world.z - chunk.anchor.z);
+            marker.fill = mark.fill;
+            marker.outline = mark.outline;
+            marker.size = mark.sizePx;
+            marker.outlineWidth = mark.outlineWidthPx;
+            marker.shape = float(mark.shape);
+            chunk.markers.push_back(marker);
+            ++out->count;
         }
     }
     if (out->count > kMaxMeshMarkers) {
@@ -1658,10 +1730,7 @@ std::shared_ptr<const MeshArrowsSnapshot> buildMeshArrows(const SWMM2DResultsLay
     if (rows.isEmpty() && !glyphRow)
         return nullptr;
 
-    // The displayed water level of the cell under a scene point.
-    const auto levelAt = [&](const QPointF &scene, double &level) {
-        return cellWaterLevel(results, results.pickCellAt(scene), frame, relief, level);
-    };
+    const double heightScale = relief ? relief->exaggeration() : 1.0;
 
     auto out = std::make_shared<MeshArrowsSnapshot>();
     out->revision = ++g_revision;
@@ -1686,9 +1755,14 @@ std::shared_ptr<const MeshArrowsSnapshot> buildMeshArrows(const SWMM2DResultsLay
         for (const OpenSWMM::Render::ResultVectorArrow &arrow : batch.arrows) {
             const QPointF axis = arrow.tip - arrow.tail;
             const double length = std::hypot(axis.x(), axis.y());
+            // The displayed water level of the cell under the arrow's middle.
+            const int cell = results.pickCellAt((arrow.tail + arrow.tip) / 2.0);
             double level = 0.0;
-            if (!(length > 0.0) || !levelAt((arrow.tail + arrow.tip) / 2.0, level))
+            if (!(length > 0.0) || !cellWaterLevel(results, cell, frame, relief, level))
                 continue;
+            const float depth = cellDepth(results, cell);
+            const double lift =
+                std::isfinite(depth) && depth > 0.0f ? double(depth) * heightScale : 0.0;
             const QPointF unit = axis / length;
             const QPointF normal(-unit.y(), unit.x());
             const double headLength = std::min(headScene, 0.6 * length);
@@ -1702,8 +1776,14 @@ std::shared_ptr<const MeshArrowsSnapshot> buildMeshArrows(const SWMM2DResultsLay
                                                   base - normal * (0.55 * headLength)};
             std::array<Vec3d, 7> world;
             bool placed = true;
-            for (std::size_t i = 0; i < scene.size() && placed; ++i)
-                placed = placeAt(scene[i], level, frame, world[i]);
+            for (std::size_t i = 0; i < scene.size() && placed; ++i) {
+                // Mesh drape (owner 2026-12-09): on the ground, each corner over the ground under
+                // it by the cell's depth; else every corner at the cell's level.
+                double height = level;
+                if (groundUnder(scene[i], frame, relief, height))
+                    height += lift;
+                placed = placeAt(scene[i], height, frame, world[i]);
+            }
             if (!placed)
                 continue;
             const std::array<long long, 3> key = {(long long)std::floor(world[4].x / span),
@@ -1744,8 +1824,8 @@ buildMeshStreaks(const SWMM2DResultsLayer &results, const std::vector<MeshStreak
     // Owner 2026-12-09: a point lies on what is drawn under it, interpolated across the display
     // triangle there: the water surface where the water draws it (the triangle's three corners
     // wet and their depth at the point at least the water row's minimum: mesh_water.vert raises
-    // each corner of the draped mesh by its depth, scaled as the relief scales heights), else the
-    // draped mesh itself (the terrain, or the bed without one).
+    // each corner of the mesh by its depth, scaled as the relief scales heights), else the mesh
+    // itself: the ground under the point while the mesh lies on it (mesh drape), else the bed.
     const std::vector<std::array<int, 3>> &triangles = results.triVertexIndices();
     const std::vector<int> &cellTris = results.cellTriRange();
     const std::vector<double> &bed = results.vertexBedElevations();
@@ -1817,13 +1897,9 @@ buildMeshStreaks(const SWMM2DResultsLayer &results, const std::vector<MeshStreak
                     depth += l[std::size_t(k)] * double(water->texels[texel]);
             }
         }
+        // Mesh drape (owner 2026-12-09): on the ground, the ground under the point itself.
+        groundUnder(p, frame, relief, base);
         height = base + (wet && depth >= minimumDepth ? depth * heightScale : 0.0);
-        // Never under the terrain: the draped mesh is the terrain at its vertices only.
-        double lon = 0.0;
-        double lat = 0.0;
-        if (relief && relief->hasTerrain() && frame.isGlobe() &&
-            frame.canvasToGeodetic(p.x(), -p.y(), lon, lat))
-            height = std::max(height, relief->heightAt(lon, lat));
         return std::isfinite(height);
     };
     const auto smooth = [](double x) {
