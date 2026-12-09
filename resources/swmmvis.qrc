@@ -255,6 +255,7 @@
         <file alias="FeatureMove">images/feature_move.svg</file>
         <file alias="MeshHeatRaster">images/mesh_heat_raster.svg</file>
         <file alias="ProjectCRS">images/project_crs.svg</file>
+        <file alias="DockParticleTracer">images/dock_particle_tracer.svg</file>
         <file alias="SurfaceQuality">images/surface_quality.svg</file>
         <file alias="AssignSurfaceQuality">images/assign_surface_quality.svg</file>
         <file alias="AssignGroundwater">images/assign_groundwater.svg</file>
