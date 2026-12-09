@@ -1,6 +1,7 @@
 #include "core/swmmunits.h"
 #include "ui/dialogs/textlayersdialog.h"
 #include "simulation/runpathresolver.h"
+#include "simulation/simulationrunner.h" // outputs a model names, for Save As warnings
 #include "core/enginestring.h"
 #include "map/mapundostack.h"
 #include <openswmm/engine/openswmm_links.h>
@@ -2084,15 +2085,15 @@ bool copyableMeshFile(const SWMM2DMeshLayer *ml)
            (!ml->generatedArtifacts() || ml->generatedArtifacts()->isPublished()) &&
            QFileInfo(ml->sourcePath()).isFile();
 }
-} // namespace
 
-QString SWMMVisProjectWindow::externalMeshPathForSaveAs() const
+// The mesh saveAs writes (the active layer, or an unflagged sole layer) when
+// Save As can copy it; null otherwise.
+SWMM2DMeshLayer *copyableSaveMesh(MapCanvas *canvas)
 {
-    // The mesh saveAs writes: the active layer, or an unflagged sole layer.
     SWMM2DMeshLayer *active = nullptr, *sole = nullptr;
     int count = 0;
-    if (canvas()) {
-        for (OpenSWMMVisLayer *l : canvas()->layers()) {
+    if (canvas) {
+        for (OpenSWMMVisLayer *l : canvas->layers()) {
             auto *ml = qobject_cast<SWMM2DMeshLayer *>(l);
             if (!ml)
                 continue;
@@ -2100,14 +2101,26 @@ QString SWMMVisProjectWindow::externalMeshPathForSaveAs() const
             sole = ml;
             if (ml->isActiveMesh()) {
                 if (active)
-                    return {};
+                    return nullptr;
                 active = ml;
             }
         }
     }
     SWMM2DMeshLayer *chosen = active ? active : (count == 1 ? sole : nullptr);
-    return copyableMeshFile(chosen) ? QFileInfo(chosen->sourcePath()).absoluteFilePath()
-                                    : QString();
+    return copyableMeshFile(chosen) ? chosen : nullptr;
+}
+} // namespace
+
+QString SWMMVisProjectWindow::externalMeshPathForSaveAs() const
+{
+    const SWMM2DMeshLayer *ml = copyableSaveMesh(canvas());
+    return ml ? QFileInfo(ml->sourcePath()).absoluteFilePath() : QString();
+}
+
+bool SWMMVisProjectWindow::externalMeshHasUnsavedEdits() const
+{
+    const SWMM2DMeshLayer *ml = copyableSaveMesh(canvas());
+    return ml && ml->hasUnsavedMeshEdits();
 }
 
 bool SWMMVisProjectWindow::saveAs(const QString &newPath, QString *errorOut, bool copyExternalMesh)
@@ -2626,10 +2639,11 @@ bool SWMMVisProjectWindow::saveAs(const QString &newPath, QString *errorOut, boo
     });
     const QFileInfo oldModel(mModelLayer->modelFilePath());
     const QFileInfo newModel(newPath);
+    const bool modelPathChanges =
+        !oldModel.filePath().isEmpty() && QDir::cleanPath(oldModel.absoluteFilePath()) !=
+                                              QDir::cleanPath(newModel.absoluteFilePath());
     char outputAbsolute[4096] = {}, outputToken[4096] = {};
-    if (!oldModel.filePath().isEmpty() &&
-        QDir::cleanPath(oldModel.absoluteFilePath()) !=
-            QDir::cleanPath(newModel.absoluteFilePath()) &&
+    if (modelPathChanges &&
         swmm_file_path_get(mModelLayer->engine(), SWMM_FILE_OUTPUT_2D, nullptr, outputAbsolute,
                            int(sizeof outputAbsolute), outputToken,
                            int(sizeof outputToken)) == SWMM_OK &&
@@ -2658,7 +2672,8 @@ bool SWMMVisProjectWindow::saveAs(const QString &newPath, QString *errorOut, boo
             const QString saved =
                 anchored ? current
                          : QDir::cleanPath(newModel.absoluteDir().absoluteFilePath(token));
-            if (saved == current)
+            // An untitled project's model is a draft file, not an original project.
+            if (saved == current && !mUntitled)
                 mLastSaveWarnings.append(
                     tr("The saved project writes its 2D results to the same file as the "
                        "original project (%1). Change [2D_OPTIONS] OUTPUT_FILE in Simulation "
@@ -2771,6 +2786,24 @@ bool SWMMVisProjectWindow::saveAs(const QString &newPath, QString *errorOut, boo
         if (!engineReasons.isEmpty())
             reason += QStringLiteral(": ") + engineReasons.join(QStringLiteral("; "));
         return failSave(tr("write the model"), newPath, reason);
+    }
+    // Outputs the model names itself ([FILES] SAVE, [RESTART] RECORD_FILE)
+    // keep naming the same files after Save As. Warn for each one the
+    // original project, as saved on disk, also writes.
+    if (pluginId.isEmpty() && modelPathChanges && !mUntitled) {
+        const QStringList original =
+            SimulationRunner::namedOutputPaths(oldModel.absoluteFilePath());
+        for (const QString &path : SimulationRunner::namedOutputPaths(stagedModelPath)) {
+            for (const QString &theirs : original) {
+                if (!SimulationRunner::sameFilePath(path, theirs))
+                    continue;
+                mLastSaveWarnings.append(
+                    tr("The saved project writes %1, which the original project also writes. "
+                       "Rename that file in the saved project to keep both projects' outputs.")
+                        .arg(QDir::toNativeSeparators(path)));
+                break;
+            }
+        }
     }
     // Prepare GUI-owned attributes and boundaries on the staged mesh. The
     // engine's inline output may contain stale topology and is not its source.

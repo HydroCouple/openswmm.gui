@@ -625,6 +625,11 @@ QStringList SimulationRunner::runOutputPaths(const QString &inp, const QString &
     return paths;
 }
 
+QStringList SimulationRunner::namedOutputPaths(const QString &inp)
+{
+    return knownRunReferences(inp).outputs;
+}
+
 bool SimulationRunner::sameFilePath(const QString &left, const QString &right)
 {
     return sameRunFile(left, right);

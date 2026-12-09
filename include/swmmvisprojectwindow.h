@@ -358,8 +358,10 @@ public:
      *   mesh is written as `<new stem>.<mesh suffix>` beside newPath and the saved model
      *   references that copy; the original mesh file is left unchanged.
      * @note When the model path changes, an OUTPUT_FILE that names `<old stem>.2d.h5` beside the
-     *   old model is renamed to `<new stem>.2d.h5` so the two projects keep separate 2D results;
-     *   any other OUTPUT_FILE the new project would share adds a save warning.
+     *   old model is renamed to `<new stem>.2d.h5` so the two projects keep separate 2D results.
+     *   For a titled project, any other OUTPUT_FILE the new project would share, and each
+     *   [FILES] SAVE / [RESTART] RECORD_FILE output the original project on disk also writes,
+     *   adds a save warning.
      */
     bool saveAs(const QString &newPath, QString *errorOut = nullptr, bool copyExternalMesh = false);
 
@@ -369,6 +371,13 @@ public:
      *   disk and has no pending generated or imported output; empty otherwise.
      */
     QString externalMeshPathForSaveAs() const;
+
+    /**
+     * @brief Report whether the mesh externalMeshPathForSaveAs() names has edits the next save
+     *   writes into its file.
+     * @return False when there is no such mesh.
+     */
+    bool externalMeshHasUnsavedEdits() const;
 
     /*! Captured warnings from the most recent save attempt that reached the writer.
      * Early missing-model/corridor failures can retain the previous list; later failures can leave

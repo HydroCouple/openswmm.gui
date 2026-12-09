@@ -438,6 +438,16 @@ private slots:
      * when a user-named 2D results file would be shared; the original model keeps its bytes.
      */
     void saveAsKeepsSeparate2DOutputs();
+    /**
+     * @brief Register [FILES] SAVE HOTSTART cases: on disk in the original saved to the same or
+     * another folder, added only in memory, and an untitled project.
+     */
+    void saveAsWarnsOnSharedNamedOutputs_data();
+    /**
+     * @brief Verify Save As warns for each output the saved model names that the original
+     * project on disk also writes, and only then.
+     */
+    void saveAsWarnsOnSharedNamedOutputs();
 
 private:
     /*! Fresh project folder + loaded window for one test. Each test gets its
@@ -1188,9 +1198,11 @@ void TestMeshImport::saveAsCopiesTheExternalMesh()
     // An unsaved bed edit must reach the copy only.
     SWMM2DMeshLayer *layer = activeMeshLayer(window->canvas());
     QVERIFY(layer);
+    QVERIFY(!window->externalMeshHasUnsavedEdits());
     const double editedZ = layer->mesh().vertices.first().z + 1.25;
     QVERIFY(layer->applyMeshVertexZ(0, editedZ));
     layer->markMeshEdited();
+    QVERIFY(window->externalMeshHasUnsavedEdits());
 
     const QDir copyDir(project.filePath(QStringLiteral("copy")));
     QVERIFY(QDir().mkpath(copyDir.path()));
@@ -1203,6 +1215,7 @@ void TestMeshImport::saveAsCopiesTheExternalMesh()
     QCOMPARE(QFileInfo(layer->sourcePath()).absoluteFilePath(), floodMesh);
     QCOMPARE(window->externalMeshPathForSaveAs(), floodMesh);
     QCOMPARE(engineOption(window->modelLayer()->engine(), "MESH_FILE"), floodMesh);
+    QVERIFY(!window->externalMeshHasUnsavedEdits());
     const auto copied = mesh::InpMeshReader::read(floodMesh);
     QVERIFY2(copied.hasMesh, qPrintable(copied.errorMsg));
     QCOMPARE(int(copied.mesh.vertices.size()), m_meshVerts);
@@ -1289,6 +1302,49 @@ void TestMeshImport::saveAsKeepsSeparate2DOutputs()
     QVERIFY2(window->save(&error), qPrintable(error));
     QCOMPARE(outputLine.match(QString::fromUtf8(readBytes(floodModel))).captured(1), expected);
     QVERIFY(window->lastSaveWarnings().filter(QStringLiteral("OUTPUT_FILE")).isEmpty());
+}
+
+void TestMeshImport::saveAsWarnsOnSharedNamedOutputs_data()
+{
+    QTest::addColumn<bool>("onDisk");
+    QTest::addColumn<bool>("otherFolder");
+    QTest::addColumn<bool>("untitled");
+    QTest::addColumn<bool>("warns");
+    QTest::newRow("same-folder") << true << false << false << true;
+    QTest::newRow("other-folder") << true << true << false << true;
+    QTest::newRow("added-after-save") << false << false << false << false;
+    QTest::newRow("untitled") << true << false << true << false;
+}
+
+void TestMeshImport::saveAsWarnsOnSharedNamedOutputs()
+{
+    QFETCH(bool, onDisk);
+    QFETCH(bool, otherFolder);
+    QFETCH(bool, untitled);
+    QFETCH(bool, warns);
+    const QString scenario =
+        QStringLiteral("saveas_named_outputs_%1").arg(QString::fromLatin1(QTest::currentDataTag()));
+    const QString fixture = QDir(m_outRoot).filePath(scenario + QStringLiteral("_source.inp"));
+    QString text = QString::fromUtf8(readBytes(projectFixturePath()));
+    if (onDisk)
+        text += QStringLiteral("\n[FILES]\nSAVE HOTSTART  model.hsf\n");
+    QVERIFY(writeText(fixture, text));
+    QScopedPointer<SWMMVisProjectWindow> window(openProject(scenario, fixture));
+    QVERIFY(window);
+    if (!onDisk)
+        QCOMPARE(swmm_files_set(window->modelLayer()->engine(), "HOTSTART_SAVE_PATH", "model.hsf"),
+                 0);
+    if (untitled)
+        window->markUntitled();
+    const QString originalModel = window->modelLayer()->modelFilePath();
+    const QDir project(QFileInfo(originalModel).absolutePath());
+    const QDir target(otherFolder ? project.filePath(QStringLiteral("other")) : project.path());
+    QVERIFY(QDir().mkpath(target.path()));
+    QString error;
+    QVERIFY2(window->saveAs(target.filePath(QStringLiteral("flood.inp")), &error),
+             qPrintable(error));
+    const QStringList shared = window->lastSaveWarnings().filter(QStringLiteral("model.hsf"));
+    QCOMPARE(shared.size(), warns ? 1 : 0);
 }
 
 QTEST_MAIN(TestMeshImport)

@@ -6567,14 +6567,21 @@ bool SWMMVis::saveProjectWindowAs(SWMMVisProjectWindow *pw)
             auto *copy = new QCheckBox(
                 tr("Copy the mesh next to the new project as %1").arg(copyPath.fileName()),
                 &options);
-            copy->setChecked(QSettings().value(copyKey, false).toBool());
+            // Without a copy, this save writes unsaved mesh edits into the file
+            // the original project uses, so suggest the copy then.
+            const bool unsavedEdits = pw->externalMeshHasUnsavedEdits();
+            copy->setChecked(unsavedEdits || QSettings().value(copyKey, false).toBool());
             auto *note = new QLabel(&options);
             note->setWordWrap(true);
             const QString sharedReference =
                 QDir::toNativeSeparators(savedModel.absoluteDir().relativeFilePath(meshPath));
             const bool replacesFile = copyPath.exists();
             const auto describe = [=] {
-                if (!copy->isChecked())
+                if (!copy->isChecked() && unsavedEdits)
+                    note->setText(tr("The mesh has unsaved edits. Without a copy they are "
+                                     "saved into %1, which the original project also uses.")
+                                      .arg(sharedReference));
+                else if (!copy->isChecked())
                     note->setText(tr("Both projects will use %1. Mesh edits saved in either "
                                      "project also change the other's mesh.")
                                       .arg(sharedReference));
@@ -6598,7 +6605,9 @@ bool SWMMVis::saveProjectWindowAs(SWMMVisProjectWindow *pw)
             if (options.exec() != QDialog::Accepted || !guard)
                 return false;
             copyMesh = copy->isChecked();
-            QSettings().setValue(copyKey, copyMesh);
+            // The edit-driven suggestion is not the user's usual choice.
+            if (!unsavedEdits)
+                QSettings().setValue(copyKey, copyMesh);
         }
     }
 
