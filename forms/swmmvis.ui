@@ -29,6 +29,13 @@
    <bool>false</bool>
   </property>
   <widget class="QMdiArea" name="mdiAreaCentral">
+   <!-- Override QMdiArea's minimum-size hint so bottom docks can grow upward. -->
+   <property name="minimumSize">
+    <size>
+     <width>0</width>
+     <height>1</height>
+    </size>
+   </property>
    <property name="viewMode">
     <enum>QMdiArea::TabbedView</enum>
    </property>
@@ -52,331 +59,21 @@
      <string>Welcome</string>
     </property>
     <layout class="QVBoxLayout" name="verticalLayoutWelcome">
-     <item>
-      <widget class="QLabel" name="labelWelcomeSWMM">
-       <property name="maximumSize">
-        <size>
-         <width>16777215</width>
-         <height>30</height>
-        </size>
-       </property>
-       <property name="text">
-        <string># Stormwater Management Model</string>
-       </property>
-       <property name="textFormat">
-        <enum>Qt::MarkdownText</enum>
-       </property>
-       <property name="wordWrap">
-        <bool>true</bool>
-       </property>
-      </widget>
-     </item>
-     <item>
-      <widget class="QSplitter" name="horizontalSplitterWelcomeOnStartUp">
-       <property name="orientation">
-        <enum>Qt::Horizontal</enum>
-       </property>
-       <widget class="QGroupBox" name="groupBoxShowWelcomeOnStartUp">
-        <property name="sizePolicy">
-         <sizepolicy hsizetype="Expanding" vsizetype="Expanding">
-          <horstretch>0</horstretch>
-          <verstretch>0</verstretch>
-         </sizepolicy>
-        </property>
-        <property name="title">
-         <string/>
-        </property>
-        <layout class="QVBoxLayout" name="verticalLayout">
-         <item>
-          <widget class="QLabel" name="labelStartModeling">
-           <property name="maximumSize">
-            <size>
-             <width>16777215</width>
-             <height>25</height>
-            </size>
-           </property>
-           <property name="text">
-            <string>## Start Modeling</string>
-           </property>
-           <property name="textFormat">
-            <enum>Qt::MarkdownText</enum>
-           </property>
-           <property name="wordWrap">
-            <bool>true</bool>
-           </property>
-          </widget>
-         </item>
-         <item>
-          <widget class="QFrame" name="frameStartModeling">
-           <property name="sizePolicy">
-            <sizepolicy hsizetype="Preferred" vsizetype="Fixed">
-             <horstretch>0</horstretch>
-             <verstretch>0</verstretch>
-            </sizepolicy>
-           </property>
-           <property name="maximumSize">
-            <size>
-             <width>16777215</width>
-             <height>90</height>
-            </size>
-           </property>
-           <layout class="QVBoxLayout" name="verticalLayout_3">
-            <item>
-             <widget class="QCommandLinkButton" name="commandLinkButtonNew">
-              <property name="sizePolicy">
-               <sizepolicy hsizetype="Preferred" vsizetype="Preferred">
-                <horstretch>0</horstretch>
-                <verstretch>0</verstretch>
-               </sizepolicy>
-              </property>
-              <property name="maximumSize">
-               <size>
-                <width>16777215</width>
-                <height>40</height>
-               </size>
-              </property>
-              <property name="text">
-               <string>New Project ...</string>
-              </property>
-              <property name="icon">
-               <iconset resource="../resources/swmmvis.qrc">
-                <normaloff>:/swmmvis/New</normaloff>:/swmmvis/New</iconset>
-              </property>
-              <property name="iconSize">
-               <size>
-                <width>20</width>
-                <height>20</height>
-               </size>
-              </property>
-             </widget>
-            </item>
-            <item>
-             <widget class="QCommandLinkButton" name="commandLinkButtonOpen">
-              <property name="sizePolicy">
-               <sizepolicy hsizetype="Preferred" vsizetype="Preferred">
-                <horstretch>0</horstretch>
-                <verstretch>0</verstretch>
-               </sizepolicy>
-              </property>
-              <property name="maximumSize">
-               <size>
-                <width>16777215</width>
-                <height>40</height>
-               </size>
-              </property>
-              <property name="text">
-               <string>Open ...</string>
-              </property>
-              <property name="icon">
-               <iconset resource="../resources/swmmvis.qrc">
-                <normaloff>:/swmmvis/Open</normaloff>:/swmmvis/Open</iconset>
-              </property>
-             </widget>
-            </item>
-           </layout>
-          </widget>
-         </item>
-         <item>
-          <widget class="QLabel" name="labelOpenRecentFiles">
-           <property name="maximumSize">
-            <size>
-             <width>16777215</width>
-             <height>25</height>
-            </size>
-           </property>
-           <property name="text">
-            <string>## Open Recent Files</string>
-           </property>
-           <property name="textFormat">
-            <enum>Qt::MarkdownText</enum>
-           </property>
-           <property name="wordWrap">
-            <bool>true</bool>
-           </property>
-          </widget>
-         </item>
-         <item>
-          <widget class="QFrame" name="frameOpenRecentFiles">
-           <layout class="QVBoxLayout" name="verticalLayout_6">
-            <item>
-             <widget class="QFrame" name="frameRecentFiles">
-              <property name="frameShape">
-               <enum>QFrame::StyledPanel</enum>
-              </property>
-              <property name="frameShadow">
-               <enum>QFrame::Raised</enum>
-              </property>
-              <layout class="QVBoxLayout" name="verticalLayout_5">
-               <item>
-                <widget class="QScrollArea" name="scrollAreaRecentFiles">
-                 <property name="sizePolicy">
-                  <sizepolicy hsizetype="Preferred" vsizetype="Preferred">
-                   <horstretch>1</horstretch>
-                   <verstretch>0</verstretch>
-                  </sizepolicy>
-                 </property>
-                 <property name="widgetResizable">
-                  <bool>true</bool>
-                 </property>
-                 <widget class="QWidget" name="widgetContentsRecentFiles">
-                  <property name="geometry">
-                   <rect>
-                    <x>0</x>
-                    <y>0</y>
-                    <width>272</width>
-                    <height>200</height>
-                   </rect>
-                  </property>
-                  <layout class="QVBoxLayout" name="verticalLayoutRecentFiles">
-                   <property name="leftMargin">
-                    <number>0</number>
-                   </property>
-                   <property name="topMargin">
-                    <number>0</number>
-                   </property>
-                   <property name="rightMargin">
-                    <number>0</number>
-                   </property>
-                   <property name="bottomMargin">
-                    <number>0</number>
-                   </property>
-                   <property name="spacing">
-                    <number>2</number>
-                   </property>
-                   <item>
-                    <spacer name="verticalSpacerRecentFiles">
-                     <property name="orientation">
-                      <enum>Qt::Vertical</enum>
-                     </property>
-                     <property name="sizeHint" stdset="0">
-                      <size>
-                       <width>20</width>
-                       <height>40</height>
-                      </size>
-                     </property>
-                    </spacer>
-                   </item>
-                  </layout>
-                 </widget>
-                </widget>
-               </item>
-              </layout>
-             </widget>
-            </item>
-            <item>
-             <widget class="QCommandLinkButton" name="commandLinkButtonClearRecentFiles">
-              <property name="sizePolicy">
-               <sizepolicy hsizetype="Preferred" vsizetype="Fixed">
-                <horstretch>0</horstretch>
-                <verstretch>0</verstretch>
-               </sizepolicy>
-              </property>
-              <property name="maximumSize">
-               <size>
-                <width>16777215</width>
-                <height>40</height>
-               </size>
-              </property>
-              <property name="text">
-               <string>Clear Recent Files</string>
-              </property>
-              <property name="icon">
-               <iconset resource="../resources/swmmvis.qrc">
-                <normaloff>:/swmmvis/Clear</normaloff>:/swmmvis/Clear</iconset>
-              </property>
-             </widget>
-            </item>
-           </layout>
-          </widget>
-         </item>
-        </layout>
-       </widget>
-       <widget class="QGroupBox" name="groupBoxWelcomeLeft">
-        <property name="sizePolicy">
-         <sizepolicy hsizetype="Expanding" vsizetype="Expanding">
-          <horstretch>0</horstretch>
-          <verstretch>3</verstretch>
-         </sizepolicy>
-        </property>
-        <property name="title">
-         <string/>
-        </property>
-        <layout class="QVBoxLayout" name="verticalLayout_2">
-         <item>
-          <widget class="QLabel" name="labelLearnSWMM">
-           <property name="maximumSize">
-            <size>
-             <width>16777215</width>
-             <height>25</height>
-            </size>
-           </property>
-           <property name="text">
-            <string>## Learn SWMM</string>
-           </property>
-           <property name="textFormat">
-            <enum>Qt::MarkdownText</enum>
-           </property>
-           <property name="wordWrap">
-            <bool>true</bool>
-           </property>
-          </widget>
-         </item>
-         <item>
-          <widget class="QFrame" name="frameLearnSWMM">
-           <property name="frameShape">
-            <enum>QFrame::StyledPanel</enum>
-           </property>
-           <property name="frameShadow">
-            <enum>QFrame::Raised</enum>
-           </property>
-          </widget>
-         </item>
-         <item>
-          <widget class="QLabel" name="labelExampleProjects">
-           <property name="maximumSize">
-            <size>
-             <width>16777215</width>
-             <height>25</height>
-            </size>
-           </property>
-           <property name="text">
-            <string>## Example Projects</string>
-           </property>
-           <property name="textFormat">
-            <enum>Qt::MarkdownText</enum>
-           </property>
-           <property name="wordWrap">
-            <bool>true</bool>
-           </property>
-          </widget>
-         </item>
-         <item>
-          <widget class="QFrame" name="frameExampleProjects">
-           <property name="frameShape">
-            <enum>QFrame::StyledPanel</enum>
-           </property>
-           <property name="frameShadow">
-            <enum>QFrame::Raised</enum>
-           </property>
-          </widget>
-         </item>
-        </layout>
-       </widget>
-      </widget>
-     </item>
-     <item>
-      <widget class="QCheckBox" name="checkBoxShowWelcomeOnStartUp">
-       <property name="text">
-        <string>Show welcome page on start up</string>
-       </property>
-       <property name="checkable">
-        <bool>true</bool>
-       </property>
-       <property name="checked">
-        <bool>true</bool>
-       </property>
-      </widget>
-     </item>
+     <property name="spacing">
+      <number>0</number>
+     </property>
+     <property name="leftMargin">
+      <number>0</number>
+     </property>
+     <property name="topMargin">
+      <number>0</number>
+     </property>
+     <property name="rightMargin">
+      <number>0</number>
+     </property>
+     <property name="bottomMargin">
+      <number>0</number>
+     </property>
     </layout>
    </widget>
   </widget>
@@ -578,16 +275,21 @@
       <string>&amp;Import</string>
      </property>
      <addaction name="actionAddSWMMOutput"/>
+     <addaction name="actionAdd2DResults"/>
      <addaction name="separator"/>
      <addaction name="actionAddVectorData"/>
      <addaction name="actionAddRasterData"/>
      <addaction name="actionAddWMSData"/>
+     <addaction name="actionAddWFSData"/>
      <addaction name="actionAddBasemap"/>
      <addaction name="actionAddDelimeteredData"/>
+     <addaction name="separator"/>
+     <addaction name="actionAddMesh2D"/>
     </widget>
     <addaction name="actionNew"/>
     <addaction name="actionOpen"/>
     <addaction name="menuOpenRecent"/>
+    <addaction name="actionClose"/>
     <addaction name="separator"/>
     <addaction name="actionSave"/>
     <addaction name="actionSaveAs"/>
@@ -608,6 +310,7 @@
     <addaction name="separator"/>
     <addaction name="actionSelect"/>
     <addaction name="actionSelectByPolygon"/>
+    <addaction name="actionSelectByLocation"/>
     <addaction name="actionInvertSelection"/>
     <addaction name="actionSelectUpstream"/>
     <addaction name="actionSelectDownstream"/>
@@ -641,9 +344,11 @@
      </property>
      <addaction name="actionAddJunction"/>
      <addaction name="actionAddVirtualJunction"/>
+     <addaction name="actionAddInletJunction"/>
      <addaction name="actionAddOutfall"/>
      <addaction name="actionAddFlowDivider"/>
      <addaction name="actionAddStorage"/>
+     <addaction name="actionAddLidNode"/>
     </widget>
     <widget class="QMenu" name="menuAddLink">
      <property name="title">
@@ -664,6 +369,7 @@
      <addaction name="actionWind"/>
      <addaction name="actionSnow"/>
      <addaction name="actionSolarRadiation"/>
+     <addaction name="actionFrozenGround"/>
     </widget>
     <addaction name="menuAddNode"/>
     <addaction name="menuAddLink"/>
@@ -672,12 +378,18 @@
     <addaction name="menuClimate"/>
     <addaction name="actionAddText"/>
     <addaction name="separator"/>
+    <addaction name="actionAssignRainGages"/>
     <addaction name="actionImportFeatureLayer"/>
     <addaction name="separator"/>
     <addaction name="actionOptions"/>
+    <addaction name="actionEditWaterAgeSources"/>
+    <addaction name="actionEditInitialQuality"/>
+    <addaction name="actionEditReactionSystem"/>
+    <addaction name="actionEditHeatConfig"/>
     <addaction name="actionUserFlags"/>
     <addaction name="separator"/>
     <addaction name="actionGenerateMesh"/>
+    <addaction name="actionBurnChannels"/>
    </widget>
    <widget class="QMenu" name="menuAnalysis">
     <property name="title">
@@ -690,6 +402,7 @@
     <addaction name="actionSummarizeResults"/>
     <addaction name="actionReport"/>
     <addaction name="actionTabularView"/>
+    <addaction name="actionTabularResults"/>
     <addaction name="separator"/>
     <addaction name="actionPlotTimeSeries"/>
     <addaction name="actionPlotProfile"/>
@@ -702,7 +415,7 @@
    </widget>
    <widget class="QMenu" name="menuResults">
     <property name="title">
-     <string>&amp;Results</string>
+     <string>A&amp;nimation</string>
     </property>
     <addaction name="actionPlay"/>
     <addaction name="actionPause"/>
@@ -782,6 +495,20 @@
    </property>
    <property name="shortcut">
     <string>Ctrl+O</string>
+   </property>
+   <property name="menuRole">
+    <enum>QAction::NoRole</enum>
+   </property>
+  </action>
+  <action name="actionClose">
+   <property name="text">
+    <string>&amp;Close</string>
+   </property>
+   <property name="toolTip">
+    <string>Close the current tab (a model after its save prompt)</string>
+   </property>
+   <property name="statusTip">
+    <string>Close the current tab (a model after its save prompt)</string>
    </property>
    <property name="menuRole">
     <enum>QAction::NoRole</enum>
@@ -1031,6 +758,21 @@
     <string>Ctrl+F</string>
    </property>
   </action>
+  <action name="actionSelectByLocation">
+   <property name="icon">
+    <iconset resource="../resources/swmmvis.qrc">
+     <normaloff>:/swmmvis/SelectByLocation</normaloff>:/swmmvis/SelectByLocation</iconset>
+   </property>
+   <property name="text">
+    <string>Select by &amp;Location…</string>
+   </property>
+   <property name="statusTip">
+    <string>Select objects by their spatial relation to the features of another layer</string>
+   </property>
+   <property name="whatsThis">
+    <string>Select by Location</string>
+   </property>
+  </action>
   <action name="actionInvertSelection">
    <property name="icon">
     <iconset resource="../resources/swmmvis.qrc">
@@ -1225,7 +967,7 @@
   </action>
   <action name="actionStop">
    <property name="checkable">
-    <bool>true</bool>
+    <bool>false</bool>
    </property>
    <property name="enabled">
     <bool>true</bool>
@@ -1326,13 +1068,13 @@
      <normaloff>:/swmmvis/Profile</normaloff>:/swmmvis/Profile</iconset>
    </property>
    <property name="text">
-    <string>&amp;Plot Profile</string>
+    <string>&amp;Plot 1D Profile</string>
    </property>
    <property name="toolTip">
-    <string>Plot a longitudinal profile. Picks a network (pipe HGL) profile when a SWMM model is loaded, or a 2D-surface (terrain + water depth) profile for a mesh. Use the dropdown to force either.</string>
+    <string>Plot a network (pipe HGL) longitudinal profile: pick a path of nodes and links on the map. For a 2D-surface profile use Plot 2D Profile.</string>
    </property>
    <property name="statusTip">
-    <string>Plot a network or 2D-surface longitudinal profile</string>
+    <string>Plot a network longitudinal profile</string>
    </property>
    <property name="whatsThis">
     <string>Plot Profile</string>
@@ -1384,6 +1126,50 @@
    </property>
    <property name="menuRole">
     <enum>QAction::TextHeuristicRole</enum>
+   </property>
+  </action>
+  <action name="actionEditWaterAgeSources">
+   <property name="text">
+    <string>Water Age Sources...</string>
+   </property>
+   <property name="toolTip">
+    <string>Initial age of water entering by each source pathway (WATER_AGE_SOURCES)</string>
+   </property>
+   <property name="menuRole">
+    <enum>QAction::NoRole</enum>
+   </property>
+  </action>
+  <action name="actionEditInitialQuality">
+   <property name="text">
+    <string>Initial Quality...</string>
+   </property>
+   <property name="toolTip">
+    <string>Per-node and per-link initial concentrations (INITIAL_QUALITY)</string>
+   </property>
+   <property name="menuRole">
+    <enum>QAction::NoRole</enum>
+   </property>
+  </action>
+  <action name="actionEditReactionSystem">
+   <property name="text">
+    <string>Reaction System...</string>
+   </property>
+   <property name="toolTip">
+    <string>Multispecies reaction system: species, kinetics, and the .rxn file (REACTION_*)</string>
+   </property>
+   <property name="menuRole">
+    <enum>QAction::NoRole</enum>
+   </property>
+  </action>
+  <action name="actionEditHeatConfig">
+   <property name="text">
+    <string>Heat Configuration...</string>
+   </property>
+   <property name="toolTip">
+    <string>Heat transport: [HEAT_SOURCES] inlet temperatures, [HEAT_FLUXES] modules, and radiative / solar / cloud forcing</string>
+   </property>
+   <property name="menuRole">
+    <enum>QAction::NoRole</enum>
    </property>
   </action>
   <action name="actionAddText">
@@ -1440,16 +1226,31 @@
     <enum>QAction::TextHeuristicRole</enum>
    </property>
   </action>
+  <action name="actionAddInletJunction">
+   <property name="icon">
+    <iconset resource="../resources/swmmvis.qrc">
+     <normaloff>:/swmmvis/InletJunction</normaloff>:/swmmvis/InletJunction</iconset>
+   </property>
+   <property name="text">
+    <string>Add Inlet Junction</string>
+   </property>
+   <property name="toolTip">
+    <string>Add Inlet Junction (split a street conduit at the picked point)</string>
+   </property>
+   <property name="menuRole">
+    <enum>QAction::TextHeuristicRole</enum>
+   </property>
+  </action>
   <action name="actionAddPipe">
    <property name="icon">
     <iconset resource="../resources/swmmvis.qrc">
      <normaloff>:/swmmvis/Polyline</normaloff>:/swmmvis/Polyline</iconset>
    </property>
    <property name="text">
-    <string>Add Pipe</string>
+    <string>Add Conduit</string>
    </property>
    <property name="toolTip">
-    <string>Add Pipe</string>
+    <string>Add Conduit</string>
    </property>
    <property name="menuRole">
     <enum>QAction::TextHeuristicRole</enum>
@@ -1465,6 +1266,21 @@
    </property>
    <property name="toolTip">
     <string>Add Storage</string>
+   </property>
+   <property name="menuRole">
+    <enum>QAction::TextHeuristicRole</enum>
+   </property>
+  </action>
+  <action name="actionAddLidNode">
+   <property name="icon">
+    <iconset resource="../resources/swmmvis.qrc">
+     <normaloff>:/swmmvis/Storage</normaloff>:/swmmvis/Storage</iconset>
+   </property>
+   <property name="text">
+    <string>Add LID Node</string>
+   </property>
+   <property name="toolTip">
+    <string>Add LID Node</string>
    </property>
    <property name="menuRole">
     <enum>QAction::TextHeuristicRole</enum>
@@ -1590,6 +1406,21 @@
     <enum>QAction::TextHeuristicRole</enum>
    </property>
   </action>
+  <action name="actionTabularResults">
+   <property name="icon">
+    <iconset resource="../resources/swmmvis.qrc">
+     <normaloff>:/swmmvis/TableView</normaloff>:/swmmvis/TableView</iconset>
+   </property>
+   <property name="text">
+    <string>Tabular &amp;Results…</string>
+   </property>
+   <property name="toolTip">
+    <string>Results as tables: by object or by variable, species, pollutant loads, 2D cells and regions</string>
+   </property>
+   <property name="menuRole">
+    <enum>QAction::TextHeuristicRole</enum>
+   </property>
+  </action>
   <action name="actionSummarizeResults">
    <property name="icon">
     <iconset resource="../resources/swmmvis.qrc">
@@ -1680,6 +1511,21 @@
     <enum>QAction::TextHeuristicRole</enum>
    </property>
   </action>
+  <action name="actionFrozenGround">
+   <property name="icon">
+    <iconset resource="../resources/swmmvis.qrc">
+     <normaloff>:/swmmvis/Snow</normaloff>:/swmmvis/Snow</iconset>
+   </property>
+   <property name="text">
+    <string>Frozen Ground…</string>
+   </property>
+   <property name="toolTip">
+    <string>Frozen ground: a ground layer that freezes and thaws and limits infiltration, by subcatchment and by mesh tag</string>
+   </property>
+   <property name="menuRole">
+    <enum>QAction::TextHeuristicRole</enum>
+   </property>
+  </action>
   <action name="actionSolarRadiation">
    <property name="icon">
     <iconset resource="../resources/swmmvis.qrc">
@@ -1708,6 +1554,42 @@
    </property>
    <property name="statusTip">
     <string>Open the 2D mesh generator (Tools → Generate 2D Mesh…)</string>
+   </property>
+   <property name="menuRole">
+    <enum>QAction::NoRole</enum>
+   </property>
+  </action>
+  <action name="actionBurnChannels">
+   <property name="icon">
+    <iconset resource="../resources/swmmvis.qrc">
+     <normaloff>:/swmmvis/BurnChannels</normaloff>:/swmmvis/BurnChannels</iconset>
+   </property>
+   <property name="text">
+    <string>&amp;Burn Channels…</string>
+   </property>
+   <property name="toolTip">
+    <string>Burn selected open channels into the active 2D mesh.</string>
+   </property>
+   <property name="statusTip">
+    <string>Burn channel geometry into the current mesh as a separate, undoable operation.</string>
+   </property>
+   <property name="menuRole">
+    <enum>QAction::NoRole</enum>
+   </property>
+  </action>
+  <action name="actionAssignRainGages">
+   <property name="icon">
+    <iconset resource="../resources/swmmvis.qrc">
+     <normaloff>:/swmmvis/AssignRainGages</normaloff>:/swmmvis/AssignRainGages</iconset>
+   </property>
+   <property name="text">
+    <string>&amp;Assign Rain Gages…</string>
+   </property>
+   <property name="toolTip">
+    <string>Bind rain gages to subcatchments spatially — by Thiessen area majority, or by natural-neighbor interpolation that generates one gage per distinct weight vector — previewed first and applied as a single undoable step.</string>
+   </property>
+   <property name="statusTip">
+    <string>Assign rain gages to subcatchments by location (Model → Assign Rain Gages…)</string>
    </property>
    <property name="menuRole">
     <enum>QAction::NoRole</enum>
@@ -1778,6 +1660,36 @@
     <enum>QAction::NoRole</enum>
    </property>
   </action>
+  <action name="actionAddMesh2D">
+   <property name="icon">
+    <iconset resource="../resources/swmmvis.qrc">
+     <normaloff>:/swmmvis/AddMesh</normaloff>:/swmmvis/AddMesh</iconset>
+   </property>
+   <property name="text">
+    <string>Add 2D Mesh…</string>
+   </property>
+   <property name="toolTip">
+    <string>Browse for an existing SWMM 2D mesh (.2dm) and load it into this project</string>
+   </property>
+   <property name="menuRole">
+    <enum>QAction::NoRole</enum>
+   </property>
+  </action>
+  <action name="actionAdd2DResults">
+   <property name="icon">
+    <iconset resource="../resources/swmmvis.qrc">
+     <normaloff>:/swmmvis/AddSWMMOutput</normaloff>:/swmmvis/AddSWMMOutput</iconset>
+   </property>
+   <property name="text">
+    <string>Add 2D Results…</string>
+   </property>
+   <property name="toolTip">
+    <string>Browse for an SWMM 2D results file (.h5) and load it into this project</string>
+   </property>
+   <property name="menuRole">
+    <enum>QAction::NoRole</enum>
+   </property>
+  </action>
   <action name="actionAddRasterData">
    <property name="icon">
     <iconset resource="../resources/swmmvis.qrc">
@@ -1803,6 +1715,17 @@
    </property>
    <property name="toolTip">
     <string>Add Vector Data</string>
+   </property>
+   <property name="menuRole">
+    <enum>QAction::NoRole</enum>
+   </property>
+  </action>
+  <action name="actionAddWFSData">
+   <property name="text">
+    <string>Add WFS Data</string>
+   </property>
+   <property name="toolTip">
+    <string>Add features from a Web Feature Service</string>
    </property>
    <property name="menuRole">
     <enum>QAction::NoRole</enum>

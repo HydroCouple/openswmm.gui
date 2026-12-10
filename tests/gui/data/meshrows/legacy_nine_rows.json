@@ -1,0 +1,68 @@
+{
+  "meshDisplay": {
+    "edgeZoomMinCellPx": 6.0,
+    "hillshadeAltitude": 45.0,
+    "hillshadeAzimuth": 315.0,
+    "hillshadeMinLit": 0.35,
+    "hillshadeZExag": 3.0,
+    "vertexZoomMinCellPx": 14.0
+  },
+  "sublayers": [
+    {
+      "id": "mesh.fill",
+      "opacity": 0.8,
+      "style": {
+        "classification": {"mode": "continuous", "rampName": "Terrain", "binner": {"method": 0, "nBins": 5}},
+        "colorByAttribute": "elevation",
+        "fillColor": "#ffb0b0b0",
+        "hillshadeStrength": 0.3,
+        "labelColor": "#ff202020",
+        "labelDecimals": 2,
+        "labelFontPt": 9.0,
+        "labelHalo": true,
+        "noDataColor": "#ffc8c8c8",
+        "showLabels": false,
+        "useElevationRamp": true
+      },
+      "visible": false
+    },
+    {
+      "id": "mesh.contourBands",
+      "opacity": 0.55,
+      "style": {
+        "attribute": "elevation",
+        "classification": {"mode": "classified", "rampName": "Viridis", "binner": {"method": 0, "nBins": 7}},
+        "smoothBands": false
+      },
+      "visible": true
+    },
+    {
+      "id": "mesh.edges",
+      "opacity": 1.0,
+      "style": {"color": "#ff303030", "lineWidthPx": 0.6, "useSlopeDrivenWidth": true},
+      "visible": true
+    },
+    {"id": "mesh.bc", "opacity": 1.0, "style": {}, "visible": false},
+    {
+      "id": "mesh.isolines",
+      "opacity": 0.9,
+      "style": {
+        "attribute": "elevation",
+        "color": "#c8ff0000",
+        "classification": {"binner": {"method": 0, "nBins": 12}},
+        "labels": true,
+        "lineWidthPx": 1.5
+      },
+      "visible": true
+    },
+    {
+      "id": "mesh.vertices",
+      "opacity": 1.0,
+      "style": {"color": "#ff1a1a1a", "markerSizePx": 3.0},
+      "visible": true
+    },
+    {"id": "mesh.coupledNodes", "opacity": 1.0, "style": {}, "visible": true},
+    {"id": "mesh.coupledCells", "opacity": 1.0, "style": {}, "visible": true},
+    {"id": "mesh.groundwaterMarkers", "opacity": 1.0, "style": {}, "visible": true}
+  ]
+}

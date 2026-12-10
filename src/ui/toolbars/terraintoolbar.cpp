@@ -1,9 +1,14 @@
-/*!
- * \file   terraintoolbar.cpp
- * \author Caleb Buahin <caleb.buahin@gmail.com>
- * \date   2026
+/**
+ * @file      terraintoolbar.cpp
+ * @brief     Toolbar for selecting an active DTM raster and setting node/link invert offsets used
+ *            during interactive editing.
+ * @author    Caleb Buahin <caleb.buahin@gmail.com>
+ * @date      2026
+ * @copyright Copyright (c) 2026 Caleb Buahin. All rights reserved.
+ * @license   GPL-3.0-or-later
  */
 
+#include "core/swmmunits.h"
 #include "ui/toolbars/terraintoolbar.h"
 #include "core/unitsystem.h"
 #include "layers/gisrasterlayer.h"
@@ -13,13 +18,16 @@
 
 #include <QComboBox>
 #include <QDoubleSpinBox>
+#include <QGridLayout>
+#include <QHBoxLayout>
 #include <QLabel>
 #include <QSizePolicy>
 
+namespace swmmunits = openswmmvis::core::units;
+
 static const int kNoneIndex = 0;
 
-TerrainToolbar::TerrainToolbar(const QString &title, QWidget *parent)
-    : QToolBar(title, parent)
+TerrainToolbar::TerrainToolbar(const QString &title, QWidget *parent) : QToolBar(title, parent)
 {
     setObjectName(QStringLiteral("toolBarTerrain"));
     setMovable(true);
@@ -27,57 +35,77 @@ TerrainToolbar::TerrainToolbar(const QString &title, QWidget *parent)
     // Iteration 3 — the terrain controls live inside captioned ribbon
     // groups (its own contextual "Terrain" tab), not a flat toolbar
     // sliver: Active Terrain | Vertical Units | Invert Offsets, with a
-    // trailing spacer left-packing the Fixed-width groups.
+    // trailing spacer left-packing the Fixed-width groups. Interface
+    // modernization V3: each picker sits under a small hint label and the
+    // two offsets take one row each, so the row holds at most two rows.
     using openswmmvis::ui::RibbonGroup;
     auto *groupTerrain = new RibbonGroup(tr("Active Terrain"), this);
-    auto *groupUnits   = new RibbonGroup(tr("Vertical Units"), this);
+    auto *groupUnits = new RibbonGroup(tr("Vertical Units"), this);
     auto *groupOffsets = new RibbonGroup(tr("Invert Offsets"), this);
 
     // ── DEM selector ──────────────────────────────────────────────────────────
     m_terrainCombo = new QComboBox(this);
-    m_terrainCombo->setToolTip(tr("Active terrain raster used for Z sampling and invert elevation estimation."));
+    m_terrainCombo->setToolTip(
+        tr("Active terrain raster used for Z sampling and invert elevation estimation."));
     m_terrainCombo->setMinimumWidth(160);
+    m_terrainCombo->setFixedHeight(openswmmvis::ui::kRibbonStackRowHeight);
     m_terrainCombo->setEnabled(false);
     m_terrainCombo->addItem(tr("(none)"), QVariant::fromValue<quintptr>(0));
-    groupTerrain->addWidget(m_terrainCombo);
+    groupTerrain->addLabeledWidget(tr("DEM"), m_terrainCombo);
 
     // ── Vertical unit transformation chain: DEM unit → [factor] → model unit ──
-    groupUnits->addWidget(new QLabel(tr("DEM:"), this));
+    auto *unitChain = new QWidget(this);
+    auto *unitRow = new QHBoxLayout(unitChain);
+    unitRow->setContentsMargins(0, 0, 0, 0);
     m_verticalUnitCombo = new QComboBox(this);
     m_verticalUnitCombo->setToolTip(
         tr("Vertical unit of the DEM elevation values.\n"
            "Auto-detected from the raster CRS metadata; override when the\n"
            "detection is wrong (common for 3DEP data whose raster CRS reports\n"
-           "geographic lat/lon but whose Z values are in metres)."));
-    m_verticalUnitCombo->addItem(tr("m (metres)"), QStringLiteral("m"));
-    m_verticalUnitCombo->addItem(tr("ft (feet)"),  QStringLiteral("ft"));
+           "geographic lat/lon but whose Z values are in meters)."));
+    m_verticalUnitCombo->addItem(tr("m (meters)"), QStringLiteral("m"));
+    m_verticalUnitCombo->addItem(tr("ft (feet)"), QStringLiteral("ft"));
+    m_verticalUnitCombo->setFixedHeight(openswmmvis::ui::kRibbonStackRowHeight);
     m_verticalUnitCombo->setEnabled(false);
-    groupUnits->addWidget(m_verticalUnitCombo);
+    unitRow->addWidget(m_verticalUnitCombo);
 
     // Conversion arrow: shows "m → ft" or "→ ft" etc.
     m_conversionLabel = new QLabel(this);
     m_conversionLabel->setMinimumWidth(60);
-    groupUnits->addWidget(m_conversionLabel);
+    unitRow->addWidget(m_conversionLabel);
 
     // User-editable conversion factor (auto-populated from unit combos).
-    groupUnits->addWidget(new QLabel(tr("\xc3\x97"), this));   // × symbol
+    unitRow->addWidget(new QLabel(tr("\xc3\x97"), this)); // × symbol
     m_factorSpin = new QDoubleSpinBox(this);
     m_factorSpin->setRange(0.0001, 10000.0);
     m_factorSpin->setDecimals(6);
     m_factorSpin->setSingleStep(0.001);
     m_factorSpin->setValue(1.0);
     m_factorSpin->setMinimumWidth(90);
-    m_factorSpin->setToolTip(
-        tr("Multiplication factor applied to raw DEM elevation values to\n"
-           "convert them into model vertical units.\n"
-           "Auto-computed from the DEM unit and project flow units;\n"
-           "override here when the auto-detected value is incorrect.\n"
-           "ModelZ = DEM_Z \xc3\x97 factor"));
+    m_factorSpin->setToolTip(tr("Multiplication factor applied to raw DEM elevation values to\n"
+                                "convert them into model vertical units.\n"
+                                "Auto-computed from the DEM unit and project flow units;\n"
+                                "override here when the auto-detected value is incorrect.\n"
+                                "ModelZ = DEM_Z \xc3\x97 factor"));
     m_factorSpin->setEnabled(false);
-    groupUnits->addWidget(m_factorSpin);
+    unitRow->addWidget(m_factorSpin);
+    groupUnits->addLabeledWidget(tr("Units"), unitChain);
 
-    // ── Signed offsets in model vertical units ────────────────────────────────
-    groupOffsets->addWidget(new QLabel(tr("Node Δ:"), this));   // Δ (delta)
+    // ── Signed offsets in model vertical units, one 34 px row each ────────────
+    auto *offsets = new QWidget(this);
+    auto *offsetRows = new QGridLayout(offsets);
+    offsetRows->setContentsMargins(0, 0, 0, 0);
+    offsetRows->setHorizontalSpacing(8);
+    offsetRows->setVerticalSpacing(4);
+    const auto rowLabel = [offsets](const QString &text) {
+        auto *label = new QLabel(text, offsets);
+        label->setForegroundRole(QPalette::Mid); // hint token
+        label->setMinimumWidth(74);
+        return label;
+    };
+    for (int row = 0; row < 2; ++row)
+        offsetRows->setRowMinimumHeight(row, openswmmvis::ui::kRibbonStackRowHeight);
+    offsetRows->addWidget(rowLabel(tr("Node Δ")), 0, 0); // Δ (delta)
     m_nodeOffsetSpin = new QDoubleSpinBox(this);
     m_nodeOffsetSpin->setRange(-1e6, 1e6);
     m_nodeOffsetSpin->setDecimals(3);
@@ -89,12 +117,12 @@ TerrainToolbar::TerrainToolbar(const QString &title, QWidget *parent)
            "InvertElev = DEM_Z \xc3\x97 factor + Δ\n"
            "Use a negative value to place the invert below the ground surface."));
     m_nodeOffsetSpin->setEnabled(false);
-    groupOffsets->addWidget(m_nodeOffsetSpin);
+    offsetRows->addWidget(m_nodeOffsetSpin, 0, 1);
     m_nodeUnitLabel = new QLabel(this);
     m_nodeUnitLabel->setMinimumWidth(20);
-    groupOffsets->addWidget(m_nodeUnitLabel);
+    offsetRows->addWidget(m_nodeUnitLabel, 0, 2);
 
-    groupOffsets->addWidget(new QLabel(tr("Link Δ:"), this));   // Δ (delta)
+    offsetRows->addWidget(rowLabel(tr("Link Δ")), 1, 0); // Δ (delta)
     m_linkOffsetSpin = new QDoubleSpinBox(this);
     m_linkOffsetSpin->setRange(-1e6, 1e6);
     m_linkOffsetSpin->setDecimals(3);
@@ -106,28 +134,23 @@ TerrainToolbar::TerrainToolbar(const QString &title, QWidget *parent)
            "elevations and derive the conduit slope (model vertical units).\n"
            "InvertElev = DEM_Z \xc3\x97 factor + Δ"));
     m_linkOffsetSpin->setEnabled(false);
-    groupOffsets->addWidget(m_linkOffsetSpin);
+    offsetRows->addWidget(m_linkOffsetSpin, 1, 1);
     m_linkUnitLabel = new QLabel(this);
     m_linkUnitLabel->setMinimumWidth(20);
-    groupOffsets->addWidget(m_linkUnitLabel);
+    offsetRows->addWidget(m_linkUnitLabel, 1, 2);
+    groupOffsets->addWidget(offsets);
 
     // ── Profile group (iteration 4) — hosts the terrain profile-plot
-    // action SWMMVis hands over via addProfileAction(). A mini QToolBar
-    // inside the captioned group renders the checkable action as a
-    // proper ribbon button (same idiom as MeshEditingToolbar's groups).
-    auto *groupProfile = new RibbonGroup(tr("Profile"), this);
-    m_profileBar = new QToolBar(groupProfile);
-    m_profileBar->setMovable(false);
-    m_profileBar->setFloatable(false);
-    m_profileBar->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
-    m_profileBar->setIconSize(QSize(20, 20));
-    groupProfile->addWidget(m_profileBar);
+    // action SWMMVis hands over via addProfileAction(), as a large face
+    // like every other ribbon command (same idiom as MeshEditingToolbar's
+    // groups).
+    m_groupProfile = new RibbonGroup(tr("Profile"), this);
 
     // Mount the groups; leftover row width pools behind them.
     addWidget(groupTerrain);
     addWidget(groupUnits);
     addWidget(groupOffsets);
-    addWidget(groupProfile);
+    addWidget(m_groupProfile);
     {
         auto *spacer = new QWidget(this);
         spacer->setObjectName(QStringLiteral("ribbonBarSpacer"));
@@ -136,38 +159,40 @@ TerrainToolbar::TerrainToolbar(const QString &title, QWidget *parent)
         addWidget(spacer);
     }
 
-    // Initialise unit labels and keep them in sync with the active project.
+    // Initialize unit labels and keep them in sync with the active project.
     updateUnitLabels();
-    connect(UnitSystem::instance(), &UnitSystem::unitsChanged,
-            this, [this]() { updateUnitLabels(); });
+    connect(UnitSystem::instance(), &UnitSystem::unitsChanged, this,
+            [this]() { updateUnitLabels(); });
 
-    connect(m_terrainCombo, QOverload<int>::of(&QComboBox::currentIndexChanged),
-            this, &TerrainToolbar::onComboIndexChanged);
+    connect(m_terrainCombo, QOverload<int>::of(&QComboBox::currentIndexChanged), this,
+            &TerrainToolbar::onComboIndexChanged);
 
-    connect(m_verticalUnitCombo, QOverload<int>::of(&QComboBox::currentIndexChanged),
-            this, [this](int) {
+    connect(m_verticalUnitCombo, QOverload<int>::of(&QComboBox::currentIndexChanged), this,
+            [this](int) {
                 updateUnitLabels();
                 emit verticalUnitChanged(verticalUnit());
             });
 
-    connect(m_factorSpin, QOverload<double>::of(&QDoubleSpinBox::valueChanged),
-            this, [this](double) {
+    connect(m_factorSpin, QOverload<double>::of(&QDoubleSpinBox::valueChanged), this,
+            [this](double) {
                 // Factor was manually edited — notify consumers to re-read it.
                 emit verticalUnitChanged(verticalUnit());
             });
 
-    connect(m_nodeOffsetSpin, QOverload<double>::of(&QDoubleSpinBox::valueChanged),
-            this, &TerrainToolbar::nodeOffsetChanged);
+    connect(m_nodeOffsetSpin, QOverload<double>::of(&QDoubleSpinBox::valueChanged), this,
+            &TerrainToolbar::nodeOffsetChanged);
 
-    connect(m_linkOffsetSpin, QOverload<double>::of(&QDoubleSpinBox::valueChanged),
-            this, &TerrainToolbar::linkOffsetChanged);
+    connect(m_linkOffsetSpin, QOverload<double>::of(&QDoubleSpinBox::valueChanged), this,
+            &TerrainToolbar::linkOffsetChanged);
 }
 
 void TerrainToolbar::autoDetectVerticalUnit()
 {
-    if (!m_verticalUnitCombo) return;
+    if (!m_verticalUnitCombo)
+        return;
     GISRasterLayer *layer = activeTerrain();
-    if (!layer) return;                      // no terrain — keep current selection
+    if (!layer)
+        return; // no terrain — keep current selection
 
     const QString detected = layer->detectVerticalUnit();
     const int idx = m_verticalUnitCombo->findData(detected);
@@ -180,22 +205,23 @@ void TerrainToolbar::autoDetectVerticalUnit()
 void TerrainToolbar::updateUnitLabels()
 {
     const QString modelUnit = UnitSystem::instance()->depthLabel();
-    if (m_nodeUnitLabel) m_nodeUnitLabel->setText(modelUnit);
-    if (m_linkUnitLabel) m_linkUnitLabel->setText(modelUnit);
+    if (m_nodeUnitLabel)
+        m_nodeUnitLabel->setText(modelUnit);
+    if (m_linkUnitLabel)
+        m_linkUnitLabel->setText(modelUnit);
 
     const QString demUnit = verticalUnit();
     if (m_conversionLabel) {
-        const QString text = (demUnit == modelUnit)
-            ? tr("→ %1").arg(modelUnit)
-            : tr("%1 → %2").arg(demUnit, modelUnit);
+        const QString text = (demUnit == modelUnit) ? tr("→ %1").arg(modelUnit)
+                                                    : tr("%1 → %2").arg(demUnit, modelUnit);
         m_conversionLabel->setText(text);
     }
 
     // Auto-populate the factor spin from unit combo + project units.
-    // Only overwrite when the user hasn't manually changed it (spin blocker).
+    // The signal blocker suppresses notification; this replaces a manual override too.
     if (m_factorSpin) {
-        const double rasterToSI = (demUnit == QLatin1String("ft")) ? 0.3048 : 1.0;
-        const double modelToSI  = UnitSystem::instance()->isSI() ? 1.0 : 0.3048;
+        const double rasterToSI = (demUnit == QLatin1String("ft")) ? swmmunits::kFtToM : 1.0;
+        const double modelToSI = UnitSystem::instance()->isSI() ? 1.0 : swmmunits::kFtToM;
         QSignalBlocker b(m_factorSpin);
         m_factorSpin->setValue(rasterToSI / modelToSI);
     }
@@ -221,34 +247,44 @@ double TerrainToolbar::linkOffset() const
 
 QString TerrainToolbar::verticalUnit() const
 {
-    if (!m_verticalUnitCombo) return QStringLiteral("m");
+    if (!m_verticalUnitCombo)
+        return QStringLiteral("m");
     return m_verticalUnitCombo->currentData().toString();
 }
 
 double TerrainToolbar::verticalToModelFactor() const
 {
-    if (m_factorSpin) return m_factorSpin->value();
+    if (m_factorSpin)
+        return m_factorSpin->value();
     // Fallback when spin is not yet constructed.
-    const double rasterToSI = (verticalUnit() == QLatin1String("ft")) ? 0.3048 : 1.0;
-    const double modelToSI  = UnitSystem::instance()->isSI() ? 1.0 : 0.3048;
+    const double rasterToSI = (verticalUnit() == QLatin1String("ft")) ? swmmunits::kFtToM : 1.0;
+    const double modelToSI = UnitSystem::instance()->isSI() ? 1.0 : swmmunits::kFtToM;
     return rasterToSI / modelToSI;
 }
 
 void TerrainToolbar::rebindCanvas(MapCanvas *canvas)
 {
-    if (m_canvas == canvas) return;
+    // A null → null call still rebuilds: the QPointer goes null when the
+    // canvas is destroyed and the combo must not keep naming its layers.
+    if (m_canvas == canvas && canvas)
+        return;
 
+    // Null when the old canvas is already gone — nothing to disconnect.
     if (m_canvas) {
-        disconnect(m_canvas, &MapCanvas::layerAdded,   this, &TerrainToolbar::onLayerAdded);
+        disconnect(m_canvas, &MapCanvas::layerAdded, this, &TerrainToolbar::onLayerAdded);
         disconnect(m_canvas, &MapCanvas::layerRemoved, this, &TerrainToolbar::onLayerRemoved);
+        disconnect(m_canvas, &QObject::destroyed, this, nullptr);
     }
 
     m_canvas = canvas;
 
     const bool active = (m_canvas != nullptr);
     if (m_canvas) {
-        connect(m_canvas, &MapCanvas::layerAdded,   this, &TerrainToolbar::onLayerAdded,   Qt::UniqueConnection);
-        connect(m_canvas, &MapCanvas::layerRemoved, this, &TerrainToolbar::onLayerRemoved, Qt::UniqueConnection);
+        connect(m_canvas, &MapCanvas::layerAdded, this, &TerrainToolbar::onLayerAdded,
+                Qt::UniqueConnection);
+        connect(m_canvas, &MapCanvas::layerRemoved, this, &TerrainToolbar::onLayerRemoved,
+                Qt::UniqueConnection);
+        connect(m_canvas, &QObject::destroyed, this, [this]() { rebindCanvas(nullptr); });
     }
     m_terrainCombo->setEnabled(active);
     m_verticalUnitCombo->setEnabled(active);
@@ -259,10 +295,8 @@ void TerrainToolbar::rebindCanvas(MapCanvas *canvas)
     rebuildCombo();
 }
 
-void TerrainToolbar::restoreState(const QString &terrainLayerPath,
-                                   double nodeOff,
-                                   double linkOff,
-                                   const QString &vertUnit)
+void TerrainToolbar::restoreState(const QString &terrainLayerPath, double nodeOff, double linkOff,
+                                  const QString &vertUnit)
 {
     {
         QSignalBlocker b(m_nodeOffsetSpin);
@@ -310,13 +344,15 @@ void TerrainToolbar::restoreState(const QString &terrainLayerPath,
 
 void TerrainToolbar::onLayerAdded(OpenSWMMVisLayer *layer)
 {
-    if (!qobject_cast<GISRasterLayer *>(layer)) return;
+    if (!qobject_cast<GISRasterLayer *>(layer))
+        return;
     rebuildCombo();
 }
 
 void TerrainToolbar::onLayerRemoved(OpenSWMMVisLayer *layer)
 {
-    if (!qobject_cast<GISRasterLayer *>(layer)) return;
+    if (!qobject_cast<GISRasterLayer *>(layer))
+        return;
 
     // If the removed layer was active, reset to "(none)" before rebuilding.
     if (activeTerrain() == qobject_cast<GISRasterLayer *>(layer)) {
@@ -346,12 +382,14 @@ void TerrainToolbar::rebuildCombo()
     m_terrainCombo->clear();
     m_terrainCombo->addItem(tr("(none)"), QVariant::fromValue<quintptr>(0));
 
-    if (!m_canvas) return;
+    if (!m_canvas)
+        return;
 
     int restoreIndex = kNoneIndex;
     for (OpenSWMMVisLayer *l : m_canvas->layers()) {
         auto *raster = qobject_cast<GISRasterLayer *>(l);
-        if (!raster) continue;
+        if (!raster)
+            continue;
         m_terrainCombo->addItem(raster->name(),
                                 QVariant::fromValue<quintptr>(reinterpret_cast<quintptr>(raster)));
         if (raster == previous)
@@ -361,8 +399,7 @@ void TerrainToolbar::rebuildCombo()
     // Iteration 4 — auto-select the first DEM when nothing is chosen yet,
     // so hover-Z sampling works the moment a raster is added. A deliberate
     // "(none)" pick (m_userChoseNone) is respected.
-    if (restoreIndex == kNoneIndex && !m_userChoseNone
-        && m_terrainCombo->count() > 1)
+    if (restoreIndex == kNoneIndex && !m_userChoseNone && m_terrainCombo->count() > 1)
         restoreIndex = kNoneIndex + 1;
 
     m_terrainCombo->setCurrentIndex(restoreIndex);
@@ -380,6 +417,6 @@ void TerrainToolbar::rebuildCombo()
 
 void TerrainToolbar::addProfileAction(QAction *action)
 {
-    if (action && m_profileBar)
-        m_profileBar->addAction(action);
+    if (action && m_groupProfile)
+        m_groupProfile->addAction(action);
 }

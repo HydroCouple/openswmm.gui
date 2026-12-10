@@ -1,0 +1,1262 @@
+{
+  "00_overview_annotated_window.png": {
+    "reviewedAt": "2026-12-06T15:18:29.781559+00:00",
+    "sha256": "c7289391e5688236e8f25784546532bfb30bb951bb7303b62d29e7668009a5d1",
+    "baseline": "ui-modernization-v7/live-workflows-site-site_drainage_model-as-shipped",
+    "notes": "Interface modernization V7 recapture with the refreshed chrome; compared side by side with the previously published image for the same content and state, and checked against the caption. Not a claim of complete workflow or numerical validation."
+  },
+  "01_main_window_annotated.png": {
+    "reviewedAt": "2026-12-06T15:18:29.781559+00:00",
+    "sha256": "c7289391e5688236e8f25784546532bfb30bb951bb7303b62d29e7668009a5d1",
+    "baseline": "ui-modernization-v7/live-workflows-site-site_drainage_model-as-shipped",
+    "notes": "Interface modernization V7 recapture with the refreshed chrome; compared side by side with the previously published image for the same content and state, and checked against the caption. Not a claim of complete workflow or numerical validation."
+  },
+  "01_first_model_open.png": {
+    "reviewedAt": "2026-12-06T15:18:31.758755+00:00",
+    "sha256": "df523da670bbf09c2ac0613e525bb5982b4c489fb576bde242806ddf677f7358",
+    "baseline": "ui-modernization-v7/live-site-final-site_drainage_model-as-shipped",
+    "notes": "Interface modernization V7 recapture with the refreshed chrome; compared side by side with the previously published image for the same content and state, and checked against the caption. Not a claim of complete workflow or numerical validation."
+  },
+  "02_window_regions.png": {
+    "reviewedAt": "2026-12-06T15:18:29.781559+00:00",
+    "sha256": "c7289391e5688236e8f25784546532bfb30bb951bb7303b62d29e7668009a5d1",
+    "baseline": "ui-modernization-v7/live-workflows-site-site_drainage_model-as-shipped",
+    "notes": "Interface modernization V7 recapture with the refreshed chrome; compared side by side with the previously published image for the same content and state, and checked against the caption. Not a claim of complete workflow or numerical validation."
+  },
+  "02_docks_default_layout.png": {
+    "reviewedAt": "2026-12-06T15:18:29.781559+00:00",
+    "sha256": "c7289391e5688236e8f25784546532bfb30bb951bb7303b62d29e7668009a5d1",
+    "baseline": "ui-modernization-v7/live-workflows-site-site_drainage_model-as-shipped",
+    "notes": "Interface modernization V7 recapture with the refreshed chrome; compared side by side with the previously published image for the same content and state, and checked against the caption. Not a claim of complete workflow or numerical validation."
+  },
+  "02_ribbon_features_tab.png": {
+    "reviewedAt": "2026-12-06T15:18:35.463371+00:00",
+    "sha256": "24c1c67d60fd06b8f6f406a465e6163860c3054741653429806ca47aa6f0e695",
+    "baseline": "ui-modernization-v7/live-ui-modernization-v7_live-orientation-final-site_drainage_model-site_drainage_model",
+    "notes": "Interface modernization V7 recapture with the refreshed chrome; compared side by side with the previously published image for the same content and state, and checked against the caption. Not a claim of complete workflow or numerical validation."
+  },
+  "12a_features_ribbon.png": {
+    "reviewedAt": "2026-12-06T15:18:35.463371+00:00",
+    "sha256": "24c1c67d60fd06b8f6f406a465e6163860c3054741653429806ca47aa6f0e695",
+    "baseline": "ui-modernization-v7/live-ui-modernization-v7_live-orientation-final-site_drainage_model-site_drainage_model",
+    "notes": "Interface modernization V7 recapture with the refreshed chrome; compared side by side with the previously published image for the same content and state, and checked against the caption. Not a claim of complete workflow or numerical validation."
+  },
+  "12a_new_feature_layer.png": {
+    "reviewedAt": "2026-12-06T15:18:35.463371+00:00",
+    "sha256": "153677cf5f0a70d3540554b73b0492857b24f9c8c0dda86efb126e78fd63b674",
+    "baseline": "ui-modernization-v7/live-ui-modernization-v7_live-orientation-final-site_drainage_model-site_drainage_model",
+    "notes": "Interface modernization V7 recapture with the refreshed chrome; compared side by side with the previously published image for the same content and state, and checked against the caption. Not a claim of complete workflow or numerical validation."
+  },
+  "12a_mesh_region_fields.png": {
+    "reviewedAt": "2026-12-06T15:18:35.463371+00:00",
+    "sha256": "1a4e956eaf9b11e3ed9bf438a26a29dbce6b82df9f331223d3011f5b8cf27d2b",
+    "baseline": "ui-modernization-v7/live-ui-modernization-v7_live-orientation-final-site_drainage_model-site_drainage_model",
+    "notes": "Interface modernization V7 recapture with the refreshed chrome; compared side by side with the previously published image for the same content and state, and checked against the caption. Not a claim of complete workflow or numerical validation."
+  },
+  "01_welcome_page.png": {
+    "reviewedAt": "2026-12-06T15:18:32.095356+00:00",
+    "sha256": "89db4c734e42c0b41831f55e7f3c4aab53ef7e57cbe39611ede03ba0237cc8d7",
+    "baseline": "ui-modernization-v7/live-ui-modernization-v7_live-welcome-no-model-no-model",
+    "notes": "Interface modernization V7 recapture with the refreshed chrome; compared side by side with the previously published image for the same content and state, and checked against the caption. Not a claim of complete workflow or numerical validation."
+  },
+  "04_preferences_general.png": {
+    "reviewedAt": "2026-12-06T15:18:34.790070+00:00",
+    "sha256": "281959a51a01b03c6505f14c49612089f78242686265d383ca9b89be3bc74616",
+    "baseline": "ui-modernization-v7/offscreen-ui-modernization-v7_offscreen-core-site-site_drainage_model-site_drainage_model",
+    "notes": "Interface modernization V7 recapture with the refreshed chrome; compared side by side with the previously published image for the same content and state, and checked against the caption. Not a claim of complete workflow or numerical validation."
+  },
+  "04_preferences_selection.png": {
+    "reviewedAt": "2026-12-06T15:18:36.680891+00:00",
+    "sha256": "f4115b10fd173b3992929289a3da9737721b5a360077b8a5ae6f918caa6e7075",
+    "baseline": "ui-modernization-v7/offscreen-core-site-site_drainage_model",
+    "notes": "Interface modernization V7 recapture with the refreshed chrome; compared side by side with the previously published image for the same content and state, and checked against the caption. Not a claim of complete workflow or numerical validation."
+  },
+  "04_preferences_rendering.png": {
+    "reviewedAt": "2026-12-06T15:18:36.680891+00:00",
+    "sha256": "344892c0281a73cdd0e2832bea2311d079fc8a75fcebc8e3ea5d72e81bd822bf",
+    "baseline": "ui-modernization-v7/offscreen-core-site-site_drainage_model",
+    "notes": "Interface modernization V7 recapture with the refreshed chrome; compared side by side with the previously published image for the same content and state, and checked against the caption. Not a claim of complete workflow or numerical validation."
+  },
+  "04_preferences_2d_defaults.png": {
+    "reviewedAt": "2026-12-06T15:18:34.790070+00:00",
+    "sha256": "b2e7c711aecd29b69feb98034cd477d40873d078ca8d76739da6a340cdd00c8b",
+    "baseline": "ui-modernization-v7/offscreen-ui-modernization-v7_offscreen-core-site-site_drainage_model-site_drainage_model",
+    "notes": "Interface modernization V7 recapture with the refreshed chrome; compared side by side with the previously published image for the same content and state, and checked against the caption. Not a claim of complete workflow or numerical validation."
+  },
+  "04_preferences_object_defaults.png": {
+    "reviewedAt": "2026-12-06T15:18:34.790070+00:00",
+    "sha256": "8a370bae4b3d79fe4fc5d476bf9e3e1237b33ae4703e57ce7a4f9d0f45ee472a",
+    "baseline": "ui-modernization-v7/offscreen-ui-modernization-v7_offscreen-core-site-site_drainage_model-site_drainage_model",
+    "notes": "Interface modernization V7 recapture with the refreshed chrome; compared side by side with the previously published image for the same content and state, and checked against the caption. Not a claim of complete workflow or numerical validation."
+  },
+  "04_preferences_appearance.png": {
+    "reviewedAt": "2026-12-06T15:18:34.790070+00:00",
+    "sha256": "4ecf78912c25bff649b93708cdc63896861b5679aca4a113ff9970a4fd071739",
+    "baseline": "ui-modernization-v7/offscreen-ui-modernization-v7_offscreen-core-site-site_drainage_model-site_drainage_model",
+    "notes": "Interface modernization V7 recapture with the refreshed chrome; compared side by side with the previously published image for the same content and state, and checked against the caption. Not a claim of complete workflow or numerical validation."
+  },
+  "02_shortcut_editor.png": {
+    "reviewedAt": "2026-12-06T15:18:36.680891+00:00",
+    "sha256": "8975168f5ed4b289a913054f3088acca63c57e3353c6bd834786afb9ba368060",
+    "baseline": "ui-modernization-v7/offscreen-core-site-site_drainage_model",
+    "notes": "Interface modernization V7 recapture with the refreshed chrome; compared side by side with the previously published image for the same content and state, and checked against the caption. Not a claim of complete workflow or numerical validation."
+  },
+  "02_command_palette.png": {
+    "reviewedAt": "2026-12-06T15:18:34.790070+00:00",
+    "sha256": "79d4bd84eca7de6c1ee4835329c3bc2d142c3d92ae29c511f339b5525013fd3e",
+    "baseline": "ui-modernization-v7/offscreen-ui-modernization-v7_offscreen-core-site-site_drainage_model-site_drainage_model",
+    "notes": "Interface modernization V7 recapture with the refreshed chrome; compared side by side with the previously published image for the same content and state, and checked against the caption. Not a claim of complete workflow or numerical validation."
+  },
+  "02_ribbon_home_tab.png": {
+    "reviewedAt": "2026-12-06T15:18:34.790070+00:00",
+    "sha256": "4097ef70d1e5a3d54356e2b1eb0c8d7a9234522f87b899f8750af9a62df7a575",
+    "baseline": "ui-modernization-v7/offscreen-ui-modernization-v7_offscreen-core-site-site_drainage_model-site_drainage_model",
+    "notes": "Interface modernization V7 recapture with the refreshed chrome; compared side by side with the previously published image for the same content and state, and checked against the caption. Not a claim of complete workflow or numerical validation."
+  },
+  "02_ribbon_model_tab.png": {
+    "reviewedAt": "2026-12-06T15:18:34.790070+00:00",
+    "sha256": "27cbc6233c18b432eb46eacab2f9d18c6f7cf05f5a6fb468551980ea39a8f4de",
+    "baseline": "ui-modernization-v7/offscreen-ui-modernization-v7_offscreen-core-site-site_drainage_model-site_drainage_model",
+    "notes": "Interface modernization V7 recapture with the refreshed chrome; compared side by side with the previously published image for the same content and state, and checked against the caption. Not a claim of complete workflow or numerical validation."
+  },
+  "17_timeseries_editor.png": {
+    "reviewedAt": "2026-10-02T00:35:17.013472+00:00",
+    "sha256": "96f3339ab3b7a56087c6f944f424ab285cef7493e7faf44c36eb40dafe6f7e12",
+    "baseline": "round4-node-editors",
+    "notes": "Reviewed native capture of loaded editor state. Synthetic example has unresolved 22.434% quality continuity error; no treatment, initial-quality or persistence validation claim. Last chart date label clips; complete endpoint is readable in grid/status."
+  },
+  "16_landuse_editor.png": {
+    "reviewedAt": "2026-12-06T15:18:34.790070+00:00",
+    "sha256": "d8f53f06177a11afee40c2d8ad2d25d431e2c722f25e343836f3ae8f59ae6f42",
+    "baseline": "ui-modernization-v7/offscreen-ui-modernization-v7_offscreen-core-site-site_drainage_model-site_drainage_model",
+    "notes": "Interface modernization V7 recapture with the refreshed chrome; compared side by side with the previously published image for the same content and state, and checked against the caption. Not a claim of complete workflow or numerical validation."
+  },
+  "16_landuse_buildup.png": {
+    "reviewedAt": "2026-12-06T15:18:34.790070+00:00",
+    "sha256": "0f7ccf2cb6b17d14b4ad0b444daf570f58327d624457f5d109be3b276a8ad15e",
+    "baseline": "ui-modernization-v7/offscreen-ui-modernization-v7_offscreen-core-site-site_drainage_model-site_drainage_model",
+    "notes": "Interface modernization V7 recapture with the refreshed chrome; compared side by side with the previously published image for the same content and state, and checked against the caption. Not a claim of complete workflow or numerical validation."
+  },
+  "16_landuse_washoff.png": {
+    "reviewedAt": "2026-10-01T18:44:47.176605+00:00",
+    "sha256": "2af14bac1d079954d0a4eee7f66f0dc9c95db0dead520a6e533a2d2d4370e7ab",
+    "baseline": "core-site",
+    "notes": "Visually checked against the figure caption. Real application capture; controls and labels visible. Not a claim of complete workflow or numerical validation."
+  },
+  "08_layer_style_dialog.png": {
+    "reviewedAt": "2026-12-06T15:18:34.790070+00:00",
+    "sha256": "5d092f2c16ac95e3089150dce3e2b888f6096df6ef35e69bfbfb2b2bf0b53510",
+    "baseline": "ui-modernization-v7/offscreen-ui-modernization-v7_offscreen-core-site-site_drainage_model-site_drainage_model",
+    "notes": "Interface modernization V7 recapture with the refreshed chrome; compared side by side with the previously published image for the same content and state, and checked against the caption. Not a claim of complete workflow or numerical validation."
+  },
+  "08_kind_tree_symbology.png": {
+    "reviewedAt": "2026-12-06T15:18:36.680891+00:00",
+    "sha256": "270ca93d76fe5fa3e0dc3392ba302b5d0a8f0fc09402311b582f750f89a359cd",
+    "baseline": "ui-modernization-v7/offscreen-core-site-site_drainage_model",
+    "notes": "Interface modernization V7 recapture with the refreshed chrome; compared side by side with the previously published image for the same content and state, and checked against the caption. Not a claim of complete workflow or numerical validation."
+  },
+  "06_crs_selection_dialog.png": {
+    "reviewedAt": "2026-12-06T15:18:34.790070+00:00",
+    "sha256": "a2b1444963e47499a2849a86378a245fecfd1b8916a4432dcad157260893545d",
+    "baseline": "ui-modernization-v7/offscreen-ui-modernization-v7_offscreen-core-site-site_drainage_model-site_drainage_model",
+    "notes": "Interface modernization V7 recapture with the refreshed chrome; compared side by side with the previously published image for the same content and state, and checked against the caption. Not a claim of complete workflow or numerical validation."
+  },
+  "10_object_tree.png": {
+    "reviewedAt": "2026-12-06T15:18:34.790070+00:00",
+    "sha256": "0972b4774fb6d59741cdd05c7df0a99a311ffdc5b0c1a9244ea0b62a9276ebb9",
+    "baseline": "ui-modernization-v7/offscreen-ui-modernization-v7_offscreen-core-site-site_drainage_model-site_drainage_model",
+    "notes": "Interface modernization V7 recapture with the refreshed chrome; compared side by side with the previously published image for the same content and state, and checked against the caption. Not a claim of complete workflow or numerical validation."
+  },
+  "11_attribute_table_dock.png": {
+    "reviewedAt": "2026-12-06T15:18:34.790070+00:00",
+    "sha256": "8d2e370b870385c4b328e7001e8b4c436a88376579ff537e55bf2cb9d46773c7",
+    "baseline": "ui-modernization-v7/offscreen-ui-modernization-v7_offscreen-core-site-site_drainage_model-site_drainage_model",
+    "notes": "Interface modernization V7 recapture with the refreshed chrome; compared side by side with the previously published image for the same content and state, and checked against the caption. Not a claim of complete workflow or numerical validation."
+  },
+  "12_editing_toolbar.png": {
+    "reviewedAt": "2026-12-06T15:18:34.790070+00:00",
+    "sha256": "27cbc6233c18b432eb46eacab2f9d18c6f7cf05f5a6fb468551980ea39a8f4de",
+    "baseline": "ui-modernization-v7/offscreen-ui-modernization-v7_offscreen-core-site-site_drainage_model-site_drainage_model",
+    "notes": "Interface modernization V7 recapture with the refreshed chrome; compared side by side with the previously published image for the same content and state, and checked against the caption. Not a claim of complete workflow or numerical validation."
+  },
+  "14_model_ribbon_nodes_links.png": {
+    "reviewedAt": "2026-12-06T15:18:34.790070+00:00",
+    "sha256": "27cbc6233c18b432eb46eacab2f9d18c6f7cf05f5a6fb468551980ea39a8f4de",
+    "baseline": "ui-modernization-v7/offscreen-ui-modernization-v7_offscreen-core-site-site_drainage_model-site_drainage_model",
+    "notes": "Interface modernization V7 recapture with the refreshed chrome; compared side by side with the previously published image for the same content and state, and checked against the caption. Not a claim of complete workflow or numerical validation."
+  },
+  "a03_plugins_dialog.png": {
+    "reviewedAt": "2026-12-06T15:18:36.680891+00:00",
+    "sha256": "6e6eefc6f4b98163ba9f0c5cb9e343268b1026e4c7588750855dab61c4c672e2",
+    "baseline": "ui-modernization-v7/offscreen-core-site-site_drainage_model",
+    "notes": "Interface modernization V7 recapture with the refreshed chrome; compared side by side with the previously published image for the same content and state, and checked against the caption. Not a claim of complete workflow or numerical validation."
+  },
+  "a03_plugins_table.png": {
+    "reviewedAt": "2026-12-06T15:18:34.790070+00:00",
+    "sha256": "a3abe594a690d514ff4f8e2f627086796b608446a26ff69e01726a911186cd25",
+    "baseline": "ui-modernization-v7/offscreen-ui-modernization-v7_offscreen-core-site-site_drainage_model-site_drainage_model",
+    "notes": "Interface modernization V7 recapture with the refreshed chrome; compared side by side with the previously published image for the same content and state, and checked against the caption. Not a claim of complete workflow or numerical validation."
+  },
+  "14_link_properties_conduit.png": {
+    "reviewedAt": "2026-10-01T18:44:47.179543+00:00",
+    "sha256": "f2ad21b04276ad79af7b521c360f66462e3aa7da5092b28aa7e008097b85b164",
+    "baseline": "core-site",
+    "notes": "Visually checked against the figure caption. Real application capture; controls and labels visible. Not a claim of complete workflow or numerical validation."
+  },
+  "14_xsection_editor.png": {
+    "reviewedAt": "2026-12-06T18:02:15.779312+00:00",
+    "sha256": "bf5ffee4637e50f4be705d566a87557c2623d322cbd333f9d11c9da50a0d52a8",
+    "baseline": "cell-editors-xsect-2026-12-06",
+    "notes": "Cross-section editor after the in-cell editor fixes: open shapes draw their invert, every tile name whole in a three-tile palette, the conduit's shape tile in view, full-size Close button, 1180 px wide (the editor's default width) so the preview footer is whole; compared with the previous figure and checked against the caption. Not a claim of complete workflow or numerical validation."
+  },
+  "10_link_xsection_editor.png": {
+    "reviewedAt": "2026-12-06T18:02:15.779312+00:00",
+    "sha256": "bf5ffee4637e50f4be705d566a87557c2623d322cbd333f9d11c9da50a0d52a8",
+    "baseline": "cell-editors-xsect-2026-12-06",
+    "notes": "Same editor and state as 14_xsection_editor after the in-cell editor fixes; compared with the previous figure and checked against the corrected caption (a trapezoidal section, not an arch). Not a claim of complete workflow or numerical validation."
+  },
+  "15_wind_tab.png": {
+    "reviewedAt": "2026-12-06T15:18:41.489677+00:00",
+    "sha256": "423d883f825d06cc1fa9e861a9abae5f74fddb6c2e8c403fe37425d4df9f9cc4",
+    "baseline": "ui-modernization-v7/live-ui-modernization-v7_live-core-site-site_drainage_model-site_drainage_model",
+    "notes": "Interface modernization V7 recapture with the refreshed chrome; compared side by side with the previously published image for the same content and state, and checked against the caption. Not a claim of complete workflow or numerical validation."
+  },
+  "15_areal_depletion_tab.png": {
+    "reviewedAt": "2026-12-06T15:18:41.489677+00:00",
+    "sha256": "36a62f1ece67e66fbafc7c3f57146adbc966e6ab75e9971902a75b6e126c2559",
+    "baseline": "ui-modernization-v7/live-ui-modernization-v7_live-core-site-site_drainage_model-site_drainage_model",
+    "notes": "Interface modernization V7 recapture with the refreshed chrome; compared side by side with the previously published image for the same content and state, and checked against the caption. Not a claim of complete workflow or numerical validation."
+  },
+  "15_adjustments_tab.png": {
+    "reviewedAt": "2026-12-06T15:18:41.489677+00:00",
+    "sha256": "ad88b547fed7e21f1f84b571c3a0793e7ac95e0b53a931d820517ade65356ab4",
+    "baseline": "ui-modernization-v7/live-ui-modernization-v7_live-core-site-site_drainage_model-site_drainage_model",
+    "notes": "Interface modernization V7 recapture with the refreshed chrome; compared side by side with the previously published image for the same content and state, and checked against the caption. Not a claim of complete workflow or numerical validation."
+  },
+  "15_evaporation_tab.png": {
+    "reviewedAt": "2026-12-06T15:18:41.489677+00:00",
+    "sha256": "559d346d7ecf16da2c9e3faea0fd3c366d9a62ea7267bd07e0da925c3adb5c95",
+    "baseline": "ui-modernization-v7/live-ui-modernization-v7_live-core-site-site_drainage_model-site_drainage_model",
+    "notes": "Interface modernization V7 recapture with the refreshed chrome; compared side by side with the previously published image for the same content and state, and checked against the caption. Not a claim of complete workflow or numerical validation."
+  },
+  "t01_landuse_editor.png": {
+    "reviewedAt": "2026-12-06T15:18:41.489677+00:00",
+    "sha256": "94d6c9ec47e7a695e5b6df542ac5597b04e48ec4d1b2bbb489487860e331451b",
+    "baseline": "ui-modernization-v7/live-ui-modernization-v7_live-core-site-site_drainage_model-site_drainage_model",
+    "notes": "Interface modernization V7 recapture with the refreshed chrome; compared side by side with the previously published image for the same content and state, and checked against the caption. Not a claim of complete workflow or numerical validation."
+  },
+  "t01_simulation_options.png": {
+    "reviewedAt": "2026-12-06T15:18:41.489677+00:00",
+    "sha256": "df2d4d5cca346a412d2be83bd8b548c421912802918f6fbf4a8e72ff74fb1926",
+    "baseline": "ui-modernization-v7/live-ui-modernization-v7_live-core-site-site_drainage_model-site_drainage_model",
+    "notes": "Interface modernization V7 recapture with the refreshed chrome; compared side by side with the previously published image for the same content and state, and checked against the caption. Not a claim of complete workflow or numerical validation."
+  },
+  "19_generate_mesh_sources.png": {
+    "reviewedAt": "2026-12-06T15:18:58.237172+00:00",
+    "sha256": "99effbfb05c776010b9d06bfb4e3050d5a988a52c4bb65035dc756d39b4e98c4",
+    "baseline": "ui-modernization-v7/live-ui-modernization-v7_live-workflows-site-site_drainage_model-site_drainage_model",
+    "notes": "Interface modernization V7 recapture with the refreshed chrome; compared side by side with the previously published image for the same content and state, and checked against the caption. Not a claim of complete workflow or numerical validation."
+  },
+  "19_generate_mesh_quality.png": {
+    "reviewedAt": "2026-12-06T15:18:58.237172+00:00",
+    "sha256": "ab3652fbc2ba523ed3ec3136fa0d574e4164bbb83419e7a934c0e08e19970987",
+    "baseline": "ui-modernization-v7/live-ui-modernization-v7_live-workflows-site-site_drainage_model-site_drainage_model",
+    "notes": "Interface modernization V7 recapture with the refreshed chrome; compared side by side with the previously published image for the same content and state, and checked against the caption. Not a claim of complete workflow or numerical validation."
+  },
+  "19_generate_mesh_hydraulics.png": {
+    "reviewedAt": "2026-10-01T18:44:47.183744+00:00",
+    "sha256": "3ce50e2a56cf8d83394d9709e4d73c3a1fb7ebb007c3243880320c46f82d6696",
+    "baseline": "workflows-site",
+    "notes": "Visually checked against the figure caption. Real application capture; controls and labels visible. Not a claim of complete workflow or numerical validation."
+  },
+  "23_profile_overview.png": {
+    "reviewedAt": "2026-10-01T18:44:47.184313+00:00",
+    "sha256": "a8a6b1c1691f85a90b73a1cde469ab4c7ee1102347475a11bbb6edb3990db52b",
+    "baseline": "workflows-site",
+    "notes": "Visually checked against the figure caption. Real application capture; controls and labels visible. Not a claim of complete workflow or numerical validation."
+  },
+  "23_profile_toolbar_layers.png": {
+    "reviewedAt": "2026-10-01T18:44:47.184573+00:00",
+    "sha256": "a8a6b1c1691f85a90b73a1cde469ab4c7ee1102347475a11bbb6edb3990db52b",
+    "baseline": "workflows-site",
+    "notes": "Visually checked against the figure caption. Real application capture; controls and labels visible. Not a claim of complete workflow or numerical validation."
+  },
+  "18_options_dialog.png": {
+    "reviewedAt": "2026-12-06T15:18:55.060321+00:00",
+    "sha256": "06bde875558c170628c5b0177a4227affe375258aa91a6aa775d084382b3d53d",
+    "baseline": "ui-modernization-v7/offscreen-ui-modernization-v7_offscreen-transport-transport_demo-transport_demo",
+    "notes": "Interface modernization V7 recapture with the refreshed chrome; compared side by side with the previously published image for the same content and state, and checked against the caption. Not a claim of complete workflow or numerical validation."
+  },
+  "18_title_notes.png": {
+    "reviewedAt": "2026-12-06T15:18:55.060321+00:00",
+    "sha256": "2951b77b7e74d5175b644377d7d077b86d62f01be790f93ee05bca70eca1eedb",
+    "baseline": "ui-modernization-v7/offscreen-ui-modernization-v7_offscreen-transport-transport_demo-transport_demo",
+    "notes": "Interface modernization V7 recapture with the refreshed chrome; compared side by side with the previously published image for the same content and state, and checked against the caption. Not a claim of complete workflow or numerical validation."
+  },
+  "18_models_processes.png": {
+    "reviewedAt": "2026-12-06T15:18:55.060321+00:00",
+    "sha256": "06bde875558c170628c5b0177a4227affe375258aa91a6aa775d084382b3d53d",
+    "baseline": "ui-modernization-v7/offscreen-ui-modernization-v7_offscreen-transport-transport_demo-transport_demo",
+    "notes": "Interface modernization V7 recapture with the refreshed chrome; compared side by side with the previously published image for the same content and state, and checked against the caption. Not a claim of complete workflow or numerical validation."
+  },
+  "18_dates_times.png": {
+    "reviewedAt": "2026-12-06T15:18:55.060321+00:00",
+    "sha256": "29783e7003fa70c211ae46a8e9eedd5b243b22774e3f8513c42004d0e2a9be98",
+    "baseline": "ui-modernization-v7/offscreen-ui-modernization-v7_offscreen-transport-transport_demo-transport_demo",
+    "notes": "Interface modernization V7 recapture with the refreshed chrome; compared side by side with the previously published image for the same content and state, and checked against the caption. Not a claim of complete workflow or numerical validation."
+  },
+  "18_routing_hydraulics.png": {
+    "reviewedAt": "2026-12-06T15:18:55.060321+00:00",
+    "sha256": "fc510becec7403594cc65a75587bbe6c65e4dac15a8e173d03e0a8288401c9a7",
+    "baseline": "ui-modernization-v7/offscreen-ui-modernization-v7_offscreen-transport-transport_demo-transport_demo",
+    "notes": "Interface modernization V7 recapture with the refreshed chrome; compared side by side with the previously published image for the same content and state, and checked against the caption. Not a claim of complete workflow or numerical validation."
+  },
+  "18_performance.png": {
+    "reviewedAt": "2026-12-06T15:18:55.060321+00:00",
+    "sha256": "d7ac33fc10562d97d191bfaa466bda1c9b0144ddb420e182bd3040c8d4c7fdf5",
+    "baseline": "ui-modernization-v7/offscreen-ui-modernization-v7_offscreen-transport-transport_demo-transport_demo",
+    "notes": "Interface modernization V7 recapture with the refreshed chrome; compared side by side with the previously published image for the same content and state, and checked against the caption. Not a claim of complete workflow or numerical validation."
+  },
+  "18_files_subtab.png": {
+    "reviewedAt": "2026-12-06T15:18:55.060321+00:00",
+    "sha256": "14bc3a998cc4deab1d33f2dfcfa09176d551119ef3f09f4176d8980988195f65",
+    "baseline": "ui-modernization-v7/offscreen-ui-modernization-v7_offscreen-transport-transport_demo-transport_demo",
+    "notes": "Interface modernization V7 recapture with the refreshed chrome; compared side by side with the previously published image for the same content and state, and checked against the caption. Not a claim of complete workflow or numerical validation."
+  },
+  "18_output_subtab.png": {
+    "reviewedAt": "2026-12-06T15:18:55.060321+00:00",
+    "sha256": "e1fd61093f2119f0981595bd28eba7e47a89fb385d5990c46a0240a7f82c64cd",
+    "baseline": "ui-modernization-v7/offscreen-ui-modernization-v7_offscreen-transport-transport_demo-transport_demo",
+    "notes": "Interface modernization V7 recapture with the refreshed chrome; compared side by side with the previously published image for the same content and state, and checked against the caption. Not a claim of complete workflow or numerical validation."
+  },
+  "18_plugins_subtab.png": {
+    "reviewedAt": "2026-12-06T15:18:55.060321+00:00",
+    "sha256": "bb21a892c99e73f4b569a6ef44040995723c1f22099a56baaf36a775d56d6e87",
+    "baseline": "ui-modernization-v7/offscreen-ui-modernization-v7_offscreen-transport-transport_demo-transport_demo",
+    "notes": "Interface modernization V7 recapture with the refreshed chrome; compared side by side with the previously published image for the same content and state, and checked against the caption. Not a claim of complete workflow or numerical validation."
+  },
+  "18_quality_transport.png": {
+    "reviewedAt": "2026-12-06T15:18:55.060321+00:00",
+    "sha256": "6aadb03cb0589fd5df545cf4f36dec28d80556cbfb508e4505ce39812871932e",
+    "baseline": "ui-modernization-v7/offscreen-ui-modernization-v7_offscreen-transport-transport_demo-transport_demo",
+    "notes": "Interface modernization V7 recapture with the refreshed chrome; compared side by side with the previously published image for the same content and state, and checked against the caption. Not a claim of complete workflow or numerical validation."
+  },
+  "15_heat_solar_tab.png": {
+    "reviewedAt": "2026-12-06T15:18:55.060321+00:00",
+    "sha256": "82285f0b207e721951b690592a94ad30d06dc404a60c9d206bd4d6b2cf941301",
+    "baseline": "ui-modernization-v7/offscreen-ui-modernization-v7_offscreen-transport-transport_demo-transport_demo",
+    "notes": "Interface modernization V7 recapture with the refreshed chrome; compared side by side with the previously published image for the same content and state, and checked against the caption. Not a claim of complete workflow or numerical validation."
+  },
+  "15_heat_radiative_tab.png": {
+    "reviewedAt": "2026-12-06T15:18:55.060321+00:00",
+    "sha256": "5a9cb51283f20ef04854ff5ef89534306f7e8dcbd7841a861d023c439e9af99b",
+    "baseline": "ui-modernization-v7/offscreen-ui-modernization-v7_offscreen-transport-transport_demo-transport_demo",
+    "notes": "Interface modernization V7 recapture with the refreshed chrome; compared side by side with the previously published image for the same content and state, and checked against the caption. Not a claim of complete workflow or numerical validation."
+  },
+  "16_pollutant_editor.png": {
+    "reviewedAt": "2026-12-06T15:18:55.060321+00:00",
+    "sha256": "7f198d4b2f1dde267c3cc5eea6cad5a52775785902a2dbd5f3a815d70cde220c",
+    "baseline": "ui-modernization-v7/offscreen-ui-modernization-v7_offscreen-transport-transport_demo-transport_demo",
+    "notes": "Interface modernization V7 recapture with the refreshed chrome; compared side by side with the previously published image for the same content and state, and checked against the caption. Not a claim of complete workflow or numerical validation."
+  },
+  "16_reaction_system_species.png": {
+    "reviewedAt": "2026-12-06T15:18:55.060321+00:00",
+    "sha256": "ca897a409465564154bc2a0f544de44f60a4b967c455fc0eaebbfd7aa08ae15b",
+    "baseline": "ui-modernization-v7/offscreen-ui-modernization-v7_offscreen-transport-transport_demo-transport_demo",
+    "notes": "Interface modernization V7 recapture with the refreshed chrome; compared side by side with the previously published image for the same content and state, and checked against the caption. Not a claim of complete workflow or numerical validation."
+  },
+  "16_reaction_expressions.png": {
+    "reviewedAt": "2026-10-01T18:44:47.189739+00:00",
+    "sha256": "f7ce9ecbbf13057e81749dc983dacf4afab8a74a488cb83f7fefa6e3b9fcfb8a",
+    "baseline": "transport",
+    "notes": "Visually checked against the figure caption. Real application capture; controls and labels visible. Not a claim of complete workflow or numerical validation."
+  },
+  "16_reaction_file_tab.png": {
+    "reviewedAt": "2026-12-06T15:18:55.060321+00:00",
+    "sha256": "34a2f6fd31988a0b830fbc50efb24937070c49c4ec7f82172b4e6769113c3cbe",
+    "baseline": "ui-modernization-v7/offscreen-ui-modernization-v7_offscreen-transport-transport_demo-transport_demo",
+    "notes": "Interface modernization V7 recapture with the refreshed chrome; compared side by side with the previously published image for the same content and state, and checked against the caption. Not a claim of complete workflow or numerical validation."
+  },
+  "16_heat_sources.png": {
+    "reviewedAt": "2026-12-06T15:18:55.060321+00:00",
+    "sha256": "aa1534275b37a19f9d252d4e4789f4d29806657a59859611fedbb3e386974030",
+    "baseline": "ui-modernization-v7/offscreen-ui-modernization-v7_offscreen-transport-transport_demo-transport_demo",
+    "notes": "Interface modernization V7 recapture with the refreshed chrome; compared side by side with the previously published image for the same content and state, and checked against the caption. Not a claim of complete workflow or numerical validation."
+  },
+  "16_heat_radiative.png": {
+    "reviewedAt": "2026-12-06T15:18:55.060321+00:00",
+    "sha256": "5a9cb51283f20ef04854ff5ef89534306f7e8dcbd7841a861d023c439e9af99b",
+    "baseline": "ui-modernization-v7/offscreen-ui-modernization-v7_offscreen-transport-transport_demo-transport_demo",
+    "notes": "Interface modernization V7 recapture with the refreshed chrome; compared side by side with the previously published image for the same content and state, and checked against the caption. Not a claim of complete workflow or numerical validation."
+  },
+  "16_heat_solar.png": {
+    "reviewedAt": "2026-12-06T15:18:55.060321+00:00",
+    "sha256": "82285f0b207e721951b690592a94ad30d06dc404a60c9d206bd4d6b2cf941301",
+    "baseline": "ui-modernization-v7/offscreen-ui-modernization-v7_offscreen-transport-transport_demo-transport_demo",
+    "notes": "Interface modernization V7 recapture with the refreshed chrome; compared side by side with the previously published image for the same content and state, and checked against the caption. Not a claim of complete workflow or numerical validation."
+  },
+  "16_water_age_sources.png": {
+    "reviewedAt": "2026-12-06T15:18:55.060321+00:00",
+    "sha256": "6ac636fcb78ef03959ac918b24e092c5a586db5acd50955899de675deb07dd3b",
+    "baseline": "ui-modernization-v7/offscreen-ui-modernization-v7_offscreen-transport-transport_demo-transport_demo",
+    "notes": "Interface modernization V7 recapture with the refreshed chrome; compared side by side with the previously published image for the same content and state, and checked against the caption. Not a claim of complete workflow or numerical validation."
+  },
+  "15_humidity_tab.png": {
+    "reviewedAt": "2026-12-06T15:18:55.326539+00:00",
+    "sha256": "510877864f78fc398ab8e6e5a2d3f585161a863f8c6b85f2ace7f0c716725b5c",
+    "baseline": "ui-modernization-v7/live-ui-modernization-v7_live-transport-transport_demo-transport_demo",
+    "notes": "Interface modernization V7 recapture with the refreshed chrome; compared side by side with the previously published image for the same content and state, and checked against the caption. Not a claim of complete workflow or numerical validation."
+  },
+  "t07_pollutant_editor.png": {
+    "reviewedAt": "2026-12-06T15:18:55.060321+00:00",
+    "sha256": "7f198d4b2f1dde267c3cc5eea6cad5a52775785902a2dbd5f3a815d70cde220c",
+    "baseline": "ui-modernization-v7/offscreen-ui-modernization-v7_offscreen-transport-transport_demo-transport_demo",
+    "notes": "Interface modernization V7 recapture with the refreshed chrome; compared side by side with the previously published image for the same content and state, and checked against the caption. Not a claim of complete workflow or numerical validation."
+  },
+  "t07_reaction_editor_expressions.png": {
+    "reviewedAt": "2026-10-01T18:44:47.191611+00:00",
+    "sha256": "f7ce9ecbbf13057e81749dc983dacf4afab8a74a488cb83f7fefa6e3b9fcfb8a",
+    "baseline": "transport",
+    "notes": "Visually checked against the figure caption. Real application capture; controls and labels visible. Not a claim of complete workflow or numerical validation."
+  },
+  "t07_heat_config_solar.png": {
+    "reviewedAt": "2026-12-06T15:18:55.060321+00:00",
+    "sha256": "82285f0b207e721951b690592a94ad30d06dc404a60c9d206bd4d6b2cf941301",
+    "baseline": "ui-modernization-v7/offscreen-ui-modernization-v7_offscreen-transport-transport_demo-transport_demo",
+    "notes": "Interface modernization V7 recapture with the refreshed chrome; compared side by side with the previously published image for the same content and state, and checked against the caption. Not a claim of complete workflow or numerical validation."
+  },
+  "t07_sim_options_quality.png": {
+    "reviewedAt": "2026-12-06T15:18:55.060321+00:00",
+    "sha256": "6aadb03cb0589fd5df545cf4f36dec28d80556cbfb508e4505ce39812871932e",
+    "baseline": "ui-modernization-v7/offscreen-ui-modernization-v7_offscreen-transport-transport_demo-transport_demo",
+    "notes": "Interface modernization V7 recapture with the refreshed chrome; compared side by side with the previously published image for the same content and state, and checked against the caption. Not a claim of complete workflow or numerical validation."
+  },
+  "14_street_editor.png": {
+    "reviewedAt": "2026-12-06T15:18:47.383144+00:00",
+    "sha256": "3314db3db37b12506713ab5d1c2eae3fd3cc9c66c87c2247d8cc5f4070111658",
+    "baseline": "ui-modernization-v7/live-ui-modernization-v7_live-street-street_inlet_junction-street_inlet_junction",
+    "notes": "Interface modernization V7 recapture with the refreshed chrome; compared side by side with the previously published image for the same content and state, and checked against the caption. Not a claim of complete workflow or numerical validation."
+  },
+  "14_inlet_editor.png": {
+    "reviewedAt": "2026-12-06T15:18:47.383144+00:00",
+    "sha256": "083e8fd6b7c796066fe499f1cbabc056d1db58bf0e53c54981b30c419072bfdf",
+    "baseline": "ui-modernization-v7/live-ui-modernization-v7_live-street-street_inlet_junction-street_inlet_junction",
+    "notes": "Interface modernization V7 recapture with the refreshed chrome; compared side by side with the previously published image for the same content and state, and checked against the caption. Not a claim of complete workflow or numerical validation."
+  },
+  "14_inlet_usage_page.png": {
+    "reviewedAt": "2026-10-01T18:44:47.193099+00:00",
+    "sha256": "5a9d8239b5b785b1864d7da1320f10115700ba0b35a93dbe947abb3313e8746c",
+    "baseline": "street",
+    "notes": "Visually checked against the figure caption. Real application capture; controls and labels visible. Not a claim of complete workflow or numerical validation."
+  },
+  "t02_street_editor.png": {
+    "reviewedAt": "2026-12-06T15:18:47.383144+00:00",
+    "sha256": "3314db3db37b12506713ab5d1c2eae3fd3cc9c66c87c2247d8cc5f4070111658",
+    "baseline": "ui-modernization-v7/live-ui-modernization-v7_live-street-street_inlet_junction-street_inlet_junction",
+    "notes": "Interface modernization V7 recapture with the refreshed chrome; compared side by side with the previously published image for the same content and state, and checked against the caption. Not a claim of complete workflow or numerical validation."
+  },
+  "t02_link_inlet_editor.png": {
+    "reviewedAt": "2026-10-01T18:44:47.193596+00:00",
+    "sha256": "5a9d8239b5b785b1864d7da1320f10115700ba0b35a93dbe947abb3313e8746c",
+    "baseline": "street",
+    "notes": "Visually checked against the figure caption. Real application capture; controls and labels visible. Not a claim of complete workflow or numerical validation."
+  },
+  "t02_inlet_junction_properties.png": {
+    "reviewedAt": "2026-12-06T15:18:47.383144+00:00",
+    "sha256": "9a2441608feae7418633065565040ff6bcfb243d73fda50c30b15b2150309c7d",
+    "baseline": "ui-modernization-v7/live-ui-modernization-v7_live-street-street_inlet_junction-street_inlet_junction",
+    "notes": "Interface modernization V7 recapture with the refreshed chrome; compared side by side with the previously published image for the same content and state, and checked against the caption. Not a claim of complete workflow or numerical validation."
+  },
+  "t02_inlet_editor_combo.png": {
+    "reviewedAt": "2026-12-06T15:18:47.383144+00:00",
+    "sha256": "e6c9ec5b6b3207f85a72c5e65a05dd43c3a71644fab0b86d3d8cfc4a564ca651",
+    "baseline": "ui-modernization-v7/live-ui-modernization-v7_live-street-street_inlet_junction-street_inlet_junction",
+    "notes": "Interface modernization V7 recapture with the refreshed chrome; compared side by side with the previously published image for the same content and state, and checked against the caption. Not a claim of complete workflow or numerical validation."
+  },
+  "t01_open_model.png": {
+    "reviewedAt": "2026-12-06T15:18:31.758755+00:00",
+    "sha256": "df523da670bbf09c2ac0613e525bb5982b4c489fb576bde242806ddf677f7358",
+    "baseline": "ui-modernization-v7/live-site-final-site_drainage_model-as-shipped",
+    "notes": "Interface modernization V7 recapture with the refreshed chrome; compared side by side with the previously published image for the same content and state, and checked against the caption. Not a claim of complete workflow or numerical validation."
+  },
+  "t01_object_browser.png": {
+    "reviewedAt": "2026-12-06T15:18:31.758755+00:00",
+    "sha256": "eac8c8c9977e8e61197abbf5ff045721bf9dc38cf23599837654506a57bb9e1a",
+    "baseline": "ui-modernization-v7/live-site-final-site_drainage_model-as-shipped",
+    "notes": "Interface modernization V7 recapture with the refreshed chrome; compared side by side with the previously published image for the same content and state, and checked against the caption. Not a claim of complete workflow or numerical validation."
+  },
+  "23_profile_sources_tab.png": {
+    "reviewedAt": "2026-10-01T19:00:03.955282+00:00",
+    "sha256": "cb9c01a0002a884e37318073475e8667ede813b9a38c86e2d93a0323e990ed5c",
+    "baseline": "profile-final",
+    "notes": "Inspected full-size native capture against its caption; controls and expected model state visible. Process success is not numerical validation."
+  },
+  "19_mesh_style_panel.png": {
+    "reviewedAt": "2026-10-01T19:00:03.955917+00:00",
+    "sha256": "2d82e3b6372053115cf11d844a1bacbea10168b8fbd5c57aa99c74808f771d64",
+    "baseline": "twod-final",
+    "notes": "Inspected full-size native capture against its caption; controls and expected model state visible. Process success is not numerical validation."
+  },
+  "19_mesh2d_ribbon.png": {
+    "reviewedAt": "2026-12-06T15:18:58.384042+00:00",
+    "sha256": "5c1aa7d8c21a67c8beceda705056c573915b69b8899f95037a8957feaaddd1e9",
+    "baseline": "ui-modernization-v7/live-ui-modernization-v7_live-twod-final-2d_complete_example-2d_complete_example",
+    "notes": "Interface modernization V7 recapture with the refreshed chrome; compared side by side with the previously published image for the same content and state, and checked against the caption. Not a claim of complete workflow or numerical validation."
+  },
+  "t02_inlet_editor_curb.png": {
+    "reviewedAt": "2026-12-06T15:19:01.890552+00:00",
+    "sha256": "ea67d4e5705d3d940c2be641565062be6918fbc7f0f99f601e6b21d5a109ea65",
+    "baseline": "ui-modernization-v7/live-ui-modernization-v7_live-street-final-street_inlet_junction-street_inlet_junction",
+    "notes": "Interface modernization V7 recapture with the refreshed chrome; compared side by side with the previously published image for the same content and state, and checked against the caption. Not a claim of complete workflow or numerical validation."
+  },
+  "t02_open_model.png": {
+    "reviewedAt": "2026-10-01T19:00:03.957409+00:00",
+    "sha256": "44311afd5f7cdce69596ea9624948412fe18af597ac2258b794600d7947a7896",
+    "baseline": "street-map-final",
+    "notes": "Inspected full-size native capture against its caption; controls and expected model state visible. Process success is not numerical validation."
+  },
+  "18_fv_groups.png": {
+    "reviewedAt": "2026-12-06T15:18:56.804542+00:00",
+    "sha256": "0ea7d2ec82d50b26d3b8855e98b387582a1ad9448259e77dc35053725e819062",
+    "baseline": "ui-modernization-v7/offscreen-ui-modernization-v7_offscreen-fv-final-1d_fv-1d_fv",
+    "notes": "Interface modernization V7 recapture with the refreshed chrome; compared side by side with the previously published image for the same content and state, and checked against the caption. Not a claim of complete workflow or numerical validation."
+  },
+  "09_selection_overview.png": {
+    "reviewedAt": "2026-12-06T15:18:39.322144+00:00",
+    "sha256": "af44d2ec17b86123ae06685b5dd093c51759c91e446335332058817aee3fcc2a",
+    "baseline": "ui-modernization-v7/live-selection-final-site_drainage_model-as-shipped",
+    "notes": "Interface modernization V7 recapture with the refreshed chrome; compared side by side with the previously published image for the same content and state, and checked against the caption. Not a claim of complete workflow or numerical validation."
+  },
+  "09_select_upstream.png": {
+    "reviewedAt": "2026-12-06T15:18:38.828305+00:00",
+    "sha256": "ce4c2cc05cf069a72125dd43a542c744de771a9c5f8a472792489aa9fee5b42c",
+    "baseline": "ui-modernization-v7/live-selection-final-site_drainage_model",
+    "notes": "Interface modernization V7 recapture with the refreshed chrome; compared side by side with the previously published image for the same content and state, and checked against the caption. Not a claim of complete workflow or numerical validation."
+  },
+  "22_statistics_panel.png": {
+    "reviewedAt": "2026-10-01T19:10:22.112551+00:00",
+    "sha256": "1e6b73e286b949babe386358a91902c04792f32153cec4c41e329944c91a653b",
+    "baseline": "plots-final",
+    "notes": "Inspected full-size native capture against its caption; controls and expected model state visible. Process success is not numerical validation."
+  },
+  "20_report_viewer.png": {
+    "reviewedAt": "2026-12-06T15:18:58.791097+00:00",
+    "sha256": "1a6ab3d43796b05e22978708e9753b74273cfe86232d3ae3b050235022cbfa65",
+    "baseline": "ui-modernization-v7/live-ui-modernization-v7_live-report-rain-final-site_drainage_model-site_drainage_model",
+    "notes": "Interface modernization V7 recapture with the refreshed chrome; compared side by side with the previously published image for the same content and state, and checked against the caption. Not a claim of complete workflow or numerical validation."
+  },
+  "25_rainfall_visualization.png": {
+    "reviewedAt": "2026-10-01T19:10:22.113630+00:00",
+    "sha256": "dcd5db723a950704df4c2c9ce244de4ee81593fc36d3f6a7164104d3affb31f4",
+    "baseline": "report-rain-final",
+    "notes": "Inspected full-size native capture against its caption; controls and expected model state visible. Process success is not numerical validation."
+  },
+  "22_plot_variables_picker.png": {
+    "reviewedAt": "2026-12-06T15:18:59.166181+00:00",
+    "sha256": "70352dc974d49c1a6a205f099d7ee278edb03108f044677576bedacc0637f2b2",
+    "baseline": "ui-modernization-v7/live-ui-modernization-v7_live-comparison-final-site_drainage_model-site_drainage_model",
+    "notes": "Interface modernization V7 recapture with the refreshed chrome; compared side by side with the previously published image for the same content and state, and checked against the caption. Not a claim of complete workflow or numerical validation."
+  },
+  "22_chart_modes_toolbar.png": {
+    "reviewedAt": "2026-10-01T19:10:22.114257+00:00",
+    "sha256": "08a1f77839729d223ea6ebe3b51b7d51dee60e3dc1b90955c780c0b44221f56e",
+    "baseline": "comparison-final",
+    "notes": "Inspected full-size native capture against its caption; controls and expected model state visible. Process success is not numerical validation."
+  },
+  "t01_crs_dialog.png": {
+    "reviewedAt": "2026-12-06T15:19:01.504542+00:00",
+    "sha256": "a85275b737f1feb72b34bf3d6a35f3bf96578583ce0a80b913e56fa67e43cbbd",
+    "baseline": "ui-modernization-v7/live-ui-modernization-v7_live-round2-site-accepted-site_drainage_model-site_drainage_model",
+    "notes": "Interface modernization V7 recapture with the refreshed chrome; compared side by side with the previously published image for the same content and state, and checked against the caption. Not a claim of complete workflow or numerical validation."
+  },
+  "t01_basemap.png": {
+    "reviewedAt": "2026-12-06T15:19:01.504542+00:00",
+    "sha256": "b5b2aed23a1e8b0a97c0fb14be4473891ae662555afd32b04d951c0ec56028a3",
+    "baseline": "ui-modernization-v7/live-ui-modernization-v7_live-round2-site-accepted-site_drainage_model-site_drainage_model",
+    "notes": "Interface modernization V7 recapture with the refreshed chrome; compared side by side with the previously published image for the same content and state, and checked against the caption. Not a claim of complete workflow or numerical validation."
+  },
+  "t01_attribute_table.png": {
+    "reviewedAt": "2026-12-06T15:19:01.504542+00:00",
+    "sha256": "898917e275f259011303c45731e1290e7c43bb162faee00b4f514d40f146d6d3",
+    "baseline": "ui-modernization-v7/live-ui-modernization-v7_live-round2-site-accepted-site_drainage_model-site_drainage_model",
+    "notes": "Interface modernization V7 recapture with the refreshed chrome; compared side by side with the previously published image for the same content and state, and checked against the caption. Not a claim of complete workflow or numerical validation."
+  },
+  "t01_coverages.png": {
+    "reviewedAt": "2026-12-06T15:19:01.504542+00:00",
+    "sha256": "494b7fe39db755d3285cd0981ea5d9689e9d76bef6b4569bdd4482a3dbb4dedc",
+    "baseline": "ui-modernization-v7/live-ui-modernization-v7_live-round2-site-accepted-site_drainage_model-site_drainage_model",
+    "notes": "Interface modernization V7 recapture with the refreshed chrome; compared side by side with the previously published image for the same content and state, and checked against the caption. Not a claim of complete workflow or numerical validation."
+  },
+  "t01_run_status.png": {
+    "reviewedAt": "2026-10-01T19:52:00.606334+00:00",
+    "sha256": "15abca4a39324c1462176826135fc5babc559ac4eec7fea936e21c0aa9260fa9",
+    "baseline": "round2-site-accepted",
+    "notes": "Actual sim.run job completed with Success, 100 percent progress, and reference continuity errors. Displayed job dates are shifted to local time; tutorial records that limitation. Actual Qt application widgets rendered using the offscreen platform; no native map-rendering claim."
+  },
+  "t01_report_viewer.png": {
+    "reviewedAt": "2026-12-06T15:19:01.504542+00:00",
+    "sha256": "56714d33f4d5d8cf1d53cb4945a892a3631e486253d875d20549d9fe40892647",
+    "baseline": "ui-modernization-v7/live-ui-modernization-v7_live-round2-site-accepted-site_drainage_model-site_drainage_model",
+    "notes": "Interface modernization V7 recapture with the refreshed chrome; compared side by side with the previously published image for the same content and state, and checked against the caption. Not a claim of complete workflow or numerical validation."
+  },
+  "t01_statistics_dashboard.png": {
+    "reviewedAt": "2026-12-06T15:19:01.504542+00:00",
+    "sha256": "710f6de66ead56c7f16295051ad8655ea0244801948b3281a71c370354c6355f",
+    "baseline": "ui-modernization-v7/live-ui-modernization-v7_live-round2-site-accepted-site_drainage_model-site_drainage_model",
+    "notes": "Interface modernization V7 recapture with the refreshed chrome; compared side by side with the previously published image for the same content and state, and checked against the caption. Not a claim of complete workflow or numerical validation."
+  },
+  "t01_results_style.png": {
+    "reviewedAt": "2026-12-06T15:19:01.504542+00:00",
+    "sha256": "a5f810aa786e0fcd93569ba82e37254cb58248e21fd23e7e9d1d21f4751c2232",
+    "baseline": "ui-modernization-v7/live-ui-modernization-v7_live-round2-site-accepted-site_drainage_model-site_drainage_model",
+    "notes": "Interface modernization V7 recapture with the refreshed chrome; compared side by side with the previously published image for the same content and state, and checked against the caption. Not a claim of complete workflow or numerical validation."
+  },
+  "t01_plot_variables.png": {
+    "reviewedAt": "2026-12-06T15:19:01.504542+00:00",
+    "sha256": "19de95a295532ea17e81e444bd34fc39b822a5263603f58d72e8d9a896776480",
+    "baseline": "ui-modernization-v7/live-ui-modernization-v7_live-round2-site-accepted-site_drainage_model-site_drainage_model",
+    "notes": "Interface modernization V7 recapture with the refreshed chrome; compared side by side with the previously published image for the same content and state, and checked against the caption. Not a claim of complete workflow or numerical validation."
+  },
+  "t01_tabular_results.png": {
+    "reviewedAt": "2026-12-06T15:19:01.504542+00:00",
+    "sha256": "bdd1aaa5c3e5d70ae07abcd00df8070317116176675f1e8cd276332d52ed18e3",
+    "baseline": "ui-modernization-v7/live-ui-modernization-v7_live-round2-site-accepted-site_drainage_model-site_drainage_model",
+    "notes": "Interface modernization V7 recapture with the refreshed chrome; compared side by side with the previously published image for the same content and state, and checked against the caption. Not a claim of complete workflow or numerical validation."
+  },
+  "t01_rainfall_visualization.png": {
+    "reviewedAt": "2026-10-01T19:52:00.606334+00:00",
+    "sha256": "dcd5db723a950704df4c2c9ce244de4ee81593fc36d3f6a7164104d3affb31f4",
+    "baseline": "round2-site",
+    "notes": "Native rainfall plot shows the storm, 239 points, 2.834 in total and 4.672 in/hr peak. Last date tick is clipped by the application; complete last time is visible in the summary table. Headless variant rejected because its chart was blank."
+  },
+  "t01_comparison_plot.png": {
+    "reviewedAt": "2026-10-01T19:52:00.606334+00:00",
+    "sha256": "2f4ec67ff583f19386216e99d7ee51eb18acd01cfcea45d23e03d0a4daa9d898",
+    "baseline": "round2-site",
+    "notes": "Native comparison contains only J11 Depth and C11 Flow, with correct units, legends, series controls and statistics. Last x-axis tick clips at the right edge, but the complete time range is visible below the plots. This does not validate pollutant labeling."
+  },
+  "t02_section_view_street.png": {
+    "reviewedAt": "2026-12-06T15:19:02.354547+00:00",
+    "sha256": "2bdecb941b7fafec3d61b0519aa8492db0a5e899e7ae9be857232dd713709a57",
+    "baseline": "ui-modernization-v7/live-ui-modernization-v7_live-round2-street-accepted-street_inlet_junction-street_inlet_junction",
+    "notes": "Interface modernization V7 recapture with the refreshed chrome; compared side by side with the previously published image for the same content and state, and checked against the caption. Not a claim of complete workflow or numerical validation."
+  },
+  "t02_report_street_tables.png": {
+    "reviewedAt": "2026-12-06T15:19:02.354547+00:00",
+    "sha256": "30eeb9eb560982da15675ecbd61eb861224a26bbbef5b64bdc45b2e4daa896e9",
+    "baseline": "ui-modernization-v7/live-ui-modernization-v7_live-round2-street-accepted-street_inlet_junction-street_inlet_junction",
+    "notes": "Interface modernization V7 recapture with the refreshed chrome; compared side by side with the previously published image for the same content and state, and checked against the caption. Not a claim of complete workflow or numerical validation."
+  },
+  "t02_capture_bypass_plot.png": {
+    "reviewedAt": "2026-10-01T19:52:00.606334+00:00",
+    "sha256": "cfeec1216f3acfa81e6a12c8349a1dedf59e1dbe701359f9d9b37d508567230a",
+    "baseline": "round2-street-headless",
+    "notes": "Three named street flow series with statistics. Dominant ST_A masks small ST_B/ST_C values at this scale; caption and instructions explain hiding ST_A to inspect bypass. Last x-axis tick clips at the right edge; full range is visible below. Actual Qt application widgets rendered using the offscreen platform; no native map-rendering claim."
+  },
+  "13_snowpack_editor.png": {
+    "reviewedAt": "2026-12-06T16:46:46.723924+00:00",
+    "sha256": "7b8dd3504901dc12c995012ac687ced33747ae466a3bda3bfd34803618f31488",
+    "baseline": "snowpack-editor-tabs-2026-12-06",
+    "notes": "Snow Packs editor on its Snowmelt tab (melt grid: one row per value, one column per surface) after the move to tabs; compared with the previous figure and checked against the caption. Not a claim of complete workflow or numerical validation."
+  },
+  "13_unit_hydrograph_editor.png": {
+    "reviewedAt": "2026-12-06T15:18:45.230356+00:00",
+    "sha256": "e0bdee6064ee0275d3f6048c36eac8095c9d4c009be80162b8d95b91551cda4a",
+    "baseline": "ui-modernization-v7/live-round3-hydrology-hydrology_editor_example",
+    "notes": "Interface modernization V7 recapture with the refreshed chrome; compared side by side with the previously published image for the same content and state, and checked against the caption. Not a claim of complete workflow or numerical validation."
+  },
+  "13_rdii_decay_tab.png": {
+    "reviewedAt": "2026-12-06T15:18:45.230356+00:00",
+    "sha256": "aabc102f0dfd854d6e12c0342d14d935ceb3909158a95354731140532901f8a0",
+    "baseline": "ui-modernization-v7/live-round3-hydrology-hydrology_editor_example",
+    "notes": "Interface modernization V7 recapture with the refreshed chrome; compared side by side with the previously published image for the same content and state, and checked against the caption. Not a claim of complete workflow or numerical validation."
+  },
+  "13_groundwater_exchange.png": {
+    "reviewedAt": "2026-12-06T15:18:44.179491+00:00",
+    "sha256": "ce0cf5cadaaaa88ff82a26b61599c68ade907abe1c9ee975df5e965bca4d55b5",
+    "baseline": "ui-modernization-v7/live-ui-modernization-v7_live-round3-hydrology-hydrology_editor_example-hydrology_editor_example",
+    "notes": "Interface modernization V7 recapture with the refreshed chrome; compared side by side with the previously published image for the same content and state, and checked against the caption. Not a claim of complete workflow or numerical validation."
+  },
+  "13_subcatch_lid_usage_page.png": {
+    "reviewedAt": "2026-10-01T21:15:05.071906+00:00",
+    "sha256": "d751e2ff048be519f58f156f54162201dd75bfc118c1e881b301272140fe84b7",
+    "baseline": "round3-hydrology",
+    "notes": "Native capture inspected at full size against caption and populated fixture. Loaded values visible. Does not establish every edit/save workflow."
+  },
+  "13_lid_control_editor.png": {
+    "reviewedAt": "2026-10-01T21:15:05.072217+00:00",
+    "sha256": "849f897dca1d73f588a1cc53e50723dd637eb383ac762de833834134dcc93f3a",
+    "baseline": "round3-hydrology-wide",
+    "notes": "Native wide capture reviewed at full size. Imported BC1 displays zeros/defaults; read-back warning and diagram labels visible. Does not verify imported LID parameters or editing persistence."
+  },
+  "13_aquifer_editor.png": {
+    "reviewedAt": "2026-12-06T15:18:43.586116+00:00",
+    "sha256": "4561c8c35e447e76c1a04d138d048e06e3ede2c68d7bea040b3f12256acc2227",
+    "baseline": "ui-modernization-v7/live-ui-modernization-v7_live-round3-hydrology-wide-hydrology_editor_example-hydrology_editor_example",
+    "notes": "Interface modernization V7 recapture with the refreshed chrome; compared side by side with the previously published image for the same content and state, and checked against the caption. Not a claim of complete workflow or numerical validation."
+  },
+  "13_initial_loadings.png": {
+    "reviewedAt": "2026-12-06T15:18:44.389374+00:00",
+    "sha256": "17c5f719d5aa5cc3a64c5c500469b199b7b2b3765dd476cfe59f27370450d84d",
+    "baseline": "ui-modernization-v7/live-ui-modernization-v7_live-round3-loadings-hydrology_editor_example-hydrology_editor_example",
+    "notes": "Interface modernization V7 recapture with the refreshed chrome; compared side by side with the previously published image for the same content and state, and checked against the caption. Not a claim of complete workflow or numerical validation."
+  },
+  "16_initial_quality.png": {
+    "reviewedAt": "2026-12-06T15:18:55.942509+00:00",
+    "sha256": "3427f4446d750ee04b17819ca65f62678762575fd854e561e4cfe7b32ff6c3e5",
+    "baseline": "ui-modernization-v7/live-ui-modernization-v7_live-round4-node-editors-node_editor_example-node_editor_example",
+    "notes": "Interface modernization V7 recapture with the refreshed chrome; compared side by side with the previously published image for the same content and state, and checked against the caption. Not a claim of complete workflow or numerical validation."
+  },
+  "14_node_dwf_page.png": {
+    "reviewedAt": "2026-10-02T00:35:17.014392+00:00",
+    "sha256": "836fbc9a01a12bbd368aa5f5819d205eac6586d15288efa697559e95fa406623",
+    "baseline": "round4-node-editors",
+    "notes": "Reviewed native capture of loaded editor state. Synthetic example has unresolved 22.434% quality continuity error; no treatment, initial-quality or persistence validation claim."
+  },
+  "14_node_rdii_page.png": {
+    "reviewedAt": "2026-10-02T00:35:17.014761+00:00",
+    "sha256": "a5a10d7a60830a6f378e0e662daebf38027d2244c927b5356f27a036ea26991d",
+    "baseline": "round4-node-editors",
+    "notes": "Reviewed native capture of loaded editor state. Synthetic example has unresolved 22.434% quality continuity error; no treatment, initial-quality or persistence validation claim."
+  },
+  "14_treatment_page.png": {
+    "reviewedAt": "2026-10-02T00:35:17.015037+00:00",
+    "sha256": "6175d4efb1f0a267f2b3b62f30c66449ca0645f5553aa12d6ef513a862828cdc",
+    "baseline": "round4-node-editors",
+    "notes": "Reviewed native capture of loaded editor state. Synthetic example has unresolved 22.434% quality continuity error; no treatment, initial-quality or persistence validation claim. Intentional reuse of the same editor in hydraulics and quality chapters; no validation banner is asserted."
+  },
+  "16_treatment_editor.png": {
+    "reviewedAt": "2026-12-06T15:18:55.942509+00:00",
+    "sha256": "1873f7f2b02b19299109873cf5a1a4a01fd6d07a335b350b928acc6f08becb34",
+    "baseline": "ui-modernization-v7/live-ui-modernization-v7_live-round4-node-editors-node_editor_example-node_editor_example",
+    "notes": "Interface modernization V7 recapture with the refreshed chrome; compared side by side with the previously published image for the same content and state, and checked against the caption. Not a claim of complete workflow or numerical validation."
+  },
+  "11_dynamics_columns.png": {
+    "reviewedAt": "2026-12-06T15:18:42.950145+00:00",
+    "sha256": "dbb00ae2785d954faa907a181f4b1fe6fdb8036392aad193579a03f2645d5579",
+    "baseline": "ui-modernization-v7/live-ui-modernization-v7_live-round4-reopened-site-site_drainage_model-site_drainage_model",
+    "notes": "Interface modernization V7 recapture with the refreshed chrome; compared side by side with the previously published image for the same content and state, and checked against the caption. Not a claim of complete workflow or numerical validation."
+  },
+  "11_query_and_selection.png": {
+    "reviewedAt": "2026-12-06T15:18:43.191515+00:00",
+    "sha256": "2b6db6aa8573659fcac578c4cc0249c5f8495218a78104bab5a63bb6a928a08d",
+    "baseline": "ui-modernization-v7/live-ui-modernization-v7_live-round5-query-syntax-site_drainage_model-site_drainage_model",
+    "notes": "Interface modernization V7 recapture with the refreshed chrome; compared side by side with the previously published image for the same content and state, and checked against the caption. Not a claim of complete workflow or numerical validation."
+  },
+  "11_query_error.png": {
+    "reviewedAt": "2026-12-06T15:18:43.191515+00:00",
+    "sha256": "7473e33ff372e8732f38e184b4b224d54257a99e4e2b6cdbb1e484ca2f16c2cb",
+    "baseline": "ui-modernization-v7/live-ui-modernization-v7_live-round5-query-syntax-site_drainage_model-site_drainage_model",
+    "notes": "Interface modernization V7 recapture with the refreshed chrome; compared side by side with the previously published image for the same content and state, and checked against the caption. Not a claim of complete workflow or numerical validation."
+  },
+  "17_pattern_editor.png": {
+    "reviewedAt": "2026-12-06T15:18:56.384616+00:00",
+    "sha256": "7f761f892abec832baab41c587d586892cfb5bc6a85d7d79410fd0ce2105f904",
+    "baseline": "ui-modernization-v7/live-round5-data-editors-data_objects_example",
+    "notes": "Interface modernization V7 recapture with the refreshed chrome; compared side by side with the previously published image for the same content and state, and checked against the caption. Not a claim of complete workflow or numerical validation."
+  },
+  "17_curve_editor.png": {
+    "reviewedAt": "2026-12-06T15:18:56.384616+00:00",
+    "sha256": "2f8fad52a8689ccdc837a147acc91188372da6f998709ed0967e3dc141c60fdd",
+    "baseline": "ui-modernization-v7/live-round5-data-editors-data_objects_example",
+    "notes": "Interface modernization V7 recapture with the refreshed chrome; compared side by side with the previously published image for the same content and state, and checked against the caption. Not a claim of complete workflow or numerical validation."
+  },
+  "03_user_flags_dialog.png": {
+    "reviewedAt": "2026-10-02T00:55:28.265519+00:00",
+    "sha256": "2bf9b9dde60962ad4787651f0b4429aa82e08a8072acf2f88355f0d4a9c1a724",
+    "baseline": "round5-flags-final",
+    "notes": "Native schema and typed values match portable fixture. J1 boolean/integer, C_MAIN real/string. Empty cells mean unset. No new edit or save/reopen validation claim."
+  },
+  "03_user_flag_values.png": {
+    "reviewedAt": "2026-10-02T00:55:28.265776+00:00",
+    "sha256": "be07d460a5f05325cd28cbac923cafd0101c4317e6c5746609a0f69b57edb7e0",
+    "baseline": "round5-flags-final",
+    "notes": "Native schema and typed values match portable fixture. J1 boolean/integer, C_MAIN real/string. Empty cells mean unset. No new edit or save/reopen validation claim."
+  },
+  "03_user_flag_link_values.png": {
+    "reviewedAt": "2026-10-02T00:55:28.266019+00:00",
+    "sha256": "1d3a87473934b4b95c2af83016b4508fcd40cd9f8c153f7d3b9fd987bf3b8685",
+    "baseline": "round5-flags-final",
+    "notes": "Native schema and typed values match portable fixture. J1 boolean/integer, C_MAIN real/string. Empty cells mean unset. No new edit or save/reopen validation claim."
+  },
+  "01_about_dialog.png": {
+    "reviewedAt": "2026-12-06T15:18:30.544831+00:00",
+    "sha256": "a12761657bbf71a6c17e66eb740b8a98a8f58237f34f391f42b9c3eb36d33cc0",
+    "baseline": "ui-modernization-v7/live-ui-modernization-v7_live-round5-orientation-final-site_drainage_model-site_drainage_model",
+    "notes": "Interface modernization V7 recapture with the refreshed chrome; compared side by side with the previously published image for the same content and state, and checked against the caption. Not a claim of complete workflow or numerical validation."
+  },
+  "a06_about_dialog.png": {
+    "reviewedAt": "2026-12-06T15:18:30.544831+00:00",
+    "sha256": "a12761657bbf71a6c17e66eb740b8a98a8f58237f34f391f42b9c3eb36d33cc0",
+    "baseline": "ui-modernization-v7/live-ui-modernization-v7_live-round5-orientation-final-site_drainage_model-site_drainage_model",
+    "notes": "Interface modernization V7 recapture with the refreshed chrome; compared side by side with the previously published image for the same content and state, and checked against the caption. Not a claim of complete workflow or numerical validation."
+  },
+  "a01_shortcut_editor.png": {
+    "reviewedAt": "2026-12-06T15:18:59.579668+00:00",
+    "sha256": "daeb8b7d5fa854614ec9745ca2173f1441a66d0656398310402e38e9119bb48b",
+    "baseline": "ui-modernization-v7/live-round5-orientation-final-site_drainage_model",
+    "notes": "Interface modernization V7 recapture with the refreshed chrome; compared side by side with the previously published image for the same content and state, and checked against the caption. Not a claim of complete workflow or numerical validation."
+  },
+  "a01_command_palette.png": {
+    "reviewedAt": "2026-12-06T15:18:30.544831+00:00",
+    "sha256": "3b79f55b2dfccdfbb74e0299443bd8a95133d65f42c7362b45e01fd521d04879",
+    "baseline": "ui-modernization-v7/live-ui-modernization-v7_live-round5-orientation-final-site_drainage_model-site_drainage_model",
+    "notes": "Interface modernization V7 recapture with the refreshed chrome; compared side by side with the previously published image for the same content and state, and checked against the caption. Not a claim of complete workflow or numerical validation."
+  },
+  "t06_cell_closure_options.png": {
+    "reviewedAt": "2026-12-06T15:19:04.074148+00:00",
+    "sha256": "eb43b82196f92d2c1892da9586f956d0713be2fddc5830e3b731f23f2a79ae5a",
+    "baseline": "ui-modernization-v7/live-ui-modernization-v7_live-documentation_2026-10-02_round7_slope-captures-vfr_slope-vfr_slope",
+    "notes": "Interface modernization V7 recapture with the refreshed chrome; compared side by side with the previously published image for the same content and state, and checked against the caption. Not a claim of complete workflow or numerical validation."
+  },
+  "t06_mesh_style_terrain.png": {
+    "reviewedAt": "2026-10-02T06:47:42.554583+00:00",
+    "sha256": "92c5ddc700d88136e83fde2f1bf3837eead872ede5c3ff1c403679029128a895",
+    "baseline": "documentation_2026-10-02_round7/slope-captures",
+    "notes": "Inspected native screenshot against caption at full size. Terrain Fill shows the 0\u20133 m bed-elevation range; closure page shows FLAT/MEAN; report shows 60 m3 rainfall/storage and 29,948 internal steps. CLI numerical verification retained separately. Overview rejected because geometry rendered as an oversized blue rectangle."
+  },
+  "t06_mass_balance.png": {
+    "reviewedAt": "2026-12-06T15:19:04.074148+00:00",
+    "sha256": "411515dc4bc437390519d3853293aca0ec4374e78769ed0010c02f2540696542",
+    "baseline": "ui-modernization-v7/live-ui-modernization-v7_live-documentation_2026-10-02_round7_slope-captures-vfr_slope-vfr_slope",
+    "notes": "Interface modernization V7 recapture with the refreshed chrome; compared side by side with the previously published image for the same content and state, and checked against the caption. Not a claim of complete workflow or numerical validation."
+  },
+  "02_status_bar.png": {
+    "reviewedAt": "2026-12-06T15:18:37.040536+00:00",
+    "sha256": "8800d8803299fbd7d27b7c937c28a5bd115a813160dcef2b9b26f4490c8d5545",
+    "baseline": "ui-modernization-v7/offscreen-ui-modernization-v7_offscreen-retained_historical_application_screenshot_original_capture_provenance_unavailable-no-model-no-model",
+    "notes": "Interface modernization V7 recapture with the refreshed chrome; compared side by side with the previously published image for the same content and state, and checked against the caption. Not a claim of complete workflow or numerical validation."
+  },
+  "06_status_bar_crs_button.png": {
+    "reviewedAt": "2026-10-02T06:52:29.882017+00:00",
+    "sha256": "a2f211267e9bd45ad8b4d24a4a05a250ca5bca1c55c952f41d1d5276d65ffef8",
+    "baseline": "retained historical application screenshot; original capture provenance unavailable",
+    "notes": "Inspected the existing full-size image against its control-reference caption. Accepted visible controls/state; this review is not a new capture, current-build certification, solver validation or save/reopen proof. Disabled controls and sample/empty states remain as shown."
+  },
+  "07_add_basemap_wms_tab.png": {
+    "reviewedAt": "2026-12-06T15:18:37.328225+00:00",
+    "sha256": "d9e6969c8abf6d5592bc43286ff04ddc17c7e3be4e57d66770a16bbe9c9be0ac",
+    "baseline": "ui-modernization-v7/offscreen-retained_historical_application_screenshot_original_capture_provenance_unavailable-site_drainage_model",
+    "notes": "Interface modernization V7 recapture with the refreshed chrome; compared side by side with the previously published image for the same content and state, and checked against the caption. Not a claim of complete workflow or numerical validation."
+  },
+  "07_layers_panel.png": {
+    "reviewedAt": "2026-10-02T06:52:29.882017+00:00",
+    "sha256": "f6b14852a063663552df48a4705b6ae573161b19efa7cdcd2a91771a7bf75e8b",
+    "baseline": "retained historical application screenshot; original capture provenance unavailable",
+    "notes": "Inspected the existing full-size image against its control-reference caption. Accepted visible controls/state; this review is not a new capture, current-build certification, solver validation or save/reopen proof. Disabled controls and sample/empty states remain as shown."
+  },
+  "08_2d_results_style_panel.png": {
+    "reviewedAt": "2026-10-02T06:52:29.882017+00:00",
+    "sha256": "ff01c1a9a8bb1abfac0f2adce8eef4c5e925fffc9187dc04a8724e574269d3fd",
+    "baseline": "retained historical application screenshot; original capture provenance unavailable",
+    "notes": "Inspected the existing full-size image against its control-reference caption. Accepted visible controls/state; this review is not a new capture, current-build certification, solver validation or save/reopen proof. Disabled controls and sample/empty states remain as shown."
+  },
+  "08_label_expression_dialog.png": {
+    "reviewedAt": "2026-10-02T06:52:29.882017+00:00",
+    "sha256": "35c7eda03bdf060baebb53071fd68320cd6c051a225df56ce15fdc3a9688884a",
+    "baseline": "retained historical application screenshot; original capture provenance unavailable",
+    "notes": "Inspected the existing full-size image against its control-reference caption. Accepted visible controls/state; this review is not a new capture, current-build certification, solver validation or save/reopen proof. Disabled controls and sample/empty states remain as shown."
+  },
+  "08_mesh_style_panel.png": {
+    "reviewedAt": "2026-10-02T06:52:29.882017+00:00",
+    "sha256": "9186da905b64b4f63248cdcde2c2d7de4e9a7a49bc5cb435a33072fba36498b4",
+    "baseline": "retained historical application screenshot; original capture provenance unavailable",
+    "notes": "Inspected the existing full-size image against its control-reference caption. Accepted visible controls/state; this review is not a new capture, current-build certification, solver validation or save/reopen proof. Disabled controls and sample/empty states remain as shown."
+  },
+  "09_search_filter.png": {
+    "reviewedAt": "2026-12-06T15:18:38.038164+00:00",
+    "sha256": "179b48454e572465a91cb730f9f3fe410be0b62f689d5a5145463ae571a4c643",
+    "baseline": "ui-modernization-v7/offscreen-ui-modernization-v7_offscreen-retained_historical_application_screenshot_original_capture_provenance_unavailable-transport_demo-transport_demo",
+    "notes": "Interface modernization V7 recapture with the refreshed chrome; compared side by side with the previously published image for the same content and state, and checked against the caption. Not a claim of complete workflow or numerical validation."
+  },
+  "09_select_tool_preferences.png": {
+    "reviewedAt": "2026-12-06T15:18:38.339817+00:00",
+    "sha256": "f4115b10fd173b3992929289a3da9737721b5a360077b8a5ae6f918caa6e7075",
+    "baseline": "ui-modernization-v7/offscreen-retained_historical_application_screenshot_original_capture_provenance_unavailable-no-model",
+    "notes": "Interface modernization V7 recapture with the refreshed chrome; compared side by side with the previously published image for the same content and state, and checked against the caption. Not a claim of complete workflow or numerical validation."
+  },
+  "10_node_compound_inflows.png": {
+    "reviewedAt": "2026-10-02T06:52:29.882017+00:00",
+    "sha256": "b88ebedca36c17252ff263d22edb3278d1ce8f400af849886456b4647b8cdad6",
+    "baseline": "retained historical application screenshot; original capture provenance unavailable",
+    "notes": "Inspected the existing full-size image against its control-reference caption. Accepted visible controls/state; this review is not a new capture, current-build certification, solver validation or save/reopen proof. Disabled controls and sample/empty states remain as shown."
+  },
+  "12_object_defaults_page.png": {
+    "reviewedAt": "2026-12-06T15:18:37.040536+00:00",
+    "sha256": "8a370bae4b3d79fe4fc5d476bf9e3e1237b33ae4703e57ce7a4f9d0f45ee472a",
+    "baseline": "ui-modernization-v7/offscreen-ui-modernization-v7_offscreen-retained_historical_application_screenshot_original_capture_provenance_unavailable-no-model-no-model",
+    "notes": "Interface modernization V7 recapture with the refreshed chrome; compared side by side with the previously published image for the same content and state, and checked against the caption. Not a claim of complete workflow or numerical validation."
+  },
+  "13_subcatchment_properties.png": {
+    "reviewedAt": "2026-12-06T15:18:45.933952+00:00",
+    "sha256": "f3178df5f2642d1ebc5738cf4b495be06030ee973657dbc2ee0d804a902766ac",
+    "baseline": "ui-modernization-v7/offscreen-ui-modernization-v7_offscreen-retained_historical_application_screenshot_original_capture_provenance_unavailable-site_drainage_model-site_drainage_model",
+    "notes": "Interface modernization V7 recapture with the refreshed chrome; compared side by side with the previously published image for the same content and state, and checked against the caption. Not a claim of complete workflow or numerical validation."
+  },
+  "14_node_inflows_page.png": {
+    "reviewedAt": "2026-10-02T06:52:29.882017+00:00",
+    "sha256": "b88ebedca36c17252ff263d22edb3278d1ce8f400af849886456b4647b8cdad6",
+    "baseline": "retained historical application screenshot; original capture provenance unavailable",
+    "notes": "Inspected the existing full-size image against its control-reference caption. Accepted visible controls/state; this review is not a new capture, current-build certification, solver validation or save/reopen proof. Disabled controls and sample/empty states remain as shown."
+  },
+  "14_rules_editor.png": {
+    "reviewedAt": "2026-12-06T15:18:49.661219+00:00",
+    "sha256": "fb5f782d9980db19c0e614e5fe801fd6e86fb76f59409d65bc5e052be4352f08",
+    "baseline": "ui-modernization-v7/offscreen-ui-modernization-v7_offscreen-retained_historical_application_screenshot_original_capture_provenance_unavailable-BellingeSWMM_v021_nopervious-BellingeSWMM_v021_nopervious",
+    "notes": "Interface modernization V7 recapture with the refreshed chrome; compared side by side with the previously published image for the same content and state, and checked against the caption. Not a claim of complete workflow or numerical validation."
+  },
+  "15_climatology_tabs.png": {
+    "reviewedAt": "2026-12-06T15:18:45.933952+00:00",
+    "sha256": "afd8ef1f1709aafaef88008431d19e402a2bd5b31a0bcf3eb9e50c573bdd8a49",
+    "baseline": "ui-modernization-v7/offscreen-ui-modernization-v7_offscreen-retained_historical_application_screenshot_original_capture_provenance_unavailable-site_drainage_model-site_drainage_model",
+    "notes": "Interface modernization V7 recapture with the refreshed chrome; compared side by side with the previously published image for the same content and state, and checked against the caption. Not a claim of complete workflow or numerical validation."
+  },
+  "15_snowmelt_tab.png": {
+    "reviewedAt": "2026-12-06T15:18:45.933952+00:00",
+    "sha256": "673ed4649f502814cfaf7242067122804bae4db8a6ae3c92aa67d7c6eeaf18ad",
+    "baseline": "ui-modernization-v7/offscreen-ui-modernization-v7_offscreen-retained_historical_application_screenshot_original_capture_provenance_unavailable-site_drainage_model-site_drainage_model",
+    "notes": "Interface modernization V7 recapture with the refreshed chrome; compared side by side with the previously published image for the same content and state, and checked against the caption. Not a claim of complete workflow or numerical validation."
+  },
+  "18_2d_options.png": {
+    "reviewedAt": "2026-10-02T06:52:29.882017+00:00",
+    "sha256": "063329e7e0542301d69f02266161fdaaa61a6d227341f02e1b605ce790ae710a",
+    "baseline": "retained historical application screenshot; original capture provenance unavailable",
+    "notes": "Inspected the existing full-size image against its control-reference caption. Accepted visible controls/state; this review is not a new capture, current-build certification, solver validation or save/reopen proof. Disabled controls and sample/empty states remain as shown."
+  },
+  "18_spatial_crs.png": {
+    "reviewedAt": "2026-10-02T06:52:29.882017+00:00",
+    "sha256": "c4a993b193aac3bfbe87239c4ab8678a1dfa2bfb523d3a120ea803b79cdaa49d",
+    "baseline": "retained historical application screenshot; original capture provenance unavailable",
+    "notes": "Inspected the existing full-size image against its control-reference caption. Accepted visible controls/state; this review is not a new capture, current-build certification, solver validation or save/reopen proof. Disabled controls and sample/empty states remain as shown."
+  },
+  "20_message_logs.png": {
+    "reviewedAt": "2026-10-02T06:52:29.882017+00:00",
+    "sha256": "6e2ad0b3d7f9bc66fa5b2589353a3e5c0922f177d5ec9238b180be5894ada48f",
+    "baseline": "retained historical application screenshot; original capture provenance unavailable",
+    "notes": "Inspected the existing full-size image against its control-reference caption. Accepted visible controls/state; this review is not a new capture, current-build certification, solver validation or save/reopen proof. Disabled controls and sample/empty states remain as shown."
+  },
+  "21_2d_style_panel_tabs.png": {
+    "reviewedAt": "2026-10-02T06:52:29.882017+00:00",
+    "sha256": "ff01c1a9a8bb1abfac0f2adce8eef4c5e925fffc9187dc04a8724e574269d3fd",
+    "baseline": "retained historical application screenshot; original capture provenance unavailable",
+    "notes": "Inspected the existing full-size image against its control-reference caption. Accepted visible controls/state; this review is not a new capture, current-build certification, solver validation or save/reopen proof. Disabled controls and sample/empty states remain as shown."
+  },
+  "21_active_results_combos.png": {
+    "reviewedAt": "2026-12-06T15:18:49.661219+00:00",
+    "sha256": "e60e5e349aeff51fba406aa07e8a2a65f864ead7fd3249ce2c7dc976892b7186",
+    "baseline": "ui-modernization-v7/offscreen-ui-modernization-v7_offscreen-retained_historical_application_screenshot_original_capture_provenance_unavailable-BellingeSWMM_v021_nopervious-BellingeSWMM_v021_nopervious",
+    "notes": "Interface modernization V7 recapture with the refreshed chrome; compared side by side with the previously published image for the same content and state, and checked against the caption. Not a claim of complete workflow or numerical validation."
+  },
+  "21_results_symbology_tab.png": {
+    "reviewedAt": "2026-12-06T15:18:49.661219+00:00",
+    "sha256": "f542e282460d853e5645c5f8ef3646512143945b467297fc96ca9d640ba85b43",
+    "baseline": "ui-modernization-v7/offscreen-ui-modernization-v7_offscreen-retained_historical_application_screenshot_original_capture_provenance_unavailable-BellingeSWMM_v021_nopervious-BellingeSWMM_v021_nopervious",
+    "notes": "Interface modernization V7 recapture with the refreshed chrome; compared side by side with the previously published image for the same content and state, and checked against the caption. Not a claim of complete workflow or numerical validation."
+  },
+  "24_report_viewer_sections.png": {
+    "reviewedAt": "2026-12-06T15:18:49.661219+00:00",
+    "sha256": "8583d0018279cdcd4623ee42293b22c59f10de054cec954c8b91d651ba4cb773",
+    "baseline": "ui-modernization-v7/offscreen-ui-modernization-v7_offscreen-retained_historical_application_screenshot_original_capture_provenance_unavailable-BellingeSWMM_v021_nopervious-BellingeSWMM_v021_nopervious",
+    "notes": "Interface modernization V7 recapture with the refreshed chrome; compared side by side with the previously published image for the same content and state, and checked against the caption. Not a claim of complete workflow or numerical validation."
+  },
+  "24_tabular_overview.png": {
+    "reviewedAt": "2026-12-06T15:18:49.661219+00:00",
+    "sha256": "093fdd9bfdb2699e8ff78bbb0de87d540954582e713baf6ac2e73732d2af86e3",
+    "baseline": "ui-modernization-v7/offscreen-ui-modernization-v7_offscreen-retained_historical_application_screenshot_original_capture_provenance_unavailable-BellingeSWMM_v021_nopervious-BellingeSWMM_v021_nopervious",
+    "notes": "Interface modernization V7 recapture with the refreshed chrome; compared side by side with the previously published image for the same content and state, and checked against the caption. Not a claim of complete workflow or numerical validation."
+  },
+  "t08_control_rules_editor.png": {
+    "reviewedAt": "2026-12-06T15:18:49.661219+00:00",
+    "sha256": "0b0475298d1263b94b40181711a3246d2f5b2b477cff997daf6f6792a3a3408c",
+    "baseline": "ui-modernization-v7/offscreen-ui-modernization-v7_offscreen-retained_historical_application_screenshot_original_capture_provenance_unavailable-BellingeSWMM_v021_nopervious-BellingeSWMM_v021_nopervious",
+    "notes": "Interface modernization V7 recapture with the refreshed chrome; compared side by side with the previously published image for the same content and state, and checked against the caption. Not a claim of complete workflow or numerical validation."
+  },
+  "10_section_view_link.png": {
+    "reviewedAt": "2026-12-06T15:18:42.711654+00:00",
+    "sha256": "352add5d0da005f8e9b84020a3cd7b30a3f64854c89b0d058b3a978a04039436",
+    "baseline": "ui-modernization-v7/live-ui-modernization-v7_live-documentation_2026-10-02_round7_sections-site_drainage_model-site_drainage_model",
+    "notes": "Interface modernization V7 recapture with the refreshed chrome; compared side by side with the previously published image for the same content and state, and checked against the caption. Not a claim of complete workflow or numerical validation."
+  },
+  "10_section_view_profile.png": {
+    "reviewedAt": "2026-12-06T15:18:42.711654+00:00",
+    "sha256": "e9a5c193dac374d2a1d3f211ebf92944e5956d1e3c83bd22874f98d3873231c0",
+    "baseline": "ui-modernization-v7/live-ui-modernization-v7_live-documentation_2026-10-02_round7_sections-site_drainage_model-site_drainage_model",
+    "notes": "Interface modernization V7 recapture with the refreshed chrome; compared side by side with the previously published image for the same content and state, and checked against the caption. Not a claim of complete workflow or numerical validation."
+  },
+  "10_section_view_node.png": {
+    "reviewedAt": "2026-12-06T15:18:42.711654+00:00",
+    "sha256": "6dd995febae5dc383f28ddea4057a7a6e72352ee3ad31cd07ab98ba308e0aca0",
+    "baseline": "ui-modernization-v7/live-ui-modernization-v7_live-documentation_2026-10-02_round7_sections-site_drainage_model-site_drainage_model",
+    "notes": "Interface modernization V7 recapture with the refreshed chrome; compared side by side with the previously published image for the same content and state, and checked against the caption. Not a claim of complete workflow or numerical validation."
+  },
+  "24_attribute_table_dynamics.png": {
+    "reviewedAt": "2026-12-06T15:18:42.711654+00:00",
+    "sha256": "da1afda5d62313b3c9c0f403b938e187670a47d50f6bd0a12068809da4b65362",
+    "baseline": "ui-modernization-v7/live-ui-modernization-v7_live-documentation_2026-10-02_round7_sections-site_drainage_model-site_drainage_model",
+    "notes": "Interface modernization V7 recapture with the refreshed chrome; compared side by side with the previously published image for the same content and state, and checked against the caption. Not a claim of complete workflow or numerical validation."
+  },
+  "02_ribbon_compact_modes.png": {
+    "reviewedAt": "2026-12-06T12:38:54.400464+00:00",
+    "sha256": "2b9a82b7e0ee213b07935c87a5a0c3856a161b3e812aa5283a85add6cf81cf97",
+    "baseline": "ui-modernization-v7/ribbon-composite/capture",
+    "notes": "Interface modernization V7 recapture with the refreshed chrome; compared side by side with the previously published image for the same content and state, and checked against the caption. Not a claim of complete workflow or numerical validation."
+  },
+  "25_analysis_ribbon.png": {
+    "reviewedAt": "2026-12-06T15:18:59.326325+00:00",
+    "sha256": "fa015c69c76357b5ac6446dc6c11e99a4f1563b159ff99f32172afeb886f5ca1",
+    "baseline": "ui-modernization-v7/live-ui-modernization-v7_live-documentation_2026-10-02_round7_results-ribbons-site_drainage_model-site_drainage_model",
+    "notes": "Interface modernization V7 recapture with the refreshed chrome; compared side by side with the previously published image for the same content and state, and checked against the caption. Not a claim of complete workflow or numerical validation."
+  },
+  "t03_mesh_style_panel.png": {
+    "reviewedAt": "2026-10-02T07:38:24.843744+00:00",
+    "sha256": "42591dd3491d15e80b7afb89d88c948db7c2e36179459ae180a86fa806253267",
+    "baseline": "documentation_2026-10-02_round7/bowl-captures",
+    "notes": "Inspected native application capture full-size. Mesh range 97\u2013100 m, solver controls and 800/726.063/73.937 m\u00b3 report match the verified input. Report reconciliation percentage is explicitly identified as unreliable in the text. Overview is first-frame context, not peak-depth validation. Published lossless optimization verified pixel-for-pixel against the reviewed native source."
+  },
+  "t03_sim_options_2d.png": {
+    "reviewedAt": "2026-12-06T15:19:03.009106+00:00",
+    "sha256": "477bb064d658bd8fd4a9bdfa2b863e9b006b4c06e87cc4a550a7ab48cbea04f8",
+    "baseline": "ui-modernization-v7/live-ui-modernization-v7_live-documentation_2026-10-02_round7_bowl-captures-terrain_bowl-terrain_bowl",
+    "notes": "Interface modernization V7 recapture with the refreshed chrome; compared side by side with the previously published image for the same content and state, and checked against the caption. Not a claim of complete workflow or numerical validation."
+  },
+  "t03_mass_balance_2d.png": {
+    "reviewedAt": "2026-12-06T15:19:03.009106+00:00",
+    "sha256": "bd9d978addc8a432b75f0598f6bf61f5ed4db38147cede5858fa82028638a522",
+    "baseline": "ui-modernization-v7/live-ui-modernization-v7_live-documentation_2026-10-02_round7_bowl-captures-terrain_bowl-terrain_bowl",
+    "notes": "Interface modernization V7 recapture with the refreshed chrome; compared side by side with the previously published image for the same content and state, and checked against the caption. Not a claim of complete workflow or numerical validation."
+  },
+  "t03_project_open.png": {
+    "reviewedAt": "2026-10-02T07:38:24.845461+00:00",
+    "sha256": "518fca09fbfd5aef668c514252399b7d725f03b59e516b34b09f48103298ecd4",
+    "baseline": "documentation_2026-10-02_round7/bowl-map-captures",
+    "notes": "Inspected native application capture full-size. Mesh range 97\u2013100 m, solver controls and 800/726.063/73.937 m\u00b3 report match the verified input. Report reconciliation percentage is explicitly identified as unreliable in the text. Overview is loaded-model context. The application automatically selects a high-depth frame on HDF5 import; this image does not establish the initial frame. Published lossless optimization verified pixel-for-pixel against the reviewed native source."
+  },
+  "t03_results_style_panel.png": {
+    "reviewedAt": "2026-10-02T07:50:14.912446+00:00",
+    "sha256": "e90274ba0849aaa3a2dc9c7edb16bcec44f3bcc00fe3c6e5904214ad70976e5b",
+    "baseline": "documentation_2026-10-02_round7/bowl-fixed-range",
+    "notes": "Visually checked native sources: fixed 0\u20130.10 m depth fill, frame 112/479 normalized cursor, matching localized time display, legible surface legend and inward velocity arrows. Public project style fields prepare the state; this does not certify manual save/reopen or cell-picking execution."
+  },
+  "t03_animation_peak.png": {
+    "reviewedAt": "2026-10-02T07:50:14.911863+00:00",
+    "sha256": "4eea45d45d0ed3f5fd7f82d809afbe51579d04f3dc4dc81284e1f6402533e904",
+    "baseline": "documentation_2026-10-02_round7/bowl-fixed-range",
+    "notes": "Visually checked native sources: fixed 0\u20130.10 m depth fill, frame 112/479 normalized cursor, matching localized time display, legible surface legend and inward velocity arrows. Public project style fields prepare the state; this does not certify manual save/reopen or cell-picking execution."
+  },
+  "t03_velocity_vectors.png": {
+    "reviewedAt": "2026-10-02T07:50:14.912181+00:00",
+    "sha256": "bf6c50096c5582105be7829fbdbaac5916c4d54d041d7884e5aa0ebaf607f358",
+    "baseline": "documentation_2026-10-02_round7/bowl-fixed-range",
+    "notes": "Visually checked native sources: fixed 0\u20130.10 m depth fill, frame 112/479 normalized cursor, matching localized time display, legible surface legend and inward velocity arrows. Public project style fields prepare the state; this does not certify manual save/reopen or cell-picking execution."
+  },
+  "t06_vfr_slope_overview.png": {
+    "reviewedAt": "2026-12-06T15:19:04.821980+00:00",
+    "sha256": "5317fefeb82f71e76ba83318783e9b8668645bc63bb6556ce1a2bd0f15722c47",
+    "baseline": "ui-modernization-v7/live-documentation_2026-10-02_round7_slope-geometry-captures-vfr_slope",
+    "notes": "Interface modernization V7 recapture with the refreshed chrome; compared side by side with the previously published image for the same content and state, and checked against the caption. Not a claim of complete workflow or numerical validation."
+  },
+  "t06_rainfall_visualization.png": {
+    "reviewedAt": "2026-12-06T15:19:04.382087+00:00",
+    "sha256": "6b4cf3c04e1d8b72cc26ddae87278f5cab31f448d4690c8c020670af13b7762d",
+    "baseline": "ui-modernization-v7/live-ui-modernization-v7_live-documentation_2026-10-02_round7_slope-geometry-captures-vfr_slope-vfr_slope",
+    "notes": "Interface modernization V7 recapture with the refreshed chrome; compared side by side with the previously published image for the same content and state, and checked against the caption. Not a claim of complete workflow or numerical validation."
+  },
+  "t04_mass_balance_coupled.png": {
+    "reviewedAt": "2026-12-06T15:19:03.498739+00:00",
+    "sha256": "2713bf5ede5f422780e4d7dd55ef063e34c02e04e05078bef992935b5862bc6f",
+    "baseline": "ui-modernization-v7/live-ui-modernization-v7_live-documentation_2026-10-02_round7_plaza-captures-coupled_plaza-coupled_plaza",
+    "notes": "Interface modernization V7 recapture with the refreshed chrome; compared side by side with the previously published image for the same content and state, and checked against the caption. Not a claim of complete workflow or numerical validation."
+  },
+  "t04_vertices_attribute_table.png": {
+    "reviewedAt": "2026-12-06T15:19:03.498739+00:00",
+    "sha256": "0c91ab17ea4cd3397713f3208a61fffe36aeb42d634e71a44ca06df36a7272fd",
+    "baseline": "ui-modernization-v7/live-ui-modernization-v7_live-documentation_2026-10-02_round7_plaza-captures-coupled_plaza-coupled_plaza",
+    "notes": "Interface modernization V7 recapture with the refreshed chrome; compared side by side with the previously published image for the same content and state, and checked against the caption. Not a claim of complete workflow or numerical validation."
+  },
+  "t03_raster_style.png": {
+    "reviewedAt": "2026-10-02T08:08:02.973633+00:00",
+    "sha256": "5a806f9aea2672dca9b45e048d9c17bb90f88ef8dfac570b46e1eb02db0689d0",
+    "baseline": "documentation_2026-10-02_round7/bowl-raster-ready",
+    "notes": "Native raster renders and shows the expected ~97\u2013100 m data range. Source controls show the real loaded raster and projected boundary, metre units and relative output path. Configuration only: mesh generation was not executed."
+  },
+  "t03_mesh_generation_sources.png": {
+    "reviewedAt": "2026-10-02T08:08:02.973866+00:00",
+    "sha256": "958915de2507cd5740c6c2c66527f12c0f60474c4540461206fe99bcce63e660",
+    "baseline": "documentation_2026-10-02_round7/bowl-raster-ready",
+    "notes": "Native raster renders and shows the expected ~97\u2013100 m data range. Source controls show the real loaded raster and projected boundary, metre units and relative output path. Configuration only: mesh generation was not executed."
+  },
+  "15_temperature_tab.png": {
+    "reviewedAt": "2026-12-06T15:18:55.580036+00:00",
+    "sha256": "ced5d8ae7270a8067a556b5358c215c91d8e05d82dbcf96c3a977858d5b53b13",
+    "baseline": "ui-modernization-v7/offscreen-ui-modernization-v7_offscreen-documentation_2026-10-02_round7_transport-climate-compact-transport_demo-transport_demo",
+    "notes": "Interface modernization V7 recapture with the refreshed chrome; compared side by side with the previously published image for the same content and state, and checked against the caption. Not a claim of complete workflow or numerical validation."
+  },
+  "07_layer_properties_source_tab.png": {
+    "reviewedAt": "2026-12-06T15:18:37.539829+00:00",
+    "sha256": "30e5221df905767e55a7685383d8c9f91a14ec1d5f3eb0451f4389a225c9b85f",
+    "baseline": "ui-modernization-v7/offscreen-ui-modernization-v7_offscreen-documentation_2026-10-02_round7_source-refresh-site_drainage_model-site_drainage_model",
+    "notes": "Interface modernization V7 recapture with the refreshed chrome; compared side by side with the previously published image for the same content and state, and checked against the caption. Not a claim of complete workflow or numerical validation."
+  },
+  "18_mesh_page.png": {
+    "reviewedAt": "2026-12-06T15:18:57.170764+00:00",
+    "sha256": "b474a2bdbeab6048c4d2ff641f4098fee467a46be30e392dcf542178bb49cd89",
+    "baseline": "ui-modernization-v7/offscreen-ui-modernization-v7_offscreen-documentation_2026-10-02_round7_mesh-page-compact-terrain_bowl-terrain_bowl",
+    "notes": "Interface modernization V7 recapture with the refreshed chrome; compared side by side with the previously published image for the same content and state, and checked against the caption. Not a claim of complete workflow or numerical validation."
+  },
+  "t07_water_age_sources.png": {
+    "reviewedAt": "2026-12-06T15:19:05.361146+00:00",
+    "sha256": "f21eb45e33ce518f0aa71ee0b7c1d6c68a43e3146f9f9ee6f53663a0831c3b3a",
+    "baseline": "ui-modernization-v7/live-ui-modernization-v7_live-documentation_2026-10-02_round7_transport-age-transport_demo-transport_demo",
+    "notes": "Interface modernization V7 recapture with the refreshed chrome; compared side by side with the previously published image for the same content and state, and checked against the caption. Not a claim of complete workflow or numerical validation."
+  },
+  "08_classification_editor.png": {
+    "reviewedAt": "2026-12-06T15:18:37.843606+00:00",
+    "sha256": "39194828afefa3a2a2faa38a9eae41e72df718e5f3e15b63682630af49f95119",
+    "baseline": "ui-modernization-v7/offscreen-ui-modernization-v7_offscreen-documentation_2026-10-02_round7_classification-refresh-terrain_bowl-terrain_bowl",
+    "notes": "Interface modernization V7 recapture with the refreshed chrome; compared side by side with the previously published image for the same content and state, and checked against the caption. Not a claim of complete workflow or numerical validation."
+  },
+  "t07_initial_quality.png": {
+    "reviewedAt": "2026-12-06T15:19:05.069236+00:00",
+    "sha256": "348e5ffdf278b867743189b2c3bb6d7092815ef797a047466a963862a6503e6f",
+    "baseline": "ui-modernization-v7/live-ui-modernization-v7_live-documentation_2026-10-02_round7_transport-initial-controls-transport_demo-initial-quality-transport_demo-initial-quality",
+    "notes": "Interface modernization V7 recapture with the refreshed chrome; compared side by side with the previously published image for the same content and state, and checked against the caption. Not a claim of complete workflow or numerical validation."
+  },
+  "t09_lid_physical.png": {
+    "reviewedAt": "2026-10-04T13:44:30.830065+00:00",
+    "sha256": "89ac1c6e832fe670a956e885acac7a4f91f27dcfd4be314425301c307ac50880",
+    "baseline": "lid-storage-tutorial",
+    "notes": "Real Qt dialog captured by test_lid_treatment_editor using the T9 model. Reviewed selected physical properties and treatment fields; narrow schematic labels are elided by the current UI."
+  },
+  "t09_lid_treatment.png": {
+    "reviewedAt": "2026-10-04T13:44:30.830990+00:00",
+    "sha256": "c044dffd9dec430e53c769d2878b32494d42acfbe220708fc8b6d76fe4701e87",
+    "baseline": "lid-storage-tutorial",
+    "notes": "Real Qt dialog captured by test_lid_treatment_editor using the T9 model. Reviewed selected physical properties and treatment fields; narrow schematic labels are elided by the current UI."
+  },
+  "11_query_exclusion_sorted.png": {
+    "reviewedAt": "2026-10-04T14:24:10.212209+00:00",
+    "sha256": "afe99929049810a726a77191d4c5b08e6954eb1f229a9ebbab44900f3046abc0",
+    "baseline": "table_queries_2026-10-04",
+    "notes": "Visually checked at full size: real production Qt controls rendered at 2x in light theme. Query selects C11 and C7 at 89 and 95 ft; ascending Length arrow and match count are visible. Completion capture includes the actual popup in its original panel position. No solver or map-rendering claim."
+  },
+  "11_query_completion.png": {
+    "reviewedAt": "2026-10-04T14:24:10.212209+00:00",
+    "sha256": "544305363c1451d4d7731953a7a153c7a3ba2e38f84b10c4580f5293c844e32d",
+    "baseline": "table_queries_2026-10-04",
+    "notes": "Visually checked at full size: real production Qt controls rendered at 2x in light theme. Query selects C11 and C7 at 89 and 95 ft; ascending Length arrow and match count are visible. Completion capture includes the actual popup in its original panel position. No solver or map-rendering claim."
+  },
+  "t11_rubinato_parity.png": {
+    "reviewedAt": "2026-10-21T11:56:27.359847+00:00",
+    "sha256": "be3a42fe769167cb67082867749366fe08df3867e3e64c9d7630340d4f5e96a3",
+    "baseline": "rubinato-2017-archived-results-2026-10-21",
+    "notes": "Scientific plot generated from the archived comparison snapshot; not a GUI screenshot. Visually reviewed PNG and PDF. Experimental steady rows are distinguished from model predictions; T9 is synthetic, qualification incomplete."
+  },
+  "t11_rubinato_residuals.png": {
+    "reviewedAt": "2026-10-21T11:56:27.359968+00:00",
+    "sha256": "a58b1fa4325f5bcace4a4d92f6248bc058ea83ee080726434f38d2bc23c30016",
+    "baseline": "rubinato-2017-archived-results-2026-10-21",
+    "notes": "Scientific plot generated from the archived comparison snapshot; not a GUI screenshot. Visually reviewed PNG and PDF. Experimental steady rows are distinguished from model predictions; T9 is synthetic, qualification incomplete."
+  },
+  "t11_rubinato_routing_steps.png": {
+    "reviewedAt": "2026-10-21T11:56:27.359971+00:00",
+    "sha256": "4cef992f386a3e59214ef2313db7db14c0fcd04589e8a1f6c70ae41c2cdac3cd",
+    "baseline": "rubinato-2017-archived-results-2026-10-21",
+    "notes": "Scientific plot generated from the archived comparison snapshot; not a GUI screenshot. Visually reviewed PNG and PDF. Experimental steady rows are distinguished from model predictions; T9 is synthetic, qualification incomplete."
+  },
+  "t11_rubinato_transient.png": {
+    "reviewedAt": "2026-10-21T11:56:27.359972+00:00",
+    "sha256": "d65ccccf3848af86f60720597d8d0be56b129f5b235291386ba45674fcf0c93d",
+    "baseline": "rubinato-2017-archived-results-2026-10-21",
+    "notes": "Scientific plot generated from the archived comparison snapshot; not a GUI screenshot. Visually reviewed PNG and PDF. Experimental steady rows are distinguished from model predictions; T9 is synthetic, qualification incomplete."
+  },
+  "14_node_coupling_manhole.png": {
+    "reviewedAt": "2026-12-06T15:18:48.564905+00:00",
+    "sha256": "30ba7cfc7559167f2a0881f3dc3f7aed222eab4536a60129779f1e3b23997e80",
+    "baseline": "ui-modernization-v7/offscreen-ui-modernization-v7_offscreen-coupling-structures-2026-12-04-coupling_structures-coupling_structures",
+    "notes": "Interface modernization V7 recapture with the refreshed chrome; compared side by side with the previously published image for the same content and state, and checked against the caption. Not a claim of complete workflow or numerical validation."
+  },
+  "14_node_coupling_grate.png": {
+    "reviewedAt": "2026-12-06T15:18:48.564905+00:00",
+    "sha256": "08ef00f9c7e8f3cc2740262078b8970f9a4609e62a1fceb6052c611728357cde",
+    "baseline": "ui-modernization-v7/offscreen-ui-modernization-v7_offscreen-coupling-structures-2026-12-04-coupling_structures-coupling_structures",
+    "notes": "Interface modernization V7 recapture with the refreshed chrome; compared side by side with the previously published image for the same content and state, and checked against the caption. Not a claim of complete workflow or numerical validation."
+  },
+  "14_node_coupling_curb.png": {
+    "reviewedAt": "2026-12-06T15:18:48.564905+00:00",
+    "sha256": "c1d4af0eb9ad160dc755ac929f3b0a4718ca3b028aa72196667cca5ce989b68f",
+    "baseline": "ui-modernization-v7/offscreen-ui-modernization-v7_offscreen-coupling-structures-2026-12-04-coupling_structures-coupling_structures",
+    "notes": "Interface modernization V7 recapture with the refreshed chrome; compared side by side with the previously published image for the same content and state, and checked against the caption. Not a claim of complete workflow or numerical validation."
+  },
+  "14_node_coupling_open_storage.png": {
+    "reviewedAt": "2026-12-06T15:18:48.564905+00:00",
+    "sha256": "cbbc3aeab028f106ea00889ccd177145ecd91b8c68781511a7794b94d827425c",
+    "baseline": "ui-modernization-v7/offscreen-ui-modernization-v7_offscreen-coupling-structures-2026-12-04-coupling_structures-coupling_structures",
+    "notes": "Interface modernization V7 recapture with the refreshed chrome; compared side by side with the previously published image for the same content and state, and checked against the caption. Not a claim of complete workflow or numerical validation."
+  },
+  "14_node_coupling_outfall.png": {
+    "reviewedAt": "2026-12-06T15:18:48.564905+00:00",
+    "sha256": "3f5f6ccc95241f9b3d763a90e9eab54ae809ed703db241c5f5d695031ff69843",
+    "baseline": "ui-modernization-v7/offscreen-ui-modernization-v7_offscreen-coupling-structures-2026-12-04-coupling_structures-coupling_structures",
+    "notes": "Interface modernization V7 recapture with the refreshed chrome; compared side by side with the previously published image for the same content and state, and checked against the caption. Not a claim of complete workflow or numerical validation."
+  },
+  "11_node_table_2d_coupling.png": {
+    "reviewedAt": "2026-12-04T18:57:11.443975+00:00",
+    "sha256": "1cdb27c8c4d81fa36e0b785e5e0933ee728ad317d2b438da85101969d37c0185",
+    "baseline": "coupling-structures-2026-12-04",
+    "notes": "Visually checked against the figure caption. Real application capture of docs/manual/tutorials/models/coupling_structures.inp on the sealed-lid engine; controls and labels visible. Not a claim of complete workflow or numerical validation."
+  },
+  "18_2d_coupling_tab.png": {
+    "reviewedAt": "2026-12-06T15:18:48.564905+00:00",
+    "sha256": "6ab226eab1307219cf723f1d1874d7973263061b228f683d644afdd0b950e307",
+    "baseline": "ui-modernization-v7/offscreen-ui-modernization-v7_offscreen-coupling-structures-2026-12-04-coupling_structures-coupling_structures",
+    "notes": "Interface modernization V7 recapture with the refreshed chrome; compared side by side with the previously published image for the same content and state, and checked against the caption. Not a claim of complete workflow or numerical validation."
+  },
+  "19_remap_1d2d.png": {
+    "reviewedAt": "2026-12-06T15:18:48.564905+00:00",
+    "sha256": "412521e1f9bae7c1cb1a67e19ab8e3ae1192cf6522671f1cd33b50be8bc165ec",
+    "baseline": "ui-modernization-v7/offscreen-ui-modernization-v7_offscreen-coupling-structures-2026-12-04-coupling_structures-coupling_structures",
+    "notes": "Interface modernization V7 recapture with the refreshed chrome; compared side by side with the previously published image for the same content and state, and checked against the caption. Not a claim of complete workflow or numerical validation."
+  },
+  "19_node_coupling_selector.png": {
+    "reviewedAt": "2026-12-04T18:57:11.443975+00:00",
+    "sha256": "65a6d66c7e534750b3b00fe4c118fdc6aa27d055d2a630b7ed25b116000e3cf1",
+    "baseline": "coupling-structures-2026-12-04",
+    "notes": "Visually checked against the figure caption. Real application capture of docs/manual/tutorials/models/coupling_structures.inp on the sealed-lid engine; controls and labels visible. Not a claim of complete workflow or numerical validation. J_CB is unchecked as a staged change; the dialog was rejected, so nothing was written."
+  },
+  "19_blown_out_marker.png": {
+    "reviewedAt": "2026-12-06T15:18:57.646577+00:00",
+    "sha256": "98e8453a875b8c2b266ee4d4fd786060659dc042ab5d20ccc329b4c0ce1e0051",
+    "baseline": "ui-modernization-v7/live-ui-modernization-v7_live-coupling-structures-2026-12-04-coupling_structures-coupling_structures",
+    "notes": "Interface modernization V7 recapture with the refreshed chrome; compared side by side with the previously published image for the same content and state, and checked against the caption. Not a claim of complete workflow or numerical validation."
+  },
+  "14_coupling_structures.png": {
+    "reviewedAt": "2026-12-04T18:57:11.443975+00:00",
+    "sha256": "3759352b95e4f56f68c5c06b2ac379635de07a8b9186187bb023d05d399c2132",
+    "baseline": "coupling-structures-2026-12-04",
+    "notes": "Schematic generated by scripts/manual_diagrams.py; not a GUI screenshot. Visually checked against the figure caption and the engine's coupling rules as of 2026-12-04."
+  },
+  "14_coupling_exchange_regimes.png": {
+    "reviewedAt": "2026-12-04T18:57:11.443975+00:00",
+    "sha256": "261f7cdac865cc0e58b19de34e06b47a692fd9ac9509c1b5a1a5ffa3877d63ff",
+    "baseline": "coupling-structures-2026-12-04",
+    "notes": "Schematic generated by scripts/manual_diagrams.py; not a GUI screenshot. Visually checked against the figure caption and the engine's coupling rules as of 2026-12-04."
+  },
+  "14_sealed_lid_timeline.png": {
+    "reviewedAt": "2026-12-04T18:57:11.443975+00:00",
+    "sha256": "8109b9dbfa75a40c9f7e4b7b8fb79d0204461da36be3863803c9a7bef0f24dae",
+    "baseline": "coupling-structures-2026-12-04",
+    "notes": "Schematic generated by scripts/manual_diagrams.py; not a GUI screenshot. Visually checked against the figure caption and the engine's coupling rules as of 2026-12-04."
+  },
+  "10_properties_panel.png": {
+    "reviewedAt": "2026-12-06T15:18:41.895005+00:00",
+    "sha256": "c6aaa64c9ebb57ed8f24382630fd12e4290998c18531348208f05bd18a065a89",
+    "baseline": "ui-modernization-v7/offscreen-ui-modernization-v7_offscreen-unreviewed-BellingeSWMM_v021_nopervious-BellingeSWMM_v021_nopervious",
+    "notes": "Interface modernization V7 recapture with the refreshed chrome; compared side by side with the previously published image for the same content and state, and checked against the caption. Not a claim of complete workflow or numerical validation."
+  },
+  "14_culvert_code_editor.png": {
+    "reviewedAt": "2026-12-06T20:48:15.250207+00:00",
+    "sha256": "33b80013a7d88663db730340a16744d8b74eb74dd1971ae80823ed45726ed108",
+    "baseline": "culvert-code-editor-2026-12-06",
+    "notes": "New figure: the culvert code chooser opened from the Attribute Table's Culvert Code cell of conduit C3 (CIRCULAR 2.25 ft) with code 2 chosen; tiles under their family headings (secondary text, contrast 6.1:1), details (code, inlet, HDS-5 chart 1 scale 2, barrel) and the three-view preview on the conduit's own section with D 2.25 ft; dark and high-contrast light captures of the same state reviewed too; checked against the caption. Not a claim of complete workflow or numerical validation."
+  }
+}
