@@ -67,6 +67,12 @@ and `6.0.0-alpha.4` covers everything from that bump onward. No
 
 ### Fixed
 
+- **Model symbol edits show in the 3D view at once.** Changing a model kind's symbol (its fill
+  and outline colors, size, shape or flow arrows) redraws the 3D view's network and labels
+  immediately; the 3D view used to keep the old symbols until the next geometry or renderer
+  change. Only a subcatchment symbol edit repaints the subcatchments draped on the terrain, so
+  editing a node or link leaves the drape as it is. Extensions hear each symbol edit as a style
+  change.
 - **Save As keeps the copy's 2D results apart from the original's.** A 2D results file left at
   its default name, `<project name>.2d.h5` beside the project, is renamed after the new project,
   so running the copy no longer overwrites the original project's results. A results file you
@@ -109,6 +115,8 @@ and `6.0.0-alpha.4` covers everything from that bump onward. No
 
 ### Changed
 
+- **The 3D view's water ripples run at 60 frames per second** (they ran at 30), so their motion
+  no longer steps.
 - **Document tabs show what they hold.** Each tab in the document area has an icon: the Welcome
   page, a model, or an extension's document, which shows the icon its view sets (a plain page when
   it sets none).
