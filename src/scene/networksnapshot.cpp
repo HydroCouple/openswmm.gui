@@ -19,6 +19,7 @@
 #include "layers/gisvectorlayer.h"
 #include "layers/swmmmodellayer.h"
 #include "layers/swmmresultslayer.h"
+#include "layers/traceanalysislayer.h"
 #include "render/linkstroke.h"
 #include "render/markershape.h"
 #include "render/selectioncasing.h"
@@ -36,6 +37,7 @@
 #include <openswmm/engine/openswmm_output.h>
 
 #include <QBrush>
+#include <QHash>
 #include <QImage>
 #include <QPainter>
 #include <QPen>
@@ -1277,6 +1279,72 @@ SubcatchmentFills NetworkLayerAccess::fills(const SWMMModelLayer &layer, SWMMRes
     return out;
 }
 
+namespace
+{
+/*!
+ * \brief Owner 2026-12-10: the shown flow balance / travel time rows of \p results color the links
+ *        and nodes they reach as 2D paints their ribbons and circles: a link's color and its one
+ *        width (no taper), solid; a node's color and diameter, round. Rows apply bottom first, so
+ *        the topmost wins, and over a results row only from above it (\p rowPlace).
+ */
+void applyTraceRows(const SWMMResultsLayer &results, const SWMMModelLayer &layer,
+                    const NetworkSnapshot &network,
+                    const QList<OpenSWMM::Render::ISublayer *> &order, std::vector<int> &rowPlace,
+                    ResultColorsSnapshot &out)
+{
+    QHash<QString, std::size_t> nodeByName, linkByName; // Made for the first shown row.
+    for (int place = 0; place < order.size(); ++place) {
+        const auto *row = dynamic_cast<const openswmmvis::trace::TraceSublayer *>(order[place]);
+        if (!row || !row->isVisible() || row->opacity() <= 0.0)
+            continue;
+        const openswmmvis::trace::TraceAnalysisLayer &trace = *row->layer();
+        const QList<OpenSWMM::Render::ISublayer *> parts = trace.sublayers(); // Links, nodes, ...
+        if (parts.size() < 2 || !trace.result() || !trace.result()->dataset)
+            continue;
+        if (nodeByName.isEmpty() && linkByName.isEmpty())
+            for (std::size_t f = 0; f < network.features.size(); ++f) {
+                const NetworkFeature &feature = network.features[f];
+                if (feature.kind == NetworkFeature::Node)
+                    nodeByName.insert(featureName(layer, feature), f);
+                else if (feature.kind == NetworkFeature::Link)
+                    linkByName.insert(featureName(layer, feature), f);
+            }
+        const openswmmvis::trace::Snapshot &snapshot = trace.result()->dataset->snapshot;
+        const double alpha = results.opacity() * row->opacity();
+        for (int node = 0; node < 2; ++node) {
+            const OpenSWMM::Render::ISublayer *part = parts[node];
+            if (!part->isVisible() || part->opacity() <= 0.0)
+                continue;
+            const QVector<QColor> colors = trace.colors(node);
+            const QVector<double> sizes = node ? trace.nodeSizes() : trace.linkWidths();
+            const int count = node ? int(snapshot.nodes.size()) : int(snapshot.links.size());
+            for (int i = 0; i < count && i < colors.size() && i < sizes.size(); ++i) {
+                // 2D skips a node without geometry; a transparent color shows what lies below.
+                if ((node && !snapshot.nodes[i].hasGeometry) || !trace.contributes(node, i) ||
+                    !colors[i].isValid() || colors[i].alpha() == 0)
+                    continue;
+                const auto found = node ? nodeByName.constFind(snapshot.nodes[i].id)
+                                        : linkByName.constFind(snapshot.links[i].id);
+                if (found == (node ? nodeByName.cend() : linkByName.cend()) ||
+                    rowPlace[*found] > place)
+                    continue;
+                const std::size_t f = *found;
+                out.colors[f] = packColor(colors[i], alpha * part->opacity());
+                if (node) {
+                    out.sizes[f] = float(std::max(2.0, sizes[i]));
+                    out.shapes[f] = float(int(OpenSWMM::Render::MarkerShape::Circle));
+                } else {
+                    out.widths[f] = float(std::max(kMinLinkWidth, 2.0 * std::max(0.5, sizes[i])));
+                    out.sizes[f] = 0.0f;
+                    out.dashes[f] = float(int(Qt::SolidLine));
+                }
+                rowPlace[f] = place;
+            }
+        }
+    }
+}
+} // namespace
+
 std::shared_ptr<const ResultColorsSnapshot> buildResultColors(SWMMResultsLayer &results,
                                                               const NetworkSnapshot &network)
 {
@@ -1309,6 +1377,10 @@ std::shared_ptr<const ResultColorsSnapshot> buildResultColors(SWMMResultsLayer &
     out->networkRevision = network.revision;
     out->revision = nextRevision();
     const double opacity = results.opacity();
+    // The stack place (results.sublayers() index; 2D's z) of the row that colored each feature: a
+    // flow balance / travel time row paints over it only from above.
+    const QList<OpenSWMM::Render::ISublayer *> order = results.sublayers();
+    std::vector<int> rowPlace(network.features.size(), -1);
     // Four node kinds, five link kinds, then the rain gages (C1: their row has no result feed,
     // so 2D paints every gage in the row's color; 3D follows). Subcatchment rows color the drape
     // (drapeSubcatchments), not the outlines (R11).
@@ -1325,13 +1397,16 @@ std::shared_ptr<const ResultColorsSnapshot> buildResultColors(SWMMResultsLayer &
         const OpenSWMM::Render::FeatureSublayer *lineRow =
             k >= 4 && k < 9 ? results.featureSublayer(category) : nullptr;
         const bool dots = lineRow && lineRow->lineStyle() && !lineRow->lineStyle()->renderAsLine();
+        const int place = int(order.indexOf(results.featureSublayer(category)));
         for (int row = 0; row < colors.size(); ++row) {
             const int soa = layer->soaIndexAt(category, row);
             if (soa < 0 || std::size_t(soa) >= byIndex.size() || byIndex[std::size_t(soa)] < 0)
                 continue;
             const std::size_t f = std::size_t(byIndex[std::size_t(soa)]);
-            if (colors[row].isValid())
+            if (colors[row].isValid()) {
                 out->colors[f] = packColor(colors[row], opacity);
+                rowPlace[f] = place;
+            }
             // C3: the row's renderer or size channel sizes, shapes, widens or dashes the feature,
             // as 2D paints it (restyleScene's override cache); the dash travels as its
             // Qt::PenStyle code, the shaders own the periods.
@@ -1355,6 +1430,7 @@ std::shared_ptr<const ResultColorsSnapshot> buildResultColors(SWMMResultsLayer &
             }
         }
     }
+    applyTraceRows(results, *layer, network, order, rowPlace, *out);
     return out;
 }
 

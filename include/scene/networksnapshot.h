@@ -361,7 +361,10 @@ buildVectorSnapshot(const QList<GISVectorLayer *> &layers, const GeoFrame &frame
 /*!
  * \brief The colors \p results paints \p network's nodes and links this step (R11). GUI thread.
  * \details SWMMResultsLayer::displayedColors for each node and link kind, at the layer's opacity;
- *          null while the layer is hidden or transparent.
+ *          null while the layer is hidden or transparent. Then each shown flow balance / travel
+ *          time row (owner 2026-12-10), bottom first, colors the links and nodes it reaches as 2D
+ *          paints them: its color, a link's one width (doubled, solid), a node's diameter (round);
+ *          over a results row's feature only from above that row.
  */
 [[nodiscard]] std::shared_ptr<const ResultColorsSnapshot>
 buildResultColors(SWMMResultsLayer &results, const NetworkSnapshot &network);
