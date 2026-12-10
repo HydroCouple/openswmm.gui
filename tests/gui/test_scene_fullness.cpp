@@ -340,6 +340,7 @@ private slots:
     void pipesFillToTheirHeads();
     void theHglDashesOverASurchargedPipe();
     void theWaterTakesItsHatch();
+    void waterFillsBoxesAndTroughs();
 };
 
 void TestSceneFullness::initTestCase()
@@ -1850,6 +1851,152 @@ void TestSceneFullness::theWaterTakesItsHatch()
             red += qAlpha(solid.pixel(x, y)) > 0 ? 1 : 0;
     QCOMPARE(red, 0);
     results.reset();
+}
+
+void TestSceneFullness::waterFillsBoxesAndTroughs()
+{
+    // N1: the water takes its link's section. scene_network_sections.inp fed 0.5 m3/s at A and at
+    // D for its ten minutes (BOX and TRAP run to C, a dead end, and stand wet at the end; ELL runs
+    // to the outfall): BOX's, TRAP's and ELL's fill pieces carry their sections 3 % inside the
+    // link's (the fill's share, as its radius), and seen from straight above at the last step the
+    // water across BOX's middle is the box's inner width, 0.97 x 2 m, whatever its level, across
+    // TRAP's the trapezoid's width at the water's level (0.97 x 3 m once over its top), and across
+    // ELL's the ellipse's chord at it (its whole 0.97 x 1.5 m once over its axis, the wet wall
+    // beside). A round fill would be at most 0.97 x 1 m.
+    using OpenSWMM::Render::PipeFullnessStyle;
+    Device device = openDevice();
+    if (!device.rhi)
+        QSKIP("No QRhi device with texture arrays");
+    const QString folder = outputDir() + QStringLiteral("/sections");
+    QVERIFY(QDir().mkpath(folder));
+    QFile source(fixture(QStringLiteral("scene_network_sections.inp")));
+    QVERIFY(source.open(QIODevice::ReadOnly | QIODevice::Text));
+    QByteArray text = source.readAll();
+    text += "\n[INFLOWS]\n;;Node Constituent TimeSeries Type Mfactor Sfactor Baseline\n"
+            "A FLOW \"\" FLOW 1.0 1.0 0.5\n"
+            "D FLOW \"\" FLOW 1.0 1.0 0.5\n";
+    const QString inp = folder + QStringLiteral("/scene_network_sections_wet.inp");
+    const QString out = folder + QStringLiteral("/scene_network_sections_wet.out");
+    {
+        QFile copy(inp);
+        QVERIFY(copy.open(QIODevice::WriteOnly | QIODevice::Truncate | QIODevice::Text));
+        QVERIFY(copy.write(text) == text.size());
+    }
+    QFile::remove(out);
+    QCOMPARE(swmm_engine_run(
+                 inp.toUtf8().constData(),
+                 (folder + QStringLiteral("/scene_network_sections_wet.rpt")).toUtf8().constData(),
+                 out.toUtf8().constData(), nullptr),
+             0);
+    auto window = std::make_unique<SWMMVisProjectWindow>(m_ws, inp, nullptr);
+    QList<QString> warnings, errors;
+    QVERIFY2(window->loadModel(warnings, errors), qPrintable(errors.join(QLatin1Char('\n'))));
+    SWMMModelLayer *layer = window->modelLayer();
+    QVERIFY(layer);
+    SWMMElementSymbol conduitSymbol = layer->conduitSymbol();
+    conduitSymbol.showArrows = false;
+    conduitSymbol.fillColor = QColor(128, 128, 128);
+    layer->setConduitSymbol(conduitSymbol);
+    auto results = std::make_unique<SWMMResultsLayer>(out, layer, m_ws);
+    QVERIFY2(results->openResults(warnings, errors), qPrintable(errors.join(QLatin1Char('\n'))));
+    PipeFullnessStyle *style = results->pipeFullnessSublayer()->fullnessStyle();
+    style->setFillColor(QColor(255, 0, 255));
+    style->setWallOpacity(0.05);
+    style->setShowHgl(false);
+    const GeoFrame frame(window->canvas()->canvasSRS());
+    QVERIFY(frame.isGlobe());
+    PlateauHeights plateau(0.0f);
+    HeightField field;
+    field.setProvider(&plateau);
+    field.setRelief(1.0, 0.0);
+    const auto network = buildNetworkSnapshot(*layer, frame, &field);
+    QVERIFY(network->elevated);
+    results->setCurrentTimeStep(results->totalTimeSteps() - 1);
+    const auto fullness = buildPipeFullness(*results, *network, frame, &field);
+    QVERIFY(fullness);
+
+    GlobeRenderer renderer;
+    renderer.setHeightProvider(&plateau);
+    auto ownedPass = std::make_unique<NetworkPass>();
+    NetworkPass *pass = ownedPass.get();
+    renderer.addPass(std::move(ownedPass));
+    pass->setNetwork(network);
+    pass->setFullness(fullness);
+
+    struct Case {
+        const char *link;
+        Place middle;
+        float section[3]; // kind, width, floor (m), 0.97 of the link's
+    };
+    const Case cases[] = {{"BOX", {"BOX", 1161100.0, 7430000.0}, {1.0f, 1.94f, 1.94f}},
+                          {"TRAP", {"TRAP", 1161300.0, 7430000.0}, {2.0f, 2.91f, 0.97f}},
+                          {"ELL", {"ELL", 1161250.0, 7430286.6}, {3.0f, 1.455f, 0.0f}}};
+    for (const Case &c : cases) {
+        const NetworkConduit *conduit = nullptr;
+        for (const NetworkConduit &candidate : network->conduits)
+            if (featureName(*layer, network->features[candidate.feature]) == QLatin1String(c.link))
+                conduit = &candidate;
+        QVERIFY2(conduit && conduit->pieces.size() == 1, c.link);
+        const NetworkConduitPiece &piece = conduit->pieces.front();
+        const PipeFillPiece *fill = nullptr;
+        for (const PipeFullnessChunk &chunk : fullness->chunks)
+            if (chunk.networkChunk == piece.chunk)
+                for (const PipeFillPiece &candidate : chunk.fills)
+                    if (std::equal(candidate.a, candidate.a + 3, piece.a) &&
+                        std::equal(candidate.b, candidate.b + 3, piece.b))
+                        fill = &candidate;
+        QVERIFY2(fill, qPrintable(QStringLiteral("%1 holds no water").arg(QLatin1String(c.link))));
+        for (int k = 0; k < 3; ++k)
+            QVERIFY2(std::abs(fill->section[k] - c.section[k]) < 1e-5,
+                     qPrintable(QStringLiteral("%1: section %2 %3 %4")
+                                    .arg(QLatin1String(c.link))
+                                    .arg(fill->section[0])
+                                    .arg(fill->section[1])
+                                    .arg(fill->section[2])));
+
+        SceneCameraModel camera;
+        camera.setFrame(&frame);
+        camera.setViewportSize({400, 300});
+        camera.setMode(Mode::Plan);
+        camera.lookAt(worldAt(frame, c.middle, 0.0), 20.0, 0.0, 0.0);
+        const double ppu = camera.view().pixelsPerUnitAt(1.0);
+        GlobeRenderer::FrameInput input = inputFor(camera);
+        input.exaggeration = 1.0;
+        input.worldBasemap = false;
+        input.surfaceColor = QColor(244, 244, 240);
+        const QImage image = drawOffscreen(*device.rhi, renderer, input);
+        QVERIFY(!image.isNull());
+        image.save(folder + QStringLiteral("/%1_water.png").arg(QLatin1String(c.link)).toLower());
+        const std::optional<QPointF> axisAt = camera.pixelAt(worldAt(frame, c.middle, 9.0));
+        QVERIFY(axisAt);
+        int water = 0;
+        for (int y = 0; y < image.height(); ++y) {
+            const QColor p = image.pixelColor(int(std::floor(axisAt->x())), y);
+            if (p.red() > p.green() + 60 && p.blue() > p.green() + 60)
+                ++water;
+        }
+        // The water's surface across the section at its level over the axis, or the section's
+        // top once over it (the wet wall beside a lower surface is no wider in a box or a trough);
+        // in the ellipse its chord, or its width over the axis.
+        const double level = 0.5 * (fill->levelA + fill->levelB);
+        const double hh = fill->radius;
+        const double hw = 0.5 * fill->section[1];
+        const double hf = 0.5 * fill->section[2];
+        double half = hf + (hw - hf) * std::clamp((level + hh) / (2.0 * hh), 0.0, 1.0);
+        if (fill->section[0] == 3.0f)
+            half = level >= 0.0
+                       ? hw
+                       : (level > -hh ? hw * std::sqrt(1.0 - (level / hh) * (level / hh)) : 0.0);
+        const double expected = 2.0 * half * ppu;
+        qInfo("N1 water %s: level %.3f m over the axis, %d px across, %.1f expected", c.link, level,
+              water, expected);
+        QVERIFY2(std::abs(water - expected) <= 3.0,
+                 qPrintable(QStringLiteral("%1: %2 px of water across, %3 expected (level %4 m)")
+                                .arg(QLatin1String(c.link))
+                                .arg(water)
+                                .arg(expected)
+                                .arg(level)));
+    }
 }
 
 QTEST_MAIN(TestSceneFullness)

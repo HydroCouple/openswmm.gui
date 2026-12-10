@@ -485,6 +485,34 @@ void CameraView::rayAt(const QPointF &pixel, Vec3d &origin, Vec3d &direction) co
     direction = forward;
 }
 
+bool CameraView::outsideFrustum(const Vec3d &center, double radius, double marginPixels) const
+{
+    const Vec3d d = center - eye;
+    const double depth = d.dot(forward);
+    if (depth < -radius)
+        return true;
+    if (marginPixels > 0.0) {
+        const double ppu = pixelsPerUnitAt(std::max(depth + radius, nearPlane));
+        if (ppu > 0.0)
+            radius += marginPixels / ppu;
+    }
+    const Vec3d r = right();
+    if (orthographic) {
+        const double halfW = halfHeight * aspect();
+        return std::abs(d.dot(r)) > halfW + radius || std::abs(d.dot(up)) > halfHeight + radius;
+    }
+    const double tanY = std::tan(0.5 * fieldOfView * kDegree);
+    const double tanX = tanY * aspect();
+    // Inward normals of the four side planes, all through the eye.
+    const Vec3d planes[4] = {(r + forward * tanX).normalized(), (forward * tanX - r).normalized(),
+                             (up + forward * tanY).normalized(),
+                             (forward * tanY - up).normalized()};
+    for (const Vec3d &n : planes)
+        if (d.dot(n) < -radius)
+            return true;
+    return false;
+}
+
 std::optional<Vec3d> SceneCameraModel::worldAt(const QPointF &pixel, double height) const
 {
     const GeoFrame &f = m_frame ? *m_frame : flatFrame();

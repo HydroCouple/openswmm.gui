@@ -16,6 +16,7 @@
 
 #include "core/preferencesmanager.h"
 #include "core/swmmunits.h"
+#include "layers/gisvectorlayer.h"
 #include "layers/swmmmodellayer.h"
 #include "layers/swmmresultslayer.h"
 #include "render/linkstroke.h"
@@ -27,7 +28,8 @@
 #include "render/sublayers/surchargesublayer.h"
 #include "scene/geoframe.h"
 #include "scene/scenecameramodel.h"
-#include "ui/sectionview/xsectsampler.h" // linkFullDepth, as the Profile Plot
+#include "ui/sectionview/sectionmodelbuilders.h" // storageSurfaceArea (N2)
+#include "ui/sectionview/xsectsampler.h" // linkFullDepth, linkSectionExtent (N1), as the Profile Plot
 
 #include <openswmm/engine/openswmm_links.h>
 #include <openswmm/engine/openswmm_nodes.h>
@@ -231,15 +233,18 @@ NetworkConduit conduitLevels(int type, double invertFrom, double invertTo, doubl
 
 /*!
  * \class Accumulator
- * \brief Places instances in the world and files them by anchor cell.
+ * \brief Places instances in the world and files them by canvas square (R32).
  */
 class Accumulator
 {
 public:
-    Accumulator(const GeoFrame &frame, const HeightField *heights, NetworkSnapshot &out)
+    /*! \param origin The canvas point the kNetworkCellMeters squares count from. */
+    Accumulator(const GeoFrame &frame, const HeightField *heights, NetworkSnapshot &out,
+                const QPointF &origin)
         : m_frame(frame), m_heights(heights), m_out(out),
           m_span(frame.isGlobe() ? GeoFrame::kAnchorSpan
-                                 : GeoFrame::kAnchorSpan / std::max(frame.metersPerUnit(), 1e-12))
+                                 : GeoFrame::kAnchorSpan / std::max(frame.metersPerUnit(), 1e-12)),
+          m_origin(origin), m_cell(kNetworkCellMeters / std::max(frame.metersPerUnit(), 1e-12))
     {
     }
 
@@ -288,12 +293,18 @@ public:
                 if (!world(a + (b - a) * t, height, to))
                     return;
             }
-            NetworkChunk &chunk = chunkFor(from);
+            NetworkChunk &chunk = chunkFor(from, a + (b - a) * (double(i - 1) / pieces));
             NetworkSegment piece = style;
             put(piece.a, from - chunk.anchor);
             put(piece.b, to - chunk.anchor);
-            if (style.caps != kBodyCaps)
+            if (style.caps != kBodyCaps && style.caps != kStemCaps)
                 piece.caps = float((i == 1 ? 1 : 0) + (i == pieces ? 2 : 0));
+            if (style.tube > 0.0f) { // N1: a run-on to a mitre is at the segment's own ends
+                if (i > 1)
+                    piece.runOn[0] = 0.0f;
+                if (i < pieces)
+                    piece.runOn[1] = 0.0f;
+            }
             const auto at = outline ? chunk.segments.begin() + std::ptrdiff_t(chunk.outlineSegments)
                                     : chunk.segments.end();
             const auto featureAt =
@@ -326,7 +337,7 @@ public:
         Vec3d position;
         if (!world(p, height, position))
             return;
-        NetworkChunk &chunk = chunkFor(position);
+        NetworkChunk &chunk = chunkFor(position, p);
         NetworkMarker marker = style;
         put(marker.position, position - chunk.anchor);
         chunk.markers.push_back(marker);
@@ -359,7 +370,7 @@ public:
         Vec3d ahead;
         if (!world(at, height, position) || !world(toward, height, ahead))
             return;
-        NetworkChunk &chunk = chunkFor(position);
+        NetworkChunk &chunk = chunkFor(position, at);
         NetworkArrow arrow = style;
         put(arrow.position, position - chunk.anchor);
         put(arrow.toward, ahead - chunk.anchor);
@@ -408,19 +419,29 @@ private:
         dst[2] = float(v.z);
     }
 
-    NetworkChunk &chunkFor(const Vec3d &p)
+    /*!
+     * \brief The chunk of the canvas square holding \p canvas (R32), \p p its world position: a
+     *        new one when the square has none or its chunk is full. A new chunk's anchor is the
+     *        center of the kAnchorSpan cube holding \p p, so its offsets stay small.
+     */
+    NetworkChunk &chunkFor(const Vec3d &p, const QPointF &canvas)
     {
-        const std::array<long long, 3> cell = {(long long)std::floor(p.x / m_span),
-                                               (long long)std::floor(p.y / m_span),
-                                               (long long)std::floor(p.z / m_span)};
+        const std::array<long long, 2> cell = {
+            (long long)std::floor((canvas.x() - m_origin.x()) / m_cell),
+            (long long)std::floor((canvas.y() - m_origin.y()) / m_cell)};
         const auto found = m_chunkOf.find(cell);
-        if (found != m_chunkOf.end())
-            return m_out.chunks[found->second];
+        if (found != m_chunkOf.end()) {
+            NetworkChunk &chunk = m_out.chunks[found->second];
+            if (chunk.segments.size() + chunk.markers.size() + chunk.arrows.size() <
+                kMaxNetworkChunkInstances)
+                return chunk;
+        }
         NetworkChunk chunk;
-        chunk.anchor = Vec3d((double(cell[0]) + 0.5) * m_span, (double(cell[1]) + 0.5) * m_span,
-                             (double(cell[2]) + 0.5) * m_span);
+        chunk.anchor = Vec3d((std::floor(p.x / m_span) + 0.5) * m_span,
+                             (std::floor(p.y / m_span) + 0.5) * m_span,
+                             (std::floor(p.z / m_span) + 0.5) * m_span);
         m_out.chunks.push_back(std::move(chunk));
-        m_chunkOf.emplace(cell, m_out.chunks.size() - 1);
+        m_chunkOf[cell] = m_out.chunks.size() - 1;
         return m_out.chunks.back();
     }
 
@@ -428,7 +449,9 @@ private:
     const HeightField *m_heights; ///< The surface the points sit on; null for the ellipsoid.
     NetworkSnapshot &m_out;
     double m_span;
-    std::map<std::array<long long, 3>, std::size_t> m_chunkOf;
+    QPointF m_origin; ///< R32: where the canvas squares count from.
+    double m_cell;    ///< R32: their side, canvas units.
+    std::map<std::array<long long, 2>, std::size_t> m_chunkOf; ///< A square's newest chunk.
 };
 
 /*! \brief Meters per project length unit of \p layer's model, by its FLOW_UNITS. */
@@ -474,6 +497,8 @@ QString NetworkLayerAccess::name(const SWMMModelLayer &layer, const NetworkFeatu
         return rowName(layer.m_catchments);
     case NetworkFeature::Gage:
         return rowName(layer.m_gages);
+    case NetworkFeature::Vector:
+        break; // P4.6d: a GIS layer's, not the model's
     }
     return {};
 }
@@ -489,7 +514,17 @@ NetworkLayerAccess::build(const SWMMModelLayer &layer, const GeoFrame &frame,
         return out;
     // R34: for the results alone every model color is transparent.
     const double layerOpacity = resultsOnly ? 0.0 : std::clamp(layer.opacity(), 0.0, 1.0);
-    Accumulator accumulator(frame, heights, *out);
+    // R32: the chunks' canvas squares count from the nodes' south-west corner.
+    QPointF origin(std::numeric_limits<double>::infinity(),
+                   std::numeric_limits<double>::infinity());
+    for (const QPointF &scene : layer.m_nodeScenePts) {
+        const QPointF canvas = canvasOf(scene);
+        if (std::isfinite(canvas.x()) && std::isfinite(canvas.y()))
+            origin = QPointF(std::min(origin.x(), canvas.x()), std::min(origin.y(), canvas.y()));
+    }
+    if (!std::isfinite(origin.x()))
+        origin = QPointF(0.0, 0.0);
+    Accumulator accumulator(frame, heights, *out, origin);
     // C2: a shown results row replaces its kind's static style (the 2D results layer paints its
     // items over the model's); the per-step colors stay ResultColorsSnapshot's.
     const double resultsOpacity = results ? std::clamp(results->opacity(), 0.0, 1.0) : 0.0;
@@ -515,8 +550,10 @@ NetworkLayerAccess::build(const SWMMModelLayer &layer, const GeoFrame &frame,
     out->onTop = !out->elevated || !ground || placement == NetworkPlacement::AtInvertsSeeThrough;
     const double metersPerLength = metersPerProjectLength(layer);
     out->metersPerLength = metersPerLength;
-    // P4.8 (R25): the deepest section that joins each node, meters, for its body's width.
+    // P4.8 (R25): the deepest section that joins each node, meters, for a stub's height; N1: the
+    // widest, for its body's width.
     std::vector<double> joinedDepth(out->elevated ? std::size_t(layer.m_nodes.size()) : 0, 0.0);
+    std::vector<double> joinedWidth(joinedDepth.size(), 0.0);
     // A node's invert as displayed (R2, R3).
     const auto displayedInvert = [&](int node, double offset) {
         double invert = 0.0;
@@ -732,15 +769,14 @@ NetworkLayerAccess::build(const SWMMModelLayer &layer, const GeoFrame &frame,
                 swmm_link_get_offset_dn(engine, int(i), &offsetDown);
                 int shape = SWMM_XSECT_DUMMY;
                 double g1 = 0.0, g2 = 0.0, g3 = 0.0, g4 = 0.0;
-                double depth = 0.0;
-                bool openTop = false;
+                openswmmvis::sectionview::SectionExtent section; // N1: depth 0 without one
                 if (type != 1 && type != 4 &&
                     swmm_link_get_xsect(engine, int(i), &shape, &g1, &g2, &g3, &g4) == SWMM_OK &&
                     shape != SWMM_XSECT_DUMMY)
-                    depth = openswmmvis::sectionview::linkFullDepth(
-                        engine, int(i), shape, g1, g2, g3, g4, metersPerLength == 1.0, &openTop);
-                if (!std::isfinite(depth) || !(depth > 0.0))
-                    depth = 0.0;
+                    section = openswmmvis::sectionview::linkSectionExtent(
+                        engine, int(i), shape, g1, g2, g3, g4, metersPerLength == 1.0);
+                const double depth = section.depth;
+                const bool openTop = section.openTop;
                 const int from = links[int(i)].fromNodeIdx;
                 const int to = links[int(i)].toNodeIdx;
                 if (type == 0) {
@@ -756,6 +792,13 @@ NetworkLayerAccess::build(const SWMMModelLayer &layer, const GeoFrame &frame,
                     up = down = displayedInvert(from, level + 0.5 * depth);
                 }
                 linkStyle.tube = float(depth * metersPerLength);
+                // N1: a tube's section: its kind, its width (a trough's at its top) and a
+                // trough's floor, meters; each piece's run-on to a bend's mitre is below.
+                if (depth > 0.0 && section.solid != openswmmvis::sectionview::SectionSolid::Round) {
+                    linkStyle.section[0] = float(int(section.solid));
+                    linkStyle.section[1] = float(section.top * metersPerLength);
+                    linkStyle.section[2] = float(section.bottom * metersPerLength);
+                }
                 // Pipe fullness: where water stands in the tube, by the Profile Plot's rules.
                 if (depth > 0.0) {
                     double invert[2] = {0.0, 0.0};
@@ -771,11 +814,15 @@ NetworkLayerAccess::build(const SWMMModelLayer &layer, const GeoFrame &frame,
                     tubeLevels->node[0] = from;
                     tubeLevels->node[1] = to;
                     tubeLevels->tube = linkStyle.tube;
+                    std::copy(linkStyle.section, linkStyle.section + 3, tubeLevels->section); // N1
                 }
                 for (const int node : {from, to})
-                    if (std::size_t(node) < joinedDepth.size())
+                    if (std::size_t(node) < joinedDepth.size()) {
                         joinedDepth[std::size_t(node)] =
                             std::max(joinedDepth[std::size_t(node)], depth * metersPerLength);
+                        joinedWidth[std::size_t(node)] =
+                            std::max(joinedWidth[std::size_t(node)], section.top * metersPerLength);
+                    }
             }
             double total = 0.0;
             for (uint32_t v = 0; v + 1 < count; ++v)
@@ -785,13 +832,40 @@ NetworkLayerAccess::build(const SWMMModelLayer &layer, const GeoFrame &frame,
                     return std::nullopt;
                 return *up + (*down - *up) * (total > 0.0 ? run / total : 0.0);
             };
+            // N1: a box or trough runs on past a bend's vertex to the mitre with the next piece,
+            // half its width times the tangent of half the turn (at most its width), so their outer
+            // corners meet; a node's end does not.
+            const bool mitred =
+                linkStyle.tube > 0.0f &&
+                (linkStyle.section[0] == float(int(openswmmvis::sectionview::SectionSolid::Box)) ||
+                 linkStyle.section[0] ==
+                     float(int(openswmmvis::sectionview::SectionSolid::Trough)));
+            const auto runOn = [&](uint32_t v) -> float {
+                if (!mitred || v == 0 || v + 1 >= count)
+                    return 0.0f;
+                const double ax = p[2 * v] - p[2 * v - 2];
+                const double ay = p[2 * v + 1] - p[2 * v - 1];
+                const double bx = p[2 * v + 2] - p[2 * v];
+                const double by = p[2 * v + 3] - p[2 * v + 1];
+                const double la = std::hypot(ax, ay);
+                const double lb = std::hypot(bx, by);
+                if (!(la > 0.0) || !(lb > 0.0))
+                    return 0.0f;
+                const double c = std::clamp((ax * bx + ay * by) / (la * lb), -1.0, 1.0);
+                const double tanHalf = std::sqrt((1.0 - c) / std::max(1.0 + c, 1e-12));
+                const double width = linkStyle.section[1];
+                return float(std::min(0.5 * width * tanHalf, width));
+            };
             double run = 0.0;
             for (uint32_t v = 0; v + 1 < count; ++v) {
                 const double next =
                     run + std::hypot(p[2 * v + 2] - p[2 * v], p[2 * v + 3] - p[2 * v + 1]);
+                NetworkSegment pieceStyle = linkStyle;
+                pieceStyle.runOn[0] = runOn(v);
+                pieceStyle.runOn[1] = runOn(v + 1);
                 accumulator.segment(
                     QPointF(p[2 * v], -p[2 * v + 1]), QPointF(p[2 * v + 2], -p[2 * v + 3]), feature,
-                    linkStyle, false, heightAlong(run), heightAlong(next),
+                    pieceStyle, false, heightAlong(run), heightAlong(next),
                     tubeLevels ? &tubeLevels->pieces : nullptr, total > 0.0 ? run / total : 0.0,
                     total > 0.0 ? next / total : 0.0);
                 run = next;
@@ -810,8 +884,10 @@ NetworkLayerAccess::build(const SWMMModelLayer &layer, const GeoFrame &frame,
                         continue;
                     }
                     const QPointF at = a + (b - a) * ((0.5 * total - reached) / piece);
-                    accumulator.arrow(at, at + (b - a) * std::min(0.5, aheadUnits / piece),
-                                      heightAlong(0.5 * total), arrow);
+                    const double ahead = std::min(0.5, aheadUnits / piece);
+                    NetworkArrow placed = arrow;
+                    placed.span = float(total / (piece * ahead)); // R33
+                    accumulator.arrow(at, at + (b - a) * ahead, heightAlong(0.5 * total), placed);
                     break;
                 }
             };
@@ -941,6 +1017,7 @@ NetworkLayerAccess::build(const SWMMModelLayer &layer, const GeoFrame &frame,
             std::optional<double> surface;
             if (out->elevated) {
                 NetworkSegment stem;
+                stem.caps = kStemCaps;
                 stem.color = marker.fill;
                 stem.width = float(kStemWidth);
                 stem.selectedColor = packColor(selectionPen.color(), layerOpacity);
@@ -961,6 +1038,8 @@ NetworkLayerAccess::build(const SWMMModelLayer &layer, const GeoFrame &frame,
                     // and the rim where they differ.
                     const double joined =
                         std::size_t(i) < joinedDepth.size() ? joinedDepth[std::size_t(i)] : 0.0;
+                    const double widest =
+                        std::size_t(i) < joinedWidth.size() ? joinedWidth[std::size_t(i)] : 0.0;
                     double depth = 0.0;
                     swmm_node_get_max_depth(engine, i, &depth);
                     depth *= metersPerLength;
@@ -969,7 +1048,18 @@ NetworkLayerAccess::build(const SWMMModelLayer &layer, const GeoFrame &frame,
                     const double rim = displayedInvert(i, depth / metersPerLength);
                     NetworkSegment body = stem;
                     body.caps = kBodyCaps;
-                    body.tube = float(std::max(kMinBodyDiameter, kBodyOverSection * joined));
+                    double across = std::max(kMinBodyDiameter, kBodyOverSection * widest);
+                    if (type == SWMM_NODE_STORAGE) {
+                        // N2: a storage unit is a cylinder of its surface area at its full depth
+                        // (the engine's relation), or R25's width where that is wider.
+                        double full = 0.0;
+                        swmm_node_get_max_depth(engine, i, &full);
+                        const double area =
+                            openswmmvis::sectionview::storageSurfaceArea(engine, i, full) *
+                            metersPerLength * metersPerLength;
+                        across = std::max(across, 2.0 * std::sqrt(area / M_PI));
+                    }
+                    body.tube = float(across);
                     accumulator.segment(at, at, feature, body, false, displayedInvert(i, 0.0), rim);
                     if (surface && std::abs(*surface - rim) > kStemTolerance)
                         accumulator.segment(at, at, feature, stem, false, surface, rim);
@@ -1456,6 +1546,10 @@ std::shared_ptr<const PipeFullnessSnapshot> buildPipeFullness(const SWMMResultsL
                 fill.hatchColor = hatchColor;
                 fill.hatch[0] = hatch[0];
                 fill.hatch[1] = hatch[1];
+                // N1: the section, as far inside the link's as the radius is.
+                fill.section[0] = conduit.section[0];
+                fill.section[1] = float(kFillShare * double(conduit.section[1]));
+                fill.section[2] = float(kFillShare * double(conduit.section[2]));
                 chunkFor(piece.chunk).fills.push_back(fill);
                 ++out->fillCount;
             }
@@ -1503,6 +1597,49 @@ std::shared_ptr<const PipeFullnessSnapshot> buildPipeFullness(const SWMMResultsL
 SubcatchmentFills subcatchmentFills(const SWMMModelLayer &layer, SWMMResultsLayer *results)
 {
     return NetworkLayerAccess::fills(layer, results);
+}
+
+NetworkChunkBounds networkChunkBounds(const NetworkChunk &chunk)
+{
+    NetworkChunkBounds bounds;
+    bounds.center = chunk.anchor;
+    constexpr double inf = std::numeric_limits<double>::infinity();
+    Vec3d lo(inf, inf, inf);
+    Vec3d hi(-inf, -inf, -inf);
+    const auto grow = [&](const float(&p)[3]) {
+        lo = Vec3d(std::min(lo.x, double(p[0])), std::min(lo.y, double(p[1])),
+                   std::min(lo.z, double(p[2])));
+        hi = Vec3d(std::max(hi.x, double(p[0])), std::max(hi.y, double(p[1])),
+                   std::max(hi.z, double(p[2])));
+    };
+    for (const NetworkSegment &segment : chunk.segments) {
+        grow(segment.a);
+        grow(segment.b);
+        // N1: a box, trough or elliptic tube reaches its width across and its run-ons along.
+        const double section = segment.tube > 0.0f && segment.section[0] > 0.0f
+                                   ? double(segment.section[1]) +
+                                         2.0 * double(std::max(segment.runOn[0], segment.runOn[1]))
+                                   : 0.0;
+        bounds.tube = std::max({bounds.tube, double(segment.tube), section});
+        bounds.pixels =
+            std::max(bounds.pixels, 0.5 * double(std::max(segment.width, segment.selectedWidth)));
+    }
+    for (const NetworkMarker &marker : chunk.markers) {
+        grow(marker.position);
+        bounds.pixels = std::max(
+            bounds.pixels, 0.5 * double(marker.size) +
+                               double(std::max(marker.outlineWidth, marker.selectedOutlineWidth)));
+    }
+    for (const NetworkArrow &arrow : chunk.arrows) {
+        grow(arrow.position);
+        bounds.pixels =
+            std::max(bounds.pixels, 0.5 * std::hypot(double(arrow.length), double(arrow.width)));
+    }
+    if (!(lo.x <= hi.x))
+        return bounds; // empty
+    bounds.center = chunk.anchor + (lo + hi) * 0.5;
+    bounds.radius = 0.5 * (hi - lo).length();
+    return bounds;
 }
 
 bool beyondTheHorizon(const CameraView &view, const Vec3d &world)
@@ -1604,12 +1741,16 @@ std::optional<NetworkPick> pickNetwork(const NetworkSnapshot &network, const Cam
             const Vec3d a = chunk.anchor + Vec3d(segment.a[0], segment.a[1], segment.a[2]);
             const Vec3d b = chunk.anchor + Vec3d(segment.b[0], segment.b[1], segment.b[2]);
             const Vec3d world = a + (b - a) * nearestOnSegment(a, b, origin, direction);
-            // P4.4: a tube is drawn as wide as its diameter at its distance, if that is wider.
+            // P4.4: a tube is drawn as wide as its diameter at its distance, if that is wider;
+            // N1: a box, trough or elliptic tube as wide as its section.
             const double depth = (world - view.eye).dot(view.forward);
+            const double across = segment.tube > 0.0f && segment.section[0] > 0.0f
+                                      ? std::max(segment.tube, segment.section[1])
+                                      : segment.tube;
             if (const std::optional<QPointF> at = view.pixelAt(world))
                 offer(chunk.segmentFeatures[s], world, *at,
                       0.5 * std::max({double(segment.width), double(segment.selectedWidth),
-                                      segment.tube * view.pixelsPerUnitAt(depth)}),
+                                      across * view.pixelsPerUnitAt(depth)}),
                       true);
         }
     }
@@ -1621,6 +1762,83 @@ std::optional<NetworkPick> pickNetwork(const NetworkSnapshot &network, const Cam
 QString featureName(const SWMMModelLayer &layer, const NetworkFeature &feature)
 {
     return NetworkLayerAccess::name(layer, feature);
+}
+
+std::shared_ptr<const NetworkSnapshot> buildVectorSnapshot(const QList<GISVectorLayer *> &layers,
+                                                           const GeoFrame &frame,
+                                                           const SpatialReferenceSystem *canvasSRS,
+                                                           const HeightField *heights)
+{
+    // The shown layers' parts, bottom first; the canvas squares (R32) count from their south-west
+    // corner.
+    std::vector<std::pair<const GISVectorLayer *, QVector<GISVectorLayer::CanvasPart>>> shown;
+    QPointF origin(std::numeric_limits<double>::max(), std::numeric_limits<double>::max());
+    for (const GISVectorLayer *layer : layers) {
+        if (!layer || !layer->isVisible() || layer->opacity() <= 0.0)
+            continue;
+        QVector<GISVectorLayer::CanvasPart> parts = layer->canvasLinesAndPoints(canvasSRS);
+        for (const GISVectorLayer::CanvasPart &part : parts)
+            for (const QPointF &p : part.points)
+                origin = QPointF(std::min(origin.x(), p.x()), std::min(origin.y(), p.y()));
+        if (!parts.isEmpty())
+            shown.emplace_back(layer, std::move(parts));
+    }
+    if (shown.empty())
+        return nullptr;
+
+    auto out = std::make_shared<NetworkSnapshot>();
+    out->revision = nextRevision();
+    out->elevated = false;
+    out->onTop = true;
+    Accumulator accumulator(frame, heights, *out, origin);
+    // populateScene's selection color: the node selection pen's, yellow without one.
+    QColor selection = selectionPenColor("node");
+    if (!selection.isValid())
+        selection = QColor(Qt::yellow);
+    for (const auto &[layer, parts] : shown) {
+        const GISVectorSymbol symbol = layer->symbol();
+        const double opacity = std::clamp(layer->opacity(), 0.0, 1.0);
+        const QPen &pen = symbol.linePen;
+        NetworkSegment line;
+        line.width = float(pen.widthF() > 0.0 ? pen.widthF() : 1.0); // a cosmetic 0 is one pixel
+        line.color = packColor(pen.color(), opacity);
+        line.onSurface = 1.0f;
+        const QList<qreal> custom =
+            pen.style() == Qt::CustomDashLine ? pen.dashPattern() : QList<qreal>{};
+        const int code = strokeCode(pen.style(), custom);
+        line.pattern = float(code);
+        line.dash = float(strokeUnits(code, custom) * line.width);
+        putCustom(line, custom);
+        line.dashCap = strokeCap(pen.capStyle());
+        NetworkSegment selectedLine; // QPen(selection, width + 2): solid
+        selectedLine.color = packColor(selection, opacity);
+        selectedLine.width = float(pen.widthF() + 2.0);
+        selectedLine.onSurface = 1.0f;
+        selectedLine.pattern = float(Qt::SolidLine);
+        NetworkMarker point;
+        point.size = float(symbol.markerSize);
+        point.fill = packColor(symbol.markerFill, opacity);
+        point.outline = packColor(symbol.markerOutline, opacity);
+        point.outlineWidth = float(symbol.markerOutlineW);
+        point.shape = float(int(symbol.markerShape)); // MarkerShape's first six values
+        NetworkMarker selectedPoint = point;
+        selectedPoint.fill = packColor(selection, opacity);
+        const QSet<long long> selected = layer->selectedFeatureIds();
+        for (const GISVectorLayer::CanvasPart &part : parts) {
+            const quint32 feature =
+                accumulator.feature(NetworkFeature::Vector, int(out->features.size()));
+            const bool isSelected = selected.contains(part.fid);
+            if (!part.line) {
+                accumulator.marker(part.points.front(), feature,
+                                   isSelected ? selectedPoint : point);
+                continue;
+            }
+            for (qsizetype i = 1; i < part.points.size(); ++i)
+                accumulator.segment(part.points[i - 1], part.points[i], feature,
+                                    isSelected ? selectedLine : line, false);
+        }
+    }
+    return out;
 }
 
 } // namespace openswmmvis::scene

@@ -37,6 +37,7 @@
 
 #include "core/preferencesmanager.h"
 #include "layers/gisrasterlayer.h"
+#include "layers/gisvectorlayer.h"
 #include "layers/swmm2dmeshlayer.h"
 #include "layers/swmmelementsymboladapter.h"
 #include "layers/swmmmodellayer.h"
@@ -93,6 +94,9 @@
 #include <QGraphicsScene>
 #include <QGroupBox>
 #include <QImage>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QTimer>
 #include <QMenu>
 #include <QApplication>
@@ -661,6 +665,8 @@ private slots:
     void resultChannelsReachThe3DView();
     void zoomCommandsFrameTheView();
     void aRightClickOpensTheObjectMenu();
+    void gisLayerFollowsItsLayerInThe3DView();
+    void gisPointsFollowTheTerrain();
 };
 
 void TestGlobeNetworkView::initTestCase()
@@ -3776,6 +3782,151 @@ void TestGlobeNetworkView::aRightClickOpensTheObjectMenu()
              qPrintable(QStringLiteral("the right drag did not orbit (heading %1 -> %2)")
                             .arg(headingBefore)
                             .arg(camera->heading())));
+}
+
+namespace
+{
+
+/*!
+ * \brief P4.6d: a GeoJSON in EPSG:4326 (the layer reprojects it to the canvas) in the test output,
+ *        inside the model's extent: a line (id 1), a point (id 3) and a pair of points (id 4).
+ */
+QString writeGisPoints(const GeoFrame &frame, const QString &name)
+{
+    const auto position = [&](double x, double y) {
+        double lon = 0.0;
+        double lat = 0.0;
+        frame.canvasToGeodetic(x, y, lon, lat);
+        return QJsonArray{lon, lat};
+    };
+    const auto feature = [](int id, const QString &type, const QJsonArray &coordinates) {
+        QJsonObject geometry;
+        geometry.insert(QStringLiteral("type"), type);
+        geometry.insert(QStringLiteral("coordinates"), coordinates);
+        QJsonObject out;
+        out.insert(QStringLiteral("type"), QStringLiteral("Feature"));
+        out.insert(QStringLiteral("id"), id);
+        out.insert(QStringLiteral("properties"), QJsonObject());
+        out.insert(QStringLiteral("geometry"), geometry);
+        return out;
+    };
+    QJsonArray features;
+    features.append(
+        feature(1, QStringLiteral("LineString"),
+                QJsonArray{position(1161000.0, 7430060.0), position(1161200.0, 7430060.0)}));
+    features.append(feature(3, QStringLiteral("Point"), position(1161100.0, 7430100.0)));
+    features.append(
+        feature(4, QStringLiteral("MultiPoint"),
+                QJsonArray{position(1161300.0, 7430100.0), position(1161400.0, 7430100.0)}));
+    QJsonObject collection;
+    collection.insert(QStringLiteral("type"), QStringLiteral("FeatureCollection"));
+    collection.insert(QStringLiteral("features"), features);
+    const QString dir = outputDir() + QStringLiteral("/gis");
+    QDir().mkpath(dir);
+    const QString path = dir + QLatin1Char('/') + name + QStringLiteral(".geojson");
+    QFile file(path);
+    if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate))
+        return {};
+    file.write(QJsonDocument(collection).toJson());
+    return path;
+}
+
+} // namespace
+
+void TestGlobeNetworkView::gisLayerFollowsItsLayerInThe3DView()
+{
+    // P4.6d (R14): a GIS layer's lines and points show in the 3D view and follow the layer (its
+    // visibility, symbol, selection and removal) without the model's network being rebuilt.
+    Harness h;
+    QVERIFY(h.open());
+    auto *layer = new GISVectorLayer(writeGisPoints(*h.globe->frame(), QStringLiteral("view")),
+                                     QString(), h.ws);
+    QVERIFY(layer->ogrLayer());
+    h.canvas->addLayer(layer, false);
+    const auto fills = [&] {
+        std::vector<quint32> out;
+        if (const auto vectors = h.globe->vectors())
+            for (const NetworkChunk &chunk : vectors->chunks)
+                for (const NetworkMarker &m : chunk.markers)
+                    out.push_back(m.fill);
+        std::sort(out.begin(), out.end());
+        return out;
+    };
+    QTRY_COMPARE(fills().size(), std::size_t(3));
+    QVERIFY(h.globe->vectors()->segmentCount() > 0);
+    QCOMPARE(h.globe->sceneItem()->vectors(), h.globe->vectors());
+    QVERIFY(h.globe->network());
+    const quint64 network = h.globe->network()->revision;
+
+    layer->setVisible(false);
+    QTRY_VERIFY(!h.globe->vectors());
+    QVERIFY(!h.globe->sceneItem()->vectors());
+    layer->setVisible(true);
+    QTRY_COMPARE(fills().size(), std::size_t(3));
+
+    GISVectorSymbol symbol = layer->symbol();
+    symbol.markerFill = QColor(10, 200, 30);
+    layer->setSymbol(symbol);
+    const quint32 green = pack(QColor(10, 200, 30));
+    QTRY_COMPARE(fills(), (std::vector<quint32>{green, green, green}));
+
+    QColor selection = PreferencesManager::instance()->selectionPen(QStringLiteral("node")).color();
+    if (!selection.isValid())
+        selection = QColor(Qt::yellow);
+    layer->setSelectedFeatureIds({3});
+    std::vector<quint32> expected{green, green, pack(selection)};
+    std::sort(expected.begin(), expected.end());
+    QTRY_COMPARE(fills(), expected);
+    QCOMPARE(h.globe->network()->revision, network); // the model's network was not rebuilt
+
+    OpenSWMMVisLayer *taken = h.canvas->takeLayer(int(h.canvas->layers().indexOf(layer)), false);
+    QCOMPARE(taken, static_cast<OpenSWMMVisLayer *>(layer));
+    QTRY_VERIFY(!h.globe->vectors());
+    delete taken;
+}
+
+void TestGlobeNetworkView::gisPointsFollowTheTerrain()
+{
+    // P4.6d: the GIS points lie on the displayed surface: the datum plane without a terrain, the
+    // terrain once it loads.
+    Harness h;
+    QVERIFY(h.open());
+    auto *layer = new GISVectorLayer(writeGisPoints(*h.globe->frame(), QStringLiteral("terrain")),
+                                     QString(), h.ws);
+    QVERIFY(layer->ogrLayer());
+    h.canvas->addLayer(layer, false);
+    const auto heights = [&] {
+        QList<double> out;
+        if (const auto vectors = h.globe->vectors())
+            for (const NetworkChunk &chunk : vectors->chunks)
+                for (const NetworkMarker &m : chunk.markers)
+                    out.append(
+                        GeoFrame::geodeticFromEcef(
+                            chunk.anchor + Vec3d(m.position[0], m.position[1], m.position[2]))
+                            .height);
+        return out;
+    };
+    const auto allAt = [&](double height) {
+        const QList<double> all = heights();
+        return all.size() == 3 && std::all_of(all.cbegin(), all.cend(), [&](double v) {
+                   return std::abs(v - height) < 0.05;
+               });
+    };
+    const auto describeHeights = [&] {
+        QStringList out;
+        for (const double v : heights())
+            out.append(QString::number(v, 'f', 3));
+        return out.join(QStringLiteral(", "));
+    };
+    const double datum = h.window->terrainDisplay()->baseHeight();
+    QTRY_VERIFY2(allAt(datum),
+                 qPrintable(QStringLiteral("datum %1: %2").arg(datum).arg(describeHeights())));
+
+    const QString dem =
+        writeGround(QStringLiteral("gis_ground.tif"), [](double, double) { return kGround; });
+    QVERIFY(!dem.isEmpty());
+    QVERIFY2(h.loadTerrain(dem, 0.0, 45.0), "the DEM never reached the 3D view");
+    QTRY_VERIFY2(allAt(kGround), qPrintable(describeHeights()));
 }
 
 void TestGlobeNetworkView::resultChannelsReachThe3DView()

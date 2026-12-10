@@ -73,6 +73,11 @@ public:
         auto extrusion = std::make_unique<ExtrusionPass>();
         m_extrusion = extrusion.get();
         m_renderer.addPass(std::move(extrusion));
+        // P4.6d (R14): the GIS layers' lines and points, over the drape and the prisms, under the
+        // model's network.
+        auto vectors = std::make_unique<NetworkPass>();
+        m_vectors = vectors.get();
+        m_renderer.addPass(std::move(vectors));
         auto pass = std::make_unique<NetworkPass>();
         m_network = pass.get();
         m_renderer.addPass(std::move(pass));
@@ -106,6 +111,7 @@ public:
         }
         m_renderer.setImageProvider(item->m_source.data());
         m_renderer.setHeightProvider(item->m_heightSource.data());
+        m_vectors->setNetwork(item->m_vectors);
         m_network->setNetwork(item->m_network);
         m_network->setSelection(item->m_selection);
         m_network->setResultColors(item->m_resultColors);
@@ -218,6 +224,7 @@ private:
     MeshOverlayPass *m_overlay = nullptr; ///< Owned by m_renderer (P5.8).
     ParticlePass *m_particles = nullptr;  ///< Owned by m_renderer (Particle Tracer).
     ExtrusionPass *m_extrusion = nullptr; ///< Owned by m_renderer (owner 2026-12-09).
+    NetworkPass *m_vectors = nullptr;     ///< P4.6d, owned by m_renderer.
     NetworkPass *m_network = nullptr; ///< Owned by m_renderer.
     SurchargePass *m_surcharge = nullptr; ///< R40, owned by m_renderer.
     GlobeRenderer::FrameInput m_input;
@@ -297,6 +304,14 @@ void GlobeSceneItem::setNetwork(std::shared_ptr<const NetworkSnapshot> network)
     if (network == m_network)
         return;
     m_network = std::move(network);
+    update();
+}
+
+void GlobeSceneItem::setVectors(std::shared_ptr<const NetworkSnapshot> vectors)
+{
+    if (vectors == m_vectors)
+        return;
+    m_vectors = std::move(vectors);
     update();
 }
 

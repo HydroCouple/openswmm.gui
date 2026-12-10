@@ -573,6 +573,76 @@ QString dividerTypeName(int type)
 
 } // namespace
 
+double storageSurfaceArea(SWMM_Engine engine, int nodeIdx, double depth)
+{
+    int shape = -1;
+    if (!engine || swmm_node_get_storage_shape(engine, nodeIdx, &shape) != SWMM_OK)
+        return 0.0;
+    const double d = std::isfinite(depth) ? std::max(depth, 0.0) : 0.0;
+    double area = 0.0;
+    switch (shape) {
+    case SWMM_STORAGE_TABULAR: {
+        int curve = -1;
+        int n = 0;
+        if (swmm_node_get_storage_curve(engine, nodeIdx, &curve) != SWMM_OK || curve < 0 ||
+            swmm_table_get_point_count(engine, curve, &n) != SWMM_OK)
+            return 0.0;
+        QVector<QPointF> points;
+        for (int i = 0; i < n; ++i) {
+            double x = 0.0;
+            double y = 0.0;
+            if (swmm_table_get_point(engine, curve, i, &x, &y) == SWMM_OK)
+                points.append(QPointF(x, y));
+        }
+        if (points.isEmpty())
+            return 0.0;
+        area = d <= points.front().x() ? points.front().y() : points.back().y();
+        for (qsizetype i = 1; i < points.size(); ++i)
+            if (d >= points[i - 1].x() && d <= points[i].x()) {
+                const double span = points[i].x() - points[i - 1].x();
+                const double t = span > 0.0 ? (d - points[i - 1].x()) / span : 1.0;
+                area = points[i - 1].y() + t * (points[i].y() - points[i - 1].y());
+                break;
+            }
+        break;
+    }
+    case SWMM_STORAGE_FUNCTIONAL: {
+        double a = 0.0;
+        double b = 0.0;
+        double c = 0.0;
+        if (swmm_node_get_storage_functional(engine, nodeIdx, &a, &b, &c) != SWMM_OK)
+            return 0.0;
+        area = c + a * std::pow(d, b);
+        break;
+    }
+    case SWMM_STORAGE_CYLINDRICAL:
+    case SWMM_STORAGE_CONICAL:
+    case SWMM_STORAGE_PARABOLOID:
+    case SWMM_STORAGE_PYRAMIDAL: {
+        double p1 = 0.0;
+        double p2 = 0.0;
+        double p3 = 0.0;
+        if (swmm_node_get_storage_geometry(engine, nodeIdx, &p1, &p2, &p3) != SWMM_OK)
+            return 0.0;
+        const double a = 0.5 * p1; // semi-axes (legacy storage_readParams)
+        const double b = 0.5 * p2;
+        if (shape == SWMM_STORAGE_CYLINDRICAL)
+            area = M_PI * a * b;
+        else if (shape == SWMM_STORAGE_CONICAL)
+            area = M_PI * a * b +
+                   d * (2.0 * M_PI * b * p3 + d * (a > 0.0 ? M_PI * b / a * p3 * p3 : 0.0));
+        else if (shape == SWMM_STORAGE_PARABOLOID)
+            area = p3 > 0.0 ? M_PI * a * b / p3 * d : 0.0;
+        else
+            area = p1 * p2 + d * (2.0 * (p1 + p2) * p3 + d * 4.0 * p3 * p3);
+        break;
+    }
+    default:
+        return 0.0;
+    }
+    return std::isfinite(area) ? std::max(area, 0.0) : 0.0;
+}
+
 double profileMaxExaggeration() noexcept
 {
     return kProfileMaxExaggeration;

@@ -90,6 +90,9 @@ public:
     void setNetwork(std::shared_ptr<const NetworkSnapshot> network);
     /*! \brief Which of the network's features are selected, in the snapshot's feature order. */
     void setSelection(std::shared_ptr<const SelectionSnapshot> selection);
+    /*! \brief P4.6d (R14): the GIS layers' lines and points (buildVectorSnapshot), drawn by a
+     *         network pass of their own under the model's network; null for none. */
+    void setVectors(std::shared_ptr<const NetworkSnapshot> vectors);
     /*! \brief The results' colors of the network's features (P4.6a); null keeps their own. */
     void setResultColors(std::shared_ptr<const ResultColorsSnapshot> colors);
     /*! \brief R40: the cones on the surcharged nodes; null draws none. */
@@ -176,6 +179,8 @@ public:
     [[nodiscard]] GlobeRenderer::Stats lastStats() const { return m_stats; }
     /*! \brief The network selection handed to the renderer (R34: none with the model hidden). */
     [[nodiscard]] std::shared_ptr<const SelectionSnapshot> selection() const { return m_selection; }
+    /*! \brief P4.6d: the GIS lines and points handed to the renderer. */
+    [[nodiscard]] std::shared_ptr<const NetworkSnapshot> vectors() const { return m_vectors; }
     /*! \brief Frames rendered so far. */
     [[nodiscard]] quint64 framesRendered() const { return m_frames; }
 
@@ -201,6 +206,7 @@ private:
     double m_gridStep = 0.0;
     std::shared_ptr<const NetworkSnapshot> m_network;
     std::shared_ptr<const SelectionSnapshot> m_selection;
+    std::shared_ptr<const NetworkSnapshot> m_vectors; ///< P4.6d
     std::shared_ptr<const ResultColorsSnapshot> m_resultColors;
     std::shared_ptr<const SurchargeSnapshot> m_surcharge; ///< R40
     std::shared_ptr<const PipeFullnessSnapshot> m_fullness;

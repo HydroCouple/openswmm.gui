@@ -33,8 +33,10 @@
 #include <optional>
 #include <vector>
 
+class GISVectorLayer;
 class SWMMModelLayer;
 class SWMMResultsLayer;
+class SpatialReferenceSystem;
 
 namespace openswmmvis::scene
 {
@@ -50,8 +52,8 @@ struct CameraView;
  * \brief One straight piece of a link or a subcatchment outline: one instance of the line pipeline.
  * \details Colors are straight (not premultiplied) RGBA8, red in the lowest byte; widths are
  *          logical pixels. A piece has a round cap at an end that is a vertex of the polyline,
- *          which also joins it to the next one, and none where a long piece was split. 96 bytes,
- *          the vertex layout of network_line.vert.
+ *          which also joins it to the next one, and none where a long piece was split. 116
+ *          bytes, the vertex layout of network_line.vert and network_solid.vert.
  */
 struct NetworkSegment {
     float a[3] = {0.0f, 0.0f, 0.0f}; ///< Start, relative to the chunk anchor.
@@ -78,8 +80,15 @@ struct NetworkSegment {
     /// QPen::setDashPattern), 1 to 4 pairs, zeros after the last; a results row's (C3's dash
     /// code 6 draws it) or the grade line's.
     float custom[8] = {0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f};
+    /// N1: a tube's section: its sectionview::SectionSolid (0 round), its width (a trough's at
+    /// its top) and a trough's floor, meters.
+    float section[3] = {0.0f, 0.0f, 0.0f};
+    /// N1: how far a box or trough tube runs on past a and past b to meet the next piece at a
+    /// bend (its mitre), meters.
+    float runOn[2] = {0.0f, 0.0f};
 };
-static_assert(sizeof(NetworkSegment) == 96, "network_line.vert reads 96-byte instances");
+static_assert(sizeof(NetworkSegment) == 116,
+              "network_line.vert and network_solid.vert read 116-byte instances");
 
 /*!
  * \struct NetworkMarker
@@ -111,7 +120,8 @@ static_assert(sizeof(NetworkMarker) == 48, "network_marker.vert reads 48-byte in
  * \details A filled triangle in logical pixels centered on \c position, its tip toward where
  *          \c toward lands on the screen, as SWMMLayerQSGRenderer's appendFlowArrowColored draws
  *          it. Never selected, picked or result-colored (2D draws it in the kind's arrow color).
- *          36 bytes, the vertex layout of network_arrow.vert.
+ *          R33: not drawn while its link is shorter on the screen than the head. 40 bytes, the
+ *          vertex layout of network_arrow.vert.
  */
 struct NetworkArrow {
     float position[3] = {0.0f, 0.0f, 0.0f}; ///< The link's half-length point, from the anchor.
@@ -119,15 +129,20 @@ struct NetworkArrow {
     quint32 color = 0;                      ///< Straight RGBA8.
     float length = 16.0f;                   ///< Along the link, logical pixels.
     float width = 8.0f;                     ///< Across its base, logical pixels.
+    /// R33: the link's length over the distance from \c position to \c toward, so the screen
+    /// length of the link is that of the two points times it; 0: always drawn.
+    float span = 0.0f;
 };
-static_assert(sizeof(NetworkArrow) == 36, "network_arrow.vert reads 36-byte instances");
+static_assert(sizeof(NetworkArrow) == 40, "network_arrow.vert reads 40-byte instances");
 
 /*!
  * \struct NetworkFeature
  * \brief A model object the snapshot draws: its kind and its SoA index in SWMMModelLayer.
+ * \details P4.6d: a GIS layer's line or point (buildVectorSnapshot) is a Vector, never picked;
+ *          its index is the part's place in the build.
  */
 struct NetworkFeature {
-    enum Kind : quint8 { Node = 0, Link = 1, Subcatchment = 2, Gage = 3 };
+    enum Kind : quint8 { Node = 0, Link = 1, Subcatchment = 2, Gage = 3, Vector = 4 };
     Kind kind = Node;
     int index = -1; ///< m_nodes, m_links, m_catchments or m_gages index.
 };
@@ -137,6 +152,9 @@ struct NetworkFeature {
  * \brief The instances that share one anchor.
  * \details Segments hold the subcatchment outlines (and outlet lines) first, then the links, so
  *          links draw over outlines. Each instance names its feature in the snapshot's feature table.
+ *          R32: a chunk holds the instances of one kNetworkCellMeters square of the canvas (a
+ *          piece by its start), at most kMaxNetworkChunkInstances of them, so the view leaves out
+ *          the chunks it does not see.
  */
 struct NetworkChunk {
     Vec3d anchor;                         ///< World position the offsets are relative to.
@@ -200,6 +218,8 @@ struct NetworkConduit {
                        std::numeric_limits<double>::quiet_NaN()};
     double yFull = 0.0; ///< Full depth, project length units.
     float tube = 0.0f;  ///< The tube's diameter, meters (NetworkSegment::tube).
+    /// N1: the tube's section (NetworkSegment::section): kind, width, floor, meters.
+    float section[3] = {0.0f, 0.0f, 0.0f};
     std::vector<NetworkConduitPiece> pieces; ///< From the from-node to the to-node.
 };
 
@@ -322,6 +342,23 @@ buildNetworkSnapshot(const SWMMModelLayer &layer, const GeoFrame &frame,
 buildSelectionSnapshot(const SWMMModelLayer &layer, const NetworkSnapshot &network);
 
 /*!
+ * \brief P4.6d (R14): the lines and points of the shown GIS vector \p layers, bottom first, as
+ *        their 2D items draw them (GISVectorLayer::populateScene). GUI thread.
+ * \details Lines in the symbol's pen (color, width, pattern, cap; a cosmetic 0 is 1 px), points
+ *          in its marker (shape, size, fill, outline), both at the layer's opacity, on the
+ *          surface (\p heights) and drawn on top of it: never elevated, under the model's
+ *          network (the view draws them first). The selection is written in at build, as 2D
+ *          draws it: a selected line in the selection pen's color, 2 px wider, solid; a
+ *          selected point filled in it; so the view rebuilds when the selection changes.
+ *          Polygons are left to the drape; a hidden or clear layer draws nothing.
+ * \param canvasSRS The canvas CRS the layers reproject to.
+ * \return Null when nothing is drawn.
+ */
+[[nodiscard]] std::shared_ptr<const NetworkSnapshot>
+buildVectorSnapshot(const QList<GISVectorLayer *> &layers, const GeoFrame &frame,
+                    const SpatialReferenceSystem *canvasSRS, const HeightField *heights = nullptr);
+
+/*!
  * \brief The colors \p results paints \p network's nodes and links this step (R11). GUI thread.
  * \details SWMMResultsLayer::displayedColors for each node and link kind, at the layer's opacity;
  *          null while the layer is hidden or transparent.
@@ -390,9 +427,10 @@ buildSurcharge(const SWMMResultsLayer &results, const NetworkSnapshot &network,
 /*!
  * \struct PipeFillPiece
  * \brief The water in one tube piece: one instance of NetworkPass's fill pipeline (owner
- *        2026-12-09). 52 bytes, the instance layout of network_fill.vert.
+ *        2026-12-09). 64 bytes, the instance layout of network_fill.vert.
  * \details The water surface is a plane through the axis ends' levels; the shader keeps the part
- *          of the capsule of \c radius around the axis that is under it.
+ *          of the capsule of \c radius around the axis that is under it (N1: of the box, trough
+ *          or elliptic tube of \c section, as a little inside the link's as \c radius is).
  */
 struct PipeFillPiece {
     float a[3] = {0.0f, 0.0f, 0.0f}; ///< Axis start, relative to the network chunk's anchor.
@@ -405,8 +443,11 @@ struct PipeFillPiece {
     /// PF9: the fill style's 8x8 pattern, Qt's own, as bits: rows 0 to 3 in the first word, 4 to
     /// 7 in the second, bit (row % 4) * 8 + column set where Qt paints; zero: no hatch.
     quint32 hatch[2] = {0u, 0u};
+    /// N1: the section (NetworkConduit::section): kind, width and floor a little inside the
+    /// link's, meters; kind 0: the capsule.
+    float section[3] = {0.0f, 0.0f, 0.0f};
 };
-static_assert(sizeof(PipeFillPiece) == 52, "network_fill.vert reads 52-byte instances");
+static_assert(sizeof(PipeFillPiece) == 64, "network_fill.vert reads 64-byte instances");
 
 /*! \struct PipeFullnessChunk \brief The water and grade line pieces on one network chunk. */
 struct PipeFullnessChunk {
@@ -520,6 +561,33 @@ inline constexpr double kMaxSegmentMeters = 50.0;
 inline constexpr double kMaxElevatedSegmentMeters = 500.0;
 /*! \brief NetworkSegment::caps of a node's body (P4.8, R25): a flat-ended upright cylinder. */
 inline constexpr float kBodyCaps = 4.0f;
+/*!
+ * \brief NetworkSegment::caps of a node's stem (R33): drawn as a wire with both round caps; with
+ *        a body, not drawn while the whole of it is under a pixel on the screen.
+ */
+inline constexpr float kStemCaps = 5.0f;
+/*!
+ * \brief R32: side of the canvas squares the network is chunked by, meters, counted from the
+ *        nodes' south-west corner: a network smaller than one is one chunk.
+ */
+inline constexpr double kNetworkCellMeters = 1000.0;
+/*! \brief R32: most segments, markers and arrows in one chunk; a fuller square opens another. */
+inline constexpr std::size_t kMaxNetworkChunkInstances = 50'000;
+
+/*!
+ * \struct NetworkChunkBounds
+ * \brief R32: what a chunk can cover, for the view to leave it out when it sees none of it.
+ */
+struct NetworkChunkBounds {
+    Vec3d center;        ///< World.
+    double radius = 0.0; ///< Reaches every piece's ends, glyph and arrowhead, world units.
+    double tube = 0.0;   ///< Its widest tube, section (N1: with its run-ons) or body, meters
+                         ///< (drawn taller with the exaggeration).
+    double pixels = 0.0; ///< How far a glyph, arrowhead or line reaches past its point, px.
+};
+
+/*! \brief R32: \p chunk's bounds; a zero radius around its anchor when it is empty. */
+[[nodiscard]] NetworkChunkBounds networkChunkBounds(const NetworkChunk &chunk);
 
 /*!
  * \struct NetworkLayerAccess

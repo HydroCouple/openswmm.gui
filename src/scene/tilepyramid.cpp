@@ -121,33 +121,6 @@ bool beyondHorizon(const TileBounds &b, const Vec3d &sub, double subLon, double 
     return nearest - 0.5 * step - latitudeMargin > horizonAngle;
 }
 
-/*! \brief True when the sphere lies wholly outside the view. */
-bool outsideFrustum(const CameraView &view, const Vec3d &center, double radius)
-{
-    const Vec3d d = center - view.eye;
-    const double depth = d.dot(view.forward);
-    if (depth < -radius)
-        return true;
-    const Vec3d right = view.right();
-    if (view.orthographic) {
-        const double halfH = view.halfHeight;
-        const double halfW = halfH * view.aspect();
-        const double x = d.dot(right);
-        const double y = d.dot(view.up);
-        return std::abs(x) > halfW + radius || std::abs(y) > halfH + radius;
-    }
-    const double tanY = std::tan(0.5 * view.fieldOfView * kDegree);
-    const double tanX = tanY * view.aspect();
-    // Inward normals of the four side planes, all through the eye.
-    const Vec3d planes[4] = {
-        (right + view.forward * tanX).normalized(), (view.forward * tanX - right).normalized(),
-        (view.up + view.forward * tanY).normalized(), (view.forward * tanY - view.up).normalized()};
-    for (const Vec3d &n : planes)
-        if (d.dot(n) < -radius)
-            return true;
-    return false;
-}
-
 } // namespace
 
 TileId TilePyramid::tileAt(double lon, double lat, int z)
@@ -248,7 +221,7 @@ TilePyramid::Selection TilePyramid::select(const CameraView &view, double maxEdg
             return;
         }
         const TileHull hull = hullOf(b);
-        if (outsideFrustum(view, hull.center, hull.radius + raise)) {
+        if (view.outsideFrustum(hull.center, hull.radius + raise)) {
             ++out.culledFrustum;
             return;
         }

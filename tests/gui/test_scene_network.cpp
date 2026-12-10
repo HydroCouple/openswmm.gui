@@ -57,6 +57,7 @@
 #include "render/renderers/categorizedrenderer.h"
 #include "render/selectioncasing.h"
 #include "render/symbolstyle.h"
+#include "layers/gisvectorlayer.h"
 #include "layers/swmmmodellayer.h"
 #include "layers/swmmresultslayer.h"
 #include "map/mapcanvas.h"
@@ -79,6 +80,8 @@
 #include "scene/tilepyramid.h"
 #include "swmmvisprojectwindow.h"
 #include "ui/dialogs/editors/swmmelementsymboleditor.h"
+#include "ui/sectionview/sectionmodelbuilders.h"
+#include "ui/sectionview/xsectsampler.h"
 #include "ui/dialogs/layerstyledialog.h"
 #include "ui/widgets/colorbutton.h"
 
@@ -104,6 +107,7 @@
 #include <QSignalSpy>
 #include <QSpinBox>
 #include <QTest>
+#include <QTextStream>
 
 #include <rhi/qrhi.h>
 
@@ -673,8 +677,29 @@ private slots:
     void tubesThickenWithTheExaggeration();
     void nearPipesHideFarPipes();
     void transparentSolidsHideNothing();
+    void networkChunksAreSpatialCells();
+    void chunksHoldAtMostTheCap();
+    void chunkBoundsHoldEveryInstance();
+    void outsideFrustumCountsPixels();
+    void frustumDrawsOnlyTheChunksInView();
+    void aGlyphJustOffTheEdgeStillShows();
+    void recolorUploadsOncePerStep();
+    void farArrowsAreSkipped();
+    void subPixelBodiesAndStemsAreSkipped();
+    void streetPicturesUnchangedByLod();
     void scaleMeasurement();
     void bellingeFidelity();
+    void gisLinesAndPointsFollowTheirSymbol();
+    void gisSelectionIsBakedAtBuild();
+    void gisHiddenLayerAndPolygonsDrawNothing();
+    void gisLinesAndPointsSitOnTheTerrain();
+    void gisLinesAndPointsDrawOffscreen();
+    void storageStandsOnItsSurfaceArea();
+    void sectionsFollowTheEngineShapes();
+    void picksAcrossTheWholeSection();
+    void boxesAreAsWideAsTheirSpan();
+    void troughsAreOpenAtTheTop();
+    void bentBoxesMeetAtAMitre();
 };
 
 void TestSceneNetwork::initTestCase()
@@ -4392,10 +4417,13 @@ void TestSceneNetwork::nodesHaveBodiesFromInvertToRim()
     };
     // W: PU1 has no section. A: P1 (1 m). B: P1, P2. C: P2 (0.6), P3 (0.8), OR1 (0.5). D: P3,
     // OR1, WR1 (1 m), P4. E: WR1, P4, P5 (1 m). OUT1: OL1 (none). OUT2: P5. F, OUT3: X1 (0.8).
-    const Body bodies[] = {{"W", 4.0, 12.0, 1.2},   {"A", 10.0, 13.0, 1.25}, {"B", 9.0, 13.0, 1.25},
-                           {"C", 8.5, 12.5, 1.2},   {"D", 8.2, 12.2, 1.25},  {"E", 7.6, 11.6, 1.25},
-                           {"OUT1", 7.0, 7.0, 0.0}, {"OUT2", 6.8, 6.8, 0.0}, {"F", 5.0, 7.0, 1.2},
-                           {"OUT3", 4.8, 4.8, 0.0}};
+    // N2: W, a storage unit of 12 m2 (FUNCTIONAL 12 0 0), is a cylinder of that area: 3.909 m.
+    // N1: a body holds its widest joining section: C P3's 1.6 m span, D WR1's 2 m, E P5's 3 m top.
+    const Body bodies[] = {{"W", 4.0, 12.0, 3.9088}, {"A", 10.0, 13.0, 1.25},
+                           {"B", 9.0, 13.0, 1.25},   {"C", 8.5, 12.5, 2.0},
+                           {"D", 8.2, 12.2, 2.5},    {"E", 7.6, 11.6, 3.75},
+                           {"OUT1", 7.0, 7.0, 0.0},  {"OUT2", 6.8, 6.8, 0.0},
+                           {"F", 5.0, 7.0, 1.2},     {"OUT3", 4.8, 4.8, 0.0}};
     constexpr double kGround = 12.0; // B's rim is 1 m over it, C's 0.5 m, A's 1 m; W's on it
     PlateauHeights plateau{float(kGround)};
     HeightField field;
@@ -4757,6 +4785,650 @@ void TestSceneNetwork::transparentSolidsHideNothing()
                             .arg(crossingColor.name(), besideColor.name())));
 }
 
+namespace
+{
+
+constexpr double kGridX0 = 1160000.0; ///< R32's grids: make_grid_network_inp.py's origin.
+constexpr double kGridY0 = 7430000.0;
+
+/*!
+ * \brief R32: make_grid_network_inp.py's square grid of \p n by \p n junctions \p spacing meters
+ *        apart (EPSG:3857 near Bellinge, each joined to its east neighbor, each row's last to an
+ *        outfall), written to the test output. Its path; empty when it cannot be written.
+ */
+QString writeGridNetwork(int n, double spacing)
+{
+    const QString dir = outputDir() + QStringLiteral("/r32");
+    QDir().mkpath(dir);
+    const QString path = dir + QStringLiteral("/grid_%1x%2m.inp").arg(n).arg(spacing);
+    QFile file(path);
+    if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate | QIODevice::Text))
+        return {};
+    QTextStream out(&file);
+    const auto number = [](double v) { return QString::number(v, 'f', 2); };
+    out << "[TITLE]\nR32 grid network (tests/gui/test_scene_network.cpp)\n\n[OPTIONS]\n"
+           "FLOW_UNITS CMS\nINFILTRATION HORTON\nFLOW_ROUTING KINWAVE\nSTART_DATE 01/01/2000\n"
+           "START_TIME 00:00:00\nEND_DATE 01/01/2000\nEND_TIME 00:10:00\nREPORT_STEP 00:01:00\n"
+           "WET_STEP 00:01:00\nDRY_STEP 00:01:00\nROUTING_STEP 0:00:30\nCRS EPSG:3857\n\n"
+           "[JUNCTIONS]\n";
+    for (int j = 0; j < n; ++j)
+        for (int i = 0; i < n; ++i)
+            out << "J" << j << "_" << i << " 10 3 0 0 0\n";
+    out << "\n[OUTFALLS]\n";
+    for (int j = 0; j < n; ++j)
+        out << "O" << j << " 9 FREE NO\n";
+    out << "\n[CONDUITS]\n";
+    for (int j = 0; j < n; ++j)
+        for (int i = 0; i < n; ++i) {
+            const QString to = i + 1 < n ? QStringLiteral("J%1_%2").arg(j).arg(i + 1)
+                                         : QStringLiteral("O%1").arg(j);
+            out << "C" << j << "_" << i << " J" << j << "_" << i << " " << to << " "
+                << number(spacing) << " 0.013 0 0 0 0\n";
+        }
+    out << "\n[XSECTIONS]\n";
+    for (int j = 0; j < n; ++j)
+        for (int i = 0; i < n; ++i)
+            out << "C" << j << "_" << i << " CIRCULAR 0.6 0 0 0 1\n";
+    out << "\n[COORDINATES]\n";
+    for (int j = 0; j < n; ++j) {
+        for (int i = 0; i < n; ++i)
+            out << "J" << j << "_" << i << " " << number(kGridX0 + i * spacing) << " "
+                << number(kGridY0 + j * spacing) << "\n";
+        out << "O" << j << " " << number(kGridX0 + n * spacing) << " "
+            << number(kGridY0 + j * spacing) << "\n";
+    }
+    return out.status() == QTextStream::Ok ? path : QString();
+}
+
+/*! \brief R32: a model opened as the app opens one (not shown), with its globe frame. */
+struct OpenedModel {
+    OpenSWMMVisWorkspace *ws = nullptr;
+    SWMMVisProjectWindow *window = nullptr;
+    std::unique_ptr<GeoFrame> frame;
+
+    ~OpenedModel()
+    {
+        frame.reset();
+        delete window;
+        delete ws;
+    }
+
+    bool open(const QString &path)
+    {
+        ws = OpenSWMMVisWorkspace::newInstance(QString(), nullptr);
+        window = new SWMMVisProjectWindow(ws, path, nullptr);
+        QList<QString> warnings, errors;
+        if (path.isEmpty() || !window->loadModel(warnings, errors) || !window->modelLayer())
+            return false;
+        frame = std::make_unique<GeoFrame>(window->canvas()->canvasSRS());
+        return frame->isGlobe();
+    }
+
+    [[nodiscard]] SWMMModelLayer &layer() const { return *window->modelLayer(); }
+};
+
+/*! \brief R32: frames drawn into one target, so what a pass keeps from frame to frame counts. */
+struct FrameTarget {
+    QRhi &rhi;
+    std::unique_ptr<QRhiTexture> color;
+    std::unique_ptr<QRhiTexture> depth;
+    std::unique_ptr<QRhiRenderBuffer> depthBuffer;
+    std::unique_ptr<QRhiTextureRenderTarget> target;
+    std::unique_ptr<QRhiRenderPassDescriptor> pass;
+    bool ok = false;
+
+    FrameTarget(QRhi &device, const QSize &size) : rhi(device)
+    {
+        color.reset(rhi.newTexture(QRhiTexture::RGBA8, size, 1,
+                                   QRhiTexture::RenderTarget | QRhiTexture::UsedAsTransferSource));
+        if (!color->create())
+            return;
+        QRhiTextureRenderTargetDescription description{QRhiColorAttachment(color.get())};
+        depth.reset(rhi.newTexture(QRhiTexture::D32F, size, 1, QRhiTexture::RenderTarget));
+        if (rhi.isTextureFormatSupported(QRhiTexture::D32F) && depth->create()) {
+            description.setDepthTexture(depth.get());
+        } else {
+            depthBuffer.reset(rhi.newRenderBuffer(QRhiRenderBuffer::DepthStencil, size, 1));
+            if (!depthBuffer->create())
+                return;
+            description.setDepthStencilBuffer(depthBuffer.get());
+        }
+        target.reset(rhi.newTextureRenderTarget(description));
+        pass.reset(target->newCompatibleRenderPassDescriptor());
+        target->setRenderPassDescriptor(pass.get());
+        ok = target->create();
+    }
+
+    /*! \brief One frame; the image it left. */
+    QImage draw(GlobeRenderer &renderer, const GlobeRenderer::FrameInput &input)
+    {
+        QRhiCommandBuffer *commands = nullptr;
+        if (rhi.beginOffscreenFrame(&commands) != QRhi::FrameOpSuccess)
+            return {};
+        if (!renderer.render(&rhi, commands, target.get(), input)) {
+            rhi.endOffscreenFrame();
+            return {};
+        }
+        QRhiReadbackResult readback;
+        QRhiResourceUpdateBatch *batch = rhi.nextResourceUpdateBatch();
+        batch->readBackTexture(QRhiReadbackDescription(color.get()), &readback);
+        commands->resourceUpdate(batch);
+        rhi.endOffscreenFrame();
+        QImage image =
+            QImage(reinterpret_cast<const uchar *>(readback.data.constData()),
+                   readback.pixelSize.width(), readback.pixelSize.height(), QImage::Format_RGBA8888)
+                .copy();
+        if (rhi.isYUpInFramebuffer())
+            image = image.flipped(Qt::Vertical);
+        return image;
+    }
+};
+
+/*! \brief R32: a plan view of 300 x 300 px centered on canvas \p x, \p y, \p range meters out. */
+void lookPlanAt(SceneCameraModel &camera, const GeoFrame &frame, double x, double y, double range)
+{
+    camera.setFrame(&frame);
+    camera.setViewportSize({300, 300});
+    camera.setMode(Mode::Plan);
+    camera.lookAt(worldOf(frame, x, y), range, 0.0, 0.0);
+}
+
+} // namespace
+
+void TestSceneNetwork::networkChunksAreSpatialCells()
+{
+    // R32: the network is chunked by kNetworkCellMeters squares of the canvas counted from the
+    // nodes' south-west corner, so the view can leave out what it does not see. The fixture's
+    // nodes lie in one square, its subcatchment and C1's bend (south and west of them) in two
+    // more; a 2.7 km grid is three squares by three.
+    QCOMPARE(buildNetworkSnapshot(*m_layer, *m_frame)->chunks.size(), std::size_t(3));
+    OpenedModel grid;
+    QVERIFY(grid.open(writeGridNetwork(30, 90.0)));
+    const auto network = buildNetworkSnapshot(grid.layer(), *grid.frame);
+    QCOMPARE(network->chunks.size(), std::size_t(9));
+    std::size_t markers = 0;
+    for (const NetworkChunk &chunk : network->chunks) {
+        QVERIFY(!chunk.markers.empty());
+        markers += chunk.markers.size();
+        // A square's diagonal at most apart (EPSG:3857's meters are shorter on the ground).
+        for (const NetworkMarker &a : chunk.markers)
+            for (const NetworkMarker &b : chunk.markers)
+                QVERIFY((toWorld(chunk.anchor, a.position) - toWorld(chunk.anchor, b.position))
+                            .length() <= kNetworkCellMeters * std::sqrt(2.0));
+    }
+    QCOMPARE(markers, std::size_t(30 * 30 + 30));
+}
+
+void TestSceneNetwork::chunksHoldAtMostTheCap()
+{
+    // R32: a square with more than kMaxNetworkChunkInstances instances spills into more chunks,
+    // none over the cap, every instance kept.
+    OpenedModel grid;
+    QVERIFY(grid.open(writeGridNetwork(200, 4.0))); // 800 m: one square, 80,200 instances
+    const auto network = buildNetworkSnapshot(grid.layer(), *grid.frame);
+    QVERIFY2(network->chunks.size() >= 2, qPrintable(QString::number(network->chunks.size())));
+    std::size_t total = 0;
+    for (const NetworkChunk &chunk : network->chunks) {
+        const std::size_t n = chunk.segments.size() + chunk.markers.size() + chunk.arrows.size();
+        QVERIFY2(n <= kMaxNetworkChunkInstances, qPrintable(QString::number(n)));
+        total += n;
+    }
+    QVERIFY(total > kMaxNetworkChunkInstances);
+    QCOMPARE(total, network->segmentCount() + network->markerCount() + network->arrowCount());
+}
+
+void TestSceneNetwork::chunkBoundsHoldEveryInstance()
+{
+    // R32: networkChunkBounds reaches every piece's ends, glyph and arrowhead of its chunk, and
+    // says how far its glyphs, arrowheads and lines reach on the screen and its widest tube.
+    OpenedModel grid;
+    QVERIFY(grid.open(writeGridNetwork(30, 90.0)));
+    SWMMElementSymbol conduit = grid.layer().conduitSymbol();
+    conduit.showArrows = true;
+    conduit.arrowOnlyWhenFlowPos = false;
+    conduit.arrowSize = 20.0;
+    conduit.arrowWidth = 12.0;
+    grid.layer().setConduitSymbol(conduit);
+    PlateauHeights plateau(0.0f);
+    HeightField field;
+    field.setProvider(&plateau);
+    const auto network =
+        buildNetworkSnapshot(grid.layer(), *grid.frame, &field, NetworkPlacement::AtInverts);
+    QVERIFY(network->elevated);
+    QCOMPARE(network->chunks.size(), std::size_t(9));
+    double tube = 0.0;
+    for (const NetworkChunk &chunk : network->chunks) {
+        const NetworkChunkBounds b = networkChunkBounds(chunk);
+        const auto inside = [&](const float(&p)[3]) {
+            return (toWorld(chunk.anchor, p) - b.center).length() <= b.radius + 1e-3;
+        };
+        QVERIFY(!chunk.arrows.empty());
+        for (const NetworkSegment &s : chunk.segments) {
+            QVERIFY(inside(s.a) && inside(s.b));
+            QVERIFY(b.tube >= s.tube);
+            QVERIFY(b.pixels >= 0.5 * std::max(s.width, s.selectedWidth));
+            tube = std::max(tube, double(s.tube));
+        }
+        for (const NetworkMarker &m : chunk.markers) {
+            QVERIFY(inside(m.position));
+            QVERIFY(b.pixels >= 0.5 * m.size + m.outlineWidth);
+        }
+        for (const NetworkArrow &a : chunk.arrows) {
+            QVERIFY(inside(a.position));
+            QVERIFY(b.pixels >= 0.5 * a.length);
+        }
+    }
+    QVERIFY2(tube > 0.5, "the conduits are drawn as tubes");
+    // An empty chunk reaches nothing, at its anchor.
+    NetworkChunk empty;
+    empty.anchor = Vec3d(1.0, 2.0, 3.0);
+    const NetworkChunkBounds none = networkChunkBounds(empty);
+    QCOMPARE(none.radius, 0.0);
+    QCOMPARE((none.center - empty.anchor).length(), 0.0);
+}
+
+void TestSceneNetwork::outsideFrustumCountsPixels()
+{
+    // R32: CameraView::outsideFrustum widens the sphere by a margin in pixels: a point 6 px past
+    // the left edge is outside alone and with a 3 px margin, inside with a 10 px one, in a
+    // perspective and an orthographic view.
+    const Vec3d j1 = worldOf(*m_frame, kNodes[0]);
+    for (const Mode mode : {Mode::Perspective, Mode::Plan}) {
+        SceneCameraModel camera;
+        camera.setFrame(m_frame.get());
+        camera.setViewportSize({400, 300});
+        camera.setMode(mode);
+        camera.lookAt(j1, 600.0, 0.0, mode == Mode::Plan ? 0.0 : 40.0);
+        const CameraView view = camera.view();
+        Vec3d origin;
+        Vec3d direction;
+        view.rayAt(QPointF(-6.0, 150.0), origin, direction);
+        const double depth = (j1 - view.eye).dot(view.forward);
+        const Vec3d point = origin + direction * ((depth - (origin - view.eye).dot(view.forward)) /
+                                                  direction.dot(view.forward));
+        QVERIFY(view.outsideFrustum(point, 0.0));
+        QVERIFY(view.outsideFrustum(point, 0.0, 3.0));
+        QVERIFY(!view.outsideFrustum(point, 0.0, 10.0));
+        QVERIFY(!view.outsideFrustum(j1, 0.0));
+    }
+}
+
+void TestSceneNetwork::frustumDrawsOnlyTheChunksInView()
+{
+    // R32: a view of one square leaves the other chunks out and draws the picture every chunk
+    // draws.
+    Device device = openDevice();
+    if (!device.rhi)
+        QSKIP("No QRhi device with texture arrays");
+    OpenedModel grid;
+    QVERIFY(grid.open(writeGridNetwork(30, 90.0)));
+    const auto network = buildNetworkSnapshot(grid.layer(), *grid.frame);
+    QCOMPARE(network->chunks.size(), std::size_t(9));
+    SceneCameraModel camera;
+    lookPlanAt(camera, *grid.frame, kGridX0 + 300.0, kGridY0 + 300.0, 400.0);
+    const GlobeRenderer::FrameInput input = inputFor(camera);
+    QImage images[2];
+    NetworkPass::Stats stats[2];
+    for (const bool culling : {true, false}) {
+        GlobeRenderer renderer;
+        auto ownedPass = std::make_unique<NetworkPass>();
+        NetworkPass *pass = ownedPass.get();
+        renderer.addPass(std::move(ownedPass));
+        pass->setNetwork(network);
+        pass->setCulling(culling);
+        images[culling ? 0 : 1] = drawOffscreen(*device.rhi, renderer, input);
+        stats[culling ? 0 : 1] = pass->stats();
+    }
+    QVERIFY(!images[0].isNull() && !images[1].isNull());
+    images[0].save(outputDir() + QStringLiteral("/r32-frustum-culled.png"));
+    images[1].save(outputDir() + QStringLiteral("/r32-frustum-all.png"));
+    QVERIFY2(stats[0].culled >= 4, qPrintable(QString::number(stats[0].culled)));
+    QCOMPARE(stats[1].culled, 0);
+    QCOMPARE(stats[1].markersDrawn, int(network->markerCount()));
+    QVERIFY(stats[0].markersDrawn > 0 && stats[0].markersDrawn < stats[1].markersDrawn);
+    int differ = 0;
+    for (int y = 0; y < images[0].height(); ++y)
+        for (int x = 0; x < images[0].width(); ++x)
+            differ += images[0].pixel(x, y) != images[1].pixel(x, y) ? 1 : 0;
+    QCOMPARE(differ, 0);
+}
+
+void TestSceneNetwork::aGlyphJustOffTheEdgeStillShows()
+{
+    // R32: a chunk whose point is past the view's edge but whose glyph reaches into the view is
+    // drawn: a 40 px node 10 px left of the view shows in the view's first columns.
+    Device device = openDevice();
+    if (!device.rhi)
+        QSKIP("No QRhi device with texture arrays");
+    SceneCameraModel camera;
+    lookPlanAt(camera, *m_frame, kNodes[0].x, kNodes[0].y, 600.0);
+    const std::optional<Vec3d> at = camera.worldAt(QPointF(-10.0, 150.0));
+    QVERIFY(at);
+    const QColor red(220, 20, 20);
+    auto network = std::make_shared<NetworkSnapshot>(*oneNode(*at, red));
+    network->chunks.front().markers.front().size = 40.0f;
+    GlobeRenderer renderer;
+    auto ownedPass = std::make_unique<NetworkPass>();
+    NetworkPass *pass = ownedPass.get();
+    renderer.addPass(std::move(ownedPass));
+    pass->setNetwork(network);
+    const QImage image = drawOffscreen(*device.rhi, renderer, inputFor(camera));
+    QVERIFY(!image.isNull());
+    image.save(outputDir() + QStringLiteral("/r32-glyph-off-edge.png"));
+    QCOMPARE(pass->stats().culled, 0);
+    const QColor shown = image.pixelColor(3, 150);
+    QVERIFY2(colorDistance(shown, red) <= 30, qPrintable(shown.name()));
+}
+
+void TestSceneNetwork::recolorUploadsOncePerStep()
+{
+    // R32: a step's result colors are written for every chunk, those out of view too: a node
+    // colored while its chunk is left out shows the color when the view turns to it, with no
+    // upload then.
+    Device device = openDevice();
+    if (!device.rhi)
+        QSKIP("No QRhi device with texture arrays");
+    OpenedModel grid;
+    QVERIFY(grid.open(writeGridNetwork(30, 90.0)));
+    const auto network = buildNetworkSnapshot(grid.layer(), *grid.frame);
+    QCOMPARE(network->chunks.size(), std::size_t(9));
+    int corner = -1;
+    for (std::size_t f = 0; f < network->features.size(); ++f)
+        if (network->features[f].kind == NetworkFeature::Node &&
+            featureName(grid.layer(), network->features[f]) == QLatin1String("J29_29"))
+            corner = int(f);
+    QVERIFY(corner >= 0);
+    const QColor red(230, 20, 20);
+    auto colors = std::make_shared<ResultColorsSnapshot>();
+    colors->networkRevision = network->revision;
+    colors->revision = 1;
+    colors->colors.assign(network->features.size(), 0u);
+    colors->colors[std::size_t(corner)] = pack(red);
+
+    GlobeRenderer renderer;
+    auto ownedPass = std::make_unique<NetworkPass>();
+    NetworkPass *pass = ownedPass.get();
+    renderer.addPass(std::move(ownedPass));
+    pass->setNetwork(network);
+    FrameTarget target(*device.rhi, {300, 300});
+    QVERIFY(target.ok);
+    const auto release = qScopeGuard([&] { renderer.release(); });
+    SceneCameraModel camera;
+    lookPlanAt(camera, *grid.frame, kGridX0 + 300.0, kGridY0 + 300.0, 400.0);
+    QVERIFY(!target.draw(renderer, inputFor(camera)).isNull()); // the corner's chunk is out
+    QVERIFY(pass->stats().culled >= 4);
+    pass->setResultColors(colors);
+    QVERIFY(!target.draw(renderer, inputFor(camera)).isNull());
+    QVERIFY(pass->stats().uploadedFlags);
+    QVERIFY(pass->stats().culled >= 4);
+
+    const double far = 29 * 90.0;
+    lookPlanAt(camera, *grid.frame, kGridX0 + far, kGridY0 + far, 400.0);
+    const QImage image = target.draw(renderer, inputFor(camera));
+    QVERIFY(!image.isNull());
+    image.save(outputDir() + QStringLiteral("/r32-recolor-out-of-view.png"));
+    QVERIFY(!pass->stats().uploadedFlags);
+    const std::optional<QPointF> at =
+        camera.pixelAt(worldOf(*grid.frame, kGridX0 + far, kGridY0 + far));
+    QVERIFY(at);
+    const QColor shown = image.pixelColor(int(std::floor(at->x())), int(std::floor(at->y())));
+    QVERIFY2(colorDistance(shown, red) <= 30, qPrintable(shown.name()));
+}
+
+namespace
+{
+
+/*! \brief R33: \p network drawn over flat ground at 0 m, with the screen LOD \p lod. */
+QImage drawWithLod(QRhi &rhi, const SceneCameraModel &camera,
+                   const std::shared_ptr<const NetworkSnapshot> &network, bool lod,
+                   const std::shared_ptr<const SelectionSnapshot> &selection = {})
+{
+    PlateauHeights plateau(0.0f);
+    GlobeRenderer renderer;
+    renderer.setHeightProvider(&plateau);
+    if (network) {
+        auto ownedPass = std::make_unique<NetworkPass>();
+        NetworkPass *pass = ownedPass.get();
+        renderer.addPass(std::move(ownedPass));
+        pass->setNetwork(network);
+        pass->setScreenLod(lod);
+        if (selection)
+            pass->setSelection(selection);
+    }
+    GlobeRenderer::FrameInput input = inputFor(camera);
+    input.exaggeration = 1.0;
+    input.worldBasemap = false;
+    input.surfaceColor = QColor(244, 244, 240);
+    return drawOffscreen(rhi, renderer, input);
+}
+
+/*! \brief How many pixels differ between \p a and \p b (the same size). */
+int pixelsApart(const QImage &a, const QImage &b)
+{
+    int differ = 0;
+    for (int y = 0; y < a.height(); ++y)
+        for (int x = 0; x < a.width(); ++x)
+            differ += a.pixel(x, y) != b.pixel(x, y) ? 1 : 0;
+    return differ;
+}
+
+} // namespace
+
+void TestSceneNetwork::farArrowsAreSkipped()
+{
+    // R33: a link shorter on the screen than its arrowhead shows no head (the 2D map draws every
+    // head). NetworkArrow::span scales the head's two points to the link's length. C2 (200 m)
+    // shows its head in a plan view 600 m out. About 16 px long on the screen it shows none, and
+    // with the screen LOD off it shows it again.
+    SWMMElementSymbol conduit = m_layer->conduitSymbol();
+    const SWMMElementSymbol saved = conduit;
+    conduit.showArrows = true;
+    conduit.arrowSize = 20.0;
+    conduit.arrowWidth = 12.0;
+    conduit.arrowColor = QColor(200, 30, 200);
+    conduit.arrowOnlyWhenFlowPos = false;
+    m_layer->setConduitSymbol(conduit);
+    const std::shared_ptr<const NetworkSnapshot> network = buildNetworkSnapshot(*m_layer, *m_frame);
+    m_layer->setConduitSymbol(saved);
+    const Place c2Middle = {"C2", 0.5 * (kNodes[1].x + kNodes[2].x), kNodes[1].y};
+    // span times the distance between the head's two points is the link's length: C2 is
+    // straight, and C1 bends.
+    const double c2 = (worldOf(*m_frame, kNodes[2]) - worldOf(*m_frame, kNodes[1])).length();
+    const double c1 = (worldOf(*m_frame, kBend) - worldOf(*m_frame, kNodes[0])).length() +
+                      (worldOf(*m_frame, kNodes[1]) - worldOf(*m_frame, kBend)).length();
+    int found = 0;
+    for (const NetworkChunk &chunk : network->chunks)
+        for (const NetworkArrow &arrow : chunk.arrows) {
+            const Vec3d at = toWorld(chunk.anchor, arrow.position);
+            const double reach =
+                double(arrow.span) * (toWorld(chunk.anchor, arrow.toward) - at).length();
+            for (const auto &[place, length] : {std::pair{c2Middle, c2}, std::pair{kBend, c1}})
+                if ((at - worldOf(*m_frame, place)).length() <= kFloatBudget) {
+                    ++found;
+                    QVERIFY2(std::abs(reach - length) <= 1e-3 * length,
+                             qPrintable(QStringLiteral("%1: %2 m, not %3 m")
+                                            .arg(QLatin1String(place.name))
+                                            .arg(reach)
+                                            .arg(length)));
+                }
+        }
+    QCOMPARE(found, 2);
+
+    Device device = openDevice();
+    if (!device.rhi)
+        QSKIP("No QRhi device with texture arrays");
+    SceneCameraModel camera;
+    camera.setFrame(m_frame.get());
+    camera.setViewportSize({400, 300});
+    camera.setMode(Mode::Plan);
+    const auto c2Pixels = [&] {
+        const std::optional<QPointF> a = camera.pixelAt(worldOf(*m_frame, kNodes[1]));
+        const std::optional<QPointF> b = camera.pixelAt(worldOf(*m_frame, kNodes[2]));
+        return a && b ? std::hypot(b->x() - a->x(), b->y() - a->y()) : 0.0;
+    };
+    const auto middleOf = [&](const QImage &image) {
+        const std::optional<QPointF> at = camera.pixelAt(worldOf(*m_frame, c2Middle));
+        return at ? image.pixelColor(int(std::floor(at->x())), int(std::floor(at->y()))) : QColor();
+    };
+    camera.lookAt(worldOf(*m_frame, c2Middle), 600.0, 0.0, 0.0);
+    const double near = c2Pixels();
+    QVERIFY2(near > 40.0, qPrintable(QString::number(near)));
+    const QImage shown = drawWithLod(*device.rhi, camera, network, true);
+    QVERIFY(!shown.isNull());
+    QVERIFY2(colorDistance(middleOf(shown), conduit.arrowColor) <= 8,
+             qPrintable(middleOf(shown).name()));
+
+    camera.lookAt(worldOf(*m_frame, c2Middle), 600.0 * near / 16.0, 0.0, 0.0);
+    const double far = c2Pixels();
+    QVERIFY2(far > 12.0 && far < 18.0, qPrintable(QString::number(far)));
+    const QImage skipped = drawWithLod(*device.rhi, camera, network, true);
+    const QImage drawn = drawWithLod(*device.rhi, camera, network, false);
+    QVERIFY(!skipped.isNull() && !drawn.isNull());
+    skipped.save(outputDir() + QStringLiteral("/r33-far-arrow-skipped.png"));
+    drawn.save(outputDir() + QStringLiteral("/r33-far-arrow-drawn.png"));
+    QVERIFY2(colorDistance(middleOf(skipped), conduit.arrowColor) > 40,
+             qPrintable(middleOf(skipped).name()));
+    QVERIFY2(colorDistance(middleOf(drawn), conduit.arrowColor) <= 8,
+             qPrintable(middleOf(drawn).name()));
+}
+
+void TestSceneNetwork::subPixelBodiesAndStemsAreSkipped()
+{
+    // R33: a node's body or stem under a device pixel both along and across is not drawn, unless
+    // its node is selected. The fidelity fixture's bodies and stems alone, over ground at 0 m: a
+    // plan view 20 km out shows none of them, as the ground alone, and every one with the screen
+    // LOD off; a selected node's still shows. A plan view 40 m over W shows its body, a point
+    // on the screen but wider than a pixel.
+    Device device = openDevice();
+    if (!device.rhi)
+        QSKIP("No QRhi device with texture arrays");
+    auto window = std::make_unique<SWMMVisProjectWindow>(
+        m_ws, fixture(QStringLiteral("scene_network_fidelity.inp")), nullptr);
+    QList<QString> warnings, errors;
+    QVERIFY2(window->loadModel(warnings, errors), qPrintable(errors.join(QLatin1Char('\n'))));
+    SWMMModelLayer *layer = window->modelLayer();
+    QVERIFY(layer);
+    PlateauHeights plateau(0.0f);
+    HeightField field;
+    field.setProvider(&plateau);
+    const auto full = buildNetworkSnapshot(*layer, *m_frame, &field);
+    QVERIFY(full->elevated);
+    const auto only = [&](float caps) {
+        auto network = std::make_shared<NetworkSnapshot>(*full);
+        for (NetworkChunk &chunk : network->chunks) {
+            std::vector<NetworkSegment> segments;
+            std::vector<quint32> features;
+            for (std::size_t i = 0; i < chunk.segments.size(); ++i)
+                if (chunk.segments[i].caps == caps) {
+                    segments.push_back(chunk.segments[i]);
+                    features.push_back(chunk.segmentFeatures[i]);
+                }
+            chunk.segments = std::move(segments);
+            chunk.segmentFeatures = std::move(features);
+            chunk.markers.clear();
+            chunk.markerFeatures.clear();
+            chunk.arrows.clear();
+        }
+        network->conduits.clear();
+        return std::shared_ptr<const NetworkSnapshot>(std::move(network));
+    };
+    const auto bodies = only(kBodyCaps);
+    const auto stems = only(kStemCaps);
+    QVERIFY(bodies->segmentCount() > 0);
+    QVERIFY2(stems->segmentCount() > 0, "no stem carries kStemCaps");
+
+    const Place middle = {"middle", 1161250.0, 7430000.0};
+    SceneCameraModel camera;
+    camera.setFrame(m_frame.get());
+    camera.setViewportSize({400, 300});
+    camera.setMode(Mode::Plan);
+    camera.lookAt(worldAt(*m_frame, middle, 0.0), 20000.0, 0.0, 0.0);
+    const QImage ground = drawWithLod(*device.rhi, camera, nullptr, true);
+    QVERIFY(!ground.isNull());
+    const int a = swmm_node_index(layer->engine(), "A");
+    QVERIFY(a >= 0);
+    for (const auto &[name, network] : {std::pair{"bodies", bodies}, std::pair{"stems", stems}}) {
+        const QImage skipped = drawWithLod(*device.rhi, camera, network, true);
+        const QImage drawn = drawWithLod(*device.rhi, camera, network, false);
+        auto selection = std::make_shared<SelectionSnapshot>();
+        selection->networkRevision = network->revision;
+        selection->revision = 1;
+        selection->flags.assign(network->features.size(), 0);
+        for (std::size_t f = 0; f < network->features.size(); ++f)
+            if (network->features[f].kind == NetworkFeature::Node &&
+                network->features[f].index == a)
+                selection->flags[f] = 1;
+        const QImage selected = drawWithLod(*device.rhi, camera, network, true, selection);
+        QVERIFY(!skipped.isNull() && !drawn.isNull() && !selected.isNull());
+        drawn.save(outputDir() + QStringLiteral("/r33-far-%1-drawn.png").arg(QLatin1String(name)));
+        QVERIFY2(pixelsApart(skipped, ground) == 0,
+                 qPrintable(QStringLiteral("%1: %2 px drawn")
+                                .arg(QLatin1String(name))
+                                .arg(pixelsApart(skipped, ground))));
+        QVERIFY2(pixelsApart(drawn, ground) > 0, name);
+        QVERIFY2(pixelsApart(selected, ground) > 0, name);
+    }
+
+    camera.lookAt(worldAt(*m_frame, kFidelityNodes[0], 0.0), 40.0, 0.0, 0.0);
+    const QImage close = drawWithLod(*device.rhi, camera, bodies, true);
+    QVERIFY(!close.isNull());
+    close.save(outputDir() + QStringLiteral("/r33-close-body.png"));
+    const std::optional<QPointF> w = camera.pixelAt(worldAt(*m_frame, kFidelityNodes[0], 0.0));
+    QVERIFY(w);
+    const QColor fill = layer->storageSymbol().fillColor;
+    const QColor seen = close.pixelColor(int(std::floor(w->x())), int(std::floor(w->y())));
+    QVERIFY2(colorDistance(seen, QColor(244, 244, 240)) > 20,
+             qPrintable(
+                 QStringLiteral("W's body shows %1 (its fill %2)").arg(seen.name(), fill.name())));
+}
+
+void TestSceneNetwork::streetPicturesUnchangedByLod()
+{
+    // R33: what the screen LOD leaves out is under a pixel: a street view of the fidelity
+    // fixture, every link, glyph, body and stem in it, is the same picture with it on and off.
+    Device device = openDevice();
+    if (!device.rhi)
+        QSKIP("No QRhi device with texture arrays");
+    auto window = std::make_unique<SWMMVisProjectWindow>(
+        m_ws, fixture(QStringLiteral("scene_network_fidelity.inp")), nullptr);
+    QList<QString> warnings, errors;
+    QVERIFY2(window->loadModel(warnings, errors), qPrintable(errors.join(QLatin1Char('\n'))));
+    SWMMModelLayer *layer = window->modelLayer();
+    QVERIFY(layer);
+    SWMMElementSymbol conduit = layer->conduitSymbol();
+    conduit.showArrows = false; // farArrowsAreSkipped's
+    layer->setConduitSymbol(conduit);
+    PlateauHeights plateau(0.0f);
+    HeightField field;
+    field.setProvider(&plateau);
+    const std::shared_ptr<const NetworkSnapshot> network =
+        buildNetworkSnapshot(*layer, *m_frame, &field);
+    QVERIFY(network->elevated);
+    SceneCameraModel camera;
+    camera.setFrame(m_frame.get());
+    camera.setViewportSize({400, 300});
+    camera.setMode(Mode::Perspective);
+    camera.lookAt(worldAt(*m_frame, kFidelityNodes[2], 6.0), 120.0, 35.0, 65.0);
+    const QImage ground = drawWithLod(*device.rhi, camera, nullptr, true);
+    const QImage on = drawWithLod(*device.rhi, camera, network, true);
+    const QImage off = drawWithLod(*device.rhi, camera, network, false);
+    QVERIFY(!ground.isNull() && !on.isNull() && !off.isNull());
+    on.save(outputDir() + QStringLiteral("/r33-street-lod.png"));
+    QVERIFY2(pixelsApart(on, ground) > 1000, qPrintable(QString::number(pixelsApart(on, ground))));
+    QCOMPARE(pixelsApart(on, off), 0);
+    // A stem draws as the wire with two round caps it was before it had its own caps value.
+    auto legacy = std::make_shared<NetworkSnapshot>(*network);
+    int stems = 0;
+    for (NetworkChunk &chunk : legacy->chunks)
+        for (NetworkSegment &segment : chunk.segments)
+            if (segment.caps == kStemCaps) {
+                segment.caps = 3.0f;
+                ++stems;
+            }
+    QVERIFY(stems > 0);
+    QCOMPARE(pixelsApart(drawWithLod(*device.rhi, camera, legacy, false), off), 0);
+}
+
 void TestSceneNetwork::scaleMeasurement()
 {
     // P4 sub-plan R28: the cost at a million links and nodes. Gated: GLOBE_SCALE_INP names a grid
@@ -4764,7 +5436,8 @@ void TestSceneNetwork::scaleMeasurement()
     // outfalls and 90,000 conduits; grid_1000.inp: a million of each). Measures the model load,
     // the snapshot build on a level terrain at inverts (the elevated case: bodies and tubes), the
     // snapshot's sizes and footprint, and offscreen frames at an overview (plan) and at street
-    // level (perspective) with QRhi timestamps; writes p4/scale/measure-<name>.json. Nothing is
+    // level (perspective, and straight down at 60 m: R32's culling alone) with QRhi timestamps;
+    // writes p4/scale/measure-<name>.json (GLOBE_SCALE_OUT: another folder). Nothing is
     // asserted against a target: the plan's section 4.6 table is read against the JSON.
     const QString path = qEnvironmentVariable("GLOBE_SCALE_INP");
     if (path.isEmpty())
@@ -4832,7 +5505,8 @@ void TestSceneNetwork::scaleMeasurement()
                          arrows * sizeof(NetworkArrow)) /
                       (1024.0 * 1024.0));
 
-    const QString dir = QStringLiteral(SCENE_TEST_OUTPUT) + QStringLiteral("/scale");
+    const QString dir = qEnvironmentVariable("GLOBE_SCALE_OUT", QStringLiteral(SCENE_TEST_OUTPUT) +
+                                                                    QStringLiteral("/scale"));
     QDir().mkpath(dir);
     const QString base = QFileInfo(path).completeBaseName();
     const auto median = [](std::vector<double> values) {
@@ -4909,6 +5583,11 @@ void TestSceneNetwork::scaleMeasurement()
                     median(std::vector<double>(record.begin() + 1, record.end())));
         view.insert(QStringLiteral("eyeAltitudeM"), camera.eyeAltitude());
         view.insert(QStringLiteral("rangeM"), camera.range());
+        // R32: what the view left out.
+        view.insert(QStringLiteral("culled"), pass->stats().culled);
+        view.insert(QStringLiteral("segmentsDrawn"), pass->stats().segmentsDrawn);
+        view.insert(QStringLiteral("markersDrawn"), pass->stats().markersDrawn);
+        view.insert(QStringLiteral("arrowsDrawn"), pass->stats().arrowsDrawn);
         report.insert(QLatin1String(name), view);
     };
 
@@ -4928,6 +5607,8 @@ void TestSceneNetwork::scaleMeasurement()
     const Place corner = {"", extent.xMin() + 40.0, extent.yMin() + 40.0};
     camera.lookAt(worldAt(frame, corner, 0.0), 60.0, 35.0, 70.0);
     frames("street", camera);
+    camera.lookAt(worldAt(frame, corner, 0.0), 60.0, 0.0, 0.0);
+    frames("streetDown", camera);
     report.insert(QStringLiteral("footprintEndMiB"),
                   double(footprintBytes() - footprintStart) / (1024.0 * 1024.0));
 
@@ -5006,6 +5687,52 @@ void TestSceneNetwork::bellingeFidelity()
     QVERIFY(field.hasTerrain());
     const double base = terrain.baseHeight();
     field.setRelief(1.0, base);
+    {
+        // P4.6e (R15), measured first: the build against the plan's 8 ms GUI budget (section 4.6),
+        // the median of 9 builds with the DEM and without a surface; and the engine's reads alone
+        // (what a worker build would still read on the GUI thread). Into build_ms.json.
+        const auto median = [](const std::function<void()> &work) {
+            std::vector<double> ms;
+            for (int i = 0; i < 9; ++i) {
+                QElapsedTimer clock;
+                clock.start();
+                work();
+                ms.push_back(double(clock.nsecsElapsed()) / 1.0e6);
+            }
+            std::sort(ms.begin(), ms.end());
+            return ms[ms.size() / 2];
+        };
+        double sink = 0.0;
+        QJsonObject times;
+        times.insert(QStringLiteral("withDemMedianMs"), median([&] {
+                         sink += double(buildNetworkSnapshot(*layer, frame, &field)->revision);
+                     }));
+        times.insert(QStringLiteral("flatMedianMs"), median([&] {
+                         sink += double(buildNetworkSnapshot(*layer, frame)->revision);
+                     }));
+        times.insert(QStringLiteral("engineReadsMedianMs"), median([&] {
+                         for (int i = 0; i < swmm_node_count(engine); ++i) {
+                             double invert = 0.0;
+                             double depth = 0.0;
+                             swmm_node_get_invert_elev(engine, i, &invert);
+                             swmm_node_get_max_depth(engine, i, &depth);
+                             sink += invert + depth;
+                         }
+                         for (int i = 0; i < swmm_link_count(engine); ++i) {
+                             double up = 0.0;
+                             double down = 0.0;
+                             swmm_link_get_offset_up(engine, i, &up);
+                             swmm_link_get_offset_dn(engine, i, &down);
+                             sink += up + down;
+                         }
+                     }));
+        times.insert(QStringLiteral("budgetMs"), 8.0);
+        QFile out(dir + QStringLiteral("/build_ms.json"));
+        QVERIFY(out.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        out.write(QJsonDocument(times).toJson());
+        qInfo().noquote() << "P4.6e Bellinge network build"
+                          << QJsonDocument(times).toJson(QJsonDocument::Compact) << sink * 0.0;
+    }
     const auto network = buildNetworkSnapshot(*layer, frame, &field);
     QVERIFY(network->elevated);
     const auto pieces = piecesByFeature(*network);
@@ -5536,6 +6263,879 @@ void TestSceneNetwork::customDashesDrawTheirPattern()
     const std::vector<C2DashProbe::Run> solid =
         bare.runs(float(Qt::CustomDashLine), 4.0f, 0.5, QStringLiteral("custom_none"));
     QVERIFY2(solid.size() == 1 && solid.front().first, "no list: C2 is not drawn solid");
+}
+
+namespace
+{
+
+/*! \brief P4.6d's GIS fixture (canvas EPSG:3857), north and south of scene_network.inp's nodes. */
+constexpr Place kGisLine[] = {
+    {"L1", 1161000.0, 7430200.0}, {"L1", 1161200.0, 7430200.0}, {"L1", 1161200.0, 7430250.0}};
+/*! \brief Its multi-line's two parts: 0 to 1 and 2 to 3. */
+constexpr Place kGisMultiLine[] = {{"ML", 1161000.0, 7429700.0},
+                                   {"ML", 1161100.0, 7429700.0},
+                                   {"ML", 1161200.0, 7429700.0},
+                                   {"ML", 1161300.0, 7429700.0}};
+constexpr Place kGisPoint = {"P1", 1161100.0, 7430300.0};
+constexpr Place kGisMultiPoint[] = {{"MP", 1161300.0, 7430300.0}, {"MP", 1161400.0, 7430300.0}};
+constexpr Place kGisPolygon[] = {{"G", 1161600.0, 7430000.0},
+                                 {"G", 1161700.0, 7430000.0},
+                                 {"G", 1161700.0, 7430100.0},
+                                 {"G", 1161600.0, 7430100.0}};
+/*! \brief The fixture's feature ids. */
+enum GisId : int { kL1 = 1, kML = 2, kP1 = 3, kMP = 4, kG = 5 };
+const QColor kGisLineColor(200, 40, 160);
+const QColor kGisFill(10, 200, 30);
+
+/*!
+ * \brief Writes P4.6d's GIS fixture to the test output as GeoJSON in EPSG:4326, so the layer
+ *        reprojects it to the canvas: L1 a bent line, ML two lines, P1 a point, MP two points and
+ *        G a polygon; \p ids keeps those features only (all when empty).
+ */
+QString writeGisFixture(const GeoFrame &frame, const QString &name, const QList<int> &ids = {})
+{
+    const auto position = [&](const Place &place) {
+        double lon = 0.0;
+        double lat = 0.0;
+        frame.canvasToGeodetic(place.x, place.y, lon, lat);
+        return QJsonArray{lon, lat};
+    };
+    const auto points = [&](const Place *first, int count) {
+        QJsonArray out;
+        for (int i = 0; i < count; ++i)
+            out.append(position(first[i]));
+        return out;
+    };
+    const auto feature = [](int id, const char *name, const char *type,
+                            const QJsonArray &coordinates) {
+        QJsonObject geometry;
+        geometry.insert(QStringLiteral("type"), QString::fromLatin1(type));
+        geometry.insert(QStringLiteral("coordinates"), coordinates);
+        QJsonObject properties;
+        properties.insert(QStringLiteral("name"), QString::fromLatin1(name));
+        QJsonObject out;
+        out.insert(QStringLiteral("type"), QStringLiteral("Feature"));
+        out.insert(QStringLiteral("id"), id);
+        out.insert(QStringLiteral("properties"), properties);
+        out.insert(QStringLiteral("geometry"), geometry);
+        return out;
+    };
+    QJsonArray ring = points(kGisPolygon, 4);
+    ring.append(position(kGisPolygon[0]));
+    const QJsonObject all[] = {
+        feature(kL1, "L1", "LineString", points(kGisLine, 3)),
+        feature(kML, "ML", "MultiLineString",
+                QJsonArray{points(kGisMultiLine, 2), points(kGisMultiLine + 2, 2)}),
+        feature(kP1, "P1", "Point", position(kGisPoint)),
+        feature(kMP, "MP", "MultiPoint", points(kGisMultiPoint, 2)),
+        feature(kG, "G", "Polygon", QJsonArray{ring})};
+    QJsonArray features;
+    for (const QJsonObject &f : all)
+        if (ids.isEmpty() || ids.contains(f.value(QStringLiteral("id")).toInt()))
+            features.append(f);
+    QJsonObject collection;
+    collection.insert(QStringLiteral("type"), QStringLiteral("FeatureCollection"));
+    collection.insert(QStringLiteral("features"), features);
+    const QString dir = outputDir() + QStringLiteral("/gis");
+    QDir().mkpath(dir);
+    const QString path = dir + QLatin1Char('/') + name + QStringLiteral(".geojson");
+    QFile file(path);
+    if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate))
+        return {};
+    file.write(QJsonDocument(collection).toJson());
+    return path;
+}
+
+/*! \brief P4.6d's symbol: a 14 px green star with a 2 px black outline, a 5 px dash-dot line. */
+GISVectorSymbol gisSymbol()
+{
+    GISVectorSymbol symbol;
+    symbol.markerShape = GISVectorSymbol::Star;
+    symbol.markerSize = 14.0;
+    symbol.markerFill = kGisFill;
+    symbol.markerOutline = QColor(Qt::black);
+    symbol.markerOutlineW = 2.0;
+    symbol.linePen = QPen(kGisLineColor, 5.0, Qt::DashDotLine);
+    return symbol;
+}
+
+/*! \brief The feature in \p pieces with a piece starting at \p place, or -1. */
+qint64 featureStartingAt(const std::map<quint32, std::vector<Piece>> &pieces, const Vec3d &place)
+{
+    for (const auto &[feature, list] : pieces)
+        for (const Piece &p : list)
+            if ((p.a - place).length() <= kFloatBudget)
+                return feature;
+    return -1;
+}
+
+} // namespace
+
+void TestSceneNetwork::gisLinesAndPointsFollowTheirSymbol()
+{
+    // P4.6d (R14): a GIS layer's lines and points in the 3D view as populateScene draws them in 2D:
+    // the lines in the symbol's pen (color, width, pattern, cap), the points in its marker (shape,
+    // size, fill, outline), on the surface and drawn on top of it; the drape draws the polygons.
+    GISVectorLayer layer(writeGisFixture(*m_frame, QStringLiteral("symbol")));
+    QVERIFY(layer.ogrLayer());
+    layer.setSymbol(gisSymbol());
+    const auto vectors = buildVectorSnapshot({&layer}, *m_frame, m_window->canvas()->canvasSRS());
+    QVERIFY(vectors);
+    QVERIFY(!vectors->elevated);
+    QVERIFY(vectors->onTop);
+    // A feature entry per part: L1, ML's two lines, P1 and MP's two points.
+    QCOMPARE(vectors->features.size(), std::size_t(6));
+    for (const NetworkFeature &f : vectors->features)
+        QCOMPARE(f.kind, NetworkFeature::Vector);
+
+    const auto pieces = piecesByFeature(*vectors);
+    QCOMPARE(pieces.size(), std::size_t(3));
+    for (const auto &[feature, list] : pieces)
+        for (const Piece &p : list) {
+            QCOMPARE(unpack(p.segment.color), kGisLineColor);
+            QCOMPARE(p.segment.width, 5.0f);
+            QCOMPARE(p.segment.pattern, float(Qt::DashDotLine));
+            QCOMPARE(p.segment.dash, 45.0f);   // DashDot's 9 widths
+            QCOMPARE(p.segment.dashCap, 1.0f); // QPen's square cap
+            QCOMPARE(p.segment.onSurface, 1.0f);
+            QCOMPARE(p.segment.tube, 0.0f);
+            QVERIFY((p.b - p.a).length() <= kMaxSegmentMeters + kFloatBudget);
+        }
+    // Reprojected to the canvas: L1 runs from its start through its bend to its end, ML's parts
+    // apart; on the ellipsoid without a surface.
+    const qint64 l1 = featureStartingAt(pieces, worldOf(*m_frame, kGisLine[0]));
+    QVERIFY(l1 >= 0);
+    const std::vector<Vec3d> passed = walk(pieces.at(quint32(l1)), worldOf(*m_frame, kGisLine[0]),
+                                           worldOf(*m_frame, kGisLine[2]));
+    QVERIFY(!passed.empty());
+    QVERIFY(std::any_of(passed.cbegin(), passed.cend(), [&](const Vec3d &v) {
+        return (v - worldOf(*m_frame, kGisLine[1])).length() <= kFloatBudget;
+    }));
+    for (int part = 0; part < 2; ++part) {
+        const qint64 ml = featureStartingAt(pieces, worldOf(*m_frame, kGisMultiLine[2 * part]));
+        QVERIFY(ml >= 0 && ml != l1);
+        QVERIFY(!walk(pieces.at(quint32(ml)), worldOf(*m_frame, kGisMultiLine[2 * part]),
+                      worldOf(*m_frame, kGisMultiLine[2 * part + 1]))
+                     .empty());
+    }
+
+    const std::vector<PlacedMarker> markers = markersOf(*vectors);
+    QCOMPARE(markers.size(), std::size_t(3));
+    for (const Place &place : {kGisPoint, kGisMultiPoint[0], kGisMultiPoint[1]}) {
+        const PlacedMarker *m = markerAt(markers, worldOf(*m_frame, place));
+        QVERIFY2(m, place.name);
+        QCOMPARE(m->marker.shape, float(int(OpenSWMM::Render::MarkerShape::Star)));
+        QCOMPARE(m->marker.size, 14.0f);
+        QCOMPARE(unpack(m->marker.fill), kGisFill);
+        QCOMPARE(unpack(m->marker.outline), QColor(Qt::black));
+        QCOMPARE(m->marker.outlineWidth, 2.0f);
+        QCOMPARE(m->marker.ground, 0.0f);
+    }
+}
+
+void TestSceneNetwork::gisSelectionIsBakedAtBuild()
+{
+    // P4.6d: the selected features as 2D draws them (populateScene): a line in the selection pen's
+    // color, 2 px wider and solid; a point filled in it, its outline kept. Written into the
+    // instances when the snapshot is built: the view rebuilds it when the selection changes.
+    PreferencesManager *prefs = PreferencesManager::instance();
+    const QPen before = prefs->selectionPen(QStringLiteral("node"));
+    const auto restore =
+        qScopeGuard([&] { prefs->setSelectionPen(QStringLiteral("node"), before); });
+    prefs->setSelectionPen(QStringLiteral("node"), QPen(QColor(Qt::magenta), 3.0));
+    GISVectorLayer layer(writeGisFixture(*m_frame, QStringLiteral("selection")));
+    QVERIFY(layer.ogrLayer());
+    layer.setSymbol(gisSymbol());
+    layer.setSelectedFeatureIds({kL1, kP1});
+    const auto vectors = buildVectorSnapshot({&layer}, *m_frame, m_window->canvas()->canvasSRS());
+    QVERIFY(vectors);
+
+    const auto pieces = piecesByFeature(*vectors);
+    const qint64 l1 = featureStartingAt(pieces, worldOf(*m_frame, kGisLine[0]));
+    QVERIFY(l1 >= 0);
+    for (const auto &[feature, list] : pieces)
+        for (const Piece &p : list) {
+            const bool selected = feature == quint32(l1);
+            QCOMPARE(unpack(p.segment.color), selected ? QColor(Qt::magenta) : kGisLineColor);
+            QCOMPARE(p.segment.width, selected ? 7.0f : 5.0f);
+            QCOMPARE(p.segment.pattern, selected ? float(Qt::SolidLine) : float(Qt::DashDotLine));
+            QCOMPARE(p.segment.dash, selected ? 0.0f : 45.0f);
+        }
+    const std::vector<PlacedMarker> markers = markersOf(*vectors);
+    QCOMPARE(markers.size(), std::size_t(3));
+    for (const Place &place : {kGisPoint, kGisMultiPoint[0], kGisMultiPoint[1]}) {
+        const PlacedMarker *m = markerAt(markers, worldOf(*m_frame, place));
+        QVERIFY2(m, place.name);
+        const bool selected = qstrcmp(place.name, kGisPoint.name) == 0;
+        QCOMPARE(unpack(m->marker.fill), selected ? QColor(Qt::magenta) : kGisFill);
+        QCOMPARE(unpack(m->marker.outline), QColor(Qt::black));
+        QCOMPARE(m->marker.outlineWidth, 2.0f);
+    }
+}
+
+void TestSceneNetwork::gisHiddenLayerAndPolygonsDrawNothing()
+{
+    // P4.6d: a hidden layer and a clear one draw nothing; the layer's opacity scales its alphas
+    // (2D's item opacity); a polygon layer has nothing here (the drape draws it); the attribute
+    // filter holds.
+    const SpatialReferenceSystem *canvas = m_window->canvas()->canvasSRS();
+    GISVectorLayer layer(writeGisFixture(*m_frame, QStringLiteral("hidden")));
+    QVERIFY(layer.ogrLayer());
+    layer.setSymbol(gisSymbol());
+    layer.setVisible(false);
+    QVERIFY(!buildVectorSnapshot({&layer}, *m_frame, canvas));
+    layer.setVisible(true);
+    layer.setOpacity(0.0);
+    QVERIFY(!buildVectorSnapshot({&layer}, *m_frame, canvas));
+    layer.setOpacity(0.5);
+    const auto half = buildVectorSnapshot({&layer}, *m_frame, canvas);
+    QVERIFY(half);
+    QVERIFY(half->segmentCount() > 0);
+    for (const auto &[feature, list] : piecesByFeature(*half))
+        for (const Piece &p : list)
+            QCOMPARE(p.segment.color >> 24, 128u);
+    const std::vector<PlacedMarker> halfMarkers = markersOf(*half);
+    QCOMPARE(halfMarkers.size(), std::size_t(3));
+    for (const PlacedMarker &m : halfMarkers) {
+        QCOMPARE(m.marker.fill >> 24, 128u);
+        QCOMPARE(m.marker.outline >> 24, 128u);
+    }
+
+    GISVectorLayer polygons(writeGisFixture(*m_frame, QStringLiteral("polygon"), {kG}));
+    QVERIFY(polygons.ogrLayer());
+    QVERIFY(!buildVectorSnapshot({&polygons}, *m_frame, canvas));
+
+    layer.setOpacity(1.0);
+    layer.setFilterExpression(QStringLiteral("name = 'P1'"));
+    const auto filtered = buildVectorSnapshot({&layer}, *m_frame, canvas);
+    QVERIFY(filtered);
+    QCOMPARE(filtered->segmentCount(), std::size_t(0));
+    const std::vector<PlacedMarker> one = markersOf(*filtered);
+    QCOMPARE(one.size(), std::size_t(1));
+    QVERIFY(markerAt(one, worldOf(*m_frame, kGisPoint)));
+}
+
+void TestSceneNetwork::gisLinesAndPointsSitOnTheTerrain()
+{
+    // P4.6d: on the displayed surface (here a 1000 m plateau), never elevated, drawn on top.
+    PlateauHeights plateau;
+    HeightField field;
+    field.setProvider(&plateau);
+    GISVectorLayer layer(writeGisFixture(*m_frame, QStringLiteral("terrain")));
+    QVERIFY(layer.ogrLayer());
+    const auto vectors =
+        buildVectorSnapshot({&layer}, *m_frame, m_window->canvas()->canvasSRS(), &field);
+    QVERIFY(vectors);
+    QVERIFY(!vectors->elevated);
+    QVERIFY(vectors->onTop);
+    const auto onThePlateau = [](const Vec3d &world) {
+        return std::abs(GeoFrame::geodeticFromEcef(world).height - 1000.0) < 0.01;
+    };
+    const std::vector<PlacedMarker> markers = markersOf(*vectors);
+    QCOMPARE(markers.size(), std::size_t(3));
+    for (const PlacedMarker &m : markers)
+        QVERIFY2(onThePlateau(m.position),
+                 qPrintable(QString::number(GeoFrame::geodeticFromEcef(m.position).height)));
+    int ends = 0;
+    for (const auto &[feature, list] : piecesByFeature(*vectors))
+        for (const Piece &p : list) {
+            QVERIFY(onThePlateau(p.a) && onThePlateau(p.b));
+            ends += 2;
+        }
+    QVERIFY(ends > 0);
+}
+
+void TestSceneNetwork::gisLinesAndPointsDrawOffscreen()
+{
+    // P4.6d: the pass draws them: P1's star filled at its pixel, L1's first leg dashed in the
+    // line's color.
+    Device device = openDevice();
+    if (!device.rhi)
+        QSKIP("No QRhi device with texture arrays");
+    GISVectorLayer layer(writeGisFixture(*m_frame, QStringLiteral("offscreen")));
+    QVERIFY(layer.ogrLayer());
+    layer.setSymbol(gisSymbol());
+    const auto vectors = buildVectorSnapshot({&layer}, *m_frame, m_window->canvas()->canvasSRS());
+    QVERIFY(vectors);
+
+    SceneCameraModel camera;
+    camera.setFrame(m_frame.get());
+    camera.setViewportSize({400, 300});
+    camera.setMode(Mode::Plan);
+    camera.lookAt(worldOf(*m_frame, 1161200.0, 7430250.0), 600.0, 0.0, 0.0);
+    GlobeRenderer renderer;
+    auto ownedPass = std::make_unique<NetworkPass>();
+    NetworkPass *pass = ownedPass.get();
+    renderer.addPass(std::move(ownedPass));
+    pass->setNetwork(vectors);
+    const QImage image = drawOffscreen(*device.rhi, renderer, inputFor(camera));
+    QVERIFY(!image.isNull());
+    image.save(outputDir() + QStringLiteral("/gis-lines-and-points.png"));
+    QCOMPARE(pass->stats().markers, 3);
+
+    const std::optional<QPointF> p1 = camera.pixelAt(worldOf(*m_frame, kGisPoint));
+    QVERIFY(p1 && image.rect().contains(p1->toPoint()));
+    const QColor center = image.pixelColor(int(std::floor(p1->x())), int(std::floor(p1->y())));
+    QVERIFY2(colorDistance(center, kGisFill) <= 8, qPrintable(center.name()));
+
+    const std::optional<QPointF> a = camera.pixelAt(worldOf(*m_frame, kGisLine[0]));
+    const std::optional<QPointF> b = camera.pixelAt(worldOf(*m_frame, kGisLine[1]));
+    QVERIFY(a && b);
+    const int steps = int(QLineF(*a, *b).length());
+    QVERIFY(steps > 40);
+    int on = 0;
+    for (int i = 4; i <= steps - 4; ++i) { // clear of the caps
+        const QPointF at = *a + (*b - *a) * (double(i) / steps);
+        if (image.rect().contains(at.toPoint()) &&
+            colorDistance(image.pixelColor(int(std::floor(at.x())), int(std::floor(at.y()))),
+                          kGisLineColor) <= 8)
+            ++on;
+    }
+    // Dash-dot: about 5 of every 9 line widths on.
+    QVERIFY2(on > (steps - 8) / 3 && on < steps - 8,
+             qPrintable(QStringLiteral("%1 of %2 pixels on").arg(on).arg(steps - 7)));
+}
+
+namespace
+{
+
+/*! \brief scene_network_sections.inp's storage units (N2). */
+constexpr Place kSectionStorage[] = {{"S1", 1160900.0, 7429900.0}, {"S2", 1161000.0, 7429900.0},
+                                     {"S3", 1161200.0, 7429900.0}, {"S4", 1161300.0, 7429900.0},
+                                     {"S5", 1161400.0, 7429900.0}, {"S6", 1161500.0, 7429900.0}};
+
+} // namespace
+
+void TestSceneNetwork::storageStandsOnItsSurfaceArea()
+{
+    // N2 (finish for merge, item 9): a storage unit's body is a cylinder of its surface area at
+    // its full depth (the engine's relation, legacy storage_getSurfArea), from its invert to its
+    // rim, or R25's width where that is wider. S1 FUNCTIONAL 10 * 3 + 20 = 50 m2; S2 PYRAMIDAL
+    // 4 x 2, side slope 1: 8 + 36 + 36 = 80 m2; S3 TABULAR (0, 10) (2, 40) (4, 60) at 3 m: 50 m2;
+    // S4 CYLINDRICAL axes 1 x 1: pi / 4, 1 m across, under R25's least 1.2 m; S5 CONICAL 4 x 4,
+    // slope 1: radius 2 + 3, 25 pi; S6 PARABOLOID 4 x 4 (4 pi) at its 6 m height: 2 pi at 3 m.
+    auto window = std::make_unique<SWMMVisProjectWindow>(
+        m_ws, fixture(QStringLiteral("scene_network_sections.inp")), nullptr);
+    QList<QString> warnings, errors;
+    QVERIFY2(window->loadModel(warnings, errors), qPrintable(errors.join(QLatin1Char('\n'))));
+    SWMMModelLayer *layer = window->modelLayer();
+    QVERIFY(layer);
+    SWMM_Engine engine = layer->engine();
+    QVERIFY(engine);
+    const double areas[] = {50.0, 80.0, 50.0, 0.25 * M_PI, 25.0 * M_PI, 2.0 * M_PI};
+    for (std::size_t k = 0; k < std::size(kSectionStorage); ++k) {
+        const int node = swmm_node_index(engine, kSectionStorage[k].name);
+        QVERIFY(node >= 0);
+        QVERIFY2(std::abs(openswmmvis::sectionview::storageSurfaceArea(engine, node, 3.0) -
+                          areas[k]) < 1e-9,
+                 kSectionStorage[k].name);
+    }
+    QCOMPARE(
+        openswmmvis::sectionview::storageSurfaceArea(engine, swmm_node_index(engine, "A"), 3.0),
+        0.0);
+
+    constexpr double kGround = 14.0; // over the rims (13 m)
+    PlateauHeights plateau{float(kGround)};
+    HeightField field;
+    field.setProvider(&plateau);
+    const auto network = buildNetworkSnapshot(*layer, *m_frame, &field);
+    QVERIFY(network->elevated);
+    const auto pieces = piecesByFeature(*network);
+    for (std::size_t k = 0; k < std::size(kSectionStorage); ++k) {
+        const Place &place = kSectionStorage[k];
+        const int node = swmm_node_index(engine, place.name);
+        const std::vector<Piece> *list = nullptr;
+        for (const auto &[feature, candidate] : pieces)
+            if (network->features[feature].kind == NetworkFeature::Node &&
+                network->features[feature].index == node)
+                list = &candidate;
+        QVERIFY2(list, place.name);
+        const auto body = std::find_if(list->cbegin(), list->cend(),
+                                       [](const Piece &p) { return p.segment.caps == kBodyCaps; });
+        QVERIFY2(body != list->cend(), place.name);
+        const double across = std::max(1.2, 2.0 * std::sqrt(areas[k] / M_PI));
+        QVERIFY2(std::abs(double(body->segment.tube) - across) < 1e-3,
+                 qPrintable(QStringLiteral("%1: %2 m across, %3 expected")
+                                .arg(QLatin1String(place.name))
+                                .arg(body->segment.tube)
+                                .arg(across)));
+        QVERIFY((body->a - worldAt(*m_frame, place, 10.0)).length() <= 2.0 * kFloatBudget);
+        QVERIFY((body->b - worldAt(*m_frame, place, 13.0)).length() <= 2.0 * kFloatBudget);
+    }
+
+    // In a US-units model the area is in square feet: S1's 50 ft2 is 4.645 m2, 2.432 m across.
+    QFile source(fixture(QStringLiteral("scene_network_sections.inp")));
+    QVERIFY(source.open(QIODevice::ReadOnly | QIODevice::Text));
+    QByteArray text = source.readAll();
+    QVERIFY(text.contains("FLOW_UNITS CMS"));
+    text.replace("FLOW_UNITS CMS", "FLOW_UNITS CFS");
+    const QString path = outputDir() + QStringLiteral("/scene_network_sections_cfs.inp");
+    QFile copy(path);
+    QVERIFY(copy.open(QIODevice::WriteOnly | QIODevice::Truncate | QIODevice::Text));
+    QVERIFY(copy.write(text) == text.size());
+    copy.close();
+    auto feet = std::make_unique<SWMMVisProjectWindow>(m_ws, path, nullptr);
+    QVERIFY2(feet->loadModel(warnings, errors), qPrintable(errors.join(QLatin1Char('\n'))));
+    QVERIFY(feet->modelLayer());
+    const auto usNetwork = buildNetworkSnapshot(*feet->modelLayer(), *m_frame, &field);
+    const int s1 = swmm_node_index(feet->modelLayer()->engine(), "S1");
+    QVERIFY(s1 >= 0);
+    const double usAcross = 2.0 * std::sqrt(50.0 * 0.3048 * 0.3048 / M_PI);
+    bool found = false;
+    for (const auto &[feature, list] : piecesByFeature(*usNetwork))
+        if (usNetwork->features[feature].kind == NetworkFeature::Node &&
+            usNetwork->features[feature].index == s1)
+            for (const Piece &piece : list)
+                if (piece.segment.caps == kBodyCaps) {
+                    QVERIFY2(std::abs(double(piece.segment.tube) - usAcross) < 1e-3,
+                             qPrintable(QStringLiteral("S1 in feet: %1 m across, %2 expected")
+                                            .arg(piece.segment.tube)
+                                            .arg(usAcross)));
+                    found = true;
+                }
+    QVERIFY(found);
+}
+
+namespace
+{
+
+/*! \brief The pieces of \p network's link \p index, or null. */
+const std::vector<Piece> *linkPieces(const NetworkSnapshot &network,
+                                     const std::map<quint32, std::vector<Piece>> &pieces, int index)
+{
+    for (const auto &[feature, list] : pieces)
+        if (network.features[feature].kind == NetworkFeature::Link &&
+            network.features[feature].index == index)
+            return &list;
+    return nullptr;
+}
+
+} // namespace
+
+void TestSceneNetwork::sectionsFollowTheEngineShapes()
+{
+    // N1 (finish for merge, item 9): a link's tube pieces carry its section in
+    // NetworkSegment::section: a closed rectangle is a box as wide as its span,
+    // an open channel a trough (TRAPEZOIDAL 1 1 1 1: 3 m at its top, 1 m at its floor), another
+    // closed shape an elliptic tube (HORIZ_ELLIPSE 1 1.5: 1.5 m wide), a round pipe a tube; the
+    // height stays the full depth (R24). A box bent at a vertex runs on past it to the mitre, half
+    // its width times the tangent of half the turn: 0.577 m at BENT's 60 degrees, 1 m at LONG's 90
+    // (where only the piece at the vertex of its split first leg runs on), and nowhere else. R32's
+    // culling holds a section: a chunk's widest tube spans a section with its run-ons.
+    using openswmmvis::sectionview::SectionSolid;
+    auto window = std::make_unique<SWMMVisProjectWindow>(
+        m_ws, fixture(QStringLiteral("scene_network_sections.inp")), nullptr);
+    QList<QString> warnings, errors;
+    QVERIFY2(window->loadModel(warnings, errors), qPrintable(errors.join(QLatin1Char('\n'))));
+    SWMMModelLayer *layer = window->modelLayer();
+    QVERIFY(layer);
+    PlateauHeights plateau{14.0f};
+    HeightField field;
+    field.setProvider(&plateau);
+    const auto network = buildNetworkSnapshot(*layer, *m_frame, &field);
+    QVERIFY(network->elevated);
+    const auto pieces = piecesByFeature(*network);
+    struct Section {
+        const char *link;
+        SectionSolid solid;
+        double depth;
+        double top;
+        double bottom;
+        double runOn; // at its vertex, if it has one
+    };
+    const Section sections[] = {
+        {"BOX", SectionSolid::Box, 1.0, 2.0, 2.0, 0.0},
+        {"TRAP", SectionSolid::Trough, 1.0, 3.0, 1.0, 0.0},
+        {"BENT", SectionSolid::Box, 1.0, 2.0, 2.0, std::tan(qDegreesToRadians(30.0))},
+        {"LONG", SectionSolid::Box, 1.0, 2.0, 2.0, 1.0},
+        {"ELL", SectionSolid::Elliptic, 1.0, 1.5, 0.0, 0.0},
+        {"L1", SectionSolid::Round, 0.5, 0.0, 0.0, 0.0}};
+    for (const Section &section : sections) {
+        const bool bent = section.runOn > 0.0;
+        const std::vector<Piece> *list =
+            linkPieces(*network, pieces, swmm_link_index(layer->engine(), section.link));
+        QVERIFY2(list && !list->empty(), section.link);
+        int runOnA = 0;
+        int runOnB = 0;
+        for (const Piece &piece : *list) {
+            const NetworkSegment &s = piece.segment;
+            const QString what = QStringLiteral("%1: tube %2, section %3 %4 %5, run-on %6 %7")
+                                     .arg(QLatin1String(section.link))
+                                     .arg(s.tube)
+                                     .arg(s.section[0])
+                                     .arg(s.section[1])
+                                     .arg(s.section[2])
+                                     .arg(s.runOn[0])
+                                     .arg(s.runOn[1]);
+            QVERIFY2(std::abs(s.tube - section.depth) < 1e-5, qPrintable(what));
+            QVERIFY2(s.section[0] == float(int(section.solid)), qPrintable(what));
+            QVERIFY2(std::abs(s.section[1] - section.top) < 1e-5, qPrintable(what));
+            QVERIFY2(std::abs(s.section[2] - section.bottom) < 1e-5, qPrintable(what));
+            for (const float runOn : s.runOn)
+                QVERIFY2(runOn == 0.0f || (bent && std::abs(runOn - section.runOn) < 1e-4),
+                         qPrintable(what));
+            runOnA += s.runOn[0] > 0.0f ? 1 : 0;
+            runOnB += s.runOn[1] > 0.0f ? 1 : 0;
+        }
+        QVERIFY2(qstrcmp(section.link, "LONG") != 0 || list->size() == 3, "LONG's first leg is "
+                                                                          "not split");
+        QCOMPARE(runOnA, bent ? 1 : 0);
+        QCOMPARE(runOnB, bent ? 1 : 0);
+    }
+    NetworkChunk lone;
+    NetworkSegment box;
+    box.tube = 1.0f;
+    box.section[0] = float(int(SectionSolid::Box));
+    box.section[1] = 2.0f;
+    box.runOn[1] = 0.5f;
+    lone.segments.push_back(box);
+    QCOMPARE(networkChunkBounds(lone).tube, 3.0);
+}
+
+void TestSceneNetwork::picksAcrossTheWholeSection()
+{
+    // N1: a box is picked across its whole span, not only its depth's: seen from straight above,
+    // a pixel beside BOX's axis, between half its depth's reach and half its span's, picks BOX;
+    // one past its span's reach does not.
+    auto window = std::make_unique<SWMMVisProjectWindow>(
+        m_ws, fixture(QStringLiteral("scene_network_sections.inp")), nullptr);
+    QList<QString> warnings, errors;
+    QVERIFY2(window->loadModel(warnings, errors), qPrintable(errors.join(QLatin1Char('\n'))));
+    SWMMModelLayer *layer = window->modelLayer();
+    QVERIFY(layer);
+    PlateauHeights plateau{14.0f};
+    HeightField field;
+    field.setProvider(&plateau);
+    const auto network = buildNetworkSnapshot(*layer, *m_frame, &field);
+    QVERIFY(network->elevated);
+    // BOX's middle: inverts 10 and 9.5, its axis half its 1 m depth over them.
+    const Place middle = {"BOX", 1161100.0, 7430000.0};
+    const Vec3d axis = worldAt(*m_frame, middle, 10.25);
+    const Vec3d north =
+        (worldAt(*m_frame, {"N", middle.x, middle.y + 1.0}, 10.25) - axis).normalized();
+    SceneCameraModel camera;
+    camera.setFrame(m_frame.get());
+    camera.setViewportSize({400, 300});
+    camera.setMode(Mode::Perspective);
+    camera.lookAt(axis, 20.0, 0.0, 0.0);
+    const CameraView view = camera.view();
+    const double slack =
+        kPickSlackPixels / view.pixelsPerUnitAt((axis - view.eye).dot(view.forward));
+    const double depthReach = 0.5 * 1.0 + slack;
+    const double spanReach = 0.5 * 2.0 + slack;
+    const int box = swmm_link_index(layer->engine(), "BOX");
+    const auto pickAt = [&](double across) -> std::optional<NetworkPick> {
+        const std::optional<QPointF> pixel = view.pixelAt(axis + north * across);
+        if (!pixel)
+            return std::nullopt;
+        return pickNetwork(*network, view, *pixel, *m_frame, &field);
+    };
+    const std::optional<NetworkPick> inside = pickAt(0.5 * (depthReach + spanReach));
+    QVERIFY2(inside, "nothing picked inside BOX's span");
+    QCOMPARE(network->features[inside->feature].kind, NetworkFeature::Link);
+    QCOMPARE(network->features[inside->feature].index, box);
+    const std::optional<NetworkPick> outside = pickAt(spanReach + 0.25);
+    QVERIFY2(!outside || network->features[outside->feature].index != box,
+             "BOX picked past its span");
+}
+
+namespace
+{
+
+/*! \brief The sections fixture's places (N1): BOX's, TRAP's and ELL's middles, BENT's vertex. */
+constexpr Place kBoxMiddle = {"BOX", 1161100.0, 7430000.0};
+constexpr Place kTrapMiddle = {"TRAP", 1161300.0, 7430000.0};
+constexpr Place kEllMiddle = {"ELL", 1161250.0, 7430286.6};
+constexpr Place kBentVertex = {"BENT", 1161100.0, 7430200.0};
+
+/*! \brief \p place at \p height, moved \p east and \p north meters. */
+Vec3d offsetWorld(const GeoFrame &frame, const Place &place, double height, double east,
+                  double north)
+{
+    const Vec3d at = worldAt(frame, place, height);
+    const Vec3d e = (worldAt(frame, {"e", place.x + 1.0, place.y}, height) - at).normalized();
+    const Vec3d n = (worldAt(frame, {"n", place.x, place.y + 1.0}, height) - at).normalized();
+    return at + e * east + n * north;
+}
+
+/*! \brief \p world's pixel in \p image, if it shows. */
+std::optional<QPoint> pixelOf(const QImage &image, const SceneCameraModel &camera,
+                              const Vec3d &world)
+{
+    const std::optional<QPointF> pixel = camera.pixelAt(world);
+    if (!pixel)
+        return std::nullopt;
+    const QPoint p(int(std::floor(pixel->x())), int(std::floor(pixel->y())));
+    if (!image.rect().contains(p))
+        return std::nullopt;
+    return p;
+}
+
+/*! \brief Whether \p image differs from \p without (the ground alone) at \p world's pixel. */
+bool coveredAt(const QImage &image, const QImage &without, const SceneCameraModel &camera,
+               const Vec3d &world)
+{
+    const std::optional<QPoint> p = pixelOf(image, camera, world);
+    return p && colorDistance(image.pixelColor(*p), without.pixelColor(*p)) > 30;
+}
+
+/*!
+ * \brief The ends of what \p image covers on the line north through \p place at \p height,
+ *        meters from it (south negative), within \p reach.
+ */
+std::pair<double, double> coveredAcross(const QImage &image, const QImage &without,
+                                        const SceneCameraModel &camera, const GeoFrame &frame,
+                                        const Place &place, double height, double reach)
+{
+    double lo = std::numeric_limits<double>::infinity();
+    double hi = -lo;
+    for (double s = -reach; s <= reach + 1e-9; s += 0.01)
+        if (coveredAt(image, without, camera, offsetWorld(frame, place, height, 0.0, s))) {
+            lo = std::min(lo, s);
+            hi = std::max(hi, s);
+        }
+    return {lo, hi};
+}
+
+/*!
+ * \brief How far the run of pixels \p image covers (against \p without) reaches up and down the
+ *        column through \p world's pixel from it; none when that pixel is not covered.
+ */
+std::optional<std::pair<int, int>> coveredColumn(const QImage &image, const QImage &without,
+                                                 const SceneCameraModel &camera, const Vec3d &world)
+{
+    const std::optional<QPoint> p = pixelOf(image, camera, world);
+    if (!p)
+        return std::nullopt;
+    const auto covered = [&](int y) {
+        return y >= 0 && y < image.height() &&
+               colorDistance(image.pixelColor(p->x(), y), without.pixelColor(p->x(), y)) > 30;
+    };
+    if (!covered(p->y()))
+        return std::nullopt;
+    int top = p->y();
+    int bottom = p->y();
+    while (covered(top - 1))
+        --top;
+    while (covered(bottom + 1))
+        ++bottom;
+    return std::pair(p->y() - top, bottom - p->y());
+}
+
+/*! \brief A section seen across at 45 degrees (N1): how far it should reach over and under its
+ *         axis on the screen, meters. */
+struct Across {
+    Place place;
+    double axis; // the axis's height at the place
+    double over;
+    double under;
+    const char *name;
+};
+
+/*!
+ * \brief Draws \p layer seen across \p c's place at 45 degrees (orthographic, looking north) and
+ *        reads how far the section reaches over and under its axis; empty when as \p c says
+ *        (within 3 px, the contrast casing more), else what was read.
+ */
+QString acrossAt45(QRhi &rhi, SWMMModelLayer &layer, const GeoFrame &frame, const Across &c)
+{
+    SceneCameraModel camera;
+    camera.setFrame(&frame);
+    camera.setViewportSize({400, 300});
+    camera.setMode(Mode::Ortho);
+    camera.lookAt(worldAt(frame, c.place, c.axis), 12.0, 0.0, 45.0);
+    const double ppu = camera.view().pixelsPerUnitAt(1.0);
+    const QImage image = drawFidelity(rhi, layer, frame, camera, 0.0f, 1.0, true);
+    const QImage without = drawFidelity(rhi, layer, frame, camera, 0.0f, 1.0, false);
+    if (image.isNull() || without.isNull())
+        return QStringLiteral("%1: not drawn").arg(QLatin1String(c.name));
+    image.save(outputDir() + QStringLiteral("/section_%1_45.png").arg(QLatin1String(c.name)));
+    const auto run = coveredColumn(image, without, camera, worldAt(frame, c.place, c.axis));
+    if (!run)
+        return QStringLiteral("%1 at 45 degrees: its axis is not covered")
+            .arg(QLatin1String(c.name));
+    const auto near = [&](int got, double meters) {
+        return got >= meters * ppu - 3.0 &&
+               got <= meters * ppu + NetworkPass::kContrastCasingWidth + 3.0;
+    };
+    if (near(run->first, c.over) && near(run->second, c.under))
+        return {};
+    return QStringLiteral("%1 at 45 degrees: %2 px over its axis, %3 under; %4 and %5 expected")
+        .arg(QLatin1String(c.name))
+        .arg(run->first)
+        .arg(run->second)
+        .arg(c.over * ppu)
+        .arg(c.under * ppu);
+}
+
+/*! \brief The sections fixture, its arrows off. */
+std::unique_ptr<SWMMVisProjectWindow> openSections(OpenSWMMVisWorkspace *ws, QString &error)
+{
+    auto window = std::make_unique<SWMMVisProjectWindow>(
+        ws, fixture(QStringLiteral("scene_network_sections.inp")), nullptr);
+    QList<QString> warnings, errors;
+    if (!window->loadModel(warnings, errors) || !window->modelLayer()) {
+        error = errors.join(QLatin1Char('\n'));
+        return nullptr;
+    }
+    SWMMElementSymbol conduit = window->modelLayer()->conduitSymbol();
+    conduit.showArrows = false;
+    window->modelLayer()->setConduitSymbol(conduit);
+    return window;
+}
+
+/*! \brief A plan view 12 m over \p place at \p height. */
+void lookDownAt(SceneCameraModel &camera, const GeoFrame &frame, const Place &place, double height)
+{
+    camera.setFrame(&frame);
+    camera.setViewportSize({400, 300});
+    camera.setMode(Mode::Plan);
+    camera.lookAt(worldAt(frame, place, height), 12.0, 0.0, 0.0);
+}
+
+} // namespace
+
+void TestSceneNetwork::boxesAreAsWideAsTheirSpan()
+{
+    // N1: seen from straight above, BOX (RECT_CLOSED 1 x 2) covers its 2 m span (and its contrast
+    // casing) and its flat top is evenly lit; ELL (HORIZ_ELLIPSE 1 x 1.5) covers its 1.5 m. A
+    // round section would cover its 1 m depth and be lit unevenly across. Seen across at 45
+    // degrees (orthographic, looking north), each spans its section's projection over and under
+    // its axis: the box (1 + 0.5) x 0.707 = 1.061 m each way, the ellipse 0.707 x |(0.75, 0.5)|
+    // = 0.637 m (a round 1 m tube: 0.5 m).
+    Device device = openDevice();
+    if (!device.rhi)
+        QSKIP("No QRhi device with texture arrays");
+    QString error;
+    const auto window = openSections(m_ws, error);
+    QVERIFY2(window, qPrintable(error));
+    struct Case {
+        Place place;
+        double axis; // the axis's height at the place: the middle invert plus half the depth
+        double width;
+        const char *name;
+    };
+    const Case cases[] = {{kBoxMiddle, 9.75 + 0.5, 2.0, "box"},
+                          {kEllMiddle, 8.5 + 0.5, 1.5, "ellipse"}};
+    for (const Case &c : cases) {
+        SceneCameraModel camera;
+        lookDownAt(camera, *m_frame, c.place, c.axis);
+        const double ppu = camera.view().pixelsPerUnitAt(1.0);
+        QVERIFY2(ppu > 10.0, qPrintable(QString::number(ppu)));
+        const QImage image =
+            drawFidelity(*device.rhi, *window->modelLayer(), *m_frame, camera, 0.0f, 1.0, true);
+        const QImage without =
+            drawFidelity(*device.rhi, *window->modelLayer(), *m_frame, camera, 0.0f, 1.0, false);
+        QVERIFY(!image.isNull() && !without.isNull());
+        image.save(outputDir() + QStringLiteral("/section_%1.png").arg(QLatin1String(c.name)));
+        const auto [lo, hi] =
+            coveredAcross(image, without, camera, *m_frame, c.place, c.axis, 0.5 * c.width + 1.0);
+        const double under = 2.5 / ppu;
+        const double over = (NetworkPass::kContrastCasingWidth + 2.5) / ppu;
+        const QString what = QStringLiteral("%1: covered %2 to %3 m, half its %4 m width expected")
+                                 .arg(QLatin1String(c.name))
+                                 .arg(lo)
+                                 .arg(hi)
+                                 .arg(c.width);
+        QVERIFY2(hi >= 0.5 * c.width - under && hi <= 0.5 * c.width + over, qPrintable(what));
+        QVERIFY2(-lo >= 0.5 * c.width - under && -lo <= 0.5 * c.width + over, qPrintable(what));
+        if (qstrcmp(c.name, "box") != 0)
+            continue;
+        std::vector<int> top;
+        for (const double s : {-0.7, -0.35, 0.0, 0.35, 0.7}) {
+            const std::optional<QPoint> p =
+                pixelOf(image, camera, offsetWorld(*m_frame, c.place, c.axis, 0.0, s));
+            QVERIFY(p);
+            top.push_back(lightness(image.pixelColor(*p)));
+        }
+        const auto [least, most] = std::minmax_element(top.cbegin(), top.cend());
+        QVERIFY2(*most - *least <= 10,
+                 qPrintable(QStringLiteral("box: its top is lit %1 to %2").arg(*least).arg(*most)));
+    }
+    const Across across[] = {{kBoxMiddle, 9.75 + 0.5, 1.0607, 1.0607, "box"},
+                             {kEllMiddle, 8.5 + 0.5, 0.6374, 0.6374, "ellipse"}};
+    for (const Across &c : across) {
+        const QString what = acrossAt45(*device.rhi, *window->modelLayer(), *m_frame, c);
+        QVERIFY2(what.isEmpty(), qPrintable(what));
+    }
+}
+
+void TestSceneNetwork::troughsAreOpenAtTheTop()
+{
+    // N1: seen from straight above, TRAP (TRAPEZOIDAL 1 1 1 1: 3 m at its top, 1 m at its floor)
+    // covers its 3 m top and is open: inside it the floor (facing up) and the walls' inner faces
+    // (leaning 45 degrees, the sun in the north-west) are lit apart. A closed top, or upright
+    // walls (a floor as wide as the top), would be lit evenly across. Seen across at 45 degrees
+    // (looking north) it reaches up to its far wall's top, (1.5 + 0.5) x 0.707 = 1.414 m over its
+    // axis, and down to its near wall's, (1.5 - 0.5) x 0.707 = 0.707 m under it; a closed
+    // elliptic tube as wide would reach 0.707 x |(1.5, 0.5)| = 1.118 m each way.
+    Device device = openDevice();
+    if (!device.rhi)
+        QSKIP("No QRhi device with texture arrays");
+    QString error;
+    const auto window = openSections(m_ws, error);
+    QVERIFY2(window, qPrintable(error));
+    constexpr double kAxis = 9.25 + 0.5;
+    SceneCameraModel camera;
+    lookDownAt(camera, *m_frame, kTrapMiddle, kAxis);
+    const double ppu = camera.view().pixelsPerUnitAt(1.0);
+    const QImage image =
+        drawFidelity(*device.rhi, *window->modelLayer(), *m_frame, camera, 0.0f, 1.0, true);
+    const QImage without =
+        drawFidelity(*device.rhi, *window->modelLayer(), *m_frame, camera, 0.0f, 1.0, false);
+    QVERIFY(!image.isNull() && !without.isNull());
+    image.save(outputDir() + QStringLiteral("/section_trough.png"));
+    const auto [lo, hi] = coveredAcross(image, without, camera, *m_frame, kTrapMiddle, kAxis, 2.5);
+    const double over = (NetworkPass::kContrastCasingWidth + 2.5) / ppu;
+    QVERIFY2(hi >= 1.5 - 2.5 / ppu && hi <= 1.5 + over && -lo >= 1.5 - 2.5 / ppu &&
+                 -lo <= 1.5 + over,
+             qPrintable(QStringLiteral("trough: covered %1 to %2 m").arg(lo).arg(hi)));
+    int lit[3] = {0, 0, 0}; // the south wall, the floor, the north wall
+    const double at[3] = {-1.0, 0.0, 1.0};
+    for (int k = 0; k < 3; ++k) {
+        const std::optional<QPoint> p =
+            pixelOf(image, camera, offsetWorld(*m_frame, kTrapMiddle, kAxis, 0.0, at[k]));
+        QVERIFY(p);
+        lit[k] = lightness(image.pixelColor(*p));
+    }
+    QVERIFY2(std::max(std::abs(lit[0] - lit[1]), std::abs(lit[2] - lit[1])) > 15,
+             qPrintable(QStringLiteral("trough: south wall %1, floor %2, north wall %3")
+                            .arg(lit[0])
+                            .arg(lit[1])
+                            .arg(lit[2])));
+    const QString across = acrossAt45(*device.rhi, *window->modelLayer(), *m_frame,
+                                      {kTrapMiddle, kAxis, 1.4142, 0.7071, "trough"});
+    QVERIFY2(across.isEmpty(), qPrintable(across));
+}
+
+void TestSceneNetwork::bentBoxesMeetAtAMitre()
+{
+    // N1: BENT (a 2 m box) turns 60 degrees left at its vertex. Seen from straight above, the
+    // outer (south) corner of the turn is filled to the mitre, half the width times tan(30
+    // degrees) past the vertex (0.577 m), and stops there: no gap, no spur.
+    Device device = openDevice();
+    if (!device.rhi)
+        QSKIP("No QRhi device with texture arrays");
+    QString error;
+    const auto window = openSections(m_ws, error);
+    QVERIFY2(window, qPrintable(error));
+    constexpr double kAxis = 9.25 + 0.5; // halfway from D (9.5) to E (9)
+    const double runOn = std::tan(qDegreesToRadians(30.0));
+    SceneCameraModel camera;
+    lookDownAt(camera, *m_frame, kBentVertex, kAxis);
+    const QImage image =
+        drawFidelity(*device.rhi, *window->modelLayer(), *m_frame, camera, 0.0f, 1.0, true);
+    const QImage without =
+        drawFidelity(*device.rhi, *window->modelLayer(), *m_frame, camera, 0.0f, 1.0, false);
+    QVERIFY(!image.isNull() && !without.isNull());
+    image.save(outputDir() + QStringLiteral("/section_mitre.png"));
+    // Inside the mitre: only the first piece's run-on reaches it. Past it: neither piece.
+    QVERIFY2(coveredAt(image, without, camera,
+                       offsetWorld(*m_frame, kBentVertex, kAxis, 0.5 * runOn, -0.9)),
+             "a gap at the outer corner of the turn");
+    QVERIFY2(!coveredAt(image, without, camera,
+                        offsetWorld(*m_frame, kBentVertex, kAxis, 1.6 * runOn, -0.9)),
+             "a spur past the mitre");
 }
 
 QTEST_MAIN(TestSceneNetwork)

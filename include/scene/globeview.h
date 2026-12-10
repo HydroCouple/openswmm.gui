@@ -134,6 +134,8 @@ public:
     {
         return m_networkSnapshot;
     }
+    /*! \brief P4.6d (R14): the shown GIS layers' lines and points on the globe; null for none. */
+    [[nodiscard]] std::shared_ptr<const NetworkSnapshot> vectors() const { return m_vectors; }
     /*! \brief P5.3: the 2D mesh on the globe; null without a shown 2D results layer. */
     [[nodiscard]] std::shared_ptr<const MeshSnapshot> mesh() const { return m_meshSnapshot; }
     /*! \brief P5.3: the mesh's cell colors at the layer's current time; null without a mesh. */
@@ -440,6 +442,11 @@ private:
     void rebuildNetwork();
     /*! \brief A results layer repainted, showed, hid or changed opacity: recolor next turn. */
     void invalidateResultColors();
+    /*! \brief P4.6d: a GIS layer's features, style, selection or visibility changed: its lines
+     *         and points are rebuilt at the next turn, the model's network is not. */
+    void invalidateVectors();
+    /*! \brief P4.6d: hands the item the GIS layers' lines and points when they are stale. */
+    void rebuildVectors();
     void attachTool(OpenSWMMVisMapTool *tool);
     void detachTools();
     /*! \brief A tool that places or moves geometry offers the plan lock while the view shows, or
@@ -479,6 +486,8 @@ private:
         0; ///< The terrain's modelRevision() the snapshot was built on.
     bool m_networkResultsOnly = false; ///< R34: built for the results over the hidden model.
     std::shared_ptr<const NetworkSnapshot> m_networkSnapshot;
+    std::shared_ptr<const NetworkSnapshot> m_vectors; ///< P4.6d: the GIS lines and points.
+    bool m_vectorsDirty = true;                       ///< P4.6d: m_vectors is stale.
     std::shared_ptr<const ResultColorsSnapshot> m_resultColors;
     std::shared_ptr<const SurchargeSnapshot> m_surcharge;   ///< R40, built with the result colors.
     std::shared_ptr<const PipeFullnessSnapshot> m_fullness; ///< Built with the result colors.

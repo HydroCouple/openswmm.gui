@@ -299,6 +299,7 @@ bool NetworkPass::ensureGeometry(QRhi *rhi, QRhiResourceUpdateBatch *updates)
         range.markers = quint32(chunk.markers.size());
         range.firstArrow = quint32(arrows.size());
         range.arrows = quint32(chunk.arrows.size());
+        range.bounds = networkChunkBounds(chunk);
         segments.insert(segments.end(), chunk.segments.cbegin(), chunk.segments.cend());
         markers.insert(markers.end(), chunk.markers.cbegin(), chunk.markers.cend());
         arrows.insert(arrows.end(), chunk.arrows.cbegin(), chunk.arrows.cend());
@@ -378,6 +379,7 @@ void NetworkPass::writeFlags(QRhiResourceUpdateBatch *updates)
     int walls = 0;
     int sized = 0;
     int widened = 0;
+    float resultPixels = 0.0f; // R32: how far a result size or width reaches past its point
     std::size_t s = 0;
     std::size_t m = 0;
     for (const NetworkChunk &chunk : m_network->chunks) {
@@ -405,6 +407,7 @@ void NetworkPass::writeFlags(QRhiResourceUpdateBatch *updates)
                 if (width > 0.0f || dash >= 0.0f) {
                     segmentFlags[s].width = width;
                     segmentFlags[s].dash = dash;
+                    resultPixels = std::max(resultPixels, 0.5f * width);
                     ++widened;
                 }
             }
@@ -431,6 +434,7 @@ void NetworkPass::writeFlags(QRhiResourceUpdateBatch *updates)
             if (size > 0.0f || shape >= 0.0f) {
                 markerFlags[m].size = size;
                 markerFlags[m].shape = shape;
+                resultPixels = std::max(resultPixels, 0.5f * size + chunk.markers[i].outlineWidth);
                 ++sized;
             }
         }
@@ -443,6 +447,7 @@ void NetworkPass::writeFlags(QRhiResourceUpdateBatch *updates)
     m_resultColoredCount = recolored;
     m_resultSizedCount = sized;
     m_resultWidenedCount = widened;
+    m_resultPixels = resultPixels;
     m_walledCount = walls;
     m_flagsNetwork = network;
     m_flagsRevision = selectionRevision;
@@ -634,7 +639,8 @@ bool NetworkPass::ensurePipelines(QRhi *rhi, const FrameContext &frame)
     arrowLayout.setAttributes({{0, 0, QRhiVertexInputAttribute::Float3, 0},
                                {0, 1, QRhiVertexInputAttribute::Float3, 12},
                                {0, 2, QRhiVertexInputAttribute::UNormByte4, 24},
-                               {0, 3, QRhiVertexInputAttribute::Float2, 28}});
+                               {0, 3, QRhiVertexInputAttribute::Float2, 28},
+                               {0, 4, QRhiVertexInputAttribute::Float, 36}});
 
     for (const DepthMode mode : {OnTop, Visible, Ghost}) {
         std::unique_ptr<QRhiGraphicsPipeline> lines(rhi->newGraphicsPipeline());
@@ -710,19 +716,34 @@ void NetworkPass::writeUniforms(QRhi *rhi, QRhiResourceUpdateBatch *updates,
     block[32] = float(east.x);
     block[33] = float(east.y);
     block[34] = float(east.z);
+    block[35] = m_screenLod ? float(kScreenLodPixels) : 0.0f; // R33
     block[36] = float(north.x);
     block[37] = float(north.y);
     block[38] = float(north.z);
     // R5: what the surface hides shows more as the surface fades.
     const float ghostAlpha =
         float(kGhostAlpha + (1.0 - kGhostAlpha) * (1.0 - std::clamp(input.opacity, 0.0, 1.0)));
-    // A chunk's content lies in its kAnchorSpan cell, plus the piece whose start the cell holds.
-    const double reach = 0.5 * GeoFrame::kAnchorSpan * std::sqrt(3.0) + kMaxElevatedSegmentMeters;
-    m_chunkBehind.assign(m_network->chunks.size(), 0);
-    for (std::size_t c = 0; c < m_network->chunks.size(); ++c) {
+    // R32: a chunk the view does not see is left out: beyond the horizon (drawn on top it would
+    // show through the globe) or outside the frustum, its glyphs' and lines' pixels counted. A
+    // section is drawn taller with the exaggeration.
+    const double exaggeration = std::max(input.exaggeration, 1.0);
+    const double casingPixels = std::max(kCasingWidth, kContrastCasingWidth) + 2.0;
+    m_chunkCulled.assign(m_network->chunks.size(), 0);
+    for (std::size_t c = 0; c < m_network->chunks.size() && c < m_ranges.size(); ++c) {
+        const Range &range = m_ranges[c];
+        const NetworkChunkBounds &bounds = range.bounds;
+        const double radius = bounds.radius + 0.65 * bounds.tube * exaggeration;
+        const double pixels = std::max(bounds.pixels, double(m_resultPixels)) + casingPixels;
+        if ((input.globe && beyondHorizon(view, bounds.center, radius)) ||
+            (m_culling && view.outsideFrustum(bounds.center, radius, pixels))) {
+            m_chunkCulled[c] = 1;
+            ++m_stats.culled;
+            continue;
+        }
+        m_stats.segmentsDrawn += int(range.segments);
+        m_stats.markersDrawn += int(range.markers);
+        m_stats.arrowsDrawn += int(range.arrows);
         const Vec3d &anchor = m_network->chunks[c].anchor;
-        if (input.globe && beyondHorizon(view, anchor, reach))
-            m_chunkBehind[c] = 1;
         const QMatrix4x4 mvp =
             view.clipFromAnchor(anchor, DepthConvention::Reversed, zeroToOne, !yUp);
         std::memcpy(block, mvp.constData(), 64);
@@ -813,7 +834,9 @@ bool NetworkPass::ensureLayer(QRhi *rhi, const FrameContext &frame)
                               {1, 5, QRhiVertexInputAttribute::Float, 0},
                               {0, 6, QRhiVertexInputAttribute::Float, 48},
                               {1, 7, QRhiVertexInputAttribute::UNormByte4, 4},
-                              {1, 8, QRhiVertexInputAttribute::Float, 8}});
+                              {1, 8, QRhiVertexInputAttribute::Float, 8},
+                              {0, 9, QRhiVertexInputAttribute::Float3, 96},     // N1: section
+                              {0, 10, QRhiVertexInputAttribute::Float2, 108}}); // N1: run-ons
         m_solidPipeline.reset(rhi->newGraphicsPipeline());
         m_solidPipeline->setShaderStages(
             {{QRhiShaderStage::Vertex, vert}, {QRhiShaderStage::Fragment, frag}});
@@ -863,7 +886,8 @@ bool NetworkPass::ensureLayer(QRhi *rhi, const FrameContext &frame)
                               {0, 2, QRhiVertexInputAttribute::Float3, 24},
                               {0, 3, QRhiVertexInputAttribute::UNormByte4, 36},
                               {0, 4, QRhiVertexInputAttribute::UNormByte4, 40}, // PF9: hatch
-                              {0, 5, QRhiVertexInputAttribute::UInt2, 44}});
+                              {0, 5, QRhiVertexInputAttribute::UInt2, 44},
+                              {0, 6, QRhiVertexInputAttribute::Float3, 52}}); // N1: section
         std::unique_ptr<QRhiGraphicsPipeline> pipeline(rhi->newGraphicsPipeline());
         pipeline->setShaderStages(
             {{QRhiShaderStage::Vertex, vert}, {QRhiShaderStage::Fragment, frag}});
@@ -956,6 +980,7 @@ void NetworkPass::writeLayerUniforms(QRhi *rhi, QRhiResourceUpdateBatch *updates
     block[44] = zeroToOne ? 1.0f : 0.5f;
     block[45] = zeroToOne ? 0.0f : 0.5f;
     block[46] = view.orthographic ? -1.0f : float(view.nearPlane * 1.001);
+    block[47] = m_screenLod ? float(kScreenLodPixels) : 0.0f; // R33
     // R30: the sun in eye space. North is the world's pole axis projected onto the horizon at the
     // eye (the flat frame's y); east = north x up.
     {
@@ -978,6 +1003,8 @@ void NetworkPass::writeLayerUniforms(QRhi *rhi, QRhiResourceUpdateBatch *updates
     block[54] = rhi->isYUpInFramebuffer() ? 1.0f : 0.0f;
     const Mat4d viewMatrix = view.viewMatrix();
     for (std::size_t c = 0; c < m_network->chunks.size(); ++c) {
+        if (c < m_chunkCulled.size() && m_chunkCulled[c])
+            continue; // R32: never drawn this frame
         const QMatrix4x4 viewFromAnchor =
             (viewMatrix * Mat4d::translation(m_network->chunks[c].anchor)).toFloat();
         std::memcpy(block, viewFromAnchor.constData(), 64);
@@ -1011,7 +1038,7 @@ void NetworkPass::recordBefore(QRhiCommandBuffer *commands, const FrameContext &
     const QRhiViewport viewport(0.0f, 0.0f, float(frame.pixelSize.width()),
                                 float(frame.pixelSize.height()));
     const auto behind = [this](std::size_t c) {
-        return c < m_chunkBehind.size() && m_chunkBehind[c] != 0;
+        return c < m_chunkCulled.size() && m_chunkCulled[c] != 0;
     };
     // Pipe fullness: the water in the tubes first.
     if (m_fillCount > 0 && m_fillPipeline && m_fills) {
@@ -1134,7 +1161,7 @@ void NetworkPass::drawLines(QRhiCommandBuffer *commands, bool selectionPass, boo
         return;
     for (std::size_t c = 0; c < m_ranges.size(); ++c) {
         const Range &range = m_ranges[c];
-        if (c < m_chunkBehind.size() && m_chunkBehind[c])
+        if (c < m_chunkCulled.size() && m_chunkCulled[c])
             continue;
         const quint32 first = outlines ? range.firstSegment : range.firstSegment + range.outlines;
         const quint32 count = outlines ? range.outlines : range.segments - range.outlines;
@@ -1157,7 +1184,7 @@ void NetworkPass::drawMarkers(QRhiCommandBuffer *commands, bool selectionPass, b
         return;
     for (std::size_t c = 0; c < m_ranges.size(); ++c) {
         const Range &range = m_ranges[c];
-        if (range.markers == 0 || (c < m_chunkBehind.size() && m_chunkBehind[c]))
+        if (range.markers == 0 || (c < m_chunkCulled.size() && m_chunkCulled[c]))
             continue;
         const QRhiCommandBuffer::DynamicOffset offset(0, slotOf(c, selectionPass, ghost) *
                                                              m_uniformStride);
@@ -1175,7 +1202,7 @@ void NetworkPass::drawHgl(QRhiCommandBuffer *commands, bool ghost)
     if (!m_hgl || !m_hglFlags)
         return;
     for (const FullnessRange &range : m_fullnessRanges) {
-        if (range.hgls == 0 || (range.chunk < m_chunkBehind.size() && m_chunkBehind[range.chunk]))
+        if (range.hgls == 0 || (range.chunk < m_chunkCulled.size() && m_chunkCulled[range.chunk]))
             continue;
         const QRhiCommandBuffer::DynamicOffset offset(0, slotOf(range.chunk, false, ghost) *
                                                              m_uniformStride);
@@ -1194,7 +1221,7 @@ void NetworkPass::drawArrows(QRhiCommandBuffer *commands, bool ghost)
         return;
     for (std::size_t c = 0; c < m_ranges.size(); ++c) {
         const Range &range = m_ranges[c];
-        if (range.arrows == 0 || (c < m_chunkBehind.size() && m_chunkBehind[c]))
+        if (range.arrows == 0 || (c < m_chunkCulled.size() && m_chunkCulled[c]))
             continue;
         const QRhiCommandBuffer::DynamicOffset offset(0, slotOf(c, false, ghost) * m_uniformStride);
         commands->setShaderResources(m_bindings.get(), 1, &offset);

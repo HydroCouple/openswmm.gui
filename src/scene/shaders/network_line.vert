@@ -21,7 +21,7 @@ layout(location = 0) in vec3 pointA;        // start, relative to the chunk anch
 layout(location = 1) in vec3 pointB;        // end
 layout(location = 2) in vec4 color;         // straight RGBA
 layout(location = 3) in vec4 selectedColor; // straight RGBA
-layout(location = 4) in vec4 widths;        // width, selected width (logical px), caps (1 at a, 2 at b), on the surface (1)
+layout(location = 4) in vec4 widths;        // width, selected width (logical px), caps (1 at a, 2 at b; 4 a body, 5 a stem), on the surface (1)
 layout(location = 5) in float selected;     // 1 when the piece's feature is selected
 layout(location = 6) in float tube;         // a tube's diameter, meters; 0: a line
 layout(location = 7) in vec4 resultColor;   // P4.6a: straight RGBA from the results; alpha 0: color
@@ -50,6 +50,8 @@ layout(std140, binding = 0) uniform Draw {
                    // pass (1), R19 casing width (logical px)
     vec4 relief;   // slope factor, meters per device px (per meter of distance in perspective),
                    // alpha scale (the ghost pass's), orthographic depth per meter (0: perspective)
+    vec4 east;     // R39's ground east (network_marker.vert); w: R33's least screen size, device
+                   // px (0: everything drawn)
 } draw;
 
 out gl_PerVertex { vec4 gl_Position; };
@@ -166,6 +168,12 @@ void main()
     vec2 screenB = ndcB.xy * halfSize;
     vec2 axis = screenB - screenA;
     float len = length(axis);
+    // R33: an unselected body or stem under a device pixel whole is not drawn.
+    if (draw.east.w > 0.0 && widths.z > 3.5 && !selectionPass &&
+        max(len, tube * pixelsPerMeter(min(clipA.w, clipB.w))) < draw.east.w) {
+        fold();
+        return;
+    }
     vec2 along = len > 1e-4 ? axis / len : vec2(1.0, 0.0);
     vec2 across = vec2(-along.y, along.x);
 

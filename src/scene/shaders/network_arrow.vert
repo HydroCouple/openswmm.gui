@@ -4,12 +4,14 @@
 // (include/scene/networkpass.h). One instance per link; six vertices make a quad around the head in
 // device pixels, aligned with where the link heads on the screen (from its half-length point toward
 // a point downstream), as SWMMLayerQSGRenderer's appendFlowArrowColored draws it. Drawn with w = 1
-// at the link's depth, with its bias.
+// at the link's depth, with its bias. R33: none while the link is shorter on the screen than the
+// head (the link's screen length: the two points' times span).
 
 layout(location = 0) in vec3 position; // the half-length point, relative to the chunk anchor
 layout(location = 1) in vec3 toward;   // a point downstream along the link there
 layout(location = 2) in vec4 color;    // straight RGBA
 layout(location = 3) in vec2 size;     // length along the link, width across its base (logical px)
+layout(location = 4) in float span;    // R33: the link's length over the two points'; 0: drawn
 
 layout(location = 0) out vec2 local;       // device px: along (tip +x), across
 layout(location = 1) flat out vec4 paint;  // straight RGBA
@@ -25,6 +27,8 @@ layout(std140, binding = 0) uniform Draw {
                    // pass (1), R19 casing width (logical px)
     vec4 relief;   // slope factor, meters per device px (per meter of distance in perspective),
                    // alpha scale (the ghost pass's), orthographic depth per meter (0: perspective)
+    vec4 east;     // R39's ground east (network_marker.vert); w: R33's least screen size, device
+                   // px (0: everything drawn)
 } draw;
 
 out gl_PerVertex { vec4 gl_Position; };
@@ -74,9 +78,13 @@ void main()
         fold();
         return;
     }
+    float dpr = draw.viewport.z;
+    if (draw.east.w > 0.0 && span > 0.0 && len * span < size.x * dpr) { // R33
+        fold();
+        return;
+    }
     vec2 along = axis / len;
     vec2 across = vec2(-along.y, along.x);
-    float dpr = draw.viewport.z;
     vec2 halfExtent = 0.5 * size * dpr;
     float casingPx = draw.style.w * dpr;
     // R19's casing, then one device pixel to antialias.

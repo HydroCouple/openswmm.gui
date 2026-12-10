@@ -6,7 +6,8 @@
 // true meters. Six vertices make a quad in device pixels around the piece's projection;
 // network_fill.frag intersects the eye ray with the capsule cut by the water's surface. The same
 // squashed space as network_solid.vert: the levels are true meters there. PF9: the hatch's color
-// and Qt's 8x8 pattern go on to the fragment shader.
+// and Qt's 8x8 pattern go on to the fragment shader. N1: a box's, trough's or elliptic tube's
+// section (a little inside the link's) goes on too; the quad spans its half diagonal.
 
 layout(location = 0) in vec3 pointA; // start, relative to the chunk anchor
 layout(location = 1) in vec3 pointB; // end
@@ -14,6 +15,8 @@ layout(location = 2) in vec3 fill;   // radius (m), level over the axis at a, at
 layout(location = 3) in vec4 color;  // straight RGBA
 layout(location = 4) in vec4 hatchColor; // PF9: straight RGBA of the hatch's lines
 layout(location = 5) in uvec2 hatch;     // PF9: Qt's 8x8 pattern, rows 0-3 then 4-7; 0: solid
+layout(location = 6) in vec3 section;    // N1: kind (0 round, 1 box, 2 trough, 3 elliptic),
+                                         // width, floor (m)
 
 layout(location = 0) out vec2 ndc;          // the fragment's normalized device position
 layout(location = 1) flat out vec3 solidA;  // start, squashed view space
@@ -22,6 +25,7 @@ layout(location = 3) flat out vec4 paint;   // straight RGBA
 layout(location = 4) flat out vec3 levels;  // radius, level at a, level at b (m)
 layout(location = 5) flat out vec4 hatchPaint; // PF9: straight RGBA
 layout(location = 6) flat out uvec2 hatchBits; // PF9
+layout(location = 7) flat out vec3 shape;      // N1: kind, width, floor (m)
 
 layout(std140, binding = 0) uniform Solid {
     mat4 viewFromAnchor; // eye space from the chunk's anchor frame
@@ -56,6 +60,7 @@ void fold()
     levels = vec3(0.0);
     hatchPaint = vec4(0.0);
     hatchBits = uvec2(0u);
+    shape = vec3(0.0);
 }
 
 // Device pixels a meter spans at a point of clip w (perspective: w is the distance).
@@ -95,7 +100,8 @@ void main()
     vec2 across = vec2(-along.y, along.x);
 
     // What the solid can span on the screen, as network_solid.vert's bound.
-    float bound = 1.3 * radius * max(1.0, 1.0 / (1.0 - min(solid.up.w, 0.95)));
+    float extent = section.x > 0.5 ? length(vec2(0.5 * section.y, radius)) : radius;
+    float bound = 1.3 * extent * max(1.0, 1.0 / (1.0 - min(solid.up.w, 0.95)));
     vec2 corner = kCorner[gl_VertexIndex % 6];
     bool atB = corner.x > 0.5;
     float reach = bound * pixelsPerMeter(atB ? clipB.w : clipA.w) + 1.5;
@@ -111,4 +117,5 @@ void main()
     levels = fill;
     hatchPaint = hatchColor;
     hatchBits = hatch;
+    shape = section;
 }

@@ -10,6 +10,7 @@
 #include "scene/globeview.h"
 
 #include "layers/gisrasterlayer.h"
+#include "layers/featurelayer.h"
 #include "layers/gisvectorlayer.h"
 #include "layers/particletracelayer.h"
 #include "layers/swmm2dmeshlayer.h"
@@ -371,6 +372,25 @@ void GlobeView::watchLayer(OpenSWMMVisLayer *layer)
                 Qt::UniqueConnection);
         connect(vector, &OpenSWMMVisLayer::srsChanged, this, &GlobeView::onDrapedLayerChanged,
                 Qt::UniqueConnection);
+        // P4.6d (R14): its lines and points (the drape has its polygons).
+        connect(vector, &GISVectorLayer::symbolChanged, this, &GlobeView::invalidateVectors,
+                Qt::UniqueConnection);
+        connect(vector, &GISVectorLayer::filterExpressionChanged, this,
+                &GlobeView::invalidateVectors, Qt::UniqueConnection);
+        connect(vector, &GISVectorLayer::openFinished, this, &GlobeView::invalidateVectors,
+                Qt::UniqueConnection);
+        connect(vector, &OpenSWMMVisLayer::srsChanged, this, &GlobeView::invalidateVectors,
+                Qt::UniqueConnection);
+        connect(vector, &GISVectorLayer::selectionChanged, this, &GlobeView::invalidateVectors,
+                Qt::UniqueConnection);
+        connect(vector, &OpenSWMMVisLayer::visibilityChanged, this, &GlobeView::invalidateVectors,
+                Qt::UniqueConnection);
+        connect(vector, &OpenSWMMVisLayer::opacityChanged, this, &GlobeView::invalidateVectors,
+                Qt::UniqueConnection);
+        if (auto *features = qobject_cast<FeatureLayer *>(vector))
+            connect(features, &FeatureLayer::featuresChanged, this, &GlobeView::invalidateVectors,
+                    Qt::UniqueConnection);
+        invalidateVectors();
     }
     if (auto *results = qobject_cast<SWMMResultsLayer *>(layer)) {
         // P4.6a (R11): the network takes the colors the results layer paints. A step, a style or
@@ -506,6 +526,7 @@ void GlobeView::watchLayer(OpenSWMMVisLayer *layer)
 void GlobeView::invalidateNetwork()
 {
     m_networkDirty = true;
+    m_vectorsDirty = true; // P4.6d: the surface, frame or layers under the GIS lines changed too
     m_networkTimer->start();
 }
 
@@ -513,6 +534,27 @@ void GlobeView::invalidateResultColors()
 {
     m_resultColorsDirty = true;
     m_networkTimer->start();
+}
+
+void GlobeView::invalidateVectors()
+{
+    m_vectorsDirty = true;
+    m_networkTimer->start();
+}
+
+void GlobeView::rebuildVectors()
+{
+    if (!m_vectorsDirty)
+        return;
+    m_vectorsDirty = false;
+    QList<GISVectorLayer *> layers; // bottom first
+    for (OpenSWMMVisLayer *layer : m_canvas->layers())
+        if (auto *vector = qobject_cast<GISVectorLayer *>(layer))
+            layers.append(vector);
+    m_vectors = m_frame
+                    ? buildVectorSnapshot(layers, *m_frame, m_canvas->canvasSRS(), &m_heightField)
+                    : nullptr;
+    m_item->setVectors(m_vectors);
 }
 
 void GlobeView::invalidateMesh()
@@ -896,6 +938,7 @@ void GlobeView::rebuildNetwork()
 {
     if (!m_shown)
         return; // Built when the view shows (setShownOverCanvas).
+    rebuildVectors(); // P4.6d: the GIS lines and points, with or without a model
     auto *layer = qobject_cast<SWMMModelLayer *>(modelLayer());
     if (!layer || !m_frame) {
         m_networkSnapshot.reset();
@@ -1619,6 +1662,8 @@ std::optional<MapSurfacePick> GlobeView::pickFeatureAt(const QPoint &pixel) cons
     case NetworkFeature::Gage:
         result.elementType = QStringLiteral("RainGage");
         break;
+    case NetworkFeature::Vector:
+        return std::nullopt; // P4.6d: GIS lines and points are not picked
     }
     if (result.name.isEmpty())
         return std::nullopt;

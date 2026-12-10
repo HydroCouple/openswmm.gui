@@ -93,6 +93,14 @@ struct CameraView {
      */
     [[nodiscard]] std::optional<QPointF> pixelAt(const Vec3d &world) const;
     /*!
+     * \brief True when the sphere lies wholly outside the view: behind the eye or past a side.
+     * \param marginPixels Logical pixels the sphere's content may reach past its radius on the
+     *        screen (a glyph drawn at a point); widened at the sphere's far side, where a pixel is
+     *        widest (R32).
+     */
+    [[nodiscard]] bool outsideFrustum(const Vec3d &center, double radius,
+                                      double marginPixels = 0.0) const;
+    /*!
      * \brief The ray through a logical pixel.
      * \param pixel     Logical pixel.
      * \param origin    Receives the ray origin (the eye in perspective).

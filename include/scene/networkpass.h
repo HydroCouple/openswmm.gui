@@ -65,6 +65,9 @@ public:
     static constexpr double kGhostAlpha =
         0.6; ///< R5, R18: what the surface hides, at full opacity.
     static constexpr double kMaxTanTilt = 8.0; ///< R6: the slope bias stops growing past this.
+    /// R33: device pixels the screen cannot show a node's body or stem under, nor an arrowhead's
+    /// link shorter than its head by.
+    static constexpr double kScreenLodPixels = 1.0;
 
     /*!
      * \struct Stats
@@ -86,6 +89,11 @@ public:
         // C3: per-feature geometry from the results (sizes, shapes, widths, dashes).
         int resultSized = 0;   ///< Glyphs drawn at a result size or shape.
         int resultWidened = 0; ///< Link pieces drawn at a result width or dash.
+        // R32: what the view saw of the chunks.
+        int culled = 0;        ///< Chunks left out: beyond the horizon or outside the frustum.
+        int segmentsDrawn = 0; ///< Line instances in the chunks drawn.
+        int markersDrawn = 0;  ///< Marker instances in the chunks drawn.
+        int arrowsDrawn = 0;   ///< Arrowheads in the chunks drawn.
     };
 
     NetworkPass();
@@ -104,6 +112,17 @@ public:
      *        see-through and the grade line over the crowns; null or another network's: none.
      */
     void setFullness(std::shared_ptr<const PipeFullnessSnapshot> fullness);
+    /*!
+     * \brief R32: whether chunks outside the frustum are left out (on by default; tests and the
+     *        scale measurement turn it off to compare). Chunks beyond the horizon always are.
+     */
+    void setCulling(bool on) { m_culling = on; }
+    /*!
+     * \brief R33: whether what the screen cannot show is left out (on by default): arrowheads on
+     *        links shorter on the screen than the head, and unselected node bodies and stems
+     *        under a device pixel whole. Tests turn it off to compare.
+     */
+    void setScreenLod(bool on) { m_screenLod = on; }
 
     bool prepare(QRhi *rhi, QRhiResourceUpdateBatch *updates, const FrameContext &frame) override;
     /*! \brief P4.8 (R27): the elevated links and node bodies go into the pass's own layer first. */
@@ -125,6 +144,7 @@ private:
         quint32 markers = 0;
         quint32 firstArrow = 0;
         quint32 arrows = 0;
+        NetworkChunkBounds bounds; ///< R32: what the chunk can cover.
     };
 
     /*! \brief A network chunk's water and grade line pieces in their buffers. */
@@ -224,7 +244,11 @@ private:
     quint32 m_fillCount = 0;
     quint32 m_hglCount = 0;
     int m_walledCount = 0;
-    std::vector<char> m_chunkBehind; ///< Per chunk this frame: its anchor is beyond the horizon.
+    /// Per chunk this frame: left out, beyond the horizon or (R32) outside the frustum.
+    std::vector<char> m_chunkCulled;
+    bool m_culling = true;       ///< R32: chunks outside the frustum are left out.
+    bool m_screenLod = true;     ///< R33: what the screen cannot show is left out.
+    float m_resultPixels = 0.0f; ///< R32: the most a result size or width reaches, logical px.
     quint32 m_segmentCount = 0;
     quint32 m_markerCount = 0;
     quint32 m_arrowCount = 0;
