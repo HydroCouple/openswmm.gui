@@ -42,6 +42,7 @@
         <file alias="Scene3D">images/scene_3d.svg</file>
         <file alias="Layers">images/layers.svg</file>
         <file alias="Ruler">images/ruler.svg</file>
+        <file alias="Identify">images/identify.svg</file>
         <file alias="ToggleOff">images/toggle_off.svg</file>
         <file alias="ToggleOn">images/toggle_on.svg</file>
         <file alias="Extent">images/extent.svg</file>

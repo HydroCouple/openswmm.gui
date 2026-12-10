@@ -119,6 +119,7 @@ inline constexpr ActionCatalogEntry kActionCatalog[] = {
     {"map.selectByPolygon", "actionSelectByPolygon", "Map", "", "SelectByPolygon", "maptools",
      "Edit", NoTags},
     {"map.measure", "actionMeasure", "Map", "Ctrl+Shift+M", "Ruler", "home", "View", NoTags},
+    {"map.identify", "actionIdentify", "Map", "", "Identify", "home", "View", NoTags},
 
     // ── Model authoring (enabled while a project is open) ───────────────
     {"model.addJunction", "actionAddJunction", "Model", "", "Junction", "model", "Model/Add Node",

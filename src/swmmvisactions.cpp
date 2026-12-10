@@ -601,7 +601,8 @@ void SWMMVis::initializeCompactToolbar()
     addStacks(addGroup(mToolBarHome, tr("Project"), {"actionNew", "actionOpen", "actionSave"}),
               {{"actionSaveAs", "actionExportMap"}, {"actionCopy"}});
     addGroup(mToolBarHome, tr("Navigate"),
-             {"actionZoomIn", "actionZoomOut", "actionZoomToSelection", "actionMeasure"});
+             {"actionZoomIn", "actionZoomOut", "actionZoomToSelection", "actionIdentify",
+              "actionMeasure"});
     // Select by Location and Search keep large faces; the three one-click commands share
     // stacks so the group fits the Home row at common widths.
     {
@@ -823,9 +824,9 @@ void SWMMVis::initializeCompactToolbar()
                        ? QList<MapToolEntry>{}
                        : QList<MapToolEntry>{{QString::fromLatin1(family), members, label}};
         };
-        mMapTools->setCoreTools(
-            plain({"actionSelect", "actionSelectByPolygon", "actionPan", "actionZoomIn",
-                   "actionZoomOut", "actionZoomExtent", "actionZoomToSelection", "actionMeasure"}));
+        mMapTools->setCoreTools(plain(
+            {"actionSelect", "actionSelectByPolygon", "actionPan", "actionZoomIn", "actionZoomOut",
+             "actionZoomExtent", "actionZoomToSelection", "actionIdentify", "actionMeasure"}));
         mMapTools->setContextTools(
             QStringLiteral("model"),
             plain({"actionEditExisting"}) +

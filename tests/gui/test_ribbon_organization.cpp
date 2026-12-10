@@ -579,6 +579,7 @@ private slots:
                                       QStringLiteral("actionZoomOut"),
                                       QStringLiteral("actionZoomExtent"),
                                       QStringLiteral("actionZoomToSelection"),
+                                      QStringLiteral("actionIdentify"),
                                       QStringLiteral("actionMeasure")};
         QCOMPARE(core, expected);
 
@@ -1296,6 +1297,75 @@ private slots:
         }
 
         project->selectionManager()->clear();
+        closeProjects();
+        QTRY_VERIFY(!project);
+    }
+
+    /** @brief Owner 2026-12-09: Identify has a face on Home > Navigate and on the tool wheel. A
+     *  click names the object under the pointer in Properties through the editor a selection
+     *  opens, within the click tolerance, and selects nothing. */
+    void identifyNamesTheObjectInProperties()
+    {
+        auto *identify = m_win->findChild<QAction *>(QStringLiteral("actionIdentify"));
+        QVERIFY2(identify, "no Identify command");
+        QVERIFY(identify->isCheckable());
+        auto *home = m_win->findChild<QToolBar *>(QStringLiteral("toolBarHome"));
+        QVERIFY(home);
+        RibbonGroup *navigate = nullptr;
+        for (auto *group : home->findChildren<RibbonGroup *>(Qt::FindDirectChildrenOnly))
+            if (group->caption() == QLatin1String("Navigate"))
+                navigate = group;
+        QVERIFY(navigate);
+        QVERIFY2(navigate->groupActions().contains(identify), "Identify is not on Home > Navigate");
+
+        QVERIFY(QMetaObject::invokeMethod(m_win, "onNewProject", Qt::DirectConnection));
+        const auto projects = m_win->findChildren<SWMMVisProjectWindow *>();
+        QCOMPARE(projects.size(), 1);
+        QPointer<SWMMVisProjectWindow> project = projects.first();
+        QTRY_VERIFY(project->modelLayer()->engine());
+        auto *mdi = m_win->findChild<QMdiArea *>();
+        QTRY_COMPARE(mdi->activeSubWindow(), static_cast<QMdiSubWindow *>(project.data()));
+        auto *model = project->modelLayer();
+        QVERIFY(model->applyNodeAdd(QStringLiteral("J1"), SWMM_NODE_JUNCTION, 10.0, 20.0));
+        QCOMPARE(swmm_node_set_invert_elev(model->engine(), swmm_node_index(model->engine(), "J1"),
+                                           123.0),
+                 SWMM_OK);
+        project->selectionManager()->clear();
+
+        m_win->resize(1600, 1000);
+        m_win->show();
+        auto *canvas = project->canvas();
+        canvas->setExtent(MapExtent(0.0, 0.0, 40.0, 40.0), false);
+        QTest::qWait(30);
+
+        identify->trigger();
+        QVERIFY(identify->isChecked());
+        OpenSWMMVisMapTool *tool = canvas->activeTool();
+        QVERIFY(tool);
+        QCOMPARE(project->toolActionKeys().value(tool), QStringLiteral("actionIdentify"));
+
+        auto *panel = m_win->findChild<PropertiesPanel *>();
+        QVERIFY(panel);
+        panel->clear();
+        const auto editorOf = [panel](const QString &name) -> SWMMJunctionPropertyAdapter * {
+            for (auto *adapter : panel->findChildren<SWMMJunctionPropertyAdapter *>())
+                if (adapter->name() == name)
+                    return adapter;
+            return nullptr;
+        };
+        int px = 0, py = 0;
+        tool->toPixelCoords(10.0, 20.0, px, py);
+        // Three pixels beside the node: the click tolerance decides, not the map point alone.
+        const QPointF at(px + 3, py);
+        QMouseEvent press(QEvent::MouseButtonPress, at, at, Qt::LeftButton, Qt::LeftButton,
+                          Qt::NoModifier);
+        tool->mousePressEvent(&press);
+        QTRY_VERIFY2(editorOf(QStringLiteral("J1")), "Identify did not open J1's editor");
+        QCOMPARE(editorOf(QStringLiteral("J1"))->invertElev(), 123.0);
+        QVERIFY2(project->selectionManager()->selection().isEmpty(), "Identify selected the node");
+
+        m_win->findChild<QAction *>(QStringLiteral("actionSelect"))->trigger();
+        QVERIFY(!identify->isChecked());
         closeProjects();
         QTRY_VERIFY(!project);
     }

@@ -46,6 +46,7 @@ class OpenSWMMVisMapToolZoom;
 class OpenSWMMVisMapToolSelect;
 class OpenSWMMVisMapToolSelectPolygon;
 class OpenSWMMVisMapToolMeasure;
+class OpenSWMMVisMapToolIdentify;
 class OpenSWMMVisMapToolAddNode;
 class OpenSWMMVisMapToolAddVirtualNode;
 class OpenSWMMVisMapToolAddLink;
@@ -496,6 +497,11 @@ public:
      */
     void activateMeasureTool();
     /**
+     * @brief Make Identify the active tool (owner 2026-12-09): a click names the objects under the
+     *   pointer in Properties without selecting them. Chosen again while active, it stays active.
+     */
+    void activateIdentifyTool();
+    /**
      * @brief Toggle preconstructed 1D profile tool with Select; this toggle path does not call
      *   activateSelectTool and its explicit profile clear.
      */
@@ -579,6 +585,9 @@ public:
      *   creation/activation or ownership transfer.
  */
     class OpenSWMMVisMapToolSelect *selectTool() const { return mSelectTool; }
+    /*! @return The project's Identify tool (borrowed); the main window routes its results to
+     *  Properties. */
+    OpenSWMMVisMapToolIdentify *identifyTool() const { return mIdentifyTool; }
 
     /*! Same direct-access pattern for Slice BC's profile tool — lets
      *  SWMMVis connect `profilePathSelected` to the ProfilePlotDialog
@@ -1348,6 +1357,7 @@ private:
     OpenSWMMVisMapToolSelect *mSelectTool = nullptr;
     OpenSWMMVisMapToolSelectPolygon *mSelectPolygonTool = nullptr;
     OpenSWMMVisMapToolMeasure *mMeasureTool = nullptr;
+    OpenSWMMVisMapToolIdentify *mIdentifyTool = nullptr;
     class OpenSWMMVisMapToolSelectProfile *mSelectProfileTool = nullptr;
     OpenSWMMVisMapToolAddNode *mAddJunctionTool = nullptr;
     OpenSWMMVisMapToolAddVirtualNode *mAddVirtualJunctionTool = nullptr;

@@ -45,6 +45,7 @@
 #include "map/mapundostack.h"
 #include "map/spatialreferencesystem.h"
 #include "map/tools/maptooladdnode.h"
+#include "map/tools/maptoolidentify.h"
 #include "map/tools/maptoolpan.h"
 #include "map/tools/maptoolselect.h"
 #include "map/tools/maptoolselectprofile.h"
@@ -643,6 +644,7 @@ private slots:
     void aMeshBelowTheInvertsSetsTheDatum();
     void aMeshOnTheGroundIsPaintedIntoTheImagery();
     void aClickOnThePipeSelectsThePipe();
+    void identifyNamesThePipeUnderThePixel();
     void lightingFollowsThePreferences();
     void profilePicksShowInThe3DView();
     void surchargeConesFollowTheResults();
@@ -2105,6 +2107,48 @@ void TestGlobeNetworkView::aClickOnThePipeSelectsThePipe()
     QTRY_COMPARE(model->selectedElementNames(), QStringList{QStringLiteral("J2")});
     click(select, *onGround);
     QTRY_VERIFY(model->selectedElementNames().isEmpty());
+}
+
+/*! Owner 2026-12-09 (Identify on the ribbon): in 3D, Identify names what the view drew under the
+ *  pixel, as Select does (R29), with the attributes a selection shows: a click on the pipe beside
+ *  a manhole names the pipe, not the manhole the map search around that point would find. */
+void TestGlobeNetworkView::identifyNamesThePipeUnderThePixel()
+{
+    Harness h;
+    QVERIFY(h.open());
+    const QString dem =
+        writeGround(QStringLiteral("ground_3857.tif"), [](double, double) { return kGround; });
+    QVERIFY(!dem.isEmpty());
+    QVERIFY2(h.loadTerrain(dem, 0.0, 45.0), "the DEM never reached the 3D view");
+    QTRY_VERIFY(h.globe->network() && h.globe->network()->elevated);
+    SWMMModelLayer *model = h.window->modelLayer();
+    OpenSWMMVisMapToolIdentify identify(h.canvas);
+    QList<IdentifyResult> got;
+    connect(&identify, &OpenSWMMVisMapToolIdentify::identifyResult, &identify,
+            [&](const QList<IdentifyResult> &results) { got = results; });
+    h.canvas->setActiveTool(&identify);
+
+    const GeoFrame &frame = *h.globe->frame();
+    const CameraView view = h.globe->camera()->view();
+    Vec3d world;
+    // C2's axis 2 m from J2, as aClickOnThePipeSelectsThePipe.
+    constexpr double kBesideJ2 = 2.0;
+    QVERIFY(
+        frame.canvasToWorld(kJ2X + kBesideJ2, kC2Y, 9.0 - kBesideJ2 / (kO1X - kJ2X) + 0.5, world));
+    const std::optional<QPointF> onPipe = view.pixelAt(world);
+    QVERIFY(onPipe && h.globe->rect().contains(onPipe->toPoint()));
+
+    click(&identify, QPoint(int(std::lround(onPipe->x())), int(std::lround(onPipe->y()))));
+    QTRY_VERIFY(!got.isEmpty());
+    std::optional<QVariantMap> feature;
+    for (const IdentifyResult &result : got)
+        if (result.layerName == model->name() && !result.features.isEmpty())
+            feature = result.features.first();
+    QVERIFY2(feature, "identify in 3D reported nothing for the model");
+    QCOMPARE(feature->value(QStringLiteral("Type")).toString(), QStringLiteral("Link"));
+    QCOMPARE(feature->value(QStringLiteral("Name")).toString(), QStringLiteral("C2"));
+    QVERIFY2(model->selectedElementNames().isEmpty(), "Identify selected the pipe");
+    h.canvas->setActiveTool(nullptr);
 }
 
 /*! 3D globe viewer P4 sub-plan R30: the 3D view takes its sun from Preferences > 3D View at

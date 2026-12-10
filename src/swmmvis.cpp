@@ -2565,6 +2565,26 @@ void SWMMVis::initializeMapTools()
         if (auto *w = activeProjectWindow())
             w->activateMeasureTool();
     });
+    // Owner 2026-12-09: Identify on the ribbon (Home > Navigate) and the tool wheel. Made here,
+    // before registerActions(), so the catalog sweep adopts it and themes its icon; the object
+    // name matches SWMMVisProjectWindow::toolActionKeys() so it stays checked while it is live.
+    auto *actIdentify = new QAction(tr("&Identify"), this);
+    actIdentify->setObjectName(QStringLiteral("actionIdentify"));
+    actIdentify->setCheckable(true);
+    actIdentify->setToolTip(tr("Identify: click the map or the 3D view to show what lies under "
+                               "the pointer in Properties, without selecting it."));
+    actIdentify->setStatusTip(tr("Identify the objects under the pointer"));
+    connect(actIdentify, &QAction::triggered, this, [this]() {
+        if (auto *w = activeProjectWindow())
+            w->activateIdentifyTool();
+    });
+    if (ui->menuView) {
+        // Right after Measure in the View menu.
+        const auto acts = ui->menuView->actions();
+        const int i = acts.indexOf(ui->actionMeasure);
+        QAction *before = (i >= 0 && i + 1 < acts.size()) ? acts[i + 1] : nullptr;
+        ui->menuView->insertAction(before, actIdentify);
+    }
     connect(ui->actionPlotProfile, &QAction::triggered, this, &SWMMVis::onPlotProfileTriggered);
     // 2D surface profile is its own Analysis action (it used to be a
     // dropdown override on Plot Profile). Created here — before
@@ -8719,6 +8739,10 @@ void SWMMVis::onActiveSubWindowChanged(QMdiSubWindow *window)
             };
         connect(pw->selectionManager(), &SelectionManager::selectionChanged, this,
                 showPropertiesSelection);
+        // Owner 2026-12-09: Identify's results fill Properties (the panel's layer combo lists
+        // each layer that answered).
+        connect(pw->identifyTool(), &OpenSWMMVisMapToolIdentify::identifyResult, mPropertiesPanel,
+                &PropertiesPanel::onIdentifyResult, Qt::UniqueConnection);
         showPropertiesSelection(pw->selectionManager()->selection(), {}, {});
     }
 

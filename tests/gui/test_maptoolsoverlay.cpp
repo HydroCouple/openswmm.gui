@@ -383,11 +383,11 @@ private slots:
 
         QVERIFY(openAndSettle());
         QCOMPARE(m_wheel->hub()->accessibleName(), QStringLiteral("Close map tools"));
-        QCOMPARE(m_wheel->coreCount(), 8);
+        QCOMPARE(m_wheel->coreCount(), 9);
         QCOMPARE(actionNames(m_wheel->items()),
                  (QStringList{"actionSelect", "actionSelectByPolygon", "actionPan", "actionZoomIn",
                               "actionZoomOut", "actionZoomExtent", "actionZoomToSelection",
-                              "actionMeasure"}));
+                              "actionIdentify", "actionMeasure"}));
         const QPointF center = m_wheel->openCenter();
         for (QToolButton *item : m_wheel->items()) {
             QVERIFY(item->isVisible());
@@ -492,7 +492,9 @@ private slots:
                                                  QStringLiteral("/open_model_light.png")));
 
         // Choosing a family member picks it and folds the wheel.
-        auto *addNode = qobject_cast<RibbonSplitButton *>(m_wheel->items().at(9));
+        // The outer ring follows the core ring: Edit Existing, then the Add Node family.
+        auto *addNode =
+            qobject_cast<RibbonSplitButton *>(m_wheel->items().at(m_wheel->coreCount() + 1));
         QVERIFY(addNode);
         QAction *outfall = m_win->findChild<QAction *>(QStringLiteral("actionAddOutfall"));
         QVERIFY(addNode->members().contains(outfall));
@@ -1034,7 +1036,7 @@ private slots:
         QAction *pan = action("actionPan");
         const QList<std::pair<QString, QStringList>> tabs = {
             {QStringLiteral("home"),
-             {"actionPan", "actionZoomIn", "actionZoomOut", "actionMeasure",
+             {"actionPan", "actionZoomIn", "actionZoomOut", "actionMeasure", "actionIdentify",
               "actionSelectByPolygon", "actionSelect"}},
             {QStringLiteral("model"),
              {"actionAddJunction", "actionAddOutfall", "actionAddStorage", "actionAddFlowDivider",

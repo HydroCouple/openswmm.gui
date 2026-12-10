@@ -61,6 +61,7 @@
 #include "map/tools/maptoolzoom.h"
 #include "map/tools/maptoolselect.h"
 #include "map/tools/maptoolselectpolygon.h"
+#include "map/tools/maptoolidentify.h"
 #include "map/tools/maptoolmeasure.h"
 #include "map/tools/maptoolselectprofile.h"
 #include "map/tools/maptooladdnode.h"
@@ -480,6 +481,7 @@ SWMMVisProjectWindow::SWMMVisProjectWindow(OpenSWMMVisWorkspace *workspace, cons
     mSelectTool = new OpenSWMMVisMapToolSelect(mCanvas, this);
     mSelectPolygonTool = new OpenSWMMVisMapToolSelectPolygon(mCanvas, this);
     mMeasureTool = new OpenSWMMVisMapToolMeasure(mCanvas, this);
+    mIdentifyTool = new OpenSWMMVisMapToolIdentify(mCanvas, this);
     mSelectProfileTool = new OpenSWMMVisMapToolSelectProfile(mCanvas, this);
     // SWMM_NODE_JUNCTION=0, OUTFALL=1, STORAGE=2, DIVIDER=3
     // Pass element-kind keys so tools read the configurable prefix from PreferencesManager.
@@ -3226,6 +3228,10 @@ void SWMMVisProjectWindow::activateMeasureTool()
     else
         mCanvas->setActiveTool(mMeasureTool);
 }
+void SWMMVisProjectWindow::activateIdentifyTool()
+{
+    mCanvas->setActiveTool(mIdentifyTool);
+}
 void SWMMVisProjectWindow::activateSelectProfileTool()
 {
     if (mCanvas->activeTool() == mSelectProfileTool)
@@ -3438,6 +3444,7 @@ QHash<OpenSWMMVisMapTool *, QString> SWMMVisProjectWindow::toolActionKeys() cons
         {mSelectTool, QStringLiteral("actionSelect")},
         {mSelectPolygonTool, QStringLiteral("actionSelectByPolygon")},
         {mMeasureTool, QStringLiteral("actionMeasure")},
+        {mIdentifyTool, QStringLiteral("actionIdentify")},
         {mSelectProfileTool, QStringLiteral("actionPlotProfile")},
         {mAddJunctionTool, QStringLiteral("actionAddJunction")},
         {mAddVirtualJunctionTool, QStringLiteral("actionAddVirtualJunction")},
