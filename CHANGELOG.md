@@ -21,6 +21,12 @@ and `6.0.0-alpha.4` covers everything from that bump onward. No
 - The mesh groundwater ET choice (`GW_ET`) is described as what it now is in the engine (2026-11-29): whether soil ET is taken at the top of the unsaturated column. Capillary rise is part of the recharge law under every choice, so the `CAPILLARY_RISE` item reads "accepted; the same as None" in the simulation options, the mesh groundwater dialog and the groundwater assignment dialog.
 ### Added
 
+- **Save As can copy the mesh.** When a project's 2D mesh is a separate file (such as a `.2dm`)
+  and you save as an `.inp`, a *Save As Options* box offers to copy the mesh next to the new
+  project as `<new name>.<extension>`. The new project then points to the copy and saves mesh
+  edits there, leaving the original project's mesh untouched; without the copy it points to the
+  original file, as before. The box remembers the choice, except when the mesh has unsaved
+  edits: then it starts checked and says that unchecking writes the edits into the original mesh.
 - **Pipe fullness in the 3D view.** The results layer's symbology gains a *Pipe fullness (3D)*
   row: wherever the network stands at its inverts, each conduit's tube shows how full it is at
   the displayed time step (the water level by the Profile Plot's rules, seen through the pipe
@@ -61,6 +67,16 @@ and `6.0.0-alpha.4` covers everything from that bump onward. No
 
 ### Fixed
 
+- **Save As keeps the copy's 2D results apart from the original's.** A 2D results file left at
+  its default name, `<project name>.2d.h5` beside the project, is renamed after the new project,
+  so running the copy no longer overwrites the original project's results. A results file you
+  named yourself keeps its name, and the save warns when both projects would write it. It also
+  warns for each other output both projects would write (`[FILES] SAVE` files and `[RESTART]`
+  record files).
+- **An edited inline mesh with infiltration saves as a GeoPackage.** The save failed with "mesh
+  file has 0 vertices". A GeoPackage does not hold the mesh's infiltration
+  (`[2D_INFILTRATION_OPTIONS]`, `[2D_INFILTRATION_DEFAULTS]`, `[2D_INFILTRATION]`), so the save
+  now warns that it was left out; save as `.inp` to keep it.
 - **Culvert codes 12 and 22 read as HDS-5 gives them:** code 12 is "45 deg flare; 0.043D top
   edge bevel" (it read 0.43D) and code 22 "18.4 deg (3:1) wingwall flare" (it read 8.4 deg), in
   the application and in the manual's culvert code table. The codes themselves are unchanged.
