@@ -657,6 +657,7 @@ private slots:
     void everyStylePropertyReachesThe3DView();
     void everyResultRowPropertyReachesThe3DView_data();
     void everyResultRowPropertyReachesThe3DView();
+    void aSymbolEditRepaintsOnlyTheDrapeItChanges();
     void resultChannelsReachThe3DView();
     void zoomCommandsFrameTheView();
     void aRightClickOpensTheObjectMenu();
@@ -3926,6 +3927,62 @@ void TestGlobeNetworkView::resultChannelsReachThe3DView()
     QVERIFY(j2Feature >= 0);
     QCOMPARE(h.globe->resultColors()->sizes[std::size_t(j2Feature)], 0.0f);
     QCOMPARE(h.globe->resultColors()->shapes[std::size_t(j2Feature)], -1.0f);
+}
+
+void TestGlobeNetworkView::aSymbolEditRepaintsOnlyTheDrapeItChanges()
+{
+    // Owner 2026-12-09: a kind's symbol edit rebuilds the network (B1); the subcatchment drape
+    // repaints for the subcatchments' symbol only, the one kind it paints.
+    Harness h;
+    QVERIFY(h.open());
+    SWMMModelLayer *model = h.window->modelLayer();
+    QVERIFY(model->showSubcatchments());
+    const auto drawnRevisions = [&]() {
+        QSet<quint64> revisions;
+        const QList<BasemapTileSource::Layer> layers = h.globe->imagery()->layers();
+        for (const BasemapTileSource::Layer &layer : layers)
+            if (layer.render && !layer.mask)
+                revisions.insert(layer.renderRevision);
+        return revisions;
+    };
+    QVERIFY2(QTest::qWaitFor([&] { return !drawnRevisions().isEmpty(); }, 5000),
+             "the globe drapes nothing");
+    const auto rebuildAfter = [&](const std::function<void()> &edit) {
+        const std::shared_ptr<const NetworkSnapshot> before = h.globe->network();
+        const quint64 revision = before ? before->revision : 0;
+        edit();
+        return QTest::qWaitFor(
+            [&] {
+                const std::shared_ptr<const NetworkSnapshot> now = h.globe->network();
+                return now && now->revision != revision;
+            },
+            3000);
+    };
+    const QSet<quint64> before = drawnRevisions();
+
+    // Other kinds' symbols and a link kind's arrows: the network rebuilds, the drape stays.
+    SWMMElementSymbol junction = model->junctionSymbol();
+    junction.size += 2.0;
+    QVERIFY2(rebuildAfter([&] { model->setJunctionSymbol(junction); }),
+             "a junction's symbol rebuilt no network");
+    SWMMElementSymbol conduit = model->conduitSymbol();
+    conduit.fillColor = QColor(200, 30, 160);
+    QVERIFY2(rebuildAfter([&] { model->setConduitSymbol(conduit); }),
+             "a conduit's symbol rebuilt no network");
+    const bool arrows = model->linkArrowsEnabled(SWMMModelLayer::CatConduits);
+    QVERIFY2(
+        rebuildAfter([&] { model->setLinkArrowsEnabled(SWMMModelLayer::CatConduits, !arrows); }),
+        "the conduits' arrows rebuilt no network");
+    QTest::qWait(100); // the imagery syncs at the loop's next turn
+    QVERIFY2(drawnRevisions() == before, "another kind's symbol repainted the subcatchment drape");
+
+    // The subcatchments' fill: the drape repaints.
+    SWMMElementSymbol subcatchment = model->subcatchmentSymbol();
+    subcatchment.fillColor = QColor(230, 40, 40);
+    QVERIFY2(rebuildAfter([&] { model->setSubcatchmentSymbol(subcatchment); }),
+             "the subcatchments' symbol rebuilt no network");
+    QVERIFY2(QTest::qWaitFor([&] { return drawnRevisions() != before; }, 5000),
+             "the subcatchments' fill repainted no drape");
 }
 
 QTEST_MAIN(TestGlobeNetworkView)

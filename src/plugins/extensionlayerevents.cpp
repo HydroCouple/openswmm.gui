@@ -346,6 +346,7 @@ struct ExtensionLayerBridge::Data {
         if (auto *model = qobject_cast<SWMMModelLayer *>(layer)) {
             watch(current, model, &SWMMModelLayer::rendererChanged, style);
             watch(current, model, &SWMMModelLayer::presentationChanged, style);
+            watch(current, model, &SWMMModelLayer::kindSymbolChanged, style);
             watch(current, model, &SWMMModelLayer::categoryOrderChanged,
                   [this, layer] { publish(layer, ViewEventKind::LayerOrderChanged); });
         }

@@ -353,6 +353,9 @@ private slots:
     void scheduleImagerySync();
     /*! \brief P3.5: a draped layer (the sender) changed its style, source or geometry. */
     void onDrapedLayerChanged();
+    /*! \brief Owner 2026-12-09: a model kind's symbol changed (SWMMModelLayer::kindSymbolChanged):
+     *         the network rebuilds; the drape repaints for the subcatchments only. */
+    void onModelSymbolChanged(const QString &routingId);
     /*! \brief C4: the results layer stepped, showed, hid or changed opacity: the model's drape
      *         takes (or drops) its Subcatchments row's colors; nothing when no row ever colored it. */
     void invalidateModelDrape();

@@ -459,8 +459,8 @@ void GlobeView::watchLayer(OpenSWMMVisLayer *layer)
     }
     if (auto *model = qobject_cast<SWMMModelLayer *>(layer)) {
         // The network on the globe (P4a): what changes the drawing, as the layer emits it. Kind
-        // symbol setters emit only repaintRequested, which also fires on selection and playback,
-        // so they wait for the next geometry or style change.
+        // symbol setters emit kindSymbolChanged (B1; onModelSymbolChanged); repaintRequested,
+        // which also fires on selection and playback, rebuilds nothing.
         connect(model, &SWMMModelLayer::modelLoaded, this, &GlobeView::invalidateNetwork,
                 Qt::UniqueConnection);
         connect(model, &SWMMModelLayer::geometryChanged, this, &GlobeView::invalidateNetwork,
@@ -468,6 +468,8 @@ void GlobeView::watchLayer(OpenSWMMVisLayer *layer)
         connect(model, &SWMMModelLayer::rendererChanged, this, &GlobeView::invalidateNetwork,
                 Qt::UniqueConnection);
         connect(model, &SWMMModelLayer::presentationChanged, this, &GlobeView::invalidateNetwork,
+                Qt::UniqueConnection);
+        connect(model, &SWMMModelLayer::kindSymbolChanged, this, &GlobeView::onModelSymbolChanged,
                 Qt::UniqueConnection);
         connect(model, &SWMMModelLayer::showNodesChanged, this, &GlobeView::invalidateNetwork,
                 Qt::UniqueConnection);
@@ -1060,6 +1062,16 @@ void GlobeView::onDrapedLayerChanged()
 {
     if (const auto *layer = qobject_cast<const OpenSWMMVisLayer *>(sender()))
         invalidateDrape(layer);
+}
+
+void GlobeView::onModelSymbolChanged(const QString &routingId)
+{
+    invalidateNetwork();
+    // The drape paints the subcatchments' fills only (drapeSubcatchments): another kind's symbol
+    // leaves it as it is.
+    if (routingId == QLatin1String("model.subcatchments"))
+        if (const auto *layer = qobject_cast<const OpenSWMMVisLayer *>(sender()))
+            invalidateDrape(layer);
 }
 
 void GlobeView::invalidateModelDrape()

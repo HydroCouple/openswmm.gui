@@ -644,7 +644,7 @@ private slots:
     void groundMarkerSurvivesTheProject();
     void groundMarkerEditorEditsTheLayer();
     void everyKindOffersOnlyItsControls();
-    void symbolEditsAnnounceThePresentation();
+    void symbolEditsAnnounceTheirKind();
     void everyMarkerShapeDrawsItself();
     void inletConnectorsRunDashedToTheirCaptureNodes();
     void gageShapeOverridesReachThe3DView();
@@ -2194,33 +2194,46 @@ void TestSceneNetwork::everyKindOffersOnlyItsControls()
     }
 }
 
-void TestSceneNetwork::symbolEditsAnnounceThePresentation()
+void TestSceneNetwork::symbolEditsAnnounceTheirKind()
 {
     // Owner 2026-12-09 ("the symbology options appear not to work for a lot of features" in 3D):
     // the kind symbol setters emitted only repaintRequested, which the 3D view does not watch for
-    // a model layer; every symbol and arrow setter now emits presentationChanged too, the signal
-    // GlobeView rebuilds its network, labels and subcatchment drape on.
+    // a model layer; every symbol and arrow setter now emits kindSymbolChanged with the kind's
+    // routing id, on which GlobeView rebuilds its network and labels, and its subcatchment drape
+    // for the subcatchments only (owner: a symbol edit repaints no drape it does not change).
+    QSignalSpy kind(m_layer, &SWMMModelLayer::kindSymbolChanged);
     QSignalSpy presentation(m_layer, &SWMMModelLayer::presentationChanged);
     QSignalSpy repaint(m_layer, &SWMMModelLayer::repaintRequested);
     const SWMMElementSymbol junction = m_layer->junctionSymbol();
     const SWMMElementSymbol conduit = m_layer->conduitSymbol();
+    const SWMMElementSymbol subcatchment = m_layer->subcatchmentSymbol();
     const auto restore = qScopeGuard([&] {
         m_layer->setJunctionSymbol(junction);
         m_layer->setConduitSymbol(conduit);
+        m_layer->setSubcatchmentSymbol(subcatchment);
     });
     SWMMElementSymbol edited = junction;
     edited.fillColor = QColor(10, 200, 30);
     m_layer->setJunctionSymbol(edited);
-    QCOMPARE(presentation.count(), 1);
+    QCOMPARE(kind.count(), 1);
+    QCOMPARE(kind.last().at(0).toString(), QStringLiteral("model.junctions"));
     QCOMPARE(repaint.count(), 1);
     m_layer->setLinkArrowsEnabled(SWMMModelLayer::CatConduits, !conduit.showArrows);
-    QCOMPARE(presentation.count(), 2);
+    QCOMPARE(kind.count(), 2);
+    QCOMPARE(kind.last().at(0).toString(), QStringLiteral("model.conduits"));
     m_layer->setLinkArrowColor(SWMMModelLayer::CatConduits, QColor(1, 2, 3));
-    QCOMPARE(presentation.count(), 3);
+    QCOMPARE(kind.count(), 3);
     // Through the editor's adapter, as the style dialog writes.
     m_layer->elementSymbolAdapter(QStringLiteral("model.conduits"))->setSize(7.5);
     QCOMPARE(m_layer->conduitSymbol().size, 7.5);
-    QCOMPARE(presentation.count(), 4);
+    QCOMPARE(kind.count(), 4);
+    SWMMElementSymbol fill = subcatchment;
+    fill.fillColor = QColor(230, 40, 40);
+    m_layer->setSubcatchmentSymbol(fill);
+    QCOMPARE(kind.count(), 5);
+    QCOMPARE(kind.last().at(0).toString(), QStringLiteral("model.subcatchments"));
+    // Not a presentation change: that one repaints the drape whatever changed.
+    QCOMPARE(presentation.count(), 0);
 }
 
 namespace

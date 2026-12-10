@@ -4198,6 +4198,15 @@ signals:
     void presentationChanged();
 
     /*!
+     * \brief A kind's symbol changed: its set*Symbol setter or a link kind's arrow setter stored
+     *        a new one. \p routingId names the kind's symbol adapter (model.junctions,
+     *        model.subcatchments, ...).
+     * \details The 3D view rebuilds its network on it, and repaints the subcatchment drape only
+     *          for model.subcatchments, the one kind the drape paints (owner 2026-12-09).
+     */
+    void kindSymbolChanged(const QString &routingId);
+
+    /*!
      * \brief Emitted after any OPTIONS key has been written to the engine
      *        (via `setOption()` — the single entry point used by the
      *        SimulationOptionsDialog's Apply / OK).  Carries the list of

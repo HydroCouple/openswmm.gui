@@ -3074,17 +3074,18 @@ void SWMMModelLayer::syncSingleRendererFromStruct(Category c, const SWMMElementS
 // every mounted editor reflects changes made through ANY path (renderer
 // back-write, style import, Cancel rollback). resyncSymbolAdapter never
 // re-invokes the writer, so there is no recursion.
-// Each setter emits presentationChanged as well as repaintRequested: the 2D canvas
-// repaints on the latter, and the 3D view (GlobeView) rebuilds its network snapshot,
-// labels and subcatchment drape on the former (owner 2026-12-09: style edits did not
-// reach the 3D view).
+// Each setter emits kindSymbolChanged as well as repaintRequested: the 2D canvas
+// repaints on the latter, and the 3D view (GlobeView) rebuilds its network snapshot and
+// labels on the former, and its subcatchment drape for the subcatchments' symbol only
+// (owner 2026-12-09: style edits did not reach the 3D view; the other kinds' edits leave
+// the drape as it is).
 void SWMMModelLayer::setJunctionSymbol(const SWMMElementSymbol &s)
 {
     m_junctionSym = s;
     syncSingleRendererFromStruct(CatJunctions, s);
     resyncSymbolAdapter(QStringLiteral("model.junctions"), s);
     m_needsRebuild = true;
-    emit presentationChanged(); // the 3D view rebuilds its network on this
+    emit kindSymbolChanged(QStringLiteral("model.junctions"));
     emit repaintRequested();
 }
 void SWMMModelLayer::setOutfallSymbol(const SWMMElementSymbol &s)
@@ -3093,7 +3094,7 @@ void SWMMModelLayer::setOutfallSymbol(const SWMMElementSymbol &s)
     syncSingleRendererFromStruct(CatOutfalls, s);
     resyncSymbolAdapter(QStringLiteral("model.outfalls"), s);
     m_needsRebuild = true;
-    emit presentationChanged(); // the 3D view rebuilds its network on this
+    emit kindSymbolChanged(QStringLiteral("model.outfalls"));
     emit repaintRequested();
 }
 void SWMMModelLayer::setStorageSymbol(const SWMMElementSymbol &s)
@@ -3102,7 +3103,7 @@ void SWMMModelLayer::setStorageSymbol(const SWMMElementSymbol &s)
     syncSingleRendererFromStruct(CatStorage, s);
     resyncSymbolAdapter(QStringLiteral("model.storage"), s);
     m_needsRebuild = true;
-    emit presentationChanged(); // the 3D view rebuilds its network on this
+    emit kindSymbolChanged(QStringLiteral("model.storage"));
     emit repaintRequested();
 }
 void SWMMModelLayer::setDividerSymbol(const SWMMElementSymbol &s)
@@ -3111,7 +3112,7 @@ void SWMMModelLayer::setDividerSymbol(const SWMMElementSymbol &s)
     syncSingleRendererFromStruct(CatDividers, s);
     resyncSymbolAdapter(QStringLiteral("model.dividers"), s);
     m_needsRebuild = true;
-    emit presentationChanged(); // the 3D view rebuilds its network on this
+    emit kindSymbolChanged(QStringLiteral("model.dividers"));
     emit repaintRequested();
 }
 // Virtual junctions share CatJunctions (D-G1: no persisted 5th category), so
@@ -3122,7 +3123,7 @@ void SWMMModelLayer::setVirtualJunctionSymbol(const SWMMElementSymbol &s)
     m_virtualJunctionSym = s;
     resyncSymbolAdapter(QStringLiteral("model.virtualjunctions"), s);
     m_needsRebuild = true;
-    emit presentationChanged(); // the 3D view rebuilds its network on this
+    emit kindSymbolChanged(QStringLiteral("model.virtualjunctions"));
     emit repaintRequested();
 }
 // Inlet junctions share CatJunctions too — same no-renderer-sync contract.
@@ -3131,7 +3132,7 @@ void SWMMModelLayer::setInletJunctionSymbol(const SWMMElementSymbol &s)
     m_inletJunctionSym = s;
     resyncSymbolAdapter(QStringLiteral("model.inletjunctions"), s);
     m_needsRebuild = true;
-    emit presentationChanged(); // the 3D view rebuilds its network on this
+    emit kindSymbolChanged(QStringLiteral("model.inletjunctions"));
     emit repaintRequested();
 }
 // The connector overlay has no features and no category; only a repaint.
@@ -3139,7 +3140,7 @@ void SWMMModelLayer::setInletConnectorSymbol(const SWMMElementSymbol &s)
 {
     m_inletConnectorSym = s;
     resyncSymbolAdapter(QStringLiteral("model.inletconnectors"), s);
-    emit presentationChanged(); // the 3D view rebuilds its network on this
+    emit kindSymbolChanged(QStringLiteral("model.inletconnectors"));
     emit repaintRequested();
 }
 void SWMMModelLayer::setConduitSymbol(const SWMMElementSymbol &s)
@@ -3148,7 +3149,7 @@ void SWMMModelLayer::setConduitSymbol(const SWMMElementSymbol &s)
     syncSingleRendererFromStruct(CatConduits, s);
     resyncSymbolAdapter(QStringLiteral("model.conduits"), s);
     m_needsRebuild = true;
-    emit presentationChanged(); // the 3D view rebuilds its network on this
+    emit kindSymbolChanged(QStringLiteral("model.conduits"));
     emit repaintRequested();
 }
 void SWMMModelLayer::setPumpSymbol(const SWMMElementSymbol &s)
@@ -3157,7 +3158,7 @@ void SWMMModelLayer::setPumpSymbol(const SWMMElementSymbol &s)
     syncSingleRendererFromStruct(CatPumps, s);
     resyncSymbolAdapter(QStringLiteral("model.pumps"), s);
     m_needsRebuild = true;
-    emit presentationChanged(); // the 3D view rebuilds its network on this
+    emit kindSymbolChanged(QStringLiteral("model.pumps"));
     emit repaintRequested();
 }
 void SWMMModelLayer::setOrificeSymbol(const SWMMElementSymbol &s)
@@ -3166,7 +3167,7 @@ void SWMMModelLayer::setOrificeSymbol(const SWMMElementSymbol &s)
     syncSingleRendererFromStruct(CatOrifices, s);
     resyncSymbolAdapter(QStringLiteral("model.orifices"), s);
     m_needsRebuild = true;
-    emit presentationChanged(); // the 3D view rebuilds its network on this
+    emit kindSymbolChanged(QStringLiteral("model.orifices"));
     emit repaintRequested();
 }
 void SWMMModelLayer::setWeirSymbol(const SWMMElementSymbol &s)
@@ -3175,7 +3176,7 @@ void SWMMModelLayer::setWeirSymbol(const SWMMElementSymbol &s)
     syncSingleRendererFromStruct(CatWeirs, s);
     resyncSymbolAdapter(QStringLiteral("model.weirs"), s);
     m_needsRebuild = true;
-    emit presentationChanged(); // the 3D view rebuilds its network on this
+    emit kindSymbolChanged(QStringLiteral("model.weirs"));
     emit repaintRequested();
 }
 void SWMMModelLayer::setOutletSymbol(const SWMMElementSymbol &s)
@@ -3184,7 +3185,7 @@ void SWMMModelLayer::setOutletSymbol(const SWMMElementSymbol &s)
     syncSingleRendererFromStruct(CatOutlets, s);
     resyncSymbolAdapter(QStringLiteral("model.outlets"), s);
     m_needsRebuild = true;
-    emit presentationChanged(); // the 3D view rebuilds its network on this
+    emit kindSymbolChanged(QStringLiteral("model.outlets"));
     emit repaintRequested();
 }
 void SWMMModelLayer::setSubcatchmentSymbol(const SWMMElementSymbol &s)
@@ -3193,7 +3194,7 @@ void SWMMModelLayer::setSubcatchmentSymbol(const SWMMElementSymbol &s)
     syncSingleRendererFromStruct(CatSubcatchments, s);
     resyncSymbolAdapter(QStringLiteral("model.subcatchments"), s);
     m_needsRebuild = true;
-    emit presentationChanged(); // the 3D view rebuilds its network on this
+    emit kindSymbolChanged(QStringLiteral("model.subcatchments"));
     emit repaintRequested();
 }
 void SWMMModelLayer::setRainGageSymbol(const SWMMElementSymbol &s)
@@ -3202,7 +3203,7 @@ void SWMMModelLayer::setRainGageSymbol(const SWMMElementSymbol &s)
     syncSingleRendererFromStruct(CatRainGages, s);
     resyncSymbolAdapter(QStringLiteral("model.raingages"), s);
     m_needsRebuild = true;
-    emit presentationChanged(); // the 3D view rebuilds its network on this
+    emit kindSymbolChanged(QStringLiteral("model.raingages"));
     emit repaintRequested();
 }
 
@@ -3454,7 +3455,7 @@ void SWMMModelLayer::setLinkArrowsEnabled(Category c, bool enabled)
         return;
     sym->showArrows = enabled;
     resyncSymbolAdapter(linkKindRoutingId(c), *sym);
-    emit presentationChanged(); // the 3D view rebuilds its network on this
+    emit kindSymbolChanged(linkKindRoutingId(c));
     emit repaintRequested();
 }
 
@@ -3504,7 +3505,7 @@ void SWMMModelLayer::setLinkArrowSize(Category c, double pixels)
         return;
     sym->arrowSize = pixels;
     resyncSymbolAdapter(linkKindRoutingId(c), *sym);
-    emit presentationChanged(); // the 3D view rebuilds its network on this
+    emit kindSymbolChanged(linkKindRoutingId(c));
     emit repaintRequested();
 }
 
@@ -3552,7 +3553,7 @@ void SWMMModelLayer::setLinkArrowWidth(Category c, double pixels)
         return;
     sym->arrowWidth = pixels;
     resyncSymbolAdapter(linkKindRoutingId(c), *sym);
-    emit presentationChanged(); // the 3D view rebuilds its network on this
+    emit kindSymbolChanged(linkKindRoutingId(c));
     emit repaintRequested();
 }
 
@@ -3602,7 +3603,7 @@ void SWMMModelLayer::setLinkArrowColor(Category c, const QColor &col)
         return;
     sym->arrowColor = col;
     resyncSymbolAdapter(linkKindRoutingId(c), *sym);
-    emit presentationChanged(); // the 3D view rebuilds its network on this
+    emit kindSymbolChanged(linkKindRoutingId(c));
     emit repaintRequested();
 }
 
@@ -3650,7 +3651,7 @@ void SWMMModelLayer::setLinkArrowOnlyWhenFlowPos(Category c, bool onlyPos)
         return;
     sym->arrowOnlyWhenFlowPos = onlyPos;
     resyncSymbolAdapter(linkKindRoutingId(c), *sym);
-    emit presentationChanged(); // the 3D view rebuilds its network on this
+    emit kindSymbolChanged(linkKindRoutingId(c));
     emit repaintRequested();
 }
 
