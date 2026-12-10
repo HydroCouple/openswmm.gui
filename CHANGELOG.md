@@ -21,6 +21,18 @@ and `6.0.0-alpha.4` covers everything from that bump onward. No
 - The mesh groundwater ET choice (`GW_ET`) is described as what it now is in the engine (2026-11-29): whether soil ET is taken at the top of the unsaturated column. Capillary rise is part of the recharge law under every choice, so the `CAPILLARY_RISE` item reads "accepted; the same as None" in the simulation options, the mesh groundwater dialog and the groundwater assignment dialog.
 ### Added
 
+- **The 2D mesh in the 3D view is drawn as geometry.** On a terrain the mesh's cells, edges, fields
+  and selection are real triangles on the ground instead of a tiled image draped over it, so cell
+  edges stay sharp at every zoom, a terrain refinement only moves them, and a change of selection
+  touches only the selection buffer. Where the terrain is finer than the mesh, the cells are painted
+  onto the ground under each pixel (a decal): bumps between a cell's corners never cut it, and what
+  lies on the cells stays over the terrain's detail.
+- **Selecting in the 3D view picks the mesh surface under the cursor** (a mesh-only pick), with the
+  selected vertices and edges shown in 3D as in 2D.
+- **The 1D results layer is a selection target of its own.** With the model layer hidden, the select
+  tools' click and rubber band, the 3D click, Identify and the Attribute Table work on the results
+  layer: Identify lists the displayed step's values, and the Attribute Table gains a column with the
+  displayed step's value (NULL where the run has none).
 - **Save As can copy the mesh.** When a project's 2D mesh is a separate file (such as a `.2dm`)
   and you save as an `.inp`, a *Save As Options* box offers to copy the mesh next to the new
   project as `<new name>.<extension>`. The new project then points to the copy and saves mesh
@@ -128,6 +140,11 @@ and `6.0.0-alpha.4` covers everything from that bump onward. No
 
 ### Changed
 
+- **Mesh picking is grid-backed.** Vertex and edge picks walk the paint grids (about 7x faster for
+  vertices and 280x for edges on a 115,000-cell mesh) and still work, through a full scan, while a
+  progressive load has no grids; an interior edge returns the clicked cell's half; box and lasso
+  selection use true overlap of the cells and edges (a box touching a corner selects the cell); the
+  pick tolerance follows Preferences and the pixel footprint of the canvas.
 - **Mesh cells are numbered along a Hilbert curve.** The build fetches MeshKit `v0.3.2` (from
   `v0.3.0`), whose native, Python and WebAssembly meshers deliver cells in Hilbert order by default
   (`JobOptions::hilbertOrder`) and compute quad centroids by signed areas, so cells that neighbor
@@ -802,6 +819,7 @@ and `6.0.0-alpha.4` covers everything from that bump onward. No
 
 ### Removed
 
+- The mesh drape (`MeshDrape`) and its test: superseded by the geometry and the decal.
 - **Credits and build leftovers for dependencies the engine and mesh generator no longer use.**
   Help → About no longer lists CVODE (SUNDIALS) or the Shewchuk geometric predicates, and their
   license texts are gone from the app; the manual's component table matches. The CI engine build
