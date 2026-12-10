@@ -104,7 +104,6 @@ buildParticlesSnapshot(const std::vector<const particles::ParticleTraceLayer *> 
                        const GeoFrame &frame, const HeightField *relief,
                        const SWMM2DResultsLayer *waterOf, const WaterLevelsSnapshot *water)
 {
-    using particles::ParticleState;
     using particles::ParticleStyle;
     using particles::ParticleTraceLayer;
     auto out = std::make_shared<ParticlesSnapshot>();
@@ -134,9 +133,12 @@ buildParticlesSnapshot(const std::vector<const particles::ParticleTraceLayer *> 
         const particles::ReleaseSublayer *releaseRow = layer->releaseSublayer();
         const ParticleStyle *style = layer->particleStyle();
         const bool showParticles = row && style && row->isVisible() && row->opacity() > 0.0;
-        const bool showRelease =
-            releaseRow && style && releaseRow->isVisible() && releaseRow->opacity() > 0.0;
-        if (!showParticles && !showRelease)
+        const particles::ReleaseStyle *releaseStyle = layer->releaseStyle();
+        const bool showRelease = releaseRow && style && releaseStyle && releaseRow->isVisible() &&
+                                 releaseRow->opacity() > 0.0;
+        const particles::ConcentrationSublayer *cellRow = layer->concentrationSublayer();
+        const bool showCells = cellRow && style && cellRow->isVisible() && cellRow->opacity() > 0.0;
+        if (!showParticles && !showRelease && !showCells)
             continue;
         const QVector<QPointF> &points = layer->scenePoints();
         const particles::ParticleFrameData &data = layer->frame();
@@ -148,8 +150,6 @@ buildParticlesSnapshot(const std::vector<const particles::ParticleTraceLayer *> 
             results ? results->waterSurfaceSublayer() : nullptr;
         const double minimumDepth =
             waterRow && waterRow->waterStyle() ? waterRow->waterStyle()->minimumDepth() : 0.0;
-        const quint32 fill = packWithOpacity(style->color(), layer->opacity() * row->opacity());
-        const float size = float(style->sizePx());
         const double lift = style->heightOffset3D() * heightScale;
         const auto heightAt = [&](int cell, const QPointF &p, double &height) {
             int t = -1;
@@ -183,9 +183,18 @@ buildParticlesSnapshot(const std::vector<const particles::ParticleTraceLayer *> 
                          : meshDisplayedHeight(p, bed, frame, relief);
             return std::isfinite(height);
         };
-        for (int i = 0; showParticles && i < points.size(); ++i) {
-            if (!style->showStranded() && i < int(data.state.size()) &&
-                data.state[std::size_t(i)] != quint8(ParticleState::Active))
+        // Each particle as the map colors and sizes it (ParticleTraceLayer::particleLooks): no
+        // color, not drawn (a hidden category, or a stranded particle while those are hidden).
+        const ParticleTraceLayer::Looks looks =
+            showParticles ? layer->particleLooks() : ParticleTraceLayer::Looks{};
+        const double particleAlpha = showParticles ? layer->opacity() * row->opacity() : 0.0;
+        const quint32 outline = packWithOpacity(style->outlineColor(), particleAlpha);
+        const float outlineWidth = float(style->outlineWidthPx());
+        const float shape = float(int(style->shape()));
+        const int particleCount =
+            showParticles ? std::min<int>(points.size(), looks.colors.size()) : 0;
+        for (int i = 0; i < particleCount; ++i) {
+            if (!looks.colors[i].isValid())
                 continue;
             const QPointF &p = points[i];
             const int cell = i < int(data.cell.size()) ? data.cell[std::size_t(i)] : -1;
@@ -202,52 +211,81 @@ buildParticlesSnapshot(const std::vector<const particles::ParticleTraceLayer *> 
             marker.position[0] = float(world.x - chunk.anchor.x);
             marker.position[1] = float(world.y - chunk.anchor.y);
             marker.position[2] = float(world.z - chunk.anchor.z);
-            marker.fill = fill;
-            marker.outline = 0;
-            marker.size = size;
-            marker.outlineWidth = 0.0f;
-            marker.shape = float(int(OpenSWMM::Render::MarkerShape::Circle));
+            marker.fill = packWithOpacity(looks.colors[i], particleAlpha);
+            marker.outline = outlineWidth > 0.0f ? outline : 0;
+            marker.size = float(looks.sizes[i]);
+            marker.outlineWidth = outlineWidth;
+            marker.shape = shape;
             chunk.markers.push_back(marker);
             ++out->count;
+        }
+
+        // The concentration: each cell with a color fills its display triangles, their corners
+        // placed as the particles are (the map's cells, ParticleTraceLayer::paintConcentration).
+        if (showCells && results) {
+            const QVector<QColor> cellLooks = layer->concentrationLooks();
+            const double cellAlpha = layer->opacity() * cellRow->opacity();
+            const std::vector<int> &first = results->cellTriRange();
+            const auto &triangles = results->m_sceneTris;
+            for (int c = 0; c < cellLooks.size() && std::size_t(c) + 1 < first.size(); ++c) {
+                if (!cellLooks[c].isValid())
+                    continue;
+                const quint32 color = packWithOpacity(cellLooks[c], cellAlpha);
+                for (int t = first[std::size_t(c)];
+                     t < first[std::size_t(c) + 1] && t < triangles.size(); ++t) {
+                    const std::array<QPointF, 3> corners = {triangles[t].a, triangles[t].b,
+                                                            triangles[t].c};
+                    std::array<Vec3d, 3> world;
+                    bool placed = true;
+                    for (int k = 0; placed && k < 3; ++k) {
+                        const QPointF &p = corners[std::size_t(k)];
+                        Vec3d &at = world[std::size_t(k)];
+                        double height = 0.0;
+                        placed = heightAt(c, p, height) && std::isfinite(height + lift) &&
+                                 frame.canvasToWorld(p.x(), -p.y(), height + lift, at) &&
+                                 std::isfinite(at.x) && std::isfinite(at.y) && std::isfinite(at.z);
+                    }
+                    if (!placed)
+                        continue;
+                    ParticleChunk &chunk = chunkAt(world[0]);
+                    for (const Vec3d &at : world) {
+                        ParticleCellVertex corner;
+                        corner.position[0] = float(at.x - chunk.anchor.x);
+                        corner.position[1] = float(at.y - chunk.anchor.y);
+                        corner.position[2] = float(at.z - chunk.anchor.z);
+                        corner.color = color;
+                        chunk.cells.push_back(corner);
+                    }
+                    ++out->cellTriangles;
+                }
+            }
         }
         if (!showRelease)
             continue;
 
-        // The release geometry, as the map draws it (ParticleTraceLayer::paintRelease): dark
-        // lines over a light casing, the points as rings; placed as the particles are.
+        // The release geometry, as the map draws it (ParticleTraceLayer::paintRelease): each
+        // source's lines in its color over a light casing (the halo), its points as markers in a
+        // colored outline; placed as the particles are.
         const double alpha = layer->opacity() * releaseRow->opacity();
-        const quint32 ink = packWithOpacity(QColor(0x1b, 0x1f, 0x2a), 0.9 * alpha);
         const quint32 casing = packWithOpacity(QColor(Qt::white), 0.75 * alpha);
+        const quint32 pointFill = packWithOpacity(releaseStyle->pointFill(), alpha);
+        const float pointShape = float(int(releaseStyle->pointShape()));
+        const bool halo = releaseStyle->halo();
+        const QVector<ParticleTraceLayer::ReleaseShape> &shapes = layer->releaseShapes();
+        const ParticleTraceLayer::Looks releaseLooks = layer->releaseLooks();
         const auto place = [&](const QPointF &p, Vec3d &world) {
             double height = 0.0;
             return heightAt(-1, p, height) && std::isfinite(height + lift) &&
                    frame.canvasToWorld(p.x(), -p.y(), height + lift, world) &&
                    std::isfinite(world.x) && std::isfinite(world.y) && std::isfinite(world.z);
         };
-        for (const QPointF &p : layer->releasePoints()) {
-            Vec3d world;
-            if (!place(p, world))
-                continue;
-            ParticleChunk &chunk = chunkAt(world);
-            NetworkMarker ring;
-            ring.position[0] = float(world.x - chunk.anchor.x);
-            ring.position[1] = float(world.y - chunk.anchor.y);
-            ring.position[2] = float(world.z - chunk.anchor.z);
-            ring.fill = casing;
-            ring.outline = ink;
-            ring.size = 11.0f;
-            ring.outlineWidth = 2.5f;
-            ring.shape = float(int(OpenSWMM::Render::MarkerShape::Circle));
-            chunk.releasePoints.push_back(ring);
-            ++out->releasePoints;
-        }
         // Pieces about a cell's side long, so a line follows the water or the mesh under it.
         double step = 0.0;
         if (results && results->cellCount() > 0) {
             const QRectF box = results->m_sceneBBox;
             step = std::sqrt(std::abs(box.width() * box.height()) / results->cellCount());
         }
-        const auto addPolyline = [&](const QPolygonF &line) {
+        const auto addPolyline = [&](const QPolygonF &line, quint32 ink, float width) {
             for (int k = 0; k + 1 < line.size(); ++k) {
                 const QPointF a = line[k];
                 const QPointF b = line[k + 1];
@@ -268,11 +306,13 @@ buildParticlesSnapshot(const std::vector<const particles::ParticleTraceLayer *> 
                         piece.b[0] = float(to.x - chunk.anchor.x);
                         piece.b[1] = float(to.y - chunk.anchor.y);
                         piece.b[2] = float(to.z - chunk.anchor.z);
-                        piece.colorA = piece.colorB = casing;
-                        piece.widthA = piece.widthB = 4.5f;
-                        chunk.releaseCasing.push_back(piece);
+                        if (halo) {
+                            piece.colorA = piece.colorB = casing;
+                            piece.widthA = piece.widthB = width + 2.5f;
+                            chunk.releaseCasing.push_back(piece);
+                        }
                         piece.colorA = piece.colorB = ink;
-                        piece.widthA = piece.widthB = 2.0f;
+                        piece.widthA = piece.widthB = width;
                         chunk.releaseLines.push_back(piece);
                         ++out->releasePieces;
                     }
@@ -281,12 +321,37 @@ buildParticlesSnapshot(const std::vector<const particles::ParticleTraceLayer *> 
                 }
             }
         };
-        for (const QPolygonF &line : layer->releaseLines().toSubpathPolygons())
-            addPolyline(line);
-        for (QPolygonF ring : layer->releaseAreas().toSubpathPolygons()) {
-            if (!ring.isEmpty() && ring.first() != ring.last())
-                ring.append(ring.first());
-            addPolyline(ring);
+        const int shapeCount = std::min<int>(shapes.size(), releaseLooks.colors.size());
+        for (int i = 0; i < shapeCount; ++i) {
+            const ParticleTraceLayer::ReleaseShape &shape = shapes[i];
+            if (!releaseLooks.colors[i].isValid())
+                continue;
+            const quint32 ink = packWithOpacity(releaseLooks.colors[i], alpha);
+            const float width = float(releaseLooks.sizes[i]);
+            for (const QPointF &p : shape.points) {
+                Vec3d world;
+                if (!place(p, world))
+                    continue;
+                ParticleChunk &chunk = chunkAt(world);
+                NetworkMarker ring;
+                ring.position[0] = float(world.x - chunk.anchor.x);
+                ring.position[1] = float(world.y - chunk.anchor.y);
+                ring.position[2] = float(world.z - chunk.anchor.z);
+                ring.fill = pointFill;
+                ring.outline = ink;
+                ring.size = float(releaseLooks.pointSizes[i]);
+                ring.outlineWidth = 2.5f;
+                ring.shape = pointShape;
+                chunk.releasePoints.push_back(ring);
+                ++out->releasePoints;
+            }
+            for (const QPolygonF &line : shape.lines.toSubpathPolygons())
+                addPolyline(line, ink, width);
+            for (QPolygonF ring : shape.area.toSubpathPolygons()) {
+                if (!ring.isEmpty() && ring.first() != ring.last())
+                    ring.append(ring.first());
+                addPolyline(ring, ink, width);
+            }
         }
     }
     return out;

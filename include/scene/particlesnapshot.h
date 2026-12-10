@@ -11,7 +11,9 @@
  *            trace's release geometry (its "Release geometry" row) is placed the same way: its
  *            points as rings, its lines and outlines as pieces on the surface (mesh_streak.vert's
  *            instances, a light casing under each dark line), split at about a cell's side so
- *            they follow it.
+ *            they follow it. With its "Concentration" row shown, the cells holding mass fill
+ *            their display triangles in their class colors, the corners placed by the same rule
+ *            (particle_cells.vert), under the release geometry and the particles.
  * @author    Caleb Buahin <caleb.buahin@gmail.com>
  * @date      2026
  * @copyright Copyright (c) 2026 Caleb Buahin. All rights reserved.
@@ -45,6 +47,15 @@ class HeightField;
 struct WaterLevelsSnapshot;
 
 /*!
+ * \struct ParticleCellVertex
+ * \brief A corner of a concentration cell's display triangle: particle_cells.vert's vertex.
+ */
+struct ParticleCellVertex {
+    float position[3]; ///< Relative to the chunk anchor.
+    quint32 color;     ///< Straight RGBA8, red in the low byte.
+};
+
+/*!
  * \struct ParticleChunk
  * \brief Particle markers that share one anchor; NetworkMarker's layout and conventions.
  */
@@ -54,6 +65,7 @@ struct ParticleChunk {
     std::vector<MeshStreakPiece> releaseCasing; ///< Under releaseLines, piece for piece.
     std::vector<MeshStreakPiece> releaseLines;  ///< Release lines and outlines.
     std::vector<NetworkMarker> releasePoints;   ///< Release points as rings, under the particles.
+    std::vector<ParticleCellVertex> cells;      ///< Concentration triangles, three corners each.
 };
 
 /*!
@@ -65,6 +77,7 @@ struct ParticlesSnapshot {
     int count = 0;         ///< Particle markers in all chunks.
     int releasePieces = 0; ///< Release line pieces in all chunks (each with its casing).
     int releasePoints = 0; ///< Release point rings in all chunks.
+    int cellTriangles = 0; ///< Concentration triangles in all chunks.
     int unplaced = 0;      ///< Particles with no finite place in the frame (left out).
     quint64 revision = 0;  ///< New for every build.
 };
@@ -82,7 +95,8 @@ struct ParticlesSnapshot {
  *        meters). A particle with no bed
  *        under it stands on the terrain, or on the datum. Stranded particles are left out when
  *        the style hides them. With the trace's release row shown, its release geometry, placed
- *        by the same rule and lifted by the same offset.
+ *        by the same rule and lifted by the same offset; with its concentration row shown, the
+ *        display triangles of the cells it colors, their corners placed so too.
  * \param relief The view's height field: the terrain and the display's exaggeration.
  */
 [[nodiscard]] std::shared_ptr<const ParticlesSnapshot> buildParticlesSnapshot(

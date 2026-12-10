@@ -29,6 +29,7 @@ namespace
 
 constexpr quint32 kMarkerBytes = sizeof(NetworkMarker);
 constexpr quint32 kPieceBytes = sizeof(MeshStreakPiece);
+constexpr quint32 kCellBytes = sizeof(ParticleCellVertex);
 constexpr quint32 kUniformBytes = 64 + 3 * 16; ///< The Draw block of mesh_vertex/streak.vert.
 constexpr double kDepthBias = 1.0e-4;          ///< Of the depth, toward the eye (the network's).
 constexpr double kMaxTanTilt = 8.0;            ///< The slope bias stops growing past this.
@@ -39,10 +40,12 @@ QShader loadShader(const char *name)
     return file.open(QIODevice::ReadOnly) ? QShader::fromSerialized(file.readAll()) : QShader();
 }
 
-/*! \brief Instances of a snapshot drawn: particles, release rings and release pieces. */
+/*! \brief What a snapshot draws: particles, release rings and pieces, concentration triangles. */
 int drawnIn(const ParticlesSnapshot *particles)
 {
-    return particles ? particles->count + particles->releasePoints + particles->releasePieces : 0;
+    return particles ? particles->count + particles->releasePoints + particles->releasePieces +
+                           particles->cellTriangles
+                     : 0;
 }
 
 /*! \brief Premultiplied source over the target, as the mesh overlays. */
@@ -73,6 +76,9 @@ void ParticlePass::setParticles(std::shared_ptr<const ParticlesSnapshot> particl
 
 void ParticlePass::release()
 {
+    m_cellPipeline.reset();
+    m_cells.reset();
+    m_cellCapacity = 0;
     m_linePipeline.reset();
     m_pieces.reset();
     m_pieceCapacity = 0;
@@ -114,8 +120,11 @@ bool ParticlePass::prepare(QRhi *rhi, QRhiResourceUpdateBatch *updates, const Fr
         all.reserve(std::size_t(m_particles->count + m_particles->releasePoints));
         std::vector<MeshStreakPiece> pieces;
         pieces.reserve(2 * std::size_t(m_particles->releasePieces));
+        std::vector<ParticleCellVertex> cells;
+        cells.reserve(3 * std::size_t(m_particles->cellTriangles));
         for (const ParticleChunk &chunk : m_particles->chunks) {
-            if (chunk.markers.empty() && chunk.releasePoints.empty() && chunk.releaseLines.empty())
+            if (chunk.markers.empty() && chunk.releasePoints.empty() &&
+                chunk.releaseLines.empty() && chunk.cells.empty())
                 continue;
             Range range;
             range.anchor = chunk.anchor;
@@ -132,6 +141,9 @@ bool ParticlePass::prepare(QRhi *rhi, QRhiResourceUpdateBatch *updates, const Fr
                           chunk.releaseCasing.cbegin() + range.pieceCount);
             pieces.insert(pieces.end(), chunk.releaseLines.cbegin(),
                           chunk.releaseLines.cbegin() + range.pieceCount);
+            range.cellFirst = quint32(cells.size());
+            range.cellCount = quint32(chunk.cells.size() / 3 * 3);
+            cells.insert(cells.end(), chunk.cells.cbegin(), chunk.cells.cbegin() + range.cellCount);
             m_ranges.push_back(range);
         }
         if (!all.empty()) {
@@ -156,6 +168,17 @@ bool ParticlePass::prepare(QRhi *rhi, QRhiResourceUpdateBatch *updates, const Fr
             }
             updates->uploadStaticBuffer(m_pieces.get(), 0, quint32(pieces.size()) * kPieceBytes,
                                         pieces.data());
+        }
+        if (!cells.empty()) {
+            if (!m_cells || m_cellCapacity < cells.size()) {
+                m_cellCapacity = quint32(std::max<std::size_t>(cells.size(), 2 * m_cellCapacity));
+                m_cells.reset(rhi->newBuffer(QRhiBuffer::Static, QRhiBuffer::VertexBuffer,
+                                             m_cellCapacity * kCellBytes));
+                if (!m_cells->create())
+                    return false;
+            }
+            updates->uploadStaticBuffer(m_cells.get(), 0, quint32(cells.size()) * kCellBytes,
+                                        cells.data());
         }
         m_revision = m_particles->revision;
         m_stats.uploaded = true;
@@ -182,6 +205,7 @@ bool ParticlePass::prepare(QRhi *rhi, QRhiResourceUpdateBatch *updates, const Fr
             return false;
         m_pipeline.reset(); // Built against the bindings' layout.
         m_linePipeline.reset();
+        m_cellPipeline.reset();
     }
 
     // The pipeline: on the cells, the water and the terrain (reversed depth: nearer is greater),
@@ -195,6 +219,7 @@ bool ParticlePass::prepare(QRhi *rhi, QRhiResourceUpdateBatch *updates, const Fr
         sampleCount != m_sampleCount) {
         m_pipeline.reset();
         m_linePipeline.reset();
+        m_cellPipeline.reset();
         m_descriptor = frame.descriptor;
         m_descriptorFormat = format;
         m_sampleCount = sampleCount;
@@ -255,6 +280,32 @@ bool ParticlePass::prepare(QRhi *rhi, QRhiResourceUpdateBatch *updates, const Fr
             return false;
         m_linePipeline = std::move(pipeline);
     }
+    if (m_particles->cellTriangles > 0 && !m_cellPipeline) {
+        // The concentration's cells: plain triangles, with the same states as the markers.
+        const QShader vert = loadShader("particle_cells.vert");
+        const QShader frag = loadShader("particle_cells.frag");
+        if (!vert.isValid() || !frag.isValid())
+            return false;
+        QRhiVertexInputLayout layout;
+        layout.setBindings({{kCellBytes}});
+        layout.setAttributes({{0, 0, QRhiVertexInputAttribute::Float3, 0},
+                              {0, 1, QRhiVertexInputAttribute::UNormByte4, 12}});
+        std::unique_ptr<QRhiGraphicsPipeline> pipeline(rhi->newGraphicsPipeline());
+        pipeline->setShaderStages(
+            {{QRhiShaderStage::Vertex, vert}, {QRhiShaderStage::Fragment, frag}});
+        pipeline->setVertexInputLayout(layout);
+        pipeline->setShaderResourceBindings(m_bindings.get());
+        pipeline->setRenderPassDescriptor(frame.descriptor);
+        pipeline->setSampleCount(sampleCount);
+        pipeline->setDepthTest(true);
+        pipeline->setDepthOp(QRhiGraphicsPipeline::GreaterOrEqual);
+        pipeline->setDepthWrite(false);
+        pipeline->setCullMode(QRhiGraphicsPipeline::None);
+        pipeline->setTargetBlends({premultipliedOver()});
+        if (!pipeline->create())
+            return false;
+        m_cellPipeline = std::move(pipeline);
+    }
 
     // The uniforms, as the mesh overlays take them.
     const GlobeRenderer::FrameInput &input = frame.input;
@@ -293,6 +344,7 @@ bool ParticlePass::prepare(QRhi *rhi, QRhiResourceUpdateBatch *updates, const Fr
     m_stats.markers = m_particles->count;
     m_stats.releasePieces = m_particles->releasePieces;
     m_stats.releasePoints = m_particles->releasePoints;
+    m_stats.cellTriangles = m_particles->cellTriangles;
     return true;
 }
 
@@ -315,6 +367,21 @@ void ParticlePass::record(QRhiCommandBuffer *commands, const FrameContext &frame
         commands->setVertexInput(0, 1, &input);
         commands->draw(6, count);
     };
+    // The concentration under everything else: each chunk's triangles.
+    if (m_cells && m_cellPipeline) {
+        commands->setGraphicsPipeline(m_cellPipeline.get());
+        commands->setViewport(viewport);
+        for (std::size_t c = 0; c < m_ranges.size(); ++c) {
+            if (m_ranges[c].cellCount == 0)
+                continue;
+            const QRhiCommandBuffer::DynamicOffset offset(0, quint32(c) * m_uniformStride);
+            commands->setShaderResources(m_bindings.get(), 1, &offset);
+            const QRhiCommandBuffer::VertexInput input(m_cells.get(),
+                                                       m_ranges[c].cellFirst * kCellBytes);
+            commands->setVertexInput(0, 1, &input);
+            commands->draw(m_ranges[c].cellCount);
+        }
+    }
     // The release lines under the markers: every casing, then every line, so a casing never
     // covers a line where two chunks meet.
     if (m_pieces && m_linePipeline) {

@@ -11,6 +11,8 @@
  *     sources_json, targets_json, results_path, results_size,
  *     results_modified, results_frames, cell_count, crs,
  *     metres_per_model_unit, time_origin_days, range_<field> [min,max]
+ *     (age, mass, speed, depth, concentration), released_json (per source:
+ *     the particles and mass it placed)
  *   - /time [nOut] f64 days since 1899-12-30; /result_frame [nOut] i32;
  *     /frame_offset [nOut+1] i64 (frame f is particle rows
  *     [offset[f], offset[f+1]))
@@ -57,6 +59,9 @@ struct TraceFileHeader {
     QRectF extent;             ///< mesh bounds in the stored coordinates; null when unknown
     QJsonObject settings, schedule;
     QJsonArray sources, targets;
+    /** Per release source id: {source_id, particles, mass} placed over the run; written when
+     *  the run finishes, empty for traces made before it was stored. */
+    QJsonArray released;
 };
 
 /** @brief One stored output frame, as parallel arrays. */
@@ -113,7 +118,8 @@ public:
     int frameCount() const;
     const std::vector<double> &timesDays() const;
     const std::vector<int> &resultFrames() const;
-    /** @brief Whole-run [min, max] per particle field: age, mass, speed, depth. */
+    /** @brief Whole-run [min, max] per particle field (age, mass, speed, depth) and of the cells'
+     *  concentration; a trace written before the concentration range has none for it. */
     const std::map<QString, std::pair<float, float>> &ranges() const;
 
     bool readFrame(int index, ParticleFrameData &out, QString *error = nullptr) const;

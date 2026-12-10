@@ -37,11 +37,55 @@ SizeChannelEditor::SizeChannelEditor(OpenSWMM::Render::FeatureSublayerStyle *sty
     : QWidget(parent), m_style(style)
 {
     m_point = qobject_cast<PointFeatureSublayerStyle *>(style) != nullptr;
+    QPointer<OpenSWMM::Render::FeatureSublayerStyle> guarded = style;
+    m_get = [guarded]() -> SizeChannel {
+        if (auto *ps = qobject_cast<PointFeatureSublayerStyle *>(guarded.data()))
+            return ps->sizeChannel();
+        if (auto *ls = qobject_cast<LineFeatureSublayerStyle *>(guarded.data()))
+            return ls->widthChannel();
+        return {};
+    };
+    m_set = [guarded](const SizeChannel &ch) {
+        if (auto *ps = qobject_cast<PointFeatureSublayerStyle *>(guarded.data()))
+            ps->setSizeChannel(ch);
+        else if (auto *ls = qobject_cast<LineFeatureSublayerStyle *>(guarded.data()))
+            ls->setWidthChannel(ch);
+    };
+    m_colorAttribute = [guarded] { return guarded ? guarded->attribute() : QString(); };
+    m_baseSize = [guarded] {
+        if (auto *ps = qobject_cast<PointFeatureSublayerStyle *>(guarded.data()))
+            return ps->markerSizePx();
+        if (auto *ls = qobject_cast<LineFeatureSublayerStyle *>(guarded.data()))
+            return ls->lineWidthPx();
+        return 0.0;
+    };
+    QVector<QPair<QString, QString>> attributes;
+    for (const auto &f : fields) {
+        // The channel samples per-frame result vectors.
+        if (f.type == QMetaType::QString || !f.isDynamic)
+            continue;
+        attributes.append({f.name, f.displayName.isEmpty() ? f.name : f.displayName});
+    }
+    build(m_point ? tr("Size scale — node area") : tr("Size scale — line width"), attributes);
+}
 
+SizeChannelEditor::SizeChannelEditor(OpenSWMM::Render::SublayerStyle *style,
+                                     std::function<SizeChannel()> get,
+                                     std::function<void(const SizeChannel &)> set,
+                                     const QVector<QPair<QString, QString>> &attributes, bool point,
+                                     std::function<double()> baseSizePx, QWidget *parent)
+    : QWidget(parent), m_style(style), m_point(point), m_get(std::move(get)), m_set(std::move(set)),
+      m_baseSize(std::move(baseSizePx))
+{
+    build(m_point ? tr("Size scale — marker area") : tr("Size scale — line width"), attributes);
+}
+
+void SizeChannelEditor::build(const QString &title,
+                              const QVector<QPair<QString, QString>> &attributes)
+{
     auto *outer = new QVBoxLayout(this);
     outer->setContentsMargins(0, 0, 0, 0);
-    auto *box =
-        new QGroupBox(m_point ? tr("Size scale — node area") : tr("Size scale — line width"), this);
+    auto *box = new QGroupBox(title, this);
     outer->addWidget(box);
     outer->addStretch();
     auto *form = new QFormLayout(box);
@@ -52,12 +96,8 @@ SizeChannelEditor::SizeChannelEditor(OpenSWMM::Render::FeatureSublayerStyle *sty
 
     m_attribute = new QComboBox(box);
     m_attribute->setObjectName(QStringLiteral("sizeChannelAttribute"));
-    for (const auto &f : fields) {
-        // The channel samples per-frame result vectors.
-        if (f.type == QMetaType::QString || !f.isDynamic)
-            continue;
-        m_attribute->addItem(f.displayName.isEmpty() ? f.name : f.displayName, f.name);
-    }
+    for (const auto &[key, label] : attributes)
+        m_attribute->addItem(label, key);
     form->addRow(tr("Size &by:"), m_attribute);
 
     m_transform = new QComboBox(box);
@@ -148,11 +188,7 @@ SizeChannelEditor::SizeChannelEditor(OpenSWMM::Render::FeatureSublayerStyle *sty
 
 SizeChannel SizeChannelEditor::channel() const
 {
-    if (auto *ps = qobject_cast<PointFeatureSublayerStyle *>(m_style.data()))
-        return ps->sizeChannel();
-    if (auto *ls = qobject_cast<LineFeatureSublayerStyle *>(m_style.data()))
-        return ls->widthChannel();
-    return {};
+    return m_style && m_get ? m_get() : SizeChannel{};
 }
 
 void SizeChannelEditor::refreshFromModel()
@@ -163,17 +199,13 @@ void SizeChannelEditor::refreshFromModel()
     // Q4 — a channel never switched on starts from the kind's color
     // attribute and its static size → 3× that.
     if (!ch.enabled && ch.attribute.isEmpty()) {
-        const int colourRow =
-            m_attribute->findData(m_style->attribute(), Qt::UserRole, Qt::MatchFixedString);
+        const int colourRow = m_attribute->findData(
+            m_colorAttribute ? m_colorAttribute() : QString(), Qt::UserRole, Qt::MatchFixedString);
         if (colourRow >= 0)
             ch.attribute = m_attribute->itemData(colourRow).toString();
         else if (m_attribute->count() > 0)
             ch.attribute = m_attribute->itemData(0).toString();
-        double base = 0.0;
-        if (auto *ps = qobject_cast<PointFeatureSublayerStyle *>(m_style.data()))
-            base = ps->markerSizePx();
-        else if (auto *ls = qobject_cast<LineFeatureSublayerStyle *>(m_style.data()))
-            base = ls->lineWidthPx();
+        const double base = m_baseSize ? m_baseSize() : 0.0;
         if (base > 0.0) {
             ch.minPx = base;
             ch.maxPx = 3.0 * base;
@@ -228,10 +260,8 @@ void SizeChannelEditor::push()
     ch.minPx = std::min(m_minPx->value(), m_maxPx->value());
     ch.maxPx = std::max(m_minPx->value(), m_maxPx->value());
     m_suppress = true; // the style's styleChanged would re-seed mid-edit
-    if (auto *ps = qobject_cast<PointFeatureSublayerStyle *>(m_style.data()))
-        ps->setSizeChannel(ch);
-    else if (auto *ls = qobject_cast<LineFeatureSublayerStyle *>(m_style.data()))
-        ls->setWidthChannel(ch);
+    if (m_set)
+        m_set(ch);
     m_suppress = false;
 }
 

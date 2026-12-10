@@ -32,7 +32,7 @@ constexpr hsize_t kFrameChunk = 64;
 const char *const kParticleFields[] = {"id", "source", "state", "cell",  "x",
                                        "y",  "age",    "mass",  "speed", "depth"};
 constexpr int kParticleFieldCount = 10;
-const char *const kRangeFields[] = {"age", "mass", "speed", "depth"};
+const char *const kRangeFields[] = {"age", "mass", "speed", "depth", "concentration"};
 
 hid_t fieldType(int field)
 {
@@ -419,6 +419,7 @@ bool ParticleTraceWriter::appendFrame(const TracerOutputFrame &frame, const Trac
     std::vector<float> concentration = frame.concentration;
     if (concentration.empty())
         concentration.assign(size_t(std::max(mesh.cellCount, 1)), 0.f);
+    widen("concentration", concentration);
     ok = ok && appendRows(d->time, H5T_NATIVE_DOUBLE, 1, &timeDays) &&
          appendRows(d->resultFrame, H5T_NATIVE_INT32, 1, &resultFrame) &&
          appendRows(d->frameOffset, H5T_NATIVE_INT64, 1, &d->rows) &&
@@ -472,6 +473,15 @@ bool ParticleTraceWriter::finish(const TracerRunResult &result,
         H5Gclose(boundary);
     if (exits >= 0)
         H5Gclose(exits);
+    {
+        QJsonArray released;
+        for (const auto &[source, totals] : result.released)
+            released.append(QJsonObject{
+                {"source_id", source}, {"particles", totals.first}, {"mass", totals.second}});
+        ok = ok && writeStringAttr(
+                       d->file, "released_json",
+                       QString::fromUtf8(QJsonDocument(released).toJson(QJsonDocument::Compact)));
+    }
     if (ok && !targets.empty() && !result.firstArrival.empty()) {
         std::vector<float> flat;
         for (const auto &row : result.firstArrival)
@@ -551,6 +561,7 @@ bool ParticleTraceReader::open(const QString &path, QString *error)
     h.schedule = object("schedule_json");
     h.sources = array("sources_json");
     h.targets = array("targets_json");
+    h.released = array("released_json");
     h.resultsPath = readStringAttr(d->file, "results_path");
     h.resultsSize = readInt64Attr(d->file, "results_size", -1);
     h.resultsModified = readInt64Attr(d->file, "results_modified", 0);

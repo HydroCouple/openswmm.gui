@@ -1085,6 +1085,7 @@ set(
         # O2-1 — 2D results layer-level display panel.
         include/ui/dialogs/swmm2dresultsstylepanel.h
         include/ui/dialogs/swmm2dmeshstylepanel.h
+        include/ui/dialogs/particletracestylepanel.h
         # Raster symbology — renderer chooser + classification / paletted /
         # RGB pages for GISRasterLayer.
         include/ui/dialogs/rastersymbologypanel.h
@@ -1945,6 +1946,7 @@ set(
         # O2-1 — 2D results layer-level display panel.
         src/ui/dialogs/swmm2dresultsstylepanel.cpp
         src/ui/dialogs/swmm2dmeshstylepanel.cpp
+        src/ui/dialogs/particletracestylepanel.cpp
         src/ui/dialogs/rastersymbologypanel.cpp
         # SE.4 — dedicated editors for the raster / mesh / 2D archetypes.
         src/ui/dialogs/editors/symbolstyleeditors2d.cpp
@@ -2124,6 +2126,8 @@ if(${QT_VERSION_MAJOR} GREATER_EQUAL 6)
             src/scene/shaders/mesh_arrow.frag
             src/scene/shaders/mesh_streak.vert
             src/scene/shaders/mesh_streak.frag
+            src/scene/shaders/particle_cells.vert
+            src/scene/shaders/particle_cells.frag
             src/scene/shaders/surcharge_cone.vert
             src/scene/shaders/surcharge_cone.frag
             src/scene/shaders/network_fill.vert

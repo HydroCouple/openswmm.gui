@@ -34,6 +34,8 @@
 #include "layers/swmmresultslayer.h"
 #include "layers/swmm2dresultslayer.h"
 #include "layers/swmm2dmeshlayer.h"
+#include "layers/particletracelayer.h"
+#include "ui/dialogs/particletracestylepanel.h"
 #include "ui/dialogs/swmm2dmeshstylepanel.h"
 #include "ui/dialogs/swmm2dresultsstylepanel.h"
 #include "layers/wcslayer.h"
@@ -839,11 +841,12 @@ void LayerStyleDialog::buildSymbologyTab()
         // restore through StyleFileIO's raster block.
         root->addWidget(OpenSWMM::Ui::wrapInScrollArea(new RasterSymbologyPanel(ras, page), page),
                         1);
-    } else if (m_layer && m_layer->layerType() == OpenSWMMVisLayer::SWMMParticleTraceLayer &&
-               !m_subjects.empty() && m_subjects.front()->propertyObject()) {
-        // Particle Tracer — the particles' style (markers and the 3D placement) is the trace's one
-        // style subject; edit its properties (no renderer to derive a symbol editor from).
-        root->addWidget(buildSubjectEditor(m_subjects.front()->propertyObject(), page), 1);
+    } else if (auto *trace =
+                   qobject_cast<openswmmvis::particles::ParticleTraceLayer *>(m_layer.data())) {
+        // Particle Tracer — the trace's rows (Particles, Release geometry) beside the selected
+        // row's tabs, as the 2D mesh rows: color by an attribute (graduated or categorized),
+        // marker and line styling, size by a value, the particles' 3D placement.
+        root->addWidget(new ParticleTraceStylePanel(trace, page), 1);
     } else {
         // Single-renderer layers (2D mesh).
         RendererPanelContext ctx;
@@ -1331,6 +1334,9 @@ void LayerStyleDialog::focusInitialSubject()
                     return;
             if (auto *mesh = m_tabs->widget(i)->findChild<Swmm2DMeshStylePanel *>())
                 if (mesh->focusSublayer(m_initialRoutingId))
+                    return;
+            if (auto *trace = m_tabs->widget(i)->findChild<ParticleTraceStylePanel *>())
+                if (trace->focusSublayer(m_initialRoutingId))
                     return;
             // Walk the inner QTabWidget if present.
             auto *inner = m_tabs->widget(i)->findChild<QTabWidget *>();

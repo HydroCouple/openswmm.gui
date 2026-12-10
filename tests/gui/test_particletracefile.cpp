@@ -22,6 +22,7 @@
 #include <QFile>
 #include <QJsonArray>
 #include <QJsonDocument>
+#include <QJsonObject>
 #include <QTest>
 #include <cmath>
 
@@ -155,6 +156,8 @@ private slots:
         result.boundaryExits[{35, 0}] = .05;
         result.couplingExits[4] = .2;
         result.firstArrival = {{10.f, NAN, 20.f, NAN}};
+        result.released[3] = {3, .6};
+        result.released[5] = {1, .25};
         QVERIFY2(writer.finish(result, {target}, &error), qPrintable(error));
 
         ParticleTraceReader reader;
@@ -234,6 +237,23 @@ private slots:
         QVERIFY(!reader.readArrivals(1, arrivals));
         QCOMPARE(reader.ranges().at("age"), std::make_pair(0.f, 30.f));
         QCOMPARE(reader.ranges().at("mass"), std::make_pair(.1f, .4f));
+        // Over every cell of every frame, the dry and the empty ones included.
+        QCOMPARE(reader.ranges().at("concentration"), std::make_pair(0.f, 2.5f));
+        // What each release source placed over the run, by source id.
+        QCOMPARE(h.released,
+                 (QJsonArray{QJsonObject{{"source_id", 3}, {"particles", 3}, {"mass", .6}},
+                             QJsonObject{{"source_id", 5}, {"particles", 1}, {"mass", .25}}}));
+
+        // A trace written before the totals were stored opens without them.
+        reader.close();
+        const hid_t file = H5Fopen(QFile::encodeName(path).constData(), H5F_ACC_RDWR, H5P_DEFAULT);
+        QVERIFY(file >= 0);
+        QVERIFY(H5Adelete(file, "released_json") >= 0);
+        H5Fclose(file);
+        ParticleTraceReader older;
+        QVERIFY2(older.open(path, &error), qPrintable(error));
+        QVERIFY(older.header().released.isEmpty());
+        QCOMPARE(older.frameCount(), 2);
     }
 
     /** The job reads a results file, tracks, and writes a trace beside it. */
@@ -271,6 +291,9 @@ private slots:
         QCOMPARE(reply.header.extent, QRectF(0, 0, 200, 4));
         QVERIFY(std::abs(reply.result.balance[Released] - 2) < 1e-12);
         QVERIFY(std::abs(reply.result.balance[ActiveMass] - 2) < 1e-12);
+        QCOMPARE(int(reply.result.released.size()), 1); // the one source placed it all
+        QCOMPARE(reply.result.released.at(0).first, 200);
+        QVERIFY(std::abs(reply.result.released.at(0).second - 2) < 1e-12);
 
         ParticleTraceReader reader;
         QString error;
@@ -279,6 +302,8 @@ private slots:
         QCOMPARE(reader.timesDays(), fixture.days);
         QCOMPARE(reader.header().resultsPath, QFileInfo(fixture.path).absoluteFilePath());
         QCOMPARE(reader.header().resultsSize, QFileInfo(fixture.path).size());
+        QCOMPARE(reader.header().released.size(), 1);
+        QCOMPARE(reader.header().released[0].toObject().value("particles").toInt(), 200);
         ParticleFrameData data;
         QVERIFY(reader.readFrame(0, data));
         QCOMPARE(data.size(), 0); // released after the first output

@@ -24,7 +24,10 @@
  *            - the trace's release geometry (its "Release geometry" row, owner 2026-12-09) lies
  *              where the particles do: its points as rings, its lines and the cell's outline as
  *              pieces about a cell long, a light casing under each dark line; its row shows and
- *              hides it apart from the particles; and ParticlePass draws it on a device.
+ *              hides it apart from the particles; and ParticlePass draws it on a device;
+ *            - the trace's concentration (its "Concentration" row, owner 2026-12-10) fills each
+ *              cell holding mass in its class's color, on the water as the particles are; its row
+ *              shows and hides it; and ParticlePass draws the cells, blended, on a device.
  *            Outputs go to tests/output/globe3d/particles.
  * @author    Caleb Buahin <caleb.buahin@gmail.com>
  * @date      2026
@@ -70,6 +73,7 @@
 
 #include <rhi/qrhi.h>
 
+#include <algorithm>
 #include <atomic>
 #include <cmath>
 #include <functional>
@@ -446,7 +450,10 @@ private slots:
     void clicksOnThe3DViewLandAsReleasePoints();
     void onADrapedMeshTheyRideTheWaterAtItsTrueLevel();
     void theReleaseGeometryLiesWhereTheParticlesDo();
+    void eachFeatureTakesItsLook();
     void thePassDrawsTheReleaseGeometry();
+    void theConcentrationFillsTheCellsOnTheWater();
+    void thePassDrawsTheConcentration();
 };
 
 void TestGlobeParticleView::initTestCase()
@@ -823,6 +830,137 @@ void TestGlobeParticleView::theReleaseGeometryLiesWhereTheParticlesDo()
     QCOMPARE(h.globe->particles()->count, kParticles);
 }
 
+void TestGlobeParticleView::eachFeatureTakesItsLook()
+{
+    // Owner 2026-12-09: color and size by attribute on every row, in the 3D view as on the map.
+    // Each marker's fill and size are its particle's look; each release source's lines and
+    // point take its own color, width and point size.
+    using OpenSWMM::Render::MarkerShape;
+    using OpenSWMM::Render::RangeMode;
+    using OpenSWMM::Render::SizeChannel;
+    using openswmmvis::particles::ReleaseStyle;
+    Harness h;
+    QVERIFY(h.open());
+    QVERIFY(h.addChannel());
+    QVERIFY(h.waitForMesh());
+    QVERIFY(h.showTime(1));
+    QVERIFY2(QTest::qWaitFor([&] { return h.globe->water() && h.globe->waterLevels(); }, 10000),
+             "the view drew no water for the channel");
+    ReleaseSource point, segment;
+    point.points[0] = kOrigin + QPointF(50.5, 2.0);
+    segment.kind = ReleaseSource::Kind::Segment;
+    segment.points[0] = kOrigin + QPointF(60.0, 1.0);
+    segment.points[1] = kOrigin + QPointF(80.0, 3.0);
+    segment.sourceId = 1;
+    QVERIFY(h.runTrace({point, segment}));
+    QVERIFY(h.addTrace());
+
+    ParticleStyle *style = h.trace->particleStyle();
+    style->setColorByAttributeKey("source");
+    style->setCategoryColor(0, Qt::red);
+    style->setCategoryColor(1, Qt::blue);
+    style->setShape(MarkerShape::Square);
+    style->setOutlineColor(Qt::black);
+    style->setOutlineWidthPx(1);
+    SizeChannel channel = style->sizeChannel();
+    channel.enabled = true;
+    channel.attribute = "age";
+    channel.rangeMode = RangeMode::FixedUser;
+    channel.userMin = 0;
+    channel.userMax = 0.05; // hours; the particles are a minute old
+    style->setSizeChannel(channel);
+    // The markers as the looks say: (fill, size) pairs, in any order.
+    const auto expected = [&] {
+        const auto looks = h.trace->particleLooks();
+        std::vector<std::pair<quint32, float>> out;
+        for (int i = 0; i < looks.colors.size(); ++i)
+            if (looks.colors[i].isValid())
+                out.emplace_back(packed(looks.colors[i]), float(looks.sizes[i]));
+        std::sort(out.begin(), out.end());
+        return out;
+    };
+    const auto drawn = [&] {
+        std::vector<std::pair<quint32, float>> out;
+        for (const ParticleChunk &chunk : h.globe->particles()->chunks)
+            for (const NetworkMarker &marker : chunk.markers)
+                out.emplace_back(marker.fill, marker.size);
+        std::sort(out.begin(), out.end());
+        return out;
+    };
+    QVERIFY2(QTest::qWaitFor([&] { return drawn() == expected(); }, 5000),
+             "the markers do not take the particles' looks");
+    QCOMPARE(int(expected().size()), kParticles);
+    for (const auto &[fill, size] : expected()) {
+        QVERIFY(fill == packed(Qt::red) || fill == packed(Qt::blue));
+        QVERIFY(std::abs(size - style->sizePx()) > 0.1); // sized by age, not the marker size
+    }
+    for (const ParticleChunk &chunk : h.globe->particles()->chunks)
+        for (const NetworkMarker &marker : chunk.markers) {
+            QCOMPARE(marker.shape, float(int(MarkerShape::Square)));
+            QCOMPARE(marker.outline, packed(Qt::black));
+            QCOMPARE(marker.outlineWidth, 1.0f);
+        }
+    // A hidden source draws no markers.
+    style->setCategoryHidden(1, true);
+    QVERIFY2(QTest::qWaitFor([&] { return drawn() == expected(); }, 5000),
+             "a hidden source still draws");
+    QVERIFY(int(drawn().size()) < kParticles);
+
+    // The release geometry: the point red, the segment blue, without a halo, then with one.
+    ReleaseStyle *release = h.trace->releaseStyle();
+    release->setColorByAttributeKey("source");
+    release->setCategoryColor(0, Qt::red);
+    release->setCategoryColor(1, Qt::blue);
+    release->setHalo(false);
+    release->setLineWidthPx(3);
+    release->setPointSizePx(15);
+    release->setPointShape(MarkerShape::Diamond);
+    release->setPointFill(Qt::yellow);
+    const auto releaseDrawn = [&](quint32 line, float width, float casingWidth) {
+        const auto snapshot = h.globe->particles();
+        int rings = 0, pieces = 0, casings = 0;
+        for (const ParticleChunk &chunk : snapshot->chunks) {
+            for (const NetworkMarker &ring : chunk.releasePoints)
+                rings += ring.outline == packed(Qt::red) && ring.fill == packed(Qt::yellow) &&
+                         ring.size == 15.0f && ring.shape == float(int(MarkerShape::Diamond));
+            for (const MeshStreakPiece &piece : chunk.releaseLines)
+                pieces += piece.colorA == line && piece.widthA == width;
+            for (const MeshStreakPiece &piece : chunk.releaseCasing)
+                casings += piece.widthA == casingWidth;
+            if (int(chunk.releaseCasing.size()) !=
+                (casingWidth > 0 ? int(chunk.releaseLines.size()) : 0))
+                return false;
+        }
+        return rings == 1 && snapshot->releasePoints == 1 && pieces > 0 &&
+               pieces == snapshot->releasePieces && casings == (casingWidth > 0 ? pieces : 0);
+    };
+    QVERIFY2(QTest::qWaitFor([&] { return releaseDrawn(packed(Qt::blue), 3.0f, 0.0f); }, 5000),
+             "the release geometry does not take its sources' looks");
+    release->setHalo(true);
+    QVERIFY2(QTest::qWaitFor([&] { return releaseDrawn(packed(Qt::blue), 3.0f, 5.5f); }, 5000),
+             "the halo does not come back under the lines");
+    // The segment's width by the particles it released.
+    SizeChannel width = release->widthChannel();
+    width.enabled = true;
+    width.attribute = "particlesReleased";
+    width.rangeMode = RangeMode::FixedUser;
+    width.userMin = 0;
+    width.userMax = 4 * kParticles; // 1 to 2.25 px, never the 3 px line width
+    release->setWidthChannel(width);
+    int segmentIndex = -1;
+    for (int i = 0; i < h.trace->releaseShapes().size(); ++i)
+        if (h.trace->releaseShapes()[i].sourceId == 1)
+            segmentIndex = i;
+    QVERIFY(segmentIndex >= 0);
+    const float segmentWidth = float(
+        width.pixels(h.trace->releaseValue("particlesReleased", segmentIndex), 0, 4 * kParticles));
+    QVERIFY(std::abs(segmentWidth - 3.0f) > 0.1f);
+    QVERIFY2(QTest::qWaitFor(
+                 [&] { return releaseDrawn(packed(Qt::blue), segmentWidth, segmentWidth + 2.5f); },
+                 5000),
+             "the segment's width does not follow the particles it released");
+}
+
 void TestGlobeParticleView::thePassDrawsTheReleaseGeometry()
 {
     // ParticlePass in plan view, about 7 px per meter: a 20 m release line, dark on a light
@@ -928,6 +1066,174 @@ void TestGlobeParticleView::thePassDrawsTheReleaseGeometry()
     const QImage cleared = offscreen.draw(renderer, input);
     QCOMPARE(pass->stats().releasePieces, 0);
     QVERIFY(colorDistance(cleared.pixelColor(axis), ground.pixelColor(axis)) <= 2);
+    renderer.release();
+}
+
+void TestGlobeParticleView::theConcentrationFillsTheCellsOnTheWater()
+{
+    Harness h;
+    QVERIFY(h.open());
+    QVERIFY(h.addChannel());
+    QVERIFY(h.waitForMesh());
+    QVERIFY(h.showTime(1));
+    QVERIFY2(QTest::qWaitFor([&] { return h.globe->water() && h.globe->waterLevels(); }, 10000),
+             "the view drew no water for the channel");
+    QVERIFY(h.runTrace());
+    QVERIFY(h.addTrace());
+    QCOMPARE(h.trace->currentFrame(), 1);
+
+    // Each cell holding mass fills its display triangles in its class's color.
+    const auto expectedCells = [&] {
+        std::vector<quint32> colors;
+        const QVector<QColor> looks = h.trace->concentrationLooks();
+        const std::vector<int> &first = h.results->cellTriRange();
+        for (int c = 0; c < looks.size(); ++c)
+            if (looks[c].isValid())
+                for (int t = first[std::size_t(c)]; t < first[std::size_t(c) + 1]; ++t)
+                    colors.insert(colors.end(), 3, packed(looks[c]));
+        std::sort(colors.begin(), colors.end());
+        return colors;
+    };
+    const auto drawnCells = [&] {
+        std::vector<quint32> colors;
+        for (const ParticleChunk &chunk : h.globe->particles()->chunks)
+            for (const ParticleCellVertex &corner : chunk.cells)
+                colors.push_back(corner.color);
+        std::sort(colors.begin(), colors.end());
+        return colors;
+    };
+    auto snapshot = h.globe->particles();
+    const std::vector<quint32> expected = expectedCells();
+    QVERIFY(!expected.empty());
+    QCOMPARE(snapshot->cellTriangles, int(expected.size() / 3));
+    QVERIFY(drawnCells() == expected);
+    QCOMPARE(snapshot->count, kParticles);
+
+    // On the water, inside the channel, as the particles are.
+    const double water = h.shown(0.0) + kDepth * h.exaggeration();
+    int corners = 0;
+    for (const ParticleChunk &chunk : snapshot->chunks)
+        for (const ParticleCellVertex &corner : chunk.cells) {
+            const Placed at = h.back(Vec3d(chunk.anchor.x + corner.position[0],
+                                           chunk.anchor.y + corner.position[1],
+                                           chunk.anchor.z + corner.position[2]));
+            QVERIFY2(
+                std::abs(at.height - water) < kHeightTolerance,
+                qPrintable(QStringLiteral("height %1, water at %2").arg(at.height).arg(water)));
+            QVERIFY(at.x > kOrigin.x() - 0.01 && at.x < kOrigin.x() + kNx + 0.01);
+            QVERIFY(at.y > kOrigin.y() - 0.01 && at.y < kOrigin.y() + kNy + 0.01);
+            ++corners;
+        }
+    QCOMPARE(corners, 3 * snapshot->cellTriangles);
+
+    // Its row shows and hides it apart from the particles.
+    quint64 revision = snapshot->revision;
+    h.trace->concentrationSublayer()->setVisible(false);
+    QVERIFY(h.waitForParticlesAfter(revision));
+    QCOMPARE(h.globe->particles()->cellTriangles, 0);
+    QCOMPARE(h.globe->particles()->count, kParticles);
+    revision = h.globe->particles()->revision;
+    h.trace->particleSublayer()->setVisible(false);
+    h.trace->concentrationSublayer()->setVisible(true);
+    QVERIFY(h.waitForParticlesAfter(revision));
+    QTRY_COMPARE(h.globe->particles()->cellTriangles, int(expected.size() / 3));
+    QCOMPARE(h.globe->particles()->count, 0);
+
+    // Cells without mass shown: every cell of the channel, in the class of zero.
+    revision = h.globe->particles()->revision;
+    h.trace->concentrationStyle()->setHideZero(false);
+    QVERIFY(h.waitForParticlesAfter(revision));
+    QCOMPARE(h.globe->particles()->cellTriangles, h.results->cellTriRange().back());
+    QVERIFY(drawnCells() == expectedCells());
+}
+
+void TestGlobeParticleView::thePassDrawsTheConcentration()
+{
+    // ParticlePass in plan view, about 7 px per meter: two 8 m by 4 m cells of concentration, an
+    // opaque one and a half-transparent one, blended over the ground; the ground beside them.
+    Device device = openDevice();
+    if (!device.rhi)
+        QSKIP("No QRhi device");
+    SpatialReferenceSystem srs(QStringLiteral("EPSG"), 32632);
+    GeoFrame frame(&srs);
+    SceneCameraModel camera;
+    camera.setFrame(&frame);
+    camera.setViewportSize({400, 300});
+    camera.setMode(SceneCameraModel::Mode::Plan);
+    const auto world = [&](double x, double y) {
+        Vec3d w;
+        frame.canvasToWorld(kOrigin.x() + x, kOrigin.y() + y, 0.0, w);
+        return w;
+    };
+    const Vec3d center = world(15.0, 2.0);
+    camera.lookAt(center, 45.0, 0.0, 0.0);
+    Offscreen offscreen(*device.rhi, {400, 300});
+    QVERIFY(offscreen.ok);
+    GlobeRenderer renderer;
+    auto owned = std::make_unique<ParticlePass>();
+    ParticlePass *pass = owned.get();
+    renderer.addPass(std::move(owned));
+    const GlobeRenderer::FrameInput input = inputFor(camera);
+    const QImage ground = offscreen.draw(renderer, input);
+    QVERIFY(!ground.isNull());
+
+    const QColor opaque(30, 120, 220);
+    const QColor half(220, 60, 30, 128);
+    ParticleChunk chunk;
+    chunk.anchor = center;
+    // As buildParticlesSnapshot packs them: two triangles a cell, straight RGBA8.
+    const auto cell = [&](double x0, double x1, const QColor &color) {
+        const Vec3d corners[4] = {world(x0, 0.0), world(x1, 0.0), world(x1, 4.0), world(x0, 4.0)};
+        for (int k : {0, 1, 2, 0, 2, 3}) {
+            ParticleCellVertex corner;
+            corner.position[0] = float(corners[k].x - center.x);
+            corner.position[1] = float(corners[k].y - center.y);
+            corner.position[2] = float(corners[k].z - center.z);
+            corner.color = packed(color);
+            chunk.cells.push_back(corner);
+        }
+    };
+    cell(2.0, 10.0, opaque);
+    cell(20.0, 28.0, half);
+    auto snapshot = std::make_shared<ParticlesSnapshot>();
+    snapshot->chunks.push_back(chunk);
+    snapshot->cellTriangles = 4;
+    snapshot->revision = 1;
+    pass->setParticles(snapshot);
+    const QImage image = offscreen.draw(renderer, input);
+    QVERIFY(!image.isNull());
+    ground.save(QDir(outputDir()).filePath(QStringLiteral("concentration-none.png")));
+    image.save(QDir(outputDir()).filePath(QStringLiteral("concentration.png")));
+    QCOMPARE(pass->stats().cellTriangles, 4);
+    QCOMPARE(pass->stats().markers, 0);
+
+    const QPoint inOpaque = pixelOf(camera, world(6.0, 2.0));
+    QVERIFY2(
+        colorDistance(image.pixelColor(inOpaque), opaque) <= 3,
+        qPrintable(
+            QStringLiteral("the opaque cell shows %1").arg(image.pixelColor(inOpaque).name())));
+    // Half over the ground.
+    const QPoint inHalf = pixelOf(camera, world(24.0, 2.0));
+    const QColor under = ground.pixelColor(inHalf);
+    const double a = half.alphaF();
+    const QColor blended(int(std::lround(half.red() * a + under.red() * (1 - a))),
+                         int(std::lround(half.green() * a + under.green() * (1 - a))),
+                         int(std::lround(half.blue() * a + under.blue() * (1 - a))));
+    QVERIFY2(colorDistance(image.pixelColor(inHalf), blended) <= 4,
+             qPrintable(QStringLiteral("the half cell shows %1, %2 expected over %3")
+                            .arg(image.pixelColor(inHalf).name(), blended.name(), under.name())));
+    // Nothing between or beside them.
+    for (const QPoint &at : {pixelOf(camera, world(15.0, 2.0)), pixelOf(camera, world(15.0, 8.0))})
+        QVERIFY2(colorDistance(image.pixelColor(at), ground.pixelColor(at)) <= 2,
+                 qPrintable(QStringLiteral("(%1, %2) shows %3, the ground %4")
+                                .arg(at.x())
+                                .arg(at.y())
+                                .arg(image.pixelColor(at).name(), ground.pixelColor(at).name())));
+
+    pass->setParticles(nullptr);
+    const QImage cleared = offscreen.draw(renderer, input);
+    QCOMPARE(pass->stats().cellTriangles, 0);
+    QVERIFY(colorDistance(cleared.pixelColor(inOpaque), ground.pixelColor(inOpaque)) <= 2);
     renderer.release();
 }
 

@@ -433,6 +433,9 @@ TracerRunResult TracerRun::run(const FrameProvider &frames, const OutputSink &si
                 p.releaseTime = std::max(p.releaseTime, t0);
                 p.state = field.wet(p.triangle) ? ParticleState::Active : ParticleState::Stranded;
                 balance[Released] += p.mass;
+                auto &bySource = result.released[src.sourceId];
+                ++bySource.first;
+                bySource.second += p.mass;
             }
             // Stranding and rewetting are decided on the field of this step.
             moving.clear();
