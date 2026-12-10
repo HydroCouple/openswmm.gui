@@ -147,6 +147,7 @@ private slots:
     void lockPlanWhileEditingPersists();
     void lightingPersists();
     void installedExtensionsWaitForApply();
+    void pluginsSwitchWritesAfterTheClick();
 };
 
 /** @brief Redirect INI settings to retained artifacts before preference singleton creation and clear/synchronize the test store. */
@@ -910,6 +911,52 @@ void TestPreferencesDialogRoundtrip::installedExtensionsWaitForApply()
     QVERIFY(rowOf(installed) && rowOf(pluginsTree));
     QCOMPARE(rowOf(installed)->checkState(0), Qt::Checked);
     QCOMPARE(rowOf(pluginsTree)->checkState(0), Qt::Checked);
+}
+
+/** @brief Tools → Plugins…'s switch writes the setting after the click, not inside it. Writing
+ *  rescans the extensions, and the rescan rebuilds the dialog's tree: done inside itemChanged,
+ *  that deleted the row whose QTreeWidgetItem::setData was still running (a use after free).
+ *  The test's own slot runs after the dialog's in the same emission and reads only settings. */
+void TestPreferencesDialogRoundtrip::pluginsSwitchWritesAfterTheClick()
+{
+    auto *manager = openswmmvis::ExtensionManager::instance();
+    qputenv("SWMMVIS_GUI_EXTENSION_PATH", QByteArray(SDK_CONFORMANCE_DIRECTORY));
+    const auto restore = qScopeGuard([manager] {
+        qunsetenv("SWMMVIS_GUI_EXTENSION_PATH");
+        QSettings().remove(QStringLiteral("extensions/enabled"));
+        manager->rescan();
+    });
+    manager->rescan();
+    const QString id = QStringLiteral("org.openswmm.conformance");
+    const QString key = QStringLiteral("extensions/enabled/") + id;
+    const auto rowOf = [&id](QTreeWidget *tree) -> QTreeWidgetItem * {
+        if (!tree)
+            return nullptr;
+        QList<QTreeWidgetItem *> pending;
+        for (int i = 0; i < tree->topLevelItemCount(); ++i)
+            pending << tree->topLevelItem(i);
+        while (!pending.isEmpty()) {
+            auto *item = pending.takeFirst();
+            if (item->data(0, Qt::UserRole).toString() == id)
+                return item;
+            for (int i = 0; i < item->childCount(); ++i)
+                pending << item->child(i);
+        }
+        return nullptr;
+    };
+    PluginsDialog plugins(nullptr);
+    auto *tree = plugins.findChild<QTreeWidget *>(QStringLiteral("pluginsTree"));
+    QVERIFY(rowOf(tree));
+    QCOMPARE(rowOf(tree)->checkState(0), Qt::Checked);
+    bool writtenInsideTheClick = true;
+    connect(tree, &QTreeWidget::itemChanged, &plugins,
+            [&] { writtenInsideTheClick = QSettings().contains(key); });
+    rowOf(tree)->setCheckState(0, Qt::Unchecked);
+    QVERIFY(!writtenInsideTheClick);
+    QTRY_VERIFY(QSettings().contains(key));
+    QCOMPARE(QSettings().value(key).toBool(), false);
+    QVERIFY(rowOf(tree));
+    QCOMPARE(rowOf(tree)->checkState(0), Qt::Unchecked);
 }
 
 QTEST_MAIN(TestPreferencesDialogRoundtrip)
