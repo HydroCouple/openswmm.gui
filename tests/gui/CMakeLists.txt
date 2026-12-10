@@ -3370,6 +3370,16 @@ add_swmmvis_gui_test(test_meshselectionjourney
 )
 swmmvis_link_full_app_deps(test_meshselectionjourney)
 
+# Owner 2026-12-10 (P2..P5): mesh picking on a mesh-only canvas: the edge tool through a
+# progressive load, grid-backed vertex and edge picks, the clicked side of an interior edge.
+add_swmmvis_gui_test(test_meshpick
+    test_meshpick.cpp
+    ${SWMMVIS_TEST_SOURCES}
+    ${SWMMVIS_TEST_EXTRA_SOURCES}
+    ${CMAKE_SOURCE_DIR}/resources/swmmvis.qrc
+)
+swmmvis_link_full_app_deps(test_meshpick)
+
 # Object Browser refresh on data-object mutations — dataObjectsChanged →
 # coalesced tree reload, registry-preferred counts (staged adds visible
 # before saveToEngine; deletes disappear despite the engine-side row).

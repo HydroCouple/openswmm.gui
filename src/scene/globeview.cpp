@@ -1583,6 +1583,20 @@ void GlobeView::toMapCoords(int px, int py, double &mapX, double &mapY) const
             return;
         }
     }
+    // Owner 2026-12-10 (P6): the mesh drawn at its bed under a tilted view: the point of its own
+    // surface under the pixel, so the mesh tools pick the cell, vertex or edge drawn there, not
+    // the ground (the terrain, or the datum) meters away along the ray. On the ground the terrain
+    // point is the mesh's; in plan view the vertical ray makes them one.
+    if (m_frame && m_meshSnapshot && !m_meshSnapshot->onGround &&
+        m_camera->mode() != SceneCameraModel::Mode::Plan) {
+        if (const std::optional<MeshSurfacePick> mesh =
+                pickMeshUnderPixel(QPointF(px, py), m_camera->view());
+            mesh && m_frame->worldToCanvas(mesh->pick.world, mapX, mapY, height)) {
+            m_lastMapX = mapX;
+            m_lastMapY = mapY;
+            return;
+        }
+    }
     if (const std::optional<Vec3d> hit = m_camera->worldAt(QPointF(px, py));
         hit && m_frame && m_frame->worldToCanvas(*hit, mapX, mapY, height)) {
         m_lastMapX = mapX;
@@ -1592,6 +1606,31 @@ void GlobeView::toMapCoords(int px, int py, double &mapX, double &mapY) const
     // Above the horizon: the last point on the surface (plan section 4.2).
     mapX = m_lastMapX;
     mapY = m_lastMapY;
+}
+
+std::optional<GlobeView::MeshSurfacePick>
+GlobeView::pickMeshUnderPixel(const QPointF &pixel, const CameraView &view) const
+{
+    if (!m_frame || !m_meshSnapshot)
+        return std::nullopt;
+    // The layer the snapshot was built from (rebuildMesh: the shown results layer, else the mesh
+    // layer alone), with the cells the snapshot has.
+    std::optional<MeshPick> pick;
+    OpenSWMMVisLayer *layer = nullptr;
+    if (SWMM2DResultsLayer *results = mesh2DLayer();
+        results && results == m_meshSource && results->cellCount() == m_meshSnapshot->cellCount) {
+        pick = pickMeshCell(*results, view, pixel, *m_frame, &m_heightField,
+                            m_meshSnapshot->meanHeight);
+        layer = results;
+    } else if (SWMM2DMeshLayer *mesh = meshLayer2D();
+               mesh && mesh == m_meshSource && mesh->triangleCount() == m_meshSnapshot->cellCount) {
+        pick = pickMeshCell(*mesh, view, pixel, *m_frame, &m_heightField,
+                            m_meshSnapshot->meanHeight, meshMetersPerUnit(*mesh));
+        layer = mesh;
+    }
+    if (!pick)
+        return std::nullopt;
+    return MeshSurfacePick{*pick, layer};
 }
 
 std::optional<MapSurfacePick> GlobeView::pickFeatureAt(const QPoint &pixel) const
@@ -1608,12 +1647,11 @@ std::optional<MapSurfacePick> GlobeView::pickFeatureAt(const QPoint &pixel) cons
         if (network && network->feature >= m_networkSnapshot->features.size())
             network.reset();
     }
-    // P5.4 (R8): the cell whose bed the ray meets.
+    // P5.4 (R8): the cell whose bed the ray meets; owner 2026-12-10 (P6): a mesh layer's alone too.
+    const std::optional<MeshSurfacePick> surface = pickMeshUnderPixel(QPointF(pixel), view);
     std::optional<MeshPick> mesh;
-    SWMM2DResultsLayer *results = m_meshSnapshot ? mesh2DLayer() : nullptr;
-    if (results && results == m_meshSource && results->cellCount() == m_meshSnapshot->cellCount)
-        mesh = pickMeshCell(*results, view, QPointF(pixel), *m_frame, &m_heightField,
-                            m_meshSnapshot->meanHeight);
+    if (surface)
+        mesh = surface->pick;
     if (mesh && !elevated && m_networkSnapshot &&
         pickNetwork(*m_networkSnapshot, view, QPointF(pixel), *m_frame, nullptr))
         return std::nullopt; // A glyph on the surface over the cell: the 2D tools' search decides.
@@ -1643,7 +1681,7 @@ std::optional<MapSurfacePick> GlobeView::pickFeatureAt(const QPoint &pixel) cons
     }
     if (mesh) {
         MapSurfacePick result;
-        result.layer = results;
+        result.layer = surface->layer;
         result.elementType = QStringLiteral("Cell");
         result.name = QString::number(mesh->cell);
         return result;

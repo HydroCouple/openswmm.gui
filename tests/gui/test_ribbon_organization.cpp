@@ -1091,7 +1091,8 @@ private slots:
         m_win->show();
         panel->show();
         QTest::qWait(30);
-        // The real map tool's rectangle drives the full Properties route.
+        // The real map tool's rectangle drives the full Properties route: a box along the bottom
+        // that stays clear of the side edges (a box selects every edge whose segment it meets).
         auto *canvas = project->canvas();
         canvas->setExtent(MapExtent(-0.2, -0.2, 2.2, 1.2), false);
         MapToolMeshSelectEdge edgeTool(canvas, project->selectionManager());
@@ -1108,9 +1109,9 @@ private slots:
             if (type == QEvent::MouseMove) edgeTool.mouseMoveEvent(&event);
             if (type == QEvent::MouseButtonRelease) edgeTool.mouseReleaseEvent(&event);
         };
-        mouse(QEvent::MouseButtonPress, -0.1, -0.1);
-        mouse(QEvent::MouseMove, 2.1, 0.1);
-        mouse(QEvent::MouseButtonRelease, 2.1, 0.1);
+        mouse(QEvent::MouseButtonPress, 0.1, -0.1);
+        mouse(QEvent::MouseMove, 1.9, 0.1);
+        mouse(QEvent::MouseButtonRelease, 1.9, 0.1);
         edgeTool.deactivate();
         QCOMPARE(project->selectionManager()->size(), 2);
         QTRY_COMPARE(panel->windowTitle(), QStringLiteral("2D mesh: 2 edges"));

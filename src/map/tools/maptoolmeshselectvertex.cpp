@@ -10,6 +10,7 @@
 
 #include "map/tools/maptoolmeshselectvertex.h"
 
+#include "core/preferencesmanager.h"
 #include "layers/openswmmvislayer.h"
 #include "layers/swmm2dmeshlayer.h"
 #include "map/imapsurface.h"
@@ -76,6 +77,22 @@ QPointF MapToolMeshSelectVertex::pixelToScene_(int px, int py) const
     return QPointF(mx, -my);
 }
 
+double MapToolMeshSelectVertex::pickTolerancePx_() const
+{
+    return std::max(double(PreferencesManager::instance()->clickTolerancePx()), kPickTolPx);
+}
+
+double MapToolMeshSelectVertex::pixelsPerSceneUnitAt_(const QPoint &pixel) const
+{
+    // The larger footprint of one pixel along x and along y (OpenSWMMVisMapToolSelect::selectAtPoint
+    // measures its tolerance the same way): the tolerance is in pixels on the screen.
+    const QPointF sp = pixelToScene_(pixel.x(), pixel.y());
+    const QPointF diagonal = pixelToScene_(pixel.x() + 1, pixel.y() + 1);
+    const double footprint =
+        std::max(std::abs(diagonal.x() - sp.x()), std::abs(diagonal.y() - sp.y()));
+    return footprint > 0.0 ? 1.0 / footprint : 1.0;
+}
+
 void MapToolMeshSelectVertex::mousePressEvent(QMouseEvent *event)
 {
     if (!m_canvas || !m_selection)
@@ -101,10 +118,8 @@ void MapToolMeshSelectVertex::mousePressEvent(QMouseEvent *event)
         }
         if (selected.isEmpty()) {
             const QPointF sp = pixelToScene_(event->pos().x(), event->pos().y());
-            const QPointF spx = pixelToScene_(event->pos().x() + 1, event->pos().y());
-            const double dsx = std::abs(spx.x() - sp.x());
-            const double pxPerSceneUnit = (dsx > 0.0) ? (1.0 / dsx) : 1.0;
-            const int idx = m_target->pickVertexAt(sp.x(), sp.y(), kPickTolPx, pxPerSceneUnit);
+            const int idx = m_target->pickVertexAt(sp.x(), sp.y(), pickTolerancePx_(),
+                                                   pixelsPerSceneUnitAt_(event->pos()));
             if (idx < 0)
                 return;
             m_selection->select(mesh::MeshObjectRef::vertex(m_target->sourcePath(), idx),
@@ -212,12 +227,8 @@ void MapToolMeshSelectVertex::mouseReleaseEvent(QMouseEvent *event)
     } else {
         // Single click: nearest vertex within tolerance.
         const QPointF sp = pixelToScene_(event->pos().x(), event->pos().y());
-        const QPointF spx = pixelToScene_(event->pos().x() + 1, event->pos().y());
-        // 1 pixel along X maps to |spx.x - sp.x| scene units →
-        // pxPerSceneUnit = 1 / |Δscene|.
-        const double dsx = std::abs(spx.x() - sp.x());
-        const double pxPerSceneUnit = (dsx > 0.0) ? (1.0 / dsx) : 1.0;
-        const int idx = m_target->pickVertexAt(sp.x(), sp.y(), kPickTolPx, pxPerSceneUnit);
+        const int idx = m_target->pickVertexAt(sp.x(), sp.y(), pickTolerancePx_(),
+                                               pixelsPerSceneUnitAt_(event->pos()));
         if (idx < 0) {
             if (mode == SelectionManager::Replace)
                 m_selection->clear();

@@ -55,6 +55,9 @@
 #include "map/swmm2dresultsqsgrenderer.h"
 #include "map/swmmlayerqsgrenderer.h"
 #include "map/tools/maptoolidentify.h"
+#include "map/tools/maptoolmeshselectedge.h"
+#include "map/tools/maptoolmeshselectvertex.h"
+#include "map/tools/maptoolpick2dcells.h"
 #include "mesh/meshcellgeom.h"
 #include "mesh/meshobjectref.h"
 #include "project/openswmmvisworkspace.h"
@@ -1065,6 +1068,45 @@ int drawnImageryLayers(const GlobeView &globe)
  *        \p canvasPoint (y up), written under the globe test output as \p name; empty when it
  *        cannot be written.
  */
+/*! \brief Delivers a left-button mouse event at \p at (the 3D view's pixels) to \p tool. */
+void send(OpenSWMMVisMapTool *tool, QEvent::Type type, const QPoint &at)
+{
+    const Qt::MouseButton button = type == QEvent::MouseMove ? Qt::NoButton : Qt::LeftButton;
+    const Qt::MouseButtons buttons =
+        type == QEvent::MouseButtonRelease ? Qt::MouseButtons() : Qt::MouseButtons(Qt::LeftButton);
+    QMouseEvent event(type, QPointF(at), QPointF(at), button, buttons, Qt::NoModifier);
+    switch (type) {
+    case QEvent::MouseButtonPress:
+        tool->mousePressEvent(&event);
+        break;
+    case QEvent::MouseMove:
+        tool->mouseMoveEvent(&event);
+        break;
+    case QEvent::MouseButtonRelease:
+        tool->mouseReleaseEvent(&event);
+        break;
+    default:
+        break;
+    }
+}
+
+/*! \brief A click at \p at (the 3D view's pixels) delivered to \p tool, as the view does. */
+void click(OpenSWMMVisMapTool *tool, const QPoint &at)
+{
+    send(tool, QEvent::MouseButtonPress, at);
+    send(tool, QEvent::MouseButtonRelease, at);
+}
+
+/*! \brief The names of a selection, for a failure message. */
+QString describeSelection(const QSet<SWMMObjectRef> &refs)
+{
+    QStringList names;
+    for (const SWMMObjectRef &ref : refs)
+        names << QStringLiteral("%1:%2").arg(int(ref.objectType)).arg(ref.name);
+    names.sort();
+    return names.isEmpty() ? QStringLiteral("nothing") : names.join(QLatin1String(", "));
+}
+
 QString writeFlatDem(const GlobeView &globe, const QPointF &canvasPoint, const QString &name,
                      double ground)
 {
@@ -1114,6 +1156,8 @@ private slots:
     void theSelectToolLeavesTheMesh();
     void aBuriedPipeUnderTheMeshIsPicked();
     void aTiltedPickMeetsTheBed();
+    void aMeshLayerAloneIsPicked();
+    void meshToolsPickTheBedUnderATerrain();
     void identifyNamesTheCell();
     void aMeshLayerAloneIsDrawn();
     // P5.7d
@@ -1493,6 +1537,219 @@ void TestGlobeMeshView::aBuriedPipeUnderTheMeshIsPicked()
     h.window->activateSelectTool();
     h.clickAt(*pipe);
     QTRY_COMPARE(model->selectedElementNames(), QStringList{QStringLiteral("C1")});
+}
+
+void TestGlobeMeshView::aMeshLayerAloneIsPicked()
+{
+    // Owner 2026-12-10 (P6): a 2D mesh layer alone (no results) is drawn in 3D, so what the view
+    // names under a pixel is its cell too ("Cell", the index, and the mesh layer), as it names a
+    // results layer's cell.
+    Harness h;
+    QVERIFY(h.open());
+    QVERIFY(h.addMeshLayer());
+    QVERIFY2(QTest::qWaitFor(
+                 [&] { return h.globe->mesh() && h.globe->mesh()->cellCount == kCells; }, 10000),
+             "no mesh snapshot for the mesh layer alone");
+    const mesh::MeshResult &mesh = h.meshLayer->mesh();
+    const int cell = kCells / 2;
+    const mesh::MeshTriangle &triangle = mesh.triangles[cell];
+    QPointF center;
+    double bed = 0.0;
+    int corners = 0;
+    for (int v : {triangle.v0, triangle.v1, triangle.v2, triangle.v3}) {
+        if (v < 0)
+            continue;
+        const QPointF &scene = h.meshLayer->m_sceneNodes[v].pt;
+        center += QPointF(scene.x(), -scene.y());
+        bed += mesh.vertices[v].z;
+        ++corners;
+    }
+    center /= corners;
+    bed /= corners;
+    h.lookDownAt(center, h.shown(bed), 40.0);
+    QTest::qWait(50);
+    const std::optional<QPoint> at = h.pixelOf(center, h.shown(bed));
+    QVERIFY(at && h.canvas->rect().contains(*at));
+    const std::optional<MapSurfacePick> pick = h.pickAt(*at);
+    QVERIFY2(pick, "nothing is picked over the mesh layer alone");
+    QCOMPARE(pick->elementType, QStringLiteral("Cell"));
+    QCOMPARE(pick->name, QString::number(cell));
+    QCOMPARE(pick->layer, static_cast<OpenSWMMVisLayer *>(h.meshLayer));
+}
+
+void TestGlobeMeshView::meshToolsPickTheBedUnderATerrain()
+{
+    // Owner 2026-12-10 (P6, "selection of mesh cells, vertices, and edges ... does not even select
+    // sometimes"): with a terrain over the mesh At bed elevations, a tilted click's map point was
+    // the terrain's, meters along the ray from the bed point under the pixel, so the mesh tools
+    // picked another element or nothing. The view now hands them the point of the mesh's own
+    // surface under the pixel: the cell, the vertex and the edge drawn there are the picks.
+    constexpr double kGround = 20.0;
+    constexpr double kTilt = 60.0;
+    Harness h;
+    QVERIFY(h.open());
+    QVERIFY(h.addResults());
+    QVERIFY(h.addMeshLayer()); // the tools pick through the mesh layer
+    QVERIFY(h.waitForMesh());
+    QVERIFY(h.showTime(kWetTime));
+    const int cell = kCells / 2 + 10;
+    const QPointF center = h.centerOf(cell);
+    const double bed = h.bedOf(cell);
+    QVERIFY2(
+        kGround - bed > 5.0,
+        qPrintable(QStringLiteral("the terrain is only %1 m over the bed").arg(kGround - bed)));
+    const QString dem =
+        writeFlatDem(*h.globe, center, QStringLiteral("mesh-tools-flat-20m.tif"), kGround);
+    QVERIFY(!dem.isEmpty());
+    TerrainDisplayModel *display = h.window->terrainDisplay();
+    display->setMeshPlacement(MeshPlacement::AtBed);
+    TerrainSource source;
+    source.path = dem;
+    source.name = QStringLiteral("flat");
+    display->setSource(source);
+    TerrainTileSource *terrain = h.globe->terrain();
+    QVERIFY(terrain);
+    QVERIFY2(QTest::qWaitFor([&] { return terrain->probe().ok; }, 10000), "no probe");
+    const GeoFrame &frame = *h.globe->frame();
+    SceneCameraModel *camera = h.globe->camera();
+    Vec3d target;
+    QVERIFY(frame.canvasToWorld(center.x(), center.y(), h.shown(bed), target));
+    camera->setMode(SceneCameraModel::Mode::Perspective);
+    camera->lookAt(target, 60.0, 0.0, kTilt);
+    // The terrain's tiles around the cell and under the eye, as the renderer's frames would ask.
+    const int zoom = terrain->maxDataZoom();
+    QVERIFY(zoom >= 0);
+    double eyeX = 0.0;
+    double eyeY = 0.0;
+    double eyeHeight = 0.0;
+    QVERIFY(frame.worldToCanvas(camera->view().eye, eyeX, eyeY, eyeHeight));
+    QSet<TileId> tiles;
+    for (const QPointF &p :
+         {center, center + QPointF(-30.0, -30.0), center + QPointF(30.0, 30.0),
+          center + QPointF(-30.0, 30.0), center + QPointF(30.0, -30.0), QPointF(eyeX, eyeY)}) {
+        double lon = 0.0;
+        double lat = 0.0;
+        QVERIFY(frame.canvasToGeodetic(p.x(), p.y(), lon, lat));
+        tiles.insert(TilePyramid::tileAt(lon, lat, zoom));
+    }
+    const QPointF middle(0.5 * camera->view().viewport.width(),
+                         0.5 * camera->view().viewport.height());
+    QVERIFY2(QTest::qWaitFor(
+                 [&] {
+                     for (const TileId &tile : tiles)
+                         (void)terrain->heightTile(tile, true);
+                     terrain->endFrame();
+                     double x = 0.0;
+                     double y = 0.0;
+                     double height = 0.0;
+                     const std::optional<Vec3d> hit = camera->worldAt(middle);
+                     return hit && frame.worldToCanvas(*hit, x, y, height) &&
+                            std::abs(height - kGround) < 0.5;
+                 },
+                 20000),
+             "the terrain never reached the 3D view");
+    QTRY_VERIFY2(h.globe->mesh() && !h.globe->mesh()->onGround, "the mesh is not at its bed");
+    QTest::qWait(100);
+    // The ground under the cell center's pixel is well away from the cell: the terrain point is
+    // no pick.
+    const std::optional<QPointF> at = camera->view().pixelAt(target);
+    QVERIFY(at);
+    const QPoint pixel(int(std::lround(at->x())), int(std::lround(at->y())));
+    QVERIFY(h.globe->rect().contains(pixel));
+    {
+        const std::optional<Vec3d> ground = camera->worldAt(QPointF(pixel));
+        QVERIFY(ground);
+        double x = 0.0;
+        double y = 0.0;
+        double height = 0.0;
+        QVERIFY(frame.worldToCanvas(*ground, x, y, height));
+        QVERIFY2(std::hypot(x - center.x(), y - center.y()) > 5.0,
+                 "the ground under the pixel is at the cell");
+    }
+    SelectionManager *selection = h.window->selectionManager();
+    QVERIFY(selection);
+    const QString key = h.meshLayer->sourcePath();
+
+    // The cell under the pixel.
+    h.window->activatePick2DCellsTool();
+    auto *cells = qobject_cast<MapToolPick2DCells *>(h.globe->activeTool());
+    QVERIFY(cells);
+    selection->clear();
+    click(cells, pixel);
+    QVERIFY2(selection->selection() == QSet<SWMMObjectRef>{mesh::MeshObjectRef::cell(key, cell)},
+             qPrintable(QStringLiteral("the cell tool selected %1, not cell %2")
+                            .arg(describeSelection(selection->selection()))
+                            .arg(cell)));
+
+    // Its first vertex, at its own bed.
+    const mesh::MeshTriangle &triangle = h.meshLayer->mesh().triangles[cell];
+    const int vertex = triangle.v0;
+    const auto pixelOfVertex = [&](int v) -> std::optional<QPoint> {
+        const QPointF &scene = h.meshLayer->m_sceneNodes[v].pt;
+        Vec3d world;
+        if (!frame.canvasToWorld(scene.x(), -scene.y(), h.shown(h.meshLayer->mesh().vertices[v].z),
+                                 world))
+            return std::nullopt;
+        const std::optional<QPointF> p = camera->view().pixelAt(world);
+        if (!p)
+            return std::nullopt;
+        return QPoint(int(std::lround(p->x())), int(std::lround(p->y())));
+    };
+    const std::optional<QPoint> vertexPixel = pixelOfVertex(vertex);
+    QVERIFY(vertexPixel && h.globe->rect().contains(*vertexPixel));
+    h.window->activateMeshSelectVertexTool();
+    auto *vertices = qobject_cast<MapToolMeshSelectVertex *>(h.globe->activeTool());
+    QVERIFY(vertices);
+    selection->clear();
+    click(vertices, *vertexPixel);
+    QVERIFY2(selection->selection() ==
+                 QSet<SWMMObjectRef>{mesh::MeshObjectRef::vertex(key, vertex)},
+             qPrintable(QStringLiteral("the vertex tool selected %1, not vertex %2")
+                            .arg(describeSelection(selection->selection()))
+                            .arg(vertex)));
+
+    // Its first edge (mesh::edgeEndpoints slot 0), at its midpoint; an interior edge may come back
+    // as the neighbor's half, so the endpoints are compared.
+    int a = -1;
+    int b = -1;
+    mesh::edgeEndpoints(triangle, 0, a, b);
+    QVERIFY(a >= 0 && b >= 0);
+    const QPointF sceneA = h.meshLayer->m_sceneNodes[a].pt;
+    const QPointF sceneB = h.meshLayer->m_sceneNodes[b].pt;
+    const QPointF edgeMid(0.5 * (sceneA.x() + sceneB.x()), -0.5 * (sceneA.y() + sceneB.y()));
+    const double edgeBed =
+        0.5 * (h.meshLayer->mesh().vertices[a].z + h.meshLayer->mesh().vertices[b].z);
+    Vec3d edgeWorld;
+    QVERIFY(frame.canvasToWorld(edgeMid.x(), edgeMid.y(), h.shown(edgeBed), edgeWorld));
+    const std::optional<QPointF> edgeAt = camera->view().pixelAt(edgeWorld);
+    QVERIFY(edgeAt);
+    const QPoint edgePixel(int(std::lround(edgeAt->x())), int(std::lround(edgeAt->y())));
+    QVERIFY(h.globe->rect().contains(edgePixel));
+    h.window->activateMeshSelectEdgeTool();
+    auto *edges = qobject_cast<MapToolMeshSelectEdge *>(h.globe->activeTool());
+    QVERIFY(edges);
+    selection->clear();
+    click(edges, edgePixel);
+    QCOMPARE(selection->selection().size(), 1);
+    QString layerKey;
+    int pickedTri = -1;
+    int pickedLocal = -1;
+    QVERIFY(mesh::MeshObjectRef::parseEdge(*selection->selection().cbegin(), &layerKey, &pickedTri,
+                                           &pickedLocal));
+    QVERIFY(pickedTri >= 0 && pickedTri < h.meshLayer->mesh().triangles.size());
+    int pa = -1;
+    int pb = -1;
+    mesh::edgeEndpoints(h.meshLayer->mesh().triangles[pickedTri], pickedLocal, pa, pb);
+    QVERIFY2(std::minmax(pa, pb) == std::minmax(a, b),
+             qPrintable(QStringLiteral("the edge tool selected edge %1-%2 (cell %3 slot %4), not "
+                                       "%5-%6 of cell %7")
+                            .arg(pa)
+                            .arg(pb)
+                            .arg(pickedTri)
+                            .arg(pickedLocal)
+                            .arg(a)
+                            .arg(b)
+                            .arg(cell)));
 }
 
 void TestGlobeMeshView::aTiltedPickMeetsTheBed()

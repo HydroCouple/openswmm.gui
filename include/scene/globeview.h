@@ -37,6 +37,7 @@
 #include "scene/basemaptilesource.h"
 #include "scene/heightfield.h"
 #include "scene/meshbed.h"
+#include "scene/meshpick.h"
 #include "scene/terraindisplaymodel.h" // QPointer<TerrainDisplayModel> needs the complete type
 
 #include <QElapsedTimer>
@@ -432,6 +433,19 @@ private:
     /*! \brief P5.5: meters per elevation unit of \p mesh: 1 for a mesh declared SI or a metric
      *         FLOW_UNITS, else 0.3048 (the network's rule). */
     [[nodiscard]] double meshMetersPerUnit(const SWMM2DMeshLayer &mesh) const;
+    /*! \brief Owner 2026-12-10 (P6): a mesh cell under a pixel, with the layer it belongs to. */
+    struct MeshSurfacePick {
+        MeshPick pick;
+        OpenSWMMVisLayer *layer = nullptr;
+    };
+    /*!
+     * \brief Owner 2026-12-10 (P6): the cell whose drawn surface the ray through \p pixel meets,
+     *        from the layer m_meshSnapshot was built from (the shown 2D results layer, else the 2D
+     *        mesh layer alone) while that layer's cells still match the snapshot's; nothing without
+     *        a mesh, or where the ray misses it.
+     */
+    [[nodiscard]] std::optional<MeshSurfacePick> pickMeshUnderPixel(const QPointF &pixel,
+                                                                    const CameraView &view) const;
     /*! \brief P5.8: what the view sees of the mesh: extent() (scene y down) and the scale. */
     [[nodiscard]] MeshViewSampling meshSampling() const;
     /*! \brief The model's geometry or style changed: the network is rebuilt at the next turn. */

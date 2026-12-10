@@ -3075,6 +3075,43 @@ void SWMM2DMeshLayer::rebuildVertexAdjacency()
     buildVertexAdjacency(m_mesh, m_vertTriPtr, m_vertTriIdx);
 }
 
+namespace
+{
+
+/*! Owner 2026-12-10 (P1): \p f(index) for every entry of the grid cells \p rect touches, read
+ *  straight from the CSR arrays (MeshSpatialGrid::query's walk without its result vector or its
+ *  visited set): an entry spanning several cells is seen once per cell, which a nearest search
+ *  tolerates. Nothing while the grid is unbuilt, for a rectangle off its extent or not finite. */
+template <typename F>
+void forEachGridCandidate(const MeshSpatialGrid &grid, const QRectF &rect, F f)
+{
+    if (grid.isEmpty() || !std::isfinite(rect.left()) || !std::isfinite(rect.top()) ||
+        !std::isfinite(rect.width()) || !std::isfinite(rect.height()))
+        return;
+    if (rect.right() < grid.extent.left() || rect.left() > grid.extent.right() ||
+        rect.bottom() < grid.extent.top() || rect.top() > grid.extent.bottom())
+        return;
+    const auto column = [&](double x) {
+        return std::clamp(int(std::floor((x - grid.extent.left()) / grid.cellW)), 0, grid.cols - 1);
+    };
+    const auto row = [&](double y) {
+        return std::clamp(int(std::floor((y - grid.extent.top()) / grid.cellH)), 0, grid.rows - 1);
+    };
+    const int cx0 = column(rect.left());
+    const int cx1 = column(rect.right());
+    const int cy0 = row(rect.top());
+    const int cy1 = row(rect.bottom());
+    const int *data = grid.cellIndices.constData();
+    for (int cy = cy0; cy <= cy1; ++cy)
+        for (int cx = cx0; cx <= cx1; ++cx) {
+            const int k = cy * grid.cols + cx;
+            for (int p = grid.cellOffsets[k]; p < grid.cellOffsets[k + 1]; ++p)
+                f(data[p]);
+        }
+}
+
+} // namespace
+
 int SWMM2DMeshLayer::pickVertexAt(double sx, double sy, double tolPx, double pxPerSceneUnit) const
 {
     if (m_sceneNodes.isEmpty() || pxPerSceneUnit <= 0.0)
@@ -3083,15 +3120,38 @@ int SWMM2DMeshLayer::pickVertexAt(double sx, double sy, double tolPx, double pxP
     const double tolSq = tolScene * tolScene;
     int best = -1;
     double bestSq = tolSq;
-    for (int i = 0; i < m_sceneNodes.size(); ++i) {
+    // The nearest vertex within the tolerance; among equals the later index (the scan over every
+    // vertex kept the last one it met).
+    const auto consider = [&](int i) {
         const double dx = m_sceneNodes[i].pt.x() - sx;
         const double dy = m_sceneNodes[i].pt.y() - sy;
         const double d2 = dx * dx + dy * dy;
-        if (d2 <= bestSq) {
+        if (d2 < bestSq || (d2 == bestSq && i > best)) {
             bestSq = d2;
             best = i;
         }
+    };
+    // Owner 2026-12-10 (P1): through the paint grid where it is built (the vertices of the cells
+    // whose display triangles' boxes meet the tolerance square: a vertex within reach belongs to
+    // one), the whole list while it is not (a progressive load).
+    if (m_triGrid.isEmpty()) {
+        for (int i = 0; i < m_sceneNodes.size(); ++i)
+            consider(i);
+        return best;
     }
+    const QRectF reach(sx - tolScene, sy - tolScene, 2.0 * tolScene, 2.0 * tolScene);
+    forEachGridCandidate(m_triGrid, reach, [&](int t) {
+        const int cell = t >= 0 && t < m_sceneTris.size() ? m_sceneTris[t].cell : -1;
+        if (cell < 0 || cell >= m_mesh.triangles.size())
+            return;
+        const mesh::MeshTriangle &tri = m_mesh.triangles[cell];
+        const int nv = tri.vertexCount();
+        for (int k = 0; k < nv; ++k) {
+            const int v = tri.vertex(k);
+            if (v >= 0 && v < m_sceneNodes.size())
+                consider(v);
+        }
+    });
     return best;
 }
 
@@ -3103,43 +3163,191 @@ int SWMM2DMeshLayer::pickEdgeAt(double sx, double sy, double tolPx, double pxPer
     const double tolScene = tolPx / pxPerSceneUnit;
     const double tolSq = tolScene * tolScene;
 
-    const int nt = m_mesh.triangles.size();
     int best = -1;
     double bestSq = tolSq;
-    for (int t = 0; t < nt; ++t) {
-        const auto &tri = m_mesh.triangles[t];
-        if (!cellVerticesValid(tri, m_sceneNodes.size()))
-            continue;
+    // The nearest edge's slot within the tolerance; among equals the later slot (the scan over
+    // every cell's edges kept the last one it met).
+    const auto consider = [&](const QPointF &a, const QPointF &b, int flat) {
+        const double dx = b.x() - a.x();
+        const double dy = b.y() - a.y();
+        const double lenSq = dx * dx + dy * dy;
+        if (lenSq <= 0.0)
+            return;
+        double u = ((sx - a.x()) * dx + (sy - a.y()) * dy) / lenSq;
+        u = qBound(0.0, u, 1.0);
+        const double px = a.x() + u * dx;
+        const double py = a.y() + u * dy;
+        const double ex = sx - px, ey = sy - py;
+        const double d2 = ex * ex + ey * ey;
+        if (d2 < bestSq || (d2 == bestSq && flat > best)) {
+            bestSq = d2;
+            best = flat;
+        }
+    };
+    const auto wanted = [&](int flat) {
+        return !boundaryOnly || (flat < m_isBoundary.size() && m_isBoundary[flat]);
+    };
+    if (m_edgeGrid.isEmpty() || m_sceneEdgeSlot.size() != m_sceneEdges.size()) {
+        // Every cell's edges: a progressive load has no grid yet.
+        const int nt = m_mesh.triangles.size();
+        for (int t = 0; t < nt; ++t) {
+            const auto &tri = m_mesh.triangles[t];
+            if (!cellVerticesValid(tri, m_sceneNodes.size()))
+                continue;
 
-        // Edge local e = (v[(e+1)%nv], v[(e+2)%nv]) — engine convention.
-        const int nv = tri.vertexCount();
-        for (int e = 0; e < nv; ++e) {
-            const int flat = mesh::edgeSlot(t, e);
-            if (boundaryOnly && (flat >= m_isBoundary.size() || !m_isBoundary[flat]))
-                continue;
-            int va = -1, vb = -1;
-            mesh::edgeEndpoints(tri, e, va, vb);
-            const QPointF &a = m_sceneNodes[va].pt;
-            const QPointF &b = m_sceneNodes[vb].pt;
-            const double dx = b.x() - a.x();
-            const double dy = b.y() - a.y();
-            const double lenSq = dx * dx + dy * dy;
-            if (lenSq <= 0.0)
-                continue;
-            double u = ((sx - a.x()) * dx + (sy - a.y()) * dy) / lenSq;
-            u = qBound(0.0, u, 1.0);
-            const double px = a.x() + u * dx;
-            const double py = a.y() + u * dy;
-            const double ex = sx - px, ey = sy - py;
-            const double d2 = ex * ex + ey * ey;
-            if (d2 <= bestSq) {
-                bestSq = d2;
-                best = flat;
+            // Edge local e = (v[(e+1)%nv], v[(e+2)%nv]) — engine convention.
+            const int nv = tri.vertexCount();
+            for (int e = 0; e < nv; ++e) {
+                const int flat = mesh::edgeSlot(t, e);
+                if (!wanted(flat))
+                    continue;
+                int va = -1, vb = -1;
+                mesh::edgeEndpoints(tri, e, va, vb);
+                consider(m_sceneNodes[va].pt, m_sceneNodes[vb].pt, flat);
             }
+        }
+    } else {
+        // Owner 2026-12-10 (P1): the paint grid's edges whose boxes meet the tolerance square,
+        // each edge once under the slot of the first cell that pushed it (buildMeshHeavyGeom);
+        // the clicked cell's half of an interior edge comes from the swap below.
+        const QRectF reach(sx - tolScene, sy - tolScene, 2.0 * tolScene, 2.0 * tolScene);
+        forEachGridCandidate(m_edgeGrid, reach, [&](int i) {
+            if (i < 0 || i >= m_sceneEdges.size())
+                return;
+            const int flat = m_sceneEdgeSlot[i];
+            if (flat < 0 || !wanted(flat))
+                return;
+            const QLineF &line = m_sceneEdges[i].line;
+            consider(line.p1(), line.p2(), flat);
+        });
+    }
+    // Owner 2026-12-10 (P3): an interior edge has a half in each of its two cells, and the half
+    // in the clicked cell is the side a boundary condition or a flux plot means; the scan above
+    // keeps whichever came last. No swap without adjacency (a progressive load: findEdgeNeighbour
+    // gives none) or for a click outside every cell.
+    if (best >= 0) {
+        const int clicked = locateTriangleAt(sx, sy);
+        if (clicked >= 0 && clicked != mesh::slotCell(best)) {
+            const QPair<int, int> other =
+                findEdgeNeighbour(mesh::slotCell(best), mesh::slotLocal(best));
+            if (other.first == clicked)
+                best = mesh::edgeSlot(other.first, other.second);
         }
     }
     return best;
 }
+
+namespace
+{
+
+/*! Owner 2026-12-10 (P4): whether scene point (sx, sy) lies in \p tri: a bounding-box cull, then
+ *  barycentric coordinates with a tiny tolerance on the sides (locateSceneTriAt's test). */
+bool pointInSceneTri(const SWMM2DMeshLayer::SceneTri &tri, double sx, double sy)
+{
+    const double minX = std::min({tri.a.x(), tri.b.x(), tri.c.x()});
+    const double maxX = std::max({tri.a.x(), tri.b.x(), tri.c.x()});
+    if (sx < minX || sx > maxX)
+        return false;
+    const double minY = std::min({tri.a.y(), tri.b.y(), tri.c.y()});
+    const double maxY = std::max({tri.a.y(), tri.b.y(), tri.c.y()});
+    if (sy < minY || sy > maxY)
+        return false;
+
+    // Barycentric in (sx,sy):
+    const double v0x = tri.c.x() - tri.a.x(), v0y = tri.c.y() - tri.a.y();
+    const double v1x = tri.b.x() - tri.a.x(), v1y = tri.b.y() - tri.a.y();
+    const double v2x = sx - tri.a.x(), v2y = sy - tri.a.y();
+    const double d00 = v0x * v0x + v0y * v0y;
+    const double d01 = v0x * v1x + v0y * v1y;
+    const double d11 = v1x * v1x + v1y * v1y;
+    const double d20 = v2x * v0x + v2y * v0y;
+    const double d21 = v2x * v1x + v2y * v1y;
+    const double denom = d00 * d11 - d01 * d01;
+    if (denom == 0.0)
+        return false;
+    const double u = (d11 * d20 - d01 * d21) / denom;
+    const double v = (d00 * d21 - d01 * d20) / denom;
+    const double w = 1.0 - u - v;
+    // Tolerate tiny negative on the boundary.
+    return (u >= -1e-9 && v >= -1e-9 && w >= -1e-9);
+}
+
+/*! Whether segment ab meets \p rect: an end inside, or a crossing of one of its sides
+ *  (QLineF::BoundedIntersection; a segment along a side does not count). */
+bool segmentIntersectsRect(const QPointF &a, const QPointF &b, const QRectF &rect)
+{
+    if (rect.contains(a) || rect.contains(b))
+        return true;
+    const QLineF segment(a, b);
+    const QPointF corners[4] = {rect.topLeft(), rect.topRight(), rect.bottomRight(),
+                                rect.bottomLeft()};
+    for (int i = 0; i < 4; ++i) {
+        if (segment.intersects(QLineF(corners[i], corners[(i + 1) % 4])) ==
+            QLineF::BoundedIntersection)
+            return true;
+    }
+    return false;
+}
+
+/*! Whether \p tri and \p rect overlap: a side of the triangle meets the rectangle, or the
+ *  rectangle lies inside the triangle (then so does its first corner). */
+bool triIntersectsRect(const SWMM2DMeshLayer::SceneTri &tri, const QRectF &rect)
+{
+    return segmentIntersectsRect(tri.a, tri.b, rect) || segmentIntersectsRect(tri.b, tri.c, rect) ||
+           segmentIntersectsRect(tri.c, tri.a, rect) ||
+           pointInSceneTri(tri, rect.left(), rect.top());
+}
+
+/*! Whether \p tri and the closed polygon \p poly overlap: a corner of either inside the other, or
+ *  a side of the triangle crossing a side of the polygon. */
+bool triIntersectsPolygon(const SWMM2DMeshLayer::SceneTri &tri, const QPolygonF &poly)
+{
+    for (const QPointF &corner : {tri.a, tri.b, tri.c})
+        if (poly.containsPoint(corner, Qt::OddEvenFill))
+            return true;
+    const int n = poly.size();
+    for (int i = 0; i < n; ++i) {
+        const QPointF &p = poly[i];
+        if (pointInSceneTri(tri, p.x(), p.y()))
+            return true;
+        const QLineF side(p, poly[(i + 1) % n]);
+        for (const QLineF &edge :
+             {QLineF(tri.a, tri.b), QLineF(tri.b, tri.c), QLineF(tri.c, tri.a)})
+            if (side.intersects(edge) == QLineF::BoundedIntersection)
+                return true;
+    }
+    return false;
+}
+
+/*! The cells, ascending, with a display-fan triangle that passes \p test, among the triangles
+ *  whose bounding boxes meet \p bounds (the paint grid's candidates; every triangle while the
+ *  grid is unbuilt, as during a progressive load). */
+template <typename Test>
+QVector<int> cellsWhere(const QVector<SWMM2DMeshLayer::SceneTri> &tris, const MeshSpatialGrid &grid,
+                        int cellCount, const QRectF &bounds, Test test)
+{
+    std::vector<char> marked(std::size_t(std::max(cellCount, 0)), 0);
+    const auto consider = [&](int t) {
+        const int cell = tris[t].cell;
+        if (cell >= 0 && cell < cellCount && !marked[std::size_t(cell)] && test(tris[t]))
+            marked[std::size_t(cell)] = 1;
+    };
+    if (grid.isEmpty()) {
+        for (int t = 0; t < tris.size(); ++t)
+            consider(t);
+    } else {
+        for (int t : grid.query(bounds))
+            if (t >= 0 && t < tris.size())
+                consider(t);
+    }
+    QVector<int> hits;
+    for (int c = 0; c < cellCount; ++c)
+        if (marked[std::size_t(c)])
+            hits.push_back(c);
+    return hits;
+}
+
+} // namespace
 
 int SWMM2DMeshLayer::locateTriangleAt(double sx, double sy) const
 {
@@ -3151,35 +3359,7 @@ int SWMM2DMeshLayer::locateSceneTriAt(double sx, double sy) const
 {
     // Bbox cull + barycentric point-in-triangle test for one fan triangle
     // index (a quad is hit through either of its two sub-triangles).
-    auto hits = [&](int t) -> bool {
-        const SceneTri &tri = m_sceneTris[t];
-        const double minX = std::min({tri.a.x(), tri.b.x(), tri.c.x()});
-        const double maxX = std::max({tri.a.x(), tri.b.x(), tri.c.x()});
-        if (sx < minX || sx > maxX)
-            return false;
-        const double minY = std::min({tri.a.y(), tri.b.y(), tri.c.y()});
-        const double maxY = std::max({tri.a.y(), tri.b.y(), tri.c.y()});
-        if (sy < minY || sy > maxY)
-            return false;
-
-        // Barycentric in (sx,sy):
-        const double v0x = tri.c.x() - tri.a.x(), v0y = tri.c.y() - tri.a.y();
-        const double v1x = tri.b.x() - tri.a.x(), v1y = tri.b.y() - tri.a.y();
-        const double v2x = sx - tri.a.x(), v2y = sy - tri.a.y();
-        const double d00 = v0x * v0x + v0y * v0y;
-        const double d01 = v0x * v1x + v0y * v1y;
-        const double d11 = v1x * v1x + v1y * v1y;
-        const double d20 = v2x * v0x + v2y * v0y;
-        const double d21 = v2x * v1x + v2y * v1y;
-        const double denom = d00 * d11 - d01 * d01;
-        if (denom == 0.0)
-            return false;
-        const double u = (d11 * d20 - d01 * d21) / denom;
-        const double v = (d00 * d21 - d01 * d20) / denom;
-        const double w = 1.0 - u - v;
-        // Tolerate tiny negative on the boundary.
-        return (u >= -1e-9 && v >= -1e-9 && w >= -1e-9);
-    };
+    auto hits = [&](int t) -> bool { return pointInSceneTri(m_sceneTris[t], sx, sy); };
 
     // Fast path: the spatial grid (already built for paint culling) narrows the
     // search to the one cell containing the point — O(candidates) instead of a
@@ -3206,72 +3386,47 @@ int SWMM2DMeshLayer::pickCellAt(const QPointF &scenePt) const
     return locateTriangleAt(scenePt.x(), scenePt.y());
 }
 
-namespace
-{
-
-/*! Scene-space area centroid of the fan [first, last) of one cell — the
- *  triangle centroid for a single entry, the area-weighted centroid of the
- *  two sub-triangles for a quad.
- * @param[in] tris Stable finite scene-fan vector.
- * @param[in] first,last Nonempty valid half-open range for one cell.
- * @return One triangle centroid or absolute-area weighted fan centroid; zero total area falls back to first triangle centroid. Native scene units, no reprojection/allocation.
- */
-QPointF fanCentroid(const QVector<SWMM2DMeshLayer::SceneTri> &tris, int first, int last)
-{
-    double ax = 0.0, ay = 0.0, aSum = 0.0;
-    for (int i = first; i < last; ++i) {
-        const auto &t = tris[i];
-        const double ux = t.b.x() - t.a.x(), uy = t.b.y() - t.a.y();
-        const double vx = t.c.x() - t.a.x(), vy = t.c.y() - t.a.y();
-        const double area = 0.5 * std::abs(ux * vy - uy * vx);
-        const double cx = (t.a.x() + t.b.x() + t.c.x()) / 3.0;
-        const double cy = (t.a.y() + t.b.y() + t.c.y()) / 3.0;
-        if (last - first == 1)
-            return QPointF(cx, cy);
-        ax += area * cx;
-        ay += area * cy;
-        aSum += area;
-    }
-    if (aSum > 0.0)
-        return QPointF(ax / aSum, ay / aSum);
-    const auto &t = tris[first];
-    return QPointF((t.a.x() + t.b.x() + t.c.x()) / 3.0, (t.a.y() + t.b.y() + t.c.y()) / 3.0);
-}
-
-} // namespace
-
 QVector<int> SWMM2DMeshLayer::pickCellsInRect(const QRectF &sceneRect) const
 {
-    QVector<int> hits;
+    // Owner 2026-12-10 (P4): every cell a fan triangle of which overlaps the rectangle, through
+    // the paint grid's candidates when it is built (a progressive load has none yet).
     if (sceneRect.isNull() || m_sceneTris.isEmpty())
-        return hits;
-    hits.reserve(m_sceneTris.size() / 4);
-    const int nc = m_cellSceneStart.size() - 1;
-    for (int c = 0; c < nc; ++c) {
-        const int first = m_cellSceneStart[c], last = m_cellSceneStart[c + 1];
-        if (first >= last)
-            continue; // degenerate cell — no fan
-        if (sceneRect.contains(fanCentroid(m_sceneTris, first, last)))
-            hits.push_back(c);
-    }
-    return hits;
+        return {};
+    return cellsWhere(m_sceneTris, m_triGrid, m_mesh.triangles.size(), sceneRect,
+                      [&](const SceneTri &tri) { return triIntersectsRect(tri, sceneRect); });
 }
 
 QVector<int> SWMM2DMeshLayer::pickCellsInPolygon(const QPolygonF &scenePoly) const
 {
-    QVector<int> hits;
     if (scenePoly.size() < 3 || m_sceneTris.isEmpty())
-        return hits;
-    hits.reserve(m_sceneTris.size() / 4);
-    const int nc = m_cellSceneStart.size() - 1;
-    for (int c = 0; c < nc; ++c) {
-        const int first = m_cellSceneStart[c], last = m_cellSceneStart[c + 1];
-        if (first >= last)
+        return {};
+    return cellsWhere(m_sceneTris, m_triGrid, m_mesh.triangles.size(), scenePoly.boundingRect(),
+                      [&](const SceneTri &tri) { return triIntersectsPolygon(tri, scenePoly); });
+}
+
+QVector<int> SWMM2DMeshLayer::pickEdgesInRect(const QRectF &sceneRect, bool boundaryOnly) const
+{
+    // Owner 2026-12-10 (P4): every edge that meets the rectangle (its segment, not its midpoint),
+    // from the cells the rectangle overlaps; both halves of an interior edge, as before.
+    QVector<int> found;
+    if (sceneRect.isNull() || m_sceneNodes.isEmpty())
+        return found;
+    for (int c : pickCellsInRect(sceneRect)) {
+        const auto &tri = m_mesh.triangles[c];
+        if (!cellVerticesValid(tri, m_sceneNodes.size()))
             continue;
-        if (scenePoly.containsPoint(fanCentroid(m_sceneTris, first, last), Qt::OddEvenFill))
-            hits.push_back(c);
+        const int nv = tri.vertexCount();
+        for (int e = 0; e < nv; ++e) {
+            const int flat = mesh::edgeSlot(c, e);
+            if (boundaryOnly && (flat >= m_isBoundary.size() || !m_isBoundary[flat]))
+                continue;
+            int va = -1, vb = -1;
+            mesh::edgeEndpoints(tri, e, va, vb);
+            if (segmentIntersectsRect(m_sceneNodes[va].pt, m_sceneNodes[vb].pt, sceneRect))
+                found.push_back(flat);
+        }
     }
-    return hits;
+    return found;
 }
 
 QVector<double> SWMM2DMeshLayer::elevationSamples(int maxSamples) const

@@ -5,7 +5,9 @@
  *            under the pixel, which the mesh is cut into, or the surface at the mesh's mean height),
  *            the cell under it from the layer's spatial grid (SWMM2DResultsLayer::pickCellAt), that
  *            cell's bed height, re-intersect, until the cell repeats. Three steps are typical. On
- *            the GUI thread, against the live layer: the snapshot holds no bed by cell.
+ *            the GUI thread, against the live layer: the snapshot holds no bed by cell. Owner
+ *            2026-12-10 (P6): the same for a 2D mesh layer alone, and GlobeView::toMapCoords
+ *            hands the mesh tools the surface point found this way.
  * @author    Caleb Buahin <caleb.buahin@gmail.com>
  * @date      2026
  * @copyright Copyright (c) 2026 Caleb Buahin. All rights reserved.
@@ -21,6 +23,7 @@
 
 #include <optional>
 
+class SWMM2DMeshLayer;
 class SWMM2DResultsLayer;
 
 namespace openswmmvis::scene
@@ -53,6 +56,17 @@ struct MeshPick {
                                                    const CameraView &view, const QPointF &pixel,
                                                    const GeoFrame &frame,
                                                    const HeightField *heights, double startHeight);
+
+/*!
+ * \brief Owner 2026-12-10 (P6): the cell of the 2D mesh layer \p layer (drawn alone, without
+ *        results) whose bed the ray through \p pixel meets. GUI thread.
+ * \param metersPerUnit Meters per mesh length unit (GlobeView::meshMetersPerUnit), the bed's.
+ */
+[[nodiscard]] std::optional<MeshPick> pickMeshCell(const SWMM2DMeshLayer &layer,
+                                                   const CameraView &view, const QPointF &pixel,
+                                                   const GeoFrame &frame,
+                                                   const HeightField *heights, double startHeight,
+                                                   double metersPerUnit);
 
 } // namespace openswmmvis::scene
 
