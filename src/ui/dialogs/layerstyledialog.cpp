@@ -843,9 +843,9 @@ void LayerStyleDialog::buildSymbologyTab()
                         1);
     } else if (auto *trace =
                    qobject_cast<openswmmvis::particles::ParticleTraceLayer *>(m_layer.data())) {
-        // Particle Tracer — the trace's rows (Particles, Release geometry) beside the selected
-        // row's tabs, as the 2D mesh rows: color by an attribute (graduated or categorized),
-        // marker and line styling, size by a value, the particles' 3D placement.
+        // Particle Tracer — the trace's rows (Particles, Release geometry, Concentration) beside
+        // the selected row's tabs, as the 2D mesh rows: color by an attribute (graduated or
+        // categorized), marker and line styling, size by a value, the particles' 3D placement.
         root->addWidget(new ParticleTraceStylePanel(trace, page), 1);
     } else {
         // Single-renderer layers (2D mesh).

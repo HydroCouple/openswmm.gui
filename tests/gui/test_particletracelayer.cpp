@@ -1090,6 +1090,19 @@ private slots:
             while (expected[size_t(empty)] != 0)
                 --empty;
             QCOMPARE(pixel(empty), QColor(Qt::white));
+            // At half the row's opacity, half the ink.
+            row->setOpacity(.5);
+            const QString faded = QDir(outputDir()).filePath("concentration_cells_half.png");
+            QVERIFY(paintedPixels(layer, faded) > 0);
+            const QColor half =
+                QImage(faded).pixelColor(2 * (maxCell % 200) + 1, 7 - 2 * (maxCell / 200));
+            const auto halfNear = [&](int ink, int got) {
+                return std::abs(ink * a / 2 + 255 * (1 - a / 2) - got) <= 2;
+            };
+            QVERIFY2(halfNear(look.red(), half.red()) && halfNear(look.green(), half.green()) &&
+                         halfNear(look.blue(), half.blue()),
+                     qPrintable(look.name(QColor::HexArgb) + " at half: " + half.name()));
+            row->setOpacity(1);
             style->setHideZero(false);
             looks = layer->concentrationLooks();
             QCOMPARE(looks[empty], style->scheme().colorForClassified(0, edges));
