@@ -21,6 +21,24 @@ and `6.0.0-alpha.4` covers everything from that bump onward. No
 - The mesh groundwater ET choice (`GW_ET`) is described as what it now is in the engine (2026-11-29): whether soil ET is taken at the top of the unsaturated column. Capillary rise is part of the recharge law under every choice, so the `CAPILLARY_RISE` item reads "accepted; the same as None" in the simulation options, the mesh groundwater dialog and the groundwater assignment dialog.
 ### Added
 
+- **Pipe fullness in the 3D view.** The results layer's symbology gains a *Pipe fullness (3D)*
+  row: wherever the network stands at its inverts, each conduit's tube shows how full it is at
+  the displayed time step (the water level by the Profile Plot's rules, seen through the pipe
+  wall), and a dashed hydraulic grade line runs above the crown where the head is over it. The
+  row sets the water color, the wall opacity and a fill style: solid, or one of Qt's thirteen
+  hatch patterns drawn in a hatch color over the water. The grade line has its own stroke: a
+  line style (Qt's dash patterns, drawn as the 2D map draws them, or a custom pattern), color,
+  width, dash scale and caps.
+- **Subcatchment extrusion in the 3D view.** The model layer's Subcatchments symbology gains an
+  *Extrusion (3D)* group that raises each subcatchment to a height encoding a value: one of its
+  attributes, or the shown results layer's subcatchment variable at the current time step,
+  scaled linearly, by square root or logarithmically between a minimum and a maximum height,
+  over the data's range or a fixed value range.
+- **Custom dash patterns and line caps for results links.** Under the Graduated and Categorized
+  renderers, a results layer's link rows (Conduits and the others) gain *Caps* (flat, square or
+  round; round by default, as links have always been drawn) and a *Custom* line style whose
+  *Dash pattern* lists dash and gap lengths in line widths, such as `4 2 1 2` (one to four
+  pairs; a list that cannot be drawn is refused). The 2D map and the 3D view draw them alike.
 - **A checkbox for the engine's `FV_LTS_CROWN_TIER` option.** Simulation Options → Routing &
   Hydraulics → Finite Volume → *Finite volume stepping* gains *Keep newly surcharged pipe cells
   on the finest tier*, checked by default (the engine's YES). It is enabled only under FV routing
