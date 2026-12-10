@@ -235,7 +235,7 @@ GlobeView::GlobeView(MapCanvas *canvas) : QWidget(canvas), m_canvas(canvas)
     m_drapeTimer->setInterval(kDrapeSettleMs);
     connect(m_drapeTimer, &QTimer::timeout, this, &GlobeView::invalidateMesh);
     m_waterTimer = new QTimer(this);
-    m_waterTimer->setInterval(33); // P5.7d: the ripples at 30 Hz
+    m_waterTimer->setInterval(16); // P5.7d: the ripples at 60 Hz (F7)
     connect(m_waterTimer, &QTimer::timeout, this, &GlobeView::advanceWaterClock);
 
     connect(m_camera, &SceneCameraModel::changed, this, &GlobeView::onCameraChanged);
