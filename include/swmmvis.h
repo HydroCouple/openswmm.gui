@@ -153,6 +153,10 @@ namespace openswmmvis::particles
 class ParticleTraceDock;
 class ParticleTracePanel;
 }
+namespace openswmmvis::trace
+{
+class TraceController;
+}
 namespace openswmmvis::ui
 {
 class FeatureLayerPanel;
@@ -179,6 +183,7 @@ class SWMMVis : public QMainWindow
     friend class TestExtensionResultsReader; ///< R3 native acceptance of results cursors.
     friend class TestExtensionRunParticipants; ///< R4 native acceptance of run participants.
     friend class TestExtensionModelFiles;      ///< Native acceptance of opening model files.
+    friend class TestTraceJourney; ///< Flow balance / travel time progress in the status bar.
 
 public:
     /**
@@ -1297,6 +1302,9 @@ private slots:
     /** Wire a new Particle Tracer panel's controller to the status-bar progress bar and the
      *  message log, once per project. */
     void watchParticleTracePanel(openswmmvis::particles::ParticleTracePanel *panel);
+    /** Wire a new project's flow balance / travel time controller to the status-bar progress bar,
+     *  its Cancel analysis button and the message log. */
+    void watchTraceController(SWMMVisProjectWindow *window);
 
     /**
      * @brief Run the active model's User Flags manager and mark project dirty when it reports
@@ -2245,6 +2253,10 @@ private:
     };
     QHash<QUuid, ExtensionProgressState>
         mExtensionProgress; ///< Independent UUIDs prevent one plugin from clearing another.
+    /*! Running flow balance / travel time analyses, keyed by their mExtensionProgress entry. */
+    QHash<QUuid, QPointer<openswmmvis::trace::TraceController>> mRunningTraceAnalyses;
+    /*! Cancels every running trace analysis; shown only while one runs. */
+    QToolButton *mCancelAnalysisButton = nullptr;
 
     /*! In-flight project opens keyed by open id. The bar shows the MINIMUM
      *  percent across them, matching the min-across-jobs rule the simulation

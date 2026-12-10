@@ -2834,6 +2834,26 @@ void SWMMVis::initializeStatusBar()
     mProgressBar->setMaximumWidth(100);
     mProgressBar->setVisible(false);
     ui->statusBar->addPermanentWidget(mProgressBar);
+    // Cancels the running flow balance / travel time analyses (watchTraceController); shown
+    // only while one runs, beside the bar that reports it.
+    mCancelAnalysisButton = new QToolButton(ui->statusBar);
+    mCancelAnalysisButton->setObjectName(QStringLiteral("statusBarCancelAnalysis"));
+    mCancelAnalysisButton->setText(tr("Cancel analysis"));
+    mCancelAnalysisButton->setToolTip(tr("Cancel the running flow balance / travel time analysis"));
+    mCancelAnalysisButton->setAutoRaise(true);
+    mCancelAnalysisButton->setVisible(false);
+    connect(mCancelAnalysisButton, &QToolButton::clicked, this, [this] {
+        for (auto it = mRunningTraceAnalyses.cbegin(); it != mRunningTraceAnalyses.cend(); ++it) {
+            if (it.value())
+                it.value()->cancel();
+            if (const auto entry = mExtensionProgress.find(it.key());
+                entry != mExtensionProgress.end())
+                entry->stage = tr("Cancelling");
+        }
+        mCancelAnalysisButton->setEnabled(false);
+        applyProgressBarState();
+    });
+    ui->statusBar->addPermanentWidget(mCancelAnalysisButton);
     // Shown with the bar only (applyProgressBarState), so an idle bar leaves one rule, not two.
     QFrame *progressSep = addSep();
     progressSep->setObjectName(QStringLiteral("statusBarProgressSeparator"));
@@ -6811,6 +6831,7 @@ SWMMVisProjectWindow *SWMMVis::createProjectWindow(const QString &filePath, cons
     connect(window, &SWMMVisProjectWindow::modelLoaded, this, []() {
         openswmmvis::ExtensionManager::instance()->refreshModels();
     });
+    watchTraceController(window);
 
     // Keep the tab tooltips (full paths) in step. windowTitleChanged is the
     // right hook: the title is recomputed from the model path, so it fires on
@@ -10666,6 +10687,71 @@ void SWMMVis::watchParticleTracePanel(openswmmvis::particles::ParticleTracePanel
         applyProgressBarState();
     });
     connect(controller, &ParticleTraceController::message, this, &SWMMVis::onLogMessage);
+}
+
+void SWMMVis::watchTraceController(SWMMVisProjectWindow *window)
+{
+    using openswmmvis::trace::TraceController;
+    // Flow balance and travel time run off the GUI thread and report like the particle tracer:
+    // one status-bar progress entry, the Cancel analysis button and message log rows.
+    auto *controller = TraceController::forProject(window);
+    const QUuid progressId = QUuid::createUuid();
+    const QString title = tr("Flow balance / travel time");
+    struct Job {
+        int results = 0;
+        bool failed = false;
+    };
+    const auto job = std::make_shared<Job>();
+    const auto stop = [this, progressId] {
+        mExtensionProgress.remove(progressId);
+        mRunningTraceAnalyses.remove(progressId);
+        mCancelAnalysisButton->setVisible(!mRunningTraceAnalyses.isEmpty());
+        applyProgressBarState();
+    };
+    connect(controller, &TraceController::busyChanged, this,
+            [this, controller, progressId, title, job, stop](bool busy) {
+                if (!busy) {
+                    stop();
+                    return;
+                }
+                *job = {};
+                mExtensionProgress.insert(progressId, {title, -1., tr("Starting")});
+                mRunningTraceAnalyses.insert(progressId, controller);
+                mCancelAnalysisButton->setEnabled(true);
+                mCancelAnalysisButton->setVisible(true);
+                applyProgressBarState();
+                onLogMessage(tr("%1 analysis started.").arg(title),
+                             OpenSWMMVisLogMessage::Information);
+            });
+    connect(controller, &TraceController::progress, this,
+            [this, progressId](int percent, const QString &stage) {
+                const auto it = mExtensionProgress.find(progressId);
+                if (it == mExtensionProgress.end())
+                    return;
+                it->fraction = percent / 100.;
+                if (it->stage != tr("Cancelling"))
+                    it->stage = stage;
+                applyProgressBarState();
+            });
+    connect(controller, &TraceController::resultReady, this, [job] { ++job->results; });
+    connect(controller, &TraceController::failed, this, [this, title, job](const QString &message) {
+        job->failed = true;
+        onLogMessage(tr("%1 analysis failed: %2").arg(title, message),
+                     OpenSWMMVisLogMessage::Error);
+    });
+    connect(controller, &TraceController::finished, this,
+            [this, title, job](const QString &, bool cancelled) {
+                if (cancelled)
+                    onLogMessage(tr("%1 analysis cancelled.").arg(title),
+                                 OpenSWMMVisLogMessage::Information);
+                else if (!job->failed)
+                    onLogMessage(
+                        tr("%1 analysis finished: %n estimate(s) ready.", nullptr, job->results)
+                            .arg(title),
+                        OpenSWMMVisLogMessage::Information);
+            });
+    // A project closed mid-run takes its controller with it before the run reports back.
+    connect(window, &SWMMVisProjectWindow::aboutToClose, this, stop);
 }
 
 void SWMMVis::onUserFlags()
