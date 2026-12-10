@@ -9,7 +9,9 @@
 // the nearest edge's own color and width come from the edge textures (2D's slope emphasis, the
 // mesh layer's attribute colors and widths); alpha 0 there draws no edge. Phase D: with fields
 // over the cells (mesh_field.frag), the cells draw alone first (mesh.exposure.y 1) and the edges
-// and the selection again over the fields (2), so they stay on top as in 2D.
+// and the selection again over the fields (2), so they stay on top as in 2D. Owner 2026-12-10: a
+// 2D mesh layer's selected edges (the edge flags texture; mesh.exposure.z their stroke's half
+// width, 0 for none) wear 2D's cyan highlight stroke (MeshPass::kSelectedEdge).
 
 layout(location = 0) in vec3 eyePosition;
 layout(location = 1) in vec3 barycentric;
@@ -37,6 +39,7 @@ layout(binding = 1) uniform sampler2D cellColors;
 layout(binding = 2) uniform sampler2D cellFlags;
 layout(binding = 3) uniform sampler2D edgeColors; // C6b: one straight RGBA per edge
 layout(binding = 4) uniform sampler2D edgeWidths; // C6b: one width (logical px) per edge
+layout(binding = 5) uniform sampler2D edgeFlags;  // Owner 2026-12-10: 1 where the edge is selected
 
 // Straight-alpha compositing of top over under.
 vec4 over(vec4 top, vec4 under)
@@ -54,7 +57,8 @@ void main()
     bool selected = draw != 1 && texelFetch(cellFlags, texel, 0).r * 255.0 >= 0.5;
     // Owner 2026-12-08: edges draw over cells that show no color, as in 2D.
     bool edges = draw != 1 && mesh.edgeColor.a > 0.0 && mesh.edge.x > 0.0;
-    if (color.a <= 0.0 && !selected && !edges)
+    bool edgeSelection = draw != 1 && mesh.exposure.z > 0.0; // Owner 2026-12-10
+    if (color.a <= 0.0 && !selected && !edges && !edgeSelection)
         discard;
 
     // Device pixels from each edge; a quad's diagonal is no edge.
@@ -102,6 +106,29 @@ void main()
         color = over(mesh.selectionFill, color);
         float outline = 1.0 - smoothstep(mesh.edge.y - 0.5, mesh.edge.y + 0.5, nearest);
         color = over(vec4(mesh.selectionEdge.rgb, mesh.selectionEdge.a * outline), color);
+    }
+    if (edgeSelection) {
+        // The nearest selected edge of the triangle's (a diagonal is none), in 2D's cyan stroke
+        // (SWMM2DMeshQSGRenderer's kSelEdgeColor, MeshPass::kSelectedEdge), not faded.
+        float selectedDistance = 1e9;
+        if (edgeIds.x != 0xffffffffu &&
+            texelFetch(edgeFlags, ivec2(int(edgeIds.x % 2048u), int(edgeIds.x / 2048u)), 0).r *
+                    255.0 >=
+                0.5)
+            selectedDistance = min(selectedDistance, distance.x);
+        if (edgeIds.y != 0xffffffffu &&
+            texelFetch(edgeFlags, ivec2(int(edgeIds.y % 2048u), int(edgeIds.y / 2048u)), 0).r *
+                    255.0 >=
+                0.5)
+            selectedDistance = min(selectedDistance, distance.y);
+        if (edgeIds.z != 0xffffffffu &&
+            texelFetch(edgeFlags, ivec2(int(edgeIds.z % 2048u), int(edgeIds.z / 2048u)), 0).r *
+                    255.0 >=
+                0.5)
+            selectedDistance = min(selectedDistance, distance.z);
+        float stroke =
+            1.0 - smoothstep(mesh.exposure.z - 0.5, mesh.exposure.z + 0.5, selectedDistance);
+        color = over(vec4(0.0, 0.784, 1.0, 0.922 * stroke), color);
     }
     if (color.a <= 0.0)
         discard;

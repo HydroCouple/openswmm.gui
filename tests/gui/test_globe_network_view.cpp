@@ -646,7 +646,7 @@ private slots:
     void theSurfaceComboForcesTheKind();
     void theMeshBedIsTheSurfaceWithoutATerrain();
     void aMeshBelowTheInvertsSetsTheDatum();
-    void aMeshOnTheGroundIsPaintedIntoTheImagery();
+    void aMeshOnTheGroundIsDrawnAsGeometry();
     void aClickOnThePipeSelectsThePipe();
     void identifyNamesThePipeUnderThePixel();
     void lightingFollowsThePreferences();
@@ -1976,18 +1976,23 @@ void TestGlobeNetworkView::aMeshBelowTheInvertsSetsTheDatum()
     QTRY_VERIFY(field.groundAt(lon, lat));
 }
 
-void TestGlobeNetworkView::aMeshOnTheGroundIsPaintedIntoTheImagery()
+void TestGlobeNetworkView::aMeshOnTheGroundIsDrawnAsGeometry()
 {
-    // Mesh drape (owner 2026-12-09): on the ground (Draped, or Automatic on a terrain) the mesh's
-    // cells are painted into the imagery and its vertex markers stay 3D (owner 17:30Z: painted
-    // they were specks); At bed elevations, and Automatic without a terrain, draw the mesh in 3D
-    // at its bed.
+    // Owner 2026-12-10 (the painted drape was blurred): wherever the mesh is placed, its cells
+    // are drawn in 3D and nothing of it is painted into the imagery. On the ground (Draped, or
+    // Automatic on a terrain) its vertices stand on the displayed terrain without a skirt, and
+    // the terrain keeps its half mask under the footprint; At bed elevations, and Automatic
+    // without a terrain, draw it at its bed with the skirt, the terrain cut out under cells that
+    // color every cell. The vertex markers stay 3D throughout.
     Harness h;
     QVERIFY(h.open());
     TerrainDisplayModel *display = h.window->terrainDisplay();
     QVERIFY(addQuadMesh(h, kFreeX, kFreeY, 3.0));
     QTRY_VERIFY(h.globe->mesh() && h.globe->meshColors() && !h.globe->meshColors()->colors.empty());
-    QVERIFY2(!h.globe->meshDraped(), "Automatic without a terrain paints the mesh");
+    QVERIFY2(!h.globe->heightField().meshOnGround(),
+             "Automatic without a terrain is on the ground");
+    QVERIFY2(!h.globe->mesh()->onGround,
+             "Automatic without a terrain puts the snapshot on the ground");
     const quint32 packed = h.globe->meshColors()->colors.front();
     QVERIFY2((packed >> 24) != 0u, "the mesh layer colors no cell");
     const QColor cell(int(packed & 0xffu), int((packed >> 8) & 0xffu), int((packed >> 16) & 0xffu));
@@ -2015,15 +2020,8 @@ void TestGlobeNetworkView::aMeshOnTheGroundIsPaintedIntoTheImagery()
         }
         return false;
     };
-    QVERIFY2(!paintsTheCell(), "the imagery paints the 3D mesh's cell");
-    // Near the quad, so that 2D's on-screen gate shows its vertex markers.
-    Vec3d quad;
-    QVERIFY(frame.canvasToWorld(kFreeX, kFreeY, 3.0, quad));
-    h.globe->camera()->lookAt(quad, 120.0, 0.0, 30.0);
-    QTRY_VERIFY2(h.globe->meshVertices() && h.globe->meshVertices()->count > 0,
-                 "no vertex markers near the quad at its bed");
-    // The terrain's mask under the footprint: full under 3D cells that color every cell, never
-    // under the painted mesh (it would cut the paint out with the terrain).
+    // The terrain's mask under the footprint: full under cells that color every cell at the bed,
+    // half on the ground (the cells stand on the terrain, which goes back under them).
     const auto maskOpacity = [&] {
         const QList<BasemapTileSource::Layer> layers = h.globe->imagery()->layers();
         for (const BasemapTileSource::Layer &layer : layers)
@@ -2033,25 +2031,43 @@ void TestGlobeNetworkView::aMeshOnTheGroundIsPaintedIntoTheImagery()
     };
     const double cutOut = h.globe->meshColors()->coversTerrain ? 1.0 : 0.5;
     QTRY_COMPARE(maskOpacity(), cutOut);
+    QVERIFY2(!paintsTheCell(), "the imagery paints the 3D mesh's cell");
+    QVERIFY2(h.globe->sceneItem()->mesh() == h.globe->mesh(), "the cells are not drawn in 3D");
+    QVERIFY2(!h.globe->mesh()->skirt.empty(), "no skirt at the bed");
+    // Near the quad, so that 2D's on-screen gate shows its vertex markers.
+    Vec3d quad;
+    QVERIFY(frame.canvasToWorld(kFreeX, kFreeY, 3.0, quad));
+    h.globe->camera()->lookAt(quad, 120.0, 0.0, 30.0);
+    QTRY_VERIFY2(h.globe->meshVertices() && h.globe->meshVertices()->count > 0,
+                 "no vertex markers near the quad at its bed");
 
     display->setMeshPlacement(MeshPlacement::Draped);
-    QTRY_VERIFY2(h.globe->meshDraped(), "Draped does not paint the mesh");
-    QTRY_VERIFY2(paintsTheCell(), "the imagery does not paint the cell");
-    QTRY_VERIFY2(h.globe->meshVertices() && h.globe->meshVertices()->count > 0,
-                 "the vertex markers are gone while the mesh is painted");
-    QVERIFY2(!h.globe->sceneItem()->mesh(), "the cells are drawn in 3D as well");
+    QTRY_VERIFY2(h.globe->heightField().meshOnGround(),
+                 "Draped does not put the mesh on the ground");
+    QTRY_VERIFY2(h.globe->mesh() && h.globe->mesh()->onGround,
+                 "Draped does not put the snapshot on the ground");
     QTRY_COMPARE(maskOpacity(), 0.5);
+    QVERIFY2(!paintsTheCell(), "the imagery paints the cell on the ground");
+    QVERIFY2(h.globe->sceneItem()->mesh() == h.globe->mesh(),
+             "the cells are not drawn in 3D on the ground");
+    QVERIFY2(h.globe->mesh()->skirt.empty(), "a skirt on the ground");
+    QTRY_VERIFY2(h.globe->meshVertices() && h.globe->meshVertices()->count > 0,
+                 "the vertex markers are gone on the ground");
 
     display->setMeshPlacement(MeshPlacement::AtBed);
-    QTRY_VERIFY2(!h.globe->meshDraped(), "At bed elevations still paints the mesh");
-    QTRY_VERIFY2(!paintsTheCell(), "the imagery still paints the cell");
-    QVERIFY2(h.globe->sceneItem()->mesh(), "At bed elevations draws no 3D cell");
+    QTRY_VERIFY2(!h.globe->heightField().meshOnGround(),
+                 "At bed elevations keeps the mesh on the ground");
+    QTRY_VERIFY2(h.globe->mesh() && !h.globe->mesh()->onGround,
+                 "At bed elevations keeps the snapshot on the ground");
     QTRY_COMPARE(maskOpacity(), cutOut);
+    QVERIFY2(!paintsTheCell(), "the imagery paints the cell at the bed");
+    QVERIFY2(h.globe->sceneItem()->mesh() == h.globe->mesh(), "At bed elevations draws no 3D cell");
+    QVERIFY2(!h.globe->mesh()->skirt.empty(), "no skirt at the bed");
 
     // A terrain arrives whose minimum is the datum already (the bed's 3 m): only the surface's
-    // kind changes, and Automatic must paint the mesh on it.
+    // kind changes, and Automatic must put the mesh on it.
     display->setMeshPlacement(MeshPlacement::Automatic);
-    QTRY_VERIFY(!h.globe->meshDraped());
+    QTRY_VERIFY(!h.globe->heightField().meshOnGround());
     const double datum = h.globe->heightField().baseHeight();
     QCOMPARE(datum, 3.0);
     const QString dem = writeGround(QStringLiteral("ground_at_datum_3857.tif"),
@@ -2063,8 +2079,15 @@ void TestGlobeNetworkView::aMeshOnTheGroundIsPaintedIntoTheImagery()
     QTRY_VERIFY2(h.globe->heightField().kind() == HeightField::SurfaceKind::Terrain,
                  "the DEM never became the surface");
     QCOMPARE(h.globe->heightField().baseHeight(), datum);
-    QTRY_VERIFY2(h.globe->meshDraped(), "Automatic on a terrain does not paint the mesh");
-    QTRY_VERIFY2(paintsTheCell(), "the imagery does not paint the cell on the terrain");
+    QTRY_VERIFY2(h.globe->heightField().meshOnGround(),
+                 "Automatic on a terrain is not on the ground");
+    QTRY_VERIFY2(h.globe->mesh() && h.globe->mesh()->onGround,
+                 "Automatic on a terrain does not put the snapshot on it");
+    QTRY_COMPARE(maskOpacity(), 0.5);
+    QVERIFY2(!paintsTheCell(), "the imagery paints the cell on the terrain");
+    QVERIFY2(h.globe->sceneItem()->mesh() == h.globe->mesh(),
+             "the cells are not drawn in 3D on the terrain");
+    QVERIFY2(h.globe->mesh()->skirt.empty(), "a skirt on the terrain");
 }
 
 void TestGlobeNetworkView::aClickOnThePipeSelectsThePipe()

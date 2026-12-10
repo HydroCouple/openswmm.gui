@@ -158,6 +158,23 @@ struct MeshSnapshot {
     /*! \brief The mean of the placed vertices' heights as shown (exaggerated): the first guess of
      *         a pick's bed height where no terrain is under the pixel (P5.4, R8). */
     double meanHeight = 0.0;
+    /*! \brief Owner 2026-12-10: the mesh lies on the ground (HeightField::meshOnGround in the
+     *         globe frame): its vertices stand on the displayed terrain, and it has no skirt. */
+    bool onGround = false;
+    /*!
+     * \brief Owner 2026-12-10 (selected vertices and edges in 3D): every vertex of the topology
+     *        where the cells stand (vertexPlaced: it could be placed; an unplaced one keeps
+     *        zeros), where the mesh layer's highlighted vertices are marked.
+     */
+    std::vector<Vec3d> vertexWorld;
+    std::vector<char> vertexPlaced;
+    /*!
+     * \brief Owner 2026-12-10: per cell, its polygon edges' indices in the wireframe order
+     *        (edgeSlopes', MeshSelectionSnapshot::edgeFlags'), slot e the edge
+     *        mesh::edgeEndpoints names (the mesh layer's highlightedEdges slots: mesh::slotCell,
+     *        mesh::slotLocal); kNoMeshEdge for a triangle's fourth slot and an edge not filed.
+     */
+    std::vector<std::array<quint32, 4>> cellEdges;
 
     /*! \brief Number of cell vertices over every chunk (three per triangle); not the skirt's. */
     [[nodiscard]] std::size_t vertexCount() const;
@@ -204,13 +221,32 @@ struct MeshColorsSnapshot {
 };
 
 /*!
+ * \struct MeshMarkerChunk
+ * \brief Vertex markers that share one anchor (P5.8a); NetworkMarker's layout and conventions.
+ */
+struct MeshMarkerChunk {
+    Vec3d anchor;                       ///< World position the offsets are relative to.
+    std::vector<NetworkMarker> markers; ///< Only fill, outline, size, outlineWidth, shape read.
+};
+
+/*!
  * \struct MeshSelectionSnapshot
  * \brief Which cells are highlighted (P5.2, R8): the layer's highlightedCells as one flag per cell.
+ *        Owner 2026-12-10: and a 2D mesh layer's highlighted edges and vertices (the edge, vertex
+ *        and boundary condition tools' picks), as 2D highlights them.
  */
 struct MeshSelectionSnapshot {
     std::vector<quint8> flags; ///< One per cell; bit 0: selected.
     int cellCount = 0;
     int selectedCount = 0;
+    /// One per edge of the MeshSnapshot the selection was built with (its cellEdges); bit 0:
+    /// selected. Empty when built without the geometry.
+    std::vector<quint8> edgeFlags;
+    int selectedEdges = 0;
+    /// The highlighted vertices as markers at the geometry's vertex positions, in 2D's highlight
+    /// look (a cyan diamond); drawn with the vertex rows' (mergeMeshVertices).
+    std::vector<MeshMarkerChunk> vertexMarkers;
+    int selectedVertices = 0;
     quint64 revision = 0; ///< New for every build.
 };
 
@@ -362,13 +398,32 @@ buildMeshColors(const SWMM2DResultsLayer &layer, const SWMM2DMeshLayer *terrain 
 [[nodiscard]] std::shared_ptr<const MeshColorsSnapshot>
 buildMeshColors(const SWMM2DMeshLayer &layer, const MeshSnapshot *geometry = nullptr);
 
-/*! \brief The layer's highlighted cells as flags. GUI thread. Null when the layer has no cells. */
-[[nodiscard]] std::shared_ptr<const MeshSelectionSnapshot>
-buildMeshSelection(const SWMM2DResultsLayer &layer);
+/*!
+ * \brief Owner 2026-12-10 (selection lag): whether two colors snapshots color the mesh alike
+ *        (every field but revision; null equals null only), so a rebuild that changes nothing (a
+ *        highlight change asks for a repaint too) keeps the current one and its buffers.
+ */
+[[nodiscard]] bool sameMeshColors(const MeshColorsSnapshot *a, const MeshColorsSnapshot *b);
 
-/*! \brief P5.5: a 2D mesh layer's highlighted triangles (cells) as flags. Null without cells. */
+/*!
+ * \brief The layer's highlighted cells as flags. GUI thread. Null when the layer has no cells.
+ *        Owner 2026-12-10: with \p meshRows (the shown 2D mesh layer the results are drawn over,
+ *        its cells and vertices numbered as the results' are) and \p geometry (the layer's
+ *        snapshot), its highlighted edges and vertices too, as the mesh layer's overload maps them.
+ */
 [[nodiscard]] std::shared_ptr<const MeshSelectionSnapshot>
-buildMeshSelection(const SWMM2DMeshLayer &layer);
+buildMeshSelection(const SWMM2DResultsLayer &layer, const SWMM2DMeshLayer *meshRows = nullptr,
+                   const MeshSnapshot *geometry = nullptr);
+
+/*!
+ * \brief P5.5: a 2D mesh layer's highlighted triangles (cells) as flags. Null without cells.
+ *        Owner 2026-12-10: with \p geometry (the layer's snapshot), its highlighted edges as flags
+ *        on the geometry's edges (cellEdges, by the slot's cell and local edge) and its
+ *        highlighted vertices as markers at the geometry's vertex positions, in 2D's highlight
+ *        look (SWMM2DMeshQSGRenderer's cyan diamond, 10 px).
+ */
+[[nodiscard]] std::shared_ptr<const MeshSelectionSnapshot>
+buildMeshSelection(const SWMM2DMeshLayer &layer, const MeshSnapshot *geometry = nullptr);
 
 /*!
  * \brief Owner 2026-12-08 (the mesh on the terrain, option 1) and 2026-12-09 (the mesh drape):
@@ -402,9 +457,9 @@ buildMeshSnapshot(const SWMM2DResultsLayer &layer, const GeoFrame &frame,
 
 /*!
  * \struct MeshTopology
- * \brief Mesh drape (owner 2026-12-09): a 2D mesh as the 3D view draws it, the one source for
- *        the cells' snapshot (buildMeshSnapshot) and the painted drape (meshdrape.h), so the
- *        edges the drape paints are in the order MeshColorsSnapshot's edge colors index.
+ * \brief A 2D mesh as the 3D view draws it (owner 2026-12-09), the one source of the cells'
+ *        snapshot (buildMeshSnapshot): its edges in the order MeshColorsSnapshot's edge colors
+ *        index.
  */
 struct MeshTopology {
     QVector<QPointF> scene;  ///< Per vertex, scene coordinates (canvas CRS, y down).
@@ -417,6 +472,9 @@ struct MeshTopology {
     /// MeshColorsSnapshot::edgeColors' and edgeWidths' index; each cell's polygon edges in cell
     /// order, the first writer keeping a shared edge.
     std::vector<std::array<int, 2>> edges;
+    /// Owner 2026-12-10: per cell, its polygon's vertices in order (-1 pads a triangle): the
+    /// endpoints of the mesh layer's edge slots (mesh::edgeEndpoints: slot e is (v[e+1], v[e+2])).
+    std::vector<std::array<int, 4>> cells;
     int cellCount = 0;
     quint64 geomRevision = 0;
 };
@@ -515,6 +573,12 @@ struct MeshFieldsSnapshot {
 buildMeshFields(const SWMM2DResultsLayer &layer);
 
 /*!
+ * \brief Owner 2026-12-10: whether two fields snapshots draw alike (every field but revision, a
+ *        NaN equal to the same NaN; null equals null only); see sameMeshColors().
+ */
+[[nodiscard]] bool sameMeshFields(const MeshFieldsSnapshot *a, const MeshFieldsSnapshot *b);
+
+/*!
  * \brief P5.5 (R2): the snapshot of a 2D mesh layer drawn without results: its scene vertices
  *        (the canvas CRS, y down) at their elevation times \p metersPerUnit, each cell's display
  *        fan as mesh::cellGeom splits it (the layer's own fan). As the results' overload
@@ -538,15 +602,6 @@ struct MeshViewSampling {
 
 /*! \brief P5.8a: markers past this many draw none (MeshVerticesSnapshot::capped). */
 constexpr int kMaxMeshMarkers = 250000;
-
-/*!
- * \struct MeshMarkerChunk
- * \brief Vertex markers that share one anchor (P5.8a); NetworkMarker's layout and conventions.
- */
-struct MeshMarkerChunk {
-    Vec3d anchor;                       ///< World position the offsets are relative to.
-    std::vector<NetworkMarker> markers; ///< Only fill, outline, size, outlineWidth, shape read.
-};
 
 /*!
  * \struct MeshVerticesSnapshot
@@ -622,6 +677,16 @@ struct MeshVertexMarkGroup {
 buildMeshVertices(const SWMM2DResultsLayer *results, const SWMM2DMeshLayer *mesh,
                   double meshMetersPerUnit, const MeshViewSampling &view, const GeoFrame &frame,
                   const HeightField *relief = nullptr);
+
+/*!
+ * \brief Owner 2026-12-10: the vertex rows' markers \p rows (null for none) with \p selection's
+ *        highlighted vertices' markers after them, as 2D draws the highlight over the rows: what
+ *        the overlay pass draws. \p rows itself when the selection has none (the pass then keeps
+ *        its buffer).
+ */
+[[nodiscard]] std::shared_ptr<const MeshVerticesSnapshot>
+mergeMeshVertices(std::shared_ptr<const MeshVerticesSnapshot> rows,
+                  const MeshSelectionSnapshot *selection);
 
 /*!
  * \struct MeshArrowVertex

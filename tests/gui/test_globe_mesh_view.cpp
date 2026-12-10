@@ -55,6 +55,7 @@
 #include "map/swmm2dresultsqsgrenderer.h"
 #include "map/swmmlayerqsgrenderer.h"
 #include "map/tools/maptoolidentify.h"
+#include "mesh/meshcellgeom.h"
 #include "mesh/meshobjectref.h"
 #include "project/openswmmvisworkspace.h"
 #include "render/isublayer.h"
@@ -1049,6 +1050,55 @@ QString pendingFor(LayerTreeModel *m, const QModelIndex &row, bool in3D)
     return {};
 }
 
+/*! \brief Owner 2026-12-10: the imagery layers that paint something (not the terrain mask). */
+int drawnImageryLayers(const GlobeView &globe)
+{
+    int drawn = 0;
+    for (const BasemapTileSource::Layer &layer : globe.imagery()->layers())
+        if (layer.render && !layer.mask)
+            ++drawn;
+    return drawn;
+}
+
+/*!
+ * \brief A flat Float32 GeoTIFF in WGS84 at \p ground meters, half a degree each way around
+ *        \p canvasPoint (y up), written under the globe test output as \p name; empty when it
+ *        cannot be written.
+ */
+QString writeFlatDem(const GlobeView &globe, const QPointF &canvasPoint, const QString &name,
+                     double ground)
+{
+    double lon = 0.0;
+    double lat = 0.0;
+    if (!globe.frame()->canvasToGeodetic(canvasPoint.x(), canvasPoint.y(), lon, lat))
+        return {};
+    const double west = std::floor(lon) - 0.5;
+    const double north = std::ceil(lat) + 0.5;
+    const QString path = QStringLiteral(SWMMVIS_GLOBE_TEST_OUTPUT) + QLatin1Char('/') + name;
+    GDALAllRegister();
+    GDALDriver *driver = GetGDALDriverManager()->GetDriverByName("GTiff");
+    if (!driver)
+        return {};
+    constexpr int kPixels = 400; // 0.005 degrees each
+    GDALDataset *ds =
+        driver->Create(path.toUtf8().constData(), kPixels, kPixels, 1, GDT_Float32, nullptr);
+    if (!ds)
+        return {};
+    double transform[6] = {west, 2.0 / kPixels, 0.0, north, 0.0, -2.0 / kPixels};
+    ds->SetGeoTransform(transform);
+    OGRSpatialReference wgs84;
+    wgs84.importFromEPSG(4326);
+    char *wkt = nullptr;
+    wgs84.exportToWkt(&wkt);
+    ds->SetProjection(wkt);
+    CPLFree(wkt);
+    std::vector<float> heights(std::size_t(kPixels) * kPixels, float(ground));
+    const CPLErr written = ds->GetRasterBand(1)->RasterIO(
+        GF_Write, 0, 0, kPixels, kPixels, heights.data(), kPixels, kPixels, GDT_Float32, 0, 0);
+    GDALClose(ds);
+    return written == CE_None ? path : QString();
+}
+
 } // namespace
 
 class TestGlobeMeshView : public QObject
@@ -1085,8 +1135,14 @@ private slots:
     void aTileUnderTheMeshReplacesIt();
     // P5.8c
     void theViewDrivesTheStreaks();
-    // Phase D (owner 2026-12-09, "Paint into drape")
-    void aSmoothFillIsPaintedIntoTheDrape();
+    // Owner 2026-12-10: the mesh on the ground is drawn as geometry (the painted drape blurred)
+    void onGroundMeshDrawsAsGeometry();
+    void terrainRefinementMovesTheMesh();
+    // Owner 2026-12-10: a selection change keeps the colors and the fields (no upload)
+    void selectionChangesKeepTheColorsAndFields();
+    void selectedVerticesAndEdgesReachThe3DView();
+    // Phase D (owner 2026-12-09, "Paint into drape"; 2026-12-10: drawn over the cells)
+    void aSmoothFillDrawsOverTheCellsOnTheGround();
     void meshLabelsFollowTheRows();
     // Phase E (2026-12-09), mesh side: the style matrix of the 2D rows
     void everyMeshRowPropertyReachesThe3DView_data();
@@ -2704,11 +2760,259 @@ void TestGlobeMeshView::nothingDrawsWithoutARow()
     QCOMPARE(drawnVertices(map.resultsRoot), 0);
 }
 
-void TestGlobeMeshView::aSmoothFillIsPaintedIntoTheDrape()
+void TestGlobeMeshView::onGroundMeshDrawsAsGeometry()
 {
-    // Phase D (owner 2026-12-09, "Paint into drape"): with the mesh painted on the ground, the
-    // depth row's smooth fill (a display 2D draws per pixel) is painted into the drape over the
-    // cells, and the cells carry only the rows under it.
+    // Owner 2026-12-10 ("rendered as an image, a tiled one, blurry edges"): on the ground
+    // (Draped, or Automatic on a terrain) the cells are drawn in 3D as at the bed, their vertices
+    // on the displayed terrain and without a skirt; nothing of the mesh is painted into the
+    // imagery.
+    Harness h;
+    QVERIFY(h.open());
+    QVERIFY(h.addResults());
+    QVERIFY(h.waitForMesh());
+    QVERIFY(h.showTime(kWetTime));
+    TerrainDisplayModel *display = h.window->terrainDisplay();
+    display->setMeshPlacement(MeshPlacement::AtBed);
+    QTRY_VERIFY(!h.globe->heightField().meshOnGround());
+    QTRY_VERIFY(h.globe->mesh() && !h.globe->mesh()->onGround);
+    QTRY_VERIFY(h.globe->sceneItem()->mesh() == h.globe->mesh());
+    QVERIFY2(!h.globe->mesh()->skirt.empty(), "no skirt at the bed");
+    QTest::qWait(200); // the imagery sync
+    const int drawn = drawnImageryLayers(*h.globe);
+
+    display->setMeshPlacement(MeshPlacement::Draped);
+    QTRY_VERIFY(h.globe->heightField().meshOnGround());
+    QTRY_VERIFY2(h.globe->mesh() && h.globe->mesh()->onGround, "the snapshot is not on the ground");
+    QTest::qWait(200);
+    QVERIFY2(h.globe->sceneItem()->mesh() == h.globe->mesh(),
+             "the cells are not drawn in 3D on the ground");
+    QVERIFY2(h.globe->mesh()->skirt.empty(), "a skirt on the ground");
+    QCOMPARE(drawnImageryLayers(*h.globe), drawn); // nothing of the mesh painted into the imagery
+
+    // Automatic on a flat terrain: on the ground too.
+    display->setMeshPlacement(MeshPlacement::Automatic);
+    QTRY_VERIFY(!h.globe->heightField().meshOnGround());
+    QTRY_VERIFY(h.globe->mesh() && !h.globe->mesh()->onGround);
+    const QString dem = writeFlatDem(*h.globe, h.centerOf(kCells / 2),
+                                     QStringLiteral("geometry-flat-50m.tif"), 50.0);
+    QVERIFY(!dem.isEmpty());
+    TerrainSource source;
+    source.path = dem;
+    source.name = QStringLiteral("flat");
+    display->setSource(source);
+    QVERIFY2(QTest::qWaitFor([&] { return h.globe->terrain()->probe().ok; }, 10000), "no probe");
+    QTRY_VERIFY(h.globe->heightField().meshOnGround());
+    QTRY_VERIFY2(h.globe->mesh() && h.globe->mesh()->onGround,
+                 "the snapshot is not on the terrain");
+    QTest::qWait(200);
+    QVERIFY2(h.globe->sceneItem()->mesh() == h.globe->mesh(),
+             "the cells are not drawn in 3D on the terrain");
+    QVERIFY2(h.globe->mesh()->skirt.empty(), "a skirt on the terrain");
+    QCOMPARE(drawnImageryLayers(*h.globe), drawn);
+}
+
+void TestGlobeMeshView::terrainRefinementMovesTheMesh()
+{
+    // Owner 2026-12-10: terrain tiles landing under the mesh re-place its vertices (a new
+    // geometry snapshot) and move the vertex markers and the selection with them; the cells are
+    // the same, so the colors are not rebuilt (nothing recolors, nothing is re-uploaded).
+    Harness h;
+    QVERIFY(h.open());
+    QVERIFY(h.addResults());
+    QVERIFY(h.waitForMesh());
+    QVERIFY(h.showTime(kWetTime));
+    OpenSWMM::Render::MeshNodeSublayer *row = h.results->meshNodeSublayer();
+    QVERIFY(row);
+    row->setVisible(true);
+    QTRY_VERIFY2(h.globe->meshVertices(), "no vertex markers");
+    TerrainDisplayModel *display = h.window->terrainDisplay();
+    display->setMeshPlacement(MeshPlacement::Automatic);
+    const int a = h.wetCellFrom(0);
+    QVERIFY(a >= 0);
+    h.results->highlightCells({a});
+    QTRY_VERIFY(h.globe->meshSelection() && h.globe->meshSelection()->selectedCount == 1);
+    QTest::qWait(300);
+    const auto before = h.globe->mesh();
+    const auto colors = h.globe->meshColors();
+    const auto vertices = h.globe->meshVertices();
+    const auto selection = h.globe->meshSelection();
+    QVERIFY(before && colors && vertices && selection);
+    QVERIFY(!before->onGround);
+    const quint64 builds = h.globe->meshColorBuilds();
+
+    // A terrain arrives under the mesh: its tiles land and the mesh is re-placed on them.
+    const QString dem = writeFlatDem(*h.globe, h.centerOf(kCells / 2),
+                                     QStringLiteral("refinement-flat-50m.tif"), 50.0);
+    QVERIFY(!dem.isEmpty());
+    TerrainSource source;
+    source.path = dem;
+    source.name = QStringLiteral("flat");
+    display->setSource(source);
+    QVERIFY2(QTest::qWaitFor([&] { return h.globe->terrain()->probe().ok; }, 10000), "no probe");
+    QTRY_VERIFY2(h.globe->mesh() && h.globe->mesh() != before && h.globe->mesh()->onGround,
+                 "the mesh was not re-placed on the terrain");
+    QTest::qWait(500); // the later tiles
+    QCOMPARE(h.globe->sceneItem()->mesh(), h.globe->mesh());
+    QVERIFY2(h.globe->meshColorBuilds() == builds,
+             qPrintable(QStringLiteral("the terrain re-placement rebuilt the colors %1 times")
+                            .arg(h.globe->meshColorBuilds() - builds)));
+    QCOMPARE(h.globe->meshColors(), colors);
+    QVERIFY2(h.globe->meshVertices() && h.globe->meshVertices() != vertices,
+             "the vertex markers did not move with the mesh");
+    QVERIFY2(h.globe->meshSelection() && h.globe->meshSelection() != selection &&
+                 h.globe->meshSelection()->selectedCount == 1,
+             "the selection did not follow the mesh");
+    // A step still recolors.
+    const int to = h.results->currentTimeIndex() == 0 ? 1 : 0;
+    h.results->setCurrentTimeIndex(to);
+    QTRY_VERIFY(h.globe->meshColors() && h.globe->meshColors()->time == to);
+    QVERIFY(h.globe->meshColorBuilds() > builds);
+}
+
+void TestGlobeMeshView::selectionChangesKeepTheColorsAndFields()
+{
+    // Owner 2026-12-10 ("selection ... non-responsive and laggy"): a highlight change asks the
+    // view for a repaint as a style change does; the colors and the fields it rebuilds are the
+    // same, so the view keeps its snapshots (the item's buffers stay, nothing is uploaded) and
+    // only the selection flags change. A step, or an edge row's color, still recolors. With the
+    // results, then with a mesh layer alone.
+    Harness h;
+    QVERIFY(h.open());
+    QVERIFY(h.addResults());
+    QVERIFY(h.waitForMesh());
+    QVERIFY(h.showTime(kWetTime));
+    OpenSWMM::Render::ResultScalarSublayer *row = h.results->depthResultSublayer();
+    QVERIFY(row && row->fillStyle());
+    row->setVisible(true);
+    row->fillStyle()->setCellFill(true);
+    row->fillStyle()->setSmoothFill(true); // Phase D: a field drawn per pixel too
+    QTRY_VERIFY2(h.globe->meshFields() && !h.globe->meshFields()->layers.empty(), "no field");
+    QTest::qWait(100);
+    const auto mesh = h.globe->mesh();
+    const auto colors = h.globe->meshColors();
+    const auto fields = h.globe->meshFields();
+    QVERIFY(mesh && colors && fields);
+    const int a = h.wetCellFrom(0);
+    QVERIFY(a >= 0);
+    h.results->highlightCells({a});
+    QTRY_VERIFY2(h.globe->meshSelection() && h.globe->meshSelection()->selectedCount == 1 &&
+                     h.globe->meshSelection()->flags[std::size_t(a)] == 1,
+                 "the selection did not reach the view");
+    QVERIFY2(h.globe->meshColors() == colors, "the selection change rebuilt the colors");
+    QVERIFY2(h.globe->meshFields() == fields, "the selection change rebuilt the fields");
+    QVERIFY2(h.globe->mesh() == mesh, "the selection change rebuilt the mesh");
+    QCOMPARE(h.globe->sceneItem()->meshColors(), colors);
+    QCOMPARE(h.globe->sceneItem()->meshFields(), fields);
+    h.results->clearHighlights();
+    QTRY_VERIFY(h.globe->meshSelection() && h.globe->meshSelection()->selectedCount == 0);
+    QVERIFY(h.globe->meshColors() == colors && h.globe->meshFields() == fields);
+    // The edge row's color: new colors.
+    OpenSWMM::Render::MeshEdgeSublayer *edges = h.results->meshEdgeSublayer();
+    QVERIFY(edges && edges->edgeStyle());
+    edges->setVisible(true);
+    edges->edgeStyle()->setColor(QColor(10, 200, 30));
+    QTRY_VERIFY2(h.globe->meshColors() != colors &&
+                     h.globe->meshColors()->edgeColor.rgb() == QColor(10, 200, 30).rgb(),
+                 "the edge row's color changed no colors");
+    // A step: new colors.
+    const auto styled = h.globe->meshColors();
+    const int to = h.results->currentTimeIndex() == 0 ? 1 : 0;
+    h.results->setCurrentTimeIndex(to);
+    QTRY_VERIFY2(h.globe->meshColors() != styled && h.globe->meshColors()->time == to,
+                 "the step changed no colors");
+
+    // The mesh layer alone: its highlighted triangles.
+    h.results->setVisible(false);
+    QVERIFY(h.addMeshLayer());
+    QTRY_VERIFY(h.globe->mesh() && h.globe->mesh() != mesh && h.globe->meshColors() &&
+                h.globe->meshColors()->time == -1);
+    QTest::qWait(100);
+    const auto meshColors = h.globe->meshColors();
+    h.meshLayer->setHighlightedTriangles({a});
+    QTRY_VERIFY2(h.globe->meshSelection() && h.globe->meshSelection()->selectedCount == 1,
+                 "the mesh layer's selection did not reach the view");
+    QVERIFY2(h.globe->meshColors() == meshColors,
+             "the mesh layer's selection change rebuilt its colors");
+}
+
+void TestGlobeMeshView::selectedVerticesAndEdgesReachThe3DView()
+{
+    // Owner 2026-12-10: the mesh layer's highlighted edges and vertices (the edge, vertex and
+    // boundary condition tools' picks) reach the 3D view's selection, its vertex markers the
+    // item's, with the mesh layer alone and with the results shown over it; the colors stay.
+    Harness h;
+    QVERIFY(h.open());
+    QVERIFY(h.addMeshLayer());
+    QVERIFY(h.waitForMesh());
+    QTest::qWait(100);
+    const auto mesh = h.globe->mesh();
+    const auto colors = h.globe->meshColors();
+    QVERIFY(mesh && colors);
+    QCOMPARE(mesh->cellEdges.size(), std::size_t(kCells));
+    const int vertex = h.meshLayer->mesh().triangles[0].v0;
+    QVERIFY(vertex >= 0 && std::size_t(vertex) < mesh->vertexWorld.size());
+    const quint32 edge = mesh->cellEdges[0][0];
+    QVERIFY(edge != kNoMeshEdge);
+    const int rowMarkers = h.globe->meshVertices() ? h.globe->meshVertices()->count : 0;
+    h.meshLayer->setHighlightedEdges({mesh::edgeSlot(0, 0)});
+    QTRY_VERIFY2(h.globe->meshSelection() && h.globe->meshSelection()->selectedEdges == 1,
+                 "the edge did not reach the view");
+    QCOMPARE(h.globe->meshSelection()->edgeFlags[edge], quint8(1));
+    QCOMPARE(h.globe->meshSelection()->selectedCount, 0);
+    h.meshLayer->setHighlightedVertices({vertex});
+    QTRY_VERIFY2(h.globe->meshSelection()->selectedVertices == 1,
+                 "the vertex did not reach the view");
+    QTRY_VERIFY2(h.globe->sceneItem()->meshVertices() &&
+                     h.globe->sceneItem()->meshVertices()->count == rowMarkers + 1,
+                 "the vertex marker did not reach the item");
+    QVERIFY2(h.globe->meshColors() == colors, "the picks rebuilt the colors");
+    QCOMPARE(h.globe->mesh(), mesh);
+    // Cleared: none; the item's markers are the rows' again.
+    h.meshLayer->setHighlightedEdges({});
+    h.meshLayer->setHighlightedVertices({});
+    QTRY_VERIFY(h.globe->meshSelection()->selectedEdges == 0 &&
+                h.globe->meshSelection()->selectedVertices == 0);
+    QTRY_COMPARE(h.globe->sceneItem()->meshVertices(), h.globe->meshVertices());
+
+    // With the results shown (they draw the mesh over the mesh layer's rows) the picks still show.
+    QVERIFY(h.addResults());
+    QTRY_VERIFY(h.globe->mesh() && h.globe->mesh() != mesh);
+    QVERIFY(h.showTime(kWetTime));
+    QTest::qWait(100);
+    const auto resultsMesh = h.globe->mesh();
+    const auto resultsColors = h.globe->meshColors();
+    QVERIFY(resultsColors && resultsColors->time == kWetTime);
+    QVERIFY(resultsMesh->cellEdges[0][0] != kNoMeshEdge);
+    h.meshLayer->setHighlightedEdges({mesh::edgeSlot(0, 0)});
+    h.meshLayer->setHighlightedVertices({vertex});
+    QTRY_VERIFY2(h.globe->meshSelection() && h.globe->meshSelection()->selectedEdges == 1 &&
+                     h.globe->meshSelection()->selectedVertices == 1,
+                 "the picks did not reach the view with the results shown");
+    QCOMPARE(h.globe->meshSelection()->edgeFlags[resultsMesh->cellEdges[0][0]], quint8(1));
+    QTRY_VERIFY(h.globe->sceneItem()->meshVertices() &&
+                h.globe->sceneItem()->meshVertices()->count >= 1);
+    QVERIFY2(h.globe->meshColors() == resultsColors, "the picks rebuilt the results' colors");
+    // A results cell too: both in one selection.
+    const int a = h.wetCellFrom(0);
+    QVERIFY(a >= 0);
+    h.results->highlightCells({a});
+    QTRY_VERIFY(h.globe->meshSelection()->selectedCount == 1);
+    QCOMPARE(h.globe->meshSelection()->selectedEdges, 1);
+    QCOMPARE(h.globe->meshSelection()->selectedVertices, 1);
+    // The mesh layer hidden: 2D draws none of its highlights, nor does 3D.
+    h.meshLayer->setVisible(false);
+    QTRY_VERIFY2(h.globe->meshSelection() && h.globe->meshSelection()->selectedEdges == 0 &&
+                     h.globe->meshSelection()->selectedVertices == 0,
+                 "a hidden mesh layer's picks still show");
+    QCOMPARE(h.globe->meshSelection()->selectedCount, 1);
+}
+
+void TestGlobeMeshView::aSmoothFillDrawsOverTheCellsOnTheGround()
+{
+    // Phase D (owner 2026-12-09, "Paint into drape"; 2026-12-10: the drape retired): with the
+    // mesh on the ground, the depth row's smooth fill (a display 2D draws per pixel) is drawn by
+    // the mesh pass over the 3D cells, not painted into the imagery, and the cells carry only
+    // the rows under it.
     Harness h;
     QVERIFY(h.open());
     QVERIFY(h.addResults());
@@ -2735,30 +3039,20 @@ void TestGlobeMeshView::aSmoothFillIsPaintedIntoTheDrape()
     }
     QVERIFY2(cell >= 0, "no wet cell at the step");
 
+    QTest::qWait(200); // the imagery sync
+    const int drawn = drawnImageryLayers(*h.globe);
     h.window->terrainDisplay()->setMeshPlacement(MeshPlacement::Draped);
-    QTRY_VERIFY2(h.globe->meshDraped() && h.globe->meshFields(), "no fields while painted");
-    QVERIFY(!h.globe->meshFields()->layers.empty());
+    QTRY_VERIFY(h.globe->heightField().meshOnGround());
+    QTRY_VERIFY2(h.globe->mesh() && h.globe->mesh()->onGround, "the mesh is not on the ground");
+    QTRY_VERIFY2(h.globe->meshFields() && !h.globe->meshFields()->layers.empty(),
+                 "no fields on the ground");
     const quint32 under = h.globe->meshColors()->colors[std::size_t(cell)];
     QVERIFY2((under >> 24) == 0u, "the cells still carry the depth fill under the field");
-    // The zoom-19 tile over the cell's center: the field paints it.
-    const QPointF center = h.centerOf(cell);
-    double lon = 0.0;
-    double lat = 0.0;
-    QVERIFY(h.globe->frame()->canvasToGeodetic(center.x(), center.y(), lon, lat));
-    const TileBounds b = TilePyramid::bounds(TilePyramid::tileAt(lon, lat, 19));
-    const auto mercator = [](double latDeg) { return std::asinh(std::tan(latDeg * kDegree)); };
-    const QPoint pixel(
-        int((lon - b.west) / (b.east - b.west) * 256.0),
-        int((mercator(b.north) - mercator(lat)) / (mercator(b.north) - mercator(b.south)) * 256.0));
-    // The imagery takes the new drape on its next sync.
-    const auto paintedAlpha = [&] {
-        int alpha = 0;
-        for (const BasemapTileSource::Layer &layer : h.globe->imagery()->layers())
-            if (layer.render && !layer.mask)
-                alpha = std::max(alpha, layer.render(b, 256).pixelColor(pixel).alpha());
-        return alpha;
-    };
-    QTRY_VERIFY2(paintedAlpha() > 0, "the drape does not paint the wet cell's field");
+    // The mesh pass draws the field over the 3D cells; nothing is painted into the imagery.
+    QVERIFY2(h.globe->sceneItem()->mesh() == h.globe->mesh(), "no 3D cells on the ground");
+    QCOMPARE(h.globe->sceneItem()->meshFields(), h.globe->meshFields());
+    QTest::qWait(200);
+    QCOMPARE(drawnImageryLayers(*h.globe), drawn);
 }
 
 void TestGlobeMeshView::meshLabelsFollowTheRows()
@@ -2867,10 +3161,10 @@ void TestGlobeMeshView::meshLabelsFollowTheRows()
     h.window->terrainDisplay()->setSource(source);
     QVERIFY2(QTest::qWaitFor([&] { return h.globe->terrain()->probe().ok; }, 10000), "no probe");
     h.window->terrainDisplay()->setMeshPlacement(MeshPlacement::Draped);
-    QTRY_VERIFY2(h.globe->meshDraped() && !h.globe->placedMeshLabels().empty(),
+    QTRY_VERIFY2(h.globe->heightField().meshOnGround() && !h.globe->placedMeshLabels().empty(),
                  "no label on the terrain");
     h.window->terrainDisplay()->setMeshPlacement(MeshPlacement::AtBed);
-    QTRY_VERIFY2(!h.globe->meshDraped() && h.globe->placedMeshLabels().empty(),
+    QTRY_VERIFY2(!h.globe->heightField().meshOnGround() && h.globe->placedMeshLabels().empty(),
                  "labels show through the terrain from the beds under it");
     QVERIFY(h.globe->meshLabels());
 

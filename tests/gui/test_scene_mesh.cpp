@@ -43,9 +43,11 @@
 #include "layers/swmm2dmeshlayer.h"
 #include "layers/swmm2dresultslayer.h"
 #include "map/spatialreferencesystem.h"
+#include "mesh/meshcellgeom.h"
 #include "render/classificationcolorsampler.h"
 #include "render/classificationscheme.h"
 #include "render/flowparticles.h"
+#include "render/markershape.h"
 #include "render/qsg2dlodpolicy.h"
 #include "render/qsgpremultiply.h"
 #include "render/resultscalargeometry.h"
@@ -1025,12 +1027,17 @@ private slots:
     void cellsTakeTheirClassColors();
     void edgesSkipTheDiagonal();
     void aStepChangesColorsOnly();
+    // Owner 2026-12-10: a selection change uploads the flags alone (GlobeView keeps the rest)
+    void aSelectionChangeUploadsTheFlagsOnly();
+    void selectedVerticesAndEdgesShowIn3D();
     void selectedCellsAreOutlined();
     void theSunShadesTheSlope();
     void brightnessScalesTheSunlitCells();
     // P5.3
     void theTerrainIsMaskedUnderTheMesh();
     void theSkirtClosesTheEdge();
+    // Owner 2026-12-10: the mesh on the ground is drawn as geometry, without a skirt
+    void noSkirtOnTheGround();
     // P5.5
     void meshFillFollowsItsStyle();
     void dryCellsShowTheMeshFill();
@@ -1504,6 +1511,78 @@ void TestSceneMesh::aStepChangesColorsOnly()
     renderer.release();
 }
 
+void TestSceneMesh::aSelectionChangeUploadsTheFlagsOnly()
+{
+    // Owner 2026-12-10 (selection lag): the pass uploads a buffer only when its snapshot
+    // changes, so a view that keeps its colors and fields over a selection change (GlobeView,
+    // through sameMeshColors() and sameMeshFields(): a fresh build that draws alike is the same)
+    // costs one flags upload per change.
+    Device device = openDevice();
+    if (!device.rhi)
+        QSKIP("No QRhi device with texture arrays");
+    SpatialReferenceSystem srs(QStringLiteral("EPSG"), 32632);
+    GeoFrame frame(&srs);
+    SWMM2DResultsLayer layer;
+    showFields(layer, QStringLiteral("smooth depth"));
+    const auto mesh = buildMeshSnapshot(layer, frame, nullptr);
+    const auto colors = buildMeshColors(layer, nullptr, mesh.get(), true);
+    const auto fields = buildMeshFields(layer);
+    QVERIFY(mesh && colors && fields);
+    SceneCameraModel camera;
+    lookDown(camera, frame);
+    const GlobeRenderer::FrameInput input = inputFor(camera);
+    Offscreen offscreen(*device.rhi, {400, 300});
+    QVERIFY(offscreen.ok);
+    GlobeRenderer renderer;
+    auto ownedPass = std::make_unique<MeshPass>();
+    MeshPass *pass = ownedPass.get();
+    renderer.addPass(std::move(ownedPass));
+    pass->setMesh(mesh);
+    pass->setColors(colors);
+    pass->setFields(fields);
+    pass->setEdgeStyle(0.0, Qt::transparent);
+    layer.highlightCells({3});
+    pass->setSelection(buildMeshSelection(layer));
+    QVERIFY(!offscreen.draw(renderer, input).isNull());
+    QCOMPARE(pass->stats().selected, 1);
+    // Another selection over the same colors and fields: the flags alone.
+    layer.highlightCells({3, 4});
+    pass->setSelection(buildMeshSelection(layer));
+    QVERIFY(!offscreen.drawOnce(renderer, input).isNull());
+    QVERIFY(pass->stats().uploadedSelection);
+    QVERIFY(!pass->stats().uploadedColors);
+    QVERIFY(!pass->stats().uploadedFields);
+    QVERIFY(!pass->stats().uploadedGeometry);
+    QCOMPARE(pass->stats().selected, 2);
+    // The same snapshots handed again: nothing.
+    pass->setColors(colors);
+    pass->setFields(fields);
+    QVERIFY(!offscreen.drawOnce(renderer, input).isNull());
+    QVERIFY(!pass->stats().uploadedSelection);
+    QVERIFY(!pass->stats().uploadedColors);
+    QVERIFY(!pass->stats().uploadedFields);
+    // Fresh builds of the same state are the same to the view; null is the same as null only.
+    QVERIFY(sameMeshColors(colors.get(), buildMeshColors(layer, nullptr, mesh.get(), true).get()));
+    QVERIFY(sameMeshFields(fields.get(), buildMeshFields(layer).get()));
+    QVERIFY(!sameMeshColors(colors.get(), nullptr) && sameMeshColors(nullptr, nullptr));
+    QVERIFY(!sameMeshFields(nullptr, fields.get()) && sameMeshFields(nullptr, nullptr));
+    // The edge row off: other colors.
+    layer.meshEdgeSublayer()->setVisible(!layer.meshEdgeSublayer()->isVisible());
+    QVERIFY(!sameMeshColors(colors.get(), buildMeshColors(layer, nullptr, mesh.get(), true).get()));
+    // The row's edge color alone (a wireframe color edit) or one edge's own width alone (the
+    // slope emphasis, an attribute width) is a change too: the 2D look the colors carry.
+    MeshColorsSnapshot recolored = *colors;
+    recolored.edgeColor = colors->edgeColor == QColor(Qt::red) ? QColor(Qt::blue) : QColor(Qt::red);
+    QVERIFY(!sameMeshColors(colors.get(), &recolored));
+    MeshColorsSnapshot thin = *colors;
+    thin.edgeWidths.assign(3, 1.0f);
+    MeshColorsSnapshot wide = thin;
+    QVERIFY(sameMeshColors(&thin, &wide));
+    wide.edgeWidths[1] = 2.0f;
+    QVERIFY(!sameMeshColors(&thin, &wide));
+    renderer.release();
+}
+
 void TestSceneMesh::selectedCellsAreOutlined()
 {
     Device device = openDevice();
@@ -1817,6 +1896,54 @@ void TestSceneMesh::theSkirtClosesTheEdge()
              qPrintable(QStringLiteral("the wall shows %1, cell 0 is %2")
                             .arg(shown.name(), unpack(colors->colors[0]).name())));
     renderer.release();
+}
+
+void TestSceneMesh::noSkirtOnTheGround()
+{
+    // Owner 2026-12-10 (the mesh drawn as geometry on the ground, the painted drape retired): on
+    // the ground (HeightField::meshOnGround) the vertices stand on the displayed terrain, so
+    // there is no gap to close: no skirt, the boundary loops kept (the terrain mask needs them).
+    // At the bed, and Automatic without a terrain, the skirt closes the gap as before.
+    SpatialReferenceSystem srs(QStringLiteral("EPSG"), 32632);
+    GeoFrame frame(&srs);
+    SWMM2DResultsLayer layer;
+    showDepthFill(layer, squaresPlusQuad(), {std::vector<float>(9, 1.0f)});
+    HeightField relief; // no terrain: Draped puts the mesh on the plane
+    relief.setMeshPlacement(MeshPlacement::Draped);
+    QVERIFY(relief.meshOnGround());
+    const auto onGround = buildMeshSnapshot(layer, frame, &relief);
+    QVERIFY(onGround);
+    QVERIFY(onGround->onGround);
+    QVERIFY2(onGround->skirt.empty(), "a skirt on the ground");
+    QCOMPARE(onGround->boundaryLoops.size(), std::size_t(1));
+    QCOMPARE(onGround->boundaryLoopsCanvas.size(), std::size_t(1));
+    QCOMPARE(onGround->vertexCount(), std::size_t(30));
+
+    relief.setMeshPlacement(MeshPlacement::AtBed);
+    const auto atBed = buildMeshSnapshot(layer, frame, &relief);
+    QVERIFY(atBed);
+    QVERIFY(!atBed->onGround);
+    QVERIFY2(!atBed->skirt.empty(), "no skirt at the bed");
+    QCOMPARE(atBed->boundaryLoops.size(), std::size_t(1));
+
+    relief.setMeshPlacement(MeshPlacement::Automatic);
+    QVERIFY(!relief.meshOnGround());
+    const auto automatic = buildMeshSnapshot(layer, frame, &relief);
+    QVERIFY(automatic);
+    QVERIFY(!automatic->onGround);
+    QVERIFY2(!automatic->skirt.empty(), "Automatic without a terrain builds no skirt");
+
+    // A flat frame (a local CRS, no earth) has no ground to stand on: Draped stays at the bed.
+    std::unique_ptr<SpatialReferenceSystem> local(
+        SpatialReferenceSystem::localFromMapUnits(QStringLiteral("METERS")));
+    QVERIFY(local);
+    GeoFrame flat(local.get());
+    QVERIFY(!flat.isGlobe());
+    relief.setMeshPlacement(MeshPlacement::Draped);
+    const auto plane = buildMeshSnapshot(layer, flat, &relief);
+    QVERIFY(plane);
+    QVERIFY2(!plane->onGround, "a flat frame puts the mesh on the ground");
+    QVERIFY2(!plane->skirt.empty(), "no skirt on a flat frame");
 }
 
 void TestSceneMesh::meshFillFollowsItsStyle()
@@ -2163,6 +2290,179 @@ std::vector<std::pair<Vec3d, NetworkMarker>> markersOf(const MeshVerticesSnapsho
 }
 
 } // namespace
+
+void TestSceneMesh::selectedVerticesAndEdgesShowIn3D()
+{
+    // Owner 2026-12-10 ("selection of mesh cells, vertices, and edges ... does not even select
+    // sometimes"): a 2D mesh layer's highlighted edges and vertices (the edge, vertex and
+    // boundary condition tools' picks) show in 3D as 2D shows them: an edge in the cyan stroke
+    // over the cells, a vertex as a cyan diamond drawn with the vertex rows' markers.
+    SpatialReferenceSystem srs(QStringLiteral("EPSG"), 32632);
+    GeoFrame frame(&srs);
+    std::unique_ptr<FakeSource> source = squaresPlusQuad();
+    SWMM2DMeshLayer meshLayer(meshResultOf(*source));
+    SWMM2DResultsLayer reference; // the same cells through the results path
+    reference.setSource(std::move(source));
+    const auto mesh = buildMeshSnapshot(meshLayer, frame, nullptr, 1.0);
+    QVERIFY(mesh);
+    QCOMPARE(mesh->cellCount, 9);
+
+    // The geometry carries every vertex's position and each cell's edges by the layer's slots
+    // (mesh::edgeEndpoints: slot e is the edge (v[e + 1], v[e + 2])). Cell 3 {1, 5, 4}: its slot
+    // 1 is (4, 1), the edge it shares with cell 0 {0, 1, 4}, whose slot 0 it is.
+    QCOMPARE(mesh->vertexWorld.size(), std::size_t(11));
+    QCOMPARE(mesh->vertexPlaced.size(), std::size_t(11));
+    QVERIFY(std::all_of(mesh->vertexPlaced.begin(), mesh->vertexPlaced.end(),
+                        [](char placed) { return placed != 0; }));
+    QCOMPARE(mesh->cellEdges.size(), std::size_t(9));
+    int a = -1;
+    int b = -1;
+    mesh::edgeEndpoints(meshLayer.mesh().triangles[3], 1, a, b);
+    QCOMPARE(QSet<int>({a, b}), QSet<int>({1, 4}));
+    const quint32 edge = mesh->cellEdges[3][1];
+    QVERIFY(edge != kNoMeshEdge && edge < mesh->edgeSlopes.size());
+    QCOMPARE(mesh->cellEdges[0][0], edge);
+    QCOMPARE(mesh->cellEdges[3][3], kNoMeshEdge);  // a triangle's fourth slot
+    QVERIFY(mesh->cellEdges[8][3] != kNoMeshEdge); // the quad's
+    Vec3d center;
+    QVERIFY(frame.canvasToWorld(kX0 + 10.0, kY0 + 10.0, bedAt(kX0 + 10.0, kY0 + 10.0), center));
+    QVERIFY((mesh->vertexWorld[4] - center).length() < 1e-3);
+
+    // Without highlights: no edge, no vertex. The layer's picks: the edge by its slot, vertex 4.
+    const auto none = buildMeshSelection(meshLayer, mesh.get());
+    QVERIFY(none);
+    QCOMPARE(none->selectedEdges, 0);
+    QCOMPARE(none->selectedVertices, 0);
+    QCOMPARE(none->edgeFlags.size(), mesh->edgeSlopes.size());
+    QVERIFY(none->vertexMarkers.empty());
+    meshLayer.setHighlightedEdges({mesh::edgeSlot(3, 1)});
+    meshLayer.setHighlightedVertices({4});
+    const auto selection = buildMeshSelection(meshLayer, mesh.get());
+    QVERIFY(selection);
+    QCOMPARE(selection->selectedCount, 0);
+    QCOMPARE(selection->selectedEdges, 1);
+    QCOMPARE(selection->edgeFlags[edge], quint8(1));
+    QCOMPARE(selection->selectedVertices, 1);
+    QCOMPARE(selection->vertexMarkers.size(), std::size_t(1));
+    QCOMPARE(selection->vertexMarkers[0].markers.size(), std::size_t(1));
+    const NetworkMarker &marker = selection->vertexMarkers[0].markers[0];
+    const Vec3d at = selection->vertexMarkers[0].anchor +
+                     Vec3d(marker.position[0], marker.position[1], marker.position[2]);
+    QVERIFY((at - mesh->vertexWorld[4]).length() < 1e-3);
+    QCOMPARE(int(marker.shape + 0.5f), int(OpenSWMM::Render::MarkerShape::Diamond));
+    QCOMPARE(marker.size, 10.0f);
+    QCOMPARE(unpack(marker.fill), QColor(0, 255, 255, 245));
+    // Without the geometry (nothing to map onto): the cells' flags alone.
+    const auto bare = buildMeshSelection(meshLayer);
+    QVERIFY(bare && bare->selectedEdges == 0 && bare->selectedVertices == 0 &&
+            bare->edgeFlags.empty());
+    // The results' overload carries the mesh layer's picks over the results' geometry.
+    const auto resultsMesh = buildMeshSnapshot(reference, frame, nullptr);
+    QVERIFY(resultsMesh);
+    reference.highlightCells({3});
+    const auto withResults = buildMeshSelection(reference, &meshLayer, resultsMesh.get());
+    QVERIFY(withResults);
+    QCOMPARE(withResults->selectedCount, 1);
+    QCOMPARE(withResults->selectedEdges, 1);
+    QCOMPARE(withResults->edgeFlags[resultsMesh->cellEdges[3][1]], quint8(1));
+    QCOMPARE(withResults->selectedVertices, 1);
+    QVERIFY(buildMeshSelection(reference)->edgeFlags.empty());
+
+    // The markers join the vertex rows' (after them, as 2D draws the highlight over the rows);
+    // without any, the rows' snapshot itself.
+    QVERIFY(showVertices(reference));
+    const auto rows =
+        buildMeshVertices(&reference, nullptr, 1.0, wholeMesh(reference), frame, nullptr);
+    QVERIFY(rows && rows->count == 11);
+    QCOMPARE(mergeMeshVertices(rows, none.get()), rows);
+    QCOMPARE(mergeMeshVertices(rows, nullptr), rows);
+    const auto merged = mergeMeshVertices(rows, selection.get());
+    QVERIFY(merged && merged != rows);
+    QCOMPARE(merged->count, 12);
+    QCOMPARE(merged->chunks.size(), rows->chunks.size() + 1);
+    QVERIFY(merged->revision != rows->revision);
+    const auto alone = mergeMeshVertices(nullptr, selection.get());
+    QVERIFY(alone && alone->count == 1);
+
+    // Drawn over the bare cells (no fill row), then over the bed fill: the edge's midpoint wears
+    // the cyan stroke, its neighbor's midpoint and cell 0 stay; vertex 4 wears the diamond.
+    Device device = openDevice();
+    if (!device.rhi)
+        QSKIP("No QRhi device with texture arrays");
+    SceneCameraModel camera;
+    lookDown(camera, frame);
+    const GlobeRenderer::FrameInput input = inputFor(camera);
+    Offscreen offscreen(*device.rhi, {400, 300});
+    QVERIFY(offscreen.ok);
+    GlobeRenderer renderer;
+    auto ownedCells = std::make_unique<MeshPass>();
+    MeshPass *cells = ownedCells.get();
+    renderer.addPass(std::move(ownedCells));
+    auto ownedOverlay = std::make_unique<MeshOverlayPass>();
+    MeshOverlayPass *overlay = ownedOverlay.get();
+    renderer.addPass(std::move(ownedOverlay));
+    cells->setMesh(mesh);
+    cells->setEdgeStyle(0.0, Qt::transparent);
+    cells->setSelection(none);
+    const QPoint onEdge = pixelOf(camera, edgeMidpoint(reference, frame, 1, 4));
+    const QPoint offEdge = pixelOf(camera, edgeMidpoint(reference, frame, 1, 5));
+    const QPoint onVertex = pixelOf(camera, mesh->vertexWorld[4]);
+    const QPoint center0 = pixelOf(camera, cellCenter(reference, frame, 0));
+    const auto mismatch = [&](const QImage &plain, const QImage &picked,
+                              const QString &what) -> QString {
+        const QColor expectedEdge = over(MeshPass::kSelectedEdge, plain.pixelColor(onEdge));
+        if (colorDistance(picked.pixelColor(onEdge), expectedEdge) > 24)
+            return QStringLiteral("%1: the edge %2, expected %3")
+                .arg(what, picked.pixelColor(onEdge).name(), expectedEdge.name());
+        if (colorDistance(picked.pixelColor(offEdge), plain.pixelColor(offEdge)) > 2)
+            return QStringLiteral("%1: the neighbor edge changed").arg(what);
+        if (colorDistance(picked.pixelColor(center0), plain.pixelColor(center0)) > 2)
+            return QStringLiteral("%1: cell 0 changed").arg(what);
+        if (colorDistance(picked.pixelColor(onVertex), QColor(0, 255, 255)) > 12)
+            return QStringLiteral("%1: the vertex %2")
+                .arg(what, picked.pixelColor(onVertex).name());
+        return QString();
+    };
+    const QImage plainBare = offscreen.draw(renderer, input);
+    QVERIFY(!plainBare.isNull());
+    QCOMPARE(cells->stats().selectedEdges, 0);
+    cells->setSelection(selection);
+    overlay->setVertices(alone);
+    const QImage pickedBare = offscreen.draw(renderer, input);
+    QVERIFY(!pickedBare.isNull());
+    QCOMPARE(cells->stats().selectedEdges, 1);
+    QCOMPARE(cells->stats().selected, 0);
+    QCOMPARE(overlay->stats().markers, 1);
+    plainBare.save(outputDir() + QStringLiteral("/edge-vertex-bare-none.png"));
+    pickedBare.save(outputDir() + QStringLiteral("/edge-vertex-bare.png"));
+    QString why = mismatch(plainBare, pickedBare, QStringLiteral("bare"));
+    QVERIFY2(why.isEmpty(), qPrintable(why));
+    // Over the bed fill.
+    auto *meshFill = meshLayer.meshFillSublayer()->fillStyle();
+    meshFill->setUseElevationRamp(false);
+    meshFill->setFillColor(QColor(150, 120, 90));
+    cells->setColors(buildMeshColors(meshLayer, mesh.get()));
+    cells->setSelection(none);
+    overlay->setVertices(nullptr);
+    const QImage plainFilled = offscreen.draw(renderer, input);
+    QVERIFY(colorDistance(plainFilled.pixelColor(center0), QColor(150, 120, 90)) <= 8);
+    cells->setSelection(selection);
+    overlay->setVertices(alone);
+    const QImage pickedFilled = offscreen.draw(renderer, input);
+    QCOMPARE(cells->stats().selectedEdges, 1);
+    plainFilled.save(outputDir() + QStringLiteral("/edge-vertex-filled-none.png"));
+    pickedFilled.save(outputDir() + QStringLiteral("/edge-vertex-filled.png"));
+    why = mismatch(plainFilled, pickedFilled, QStringLiteral("filled"));
+    QVERIFY2(why.isEmpty(), qPrintable(why));
+    // Cleared: as before.
+    cells->setSelection(none);
+    overlay->setVertices(nullptr);
+    const QImage cleared = offscreen.draw(renderer, input);
+    QCOMPARE(cells->stats().selectedEdges, 0);
+    QVERIFY(colorDistance(cleared.pixelColor(onEdge), plainFilled.pixelColor(onEdge)) <= 2);
+    QVERIFY(colorDistance(cleared.pixelColor(onVertex), plainFilled.pixelColor(onVertex)) <= 2);
+    renderer.release();
+}
 
 void TestSceneMesh::verticesSitAtTheBed()
 {

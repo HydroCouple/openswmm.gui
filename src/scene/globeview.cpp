@@ -30,7 +30,6 @@
 #include "scene/extrusionsnapshot.h"
 #include "scene/geoframe.h"
 #include "scene/globesceneitem.h"
-#include "scene/meshdrape.h"
 #include "scene/meshlabels.h"
 #include "scene/meshpick.h"
 #include "scene/meshsnapshot.h"
@@ -234,7 +233,7 @@ GlobeView::GlobeView(MapCanvas *canvas) : QWidget(canvas), m_canvas(canvas)
     m_drapeTimer = new QTimer(this);
     m_drapeTimer->setSingleShot(true);
     m_drapeTimer->setInterval(kDrapeSettleMs);
-    connect(m_drapeTimer, &QTimer::timeout, this, &GlobeView::invalidateMesh);
+    connect(m_drapeTimer, &QTimer::timeout, this, &GlobeView::invalidateMeshPlacement);
     m_waterTimer = new QTimer(this);
     m_waterTimer->setInterval(16); // P5.7d: the ripples at 60 Hz (F7)
     connect(m_waterTimer, &QTimer::timeout, this, &GlobeView::advanceWaterClock);
@@ -560,6 +559,13 @@ void GlobeView::rebuildVectors()
 void GlobeView::invalidateMesh()
 {
     m_meshDirty = true;
+    m_meshRecolor = true; // a layer, its visibility or its source may change the colors
+    m_meshTimer->start();
+}
+
+void GlobeView::invalidateMeshPlacement()
+{
+    m_meshDirty = true; // the same cells keep their colors (M2)
     m_meshTimer->start();
 }
 
@@ -623,10 +629,8 @@ void GlobeView::rebuildMesh()
     QObject *source = results ? static_cast<QObject *>(results) : mesh;
     if (!source || !m_frame) {
         if (m_meshSnapshot || m_meshColors || m_meshSelection || m_meshVertices || m_meshArrows ||
-            m_meshStreaks || m_meshDrape) {
+            m_meshStreaks) {
             m_meshSnapshot.reset();
-            m_meshDrapeGeometry.reset();
-            m_meshDrape.reset();
             m_meshColors.reset();
             m_meshFields.reset();
             m_meshLabels.reset();
@@ -655,11 +659,9 @@ void GlobeView::rebuildMesh()
         publishParticles(); // on the terrain, without a mesh
         return;
     }
-    // Mesh drape (owner 2026-12-09): on the ground (Draped, or Automatic on a terrain) the cells,
-    // edges and selection are painted into the imagery, never cut by its bumps, and the 3D cells
-    // are not drawn. The vertex markers, arrows, streaks and the water stay 3D.
-    const bool painted = m_frame->isGlobe() && m_heightField.meshOnGround();
-    bool drapeStale = !painted;
+    // Owner 2026-12-10: the cells are drawn in 3D wherever the mesh is placed. On the ground
+    // (Draped, or Automatic on a terrain) their vertices stand on the displayed terrain
+    // (MeshSnapshot::onGround; the drape painted into the imagery blurred them), else at the bed.
     // The layer's geometry can land after the layer (an async source): the revision tells.
     const quint64 geomRevision = results ? results->geomRevision() : mesh->geomRevision();
     if (m_meshDirty || !m_meshSnapshot || m_meshSource != source ||
@@ -684,19 +686,25 @@ void GlobeView::rebuildMesh()
         if (bedChanged)
             invalidateNetwork();
         m_meshTerrainRevision = m_terrain->drapeRevision();
-        m_meshSnapshot =
+        std::shared_ptr<const MeshSnapshot> fresh =
             results ? buildMeshSnapshot(*results, *m_frame, &m_heightField)
                     : buildMeshSnapshot(*mesh, *m_frame, &m_heightField, meshMetersPerUnit(*mesh));
+        // Owner 2026-12-10: terrain tiles landing under the mesh re-place its vertices only. The
+        // same cells (the source, its geometry revision, the cell and edge counts) keep their
+        // colors, fields and labels; the selection's markers and the overlays move with them.
+        const bool sameCells = !m_meshRecolor && m_meshSnapshot && fresh &&
+                               m_meshSource == source &&
+                               m_meshSnapshot->cellCount == fresh->cellCount &&
+                               m_meshSnapshot->geomRevision == fresh->geomRevision &&
+                               m_meshSnapshot->edgeSlopes.size() == fresh->edgeSlopes.size();
+        m_meshRecolor = false;
+        m_meshSnapshot = std::move(fresh);
         m_meshSource = source;
         m_meshDirty = false;
-        m_meshColorsDirty = m_meshSelectionDirty = true;
-        m_meshDrapeGeometry =
-            !painted ? nullptr
-            : results
-                ? buildMeshDrapeGeometry(meshTopology(*results), *m_frame)
-                : buildMeshDrapeGeometry(meshTopology(*mesh, meshMetersPerUnit(*mesh)), *m_frame);
-        drapeStale = true;
-        m_item->setMesh(painted ? nullptr : m_meshSnapshot);
+        if (!sameCells)
+            m_meshColorsDirty = true;
+        m_meshSelectionDirty = m_meshOverlaysDirty = true;
+        m_item->setMesh(m_meshSnapshot);
         scheduleImagerySync(); // the terrain mask follows the footprint
     }
     // P5.8: the vertex and vector rows restyle and step with the colors (the same layer signals)
@@ -704,20 +712,28 @@ void GlobeView::rebuildMesh()
     if (m_meshColorsDirty)
         m_meshOverlaysDirty = true;
     if (m_meshColorsDirty) {
+        ++m_meshColorBuilds;
         const bool covered = m_meshColors && m_meshColors->coversTerrain;
         // C6b: with the snapshot, the colors carry the edge row's per-edge strokes. Phase D
-        // (owner 2026-12-09, "Paint into drape"): the displays 2D draws per pixel are painted
-        // over the cells on the ground and drawn over them at the bed (MeshPass); the cells
-        // carry only the rows under them.
-        m_meshColors = !m_meshSnapshot ? nullptr
-                       : results
-                           ? buildMeshColors(*results, meshLayer2D(), m_meshSnapshot.get(), true)
-                           : buildMeshColors(*mesh, m_meshSnapshot.get());
-        m_meshFields = m_meshSnapshot && results ? buildMeshFields(*results) : nullptr;
+        // (owner 2026-12-09, "Paint into drape"): the displays 2D draws per pixel are drawn
+        // over the cells (MeshPass); the cells carry only the rows under them.
+        // Owner 2026-12-10 (selection lag): a highlight change asks for a repaint too; colors
+        // and fields equal to the current ones are not adopted, so the item keeps its buffers.
+        std::shared_ptr<const MeshColorsSnapshot> colors =
+            !m_meshSnapshot ? nullptr
+            : results       ? buildMeshColors(*results, meshLayer2D(), m_meshSnapshot.get(), true)
+                            : buildMeshColors(*mesh, m_meshSnapshot.get());
+        std::shared_ptr<const MeshFieldsSnapshot> fields =
+            m_meshSnapshot && results ? buildMeshFields(*results) : nullptr;
         m_meshColorsDirty = false;
-        drapeStale = true; // a step, a style
-        m_item->setMeshColors(m_meshColors);
-        m_item->setMeshFields(m_meshFields);
+        if (!sameMeshColors(m_meshColors.get(), colors.get())) {
+            m_meshColors = std::move(colors);
+            m_item->setMeshColors(m_meshColors);
+        }
+        if (!sameMeshFields(m_meshFields.get(), fields.get())) {
+            m_meshFields = std::move(fields);
+            m_item->setMeshFields(m_meshFields);
+        }
         if ((m_meshColors && m_meshColors->coversTerrain) != covered)
             scheduleImagerySync(); // the terrain mask follows what covers it
         // D4: the value labels 2D draws at the step, the isolines' along the lines drawn.
@@ -728,25 +744,15 @@ void GlobeView::rebuildMesh()
             m_overlay->update();
     }
     if (m_meshSelectionDirty) {
+        // Owner 2026-12-10: the shown mesh layer's picked edges and vertices too, mapped onto the
+        // geometry (with the results as well); its vertex markers join the rows' below (every
+        // signal that reflags also marks the overlays dirty).
         m_meshSelection = !m_meshSnapshot ? nullptr
-                          : results       ? buildMeshSelection(*results)
-                                          : buildMeshSelection(*mesh);
+                          : results
+                              ? buildMeshSelection(*results, meshLayer2D(), m_meshSnapshot.get())
+                              : buildMeshSelection(*mesh, m_meshSnapshot.get());
         m_meshSelectionDirty = false;
-        drapeStale = true;
         m_item->setMeshSelection(m_meshSelection);
-    }
-    if (drapeStale) {
-        // The painted state: the colors, the selection and the fields.
-        std::optional<BasemapTileSource::Layer> drape;
-        if (painted) {
-            drape = drapeMesh(m_meshDrapeGeometry, m_meshColors, m_meshSelection, m_meshFields);
-            if (drape)
-                drape->renderRevision = ++m_drapeClock;
-        }
-        if (drape || m_meshDrape) {
-            m_meshDrape = std::move(drape);
-            scheduleImagerySync();
-        }
     }
     if (m_meshOverlaysDirty) {
         SWMM2DMeshLayer *meshRows = meshLayer2D();
@@ -758,7 +764,7 @@ void GlobeView::rebuildMesh()
         m_meshArrows =
             results ? buildMeshArrows(*results, sampling, *m_frame, &m_heightField) : nullptr;
         m_meshOverlaysDirty = false;
-        m_item->setMeshVertices(m_meshVertices);
+        m_item->setMeshVertices(mergeMeshVertices(m_meshVertices, m_meshSelection.get()));
         m_item->setMeshArrows(m_meshArrows);
     }
     publishWater(results);
@@ -1030,8 +1036,6 @@ void GlobeView::syncImagery()
                 snapshot.opacity = tiles->opacity();
                 layers.append(snapshot);
                 names.append(tiles->name());
-            } else if (m_meshDrape && m_meshSource == static_cast<QObject *>(layer)) {
-                layers.append(*m_meshDrape); // Mesh drape (owner 2026-12-09)
             } else if (const auto drape = drapeOf(layer)) {
                 layers.append(*drape);
             }
@@ -1047,10 +1051,11 @@ void GlobeView::syncImagery()
                 m_meshMask = drapeMeshMask(*m_meshSnapshot, *m_frame);
             if (m_meshMask) {
                 BasemapTileSource::Layer mask = *m_meshMask;
-                // Mesh drape: the painted mesh is the terrain's imagery, so never cut out; the
-                // half mask keeps the arrows, streaks and water on it in front.
+                // On the ground the cells stand on the terrain: the half mask keeps them, and
+                // the arrows, streaks and water on them, in front of its finer bumps.
                 mask.opacity =
-                    !m_meshDrape && m_meshColors && m_meshColors->coversTerrain ? 1.0 : 0.5;
+                    !m_meshSnapshot->onGround && m_meshColors && m_meshColors->coversTerrain ? 1.0
+                                                                                             : 0.5;
                 layers.append(mask);
             }
         }
@@ -1176,7 +1181,7 @@ void GlobeView::syncRelief()
     m_item->setDisplay(display, base);
     m_heightField.setRelief(m_terrainDisplay ? m_terrainDisplay->exaggeration() : 1.0, base);
     invalidateNetwork();
-    invalidateMesh(); // P5.3: the bed and the skirt follow the exaggeration and base height
+    invalidateMeshPlacement(); // P5.3: the bed and skirt follow the exaggeration and base height
 }
 
 void GlobeView::syncReference()
@@ -1196,7 +1201,7 @@ void GlobeView::syncReference()
     if (kind != m_surfaceKind) {
         m_surfaceKind = kind;
         invalidateNetwork(); // the stems, the rings and the glyphs meet a different ground
-        invalidateMesh();    // Mesh drape: Automatic paints the mesh on a terrain only
+        invalidateMeshPlacement(); // Automatic: the mesh on a terrain only (MeshSnapshot::onGround)
     }
     if (m_terrainDisplay) {
         m_terrainDisplay->setSurfaceKind(kind);

@@ -17,7 +17,9 @@
  *            displays drawn per pixel (MeshFieldsSnapshot) draw over the cells, one draw per
  *            layer from the bottom up as mesh_field.frag shades them, each layer's corner values
  *            and colors in two textures of its own; the edges and the selection then draw again
- *            over them, as 2D keeps them on top.
+ *            over them, as 2D keeps them on top. Owner 2026-12-10: a 2D mesh layer's selected
+ *            edges (MeshSelectionSnapshot::edgeFlags, one R8 texel per edge) wear 2D's cyan
+ *            highlight stroke; its selected vertices are the overlay pass's markers.
  * @author    Caleb Buahin <caleb.buahin@gmail.com>
  * @date      2026
  * @copyright Copyright (c) 2026 Caleb Buahin. All rights reserved.
@@ -60,6 +62,9 @@ public:
     static constexpr int kCellTextureWidth = 2048;     ///< Cells per row of the cell textures.
     static constexpr double kDefaultEdgeWidth = 1.0;   ///< Logical pixels.
     static constexpr double kSelectionEdgeWidth = 2.0; ///< The 2D highlight outline, logical px.
+    /// Owner 2026-12-10: 2D's edge highlight stroke (SWMM2DMeshQSGRenderer's kSelEdgeHW), in
+    /// logical px; mesh_cells.frag draws it in kSelectedEdge.
+    static constexpr double kSelectedEdgeWidth = 3.2;
     static constexpr double kEdgeFadePixels = 6.0; ///< Edges fade out as cells shrink below this.
     static constexpr int kMaxFieldLevels = 256; ///< Phase D: mesh_field.frag's levels and colors.
     /// Of the depth, toward the eye: the cells (and the water on them) win over a terrain at the
@@ -79,6 +84,9 @@ public:
     /*! \brief SWMM2DResultsQSGRenderer's cell highlight: translucent cyan fill, gold outline. */
     static const QColor kSelectionFill;
     static const QColor kSelectionEdge;
+    /*! \brief Owner 2026-12-10: 2D's edge highlight color (kSelEdgeColor in the 2D renderer): the
+     *         constant mesh_cells.frag strokes a selected edge with. */
+    static const QColor kSelectedEdge;
 
     /*!
      * \struct Stats
@@ -89,6 +97,7 @@ public:
         int triangles = 0;              ///< Display triangles drawn (cells).
         int skirtTriangles = 0;         ///< Skirt wall triangles drawn (P5.3).
         int selected = 0;               ///< Cells flagged selected in the uploaded selection.
+        int selectedEdges = 0; ///< Owner 2026-12-10: edges flagged in it (the mesh layer's).
         bool uploadedGeometry = false;  ///< The mesh's vertex buffer was (re)made this frame.
         bool uploadedColors = false;    ///< The colors texture was written this frame.
         bool uploadedSelection = false; ///< The flags texture was written this frame.
@@ -178,6 +187,7 @@ private:
     std::unique_ptr<QRhiTexture> m_flagTexture;      ///< R8, kCellTextureWidth wide.
     std::unique_ptr<QRhiTexture> m_edgeColorTexture; ///< C6b: RGBA8 per edge, 2,048 wide.
     std::unique_ptr<QRhiTexture> m_edgeWidthTexture; ///< C6b: R32F per edge, 2,048 wide.
+    std::unique_ptr<QRhiTexture> m_edgeFlagTexture;  ///< Owner 2026-12-10: R8 per edge, selected.
     std::unique_ptr<QRhiSampler> m_sampler;
     std::unique_ptr<QRhiShaderResourceBindings> m_bindings;
     std::unique_ptr<QRhiGraphicsPipeline> m_pipeline;
@@ -188,6 +198,7 @@ private:
     int m_edgeTextureRows = 0;  ///< C6b: rows of the edge textures.
     int m_edgeTextureEdges = 0; ///< C6b: the edges they were sized for.
     bool m_perEdge = false;     ///< C6b: the uploaded colors carry per-edge strokes.
+    bool m_edgesSelected = false; ///< Owner 2026-12-10: the uploaded selection flags edges.
     quint32 m_uniformStride = 0;
     quint32 m_uniformSlots = 0;
     bool m_bindingsChanged = false;

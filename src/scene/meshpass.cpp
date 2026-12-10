@@ -92,6 +92,7 @@ QRhiVertexInputLayout vertexLayout()
 
 const QColor MeshPass::kSelectionFill(0, 200, 255, 110);
 const QColor MeshPass::kSelectionEdge(255, 215, 0, 235);
+const QColor MeshPass::kSelectedEdge(0, 200, 255, 235);
 
 MeshPass::MeshPass() = default;
 
@@ -142,6 +143,7 @@ void MeshPass::release()
     m_flagTexture.reset();
     m_edgeColorTexture.reset();
     m_edgeWidthTexture.reset();
+    m_edgeFlagTexture.reset();
     m_sampler.reset();
     m_geometryRevision = 0;
     m_colorsRevision = 0;
@@ -154,6 +156,7 @@ void MeshPass::release()
     m_edgeTextureRows = 0;
     m_edgeTextureEdges = 0;
     m_perEdge = false;
+    m_edgesSelected = false;
     m_uniformStride = 0;
     m_uniformSlots = 0;
     m_bindingsChanged = false;
@@ -257,17 +260,22 @@ bool MeshPass::ensureTextures(QRhi *rhi, QRhiResourceUpdateBatch *updates)
     // bindings always hold a texture); read only while the colors carry them (mesh.edge.w).
     const int edges = std::max(1, int(m_mesh->edgeSlopes.size()));
     const int edgeRows = (edges + kCellTextureWidth - 1) / kCellTextureWidth;
-    if (!m_edgeColorTexture || !m_edgeWidthTexture || edgeRows != m_edgeTextureRows ||
-        edges != m_edgeTextureEdges) {
+    if (!m_edgeColorTexture || !m_edgeWidthTexture || !m_edgeFlagTexture ||
+        edgeRows != m_edgeTextureRows || edges != m_edgeTextureEdges) {
         m_edgeColorTexture.reset(
             rhi->newTexture(QRhiTexture::RGBA8, QSize(kCellTextureWidth, edgeRows)));
         m_edgeWidthTexture.reset(
             rhi->newTexture(QRhiTexture::R32F, QSize(kCellTextureWidth, edgeRows)));
-        if (!m_edgeColorTexture->create() || !m_edgeWidthTexture->create())
+        // Owner 2026-12-10: the selected edges, one flag per edge (uploaded with the selection).
+        m_edgeFlagTexture.reset(
+            rhi->newTexture(QRhiTexture::R8, QSize(kCellTextureWidth, edgeRows)));
+        if (!m_edgeColorTexture->create() || !m_edgeWidthTexture->create() ||
+            !m_edgeFlagTexture->create())
             return false;
         m_edgeTextureRows = edgeRows;
         m_edgeTextureEdges = edges;
         m_colorsRevision = 0;
+        m_selectionRevision = 0;
         m_bindingsChanged = true;
     }
     const std::size_t texelCount = std::size_t(kCellTextureWidth) * std::size_t(rows);
@@ -329,10 +337,29 @@ bool MeshPass::ensureTextures(QRhi *rhi, QRhiResourceUpdateBatch *updates)
                                QRhiTextureUploadEntry(0, 0,
                                                       QRhiTextureSubresourceUploadDescription(
                                                           texels.data(), quint32(texels.size()))));
+        // Owner 2026-12-10: the mesh layer's selected edges travel with the flags; their texture
+        // is written while some are selected, or once more to clear the ones it held.
+        const std::size_t edgeTotal = m_mesh->edgeSlopes.size();
+        const bool edgesSelected = flagsFit && edgeTotal > 0 &&
+                                   m_selection->edgeFlags.size() == edgeTotal &&
+                                   m_selection->selectedEdges > 0;
+        if (edgesSelected || m_edgesSelected) {
+            std::vector<quint8> edgeTexels(
+                std::size_t(kCellTextureWidth) * std::size_t(m_edgeTextureRows), 0u);
+            if (edgesSelected)
+                std::copy_n(m_selection->edgeFlags.cbegin(), edgeTotal, edgeTexels.begin());
+            updates->uploadTexture(
+                m_edgeFlagTexture.get(),
+                QRhiTextureUploadEntry(0, 0,
+                                       QRhiTextureSubresourceUploadDescription(
+                                           edgeTexels.data(), quint32(edgeTexels.size()))));
+        }
+        m_edgesSelected = edgesSelected;
         m_selectionRevision = wantFlags;
         m_stats.uploadedSelection = true;
     }
     m_stats.selected = flagsFit ? m_selection->selectedCount : 0;
+    m_stats.selectedEdges = m_edgesSelected ? m_selection->selectedEdges : 0;
     return true;
 }
 
@@ -364,7 +391,9 @@ bool MeshPass::ensureUniforms(QRhi *rhi)
              QRhiShaderResourceBinding::sampledTexture(3, QRhiShaderResourceBinding::FragmentStage,
                                                        m_edgeColorTexture.get(), m_sampler.get()),
              QRhiShaderResourceBinding::sampledTexture(4, QRhiShaderResourceBinding::FragmentStage,
-                                                       m_edgeWidthTexture.get(), m_sampler.get())});
+                                                       m_edgeWidthTexture.get(), m_sampler.get()),
+             QRhiShaderResourceBinding::sampledTexture(5, QRhiShaderResourceBinding::FragmentStage,
+                                                       m_edgeFlagTexture.get(), m_sampler.get())});
         if (!m_bindings->create())
             return false;
         m_bindingsChanged = false;
@@ -621,6 +650,8 @@ void MeshPass::writeUniforms(QRhi *rhi, QRhiResourceUpdateBatch *updates, const 
     // R38: the sun's brightness, while the sun lights the cells (the hillshade, as block[43]).
     block[64] = input.hillshade ? float(std::max(input.sunBrightness, 0.0)) : 1.0f;
     block[65] = m_drawFields ? 1.0f : 0.0f; // Phase D: under fields, the cells alone
+    // Owner 2026-12-10: the selected edges' stroke half width in device px; 0 while none is.
+    block[66] = m_edgesSelected ? float(0.5 * kSelectedEdgeWidth * dpr) : 0.0f;
     const Mat4d viewMatrix = view.viewMatrix();
     const auto writeSlots = [&](quint32 first) {
         for (std::size_t c = 0; c < m_ranges.size(); ++c) {

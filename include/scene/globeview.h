@@ -82,7 +82,6 @@ class ModelMarker;
 struct MeshArrowsSnapshot;
 struct MeshStreaksSnapshot;
 struct MeshColorsSnapshot;
-struct MeshDrapeGeometry;
 struct MeshFieldsSnapshot;
 struct MeshLabelsSnapshot;
 struct MeshSelectionSnapshot;
@@ -143,9 +142,9 @@ public:
     {
         return m_meshColors;
     }
-    /*! \brief Mesh drape (owner 2026-12-09): the mesh is painted into the imagery (its cells,
-     *  edges and selection) instead of drawn in 3D. */
-    [[nodiscard]] bool meshDraped() const { return m_meshDrape.has_value(); }
+    /*! \brief Owner 2026-12-10: how many times the cells' colors were rebuilt (a row's repaint, a
+     *  step); terrain tiles landing under the mesh re-place its vertices without one. For tests. */
+    [[nodiscard]] quint64 meshColorBuilds() const { return m_meshColorBuilds; }
     /*! \brief P5.3: which of the mesh's cells are highlighted; null without a mesh. */
     [[nodiscard]] std::shared_ptr<const MeshSelectionSnapshot> meshSelection() const
     {
@@ -385,6 +384,9 @@ private:
     void watchLayer(OpenSWMMVisLayer *layer);
     /*! \brief P5.3: the 2D mesh's geometry, layer or frame changed: rebuilt at the next turn. */
     void invalidateMesh();
+    /*! \brief Owner 2026-12-10 (M2): the terrain under the mesh, the relief or the surface kind
+     *  moved it: its vertices are re-placed at the next turn; the same cells keep their colors. */
+    void invalidateMeshPlacement();
     /*! \brief P5.3: the 2D results stepped or restyled: the cell colors are rebuilt. */
     void invalidateMeshColors();
     /*! \brief P5.3: the 2D results' highlighted cells changed: the selection flags are rebuilt. */
@@ -506,7 +508,11 @@ private:
     quint64 m_meshTerrainRevision = 0;
     QTimer *m_drapeTimer = nullptr; ///< Re-places the mesh once a burst of tiles under it lands.
     bool m_meshDirty = true;
+    /// Owner 2026-12-10: the next geometry build recolors the cells (invalidateMesh sets it;
+    /// invalidateMeshPlacement, which re-places the vertices only, does not).
+    bool m_meshRecolor = true;
     bool m_meshColorsDirty = true;
+    quint64 m_meshColorBuilds = 0; ///< Owner 2026-12-10: runs of the colors branch.
     bool m_meshSelectionDirty = true;
     /// P5.8: the vertex markers and the arrows; also set when the camera settles (the footprint
     /// and the scale may have moved).
@@ -522,10 +528,6 @@ private:
     std::shared_ptr<const MeshStreaksSnapshot> m_meshStreaks;   ///< P5.8c.
     std::shared_ptr<const ParticlesSnapshot> m_particles;       ///< Particle Tracer.
     std::optional<BasemapTileSource::Layer> m_meshMask; ///< The terrain mask of m_meshSnapshot.
-    /// Mesh drape (owner 2026-12-09): while the mesh is on the ground (HeightField::meshOnGround,
-    /// on the globe), its plane geometry and the painted imagery layer of its current state.
-    std::shared_ptr<const MeshDrapeGeometry> m_meshDrapeGeometry;
-    std::optional<BasemapTileSource::Layer> m_meshDrape;
     // P5.7d: the water over the 2D results, published by publishWater().
     std::shared_ptr<const WaterSnapshot> m_waterSnapshot;
     std::shared_ptr<const WaterLevelsSnapshot> m_waterLevels;

@@ -539,7 +539,6 @@ set(
         include/scene/globeview.h
         include/scene/heightfield.h
         include/scene/meshbed.h
-        include/scene/meshdrape.h
         include/scene/meshlabels.h
         include/scene/surfacekind.h
         include/scene/terraindisplaymodel.h
@@ -1456,7 +1455,6 @@ set(
         src/scene/globeview.cpp
         src/scene/heightfield.cpp
         src/scene/meshbed.cpp
-        src/scene/meshdrape.cpp
         src/scene/meshlabels.cpp
         src/scene/terraindisplaymodel.cpp
         src/scene/terraintilesource.cpp
