@@ -977,7 +977,10 @@ jobs:
           case "${{ runner.os }}" in
             macOS) APP="$DIST/SWMMVis.app/Contents/MacOS/SWMMVis" ;;
             Windows) APP="$DIST/bin/SWMMVis.exe" ;;
-            *) APP="$DIST/bin/SWMMVis" ;;
+            # The Linux install keeps its libraries in lib/ and SWMMVis looks only beside itself
+            # ($ORIGIN); the AppImage step below adds lib/ the same way.
+            *) APP="$DIST/bin/SWMMVis"
+               export LD_LIBRARY_PATH="$DIST/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" ;;
           esac
           SMOKE="build/automation-smoke-${{ matrix.build_subdir }}"
           cmake -S tests/ci/automation_smoke -B "$SMOKE" \
