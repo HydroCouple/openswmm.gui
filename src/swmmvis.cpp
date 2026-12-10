@@ -120,6 +120,7 @@
 #include "ui/panels/featurelayerpanel.h"
 #include "ui/panels/layertreetargets.h"
 #include "ui/dialogs/exportlayerdialog.h"
+#include "io/containermodeltext.h"
 #include "io/meshexport.h"
 #include "io/swmmexport.h"
 #include "io/vectorexport.h"
@@ -6419,10 +6420,12 @@ void SWMMVis::onSaveProject()
         return;
 
     // Same portability preview Save As gives. Without this a plain Save of a
-    // model holding an unportable reference reported nothing at all.
+    // model holding an unportable reference reported nothing at all. A
+    // GeoPackage or HDF5 container gets the container check.
     if (pw->modelLayer())
-        logPortabilityPreflight(pw, pw->modelLayer()->modelFilePath(),
-                                /*isGpkg=*/false);
+        logPortabilityPreflight(
+            pw, pw->modelLayer()->modelFilePath(),
+            openswmmvis::engineInputPluginFor(pw->modelLayer()->modelFilePath()) != nullptr);
 
     QString err;
     if (!pw->save(&err)) {
@@ -6638,7 +6641,7 @@ bool SWMMVis::saveProjectWindowAs(SWMMVisProjectWindow *pw)
     // log panel alongside the save-success line, instead of having to
     // peek inside the saved file to discover surprises. Non-blocking:
     // warnings are surfaced, but the save proceeds regardless.
-    logPortabilityPreflight(pw, inpPath, ext == QStringLiteral("gpkg"));
+    logPortabilityPreflight(pw, inpPath, openswmmvis::engineInputPluginFor(inpPath) != nullptr);
 
     QString err;
     if (!pw->saveAs(inpPath, &err, copyMesh)) {
@@ -7541,7 +7544,19 @@ void SWMMVis::attachMesh2DLayersAsync(SWMMVisProjectWindow *window, const QStrin
         MeshOpenOutcome out;
         QElapsedTimer t;
         t.start();
-        mesh::InpMeshReadResult meshRead = mesh::InpMeshReader::read(filePath);
+        // A GeoPackage or HDF5 model is read through its .inp text, where the mesh is inline.
+        QString textError;
+        const QString textPath = openswmmvis::containerModelText(filePath, &textError);
+        mesh::InpMeshReadResult meshRead;
+        if (textPath.isEmpty())
+            meshRead.errorMsg = textError;
+        else
+            meshRead = mesh::InpMeshReader::read(textPath);
+        // The container holds the mesh; the text is only how it was read.
+        if (meshRead.hasMesh && textPath != filePath) {
+            meshRead.sourcePath = filePath;
+            meshRead.isExternal = false;
+        }
         out.readMs = t.elapsed();
         out.errorMsg = meshRead.errorMsg;
         out.warning = meshRead.warning;
@@ -10963,7 +10978,7 @@ void SWMMVis::runSimulationForGeneration(const QUuid &requestedSessionId,
 
     QString inpPath = pw->modelLayer()->modelFilePath();
     if (inpPath.isEmpty()) {
-        onLogMessage(tr("Save the project before running — Run uses the .inp on disk."),
+        onLogMessage(tr("Save the project before running — Run uses the saved model file."),
                      OpenSWMMVisLogMessage::Warning);
         return;
     }

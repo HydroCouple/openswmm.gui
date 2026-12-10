@@ -18,6 +18,8 @@
  * @copyright Copyright (c) 2026 Caleb Buahin. All rights reserved.
  */
 
+#include "io/containermodeltext.h"
+#include "io/engineinputplugin.h"
 #include "layers/swmm2dmeshlayer.h"
 #include "layers/swmmmodellayer.h"
 #include "map/mapcanvas.h"
@@ -25,6 +27,8 @@
 #include "mesh/inpmeshreader.h"
 #include "project/openswmmvisworkspace.h"
 #include "project/generatedmeshartifacts.h"
+#include "project/projectserializer.h"
+#include "simulation/simulationrunner.h"
 #include "swmmvisprojectwindow.h"
 
 #include <openswmm/engine/openswmm_engine.h>
@@ -162,6 +166,49 @@ QByteArray readBytes(const QString &path)
 {
     QFile file(path);
     return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray();
+}
+
+/**
+ * @brief Give a saved model's .inp text, reopening a GeoPackage or HDF5 container first.
+ * @param[in] model Saved .inp, .gpkg or .h5 path.
+ * @return The .inp itself, or <model>.reopened.inp beside the container, written for review
+ * by a fresh engine that opened it (mesh inline); empty when it cannot be opened or written.
+ */
+QString reopenedText(const QString &model)
+{
+    const char *plugin = openswmmvis::engineInputPluginFor(model);
+    if (!plugin)
+        return model;
+    SWMM_Engine engine = swmm_engine_create();
+    const QString text = model + QStringLiteral(".reopened.inp");
+    const bool written =
+        engine &&
+        swmm_engine_open(engine, model.toUtf8().constData(), nullptr, nullptr, plugin) == 0 &&
+        swmm_options_set_ext(engine, "MESH_FILE", "") == 0 &&
+        swmm_model_write(engine, text.toUtf8().constData()) == 0;
+    if (!written && engine)
+        qWarning().noquote() << "reopen" << model << swmm_get_last_error_msg(engine);
+    if (engine) {
+        swmm_engine_close(engine);
+        swmm_engine_destroy(engine);
+    }
+    return written ? text : QString();
+}
+
+/**
+ * @brief Check a saved model file is the format its name says.
+ * @param[in] model Saved .inp, .gpkg or .h5 path.
+ * @return True when a .gpkg starts as SQLite, an .h5 as HDF5, and an .inp as text.
+ */
+bool hasFormatOfItsName(const QString &model)
+{
+    const QByteArray bytes = readBytes(model);
+    const QString suffix = QFileInfo(model).suffix().toLower();
+    if (suffix == QLatin1String("gpkg"))
+        return bytes.startsWith("SQLite format 3");
+    if (suffix == QLatin1String("h5"))
+        return bytes.startsWith("\x89HDF\r\n\x1a\n");
+    return !bytes.isEmpty() && !bytes.startsWith("SQLite") && !bytes.startsWith("\x89HDF");
 }
 
 /**
@@ -449,14 +496,38 @@ private slots:
      */
     void saveAsWarnsOnSharedNamedOutputs();
     /**
-     * @brief Register the .inp and .gpkg targets for an edited inline mesh with infiltration.
+     * @brief Register the .inp, .gpkg and .h5 targets for an edited inline mesh with infiltration.
      */
-    void saveAsKeepsOrReportsMeshInfiltration_data();
+    void saveAsKeepsMeshInfiltration_data();
     /**
-     * @brief Verify Save As of an edited inline mesh carrying infiltration writes the rows to
-     * an .inp, and saves a GeoPackage with a warning that the rows were left out.
+     * @brief Verify Save As of an edited inline mesh carrying infiltration keeps the rows in
+     * each format, writes the format's settings file, and that a reopened container gives the
+     * mesh back through its .inp text (the open path's reader).
      */
-    void saveAsKeepsOrReportsMeshInfiltration();
+    void saveAsKeepsMeshInfiltration();
+    /**
+     * @brief Register the .gpkg and .h5 targets for an imported replacement mesh.
+     */
+    void containerSaveAsKeepsAnImportedMesh_data();
+    /**
+     * @brief Verify Save As to a container writes an imported mesh that the engine has not
+     * taken yet, and places no mesh file beside the container.
+     */
+    void containerSaveAsKeepsAnImportedMesh();
+    /**
+     * @brief Verify Save As refuses the project's feature store as a GeoPackage destination,
+     * which the writer would otherwise fill with model tables.
+     */
+    void saveAsRefusesTheFeatureStore();
+    /**
+     * @brief Register the .gpkg and .h5 targets for a model that reads an external file.
+     */
+    void containerRunReadsItsOwnInputs_data();
+    /**
+     * @brief Verify a run of a saved container lists, among the inputs it protects, the copy of
+     * an input file that the container carries.
+     */
+    void containerRunReadsItsOwnInputs();
 
 private:
     /*! Fresh project folder + loaded window for one test. Each test gets its
@@ -1319,10 +1390,18 @@ void TestMeshImport::saveAsWarnsOnSharedNamedOutputs_data()
     QTest::addColumn<bool>("otherFolder");
     QTest::addColumn<bool>("untitled");
     QTest::addColumn<bool>("warns");
-    QTest::newRow("same-folder") << true << false << false << true;
-    QTest::newRow("other-folder") << true << true << false << true;
-    QTest::newRow("added-after-save") << false << false << false << false;
-    QTest::newRow("untitled") << true << false << true << false;
+    QTest::addColumn<QString>("suffix"); // the saved model's format
+    QTest::addColumn<QString>("via");    // a container saved first, then saved as the target
+    const QString inp = QStringLiteral("inp");
+    QTest::newRow("same-folder") << true << false << false << true << inp << QString();
+    QTest::newRow("other-folder") << true << true << false << true << inp << QString();
+    QTest::newRow("added-after-save") << false << false << false << false << inp << QString();
+    QTest::newRow("untitled") << true << false << true << false << inp << QString();
+    QTest::newRow("to-gpkg") << true << false << false << true << QStringLiteral("gpkg")
+                             << QString();
+    QTest::newRow("to-h5") << true << false << false << true << QStringLiteral("h5") << QString();
+    QTest::newRow("from-gpkg") << true << false << false << true << inp << QStringLiteral("gpkg");
+    QTest::newRow("from-h5") << true << false << false << true << inp << QStringLiteral("h5");
 }
 
 void TestMeshImport::saveAsWarnsOnSharedNamedOutputs()
@@ -1331,6 +1410,8 @@ void TestMeshImport::saveAsWarnsOnSharedNamedOutputs()
     QFETCH(bool, otherFolder);
     QFETCH(bool, untitled);
     QFETCH(bool, warns);
+    QFETCH(QString, suffix);
+    QFETCH(QString, via);
     const QString scenario =
         QStringLiteral("saveas_named_outputs_%1").arg(QString::fromLatin1(QTest::currentDataTag()));
     const QString fixture = QDir(m_outRoot).filePath(scenario + QStringLiteral("_source.inp"));
@@ -1350,20 +1431,25 @@ void TestMeshImport::saveAsWarnsOnSharedNamedOutputs()
     const QDir target(otherFolder ? project.filePath(QStringLiteral("other")) : project.path());
     QVERIFY(QDir().mkpath(target.path()));
     QString error;
-    QVERIFY2(window->saveAs(target.filePath(QStringLiteral("flood.inp")), &error),
+    // The container is then the original project, whose outputs are read through its text.
+    if (!via.isEmpty())
+        QVERIFY2(window->saveAs(project.filePath(QStringLiteral("first.") + via), &error),
+                 qPrintable(error));
+    QVERIFY2(window->saveAs(target.filePath(QStringLiteral("flood.") + suffix), &error),
              qPrintable(error));
     const QStringList shared = window->lastSaveWarnings().filter(QStringLiteral("model.hsf"));
     QCOMPARE(shared.size(), warns ? 1 : 0);
 }
 
-void TestMeshImport::saveAsKeepsOrReportsMeshInfiltration_data()
+void TestMeshImport::saveAsKeepsMeshInfiltration_data()
 {
     QTest::addColumn<QString>("suffix");
     QTest::newRow("inp") << QStringLiteral("inp");
     QTest::newRow("gpkg") << QStringLiteral("gpkg");
+    QTest::newRow("h5") << QStringLiteral("h5");
 }
 
-void TestMeshImport::saveAsKeepsOrReportsMeshInfiltration()
+void TestMeshImport::saveAsKeepsMeshInfiltration()
 {
     QFETCH(QString, suffix);
     const QString scenario = QStringLiteral("saveas_mesh_infiltration_%1")
@@ -1390,17 +1476,142 @@ void TestMeshImport::saveAsKeepsOrReportsMeshInfiltration()
     QString error;
     QVERIFY2(window->saveAs(target, &error), qPrintable(error));
     QCOMPARE(readBytes(originalModel), originalBytes);
-    const QStringList left = window->lastSaveWarnings().filter(QStringLiteral("[2D_INFILTRATION"));
-    if (suffix == QLatin1String("inp")) {
-        QVERIFY(left.isEmpty());
-        const auto saved = mesh::InpMeshReader::read(target);
-        QVERIFY2(saved.hasMesh, qPrintable(saved.errorMsg));
-        QCOMPARE(saved.mesh.infilDefaults.size(), 1);
-        QCOMPARE(saved.mesh.infilDefaults.first().tag, QStringLiteral("*"));
-    } else {
-        QVERIFY(readBytes(target).startsWith("SQLite format 3"));
-        QCOMPARE(left.size(), 1);
-    }
+    QVERIFY(hasFormatOfItsName(target));
+    QVERIFY(window->lastSaveWarnings().filter(QStringLiteral("[2D_INFILTRATION")).isEmpty());
+    QVERIFY(QFileInfo::exists(ProjectSerializer::sidecarPathFor(target)));
+    const QString text = reopenedText(target);
+    QVERIFY(!text.isEmpty());
+    const auto saved = mesh::InpMeshReader::read(text);
+    QVERIFY2(saved.hasMesh, qPrintable(saved.errorMsg));
+    QCOMPARE(saved.mesh.vertices.size(), original.mesh.vertices.size());
+    QCOMPARE(saved.mesh.infilDefaults.size(), 1);
+    QCOMPARE(saved.mesh.infilDefaults.first().tag, QStringLiteral("*"));
+    // Opening the saved file reads the mesh through the same text form.
+    QString textError;
+    const auto opened =
+        mesh::InpMeshReader::read(openswmmvis::containerModelText(target, &textError));
+    QVERIFY2(opened.hasMesh, qPrintable(textError + opened.errorMsg));
+    QCOMPARE(opened.mesh.vertices.size(), original.mesh.vertices.size());
+    QCOMPARE(opened.mesh.infilDefaults.size(), 1);
+    if (suffix == QLatin1String("inp"))
+        return;
+
+    // Reopened through its plugin and saved in place, the container keeps the rows.
+    window.reset(new SWMMVisProjectWindow(m_workspace, target, nullptr));
+    QList<QString> openWarnings, openErrors;
+    QVERIFY2(window->loadModel(openWarnings, openErrors), qPrintable(openErrors.join(';')));
+    QVERIFY2(window->save(&error), qPrintable(error));
+    QVERIFY(hasFormatOfItsName(target));
+    const auto again = mesh::InpMeshReader::read(reopenedText(target));
+    QVERIFY2(again.hasMesh, qPrintable(again.errorMsg));
+    QCOMPARE(again.mesh.vertices.size(), original.mesh.vertices.size());
+    QCOMPARE(again.mesh.infilDefaults.size(), 1);
+}
+
+void TestMeshImport::containerSaveAsKeepsAnImportedMesh_data()
+{
+    QTest::addColumn<QString>("suffix");
+    QTest::newRow("gpkg") << QStringLiteral("gpkg");
+    QTest::newRow("h5") << QStringLiteral("h5");
+}
+
+void TestMeshImport::containerSaveAsKeepsAnImportedMesh()
+{
+    QFETCH(QString, suffix);
+    QScopedPointer<SWMMVisProjectWindow> window(
+        openProject(QStringLiteral("container_import_%1").arg(suffix), meshFixturePath()));
+    QVERIFY(window);
+    const auto original = mesh::InpMeshReader::read(window->modelLayer()->modelFilePath());
+    QVERIFY2(original.hasMesh, qPrintable(original.errorMsg));
+    auto *originalLayer = new SWMM2DMeshLayer(original.mesh, original.sourcePath);
+    originalLayer->setActiveMesh(true);
+    originalLayer->setMeshUnitsSI(true);
+    window->canvas()->addLayer(originalLayer, false);
+    window->attachMeshLayer(originalLayer, true);
+    window->setHasChanges(false);
+    const QString source =
+        QDir(m_externalDir).filePath(QStringLiteral("container_sms_%1.2dm").arg(suffix));
+    QVERIFY(writeText(source, smsMesh()));
+    const QByteArray sourceBefore = readBytes(source);
+    QSignalSpy spy(window.data(), &SWMMVisProjectWindow::meshImportFinished);
+    window->importMeshFileAsync(source);
+    if (spy.isEmpty())
+        QVERIFY(spy.wait(30000));
+    QVERIFY2(spy.first().at(0).toBool(), qPrintable(spy.first().at(1).toString()));
+    auto *layer = activeMeshLayer(window->canvas());
+    QVERIFY(layer);
+    QCOMPARE(layer->vertexCount(), 3);
+    const QString pending = layer->sourcePath();
+    QVERIFY(!QFileInfo::exists(pending));
+
+    const QString target = QFileInfo(window->modelLayer()->modelFilePath())
+                               .absoluteDir()
+                               .filePath(QStringLiteral("flood.") + suffix);
+    QString error;
+    QVERIFY2(window->saveAs(target, &error), qPrintable(error));
+    QVERIFY(hasFormatOfItsName(target));
+    const QString text = reopenedText(target);
+    QVERIFY(!text.isEmpty());
+    const auto saved = mesh::InpMeshReader::read(text);
+    QVERIFY2(saved.hasMesh, qPrintable(saved.errorMsg));
+    QCOMPARE(saved.mesh.vertices.size(), 3);
+    QCOMPARE(saved.mesh.triangles.size(), 1);
+    // The container holds the mesh: no mesh file was placed for it, and the source is unchanged.
+    QVERIFY(!QFileInfo::exists(pending));
+    QCOMPARE(readBytes(source), sourceBefore);
+}
+
+void TestMeshImport::saveAsRefusesTheFeatureStore()
+{
+    QScopedPointer<SWMMVisProjectWindow> window(
+        openProject(QStringLiteral("refuse_feature_store")));
+    QVERIFY(window);
+    const QString store = QFileInfo(window->modelLayer()->modelFilePath())
+                              .absoluteDir()
+                              .filePath(QStringLiteral("model.features.gpkg"));
+    QString error;
+    QVERIFY(!window->saveAs(store, &error));
+    QVERIFY2(error.contains(QStringLiteral("feature store")), qPrintable(error));
+    QVERIFY(!QFileInfo::exists(store));
+}
+
+void TestMeshImport::containerRunReadsItsOwnInputs_data()
+{
+    QTest::addColumn<QString>("suffix");
+    QTest::newRow("gpkg") << QStringLiteral("gpkg");
+    QTest::newRow("h5") << QStringLiteral("h5");
+}
+
+void TestMeshImport::containerRunReadsItsOwnInputs()
+{
+    QFETCH(QString, suffix);
+    const QString scenario =
+        QStringLiteral("container_run_inputs_%1").arg(QString::fromLatin1(QTest::currentDataTag()));
+    // The series file sits outside the scenario folder, which openProject recreates.
+    const QString series = QDir(m_outRoot).filePath(scenario + QStringLiteral("_series.dat"));
+    QVERIFY(writeText(series, QStringLiteral("0:00 0.0\n1:00 0.5\n2:00 0.0\n")));
+    QString text = QString::fromUtf8(readBytes(projectFixturePath()));
+    const QString header = QStringLiteral("[TIMESERIES]\n");
+    QVERIFY(text.contains(header));
+    text.replace(header, header + QStringLiteral("TS_FILE FILE \"%1\"\n").arg(series));
+    const QString fixture = QDir(m_outRoot).filePath(scenario + QStringLiteral("_source.inp"));
+    QVERIFY(writeText(fixture, text));
+    QScopedPointer<SWMMVisProjectWindow> window(openProject(scenario, fixture));
+    QVERIFY(window);
+    const QString container = QFileInfo(window->modelLayer()->modelFilePath())
+                                  .absoluteDir()
+                                  .filePath(QStringLiteral("flood.") + suffix);
+    QString error;
+    QVERIFY2(window->saveAs(container, &error), qPrintable(error));
+    // A run of the container reads the copy it carries, not the file it was saved from.
+    const QString copy =
+        container + QStringLiteral(".resources/inputs/") + QFileInfo(series).fileName();
+    const QStringList inputs = SimulationRunner::runInputPaths(container);
+    bool listed = false;
+    for (const QString &input : inputs)
+        listed = listed || SimulationRunner::sameFilePath(input, copy);
+    QVERIFY2(listed, qPrintable(inputs.join(QStringLiteral("; "))));
+    QCOMPARE(readBytes(copy), readBytes(series));
 }
 
 QTEST_MAIN(TestMeshImport)

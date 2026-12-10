@@ -19,12 +19,24 @@
 #include <QSet>
 #include <QStringList>
 
+#include <functional>
+
 // A read-only parse of the prepared built-in save. This checks reference and
 // object-count coherence; it deliberately does not initialize a simulation or
 // require an unfinished authoring model to be ready to run.
 class ProjectSaveValidation
 {
 public:
+    /**
+     * @brief Writes a model from the engine that validated it, such as a GeoPackage or HDF5
+     * container written from the prepared .inp.
+     *
+     * Arguments: the validated engine (borrowed for the call), a required error output, and a
+     * required list receiving the write's warnings. Returns false, with the error set, when the
+     * write fails.
+     */
+    using PreparedModelWriter = std::function<bool(SWMM_Engine, QString *, QStringList *)>;
+
     /**
      * @brief Reparse staged built-in model data and verify saved references/object counts without running a simulation.
      * @param[in] outputs Prepared transaction containing a Model and any Settings/Mesh/Component stages.
@@ -34,12 +46,13 @@ public:
      * @param[in] expectedVertices Expected vertex count; negative uses source count when available, otherwise skips equality.
      * @param[in] expectedCells Expected 2D cell count; negative uses source count when available.
      * @param[in] expectedQuads Expected quadrilateral count; negative uses source count when available.
-     * @return True for coherent built-in references/counts, including authoring drafts with non-resource diagnostics; false on malformed stages, missing resources, parse failures or count mismatches.
-     * @note Creates/removes a validation input beside the final model and uses a temporary lenient engine. External plugin declarations are skipped with a warning; they are neither initialized nor validated.
+     * @param[in] write Optional writer called with the validation engine after every check passes. Its warnings and error are reported like validation's own, with staging paths rewritten to final paths.
+     * @return True for coherent built-in references/counts, including authoring drafts with non-resource diagnostics, and a successful write when one is given; false on malformed stages, missing resources, parse failures, count mismatches or a failed write.
+     * @note Creates/removes a validation input beside the final model and uses a temporary lenient engine. External plugin declarations are skipped with a warning; they are neither initialized nor validated, and are absent from the engine passed to @p write.
      */
     static bool validate(const ProjectSaveOutputs &outputs, SWMM_Engine source, QString *error,
                          QStringList *warnings, int expectedVertices = -1, int expectedCells = -1,
-                         int expectedQuads = -1)
+                         int expectedQuads = -1, const PreparedModelWriter &write = {})
     {
         if (error)
             error->clear();
@@ -312,6 +325,15 @@ public:
             !compareMesh(QStringLiteral("cells"), expectedCells, swmm_2d_cell_count) ||
             !compareMesh(QStringLiteral("quadrilateral cells"), expectedQuads, swmm_2d_quad_count))
             return false;
+        if (write) {
+            QString writeError;
+            QStringList writeWarnings;
+            const bool written = write(engine.get(), &writeError, &writeWarnings);
+            for (const QString &warning : writeWarnings)
+                warn(warning);
+            if (!written)
+                return fail(normalize(writeError));
+        }
         return true;
     }
 

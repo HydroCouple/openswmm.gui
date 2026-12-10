@@ -10,6 +10,7 @@
 
 #include "core/swmmunits.h"
 #include "simulation/simulationrunner.h"
+#include "io/containermodeltext.h"
 #include "io/engineinputplugin.h"
 #include "results/summarytables.h"
 #include "simulation/runpathlease.h"
@@ -433,13 +434,14 @@ struct RunFileReferences {
 
 /**
  * @brief Scan declared built-in input/output resource slots for path protection.
- * @param[in] inp Model file read as UTF-8, with references resolved relative to its directory.
+ * @param[in] inp Model file read as UTF-8, with references resolved relative to its directory. A
+ * GeoPackage or HDF5 model is read through its .inp text (containerModelText).
  * @return Owning path lists, empty for unreadable input; does not recurse through arbitrary plugin/nested datasource dependencies.
  */
 RunFileReferences knownRunReferences(const QString &inp)
 {
     RunFileReferences references;
-    QFile file(inp);
+    QFile file(openswmmvis::containerModelText(inp));
     if (!file.open(QIODevice::ReadOnly | QIODevice::Text))
         return references;
     const QDir directory = QFileInfo(inp).absoluteDir();
@@ -567,7 +569,8 @@ bool sameRunFile(const QString &left, const QString &right)
 
 QString SimulationRunner::parseTwoDOption(const QString &inpPath, const QString &key)
 {
-    QFile file(inpPath);
+    // A GeoPackage or HDF5 model is read through its .inp text.
+    QFile file(openswmmvis::containerModelText(inpPath));
     if (!file.open(QIODevice::ReadOnly | QIODevice::Text))
         return {};
     bool inOptions = false;

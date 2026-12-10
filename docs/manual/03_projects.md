@@ -462,8 +462,10 @@ covered in \ref manual_map_navigation.
 - **Keep the `.inp` and the `.oswp` together.** Move or copy them as a pair, or
   you lose layer CRSs, browser ordering, basemaps, results wiring and the saved
   extent. Zipping the whole project folder is the safe move.
-- **A `.gpkg` save is an export, not a project save.** No `.oswp` sidecar is
-  written alongside it, by design.
+- **A `.gpkg` or `.h5` save keeps the project.** Its settings go to
+  `<file name>.oswp` beside it (for example `flood.gpkg.oswp`), and the file
+  carries copies of the input files the model reads. Move the file and its
+  `.oswp` together.
 - **`Save As` to a new folder is the portability test.** Do it, read the Message
   Logs, and fix anything the pre-flight names before you hand the project over.
 - **Absolute paths are sometimes correct.** A shared network rainfall archive is

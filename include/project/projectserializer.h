@@ -28,6 +28,7 @@
 #ifndef PROJECTSERIALIZER_H
 #define PROJECTSERIALIZER_H
 
+#include "io/engineinputplugin.h"
 #include "mesh/channelburnprofile.h"
 
 #include <QDir>
@@ -108,12 +109,14 @@ public:
                               int sessionIndex = 0);
 
     /*! Canonical sidecar path: same directory + basename as the
-     *  given `.inp`, with the extension swapped to `.oswp`. Empty
-     *  input returns empty. Inlined alongside toRelativePath /
-     *  resolveStoredPath (Slice RB.5) so unit tests can exercise
-     *  it without linking the full ProjectSerializer .cpp.
+     *  given `.inp`, with the extension swapped to `.oswp`. A
+     *  GeoPackage or HDF5 model keeps its whole file name
+     *  (`flood.gpkg.oswp`), so it never takes the settings of the
+     *  `.inp` beside it. Empty input returns empty. Inlined alongside
+     *  toRelativePath / resolveStoredPath (Slice RB.5) so unit tests
+     *  can exercise it without linking the full ProjectSerializer .cpp.
      * @param[in] inpPath Model path; no filesystem existence check is made.
-     * @return Absolute sibling .oswp path using completeBaseName(), or empty for empty input.
+     * @return Absolute sibling .oswp path, or empty for empty input.
      */
     [[nodiscard]] static inline QString sidecarPathFor(const QString &inpPath);
 
@@ -392,7 +395,9 @@ inline QString ProjectSerializer::sidecarPathFor(const QString &inpPath)
     if (inpPath.isEmpty())
         return {};
     const QFileInfo fi(inpPath);
-    return fi.absoluteDir().filePath(fi.completeBaseName() + QStringLiteral(".oswp"));
+    return fi.absoluteDir().filePath(
+        (openswmmvis::engineInputPluginFor(inpPath) ? fi.fileName() : fi.completeBaseName()) +
+        QStringLiteral(".oswp"));
 }
 
 #endif // PROJECTSERIALIZER_H
