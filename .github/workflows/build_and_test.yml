@@ -963,6 +963,41 @@ jobs:
           cmake --install build/${{ matrix.build_subdir }} --config Release --component GuiSdk \
             --prefix "${{ github.workspace }}/dist/gui-sdk/${{ matrix.vcpkg_triplet }}"
 
+      # Request 4h: the bundled SWMMVis Automation in the installed app. The plugin's own test
+      # driver, built against the installed SDK, loads beside it; the plugin's §4 example script
+      # and a sample tool run offscreen (its in-application scenarios section4 and tools-run).
+      # Each run keeps its settings in its own folder and must leave the bundled runtime as it
+      # was, so the package step below still packs what was installed.
+      - name: Smoke the bundled SWMMVis Automation
+        shell: bash
+        timeout-minutes: 25
+        run: |
+          set -euo pipefail
+          DIST="${{ github.workspace }}/dist/${{ matrix.build_subdir }}"
+          case "${{ runner.os }}" in
+            macOS) APP="$DIST/SWMMVis.app/Contents/MacOS/SWMMVis" ;;
+            Windows) APP="$DIST/bin/SWMMVis.exe" ;;
+            *) APP="$DIST/bin/SWMMVis" ;;
+          esac
+          SMOKE="build/automation-smoke-${{ matrix.build_subdir }}"
+          cmake -S tests/ci/automation_smoke -B "$SMOKE" \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_PREFIX_PATH="${{ github.workspace }}/dist/gui-sdk/${{ matrix.vcpkg_triplet }};$QT_ROOT_DIR" \
+            -DCMAKE_OSX_ARCHITECTURES=${{ matrix.cmake_osx_arch }} \
+            -DSWMMVIS_APP="$APP" \
+            -DSWMMVIS_AUTOMATION_SOURCE="${{ github.workspace }}/build/${{ matrix.build_subdir }}/_deps/swmmvisautomation-src" \
+            -DSWMMVIS_QT_PLATFORM_PLUGINS="$QT_ROOT_DIR/plugins/platforms"
+          cmake --build "$SMOKE" --config Release --parallel 2
+          ctest --test-dir "$SMOKE" -C Release --output-on-failure
+
+      - name: Upload the SWMMVis Automation smoke runs (on failure)
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: automation-smoke-${{ matrix.os }}
+          path: build/automation-smoke-${{ matrix.build_subdir }}/evidence
+          if-no-files-found: ignore
+
       - name: Build independent installed-SDK extension
         shell: bash
         run: |
