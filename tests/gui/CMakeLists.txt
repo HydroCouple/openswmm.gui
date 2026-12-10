@@ -3674,7 +3674,10 @@ qt_add_shaders(test_scene_mesh "test_scene_mesh_shaders"
         ${CMAKE_SOURCE_DIR}/src/scene/shaders/globe_sky.frag
         ${CMAKE_SOURCE_DIR}/src/scene/shaders/mesh_cells.vert
         ${CMAKE_SOURCE_DIR}/src/scene/shaders/mesh_cells.frag
+        ${CMAKE_SOURCE_DIR}/src/scene/shaders/mesh_cells_decal.frag
         ${CMAKE_SOURCE_DIR}/src/scene/shaders/mesh_field.frag
+        ${CMAKE_SOURCE_DIR}/src/scene/shaders/depth_copy.vert
+        ${CMAKE_SOURCE_DIR}/src/scene/shaders/depth_copy.frag
         ${CMAKE_SOURCE_DIR}/src/scene/shaders/mesh_vertex.vert
         ${CMAKE_SOURCE_DIR}/src/scene/shaders/mesh_arrow.vert
         ${CMAKE_SOURCE_DIR}/src/scene/shaders/mesh_arrow.frag
@@ -3703,7 +3706,10 @@ qt_add_shaders(test_scene_mesh_scale "test_scene_mesh_scale_shaders"
         ${CMAKE_SOURCE_DIR}/src/scene/shaders/globe_sky.frag
         ${CMAKE_SOURCE_DIR}/src/scene/shaders/mesh_cells.vert
         ${CMAKE_SOURCE_DIR}/src/scene/shaders/mesh_cells.frag
-        ${CMAKE_SOURCE_DIR}/src/scene/shaders/mesh_field.frag)
+        ${CMAKE_SOURCE_DIR}/src/scene/shaders/mesh_cells_decal.frag
+        ${CMAKE_SOURCE_DIR}/src/scene/shaders/mesh_field.frag
+        ${CMAKE_SOURCE_DIR}/src/scene/shaders/depth_copy.vert
+        ${CMAKE_SOURCE_DIR}/src/scene/shaders/depth_copy.frag)
 # R9: the 2D map's renderer draws beside the 3D view (resource paths :/resources/shaders/...).
 qt_add_shaders(test_scene_mesh_scale "test_scene_mesh_scale_map_shaders"
     BATCHABLE
@@ -3739,6 +3745,9 @@ qt_add_shaders(test_scene_water "test_scene_water_shaders"
         ${CMAKE_SOURCE_DIR}/src/scene/shaders/globe_sky.frag
         ${CMAKE_SOURCE_DIR}/src/scene/shaders/mesh_cells.vert
         ${CMAKE_SOURCE_DIR}/src/scene/shaders/mesh_cells.frag
+        ${CMAKE_SOURCE_DIR}/src/scene/shaders/mesh_cells_decal.frag
+        ${CMAKE_SOURCE_DIR}/src/scene/shaders/depth_copy.vert
+        ${CMAKE_SOURCE_DIR}/src/scene/shaders/depth_copy.frag
         ${CMAKE_SOURCE_DIR}/src/scene/shaders/mesh_water.vert
         ${CMAKE_SOURCE_DIR}/src/scene/shaders/mesh_water.frag)
 

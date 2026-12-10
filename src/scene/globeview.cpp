@@ -1040,22 +1040,21 @@ void GlobeView::syncImagery()
                 layers.append(*drape);
             }
         }
-        // P5.3 (R1): the terrain is cut out under the 2D mesh; the mask follows the snapshot.
-        // P5.7e: not while the water is drawn over the terrain. Owner 2026-12-08: only while a
-        // mesh layer's cells cover every cell; else the terrain shows under them, as in 2D.
-        // Owner 2026-12-09 (the cells cut by the terrain): then it stays but goes back from the
-        // eye under the footprint (a half mask), so the cells draped on it, flat between their
-        // corners, and what lies on them stay over its finer bumps.
-        if (m_meshSnapshot && !m_meshSnapshot->boundaryLoopsCanvas.empty() && !m_waterOverTerrain) {
+        // P5.3 (R1): the terrain is cut out under the 2D mesh at the bed; the mask follows the
+        // snapshot. P5.7e: not while the water is drawn over the terrain. Owner 2026-12-08: only
+        // while a mesh layer's cells cover every cell; else the terrain shows under them, as in
+        // 2D. Owner 2026-12-09 (the cells cut by the terrain): then it stays but goes back from
+        // the eye under the footprint (a half mask), so the cells, flat between their corners,
+        // and what lies on them stay over its finer bumps. Owner 2026-12-10 (M5): on the ground
+        // the cells are painted onto the terrain per pixel (MeshPass's decal), which pushes it
+        // back under them itself: no mask.
+        if (m_meshSnapshot && !m_meshSnapshot->onGround &&
+            !m_meshSnapshot->boundaryLoopsCanvas.empty() && !m_waterOverTerrain) {
             if (!m_meshMask || m_meshMask->renderRevision != m_meshSnapshot->revision)
                 m_meshMask = drapeMeshMask(*m_meshSnapshot, *m_frame);
             if (m_meshMask) {
                 BasemapTileSource::Layer mask = *m_meshMask;
-                // On the ground the cells stand on the terrain: the half mask keeps them, and
-                // the arrows, streaks and water on them, in front of its finer bumps.
-                mask.opacity =
-                    !m_meshSnapshot->onGround && m_meshColors && m_meshColors->coversTerrain ? 1.0
-                                                                                             : 0.5;
+                mask.opacity = m_meshColors && m_meshColors->coversTerrain ? 1.0 : 0.5;
                 layers.append(mask);
             }
         }

@@ -28,7 +28,9 @@ namespace
 {
 
 constexpr quint32 kVertexBytes = sizeof(MeshVertex);
-constexpr quint32 kUniformBytes = 2 * 64 + 9 * 16; ///< mesh_cells.vert's Mesh block.
+/// mesh_cells.vert's Mesh block; owner 2026-12-10 (M5): two more matrices and three vectors for
+/// the ground decal.
+constexpr quint32 kUniformBytes = 2 * 64 + 9 * 16 + 2 * 64 + 3 * 16;
 /// Phase D: mesh_field.frag's Field block: mode, limits, below, then the levels and the colors.
 constexpr quint32 kFieldBytes = (3 + 2 * MeshPass::kMaxFieldLevels) * 16;
 static_assert(offsetof(MeshVertex, triangle) == 28, "mesh_cells.vert reads the triangle at 28");
@@ -88,6 +90,37 @@ QRhiVertexInputLayout vertexLayout()
     return layout;
 }
 
+/*!
+ * \brief Owner 2026-12-10 (M5): a mesh pipeline, mesh_cells.vert with \p frag, drawing into
+ *        \p descriptor's targets with the depth test \p depthOp and \p depthWrite; null when it
+ *        cannot be made.
+ */
+std::unique_ptr<QRhiGraphicsPipeline>
+makePipeline(QRhi *rhi, const char *frag, QRhiShaderResourceBindings *bindings,
+             QRhiRenderPassDescriptor *descriptor, int sampleCount,
+             QRhiGraphicsPipeline::CompareOp depthOp, bool depthWrite)
+{
+    const QShader vert = loadShader("mesh_cells.vert");
+    const QShader fragment = loadShader(frag);
+    if (!vert.isValid() || !fragment.isValid())
+        return nullptr;
+    std::unique_ptr<QRhiGraphicsPipeline> pipeline(rhi->newGraphicsPipeline());
+    pipeline->setShaderStages(
+        {{QRhiShaderStage::Vertex, vert}, {QRhiShaderStage::Fragment, fragment}});
+    pipeline->setVertexInputLayout(vertexLayout());
+    pipeline->setShaderResourceBindings(bindings);
+    pipeline->setRenderPassDescriptor(descriptor);
+    pipeline->setSampleCount(sampleCount);
+    pipeline->setDepthTest(true);
+    pipeline->setDepthOp(depthOp);
+    pipeline->setDepthWrite(depthWrite);
+    pipeline->setCullMode(QRhiGraphicsPipeline::None);
+    pipeline->setTargetBlends({premultipliedOver()});
+    if (!pipeline->create())
+        return nullptr;
+    return pipeline;
+}
+
 } // namespace
 
 const QColor MeshPass::kSelectionFill(0, 200, 255, 110);
@@ -132,7 +165,19 @@ void MeshPass::release()
     m_fieldPipeline.reset();
     m_fieldGpu.clear();
     m_fieldsRevision = 0;
-    m_fieldUniforms = 0;
+    m_fieldBindings = 0;
+    m_bindingsMade = 0;
+    m_decalPipeline.reset();
+    m_decalFieldPipeline.reset();
+    m_cornerTexture.reset();
+    m_depthPlaceholder.reset();
+    m_decalDescriptor = nullptr;
+    m_decalDescriptorFormat.clear();
+    m_boundDepth = nullptr;
+    m_cornerRevision = 0;
+    m_cornerRows = 0;
+    m_longestEdge = 0.0f;
+    m_decal = false;
     m_drawFields = false;
     m_cellRanges = 0;
     m_pipeline.reset();
@@ -171,6 +216,7 @@ bool MeshPass::prepare(QRhi *rhi, QRhiResourceUpdateBatch *updates, const FrameC
 {
     m_stats = Stats();
     m_draw = false;
+    m_decal = false;
     if (rhi != m_rhi) {
         release();
         m_rhi = rhi;
@@ -181,19 +227,35 @@ bool MeshPass::prepare(QRhi *rhi, QRhiResourceUpdateBatch *updates, const FrameC
         return false;
     if (!ensureGeometry(rhi, updates))
         return false;
+    // Owner 2026-12-10 (M5): on the ground, with the terrain's depth to read, the cells are
+    // painted onto the terrain under each pixel (recordDecal) instead of standing as triangles.
+    m_decal =
+        frame.terrainDepth && frame.decalDescriptor && m_mesh->onGround && m_cellVertexCount > 0;
+    QRhiTexture *depth = m_decal ? frame.terrainDepth : nullptr;
+    if (depth != m_boundDepth) {
+        m_boundDepth = depth;
+        m_bindingsChanged = true;
+    }
     // Phase D: fields built for this mesh's display triangles draw over it.
     m_drawFields = m_fields && !m_fields->layers.empty() && m_mesh->triangles > 0 &&
                    m_fields->triangles == m_mesh->triangles;
     if (!ensureTextures(rhi, updates) || !ensureUniforms(rhi) || !ensureFields(rhi, updates) ||
-        !ensurePipeline(rhi, frame) || !ensureFieldPipeline(rhi, frame))
+        !ensurePipeline(rhi, frame) || !ensureFieldPipeline(rhi, frame) ||
+        !ensureDecalPipelines(rhi, frame))
         return false;
     writeUniforms(rhi, updates, frame);
+    m_stats.decal = m_decal;
     m_stats.fieldLayers = m_drawFields ? int(m_fields->layers.size()) : 0;
     m_stats.chunks = int(m_ranges.size());
     m_stats.triangles = int(m_cellVertexCount / 3);
     m_stats.skirtTriangles = int((m_vertexCount - m_cellVertexCount) / 3);
     m_draw = m_vertexCount > 0;
     return true;
+}
+
+bool MeshPass::wantsDecal() const
+{
+    return m_mesh && m_mesh->onGround && !m_mesh->chunks.empty();
 }
 
 bool MeshPass::ensureGeometry(QRhi *rhi, QRhiResourceUpdateBatch *updates)
@@ -276,6 +338,61 @@ bool MeshPass::ensureTextures(QRhi *rhi, QRhiResourceUpdateBatch *updates)
         m_edgeTextureEdges = edges;
         m_colorsRevision = 0;
         m_selectionRevision = 0;
+        m_bindingsChanged = true;
+    }
+    // Owner 2026-12-10 (M5): on the ground the decal's fragments need every corner of their
+    // triangle: three RGBA32F texels per display triangle, anchor-relative, in the order of the
+    // triangle's vertices; the longest edge sizes the slab the decal paints within. Off the
+    // ground a 1 x 1 stand-in keeps the binding, as one does for the terrain's depth.
+    const bool corners = m_mesh->onGround && m_mesh->triangles > 0;
+    const std::size_t width = std::size_t(kCellTextureWidth);
+    const int cornerRows = corners ? int((3 * m_mesh->triangles + width - 1) / width) : 0;
+    if (!m_cornerTexture || cornerRows != m_cornerRows) {
+        m_cornerTexture.reset(
+            rhi->newTexture(QRhiTexture::RGBA32F,
+                            cornerRows > 0 ? QSize(kCellTextureWidth, cornerRows) : QSize(1, 1)));
+        if (!m_cornerTexture->create())
+            return false;
+        m_cornerRows = cornerRows;
+        m_cornerRevision = 0;
+        m_bindingsChanged = true;
+    }
+    if (corners && m_cornerRevision != m_mesh->revision) {
+        std::vector<float> texels(width * std::size_t(cornerRows) * 4, 0.0f);
+        float longest = 0.0f;
+        for (const MeshChunk &chunk : m_mesh->chunks)
+            for (std::size_t v = 0; v + 2 < chunk.vertices.size(); v += 3) {
+                const quint32 triangle = chunk.vertices[v].triangle;
+                if (triangle == kNoMeshTriangle || triangle >= m_mesh->triangles)
+                    continue;
+                for (std::size_t k = 0; k < 3; ++k) {
+                    const MeshVertex &a = chunk.vertices[v + k];
+                    const MeshVertex &b = chunk.vertices[v + (k + 1) % 3];
+                    float *texel = texels.data() + 4 * (3 * std::size_t(triangle) + k);
+                    std::copy_n(a.position, 3, texel);
+                    texel[3] = 1.0f;
+                    longest = std::max(longest, std::hypot(b.position[0] - a.position[0],
+                                                           b.position[1] - a.position[1],
+                                                           b.position[2] - a.position[2]));
+                }
+            }
+        updates->uploadTexture(
+            m_cornerTexture.get(),
+            QRhiTextureUploadEntry(0, 0,
+                                   QRhiTextureSubresourceUploadDescription(
+                                       texels.data(), quint32(texels.size() * sizeof(float)))));
+        m_longestEdge = longest;
+        m_cornerRevision = m_mesh->revision;
+    }
+    if (!m_depthPlaceholder) {
+        m_depthPlaceholder.reset(rhi->newTexture(QRhiTexture::R32F, QSize(1, 1)));
+        if (!m_depthPlaceholder->create())
+            return false;
+        const float zero = 0.0f;
+        updates->uploadTexture(
+            m_depthPlaceholder.get(),
+            QRhiTextureUploadEntry(
+                0, 0, QRhiTextureSubresourceUploadDescription(&zero, quint32(sizeof(zero)))));
         m_bindingsChanged = true;
     }
     const std::size_t texelCount = std::size_t(kCellTextureWidth) * std::size_t(rows);
@@ -374,7 +491,6 @@ bool MeshPass::ensureUniforms(QRhi *rhi)
                                         m_uniformSlots * m_uniformStride));
         if (!m_uniforms->create())
             return false;
-        ++m_uniformsMade;
         m_bindingsChanged = true;
     }
     if (!m_bindings || m_bindingsChanged) {
@@ -393,11 +509,23 @@ bool MeshPass::ensureUniforms(QRhi *rhi)
              QRhiShaderResourceBinding::sampledTexture(4, QRhiShaderResourceBinding::FragmentStage,
                                                        m_edgeWidthTexture.get(), m_sampler.get()),
              QRhiShaderResourceBinding::sampledTexture(5, QRhiShaderResourceBinding::FragmentStage,
-                                                       m_edgeFlagTexture.get(), m_sampler.get())});
+                                                       m_edgeFlagTexture.get(), m_sampler.get()),
+             // Owner 2026-12-10 (M5): the triangles' corners (the prism's vertices, the
+             // fragments' barycentric coordinates) and the terrain's depth, for the decal.
+             QRhiShaderResourceBinding::sampledTexture(8,
+                                                       QRhiShaderResourceBinding::VertexStage |
+                                                           QRhiShaderResourceBinding::FragmentStage,
+                                                       m_cornerTexture.get(), m_sampler.get()),
+             QRhiShaderResourceBinding::sampledTexture(
+                 9, QRhiShaderResourceBinding::FragmentStage,
+                 m_boundDepth ? m_boundDepth : m_depthPlaceholder.get(), m_sampler.get())});
         if (!m_bindings->create())
             return false;
         m_bindingsChanged = false;
+        ++m_bindingsMade;   // Phase D: the field bindings follow
         m_pipeline.reset(); // Built against the bindings' layout.
+        m_decalPipeline.reset();
+        m_decalFieldPipeline.reset();
     }
     return true;
 }
@@ -413,7 +541,7 @@ bool MeshPass::ensureFields(QRhi *rhi, QRhiResourceUpdateBatch *updates)
     const int colorRows = int((3 * triangles + width - 1) / width);
     const bool changed = fields.revision != m_fieldsRevision;
     m_fieldGpu.resize(fields.layers.size());
-    const bool rebind = m_fieldUniforms != m_uniformsMade;
+    const bool rebind = m_fieldBindings != m_bindingsMade;
     for (std::size_t l = 0; l < fields.layers.size(); ++l) {
         const MeshFieldLayer &layer = fields.layers[l];
         FieldGpu &gpu = m_fieldGpu[l];
@@ -516,12 +644,21 @@ bool MeshPass::ensureFields(QRhi *rhi, QRhiResourceUpdateBatch *updates)
                                                            gpu.values.get(), m_sampler.get()),
                  QRhiShaderResourceBinding::sampledTexture(7,
                                                            QRhiShaderResourceBinding::FragmentStage,
-                                                           gpu.colors.get(), m_sampler.get())});
+                                                           gpu.colors.get(), m_sampler.get()),
+                 // M5: the cells' bindings 8 and 9, for the decal.
+                 QRhiShaderResourceBinding::sampledTexture(
+                     8,
+                     QRhiShaderResourceBinding::VertexStage |
+                         QRhiShaderResourceBinding::FragmentStage,
+                     m_cornerTexture.get(), m_sampler.get()),
+                 QRhiShaderResourceBinding::sampledTexture(
+                     9, QRhiShaderResourceBinding::FragmentStage,
+                     m_boundDepth ? m_boundDepth : m_depthPlaceholder.get(), m_sampler.get())});
             if (!gpu.bindings->create())
                 return false;
         }
     }
-    m_fieldUniforms = m_uniformsMade;
+    m_fieldBindings = m_bindingsMade;
     m_fieldsRevision = fields.revision;
     return true;
 }
@@ -592,6 +729,41 @@ bool MeshPass::ensureFieldPipeline(QRhi *rhi, const FrameContext &frame)
     return true;
 }
 
+bool MeshPass::ensureDecalPipelines(QRhi *rhi, const FrameContext &frame)
+{
+    if (!m_decal)
+        return true;
+    const std::vector<quint32> format = [&] {
+        const QVector<quint32> f = frame.decalDescriptor->serializedFormat();
+        return std::vector<quint32>(f.cbegin(), f.cend());
+    }();
+    if (m_decalPipeline &&
+        (frame.decalDescriptor != m_decalDescriptor || format != m_decalDescriptorFormat)) {
+        m_decalPipeline.reset();
+        m_decalFieldPipeline.reset();
+    }
+    m_decalDescriptor = frame.decalDescriptor;
+    m_decalDescriptorFormat = format;
+    const int sampleCount = std::max(1, frame.sampleCount);
+    // No depth test: the terrain's depth is read in the shader. The cells write the pushed-back
+    // depth under what they paint; the fields over them leave it.
+    if (!m_decalPipeline) {
+        m_decalPipeline =
+            makePipeline(rhi, "mesh_cells_decal.frag", m_bindings.get(), frame.decalDescriptor,
+                         sampleCount, QRhiGraphicsPipeline::Always, true);
+        if (!m_decalPipeline)
+            return false;
+    }
+    if (m_drawFields && !m_decalFieldPipeline) {
+        m_decalFieldPipeline =
+            makePipeline(rhi, "mesh_field.frag", m_fieldGpu.front().bindings.get(),
+                         frame.decalDescriptor, sampleCount, QRhiGraphicsPipeline::Always, false);
+        if (!m_decalFieldPipeline)
+            return false;
+    }
+    return true;
+}
+
 void MeshPass::putDepthBias(float *at, const GlobeRenderer::FrameInput &input)
 {
     // As MeshOverlayPass takes its own: relative in perspective, over the range in orthographic.
@@ -614,6 +786,17 @@ void MeshPass::writeUniforms(QRhi *rhi, QRhiResourceUpdateBatch *updates, const 
     const QMatrix4x4 projection =
         view.projectionMatrix(DepthConvention::Reversed, zeroToOne, !yUp).toFloat();
     std::memcpy(block + 16, projection.constData(), 64);
+    // Owner 2026-12-10 (M5): back from the clip to the eye, for the decal's ground points; the
+    // decal's mode and the slab's half height; the backend's depth and row conventions; the drape
+    // margin the ground goes back by under the cells.
+    const QMatrix4x4 eyeFromClip = projection.inverted();
+    std::memcpy(block + 84, eyeFromClip.constData(), 64);
+    block[100] = m_decal ? 1.0f : 0.0f;
+    block[101] = float(std::max(kDecalMarginMeters, 0.5 * double(m_longestEdge)) *
+                       std::max(input.exaggeration, 1.0));
+    block[102] = zeroToOne ? 1.0f : 0.0f;
+    block[103] = yUp != rhi->isYUpInFramebuffer() ? 1.0f : 0.0f;
+    GlobeRenderer::putDrapeMargin(block + 108, input);
     const double dpr = std::max(input.devicePixelRatio, 1e-9);
     block[32] = float(frame.pixelSize.width());
     block[33] = float(frame.pixelSize.height());
@@ -655,9 +838,23 @@ void MeshPass::writeUniforms(QRhi *rhi, QRhiResourceUpdateBatch *updates, const 
     const Mat4d viewMatrix = view.viewMatrix();
     const auto writeSlots = [&](quint32 first) {
         for (std::size_t c = 0; c < m_ranges.size(); ++c) {
-            const QMatrix4x4 viewFromAnchor =
-                (viewMatrix * Mat4d::translation(m_ranges[c].anchor)).toFloat();
+            const Vec3d &anchor = m_ranges[c].anchor;
+            const QMatrix4x4 viewFromAnchor = (viewMatrix * Mat4d::translation(anchor)).toFloat();
             std::memcpy(block, viewFromAnchor.constData(), 64);
+            // M5: its inverse (a rigid transform: the eye's axes, its offset from the anchor) and
+            // the zenith at the anchor, in the anchor's frame, for the decal.
+            const Vec3d offset = view.eye - anchor;
+            const QMatrix4x4 anchorFromEye(float(right.x), float(view.up.x), float(-view.forward.x),
+                                           float(offset.x), float(right.y), float(view.up.y),
+                                           float(-view.forward.y), float(offset.y), float(right.z),
+                                           float(view.up.z), float(-view.forward.z),
+                                           float(offset.z), 0.0f, 0.0f, 0.0f, 1.0f);
+            std::memcpy(block + 68, anchorFromEye.constData(), 64);
+            const Vec3d zenith = input.globe ? anchor.normalized() : input.zenith;
+            block[104] = float(zenith.x);
+            block[105] = float(zenith.y);
+            block[106] = float(zenith.z);
+            block[107] = 0.0f;
             updates->updateDynamicBuffer(m_uniforms.get(), (first + quint32(c)) * m_uniformStride,
                                          kUniformBytes, block);
         }
@@ -669,10 +866,10 @@ void MeshPass::writeUniforms(QRhi *rhi, QRhiResourceUpdateBatch *updates, const 
     }
 }
 
-void MeshPass::record(QRhiCommandBuffer *commands, const FrameContext &frame)
+void MeshPass::drawCells(QRhiCommandBuffer *commands, const FrameContext &frame,
+                         QRhiGraphicsPipeline *cells, QRhiGraphicsPipeline *fields,
+                         quint32 instances, std::size_t ranges)
 {
-    if (!m_draw || !commands)
-        return;
     const QRhiViewport viewport(0.0f, 0.0f, float(frame.pixelSize.width()),
                                 float(frame.pixelSize.height()));
     const QRhiCommandBuffer::VertexInput vertexInput(m_vertices.get(), 0);
@@ -685,23 +882,39 @@ void MeshPass::record(QRhiCommandBuffer *commands, const FrameContext &frame)
                                                                  m_uniformStride);
             commands->setShaderResources(bindings, 1, &offset);
             commands->setVertexInput(0, 1, &vertexInput);
-            commands->draw(m_ranges[c].vertices, 1, m_ranges[c].firstVertex);
+            commands->draw(m_ranges[c].vertices, instances, m_ranges[c].firstVertex);
         }
     };
-    commands->setGraphicsPipeline(m_pipeline.get());
+    commands->setGraphicsPipeline(cells);
     commands->setViewport(viewport);
-    drawRanges(m_bindings.get(), 0, m_ranges.size());
+    drawRanges(m_bindings.get(), 0, ranges);
     if (!m_drawFields)
         return;
     // Phase D: the fields from the bottom up over the cells (the skirt has none), then the
     // edges and the selection over them.
-    commands->setGraphicsPipeline(m_fieldPipeline.get());
+    commands->setGraphicsPipeline(fields);
     commands->setViewport(viewport);
     for (const FieldGpu &field : m_fieldGpu)
         drawRanges(field.bindings.get(), 0, m_cellRanges);
-    commands->setGraphicsPipeline(m_pipeline.get());
+    commands->setGraphicsPipeline(cells);
     commands->setViewport(viewport);
-    drawRanges(m_bindings.get(), quint32(m_ranges.size()), m_ranges.size());
+    drawRanges(m_bindings.get(), quint32(m_ranges.size()), ranges);
+}
+
+void MeshPass::record(QRhiCommandBuffer *commands, const FrameContext &frame)
+{
+    // Owner 2026-12-10 (M5): on the ground the cells drew as the decal (recordDecal).
+    if (!m_draw || !commands || m_decal)
+        return;
+    drawCells(commands, frame, m_pipeline.get(), m_fieldPipeline.get(), 1, m_ranges.size());
+}
+
+void MeshPass::recordDecal(QRhiCommandBuffer *commands, const FrameContext &frame)
+{
+    if (!m_draw || !commands || !m_decal)
+        return;
+    // Eight prism faces per triangle (mesh_cells.vert), the cells alone: no skirt on the ground.
+    drawCells(commands, frame, m_decalPipeline.get(), m_decalFieldPipeline.get(), 8, m_cellRanges);
 }
 
 } // namespace openswmmvis::scene

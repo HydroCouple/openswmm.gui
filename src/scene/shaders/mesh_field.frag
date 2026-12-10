@@ -11,6 +11,11 @@
 // width (logical px, times the device pixel ratio) of it, measured by the value's change per
 // device pixel and anti-aliased over one. Colors are premultiplied. Colors and Bands take the sun
 // as the cells under them do (mesh_cells.frag's rule); the lines do not, as the edges.
+//
+// Owner 2026-12-10 (M5, the mesh on the ground as a decal; mesh.decal.x): as mesh_cells.frag, the
+// fragment is one of a prism's around its triangle and stands for the ground point under its
+// pixel, read back from the terrain's depth: the display is painted onto the terrain. The depth
+// is left as the cells wrote it.
 
 layout(location = 0) in vec3 eyePosition;
 layout(location = 1) in vec3 barycentric;
@@ -18,6 +23,7 @@ layout(location = 2) flat in uint cell;
 layout(location = 3) flat in uint diagonalMask;
 layout(location = 4) flat in uvec3 edgeIds;
 layout(location = 5) flat in uint triangleId;
+layout(location = 6) flat in vec3 faceNormal; // M5: the prism face's outward normal, eye space
 
 layout(location = 0) out vec4 fragColor;
 
@@ -33,6 +39,11 @@ layout(std140, binding = 0) uniform Mesh {
     vec4 selectionEdge;
     vec4 depth;
     vec4 exposure;
+    mat4 anchorFromEye; // M5: the vertex shader's
+    mat4 eyeFromClip;
+    vec4 decal;
+    vec4 anchorUp;
+    vec4 drape;
 } mesh;
 
 layout(std140, binding = 5) uniform Field {
@@ -45,6 +56,13 @@ layout(std140, binding = 5) uniform Field {
 
 layout(binding = 6) uniform sampler2D cornerValues;
 layout(binding = 7) uniform sampler2D cornerColors;
+layout(binding = 8) uniform sampler2D triangleCorners; // M5: three RGBA32F per display triangle
+layout(binding = 9) uniform sampler2D terrainDepth;    // M5: the terrain's depth this frame
+
+vec3 cornerAt(uint index)
+{
+    return texelFetch(triangleCorners, ivec2(int(index % 2048u), int(index / 2048u)), 0).xyz;
+}
 
 vec4 cornerColor(uint index)
 {
@@ -55,13 +73,59 @@ void main()
 {
     if (triangleId == 0xffffffffu)
         discard;
+    bool decal = mesh.decal.x > 0.5;
+    bool orthographic = mesh.viewport.w > 0.5;
+    vec3 bary = barycentric;
+    vec3 eyeAt = eyePosition;
+    float groundDepth = 0.0;
+    bool inside = true;
+    if (decal) {
+        // M5: a face of the prism turned toward the eye is left; the one turned away covers the
+        // ground under each of its pixels once.
+        if ((orthographic ? faceNormal.z : -dot(faceNormal, eyePosition)) > 0.0)
+            discard;
+        // The ground under this pixel: the terrain's depth (reversed: 0 is the sky) back through
+        // the projection and the view into the chunk's frame.
+        groundDepth = texelFetch(terrainDepth, ivec2(gl_FragCoord.xy), 0).r;
+        vec2 ndc = gl_FragCoord.xy / mesh.viewport.xy * 2.0 - 1.0;
+        if (mesh.decal.w > 0.5)
+            ndc.y = -ndc.y;
+        float z = mesh.decal.z > 0.5 ? groundDepth : groundDepth * 2.0 - 1.0;
+        vec4 eyeH = mesh.eyeFromClip * vec4(ndc, z, 1.0);
+        eyeAt = eyeH.xyz / eyeH.w;
+        vec3 ground = (mesh.anchorFromEye * vec4(eyeAt, 1.0)).xyz;
+        // Its barycentric coordinates along the zenith against the triangle's corners, and its
+        // height off their plane.
+        vec3 c0 = cornerAt(3u * triangleId);
+        vec3 c1 = cornerAt(3u * triangleId + 1u);
+        vec3 c2 = cornerAt(3u * triangleId + 2u);
+        vec3 zenith = mesh.anchorUp.xyz;
+        vec3 e1 = c1 - c0;
+        vec3 e2 = c2 - c0;
+        vec3 q = ground - c0;
+        vec3 f1 = e1 - zenith * dot(e1, zenith);
+        vec3 f2 = e2 - zenith * dot(e2, zenith);
+        vec3 fq = q - zenith * dot(q, zenith);
+        float d11 = dot(f1, f1);
+        float d12 = dot(f1, f2);
+        float d22 = dot(f2, f2);
+        float det = d11 * d22 - d12 * d12;
+        float s = (d22 * dot(fq, f1) - d12 * dot(fq, f2)) / det;
+        float t = (d11 * dot(fq, f2) - d12 * dot(fq, f1)) / det;
+        bary = vec3(1.0 - s - t, s, t);
+        float lift = dot(q, zenith) - s * dot(e1, zenith) - t * dot(e2, zenith);
+        inside = groundDepth > 0.0 && all(greaterThanEqual(bary, vec3(-1e-4))) &&
+                 abs(lift) <= mesh.decal.y;
+    }
     vec4 corners =
         texelFetch(cornerValues, ivec2(int(triangleId % 2048u), int(triangleId / 2048u)), 0);
-    float value = dot(barycentric, corners.xyz);
+    float value = dot(bary, corners.xyz);
     // Before any discard: the derivatives need the whole quad.
     float perPixel = max(length(vec2(dFdx(value), dFdy(value))), 1e-20);
-    vec3 normal = normalize(cross(dFdx(eyePosition), dFdy(eyePosition)));
-    vec3 toEye = mesh.viewport.w > 0.5 ? vec3(0.0, 0.0, 1.0) : normalize(-eyePosition);
+    vec3 normal = normalize(cross(dFdx(eyeAt), dFdy(eyeAt)));
+    vec3 toEye = orthographic ? vec3(0.0, 0.0, 1.0) : normalize(-eyeAt);
+    if (!inside)
+        discard;
     if (dot(normal, toEye) < 0.0)
         normal = -normal;
     float s = mesh.light.w;
@@ -81,8 +145,8 @@ void main()
             }
         }
         uint first = triangleId * 3u;
-        vec4 color = barycentric.x * cornerColor(first) + barycentric.y * cornerColor(first + 1u) +
-                     barycentric.z * cornerColor(first + 2u);
+        vec4 color = bary.x * cornerColor(first) + bary.y * cornerColor(first + 1u) +
+                     bary.z * cornerColor(first + 2u);
         if (color.a <= 0.0)
             discard;
         fragColor = vec4(color.rgb * lit, color.a);

@@ -9,7 +9,11 @@
  *            0 far, cleared to 0, test Greater, infinite far plane in perspective). The camera is
  *            FrameContext::input.view (CameraView: viewMatrix(), projectionMatrix(),
  *            clipFromAnchor()); vertices are float offsets from a double anchor (plan section 4.6).
- *            The renderer owns its passes and calls release() when the QRhi changes.
+ *            The renderer owns its passes and calls release() when the QRhi changes. Owner
+ *            2026-12-10 (M5): a pass that paints the ground per pixel (the 2D mesh on the terrain)
+ *            asks for the decal (wantsDecal); the renderer then ends the pass after the tiles and
+ *            goes on in a target whose depth starts as a copy of the terrain's, where the decal
+ *            passes read the terrain's depth texture (recordDecal) before everything else draws.
  * @author    Caleb Buahin <caleb.buahin@gmail.com>
  * @date      2026
  * @copyright Copyright (c) 2026 Caleb Buahin. All rights reserved.
@@ -27,6 +31,7 @@ class QRhi;
 class QRhiCommandBuffer;
 class QRhiRenderPassDescriptor;
 class QRhiResourceUpdateBatch;
+class QRhiTexture;
 
 namespace openswmmvis::scene
 {
@@ -40,6 +45,15 @@ struct FrameContext {
     QRhiRenderPassDescriptor *descriptor;   ///< Build pipelines against this.
     int sampleCount;                        ///< Of the render target; 1 in P2.
     QSize pixelSize;                        ///< The render target, in device pixels.
+    /*!
+     * \brief Owner 2026-12-10 (M5): the depth the terrain wrote this frame (reversed: 0 is the
+     *        sky), which the decal passes sample to find the ground under each pixel; null when
+     *        the target's depth cannot be sampled or no pass asked (nothing draws as a decal).
+     */
+    QRhiTexture *terrainDepth = nullptr;
+    /*! \brief With terrainDepth: build the decal pipelines against this (the decal target: the
+     *         frame's color kept, a depth of its own). */
+    QRhiRenderPassDescriptor *decalDescriptor = nullptr;
 };
 
 /*!
@@ -73,6 +87,26 @@ public:
     }
     /*! \brief Inside the render pass, after the tiles: pipeline, viewport, bindings, draws. */
     virtual void record(QRhiCommandBuffer *commands, const FrameContext &frame) = 0;
+    /*!
+     * \brief Owner 2026-12-10 (M5): whether the pass would paint the ground per pixel this frame
+     *        (asked before prepare()): the renderer then makes the decal target and hands
+     *        FrameContext its terrainDepth and decalDescriptor.
+     */
+    [[nodiscard]] virtual bool wantsDecal() const { return false; }
+    /*! \brief Whether recordDecal() has something to draw (after a true prepare()). */
+    [[nodiscard]] virtual bool drawsDecal() const { return false; }
+    /*!
+     * \brief Owner 2026-12-10 (M5): in the decal target's render pass, after the terrain's depth
+     *        was copied into it and before the passes' record(): paint the ground under each
+     *        pixel, reading frame.terrainDepth with the depth test off, and write the pushed-back
+     *        depth under what is painted (as the terrain's half mask did), so what lies on the
+     *        ground stays over its bumps.
+     */
+    virtual void recordDecal(QRhiCommandBuffer *commands, const FrameContext &frame)
+    {
+        Q_UNUSED(commands);
+        Q_UNUSED(frame);
+    }
     /*! \brief Drops every GPU resource; called when the QRhi changes and before destruction. */
     virtual void release() = 0;
 };

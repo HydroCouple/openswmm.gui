@@ -48,6 +48,7 @@ class QRhiResourceUpdateBatch;
 class QRhiSampler;
 class QRhiShaderResourceBindings;
 class QRhiTexture;
+class QRhiTextureRenderTarget;
 
 namespace openswmmvis::scene
 {
@@ -223,6 +224,7 @@ public:
         double gpuMs = 0.0;      ///< GPU time of the last completed frame, from QRhi timestamps
                                  ///< (QSG_RHI_PROFILE=1); 0 without them.
         qint64 finishedAtNs = 0; ///< When recording finished: std::chrono::steady_clock, ns.
+        bool decal = false;      ///< Owner 2026-12-10 (M5): the frame drew the ground decal pass.
     };
 
     GlobeRenderer();
@@ -264,6 +266,12 @@ private:
     };
 
     bool ensureResources(QRhiRenderPassDescriptor *descriptor);
+    /*!
+     * \brief Owner 2026-12-10 (M5): the decal target over \p color (the frame's, kept) with a
+     *        depth texture of its own, and the pipeline that copies \p depth (the terrain's) into
+     *        it; remade when the color or its size changes.
+     */
+    bool ensureDecalTarget(QRhiTexture *color, QRhiTexture *depth);
     int slotFor(const TileId &tile) const;
     int allocateSlot(const TileId &tile);
     int heightSlotFor(const TileId &tile) const;
@@ -280,6 +288,13 @@ public:
      *        FrameInput::sunAzimuth (clockwise from north) and sunAltitude.
      */
     [[nodiscard]] static Vec3d sunDirection(const FrameInput &input);
+    /*!
+     * \brief Owner 2026-12-09/10: how far the terrain goes back from the eye under a 2D mesh on
+     *        the ground (the half mask's rule in globe_tile.frag, the decal's in mesh_cells.frag):
+     *        writes meters (exaggerated as the relief is), the share of the distance and the
+     *        orthographic depth per meter (0 in perspective) at \p at[0..2].
+     */
+    static void putDrapeMargin(float *at, const FrameInput &input);
 
 private:
     void writeSkyUniforms(QRhiResourceUpdateBatch *updates, const FrameInput &input, QRhi *rhi);
@@ -306,6 +321,16 @@ private:
     std::unique_ptr<QRhiGraphicsPipeline> m_tilePipeline;
     std::unique_ptr<QRhiGraphicsPipeline> m_skyPipeline;
     std::unique_ptr<QRhiGraphicsPipeline> m_hazePipeline;
+    /// Owner 2026-12-10 (M5): the decal target: the frame's color texture kept, a depth texture
+    /// of its own that starts as a copy of the terrain's (depth_copy.frag samples the frame's).
+    std::unique_ptr<QRhiTexture> m_decalDepth;
+    std::unique_ptr<QRhiTextureRenderTarget> m_decalTarget;
+    std::unique_ptr<QRhiRenderPassDescriptor> m_decalDescriptor;
+    std::unique_ptr<QRhiSampler> m_depthSampler;
+    std::unique_ptr<QRhiShaderResourceBindings> m_depthCopyBindings;
+    std::unique_ptr<QRhiGraphicsPipeline> m_depthCopyPipeline;
+    QRhiTexture *m_decalColor = nullptr;  ///< The frame's color the decal target was made over.
+    QRhiTexture *m_decalSource = nullptr; ///< The terrain depth the copy's bindings read.
     quint32 m_gridIndexCount = 0;
     quint32 m_tileStride = 0;
     quint32 m_skyStride = 0;

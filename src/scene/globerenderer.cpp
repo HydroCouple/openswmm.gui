@@ -147,6 +147,14 @@ void GlobeRenderer::release()
     m_tilePipeline.reset();
     m_skyPipeline.reset();
     m_hazePipeline.reset();
+    m_depthCopyPipeline.reset();
+    m_depthCopyBindings.reset();
+    m_depthSampler.reset();
+    m_decalTarget.reset();
+    m_decalDescriptor.reset();
+    m_decalDepth.reset();
+    m_decalColor = nullptr;
+    m_decalSource = nullptr;
     m_tileBindings.reset();
     m_skyBindings.reset();
     m_sampler.reset();
@@ -443,11 +451,83 @@ void GlobeRenderer::writeFrameUniforms(QRhiResourceUpdateBatch *updates, const F
     // R38: the sun's brightness (the shader leaves it out with the hillshade off). Owner
     // 2026-12-09: the drape margin under a 2D mesh's half mask: meters (exaggerated as the
     // relief is), a share of the distance, the orthographic depth per meter.
-    const double depthRange = std::max(input.view.farPlane - input.view.nearPlane, 1e-9);
-    putVec4(u + 24, std::max(input.sunBrightness, 0.0),
-            kDrapeMarginMeters * std::max(input.exaggeration, 1.0), kDrapeMarginShare,
-            input.view.orthographic ? 1.0 / depthRange : 0.0);
+    float drape[3];
+    putDrapeMargin(drape, input);
+    putVec4(u + 24, std::max(input.sunBrightness, 0.0), drape[0], drape[1], drape[2]);
     updates->updateDynamicBuffer(m_frameUniforms.get(), 0, kFrameUniformBytes, u);
+}
+
+void GlobeRenderer::putDrapeMargin(float *at, const FrameInput &input)
+{
+    const double depthRange = std::max(input.view.farPlane - input.view.nearPlane, 1e-9);
+    at[0] = float(kDrapeMarginMeters * std::max(input.exaggeration, 1.0));
+    at[1] = float(kDrapeMarginShare);
+    at[2] = input.view.orthographic ? float(1.0 / depthRange) : 0.0f;
+}
+
+bool GlobeRenderer::ensureDecalTarget(QRhiTexture *color, QRhiTexture *depth)
+{
+    QRhi *rhi = m_rhi;
+    const QSize size = color->pixelSize();
+    if (!m_decalTarget || color != m_decalColor || m_decalDepth->pixelSize() != size) {
+        m_depthCopyPipeline.reset();
+        m_decalTarget.reset();
+        m_decalDescriptor.reset();
+        if (!m_decalDepth)
+            m_decalDepth.reset(
+                rhi->newTexture(QRhiTexture::D32F, size, 1, QRhiTexture::RenderTarget));
+        else
+            m_decalDepth->setPixelSize(size);
+        if (!m_decalDepth->create())
+            return false;
+        QRhiTextureRenderTargetDescription description{QRhiColorAttachment(color)};
+        description.setDepthTexture(m_decalDepth.get());
+        m_decalTarget.reset(rhi->newTextureRenderTarget(
+            description, QRhiTextureRenderTarget::PreserveColorContents));
+        m_decalDescriptor.reset(m_decalTarget->newCompatibleRenderPassDescriptor());
+        m_decalTarget->setRenderPassDescriptor(m_decalDescriptor.get());
+        if (!m_decalTarget->create())
+            return false;
+        m_decalColor = color;
+    }
+    if (!m_depthSampler) {
+        m_depthSampler.reset(rhi->newSampler(QRhiSampler::Nearest, QRhiSampler::Nearest,
+                                             QRhiSampler::None, QRhiSampler::ClampToEdge,
+                                             QRhiSampler::ClampToEdge));
+        if (!m_depthSampler->create())
+            return false;
+    }
+    if (!m_depthCopyBindings || depth != m_decalSource) {
+        m_depthCopyBindings.reset(rhi->newShaderResourceBindings());
+        m_depthCopyBindings->setBindings({QRhiShaderResourceBinding::sampledTexture(
+            0, QRhiShaderResourceBinding::FragmentStage, depth, m_depthSampler.get())});
+        if (!m_depthCopyBindings->create())
+            return false;
+        m_decalSource = depth;
+        m_depthCopyPipeline.reset();
+    }
+    if (!m_depthCopyPipeline) {
+        const QShader vert = loadShader("depth_copy.vert");
+        const QShader frag = loadShader("depth_copy.frag");
+        if (!vert.isValid() || !frag.isValid())
+            return false;
+        m_depthCopyPipeline.reset(rhi->newGraphicsPipeline());
+        m_depthCopyPipeline->setShaderStages(
+            {{QRhiShaderStage::Vertex, vert}, {QRhiShaderStage::Fragment, frag}});
+        m_depthCopyPipeline->setVertexInputLayout({});
+        m_depthCopyPipeline->setShaderResourceBindings(m_depthCopyBindings.get());
+        m_depthCopyPipeline->setRenderPassDescriptor(m_decalDescriptor.get());
+        // Every pixel's depth, the color left alone.
+        m_depthCopyPipeline->setDepthTest(true);
+        m_depthCopyPipeline->setDepthOp(QRhiGraphicsPipeline::Always);
+        m_depthCopyPipeline->setDepthWrite(true);
+        QRhiGraphicsPipeline::TargetBlend blend;
+        blend.colorWrite = QRhiGraphicsPipeline::ColorMask();
+        m_depthCopyPipeline->setTargetBlends({blend});
+        if (!m_depthCopyPipeline->create())
+            return false;
+    }
+    return true;
 }
 
 void GlobeRenderer::writeSkyUniforms(QRhiResourceUpdateBatch *updates, const FrameInput &input,
@@ -819,7 +899,26 @@ bool GlobeRenderer::render(QRhi *rhi, QRhiCommandBuffer *commands, QRhiRenderTar
     writeSkyUniforms(updates, input, rhi);
 
     const QSize pixels = target->pixelSize();
-    const FrameContext frame{input, target->renderPassDescriptor(), target->sampleCount(), pixels};
+    // Owner 2026-12-10 (M5): a pass that paints the ground per pixel (the 2D mesh on the terrain)
+    // reads the terrain's depth as a texture: the target's, when it has one and a pass asks, in
+    // a second render pass whose own depth starts as its copy (a texture is not read while it is
+    // attached).
+    QRhiTexture *terrainDepth = nullptr;
+    if (target->resourceType() == QRhiResource::TextureRenderTarget && target->sampleCount() <= 1 &&
+        std::any_of(m_passes.cbegin(), m_passes.cend(),
+                    [](const std::unique_ptr<ScenePass> &pass) { return pass->wantsDecal(); })) {
+        const QRhiTextureRenderTargetDescription &description =
+            static_cast<QRhiTextureRenderTarget *>(target)->description();
+        QRhiTexture *color = description.colorAttachmentCount() > 0
+                                 ? description.colorAttachmentAt(0)->texture()
+                                 : nullptr;
+        if (color && description.depthTexture() &&
+            ensureDecalTarget(color, description.depthTexture()))
+            terrainDepth = description.depthTexture();
+    }
+    FrameContext frame{input, target->renderPassDescriptor(), target->sampleCount(), pixels};
+    frame.terrainDepth = terrainDepth;
+    frame.decalDescriptor = terrainDepth ? m_decalDescriptor.get() : nullptr;
     std::vector<ScenePass *> recording;
     for (const auto &pass : m_passes)
         if (pass->prepare(rhi, updates, frame))
@@ -856,6 +955,25 @@ bool GlobeRenderer::render(QRhi *rhi, QRhiCommandBuffer *commands, QRhiRenderTar
         commands->setVertexInput(0, 1, &vertexInput, m_gridIndices.get(), 0,
                                  QRhiCommandBuffer::IndexUInt32);
         commands->drawIndexed(m_gridIndexCount);
+    }
+
+    // Owner 2026-12-10 (M5): the ground decal. The terrain's depth is complete: the frame goes on
+    // in the decal target (the same color, a depth of its own that starts as a copy of the
+    // terrain's), where the decal passes read the terrain's depth texture, no longer attached, to
+    // paint the ground under each pixel; everything else then draws over them as before (the
+    // pipelines built against the frame's descriptor fit: the same formats).
+    if (terrainDepth && std::any_of(recording.cbegin(), recording.cend(),
+                                    [](const ScenePass *pass) { return pass->drawsDecal(); })) {
+        commands->endPass();
+        commands->beginPass(m_decalTarget.get(), QColor(), {0.0f, 0});
+        commands->setGraphicsPipeline(m_depthCopyPipeline.get());
+        commands->setViewport(viewport);
+        commands->setShaderResources(m_depthCopyBindings.get());
+        commands->draw(3);
+        for (ScenePass *pass : recording)
+            if (pass->drawsDecal())
+                pass->recordDecal(commands, frame);
+        m_stats.decal = true;
     }
 
     // The added passes: the network (P4a), later the mesh and the particles.

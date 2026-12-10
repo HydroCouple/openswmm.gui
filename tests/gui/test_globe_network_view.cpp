@@ -2115,7 +2115,8 @@ void TestGlobeNetworkView::aMeshOnTheGroundIsDrawnAsGeometry()
     // Owner 2026-12-10 (the painted drape was blurred): wherever the mesh is placed, its cells
     // are drawn in 3D and nothing of it is painted into the imagery. On the ground (Draped, or
     // Automatic on a terrain) its vertices stand on the displayed terrain without a skirt, and
-    // the terrain keeps its half mask under the footprint; At bed elevations, and Automatic
+    // the terrain keeps no mask under the footprint (MeshPass paints the cells onto it per pixel,
+    // owner 2026-12-10 M5); At bed elevations, and Automatic
     // without a terrain, draw it at its bed with the skirt, the terrain cut out under cells that
     // color every cell. The vertex markers stay 3D throughout.
     Harness h;
@@ -2155,7 +2156,7 @@ void TestGlobeNetworkView::aMeshOnTheGroundIsDrawnAsGeometry()
         return false;
     };
     // The terrain's mask under the footprint: full under cells that color every cell at the bed,
-    // half on the ground (the cells stand on the terrain, which goes back under them).
+    // half under the others; none on the ground (owner 2026-12-10 M5: the decal pushes it back).
     const auto maskOpacity = [&] {
         const QList<BasemapTileSource::Layer> layers = h.globe->imagery()->layers();
         for (const BasemapTileSource::Layer &layer : layers)
@@ -2180,7 +2181,7 @@ void TestGlobeNetworkView::aMeshOnTheGroundIsDrawnAsGeometry()
                  "Draped does not put the mesh on the ground");
     QTRY_VERIFY2(h.globe->mesh() && h.globe->mesh()->onGround,
                  "Draped does not put the snapshot on the ground");
-    QTRY_COMPARE(maskOpacity(), 0.5);
+    QTRY_COMPARE(maskOpacity(), -1.0); // M5: no mask on the ground
     QVERIFY2(!paintsTheCell(), "the imagery paints the cell on the ground");
     QVERIFY2(h.globe->sceneItem()->mesh() == h.globe->mesh(),
              "the cells are not drawn in 3D on the ground");
@@ -2217,7 +2218,7 @@ void TestGlobeNetworkView::aMeshOnTheGroundIsDrawnAsGeometry()
                  "Automatic on a terrain is not on the ground");
     QTRY_VERIFY2(h.globe->mesh() && h.globe->mesh()->onGround,
                  "Automatic on a terrain does not put the snapshot on it");
-    QTRY_COMPARE(maskOpacity(), 0.5);
+    QTRY_COMPARE(maskOpacity(), -1.0); // M5: no mask on the ground
     QVERIFY2(!paintsTheCell(), "the imagery paints the cell on the terrain");
     QVERIFY2(h.globe->sceneItem()->mesh() == h.globe->mesh(),
              "the cells are not drawn in 3D on the terrain");

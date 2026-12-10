@@ -12,12 +12,18 @@
 // and the selection again over the fields (2), so they stay on top as in 2D. Owner 2026-12-10: a
 // 2D mesh layer's selected edges (the edge flags texture; mesh.exposure.z their stroke's half
 // width, 0 for none) wear 2D's cyan highlight stroke (MeshPass::kSelectedEdge).
+//
+// Owner 2026-12-10 (M5, the mesh on the ground as a decal): on the ground the cells draw through
+// mesh_cells_decal.frag, this shader's twin that paints the ground under each pixel and writes
+// its depth; at the bed this one writes no depth (the rasterizer's), which the fields over the
+// cells (mesh_field.frag, GreaterOrEqual) must meet bit for bit.
 
 layout(location = 0) in vec3 eyePosition;
 layout(location = 1) in vec3 barycentric;
 layout(location = 2) flat in uint cell;
 layout(location = 3) flat in uint diagonalMask;
 layout(location = 4) flat in uvec3 edgeIds;
+layout(location = 5) flat in uint triangleId;
 
 layout(location = 0) out vec4 fragColor;
 
@@ -33,6 +39,11 @@ layout(std140, binding = 0) uniform Mesh {
     vec4 selectionEdge;
     vec4 depth; // the vertex shader's
     vec4 exposure;
+    mat4 anchorFromEye; // M5: the vertex shader's
+    mat4 eyeFromClip;
+    vec4 decal;
+    vec4 anchorUp;
+    vec4 drape;
 } mesh;
 
 layout(binding = 1) uniform sampler2D cellColors;
@@ -51,6 +62,14 @@ vec4 over(vec4 top, vec4 under)
 
 void main()
 {
+    bool orthographic = mesh.viewport.w > 0.5;
+    vec3 bary = barycentric;
+    vec3 eyeAt = eyePosition;
+    // Before any discard: the derivatives need the whole quad.
+    vec3 width = max(fwidth(bary), vec3(1e-6));
+    vec3 slopeX = dFdx(eyeAt);
+    vec3 slopeY = dFdy(eyeAt);
+
     ivec2 texel = ivec2(int(cell % 2048u), int(cell / 2048u));
     int draw = int(mesh.exposure.y + 0.5); // Phase D: 0 all, 1 the cells alone, 2 the rest
     vec4 color = draw == 2 ? vec4(0.0) : texelFetch(cellColors, texel, 0);
@@ -62,8 +81,7 @@ void main()
         discard;
 
     // Device pixels from each edge; a quad's diagonal is no edge.
-    vec3 width = max(fwidth(barycentric), vec3(1e-6));
-    vec3 distance = barycentric / width;
+    vec3 distance = bary / width;
     if ((diagonalMask & 1u) != 0u)
         distance.x = 1e9;
     if ((diagonalMask & 2u) != 0u)
@@ -76,8 +94,8 @@ void main()
     float fade = clamp(extent / max(mesh.edge.z, 1e-3) - 0.5, 0.0, 1.0);
 
     // The sun on the face, normalized so a level face keeps its color (globe_tile.frag's rule).
-    vec3 normal = normalize(cross(dFdx(eyePosition), dFdy(eyePosition)));
-    vec3 toEye = mesh.viewport.w > 0.5 ? vec3(0.0, 0.0, 1.0) : normalize(-eyePosition);
+    vec3 normal = normalize(cross(slopeX, slopeY));
+    vec3 toEye = orthographic ? vec3(0.0, 0.0, 1.0) : normalize(-eyeAt);
     if (dot(normal, toEye) < 0.0)
         normal = -normal;
     float s = mesh.light.w;

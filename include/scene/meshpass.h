@@ -19,7 +19,14 @@
  *            and colors in two textures of its own; the edges and the selection then draw again
  *            over them, as 2D keeps them on top. Owner 2026-12-10: a 2D mesh layer's selected
  *            edges (MeshSelectionSnapshot::edgeFlags, one R8 texel per edge) wear 2D's cyan
- *            highlight stroke; its selected vertices are the overlay pass's markers.
+ *            highlight stroke; its selected vertices are the overlay pass's markers. Owner
+ *            2026-12-10 (M5, "rendered as an image, a tiled one, blurry edges"): on the ground
+ *            (MeshSnapshot::onGround) the cells are a decal: each triangle is drawn as a prism
+ *            around it (mesh_cells.vert), and its fragments paint the terrain under their pixels,
+ *            read back from the frame's depth (FrameContext::terrainDepth), as the cell's color,
+ *            edges, selection and fields there, pushing the terrain's depth back under the cells
+ *            as the half mask did. The terrain is then never a tile image under the mesh, nor
+ *            does it cut the cells between their corners.
  * @author    Caleb Buahin <caleb.buahin@gmail.com>
  * @date      2026
  * @copyright Copyright (c) 2026 Caleb Buahin. All rights reserved.
@@ -75,6 +82,10 @@ public:
     /// the far plane reaches over the horizon (some 50 km over a 45 m view), where the depth
     /// buffer's step near the eye (2^-24 of the range) outgrows a bias taken over the range alone.
     static constexpr double kOrthoBiasShare = 5.0e-3;
+    /// Owner 2026-12-10 (M5): the half height of the slab the decal paints within, meters about
+    /// a cell's plane (at least; half the longest edge when that is more; exaggerated as the
+    /// relief is): terrain farther off the plane inside a cell is left unpainted.
+    static constexpr double kDecalMarginMeters = 5.0;
     /*!
      * \brief Writes kDepthBias for \p input's view at \p at: the relative bias, then the
      *        additive one (orthographic views); the shader takes clip.z * (1 + at[0]) +
@@ -105,6 +116,7 @@ public:
         int styledEdges = 0; ///< C6b: edges drawn with their own stroke (0: the uniform one).
         int fieldLayers = 0; ///< Phase D: field layers drawn over the cells.
         bool uploadedFields = false; ///< Phase D: their textures and blocks were written.
+        bool decal = false;          ///< Owner 2026-12-10 (M5): the cells drew as the ground decal.
     };
 
     MeshPass();
@@ -133,6 +145,10 @@ public:
 
     bool prepare(QRhi *rhi, QRhiResourceUpdateBatch *updates, const FrameContext &frame) override;
     void record(QRhiCommandBuffer *commands, const FrameContext &frame) override;
+    /*! \brief Owner 2026-12-10 (M5): on the ground the cells ask for the decal. */
+    [[nodiscard]] bool wantsDecal() const override;
+    [[nodiscard]] bool drawsDecal() const override { return m_draw && m_decal; }
+    void recordDecal(QRhiCommandBuffer *commands, const FrameContext &frame) override;
     void release() override;
 
     /*! \brief What the last prepare() found. */
@@ -162,7 +178,15 @@ private:
     bool ensureFields(QRhi *rhi, QRhiResourceUpdateBatch *updates);
     bool ensurePipeline(QRhi *rhi, const FrameContext &frame);
     bool ensureFieldPipeline(QRhi *rhi, const FrameContext &frame);
+    bool ensureDecalPipelines(QRhi *rhi, const FrameContext &frame);
     void writeUniforms(QRhi *rhi, QRhiResourceUpdateBatch *updates, const FrameContext &frame);
+    /*!
+     * \brief The draws with \p cells and \p fields: the cells, under fields the fields and then
+     *        the edges and the selection, \p instances per triangle, the first \p ranges chunks.
+     */
+    void drawCells(QRhiCommandBuffer *commands, const FrameContext &frame,
+                   QRhiGraphicsPipeline *cells, QRhiGraphicsPipeline *fields, quint32 instances,
+                   std::size_t ranges);
 
     std::shared_ptr<const MeshSnapshot> m_mesh;
     std::shared_ptr<const MeshColorsSnapshot> m_colors;
@@ -193,6 +217,20 @@ private:
     std::unique_ptr<QRhiGraphicsPipeline> m_pipeline;
     std::unique_ptr<QRhiGraphicsPipeline> m_fieldPipeline; ///< Phase D: mesh_field.frag.
     std::vector<FieldGpu> m_fieldGpu;                      ///< Phase D: per field layer.
+    /// Owner 2026-12-10 (M5): the decal: the corners of each display triangle (RGBA32F, three
+    /// texels per triangle, anchor-relative; 1 x 1 off the ground), a 1 x 1 stand-in for the
+    /// terrain's depth off the ground, the pipelines against the decal target.
+    std::unique_ptr<QRhiTexture> m_cornerTexture;
+    std::unique_ptr<QRhiTexture> m_depthPlaceholder;
+    std::unique_ptr<QRhiGraphicsPipeline> m_decalPipeline;
+    std::unique_ptr<QRhiGraphicsPipeline> m_decalFieldPipeline;
+    QRhiRenderPassDescriptor *m_decalDescriptor = nullptr;
+    std::vector<quint32> m_decalDescriptorFormat;
+    QRhiTexture *m_boundDepth = nullptr; ///< M5: the terrain depth the bindings hold (or null).
+    quint64 m_cornerRevision = 0;        ///< M5: the mesh revision the corners were written for.
+    int m_cornerRows = 0;                ///< M5: rows of m_cornerTexture (0: the placeholder).
+    float m_longestEdge = 0.0f;          ///< M5: of the display triangles, anchor-relative.
+    bool m_decal = false;                ///< M5: this frame the cells draw as the decal.
     int m_textureRows = 0;
     int m_textureCells = 0;
     int m_edgeTextureRows = 0;  ///< C6b: rows of the edge textures.
@@ -202,8 +240,8 @@ private:
     quint32 m_uniformStride = 0;
     quint32 m_uniformSlots = 0;
     bool m_bindingsChanged = false;
-    quint64 m_uniformsMade = 0;  ///< Phase D: counts m_uniforms' remakes (the fields bind it).
-    quint64 m_fieldUniforms = 0; ///< Phase D: the remake the field bindings were made with.
+    quint64 m_bindingsMade = 0;  ///< Counts m_bindings' remakes (the field bindings follow).
+    quint64 m_fieldBindings = 0; ///< Phase D: the remake the field bindings were made with.
 
     std::vector<Range> m_ranges;
     std::size_t m_cellRanges = 0;  ///< Phase D: the ranges of the cells (the skirt's follow).
