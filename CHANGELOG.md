@@ -115,6 +115,11 @@ and `6.0.0-alpha.4` covers everything from that bump onward. No
 
 ### Changed
 
+- **Mesh cells are numbered along a Hilbert curve.** The build fetches MeshKit `v0.3.2` (from
+  `v0.3.0`), whose native, Python and WebAssembly meshers deliver cells in Hilbert order by default
+  (`JobOptions::hilbertOrder`) and compute quad centroids by signed areas, so cells that neighbor
+  each other on the map sit close together in the mesh files SWMMVis writes and the engine reads.
+  MeshKit `v0.3.1` is skipped: it was tagged without its version bump and has no wheels.
 - **The 3D view's water ripples run at 60 frames per second** (they ran at 30), so their motion
   no longer steps.
 - **Document tabs show what they hold.** Each tab in the document area has an icon: the Welcome
