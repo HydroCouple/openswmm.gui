@@ -1002,6 +1002,13 @@ int channelDistance(QRgb a, QRgb b)
                      std::abs(qBlue(a) - qBlue(b)), std::abs(qAlpha(a) - qAlpha(b))});
 }
 
+/*! \brief Premultiplied \p c with its color times \p lit (the sun on it), its alpha kept. */
+QRgb litBy(QRgb c, double lit)
+{
+    const auto scale = [lit](int v) { return std::clamp(int(std::lround(v * lit)), 0, 255); };
+    return qRgba(scale(qRed(c)), scale(qGreen(c)), scale(qBlue(c)), qAlpha(c));
+}
+
 } // namespace
 
 class TestSceneMesh : public QObject
@@ -1079,6 +1086,8 @@ private slots:
     void aFieldPixelIsShadeMeshField();
     void edgesStayOverTheFields();
     void fieldsOfAnotherMeshDrawNone();
+    void fieldsTakeTheSunAsTheCells_data();
+    void fieldsTakeTheSunAsTheCells();
 };
 
 void TestSceneMesh::snapshotPlacesEveryVertex()
@@ -5410,6 +5419,141 @@ void TestSceneMesh::fieldsOfAnotherMeshDrawNone()
     pass->setFields(buildMeshFields(layer)); // a step: a new build
     QVERIFY(!offscreen.drawOnce(renderer, input).isNull());
     QVERIFY(pass->stats().uploadedFields);
+    renderer.release();
+}
+
+void TestSceneMesh::fieldsTakeTheSunAsTheCells_data()
+{
+    aFieldPixelIsShadeMeshField_data();
+}
+
+void TestSceneMesh::fieldsTakeTheSunAsTheCells()
+{
+    // Phase D (D2) with the hillshade on: a field's colors and bands take the sun, its strength
+    // and its brightness as the cells under them do (mesh_cells.frag's rule); the lines do not,
+    // as the edges.
+    QFETCH(QString, which);
+    Device device = openDevice();
+    if (!device.rhi)
+        QSKIP("No QRhi device with texture arrays");
+    SpatialReferenceSystem srs(QStringLiteral("EPSG"), 32632);
+    GeoFrame frame(&srs);
+    SWMM2DResultsLayer layer;
+    showFields(layer, which);
+    if (which == QLatin1String("depth bands and lines")) {
+        // Bright, opaque lines: lit, they would darken.
+        layer.isolineSublayer()->setOpacity(1.0);
+        layer.isolineSublayer()->isolineStyle()->setColor(QColor(250, 245, 235));
+    }
+    const auto fields = buildMeshFields(layer);
+    QVERIFY(fields);
+    const auto mesh = buildMeshSnapshot(layer, frame, nullptr);
+    QVERIFY(mesh);
+    QCOMPARE(mesh->triangles, fields->triangles);
+    SceneCameraModel camera;
+    lookDown(camera, frame);
+    GlobeRenderer::FrameInput input = inputFor(camera);
+    input.hillshade = true;
+    input.sunAzimuth = 90.0; // the bed rises to the east: its faces lean away from this sun
+    input.sunAltitude = 20.0;
+    input.shadingStrength = 0.8;
+    input.sunBrightness = 0.9;
+    Offscreen offscreen(*device.rhi, {400, 300});
+    QVERIFY(offscreen.ok);
+    GlobeRenderer renderer;
+    auto ownedPass = std::make_unique<MeshPass>();
+    MeshPass *pass = ownedPass.get();
+    renderer.addPass(std::move(ownedPass));
+    pass->setMesh(mesh);
+    // The sun on each pixel: opaque white cells, lit.
+    auto white =
+        std::make_shared<MeshColorsSnapshot>(*buildMeshColors(layer, nullptr, nullptr, true));
+    white->colors.assign(white->colors.size(), 0xffffffffu);
+    white->revision = 0x5017e5;
+    pass->setColors(white);
+    pass->setEdgeStyle(0.0, Qt::transparent);
+    const QImage sun = offscreen.draw(renderer, input);
+    QVERIFY(!sun.isNull());
+    pass->setColors(buildMeshColors(layer, nullptr, nullptr, true));
+    pass->setEdgeStyle(0.0, Qt::transparent);
+    const QImage under = offscreen.draw(renderer, input);
+    QVERIFY(!under.isNull());
+    pass->setFields(fields);
+    const QImage image = offscreen.draw(renderer, input);
+    QVERIFY(!image.isNull());
+    QCOMPARE(pass->stats().fieldLayers, int(fields->layers.size()));
+    const QString tag = QString(which).replace(QLatin1Char(' '), QLatin1Char('-'));
+    sun.save(outputDir() + QStringLiteral("/fields-sun-%1-white.png").arg(tag));
+    under.save(outputDir() + QStringLiteral("/fields-sun-%1-under.png").arg(tag));
+    image.save(outputDir() + QStringLiteral("/fields-sun-%1.png").arg(tag));
+
+    // Every pixel center 1.5 px or more inside a triangle (but on a band's edge): the fills lit
+    // by the sun on the white cells there, the lines as they are, over what lies under.
+    const std::vector<std::array<QPointF, 3>> corners = screenCorners(*mesh, camera);
+    int compared = 0;
+    int fillsTell = 0; // pixels where unlit fills would differ
+    int linesTell = 0; // pixels where lit lines would differ
+    int worst = 0;
+    double brightest = 0.0;
+    QString worstAt;
+    for (std::size_t t = 0; t < corners.size(); ++t) {
+        const std::array<QPointF, 3> &c = corners[t];
+        const int x0 = std::max(0, int(std::floor(std::min({c[0].x(), c[1].x(), c[2].x()}))));
+        const int x1 =
+            std::min(image.width() - 1, int(std::ceil(std::max({c[0].x(), c[1].x(), c[2].x()}))));
+        const int y0 = std::max(0, int(std::floor(std::min({c[0].y(), c[1].y(), c[2].y()}))));
+        const int y1 =
+            std::min(image.height() - 1, int(std::ceil(std::max({c[0].y(), c[1].y(), c[2].y()}))));
+        for (int y = y0; y <= y1; ++y)
+            for (int x = x0; x <= x1; ++x) {
+                const QPointF at(x + 0.5, y + 0.5);
+                if (!(insideBy(c, at) >= 1.5))
+                    continue;
+                if (std::any_of(
+                        fields->layers.begin(), fields->layers.end(),
+                        [&](const MeshFieldLayer &field) { return onABandEdge(field, t, c, at); }))
+                    continue;
+                const double lit = qRed(sun.pixel(x, y)) / 255.0;
+                brightest = std::max(brightest, lit);
+                QRgb expected = under.pixel(x, y);
+                QRgb allUnlit = expected;
+                QRgb allLit = expected;
+                for (const MeshFieldLayer &field : fields->layers) {
+                    const QRgb shade = shadeMeshField(field, t, c, at);
+                    const bool line = field.kind == MeshFieldLayer::Kind::Isolines;
+                    expected = blendOver(line ? shade : litBy(shade, lit), expected);
+                    allUnlit = blendOver(shade, allUnlit);
+                    allLit = blendOver(litBy(shade, lit), allLit);
+                }
+                ++compared;
+                if (channelDistance(expected, allUnlit) > 8)
+                    ++fillsTell;
+                if (channelDistance(expected, allLit) > 8)
+                    ++linesTell;
+                const int distance = channelDistance(image.pixel(x, y), expected);
+                if (distance > worst) {
+                    worst = distance;
+                    worstAt = QStringLiteral("(%1, %2) in triangle %3: %4, expected %5 over %6, "
+                                             "sun %7")
+                                  .arg(x)
+                                  .arg(y)
+                                  .arg(t)
+                                  .arg(image.pixel(x, y), 8, 16, QLatin1Char('0'))
+                                  .arg(expected, 8, 16, QLatin1Char('0'))
+                                  .arg(under.pixel(x, y), 8, 16, QLatin1Char('0'))
+                                  .arg(lit, 0, 'f', 3);
+                }
+            }
+    }
+    QVERIFY2(compared > 2000, qPrintable(QStringLiteral("%1 pixels compared").arg(compared)));
+    QVERIFY2(brightest < 0.9, qPrintable(QStringLiteral("the sun at %1").arg(brightest)));
+    QVERIFY2(
+        fillsTell > compared / 10,
+        qPrintable(QStringLiteral("%1 of %2 pixels tell lit fills").arg(fillsTell).arg(compared)));
+    if (which == QLatin1String("depth bands and lines"))
+        QVERIFY2(linesTell > 30,
+                 qPrintable(QStringLiteral("%1 pixels tell unlit lines").arg(linesTell)));
+    QVERIFY2(worst <= 4, qPrintable(QStringLiteral("off by %1 at %2").arg(worst).arg(worstAt)));
     renderer.release();
 }
 
