@@ -131,8 +131,8 @@ struct TracerRunResult {
     std::map<std::pair<int, int>, double> boundaryExits; ///< (triangle, edge) -> mass
     std::map<int, double> couplingExits;                 ///< cell -> mass
     std::vector<std::vector<float>> firstArrival;        ///< [target][particle], NaN = never
-    std::vector<std::vector<float>> arrivalMass; ///< [target][particle] mass then, NaN = never
-    std::map<int, std::pair<int, double>> released;      ///< source id -> particles and mass placed
+    std::vector<std::vector<float>> arrivalMass;    ///< [target][particle] mass then, NaN = never
+    std::map<int, std::pair<int, double>> released; ///< source id -> particles and mass placed
     int unplaced = 0, heldWarnings = 0, outputFrames = 0;
     bool cancelled = false;
     QString error;
