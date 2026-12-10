@@ -3670,6 +3670,41 @@ qt_add_shaders(test_scene_mesh "test_scene_mesh_shaders"
         ${CMAKE_SOURCE_DIR}/src/scene/shaders/mesh_streak.frag
         ${CMAKE_SOURCE_DIR}/src/scene/shaders/network_marker.frag)
 
+# 3D globe viewer P5.9: the 2D mesh's cost at 1M and 6M cells (gated: GLOBE_MESH_H5 names the
+# results file); writes tests/output/globe3d/p5/scale/measure-<folder>.json.
+add_swmmvis_gui_test(test_scene_mesh_scale
+    test_scene_mesh_scale.cpp
+    ${SWMMVIS_TEST_SOURCES}
+    ${SWMMVIS_TEST_EXTRA_SOURCES}
+)
+swmmvis_link_full_app_deps(test_scene_mesh_scale)
+target_compile_definitions(test_scene_mesh_scale PRIVATE
+    SCENE_TEST_OUTPUT="${CMAKE_SOURCE_DIR}/tests/output/globe3d/p5")
+qt_add_shaders(test_scene_mesh_scale "test_scene_mesh_scale_shaders"
+    GLSL "300es,330"
+    PREFIX "/scene"
+    BASE "${CMAKE_SOURCE_DIR}/src/scene"
+    FILES
+        ${CMAKE_SOURCE_DIR}/src/scene/shaders/globe_tile.vert
+        ${CMAKE_SOURCE_DIR}/src/scene/shaders/globe_tile.frag
+        ${CMAKE_SOURCE_DIR}/src/scene/shaders/globe_sky.vert
+        ${CMAKE_SOURCE_DIR}/src/scene/shaders/globe_sky.frag
+        ${CMAKE_SOURCE_DIR}/src/scene/shaders/mesh_cells.vert
+        ${CMAKE_SOURCE_DIR}/src/scene/shaders/mesh_cells.frag
+        ${CMAKE_SOURCE_DIR}/src/scene/shaders/mesh_field.frag)
+# R9: the 2D map's renderer draws beside the 3D view (resource paths :/resources/shaders/...).
+qt_add_shaders(test_scene_mesh_scale "test_scene_mesh_scale_map_shaders"
+    BATCHABLE
+    PREFIX "/" BASE "${CMAKE_SOURCE_DIR}"
+    FILES
+        ${CMAKE_SOURCE_DIR}/resources/shaders/scalarfill.vert
+        ${CMAKE_SOURCE_DIR}/resources/shaders/scalarfill.frag
+        ${CMAKE_SOURCE_DIR}/resources/shaders/scalarband.vert
+        ${CMAKE_SOURCE_DIR}/resources/shaders/scalarband.frag
+        ${CMAKE_SOURCE_DIR}/resources/shaders/flowparticle.vert
+        ${CMAKE_SOURCE_DIR}/resources/shaders/flowparticle.frag
+        ${CMAKE_SOURCE_DIR}/resources/shaders/mapmask.frag)
+
 # 3D globe viewer P5.7 "true water": the water surface's static snapshot (the display triangles at
 # the bed, one planar frame across chunks) and its per-step levels (wet cells' mean level, one ring
 # out, the velocity).
