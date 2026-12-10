@@ -15,6 +15,7 @@
 #include "layers/gisvectorlayer.h"
 #include "layers/swmm2dresultslayer.h"
 #include "layers/swmmmodellayer.h"
+#include "layers/swmmresultslayer.h"
 
 #include <QMouseEvent>
 #include <QPainter>
@@ -160,6 +161,25 @@ void OpenSWMMVisMapToolIdentify::mousePressEvent(QMouseEvent *event)
             const QVariantMap feat = results2D->identifyCell(cell);
             if (!feat.isEmpty())
                 result.features.append(feat);
+        } else if (auto *output = qobject_cast<SWMMResultsLayer *>(layer)) {
+            // Owner 2026-12-10 (R3): with its model hidden, the results layer answers for it, as
+            // it selects for it (R1, R2): the object the 3D surface drew under the pixel, else
+            // the one its shown rows draw within the tolerance, with the result values at the
+            // current step. A shown model answers itself, through its own branch above.
+            SWMMModelLayer *model = output->modelLayer();
+            if (model && !model->isVisible()) {
+                const bool pickedHere = picked && picked->layer == model && !picked->name.isEmpty();
+                const SWMMModelLayer::PickResult hit =
+                    pickedHere ? SWMMModelLayer::PickResult{}
+                               : output->pickAt(m_lastX, m_lastY, tolerance);
+                const QString name = pickedHere ? picked->name : hit.valid ? hit.name : QString();
+                const quint8 kind = pickedHere ? kindOfElementType(picked->elementType)
+                                               : SWMMModelLayer::kindBitForCategory(hit.cat);
+                const QVariantMap feat =
+                    name.isEmpty() ? QVariantMap{} : output->identifyByName(name, kind);
+                if (!feat.isEmpty())
+                    result.features.append(feat);
+            }
         }
 
         if (!result.features.isEmpty()) {

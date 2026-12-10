@@ -52,6 +52,8 @@ inline QString attributeGroup(QString key)
     if (key == "statmaxflow" || key == "statmaxvelocity" || key == "statmaxfilling" ||
         key == "statvolflow")
         return label("Output Summary / Link Flow");
+    if (key == "statstepvalue") // Owner 2026-12-10 (R4): the attribute table's displayed-step value
+        return label("Output Summary / Displayed Step");
     // One group: the editors show only the rows the chosen structure uses.
     if (key == "coupleable" || key == "2dcouplingtype" || key.startsWith("coupling"))
         return label("2D Coupling");

@@ -46,6 +46,7 @@
 #include "layers/tabulardatalayer.h"
 #include "layers/gisobjectref.h"
 #include "layers/gisvectorlayer.h"
+#include "layers/swmmresultslayer.h" // R5: a results layer's table binds its run
 #include "layers/timeserieslayer.h"
 #include "layers/featurelayer.h"
 #include "mesh/meshobjectref.h"
@@ -1762,6 +1763,13 @@ void AttributeTablePanel::showLayerSource(OpenSWMMVisLayer *layer)
 
     if (auto *series = qobject_cast<TimeSeriesLayer *>(layer)) {
         series->showData(this);
+        return;
+    }
+
+    // Owner 2026-12-10 (R5): a results layer's table is its model's current category with that
+    // run bound (its statistics and step values).
+    if (auto *results = qobject_cast<SWMMResultsLayer *>(layer)) {
+        setResultsSource(results);
         return;
     }
 

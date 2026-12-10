@@ -139,6 +139,75 @@ QString groundwaterSourcesNote(SWMM_Engine eng, const QList<int> &nodeIdxs)
                              "nodes and will lose their receiving node.",
                              nullptr, n);
 }
+
+/*!
+ * \brief Owner 2026-12-10 (R1): the topmost visible results layer of \p model on \p canvas, the
+ *        one that draws its network while the model layer is hidden; null when none is shown.
+ */
+SWMMResultsLayer *topmostVisibleResultsLayer(const IMapSurface *canvas, const SWMMModelLayer *model)
+{
+    const auto layers = canvas->layers();
+    for (auto it = layers.crbegin(); it != layers.crend(); ++it) {
+        auto *output = qobject_cast<SWMMResultsLayer *>(*it);
+        if (output && output->isVisible() && output->modelLayer() == model)
+            return output;
+    }
+    return nullptr;
+}
+
+/*!
+ * \brief Sets \p sl's selection from a rubber band's typed hits: Control removes the hit kinds from
+ *        the selection (entries emptied of every kind drop out), Shift adds them to it, otherwise
+ *        they replace it. SWMM names are per-type namespaces, so the kinds stay typed: a rect over a
+ *        subcatchment must not also select its same-named gage unless the gage point itself is
+ *        inside the rect.
+ */
+void applyRectHits(SWMMModelLayer *sl, const QStringList &nh, const QStringList &gh,
+                   const QStringList &lh, const QStringList &sh, Qt::KeyboardModifiers mods)
+{
+    QVector<SWMMModelLayer::SelectedElement> sel;
+    if (mods & Qt::ControlModifier) {
+        // Ctrl-rubber-band removes hit kinds from the existing
+        // selection (entries emptied of every kind drop out).
+        QHash<QString, quint8> hitBits;
+        const auto collect = [&hitBits](const QStringList &names, quint8 kind) {
+            for (const QString &n : names)
+                hitBits[n] |= kind;
+        };
+        collect(nh, SWMMModelLayer::kKindNode);
+        collect(gh, SWMMModelLayer::kKindGage);
+        collect(lh, SWMMModelLayer::kKindLink);
+        collect(sh, SWMMModelLayer::kKindCatch);
+        for (const auto &e : sl->selectedElements()) {
+            const quint8 kinds = e.kinds & ~hitBits.value(e.name, 0);
+            if (kinds)
+                sel.append({e.name, kinds});
+        }
+    } else {
+        if (mods & Qt::ShiftModifier)
+            sel = sl->selectedElements();
+        QHash<QString, int> at; // name → index in sel
+        at.reserve(sel.size());
+        for (int i = 0; i < sel.size(); ++i)
+            at.insert(sel[i].name, i);
+        const auto merge = [&sel, &at](const QStringList &names, quint8 kind) {
+            for (const QString &n : names) {
+                const auto it = at.constFind(n);
+                if (it != at.constEnd()) {
+                    sel[it.value()].kinds |= kind;
+                    continue;
+                }
+                at.insert(n, sel.size());
+                sel.append({n, kind});
+            }
+        };
+        merge(nh, SWMMModelLayer::kKindNode);
+        merge(gh, SWMMModelLayer::kKindGage);
+        merge(lh, SWMMModelLayer::kKindLink);
+        merge(sh, SWMMModelLayer::kKindCatch);
+    }
+    sl->setSelectedElements(sel);
+}
 } // namespace
 
 OpenSWMMVisMapToolSelect::OpenSWMMVisMapToolSelect(IMapSurface *canvas, QObject *parent)
@@ -1245,17 +1314,13 @@ void OpenSWMMVisMapToolSelect::selectAtPoint(const QPoint &pixel, Qt::KeyboardMo
     // pipe beside it, which is right for the 2D map's flat glyphs and wrong for a buried pipe.
     if (const std::optional<MapSurfacePick> picked = m_canvas->pickFeatureAt(pixel)) {
         auto *sl = qobject_cast<SWMMModelLayer *>(picked->layer);
-        if (sl && sl->isVisible() && !picked->name.isEmpty()) {
-            // The results layer that colors the network (the topmost visible one of the model),
-            // as a results-layer hit reports it below.
-            const auto layers = m_canvas->layers();
-            for (auto it = layers.crbegin(); it != layers.crend(); ++it) {
-                auto *output = qobject_cast<SWMMResultsLayer *>(*it);
-                if (output && output->isVisible() && output->modelLayer() == sl) {
-                    emit resultsLayerPicked(output);
-                    break;
-                }
-            }
+        // The results layer that colors the network (the topmost visible one of the model), as a
+        // results-layer hit reports it below. Owner 2026-12-10 (R2): it selects for the hidden
+        // model too, as the map search below does for the results alone.
+        SWMMResultsLayer *output = sl ? topmostVisibleResultsLayer(m_canvas, sl) : nullptr;
+        if (sl && (sl->isVisible() || output) && !picked->name.isEmpty()) {
+            if (output)
+                emit resultsLayerPicked(output);
             apply(sl, picked->name, kindBitForElementType(picked->elementType));
             return;
         }
@@ -1429,50 +1494,24 @@ void OpenSWMMVisMapToolSelect::selectInRect(const QRect &pixelRect, Qt::Keyboard
                                << " gages=" << gh.size() << "(" << t_g << "ms)"
                                << " links=" << lh.size() << "(" << t_l << "ms)"
                                << " subc=" << sh.size() << "(" << t_s << "ms)";
-
-            QVector<SWMMModelLayer::SelectedElement> sel;
-            if (mods & Qt::ControlModifier) {
-                // Ctrl-rubber-band removes hit kinds from the existing
-                // selection (entries emptied of every kind drop out).
-                QHash<QString, quint8> hitBits;
-                const auto collect = [&hitBits](const QStringList &names, quint8 kind) {
-                    for (const QString &n : names)
-                        hitBits[n] |= kind;
-                };
-                collect(nh, SWMMModelLayer::kKindNode);
-                collect(gh, SWMMModelLayer::kKindGage);
-                collect(lh, SWMMModelLayer::kKindLink);
-                collect(sh, SWMMModelLayer::kKindCatch);
-                for (const auto &e : sl->selectedElements()) {
-                    const quint8 kinds = e.kinds & ~hitBits.value(e.name, 0);
-                    if (kinds)
-                        sel.append({e.name, kinds});
-                }
-            } else {
-                if (mods & Qt::ShiftModifier)
-                    sel = sl->selectedElements();
-                QHash<QString, int> at; // name → index in sel
-                at.reserve(sel.size());
-                for (int i = 0; i < sel.size(); ++i)
-                    at.insert(sel[i].name, i);
-                const auto merge = [&sel, &at](const QStringList &names, quint8 kind) {
-                    for (const QString &n : names) {
-                        const auto it = at.constFind(n);
-                        if (it != at.constEnd()) {
-                            sel[it.value()].kinds |= kind;
-                            continue;
-                        }
-                        at.insert(n, sel.size());
-                        sel.append({n, kind});
-                    }
-                };
-                merge(nh, SWMMModelLayer::kKindNode);
-                merge(gh, SWMMModelLayer::kKindGage);
-                merge(lh, SWMMModelLayer::kKindLink);
-                merge(sh, SWMMModelLayer::kKindCatch);
-            }
-            sl->setSelectedElements(sel);
+            applyRectHits(sl, nh, gh, lh, sh, mods);
             emit selectionChanged(sl);
+            continue;
+        }
+
+        if (auto *output = qobject_cast<SWMMResultsLayer *>(l)) {
+            // Owner 2026-12-10 (R1): with its model layer hidden, the results layer that draws
+            // the network selects for it, the objects its shown rows draw (the selection stays
+            // the model's, as a click's does); the model's topmost shown results layer answers
+            // for the model, once.
+            SWMMModelLayer *sl = output->modelLayer();
+            if (!sl || sl->isVisible() || topmostVisibleResultsLayer(m_canvas, sl) != output)
+                continue;
+            const SWMMResultsLayer::RectHits hits = output->elementsInRect(minX, minY, maxX, maxY);
+            applyRectHits(sl, hits.nodes, {}, hits.links, hits.subcatchments, mods);
+            emit selectionChanged(sl);
+            if (!hits.nodes.isEmpty() || !hits.links.isEmpty() || !hits.subcatchments.isEmpty())
+                emit resultsLayerPicked(output);
             continue;
         }
 

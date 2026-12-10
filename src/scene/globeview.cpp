@@ -984,9 +984,9 @@ void GlobeView::rebuildNetwork()
         m_extrusion = buildExtrusionSnapshot(*layer, *m_frame, &m_heightField);
         m_item->setExtrusion(m_extrusion);
     }
-    // The model's items draw its selection in 2D: none while it is hidden.
-    m_item->setSelection(resultsOnly ? nullptr
-                                     : buildSelectionSnapshot(*layer, *m_networkSnapshot));
+    // Owner 2026-12-10 (R2): the model's selection shows with the results alone too (the results
+    // layer selects for the hidden model, as 2D draws its selection through the results layer).
+    m_item->setSelection(buildSelectionSnapshot(*layer, *m_networkSnapshot));
     if (m_resultColorsDirty) {
         SWMMResultsLayer *results = resultsLayer();
         m_resultColors = results ? buildResultColors(*results, *m_networkSnapshot) : nullptr;

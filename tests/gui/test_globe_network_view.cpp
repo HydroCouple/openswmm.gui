@@ -636,6 +636,7 @@ private slots:
     void resultColorsMatch2D();
     void resultRowStylesReachThe3DView();
     void resultsShowWithTheModelHidden();
+    void resultsOnlySelectionShowsIn3D();
     void resultRowLabelsReachThe3DView();
     void resultRowColorsReachTheDrape();
     void zoomInThenSelectInThe3DView();
@@ -1235,7 +1236,8 @@ void TestGlobeNetworkView::resultsShowWithTheModelHidden()
     // R34 (owner 2026-12-08: "the 1d output cannot be turned on independently from the model
     // instance"): in 2D the results layer paints the network with the model layer hidden. In 3D
     // the network then stays, every model color transparent, so only the results' colors show,
-    // and the model's selection is not highlighted (2D draws it with the model's items).
+    // and the model's selection is highlighted (owner 2026-12-10, R2: the results layer selects
+    // for the hidden model, as in 2D).
     const QString folder = outputDir() + QStringLiteral("/results-only");
     QVERIFY(QDir().mkpath(folder));
     const QString inp = folder + QStringLiteral("/scene_network.inp");
@@ -1321,9 +1323,10 @@ void TestGlobeNetworkView::resultsShowWithTheModelHidden()
         }
         const std::shared_ptr<const SelectionSnapshot> selection =
             h.globe->sceneItem()->selection();
-        if (selection && std::any_of(selection->flags.cbegin(), selection->flags.cend(),
-                                     [](quint8 flag) { return flag != 0; })) {
-            why = QStringLiteral("the model's selection is highlighted with the model hidden");
+        if (!selection || selection->networkRevision != network->revision ||
+            std::none_of(selection->flags.cbegin(), selection->flags.cend(),
+                         [](quint8 flag) { return flag != 0; })) {
+            why = QStringLiteral("the model's selection is not highlighted with the model hidden");
             return false;
         }
         return true;
@@ -1358,6 +1361,137 @@ void TestGlobeNetworkView::resultsShowWithTheModelHidden()
                  },
                  5000),
              "the model's colors do not come back with the model layer");
+}
+
+void TestGlobeNetworkView::resultsOnlySelectionShowsIn3D()
+{
+    // Owner 2026-12-10 (R2, "1D results should be independently selectable"): with the model layer
+    // hidden and its results shown, a click on what the 3D view draws selects it for the model (the
+    // selection stays shared), the run becomes the active one, the 3D view highlights it, and a
+    // click on the ground clears it. Under a pipe's pixel the 3D view's map point is the drawn pipe
+    // point (R10), so the tool's map search would reach C2 too; the click lands near J2, which the
+    // search's node tier would take instead, so only the view's own pick names C2.
+    const QString folder = outputDir() + QStringLiteral("/results-only-selection");
+    QVERIFY(QDir().mkpath(folder));
+    const QString inp = folder + QStringLiteral("/scene_network.inp");
+    QFile::remove(inp);
+    QVERIFY(QFile::copy(fixture(QStringLiteral("scene_network.inp")), inp));
+    const QString out = folder + QStringLiteral("/scene_network.out");
+    QCOMPARE(swmm_engine_run(inp.toUtf8().constData(),
+                             (folder + QStringLiteral("/scene_network.rpt")).toUtf8().constData(),
+                             out.toUtf8().constData(), nullptr),
+             0);
+
+    Harness h;
+    QVERIFY(h.open());
+    SWMMModelLayer *model = h.window->modelLayer();
+    auto *results = new SWMMResultsLayer(out, model, h.ws);
+    QList<QString> warnings, errors;
+    QVERIFY2(results->openResults(warnings, errors), qPrintable(errors.join(QLatin1Char('\n'))));
+    h.canvas->addLayer(results, true);
+    results->setCurrentTimeStep(2);
+    const QString dem =
+        writeGround(QStringLiteral("ground_3857.tif"), [](double, double) { return kGround; });
+    QVERIFY(!dem.isEmpty());
+    QVERIFY2(h.loadTerrain(dem, 0.0, 60.0), "the DEM never reached the 3D view");
+    model->clearSelection();
+    model->setVisible(false);
+    QTRY_VERIFY2(h.globe->network() && h.globe->network()->elevated && h.globe->resultColors() &&
+                     h.globe->resultColors()->networkRevision == h.globe->network()->revision,
+                 "the results alone never reached the 3D view");
+    h.window->activateSelectTool();
+    auto *select = h.tool<OpenSWMMVisMapToolSelect>();
+    QVERIFY(select);
+    QCOMPARE(h.globe->activeTool(), static_cast<OpenSWMMVisMapTool *>(select));
+    // The main window (SWMMVis::onActiveSubWindowChanged) makes the picked run the active one; the
+    // harness has no main window, so the test wires the same connection.
+    connect(select, &OpenSWMMVisMapToolSelect::resultsLayerPicked, h.window,
+            &SWMMVisProjectWindow::setActiveResultsLayer);
+    h.window->setActiveResultsLayer(nullptr);
+    // The tool's map search (the 2D rule, R1) would reach C2 as well: under a pipe's pixel the 3D
+    // view's map point is the drawn pipe point itself (GlobeView::toMapCoords, R10). The search's
+    // node tier tells the two apart: with a wide click tolerance, a pixel on C2 20 m from J2 (well
+    // outside J2's glyph) names C2 through the view's pick and J2 through the search. The premise
+    // is checked below.
+    auto *prefs = PreferencesManager::instance();
+    struct RestoreTolerance {
+        int px;
+        ~RestoreTolerance() { PreferencesManager::instance()->setClickTolerancePx(px); }
+    } restoreTolerance{prefs->clickTolerancePx()};
+    constexpr int kWidePx = 40;
+    prefs->setClickTolerancePx(kWidePx);
+    QCOMPARE(select->pixelTolerance(), kWidePx);
+
+    // C2's axis falls 1 m from J2 to O1 (inverts 9 and 8): 9.5 m at J2, kC2Axis at its middle.
+    const GeoFrame &frame = *h.globe->frame();
+    constexpr double kJ2X = 1161300.0;
+    const double nearJ2X = kJ2X + 20.0;
+    const double axis = kC2Axis + 0.5 * (kC2X - nearJ2X) / (kC2X - kJ2X);
+    Vec3d pipe;
+    QVERIFY(frame.canvasToWorld(nearJ2X, kC2Y, axis, pipe));
+    const std::optional<QPointF> at = h.globe->camera()->view().pixelAt(pipe);
+    QVERIFY(at && h.globe->rect().contains(at->toPoint()));
+    const QPoint onPipe(int(std::lround(at->x())), int(std::lround(at->y())));
+    double mapX = 0.0, mapY = 0.0, farX = 0.0, farY = 0.0;
+    select->toMapCoords(onPipe.x(), onPipe.y(), mapX, mapY);
+    select->toMapCoords(onPipe.x() + kWidePx, onPipe.y() + kWidePx, farX, farY);
+    const double searchTolerance = std::max(std::abs(farX - mapX), std::abs(farY - mapY));
+    const double toJ2 = std::hypot(mapX - kJ2X, mapY - kC2Y);
+    QVERIFY2(toJ2 < searchTolerance,
+             qPrintable(QStringLiteral("J2 is %1 m from the map point under C2's pixel, beyond "
+                                       "the map search's %2 m")
+                            .arg(toJ2)
+                            .arg(searchTolerance)));
+    click(select, onPipe);
+    QTRY_VERIFY2(model->selectedElementNames() == QStringList{QStringLiteral("C2")},
+                 qPrintable(QStringLiteral("the click on C2 selected {%1}")
+                                .arg(model->selectedElementNames().join(QLatin1String(", ")))));
+    QCOMPARE(h.window->activeResultsLayer(), results);
+
+    // The 3D view highlights it, and nothing else.
+    SWMMModelLayer::Category category = SWMMModelLayer::NumCategories;
+    int row = -1;
+    QVERIFY(model->findObjectLocation(QStringLiteral("C2"), &category, &row));
+    const int soa = model->soaIndexAt(category, row);
+    const auto highlighted = [&](QString &why) {
+        const std::shared_ptr<const NetworkSnapshot> network = h.globe->network();
+        const std::shared_ptr<const SelectionSnapshot> selection =
+            h.globe->sceneItem()->selection();
+        if (!network || !selection || selection->networkRevision != network->revision ||
+            selection->flags.size() != network->features.size()) {
+            why = QStringLiteral("no selection for the shown network");
+            return false;
+        }
+        for (std::size_t f = 0; f < network->features.size(); ++f) {
+            const NetworkFeature &feature = network->features[f];
+            const bool c2 = feature.kind == NetworkFeature::Link && feature.index == soa;
+            if ((selection->flags[f] != 0) != c2) {
+                why = QStringLiteral("feature %1 (kind %2, index %3) is %4")
+                          .arg(f)
+                          .arg(int(feature.kind))
+                          .arg(feature.index)
+                          .arg(selection->flags[f] ? QStringLiteral("highlighted")
+                                                   : QStringLiteral("not highlighted"));
+                return false;
+            }
+        }
+        return true;
+    };
+    QString why;
+    QVERIFY2(QTest::qWaitFor([&] { return highlighted(why); }, 5000), qPrintable(why));
+
+    // A click on the ground, away from the network, clears it.
+    Vec3d ground;
+    QVERIFY(frame.canvasToWorld(kC2X, kC2Y - 50.0, kGround, ground));
+    const std::optional<QPointF> off = h.globe->camera()->view().pixelAt(ground);
+    QVERIFY(off && h.globe->rect().contains(off->toPoint()));
+    click(select, QPoint(int(std::lround(off->x())), int(std::lround(off->y()))));
+    QTRY_VERIFY(model->selectedElementNames().isEmpty());
+    QTRY_VERIFY2(h.globe->sceneItem()->selection() &&
+                     std::none_of(h.globe->sceneItem()->selection()->flags.cbegin(),
+                                  h.globe->sceneItem()->selection()->flags.cend(),
+                                  [](quint8 flag) { return flag != 0; }),
+                 "the highlight stays after the selection is cleared");
 }
 
 void TestGlobeNetworkView::resultRowLabelsReachThe3DView()

@@ -172,6 +172,43 @@ public:
     [[nodiscard]] SWMMModelLayer::PickResult pickAt(double mapX, double mapY,
                                                     double tolerance) const;
 
+    /*! Owner 2026-12-10 (R1): whether this output draws the model's object \p name of category
+     *  \p cat: the category's row is shown with a positive opacity and the object is in the
+     *  output's name maps. Neither this layer's nor the model layer's visibility counts. */
+    [[nodiscard]] bool drawsObject(SWMMModelLayer::Category cat, const QString &name) const;
+
+    /*! \brief Owner 2026-12-10 (R3) — the current frame's values of result \p field in \p scope
+     *         (0 node, 1 link, 2 subcatchment), by output index; null when the run has none. */
+    [[nodiscard]] const QVector<float> *frameValues(int scope, const QString &field,
+                                                    const QStringList &species) const;
+    /*! \brief R3 — result \p field of \p name in \p scope at the current step: the fetched frame's
+     *         value when the field is fetched (the shown rows' attributes and the labels' fields),
+     *         else read from the run's file; nothing without the object, the field or a frame. */
+    [[nodiscard]] std::optional<double> stepValue(int scope, const QString &field,
+                                                  const QString &name) const;
+    /*! \brief R3 — the value \p cat's row colors \p name by at the current step (the row style's
+     *         attribute); NaN when the row, the object or the value is missing. */
+    [[nodiscard]] double displayedValue(SWMMModelLayer::Category cat, const QString &name) const;
+    /*! \brief R3 — Identify's map for \p name at the current step: "Type" ("Node result", "Link
+     *         result" or "Subcatchment result"), "Name", "Run" (this layer's name), "Time step",
+     *         "Time", then every availableAttributes() field keyed by its display name. Empty when
+     *         the model has no such object within \p kindMask or it carries no results (a gage). */
+    [[nodiscard]] QVariantMap identifyByName(const QString &name,
+                                             quint8 kindMask = SWMMModelLayer::kKindAll) const;
+
+    /*! The model's object names a rubber band over this output selects (R1). */
+    struct RectHits {
+        QStringList nodes;
+        QStringList links;
+        QStringList subcatchments;
+    };
+    /*! Owner 2026-12-10 (R1): the model's objects this output draws inside the canvas-map
+     *  rectangle, as the model's own rubber band finds them (nodes by position, links and
+     *  subcatchments by bounding box overlap), kept to the shown rows and the output's name maps;
+     *  nothing when this layer is hidden, transparent, unbound or closed. Results layers draw no
+     *  rain gages. */
+    [[nodiscard]] RectHits elementsInRect(double minX, double minY, double maxX, double maxY) const;
+
     // ----- Results file ---------------------------------------------------
 
     /**

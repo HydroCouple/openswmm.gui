@@ -52,6 +52,7 @@
 #include <QPointer>
 #include <QSet>
 #include <QRegularExpression>
+#include <QtNumeric>
 #include <QSettings>
 #include <QtConcurrent/QtConcurrentRun>
 #include <QVariant>
@@ -406,22 +407,64 @@ int subcatchOutCodeForAttribute(const QString &attr)
 // Construction
 // ---------------------------------------------------------------------------
 
+bool SWMMResultsLayer::drawsObject(SWMMModelLayer::Category cat, const QString &name) const
+{
+    auto *sub = featureSublayer(cat);
+    if (!sub || !sub->isVisible() || sub->opacity() <= 0)
+        return false;
+    if (cat >= SWMMModelLayer::CatJunctions && cat <= SWMMModelLayer::CatDividers)
+        return nodeOutputIndex(name) >= 0;
+    if (cat >= SWMMModelLayer::CatConduits && cat <= SWMMModelLayer::CatOutlets)
+        return linkOutputIndex(name) >= 0;
+    if (cat == SWMMModelLayer::CatSubcatchments)
+        return subcatchOutputIndex(name) >= 0;
+    return false;
+}
+
+SWMMResultsLayer::RectHits SWMMResultsLayer::elementsInRect(double minX, double minY, double maxX,
+                                                            double maxY) const
+{
+    RectHits hits;
+    if (!isVisible() || opacity() <= 0 || !m_modelLayer || !outputHandle())
+        return hits;
+    auto engine = m_modelLayer->engine();
+    // The categories follow the engine's node and link type order (CatJunctions + type,
+    // CatConduits + type), as pickAt's geographic fallback reads them.
+    for (const QString &name : m_modelLayer->nodesInRect(minX, minY, maxX, maxY)) {
+        const int index = m_modelLayer->nodeIndex(name);
+        int type = 0;
+        if (index < 0 || swmm_node_get_type(engine, index, &type) != 0 || type < 0 || type > 3)
+            continue;
+        if (drawsObject(SWMMModelLayer::Category(int(SWMMModelLayer::CatJunctions) + type), name))
+            hits.nodes.append(name);
+    }
+    for (const QString &name : m_modelLayer->linksInRect(minX, minY, maxX, maxY)) {
+        const int index = m_modelLayer->linkIndex(name);
+        int type = 0;
+        if (index < 0 || swmm_link_get_type(engine, index, &type) != 0 || type < 0 || type > 4)
+            continue;
+        if (drawsObject(SWMMModelLayer::Category(int(SWMMModelLayer::CatConduits) + type), name))
+            hits.links.append(name);
+    }
+    for (const QString &name : m_modelLayer->subcatchmentsInRect(minX, minY, maxX, maxY))
+        if (drawsObject(SWMMModelLayer::CatSubcatchments, name))
+            hits.subcatchments.append(name);
+    return hits;
+}
+
 SWMMModelLayer::PickResult SWMMResultsLayer::pickAt(double mapX, double mapY,
                                                     double tolerance) const
 {
     if (!isVisible() || opacity() <= 0 || !m_modelLayer || !outputHandle())
         return {};
     const auto visible = [this](SWMMModelLayer::Category cat, int index) {
-        auto *sub = featureSublayer(cat);
-        if (!sub || !sub->isVisible() || sub->opacity() <= 0)
-            return false;
         auto engine = m_modelLayer->engine();
         if (cat >= SWMMModelLayer::CatJunctions && cat <= SWMMModelLayer::CatDividers)
-            return nodeOutputIndex(QString::fromUtf8(swmm_node_id(engine, index))) >= 0;
+            return drawsObject(cat, QString::fromUtf8(swmm_node_id(engine, index)));
         if (cat >= SWMMModelLayer::CatConduits && cat <= SWMMModelLayer::CatOutlets)
-            return linkOutputIndex(QString::fromUtf8(swmm_link_id(engine, index))) >= 0;
+            return drawsObject(cat, QString::fromUtf8(swmm_link_id(engine, index)));
         if (cat == SWMMModelLayer::CatSubcatchments)
-            return subcatchOutputIndex(QString::fromUtf8(swmm_subcatch_id(engine, index))) >= 0;
+            return drawsObject(cat, QString::fromUtf8(swmm_subcatch_id(engine, index)));
         return false;
     };
     auto hit = m_modelLayer->pickAt(mapX, mapY, tolerance, visible);
@@ -5349,32 +5392,25 @@ void SWMMResultsLayer::setLabelConfig(const OpenSWMM::Render::LabelConfig &cfg)
     escalateSceneDirty(SceneDirty::Values);
 }
 
+const QVector<float> *SWMMResultsLayer::frameValues(int scope, const QString &field,
+                                                    const QStringList &species) const
+{
+    const int oc = scope == 0   ? nodeOutCodeForAttribute(field, species)
+                   : scope == 1 ? linkOutCodeForAttribute(field, species)
+                                : subcatchOutCodeForAttribute(field, species);
+    if (oc < 0)
+        return nullptr;
+    const QHash<int, QVector<float>> &byVar = scope == 0   ? m_nodeResultsByVar
+                                              : scope == 1 ? m_linkResultsByVar
+                                                           : m_subcatchResultsByVar;
+    const auto it = byVar.constFind(oc);
+    return it != byVar.constEnd() ? &it.value() : nullptr;
+}
+
 QString SWMMResultsLayer::fieldValueString(int scope, const QString &field, const QString &name,
                                            int decimals, const QStringList &species) const
 {
-    const QVector<float> *vec = nullptr;
-    if (scope == 0) {
-        const int oc = nodeOutCodeForAttribute(field, species);
-        if (oc >= 0) {
-            const auto it = m_nodeResultsByVar.constFind(oc);
-            if (it != m_nodeResultsByVar.constEnd())
-                vec = &it.value();
-        }
-    } else if (scope == 1) {
-        const int oc = linkOutCodeForAttribute(field, species);
-        if (oc >= 0) {
-            const auto it = m_linkResultsByVar.constFind(oc);
-            if (it != m_linkResultsByVar.constEnd())
-                vec = &it.value();
-        }
-    } else {
-        const int oc = subcatchOutCodeForAttribute(field, species);
-        if (oc >= 0) {
-            const auto it = m_subcatchResultsByVar.constFind(oc);
-            if (it != m_subcatchResultsByVar.constEnd())
-                vec = &it.value();
-        }
-    }
+    const QVector<float> *vec = frameValues(scope, field, species);
     if (!vec)
         return QString();
     const int oi = (scope == 0)   ? nodeOutputIndex(name)
@@ -5408,6 +5444,81 @@ QString SWMMResultsLayer::labelExpressionText(const QString &expr, int scope, co
             ++i;
         }
     }
+    return out;
+}
+
+double SWMMResultsLayer::displayedValue(SWMMModelLayer::Category cat, const QString &name) const
+{
+    using OpenSWMM::Render::FeatureSublayer;
+    const FeatureSublayer *sub = featureSublayer(cat);
+    if (!sub || !sub->featureStyle())
+        return qQNaN();
+    const int scope = sub->archetype() == FeatureSublayer::Archetype::Point  ? 0
+                      : sub->archetype() == FeatureSublayer::Archetype::Line ? 1
+                                                                             : 2;
+    const std::optional<double> v = stepValue(scope, sub->featureStyle()->attribute(), name);
+    return v ? *v : qQNaN();
+}
+
+std::optional<double> SWMMResultsLayer::stepValue(int scope, const QString &field,
+                                                  const QString &name) const
+{
+    const int oi = scope == 0   ? nodeOutputIndex(name)
+                   : scope == 1 ? linkOutputIndex(name)
+                                : subcatchOutputIndex(name);
+    if (oi < 0)
+        return std::nullopt;
+    const QStringList species = speciesNames();
+    if (const QVector<float> *vec = frameValues(scope, field, species))
+        return oi < vec->size() ? std::optional<double>(double((*vec)[oi])) : std::nullopt;
+    // Not fetched for this frame (fetchResultsForStep keeps the shown rows' attributes and the
+    // labels' fields): the step's vector read from the file, as the fetch reads it.
+    if (!m_handle || m_currentStep < 0 || m_currentStep >= m_totalSteps)
+        return std::nullopt;
+    const int oc = scope == 0   ? nodeOutCodeForAttribute(field, species)
+                   : scope == 1 ? linkOutCodeForAttribute(field, species)
+                                : subcatchOutCodeForAttribute(field, species);
+    const int count = scope == 0   ? swmm_output_get_node_count(m_handle)
+                      : scope == 1 ? swmm_output_get_link_count(m_handle)
+                                   : swmm_output_get_subcatch_count(m_handle);
+    if (oc < 0 || oi >= count)
+        return std::nullopt;
+    QVector<float> buf(count);
+    if (scope == 0)
+        swmm_output_get_node_result(m_handle, m_currentStep, oc, buf.data());
+    else if (scope == 1)
+        swmm_output_get_link_result(m_handle, m_currentStep, oc, buf.data());
+    else
+        swmm_output_get_subcatch_result(m_handle, m_currentStep, oc, buf.data());
+    return double(buf[oi]);
+}
+
+QVariantMap SWMMResultsLayer::identifyByName(const QString &name, quint8 kindMask) const
+{
+    QVariantMap out;
+    SWMMModelLayer::Category cat = SWMMModelLayer::NumCategories;
+    int row = -1;
+    if (!m_modelLayer || !m_modelLayer->findObjectLocation(name, &cat, &row) ||
+        !(SWMMModelLayer::kindBitForCategory(cat) & kindMask))
+        return out;
+    // The categories' scopes, as the plot pick reads them (networkplotpick.h); a gage has none.
+    const int scope = cat <= SWMMModelLayer::CatDividers        ? 0
+                      : cat <= SWMMModelLayer::CatOutlets       ? 1
+                      : cat == SWMMModelLayer::CatSubcatchments ? 2
+                                                                : -1;
+    if (scope < 0)
+        return out;
+    out.insert(QStringLiteral("Type"), scope == 0   ? QStringLiteral("Node result")
+                                       : scope == 1 ? QStringLiteral("Link result")
+                                                    : QStringLiteral("Subcatchment result"));
+    out.insert(QStringLiteral("Name"), name);
+    out.insert(QStringLiteral("Run"), this->name());
+    out.insert(QStringLiteral("Time step"), currentTimeStep());
+    out.insert(QStringLiteral("Time"),
+               currentDateTime().toString(QStringLiteral("yyyy-MM-dd HH:mm:ss")));
+    for (const auto &field : availableAttributes(cat))
+        if (const std::optional<double> v = stepValue(scope, field.name, name))
+            out.insert(field.displayName, *v);
     return out;
 }
 
