@@ -80,9 +80,22 @@ and `6.0.0-alpha.4` covers everything from that bump onward. No
   warns for each other output both projects would write (`[FILES] SAVE` files and `[RESTART]`
   record files).
 - **An edited inline mesh with infiltration saves as a GeoPackage.** The save failed with "mesh
-  file has 0 vertices". A GeoPackage does not hold the mesh's infiltration
-  (`[2D_INFILTRATION_OPTIONS]`, `[2D_INFILTRATION_DEFAULTS]`, `[2D_INFILTRATION]`), so the save
-  now warns that it was left out; save as `.inp` to keep it.
+  file has 0 vertices".
+- **Saving as a GeoPackage (`.gpkg`) or HDF5 (`.h5`) file keeps the whole project.**
+  - The save is prepared and checked like an `.inp` save, then written to the file. It keeps
+    generated and imported meshes, mesh and infiltration edits, and `[PLUGINS]` rows; a generated
+    mesh no longer has to be saved as an `.inp` first.
+  - The file carries a copy of every input file the model reads (rain, time series, climate,
+    hot start, initial quality and others), so it still opens and runs after it is moved. Files
+    the model writes stay named relative to it.
+  - The project settings are written to `<file name>.oswp` (for example `flood.gpkg.oswp`), so
+    the file no longer takes the settings of an `.inp` with the same name.
+  - Reopening the file brings back its 2D mesh layer. Runs protect its input and output files,
+    and Save As warns when both projects would write the same output.
+  - Save As refuses the project's feature store, or a file an open layer reads, as the
+    destination.
+  - The Bellinge example saves as a GeoPackage again: its two rain gages share one rain file,
+    and the save failed on the rain table's key (engine fix).
 - **Culvert codes 12 and 22 read as HDS-5 gives them:** code 12 is "45 deg flare; 0.043D top
   edge bevel" (it read 0.43D) and code 22 "18.4 deg (3:1) wingwall flare" (it read 8.4 deg), in
   the application and in the manual's culvert code table. The codes themselves are unchanged.
