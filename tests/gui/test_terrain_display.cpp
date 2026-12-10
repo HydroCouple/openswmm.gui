@@ -48,6 +48,7 @@
 #include <QAction>
 #include <QApplication>
 #include <QColorDialog>
+#include <QMenu>
 #include <QComboBox>
 #include <QCheckBox>
 #include <QDir>
@@ -717,6 +718,32 @@ void TestTerrainDisplay::worldBasemapAndSurfaceColor()
     surface->trigger();
     QCOMPARE(model.surfaceColor(), picked);
 
+    // Owner 2026-12-09 (R23 left no way back): the swatch's menu chooses a color or returns the
+    // surface to the 2D map's background.
+    QMenu *menu = surface->menu();
+    QVERIFY2(menu, "Surface Color has no menu");
+    auto *choose = toolbar.findChild<QAction *>(QStringLiteral("actionTerrainSurfaceChooseColor"));
+    auto *follow = toolbar.findChild<QAction *>(QStringLiteral("actionTerrainSurfaceFollowMap"));
+    QVERIFY(choose && follow);
+    QCOMPARE(menu->actions(), (QList<QAction *>{choose, follow}));
+    QVERIFY(follow->isCheckable() && !follow->isChecked());
+    follow->trigger();
+    QVERIFY(!model.surfaceColor().isValid());
+    QVERIFY(follow->isChecked());
+    follow->trigger(); // chosen again while following: it stays following
+    QVERIFY(!model.surfaceColor().isValid());
+    QVERIFY(follow->isChecked());
+    QTimer::singleShot(0, this, [picked] {
+        auto *dialog = qobject_cast<QColorDialog *>(QApplication::activeModalWidget());
+        if (!dialog)
+            return;
+        dialog->setCurrentColor(picked);
+        dialog->accept();
+    });
+    choose->trigger();
+    QCOMPARE(model.surfaceColor(), picked);
+    QVERIFY(!follow->isChecked());
+
     // The 3D view: the world flag reaches the imagery; the surface follows the 2D map's background
     // until a color is chosen.
     Harness h;
@@ -730,6 +757,8 @@ void TestTerrainDisplay::worldBasemapAndSurfaceColor()
     QCOMPARE(h.globe->sceneItem()->display().surfaceColor, QColor(10, 20, 30));
     document->setSurfaceColor(QColor(250, 240, 230));
     QCOMPARE(h.globe->sceneItem()->display().surfaceColor, QColor(250, 240, 230));
+    document->setSurfaceColor(QColor()); // the menu's Follow the Map Background
+    QCOMPARE(h.globe->sceneItem()->display().surfaceColor, QColor(10, 20, 30));
     document->setWorldBasemap(true);
     QVERIFY(h.globe->imagery()->worldBasemap());
     QVERIFY(h.globe->sceneItem()->display().worldBasemap);

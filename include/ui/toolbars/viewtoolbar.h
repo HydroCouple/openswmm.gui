@@ -87,6 +87,8 @@ private:
     QComboBox *m_meshCombo = nullptr;
     QAction *m_worldAction = nullptr;
     QAction *m_surfaceAction = nullptr;
+    QAction *m_chooseSurfaceAction = nullptr; ///< the swatch menu's Choose Color…
+    QAction *m_followMapAction = nullptr;     ///< the swatch menu's Follow the Map Background
     QPointer<scene::TerrainDisplayModel> m_displayModel; // the project window's
     bool m_syncingDisplay = false; // syncDisplayFromModel() is writing the controls
 };

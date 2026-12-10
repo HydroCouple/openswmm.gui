@@ -17,8 +17,10 @@
 #include <QColorDialog>
 #include <QComboBox>
 #include <QDoubleSpinBox>
+#include <QMenu>
 #include <QPainter>
 #include <QSizePolicy>
+#include <QToolButton>
 
 namespace openswmmvis::ui
 {
@@ -123,7 +125,21 @@ ViewToolbar::ViewToolbar(const QString &title, QWidget *parent) : QToolBar(title
     m_surfaceAction->setToolTip(tr("Color of the 3D surface where no imagery covers it, without "
                                    "the world basemap. Until one is chosen, the 2D map's "
                                    "background."));
-    m_groupDisplay->addStack({m_worldAction, m_surfaceAction});
+    // Owner 2026-12-09: the swatch's menu also returns the surface to the 2D map's background
+    // (R23 had no way back once a color was chosen).
+    m_chooseSurfaceAction = new QAction(tr("Choose Color…"), this);
+    m_chooseSurfaceAction->setObjectName(QStringLiteral("actionTerrainSurfaceChooseColor"));
+    m_followMapAction = new QAction(tr("Follow the Map Background"), this);
+    m_followMapAction->setObjectName(QStringLiteral("actionTerrainSurfaceFollowMap"));
+    m_followMapAction->setCheckable(true);
+    m_followMapAction->setToolTip(tr("Color the 3D surface with the 2D map's background."));
+    auto *surfaceMenu = new QMenu(this);
+    surfaceMenu->addAction(m_chooseSurfaceAction);
+    surfaceMenu->addAction(m_followMapAction);
+    m_surfaceAction->setMenu(surfaceMenu);
+    const QList<QToolButton *> stack = m_groupDisplay->addStack({m_worldAction, m_surfaceAction});
+    if (stack.size() == 2)
+        stack.at(1)->setPopupMode(QToolButton::MenuButtonPopup);
     m_groupDisplay->foldToActions();
     m_groupDisplay->setEnabled(false);
 
@@ -151,7 +167,7 @@ ViewToolbar::ViewToolbar(const QString &title, QWidget *parent) : QToolBar(title
         if (!m_syncingDisplay && m_displayModel)
             m_displayModel->setWorldBasemap(on);
     });
-    connect(m_surfaceAction, &QAction::triggered, this, [this] {
+    const auto chooseSurfaceColor = [this] {
         if (!m_displayModel)
             return;
         const QColor current = m_displayModel->surfaceColor();
@@ -159,6 +175,13 @@ ViewToolbar::ViewToolbar(const QString &title, QWidget *parent) : QToolBar(title
             current.isValid() ? current : QColor(Qt::white), this, tr("3D Surface Color"));
         if (picked.isValid())
             m_displayModel->setSurfaceColor(picked);
+    };
+    connect(m_surfaceAction, &QAction::triggered, this, chooseSurfaceColor);
+    connect(m_chooseSurfaceAction, &QAction::triggered, this, chooseSurfaceColor);
+    connect(m_followMapAction, &QAction::triggered, this, [this] {
+        if (m_displayModel)
+            m_displayModel->setSurfaceColor(QColor());
+        syncDisplayFromModel(); // checked again when chosen while already following
     });
 
     // Mount the groups; leftover row width pools behind them.
@@ -200,6 +223,7 @@ void ViewToolbar::syncDisplayFromModel()
     m_meshCombo->setCurrentIndex(int(m_displayModel->meshPlacement()));
     m_worldAction->setChecked(m_displayModel->worldBasemap());
     m_surfaceAction->setIcon(surfaceSwatch(m_displayModel->surfaceColor()));
+    m_followMapAction->setChecked(!m_displayModel->surfaceColor().isValid());
     m_syncingDisplay = false;
 }
 
