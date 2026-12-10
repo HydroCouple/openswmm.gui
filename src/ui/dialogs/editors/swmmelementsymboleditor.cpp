@@ -132,8 +132,9 @@ SwmmElementSymbolEditor::SwmmElementSymbolEditor(SwmmElementSymbolAdapter *adapt
     // ── 3D globe viewer R39: the ground marker, node kinds only ─────────
     m_groundBox = new QGroupBox(tr("Ground marker (3D)"), this);
     m_groundBox->setObjectName(QStringLiteral("groundMarkerGroup"));
-    m_groundBox->setToolTip(tr("Where a node meets the terrain in the 3D view, with Network At "
-                               "inverts (Terrain tab); a ring keeps its own style over results"));
+    m_groundBox->setToolTip(tr("Where a node meets the ground (a terrain or a 2D mesh's bed) in "
+                               "the 3D view, with Network At inverts (View tab); a ring keeps its "
+                               "own style over results"));
     auto *groundForm = new QFormLayout(m_groundBox);
 
     m_groundShowBox = new QCheckBox(tr("Show ground marker"), this);
