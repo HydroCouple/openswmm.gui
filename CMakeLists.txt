@@ -765,6 +765,7 @@ set(
         include/output/particletracesolver.h
         include/output/particletracerun.h
         include/output/particletracefile.h
+        include/output/particletracereport.h
         include/output/particletracejob.h
         include/io/hdf5lock.h
 
@@ -1086,6 +1087,7 @@ set(
         include/ui/dialogs/swmm2dresultsstylepanel.h
         include/ui/dialogs/swmm2dmeshstylepanel.h
         include/ui/dialogs/particletracestylepanel.h
+        include/ui/dialogs/particletracereportdialog.h
         # Raster symbology — renderer chooser + classification / paletted /
         # RGB pages for GISRasterLayer.
         include/ui/dialogs/rastersymbologypanel.h
@@ -1698,6 +1700,7 @@ set(
         src/output/particletracesolver.cpp
         src/output/particletracerun.cpp
         src/output/particletracefile.cpp
+        src/output/particletracereport.cpp
         src/output/particletracejob.cpp
 
         # Simulation
@@ -1947,6 +1950,7 @@ set(
         src/ui/dialogs/swmm2dresultsstylepanel.cpp
         src/ui/dialogs/swmm2dmeshstylepanel.cpp
         src/ui/dialogs/particletracestylepanel.cpp
+        src/ui/dialogs/particletracereportdialog.cpp
         src/ui/dialogs/rastersymbologypanel.cpp
         # SE.4 — dedicated editors for the raster / mesh / 2D archetypes.
         src/ui/dialogs/editors/symbolstyleeditors2d.cpp

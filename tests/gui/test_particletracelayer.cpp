@@ -25,6 +25,7 @@
 #include "swmmvisprojectwindow.h"
 #include "ui/panels/layertreecategories.h"
 #include "ui/dialogs/layerstyledialog.h"
+#include "ui/dialogs/particletracereportdialog.h"
 #include "ui/dialogs/particletracestylepanel.h"
 #include "ui/panels/layertreepanel.h"
 #include <QApplication>
@@ -40,6 +41,7 @@
 #include <QMenu>
 #include <QPainter>
 #include <QSortFilterProxyModel>
+#include <QTableWidget>
 #include <QTest>
 #include <QTimer>
 #include <QTreeView>
@@ -1139,6 +1141,121 @@ private slots:
                                      QJsonObject{{"id", "release"}, {"visible", true}}}}});
         QCOMPARE(older.sublayers(), (Rows{older.concentrationSublayer(), older.particleSublayer(),
                                           older.releaseSublayer()}));
+    }
+
+    /** "Particle Trace Report…" on the trace's row opens its report: the balance the file stored
+     *  at every output frame, what the source placed, and the arrivals at a target with their
+     *  decayed mass and travel times from the release. */
+    void theReportShowsTheBalanceAndArrivals()
+    {
+        // A decaying pulse at x = 3.5 that crosses the cells at x = 60 within the first 120 s.
+        ParticleTraceRequest request;
+        request.resultsPath = m_results;
+        request.outputPath = QDir(outputDir()).filePath("channel_results.ptrace-8.h5");
+        request.schedule.mass = 1;
+        request.schedule.particleCount = 100;
+        request.settings.decayRate = 1e-4; // 1/s
+        request.settings.dispersion.longitudinal = .01;
+        request.settings.dispersion.transverse = .002;
+        ReleaseSource point;
+        point.points[0] = {3.5, 2.};
+        request.sources = {point};
+        request.targets = {{"x = 60", {60, 260, 460, 660}}};
+        std::atomic_bool cancel{false};
+        const auto reply = runParticleTrace(request, cancel);
+        QVERIFY2(reply.error.isEmpty(), qPrintable(reply.error));
+
+        std::unique_ptr<OpenSWMMVisWorkspace> workspace(
+            OpenSWMMVisWorkspace::newInstance({}, nullptr));
+        SWMMVisProjectWindow window(workspace.get(), {});
+        auto *canvas = window.canvas();
+        auto *layer = new ParticleTraceLayer(reply.outputPath);
+        canvas->addLayer(layer, false);
+        LayerTreePanel panel(canvas, &window);
+        panel.resize(650, 500);
+        panel.show();
+        auto *view = panel.findChild<QTreeView *>();
+        QVERIFY(view);
+        auto *proxy = qobject_cast<QSortFilterProxyModel *>(view->model());
+        QVERIFY(proxy);
+        view->expandAll();
+        const auto index = proxy->mapFromSource(panel.model()->indexForLayer(layer));
+        QVERIFY(index.isValid());
+        view->scrollTo(index);
+        bool offered = false;
+        QTimer::singleShot(0, &panel, [&] {
+            auto *menu = qobject_cast<QMenu *>(QApplication::activePopupWidget());
+            if (!menu)
+                return;
+            auto *report = menu->findChild<QAction *>("particleTraceReportAction");
+            offered = report && report->isEnabled();
+            if (!offered) {
+                menu->close();
+                return;
+            }
+            menu->setActiveAction(report);
+            QTest::keyClick(menu, Qt::Key_Return);
+        });
+        QMetaObject::invokeMethod(&panel, "onContextMenuRequested", Qt::DirectConnection,
+                                  Q_ARG(QPoint, view->visualRect(index).center()));
+        QVERIFY(offered);
+        auto *dialog = panel.findChild<openswmmvis::ui::ParticleTraceReportDialog *>(
+            "particleTraceReportDialog");
+        QVERIFY(dialog);
+
+        ParticleTraceReader reader;
+        QString error;
+        QVERIFY2(reader.open(reply.outputPath, &error), qPrintable(error));
+        const auto number = [](double v) { return QString::number(v, 'g', 6); };
+        std::vector<double> rows;
+        QStringList terms;
+        QVERIFY(reader.readBalance(rows, terms, &error));
+        auto *balance = dialog->findChild<QTableWidget *>("particleTraceBalanceTable");
+        QVERIFY(balance);
+        QCOMPARE(balance->rowCount(), reader.frameCount());
+        for (int f = 0; f < reader.frameCount(); ++f)
+            for (int term = 0; term < BalanceTermCount; ++term)
+                QCOMPARE(balance->item(f, 1 + term)->text(),
+                         number(rows[size_t(f * BalanceTermCount + term)]));
+        const int last = reader.frameCount() - 1;
+        QVERIFY(rows[size_t(last * BalanceTermCount + DecayedMass)] > 0);
+
+        auto *sources = dialog->findChild<QTableWidget *>("particleTraceSourcesTable");
+        QVERIFY(sources);
+        QCOMPARE(sources->rowCount(), 1);
+        QCOMPARE(sources->item(0, 1)->text(), QString("Point"));
+        QCOMPARE(sources->item(0, 2)->text(), QString("100"));
+        QCOMPARE(sources->item(0, 3)->text(), QString("1"));
+
+        // Released at the start: travel time is the arrival time; the mass decayed on the way.
+        std::vector<float> arrival, mass;
+        QVERIFY(reader.readArrivals(0, arrival, &error));
+        QVERIFY(reader.readArrivalMass(0, mass, &error));
+        int arrived = 0;
+        double first = 1e300, massArrived = 0;
+        for (size_t k = 0; k < arrival.size(); ++k)
+            if (std::isfinite(arrival[k])) {
+                ++arrived;
+                first = std::min(first, double(arrival[k]));
+                massArrived += mass[k];
+            }
+        QVERIFY2(arrived > 90, qPrintable(QString::number(arrived)));
+        QVERIFY(massArrived < arrived / 100. && massArrived > .9 * arrived / 100.);
+        auto *arrivals = dialog->findChild<QTableWidget *>("particleTraceArrivalsTable");
+        QVERIFY(arrivals);
+        QCOMPARE(arrivals->rowCount(), 1);
+        QCOMPARE(arrivals->item(0, 0)->text(), QString("x = 60"));
+        QCOMPARE(arrivals->item(0, 1)->text(), QString("4"));
+        QCOMPARE(arrivals->item(0, 2)->text(), QString::number(arrived));
+        QCOMPARE(arrivals->item(0, 3)->text(), number(100. * arrived / 100));
+        QCOMPARE(arrivals->item(0, 4)->text(), number(massArrived));
+        QCOMPARE(arrivals->item(0, 5)->text(), number(first / 3600));
+        auto *summary = dialog->findChild<QLabel *>("particleTraceReportSummary");
+        QVERIFY(summary);
+        QVERIFY2(summary->text().contains("100 particles released as a pulse of mass 1"),
+                 qPrintable(summary->text()));
+        QVERIFY(!summary->text().contains(QStringLiteral("—")));
+        dialog->close();
     }
 
     /** A project whose sidecar is gone reports it and keeps loading. */

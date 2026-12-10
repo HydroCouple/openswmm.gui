@@ -43,6 +43,7 @@
 #include "ui/widgets/overlaychrome.h" // the "terrain" tag's flag color (P3)
 #include "layers/swmm_category.h"
 #include "ui/dialogs/layerstyledialog.h"
+#include "ui/dialogs/particletracereportdialog.h"
 
 #include <QAction>
 #include <QApplication>
@@ -3341,6 +3342,15 @@ void LayerTreePanel::onContextMenuRequested(const QPoint &pos)
                     }
                 });
             }
+    }
+    if (auto *trace = qobject_cast<openswmmvis::particles::ParticleTraceLayer *>(layer)) {
+        auto *report = menu.addAction(tr("Particle Trace Report…"));
+        report->setObjectName(QStringLiteral("particleTraceReportAction"));
+        QPointer<openswmmvis::particles::ParticleTraceLayer> guard(trace);
+        connect(report, &QAction::triggered, this, [this, guard] {
+            if (guard)
+                openswmmvis::ui::ParticleTraceReportDialog::showFor(guard, this);
+        });
     }
     QAction *picked = menu.exec(m_treeView->viewport()->mapToGlobal(pos));
     if (!picked)

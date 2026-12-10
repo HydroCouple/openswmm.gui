@@ -482,15 +482,17 @@ bool ParticleTraceWriter::finish(const TracerRunResult &result,
                        d->file, "released_json",
                        QString::fromUtf8(QJsonDocument(released).toJson(QJsonDocument::Compact)));
     }
-    if (ok && !targets.empty() && !result.firstArrival.empty()) {
+    const auto writeTable = [&](const char *name, const std::vector<std::vector<float>> &rows) {
         std::vector<float> flat;
-        for (const auto &row : result.firstArrival)
+        for (const auto &row : rows)
             flat.insert(flat.end(), row.begin(), row.end());
-        ok = writeDataset(
-            d->file, "arrivals", H5T_NATIVE_FLOAT,
-            {hsize_t(result.firstArrival.size()), hsize_t(result.firstArrival.front().size())},
-            flat.data());
-    }
+        return writeDataset(d->file, name, H5T_NATIVE_FLOAT,
+                            {hsize_t(rows.size()), hsize_t(rows.front().size())}, flat.data());
+    };
+    if (ok && !targets.empty() && !result.firstArrival.empty())
+        ok = writeTable("arrivals", result.firstArrival) &&
+             (result.arrivalMass.size() != result.firstArrival.size() ||
+              writeTable("arrival_mass", result.arrivalMass));
     for (const char *name : kRangeFields) {
         auto range = d->ranges[name];
         if (!(range.first <= range.second))
@@ -567,6 +569,8 @@ bool ParticleTraceReader::open(const QString &path, QString *error)
     h.resultsModified = readInt64Attr(d->file, "results_modified", 0);
     h.resultsFrames = int(readInt64Attr(d->file, "results_frames", 0));
     h.cellCount = int(readInt64Attr(d->file, "cell_count", 0));
+    h.unplaced = int(readInt64Attr(d->file, "unplaced", -1));
+    h.heldWarnings = int(readInt64Attr(d->file, "held_warnings", -1));
     h.crs = readStringAttr(d->file, "crs");
     const auto scale = readDoubleAttr(d->file, "metres_per_model_unit");
     h.metresPerModelUnit = scale.empty() ? 1. : scale.front();
@@ -745,6 +749,19 @@ bool ParticleTraceReader::readArrivals(int target, std::vector<float> &firstArri
                     QStringLiteral("Target %1 has no arrivals in the trace file").arg(target));
     firstArrival.resize(size_t(dims[1]));
     return readRows(d->file, "arrivals", H5T_NATIVE_FLOAT, hsize_t(target), 1, firstArrival.data());
+}
+
+bool ParticleTraceReader::readArrivalMass(int target, std::vector<float> &mass,
+                                          QString *error) const
+{
+    const Hdf5Lock lock(hdf5Mutex());
+    mass.clear();
+    const auto dims = d->file < 0 ? std::vector<hsize_t>{} : datasetDims(d->file, "arrival_mass");
+    if (dims.size() != 2 || target < 0 || hsize_t(target) >= dims[0])
+        return fail(error,
+                    QStringLiteral("Target %1 has no arrival mass in the trace file").arg(target));
+    mass.resize(size_t(dims[1]));
+    return readRows(d->file, "arrival_mass", H5T_NATIVE_FLOAT, hsize_t(target), 1, mass.data());
 }
 
 } // namespace openswmmvis::particles

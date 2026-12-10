@@ -24,6 +24,9 @@
  *   - /exits/boundary/{triangle i32, edge i32, mass f64},
  *     /exits/coupling/{cell i32, mass f64}
  *   - /arrivals [nTargets, nParticles] f32 first-arrival seconds (NaN = never)
+ *   - /arrival_mass [nTargets, nParticles] f32 the particle's mass on arriving (NaN = never;
+ *     absent from traces written before it)
+ *   - root attributes unplaced, held_warnings: the run's warning counts
  *
  * Every call holds io::hdf5Mutex(), the lock the results reader uses.
  *
@@ -62,6 +65,8 @@ struct TraceFileHeader {
     /** Per release source id: {source_id, particles, mass} placed over the run; written when
      *  the run finishes, empty for traces made before it was stored. */
     QJsonArray released;
+    int unplaced = -1;     ///< particles that started outside the mesh; -1 = not stored
+    int heldWarnings = -1; ///< particle steps held at the step or reflection cap; -1 = not stored
 };
 
 /** @brief One stored output frame, as parallel arrays. */
@@ -132,6 +137,9 @@ public:
                            QString *error = nullptr) const;
     QStringList targetNames() const;
     bool readArrivals(int target, std::vector<float> &firstArrival, QString *error = nullptr) const;
+    /** @brief The mass each particle held when it first reached @p target (NaN = never); false
+     *  for a trace written before it was stored. */
+    bool readArrivalMass(int target, std::vector<float> &mass, QString *error = nullptr) const;
 
 private:
     struct Private;

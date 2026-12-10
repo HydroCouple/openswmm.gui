@@ -325,6 +325,7 @@ TracerRunResult TracerRun::run(const FrameProvider &frames, const OutputSink &si
     result.firstArrival.assign(targets_.size(),
                                std::vector<float>(size_t(schedule_.particleCount),
                                                   std::numeric_limits<float>::quiet_NaN()));
+    result.arrivalMass = result.firstArrival;
     std::vector<quint64> arrived(size_t(schedule_.particleCount), 0),
         crossed(size_t(schedule_.particleCount), 0);
 
@@ -523,8 +524,10 @@ TracerRunResult TracerRun::run(const FrameProvider &frames, const OutputSink &si
                 if (hits) {
                     arrived[p.id] |= hits;
                     for (size_t t = 0; t < targets_.size(); ++t)
-                        if (hits & (quint64(1) << t))
+                        if (hits & (quint64(1) << t)) {
                             result.firstArrival[t][p.id] = float(t1);
+                            result.arrivalMass[t][p.id] = float(p.mass);
+                        }
                 }
             }
         }

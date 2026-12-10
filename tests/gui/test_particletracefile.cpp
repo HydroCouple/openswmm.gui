@@ -16,6 +16,7 @@
 #include "io/mesh2dh5reader.h"
 #include "output/particletracefile.h"
 #include "output/particletracejob.h"
+#include "output/particletracereport.h"
 #include "particletrace_fixture.h"
 #include <hdf5.h>
 #include <QDir>
@@ -156,6 +157,9 @@ private slots:
         result.boundaryExits[{35, 0}] = .05;
         result.couplingExits[4] = .2;
         result.firstArrival = {{10.f, NAN, 20.f, NAN}};
+        result.arrivalMass = {{.1f, NAN, .25f, NAN}};
+        result.unplaced = 2;
+        result.heldWarnings = 5;
         result.released[3] = {3, .6};
         result.released[5] = {1, .25};
         QVERIFY2(writer.finish(result, {target}, &error), qPrintable(error));
@@ -235,6 +239,14 @@ private slots:
         QCOMPARE(arrivals[0], 10.f);
         QVERIFY(std::isnan(arrivals[1]));
         QVERIFY(!reader.readArrivals(1, arrivals));
+        std::vector<float> arrivalMass;
+        QVERIFY(reader.readArrivalMass(0, arrivalMass, &error));
+        QCOMPARE(int(arrivalMass.size()), 4);
+        QCOMPARE(arrivalMass[2], .25f);
+        QVERIFY(std::isnan(arrivalMass[1]));
+        QVERIFY(!reader.readArrivalMass(1, arrivalMass));
+        QCOMPARE(h.unplaced, 2);
+        QCOMPARE(h.heldWarnings, 5);
         QCOMPARE(reader.ranges().at("age"), std::make_pair(0.f, 30.f));
         QCOMPARE(reader.ranges().at("mass"), std::make_pair(.1f, .4f));
         // Over every cell of every frame, the dry and the empty ones included.
@@ -244,16 +256,66 @@ private slots:
                  (QJsonArray{QJsonObject{{"source_id", 3}, {"particles", 3}, {"mass", .6}},
                              QJsonObject{{"source_id", 5}, {"particles", 1}, {"mass", .25}}}));
 
-        // A trace written before the totals were stored opens without them.
+        // The report: the stored balance at every frame, what each source placed, the arrivals
+        // timed from each particle's release.
+        ParticleTraceReport report;
+        QVERIFY2(buildParticleTraceReport(reader, report, &error), qPrintable(error));
+        QCOMPARE(report.timesDays, fixture.days);
+        QCOMPARE(int(report.balance.size()), 2);
+        for (int f = 0; f < 2; ++f) {
+            for (int term = 0; term < BalanceTermCount; ++term)
+                QCOMPARE(report.balance[size_t(f)][size_t(term)],
+                         balance[size_t(f * BalanceTermCount + term)]);
+            QVERIFY(std::abs(report.closure(f)) < 1e-12);
+        }
+        QCOMPARE(int(report.sources.size()), 2);
+        QCOMPARE(report.sources[0].sourceId, 3);
+        QCOMPARE(int(report.sources[0].kind), int(ReleaseSource::Kind::Segment));
+        QCOMPARE(report.sources[0].particles, 3);
+        QCOMPARE(report.sources[0].mass, .6);
+        QCOMPARE(report.sources[1].sourceId, 5);
+        QCOMPARE(report.sources[1].particles, 1);
+        QCOMPARE(report.releasedParticles, 4);
+        QCOMPARE(int(report.arrivals.size()), 1);
+        const auto &arrival = report.arrivals.front();
+        QCOMPARE(arrival.name, QString("outlet"));
+        QCOMPARE(arrival.cells, 3);
+        QCOMPARE(arrival.particles, 2);
+        QCOMPARE(arrival.share, .5);
+        QVERIFY(std::abs(arrival.mass - .35) < 1e-6);
+        const double first = (10 - scheduleBack.releaseTime(0)) / 3600.;
+        const double last = (20 - scheduleBack.releaseTime(2)) / 3600.;
+        QVERIFY(std::abs(arrival.firstHours - first) < 1e-9);
+        QVERIFY(std::abs(arrival.lastHours - last) < 1e-9);
+        QVERIFY(std::abs(arrival.medianHours - (first + last) / 2) < 1e-9);
+        QVERIFY(std::abs(arrival.meanHours - (first + last) / 2) < 1e-9);
+        QCOMPARE(report.unplaced, 2);
+        QCOMPARE(report.heldWarnings, 5);
+
+        // A trace written before the totals, the arrival mass and the warnings were stored opens
+        // without them; its report says so.
         reader.close();
         const hid_t file = H5Fopen(QFile::encodeName(path).constData(), H5F_ACC_RDWR, H5P_DEFAULT);
         QVERIFY(file >= 0);
         QVERIFY(H5Adelete(file, "released_json") >= 0);
+        QVERIFY(H5Adelete(file, "unplaced") >= 0);
+        QVERIFY(H5Adelete(file, "held_warnings") >= 0);
+        QVERIFY(H5Ldelete(file, "arrival_mass", H5P_DEFAULT) >= 0);
         H5Fclose(file);
         ParticleTraceReader older;
         QVERIFY2(older.open(path, &error), qPrintable(error));
         QVERIFY(older.header().released.isEmpty());
+        QCOMPARE(older.header().unplaced, -1);
         QCOMPARE(older.frameCount(), 2);
+        ParticleTraceReport olderReport;
+        QVERIFY2(buildParticleTraceReport(older, olderReport, &error), qPrintable(error));
+        QCOMPARE(int(olderReport.sources.size()), 1);
+        QCOMPARE(olderReport.sources[0].particles, -1);
+        QCOMPARE(olderReport.releasedParticles, scheduleBack.particleCount);
+        QCOMPARE(olderReport.arrivals.front().particles, 2);
+        QCOMPARE(olderReport.arrivals.front().mass, -1.);
+        QCOMPARE(olderReport.unplaced, -1);
+        QCOMPARE(olderReport.heldWarnings, -1);
     }
 
     /** The job reads a results file, tracks, and writes a trace beside it. */
