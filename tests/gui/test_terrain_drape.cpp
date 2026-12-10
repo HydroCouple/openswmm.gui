@@ -321,8 +321,8 @@ void TestTerrainDrape::subcatchmentFillsShowTheirColor()
     QVERIFY(h.model->showSubcatchments());
     // The fills over the bundled world's land (P4.7 R23: the world is off by default).
     h.window->terrainDisplay()->setWorldBasemap(true);
-    // A fill unlike the world's land. Kind symbol setters emit only repaintRequested (as the P4a
-    // network): the show toggle is the style change the drape waits for.
+    // A fill unlike the world's land. The symbol setter emits kindSymbolChanged, which repaints the
+    // subcatchment drape; the show toggle below predates that signal.
     SWMMElementSymbol symbol = h.model->subcatchmentSymbol();
     symbol.fillColor = QColor(230, 40, 40);
     h.model->setSubcatchmentSymbol(symbol);
