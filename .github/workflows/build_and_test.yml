@@ -467,7 +467,19 @@ jobs:
         if: runner.os != 'Windows'
         shell: bash
         run: |
-          if [ "${{ runner.os }}" = "macOS" ]; then brew install ccache
+          if [ "${{ runner.os }}" = "macOS" ]; then
+            # Not `brew install ccache`: Homebrew stopped shipping Intel bottles
+            # (September 2026), so on macos-15-intel it built ccache and 24
+            # dependencies (an LLVM among them) from source and ran into the
+            # job's 3 h cap (2026-12-10). The ccache project's release tarball
+            # is a universal x86_64 + arm64 binary; both macOS legs take it.
+            v=4.14.4
+            sha=de1429cbcd37d761c5b01153aa99f6f7df7b9a6796d0bd6661bea72782954c72
+            curl -fsSL -o "$RUNNER_TEMP/ccache.tar.gz" \
+              "https://github.com/ccache/ccache/releases/download/v$v/ccache-$v-darwin.tar.gz"
+            echo "$sha  $RUNNER_TEMP/ccache.tar.gz" | shasum -a 256 -c -
+            tar -xzf "$RUNNER_TEMP/ccache.tar.gz" -C "$RUNNER_TEMP"
+            echo "$RUNNER_TEMP/ccache-$v-darwin" >> "$GITHUB_PATH"
           else sudo apt-get install -y ccache; fi
           echo "CMAKE_COMPILER_LAUNCHER=ccache" >> "$GITHUB_ENV"
           echo "COMPILER_CACHE_DIR=${{ github.workspace }}/.ccache" >> "$GITHUB_ENV"
