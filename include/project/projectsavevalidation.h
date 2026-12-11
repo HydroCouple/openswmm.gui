@@ -179,6 +179,21 @@ public:
             return physical;
         };
 
+        // A file copied beside the model (Auxiliary) is still staged. Its quoted reference, bare
+        // or followed by a time series ":column", is pointed at the staging file.
+        QList<QPair<QString, QString>> stagedCopies;
+        for (const auto &entry : prepared) {
+            if (entry.role != ProjectSaveOutputs::Auxiliary)
+                continue;
+            const QString staged = QFileInfo(entry.stagedPath).absoluteFilePath();
+            for (const QString &spelling :
+                 {QFileInfo(model).absoluteDir().relativeFilePath(entry.finalPath),
+                  entry.finalPath})
+                for (const QString &end : {QStringLiteral("\""), QStringLiteral(":")})
+                    stagedCopies.append(
+                        {QLatin1Char('"') + spelling + end, QLatin1Char('"') + staged + end});
+        }
+
         QString section;
         bool hasSection = false, skippedPlugins = false, externalMeshDeclared = false;
         const QRegularExpression config(QStringLiteral("(?:^|\\s)config=(\"[^\"]*\"|[^\\s;]+)"),
@@ -224,6 +239,12 @@ public:
                                      QStringLiteral("\"%1\"").arg(relative));
                         line = text.toUtf8();
                     }
+                }
+                if (!stagedCopies.isEmpty()) {
+                    QString copied = QString::fromUtf8(line);
+                    for (const auto &[final, staged] : stagedCopies)
+                        copied.replace(final, staged);
+                    line = copied.toUtf8();
                 }
             }
             if (validation.write(line) != line.size())

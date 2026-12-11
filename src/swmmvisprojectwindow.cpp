@@ -2772,16 +2772,25 @@ bool SWMMVisProjectWindow::saveAs(const QString &newPath, QString *errorOut, boo
     // configs and engine-owned meshes, through this synchronous mapper.
     struct MapperContext {
         ProjectSaveOutputs *outputs;
+        bool container;
         QByteArray path;
-    } mapper{&saveOutputs, {}};
+    } mapper{&saveOutputs, container, {}};
     const auto mapOutput = [](void *data, const char *finalPath, int kind) -> const char * {
         auto &context = *static_cast<MapperContext *>(data);
-        if (kind < ProjectSaveOutputs::Model || kind > ProjectSaveOutputs::Component)
+        // Kind 3 is a copy of an input file a container restored, written beside the .inp so the
+        // .inp does not depend on the container. A container save refuses it: the container it
+        // writes embeds the restored copy under its own name.
+        const bool inputCopy = kind == 3;
+        if (inputCopy && context.container)
             return nullptr;
+        if (!inputCopy &&
+            (kind < ProjectSaveOutputs::Model || kind > ProjectSaveOutputs::Component))
+            return nullptr;
+        const auto role =
+            inputCopy ? ProjectSaveOutputs::Auxiliary : static_cast<ProjectSaveOutputs::Role>(kind);
         context.path =
             context.outputs
-                ->stage(QString::fromUtf8(finalPath), static_cast<ProjectSaveOutputs::Role>(kind),
-                        kind == ProjectSaveOutputs::Model)
+                ->stage(QString::fromUtf8(finalPath), role, kind == ProjectSaveOutputs::Model)
                 .toUtf8();
         return context.path.isEmpty() ? nullptr : context.path.constData();
     };

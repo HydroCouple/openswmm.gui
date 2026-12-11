@@ -102,6 +102,10 @@ inline QString containerModelText(const QString &model, QString *error = nullptr
     } mapping{QDir(folder.path()).filePath(QString::number(++serial)), {QString()}, {}};
     const auto mapOutput = [](void *data, const char *finalPath, int kind) -> const char * {
         auto &m = *static_cast<Mapping *>(data);
+        // A copy of an input file the container restored (kind 3) is refused: the text then
+        // names the container's own copy, which a run of the container reads.
+        if (kind == 3)
+            return nullptr;
         const QString name = kind == 0 // the model itself
                                  ? QStringLiteral("%1.inp").arg(m.prefix)
                                  : QStringLiteral("%1_%2_%3")

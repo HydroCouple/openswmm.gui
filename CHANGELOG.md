@@ -133,6 +133,11 @@ and `6.0.0-alpha.4` covers everything from that bump onward. No
     destination.
   - The Bellinge example saves as a GeoPackage again: its two rain gages share one rain file,
     and the save failed on the rain table's key (engine fix).
+  - Save As `.inp` from an opened `.gpkg` or `.h5` writes the input files the container carries
+    beside the `.inp`, under their own names, and the `.inp` reads those copies. Before, it named
+    the container's copies, so it stopped working once the container was moved. A different file
+    that already has the name is kept: the copy gets the `.inp`'s name as a prefix, and the save
+    warns. An identical file is reused (engine fix).
 - **Culvert codes 12 and 22 read as HDS-5 gives them:** code 12 is "45 deg flare; 0.043D top
   edge bevel" (it read 0.43D) and code 22 "18.4 deg (3:1) wingwall flare" (it read 8.4 deg), in
   the application and in the manual's culvert code table. The codes themselves are unchanged.

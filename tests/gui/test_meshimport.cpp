@@ -528,6 +528,15 @@ private slots:
      * an input file that the container carries.
      */
     void containerRunReadsItsOwnInputs();
+    /**
+     * @brief Register the .gpkg and .h5 targets for a container saved back to .inp.
+     */
+    void containerSaveAsInpCarriesItsInputs_data();
+    /**
+     * @brief Verify Save As .inp of a reopened container copies the input file the container
+     * carries beside the .inp, and that the .inp reads that copy, not the container's.
+     */
+    void containerSaveAsInpCarriesItsInputs();
 
 private:
     /*! Fresh project folder + loaded window for one test. Each test gets its
@@ -1612,6 +1621,51 @@ void TestMeshImport::containerRunReadsItsOwnInputs()
         listed = listed || SimulationRunner::sameFilePath(input, copy);
     QVERIFY2(listed, qPrintable(inputs.join(QStringLiteral("; "))));
     QCOMPARE(readBytes(copy), readBytes(series));
+}
+
+void TestMeshImport::containerSaveAsInpCarriesItsInputs_data()
+{
+    QTest::addColumn<QString>("suffix");
+    QTest::newRow("gpkg") << QStringLiteral("gpkg");
+    QTest::newRow("h5") << QStringLiteral("h5");
+}
+
+void TestMeshImport::containerSaveAsInpCarriesItsInputs()
+{
+    QFETCH(QString, suffix);
+    const QString scenario =
+        QStringLiteral("container_to_inp_%1").arg(QString::fromLatin1(QTest::currentDataTag()));
+    // The series file sits outside the scenario folder, which openProject recreates.
+    const QString series = QDir(m_outRoot).filePath(scenario + QStringLiteral("_series.dat"));
+    QVERIFY(writeText(series, QStringLiteral("0:00 0.0\n1:00 0.5\n2:00 0.0\n")));
+    QString text = QString::fromUtf8(readBytes(projectFixturePath()));
+    const QString header = QStringLiteral("[TIMESERIES]\n");
+    QVERIFY(text.contains(header));
+    text.replace(header, header + QStringLiteral("TS_FILE FILE \"%1\"\n").arg(series));
+    const QString fixture = QDir(m_outRoot).filePath(scenario + QStringLiteral("_source.inp"));
+    QVERIFY(writeText(fixture, text));
+    QScopedPointer<SWMMVisProjectWindow> window(openProject(scenario, fixture));
+    QVERIFY(window);
+    const QDir folder = QFileInfo(window->modelLayer()->modelFilePath()).absoluteDir();
+    const QString container = folder.filePath(QStringLiteral("flood.") + suffix);
+    QString error;
+    QVERIFY2(window->saveAs(container, &error), qPrintable(error));
+    window.reset(new SWMMVisProjectWindow(m_workspace, container, nullptr));
+    QList<QString> warnings, errors;
+    QVERIFY2(window->loadModel(warnings, errors), qPrintable(errors.join(';')));
+    QVERIFY(folder.mkpath(QStringLiteral("back")));
+    const QString inp = folder.filePath(QStringLiteral("back/flood.inp"));
+    QVERIFY2(window->saveAs(inp, &error), qPrintable(error));
+    // The .inp reads its own copy, beside it, and nothing in the container's folder.
+    const QString copy = folder.filePath(QStringLiteral("back/") + QFileInfo(series).fileName());
+    QCOMPARE(readBytes(copy), readBytes(series));
+    const QStringList inputs = SimulationRunner::runInputPaths(inp);
+    bool listed = false;
+    for (const QString &input : inputs) {
+        listed = listed || SimulationRunner::sameFilePath(input, copy);
+        QVERIFY2(!input.contains(QStringLiteral(".resources")), qPrintable(input));
+    }
+    QVERIFY2(listed, qPrintable(inputs.join(QStringLiteral("; "))));
 }
 
 QTEST_MAIN(TestMeshImport)
