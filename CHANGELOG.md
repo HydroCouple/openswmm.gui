@@ -33,6 +33,31 @@ and `6.0.0-alpha.4` covers everything from that bump onward. No
   tools' click and rubber band, the 3D click, Identify and the Attribute Table work on the results
   layer: Identify lists the displayed step's values, and the Attribute Table gains a column with the
   displayed step's value (NULL where the run has none).
+- **A Particle Tracer for 2D results** (Analysis > Particle Tracer; a dock panel beside Layer
+  Styling, one per project). It releases mass-carrying particles into saved 2D results and walks
+  them between the saved frames by advection plus random-walk dispersion, on the cells' edge fluxes
+  (`Mesh2_edge_flux`, which the file must hold) so that no mass crosses a wall. Release geometry:
+  points picked per click on the 2D map or in the 3D view, a drawn line or polygon, the cells
+  selected on the 2D results layer, or an existing feature layer's features; released as a pulse
+  over a duration or at a constant mass rate. Dispersion: constant coefficients, Elder (from the
+  depth and Manning's n) or the saved eddy viscosity. Mass decays at a first-order rate, while
+  stranded too by choice; arrival targets count the particles and the mass that reach them. The
+  tool is disabled while a simulation runs and reads only the saved results.
+- **A particle trace is its own layer in the 2D Results group**, backed by a sidecar
+  `<results stem>.ptrace-<n>.h5` beside the results and saved with the project; several coexist.
+  Its rows are Particles, Release geometry (removable on its own, with Undo) and Concentration, the
+  mass per cell, filled on the map and on the 3D water. Each row has its own Symbology tab with a
+  graduated or categorized color by attribute, marker, line and size-by-value styling, a legend and
+  save/load. In the 3D view the particles stand on the water surface or on the terrain, with a
+  height offset, both saved with the project; the release geometry draws there too.
+- **Particle Trace Report** on a trace's row in the layer tree: tables of the mass balance at each
+  output frame, what each release source placed, and the arrivals at each target (count, share,
+  mass on arrival, travel time from each particle's release).
+- **The 3D view colors the pipes and nodes with the flow balance and travel time rows.** Each
+  shown row, bottom first, colors the links and nodes it reaches as 2D paints them: a link in the
+  row's color at its one width, solid; a node in its color and diameter, round; over a results
+  row's feature only when the trace row lies above it in the layer order. The row's and its parts'
+  opacity apply.
 - **Save As can copy the mesh.** When a project's 2D mesh is a separate file (such as a `.2dm`)
   and you save as an `.inp`, a *Save As Options* box offers to copy the mesh next to the new
   project as `<new name>.<extension>`. The new project then points to the copy and saves mesh
@@ -140,6 +165,11 @@ and `6.0.0-alpha.4` covers everything from that bump onward. No
 
 ### Changed
 
+- **Flow balance and travel time runs report in the status bar.** A run no longer raises a
+  window-modal progress box: it shows as a "Flow balance / travel time" entry in the status bar's
+  progress area with a Cancel analysis button beside it, and the message log records the run. A
+  failure keeps its warning box and adds an Error row; starting a run while one is going posts a
+  busy notice instead.
 - **Mesh picking is grid-backed.** Vertex and edge picks walk the paint grids (about 7x faster for
   vertices and 280x for edges on a 115,000-cell mesh) and still work, through a full scan, while a
   progressive load has no grids; an interior edge returns the clicked cell's half; box and lasso
