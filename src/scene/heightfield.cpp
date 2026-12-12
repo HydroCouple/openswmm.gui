@@ -35,6 +35,17 @@ void HeightField::setRelief(double exaggeration, double baseHeight)
     m_baseHeight = baseHeight;
 }
 
+HeightField HeightField::forWorker() const
+{
+    HeightField copy;
+    copy.m_exaggeration = m_exaggeration;
+    copy.m_baseHeight = m_baseHeight;
+    copy.m_meshPlacement = m_meshPlacement;
+    if (meshOnGround() && hasTerrain())
+        copy.m_provider = m_provider;
+    return copy;
+}
+
 bool HeightField::hasTerrain() const
 {
     return m_provider && m_provider->maxDataZoom() >= 0;

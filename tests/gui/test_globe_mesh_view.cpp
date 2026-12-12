@@ -118,6 +118,7 @@
 #include <QSettings>
 #include <QTest>
 #include <QTextStream>
+#include <QThread>
 #include <QThreadPool>
 #include <QTimer>
 
@@ -129,6 +130,7 @@
 #include <limits>
 #include <memory>
 #include <optional>
+#include <thread>
 #include <vector>
 
 using namespace openswmmvis::scene;
@@ -414,6 +416,47 @@ struct Harness {
         delete window;
         delete ws;
     }
+};
+
+/*! \brief Scalability S5b: every thread of the global pool held until release(), so a job the
+ *         view starts waits in the queue while the test changes what it was for (a job of
+ *         microseconds may otherwise land within the very pass that started it). */
+class PoolHold
+{
+public:
+    PoolHold() = default;
+    PoolHold(const PoolHold &) = delete;
+    PoolHold &operator=(const PoolHold &) = delete;
+    ~PoolHold()
+    {
+        release();
+        m_pool->waitForDone(10000);
+    }
+
+    /*! \brief Holds every thread; false if they were not all held within 10 s. */
+    bool hold()
+    {
+        for (int i = 0; i < m_threads; ++i)
+            m_pool->start([this] {
+                m_held.fetch_add(1);
+                m_gate.acquire();
+            });
+        return QTest::qWaitFor([this] { return m_held.load() == m_threads; }, 10000);
+    }
+
+    /*! \brief Lets the threads go (once; any thread). */
+    void release()
+    {
+        if (!m_released.exchange(true))
+            m_gate.release(m_threads);
+    }
+
+private:
+    QThreadPool *m_pool = QThreadPool::globalInstance();
+    int m_threads = m_pool->maxThreadCount();
+    QSemaphore m_gate;
+    std::atomic<int> m_held{0};
+    std::atomic<bool> m_released{false};
 };
 
 // ---- Owner 2026-12-08: every checkbox in the layer tree turns what it draws on and off ------
@@ -1168,6 +1211,12 @@ private slots:
     void theMeshAppearsInTheScene();
     // Scalability S5a (2026-12-12): the cells and their locator read one topology
     void aFirstDisplayReadsTheTopologyOnce();
+    // Scalability S5b (2026-12-12): nothing of the cells' geometry built on the GUI thread
+    void aFirstDisplayBuildsItsGeometryOffTheGuiThread();
+    void aPlacementChangedMidBuildIsTheOneShown();
+    void aNewSourceMidBuildDropsTheOldCells();
+    void aCanvasCrsChangeMidBuildDropsTheOldFrame();
+    void aGeometryChangeWaitsForTheViewsRead();
     void aStepRecolors();
     void hidingTheLayerRemovesIt();
     void theSelectToolLeavesTheMesh();
@@ -1259,6 +1308,159 @@ void TestGlobeMeshView::aFirstDisplayReadsTheTopologyOnce()
                             .arg(h.globe->meshTopologyBuilds())
                             .arg(h.globe->meshGeometryBuilds())
                             .arg(h.globe->meshLocatorBuilds())));
+}
+
+void TestGlobeMeshView::aFirstDisplayBuildsItsGeometryOffTheGuiThread()
+{
+    // Scalability S5b (2026-12-12): at 10M cells the bare geometry took 1.1-2.4 s and the
+    // topology read 0.3-0.6 s of the GUI thread at a first display. Both are on workers now: the
+    // topology read under the layer's hold (its geometry changes wait for it), the geometry from
+    // it; the view adopts the geometry when it lands, then the locator from the same topology.
+    Harness h;
+    QVERIFY(h.open());
+    QVERIFY(h.addResults());
+    QVERIFY2(h.waitForMesh(), "the view built no mesh for the 2D results layer");
+    QTRY_VERIFY2(h.globe->meshLocator(), "no locator for the mesh at its bed");
+    QVERIFY2(h.globe->mesh()->ownDepth, "the mesh is not bare at its bed");
+    QVERIFY2(h.globe->meshTopologyReadOffGuiThread(), "the topology was read on the GUI thread");
+    QVERIFY2(h.globe->meshGeometryBuiltOffGuiThread(), "the geometry was built on the GUI thread");
+    QVERIFY2(h.globe->meshLocatorBuiltOffGuiThread(), "the locator was built on the GUI thread");
+    QCOMPARE(h.globe->meshTopologyBuilds(), h.globe->meshGeometryBuilds());
+}
+
+void TestGlobeMeshView::aPlacementChangedMidBuildIsTheOneShown()
+{
+    // S5b: the placement changes twice while the bare geometry is built. The same cells keep
+    // the geometry shown until a build lands; one build runs at a time; the build for the older
+    // placement is not adopted; the geometry shown last is the latest placement's.
+    Harness h;
+    QVERIFY(h.open());
+    QVERIFY(h.addResults());
+    QVERIFY(h.waitForMesh());
+    QTRY_VERIFY(h.globe->meshLocator());
+    QVERIFY2(h.globe->mesh()->ownDepth, "the mesh is not bare at its bed");
+    const auto first = h.globe->mesh();
+    TerrainDisplayModel *display = h.window->terrainDisplay();
+    const double exaggeration = display->display().exaggeration;
+    PoolHold pool;
+    QVERIFY2(pool.hold(), "the pool's threads were not all held");
+    const quint64 builds = h.globe->meshGeometryBuilds();
+    display->setExaggeration(exaggeration + 2.0);
+    QTRY_VERIFY2(h.globe->meshGeometryBuilds() == builds + 1, "no geometry build started");
+    QVERIFY2(h.globe->mesh() == first, "the same cells' geometry went while the next was built");
+    display->setExaggeration(exaggeration + 5.0);
+    QTest::qWait(50);
+    QCOMPARE(h.globe->meshGeometryBuilds(), builds + 1); // the running one first
+    QVERIFY(h.globe->mesh() == first);
+    pool.release();
+    QTRY_VERIFY2(h.globe->mesh() != first, "the latest placement's geometry never came");
+    const auto shown = h.globe->mesh();
+    QVERIFY(shown);
+    const auto fresh = buildMeshSnapshot(meshTopology(*h.results), *h.globe->frame(),
+                                         &h.globe->heightField(), MeshGroundGeometry::Locator);
+    QVERIFY(fresh && !fresh->skirt.empty() && shown->skirt.size() == fresh->skirt.size());
+    QVERIFY2(shown->meanHeight == fresh->meanHeight,
+             qPrintable(QStringLiteral("the geometry shown is an older placement's: mean height "
+                                       "%1 m, the latest's %2 m")
+                            .arg(shown->meanHeight, 0, 'f', 4)
+                            .arg(fresh->meanHeight, 0, 'f', 4)));
+    QVERIFY(shown->skirt.front().anchor.z == fresh->skirt.front().anchor.z);
+    QCOMPARE(h.globe->meshGeometryBuilds(), builds + 2);
+}
+
+void TestGlobeMeshView::aNewSourceMidBuildDropsTheOldCells()
+{
+    // S5b: while another layer's cells are built, the cells shown go with their locator (other
+    // cells than the source's must never be drawn for it).
+    Harness h;
+    QVERIFY(h.open());
+    QVERIFY(h.addMeshLayer());
+    QVERIFY(h.addResults());
+    QVERIFY(h.waitForMesh());
+    QTRY_VERIFY(h.globe->meshLocator());
+    QVERIFY2(h.globe->mesh()->ownDepth, "the results' mesh is not bare at its bed");
+    PoolHold pool;
+    QVERIFY2(pool.hold(), "the pool's threads were not all held");
+    const quint64 builds = h.globe->meshGeometryBuilds();
+    h.results->setVisible(false); // the mesh layer's cells now
+    QTRY_VERIFY2(h.globe->meshGeometryBuilds() == builds + 1,
+                 "no geometry build started for the mesh layer");
+    QVERIFY2(!h.globe->mesh(), "the results' cells stayed while the mesh layer's were built");
+    QVERIFY2(!h.globe->meshLocator(), "the results' locator stayed");
+    pool.release();
+    QVERIFY2(h.waitForMesh(), "the mesh layer's cells never came");
+    QCOMPARE(h.globe->mesh()->geomRevision, h.meshLayer->geomRevision());
+    QCOMPARE(h.globe->mesh()->cellCount, kCells);
+}
+
+void TestGlobeMeshView::aCanvasCrsChangeMidBuildDropsTheOldFrame()
+{
+    // S5b: a results layer without a CRS of its own keeps its coordinates (and its geometry
+    // revision) on another canvas CRS; the geometry built in the old frame must not stay on
+    // screen while the new frame's is built, nor be adopted (MeshPlacementKey::frameRevision).
+    Harness h;
+    QVERIFY(h.open());
+    auto source = std::make_unique<HDF5Mesh2DSource>();
+    QVERIFY(source->open(fixture(QStringLiteral("mesh2d.2d.h5"))));
+    h.results = new SWMM2DResultsLayer(QStringLiteral("2D Results"), nullptr);
+    h.results->setFallbackCoordinateScale(1.0);
+    h.results->setSource(std::move(source));
+    h.canvas->addLayer(h.results, false); // no CRS: its coordinates are the canvas's
+    QTRY_COMPARE(h.results->cellCount(), kCells);
+    QVERIFY(h.waitForMesh());
+    QTRY_VERIFY(h.globe->meshLocator());
+    QVERIFY2(h.globe->mesh()->ownDepth, "the mesh is not bare at its bed");
+    const auto first = h.globe->mesh();
+    const quint64 revision = h.results->geomRevision();
+    PoolHold pool;
+    QVERIFY2(pool.hold(), "the pool's threads were not all held");
+    const quint64 builds = h.globe->meshGeometryBuilds();
+    QVERIFY(h.canvas->setCanvasSRSByCode(QStringLiteral("EPSG"), 32633));
+    QTRY_VERIFY2(h.globe->meshGeometryBuilds() == builds + 1, "no geometry build started");
+    QCOMPARE(h.results->geomRevision(), revision); // the same cells, another frame
+    QVERIFY2(!h.globe->mesh(), "the old frame's geometry stayed while the new one was built");
+    pool.release();
+    QVERIFY2(h.waitForMesh(), "the new frame's geometry never came");
+    const auto shown = h.globe->mesh();
+    QVERIFY(shown != first);
+    const auto fresh = buildMeshSnapshot(meshTopology(*h.results), *h.globe->frame(),
+                                         &h.globe->heightField(), MeshGroundGeometry::Locator);
+    QVERIFY(fresh && !fresh->skirt.empty() && shown->skirt.size() == fresh->skirt.size());
+    const Vec3d a = shown->skirt.front().anchor;
+    const Vec3d b = fresh->skirt.front().anchor;
+    QVERIFY2(a.x == b.x && a.y == b.y && a.z == b.z, "the geometry shown is not the new frame's");
+}
+
+void TestGlobeMeshView::aGeometryChangeWaitsForTheViewsRead()
+{
+    // S5b: the view reads a results layer's topology on a worker under the layer's hold: a
+    // change of the layer's geometry (here closing its source) waits for that read.
+    constexpr int kHeldMs = 300;
+    Harness h;
+    QVERIFY(h.open());
+    QVERIFY(h.addResults());
+    QVERIFY(h.waitForMesh());
+    QTRY_VERIFY(h.globe->meshLocator());
+    TerrainDisplayModel *display = h.window->terrainDisplay();
+    PoolHold pool;
+    QVERIFY2(pool.hold(), "the pool's threads were not all held");
+    const quint64 builds = h.globe->meshGeometryBuilds();
+    display->setExaggeration(display->display().exaggeration + 2.0);
+    QTRY_VERIFY2(h.globe->meshGeometryBuilds() == builds + 1, "no geometry build started");
+    std::thread releaser([&pool] {
+        QThread::msleep(kHeldMs);
+        pool.release();
+    });
+    QElapsedTimer clock;
+    clock.start();
+    h.results->closeSource();
+    const qint64 waited = clock.elapsed();
+    releaser.join();
+    QVERIFY2(waited >= kHeldMs - 50,
+             qPrintable(QStringLiteral("closeSource returned after %1 ms, before the view's read "
+                                       "(held %2 ms) could run")
+                            .arg(waited)
+                            .arg(kHeldMs)));
 }
 
 void TestGlobeMeshView::theMeshAppearsInTheScene()
@@ -4749,16 +4951,43 @@ void TestGlobeMeshView::terrainBandsLandingAtTheBedAreDropped()
              "the pool's threads were not all held");
     QVERIFY(QMetaObject::invokeMethod(h.globe, "invalidateMeshBands", Qt::DirectConnection));
     QVERIFY2(h.globe->meshBandsPending(), "no bands build waiting");
+    const auto terrainBands = h.globe->meshLocatorBands();
+    // S5b: the bed's geometry is built on a worker too, queued behind the bands build and a
+    // second hold: one thread let go runs the bands build alone, which lands while the mesh
+    // waits for its bed geometry (the placement, not the geometry shown, decides).
+    QSemaphore gate2;
+    std::atomic<bool> held2{false};
+    const auto cleanup2 = qScopeGuard([&] { // every hold let go and done before gate2 goes
+        release();
+        gate2.release();
+        pool->waitForDone(10000);
+    });
+    pool->start([&] {
+        held2 = true;
+        gate2.acquire();
+    });
+    const quint64 builds = h.globe->meshGeometryBuilds();
     display->setMeshPlacement(MeshPlacement::AtBed);
+    QTRY_VERIFY2(h.globe->meshGeometryBuilds() == builds + 1, "no bed geometry build started");
+    QVERIFY2(h.globe->mesh() && h.globe->mesh()->onGround,
+             "the terrain's geometry went before the bed's came");
+    QCOMPARE(h.globe->meshLocator(), locator); // kept
+    QVERIFY2(h.globe->meshBandsPending(), "the terrain's build is no longer waiting");
+    gate.release(1); // one thread: the bands build, then the second hold
+    // One pass at a time: the bands the build's landing leaves.
+    QVERIFY2(passesUntil([&] { return !h.globe->meshBandsPending(); }, 10000),
+             "the terrain's build never ended");
+    QVERIFY2(h.globe->meshLocatorBands() == terrainBands,
+             "the terrain's bands were taken once the mesh left the terrain");
+    QTRY_VERIFY2(held2.load(), "the second hold never ran");
+    QVERIFY2(h.globe->mesh()->onGround, "the bed's geometry was built before the bands landed");
+    gate.release(threads - 1);
+    released = true;
+    gate2.release();
     QTRY_VERIFY2(h.globe->mesh() && !h.globe->mesh()->onGround && h.globe->mesh()->ownDepth,
                  "the mesh is not bare at its bed");
     QCOMPARE(h.globe->meshLocator(), locator); // kept
-    QVERIFY2(h.globe->meshBandsPending(), "the terrain's build is no longer waiting");
-    release();
-    // One pass at a time: the bands the build's landing leaves, before a later burst of tiles
-    // (held by the pool too) builds the bed's again.
-    QVERIFY2(passesUntil([&] { return !h.globe->meshBandsPending(); }, 10000),
-             "the terrain's build never ended");
+    QTRY_VERIFY(!h.globe->meshBandsPending());
     const auto bands = h.globe->meshLocatorBands();
     QVERIFY2(bands && bands->minMax.size() == locator->leaves.size() * 2, "no bands at the bed");
     for (std::size_t l = 0; l < locator->leaves.size(); ++l) {

@@ -2241,6 +2241,13 @@ public:
      *   subsequent fit still bootstraps synchronously.
      */
     void setAsyncSurface(bool on);
+    /*!
+     * \brief Scalability S5b (2026-12-12): \p reader reads this layer's geometry on a worker
+     *        (its scene vertices, beds, display triangles and cells as the accessors give them):
+     *        every change of the geometry, and the layer's destruction, wait for it first, as
+     *        they wait for the surface fit. GUI thread only. The 3D view's topology read.
+     */
+    void holdGeometryFor(QFuture<void> reader);
     /**
      * @return Whether fitting requests normally run in the single-worker pool; regional fitting
      *   also uses worker paths.
@@ -3076,6 +3083,7 @@ private:
     QElapsedTimer live_fit_clock_;
     QThreadPool surface_pool_;
     QFuture<void> surface_future_;
+    std::vector<QFuture<void>> geometry_readers_; ///< S5b: holdGeometryFor()'s, waited for.
 
     // V1 (Issue 5) — per-vertex velocity field, reconstructed each frame in
     // applyCurrentFlux_ as the depth-weighted average of incident cell vectors.

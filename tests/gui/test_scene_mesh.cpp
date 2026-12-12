@@ -95,6 +95,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstring>
 #include <limits>
 #include <map>
 #include <memory>
@@ -1135,6 +1136,8 @@ private slots:
     void meshTopologyIsTheWireframe();
     // Scalability S5a (2026-12-12): one edge index, built with the topology
     void theTopologyFindsEveryEdgeByItsEnds();
+    // Scalability S5b (2026-12-12): the bare geometry built on a worker
+    void aWorkerBuildsTheSameBareGeometry();
     void vertexMarksCarryTheRowsLook();
     void coupledVerticesTakeTheCoupledStyle();
     void lidsAndGroundwaterMarkersStandAtEveryZoom();
@@ -5471,6 +5474,78 @@ void TestSceneMesh::theTopologyFindsEveryEdgeByItsEnds()
     if (QTest::currentTestFailed())
         return;
     check(meshTopology(meshLayer, 0.5), "mesh");
+}
+
+void TestSceneMesh::aWorkerBuildsTheSameBareGeometry()
+{
+    // Scalability S5b (2026-12-12): the bare geometry (the 10M path) is built on a worker from
+    // HeightField::forWorker(), which keeps what a worker may read: the relief, the placement and
+    // a terrain's tiles while the mesh lies on it, never the mesh bed (a GUI object). For every
+    // Ground and placement that builds bare, the worker's geometry is the GUI relief's.
+    SpatialReferenceSystem srs(QStringLiteral("EPSG"), 32632);
+    GeoFrame frame(&srs);
+    std::unique_ptr<FakeSource> source = squaresPlusQuad();
+    SWMM2DResultsLayer layer;
+    showDepthFill(layer, std::move(source), {std::vector<float>(9, 1.0f)});
+    const MeshTopology topology = meshTopology(layer);
+    PlateauHeights terrain(37.0f);
+    LevelBed bed(12.0);
+    struct Case {
+        const char *name;
+        HeightTileProvider *terrain;
+        const MeshBedProvider *bed;
+        MeshPlacement placement;
+    };
+    const Case cases[] = {
+        {"the plane, the mesh at its bed", nullptr, nullptr, MeshPlacement::AtBed},
+        {"the plane, the mesh on the ground", nullptr, nullptr, MeshPlacement::Draped},
+        {"the mesh bed, the mesh at its bed", nullptr, &bed, MeshPlacement::AtBed},
+        {"a terrain, the mesh at its bed", &terrain, nullptr, MeshPlacement::AtBed},
+        {"a terrain, the mesh on the ground", &terrain, nullptr, MeshPlacement::Draped},
+        {"a terrain over a mesh bed, the mesh on it", &terrain, &bed, MeshPlacement::Draped},
+    };
+    const auto sameChunks = [](const std::vector<MeshChunk> &a, const std::vector<MeshChunk> &b) {
+        if (a.size() != b.size())
+            return false;
+        for (std::size_t i = 0; i < a.size(); ++i)
+            if (a[i].anchor.x != b[i].anchor.x || a[i].anchor.y != b[i].anchor.y ||
+                a[i].anchor.z != b[i].anchor.z || a[i].vertices.size() != b[i].vertices.size() ||
+                std::memcmp(a[i].vertices.data(), b[i].vertices.data(),
+                            a[i].vertices.size() * sizeof(MeshVertex)) != 0)
+                return false;
+        return true;
+    };
+    for (const Case &c : cases) {
+        HeightField gui;
+        gui.setProvider(c.terrain);
+        gui.setMeshBed(c.bed);
+        gui.setMeshPlacement(c.placement);
+        gui.setRelief(2.0, 5.0);
+        QVERIFY2(meshBuiltWithoutTriangles(frame, &gui, MeshGroundGeometry::Locator), c.name);
+        const HeightField worker = gui.forWorker();
+        QVERIFY2(worker.kind() != HeightField::SurfaceKind::Mesh, c.name);
+        // The terrain's tiles only under a mesh on it: at its bed the locator's job builds no
+        // bands from the terrain (the leaves' own are built after, S4).
+        QVERIFY2((worker.provider() != nullptr) ==
+                     (c.terrain && c.placement == MeshPlacement::Draped),
+                 qPrintable(QStringLiteral("%1: the worker's relief %2 the terrain")
+                                .arg(QLatin1String(c.name))
+                                .arg(worker.provider() ? QStringLiteral("holds")
+                                                       : QStringLiteral("lacks"))));
+        const auto a = buildMeshSnapshot(topology, frame, &gui, MeshGroundGeometry::Locator);
+        const auto b = buildMeshSnapshot(topology, frame, &worker, MeshGroundGeometry::Locator);
+        QVERIFY2(a && b, c.name);
+        QVERIFY2(a->onGround == b->onGround && a->ownDepth == b->ownDepth, c.name);
+        QVERIFY2(a->meanHeight == b->meanHeight,
+                 qPrintable(QStringLiteral("%1: mean height %2 on the GUI, %3 on the worker")
+                                .arg(QLatin1String(c.name))
+                                .arg(a->meanHeight)
+                                .arg(b->meanHeight)));
+        QVERIFY2(sameChunks(a->skirt, b->skirt), c.name);
+        QVERIFY2(a->boundaryLoopsCanvas == b->boundaryLoopsCanvas, c.name);
+        QVERIFY2(a->edgeSlopes == b->edgeSlopes && a->cellEdges == b->cellEdges, c.name);
+        QVERIFY2(a->vertexPlaced == b->vertexPlaced, c.name);
+    }
 }
 
 void TestSceneMesh::vertexMarksCarryTheRowsLook()

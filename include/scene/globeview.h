@@ -182,6 +182,12 @@ public:
     [[nodiscard]] bool meshLocatorPending() const { return m_meshLocatorPending; }
     /*! \brief S2 (B3): the last adopted locator was built off the GUI thread. For tests. */
     [[nodiscard]] bool meshLocatorBuiltOffGuiThread() const { return m_meshLocatorOffGui; }
+    /*! \brief Scalability S5b (2026-12-12): the last adopted bare geometry was built off the GUI
+     *  thread. For tests. */
+    [[nodiscard]] bool meshGeometryBuiltOffGuiThread() const { return m_meshGeometryOffGui; }
+    /*! \brief S5b: the last adopted geometry's topology was read off the GUI thread (a results
+     *  layer's, under its hold: SWMM2DResultsLayer::holdGeometryFor). For tests. */
+    [[nodiscard]] bool meshTopologyReadOffGuiThread() const { return m_meshTopologyOffGui; }
     /*! \brief S2 (Slice C): a bands build is running off the GUI thread. For tests. */
     [[nodiscard]] bool meshBandsPending() const { return m_meshBandsPending; }
     /*! \brief S2 (Slice C): the last adopted bands were built off the GUI thread. For tests. */
@@ -476,6 +482,9 @@ private:
     /*! \brief S2 (B3): the worker's locator came back: adopted when the geometry and relief
      *  are still the ones it was built for, else built again for the current ones. */
     void onMeshLocatorReady();
+    /*! \brief Scalability S5b: the worker's bare geometry came back: kept for rebuildMesh, which
+     *  adopts it while it still is what is shown, else asks for the current one. */
+    void onMeshGeometryReady();
     /*! \brief S2 (B3): a burst of terrain tiles under the mesh settled (the drape timer): with a
      *  Locator geometry the leaves' bands are rebuilt and the markers re-placed, nothing else;
      *  with the prism geometry the mesh is re-placed as before. */
@@ -654,6 +663,7 @@ private:
         double baseHeight = 0.0;
         double metersPerUnit = 1.0;
         quint64 terrainRevision = 0;
+        quint64 frameRevision = 0; ///< S5b: the canvas CRS's (a worker's job may span a change).
         bool operator==(const MeshPlacementKey &) const = default;
     };
     [[nodiscard]] MeshPlacementKey meshPlacementKey(double metersPerUnit) const;
@@ -689,9 +699,38 @@ private:
     };
     MeshLocatorJob m_meshLocatorJob;
     QPointer<QObject> m_meshLocatorJobSource;
+    /// S5b (2026-12-12): a bare geometry is built on a worker (a results layer's topology read
+    /// there too, under its hold). The job's identity: its result is adopted only while the
+    /// source, its geometry revision and the placement still match; the result waiting for it.
+    struct MeshGeometryResult {
+        std::shared_ptr<const MeshTopology> topology;
+        std::shared_ptr<const MeshSnapshot> snapshot;
+        bool topologyOffGui = false;
+        bool snapshotOffGui = false;
+    };
+    struct MeshGeometryJob {
+        QPointer<QObject> source;
+        quint64 geomRevision = 0;
+        MeshPlacementKey key;
+        bool operator==(const MeshGeometryJob &o) const
+        {
+            return source == o.source && geomRevision == o.geomRevision && key == o.key;
+        }
+    };
+    /*! \brief S5b: starts the worker build of \p job's bare geometry. */
+    void startMeshGeometry(SWMM2DResultsLayer *results, SWMM2DMeshLayer *mesh,
+                           const MeshGeometryJob &job);
+    MeshGeometryJob m_meshGeometryJob;
+    QFutureWatcher<MeshGeometryResult> *m_meshGeometryWatcher = nullptr;
+    bool m_meshGeometryPending = false;
+    std::optional<MeshGeometryResult> m_meshGeometryDone;
+    MeshGeometryJob m_meshGeometryDoneJob;
+    quint64 m_frameRevision = 0; ///< S5b: rebuildFrame()'s count.
     QFutureWatcher<MeshLocatorResult> *m_meshLocatorWatcher = nullptr;
     bool m_meshLocatorPending = false;
     bool m_meshLocatorOffGui = false;
+    bool m_meshGeometryOffGui = false; ///< S5b: meshGeometryBuiltOffGuiThread().
+    bool m_meshTopologyOffGui = false; ///< S5b: meshTopologyReadOffGuiThread().
     /// S2 (Slice C): under a terrain the bands are built off the GUI thread, one build at a
     /// time; a request during a build is kept for one more after it.
     struct MeshBandsResult {

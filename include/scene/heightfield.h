@@ -77,6 +77,13 @@ public:
     [[nodiscard]] bool meshOnGround() const { return m_meshPlacement == MeshPlacement::Draped; }
     /*! \brief The display's exaggeration about the base height (R6). */
     void setRelief(double exaggeration, double baseHeight);
+    /*!
+     * \brief Scalability S5b (2026-12-12): the copy a worker may read: the relief, the mesh's
+     *        placement, and the terrain's tiles while the mesh lies on a terrain (read on
+     *        workers already); never the mesh bed (the 2D layer's, on the GUI thread). What the
+     *        locator's and the bare geometry's jobs build from.
+     */
+    [[nodiscard]] HeightField forWorker() const;
     [[nodiscard]] double exaggeration() const { return m_exaggeration; }
     [[nodiscard]] double baseHeight() const { return m_baseHeight; }
     /*! \brief A height over the ellipsoid as the display shows it: exaggerated about the base. */

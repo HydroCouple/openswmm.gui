@@ -56,6 +56,7 @@
 
 #include <QApplication>
 #include <QKeyEvent>
+#include <QPromise>
 #include <QThread>
 #include <QtConcurrent/QtConcurrentRun>
 #include <QLineF>
@@ -247,6 +248,9 @@ GlobeView::GlobeView(MapCanvas *canvas) : QWidget(canvas), m_canvas(canvas)
     m_meshLocatorWatcher = new QFutureWatcher<MeshLocatorResult>(this);
     connect(m_meshLocatorWatcher, &QFutureWatcherBase::finished, this,
             &GlobeView::onMeshLocatorReady);
+    m_meshGeometryWatcher = new QFutureWatcher<MeshGeometryResult>(this); // S5b
+    connect(m_meshGeometryWatcher, &QFutureWatcherBase::finished, this,
+            &GlobeView::onMeshGeometryReady);
     m_meshBandsWatcher = new QFutureWatcher<MeshBandsResult>(this);
     connect(m_meshBandsWatcher, &QFutureWatcherBase::finished, this, &GlobeView::onMeshBandsReady);
     m_waterTimer = new QTimer(this);
@@ -319,6 +323,9 @@ GlobeView::~GlobeView()
     disconnect(m_meshLocatorWatcher, nullptr, this, nullptr);
     if (m_meshLocatorPending)
         m_meshLocatorWatcher->waitForFinished();
+    disconnect(m_meshGeometryWatcher, nullptr, this, nullptr); // S5b: likewise
+    if (m_meshGeometryPending)
+        m_meshGeometryWatcher->waitForFinished();
     disconnect(m_meshBandsWatcher, nullptr, this, nullptr);
     if (m_meshBandsPending)
         m_meshBandsWatcher->waitForFinished();
@@ -340,6 +347,7 @@ void GlobeView::rebuildFrame()
     // The camera moves to the new frame before the old one goes.
     const std::unique_ptr<GeoFrame> old = std::move(m_frame);
     m_frame = std::make_unique<GeoFrame>(m_canvas->canvasSRS());
+    ++m_frameRevision; // S5b: a geometry built in the old frame is not this one's
     m_camera->setFrame(m_frame.get());
     m_cameraOwned = false;
     m_lastMapX = m_lastMapY = 0.0;
@@ -623,6 +631,7 @@ GlobeView::MeshPlacementKey GlobeView::meshPlacementKey(double metersPerUnit) co
     key.baseHeight = m_heightField.baseHeight();
     key.metersPerUnit = metersPerUnit;
     key.terrainRevision = m_terrain->drapeRevision();
+    key.frameRevision = m_frameRevision; // S5b
     return key;
 }
 
@@ -746,6 +755,7 @@ void GlobeView::rebuildMesh()
             m_terrain->setDrapeExtent(std::nullopt);
         }
         m_meshSource = nullptr;
+        m_meshGeometryDone.reset(); // S5b: a geometry landed for it goes with it
         m_meshBed.clear(); // Datum: no mesh, no bed under the network
         syncReference();
         m_meshDirty = m_meshColorsDirty = m_meshSelectionDirty = m_meshOverlaysDirty = false;
@@ -796,39 +806,75 @@ void GlobeView::rebuildMesh()
         std::shared_ptr<const MeshTopology> topology; // S5a: one read, the cells' and the locator's
         const bool reused = m_meshParked && m_meshParkedSource == source &&
                             m_meshParked->geomRevision == geomRevision && key == m_meshKey;
+        // S5b (2026-12-12): a bare geometry (the 10M path: 1-2 s of the GUI thread there) is
+        // built on a worker and adopted when it lands; triangles are built here, as before.
+        const MeshGeometryJob job{source, geomRevision, key};
+        bool landed = true;
         if (reused) {
             fresh = std::move(m_meshParked);
+        } else if (meshBuiltWithoutTriangles(*m_frame, &m_heightField, geometry)) {
+            if (m_meshGeometryDone && m_meshGeometryDoneJob == job) {
+                fresh = std::move(m_meshGeometryDone->snapshot);
+                topology = std::move(m_meshGeometryDone->topology);
+                m_meshTopologyOffGui = m_meshGeometryDone->topologyOffGui;
+                m_meshGeometryOffGui = m_meshGeometryDone->snapshotOffGui;
+            } else {
+                // One job at a time (the destructor waits for it): another geometry's is asked
+                // for when the running one lands (onMeshGeometryReady).
+                landed = false;
+                if (!m_meshGeometryPending)
+                    startMeshGeometry(results, mesh, job);
+            }
         } else {
             ++m_meshGeometryBuilds;
             ++m_meshTopologyBuilds;
             topology = std::make_shared<const MeshTopology>(
                 results ? meshTopology(*results) : meshTopology(*mesh, key.metersPerUnit));
             fresh = buildMeshSnapshot(*topology, *m_frame, &m_heightField, geometry);
+            m_meshTopologyOffGui = m_meshGeometryOffGui = false;
         }
+        m_meshGeometryDone.reset(); // adopted, or another geometry's
         m_meshParked.reset();
         m_meshParkedSource = nullptr;
-        m_meshKey = key;
-        // Owner 2026-12-10: terrain tiles landing under the mesh re-place its vertices only. The
-        // same cells (the source, its geometry revision, the cell and edge counts) keep their
-        // colors, fields and labels; the selection's markers and the overlays move with them.
-        const bool sameCells = !m_meshRecolor && m_meshSnapshot && fresh &&
-                               m_meshSource == source &&
-                               m_meshSnapshot->cellCount == fresh->cellCount &&
-                               m_meshSnapshot->geomRevision == fresh->geomRevision &&
-                               m_meshSnapshot->edgeSlopes.size() == fresh->edgeSlopes.size();
-        m_meshRecolor = false;
-        // S2: another layer's geometry drops the locator; a kept geometry returning to its
-        // layer (m_meshSource is null while it is hidden) keeps it, as it keeps the geometry.
-        if (m_meshSource != source && !reused)
-            m_meshLocator.reset();
-        m_meshSnapshot = std::move(fresh);
-        m_meshSource = source;
-        m_meshDirty = false;
-        if (!sameCells)
-            m_meshColorsDirty = true;
-        m_meshSelectionDirty = m_meshOverlaysDirty = true;
-        m_item->setMesh(m_meshSnapshot);
-        rebuildMeshLocator(results, mesh, key.metersPerUnit, std::move(topology));
+        if (!landed) {
+            // S5b: while it is built the same cells in the same frame (a re-placement) keep
+            // drawing the current geometry; other cells go, with their locator.
+            if (m_meshSnapshot &&
+                (m_meshSource != source || m_meshSnapshot->geomRevision != geomRevision ||
+                 m_meshKey.frameRevision != key.frameRevision)) {
+                m_meshSnapshot.reset();
+                m_meshLocator.reset();
+                m_meshBands.reset();
+                m_item->setMesh(nullptr);
+                m_item->setMeshLocator(nullptr);
+                m_item->setMeshLocatorBands(nullptr);
+            }
+            m_meshSource = source;
+        } else {
+            m_meshKey = key;
+            // Owner 2026-12-10: terrain tiles landing under the mesh re-place its vertices only.
+            // The same cells (the source, its geometry revision, the cell and edge counts) keep
+            // their colors, fields and labels; the selection's markers and the overlays move
+            // with them.
+            const bool sameCells = !m_meshRecolor && m_meshSnapshot && fresh &&
+                                   m_meshSource == source &&
+                                   m_meshSnapshot->cellCount == fresh->cellCount &&
+                                   m_meshSnapshot->geomRevision == fresh->geomRevision &&
+                                   m_meshSnapshot->edgeSlopes.size() == fresh->edgeSlopes.size();
+            m_meshRecolor = false;
+            // S2: another layer's geometry drops the locator; a kept geometry returning to its
+            // layer (m_meshSource is null while it is hidden) keeps it, as it keeps the geometry.
+            if (m_meshSource != source && !reused)
+                m_meshLocator.reset();
+            m_meshSnapshot = std::move(fresh);
+            m_meshSource = source;
+            m_meshDirty = false;
+            if (!sameCells)
+                m_meshColorsDirty = true;
+            m_meshSelectionDirty = m_meshOverlaysDirty = true;
+            m_item->setMesh(m_meshSnapshot);
+            rebuildMeshLocator(results, mesh, key.metersPerUnit, std::move(topology));
+        }
     }
     // S3 (2026-12-12): with the mesh on the ground in the fast regime the depth displays are
     // drawn from the values on the GPU (buildMeshValues, buildMeshFields(valuesOnGpu)); a step
@@ -971,17 +1017,13 @@ void GlobeView::rebuildMeshLocator(SWMM2DResultsLayer *results, SWMM2DMeshLayer 
                 results ? meshTopology(*results) : meshTopology(*mesh, metersPerUnit));
         }
         auto srs = std::make_shared<SpatialReferenceSystem>(*m_canvas->canvasSRS());
-        HeightField relief;
-        relief.setRelief(exaggeration, baseHeight);
-        relief.setMeshPlacement(m_heightField.meshPlacement()); // S4: the bands follow it
         // Slice C: under a terrain the job builds the bands too (they read the cached tiles,
         // thread-safe with the provider): the locator comes with them. At the bed the bands
-        // are the leaves' own (S4): built in place after (rebuildMeshBands).
-        if (m_heightField.kind() == HeightField::SurfaceKind::Terrain &&
-            m_heightField.meshOnGround()) {
-            relief.setProvider(m_heightField.provider());
+        // are the leaves' own (S4): built in place after (rebuildMeshBands). S5b: the relief
+        // a worker may read (HeightField::forWorker) holds the terrain only then.
+        const HeightField relief = m_heightField.forWorker();
+        if (relief.provider())
             ++m_meshBandsBuilds;
-        }
         QThread *gui = QThread::currentThread();
         m_meshLocatorWatcher->setFuture(
             QtConcurrent::run([topology = std::move(topology), srs, relief, gui]() {
@@ -1032,6 +1074,61 @@ void GlobeView::onMeshLocatorReady()
     // Adopted, this hands it on with its bands; stale, this starts the build for what is shown.
     if (m_meshSnapshot && source == m_meshSource)
         rebuildMeshLocator(results, mesh, metersPerUnit);
+}
+
+void GlobeView::startMeshGeometry(SWMM2DResultsLayer *results, SWMM2DMeshLayer *mesh,
+                                  const MeshGeometryJob &job)
+{
+    // S5b (2026-12-12): the bare geometry is built on a worker with its own frame (PROJ is per
+    // thread) and the relief a worker may read. A results layer's topology is read there too,
+    // under the layer's hold (its geometry changes wait for the read); a mesh layer's here.
+    ++m_meshGeometryBuilds;
+    ++m_meshTopologyBuilds;
+    m_meshGeometryJob = job;
+    m_meshGeometryPending = true;
+    std::shared_ptr<const MeshTopology> topology;
+    std::shared_ptr<QPromise<void>> read;
+    if (results) {
+        read = std::make_shared<QPromise<void>>();
+        read->start();
+        results->holdGeometryFor(read->future());
+    } else {
+        topology = std::make_shared<const MeshTopology>(meshTopology(*mesh, job.key.metersPerUnit));
+    }
+    auto srs = std::make_shared<SpatialReferenceSystem>(*m_canvas->canvasSRS());
+    const HeightField relief = m_heightField.forWorker();
+    QThread *gui = QThread::currentThread();
+    const SWMM2DResultsLayer *layer = results;
+    m_meshGeometryWatcher->setFuture(
+        QtConcurrent::run([layer, read, given = std::move(topology), srs, relief, gui]() {
+            MeshGeometryResult result;
+            result.topology = given;
+            if (read) {
+                result.topology = std::make_shared<const MeshTopology>(meshTopology(*layer));
+                read->finish(); // the layer may change or go from here on
+                result.topologyOffGui = QThread::currentThread() != gui;
+            }
+            GeoFrame frame(srs.get());
+            result.snapshot =
+                buildMeshSnapshot(*result.topology, frame, &relief, MeshGroundGeometry::Locator);
+            result.snapshotOffGui = QThread::currentThread() != gui;
+            return result;
+        }));
+}
+
+void GlobeView::onMeshGeometryReady()
+{
+    if (!m_meshGeometryPending)
+        return;
+    m_meshGeometryPending = false;
+    // S5b: kept while a geometry is wanted: rebuildMesh adopts it if its job is still the one
+    // wanted, else starts that one. A geometry adopted meanwhile (built here, or a hidden
+    // layer's kept one) leaves it unwanted.
+    if (!m_meshDirty && m_meshSnapshot)
+        return;
+    m_meshGeometryDone = m_meshGeometryWatcher->result();
+    m_meshGeometryDoneJob = m_meshGeometryJob;
+    m_meshTimer->start();
 }
 
 void GlobeView::onDrapeSettled()

@@ -3414,6 +3414,11 @@ void SWMM2DResultsLayer::retainSurfaceBuffers_(const std::shared_ptr<SurfaceJob>
 
 void SWMM2DResultsLayer::cancelSurfaceJobs_()
 {
+    // S5b: every geometry change and the destructor come here first: a held reader (the 3D
+    // view's topology read, holdGeometryFor) finishes before the geometry changes or goes.
+    for (QFuture<void> &reader : geometry_readers_)
+        reader.waitForFinished();
+    geometry_readers_.clear();
     pending_surface_.reset();
     envelope_newest_.reset();
     if (surface_busy_) {
@@ -3432,6 +3437,12 @@ void SWMM2DResultsLayer::cancelSurfaceJobs_()
     std::vector<std::array<float, 3>>().swap(fast_scene_corners_);
     fast_values_.reset();          // S3
     published_seq_ = request_seq_; // nothing is in flight any more
+}
+
+void SWMM2DResultsLayer::holdGeometryFor(QFuture<void> reader)
+{
+    std::erase_if(geometry_readers_, [](const QFuture<void> &held) { return held.isFinished(); });
+    geometry_readers_.push_back(std::move(reader));
 }
 
 void SWMM2DResultsLayer::setAsyncSurface(bool on)

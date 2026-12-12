@@ -44,13 +44,16 @@
  */
 
 #include "mesh_locator_harness.h"
+#include "scene/globeview.h"
 
 #include <QElapsedTimer>
+#include <QEventLoop>
 #include <QFile>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QScopeGuard>
 #include <QTest>
+#include <QTimer>
 
 #include <cmath>
 #include <algorithm>
@@ -291,6 +294,8 @@ private slots:
     void theSeamsHoldUpClose_data();
     void theSeamsHoldUpClose();
     void bedScale();
+    // Scalability S5b (2026-12-12): the GUI thread at the view's first display, at scale
+    void firstDisplayInTheView();
 };
 
 void TestSceneMeshBed::initTestCase()
@@ -1241,6 +1246,20 @@ void TestSceneMeshBed::bedScale()
     const MeshTopology topology = meshTopology(*results);
     const double topologyMs = msSince(clock);
     report.insert(QStringLiteral("topologyCopyMs"), topologyMs);
+    // S5b: the layer's arrays alone, as a hand-out to a worker would copy them on the GUI thread
+    // (the scene vertices are an implicitly shared QVector: no copy).
+    clock.restart();
+    {
+        const std::vector<double> bed = results->vertexBedElevations();
+        const std::vector<std::array<int, 3>> triangles = results->triVertexIndices();
+        const std::vector<int> triangleCell = results->triCellMap();
+        const std::vector<int> cellTriangle0 = results->cellTriRange();
+        const std::vector<std::array<int, 4>> cells = results->cellVertexIndices();
+        report.insert(QStringLiteral("arraysCopied"),
+                      qint64(bed.size() + triangles.size() + triangleCell.size() +
+                             cellTriangle0.size() + cells.size()));
+    }
+    report.insert(QStringLiteral("arraysCopyMs"), msSince(clock));
     clock.restart();
     const std::shared_ptr<const MeshSnapshot> bare =
         buildMeshSnapshot(topology, frame, &relief, MeshGroundGeometry::Locator);
@@ -1270,6 +1289,12 @@ void TestSceneMeshBed::bedScale()
     const std::shared_ptr<const MeshFieldsSnapshot> fields = buildMeshFields(*results);
     const double fieldsMs = msSince(clock);
     report.insert(QStringLiteral("fieldsMs"), fieldsMs);
+    // S5b: the fields as the view builds them with the values on the GPU (S3), when the layer
+    // has them.
+    report.insert(QStringLiteral("fastSurfaceValues"), results->fastSurfaceValues() != nullptr);
+    clock.restart();
+    const std::shared_ptr<const MeshFieldsSnapshot> fieldsOnGpu = buildMeshFields(*results, true);
+    report.insert(QStringLiteral("fieldsOnGpuMs"), msSince(clock));
     clock.restart();
     const std::shared_ptr<const MeshSelectionSnapshot> selection =
         buildMeshSelection(*results, nullptr, bare.get(), &frame, &relief);
@@ -1435,4 +1460,92 @@ void TestSceneMeshBed::bedScale()
 }
 
 QTEST_MAIN(TestSceneMeshBed)
+void TestSceneMeshBed::firstDisplayInTheView()
+{
+    // S5b (2026-12-12), a measurement: what the 3D view's first display of a large mesh at its
+    // bed costs the GUI thread, once the layer has loaded on the 2D Canvas (its load is the
+    // layer's). A 1 ms timer on the GUI thread records the longest gap between its ticks (the
+    // longest block) from just before the switch to the 3D Scene until the geometry, its colors
+    // and its locator are there, and the time to each. Offscreen the view draws no frame: the
+    // first frame's uploads are bedScale's.
+    const QString h5 = qEnvironmentVariable("GLOBE_MESH_H5");
+    if (h5.isEmpty())
+        QSKIP("Set GLOBE_MESH_H5 to a 2D results file (tests/tools/make_synthetic_2d_project.py).");
+    const QString inp = modelFor(h5);
+    QVERIFY2(QFileInfo::exists(inp), qPrintable(QStringLiteral("no model at %1").arg(inp)));
+    Loaded loaded;
+    QString error;
+    QVERIFY2(loaded.open(inp, h5, &error), qPrintable(error));
+    QVERIFY(loaded.window->mapRenderer() == SWMMVisProjectWindow::MapRenderer::Canvas2D);
+    QElapsedTimer clock;
+    clock.start();
+    double last = 0.0;
+    double longest = 0.0;
+    double longestAt = 0.0;
+    QTimer probe;
+    probe.setTimerType(Qt::PreciseTimer);
+    probe.setInterval(1);
+    connect(&probe, &QTimer::timeout, this, [&] {
+        const double now = msSince(clock);
+        if (now - last > longest) {
+            longest = now - last;
+            longestAt = last;
+        }
+        last = now;
+    });
+    probe.start();
+    QEventLoop settle;
+    QTimer::singleShot(200, &settle, &QEventLoop::quit);
+    settle.exec();
+    const double idleLongest = longest; // the probe's own floor with nothing to do
+    longest = 0.0;
+    const double switchAt = msSince(clock);
+    loaded.window->setMapRenderer(SWMMVisProjectWindow::MapRenderer::Scene3D);
+    const double switchMs = msSince(clock) - switchAt;
+    GlobeView *globe = loaded.window->globeView();
+    QVERIFY(globe);
+    double geometryMs = -1.0;
+    double colorsMs = -1.0;
+    double locatorMs = -1.0;
+    QEventLoop loop;
+    QTimer check;
+    check.setInterval(2);
+    connect(&check, &QTimer::timeout, this, [&] {
+        const double now = msSince(clock) - switchAt;
+        if (geometryMs < 0.0 && globe->mesh())
+            geometryMs = now;
+        if (colorsMs < 0.0 && globe->mesh() && globe->meshColors())
+            colorsMs = now;
+        if (locatorMs < 0.0 && globe->meshLocator())
+            locatorMs = now;
+        if (geometryMs >= 0.0 && colorsMs >= 0.0 && locatorMs >= 0.0)
+            loop.quit();
+    });
+    check.start();
+    QTimer::singleShot(600000, &loop, &QEventLoop::quit);
+    loop.exec();
+    probe.stop();
+    check.stop();
+    QJsonObject report;
+    report.insert(QStringLiteral("h5"), h5);
+    report.insert(QStringLiteral("cells"), loaded.results->cellCount());
+    report.insert(QStringLiteral("idleLongestMs"), idleLongest);
+    report.insert(QStringLiteral("switchMs"), switchMs);
+    report.insert(QStringLiteral("longestGuiBlockMs"), longest);
+    report.insert(QStringLiteral("longestGuiBlockStartMs"), longestAt - switchAt);
+    report.insert(QStringLiteral("geometryMs"), geometryMs);
+    report.insert(QStringLiteral("colorsMs"), colorsMs);
+    report.insert(QStringLiteral("locatorMs"), locatorMs);
+    report.insert(QStringLiteral("geometryBuilds"), qint64(globe->meshGeometryBuilds()));
+    report.insert(QStringLiteral("locatorBuilds"), qint64(globe->meshLocatorBuilds()));
+    report.insert(QStringLiteral("bare"), globe->mesh() && globe->mesh()->ownDepth);
+    qInfo().noquote() << QJsonDocument(report).toJson(QJsonDocument::Compact);
+    const QString dir = qEnvironmentVariable("GLOBE_SCALE_OUT", QStringLiteral(SCENE_TEST_OUTPUT));
+    QFile file(dir + QStringLiteral("/first-display-%1.json").arg(QFileInfo(h5).dir().dirName()));
+    if (file.open(QIODevice::WriteOnly | QIODevice::Truncate))
+        file.write(QJsonDocument(report).toJson(QJsonDocument::Indented));
+    QVERIFY2(geometryMs >= 0.0 && colorsMs >= 0.0 && locatorMs >= 0.0,
+             "the first display did not complete within 600 s");
+}
+
 #include "test_scene_mesh_bed.moc"
