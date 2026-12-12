@@ -162,14 +162,17 @@ float fieldLimit(double value)
 /*!
  * \brief Scalability S2: a locator table of \p texels texels of \p texelBytes each in a texture
  *        \p width wide (rows of the texture, the last padded), made when its size or format
- *        changes and uploaded whole.
+ *        changes and uploaded whole; seams (owner 2026-12-12): \p tailTexels more from \p tail
+ *        after them.
  * \return The bytes uploaded, -1 when the texture cannot be made.
  */
 qint64 uploadTable(QRhi *rhi, QRhiResourceUpdateBatch *updates,
                    std::unique_ptr<QRhiTexture> &texture, QRhiTexture::Format format,
-                   const void *data, std::size_t texels, std::size_t texelBytes, int width)
+                   const void *data, std::size_t texels, std::size_t texelBytes, int width,
+                   const void *tail = nullptr, std::size_t tailTexels = 0)
 {
-    const int rows = std::max(1, int((texels + std::size_t(width) - 1) / std::size_t(width)));
+    const std::size_t all = texels + tailTexels;
+    const int rows = std::max(1, int((all + std::size_t(width) - 1) / std::size_t(width)));
     if (!texture || texture->pixelSize() != QSize(width, rows) || texture->format() != format) {
         texture.reset(rhi->newTexture(format, QSize(width, rows)));
         if (!texture->create())
@@ -178,6 +181,8 @@ qint64 uploadTable(QRhi *rhi, QRhiResourceUpdateBatch *updates,
     std::vector<char> padded(std::size_t(width) * std::size_t(rows) * texelBytes, 0);
     if (texels > 0)
         std::memcpy(padded.data(), data, texels * texelBytes);
+    if (tailTexels > 0)
+        std::memcpy(padded.data() + texels * texelBytes, tail, tailTexels * texelBytes);
     updates->uploadTexture(
         texture.get(),
         QRhiTextureUploadEntry(
@@ -1320,11 +1325,13 @@ bool MeshPass::ensureLocator(QRhi *rhi, QRhiResourceUpdateBatch *updates)
     };
     // Slice D: two leaf vertex entries per RGBA32F texel (QRhi has no RG32F) and two 16-bit
     // leaf-local candidates per R32UI texel (no R16UI): the builder pads both to an even count.
-    // One RGBA32UI texel per record; R32UI leafTables (the records' topology triangles, the
-    // leaves' edge tables).
+    // Seams: the seam points after the vertex entries, one texel each (the fragment stage has
+    // no sampler to spare). One RGBA32UI texel per record; R32UI leafTables (the records'
+    // topology triangles, the leaves' edge tables).
     if (!add(uploadTable(rhi, updates, m_locatorVertices, QRhiTexture::RGBA32F,
                          locator.leafVertexXY.data(), locator.leafVertexXY.size() / 4, 16,
-                         kLocatorTableWidth)) ||
+                         kLocatorTableWidth, locator.seamPoints.data(),
+                         locator.seamPoints.size() / 4)) ||
         !add(uploadTable(rhi, updates, m_locatorTriangles, QRhiTexture::RGBA32UI,
                          locator.triangleWords.data(), locator.triangleWords.size() / 4, 16,
                          kLocatorTableWidth)) ||
@@ -1376,6 +1383,13 @@ bool MeshPass::ensureLocator(QRhi *rhi, QRhiResourceUpdateBatch *updates)
         t[48] = float(leaf.firstGrid & 0xffffu); // S4c: the far grid and its tolerance, texel 12
         t[49] = float(leaf.firstGrid >> 16);
         t[50] = float(leaf.depthTolerance);
+        // Seams: its seam points' first texel in the vertices texture, their count and the
+        // slack, texel 13.
+        const quint32 firstSeam = quint32(locator.leafVertexXY.size() / 4) + leaf.firstSeam;
+        t[52] = float(firstSeam & 0xffffu);
+        t[53] = float(firstSeam >> 16);
+        t[54] = float(leaf.seamCount);
+        t[55] = float(leaf.seamSlack);
         records += leaf.triangleCount;
     }
     m_locatorRecords = records;

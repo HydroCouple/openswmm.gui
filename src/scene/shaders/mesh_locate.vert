@@ -10,7 +10,9 @@
 // paints the ground under each of their pixels. S4c: a list entry's top bit says the leaf's box
 // meets a far leaf's (its own included): far grids (mesh_bed_far.vert) may then give the depth
 // over its cells, so its depth tolerance (texel 12) goes to the fragment shader, whose bed-plane
-// test lets that much through.
+// test lets that much through. Seams (owner 2026-12-12): at the bed (locate.grid.w) the box
+// reaches the leaf's seam slack (texel 13) further across, as its triangles may with their seam
+// corners at their seam points.
 
 layout(location = 0) in uint drawnLeaf; // S4b: one per instance
 
@@ -61,8 +63,9 @@ void main()
     vec3 mh = leafTexel(leaf, 3).xyz;
     vec4 box = leafTexel(leaf, 7);     // center x, center y, half x, half y
     vec4 heights = leafTexel(leaf, 8); // min, max about the mid height
+    vec2 reach = box.zw + (locate.grid.w > 0.5 ? leafTexel(leaf, 13).w : 0.0); // seams: the slack
     int c = kCorners[gl_VertexIndex];
-    vec3 local = vec3((c & 1) != 0 ? box.z : -box.z, (c & 2) != 0 ? box.w : -box.w,
+    vec3 local = vec3((c & 1) != 0 ? reach.x : -reach.x, (c & 2) != 0 ? reach.y : -reach.y,
                       (c & 4) != 0 ? heights.y : heights.x);
     vec3 p = anchor + mx * local.x + my * local.y + mh * local.z;
     int face = gl_VertexIndex / 6;

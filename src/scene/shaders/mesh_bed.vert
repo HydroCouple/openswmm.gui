@@ -11,6 +11,9 @@
 // world as mesh_locate.vert places the leaf's box. The fragment shader writes nothing: the color
 // is masked off, the depth copied for the locator (mesh_locate.frag), which paints the cells.
 // The depth carries the triangles' bias toward the eye (the Locate block's decal.xy).
+// Seams (owner 2026-12-12): a corner another leaf shares (a leaf-local entry under the leaf's seam
+// count, texel 13) stands at its one place, the seam point (the vertices texture from the leaf's
+// first seam texel): the same float in every leaf, so their triangles meet without a crack.
 
 layout(std140, binding = 0) uniform Locate {
     mat4 viewFromAnchor;
@@ -85,7 +88,10 @@ void main()
     vec3 my = leafTexel(leaf, 2).xyz;
     vec3 mh = leafTexel(leaf, 3).xyz;
     vec4 box = leafTexel(leaf, 7); // center x, center y, half x, half y
-    vec3 p = anchor + mx * (xy.x - box.x) + my * (xy.y - box.y) + mh * h;
+    vec4 seams = leafTexel(leaf, 13); // first seam texel lo, hi, seam count, slack
+    vec3 p = float(local) < seams.z
+                 ? texelFetch(vertices, wide(offsetOf(seams.xy) + local), 0).xyz
+                 : anchor + mx * (xy.x - box.x) + my * (xy.y - box.y) + mh * h;
     vec4 clip = locate.projection * (locate.viewFromAnchor * vec4(p, 1.0));
     // Toward the eye by the triangles' bias (mesh_cells.vert), so a terrain or plane a hair above
     // the bed loses to the cells here as it does there; mesh_locate.frag takes the bias back.

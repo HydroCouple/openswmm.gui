@@ -24,6 +24,11 @@
  *            as cells). theSkirtStillStands: a wall view under the plane: the walls stand in both
  *            paths, and taking the skirt away changes the locator's picture. fieldsDrawAtTheBed:
  *            a bands and an isolines layer at the bed match the per-triangle path's.
+ *            theBedHasNoSeamPinholes (seams): two leaves' triangles meet along their seam, so
+ *            no pixel inside the bed shows what lies under it, Plan or tilted.
+ *            theSeamsHoldUpClose (seams): from a few meters over 300 m leaves, where a seam
+ *            point lies millimeters from a leaf's own frame (UTM, Web Mercator), every cell is
+ *            painted.
  *            cullingKeepsWhatTheViewSees (S4b): one pass draws the overview then a street, an
  *            orbit or the overview again: every leaf whose box shows on the screen is drawn, at
  *            least 30 % of them culled in the street (in the middle of the mesh), and the picture is a new unculled pass's
@@ -282,6 +287,9 @@ private slots:
     void farMatchesNear();
     void aPlanViewShowsEveryCell_data();
     void aPlanViewShowsEveryCell();
+    void theBedHasNoSeamPinholes();
+    void theSeamsHoldUpClose_data();
+    void theSeamsHoldUpClose();
     void bedScale();
 };
 
@@ -891,8 +899,8 @@ void TestSceneMeshBed::aPlanViewShowsEveryCell()
     // no edges; Plan views close in (without the fix 1,322 to 175,679 such pixels a view). A
     // hole: a pixel inside the triangles' own picture (draw 1, the per-triangle bed path: no bed
     // test), its eight neighbors too, that the locator leaves showing the plane. Closer still
-    // (0.6 diagonals) the bumps show a seam pinhole of S4a's, a ray through the sliver between
-    // two leaves' copies of a seam, a separate defect.
+    // (0.6 diagonals) the bumps showed a seam pinhole of S4a's, a ray through the sliver between
+    // two leaves' copies of a seam, a separate defect (theBedHasNoSeamPinholes).
     QFETCH(bool, bumpy);
     Scene scene;
     setFarQuads(scene, bumpy);
@@ -946,6 +954,237 @@ void TestSceneMeshBed::aPlanViewShowsEveryCell()
     }
     QVERIFY2(cells > 100000, "the cells hardly show: the views test nothing");
     QVERIFY2(holes == 0, qPrintable(QStringLiteral("%1 pixels inside the cells show the plane, "
+                                                   "the first %2")
+                                        .arg(holes)
+                                        .arg(first)));
+}
+
+void TestSceneMeshBed::theBedHasNoSeamPinholes()
+{
+    // Seams (owner 2026-12-12): each leaf's frame put its own copy of a seam vertex a hair from
+    // its neighbor's (mesh_bed.vert), and a ray through the sliver showed what lies under the
+    // bed: in the bumps' Plan view at 0.6 diagonals, 2 px 4 m and more under it. A shared
+    // vertex now has one place in every leaf (MeshLocatorSnapshot::seamPoints). The bumps,
+    // near leaves only (the far grids off), every cell in one green, no edges; Plan views close
+    // in and tilted ones around. A hole: a pixel inside the triangles' own picture (draw 1, the
+    // per-triangle bed path), its eight neighbors too, that the locator leaves not green.
+    Scene scene;
+    setFarQuads(scene, true);
+    scene.far = false;
+    OPEN_OR_END(scene);
+    auto green = std::make_shared<MeshColorsSnapshot>(*scene.colors);
+    std::fill(green->colors.begin(), green->colors.end(), 0xff28e628u);
+    green->edgeWidth = 0.0;
+    green->edgeColor = QColor();
+    scene.colors = green;
+    const auto isCell = [](QRgb c) { return qGreen(c) > std::max(qRed(c), qBlue(c)) + 40; };
+    const QString dir = QStringLiteral(SCENE_TEST_OUTPUT) + QStringLiteral("/seams");
+    QDir().mkpath(dir);
+    struct View {
+        Mode mode;
+        double distance; // diagonals
+        double heading;
+        double tilt;
+    };
+    const View views[] = {
+        {Mode::Plan, 0.4, 0.0, 0.0},           {Mode::Plan, 0.6, 0.0, 0.0},
+        {Mode::Plan, 0.8, 0.0, 0.0},           {Mode::Perspective, 0.6, 30.0, 55.0},
+        {Mode::Perspective, 1.0, 120.0, 55.0}, {Mode::Perspective, 2.0, 210.0, 55.0},
+        {Mode::Perspective, 1.0, 300.0, 70.0}};
+    int cells = 0;
+    int holes = 0;
+    QString first;
+    for (const View &view : views) {
+        scene.camera.setMode(view.mode);
+        scene.camera.lookAt(scene.center, view.distance * scene.diagonal, view.heading, view.tilt);
+        const GlobeRenderer::FrameInput input = scene.frameInput();
+        QImage triangles;
+        QImage located;
+        MeshPass::Stats stats;
+        QVERIFY(scene.draw(input, 1, &triangles, nullptr));
+        QVERIFY(scene.draw(input, 3, &located, &stats));
+        QVERIFY2(stats.bed && stats.locator, "the locator did not draw the bed");
+        const QString name =
+            QStringLiteral("%1 at %2 diagonals, heading %3, tilt %4")
+                .arg(view.mode == Mode::Plan ? QStringLiteral("Plan") : QStringLiteral("tilted"))
+                .arg(view.distance)
+                .arg(view.heading)
+                .arg(view.tilt);
+        int here = 0;
+        int shown = 0;
+        for (int y = 1; y + 1 < triangles.height(); ++y)
+            for (int x = 1; x + 1 < triangles.width(); ++x) {
+                bool inside = true;
+                for (int dy = -1; dy <= 1 && inside; ++dy)
+                    for (int dx = -1; dx <= 1 && inside; ++dx)
+                        inside = isCell(triangles.pixel(x + dx, y + dy));
+                if (!inside)
+                    continue;
+                ++shown;
+                if (isCell(located.pixel(x, y)))
+                    continue;
+                ++here;
+                if (first.isEmpty())
+                    first = QStringLiteral("(%1, %2), %3").arg(x).arg(y).arg(name);
+            }
+        const QString file = dir + QStringLiteral("/%1-%2-%3")
+                                       .arg(view.mode == Mode::Plan ? QStringLiteral("plan")
+                                                                    : QStringLiteral("tilted"))
+                                       .arg(view.distance)
+                                       .arg(view.heading);
+        triangles.save(file + QStringLiteral("-triangles.png"));
+        located.save(file + QStringLiteral("-located.png"));
+        qInfo("%s: %d px inside the cells, %d not green", qPrintable(name), shown, here);
+        cells += shown;
+        holes += here;
+    }
+    QVERIFY2(cells > 100000, "the cells hardly show: the views test nothing");
+    QVERIFY2(holes == 0, qPrintable(QStringLiteral("%1 pixels inside the cells are not green, "
+                                                   "the first %2")
+                                        .arg(holes)
+                                        .arg(first)));
+}
+
+void TestSceneMeshBed::theSeamsHoldUpClose_data()
+{
+    QTest::addColumn<QString>("model");
+    QTest::addColumn<QPointF>("origin");
+    QTest::newRow("UTM 32 N") << QStringLiteral("globe3d_mesh/mesh2d.inp")
+                              << QPointF(499870.0, 6099870.0);
+    QTest::newRow("Web Mercator") << QStringLiteral("globe3d_mesh/mesh2d_3857.inp")
+                                  << QPointF(1000000.0, 7404000.0);
+}
+
+void TestSceneMeshBed::theSeamsHoldUpClose()
+{
+    // Seams: over 300 m leaves a leaf's frame (a linearization about its center) drops by
+    // millimeters toward its box's edge, so a seam point, placed by its first leaf, lies
+    // millimeters from where a neighbor leaf's own frame puts that corner, more than the bed
+    // test's millimeter up close: the search takes a seam corner at its seam point, its height
+    // the seam point's in the leaf's frame, or cells by the seam go unpainted. A seam point
+    // also lies past its leaf's box now and then, its triangle with it (in Web Mercator, whose
+    // scale changes across a leaf, by millimeters): the box drawn and the box test take the
+    // slack, or that sliver goes unpainted (a Plan view's rays run along the box's walls). 70 x
+    // 70 quads of 30 units on bumps, near leaves only, every cell green, no edges; from two and
+    // four meters, straight down and tilted, over the seam point farthest in height from a
+    // leaf's own frame and the one farthest past its leaf's box, and Plan views over the
+    // latter. A hole: a pixel inside the triangles' own picture (draw 1), its eight neighbors
+    // too, that the locator leaves not green.
+    QFETCH(QString, model);
+    QFETCH(QPointF, origin);
+    Scene scene;
+    scene.model = model;
+    scene.quadsOrigin = origin;
+    scene.quads = true;
+    scene.quadsAcross = 70;
+    scene.quadsStep = 30.0;
+    scene.quadsBedRelief = 2.0;
+    scene.plane = true;
+    scene.placement = MeshPlacement::AtBed;
+    scene.far = false;
+    OPEN_OR_END(scene);
+    auto green = std::make_shared<MeshColorsSnapshot>(*scene.colors);
+    std::fill(green->colors.begin(), green->colors.end(), 0xff28e628u);
+    green->edgeWidth = 0.0;
+    green->edgeColor = QColor();
+    scene.colors = green;
+    // The two seam points, each in a leaf's frame as the GPU has it (the anchor a float about
+    // the locator's).
+    const MeshLocatorSnapshot &locator = *scene.locator;
+    double rise = 0.0;
+    double past = 0.0;
+    Vec3d riseAt;
+    Vec3d pastAt;
+    for (const MeshLocatorLeaf &leaf : locator.leaves) {
+        const Vec3d rel = leaf.anchor - locator.anchor;
+        const Vec3d anchorF{double(float(rel.x)), double(float(rel.y)), double(float(rel.z))};
+        const std::array<double, 9> &r = leaf.fromWorld;
+        for (quint32 k = 0; k < leaf.seamCount; ++k) {
+            const float *s = locator.seamPoints.data() + 4 * (std::size_t(leaf.firstSeam) + k);
+            const Vec3d point{double(s[0]), double(s[1]), double(s[2])};
+            const Vec3d d = point - anchorF;
+            const double lx = r[0] * d.x + r[1] * d.y + r[2] * d.z;
+            const double ly = r[3] * d.x + r[4] * d.y + r[5] * d.z;
+            const double lh = r[6] * d.x + r[7] * d.y + r[8] * d.z;
+            float own = 0.0f;
+            std::memcpy(&own, &locator.leafTables[std::size_t(leaf.firstHeight) + k], sizeof own);
+            if (std::abs(lh - double(own)) > rise) {
+                rise = std::abs(lh - double(own));
+                riseAt = locator.anchor + point;
+            }
+            const double beyond = std::max(std::abs(lx) - leaf.halfX, std::abs(ly) - leaf.halfY);
+            if (beyond > past) {
+                past = beyond;
+                pastAt = locator.anchor + point;
+            }
+        }
+    }
+    qInfo("a seam point %.2f mm in height from a leaf's own frame; one %.3f mm past its box",
+          1000.0 * rise, 1000.0 * past);
+    // The bed test's tolerance from four meters: a millimeter and 1e-5 of the distance; the box
+    // test's: a millimeter.
+    QVERIFY2(rise > 0.0012 || past > 0.001, "every seam point within the bed test's tolerance "
+                                            "of its leaves' frames and within the box test's "
+                                            "of its box: the views test nothing");
+    const auto isCell = [](QRgb c) { return qGreen(c) > std::max(qRed(c), qBlue(c)) + 40; };
+    const QString dir =
+        QStringLiteral(SCENE_TEST_OUTPUT) + QStringLiteral("/seams-close-") +
+        QString::fromLatin1(QTest::currentDataTag()).replace(QLatin1Char(' '), QLatin1Char('_'));
+    QDir().mkpath(dir);
+    int cells = 0;
+    int holes = 0;
+    QString first;
+    for (int target = 0; target < 3; ++target)
+        for (double range : {2.0, 4.0})
+            for (double tilt : {0.0, 40.0}) {
+                if (target == 2 && tilt > 0.0)
+                    continue; // a Plan view looks straight down
+                scene.camera.setMode(target == 2 ? Mode::Plan : Mode::Perspective);
+                scene.camera.lookAt(target == 0 ? riseAt : pastAt, range, 60.0, tilt);
+                const GlobeRenderer::FrameInput input = scene.frameInput();
+                QImage triangles;
+                QImage located;
+                MeshPass::Stats stats;
+                QVERIFY(scene.draw(input, 1, &triangles, nullptr));
+                QVERIFY(scene.draw(input, 3, &located, &stats));
+                QVERIFY2(stats.bed && stats.locator, "the locator did not draw the bed");
+                const QString name = QStringLiteral("%1%2 m over the seam point %3, tilt %4")
+                                         .arg(target == 2 ? QStringLiteral("Plan, ") : QString())
+                                         .arg(range)
+                                         .arg(target == 0 ? QStringLiteral("off in height")
+                                                          : QStringLiteral("past its box"))
+                                         .arg(tilt);
+                int here = 0;
+                int shown = 0;
+                for (int y = 1; y + 1 < triangles.height(); ++y)
+                    for (int x = 1; x + 1 < triangles.width(); ++x) {
+                        bool inside = true;
+                        for (int dy = -1; dy <= 1 && inside; ++dy)
+                            for (int dx = -1; dx <= 1 && inside; ++dx)
+                                inside = isCell(triangles.pixel(x + dx, y + dy));
+                        if (!inside)
+                            continue;
+                        ++shown;
+                        if (isCell(located.pixel(x, y)))
+                            continue;
+                        ++here;
+                        if (first.isEmpty())
+                            first = QStringLiteral("(%1, %2), %3").arg(x).arg(y).arg(name);
+                    }
+                const QString file = dir + QStringLiteral("/%1-%2-%3")
+                                               .arg(target == 0   ? QStringLiteral("height")
+                                                    : target == 1 ? QStringLiteral("past")
+                                                                  : QStringLiteral("plan-past"))
+                                               .arg(range)
+                                               .arg(tilt);
+                triangles.save(file + QStringLiteral("-triangles.png"));
+                located.save(file + QStringLiteral("-located.png"));
+                qInfo("%s: %d px inside the cells, %d not green", qPrintable(name), shown, here);
+                cells += shown;
+                holes += here;
+            }
+    QVERIFY2(cells > 100000, "the cells hardly show: the views test nothing");
+    QVERIFY2(holes == 0, qPrintable(QStringLiteral("%1 pixels inside the cells are not green, "
                                                    "the first %2")
                                         .arg(holes)
                                         .arg(first)));

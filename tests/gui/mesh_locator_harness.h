@@ -575,6 +575,11 @@ struct Scene {
     int quadsAcross =
         60; ///< S4: quads along each side (60: the 300 m square; more: leaves cut by their extent).
     double quadsBedWaves = 1.0; ///< S4c: the bumps' wave counts times this (finer bumps).
+    double quadsStep = 5.0;     ///< Seams: the quads' size, scene units (30: 300 m leaves).
+    /// Seams: set before open(): the quads' low corner in the model's CRS, and the model (its
+    /// CRS is the frame's) under SWMMVIS_GUI_TEST_DATA.
+    QPointF quadsOrigin{499870.0, 6099870.0};
+    QString model = QStringLiteral("globe3d_mesh/mesh2d.inp");
     /// S4: set before open(): the mesh at its bed (AtBed) instead of on the ground; the plane
     /// as the Ground (no terrain provider) instead of the plateau or `terrain`.
     MeshPlacement placement = MeshPlacement::Draped;
@@ -629,7 +634,7 @@ struct Scene {
             return false;
         const QDir data(qEnvironmentVariable("SWMMVIS_GUI_TEST_DATA", QStringLiteral(".")));
         QString h5 = data.filePath(QStringLiteral("globe3d_mesh/mesh2d.2d.h5"));
-        const QString inp = data.filePath(QStringLiteral("globe3d_mesh/mesh2d.inp"));
+        const QString inp = data.filePath(model);
         if (!QFileInfo::exists(h5) || !QFileInfo::exists(inp)) {
             *error = QStringLiteral("no fixture at ") + h5;
             return false;
@@ -643,13 +648,16 @@ struct Scene {
             // that scene would read the earlier bed.
             const QString dir = QStringLiteral(SCENE_TEST_OUTPUT) + QStringLiteral("/quads60");
             QDir().mkpath(dir);
-            const QString name = QStringLiteral("quads%1_relief%2_waves%3.2d.h5")
+            const QString name = QStringLiteral("quads%1_relief%2_waves%3_step%4_at%5_%6.2d.h5")
                                      .arg(quadsAcross)
                                      .arg(quadsBedRelief)
-                                     .arg(quadsBedWaves);
+                                     .arg(quadsBedWaves)
+                                     .arg(quadsStep)
+                                     .arg(qint64(quadsOrigin.x()))
+                                     .arg(qint64(quadsOrigin.y()));
             h5 = particletrace_fixture::writeResults(dir, name, quadsAcross, quadsAcross, QPointF(),
-                                                     1, 60.0, false, QPointF(499870.0, 6099870.0),
-                                                     5.0, 5.0, quadsBedRelief, quadsBedWaves)
+                                                     1, 60.0, false, quadsOrigin, 5.0, quadsStep,
+                                                     quadsBedRelief, quadsBedWaves)
                      .path;
         }
         if (!loaded.open(inp, h5, error))

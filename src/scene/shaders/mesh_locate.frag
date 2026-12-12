@@ -49,6 +49,12 @@
 // lies under it everywhere; a neighbor's grid or true triangles that win the depth lie between),
 // so the bed-plane test lets that much more through there; the cell found is then at most half a
 // pixel from the true one, the rule the far grid is drawn by.
+// Seams (owner 2026-12-12): at the bed, a corner another leaf shares (a leaf-local entry under the
+// leaf's seam count, texel 13) stands at its one place (mesh_bed.vert), the seam point; here it is
+// carried into the leaf's frame, its x, y and its height there, so the triangle searched is the
+// one drawn and two leaves split their seam as their triangles do. The search runs about the leaf's
+// center (the entries less the box's center, exact), where the frame's floats are fine. The box
+// reaches the leaf's seam slack further across, its bins likewise (the builder).
 
 layout(location = 0) in vec3 eyePosition;
 layout(location = 1) flat in vec3 faceNormal;
@@ -339,6 +345,19 @@ vec4 fieldColor(int which, uint tri, uint cell, uvec3 vertexIds, vec3 bary, mat3
     return vec4(color.rgb * lit, color.a);
 }
 
+// Seams: a leaf-local entry about the leaf's center: under the seam count (seams.z) its seam point
+// in the leaf's frame (anchor, rows r0..r2), its height about the mid height in z; else its own
+// x, y less the box's center (z unused).
+vec3 cornerAt(uint firstVertex, uint local, vec4 seams, vec2 center, vec3 anchor, vec3 r0, vec3 r1,
+              vec3 r2)
+{
+    if (float(local) < seams.z) {
+        vec3 w = texelFetch(vertices, wide(offsetOf(seams.xy) + local), 0).xyz - anchor;
+        return vec3(dot(r0, w), dot(r1, w), dot(r2, w));
+    }
+    return vec3(vertexAt(firstVertex + local) - center, 0.0);
+}
+
 // A point of eye space in the leaf's frame (anchor, rows r0..r2: mesh_locate.frag's main).
 vec3 toLeaf(vec3 eye, vec3 anchor, vec3 r0, vec3 r1, vec3 r2)
 {
@@ -407,10 +426,13 @@ void main()
     vec3 slopeX = dFdx(eyeAt);
     vec3 slopeY = dFdy(eyeAt);
     // The box with a millimeter to spare: a ground point on the mesh's boundary is the
-    // triangle's by its tolerance, as the prism decal has it.
+    // triangle's by its tolerance, as the prism decal has it. Seams: at the bed the leaf's seam
+    // points (texel 13: first texel lo, hi, count, slack), and its slack on the box.
     const float kBoxEps = 1.0e-3;
-    bool inside = !front && groundDepth > 0.0 && abs(local.x) <= box.z + kBoxEps &&
-                  abs(local.y) <= box.w + kBoxEps && local.z >= heights.x && local.z <= heights.y;
+    vec4 seams = locate.grid.w > 0.5 ? leafTexel(leaf, 13) : vec4(0.0);
+    bool inside = !front && groundDepth > 0.0 && abs(local.x) <= box.z + kBoxEps + seams.w &&
+                  abs(local.y) <= box.w + kBoxEps + seams.w && local.z >= heights.x &&
+                  local.z <= heights.y;
     if (!inside)
         discard;
 
@@ -425,13 +447,19 @@ void main()
     vec2 e1 = vec2(0.0);
     vec2 e2 = vec2(0.0);
     float det = 1.0;
+    vec3 c0 = vec3(0.0); // seams: the found triangle's corners (cornerAt)
+    vec3 c1 = vec3(0.0);
+    vec3 c2 = vec3(0.0);
     for (uint i = 0u; i < range.y && i < 4096u; ++i) {
         uint t = firstTriangle + candidateAt(range.x + i);
         uvec4 tri = texelFetch(triangles, wide(t), 0);
-        vec2 a = vertexAt(firstVertex + (tri.x & 0xffffu));
-        vec2 ea = vertexAt(firstVertex + (tri.x >> 16u)) - a;
-        vec2 eb = vertexAt(firstVertex + (tri.y & 0xffffu)) - a;
-        vec2 q = xy - a;
+        vec3 k0 = cornerAt(firstVertex, tri.x & 0xffffu, seams, box.xy, anchorBin.xyz, r0, r1, r2);
+        vec3 k1 = cornerAt(firstVertex, tri.x >> 16u, seams, box.xy, anchorBin.xyz, r0, r1, r2);
+        vec3 k2 = cornerAt(firstVertex, tri.y & 0xffffu, seams, box.xy, anchorBin.xyz, r0, r1, r2);
+        vec2 a = k0.xy;
+        vec2 ea = k1.xy - a;
+        vec2 eb = k2.xy - a;
+        vec2 q = local.xy - a;
         float d = ea.x * eb.y - ea.y * eb.x;
         if (abs(d) < 1e-30)
             continue;
@@ -445,6 +473,9 @@ void main()
             e1 = ea;
             e2 = eb;
             det = d;
+            c0 = k0;
+            c1 = k1;
+            c2 = k2;
             break;
         }
     }
@@ -452,11 +483,16 @@ void main()
         discard;
     if (locate.grid.w > 0.5) {
         // S4: on the triangle's own bed plane, or the pixel is the terrain's or the plane's.
+        // Seams: a seam corner's height is its seam point's in the leaf's frame.
         uint firstHeight = offsetOf(leafTexel(leaf, 11).xy);
+        uvec3 ids = uvec3(record.x & 0xffffu, record.x >> 16u, record.y & 0xffffu);
         vec3 corners = vec3(
-            uintBitsToFloat(texelFetch(leafTables, wide(firstHeight + (record.x & 0xffffu)), 0).r),
-            uintBitsToFloat(texelFetch(leafTables, wide(firstHeight + (record.x >> 16u)), 0).r),
-            uintBitsToFloat(texelFetch(leafTables, wide(firstHeight + (record.y & 0xffffu)), 0).r));
+            float(ids.x) < seams.z ? c0.z
+                                   : uintBitsToFloat(texelFetch(leafTables, wide(firstHeight + ids.x), 0).r),
+            float(ids.y) < seams.z ? c1.z
+                                   : uintBitsToFloat(texelFetch(leafTables, wide(firstHeight + ids.y), 0).r),
+            float(ids.z) < seams.z ? c2.z
+                                   : uintBitsToFloat(texelFetch(leafTables, wide(firstHeight + ids.z), 0).r));
         float bedHeight = dot(bary, corners);
         // Four steps of the stored depth (D32F) here, back through the same projection into
         // the leaf's frame: the depth buffer's own resolution along this pixel's ray.

@@ -6,7 +6,8 @@
  *            SWMM2DResultsLayer::pickCellAt names at a million random points (a point on a shared
  *            edge may take either side). leafFramesHoldToACentimeter: over three kilometers of
  *            mesh on the globe every leaf's affine frame places its box's corners within a
- *            centimeter of the geo frame. The picture comparisons draw the mesh fixture on a
+ *            centimeter of the geo frame. aSharedCornerHasOnePlace: a vertex two leaves share
+ *            has one place, the same float in each (the seams). The picture comparisons draw the mesh fixture on a
  *            level terrain by the prism decal and by the locator from the same cameras and allow
  *            at most 1 % of the footprint's pixels to differ by more than 8 levels after a 3 x 3
  *            box blur (sub-pixel anti-aliasing along lines is no difference, a pixel-wide one
@@ -188,8 +189,10 @@ private slots:
     void locatorFindsThePickedCell();
     void leafFramesHoldToACentimeter();
     void locatorTablesIgnoreTheTerrain();
-    void theTablesTakeUnder81BytesAQuadCell();
+    void theTablesTakeUnder87BytesAQuadCell();
     void aLeafsTablesAreItsOwn();
+    void aSharedCornerHasOnePlace_data();
+    void aSharedCornerHasOnePlace();
     void aLeafsGridLiesUnderItsBed();
     void aLeafLeavingTheMeshIsNeverFar();
     void aLeafsDepthToleranceCoversItsNeighbors();
@@ -448,14 +451,16 @@ void TestSceneMeshLocator::locatorTablesIgnoreTheTerrain()
                                 .arg(bandsB->minMax[i])));
 }
 
-void TestSceneMeshLocator::theTablesTakeUnder81BytesAQuadCell()
+void TestSceneMeshLocator::theTablesTakeUnder87BytesAQuadCell()
 {
     // Slice D (owner 2026-12-12, option (a)): the tables are each leaf's own, contiguous and
     // 16-bit where they index into the leaf, so 10M quads fit the 1.2 GB graphics budget
     // beside the colors and strokes: at most 76 bytes a quad cell (760 MB at 10M). S4
     // (2026-12-12): plus the entries' bed heights (4 bytes an entry, about 4.7 a quad cell): at
     // most 81 (810 MB; with the colors, strokes and values about 1.16 GB). S4c: plus each
-    // leaf's far grid (81 words a leaf of 512 quads: about 0.6 bytes a quad cell).
+    // leaf's far grid (81 words a leaf of 512 quads: about 0.6 bytes a quad cell). Seams (owner
+    // 2026-12-12): plus each leaf's seam points, 16 bytes a seam entry (about 175 a leaf of 512
+    // quads, the Morton runs' ragged edges: 5.5 bytes a quad cell): at most 87.
     SpatialReferenceSystem srs(QStringLiteral("EPSG"), 32632);
     GeoFrame frame(&srs);
     const MeshTopology topology = gridTopology(QPointF(500000.0, -6100000.0), 300, 2.0);
@@ -465,8 +470,8 @@ void TestSceneMeshLocator::theTablesTakeUnder81BytesAQuadCell()
     const double perCell = double(locator->gpuBytes()) / double(topology.cellCount);
     qInfo("%d quad cells in %zu leaves: %.2f MiB of tables, %.1f bytes a cell", topology.cellCount,
           locator->leaves.size(), double(locator->gpuBytes()) / (1024.0 * 1024.0), perCell);
-    QVERIFY2(perCell <= 81.0,
-             qPrintable(QStringLiteral("%1 bytes a quad cell, over 81").arg(perCell, 0, 'f', 1)));
+    QVERIFY2(perCell <= 87.0,
+             qPrintable(QStringLiteral("%1 bytes a quad cell, over 87").arg(perCell, 0, 'f', 1)));
 }
 
 void TestSceneMeshLocator::aLeafsTablesAreItsOwn()
@@ -616,6 +621,142 @@ void TestSceneMeshLocator::aLeafsTablesAreItsOwn()
         GeoFrame frame(loaded.window->canvas()->canvasSRS());
         check(meshTopology(*loaded.results), frame);
     }
+}
+
+void TestSceneMeshLocator::aSharedCornerHasOnePlace_data()
+{
+    QTest::addColumn<int>("epsg");
+    QTest::addColumn<QPointF>("center"); // scene coordinates (y down)
+    QTest::newRow("UTM 32 N") << 32632 << QPointF(500000.0, -6100000.0);
+    QTest::newRow("Web Mercator") << 3857 << QPointF(1000000.0, -7404000.0); // 55 N
+}
+
+void TestSceneMeshLocator::aSharedCornerHasOnePlace()
+{
+    // Seams (owner 2026-12-12): each leaf's frame, a linearization about its center, put its own
+    // copy of a seam vertex up to millimeters from its neighbor's, and the bed's depth cracked
+    // along the seam (a ray through the sliver showed what lies under the bed). Three kilometers
+    // of 30 m quads on bumps in UTM 32 N, and in Web Mercator at 55 N (its scale changes by
+    // 1e-5 across a leaf there): a leaf's first seamCount entries are exactly its
+    // vertices another leaf uses too; such a vertex's seam point is the same float in every
+    // leaf; it lies within a centimeter of the geo frame's place for it; each leaf's seamSlack
+    // covers how far its frame, as the GPU takes it (the anchor a float about the locator's),
+    // puts any seam point from its own entry, and stays under a centimeter; every triangle is a
+    // candidate of the bins at its box's corners grown by the slack (mesh_locate.frag's bin rule).
+    QFETCH(int, epsg);
+    QFETCH(QPointF, center);
+    SpatialReferenceSystem srs(QStringLiteral("EPSG"), epsg);
+    GeoFrame frame(&srs);
+    QVERIFY(frame.isGlobe());
+    const MeshTopology topology =
+        bumpyQuads(center, 100, 30.0, 5.0, 400.0, [](int, int) { return true; });
+    const std::shared_ptr<const MeshLocatorSnapshot> locator =
+        buildMeshLocator(topology, frame, nullptr);
+    QVERIFY(locator);
+    const std::vector<MeshLocatorLeaf> &leaves = locator->leaves;
+    QVERIFY2(leaves.size() >= 100,
+             qPrintable(QStringLiteral("%1 leaves over 3 km").arg(leaves.size())));
+    // The leaves using each vertex, by their records.
+    std::vector<std::set<std::size_t>> users(topology.scene.size());
+    for (std::size_t l = 0; l < leaves.size(); ++l)
+        for (quint32 j = leaves[l].firstTriangle;
+             j < leaves[l].firstTriangle + leaves[l].triangleCount; ++j)
+            for (int v : topology.triangles[locator->topologyTriangle(j)])
+                users[std::size_t(v)].insert(l);
+    const std::size_t shared = std::size_t(std::count_if(
+        users.cbegin(), users.cend(), [](const std::set<std::size_t> &u) { return u.size() > 1; }));
+    std::map<quint32, std::array<float, 3>> placeOf; // each shared vertex's seam point
+    const int G = MeshLocatorSnapshot::kGrid;
+    double worstTruth = 0.0;
+    double worstSlack = 0.0;
+    for (std::size_t l = 0; l < leaves.size(); ++l) {
+        const MeshLocatorLeaf &leaf = leaves[l];
+        const QString where = QStringLiteral("leaf %1").arg(l);
+        for (quint32 k = 0; k < leaf.vertexCount; ++k) {
+            const quint32 v = locator->leafTables[std::size_t(leaf.firstVertexId) + k];
+            const bool isShared = users[v].size() > 1;
+            QVERIFY2(isShared == (k < leaf.seamCount),
+                     qPrintable(where + QStringLiteral(": entry %1 (vertex %2, %3 leaves) of %4 "
+                                                       "seam entries")
+                                            .arg(k)
+                                            .arg(v)
+                                            .arg(users[v].size())
+                                            .arg(leaf.seamCount)));
+        }
+        QVERIFY2(std::size_t(leaf.firstSeam + leaf.seamCount) * 4 <= locator->seamPoints.size(),
+                 qPrintable(where));
+        // The leaf's anchor as the GPU has it (meshpass: a float about the locator's).
+        const Vec3d rel = leaf.anchor - locator->anchor;
+        const Vec3d anchorF{double(float(rel.x)), double(float(rel.y)), double(float(rel.z))};
+        const std::array<double, 9> &r = leaf.fromWorld;
+        double deviation = 0.0;
+        for (quint32 k = 0; k < leaf.seamCount; ++k) {
+            const quint32 v = locator->leafTables[std::size_t(leaf.firstVertexId) + k];
+            const float *s = locator->seamPoints.data() + 4 * (std::size_t(leaf.firstSeam) + k);
+            const auto [it, fresh] = placeOf.try_emplace(v, std::array<float, 3>{s[0], s[1], s[2]});
+            QVERIFY2(fresh || std::memcmp(it->second.data(), s, 3 * sizeof(float)) == 0,
+                     qPrintable(where + QStringLiteral(": vertex %1 has another place").arg(v)));
+            Vec3d exact;
+            QVERIFY(frame.canvasToWorld(topology.scene[int(v)].x(), -topology.scene[int(v)].y(),
+                                        topology.bed[v], exact));
+            const Vec3d point{double(s[0]), double(s[1]), double(s[2])};
+            worstTruth = std::max(worstTruth, (locator->anchor + point - exact).length());
+            const Vec3d d = point - anchorF;
+            const double lx = r[0] * d.x + r[1] * d.y + r[2] * d.z;
+            const double ly = r[3] * d.x + r[4] * d.y + r[5] * d.z;
+            const std::size_t entry = 2 * (std::size_t(leaf.firstVertex) + k);
+            deviation = std::max(
+                {deviation, std::abs(lx - (double(locator->leafVertexXY[entry]) - leaf.centerX)),
+                 std::abs(ly - (double(locator->leafVertexXY[entry + 1]) - leaf.centerY))});
+        }
+        QVERIFY2(leaf.seamSlack >= deviation,
+                 qPrintable(where + QStringLiteral(": slack %1 m, a seam point %2 m off")
+                                        .arg(leaf.seamSlack)
+                                        .arg(deviation)));
+        worstSlack = std::max(worstSlack, leaf.seamSlack);
+        // The bins at each record's box corners, grown by the slack, list it.
+        for (quint32 j = 0; j < leaf.triangleCount; ++j) {
+            const quint32 *w = locator->triangleWords.data() +
+                               std::size_t(MeshLocatorSnapshot::kWordsPerTriangle) *
+                                   std::size_t(leaf.firstTriangle + j);
+            double minX = std::numeric_limits<double>::infinity();
+            double minY = minX;
+            double maxX = -minX;
+            double maxY = -minX;
+            for (quint32 local : {w[0] & 0xffffu, w[0] >> 16, w[1] & 0xffffu}) {
+                const std::size_t entry = 2 * (std::size_t(leaf.firstVertex) + local);
+                minX = std::min(minX, double(locator->leafVertexXY[entry]) - leaf.centerX);
+                maxX = std::max(maxX, double(locator->leafVertexXY[entry]) - leaf.centerX);
+                minY = std::min(minY, double(locator->leafVertexXY[entry + 1]) - leaf.centerY);
+                maxY = std::max(maxY, double(locator->leafVertexXY[entry + 1]) - leaf.centerY);
+            }
+            const auto binOf = [&](double x, double half) {
+                return std::clamp(int((x + half) / (2.0 * half) * G), 0, G - 1);
+            };
+            for (int c = 0; c < 4; ++c) {
+                const int gx =
+                    binOf((c & 1) ? maxX + leaf.seamSlack : minX - leaf.seamSlack, leaf.halfX);
+                const int gy =
+                    binOf((c & 2) ? maxY + leaf.seamSlack : minY - leaf.seamSlack, leaf.halfY);
+                const std::size_t bin = std::size_t(leaf.firstBin) + std::size_t(gy * G + gx);
+                const quint32 offset = locator->bins[2 * bin];
+                const quint32 count = locator->bins[2 * bin + 1];
+                const auto first = locator->candidates.cbegin() + offset;
+                QVERIFY2(std::find(first, first + count, quint16(j)) != first + count,
+                         qPrintable(where + QStringLiteral(": record %1 is no candidate of bin "
+                                                           "(%2, %3)")
+                                                .arg(j)
+                                                .arg(gx)
+                                                .arg(gy)));
+            }
+        }
+    }
+    qInfo("%zu leaves, %zu shared vertices: worst %.4f m from the geo frame, slack up to %.4f m",
+          leaves.size(), shared, worstTruth, worstSlack);
+    QCOMPARE(placeOf.size(), shared);
+    QVERIFY2(worstTruth < 0.01,
+             qPrintable(QStringLiteral("a seam point %1 m off").arg(worstTruth)));
+    QVERIFY2(worstSlack < 0.01, qPrintable(QStringLiteral("a slack of %1 m").arg(worstSlack)));
 }
 
 void TestSceneMeshLocator::aLeafsGridLiesUnderItsBed()

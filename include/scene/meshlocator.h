@@ -109,6 +109,13 @@ struct MeshLocatorLeaf {
     /// S4c: its meetingLeaves: the leaves whose boxes meet its own (itself included), increasing.
     quint32 firstMeeting = 0;
     quint32 meetingCount = 0;
+    /// Seams (owner 2026-12-12): its first seamCount vertex entries are the vertices another
+    /// leaf uses too, each with its one place in seamPoints (from its firstSeam).
+    quint32 firstSeam = 0;
+    quint32 seamCount = 0;
+    /// Seams: the farthest its frame (as the GPU takes it) puts a seam point from its own
+    /// entry's x or y, scene units: its box and its bins take that much more.
+    double seamSlack = 0.0;
 };
 
 /*!
@@ -168,6 +175,12 @@ struct MeshLocatorSnapshot {
     std::vector<quint32> leafGridBins;
     std::vector<quint32> leafGridLeaves;
     std::vector<quint32> meetingLeaves; ///< S4c: each leaf's meeting leaves, from its firstMeeting.
+    /// Seams (owner 2026-12-12): each leaf's seam entries' places, four floats each (world about
+    /// the anchor, then 0), from its firstSeam. A leaf's frame, a linearization about its
+    /// center, puts its copy of a seam vertex up to millimeters from its neighbor's, and the bed
+    /// cracked along the seam; the first leaf using the vertex places it, cast to float once, so
+    /// every leaf draws it at the same bits and their triangles meet.
+    std::vector<float> seamPoints;
 
     /*! \brief The bytes the GPU tables take (the textures' texels, unpadded). */
     [[nodiscard]] std::size_t gpuBytes() const;
