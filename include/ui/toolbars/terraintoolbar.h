@@ -146,7 +146,7 @@ public:
      */
     void addProfileAction(QAction *action);
 
-    /*! Bind the Terrain Display group (3D globe viewer P3, design spec section 8: opacity,
+    /*! Bind the Terrain Display group (3D globe viewer P3, design spec section 8: ground opacity,
      *  hillshade, elevation tint) to the active document's terrain display; the group edits the
      *  same model as the 3D view's terrain popover and the View tab's 3D Display group
      *  (ViewToolbar). Null leaves the controls as they are and disables the group.
