@@ -212,6 +212,18 @@ public:
      */
     virtual openswmmvis::io::CoordinateReference coordinateReference() const { return {}; }
 
+    /**
+     * @brief A root string attribute the engine recorded in the results file (for example
+     *        `turbulence_model` or `order2_time_scheme`).
+     * @param[in] name Non-null attribute name.
+     * @return The value; empty by default and when the file lacks the attribute.
+     */
+    virtual QString rootStringAttribute(const char *name) const
+    {
+        Q_UNUSED(name);
+        return {};
+    }
+
     /*! \brief Fetch per-triangle depth at \p timeIdx. Resizes \p depths to triangleCount().
      * @param[in] timeIdx Zero-based retained report/tick index.
      * @param[out] depths Per-original-cell mean water depths in meters; no display fan duplication.
@@ -1224,6 +1236,8 @@ public:
      *   metadata read. Coordinates themselves remain source SI meters.
      */
     openswmmvis::io::CoordinateReference coordinateReference() const override;
+    /** @return The file's root string attribute \p name; empty when absent or unreadable. */
+    QString rootStringAttribute(const char *name) const override;
 
     /*! \brief Store a legacy simulation-start anchor; current file times are absolute
      *  SWMM DateTime and simTimeAt() does not add this value.

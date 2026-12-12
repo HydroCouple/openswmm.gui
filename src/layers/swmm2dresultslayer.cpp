@@ -2291,6 +2291,14 @@ openswmmvis::io::CoordinateReference HDF5Mesh2DSource::coordinateReference() con
     return ref;
 }
 
+QString HDF5Mesh2DSource::rootStringAttribute(const char *name) const
+{
+    QString value;
+    if (reader_)
+        reader_->readRootStringAttribute(name, value);
+    return value;
+}
+
 bool HDF5Mesh2DSource::readDepthsAt(int timeIdx, std::vector<float> &depths)
 {
     return reader_->readDepthsAt(timeIdx, depths);
@@ -3658,6 +3666,19 @@ QVector<QPair<QString, QString>> SWMM2DResultsLayer::extendedMetadata() const
 
     md.append({tr("Dry depth"), QStringLiteral("%1 m").arg(dryDepth(), 0, 'g', 3)});
     md.append({tr("Velocity / flux"), hasEdgeFluxData() ? tr("available") : tr("none")});
+
+    // Run settings the engine records as root attributes; an absent one adds no row.
+    const QString conventions = source_->rootStringAttribute("Conventions");
+    if (!conventions.isEmpty())
+        md.append({tr("Conventions"), conventions});
+    const QString turbulence = source_->rootStringAttribute("turbulence_model");
+    if (!turbulence.isEmpty())
+        md.append({tr("Turbulence model"), turbulence});
+    const QString scheme = source_->rootStringAttribute("order2_time_scheme");
+    if (!scheme.isEmpty())
+        md.append({tr("Order-2 time scheme"), scheme == QLatin1String("HANCOCK")
+                                                  ? tr("Single-stage (MUSCL-Hancock)")
+                                                  : scheme});
     return md;
 }
 

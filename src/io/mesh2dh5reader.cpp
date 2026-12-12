@@ -1140,6 +1140,17 @@ bool Mesh2DH5Reader::readMeshGeometry(std::vector<double> &vx, std::vector<doubl
     return true;
 }
 
+bool Mesh2DH5Reader::readRootStringAttribute(const char *name, QString &out) const
+{
+    const Hdf5Lock lock(hdf5Mutex());
+    out.clear();
+    if (file_id_ < 0) {
+        setError_(QStringLiteral("Mesh2DH5Reader: not open"));
+        return false;
+    }
+    return readStringAttr(static_cast<hid_t>(file_id_), name, out);
+}
+
 bool Mesh2DH5Reader::readCoordinateReference(CoordinateReference &out) const
 {
     const Hdf5Lock lock(hdf5Mutex());
