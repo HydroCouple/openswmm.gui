@@ -34,7 +34,8 @@
  *            on a grid at the row's spacing, each tail at its grid point, the length and color
  *            the style's for the speed, at the row's opacity; one per display triangle in the
  *            dense mode, none under the dry-depth cutoff; none while the row is off or the layer
- *            has no velocity.
+ *            has no velocity. Scalability S5a: the topology's one edge index finds every edge at
+ *            its wireframe index from either end, and no quad diagonal.
  * @author    Caleb Buahin <caleb.buahin@gmail.com>
  * @copyright Copyright (c) 2026 Caleb Buahin. All rights reserved.
  * @license   GPL-3.0-or-later
@@ -1132,6 +1133,8 @@ private slots:
     void aStreakIsDrawn();
     // Mesh drape (owner 2026-12-09)
     void meshTopologyIsTheWireframe();
+    // Scalability S5a (2026-12-12): one edge index, built with the topology
+    void theTopologyFindsEveryEdgeByItsEnds();
     void vertexMarksCarryTheRowsLook();
     void coupledVerticesTakeTheCoupledStyle();
     void lidsAndGroundwaterMarkersStandAtEveryZoom();
@@ -5413,6 +5416,61 @@ void TestSceneMesh::meshTopologyIsTheWireframe()
     const auto meshSnapshot = buildMeshSnapshot(meshLayer, frame, nullptr, kMetersPerUnit);
     QVERIFY(meshSnapshot);
     QCOMPARE(meshSnapshot->edgeSlopes.size(), mesh.edges.size());
+}
+
+void TestSceneMesh::theTopologyFindsEveryEdgeByItsEnds()
+{
+    // Scalability S5a (2026-12-12): the snapshot and the locator each built their own hash of the
+    // edges (four per first display, ~1 s each at 10M cells); the topology now carries the one
+    // index. Every edge is found at its wireframe index from either end; a quad's diagonal, a
+    // vertex to itself and a vertex out of range find none; meshEdgeIndex of the same list (a
+    // topology made by hand) finds the same. Both layers.
+    SpatialReferenceSystem srs(QStringLiteral("EPSG"), 32632);
+    std::unique_ptr<FakeSource> source = squaresPlusQuad();
+    SWMM2DMeshLayer meshLayer(meshResultOf(*source));
+    SWMM2DResultsLayer layer;
+    showDepthFill(layer, std::move(source), {std::vector<float>(9, 1.0f)});
+    const auto check = [](const MeshTopology &topology, const char *which) {
+        const int n = topology.scene.size();
+        QVERIFY2(!topology.edges.empty(), which);
+        const MeshEdgeIndex byHand = meshEdgeIndex(topology.edges, n);
+        for (std::size_t e = 0; e < topology.edges.size(); ++e) {
+            const int a = topology.edges[e][0];
+            const int b = topology.edges[e][1];
+            const QString at =
+                QStringLiteral("%1 edge %2 (%3, %4)").arg(which).arg(e).arg(a).arg(b);
+            QVERIFY2(topology.edgeIndex.find(a, b) == quint32(e), qPrintable(at));
+            QVERIFY2(topology.edgeIndex.find(b, a) == quint32(e), qPrintable(at + " reversed"));
+            QVERIFY2(byHand.find(a, b) == quint32(e), qPrintable(at + " by hand"));
+            QVERIFY2(topology.edgeIndex.find(a, a) == kNoMeshEdge, qPrintable(at + " to itself"));
+        }
+        QCOMPARE(topology.edgeIndex.size(), topology.edges.size());
+        QCOMPARE(byHand.size(), topology.edges.size());
+        QCOMPARE(topology.edgeIndex.find(-1, 0), kNoMeshEdge);
+        QCOMPARE(topology.edgeIndex.find(0, n), kNoMeshEdge);
+        // The quad's diagonal: the side its two display triangles share.
+        int diagonals = 0;
+        for (int c = 0; c < topology.cellCount; ++c) {
+            const int t0 = topology.cellTriangle0[std::size_t(c)];
+            if (topology.cellTriangle0[std::size_t(c) + 1] - t0 != 2)
+                continue;
+            std::vector<int> shared;
+            for (int v : topology.triangles[std::size_t(t0) + 1])
+                if (std::find(topology.triangles[std::size_t(t0)].begin(),
+                              topology.triangles[std::size_t(t0)].end(),
+                              v) != topology.triangles[std::size_t(t0)].end())
+                    shared.push_back(v);
+            QCOMPARE(shared.size(), std::size_t(2));
+            QVERIFY2(topology.edgeIndex.find(shared[0], shared[1]) == kNoMeshEdge, which);
+            QVERIFY2(byHand.find(shared[0], shared[1]) == kNoMeshEdge, which);
+            ++diagonals;
+        }
+        QVERIFY2(diagonals == 1, which);
+    };
+    check(meshTopology(layer), "results");
+    if (QTest::currentTestFailed())
+        return;
+    check(meshTopology(meshLayer, 0.5), "mesh");
 }
 
 void TestSceneMesh::vertexMarksCarryTheRowsLook()

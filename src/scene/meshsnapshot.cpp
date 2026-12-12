@@ -243,26 +243,87 @@ double bedHeight(double z, const HeightField *relief)
 constexpr std::array<quint32, 3> kNoEdges{kNoMeshEdge, kNoMeshEdge, kNoMeshEdge};
 
 /*!
- * \struct EdgeTable
- * \brief C6b: the mesh's unique edges by their vertex pair, each at the index 2D's wireframe
- *        gives it (SWMM2DMeshLayer's and SWMM2DResultsLayer's m_sceneEdges: every cell's
- *        polygon edges in cell order, the first writer keeping a shared edge), so the mesh
- *        layer's edge attribute values, parallel to its wireframe, read by the same index.
+ * \class EdgeWalk
+ * \brief Scalability S5a (2026-12-12): files a walk's edges once each, at the index the caller
+ *        gives the first writer (2D's wireframe order: SWMM2DMeshLayer's and
+ *        SWMM2DResultsLayer's m_sceneEdges, every cell's polygon edges in cell order, the first
+ *        writer keeping a shared edge), and indexes them by their lesser vertex
+ *        (MeshEdgeIndex). Two passes over the same walk: count() every side, then add() every
+ *        side in the same order. Replaces a hash of the edges (a heap node per edge: about 1 s at
+ *        10M cells, built four times per first display).
  */
-struct EdgeTable {
-    std::unordered_map<quint64, quint32> index; ///< edgeKey(a, b) to the edge's index.
+class EdgeWalk
+{
+public:
+    /*! \brief A walk over vertices 0 to \p vertexCount - 1. */
+    explicit EdgeWalk(int vertexCount) : m_fill(std::size_t(std::max(vertexCount, 0)) + 1, 0) {}
 
-    /*! \brief Files the edge \p a to \p b when new (2D's pushEdge: never a == b); true then. */
-    bool add(int a, int b)
+    /*! \brief First pass: a side from \p a to \p b (both in range); none from a vertex to itself. */
+    void count(int a, int b)
     {
-        return a != b && index.try_emplace(edgeKey(a, b), quint32(index.size())).second;
+        if (a != b)
+            ++m_fill[std::size_t(std::min(a, b))];
     }
-    /*! \brief The index of the edge \p a to \p b; kNoMeshEdge when the table has none. */
-    [[nodiscard]] quint32 find(int a, int b) const
+    /*!
+     * \brief Second pass, in the first's order: files the side's edge at \p id when it is new
+     *        (true); false for an edge filed before or a vertex to itself (2D's pushEdge).
+     */
+    bool add(int a, int b, quint32 id)
     {
-        const auto it = index.find(edgeKey(a, b));
-        return it == index.end() ? kNoMeshEdge : it->second;
+        if (a == b)
+            return false;
+        if (a > b)
+            std::swap(a, b);
+        if (!m_open)
+            open();
+        quint32 &end = m_fill[std::size_t(a)];
+        for (quint32 i = m_row[std::size_t(a)]; i < end; ++i)
+            if (m_ends[i] == b)
+                return false;
+        m_ends[end] = b;
+        m_ids[end] = id;
+        ++end;
+        return true;
     }
+    /*! \brief The index of the edges filed, its rows packed. */
+    MeshEdgeIndex finish()
+    {
+        if (!m_open)
+            open();
+        MeshEdgeIndex index;
+        const std::size_t vertices = m_row.size() - 1;
+        index.start.resize(vertices + 1);
+        for (std::size_t v = 0; v < vertices; ++v) {
+            index.start[v] = quint32(index.ends.size());
+            index.ends.insert(index.ends.end(), m_ends.begin() + m_row[v],
+                              m_ends.begin() + m_fill[v]);
+            index.ids.insert(index.ids.end(), m_ids.begin() + m_row[v], m_ids.begin() + m_fill[v]);
+        }
+        index.start[vertices] = quint32(index.ends.size());
+        return index;
+    }
+
+private:
+    /*! \brief Rows sized by the first pass's counts, each empty. */
+    void open()
+    {
+        m_row.resize(m_fill.size());
+        quint32 sum = 0;
+        for (std::size_t v = 0; v < m_fill.size(); ++v) {
+            m_row[v] = sum;
+            sum += m_fill[v];
+            m_fill[v] = m_row[v];
+        }
+        m_ends.resize(sum);
+        m_ids.resize(sum);
+        m_open = true;
+    }
+
+    std::vector<quint32> m_fill; ///< Per lesser vertex its sides (first pass), then its row's end.
+    std::vector<quint32> m_row;  ///< Per vertex, its row's first slot.
+    std::vector<int> m_ends;     ///< Per slot, the edge's greater vertex.
+    std::vector<quint32> m_ids;  ///< Per slot, the edge's index.
+    bool m_open = false;
 };
 
 /*!
@@ -303,12 +364,12 @@ std::shared_ptr<const MeshSnapshot> buildFromFan(const MeshTopology &topology,
     const std::vector<int> &triCell = topology.triangleCell;
     const std::vector<int> &cellTri0 = topology.cellTriangle0;
     const int cellCount = topology.cellCount;
-    EdgeTable edges;
-    for (const std::array<int, 2> &edge : topology.edges)
-        edges.add(edge[0], edge[1]);
+    // S5a: the edges' indices from the topology's one index (built with its edges).
+    const MeshEdgeIndex &edges = topology.edgeIndex;
     const int vertexCount = scene.size();
     if (vertexCount == 0 || fan.empty() || bed.size() != std::size_t(vertexCount) ||
-        triCell.size() != fan.size() || cellTri0.size() != std::size_t(cellCount) + 1)
+        triCell.size() != fan.size() || cellTri0.size() != std::size_t(cellCount) + 1 ||
+        edges.size() != topology.edges.size())
         return nullptr;
 
     // Scalability S2: a Locator geometry on the ground carries no placement and no triangles
@@ -393,11 +454,11 @@ std::shared_ptr<const MeshSnapshot> buildFromFan(const MeshTopology &topology,
 
     // C6b: each edge's slope (its bed difference over its length in the canvas CRS, as 2D's
     // wireframe takes it) as a share of the steepest edge's; 0 everywhere on a level mesh.
-    out->edgeSlopes.assign(edges.index.size(), 0.0f);
+    out->edgeSlopes.assign(topology.edges.size(), 0.0f);
     float steepest = 0.0f;
-    for (const auto &[key, id] : edges.index) {
-        const int a = int(key >> 32);
-        const int b = int(key & 0xffffffffu);
+    for (std::size_t id = 0; id < topology.edges.size(); ++id) {
+        const int a = topology.edges[id][0];
+        const int b = topology.edges[id][1];
         if (a < 0 || a >= vertexCount || b < 0 || b >= vertexCount)
             continue;
         const double dx = scene[a].x() - scene[b].x();
@@ -532,18 +593,26 @@ MeshTopology meshTopology(const SWMM2DResultsLayer &layer)
     topology.cells = layer.cellVertexIndices();
     topology.geomRevision = layer.geomRevision();
     // C6b: the edges as the layer's wireframe files them (its m_sceneEdges walk): each cell's
-    // polygon edges in cell order, the first writer keeping a shared edge.
-    EdgeTable edges;
+    // polygon edges in cell order, the first writer keeping a shared edge. S5a: indexed as filed.
     const int vertexCount = layer.m_sceneVerts.size();
-    for (const std::array<int, 4> &cell : layer.cellVertexIndices()) {
-        const int nv = cell[3] >= 0 ? 4 : 3;
-        for (int k = 0; k < nv; ++k) {
-            const int a = cell[std::size_t(k)];
-            const int b = cell[std::size_t((k + 1) % nv)];
-            if (a >= 0 && b >= 0 && a < vertexCount && b < vertexCount && edges.add(a, b))
-                topology.edges.push_back({a, b});
+    const auto walk = [&](const auto &side) {
+        for (const std::array<int, 4> &cell : layer.cellVertexIndices()) {
+            const int nv = cell[3] >= 0 ? 4 : 3;
+            for (int k = 0; k < nv; ++k) {
+                const int a = cell[std::size_t(k)];
+                const int b = cell[std::size_t((k + 1) % nv)];
+                if (a >= 0 && b >= 0 && a < vertexCount && b < vertexCount)
+                    side(a, b);
+            }
         }
-    }
+    };
+    EdgeWalk edges(vertexCount);
+    walk([&](int a, int b) { edges.count(a, b); });
+    walk([&](int a, int b) {
+        if (edges.add(a, b, quint32(topology.edges.size())))
+            topology.edges.push_back({a, b});
+    });
+    topology.edgeIndex = edges.finish();
     return topology;
 }
 
@@ -591,25 +660,69 @@ MeshTopology meshTopology(const SWMM2DMeshLayer &layer, double metersPerUnit)
     topology.geomRevision = layer.geomRevision();
     // C6b: the edges as the layer's wireframe files them (buildMeshHeavyGeom's walk over every
     // cell with its vertices in range): the cell's polygon edges in order, the first writer
-    // keeping a shared edge, so an edge's index reads its attribute values.
-    EdgeTable edges;
-    for (int c = 0; c < cellCount; ++c) {
-        const mesh::MeshTriangle &t = mesh.triangles[c];
-        const int nv = t.vertexCount();
-        bool valid = true;
-        for (int k = 0; k < nv && valid; ++k)
-            valid = t.vertex(k) >= 0 && t.vertex(k) < vertexCount;
-        if (!valid)
-            continue;
-        for (int j = 0; j < nv; ++j) {
-            int a = -1;
-            int b = -1;
-            mesh::edgeEndpoints(t, (j + nv - 1) % nv, a, b);
-            if (edges.add(a, b))
-                topology.edges.push_back({a, b});
+    // keeping a shared edge, so an edge's index reads its attribute values. S5a: indexed as
+    // filed.
+    const auto walk = [&](const auto &side) {
+        for (int c = 0; c < cellCount; ++c) {
+            const mesh::MeshTriangle &t = mesh.triangles[c];
+            const int nv = t.vertexCount();
+            bool valid = true;
+            for (int k = 0; k < nv && valid; ++k)
+                valid = t.vertex(k) >= 0 && t.vertex(k) < vertexCount;
+            if (!valid)
+                continue;
+            for (int j = 0; j < nv; ++j) {
+                int a = -1;
+                int b = -1;
+                mesh::edgeEndpoints(t, (j + nv - 1) % nv, a, b);
+                if (a >= 0 && b >= 0 && a < vertexCount && b < vertexCount)
+                    side(a, b);
+            }
         }
-    }
+    };
+    EdgeWalk edges(vertexCount);
+    walk([&](int a, int b) { edges.count(a, b); });
+    walk([&](int a, int b) {
+        if (edges.add(a, b, quint32(topology.edges.size())))
+            topology.edges.push_back({a, b});
+    });
+    topology.edgeIndex = edges.finish();
     return topology;
+}
+
+quint32 MeshEdgeIndex::find(int a, int b) const
+{
+    if (a > b)
+        std::swap(a, b);
+    if (a < 0 || std::size_t(a) + 1 >= start.size())
+        return kNoMeshEdge;
+    for (quint32 i = start[std::size_t(a)]; i < start[std::size_t(a) + 1]; ++i)
+        if (ends[i] == b)
+            return ids[i];
+    return kNoMeshEdge;
+}
+
+MeshEdgeIndex meshEdgeIndex(const std::vector<std::array<int, 2>> &edges, int vertexCount)
+{
+    EdgeWalk walk(vertexCount);
+    const auto inRange = [&](const std::array<int, 2> &edge) {
+        return edge[0] >= 0 && edge[1] >= 0 && edge[0] < vertexCount && edge[1] < vertexCount;
+    };
+    for (const std::array<int, 2> &edge : edges)
+        if (inRange(edge))
+            walk.count(edge[0], edge[1]);
+    for (std::size_t e = 0; e < edges.size(); ++e)
+        if (inRange(edges[e]))
+            walk.add(edges[e][0], edges[e][1], quint32(e));
+    return walk.finish();
+}
+
+std::shared_ptr<const MeshSnapshot> buildMeshSnapshot(const MeshTopology &topology,
+                                                      const GeoFrame &frame,
+                                                      const HeightField *relief,
+                                                      MeshGroundGeometry geometry)
+{
+    return buildFromFan(topology, frame, relief, geometry);
 }
 
 std::shared_ptr<const MeshSnapshot> buildMeshSnapshot(const SWMM2DResultsLayer &layer,

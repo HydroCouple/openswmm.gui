@@ -793,15 +793,17 @@ void GlobeView::rebuildMesh()
             key.terrainRevision = 0;
         // Scalability S1: a layer shown again as it was hidden takes its kept geometry back.
         std::shared_ptr<const MeshSnapshot> fresh;
+        std::shared_ptr<const MeshTopology> topology; // S5a: one read, the cells' and the locator's
         const bool reused = m_meshParked && m_meshParkedSource == source &&
                             m_meshParked->geomRevision == geomRevision && key == m_meshKey;
         if (reused) {
             fresh = std::move(m_meshParked);
         } else {
             ++m_meshGeometryBuilds;
-            fresh = results ? buildMeshSnapshot(*results, *m_frame, &m_heightField, geometry)
-                            : buildMeshSnapshot(*mesh, *m_frame, &m_heightField, key.metersPerUnit,
-                                                geometry);
+            ++m_meshTopologyBuilds;
+            topology = std::make_shared<const MeshTopology>(
+                results ? meshTopology(*results) : meshTopology(*mesh, key.metersPerUnit));
+            fresh = buildMeshSnapshot(*topology, *m_frame, &m_heightField, geometry);
         }
         m_meshParked.reset();
         m_meshParkedSource = nullptr;
@@ -826,7 +828,7 @@ void GlobeView::rebuildMesh()
             m_meshColorsDirty = true;
         m_meshSelectionDirty = m_meshOverlaysDirty = true;
         m_item->setMesh(m_meshSnapshot);
-        rebuildMeshLocator(results, mesh, key.metersPerUnit);
+        rebuildMeshLocator(results, mesh, key.metersPerUnit, std::move(topology));
     }
     // S3 (2026-12-12): with the mesh on the ground in the fast regime the depth displays are
     // drawn from the values on the GPU (buildMeshValues, buildMeshFields(valuesOnGpu)); a step
@@ -922,7 +924,8 @@ void GlobeView::rebuildMesh()
 }
 
 void GlobeView::rebuildMeshLocator(SWMM2DResultsLayer *results, SWMM2DMeshLayer *mesh,
-                                   double metersPerUnit)
+                                   double metersPerUnit,
+                                   std::shared_ptr<const MeshTopology> topology)
 {
     // Scalability S2: on the ground the cells are found per pixel by the locator, built from the
     // same topology as the geometry, once per geometry and relief (its tables never read the
@@ -962,8 +965,11 @@ void GlobeView::rebuildMeshLocator(SWMM2DResultsLayer *results, SWMM2DMeshLayer 
         m_meshLocatorPending = true;
         // The worker owns its frame (PROJ is per thread) from a copy of the canvas CRS, and
         // reads the relief's exaggeration and base alone (the tables never read the terrain).
-        MeshTopology topology =
-            results ? meshTopology(*results) : meshTopology(*mesh, metersPerUnit);
+        if (!topology) {
+            ++m_meshTopologyBuilds;
+            topology = std::make_shared<const MeshTopology>(
+                results ? meshTopology(*results) : meshTopology(*mesh, metersPerUnit));
+        }
         auto srs = std::make_shared<SpatialReferenceSystem>(*m_canvas->canvasSRS());
         HeightField relief;
         relief.setRelief(exaggeration, baseHeight);
@@ -981,7 +987,7 @@ void GlobeView::rebuildMeshLocator(SWMM2DResultsLayer *results, SWMM2DMeshLayer 
             QtConcurrent::run([topology = std::move(topology), srs, relief, gui]() {
                 GeoFrame frame(srs.get());
                 MeshLocatorResult result;
-                result.locator = buildMeshLocator(topology, frame, &relief);
+                result.locator = buildMeshLocator(*topology, frame, &relief);
                 if (result.locator && relief.provider())
                     result.bands = buildMeshLocatorBands(*result.locator, relief);
                 result.offGui = QThread::currentThread() != gui;

@@ -522,6 +522,31 @@ buildMeshSnapshot(const SWMM2DResultsLayer &layer, const GeoFrame &frame,
                   MeshGroundGeometry geometry = MeshGroundGeometry::Prism);
 
 /*!
+ * \struct MeshEdgeIndex
+ * \brief Scalability S5a (2026-12-12): a mesh's unique edges by their two vertices, the one
+ *        lookup of an edge's wireframe index (MeshTopology::edges' order) for the cells'
+ *        snapshot and the locator. Each vertex's row lists the edges it is the lesser end of.
+ */
+struct MeshEdgeIndex {
+    std::vector<quint32> start; ///< Per vertex, its row's first entry; vertex count + 1 entries.
+    std::vector<int> ends;      ///< Per entry, the edge's greater vertex.
+    std::vector<quint32> ids;   ///< Per entry, the edge's wireframe index.
+
+    /*! \brief The index of the edge \p a to \p b (either order); kNoMeshEdge when there is none
+     *         (a == b, a vertex out of range, two vertices no edge joins). */
+    [[nodiscard]] quint32 find(int a, int b) const;
+    /*! \brief How many edges it holds. */
+    [[nodiscard]] std::size_t size() const { return ids.size(); }
+};
+
+/*!
+ * \brief S5a: the index of \p edges (unique, none from a vertex to itself, every vertex under
+ *        \p vertexCount), each at its position in the list.
+ */
+[[nodiscard]] MeshEdgeIndex meshEdgeIndex(const std::vector<std::array<int, 2>> &edges,
+                                          int vertexCount);
+
+/*!
  * \struct MeshTopology
  * \brief A 2D mesh as the 3D view draws it (owner 2026-12-09), the one source of the cells'
  *        snapshot (buildMeshSnapshot): its edges in the order MeshColorsSnapshot's edge colors
@@ -538,6 +563,8 @@ struct MeshTopology {
     /// MeshColorsSnapshot::edgeColors' and edgeWidths' index; each cell's polygon edges in cell
     /// order, the first writer keeping a shared edge.
     std::vector<std::array<int, 2>> edges;
+    /// S5a: `edges` by their vertices, built with them (meshEdgeIndex for a list made by hand).
+    MeshEdgeIndex edgeIndex;
     /// Owner 2026-12-10: per cell, its polygon's vertices in order (-1 pads a triangle): the
     /// endpoints of the mesh layer's edge slots (mesh::edgeEndpoints: slot e is (v[e+1], v[e+2])).
     std::vector<std::array<int, 4>> cells;
@@ -554,6 +581,15 @@ struct MeshTopology {
  *        vertices) when the layer has no geometry.
  */
 [[nodiscard]] MeshTopology meshTopology(const SWMM2DMeshLayer &layer, double metersPerUnit);
+
+/*!
+ * \brief S5a: the cells' snapshot of \p topology (the layers' overloads build theirs first), so
+ *        one topology serves the snapshot and the locator (buildMeshLocator).
+ */
+[[nodiscard]] std::shared_ptr<const MeshSnapshot>
+buildMeshSnapshot(const MeshTopology &topology, const GeoFrame &frame,
+                  const HeightField *relief = nullptr,
+                  MeshGroundGeometry geometry = MeshGroundGeometry::Prism);
 
 /*!
  * \struct MeshFieldRamp

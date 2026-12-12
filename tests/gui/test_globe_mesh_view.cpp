@@ -37,6 +37,8 @@
  *              holds what the view built.
  *            - P5.8b: the velocity row's arrows show with its Arrows display on and go with it or
  *              the row; a step and a settled camera rebuild them; the scene item holds them.
+ *            - Scalability S5a: a first display reads the layer's topology once for the cells
+ *              and their locator.
  *            Fixtures go to tests/output/globe3d/p5/view.
  * @author    Caleb Buahin <caleb.buahin@gmail.com>
  * @date      2026
@@ -1164,6 +1166,8 @@ private slots:
     void initTestCase();
 
     void theMeshAppearsInTheScene();
+    // Scalability S5a (2026-12-12): the cells and their locator read one topology
+    void aFirstDisplayReadsTheTopologyOnce();
     void aStepRecolors();
     void hidingTheLayerRemovesIt();
     void theSelectToolLeavesTheMesh();
@@ -1235,6 +1239,26 @@ void TestGlobeMeshView::initTestCase()
     QSettings::setPath(QSettings::IniFormat, QSettings::UserScope,
                        QStringLiteral(SWMMVIS_GLOBE_TEST_OUTPUT) + QStringLiteral("/settings"));
     QSettings().clear();
+}
+
+void TestGlobeMeshView::aFirstDisplayReadsTheTopologyOnce()
+{
+    // Scalability S5a (2026-12-12): a first display read the layer's topology twice, once for the
+    // cells' snapshot and again for the locator's job (each a copy of every array and a hash of
+    // every edge: 2 s at 10M cells). The job now takes the snapshot's: one read per geometry.
+    Harness h;
+    QVERIFY(h.open());
+    QVERIFY(h.addResults());
+    QVERIFY2(h.waitForMesh(), "the view built no mesh for the 2D results layer");
+    QTRY_VERIFY2(h.globe->meshLocator(), "no locator for the mesh at its bed");
+    QVERIFY(h.globe->meshGeometryBuilds() >= 1);
+    QVERIFY(h.globe->meshLocatorBuilds() >= 1);
+    QVERIFY2(h.globe->meshTopologyBuilds() == h.globe->meshGeometryBuilds(),
+             qPrintable(QStringLiteral("%1 topology reads for %2 geometry builds and %3 locator "
+                                       "builds")
+                            .arg(h.globe->meshTopologyBuilds())
+                            .arg(h.globe->meshGeometryBuilds())
+                            .arg(h.globe->meshLocatorBuilds())));
 }
 
 void TestGlobeMeshView::theMeshAppearsInTheScene()

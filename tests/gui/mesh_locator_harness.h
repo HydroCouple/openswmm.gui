@@ -554,6 +554,7 @@ inline MeshTopology gridTopology(const QPointF &center, int side, double step)
         }
     topology.cellTriangle0.push_back(int(topology.triangles.size()));
     topology.geomRevision = 1;
+    topology.edgeIndex = meshEdgeIndex(topology.edges, topology.scene.size()); // S5a
     return topology;
 }
 

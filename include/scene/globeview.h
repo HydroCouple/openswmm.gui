@@ -91,6 +91,7 @@ struct MeshLocatorBands;
 struct MeshLocatorSnapshot;
 struct MeshSelectionSnapshot;
 struct MeshSnapshot;
+struct MeshTopology;       // S5a
 struct MeshValuesSnapshot; // S3
 struct MeshVerticesSnapshot;
 struct MeshViewSampling;
@@ -156,6 +157,9 @@ public:
      *  layer's opacity, a layer hidden and shown again, and another layer removed or reordered
      *  build none; a burst of terrain tiles under the mesh builds one. For tests. */
     [[nodiscard]] quint64 meshGeometryBuilds() const { return m_meshGeometryBuilds; }
+    /*! \brief Scalability S5a (2026-12-12): how many times the mesh's topology was read from its
+     *  layer; a geometry build reads it once for the cells and the locator it starts. For tests. */
+    [[nodiscard]] quint64 meshTopologyBuilds() const { return m_meshTopologyBuilds; }
     /*! \brief Scalability S2 (2026-12-11): the per-pixel cell locator drawing the cells on the
      *  ground (meshlocator.h), built once per geometry and relief, never per terrain tile; null
      *  at the bed or without a mesh. */
@@ -464,9 +468,11 @@ private:
     void rebuildMesh();
     /*! \brief Scalability S2: after the geometry, the locator of the mesh on the ground (kept
      *  while the geometry and the relief are the same) and its bands (Slice C: the job's under
-     *  a terrain, then fresh ones for the tiles landed meanwhile); none at the bed. */
+     *  a terrain, then fresh ones for the tiles landed meanwhile); none at the bed. S5a: a job
+     *  takes \p topology, the geometry's, when given; else it reads the layer's. */
     void rebuildMeshLocator(SWMM2DResultsLayer *results, SWMM2DMeshLayer *mesh,
-                            double metersPerUnit);
+                            double metersPerUnit,
+                            std::shared_ptr<const MeshTopology> topology = nullptr);
     /*! \brief S2 (B3): the worker's locator came back: adopted when the geometry and relief
      *  are still the ones it was built for, else built again for the current ones. */
     void onMeshLocatorReady();
@@ -631,6 +637,7 @@ private:
     QString m_imageryTerrain;      ///< I3b: the active terrain's path at that resolution.
     quint64 m_meshColorBuilds = 0; ///< Owner 2026-12-10: runs of the colors branch.
     quint64 m_meshGeometryBuilds = 0; ///< Scalability S1: buildMeshSnapshot() runs.
+    quint64 m_meshTopologyBuilds = 0; ///< Scalability S5a: meshTopology() runs.
     quint64 m_meshLocatorBuilds = 0;  ///< Scalability S2: buildMeshLocator() runs.
     quint64 m_meshBandsBuilds = 0;    ///< S2: bands builds asked for (a job's start, or in place).
     bool m_meshSelectionDirty = true;

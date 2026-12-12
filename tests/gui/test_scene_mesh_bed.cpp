@@ -1234,19 +1234,20 @@ void TestSceneMeshBed::bedScale()
     LayerMeshBed bedProvider;
     bedProvider.setResults(results, &frame);
     const qint64 footprintLoaded = footprintBytes();
-    clock.restart();
-    const std::shared_ptr<const MeshSnapshot> bare =
-        buildMeshSnapshot(*results, frame, &relief, MeshGroundGeometry::Locator);
-    const double bareMs = msSince(clock);
-    report.insert(QStringLiteral("bareSnapshotMs"), bareMs);
-    QVERIFY(bare && !bare->onGround && bare->ownDepth && bare->chunks.empty());
-    report.insert(QStringLiteral("skirtTriangles"), qint64(bare->skirt.size()));
-    // GlobeView::rebuildMeshLocator: the topology copied on the GUI thread, the locator (with
-    // the bed heights, S4a) built on the worker.
+    // S5a (2026-12-12): the topology read once (its edges indexed with it), the bare geometry
+    // and the locator (with the bed heights, S4a; on the worker) both built from it, as
+    // GlobeView::rebuildMesh does. Before S5a bareSnapshotMs held a topology read of its own.
     clock.restart();
     const MeshTopology topology = meshTopology(*results);
     const double topologyMs = msSince(clock);
     report.insert(QStringLiteral("topologyCopyMs"), topologyMs);
+    clock.restart();
+    const std::shared_ptr<const MeshSnapshot> bare =
+        buildMeshSnapshot(topology, frame, &relief, MeshGroundGeometry::Locator);
+    const double bareMs = msSince(clock);
+    report.insert(QStringLiteral("bareSnapshotMs"), bareMs);
+    QVERIFY(bare && !bare->onGround && bare->ownDepth && bare->chunks.empty());
+    report.insert(QStringLiteral("skirtTriangles"), qint64(bare->skirt.size()));
     clock.restart();
     const std::shared_ptr<const MeshLocatorSnapshot> locator =
         buildMeshLocator(topology, frame, &relief);

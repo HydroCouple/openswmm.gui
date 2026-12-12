@@ -341,7 +341,8 @@ buildMeshLocator(const MeshTopology &topology, const GeoFrame &frame, const Heig
     const std::vector<double> &bed = topology.bed;
     const int vertexCount = scene.size();
     if (vertexCount == 0 || fan.empty() || bed.size() != std::size_t(vertexCount) ||
-        triCell.size() != fan.size() || cellTri0.size() != std::size_t(topology.cellCount) + 1)
+        triCell.size() != fan.size() || cellTri0.size() != std::size_t(topology.cellCount) + 1 ||
+        topology.edgeIndex.size() != topology.edges.size()) // S5a: indexed with its edges
         return nullptr;
 
     auto out = std::make_shared<MeshLocatorSnapshot>();
@@ -408,17 +409,10 @@ buildMeshLocator(const MeshTopology &topology, const GeoFrame &frame, const Heig
                     diagonal)
                     diagonalMask[t] |= quint8(1u << k);
     }
-    // The edges by their vertex pair, at the wireframe's index (meshsnapshot.cpp's EdgeTable: the
-    // per-edge strokes and the selected edges read by it).
-    std::unordered_map<quint64, quint32> edgeIndex;
-    edgeIndex.reserve(topology.edges.size());
-    for (const std::array<int, 2> &edge : topology.edges)
-        if (edge[0] != edge[1])
-            edgeIndex.try_emplace(edgeKey(edge[0], edge[1]), quint32(edgeIndex.size()));
-    const auto edgeAt = [&](int a, int b) {
-        const auto it = edgeIndex.find(edgeKey(a, b));
-        return it == edgeIndex.end() ? kNoMeshEdge : it->second;
-    };
+    // The edges by their vertex pair, at the wireframe's index (S5a: the topology's one index;
+    // the per-edge strokes and the selected edges read by it).
+    const MeshEdgeIndex &edgeIndex = topology.edgeIndex;
+    const auto edgeAt = [&](int a, int b) { return edgeIndex.find(a, b); };
     // Slice D: the records are written leaf by leaf below, in leaf order, by leaf-local ids.
     // S4c: how many valid triangles have each edge (two at most): one alone, the mesh's rim.
     std::vector<quint8> edgeUses(edgeIndex.size(), 0);
