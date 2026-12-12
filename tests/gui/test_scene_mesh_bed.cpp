@@ -280,6 +280,8 @@ private slots:
     void aFarLeafDrawsItsGrid();
     void farMatchesNear_data();
     void farMatchesNear();
+    void aPlanViewShowsEveryCell_data();
+    void aPlanViewShowsEveryCell();
     void bedScale();
 };
 
@@ -870,6 +872,83 @@ void TestSceneMeshBed::farMatchesNear()
                                                   "(the largest by %2)")
                                        .arg(over)
                                        .arg(largest)));
+}
+
+void TestSceneMeshBed::aPlanViewShowsEveryCell_data()
+{
+    QTest::addColumn<bool>("bumpy");
+    QTest::newRow("gentle bed") << false;
+    QTest::newRow("bumps") << true;
+}
+
+void TestSceneMeshBed::aPlanViewShowsEveryCell()
+{
+    // S4: in a Plan (orthographic) view the depth range runs to the horizon, so one float32 step
+    // of the stored depth is centimeters there, more than the bed test's millimeter and 1e-5 of
+    // the distance close in, and the bed's depth lands under its own plane by up to about three
+    // steps (the bias and its take-back round too): the bed test takes the step, or the plane
+    // shows through the cells. Every cell filled in one green (alike in either channel order),
+    // no edges; Plan views close in (without the fix 1,322 to 175,679 such pixels a view). A
+    // hole: a pixel inside the triangles' own picture (draw 1, the per-triangle bed path: no bed
+    // test), its eight neighbors too, that the locator leaves showing the plane. Closer still
+    // (0.6 diagonals) the bumps show a seam pinhole of S4a's, a ray through the sliver between
+    // two leaves' copies of a seam, a separate defect.
+    QFETCH(bool, bumpy);
+    Scene scene;
+    setFarQuads(scene, bumpy);
+    OPEN_OR_END(scene);
+    auto green = std::make_shared<MeshColorsSnapshot>(*scene.colors);
+    std::fill(green->colors.begin(), green->colors.end(), 0xff28e628u);
+    green->edgeWidth = 0.0;
+    green->edgeColor = QColor();
+    scene.colors = green;
+    const auto isCell = [](QRgb c) { return qGreen(c) > std::max(qRed(c), qBlue(c)) + 40; };
+    const QString dir = QStringLiteral(SCENE_TEST_OUTPUT) + QStringLiteral("/plan-") +
+                        QString::fromLatin1(QTest::currentDataTag()).replace(QLatin1Char(' '), '_');
+    QDir().mkpath(dir);
+    int cells = 0;
+    int holes = 0;
+    QString first;
+    for (double distance : {1.0, 1.5}) {
+        scene.camera.setMode(Mode::Plan);
+        scene.camera.lookAt(scene.center, distance * scene.diagonal, 0.0, 0.0);
+        const GlobeRenderer::FrameInput input = scene.frameInput();
+        QImage triangles;
+        QImage located;
+        MeshPass::Stats stats;
+        QVERIFY(scene.draw(input, 1, &triangles, nullptr));
+        QVERIFY(scene.draw(input, 3, &located, &stats));
+        QVERIFY2(stats.bed && stats.locator, "the locator did not draw the bed");
+        int here = 0;
+        int shown = 0;
+        for (int y = 1; y + 1 < triangles.height(); ++y)
+            for (int x = 1; x + 1 < triangles.width(); ++x) {
+                bool inside = true;
+                for (int dy = -1; dy <= 1 && inside; ++dy)
+                    for (int dx = -1; dx <= 1 && inside; ++dx)
+                        inside = isCell(triangles.pixel(x + dx, y + dy));
+                if (!inside)
+                    continue;
+                ++shown;
+                if (isCell(located.pixel(x, y)))
+                    continue;
+                ++here;
+                if (first.isEmpty())
+                    first = QStringLiteral("(%1, %2) at %3 diagonals").arg(x).arg(y).arg(distance);
+            }
+        const QString name = QStringLiteral("/%1").arg(distance);
+        triangles.save(dir + name + QStringLiteral("-triangles.png"));
+        located.save(dir + name + QStringLiteral("-located.png"));
+        qInfo("%s, Plan at %.1f diagonals: %d px inside the cells, %d showing the plane",
+              QTest::currentDataTag(), distance, shown, here);
+        cells += shown;
+        holes += here;
+    }
+    QVERIFY2(cells > 100000, "the cells hardly show: the views test nothing");
+    QVERIFY2(holes == 0, qPrintable(QStringLiteral("%1 pixels inside the cells show the plane, "
+                                                   "the first %2")
+                                        .arg(holes)
+                                        .arg(first)));
 }
 
 void TestSceneMeshBed::bedScale()

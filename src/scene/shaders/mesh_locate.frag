@@ -36,7 +36,9 @@
 // leaves' triangles from the tables) with the terrain or the plane around and through it. In bed
 // mode (locate.grid.w) the point must lie on the found triangle's own bed plane (its corners'
 // displayed heights, leafTables' fourth section from the leaf's firstHeight, texel 11; a
-// millimeter and a 1e-5 share of the eye distance to spare): a terrain poking through a cell, or
+// millimeter, a 1e-5 share of the eye distance and four steps of the stored depth to spare: in a
+// Plan view the depth range runs to the horizon, so a step is centimeters there and the bed's own
+// depth, rounded, lands up to about three steps off its plane): a terrain poking through a cell, or
 // the plane under a raised cell's neighbor, is left alone, as the depth test leaves it where the
 // triangles stand by themselves. The derivatives then come from the triangle's own bed plane (the
 // neighbor pixels' rays meet it where this pixel's would move), not from the neighbors' depth: at
@@ -456,7 +458,15 @@ void main()
             uintBitsToFloat(texelFetch(leafTables, wide(firstHeight + (record.x >> 16u)), 0).r),
             uintBitsToFloat(texelFetch(leafTables, wide(firstHeight + (record.y & 0xffffu)), 0).r));
         float bedHeight = dot(bary, corners);
-        if (abs(local.z - bedHeight) > 0.001 + 1.0e-5 * length(eyeAt) + farTolerance)
+        // Four steps of the stored depth (D32F) here, back through the same projection into
+        // the leaf's frame: the depth buffer's own resolution along this pixel's ray.
+        float zSteps = groundDepth + 4.0 * exp2(floor(log2(groundDepth)) - 23.0);
+        zSteps = locate.decal.z > 0.5 ? zSteps : zSteps * 2.0 - 1.0;
+        zSteps = (zSteps - locate.decal.y) / (1.0 + locate.decal.x);
+        vec4 eyeSteps = locate.eyeFromClip * vec4(ndc, zSteps, 1.0);
+        float depthSteps =
+            abs(toLeaf(eyeSteps.xyz / eyeSteps.w, anchorBin.xyz, r0, r1, r2).z - local.z);
+        if (abs(local.z - bedHeight) > 0.001 + 1.0e-5 * length(eyeAt) + farTolerance + depthSteps)
             discard;
         // The derivatives from the bed plane itself (the header says why), this pixel's own
         // ray included, so a depth's last bits never tilt the normal.

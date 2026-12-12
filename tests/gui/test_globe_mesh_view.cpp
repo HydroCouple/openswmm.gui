@@ -862,11 +862,10 @@ QString allowedMeshReason(const QString &layerKind, const QString &rowId, const 
         return QStringLiteral(
             "P5.8c streak style (the peer's streak tests); Scene3D::streaks is whether, not which");
     if (style == QLatin1String("MeshBcStyle"))
-        return QStringLiteral("C6 pending: boundary conditions are drawn in 2D only today");
+        return QStringLiteral("nothing in the fixture");
     if (style == QLatin1String("CoupledNodeStyle") || style == QLatin1String("CoupledCellStyle") ||
         style == QLatin1String("GroundwaterMarkerStyle"))
-        return QStringLiteral(
-            "nothing in the fixture to draw (no coupling, no groundwater); C6 pending");
+        return QStringLiteral("nothing in the fixture to draw (no coupling, no groundwater)");
     return {};
 }
 
@@ -1048,7 +1047,7 @@ QString pendingFor(LayerTreeModel *m, const QModelIndex &row, bool in3D)
         return {};
     }
     if (qobject_cast<OpenSWMM::Render::MeshBcSublayer *>(sub))
-        return QStringLiteral("boundary conditions: not in P5");
+        return QStringLiteral("nothing in the fixture");
     if (page == QLatin1String("resultContourLinesTab"))
         return QStringLiteral("P5.6 contour lines");
     if (page == QLatin1String("resultLabelsTab"))
