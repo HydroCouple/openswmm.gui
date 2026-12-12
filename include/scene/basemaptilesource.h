@@ -117,6 +117,15 @@ public:
          */
         bool onTiles = true;
         bool onBed = true;
+        /*!
+         * \brief Owner 2026-12-12 (the layer tree's order counts in 3D): the layer lies above
+         *        the 2D mesh's source layer in the tree, so it is composed into a third image of
+         *        the tile alone, TileImage::overLevels, which the renderer paints over the mesh's
+         *        cells after they draw; never into the tiles' or the bed's image. The view sets it
+         *        only where the layer would otherwise lie under the mesh (on the bed with the mesh
+         *        bed the Ground, else on the tiles).
+         */
+        bool overMesh = false;
 
         bool operator==(const Layer &o) const
         {
@@ -124,7 +133,7 @@ public:
                    headers == o.headers && opacity == o.opacity && maxZoom == o.maxZoom &&
                    zoomIds == o.zoomIds && bool(render) == bool(o.render) &&
                    renderRevision == o.renderRevision && mask == o.mask && onTiles == o.onTiles &&
-                   onBed == o.onBed;
+                   onBed == o.onBed && overMesh == o.overMesh;
         }
     };
 

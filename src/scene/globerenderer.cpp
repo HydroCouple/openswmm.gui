@@ -143,12 +143,14 @@ std::vector<QImage> mipChain(const QImage &image)
 } // namespace
 
 std::shared_ptr<const TileImage> TileImage::fromImage(const QImage &image, const QImage &mask,
-                                                      const QImage &bed)
+                                                      const QImage &bed, const QImage &over)
 {
     auto out = std::make_shared<TileImage>();
     out->levels = mipChain(image);
     if (!bed.isNull())
         out->bedLevels = mipChain(bed); // I3b
+    if (!over.isNull())
+        out->overLevels = mipChain(over); // owner 2026-12-12: over the mesh
     if (!mask.isNull()) {
         out->mask = mask.convertToFormat(QImage::Format_Grayscale8);
         if (out->mask.size() != QSize(kTileImageSize, kTileImageSize))
@@ -192,6 +194,7 @@ void GlobeRenderer::release()
     m_decalSource = nullptr;
     m_groundDecalPipeline.reset();
     m_groundDecalBindings.reset();
+    m_overDecalBindings.reset();
     m_groundDecalDepth = nullptr;
     m_groundDecalDescriptor = nullptr;
     m_tileBindings.reset();
@@ -203,8 +206,10 @@ void GlobeRenderer::release()
     m_maskSampler.reset();
     m_masks.reset();
     m_bedImagery.reset();
+    m_overImagery.reset();
     m_skyUniforms.reset();
     m_frameUniforms.reset();
+    m_overFrameUniforms.reset();
     m_tileUniforms.reset();
     m_gridIndices.reset();
     m_gridVertices.reset();
@@ -235,6 +240,9 @@ bool GlobeRenderer::ensureResources(QRhiRenderPassDescriptor *descriptor)
                                             quint32(kMaxTiles) * m_tileStride));
         m_frameUniforms.reset(
             rhi->newBuffer(QRhiBuffer::Dynamic, QRhiBuffer::UniformBuffer, kFrameUniformBytes));
+        // Owner 2026-12-12: the same block with clip.z = 1, the ground decal's over mode.
+        m_overFrameUniforms.reset(
+            rhi->newBuffer(QRhiBuffer::Dynamic, QRhiBuffer::UniformBuffer, kFrameUniformBytes));
         m_skyUniforms.reset(
             rhi->newBuffer(QRhiBuffer::Dynamic, QRhiBuffer::UniformBuffer, 2 * m_skyStride));
         m_imagery.reset(rhi->newTextureArray(QRhiTexture::RGBA8, kTextureSlots,
@@ -256,9 +264,10 @@ bool GlobeRenderer::ensureResources(QRhiRenderPassDescriptor *descriptor)
                                             QRhiSampler::None, QRhiSampler::ClampToEdge,
                                             QRhiSampler::ClampToEdge));
         if (!m_gridVertices->create() || !m_gridIndices->create() || !m_tileUniforms->create() ||
-            !m_frameUniforms->create() || !m_skyUniforms->create() || !m_imagery->create() ||
-            !m_sampler->create() || !m_heights->create() || !m_heightSampler->create() ||
-            !m_masks->create() || !m_maskSampler->create())
+            !m_frameUniforms->create() || !m_overFrameUniforms->create() ||
+            !m_skyUniforms->create() || !m_imagery->create() || !m_sampler->create() ||
+            !m_heights->create() || !m_heightSampler->create() || !m_masks->create() ||
+            !m_maskSampler->create())
             return false;
 
         m_tileBindings.reset(rhi->newShaderResourceBindings());
@@ -347,32 +356,58 @@ bool GlobeRenderer::ensureResources(QRhiRenderPassDescriptor *descriptor)
     return m_tilePipeline->create() && m_skyPipeline->create() && m_hazePipeline->create();
 }
 
-bool GlobeRenderer::ensureBedImagery(QRhi *rhi, QRhiResourceUpdateBatch *updates)
+namespace
 {
-    m_bedImagery.reset(rhi->newTextureArray(QRhiTexture::RGBA8, kTextureSlots,
-                                            QSize(kTileImageSize, kTileImageSize), 1,
-                                            QRhiTexture::MipMapped));
-    if (!m_bedImagery->create()) {
-        m_bedImagery.reset();
+
+/*! \brief A transparent tile's mip chain: slot 0 of every imagery array, and the image over the
+ *         mesh of a tile that has none (owner 2026-12-12). */
+const TileImage &transparentTile()
+{
+    static const std::shared_ptr<const TileImage> clear = [] {
+        QImage image(kTileImageSize, kTileImageSize, QImage::Format_RGBA8888_Premultiplied);
+        image.fill(Qt::transparent);
+        return TileImage::fromImage(image);
+    }();
+    return *clear;
+}
+
+/*! \brief Uploads a mip chain into \p slot of \p array, counting its bytes into \p bytes. */
+void uploadChain(QRhiResourceUpdateBatch *updates, QRhiTexture *array, int slot,
+                 const std::vector<QImage> &levels, qint64 *bytes)
+{
+    QVarLengthArray<QRhiTextureUploadEntry, 16> entries;
+    for (int level = 0; level < int(levels.size()); ++level)
+        entries.append(QRhiTextureUploadEntry(
+            slot, level, QRhiTextureSubresourceUploadDescription(levels[size_t(level)])));
+    QRhiTextureUploadDescription description;
+    description.setEntries(entries.cbegin(), entries.cend());
+    updates->uploadTexture(array, description);
+    if (bytes)
+        for (const QImage &level : levels)
+            *bytes += level.sizeInBytes();
+}
+
+} // namespace
+
+bool GlobeRenderer::ensureSideImagery(std::unique_ptr<QRhiTexture> &array, QRhi *rhi,
+                                      QRhiResourceUpdateBatch *updates)
+{
+    array.reset(rhi->newTextureArray(QRhiTexture::RGBA8, kTextureSlots,
+                                     QSize(kTileImageSize, kTileImageSize), 1,
+                                     QRhiTexture::MipMapped));
+    if (!array->create()) {
+        array.reset();
         return false;
     }
     // Slot 0: transparent, as the tiles' (the decal paints the ground's color alone there).
-    QImage clear(kTileImageSize, kTileImageSize, QImage::Format_RGBA8888_Premultiplied);
-    clear.fill(Qt::transparent);
-    const auto empty = TileImage::fromImage(clear);
-    QVarLengthArray<QRhiTextureUploadEntry, 16> entries;
-    for (int level = 0; level < int(empty->levels.size()); ++level)
-        entries.append(QRhiTextureUploadEntry(
-            0, level, QRhiTextureSubresourceUploadDescription(empty->levels[size_t(level)])));
-    QRhiTextureUploadDescription description;
-    description.setEntries(entries.cbegin(), entries.cend());
-    updates->uploadTexture(m_bedImagery.get(), description);
-    // Every tile uploads again, its bed image with it; the decal's bindings are remade over
+    uploadChain(updates, array.get(), 0, transparentTile().levels, nullptr);
+    // Every tile uploads again, its side image with it; the decal's bindings are remade over
     // the new array.
     m_slots.assign(1, Slot{});
     m_slotOfTile.clear();
     m_groundDecalPipeline.reset();
     m_groundDecalBindings.reset();
+    m_overDecalBindings.reset();
     m_groundDecalDepth = nullptr;
     return true;
 }
@@ -470,8 +505,20 @@ void GlobeRenderer::writeTileUniforms(QRhiResourceUpdateBatch *updates, int inde
     putMatrix(u + 52, rigidInverse(view * model).toFloat());
     const double sag = shape.edgeMeters * shape.edgeMeters / (4.0 * GeoFrame::kSemiMajor);
     const double low = input.baseHeight + kGroundDecalTolerance;
-    const double high = std::max(input.meshBedTop, input.baseHeight) + kGroundDecalMargin;
-    putVec4(u + 68, low, low - sag, high + sag, sag / std::max(shape.edgeMeters, 1.0) + 1.0e-3);
+    // Owner 2026-12-12 (imagery over the mesh): the prism takes in the plane and, on a terrain,
+    // the height tile's relief (globe_tile.vert's heights at weight 1; lesser weights lie between
+    // them and the base), so the imagery over the mesh reaches the ground wherever the tile is.
+    double prismLow = input.baseHeight - kGroundDecalMargin;
+    double prismHigh = std::max(input.meshBedTop, input.baseHeight) + kGroundDecalMargin;
+    if (heights && heights->anyValid) {
+        const double e = std::max(input.exaggeration, 0.0);
+        const double a = input.baseHeight + (double(heights->minHeight) - input.baseHeight) * e;
+        const double b = input.baseHeight + (double(heights->maxHeight) - input.baseHeight) * e;
+        prismLow = std::min(prismLow, std::min(a, b) - kGroundDecalMargin);
+        prismHigh = std::max(prismHigh, std::max(a, b) + kGroundDecalMargin);
+    }
+    putVec4(u + 68, low, prismLow - sag, prismHigh + sag,
+            sag / std::max(shape.edgeMeters, 1.0) + 1.0e-3);
     updates->updateDynamicBuffer(m_tileUniforms.get(), quint32(index) * m_tileStride,
                                  kTileUniformBytes, u);
 }
@@ -557,13 +604,18 @@ void GlobeRenderer::writeFrameUniforms(QRhiResourceUpdateBatch *updates, const F
         putVec4(u + 52, right.dot(up), view.up.dot(up), -view.forward.dot(up), 0.0);
     }
     updates->updateDynamicBuffer(m_frameUniforms.get(), 0, kFrameUniformBytes, u);
+    // Owner 2026-12-12: the same block in the ground decal's over mode (clip.z = 1): the imagery
+    // over the mesh, painted after the cells by globe_tile_decal.frag.
+    u[46] = 1.0f;
+    updates->updateDynamicBuffer(m_overFrameUniforms.get(), 0, kFrameUniformBytes, u);
 }
 
 bool GlobeRenderer::ensureGroundDecal(QRhiTexture *depth)
 {
     QRhi *rhi = m_rhi;
     if (m_groundDecalPipeline && depth == m_groundDecalDepth &&
-        m_decalDescriptor.get() == m_groundDecalDescriptor)
+        m_decalDescriptor.get() == m_groundDecalDescriptor &&
+        (!m_overImagery || m_overDecalBindings))
         return true;
     m_groundDecalPipeline.reset();
     const auto stages =
@@ -573,13 +625,32 @@ bool GlobeRenderer::ensureGroundDecal(QRhiTexture *depth)
         {QRhiShaderResourceBinding::uniformBufferWithDynamicOffset(0, stages, m_tileUniforms.get(),
                                                                    kTileUniformBytes),
          QRhiShaderResourceBinding::uniformBuffer(1, stages, m_frameUniforms.get()),
-         // I3b: the bed images, not the tiles' (ensureBedImagery made the array first).
-         QRhiShaderResourceBinding::sampledTexture(2, QRhiShaderResourceBinding::FragmentStage,
-                                                   m_bedImagery.get(), m_sampler.get()),
+         // I3b: the bed images, not the tiles' (ensureSideImagery made the array first); owner
+         // 2026-12-12: the tiles' while there is no bed array (the pipeline serves the over mode
+         // on a terrain too, where the ground decal itself never draws).
+         QRhiShaderResourceBinding::sampledTexture(
+             2, QRhiShaderResourceBinding::FragmentStage,
+             m_bedImagery ? m_bedImagery.get() : m_imagery.get(), m_sampler.get()),
          QRhiShaderResourceBinding::sampledTexture(9, QRhiShaderResourceBinding::FragmentStage,
                                                    depth, m_depthSampler.get())});
     if (!m_groundDecalBindings->create())
         return false;
+    // Owner 2026-12-12: the over mode's bindings: the frame block with clip.z = 1 and the images
+    // over the mesh; the same layout, so the pipeline serves both.
+    m_overDecalBindings.reset();
+    if (m_overImagery) {
+        m_overDecalBindings.reset(rhi->newShaderResourceBindings());
+        m_overDecalBindings->setBindings(
+            {QRhiShaderResourceBinding::uniformBufferWithDynamicOffset(
+                 0, stages, m_tileUniforms.get(), kTileUniformBytes),
+             QRhiShaderResourceBinding::uniformBuffer(1, stages, m_overFrameUniforms.get()),
+             QRhiShaderResourceBinding::sampledTexture(2, QRhiShaderResourceBinding::FragmentStage,
+                                                       m_overImagery.get(), m_sampler.get()),
+             QRhiShaderResourceBinding::sampledTexture(9, QRhiShaderResourceBinding::FragmentStage,
+                                                       depth, m_depthSampler.get())});
+        if (!m_overDecalBindings->create())
+            return false;
+    }
     const QShader vert = loadShader("globe_tile_decal.vert");
     const QShader frag = loadShader("globe_tile_decal.frag");
     if (!vert.isValid() || !frag.isValid())
@@ -827,8 +898,13 @@ bool GlobeRenderer::render(QRhi *rhi, QRhiCommandBuffer *commands, QRhiRenderTar
         m_heightSlots.resize(1);
         m_heightSlotOfTile.clear();
     }
-    // I3b: the ground decal reads the bed images' array; made when it is first wanted.
-    if (input.meshBedGround && input.globe && !m_bedImagery && !ensureBedImagery(rhi, updates))
+    // I3b: the ground decal reads the bed images' array; made when it is first wanted. Owner
+    // 2026-12-12: the images over the mesh likewise, when a layer first lies above it.
+    if (input.meshBedGround && input.globe && !m_bedImagery &&
+        !ensureSideImagery(m_bedImagery, rhi, updates))
+        return false;
+    if (input.imageryOverMesh && input.globe && !m_overImagery &&
+        !ensureSideImagery(m_overImagery, rhi, updates))
         return false;
 
     // A new imagery revision (owner 2026-12-09, "the ground blinks each step": a drape's next
@@ -882,19 +958,16 @@ bool GlobeRenderer::render(QRhi *rhi, QRhiCommandBuffer *commands, QRhiRenderTar
             m_stats.uploadBytes += image->mask.sizeInBytes();
         }
         // I3b: the slot's bed image, the tiles' where the tile has none of its own.
-        if (m_bedImagery) {
-            const std::vector<QImage> &bed =
-                image->bedLevels.empty() ? image->levels : image->bedLevels;
-            QVarLengthArray<QRhiTextureUploadEntry, 16> bedEntries;
-            for (int level = 0; level < int(bed.size()); ++level)
-                bedEntries.append(QRhiTextureUploadEntry(
-                    slot, level, QRhiTextureSubresourceUploadDescription(bed[size_t(level)])));
-            QRhiTextureUploadDescription bedDescription;
-            bedDescription.setEntries(bedEntries.cbegin(), bedEntries.cend());
-            updates->uploadTexture(m_bedImagery.get(), bedDescription);
-            for (const QImage &level : bed)
-                m_stats.uploadBytes += level.sizeInBytes();
-        }
+        if (m_bedImagery)
+            uploadChain(updates, m_bedImagery.get(), slot,
+                        image->bedLevels.empty() ? image->levels : image->bedLevels,
+                        &m_stats.uploadBytes);
+        // Owner 2026-12-12: the slot's image over the mesh, transparent where the tile has none
+        // (a stale slot then shows nothing over the mesh while its new image is composed).
+        if (m_overImagery)
+            uploadChain(updates, m_overImagery.get(), slot,
+                        image->overLevels.empty() ? transparentTile().levels : image->overLevels,
+                        &m_stats.uploadBytes);
         return slot;
     };
 
@@ -1076,9 +1149,12 @@ bool GlobeRenderer::render(QRhi *rhi, QRhiCommandBuffer *commands, QRhiRenderTar
     // color and imagery are such a pass of the renderer's own (globe_tile_decal.frag), on the
     // globe, with or without a basemap: the skirt under the mesh is ground, as the terrain is.
     const bool groundDecalWanted = input.meshBedGround && input.globe;
+    // Owner 2026-12-12 (the layer tree's order counts): the imagery above the mesh in the tree is
+    // painted onto the ground after the mesh's cells, by the same pipeline in its over mode.
+    const bool overWanted = input.imageryOverMesh && input.globe && m_overImagery != nullptr;
     QRhiTexture *terrainDepth = nullptr;
     if (target->resourceType() == QRhiResource::TextureRenderTarget && target->sampleCount() <= 1 &&
-        (groundDecalWanted ||
+        (groundDecalWanted || overWanted ||
          std::any_of(m_passes.cbegin(), m_passes.cend(),
                      [](const std::unique_ptr<ScenePass> &pass) { return pass->wantsDecal(); }))) {
         const QRhiTextureRenderTargetDescription &description =
@@ -1094,7 +1170,8 @@ bool GlobeRenderer::render(QRhi *rhi, QRhiCommandBuffer *commands, QRhiRenderTar
     frame.terrainDepth = terrainDepth;
     frame.decalDescriptor = terrainDepth ? m_decalDescriptor.get() : nullptr;
     frame.groundDecal = groundDecalWanted && terrainDepth;
-    if (frame.groundDecal && !ensureGroundDecal(terrainDepth))
+    const bool overDecal = overWanted && terrainDepth;
+    if ((frame.groundDecal || overDecal) && !ensureGroundDecal(terrainDepth))
         return false;
     std::vector<ScenePass *> recording;
     for (const auto &pass : m_passes)
@@ -1140,7 +1217,7 @@ bool GlobeRenderer::render(QRhi *rhi, QRhiCommandBuffer *commands, QRhiRenderTar
     // paint the ground under each pixel; everything else then draws over them as before (the
     // pipelines built against the frame's descriptor fit: the same formats).
     const bool decal =
-        terrainDepth && (frame.groundDecal ||
+        terrainDepth && (frame.groundDecal || overDecal ||
                          std::any_of(recording.cbegin(), recording.cend(),
                                      [](const ScenePass *pass) { return pass->drawsDecal(); }));
     if (decal) {
@@ -1176,9 +1253,32 @@ bool GlobeRenderer::render(QRhi *rhi, QRhiCommandBuffer *commands, QRhiRenderTar
                 if (pass->drawsUnderDecal())
                     pass->record(commands, frame);
         }
+        // Owner 2026-12-12: the imagery over the mesh, once, right after the mesh's paint (its
+        // decal; or, when its cells drew as part of the ground above, before the first decal pass
+        // after it), so it covers the cells and nothing drawn later.
+        bool overDrawn = !overDecal;
+        const auto drawOver = [&] {
+            if (overDrawn)
+                return;
+            overDrawn = true;
+            commands->setGraphicsPipeline(m_groundDecalPipeline.get());
+            commands->setViewport(viewport);
+            for (int i = 0; i < int(draws.size()); ++i) {
+                const QRhiCommandBuffer::DynamicOffset offset(0, quint32(i) * m_tileStride);
+                commands->setShaderResources(m_overDecalBindings.get(), 1, &offset);
+                commands->draw(36);
+            }
+            m_stats.overDecal = true;
+        };
         for (ScenePass *pass : recording)
-            if (pass->drawsDecal())
+            if (pass->drawsDecal()) {
+                if (m_overAnchor && pass != m_overAnchor)
+                    drawOver();
                 pass->recordDecal(commands, frame);
+                if (pass == m_overAnchor)
+                    drawOver();
+            }
+        drawOver();
         m_stats.decal = true;
     }
 

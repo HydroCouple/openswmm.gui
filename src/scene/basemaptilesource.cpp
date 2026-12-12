@@ -339,12 +339,22 @@ void BasemapTileSource::compose(const TileId &tile, quint64 revision, QList<Laye
     // I3b: the mesh bed's own image, when some layer lies on one surface alone; else the one
     // image serves both (TileImage::bedLevels empty).
     const bool split = std::any_of(layers.cbegin(), layers.cend(), [](const Layer &layer) {
-        return !layer.mask && layer.onTiles != layer.onBed;
+        return !layer.mask && !layer.overMesh && layer.onTiles != layer.onBed;
     });
     QImage bed;
     if (split) {
         bed = QImage(kTileSize, kTileSize, QImage::Format_RGBA8888_Premultiplied);
         bed.fill(Qt::transparent);
+    }
+    // Owner 2026-12-12: the layers above the mesh in the tree make a third image, the renderer's
+    // to paint over the mesh's cells (TileImage::overLevels); none while no layer is.
+    const bool anyOver = std::any_of(layers.cbegin(), layers.cend(), [](const Layer &layer) {
+        return !layer.mask && layer.overMesh;
+    });
+    QImage over;
+    if (anyOver) {
+        over = QImage(kTileSize, kTileSize, QImage::Format_RGBA8888_Premultiplied);
+        over.fill(Qt::transparent);
     }
     {
         QPainter painter(&out);
@@ -353,6 +363,11 @@ void BasemapTileSource::compose(const TileId &tile, quint64 revision, QList<Laye
         if (split) {
             bedPainter.begin(&bed);
             bedPainter.setRenderHint(QPainter::SmoothPixmapTransform);
+        }
+        QPainter overPainter;
+        if (anyOver) {
+            overPainter.begin(&over);
+            overPainter.setRenderHint(QPainter::SmoothPixmapTransform);
         }
         const QRectF whole(0, 0, kTileSize, kTileSize);
         // R23: the bundled world only when it is on; a change drops this job's revision. The
@@ -396,6 +411,11 @@ void BasemapTileSource::compose(const TileId &tile, quint64 revision, QList<Laye
                 maskPainter.drawImage(whole, image, part);
                 continue;
             }
+            if (layer.overMesh) {
+                overPainter.setOpacity(std::clamp(layer.opacity, 0.0, 1.0));
+                overPainter.drawImage(whole, image, part);
+                continue;
+            }
             if (layer.onTiles) {
                 painter.setOpacity(std::clamp(layer.opacity, 0.0, 1.0));
                 painter.drawImage(whole, image, part);
@@ -406,7 +426,7 @@ void BasemapTileSource::compose(const TileId &tile, quint64 revision, QList<Laye
             }
         }
     }
-    store(tile, revision, TileImage::fromImage(out, mask, bed));
+    store(tile, revision, TileImage::fromImage(out, mask, bed, over));
 }
 
 void BasemapTileSource::store(const TileId &tile, quint64 revision,
@@ -421,7 +441,8 @@ void BasemapTileSource::store(const TileId &tile, quint64 revision,
         Entry &entry = m_cache[tile];
         if (entry.image)
             m_cacheBytes -= entry.bytes;
-        entry.bytes = kImageBytes * (image->bedLevels.empty() ? 1 : 2); // I3b: two chains
+        entry.bytes = kImageBytes * (1 + (image->bedLevels.empty() ? 0 : 1) +
+                                     (image->overLevels.empty() ? 0 : 1)); // a chain each
         entry.image = std::move(image);
         entry.lastUse = ++m_useClock;
         m_cacheBytes += entry.bytes;

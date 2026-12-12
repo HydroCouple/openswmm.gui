@@ -49,7 +49,9 @@ layout(std140, binding = 1) uniform Frame
                       // perspective)
     mat4 eyeFromClip; // eye space from the clip, for the ground under a pixel
     vec4 clip;        // 1 when clip depth runs 0 to 1, 1 when the fragment rows run against the
-                      // clip's y, -, -
+                      // clip's y, 1 in the over mode (owner 2026-12-12: the imagery above the
+                      // mesh in the layer tree, the image alone, painted over the cells and the
+                      // whole ground after the mesh draws), -
     vec4 sunEye;      // the sun in eye space (xyz)
     vec4 zenithEye;   // the zenith at the view's target in eye space (a level face's normal)
 }
@@ -162,15 +164,23 @@ void main()
     vec3 slopeX = dFdx(eyeAt);
     vec3 slopeY = dFdy(eyeAt);
     const float eps = 1.0e-5;
-    bool inside = groundDepth > 0.0 && !front && dot(q, q) < 1.0 && h > tile.slab.x && u >= -eps &&
-                  u <= 1.0 + eps && v >= -eps && v <= 1.0 + eps;
+    // The over mode paints the whole ground, the plane and the terrain included, not the mesh's
+    // slab alone.
+    bool over = frame.clip.z > 0.5;
+    bool inside = groundDepth > 0.0 && !front && dot(q, q) < 1.0 && (over || h > tile.slab.x) &&
+                  u >= -eps && u <= 1.0 + eps && v >= -eps && v <= 1.0 + eps;
     if (!inside)
         discard;
 
-    // globe_tile.frag's color for a tile without heights.
+    // globe_tile.frag's color for a tile without heights; in the over mode the image alone, at
+    // its own (premultiplied) alpha, over the cells already drawn.
     vec3 color;
     float shade = 0.0;
-    if (frame.viewport.w > 0.5 || frame.ground.a < 0.5) {
+    float alpha = 1.0;
+    if (over) {
+        color = image.rgb;
+        alpha = image.a;
+    } else if (frame.viewport.w > 0.5 || frame.ground.a < 0.5) {
         color = frame.ground.rgb;
     } else {
         vec3 vn = normalize(mat3(tile.modelView) * n);
@@ -179,7 +189,8 @@ void main()
                         : mix(OCEAN_1, OCEAN_2, clamp((d - 0.6) / 0.4, 0.0, 1.0));
         shade = 0.62 * clamp((d - 0.45) / 0.55, 0.0, 1.0);
     }
-    color = color * (1.0 - image.a) + image.rgb;
+    if (!over)
+        color = color * (1.0 - image.a) + image.rgb;
     // The sun on the ground's own slope, normalized so level ground keeps the imagery's color
     // (the tiles' hillshade rule; mesh_cells.frag's for the cells); 1 with the hillshade off.
     bool hillshade = mod(frame.relief.z, 2.0) >= 1.0;
@@ -192,13 +203,13 @@ void main()
         ((1.0 - share) + share * max(dot(normal, frame.sunEye.xyz), 0.0)) /
         max((1.0 - share) + share * max(dot(frame.zenithEye.xyz, frame.sunEye.xyz), 0.0), 1e-3);
     float brightness = hillshade ? frame.exposure.x : 1.0;
-    color = min(color * lit * brightness, vec3(1.0));
+    color = min(color * lit * brightness, vec3(alpha));
     color = mix(color, vec3(0.0), shade);
     if (frame.shading.y > 0.0) {
         float fog = frame.shading.y * smoothstep(frame.shading.z, frame.shading.w, length(eyeAt));
-        color = mix(color, HAZE, fog);
+        color = mix(color, HAZE * alpha, fog);
     }
-    // Owner 2026-12-12: the ground is solid (globe_tile.frag); the display's opacity now sets
-    // how much it hides what lies under it (NetworkPass), not a fade over the sky.
-    fragColor = vec4(color, 1.0);
+    // Owner 2026-12-12: the ground is solid (globe_tile.frag); the over mode's image keeps its
+    // own alpha (premultiplied).
+    fragColor = vec4(color, alpha);
 }

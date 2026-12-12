@@ -1201,6 +1201,8 @@ private slots:
     // Owner 2026-12-11 (I3): the mesh layer's flat fill yields to imagery on the mesh bed
     void theFlatFillYieldsToImageryOnTheBed();
     void imageryLayersLandOnTheirSurfaces();
+    // Owner 2026-12-12: imagery above the mesh in the layer tree paints over the mesh
+    void imageryAboveTheMeshLayerGoesOverIt();
     void selectedVerticesAndEdgesReachThe3DView();
     // Phase D (owner 2026-12-09, "Paint into drape"; 2026-12-10: drawn over the cells)
     void aSmoothFillDrawsOverTheCellsOnTheGround();
@@ -2377,6 +2379,9 @@ void TestGlobeMeshView::theFlatFillYieldsToImageryOnTheBed()
     QTRY_VERIFY2(filled(), "the world off, the flat fill did not come back");
     auto *tiles = new XYZTileLayer(QStringLiteral("http://127.0.0.1:9/bed/{z}/{x}/{y}.png"));
     h.canvas->addLayer(tiles, false);
+    // Owner 2026-12-12: the tree's order counts; this layer lies UNDER the mesh layer, at the
+    // bottom (above the mesh it would paint over it: imageryAboveTheMeshLayerGoesOverIt).
+    h.canvas->moveLayer(h.canvas->layers().indexOf(tiles), 0, false);
     QTRY_VERIFY2(bare(), "with an imagery layer on the bed the flat fill still paints");
     display->setHeightSource(HeightSource::ReferencePlane);
     QTRY_VERIFY2(filled(), "with the plane the Ground the flat fill did not come back");
@@ -2413,6 +2418,9 @@ void TestGlobeMeshView::imageryLayersLandOnTheirSurfaces()
     const QString url = QStringLiteral("http://127.0.0.1:9/surfaces/{z}/{x}/{y}.png");
     auto *tiles = new XYZTileLayer(url);
     h.canvas->addLayer(tiles, false);
+    // Owner 2026-12-12: the tree's order counts; this layer lies UNDER the mesh layer, at the
+    // bottom.
+    h.canvas->moveLayer(h.canvas->layers().indexOf(tiles), 0, false);
     enum Surfaces { Absent = -1, Tiles = 1, Bed = 2, Both = 3 };
     const auto surfaces = [&]() -> int {
         for (const BasemapTileSource::Layer &layer : h.globe->imagery()->layers())
@@ -2475,6 +2483,74 @@ void TestGlobeMeshView::imageryLayersLandOnTheirSurfaces()
     QTRY_COMPARE(surfaces(), int(Absent));
     tiles->setSceneSurface(SceneSurface{Kind::FlatPlane});
     QTRY_COMPARE(surfaces(), int(Tiles));
+}
+
+void TestGlobeMeshView::imageryAboveTheMeshLayerGoesOverIt()
+{
+    // Owner 2026-12-12 ("when I have a dem raster above the mesh in the treeview, the mesh is
+    // rendered first anyway"): the layer tree's order between the mesh source layer and an
+    // imagery layer reaches the imagery snapshot (BasemapTileSource::Layer::overMesh) and the
+    // scene item (imageryOverMesh): a layer above the mesh is composed into the tiles' image over
+    // the mesh, which the renderer paints after the mesh; moved below, it joins the tiles' image
+    // under it as before. A layer that lies on no surface under the mesh (the flat plane while
+    // the Ground is the mesh bed) is never over it. Over the mesh, a layer no longer lies ON the
+    // bed, so the mesh layer's flat fill comes back under it, as 2D shows the fill through a
+    // translucent layer (theFlatFillYieldsToImageryOnTheBed is the under case).
+    Harness h;
+    QVERIFY(h.open());
+    QVERIFY(h.addMeshLayer());
+    auto *fill = h.meshLayer->meshFillSublayer()->fillStyle();
+    fill->setUseElevationRamp(false);
+    fill->setFillColor(QColor(190, 180, 150));
+    h.window->terrainDisplay()->setWorldBasemap(false);
+    QVERIFY2(h.waitForMesh(), "the view built no mesh for the mesh layer");
+    const QString url = QStringLiteral("http://127.0.0.1:9/over/{z}/{x}/{y}.png");
+    auto *tiles = new XYZTileLayer(url);
+    h.canvas->addLayer(tiles, false); // lands at the bottom of its category (rasters)
+    const auto overMesh = [&]() -> int {
+        for (const BasemapTileSource::Layer &layer : h.globe->imagery()->layers())
+            if (layer.urlTemplate == url)
+                return layer.overMesh ? 1 : 0;
+        return -1;
+    };
+    const auto filled = [&] {
+        const std::vector<bool> shown = h.drawnCells();
+        return !shown.empty() && std::all_of(shown.begin(), shown.end(), [](bool s) { return s; });
+    };
+    const auto bare = [&] {
+        const std::vector<bool> shown = h.drawnCells();
+        return !shown.empty() && std::none_of(shown.begin(), shown.end(), [](bool s) { return s; });
+    };
+    const auto move = [&](bool below) {
+        const QList<OpenSWMMVisLayer *> &all = h.canvas->layers();
+        h.canvas->moveLayer(all.indexOf(tiles), below ? all.indexOf(h.meshLayer) : all.size() - 1,
+                            false);
+    };
+    QTRY_COMPARE(overMesh(), 0); // added, it lies under the mesh layer
+    move(false);                 // dragged to the top of the tree: above the mesh layer
+    QTRY_COMPARE(overMesh(), 1);
+    QTRY_VERIFY(h.globe->sceneItem()->imageryOverMesh());
+    move(true);
+    QTRY_COMPARE(overMesh(), 0);
+    QTRY_VERIFY(!h.globe->sceneItem()->imageryOverMesh());
+    move(false);
+    QTRY_COMPARE(overMesh(), 1);
+    QTRY_VERIFY(h.globe->sceneItem()->imageryOverMesh());
+
+    // The Ground the mesh bed: on the flat plane alone the layer lies under the bed, never over
+    // the mesh; following the Ground it is over it, and the flat fill paints under it; moved
+    // below the mesh it lies on the bed, and the flat fill yields to it (I3).
+    groundOnTheBed(h);
+    QVERIFY2(h.waitForMesh(), "the view built no mesh on the bed");
+    tiles->setSceneSurface(SceneSurface{SceneSurface::Kind::FlatPlane});
+    QTRY_COMPARE(overMesh(), 0);
+    QTRY_VERIFY2(filled(), "on the plane under the bed, the flat fill does not paint");
+    tiles->setSceneSurface(SceneSurface{});
+    QTRY_COMPARE(overMesh(), 1);
+    QTRY_VERIFY2(filled(), "over the mesh, the flat fill yielded to the layer");
+    move(true);
+    QTRY_COMPARE(overMesh(), 0);
+    QTRY_VERIFY2(bare(), "under the mesh on the bed, the flat fill still paints");
 }
 
 void TestGlobeMeshView::aMeshLayerAloneIsDrawn()

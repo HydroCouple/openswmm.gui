@@ -1152,6 +1152,8 @@ private slots:
     void aColorlessCellIsGroundToo();
     void theBedWearsTheBedsImagery();
     void imageryOnTheBedReplacesTheFlatFill();
+    // Owner 2026-12-12 (the layer tree's order counts): imagery above the mesh paints over it
+    void imageryAboveTheMeshPaintsOverIt();
 };
 
 void TestSceneMesh::snapshotPlacesEveryVertex()
@@ -7281,6 +7283,229 @@ void TestSceneMesh::theBedWearsTheBedsImagery()
                 colorDistance(plain.pixelColor(x, y), draped.pixelColor(x, y)) > 2)
                 ++changed;
     QCOMPARE(changed, 0);
+}
+
+/*!
+ * \brief Owner 2026-12-12 (the layer tree's order counts): SplitImagery's tiles with, when
+ *        \p over, an opaque green image over the mesh (TileImage::overLevels, the renderer's to
+ *        paint after the cells).
+ */
+class OverImagery : public TileImageProvider
+{
+public:
+    OverImagery(double splitLon, bool over) : m_tiles(splitLon), m_over(over) {}
+    std::shared_ptr<const TileImage> tileImage(const TileId &tile, bool request) override
+    {
+        auto it = m_images.find(tile);
+        if (it != m_images.end())
+            return it.value();
+        auto made = std::make_shared<TileImage>(*m_tiles.tileImage(tile, request));
+        if (m_over) {
+            QImage green(256, 256, QImage::Format_RGBA8888_Premultiplied);
+            green.fill(QColor(0, 255, 0));
+            made->overLevels = TileImage::fromImage(green)->levels;
+        }
+        m_images.insert(tile, made);
+        return made;
+    }
+    int maxDataZoom() const override { return 18; }
+    quint64 revision() const override { return 1; }
+
+private:
+    SplitImagery m_tiles;
+    bool m_over;
+    QHash<TileId, std::shared_ptr<const TileImage>> m_images;
+};
+
+void TestSceneMesh::imageryAboveTheMeshPaintsOverIt()
+{
+    // Owner 2026-12-12 ("when I have a DEM raster above the mesh in the tree view, the mesh is
+    // rendered first anyway"): the imagery layers above the mesh in the layer tree make a third
+    // image of each tile (TileImage::overLevels), which the renderer paints onto the ground right
+    // after the mesh pass (the ground decal pipeline in its over mode), so they cover the cells
+    // and the ground around them at their own alpha. theBedWearsTheBedsImagery's quad at its
+    // bed, 60 m, over a plateau at 30 m (a terrain Ground): without the flag the center shows the
+    // cell over the tiles; with it and an opaque green over image, green at the center and on
+    // the plateau beside the quad; with the flag but no over image nothing changes. Then a mesh
+    // draped on the terrain (painted as a decal itself): the green covers its cells too.
+    Device device = openDevice();
+    if (!device.rhi)
+        QSKIP("No QRhi device with texture arrays");
+    SpatialReferenceSystem srs(QStringLiteral("EPSG"), 32632);
+    GeoFrame frame(&srs);
+    constexpr double kBed = 60.0;
+    constexpr double kSide = 40.0;
+    constexpr float kPlateau = 30.0f;
+    const QColor green(0, 255, 0);
+    Vec3d center;
+    const std::shared_ptr<MeshSnapshot> bed = oneQuadBed(frame, kBed, kSide, &center);
+    QVERIFY(bed);
+    auto colors = std::make_shared<MeshColorsSnapshot>();
+    colors->colors = {0x80000000u}; // black, alpha 128
+    colors->cellCount = 1;
+    colors->revision = 1;
+    const GeoPoint at = GeoFrame::geodeticFromEcef(center);
+    const double metersPerDegree = kDegree * GeoFrame::kSemiMajor * std::cos(at.lat * kDegree);
+    const double splitLon = at.lon + 50.0 / metersPerDegree;
+    PlateauHeights plateau(kPlateau);
+
+    SceneCameraModel camera;
+    camera.setFrame(&frame);
+    camera.setViewportSize({400, 300});
+    camera.setMode(SceneCameraModel::Mode::Perspective);
+    camera.lookAt(center, 80.0, 90.0, 60.0);
+    double eyeX = 0.0;
+    double eyeY = 0.0;
+    double eyeHeight = 0.0;
+    QVERIFY(frame.worldToCanvas(camera.view().eye, eyeX, eyeY, eyeHeight));
+    if (eyeX > kX0 + 0.5 * kSide) // the heading names where the camera looks: stand to the west
+        camera.lookAt(center, 80.0, 270.0, 60.0);
+    QVERIFY(frame.worldToCanvas(camera.view().eye, eyeX, eyeY, eyeHeight));
+    QVERIFY2(eyeX < kX0, qPrintable(QStringLiteral("eye at x %1").arg(eyeX - kX0)));
+    GlobeRenderer::FrameInput input = inputFor(camera);
+    input.worldBasemap = false;
+    input.surfaceColor = Qt::white;
+    input.meshBedTop = kBed; // the view's: the bed stands above the terrain
+    // The view's base height under a terrain Ground is the terrain's lowest point: the plateau
+    // lies AT the base, so the ground decal's slab test (above the base alone) would leave it
+    // out; the over mode paints the whole ground.
+    input.baseHeight = double(kPlateau);
+    const QPoint pixel = pixelOf(camera, center);
+    QVERIFY(QRect(0, 0, 400, 300).contains(pixel));
+    // The plateau beside the quad, 15 m north of its north edge, off the quad's cover.
+    Vec3d beside;
+    QVERIFY(frame.canvasToWorld(kX0 + 0.5 * kSide, kY0 + kSide + 15.0, double(kPlateau), beside));
+    const QPoint besidePixel = pixelOf(camera, beside);
+    QVERIFY2(QRect(0, 0, 400, 300).contains(besidePixel),
+             qPrintable(QStringLiteral("beside the quad: pixel %1, %2")
+                            .arg(besidePixel.x())
+                            .arg(besidePixel.y())));
+    Offscreen offscreen(*device.rhi, {400, 300});
+    QVERIFY(offscreen.ok);
+
+    const auto drawn = [&](bool overMesh, bool withImage, bool *overDecal) {
+        OverImagery imagery(splitLon, withImage);
+        GlobeRenderer renderer;
+        renderer.setImageProvider(&imagery);
+        renderer.setHeightProvider(&plateau);
+        auto owned = std::make_unique<MeshPass>();
+        MeshPass *pass = owned.get();
+        renderer.addPass(std::move(owned));
+        renderer.setOverImageryAnchor(pass);
+        pass->setMesh(bed);
+        pass->setColors(colors);
+        pass->setEdgeStyle(0.0, Qt::transparent);
+        GlobeRenderer::FrameInput in = input;
+        in.imageryOverMesh = overMesh;
+        const QImage image = offscreen.draw(renderer, in);
+        *overDecal = renderer.stats().overDecal;
+        renderer.release();
+        return image;
+    };
+    bool overDecal = false;
+    const QImage plain = drawn(false, true, &overDecal);
+    QVERIFY(!plain.isNull());
+    QVERIFY(!overDecal);
+    plain.save(outputDir() + QStringLiteral("/over-imagery-under.png"));
+    QVERIFY2(colorDistance(plain.pixelColor(pixel), green) > 100,
+             qPrintable(QStringLiteral("without the flag the center shows %1")
+                            .arg(plain.pixelColor(pixel).name())));
+    QVERIFY2(colorDistance(plain.pixelColor(besidePixel), green) > 100,
+             qPrintable(QStringLiteral("without the flag the plateau shows %1")
+                            .arg(plain.pixelColor(besidePixel).name())));
+    const QImage painted = drawn(true, true, &overDecal);
+    QVERIFY(!painted.isNull());
+    QVERIFY2(overDecal, "the imagery over the mesh did not draw");
+    painted.save(outputDir() + QStringLiteral("/over-imagery-over.png"));
+    QVERIFY2(colorDistance(painted.pixelColor(pixel), green) <= 12,
+             qPrintable(QStringLiteral("over the mesh the center shows %1, expected the green "
+                                       "layer over the cell")
+                            .arg(painted.pixelColor(pixel).name())));
+    QVERIFY2(colorDistance(painted.pixelColor(besidePixel), green) <= 12,
+             qPrintable(QStringLiteral("beside the quad the plateau shows %1, expected green")
+                            .arg(painted.pixelColor(besidePixel).name())));
+    // The flag without an image over the mesh changes nothing.
+    const QImage bare = drawn(true, false, &overDecal);
+    QVERIFY(!bare.isNull());
+    QVERIFY(overDecal);
+    int changed = 0;
+    for (int y = 0; y < plain.height(); ++y)
+        for (int x = 0; x < plain.width(); ++x)
+            if (colorDistance(plain.pixelColor(x, y), bare.pixelColor(x, y)) > 2)
+                ++changed;
+    QCOMPARE(changed, 0);
+
+    // A mesh draped on the terrain paints its cells as a decal; the green lands over them.
+    SWMM2DResultsLayer layer;
+    showFields(layer, QStringLiteral("smooth depth"));
+    layer.smoothDepthFillSublayer()->setOpacity(1.0);
+    const auto drapedColors = buildMeshColors(layer, nullptr, nullptr, true);
+    const auto fields = buildMeshFields(layer);
+    QVERIFY(drapedColors && fields && !fields->layers.empty());
+    double lon0 = 0.0;
+    double lat0 = 0.0;
+    QVERIFY(frame.canvasToGeodetic(kX0, kY0, lon0, lat0));
+    BumpHeights bumps(30.0, 3.0, 4.0, lon0, lat0);
+    HeightField relief;
+    relief.setProvider(&bumps);
+    relief.setMeshPlacement(MeshPlacement::Draped);
+    const auto onGround = buildMeshSnapshot(layer, frame, &relief);
+    QVERIFY(onGround && onGround->onGround);
+    SceneCameraModel down;
+    lookDown(down, frame);
+    GlobeRenderer::FrameInput downInput = inputFor(down);
+    downInput.worldBasemap = false;
+    downInput.surfaceColor = Qt::white;
+    const auto drawDraped = [&](bool withMesh, bool overMesh, bool *decal, bool *overDrawn) {
+        OverImagery imagery(splitLon, true);
+        GlobeRenderer renderer;
+        renderer.setImageProvider(&imagery);
+        renderer.setHeightProvider(&bumps);
+        MeshPass *pass = nullptr;
+        if (withMesh) {
+            auto owned = std::make_unique<MeshPass>();
+            pass = owned.get();
+            renderer.addPass(std::move(owned));
+            renderer.setOverImageryAnchor(pass);
+            pass->setMesh(onGround);
+            pass->setColors(drapedColors);
+            pass->setFields(fields);
+            pass->setEdgeStyle(0.0, Qt::transparent);
+        }
+        GlobeRenderer::FrameInput in = downInput;
+        in.imageryOverMesh = overMesh;
+        const QImage image = offscreen.draw(renderer, in);
+        *decal = pass && pass->stats().decal;
+        *overDrawn = renderer.stats().overDecal;
+        renderer.release();
+        return image;
+    };
+    bool decal = false;
+    const QImage terrain = drawDraped(false, false, &decal, &overDecal);
+    const QImage cells = drawDraped(true, false, &decal, &overDecal);
+    QVERIFY(!terrain.isNull() && !cells.isNull());
+    QVERIFY2(decal && !overDecal, "the draped mesh did not paint as a decal");
+    cells.save(outputDir() + QStringLiteral("/over-imagery-draped-under.png"));
+    // A pixel the cells color: the one the mesh changes most.
+    QPoint cellPixel(-1, -1);
+    int most = 0;
+    for (int y = 0; y < cells.height(); ++y)
+        for (int x = 0; x < cells.width(); ++x) {
+            const int d = colorDistance(terrain.pixelColor(x, y), cells.pixelColor(x, y));
+            if (d > most) {
+                most = d;
+                cellPixel = QPoint(x, y);
+            }
+        }
+    QVERIFY2(most > 40, "the draped mesh colored no pixel");
+    const QImage covered = drawDraped(true, true, &decal, &overDecal);
+    QVERIFY(!covered.isNull());
+    QVERIFY2(decal && overDecal, "the draped mesh or the imagery over it did not draw");
+    covered.save(outputDir() + QStringLiteral("/over-imagery-draped-over.png"));
+    QVERIFY2(
+        colorDistance(covered.pixelColor(cellPixel), green) <= 12,
+        qPrintable(QStringLiteral("over the draped mesh the cell pixel shows %1, expected green")
+                       .arg(covered.pixelColor(cellPixel).name())));
 }
 
 void TestSceneMesh::imageryOnTheBedReplacesTheFlatFill()

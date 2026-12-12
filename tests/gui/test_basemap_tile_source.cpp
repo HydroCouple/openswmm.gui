@@ -158,6 +158,8 @@ private slots:
     void theWorldCanBeSwitchedOff();
     void aMatrixIdPerZoomNamesTheTile();
     void aLayerChoosesItsSurfaces();
+    // Owner 2026-12-12: a layer above the mesh in the layer tree paints over the mesh
+    void aLayerAboveTheMeshGoesOverIt();
 };
 
 void TestBasemapTileSource::newestFrameDecidesTheQueue()
@@ -416,6 +418,44 @@ void TestBasemapTileSource::aLayerChoosesItsSurfaces()
     QTRY_VERIFY_WITH_TIMEOUT((image = source.tileImage(TileId{10, 0, 5}, false)) != nullptr, 10000);
     QCOMPARE(image->bedLevels.size(), image->levels.size());
     QCOMPARE(image->bedLevels[0].pixelColor(128, 128).alpha(), 0);
+    QVERIFY(image->levels[0].pixelColor(128, 128).red() > 200);
+}
+
+void TestBasemapTileSource::aLayerAboveTheMeshGoesOverIt()
+{
+    // Owner 2026-12-12 (the DEM above the mesh in the layer tree was drawn under it in 3D): a
+    // layer above the mesh source layer in the tree (Layer::overMesh) joins a third image of the
+    // tile, TileImage::overLevels, which the renderer paints over the mesh's cells; it is never
+    // composed into the tiles' or the bed's image. Blue under, red over, the world off: the
+    // tiles' image is blue alone, the over image red, no bed split. The flag is part of the
+    // snapshot: a reorder alone drops the images; without a layer over the mesh the chain is empty.
+    BasemapTileSource source;
+    source.setWorldBasemap(false);
+    const BasemapTileSource::Layer under = drawnLayer(Qt::blue, 1);
+    BasemapTileSource::Layer over = drawnLayer(Qt::red, 2);
+    over.overMesh = true;
+    source.setLayers({under, over});
+    frame(source, {TileId{10, 0, 5}});
+    std::shared_ptr<const TileImage> image;
+    QTRY_VERIFY_WITH_TIMEOUT((image = source.tileImage(TileId{10, 0, 5}, false)) != nullptr, 10000);
+    QVERIFY2(image->bedLevels.empty(), "a layer over the mesh split the bed's image");
+    QCOMPARE(image->overLevels.size(), image->levels.size());
+    const QColor tiles = image->levels[0].pixelColor(128, 128);
+    const QColor overMesh = image->overLevels[0].pixelColor(128, 128);
+    QVERIFY2(tiles.blue() > 200 && tiles.red() < 40,
+             qPrintable(QStringLiteral("the tiles' image shows %1").arg(tiles.name())));
+    QVERIFY2(overMesh.red() > 200 && overMesh.blue() < 40,
+             qPrintable(QStringLiteral("the image over the mesh shows %1").arg(overMesh.name())));
+
+    // Moved below the mesh (the flag alone changes): the images are dropped and recomposed, the
+    // red over the blue in the tiles' image, nothing over the mesh.
+    const quint64 before = source.revision();
+    over.overMesh = false;
+    source.setLayers({under, over});
+    QVERIFY2(source.revision() != before, "the order alone changed and the images stayed");
+    frame(source, {TileId{10, 0, 5}});
+    QTRY_VERIFY_WITH_TIMEOUT((image = source.tileImage(TileId{10, 0, 5}, false)) != nullptr, 10000);
+    QVERIFY2(image->overLevels.empty(), "nothing is over the mesh and the chain stayed");
     QVERIFY(image->levels[0].pixelColor(128, 128).red() > 200);
 }
 

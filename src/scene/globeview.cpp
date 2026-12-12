@@ -1381,8 +1381,25 @@ void GlobeView::syncImagery()
         }
         return true;
     };
+    bool anyOver = false;
     if (m_frame && m_frame->isGlobe()) {
-        for (OpenSWMMVisLayer *layer : m_canvas->layers()) {
+        // Owner 2026-12-12 ("a DEM raster above the mesh in the tree is rendered under it"): a
+        // layer above the 2D mesh's source layer (the results layer the view shows, else the mesh
+        // layer) is composed apart and painted over the mesh's cells (Layer::overMesh) where it
+        // would otherwise lie under them: on the bed with the mesh bed the Ground, else on the
+        // tiles. Below the mesh it joins the tiles' (or the bed's) image under them, as before.
+        const QList<OpenSWMMVisLayer *> &all = m_canvas->layers();
+        OpenSWMMVisLayer *source = mesh2DLayer();
+        if (!source)
+            source = meshLayer2D();
+        const int meshIndex = source ? all.indexOf(source) : -1;
+        const bool bedGround = m_imageryGround == HeightField::SurfaceKind::Mesh;
+        const auto overMesh = [&](int i, const BasemapTileSource::Layer &snapshot) {
+            return meshIndex >= 0 && i > meshIndex && !snapshot.mask &&
+                   (bedGround ? snapshot.onBed : snapshot.onTiles);
+        };
+        for (int i = 0; i < all.size(); ++i) {
+            OpenSWMMVisLayer *layer = all[i];
             if (!layer->isVisible() || layer->opacity() <= 0.0 ||
                 layer->sceneSurface().kind == SceneSurface::Kind::Hidden)
                 continue;
@@ -1396,11 +1413,15 @@ void GlobeView::syncImagery()
                 snapshot.opacity = tiles->opacity();
                 if (!surfacesOf(tiles->sceneSurface(), &snapshot))
                     continue;
+                snapshot.overMesh = overMesh(i, snapshot);
+                anyOver = anyOver || snapshot.overMesh;
                 layers.append(snapshot);
                 names.append(tiles->name());
             } else if (auto drape = drapeOf(layer)) {
                 if (!surfacesOf(layer->sceneSurface(), &*drape))
                     continue;
+                drape->overMesh = overMesh(i, *drape);
+                anyOver = anyOver || drape->overMesh;
                 layers.append(*drape);
             }
         }
@@ -1409,6 +1430,7 @@ void GlobeView::syncImagery()
         // gone), so where the bed differs from the terrain the difference shows; on the ground
         // the cells are painted onto the terrain per pixel (MeshPass's decal, M5).
     }
+    m_item->setImageryOverMesh(anyOver);
     m_imageryNames = names;
     if (layers != m_imagery->layers())
         m_imagery->setLayers(layers);
@@ -1524,8 +1546,12 @@ void GlobeView::syncMeshBedGround()
     // Owner 2026-12-10 ("imagery should drape over terrain or 2D mesh, whichever is selected as
     // ground"): with the mesh bed the ground, the tiles stand on the plane under it and the
     // renderer paints their imagery onto the mesh at its bed instead.
-    m_item->setMeshBedGround(m_heightField.kind() == HeightField::SurfaceKind::Mesh,
-                             m_heightField.maxHeight());
+    // Owner 2026-12-12: the top reaches the mesh bed under a terrain Ground too, so the imagery
+    // over the mesh (the ground decal's prism) covers a bed standing above the terrain.
+    double top = m_heightField.maxHeight();
+    if (!m_meshBed.isEmpty())
+        top = std::max(top, m_heightField.relief(m_meshBed.maxBed()));
+    m_item->setMeshBedGround(m_heightField.kind() == HeightField::SurfaceKind::Mesh, top);
     if (m_imageryOnTheBed != imageryOnTheBed())
         invalidateMeshColors(); // I3: the flat fill comes or goes with the Ground and the world
     // I3b: the layers' surfaces follow the Ground (a terrain becomes the Ground once probed).
@@ -1538,13 +1564,15 @@ bool GlobeView::imageryOnTheBed() const
 {
     // I3: the ground decal (GlobeRenderer::FrameInput::meshBedGround, on the globe) paints the
     // imagery composite on the bed when there is any: the bundled world or a draped layer.
-    // I3b: a layer lies on the bed only when its surfaces say so.
+    // I3b: a layer lies on the bed only when its surfaces say so; owner 2026-12-12: one above
+    // the mesh in the tree lies over it, not on it.
     const QList<BasemapTileSource::Layer> layers = m_imagery->layers();
     return m_frame && m_frame->isGlobe() &&
            m_heightField.kind() == HeightField::SurfaceKind::Mesh &&
            (m_imagery->worldBasemap() ||
-            std::any_of(layers.cbegin(), layers.cend(),
-                        [](const BasemapTileSource::Layer &layer) { return layer.onBed; }));
+            std::any_of(layers.cbegin(), layers.cend(), [](const BasemapTileSource::Layer &layer) {
+                return layer.onBed && !layer.overMesh;
+            }));
 }
 
 void GlobeView::syncReference()

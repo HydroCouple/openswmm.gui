@@ -91,6 +91,13 @@ public:
     void setMeshBedGround(bool on, double top);
     [[nodiscard]] bool meshBedGround() const { return m_meshBedGround; }
     [[nodiscard]] double meshBedTop() const { return m_meshBedTop; }
+    /*!
+     * \brief Owner 2026-12-12 (the layer tree's order counts): \p on while some imagery layer
+     *        lies above the 2D mesh in the layer tree, so the renderer paints that imagery over
+     *        the mesh after its cells draw (GlobeRenderer::FrameInput::imageryOverMesh).
+     */
+    void setImageryOverMesh(bool on);
+    [[nodiscard]] bool imageryOverMesh() const { return m_imageryOverMesh; }
     [[nodiscard]] const Lighting &lighting() const { return m_lighting; }
     /*! \brief Flat frame grid spacing in canvas units; 0 draws none. */
     void setGridStep(double step);
@@ -249,6 +256,7 @@ private:
     double m_baseHeight = 0.0;
     bool m_meshBedGround = false; ///< Owner 2026-12-10: the Ground is the 2D mesh bed.
     double m_meshBedTop = 0.0;    ///< The bed's highest displayed point, meters.
+    bool m_imageryOverMesh = false; ///< Owner 2026-12-12: a layer lies above the mesh in the tree.
     double m_gridStep = 0.0;
     std::shared_ptr<const NetworkSnapshot> m_network;
     std::shared_ptr<const SelectionSnapshot> m_selection;

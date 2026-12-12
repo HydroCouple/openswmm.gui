@@ -72,11 +72,20 @@ struct TileImage {
      *        (BasemapTileSource::Layer::onTiles, onBed).
      */
     std::vector<QImage> bedLevels;
+    /*!
+     * \brief Owner 2026-12-12 (the layer tree's order counts): the image of the layers above the
+     *        2D mesh in the tree, painted over the mesh's cells after they draw (the ground decal
+     *        pipeline in its over mode), as a mip chain like levels; empty while no layer is.
+     */
+    std::vector<QImage> overLevels;
 
     /*! \brief The mip chain of \p image, scaled to 256 x 256 first; \p mask scaled the same;
-     *         \p bed, when not null, the bed's chain (bedLevels). */
-    static std::shared_ptr<const TileImage>
-    fromImage(const QImage &image, const QImage &mask = QImage(), const QImage &bed = QImage());
+     *         \p bed, when not null, the bed's chain (bedLevels); \p over, when not null, the
+     *         chain over the mesh (overLevels). */
+    static std::shared_ptr<const TileImage> fromImage(const QImage &image,
+                                                      const QImage &mask = QImage(),
+                                                      const QImage &bed = QImage(),
+                                                      const QImage &over = QImage());
 };
 
 /*!
@@ -218,6 +227,11 @@ public:
         /// meshBedTop is the bed's highest displayed point (meters), the decal's reach.
         bool meshBedGround = false;
         double meshBedTop = 0.0;
+        /// Owner 2026-12-12 (the layer tree's order counts): some imagery layer lies above the 2D
+        /// mesh in the tree (TileImage::overLevels), so after the mesh's cells draw each tile
+        /// paints that image onto the ground under every pixel (globe_tile_decal.frag in its over
+        /// mode, right after setOverImageryAnchor()'s pass); on the globe, in the decal target.
+        bool imageryOverMesh = false;
     };
 
     /*!
@@ -245,6 +259,8 @@ public:
         /// Owner 2026-12-10: the tiles painted the ground's color and imagery onto the ground as
         /// a decal (FrameInput::meshBedGround, on the globe).
         bool groundDecal = false;
+        /// Owner 2026-12-12: the tiles painted the imagery over the mesh (FrameInput::imageryOverMesh).
+        bool overDecal = false;
     };
 
     GlobeRenderer();
@@ -259,6 +275,14 @@ public:
 
     /*! \brief Draws \p pass in every frame after the tiles (scenepass.h). Owned from here on. */
     void addPass(std::unique_ptr<ScenePass> pass);
+    /*!
+     * \brief Owner 2026-12-12: the pass whose paint the imagery over the mesh follows
+     *        (FrameInput::imageryOverMesh): the 2D mesh's MeshPass. The imagery is painted in the
+     *        decal target right after this pass's decal (or before the first decal pass after it,
+     *        when its cells drew as part of the ground), so it covers the cells and nothing drawn
+     *        later; null (the default) paints it after every decal pass.
+     */
+    void setOverImageryAnchor(const ScenePass *pass) { m_overAnchor = pass; }
 
     /*!
      * \brief Records one frame into \p target: begins and ends its render pass.
@@ -299,11 +323,13 @@ private:
      */
     bool ensureGroundDecal(QRhiTexture *depth);
     /*!
-     * \brief I3b: the bed images' array (m_bedImagery), made the first frame the ground decal
-     *        is wanted: every slot is dropped then, so each tile uploads again with its bed
-     *        image, and the decal's bindings are remade over it.
+     * \brief I3b: an image array beside the tiles' (m_bedImagery, the bed images'; owner
+     *        2026-12-12: m_overImagery, the images over the mesh), made the first frame it is
+     *        wanted: every slot is dropped then, so each tile uploads again with that image, and
+     *        the decal's bindings are remade over the new array.
      */
-    bool ensureBedImagery(QRhi *rhi, QRhiResourceUpdateBatch *updates);
+    bool ensureSideImagery(std::unique_ptr<QRhiTexture> &array, QRhi *rhi,
+                           QRhiResourceUpdateBatch *updates);
     int slotFor(const TileId &tile) const;
     int allocateSlot(const TileId &tile);
     int heightSlotFor(const TileId &tile) const;
@@ -351,6 +377,13 @@ private:
     /// I3b: the mesh bed's images (TileImage::bedLevels), an RGBA8 array parallel to m_imagery's
     /// slots that the ground decal reads at its binding 2; null until the decal is first wanted.
     std::unique_ptr<QRhiTexture> m_bedImagery;
+    /// Owner 2026-12-12 (the layer tree's order counts): the images over the mesh
+    /// (TileImage::overLevels), an RGBA8 array parallel to m_imagery's slots that the ground decal
+    /// pipeline paints after the mesh in its over mode; null until first wanted.
+    std::unique_ptr<QRhiTexture> m_overImagery;
+    /// The frame block again with clip.z = 1 (the decal's over mode): the decal's bindings take a
+    /// plain uniform buffer at binding 1, so the mode is a second buffer, not an offset.
+    std::unique_ptr<QRhiBuffer> m_overFrameUniforms;
     std::unique_ptr<QRhiShaderResourceBindings> m_tileBindings;
     std::unique_ptr<QRhiShaderResourceBindings> m_skyBindings;
     std::unique_ptr<QRhiGraphicsPipeline> m_tilePipeline;
@@ -372,6 +405,10 @@ private:
     std::unique_ptr<QRhiGraphicsPipeline> m_groundDecalPipeline;
     QRhiTexture *m_groundDecalDepth = nullptr;
     QRhiRenderPassDescriptor *m_groundDecalDescriptor = nullptr;
+    /// Owner 2026-12-12: the over mode's bindings (m_overFrameUniforms, m_overImagery) for the
+    /// same pipeline, and the pass the over imagery is painted after (setOverImageryAnchor).
+    std::unique_ptr<QRhiShaderResourceBindings> m_overDecalBindings;
+    const ScenePass *m_overAnchor = nullptr;
     quint32 m_gridIndexCount = 0;
     quint32 m_tileStride = 0;
     quint32 m_skyStride = 0;

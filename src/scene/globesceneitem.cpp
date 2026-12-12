@@ -57,6 +57,9 @@ public:
         auto mesh = std::make_unique<MeshPass>();
         m_mesh = mesh.get();
         m_renderer.addPass(std::move(mesh));
+        // Owner 2026-12-12: the imagery above the mesh in the layer tree is painted right after
+        // this pass's cells.
+        m_renderer.setOverImageryAnchor(m_mesh);
         // Owner 2026-12-10 (W): the subcatchments painted onto the ground (the terrain, the
         // cells at their bed, the plane), over the cells, under the water and the network.
         auto catchments = std::make_unique<MeshPass>();
@@ -189,6 +192,7 @@ public:
         m_input.sunBrightness = item->m_lighting.brightness;
         m_input.meshBedGround = item->m_meshBedGround;
         m_input.meshBedTop = item->m_meshBedTop;
+        m_input.imageryOverMesh = item->m_imageryOverMesh;
         m_valid = true;
     }
 
@@ -324,6 +328,14 @@ void GlobeSceneItem::setMeshBedGround(bool on, double top)
         return;
     m_meshBedGround = on;
     m_meshBedTop = top;
+    update();
+}
+
+void GlobeSceneItem::setImageryOverMesh(bool on)
+{
+    if (on == m_imageryOverMesh)
+        return;
+    m_imageryOverMesh = on;
     update();
 }
 
