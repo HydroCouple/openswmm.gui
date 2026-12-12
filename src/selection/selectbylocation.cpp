@@ -15,7 +15,7 @@
 #include "layers/meshspatialgrid.h"
 #include "layers/swmm2dmeshlayer.h"
 #include "layers/swmmmodellayer.h"
-#include "map/mapcanvas.h"
+#include "map/imapsurface.h"
 #include "map/spatialreferencesystem.h"
 #include "mesh/meshobjectref.h"
 #include "mesh/meshresult.h"
@@ -388,7 +388,7 @@ void appendFeatureShapes(QVector<Shape> &out, GISVectorLayer *layer,
         OGRGeometryFactory::destroyGeometry(savedFilter);
 }
 
-template <class T> T *layerById(MapCanvas *canvas, const QString &id)
+template <class T> T *layerById(IMapSurface *canvas, const QString &id)
 {
     if (!canvas)
         return nullptr;
@@ -398,7 +398,7 @@ template <class T> T *layerById(MapCanvas *canvas, const QString &id)
     return nullptr;
 }
 
-SWMMModelLayer *modelLayer(MapCanvas *canvas)
+SWMMModelLayer *modelLayer(IMapSurface *canvas)
 {
     if (!canvas)
         return nullptr;
@@ -442,7 +442,7 @@ bool contains(const Prepared &prep, OGRGeometry *source, OGRGeometry *target)
 // ===========================================================================
 
 SelectByLocationSnapshot SelectByLocationEngine::snapshot(const SelectByLocationQuery &query,
-                                                          MapCanvas *canvas,
+                                                          IMapSurface *canvas,
                                                           SelectionManager *selection)
 {
     SelectByLocationSnapshot snap;

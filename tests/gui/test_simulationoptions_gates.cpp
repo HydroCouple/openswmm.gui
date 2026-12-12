@@ -1727,11 +1727,9 @@ void TestSimulationOptionsGates::hotstartRowsSurviveGeoPackageAndHdf5Projects()
         QCOMPARE(model->formatAt(0), int(SWMM_HOTSTART_FORMAT_AUTO));
         QCOMPARE(model->formatAt(1), int(SWMM_HOTSTART_FORMAT_NATIVE));
         QCOMPARE(model->formatAt(2), int(SWMM_HOTSTART_FORMAT_LEGACY));
-        // A GeoPackage project keeps each row as an embedded slot; an HDF5 model keeps the path.
-        if (path.endsWith(QLatin1String(".gpkg")))
-            QCOMPARE(model->pathAt(1), QStringLiteral("<gpkg:hotstart_slots:save_1>"));
-        else
-            QCOMPARE(QFileInfo(model->pathAt(1)).fileName(), QStringLiteral("dated_native.hsf"));
+        // Both keep the file the row writes, named relative to the project: still the file the
+        // .inp named. (A GeoPackage once turned it into an embedded slot.)
+        QCOMPARE(model->pathAt(1), QStringLiteral("../dated_native.hsf"));
     }
 }
 

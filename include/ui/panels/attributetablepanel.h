@@ -27,6 +27,7 @@
 #include <QMap>
 #include <QSet>
 #include <QWidget>
+#include "map/imapsurface.h"
 
 class QAction;
 class QButtonGroup;
@@ -43,8 +44,7 @@ class SWMMAttributeTableModel;
 class TabularDataLayer;
 class TabularDataTableModel;
 class GISVectorLayer;
-class GISVectorAttributeTableModel; // read-only OGR-feature source (defined in the .cpp)
-class MapCanvas;
+class GISVectorAttributeTableModel;  // read-only OGR-feature source (defined in the .cpp)
 class MeshAttributeTableModel;       // 2D mesh vertices / edges / cells source
 class DataObjectAttributeTableModel; // pollutants / land uses / aquifers / streets / inlets
 class SWMM2DMeshLayer;
@@ -87,7 +87,7 @@ public:
      * mutation. Does not own dependencies, replace the active results source automatically
      * or start/commit engine/feature edits. Call on the GUI thread before dependencies close.
      */
-    void setProject(SWMMModelLayer *layer, SelectionManager *selMgr, MapCanvas *canvas = nullptr);
+    void setProject(SWMMModelLayer *layer, SelectionManager *selMgr, IMapSurface *canvas = nullptr);
 
     /**
      * @brief Rebuild the source combo and rebind its active table while preserving the selection
@@ -697,7 +697,7 @@ private:
 
     QPointer<SWMMModelLayer> m_layer;
     QPointer<SelectionManager> m_selMgr;
-    QPointer<MapCanvas> m_canvas;
+    MapSurfacePointer m_canvas;
 
     QComboBox *m_categoryCombo = nullptr;
     QTableView *m_view = nullptr;

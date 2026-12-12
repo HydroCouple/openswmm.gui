@@ -51,7 +51,7 @@ public:
      * @note All methods/events serialized on GUI thread. Construction does not wire result/status
      *   consumers.
      */
-    explicit OpenSWMMVisMapToolIdentify(MapCanvas *canvas, QObject *parent = nullptr);
+    explicit OpenSWMMVisMapToolIdentify(IMapSurface *canvas, QObject *parent = nullptr);
 
     /**
      * @return Qt WhatsThis cursor independent of hit; no widget mutation.
@@ -63,7 +63,9 @@ public:
     /*!
      * \brief Returns the search tolerance in map units (default 1e-6).
      * @return Raw configured tolerance, default1e-6canvas-map units, not a fixed pixel radius.
-     *   Setter can store negative/nonfinite values.
+     *   Setter can store negative/nonfinite values. Until a tolerance is set, a click searches
+     *   within the Select tool's pixel tolerance instead (Preferences' click tolerance, at least
+     *   the largest node glyph's half size plus 4 px), converted to map units at the click.
      */
     [[nodiscard]] double mapTolerance() const;
     /**
@@ -106,10 +108,16 @@ public:
      * @param[in] event Required borrowed left mouse event; null is not guarded.
      * @brief Query clicked canvas location across supported visible layers from highest stack index
      *   downward.
-     * @note Only GISVectorLayer and SWMMModelLayer recognized; no opacity/scale/show-kind gating
-     *   beyond delegated queries. Vector queries receive the canvas SRS and tolerance in canvas
-     *   units; model queries use their prepared cached inverse. Model results are lightweight
-     *   identity maps, not full static properties.
+     * @note GISVectorLayer, SWMMModelLayer and SWMM2DResultsLayer recognized; no opacity/scale/
+     *   show-kind gating beyond delegated queries. A model hit reports the object's full attribute
+     *   map (SWMMModelLayer::identifyByName, typed: "Type"/"Name"), as a selection shows it; in 3D
+     *   the object the surface drew under the pixel wins (IMapSurface::pickFeatureAt, as Select
+     *   does, owner 2026-12-09). Vector queries receive the canvas SRS and
+     *   tolerance in canvas units; model queries use their prepared cached inverse. Model results
+     *   are lightweight identity maps, not full static properties. A 2D results layer reports the
+     *   cell the surface names under the pixel (IMapSurface::pickFeatureAt, the 3D view: the cell
+     *   whose bed the ray meets), else the cell under the map point (SWMM2DResultsLayer::identifyCell,
+     *   3D globe viewer P5.4).
      * @note Omits empty result layers; false queryAll stops at first hit, not first visible layer.
      *   Emits identifyResult even empty, sets marker present even miss, then invalidates Overlay.
      *   No model selection/edit or undo; event not accepted.
@@ -154,6 +162,8 @@ signals:
 
 private:
     double m_tolerance = 1e-6;
+    // false: the click tolerance in pixels decides (owner 2026-12-09).
+    bool m_toleranceSet = false;
     bool m_queryAll = true;
     double m_lastX = 0.0;
     double m_lastY = 0.0;

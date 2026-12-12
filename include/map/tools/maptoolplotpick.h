@@ -41,7 +41,7 @@ public:
      * @note GUI-thread only. Sets identity PlotPick, inactive. Mouse press opens synchronous menus;
      *   owner must preserve tool/canvas/hit layers through nested menu loop and signal handling.
      */
-    explicit OpenSWMMVisMapToolPlotPick(MapCanvas *canvas, QObject *parent = nullptr);
+    explicit OpenSWMMVisMapToolPlotPick(IMapSurface *canvas, QObject *parent = nullptr);
     /**
      * @brief Destroy base QObject state; no cancellation signal, tool restoration or model edit.
      */

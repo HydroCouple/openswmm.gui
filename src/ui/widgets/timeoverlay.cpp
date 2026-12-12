@@ -9,7 +9,7 @@
 
 #include "ui/widgets/timeoverlay.h"
 
-#include "map/mapcanvas.h"
+#include "map/imapsurface.h"
 #include "render/mapboxchrome.h"
 #include "render/timeoverlaystyle.h"
 #include "ui/properties/propertyrows.h"
@@ -28,6 +28,7 @@
 #include <QPushButton>
 #include <QTreeView>
 #include <QVBoxLayout>
+#include <QWidget>
 
 #include <algorithm>
 #include <cmath>
@@ -37,8 +38,9 @@ namespace openswmmvis::ui
 
 using OpenSWMM::Render::TimeOverlayStyle;
 
-TimeOverlay::TimeOverlay(MapCanvas *canvas)
-    : QWidget(canvas), m_canvas(canvas), m_style(new TimeOverlayStyle(this))
+TimeOverlay::TimeOverlay(IMapSurface *canvas)
+    : QWidget(canvas ? canvas->surfaceWidget() : nullptr), m_canvas(canvas),
+      m_style(new TimeOverlayStyle(this))
 {
     setObjectName(QStringLiteral("mapTimeOverlay"));
     setAttribute(Qt::WA_StyledBackground, false);
@@ -57,7 +59,7 @@ TimeOverlay::TimeOverlay(MapCanvas *canvas)
             raise();
     });
     if (m_canvas)
-        m_canvas->installEventFilter(this);
+        m_canvas->surfaceWidget()->installEventFilter(this);
 
     hide();
     relayout();
@@ -65,11 +67,12 @@ TimeOverlay::TimeOverlay(MapCanvas *canvas)
 
 TimeOverlay::~TimeOverlay() = default;
 
-TimeOverlay *TimeOverlay::forCanvas(MapCanvas *canvas)
+TimeOverlay *TimeOverlay::forCanvas(IMapSurface *canvas)
 {
     if (!canvas)
         return nullptr;
-    if (auto *box = canvas->findChild<TimeOverlay *>(QString(), Qt::FindDirectChildrenOnly))
+    if (auto *box = canvas->surfaceWidget()->findChild<TimeOverlay *>(QString(),
+                                                                      Qt::FindDirectChildrenOnly))
         return box;
     return new TimeOverlay(canvas);
 }
@@ -116,7 +119,8 @@ void TimeOverlay::relayout()
     if (!m_canvas)
         return;
     // Always on the map, so it can be dragged back.
-    move(OpenSWMM::Render::anchoredMapBoxPosition(size(), m_canvas->size(), *m_style));
+    move(OpenSWMM::Render::anchoredMapBoxPosition(size(), m_canvas->surfaceWidget()->size(),
+                                                  *m_style));
 }
 
 void TimeOverlay::paintEvent(QPaintEvent * /*event*/)
@@ -161,8 +165,8 @@ void TimeOverlay::mouseMoveEvent(QMouseEvent *event)
     }
     QPoint to = mapToParent(event->pos()) - m_dragStartOffset;
     if (m_canvas) {
-        to.setX(std::clamp(to.x(), 0, std::max(0, m_canvas->width() - width())));
-        to.setY(std::clamp(to.y(), 0, std::max(0, m_canvas->height() - height())));
+        to.setX(std::clamp(to.x(), 0, std::max(0, m_canvas->surfaceWidget()->width() - width())));
+        to.setY(std::clamp(to.y(), 0, std::max(0, m_canvas->surfaceWidget()->height() - height())));
     }
     // The style places the box, so the position is saved with the project.
     m_style->setFreePosition(to);
@@ -195,7 +199,7 @@ void TimeOverlay::contextMenuEvent(QContextMenuEvent *event)
 
 bool TimeOverlay::eventFilter(QObject *watched, QEvent *event)
 {
-    if (watched == m_canvas && event->type() == QEvent::Resize)
+    if (m_canvas && watched == m_canvas->surfaceWidget() && event->type() == QEvent::Resize)
         relayout();
     return QWidget::eventFilter(watched, event);
 }

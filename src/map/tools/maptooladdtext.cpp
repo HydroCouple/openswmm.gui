@@ -11,15 +11,16 @@
 #include "layers/annotationlayer.h"
 #include "layers/annotationtextitem.h"
 #include "layers/annotationfeatures.h"
-#include "map/mapcanvas.h"
+#include "map/imapsurface.h"
 #include "map/mapundostack.h"
 #include "map/textlayercommands.h"
 #include "ui/dialogs/annotationstyledialog.h"
 #include <QApplication>
 #include <QMouseEvent>
 #include <QKeyEvent>
+#include <QWidget>
 
-OpenSWMMVisMapToolAddText::OpenSWMMVisMapToolAddText(MapCanvas *canvas,
+OpenSWMMVisMapToolAddText::OpenSWMMVisMapToolAddText(IMapSurface *canvas,
                                                      OpenSWMMVisAnnotationLayer *layer,
                                                      QObject *parent)
     : OpenSWMMVisMapTool(QStringLiteral("Edit Text"), canvas, parent), m_layer(layer)
@@ -58,7 +59,7 @@ void OpenSWMMVisMapToolAddText::mouseMoveEvent(QMouseEvent *event)
         m_dragged = true;
         item->setPinned(true);
         item->setOffset(m_startOffset + delta);
-        m_canvas->update();
+        m_canvas->surfaceWidget()->update();
     }
 }
 void OpenSWMMVisMapToolAddText::mouseReleaseEvent(QMouseEvent *event)
@@ -72,7 +73,8 @@ void OpenSWMMVisMapToolAddText::mouseReleaseEvent(QMouseEvent *event)
             new EditTextLayerCommand(m_layer, m_before, after, tr("Move text")));
     } else if (!m_pressedId.isEmpty()) {
         if (auto *item = m_layer->annotation(m_pressedId)) {
-            AnnotationStyleDialog dlg(item, m_canvas, m_canvas);
+            AnnotationStyleDialog dlg(item, m_canvas ? m_canvas->surfaceWidget() : nullptr,
+                                      m_canvas);
             dlg.setEditMode(true);
             if (dlg.exec() == QDialog::Accepted) {
                 const auto after = m_layer->layerJson();
@@ -89,7 +91,7 @@ void OpenSWMMVisMapToolAddText::mouseReleaseEvent(QMouseEvent *event)
             return;
         auto *item = new AnnotationTextItem(m_layer);
         item->setPosition(position.x(), position.y());
-        AnnotationStyleDialog dlg(item, m_canvas, m_canvas);
+        AnnotationStyleDialog dlg(item, m_canvas ? m_canvas->surfaceWidget() : nullptr, m_canvas);
         if (dlg.exec() == QDialog::Accepted) {
             const QString id = item->id();
             m_layer->addAnnotation(item);
@@ -103,7 +105,7 @@ void OpenSWMMVisMapToolAddText::mouseReleaseEvent(QMouseEvent *event)
     m_pressedId.clear();
     m_before = {};
     m_dragged = false;
-    m_canvas->update();
+    m_canvas->surfaceWidget()->update();
 }
 void OpenSWMMVisMapToolAddText::deactivate()
 {

@@ -56,7 +56,7 @@ public:
      *   equivalence between selection and output is caller responsibility. Context menu nested loop
      *   requires target/tool/canvas stability. No undo/engine mutation.
      */
-    explicit MapToolPick2DCells(MapCanvas *canvas, SelectionManager *selection,
+    explicit MapToolPick2DCells(IMapSurface *canvas, SelectionManager *selection,
                                 QObject *parent = nullptr);
     /**
      * @brief Destroy value gesture/base QObject state, without selection clear, cancelled signal or

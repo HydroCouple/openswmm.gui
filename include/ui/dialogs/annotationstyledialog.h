@@ -23,7 +23,7 @@ class QDialogButtonBox;
 class QPropertyModel;
 class QTreeView;
 class QPlainTextEdit;
-class MapCanvas;
+class IMapSurface;
 
 class AnnotationStyleDialog : public QDialog
 {
@@ -41,7 +41,7 @@ public:
      *   GUI-thread/property-model dependency required.
  */
     explicit AnnotationStyleDialog(AnnotationTextItem *item, QWidget *parent = nullptr,
-                                   MapCanvas *canvas = nullptr);
+                                   IMapSurface *canvas = nullptr);
     /**
      * @brief Destroy owned draft/widgets/model without committing unaccepted edits, owning
      *   target/canvas or persisting settings.
@@ -86,7 +86,7 @@ private:
      */
     void accept() override;
     AnnotationTextItem *m_target = nullptr;
-    MapCanvas *m_canvas = nullptr;
+    IMapSurface *m_canvas = nullptr;
 
     AnnotationTextItem *m_item = nullptr;
     QPlainTextEdit *m_text = nullptr; ///< Quick-access editor for the most-edited field.

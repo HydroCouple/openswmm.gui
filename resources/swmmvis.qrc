@@ -32,8 +32,17 @@
         <file alias="Clear">images/clear.svg</file>
         <file alias="Copy">images/copy.svg</file>
         <file alias="Globe">images/globe.svg</file>
+        <file alias="Lock">images/lock.svg</file>
+        <file alias="CompassNorth">images/compass_north.svg</file>
+        <file alias="Perspective">images/perspective.svg</file>
+        <file alias="Orthographic">images/orthographic.svg</file>
+        <file alias="PlanView">images/plan_view.svg</file>
+        <file alias="ViewControls">images/view_controls.svg</file>
+        <file alias="Canvas2D">images/canvas_2d.svg</file>
+        <file alias="Scene3D">images/scene_3d.svg</file>
         <file alias="Layers">images/layers.svg</file>
         <file alias="Ruler">images/ruler.svg</file>
+        <file alias="Identify">images/identify.svg</file>
         <file alias="ToggleOff">images/toggle_off.svg</file>
         <file alias="ToggleOn">images/toggle_on.svg</file>
         <file alias="Extent">images/extent.svg</file>
@@ -142,6 +151,7 @@
         <file alias="Node">images/node.svg</file>
         <file alias="Rainfall">images/rainfall.svg</file>
         <file alias="Sun">images/sun.svg</file>
+        <file alias="Lighting">images/lighting.svg</file>
         <file alias="Thermometer">images/thermometer.svg</file>
         <file alias="Wind">images/wind.svg</file>
         <file alias="Divider">images/divider.svg</file>
@@ -165,6 +175,7 @@
         <file alias="TravelTimeUpstream">images/travel_time_upstream.svg</file>
         <file alias="FlowBalanceDownstream">images/trace_mass_downstream.svg</file>
         <file alias="FlowBalanceUpstream">images/trace_mass_upstream.svg</file>
+        <file alias="ParticleTracer">images/particle_tracer.svg</file>
         <file alias="Legend">images/legend.svg</file>
         <file alias="Evaporation">images/evaporation.svg</file>
         <file alias="splashscreen">images/swmm_collage.png</file>
@@ -220,6 +231,8 @@
         <file alias="FlowArrows">images/flow_arrows.svg</file>
         <file alias="FlowStreaks">images/flow_streaks.svg</file>
         <file alias="WaterSurface">images/water_surface.svg</file>
+        <file alias="SurchargeCone">images/surcharge_cone.svg</file>
+        <file alias="PipeFullness">images/pipe_fullness.svg</file>
         <file alias="VelocityMagnitude">images/velocity_magnitude.svg</file>
         <file alias="Infiltration">images/infiltration.svg</file>
         <file alias="GroundwaterTable">images/groundwater_table.svg</file>
@@ -243,6 +256,7 @@
         <file alias="DockProfiles1D">images/dock_profiles_1d.svg</file>
         <file alias="DockProfiles2D">images/dock_profiles_2d.svg</file>
         <file alias="DockTerrainProfiles">images/dock_terrain_profiles.svg</file>
+        <file alias="DockParticleTracer">images/dock_particle_tracer.svg</file>
         <file alias="LidNode">images/lid_node.svg</file>
         <file alias="FrozenGround">images/frozen_ground.svg</file>
         <file alias="MeshSnow">images/mesh_snow.svg</file>

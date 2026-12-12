@@ -5,10 +5,11 @@
  * @date      2026
  * @license   GPL-3.0-or-later
  *
- * Slice AA — Tools → Plugins. Read-only listing of every filter the
- * FileFilterRegistry knows about (built-in + engine-discovered),
- * grouped by FilterKind. Enable / disable / Add Plugin land in the
- * AA-2 follow-up.
+ * Slice AA — Tools → Plugins. Lists every filter the FileFilterRegistry
+ * knows about (built-in + engine-discovered) grouped by FilterKind, the
+ * engine's process components, and the GUI extensions. A GUI extension's
+ * checkbox sets whether it loads at the next launch, the same switch as
+ * Preferences → Extensions → Installed.
  * @copyright Copyright (c) 2026 Caleb Buahin. All rights reserved.
  */
 
@@ -26,10 +27,11 @@ class PluginsDialog : public QDialog
 public:
     /**
      * @param[in] parent Optional QWidget owner; caller manages parentless dialog.
-     * @brief Build and populate read-only grouped file-filter registry view, refreshing whenever
-     *   shared registry entriesChanged emits.
-     * @note No engine handle, plugin enable/disable/install action or automatic startup rescan
-     *   here. GUI-thread widgets/registry use.
+     * @brief Build and populate the grouped plugin view, refreshing whenever the shared filter
+     *   registry emits entriesChanged or the ExtensionManager emits changed.
+     * @note A GUI extension's checkbox calls ExtensionManager::setEnabled at once (next-launch
+     *   effect). No engine handle, file-filter enable/install action or automatic startup
+     *   rescan here. GUI-thread widgets/registry use.
      */
     explicit PluginsDialog(QWidget *parent = nullptr);
     /**

@@ -8,7 +8,7 @@
  */
 
 #include "map/tools/maptooladdvirtualnode.h"
-#include "map/mapcanvas.h"
+#include "map/imapsurface.h"
 #include "map/mapundostack.h"
 #include "layers/swmmmodellayer.h"
 
@@ -17,7 +17,7 @@
 
 using ConduitSplitPick::ConduitHit;
 
-OpenSWMMVisMapToolAddVirtualNode::OpenSWMMVisMapToolAddVirtualNode(MapCanvas *canvas,
+OpenSWMMVisMapToolAddVirtualNode::OpenSWMMVisMapToolAddVirtualNode(IMapSurface *canvas,
                                                                    QObject *parent)
     : OpenSWMMVisMapTool(QStringLiteral("Add Virtual Junction"), canvas, parent)
 {
@@ -49,7 +49,7 @@ void OpenSWMMVisMapToolAddVirtualNode::mouseMoveEvent(QMouseEvent *event)
     if (!m_canvas)
         return;
     m_hover = ConduitSplitPick::pickConduit(m_canvas, event->pos());
-    m_canvas->invalidate(MapCanvas::Overlay, QStringLiteral("addvj-rubber"));
+    m_canvas->invalidate(IMapSurface::Overlay, QStringLiteral("addvj-rubber"));
 }
 
 void OpenSWMMVisMapToolAddVirtualNode::mousePressEvent(QMouseEvent *event)
@@ -94,7 +94,7 @@ void OpenSWMMVisMapToolAddVirtualNode::mouseReleaseEvent(QMouseEvent *event)
     }
 
     m_hover = {};
-    m_canvas->invalidate(MapCanvas::Scene | MapCanvas::Overlay, QStringLiteral("addvj-commit"));
+    m_canvas->invalidate(IMapSurface::Scene | IMapSurface::Overlay, QStringLiteral("addvj-commit"));
 }
 
 void OpenSWMMVisMapToolAddVirtualNode::paint(QPainter *painter, const MapExtent &,

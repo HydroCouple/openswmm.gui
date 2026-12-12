@@ -879,6 +879,17 @@ target_link_libraries(test_flowparticles PRIVATE Qt6::Gui Qt6::Concurrent)
 target_compile_definitions(test_flowparticles PRIVATE
     FLOW_PARTICLE_TEST_OUTPUT="${PROJECT_SOURCE_DIR}/tests/verification/flow_particles")
 
+add_swmmvis_unit_test(test_particletracesolver
+    test_particletracesolver.cpp
+    ${PROJECT_SOURCE_DIR}/src/output/particletracesolver.cpp
+    ${PROJECT_SOURCE_DIR}/src/output/particletracerun.cpp
+    ${PROJECT_SOURCE_DIR}/src/render/flowparticlemesh.cpp
+    ${PROJECT_SOURCE_DIR}/src/layers/meshspatialgrid.cpp)
+set_target_properties(test_particletracesolver PROPERTIES AUTOMOC ON)
+target_link_libraries(test_particletracesolver PRIVATE Qt6::Concurrent)
+target_compile_definitions(test_particletracesolver PRIVATE
+    PARTICLE_TRACE_TEST_OUTPUT="${PROJECT_SOURCE_DIR}/tests/output/particle_trace")
+
 add_swmmvis_unit_test(test_flowparticle_rendering
     test_flowparticle_rendering.cpp
     ${PROJECT_SOURCE_DIR}/src/map/flowparticlenode.cpp

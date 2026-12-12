@@ -23,6 +23,7 @@
 #include <QSet>
 #include <QString>
 #include <QWidget>
+#include "map/imapsurface.h"
 
 class QLineEdit;
 class QTimer;
@@ -31,7 +32,6 @@ class QUndoStack;
 class QSortFilterProxyModel;
 class QModelIndex;
 class SWMMObjectTreeModel;
-class MapCanvas;
 class SWMMResultsLayer;
 
 /*!
@@ -77,7 +77,7 @@ public:
      *   source-model resets may reapply current bus. Null combinations are permitted, but
      *   no-selection-bus binding leaves user selection local.
      */
-    void setProject(SWMMModelLayer *layer, SelectionManager *selMgr, MapCanvas *canvas = nullptr);
+    void setProject(SWMMModelLayer *layer, SelectionManager *selMgr, IMapSurface *canvas = nullptr);
 
     /*!
      * \brief Rebuild the backing model from the bound layer. Call after
@@ -352,7 +352,7 @@ private:
 
     QPointer<SWMMModelLayer> m_layer;
     QPointer<SelectionManager> m_selMgr;
-    QPointer<MapCanvas> m_canvas;
+    MapSurfacePointer m_canvas;
 
     /*! Reentrancy guard — true while we're applying SelectionManager
      *  changes to the tree (don't bounce them back through

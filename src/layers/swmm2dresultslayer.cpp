@@ -14,6 +14,7 @@
 
 #include "layers/swmm2dresultslayer.h"
 #include "render/sublayers/resultscalarsublayer.h"
+#include "render/sublayers/watersurfacesublayer.h"
 #include "render/classificationcolorsampler.h"
 #include "render/qsg2drenderstats.h"
 #include <QScopeGuard>
@@ -2452,6 +2453,12 @@ SWMM2DResultsLayer::SWMM2DResultsLayer(const QString &name, OpenSWMMVisWorkspace
         QStringLiteral("results2d.cellDepthFill"), this);
     m_smoothDepthFillSublayer = new OpenSWMM::Render::SmoothDepthFillSublayer(
         QStringLiteral("results2d.smoothDepthFill"), this);
+    // 3D globe viewer P5.7: the water surface the 3D view draws over the wet cells (static; the
+    // 2D renderers draw nothing for it). Its edits repaint, so a shown 3D view hears them.
+    m_waterSurfaceSublayer =
+        new OpenSWMM::Render::WaterSurfaceSublayer(QStringLiteral("results2d.waterSurface"), this);
+    connect(m_waterSurfaceSublayer, &OpenSWMM::Render::ISublayer::invalidated, this,
+            &SWMM2DResultsLayer::repaintRequested);
 
     // 2026-07-31 — default the depth fill to CONTOUR BANDS rather than the
     // per-vertex Gouraud smooth fill (user decision; reverses 2026-07-24,
@@ -2573,6 +2580,7 @@ QList<OpenSWMM::Render::ISublayer *> SWMM2DResultsLayer::sublayers() const
             m_meshFillSublayer,
             m_cellDepthFillSublayer,   // flat per-cell depth fill (base)
             m_smoothDepthFillSublayer, // Gouraud smooth depth fill (base)
+            m_waterSurfaceSublayer,    // 3D only (P5.7): nothing in 2D
             m_contourBandSublayer,     m_meshEdgeSublayer,       m_isolineSublayer,
             m_meshNodeSublayer,        m_velocityVectorSublayer, m_flowStreakSublayer,
         };
@@ -2843,6 +2851,10 @@ template <class Job> size_t surfaceJobBytes(const Job &job)
          job.velocityY.capacity()) * sizeof(float) +
         (job.flow.capacity() + job.smooth.capacity()) * sizeof(CellWaterGeometry::CornerDepths) +
         job.sceneCorners.capacity() * sizeof(std::array<float, 3>);
+    if (job.values) // S3: the fast surface's values ride with the frame
+        bytes += (job.values->cellDepth.capacity() + job.values->vertexDepth.capacity()) *
+                     sizeof(float) +
+                 job.values->shown.capacity();
     // Charge shared region geometry per owner conservatively; the budget must
     // also hold when a pan leaves older coverage alive in the frame cache.
     if (job.region)
@@ -2898,7 +2910,12 @@ SWMM2DResultsLayer::SurfaceKey SWMM2DResultsLayer::surfaceKey_(int frame) const
 
 bool SWMM2DResultsLayer::fastSurface_() const
 {
-    return cells_.size() > kFastSurfaceCells && !surface_region_;
+    return cells_.size() > fast_surface_cells_ && !surface_region_;
+}
+
+void SWMM2DResultsLayer::setFastSurfaceCellsForTests(size_t cells)
+{
+    fast_surface_cells_ = cells; // the next request's key decides; cached frames keep theirs
 }
 
 void SWMM2DResultsLayer::readSurfaceInputs_(int t, std::vector<float> &depths,
@@ -3107,13 +3124,16 @@ void SWMM2DResultsLayer::publishSurface_(SurfaceJob &job, quint64 seq)
             if (job.key.fast) {
                 // The triangle records are left behind (see sceneTriangleDepthsDeferred()).
                 install(fast_scene_corners_, job.sceneCorners);
+                fast_values_ = job.values; // S3: shared with the job (and the frame cache)
                 scene_tri_depths_deferred_ = true;
                 if (!max_depth_user_set_)
                     max_depth_ = std::max(max_depth_, job.sceneCornerPeak);
             } else
                 installSceneCorners_(job.sceneCorners, job.sceneCornerPeak, !job.live);
-        } else
+        } else {
+            fast_values_.reset();
             fillSceneCorners_();
+        }
         applyCurrentFlux_(&job.velocityX, &job.velocityY);
     }
     if (graphics_item_)
@@ -3402,6 +3422,7 @@ void SWMM2DResultsLayer::cancelSurfaceJobs_()
     syncSceneTriangleDepths(); // before the compact copy goes
     published_key_ = SurfaceKey{};
     std::vector<std::array<float, 3>>().swap(fast_scene_corners_);
+    fast_values_.reset();          // S3
     published_seq_ = request_seq_; // nothing is in flight any more
 }
 
@@ -4249,14 +4270,47 @@ int SWMM2DResultsLayer::pickCellAt(const QPointF &scenePt) const
     return triCell_[size_t(tri)];
 }
 
+QVariantMap SWMM2DResultsLayer::identifyCell(int cell) const
+{
+    QVariantMap m;
+    if (cell < 0 || cell >= cellCount())
+        return m;
+    m.insert(QStringLiteral("Type"), QStringLiteral("Cell"));
+    m.insert(QStringLiteral("Name"), QString::number(cell));
+    m.insert(QStringLiteral("Cell"), cell);
+    double bed = 0.0;
+    int corners = 0;
+    for (int v : cells_[size_t(cell)])
+        if (v >= 0 && size_t(v) < vz_.size() && std::isfinite(vz_[size_t(v)])) {
+            bed += vz_[size_t(v)];
+            ++corners;
+        }
+    if (corners > 0)
+        bed /= corners;
+    float depth = std::numeric_limits<float>::quiet_NaN();
+    if (!(source_ && source_->readDepthAt(current_time_idx_, cell, depth)) &&
+        size_t(cell) + 1 < cellTri0_.size() &&
+        cellTri0_[size_t(cell)] < cellTri0_[size_t(cell) + 1])
+        depth = sceneTriangleDepth(cellTri0_[size_t(cell)]);
+    if (corners > 0)
+        m.insert(QStringLiteral("Bed elevation (m)"), bed);
+    if (std::isfinite(depth)) {
+        m.insert(QStringLiteral("Depth (m)"), double(depth));
+        if (corners > 0)
+            m.insert(QStringLiteral("Water level (m)"), bed + double(depth));
+    }
+    m.insert(QStringLiteral("Time index"), current_time_idx_);
+    return m;
+}
+
 int SWMM2DResultsLayer::pickDisplayTriAt_(const QPointF &scenePt) const
 {
     // Fast path: the spatial grid narrows the search to the one cell containing
     // the point — O(candidates) instead of an O(n) scan over all cells. The
     // containing triangle is guaranteed to be registered in that cell.
-    if (!m_triGrid.isEmpty()) {
+    if (!m_pickGrid.isEmpty()) {
         const int *b = nullptr, *e = nullptr;
-        m_triGrid.candidatesAtPoint(scenePt.x(), scenePt.y(), b, e);
+        m_pickGrid.candidatesAtPoint(scenePt.x(), scenePt.y(), b, e);
         for (const int *p = b; p < e; ++p) {
             const auto &t = m_sceneTris[*p];
             if (pointInTriangle(scenePt, t.a, t.b, t.c))
@@ -4856,6 +4910,7 @@ void SWMM2DResultsLayer::rebuildSceneGeometry_()
     m_sceneTris.clear();
     m_triGrid.clear(); // drop the stale index; every early-return path below
                        // leaves an empty grid so pickCellAt falls back safely.
+    m_pickGrid.clear();
     tris_.clear();
     triCell_.clear();
     cellTri0_.clear();
@@ -5155,6 +5210,7 @@ void SWMM2DResultsLayer::rebuildSceneGeometry_()
         triBBoxes[i] = QRectF(QPointF(bMinX, bMinY), QPointF(bMaxX, bMaxY));
     }
     m_triGrid.rebuild(triBBoxes);
+    m_pickGrid.rebuild(triBBoxes, 2.0); // point picks: a few dozen candidates a query
 
     cellSurfaces_.resize(cells_.size());
 
@@ -5248,6 +5304,7 @@ void SWMM2DResultsLayer::installSceneCorners_(const std::vector<std::array<float
                                               double peak, bool parallel)
 {
     fast_scene_corners_.clear(); // a fast publish copies its corners again
+    fast_values_.reset();        // S3: a fast publish brings its own
     writeSceneTriangleDepths_(corners, parallel);
     if (!max_depth_user_set_)
         max_depth_ = std::max(max_depth_, peak);
@@ -5338,6 +5395,14 @@ void SWMM2DResultsLayer::fastSurfaceFields_(SurfaceJob &job) const
                 corner[k] = double(vertexDepth[size_t(cells_[c][k])]);
         }
     });
+    // S3: the values the 3D view uploads in place of the corners (fastSurfaceValues()); the
+    // depths are copied, as the job's swap into the display on publish.
+    auto values = std::make_shared<FastSurfaceValues>();
+    values->cellDepth = depths;
+    values->vertexDepth = std::move(vertexDepth);
+    values->shown = std::move(shown);
+    values->frame = job.key.frame;
+    job.values = std::move(values);
 }
 
 void SWMM2DResultsLayer::applyCurrentFlux_(const std::vector<float> *savedVx,
@@ -5618,9 +5683,11 @@ void SWMM2DResultsLayer::onCanvasCRSChanged(const SpatialReferenceSystem *newCan
                                                         newCanvasSRS->ogrSpatialReference());
     }
 
-    const bool wasRegional = bool(published_region_);
     rebuildSceneGeometry_();
-    if (wasRegional && source_ && current_time_idx_ >= 0) {
+    // The rebuild drops the published surface: reload the shown frame (asking for it again loads
+    // nothing), or the native flow streaks wait for a step for their field (3D globe viewer
+    // P5.8c: the window's layer never got particles).
+    if (source_ && current_time_idx_ >= 0) {
         loadFrame_(current_time_idx_);
         return;
     }

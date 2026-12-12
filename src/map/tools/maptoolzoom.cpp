@@ -8,14 +8,14 @@
  */
 
 #include "map/tools/maptoolzoom.h"
-#include "map/mapcanvas.h"
+#include "map/imapsurface.h"
 #include "map/mapextent.h"
 
 #include <QMouseEvent>
 #include <QWheelEvent>
 #include <QPainter>
 
-OpenSWMMVisMapToolZoom::OpenSWMMVisMapToolZoom(MapCanvas *canvas, QObject *parent)
+OpenSWMMVisMapToolZoom::OpenSWMMVisMapToolZoom(IMapSurface *canvas, QObject *parent)
     : OpenSWMMVisMapTool(QStringLiteral("Zoom"), canvas, parent)
 {
 }
@@ -76,7 +76,7 @@ void OpenSWMMVisMapToolZoom::mouseMoveEvent(QMouseEvent *event)
     if (m_dragging) {
         m_currentPixel = event->pos();
         if (m_canvas)
-            m_canvas->invalidate(MapCanvas::Overlay, QStringLiteral("zoom-tool-rubberband"));
+            m_canvas->invalidate(IMapSurface::Overlay, QStringLiteral("zoom-tool-rubberband"));
     }
 }
 
@@ -111,7 +111,8 @@ void OpenSWMMVisMapToolZoom::mouseReleaseEvent(QMouseEvent *event)
     // Extent already mutated above (setExtent / zoomOut / zoomAroundCursor
     // emit extentChanged on their own); we just need raster + scene to
     // rebuild for the new extent.
-    m_canvas->invalidate(MapCanvas::Raster | MapCanvas::Scene, QStringLiteral("zoom-tool-commit"));
+    m_canvas->invalidate(IMapSurface::Raster | IMapSurface::Scene,
+                         QStringLiteral("zoom-tool-commit"));
 }
 
 void OpenSWMMVisMapToolZoom::wheelEvent(QWheelEvent *event)

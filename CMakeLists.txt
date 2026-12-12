@@ -130,6 +130,8 @@ find_package(Qt${QT_VERSION_MAJOR} REQUIRED
 # QSG-2D-1M Phase 8 — qsb compilation for the scalar-fill material shaders.
 if(${QT_VERSION_MAJOR} GREATER_EQUAL 6)
     find_package(Qt6 REQUIRED COMPONENTS ShaderTools)
+    # 3D globe viewer P2.3 — the globe renderer's QRhi (<rhi/qrhi.h>) comes with GuiPrivate.
+    find_package(Qt6 REQUIRED COMPONENTS GuiPrivate)
 endif()
 
 # ── GDAL (GIS/CRS) ──────────────────────────────────────────────────────────
@@ -333,6 +335,9 @@ set(
         include/render/sublayers/meshbcsublayer.h
         include/render/sublayers/couplednodesublayer.h
         include/render/sublayers/coupledcellsublayer.h
+        include/render/sublayers/watersurfacesublayer.h
+        include/render/sublayers/surchargesublayer.h
+        include/render/sublayers/pipefullnesssublayer.h
         include/render/sublayers/groundwatermarkersublayer.h
         include/layers/groundwatermapmarkers.h
         # Slice Z.1 — layer-scope Rule + RuleList (Q_OBJECT classes;
@@ -455,6 +460,7 @@ set(
 
         # ── Layers ───────────────────────────────────────────────────────────
         include/layers/openswmmvislayer.h
+        include/layers/scenesurface.h
         include/layers/tilepyramidlayer.h
         include/layers/gisvectorlayer.h
         include/layers/timeserieslayer.h
@@ -509,6 +515,8 @@ set(
         include/map/mapextent.h
         include/map/crsmanager.h
         include/map/mapcanvas.h
+        include/map/imapsurface.h
+        include/map/mapsurfacenotifier.h
         include/map/maprenderjob.h
         include/map/channelmeshadoptioncommand.h
         include/map/mapundostack.h
@@ -517,6 +525,28 @@ set(
         include/map/objectdefaultsapplier.h
         # FEATURE_LAYER_TO_SWMM_IMPORT — import-specific undo commands.
         include/map/importcommands.h
+
+        # ── 3D scene (workplans/3D_GLOBE_VIEWER_PLAN_2026-12-05.md) ─────────
+        include/scene/scenemath.h
+        include/scene/geoframe.h
+        include/scene/scenecameramodel.h
+        include/scene/tilepyramid.h
+        include/scene/scenenavigationcontroller.h
+        include/scene/globetilegeometry.h
+        include/scene/globerenderer.h
+        include/scene/globesceneitem.h
+        include/scene/basemaptilesource.h
+        include/scene/drapelayers.h
+        include/scene/globeview.h
+        include/scene/heightfield.h
+        include/scene/meshbed.h
+        include/scene/meshlabels.h
+        include/scene/surfacekind.h
+        include/scene/terraindisplaymodel.h
+        include/scene/terraintilesource.h
+        include/scene/sceneoverlaywidget.h
+        include/scene/modelmarker.h
+        include/scene/sceneviewactions.h
         # Undoable per-cell 2D mesh attribute edits (toolbar / panel / dialog).
         include/map/meshcommands.h
         # Slice BB Phase 8.6.16 — QUndoCommand for per-class renderer edits.
@@ -552,6 +582,7 @@ set(
         include/map/nodepicksession.h
         include/map/tools/maptoolpick2dcells.h
         include/map/tools/maptoolmeshprofile.h
+        include/map/tools/maptoolparticlerelease.h
         include/map/tools/maptoolmeshselectvertex.h
         include/map/tools/maptoolmeshselectedge.h
         include/map/tools/maptoolidentify.h
@@ -725,10 +756,18 @@ set(
         # ── Output (Slice QA) ────────────────────────────────────────────────
         include/output/outputstatsregistry.h
         include/layers/traceanalysislayer.h
+        include/layers/particletracelayer.h
+        include/output/particletracecontroller.h
         include/ui/dialogs/traceanalysisdialog.h
         include/output/tracecontroller.h
         include/output/tracedata.h
         include/output/traceanalysisstore.h
+        include/output/particletracesolver.h
+        include/output/particletracerun.h
+        include/output/particletracefile.h
+        include/output/particletracereport.h
+        include/output/particletracejob.h
+        include/io/hdf5lock.h
 
         # ── Simulation ───────────────────────────────────────────────────────
         include/simulation/runpathresolver.h
@@ -761,6 +800,8 @@ set(
         # ── UI panels ────────────────────────────────────────────────────────
         include/ui/panels/attributedelegates.h
         include/ui/panels/propertiespanel.h
+        include/ui/panels/particletracedock.h
+        include/ui/panels/particletracepanel.h
         include/ui/panels/sectionviewpanel.h
         include/ui/panels/attributetablepanel.h
         include/ui/panels/layertreepanel.h
@@ -784,6 +825,8 @@ set(
         include/ui/panels/legenddock.h
         # Slice Z.18 — always-open layer-styling editor dock.
         include/ui/panels/layerstylingdock.h
+        # I2 — an imagery layer's Symbology: where it is draped in 3D.
+        include/ui/panels/imagerysymbologypanel.h
 
         # ── UI models (Slice BB Phase 8.6.16) ────────────────────────────────
         include/ui/models/legendlayertreemodel.h
@@ -883,6 +926,7 @@ set(
         include/ui/toolbars/ribbonlayoutsolver.h
         include/ui/toolbars/ribbonsplitbutton.h
         include/ui/toolbars/terraintoolbar.h
+        include/ui/toolbars/viewtoolbar.h
 
         # ── UI widgets ───────────────────────────────────────────────────────
         include/ui/widgets/commandpalette.h
@@ -896,6 +940,12 @@ set(
         include/ui/widgets/perattributethemingwidget.h
         include/ui/widgets/legendoverlay.h
         include/ui/widgets/maptoolsoverlay.h
+        include/ui/widgets/overlaychrome.h
+        include/ui/widgets/viewcontrolsoverlay.h
+        include/ui/widgets/planlockchip.h
+        include/ui/widgets/terrainpopover.h
+        include/ui/widgets/sunpopover.h
+        include/ui/widgets/viewreadout.h
         include/ui/widgets/playbackstrip.h
         include/ui/widgets/timeoverlay.h
         include/ui/widgets/interactivechartview.h
@@ -967,6 +1017,7 @@ set(
         include/ui/dialogs/inletjunctionsetupdialog.h
         include/ui/dialogs/hydrographgroupeditor.h
         include/ui/dialogs/newprojectdialog.h
+        include/ui/dialogs/installedextensionspage.h
         include/ui/dialogs/pluginsdialog.h
         include/ui/dialogs/preferencesdialog.h
         # Object Defaults preferences page (self-contained widget).
@@ -1037,6 +1088,8 @@ set(
         # O2-1 — 2D results layer-level display panel.
         include/ui/dialogs/swmm2dresultsstylepanel.h
         include/ui/dialogs/swmm2dmeshstylepanel.h
+        include/ui/dialogs/particletracestylepanel.h
+        include/ui/dialogs/particletracereportdialog.h
         # Raster symbology — renderer chooser + classification / paletted /
         # RGB pages for GISRasterLayer.
         include/ui/dialogs/rastersymbologypanel.h
@@ -1250,6 +1303,9 @@ set(
         src/render/sublayers/meshbcsublayer.cpp
         src/render/sublayers/couplednodesublayer.cpp
         src/render/sublayers/coupledcellsublayer.cpp
+        src/render/sublayers/watersurfacesublayer.cpp
+        src/render/sublayers/surchargesublayer.cpp
+        src/render/sublayers/pipefullnesssublayer.cpp
         src/render/sublayers/groundwatermarkersublayer.cpp
         src/layers/groundwatermapmarkers.cpp
 
@@ -1368,6 +1424,7 @@ set(
         src/map/mapextent.cpp
         src/map/crsmanager.cpp
         src/map/mapcanvas.cpp
+        src/map/mapsurfacenotifier.cpp
         src/map/maprenderjob.cpp
         src/map/channelmeshadoptioncommand.cpp
         src/map/mapundostack.cpp
@@ -1376,6 +1433,39 @@ set(
         src/map/objectdefaultsapplier.cpp
         # FEATURE_LAYER_TO_SWMM_IMPORT — import-specific undo commands.
         src/map/importcommands.cpp
+
+        # 3D scene (workplans/3D_GLOBE_VIEWER_PLAN_2026-12-05.md)
+        src/scene/geoframe.cpp
+        src/scene/scenecameramodel.cpp
+        src/scene/tilepyramid.cpp
+        src/scene/scenenavigationcontroller.cpp
+        src/scene/globerenderer.cpp
+        src/scene/networksnapshot.cpp
+        src/scene/extrusionsnapshot.cpp
+        src/scene/catchmentsnapshot.cpp
+        src/scene/meshsnapshot.cpp
+        src/scene/particlesnapshot.cpp
+        src/scene/meshpick.cpp
+        src/scene/meshpass.cpp
+        src/scene/meshlocator.cpp
+        src/scene/extrusionpass.cpp
+        src/scene/meshoverlaypass.cpp
+        src/scene/particlepass.cpp
+        src/scene/surchargepass.cpp
+        src/scene/waterpass.cpp
+        src/scene/networkpass.cpp
+        src/scene/globesceneitem.cpp
+        src/scene/basemaptilesource.cpp
+        src/scene/drapelayers.cpp
+        src/scene/globeview.cpp
+        src/scene/heightfield.cpp
+        src/scene/meshbed.cpp
+        src/scene/meshlabels.cpp
+        src/scene/terraindisplaymodel.cpp
+        src/scene/terraintilesource.cpp
+        src/scene/sceneoverlaywidget.cpp
+        src/scene/modelmarker.cpp
+        src/scene/sceneviewactions.cpp
         # Undoable per-cell 2D mesh attribute edits (toolbar / panel / dialog).
         src/map/meshcommands.cpp
         # Slice BB Phase 8.6.16 — QUndoCommand for per-class renderer edits.
@@ -1409,6 +1499,7 @@ set(
         src/map/nodepicksession.cpp
         src/map/tools/maptoolpick2dcells.cpp
         src/map/tools/maptoolmeshprofile.cpp
+        src/map/tools/maptoolparticlerelease.cpp
         src/map/tools/maptoolmeshselectvertex.cpp
         src/map/tools/maptoolmeshselectedge.cpp
         src/map/tools/maptoolidentify.cpp
@@ -1602,11 +1693,18 @@ set(
         # Output (Slice QA)
         src/output/outputstatsregistry.cpp
         src/layers/traceanalysislayer.cpp
+        src/layers/particletracelayer.cpp
+        src/output/particletracecontroller.cpp
         src/ui/dialogs/traceanalysisdialog.cpp
         src/output/tracecontroller.cpp
         src/output/tracedata.cpp
         src/output/tracesnapshot.cpp
         src/output/traceanalysisstore.cpp
+        src/output/particletracesolver.cpp
+        src/output/particletracerun.cpp
+        src/output/particletracefile.cpp
+        src/output/particletracereport.cpp
+        src/output/particletracejob.cpp
 
         # Simulation
         src/simulation/runpathresolver.cpp
@@ -1640,6 +1738,8 @@ set(
         # UI panels
         src/ui/panels/attributedelegates.cpp
         src/ui/panels/propertiespanel.cpp
+        src/ui/panels/particletracedock.cpp
+        src/ui/panels/particletracepanel.cpp
         src/ui/panels/sectionviewpanel.cpp
 
         # ── Section view (Slice SP) ──────────────────────────────────────────
@@ -1689,6 +1789,8 @@ set(
         src/ui/panels/legenddock.cpp
         # Slice Z.18 — always-open layer-styling editor dock.
         src/ui/panels/layerstylingdock.cpp
+        # I2 — an imagery layer's Symbology: where it is draped in 3D.
+        src/ui/panels/imagerysymbologypanel.cpp
 
         # UI models (Slice BB Phase 8.6.16 — legend layer tree).
         src/ui/models/legendlayertreemodel.cpp
@@ -1788,6 +1890,7 @@ set(
         src/ui/dialogs/inletjunctionsetupdialog.cpp
         src/ui/dialogs/hydrographgroupeditor.cpp
         src/ui/dialogs/newprojectdialog.cpp
+        src/ui/dialogs/installedextensionspage.cpp
         src/ui/dialogs/pluginsdialog.cpp
         src/ui/dialogs/preferencesdialog.cpp
         # Object Defaults preferences page (self-contained widget).
@@ -1851,6 +1954,8 @@ set(
         # O2-1 — 2D results layer-level display panel.
         src/ui/dialogs/swmm2dresultsstylepanel.cpp
         src/ui/dialogs/swmm2dmeshstylepanel.cpp
+        src/ui/dialogs/particletracestylepanel.cpp
+        src/ui/dialogs/particletracereportdialog.cpp
         src/ui/dialogs/rastersymbologypanel.cpp
         # SE.4 — dedicated editors for the raster / mesh / 2D archetypes.
         src/ui/dialogs/editors/symbolstyleeditors2d.cpp
@@ -1918,6 +2023,7 @@ set(
         src/ui/toolbars/ribbongroup.cpp
         src/ui/toolbars/ribbonsplitbutton.cpp
         src/ui/toolbars/terraintoolbar.cpp
+        src/ui/toolbars/viewtoolbar.cpp
 
         # Widgets
         src/ui/widgets/basemaphttpheaderswidget.cpp
@@ -1926,6 +2032,12 @@ set(
         src/ui/widgets/perattributethemingwidget.cpp
         src/ui/widgets/legendoverlay.cpp
         src/ui/widgets/maptoolsoverlay.cpp
+        src/ui/widgets/overlaychrome.cpp
+        src/ui/widgets/viewcontrolsoverlay.cpp
+        src/ui/widgets/planlockchip.cpp
+        src/ui/widgets/terrainpopover.cpp
+        src/ui/widgets/sunpopover.cpp
+        src/ui/widgets/viewreadout.cpp
         src/ui/widgets/playbackstrip.cpp
         src/ui/widgets/timeoverlay.cpp
         src/ui/widgets/interactivechartview.cpp
@@ -1976,6 +2088,7 @@ if(${QT_VERSION_MAJOR} GREATER_EQUAL 6)
         ${PROJECT_SOURCES}
         resources/swmmvis.qrc
         resources/about.qrc
+        resources/basemap/world_basemap.qrc
     )
     # QSG-2D-1M Phase 8 — compile the scalar-fill material shaders to .qsb
     # (resource paths :/resources/shaders/scalarfill.{vert,frag}.qsb).
@@ -1990,6 +2103,53 @@ if(${QT_VERSION_MAJOR} GREATER_EQUAL 6)
             resources/shaders/flowparticle.vert
             resources/shaders/flowparticle.frag
             resources/shaders/mapmask.frag
+    )
+    # 3D globe viewer P2.3 — the globe's tile and sky shaders (:/scene/shaders/*.qsb). Texture
+    # arrays and gl_VertexIndex need GLSL 330 / ES 300.
+    qt_add_shaders(SWMMVis "swmmvis_globe_shaders"
+        GLSL "300es,330"
+        PREFIX "/scene"
+        BASE "${CMAKE_CURRENT_SOURCE_DIR}/src/scene"
+        FILES
+            src/scene/shaders/globe_tile.vert
+            src/scene/shaders/globe_tile.frag
+            src/scene/shaders/globe_tile_decal.vert
+            src/scene/shaders/globe_tile_decal.frag
+            src/scene/shaders/globe_sky.vert
+            src/scene/shaders/globe_sky.frag
+            src/scene/shaders/network_line.vert
+            src/scene/shaders/network_line.frag
+            src/scene/shaders/network_marker.vert
+            src/scene/shaders/network_marker.frag
+            src/scene/shaders/network_arrow.vert
+            src/scene/shaders/network_arrow.frag
+            src/scene/shaders/network_solid.vert
+            src/scene/shaders/network_solid.frag
+            src/scene/shaders/network_layer.vert
+            src/scene/shaders/network_layer.frag
+            src/scene/shaders/mesh_cells.vert
+            src/scene/shaders/mesh_cells.frag
+            src/scene/shaders/mesh_cells_decal.frag
+            src/scene/shaders/mesh_locate.vert
+            src/scene/shaders/mesh_locate.frag
+            src/scene/shaders/mesh_field.frag
+            src/scene/shaders/depth_copy.vert
+            src/scene/shaders/depth_copy.frag
+            src/scene/shaders/mesh_water.vert
+            src/scene/shaders/mesh_water.frag
+            src/scene/shaders/mesh_vertex.vert
+            src/scene/shaders/mesh_arrow.vert
+            src/scene/shaders/mesh_arrow.frag
+            src/scene/shaders/mesh_streak.vert
+            src/scene/shaders/mesh_streak.frag
+            src/scene/shaders/particle_cells.vert
+            src/scene/shaders/particle_cells.frag
+            src/scene/shaders/surcharge_cone.vert
+            src/scene/shaders/surcharge_cone.frag
+            src/scene/shaders/network_fill.vert
+            src/scene/shaders/network_fill.frag
+            src/scene/shaders/extrusion.vert
+            src/scene/shaders/extrusion.frag
     )
     # Compile translation/*.ts and embed the .qm files under :/i18n, where main.cpp's loader
     # looks; also gives translators the SWMMVis_lupdate / update_translations targets.
@@ -2036,6 +2196,7 @@ target_link_libraries(SWMMVis
         Qt${QT_VERSION_MAJOR}::Quick
         Qt${QT_VERSION_MAJOR}::QuickWidgets
         Qt${QT_VERSION_MAJOR}::PrintSupport
+        Qt6::GuiPrivate
         GDAL::GDAL
         HydroCoupleOgc::HydroCoupleOgc
         OpenSSL::SSL

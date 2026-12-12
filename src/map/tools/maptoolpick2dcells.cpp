@@ -11,7 +11,7 @@
 
 #include "layers/swmm2dmeshlayer.h"
 #include "layers/swmm2dresultslayer.h"
-#include "map/mapcanvas.h"
+#include "map/imapsurface.h"
 #include "map/mapextent.h"
 #include "mesh/meshobjectref.h"
 #include "plot/mesh2drunlayer.h"
@@ -29,7 +29,7 @@
 #include <algorithm>
 #include <cmath>
 
-MapToolPick2DCells::MapToolPick2DCells(MapCanvas *canvas, SelectionManager *selection,
+MapToolPick2DCells::MapToolPick2DCells(IMapSurface *canvas, SelectionManager *selection,
                                        QObject *parent)
     : OpenSWMMVisMapTool(QStringLiteral("pick-2d-cells"), canvas, parent), m_selection(selection)
 {
@@ -45,7 +45,7 @@ void MapToolPick2DCells::setMode(Mode m)
     m_drawing = false;
     m_lassoMapPts.clear();
     if (m_canvas)
-        m_canvas->invalidate(MapCanvas::Overlay, QStringLiteral("pick2dcells-mode"));
+        m_canvas->invalidate(IMapSurface::Overlay, QStringLiteral("pick2dcells-mode"));
 }
 
 void MapToolPick2DCells::setTargetLayer(SWMM2DResultsLayer *layer)
@@ -73,7 +73,7 @@ void MapToolPick2DCells::deactivate()
     m_pendingRightPlot = false;
     m_lassoMapPts.clear();
     if (m_canvas)
-        m_canvas->invalidate(MapCanvas::Overlay, QStringLiteral("pick2dcells-deactivate"));
+        m_canvas->invalidate(IMapSurface::Overlay, QStringLiteral("pick2dcells-deactivate"));
     OpenSWMMVisMapTool::deactivate();
 }
 
@@ -245,7 +245,7 @@ void MapToolPick2DCells::mousePressEvent(QMouseEvent *event)
                     m_lassoMapPts.removeLast();
                     if (m_lassoMapPts.isEmpty())
                         m_drawing = false;
-                    m_canvas->invalidate(MapCanvas::Overlay,
+                    m_canvas->invalidate(IMapSurface::Overlay,
                                          QStringLiteral("pick2dcells-lasso-undo"));
                 }
                 return;
@@ -269,7 +269,7 @@ void MapToolPick2DCells::mousePressEvent(QMouseEvent *event)
         m_lassoMapPts.push_back(QPointF(mx, my));
         m_drawing = true;
         m_cursorPixel = event->pos();
-        m_canvas->invalidate(MapCanvas::Overlay, QStringLiteral("pick2dcells-lasso-vertex"));
+        m_canvas->invalidate(IMapSurface::Overlay, QStringLiteral("pick2dcells-lasso-vertex"));
     }
 }
 
@@ -288,10 +288,10 @@ void MapToolPick2DCells::mouseMoveEvent(QMouseEvent *event)
             m_dragging = true;
         }
         if (m_dragging)
-            m_canvas->invalidate(MapCanvas::Overlay, QStringLiteral("pick2dcells-box-drag"));
+            m_canvas->invalidate(IMapSurface::Overlay, QStringLiteral("pick2dcells-box-drag"));
     } else if (m_drawing) {
         m_cursorPixel = event->pos();
-        m_canvas->invalidate(MapCanvas::Overlay, QStringLiteral("pick2dcells-lasso-preview"));
+        m_canvas->invalidate(IMapSurface::Overlay, QStringLiteral("pick2dcells-lasso-preview"));
     }
 }
 
@@ -333,7 +333,7 @@ void MapToolPick2DCells::mouseReleaseEvent(QMouseEvent *event)
     if (hits.isEmpty() && event->modifiers() == Qt::NoModifier) {
         if (m_selection)
             m_selection->clear();
-        m_canvas->invalidate(MapCanvas::Scene | MapCanvas::Overlay,
+        m_canvas->invalidate(IMapSurface::Scene | IMapSurface::Overlay,
                              QStringLiteral("pick2dcells-box-clear"));
         return;
     }
@@ -343,7 +343,7 @@ void MapToolPick2DCells::mouseReleaseEvent(QMouseEvent *event)
     // (not Overlay alone) because the highlight lives in layer content: the
     // mesh renders through the QSG framebuffer, which only the Scene channel
     // marks dirty.
-    m_canvas->invalidate(MapCanvas::Scene | MapCanvas::Overlay,
+    m_canvas->invalidate(IMapSurface::Scene | IMapSurface::Overlay,
                          QStringLiteral("pick2dcells-box-end"));
 }
 
@@ -376,7 +376,7 @@ void MapToolPick2DCells::mouseDoubleClickEvent(QMouseEvent *event)
     if (m_lassoMapPts.size() < 3) {
         m_drawing = false;
         m_lassoMapPts.clear();
-        m_canvas->invalidate(MapCanvas::Overlay, QStringLiteral("pick2dcells-lasso-cancel"));
+        m_canvas->invalidate(IMapSurface::Overlay, QStringLiteral("pick2dcells-lasso-cancel"));
         return;
     }
 
@@ -394,7 +394,7 @@ void MapToolPick2DCells::mouseDoubleClickEvent(QMouseEvent *event)
     applySelection_(hits, event->modifiers());
     // After applySelection_, and on the Scene channel — see the box-select
     // path above for why.
-    m_canvas->invalidate(MapCanvas::Scene | MapCanvas::Overlay,
+    m_canvas->invalidate(IMapSurface::Scene | IMapSurface::Overlay,
                          QStringLiteral("pick2dcells-lasso-commit"));
 }
 
@@ -408,7 +408,7 @@ void MapToolPick2DCells::keyPressEvent(QKeyEvent *event)
         if (m_selection)
             m_selection->clear();
         if (m_canvas)
-            m_canvas->invalidate(MapCanvas::Overlay, QStringLiteral("pick2dcells-esc"));
+            m_canvas->invalidate(IMapSurface::Overlay, QStringLiteral("pick2dcells-esc"));
         break;
     case Qt::Key_B:
         setMode(Mode::Box);

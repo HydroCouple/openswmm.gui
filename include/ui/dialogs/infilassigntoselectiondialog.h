@@ -47,8 +47,8 @@
 #include <QPointer>
 #include <QString>
 #include <QVector>
+#include "map/imapsurface.h"
 
-class MapCanvas;
 class SelectionManager;
 class SWMM2DMeshLayer;
 
@@ -87,8 +87,9 @@ public:
      *  canvas / selection before raising it, so switching project windows
      *  cannot leave the dialog writing into the previous project's mesh.
      */
-    static void showFor(SWMM2DMeshLayer *meshLayer, MapCanvas *canvas, SelectionManager *selection,
-                        const QString &depthUnitLabel, QWidget *parent);
+    static void showFor(SWMM2DMeshLayer *meshLayer, IMapSurface *canvas,
+                        SelectionManager *selection, const QString &depthUnitLabel,
+                        QWidget *parent);
 
     /**
      * @brief Build a modal whole-row infiltration editor bound to guarded project objects.
@@ -103,7 +104,7 @@ public:
      * and mesh edits run on the GUI thread; this constructor does not itself enable
      * delete-on-close.
      */
-    InfilAssignToSelectionDialog(SWMM2DMeshLayer *meshLayer, MapCanvas *canvas,
+    InfilAssignToSelectionDialog(SWMM2DMeshLayer *meshLayer, IMapSurface *canvas,
                                  SelectionManager *selection, const QString &depthUnitLabel,
                                  QWidget *parent = nullptr);
 
@@ -120,7 +121,7 @@ public:
      *
      * @details Point the dialog at another project's mesh / canvas / selection.
      */
-    void rebind(SWMM2DMeshLayer *meshLayer, MapCanvas *canvas, SelectionManager *selection,
+    void rebind(SWMM2DMeshLayer *meshLayer, IMapSurface *canvas, SelectionManager *selection,
                 const QString &depthUnitLabel);
 
 private slots:
@@ -223,7 +224,7 @@ private:
     void refreshSelectionState();
 
     QPointer<SWMM2DMeshLayer> m_mesh;
-    QPointer<MapCanvas> m_canvas;
+    MapSurfacePointer m_canvas;
     QPointer<SelectionManager> m_selection;
     QString m_depthUnitLabel;
 

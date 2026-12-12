@@ -11,7 +11,7 @@
 #include "core/displaynumber.h"
 #include "assignment/heatassignment.h"
 #include "layers/gisrasterlayer.h"
-#include "map/mapcanvas.h"
+#include "map/imapsurface.h"
 #include "map/mapundostack.h"
 #include "map/spatialreferencesystem.h"
 #include "ui/util/tableclipboard.h"
@@ -34,7 +34,7 @@
 
 namespace OpenSWMMVis
 {
-HeatRasterAssignDialog::HeatRasterAssignDialog(SWMMModelLayer *model, MapCanvas *canvas,
+HeatRasterAssignDialog::HeatRasterAssignDialog(SWMMModelLayer *model, IMapSurface *canvas,
                                                QWidget *parent)
     : QDialog(parent)
 {
@@ -107,7 +107,7 @@ HeatRasterAssignDialog::HeatRasterAssignDialog(SWMMModelLayer *model, MapCanvas 
     };
     auto state = std::make_shared<State>();
     QPointer<SWMMModelLayer> owner(model);
-    QPointer<MapCanvas> map(canvas);
+    MapSurfacePointer map(canvas);
     auto invalidate = [apply, table, status] {
         apply->setEnabled(false);
         table->setRowCount(0);

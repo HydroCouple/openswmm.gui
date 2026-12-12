@@ -9,9 +9,10 @@
 
 #include "map/tools/maptoolmeshselectedge.h"
 
+#include "core/preferencesmanager.h"
 #include "layers/openswmmvislayer.h"
 #include "layers/swmm2dmeshlayer.h"
-#include "map/mapcanvas.h"
+#include "map/imapsurface.h"
 #include "mesh/meshboundarygraph.h"
 #include "mesh/meshcellgeom.h"
 #include "mesh/meshobjectref.h"
@@ -29,7 +30,7 @@
 #include <algorithm>
 #include <cmath>
 
-MapToolMeshSelectEdge::MapToolMeshSelectEdge(MapCanvas *canvas, SelectionManager *selection,
+MapToolMeshSelectEdge::MapToolMeshSelectEdge(IMapSurface *canvas, SelectionManager *selection,
                                              QObject *parent)
     : OpenSWMMVisMapTool(QStringLiteral("mesh-select-edge"), canvas, parent), m_selection(selection)
 {
@@ -54,7 +55,7 @@ void MapToolMeshSelectEdge::deactivate()
     m_pathClickHandled = false;
     m_lastEdgeSlot = -1;
     if (m_canvas)
-        m_canvas->invalidate(MapCanvas::Overlay, QStringLiteral("mesh-edge-tool-deactivate"));
+        m_canvas->invalidate(IMapSurface::Overlay, QStringLiteral("mesh-edge-tool-deactivate"));
     OpenSWMMVisMapTool::deactivate();
 }
 
@@ -82,7 +83,7 @@ void MapToolMeshSelectEdge::clearPathAnchor_()
         return;
     m_pathAnchorSlot = -1;
     if (m_canvas)
-        m_canvas->invalidate(MapCanvas::Overlay, QStringLiteral("mesh-edge-anchor-clear"));
+        m_canvas->invalidate(IMapSurface::Overlay, QStringLiteral("mesh-edge-anchor-clear"));
 }
 
 void MapToolMeshSelectEdge::onMeshGeometryReady_()
@@ -90,6 +91,19 @@ void MapToolMeshSelectEdge::onMeshGeometryReady_()
     // Slot numbering no longer means the same edge after a rebuild.
     clearPathAnchor_();
     m_lastEdgeSlot = -1;
+}
+
+bool MapToolMeshSelectEdge::boundaryFlagsReady_() const
+{
+    return m_target && m_target->sceneGeometryComplete();
+}
+
+bool MapToolMeshSelectEdge::waitForBoundaryFlags_()
+{
+    if (boundaryFlagsReady_())
+        return false;
+    emit statusMessageChanged(tr("Boundary edges can be picked once the mesh finishes loading."));
+    return true;
 }
 
 SWMM2DMeshLayer *MapToolMeshSelectEdge::findActiveMeshLayer_() const
@@ -115,15 +129,29 @@ QPointF MapToolMeshSelectEdge::pixelToScene_(int px, int py) const
     return QPointF(mx, -my);
 }
 
+double MapToolMeshSelectEdge::pickTolerancePx_() const
+{
+    return std::max(double(PreferencesManager::instance()->clickTolerancePx()), kPickTolPx);
+}
+
+double MapToolMeshSelectEdge::pixelsPerSceneUnitAt_(const QPoint &pixel) const
+{
+    // The larger footprint of one pixel along x and along y (OpenSWMMVisMapToolSelect::selectAtPoint
+    // measures its tolerance the same way): the tolerance is in pixels on the screen.
+    const QPointF sp = pixelToScene_(pixel.x(), pixel.y());
+    const QPointF diagonal = pixelToScene_(pixel.x() + 1, pixel.y() + 1);
+    const double footprint =
+        std::max(std::abs(diagonal.x() - sp.x()), std::abs(diagonal.y() - sp.y()));
+    return footprint > 0.0 ? 1.0 / footprint : 1.0;
+}
+
 int MapToolMeshSelectEdge::pickEdgeAtPixel_(const QPoint &pos, bool boundaryOnly) const
 {
     if (!m_target)
         return -1;
     const QPointF sp = pixelToScene_(pos.x(), pos.y());
-    const QPointF spx = pixelToScene_(pos.x() + 1, pos.y());
-    const double dsx = std::abs(spx.x() - sp.x());
-    const double pxPerSceneUnit = (dsx > 0.0) ? (1.0 / dsx) : 1.0;
-    return m_target->pickEdgeAt(sp.x(), sp.y(), kPickTolPx, pxPerSceneUnit, boundaryOnly);
+    return m_target->pickEdgeAt(sp.x(), sp.y(), pickTolerancePx_(), pixelsPerSceneUnitAt_(pos),
+                                boundaryOnly);
 }
 
 int MapToolMeshSelectEdge::pathStartFromSelection_() const
@@ -172,6 +200,8 @@ void MapToolMeshSelectEdge::handlePathClick_(const QPoint &pos)
         retargetMeshLayer_();
     if (!m_target || !m_selection)
         return;
+    if (waitForBoundaryFlags_())
+        return;
 
     // Path picking is boundary-only regardless of the A/B interior toggle:
     // the graph has no interior arcs to route along.
@@ -189,7 +219,7 @@ void MapToolMeshSelectEdge::handlePathClick_(const QPoint &pos)
             tr("Path anchor set — Ctrl-click another boundary edge to add the "
                "chain between them."));
         if (m_canvas)
-            m_canvas->invalidate(MapCanvas::Overlay, QStringLiteral("mesh-edge-anchor-set"));
+            m_canvas->invalidate(IMapSurface::Overlay, QStringLiteral("mesh-edge-anchor-set"));
         return;
     }
 
@@ -218,7 +248,7 @@ void MapToolMeshSelectEdge::handlePathClick_(const QPoint &pos)
     // Scene, not Overlay alone — the highlight is layer content behind the
     // cached QSG framebuffer (see mouseReleaseEvent).
     if (m_canvas)
-        m_canvas->invalidate(MapCanvas::Scene | MapCanvas::Overlay,
+        m_canvas->invalidate(IMapSurface::Scene | IMapSurface::Overlay,
                              QStringLiteral("mesh-edge-path-select"));
 }
 
@@ -233,12 +263,11 @@ void MapToolMeshSelectEdge::mousePressEvent(QMouseEvent *event)
             retargetMeshLayer_();
         if (!m_target)
             return;
+        if (m_boundaryOnly && waitForBoundaryFlags_())
+            return;
         const QPointF sp = pixelToScene_(event->pos().x(), event->pos().y());
-        const QPointF spx = pixelToScene_(event->pos().x() + 1, event->pos().y());
-        const double dsx = std::abs(spx.x() - sp.x());
-        const double pxPerSceneUnit = (dsx > 0.0) ? (1.0 / dsx) : 1.0;
-        const int flat =
-            m_target->pickEdgeAt(sp.x(), sp.y(), kPickTolPx, pxPerSceneUnit, m_boundaryOnly);
+        const int flat = m_target->pickEdgeAt(sp.x(), sp.y(), pickTolerancePx_(),
+                                              pixelsPerSceneUnitAt_(event->pos()), m_boundaryOnly);
         if (flat < 0)
             return;
         const int tri = mesh::slotCell(flat);
@@ -248,7 +277,7 @@ void MapToolMeshSelectEdge::mousePressEvent(QMouseEvent *event)
                             SelectionManager::Replace);
         m_lastEdgeSlot = flat;
         if (m_canvas)
-            m_canvas->invalidate(MapCanvas::Scene | MapCanvas::Overlay,
+            m_canvas->invalidate(IMapSurface::Scene | IMapSurface::Overlay,
                                  QStringLiteral("mesh-edge-rclick"));
 
         // Same attribute picker as the 1D select tool. No availability
@@ -293,7 +322,7 @@ void MapToolMeshSelectEdge::mouseMoveEvent(QMouseEvent *event)
                 m_dragging = true;
         }
         if (m_dragging)
-            m_canvas->invalidate(MapCanvas::Overlay, QStringLiteral("mesh-edge-rubberband"));
+            m_canvas->invalidate(IMapSurface::Overlay, QStringLiteral("mesh-edge-rubberband"));
     }
 }
 
@@ -316,58 +345,38 @@ void MapToolMeshSelectEdge::mouseReleaseEvent(QMouseEvent *event)
         m_dragging = false;
         return;
     }
+    if (m_boundaryOnly && waitForBoundaryFlags_()) {
+        // The rubber band, if any, goes; the selection stays.
+        m_dragging = false;
+        m_canvas->invalidate(IMapSurface::Overlay, QStringLiteral("mesh-edge-not-ready"));
+        return;
+    }
 
     const bool addMode = event->modifiers().testFlag(Qt::ShiftModifier);
     const SelectionManager::Mode mode = addMode ? SelectionManager::Add : SelectionManager::Replace;
 
     const QString sourcePath = m_target->sourcePath();
-    const auto &triangles = m_target->mesh().triangles;
-    const auto &nodes = m_target->m_sceneNodes;
 
     if (m_dragging) {
-        // Box select: every edge whose midpoint falls inside the box.
+        // Box select: every edge that meets the box (Owner 2026-12-10 (P4): its segment, not its
+        // midpoint, so a thin box across an edge takes it).
         const QPointF a = pixelToScene_(m_startPixel.x(), m_startPixel.y());
         const QPointF b = pixelToScene_(m_currentPixel.x(), m_currentPixel.y());
-        QRectF box(a, b);
-        box = box.normalized();
+        const QRectF box = QRectF(a, b).normalized();
         QSet<SWMMObjectRef> picked;
-        for (int t = 0; t < triangles.size(); ++t) {
-            const auto &tri = triangles[t];
-            const int nv = tri.vertexCount();
-            bool valid = true;
-            for (int k = 0; k < nv; ++k) {
-                const int v = tri.vertex(k);
-                if (v < 0 || v >= nodes.size()) {
-                    valid = false;
-                    break;
-                }
-            }
-            if (!valid)
-                continue;
-            for (int e = 0; e < nv; ++e) {
-                if (m_boundaryOnly && !m_target->isBoundaryEdge(t, e))
-                    continue;
-                int va = -1, vb = -1;
-                mesh::edgeEndpoints(tri, e, va, vb);
-                const QPointF mid = (nodes[va].pt + nodes[vb].pt) * 0.5;
-                if (!box.contains(mid))
-                    continue;
-                picked.insert(mesh::MeshObjectRef::edge(sourcePath, t, e));
-            }
-        }
+        for (int flat : m_target->pickEdgesInRect(box, m_boundaryOnly))
+            picked.insert(
+                mesh::MeshObjectRef::edge(sourcePath, mesh::slotCell(flat), mesh::slotLocal(flat)));
         m_selection->select(picked, mode);
         // "The selected edge" is ambiguous after a box select, so a following
         // Ctrl-click places a fresh anchor rather than guessing a start.
         m_lastEdgeSlot = -1;
-        m_canvas->invalidate(MapCanvas::Overlay, QStringLiteral("mesh-edge-rubberband-done"));
+        m_canvas->invalidate(IMapSurface::Overlay, QStringLiteral("mesh-edge-rubberband-done"));
     } else {
         // Single click: nearest edge within tolerance.
         const QPointF sp = pixelToScene_(event->pos().x(), event->pos().y());
-        const QPointF spx = pixelToScene_(event->pos().x() + 1, event->pos().y());
-        const double dsx = std::abs(spx.x() - sp.x());
-        const double pxPerSceneUnit = (dsx > 0.0) ? (1.0 / dsx) : 1.0;
-        const int flat =
-            m_target->pickEdgeAt(sp.x(), sp.y(), kPickTolPx, pxPerSceneUnit, m_boundaryOnly);
+        const int flat = m_target->pickEdgeAt(sp.x(), sp.y(), pickTolerancePx_(),
+                                              pixelsPerSceneUnitAt_(event->pos()), m_boundaryOnly);
         if (flat < 0) {
             if (mode == SelectionManager::Replace)
                 m_selection->clear();
@@ -382,7 +391,7 @@ void MapToolMeshSelectEdge::mouseReleaseEvent(QMouseEvent *event)
     }
     m_dragging = false;
     // Scene, not Overlay alone — see MapToolMeshSelectVertex for why.
-    m_canvas->invalidate(MapCanvas::Scene | MapCanvas::Overlay,
+    m_canvas->invalidate(IMapSurface::Scene | IMapSurface::Overlay,
                          QStringLiteral("mesh-edge-select-done"));
 }
 
@@ -402,7 +411,7 @@ void MapToolMeshSelectEdge::keyPressEvent(QKeyEvent *event)
         m_lastEdgeSlot = -1;
         m_dragging = false;
         if (m_canvas)
-            m_canvas->invalidate(MapCanvas::Scene | MapCanvas::Overlay,
+            m_canvas->invalidate(IMapSurface::Scene | IMapSurface::Overlay,
                                  QStringLiteral("mesh-edge-escape"));
         return;
     }

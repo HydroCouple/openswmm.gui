@@ -1,6 +1,7 @@
 #include "core/swmmunits.h"
 #include "ui/dialogs/textlayersdialog.h"
 #include "simulation/runpathresolver.h"
+#include "simulation/simulationrunner.h" // outputs a model names, for Save As warnings
 #include "core/enginestring.h"
 #include "map/mapundostack.h"
 #include <openswmm/engine/openswmm_links.h>
@@ -9,6 +10,7 @@
 #include <QMessageBox>
 #include <openswmm/engine/openswmm_infrastructure.h>
 #include "layers/traceanalysislayer.h"
+#include "layers/particletracelayer.h"
 /**
  * @file      swmmvisprojectwindow.cpp
  * @brief     MDI sub-window that hosts a single SWMM model session.
@@ -27,8 +29,12 @@
 
 #include "swmmvis.h" // closeEvent's Save As hand-off (saveProjectWindowAs)
 #include "map/mapcanvas.h"
+#include "map/mapsurfacenotifier.h"
 #include "layers/featurelayer.h" // the feature tools hold their target layer
+#include "io/engineinputplugin.h"
 #include "layers/gisrasterlayer.h"
+#include "layers/tabulardatalayer.h"
+#include "layers/timeserieslayer.h"
 #include "layers/modelbackdroplayer.h"
 #include "layers/modellabelslayer.h"
 #include "project/modelannotations.h"
@@ -53,9 +59,12 @@
 #include "map/tools/maptoolfeaturedraw.h"
 #include "map/tools/maptoolfeatureedit.h"
 #include "map/tools/maptoolpan.h"
+#include "scene/globeview.h"
+#include "scene/terraindisplaymodel.h"
 #include "map/tools/maptoolzoom.h"
 #include "map/tools/maptoolselect.h"
 #include "map/tools/maptoolselectpolygon.h"
+#include "map/tools/maptoolidentify.h"
 #include "map/tools/maptoolmeasure.h"
 #include "map/tools/maptoolselectprofile.h"
 #include "map/tools/maptooladdnode.h"
@@ -136,6 +145,7 @@ SWMMVisProjectWindow::SWMMVisProjectWindow(OpenSWMMVisWorkspace *workspace, cons
                 projectPath.isEmpty() ? ProjectSerializer::sidecarPathFor(filePath) : projectPath);
     setAttribute(Qt::WA_DeleteOnClose);
     setMinimumSize(200, 150);
+    mTerrainDisplay = new openswmmvis::scene::TerrainDisplayModel(this); // 3D globe viewer P3
     // NOTE: do NOT call setWindowFlags here. In TabbedView mode (the
     // .ui's default) re-flagging a QMdiSubWindow detaches it from the
     // tab stack and floats it as a free-standing window — not what we
@@ -176,6 +186,8 @@ SWMMVisProjectWindow::SWMMVisProjectWindow(OpenSWMMVisWorkspace *workspace, cons
     // Canvas
     mCanvas = new MapCanvas(this);
     setWidget(mCanvas);
+    // 3D globe viewer P2.4 (owner's answer to R1): the 3D Scene over the canvas by default.
+    setMapRenderer(defaultMapRenderer());
 
     // SVBC round B — GIS feature layers ↔ selection bus, both directions.
     // A small owned QObject rather than inline lambdas (the SWMM bridge
@@ -203,6 +215,16 @@ SWMMVisProjectWindow::SWMMVisProjectWindow(OpenSWMMVisWorkspace *workspace, cons
             observe();
         }
     });
+    // 3D view (owner 2026-12-10): the Ground combo lists the document's terrains and its mesh.
+    connect(mCanvas, &MapCanvas::layerAdded, this, [this](OpenSWMMVisLayer *layer) {
+        if (qobject_cast<GISRasterLayer *>(layer))
+            connect(layer, &OpenSWMMVisLayer::nameChanged, this, [this] { syncGroundChoices(); });
+        syncGroundChoices();
+    });
+    // The canvas has already dropped the layer from layers() when this fires.
+    connect(mCanvas, &MapCanvas::layerRemoved, this, [this] { syncGroundChoices(); });
+    connect(mTerrainDisplay, &openswmmvis::scene::TerrainDisplayModel::terrainRequested, this,
+            &SWMMVisProjectWindow::chooseTerrainByPath);
     connect(mCanvas, &MapCanvas::layerAdded, this, [this](OpenSWMMVisLayer *layer) {
         if (auto *text = qobject_cast<OpenSWMMVisAnnotationLayer *>(layer)) {
             connect(text, &OpenSWMMVisAnnotationLayer::annotationsChanged, this,
@@ -220,9 +242,40 @@ SWMMVisProjectWindow::SWMMVisProjectWindow(OpenSWMMVisWorkspace *workspace, cons
                 connect(part, &OpenSWMM::Render::ISublayer::invalidated, this,
                         [this] { setHasChanges(true); });
         }
+        // A particle trace follows the frame cursor of the 2D results layer it was computed
+        // from, whichever of the two the canvas receives first. Frame changes do not dirty
+        // the project; style, visibility, opacity, name and row edits do.
+        using openswmmvis::particles::ParticleTraceLayer;
+        if (auto *trace = qobject_cast<ParticleTraceLayer *>(layer)) {
+            for (auto *other : mCanvas->layers())
+                if (auto *results = qobject_cast<SWMM2DResultsLayer *>(other);
+                    results && trace->belongsTo(results->property("snoopy_h5_path").toString())) {
+                    trace->followResults(results);
+                    break;
+                }
+            connect(trace, &OpenSWMMVisLayer::nameChanged, this, [this] { setHasChanges(true); });
+            connect(trace, &OpenSWMMVisLayer::visibilityChanged, this,
+                    [this] { setHasChanges(true); });
+            connect(trace, &OpenSWMMVisLayer::opacityChanged, this,
+                    [this] { setHasChanges(true); });
+            connect(trace, &OpenSWMMVisLayer::childrenChanged, this,
+                    [this] { setHasChanges(true); });
+            for (auto *part : trace->sublayers())
+                connect(part, &OpenSWMM::Render::ISublayer::invalidated, this,
+                        [this] { setHasChanges(true); });
+            setHasChanges(true);
+        }
+        if (auto *results = qobject_cast<SWMM2DResultsLayer *>(layer)) {
+            const QString h5 = results->property("snoopy_h5_path").toString();
+            for (auto *other : mCanvas->layers())
+                if (auto *trace = qobject_cast<ParticleTraceLayer *>(other);
+                    trace && !trace->followedResults() && trace->belongsTo(h5))
+                    trace->followResults(results);
+        }
     });
     connect(mCanvas, &MapCanvas::layerRemoved, this, [this](OpenSWMMVisLayer *layer) {
-        if (qobject_cast<OpenSWMMVisAnnotationLayer *>(layer))
+        if (qobject_cast<OpenSWMMVisAnnotationLayer *>(layer) ||
+            qobject_cast<openswmmvis::particles::ParticleTraceLayer *>(layer))
             setHasChanges(true);
         if (auto *rl = qobject_cast<SWMMResultsLayer *>(layer)) {
             mStatsRegistry->unregisterLayer(rl);
@@ -441,6 +494,7 @@ SWMMVisProjectWindow::SWMMVisProjectWindow(OpenSWMMVisWorkspace *workspace, cons
     mSelectTool = new OpenSWMMVisMapToolSelect(mCanvas, this);
     mSelectPolygonTool = new OpenSWMMVisMapToolSelectPolygon(mCanvas, this);
     mMeasureTool = new OpenSWMMVisMapToolMeasure(mCanvas, this);
+    mIdentifyTool = new OpenSWMMVisMapToolIdentify(mCanvas, this);
     mSelectProfileTool = new OpenSWMMVisMapToolSelectProfile(mCanvas, this);
     // SWMM_NODE_JUNCTION=0, OUTFALL=1, STORAGE=2, DIVIDER=3
     // Pass element-kind keys so tools read the configurable prefix from PreferencesManager.
@@ -584,7 +638,7 @@ SWMMVisProjectWindow::SWMMVisProjectWindow(OpenSWMMVisWorkspace *workspace, cons
         panelLayout->addWidget(mMeasureTotalLabel);
 
         QPushButton *clearBtn = new QPushButton(QStringLiteral("Clear"), mMeasurePanel);
-        clearBtn->setFixedWidth(54);
+        clearBtn->setObjectName(QStringLiteral("measureClearButton"));
         panelLayout->addWidget(clearBtn);
 
         mMeasurePanel->adjustSize();
@@ -2039,7 +2093,55 @@ bool SWMMVisProjectWindow::save(QString *errorOut)
     return saveAs(mModelLayer->modelFilePath(), errorOut);
 }
 
-bool SWMMVisProjectWindow::saveAs(const QString &newPath, QString *errorOut)
+namespace
+{
+// A Save As copy needs a published external mesh file on disk. Pending
+// generated or imported output is placed by its own artifacts instead.
+bool copyableMeshFile(const SWMM2DMeshLayer *ml)
+{
+    return ml && ml->isExternalMesh() &&
+           (!ml->generatedArtifacts() || ml->generatedArtifacts()->isPublished()) &&
+           QFileInfo(ml->sourcePath()).isFile();
+}
+
+// The mesh saveAs writes (the active layer, or an unflagged sole layer) when
+// Save As can copy it; null otherwise.
+SWMM2DMeshLayer *copyableSaveMesh(MapCanvas *canvas)
+{
+    SWMM2DMeshLayer *active = nullptr, *sole = nullptr;
+    int count = 0;
+    if (canvas) {
+        for (OpenSWMMVisLayer *l : canvas->layers()) {
+            auto *ml = qobject_cast<SWMM2DMeshLayer *>(l);
+            if (!ml)
+                continue;
+            ++count;
+            sole = ml;
+            if (ml->isActiveMesh()) {
+                if (active)
+                    return nullptr;
+                active = ml;
+            }
+        }
+    }
+    SWMM2DMeshLayer *chosen = active ? active : (count == 1 ? sole : nullptr);
+    return copyableMeshFile(chosen) ? chosen : nullptr;
+}
+} // namespace
+
+QString SWMMVisProjectWindow::externalMeshPathForSaveAs() const
+{
+    const SWMM2DMeshLayer *ml = copyableSaveMesh(canvas());
+    return ml ? QFileInfo(ml->sourcePath()).absoluteFilePath() : QString();
+}
+
+bool SWMMVisProjectWindow::externalMeshHasUnsavedEdits() const
+{
+    const SWMM2DMeshLayer *ml = copyableSaveMesh(canvas());
+    return ml && ml->hasUnsavedMeshEdits();
+}
+
+bool SWMMVisProjectWindow::saveAs(const QString &newPath, QString *errorOut, bool copyExternalMesh)
 {
     QString localError;
     if (!errorOut)
@@ -2137,6 +2239,12 @@ bool SWMMVisProjectWindow::saveAs(const QString &newPath, QString *errorOut)
     };
 
     const QString pluginId = pluginIdForExt(QFileInfo(newPath).suffix());
+    // A GeoPackage or HDF5 container is written from the complete .inp this Save prepares and
+    // validates, so it holds everything an .inp save does: generated meshes, mesh and
+    // infiltration edits, and the project settings.
+    const bool container = !pluginId.isEmpty() &&
+                           pluginId == QLatin1String(openswmmvis::engineInputPluginFor(newPath));
+    const bool stagedSave = pluginId.isEmpty() || container;
 
     // One model has one simulation mesh. Resolve ownership before any
     // engine mutation or file write; a sidecar stores display state only,
@@ -2191,12 +2299,16 @@ bool SWMMVisProjectWindow::saveAs(const QString &newPath, QString *errorOut)
     const QString originalMeshPath = chosenMesh ? chosenMesh->sourcePath() : QString();
     const QPointer<SWMM2DMeshLayer> guardedChosenMesh(chosenMesh);
     bool saveSucceeded = false;
-    const auto restoreImportPath = qScopeGuard(
-        [&saveSucceeded, &importDestinationOverride, guardedChosenMesh, originalMeshPath] {
-            if (!saveSucceeded && importDestinationOverride && guardedChosenMesh)
+    QString meshCopySource; // nonempty while this Save As writes a mesh copy
+    const auto restoreImportPath =
+        qScopeGuard([&saveSucceeded, &importDestinationOverride, &meshCopySource, guardedChosenMesh,
+                     originalMeshPath] {
+            if (!saveSucceeded && (importDestinationOverride || !meshCopySource.isEmpty()) &&
+                guardedChosenMesh)
                 guardedChosenMesh->setSourcePath(originalMeshPath);
         });
-    if (pendingImportedMesh && chosenMesh->importNeedsSaveAsRebase()) {
+    // A container holds the mesh itself, so an import needs no file destination there.
+    if (pendingImportedMesh && chosenMesh->importNeedsSaveAsRebase() && !container) {
         const QFileInfo original(originalMeshPath);
         const QDir destinationDirectory = QFileInfo(newPath).absoluteDir();
         const QString suffix =
@@ -2222,11 +2334,37 @@ bool SWMMVisProjectWindow::saveAs(const QString &newPath, QString *errorOut)
         chosenMesh->setSourcePath(candidate);
     }
 
+    // Save As may copy the external mesh beside the new model as
+    // <new stem>.<suffix>, so the two projects stop sharing one mesh file:
+    // this save writes the mesh, with its unsaved edits, to the copy and
+    // leaves the original file unchanged.
+    if (copyExternalMesh && copyableMeshFile(chosenMesh) && pluginId.isEmpty() &&
+        QFileInfo(newPath).suffix().compare(QStringLiteral("inp"), Qt::CaseInsensitive) == 0) {
+        const QFileInfo source(originalMeshPath);
+        const QFileInfo model(newPath);
+        const QString copy = model.absoluteDir().filePath(
+            model.completeBaseName() + QLatin1Char('.') +
+            (source.suffix().isEmpty() ? QStringLiteral("2dm") : source.suffix()));
+        const QString copyIdentity = QFileInfo(copy).canonicalFilePath();
+        // Already beside the new model under that name: nothing to copy.
+        if (copyIdentity != source.canonicalFilePath()) {
+            for (auto *ml : meshLayers)
+                if (ml != chosenMesh && !copyIdentity.isEmpty() &&
+                    QFileInfo(ml->sourcePath()).canonicalFilePath() == copyIdentity)
+                    return failSave(tr("copy the mesh"), copy,
+                                    tr("mesh %1 already uses that file; choose another "
+                                       "model name")
+                                        .arg(ml->name()));
+            meshCopySource = source.absoluteFilePath();
+            chosenMesh->setSourcePath(copy);
+        }
+    }
+
     // Distinct writer roles must never share a destination. Compare file
     // identity as well as paths: aliases through symlinks/hard links can
     // otherwise let the model writer truncate a mesh or project sidecar.
     // Do this before synchronization too, so rejection preserves engine state.
-    if (pluginId.isEmpty()) {
+    {
         const auto nativePath = [](const QString &path) {
 #ifdef Q_OS_WIN
             return std::filesystem::path(path.toStdWString());
@@ -2297,9 +2435,39 @@ bool SWMMVisProjectWindow::saveAs(const QString &newPath, QString *errorOut)
                     return conflict(outputs[i], inactive);
             }
         }
+        // Nor may the model replace the feature store or a file an open layer reads; a
+        // GeoPackage writer writes its tables into the file it is given.
+        QVector<SaveFileRole> sources;
+        if (!sourceModel.path.isEmpty()) {
+            const QFileInfo current(sourceModel.path);
+            sources.append({tr("feature store"),
+                            current.absoluteDir().filePath(current.completeBaseName() +
+                                                           QStringLiteral(".features.gpkg"))});
+        }
+        if (canvas()) {
+            for (OpenSWMMVisLayer *l : canvas()->layers()) {
+                QString path;
+                if (auto *series = qobject_cast<TimeSeriesLayer *>(l))
+                    path = series->sourcePath();
+                else if (auto *vector = qobject_cast<GISVectorLayer *>(l))
+                    path = vector->filePath();
+                else if (auto *raster = qobject_cast<GISRasterLayer *>(l))
+                    path = raster->filePath();
+                else if (auto *table = qobject_cast<TabularDataLayer *>(l))
+                    path = table->sourcePath();
+                else if (auto *results = qobject_cast<SWMM2DResultsLayer *>(l))
+                    path = results->source() ? results->source()->sourcePath() : QString();
+                if (!path.isEmpty())
+                    sources.append({tr("open layer %1").arg(l->name()), path});
+            }
+        }
+        for (const auto &source : sources)
+            if (sameFile(newPath, source.path))
+                return conflict(outputs[0], source);
     }
 
     if (chosenMesh && (chosenMesh->ownsGeneratedTopology() || chosenMesh->generatedArtifacts()) &&
+        !container &&
         (!pluginId.isEmpty() ||
          QFileInfo(newPath).suffix().compare(QStringLiteral("inp"), Qt::CaseInsensitive) != 0))
         return failSave(tr("save generated mesh topology"), newPath,
@@ -2338,12 +2506,14 @@ bool SWMMVisProjectWindow::saveAs(const QString &newPath, QString *errorOut)
     // something edited it, or when it was generated/imported this session —
     // both of which leave hasUnsavedMeshEdits() true.
     QVector<SWMM2DMeshLayer *> inlineNeedsAttrPatch;
-    // Counts alone do not certify that geometry or boundary group labels
-    // reached the engine. Serialize the selected inline layer on EVERY Save,
-    // including clean repeats, because the engine still owns its old XY and
-    // connectivity. Only the engine push retains the clean-layer fast path.
-    if (chosenMesh && !chosenMesh->isExternalMesh() && pluginId.isEmpty() &&
-        QFileInfo(newPath).suffix().compare(QStringLiteral("inp"), Qt::CaseInsensitive) == 0)
+    // Counts alone do not certify that geometry reached the engine. Serialize
+    // the selected inline layer on EVERY Save, including clean repeats,
+    // because the engine still owns its old XY and connectivity. Only the
+    // engine push retains the clean-layer fast path.
+    // A container's prepared .inp carries the selected mesh inline, whatever file it came from.
+    if (chosenMesh && (container || (!chosenMesh->isExternalMesh() && pluginId.isEmpty() &&
+                                     QFileInfo(newPath).suffix().compare(
+                                         QStringLiteral("inp"), Qt::CaseInsensitive) == 0)))
         inlineNeedsAttrPatch.append(chosenMesh);
     QVector<SWMM2DMeshLayer *> meshLayersPushed;
     int meshLayersSkipped = 0;
@@ -2387,7 +2557,11 @@ bool SWMMVisProjectWindow::saveAs(const QString &newPath, QString *errorOut)
             const mesh::MeshResult &lm = meshLayer->mesh();
             const bool carriesInfil = !lm.infilDefaults.isEmpty() || !lm.infilOverrides.isEmpty() ||
                                       lm.infilOptions.infilStep > 0.0;
+            // The patch edits .inp text; a writer plugin's file is not one.
             if ((!trianglesSynced || carriesInfil) && !meshLayer->isExternalMesh() &&
+                pluginId.isEmpty() &&
+                QFileInfo(newPath).suffix().compare(QStringLiteral("inp"), Qt::CaseInsensitive) ==
+                    0 &&
                 !inlineNeedsAttrPatch.contains(meshLayer))
                 inlineNeedsAttrPatch.append(meshLayer);
             meshLayersPushed.append(meshLayer);
@@ -2431,21 +2605,23 @@ bool SWMMVisProjectWindow::saveAs(const QString &newPath, QString *errorOut)
                 return failSave(tr("read the external mesh"), extMeshPath,
                                 tr("the mesh destination is empty"));
             extMeshPath = QFileInfo(extMeshPath).absoluteFilePath();
+            // A Save As copy starts from the original file's content.
+            const QString meshReadPath = meshCopySource.isEmpty() ? extMeshPath : meshCopySource;
             const bool newGeneratedDestination =
-                chosenMesh->ownsGeneratedTopology() && !QFileInfo::exists(extMeshPath);
+                chosenMesh->ownsGeneratedTopology() && !QFileInfo::exists(meshReadPath);
             if (!pendingImportedMesh && !newGeneratedDestination) {
-                if (!QFileInfo(extMeshPath).isFile())
-                    return failSave(tr("read the external mesh"), extMeshPath,
+                if (!QFileInfo(meshReadPath).isFile())
+                    return failSave(tr("read the external mesh"), meshReadPath,
                                     tr("the mesh file is missing or is not a regular file"));
-                QFile mf(extMeshPath);
+                QFile mf(meshReadPath);
                 if (!mf.open(QIODevice::ReadOnly))
-                    return failSave(tr("read the external mesh"), extMeshPath, mf.errorString());
+                    return failSave(tr("read the external mesh"), meshReadPath, mf.errorString());
                 externalSnapshot = mf.readAll();
                 ++dmReads;
                 if (mf.error() != QFileDevice::NoError)
-                    return failSave(tr("read the external mesh"), extMeshPath, mf.errorString());
+                    return failSave(tr("read the external mesh"), meshReadPath, mf.errorString());
                 if (externalSnapshot.isEmpty() && !chosenMesh->ownsGeneratedTopology())
-                    return failSave(tr("read the external mesh"), extMeshPath,
+                    return failSave(tr("read the external mesh"), meshReadPath,
                                     tr("the mesh file is empty"));
             }
             extMeshLayer = chosenMesh;
@@ -2457,7 +2633,7 @@ bool SWMMVisProjectWindow::saveAs(const QString &newPath, QString *errorOut)
     QString stagedMeshPath = extMeshPath;
     const QString finalSettingsPath = ProjectSerializer::sidecarPathFor(newPath);
     QString stagedSettingsPath = finalSettingsPath;
-    if (pluginId.isEmpty()) {
+    if (stagedSave) {
         if (chosenMesh && chosenMesh->generatedArtifacts())
             chosenMesh->generatedArtifacts()->protectInputs(saveOutputs);
         saveOutputs.protect(mModelLayer->modelFilePath(), ProjectSaveOutputs::Model);
@@ -2467,6 +2643,8 @@ bool SWMMVisProjectWindow::saveAs(const QString &newPath, QString *errorOut)
             if (ml->isExternalMesh())
                 saveOutputs.protect(ml->sourcePath(), ProjectSaveOutputs::Mesh);
         }
+        // The original of a mesh copy belongs to the old project: no output replaces it.
+        saveOutputs.protect(meshCopySource, -1);
         stagedModelPath = saveOutputs.stage(newPath, ProjectSaveOutputs::Model);
         if (stagedModelPath.isEmpty())
             return failSave(tr("stage the model"), newPath, saveOutputs.error());
@@ -2491,7 +2669,8 @@ bool SWMMVisProjectWindow::saveAs(const QString &newPath, QString *errorOut)
         }
     }
     externalSnapshot.clear();
-    if (chosenMesh && chosenMesh->generatedArtifacts()) {
+    // Generated companion files are placed by an .inp save; a container holds the mesh.
+    if (chosenMesh && chosenMesh->generatedArtifacts() && !container) {
         QString artifactError;
         if (!chosenMesh->generatedArtifacts()->prepareSave(saveOutputs, &artifactError,
                                                            importDestinationOverride))
@@ -2505,6 +2684,63 @@ bool SWMMVisProjectWindow::saveAs(const QString &newPath, QString *errorOut)
                 return failSave(tr("prepare the imported mesh"), extMeshPath,
                                 tr("the import snapshot was not staged for this destination"));
             ++dmWrites;
+        }
+    }
+
+    // Save As must not leave the new project writing the old project's 2D
+    // results. The engine writer rebases a resolved OUTPUT_FILE so it keeps
+    // naming the same physical file; when that file is the default
+    // <stem>.2d.h5 beside the old model, follow the new model's name instead.
+    // A name the user chose is kept, with a warning when it is now shared.
+    QByteArray previousOutputFile;
+    bool outputFileRenamed = false;
+    const auto restoreOutputFile = qScopeGuard([&] {
+        if (!saveSucceeded && outputFileRenamed && mModelLayer)
+            swmm_options_set_ext(mModelLayer->engine(), "OUTPUT_FILE",
+                                 previousOutputFile.constData());
+    });
+    const QFileInfo oldModel(mModelLayer->modelFilePath());
+    const QFileInfo newModel(newPath);
+    const bool modelPathChanges =
+        !oldModel.filePath().isEmpty() && QDir::cleanPath(oldModel.absoluteFilePath()) !=
+                                              QDir::cleanPath(newModel.absoluteFilePath());
+    char outputAbsolute[4096] = {}, outputToken[4096] = {};
+    if (modelPathChanges &&
+        swmm_file_path_get(mModelLayer->engine(), SWMM_FILE_OUTPUT_2D, nullptr, outputAbsolute,
+                           int(sizeof outputAbsolute), outputToken,
+                           int(sizeof outputToken)) == SWMM_OK &&
+        outputToken[0] != '\0') {
+        const QString token = QString::fromUtf8(outputToken);
+        const bool anchored = outputAbsolute[0] != '\0' || QFileInfo(token).isAbsolute();
+        const QString current = QDir::cleanPath(
+            outputAbsolute[0] != '\0' ? QString::fromUtf8(outputAbsolute)
+                                      : oldModel.absoluteDir().absoluteFilePath(token));
+        const QString oldDefault = QDir::cleanPath(oldModel.absoluteDir().absoluteFilePath(
+            oldModel.completeBaseName() + QStringLiteral(".2d.h5")));
+        if (current == oldDefault) {
+            const QByteArray renamed =
+                (newModel.completeBaseName() + QStringLiteral(".2d.h5")).toUtf8();
+            const int renameRc =
+                swmm_options_set_ext(mModelLayer->engine(), "OUTPUT_FILE", renamed.constData());
+            if (renameRc != SWMM_OK)
+                return failSave(tr("name the 2D results file"), newPath,
+                                tr("the engine rejected %1 (code %2)")
+                                    .arg(QString::fromUtf8(renamed))
+                                    .arg(renameRc));
+            previousOutputFile = QByteArray(outputToken);
+            outputFileRenamed = true;
+        } else {
+            // An unresolved relative name is written as-is, so it lands in the new folder.
+            const QString saved =
+                anchored ? current
+                         : QDir::cleanPath(newModel.absoluteDir().absoluteFilePath(token));
+            // An untitled project's model is a draft file, not an original project.
+            if (saved == current && !mUntitled)
+                mLastSaveWarnings.append(
+                    tr("The saved project writes its 2D results to the same file as the "
+                       "original project (%1). Change [2D_OPTIONS] OUTPUT_FILE in Simulation "
+                       "Options → 2D to keep both projects' results.")
+                        .arg(QDir::toNativeSeparators(current)));
         }
     }
 
@@ -2524,8 +2760,9 @@ bool SWMMVisProjectWindow::saveAs(const QString &newPath, QString *errorOut)
     // Temporarily request inline output; the GUI owns the selected external
     // file and publishes its reference below. Plugin behavior is separate.
     const bool guiOwnsMeshOutput =
-        chosenMesh && pluginId.isEmpty() &&
-        QFileInfo(newPath).suffix().compare(QStringLiteral("inp"), Qt::CaseInsensitive) == 0;
+        chosenMesh &&
+        (container || (pluginId.isEmpty() && QFileInfo(newPath).suffix().compare(
+                                                 QStringLiteral("inp"), Qt::CaseInsensitive) == 0));
     QByteArray previousMeshReference(32768, '\0');
     if (guiOwnsMeshOutput) {
         const int readRc =
@@ -2545,25 +2782,33 @@ bool SWMMVisProjectWindow::saveAs(const QString &newPath, QString *errorOut)
     // configs and engine-owned meshes, through this synchronous mapper.
     struct MapperContext {
         ProjectSaveOutputs *outputs;
+        bool container;
         QByteArray path;
-    } mapper{&saveOutputs, {}};
+    } mapper{&saveOutputs, container, {}};
     const auto mapOutput = [](void *data, const char *finalPath, int kind) -> const char * {
         auto &context = *static_cast<MapperContext *>(data);
-        if (kind < ProjectSaveOutputs::Model || kind > ProjectSaveOutputs::Component)
+        // Kind 3 is a copy of an input file a container restored, written beside the .inp so the
+        // .inp does not depend on the container. A container save refuses it: the container it
+        // writes embeds the restored copy under its own name.
+        const bool inputCopy = kind == 3;
+        if (inputCopy && context.container)
             return nullptr;
+        if (!inputCopy &&
+            (kind < ProjectSaveOutputs::Model || kind > ProjectSaveOutputs::Component))
+            return nullptr;
+        const auto role =
+            inputCopy ? ProjectSaveOutputs::Auxiliary : static_cast<ProjectSaveOutputs::Role>(kind);
         context.path =
             context.outputs
-                ->stage(QString::fromUtf8(finalPath), static_cast<ProjectSaveOutputs::Role>(kind),
-                        kind == ProjectSaveOutputs::Model)
+                ->stage(QString::fromUtf8(finalPath), role, kind == ProjectSaveOutputs::Model)
                 .toUtf8();
         return context.path.isEmpty() ? nullptr : context.path.constData();
     };
-    modelWriteStarted = !pluginId.isEmpty();
-    const int rc =
-        pluginId.isEmpty()
-            ? swmm_model_write_staged(mModelLayer->engine(), utf8.constData(), mapOutput, &mapper)
-            : swmm_model_write_with_plugin(mModelLayer->engine(), utf8.constData(),
-                                           idUtf8.constData());
+    modelWriteStarted = !stagedSave;
+    const int rc = stagedSave ? swmm_model_write_staged(mModelLayer->engine(), utf8.constData(),
+                                                        mapOutput, &mapper)
+                              : swmm_model_write_with_plugin(mModelLayer->engine(),
+                                                             utf8.constData(), idUtf8.constData());
     if (guiOwnsMeshOutput) {
         const int restoreRc = swmm_options_set_ext(mModelLayer->engine(), "MESH_FILE",
                                                    previousMeshReference.constData());
@@ -2604,14 +2849,31 @@ bool SWMMVisProjectWindow::saveAs(const QString &newPath, QString *errorOut)
         for (int i = engineWarnsBefore; i < engineWarnsAfter; ++i)
             engineReasons.append(
                 QString::fromUtf8(swmm_get_warning_at(mModelLayer->engine(), i)).trimmed());
-        QString reason = pluginId.isEmpty()
-                             ? tr("the built-in writer failed (code %1)").arg(rc)
-                             : tr("writer %1 failed (code %2)").arg(pluginId).arg(rc);
+        QString reason = stagedSave ? tr("the built-in writer failed (code %1)").arg(rc)
+                                    : tr("writer %1 failed (code %2)").arg(pluginId).arg(rc);
         if (!saveOutputs.error().isEmpty())
             engineReasons.append(saveOutputs.error());
         if (!engineReasons.isEmpty())
             reason += QStringLiteral(": ") + engineReasons.join(QStringLiteral("; "));
         return failSave(tr("write the model"), newPath, reason);
+    }
+    // Outputs the model names itself ([FILES] SAVE, [RESTART] RECORD_FILE)
+    // keep naming the same files after Save As. Warn for each one the
+    // original project, as saved on disk, also writes.
+    if (stagedSave && modelPathChanges && !mUntitled) {
+        const QStringList original =
+            SimulationRunner::namedOutputPaths(oldModel.absoluteFilePath());
+        for (const QString &path : SimulationRunner::namedOutputPaths(stagedModelPath)) {
+            for (const QString &theirs : original) {
+                if (!SimulationRunner::sameFilePath(path, theirs))
+                    continue;
+                mLastSaveWarnings.append(
+                    tr("The saved project writes %1, which the original project also writes. "
+                       "Rename that file in the saved project to keep both projects' outputs.")
+                        .arg(QDir::toNativeSeparators(path)));
+                break;
+            }
+        }
     }
     // Prepare GUI-owned attributes and boundaries on the staged mesh. The
     // engine's inline output may contain stale topology and is not its source.
@@ -2644,8 +2906,8 @@ bool SWMMVisProjectWindow::saveAs(const QString &newPath, QString *errorOut)
     }
 
     // Write the inline layer's complete GUI-owned payload, even when the
-    // engine accepted its indexed attributes. Geometry and BC group labels
-    // have no corresponding synchronization setters. Counts must still match:
+    // engine accepted its indexed attributes. Geometry has no corresponding
+    // synchronization setters. Counts must still match:
     // replacement/remapping of other mesh-indexed model data is separate work.
     for (SWMM2DMeshLayer *ml : inlineNeedsAttrPatch) {
         mesh::InpMeshWriter::UnitInfo units;
@@ -2664,13 +2926,13 @@ bool SWMMVisProjectWindow::saveAs(const QString &newPath, QString *errorOut)
     inlinePatchMs = stage.restart();
 
     // Slice RB.1+2 — sidecar auto-create. Every successful built-in .inp
-    // write also produces a sibling .oswp project file. Plugin-driven
-    // writes (non-empty pluginId, e.g. GeoPackage export) are deliberately
+    // or container write also produces a project settings file
+    // (sidecarPathFor). Other plugin-driven writes are deliberately
     // skipped — those are standalone exports per Slice AA-3.5 contract.
     // RB.2: log a one-line "Creating sibling project file:" sentinel the
     // first time the sidecar appears on disk so the user sees the
     // auto-create. Subsequent saves of an existing .oswp are silent.
-    if (pluginId.isEmpty()) {
+    if (stagedSave) {
         const QString oswpPath = finalSettingsPath;
         if (!oswpPath.isEmpty()) {
             QString sidecarErr;
@@ -2696,7 +2958,8 @@ bool SWMMVisProjectWindow::saveAs(const QString &newPath, QString *errorOut)
                         savingModel->blockSignals(signalsWereBlocked);
                 });
                 savingModel->setModelFilePath(newPath);
-                if (savingMesh && !savingMesh->isExternalMesh())
+                // Reopened, a container's mesh comes from the container itself.
+                if (savingMesh && (container || !savingMesh->isExternalMesh()))
                     savingMesh->setSourcePath(newPath);
                 sidecarSaved = ProjectSerializer::saveToFile(stagedSettingsPath, this, &sidecarErr);
             }
@@ -2712,22 +2975,71 @@ bool SWMMVisProjectWindow::saveAs(const QString &newPath, QString *errorOut)
     }
     oswpMs = stage.restart();
 
-    if (pluginId.isEmpty()) {
+    if (stagedSave) {
         QString validationError;
         QStringList validationWarnings;
         const auto *expectedMesh = chosenMesh ? &chosenMesh->mesh() : nullptr;
-        if (!ProjectSaveValidation::validate(saveOutputs, mModelLayer->engine(), &validationError,
-                                             &validationWarnings,
-                                             expectedMesh ? expectedMesh->vertices.size() : -1,
-                                             expectedMesh ? expectedMesh->triangles.size() : -1,
-                                             expectedMesh ? expectedMesh->quadCount() : -1))
-            return failSave(tr("validate the prepared project"), newPath, validationError);
+        // A container is written from the engine that validated the prepared .inp, so a model
+        // that fails validation never reaches it.
+        ProjectSaveValidation::PreparedModelWriter writeContainer;
+        if (container)
+            writeContainer = [&](SWMM_Engine prepared, QString *error, QStringList *warnings) {
+                // Validation leaves [PLUGINS] out of the model it opens; the container keeps them.
+                SWMM_Engine live = mModelLayer->engine();
+                int plugins = 0;
+                swmm_plugins_count(live, &plugins);
+                for (int i = 0; i < plugins; ++i) {
+                    char plugin[4096] = {}, args[4096] = {};
+                    if (swmm_plugin_get(live, i, plugin, int(sizeof plugin), args,
+                                        int(sizeof args)) != SWMM_OK ||
+                        swmm_plugin_set(prepared, plugin, args) != SWMM_OK) {
+                        *error = tr("plugin %1 could not be kept").arg(QString::fromUtf8(plugin));
+                        return false;
+                    }
+                }
+                const int before = swmm_get_warning_count(prepared);
+                const int written =
+                    swmm_model_write_with_plugin(prepared, utf8.constData(), idUtf8.constData());
+                for (int i = before; i < swmm_get_warning_count(prepared); ++i)
+                    warnings->append(QString::fromUtf8(swmm_get_warning_at(prepared, i)).trimmed());
+                if (written != 0) {
+                    *error = tr("writer %1 failed (code %2): %3")
+                                 .arg(pluginId)
+                                 .arg(written)
+                                 .arg(QString::fromUtf8(swmm_get_last_error_msg(prepared)));
+                    return false;
+                }
+                modelWriteStarted = true;
+                return true;
+            };
+        if (!ProjectSaveValidation::validate(
+                saveOutputs, mModelLayer->engine(), &validationError, &validationWarnings,
+                expectedMesh ? expectedMesh->vertices.size() : -1,
+                expectedMesh ? expectedMesh->triangles.size() : -1,
+                expectedMesh ? expectedMesh->quadCount() : -1, writeContainer))
+            return failSave(container ? tr("validate and write the model")
+                                      : tr("validate the prepared project"),
+                            newPath, validationError);
         mLastSaveWarnings.append(validationWarnings);
         validationMs = stage.restart();
         const bool settingsExisted = QFile::exists(finalSettingsPath);
-        if (!saveOutputs.publish())
+        if (container) {
+            // The container is written. Place the settings; the prepared .inp and its
+            // companions are discarded with the transaction.
+            if (!finalSettingsPath.isEmpty()) {
+                QFile prepared(stagedSettingsPath);
+                QSaveFile settings(finalSettingsPath);
+                if (!prepared.open(QIODevice::ReadOnly) || !settings.open(QIODevice::WriteOnly) ||
+                    settings.write(prepared.readAll()) < 0 || !settings.commit())
+                    return failSave(tr("write project settings"), finalSettingsPath,
+                                    prepared.error() != QFileDevice::NoError
+                                        ? prepared.errorString()
+                                        : settings.errorString());
+            }
+        } else if (!saveOutputs.publish()) {
             return failSave(tr("publish the prepared project"), newPath, saveOutputs.error());
-        if (chosenMesh && chosenMesh->generatedArtifacts())
+        }
+        if (chosenMesh && chosenMesh->generatedArtifacts() && !container)
             chosenMesh->generatedArtifacts()->markPublished(extMeshPath);
         if (!extMeshPath.isEmpty()) {
             ++dmReads;
@@ -2738,7 +3050,8 @@ bool SWMMVisProjectWindow::saveAs(const QString &newPath, QString *errorOut)
                 << QStringLiteral("Creating sibling project file: %1").arg(finalSettingsPath);
     }
 
-    if (guiOwnsMeshOutput) {
+    // A container leaves the session's mesh file and reference as they were.
+    if (guiOwnsMeshOutput && !container) {
         const QByteArray finalReference =
             chosenMesh->isExternalMesh()
                 ? QFileInfo(chosenMesh->sourcePath()).absoluteFilePath().toUtf8()
@@ -2778,9 +3091,11 @@ bool SWMMVisProjectWindow::saveAs(const QString &newPath, QString *errorOut)
     // leave the layers dirty so the next attempt re-pushes them.
     for (SWMM2DMeshLayer *ml : meshLayersPushed) {
         ml->setMeshEditsSaved();
-        ml->setGeneratedArtifacts({});
+        // A later .inp save still places a generated mesh's companion files.
+        if (!container)
+            ml->setGeneratedArtifacts({});
     }
-    if (pluginId.isEmpty())
+    if (stagedSave)
         setExtensionProjectIdentity({}, finalSettingsPath);
 
     qCInfo(lcSavePerf).nospace() << "[save][stages] meshPushed=" << meshLayersPushed.size()
@@ -3014,6 +3329,10 @@ void SWMMVisProjectWindow::activateMeasureTool()
     else
         mCanvas->setActiveTool(mMeasureTool);
 }
+void SWMMVisProjectWindow::activateIdentifyTool()
+{
+    mCanvas->setActiveTool(mIdentifyTool);
+}
 void SWMMVisProjectWindow::activateSelectProfileTool()
 {
     if (mCanvas->activeTool() == mSelectProfileTool)
@@ -3185,6 +3504,36 @@ OpenSWMMVisAnnotationLayer *SWMMVisProjectWindow::ensureAnnotationLayer()
 void SWMMVisProjectWindow::zoomToFullExtent()
 {
     mCanvas->zoomToFullExtent();
+    // 3D globe viewer P2.4: the 3D Scene frames what the canvas framed.
+    if (mGlobe && mGlobe->isShownOverCanvas())
+        mGlobe->setExtent(mCanvas->extent());
+}
+
+SWMMVisProjectWindow::MapRenderer SWMMVisProjectWindow::defaultMapRenderer()
+{
+    return qEnvironmentVariable("SWMMVIS_MAP_RENDERER")
+                       .trimmed()
+                       .compare(QLatin1String("2d"), Qt::CaseInsensitive) == 0
+               ? MapRenderer::Canvas2D
+               : MapRenderer::Scene3D;
+}
+
+void SWMMVisProjectWindow::setMapRenderer(MapRenderer renderer)
+{
+    if (renderer == MapRenderer::Scene3D && !mGlobe) {
+        mGlobe = new openswmmvis::scene::GlobeView(mCanvas);
+        // The status bar and every canvas listener read the cursor's position from the canvas.
+        connect(mGlobe->notifier(), &MapSurfaceNotifier::cursorPositionChanged, mCanvas,
+                &MapCanvas::cursorPositionChanged);
+        mGlobe->setUnitSystem(mUnits);
+        mGlobe->setTerrainDisplay(mTerrainDisplay);
+    }
+    const bool changed = renderer != mMapRenderer;
+    mMapRenderer = renderer;
+    if (mGlobe)
+        mGlobe->setShownOverCanvas(renderer == MapRenderer::Scene3D);
+    if (changed)
+        emit mapRendererChanged(renderer);
 }
 
 QHash<OpenSWMMVisMapTool *, QString> SWMMVisProjectWindow::toolActionKeys() const
@@ -3196,6 +3545,7 @@ QHash<OpenSWMMVisMapTool *, QString> SWMMVisProjectWindow::toolActionKeys() cons
         {mSelectTool, QStringLiteral("actionSelect")},
         {mSelectPolygonTool, QStringLiteral("actionSelectByPolygon")},
         {mMeasureTool, QStringLiteral("actionMeasure")},
+        {mIdentifyTool, QStringLiteral("actionIdentify")},
         {mSelectProfileTool, QStringLiteral("actionPlotProfile")},
         {mAddJunctionTool, QStringLiteral("actionAddJunction")},
         {mAddVirtualJunctionTool, QStringLiteral("actionAddVirtualJunction")},
@@ -3362,6 +3712,7 @@ void SWMMVisProjectWindow::setActiveTerrain(GISRasterLayer *layer, bool markDirt
     if (!layer && mCanvas)
         mCanvas->setTerrainElevation({});
 
+    syncTerrainDisplaySource();
     emit activeTerrainChanged(layer);
     if (markDirty)
         setHasChanges(true);
@@ -3437,9 +3788,50 @@ void SWMMVisProjectWindow::setTerrainVerticalUnit(const QString &unit, bool mark
 
     // Vertical-unit change also affects the conversion factor profile
     // dialogs need — re-fire activeTerrainChanged so they re-sample.
+    syncTerrainDisplaySource();
     emit activeTerrainChanged(mActiveTerrain);
     if (markDirty)
         setHasChanges(true);
+}
+
+void SWMMVisProjectWindow::syncTerrainDisplaySource()
+{
+    openswmmvis::scene::TerrainSource source;
+    if (mActiveTerrain) {
+        source.path = mActiveTerrain->filePath();
+        source.band = 1;
+        source.metersPerUnit = mTerrainVertUnit == QLatin1String("ft") ? swmmunits::kFtToM : 1.0;
+        source.name = mActiveTerrain->name();
+    }
+    mTerrainDisplay->setSource(source);
+}
+
+void SWMMVisProjectWindow::syncGroundChoices()
+{
+    QList<openswmmvis::scene::TerrainChoice> terrains;
+    bool mesh = false;
+    for (const OpenSWMMVisLayer *layer : mCanvas->layers()) {
+        if (const auto *raster = qobject_cast<const GISRasterLayer *>(layer))
+            terrains.append({raster->name(), raster->filePath()});
+        else if (qobject_cast<const SWMM2DMeshLayer *>(layer) ||
+                 qobject_cast<const SWMM2DResultsLayer *>(layer))
+            mesh = true;
+    }
+    mTerrainDisplay->setTerrainChoices(terrains);
+    mTerrainDisplay->setMeshAvailable(mesh);
+}
+
+void SWMMVisProjectWindow::chooseTerrainByPath(const QString &path)
+{
+    for (OpenSWMMVisLayer *layer : mCanvas->layers()) {
+        auto *raster = qobject_cast<GISRasterLayer *>(layer);
+        if (!raster || raster->filePath() != path)
+            continue;
+        // The unit first: the Terrain tab then follows the new terrain with its unit in place.
+        setTerrainVerticalUnit(raster->detectVerticalUnit());
+        setActiveTerrain(raster);
+        return;
+    }
 }
 
 void SWMMVisProjectWindow::restoreTerrainState(const QString &absoluteLayerPath, double nodeOffset,

@@ -8,13 +8,15 @@
  */
 
 #include "map/tools/maptoolpan.h"
-#include "map/mapcanvas.h"
+#include "map/imapsurface.h"
+#include "map/mapundostack.h"
 #include "map/mapextent.h"
 
 #include <QMouseEvent>
 #include <QCursor>
+#include <QWidget>
 
-OpenSWMMVisMapToolPan::OpenSWMMVisMapToolPan(MapCanvas *canvas, QObject *parent)
+OpenSWMMVisMapToolPan::OpenSWMMVisMapToolPan(IMapSurface *canvas, QObject *parent)
     : OpenSWMMVisMapTool(QStringLiteral("Pan"), canvas, parent)
 {
 }
@@ -44,7 +46,7 @@ void OpenSWMMVisMapToolPan::mousePressEvent(QMouseEvent *event)
         m_panStartExtent = m_canvas ? m_canvas->extent() : MapExtent{};
         if (m_canvas) {
             m_canvas->beginPan();
-            m_canvas->setCursor(Qt::ClosedHandCursor);
+            m_canvas->surfaceWidget()->setCursor(Qt::ClosedHandCursor);
         }
         event->accept();
     }
@@ -69,7 +71,7 @@ void OpenSWMMVisMapToolPan::mouseReleaseEvent(QMouseEvent *event)
     if ((event->button() == Qt::LeftButton || event->button() == Qt::MiddleButton) && m_panning) {
         m_panning = false;
         if (m_canvas) {
-            m_canvas->setCursor(Qt::OpenHandCursor);
+            m_canvas->surfaceWidget()->setCursor(Qt::OpenHandCursor);
             // endPan() syncs m_extent from view and triggers tile refresh
             m_canvas->endPan();
 

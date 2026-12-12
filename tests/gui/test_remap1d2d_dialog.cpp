@@ -20,6 +20,7 @@
 
 #include "layers/swmm2dmeshlayer.h"
 #include "layers/swmmmodellayer.h"
+#include "map/mapcanvas.h"
 #include "mesh/inpmeshreader.h"
 #include "mesh/meshenginesync.h"
 #include "mesh/meshnodemapper.h"

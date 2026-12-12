@@ -34,7 +34,7 @@ public:
      * @note GUI-thread only. Sets identity Pan, inactive/nonpanning; no drag started or view edit
      *   at construction.
      */
-    explicit OpenSWMMVisMapToolPan(MapCanvas *canvas, QObject *parent = nullptr);
+    explicit OpenSWMMVisMapToolPan(IMapSurface *canvas, QObject *parent = nullptr);
 
     /**
      * @return Closed hand while stored pan gesture active, otherwise open hand; does not set canvas

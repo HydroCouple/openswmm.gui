@@ -255,6 +255,28 @@ if(SWMMVIS_TEST_ENV)
         ENVIRONMENT_MODIFICATION "${SWMMVIS_TEST_ENV}")
 endif()
 
+# Preferences → Extensions → Installed: the page over ExtensionManager's records, with the
+# conformance and failing fixtures; settings under tests/verification for review.
+add_executable(test_gui_extensions_installed_page test_installed_extensions_page.cpp
+    ${PROJECT_SOURCE_DIR}/include/ui/dialogs/installedextensionspage.h
+    ${PROJECT_SOURCE_DIR}/src/ui/dialogs/installedextensionspage.cpp)
+set_target_properties(test_gui_extensions_installed_page PROPERTIES AUTOMOC ON)
+target_include_directories(test_gui_extensions_installed_page PRIVATE ${PROJECT_SOURCE_DIR}/include)
+target_link_libraries(test_gui_extensions_installed_page PRIVATE openswmmvis_extensions Qt6::Test
+    Qt6::Widgets)
+target_compile_definitions(test_gui_extensions_installed_page PRIVATE
+    SDK_CONFORMANCE_DIRECTORY="$<TARGET_FILE_DIR:sdk_conformance>"
+    SDK_FAILED_DIRECTORY="$<TARGET_FILE_DIR:sdk_failed_initialize>"
+    SDK_VERIFICATION_DIRECTORY="${PROJECT_SOURCE_DIR}/tests/verification/extensions_in_preferences_2026-12-08")
+add_dependencies(test_gui_extensions_installed_page sdk_conformance sdk_failed_initialize)
+add_test(NAME test_gui_extensions_installed_page COMMAND test_gui_extensions_installed_page)
+set_tests_properties(test_gui_extensions_installed_page PROPERTIES LABELS "gui;sdk"
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 60)
+if(SWMMVIS_TEST_ENV)
+    set_tests_properties(test_gui_extensions_installed_page PROPERTIES
+        ENVIRONMENT_MODIFICATION "${SWMMVIS_TEST_ENV}")
+endif()
+
 add_executable(test_gui_extension_toolbox test_toolbox.cpp)
 set_target_properties(test_gui_extension_toolbox PROPERTIES AUTOMOC ON)
 target_link_libraries(test_gui_extension_toolbox PRIVATE openswmmvis_extensions Qt6::Test)

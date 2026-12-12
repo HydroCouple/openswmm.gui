@@ -1968,6 +1968,29 @@ private slots:
         QCOMPARE(reopened.toJson(), style->toJson());
     }
     /**
+     * @brief 3D globe viewer P5.8c: a canvas CRS change (as a canvas makes when the layer is
+     * added) rebuilds the layer's geometry and reloads the shown frame, so the native streaks
+     * get their field without a step. The shown frame was not reloaded, and asking for it again
+     * loads nothing, so the particles never came (the 3D view's streaks).
+     */
+    void aCanvasCrsChangeKeepsTheStreaks()
+    {
+        SWMM2DResultsLayer layer;
+        layer.setSource(std::make_unique<FlowSource>());
+        // A layer with a CRS (a layer without one is a pass-through, untouched by the canvas).
+        SpatialReferenceSystem utm(QStringLiteral("EPSG"), 32632);
+        layer.setSRS(new SpatialReferenceSystem(utm, &layer), true);
+        const int shown = layer.currentTimeIndex();
+        QVERIFY(shown >= 0);
+        layer.onCanvasCRSChanged(&utm);
+        QCOMPARE(layer.currentTimeIndex(), shown);
+        layer.setCurrentTimeIndex(shown); // the shown frame: nothing to load
+        layer.flowStreakSublayer()->setVisible(true);
+        QVERIFY2(layer.prepareFlowStreaksForCapture(layer.m_sceneBBox, 16),
+                 qPrintable(layer.flowStreakStatus()));
+        QVERIFY(layer.flowParticles(layer.m_sceneBBox, 16, layer.frameRevision()));
+    }
+    /**
      *
      * @brief Require spacing-two population above 250 and below 4000, then zoom residency to
      * replenish visible particles without failed births.

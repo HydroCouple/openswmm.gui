@@ -75,6 +75,18 @@ TEST(SidecarAutoCreate, SidecarPathForDeepPath)
     EXPECT_EQ(ProjectSerializer::sidecarPathFor(inp), expected);
 }
 
+TEST(SidecarAutoCreate, SidecarPathForContainerKeepsItsFileName)
+{
+    // Paths only: nothing is created. A container's settings never collide with
+    // the .inp's settings beside it.
+    const QDir folder(QDir::current().absoluteFilePath(QStringLiteral("project")));
+    for (const char *name : {"flood.gpkg", "flood.h5", "flood.HDF5"})
+        EXPECT_EQ(ProjectSerializer::sidecarPathFor(folder.filePath(QString::fromLatin1(name))),
+                  folder.filePath(QString::fromLatin1(name) + QStringLiteral(".oswp")));
+    EXPECT_EQ(ProjectSerializer::sidecarPathFor(folder.filePath(QStringLiteral("flood.inp"))),
+              folder.filePath(QStringLiteral("flood.oswp")));
+}
+
 // ---------------------------------------------------------------------------
 // Preference default — Slice RB.4
 // ---------------------------------------------------------------------------

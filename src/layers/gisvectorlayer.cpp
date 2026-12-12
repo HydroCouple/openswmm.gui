@@ -624,6 +624,67 @@ void GISVectorLayer::appendScenePolygonsTo(QPainterPath &out) const
     OGRGeometryFactory::destroyGeometry(priorFilterCopy);
 }
 
+QVector<GISVectorLayer::CanvasPart>
+GISVectorLayer::canvasLinesAndPoints(const SpatialReferenceSystem *canvasSRS) const
+{
+    QVector<CanvasPart> out;
+    if (!m_ogrLayer)
+        return out;
+    ensureTransform(canvasSRS);
+    // Every feature, whatever extent populateScene last filtered to (appendScenePolygonsTo's way).
+    OGRGeometry *priorFilter = m_ogrLayer->GetSpatialFilter();
+    OGRGeometry *priorFilterCopy = priorFilter ? priorFilter->clone() : nullptr;
+    m_ogrLayer->SetSpatialFilter(nullptr);
+    m_ogrLayer->ResetReading();
+
+    const auto addLine = [&](qint64 fid, const OGRLineString *line) {
+        if (!line || line->getNumPoints() < 2)
+            return;
+        CanvasPart part;
+        part.fid = fid;
+        part.line = true;
+        part.points.reserve(line->getNumPoints());
+        for (int i = 0; i < line->getNumPoints(); ++i)
+            part.points.append(QPointF(line->getX(i), line->getY(i)));
+        out.append(std::move(part));
+    };
+    const auto addPoint = [&](qint64 fid, const OGRPoint *point) {
+        if (!point || point->IsEmpty())
+            return;
+        CanvasPart part;
+        part.fid = fid;
+        part.points.append(QPointF(point->getX(), point->getY()));
+        out.append(std::move(part));
+    };
+
+    OGRFeature *feat = nullptr;
+    while ((feat = m_ogrLayer->GetNextFeature()) != nullptr) {
+        const qint64 fid = static_cast<qint64>(feat->GetFID());
+        OGRGeometry *geom = feat->GetGeometryRef();
+        if (geom && m_transform)
+            geom->transform(m_transform);
+        const OGRwkbGeometryType gt = geom ? wkbFlatten(geom->getGeometryType()) : wkbUnknown;
+        if (gt == wkbPoint) {
+            addPoint(fid, geom->toPoint());
+        } else if (gt == wkbLineString) {
+            addLine(fid, geom->toLineString());
+        } else if (gt == wkbMultiPoint) {
+            const auto *points = geom->toMultiPoint();
+            for (int j = 0; j < points->getNumGeometries(); ++j)
+                addPoint(fid, points->getGeometryRef(j)->toPoint());
+        } else if (gt == wkbMultiLineString) {
+            const auto *lines = geom->toMultiLineString();
+            for (int j = 0; j < lines->getNumGeometries(); ++j)
+                addLine(fid, lines->getGeometryRef(j)->toLineString());
+        }
+        OGRFeature::DestroyFeature(feat);
+    }
+
+    m_ogrLayer->SetSpatialFilter(priorFilterCopy);
+    OGRGeometryFactory::destroyGeometry(priorFilterCopy);
+    return out;
+}
+
 // ---------------------------------------------------------------------------
 // Filtering
 // ---------------------------------------------------------------------------

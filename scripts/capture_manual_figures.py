@@ -106,6 +106,8 @@ def main() -> int:
     for key in ("SWMMVIS_OPEN_ON_STARTUP", "SWMMVIS_CAPTURE_ONLY"):
         env.pop(key, None)
     env["SWMMVIS_CAPTURE_MANIFEST"] = str(run_manifest)
+    # The manual's figures show the 2D canvas until the 3D viewer's own figures land (P7).
+    env.setdefault("SWMMVIS_MAP_RENDERER", "2d")
     env["QT_LOGGING_RULES"] = env.get("QT_LOGGING_RULES", "") + "\nopenswmm.figcap=true"
     if model:
         env["SWMMVIS_OPEN_ON_STARTUP"] = str(model)

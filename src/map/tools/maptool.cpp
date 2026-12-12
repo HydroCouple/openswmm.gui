@@ -8,8 +8,7 @@
  */
 
 #include "map/tools/maptool.h"
-#include "map/mapcanvas.h"
-#include "map/openswmmvisscene.h"
+#include "map/imapsurface.h"
 #include "map/mapextent.h"
 
 #include <QPainter>
@@ -17,7 +16,8 @@
 #include <QWheelEvent>
 #include <QKeyEvent>
 
-OpenSWMMVisMapTool::OpenSWMMVisMapTool(const QString &toolName, MapCanvas *canvas, QObject *parent)
+OpenSWMMVisMapTool::OpenSWMMVisMapTool(const QString &toolName, IMapSurface *canvas,
+                                       QObject *parent)
     : QObject(parent), m_toolName(toolName), m_canvas(canvas)
 {
 }
@@ -34,7 +34,7 @@ bool OpenSWMMVisMapTool::isActive() const
 {
     return m_active;
 }
-MapCanvas *OpenSWMMVisMapTool::canvas() const
+IMapSurface *OpenSWMMVisMapTool::canvas() const
 {
     return m_canvas;
 }
@@ -79,9 +79,4 @@ void OpenSWMMVisMapTool::toPixelCoords(double mapX, double mapY, int &px, int &p
 {
     if (m_canvas)
         m_canvas->toPixelCoords(mapX, mapY, px, py);
-}
-
-QGraphicsScene *OpenSWMMVisMapTool::scene() const
-{
-    return m_canvas ? m_canvas->mapScene() : nullptr;
 }

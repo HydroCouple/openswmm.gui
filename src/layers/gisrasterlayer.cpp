@@ -1334,7 +1334,7 @@ void GISRasterLayer::setHillshadeParams(double azimuthDeg, double altitudeDeg, d
 GDALDataset *GISRasterLayer::buildWindowedSource(GDALDataset *src, const MapExtent &canvasExtent,
                                                  const SpatialReferenceSystem *canvasSRS,
                                                  int pixelWidth, int pixelHeight, int outBands,
-                                                 bool isRGB, const WarpParams &params) const
+                                                 bool isRGB, const WarpParams &params)
 {
     if (!src || pixelWidth <= 0 || pixelHeight <= 0)
         return nullptr;
@@ -1450,7 +1450,7 @@ GDALDataset *GISRasterLayer::buildWindowedSource(GDALDataset *src, const MapExte
 
 QImage GISRasterLayer::warpToCanvas(GDALDataset *src, const MapExtent &canvasExtent,
                                     const SpatialReferenceSystem *canvasSRS, int pixelWidth,
-                                    int pixelHeight, const WarpParams &params) const
+                                    int pixelHeight, const WarpParams &params)
 {
     // Runs on a worker thread (Phase 3). Reads only the borrowed \p src
     // handle and the \p params snapshot — no live layer state, no locks —
@@ -1492,7 +1492,11 @@ QImage GISRasterLayer::warpToCanvas(GDALDataset *src, const MapExtent &canvasExt
         return {};
 
     const GDALDataType dstType = isRGB ? GDT_Byte : GDT_Float64;
-    GDALDataset *dstDS = memDriver->Create("", pixelWidth, pixelHeight, outBands, dstType, nullptr);
+    // An RGB source without an alpha band gets a destination alpha band (nDstAlphaBand below), so
+    // pixels beyond its footprint come out transparent instead of opaque black (P3.5: the globe
+    // drapes rasters over the imagery; the 2D tiles gain the same edge).
+    const int dstBands = isRGB && outBands == 3 ? 4 : outBands;
+    GDALDataset *dstDS = memDriver->Create("", pixelWidth, pixelHeight, dstBands, dstType, nullptr);
 
     if (!dstDS)
         return {};
@@ -1523,6 +1527,8 @@ QImage GISRasterLayer::warpToCanvas(GDALDataset *src, const MapExtent &canvasExt
             ownSrc ? (i + 1) : (isRGB ? params.bands.value(i, i + 1) : params.renderBand);
         warpOpts->panDstBands[i] = i + 1;
     }
+    if (dstBands > outBands)
+        warpOpts->nDstAlphaBand = dstBands;
 
     if (params.hasNoData) {
         // Mark NoData on both source and destination so the warper writes
@@ -1628,7 +1634,7 @@ QImage GISRasterLayer::warpToCanvas(GDALDataset *src, const MapExtent &canvasExt
         dstDS->GetRasterBand(3)->RasterIO(GF_Read, 0, 0, pixelWidth, pixelHeight, b.data(),
                                           pixelWidth, pixelHeight, GDT_Byte, 0, 0);
 
-        if (outBands >= 4)
+        if (dstBands >= 4) // the source's alpha band, or the warper's coverage
             dstDS->GetRasterBand(4)->RasterIO(GF_Read, 0, 0, pixelWidth, pixelHeight, a.data(),
                                               pixelWidth, pixelHeight, GDT_Byte, 0, 0);
 

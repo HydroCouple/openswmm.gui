@@ -82,8 +82,8 @@
 #include <QString>
 #include <QStringList>
 #include <QVector>
+#include "map/imapsurface.h"
 
-class MapCanvas;
 class QComboBox;
 class QDoubleSpinBox;
 class QGroupBox;
@@ -138,7 +138,7 @@ public:
      * must keep mesh geometry/context stable across a run: completion does not compare a
      * revision/expected baseline before applying sampled cell indices.
      */
-    MeshAttributeAssignDialog(SWMM2DMeshLayer *meshLayer, MapCanvas *canvas,
+    MeshAttributeAssignDialog(SWMM2DMeshLayer *meshLayer, IMapSurface *canvas,
                               SelectionManager *selection, Source initialSource,
                               const QString &depthUnitLabel, QWidget *parent = nullptr);
 
@@ -611,7 +611,7 @@ private:
     void applyInfilDefaultsResult(const SampleResult &r);
 
     QPointer<SWMM2DMeshLayer> m_mesh;
-    QPointer<MapCanvas> m_canvas;
+    MapSurfacePointer m_canvas;
     QPointer<SelectionManager> m_selection;
 
     QComboBox *m_modeCombo = nullptr;

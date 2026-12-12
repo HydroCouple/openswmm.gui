@@ -95,7 +95,7 @@ public:
      * @note GUI-thread only. Feature target uses QPointer; canvas and model snap source are
      *   borrowed. No automatic selected-target binding; host calls setTargetLayer.
      */
-    explicit OpenSWMMVisMapToolAddHole(MapCanvas *canvas, QObject *parent = nullptr);
+    explicit OpenSWMMVisMapToolAddHole(IMapSurface *canvas, QObject *parent = nullptr);
 
 protected:
     /**
@@ -147,7 +147,7 @@ public:
      * @note GUI-thread only. Feature target uses QPointer; canvas and model snap source are
      *   borrowed. No automatic selected-target binding; host calls setTargetLayer.
      */
-    explicit OpenSWMMVisMapToolAddPart(MapCanvas *canvas, QObject *parent = nullptr);
+    explicit OpenSWMMVisMapToolAddPart(IMapSurface *canvas, QObject *parent = nullptr);
 
 protected:
     /**
@@ -194,7 +194,7 @@ public:
      * @note GUI-thread only. Feature target uses QPointer; canvas and model snap source are
      *   borrowed. No automatic selected-target binding; host calls setTargetLayer.
      */
-    explicit OpenSWMMVisMapToolEditFeatureVertex(MapCanvas *canvas, QObject *parent = nullptr);
+    explicit OpenSWMMVisMapToolEditFeatureVertex(IMapSurface *canvas, QObject *parent = nullptr);
 
     /**
      * @param[in] layer Optional new target guarded by QPointer.
@@ -212,6 +212,8 @@ public:
      *   check or widget mutation.
      */
     [[nodiscard]] QCursor cursor() const override;
+    /*! \brief Places or moves geometry: the 3D view offers the plan lock (P4 sub-plan R8). */
+    [[nodiscard]] bool editsGeometry() const override { return true; }
     /**
      * @brief Reload sole selected feature/local geometry, clear hover/drag and redraw, then
      *   activate base.
@@ -353,7 +355,7 @@ public:
      * @note GUI-thread only. Feature target uses QPointer; canvas and model snap source are
      *   borrowed. No automatic selected-target binding; host calls setTargetLayer.
      */
-    explicit OpenSWMMVisMapToolMoveFeature(MapCanvas *canvas, QObject *parent = nullptr);
+    explicit OpenSWMMVisMapToolMoveFeature(IMapSurface *canvas, QObject *parent = nullptr);
 
     /**
      * @param[in] layer Optional target guarded by QPointer.
@@ -366,6 +368,8 @@ public:
      * @return Closed hand while moving flag true, otherwise open; no widget mutation.
      */
     [[nodiscard]] QCursor cursor() const override;
+    /*! \brief Places or moves geometry: the 3D view offers the plan lock (P4 sub-plan R8). */
+    [[nodiscard]] bool editsGeometry() const override { return true; }
     /**
      * @brief Clear moving/feature ID and deactivate base; no store mutation, cursor signal or
      *   explicit repaint.

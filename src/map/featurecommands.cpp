@@ -9,7 +9,7 @@
  */
 
 #include "map/featurecommands.h"
-#include "map/mapcanvas.h"
+#include "map/imapsurface.h"
 
 #include <QCoreApplication>
 #include <QLoggingCategory>
@@ -44,10 +44,10 @@ QString tr_(const char *s)
  * @note Invalidates both Scene and Overlay, ensuring changed feature geometry/attributes are
  *   redrawn rather than only decorations. Does not synchronously paint or modify layer/store.
  */
-void repaint(MapCanvas *canvas, const char *reason)
+void repaint(IMapSurface *canvas, const char *reason)
 {
     if (canvas)
-        canvas->invalidate(MapCanvas::Scene | MapCanvas::Overlay, QString::fromLatin1(reason));
+        canvas->invalidate(IMapSurface::Scene | IMapSurface::Overlay, QString::fromLatin1(reason));
 }
 
 } // namespace
@@ -56,8 +56,8 @@ void repaint(MapCanvas *canvas, const char *reason)
 // FeatureCommandBase
 // ---------------------------------------------------------------------------
 
-FeatureCommandBase::FeatureCommandBase(const QString &text, FeatureLayer *layer, MapCanvas *canvas,
-                                       QUndoCommand *parent)
+FeatureCommandBase::FeatureCommandBase(const QString &text, FeatureLayer *layer,
+                                       IMapSurface *canvas, QUndoCommand *parent)
     : MapCommand(text, canvas, parent), m_layer(layer)
 {
 }
@@ -72,8 +72,8 @@ void FeatureCommandBase::recordFailure(const QString &err) const
 // AddFeatureCommand
 // ---------------------------------------------------------------------------
 
-AddFeatureCommand::AddFeatureCommand(FeatureLayer *layer, const Feature &feature, MapCanvas *canvas,
-                                     QUndoCommand *parent)
+AddFeatureCommand::AddFeatureCommand(FeatureLayer *layer, const Feature &feature,
+                                     IMapSurface *canvas, QUndoCommand *parent)
     : FeatureCommandBase(tr_("Add feature"), layer, canvas, parent), m_feature(feature)
 {
 }
@@ -112,7 +112,7 @@ void AddFeatureCommand::undo()
 // ---------------------------------------------------------------------------
 
 DeleteFeaturesCommand::DeleteFeaturesCommand(FeatureLayer *layer, const QVector<FeatureId> &ids,
-                                             MapCanvas *canvas, QUndoCommand *parent)
+                                             IMapSurface *canvas, QUndoCommand *parent)
     : FeatureCommandBase(ids.size() == 1 ? tr_("Delete feature") : tr_("Delete features"), layer,
                          canvas, parent)
 {
@@ -165,7 +165,7 @@ EditFeatureGeometryCommand::EditFeatureGeometryCommand(FeatureLayer *layer, Feat
                                                        const FeatureGeometry &oldGeom,
                                                        const FeatureGeometry &newGeom,
                                                        const QString &text, bool mergeable,
-                                                       MapCanvas *canvas, QUndoCommand *parent)
+                                                       IMapSurface *canvas, QUndoCommand *parent)
     : FeatureCommandBase(text.isEmpty() ? tr_("Edit geometry") : text, layer, canvas, parent),
       m_id(id), m_old(oldGeom), m_new(newGeom), m_mergeable(mergeable)
 {
@@ -215,7 +215,8 @@ bool EditFeatureGeometryCommand::mergeWith(const QUndoCommand *other)
 EditFeatureAttributesCommand::EditFeatureAttributesCommand(FeatureLayer *layer, FeatureId id,
                                                            const QVariantMap &oldAttrs,
                                                            const QVariantMap &newAttrs,
-                                                           MapCanvas *canvas, QUndoCommand *parent)
+                                                           IMapSurface *canvas,
+                                                           QUndoCommand *parent)
     : FeatureCommandBase(tr_("Edit attributes"), layer, canvas, parent), m_id(id), m_old(oldAttrs),
       m_new(newAttrs)
 {
@@ -248,7 +249,7 @@ void EditFeatureAttributesCommand::undo()
 // AddFieldCommand
 // ---------------------------------------------------------------------------
 
-AddFieldCommand::AddFieldCommand(FeatureLayer *layer, const FieldDef &field, MapCanvas *canvas,
+AddFieldCommand::AddFieldCommand(FeatureLayer *layer, const FieldDef &field, IMapSurface *canvas,
                                  QUndoCommand *parent)
     : FeatureCommandBase(tr_("Add column \"%1\"").arg(field.name), layer, canvas, parent),
       m_field(field)
@@ -284,7 +285,7 @@ void AddFieldCommand::undo()
 // ---------------------------------------------------------------------------
 
 RemoveFieldCommand::RemoveFieldCommand(FeatureLayer *layer, const QString &fieldName,
-                                       MapCanvas *canvas, QUndoCommand *parent)
+                                       IMapSurface *canvas, QUndoCommand *parent)
     : FeatureCommandBase(tr_("Remove column \"%1\"").arg(fieldName), layer, canvas, parent)
 {
     if (!layer)
@@ -343,7 +344,7 @@ void RemoveFieldCommand::undo()
 // ---------------------------------------------------------------------------
 
 RenameFieldCommand::RenameFieldCommand(FeatureLayer *layer, const QString &from, const QString &to,
-                                       MapCanvas *canvas, QUndoCommand *parent)
+                                       IMapSurface *canvas, QUndoCommand *parent)
     : FeatureCommandBase(tr_("Rename column \"%1\" to \"%2\"").arg(from, to), layer, canvas,
                          parent),
       m_from(from), m_to(sanitizeFieldName(to))
@@ -376,7 +377,7 @@ void RenameFieldCommand::undo()
 // ---------------------------------------------------------------------------
 
 SetFieldMetadataCommand::SetFieldMetadataCommand(FeatureLayer *layer, const QString &fieldName,
-                                                 const FieldDef &meta, MapCanvas *canvas,
+                                                 const FieldDef &meta, IMapSurface *canvas,
                                                  QUndoCommand *parent)
     : FeatureCommandBase(tr_("Update column \"%1\"").arg(fieldName), layer, canvas, parent),
       m_name(fieldName), m_new(meta)
@@ -420,7 +421,7 @@ void SetFieldMetadataCommand::undo()
 // ---------------------------------------------------------------------------
 
 ResampleZCommand::ResampleZCommand(FeatureLayer *layer, const QVector<FeatureId> &ids,
-                                   MapCanvas *canvas, QUndoCommand *parent)
+                                   IMapSurface *canvas, QUndoCommand *parent)
     : FeatureCommandBase(tr_("Resample Z"), layer, canvas, parent)
 {
     if (!layer)

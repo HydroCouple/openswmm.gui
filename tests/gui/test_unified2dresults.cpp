@@ -13,6 +13,10 @@
  * scene coordinates and follows its color binding; the scene graph draws cell fill, filled
  * contours and isolines of one scalar at once. Fixtures land in
  * tests/output/unified_2d_results_2026-11-01/.
+ * 3D globe viewer P5 sub-plan, R36b (owner, 2026-12-08: "Every layer should be able to be turned
+ * on and off in the layer view"; the displays as separate rows): in the layer tree a scalar row
+ * nests Fill, Filled contours, Contour lines and Labels and a vector row Arrows and Streaks, each
+ * checked as its style's toggle, both ways, and opening the style at its tab.
  *
  * @author    Caleb Buahin <caleb.buahin@gmail.com>
  * @copyright Copyright (c) 2026 Caleb Buahin. All rights reserved.
@@ -35,6 +39,7 @@
 #include "ui/widgets/classificationeditor.h"
 
 #include <QtTest>
+#include <QAbstractProxyModel>
 #include <QApplication>
 #include <QCheckBox>
 #include <QComboBox>
@@ -406,6 +411,29 @@ QString headingPath(const QModelIndex &leaf)
     for (auto p = leaf.parent(); p.isValid(); p = p.parent())
         path.prepend(p.data().toString());
     return path.join(QStringLiteral(" / "));
+}
+/** @return Every sublayer row of \p layerIdx in the layer tree, ungrouped and under headings. */
+QList<QModelIndex> treeSublayerRows(const LayerTreeModel *m, const QModelIndex &layerIdx)
+{
+    QList<QModelIndex> rows;
+    for (int r = 0; r < m->rowCount(layerIdx); ++r) {
+        const QModelIndex index = m->index(r, 0, layerIdx);
+        if (m->isSublayerGroupIndex(index)) {
+            for (int c = 0; c < m->rowCount(index); ++c)
+                rows << m->index(c, 0, index);
+        } else if (m->isSublayerIndex(index)) {
+            rows << index;
+        }
+    }
+    return rows;
+}
+/** @return The display row of \p row labeled \p label, or an invalid index. */
+QModelIndex displayChild(const LayerTreeModel *m, const QModelIndex &row, const QString &label)
+{
+    for (int c = 0; c < m->rowCount(row); ++c)
+        if (m->index(c, 0, row).data().toString() == label)
+            return m->index(c, 0, row);
+    return {};
 }
 /** @return Id of the selected field-tree item. */
 QString currentId(const Panel &panel)
@@ -915,7 +943,7 @@ private slots:
         QCOMPARE(fields, expected);
         QCOMPARE(model->index(model->rowCount() - 1, 0).data().toString(), QStringLiteral("Layer"));
         QCOMPARE(layerItems, (QStringList{"results2d.waterVisibility", "results2d.meshVertices",
-                                          "results2d.meshEdges"}));
+                                          "results2d.meshEdges", "results2d.waterSurface"}));
         // A heading edits nothing: arrow keys step over it, and a click on it selects the
         // group's first field.
         auto *view = panel.findChild<QTreeView *>("additionalResultList");
@@ -2551,8 +2579,9 @@ private slots:
         }
         QCOMPARE(headings, (QStringList{"Surface water — Vector", "Surface water — Scalar",
                                         "Groundwater — Vector", "Groundwater — Scalar"}));
-        // The terrain draws nothing under results and is not listed.
-        QCOMPARE(rows, (QStringList{"results2d.meshVertices", "results2d.meshEdges"}));
+        // The terrain draws nothing under results and is not listed; the water surface (3D) is.
+        QCOMPARE(rows, (QStringList{"results2d.meshVertices", "results2d.meshEdges",
+                                    "results2d.waterSurface"}));
     }
 
     /** @brief Audit, on a real results file, what every color classification editor of every
@@ -2852,6 +2881,274 @@ private slots:
 
     /** @brief Turning live rendering off during a run holds the frame on the map: the renderer
      * keeps drawing what the layer shows instead of going blank. */
+    // ── R36b: the displays as rows of the layer tree ─────────────────────────────────
+
+    /** @brief A scalar row nests Fill, Filled contours, Contour lines and Labels, a vector row
+     * Arrows and Streaks, each checked as its style's toggle; other rows have no children. A
+     * display row is checkable, not draggable, and has no opacity of its own. */
+    void displayRowsNestUnderResultRows()
+    {
+        SWMM2DResultsLayer layer(QStringLiteral("2D Results"));
+        layer.setSource(std::make_unique<FieldSource>());
+        MapCanvas canvas;
+        canvas.addLayer(&layer, false);
+        LayerTreePanel tree;
+        tree.setCanvas(&canvas);
+        LayerTreeModel *m = tree.model();
+        int scalars = 0, vectors = 0, others = 0;
+        for (const QModelIndex &row : treeSublayerRows(m, m->indexForLayer(&layer))) {
+            ISublayer *sub = m->sublayerForIndex(row);
+            QVERIFY(sub);
+            QStringList labels;
+            QList<bool> checks;
+            for (int c = 0; c < m->rowCount(row); ++c) {
+                const QModelIndex child = m->index(c, 0, row);
+                QVERIFY(m->isDisplayIndex(child));
+                QVERIFY(!m->isSublayerIndex(child));
+                QCOMPARE(child.parent(), row);
+                QCOMPARE(m->layerForIndex(child), &layer);
+                QCOMPARE(m->sublayerForIndex(child), nullptr);
+                QCOMPARE(m->displayRowSublayer(child), sub);
+                QCOMPARE(m->rowCount(child), 0);
+                labels << child.data().toString();
+                checks << (child.data(Qt::CheckStateRole).toInt() == Qt::Checked);
+                const Qt::ItemFlags flags = m->flags(child);
+                QVERIFY(flags.testFlag(Qt::ItemIsUserCheckable) &&
+                        flags.testFlag(Qt::ItemIsEnabled));
+                QVERIFY(!flags.testFlag(Qt::ItemIsDragEnabled));
+                QVERIFY(!flags.testFlag(Qt::ItemIsDropEnabled));
+                const QModelIndex opacity = m->index(c, 1, row);
+                QVERIFY(!m->flags(opacity).testFlag(Qt::ItemIsEditable));
+                QVERIFY(!opacity.data().isValid());
+            }
+            if (auto *scalar = qobject_cast<ResultScalarSublayer *>(sub)) {
+                ++scalars;
+                const auto *st = scalar->fillStyle();
+                QCOMPARE(labels,
+                         (QStringList{"Fill", "Filled contours", "Contour lines", "Labels"}));
+                QCOMPARE(checks, (QList<bool>{st->cellFill(), st->filledContours(), st->isolines(),
+                                              st->cellLabels()}));
+            } else if (auto *vector = qobject_cast<ResultVectorSublayer *>(sub)) {
+                ++vectors;
+                QCOMPARE(labels, (QStringList{"Arrows", "Streaks"}));
+                QCOMPARE(checks, (QList<bool>{vector->vectorStyle()->arrows(),
+                                              vector->vectorStyle()->streaks()}));
+            } else {
+                ++others;
+                QVERIFY2(labels.isEmpty(), qPrintable(sub->id()));
+            }
+        }
+        QVERIFY(scalars >= 2 && vectors >= 1 && others >= 1);
+    }
+
+    /** @brief Checking a display row sets its toggle and no other, once; the depth and velocity
+     * rows' passes follow; the saved layer is the one the style's own setters give. */
+    void aDisplayRowSetsItsToggleOnly()
+    {
+        SWMM2DResultsLayer layer(QStringLiteral("2D Results"));
+        layer.setSource(std::make_unique<FieldSource>());
+        MapCanvas canvas;
+        canvas.addLayer(&layer, false);
+        LayerTreePanel tree;
+        tree.setCanvas(&canvas);
+        LayerTreeModel *m = tree.model();
+        auto *depth = layer.depthResultSublayer();
+        QVERIFY(depth && depth->isVisible());
+        const QModelIndex row = m->indexForSublayer(&layer, depth);
+        auto *st = depth->fillStyle();
+        const bool fill = st->cellFill(), bands = st->filledContours(), labels = st->cellLabels();
+        QVERIFY(!st->isolines());
+        QSignalSpy changed(st, &SublayerStyle::styleChanged);
+        const QModelIndex lines = displayChild(m, row, QStringLiteral("Contour lines"));
+        QVERIFY(lines.isValid());
+        QVERIFY(m->setData(lines, Qt::Checked, Qt::CheckStateRole));
+        QVERIFY(st->isolines());
+        QCOMPARE(changed.count(), 1);
+        QCOMPARE(st->cellFill(), fill);
+        QCOMPARE(st->filledContours(), bands);
+        QCOMPARE(st->cellLabels(), labels);
+        QVERIFY(layer.isolineSublayer()->isVisible());
+        QCOMPARE(lines.data(Qt::CheckStateRole).toInt(), int(Qt::Checked));
+        QVERIFY(m->setData(lines, Qt::Unchecked, Qt::CheckStateRole));
+        QVERIFY(!st->isolines());
+        QVERIFY(!layer.isolineSublayer()->isVisible());
+        QVERIFY(m->setData(displayChild(m, row, QStringLiteral("Filled contours")),
+                           bands ? Qt::Unchecked : Qt::Checked, Qt::CheckStateRole));
+        QCOMPARE(st->filledContours(), !bands);
+        QCOMPARE(layer.contourBandSublayer()->isVisible(), !bands);
+
+        auto *velocity = layer.velocityResultSublayer();
+        QVERIFY(velocity);
+        auto *vst = velocity->vectorStyle();
+        const QModelIndex vrow = m->indexForSublayer(&layer, velocity);
+        QVERIFY(vst->streaks());
+        QVERIFY(m->setData(displayChild(m, vrow, QStringLiteral("Streaks")), Qt::Unchecked,
+                           Qt::CheckStateRole));
+        QVERIFY(!vst->streaks());
+        QVERIFY(!layer.flowStreakSublayer()->isVisible());
+        const bool arrows = vst->arrows();
+        QVERIFY(m->setData(displayChild(m, vrow, QStringLiteral("Arrows")),
+                           arrows ? Qt::Unchecked : Qt::Checked, Qt::CheckStateRole));
+        QCOMPARE(vst->arrows(), !arrows);
+        QVERIFY(!vst->streaks());
+
+        // The tree adds nothing to the saved layer: the styles' setters give the same JSON.
+        SWMM2DResultsLayer direct(QStringLiteral("2D Results"));
+        direct.setSource(std::make_unique<FieldSource>());
+        direct.depthResultSublayer()->fillStyle()->setFilledContours(!bands);
+        direct.velocityResultSublayer()->vectorStyle()->setStreaks(false);
+        direct.velocityResultSublayer()->vectorStyle()->setArrows(!arrows);
+        QCOMPARE(QJsonDocument(ISublayerHost::saveSublayersToJson(layer)).toJson(),
+                 QJsonDocument(ISublayerHost::saveSublayersToJson(direct)).toJson());
+    }
+
+    /** @brief A toggle changed elsewhere (the style panel) shows in its display row at once,
+     * and a display row's check outlives its row's hide and show, editable meanwhile. */
+    void aDisplayRowFollowsItsToggle()
+    {
+        SWMM2DResultsLayer layer(QStringLiteral("2D Results"));
+        layer.setSource(std::make_unique<FieldSource>());
+        MapCanvas canvas;
+        canvas.addLayer(&layer, false);
+        LayerTreePanel tree;
+        tree.setCanvas(&canvas);
+        LayerTreeModel *m = tree.model();
+        auto *depth = layer.depthResultSublayer();
+        auto *st = depth->fillStyle();
+        const QModelIndex row = m->indexForSublayer(&layer, depth);
+        const QModelIndex bands = displayChild(m, row, QStringLiteral("Filled contours"));
+        QSignalSpy data(m, &QAbstractItemModel::dataChanged);
+        st->setFilledContours(!st->filledContours());
+        QCOMPARE(bands.data(Qt::CheckStateRole).toInt() == Qt::Checked, st->filledContours());
+        bool covered = false;
+        for (const QList<QVariant> &args : data) {
+            const auto top = args[0].value<QModelIndex>(), bottom = args[1].value<QModelIndex>();
+            covered = covered || (top.parent() == row && top.row() <= bands.row() &&
+                                  bands.row() <= bottom.row());
+        }
+        QVERIFY2(covered, "no dataChanged reached the display row");
+
+        const QModelIndex lines = displayChild(m, row, QStringLiteral("Contour lines"));
+        QVERIFY(m->setData(lines, Qt::Checked, Qt::CheckStateRole));
+        depth->setVisible(false);
+        QVERIFY(!layer.isolineSublayer()->isVisible());
+        QCOMPARE(lines.data(Qt::CheckStateRole).toInt(), int(Qt::Checked));
+        QVERIFY(m->flags(lines).testFlag(Qt::ItemIsUserCheckable));
+        QVERIFY(m->setData(lines, Qt::Unchecked, Qt::CheckStateRole));
+        QVERIFY(!st->isolines());
+        QVERIFY(m->setData(lines, Qt::Checked, Qt::CheckStateRole));
+        QVERIFY(!layer.isolineSublayer()->isVisible()); // the row is still hidden
+        depth->setVisible(true);
+        QVERIFY(layer.isolineSublayer()->isVisible());
+        QCOMPARE(lines.data(Qt::CheckStateRole).toInt(), int(Qt::Checked));
+    }
+
+    /** @brief A display row opens the style at its row and tab: by routing id, in the panel and
+     * the dialog, and by a double-click in the tree. */
+    void aDisplayRowOpensItsTab()
+    {
+        SWMM2DResultsLayer layer(QStringLiteral("2D Results"));
+        layer.setSource(std::make_unique<FieldSource>());
+        MapCanvas canvas;
+        canvas.addLayer(&layer, false);
+        LayerTreePanel tree;
+        tree.setCanvas(&canvas);
+        LayerTreeModel *m = tree.model();
+        auto *depth = layer.depthResultSublayer();
+        auto *velocity = layer.velocityResultSublayer();
+        const QModelIndex row = m->indexForSublayer(&layer, depth);
+        const QModelIndex vrow = m->indexForSublayer(&layer, velocity);
+        const QList<std::pair<QModelIndex, QString>> routes{
+            {displayChild(m, row, QStringLiteral("Fill")), QStringLiteral("resultFillTab")},
+            {displayChild(m, row, QStringLiteral("Filled contours")),
+             QStringLiteral("resultFilledContoursTab")},
+            {displayChild(m, row, QStringLiteral("Contour lines")),
+             QStringLiteral("resultContourLinesTab")},
+            {displayChild(m, row, QStringLiteral("Labels")), QStringLiteral("resultLabelsTab")},
+            {displayChild(m, vrow, QStringLiteral("Arrows")), QStringLiteral("resultArrowsTab")},
+            {displayChild(m, vrow, QStringLiteral("Streaks")), QStringLiteral("resultStreaksTab")}};
+        Panel panel(&layer);
+        for (const auto &[child, tab] : routes) {
+            QVERIFY(child.isValid());
+            const QString owner = m->displayRowSublayer(child)->id();
+            QCOMPARE(m->displayRoutingId(child), owner + QLatin1Char('#') + tab);
+            if (auto *tabs = panel.findChild<QTabWidget *>("resultDisplayTabs"))
+                tabs->setCurrentIndex(0);
+            QVERIFY2(panel.focusResult(m->displayRoutingId(child)), qPrintable(tab));
+            QCOMPARE(currentId(panel), owner);
+            QCOMPARE(currentTab(panel), tab);
+        }
+        // Another scalar row's display, and routes that name nothing.
+        auto *table = layer.addResultSublayer(kTable);
+        QVERIFY(table);
+        QVERIFY(panel.focusResult(table->id() + QStringLiteral("#resultLabelsTab")));
+        QCOMPARE(currentId(panel), table->id());
+        QCOMPARE(currentTab(panel), QStringLiteral("resultLabelsTab"));
+        QVERIFY(!panel.focusResult(QStringLiteral("nope#resultFillTab")));
+        QCOMPARE(currentId(panel), table->id());
+
+        openswmmvis::ui::LayerStyleDialog dialog(&layer, depth->id() + "#resultContourLinesTab");
+        auto *opened = dialog.findChild<Panel *>();
+        QVERIFY(opened);
+        QCOMPARE(currentId(*opened), depth->id());
+        QCOMPARE(currentTab(*opened), QStringLiteral("resultContourLinesTab"));
+
+        // A double-click on a display row opens the dialog there.
+        auto *view = tree.findChild<QTreeView *>();
+        QVERIFY(view);
+        auto *proxy = qobject_cast<QAbstractProxyModel *>(view->model());
+        const QModelIndex bands = m->indexForSublayer(&layer, depth);
+        const QModelIndex child = displayChild(m, bands, QStringLiteral("Filled contours"));
+        const QModelIndex shown = proxy ? proxy->mapFromSource(child) : child;
+        QVERIFY(shown.isValid());
+        emit view->doubleClicked(shown);
+        openswmmvis::ui::LayerStyleDialog *styled = nullptr;
+        QVERIFY(QTest::qWaitFor(
+            [&] {
+                for (QWidget *w : QApplication::topLevelWidgets())
+                    if (auto *d = qobject_cast<openswmmvis::ui::LayerStyleDialog *>(w);
+                        d && d != &dialog && d->isVisible())
+                        styled = d;
+                return styled != nullptr;
+            },
+            5000));
+        auto *fromTree = styled->findChild<Panel *>();
+        QVERIFY(fromTree);
+        QCOMPARE(currentId(*fromTree), depth->id());
+        QCOMPARE(currentTab(*fromTree), QStringLiteral("resultFilledContoursTab"));
+        styled->close();
+    }
+
+    /** @brief The display rows start shown (their result rows expanded); a result row the user
+     * collapses stays collapsed across the model's resets, and opens again when expanded. */
+    void aCollapsedResultRowStaysCollapsed()
+    {
+        SWMM2DResultsLayer layer(QStringLiteral("2D Results"));
+        layer.setSource(std::make_unique<FieldSource>());
+        MapCanvas canvas;
+        canvas.addLayer(&layer, false);
+        LayerTreePanel tree;
+        tree.setCanvas(&canvas);
+        LayerTreeModel *m = tree.model();
+        auto *view = tree.findChild<QTreeView *>();
+        auto *proxy = qobject_cast<QAbstractProxyModel *>(view->model());
+        QVERIFY(view && proxy);
+        auto *depth = layer.depthResultSublayer();
+        auto *velocity = layer.velocityResultSublayer();
+        const auto at = [&](ISublayer *sub) {
+            return proxy->mapFromSource(m->indexForSublayer(&layer, sub));
+        };
+        QVERIFY(view->isExpanded(at(depth)) && view->isExpanded(at(velocity)));
+        view->doItemsLayout(); // laid out, as when the user clicks the arrow
+        view->collapse(at(depth));
+        m->notifyHostSubOrderChanged();
+        QVERIFY2(!view->isExpanded(at(depth)), "the collapsed row opened again on a reset");
+        QVERIFY(view->isExpanded(at(velocity)));
+        view->expand(at(depth));
+        m->notifyHostSubOrderChanged();
+        QVERIFY(view->isExpanded(at(depth)));
+    }
+
     void liveRenderingOffHoldsTheShownFrame()
     {
         auto owned = std::make_unique<StatisticSource>();

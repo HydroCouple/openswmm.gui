@@ -142,19 +142,6 @@ void refreshSubWindowTabToolTips(QMdiArea *area,
     }
 }
 
-void removeSubWindowTabCloseButton(QMdiArea *area, QMdiSubWindow *sub)
-{
-    auto *tabBar = area && sub ? area->findChild<QTabBar *>() : nullptr;
-    const int index = tabBar ? int(area->subWindowList().indexOf(sub)) : -1;
-    if (index < 0 || index >= tabBar->count())
-        return;
-    for (const auto side : {QTabBar::LeftSide, QTabBar::RightSide})
-        if (QWidget *button = tabBar->tabButton(index, side)) {
-            tabBar->setTabButton(index, side, nullptr);
-            button->deleteLater();
-        }
-}
-
 void releaseSubWindowCloseShortcuts(QMdiArea *area)
 {
     if (!area)

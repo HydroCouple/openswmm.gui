@@ -194,6 +194,26 @@ public:
          */
     void appendScenePolygonsTo(QPainterPath &out) const;
 
+    /*!
+     * \struct CanvasPart
+     * \brief P4.6d: one line or point of a feature, in the canvas CRS (y not flipped).
+     */
+    struct CanvasPart {
+        qint64 fid = -1;         ///< The feature's OGR id.
+        bool line = false;       ///< A line's vertices; false: one point.
+        QVector<QPointF> points; ///< Canvas CRS.
+    };
+
+    /**
+     * @brief P4.6d (3D view): the attribute-filtered points and lines, one entry per part of a
+     * multi-point or multi-line, reprojected to @p canvasSRS as populateScene draws them. Polygons
+     * are left out (the 3D view drapes them).
+     * @note Clears and restores the OGR spatial filter and advances its read cursor. GUI thread
+     * only, like every OGR access on the layer.
+     */
+    [[nodiscard]] QVector<CanvasPart>
+    canvasLinesAndPoints(const SpatialReferenceSystem *canvasSRS) const;
+
     /**
          * @return Current OGR count under active attribute/spatial filters, zero when closed, or negative when the driver cannot supply a non-forced count; narrowed to int. Does not force a scan.
          */

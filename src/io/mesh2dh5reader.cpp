@@ -10,6 +10,7 @@
 
 #include "io/mesh2dh5reader.h"
 
+#include "io/hdf5lock.h"
 #include "mesh/meshcellgeom.h" // mesh::cellGeom (quad display split), kEdgeStride
 
 #include <hdf5.h>
@@ -30,25 +31,21 @@ namespace openswmmvis::io
 static_assert(Mesh2DH5Reader::kEdgeStride == mesh::kEdgeStride,
               "Mesh2DH5Reader edge layout must match mesh::edgeSlot");
 
-namespace
-{
-
-// The bundled HDF5 is not thread-safe (H5_HAVE_THREADSAFE is undefined) and
-// this reader is its only user in the GUI process, so every entry point below
-// holds one process-wide lock. A worker-owned reader can then extract plot
-// series while the map reads frames through another reader; each call (one
-// frame) holds the lock, so neither side waits longer than one read.
-// Recursive: entry points call each other (readDepthsAt → readFaceFieldAt).
-using Hdf5Lock = std::lock_guard<std::recursive_mutex>;
-/**
- * @brief Provide process-wide serialization for the bundled non-thread-safe HDF5 library.
- * @return Static recursive mutex borrowed for Hdf5Lock guards; recursion permits reader methods to call one another.
- */
 std::recursive_mutex &hdf5Mutex()
 {
     static std::recursive_mutex m;
     return m;
 }
+
+namespace
+{
+
+// The bundled HDF5 is not thread-safe (H5_HAVE_THREADSAFE is undefined), so
+// every entry point below holds one process-wide lock (io/hdf5lock.h, shared
+// with the particle tracer's sidecar files). A worker-owned reader can then
+// extract plot series while the map reads frames through another reader; each
+// call (one frame) holds the lock, so neither side waits longer than one read.
+// Recursive: entry points call each other (readDepthsAt → readFaceFieldAt).
 
 // Convenience RAII guards so failures inside readers don't leak handles.
 struct DataSpaceGuard {

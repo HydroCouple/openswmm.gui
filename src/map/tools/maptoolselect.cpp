@@ -14,7 +14,8 @@
 #include "map/tools/maptooladdtext.h"
 #include "layers/annotationlayer.h"
 #include "core/preferencesmanager.h"
-#include "map/mapcanvas.h"
+#include "map/imapsurface.h"
+#include "map/mapsurfacenotifier.h"
 #include "map/networkplotpick.h"
 #include "swmmvisprojectwindow.h"
 #include "map/mapextent.h"
@@ -138,13 +139,84 @@ QString groundwaterSourcesNote(SWMM_Engine eng, const QList<int> &nodeIdxs)
                              "nodes and will lose their receiving node.",
                              nullptr, n);
 }
+
+/*!
+ * \brief Owner 2026-12-10 (R1): the topmost visible results layer of \p model on \p canvas, the
+ *        one that draws its network while the model layer is hidden; null when none is shown.
+ */
+SWMMResultsLayer *topmostVisibleResultsLayer(const IMapSurface *canvas, const SWMMModelLayer *model)
+{
+    const auto layers = canvas->layers();
+    for (auto it = layers.crbegin(); it != layers.crend(); ++it) {
+        auto *output = qobject_cast<SWMMResultsLayer *>(*it);
+        if (output && output->isVisible() && output->modelLayer() == model)
+            return output;
+    }
+    return nullptr;
+}
+
+/*!
+ * \brief Sets \p sl's selection from a rubber band's typed hits: Control removes the hit kinds from
+ *        the selection (entries emptied of every kind drop out), Shift adds them to it, otherwise
+ *        they replace it. SWMM names are per-type namespaces, so the kinds stay typed: a rect over a
+ *        subcatchment must not also select its same-named gage unless the gage point itself is
+ *        inside the rect.
+ */
+void applyRectHits(SWMMModelLayer *sl, const QStringList &nh, const QStringList &gh,
+                   const QStringList &lh, const QStringList &sh, Qt::KeyboardModifiers mods)
+{
+    QVector<SWMMModelLayer::SelectedElement> sel;
+    if (mods & Qt::ControlModifier) {
+        // Ctrl-rubber-band removes hit kinds from the existing
+        // selection (entries emptied of every kind drop out).
+        QHash<QString, quint8> hitBits;
+        const auto collect = [&hitBits](const QStringList &names, quint8 kind) {
+            for (const QString &n : names)
+                hitBits[n] |= kind;
+        };
+        collect(nh, SWMMModelLayer::kKindNode);
+        collect(gh, SWMMModelLayer::kKindGage);
+        collect(lh, SWMMModelLayer::kKindLink);
+        collect(sh, SWMMModelLayer::kKindCatch);
+        for (const auto &e : sl->selectedElements()) {
+            const quint8 kinds = e.kinds & ~hitBits.value(e.name, 0);
+            if (kinds)
+                sel.append({e.name, kinds});
+        }
+    } else {
+        if (mods & Qt::ShiftModifier)
+            sel = sl->selectedElements();
+        QHash<QString, int> at; // name → index in sel
+        at.reserve(sel.size());
+        for (int i = 0; i < sel.size(); ++i)
+            at.insert(sel[i].name, i);
+        const auto merge = [&sel, &at](const QStringList &names, quint8 kind) {
+            for (const QString &n : names) {
+                const auto it = at.constFind(n);
+                if (it != at.constEnd()) {
+                    sel[it.value()].kinds |= kind;
+                    continue;
+                }
+                at.insert(n, sel.size());
+                sel.append({n, kind});
+            }
+        };
+        merge(nh, SWMMModelLayer::kKindNode);
+        merge(gh, SWMMModelLayer::kKindGage);
+        merge(lh, SWMMModelLayer::kKindLink);
+        merge(sh, SWMMModelLayer::kKindCatch);
+    }
+    sl->setSelectedElements(sel);
+}
 } // namespace
 
-OpenSWMMVisMapToolSelect::OpenSWMMVisMapToolSelect(MapCanvas *canvas, QObject *parent)
+OpenSWMMVisMapToolSelect::OpenSWMMVisMapToolSelect(IMapSurface *canvas, QObject *parent)
     : OpenSWMMVisMapTool(QStringLiteral("Select"), canvas, parent)
 {
     m_textEditor = new OpenSWMMVisMapToolAddText(canvas, nullptr, this);
-    if (auto *project = canvas ? qobject_cast<SWMMVisProjectWindow *>(canvas->parent()) : nullptr) {
+    if (auto *project =
+            canvas ? qobject_cast<SWMMVisProjectWindow *>(canvas->surfaceWidget()->parent())
+                   : nullptr) {
         connect(project, &SWMMVisProjectWindow::editSessionChanged, this, [this](bool active) {
             if (!active && m_textGesture)
                 m_textEditor->deactivate();
@@ -218,7 +290,7 @@ OpenSWMMVisMapToolSelect::editableTextLayerAt(const QPointF &pixel) const
 {
     if (!m_canvas)
         return nullptr;
-    const auto *project = qobject_cast<SWMMVisProjectWindow *>(m_canvas->parent());
+    const auto *project = qobject_cast<SWMMVisProjectWindow *>(m_canvas->surfaceWidget()->parent());
     if (!project || !project->isEditSessionActive())
         return nullptr;
     // Match painting order: text in the highest visible layer gets the click.
@@ -326,9 +398,10 @@ void OpenSWMMVisMapToolSelect::mousePressEvent(QMouseEvent *event)
                     int seg = -1;
                     QPointF proj;
                     const double d = EditGeometry::distanceToPolyline(full, {mx, my}, &seg, &proj);
-                    const double px2m = m_canvas && m_canvas->width() > 0
-                                            ? m_canvas->extent().width() / m_canvas->width()
-                                            : 1.0;
+                    const double px2m =
+                        m_canvas && m_canvas->surfaceWidget()->width() > 0
+                            ? m_canvas->extent().width() / m_canvas->surfaceWidget()->width()
+                            : 1.0;
                     if (d <= 10.0 * px2m && seg >= 0) {
                         QAction *ins = menu.addAction(tr("Insert vertex here"));
                         if (menu.exec(event->globalPosition().toPoint()) == ins) {
@@ -426,9 +499,10 @@ void OpenSWMMVisMapToolSelect::mousePressEvent(QMouseEvent *event)
                         const double d =
                             EditGeometry::distanceToPolyline(closed, {mx, my}, &seg, &proj);
 
-                        const double px2m = m_canvas && m_canvas->width() > 0
-                                                ? m_canvas->extent().width() / m_canvas->width()
-                                                : 1.0;
+                        const double px2m =
+                            m_canvas && m_canvas->surfaceWidget()->width() > 0
+                                ? m_canvas->extent().width() / m_canvas->surfaceWidget()->width()
+                                : 1.0;
                         if (d <= 10.0 * px2m && seg >= 0) {
                             QAction *ins = menu.addAction(tr("Insert vertex here"));
                             if (menu.exec(event->globalPosition().toPoint()) == ins) {
@@ -550,7 +624,7 @@ void OpenSWMMVisMapToolSelect::mouseMoveEvent(QMouseEvent *event)
             m_editLayer->previewGageMove(m_editSoaIdx, sx, sy);
 
         if (m_canvas)
-            m_canvas->invalidate(MapCanvas::Overlay | MapCanvas::Scene,
+            m_canvas->invalidate(IMapSurface::Overlay | IMapSurface::Scene,
                                  QStringLiteral("select-edit-drag"));
         return;
     }
@@ -565,7 +639,7 @@ void OpenSWMMVisMapToolSelect::mouseMoveEvent(QMouseEvent *event)
         if (m_editRubberbanding) {
             m_editRubberCurrent = event->pos();
             if (m_canvas)
-                m_canvas->invalidate(MapCanvas::Overlay, QStringLiteral("edit-rubberband"));
+                m_canvas->invalidate(IMapSurface::Overlay, QStringLiteral("edit-rubberband"));
         }
         return;
     }
@@ -580,7 +654,7 @@ void OpenSWMMVisMapToolSelect::mouseMoveEvent(QMouseEvent *event)
             m_dragging = true;
 
         if (m_dragging && m_canvas)
-            m_canvas->invalidate(MapCanvas::Overlay, QStringLiteral("select-tool-rubberband"));
+            m_canvas->invalidate(IMapSurface::Overlay, QStringLiteral("select-tool-rubberband"));
         return;
     }
 
@@ -590,15 +664,15 @@ void OpenSWMMVisMapToolSelect::mouseMoveEvent(QMouseEvent *event)
 
     // Show a size-all cursor when hovering over an edit handle.
     if (editableTextLayerAt(event->position())) {
-        m_canvas->setCursor(Qt::PointingHandCursor);
+        m_canvas->surfaceWidget()->setCursor(Qt::PointingHandCursor);
         return;
     }
     if (m_editKind != EditKind::None) {
         if (hitTestEditHandle(event->pos()) >= 0) {
-            m_canvas->setCursor(Qt::SizeAllCursor);
+            m_canvas->surfaceWidget()->setCursor(Qt::SizeAllCursor);
             return;
         }
-        m_canvas->setCursor(cursor());
+        m_canvas->surfaceWidget()->setCursor(cursor());
         return;
     }
 
@@ -620,7 +694,7 @@ void OpenSWMMVisMapToolSelect::mouseMoveEvent(QMouseEvent *event)
             break;
         }
     }
-    m_canvas->setCursor(hovering ? Qt::PointingHandCursor : cursor());
+    m_canvas->surfaceWidget()->setCursor(hovering ? Qt::PointingHandCursor : cursor());
 }
 
 void OpenSWMMVisMapToolSelect::mouseReleaseEvent(QMouseEvent *event)
@@ -641,7 +715,7 @@ void OpenSWMMVisMapToolSelect::mouseReleaseEvent(QMouseEvent *event)
         m_editPressedEmpty = false;
         selectHandlesInRect(QRect(m_editRubberStart, event->pos()).normalized());
         if (m_canvas)
-            m_canvas->invalidate(MapCanvas::Overlay, QStringLiteral("edit-rubberband-commit"));
+            m_canvas->invalidate(IMapSurface::Overlay, QStringLiteral("edit-rubberband-commit"));
         return;
     }
 
@@ -682,7 +756,7 @@ void OpenSWMMVisMapToolSelect::mouseReleaseEvent(QMouseEvent *event)
     m_dragging = false;
 
     if (m_canvas)
-        m_canvas->invalidate(MapCanvas::Scene | MapCanvas::Overlay,
+        m_canvas->invalidate(IMapSurface::Scene | IMapSurface::Overlay,
                              QStringLiteral("select-tool-commit"));
 }
 
@@ -729,7 +803,7 @@ void OpenSWMMVisMapToolSelect::keyPressEvent(QKeyEvent *event)
                 emit selectionChanged(vl);
             }
         }
-        m_canvas->invalidate(MapCanvas::Scene | MapCanvas::Overlay,
+        m_canvas->invalidate(IMapSurface::Scene | IMapSurface::Overlay,
                              QStringLiteral("select-tool-clear"));
     }
 }
@@ -828,7 +902,7 @@ void OpenSWMMVisMapToolSelect::deleteSelectedObjects()
             // buttons, a matching title, and one extra sentence naming the
             // inlet that goes away with it.
             const bool isInlet = sl->nodeIsInlet(ni);
-            auto *widget = qobject_cast<QWidget *>(m_canvas);
+            auto *widget = m_canvas ? m_canvas->surfaceWidget() : nullptr;
             QMessageBox box(widget);
             box.setWindowTitle(isInlet ? QObject::tr("Delete Inlet Junction")
                                        : QObject::tr("Delete Virtual Junction"));
@@ -929,7 +1003,7 @@ void OpenSWMMVisMapToolSelect::deleteSelectedObjects()
         if (vjNode >= 0) {
             const bool vjIsInlet = sl->nodeIsInlet(vjNode);
             const QString vjName = QString::fromUtf8(swmm_node_id(eng, vjNode));
-            auto *widget = qobject_cast<QWidget *>(m_canvas);
+            auto *widget = m_canvas ? m_canvas->surfaceWidget() : nullptr;
             QMessageBox box(widget);
             box.setWindowTitle(vjIsInlet ? QObject::tr("Conduit Belongs to an Inlet Junction")
                                          : QObject::tr("Conduit Belongs to a Virtual Junction"));
@@ -1028,7 +1102,7 @@ void OpenSWMMVisMapToolSelect::deleteSelectedObjects()
             msg += QLatin1Char(' ') + gw;
     }
 
-    auto *widget = qobject_cast<QWidget *>(m_canvas);
+    auto *widget = m_canvas ? m_canvas->surfaceWidget() : nullptr;
     const auto btn = QMessageBox::question(widget, QObject::tr("Confirm Delete"), msg,
                                            QMessageBox::Yes | QMessageBox::No, QMessageBox::No);
     if (btn != QMessageBox::Yes)
@@ -1207,6 +1281,53 @@ void OpenSWMMVisMapToolSelect::selectAtPoint(const QPoint &pixel, Qt::KeyboardMo
     double mapX, mapY;
     toMapCoords(pixel.x(), pixel.y(), mapX, mapY);
 
+    // Shift adds, Control subtracts, otherwise the click replaces the selection.
+    const auto apply = [&](SWMMModelLayer *sl, const QString &name, quint8 kind) {
+        QVector<SWMMModelLayer::SelectedElement> sel = sl->selectedElements();
+        if (mods & Qt::ShiftModifier) {
+            bool merged = false;
+            for (auto &e : sel)
+                if (e.name == name) {
+                    e.kinds |= kind;
+                    merged = true;
+                    break;
+                }
+            if (!merged)
+                sel.append({name, kind});
+        } else if (mods & Qt::ControlModifier) {
+            for (int i = sel.size() - 1; i >= 0; --i) {
+                if (sel[i].name != name)
+                    continue;
+                sel[i].kinds &= ~kind;
+                if (sel[i].kinds == 0)
+                    sel.remove(i);
+            }
+        } else {
+            sel = {{name, kind}};
+        }
+        sl->setSelectedElements(sel);
+        emit selectionChanged(sl);
+    };
+
+    // 3D globe viewer P4.8 (R29): a surface that knows what it drew under the pixel names the
+    // object. The map-distance search below lets a node within the tolerance take a click on the
+    // pipe beside it, which is right for the 2D map's flat glyphs and wrong for a buried pipe.
+    if (const std::optional<MapSurfacePick> picked = m_canvas->pickFeatureAt(pixel)) {
+        auto *sl = qobject_cast<SWMMModelLayer *>(picked->layer);
+        // The results layer that colors the network (the topmost visible one of the model), as a
+        // results-layer hit reports it below. Owner 2026-12-10 (R2): it selects for the hidden
+        // model too, as the map search below does for the results alone.
+        SWMMResultsLayer *output = sl ? topmostVisibleResultsLayer(m_canvas, sl) : nullptr;
+        if (sl && (sl->isVisible() || output) && !picked->name.isEmpty()) {
+            if (output)
+                emit resultsLayerPicked(output);
+            apply(sl, picked->name, kindBitForElementType(picked->elementType));
+            return;
+        }
+        // Owner 2026-12-08: a mesh cell is not this tool's (the mesh has its own selection
+        // tools); the search below decides, as on the 2D map.
+    }
+
     // Effective pixel tolerance = user preference floored at the
     // largest rendered marker's half-bound, plus a small 4 px halo.
     // This guarantees any click inside a visible glyph picks the
@@ -1267,30 +1388,7 @@ void OpenSWMMVisMapToolSelect::selectAtPoint(const QPoint &pixel, Qt::KeyboardMo
             if (output)
                 emit resultsLayerPicked(output);
 
-            QVector<SWMMModelLayer::SelectedElement> sel = sl->selectedElements();
-            if (mods & Qt::ShiftModifier) {
-                bool merged = false;
-                for (auto &e : sel)
-                    if (e.name == name) {
-                        e.kinds |= kind;
-                        merged = true;
-                        break;
-                    }
-                if (!merged)
-                    sel.append({name, kind});
-            } else if (mods & Qt::ControlModifier) {
-                for (int i = sel.size() - 1; i >= 0; --i) {
-                    if (sel[i].name != name)
-                        continue;
-                    sel[i].kinds &= ~kind;
-                    if (sel[i].kinds == 0)
-                        sel.remove(i);
-                }
-            } else {
-                sel = {{name, kind}};
-            }
-            sl->setSelectedElements(sel);
-            emit selectionChanged(sl);
+            apply(sl, name, kind);
             return; // one click selects one object across all layers
         }
 
@@ -1396,50 +1494,24 @@ void OpenSWMMVisMapToolSelect::selectInRect(const QRect &pixelRect, Qt::Keyboard
                                << " gages=" << gh.size() << "(" << t_g << "ms)"
                                << " links=" << lh.size() << "(" << t_l << "ms)"
                                << " subc=" << sh.size() << "(" << t_s << "ms)";
-
-            QVector<SWMMModelLayer::SelectedElement> sel;
-            if (mods & Qt::ControlModifier) {
-                // Ctrl-rubber-band removes hit kinds from the existing
-                // selection (entries emptied of every kind drop out).
-                QHash<QString, quint8> hitBits;
-                const auto collect = [&hitBits](const QStringList &names, quint8 kind) {
-                    for (const QString &n : names)
-                        hitBits[n] |= kind;
-                };
-                collect(nh, SWMMModelLayer::kKindNode);
-                collect(gh, SWMMModelLayer::kKindGage);
-                collect(lh, SWMMModelLayer::kKindLink);
-                collect(sh, SWMMModelLayer::kKindCatch);
-                for (const auto &e : sl->selectedElements()) {
-                    const quint8 kinds = e.kinds & ~hitBits.value(e.name, 0);
-                    if (kinds)
-                        sel.append({e.name, kinds});
-                }
-            } else {
-                if (mods & Qt::ShiftModifier)
-                    sel = sl->selectedElements();
-                QHash<QString, int> at; // name → index in sel
-                at.reserve(sel.size());
-                for (int i = 0; i < sel.size(); ++i)
-                    at.insert(sel[i].name, i);
-                const auto merge = [&sel, &at](const QStringList &names, quint8 kind) {
-                    for (const QString &n : names) {
-                        const auto it = at.constFind(n);
-                        if (it != at.constEnd()) {
-                            sel[it.value()].kinds |= kind;
-                            continue;
-                        }
-                        at.insert(n, sel.size());
-                        sel.append({n, kind});
-                    }
-                };
-                merge(nh, SWMMModelLayer::kKindNode);
-                merge(gh, SWMMModelLayer::kKindGage);
-                merge(lh, SWMMModelLayer::kKindLink);
-                merge(sh, SWMMModelLayer::kKindCatch);
-            }
-            sl->setSelectedElements(sel);
+            applyRectHits(sl, nh, gh, lh, sh, mods);
             emit selectionChanged(sl);
+            continue;
+        }
+
+        if (auto *output = qobject_cast<SWMMResultsLayer *>(l)) {
+            // Owner 2026-12-10 (R1): with its model layer hidden, the results layer that draws
+            // the network selects for it, the objects its shown rows draw (the selection stays
+            // the model's, as a click's does); the model's topmost shown results layer answers
+            // for the model, once.
+            SWMMModelLayer *sl = output->modelLayer();
+            if (!sl || sl->isVisible() || topmostVisibleResultsLayer(m_canvas, sl) != output)
+                continue;
+            const SWMMResultsLayer::RectHits hits = output->elementsInRect(minX, minY, maxX, maxY);
+            applyRectHits(sl, hits.nodes, {}, hits.links, hits.subcatchments, mods);
+            emit selectionChanged(sl);
+            if (!hits.nodes.isEmpty() || !hits.links.isEmpty() || !hits.subcatchments.isEmpty())
+                emit resultsLayerPicked(output);
             continue;
         }
 
@@ -1475,22 +1547,49 @@ void OpenSWMMVisMapToolSelect::showContextMenu(const QPoint &pixel)
     toMapCoords(pixel.x() + m_pixelTol, pixel.y() + m_pixelTol, mapX2, mapY2);
     const double tol = std::max(std::abs(mapX2 - mapX), std::abs(mapY2 - mapY));
 
-    const auto plotHit = openswmmvis::pickNetworkForPlot(m_canvas, mapX, mapY, tol);
+    auto plotHit = openswmmvis::pickNetworkForPlot(m_canvas, mapX, mapY, tol);
+    // 3D globe viewer (owner 2026-12-09), as selectAtPoint's R29: a surface that knows what it
+    // drew under the pixel names the object (the map search beside a buried pipe names the node
+    // within the tolerance), with the results layer that colors its model.
+    if (const std::optional<MapSurfacePick> picked = m_canvas->pickFeatureAt(pixel)) {
+        auto *drawnModel = qobject_cast<SWMMModelLayer *>(picked->layer);
+        if (drawnModel && !picked->name.isEmpty()) {
+            openswmmvis::NetworkPlotPick drawn;
+            drawn.object.valid = true;
+            drawn.object.name = picked->name;
+            drawn.object.cat =
+                picked->elementType == QLatin1String("Link") ? SWMMModelLayer::CatConduits
+                : picked->elementType == QLatin1String("Subcatchment")
+                    ? SWMMModelLayer::CatSubcatchments
+                : picked->elementType == QLatin1String("RainGage") ? SWMMModelLayer::CatRainGages
+                                                                   : SWMMModelLayer::CatJunctions;
+            drawn.model = drawnModel;
+            const auto layers = m_canvas->layers();
+            for (auto it = layers.crbegin(); it != layers.crend(); ++it) {
+                auto *output = qobject_cast<SWMMResultsLayer *>(*it);
+                if (output && output->isVisible() && output->modelLayer() == drawnModel) {
+                    drawn.results = output;
+                    break;
+                }
+            }
+            plotHit = drawn;
+        }
+    }
     const SWMMObjectRef ref = plotHit.ref();
     SWMMModelLayer *hitLayer = plotHit.model;
-    auto *widget = qobject_cast<QWidget *>(m_canvas);
+    auto *widget = m_canvas ? m_canvas->surfaceWidget() : nullptr;
     const QPoint globalPt = widget ? widget->mapToGlobal(pixel) : pixel;
 
     const auto observations = timeSeriesHitsAt(m_canvas, mapX, mapY, tol);
     if (!observations.isEmpty()) {
         const QPointer<OpenSWMMVisMapToolSelect> owner(this);
-        const QPointer<MapCanvas> canvasGuard(m_canvas);
+        const MapSurfacePointer canvasGuard(m_canvas);
         const QPointer<SWMMModelLayer> modelGuard(plotHit.model);
         const QPointer<SWMMResultsLayer> resultsGuard(plotHit.results);
         QMenu chooser;
         connect(this, &QObject::destroyed, &chooser, &QWidget::close);
-        connect(m_canvas, &QObject::destroyed, &chooser, &QWidget::close);
-        connect(m_canvas, &MapCanvas::layerRemoved, &chooser, &QWidget::close);
+        connect(m_canvas->surfaceWidget(), &QObject::destroyed, &chooser, &QWidget::close);
+        connect(m_canvas->notifier(), &MapSurfaceNotifier::layerRemoved, &chooser, &QWidget::close);
         QHash<QAction *, QPair<QPointer<TimeSeriesLayer>, QString>> targets;
         for (const auto &candidate : observations) {
             if (!candidate.layer) continue;
@@ -1618,7 +1717,8 @@ void OpenSWMMVisMapToolSelect::showContextMenu(const QPoint &pixel)
     QHash<QMenu *, SWMMResultsLayer *> submenuToLayer; // 2+ case
     QMenu *groundwaterMenu = nullptr; // 2+ case: V3 entries on the top menu
     // V3: a node's aquifer exchange comes from the active 2D results' file.
-    const auto *projectWindow = qobject_cast<SWMMVisProjectWindow *>(m_canvas->parent());
+    const auto *projectWindow =
+        qobject_cast<SWMMVisProjectWindow *>(m_canvas->surfaceWidget()->parent());
     const SWMM2DResultsLayer *active2D =
         projectWindow && plotKind == PlotKind::Node ? projectWindow->active2DResultsLayer()
                                                     : nullptr;
@@ -1699,7 +1799,8 @@ void OpenSWMMVisMapToolSelect::showContextMenu(const QPoint &pixel)
                                                          : tr("Flow Balance Downstream…"));
                 connect(traceMenu->addAction(title), &QAction::triggered, this,
                         [this, ref, hitLayer, upstream, travel] {
-                            auto *pw = qobject_cast<SWMMVisProjectWindow *>(m_canvas->parent());
+                            auto *pw = qobject_cast<SWMMVisProjectWindow *>(
+                                m_canvas->surfaceWidget()->parent());
                             if (!pw)
                                 return;
                             QString seed = ref.name;
@@ -1718,7 +1819,8 @@ void OpenSWMMVisMapToolSelect::showContextMenu(const QPoint &pixel)
                                 if (from && to) {
                                     bool ok = false;
                                     seed = QInputDialog::getItem(
-                                        m_canvas, tr("Choose seed endpoint"), ref.name,
+                                        m_canvas ? m_canvas->surfaceWidget() : nullptr,
+                                        tr("Choose seed endpoint"), ref.name,
                                         {QString::fromUtf8(from), QString::fromUtf8(to)}, 0, false,
                                         &ok);
                                     if (!ok)
@@ -1795,15 +1897,21 @@ void OpenSWMMVisMapToolSelect::showContextMenu(const QPoint &pixel)
         const QStringList targets =
             (sel.size() > 1 && sel.contains(ref.name)) ? sel : QStringList{ref.name};
 
+        // Owner 2026-12-09: a node's extent is a point and a link along an axis a line; neither
+        // is a valid (two-dimensional) extent, yet each is zoomed to (the point buffer below,
+        // the canvas's margin for a line).
         MapExtent combined;
+        bool any = false;
         for (const QString &name : targets) {
             const MapExtent obj =
                 m_canvas->extentInCanvasCRS(hitLayer, hitLayer->objectExtent(name));
-            if (!std::isfinite(obj.xMin()))
+            if (!std::isfinite(obj.xMin()) || !std::isfinite(obj.yMin()) ||
+                !std::isfinite(obj.xMax()) || !std::isfinite(obj.yMax()))
                 continue;
-            combined = combined.isValid() ? combined.united(obj) : obj;
+            combined = any ? combined.united(obj) : obj;
+            any = true;
         }
-        if (!combined.isValid())
+        if (!any)
             return;
 
         double x0 = combined.xMin(), y0 = combined.yMin();
@@ -1855,7 +1963,7 @@ void OpenSWMMVisMapToolSelect::mouseDoubleClickEvent(QMouseEvent *event)
 
     // Vertex editing requires an active edit session — without it, a
     // double-click is treated as a plain select with no edit side-effect.
-    if (auto *pw = qobject_cast<SWMMVisProjectWindow *>(m_canvas->parent()))
+    if (auto *pw = qobject_cast<SWMMVisProjectWindow *>(m_canvas->surfaceWidget()->parent()))
         if (!pw->isEditSessionActive())
             return;
 
@@ -1961,7 +2069,7 @@ void OpenSWMMVisMapToolSelect::enterEditMode(SWMMModelLayer *layer, const QStrin
     }
 
     if (m_canvas)
-        m_canvas->invalidate(MapCanvas::Overlay, QStringLiteral("select-edit-enter"));
+        m_canvas->invalidate(IMapSurface::Overlay, QStringLiteral("select-edit-enter"));
 }
 
 void OpenSWMMVisMapToolSelect::clearEditMode()
@@ -1989,7 +2097,7 @@ void OpenSWMMVisMapToolSelect::clearEditMode()
     m_snapping = false;
 
     if (m_canvas)
-        m_canvas->invalidate(MapCanvas::Overlay | MapCanvas::Scene,
+        m_canvas->invalidate(IMapSurface::Overlay | IMapSurface::Scene,
                              QStringLiteral("select-edit-clear"));
 }
 
@@ -2013,7 +2121,7 @@ void OpenSWMMVisMapToolSelect::commitNodeDrag(double newX, double newY)
 
     // Collect attached conduits and compute new lengths only when the
     // status-bar "Auto Length" toggle is on.
-    const bool autoLength = m_canvas && m_canvas->property("autoLength").toBool();
+    const bool autoLength = m_canvas && m_canvas->surfaceWidget()->property("autoLength").toBool();
 
     QVector<MoveNodeCommand::LengthRec> recs;
     if (autoLength) {
@@ -2048,7 +2156,7 @@ void OpenSWMMVisMapToolSelect::commitNodeDrag(double newX, double newY)
     m_editNodeOrigX = newX;
     m_editNodeOrigY = newY;
 
-    m_canvas->invalidate(MapCanvas::Scene | MapCanvas::Overlay,
+    m_canvas->invalidate(IMapSurface::Scene | IMapSurface::Overlay,
                          QStringLiteral("select-edit-node-commit"));
 }
 
@@ -2074,7 +2182,7 @@ void OpenSWMMVisMapToolSelect::commitGageDrag(double newX, double newY)
     m_editNodeOrigX = newX;
     m_editNodeOrigY = newY;
 
-    m_canvas->invalidate(MapCanvas::Scene | MapCanvas::Overlay,
+    m_canvas->invalidate(IMapSurface::Scene | IMapSurface::Overlay,
                          QStringLiteral("select-edit-gage-commit"));
 }
 
@@ -2086,7 +2194,7 @@ void OpenSWMMVisMapToolSelect::commitLinkDrag(QVector<QPointF> newInterior)
     const QVector<QPointF> oldInterior = m_editLayer->cachedLinkInteriorVertices(m_editSoaIdx);
 
     // Recompute conduit length only when the status-bar "Auto Length" toggle is on.
-    const bool autoLength = m_canvas && m_canvas->property("autoLength").toBool();
+    const bool autoLength = m_canvas && m_canvas->surfaceWidget()->property("autoLength").toBool();
 
     bool applyLength = false;
     double oldLen = 0.0, newLen = 0.0;
@@ -2114,7 +2222,7 @@ void OpenSWMMVisMapToolSelect::commitLinkDrag(QVector<QPointF> newInterior)
     // Refresh tool-local copy so subsequent drags start from committed state.
     m_editHandles = newInterior;
 
-    m_canvas->invalidate(MapCanvas::Scene | MapCanvas::Overlay,
+    m_canvas->invalidate(IMapSurface::Scene | IMapSurface::Overlay,
                          QStringLiteral("select-edit-link-commit"));
 }
 
@@ -2130,7 +2238,7 @@ void OpenSWMMVisMapToolSelect::selectHandlesInRect(const QRect &pixelRect)
             m_editSelectedHandles.insert(i);
     }
     if (m_canvas)
-        m_canvas->invalidate(MapCanvas::Overlay, QStringLiteral("edit-select-handles"));
+        m_canvas->invalidate(IMapSurface::Overlay, QStringLiteral("edit-select-handles"));
 }
 
 void OpenSWMMVisMapToolSelect::applyGroupDragDelta(double dx, double dy)
@@ -2168,7 +2276,7 @@ void OpenSWMMVisMapToolSelect::commitSubcatchDrag(QVector<QPointF> newVertices)
     const QVector<QPointF> oldVertices = m_editLayer->cachedSubcatchVertices(m_editSoaIdx);
 
     // Compute old and new area when the status-bar auto-length toggle is on.
-    const bool autoLength = m_canvas->property("autoLength").toBool();
+    const bool autoLength = m_canvas->surfaceWidget()->property("autoLength").toBool();
     double oldArea = 0.0, newArea = 0.0;
     if (autoLength) {
         const bool isSI = UnitSystem::instance()->isSI();
@@ -2190,7 +2298,7 @@ void OpenSWMMVisMapToolSelect::commitSubcatchDrag(QVector<QPointF> newVertices)
 
     m_editSubcatchVerts = newVertices;
 
-    m_canvas->invalidate(MapCanvas::Scene | MapCanvas::Overlay,
+    m_canvas->invalidate(IMapSurface::Scene | IMapSurface::Overlay,
                          QStringLiteral("select-edit-subcatch-commit"));
 }
 
@@ -2253,9 +2361,9 @@ void OpenSWMMVisMapToolSelect::deleteSelectedEditHandles()
                                     .arg(remaining == 1 ? tr("vertex") : tr("vertices"))
                                     .arg(m_editName);
 
-            const auto btn =
-                QMessageBox::warning(m_canvas, tr("Cannot delete vertices"), msg,
-                                     QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Cancel);
+            const auto btn = QMessageBox::warning(
+                m_canvas ? m_canvas->surfaceWidget() : nullptr, tr("Cannot delete vertices"), msg,
+                QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Cancel);
 
             if (btn != QMessageBox::Yes)
                 return;

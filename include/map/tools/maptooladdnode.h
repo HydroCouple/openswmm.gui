@@ -66,13 +66,15 @@ public:
      *   model/terrain/hover lifetimes and topology coherence remain caller responsibility. Undo
      *   stack required for actual creation; absent stack deletes commands without executing.
      */
-    OpenSWMMVisMapToolAddNode(MapCanvas *canvas, int nodeType, const QString &elementKind,
+    OpenSWMMVisMapToolAddNode(IMapSurface *canvas, int nodeType, const QString &elementKind,
                               QObject *parent = nullptr);
 
     /**
      * @return Crosshair independent of current snap or drawing phase; no widget cursor change.
      */
     [[nodiscard]] QCursor cursor() const override;
+    /*! \brief Places or moves geometry: the 3D view offers the plan lock (P4 sub-plan R8). */
+    [[nodiscard]] bool editsGeometry() const override { return true; }
 
     /**
      * @brief Clear snap/hover/armed state, activate base and emit type/LID-specific placement

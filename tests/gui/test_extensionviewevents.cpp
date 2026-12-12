@@ -2065,6 +2065,12 @@ private slots:
         fixture.window->modelLayer()->setCategoryOpacity(SWMMModelLayer::CatJunctions, .3);
         QTRY_COMPARE(count(ViewEventKind::LayerStyleChanged), 1);
         mEvents.clear();
+        // A kind's symbol (kindSymbolChanged): one style event.
+        SWMMElementSymbol junction = fixture.window->modelLayer()->junctionSymbol();
+        junction.size += 1.0;
+        fixture.window->modelLayer()->setJunctionSymbol(junction);
+        QTRY_COMPARE(count(ViewEventKind::LayerStyleChanged), 1);
+        mEvents.clear();
         emit vector->repaintRequested();
         QCoreApplication::processEvents();
         QCOMPARE(count(ViewEventKind::LayerStyleChanged), 0);

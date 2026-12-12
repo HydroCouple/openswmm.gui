@@ -17,7 +17,8 @@
 #include "layers/swmm2dmeshlayer.h"
 #include "layers/gisvectorlayer.h"
 #include "layers/gisrasterlayer.h"
-#include "map/mapcanvas.h"
+#include "map/imapsurface.h"
+#include "map/mapsurfacenotifier.h"
 #include "map/mapundostack.h"
 #include "map/meshcommands.h"
 #include "map/spatialreferencesystem.h"
@@ -554,7 +555,7 @@ public:
 };
 }
 GroundwaterAssignDialog::GroundwaterAssignDialog(SWMMModelLayer *model, SWMM2DMeshLayer *mesh,
-                                                 MapCanvas *canvas, SelectionManager *selection,
+                                                 IMapSurface *canvas, SelectionManager *selection,
                                                  const UnitSystem *units, QWidget *parent)
     : QDialog(parent), m_model(model), m_mesh(mesh), m_canvas(canvas), m_selection(selection)
 {
@@ -1083,10 +1084,11 @@ void GroundwaterAssignDialog::setInitialCells(const QVector<int> &cells)
         if (!active)
             invalidateContext();
     });
-    connect(m_canvas, &MapCanvas::layerRemoved, this, [this](OpenSWMMVisLayer *removed) {
-        if (removed == m_mesh)
-            invalidateContext();
-    });
+    connect(m_canvas->notifier(), &MapSurfaceNotifier::layerRemoved, this,
+            [this](OpenSWMMVisLayer *removed) {
+                if (removed == m_mesh)
+                    invalidateContext();
+            });
 }
 
 void GroundwaterAssignDialog::refreshSelectionCount()

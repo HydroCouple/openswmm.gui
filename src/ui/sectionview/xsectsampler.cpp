@@ -314,4 +314,39 @@ double linkFullDepth(SWMM_Engine engine, int linkIdx, int shape, double g1, doub
     return p.yFull;
 }
 
+SectionExtent linkSectionExtent(SWMM_Engine engine, int linkIdx, int shape, double g1, double g2,
+                                double g3, double g4, bool si)
+{
+    // linkFullDepth's rules: geom1 is the depth except where it is a table index (STREET,
+    // IRREGULAR) or the depth lives on a curve (CUSTOM); a street with no sampler stays open.
+    const bool needsSampler = (shape == SWMM_XSECT_STREET) || (shape == SWMM_XSECT_IRREGULAR) ||
+                              (shape == SWMM_XSECT_CUSTOM);
+    const XsectSampler s = samplerForLink(engine, linkIdx, shape, g1, g2, g3, g4, si);
+    const XsectFullProps p = s.isValid() ? s.fullProps() : XsectFullProps{};
+    SectionExtent out;
+    out.depth = needsSampler ? (s.isValid() ? p.yFull : 0.0) : g1;
+    out.openTop = s.isValid() ? p.open : (shape == SWMM_XSECT_STREET);
+    if (!std::isfinite(out.depth) || !(out.depth > 0.0)) {
+        out.depth = 0.0;
+        return out;
+    }
+    out.top = out.depth;
+    if (shape == SWMM_XSECT_CIRCULAR || shape == SWMM_XSECT_FILLED_CIRCULAR ||
+        shape == SWMM_XSECT_FORCE_MAIN || !std::isfinite(p.wMax) || !(p.wMax > 0.0))
+        return out;
+    out.top = p.wMax;
+    if (out.openTop) {
+        out.solid = SectionSolid::Trough;
+        out.bottom =
+            p.yFull > 0.0 ? std::clamp(2.0 * p.aFull / p.yFull - p.wMax, 0.0, p.wMax) : p.wMax;
+    } else if (shape == SWMM_XSECT_RECT_CLOSED || shape == SWMM_XSECT_MOD_BASKET ||
+               shape == SWMM_XSECT_RECT_TRIANG || shape == SWMM_XSECT_RECT_ROUND) {
+        out.solid = SectionSolid::Box;
+        out.bottom = p.wMax;
+    } else {
+        out.solid = SectionSolid::Elliptic;
+    }
+    return out;
+}
+
 } // namespace openswmmvis::sectionview

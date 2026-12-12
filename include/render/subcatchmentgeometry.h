@@ -8,6 +8,7 @@
 #include <QVector>
 
 #include <algorithm>
+#include <cmath>
 
 namespace OpenSWMM::Render::SubcatchmentGeometry
 {
@@ -65,13 +66,21 @@ inline bool contains(const QVector<QPointF> &points, const QPointF &point)
 // the same even/odd rule used by QPainter, preserving holes and disjoint parts.
 // New edge-intersection vertices are returned as triangle triples. O(n² log n) in the worst case,
 // cached by the renderer's geometry revision, like the previous ear clipper.
-inline QVector<QPointF> triangulate(const QVector<QPointF> &points)
+// rimMasks, when given, receives one mask per triangle: bit k set when the edge opposite corner k
+// lies on a ring: a slab's side, or (2026-12-10) a slab's bottom or top that lies along a
+// horizontal ring edge.
+inline QVector<QPointF> triangulate(const QVector<QPointF> &points,
+                                    QVector<unsigned char> *rimMasks = nullptr)
 {
     struct Edge {
         QPointF a, b;
         double x(double y) const { return a.x() + (y - a.y()) / (b.y() - a.y()) * (b.x() - a.x()); }
     };
+    struct Horizontal {
+        double y, xMin, xMax;
+    };
     QVector<Edge> edges;
+    QVector<Horizontal> horizontals;
     QVector<double> levels;
     for (const auto &ring : rings(points)) {
         for (int j = 0; j < ring.count; ++j) {
@@ -80,8 +89,21 @@ inline QVector<QPointF> triangulate(const QVector<QPointF> &points)
             levels.append(a.y());
             if (a.y() != b.y())
                 edges.append({a, b});
+            else
+                horizontals.append({a.y(), std::min(a.x(), b.x()), std::max(a.x(), b.x())});
         }
     }
+    // Whether the segment from x1 to x2 at y lies along a horizontal ring edge (a slab's bottom
+    // or top is bounded by ring edges' crossings, so it lies within one or along none).
+    constexpr double kOnRing = 1e-6;
+    const auto onRing = [&](double y, double x1, double x2) {
+        if (!rimMasks)
+            return false;
+        const double lo = std::min(x1, x2), hi = std::max(x1, x2);
+        return std::any_of(horizontals.cbegin(), horizontals.cend(), [&](const Horizontal &h) {
+            return std::abs(h.y - y) <= kOnRing && lo >= h.xMin - kOnRing && hi <= h.xMax + kOnRing;
+        });
+    };
     std::sort(levels.begin(), levels.end());
     levels.erase(std::unique(levels.begin(), levels.end()), levels.end());
     QVector<QPointF> result;
@@ -99,10 +121,18 @@ inline QVector<QPointF> triangulate(const QVector<QPointF> &points)
             const Edge &left = *active[j - 1], &right = *active[j];
             const QPointF a(left.x(lo), lo), b(right.x(lo), lo);
             const QPointF c(right.x(hi), hi), d(left.x(hi), hi);
-            if (a != b)
+            if (a != b) {
                 result << a << b << c;
-            if (c != d)
+                if (rimMasks) // b-c: the right side; a-b: the bottom when it is a ring edge
+                    rimMasks->append(
+                        static_cast<unsigned char>(1 | (onRing(lo, a.x(), b.x()) ? 4 : 0)));
+            }
+            if (c != d) {
                 result << a << c << d;
+                if (rimMasks) // d-a: the left side; c-d: the top when it is a ring edge
+                    rimMasks->append(
+                        static_cast<unsigned char>(2 | (onRing(hi, c.x(), d.x()) ? 1 : 0)));
+            }
         }
     }
     return result;

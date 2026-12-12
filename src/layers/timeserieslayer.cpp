@@ -838,7 +838,7 @@ void TimeSeriesLayer::locateSource(QWidget *parent)
     }
 }
 
-QList<TimeSeriesMapHit> timeSeriesHitsAt(MapCanvas *canvas, double x, double y, double tolerance)
+QList<TimeSeriesMapHit> timeSeriesHitsAt(IMapSurface *canvas, double x, double y, double tolerance)
 {
     QList<TimeSeriesMapHit> hits;
     if (!canvas)

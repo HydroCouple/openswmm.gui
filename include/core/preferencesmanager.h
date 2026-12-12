@@ -88,6 +88,54 @@ public:
      */
     void setClearSelectionOnMiss(bool on);
 
+    /**
+     * @brief Whether a tool that places or moves geometry locks the 3D view in plan view when it
+     *   is activated there, instead of offering to (3D globe viewer P4 sub-plan R8). Default false.
+     * @return Saved preference or false.
+     */
+    [[nodiscard]] bool lockPlanWhileEditing() const;
+    /**
+     * @brief Persist lockPlanWhileEditing; a change emits preferenceChanged("View3D",
+     *   "LockPlanWhileEditing").
+     * @param[in] on True locks plan view at once; false offers the lock.
+     */
+    void setLockPlanWhileEditing(bool on);
+
+    /**
+     * @brief The 3D view's sun: azimuth in degrees clockwise from north (3D globe viewer P4
+     *   sub-plan R30). Default 315.
+     * @return Saved preference, clamped to 0..360.
+     */
+    [[nodiscard]] double sunAzimuth() const;
+    /** @brief Persist sunAzimuth; a change emits preferenceChanged("View3D", "SunAzimuth"). */
+    void setSunAzimuth(double degrees);
+    /**
+     * @brief The 3D view's sun altitude above the horizon, degrees (R30). Default 45.
+     * @return Saved preference, clamped to 0..90.
+     */
+    [[nodiscard]] double sunAltitude() const;
+    /** @brief Persist sunAltitude; a change emits preferenceChanged("View3D", "SunAltitude"). */
+    void setSunAltitude(double degrees);
+    /**
+     * @brief How much of the 3D view's shading comes from the sun, 0 (flat) to 1 (no ambient
+     *   light); the rest is ambient (R30). Default 0.65.
+     * @return Saved preference, clamped to 0..1.
+     */
+    [[nodiscard]] double shadingStrength() const;
+    /** @brief Persist shadingStrength; a change emits preferenceChanged("View3D",
+     *  "ShadingStrength"). */
+    void setShadingStrength(double strength);
+    /**
+     * @brief The 3D view's sun brightness: a factor on what the sun lights, 1 as R30 drew it (R38).
+     *   Default 1.
+     * @return Saved preference, clamped to 0.5..1.5.
+     */
+    [[nodiscard]] double sunBrightness() const;
+    /** @brief Persist sunBrightness; a change emits preferenceChanged("View3D", "SunBrightness"). */
+    void setSunBrightness(double brightness);
+    /** @brief The sun's four settings back to their defaults (R38: the sun popover's Reset). */
+    void resetLighting();
+
     /*! Selection highlight pen for features of a given vector class.
      *  \p className is one of "link", "node", "subcatchment", "gage"
      *  (case-insensitive); unknown classes return a default yellow pen.

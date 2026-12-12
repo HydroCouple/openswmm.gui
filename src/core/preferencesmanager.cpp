@@ -39,6 +39,13 @@ constexpr int kDefaultClickTolerancePx = 16;
 // without making intentional rubber-band selects feel sluggish.
 constexpr int kDefaultDragThresholdPx = 15;
 constexpr bool kDefaultClearSelectionOnMiss = true;
+constexpr bool kDefaultLockPlanWhileEditing = false;
+// R30: the 3D view's sun (design spec section 12: azimuth 315 degrees, 45 degrees up) and how much
+// of the shading it gives (0.35 ambient + 0.65 Lambert).
+constexpr double kDefaultSunAzimuth = 315.0;
+constexpr double kDefaultSunAltitude = 45.0;
+constexpr double kDefaultShadingStrength = 0.65;
+constexpr double kDefaultSunBrightness = 1.0; // R38: as R30 drew it
 constexpr bool kDefaultAutoBuildRasterOverviews = true;
 
 constexpr const char *kDefaultTool = "Select";
@@ -301,6 +308,101 @@ void PreferencesManager::setClearSelectionOnMiss(bool on)
         return;
     m_settings.setValue(QStringLiteral("%1/Selection/ClearOnMiss").arg(kGroupRoot), on);
     emit preferenceChanged(QStringLiteral("Selection"), QStringLiteral("ClearOnMiss"));
+}
+
+bool PreferencesManager::lockPlanWhileEditing() const
+{
+    return m_settings
+        .value(QStringLiteral("%1/View3D/LockPlanWhileEditing").arg(kGroupRoot),
+               kDefaultLockPlanWhileEditing)
+        .toBool();
+}
+
+void PreferencesManager::setLockPlanWhileEditing(bool on)
+{
+    if (on == lockPlanWhileEditing())
+        return;
+    m_settings.setValue(QStringLiteral("%1/View3D/LockPlanWhileEditing").arg(kGroupRoot), on);
+    emit preferenceChanged(QStringLiteral("View3D"), QStringLiteral("LockPlanWhileEditing"));
+}
+
+double PreferencesManager::sunAzimuth() const
+{
+    return std::clamp(
+        m_settings.value(QStringLiteral("%1/View3D/SunAzimuth").arg(kGroupRoot), kDefaultSunAzimuth)
+            .toDouble(),
+        0.0, 360.0);
+}
+
+void PreferencesManager::setSunAzimuth(double degrees)
+{
+    degrees = std::clamp(degrees, 0.0, 360.0);
+    if (degrees == sunAzimuth())
+        return;
+    m_settings.setValue(QStringLiteral("%1/View3D/SunAzimuth").arg(kGroupRoot), degrees);
+    emit preferenceChanged(QStringLiteral("View3D"), QStringLiteral("SunAzimuth"));
+}
+
+double PreferencesManager::sunAltitude() const
+{
+    return std::clamp(
+        m_settings
+            .value(QStringLiteral("%1/View3D/SunAltitude").arg(kGroupRoot), kDefaultSunAltitude)
+            .toDouble(),
+        0.0, 90.0);
+}
+
+void PreferencesManager::setSunAltitude(double degrees)
+{
+    degrees = std::clamp(degrees, 0.0, 90.0);
+    if (degrees == sunAltitude())
+        return;
+    m_settings.setValue(QStringLiteral("%1/View3D/SunAltitude").arg(kGroupRoot), degrees);
+    emit preferenceChanged(QStringLiteral("View3D"), QStringLiteral("SunAltitude"));
+}
+
+double PreferencesManager::shadingStrength() const
+{
+    return std::clamp(m_settings
+                          .value(QStringLiteral("%1/View3D/ShadingStrength").arg(kGroupRoot),
+                                 kDefaultShadingStrength)
+                          .toDouble(),
+                      0.0, 1.0);
+}
+
+void PreferencesManager::setShadingStrength(double strength)
+{
+    strength = std::clamp(strength, 0.0, 1.0);
+    if (strength == shadingStrength())
+        return;
+    m_settings.setValue(QStringLiteral("%1/View3D/ShadingStrength").arg(kGroupRoot), strength);
+    emit preferenceChanged(QStringLiteral("View3D"), QStringLiteral("ShadingStrength"));
+}
+
+double PreferencesManager::sunBrightness() const
+{
+    return std::clamp(
+        m_settings
+            .value(QStringLiteral("%1/View3D/SunBrightness").arg(kGroupRoot), kDefaultSunBrightness)
+            .toDouble(),
+        0.5, 1.5);
+}
+
+void PreferencesManager::setSunBrightness(double brightness)
+{
+    brightness = std::clamp(brightness, 0.5, 1.5);
+    if (brightness == sunBrightness())
+        return;
+    m_settings.setValue(QStringLiteral("%1/View3D/SunBrightness").arg(kGroupRoot), brightness);
+    emit preferenceChanged(QStringLiteral("View3D"), QStringLiteral("SunBrightness"));
+}
+
+void PreferencesManager::resetLighting()
+{
+    setSunAzimuth(kDefaultSunAzimuth);
+    setSunAltitude(kDefaultSunAltitude);
+    setShadingStrength(kDefaultShadingStrength);
+    setSunBrightness(kDefaultSunBrightness);
 }
 
 bool PreferencesManager::autoBuildRasterOverviews() const

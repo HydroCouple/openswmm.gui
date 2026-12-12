@@ -18,19 +18,28 @@
 #include "render/rulelist.h"
 #include "render/sublayers/feature/featuresublayer.h"      // L-1 — per-sublayer labels
 #include "render/sublayers/feature/featuresublayerstyle.h" // L-1
+#include "render/sublayers/pipefullnesssublayer.h"         // 2026-12-09 — the fill's page
+#include "render/sublayers/surchargesublayer.h"            // R40b — the cone's page
 #include "ui/dialogs/irendererpanel.h"
 #include "ui/dialogs/istyleeditorwidget.h" // StyleEditorRegistry
 #include "ui/dialogs/editors/flowarroweditor.h"
 #include "ui/dialogs/editors/sizechanneleditor.h"
+#include "ui/dialogs/sublayertabhelpers.h" // R40b — the cone's editors
 #include "ui/dialogs/symbologytab.h"
 #include "ui/uiscrollhelpers.h"
 #include "ui/widgets/labelconfigeditor.h"
 
+#include <QComboBox>
+#include <QFormLayout>
 #include <QFrame>
 #include <QGroupBox>
 #include <QHBoxLayout>
 #include <QHeaderView>
+#include <QIcon>
 #include <QLabel>
+#include <QLineEdit>
+#include <QPainter>
+#include <QPixmap>
 #include <QScrollArea>
 #include <QSignalBlocker>
 #include <QSplitter>
@@ -332,6 +341,24 @@ void KindTreeSymbologyPanel::buildTree()
     addKindRow(m_model->invisibleRootItem(), OpenSWMMVis::CatSubcatchments, tr("Subcatchments"));
     addKindRow(m_model->invisibleRootItem(), OpenSWMMVis::CatRainGages, tr("Rain gages"));
 
+    // 3D globe viewer R40b: the results layer's 3D-only rows, last: "Pipe fullness (3D)"
+    // (2026-12-09), then "Surcharge (3D)"; their pages style what the 3D view draws of them.
+    // Category-less: the row's id routes it.
+    if (auto *res = qobject_cast<SWMMResultsLayer *>(m_layer.data())) {
+        for (OpenSWMM::Render::ISublayer *row :
+             {static_cast<OpenSWMM::Render::ISublayer *>(res->pipeFullnessSublayer()),
+              static_cast<OpenSWMM::Render::ISublayer *>(res->surchargeSublayer())}) {
+            if (!row)
+                continue;
+            auto *nameItem = new QStandardItem(row->displayName());
+            nameItem->setData(row->id(), kRoutingRole);
+            nameItem->setEditable(false);
+            auto *badgeItem = new QStandardItem(QString());
+            badgeItem->setEditable(false);
+            m_model->appendRow({nameItem, badgeItem});
+        }
+    }
+
     m_tree->expandAll();
     m_suppressEdits = false;
 
@@ -361,6 +388,11 @@ void KindTreeSymbologyPanel::onTreeSelectionChanged()
             routing == QLatin1String("model.inletjunctions") ||
             routing == QLatin1String("model.inletconnectors"))
             mountSubjectEditor(routing);
+        else if (auto *res = qobject_cast<SWMMResultsLayer *>(m_layer.data());
+                 res && res->surchargeSublayer() && routing == res->surchargeSublayer()->id())
+            mountSurchargeEditor();
+        else if (res && res->pipeFullnessSublayer() && routing == res->pipeFullnessSublayer()->id())
+            mountPipeFullnessEditor();
         return;
     }
     mountEditorForCategory(static_cast<OpenSWMMVis::SwmmCategory>(catVar.toInt()));
@@ -389,6 +421,225 @@ void KindTreeSymbologyPanel::mountSubjectEditor(const QString &routingId)
     scroll->setWidgetResizable(true);
     scroll->setFrameShape(QFrame::NoFrame);
     scroll->setWidget(editor);
+    m_stack->addWidget(scroll);
+    m_stack->setCurrentWidget(scroll);
+}
+
+void KindTreeSymbologyPanel::mountSurchargeEditor()
+{
+    using OpenSWMM::Render::SurchargeStyle;
+    auto *res = qobject_cast<SWMMResultsLayer *>(m_layer.data());
+    auto *row = res ? res->surchargeSublayer() : nullptr;
+    SurchargeStyle *st = row ? row->surchargeStyle() : nullptr;
+    if (!st)
+        return;
+
+    // Tear down previous editor (same policy as mountEditorForCategory).
+    while (m_stack->count() > 0) {
+        QWidget *w = m_stack->widget(0);
+        m_stack->removeWidget(w);
+        w->deleteLater();
+    }
+
+    auto *page = new QWidget(m_stack);
+    page->setObjectName(QStringLiteral("surchargeConePage"));
+    auto *lay = new QVBoxLayout(page);
+    lay->addWidget(passHeader(page, row, tr("Show the surcharge cones in the 3D view")));
+
+    // The cone: its color and its size on the screen; the bounds are the style's own.
+    auto *coneBox = new QGroupBox(tr("Cone"), page);
+    auto *coneForm = new QFormLayout(coneBox);
+    auto *color =
+        bindColor(new ColorButton(coneBox), st, &SurchargeStyle::color, &SurchargeStyle::setColor);
+    color->setObjectName(QStringLiteral("surchargeConeColor"));
+    coneForm->addRow(tr("&Color:"), color);
+    auto *base =
+        bindDouble(makeDSpin(coneBox, SurchargeStyle::kMinSize, SurchargeStyle::kMaxBaseSize, 1.0,
+                             1, st->baseSize(), tr(" px")),
+                   st, &SurchargeStyle::baseSize, &SurchargeStyle::setBaseSize);
+    base->setObjectName(QStringLiteral("surchargeConeBase"));
+    base->setToolTip(tr("The base's width on the screen, at any distance."));
+    coneForm->addRow(tr("&Base:"), base);
+    auto *height =
+        bindDouble(makeDSpin(coneBox, SurchargeStyle::kMinSize, SurchargeStyle::kMaxHeight, 1.0, 1,
+                             st->height(), tr(" px")),
+                   st, &SurchargeStyle::height, &SurchargeStyle::setHeight);
+    height->setObjectName(QStringLiteral("surchargeConeHeight"));
+    height->setToolTip(tr("The cone's height on the screen, at any distance."));
+    coneForm->addRow(tr("&Height:"), height);
+    lay->addWidget(coneBox);
+
+    // Which nodes carry one at the results' step.
+    auto *ruleBox = new QGroupBox(tr("Rule"), page);
+    auto *ruleForm = new QFormLayout(ruleBox);
+    auto *rule = new QComboBox(ruleBox);
+    rule->setObjectName(QStringLiteral("surchargeConeRule"));
+    rule->addItem(tr("Surcharged (head at or over the crown)"), int(SurchargeStyle::Surcharged));
+    rule->addItem(tr("Flooding (water leaving the node)"), int(SurchargeStyle::Flooding));
+    rule->setMinimumWidth(kComboMinWidthPx);
+    rule->setToolTip(tr("Surcharged follows SWMM's rule (dynamic wave only; flooding nodes are "
+                        "surcharged too). Flooding marks the nodes whose overflow is over zero."));
+    bindCombo(rule, st, &SurchargeStyle::rule, &SurchargeStyle::setRule);
+    ruleForm->addRow(tr("&Mark nodes:"), rule);
+    lay->addWidget(ruleBox);
+    lay->addStretch();
+
+    auto *scroll = wrapScroll(page, m_stack);
+    m_stack->addWidget(scroll);
+    m_stack->setCurrentWidget(scroll);
+}
+
+void KindTreeSymbologyPanel::mountPipeFullnessEditor()
+{
+    using OpenSWMM::Render::PipeFullnessStyle;
+    auto *res = qobject_cast<SWMMResultsLayer *>(m_layer.data());
+    auto *row = res ? res->pipeFullnessSublayer() : nullptr;
+    PipeFullnessStyle *st = row ? row->fullnessStyle() : nullptr;
+    if (!st)
+        return;
+
+    // Tear down previous editor (same policy as mountEditorForCategory).
+    while (m_stack->count() > 0) {
+        QWidget *w = m_stack->widget(0);
+        m_stack->removeWidget(w);
+        w->deleteLater();
+    }
+
+    auto *page = new QWidget(m_stack);
+    page->setObjectName(QStringLiteral("pipeFullnessPage"));
+    auto *lay = new QVBoxLayout(page);
+    lay->addWidget(passHeader(page, row, tr("Show how full each pipe is in the 3D view")));
+    auto *note = new QLabel(tr("Pipes fill only when the network stands at its inverts: on the "
+                               "View tab, set Network to At invert elevations (either one)."),
+                            page);
+    note->setObjectName(QStringLiteral("pipeFullnessNote"));
+    note->setWordWrap(true);
+    lay->addWidget(note);
+
+    // The water and the pipe's wall around it; the bounds are the style's own.
+    auto *fillBox = new QGroupBox(tr("Fill"), page);
+    auto *fillForm = new QFormLayout(fillBox);
+    auto *fill = bindColor(new ColorButton(fillBox), st, &PipeFullnessStyle::fillColor,
+                           &PipeFullnessStyle::setFillColor);
+    fill->setObjectName(QStringLiteral("pipeFullnessFillColor"));
+    fillForm->addRow(tr("&Water color:"), fill);
+    auto *wall =
+        bindDouble(makeDSpin(fillBox, PipeFullnessStyle::kMinWallOpacity, 1.0, 0.05, 2,
+                             st->wallOpacity(), QString()),
+                   st, &PipeFullnessStyle::wallOpacity, &PipeFullnessStyle::setWallOpacity);
+    wall->setObjectName(QStringLiteral("pipeFullnessWallOpacity"));
+    wall->setToolTip(tr("How much of the pipe's own color its wall keeps around the water."));
+    fillForm->addRow(tr("Wall &opacity:"), wall);
+    // PF9 (owner 2026-12-09): the water solid or hatched with one of Qt's brush patterns, its
+    // lines in their own color over the water's; each swatch is Qt's own pattern.
+    auto *fillBrush = new QComboBox(fillBox);
+    fillBrush->setObjectName(QStringLiteral("pipeFullnessFillBrush"));
+    fillBrush->setMinimumWidth(kComboMinWidthPx);
+    fillBrush->setIconSize(QSize(32, 16));
+    const std::pair<Qt::BrushStyle, QString> brushes[] = {
+        {Qt::SolidPattern, tr("Solid")},
+        {Qt::Dense1Pattern, tr("Dense 1")},
+        {Qt::Dense2Pattern, tr("Dense 2")},
+        {Qt::Dense3Pattern, tr("Dense 3")},
+        {Qt::Dense4Pattern, tr("Dense 4")},
+        {Qt::Dense5Pattern, tr("Dense 5")},
+        {Qt::Dense6Pattern, tr("Dense 6")},
+        {Qt::Dense7Pattern, tr("Dense 7")},
+        {Qt::HorPattern, tr("Horizontal")},
+        {Qt::VerPattern, tr("Vertical")},
+        {Qt::CrossPattern, tr("Cross")},
+        {Qt::BDiagPattern, tr("Backward diagonal")},
+        {Qt::FDiagPattern, tr("Forward diagonal")},
+        {Qt::DiagCrossPattern, tr("Diagonal cross")}};
+    for (const auto &[brush, label] : brushes) {
+        QPixmap swatch(32, 16);
+        swatch.fill(Qt::white);
+        QPainter painter(&swatch);
+        painter.fillRect(swatch.rect(), QBrush(QColor(40, 40, 40), brush));
+        painter.end();
+        fillBrush->addItem(QIcon(swatch), label, int(brush));
+    }
+    bindCombo(fillBrush, st, &PipeFullnessStyle::fillBrushStyle,
+              &PipeFullnessStyle::setFillBrushStyle);
+    fillForm->addRow(tr("&Fill style:"), fillBrush);
+    auto *hatch = bindColor(new ColorButton(fillBox), st, &PipeFullnessStyle::hatchColor,
+                            &PipeFullnessStyle::setHatchColor);
+    hatch->setObjectName(QStringLiteral("pipeFullnessHatchColor"));
+    hatch->setToolTip(tr("The pattern's lines, drawn over the water's color."));
+    fillForm->addRow(tr("&Hatch color:"), hatch);
+    const auto enableHatch = [style = QPointer<PipeFullnessStyle>(st), hatch] {
+        hatch->setEnabled(style && style->fillBrushStyle() != Qt::SolidPattern);
+    };
+    enableHatch();
+    connect(st, &OpenSWMM::Render::SublayerStyle::styleChanged, page, enableHatch);
+    lay->addWidget(fillBox);
+
+    // The hydraulic grade line where it rises over the crown, dashed as the Profile Plot's.
+    auto *hglBox = new QGroupBox(tr("Hydraulic grade line"), page);
+    auto *hglForm = new QFormLayout(hglBox);
+    auto *showHgl =
+        bindCheck(new QCheckBox(tr("Dashed line where the head is over the crown"), hglBox), st,
+                  &PipeFullnessStyle::showHgl, &PipeFullnessStyle::setShowHgl);
+    showHgl->setObjectName(QStringLiteral("pipeFullnessShowHgl"));
+    hglForm->addRow(QString(), showHgl);
+    auto *hglColor = bindColor(new ColorButton(hglBox), st, &PipeFullnessStyle::hglColor,
+                               &PipeFullnessStyle::setHglColor);
+    hglColor->setObjectName(QStringLiteral("pipeFullnessHglColor"));
+    hglForm->addRow(tr("Co&lor:"), hglColor);
+    auto *hglWidth =
+        bindDouble(makeDSpin(hglBox, PipeFullnessStyle::kMinHglWidth,
+                             PipeFullnessStyle::kMaxHglWidth, 0.5, 1, st->hglWidth(), tr(" px")),
+                   st, &PipeFullnessStyle::hglWidth, &PipeFullnessStyle::setHglWidth);
+    hglWidth->setObjectName(QStringLiteral("pipeFullnessHglWidth"));
+    hglForm->addRow(tr("&Width:"), hglWidth);
+    // Owner 2026-12-09: the full stroke, as Qt draws it; PF9: or a custom pattern.
+    auto *hglStroke = new DashStyleCombo(hglBox);
+    hglStroke->addCustomItem();
+    bindDash(hglStroke, st, &PipeFullnessStyle::hglPenStyle, &PipeFullnessStyle::setHglPenStyle);
+    hglStroke->setObjectName(QStringLiteral("pipeFullnessHglStroke"));
+    hglStroke->setMinimumWidth(kComboMinWidthPx);
+    hglForm->addRow(tr("St&roke style:"), hglStroke);
+    auto *hglPattern = bindDashList(new QLineEdit(hglBox), st, &PipeFullnessStyle::hglCustomDash,
+                                    &PipeFullnessStyle::setHglCustomDash);
+    hglPattern->setObjectName(QStringLiteral("pipeFullnessHglDashPattern"));
+    hglForm->addRow(tr("Dash &pattern:"), hglPattern);
+    auto *hglScale = bindDouble(
+        makeDSpin(hglBox, PipeFullnessStyle::kMinHglDashScale, PipeFullnessStyle::kMaxHglDashScale,
+                  0.25, 2, st->hglDashScale(), tr(" x width")),
+        st, &PipeFullnessStyle::hglDashScale, &PipeFullnessStyle::setHglDashScale);
+    hglScale->setObjectName(QStringLiteral("pipeFullnessHglDashScale"));
+    hglScale->setToolTip(tr("The dash pattern's length: Qt's pattern in line widths, times this."));
+    hglForm->addRow(tr("Dash &scale:"), hglScale);
+    auto *hglCap = new QComboBox(hglBox);
+    hglCap->addItem(tr("Flat"), int(Qt::FlatCap));
+    hglCap->addItem(tr("Square"), int(Qt::SquareCap));
+    hglCap->addItem(tr("Round"), int(Qt::RoundCap));
+    hglCap->setObjectName(QStringLiteral("pipeFullnessHglCap"));
+    hglCap->setMinimumWidth(kComboMinWidthPx);
+    hglCap->setToolTip(tr("Each dash's ends: flat, or half a width past it, square or round."));
+    bindCombo(hglCap, st, &PipeFullnessStyle::hglCapStyle, &PipeFullnessStyle::setHglCapStyle);
+    hglForm->addRow(tr("&Caps:"), hglCap);
+    // The line's rows apply while it shows, the scale and the caps to a dashed stroke (PF9: a
+    // custom one too), the pattern to a custom stroke; they follow the style (bindCheck's box
+    // follows it with its signals blocked).
+    const auto enableHgl = [style = QPointer<PipeFullnessStyle>(st), hglColor, hglWidth, hglStroke,
+                            hglPattern, hglScale, hglCap] {
+        const bool on = style && style->showHgl();
+        const bool dashed =
+            on && style->hglPenStyle() != Qt::SolidLine && style->hglPenStyle() != Qt::NoPen;
+        hglColor->setEnabled(on);
+        hglWidth->setEnabled(on);
+        hglStroke->setEnabled(on);
+        hglPattern->setEnabled(on && style->hglPenStyle() == Qt::CustomDashLine);
+        hglScale->setEnabled(dashed);
+        hglCap->setEnabled(dashed);
+    };
+    enableHgl();
+    connect(st, &OpenSWMM::Render::SublayerStyle::styleChanged, page, enableHgl);
+    lay->addWidget(hglBox);
+    lay->addStretch();
+
+    auto *scroll = wrapScroll(page, m_stack);
     m_stack->addWidget(scroll);
     m_stack->setCurrentWidget(scroll);
 }

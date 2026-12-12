@@ -346,6 +346,7 @@ struct ExtensionLayerBridge::Data {
         if (auto *model = qobject_cast<SWMMModelLayer *>(layer)) {
             watch(current, model, &SWMMModelLayer::rendererChanged, style);
             watch(current, model, &SWMMModelLayer::presentationChanged, style);
+            watch(current, model, &SWMMModelLayer::kindSymbolChanged, style);
             watch(current, model, &SWMMModelLayer::categoryOrderChanged,
                   [this, layer] { publish(layer, ViewEventKind::LayerOrderChanged); });
         }
@@ -418,8 +419,11 @@ struct ExtensionLayerBridge::Data {
         for (const auto &connection : std::as_const(found->second.subConnections))
             QObject::disconnect(connection);
         entries.erase(found);
+        // A closing window's canvas may be mid-destruction, when layers() is not callable.
+        if (!available())
+            return;
         lastOrder = order();
-        if (available() && changed)
+        if (changed)
             changed(std::move(event));
     }
 };

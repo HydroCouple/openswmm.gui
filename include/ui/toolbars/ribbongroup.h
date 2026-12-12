@@ -172,6 +172,14 @@ public:
      */
     void setFoldPriority(RibbonFoldPriority priority);
 
+    /*! Lets a group that hosts widgets fold anyway, to a face that lists only its actions (Terrain
+     *  › 3D Display: its spin box and slider are also in the 3D view's terrain popover). Call it
+     *  after the widgets are added: addWidget marks the group rigid again.
+     * @note Clears the width cache. Folding still needs two or more actions and a priority other
+     *   than Never. No relayout of the host bar is requested.
+     */
+    void foldToActions();
+
     /*! The icon of the folded face. Unset, the folded face shows its first command's icon; set,
      *  it shows this one whatever its commands' icons become (Home's folded Import group draws
      *  the import glyph, as in the design mock).

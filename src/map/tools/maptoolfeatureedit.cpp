@@ -12,7 +12,7 @@
 #include "map/tools/maptoolfeatureedit.h"
 
 #include "map/featurecommands.h"
-#include "map/mapcanvas.h"
+#include "map/imapsurface.h"
 #include "map/mapundostack.h"
 #include "layers/featurelayer.h"
 
@@ -80,7 +80,7 @@ double distToSegment(const QPointF &p, const QPointF &a, const QPointF &b)
 // Add hole
 // ===========================================================================
 
-OpenSWMMVisMapToolAddHole::OpenSWMMVisMapToolAddHole(MapCanvas *canvas, QObject *parent)
+OpenSWMMVisMapToolAddHole::OpenSWMMVisMapToolAddHole(IMapSurface *canvas, QObject *parent)
     : OpenSWMMVisMapToolFeatureDrawBase(QStringLiteral("Add Hole"), canvas, parent)
 {
 }
@@ -134,7 +134,7 @@ FeatureGeometry OpenSWMMVisMapToolAddHole::buildGeometry(const Ring &ring) const
 // Add part
 // ===========================================================================
 
-OpenSWMMVisMapToolAddPart::OpenSWMMVisMapToolAddPart(MapCanvas *canvas, QObject *parent)
+OpenSWMMVisMapToolAddPart::OpenSWMMVisMapToolAddPart(IMapSurface *canvas, QObject *parent)
     : OpenSWMMVisMapToolFeatureDrawBase(QStringLiteral("Add Part"), canvas, parent)
 {
 }
@@ -206,7 +206,7 @@ FeatureGeometry OpenSWMMVisMapToolAddPart::buildGeometry(const Ring &ring) const
 // Edit vertex
 // ===========================================================================
 
-OpenSWMMVisMapToolEditFeatureVertex::OpenSWMMVisMapToolEditFeatureVertex(MapCanvas *canvas,
+OpenSWMMVisMapToolEditFeatureVertex::OpenSWMMVisMapToolEditFeatureVertex(IMapSurface *canvas,
                                                                          QObject *parent)
     : OpenSWMMVisMapTool(QStringLiteral("Edit Feature Vertices"), canvas, parent),
       m_featureId(kInvalidFeatureId)
@@ -252,7 +252,7 @@ void OpenSWMMVisMapToolEditFeatureVertex::reloadSelection()
     m_hover.clear();
     m_dragging.clear();
     if (m_canvas)
-        m_canvas->invalidate(MapCanvas::Overlay, QStringLiteral("feature-vertex-reload"));
+        m_canvas->invalidate(IMapSurface::Overlay, QStringLiteral("feature-vertex-reload"));
 }
 
 Ring *OpenSWMMVisMapToolEditFeatureVertex::ringFor(const FeatureVertexRef &ref)
@@ -350,7 +350,7 @@ void OpenSWMMVisMapToolEditFeatureVertex::pushEdit(const QString &text, bool mer
     if (!m_geom.validate(layer->geometryType(), &reason)) {
         emit editRejected(reason);
         m_geom = m_before; // roll the working copy back
-        m_canvas->invalidate(MapCanvas::Overlay, QStringLiteral("feature-vertex-reject"));
+        m_canvas->invalidate(IMapSurface::Overlay, QStringLiteral("feature-vertex-reject"));
         return;
     }
 
@@ -406,7 +406,7 @@ void OpenSWMMVisMapToolEditFeatureVertex::mousePressEvent(QMouseEvent *event)
             pushEdit(tr_("Insert vertex"), /*mergeable=*/false);
         }
         if (m_canvas)
-            m_canvas->invalidate(MapCanvas::Scene | MapCanvas::Overlay,
+            m_canvas->invalidate(IMapSurface::Scene | IMapSurface::Overlay,
                                  QStringLiteral("feature-vertex-edit"));
         return;
     }
@@ -430,7 +430,7 @@ void OpenSWMMVisMapToolEditFeatureVertex::mouseMoveEvent(QMouseEvent *event)
         if (!(h == m_hover)) {
             m_hover = h;
             emit cursorChanged(cursor());
-            m_canvas->invalidate(MapCanvas::Overlay, QStringLiteral("feature-vertex-hover"));
+            m_canvas->invalidate(IMapSurface::Overlay, QStringLiteral("feature-vertex-hover"));
         }
         return;
     }
@@ -442,7 +442,7 @@ void OpenSWMMVisMapToolEditFeatureVertex::mouseMoveEvent(QMouseEvent *event)
     toMapCoords(event->pos().x(), event->pos().y(), mx, my);
     r->moveVertex(m_dragging.vertex, QPointF(mx, my));
     m_dragged = true;
-    m_canvas->invalidate(MapCanvas::Overlay, QStringLiteral("feature-vertex-drag"));
+    m_canvas->invalidate(IMapSurface::Overlay, QStringLiteral("feature-vertex-drag"));
 }
 
 void OpenSWMMVisMapToolEditFeatureVertex::mouseReleaseEvent(QMouseEvent *event)
@@ -464,7 +464,7 @@ void OpenSWMMVisMapToolEditFeatureVertex::mouseReleaseEvent(QMouseEvent *event)
     m_dragging.clear();
     m_dragged = false;
     if (m_canvas)
-        m_canvas->invalidate(MapCanvas::Scene | MapCanvas::Overlay,
+        m_canvas->invalidate(IMapSurface::Scene | IMapSurface::Overlay,
                              QStringLiteral("feature-vertex-move"));
 }
 
@@ -480,7 +480,7 @@ void OpenSWMMVisMapToolEditFeatureVertex::keyPressEvent(QKeyEvent *event)
         reloadSelection();
     }
     if (m_canvas)
-        m_canvas->invalidate(MapCanvas::Overlay, QStringLiteral("feature-vertex-escape"));
+        m_canvas->invalidate(IMapSurface::Overlay, QStringLiteral("feature-vertex-escape"));
 }
 
 void OpenSWMMVisMapToolEditFeatureVertex::paint(QPainter *painter, const MapExtent &,
@@ -517,7 +517,7 @@ void OpenSWMMVisMapToolEditFeatureVertex::paint(QPainter *painter, const MapExte
 // Move feature
 // ===========================================================================
 
-OpenSWMMVisMapToolMoveFeature::OpenSWMMVisMapToolMoveFeature(MapCanvas *canvas, QObject *parent)
+OpenSWMMVisMapToolMoveFeature::OpenSWMMVisMapToolMoveFeature(IMapSurface *canvas, QObject *parent)
     : OpenSWMMVisMapTool(QStringLiteral("Move Feature"), canvas, parent),
       m_featureId(kInvalidFeatureId)
 {
@@ -574,7 +574,7 @@ void OpenSWMMVisMapToolMoveFeature::mouseMoveEvent(QMouseEvent *event)
     // The preview is the committed geometry until release: translating the
     // working copy per motion and writing on release keeps the write count at
     // one per gesture instead of one per pixel.
-    m_canvas->invalidate(MapCanvas::Overlay, QStringLiteral("feature-move"));
+    m_canvas->invalidate(IMapSurface::Overlay, QStringLiteral("feature-move"));
 }
 
 void OpenSWMMVisMapToolMoveFeature::mouseReleaseEvent(QMouseEvent *event)
@@ -616,7 +616,7 @@ void OpenSWMMVisMapToolMoveFeature::mouseReleaseEvent(QMouseEvent *event)
     else
         delete cmd;
 
-    m_canvas->invalidate(MapCanvas::Scene | MapCanvas::Overlay,
+    m_canvas->invalidate(IMapSurface::Scene | IMapSurface::Overlay,
                          QStringLiteral("feature-move-commit"));
 }
 

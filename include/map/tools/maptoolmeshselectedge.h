@@ -57,7 +57,7 @@ public:
      *   equivalence between selection and output is caller responsibility. Context menu nested loop
      *   requires target/tool/canvas stability. No undo/engine mutation.
      */
-    explicit MapToolMeshSelectEdge(MapCanvas *canvas, SelectionManager *selection,
+    explicit MapToolMeshSelectEdge(IMapSurface *canvas, SelectionManager *selection,
                                    QObject *parent = nullptr);
 
     /**
@@ -175,6 +175,14 @@ private:
      *   mesh/CRS/length conversion.
      */
     QPointF pixelToScene_(int px, int py) const;
+    /*! Owner 2026-12-10 (P5): the click tolerance in pixels: the Selection preference
+     *  (PreferencesManager::clickTolerancePx, Tools > Preferences), floored at kPickTolPx. */
+    [[nodiscard]] double pickTolerancePx_() const;
+    /*! Owner 2026-12-10 (P5): pixels per scene unit at \p pixel, from the larger of the pixel's
+     *  two footprints (one pixel along x and along y), as the network select tool measures its
+     *  tolerance: under a tilted 3D view a pixel spans more scene along one axis than the other.
+     */
+    [[nodiscard]] double pixelsPerSceneUnitAt_(const QPoint &pixel) const;
 
     /*! Flat edge slot (`mesh::edgeSlot(cell, eLocal)`) nearest \p pos, or -1.
      * @param[in] pos Widget pick point.
@@ -213,6 +221,17 @@ private:
      *   destruction, so old mesh publication can also clear current anchor. No automatic retarget.
      */
     void onMeshGeometryReady_();
+    /*! Owner 2026-12-10 (P2): whether m_target's boundary flags exist. False while a
+     *  progressive load's heavy geometry (edges, grids, the boundary flags) is still being built
+     *  (SWMM2DMeshLayer::sceneGeometryComplete()), and without a target.
+     */
+    [[nodiscard]] bool boundaryFlagsReady_() const;
+    /*! Owner 2026-12-10 (P2): refuse a boundary-only pick while the flags are missing: say why on
+     *  the status bar and return true. Such a pick found nothing and, in Replace mode, cleared the
+     *  selection for no reason; the selection now stays.
+     * @return True when the caller must stop (the flags are not ready), false to go on.
+     */
+    bool waitForBoundaryFlags_();
     /*! Resolve / re-resolve m_target, wiring mesh-rebuild invalidation.
      * @note Find active-or-first mesh, clear anchor/last start when pointer changes, retain guarded
      *   target and connect sceneGeometryReady with UniqueConnection. Does not disconnect prior

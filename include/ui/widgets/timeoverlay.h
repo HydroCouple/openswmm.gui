@@ -20,8 +20,7 @@
 #include <QPoint>
 #include <QPointer>
 #include <QWidget>
-
-class MapCanvas;
+#include "map/imapsurface.h"
 
 namespace OpenSWMM::Render
 {
@@ -39,7 +38,7 @@ public:
      * @brief Create the box on @p canvas, hidden until its style is shown. Prefer forCanvas().
      * @param canvas Map the box sits on (its parent).
      */
-    explicit TimeOverlay(MapCanvas *canvas);
+    explicit TimeOverlay(IMapSurface *canvas);
     /** @brief Destroy the box and its style. */
     ~TimeOverlay() override;
 
@@ -48,7 +47,7 @@ public:
      * @param canvas Map; null returns null.
      * @return The box, owned by @p canvas.
      */
-    static TimeOverlay *forCanvas(MapCanvas *canvas);
+    static TimeOverlay *forCanvas(IMapSurface *canvas);
 
     /** @brief The style the box draws with; owned by the box. */
     [[nodiscard]] OpenSWMM::Render::TimeOverlayStyle *style() const { return m_style; }
@@ -82,7 +81,7 @@ private:
     /** @brief Fit the box to the text and place it per the style. */
     void relayout();
 
-    QPointer<MapCanvas> m_canvas;
+    MapSurfacePointer m_canvas;
     OpenSWMM::Render::TimeOverlayStyle *m_style = nullptr;
     QDateTime m_dateTime;
     bool m_dragging = false;

@@ -15,7 +15,11 @@
 #include "map/tools/maptoolplotpick.h"
 #include "map/tools/maptoolselect.h"
 #include "map/tools/maptoolselectprofile.h"
+#include "map/tools/maptoolidentify.h"
 #include "map/networkplotpick.h"
+#include "selection/selectionmanager.h"
+#include "core/attributevalue.h"
+#include "ui/panels/attributetablepanel.h"
 #include "core/preferencesmanager.h"
 #include "render/sublayers/feature/featuresublayer.h"
 #include "render/sublayers/feature/featuresublayerstyle.h"
@@ -43,6 +47,7 @@
 #include "ui/dialogs/rasterprofileplotdialog.h"
 #include "ui/panels/plotdock.h"
 #include "ui/toolbars/terraintoolbar.h"
+#include "ui/toolbars/viewtoolbar.h"
 #include <openswmm/engine/openswmm_engine.h>
 #include <openswmm/engine/openswmm_nodes.h>
 #include <openswmm/engine/openswmm_links.h>
@@ -68,6 +73,9 @@
 #include <QGraphicsPolygonItem>
 #include <QScopeGuard>
 #include <QMdiArea>
+#include <QSignalSpy>
+#include <QTableView>
+#include <cmath>
 #include <QQmlEngine>
 #include <QSettings>
 #include <QTabWidget>
@@ -713,6 +721,280 @@ private slots:
         QVERIFY(!openswmmvis::pickNetworkForPlot(&canvas, x, y, 10).object.valid);
     }
     /**
+     * @brief Owner 2026-12-10 (R3): with the model layer hidden, Identify on its results layer
+     * names the object the layer draws under the click and lists its result values at the current
+     * step; with the model shown, the model answers as before.
+     */
+    void identifyShowsResultValues()
+    {
+        PlotTestWindow app;
+        app.resize(1200, 850);
+        app.show();
+        auto *project = open(app, "first.inp");
+        QVERIFY(project);
+        auto *output = results(project);
+        QVERIFY(output);
+        auto *model = project->modelLayer();
+        auto *canvas = project->canvas();
+        QVERIFY(canvas->setCanvasSRSByCode("EPSG", 32618));
+        canvas->setExtent(MapExtent(-10, -10, 20, 20), false);
+        QCoreApplication::processEvents();
+        output->setVisible(true);
+        output->featureSublayer(SWMMModelLayer::CatJunctions)->setVisible(true);
+        // The row colors by head, not the default depth: the dry junction's head is its invert.
+        output->featureSublayer(SWMMModelLayer::CatJunctions)
+            ->featureStyle()
+            ->setAttribute(QStringLiteral("head"));
+        output->setCurrentTimeStep(1);
+        model->setVisible(false);
+
+        auto *identify = project->identifyTool();
+        QVERIFY(identify);
+        QList<IdentifyResult> got;
+        int answers = 0;
+        QObject::connect(identify, &OpenSWMMVisMapToolIdentify::identifyResult,
+                         [&](const QList<IdentifyResult> &r) {
+                             got = r;
+                             ++answers;
+                         });
+        int px = 0, py = 0;
+        canvas->toPixelCoords(0, 0, px, py); // J
+        QMouseEvent press(QEvent::MouseButtonPress, QPointF(px, py), QPointF(px, py),
+                          Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+        identify->mousePressEvent(&press);
+        QCOMPARE(answers, 1);
+        QCOMPARE(got.size(), 1);
+        QCOMPARE(got.first().layerName, output->name());
+        QCOMPARE(got.first().features.size(), 1);
+        const QVariantMap feat = got.first().features.first();
+        QCOMPARE(feat.value("Type").toString(), QString("Node result"));
+        QCOMPARE(feat.value("Name").toString(), QString("J"));
+        QCOMPARE(feat.value("Run").toString(), output->name());
+        QCOMPARE(feat.value("Time step").toInt(), 1);
+        QVERIFY(!feat.value("Time").toString().isEmpty());
+        // Every node field at the step, keyed by its display name; the dry junction's head is its
+        // invert (8 m) and its depth 0.
+        QVERIFY(std::abs(feat.value("head (m)").toDouble() - 8.0) < 1e-3);
+        QCOMPARE(feat.value("depth (m)").toDouble(), 0.0);
+        QVERIFY(feat.contains("inflow (m³/s)"));
+        // The value the row colors by (head) is the one the attribute table's column shows (R4).
+        const QString attribute =
+            output->featureSublayer(SWMMModelLayer::CatJunctions)->featureStyle()->attribute();
+        QString display;
+        for (const auto &field : output->availableAttributes(SWMMModelLayer::CatJunctions))
+            if (field.name == attribute)
+                display = field.displayName;
+        QCOMPARE(display, QString("head (m)"));
+        const double shown = output->displayedValue(SWMMModelLayer::CatJunctions, "J");
+        QVERIFY(std::abs(shown - 8.0) < 1e-3);
+        QCOMPARE(feat.value(display).toDouble(), shown);
+        QVERIFY(std::isnan(output->displayedValue(SWMMModelLayer::CatJunctions, "nobody")));
+
+        // The model shown answers itself: its editable properties, not the run's values.
+        model->setVisible(true);
+        identify->mousePressEvent(&press);
+        QCOMPARE(answers, 2);
+        QCOMPARE(got.size(), 1);
+        QCOMPARE(got.first().features.first().value("Type").toString(), QString("Node"));
+        QObject::disconnect(identify, &OpenSWMMVisMapToolIdentify::identifyResult, nullptr,
+                            nullptr);
+    }
+    /**
+     * @brief Owner 2026-12-10 (R4, R5): beside the run's statistics the attribute table shows the
+     * value each row colors by at the displayed step, headed by that attribute's name; a step
+     * change refreshes it, the shared selection selects the row, and opening the results layer's
+     * table binds the run. Without a run the column is empty under its plain name.
+     */
+    void attributeTableShowsResultValuesForResults()
+    {
+        SWMMModelLayer model(path("first.inp"));
+        QList<QString> warnings, errors;
+        QVERIFY(model.loadModel(warnings, errors));
+        SWMMResultsLayer output(path("run.out"), &model);
+        QVERIFY(output.openResults(warnings, errors));
+        output.featureSublayer(SWMMModelLayer::CatJunctions)
+            ->featureStyle()
+            ->setAttribute(QStringLiteral("head"));
+        QVERIFY2(output.totalTimeSteps() >= 2, "the fixture run needs two report steps");
+        output.setCurrentTimeStep(0);
+        MapCanvas canvas;
+        SelectionManager selection;
+        AttributeTablePanel panel;
+        panel.setProject(&model, &selection, &canvas);
+        panel.showModelCategory(&model, SWMMModelLayer::CatJunctions, &output);
+        panel.resize(1400, 650);
+        panel.show();
+        QCoreApplication::processEvents();
+        auto *view = panel.findChild<QTableView *>();
+        QVERIFY(view);
+        QAbstractItemModel *table = view->model();
+        int column = -1, row = -1;
+        for (int c = 0; c < table->columnCount(); ++c)
+            if (table->headerData(c, Qt::Horizontal).toString() == QLatin1String("head (m)"))
+                column = c;
+        for (int r = 0; r < table->rowCount(); ++r)
+            if (table->index(r, 0).data().toString() == QLatin1String("J"))
+                row = r;
+        QVERIFY2(column >= 0, "no column headed by the row's attribute");
+        QVERIFY(row >= 0);
+        const QString j = QStringLiteral("J");
+        const double shown = output.displayedValue(SWMMModelLayer::CatJunctions, j);
+        QVERIFY(std::abs(shown - 8.0) < 1e-3);
+        QCOMPARE(table->index(row, column).data().toDouble(), shown);
+
+        // A step change refreshes the column.
+        QSignalSpy changed(table, &QAbstractItemModel::dataChanged);
+        output.setCurrentTimeStep(1); // the run's last step: a clamped change emits nothing
+        bool coversColumn = false;
+        for (const auto &args : changed) {
+            const QModelIndex a = args.at(0).toModelIndex(), b = args.at(1).toModelIndex();
+            if (a.column() <= column && column <= b.column())
+                coversColumn = true;
+        }
+        QVERIFY2(coversColumn, "the step change did not repaint the step-value column");
+        QCOMPARE(table->index(row, column).data().toDouble(),
+                 output.displayedValue(SWMMModelLayer::CatJunctions, j));
+
+        // The shared selection selects the row.
+        selection.select({{SWMMObjectRef::Node, j}}, SelectionManager::Replace);
+        QCoreApplication::processEvents();
+        QVERIFY(view->selectionModel()->isRowSelected(row, QModelIndex()));
+
+        // R5: opening the results layer's table binds the run; without one the column is empty.
+        panel.setResultsSource(nullptr);
+        // The source gives no value (the table's proxy shows every empty value as NULL).
+        QVERIFY(!table->index(row, column).data(openswmmvis::kAttributeValueRole).isValid());
+        QCOMPARE(table->headerData(column, Qt::Horizontal).toString(), QString("Step Value"));
+        panel.showLayerSource(&output);
+        QCOMPARE(table->headerData(column, Qt::Horizontal).toString(), QString("head (m)"));
+        QCOMPARE(table->index(row, column).data().toDouble(),
+                 output.displayedValue(SWMMModelLayer::CatJunctions, j));
+    }
+    /**
+     * @brief Owner 2026-12-10 (R1): with the model layer hidden, its results layer is the
+     * selection target. A click and a rubber band select the model's objects the shown rows of the
+     * model's topmost visible results layer draw, that layer becomes the active run, Control
+     * removes and Shift adds as the model's own band does, and a click on nothing clears.
+     */
+    void resultsSelectWithTheModelHidden()
+    {
+        PlotTestWindow app;
+        app.resize(1200, 850);
+        app.show();
+        auto *project = open(app, "first.inp");
+        QVERIFY(project);
+        auto *first = results(project);
+        QVERIFY(first);
+        QVERIFY(QFile::copy(path("run.out"), path("band.out")));
+        auto *model = project->modelLayer();
+        auto *second = new SWMMResultsLayer(path("band.out"), model);
+        QList<QString> warnings, errors;
+        QVERIFY(second->openResults(warnings, errors));
+        auto *canvas = project->canvas();
+        canvas->addLayer(second, false); // the topmost
+        model->setVisible(false);
+        for (auto *output : {first, second}) {
+            output->setVisible(true);
+            for (const auto cat : {SWMMModelLayer::CatJunctions, SWMMModelLayer::CatOutfalls,
+                                   SWMMModelLayer::CatConduits})
+                output->featureSublayer(cat)->setVisible(true);
+        }
+        QVERIFY(canvas->setCanvasSRSByCode("EPSG", 32618));
+        canvas->setExtent(MapExtent(-10, -10, 20, 20), false);
+        QCoreApplication::processEvents();
+
+        const auto selected = [model] {
+            QStringList names = model->selectedElementNames();
+            names.sort();
+            return names;
+        };
+        const QStringList all{QStringLiteral("C"), QStringLiteral("J"), QStringLiteral("O")};
+        auto *tool = project->selectTool();
+        QVERIFY(tool);
+        const auto pixel = [canvas](double x, double y) {
+            int px = 0;
+            int py = 0;
+            canvas->toPixelCoords(x, y, px, py);
+            return QPointF(px, py);
+        };
+        const auto press = [tool](const QPointF &at, Qt::KeyboardModifiers mods) {
+            QMouseEvent event(QEvent::MouseButtonPress, at, at, Qt::LeftButton, Qt::LeftButton,
+                              mods);
+            tool->mousePressEvent(&event);
+        };
+        const auto release = [tool](const QPointF &at, Qt::KeyboardModifiers mods) {
+            QMouseEvent event(QEvent::MouseButtonRelease, at, at, Qt::LeftButton, Qt::NoButton,
+                              mods);
+            tool->mouseReleaseEvent(&event);
+        };
+        // A click at map (x, y).
+        const auto click = [&](double x, double y) {
+            const QPointF at = pixel(x, y);
+            press(at, Qt::NoModifier);
+            release(at, Qt::NoModifier);
+        };
+        // A rubber band from map (x1, y1) to (x2, y2), as the mouse draws it.
+        const auto band = [&](double x1, double y1, double x2, double y2,
+                              Qt::KeyboardModifiers mods = Qt::NoModifier) {
+            const QPointF from = pixel(x1, y1);
+            const QPointF to = pixel(x2, y2);
+            press(from, mods);
+            QMouseEvent move(QEvent::MouseMove, to, to, Qt::NoButton, Qt::LeftButton, mods);
+            tool->mouseMoveEvent(&move);
+            release(to, mods);
+        };
+
+        // The click on C's middle selects it for the topmost shown run (today's 2D path).
+        project->setActiveResultsLayer(first);
+        click(5.0, 5.0);
+        QCOMPARE(selected(), QStringList{QStringLiteral("C")});
+        QCOMPARE(project->activeResultsLayer(), second);
+
+        // The band over the whole network: J, O and C, for the topmost shown run.
+        project->setActiveResultsLayer(first);
+        band(-2.0, -2.0, 12.0, 12.0);
+        QVERIFY2(selected() == all,
+                 qPrintable(QStringLiteral("the rubber band over the whole network selected {%1}, "
+                                           "not J, O and C")
+                                .arg(selected().join(QLatin1String(", ")))));
+        QCOMPARE(project->activeResultsLayer(), second);
+        // The topmost SHOWN run answers.
+        second->setVisible(false);
+        model->clearSelection();
+        band(-2.0, -2.0, 12.0, 12.0);
+        QCOMPARE(selected(), all);
+        QCOMPARE(project->activeResultsLayer(), first);
+        second->setVisible(true);
+        // Only what its shown rows draw: without the Junctions row the band leaves J out.
+        second->featureSublayer(SWMMModelLayer::CatJunctions)->setVisible(false);
+        band(-2.0, -2.0, 12.0, 12.0);
+        QCOMPARE(selected(), (QStringList{QStringLiteral("C"), QStringLiteral("O")}));
+        second->featureSublayer(SWMMModelLayer::CatJunctions)->setVisible(true);
+        band(-2.0, -2.0, 12.0, 12.0);
+        QCOMPARE(selected(), all);
+        // Control removes what the band hits (J, and C, whose box reaches it); Shift adds them
+        // back.
+        band(-2.0, -2.0, 2.0, 2.0, Qt::ControlModifier);
+        QCOMPARE(selected(), QStringList{QStringLiteral("O")});
+        band(-2.0, -2.0, 2.0, 2.0, Qt::ShiftModifier);
+        QCOMPARE(selected(), all);
+        // A click on nothing clears.
+        click(-8.0, 15.0);
+        QVERIFY(selected().isEmpty());
+        // Both runs hidden too: nothing selects.
+        for (auto *output : {first, second})
+            output->setVisible(false);
+        band(-2.0, -2.0, 12.0, 12.0);
+        QVERIFY(selected().isEmpty());
+        // The model shown again: its own band selects everything, whatever the runs' rows show.
+        for (auto *output : {first, second})
+            output->setVisible(true);
+        second->featureSublayer(SWMMModelLayer::CatJunctions)->setVisible(false);
+        model->setVisible(true);
+        band(-2.0, -2.0, 12.0, 12.0);
+        QCOMPARE(selected(), all);
+    }
+    /**
      * @brief Verify map selection, plot popup, layer-tree menu and profile picking carry the
      * clicked output run.
      * @note Opens two output copies while another run is active; tests category/layer
@@ -1266,6 +1548,61 @@ private slots:
         QVERIFY(b->close());
         QTRY_COMPARE(dock->tabs()->count(), 0);
         QTRY_VERIFY(third.isNull());
+    }
+
+    /** @brief Owner 2026-12-10: the View tab's Ground combo and the Terrain tab's terrain combo
+     *  are one choice in the real window, whichever of them the user changes. */
+    void groundComboAndTerrainTabStayInStep()
+    {
+        using openswmmvis::scene::HeightSource;
+        PlotTestWindow app;
+        app.show();
+        auto *a = open(app, "first.inp");
+        QVERIFY(a);
+        auto *raster = terrain(a);
+        auto *other = terrain(a, "other-terrain.asc");
+        QVERIFY(raster && other);
+        auto *toolbar = app.findChild<TerrainToolbar *>();
+        auto *view = app.findChild<openswmmvis::ui::ViewToolbar *>();
+        QVERIFY(toolbar && view);
+        QComboBox *ground = view->surfaceCombo();
+        QVERIFY(ground);
+        const auto rowOf = [&](GISRasterLayer *layer) {
+            return ground->findText(QStringLiteral("Terrain: ") + layer->name());
+        };
+        // The first raster added is the active terrain (the Terrain tab) and so the Ground.
+        QCOMPARE(toolbar->activeTerrain(), raster);
+        QCOMPARE(a->activeTerrain(), raster);
+        QVERIFY(a->terrainDisplay()->heightSource() == HeightSource::Terrain);
+        QVERIFY(rowOf(raster) >= 0 && rowOf(other) >= 0 && rowOf(raster) != rowOf(other));
+        QCOMPARE(ground->currentIndex(), rowOf(raster));
+        // The Ground combo chooses the other terrain: the Terrain tab follows.
+        ground->setCurrentIndex(rowOf(other));
+        QCOMPARE(a->activeTerrain(), other);
+        QCOMPARE(toolbar->activeTerrain(), other);
+        QCOMPARE(ground->currentIndex(), rowOf(other));
+        // The Terrain tab chooses the first one back: the Ground combo follows.
+        QComboBox *selector = nullptr;
+        const QVariant rasterId = QVariant::fromValue<quintptr>(reinterpret_cast<quintptr>(raster));
+        for (auto *combo : toolbar->findChildren<QComboBox *>())
+            if (combo->findData(rasterId) >= 0)
+                selector = combo;
+        QVERIFY(selector);
+        selector->setCurrentIndex(selector->findData(rasterId));
+        QCOMPARE(a->activeTerrain(), raster);
+        QCOMPARE(ground->currentIndex(), rowOf(raster));
+        // "(none)" on the Terrain tab: no terrain, so the Ground is the flat plane, the last row.
+        selector->setCurrentIndex(0);
+        QCOMPARE(a->activeTerrain(), nullptr);
+        QVERIFY(a->terrainDisplay()->heightSource() == HeightSource::ReferencePlane);
+        QCOMPARE(ground->currentIndex(), ground->count() - 1);
+        // A terrain's row again: the Terrain tab leaves "(none)".
+        ground->setCurrentIndex(rowOf(other));
+        QCOMPARE(a->activeTerrain(), other);
+        QCOMPARE(toolbar->activeTerrain(), other);
+        QVERIFY(a->terrainDisplay()->heightSource() == HeightSource::Terrain);
+        a->setHasChanges(false);
+        QVERIFY(a->close());
     }
 
     /** @brief Real dock clicks retain the selected document; profile tabs can leave Welcome. */

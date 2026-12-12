@@ -17,7 +17,9 @@
 #include "map/openswmmvisgraphicsview.h"
 #include "map/mapextent.h"
 #include "map/mapundostack.h"
+#include "map/mapsurfacenotifier.h"
 #include "map/maprenderjob.h"
+#include "map/mapoverlay.h"
 #include "map/meshprofileoverlay.h"
 #include "map/profilepathoverlay.h"
 #include "map/selectionbeaconoverlay.h"
@@ -626,6 +628,27 @@ MapCanvas::MapCanvas(QWidget *parent)
     : QWidget(parent), m_scene(new OpenSWMMVisScene(this)), m_undoStack(new MapUndoStack(this)),
       m_refreshTimer(new QTimer(this))
 {
+    // IMapSurface signals for code that holds the canvas as the interface. Created before every
+    // child but the scene, undo stack and refresh timer, so a tool can use it as a liveness guard:
+    // it is gone once the canvas's teardown reaches the tool.
+    m_surfaceNotifier = new MapSurfaceNotifier(this);
+    connect(this, &MapCanvas::overlayStyleSelected, m_surfaceNotifier,
+            &MapSurfaceNotifier::overlayStyleSelected);
+    connect(this, &MapCanvas::extentChanged, m_surfaceNotifier, &MapSurfaceNotifier::extentChanged);
+    connect(this, &MapCanvas::scaleChanged, m_surfaceNotifier, &MapSurfaceNotifier::scaleChanged);
+    connect(this, &MapCanvas::canvasSRSChanged, m_surfaceNotifier,
+            &MapSurfaceNotifier::canvasSRSChanged);
+    connect(this, &MapCanvas::layerAdded, m_surfaceNotifier, &MapSurfaceNotifier::layerAdded);
+    connect(this, &MapCanvas::layerRemoved, m_surfaceNotifier, &MapSurfaceNotifier::layerRemoved);
+    connect(this, &MapCanvas::layerOrderChanged, m_surfaceNotifier,
+            &MapSurfaceNotifier::layerOrderChanged);
+    connect(this, &MapCanvas::sublayerOrderChanged, m_surfaceNotifier,
+            &MapSurfaceNotifier::sublayerOrderChanged);
+    connect(this, &MapCanvas::activeToolChanged, m_surfaceNotifier,
+            &MapSurfaceNotifier::activeToolChanged);
+    connect(this, &MapCanvas::cursorPositionChanged, m_surfaceNotifier,
+            &MapSurfaceNotifier::cursorPositionChanged);
+
     m_compositionTiming = std::make_shared<MapCompositionTiming>();
     // Selection locator — canvas-owned; its flash drives overlay repaints.
     m_selectionBeacon = new SelectionBeaconOverlay(this);
@@ -1012,6 +1035,7 @@ void MapCanvas::zoomToFullExtent(bool pushUndo)
     // canvas border. A 1.08 multiplier adds 4% of the original span on each side.
     fe = fe.scaled(1.08);
     setExtent(fe, pushUndo);
+    emit zoomFramed(fe);
 }
 
 bool MapCanvas::zoomToExtent(const MapExtent &bounds)
@@ -1040,6 +1064,7 @@ bool MapCanvas::zoomToExtent(const MapExtent &bounds)
     if (!framed.isValid())
         return false;
     setExtent(framed);
+    emit zoomFramed(framed);
     return true;
 }
 
@@ -1923,6 +1948,23 @@ void MapCanvas::setProfilePathOverlay(ProfilePathOverlay *overlay)
     invalidate(Overlay, QStringLiteral("profile-path-overlay-bind"));
 }
 
+void MapCanvas::addOverlay(MapOverlay *overlay)
+{
+    if (!overlay || std::find(m_overlays.begin(), m_overlays.end(), overlay) != m_overlays.end())
+        return;
+    m_overlays.push_back(overlay);
+    invalidate(Overlay, QStringLiteral("overlay-add"));
+}
+
+void MapCanvas::removeOverlay(MapOverlay *overlay)
+{
+    const auto it = std::find(m_overlays.begin(), m_overlays.end(), overlay);
+    if (it == m_overlays.end())
+        return;
+    m_overlays.erase(it);
+    invalidate(Overlay, QStringLiteral("overlay-remove"));
+}
+
 // ---------------------------------------------------------------------------
 // Undo stack
 // ---------------------------------------------------------------------------
@@ -1930,6 +1972,16 @@ void MapCanvas::setProfilePathOverlay(ProfilePathOverlay *overlay)
 MapUndoStack *MapCanvas::undoStack() const
 {
     return m_undoStack;
+}
+
+QWidget *MapCanvas::surfaceWidget() const
+{
+    return const_cast<MapCanvas *>(this);
+}
+
+MapSurfaceNotifier *MapCanvas::notifier() const
+{
+    return m_surfaceNotifier;
 }
 
 int MapCanvas::maxUndoCount() const
@@ -3559,6 +3611,14 @@ void MapCanvas::paintForeground(QPainter &p)
     }
     if (m_profilePathOverlay) {
         m_profilePathOverlay->paintOverlay(p, [this](const QPointF &sp) {
+            int px = 0, py = 0;
+            toPixelCoords(sp.x(), -sp.y(), px, py);
+            return QPointF(px, py);
+        });
+    }
+    // Panels' overlays (the Particle Tracking release geometry), bound with addOverlay().
+    for (const MapOverlay *overlay : m_overlays) {
+        overlay->paintOverlay(p, [this](const QPointF &sp) {
             int px = 0, py = 0;
             toPixelCoords(sp.x(), -sp.y(), px, py);
             return QPointF(px, py);

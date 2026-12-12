@@ -32,6 +32,7 @@
 #include <QVector>
 
 #include <memory>
+#include <optional>
 
 class OpenSWMMVisWorkspace;
 class SWMMModelLayer; // undeclared here when swmmmodellayer.h is included first
@@ -55,6 +56,8 @@ class GraduatedRenderer;
 class Rule;
 class RuleList;           // Slice B.5 — see ruleList() override below.
 enum class ClassEditKind; // Gap B1 — legend facade (full def in ifeaturerenderer.h)
+class SurchargeSublayer;  // R40 — the 3D view's surcharge row
+class PipeFullnessSublayer; // 3D view: the water in the pipes (2026-12-09)
 }
 
 /*!
@@ -108,6 +111,8 @@ class SWMMResultsLayer : public OpenSWMMVisLayer,
     Q_OBJECT
     Q_INTERFACES(OpenSWMM::Render::IAttributeProvider) // Slice DM.1
     friend class TestExtensionResultsReader; ///< R3: compares the displayed values with the cursor.
+    friend class
+        TestGlobeNetworkView; ///< 3D P4.6a: compares displayedColors with the painted items.
 
     Q_PROPERTY(QString resultsFilePath READ resultsFilePath NOTIFY resultsFilePathChanged)
     Q_PROPERTY(
@@ -166,6 +171,43 @@ public:
      */
     [[nodiscard]] SWMMModelLayer::PickResult pickAt(double mapX, double mapY,
                                                     double tolerance) const;
+
+    /*! Owner 2026-12-10 (R1): whether this output draws the model's object \p name of category
+     *  \p cat: the category's row is shown with a positive opacity and the object is in the
+     *  output's name maps. Neither this layer's nor the model layer's visibility counts. */
+    [[nodiscard]] bool drawsObject(SWMMModelLayer::Category cat, const QString &name) const;
+
+    /*! \brief Owner 2026-12-10 (R3) — the current frame's values of result \p field in \p scope
+     *         (0 node, 1 link, 2 subcatchment), by output index; null when the run has none. */
+    [[nodiscard]] const QVector<float> *frameValues(int scope, const QString &field,
+                                                    const QStringList &species) const;
+    /*! \brief R3 — result \p field of \p name in \p scope at the current step: the fetched frame's
+     *         value when the field is fetched (the shown rows' attributes and the labels' fields),
+     *         else read from the run's file; nothing without the object, the field or a frame. */
+    [[nodiscard]] std::optional<double> stepValue(int scope, const QString &field,
+                                                  const QString &name) const;
+    /*! \brief R3 — the value \p cat's row colors \p name by at the current step (the row style's
+     *         attribute); NaN when the row, the object or the value is missing. */
+    [[nodiscard]] double displayedValue(SWMMModelLayer::Category cat, const QString &name) const;
+    /*! \brief R3 — Identify's map for \p name at the current step: "Type" ("Node result", "Link
+     *         result" or "Subcatchment result"), "Name", "Run" (this layer's name), "Time step",
+     *         "Time", then every availableAttributes() field keyed by its display name. Empty when
+     *         the model has no such object within \p kindMask or it carries no results (a gage). */
+    [[nodiscard]] QVariantMap identifyByName(const QString &name,
+                                             quint8 kindMask = SWMMModelLayer::kKindAll) const;
+
+    /*! The model's object names a rubber band over this output selects (R1). */
+    struct RectHits {
+        QStringList nodes;
+        QStringList links;
+        QStringList subcatchments;
+    };
+    /*! Owner 2026-12-10 (R1): the model's objects this output draws inside the canvas-map
+     *  rectangle, as the model's own rubber band finds them (nodes by position, links and
+     *  subcatchments by bounding box overlap), kept to the shown rows and the output's name maps;
+     *  nothing when this layer is hidden, transparent, unbound or closed. Results layers draw no
+     *  rain gages. */
+    [[nodiscard]] RectHits elementsInRect(double minX, double minY, double maxX, double maxY) const;
 
     // ----- Results file ---------------------------------------------------
 
@@ -923,6 +965,19 @@ public:
     [[nodiscard]] int subcatchOutputIndex(const QString &name) const;
 
     /*!
+     * \brief 3D globe viewer (2026-12-09): the subcatchment output variable a polygon row's
+     *        attribute names ("runoff", "qual:<name>", ...), against this run's species; -1 when
+     *        none. The 3D extrusion reads it to follow the row.
+     */
+    [[nodiscard]] int subcatchOutCode(const QString &attribute) const;
+
+    /*!
+     * \brief 3D globe viewer (2026-12-09): the run's range of subcatchment variable \p code, once
+     *        scanned; starts the scan otherwise (repaintRequested follows it) and returns nothing.
+     */
+    [[nodiscard]] std::optional<QPair<double, double>> subcatchRunRange(int code);
+
+    /*!
      * \brief Engine-reported flow units (0=CFS, 1=GPM, 2=MGD, 3=CMS, 4=LPS,
      *        5=MLD). -1 when results aren't open. Used by the Comparison
      *        Plot Dialog to label axes in US vs SI.
@@ -1035,6 +1090,45 @@ public:
     [[nodiscard]] OpenSWMM::Render::FeatureSublayer *
     featureSublayer(SWMMModelLayer::Category c) const;
 
+    /*! \brief 3D globe viewer C5 — a shown results row's labels as the 2D scene paints them
+     *         (refreshLabels): the row's LabelConfig when enabled, else the layer's. The 3D view's
+     *         overlay paints them in that kind's model labels' place, at the current step. */
+    struct RowLabels {
+        OpenSWMM::Render::LabelConfig config; ///< The effective config, the row's or the layer's.
+        int scope = 0;                        ///< The lookup's scope: 0 node, 1 link, 2 subcatch.
+        QString attribute;                    ///< The config's field, else the row's attribute.
+        QString unit;                         ///< Its unit, for the default name: value unit text.
+        QStringList species;                  ///< The run's species names, for the lookup.
+    };
+    /*!
+     * @param[in] cat The row's category.
+     * @return The row's labels when the row is shown (visible, opaque) and labeled, else nothing.
+     * @note No scene and no scale-window gate here (the caller's, LabelPainter::scaleVisible).
+     */
+    [[nodiscard]] std::optional<RowLabels> rowLabels(SWMMModelLayer::Category cat) const;
+    /*!
+     * @param[in] row A rowLabels() answer.
+     * @param[in] name The feature's name.
+     * @return Its label text at the current step, as 2D paints it: the expression with its tokens
+     *   substituted, the named field's value alone ("name" the name), or "name: value unit"; empty
+     *   when a named field has no value (2D paints no label then).
+     */
+    [[nodiscard]] QString rowLabelText(const RowLabels &row, const QString &name) const;
+
+    /*! \brief 3D globe viewer R40: the "Surcharge (3D)" row (the 3D view's cones on the nodes
+     *         SWMM counts surcharged at this step). The 2D map draws nothing for it. */
+    [[nodiscard]] OpenSWMM::Render::SurchargeSublayer *surchargeSublayer() const
+    {
+        return m_surchargeSublayer;
+    }
+    /*! \brief 3D globe viewer (owner 2026-12-09): the "Pipe fullness (3D)" row (the water in each
+     *         pipe up to the hydraulic grade line at this step, and a dashed grade line where it is
+     *         over the crown). The 2D map draws nothing for it. */
+    [[nodiscard]] OpenSWMM::Render::PipeFullnessSublayer *pipeFullnessSublayer() const
+    {
+        return m_pipeFullnessSublayer;
+    }
+
     /*! Per-feature marker size / stroke width override for this frame
      *  (negative = no override), by category row.
      * @param[in] c Category selecting the cached output override vector.
@@ -1051,10 +1145,35 @@ public:
     /**
      * @param[in] c Category selecting the cached output override vector.
      * @param[in] row Zero-based model-category row, not an output-file global index.
+     * @return Cached marker shape (a PointFeatureSublayerStyle::MarkerShape value) the painter
+     *   draws this frame, or minus one for invalid category/row/no override (3D viewer C3).
+     */
+    [[nodiscard]] int featureShapeOverride(SWMMModelLayer::Category c, int row) const;
+    /**
+     * @param[in] c Category selecting the cached output override vector.
+     * @param[in] row Zero-based model-category row, not an output-file global index.
+     * @return Cached pen style (a Qt::PenStyle value) the painter dashes the link with this
+     *   frame, or minus one for invalid category/row/no override (3D viewer C3).
+     */
+    [[nodiscard]] int featureDashOverride(SWMMModelLayer::Category c, int row) const;
+    /**
+     * @param[in] c Category selecting the cached output override vector.
+     * @param[in] row Zero-based model-category row, not an output-file global index.
      * @return Cached per-feature color the painter uses for this frame, or an invalid QColor for
      *   an invalid category/row or a kind without overrides. No renderer evaluation occurs.
      */
     [[nodiscard]] QColor featureColorOverride(SWMMModelLayer::Category c, int row) const;
+
+    /*!
+     * \brief The color the map paints each row of kind \p c this step (3D viewer P4.6a): the
+     *        resolution of restyleScene() (the kind's per-feature override, else the ramp at the
+     *        row's value, else the sublayer's single color) at the sublayer's opacity.
+     * \return One color per category row, invalid where the map paints none (no value, not
+     *         finite, transparent); empty while the layer or the kind's sublayer is hidden or
+     *         transparent, or no results are open.
+     * \note Not const: the ramp's range may be read and cached (ensure*AttributeRange).
+     */
+    [[nodiscard]] QVector<QColor> displayedColors(SWMMModelLayer::Category c);
 
     /*!
      * \brief Phase 8 (2026-05-25) — ramp-aware legend rows.
@@ -1227,6 +1346,15 @@ private:
      * @note No-op without selected source elements. Link pen adds selection width to current output width and may override dash; point/polygon selection replaces pen/brush, scaled by sublayer opacity. Call after base style restoration so repeated selection application does not accumulate link halo width. No scene allocation/source mutation/signals.
      */
     void applySelectionStyles();
+
+    /*! \brief C5 — the current value of result \p field for \p name in \p scope (0 node, 1 link,
+     *         2 subcatchment) formatted with \p decimals; empty without data. */
+    [[nodiscard]] QString fieldValueString(int scope, const QString &field, const QString &name,
+                                           int decimals, const QStringList &species) const;
+    /*! \brief C5 — \p expr with its `{token}` placeholders substituted ({name} the name, the others
+     *         fieldValueString()); literal text kept. */
+    [[nodiscard]] QString labelExpressionText(const QString &expr, int scope, const QString &name,
+                                              int decimals, const QStringList &species) const;
 
     /*! L-1 — (re)build / update per-feature labels from labelConfig(). Each
      *  visible feature gets a "name: value unit" text item showing the
@@ -1557,6 +1685,8 @@ private:
     // sublayers() return-list orders them by archetype (polygon → line →
     // point) so paint order looks correct out of the box.
     OpenSWMM::Render::FeatureSublayer *m_featureSublayers[SWMMModelLayer::NumCategories] = {};
+    OpenSWMM::Render::SurchargeSublayer *m_surchargeSublayer = nullptr;       ///< 3D R40
+    OpenSWMM::Render::PipeFullnessSublayer *m_pipeFullnessSublayer = nullptr; ///< 3D fullness
 
     // User-customizable sublayer paint order (Slice GUI-2026-05-30 §2).
     // Populated lazily on first sublayers() / moveSublayer() call from the

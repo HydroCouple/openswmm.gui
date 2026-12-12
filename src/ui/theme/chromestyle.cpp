@@ -639,10 +639,18 @@ void ChromeStyle::drawPrimitive(PrimitiveElement element, const QStyleOption *op
             painter->restore();
             return;
         }
+        // The exact center: QRect::center() rounds down, which moved the box 1 px up and left,
+        // out of the check box's own widget (its left and top edges were clipped).
         const qreal edge = qMin(option->rect.width(), option->rect.height());
-        const QRectF box = QRectF(QPointF(0, 0), QSizeF(edge, edge))
-                               .translated(option->rect.center() - QPointF(edge, edge) / 2)
-                               .adjusted(0.5, 0.5, -0.5, -0.5);
+        const QRectF square =
+            QRectF(QPointF(0, 0), QSizeF(edge, edge))
+                .translated(QRectF(option->rect).center() - QPointF(edge, edge) / 2);
+        const QRectF box = square.adjusted(0.5, 0.5, -0.5, -0.5);
+        // Keyboard focus is a border inside the box (spec 4.3 note 10): the box fills the
+        // indicator, so a ring outside it was clipped by the check box's own widget.
+        const bool focus = (option->state & State_HasFocus) && element == PE_IndicatorCheckBox;
+        const qreal ring = focusWidth();
+        const QRectF focusBox = square.adjusted(ring / 2, ring / 2, -ring / 2, -ring / 2);
         if (on || partial) {
             painter->setPen(Qt::NoPen);
             painter->setBrush(muted(c.accent));
@@ -661,15 +669,23 @@ void ChromeStyle::drawPrimitive(PrimitiveElement element, const QStyleOption *op
                 tick.lineTo(o + QPointF(s * 0.75, s * 0.33));
                 painter->drawPath(tick);
             }
+            if (focus) {
+                // A light line between the ring and the fill keeps the ring apart from it.
+                painter->setBrush(Qt::NoBrush);
+                painter->setPen(QPen(c.accentText, 1));
+                const qreal gap = ring + 0.5;
+                painter->drawRoundedRect(square.adjusted(gap, gap, -gap, -gap), 3, 3);
+                painter->setPen(QPen(c.focusRing, ring));
+                painter->drawRoundedRect(focusBox, 4, 4);
+            }
+        } else if (focus) {
+            painter->setPen(QPen(c.focusRing, ring));
+            painter->setBrush(enabled ? c.surfaceRaised : c.surfaceWindow);
+            painter->drawRoundedRect(focusBox, 4, 4);
         } else {
             painter->setPen(QPen(muted(c.controlBorder), 1));
             painter->setBrush(enabled ? c.surfaceRaised : c.surfaceWindow);
             painter->drawRoundedRect(box, 4, 4);
-        }
-        if ((option->state & State_HasFocus) && element == PE_IndicatorCheckBox) {
-            painter->setPen(QPen(c.focusRing, focusWidth()));
-            painter->setBrush(Qt::NoBrush);
-            painter->drawRoundedRect(box.adjusted(-2, -2, 2, 2), 5, 5);
         }
         painter->restore();
         return;
@@ -677,24 +693,25 @@ void ChromeStyle::drawPrimitive(PrimitiveElement element, const QStyleOption *op
     case PE_IndicatorRadioButton: {
         const bool on = option->state & State_On;
         const qreal edge = qMin(option->rect.width(), option->rect.height());
-        const QRectF ring = QRectF(QPointF(0, 0), QSizeF(edge, edge))
-                                .translated(option->rect.center() - QPointF(edge, edge) / 2)
-                                .adjusted(0.75, 0.75, -0.75, -0.75);
+        // The exact center (QRect::center() rounds down: the circle lost its left and top), and
+        // keyboard focus as the circle's own border, as for the check box.
+        const QRectF square =
+            QRectF(QPointF(0, 0), QSizeF(edge, edge))
+                .translated(QRectF(option->rect).center() - QPointF(edge, edge) / 2);
+        const bool focus = option->state & State_HasFocus;
+        const qreal width = focus ? qreal(focusWidth()) : on ? 1.5 : 1.0;
+        const QRectF ring = square.adjusted(focus ? width / 2 : 0.75, focus ? width / 2 : 0.75,
+                                            focus ? -width / 2 : -0.75, focus ? -width / 2 : -0.75);
         painter->save();
         painter->setRenderHint(QPainter::Antialiasing);
         painter->setBrush(enabled ? c.surfaceRaised : c.surfaceWindow);
-        painter->setPen(QPen(muted(on ? c.accent : c.controlBorder), on ? 1.5 : 1.0));
+        painter->setPen(QPen(focus ? c.focusRing : muted(on ? c.accent : c.controlBorder), width));
         painter->drawEllipse(ring);
         if (on) {
             painter->setPen(Qt::NoPen);
             painter->setBrush(muted(c.accent));
             const qreal dot = edge * 6.0 / 14.0;
             painter->drawEllipse(QRectF(ring.center() - QPointF(dot, dot) / 2, QSizeF(dot, dot)));
-        }
-        if (option->state & State_HasFocus) {
-            painter->setPen(QPen(c.focusRing, focusWidth()));
-            painter->setBrush(Qt::NoBrush);
-            painter->drawEllipse(ring.adjusted(-2.5, -2.5, 2.5, 2.5));
         }
         painter->restore();
         return;

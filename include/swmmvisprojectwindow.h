@@ -46,6 +46,7 @@ class OpenSWMMVisMapToolZoom;
 class OpenSWMMVisMapToolSelect;
 class OpenSWMMVisMapToolSelectPolygon;
 class OpenSWMMVisMapToolMeasure;
+class OpenSWMMVisMapToolIdentify;
 class OpenSWMMVisMapToolAddNode;
 class OpenSWMMVisMapToolAddVirtualNode;
 class OpenSWMMVisMapToolAddLink;
@@ -63,6 +64,12 @@ namespace openswmmvis
 class OutputStatsRegistry;
 class ExtensionStateRegistry;
 } // Slice QA.2
+
+namespace openswmmvis::scene
+{
+class GlobeView;
+class TerrainDisplayModel;
+} // 3D globe viewer
 
 /**
  * @brief MDI sub-window owning a MapCanvas, per-project services and map tools, referring to a
@@ -132,6 +139,31 @@ public:
      *   close.
      */
     MapCanvas *canvas() const;
+
+    /** @brief The map view a document shows (3D globe viewer, owner's answer to R1). */
+    enum class MapRenderer { Canvas2D, Scene3D };
+    Q_ENUM(MapRenderer)
+    /**
+     * @return The renderer a new document opens with: the 3D Scene, unless the environment variable
+     *   SWMMVIS_MAP_RENDERER is "2d" (the gui suite and the figure captures pin the 2D Canvas).
+     */
+    static MapRenderer defaultMapRenderer();
+    /** @return The map view this document shows. */
+    MapRenderer mapRenderer() const { return mMapRenderer; }
+    /**
+     * @brief Shows the 3D Scene over the canvas, building it on first use, or the 2D Canvas.
+     * @note The canvas keeps the layer list, undo stack and CRS either way; the 3D Scene forwards
+     *   to it and the active tool follows the view shown.
+     */
+    void setMapRenderer(MapRenderer renderer);
+    /** @return The 3D Scene, or null until it was first shown. Borrowed. */
+    openswmmvis::scene::GlobeView *globeView() const { return mGlobe; }
+    /*! \brief The document's 3D terrain display (P3): the view's terrain popover and the Terrain
+     *  tab's 3D Display group edit it; its source follows the active terrain and its unit. */
+    [[nodiscard]] openswmmvis::scene::TerrainDisplayModel *terrainDisplay() const
+    {
+        return mTerrainDisplay;
+    }
     /**
      * @return Borrowed workspace-associated model layer; can be null after guarded async source
      *   destruction and may have no engine.
@@ -323,8 +355,30 @@ public:
      *   pushed mesh dirty state and emits warning delta last. Last warnings list can contain
      *   writer-success warnings even if later stage fails. Does not enforce simulation
      *   lifecycle/read-only gate itself or catch every thrown exception.
+     * @param[in] copyExternalMesh When true and externalMeshPathForSaveAs() names a file, the
+     *   mesh is written as `<new stem>.<mesh suffix>` beside newPath and the saved model
+     *   references that copy; the original mesh file is left unchanged.
+     * @note When the model path changes, an OUTPUT_FILE that names `<old stem>.2d.h5` beside the
+     *   old model is renamed to `<new stem>.2d.h5` so the two projects keep separate 2D results.
+     *   For a titled project, any other OUTPUT_FILE the new project would share, and each
+     *   [FILES] SAVE / [RESTART] RECORD_FILE output the original project on disk also writes,
+     *   adds a save warning.
      */
-    bool saveAs(const QString &newPath, QString *errorOut = nullptr);
+    bool saveAs(const QString &newPath, QString *errorOut = nullptr, bool copyExternalMesh = false);
+
+    /**
+     * @brief Name the external mesh file Save As can copy beside a new model.
+     * @return Absolute path of the active (or sole) mesh layer's external file when it exists on
+     *   disk and has no pending generated or imported output; empty otherwise.
+     */
+    QString externalMeshPathForSaveAs() const;
+
+    /**
+     * @brief Report whether the mesh externalMeshPathForSaveAs() names has edits the next save
+     *   writes into its file.
+     * @return False when there is no such mesh.
+     */
+    bool externalMeshHasUnsavedEdits() const;
 
     /*! Captured warnings from the most recent save attempt that reached the writer.
      * Early missing-model/corridor failures can retain the previous list; later failures can leave
@@ -443,6 +497,11 @@ public:
      */
     void activateMeasureTool();
     /**
+     * @brief Make Identify the active tool (owner 2026-12-09): a click names the objects under the
+     *   pointer in Properties without selecting them. Chosen again while active, it stays active.
+     */
+    void activateIdentifyTool();
+    /**
      * @brief Toggle preconstructed 1D profile tool with Select; this toggle path does not call
      *   activateSelectTool and its explicit profile clear.
      */
@@ -526,6 +585,9 @@ public:
      *   creation/activation or ownership transfer.
  */
     class OpenSWMMVisMapToolSelect *selectTool() const { return mSelectTool; }
+    /*! @return The project's Identify tool (borrowed); the main window routes its results to
+     *  Properties. */
+    OpenSWMMVisMapToolIdentify *identifyTool() const { return mIdentifyTool; }
 
     /*! Same direct-access pattern for Slice BC's profile tool — lets
      *  SWMMVis connect `profilePathSelected` to the ProfilePlotDialog
@@ -997,6 +1059,8 @@ public:
                              const QString &vertUnit = QString());
 
 signals:
+    /** @brief The map view this document shows changed (View ▸ Map Renderer). */
+    void mapRendererChanged(SWMMVisProjectWindow::MapRenderer renderer);
     /** SDK persistence hooks; emitted while the model and its extension facades are live. */
     void extensionStateSaving();
     void extensionStateRestored();
@@ -1250,9 +1314,20 @@ private:
      *   handles indices.
  */
     void refreshActive2DCellHighlight();
+    /*! \brief Writes the active terrain (path, band 1, unit, name) to mTerrainDisplay (P3). */
+    void syncTerrainDisplaySource();
+    /*! \brief Writes what the 3D view's Ground can be to mTerrainDisplay: the canvas's rasters
+     *  and whether it has a 2D mesh (a mesh layer or 2D results). */
+    void syncGroundChoices();
+    /*! \brief The Ground combo chose the terrain at \p path (TerrainDisplayModel::terrainRequested):
+     *  that raster becomes the active terrain, in its detected vertical unit. */
+    void chooseTerrainByPath(const QString &path);
 
     OpenSWMMVisWorkspace *mWorkspace = nullptr;
     MapCanvas *mCanvas = nullptr;
+    openswmmvis::scene::GlobeView *mGlobe = nullptr; ///< 3D Scene, a child of mCanvas; lazy.
+    openswmmvis::scene::TerrainDisplayModel *mTerrainDisplay = nullptr; ///< Owned (P3).
+    MapRenderer mMapRenderer = MapRenderer::Canvas2D;
     SWMMModelLayer *mModelLayer = nullptr;
     UnitSystem *mUnits = nullptr;
     SelectionManager *mSelectionManager = nullptr;
@@ -1288,6 +1363,7 @@ private:
     OpenSWMMVisMapToolSelect *mSelectTool = nullptr;
     OpenSWMMVisMapToolSelectPolygon *mSelectPolygonTool = nullptr;
     OpenSWMMVisMapToolMeasure *mMeasureTool = nullptr;
+    OpenSWMMVisMapToolIdentify *mIdentifyTool = nullptr;
     class OpenSWMMVisMapToolSelectProfile *mSelectProfileTool = nullptr;
     OpenSWMMVisMapToolAddNode *mAddJunctionTool = nullptr;
     OpenSWMMVisMapToolAddVirtualNode *mAddVirtualJunctionTool = nullptr;

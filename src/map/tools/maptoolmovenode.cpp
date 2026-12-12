@@ -8,15 +8,16 @@
  */
 
 #include "map/tools/maptoolmovenode.h"
-#include "map/mapcanvas.h"
+#include "map/imapsurface.h"
 #include "map/mapundostack.h"
 #include "layers/swmmmodellayer.h"
 #include "core/editgeometry.h"
 
 #include <QKeyEvent>
 #include <QMouseEvent>
+#include <QWidget>
 
-OpenSWMMVisMapToolMoveNode::OpenSWMMVisMapToolMoveNode(MapCanvas *canvas, QObject *parent)
+OpenSWMMVisMapToolMoveNode::OpenSWMMVisMapToolMoveNode(IMapSurface *canvas, QObject *parent)
     : OpenSWMMVisMapTool(QStringLiteral("Move Node"), canvas, parent)
 {
 }
@@ -126,7 +127,7 @@ void OpenSWMMVisMapToolMoveNode::applyDragPreview(double mapX, double mapY)
         m_layer->previewNodeMove(m_nodeIdx, mapX, mapY);
 
     if (m_canvas)
-        m_canvas->invalidate(MapCanvas::Overlay | MapCanvas::Scene,
+        m_canvas->invalidate(IMapSurface::Overlay | IMapSurface::Scene,
                              QStringLiteral("movenode-preview"));
 }
 
@@ -146,7 +147,7 @@ void OpenSWMMVisMapToolMoveNode::cancelDragPreview()
     m_isGage = false;
 
     if (m_canvas)
-        m_canvas->invalidate(MapCanvas::Scene | MapCanvas::Overlay,
+        m_canvas->invalidate(IMapSurface::Scene | IMapSurface::Overlay,
                              QStringLiteral("movenode-cancel"));
 }
 
@@ -198,7 +199,7 @@ void OpenSWMMVisMapToolMoveNode::mouseReleaseEvent(QMouseEvent *event)
         m_isGage = false;
 
         if (m_canvas)
-            m_canvas->invalidate(MapCanvas::Scene | MapCanvas::Overlay,
+            m_canvas->invalidate(IMapSurface::Scene | IMapSurface::Overlay,
                                  QStringLiteral("movegage-commit"));
         return;
     }
@@ -206,7 +207,7 @@ void OpenSWMMVisMapToolMoveNode::mouseReleaseEvent(QMouseEvent *event)
     // Auto-length snapshot (kept from the pre-Slice-R path).
     bool autoLength = false;
     if (m_canvas) {
-        const QVariant v = m_canvas->property("autoLength");
+        const QVariant v = m_canvas->surfaceWidget()->property("autoLength");
         autoLength = v.isValid() ? v.toBool() : false;
     }
 
@@ -252,7 +253,7 @@ void OpenSWMMVisMapToolMoveNode::mouseReleaseEvent(QMouseEvent *event)
     Q_UNUSED(event)
 
     if (m_canvas)
-        m_canvas->invalidate(MapCanvas::Scene | MapCanvas::Overlay,
+        m_canvas->invalidate(IMapSurface::Scene | IMapSurface::Overlay,
                              QStringLiteral("movenode-commit"));
 }
 

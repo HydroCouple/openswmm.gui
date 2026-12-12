@@ -156,6 +156,13 @@ public:
      */
     static QStringList runOutputPaths(const QString &inp, const QString &rpt, const QString &out);
     /**
+     * @brief List the output files a model names itself: [FILES] SAVE and [RESTART] RECORD_FILE.
+     * @param[in] inp Model scanned as UTF-8; relative names resolve against its folder.
+     * @return Absolute paths, empty for an unreadable model. Excludes [2D_OPTIONS] OUTPUT_FILE
+     *   and the report/binary outputs a run derives from its own paths.
+     */
+    static QStringList namedOutputPaths(const QString &inp);
+    /**
      * @brief Detect equal paths, filesystem identity, and canonical aliases.
      * @param[in] left First file path; empty returns false.
      * @param[in] right Second file path; empty returns false.

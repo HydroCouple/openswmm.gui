@@ -14,14 +14,18 @@
 #include "layers/gisrasterlayer.h"
 #include "layers/openswmmvislayer.h"
 #include "map/mapcanvas.h"
+#include "ui/theme/iconfactory.h"
 #include "ui/toolbars/ribbongroup.h"
+#include "ui/widgets/overlaychrome.h" // overlayFixedFont: the spin box's fixed font (spec section 8)
 
+#include <QAction>
 #include <QComboBox>
 #include <QDoubleSpinBox>
 #include <QGridLayout>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QSizePolicy>
+#include <QSlider>
 
 namespace swmmunits = openswmmvis::core::units;
 
@@ -146,11 +150,89 @@ TerrainToolbar::TerrainToolbar(const QString &title, QWidget *parent) : QToolBar
     // groups).
     m_groupProfile = new RibbonGroup(tr("Profile"), this);
 
+    // ── Terrain Display group (3D globe viewer P3, design spec section 8; owner 2026-12-09) ──
+    // The ground opacity (how much the ground hides what lies under it; owner 2026-12-12),
+    // hillshade and elevation tint of the 3D terrain. The controls edit the active
+    // document's TerrainDisplayModel, the one the 3D view's terrain popover and the View tab's
+    // 3D Display group (exaggeration, surface, network, world basemap, surface color) edit too;
+    // disabled until setDisplayModel() binds one.
+    m_groupDisplay = new RibbonGroup(tr("Terrain Display"), this);
+    // Column 1: one inline row of 34, a 92-wide hint label (12) before the control.
+    auto *column = new QWidget(this);
+    auto *rows = new QGridLayout(column);
+    rows->setContentsMargins(0, 0, 0, 0);
+    rows->setHorizontalSpacing(6);
+    rows->setVerticalSpacing(4); // The stack's gap: both columns' rows align.
+    const auto hintLabel = [this, column](const QString &text) {
+        auto *label = new QLabel(text, column);
+        label->setForegroundRole(QPalette::Mid); // the ribbon's hint token
+        QFont f = font();
+        if (f.pointSizeF() > 0)
+            f.setPointSizeF(f.pointSizeF() * 12.0 / 12.5);
+        label->setFont(f);
+        label->setFixedWidth(92);
+        return label;
+    };
+    m_opacitySlider = new QSlider(Qt::Horizontal, column);
+    m_opacitySlider->setObjectName(QStringLiteral("terrainDisplayOpacitySlider"));
+    m_opacitySlider->setToolTip(tr("How much the ground hides what lies under it: at 100 % the "
+                                   "network below the ground is hidden; lower values show it "
+                                   "through."));
+    m_opacitySlider->setRange(0, 100);
+    m_opacitySlider->setValue(40); // the model's default (owner 2026-12-12)
+    m_opacitySlider->setFixedWidth(96);
+    // The value keeps the widest text's width, so the row never re-lays out while the slider
+    // moves (owner 2026-12-12).
+    m_opacityValue = new QLabel(QStringLiteral("100 %"), column);
+    m_opacityValue->setObjectName(QStringLiteral("terrainDisplayOpacityValue"));
+    m_opacityValue->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+    m_opacityValue->setFixedWidth(m_opacityValue->sizeHint().width());
+    m_opacityValue->setText(QStringLiteral("40 %"));
+    QLabel *opacityHint = hintLabel(tr("Ground opacity")); // owner 2026-12-12
+    opacityHint->setObjectName(QStringLiteral("terrainDisplayOpacityHint"));
+    rows->addWidget(opacityHint, 0, 0);
+    rows->addWidget(m_opacitySlider, 0, 1, Qt::AlignLeft | Qt::AlignVCenter);
+    rows->addWidget(m_opacityValue, 0, 2, Qt::AlignLeft | Qt::AlignVCenter);
+    rows->setRowMinimumHeight(0, openswmmvis::ui::kRibbonStackRowHeight);
+    m_groupDisplay->addWidget(column);
+
+    m_hillshadeAction = new QAction(
+        openswmmvis::ui::IconFactory::icon(QStringLiteral("MeshTerrain")), tr("Hillshade"), this);
+    m_hillshadeAction->setObjectName(QStringLiteral("actionTerrainHillshade"));
+    m_hillshadeAction->setCheckable(true);
+    m_hillshadeAction->setChecked(true);
+    m_hillshadeAction->setToolTip(
+        tr("Shade the 3D terrain by the sun set under View ▸ 3D View ▸ Sun and Lighting."));
+    m_tintAction = new QAction(openswmmvis::ui::IconFactory::icon(QStringLiteral("ElevationBands")),
+                               tr("Elevation Tint"), this);
+    m_tintAction->setObjectName(QStringLiteral("actionTerrainElevationTint"));
+    m_tintAction->setCheckable(true);
+    m_tintAction->setToolTip(tr("Tint the 3D terrain by elevation."));
+    m_groupDisplay->addStack({m_hillshadeAction, m_tintAction}); // column 2
+    // Spec section 8: default fold priority, so the trailing group folds first. Folded, it lists
+    // Hillshade and Elevation Tint; the opacity stays in the 3D view's popover.
+    m_groupDisplay->foldToActions();
+    m_groupDisplay->setEnabled(false);
+
+    connect(m_opacitySlider, &QSlider::valueChanged, this, [this](int value) {
+        m_opacityValue->setText(QStringLiteral("%1 %").arg(value));
+        if (!m_syncingDisplay && m_displayModel)
+            m_displayModel->setOpacity(value / 100.0);
+    });
+    connect(m_hillshadeAction, &QAction::toggled, this, [this](bool on) {
+        if (!m_syncingDisplay && m_displayModel)
+            m_displayModel->setHillshade(on);
+    });
+    connect(m_tintAction, &QAction::toggled, this, [this](bool on) {
+        if (!m_syncingDisplay && m_displayModel)
+            m_displayModel->setElevationTint(on);
+    });
     // Mount the groups; leftover row width pools behind them.
     addWidget(groupTerrain);
     addWidget(groupUnits);
     addWidget(groupOffsets);
     addWidget(m_groupProfile);
+    addWidget(m_groupDisplay);
     {
         auto *spacer = new QWidget(this);
         spacer->setObjectName(QStringLiteral("ribbonBarSpacer"));
@@ -419,4 +501,28 @@ void TerrainToolbar::addProfileAction(QAction *action)
 {
     if (action && m_groupProfile)
         m_groupProfile->addAction(action);
+}
+
+void TerrainToolbar::setDisplayModel(openswmmvis::scene::TerrainDisplayModel *model)
+{
+    if (m_displayModel)
+        disconnect(m_displayModel, nullptr, this, nullptr);
+    m_displayModel = model;
+    if (model) {
+        connect(model, &openswmmvis::scene::TerrainDisplayModel::displayChanged, this,
+                &TerrainToolbar::syncDisplayFromModel);
+        syncDisplayFromModel();
+    }
+    m_groupDisplay->setEnabled(model != nullptr);
+}
+
+void TerrainToolbar::syncDisplayFromModel()
+{
+    if (!m_displayModel)
+        return;
+    m_syncingDisplay = true;
+    m_opacitySlider->setValue(qRound(m_displayModel->opacity() * 100.0));
+    m_hillshadeAction->setChecked(m_displayModel->hillshade());
+    m_tintAction->setChecked(m_displayModel->elevationTint());
+    m_syncingDisplay = false;
 }

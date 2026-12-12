@@ -44,8 +44,8 @@
 #include <QPointer>
 #include <QRectF>
 #include <QVector>
+#include "map/imapsurface.h"
 
-class MapCanvas;
 class SWMM2DMeshLayer;
 class SWMMModelLayer;
 
@@ -113,7 +113,7 @@ public:
      *   Missing/destroyed canvas causes push helpers to execute directly without undo; existing
      *   history unaffected.
      */
-    void setCanvas(MapCanvas *canvas);
+    void setCanvas(IMapSurface *canvas);
 
     /*! The SWMM model this mesh is coupled to. Supplies the candidate lists
      *  behind the picker columns — coupled node, BC time series, BC rating
@@ -400,7 +400,7 @@ private:
     mutable quint64 m_segmentTagsRevision = 0;
     mutable bool m_segmentTagsBuilt = false;
     QPointer<SWMMModelLayer> m_modelLayer;
-    QPointer<MapCanvas> m_canvas;
+    MapSurfacePointer m_canvas;
     Kind m_kind = Kind::Vertex;
 
     QList<openswmmvis::ColumnSpec> m_columnSpecs;

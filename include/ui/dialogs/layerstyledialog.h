@@ -30,6 +30,8 @@
 #ifndef OPENSWMMVIS_UI_DIALOGS_LAYERSTYLEDIALOG_H
 #define OPENSWMMVIS_UI_DIALOGS_LAYERSTYLEDIALOG_H
 
+#include "scene/terraindisplaymodel.h" // QPointer<TerrainDisplayModel> needs the complete type
+
 #include <QDialog>
 #include <QFlags>
 #include <QJsonObject>
@@ -58,6 +60,7 @@ namespace openswmmvis::ui
 {
 
 class ILayerStyleSubject;
+class ImagerySymbologyPanel;
 
 /*!
  * \enum  LayerCapability
@@ -126,6 +129,10 @@ public:
      * preview.
      */
     ~LayerStyleDialog() override;
+
+    /*! \brief I2: the document's 3D display, the terrains and mesh an imagery layer's "Drape on"
+     *         drop-down offers (the Symbology tab of XYZ, WMTS and WMS layers). Null: none. */
+    void setTerrainDisplay(scene::TerrainDisplayModel *model);
 
 public slots:
     /**
@@ -324,6 +331,8 @@ private:
 
     QPointer<OpenSWMMVisLayer> m_layer;
     LayerCapabilities m_caps;
+    QPointer<scene::TerrainDisplayModel> m_terrainDisplay; // I2: the project window's
+    QPointer<ImagerySymbologyPanel> m_imageryPanel;        // I2: the imagery Symbology tab
 
     // Subject wrappers are owned by the dialog; the property objects they
     // point at are the layer's PERSISTENT adapters (adapter-ownership

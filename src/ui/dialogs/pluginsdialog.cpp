@@ -41,10 +41,17 @@ PluginsDialog::PluginsDialog(QWidget *parent) : QDialog(parent)
             &openswmmvis::FileFilterRegistry::entriesChanged, this, &PluginsDialog::populate);
     connect(openswmmvis::ExtensionManager::instance(), &openswmmvis::ExtensionManager::changed,
             this, &PluginsDialog::populate);
+    // Queued: setEnabled rescans, and the rescan's changed rebuilds this tree, which would
+    // delete the item whose setData is still emitting this signal.
     connect(m_tree, &QTreeWidget::itemChanged, this, [](QTreeWidgetItem *item, int column) {
         const auto id = item->data(0, Qt::UserRole).toString();
-        if (column == 0 && !id.isEmpty())
-            openswmmvis::ExtensionManager::instance()->setEnabled(id, item->checkState(0) == Qt::Checked);
+        if (column != 0 || id.isEmpty())
+            return;
+        const bool enabled = item->checkState(0) == Qt::Checked;
+        auto *manager = openswmmvis::ExtensionManager::instance();
+        QMetaObject::invokeMethod(
+            manager, [manager, id, enabled] { manager->setEnabled(id, enabled); },
+            Qt::QueuedConnection);
     });
 }
 

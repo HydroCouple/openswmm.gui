@@ -21,6 +21,70 @@ and `6.0.0-alpha.4` covers everything from that bump onward. No
 - The mesh groundwater ET choice (`GW_ET`) is described as what it now is in the engine (2026-11-29): whether soil ET is taken at the top of the unsaturated column. Capillary rise is part of the recharge law under every choice, so the `CAPILLARY_RISE` item reads "accepted; the same as None" in the simulation options, the mesh groundwater dialog and the groundwater assignment dialog.
 ### Added
 
+- **The 2D mesh in the 3D view is drawn as geometry.** On a terrain the mesh's cells, edges, fields
+  and selection are real triangles on the ground instead of a tiled image draped over it, so cell
+  edges stay sharp at every zoom, a terrain refinement only moves them, and a change of selection
+  touches only the selection buffer. Where the terrain is finer than the mesh, the cells are painted
+  onto the ground under each pixel (a decal): bumps between a cell's corners never cut it, and what
+  lies on the cells stays over the terrain's detail.
+- **Selecting in the 3D view picks the mesh surface under the cursor** (a mesh-only pick), with the
+  selected vertices and edges shown in 3D as in 2D.
+- **The 1D results layer is a selection target of its own.** With the model layer hidden, the select
+  tools' click and rubber band, the 3D click, Identify and the Attribute Table work on the results
+  layer: Identify lists the displayed step's values, and the Attribute Table gains a column with the
+  displayed step's value (NULL where the run has none).
+- **Particle Tracking for 2D results** (Analysis > Particle Tracking; a dock panel beside Layer
+  Styling, one per project). It releases mass-carrying particles into saved 2D results and walks
+  them between the saved frames by advection plus random-walk dispersion, on the cells' edge fluxes
+  (`Mesh2_edge_flux`, which the file must hold) so that no mass crosses a wall. Release geometry:
+  points picked per click on the 2D map or in the 3D view, a drawn line or polygon, the cells
+  selected on the 2D results layer, or an existing feature layer's features. Each geometry row has
+  a check box: while it is on, the geometry stays drawn on the map and in the 3D view, whatever
+  tool holds the map, and is released from; off, it is kept but idle, until removed. Released as a
+  pulse over a duration or at a constant mass rate. Dispersion: constant coefficients, Elder (from
+  the depth and Manning's n), the saved eddy viscosity, or Fischer (0.011 U²W²/(h u*) for a given
+  channel width, with Fischer's transverse factor). Mass decays at a first-order rate, while
+  stranded too by choice; arrival targets count the particles and the mass that reach them. The
+  tool is disabled while a simulation runs and reads only the saved results.
+- **A particle trace is its own layer in the 2D Results group**, backed by a sidecar
+  `<results stem>.ptrace-<n>.h5` beside the results and saved with the project; several coexist.
+  Its rows are Particles, Release geometry (removable on its own, with Undo) and Concentration, the
+  mass per cell, filled on the map and on the 3D water. Each row has its own Symbology tab with a
+  graduated or categorized color by attribute, marker, line and size-by-value styling, a legend and
+  save/load. In the 3D view the particles stand on the water surface or on the terrain, with a
+  height offset, both saved with the project; the release geometry draws there too.
+- **Particle Trace Report** on a trace's row in the layer tree: tables of the mass balance at each
+  output frame, what each release source placed, and the arrivals at each target (count, share,
+  mass on arrival, travel time from each particle's release).
+- **The 3D view colors the pipes and nodes with the flow balance and travel time rows.** Each
+  shown row, bottom first, colors the links and nodes it reaches as 2D paints them: a link in the
+  row's color at its one width, solid; a node in its color and diameter, round; over a results
+  row's feature only when the trace row lies above it in the layer order. The row's and its parts'
+  opacity apply.
+- **Save As can copy the mesh.** When a project's 2D mesh is a separate file (such as a `.2dm`)
+  and you save as an `.inp`, a *Save As Options* box offers to copy the mesh next to the new
+  project as `<new name>.<extension>`. The new project then points to the copy and saves mesh
+  edits there, leaving the original project's mesh untouched; without the copy it points to the
+  original file, as before. The box remembers the choice, except when the mesh has unsaved
+  edits: then it starts checked and says that unchecking writes the edits into the original mesh.
+- **Pipe fullness in the 3D view.** The results layer's symbology gains a *Pipe fullness (3D)*
+  row: wherever the network stands at its inverts, each conduit's tube shows how full it is at
+  the displayed time step (the water level by the Profile Plot's rules, seen through the pipe
+  wall), and a dashed hydraulic grade line runs above the crown where the head is over it. The
+  row sets the water color, the wall opacity and a fill style: solid, or one of Qt's thirteen
+  hatch patterns drawn in a hatch color over the water. The grade line has its own stroke: a
+  line style (Qt's dash patterns, drawn as the 2D map draws them, or a custom pattern), color,
+  width, dash scale and caps.
+- **Subcatchment extrusion in the 3D view.** The model layer's Subcatchments symbology gains an
+  *Extrusion (3D)* group that raises each subcatchment to a height encoding a value: one of its
+  attributes, or the shown results layer's subcatchment variable at the current time step,
+  scaled linearly, by square root or logarithmically between a minimum and a maximum height,
+  over the data's range or a fixed value range.
+- **Custom dash patterns and line caps for results links.** Under the Graduated and Categorized
+  renderers, a results layer's link rows (Conduits and the others) gain *Caps* (flat, square or
+  round; round by default, as links have always been drawn) and a *Custom* line style whose
+  *Dash pattern* lists dash and gap lengths in line widths, such as `4 2 1 2` (one to four
+  pairs; a list that cannot be drawn is refused). The 2D map and the 3D view draw them alike.
 - **A checkbox for the engine's `FV_LTS_CROWN_TIER` option.** Simulation Options → Routing &
   Hydraulics → Finite Volume → *Finite volume stepping* gains *Keep newly surcharged pipe cells
   on the finest tier*, checked by default (the engine's YES). It is enabled only under FV routing
@@ -43,6 +107,44 @@ and `6.0.0-alpha.4` covers everything from that bump onward. No
 
 ### Fixed
 
+- **An imagery layer above the 2D mesh in the Layers panel paints over the mesh in 3D.** A basemap,
+  WMTS/WMS, raster (a DEM's symbology included) or drawn GIS layer placed above the mesh used to be
+  drawn under the mesh's cells whatever the tree said; it now covers them at its layer opacity, and
+  one below the mesh shows under them, as on the map.
+- **Model symbol edits show in the 3D view at once.** Changing a model kind's symbol (its fill
+  and outline colors, size, shape or flow arrows) redraws the 3D view's network and labels
+  immediately; the 3D view used to keep the old symbols until the next geometry or renderer
+  change. Only a subcatchment symbol edit repaints the subcatchments draped on the terrain, so
+  editing a node or link leaves the drape as it is. Extensions hear each symbol edit as a style
+  change.
+- **Save As keeps the copy's 2D results apart from the original's.** A 2D results file left at
+  its default name, `<project name>.2d.h5` beside the project, is renamed after the new project,
+  so running the copy no longer overwrites the original project's results. A results file you
+  named yourself keeps its name, and the save warns when both projects would write it. It also
+  warns for each other output both projects would write (`[FILES] SAVE` files and `[RESTART]`
+  record files).
+- **An edited inline mesh with infiltration saves as a GeoPackage.** The save failed with "mesh
+  file has 0 vertices".
+- **Saving as a GeoPackage (`.gpkg`) or HDF5 (`.h5`) file keeps the whole project.**
+  - The save is prepared and checked like an `.inp` save, then written to the file. It keeps
+    generated and imported meshes, mesh and infiltration edits, and `[PLUGINS]` rows; a generated
+    mesh no longer has to be saved as an `.inp` first.
+  - The file carries a copy of every input file the model reads (rain, time series, climate,
+    hot start, initial quality and others), so it still opens and runs after it is moved. Files
+    the model writes stay named relative to it.
+  - The project settings are written to `<file name>.oswp` (for example `flood.gpkg.oswp`), so
+    the file no longer takes the settings of an `.inp` with the same name.
+  - Reopening the file brings back its 2D mesh layer. Runs protect its input and output files,
+    and Save As warns when both projects would write the same output.
+  - Save As refuses the project's feature store, or a file an open layer reads, as the
+    destination.
+  - The Bellinge example saves as a GeoPackage again: its two rain gages share one rain file,
+    and the save failed on the rain table's key (engine fix).
+  - Save As `.inp` from an opened `.gpkg` or `.h5` writes the input files the container carries
+    beside the `.inp`, under their own names, and the `.inp` reads those copies. Before, it named
+    the container's copies, so it stopped working once the container was moved. A different file
+    that already has the name is kept: the copy gets the `.inp`'s name as a prefix, and the save
+    warns. An identical file is reused (engine fix).
 - **Culvert codes 12 and 22 read as HDS-5 gives them:** code 12 is "45 deg flare; 0.043D top
   edge bevel" (it read 0.43D) and code 22 "18.4 deg (3:1) wingwall flare" (it read 8.4 deg), in
   the application and in the manual's culvert code table. The codes themselves are unchanged.
@@ -75,6 +177,30 @@ and `6.0.0-alpha.4` covers everything from that bump onward. No
 
 ### Changed
 
+- **The 3D ground's opacity sets how much it hides what lies under it.** The terrain, mesh bed or
+  flat plane draws solid against the sky; the Ground opacity slider (View > 3D Display, and the
+  Terrain tab's Terrain Display group, one value) sets how strongly the network below the ground
+  shows through: at 100 % it is hidden, at 0 % it draws whole over the ground. The default is 40 %,
+  which keeps the former look. A project saved with the former opacity of 100 % opens with the
+  network hidden under the ground until the slider is lowered. The 2D mesh and 2D results layers'
+  opacity in the Layers panel now scales their colors in the 3D view as it does on the map.
+- **Flow balance and travel time runs report in the status bar.** A run no longer raises a
+  window-modal progress box: it shows as a "Flow balance / travel time" entry in the status bar's
+  progress area with a Cancel analysis button beside it, and the message log records the run. A
+  failure keeps its warning box and adds an Error row; starting a run while one is going posts a
+  busy notice instead.
+- **Mesh picking is grid-backed.** Vertex and edge picks walk the paint grids (about 7x faster for
+  vertices and 280x for edges on a 115,000-cell mesh) and still work, through a full scan, while a
+  progressive load has no grids; an interior edge returns the clicked cell's half; box and lasso
+  selection use true overlap of the cells and edges (a box touching a corner selects the cell); the
+  pick tolerance follows Preferences and the pixel footprint of the canvas.
+- **Mesh cells are numbered along a Hilbert curve.** The build fetches MeshKit `v0.3.2` (from
+  `v0.3.0`), whose native, Python and WebAssembly meshers deliver cells in Hilbert order by default
+  (`JobOptions::hilbertOrder`) and compute quad centroids by signed areas, so cells that neighbor
+  each other on the map sit close together in the mesh files SWMMVis writes and the engine reads.
+  MeshKit `v0.3.1` is skipped: it was tagged without its version bump and has no wheels.
+- **The 3D view's water ripples run at 60 frames per second** (they ran at 30), so their motion
+  no longer steps.
 - **Document tabs show what they hold.** Each tab in the document area has an icon: the Welcome
   page, a model, or an extension's document, which shows the icon its view sets (a plain page when
   it sets none).
@@ -742,6 +868,7 @@ and `6.0.0-alpha.4` covers everything from that bump onward. No
 
 ### Removed
 
+- The mesh drape (`MeshDrape`) and its test: superseded by the geometry and the decal.
 - **Credits and build leftovers for dependencies the engine and mesh generator no longer use.**
   Help → About no longer lists CVODE (SUNDIALS) or the Shewchuk geometric predicates, and their
   license texts are gone from the app; the manual's component table matches. The CI engine build

@@ -40,7 +40,7 @@
 
 class GISRasterLayer;
 class GISVectorLayer;
-class MapCanvas;
+class IMapSurface;
 class SWMMModelLayer;
 
 namespace openswmmvis::import
@@ -80,7 +80,7 @@ public:
      * @brief Store controller context only, no data read/planning/engine write. Capture/execute GUI
      *   thread, static independent-handle reader can run worker after GDAL setup.
      */
-    FeatureLayerImporter(GISVectorLayer *source, SWMMModelLayer *target, MapCanvas *canvas,
+    FeatureLayerImporter(GISVectorLayer *source, SWMMModelLayer *target, IMapSurface *canvas,
                          ImportMapping mapping, QObject *parent = nullptr);
 
     /**
@@ -202,7 +202,7 @@ public:
 private:
     GISVectorLayer *m_source = nullptr;
     SWMMModelLayer *m_target = nullptr;
-    MapCanvas *m_canvas = nullptr;
+    IMapSurface *m_canvas = nullptr;
     ImportMapping m_mapping;
 };
 

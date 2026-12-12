@@ -119,6 +119,7 @@ inline constexpr ActionCatalogEntry kActionCatalog[] = {
     {"map.selectByPolygon", "actionSelectByPolygon", "Map", "", "SelectByPolygon", "maptools",
      "Edit", NoTags},
     {"map.measure", "actionMeasure", "Map", "Ctrl+Shift+M", "Ruler", "home", "View", NoTags},
+    {"map.identify", "actionIdentify", "Map", "", "Identify", "home", "View", NoTags},
 
     // ── Model authoring (enabled while a project is open) ───────────────
     {"model.addJunction", "actionAddJunction", "Model", "", "Junction", "model", "Model/Add Node",
@@ -156,7 +157,7 @@ inline constexpr ActionCatalogEntry kActionCatalog[] = {
      "Model", NoTags},
     {"model.assignRainGages", "actionAssignRainGages", "Model", "", "AssignRainGages", "model",
      "Model", RequiresProject},
-    {"model.simulationOptions", "actionOptions", "Model", "", "Options", "data", "Model", NoTags},
+    {"model.simulationOptions", "actionOptions", "Model", "", "Options", "model", "Model", NoTags},
     {"model.userFlags", "actionUserFlags", "Model", "", "UserFlags", "data", "Model", NoTags},
     {"model.editReactionSystem", "actionEditReactionSystem", "Model", "", "ReactionSystem", "data",
      "Model", NoTags},
@@ -259,8 +260,7 @@ inline constexpr ActionCatalogEntry kActionCatalog[] = {
     {"sim.run", "actionExecute", "Simulation", "Ctrl+R", "Execute", "home", "Analysis", NoTags},
     {"sim.check", "actionCheckModel", "Simulation", "", "ModelCheck", "", "Analysis",
      RequiresProject},
-    {"sim.inspectHotstart", "actionInspectHotstart", "Simulation", "", "", "", "Analysis",
-     NoTags},
+    {"sim.inspectHotstart", "actionInspectHotstart", "Simulation", "", "", "", "Analysis", NoTags},
     {"sim.componentExecution", "actionComponentExecution", "Simulation", "", "ComponentExecution",
      "", "Analysis", RequiresProject},
     {"sim.pause", "actionPauseExecution", "Simulation", "", "PauseExecution", "home", "Analysis",
@@ -306,10 +306,12 @@ inline constexpr ActionCatalogEntry kActionCatalog[] = {
      "TravelTimeDownstream", "analysis", "Analysis", NoTags},
     {"analysis.travelTimeUp", "actionTravelTimeUpstream", "Analysis", "", "TravelTimeUpstream",
      "analysis", "Analysis", NoTags},
+    {"analysis.particleTracer", "actionParticleTracer", "Analysis", "", "ParticleTracer",
+     "analysis", "Analysis", NoTags},
     // Menu-only: it opens the same report viewer as Report, so a second
     // ribbon face would be a duplicate (process-aware editing plan §3.2).
-    {"analysis.massBalance", "actionShowMassBalance", "Analysis", "", "Chartpie", "",
-     "Analysis", NoTags},
+    {"analysis.massBalance", "actionShowMassBalance", "Analysis", "", "Chartpie", "", "Analysis",
+     NoTags},
     {"analysis.rainfallVisualization", "actionRainfallVisualization", "Analysis", "",
      "RainfallVisualization", "analysis", "Analysis", NoTags},
     {"analysis.export2DResults", "actionExport2DResults", "Analysis", "", "Export2DResults",
@@ -378,10 +380,10 @@ inline constexpr ActionCatalogEntry kActionCatalog[] = {
 
     // ── View / panels (dock toggle actions; objectNames assigned where
     //    the View → Panels menu is built) ────────────────────────────────
-    {"view.styleManager", "actionStyleManager", "View", "", "StyleManager", "home", "Tools",
+    {"view.styleManager", "actionStyleManager", "View", "", "StyleManager", "view", "Tools",
      NoTags},
-    {"view.layerStylingDock", "actionLayerStylingDock", "Panels", "Ctrl+8", "LayerStyling",
-     "home", "View", NoTags},
+    {"view.layerStylingDock", "actionLayerStylingDock", "Panels", "Ctrl+8", "LayerStyling", "view",
+     "View", NoTags},
     {"view.dock.timeSeries", "actionToggleDockTimeSeries", "Panels", "", "DockTimeSeries", "",
      "View/Panels", NoTags},
     {"view.dock.profiles1D", "actionToggleDockProfiles1D", "Panels", "", "DockProfiles1D", "",
@@ -392,22 +394,24 @@ inline constexpr ActionCatalogEntry kActionCatalog[] = {
      "DockTerrainProfiles", "", "View/Panels", NoTags},
     {"view.dock.toolbox", "actionToggleDockToolbox", "Panels", "", "DockToolbox", "analysis",
      "View/Panels", NoTags},
-    {"view.dock.layers", "actionToggleDockLayers", "Panels", "", "DockLayers", "",
-     "View/Panels", NoTags},
-    {"view.dock.objectBrowser", "actionToggleDockObjectBrowser", "Panels", "",
-     "DockObjectBrowser", "", "View/Panels", NoTags},
-    {"view.dock.properties", "actionToggleDockProperties", "Panels", "", "DockProperties",
+    {"view.dock.layers", "actionToggleDockLayers", "Panels", "", "DockLayers", "", "View/Panels",
+     NoTags},
+    {"view.dock.objectBrowser", "actionToggleDockObjectBrowser", "Panels", "", "DockObjectBrowser",
      "", "View/Panels", NoTags},
-    {"view.dock.sectionView", "actionToggleDockSectionView", "Panels", "",
-     "DockSectionView", "", "View/Panels", NoTags},
+    {"view.dock.properties", "actionToggleDockProperties", "Panels", "", "DockProperties", "",
+     "View/Panels", NoTags},
+    {"view.dock.sectionView", "actionToggleDockSectionView", "Panels", "", "DockSectionView", "",
+     "View/Panels", NoTags},
     {"view.dock.attributeTable", "actionToggleDockAttributeTable", "Panels", "",
      "DockAttributeTable", "", "View/Panels", NoTags},
-    {"view.dock.legend", "actionToggleDockLegend", "Panels", "", "DockLegend", "",
-     "View/Panels", NoTags},
+    {"view.dock.legend", "actionToggleDockLegend", "Panels", "", "DockLegend", "", "View/Panels",
+     NoTags},
+    {"view.dock.particleTracer", "actionToggleDockParticleTracer", "Panels", "",
+     "DockParticleTracer", "", "View/Panels", NoTags},
     {"view.dock.simulationStatus", "actionToggleDockSimulationStatus", "Panels", "",
      "DockSimulationStatus", "home", "View/Panels", NoTags},
-    {"view.dock.messageLogs", "actionToggleDockMessageLogs", "Panels", "",
-     "DockMessageLogs", "", "View/Panels", NoTags},
+    {"view.dock.messageLogs", "actionToggleDockMessageLogs", "Panels", "", "DockMessageLogs", "",
+     "View/Panels", NoTags},
     {"view.dock.features", "actionToggleDockFeatures", "Panels", "", "DockFeatures", "",
      "View/Panels", NoTags},
     // A-13: "Go to" commands carry the panel shortcuts. They open a closed panel and move
@@ -417,22 +421,24 @@ inline constexpr ActionCatalogEntry kActionCatalog[] = {
      "View/Panels/Go to Panel", NoTags},
     {"view.focus.layers", "actionFocusDockLayers", "Panels", "Ctrl+1", "DockLayers", "",
      "View/Panels/Go to Panel", NoTags},
-    {"view.focus.objectBrowser", "actionFocusDockObjectBrowser", "Panels", "Ctrl+2", "DockObjectBrowser", "",
-     "View/Panels/Go to Panel", NoTags},
+    {"view.focus.objectBrowser", "actionFocusDockObjectBrowser", "Panels", "Ctrl+2",
+     "DockObjectBrowser", "", "View/Panels/Go to Panel", NoTags},
     {"view.focus.properties", "actionFocusDockProperties", "Panels", "Ctrl+3", "DockProperties", "",
      "View/Panels/Go to Panel", NoTags},
-    {"view.focus.attributeTable", "actionFocusDockAttributeTable", "Panels", "Ctrl+4", "DockAttributeTable", "",
-     "View/Panels/Go to Panel", NoTags},
+    {"view.focus.attributeTable", "actionFocusDockAttributeTable", "Panels", "Ctrl+4",
+     "DockAttributeTable", "", "View/Panels/Go to Panel", NoTags},
     {"view.focus.legend", "actionFocusDockLegend", "Panels", "Ctrl+5", "DockLegend", "",
      "View/Panels/Go to Panel", NoTags},
-    {"view.focus.simulationStatus", "actionFocusDockSimulationStatus", "Panels", "Ctrl+6", "DockSimulationStatus", "",
-     "View/Panels/Go to Panel", NoTags},
-    {"view.focus.messageLogs", "actionFocusDockMessageLogs", "Panels", "Ctrl+7", "DockMessageLogs", "",
-     "View/Panels/Go to Panel", NoTags},
-    {"view.focus.sectionView", "actionFocusDockSectionView", "Panels", "Ctrl+9", "DockSectionView", "",
-     "View/Panels/Go to Panel", NoTags},
+    {"view.focus.simulationStatus", "actionFocusDockSimulationStatus", "Panels", "Ctrl+6",
+     "DockSimulationStatus", "", "View/Panels/Go to Panel", NoTags},
+    {"view.focus.messageLogs", "actionFocusDockMessageLogs", "Panels", "Ctrl+7", "DockMessageLogs",
+     "", "View/Panels/Go to Panel", NoTags},
+    {"view.focus.sectionView", "actionFocusDockSectionView", "Panels", "Ctrl+9", "DockSectionView",
+     "", "View/Panels/Go to Panel", NoTags},
     {"view.focus.features", "actionFocusDockFeatures", "Panels", "Ctrl+0", "DockFeatures", "",
      "View/Panels/Go to Panel", NoTags},
+    {"view.focus.particleTracer", "actionFocusDockParticleTracer", "Panels", "",
+     "DockParticleTracer", "", "View/Panels/Go to Panel", NoTags},
     {"view.focus.timeSeries", "actionFocusDockTimeSeries", "Panels", "", "DockTimeSeries", "",
      "View/Panels/Go to Panel", NoTags},
     {"view.focus.profiles1D", "actionFocusDockProfiles1D", "Panels", "", "DockProfiles1D", "",
@@ -441,7 +447,7 @@ inline constexpr ActionCatalogEntry kActionCatalog[] = {
      "View/Panels/Go to Panel", NoTags},
     {"view.focus.terrainProfiles", "actionFocusDockTerrainProfiles", "Panels", "",
      "DockTerrainProfiles", "", "View/Panels/Go to Panel", NoTags},
-    {"view.showWelcome", "actionShowWelcome", "View", "", "Welcome", "home", "Help", NoTags},
+    {"view.showWelcome", "actionShowWelcome", "View", "", "Welcome", "view", "Help", NoTags},
 
     // ── Tools / window / help ───────────────────────────────────────────
     {"tools.plugins", "actionPlugins", "Tools", "", "Plugins", "", "Tools", NoTags},
@@ -453,6 +459,29 @@ inline constexpr ActionCatalogEntry kActionCatalog[] = {
     {"view.mapTools", "actionShowMapTools", "View", "", "", "", "View", NoTags},
     {"view.focusMapTools", "actionFocusMapTools", "View", "F6", "", "", "View", NoTags},
     {"view.playbackControls", "actionShowPlaybackControls", "View", "", "", "", "View", NoTags},
+    // 3D globe viewer (design spec section 9): the View tab's 3D View faces (owner 2026-12-09).
+    // The single-key shortcuts act while the map has the keyboard focus (scene/sceneviewactions.h).
+    {"view.viewControls", "actionShowViewControls", "View", "", "ViewControls", "view", "View",
+     NoTags},
+    {"view3d.perspective", "actionView3DPerspective", "View", "", "Perspective", "view",
+     "View/3D View", NoTags},
+    {"view3d.ortho", "actionView3DOrtho", "View", "", "Orthographic", "view", "View/3D View",
+     NoTags},
+    {"view3d.plan", "actionView3DPlan", "View", "", "PlanView", "view", "View/3D View", NoTags},
+    {"view3d.lockPlan", "actionView3DLockPlan", "View", "P", "Lock", "view", "View/3D View",
+     NoTags},
+    {"view3d.northUp", "actionView3DNorthUp", "View", "N", "CompassNorth", "view", "View/3D View",
+     NoTags},
+    // Menu and palette only: the two faces above cover it.
+    {"view3d.toggleProjection", "actionView3DToggleProjection", "View", "O", "", "", "View/3D View",
+     NoTags},
+    // The sun is the application's (every 3D view): the menu, and the View tab's Lighting face.
+    {"view3d.lighting", "actionView3DLighting", "View", "", "Lighting", "view", "View/3D View",
+     NoTags},
+    {"view.mapRenderer2D", "actionMapRenderer2D", "View", "", "Canvas2D", "view",
+     "View/Map Renderer", NoTags},
+    {"view.mapRenderer3D", "actionMapRenderer3D", "View", "", "Scene3D", "view",
+     "View/Map Renderer", NoTags},
     {"help.keyboardShortcuts", "actionKeyboardShortcuts", "Help", "", "KeyboardShortcuts", "",
      "Help", NoTags},
     {"app.help", "actionHelp", "Help", "std:HelpContents", "Help", "", "Help", NoTags},
@@ -461,11 +490,12 @@ inline constexpr ActionCatalogEntry kActionCatalog[] = {
 
 inline constexpr std::size_t kActionCatalogSize = std::size(kActionCatalog);
 
-/// Known compact-toolbar tab ids ("" = menu-only entry). The View tab was
-/// dissolved into Home → Window (process-aware editing plan §4); its id is
-/// gone from the vocabulary so no command can be assigned to it again.
+/// Known compact-toolbar tab ids ("" = menu-only entry). The View tab, dissolved into
+/// Home → Window by the process-aware editing plan (§4), returned on 2026-12-09 (owner) for the
+/// renderer, 3D display, 3D camera, sun and window faces: 1D and 2D results render in 3D with or
+/// without a terrain, so those controls could not stay on the contextual Terrain tab.
 inline constexpr const char *kActionCatalogTabs[] = {
-    "home", "model", "data", "terrain", "mesh2d", "analysis", "features",
+    "home", "view", "model", "data", "terrain", "mesh2d", "analysis", "features",
 };
 
 /// Stable pseudo-tab ID of the right end of the tab strip, visible on every tab.

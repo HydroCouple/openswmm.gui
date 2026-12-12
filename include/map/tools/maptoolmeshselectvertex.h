@@ -54,7 +54,7 @@ public:
      *   on right press/left release when pointer null, so switching active mesh does not retarget
      *   until next activation. No engine edit or undo history.
      */
-    explicit MapToolMeshSelectVertex(MapCanvas *canvas, SelectionManager *selection,
+    explicit MapToolMeshSelectVertex(IMapSurface *canvas, SelectionManager *selection,
                                      QObject *parent = nullptr);
 
     /**
@@ -153,6 +153,14 @@ private:
      *   No target-mesh reprojection or mesh-length conversion.
      */
     QPointF pixelToScene_(int px, int py) const;
+    /*! Owner 2026-12-10 (P5): the click tolerance in pixels: the Selection preference
+     *  (PreferencesManager::clickTolerancePx, Tools > Preferences), floored at kPickTolPx. */
+    [[nodiscard]] double pickTolerancePx_() const;
+    /*! Owner 2026-12-10 (P5): pixels per scene unit at \p pixel, from the larger of the pixel's
+     *  two footprints (one pixel along x and along y), as the network select tool measures its
+     *  tolerance: under a tilted 3D view a pixel spans more scene along one axis than the other.
+     */
+    [[nodiscard]] double pixelsPerSceneUnitAt_(const QPoint &pixel) const;
 
     QPointer<SelectionManager> m_selection;
     QPointer<SWMM2DMeshLayer> m_target;

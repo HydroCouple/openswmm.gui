@@ -44,7 +44,7 @@
 
 #include <atomic>
 
-class MapCanvas;
+class IMapSurface;
 class QUndoCommand;
 class SWMMModelLayer;
 
@@ -206,7 +206,7 @@ struct Progress {
  * @return Newly allocated command owned by the caller until transferred to an undo stack; nullptr when no edits are required.
  * @details Construct and execute on the GUI thread. Pushing onto QUndoStack transfers ownership and executes redo().
  */
-[[nodiscard]] QUndoCommand *makeApplyCommand(SWMMModelLayer *layer, MapCanvas *canvas,
+[[nodiscard]] QUndoCommand *makeApplyCommand(SWMMModelLayer *layer, IMapSurface *canvas,
                                              const Plan &plan, const QString &text);
 
 } // namespace openswmmvis::assignment::raingage

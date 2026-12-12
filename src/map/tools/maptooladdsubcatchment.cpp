@@ -8,7 +8,7 @@
  */
 
 #include "map/tools/maptooladdsubcatchment.h"
-#include "map/mapcanvas.h"
+#include "map/imapsurface.h"
 #include "map/mapundostack.h"
 #include "map/snapengine.h"
 #include "layers/openswmmvislayer.h"
@@ -23,7 +23,7 @@
 
 #include <cstdlib>
 
-OpenSWMMVisMapToolAddSubcatchment::OpenSWMMVisMapToolAddSubcatchment(MapCanvas *canvas,
+OpenSWMMVisMapToolAddSubcatchment::OpenSWMMVisMapToolAddSubcatchment(IMapSurface *canvas,
                                                                      QObject *parent)
     : OpenSWMMVisMapTool(QStringLiteral("Add Subcatchment"), canvas, parent)
 {
@@ -84,7 +84,7 @@ void OpenSWMMVisMapToolAddSubcatchment::mousePressEvent(QMouseEvent *event)
             m_vertices.removeLast();
         else
             cancel();
-        m_canvas->invalidate(MapCanvas::Overlay, QStringLiteral("addsubcatch-rubber"));
+        m_canvas->invalidate(IMapSurface::Overlay, QStringLiteral("addsubcatch-rubber"));
         return;
     }
 
@@ -110,7 +110,7 @@ void OpenSWMMVisMapToolAddSubcatchment::mousePressEvent(QMouseEvent *event)
     m_vertices << QPointF(px, py);
     m_cursor = QPointF(px, py);
     m_drawing = true;
-    m_canvas->invalidate(MapCanvas::Overlay, QStringLiteral("addsubcatch-rubber"));
+    m_canvas->invalidate(IMapSurface::Overlay, QStringLiteral("addsubcatch-rubber"));
 }
 
 void OpenSWMMVisMapToolAddSubcatchment::mouseMoveEvent(QMouseEvent *event)
@@ -130,7 +130,7 @@ void OpenSWMMVisMapToolAddSubcatchment::mouseMoveEvent(QMouseEvent *event)
     } else {
         m_cursor = QPointF(mx, my);
     }
-    m_canvas->invalidate(MapCanvas::Overlay, QStringLiteral("addsubcatch-rubber"));
+    m_canvas->invalidate(IMapSurface::Overlay, QStringLiteral("addsubcatch-rubber"));
 }
 
 void OpenSWMMVisMapToolAddSubcatchment::mouseDoubleClickEvent(QMouseEvent *event)
@@ -232,7 +232,7 @@ void OpenSWMMVisMapToolAddSubcatchment::cancel()
     m_drawing = false;
     m_snap = {};
     if (m_canvas)
-        m_canvas->invalidate(MapCanvas::Overlay, QStringLiteral("addsubcatch-cancel"));
+        m_canvas->invalidate(IMapSurface::Overlay, QStringLiteral("addsubcatch-cancel"));
 }
 
 void OpenSWMMVisMapToolAddSubcatchment::commit()
@@ -273,6 +273,6 @@ void OpenSWMMVisMapToolAddSubcatchment::commit()
     // the cached scene/QSG buffers to miss. Matches
     // OpenSWMMVisMapToolAddNode's channel choice.
     if (m_canvas)
-        m_canvas->invalidate(MapCanvas::Scene | MapCanvas::Overlay,
+        m_canvas->invalidate(IMapSurface::Scene | IMapSurface::Overlay,
                              QStringLiteral("addsubcatch-commit"));
 }

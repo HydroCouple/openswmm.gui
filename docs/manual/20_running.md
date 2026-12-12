@@ -44,7 +44,7 @@ of the following hold:
 | Precondition | What happens if it fails |
 |--------------|--------------------------|
 | A project window is active and its model layer has an open engine handle | Log warning: *Open a SWMM project first to run a simulation.* |
-| The model has a `.inp` path on disk (it has been saved at least once) | Log warning: *Save the project before running — Run uses the .inp on disk.* |
+| The model has a file on disk (`.inp`, `.gpkg` or `.h5`; it has been saved at least once) | Log warning: *Save the project before running — Run uses the saved model file.* |
 | No other in-flight run is already writing the same `.out` | Blocking **Output file in use** message box; the run does not start |
 
 If the project has unsaved edits, SWMMVis **saves it automatically** before

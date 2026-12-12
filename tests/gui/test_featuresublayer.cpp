@@ -15,7 +15,9 @@
 #include "render/sublayers/feature/featuresublayer.h"
 #include "render/sublayers/feature/featuresublayerstyle.h"
 
+#include <QJsonArray>
 #include <QJsonObject>
+#include <QPen>
 #include <QtTest/QtTest>
 
 using OpenSWMM::Render::FeatureSublayer;
@@ -75,6 +77,11 @@ private slots:
      *
      */
     void visibilityAndOpacityEmitInvalidated();
+    /**
+     * @brief PF9: a line row's caps and custom dash list, refused unless 1 to 4 pairs, saved with
+     * the style; the row's 2D pen and the dash pattern field's text form.
+     */
+    void lineRowStrokeFollowsItsStyle();
 };
 
 void TestFeatureSublayer::archetypeMapping()
@@ -224,6 +231,84 @@ void TestFeatureSublayer::visibilityAndOpacityEmitInvalidated()
     // No-op setter should NOT emit again.
     sub.setOpacity(0.5);
     QCOMPARE(spy.count(), 2);
+}
+
+void TestFeatureSublayer::lineRowStrokeFollowsItsStyle()
+{
+    // PF9 (owner 2026-12-09): a results line row's caps (2D's round by default) and its custom dash
+    // list, 1 to 4 dash and gap pairs in line widths (QPen::setDashPattern's rule) or none; another
+    // list is refused without a change; both saved with the style.
+    FeatureSublayer sub(OpenSWMMVis::CatConduits, QStringLiteral("results.conduits"),
+                        QStringLiteral("Conduits"));
+    LineFeatureSublayerStyle *s = sub.lineStyle();
+    QVERIFY(s);
+    QCOMPARE(s->capStyle(), Qt::RoundCap);
+    QVERIFY(s->customDash().isEmpty());
+    QSignalSpy changed(s, &OpenSWMM::Render::SublayerStyle::styleChanged);
+    s->setCapStyle(Qt::FlatCap);
+    QCOMPARE(s->capStyle(), Qt::FlatCap);
+    s->setCapStyle(Qt::SquareCap);
+    QCOMPARE(s->capStyle(), Qt::SquareCap);
+    s->setCapStyle(Qt::MPenCapStyle); // unknown: the default
+    QCOMPARE(s->capStyle(), Qt::RoundCap);
+    QCOMPARE(changed.count(), 3);
+    const QList<QList<qreal>> refused = {
+        {4.0},        {4.0, 2.0, 1.0}, {4.0, 2.0, 1.0, 2.0, 1.0, 2.0, 1.0, 2.0, 1.0, 2.0},
+        {4.0, 0.0},   {4.0, -2.0},     {4.0, qQNaN()},
+        {qInf(), 2.0}};
+    for (const QList<qreal> &list : refused)
+        s->setCustomDash(list);
+    QVERIFY(s->customDash().isEmpty());
+    QCOMPARE(changed.count(), 3);
+    s->setCustomDash({3.0, 1.0, 1.0, 1.0});
+    QCOMPARE(s->customDash(), (QList<qreal>{3.0, 1.0, 1.0, 1.0}));
+    QCOMPARE(changed.count(), 4);
+    s->setCustomDash({4.0, 2.0, 1.0, 2.0, 1.0, 2.0, 1.0, 2.0}); // four pairs: the bound
+    QCOMPARE(s->customDash().size(), 8);
+    s->setCustomDash({});
+    QVERIFY(s->customDash().isEmpty());
+    QCOMPARE(changed.count(), 6);
+
+    // Saved with the style; a saved list the row cannot draw and an unknown cap are ignored.
+    s->setDashPattern(Qt::CustomDashLine);
+    s->setCustomDash({3.0, 1.0, 1.0, 1.0});
+    s->setCapStyle(Qt::SquareCap);
+    FeatureSublayer other(OpenSWMMVis::CatConduits, QStringLiteral("results.conduits"),
+                          QStringLiteral("Conduits"));
+    other.lineStyle()->fromJson(s->toJson());
+    QCOMPARE(other.lineStyle()->dashPattern(), Qt::CustomDashLine);
+    QCOMPARE(other.lineStyle()->customDash(), (QList<qreal>{3.0, 1.0, 1.0, 1.0}));
+    QCOMPARE(other.lineStyle()->capStyle(), Qt::SquareCap);
+    FeatureSublayer bad(OpenSWMMVis::CatConduits, QStringLiteral("results.conduits"),
+                        QStringLiteral("Conduits"));
+    bad.lineStyle()->fromJson({{QStringLiteral("customDash"), QJsonArray{4.0, 2.0, 1.0}},
+                               {QStringLiteral("capStyle"), 0x30}});
+    QVERIFY(bad.lineStyle()->customDash().isEmpty());
+    QCOMPARE(bad.lineStyle()->capStyle(), Qt::RoundCap);
+
+    // The row's 2D pen: the list under a custom stroke, solid without one; the cap; link joins.
+    QPen pen;
+    OpenSWMM::Render::applyLinkStroke(pen, Qt::CustomDashLine, Qt::SquareCap, {3.0, 1.0, 1.0, 1.0});
+    QCOMPARE(pen.style(), Qt::CustomDashLine);
+    QCOMPARE(pen.dashPattern(), (QList<qreal>{3.0, 1.0, 1.0, 1.0}));
+    QCOMPARE(pen.capStyle(), Qt::SquareCap);
+    QCOMPARE(pen.joinStyle(), Qt::SvgMiterJoin);
+    QPen bare;
+    OpenSWMM::Render::applyLinkStroke(bare, Qt::CustomDashLine, Qt::FlatCap, {});
+    QCOMPARE(bare.style(), Qt::SolidLine);
+    QCOMPARE(bare.capStyle(), Qt::FlatCap);
+    QPen dotted;
+    OpenSWMM::Render::applyLinkStroke(dotted, Qt::DotLine, Qt::RoundCap, {3.0, 1.0});
+    QCOMPARE(dotted.style(), Qt::DotLine);
+
+    // The field's text: spaces or commas between; anything but 1 to 4 positive pairs is none.
+    QCOMPARE(OpenSWMM::Render::parseDashPattern(QStringLiteral(" 3 1, 1  1 "))
+                 .value_or(QVector<qreal>()),
+             (QVector<qreal>{3.0, 1.0, 1.0, 1.0}));
+    for (const char *text : {"", "4", "4 2 1", "4 x", "0 1", "4 2 1 2 1 2 1 2 1 2", "nan 1"})
+        QVERIFY2(!OpenSWMM::Render::parseDashPattern(QLatin1String(text)), text);
+    QCOMPARE(OpenSWMM::Render::formatDashPattern({4.0, 2.0, 0.5, 2.0}),
+             QStringLiteral("4 2 0.5 2"));
 }
 
 QTEST_MAIN(TestFeatureSublayer)

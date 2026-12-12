@@ -15,7 +15,7 @@
 #include "feature/featureroles.h"
 #include "layers/gisrasterlayer.h"
 #include "layers/swmm2dmeshlayer.h"
-#include "map/mapcanvas.h"
+#include "map/imapsurface.h"
 #include "map/spatialreferencesystem.h"
 #include "ui/dialogs/featurefieldeditor.h"
 #include "ui/uiscrollhelpers.h"
@@ -158,7 +158,7 @@ QVariant defaultFrom(const QWidget *w, const FieldDef &f)
 
 } // namespace
 
-NewFeatureLayerDialog::NewFeatureLayerDialog(MapCanvas *canvas, QWidget *parent)
+NewFeatureLayerDialog::NewFeatureLayerDialog(IMapSurface *canvas, QWidget *parent)
     : QDialog(parent), m_canvas(canvas)
 {
     setWindowTitle(tr("New Feature Layer"));

@@ -24,6 +24,8 @@
 #ifndef OPENSWMMVIS_UI_PANELS_LAYERSTYLINGDOCK_H
 #define OPENSWMMVIS_UI_PANELS_LAYERSTYLINGDOCK_H
 
+#include "scene/terraindisplaymodel.h" // QPointer<TerrainDisplayModel> needs the complete type
+
 #include <QDockWidget>
 #include <QPointer>
 
@@ -34,6 +36,7 @@ class QStackedWidget;
 namespace openswmmvis::ui
 {
 
+class ImagerySymbologyPanel;
 class RuleSymbologyTab;
 
 class LayerStylingDock : public QDockWidget
@@ -61,6 +64,10 @@ public slots:
      *   retarget/rebuild. Does not own layer or provide undo/apply plumbing.
      */
     void setLayer(OpenSWMMVisLayer *layer);
+
+    /*! \brief I2: the document's 3D display, for an imagery layer's "Drape on" drop-down (the
+     *         same group as its Symbology tab). Set beside the toolbars' display model. */
+    void setTerrainDisplay(scene::TerrainDisplayModel *model);
 
 private:
     /**
@@ -92,7 +99,9 @@ private:
     QLabel *m_header = nullptr;
     QStackedWidget *m_stack = nullptr;
     QWidget *m_placeholder = nullptr;
-    RuleSymbologyTab *m_tab = nullptr; // recreated per layer
+    RuleSymbologyTab *m_tab = nullptr;          // recreated per layer
+    ImagerySymbologyPanel *m_imagery = nullptr; // I2: for XYZ, WMTS and WMS layers
+    QPointer<scene::TerrainDisplayModel> m_terrainDisplay;
 };
 
 } // namespace openswmmvis::ui

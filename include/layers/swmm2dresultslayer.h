@@ -25,6 +25,7 @@
 #define OPENSWMMVIS_LAYERS_SWMM2DRESULTSLAYER_H
 
 #include "io/mesh2dscalarframe.h"
+#include "layers/fastsurfacevalues.h"
 #include "render/resultscalargeometry.h"
 #include "io/mesh2dlivevariables.h"
 #include "io/mesh2dh5reader.h" // openswmmvis::io::CoordinateReference
@@ -40,6 +41,7 @@
 #include <QFuture>
 #include <QLineF>
 #include <QPointF>
+#include <QVariantMap>
 #include <QPointer>
 #include <QPolygonF>
 #include <QRectF>
@@ -67,6 +69,7 @@ namespace OpenSWMM::Render
 {
 class ResultScalarSublayer;
 class ResultVectorSublayer;
+class WaterSurfaceSublayer;
 class IFeatureRenderer;
 class RuleList; // Slice B.5b — see ruleList() override below.
 struct RuleStyleBinding;
@@ -1827,6 +1830,18 @@ public:
                    ? &fast_scene_corners_
                    : nullptr;
     }
+    /*! \brief Scalability S3 (2026-12-12): what the fast surface's worker computes for a frame,
+     *         published with it so the 3D view uploads values, not corners (fastsurfacevalues.h). */
+    using FastSurfaceValues = ::FastSurfaceValues;
+    /*! \brief S3: the displayed frame's values; null unless it is a fast surface of the current
+     *         geometry (as fastSceneCorners()). Shared with the frame cache: never changed. */
+    [[nodiscard]] std::shared_ptr<const FastSurfaceValues> fastSurfaceValues() const noexcept
+    {
+        return fastSceneCorners() ? fast_values_ : nullptr;
+    }
+    /*! \brief S3, for tests: the cell count above which new full-domain frames take the fast
+     *         surface (kFastSurfaceCells by default), so a small fixture reaches the regime. */
+    void setFastSurfaceCellsForTests(size_t cells);
     /*! Whether m_sceneTris' depth and dv0..2 lag the displayed frame. A fast publish leaves
      *  them out of the triangle records (writing every record cost about 6 ms per 6M-cell
      *  frame): its corner depths are in fastSceneCorners() and its cell depths in
@@ -2086,6 +2101,15 @@ public:
      *   visibility/depth.
      */
     [[nodiscard]] int pickCellAt(const QPointF &scenePt) const;
+
+    /*! The cell's identity and values at the current time, for the Identify tool (3D globe viewer
+     *  P5.4): "Type" "Cell", "Name" and "Cell" (the index), "Bed elevation (m)" (corner mean),
+     *  "Depth (m)" and "Water level (m)" read from the source at the current time index (the
+     *  displayed frame's cell depth when the source cannot be read), "Time index".
+     * @param[in] cell Original cell index.
+     * @return The map; empty for a cell out of range.
+     */
+    [[nodiscard]] QVariantMap identifyCell(int cell) const;
 
     // Stored cell-mean depth (SI meters), for consumers that need V/A.
     /**
@@ -2452,6 +2476,10 @@ public:
     /*! Point-location index over m_sceneTris bboxes (parallel indices). Built in
      *  rebuildSceneGeometry_; accelerates pickCellAt from O(n) to O(cell). */
     MeshSpatialGrid m_triGrid;
+    /// Owner 2026-12-11 (the 3D view locking up over the mesh bed): the point-location grid for
+    /// pickCellAt, its cells two median diagonals wide (a few dozen candidates a query), beside
+    /// m_triGrid's coarse cells that the culling and the flow particles' residency are built on.
+    MeshSpatialGrid m_pickGrid;
 
     /*! Deduplicated mesh edges in scene space (Issue 3). Each undirected edge is
      *  stored exactly once — mirrors SWMM2DMeshLayer's pushEdge — so the
@@ -2520,6 +2548,12 @@ public:
      *   invalidated by rebuild/source replacement/destruction; copy for workers.
      */
     [[nodiscard]] int cellCount() const noexcept { return static_cast<int>(cells_.size()); }
+
+    /*! Bed elevation of every source vertex, SI meters, parallel to m_sceneVerts (3D globe viewer
+     *  P5.1: the mesh snapshot stands the cells on the bed). Empty before a geometry rebuild.
+     * @return Borrowed vertex elevations; invalidated by rebuild/source replacement/destruction.
+     */
+    [[nodiscard]] const std::vector<double> &vertexBedElevations() const noexcept { return vz_; }
 
     /*! QSG-2D-1M — bumped every rebuildSceneGeometry_. Lets the QSG
      *  renderer classify an ambiguous repaint into "geometry changed"
@@ -2816,6 +2850,7 @@ private:
         double sceneCornerPeak = 0;                                // largest finite corner depth
         float depthPeak = std::numeric_limits<float>::quiet_NaN(); // max_element of depths
         double readMs = 0, fitMs = 0;                              // worker cost of this fit
+        std::shared_ptr<const FastSurfaceValues> values;           // S3: a fast fit's values
     };
     /**
      * @return True when new full-domain frames use the fast display surface: meshes above
@@ -2823,6 +2858,7 @@ private:
      */
     [[nodiscard]] bool fastSurface_() const;
     static constexpr size_t kFastSurfaceCells = 250000;
+    size_t fast_surface_cells_ = kFastSurfaceCells; // S3: setFastSurfaceCellsForTests
     /**
      * @brief Fast display surface for zoomed-out views of large meshes: each wet cell's stage
      *   averaged onto its vertices (VertexDepthReconstruct::reconstructVertexSignedDepths, the
@@ -3016,6 +3052,7 @@ private:
     std::shared_ptr<const SurfaceJob> envelope_newest_; // newest frame; never frozen
     SurfaceKey published_key_, requested_key_;
     std::vector<std::array<float, 3>> fast_scene_corners_; // see fastSceneCorners()
+    std::shared_ptr<const FastSurfaceValues> fast_values_; // S3: see fastSurfaceValues()
     bool scene_tri_depths_deferred_ = false;               // see sceneTriangleDepthsDeferred()
     quint64 policy_revision_ = 0, request_seq_ = 0, published_seq_ = 0, surface_epoch_ = 0;
     int requested_time_idx_ = -1, surface_fit_count_ = 0, live_min_fit_interval_ms_ = 1000;
@@ -3162,6 +3199,7 @@ private:
     OpenSWMM::Render::ContourBandSublayer *m_contourBandSublayer = nullptr;
     OpenSWMM::Render::CellDepthFillSublayer *m_cellDepthFillSublayer = nullptr;
     OpenSWMM::Render::SmoothDepthFillSublayer *m_smoothDepthFillSublayer = nullptr;
+    OpenSWMM::Render::WaterSurfaceSublayer *m_waterSurfaceSublayer = nullptr; ///< 3D P5.7
     OpenSWMM::Render::IsolineSublayer *m_isolineSublayer = nullptr;
     OpenSWMM::Render::VelocityVectorSublayer *m_velocityVectorSublayer = nullptr;
     bool m_flowOnlyRepaint = false;
@@ -3407,6 +3445,15 @@ public:
     OpenSWMM::Render::FlowStreakSublayer *flowStreakSublayer() const
     {
         return m_flowStreakSublayer;
+    }
+    /**
+     * @return Borrowed QObject child created with layer (3D globe viewer P5.7): the water surface
+     *   the 3D view draws over the wet cells; the 2D renderers draw nothing for it. Its edits
+     *   emit repaintRequested. Do not delete or outlive layer.
+     */
+    [[nodiscard]] OpenSWMM::Render::WaterSurfaceSublayer *waterSurfaceSublayer() const
+    {
+        return m_waterSurfaceSublayer;
     }
     // ----- Flow streaks of every vector row -----------------------------------------------
     // The surface velocity row animates on the native engine (flowStreakSublayer(), RT0 edge

@@ -86,7 +86,7 @@ public:
     SetAdapterPropertiesCommand(SWMMModelLayer *layer,
                                 quint8 kind, // SWMMModelLayer::kKindNode/Link/Gage
                                 QString name, QVariantMap newValues, QVariantMap oldValues,
-                                MapCanvas *canvas, QUndoCommand *parent = nullptr);
+                                IMapSurface *canvas, QUndoCommand *parent = nullptr);
 
     /**
      * @brief Write supplied oldValues through a newly resolved adapter; empty map/missing object
@@ -174,12 +174,13 @@ public:
     /**
      * @param[in] layer Borrowed model the children edit; guarded, so a deleted layer skips the
      *   announcement.
-     * @param[in] canvas Optional borrowed canvas invalidated after each replay; guarded.
+     * @param[in] canvas Optional borrowed map surface invalidated after each replay; guarded
+     *   through its surfaceWidget().
      * @param[in] text Undo label copied unchanged.
      * @param[in] parent Optional owner (a stack macro); otherwise the stack owns it after push.
      * @note Constructor applies nothing; children attach through their parent argument.
      */
-    ImportBatchCommand(SWMMModelLayer *layer, MapCanvas *canvas, const QString &text,
+    ImportBatchCommand(SWMMModelLayer *layer, IMapSurface *canvas, const QString &text,
                        QUndoCommand *parent = nullptr);
 
     /**
@@ -200,7 +201,8 @@ private:
     void announce();
 
     QPointer<SWMMModelLayer> m_model;
-    QPointer<MapCanvas> m_mapCanvas;
+    IMapSurface *m_canvas = nullptr;
+    QPointer<QWidget> m_canvasWidget; /*!< m_canvas's surfaceWidget(); null once it is deleted. */
     bool m_firstRedo = true;
 };
 
@@ -225,7 +227,7 @@ public:
      *   construction or validate finite points.
      */
     SetLinkVerticesCommand(SWMMModelLayer *layer, QString linkName, QVector<QPointF> oldInterior,
-                           QVector<QPointF> newInterior, MapCanvas *canvas,
+                           QVector<QPointF> newInterior, IMapSurface *canvas,
                            QUndoCommand *parent = nullptr);
 
     /**

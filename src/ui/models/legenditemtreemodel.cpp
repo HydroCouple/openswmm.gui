@@ -10,7 +10,8 @@
 #include "ui/models/legenditemtreemodel.h"
 
 #include "layers/openswmmvislayer.h"
-#include "map/mapcanvas.h"
+#include "map/imapsurface.h"
+#include "map/mapsurfacenotifier.h"
 #include "render/legenditemtree.h"
 #include "render/legendoverlaystyle.h"
 
@@ -169,7 +170,7 @@ bool sameContent(const auto &a, const auto &b)
 
 } // namespace
 
-LegendItemTreeModel::LegendItemTreeModel(MapCanvas *canvas, LegendOverlayStyle *style,
+LegendItemTreeModel::LegendItemTreeModel(IMapSurface *canvas, LegendOverlayStyle *style,
                                          QObject *parent)
     : QAbstractItemModel(parent), m_canvas(canvas), m_style(style), m_root(std::make_unique<Node>())
 {
@@ -184,9 +185,11 @@ LegendItemTreeModel::LegendItemTreeModel(MapCanvas *canvas, LegendOverlayStyle *
                 &LegendItemTreeModel::scheduleRebuild);
     }
     if (m_canvas) {
-        connect(m_canvas, &MapCanvas::layerAdded, this, &LegendItemTreeModel::scheduleRebuild);
-        connect(m_canvas, &MapCanvas::layerRemoved, this, &LegendItemTreeModel::scheduleRebuild);
-        connect(m_canvas, &MapCanvas::layerOrderChanged, this,
+        connect(m_canvas->notifier(), &MapSurfaceNotifier::layerAdded, this,
+                &LegendItemTreeModel::scheduleRebuild);
+        connect(m_canvas->notifier(), &MapSurfaceNotifier::layerRemoved, this,
+                &LegendItemTreeModel::scheduleRebuild);
+        connect(m_canvas->notifier(), &MapSurfaceNotifier::layerOrderChanged, this,
                 &LegendItemTreeModel::scheduleRebuild);
     }
     rebuild();
