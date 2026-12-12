@@ -107,6 +107,10 @@ and `6.0.0-alpha.4` covers everything from that bump onward. No
 
 ### Fixed
 
+- **An imagery layer above the 2D mesh in the Layers panel paints over the mesh in 3D.** A basemap,
+  WMTS/WMS, raster (a DEM's symbology included) or drawn GIS layer placed above the mesh used to be
+  drawn under the mesh's cells whatever the tree said; it now covers them at its layer opacity, and
+  one below the mesh shows under them, as on the map.
 - **Model symbol edits show in the 3D view at once.** Changing a model kind's symbol (its fill
   and outline colors, size, shape or flow arrows) redraws the 3D view's network and labels
   immediately; the 3D view used to keep the old symbols until the next geometry or renderer
@@ -173,6 +177,13 @@ and `6.0.0-alpha.4` covers everything from that bump onward. No
 
 ### Changed
 
+- **The 3D ground's opacity sets how much it hides what lies under it.** The terrain, mesh bed or
+  flat plane draws solid against the sky; the Ground opacity slider (View > 3D Display, and the
+  Terrain tab's Terrain Display group, one value) sets how strongly the network below the ground
+  shows through: at 100 % it is hidden, at 0 % it draws whole over the ground. The default is 40 %,
+  which keeps the former look. A project saved with the former opacity of 100 % opens with the
+  network hidden under the ground until the slider is lowered. The 2D mesh and 2D results layers'
+  opacity in the Layers panel now scales their colors in the 3D view as it does on the map.
 - **Flow balance and travel time runs report in the status bar.** A run no longer raises a
   window-modal progress box: it shows as a "Flow balance / travel time" entry in the status bar's
   progress area with a Cancel analysis button beside it, and the message log records the run. A
