@@ -25,6 +25,8 @@
 #include <numeric>
 #include <unordered_map>
 
+#include <QtConcurrent/QtConcurrentMap>
+
 namespace openswmmvis::scene
 {
 
@@ -142,7 +144,6 @@ void buildFarGrids(MeshLocatorSnapshot &out, const std::vector<std::array<int, 3
     constexpr double kUnder = 0.002;
     const std::size_t base = out.leafTables.size();
     out.leafTables.resize(base + std::size_t(N) * N * out.leaves.size(), 0u);
-    std::array<double, std::size_t(N) * N> node{};
     // The leaves whose boxes meet each leaf's, itself included (the leaf grid names them),
     // increasing: a grid's bound takes their triangles in its box, a leaf's depth tolerance
     // their grids', and the pass's backstops their far ones.
@@ -176,15 +177,19 @@ void buildFarGrids(MeshLocatorSnapshot &out, const std::vector<std::array<int, 3
         leaf.meetingCount = quint32(meeting.size());
         out.meetingLeaves.insert(out.meetingLeaves.end(), meeting.cbegin(), meeting.cend());
     }
-    for (std::size_t l = 0; l < out.leaves.size(); ++l) {
+    // S5c (2026-12-12): a leaf's grid is its own (its nodes, its bound, its slot in the tables);
+    // it reads the others' records and boxes only, which no grid changes. The leaves are built
+    // across the pool, each exactly as alone: the tables are the serial build's, byte for byte.
+    const auto farGrid = [&](std::size_t l) {
         MeshLocatorLeaf &leaf = out.leaves[l];
         leaf.firstGrid = quint32(base + std::size_t(N) * N * l);
         leaf.gridTolerance = -1.0;
         // On the mesh's rim the true skirt stands: no grid's wall or depth tolerance takes its
         // place there (nor, by the pass's rule, a far neighbor's).
         if (rim[l])
-            continue;
+            return;
         // The nodes: the bed under each by the locator's own search.
+        std::array<double, std::size_t(N) * N> node{};
         bool onMesh = true;
         for (int j = 0; j < N && onMesh; ++j)
             for (int i = 0; i < N && onMesh; ++i) {
@@ -204,7 +209,7 @@ void buildFarGrids(MeshLocatorSnapshot &out, const std::vector<std::array<int, 3
                                                l2 * height[std::size_t(tri[2])] - leaf.midHeight;
             }
         if (!onMesh)
-            continue;
+            return;
         const double x0 = leaf.centerX - leaf.halfX;
         const double y0 = leaf.centerY - leaf.halfY;
         const double sx = 2.0 * leaf.halfX / Q;
@@ -307,7 +312,15 @@ void buildFarGrids(MeshLocatorSnapshot &out, const std::vector<std::array<int, 3
             std::memcpy(&out.leafTables[leaf.firstGrid + k], &value, sizeof value);
         }
         leaf.minHeight = std::min(leaf.minHeight, lowest);
-    }
+    };
+    constexpr std::size_t kLeavesPerTask = 16;
+    std::vector<std::pair<std::size_t, std::size_t>> ranges;
+    for (std::size_t first = 0; first < out.leaves.size(); first += kLeavesPerTask)
+        ranges.emplace_back(first, std::min(first + kLeavesPerTask, out.leaves.size()));
+    QtConcurrent::blockingMap(ranges, [&](const std::pair<std::size_t, std::size_t> &range) {
+        for (std::size_t l = range.first; l < range.second; ++l)
+            farGrid(l);
+    });
     // A leaf's depth tolerance: the largest grid tolerance among its meeting leaves; the box the
     // locator draws reaches that far under its lowest bed (slab - maxHeight, about midHeight),
     // so a depth on a neighbor's grid or wall over its cells lies in it.

@@ -58,6 +58,7 @@
 #include <QRandomGenerator>
 #include <QScopeGuard>
 #include <QTest>
+#include <QThreadPool>
 
 #include <rhi/qrhi.h>
 
@@ -195,6 +196,9 @@ private slots:
     void aSharedCornerHasOnePlace_data();
     void aSharedCornerHasOnePlace();
     void aLeafsGridLiesUnderItsBed();
+    // Scalability S5c (2026-12-12): the far grids built across the pool
+    void theTablesDoNotDependOnTheThreads_data();
+    void theTablesDoNotDependOnTheThreads();
     void aLeafLeavingTheMeshIsNeverFar();
     void aLeafsDepthToleranceCoversItsNeighbors();
     void bandsCoverTheGroundUnderEachLeaf();
@@ -859,6 +863,137 @@ void TestSceneMeshLocator::aLeafsGridLiesUnderItsBed()
     QVERIFY2(widest > 0.05, "the grid follows the bed: the bumps do not test the bound");
     QVERIFY2(wider > 0, "no grid lies further under a neighbor's cell than under its own: the "
                         "whole box tests nothing the own cells do not");
+}
+
+void TestSceneMeshLocator::theTablesDoNotDependOnTheThreads_data()
+{
+    QTest::addColumn<int>("epsg");
+    QTest::addColumn<QPointF>("center"); // scene coordinates (y down)
+    QTest::addColumn<int>("side");
+    QTest::addColumn<double>("step");
+    QTest::addColumn<double>("amplitude");
+    QTest::addColumn<double>("wave");
+    // The far-grid fixture (bumps every 37 m under 2 m quads), and the seams' (3 km of 30 m
+    // quads in Web Mercator at 55 N).
+    QTest::newRow("UTM 32 N far grids")
+        << 32632 << QPointF(500000.0, -6100000.0) << 320 << 2.0 << 3.0 << 37.0;
+    QTest::newRow("Web Mercator seams")
+        << 3857 << QPointF(1000000.0, -7404000.0) << 100 << 30.0 << 5.0 << 400.0;
+}
+
+void TestSceneMeshLocator::theTablesDoNotDependOnTheThreads()
+{
+    // S5c (2026-12-12): the far grids, most of a 10M-cell build, are built across the pool,
+    // each leaf's as if alone. The tables built with one pool thread and with all of them are
+    // the same, bit for bit; their hash is printed, so a build before the change can be
+    // compared with one after.
+    QFETCH(int, epsg);
+    QFETCH(QPointF, center);
+    QFETCH(int, side);
+    QFETCH(double, step);
+    QFETCH(double, amplitude);
+    QFETCH(double, wave);
+    SpatialReferenceSystem srs(QStringLiteral("EPSG"), epsg);
+    GeoFrame frame(&srs);
+    QVERIFY(frame.isGlobe());
+    const MeshTopology topology =
+        bumpyQuads(center, side, step, amplitude, wave, [](int, int) { return true; });
+    HeightField relief;
+    relief.setRelief(2.0, 5.0);
+    QThreadPool *pool = QThreadPool::globalInstance();
+    const int threads = pool->maxThreadCount();
+    QVERIFY2(threads > 2, "too few threads to tell");
+    const auto restore = qScopeGuard([&] { pool->setMaxThreadCount(threads); });
+    pool->setMaxThreadCount(1);
+    const std::shared_ptr<const MeshLocatorSnapshot> one =
+        buildMeshLocator(topology, frame, &relief);
+    pool->setMaxThreadCount(threads);
+    const std::shared_ptr<const MeshLocatorSnapshot> all =
+        buildMeshLocator(topology, frame, &relief);
+    QVERIFY(one && all);
+    QVERIFY2(all->leaves.size() >= 100,
+             qPrintable(QStringLiteral("%1 leaves: too few to spread").arg(all->leaves.size())));
+    int grids = 0;
+    for (const MeshLocatorLeaf &leaf : all->leaves)
+        grids += leaf.gridTolerance >= 0.0 ? 1 : 0;
+    QVERIFY2(grids >= 50, qPrintable(QStringLiteral("%1 far grids: too few").arg(grids)));
+    // Every leaf has its own slot in the grids' section, the tables' last, by its index.
+    constexpr std::size_t kGridWords =
+        std::size_t(MeshLocatorSnapshot::kFarGrid) * MeshLocatorSnapshot::kFarGrid;
+    QVERIFY(all->leafTables.size() >= kGridWords * all->leaves.size());
+    const std::size_t gridBase = all->leafTables.size() - kGridWords * all->leaves.size();
+    for (std::size_t l = 0; l < all->leaves.size(); ++l)
+        QVERIFY2(all->leaves[l].firstGrid == gridBase + kGridWords * l,
+                 qPrintable(QStringLiteral("leaf %1's grid is at %2, not its own slot %3")
+                                .arg(l)
+                                .arg(all->leaves[l].firstGrid)
+                                .arg(gridBase + kGridWords * l)));
+    // FNV-1a over the bytes: the same in every process (qHashBits is seeded per process).
+    const auto fnv = [](const void *data, std::size_t size, quint64 hash) {
+        const auto *bytes = static_cast<const unsigned char *>(data);
+        for (std::size_t i = 0; i < size; ++i)
+            hash = (hash ^ bytes[i]) * 1099511628211ull;
+        return hash;
+    };
+    const auto hashOf = [&](const auto &v, quint64 hash) {
+        return fnv(v.data(), v.size() * sizeof(v[0]), hash);
+    };
+    quint64 hash = 14695981039346656037ull;
+    hash = hashOf(all->leafTables, hash);
+    hash = hashOf(all->triangleWords, hash);
+    hash = hashOf(all->bins, hash);
+    hash = hashOf(all->candidates, hash);
+    hash = hashOf(all->leafVertexXY, hash);
+    hash = hashOf(all->seamPoints, hash);
+    hash = hashOf(all->meetingLeaves, hash);
+    quint64 leafHash = 14695981039346656037ull; // the grids' leaf fields (all compared below)
+    for (const MeshLocatorLeaf &leaf : all->leaves)
+        for (const double d : {leaf.minHeight, leaf.gridTolerance, leaf.depthTolerance})
+            leafHash = fnv(&d, sizeof d, leafHash);
+    qInfo("%zu leaves, %d far grids, %d threads: tables %llx, leaves %llx", all->leaves.size(),
+          grids, threads, (unsigned long long)hash, (unsigned long long)leafHash);
+    const auto same = [](const auto &a, const auto &b) {
+        return a.size() == b.size() &&
+               (a.empty() || std::memcmp(a.data(), b.data(), a.size() * sizeof(a[0])) == 0);
+    };
+    QVERIFY2(same(one->leafTables, all->leafTables), "the leaf tables differ");
+    QVERIFY2(same(one->triangleWords, all->triangleWords), "the records differ");
+    QVERIFY2(same(one->bins, all->bins) && same(one->candidates, all->candidates),
+             "the bins differ");
+    QVERIFY2(same(one->leafVertexXY, all->leafVertexXY), "the vertex entries differ");
+    QVERIFY2(same(one->seamPoints, all->seamPoints), "the seam points differ");
+    QVERIFY2(same(one->meetingLeaves, all->meetingLeaves), "the meeting leaves differ");
+    QVERIFY2(same(one->leafGridBins, all->leafGridBins) &&
+                 same(one->leafGridLeaves, all->leafGridLeaves),
+             "the leaf grid differs");
+    QCOMPARE(one->leaves.size(), all->leaves.size());
+    const auto bits = [](double a, double b) { return std::memcmp(&a, &b, sizeof a) == 0; };
+    for (std::size_t l = 0; l < all->leaves.size(); ++l) {
+        const MeshLocatorLeaf &a = one->leaves[l];
+        const MeshLocatorLeaf &b = all->leaves[l];
+        const bool doubles =
+            bits(a.centerX, b.centerX) && bits(a.centerY, b.centerY) && bits(a.halfX, b.halfX) &&
+            bits(a.halfY, b.halfY) && bits(a.midHeight, b.midHeight) &&
+            bits(a.minHeight, b.minHeight) && bits(a.maxHeight, b.maxHeight) &&
+            bits(a.slab, b.slab) && bits(a.lonMin, b.lonMin) && bits(a.lonMax, b.lonMax) &&
+            bits(a.latMin, b.latMin) && bits(a.latMax, b.latMax) && bits(a.anchor.x, b.anchor.x) &&
+            bits(a.anchor.y, b.anchor.y) && bits(a.anchor.z, b.anchor.z) &&
+            std::memcmp(a.toWorld.data(), b.toWorld.data(), sizeof a.toWorld) == 0 &&
+            std::memcmp(a.fromWorld.data(), b.fromWorld.data(), sizeof a.fromWorld) == 0 &&
+            bits(a.longestEdge, b.longestEdge) && bits(a.gridTolerance, b.gridTolerance) &&
+            bits(a.depthTolerance, b.depthTolerance) && bits(a.seamSlack, b.seamSlack);
+        const bool words = a.firstBin == b.firstBin && a.firstTriangle == b.firstTriangle &&
+                           a.triangleCount == b.triangleCount && a.firstVertex == b.firstVertex &&
+                           a.vertexCount == b.vertexCount && a.firstEdge == b.firstEdge &&
+                           a.edgeCount == b.edgeCount && a.firstVertexId == b.firstVertexId &&
+                           a.firstHeight == b.firstHeight && a.firstGrid == b.firstGrid &&
+                           a.firstMeeting == b.firstMeeting && a.meetingCount == b.meetingCount &&
+                           a.firstSeam == b.firstSeam && a.seamCount == b.seamCount;
+        QVERIFY2(
+            doubles && words,
+            qPrintable(
+                QStringLiteral("leaf %1 differs between one thread and %2").arg(l).arg(threads)));
+    }
 }
 
 void TestSceneMeshLocator::aLeafsDepthToleranceCoversItsNeighbors()
