@@ -111,13 +111,17 @@
 #include <QSGFlatColorMaterial>
 #include <QSGGeometryNode>
 #include <QSGOpacityNode>
+#include <QScopeGuard>
+#include <QSemaphore>
 #include <QSettings>
 #include <QTest>
 #include <QTextStream>
+#include <QThreadPool>
 #include <QTimer>
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cmath>
 #include <cstring>
 #include <limits>
@@ -179,17 +183,26 @@ struct Harness {
                globe->frame()->isGlobe();
     }
 
-    /*! \brief Adds the results file as the app does (SI project: no coordinate scaling). */
-    bool addResults() { return addResultsFile(fixture(QStringLiteral("mesh2d.2d.h5")), kCells); }
+    /*! \brief Adds the results file as the app does (SI project: no coordinate scaling); S4:
+     *         \p fastAsync in the fast regime off the GUI thread from its first frame, as the
+     *         app's layers run (setAsyncSurface) and a small fixture does for the tests. */
+    bool addResults(bool fastAsync = false)
+    {
+        return addResultsFile(fixture(QStringLiteral("mesh2d.2d.h5")), kCells, fastAsync);
+    }
 
     /*! \brief Adds the 2D results file \p path of \p cells cells as the app does. */
-    bool addResultsFile(const QString &path, int cells)
+    bool addResultsFile(const QString &path, int cells, bool fastAsync = false)
     {
         auto source = std::make_unique<HDF5Mesh2DSource>();
         if (!source->open(path))
             return false;
         results = new SWMM2DResultsLayer(QStringLiteral("2D Results"), nullptr);
         results->setFallbackCoordinateScale(1.0);
+        if (fastAsync) { // before the source: the first frame's key decides the regime
+            results->setFastSurfaceCellsForTests(100);
+            results->setAsyncSurface(true);
+        }
         results->setSource(std::move(source));
         if (window->modelLayer() && window->modelLayer()->srs())
             results->setSRS(new SpatialReferenceSystem(*window->modelLayer()->srs(), results),
@@ -1195,6 +1208,9 @@ private slots:
     // Scalability S2 (B3, 2026-12-11): the locator is built off the GUI thread
     void theLocatorBuildsOffTheGuiThread();
     void theBandsBuildOffTheGuiThread();
+    // Scalability S4 (2026-12-12): the mesh at its bed is drawn by the locator too
+    void theViewBuildsTheLocatorAtTheBed();
+    void terrainBandsLandingAtTheBedAreDropped();
     void zoomingOutOverATallMeshStaysResponsive();
     void raysToTheResultsBedStayAGridLookup();
     void raysToTheMeshLayersBedStayAGridLookup();
@@ -1231,10 +1247,14 @@ void TestGlobeMeshView::theMeshAppearsInTheScene()
     QVERIFY2(h.waitForMesh(), "the view built no mesh for the 2D results layer");
     const auto mesh = h.globe->mesh();
     QCOMPARE(mesh->cellCount, kCells);
-    QCOMPARE(mesh->vertexCount(), std::size_t(3 * kCells));
+    // S4 (2026-12-12): at its bed (the mesh-bed Ground's placement) the geometry is bare: no
+    // triangle is placed on the GUI thread, the locator draws the cells and their depth.
+    QVERIFY2(!mesh->onGround && mesh->ownDepth, "the mesh is not bare at its bed");
+    QCOMPARE(mesh->vertexCount(), std::size_t(0));
     QCOMPARE(mesh->geomRevision, h.results->geomRevision());
     QVERIFY2(!mesh->skirt.empty(), "no skirt");
-    QCOMPARE(mesh->boundaryLoops.size(), std::size_t(1));
+    QCOMPARE(mesh->boundaryLoopsCanvas.size(), std::size_t(1));
+    QTRY_VERIFY2(h.globe->meshLocator(), "no locator for the mesh at its bed");
     const auto colors = h.globe->meshColors();
     QCOMPARE(colors->cellCount, kCells);
     QCOMPARE(colors->time, h.results->currentTimeIndex());
@@ -2565,7 +2585,9 @@ void TestGlobeMeshView::aMeshLayerAloneIsDrawn()
     QVERIFY2(h.waitForMesh(), "the view built no mesh for the 2D mesh layer");
     const auto alone = h.globe->mesh();
     QCOMPARE(alone->cellCount, kCells);
-    QCOMPARE(alone->vertexCount(), std::size_t(3 * kCells));
+    // S4: bare at its bed, drawn by the locator.
+    QVERIFY2(!alone->onGround && alone->ownDepth, "the mesh layer is not bare at its bed");
+    QCOMPARE(alone->vertexCount(), std::size_t(0));
     QCOMPARE(alone->geomRevision, h.meshLayer->geomRevision());
     QVERIFY2(!alone->skirt.empty(), "no skirt");
     const auto aloneColors = h.globe->meshColors();
@@ -3994,19 +4016,31 @@ void TestGlobeMeshView::theLocatorBuildsOffTheGuiThread()
     QVERIFY(!h.globe->meshLocatorPending());
     QTest::qWait(600); // the first tiles' bands
 
-    // At the bed and back on the ground: a new build, pending right after the geometry.
+    // At the bed and back on the ground (S4: the same locator, its tables never read the
+    // placement; at the bed the bands are the bed's own): no build.
+    const auto onTheGround = h.globe->meshLocator();
+    const quint64 builds = h.globe->meshLocatorBuilds();
     display->setMeshPlacement(MeshPlacement::AtBed);
     QTRY_VERIFY(h.globe->mesh() && !h.globe->mesh()->onGround);
-    QTRY_VERIFY2(!h.globe->meshLocator(), "a locator at the bed");
-    QVERIFY(!h.globe->meshLocatorPending());
-    const quint64 builds = h.globe->meshLocatorBuilds();
+    QTest::qWait(100);
+    QVERIFY2(h.globe->meshLocator() == onTheGround && !h.globe->meshLocatorPending(),
+             "the placement rebuilt the locator");
     display->setMeshPlacement(MeshPlacement::Draped);
-    // One event-loop pass at a time: the geometry builds and the job starts in one, its result
-    // can only land in a later one.
+    QTRY_VERIFY(h.globe->mesh() && h.globe->mesh()->onGround);
+    QTest::qWait(100);
+    QVERIFY2(h.globe->meshLocator() == onTheGround && h.globe->meshLocatorBuilds() == builds,
+             "the placement rebuilt the locator");
+    // A new relief: a new build, pending right after the geometry.
+    display->setExaggeration(display->exaggeration() + 1.0);
+    // One event-loop pass at a time (the change reaches the geometry by a timer): the geometry
+    // builds and the job starts in one, its result can only land in a later one.
     bool pending = false;
-    for (int i = 0; i < 200 && !pending && !h.globe->meshLocator(); ++i) {
+    QDeadlineTimer deadline(10000);
+    while (!deadline.hasExpired() && !pending &&
+           (!h.globe->meshLocator() || h.globe->meshLocator() == onTheGround)) {
         QCoreApplication::processEvents();
         pending = h.globe->meshLocatorPending();
+        QTest::qSleep(1);
     }
     QVERIFY2(pending, "the locator was never pending: built with the geometry on the GUI thread");
     QVERIFY2(!h.globe->meshLocator(), "a locator before the worker was done");
@@ -4043,6 +4077,9 @@ void TestGlobeMeshView::theBandsBuildOffTheGuiThread()
     QVERIFY(h.open());
     QVERIFY(h.addResults());
     QVERIFY(h.waitForMesh());
+    // S4: the mesh at its bed has its own locator; the terrain's must replace it.
+    QTRY_VERIFY2(h.globe->meshLocator(), "no locator at the bed");
+    const auto atBed = h.globe->meshLocator();
     const GeoFrame &frame = *h.globe->frame();
     const QString dem = writeFlatDem(*h.globe, h.centerOf(kCells / 2),
                                      QStringLiteral("bands-worker-flat-50m.tif"), kGround);
@@ -4064,7 +4101,7 @@ void TestGlobeMeshView::theBandsBuildOffTheGuiThread()
                          jobSeen = true;
                          bandsAtJobStart = h.globe->meshBandsBuilds();
                      }
-                     return h.globe->meshLocator() != nullptr;
+                     return h.globe->meshLocator() != nullptr && h.globe->meshLocator() != atBed;
                  },
                  15000),
              "no locator on the terrain");
@@ -4140,7 +4177,8 @@ void TestGlobeMeshView::onGroundMeshHasALocator()
 {
     // Scalability S2 (2026-12-11): on the ground (the bed as the ground, or a terrain) the cells
     // are found per pixel by a locator built from the mesh's topology, with the ground's height
-    // band under each of its leaves; the scene item holds both. At the bed there is none.
+    // band under each of its leaves; the scene item holds both. S4 (2026-12-12): at the bed too
+    // (the bed's depth is drawn from its tables), with the bed's band.
     Harness h;
     QVERIFY(h.open());
     QVERIFY(h.addResults());
@@ -4168,12 +4206,17 @@ void TestGlobeMeshView::onGroundMeshHasALocator()
     const quint64 builds = h.globe->meshLocatorBuilds();
     QVERIFY(builds >= 1);
 
-    // At the bed: no locator (the cells are geometry there).
+    // At the bed: a locator for the bare geometry, its bands the bed's (no terrain).
     display->setMeshPlacement(MeshPlacement::AtBed);
-    QTRY_VERIFY(h.globe->mesh() && !h.globe->mesh()->onGround);
-    QTRY_VERIFY2(!h.globe->meshLocator(), "a locator at the bed");
+    QTRY_VERIFY(h.globe->mesh() && !h.globe->mesh()->onGround && h.globe->mesh()->ownDepth);
+    QTRY_VERIFY2(h.globe->meshLocator() &&
+                     h.globe->meshLocator()->geomRevision == h.globe->mesh()->geomRevision &&
+                     h.globe->meshLocatorBands() &&
+                     h.globe->meshLocatorBands()->terrainRevision == 0,
+                 "no locator with the bed's bands at the bed");
     QTest::qWait(100);
-    QVERIFY(!h.globe->sceneItem()->meshLocator() && !h.globe->sceneItem()->meshLocatorBands());
+    QVERIFY(h.globe->sceneItem()->meshLocator() == h.globe->meshLocator() &&
+            h.globe->sceneItem()->meshLocatorBands() == h.globe->meshLocatorBands());
 
     // A terrain (the document's first: the mesh goes on it): the locator again, its bands from
     // the terrain's tiles.
@@ -4368,7 +4411,9 @@ void TestGlobeMeshView::selectedVerticesAndEdgesReachThe3DView()
     QVERIFY(mesh && colors);
     QCOMPARE(mesh->cellEdges.size(), std::size_t(kCells));
     const int vertex = h.meshLayer->mesh().triangles[0].v0;
-    QVERIFY(vertex >= 0 && std::size_t(vertex) < mesh->vertexWorld.size());
+    // S4: bare at its bed the geometry places no vertex; the selection places the marker.
+    QVERIFY(vertex >= 0 && std::size_t(vertex) < mesh->vertexPlaced.size() &&
+            mesh->vertexPlaced[std::size_t(vertex)]);
     const quint32 edge = mesh->cellEdges[0][0];
     QVERIFY(edge != kNoMeshEdge);
     const int rowMarkers = h.globe->meshVertices() ? h.globe->meshVertices()->count : 0;
@@ -4589,6 +4634,122 @@ void TestGlobeMeshView::meshLabelsFollowTheRows()
     lines->isolineStyle()->setLabels(false);
     row->fillStyle()->setCellLabels(false);
     QTRY_VERIFY2(!h.globe->meshLabels(), "labels stay with the rows' labels off");
+}
+
+void TestGlobeMeshView::theViewBuildsTheLocatorAtTheBed()
+{
+    // S4 (2026-12-12): at its bed (here under the plane Ground) the view builds the locator off
+    // the GUI thread and a bare geometry that owns its depth (no chunks, the skirt alone), and a
+    // step in the fast regime takes the values on the GPU there as it does on the ground.
+    Harness h;
+    QVERIFY(h.open());
+    QVERIFY(h.addResults(true)); // the fast regime off the GUI thread, as the app's layers run
+    TerrainDisplayModel *display = h.window->terrainDisplay();
+    display->setHeightSource(HeightSource::ReferencePlane);
+    display->setMeshPlacement(MeshPlacement::AtBed);
+    QVERIFY2(h.waitForMesh(), "the view built no mesh");
+    QTRY_VERIFY2(h.globe->mesh() && !h.globe->mesh()->onGround, "the mesh is not at its bed");
+    QCOMPARE(h.globe->heightField().kind(), HeightField::SurfaceKind::Reference);
+    QVERIFY2(h.globe->mesh()->ownDepth, "the geometry at the bed does not own its depth");
+    QVERIFY2(h.globe->mesh()->chunks.empty(),
+             qPrintable(QStringLiteral("the geometry at the bed carries %1 chunks")
+                            .arg(h.globe->mesh()->chunks.size())));
+    QVERIFY2(!h.globe->mesh()->skirt.empty(), "no skirt at the bed over the plane");
+    QTRY_VERIFY2(h.globe->meshLocator() != nullptr, "no locator at the bed");
+    QVERIFY2(h.globe->meshLocatorBuiltOffGuiThread(), "the locator was built on the GUI thread");
+    QVERIFY(h.globe->meshLocatorBuilds() >= 1);
+    QTRY_VERIFY(h.globe->sceneItem()->meshLocator() == h.globe->meshLocator());
+    // A step: the values on the GPU, the cell colors left alone.
+    const std::shared_ptr<const MeshColorsSnapshot> colors = h.globe->meshColors();
+    QVERIFY(colors);
+    h.results->setCurrentTimeIndex(kWetTime);
+    const bool fastFrame = QTest::qWaitFor(
+        [&] {
+            return h.results->currentTimeIndex() == kWetTime && !h.results->surfaceBusy() &&
+                   h.results->fastSurfaceValues() &&
+                   h.results->fastSurfaceValues()->frame == kWetTime;
+        },
+        30000);
+    qInfo("the layer at the wet step: time %d, busy %d, fast published %d, values %s",
+          h.results->currentTimeIndex(), int(h.results->surfaceBusy()),
+          int(h.results->fastSurfacePublished()), h.results->fastSurfaceValues() ? "yes" : "none");
+    QVERIFY2(fastFrame, "the layer published no fast frame at the wet step");
+    QTRY_VERIFY2_WITH_TIMEOUT(h.globe->meshValues() && h.globe->meshValues()->time == kWetTime,
+                              "the step at the bed did not take the values", 30000);
+    QVERIFY2(h.globe->meshColors() == colors, "the step at the bed rebuilt the cell colors");
+}
+
+void TestGlobeMeshView::terrainBandsLandingAtTheBedAreDropped()
+{
+    // S4 (2026-12-12): the locator stays across a placement change (its tables never read the
+    // placement), so a terrain bands build still running when the mesh goes to its bed must not
+    // be adopted there: the bed's own bands, built in place, stay. Every thread of the global
+    // pool is held while the placement changes, so the build is still queued.
+    constexpr double kGround = 50.0;
+    Harness h;
+    QVERIFY(h.open());
+    QVERIFY(h.addResults());
+    QVERIFY(h.waitForMesh());
+    TerrainDisplayModel *display = h.window->terrainDisplay();
+    const QString dem = writeFlatDem(*h.globe, h.centerOf(kCells / 2),
+                                     QStringLiteral("bands-bed-flat-50m.tif"), kGround);
+    QVERIFY(!dem.isEmpty());
+    TerrainSource source;
+    source.path = dem;
+    source.name = QStringLiteral("flat");
+    display->setSource(source); // the document's first terrain: the mesh goes on it
+    QTRY_VERIFY2_WITH_TIMEOUT(bandsHold(*h.globe, kGround), "the bands never held the terrain",
+                              15000);
+    QTRY_VERIFY(!h.globe->meshBandsPending() && !h.globe->meshLocatorPending());
+    const auto locator = h.globe->meshLocator();
+
+    QThreadPool *pool = QThreadPool::globalInstance();
+    const int threads = pool->maxThreadCount();
+    QSemaphore gate;
+    std::atomic<int> held{0};
+    bool released = false;
+    const auto release = [&] {
+        if (!released)
+            gate.release(threads);
+        released = true;
+    };
+    const auto cleanup = qScopeGuard([&] {
+        release();
+        pool->waitForDone(10000);
+    });
+    for (int i = 0; i < threads; ++i)
+        pool->start([&] {
+            held.fetch_add(1);
+            gate.acquire();
+        });
+    QVERIFY2(QTest::qWaitFor([&] { return held.load() == threads; }, 10000),
+             "the pool's threads were not all held");
+    QVERIFY(QMetaObject::invokeMethod(h.globe, "invalidateMeshBands", Qt::DirectConnection));
+    QVERIFY2(h.globe->meshBandsPending(), "no bands build waiting");
+    display->setMeshPlacement(MeshPlacement::AtBed);
+    QTRY_VERIFY2(h.globe->mesh() && !h.globe->mesh()->onGround && h.globe->mesh()->ownDepth,
+                 "the mesh is not bare at its bed");
+    QCOMPARE(h.globe->meshLocator(), locator); // kept
+    QVERIFY2(h.globe->meshBandsPending(), "the terrain's build is no longer waiting");
+    release();
+    // One pass at a time: the bands the build's landing leaves, before a later burst of tiles
+    // (held by the pool too) builds the bed's again.
+    QVERIFY2(passesUntil([&] { return !h.globe->meshBandsPending(); }, 10000),
+             "the terrain's build never ended");
+    const auto bands = h.globe->meshLocatorBands();
+    QVERIFY2(bands && bands->minMax.size() == locator->leaves.size() * 2, "no bands at the bed");
+    for (std::size_t l = 0; l < locator->leaves.size(); ++l) {
+        const double lo = locator->leaves[l].midHeight + bands->minMax[2 * l];
+        const double hi = locator->leaves[l].midHeight + bands->minMax[2 * l + 1];
+        QVERIFY2(hi < kGround,
+                 qPrintable(QStringLiteral("leaf %1: the band %2..%3 m holds the terrain at %4 m:"
+                                           " the terrain's bands were taken at the bed")
+                                .arg(l)
+                                .arg(lo)
+                                .arg(hi)
+                                .arg(kGround)));
+    }
+    QVERIFY(h.globe->sceneItem()->meshLocatorBands() == bands);
 }
 
 #include "test_globe_mesh_view.moc"

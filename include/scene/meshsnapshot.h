@@ -167,11 +167,10 @@ struct MeshSnapshot {
     /*! \brief Owner 2026-12-10: the mesh lies on the ground (HeightField::meshOnGround in the
      *         globe frame): its vertices stand on the displayed terrain, and it has no skirt. */
     bool onGround = false;
-    /*! \brief S4 (2026-12-12): built without triangles (meshBuiltWithoutTriangles) where the
-     *         ground under the cells is the mesh's own bed (at its bed under any Ground, or
-     *         draped on the mesh-bed Ground): the pass draws the bed's depth from the locator's
-     *         tables (mesh_bed.vert) and the locator paints the cells on it. False on the ground
-     *         of a terrain or the plane, whose depth the tiles draw. */
+    /*! \brief S4 (2026-12-12): built without triangles (meshBuiltWithoutTriangles) at its bed
+     *         under any Ground (the mesh-bed Ground's default placement included): the pass draws
+     *         the bed's depth from the locator's tables (mesh_bed.vert) and the locator paints the
+     *         cells on it. False on the ground, whose depth the tiles draw. */
     bool ownDepth = false;
     /*!
      * \brief Owner 2026-12-10 (selected vertices and edges in 3D): every vertex of the topology
@@ -260,7 +259,23 @@ struct MeshSelectionSnapshot {
     /// look (a cyan diamond); drawn with the vertex rows' (mergeMeshVertices).
     std::vector<MeshMarkerChunk> vertexMarkers;
     int selectedVertices = 0;
-    quint64 revision = 0; ///< New for every build.
+    /*!
+     * \brief Owner 2026-12-12 (the boundary conditions and coupled cells in 3D, as 2D's pass 2b
+     *        and its coupled cells draw them): a shown 2D mesh layer's coupled cells in flags
+     *        (bit 1) and its ring in edgeFlags (bits 1-3, the code): 1-6 a boundary condition
+     *        type, drawn in its color and width at every zoom, wireframe or not; 7 a boundary
+     *        Wall edge, drawn in the Wall color where the wireframe draws (its width). The
+     *        palette by code (0 unused): straight RGBA8 at the BC row's opacity and the layer's
+     *        (alpha 0: not drawn), widths in logical pixels (the Wall's 0: the wireframe's).
+     */
+    std::array<quint32, 8> ringColors{};
+    std::array<float, 8> ringWidths{};
+    int ringEdges = 0;                  ///< Edges with a ring code.
+    quint32 coupledFill = 0;            ///< The coupled cells' fill, as ringColors.
+    quint32 coupledOutline = 0;         ///< Their outline (the cell's polygon), as ringColors.
+    float coupledOutlineWidthPx = 0.0f; ///< Logical pixels.
+    int coupledCells = 0;               ///< Cells with bit 1.
+    quint64 revision = 0;               ///< New for every build.
 };
 
 /*!
@@ -484,17 +499,19 @@ buildMeshSelection(const SWMM2DMeshLayer &layer, const MeshSnapshot *geometry = 
  * \enum MeshGroundGeometry
  * \brief Scalability S2 (2026-12-11): what a mesh on the ground carries. Prism: every vertex
  *        placed on the ground and the prism triangles (M5's decal; the fallback). Locator: no
- *        placement and no triangles (chunks, skirt, vertexWorld empty), the cells drawn per pixel
- *        by the locator (meshlocator.h), so a terrain tile under the mesh never rebuilds it. At
- *        the bed both build the geometry.
+ *        placement and no triangles (chunks, vertexWorld empty), the cells drawn per pixel by the
+ *        locator (meshlocator.h), so a terrain tile under the mesh never rebuilds it. S4
+ *        (2026-12-12): at the bed too (MeshSnapshot::ownDepth: the bed's depth comes from the
+ *        locator's tables; the skirt alone is built, from the boundary); Prism builds the
+ *        triangles there as before.
  */
 enum class MeshGroundGeometry : int { Prism = 0, Locator = 1 };
 
 /*!
- * \brief S2: whether buildMeshSnapshot with \p geometry builds the cells on the ground without
- *        triangles: a Locator geometry while the mesh lies on the ground of a terrain or of the
- *        plane. With the mesh bed the Ground the cells are the ground itself, so they are built
- *        whole there, as at the bed. GlobeView keys the placement on the same rule.
+ * \brief S2: whether buildMeshSnapshot with \p geometry builds the cells without triangles: a
+ *        Locator geometry in the globe frame, on the ground of a terrain or of the plane, or at
+ *        its bed (S4, under any Ground). Draped on the mesh-bed Ground the cells are the ground
+ *        itself, so they are built whole there. GlobeView keys the placement on the same rule.
  */
 [[nodiscard]] bool meshBuiltWithoutTriangles(const GeoFrame &frame, const HeightField *relief,
                                              MeshGroundGeometry geometry);

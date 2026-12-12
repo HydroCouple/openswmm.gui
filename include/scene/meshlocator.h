@@ -65,7 +65,7 @@ struct MeshLocatorLeaf {
     double halfX = 0.0;
     double halfY = 0.0;
     double midHeight = 0.0;
-    double minHeight = 0.0; ///< Relative to midHeight, the slab margin in.
+    double minHeight = 0.0; ///< Relative to midHeight, the slab margin in (S4c: and the far grid).
     double maxHeight = 0.0; ///< Relative to midHeight, the slab margin in.
     double slab = 0.0;      ///< The margin the band reaches past the ground, meters.
     double lonMin = 0.0;    ///< The box's geographic bounds, degrees (the bands).
@@ -85,6 +85,30 @@ struct MeshLocatorLeaf {
     /// S3 (2026-12-12): where its vertex entries' topology vertex ids start in leafTables (one
     /// per entry, from its firstVertex): the vertex depths' index on the GPU.
     quint32 firstVertexId = 0;
+    /// S4 (2026-12-12, the mesh at its bed): where its vertex entries' displayed bed heights
+    /// about midHeight start in leafTables (one float's bits per entry, from its firstVertex):
+    /// the bed's own depth is drawn from the tables (mesh_bed.vert), nothing per triangle.
+    quint32 firstHeight = 0;
+    /// S4c (2026-12-12, the far level of detail at the bed): its own triangles' longest edge (a
+    /// quad's diagonal included), scene units.
+    double longestEdge = 0.0;
+    /// S4c: how far under the true bed its far grid's surface may lie anywhere in its box,
+    /// displayed meters (the grid lies under the bed everywhere in its box, so it never hides a
+    /// neighbor's true triangles); -1 when the leaf has no far grid (a node off the mesh, or a
+    /// cell on the mesh's rim, where the true skirt stands). A leaf draws far only if every leaf
+    /// meeting its box has a grid (MeshPass).
+    double gridTolerance = -1.0;
+    /// S4c: where its far grid's kFarGrid x kFarGrid displayed heights about midHeight (float
+    /// bits, row by row from the box's low corner) start in leafTables.
+    quint32 firstGrid = 0;
+    /// S4c: how far under the true bed the depth over its cells may lie where far grids draw
+    /// (each with walls along its box, so a ray inside a box with a grid stays over that grid):
+    /// the largest gridTolerance of the leaves whose boxes meet this one's, its own included; 0
+    /// when none has a far grid. The far rule and the locator's bed test take it.
+    double depthTolerance = 0.0;
+    /// S4c: its meetingLeaves: the leaves whose boxes meet its own (itself included), increasing.
+    quint32 firstMeeting = 0;
+    quint32 meetingCount = 0;
 };
 
 /*!
@@ -101,6 +125,10 @@ struct MeshLocatorSnapshot {
     static constexpr int kWordsPerTriangle = 4;      ///< One RGBA32UI texel per record (Slice D).
     static constexpr quint32 kNoLocalEdge = 0xffffu; ///< A record's edge slot with no edge.
     static constexpr quint32 kMaxLeafEntries = 0xffffu; ///< Leaf-local ids are 16 bits.
+    static constexpr int kFarGrid = 9;                  ///< S4c: nodes along a far grid's edge.
+    /// S4c: a far grid's triangles: its quads' and its box walls' (two per edge segment).
+    static constexpr int kFarGridTriangles =
+        2 * (kFarGrid - 1) * (kFarGrid - 1) + 8 * (kFarGrid - 1);
 
     quint64 revision = 0;
     quint64 geomRevision = 0;
@@ -121,7 +149,10 @@ struct MeshLocatorSnapshot {
     std::vector<MeshLocatorLeaf> leaves;
     /// Slice D: [0, records()) the topology's triangle index of each record (the fields'
     /// textures keep the topology's order); then each leaf's edge table from its firstEdge;
-    /// S3: then each leaf's vertex entries' topology vertex ids from its firstVertexId.
+    /// S3: then each leaf's vertex entries' topology vertex ids from its firstVertexId; S4: then
+    /// each leaf's vertex entries' displayed heights about its midHeight (float bits) from its
+    /// firstHeight; S4c: then each leaf's far grid (kFarGrid x kFarGrid float bits) from its
+    /// firstGrid.
     std::vector<quint32> leafTables;
     std::vector<quint32> bins; ///< Two per bin: offset into candidates, count.
     /// Leaf-local record indices (the record is the leaf's firstTriangle plus it); padded to
@@ -136,6 +167,7 @@ struct MeshLocatorSnapshot {
     double leafGridStepY = 1.0;
     std::vector<quint32> leafGridBins;
     std::vector<quint32> leafGridLeaves;
+    std::vector<quint32> meetingLeaves; ///< S4c: each leaf's meeting leaves, from its firstMeeting.
 
     /*! \brief The bytes the GPU tables take (the textures' texels, unpadded). */
     [[nodiscard]] std::size_t gpuBytes() const;

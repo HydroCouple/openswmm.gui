@@ -68,6 +68,7 @@
 #include <cstring>
 #include <cmath>
 #include <functional>
+#include <limits>
 #include <map>
 #include <memory>
 #include <set>
@@ -79,6 +80,104 @@ using Mode = SceneCameraModel::Mode;
 
 using namespace mesh_harness;
 
+namespace
+{
+
+/*!
+ * \brief S4c: \p side x \p side quads of \p step scene units about \p center (scene coordinates,
+ *        y down), the cells \p keep admits, on a bed of sine bumps of \p amplitude m with
+ *        \p wavelength scene units east (one and a half times it north): a bed the far grid
+ *        cannot follow node for node.
+ */
+MeshTopology bumpyQuads(const QPointF &center, int side, double step, double amplitude,
+                        double wavelength, const std::function<bool(int, int)> &keep)
+{
+    MeshTopology topology;
+    const int n = side + 1;
+    for (int j = 0; j < n; ++j)
+        for (int i = 0; i < n; ++i) {
+            const double x = center.x() + (i - 0.5 * side) * step;
+            const double y = center.y() + (j - 0.5 * side) * step;
+            topology.scene.push_back(QPointF(x, y));
+            topology.bed.push_back(10.0 + amplitude * std::sin(2.0 * M_PI * x / wavelength) *
+                                              std::cos(2.0 * M_PI * y / (1.5 * wavelength)));
+        }
+    std::set<std::pair<int, int>> seen;
+    const auto edge = [&](int a, int b) {
+        if (seen.insert({std::min(a, b), std::max(a, b)}).second)
+            topology.edges.push_back({a, b});
+    };
+    for (int j = 0; j < side; ++j)
+        for (int i = 0; i < side; ++i) {
+            if (!keep(i, j))
+                continue;
+            const int v00 = j * n + i;
+            const int v10 = v00 + 1;
+            const int v01 = v00 + n;
+            const int v11 = v01 + 1;
+            topology.cellTriangle0.push_back(int(topology.triangles.size()));
+            topology.triangles.push_back({v00, v10, v11});
+            topology.triangles.push_back({v00, v11, v01});
+            topology.triangleCell.push_back(topology.cellCount);
+            topology.triangleCell.push_back(topology.cellCount);
+            topology.cells.push_back({v00, v10, v11, v01});
+            edge(v00, v10);
+            edge(v10, v11);
+            edge(v11, v01);
+            edge(v01, v00);
+            ++topology.cellCount;
+        }
+    topology.cellTriangle0.push_back(int(topology.triangles.size()));
+    topology.geomRevision = 1;
+    return topology;
+}
+
+/*!
+ * \brief S4c: a far grid's height at leaf-local (\p x, \p y) from its kFarGrid x kFarGrid nodes
+ *        in \p words (rows from the box's low corner), each grid quad split from its low corner
+ *        to its high one, as the far shader draws it.
+ */
+double farGridAt(const quint32 *words, const MeshLocatorLeaf &leaf, double x, double y)
+{
+    constexpr int N = MeshLocatorSnapshot::kFarGrid;
+    const auto node = [&](int i, int j) {
+        float value = 0.0f;
+        std::memcpy(&value, words + j * N + i, sizeof value);
+        return double(value);
+    };
+    const double gx = std::clamp((x + leaf.halfX) / (2.0 * leaf.halfX) * (N - 1), 0.0, N - 1.0);
+    const double gy = std::clamp((y + leaf.halfY) / (2.0 * leaf.halfY) * (N - 1), 0.0, N - 1.0);
+    const int i = std::min(int(gx), N - 2);
+    const int j = std::min(int(gy), N - 2);
+    const double fx = gx - i;
+    const double fy = gy - j;
+    const double h00 = node(i, j);
+    const double h11 = node(i + 1, j + 1);
+    if (fx >= fy)
+        return h00 + fx * (node(i + 1, j) - h00) + fy * (h11 - node(i + 1, j));
+    return h00 + fy * (node(i, j + 1) - h00) + fx * (h11 - node(i, j + 1));
+}
+
+/*! \brief The bed under scene point (\p x, \p y) by the locator's search, NaN off the mesh;
+ *         \p triangle the display triangle found. */
+double bedAt(const MeshLocatorSnapshot &locator, const MeshTopology &topology, double x, double y,
+             quint32 &triangle)
+{
+    if (locateMeshCell(locator, x, y, &triangle) < 0)
+        return std::numeric_limits<double>::quiet_NaN();
+    const std::array<int, 3> &t = topology.triangles[triangle];
+    const QPointF a = topology.scene[t[0]];
+    const QPointF b = topology.scene[t[1]];
+    const QPointF c = topology.scene[t[2]];
+    const double d = (b.x() - a.x()) * (c.y() - a.y()) - (b.y() - a.y()) * (c.x() - a.x());
+    const double l1 = ((x - a.x()) * (c.y() - a.y()) - (y - a.y()) * (c.x() - a.x())) / d;
+    const double l2 = ((b.x() - a.x()) * (y - a.y()) - (b.y() - a.y()) * (x - a.x())) / d;
+    return (1.0 - l1 - l2) * topology.bed[std::size_t(t[0])] +
+           l1 * topology.bed[std::size_t(t[1])] + l2 * topology.bed[std::size_t(t[2])];
+}
+
+} // namespace
+
 class TestSceneMeshLocator : public QObject
 {
     Q_OBJECT
@@ -89,8 +188,11 @@ private slots:
     void locatorFindsThePickedCell();
     void leafFramesHoldToACentimeter();
     void locatorTablesIgnoreTheTerrain();
-    void theTablesTakeUnder76BytesAQuadCell();
+    void theTablesTakeUnder81BytesAQuadCell();
     void aLeafsTablesAreItsOwn();
+    void aLeafsGridLiesUnderItsBed();
+    void aLeafLeavingTheMeshIsNeverFar();
+    void aLeafsDepthToleranceCoversItsNeighbors();
     void bandsCoverTheGroundUnderEachLeaf();
     void bandsUploadWithoutTheTables();
     void locatorMatchesTheDecal_data();
@@ -99,6 +201,7 @@ private slots:
     void locatorFieldsMatchTheDecal_data();
     void locatorFieldsMatchTheDecal();
     void locatorSelectedEdgesMatchTheDecal();
+    void locatorRingAndCoupledCellsMatchTheDecal();
     void locatorYieldsToThePrismOnRequest();
     void locatorDrawsAChunklessSnapshot();
     void locatorMeasurement();
@@ -345,11 +448,14 @@ void TestSceneMeshLocator::locatorTablesIgnoreTheTerrain()
                                 .arg(bandsB->minMax[i])));
 }
 
-void TestSceneMeshLocator::theTablesTakeUnder76BytesAQuadCell()
+void TestSceneMeshLocator::theTablesTakeUnder81BytesAQuadCell()
 {
     // Slice D (owner 2026-12-12, option (a)): the tables are each leaf's own, contiguous and
     // 16-bit where they index into the leaf, so 10M quads fit the 1.2 GB graphics budget
-    // beside the colors and strokes: at most 76 bytes a quad cell (760 MB at 10M).
+    // beside the colors and strokes: at most 76 bytes a quad cell (760 MB at 10M). S4
+    // (2026-12-12): plus the entries' bed heights (4 bytes an entry, about 4.7 a quad cell): at
+    // most 81 (810 MB; with the colors, strokes and values about 1.16 GB). S4c: plus each
+    // leaf's far grid (81 words a leaf of 512 quads: about 0.6 bytes a quad cell).
     SpatialReferenceSystem srs(QStringLiteral("EPSG"), 32632);
     GeoFrame frame(&srs);
     const MeshTopology topology = gridTopology(QPointF(500000.0, -6100000.0), 300, 2.0);
@@ -359,8 +465,8 @@ void TestSceneMeshLocator::theTablesTakeUnder76BytesAQuadCell()
     const double perCell = double(locator->gpuBytes()) / double(topology.cellCount);
     qInfo("%d quad cells in %zu leaves: %.2f MiB of tables, %.1f bytes a cell", topology.cellCount,
           locator->leaves.size(), double(locator->gpuBytes()) / (1024.0 * 1024.0), perCell);
-    QVERIFY2(perCell <= 76.0,
-             qPrintable(QStringLiteral("%1 bytes a quad cell, over 76").arg(perCell, 0, 'f', 1)));
+    QVERIFY2(perCell <= 81.0,
+             qPrintable(QStringLiteral("%1 bytes a quad cell, over 81").arg(perCell, 0, 'f', 1)));
 }
 
 void TestSceneMeshLocator::aLeafsTablesAreItsOwn()
@@ -476,7 +582,15 @@ void TestSceneMeshLocator::aLeafsTablesAreItsOwn()
                                                     .arg(bin)));
             }
         }
-        QCOMPARE(locator->leafTables.size(), records + edgeEntries + vertexEntries);
+        // S3's vertex ids and S4's bed heights: one word each per entry; S4c's far grids, one
+        // after another in leaf order, kFarGrid x kFarGrid words each.
+        constexpr std::size_t kGridWords =
+            std::size_t(MeshLocatorSnapshot::kFarGrid) * MeshLocatorSnapshot::kFarGrid;
+        QCOMPARE(locator->leafTables.size(),
+                 records + edgeEntries + 2 * vertexEntries + kGridWords * locator->leaves.size());
+        for (std::size_t l = 0; l < locator->leaves.size(); ++l)
+            QCOMPARE(std::size_t(locator->leaves[l].firstGrid),
+                     records + edgeEntries + 2 * vertexEntries + kGridWords * l);
         // One id per entry; leafVertexXY alone is padded to pairs.
         QVERIFY(vertexEntries == locator->leafVertexXY.size() / 2 ||
                 vertexEntries + 1 == locator->leafVertexXY.size() / 2);
@@ -502,6 +616,254 @@ void TestSceneMeshLocator::aLeafsTablesAreItsOwn()
         GeoFrame frame(loaded.window->canvas()->canvasSRS());
         check(meshTopology(*loaded.results), frame);
     }
+}
+
+void TestSceneMeshLocator::aLeafsGridLiesUnderItsBed()
+{
+    // S4c: a leaf whose cells are under a pixel draws a 9 x 9 grid of its bed instead of its
+    // triangles. The grid lies under the true bed everywhere in its box (so it never hides a
+    // neighbor's true triangles, whose depth then wins) and within the leaf's tolerance of the
+    // bed anywhere in its box, over its neighbors' cells too (a ray slipping under a neighbor's
+    // edge meets the grid there); the box's band reaches down to it. On 2 m quads with bumps
+    // every 37 m the grid's nodes, 4 to 14 m apart, cannot follow the bed, so the bound is
+    // tested where it matters.
+    SpatialReferenceSystem srs(QStringLiteral("EPSG"), 32632);
+    GeoFrame frame(&srs);
+    const MeshTopology topology = bumpyQuads(QPointF(500000.0, -6100000.0), 320, 2.0, 3.0, 37.0,
+                                             [](int, int) { return true; });
+    const std::shared_ptr<const MeshLocatorSnapshot> locator =
+        buildMeshLocator(topology, frame, nullptr);
+    QVERIFY(locator);
+    constexpr int N = MeshLocatorSnapshot::kFarGrid;
+    // Each topology triangle's leaf, from the records.
+    std::vector<int> leafOf(topology.triangles.size(), -1);
+    for (std::size_t l = 0; l < locator->leaves.size(); ++l) {
+        const MeshLocatorLeaf &leaf = locator->leaves[l];
+        for (quint32 r = leaf.firstTriangle; r < leaf.firstTriangle + leaf.triangleCount; ++r)
+            leafOf[locator->topologyTriangle(r)] = int(l);
+    }
+    constexpr double kSlack = 1.0e-3; // the tables' floats, a millimeter
+    int eligible = 0;
+    int samples = 0;
+    double widest = 0.0;  // the largest gap under the bed met in a leaf's box
+    double largest = 0.0; // the largest tolerance
+    int wider = 0; // leaves whose grid lies further under a neighbor's cell than under their own
+    for (std::size_t l = 0; l < locator->leaves.size(); ++l) {
+        const MeshLocatorLeaf &leaf = locator->leaves[l];
+        QVERIFY2(std::size_t(leaf.firstGrid) + N * N <= locator->leafTables.size(),
+                 qPrintable(QStringLiteral("leaf %1's grid lies past the tables").arg(l)));
+        QVERIFY2(leaf.longestEdge > 0.0,
+                 qPrintable(QStringLiteral("leaf %1 has no longest edge").arg(l)));
+        if (leaf.gridTolerance < 0.0)
+            continue;
+        ++eligible;
+        largest = std::max(largest, leaf.gridTolerance);
+        const quint32 *words = locator->leafTables.data() + leaf.firstGrid;
+        double ownGap = 0.0;
+        double otherGap = 0.0;
+        for (int k = 0; k < N * N; ++k) {
+            float node = 0.0f;
+            std::memcpy(&node, words + k, sizeof node);
+            QVERIFY2(double(node) >= leaf.minHeight - kSlack,
+                     qPrintable(QStringLiteral("leaf %1's node %2 at %3 lies under its band, %4")
+                                    .arg(l)
+                                    .arg(k)
+                                    .arg(node)
+                                    .arg(leaf.minHeight)));
+        }
+        for (int b = 0; b <= 40; ++b)
+            for (int a = 0; a <= 40; ++a) {
+                const double x = -leaf.halfX + 2.0 * leaf.halfX * a / 40.0;
+                const double y = -leaf.halfY + 2.0 * leaf.halfY * b / 40.0;
+                quint32 triangle = 0;
+                const double bed = bedAt(*locator, topology, locator->originX + leaf.centerX + x,
+                                         locator->originY + leaf.centerY + y, triangle);
+                if (!std::isfinite(bed))
+                    continue;
+                ++samples;
+                const double grid = farGridAt(words, leaf, x, y);
+                const double under = bed - leaf.midHeight - grid; // the gap under the bed
+                QVERIFY2(under >= -kSlack,
+                         qPrintable(QStringLiteral("leaf %1's grid stands %2 m over the bed at "
+                                                   "(%3, %4)")
+                                        .arg(l)
+                                        .arg(-under)
+                                        .arg(x)
+                                        .arg(y)));
+                widest = std::max(widest, under);
+                double &gap = leafOf[triangle] == int(l) ? ownGap : otherGap;
+                gap = std::max(gap, under);
+                QVERIFY2(under <= leaf.gridTolerance + kSlack,
+                         qPrintable(QStringLiteral("leaf %1's grid lies %2 m under the bed at "
+                                                   "(%3, %4) (leaf %5's cell), past its "
+                                                   "tolerance %6")
+                                        .arg(l)
+                                        .arg(under)
+                                        .arg(x)
+                                        .arg(y)
+                                        .arg(leafOf[triangle])
+                                        .arg(leaf.gridTolerance)));
+            }
+        if (otherGap > ownGap + kSlack)
+            ++wider;
+    }
+    qInfo("%zu leaves, %d with a far grid; %d samples; the widest gap %.3f m, the largest "
+          "tolerance %.3f m",
+          locator->leaves.size(), eligible, samples, widest, largest);
+    QVERIFY2(eligible * 2 >= int(locator->leaves.size()),
+             qPrintable(QStringLiteral("only %1 of %2 leaves have a far grid")
+                            .arg(eligible)
+                            .arg(locator->leaves.size())));
+    QVERIFY2(widest > 0.05, "the grid follows the bed: the bumps do not test the bound");
+    QVERIFY2(wider > 0, "no grid lies further under a neighbor's cell than under its own: the "
+                        "whole box tests nothing the own cells do not");
+}
+
+void TestSceneMeshLocator::aLeafsDepthToleranceCoversItsNeighbors()
+{
+    // S4c: where far grids draw, the depth over a leaf's cell is its own grid's, or the grid
+    // of a leaf whose box meets its own (a ray slipping under an edge meets it; each grid's
+    // walls keep the ray over it inside its box). So the leaf's depth tolerance is the largest
+    // grid tolerance among the leaves whose boxes meet its own, its own included, and those
+    // leaves are listed (the pass draws a backstop grid under a near leaf meeting a far one).
+    // The bumps of aLeafsGridLiesUnderItsBed, twice as high, with a notch: leaves at the notch
+    // have no grid of their own, yet their neighbors' grids may lie under their cells, deeper
+    // than the slab the leaf's box keeps.
+    SpatialReferenceSystem srs(QStringLiteral("EPSG"), 32632);
+    GeoFrame frame(&srs);
+    const MeshTopology topology = bumpyQuads(QPointF(500000.0, -6100000.0), 160, 2.0, 6.0, 37.0,
+                                             [](int i, int j) { return !(i >= 100 && j >= 100); });
+    const std::shared_ptr<const MeshLocatorSnapshot> locator =
+        buildMeshLocator(topology, frame, nullptr);
+    QVERIFY(locator);
+    const std::vector<MeshLocatorLeaf> &leaves = locator->leaves;
+    int raised = 0;   // leaves whose depth tolerance is a neighbor's, past their own grid's
+    int borrowed = 0; // leaves without a grid whose depth tolerance is a neighbor's
+    int reached = 0;  // leaves whose slab and own grid alone stop short of the tolerance
+    for (std::size_t l = 0; l < leaves.size(); ++l) {
+        const MeshLocatorLeaf &leaf = leaves[l];
+        std::vector<quint32> meeting;
+        double tolerance = 0.0;
+        for (std::size_t m = 0; m < leaves.size(); ++m) {
+            const MeshLocatorLeaf &other = leaves[m];
+            if (std::abs(other.centerX - leaf.centerX) > other.halfX + leaf.halfX ||
+                std::abs(other.centerY - leaf.centerY) > other.halfY + leaf.halfY)
+                continue;
+            meeting.push_back(quint32(m));
+            tolerance = std::max(tolerance, other.gridTolerance);
+        }
+        QVERIFY2(std::size_t(leaf.firstMeeting) + leaf.meetingCount <=
+                     locator->meetingLeaves.size(),
+                 qPrintable(QStringLiteral("leaf %1's meeting leaves lie past the list").arg(l)));
+        const std::vector<quint32> listed(locator->meetingLeaves.cbegin() + leaf.firstMeeting,
+                                          locator->meetingLeaves.cbegin() + leaf.firstMeeting +
+                                              leaf.meetingCount);
+        QVERIFY2(listed == meeting,
+                 qPrintable(QStringLiteral("leaf %1 lists %2 meeting leaves, %3 boxes meet its own")
+                                .arg(l)
+                                .arg(listed.size())
+                                .arg(meeting.size())));
+        QVERIFY2(leaf.depthTolerance == tolerance,
+                 qPrintable(QStringLiteral("leaf %1's depth tolerance %2, its neighbors' largest "
+                                           "grid tolerance %3")
+                                .arg(l)
+                                .arg(leaf.depthTolerance)
+                                .arg(tolerance)));
+        // The box the locator draws reaches that far under the leaf's lowest bed, so a depth
+        // on a neighbor's grid or wall over its cells lies in it.
+        double lowest = std::numeric_limits<double>::infinity();
+        for (quint32 r = 0; r < leaf.triangleCount; ++r)
+            for (int v :
+                 topology.triangles[std::size_t(locator->leafTables[leaf.firstTriangle + r])])
+                lowest = std::min(lowest, topology.bed[std::size_t(v)] - leaf.midHeight);
+        QVERIFY2(leaf.minHeight <= lowest - leaf.depthTolerance + 1.0e-9,
+                 qPrintable(QStringLiteral("leaf %1's band reaches %2 m, its lowest bed less "
+                                           "its depth tolerance %3 m")
+                                .arg(l)
+                                .arg(leaf.minHeight)
+                                .arg(lowest - leaf.depthTolerance)));
+        double reach = lowest - leaf.slab; // the slab under its lowest bed, and its own grid
+        if (leaf.gridTolerance >= 0.0)
+            for (int k = 0; k < MeshLocatorSnapshot::kFarGrid * MeshLocatorSnapshot::kFarGrid;
+                 ++k) {
+                float node = 0.0f;
+                std::memcpy(&node, &locator->leafTables[leaf.firstGrid + quint32(k)], sizeof node);
+                reach = std::min(reach, double(node));
+            }
+        if (reach > lowest - leaf.depthTolerance + 1.0e-9)
+            ++reached;
+        if (leaf.gridTolerance >= 0.0 && tolerance > leaf.gridTolerance)
+            ++raised;
+        if (leaf.gridTolerance < 0.0 && tolerance > 0.0)
+            ++borrowed;
+    }
+    qInfo("%zu leaves: %d take a neighbor's larger tolerance, %d without a grid take one, %d "
+          "reach past their slab and grid",
+          leaves.size(), raised, borrowed, reached);
+    QVERIFY2(raised > 0, "no leaf takes a neighbor's tolerance: the neighbors decide nothing");
+    QVERIFY2(borrowed > 0, "no leaf without a grid takes one: the notch tests nothing");
+    QVERIFY2(reached > 0, "no leaf's tolerance passes its slab and grid: the band's reach tests "
+                          "nothing");
+}
+
+void TestSceneMeshLocator::aLeafLeavingTheMeshIsNeverFar()
+{
+    // S4c: a far grid covers its leaf's whole box, so a leaf whose box reaches off the mesh (a
+    // grid node where no cell is) never draws far: the grid would stand where nothing is. An
+    // L-shaped mesh: the leaves along the notch's inner corner have such nodes; every other
+    // node lies on the mesh, its boundary included. Nor has a leaf with a cell on the mesh's rim
+    // (a triangle edge no other triangle shares) a grid: the rim's true skirt stands there, and a
+    // grid's wall or depth tolerance would take its place.
+    SpatialReferenceSystem srs(QStringLiteral("EPSG"), 32632);
+    GeoFrame frame(&srs);
+    const MeshTopology topology = bumpyQuads(QPointF(500000.0, -6100000.0), 300, 5.0, 1.0, 120.0,
+                                             [](int i, int j) { return !(i >= 111 && j >= 177); });
+    const std::shared_ptr<const MeshLocatorSnapshot> locator =
+        buildMeshLocator(topology, frame, nullptr);
+    QVERIFY(locator);
+    constexpr int N = MeshLocatorSnapshot::kFarGrid;
+    // The rim: the triangle edges one triangle alone has (a quad's diagonal has both of its).
+    std::map<std::pair<int, int>, int> uses;
+    const auto key = [](int a, int b) { return std::make_pair(std::min(a, b), std::max(a, b)); };
+    for (const std::array<int, 3> &tri : topology.triangles)
+        for (int k = 0; k < 3; ++k)
+            ++uses[key(tri[std::size_t(k)], tri[std::size_t((k + 1) % 3)])];
+    int never = 0;
+    int far = 0;
+    int rimOnly = 0;
+    for (std::size_t l = 0; l < locator->leaves.size(); ++l) {
+        const MeshLocatorLeaf &leaf = locator->leaves[l];
+        bool rim = false;
+        for (quint32 r = 0; r < leaf.triangleCount && !rim; ++r) {
+            const std::array<int, 3> &tri =
+                topology.triangles[std::size_t(locator->leafTables[leaf.firstTriangle + r])];
+            for (int k = 0; k < 3 && !rim; ++k)
+                rim = uses[key(tri[std::size_t(k)], tri[std::size_t((k + 1) % 3)])] == 1;
+        }
+        int off = 0;
+        for (int j = 0; j < N; ++j)
+            for (int i = 0; i < N; ++i) {
+                const double x = leaf.centerX - leaf.halfX + 2.0 * leaf.halfX * i / (N - 1);
+                const double y = leaf.centerY - leaf.halfY + 2.0 * leaf.halfY * j / (N - 1);
+                if (locateMeshCell(*locator, locator->originX + x, locator->originY + y) < 0)
+                    ++off;
+            }
+        QVERIFY2((off > 0 || rim) == (leaf.gridTolerance < 0.0),
+                 qPrintable(QStringLiteral("leaf %1: %2 nodes off the mesh, %3 the rim, tolerance "
+                                           "%4")
+                                .arg(l)
+                                .arg(off)
+                                .arg(rim ? QStringLiteral("on") : QStringLiteral("off"))
+                                .arg(leaf.gridTolerance)));
+        (off > 0 ? never : far) += 1;
+        if (off == 0 && rim)
+            ++rimOnly;
+    }
+    qInfo("%zu leaves: %d off the mesh, %d more on its rim, %d with a far grid",
+          locator->leaves.size(), never, rimOnly, far - rimOnly);
+    QVERIFY2(never > 0, "no leaf's box reaches off the mesh: the notch tests nothing");
+    QVERIFY2(rimOnly > 0, "no leaf on the mesh owns a rim cell: the rim tests nothing");
+    QVERIFY2(far - rimOnly > 0, "no leaf has a far grid");
 }
 
 void TestSceneMeshLocator::bandsCoverTheGroundUnderEachLeaf()
@@ -808,6 +1170,92 @@ void TestSceneMeshLocator::locatorSelectedEdgesMatchTheDecal()
                                     .arg(s.selected)
                                     .arg(s.selectedEdges)));
         });
+}
+
+void TestSceneMeshLocator::locatorRingAndCoupledCellsMatchTheDecal()
+{
+    Scene scene;
+    QString error;
+    if (!scene.open(&error)) {
+        if (error.isEmpty())
+            QSKIP("No QRhi device with texture arrays");
+        QFAIL(qPrintable(error));
+    }
+    // Owner 2026-12-12 (the boundary conditions and coupled cells in 3D): the ring and the
+    // coupled cells drawn by the locator as by the prism decal. Every sixth cell coupled, every
+    // ninth edge a boundary condition type (1-6 in turn), every thirteenth a Wall under the
+    // wireframe (plainColors'); 2D's default palette, straight RGBA8 with red low.
+    const auto pack = [](const QColor &c) {
+        return quint32(c.red()) | (quint32(c.green()) << 8) | (quint32(c.blue()) << 16) |
+               (quint32(c.alpha()) << 24);
+    };
+    auto ringed = std::make_shared<MeshSelectionSnapshot>(*scene.selection);
+    const int cells = scene.loaded.results->cellCount();
+    ringed->cellCount = cells;
+    ringed->flags.assign(std::size_t(cells), 0);
+    ringed->selectedCount = 0;
+    ringed->coupledCells = 0;
+    for (int c = 0; c < cells; c += 6) {
+        ringed->flags[std::size_t(c)] = 2;
+        ++ringed->coupledCells;
+    }
+    ringed->edgeFlags.assign(scene.ground->edgeSlopes.size(), 0);
+    ringed->selectedEdges = 0;
+    ringed->ringEdges = 0;
+    for (std::size_t e = 0; e < ringed->edgeFlags.size(); ++e) {
+        const int code = e % 13 == 0 ? 7 : (e % 9 == 0 ? 1 + int(e / 9 % 6) : 0);
+        if (code != 0) {
+            ringed->edgeFlags[e] = quint8(code << 1);
+            ++ringed->ringEdges;
+        }
+    }
+    const std::array<QColor, 8> palette = {QColor(0, 0, 0, 0),
+                                           QColor(0x2c, 0xa0, 0x2c, 230),
+                                           QColor(0x1f, 0x77, 0xb4, 235),
+                                           QColor(0x17, 0xbe, 0xcf, 235),
+                                           QColor(0xff, 0x7f, 0x0e, 235),
+                                           QColor(0xe3, 0x77, 0xc2, 235),
+                                           QColor(0x94, 0x67, 0xbd, 235),
+                                           QColor(0, 0, 0, 130)};
+    for (std::size_t code = 1; code < palette.size(); ++code) {
+        ringed->ringColors[code] = pack(palette[code]);
+        ringed->ringWidths[code] = code == 7 ? 0.0f : 3.0f; // the Wall: the wireframe's
+    }
+    ringed->coupledFill = pack(QColor(255, 140, 0, 90));
+    ringed->coupledOutline = pack(QColor(255, 140, 0, 230));
+    ringed->coupledOutlineWidthPx = 2.0f;
+    ringed->revision = 20261212u;
+    QVERIFY(ringed->ringEdges > 0 && ringed->coupledCells > 0);
+
+    // The locator draws them at all: its overview with them against without (the ring and the
+    // coupled cells are not faded; a Wall's stroke fades with the wireframe's, so not counted).
+    scene.camera.setMode(Mode::Perspective);
+    scene.camera.lookAt(scene.center, 0.7 * scene.diagonal, 7.0, 8.0);
+    QImage bare, without, with;
+    MeshPass::Stats stats;
+    QVERIFY(scene.draw(scene.frameInput(), 0, &bare, nullptr));
+    QVERIFY(scene.draw(scene.frameInput(), 2, &without, nullptr));
+    scene.selection = ringed;
+    QVERIFY(scene.draw(scene.frameInput(), 2, &with, &stats));
+    QVERIFY(stats.locator && stats.ringEdges == ringed->ringEdges &&
+            stats.coupledCells == ringed->coupledCells);
+    const int footprint = differing(boxBlurred(without), boxBlurred(bare), 2);
+    const int changed = differing(with, without, 8);
+    qInfo("the ring and the coupled cells change %d of %d footprint pixels", changed, footprint);
+    QVERIFY2(footprint > 1000 && changed > footprint / 100,
+             qPrintable(QStringLiteral("the locator's ring and coupled cells changed %1 of %2 px")
+                            .arg(changed)
+                            .arg(footprint)));
+
+    scene.compareViews(QStringLiteral("ring-coupled"),
+                       [](const MeshPass::Stats &s, const char *who) {
+                           QVERIFY2(s.ringEdges > 0 && s.coupledCells > 0,
+                                    qPrintable(QStringLiteral("%1 drew %2 ring edges and %3 "
+                                                              "coupled cells")
+                                                   .arg(QLatin1String(who))
+                                                   .arg(s.ringEdges)
+                                                   .arg(s.coupledCells)));
+                       });
 }
 
 void TestSceneMeshLocator::locatorYieldsToThePrismOnRequest()

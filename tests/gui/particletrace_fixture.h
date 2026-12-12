@@ -17,6 +17,7 @@
 #include <QDir>
 #include <QPointF>
 #include <QString>
+#include <cmath>
 #include <cstring>
 #include <vector>
 
@@ -51,12 +52,15 @@ struct Fixture {
     std::vector<double> days;
 };
 
-/** @brief nx by ny square quads of side @p cell (m) from @p origin on a flat bed at @p bed (m),
- * uniform flow @p u (m/s) with depth 1 m, @p frames frames @p stepSeconds apart, open boundaries.
- * Edge e of a cell joins v[(e+1)%4], v[(e+2)%4]. Written as @p dir / @p name. */
+/** @brief nx by ny square quads of side @p cell (m) from @p origin on a flat bed at @p bed (m)
+ * (with @p bedRelief, m, a field of sine bumps about it: three waves east, two north, each count
+ * times @p bedWaveScale), uniform flow @p u (m/s) with depth 1 m, @p frames frames @p stepSeconds
+ * apart, open boundaries. Edge e of a cell joins v[(e+1)%4], v[(e+2)%4]. Written as @p dir /
+ * @p name. */
 inline Fixture writeResults(const QString &dir, const QString &name, int nx, int ny, QPointF u,
                             int frames, double stepSeconds, bool withEdgeFlux = true,
-                            QPointF origin = QPointF(), double bed = 0.0, double cell = 1.0)
+                            QPointF origin = QPointF(), double bed = 0.0, double cell = 1.0,
+                            double bedRelief = 0.0, double bedWaveScale = 1.0)
 {
     Fixture f;
     f.nx = nx;
@@ -69,7 +73,8 @@ inline Fixture writeResults(const QString &dir, const QString &name, int nx, int
         for (int i = 0; i <= nx; ++i) {
             x.push_back(origin.x() + i * cell);
             y.push_back(origin.y() + j * cell);
-            z.push_back(bed);
+            z.push_back(bed + bedRelief * std::sin(2.0 * M_PI * 3.0 * bedWaveScale * i / nx) *
+                                  std::cos(2.0 * M_PI * 2.0 * bedWaveScale * j / ny));
         }
     const hsize_t nv = x.size(), nc = hsize_t(nx) * ny;
     writeDataset(file, "Mesh2_node_x", H5T_NATIVE_DOUBLE, {nv}, x);

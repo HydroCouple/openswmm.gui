@@ -3761,6 +3761,9 @@ qt_add_shaders(test_scene_mesh_locator "test_scene_mesh_locator_shaders"
         ${CMAKE_SOURCE_DIR}/src/scene/shaders/mesh_field.frag
         ${CMAKE_SOURCE_DIR}/src/scene/shaders/mesh_locate.vert
         ${CMAKE_SOURCE_DIR}/src/scene/shaders/mesh_locate.frag
+        ${CMAKE_SOURCE_DIR}/src/scene/shaders/mesh_bed.vert
+        ${CMAKE_SOURCE_DIR}/src/scene/shaders/mesh_bed_far.vert
+        ${CMAKE_SOURCE_DIR}/src/scene/shaders/mesh_bed.frag
         ${CMAKE_SOURCE_DIR}/src/scene/shaders/depth_copy.vert
         ${CMAKE_SOURCE_DIR}/src/scene/shaders/depth_copy.frag)
 
@@ -3792,6 +3795,44 @@ qt_add_shaders(test_scene_mesh_values "test_scene_mesh_values_shaders"
         ${CMAKE_SOURCE_DIR}/src/scene/shaders/mesh_field.frag
         ${CMAKE_SOURCE_DIR}/src/scene/shaders/mesh_locate.vert
         ${CMAKE_SOURCE_DIR}/src/scene/shaders/mesh_locate.frag
+        ${CMAKE_SOURCE_DIR}/src/scene/shaders/mesh_bed.vert
+        ${CMAKE_SOURCE_DIR}/src/scene/shaders/mesh_bed_far.vert
+        ${CMAKE_SOURCE_DIR}/src/scene/shaders/mesh_bed.frag
+        ${CMAKE_SOURCE_DIR}/src/scene/shaders/depth_copy.vert
+        ${CMAKE_SOURCE_DIR}/src/scene/shaders/depth_copy.frag)
+
+# Scalability S4 (2026-12-12): the 2D mesh at its bed drawn by the locator: the bed's depth from
+# the locator's tables (one instanced draw of the leaves' triangles), the cells painted per pixel,
+# a bare geometry (no triangles on the GUI thread), the leaves culled by the view; the per-triangle
+# bed path kept as the picture oracle; (gated: GLOBE_MESH_H5) the frame cost at the scale fixtures.
+add_swmmvis_gui_test(test_scene_mesh_bed
+    test_scene_mesh_bed.cpp
+    ${SWMMVIS_TEST_SOURCES}
+    ${SWMMVIS_TEST_EXTRA_SOURCES}
+)
+swmmvis_link_full_app_deps(test_scene_mesh_bed)
+target_compile_definitions(test_scene_mesh_bed PRIVATE
+    SCENE_TEST_OUTPUT="${CMAKE_SOURCE_DIR}/tests/output/globe3d/scale10m/s4")
+qt_add_shaders(test_scene_mesh_bed "test_scene_mesh_bed_shaders"
+    GLSL "300es,330"
+    PREFIX "/scene"
+    BASE "${CMAKE_SOURCE_DIR}/src/scene"
+    FILES
+        ${CMAKE_SOURCE_DIR}/src/scene/shaders/globe_tile.vert
+        ${CMAKE_SOURCE_DIR}/src/scene/shaders/globe_tile.frag
+        ${CMAKE_SOURCE_DIR}/src/scene/shaders/globe_tile_decal.vert
+        ${CMAKE_SOURCE_DIR}/src/scene/shaders/globe_tile_decal.frag
+        ${CMAKE_SOURCE_DIR}/src/scene/shaders/globe_sky.vert
+        ${CMAKE_SOURCE_DIR}/src/scene/shaders/globe_sky.frag
+        ${CMAKE_SOURCE_DIR}/src/scene/shaders/mesh_cells.vert
+        ${CMAKE_SOURCE_DIR}/src/scene/shaders/mesh_cells.frag
+        ${CMAKE_SOURCE_DIR}/src/scene/shaders/mesh_cells_decal.frag
+        ${CMAKE_SOURCE_DIR}/src/scene/shaders/mesh_field.frag
+        ${CMAKE_SOURCE_DIR}/src/scene/shaders/mesh_locate.vert
+        ${CMAKE_SOURCE_DIR}/src/scene/shaders/mesh_locate.frag
+        ${CMAKE_SOURCE_DIR}/src/scene/shaders/mesh_bed.vert
+        ${CMAKE_SOURCE_DIR}/src/scene/shaders/mesh_bed_far.vert
+        ${CMAKE_SOURCE_DIR}/src/scene/shaders/mesh_bed.frag
         ${CMAKE_SOURCE_DIR}/src/scene/shaders/depth_copy.vert
         ${CMAKE_SOURCE_DIR}/src/scene/shaders/depth_copy.frag)
 

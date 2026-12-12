@@ -32,10 +32,26 @@
 // through isnan (Metal's fast math may fold it). A Colors layer of either shades each corner
 // from the block's ramp table (1,024 premultiplied colors over the sampler's range, linearly
 // filtered) and mixes them as the corner colors. locate.stage.w says the values are up.
+// S4 (2026-12-12, the mesh at its bed): the depth read is the bed's own (mesh_bed.vert drew the
+// leaves' triangles from the tables) with the terrain or the plane around and through it. In bed
+// mode (locate.grid.w) the point must lie on the found triangle's own bed plane (its corners'
+// displayed heights, leafTables' fourth section from the leaf's firstHeight, texel 11; a
+// millimeter and a 1e-5 share of the eye distance to spare): a terrain poking through a cell, or
+// the plane under a raised cell's neighbor, is left alone, as the depth test leaves it where the
+// triangles stand by themselves. The derivatives then come from the triangle's own bed plane (the
+// neighbor pixels' rays meet it where this pixel's would move), not from the neighbors' depth: at
+// the bed's rims a neighbor lies on the plane, the skirt or a terrain poking through, and its
+// depth would skew the edge widths and the lit normal there. The leaf comes from
+// mesh_locate.vert (S4b: from the drawn leaves' list). S4c: where the leaf's bed was drawn by its
+// far grid (mesh_bed_far.vert) the depth lies up to the leaf's tolerance under the bed (the grid
+// lies under it everywhere; a neighbor's grid or true triangles that win the depth lie between),
+// so the bed-plane test lets that much more through there; the cell found is then at most half a
+// pixel from the true one, the rule the far grid is drawn by.
 
 layout(location = 0) in vec3 eyePosition;
 layout(location = 1) flat in vec3 faceNormal;
 layout(location = 2) flat in int leafIndex;
+layout(location = 3) flat in float farTolerance; // S4c
 
 layout(location = 0) out vec4 fragColor;
 
@@ -52,10 +68,17 @@ layout(std140, binding = 0) uniform Locate {
     vec4 selectionFill; // straight RGBA, over a selected cell
     vec4 selectionEdge; // straight RGBA, along a selected cell's edges
     vec4 exposure;      // the sun's brightness on the lit face (1 unlit), -, selected edge stroke half width (0 none), -
-    vec4 decal;         // -, -, 1 when clip depth runs 0 to 1, 1 when the rows run against clip y
+    vec4 decal;         // S4: the bed depth's relative and additive bias (mesh_bed.vert), 1 when clip depth runs 0 to 1, 1 when the rows run against clip y
     vec4 drape;         // the ground's push-back: meters, a share of the distance, ortho per meter
-    vec4 grid;          // bins along a leaf's edge, texels per leaf, -, -
+    vec4 grid;          // bins along a leaf's edge, texels per leaf, - (S4b), bed mode (S4)
     vec4 stage;         // draw the cells (1), field layers in this draw (0..2), draw the edges and the selection (1), the values are up (1; S3)
+    // Owner 2026-12-12 (MeshPass putRing): the boundary conditions' ring and the coupled cells;
+    // the vertex stages' Locate stops before it.
+    vec4 ringColor[8];   // straight RGBA by ring code: 1-6 a BC type, 7 a boundary Wall
+    vec4 ringWidth[2];   // their stroke widths (logical px), four a vector, by code
+    vec4 coupledFill;    // straight RGBA, over a coupled cell
+    vec4 coupledOutline; // straight RGBA, along a coupled cell's edges
+    vec4 ring;           // the edge flags carry the ring (1), coupled outline half width (device px)
 } locate;
 
 // mesh_field.frag's Field block, for each of the draw's two field layers.
@@ -157,9 +180,15 @@ vec4 premultiplied(vec4 straight, float c)
     return vec4(straight.rgb * a, a);
 }
 
+// Owner 2026-12-12: an edge's flags (bit 0 selected, bits 1-3 its ring code); 0 for none.
+uint edgeFlagOf(uint id)
+{
+    return id == kNone ? 0u : uint(texelFetch(edgeFlags, narrow(id), 0).r * 255.0 + 0.5);
+}
+
 bool edgeSelected(uint id)
 {
-    return id != kNone && texelFetch(edgeFlags, narrow(id), 0).r * 255.0 >= 0.5;
+    return (edgeFlagOf(id) & 1u) != 0u;
 }
 
 // S3: a NaN by its bits (fast math may fold isnan): an exponent of ones and a mantissa.
@@ -308,6 +337,35 @@ vec4 fieldColor(int which, uint tri, uint cell, uvec3 vertexIds, vec3 bary, mat3
     return vec4(color.rgb * lit, color.a);
 }
 
+// A point of eye space in the leaf's frame (anchor, rows r0..r2: mesh_locate.frag's main).
+vec3 toLeaf(vec3 eye, vec3 anchor, vec3 r0, vec3 r1, vec3 r2)
+{
+    vec3 w = (locate.anchorFromEye * vec4(eye, 1.0)).xyz - anchor;
+    return vec3(dot(r0, w), dot(r1, w), dot(r2, w));
+}
+
+// S4 (bed mode): where the ray through the device pixel at gl_FragCoord.xy + offset meets the
+// found triangle's bed plane (through point, normal n, in the leaf's frame), in that frame and
+// (eyePoint) in eye space; z is this pixel's clip depth, ok false where the ray runs along the
+// plane.
+vec3 bedNeighbor(vec2 offset, float z, bool orthographic, vec3 anchor, vec3 r0, vec3 r1, vec3 r2,
+                 vec3 n, vec3 point, out vec3 eyePoint, out bool ok)
+{
+    vec2 ndcN = (gl_FragCoord.xy + offset) / locate.viewport.xy * 2.0 - 1.0;
+    if (locate.decal.w > 0.5)
+        ndcN.y = -ndcN.y;
+    vec4 h = locate.eyeFromClip * vec4(ndcN, z, 1.0);
+    vec3 eyeN = h.xyz / h.w;
+    vec3 eyeDir = orthographic ? vec3(0.0, 0.0, -1.0) : eyeN;
+    vec3 origin = toLeaf(eyeN, anchor, r0, r1, r2);
+    vec3 dir = toLeaf(eyeN + eyeDir, anchor, r0, r1, r2) - origin;
+    float denominator = dot(n, dir);
+    ok = abs(denominator) > 1.0e-12;
+    float t = ok ? dot(n, point - origin) / denominator : 0.0;
+    eyePoint = eyeN + t * eyeDir;
+    return origin + t * dir;
+}
+
 void main()
 {
     bool orthographic = locate.viewport.w > 0.5;
@@ -318,6 +376,11 @@ void main()
     if (locate.decal.w > 0.5)
         ndc.y = -ndc.y;
     float z = locate.decal.z > 0.5 ? groundDepth : groundDepth * 2.0 - 1.0;
+    // S4 (bed mode): the bed's depth was pushed toward the eye by the triangles' bias
+    // (mesh_bed.vert); taken back here, a bed pixel lands on its plane exactly, a terrain or plane
+    // pixel that stood a hair above it (and lost there) a hair under it.
+    if (locate.grid.w > 0.5)
+        z = (z - locate.decal.y) / (1.0 + locate.decal.x);
     vec4 eyeH = locate.eyeFromClip * vec4(ndc, z, 1.0);
     vec3 eyeAt = eyeH.xyz / eyeH.w;
     vec3 world = (locate.anchorFromEye * vec4(eyeAt, 1.0)).xyz;
@@ -385,6 +448,35 @@ void main()
     }
     if (found == kNone)
         discard;
+    if (locate.grid.w > 0.5) {
+        // S4: on the triangle's own bed plane, or the pixel is the terrain's or the plane's.
+        uint firstHeight = offsetOf(leafTexel(leaf, 11).xy);
+        vec3 corners = vec3(
+            uintBitsToFloat(texelFetch(leafTables, wide(firstHeight + (record.x & 0xffffu)), 0).r),
+            uintBitsToFloat(texelFetch(leafTables, wide(firstHeight + (record.x >> 16u)), 0).r),
+            uintBitsToFloat(texelFetch(leafTables, wide(firstHeight + (record.y & 0xffffu)), 0).r));
+        float bedHeight = dot(bary, corners);
+        if (abs(local.z - bedHeight) > 0.001 + 1.0e-5 * length(eyeAt) + farTolerance)
+            discard;
+        // The derivatives from the bed plane itself (the header says why), this pixel's own
+        // ray included, so a depth's last bits never tilt the normal.
+        vec3 n = cross(vec3(e1, corners.y - corners.x), vec3(e2, corners.z - corners.x));
+        vec3 onPlane = vec3(local.xy, bedHeight);
+        vec3 eye0, eyeX, eyeY;
+        bool ok0, okX, okY;
+        vec3 p0 = bedNeighbor(vec2(0.0), z, orthographic, anchorBin.xyz, r0, r1, r2, n, onPlane,
+                              eye0, ok0);
+        vec3 px = bedNeighbor(vec2(1.0, 0.0), z, orthographic, anchorBin.xyz, r0, r1, r2, n,
+                              onPlane, eyeX, okX);
+        vec3 py = bedNeighbor(vec2(0.0, 1.0), z, orthographic, anchorBin.xyz, r0, r1, r2, n,
+                              onPlane, eyeY, okY);
+        if (ok0 && okX && okY) {
+            dxdx = px.xy - p0.xy;
+            dxdy = py.xy - p0.xy;
+            slopeX = eyeX - eye0;
+            slopeY = eyeY - eye0;
+        }
+    }
     uint word = record.w;
     uvec3 edgeLocals = uvec3(record.y >> 16u, record.z & 0xffffu, record.z >> 16u);
 
@@ -406,7 +498,11 @@ void main()
     bool rest = locate.stage.z > 0.5;
     int fieldCount = int(locate.stage.y + 0.5);
     vec4 color = cells ? texelFetch(cellColors, texel, 0) : vec4(0.0);
-    bool selected = rest && texelFetch(cellFlags, texel, 0).r * 255.0 >= 0.5;
+    // A cell's flags: bit 0 selected, bit 1 coupled (owner 2026-12-12).
+    uint cellFlag = uint(texelFetch(cellFlags, texel, 0).r * 255.0 + 0.5);
+    bool selected = rest && (cellFlag & 1u) != 0u;
+    bool coupled = rest && (cellFlag & 2u) != 0u;
+    bool ring = rest && locate.ring.x > 0.5;
     bool edges = rest && locate.edgeColor.a > 0.0 && locate.edge.x > 0.0;
     bool edgeSelection = rest && locate.exposure.z > 0.0;
 
@@ -452,18 +548,45 @@ void main()
     // C6b: the nearest edge's own stroke when the colors carry one per edge.
     vec4 edgeColor = locate.edgeColor;
     float edgeHalf = locate.edge.x;
+    uint nearestEdge = edgeIdAt(firstEdge, distance.x <= distance.y && distance.x <= distance.z
+                                               ? edgeLocals.x
+                                               : (distance.y <= distance.z ? edgeLocals.y : edgeLocals.z));
     if (edges && locate.edge.w > 0.5) {
-        uint id = edgeIdAt(firstEdge, distance.x <= distance.y && distance.x <= distance.z
-                                          ? edgeLocals.x
-                                          : (distance.y <= distance.z ? edgeLocals.y : edgeLocals.z));
+        uint id = nearestEdge;
         if (id != kNone) {
             edgeColor = texelFetch(edgeColors, narrow(id), 0);
             edgeHalf = 0.5 * texelFetch(edgeWidths, narrow(id), 0).r * locate.viewport.z;
         }
     }
+    // Owner 2026-12-12: a boundary Wall's wireframe stroke in the Wall color (2D's pass 2b).
+    if (edges && ring && ((edgeFlagOf(nearestEdge) >> 1u) & 7u) == 7u &&
+        locate.ringColor[7].a > 0.0)
+        edgeColor = locate.ringColor[7];
     if (edges && edgeColor.a > 0.0 && edgeHalf > 0.0) {
         float edgeMix = (1.0 - smoothstep(edgeHalf - 0.5, edgeHalf + 0.5, nearest)) * fade;
         color = over(premultiplied(edgeColor, edgeMix), color);
+    }
+    if (ring) {
+        // Owner 2026-12-12: each boundary condition edge in its type's color and width at
+        // every zoom, with or without the wireframe, not faded (2D's pass 2b).
+        uvec3 codes = (uvec3(edgeFlagOf(edgeIdAt(firstEdge, edgeLocals.x)),
+                             edgeFlagOf(edgeIdAt(firstEdge, edgeLocals.y)),
+                             edgeFlagOf(edgeIdAt(firstEdge, edgeLocals.z))) >> 1u) & 7u;
+        for (int k = 0; k < 3; ++k) {
+            int code = int(codes[k]);
+            if (code == 0 || code == 7 || locate.ringColor[code].a <= 0.0)
+                continue;
+            float halfWidth = 0.5 * locate.ringWidth[code / 4][code % 4] * locate.viewport.z;
+            float cover = 1.0 - smoothstep(halfWidth - 0.5, halfWidth + 0.5, distance[k]);
+            color = over(premultiplied(locate.ringColor[code], cover), color);
+        }
+    }
+    if (coupled) {
+        // Owner 2026-12-12: a coupled cell's fill, then its outline along its edges (a quad's
+        // diagonal is none), over the ring, as 2D draws its coupled cells.
+        color = over(premultiplied(locate.coupledFill, 1.0), color);
+        float outline = 1.0 - smoothstep(locate.ring.y - 0.5, locate.ring.y + 0.5, nearest);
+        color = over(premultiplied(locate.coupledOutline, outline), color);
     }
     if (selected) {
         color = over(premultiplied(locate.selectionFill, 1.0), color);

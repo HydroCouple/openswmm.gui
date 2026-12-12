@@ -136,6 +136,8 @@ public:
         int skirtTriangles = 0;         ///< Skirt wall triangles drawn (P5.3).
         int selected = 0;               ///< Cells flagged selected in the uploaded selection.
         int selectedEdges = 0; ///< Owner 2026-12-10: edges flagged in it (the mesh layer's).
+        int ringEdges = 0;     ///< Owner 2026-12-12: edges with a ring code in it.
+        int coupledCells = 0;  ///< Owner 2026-12-12: cells flagged coupled in it.
         bool uploadedGeometry = false;  ///< The mesh's vertex buffer was (re)made this frame.
         bool uploadedColors = false;    ///< The colors texture was written this frame.
         bool uploadedSelection = false; ///< The flags texture was written this frame.
@@ -155,12 +157,24 @@ public:
         /// box per leaf, instead of the prism around each triangle.
         bool locator = false;
         int leaves = 0;               ///< S2: the locator's leaves drawn.
+        int leavesCulled = 0;         ///< S4b: the locator's leaves left out: out of the view.
+        int leavesFar = 0;            ///< S4c: the drawn leaves drawn by their far grid.
+        /// S4c: the drawn near leaves whose box meets a far leaf's, their far grid drawn under
+        /// their triangles too (a backstop: a ray slipping under their cells meets it).
+        int leavesBackstop = 0;
+        /// S4c: the triangles of the bed's own depth draw: the near leaves' records and the far
+        /// leaves' grids (trianglesSubmitted counts these with the boxes and the skirt).
+        qint64 bedTriangles = 0;
         bool uploadedLocator = false; ///< S2: the locator's tables were written this frame.
         bool uploadedBands = false;   ///< S2: the leaves' height bands were written this frame.
         /// S3: rows of the values (setValues) were written this frame; pending while a step's
         /// values are not all up yet (the frame before is shown; another frame is needed).
         bool uploadedValues = false;
         bool uploadsPending = false;
+        /// S4 (2026-12-12): the cells at their bed drew their depth from the locator's tables
+        /// (one instanced draw of the leaves' triangles, mesh_bed.vert) and the locator painted
+        /// them: nothing per triangle on the GPU.
+        bool bed = false;
     };
 
     MeshPass();
@@ -183,6 +197,23 @@ public:
      *        (the bed's). A new revision rewrites the leaves alone, never the tables.
      */
     void setLocatorBands(std::shared_ptr<const MeshLocatorBands> bands);
+    /*!
+     * \brief S4b (2026-12-12): with culling (the default) a frame draws only the locator's
+     *        leaves whose boxes can be in the view (each box's bounding sphere against the
+     *        frustum); off, every leaf. For tests.
+     */
+    void setCullingForTests(bool on) { m_culling = on; }
+    /*! \brief S4b: the leaves the last frame drew, in increasing order. For tests. */
+    [[nodiscard]] const std::vector<quint32> &drawnLeavesForTests() const { return m_drawnLeaves; }
+    /*! \brief S4c: off, every drawn leaf at its bed draws its true triangles. */
+    void setFarForTests(bool on) { m_far = on; }
+    /*! \brief S4c: the drawn leaves the last frame drew by their far grid, increasing. */
+    [[nodiscard]] const std::vector<quint32> &farLeavesForTests() const { return m_farLeaves; }
+    /*! \brief S4c: the drawn near leaves the last frame drew a backstop grid under, increasing. */
+    [[nodiscard]] const std::vector<quint32> &backstopLeavesForTests() const
+    {
+        return m_backstopLeaves;
+    }
     /*!
      * \brief S3 (2026-12-12): the results' values of the step (buildMeshValues), read by the
      *        locator's VertexDepth and CellDepth field layers; null, or another cell count's,
@@ -218,7 +249,9 @@ public:
     void record(QRhiCommandBuffer *commands, const FrameContext &frame) override;
     /*! \brief Owner 2026-12-10 (M5): on the ground the cells ask for the decal. */
     [[nodiscard]] bool wantsDecal() const override;
-    [[nodiscard]] bool drawsDecal() const override { return m_draw && m_decal; }
+    /*! \brief On the ground; S4 (2026-12-12): at the bed too, when the bed's own depth is drawn
+     *         from the locator's tables (Stats::bed) and the locator paints the cells on it. */
+    [[nodiscard]] bool drawsDecal() const override { return m_draw && (m_decal || m_bedLocate); }
     /*! \brief Owner 2026-12-10 (W): at the bed the cells are part of the ground the decals paint
      *         onto (the subcatchments on the mesh bed). */
     [[nodiscard]] bool drawsUnderDecal() const override { return m_draw && !m_decal; }
@@ -258,10 +291,20 @@ private:
     /*! \brief S2: one set of bindings per locator draw (two field layers each). */
     bool ensureLocatorBindings(QRhi *rhi);
     bool ensureLocatorPipeline(QRhi *rhi, const FrameContext &frame);
+    /*! \brief S4: the depth-only pipeline of the bed's own depth (mesh_bed.vert, the locator's
+     *         bindings, the frame's own target: color masked off, depth GreaterOrEqual). */
+    bool ensureBedPipeline(QRhi *rhi, const FrameContext &frame);
+    /*! \brief S4: one instanced draw of the leaves' triangles from the locator's tables: the
+     *         bed's depth (recordGround under the mesh-bed Ground, record() elsewhere). */
+    void recordBed(QRhiCommandBuffer *commands, const FrameContext &frame);
+    /*! \brief S4b: the leaves this frame draws (m_drawnLeaves) and their list on the GPU. */
+    bool cullLeaves(QRhi *rhi, QRhiResourceUpdateBatch *updates, const FrameContext &frame);
     void writeLocatorUniforms(QRhi *rhi, QRhiResourceUpdateBatch *updates,
                               const FrameContext &frame);
     /*! \brief S2: the locator draws this frame: one, plus one per two field layers past two. */
     [[nodiscard]] int locatorDraws() const;
+    /*! \brief S4: the Locate block slots: one per locator draw, one more for the bed's depth. */
+    [[nodiscard]] int locatorSlots() const;
     /*! \brief S2: the locator set is this mesh's (same cells and triangles, some leaves). */
     [[nodiscard]] bool locatorFitsMesh() const;
     bool ensureGeometry(QRhi *rhi, QRhiResourceUpdateBatch *updates);
@@ -300,6 +343,14 @@ private:
     std::shared_ptr<const MeshSelectionSnapshot> m_selection;
     std::shared_ptr<const MeshFieldsSnapshot> m_fields;
     std::shared_ptr<const MeshLocatorSnapshot> m_locator; ///< S2: the per-pixel cell locator.
+    bool m_culling = true;                                ///< S4b: setCullingForTests.
+    std::vector<quint32> m_drawnLeaves;    ///< S4b: the leaves this frame draws, increasing.
+    bool m_far = true;                     ///< S4c: setFarForTests.
+    std::vector<quint32> m_farLeaves;      ///< S4c: the drawn leaves drawn far, increasing.
+    std::vector<quint32> m_backstopLeaves; ///< S4c: the near ones with a backstop grid, increasing.
+    /// S4c: the list as last uploaded: every drawn leaf (the top bit set for one meeting a far
+    /// one, itself included), then the near ones, the far ones and the near backstops.
+    std::vector<quint32> m_leafUpload;
     std::shared_ptr<const MeshLocatorBands> m_bands;      ///< S2: the leaves' ground bands.
     std::shared_ptr<const MeshValuesSnapshot> m_values;   ///< S3: the step's values.
     qint64 m_uploadBudget = kUploadBudgetBytes;           ///< S3: bytes of values a frame.
@@ -344,6 +395,7 @@ private:
     QRhiRenderPassDescriptor *m_decalDescriptor = nullptr;
     std::vector<quint32> m_decalDescriptorFormat;
     QRhiTexture *m_boundDepth = nullptr; ///< M5: the terrain depth the bindings hold (or null).
+    QRhiTexture *m_locateDepth = nullptr; ///< S4: the ground depth the locator reads (or null).
     quint64 m_cornerRevision = 0;        ///< M5: the mesh revision the corners were written for.
     int m_cornerRows = 0;                ///< M5: rows of m_cornerTexture (0: the placeholder).
     float m_longestEdge = 0.0f;          ///< M5: of the display triangles, anchor-relative.
@@ -354,6 +406,10 @@ private:
     /// draw), its bindings per draw and its pipeline; placeholders for the field slots a draw
     /// leaves empty.
     bool m_locate = false;             ///< S2: this frame the decal is the locator's.
+    /// S4 (2026-12-12): this frame the cells' bed is drawn from the locator's tables (a bare
+    /// geometry owning its depth, MeshSnapshot::ownDepth) and the locator paints them.
+    bool m_bedLocate = false;
+    qint64 m_locatorRecords = 0;       ///< S4: the locator's records (its leaves' triangles).
     quint64 m_locatorRevision = 0;     ///< S2: the locator revision whose tables are uploaded.
     qint64 m_locatorBytes = 0;         ///< S2: the tables' bytes.
     quint64 m_bandsRevision = 0;       ///< S2: the bands revision the leaves hold (0: their own).
@@ -369,6 +425,10 @@ private:
     std::unique_ptr<QRhiTexture> m_locatorCandidates;
     std::unique_ptr<QRhiTexture> m_locatorLeaves;
     std::unique_ptr<QRhiTexture> m_locatorTables; ///< Slice D: MeshLocatorSnapshot::leafTables.
+    /// S4b: the drawn leaves' indices, one per instance of the leaves' draws (a Dynamic vertex
+    /// buffer: a leaf index per instance needs no sampler and no first instance).
+    std::unique_ptr<QRhiBuffer> m_leafList;
+    qint64 m_drawnRecords = 0; ///< S4b: the drawn leaves' triangles.
     /// S3: the values on the GPU, kCellTextureWidth wide. The cells: one R32F word per cell, the
     /// sign bit set where the cell is hidden, the magnitude its depth (at least 0) or +infinity
     /// for none (never a NaN: Metal's fast math may fold isnan; the shader reads the bits). The
@@ -390,16 +450,27 @@ private:
     quint32 m_locatorUniformStride = 0;
     quint32 m_locatorUniformSlots = 0;
     std::vector<std::unique_ptr<QRhiShaderResourceBindings>> m_locatorBindings;
+    /// S4c: the far grids' draw's own copy of the first locator bindings. Under the same
+    /// bindings with a dynamic offset, QRhi 6.11 (Metal, D3D11) takes a pipeline change for an
+    /// offset change and keeps the last pipeline's texture slots, which mesh_bed_far.vert's differ
+    /// from mesh_bed.vert's; other bindings make it bind them anew.
+    std::unique_ptr<QRhiShaderResourceBindings> m_bedFarBindings;
     std::unique_ptr<QRhiGraphicsPipeline> m_locatorPipeline;
     QRhiRenderPassDescriptor *m_locatorDescriptor = nullptr;
     std::vector<quint32> m_locatorDescriptorFormat;
     int m_locatorSampleCount = 0;
+    std::unique_ptr<QRhiGraphicsPipeline> m_bedPipeline; ///< S4: mesh_bed.vert, the frame's target.
+    std::unique_ptr<QRhiGraphicsPipeline> m_bedFarPipeline; ///< S4c: mesh_bed_far.vert, likewise.
+    QRhiRenderPassDescriptor *m_bedDescriptor = nullptr;
+    std::vector<quint32> m_bedDescriptorFormat;
+    int m_bedSampleCount = 0;
     int m_textureRows = 0;
     int m_textureCells = 0;
     int m_edgeTextureRows = 0;  ///< C6b: rows of the edge textures.
     int m_edgeTextureEdges = 0; ///< C6b: the edges they were sized for.
     bool m_perEdge = false;     ///< C6b: the uploaded colors carry per-edge strokes.
     bool m_edgesSelected = false; ///< Owner 2026-12-10: the uploaded selection flags edges.
+    bool m_ringed = false;        ///< Owner 2026-12-12: the uploaded edge flags carry ring codes.
     /// Scalability S1: what the flag textures hold (empty: nothing written yet), so a selection
     /// change writes only the rows it changed.
     std::vector<quint8> m_uploadedFlags;

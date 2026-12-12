@@ -23,6 +23,7 @@
 #include "scene/geoframe.h"
 #include "scene/globerenderer.h"
 #include "scene/heightfield.h"
+#include "scene/meshbed.h"
 #include "scene/meshlocator.h"
 #include "scene/meshpass.h"
 #include "scene/meshsnapshot.h"
@@ -54,6 +55,7 @@
 #include <algorithm>
 #include <cstring>
 #include <cmath>
+#include <optional>
 #include <functional>
 #include <map>
 #include <memory>
@@ -568,6 +570,24 @@ struct Scene {
     /// Slice D: set before open(): the 60 x 60 quad fixture (several leaves, diagonals, every
     /// cell wet) over the fixture's model instead of its 800 triangles in one leaf.
     bool quads = false;
+    double quadsBedRelief =
+        0.0; ///< S4: sine bumps of this amplitude (m) on the quads' bed (0: flat at 5 m).
+    int quadsAcross =
+        60; ///< S4: quads along each side (60: the 300 m square; more: leaves cut by their extent).
+    double quadsBedWaves = 1.0; ///< S4c: the bumps' wave counts times this (finer bumps).
+    /// S4: set before open(): the mesh at its bed (AtBed) instead of on the ground; the plane
+    /// as the Ground (no terrain provider) instead of the plateau or `terrain`.
+    MeshPlacement placement = MeshPlacement::Draped;
+    bool plane = false;
+    /// S4: set before open(): the mesh's own bed as the Ground (no terrain; the frame input says
+    /// so, as GlobeView::syncMeshBedGround does), read from the results through bedProvider.
+    bool meshBed = false;
+    /// S4b: draw() culls the locator's leaves (MeshPass::setCullingForTests).
+    bool culling = true;
+    /// S4c: draw() lets the leaves whose cells are under a pixel draw their far grid at the bed
+    /// (MeshPass::setFarForTests).
+    bool far = true;
+    LayerMeshBed bedProvider;
     HeightField relief;
     std::shared_ptr<const MeshSnapshot> ground;
     std::shared_ptr<const MeshSnapshot> bare; ///< S2 (B3): the view's geometry for the locator.
@@ -585,6 +605,20 @@ struct Scene {
     std::shared_ptr<const MeshFieldsSnapshot> fields;
 
     [[nodiscard]] HeightTileProvider *heights() { return terrain ? terrain.get() : &plateau; }
+    /*! \brief S4: the Ground's height provider: none on the plane or the mesh-bed Ground. */
+    [[nodiscard]] HeightTileProvider *provider() { return plane || meshBed ? nullptr : heights(); }
+
+    /*! \brief S4: the camera's frame input, flagged for the mesh-bed Ground as the view flags it
+     *         (the ground decal paints the imagery onto the bed; its top the bed's highest). */
+    [[nodiscard]] GlobeRenderer::FrameInput frameInput() const
+    {
+        GlobeRenderer::FrameInput input = inputFor(camera);
+        if (meshBed) {
+            input.meshBedGround = true;
+            input.meshBedTop = relief.relief(bedProvider.maxBed());
+        }
+        return input;
+    }
 
     /*! \brief Loads the fixture and builds the snapshots; false with \p error, empty to skip. */
     bool open(QString *error)
@@ -604,11 +638,18 @@ struct Scene {
             // Slice D: 300 m of 5 m quads about the fixture's 40 m square (500000..500040,
             // 6100000..6100040 in UTM 32 N), a flat bed at 5 m, 1 m of water: at least eight
             // leaves, each with its own offsets, and a diagonal in every cell.
+            // S4c: a file per shape. A scene's reader keeps its file open for the process, so a
+            // later scene's rewrite of the same name fails (unchecked in a release build) and
+            // that scene would read the earlier bed.
             const QString dir = QStringLiteral(SCENE_TEST_OUTPUT) + QStringLiteral("/quads60");
             QDir().mkpath(dir);
-            h5 = particletrace_fixture::writeResults(dir, QStringLiteral("quads60.2d.h5"), 60, 60,
-                                                     QPointF(), 1, 60.0, false,
-                                                     QPointF(499870.0, 6099870.0), 5.0, 5.0)
+            const QString name = QStringLiteral("quads%1_relief%2_waves%3.2d.h5")
+                                     .arg(quadsAcross)
+                                     .arg(quadsBedRelief)
+                                     .arg(quadsBedWaves);
+            h5 = particletrace_fixture::writeResults(dir, name, quadsAcross, quadsAcross, QPointF(),
+                                                     1, 60.0, false, QPointF(499870.0, 6099870.0),
+                                                     5.0, 5.0, quadsBedRelief, quadsBedWaves)
                      .path;
         }
         if (!loaded.open(inp, h5, error))
@@ -619,16 +660,20 @@ struct Scene {
             return false;
         }
         // The mesh on a level terrain: the decal's snapshot and the locator from one topology.
-        relief.setProvider(heights());
-        relief.setMeshPlacement(MeshPlacement::Draped); // U: a terrain Ground's default placement
+        bedProvider.setResults(loaded.results, frame.get()); // S4: the cameras' targets at the bed
+        if (meshBed)
+            relief.setMeshBed(&bedProvider);
+        relief.setProvider(provider());
+        relief.setMeshPlacement(placement); // U: Draped is a terrain Ground's default placement
+        const bool standsOnGround = placement == MeshPlacement::Draped; // S4: AtBed stands alone
         ground = buildMeshSnapshot(*loaded.results, *frame, &relief);
-        if (!ground || !ground->onGround) {
-            *error = QStringLiteral("the mesh is not on the ground");
+        if (!ground || ground->onGround != standsOnGround) {
+            *error = QStringLiteral("the mesh is not where its placement puts it");
             return false;
         }
         bare = buildMeshSnapshot(*loaded.results, *frame, &relief, MeshGroundGeometry::Locator);
-        if (!bare || !bare->onGround) {
-            *error = QStringLiteral("no Locator geometry on the ground");
+        if (!bare || bare->onGround != standsOnGround) {
+            *error = QStringLiteral("no Locator geometry where the placement puts it");
             return false;
         }
         topology = meshTopology(*loaded.results);
@@ -658,12 +703,18 @@ struct Scene {
         const double kx = extent.xMin() + 0.2 * (extent.xMax() - extent.xMin());
         const double ky = extent.yMin() + 0.2 * (extent.yMax() - extent.yMin());
         diagonal = std::hypot(extent.xMax() - extent.xMin(), extent.yMax() - extent.yMin());
-        // The cameras' targets on the ground (the terrain may rise above the bed).
+        // The cameras' targets on the ground (the terrain may rise above the bed); S4: at its
+        // bed the mesh stands above a lower ground, so the targets rise to the bed.
         const auto onGround = [&](double x, double y, Vec3d &world) {
             double lon = 0.0;
             double lat = 0.0;
-            return frame->canvasToGeodetic(x, y, lon, lat) &&
-                   frame->canvasToWorld(x, y, relief.heightAt(lon, lat), world);
+            if (!frame->canvasToGeodetic(x, y, lon, lat))
+                return false;
+            double height = relief.heightAt(lon, lat);
+            if (placement == MeshPlacement::AtBed)
+                if (const std::optional<double> bed = bedProvider.bedAt(lon, lat))
+                    height = std::max(height, relief.relief(*bed));
+            return frame->canvasToWorld(x, y, height, world);
         };
         if (!onGround(cx, cy, center) || !onGround(kx, ky, corner)) {
             *error = QStringLiteral("the cameras' targets are off the frame");
@@ -704,81 +755,115 @@ struct Scene {
               MeshPass::Stats *stats)
     {
         GlobeRenderer renderer;
-        renderer.setHeightProvider(heights());
+        renderer.setHeightProvider(provider());
         MeshPass *mesh = nullptr;
         if (which > 0) {
             auto owned = std::make_unique<MeshPass>();
             mesh = owned.get();
             renderer.addPass(std::move(owned));
-            mesh->setMesh(which >= 3 ? bare : ground);
-            if (which == 2 || which == 3) {
-                mesh->setLocator(locator);
-                mesh->setLocatorBands(bands);
-            }
-            mesh->setColors(colors);
-            mesh->setEdgeStyle(colors->edgeWidth, colors->edgeColor);
-            mesh->setSelection(selection);
-            mesh->setFields(fields);
+            configure(*mesh, which);
         }
-        for (int i = 0; i < 60; ++i) {
-            if (target->frame(renderer, input) < 0.0)
-                return false;
-            if (!renderer.stats().pending)
-                break;
-        }
-        const bool ok = target->frame(renderer, input, image) >= 0.0;
+        const bool ok = settle(renderer, input, image);
         if (mesh && stats)
             *stats = mesh->stats();
         renderer.release();
         return ok;
     }
 
+    /*! \brief S4b: gives \p mesh what draw()'s \p which (1-4) draws, culled as `culling` says. */
+    void configure(MeshPass &mesh, int which) const
+    {
+        mesh.setMesh(which >= 3 ? bare : ground);
+        if (which == 2 || which == 3) {
+            mesh.setLocator(locator);
+            mesh.setLocatorBands(bands);
+        }
+        mesh.setColors(colors);
+        mesh.setEdgeStyle(colors->edgeWidth, colors->edgeColor);
+        mesh.setSelection(selection);
+        mesh.setFields(fields);
+        mesh.setCullingForTests(culling);
+        mesh.setFarForTests(far);
+    }
+
+    /*! \brief S4b: frames \p input until nothing is pending (60 at most), then once more into
+     *         \p image (null: none); false when a frame failed. */
+    bool settle(GlobeRenderer &renderer, const GlobeRenderer::FrameInput &input, QImage *image)
+    {
+        for (int i = 0; i < 60; ++i) {
+            if (target->frame(renderer, input) < 0.0)
+                return false;
+            if (!renderer.stats().pending)
+                break;
+        }
+        return target->frame(renderer, input, image) >= 0.0;
+    }
+
     using Check = std::function<void(const MeshPass::Stats &, const char *)>;
+
+    /*!
+     * \brief Draws the current camera's \p view by the pass without a locator (draw()'s 1) and by
+     *        the locator (\p locatedBy, draw()'s 2 or 3) and compares the pictures, saved under
+     *        \p dir; \p check on each drawing pass's stats. On the ground the pass without a
+     *        locator is the prism decal; at the bed (\p bed, S4) it is the triangles at their
+     *        bed, and the locator must have drawn the bed itself (Stats::bed).
+     */
+    void compareView(const QString &dir, const char *view, const Check &check, int locatedBy,
+                     bool bed)
+    {
+        const GlobeRenderer::FrameInput input = frameInput();
+        QImage bare, decal, located;
+        MeshPass::Stats prism, locate;
+        QVERIFY2(draw(input, 0, &bare, nullptr), "the terrain did not draw");
+        QVERIFY2(draw(input, 1, &decal, &prism), "the decal did not draw");
+        QVERIFY2(draw(input, locatedBy, &located, &locate), "the locator did not draw");
+        if (bed) {
+            QVERIFY2(!prism.locator && !prism.bed && prism.triangles > 0,
+                     "the pass without a locator did not draw the triangles at their bed");
+            QVERIFY2(locate.bed && locate.locator,
+                     "the pass with a locator did not draw the bed through it");
+        } else {
+            QVERIFY2(prism.decal && !prism.locator, "the pass without a locator left the prism");
+            QVERIFY2(locate.decal && locate.locator, "the pass with a locator did not use it");
+        }
+        check(prism, bed ? "the triangles" : "the prism decal");
+        check(locate, "the locator");
+        if (QTest::currentTestFailed())
+            return;
+        decal.save(dir + QStringLiteral("/%1-decal.png").arg(QLatin1String(view)));
+        located.save(dir + QStringLiteral("/%1-locator.png").arg(QLatin1String(view)));
+        differenceImage(located, decal, 8)
+            .save(dir + QStringLiteral("/%1-difference.png").arg(QLatin1String(view)));
+        // Blurred: a line's anti-aliasing may differ by a fraction of a pixel's coverage
+        // between the two (the decal's derivatives straddle triangles at pixel quads, the
+        // locator's are the triangle's own), which is no difference in what is shown.
+        const QImage bareBlur = boxBlurred(bare);
+        const QImage decalBlur = boxBlurred(decal);
+        const QImage locatedBlur = boxBlurred(located);
+        const int footprint = differing(decalBlur, bareBlur, 2);
+        const int differ = differing(locatedBlur, decalBlur, 8);
+        qInfo("%s: footprint %d px, %d differ by more than 8 levels blurred (%.2f %%; %d raw)",
+              view, footprint, differ, footprint > 0 ? 100.0 * differ / footprint : 0.0,
+              differing(located, decal, 8));
+        QVERIFY2(footprint > 1000, "the decal painted almost nothing");
+        QVERIFY2(differ <= footprint / 100,
+                 qPrintable(QStringLiteral("%1: %2 of %3 footprint pixels differ")
+                                .arg(QLatin1String(view))
+                                .arg(differ)
+                                .arg(footprint)));
+    }
 
     /*!
      * \brief Draws the overview, the street and the orbit by both and compares the pictures
      *        (saved under \p folder of the test output), \p check on each drawing pass's stats;
-     *        \p locatedBy the locator drawing compared (draw()'s 2 or 3).
+     *        \p locatedBy the locator drawing compared (draw()'s 2 or 3); \p bed S4's mesh at
+     *        its bed (compareView).
      */
-    void compareViews(const QString &folder, const Check &check, int locatedBy = 2)
+    void compareViews(const QString &folder, const Check &check, int locatedBy = 2,
+                      bool bed = false)
     {
         const QString dir = QStringLiteral(SCENE_TEST_OUTPUT) + QLatin1Char('/') + folder;
         QDir().mkpath(dir);
-        const auto compare = [&](const char *view) {
-            const GlobeRenderer::FrameInput input = inputFor(camera);
-            QImage bare, decal, located;
-            MeshPass::Stats prism, locate;
-            QVERIFY2(draw(input, 0, &bare, nullptr), "the terrain did not draw");
-            QVERIFY2(draw(input, 1, &decal, &prism), "the decal did not draw");
-            QVERIFY2(draw(input, locatedBy, &located, &locate), "the locator did not draw");
-            QVERIFY2(prism.decal && !prism.locator, "the pass without a locator left the prism");
-            QVERIFY2(locate.decal && locate.locator, "the pass with a locator did not use it");
-            check(prism, "the prism decal");
-            check(locate, "the locator");
-            if (QTest::currentTestFailed())
-                return;
-            decal.save(dir + QStringLiteral("/%1-decal.png").arg(QLatin1String(view)));
-            located.save(dir + QStringLiteral("/%1-locator.png").arg(QLatin1String(view)));
-            differenceImage(located, decal, 8)
-                .save(dir + QStringLiteral("/%1-difference.png").arg(QLatin1String(view)));
-            // Blurred: a line's anti-aliasing may differ by a fraction of a pixel's coverage
-            // between the two (the decal's derivatives straddle triangles at pixel quads, the
-            // locator's are the triangle's own), which is no difference in what is shown.
-            const QImage bareBlur = boxBlurred(bare);
-            const QImage decalBlur = boxBlurred(decal);
-            const QImage locatedBlur = boxBlurred(located);
-            const int footprint = differing(decalBlur, bareBlur, 2);
-            const int differ = differing(locatedBlur, decalBlur, 8);
-            qInfo("%s: footprint %d px, %d differ by more than 8 levels blurred (%.2f %%; %d raw)",
-                  view, footprint, differ, footprint > 0 ? 100.0 * differ / footprint : 0.0,
-                  differing(located, decal, 8));
-            QVERIFY2(footprint > 1000, "the decal painted almost nothing");
-            QVERIFY2(differ <= footprint / 100,
-                     qPrintable(QStringLiteral("%1: %2 of %3 footprint pixels differ")
-                                    .arg(QLatin1String(view))
-                                    .arg(differ)
-                                    .arg(footprint)));
-        };
         // Views off the fixture's square grid: a north-up plan view puts whole pixel columns
         // exactly on shared edges (a tie: the decal paints both neighbors there, the locator the
         // first containing triangle), and at a heading of 45 degrees a grid diagonal lies on
@@ -786,15 +871,15 @@ struct Scene {
         // perspective looking nearly straight down.
         camera.setMode(Mode::Perspective);
         camera.lookAt(center, 0.7 * diagonal, 7.0, 8.0);
-        compare("overview");
+        compareView(dir, "overview", check, locatedBy, bed);
         if (QTest::currentTestFailed())
             return;
         camera.lookAt(corner, 60.0, 35.0, 70.0);
-        compare("street");
+        compareView(dir, "street", check, locatedBy, bed);
         if (QTest::currentTestFailed())
             return;
         camera.lookAt(center, 0.25 * diagonal, 37.0, 60.0);
-        compare("orbit");
+        compareView(dir, "orbit", check, locatedBy, bed);
     }
 };
 

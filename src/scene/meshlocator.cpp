@@ -19,6 +19,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cmath>
+#include <cstring>
 #include <functional>
 #include <limits>
 #include <numeric>
@@ -111,6 +112,213 @@ bool barycentric(double x, double y, const float *a, const float *b, const float
     l2 = (e1x * qy - e1y * qx) / det;
     l0 = 1.0 - l1 - l2;
     return true;
+}
+
+/*!
+ * \brief S4c (2026-12-12, the far level of detail at the bed): each leaf's far grid, the tables'
+ *        fifth section (MeshLocatorLeaf::firstGrid, gridTolerance): kFarGrid x kFarGrid nodes over
+ *        its box, each the displayed bed under it (the locator's own search) about the leaf's
+ *        midHeight, all lowered by the most the grid would stand over the bed anywhere in the box
+ *        (a neighbor's cells there too) and 2 mm more; the tolerance is how far under the bed the
+ *        lowered grid may lie anywhere in the box (a ray slipping under a neighbor's edge meets
+ *        it there). A node off the mesh: no grid (-1). Then each leaf's meeting leaves, its depth
+ *        tolerance (their largest grid tolerance) and its band reaching that far under its bed.
+ * \details The gap bed - grid is linear on each piece of the overlay of the mesh's triangles and
+ *          the grid's (each grid quad split from its low corner to its high one, as
+ *          mesh_bed_far.vert draws it), so its extremes lie at the overlay's vertices: the nodes
+ *          (no gap: the grid samples the bed there), the mesh's vertices, and where mesh edges
+ *          cross the grid's lines (x, y and x - y integral in grid units) and the box's sides.
+ *          Every edge of every triangle that meets the box is clipped to it and the gap taken at
+ *          its ends and at each crossing: the bound is exact, not sampled.
+ */
+void buildFarGrids(MeshLocatorSnapshot &out, const std::vector<std::array<int, 3>> &fan,
+                   const std::vector<float> &xy, const std::vector<double> &height,
+                   const std::vector<char> &rim)
+{
+    constexpr int N = MeshLocatorSnapshot::kFarGrid;
+    constexpr int Q = N - 1; // grid quads along an edge
+    // The grid lies this much further under the bed than it must: the depth's last bits (the
+    // locator's bed test keeps a millimeter).
+    constexpr double kUnder = 0.002;
+    const std::size_t base = out.leafTables.size();
+    out.leafTables.resize(base + std::size_t(N) * N * out.leaves.size(), 0u);
+    std::array<double, std::size_t(N) * N> node{};
+    // The leaves whose boxes meet each leaf's, itself included (the leaf grid names them),
+    // increasing: a grid's bound takes their triangles in its box, a leaf's depth tolerance
+    // their grids', and the pass's backstops their far ones.
+    out.meetingLeaves.clear();
+    std::vector<quint32> meeting;
+    const auto cell = [&](double v, double min, double step) {
+        return std::clamp(int((v - min) / step), 0, out.leafGridSize - 1);
+    };
+    for (std::size_t l = 0; l < out.leaves.size(); ++l) {
+        MeshLocatorLeaf &leaf = out.leaves[l];
+        meeting.clear();
+        const int gx0 = cell(leaf.centerX - leaf.halfX, out.leafGridMinX, out.leafGridStepX);
+        const int gx1 = cell(leaf.centerX + leaf.halfX, out.leafGridMinX, out.leafGridStepX);
+        const int gy0 = cell(leaf.centerY - leaf.halfY, out.leafGridMinY, out.leafGridStepY);
+        const int gy1 = cell(leaf.centerY + leaf.halfY, out.leafGridMinY, out.leafGridStepY);
+        for (int gy = gy0; gy <= gy1; ++gy)
+            for (int gx = gx0; gx <= gx1; ++gx) {
+                const std::size_t c =
+                    std::size_t(gy) * std::size_t(out.leafGridSize) + std::size_t(gx);
+                for (quint32 k = 0; k < out.leafGridBins[2 * c + 1]; ++k) {
+                    const quint32 m = out.leafGridLeaves[out.leafGridBins[2 * c] + k];
+                    const MeshLocatorLeaf &other = out.leaves[m];
+                    if (std::abs(other.centerX - leaf.centerX) <= other.halfX + leaf.halfX &&
+                        std::abs(other.centerY - leaf.centerY) <= other.halfY + leaf.halfY)
+                        meeting.push_back(m);
+                }
+            }
+        std::sort(meeting.begin(), meeting.end());
+        meeting.erase(std::unique(meeting.begin(), meeting.end()), meeting.end());
+        leaf.firstMeeting = quint32(out.meetingLeaves.size());
+        leaf.meetingCount = quint32(meeting.size());
+        out.meetingLeaves.insert(out.meetingLeaves.end(), meeting.cbegin(), meeting.cend());
+    }
+    for (std::size_t l = 0; l < out.leaves.size(); ++l) {
+        MeshLocatorLeaf &leaf = out.leaves[l];
+        leaf.firstGrid = quint32(base + std::size_t(N) * N * l);
+        leaf.gridTolerance = -1.0;
+        // On the mesh's rim the true skirt stands: no grid's wall or depth tolerance takes its
+        // place there (nor, by the pass's rule, a far neighbor's).
+        if (rim[l])
+            continue;
+        // The nodes: the bed under each by the locator's own search.
+        bool onMesh = true;
+        for (int j = 0; j < N && onMesh; ++j)
+            for (int i = 0; i < N && onMesh; ++i) {
+                const double x = leaf.centerX - leaf.halfX + 2.0 * leaf.halfX * i / (N - 1);
+                const double y = leaf.centerY - leaf.halfY + 2.0 * leaf.halfY * j / (N - 1);
+                quint32 t = MeshLocatorSnapshot::kNoTriangle;
+                double l0 = 0.0, l1 = 0.0, l2 = 0.0;
+                onMesh = locateMeshCell(out, out.originX + x, out.originY + y, &t) >= 0;
+                if (!onMesh)
+                    break;
+                const std::array<int, 3> &tri = fan[t];
+                onMesh =
+                    barycentric(x, y, &xy[2 * std::size_t(tri[0])], &xy[2 * std::size_t(tri[1])],
+                                &xy[2 * std::size_t(tri[2])], l0, l1, l2);
+                node[std::size_t(j * N + i)] = l0 * height[std::size_t(tri[0])] +
+                                               l1 * height[std::size_t(tri[1])] +
+                                               l2 * height[std::size_t(tri[2])] - leaf.midHeight;
+            }
+        if (!onMesh)
+            continue;
+        const double x0 = leaf.centerX - leaf.halfX;
+        const double y0 = leaf.centerY - leaf.halfY;
+        const double sx = 2.0 * leaf.halfX / Q;
+        const double sy = 2.0 * leaf.halfY / Q;
+        // The grid's height at grid coordinates (gx, gy), each in [0, Q].
+        const auto gridAt = [&](double gx, double gy) {
+            gx = std::clamp(gx, 0.0, double(Q));
+            gy = std::clamp(gy, 0.0, double(Q));
+            const int i = std::min(int(gx), Q - 1);
+            const int j = std::min(int(gy), Q - 1);
+            const double fx = gx - i;
+            const double fy = gy - j;
+            const double h00 = node[std::size_t(j * N + i)];
+            const double h10 = node[std::size_t(j * N + i + 1)];
+            const double h01 = node[std::size_t((j + 1) * N + i)];
+            const double h11 = node[std::size_t((j + 1) * N + i + 1)];
+            return fx >= fy ? h00 + fx * (h10 - h00) + fy * (h11 - h10)
+                            : h00 + fy * (h01 - h00) + fx * (h11 - h01);
+        };
+        double over = 0.0;  // the most the grid stands over the bed in the box
+        double under = 0.0; // the most it lies under the bed in the box
+        const auto edge = [&](int a, int b) {
+            const double ax = (double(xy[2 * std::size_t(a)]) - x0) / sx;
+            const double ay = (double(xy[2 * std::size_t(a) + 1]) - y0) / sy;
+            const double dx = (double(xy[2 * std::size_t(b)]) - x0) / sx - ax;
+            const double dy = (double(xy[2 * std::size_t(b) + 1]) - y0) / sy - ay;
+            // Clipped to the box: p t <= q for each side.
+            double t0 = 0.0;
+            double t1 = 1.0;
+            const auto clip = [&](double p, double q) {
+                if (p == 0.0)
+                    return q >= 0.0;
+                const double r = q / p;
+                if (p < 0.0)
+                    t0 = std::max(t0, r);
+                else
+                    t1 = std::min(t1, r);
+                return t0 <= t1;
+            };
+            if (!clip(-dx, ax) || !clip(dx, Q - ax) || !clip(-dy, ay) || !clip(dy, Q - ay))
+                return;
+            const double ha = height[std::size_t(a)] - leaf.midHeight;
+            const double hb = height[std::size_t(b)] - leaf.midHeight;
+            const auto at = [&](double t) {
+                const double gap = ha + t * (hb - ha) - gridAt(ax + t * dx, ay + t * dy);
+                over = std::max(over, -gap);
+                under = std::max(under, gap);
+            };
+            at(t0);
+            at(t1);
+            // Where u + t du is integral between the clipped ends: a grid line crossed.
+            const auto crossings = [&](double u, double du) {
+                if (du == 0.0)
+                    return;
+                const double ua = u + t0 * du;
+                const double ub = u + t1 * du;
+                for (double k = std::floor(std::min(ua, ub)) + 1.0; k < std::max(ua, ub); k += 1.0)
+                    at((k - u) / du);
+            };
+            crossings(ax, dx);
+            crossings(ay, dy);
+            crossings(ay - ax, dy - dx);
+        };
+        // The meeting leaves' triangles' edges; a neighbor's triangle away from the box adds
+        // nothing.
+        for (quint32 k = 0; k < leaf.meetingCount; ++k) {
+            const quint32 m = out.meetingLeaves[leaf.firstMeeting + k];
+            const MeshLocatorLeaf &other = out.leaves[m];
+            const bool own = m == quint32(l);
+            for (quint32 r = other.firstTriangle; r < other.firstTriangle + other.triangleCount;
+                 ++r) {
+                const std::array<int, 3> &t = fan[out.leafTables[r]];
+                if (!own) {
+                    double minX = std::numeric_limits<double>::infinity();
+                    double minY = minX;
+                    double maxX = -minX;
+                    double maxY = -minX;
+                    for (int v : t) {
+                        minX = std::min(minX, double(xy[2 * std::size_t(v)]));
+                        maxX = std::max(maxX, double(xy[2 * std::size_t(v)]));
+                        minY = std::min(minY, double(xy[2 * std::size_t(v) + 1]));
+                        maxY = std::max(maxY, double(xy[2 * std::size_t(v) + 1]));
+                    }
+                    if (maxX < x0 || minX > x0 + 2.0 * leaf.halfX || maxY < y0 ||
+                        minY > y0 + 2.0 * leaf.halfY)
+                        continue;
+                }
+                edge(t[0], t[1]);
+                edge(t[1], t[2]);
+                edge(t[2], t[0]);
+            }
+        }
+        // Lowered under the bed everywhere in the box; the box's band reaches down to it.
+        const double down = over + kUnder;
+        leaf.gridTolerance = under + down;
+        double lowest = std::numeric_limits<double>::infinity();
+        for (std::size_t k = 0; k < node.size(); ++k) {
+            const float value = float(node[k] - down);
+            lowest = std::min(lowest, double(value));
+            std::memcpy(&out.leafTables[leaf.firstGrid + k], &value, sizeof value);
+        }
+        leaf.minHeight = std::min(leaf.minHeight, lowest);
+    }
+    // A leaf's depth tolerance: the largest grid tolerance among its meeting leaves; the box the
+    // locator draws reaches that far under its lowest bed (slab - maxHeight, about midHeight),
+    // so a depth on a neighbor's grid or wall over its cells lies in it.
+    for (MeshLocatorLeaf &leaf : out.leaves) {
+        double tolerance = 0.0;
+        for (quint32 k = 0; k < leaf.meetingCount; ++k)
+            tolerance = std::max(
+                tolerance, out.leaves[out.meetingLeaves[leaf.firstMeeting + k]].gridTolerance);
+        leaf.depthTolerance = tolerance;
+        leaf.minHeight = std::min(leaf.minHeight, leaf.slab - leaf.maxHeight - tolerance);
+    }
 }
 
 } // namespace
@@ -211,6 +419,8 @@ buildMeshLocator(const MeshTopology &topology, const GeoFrame &frame, const Heig
         return it == edgeIndex.end() ? kNoMeshEdge : it->second;
     };
     // Slice D: the records are written leaf by leaf below, in leaf order, by leaf-local ids.
+    // S4c: how many valid triangles have each edge (two at most): one alone, the mesh's rim.
+    std::vector<quint8> edgeUses(edgeIndex.size(), 0);
 
     // The valid triangles along the Morton curve of their centroids.
     std::vector<quint32> order;
@@ -303,6 +513,7 @@ buildMeshLocator(const MeshTopology &topology, const GeoFrame &frame, const Heig
     std::vector<quint32> recordTopology; // the topology's triangle of each record
     std::vector<quint32> leafEdges;      // the leaves' edge tables, one after another
     std::vector<quint32> vertexIds;      // S3: the leaves' vertex entries' topology vertex ids
+    std::vector<quint32> heightWords;    // S4: the entries' displayed heights about the leaf's mid
     recordTopology.reserve(order.size());
     out->triangleWords.reserve(order.size() * std::size_t(MeshLocatorSnapshot::kWordsPerTriangle));
     Vec3d anchorSum;
@@ -331,6 +542,7 @@ buildMeshLocator(const MeshTopology &topology, const GeoFrame &frame, const Heig
         }
         const double slab = std::max(kSlabMeters, 0.5 * longest) * exaggeration;
         leaf.slab = slab;
+        leaf.longestEdge = longest; // S4c: the far switch's
         leaf.midHeight = 0.5 * (minH + maxH);
         leaf.minHeight = minH - slab - leaf.midHeight;
         leaf.maxHeight = maxH + slab - leaf.midHeight;
@@ -399,6 +611,7 @@ buildMeshLocator(const MeshTopology &topology, const GeoFrame &frame, const Heig
         leaf.firstVertex = quint32(out->leafVertexXY.size() / 2);
         leaf.firstEdge = quint32(leafEdges.size());     // made absolute once the records are known
         leaf.firstVertexId = quint32(vertexIds.size()); // S3: likewise, after the edge tables
+        leaf.firstHeight = quint32(heightWords.size()); // S4: likewise, after the vertex ids
         for (quint32 i = run.first; i < run.first + run.count; ++i) {
             const quint32 t = order[i];
             std::array<quint32, 3> lv{};
@@ -411,6 +624,11 @@ buildMeshLocator(const MeshTopology &topology, const GeoFrame &frame, const Heig
                     out->leafVertexXY.push_back(xy[std::size_t(v) * 2]);
                     out->leafVertexXY.push_back(xy[std::size_t(v) * 2 + 1]);
                     vertexIds.push_back(quint32(v));
+                    // S4: the bed's own depth draw (mesh_bed.vert) places the entry from this.
+                    const float about = float(height[std::size_t(v)] - leaf.midHeight);
+                    quint32 bits = 0;
+                    std::memcpy(&bits, &about, sizeof bits);
+                    heightWords.push_back(bits);
                 }
                 lv[k] = localVertex[std::size_t(v)];
                 const quint32 e = edgeAt(fan[t][(k + 1) % 3], fan[t][(k + 2) % 3]);
@@ -418,6 +636,8 @@ buildMeshLocator(const MeshTopology &topology, const GeoFrame &frame, const Heig
                     le[k] = MeshLocatorSnapshot::kNoLocalEdge;
                     continue;
                 }
+                if (edgeUses[e] < 2)
+                    ++edgeUses[e]; // S4c
                 if (localEdge[e] == kUnmapped) {
                     localEdge[e] = leaf.edgeCount++;
                     touchedEdges.push_back(e);
@@ -441,15 +661,26 @@ buildMeshLocator(const MeshTopology &topology, const GeoFrame &frame, const Heig
     }
     if (out->leaves.empty())
         return nullptr;
+    // S4c: the leaves with a cell on the mesh's rim (an edge of theirs no other valid triangle
+    // has; a quad's diagonal is no mesh edge).
+    std::vector<char> rim(out->leaves.size(), 0);
+    for (std::size_t l = 0; l < out->leaves.size(); ++l) {
+        const MeshLocatorLeaf &leaf = out->leaves[l];
+        for (quint32 k = 0; k < leaf.edgeCount && !rim[l]; ++k)
+            rim[l] = edgeUses[leafEdges[leaf.firstEdge + k]] == 1;
+    }
     // Slice D: the tables' tail: the records' topology triangles, then the edge tables (the
-    // leaves' firstEdge made absolute); the pair textures' padding.
+    // leaves' firstEdge made absolute), S3 the vertex ids, S4 the displayed heights; the pair
+    // textures' padding.
     const std::size_t records = recordTopology.size();
     out->leafTables = std::move(recordTopology);
     out->leafTables.insert(out->leafTables.end(), leafEdges.cbegin(), leafEdges.cend());
     out->leafTables.insert(out->leafTables.end(), vertexIds.cbegin(), vertexIds.cend()); // S3
+    out->leafTables.insert(out->leafTables.end(), heightWords.cbegin(), heightWords.cend());
     for (MeshLocatorLeaf &leaf : out->leaves) {
         leaf.firstEdge += quint32(records);
         leaf.firstVertexId += quint32(records + leafEdges.size());
+        leaf.firstHeight += quint32(records + leafEdges.size() + vertexIds.size()); // S4
     }
     if ((out->leafVertexXY.size() / 2) % 2 == 1) {
         out->leafVertexXY.push_back(0.0f);
@@ -492,6 +723,8 @@ buildMeshLocator(const MeshTopology &topology, const GeoFrame &frame, const Heig
         out->leafGridBins.push_back(quint32(list.size()));
         out->leafGridLeaves.insert(out->leafGridLeaves.end(), list.cbegin(), list.cend());
     }
+    // S4c: the far grids, by the leaf grid's search, the tables' fifth section.
+    buildFarGrids(*out, fan, xy, height, rim);
     return out;
 }
 

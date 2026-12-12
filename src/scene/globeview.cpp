@@ -832,7 +832,8 @@ void GlobeView::rebuildMesh()
     // drawn from the values on the GPU (buildMeshValues, buildMeshFields(valuesOnGpu)); a step
     // then refreshes the values and the fields (no arrays) and leaves cell colors that hold
     // nothing of the step as they are (the same object, no build). Elsewhere a step recolors.
-    const bool valuesOnGpu = results && m_meshSnapshot && m_meshSnapshot->onGround &&
+    const bool valuesOnGpu = results && m_meshSnapshot &&
+                             (m_meshSnapshot->onGround || m_meshSnapshot->ownDepth) && // S4
                              results->fastSurfaceValues() != nullptr;
     const bool stepOnly = m_meshStepDirty && !m_meshColorsDirty && valuesOnGpu && m_meshColors &&
                           !m_meshColors->stepsWithTime;
@@ -926,7 +927,10 @@ void GlobeView::rebuildMeshLocator(SWMM2DResultsLayer *results, SWMM2DMeshLayer 
     // Scalability S2: on the ground the cells are found per pixel by the locator, built from the
     // same topology as the geometry, once per geometry and relief (its tables never read the
     // terrain); the ground's height band under each leaf follows the terrain tiles instead.
-    if (!m_meshSnapshot || !m_meshSnapshot->onGround || !m_frame || !m_frame->isGlobe()) {
+    // S4 (2026-12-12): at the bed as well (the bare geometry's own depth comes from the
+    // locator's tables, MeshSnapshot::ownDepth).
+    if (!m_meshSnapshot || !(m_meshSnapshot->onGround || m_meshSnapshot->ownDepth) || !m_frame ||
+        !m_frame->isGlobe()) {
         m_meshLocator.reset();
         m_meshBands.reset();
         m_item->setMeshLocator(nullptr);
@@ -963,10 +967,12 @@ void GlobeView::rebuildMeshLocator(SWMM2DResultsLayer *results, SWMM2DMeshLayer 
         auto srs = std::make_shared<SpatialReferenceSystem>(*m_canvas->canvasSRS());
         HeightField relief;
         relief.setRelief(exaggeration, baseHeight);
-        relief.setMeshPlacement(MeshPlacement::Draped);
+        relief.setMeshPlacement(m_heightField.meshPlacement()); // S4: the bands follow it
         // Slice C: under a terrain the job builds the bands too (they read the cached tiles,
-        // thread-safe with the provider): the locator comes with them.
-        if (m_heightField.kind() == HeightField::SurfaceKind::Terrain) {
+        // thread-safe with the provider): the locator comes with them. At the bed the bands
+        // are the leaves' own (S4): built in place after (rebuildMeshBands).
+        if (m_heightField.kind() == HeightField::SurfaceKind::Terrain &&
+            m_heightField.meshOnGround()) {
             relief.setProvider(m_heightField.provider());
             ++m_meshBandsBuilds;
         }
@@ -1000,7 +1006,8 @@ void GlobeView::onMeshLocatorReady()
     SWMM2DMeshLayer *mesh = results ? nullptr : meshLayer2D();
     QObject *source = results ? static_cast<QObject *>(results) : mesh;
     const double metersPerUnit = mesh ? meshMetersPerUnit(*mesh) : 1.0;
-    const bool wanted = m_meshSnapshot && m_meshSnapshot->onGround && source &&
+    const bool wanted = m_meshSnapshot && (m_meshSnapshot->onGround || m_meshSnapshot->ownDepth) &&
+                        source && // S4
                         source == m_meshSource && m_meshLocatorJobSource == source &&
                         m_meshSnapshot->geomRevision == m_meshLocatorJob.geomRevision &&
                         m_heightField.exaggeration() == m_meshLocatorJob.exaggeration &&
@@ -1023,7 +1030,9 @@ void GlobeView::onMeshLocatorReady()
 
 void GlobeView::onDrapeSettled()
 {
-    if (m_meshSnapshot && m_meshSnapshot->onGround && m_meshSnapshot->chunks.empty()) {
+    // A bare geometry (on the ground, or at the bed: S4) holds nothing the tiles place.
+    if (m_meshSnapshot && (m_meshSnapshot->onGround || m_meshSnapshot->ownDepth) &&
+        m_meshSnapshot->chunks.empty()) {
         invalidateMeshBands();
         return;
     }
@@ -1043,8 +1052,10 @@ void GlobeView::rebuildMeshBands()
 {
     if (!m_meshLocator)
         return;
-    if (m_heightField.kind() != HeightField::SurfaceKind::Terrain) {
-        // On the plane or the bed the bands are the base or the leaves' own: built in place.
+    if (m_heightField.kind() != HeightField::SurfaceKind::Terrain ||
+        !m_heightField.meshOnGround()) {
+        // On the plane or the bed the bands are the base or the leaves' own: built in place
+        // (S4: at the bed under a terrain too: the bed's own, no tile read).
         ++m_meshBandsBuilds;
         m_meshBands = buildMeshLocatorBands(*m_meshLocator, m_heightField);
         m_meshBandsOffGui = false;
@@ -1062,7 +1073,7 @@ void GlobeView::rebuildMeshBands()
     HeightField relief;
     relief.setProvider(m_heightField.provider());
     relief.setRelief(m_heightField.exaggeration(), m_heightField.baseHeight());
-    relief.setMeshPlacement(MeshPlacement::Draped);
+    relief.setMeshPlacement(m_heightField.meshPlacement()); // Draped here (the check above)
     QThread *gui = QThread::currentThread();
     m_meshBandsWatcher->setFuture(QtConcurrent::run([locator = m_meshLocator, relief, gui]() {
         MeshBandsResult result;
@@ -1079,8 +1090,13 @@ void GlobeView::onMeshBandsReady()
     m_meshBandsPending = false;
     const MeshBandsResult result = m_meshBandsWatcher->result();
     // Its locator's still: adopted (a hidden layer keeps them for its return); another's: that
-    // locator's job brings its own.
-    if (m_meshLocator && result.bands && result.bands->locatorRevision == m_meshLocator->revision) {
+    // locator's job brings its own. S4: the locator stays across a placement change, so bands
+    // read from the terrain that land once the mesh left it (at its bed, the bed's own built in
+    // place) are dropped.
+    const bool onTheTerrain =
+        m_heightField.kind() == HeightField::SurfaceKind::Terrain && m_heightField.meshOnGround();
+    if (onTheTerrain && m_meshLocator && result.bands &&
+        result.bands->locatorRevision == m_meshLocator->revision) {
         m_meshBands = result.bands;
         m_meshBandsOffGui = result.offGui;
         m_item->setMeshLocatorBands(m_meshBands);

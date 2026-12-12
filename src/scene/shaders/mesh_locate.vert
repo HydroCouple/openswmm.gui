@@ -1,16 +1,23 @@
 #version 440
 
 // Scalability S2: the 2D mesh on the ground by a per-pixel cell locator (meshlocator.h).
-// One box per leaf of the locator, instanced (gl_InstanceIndex names the leaf, gl_VertexIndex
-// one of 36 corners: six faces of two triangles), from the leaf texture (binding 6, RGBA32F,
+// One box per drawn leaf of the locator, instanced (S4b: the instance's leaf index comes from
+// the drawn leaves' list, a per-instance attribute; gl_VertexIndex one of 36 corners: six faces
+// of two triangles), from the leaf texture (binding 6, RGBA32F,
 // 16 texels per leaf): its anchor relative to the locator's anchor, its frame's columns (world
 // per scene x, per scene y, per meter of height), its box (center, half extents) and its height
 // band. The fragment shader (mesh_locate.frag) keeps the faces turned away from the eye and
-// paints the ground under each of their pixels.
+// paints the ground under each of their pixels. S4c: a list entry's top bit says the leaf's box
+// meets a far leaf's (its own included): far grids (mesh_bed_far.vert) may then give the depth
+// over its cells, so its depth tolerance (texel 12) goes to the fragment shader, whose bed-plane
+// test lets that much through.
+
+layout(location = 0) in uint drawnLeaf; // S4b: one per instance
 
 layout(location = 0) out vec3 eyePosition;
 layout(location = 1) flat out vec3 faceNormal; // outward, eye space
 layout(location = 2) flat out int leafIndex;
+layout(location = 3) flat out float farTolerance; // S4c: 0 for a leaf no far one meets
 
 layout(std140, binding = 0) uniform Locate {
     mat4 viewFromAnchor; // eye space from the locator's anchor frame
@@ -27,7 +34,7 @@ layout(std140, binding = 0) uniform Locate {
     vec4 exposure;       // the sun's brightness on the lit face (1 unlit), -, -, -
     vec4 decal;          // -, -, 1 when clip depth runs 0 to 1, 1 when the rows run against clip y
     vec4 drape;          // the ground's push-back: meters, a share of the distance, ortho per meter
-    vec4 grid;           // bins along a leaf's edge, texels per leaf, -, -
+    vec4 grid;           // bins along a leaf's edge, texels per leaf, - (S4b), bed mode (S4)
     vec4 stage;          // draw the cells, field layers in this draw, draw the edges and selection, -
 } locate;
 
@@ -47,7 +54,7 @@ const int kCorners[36] = int[36](0, 1, 3, 0, 3, 2, 4, 5, 7, 4, 7, 6, 0, 2, 6, 0,
 
 void main()
 {
-    int leaf = gl_InstanceIndex;
+    int leaf = int(drawnLeaf & 0x7fffffffu); // S4b: from the drawn leaves' list
     vec3 anchor = leafTexel(leaf, 0).xyz;
     vec3 mx = leafTexel(leaf, 1).xyz;
     vec3 my = leafTexel(leaf, 2).xyz;
@@ -65,4 +72,5 @@ void main()
     eyePosition = eye.xyz;
     gl_Position = locate.projection * eye;
     leafIndex = leaf;
+    farTolerance = (drawnLeaf & 0x80000000u) != 0u ? max(leafTexel(leaf, 12).z, 0.0) : 0.0;
 }

@@ -24,10 +24,12 @@
 #include "render/qsgpremultiply.h"
 #include "render/resultscalargeometry.h"
 #include "render/sublayers/contourbandsublayer.h"
+#include "render/sublayers/coupledcellsublayer.h"
 #include "render/sublayers/couplednodesublayer.h"
 #include "render/sublayers/flowstreaksublayer.h"
 #include "render/sublayers/groundwatermarkersublayer.h"
 #include "render/sublayers/isolinesublayer.h"
+#include "render/sublayers/meshbcsublayer.h"
 #include "render/sublayers/meshedgesublayer.h"
 #include "render/sublayers/meshfillsublayer.h"
 #include "render/sublayers/meshnodesublayer.h"
@@ -384,6 +386,10 @@ std::shared_ptr<const MeshSnapshot> buildFromFan(const MeshTopology &topology,
     out->geomRevision = topology.geomRevision;
     out->meanHeight = placed > 0 ? heightSum / placed : 0.0;
     out->onGround = meshOnGround(frame, relief);
+    // S4: built bare at its bed (under any Ground, the mesh-bed Ground's default placement
+    // included) the pass draws the bed's depth from the locator's tables; on the ground the
+    // tiles draw the depth under the cells.
+    out->ownDepth = bare && !out->onGround;
 
     // C6b: each edge's slope (its bed difference over its length in the canvas CRS, as 2D's
     // wireframe takes it) as a share of the steepest edge's; 0 everywhere on a level mesh.
@@ -448,8 +454,17 @@ std::shared_ptr<const MeshSnapshot> buildFromFan(const MeshTopology &topology,
             if (!frame.canvasToWorld(scene[a].x(), -scene[a].y(), base, baseA) ||
                 !frame.canvasToWorld(scene[b].x(), -scene[b].y(), base, baseB))
                 continue;
-            const Vec3d &topA = world[std::size_t(a)];
-            const Vec3d &topB = world[std::size_t(b)];
+            // S4: a bare geometry at the bed places its boundary vertices here alone.
+            Vec3d topA;
+            Vec3d topB;
+            if (bare) {
+                if (!placeAtBed(scene[a], bed[std::size_t(a)], frame, relief, topA) ||
+                    !placeAtBed(scene[b], bed[std::size_t(b)], frame, relief, topB))
+                    continue;
+            } else {
+                topA = world[std::size_t(a)];
+                topB = world[std::size_t(b)];
+            }
             const auto cell = quint32(triCell[std::size_t(loop.triangles[i])]);
             MeshChunk &chunk = chunkFor(out->skirt, openSkirtChunk, topA, span);
             appendTriangle(chunk, topA, topB, baseB, cell, 7u, kNoEdges);
@@ -481,8 +496,11 @@ std::shared_ptr<const MeshSnapshot> buildFromFan(const MeshTopology &topology,
 bool meshBuiltWithoutTriangles(const GeoFrame &frame, const HeightField *relief,
                                MeshGroundGeometry geometry)
 {
-    return geometry == MeshGroundGeometry::Locator && meshOnGround(frame, relief) &&
-           relief->kind() != HeightField::SurfaceKind::Mesh;
+    // S4: at the bed as well (the bed's depth is drawn from the locator's tables,
+    // MeshSnapshot::ownDepth); on the mesh-bed Ground the cells on it are the ground's depth
+    // (kept, as before); the flat frame keeps the triangles.
+    return geometry == MeshGroundGeometry::Locator && frame.isGlobe() &&
+           (!meshOnGround(frame, relief) || relief->kind() != HeightField::SurfaceKind::Mesh);
 }
 
 double meshDisplayedHeight(const QPointF &scene, double bed, const GeoFrame &frame,
@@ -1458,6 +1476,101 @@ void selectMeshEdgesAndVertices(const SWMM2DMeshLayer &mesh, const MeshSnapshot 
     }
 }
 
+quint32 packWithOpacity(const QColor &color, double opacity);
+
+/*!
+ * \brief The edge slots of \p mesh on its boundary (one cell's), cached per \p geometry build:
+ *        finding them reads every cell's edges, the ring's Wall codes then only these.
+ */
+const std::vector<int> &boundarySlots(const SWMM2DMeshLayer &mesh, const MeshSnapshot &geometry)
+{
+    struct Cache {
+        const SWMM2DMeshLayer *mesh = nullptr;
+        quint64 geometry = 0;   // MeshSnapshot::revision, new for every build of any layer
+        std::vector<int> edges; // their slots
+    };
+    static Cache cache; // GUI thread
+    if (cache.mesh != &mesh || cache.geometry != geometry.revision) {
+        cache.mesh = &mesh;
+        cache.geometry = geometry.revision;
+        cache.edges.clear();
+        const auto &cells = mesh.mesh().triangles;
+        for (int c = 0; c < int(cells.size()); ++c)
+            for (int k = 0; k < cells[c].vertexCount(); ++k)
+                if (mesh.isBoundaryEdge(c, k))
+                    cache.edges.push_back(mesh::edgeSlot(c, k));
+    }
+    return cache.edges;
+}
+
+/*!
+ * \brief Owner 2026-12-12: \p mesh's coupled cells (flags bit 1) and its ring (edgeFlags bits
+ *        1-3 over \p geometry's edges, MeshSelectionSnapshot's codes) into \p out with their
+ *        palette, as 2D draws them; none while the layer or the row is hidden; a hidden type
+ *        marks nothing (2D's wireframe draws the edge). After the selection's own edge flags.
+ */
+void markRingAndCouplings(const SWMM2DMeshLayer &mesh, const MeshSnapshot *geometry,
+                          MeshSelectionSnapshot &out)
+{
+    if (!mesh.isVisible() || mesh.opacity() <= 0.0)
+        return;
+    const double layerOpacity = layerFactor(mesh);
+    if (const auto *row = mesh.coupledCellSublayer();
+        row && row->isVisible() && row->coupledStyle()) {
+        const OpenSWMM::Render::CoupledCellStyle &style = *row->coupledStyle();
+        const double opacity = row->opacity() * layerOpacity;
+        out.coupledFill = packWithOpacity(style.fillColor(), opacity);
+        out.coupledOutline = packWithOpacity(style.outlineColor(), opacity);
+        out.coupledOutlineWidthPx = float(style.outlineWidthPx());
+        for (const auto &coupling : mesh.cellCouplings()) {
+            if (coupling.nodeId.isEmpty() || coupling.tri < 0 || coupling.tri >= out.cellCount)
+                continue;
+            quint8 &flag = out.flags[std::size_t(coupling.tri)];
+            if ((flag & 2u) == 0u) {
+                flag |= 2u;
+                ++out.coupledCells;
+            }
+        }
+    }
+    const auto *row = mesh.meshBcSublayer();
+    if (!row || !row->isVisible() || !row->bcStyle() || !geometry ||
+        geometry->cellCount != out.cellCount)
+        return;
+    const OpenSWMM::Render::MeshBcStyle &style = *row->bcStyle();
+    const double opacity = row->opacity() * layerOpacity;
+    constexpr int kWall = 7;
+    for (int t = 1; t < OpenSWMM::Render::MeshBcStyle::kBcTypeCount; ++t) {
+        out.ringColors[std::size_t(t)] = packWithOpacity(style.bcColorForType(t), opacity);
+        out.ringWidths[std::size_t(t)] = float(style.bcWidthForType(t));
+    }
+    out.ringColors[kWall] = packWithOpacity(style.wallColor(), opacity);
+    if (out.edgeFlags.size() != geometry->edgeSlopes.size())
+        out.edgeFlags.assign(geometry->edgeSlopes.size(), 0u);
+    const auto mark = [&](int slot, int code) {
+        const int cell = mesh::slotCell(slot);
+        const int local = mesh::slotLocal(slot);
+        if (slot < 0 || std::size_t(cell) >= geometry->cellEdges.size() || local < 0 || local >= 4)
+            return;
+        const quint32 edge = geometry->cellEdges[std::size_t(cell)][std::size_t(local)];
+        if (edge == kNoMeshEdge || edge >= out.edgeFlags.size() || (out.edgeFlags[edge] >> 1) != 0u)
+            return;
+        out.edgeFlags[edge] = quint8(out.edgeFlags[edge] | (code << 1));
+        ++out.ringEdges;
+    };
+    const auto &edgeSlots = mesh.m_sceneEdgeSlot;
+    const auto &bcs = mesh.edgeBCs();
+    for (const qint32 e : mesh.bcSceneEdges()) {
+        const qint32 slot = e >= 0 && e < edgeSlots.size() ? edgeSlots[e] : -1;
+        const int type = slot >= 0 && slot < bcs.size() ? int(bcs[slot].type) : 0;
+        if (type > 0 && type < kWall && style.bcTypeVisible(type))
+            mark(slot, type);
+    }
+    if (style.wallVisible())
+        for (const int slot : boundarySlots(mesh, *geometry))
+            if (slot < bcs.size() && int(bcs[slot].type) == 0)
+                mark(slot, kWall);
+}
+
 } // namespace
 
 std::shared_ptr<const MeshSelectionSnapshot> buildMeshSelection(const SWMM2DMeshLayer &layer,
@@ -1479,6 +1592,7 @@ std::shared_ptr<const MeshSelectionSnapshot> buildMeshSelection(const SWMM2DMesh
         ++out->selectedCount;
     }
     selectMeshEdgesAndVertices(layer, geometry, *out, frame, relief);
+    markRingAndCouplings(layer, geometry, *out);
     return out;
 }
 
@@ -1592,8 +1706,10 @@ buildMeshSelection(const SWMM2DResultsLayer &layer, const SWMM2DMeshLayer *meshR
     }
     // Owner 2026-12-10: the mesh layer's picked edges and vertices show with the results too; its
     // cells and vertices are numbered as the results' (as the cells' colors assume).
-    if (meshRows && int(meshRows->mesh().triangles.size()) == cellCount)
+    if (meshRows && int(meshRows->mesh().triangles.size()) == cellCount) {
         selectMeshEdgesAndVertices(*meshRows, geometry, *out, frame, relief);
+        markRingAndCouplings(*meshRows, geometry, *out);
+    }
     return out;
 }
 

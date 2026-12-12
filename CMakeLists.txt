@@ -2132,6 +2132,9 @@ if(${QT_VERSION_MAJOR} GREATER_EQUAL 6)
             src/scene/shaders/mesh_cells_decal.frag
             src/scene/shaders/mesh_locate.vert
             src/scene/shaders/mesh_locate.frag
+            src/scene/shaders/mesh_bed.vert
+            src/scene/shaders/mesh_bed_far.vert
+            src/scene/shaders/mesh_bed.frag
             src/scene/shaders/mesh_field.frag
             src/scene/shaders/depth_copy.vert
             src/scene/shaders/depth_copy.frag

@@ -30,7 +30,10 @@ namespace
 constexpr quint32 kVertexBytes = sizeof(MeshVertex);
 /// mesh_cells.vert's Mesh block; owner 2026-12-10 (M5): two more matrices and three vectors for
 /// the ground decal.
-constexpr quint32 kUniformBytes = 2 * 64 + 9 * 16 + 2 * 64 + 3 * 16;
+/// Owner 2026-12-12: the ring and coupled cells' tail of the Mesh and Locate blocks (putRing):
+/// eight colors, two vectors of widths, the coupled fill and outline, one vector of switches.
+constexpr quint32 kRingBytes = 13 * 16;
+constexpr quint32 kUniformBytes = 2 * 64 + 9 * 16 + 2 * 64 + 3 * 16 + kRingBytes;
 /// Phase D: mesh_field.frag's Field block: mode, limits, below, then the levels and the colors;
 /// S3: then the ramp's range and above color, and the ramp as 256 uvec4 of four packed colors.
 constexpr quint32 kFieldBytes =
@@ -43,8 +46,9 @@ constexpr std::size_t kFieldRampAt = kFieldAboveAt + 4;
 static_assert(offsetof(MeshVertex, triangle) == 28, "mesh_cells.vert reads the triangle at 28");
 /// Phase D: the field limits stay finite (a shader built for fast math may take no infinity).
 constexpr double kFieldLimit = 1.0e30;
-/// Scalability S2: mesh_locate.vert's Locate block: four matrices and twelve vectors.
-constexpr quint32 kLocateBytes = 4 * 64 + 12 * 16;
+/// Scalability S2: mesh_locate.vert's Locate block: four matrices and twelve vectors, then
+/// the ring's tail (mesh_locate.frag; the vertex stages stop before it).
+constexpr quint32 kLocateBytes = 4 * 64 + 12 * 16 + kRingBytes;
 
 QShader loadShader(const char *name)
 {
@@ -71,6 +75,33 @@ void putColor(float *dst, const QColor &color)
     dst[1] = float(rgb.greenF());
     dst[2] = float(rgb.blueF());
     dst[3] = float(rgb.alphaF());
+}
+
+/*!
+ * \brief Owner 2026-12-12: the ring and coupled cells' tail (kRingBytes) at \p at, from
+ *        \p selection (null: none): the ring's straight colors by code, their widths in
+ *        logical px four a vector, the coupled fill and outline, then whether the edge
+ *        flags carry the ring (x) and the coupled outline's half width in device px (y).
+ */
+void putRing(float *at, const MeshSelectionSnapshot *selection, bool ringed, double dpr)
+{
+    std::fill(at, at + kRingBytes / sizeof(float), 0.0f);
+    if (!selection)
+        return;
+    const auto put = [](float *dst, quint32 rgba) { // straight RGBA8, red low
+        for (int i = 0; i < 4; ++i)
+            dst[i] = float((rgba >> (8 * i)) & 0xffu) / 255.0f;
+    };
+    for (std::size_t code = 0; code < selection->ringColors.size(); ++code) {
+        put(at + 4 * code, selection->ringColors[code]);
+        at[32 + code] = selection->ringWidths[code];
+    }
+    put(at + 40, selection->coupledFill);
+    put(at + 44, selection->coupledOutline);
+    at[48] = ringed ? 1.0f : 0.0f;
+    at[49] = selection->coupledCells > 0
+                 ? float(0.5 * double(selection->coupledOutlineWidthPx) * dpr)
+                 : 0.0f;
 }
 
 /*!
@@ -163,6 +194,18 @@ QRhiVertexInputLayout vertexLayout()
                           {0, 1, QRhiVertexInputAttribute::UInt, 12},
                           {0, 2, QRhiVertexInputAttribute::UInt3, 16},  // C6b: the edges
                           {0, 3, QRhiVertexInputAttribute::UInt, 28}}); // Phase D: the triangle
+    return layout;
+}
+
+/*!
+ * \brief S4b: the leaves' draws (the locator's boxes, the bed's depth): one leaf index per
+ *        instance, from the drawn leaves' list (MeshPass::cullLeaves).
+ */
+QRhiVertexInputLayout leafListLayout()
+{
+    QRhiVertexInputLayout layout;
+    layout.setBindings({{quint32(sizeof(quint32)), QRhiVertexInputBinding::PerInstance}});
+    layout.setAttributes({{0, 0, QRhiVertexInputAttribute::UInt, 0}});
     return layout;
 }
 
@@ -264,14 +307,23 @@ void MeshPass::setEdgeStyle(double widthPixels, const QColor &color)
 
 void MeshPass::release()
 {
+    m_bedPipeline.reset();    // S4
+    m_bedFarPipeline.reset(); // S4c
+    m_bedDescriptor = nullptr;
+    m_bedDescriptorFormat.clear();
+    m_bedSampleCount = 0;
+    m_locatorRecords = 0;
     m_locatorPipeline.reset();
     m_locatorBindings.clear();
+    m_bedFarBindings.reset(); // S4c
     m_locatorUniforms.reset();
     m_fieldBlockPlaceholder.reset();
     m_fieldColorPlaceholder.reset();
     m_fieldValuePlaceholder.reset();
     m_locatorLeaves.reset();
     m_locatorTables.reset();
+    m_leafList.reset(); // S4b
+    m_drawnRecords = 0;
     m_cellValues.reset(); // S3
     m_vertexDepth.reset();
     m_cellValuesBack.reset();
@@ -293,6 +345,10 @@ void MeshPass::release()
     m_locatorBytes = 0;
     m_bandsRevision = 0;
     m_leafTexels.clear();
+    m_drawnLeaves.clear();
+    m_farLeaves.clear();      // S4c
+    m_backstopLeaves.clear(); // S4c
+    m_leafUpload.clear();     // S4c
     m_locatorBindingsMade = 0;
     m_fieldObjectsMade = 0;
     m_locatorFieldObjects = 0;
@@ -312,6 +368,7 @@ void MeshPass::release()
     m_decalDescriptor = nullptr;
     m_decalDescriptorFormat.clear();
     m_boundDepth = nullptr;
+    m_locateDepth = nullptr;
     m_cornerRevision = 0;
     m_cornerRows = 0;
     m_longestEdge = 0.0f;
@@ -342,6 +399,7 @@ void MeshPass::release()
     m_edgeTextureEdges = 0;
     m_perEdge = false;
     m_edgesSelected = false;
+    m_ringed = false;
     m_uniformStride = 0;
     m_uniformSlots = 0;
     m_bindingsChanged = false;
@@ -358,6 +416,7 @@ bool MeshPass::prepare(QRhi *rhi, QRhiResourceUpdateBatch *updates, const FrameC
     m_draw = false;
     m_decal = false;
     m_locate = false;
+    m_bedLocate = false;
     if (rhi != m_rhi) {
         release();
         m_rhi = rhi;
@@ -366,8 +425,10 @@ bool MeshPass::prepare(QRhi *rhi, QRhiResourceUpdateBatch *updates, const FrameC
         return true;
     // Scalability S2: a Locator geometry on the ground has no triangles (MeshGroundGeometry);
     // this geometry's locator draws it, nothing else can.
+    // S4 (2026-12-12): a bare geometry at its bed (MeshSnapshot::ownDepth) likewise: its depth
+    // is drawn from the locator's tables (recordBed) and the locator paints the cells on it.
     const bool locatorFits = locatorFitsMesh();
-    if (m_mesh->chunks.empty() && !(m_mesh->onGround && locatorFits))
+    if (m_mesh->chunks.empty() && !((m_mesh->onGround || m_mesh->ownDepth) && locatorFits))
         return true;
     if (!rhi || !updates || !frame.descriptor)
         return false;
@@ -376,15 +437,20 @@ bool MeshPass::prepare(QRhi *rhi, QRhiResourceUpdateBatch *updates, const FrameC
     // Owner 2026-12-10 (M5): on the ground, with the terrain's depth to read, the cells are
     // painted onto the terrain under each pixel (recordDecal) instead of standing as triangles.
     m_decal = frame.terrainDepth && frame.decalDescriptor && m_mesh->onGround &&
-              (m_cellVertexCount > 0 || locatorFits);
+              !m_mesh->ownDepth && (m_cellVertexCount > 0 || locatorFits);
+    m_bedLocate = frame.terrainDepth && frame.decalDescriptor && m_mesh->ownDepth &&
+                  m_mesh->chunks.empty() && locatorFits && !m_prismOnly;
     // Scalability S2: with this geometry's locator the decal is the locator's (one box per leaf,
     // the cells found per pixel), unless the environment keeps the prism.
-    m_locate = m_decal && !m_prismOnly && locatorFits;
+    m_locate = (m_decal && !m_prismOnly && locatorFits) || m_bedLocate;
     QRhiTexture *depth = m_decal ? frame.terrainDepth : nullptr;
     if (depth != m_boundDepth) {
         m_boundDepth = depth;
         m_bindingsChanged = true;
     }
+    // S4: the locator reads the ground's depth at the bed too (recordBed wrote the cells' into
+    // it); the mesh pipeline, which draws the skirt into that depth, keeps its placeholder.
+    m_locateDepth = m_locate ? frame.terrainDepth : nullptr;
     // Phase D: fields built for this mesh's display triangles draw over it.
     m_drawFields = m_fields && !m_fields->layers.empty() && m_mesh->triangles > 0 &&
                    m_fields->triangles == m_mesh->triangles;
@@ -404,15 +470,19 @@ bool MeshPass::prepare(QRhi *rhi, QRhiResourceUpdateBatch *updates, const FrameC
     if (!ensureTextures(rhi, updates) || !ensureUniforms(rhi) || !ensureFields(rhi, updates) ||
         (m_locate && (!ensureValues(rhi, updates) || !ensureLocator(rhi, updates) ||
                       !ensureLocatorBindings(rhi) || !ensureLocatorPipeline(rhi, frame))) ||
-        !ensurePipeline(rhi, frame) || !ensureFieldPipeline(rhi, frame) ||
-        !ensureDecalPipelines(rhi, frame) || !ensureGroundPipeline(rhi, frame))
+        (m_bedLocate && !ensureBedPipeline(rhi, frame)) || !ensurePipeline(rhi, frame) ||
+        !ensureFieldPipeline(rhi, frame) || !ensureDecalPipelines(rhi, frame) ||
+        !ensureGroundPipeline(rhi, frame))
+        return false;
+    if (m_locate && !cullLeaves(rhi, updates, frame))
         return false;
     if (m_locate)
         writeLocatorUniforms(rhi, updates, frame);
-    else
+    if (!m_locate || m_bedLocate) // S4: at the bed the skirt still draws by the mesh pipeline
         writeUniforms(rhi, updates, frame);
     m_stats.decal = m_decal;
     m_stats.locator = m_locate;
+    m_stats.bed = m_bedLocate;
     m_stats.fieldLayers = m_drawFields ? int(m_fields->layers.size()) : 0;
     m_stats.chunks = int(m_ranges.size());
     m_stats.triangles = int(m_cellVertexCount / 3);
@@ -450,12 +520,16 @@ qint64 MeshPass::ownedBytes() const
     for (const FieldGpu &field : m_fieldGpu)
         bytes += (field.valueRows > 0 ? row * field.valueRows * 16 : 16) +
                  qint64(kCornerTextureWidth) * field.colorRows * 4;
+    if (m_leafList)
+        bytes += m_leafList->size();               // S4b: the drawn leaves' list
     return bytes + m_locatorBytes + m_valuesBytes; // S2: the locator's tables; S3: the values
 }
 
 bool MeshPass::wantsDecal() const
 {
-    return m_mesh && m_mesh->onGround && (!m_mesh->chunks.empty() || locatorFitsMesh());
+    // S4: a bare geometry owning its depth at the bed asks for it too (the locator paints it).
+    return m_mesh && ((m_mesh->onGround && (!m_mesh->chunks.empty() || locatorFitsMesh())) ||
+                      (m_mesh->ownDepth && locatorFitsMesh()));
 }
 
 bool MeshPass::locatorFitsMesh() const
@@ -671,24 +745,29 @@ bool MeshPass::ensureTextures(QRhi *rhi, QRhiResourceUpdateBatch *updates)
         // Owner 2026-12-10: the mesh layer's selected edges travel with the flags; their texture
         // is written while some are selected, or once more to clear the ones it held.
         const std::size_t edgeTotal = m_mesh->edgeSlopes.size();
-        const bool edgesSelected = flagsFit && edgeTotal > 0 &&
-                                   m_selection->edgeFlags.size() == edgeTotal &&
-                                   m_selection->selectedEdges > 0;
-        if (edgesSelected || m_edgesSelected) {
+        const bool edgeFlagsFit =
+            flagsFit && edgeTotal > 0 && m_selection->edgeFlags.size() == edgeTotal;
+        const bool edgesSelected = edgeFlagsFit && m_selection->selectedEdges > 0;
+        // Owner 2026-12-12: and while the boundary conditions' ring is coded in them.
+        const bool ringed = edgeFlagsFit && m_selection->ringEdges > 0;
+        if (edgesSelected || ringed || m_edgesSelected || m_ringed) {
             std::vector<quint8> edgeTexels(
                 std::size_t(kCellTextureWidth) * std::size_t(m_edgeTextureRows), 0u);
-            if (edgesSelected)
+            if (edgesSelected || ringed)
                 std::copy_n(m_selection->edgeFlags.cbegin(), edgeTotal, edgeTexels.begin());
             written += uploadChangedRows(updates, m_edgeFlagTexture.get(), std::move(edgeTexels),
                                          m_uploadedEdgeFlags);
         }
         m_edgesSelected = edgesSelected;
+        m_ringed = ringed;
         m_selectionRevision = wantFlags;
         m_stats.uploadedSelection = written > 0;
         m_stats.uploadedBytes += written;
     }
     m_stats.selected = flagsFit ? m_selection->selectedCount : 0;
     m_stats.selectedEdges = m_edgesSelected ? m_selection->selectedEdges : 0;
+    m_stats.ringEdges = m_ringed ? m_selection->ringEdges : 0;
+    m_stats.coupledCells = flagsFit ? m_selection->coupledCells : 0;
     return true;
 }
 
@@ -1037,6 +1116,11 @@ int MeshPass::locatorDraws() const
     return std::max(1, (layers + kLocatorFieldsPerDraw - 1) / kLocatorFieldsPerDraw);
 }
 
+int MeshPass::locatorSlots() const
+{
+    return locatorDraws() + (m_bedLocate ? 1 : 0);
+}
+
 bool MeshPass::ensureValues(QRhi *rhi, QRhiResourceUpdateBatch *updates)
 {
     const std::size_t width = std::size_t(kCellTextureWidth);
@@ -1254,8 +1338,9 @@ bool MeshPass::ensureLocator(QRhi *rhi, QRhiResourceUpdateBatch *updates)
                          kLocatorTableWidth)))
         return false;
     // The leaves: anchor and first bin; the frame's columns; the inverse's rows; the box; the
-    // height band (mesh_locate.vert).
+    // height band (mesh_locate.vert); S4: the heights' offset and the triangle count (texel 11).
     m_leafTexels.assign(locator.leaves.size() * per * 4, 0.0f);
+    qint64 records = 0;
     for (std::size_t l = 0; l < locator.leaves.size(); ++l) {
         const MeshLocatorLeaf &leaf = locator.leaves[l];
         float *t = m_leafTexels.data() + l * per * 4;
@@ -1285,7 +1370,15 @@ bool MeshPass::ensureLocator(QRhi *rhi, QRhiResourceUpdateBatch *updates)
         t[41] = float(leaf.firstEdge >> 16);
         t[42] = float(leaf.firstVertexId & 0xffffu); // S3: the vertex depths' ids
         t[43] = float(leaf.firstVertexId >> 16);
+        t[44] = float(leaf.firstHeight & 0xffffu); // S4: the entries' heights, texel 11
+        t[45] = float(leaf.firstHeight >> 16);
+        t[46] = float(leaf.triangleCount);
+        t[48] = float(leaf.firstGrid & 0xffffu); // S4c: the far grid and its tolerance, texel 12
+        t[49] = float(leaf.firstGrid >> 16);
+        t[50] = float(leaf.depthTolerance);
+        records += leaf.triangleCount;
     }
+    m_locatorRecords = records;
     writeBands();
     if (!add(uploadTable(rhi, updates, m_locatorLeaves, QRhiTexture::RGBA32F, m_leafTexels.data(),
                          locator.leaves.size() * per, 16, kLocatorTableWidth)))
@@ -1294,6 +1387,7 @@ bool MeshPass::ensureLocator(QRhi *rhi, QRhiResourceUpdateBatch *updates)
     m_locatorBytes = bytes;
     m_bandsRevision = bandsWanted;
     m_locatorBindings.clear(); // they hold the tables
+    m_bedFarBindings.reset();  // S4c: likewise
     m_stats.uploadedLocator = true;
     m_stats.uploadedBands = bands != nullptr;
     m_stats.uploadedBytes += bytes;
@@ -1303,19 +1397,21 @@ bool MeshPass::ensureLocator(QRhi *rhi, QRhiResourceUpdateBatch *updates)
 bool MeshPass::ensureLocatorBindings(QRhi *rhi)
 {
     const int draws = locatorDraws();
+    const int slotCount = locatorSlots(); // S4: one more for the bed's depth draw
     const int layers = m_drawFields ? int(m_fields->layers.size()) : 0;
-    if (!m_locatorUniforms || m_locatorUniformSlots < quint32(draws)) {
+    if (!m_locatorUniforms || m_locatorUniformSlots < quint32(slotCount)) {
         m_locatorUniformStride = quint32(rhi->ubufAligned(kLocateBytes));
-        m_locatorUniformSlots = std::max<quint32>(quint32(draws), 2u);
+        m_locatorUniformSlots = std::max<quint32>(quint32(slotCount), 2u);
         m_locatorUniforms.reset(rhi->newBuffer(QRhiBuffer::Dynamic, QRhiBuffer::UniformBuffer,
                                                m_locatorUniformSlots * m_locatorUniformStride));
         if (!m_locatorUniforms->create())
             return false;
         m_locatorBindings.clear();
+        m_bedFarBindings.reset(); // S4c
     }
     if (int(m_locatorBindings.size()) == draws && m_locatorBindingsMade == m_bindingsMade &&
         m_locatorFieldObjects == m_fieldObjectsMade && m_locatorBoundLayers == layers &&
-        m_locatorBoundDepth == m_boundDepth)
+        m_locatorBoundDepth == m_locateDepth)
         return true;
     // S3: the same layout every time (the binding points and types never change): existing
     // bindings take their new resources in place (a step swaps the values textures), the
@@ -1367,9 +1463,9 @@ bool MeshPass::ensureLocatorBindings(QRhi *rhi)
                                                        m_sampler.get()),
              QRhiShaderResourceBinding::sampledTexture(2, fragment, m_flagTexture.get(),
                                                        m_sampler.get()),
-             QRhiShaderResourceBinding::sampledTexture(3, fragment, m_locatorVertices.get(),
-                                                       m_sampler.get()),
-             QRhiShaderResourceBinding::sampledTexture(4, fragment, m_locatorTriangles.get(),
+             QRhiShaderResourceBinding::sampledTexture(3, both, m_locatorVertices.get(),
+                                                       m_sampler.get()), // S4: mesh_bed.vert too
+             QRhiShaderResourceBinding::sampledTexture(4, both, m_locatorTriangles.get(),
                                                        m_sampler.get()),
              QRhiShaderResourceBinding::sampledTexture(5, fragment, m_locatorBins.get(),
                                                        m_sampler.get()),
@@ -1380,7 +1476,7 @@ bool MeshPass::ensureLocatorBindings(QRhi *rhi)
              QRhiShaderResourceBinding::sampledTexture(8, fragment, m_edgeColorTexture.get(),
                                                        m_sampler.get()),
              QRhiShaderResourceBinding::sampledTexture(
-                 9, fragment, m_boundDepth ? m_boundDepth : m_depthPlaceholder.get(),
+                 9, fragment, m_locateDepth ? m_locateDepth : m_depthPlaceholder.get(),
                  m_sampler.get()),
              QRhiShaderResourceBinding::sampledTexture(10, fragment, m_edgeWidthTexture.get(),
                                                        m_sampler.get()),
@@ -1394,7 +1490,7 @@ bool MeshPass::ensureLocatorBindings(QRhi *rhi)
                  16, fragment, a ? a->block.get() : m_fieldBlockPlaceholder.get()),
              QRhiShaderResourceBinding::uniformBuffer(
                  17, fragment, b ? b->block.get() : m_fieldBlockPlaceholder.get()),
-             QRhiShaderResourceBinding::sampledTexture(18, fragment, m_locatorTables.get(),
+             QRhiShaderResourceBinding::sampledTexture(18, both, m_locatorTables.get(),
                                                        m_sampler.get())});
         if (make) {
             if (!bindings->create())
@@ -1404,13 +1500,73 @@ bool MeshPass::ensureLocatorBindings(QRhi *rhi)
             bindings->updateResources();
         }
     }
+    // S4c: the far grids' draw binds a copy of the first draw's bindings (the member says why).
+    const QRhiShaderResourceBindings *first = m_locatorBindings.front().get();
+    if (make || !m_bedFarBindings) {
+        m_bedFarBindings.reset(rhi->newShaderResourceBindings());
+        m_bedFarBindings->setBindings(first->cbeginBindings(), first->cendBindings());
+        if (!m_bedFarBindings->create())
+            return false;
+    } else {
+        m_bedFarBindings->setBindings(first->cbeginBindings(), first->cendBindings());
+        m_bedFarBindings->updateResources();
+    }
     m_locatorBindingsMade = m_bindingsMade;
     m_locatorFieldObjects = m_fieldObjectsMade;
     m_locatorBoundLayers = layers;
-    m_locatorBoundDepth = m_boundDepth;
-    if (make)
+    m_locatorBoundDepth = m_locateDepth;
+    if (make) {
         m_locatorPipeline.reset(); // built against the bindings' layout
+        m_bedPipeline.reset();     // S4: likewise
+        m_bedFarPipeline.reset();  // S4c: likewise
+    }
     return true;
+}
+
+bool MeshPass::ensureBedPipeline(QRhi *rhi, const FrameContext &frame)
+{
+    // S4: the bed's depth into the frame's own target (before the depth copy), nothing else:
+    // the color is masked off, the depth test the ground's (reversed: GreaterOrEqual), a leaf
+    // index per instance (S4b) and nothing else in (the triangles come from the locator's tables
+    // through the locator's bindings).
+    const std::vector<quint32> format = [&] {
+        const QVector<quint32> f = frame.descriptor->serializedFormat();
+        return std::vector<quint32>(f.cbegin(), f.cend());
+    }();
+    const int sampleCount = std::max(1, frame.sampleCount);
+    if (m_bedPipeline && m_bedFarPipeline && frame.descriptor == m_bedDescriptor &&
+        format == m_bedDescriptorFormat && sampleCount == m_bedSampleCount)
+        return true;
+    m_bedDescriptor = frame.descriptor;
+    m_bedDescriptorFormat = format;
+    m_bedSampleCount = sampleCount;
+    const QShader vert = loadShader("mesh_bed.vert");
+    const QShader farVert = loadShader("mesh_bed_far.vert"); // S4c: the far leaves' grids
+    const QShader frag = loadShader("mesh_bed.frag");
+    if (!vert.isValid() || !farVert.isValid() || !frag.isValid())
+        return false;
+    const auto make = [&](const QShader &stage) -> std::unique_ptr<QRhiGraphicsPipeline> {
+        std::unique_ptr<QRhiGraphicsPipeline> pipeline(rhi->newGraphicsPipeline());
+        pipeline->setShaderStages(
+            {{QRhiShaderStage::Vertex, stage}, {QRhiShaderStage::Fragment, frag}});
+        pipeline->setVertexInputLayout(leafListLayout());
+        pipeline->setShaderResourceBindings(m_locatorBindings.front().get());
+        pipeline->setRenderPassDescriptor(frame.descriptor);
+        pipeline->setSampleCount(sampleCount);
+        pipeline->setDepthTest(true);
+        pipeline->setDepthOp(QRhiGraphicsPipeline::GreaterOrEqual);
+        pipeline->setDepthWrite(true);
+        pipeline->setCullMode(QRhiGraphicsPipeline::None);
+        QRhiGraphicsPipeline::TargetBlend blend;
+        blend.colorWrite = QRhiGraphicsPipeline::ColorMask();
+        pipeline->setTargetBlends({blend});
+        if (!pipeline->create())
+            return nullptr;
+        return pipeline;
+    };
+    m_bedPipeline = make(vert);
+    m_bedFarPipeline = make(farVert);
+    return m_bedPipeline && m_bedFarPipeline;
 }
 
 bool MeshPass::ensureLocatorPipeline(QRhi *rhi, const FrameContext &frame)
@@ -1433,7 +1589,8 @@ bool MeshPass::ensureLocatorPipeline(QRhi *rhi, const FrameContext &frame)
     m_locatorPipeline.reset(rhi->newGraphicsPipeline());
     m_locatorPipeline->setShaderStages(
         {{QRhiShaderStage::Vertex, vert}, {QRhiShaderStage::Fragment, frag}});
-    m_locatorPipeline->setVertexInputLayout({}); // the boxes come from the leaf texture
+    // The boxes come from the leaf texture, the leaf from the drawn leaves' list (S4b).
+    m_locatorPipeline->setVertexInputLayout(leafListLayout());
     m_locatorPipeline->setShaderResourceBindings(m_locatorBindings.front().get());
     m_locatorPipeline->setRenderPassDescriptor(frame.decalDescriptor);
     m_locatorPipeline->setSampleCount(sampleCount);
@@ -1506,11 +1663,15 @@ void MeshPass::writeLocatorUniforms(QRhi *rhi, QRhiResourceUpdateBatch *updates,
     block[92] = input.hillshade ? float(std::max(input.sunBrightness, 0.0)) : 1.0f;
     // Owner 2026-12-10: the selected edges' stroke half width in device px; 0 while none is.
     block[94] = m_edgesSelected ? float(0.5 * kSelectedEdgeWidth * dpr) : 0.0f;
+    putDepthBias(block + 96, input); // S4: the bed's depth biased as the triangles' (mesh_bed.vert)
     block[98] = zeroToOne ? 1.0f : 0.0f;
     block[99] = yUp != rhi->isYUpInFramebuffer() ? 1.0f : 0.0f;
     GlobeRenderer::putDrapeMargin(block + 100, input);
     block[104] = float(MeshLocatorSnapshot::kGrid);
     block[105] = float(MeshLocatorSnapshot::kTexelsPerLeaf);
+    block[106] = 0.0f;                      // S4b: free (the leaves come from their list)
+    block[107] = m_bedLocate ? 1.0f : 0.0f; // S4: bed mode: the point must lie on the bed plane
+    putRing(block + 112, m_selectionRevision != 0 ? m_selection.get() : nullptr, m_ringed, dpr);
     // One slot per draw: the first draws the cells, each its two field layers, the last the
     // edges and the selection over everything.
     const int draws = locatorDraws();
@@ -1524,6 +1685,10 @@ void MeshPass::writeLocatorUniforms(QRhi *rhi, QRhiResourceUpdateBatch *updates,
         updates->updateDynamicBuffer(m_locatorUniforms.get(), quint32(d) * m_locatorUniformStride,
                                      kLocateBytes, block);
     }
+    // S4: the bed's depth draw reads the same block (the matrices, the grid) from its own slot.
+    if (m_bedLocate)
+        updates->updateDynamicBuffer(m_locatorUniforms.get(),
+                                     quint32(draws) * m_locatorUniformStride, kLocateBytes, block);
 }
 
 void MeshPass::putDepthBias(float *at, const GlobeRenderer::FrameInput &input)
@@ -1597,6 +1762,7 @@ void MeshPass::writeUniforms(QRhi *rhi, QRhiResourceUpdateBatch *updates, const 
     block[65] = m_drawFields ? 1.0f : 0.0f; // Phase D: under fields, the cells alone
     // Owner 2026-12-10: the selected edges' stroke half width in device px; 0 while none is.
     block[66] = m_edgesSelected ? float(0.5 * kSelectedEdgeWidth * dpr) : 0.0f;
+    putRing(block + 112, m_selectionRevision != 0 ? m_selection.get() : nullptr, m_ringed, dpr);
     const Mat4d viewMatrix = view.viewMatrix();
     const auto writeSlots = [&](quint32 first) {
         for (std::size_t c = 0; c < m_ranges.size(); ++c) {
@@ -1677,7 +1843,11 @@ void MeshPass::drawCells(QRhiCommandBuffer *commands, const FrameContext &frame,
 
 void MeshPass::recordGround(QRhiCommandBuffer *commands, const FrameContext &frame)
 {
-    if (!m_draw || !commands || m_decal || !m_groundPipeline)
+    if (!m_draw || !commands || m_decal)
+        return;
+    if (m_bedLocate)
+        recordBed(commands, frame); // S4: the bed's depth from the locator's tables
+    if (!m_groundPipeline)
         return;
     commands->setGraphicsPipeline(m_groundPipeline.get());
     commands->setViewport(
@@ -1690,27 +1860,203 @@ void MeshPass::record(QRhiCommandBuffer *commands, const FrameContext &frame)
     // Owner 2026-12-10 (M5): on the ground the cells drew as the decal (recordDecal).
     if (!m_draw || !commands || m_decal)
         return;
+    // S4: at the bed the cells' depth comes from the locator's tables, before the depth copy
+    // (under the mesh-bed Ground recordGround drew it); the locator paints them after the copy
+    // (recordDecal). The skirt alone draws by the mesh pipeline here.
+    if (m_bedLocate && !frame.groundDecal)
+        recordBed(commands, frame);
     // Owner 2026-12-10: with the mesh bed the Ground the skirt is ground, painted by the ground
     // decal as the terrain is (recordGround drew its depth); the cells' colors leave it out.
     drawCells(commands, frame, m_pipeline.get(), m_fieldPipeline.get(), 1,
               frame.groundDecal ? m_cellRanges : m_ranges.size());
 }
 
+void MeshPass::recordBed(QRhiCommandBuffer *commands, const FrameContext &frame)
+{
+    // S4: one instanced draw: an instance per drawn leaf (S4b: its index from their list),
+    // three vertices per record slot of the leaf (mesh_bed.vert clips the slots past the leaf's
+    // triangles); nothing per triangle is held beyond the locator's own tables. The Locate
+    // block's last slot is its. S4c: the near leaves so, from the list's second run; then the
+    // far leaves' grids and the near backstops' (mesh_bed_far.vert, walls along their boxes),
+    // from its third and fourth runs, one draw.
+    const int leaves = int(m_drawnLeaves.size());
+    m_stats.leaves = leaves;
+    if (leaves == 0)
+        return;
+    const quint32 farCount = quint32(m_farLeaves.size());
+    const quint32 nearCount = quint32(leaves) - farCount;
+    const quint32 backstopCount = quint32(m_backstopLeaves.size()); // the fourth run, after the far
+    const QRhiCommandBuffer::DynamicOffset offset(0,
+                                                  quint32(locatorDraws()) * m_locatorUniformStride);
+    const auto draw = [&](QRhiGraphicsPipeline *pipeline, QRhiShaderResourceBindings *bindings,
+                          quint32 first, quint32 vertices, quint32 count) {
+        commands->setGraphicsPipeline(pipeline);
+        commands->setViewport(QRhiViewport(0.0f, 0.0f, float(frame.pixelSize.width()),
+                                           float(frame.pixelSize.height())));
+        commands->setShaderResources(bindings, 1, &offset);
+        const QRhiCommandBuffer::VertexInput list(m_leafList.get(),
+                                                  quint32(first * sizeof(quint32)));
+        commands->setVertexInput(0, 1, &list);
+        commands->draw(vertices, count);
+        ++m_stats.draws;
+    };
+    if (nearCount > 0) {
+        draw(m_bedPipeline.get(), m_locatorBindings.front().get(), quint32(leaves),
+             3 * MeshLocatorSnapshot::kLeafTriangles, nearCount);
+        m_stats.trianglesSubmitted += m_drawnRecords;
+        m_stats.bedTriangles += m_drawnRecords;
+    }
+    if (farCount + backstopCount > 0) {
+        constexpr quint32 kGridTriangles = MeshLocatorSnapshot::kFarGridTriangles;
+        const quint32 grids = farCount + backstopCount;
+        draw(m_bedFarPipeline.get(), m_bedFarBindings.get(), quint32(leaves) + nearCount,
+             3 * kGridTriangles, grids);
+        m_stats.trianglesSubmitted += qint64(kGridTriangles) * grids;
+        m_stats.bedTriangles += qint64(kGridTriangles) * grids;
+    }
+}
+
+bool MeshPass::cullLeaves(QRhi *rhi, QRhiResourceUpdateBatch *updates, const FrameContext &frame)
+{
+    // S4b: the leaves whose boxes can be in the view, by each box's bounding sphere against the
+    // frustum (the box the locator draws: the leaf's bed with the ground's band, so the bed's
+    // triangles lie in it too), in increasing order: the order every leaf is drawn in, so a
+    // pixel two boxes cover is painted as before. A margin of a meter and two pixels keeps a
+    // box whose edge a pixel's anti-aliasing reaches.
+    // S4c: at its bed, a drawn leaf with a far grid draws it instead of its triangles when its
+    // cells are under a pixel: its longest edge spans at most one device pixel and its grid's
+    // tolerance at most half of one, both at the nearest depth of its sphere (the owner's rule:
+    // anything simplified is smaller than a pixel; the locator still finds the true cell under
+    // each pixel). The list then holds three runs: every drawn leaf, in increasing order, for
+    // the boxes (the top bit set for a far one: mesh_locate.vert hands its tolerance to the bed
+    // test), the near leaves (their triangles) and the far ones (their grids).
+    constexpr double kMarginMeters = 1.0;
+    constexpr double kMarginPixels = 2.0;
+    constexpr quint32 kFarBit = 0x80000000u;
+    const MeshLocatorSnapshot &locator = *m_locator;
+    const std::size_t per = std::size_t(MeshLocatorSnapshot::kTexelsPerLeaf) * 4;
+    const CameraView &view = frame.input.view;
+    const bool farAllowed = m_far && m_bedLocate;
+    const double devicePerLogical = view.viewport.height() > 0
+                                        ? double(frame.pixelSize.height()) / view.viewport.height()
+                                        : 1.0;
+    std::vector<quint32> drawn;
+    std::vector<quint32> listed;
+    std::vector<quint32> near;
+    std::vector<quint32> far;
+    drawn.reserve(locator.leaves.size());
+    listed.reserve(locator.leaves.size());
+    qint64 records = 0;
+    for (std::size_t l = 0; l < locator.leaves.size(); ++l) {
+        const MeshLocatorLeaf &leaf = locator.leaves[l];
+        const float *band = m_leafTexels.data() + l * per + 32; // texel 8: the band
+        const double lo = std::min(leaf.minHeight, double(band[0]));
+        const double hi = std::max(leaf.maxHeight, double(band[1]));
+        const std::array<double, 9> &m = leaf.toWorld;
+        const Vec3d mx{m[0], m[1], m[2]};
+        const Vec3d my{m[3], m[4], m[5]};
+        const Vec3d mh{m[6], m[7], m[8]};
+        const Vec3d center = leaf.anchor + mh * (0.5 * (lo + hi));
+        const double radius =
+            mx.length() * leaf.halfX + my.length() * leaf.halfY + mh.length() * 0.5 * (hi - lo);
+        if (m_culling && view.outsideFrustum(center, radius + kMarginMeters, kMarginPixels))
+            continue;
+        bool isFar = false;
+        // Only where every leaf meeting the box (itself included) has a grid: no leaf without
+        // one (off the mesh, or on its rim with the true skirt) meets a far leaf, and each near
+        // leaf that does has a backstop.
+        bool gridded = farAllowed && leaf.gridTolerance >= 0.0;
+        for (quint32 k = 0; k < leaf.meetingCount && gridded; ++k)
+            gridded =
+                locator.leaves[locator.meetingLeaves[leaf.firstMeeting + k]].gridTolerance >= 0.0;
+        if (gridded) {
+            double perMeter = 0.0; // device pixels per meter at the sphere's nearest depth
+            if (view.orthographic) {
+                perMeter = view.pixelsPerUnitAt(1.0);
+            } else {
+                const double depth = (center - view.eye).dot(view.forward) - radius;
+                if (depth > view.nearPlane)
+                    perMeter = view.pixelsPerUnitAt(depth);
+            }
+            perMeter *= devicePerLogical;
+            isFar = perMeter > 0.0 &&
+                    leaf.longestEdge * std::max(mx.length(), my.length()) * perMeter <= 1.0 &&
+                    leaf.depthTolerance * mh.length() * perMeter <= 0.5;
+        }
+        drawn.push_back(quint32(l));
+        if (isFar) {
+            far.push_back(quint32(l));
+        } else {
+            near.push_back(quint32(l));
+            records += leaf.triangleCount;
+        }
+    }
+    // The leaves whose box meets a far one's (the meeting lists are symmetric): their cells may
+    // show a grid's depth (a ray slipping under an edge), so their boxes take their depth
+    // tolerance (the top bit), and the near ones with a grid draw it under their triangles too
+    // (a backstop the slipping ray meets).
+    std::vector<char> meetsFar(locator.leaves.size(), 0);
+    for (quint32 f : far) {
+        const MeshLocatorLeaf &leaf = locator.leaves[f];
+        for (quint32 k = 0; k < leaf.meetingCount; ++k)
+            meetsFar[locator.meetingLeaves[leaf.firstMeeting + k]] = 1;
+    }
+    std::vector<quint32> backstop;
+    for (quint32 l : drawn)
+        listed.push_back(meetsFar[l] ? (l | kFarBit) : l);
+    for (quint32 l : near)
+        if (meetsFar[l] && locator.leaves[l].gridTolerance >= 0.0)
+            backstop.push_back(l);
+    std::vector<quint32> upload = std::move(listed);
+    upload.insert(upload.end(), near.cbegin(), near.cend());
+    upload.insert(upload.end(), far.cbegin(), far.cend());
+    upload.insert(upload.end(), backstop.cbegin(), backstop.cend());
+    const quint32 bytes =
+        quint32(std::max<std::size_t>(4 * locator.leaves.size(), 1) * sizeof(quint32));
+    bool fresh = false;
+    if (!m_leafList || m_leafList->size() < bytes) {
+        m_leafList.reset(rhi->newBuffer(QRhiBuffer::Dynamic, QRhiBuffer::VertexBuffer, bytes));
+        if (!m_leafList->create())
+            return false;
+        fresh = true;
+    }
+    if ((fresh || upload != m_leafUpload) && !upload.empty()) {
+        const quint32 size = quint32(upload.size() * sizeof(quint32));
+        updates->updateDynamicBuffer(m_leafList.get(), 0, size, upload.data());
+        m_stats.uploadedBytes += size;
+    }
+    m_leafUpload = std::move(upload);
+    m_drawnLeaves = std::move(drawn);
+    m_farLeaves = std::move(far);
+    m_backstopLeaves = std::move(backstop);
+    m_drawnRecords = records; // S4c: the near leaves'
+    m_stats.leavesCulled = int(locator.leaves.size() - m_drawnLeaves.size());
+    m_stats.leavesFar = int(m_farLeaves.size());
+    m_stats.leavesBackstop = int(m_backstopLeaves.size());
+    return true;
+}
+
 void MeshPass::recordDecal(QRhiCommandBuffer *commands, const FrameContext &frame)
 {
-    if (!m_draw || !commands || !m_decal)
+    if (!m_draw || !commands || !(m_decal || m_bedLocate))
         return;
     if (m_locate) {
         // Scalability S2: one instanced box per leaf of the locator, the cells found per pixel
-        // (mesh_locate.vert/frag); one draw per two field layers.
+        // (mesh_locate.vert/frag); one draw per two field layers. S4b: the drawn leaves alone,
+        // a leaf index per instance from their list.
+        const int leaves = int(m_drawnLeaves.size());
+        m_stats.leaves = leaves;
+        if (leaves == 0)
+            return;
         commands->setGraphicsPipeline(m_locatorPipeline.get());
         commands->setViewport(QRhiViewport(0.0f, 0.0f, float(frame.pixelSize.width()),
                                            float(frame.pixelSize.height())));
-        const int leaves = int(m_locator->leaves.size());
+        const QRhiCommandBuffer::VertexInput list(m_leafList.get(), 0);
         for (std::size_t d = 0; d < m_locatorBindings.size(); ++d) {
             const QRhiCommandBuffer::DynamicOffset offset(0, quint32(d) * m_locatorUniformStride);
             commands->setShaderResources(m_locatorBindings[d].get(), 1, &offset);
-            commands->draw(36, leaves);
+            commands->setVertexInput(0, 1, &list);
+            commands->draw(36, quint32(leaves));
             ++m_stats.draws;
             m_stats.trianglesSubmitted += qint64(12) * leaves;
         }

@@ -1005,7 +1005,8 @@ void TestSceneMeshValues::aDepthStepLeavesTheCellColorsAlone()
 {
     // S3 Slice D: in the view, with the mesh on the Ground (its bed) in the fast regime, a step
     // refreshes the values snapshot and the fields (no arrays) and leaves the cell colors as
-    // they are: the same object, no color build. At the bed the step recolors as before.
+    // they are: the same object, no color build. S4 (2026-12-12): at the bed the geometry is
+    // bare and owns its depth, the locator paints it, so the step takes the values there too.
     OpenSWMMVisWorkspace *ws = OpenSWMMVisWorkspace::newInstance(QString(), nullptr);
     auto *window = new SWMMVisProjectWindow(ws, fixture(QStringLiteral("mesh2d.inp")), nullptr);
     QList<QString> warnings, errors;
@@ -1064,18 +1065,28 @@ void TestSceneMeshValues::aDepthStepLeavesTheCellColorsAlone()
     QVERIFY2(globe->sceneItem()->meshValues() == globe->meshValues(),
              "the item does not hold the values");
 
-    // At the bed: the corners path, the step recolors.
+    // At the bed (S4): the bare geometry owns its depth, the locator paints it from the values:
+    // the values follow the placement, the step takes them and leaves the colors alone.
     display->setMeshPlacement(MeshPlacement::AtBed);
     QTRY_VERIFY(globe->mesh() && !globe->mesh()->onGround);
-    QTRY_VERIFY2(!globe->meshValues(), "values at the bed");
+    QVERIFY2(globe->mesh()->ownDepth && globe->mesh()->chunks.empty(),
+             "the geometry at the bed carries triangles");
+    QTRY_VERIFY2(globe->meshLocator() != nullptr, "no locator at the bed");
+    QTRY_VERIFY2(globe->meshValues() && globe->meshValues()->time == kWetTime,
+                 "the view holds no values at the bed");
     const auto atBed = globe->meshColors();
+    QVERIFY(atBed);
+    QVERIFY2(!atBed->stepsWithTime, "the cell colors step with time at the bed");
+    const quint64 bedBuilds = globe->meshColorBuilds();
     QVERIFY2(showFastFrame(*results, 2), "no fast frame at step 2");
-    QVERIFY2(QTest::qWaitFor([&] { return globe->meshColors() != atBed; }, 5000),
-             "the step at the bed changed no colors");
-    QCOMPARE(globe->meshColors()->time, 2);
+    QTRY_VERIFY2(globe->meshValues() && globe->meshValues()->time == 2,
+                 "the step at the bed did not take the values");
+    QVERIFY2(globe->meshColors() == atBed, "the step at the bed rebuilt the cell colors");
+    QCOMPARE(globe->meshColorBuilds(), bedBuilds);
     if (const auto bedFields = globe->meshFields())
         for (const MeshFieldLayer &field : bedFields->layers)
-            QCOMPARE(field.source, Source::Corners);
+            QVERIFY2(field.source != Source::Corners && field.values.empty(),
+                     qPrintable(field.rowId + QStringLiteral(" is a corners layer at the bed")));
     delete window;
 }
 

@@ -54,13 +54,27 @@ layout(std140, binding = 0) uniform Mesh {
     vec4 decal;
     vec4 anchorUp;
     vec4 drape;
+    // Owner 2026-12-12 (MeshPass putRing): the boundary conditions' ring and the coupled cells.
+    vec4 ringColor[8];   // straight RGBA by ring code: 1-6 a BC type, 7 a boundary Wall
+    vec4 ringWidth[2];   // their stroke widths (logical px), four a vector, by code
+    vec4 coupledFill;    // straight RGBA, over a coupled cell
+    vec4 coupledOutline; // straight RGBA, along a coupled cell's edges
+    vec4 ring;           // the edge flags carry the ring (1), coupled outline half width (device px)
 } mesh;
 
 layout(binding = 1) uniform sampler2D cellColors;
 layout(binding = 2) uniform sampler2D cellFlags;
 layout(binding = 3) uniform sampler2D edgeColors; // C6b: one straight RGBA per edge
 layout(binding = 4) uniform sampler2D edgeWidths; // C6b: one width (logical px) per edge
-layout(binding = 5) uniform sampler2D edgeFlags;  // Owner 2026-12-10: 1 where the edge is selected
+layout(binding = 5) uniform sampler2D edgeFlags;  // Owner 2026-12-10: bit 0 selected; 2026-12-12: bits 1-3 the ring code
+
+// Owner 2026-12-12: an edge's flags (bit 0 selected, bits 1-3 its ring code); 0 for none.
+uint edgeFlagOf(uint id)
+{
+    if (id == 0xffffffffu)
+        return 0u;
+    return uint(texelFetch(edgeFlags, ivec2(int(id % 2048u), int(id / 2048u)), 0).r * 255.0 + 0.5);
+}
 layout(binding = 8) uniform sampler2D triangleCorners; // M5: three RGBA32F per display triangle
 layout(binding = 9) uniform sampler2D terrainDepth;    // M5: the terrain's depth this frame
 
@@ -133,12 +147,16 @@ void main()
     ivec2 texel = ivec2(int(cell % 2048u), int(cell / 2048u));
     int draw = int(mesh.exposure.y + 0.5); // Phase D: 0 all, 1 the cells alone, 2 the rest
     vec4 color = draw == 2 ? vec4(0.0) : texelFetch(cellColors, texel, 0);
-    bool selected = draw != 1 && texelFetch(cellFlags, texel, 0).r * 255.0 >= 0.5;
+    // A cell's flags: bit 0 selected, bit 1 coupled (owner 2026-12-12).
+    uint cellFlag = uint(texelFetch(cellFlags, texel, 0).r * 255.0 + 0.5);
+    bool selected = draw != 1 && (cellFlag & 1u) != 0u;
+    bool coupled = draw != 1 && (cellFlag & 2u) != 0u;
+    bool ring = draw != 1 && mesh.ring.x > 0.5;
     // Owner 2026-12-08: edges draw over cells that show no color, as in 2D.
     bool edges = draw != 1 && mesh.edgeColor.a > 0.0 && mesh.edge.x > 0.0;
     bool edgeSelection = draw != 1 && mesh.exposure.z > 0.0; // Owner 2026-12-10
     // M5: the decal writes the ground's depth under a cell that paints nothing there as well.
-    if (color.a <= 0.0 && !selected && !edges && !edgeSelection && !decal)
+    if (color.a <= 0.0 && !selected && !edges && !edgeSelection && !decal && !coupled && !ring)
         discard;
 
     // Device pixels from each edge; a quad's diagonal is no edge.
@@ -167,19 +185,45 @@ void main()
     // C6b: the nearest edge's own stroke when the colors carry one per edge.
     vec4 edgeColor = mesh.edgeColor;
     float edgeHalf = mesh.edge.x;
+    uint nearestEdge = distance.x <= distance.y && distance.x <= distance.z
+                           ? edgeIds.x
+                           : (distance.y <= distance.z ? edgeIds.y : edgeIds.z);
     if (edges && mesh.edge.w > 0.5) {
-        uint id = distance.x <= distance.y && distance.x <= distance.z
-                      ? edgeIds.x
-                      : (distance.y <= distance.z ? edgeIds.y : edgeIds.z);
+        uint id = nearestEdge;
         if (id != 0xffffffffu) {
             ivec2 at = ivec2(int(id % 2048u), int(id / 2048u));
             edgeColor = texelFetch(edgeColors, at, 0);
             edgeHalf = 0.5 * texelFetch(edgeWidths, at, 0).r * mesh.viewport.z;
         }
     }
+    // Owner 2026-12-12: a boundary Wall's wireframe stroke in the Wall color (2D's pass 2b).
+    if (edges && ring && ((edgeFlagOf(nearestEdge) >> 1u) & 7u) == 7u &&
+        mesh.ringColor[7].a > 0.0)
+        edgeColor = mesh.ringColor[7];
     if (edges && edgeColor.a > 0.0 && edgeHalf > 0.0) {
         float edgeMix = (1.0 - smoothstep(edgeHalf - 0.5, edgeHalf + 0.5, nearest)) * fade;
         color = over(vec4(edgeColor.rgb, edgeColor.a * edgeMix), color);
+    }
+    if (ring) {
+        // Owner 2026-12-12: each boundary condition edge in its type's color and width at
+        // every zoom, with or without the wireframe, not faded (2D's pass 2b).
+        uvec3 codes = (uvec3(edgeFlagOf(edgeIds.x), edgeFlagOf(edgeIds.y),
+                             edgeFlagOf(edgeIds.z)) >> 1u) & 7u;
+        for (int k = 0; k < 3; ++k) {
+            int code = int(codes[k]);
+            if (code == 0 || code == 7 || mesh.ringColor[code].a <= 0.0)
+                continue;
+            float halfWidth = 0.5 * mesh.ringWidth[code / 4][code % 4] * mesh.viewport.z;
+            float cover = 1.0 - smoothstep(halfWidth - 0.5, halfWidth + 0.5, distance[k]);
+            color = over(vec4(mesh.ringColor[code].rgb, mesh.ringColor[code].a * cover), color);
+        }
+    }
+    if (coupled) {
+        // Owner 2026-12-12: a coupled cell's fill, then its outline along its edges (a quad's
+        // diagonal is none), over the ring, as 2D draws its coupled cells.
+        color = over(mesh.coupledFill, color);
+        float outline = 1.0 - smoothstep(mesh.ring.y - 0.5, mesh.ring.y + 0.5, nearest);
+        color = over(vec4(mesh.coupledOutline.rgb, mesh.coupledOutline.a * outline), color);
     }
     if (selected) {
         color = over(mesh.selectionFill, color);
@@ -190,20 +234,11 @@ void main()
         // The nearest selected edge of the triangle's (a diagonal is none), in 2D's cyan stroke
         // (SWMM2DMeshQSGRenderer's kSelEdgeColor, MeshPass::kSelectedEdge), not faded.
         float selectedDistance = 1e9;
-        if (edgeIds.x != 0xffffffffu &&
-            texelFetch(edgeFlags, ivec2(int(edgeIds.x % 2048u), int(edgeIds.x / 2048u)), 0).r *
-                    255.0 >=
-                0.5)
+        if ((edgeFlagOf(edgeIds.x) & 1u) != 0u)
             selectedDistance = min(selectedDistance, distance.x);
-        if (edgeIds.y != 0xffffffffu &&
-            texelFetch(edgeFlags, ivec2(int(edgeIds.y % 2048u), int(edgeIds.y / 2048u)), 0).r *
-                    255.0 >=
-                0.5)
+        if ((edgeFlagOf(edgeIds.y) & 1u) != 0u)
             selectedDistance = min(selectedDistance, distance.y);
-        if (edgeIds.z != 0xffffffffu &&
-            texelFetch(edgeFlags, ivec2(int(edgeIds.z % 2048u), int(edgeIds.z / 2048u)), 0).r *
-                    255.0 >=
-                0.5)
+        if ((edgeFlagOf(edgeIds.z) & 1u) != 0u)
             selectedDistance = min(selectedDistance, distance.z);
         float stroke =
             1.0 - smoothstep(mesh.exposure.z - 0.5, mesh.exposure.z + 0.5, selectedDistance);

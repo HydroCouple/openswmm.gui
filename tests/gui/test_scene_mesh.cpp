@@ -54,10 +54,12 @@
 #include "render/qsgpremultiply.h"
 #include "render/resultscalargeometry.h"
 #include "render/sublayers/contourbandsublayer.h"
+#include "render/sublayers/coupledcellsublayer.h"
 #include "render/sublayers/couplednodesublayer.h"
 #include "render/sublayers/flowstreaksublayer.h"
 #include "render/sublayers/groundwatermarkersublayer.h"
 #include "render/sublayers/isolinesublayer.h"
+#include "render/sublayers/meshbcsublayer.h"
 #include "render/sublayers/meshedgesublayer.h"
 #include "render/sublayers/meshfillsublayer.h"
 #include "render/sublayers/meshnodesublayer.h"
@@ -1133,6 +1135,8 @@ private slots:
     void vertexMarksCarryTheRowsLook();
     void coupledVerticesTakeTheCoupledStyle();
     void lidsAndGroundwaterMarkersStandAtEveryZoom();
+    void theRingAndTheCoupledCellsAreFlagged();
+    void theRingAndTheCoupledCellsAreDrawn();
     void theMeshTakesItsPlacement();
     void arrowsRideTheWaterInEveryPlacement();
     // Phase D (owner 2026-12-09, "Paint into drape"): the displays drawn per pixel.
@@ -2306,8 +2310,9 @@ void TestSceneMesh::onGroundLocatorSnapshotHasNoGeometry()
     // no skirt and no vertex positions: placing every vertex on the terrain was the cost a tile
     // burst paid, and the reason the mesh had to be rebuilt. It keeps what the pass, the
     // selection and the pick read: the counts, the edges, the boundary in canvas coordinates,
-    // the mean displayed height. At the bed, and with the mesh bed the Ground (the cells are
-    // the ground there), the geometry is built whole, as before.
+    // the mean displayed height. With the mesh bed the Ground and the mesh on it (the cells are
+    // the ground there), the geometry is built whole, as before; S4 (2026-12-12): at its bed it
+    // is bare too and owns its depth (drawn from the locator's tables), the skirt kept.
     SpatialReferenceSystem srs(QStringLiteral("EPSG"), 32632);
     GeoFrame frame(&srs);
     constexpr float kTerrain = 30.0f;
@@ -2345,11 +2350,12 @@ void TestSceneMesh::onGroundLocatorSnapshotHasNoGeometry()
                             .arg(kTerrain)));
     QVERIFY(std::abs(prism->meanHeight - kTerrain) < 1e-6);
 
-    // At the bed the choice does not apply: the cells are geometry there.
+    // S4: at the bed the Locator geometry is bare as well, its depth its own (MeshSnapshot::
+    // ownDepth: the pass draws it from the locator's tables); the skirt walls stay.
     relief.setMeshPlacement(MeshPlacement::AtBed);
     const auto atBed = buildMeshSnapshot(layer, frame, &relief, MeshGroundGeometry::Locator);
-    QVERIFY(atBed && !atBed->onGround);
-    QVERIFY(!atBed->chunks.empty() && !atBed->skirt.empty() && !atBed->vertexWorld.empty());
+    QVERIFY(atBed && !atBed->onGround && atBed->ownDepth);
+    QVERIFY(atBed->chunks.empty() && !atBed->skirt.empty() && atBed->vertexWorld.empty());
 
     // With the mesh bed the Ground, the cells on it are the ground itself: built whole.
     LevelBed bed(12.0);
@@ -5833,6 +5839,305 @@ void TestSceneMesh::lidsAndGroundwaterMarkersStandAtEveryZoom()
     groundwater->setVisible(true);
     meshLayer.setVisible(false);
     QVERIFY(meshVertexMarks(nullptr, &meshLayer, 1.0).empty());
+}
+
+void TestSceneMesh::theRingAndTheCoupledCellsAreFlagged()
+{
+    // Owner 2026-12-12 (the boundary conditions and coupled cells in 3D): the shown mesh layer's
+    // coupled cells carry flag bit 1 and its ring edges a code in bits 1-3 (a BC type 1-6; 7 a
+    // boundary Wall), the selection's bit 0 kept beside them; the palette at the rows' opacity
+    // and the layer's; a hidden type marks nothing (2D's wireframe draws it), a hidden row or
+    // layer none; the results' selection marks the same over the same geometry.
+    SpatialReferenceSystem srs(QStringLiteral("EPSG"), 32632);
+    GeoFrame frame(&srs);
+    std::unique_ptr<FakeSource> source = squaresPlusQuad();
+    SWMM2DMeshLayer meshLayer(meshResultOf(*source));
+    const auto geometry = buildMeshSnapshot(meshLayer, frame, nullptr, 1.0);
+    QVERIFY(geometry);
+    const auto &cells = meshLayer.mesh().triangles;
+    // The (cell, local) slot of the edge between vertices a and b.
+    const auto slotOf = [&](int a, int b) {
+        for (int c = 0; c < int(cells.size()); ++c)
+            for (int k = 0; k < cells[c].vertexCount(); ++k) {
+                int p = -1;
+                int q = -1;
+                mesh::edgeEndpoints(cells[c], k, p, q);
+                if ((p == a && q == b) || (p == b && q == a))
+                    return mesh::edgeSlot(c, k);
+            }
+        return -1;
+    };
+    const auto edgeOf = [&](int slot) {
+        return geometry
+            ->cellEdges[std::size_t(mesh::slotCell(slot))][std::size_t(mesh::slotLocal(slot))];
+    };
+    // The south boundary's first edge an outlet, the quad's east edge a stage, its north edge a
+    // rating curve (hidden below); the other seven boundary edges stay Walls.
+    using Type = mesh::MeshBCTypes::Type;
+    const int outlet = slotOf(0, 1);
+    const int stage = slotOf(9, 10);
+    const int rating = slotOf(10, 5);
+    QVERIFY(outlet >= 0 && stage >= 0 && rating >= 0);
+    const auto setBc = [&](int slot, Type type) {
+        mesh::MeshEdgeBC bc;
+        bc.type = type;
+        return meshLayer.applyMeshEdgeBC(mesh::slotCell(slot), mesh::slotLocal(slot), bc);
+    };
+    QVERIFY(setBc(outlet, Type::NormalFlow));
+    QVERIFY(setBc(stage, Type::SpecifiedStageConst));
+    QVERIFY(setBc(rating, Type::RatingCurve));
+    std::vector<int> walls;
+    for (int c = 0; c < int(cells.size()); ++c)
+        for (int k = 0; k < cells[c].vertexCount(); ++k) {
+            const int slot = mesh::edgeSlot(c, k);
+            if (meshLayer.isBoundaryEdge(c, k) && slot != outlet && slot != stage && slot != rating)
+                walls.push_back(slot);
+        }
+    QCOMPARE(walls.size(), std::size_t(7));
+    mesh::CellCoupling a;
+    a.tri = 3;
+    a.nodeId = QStringLiteral("J1");
+    mesh::CellCoupling b;
+    b.tri = 8;
+    b.nodeId = QStringLiteral("J2");
+    meshLayer.applyCellCouplings({a, b});
+    meshLayer.setHighlightedTriangles({8});
+    meshLayer.setHighlightedEdges({stage});
+
+    auto *bcRow = meshLayer.meshBcSublayer();
+    auto *coupledRow = meshLayer.coupledCellSublayer();
+    QVERIFY(bcRow && bcRow->isVisible() && bcRow->bcStyle());
+    QVERIFY(coupledRow && coupledRow->isVisible() && coupledRow->coupledStyle());
+    bcRow->bcStyle()->setBcTypeVisible(int(Type::RatingCurve), false);
+    bcRow->setOpacity(0.5);
+    coupledRow->setOpacity(0.5);
+    meshLayer.setOpacity(0.8);
+
+    const auto selection = buildMeshSelection(meshLayer, geometry.get(), &frame);
+    QVERIFY(selection);
+    QCOMPARE(selection->edgeFlags.size(), geometry->edgeSlopes.size());
+    QCOMPARE(int(selection->edgeFlags[edgeOf(outlet)]), 1 << 1);
+    QCOMPARE(int(selection->edgeFlags[edgeOf(stage)]), (2 << 1) | 1); // selected too
+    QCOMPARE(int(selection->edgeFlags[edgeOf(rating)]), 0);           // hidden: the wireframe's
+    for (const int slot : walls)
+        QCOMPARE(int(selection->edgeFlags[edgeOf(slot)]), 7 << 1);
+    QCOMPARE(selection->ringEdges, 9);
+    QCOMPARE(selection->selectedEdges, 1);
+    int ringed = 0;
+    for (const quint8 flag : selection->edgeFlags)
+        ringed += (flag >> 1) != 0u ? 1 : 0;
+    QCOMPARE(ringed, 9); // no interior edge
+    QCOMPARE(int(selection->flags[3]), 2);
+    QCOMPARE(int(selection->flags[8]), 3); // coupled and selected
+    QCOMPARE(selection->coupledCells, 2);
+    QCOMPARE(selection->selectedCount, 1);
+    for (int c = 0; c < int(cells.size()); ++c)
+        if (c != 3 && c != 8)
+            QCOMPARE(int(selection->flags[std::size_t(c)]), 0);
+
+    // The palette: each color at 0.5 x 0.8 of its alpha; the Wall's width the wireframe's.
+    const OpenSWMM::Render::MeshBcStyle &bc = *bcRow->bcStyle();
+    const auto faded = [](const QColor &color) {
+        QColor c = color.toRgb();
+        c.setAlpha(int(std::lround(c.alpha() * 0.4)));
+        return c.rgba();
+    };
+    for (int t = 1; t < 7; ++t) {
+        QCOMPARE(unpack(selection->ringColors[std::size_t(t)]).rgba(), faded(bc.bcColorForType(t)));
+        QCOMPARE(selection->ringWidths[std::size_t(t)], float(bc.bcWidthForType(t)));
+    }
+    QCOMPARE(unpack(selection->ringColors[7]).rgba(), faded(bc.wallColor()));
+    QCOMPARE(selection->ringWidths[7], 0.0f);
+    const OpenSWMM::Render::CoupledCellStyle &coupled = *coupledRow->coupledStyle();
+    QCOMPARE(unpack(selection->coupledFill).rgba(), faded(coupled.fillColor()));
+    QCOMPARE(unpack(selection->coupledOutline).rgba(), faded(coupled.outlineColor()));
+    QCOMPARE(selection->coupledOutlineWidthPx, float(coupled.outlineWidthPx()));
+
+    // The results' selection over the same geometry marks the same.
+    SWMM2DResultsLayer results;
+    showDepthFill(results, squaresPlusQuad(), {std::vector<float>(9, 1.0f)});
+    const auto overResults = buildMeshSelection(results, &meshLayer, geometry.get(), &frame);
+    QVERIFY(overResults);
+    QVERIFY(overResults->edgeFlags == selection->edgeFlags);
+    QCOMPARE(int(overResults->flags[3]), 2);
+    QCOMPARE(overResults->ringEdges, 9);
+    QCOMPARE(overResults->coupledCells, 2);
+
+    // No Wall codes with the Wall hidden; none of either row hidden; none of a hidden layer.
+    bcRow->bcStyle()->setWallVisible(false);
+    QCOMPARE(buildMeshSelection(meshLayer, geometry.get(), &frame)->ringEdges, 2);
+    bcRow->setVisible(false);
+    coupledRow->setVisible(false);
+    const auto hidden = buildMeshSelection(meshLayer, geometry.get(), &frame);
+    QCOMPARE(hidden->ringEdges, 0);
+    QCOMPARE(hidden->coupledCells, 0);
+    QCOMPARE(int(hidden->edgeFlags[edgeOf(stage)]), 1); // the selection alone
+    QCOMPARE(int(hidden->flags[8]), 1);
+    bcRow->setVisible(true);
+    coupledRow->setVisible(true);
+    meshLayer.setVisible(false);
+    const auto none = buildMeshSelection(meshLayer, geometry.get(), &frame);
+    QCOMPARE(none->ringEdges, 0);
+    QCOMPARE(none->coupledCells, 0);
+}
+
+void TestSceneMesh::theRingAndTheCoupledCellsAreDrawn()
+{
+    // Owner 2026-12-12 (the boundary conditions and coupled cells in 3D): over the results, the
+    // mesh layer's outlet edge wears its type's color with no wireframe drawn (every zoom, as 2D's
+    // ring), a Wall edge only the wireframe's look until a wireframe draws, then the Wall color;
+    // a coupled cell its fill at its center. Pictures under outputDir() for review.
+    Device device = openDevice();
+    if (!device.rhi)
+        QSKIP("No QRhi device with texture arrays");
+    SpatialReferenceSystem srs(QStringLiteral("EPSG"), 32632);
+    GeoFrame frame(&srs);
+    SWMM2DResultsLayer layer;
+    showDepthFill(layer, squaresPlusQuad(), {std::vector<float>(9, 1.0f)});
+    std::unique_ptr<FakeSource> source = squaresPlusQuad();
+    SWMM2DMeshLayer meshLayer(meshResultOf(*source));
+    const auto &cells = meshLayer.mesh().triangles;
+    const auto slotOf = [&](int a, int b) {
+        for (int c = 0; c < int(cells.size()); ++c)
+            for (int k = 0; k < cells[c].vertexCount(); ++k) {
+                int p = -1;
+                int q = -1;
+                mesh::edgeEndpoints(cells[c], k, p, q);
+                if ((p == a && q == b) || (p == b && q == a))
+                    return mesh::edgeSlot(c, k);
+            }
+        return -1;
+    };
+    const int outlet = slotOf(0, 1);
+    QVERIFY(outlet >= 0);
+    mesh::MeshEdgeBC bc;
+    bc.type = mesh::MeshBCTypes::Type::NormalFlow;
+    QVERIFY(meshLayer.applyMeshEdgeBC(mesh::slotCell(outlet), mesh::slotLocal(outlet), bc));
+    mesh::CellCoupling coupling;
+    coupling.tri = 3;
+    coupling.nodeId = QStringLiteral("J1");
+    meshLayer.applyCellCouplings({coupling});
+    const OpenSWMM::Render::MeshBcStyle &bcStyle = *meshLayer.meshBcSublayer()->bcStyle();
+    const OpenSWMM::Render::CoupledCellStyle &cellStyle =
+        *meshLayer.coupledCellSublayer()->coupledStyle();
+
+    SceneCameraModel camera;
+    lookDown(camera, frame);
+    const GlobeRenderer::FrameInput input = inputFor(camera);
+    Offscreen offscreen(*device.rhi, {400, 300});
+    QVERIFY(offscreen.ok);
+    GlobeRenderer renderer;
+    auto ownedPass = std::make_unique<MeshPass>();
+    MeshPass *pass = ownedPass.get();
+    renderer.addPass(std::move(ownedPass));
+    const auto geometry = buildMeshSnapshot(layer, frame, nullptr);
+    QVERIFY(geometry);
+    pass->setMesh(geometry);
+    pass->setColors(buildMeshColors(layer));
+    pass->setEdgeStyle(0.0, Qt::transparent);
+    const QImage plain = offscreen.draw(renderer, input);
+    QVERIFY(!plain.isNull());
+
+    // An outline wide enough to cover, whole, a pixel two steps in from a coupled cell's edge.
+    meshLayer.coupledCellSublayer()->coupledStyle()->setOutlineWidthPx(8.0);
+    pass->setSelection(buildMeshSelection(layer, &meshLayer, geometry.get(), &frame));
+    const QImage marked = offscreen.draw(renderer, input);
+    QVERIFY(!marked.isNull());
+    QVERIFY(pass->stats().ringEdges > 1);
+    QCOMPARE(pass->stats().coupledCells, 1);
+    plain.save(outputDir() + QStringLiteral("/ring-none.png"));
+    marked.save(outputDir() + QStringLiteral("/ring-outlet-coupled3.png"));
+
+    // The outlet's midpoint in the normal-flow color; cell 3's center in the coupled fill; a
+    // Wall edge (the west boundary, vertices 0-3) as it was, no wireframe drawing.
+    const QPoint outletAt = pixelOf(camera, edgeMidpoint(layer, frame, 0, 1));
+    const QColor expectedOutlet = over(bcStyle.bcColorForType(1), plain.pixelColor(outletAt));
+    QVERIFY2(colorDistance(marked.pixelColor(outletAt), expectedOutlet) <= 24,
+             qPrintable(QStringLiteral("outlet %1, expected %2")
+                            .arg(marked.pixelColor(outletAt).name(), expectedOutlet.name())));
+    const QPoint center3 = pixelOf(camera, cellCenter(layer, frame, 3));
+    const QColor expectedFill = over(cellStyle.fillColor(), plain.pixelColor(center3));
+    QVERIFY2(colorDistance(marked.pixelColor(center3), expectedFill) <= 8,
+             qPrintable(QStringLiteral("coupled center %1, expected %2")
+                            .arg(marked.pixelColor(center3).name(), expectedFill.name())));
+    // Its outline along its edges, inside it: two pixels in from its first edge's midpoint.
+    int p = -1;
+    int q = -1;
+    mesh::edgeEndpoints(cells[3], 0, p, q);
+    const Vec3d edgeAt = edgeMidpoint(layer, frame, p, q);
+    const Vec3d centerAt = cellCenter(layer, frame, 3);
+    const QPoint inward = center3 - pixelOf(camera, edgeAt);
+    const QPoint outlineAt =
+        pixelOf(camera, edgeAt + (centerAt - edgeAt) * (2.0 / std::hypot(inward.x(), inward.y())));
+    const QColor expectedOutline =
+        over(cellStyle.outlineColor(), over(cellStyle.fillColor(), plain.pixelColor(outlineAt)));
+    QVERIFY2(colorDistance(marked.pixelColor(outlineAt), expectedOutline) <= 24,
+             qPrintable(QStringLiteral("coupled outline %1, expected %2")
+                            .arg(marked.pixelColor(outlineAt).name(), expectedOutline.name())));
+    const QPoint center0 = pixelOf(camera, cellCenter(layer, frame, 0));
+    // The Wall edge runs north-south and its midpoint can round to a pixel just outside the
+    // mesh: one pixel in, toward cell 0.
+    QPoint wallAt = pixelOf(camera, edgeMidpoint(layer, frame, 0, 3));
+    wallAt.rx() += center0.x() > wallAt.x() ? 1 : -1;
+    QVERIFY(colorDistance(marked.pixelColor(wallAt), plain.pixelColor(wallAt)) <= 2);
+    QVERIFY(colorDistance(marked.pixelColor(center0), plain.pixelColor(center0)) <= 2);
+
+    // A wireframe drawing: the Wall edge in the Wall color (a 6 px stroke covers that pixel).
+    pass->setEdgeStyle(6.0, QColor(0, 0, 0, 255));
+    const QImage wired = offscreen.draw(renderer, input);
+    wired.save(outputDir() + QStringLiteral("/ring-wireframe.png"));
+    const QColor expectedWall = over(bcStyle.wallColor(), plain.pixelColor(wallAt));
+    QVERIFY2(colorDistance(wired.pixelColor(wallAt), expectedWall) <= 24,
+             qPrintable(QStringLiteral("wall %1, expected %2")
+                            .arg(wired.pixelColor(wallAt).name(), expectedWall.name())));
+
+    // Far away (cells about 4 px across, under MeshPass::kEdgeFadePixels): the wireframe faded
+    // out, the outlet still in its color (2D draws the ring at every zoom). The coupled cell
+    // hidden, so the ring is all that differs.
+    SceneCameraModel far;
+    lookDown(far, frame);
+    Vec3d center;
+    QVERIFY(frame.canvasToWorld(kX0 + 15.0, kY0 + 10.0, bedAt(kX0 + 15.0, kY0 + 10.0), center));
+    far.lookAt(center, 600.0, 0.0, 0.0);
+    const GlobeRenderer::FrameInput farInput = inputFor(far);
+    meshLayer.coupledCellSublayer()->setVisible(false);
+    pass->setEdgeStyle(0.0, Qt::transparent);
+    pass->setSelection(buildMeshSelection(layer, &meshLayer, geometry.get(), &frame));
+    const QImage farRing = offscreen.draw(renderer, farInput);
+    meshLayer.meshBcSublayer()->setVisible(false);
+    pass->setSelection(buildMeshSelection(layer, &meshLayer, geometry.get(), &frame));
+    const QImage farPlain = offscreen.draw(renderer, farInput);
+    pass->setEdgeStyle(2.0, QColor(0, 0, 0, 255));
+    const QImage farWired = offscreen.draw(renderer, farInput);
+    QVERIFY(!farRing.isNull() && !farPlain.isNull() && !farWired.isNull());
+    farRing.save(outputDir() + QStringLiteral("/ring-far-600m.png"));
+    int wireframe = 0;
+    int green = 0;
+    for (int y = 0; y < farPlain.height(); ++y)
+        for (int x = 0; x < farPlain.width(); ++x) {
+            const QColor under = farPlain.pixelColor(x, y);
+            if (colorDistance(farWired.pixelColor(x, y), under) > 24)
+                ++wireframe;
+            const QColor ring = farRing.pixelColor(x, y);
+            if (colorDistance(ring, under) > 24 && ring.green() > ring.red() &&
+                ring.green() > ring.blue())
+                ++green;
+        }
+    qInfo("far: %d wireframe pixels, %d of the outlet's", wireframe, green);
+    QVERIFY2(wireframe == 0, "the wireframe did not fade out far away");
+    QVERIFY2(green >= 2, "the outlet's ring did not draw far away");
+    meshLayer.meshBcSublayer()->setVisible(true);
+    meshLayer.coupledCellSublayer()->setVisible(true);
+
+    // The rows hidden: as it was.
+    meshLayer.meshBcSublayer()->setVisible(false);
+    meshLayer.coupledCellSublayer()->setVisible(false);
+    pass->setEdgeStyle(0.0, Qt::transparent);
+    pass->setSelection(buildMeshSelection(layer, &meshLayer, geometry.get(), &frame));
+    const QImage hidden = offscreen.draw(renderer, input);
+    QVERIFY(colorDistance(hidden.pixelColor(outletAt), plain.pixelColor(outletAt)) <= 2);
+    QVERIFY(colorDistance(hidden.pixelColor(center3), plain.pixelColor(center3)) <= 2);
+    renderer.release();
 }
 
 void TestSceneMesh::theMeshTakesItsPlacement()
