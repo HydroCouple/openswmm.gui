@@ -2234,8 +2234,9 @@ void SWMMVis::initializeAnimationToolBar()
                                   IconFactory::icon(QStringLiteral("PlaybackLive")));
     mCheckBoxLiveRendering->setToolTip(
         tr("Live rendering\nFollow incoming 1D and 2D results selected in Analysis. "
-           "Scrub, Pause or Stop to review available history; enable again "
-           "to return to the newest live time."));
+           "Drag the timeline to hold the map while results keep streaming; drag to its "
+           "end or press Play to follow again. Pause or Stop to review available history; "
+           "enable again to return to the newest live time."));
     mAnimationController->setLiveRenderingEnabled(
         PreferencesManager::instance()->liveResultsEnabled());
     mCheckBoxLiveRendering->setChecked(mAnimationController->liveRenderingEnabled());
@@ -2329,6 +2330,8 @@ void SWMMVis::initializeAnimationToolBar()
     connect(mAnimationController, &AnimationController::playStateChanged, this,
             [syncTransportFace](bool) { syncTransportFace(); });
     connect(mAnimationController, &AnimationController::liveRenderingChanged, this,
+            [syncTransportFace](bool) { syncTransportFace(); });
+    connect(mAnimationController, &AnimationController::liveHeldChanged, this,
             [syncTransportFace](bool) { syncTransportFace(); });
     connect(mAnimationController, &AnimationController::totalPeriodsChanged, this,
             [syncTransportFace](int) { syncTransportFace(); });
@@ -2443,15 +2446,16 @@ void SWMMVis::initializeAnimationToolBar()
         QSignalBlocker b(mAnimationSlider);
         const QDateTime time = mPendingSeekTime;
         mPendingSeekTime = {};
-        mAnimationController->seekToTime(time);
+        mAnimationController->scrubToTime(time);
     };
     connect(mScrubCoalesceTimer, &QTimer::timeout, this, seekPending);
 
     connect(mAnimationSlider, &openswmmvis::ui::CursorWindowSlider::cursorChanged, this,
             [this, denormTime](qreal cursor) {
                 // Hold the clock immediately, before the coalesced seek: an
-                // incoming packet must not move the thumb during a drag.
-                mAnimationController->pause();
+                // incoming packet must not move the thumb during a drag. A
+                // live run keeps streaming results while the map is held.
+                mAnimationController->beginScrub();
                 const QDateTime t = denormTime(cursor);
                 if (!t.isValid())
                     return;
@@ -2460,8 +2464,12 @@ void SWMMVis::initializeAnimationToolBar()
             });
 
     connect(mAnimationSlider, &openswmmvis::ui::CursorWindowSlider::cursorReleased, this,
-            [this, seekPending](qreal) {
+            [this, seekPending](qreal cursor) {
                 mScrubCoalesceTimer->stop();
+                // Dropped at the end of a held live run: follow the newest
+                // frame, even one that arrived after the drag's last seek.
+                if (cursor >= 1.0 && mAnimationController->isLiveHeld())
+                    mPendingSeekTime = mAnimationController->driverEndTime();
                 seekPending(); // land exactly on the drop position
             });
 
@@ -12606,7 +12614,8 @@ void SWMMVis::adoptFinished2DResults(int finishedJobId, bool success, int errCod
                 if (selected && mAnimationController->primaryLayer() &&
                     mAnimationController->primaryLayer()->totalTimeSteps() > 0)
                     layer->setCurrentSimTimeAsOf(mAnimationController->currentDateTime());
-                else if (selected && mAnimationController->liveRenderingEnabled())
+                else if (selected && mAnimationController->liveRenderingEnabled() &&
+                         !mAnimationController->isLiveHeld())
                     layer->setCurrentTimeIndex(std::max(0, nFrames - 1));
                 else if (heldTime.isValid())
                     layer->setCurrentSimTime(heldTime);

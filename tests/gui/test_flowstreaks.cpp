@@ -1231,9 +1231,16 @@ private slots:
         auto *animation = app.findChild<AnimationController *>();
         auto *slider = app.findChild<openswmmvis::ui::CursorWindowSlider *>();
         auto *live = app.findChild<QCheckBox *>("liveRendering");
+        auto *play = app.findChild<QAction *>("actionPlay");
         auto *pause = app.findChild<QAction *>("actionPause");
         auto *stop = app.findChild<QAction *>("actionStop");
-        QVERIFY(animation && slider && live && pause && stop);
+        auto *strip = app.findChild<openswmmvis::ui::PlaybackStrip *>();
+        QVERIFY(animation && slider && live && play && pause && stop && strip);
+        QToolButton *transport = nullptr;
+        for (QToolButton *b : strip->findChildren<QToolButton *>())
+            if (b->defaultAction() == play)
+                transport = b;
+        QVERIFY(transport);
         QVERIFY(!app.findChild<QCheckBox *>("flowStreakMotion"));
         for (auto *check : app.findChildren<QCheckBox *>())
             QVERIFY(check->text() != "Live 1D" && check->text() != "Live 2D");
@@ -1249,26 +1256,87 @@ private slots:
         QTRY_COMPARE(layer.currentTimeIndex(), 4);
         QCOMPARE(slider->cursorNorm(), 1.);
         QVERIFY(live->isChecked());
+        QCOMPARE(transport->accessibleName(), QStringLiteral("Pause"));
+        auto arrive = [&]() {
+            stream->depths.push_back(.5f);
+            layer.refreshTimeRange();
+        };
+        // A drag during a live run holds the map but leaves live rendering on, so the run's
+        // results keep streaming in (no liveRenderingChanged reaches the runner).
+        QSignalSpy liveChanges(animation, &AnimationController::liveRenderingChanged);
         slider->resize(400, 24);
         QTest::mousePress(slider, Qt::LeftButton, Qt::NoModifier, QPoint(200, 12));
         const auto dragged = slider->cursorNorm();
-        QVERIFY(!live->isChecked());
-        QVERIFY(pause->isChecked());
-        stream->depths.push_back(.5f);
-        layer.refreshTimeRange();
+        QVERIFY(live->isChecked());
+        QVERIFY(animation->isLiveHeld());
+        QVERIFY(!pause->isChecked());
+        arrive();
         QTest::qWait(80);
         QCOMPARE(slider->cursorNorm(), dragged);
         QTest::mouseRelease(slider, Qt::LeftButton, Qt::NoModifier, QPoint(200, 12));
         QTRY_COMPARE(layer.currentTimeIndex(), 2);
-        stream->depths.push_back(.5f);
-        layer.refreshTimeRange();
+        arrive();
         QTest::qWait(80);
         QCOMPARE(layer.currentTimeIndex(), 2);
+        QVERIFY(live->isChecked());
+        QVERIFY(layer.liveRenderEnabled());
+        // The timeline grows under the held time: frame 2 of frames 0..6.
+        QTRY_COMPARE(slider->cursorNorm(), 2. / 6.);
+        QCOMPARE(transport->accessibleName(), QStringLiteral("Play"));
+        QCOMPARE(liveChanges.count(), 0);
+
+        // Dropping the thumb at the end of the timeline follows live again.
+        QTest::mousePress(slider, Qt::LeftButton, Qt::NoModifier, QPoint(399, 12));
+        QTest::mouseRelease(slider, Qt::LeftButton, Qt::NoModifier, QPoint(399, 12));
+        QTRY_COMPARE(layer.currentTimeIndex(), 6);
+        QVERIFY(!animation->isLiveHeld());
+        QCOMPARE(transport->accessibleName(), QStringLiteral("Pause"));
+        arrive();
+        QTRY_COMPARE(layer.currentTimeIndex(), 7);
+
+        // A frame that arrives after the drag's last seek is still followed on the drop.
+        QTest::mousePress(slider, Qt::LeftButton, Qt::NoModifier, QPoint(200, 12));
+        slider->setCursorNorm(1.); // what the drag to the end does
+        arrive();
+        QTest::qWait(80);
+        QVERIFY(animation->isLiveHeld());
+        QCOMPARE(layer.requestedTimeIndex(), 7);
+        QTest::mouseRelease(slider, Qt::LeftButton, Qt::NoModifier, QPoint(399, 12));
+        QTRY_COMPARE(layer.currentTimeIndex(), 8);
+        QVERIFY(!animation->isLiveHeld());
+
+        // Play after a drag follows live again; it does not start timed playback.
+        QTest::mousePress(slider, Qt::LeftButton, Qt::NoModifier, QPoint(200, 12));
+        QTest::mouseRelease(slider, Qt::LeftButton, Qt::NoModifier, QPoint(200, 12));
+        QTRY_COMPARE(layer.currentTimeIndex(), 4);
+        QVERIFY(animation->isLiveHeld());
+        QCOMPARE(transport->accessibleName(), QStringLiteral("Play"));
+        transport->click();
+        QTRY_COMPARE(layer.currentTimeIndex(), 8);
+        QVERIFY(!animation->isLiveHeld());
+        QVERIFY(!animation->isPlaying());
+        QVERIFY(!play->isChecked());
+        QVERIFY(live->isChecked());
+        QCOMPARE(transport->accessibleName(), QStringLiteral("Pause"));
+        QCOMPARE(liveChanges.count(), 0);
+
+        // Pause still switches live rendering off, held or not, which stops the run's results.
+        QTest::mousePress(slider, Qt::LeftButton, Qt::NoModifier, QPoint(200, 12));
+        QTest::mouseRelease(slider, Qt::LeftButton, Qt::NoModifier, QPoint(200, 12));
+        QTRY_COMPARE(layer.currentTimeIndex(), 4);
+        pause->trigger();
+        QVERIFY(!live->isChecked());
+        QVERIFY(pause->isChecked());
+        QVERIFY(!animation->isLiveHeld());
+        QCOMPARE(liveChanges.count(), 1);
         // Live rendering off closes the layer's own gate too (no live refits or streaks).
         QVERIFY(!layer.liveRenderEnabled());
+        arrive();
+        QTest::qWait(80);
+        QCOMPARE(layer.currentTimeIndex(), 4);
         live->setChecked(true);
         QVERIFY(layer.liveRenderEnabled());
-        QTRY_COMPARE(layer.currentTimeIndex(), 6);
+        QTRY_COMPARE(layer.currentTimeIndex(), 9);
         QVERIFY(!pause->isChecked());
         stop->trigger();
         QVERIFY(!live->isChecked() && !pause->isChecked() && !stop->isChecked());
@@ -1278,6 +1346,34 @@ private slots:
         QTest::qWait(80);
         QCOMPARE(layer.currentTimeIndex(), 0);
         QCOMPARE(slider->cursorNorm(), 0.);
+    }
+
+    void aNewLiveDriverIsNotHeld()
+    {
+        SWMM2DResultsLayer first, second;
+        FlowSource *streams[2] = {};
+        SWMM2DResultsLayer *layers[2] = {&first, &second};
+        for (int i = 0; i < 2; ++i) {
+            auto source = std::make_unique<FlowSource>();
+            streams[i] = source.get();
+            source->live = true;
+            source->depths.assign(5, .5f);
+            layers[i]->setSource(std::move(source));
+        }
+        AnimationController animation;
+        animation.setFallback2DLayer(&first);
+        QTRY_COMPARE(first.currentTimeIndex(), 4);
+        animation.beginScrub();
+        animation.scrubToTime(streams[0]->simTimeAt(1));
+        QTRY_COMPARE(first.currentTimeIndex(), 1);
+        QVERIFY(animation.isLiveHeld());
+        animation.setFallback2DLayer(&second); // such as the next run's results
+        QVERIFY(!animation.isLiveHeld());
+        QVERIFY(animation.isFollowingLive());
+        streams[1]->depths.push_back(.5f);
+        second.refreshTimeRange();
+        QTRY_COMPARE(second.currentTimeIndex(), 5);
+        animation.setFallback2DLayer(nullptr);
     }
 
     void mixedLiveResultsShareOneCursor_data()
@@ -1334,7 +1430,7 @@ private slots:
         for (int i = 0; i < 12; ++i) {
             double julian;
             std::memcpy(&julian, bytes.constData() + start + i * stride, 8);
-            source->times.append(openswmmvis::core::swmmDateTimeToMilliseconds(julian));
+            source->times.append(openswmmvis::core::swmmReportDateTimeToQDateTime(julian));
         }
         SWMM2DResultsLayer twoD;
         twoD.setSource(std::move(source));
@@ -1369,13 +1465,48 @@ private slots:
         animation.setLiveRenderingEnabled(true);
         QCOMPARE(oneD.currentTimeStep(), 6);
         QTRY_COMPARE(twoD.currentTimeIndex(), 6);
+        // A timeline drag holds both outputs at its time while live rendering stays on.
+        animation.beginScrub();
+        animation.scrubToTime(stream->simTimeAt(3));
+        QCOMPARE(oneD.currentTimeStep(), 3);
+        QTRY_COMPARE(twoD.currentTimeIndex(), 3);
+        QVERIFY(animation.liveRenderingEnabled());
+        QVERIFY(animation.isLiveHeld());
+        append(8);
+        stream->depths.resize(8, .5f);
+        twoD.refreshTimeRange();
+        QTest::qWait(80);
+        QCOMPARE(oneD.currentTimeStep(), 3);
+        QCOMPARE(twoD.currentTimeIndex(), 3);
+        animation.scrubToTime(stream->simTimeAt(7)); // The newest frame follows live again.
+        QVERIFY(!animation.isLiveHeld());
+        QCOMPARE(oneD.currentTimeStep(), 7);
+        QTRY_COMPARE(twoD.currentTimeIndex(), 7);
+        animation.scrubToTime(stream->simTimeAt(2));
+        QCOMPARE(oneD.currentTimeStep(), 2);
+        animation.play(); // So does Play.
+        QVERIFY(!animation.isPlaying());
+        QVERIFY(!animation.isLiveHeld());
+        QCOMPARE(oneD.currentTimeStep(), 7);
+        QTRY_COMPARE(twoD.currentTimeIndex(), 7);
+        animation.scrubToTime(stream->simTimeAt(2));
+        QVERIFY(animation.isLiveHeld());
+        SWMMResultsLayer next(writing.fileName(), nullptr);
+        QVERIFY2(next.openResultsLive(errors), qPrintable(errors.join("\n")));
+        QCOMPARE(next.refreshLive(), 8);
+        animation.setPrimaryLayer(&next); // A new 1D driver, such as the next run's, is not held.
+        QVERIFY(!animation.isLiveHeld());
+        QCOMPARE(next.currentTimeStep(), 7);
+        animation.setPrimaryLayer(&oneD);
+        QCOMPARE(oneD.currentTimeStep(), 7);
+        QTRY_COMPARE(twoD.currentTimeIndex(), 7);
         animation.pause();
         append(9);
         stream->depths.resize(9, .5f);
         twoD.refreshTimeRange();
         QTest::qWait(80);
-        QCOMPARE(oneD.currentTimeStep(), 6);
-        QCOMPARE(twoD.currentTimeIndex(), 6);
+        QCOMPARE(oneD.currentTimeStep(), 7);
+        QCOMPARE(twoD.currentTimeIndex(), 7);
         animation.stop();
         QCOMPARE(oneD.currentTimeStep(), 0);
         QTRY_COMPARE(twoD.currentTimeIndex(), 0);
