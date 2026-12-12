@@ -46,10 +46,12 @@ struct Engine {
             input.isEmpty()
                 ? QDir(qEnvironmentVariable("SWMMVIS_GUI_TEST_DATA", ".")).filePath("mini_2d.inp")
                 : input;
-        const int code = swmm_engine_open(
-            e, file.toUtf8().constData(),
-            QDir(outputDir()).filePath("model.rpt").toUtf8().constData(), nullptr,
-            file.endsWith(".gpkg") ? "org.hydrocouple.openswmm.plugins.geopackage" : nullptr);
+        const int code =
+            swmm_engine_open(e, file.toUtf8().constData(),
+                             QDir(outputDir()).filePath("model.rpt").toUtf8().constData(), nullptr,
+                             file.endsWith(".gpkg") ? "org.hydrocouple.openswmm.plugins.geopackage"
+                             : file.endsWith(".h5") ? "org.hydrocouple.openswmm.plugins.hdf5"
+                                                    : nullptr);
         return code ? code : swmm_2d_prepare_for_edit(e);
     }
 };
@@ -319,6 +321,67 @@ private slots:
         QCOMPARE(reopened.open(path), 0);
         QCOMPARE(get(reopened.e, "LAZY_SOURCE_LANDING"), "REBUILD");
         QCOMPARE(get(reopened.e, "INFIL_MEMORY"), "OFFER");
+    }
+    /** @brief An RK2 save writes no ORDER2_TIME_SCHEME line; HANCOCK, set on the 2D page,
+     *  survives a save and reopen as .inp, .gpkg and an .h5 model container, and the page
+     *  reads it back each time. Skips on an engine without the key. */
+    void order2TimeSchemeSavesAndReopens()
+    {
+        Engine engine;
+        QCOMPARE(engine.open(), 0);
+        SimOptionsContext context(engine.e, nullptr, nullptr, {});
+        TwoDPage page(context);
+        page.read();
+        auto *scheme = option<QComboBox>(page, "ORDER2_TIME_SCHEME");
+        QVERIFY(scheme);
+        if (!scheme->property("engineSupported").toBool())
+            QSKIP("The linked engine predates ORDER2_TIME_SCHEME.");
+        const QDir out(outputDir());
+        const auto rk2 = out.filePath("order2-scheme-rk2.inp");
+        QCOMPARE(swmm_model_write(engine.e, rk2.toUtf8().constData()), 0);
+        QFile rk2File(rk2);
+        QVERIFY(rk2File.open(QIODevice::ReadOnly));
+        QVERIFY(!rk2File.readAll().contains("ORDER2_TIME_SCHEME"));
+
+        auto *momentum = option<QComboBox>(page, "MOMENTUM_EQUATION");
+        auto *tiers = option<QSpinBox>(page, "LTS_TIERS");
+        auto *order = option<QSpinBox>(page, "RECONSTRUCTION_ORDER");
+        QVERIFY(momentum && tiers && order);
+        momentum->setCurrentIndex(momentum->findData("FULL_SWE"));
+        tiers->setValue(1);
+        order->setValue(2);
+        QVERIFY(scheme->isEnabled());
+        scheme->setCurrentIndex(scheme->findData("HANCOCK"));
+        page.write();
+        QCOMPARE(get(engine.e, "ORDER2_TIME_SCHEME"), "HANCOCK");
+
+        const auto inp = out.filePath("order2-scheme-hancock.inp");
+        QCOMPARE(swmm_model_write(engine.e, inp.toUtf8().constData()), 0);
+        QFile inpFile(inp);
+        QVERIFY(inpFile.open(QIODevice::ReadOnly));
+        QVERIFY(inpFile.readAll().contains("ORDER2_TIME_SCHEME"));
+        const QList<QPair<QString, const char *>> saves = {
+            {inp, nullptr},
+            {out.filePath("order2-scheme-hancock.gpkg"),
+             "org.hydrocouple.openswmm.plugins.geopackage"},
+            {out.filePath("order2-scheme-hancock.h5"), "org.hydrocouple.openswmm.plugins.hdf5"}};
+        for (const auto &[path, plugin] : saves) {
+            if (plugin) {
+                QFile::remove(path);
+                QCOMPARE(swmm_model_write_with_plugin(engine.e, path.toUtf8().constData(), plugin),
+                         0);
+            }
+            Engine reopened;
+            QCOMPARE(reopened.open(path), 0);
+            QCOMPARE(get(reopened.e, "ORDER2_TIME_SCHEME"), "HANCOCK");
+            SimOptionsContext reopenedContext(reopened.e, nullptr, nullptr, {});
+            TwoDPage reopenedPage(reopenedContext);
+            reopenedPage.read();
+            auto *reread = option<QComboBox>(reopenedPage, "ORDER2_TIME_SCHEME");
+            QVERIFY2(reread, qPrintable(path));
+            QCOMPARE(reread->currentData().toString(), "HANCOCK");
+            QVERIFY2(reread->isEnabled(), qPrintable(path));
+        }
     }
     void mixingLengthSaveAndReopen()
     {

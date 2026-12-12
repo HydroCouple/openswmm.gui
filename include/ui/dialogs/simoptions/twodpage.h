@@ -313,6 +313,8 @@ private:
     QLabel *m_momentumPhysicsStatus = nullptr;
     QComboBox *m_momentum2DCombo = nullptr; ///< MOMENTUM_EQUATION
     QSpinBox *m_reconOrder2DSpin = nullptr; ///< RECONSTRUCTION_ORDER
+    QComboBox *m_order2SchemeCombo = nullptr; ///< ORDER2_TIME_SCHEME: RK2 | HANCOCK
+    QLabel *m_order2SchemeLabel = nullptr;    ///< its label, on the reconstruction-order row
     QCheckBox *m_advection2DBox = nullptr;
     QLabel *m_advection2DStatusLabel = nullptr;
     QComboBox *m_backend2DCombo = nullptr; ///< BACKEND

@@ -237,6 +237,10 @@ private slots:
      *  enabled only when the attached engine knows the keys, read the engine defaults and
      *  apply an edit back through the engine API. */
     void runoffOdeSolverAndTwoDMemoryKeysApplyWhenTheEngineKnowsThem();
+    /** @brief ORDER2_TIME_SCHEME's combo is shown only when the attached engine knows the key,
+     *  is enabled only for full shallow-water at order 2, keeps its value while disabled and
+     *  applies HANCOCK through the engine API. */
+    void order2TimeSchemeGatesAndAppliesWhenTheEngineKnowsIt();
     /** @brief Review G-02: the ARD transport table models offer the model's nodes, conduits
      *  and reaction species, refuse each bad row by name, and write the rows they validate. */
     void ardTransportRowsAreCheckedBeforeApply();
@@ -2002,12 +2006,12 @@ void TestSimulationOptionsGates::reviewG05G06OptionsHaveEditorsAndApply()
                 return w;
         return nullptr;
     };
-    for (const char *key : {"FRONT_REBUILD", "COUPLING_IN_FLOODING", "HEAT_SURFACE_EXCHANGE",
-                            "HEAT_RADIATIVE_EXCHANGE", "WATER_DENSITY",
-                            "WATER_SPECIFIC_HEAT_CAPACITY", "WIND_FUNC_COEFF_A",
-                            "WIND_FUNC_COEFF_B", "PRESSURE_RATIO", "FV_NODE_FEEDBACK_DT",
-                            "WRITE_ABSOLUTE_PATHS", "RUNOFF_ODE_SOLVER", "LAZY_SOURCE_LANDING",
-                            "INFIL_MEMORY"})
+    for (const char *key :
+         {"FRONT_REBUILD", "COUPLING_IN_FLOODING", "HEAT_SURFACE_EXCHANGE",
+          "HEAT_RADIATIVE_EXCHANGE", "WATER_DENSITY", "WATER_SPECIFIC_HEAT_CAPACITY",
+          "WIND_FUNC_COEFF_A", "WIND_FUNC_COEFF_B", "PRESSURE_RATIO", "FV_NODE_FEEDBACK_DT",
+          "WRITE_ABSOLUTE_PATHS", "RUNOFF_ODE_SOLVER", "LAZY_SOURCE_LANDING", "INFIL_MEMORY",
+          "ORDER2_TIME_SCHEME"})
         QVERIFY2(editorFor(key), key);
 
     auto *flooding = qobject_cast<QCheckBox *>(editorFor("COUPLING_IN_FLOODING"));
@@ -2081,6 +2085,66 @@ void TestSimulationOptionsGates::runoffOdeSolverAndTwoDMemoryKeysApplyWhenTheEng
     QCOMPARE(QString::fromLatin1(buf), QStringLiteral("REBUILD"));
     QCOMPARE(swmm_options_get_ext(e, "INFIL_MEMORY", buf, sizeof buf), 0);
     QCOMPARE(QString::fromLatin1(buf), QStringLiteral("OFFER"));
+}
+
+void TestSimulationOptionsGates::order2TimeSchemeGatesAndAppliesWhenTheEngineKnowsIt()
+{
+    auto layer = openLayer(fixture(QStringLiteral("mini_2d.inp")));
+    QVERIFY2(layer, "mini_2d.inp failed to load");
+    SWMM_Engine e = layer->engine();
+    SimulationOptionsDialog dlg(e, layer.get(), QStringLiteral("6.0.0"), nullptr, nullptr);
+    auto editorFor = [&](const char *key) -> QWidget * {
+        for (QWidget *w : dlg.findChildren<QWidget *>())
+            if (w->property("optionKey")
+                    .toString()
+                    .split(QLatin1Char(','))
+                    .contains(QLatin1String(key)))
+                return w;
+        return nullptr;
+    };
+    auto *scheme = qobject_cast<QComboBox *>(editorFor("ORDER2_TIME_SCHEME"));
+    auto *momentum = qobject_cast<QComboBox *>(editorFor("MOMENTUM_EQUATION"));
+    auto *order = qobject_cast<QSpinBox *>(editorFor("RECONSTRUCTION_ORDER"));
+    QVERIFY(scheme && momentum && order);
+    QCOMPARE(scheme->objectName(), QStringLiteral("order2TimeSchemeCombo"));
+    char buf[64] = {};
+    const bool known =
+        swmm_options_get_ext(e, "ORDER2_TIME_SCHEME", buf, sizeof buf) == 0 && buf[0] != '\0';
+    QCOMPARE(scheme->property("engineSupported").toBool(), known);
+    if (!known) {
+        QVERIFY(!scheme->isEnabled());
+        QVERIFY(scheme->isHidden());
+        QSKIP("The attached engine predates ORDER2_TIME_SCHEME: the row is hidden and the key "
+              "is not written.");
+    }
+    QCOMPARE(scheme->currentData().toString(), QStringLiteral("RK2"));
+
+    auto setMomentum = [&](const char *value) {
+        momentum->setCurrentIndex(momentum->findData(QLatin1String(value)));
+        QCOMPARE(momentum->currentData().toString(), QString::fromLatin1(value));
+    };
+    setMomentum("LOCAL_INERTIAL");
+    order->setValue(2);
+    QVERIFY(!scheme->isEnabled());
+    setMomentum("FULL_SWE");
+    order->setValue(1);
+    QVERIFY(!scheme->isEnabled());
+    order->setValue(2);
+    QVERIFY(scheme->isEnabled());
+
+    // A disabled combo keeps the authored value, so momentum can be switched back and forth.
+    scheme->setCurrentIndex(scheme->findData(QStringLiteral("HANCOCK")));
+    setMomentum("LOCAL_INERTIAL");
+    QVERIFY(!scheme->isEnabled());
+    QCOMPARE(scheme->currentData().toString(), QStringLiteral("HANCOCK"));
+    setMomentum("FULL_SWE");
+    QVERIFY(scheme->isEnabled());
+
+    QVERIFY(QMetaObject::invokeMethod(&dlg, "onApply", Qt::DirectConnection));
+    QCOMPARE(swmm_options_get_ext(e, "ORDER2_TIME_SCHEME", buf, sizeof buf), 0);
+    QCOMPARE(QString::fromLatin1(buf), QStringLiteral("HANCOCK"));
+    QCOMPARE(swmm_options_get_ext(e, "RECONSTRUCTION_ORDER", buf, sizeof buf), 0);
+    QCOMPARE(QString::fromLatin1(buf), QStringLiteral("2"));
 }
 
 namespace

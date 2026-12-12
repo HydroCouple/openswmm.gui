@@ -747,6 +747,38 @@ private slots:
         roundTrip(fixture(QStringLiteral("mini_2d.inp")), QStringLiteral("simopts_roundtrip_2d"));
     }
 
+    /** @brief The same identity with the key in the deck: mini_2d at FULL_SWE order 2 under
+     *  ORDER2_TIME_SCHEME HANCOCK, generated in simopts_roundtrip_hancock_out/. Skips on an
+     *  engine without the key. */
+    void twoDHancock()
+    {
+        QFile source(fixture(QStringLiteral("mini_2d.inp")));
+        QVERIFY(source.open(QIODevice::ReadOnly));
+        QByteArray text = source.readAll();
+        const QByteArray section("[2D_OPTIONS]\n");
+        QVERIFY(text.contains(section));
+        text.replace(section, section + "MOMENTUM_EQUATION FULL_SWE\nRECONSTRUCTION_ORDER 2\n"
+                                        "ORDER2_TIME_SCHEME HANCOCK\n");
+        const QString dir = fixture(QStringLiteral("simopts_roundtrip_hancock_out"));
+        QVERIFY(QDir().mkpath(dir));
+        const QString deck = QDir(dir).filePath(QStringLiteral("mini_2d_hancock.inp"));
+        QFile out(deck);
+        QVERIFY(out.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        QCOMPARE(out.write(text), text.size());
+        out.close();
+        {
+            auto probe = openLayer(deck);
+            char value[32] = {};
+            if (!probe ||
+                swmm_options_get_ext(probe->engine(), "ORDER2_TIME_SCHEME", value, sizeof value) !=
+                    0 ||
+                value[0] == '\0')
+                QSKIP("The linked engine predates ORDER2_TIME_SCHEME.");
+            QCOMPARE(QString::fromLatin1(value), QStringLiteral("HANCOCK"));
+        }
+        roundTrip(deck, QStringLiteral("simopts_roundtrip_2d_hancock"));
+    }
+
     /** @brief Preserve theta precision and save/reload the physical-time smoothing interval. */
     void momentumSmoothingReferencePersists()
     {

@@ -216,8 +216,30 @@ void TwoDPage::buildUi()
     m_reconOrder2DSpin = new QSpinBox(m_marcherGroup);
     m_reconOrder2DSpin->setRange(1, 2);
     m_reconOrder2DSpin->setToolTip(tr("Full shallow-water only: 1 = first-order Godunov, 2 = MUSCL "
-                                      "(Barth–Jespersen) + SSP-RK2 (runs in global-dt mode)."));
-    marchForm->addRow(tr("Reconstruction order:"), m_reconOrder2DSpin);
+                                      "(Barth–Jespersen) reconstruction (runs in global-dt mode); "
+                                      "the time scheme is set beside it."));
+
+    m_order2SchemeCombo = new QComboBox(m_marcherGroup);
+    m_order2SchemeCombo->setObjectName(QStringLiteral("order2TimeSchemeCombo"));
+    m_order2SchemeCombo->addItem(tr("Two-stage (SSP-RK2); default"), QStringLiteral("RK2"));
+    m_order2SchemeCombo->addItem(tr("Single-stage (MUSCL-Hancock)"), QStringLiteral("HANCOCK"));
+    m_order2SchemeCombo->setToolTip(
+        tr("How order 2 advances in time (ORDER2_TIME_SCHEME). Single-stage takes one Riemann "
+           "solve per face per step instead of two. It runs on the CPU marcher; an accelerated "
+           "backend falls back to it. Groundwater, live exchange and checkpoints treat it as "
+           "single-stage, as at order 1."));
+    // The scheme shares the order's row: a row of its own made this page scroll at 1280x800.
+    auto *orderRow = new QWidget(m_marcherGroup);
+    auto *orderLay = new QHBoxLayout(orderRow);
+    orderLay->setContentsMargins(0, 0, 0, 0);
+    m_order2SchemeLabel = new QLabel(tr("Order-2 time scheme:"), orderRow);
+    m_order2SchemeLabel->setBuddy(m_order2SchemeCombo);
+    orderLay->addWidget(m_reconOrder2DSpin);
+    orderLay->addSpacing(12);
+    orderLay->addWidget(m_order2SchemeLabel);
+    orderLay->addWidget(m_order2SchemeCombo, 1);
+    marchForm->addRow(tr("Reconstruction order:"), orderRow);
+    connect(m_reconOrder2DSpin, &QSpinBox::valueChanged, this, [this](int) { refreshGates(); });
 
     auto autoYesNo = [this](QComboBox *combo) {
         combo->addItem(tr("Automatic"), QStringLiteral("AUTO"));
@@ -1182,6 +1204,7 @@ void TwoDPage::tagWidgets()
     tagOption(m_eddyViscosityBackground, "EDDY_VISCOSITY_BACKGROUND");
     tagOption(m_mixingLengthCoefficient, "MIXING_LENGTH_COEFFICIENT");
     tagOption(m_reconOrder2DSpin, "RECONSTRUCTION_ORDER");
+    tagOption(m_order2SchemeCombo, "ORDER2_TIME_SCHEME");
     tagOption(m_advection2DBox, "ADVECTION");
     tagOption(m_backend2DCombo, "BACKEND");
     tagOption(m_couplingAreaAutoBox, "COUPLING_AREA");
@@ -1282,6 +1305,12 @@ void TwoDPage::refreshGates()
         momentum == QLatin1String("FULL_SWE")
             ? tr("Convective momentum flux is included automatically.")
             : tr("Convective momentum flux is omitted by the diffusive-wave equation."));
+
+    // The time scheme matters only for full shallow-water at order 2. Like ADVECTION, the
+    // authored value is kept while the combo is disabled.
+    m_order2SchemeCombo->setEnabled(m_order2SchemeCombo->property("engineSupported").toBool() &&
+                                    momentum == QLatin1String("FULL_SWE") &&
+                                    m_reconOrder2DSpin->value() == 2);
 
     if (!m_gw2DGroup)
         return;
@@ -1579,6 +1608,14 @@ void TwoDPage::read()
     selectComboByData(m_momentum2DCombo,
                       getExt("MOMENTUM_EQUATION", QStringLiteral("FULL_SWE")));
     m_reconOrder2DSpin->setValue(extInt("RECONSTRUCTION_ORDER", 1));
+    // An engine that reports nothing for ORDER2_TIME_SCHEME predates it: hide the scheme and
+    // never write the key.
+    const QString order2Scheme = getExt("ORDER2_TIME_SCHEME", QString());
+    m_order2SchemeCombo->setProperty("engineSupported", !order2Scheme.isEmpty());
+    m_order2SchemeLabel->setVisible(!order2Scheme.isEmpty());
+    m_order2SchemeCombo->setVisible(!order2Scheme.isEmpty());
+    selectComboByData(m_order2SchemeCombo,
+                      order2Scheme.isEmpty() ? QStringLiteral("RK2") : order2Scheme.toUpper());
     const QString coriolis = getExt("CORIOLIS", QString());
     const bool momentumPhysicsSupported = !coriolis.isEmpty() &&
                                          !getExt("TURBULENCE_MODEL", QString()).isEmpty();
@@ -1833,6 +1870,8 @@ int TwoDPage::write()
     writeIfChanged("FROUDE_MAX", QString::number(m_froudeMaxSpin->value(), 'g', 17));
     writeIfChanged("MOMENTUM_EQUATION", m_momentum2DCombo->currentData().toString());
     writeIfChanged("RECONSTRUCTION_ORDER", QString::number(m_reconOrder2DSpin->value()));
+    if (m_order2SchemeCombo->property("engineSupported").toBool())
+        writeIfChanged("ORDER2_TIME_SCHEME", m_order2SchemeCombo->currentData().toString());
     if (m_momentumPhysicsGroup->property("engineSupported").toBool()) {
         writeIfChanged("CORIOLIS", m_coriolisCombo->currentData().toString());
         writeIfChanged("CORIOLIS_LATITUDE", m_coriolisLatitude->text().trimmed().isEmpty()
