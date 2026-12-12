@@ -39,13 +39,15 @@ QPointF pointFromJson(const QJsonValue &v, QPointF fallback = {})
 
 QJsonObject toJson(const DispersionModel &m)
 {
-    static const char *const names[] = {"constant", "elder", "eddy_viscosity"};
+    static const char *const names[] = {"constant", "elder", "eddy_viscosity", "fischer"};
     return {{"source", names[int(m.source)]},
             {"longitudinal", m.longitudinal},
             {"transverse", m.transverse},
             {"elder_longitudinal", m.elderLongitudinal},
             {"elder_transverse", m.elderTransverse},
-            {"schmidt", m.schmidt}};
+            {"schmidt", m.schmidt},
+            {"fischer_width", m.fischerWidth},
+            {"fischer_transverse", m.fischerTransverse}};
 }
 DispersionModel dispersionFromJson(const QJsonObject &j)
 {
@@ -53,12 +55,15 @@ DispersionModel dispersionFromJson(const QJsonObject &j)
     const QString source = j.value("source").toString();
     m.source = source == "elder"            ? DispersionSource::Elder
                : source == "eddy_viscosity" ? DispersionSource::EddyViscosity
+               : source == "fischer"        ? DispersionSource::Fischer
                                             : DispersionSource::Constant;
     m.longitudinal = j.value("longitudinal").toDouble(m.longitudinal);
     m.transverse = j.value("transverse").toDouble(m.transverse);
     m.elderLongitudinal = j.value("elder_longitudinal").toDouble(m.elderLongitudinal);
     m.elderTransverse = j.value("elder_transverse").toDouble(m.elderTransverse);
     m.schmidt = j.value("schmidt").toDouble(m.schmidt);
+    m.fischerWidth = j.value("fischer_width").toDouble(m.fischerWidth);
+    m.fischerTransverse = j.value("fischer_transverse").toDouble(m.fischerTransverse);
     return m;
 }
 QJsonObject toJson(const TracerSettings &s)

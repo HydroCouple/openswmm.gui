@@ -19,6 +19,7 @@
 #include "map/mapundostack.h"
 #include "map/mapsurfacenotifier.h"
 #include "map/maprenderjob.h"
+#include "map/mapoverlay.h"
 #include "map/meshprofileoverlay.h"
 #include "map/profilepathoverlay.h"
 #include "map/selectionbeaconoverlay.h"
@@ -1947,6 +1948,23 @@ void MapCanvas::setProfilePathOverlay(ProfilePathOverlay *overlay)
     invalidate(Overlay, QStringLiteral("profile-path-overlay-bind"));
 }
 
+void MapCanvas::addOverlay(MapOverlay *overlay)
+{
+    if (!overlay || std::find(m_overlays.begin(), m_overlays.end(), overlay) != m_overlays.end())
+        return;
+    m_overlays.push_back(overlay);
+    invalidate(Overlay, QStringLiteral("overlay-add"));
+}
+
+void MapCanvas::removeOverlay(MapOverlay *overlay)
+{
+    const auto it = std::find(m_overlays.begin(), m_overlays.end(), overlay);
+    if (it == m_overlays.end())
+        return;
+    m_overlays.erase(it);
+    invalidate(Overlay, QStringLiteral("overlay-remove"));
+}
+
 // ---------------------------------------------------------------------------
 // Undo stack
 // ---------------------------------------------------------------------------
@@ -3593,6 +3611,14 @@ void MapCanvas::paintForeground(QPainter &p)
     }
     if (m_profilePathOverlay) {
         m_profilePathOverlay->paintOverlay(p, [this](const QPointF &sp) {
+            int px = 0, py = 0;
+            toPixelCoords(sp.x(), -sp.y(), px, py);
+            return QPointF(px, py);
+        });
+    }
+    // Panels' overlays (the Particle Tracking release geometry), bound with addOverlay().
+    for (const MapOverlay *overlay : m_overlays) {
+        overlay->paintOverlay(p, [this](const QPointF &sp) {
             int px = 0, py = 0;
             toPixelCoords(sp.x(), -sp.y(), px, py);
             return QPointF(px, py);

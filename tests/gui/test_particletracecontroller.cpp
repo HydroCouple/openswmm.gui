@@ -5,7 +5,8 @@
  *  arrive in the results file's coordinates, cell and polygon releases start inside their
  *  cells, and several traces coexist on one results layer. The panel lives in a dock, one per
  *  project; clicks on the map with Add points pressed land as points one by one, a drawn line
- *  lands on its double click, and the draw buttons follow the map's tool.
+ *  lands on its double click, and the draw buttons follow the map's tool. A geometry row's check
+ *  box turns it off and on (drawn by the panel's canvas overlay and released from) until Remove.
  *
  *  Outputs: tests/gui/data/output_particle_trace_controller/ (never committed).
  */
@@ -14,6 +15,7 @@
 #include "layers/particletracelayer.h"
 #include "layers/swmm2dresultslayer.h"
 #include "map/mapcanvas.h"
+#include "map/mapoverlay.h"
 #include "map/tools/maptoolselect.h"
 #include "output/particletracecontroller.h"
 #include "output/particletracefile.h"
@@ -24,8 +26,10 @@
 #include "ui/panels/particletracepanel.h"
 #include <QDir>
 #include <QFileInfo>
+#include <QImage>
 #include <QLineEdit>
 #include <QListWidget>
+#include <QPainter>
 #include <QPushButton>
 #include <QSignalSpy>
 #include <QTest>
@@ -386,6 +390,81 @@ private slots:
         QVERIFY(!addPoints->isChecked());
         m_dock->show();
         panel->clearSources();
+    }
+
+    /** Owner 2026-12-12: each release geometry row has a check box. Checked, the geometry is
+     *  drawn on the map by the panel's overlay, whichever tool holds the map, and released from;
+     *  unchecked, it stays listed but is neither; Remove takes it away. */
+    void checkBoxesTurnReleaseGeometryOffUntilRemoved()
+    {
+        auto *panel = m_dock->panelFor(m_window.get());
+        QVERIFY(panel);
+        panel->clearSources();
+        panel->setResults(m_resultsLayer);
+        MapCanvas *canvas = m_window->canvas();
+        panel->addSceneShape(MapToolParticleRelease::Shape::Points, {{3.5, -2.}, {4.5, -2.}});
+        panel->addSceneShape(MapToolParticleRelease::Shape::Line, {{10., -1.}, {10., -3.}});
+        auto *list = panel->findChild<QListWidget *>();
+        QVERIFY(list);
+        QCOMPARE(list->count(), 2);
+        for (int i = 0; i < list->count(); ++i) {
+            QVERIFY(list->item(i)->flags() & Qt::ItemIsUserCheckable);
+            QCOMPARE(list->item(i)->checkState(), Qt::Checked);
+        }
+        QCOMPARE(int(panel->request().sources.size()), 3);
+
+        // The panel's overlay stays bound to the canvas whichever tool holds the map: a click
+        // outside the drawing no longer takes the geometry away.
+        const MapOverlay *overlay = panel->overlay();
+        QVERIFY(overlay);
+        const auto bound = [canvas, overlay] {
+            const auto &all = canvas->overlays();
+            return std::find(all.begin(), all.end(), overlay) != all.end();
+        };
+        QVERIFY(bound());
+        canvas->setActiveTool(m_window->selectTool());
+        QVERIFY(bound());
+
+        // Scene (3.5, -2) paints at pixel (14, 8); the line x = 10 covers pixel column 40.
+        const auto painted = [overlay](const QPoint &pixel) {
+            QImage image(64, 64, QImage::Format_ARGB32_Premultiplied);
+            image.fill(Qt::transparent);
+            QPainter p(&image);
+            overlay->paintOverlay(
+                p, [](const QPointF &sp) { return QPointF(sp.x() * 4, -sp.y() * 4); });
+            p.end();
+            return qAlpha(image.pixel(pixel)) > 0;
+        };
+        const QPoint point(14, 8), line(40, 8);
+        QVERIFY(painted(point) && painted(line));
+
+        auto *run = panel->findChild<QPushButton *>(QStringLiteral("run"));
+        QVERIFY(run && run->isEnabled());
+        list->item(0)->setCheckState(Qt::Unchecked); // the points: off, still listed
+        QCOMPARE(list->count(), 2);
+        QCOMPARE(int(panel->request().sources.size()), 1);
+        QVERIFY(!painted(point) && painted(line));
+        QVERIFY(run->isEnabled());
+        list->item(1)->setCheckState(Qt::Unchecked); // nothing left to release
+        QVERIFY(panel->request().sources.empty());
+        QVERIFY(!painted(point) && !painted(line));
+        QVERIFY(!run->isEnabled());
+        list->item(0)->setCheckState(Qt::Checked); // back on
+        QCOMPARE(int(panel->request().sources.size()), 2);
+        QVERIFY(painted(point) && !painted(line));
+        QVERIFY(run->isEnabled());
+
+        // Remove drops the row; the one left keeps its state.
+        list->item(0)->setSelected(false);
+        list->item(1)->setSelected(true);
+        panel->findChild<QPushButton *>(QStringLiteral("removeSource"))->click();
+        QCOMPARE(list->count(), 1);
+        QCOMPARE(list->item(0)->checkState(), Qt::Checked);
+        QCOMPARE(int(panel->request().sources.size()), 2);
+        QVERIFY(painted(point) && !painted(line));
+        panel->clearSources();
+        QVERIFY(panel->request().sources.empty());
+        QVERIFY(!painted(point));
     }
 
     /** Cell and polygon releases start inside their cells; a polygon off the mesh is an error. */

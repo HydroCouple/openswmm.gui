@@ -82,10 +82,13 @@ ParticleTraceReply runParticleTrace(const ParticleTraceRequest &request,
     if (!expandReleaseSources(request.sources, mesh, sources, &reply.error))
         return reply;
     const auto &dispersion = request.settings.dispersion;
-    if (dispersion.source == DispersionSource::Elder &&
-        !reader.readFaceEnvelope("Mesh2_face_mannings_n", mesh.manningN)) {
-        reply.error = tr("The Elder formula needs Manning's n per cell, and the results file has "
-                         "no Mesh2_face_mannings_n.");
+    const bool manning = dispersion.source == DispersionSource::Elder ||
+                         dispersion.source == DispersionSource::Fischer;
+    if (manning && !reader.readFaceEnvelope("Mesh2_face_mannings_n", mesh.manningN)) {
+        reply.error =
+            tr("The %1 formula needs Manning's n per cell, and the results file has no "
+               "Mesh2_face_mannings_n.")
+                .arg(dispersion.source == DispersionSource::Elder ? tr("Elder") : tr("Fischer"));
         return reply;
     }
     if (dispersion.source == DispersionSource::EddyViscosity &&

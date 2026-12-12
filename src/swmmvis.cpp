@@ -3063,7 +3063,7 @@ void SWMMVis::initializeLegendDockWidget()
     mLayerStylingDock->hide();
 
     // Particle Tracer (PARTICLE_TRACER_PLAN_2026-12-09.md): one panel per project, the active
-    // project's shown; opened from Analysis > 2D > Particle Tracer or View > Panels.
+    // project's shown; opened from Analysis > 2D > Particle Tracking or View > Panels.
     mParticleTraceDock = new openswmmvis::particles::ParticleTraceDock(this);
     addDockWidget(Qt::RightDockWidgetArea, mParticleTraceDock);
     tabifyDockWidget(mLayerStylingDock, mParticleTraceDock);

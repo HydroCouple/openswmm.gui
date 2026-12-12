@@ -5,9 +5,11 @@
 #include <QPointer>
 #include <QWidget>
 #include <functional>
+#include <memory>
 #include <vector>
 
 class MapCanvas;
+class MapOverlay;
 class OpenSWMMVisLayer;
 class OpenSWMMVisMapTool;
 class QCheckBox;
@@ -34,7 +36,10 @@ class ParticleTraceController;
  *  ParticleTraceController. Geometry is converted to the results file's coordinates when it is
  *  added, so a later change of results layer only changes where the particles are released into.
  *  The three draw buttons stay pressed while their shape is being drawn on the map; pressing one
- *  again, Enter or Esc on the map, or hiding the dock ends the drawing.
+ *  again, Enter or Esc on the map, or hiding the dock ends the drawing. Each geometry row has a
+ *  check box: checked, the geometry is drawn on the map (2D and 3D, by a MapOverlay the panel
+ *  binds to the canvas, whatever tool holds the map) and released from; unchecked, it stays
+ *  listed but is neither, until Remove.
  */
 class ParticleTracePanel final : public QWidget
 {
@@ -64,6 +69,8 @@ public:
     void setOutputPath(const QString &path);
     /*! The map tool, active on the project's canvas while a shape is being drawn. */
     [[nodiscard]] MapToolParticleRelease *tool() const { return m_tool; }
+    /*! The overlay drawing the checked rows on the map, bound to the project's canvas. */
+    [[nodiscard]] MapOverlay *overlay() const;
 
 public slots:
     void run();
@@ -74,12 +81,17 @@ private:
     struct Row {
         QString label;
         std::vector<ReleaseSource> sources;
+        bool enabled = true; ///< checked: drawn on the map and released from
     };
+    class ReleaseOverlay;
     void buildUi();
     void refreshLayers();
     void refreshTimes();
     void refreshSourceList();
     void refreshTargetList();
+    /*! Rebuild the overlay's scene geometry from the rows (results coordinates to the canvas'). */
+    void rebuildOverlay();
+    void invalidateOverlay();
     void updateControls();
     void beginDrawing(MapToolParticleRelease::Shape shape);
     /*! Press the draw button of the shape being drawn, release the others. */
@@ -90,6 +102,8 @@ private:
     /*! Converter from map coordinates in \p from to the results file's coordinates. */
     [[nodiscard]] std::function<QPointF(QPointF)>
     storedFrom(const class SpatialReferenceSystem *from) const;
+    /*! Converter from the results file's coordinates to scene coordinates (x, -y, canvas CRS). */
+    [[nodiscard]] std::function<QPointF(QPointF)> sceneFromStored() const;
     void appendRow(Row row);
     [[nodiscard]] QString resultsPath() const;
     [[nodiscard]] QString defaultOutputPath() const;
@@ -101,6 +115,7 @@ private:
     ParticleTraceController *m_controller = nullptr;
     QPointer<::SWMM2DResultsLayer> m_results;
     MapToolParticleRelease *m_tool = nullptr;
+    std::unique_ptr<ReleaseOverlay> m_overlay; ///< bound to the canvas for the panel's life
     QPointer<OpenSWMMVisMapTool> m_previousTool;
     std::vector<Row> m_rows;
     std::vector<ArrivalTarget> m_targets;
@@ -124,7 +139,8 @@ private:
     QComboBox *m_dispersion = nullptr;
     QStackedWidget *m_dispersionPages = nullptr;
     QDoubleSpinBox *m_longitudinal = nullptr, *m_transverse = nullptr, *m_elderL = nullptr,
-                   *m_elderT = nullptr, *m_schmidt = nullptr;
+                   *m_elderT = nullptr, *m_schmidt = nullptr, *m_fischerWidth = nullptr,
+                   *m_fischerT = nullptr;
     QDoubleSpinBox *m_decayPerDay = nullptr, *m_maxLifeHours = nullptr, *m_maxStep = nullptr,
                    *m_dryDepth = nullptr;
     QCheckBox *m_decayStranded = nullptr;

@@ -92,6 +92,7 @@ private slots:
         TracerSettings settings;
         settings.decayRate = .002;
         settings.dispersion.source = DispersionSource::Elder;
+        settings.dispersion.fischerWidth = 12.5;
         settings.seed = 42;
         ReleaseSchedule schedule;
         schedule.mode = ReleaseMode::Constant;
@@ -177,6 +178,7 @@ private slots:
         const auto settingsBack = settingsFromJson(h.settings);
         QCOMPARE(settingsBack.decayRate, .002);
         QCOMPARE(int(settingsBack.dispersion.source), int(DispersionSource::Elder));
+        QCOMPARE(settingsBack.dispersion.fischerWidth, 12.5);
         QCOMPARE(settingsBack.seed, quint64(42));
         const auto scheduleBack = scheduleFromJson(h.schedule);
         QCOMPARE(int(scheduleBack.mode), int(ReleaseMode::Constant));

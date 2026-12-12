@@ -38,6 +38,7 @@ class SpatialReferenceSystem;
 class OpenSWMMVisMapTool;
 class MapUndoStack;
 class MapRenderJob;
+class MapOverlay;
 class MeshProfileOverlay;
 class ProfilePathOverlay;
 class SelectionBeaconOverlay;
@@ -547,6 +548,17 @@ public:
     void setProfilePathOverlay(ProfilePathOverlay *overlay) override;
     /*! \brief The bound 1D profile-path overlay; null when none (R35: the 3D view paints it). */
     [[nodiscard]] ProfilePathOverlay *profilePathOverlay() const { return m_profilePathOverlay; }
+
+    /*! \brief Paint \p overlay (borrowed) over the map after the profile overlays, in the 2D and
+     *  the 3D view, until removeOverlay(). Panels bind what must stay in view whatever tool holds
+     *  the map (the Particle Tracking release geometry). The owner removes it before destroying
+     *  it; binding it twice is a no-op.
+     * @note Each transition invalidates Overlay; no ownership or lifetime guard.
+     */
+    void addOverlay(MapOverlay *overlay);
+    void removeOverlay(MapOverlay *overlay);
+    /*! \brief The bound overlays in binding order (the 3D view paints them too). */
+    [[nodiscard]] const std::vector<MapOverlay *> &overlays() const { return m_overlays; }
 
     /*! \brief Locator for the current selection — flashes on change, then
      *  leaves a fixed-size beacon so a selected feature stays findable at
@@ -1229,6 +1241,9 @@ private:
     // Not owned: MapToolSelectProfile creates it and clears this pointer
     // (setProfilePathOverlay(nullptr)) before deleting it.
     ProfilePathOverlay *m_profilePathOverlay = nullptr;
+
+    // Not owned: panels bind them with addOverlay() and remove them before deleting them.
+    std::vector<MapOverlay *> m_overlays;
 
     // Selection locator. Canvas-owned (unlike the profile overlays, which a
     // dialog/tool binds and unbinds) because selection is always present.

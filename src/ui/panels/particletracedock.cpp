@@ -9,7 +9,7 @@
 namespace openswmmvis::particles
 {
 
-ParticleTraceDock::ParticleTraceDock(QWidget *parent) : QDockWidget(tr("Particle Tracer"), parent)
+ParticleTraceDock::ParticleTraceDock(QWidget *parent) : QDockWidget(tr("Particle Tracking"), parent)
 {
     setObjectName(QStringLiteral("dockWidgetParticleTracer"));
     setAllowedAreas(Qt::LeftDockWidgetArea | Qt::RightDockWidgetArea);

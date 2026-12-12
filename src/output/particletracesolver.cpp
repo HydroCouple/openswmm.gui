@@ -260,6 +260,18 @@ void TracerField::set(const TracerMesh &mesh, const TracerFrame &a, const Tracer
             longitudinal = transverse = dispersion.schmidt > 0 ? nu / dispersion.schmidt : 0.;
             break;
         }
+        case DispersionSource::Fischer: {
+            // Fischer et al. (1979): the longitudinal coefficient of a channel of width W from its
+            // transverse shear, D_L = 0.011 U^2 W^2 / (h u*), with u* from Manning's n as for
+            // Elder (so D_L goes to 0 with U); transverse a_T u* h, a_T = 0.6 for natural streams.
+            const double n =
+                mesh.manningN.size() == size_t(nc) ? double(mesh.manningN[size_t(cell)]) : 0.;
+            const double shear = std::sqrt(kGravity) * n * speed / std::pow(h, 1. / 6.);
+            const double width = dispersion.fischerWidth;
+            longitudinal = shear > 0 ? .011 * speed * speed * width * width / (h * shear) : 0.;
+            transverse = dispersion.fischerTransverse * shear * h;
+            break;
+        }
         }
         longitudinal = std::max(0., std::isfinite(longitudinal) ? longitudinal : 0.);
         transverse = std::max(0., std::isfinite(transverse) ? transverse : 0.);

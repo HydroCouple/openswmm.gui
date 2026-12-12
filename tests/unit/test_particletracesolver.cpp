@@ -527,7 +527,7 @@ private slots:
         }
     }
 
-    /** Elder and eddy-viscosity sources produce the documented coefficients. */
+    /** Elder, Fischer and eddy-viscosity sources produce the documented coefficients. */
     void elderAndEddyViscositySources()
     {
         auto g = makeGrid(8, 4, 8, 4, false);
@@ -547,6 +547,23 @@ private slots:
         QVERIFY2(std::abs(D.yy - .15 * shear * h) < 1e-6, qPrintable(QString::number(D.yy)));
         QVERIFY(std::abs(D.xy) < 1e-9);
         QVERIFY(std::abs(field.maxDispersion(tri) - 5.93 * shear * h) < 1e-6);
+
+        // Fischer (1979): D_L = 0.011 U^2 W^2 / (h u*) for the given width, D_T = a_T u* h.
+        DispersionModel fischer;
+        fischer.source = DispersionSource::Fischer;
+        fischer.fischerWidth = 12;
+        field.set(g.mesh, frame, frame, 0, .001, fischer);
+        D = field.dispersion(tri, w);
+        const double fischerL = .011 * speed * speed * 144 / (h * shear);
+        QVERIFY2(std::abs(D.xx - fischerL) < 1e-6, qPrintable(QString::number(D.xx)));
+        QVERIFY2(std::abs(D.yy - .6 * shear * h) < 1e-6, qPrintable(QString::number(D.yy)));
+        QVERIFY(std::abs(D.xy) < 1e-9);
+        QVERIFY(std::abs(field.maxDispersion(tri) - std::max(fischerL, .6 * shear * h)) < 1e-6);
+        // Without Manning's n there is no shear velocity and so no dispersion, not a division.
+        g.mesh.manningN.clear();
+        field.set(g.mesh, frame, frame, 0, .001, fischer);
+        QCOMPARE(field.maxDispersion(tri), 0.);
+        g.mesh.manningN.assign(g.cells.size(), float(manning));
 
         frame.eddyViscosity.assign(g.cells.size(), .4f);
         DispersionModel eddy;

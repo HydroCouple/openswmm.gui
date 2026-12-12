@@ -5,9 +5,11 @@
 #include "layers/particletracelayer.h"
 #include "layers/swmm2dresultslayer.h"
 #include "map/mapcanvas.h"
+#include "map/mapoverlay.h"
 #include "map/spatialreferencesystem.h"
 #include "map/tools/maptoolselect.h"
 #include "output/particletracecontroller.h"
+#include "scene/globeview.h"
 #include "swmmvisprojectwindow.h"
 #include "ui/theme/themehelpers.h"
 #include <QCheckBox>
@@ -23,6 +25,8 @@
 #include <QLineEdit>
 #include <QListWidget>
 #include <QMessageBox>
+#include <QPainter>
+#include <QPolygonF>
 #include <QPushButton>
 #include <QSpinBox>
 #include <QStackedWidget>
@@ -130,10 +134,58 @@ void ogrSources(const OGRGeometry *g, const std::function<QPointF(QPointF)> &to,
 }
 } // namespace
 
+/*! The checked rows drawn on the map: the map tool paints only the shape being drawn, so this
+ *  keeps a landed geometry in view whatever tool holds the map, until its row is unchecked or
+ *  removed. Scene coordinates; cells draw nothing (the results layer keeps their geometry). */
+class ParticleTracePanel::ReleaseOverlay final : public MapOverlay
+{
+public:
+    struct Shape {
+        bool visible = true;
+        QVector<QPointF> points;
+        QVector<QPolygonF> lines;
+        QVector<QPolygonF> polygons;
+    };
+    std::vector<Shape> shapes; ///< one per panel row
+
+    void paintOverlay(QPainter &p, const SceneToPixel &toPixel) const override
+    {
+        const QColor accent(0xd6, 0x3a, 0x1f, 230); // as the tool's preview
+        QPen pen(accent);
+        pen.setWidth(2);
+        const auto pixels = [&toPixel](const QPolygonF &scene) {
+            QPolygonF out;
+            out.reserve(scene.size());
+            for (const QPointF &sp : scene)
+                out << toPixel(sp);
+            return out;
+        };
+        p.save();
+        p.setRenderHint(QPainter::Antialiasing);
+        for (const Shape &shape : shapes) {
+            if (!shape.visible)
+                continue;
+            p.setPen(pen);
+            p.setBrush(QColor(accent.red(), accent.green(), accent.blue(), 40));
+            for (const QPolygonF &ring : shape.polygons)
+                p.drawPolygon(pixels(ring));
+            p.setBrush(Qt::NoBrush);
+            for (const QPolygonF &line : shape.lines)
+                p.drawPolyline(pixels(line));
+            p.setPen(Qt::NoPen);
+            p.setBrush(accent);
+            for (const QPointF &sp : shape.points)
+                p.drawEllipse(toPixel(sp), 4., 4.);
+        }
+        p.restore();
+    }
+};
+
 ParticleTracePanel::ParticleTracePanel(SWMMVisProjectWindow *project, QWidget *parent)
     : QWidget(parent), m_project(project), m_canvas(project->canvas()),
       m_controller(ParticleTraceController::forProject(project)),
-      m_tool(new MapToolParticleRelease(project->canvas(), this))
+      m_tool(new MapToolParticleRelease(project->canvas(), this)),
+      m_overlay(std::make_unique<ReleaseOverlay>())
 {
     setObjectName(QStringLiteral("particleTracePanel"));
     buildUi();
@@ -171,6 +223,8 @@ ParticleTracePanel::ParticleTracePanel(SWMMVisProjectWindow *project, QWidget *p
     if (auto *c = canvas()) {
         connect(c, &MapCanvas::layerAdded, this, &ParticleTracePanel::refreshLayers);
         connect(c, &MapCanvas::layerRemoved, this, &ParticleTracePanel::refreshLayers);
+        c->addOverlay(m_overlay.get());
+        connect(c, &MapCanvas::canvasSRSChanged, this, &ParticleTracePanel::rebuildOverlay);
     }
     refreshLayers();
 }
@@ -178,6 +232,13 @@ ParticleTracePanel::ParticleTracePanel(SWMMVisProjectWindow *project, QWidget *p
 ParticleTracePanel::~ParticleTracePanel()
 {
     endDrawing();
+    if (auto *c = canvas())
+        c->removeOverlay(m_overlay.get());
+}
+
+MapOverlay *ParticleTracePanel::overlay() const
+{
+    return m_overlay.get();
 }
 
 MapCanvas *ParticleTracePanel::canvas() const
@@ -216,6 +277,7 @@ void ParticleTracePanel::buildUi()
     m_layerCombo = new QComboBox;
     m_addLayer = new QPushButton(tr("Add layer features"));
     m_removeSource = new QPushButton(tr("Remove"));
+    m_removeSource->setObjectName(QStringLiteral("removeSource"));
     // Two columns: the dock is narrow.
     auto *sourceGrid = new QGridLayout;
     sourceGrid->addWidget(m_addPoints, 0, 0);
@@ -261,10 +323,22 @@ void ParticleTracePanel::buildUi()
             if (r >= 0 && size_t(r) < m_rows.size())
                 m_rows.erase(m_rows.begin() + r);
         refreshSourceList();
+        rebuildOverlay();
         updateControls();
     });
     connect(m_sourceList, &QListWidget::itemSelectionChanged, this,
             &ParticleTracePanel::updateControls);
+    // The check box turns a row on and off (drawn and released from) until it is removed.
+    connect(m_sourceList, &QListWidget::itemChanged, this, [this](QListWidgetItem *item) {
+        const int r = m_sourceList->row(item);
+        if (r < 0 || size_t(r) >= m_rows.size())
+            return;
+        m_rows[size_t(r)].enabled = item->checkState() == Qt::Checked;
+        if (size_t(r) < m_overlay->shapes.size())
+            m_overlay->shapes[size_t(r)].visible = m_rows[size_t(r)].enabled;
+        invalidateOverlay();
+        updateControls();
+    });
 
     auto *targetBox = new QGroupBox(tr("Arrival targets"));
     auto *targetLayout = new QVBoxLayout(targetBox);
@@ -338,7 +412,8 @@ void ParticleTracePanel::buildUi()
     auto *dispersionLayout = new QVBoxLayout(dispersionBox);
     m_dispersion = new QComboBox;
     m_dispersion->addItems({tr("Constant coefficients"), tr("Elder (depth and Manning's n)"),
-                            tr("Saved eddy viscosity")});
+                            tr("Saved eddy viscosity"),
+                            tr("Fischer (width, depth and Manning's n)")});
     m_dispersionPages = new QStackedWidget;
     m_dispersionPages->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed);
     auto *constantPage = new QWidget;
@@ -360,7 +435,18 @@ void ParticleTracePanel::buildUi()
     eddyForm->setContentsMargins(0, 0, 0, 0);
     m_schmidt = doubleSpin(.01, 100, 3, 1);
     eddyForm->addRow(tr("Schmidt number"), m_schmidt);
-    for (auto *page : {constantPage, elderPage, eddyPage})
+    auto *fischerPage = new QWidget;
+    auto *fischerForm = new QFormLayout(fischerPage);
+    fischerForm->setContentsMargins(0, 0, 0, 0);
+    m_fischerWidth = doubleSpin(.01, 1e6, 2, 10, tr(" m"));
+    m_fischerWidth->setToolTip(tr("Channel width W of Fischer's longitudinal coefficient "
+                                  "0.011 U²W²/(h u*); u* from the depth and Manning's n"));
+    m_fischerT = doubleSpin(0, 1e4, 3, .6);
+    m_fischerT->setToolTip(tr("Transverse coefficient as a multiple of u* h (0.6 for natural "
+                              "streams, 0.15 for straight channels)"));
+    fischerForm->addRow(tr("Channel width"), m_fischerWidth);
+    fischerForm->addRow(tr("Transverse factor"), m_fischerT);
+    for (auto *page : {constantPage, elderPage, eddyPage, fischerPage})
         m_dispersionPages->addWidget(page);
     dispersionLayout->addWidget(m_dispersion);
     dispersionLayout->addWidget(m_dispersionPages);
@@ -401,6 +487,7 @@ void ParticleTracePanel::buildUi()
     m_status = new QLabel;
     m_status->setWordWrap(true);
     m_run = new QPushButton(tr("Run"));
+    m_run->setObjectName(QStringLiteral("run"));
     m_cancel = new QPushButton(tr("Cancel run"));
     auto *buttons = new QHBoxLayout;
     buttons->addWidget(m_run);
@@ -464,6 +551,8 @@ void ParticleTracePanel::setResults(::SWMM2DResultsLayer *results)
     if (results && changed)
         connect(results, &::SWMM2DResultsLayer::highlightedCellsChanged, this,
                 &ParticleTracePanel::updateControls);
+    if (changed)
+        rebuildOverlay(); // the rows' stored coordinates are read through the results layer
     const int index = results ? int(m_resultsLayers.indexOf(results)) : -1;
     if (m_resultsCombo->currentIndex() != index) {
         const QSignalBlocker block(m_resultsCombo);
@@ -546,10 +635,76 @@ ParticleTracePanel::storedFrom(const SpatialReferenceSystem *from) const
     };
 }
 
+std::function<QPointF(QPointF)> ParticleTracePanel::sceneFromStored() const
+{
+    // The inverse of storedFrom(canvas SRS): mesh units, then the canvas CRS, then y flipped.
+    const double scale =
+        m_results && m_results->depthToMeshUnits() > 0 ? m_results->depthToMeshUnits() : 1.;
+    const SpatialReferenceSystem *to = canvas() ? canvas()->canvasSRS() : nullptr;
+    std::shared_ptr<OGRCoordinateTransformation> ct;
+    if (to && m_results && m_results->srs() && !m_results->srs()->equals(*to))
+        ct.reset(m_results->srs()->createTransformationTo(*to),
+                 [](OGRCoordinateTransformation *t) { OGRCoordinateTransformation::DestroyCT(t); });
+    return [ct, scale](QPointF p) {
+        p *= scale;
+        if (ct) {
+            double x = p.x(), y = p.y();
+            if (ct->Transform(1, &x, &y))
+                p = QPointF(x, y);
+        }
+        return QPointF(p.x(), -p.y());
+    };
+}
+
+void ParticleTracePanel::rebuildOverlay()
+{
+    const auto to = sceneFromStored();
+    m_overlay->shapes.clear();
+    m_overlay->shapes.reserve(m_rows.size());
+    for (const Row &row : m_rows) {
+        ReleaseOverlay::Shape shape;
+        shape.visible = row.enabled;
+        for (const ReleaseSource &s : row.sources) {
+            switch (s.kind) {
+            case ReleaseSource::Kind::Point:
+                shape.points.append(to(s.points[0]));
+                break;
+            case ReleaseSource::Kind::Segment:
+                shape.lines.append(QPolygonF{to(s.points[0]), to(s.points[1])});
+                break;
+            case ReleaseSource::Kind::Polygon: {
+                QPolygonF ring;
+                ring.reserve(s.ring.size());
+                for (const QPointF &p : s.ring)
+                    ring << to(p);
+                shape.polygons.append(ring);
+                break;
+            }
+            case ReleaseSource::Kind::Cell: // the results layer keeps its cell geometry
+            case ReleaseSource::Kind::Triangle:
+                break;
+            }
+        }
+        m_overlay->shapes.push_back(std::move(shape));
+    }
+    invalidateOverlay();
+}
+
+void ParticleTracePanel::invalidateOverlay()
+{
+    // Through the 3D view when the project has one: it repaints its overlay widget and the canvas.
+    IMapSurface *surface = m_project ? m_project->globeView() : nullptr;
+    if (!surface)
+        surface = canvas();
+    if (surface)
+        surface->invalidate(IMapSurface::Overlay, QStringLiteral("particle-release-rows"));
+}
+
 void ParticleTracePanel::appendRow(Row row)
 {
     m_rows.push_back(std::move(row));
     refreshSourceList();
+    rebuildOverlay();
     updateControls();
 }
 
@@ -696,14 +851,20 @@ void ParticleTracePanel::clearSources()
 {
     m_rows.clear();
     refreshSourceList();
+    rebuildOverlay();
     updateControls();
 }
 
 void ParticleTracePanel::refreshSourceList()
 {
+    const QSignalBlocker block(m_sourceList); // itemChanged is for the user's check boxes
     m_sourceList->clear();
-    for (const Row &row : m_rows)
-        m_sourceList->addItem(row.label);
+    for (const Row &row : m_rows) {
+        auto *item = new QListWidgetItem(row.label, m_sourceList);
+        item->setFlags(item->flags() | Qt::ItemIsUserCheckable);
+        item->setCheckState(row.enabled ? Qt::Checked : Qt::Unchecked);
+        item->setToolTip(tr("Checked: drawn on the map and released from. Unchecked: kept, off."));
+    }
 }
 
 void ParticleTracePanel::refreshTargetList()
@@ -725,7 +886,9 @@ void ParticleTracePanel::updateControls()
     m_addLayer->setEnabled(ready && m_layerCombo->count() > 0);
     m_removeSource->setEnabled(!busy && !m_sourceList->selectedItems().isEmpty());
     m_removeTarget->setEnabled(!busy && m_targetList->currentRow() >= 0);
-    m_run->setEnabled(ready && !m_rows.empty());
+    const bool anyOn =
+        std::any_of(m_rows.begin(), m_rows.end(), [](const Row &row) { return row.enabled; });
+    m_run->setEnabled(ready && anyOn);
     m_cancel->setEnabled(busy);
 }
 
@@ -784,7 +947,8 @@ ParticleTraceRequest ParticleTracePanel::request() const
     r.resultsPath = resultsPath();
     r.outputPath = outputPath();
     for (const Row &row : m_rows)
-        r.sources.insert(r.sources.end(), row.sources.begin(), row.sources.end());
+        if (row.enabled)
+            r.sources.insert(r.sources.end(), row.sources.begin(), row.sources.end());
     r.targets = m_targets;
     r.schedule.mode = m_mode->currentIndex() == 0 ? ReleaseMode::Pulse : ReleaseMode::Constant;
     r.schedule.start = m_startHours->value() * 3600;
@@ -799,6 +963,8 @@ ParticleTraceRequest ParticleTracePanel::request() const
     d.elderLongitudinal = m_elderL->value();
     d.elderTransverse = m_elderT->value();
     d.schmidt = m_schmidt->value();
+    d.fischerWidth = m_fischerWidth->value();
+    d.fischerTransverse = m_fischerT->value();
     r.settings.decayRate = m_decayPerDay->value() / 86400.;
     r.settings.decayWhileStranded = m_decayStranded->isChecked();
     r.settings.maxLife = m_maxLifeHours->value() * 3600;
@@ -817,7 +983,9 @@ void ParticleTracePanel::run()
     }
     const ParticleTraceRequest r = request();
     if (r.sources.empty()) {
-        setStatus(tr("Add at least one release geometry."), true);
+        setStatus(m_rows.empty() ? tr("Add at least one release geometry.")
+                                 : tr("Check at least one release geometry."),
+                  true);
         return;
     }
     if (r.outputPath.isEmpty()) {

@@ -1294,12 +1294,12 @@ private slots:
      */
     void onTravelTime(bool upstream);
     /**
-     * @brief Show the project's Particle Tracer panel in its dock, on the selected 2D results
+     * @brief Show the project's Particle Tracking panel in its dock, on the selected 2D results
      * layer. Refused with a log warning while a simulation runs, since it may still be writing
      * the results file the tracer would read.
      */
     void onParticleTracer();
-    /** Wire a new Particle Tracer panel's controller to the status-bar progress bar and the
+    /** Wire a new Particle Tracking panel's controller to the status-bar progress bar and the
      *  message log, once per project. */
     void watchParticleTracePanel(openswmmvis::particles::ParticleTracePanel *panel);
     /** Wire a new project's flow balance / travel time controller to the status-bar progress bar,

@@ -11,6 +11,7 @@
 
 #include "layers/swmmmodellayer.h"
 #include "map/mapcanvas.h"
+#include "map/mapoverlay.h"
 #include "map/profilepathoverlay.h"
 #include "map/tools/maptool.h"
 #include "scene/globeview.h"
@@ -113,6 +114,15 @@ void SceneOverlayWidget::paintEvent(QPaintEvent *)
     // terrain, as the tools paint).
     if (const ProfilePathOverlay *profile = m_view->canvas()->profilePathOverlay()) {
         profile->paintOverlay(p, [this](const QPointF &scene) {
+            int px = 0;
+            int py = 0;
+            m_view->toPixelCoords(scene.x(), -scene.y(), px, py);
+            return QPointF(px, py);
+        });
+    }
+    // The panels' overlays (the Particle Tracking release geometry), as the 2D map paints them.
+    for (const MapOverlay *overlay : m_view->canvas()->overlays()) {
+        overlay->paintOverlay(p, [this](const QPointF &scene) {
             int px = 0;
             int py = 0;
             m_view->toPixelCoords(scene.x(), -scene.y(), px, py);

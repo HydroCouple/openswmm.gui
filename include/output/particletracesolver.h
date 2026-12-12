@@ -83,6 +83,7 @@ enum class DispersionSource : unsigned char {
     Constant,      ///< user longitudinal and transverse coefficients
     Elder,         ///< D_L = a_L u* h, D_T = a_T u* h, u* = sqrt(g) n |u| / h^(1/6)
     EddyViscosity, ///< isotropic nu_t / Sc from the saved eddy viscosity
+    Fischer,       ///< D_L = 0.011 |u|^2 W^2 / (h u*), D_T = a_T u* h, u* as Elder (Fischer 1979)
 };
 
 struct DispersionModel {
@@ -90,6 +91,7 @@ struct DispersionModel {
     double longitudinal = 0, transverse = 0;                ///< m2/s, Constant
     double elderLongitudinal = 5.93, elderTransverse = .15; ///< Elder factors
     double schmidt = 1;                                     ///< EddyViscosity divisor
+    double fischerWidth = 10, fischerTransverse = .6;       ///< Fischer: channel width W (m), a_T
 };
 
 /** @brief Symmetric 2x2 tensor. */

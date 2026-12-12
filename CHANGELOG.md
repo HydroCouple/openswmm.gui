@@ -33,14 +33,17 @@ and `6.0.0-alpha.4` covers everything from that bump onward. No
   tools' click and rubber band, the 3D click, Identify and the Attribute Table work on the results
   layer: Identify lists the displayed step's values, and the Attribute Table gains a column with the
   displayed step's value (NULL where the run has none).
-- **A Particle Tracer for 2D results** (Analysis > Particle Tracer; a dock panel beside Layer
+- **Particle Tracking for 2D results** (Analysis > Particle Tracking; a dock panel beside Layer
   Styling, one per project). It releases mass-carrying particles into saved 2D results and walks
   them between the saved frames by advection plus random-walk dispersion, on the cells' edge fluxes
   (`Mesh2_edge_flux`, which the file must hold) so that no mass crosses a wall. Release geometry:
   points picked per click on the 2D map or in the 3D view, a drawn line or polygon, the cells
-  selected on the 2D results layer, or an existing feature layer's features; released as a pulse
-  over a duration or at a constant mass rate. Dispersion: constant coefficients, Elder (from the
-  depth and Manning's n) or the saved eddy viscosity. Mass decays at a first-order rate, while
+  selected on the 2D results layer, or an existing feature layer's features. Each geometry row has
+  a check box: while it is on, the geometry stays drawn on the map and in the 3D view, whatever
+  tool holds the map, and is released from; off, it is kept but idle, until removed. Released as a
+  pulse over a duration or at a constant mass rate. Dispersion: constant coefficients, Elder (from
+  the depth and Manning's n), the saved eddy viscosity, or Fischer (0.011 U²W²/(h u*) for a given
+  channel width, with Fischer's transverse factor). Mass decays at a first-order rate, while
   stranded too by choice; arrival targets count the particles and the mass that reach them. The
   tool is disabled while a simulation runs and reads only the saved results.
 - **A particle trace is its own layer in the 2D Results group**, backed by a sidecar
