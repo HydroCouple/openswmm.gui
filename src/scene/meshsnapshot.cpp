@@ -1207,6 +1207,14 @@ struct CellPass {
     bool field = false; ///< Drawn per pixel (buildMeshFields), else one color per cell.
 };
 
+/*! \brief S3: a depth pass (the four displays of the depth row): with the values on the GPU, a
+ *         layer the GPU shades from them, flat or not. */
+bool depthPass(CellPass::Kind kind)
+{
+    return kind == CellPass::Kind::DepthCells || kind == CellPass::Kind::DepthSmooth ||
+           kind == CellPass::Kind::DepthBands || kind == CellPass::Kind::DepthIsolines;
+}
+
 /*!
  * \brief \p layer's shown cell displays bottom-up, as SWMM2DResultsQSGRenderer orders its
  *        nodes: the four depth passes at the depth row (without one, each at its own row; any
@@ -1434,7 +1442,8 @@ std::shared_ptr<const MeshSelectionSnapshot> buildMeshSelection(const SWMM2DMesh
 std::shared_ptr<const MeshColorsSnapshot> buildMeshColors(const SWMM2DResultsLayer &layer,
                                                           const SWMM2DMeshLayer *terrain,
                                                           const MeshSnapshot *geometry,
-                                                          bool fieldsApart, bool imageryOnTheBed)
+                                                          bool fieldsApart, bool imageryOnTheBed,
+                                                          bool valuesOnGpu)
 {
     const int cellCount = layer.cellCount();
     if (cellCount <= 0 || !layer.source())
@@ -1461,12 +1470,16 @@ std::shared_ptr<const MeshColorsSnapshot> buildMeshColors(const SWMM2DResultsLay
         if (const auto *row = meshLayerEdges(*terrain, *out); row && geometry)
             edgeStrokesOf(*row, *geometry, terrain, *out);
     }
+    // S3: with the values on the GPU (the fast surface drawn by the locator) every depth pass is
+    // drawn from them, the flat ones too (buildMeshFields): the cells carry nothing of the step.
+    const bool onGpu = valuesOnGpu && layer.fastSurfaceValues() != nullptr;
     if (fieldsApart) {
         // Phase D: 2D's order up to the first display drawn per pixel; buildMeshFields the rest.
         for (const CellPass &pass : cellPassesOf(layer)) {
-            if (pass.field)
+            if (pass.field || (onGpu && depthPass(pass.kind)))
                 break;
             paintFlatPass(layer, pass, out->colors);
+            out->stepsWithTime = true;
         }
         return out;
     }
@@ -1477,17 +1490,21 @@ std::shared_ptr<const MeshColorsSnapshot> buildMeshColors(const SWMM2DResultsLay
         if (qobject_cast<OpenSWMM::Render::MeshFillSublayer *>(base)) {
             continue; // the terrain, painted first
         } else if (auto *fill = qobject_cast<OpenSWMM::Render::CellDepthFillSublayer *>(base)) {
-            if (fill->fillStyle())
+            if (fill->fillStyle()) {
                 depthFillColors(layer, *fill->fillStyle(),
                                 std::clamp<double>(fill->opacity(), 0, 1), out->colors);
+                out->stepsWithTime = true;
+            }
         } else if (auto *bands = qobject_cast<OpenSWMM::Render::ContourBandSublayer *>(base)) {
             bandColors(layer, *bands, out->colors);
+            out->stepsWithTime = true;
         } else if (auto *row = qobject_cast<OpenSWMM::Render::ResultScalarSublayer *>(base)) {
             // The depth row's fills are the depth passes above, as in 2D; smooth fills are P5.6.
             const OpenSWMM::Render::ResultScalarStyle *style = row->fillStyle();
             if (row == depthRow || !style || !style->cellFill() || style->smoothFill())
                 continue;
             paintRowCells(layer, *row, out->colors);
+            out->stepsWithTime = true;
         }
     }
     return out;
@@ -1627,11 +1644,12 @@ std::vector<std::array<float, 3>> rowCorners(const SWMM2DResultsLayer &layer,
  *        classified, its classes per pixel with the below and above colors as outer bands (the
  *        fast surface's rule); continuous, nothing at or below the dry cutoff, the below color
  *        under where the ramp starts, the ramp at each corner (raised to its start) between (the
- *        clipped fill's rule).
+ *        clipped fill's rule). S3: without \p corners (null) the layer reads the vertex depths
+ *        on the GPU (Source::VertexDepth): no arrays, the continuous ramp as a table.
  */
 bool smoothDepthField(const SWMM2DResultsLayer &layer,
                       const OpenSWMM::Render::SmoothDepthFillSublayer &row,
-                      const std::vector<std::array<float, 3>> &corners, MeshFieldLayer &field)
+                      const std::vector<std::array<float, 3>> *corners, MeshFieldLayer &field)
 {
     using namespace OpenSWMM::Render;
     const ScalarFillStyle *style = row.fillStyle();
@@ -1656,7 +1674,10 @@ bool smoothDepthField(const SWMM2DResultsLayer &layer,
             color.setAlphaF(float(color.alphaF() * opacity));
         return color;
     };
-    field.values = corners;
+    if (corners)
+        field.values = *corners;
+    else
+        field.source = MeshFieldLayer::Source::VertexDepth;
     if (classified && levels.size() >= 2) {
         std::vector<double> edges = levels;
         std::vector<QRgb> classColors;
@@ -1685,10 +1706,14 @@ bool smoothDepthField(const SWMM2DResultsLayer &layer,
     field.cutoff = kDryCutoff;
     field.lowerLimit = lowCut;
     field.belowColor = premultipliedOf(faded(colors.belowColor()));
-    field.colors.resize(corners.size());
-    for (std::size_t t = 0; t < corners.size(); ++t)
+    if (!corners) {
+        field.ramp = buildFieldRamp(colors, opacity); // S3: the GPU shades each corner from it
+        return true;
+    }
+    field.colors.resize(corners->size());
+    for (std::size_t t = 0; t < corners->size(); ++t)
         for (std::size_t k = 0; k < 3; ++k) {
-            const float d = corners[t][k];
+            const float d = (*corners)[t][k];
             if (std::isfinite(d))
                 field.colors[t][k] =
                     premultipliedOf(faded(colors.valueColor(std::max(double(d), lowCut))));
@@ -1696,17 +1721,21 @@ bool smoothDepthField(const SWMM2DResultsLayer &layer,
     return true;
 }
 
-/*! \brief The contour band row's smooth bands over the corner depths \p corners. */
+/*! \brief The contour band row's smooth bands over the corner depths \p corners (S3: null, the
+ *         vertex depths on the GPU). */
 bool depthBandsField(const SWMM2DResultsLayer &layer,
                      const OpenSWMM::Render::ContourBandSublayer &row,
-                     const std::vector<std::array<float, 3>> &corners, MeshFieldLayer &field)
+                     const std::vector<std::array<float, 3>> *corners, MeshFieldLayer &field)
 {
     std::vector<double> levels;
     std::vector<quint32> colors;
     if (!depthBandClasses(layer, row, levels, colors))
         return false;
     field.kind = MeshFieldLayer::Kind::Bands;
-    field.values = corners;
+    if (corners)
+        field.values = *corners;
+    else
+        field.source = MeshFieldLayer::Source::VertexDepth;
     field.cutoff = kDryCutoff;
     field.lowerLimit = std::max(levels.front(), kDryCutoff);
     field.levels.assign(levels.begin() + 1, levels.end() - 1);
@@ -1719,10 +1748,11 @@ bool depthBandsField(const SWMM2DResultsLayer &layer,
  * \brief The isoline row over the corner depths \p corners: its levels from the dry cutoff to
  *        the run's maximum depth, widths at least 0.5 px, index lines by the level mode (every
  *        indexEvery-th from base in fixed intervals, every indexEvery-th line by count), the
- *        color at the row's opacity. False for NoPen or no level.
+ *        color at the row's opacity. False for NoPen or no level. S3: null \p corners, the
+ *        vertex depths on the GPU.
  */
 bool depthLinesField(const SWMM2DResultsLayer &layer, const OpenSWMM::Render::IsolineSublayer &row,
-                     const std::vector<std::array<float, 3>> &corners, MeshFieldLayer &field)
+                     const std::vector<std::array<float, 3>> *corners, MeshFieldLayer &field)
 {
     using OpenSWMM::Render::IsolineStyle;
     const IsolineStyle *style = row.isolineStyle();
@@ -1755,7 +1785,10 @@ bool depthLinesField(const SWMM2DResultsLayer &layer, const OpenSWMM::Render::Is
     QColor color = style->color();
     color.setAlpha(int(qBound(0.0, color.alpha() * row.opacity(), 255.0)));
     field.kind = MeshFieldLayer::Kind::Isolines;
-    field.values = corners;
+    if (corners)
+        field.values = *corners;
+    else
+        field.source = MeshFieldLayer::Source::VertexDepth;
     field.levels = std::move(levels);
     field.levelColors = {premultipliedOf(color)};
     return true;
@@ -1854,6 +1887,92 @@ bool rowLinesField(const SWMM2DResultsLayer &layer,
     return true;
 }
 
+/*!
+ * \brief S3: the flat cell depth fill \p row from the cell depths on the GPU
+ *        (Source::CellDepth), as depthFillColors() paints it: nothing at or below the layer's
+ *        dry depth; classified, each depth's class (ClassificationScheme::classIndexFor) with
+ *        the below color under the first edge when the scheme has one (nothing without) and the
+ *        above color over the last (else the last class); continuous, the ramp at the depth, the
+ *        below color under where it starts.
+ */
+bool cellDepthField(const SWMM2DResultsLayer &layer,
+                    const OpenSWMM::Render::CellDepthFillSublayer &row, MeshFieldLayer &field)
+{
+    using namespace OpenSWMM::Render;
+    const ScalarFillStyle *style = row.fillStyle();
+    const double dryDepth = layer.dryDepth();
+    const auto [vMin, vMax] = layer.depthFillRange(style, dryDepth);
+    const bool classified = style->classified();
+    QVector<double> edges;
+    int bandCount = 1;
+    if (classified) {
+        const QVector<double> samples =
+            style->scheme().rangeMode() == RangeMode::PerFrameAutoStretch
+                ? layer.currentDepthSamples(true)
+                : layer.depthClassificationSamples(style->scheme());
+        edges = style->scheme().levelEdges(vMin, vMax, samples);
+        bandCount = std::max(1, int(edges.size()) - 1);
+    }
+    const double opacity = std::clamp<double>(row.opacity(), 0.0, 1.0);
+    const ClassificationColorSampler colors(style->scheme(), vMin, vMax,
+                                            classified ? bandCount : 0);
+    const auto faded = [opacity](QColor color) {
+        if (color.isValid())
+            color.setAlphaF(float(color.alphaF() * opacity));
+        return color;
+    };
+    field.source = MeshFieldLayer::Source::CellDepth;
+    field.cutoff = dryDepth;
+    if (classified && edges.size() >= 2) {
+        std::vector<double> levels(edges.cbegin(), edges.cend());
+        std::vector<QRgb> classColors;
+        for (int i = 0; i < bandCount; ++i)
+            classColors.push_back(premultipliedOf(faded(colors.classColor(i))));
+        field.lowerLimit = levels.front();
+        if (const QColor below = faded(colors.belowColor());
+            below.isValid() && dryDepth < levels.front()) {
+            levels.insert(levels.begin(), dryDepth);
+            classColors.insert(classColors.begin(), premultipliedOf(below));
+            field.lowerLimit = dryDepth;
+        }
+        if (const QColor above = faded(colors.aboveColor()); above.isValid()) {
+            levels.push_back(levels.back() + std::max(1e-9, levels.back() - levels.front()));
+            classColors.push_back(premultipliedOf(above));
+        }
+        field.kind = MeshFieldLayer::Kind::Bands;
+        field.levels.assign(levels.begin() + 1, levels.end() - 1);
+        field.levelColors = std::move(classColors);
+        return true;
+    }
+    field.kind = MeshFieldLayer::Kind::Colors;
+    field.lowerLimit = colors.lowerBound();
+    field.belowColor = premultipliedOf(faded(colors.belowColor()));
+    field.ramp = buildFieldRamp(colors, opacity);
+    return true;
+}
+
+/*!
+ * \brief S3: the contour band row's flat bands from the cell depths on the GPU
+ *        (Source::CellDepth), as bandColors() paints them: depthBandClasses()'s bands over each
+ *        cell's depth, nothing at or below the dry depth or under the first level.
+ */
+bool flatBandsField(const SWMM2DResultsLayer &layer,
+                    const OpenSWMM::Render::ContourBandSublayer &row, MeshFieldLayer &field)
+{
+    std::vector<double> levels;
+    std::vector<quint32> colors;
+    if (!depthBandClasses(layer, row, levels, colors))
+        return false;
+    field.kind = MeshFieldLayer::Kind::Bands;
+    field.source = MeshFieldLayer::Source::CellDepth;
+    field.cutoff = layer.dryDepth();
+    field.lowerLimit = levels.front();
+    field.levels.assign(levels.begin() + 1, levels.end() - 1);
+    for (quint32 color : colors)
+        field.levelColors.push_back(premultipliedOfPacked(color));
+    return true;
+}
+
 /*! \brief Flat pass \p pass as a Colors layer: each triangle its cell's color at every corner. */
 bool flatField(const SWMM2DResultsLayer &layer, const CellPass &pass, MeshFieldLayer &field)
 {
@@ -1907,11 +2026,14 @@ bool sameMeshFields(const MeshFieldsSnapshot *a, const MeshFieldsSnapshot *b)
     for (std::size_t i = 0; i < a->layers.size(); ++i) {
         const MeshFieldLayer &x = a->layers[i];
         const MeshFieldLayer &y = b->layers[i];
-        if (x.kind != y.kind || x.rowId != y.rowId || x.belowColor != y.belowColor ||
-            !sameBits(x.cutoff, y.cutoff) || !sameBits(x.lowerLimit, y.lowerLimit) ||
-            !sameBits(x.upperLimit, y.upperLimit) || x.colors != y.colors ||
-            !sameBits(x.values, y.values) || !sameBits(x.levels, y.levels) ||
-            x.levelColors != y.levelColors || !sameBits(x.halfWidths, y.halfWidths))
+        if (x.kind != y.kind || x.source != y.source || x.rowId != y.rowId ||
+            x.belowColor != y.belowColor || !sameBits(x.cutoff, y.cutoff) ||
+            !sameBits(x.lowerLimit, y.lowerLimit) || !sameBits(x.upperLimit, y.upperLimit) ||
+            x.colors != y.colors || !sameBits(x.values, y.values) ||
+            !sameBits(x.levels, y.levels) || x.levelColors != y.levelColors ||
+            !sameBits(x.halfWidths, y.halfWidths) || x.ramp.colors != y.ramp.colors ||
+            !sameBits(x.ramp.low, y.ramp.low) || !sameBits(x.ramp.high, y.ramp.high) ||
+            !sameBits(x.ramp.logFloor, y.ramp.logFloor) || x.ramp.above != y.ramp.above)
             return false;
     }
     return true;
@@ -2003,14 +2125,18 @@ QRgb shadeMeshField(const MeshFieldLayer &layer, std::size_t triangle,
     return 0;
 }
 
-std::shared_ptr<const MeshFieldsSnapshot> buildMeshFields(const SWMM2DResultsLayer &layer)
+std::shared_ptr<const MeshFieldsSnapshot> buildMeshFields(const SWMM2DResultsLayer &layer,
+                                                          bool valuesOnGpu)
 {
     using namespace OpenSWMM::Render;
     if (layer.cellCount() <= 0 || !layer.source())
         return nullptr;
+    // S3: with the values on the GPU (the fast surface) every depth pass is drawn from them.
+    const bool onGpu = valuesOnGpu && layer.fastSurfaceValues() != nullptr;
     const std::vector<CellPass> passes = cellPassesOf(layer);
-    const auto first =
-        std::find_if(passes.begin(), passes.end(), [](const CellPass &pass) { return pass.field; });
+    const auto first = std::find_if(passes.begin(), passes.end(), [onGpu](const CellPass &pass) {
+        return pass.field || (onGpu && depthPass(pass.kind));
+    });
     if (first == passes.end())
         return nullptr;
     auto out = std::make_shared<MeshFieldsSnapshot>();
@@ -2021,32 +2147,39 @@ std::shared_ptr<const MeshFieldsSnapshot> buildMeshFields(const SWMM2DResultsLay
     out->revision = ++g_revision;
     std::vector<std::array<float, 3>> depths;
     bool depthsRead = false;
-    const auto depthsOf = [&]() -> const std::vector<std::array<float, 3>> & {
+    // The depth passes' corners; S3: null with the values on the GPU (the layer reads them), and
+    // then a pass draws without them.
+    const auto cornersOf = [&]() -> const std::vector<std::array<float, 3>> * {
+        if (onGpu)
+            return nullptr;
         if (!std::exchange(depthsRead, true))
             depths = depthCorners(layer);
-        return depths;
+        return &depths;
     };
+    const auto haveCorners = [&] { return onGpu || !cornersOf()->empty(); };
     for (auto pass = first; pass != passes.end(); ++pass) {
         MeshFieldLayer field;
         field.rowId = pass->row->id();
         bool drawn = false;
         switch (pass->kind) {
         case CellPass::Kind::DepthSmooth:
-            drawn = !depthsOf().empty() &&
+            drawn = haveCorners() &&
                     smoothDepthField(layer, *static_cast<SmoothDepthFillSublayer *>(pass->row),
-                                     depthsOf(), field);
+                                     cornersOf(), field);
             break;
         case CellPass::Kind::DepthBands:
             drawn = pass->field
-                        ? !depthsOf().empty() &&
+                        ? haveCorners() &&
                               depthBandsField(layer, *static_cast<ContourBandSublayer *>(pass->row),
-                                              depthsOf(), field)
-                        : flatField(layer, *pass, field);
+                                              cornersOf(), field)
+                    : onGpu ? flatBandsField(layer, *static_cast<ContourBandSublayer *>(pass->row),
+                                             field)
+                            : flatField(layer, *pass, field);
             break;
         case CellPass::Kind::DepthIsolines:
-            drawn = !depthsOf().empty() &&
-                    depthLinesField(layer, *static_cast<IsolineSublayer *>(pass->row), depthsOf(),
-                                    field);
+            drawn =
+                haveCorners() && depthLinesField(layer, *static_cast<IsolineSublayer *>(pass->row),
+                                                 cornersOf(), field);
             break;
         case CellPass::Kind::RowSmooth:
             drawn = rowSmoothField(layer, *static_cast<ResultScalarSublayer *>(pass->row), field);
@@ -2058,6 +2191,10 @@ std::shared_ptr<const MeshFieldsSnapshot> buildMeshFields(const SWMM2DResultsLay
             drawn = rowLinesField(layer, *static_cast<ResultScalarSublayer *>(pass->row), field);
             break;
         case CellPass::Kind::DepthCells:
+            drawn = onGpu ? cellDepthField(layer, *static_cast<CellDepthFillSublayer *>(pass->row),
+                                           field)
+                          : flatField(layer, *pass, field);
+            break;
         case CellPass::Kind::RowCells:
             drawn = flatField(layer, *pass, field);
             break;
@@ -2068,6 +2205,141 @@ std::shared_ptr<const MeshFieldsSnapshot> buildMeshFields(const SWMM2DResultsLay
     if (out->layers.empty())
         return nullptr;
     return out;
+}
+
+// ---- S3 (2026-12-12): the values on the GPU --------------------------------------------------
+
+namespace
+{
+
+/*! \brief ClassificationColorSampler::position() over \p ramp's range (mesh_locate.frag's rule). */
+double rampPosition(const MeshFieldRamp &ramp, double value)
+{
+    if (ramp.logFloor > 0.0)
+        return value > 0.0 ? std::log(value / ramp.logFloor) / std::log(ramp.high / ramp.logFloor)
+                           : -1.0;
+    return ramp.high > ramp.low ? (value - ramp.low) / (ramp.high - ramp.low) : 0.0;
+}
+
+} // namespace
+
+MeshFieldRamp buildFieldRamp(const OpenSWMM::Render::ClassificationColorSampler &colors,
+                             double opacity)
+{
+    MeshFieldRamp ramp;
+    ramp.colors.resize(std::size_t(MeshFieldRamp::kTexels));
+    const auto faded = [opacity](QColor color) {
+        if (color.isValid())
+            color.setAlphaF(float(color.alphaF() * opacity));
+        return color;
+    };
+    for (int i = 0; i < MeshFieldRamp::kTexels; ++i)
+        ramp.colors[std::size_t(i)] =
+            premultipliedOf(faded(colors.rampColor(double(i) / (MeshFieldRamp::kTexels - 1))));
+    ramp.low = colors.valueAt(0.0);
+    ramp.high = colors.valueAt(1.0);
+    ramp.logFloor = colors.logScale() ? colors.valueAt(0.0) : 0.0;
+    if (const QColor above = faded(colors.aboveColor()); above.isValid())
+        ramp.above = premultipliedOf(above);
+    return ramp;
+}
+
+QRgb fieldRampColor(const MeshFieldRamp &ramp, double value)
+{
+    if (!std::isfinite(value) || ramp.colors.empty())
+        return 0;
+    if (value > ramp.high && qAlpha(ramp.above) > 0)
+        return ramp.above;
+    const double f = std::clamp(rampPosition(ramp, value), 0.0, 1.0);
+    const int last = int(ramp.colors.size()) - 1;
+    const double x = f * last;
+    const int i0 = std::clamp(int(std::floor(x)), 0, last);
+    const int i1 = std::min(i0 + 1, last);
+    const double t = x - i0;
+    const QRgb c0 = ramp.colors[std::size_t(i0)];
+    const QRgb c1 = ramp.colors[std::size_t(i1)];
+    QRgb out = 0;
+    for (int shift : {0, 8, 16, 24}) {
+        const double mixed =
+            (1.0 - t) * double((c0 >> shift) & 0xffu) + t * double((c1 >> shift) & 0xffu);
+        out |= QRgb(std::clamp(std::lround(mixed), 0L, 255L)) << shift;
+    }
+    return out;
+}
+
+MeshFieldLayer meshFieldAsCorners(const MeshFieldLayer &layer, const FastSurfaceValues &values,
+                                  const MeshTopology &topology)
+{
+    MeshFieldLayer out = layer;
+    if (layer.source == MeshFieldLayer::Source::Corners)
+        return out;
+    out.source = MeshFieldLayer::Source::Corners;
+    out.ramp = MeshFieldRamp();
+    constexpr float kNaN = std::numeric_limits<float>::quiet_NaN();
+    const std::size_t n = topology.triangles.size();
+    out.values.assign(n, {kNaN, kNaN, kNaN});
+    const bool colored = layer.kind == MeshFieldLayer::Kind::Colors;
+    out.colors.assign(colored ? n : 0, {0u, 0u, 0u});
+    const auto rampAt = [&](float d) {
+        return fieldRampColor(layer.ramp, std::max(double(d), layer.lowerLimit));
+    };
+    for (std::size_t t = 0; t < n && t < topology.triangleCell.size(); ++t) {
+        const int c = topology.triangleCell[t];
+        if (c < 0 || std::size_t(c) >= values.cellDepth.size())
+            continue;
+        if (layer.source == MeshFieldLayer::Source::VertexDepth) {
+            if (std::size_t(c) >= values.shown.size() || !values.shown[std::size_t(c)])
+                continue;
+            std::array<float, 3> d{kNaN, kNaN, kNaN};
+            for (std::size_t k = 0; k < 3; ++k) {
+                const int v = topology.triangles[t][k];
+                if (v >= 0 && std::size_t(v) < values.vertexDepth.size())
+                    d[k] = values.vertexDepth[std::size_t(v)];
+            }
+            if (!std::isfinite(d[0]) || !std::isfinite(d[1]) || !std::isfinite(d[2]) ||
+                double(std::max({d[0], d[1], d[2]})) <= layer.cutoff)
+                continue;
+            out.values[t] = d;
+            if (colored)
+                out.colors[t] = {rampAt(d[0]), rampAt(d[1]), rampAt(d[2])};
+        } else {
+            const float d = values.cellDepth[std::size_t(c)];
+            if (!std::isfinite(d) || double(d) <= layer.cutoff)
+                continue;
+            out.values[t] = {d, d, d};
+            if (colored) {
+                const QRgb color = rampAt(d);
+                out.colors[t] = {color, color, color};
+            }
+        }
+    }
+    return out;
+}
+
+std::shared_ptr<const MeshValuesSnapshot> buildMeshValues(const SWMM2DResultsLayer &layer)
+{
+    const std::shared_ptr<const FastSurfaceValues> values = layer.fastSurfaceValues();
+    const int cells = layer.cellCount();
+    if (!values || cells <= 0 || values->cellDepth.size() != std::size_t(cells) ||
+        values->shown.size() != std::size_t(cells))
+        return nullptr;
+    auto out = std::make_shared<MeshValuesSnapshot>();
+    out->values = values;
+    out->cellCount = cells;
+    out->vertexCount = int(values->vertexDepth.size());
+    out->time = values->frame;
+    out->frameRevision = layer.frameRevision();
+    out->geomRevision = layer.geomRevision();
+    out->revision = ++g_revision;
+    return out;
+}
+
+bool sameMeshValues(const MeshValuesSnapshot *a, const MeshValuesSnapshot *b)
+{
+    if (!a || !b)
+        return a == b;
+    return a->values == b->values && a->cellCount == b->cellCount &&
+           a->vertexCount == b->vertexCount && a->geomRevision == b->geomRevision;
 }
 
 std::shared_ptr<const WaterSnapshot> buildWaterSnapshot(const SWMM2DResultsLayer &layer,

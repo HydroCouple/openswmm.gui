@@ -42,6 +42,8 @@
 #include "scene/surfacekind.h"
 #include "scene/tilepyramid.h"
 #include "swmmvisprojectwindow.h"
+#include "mesh_locator_harness.h"
+#include "particletrace_fixture.h"
 
 #include <QDir>
 #include <QElapsedTimer>
@@ -75,727 +77,7 @@
 using namespace openswmmvis::scene;
 using Mode = SceneCameraModel::Mode;
 
-namespace
-{
-
-struct Device {
-    std::unique_ptr<QOffscreenSurface> surface;
-    std::unique_ptr<QRhi> rhi; // Last, so it goes first.
-};
-
-/*! \brief test_scene_mesh_scale.cpp's device: Metal on macOS, else GL with texture arrays. */
-Device openDevice(QRhi::Flags flags = {})
-{
-    Device device;
-#if defined(Q_OS_MACOS)
-    QRhiMetalInitParams metal;
-    device.rhi.reset(QRhi::create(QRhi::Metal, &metal, flags));
-#endif
-    if (!device.rhi) {
-        QSurfaceFormat format = QSurfaceFormat::defaultFormat();
-        format.setVersion(3, 3);
-        format.setProfile(QSurfaceFormat::CoreProfile);
-        device.surface.reset(QRhiGles2InitParams::newFallbackSurface(format));
-        QRhiGles2InitParams gles;
-        gles.format = format;
-        gles.fallbackSurface = device.surface.get();
-        device.rhi.reset(QRhi::create(QRhi::OpenGLES2, &gles, flags));
-    }
-    if (device.rhi && !device.rhi->isFeatureSupported(QRhi::TextureArrays))
-        device.rhi.reset();
-    return device;
-}
-
-double msSince(const QElapsedTimer &clock)
-{
-    return double(clock.nsecsElapsed()) / 1e6;
-}
-
-/*! \brief The median of the positive values; 0 when there is none. */
-double median(std::vector<double> values)
-{
-    std::erase_if(values, [](double v) { return !(v > 0.0); });
-    if (values.empty())
-        return 0.0;
-    std::sort(values.begin(), values.end());
-    return values[values.size() / 2];
-}
-
-/*! \brief Scalability S2 Slice C: this process's footprint (test_scene_mesh_scale.cpp's). */
-qint64 footprintBytes()
-{
-#if defined(Q_OS_MACOS)
-    task_vm_info_data_t info{};
-    mach_msg_type_number_t count = TASK_VM_INFO_COUNT;
-    if (task_info(mach_task_self(), TASK_VM_INFO, reinterpret_cast<task_info_t>(&info), &count) ==
-        KERN_SUCCESS)
-        return qint64(info.phys_footprint);
-#endif
-    return -1;
-}
-
-double mib(qint64 bytes)
-{
-    return double(bytes) / (1024.0 * 1024.0);
-}
-
-GlobeRenderer::FrameInput inputFor(const SceneCameraModel &camera)
-{
-    GlobeRenderer::FrameInput input;
-    input.view = camera.view();
-    input.globe = camera.frame()->isGlobe();
-    input.eyeAltitude = camera.eyeAltitude();
-    input.range = camera.range();
-    input.target = camera.target();
-    input.zenith = camera.frame()->upAt(input.view.eye);
-    input.devicePixelRatio = 1.0;
-    input.hillshade = false;
-    return input;
-}
-
-/*! \brief One render target kept across frames (test_scene_mesh_scale.cpp's Target). */
-struct Target {
-    QRhi &rhi;
-    std::unique_ptr<QRhiTexture> color;
-    std::unique_ptr<QRhiTexture> depth;
-    std::unique_ptr<QRhiTextureRenderTarget> target;
-    std::unique_ptr<QRhiRenderPassDescriptor> pass;
-    bool ok = false;
-
-    Target(QRhi &device, const QSize &size) : rhi(device)
-    {
-        color.reset(rhi.newTexture(QRhiTexture::RGBA8, size, 1,
-                                   QRhiTexture::RenderTarget | QRhiTexture::UsedAsTransferSource));
-        depth.reset(rhi.newTexture(QRhiTexture::D32F, size, 1, QRhiTexture::RenderTarget));
-        if (!color->create() || !depth->create())
-            return;
-        QRhiTextureRenderTargetDescription description{QRhiColorAttachment(color.get())};
-        description.setDepthTexture(depth.get());
-        target.reset(rhi.newTextureRenderTarget(description));
-        pass.reset(target->newCompatibleRenderPassDescriptor());
-        target->setRenderPassDescriptor(pass.get());
-        ok = target->create();
-    }
-
-    double frame(GlobeRenderer &renderer, const GlobeRenderer::FrameInput &input,
-                 QImage *image = nullptr)
-    {
-        QElapsedTimer clock;
-        clock.start();
-        QRhiCommandBuffer *commands = nullptr;
-        if (rhi.beginOffscreenFrame(&commands) != QRhi::FrameOpSuccess)
-            return -1.0;
-        const bool ok = renderer.render(&rhi, commands, target.get(), input);
-        QRhiReadbackResult readback;
-        if (image) {
-            QRhiResourceUpdateBatch *batch = rhi.nextResourceUpdateBatch();
-            batch->readBackTexture(QRhiReadbackDescription(color.get()), &readback);
-            commands->resourceUpdate(batch);
-        }
-        rhi.endOffscreenFrame();
-        const double ms = msSince(clock);
-        if (!ok)
-            return -1.0;
-        if (image) {
-            *image = QImage(reinterpret_cast<const uchar *>(readback.data.constData()),
-                            readback.pixelSize.width(), readback.pixelSize.height(),
-                            QImage::Format_RGBA8888)
-                         .copy();
-            if (rhi.isYUpInFramebuffer())
-                *image = image->flipped(Qt::Vertical);
-        }
-        return ms;
-    }
-};
-
-/*! \brief A terrain at one height everywhere (test_scene_mesh_scale.cpp's PlateauHeights), its
- *         tiles at every zoom to \p zoom (a DEM's maxDataZoom: 10 a coarse one, 20 a lidar one). */
-class PlateauHeights : public HeightTileProvider
-{
-public:
-    explicit PlateauHeights(float height, int zoom = 10) : m_height(height), m_zoom(zoom)
-    {
-        m_tile = std::make_shared<HeightTile>();
-        auto &t = *m_tile;
-        t.texels.assign(size_t(HeightTile::kSize * HeightTile::kSize * HeightTile::kChannels),
-                        0.0f);
-        for (int k = 0; k < HeightTile::kSize * HeightTile::kSize; ++k) {
-            t.texels[size_t(k * HeightTile::kChannels)] = height;
-            t.texels[size_t(k * HeightTile::kChannels + 1)] = 1.0f;
-        }
-        t.minHeight = t.maxHeight = height;
-        t.anyValid = true;
-    }
-    std::shared_ptr<const HeightTile> heightTile(const TileId &, bool) override { return m_tile; }
-    int maxDataZoom() const override { return m_zoom; }
-    double maxCachedHeight() const override { return m_height; }
-    quint64 revision() const override { return 1; }
-
-private:
-    float m_height;
-    int m_zoom;
-    std::shared_ptr<HeightTile> m_tile;
-};
-
-QSize frameSize()
-{
-    const QStringList parts = qEnvironmentVariable("GLOBE_SCALE_SIZE").split(QLatin1Char('x'));
-    const int width = parts.size() == 2 ? parts[0].toInt() : 0;
-    const int height = parts.size() == 2 ? parts[1].toInt() : 0;
-    return width > 0 && height > 0 ? QSize(width, height) : QSize(1920, 1080);
-}
-
-QString modelFor(const QString &h5)
-{
-    QString inp = qEnvironmentVariable("GLOBE_MESH_INP");
-    if (inp.isEmpty()) {
-        QString base = h5;
-        if (base.endsWith(QLatin1String(".2d.h5")))
-            base.chop(6);
-        inp = base + QStringLiteral(".inp");
-    }
-    return inp;
-}
-
-/*! \brief A model and its 2D results, as the app adds them (test_scene_mesh_scale.cpp's). */
-/*!
- * \brief A terrain of bumps, \p amplitude meters about \p base every \p period meters each
- *        way around (lon0, lat0), over a swell of \p swell meters every \p swellPeriod along
- *        the longitude: test_scene_mesh.cpp's BumpHeights with each tile's own height range, as
- *        the terrain source records it. Every tile asked for is made (as if cached).
- */
-class BumpHeights : public HeightTileProvider
-{
-public:
-    BumpHeights(double base, double amplitude, double period, double lon0, double lat0,
-                double swell, double swellPeriod)
-        : m_base(base), m_amplitude(amplitude), m_period(period), m_lon0(lon0), m_lat0(lat0),
-          m_swell(swell), m_swellPeriod(swellPeriod)
-    {
-    }
-    std::shared_ptr<const HeightTile> heightTile(const TileId &id, bool) override
-    {
-        auto &slot = m_tiles[std::tuple(id.z, id.x, id.y)];
-        if (slot)
-            return slot;
-        auto tile = std::make_shared<HeightTile>();
-        tile->texels.assign(
-            std::size_t(HeightTile::kSize * HeightTile::kSize * HeightTile::kChannels), 0.0f);
-        const TileBounds b = TilePyramid::bounds(id);
-        const auto mercator = [](double latDeg) {
-            return std::asinh(std::tan(latDeg * M_PI / 180.0));
-        };
-        const double yNorth = mercator(b.north);
-        const double ySouth = mercator(b.south);
-        constexpr double n = HeightTile::kSize - 1;
-        const double eastMeters = 111320.0 * std::cos(m_lat0 * M_PI / 180.0);
-        float low = std::numeric_limits<float>::infinity();
-        float high = -std::numeric_limits<float>::infinity();
-        for (int j = 0; j < HeightTile::kSize; ++j)
-            for (int i = 0; i < HeightTile::kSize; ++i) {
-                const double lon = b.west + (b.east - b.west) * i / n;
-                const double y = yNorth - (yNorth - ySouth) * j / n;
-                const double lat = std::atan(std::sinh(y)) * 180.0 / M_PI;
-                const double dx = (lon - m_lon0) * eastMeters;
-                const double dy = (lat - m_lat0) * 110540.0;
-                const float h = float(m_base +
-                                      m_amplitude * std::sin(2.0 * M_PI * dx / m_period) *
-                                          std::sin(2.0 * M_PI * dy / m_period) +
-                                      m_swell * std::sin(2.0 * M_PI * dx / m_swellPeriod));
-                const std::size_t k =
-                    std::size_t((j * HeightTile::kSize + i) * HeightTile::kChannels);
-                tile->texels[k] = h;
-                tile->texels[k + 1] = 1.0f;
-                low = std::min(low, h);
-                high = std::max(high, h);
-            }
-        tile->minHeight = low;
-        tile->maxHeight = high;
-        tile->anyValid = true;
-        slot = tile;
-        return tile;
-    }
-    int maxDataZoom() const override { return 21; }
-    double maxCachedHeight() const override { return m_base + m_amplitude + m_swell; }
-    quint64 revision() const override { return 1; }
-
-private:
-    double m_base = 0.0;
-    double m_amplitude = 0.0;
-    double m_period = 1.0;
-    double m_lon0 = 0.0;
-    double m_lat0 = 0.0;
-    double m_swell = 0.0;
-    double m_swellPeriod = 1.0;
-    std::map<std::tuple<int, int, int>, std::shared_ptr<const HeightTile>> m_tiles;
-};
-
-/*! \brief The fixture's terrain of bumps and a swell (locatorMatchesTheDecal's bumps row). */
-std::unique_ptr<BumpHeights> fixtureBumps()
-{
-    // Bumps of 3 m every 15 m (the prism's slab of 5 m covers them between the 2 m cells'
-    // corners) over a swell of 20 m every 400 m: the ground leaves the bed's band, so the
-    // locator's boxes hold the ground only through the bands. Centered near the fixture
-    // (EPSG:32632 at 500000, 6100000: about 9 E, 55 N); the phase is of no account.
-    return std::make_unique<BumpHeights>(10.0, 3.0, 15.0, 9.0, 55.0, 20.0, 400.0);
-}
-
-struct Loaded {
-    OpenSWMMVisWorkspace *ws = nullptr;
-    SWMMVisProjectWindow *window = nullptr;
-    SWMM2DResultsLayer *results = nullptr;
-    ~Loaded()
-    {
-        delete window;
-        delete ws;
-    }
-    bool open(const QString &inp, const QString &h5, QString *error)
-    {
-        ws = OpenSWMMVisWorkspace::newInstance(QString(), nullptr);
-        window = new SWMMVisProjectWindow(ws, inp, nullptr);
-        QList<QString> warnings, errors;
-        if (!window->loadModel(warnings, errors)) {
-            *error = errors.join(QLatin1Char('\n'));
-            return false;
-        }
-        SWMMModelLayer *model = window->modelLayer();
-        if (!model || !model->srs()) {
-            *error = QStringLiteral("no model layer with an SRS");
-            return false;
-        }
-        auto source = std::make_unique<HDF5Mesh2DSource>();
-        if (!source->open(h5)) {
-            *error = QStringLiteral("cannot open ") + h5;
-            return false;
-        }
-        results = new SWMM2DResultsLayer(QStringLiteral("2D Results"), nullptr);
-        results->setFallbackCoordinateScale(1.0);
-        results->setSource(std::move(source));
-        results->setSRS(new SpatialReferenceSystem(*model->srs(), results), true);
-        window->canvas()->addLayer(results, false);
-        if (!QTest::qWaitFor([&] { return results->cellCount() > 0; }, 600000)) {
-            *error = QStringLiteral("no cells after 600 s");
-            return false;
-        }
-        results->setCurrentTimeIndex(0);
-        // The frame's depths come from the loader's worker: the fills compared below need them.
-        if (!QTest::qWaitFor(
-                [&] { return results->currentTimeIndex() == 0 && !results->surfaceBusy(); },
-                600000)) {
-            *error = QStringLiteral("step 0 not displayed after 600 s");
-            return false;
-        }
-        return true;
-    }
-};
-
-/*! \brief How many cells of \p colors have a visible fill. */
-int filledCells(const MeshColorsSnapshot &colors)
-{
-    return int(std::count_if(colors.colors.begin(), colors.colors.end(),
-                             [](quint32 c) { return (c >> 24) != 0u; }));
-}
-
-/*! \brief The pixels of \p a and \p b that differ by more than \p levels in any channel. */
-int differing(const QImage &a, const QImage &b, int levels, const QImage *within = nullptr,
-              const QImage *base = nullptr)
-{
-    int count = 0;
-    for (int y = 0; y < a.height(); ++y) {
-        const auto *pa = reinterpret_cast<const QRgb *>(a.constScanLine(y));
-        const auto *pb = reinterpret_cast<const QRgb *>(b.constScanLine(y));
-        const auto *pw =
-            within ? reinterpret_cast<const QRgb *>(within->constScanLine(y)) : nullptr;
-        const auto *pz = base ? reinterpret_cast<const QRgb *>(base->constScanLine(y)) : nullptr;
-        for (int x = 0; x < a.width(); ++x) {
-            if (pw && pz) {
-                // Only the footprint: where the reference differs from the bare terrain.
-                const int d = std::max({std::abs(qRed(pw[x]) - qRed(pz[x])),
-                                        std::abs(qGreen(pw[x]) - qGreen(pz[x])),
-                                        std::abs(qBlue(pw[x]) - qBlue(pz[x]))});
-                if (d <= 2)
-                    continue;
-            }
-            const int d = std::max({std::abs(qRed(pa[x]) - qRed(pb[x])),
-                                    std::abs(qGreen(pa[x]) - qGreen(pb[x])),
-                                    std::abs(qBlue(pa[x]) - qBlue(pb[x]))});
-            if (d > levels)
-                ++count;
-        }
-    }
-    return count;
-}
-
-/*! \brief \p image under a 3 x 3 box blur (edges clamped): the anti-aliasing of a line is
- *         then a sub-pixel matter, while a line out of place by a pixel still differs. */
-QImage boxBlurred(const QImage &image)
-{
-    QImage out(image.size(), QImage::Format_RGB32);
-    const int w = image.width();
-    const int h = image.height();
-    for (int y = 0; y < h; ++y) {
-        auto *po = reinterpret_cast<QRgb *>(out.scanLine(y));
-        for (int x = 0; x < w; ++x) {
-            int r = 0, g = 0, b = 0;
-            for (int dy = -1; dy <= 1; ++dy) {
-                const auto *row = reinterpret_cast<const QRgb *>(
-                    image.constScanLine(std::clamp(y + dy, 0, h - 1)));
-                for (int dx = -1; dx <= 1; ++dx) {
-                    const QRgb c = row[std::clamp(x + dx, 0, w - 1)];
-                    r += qRed(c);
-                    g += qGreen(c);
-                    b += qBlue(c);
-                }
-            }
-            po[x] = qRgb(r / 9, g / 9, b / 9);
-        }
-    }
-    return out;
-}
-
-/*! \brief \p a over gray where it matches \p b within \p levels, red where it differs. */
-QImage differenceImage(const QImage &a, const QImage &b, int levels)
-{
-    QImage out(a.size(), QImage::Format_RGB32);
-    for (int y = 0; y < a.height(); ++y) {
-        const auto *pa = reinterpret_cast<const QRgb *>(a.constScanLine(y));
-        const auto *pb = reinterpret_cast<const QRgb *>(b.constScanLine(y));
-        auto *po = reinterpret_cast<QRgb *>(out.scanLine(y));
-        for (int x = 0; x < a.width(); ++x) {
-            const int d = std::max({std::abs(qRed(pa[x]) - qRed(pb[x])),
-                                    std::abs(qGreen(pa[x]) - qGreen(pb[x])),
-                                    std::abs(qBlue(pa[x]) - qBlue(pb[x]))});
-            const int gray = qGray(pa[x]) / 2 + 64;
-            po[x] = d > levels ? qRgb(255, 0, 0) : qRgb(gray, gray, gray);
-        }
-    }
-    return out;
-}
-
-/*!
- * \brief A display of \p kind over \p topology (Phase D's MeshFieldLayer): a ramp with a wave
- *        across the mesh, so every kind draws something on the dry fixture. The colors are
- *        premultiplied, as buildMeshFields gives them.
- */
-MeshFieldLayer syntheticField(const MeshTopology &topology, MeshFieldLayer::Kind kind)
-{
-    MeshFieldLayer layer;
-    layer.kind = kind;
-    layer.rowId = QStringLiteral("synthetic-%1").arg(int(kind));
-    double minX = 1e300, minY = 1e300, maxX = -1e300, maxY = -1e300;
-    for (const QPointF &p : topology.scene) {
-        minX = std::min(minX, p.x());
-        maxX = std::max(maxX, p.x());
-        minY = std::min(minY, p.y());
-        maxY = std::max(maxY, p.y());
-    }
-    const auto value = [&](const QPointF &p) {
-        const double u = (p.x() - minX) / std::max(maxX - minX, 1e-9);
-        const double w = (p.y() - minY) / std::max(maxY - minY, 1e-9);
-        return u + 0.25 * std::sin(8.0 * u) * std::cos(6.0 * w);
-    };
-    const std::size_t n = topology.triangles.size();
-    layer.values.resize(n);
-    if (kind == MeshFieldLayer::Kind::Colors)
-        layer.colors.resize(n);
-    for (std::size_t t = 0; t < n; ++t)
-        for (std::size_t k = 0; k < 3; ++k) {
-            const double v = value(topology.scene[topology.triangles[t][k]]);
-            layer.values[t][k] = float(v);
-            if (kind == MeshFieldLayer::Kind::Colors)
-                layer.colors[t][k] = qPremultiply(
-                    QColor::fromHsvF(std::clamp(v, 0.0, 1.0) * 0.7, 0.9, 0.9, 0.9).rgba());
-        }
-    if (kind == MeshFieldLayer::Kind::Bands) {
-        layer.levels = {0.2, 0.4, 0.6, 0.8};
-        for (int i = 0; i < 5; ++i)
-            layer.levelColors.push_back(
-                qPremultiply(QColor::fromHsvF(0.6 - 0.12 * i, 0.85, 0.95, 0.9).rgba()));
-    } else if (kind == MeshFieldLayer::Kind::Isolines) {
-        for (int i = 1; i <= 9; ++i) {
-            layer.levels.push_back(0.1 * i);
-            layer.halfWidths.push_back(1.0f);
-        }
-        layer.levelColors = {qPremultiply(qRgba(10, 10, 60, 240))};
-    }
-    return layer;
-}
-
-/*!
- * \brief A grid of \p side x \p side quads of \p step scene units about \p center (scene
- *        coordinates, y down), its bed a gentle wave: a mesh over kilometers of the globe.
- */
-MeshTopology gridTopology(const QPointF &center, int side, double step)
-{
-    MeshTopology topology;
-    const int n = side + 1;
-    topology.scene.reserve(n * n);
-    topology.bed.reserve(std::size_t(n) * std::size_t(n));
-    for (int j = 0; j < n; ++j)
-        for (int i = 0; i < n; ++i) {
-            const double x = center.x() + (i - 0.5 * side) * step;
-            const double y = center.y() + (j - 0.5 * side) * step;
-            topology.scene.push_back(QPointF(x, y));
-            topology.bed.push_back(10.0 + 5.0 * std::sin(x / 300.0) * std::cos(y / 400.0));
-        }
-    std::set<std::pair<int, int>> seen;
-    const auto edge = [&](int a, int b) {
-        if (seen.insert({std::min(a, b), std::max(a, b)}).second)
-            topology.edges.push_back({a, b});
-    };
-    for (int j = 0; j < side; ++j)
-        for (int i = 0; i < side; ++i) {
-            const int v00 = j * n + i;
-            const int v10 = v00 + 1;
-            const int v01 = v00 + n;
-            const int v11 = v01 + 1;
-            topology.cellTriangle0.push_back(int(topology.triangles.size()));
-            topology.triangles.push_back({v00, v10, v11});
-            topology.triangles.push_back({v00, v11, v01});
-            topology.triangleCell.push_back(topology.cellCount);
-            topology.triangleCell.push_back(topology.cellCount);
-            topology.cells.push_back({v00, v10, v11, v01});
-            edge(v00, v10);
-            edge(v10, v11);
-            edge(v11, v01);
-            edge(v01, v00);
-            ++topology.cellCount;
-        }
-    topology.cellTriangle0.push_back(int(topology.triangles.size()));
-    topology.geomRevision = 1;
-    return topology;
-}
-
-/*!
- * \brief The mesh fixture on a level terrain, drawn by the prism decal and by the locator from
- *        the same cameras: the picture comparisons' common ground.
- */
-struct Scene {
-    Device device;
-    Loaded loaded;
-    std::unique_ptr<GeoFrame> frame;
-    PlateauHeights plateau{10.0f};
-    std::unique_ptr<HeightTileProvider> terrain; ///< Set before open(): another terrain.
-    HeightField relief;
-    std::shared_ptr<const MeshSnapshot> ground;
-    std::shared_ptr<const MeshSnapshot> bare; ///< S2 (B3): the view's geometry for the locator.
-    MeshTopology topology;
-    std::shared_ptr<const MeshLocatorSnapshot> locator;
-    std::shared_ptr<const MeshLocatorBands> bands;
-    std::unique_ptr<Target> target;
-    SceneCameraModel camera;
-    Vec3d center;
-    Vec3d corner;
-    double diagonal = 0.0;
-    // What both passes draw.
-    std::shared_ptr<const MeshColorsSnapshot> colors;
-    std::shared_ptr<const MeshSelectionSnapshot> selection;
-    std::shared_ptr<const MeshFieldsSnapshot> fields;
-
-    [[nodiscard]] HeightTileProvider *heights() { return terrain ? terrain.get() : &plateau; }
-
-    /*! \brief Loads the fixture and builds the snapshots; false with \p error, empty to skip. */
-    bool open(QString *error)
-    {
-        error->clear();
-        device = openDevice();
-        if (!device.rhi)
-            return false;
-        const QDir data(qEnvironmentVariable("SWMMVIS_GUI_TEST_DATA", QStringLiteral(".")));
-        const QString h5 = data.filePath(QStringLiteral("globe3d_mesh/mesh2d.2d.h5"));
-        const QString inp = data.filePath(QStringLiteral("globe3d_mesh/mesh2d.inp"));
-        if (!QFileInfo::exists(h5) || !QFileInfo::exists(inp)) {
-            *error = QStringLiteral("no fixture at ") + h5;
-            return false;
-        }
-        if (!loaded.open(inp, h5, error))
-            return false;
-        frame = std::make_unique<GeoFrame>(loaded.window->canvas()->canvasSRS());
-        if (!frame->isGlobe()) {
-            *error = QStringLiteral("the fixture's frame is not the globe");
-            return false;
-        }
-        // The mesh on a level terrain: the decal's snapshot and the locator from one topology.
-        relief.setProvider(heights());
-        relief.setMeshPlacement(MeshPlacement::Draped); // U: a terrain Ground's default placement
-        ground = buildMeshSnapshot(*loaded.results, *frame, &relief);
-        if (!ground || !ground->onGround) {
-            *error = QStringLiteral("the mesh is not on the ground");
-            return false;
-        }
-        bare = buildMeshSnapshot(*loaded.results, *frame, &relief, MeshGroundGeometry::Locator);
-        if (!bare || !bare->onGround) {
-            *error = QStringLiteral("no Locator geometry on the ground");
-            return false;
-        }
-        topology = meshTopology(*loaded.results);
-        locator = buildMeshLocator(topology, *frame, &relief);
-        if (!locator) {
-            *error = QStringLiteral("no locator");
-            return false;
-        }
-        bands = buildMeshLocatorBands(*locator, relief);
-        if (!bands) {
-            *error = QStringLiteral("no bands");
-            return false;
-        }
-        const QSize size(960, 600);
-        target = std::make_unique<Target>(*device.rhi, size);
-        if (!target->ok) {
-            *error = QStringLiteral("no render target");
-            return false;
-        }
-        const MapExtent extent = loaded.window->canvas()->layerExtentInCanvasCRS(loaded.results);
-        if (!extent.isValid()) {
-            *error = QStringLiteral("no layer extent");
-            return false;
-        }
-        const double cx = 0.5 * (extent.xMin() + extent.xMax());
-        const double cy = 0.5 * (extent.yMin() + extent.yMax());
-        const double kx = extent.xMin() + 0.2 * (extent.xMax() - extent.xMin());
-        const double ky = extent.yMin() + 0.2 * (extent.yMax() - extent.yMin());
-        diagonal = std::hypot(extent.xMax() - extent.xMin(), extent.yMax() - extent.yMin());
-        // The cameras' targets on the ground (the terrain may rise above the bed).
-        const auto onGround = [&](double x, double y, Vec3d &world) {
-            double lon = 0.0;
-            double lat = 0.0;
-            return frame->canvasToGeodetic(x, y, lon, lat) &&
-                   frame->canvasToWorld(x, y, relief.heightAt(lon, lat), world);
-        };
-        if (!onGround(cx, cy, center) || !onGround(kx, ky, corner)) {
-            *error = QStringLiteral("the cameras' targets are off the frame");
-            return false;
-        }
-        camera.setFrame(frame.get());
-        camera.setViewportSize(size);
-        colors = plainColors(false);
-        selection = buildMeshSelection(*loaded.results);
-        return colors && selection;
-    }
-
-    /*!
-     * \brief The fixture's colors with the layer's slope emphasis (one stroke per edge) dropped
-     *        for one dark edge style; the depth fill baked into the cells (\p fieldsApart false)
-     *        or left to the fields (true, every cell then unfilled on this dry fixture).
-     */
-    [[nodiscard]] std::shared_ptr<const MeshColorsSnapshot> plainColors(bool fieldsApart) const
-    {
-        const std::shared_ptr<const MeshColorsSnapshot> built =
-            buildMeshColors(*loaded.results, nullptr, ground.get(), fieldsApart);
-        if (!built)
-            return nullptr;
-        auto plain = std::make_shared<MeshColorsSnapshot>(*built);
-        plain->edgeColors.clear();
-        plain->edgeWidths.clear();
-        plain->edgeWidth = 1.0;
-        plain->edgeColor = QColor(20, 20, 20, 230);
-        return plain;
-    }
-
-    /*!
-     * \brief Draws one view: \p which 0 the bare terrain, 1 the prism decal, 2 the locator,
-     *        3 the locator with the Locator geometry (S2 B3: no triangles), 4 that geometry with
-     *        no locator set; \p stats the mesh pass's after the drawn frame.
-     */
-    bool draw(const GlobeRenderer::FrameInput &input, int which, QImage *image,
-              MeshPass::Stats *stats)
-    {
-        GlobeRenderer renderer;
-        renderer.setHeightProvider(heights());
-        MeshPass *mesh = nullptr;
-        if (which > 0) {
-            auto owned = std::make_unique<MeshPass>();
-            mesh = owned.get();
-            renderer.addPass(std::move(owned));
-            mesh->setMesh(which >= 3 ? bare : ground);
-            if (which == 2 || which == 3) {
-                mesh->setLocator(locator);
-                mesh->setLocatorBands(bands);
-            }
-            mesh->setColors(colors);
-            mesh->setEdgeStyle(colors->edgeWidth, colors->edgeColor);
-            mesh->setSelection(selection);
-            mesh->setFields(fields);
-        }
-        for (int i = 0; i < 60; ++i) {
-            if (target->frame(renderer, input) < 0.0)
-                return false;
-            if (!renderer.stats().pending)
-                break;
-        }
-        const bool ok = target->frame(renderer, input, image) >= 0.0;
-        if (mesh && stats)
-            *stats = mesh->stats();
-        renderer.release();
-        return ok;
-    }
-
-    using Check = std::function<void(const MeshPass::Stats &, const char *)>;
-
-    /*!
-     * \brief Draws the overview, the street and the orbit by both and compares the pictures
-     *        (saved under \p folder of the test output), \p check on each drawing pass's stats;
-     *        \p locatedBy the locator drawing compared (draw()'s 2 or 3).
-     */
-    void compareViews(const QString &folder, const Check &check, int locatedBy = 2)
-    {
-        const QString dir = QStringLiteral(SCENE_TEST_OUTPUT) + QLatin1Char('/') + folder;
-        QDir().mkpath(dir);
-        const auto compare = [&](const char *view) {
-            const GlobeRenderer::FrameInput input = inputFor(camera);
-            QImage bare, decal, located;
-            MeshPass::Stats prism, locate;
-            QVERIFY2(draw(input, 0, &bare, nullptr), "the terrain did not draw");
-            QVERIFY2(draw(input, 1, &decal, &prism), "the decal did not draw");
-            QVERIFY2(draw(input, locatedBy, &located, &locate), "the locator did not draw");
-            QVERIFY2(prism.decal && !prism.locator, "the pass without a locator left the prism");
-            QVERIFY2(locate.decal && locate.locator, "the pass with a locator did not use it");
-            check(prism, "the prism decal");
-            check(locate, "the locator");
-            if (QTest::currentTestFailed())
-                return;
-            decal.save(dir + QStringLiteral("/%1-decal.png").arg(QLatin1String(view)));
-            located.save(dir + QStringLiteral("/%1-locator.png").arg(QLatin1String(view)));
-            differenceImage(located, decal, 8)
-                .save(dir + QStringLiteral("/%1-difference.png").arg(QLatin1String(view)));
-            // Blurred: a line's anti-aliasing may differ by a fraction of a pixel's coverage
-            // between the two (the decal's derivatives straddle triangles at pixel quads, the
-            // locator's are the triangle's own), which is no difference in what is shown.
-            const QImage bareBlur = boxBlurred(bare);
-            const QImage decalBlur = boxBlurred(decal);
-            const QImage locatedBlur = boxBlurred(located);
-            const int footprint = differing(decalBlur, bareBlur, 2);
-            const int differ = differing(locatedBlur, decalBlur, 8);
-            qInfo("%s: footprint %d px, %d differ by more than 8 levels blurred (%.2f %%; %d raw)",
-                  view, footprint, differ, footprint > 0 ? 100.0 * differ / footprint : 0.0,
-                  differing(located, decal, 8));
-            QVERIFY2(footprint > 1000, "the decal painted almost nothing");
-            QVERIFY2(differ <= footprint / 100,
-                     qPrintable(QStringLiteral("%1: %2 of %3 footprint pixels differ")
-                                    .arg(QLatin1String(view))
-                                    .arg(differ)
-                                    .arg(footprint)));
-        };
-        // Views off the fixture's square grid: a north-up plan view puts whole pixel columns
-        // exactly on shared edges (a tie: the decal paints both neighbors there, the locator the
-        // first containing triangle), and at a heading of 45 degrees a grid diagonal lies on
-        // the image's center column; the plan mode keeps north up, so the overview is a
-        // perspective looking nearly straight down.
-        camera.setMode(Mode::Perspective);
-        camera.lookAt(center, 0.7 * diagonal, 7.0, 8.0);
-        compare("overview");
-        if (QTest::currentTestFailed())
-            return;
-        camera.lookAt(corner, 60.0, 35.0, 70.0);
-        compare("street");
-        if (QTest::currentTestFailed())
-            return;
-        camera.lookAt(center, 0.25 * diagonal, 37.0, 60.0);
-        compare("orbit");
-    }
-};
-
-} // namespace
+using namespace mesh_harness;
 
 class TestSceneMeshLocator : public QObject
 {
@@ -807,6 +89,8 @@ private slots:
     void locatorFindsThePickedCell();
     void leafFramesHoldToACentimeter();
     void locatorTablesIgnoreTheTerrain();
+    void theTablesTakeUnder76BytesAQuadCell();
+    void aLeafsTablesAreItsOwn();
     void bandsCoverTheGroundUnderEachLeaf();
     void bandsUploadWithoutTheTables();
     void locatorMatchesTheDecal_data();
@@ -882,15 +166,28 @@ void TestSceneMeshLocator::locatorFindsThePickedCell()
     int inside = 0;
     int mismatches = 0;
     int ties = 0;
+    int wrongTriangles = 0;
     QString firstMismatch;
+    QString firstWrongTriangle;
     clock.restart();
     for (int i = 0; i < kPoints; ++i) {
         const double x = minX - marginX + random.generateDouble() * (maxX - minX + 2.0 * marginX);
         const double y = minY - marginY + random.generateDouble() * (maxY - minY + 2.0 * marginY);
         const int picked = results->pickCellAt(QPointF(x, y));
-        const int located = locateMeshCell(*locator, x, y);
+        quint32 tri = MeshLocatorSnapshot::kNoTriangle;
+        const int located = locateMeshCell(*locator, x, y, &tri);
         if (picked >= 0)
             ++inside;
+        // Slice D: the triangle named is the topology's own (not a table slot), the cell's.
+        if (located >= 0 &&
+            (tri >= topology.triangles.size() ||
+             topology.triangleCell[std::size_t(tri)] != located) &&
+            ++wrongTriangles == 1)
+            firstWrongTriangle = QStringLiteral("point (%1, %2): cell %3, triangle %4")
+                                     .arg(x, 0, 'f', 4)
+                                     .arg(y, 0, 'f', 4)
+                                     .arg(located)
+                                     .arg(tri);
         if (picked == located)
             continue;
         // A point within the tolerance of a shared edge may take either side: both cells must
@@ -935,6 +232,10 @@ void TestSceneMeshLocator::locatorFindsThePickedCell()
     QVERIFY2(
         mismatches == 0,
         qPrintable(QStringLiteral("%1 mismatches; first: %2").arg(mismatches).arg(firstMismatch)));
+    QVERIFY2(wrongTriangles == 0, qPrintable(QStringLiteral("%1 points named a triangle not the"
+                                                            " cell's; first: %2")
+                                                 .arg(wrongTriangles)
+                                                 .arg(firstWrongTriangle)));
 }
 
 void TestSceneMeshLocator::leafFramesHoldToACentimeter()
@@ -1003,8 +304,9 @@ void TestSceneMeshLocator::locatorTablesIgnoreTheTerrain()
     const std::shared_ptr<const MeshLocatorSnapshot> a = buildMeshLocator(topology, frame, &onLow);
     const std::shared_ptr<const MeshLocatorSnapshot> b = buildMeshLocator(topology, frame, &onHigh);
     QVERIFY(a && b);
-    QCOMPARE(b->vertexXY, a->vertexXY);
+    QCOMPARE(b->leafVertexXY, a->leafVertexXY);
     QCOMPARE(b->triangleWords, a->triangleWords);
+    QCOMPARE(b->leafTables, a->leafTables);
     QCOMPARE(b->bins, a->bins);
     QCOMPARE(b->candidates, a->candidates);
     QCOMPARE(b->leaves.size(), a->leaves.size());
@@ -1041,6 +343,165 @@ void TestSceneMeshLocator::locatorTablesIgnoreTheTerrain()
                                 .arg(i)
                                 .arg(bandsA->minMax[i])
                                 .arg(bandsB->minMax[i])));
+}
+
+void TestSceneMeshLocator::theTablesTakeUnder76BytesAQuadCell()
+{
+    // Slice D (owner 2026-12-12, option (a)): the tables are each leaf's own, contiguous and
+    // 16-bit where they index into the leaf, so 10M quads fit the 1.2 GB graphics budget
+    // beside the colors and strokes: at most 76 bytes a quad cell (760 MB at 10M).
+    SpatialReferenceSystem srs(QStringLiteral("EPSG"), 32632);
+    GeoFrame frame(&srs);
+    const MeshTopology topology = gridTopology(QPointF(500000.0, -6100000.0), 300, 2.0);
+    const std::shared_ptr<const MeshLocatorSnapshot> locator =
+        buildMeshLocator(topology, frame, nullptr);
+    QVERIFY(locator);
+    const double perCell = double(locator->gpuBytes()) / double(topology.cellCount);
+    qInfo("%d quad cells in %zu leaves: %.2f MiB of tables, %.1f bytes a cell", topology.cellCount,
+          locator->leaves.size(), double(locator->gpuBytes()) / (1024.0 * 1024.0), perCell);
+    QVERIFY2(perCell <= 76.0,
+             qPrintable(QStringLiteral("%1 bytes a quad cell, over 76").arg(perCell, 0, 'f', 1)));
+}
+
+void TestSceneMeshLocator::aLeafsTablesAreItsOwn()
+{
+    // Slice D: a pixel's search reads only its leaf's own tables. Every record of a leaf names
+    // its vertices by entries of the leaf (equal to the topology's positions), its edges by the
+    // leaf's edge table (the wireframe index the strokes use; none exactly on a quad's
+    // diagonal), its cell by the topology's; every candidate of the leaf's bins is one of its
+    // records; every triangle has one record; leafTables is the records' topology triangles
+    // followed by the edge tables, then (S3) each leaf's vertex entries' topology vertex ids.
+    const auto check = [&](const MeshTopology &topology, const GeoFrame &frame) {
+        const std::shared_ptr<const MeshLocatorSnapshot> locator =
+            buildMeshLocator(topology, frame, nullptr);
+        QVERIFY(locator);
+        const std::size_t records = locator->records();
+        QCOMPARE(records, topology.triangles.size());
+        QCOMPARE(locator->triangleWords.size(),
+                 records * std::size_t(MeshLocatorSnapshot::kWordsPerTriangle));
+        QVERIFY(locator->leafTables.size() >= records);
+        QVERIFY2(locator->candidates.size() % 2 == 0, "the candidates are not padded to pairs");
+        QVERIFY2((locator->leafVertexXY.size() / 2) % 2 == 0,
+                 "the vertex entries are not padded to pairs");
+        std::map<std::pair<int, int>, quint32> wire; // the wireframe index of each edge
+        for (const std::array<int, 2> &edge : topology.edges)
+            if (edge[0] != edge[1])
+                wire.try_emplace({std::min(edge[0], edge[1]), std::max(edge[0], edge[1])},
+                                 quint32(wire.size()));
+        std::vector<char> seen(topology.triangles.size(), 0);
+        std::size_t edgeEntries = 0;
+        std::size_t vertexEntries = 0;
+        const int G = MeshLocatorSnapshot::kGrid;
+        for (std::size_t l = 0; l < locator->leaves.size(); ++l) {
+            const MeshLocatorLeaf &leaf = locator->leaves[l];
+            const QString where = QStringLiteral("leaf %1").arg(l);
+            QVERIFY2(leaf.triangleCount <= quint32(MeshLocatorSnapshot::kLeafTriangles),
+                     qPrintable(where));
+            QVERIFY2(std::size_t(leaf.firstTriangle) + leaf.triangleCount <= records,
+                     qPrintable(where));
+            QVERIFY2(leaf.vertexCount <= 3 * leaf.triangleCount &&
+                         leaf.vertexCount <= MeshLocatorSnapshot::kMaxLeafEntries,
+                     qPrintable(where));
+            QVERIFY2(std::size_t(leaf.firstVertex + leaf.vertexCount) * 2 <=
+                         locator->leafVertexXY.size(),
+                     qPrintable(where));
+            QVERIFY2(leaf.firstEdge >= records && leaf.edgeCount <= 3 * leaf.triangleCount &&
+                         std::size_t(leaf.firstEdge) + leaf.edgeCount <= locator->leafTables.size(),
+                     qPrintable(where));
+            edgeEntries += leaf.edgeCount;
+            QVERIFY2(leaf.firstVertexId >= records &&
+                         std::size_t(leaf.firstVertexId) + leaf.vertexCount <=
+                             locator->leafTables.size(),
+                     qPrintable(where));
+            vertexEntries += leaf.vertexCount;
+            for (quint32 j = leaf.firstTriangle; j < leaf.firstTriangle + leaf.triangleCount; ++j) {
+                const quint32 *w =
+                    locator->triangleWords.data() +
+                    std::size_t(MeshLocatorSnapshot::kWordsPerTriangle) * std::size_t(j);
+                const quint32 tri = locator->topologyTriangle(j);
+                QVERIFY2(
+                    tri < topology.triangles.size() && !seen[tri],
+                    qPrintable(where +
+                               QStringLiteral(": record %1 names triangle %2").arg(j).arg(tri)));
+                seen[tri] = 1;
+                QCOMPARE(int(w[3] & MeshLocatorSnapshot::kMaxCells),
+                         topology.triangleCell[std::size_t(tri)]);
+                const std::array<int, 3> &corners = topology.triangles[std::size_t(tri)];
+                const quint32 lv[3] = {w[0] & 0xffffu, w[0] >> 16, w[1] & 0xffffu};
+                const quint32 le[3] = {w[1] >> 16, w[2] & 0xffffu, w[2] >> 16};
+                const quint32 mask = (w[3] >> 24) & 7u;
+                for (std::size_t k = 0; k < 3; ++k) {
+                    QVERIFY2(lv[k] < leaf.vertexCount,
+                             qPrintable(where + QStringLiteral(": record %1 vertex %2 is entry %3")
+                                                    .arg(j)
+                                                    .arg(k)
+                                                    .arg(lv[k])));
+                    const std::size_t entry = 2 * (std::size_t(leaf.firstVertex) + lv[k]);
+                    const QPointF p = topology.scene[corners[k]];
+                    QCOMPARE(locator->leafVertexXY[entry], float(p.x() - locator->originX));
+                    QCOMPARE(locator->leafVertexXY[entry + 1], float(p.y() - locator->originY));
+                    // S3: the entry names its topology vertex, for the values' per-vertex texels.
+                    QCOMPARE(locator->leafTables[std::size_t(leaf.firstVertexId) + lv[k]],
+                             quint32(corners[k]));
+                    const int a = corners[(k + 1) % 3];
+                    const int b = corners[(k + 2) % 3];
+                    const auto it = wire.find({std::min(a, b), std::max(a, b)});
+                    const bool diagonal = (mask >> k) & 1u;
+                    if (it == wire.end()) {
+                        QCOMPARE(le[k], MeshLocatorSnapshot::kNoLocalEdge);
+                        continue;
+                    }
+                    QVERIFY2(!diagonal, qPrintable(where + QStringLiteral(": record %1 edge %2 is"
+                                                                          " a wireframe edge and"
+                                                                          " a diagonal")
+                                                               .arg(j)
+                                                               .arg(k)));
+                    QVERIFY2(le[k] < leaf.edgeCount,
+                             qPrintable(where + QStringLiteral(": record %1 edge %2 is entry %3")
+                                                    .arg(j)
+                                                    .arg(k)
+                                                    .arg(le[k])));
+                    QCOMPARE(locator->leafTables[std::size_t(leaf.firstEdge) + le[k]], it->second);
+                }
+            }
+            for (std::size_t bin = leaf.firstBin; bin < std::size_t(leaf.firstBin) + G * G; ++bin) {
+                const quint32 offset = locator->bins[2 * bin];
+                const quint32 count = locator->bins[2 * bin + 1];
+                QVERIFY2(std::size_t(offset) + count <= locator->candidates.size(),
+                         qPrintable(where));
+                for (quint32 c = 0; c < count; ++c)
+                    QVERIFY2(locator->candidates[offset + c] < leaf.triangleCount,
+                             qPrintable(where + QStringLiteral(": candidate %1 of bin %2")
+                                                    .arg(locator->candidates[offset + c])
+                                                    .arg(bin)));
+            }
+        }
+        QCOMPARE(locator->leafTables.size(), records + edgeEntries + vertexEntries);
+        // One id per entry; leafVertexXY alone is padded to pairs.
+        QVERIFY(vertexEntries == locator->leafVertexXY.size() / 2 ||
+                vertexEntries + 1 == locator->leafVertexXY.size() / 2);
+        QCOMPARE(std::size_t(std::count(seen.begin(), seen.end(), char(1))), records);
+        qInfo("%zu triangles in %zu leaves: %zu vertex entries, %zu edge entries, %zu candidates",
+              records, locator->leaves.size(), locator->leafVertexXY.size() / 2, edgeEntries,
+              locator->candidates.size());
+    };
+    // Quads, with their diagonals, on the globe.
+    {
+        SpatialReferenceSystem srs(QStringLiteral("EPSG"), 32632);
+        GeoFrame frame(&srs);
+        check(gridTopology(QPointF(500000.0, -6100000.0), 120, 5.0), frame);
+    }
+    // The Bellinge fixture.
+    {
+        const QDir data(qEnvironmentVariable("SWMMVIS_GUI_TEST_DATA", QStringLiteral(".")));
+        Loaded loaded;
+        QString error;
+        QVERIFY2(loaded.open(data.filePath(QStringLiteral("globe3d_mesh/mesh2d.inp")),
+                             data.filePath(QStringLiteral("globe3d_mesh/mesh2d.2d.h5")), &error),
+                 qPrintable(error));
+        GeoFrame frame(loaded.window->canvas()->canvasSRS());
+        check(meshTopology(*loaded.results), frame);
+    }
 }
 
 void TestSceneMeshLocator::bandsCoverTheGroundUnderEachLeaf()
@@ -1199,16 +660,22 @@ void TestSceneMeshLocator::bandsUploadWithoutTheTables()
 void TestSceneMeshLocator::locatorMatchesTheDecal_data()
 {
     QTest::addColumn<bool>("bumps");
-    QTest::newRow("plateau") << false;
-    QTest::newRow("bumps") << true;
+    QTest::addColumn<bool>("quads");
+    QTest::newRow("plateau") << false << false;
+    QTest::newRow("bumps") << true << false;
+    // Slice D: several leaves and diagonals (the 800-triangle fixture is one leaf without any).
+    QTest::newRow("quadsPlateau") << false << true;
+    QTest::newRow("quadsBumps") << true << true;
 }
 
 void TestSceneMeshLocator::locatorMatchesTheDecal()
 {
     QFETCH(bool, bumps);
+    QFETCH(bool, quads);
     Scene scene;
     if (bumps)
         scene.terrain = fixtureBumps();
+    scene.quads = quads;
     QString error;
     if (!scene.open(&error)) {
         if (error.isEmpty())
@@ -1217,8 +684,12 @@ void TestSceneMeshLocator::locatorMatchesTheDecal()
     }
     // The fixture is dry at every step (its depth formula never rises above the bed over so small
     // a mesh): the fills are compared on the scale fixtures by locatorMeasurement.
-    qInfo("%d of %d cells have a fill", filledCells(*scene.colors),
-          scene.loaded.results->cellCount());
+    qInfo("%d of %d cells have a fill, %zu leaves", filledCells(*scene.colors),
+          scene.loaded.results->cellCount(), scene.locator->leaves.size());
+    if (quads)
+        QVERIFY2(scene.locator->leaves.size() >= 8,
+                 qPrintable(QStringLiteral("%1 leaves: the quad fixture must span several")
+                                .arg(scene.locator->leaves.size())));
     scene.compareViews(QStringLiteral("match-") + QLatin1String(QTest::currentDataTag()),
                        [](const MeshPass::Stats &, const char *) {});
 }
@@ -1852,6 +1323,115 @@ void TestSceneMeshLocator::locatorScale()
     report.insert(QStringLiteral("orbitLocatorMedianMs"), median(wall));
     report.insert(QStringLiteral("framesFootprintMiB"), mib(footprintBytes() - footprintStart));
     QVERIFY(save());
+    // S3: the step as the app takes it on the ground in the fast regime (the async surface on,
+    // the values on the GPU): the GUI thread pays the request, the publication, the values
+    // snapshot and the fields (no arrays), then the frames that upload the values in slices
+    // (kUploadBudgetBytes a frame) until the step is whole on screen. The gate: on screen
+    // <= 250 ms, the GUI thread blocked <= 16 ms a frame.
+    {
+        camera.setMode(Mode::Plan);
+        camera.lookAt(center, 0.7 * diagonal, 0.0, 0.0);
+        const GlobeRenderer::FrameInput input = inputFor(camera);
+        results->setAsyncSurface(true);
+        clock.restart();
+        const std::shared_ptr<const MeshColorsSnapshot> colorsOnGpu =
+            buildMeshColors(*results, nullptr, bare.get(), true, false, true);
+        const double colorsOnGpuMs = msSince(clock);
+        QVERIFY(colorsOnGpu);
+        located->setColors(colorsOnGpu);
+        std::vector<double> request, published, valuesMs, fieldsMs, frameMax, onScreen, gui,
+            uploaded, recordMax, gpuMax;
+        std::vector<double> frames;
+        for (int i = 0; i < 6; ++i) {
+            const int want = (results->currentTimeIndex() + 1) % 2;
+            QElapsedTimer all;
+            all.start();
+            results->setCurrentTimeIndex(want);
+            const double requestMs = msSince(all);
+            QVERIFY(QTest::qWaitFor(
+                [&] {
+                    return results->currentTimeIndex() == want && !results->surfaceBusy() &&
+                           results->fastSurfaceValues() &&
+                           results->fastSurfaceValues()->frame == want;
+                },
+                600000));
+            const double publishedMs = msSince(all);
+            const SWMM2DResultsLayer::SurfaceTiming timing = results->lastSurfaceTiming();
+            QElapsedTimer part;
+            part.start();
+            const std::shared_ptr<const MeshValuesSnapshot> values = buildMeshValues(*results);
+            const double v = msSince(part);
+            QVERIFY2(values, "the fast surface published no values");
+            part.restart();
+            const std::shared_ptr<const MeshFieldsSnapshot> stepFields =
+                buildMeshFields(*results, true);
+            const double f = msSince(part);
+            QVERIFY2(stepFields && !stepFields->layers.empty(), "no field layer from the values");
+            located->setValues(values);
+            located->setFields(stepFields);
+            double worst = 0.0;
+            double worstRecord = 0.0; // the GUI thread's own time: prepare, uploads, record
+            double worstGpu = 0.0;
+            double framesMs = 0.0;
+            double recordMs = 0.0;
+            qint64 bytes = 0;
+            int count = 0;
+            do {
+                const double ms = target.frame(renderer, input);
+                QVERIFY(ms >= 0.0);
+                worst = std::max(worst, ms);
+                worstRecord = std::max(worstRecord, renderer.stats().recordMs);
+                worstGpu = std::max(worstGpu, renderer.stats().gpuMs);
+                framesMs += ms;
+                recordMs += renderer.stats().recordMs;
+                bytes += located->stats().uploadedBytes;
+                ++count;
+            } while (located->stats().uploadsPending && count < 400);
+            QVERIFY2(!located->stats().uploadsPending, "the step never became whole");
+            const double onScreenMs = msSince(all);
+            if (i == 0)
+                continue; // the first fit after the switch bootstraps on the caller's thread
+            request.push_back(requestMs);
+            published.push_back(publishedMs);
+            valuesMs.push_back(v);
+            fieldsMs.push_back(f);
+            frameMax.push_back(worst);
+            recordMax.push_back(worstRecord);
+            gpuMax.push_back(worstGpu);
+            frames.push_back(count);
+            onScreen.push_back(onScreenMs);
+            uploaded.push_back(mib(bytes));
+            gui.push_back(requestMs + timing.publishMs + v + f + recordMs);
+        }
+        QJsonObject out;
+        out.insert(QStringLiteral("colorsOnGpuMs"), colorsOnGpuMs);
+        out.insert(QStringLiteral("requestMedianMs"), median(request));
+        out.insert(QStringLiteral("requestToPublishedMedianMs"), median(published));
+        out.insert(QStringLiteral("valuesSnapshotMedianMs"), median(valuesMs));
+        out.insert(QStringLiteral("fieldsMedianMs"), median(fieldsMs));
+        out.insert(QStringLiteral("framesToWholeMedian"), median(frames));
+        out.insert(QStringLiteral("frameMaxMedianMs"), median(frameMax));
+        out.insert(QStringLiteral("frameMaxMs"),
+                   *std::max_element(frameMax.begin(), frameMax.end()));
+        out.insert(QStringLiteral("recordMaxMedianMs"), median(recordMax));
+        out.insert(QStringLiteral("recordMaxMs"),
+                   *std::max_element(recordMax.begin(), recordMax.end()));
+        out.insert(QStringLiteral("gpuMaxMedianMs"), median(gpuMax));
+        out.insert(QStringLiteral("onScreenMedianMs"), median(onScreen));
+        out.insert(QStringLiteral("onScreenMaxMs"),
+                   *std::max_element(onScreen.begin(), onScreen.end()));
+        out.insert(QStringLiteral("guiThreadMedianMs"), median(gui));
+        out.insert(QStringLiteral("uploadedMiBMedian"), median(uploaded));
+        out.insert(QStringLiteral("fieldLayers"), int(located->stats().fieldLayers));
+        report.insert(QStringLiteral("stepAsync"), out);
+        QVERIFY(save());
+        qInfo("S3 step: on screen %.0f ms (max %.0f; published at %.0f), GUI %.0f ms (values %.1f, "
+              "fields %.1f, worst frame %.1f ms wall / %.1f ms GUI record / %.1f ms GPU over %.0f "
+              "frames, %.1f MiB)",
+              median(onScreen), *std::max_element(onScreen.begin(), onScreen.end()),
+              median(published), median(gui), median(valuesMs), median(fieldsMs), median(frameMax),
+              median(recordMax), median(gpuMax), median(frames), median(uploaded));
+    }
     qInfo("first display %.1f ms (gui %.1f, locator %.1f, first frame %.1f), orbit %.1f ms",
           guiMs + locatorMs + firstFrameMs, guiMs, locatorMs, firstFrameMs, median(wall));
 }

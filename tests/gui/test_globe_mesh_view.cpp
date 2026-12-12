@@ -3939,7 +3939,9 @@ void TestGlobeMeshView::theBandsBuildOffTheGuiThread()
     QVERIFY2(h.globe->meshLocatorBands(), "the locator came without its bands");
     QVERIFY2(h.globe->meshBandsBuiltOffGuiThread(), "the first bands were built on the GUI thread");
     QVERIFY2(h.globe->meshLocatorCameWithBands(), "the bands were built apart from the locator");
-    QVERIFY2(h.globe->meshBandsBuilds() == bandsAtJobStart + 1,
+    // At least one more: a tile burst landing under the job starts a build too, and a flat DEM's
+    // build can finish within the pass that started it, so a kept request runs in that pass.
+    QVERIFY2(h.globe->meshBandsBuilds() >= bandsAtJobStart + 1,
              "the adoption did not ask for fresh bands");
     QTRY_VERIFY2(bandsHold(*h.globe, kGround), "the bands do not hold the terrain");
     QTest::qWait(600); // the first tiles' bands

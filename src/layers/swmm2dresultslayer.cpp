@@ -2851,6 +2851,10 @@ template <class Job> size_t surfaceJobBytes(const Job &job)
          job.velocityY.capacity()) * sizeof(float) +
         (job.flow.capacity() + job.smooth.capacity()) * sizeof(CellWaterGeometry::CornerDepths) +
         job.sceneCorners.capacity() * sizeof(std::array<float, 3>);
+    if (job.values) // S3: the fast surface's values ride with the frame
+        bytes += (job.values->cellDepth.capacity() + job.values->vertexDepth.capacity()) *
+                     sizeof(float) +
+                 job.values->shown.capacity();
     // Charge shared region geometry per owner conservatively; the budget must
     // also hold when a pan leaves older coverage alive in the frame cache.
     if (job.region)
@@ -2906,7 +2910,12 @@ SWMM2DResultsLayer::SurfaceKey SWMM2DResultsLayer::surfaceKey_(int frame) const
 
 bool SWMM2DResultsLayer::fastSurface_() const
 {
-    return cells_.size() > kFastSurfaceCells && !surface_region_;
+    return cells_.size() > fast_surface_cells_ && !surface_region_;
+}
+
+void SWMM2DResultsLayer::setFastSurfaceCellsForTests(size_t cells)
+{
+    fast_surface_cells_ = cells; // the next request's key decides; cached frames keep theirs
 }
 
 void SWMM2DResultsLayer::readSurfaceInputs_(int t, std::vector<float> &depths,
@@ -3115,13 +3124,16 @@ void SWMM2DResultsLayer::publishSurface_(SurfaceJob &job, quint64 seq)
             if (job.key.fast) {
                 // The triangle records are left behind (see sceneTriangleDepthsDeferred()).
                 install(fast_scene_corners_, job.sceneCorners);
+                fast_values_ = job.values; // S3: shared with the job (and the frame cache)
                 scene_tri_depths_deferred_ = true;
                 if (!max_depth_user_set_)
                     max_depth_ = std::max(max_depth_, job.sceneCornerPeak);
             } else
                 installSceneCorners_(job.sceneCorners, job.sceneCornerPeak, !job.live);
-        } else
+        } else {
+            fast_values_.reset();
             fillSceneCorners_();
+        }
         applyCurrentFlux_(&job.velocityX, &job.velocityY);
     }
     if (graphics_item_)
@@ -3410,6 +3422,7 @@ void SWMM2DResultsLayer::cancelSurfaceJobs_()
     syncSceneTriangleDepths(); // before the compact copy goes
     published_key_ = SurfaceKey{};
     std::vector<std::array<float, 3>>().swap(fast_scene_corners_);
+    fast_values_.reset();          // S3
     published_seq_ = request_seq_; // nothing is in flight any more
 }
 
@@ -5291,6 +5304,7 @@ void SWMM2DResultsLayer::installSceneCorners_(const std::vector<std::array<float
                                               double peak, bool parallel)
 {
     fast_scene_corners_.clear(); // a fast publish copies its corners again
+    fast_values_.reset();        // S3: a fast publish brings its own
     writeSceneTriangleDepths_(corners, parallel);
     if (!max_depth_user_set_)
         max_depth_ = std::max(max_depth_, peak);
@@ -5381,6 +5395,14 @@ void SWMM2DResultsLayer::fastSurfaceFields_(SurfaceJob &job) const
                 corner[k] = double(vertexDepth[size_t(cells_[c][k])]);
         }
     });
+    // S3: the values the 3D view uploads in place of the corners (fastSurfaceValues()); the
+    // depths are copied, as the job's swap into the display on publish.
+    auto values = std::make_shared<FastSurfaceValues>();
+    values->cellDepth = depths;
+    values->vertexDepth = std::move(vertexDepth);
+    values->shown = std::move(shown);
+    values->frame = job.key.frame;
+    job.values = std::move(values);
 }
 
 void SWMM2DResultsLayer::applyCurrentFlux_(const std::vector<float> *savedVx,

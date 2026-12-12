@@ -47,11 +47,14 @@ layout(std140, binding = 0) uniform Mesh {
 } mesh;
 
 layout(std140, binding = 5) uniform Field {
-    vec4 mode;   // kind (0 colors, 1 bands, 2 isolines), level count, with values (1), -
+    vec4 mode;   // kind (0 colors, 1 bands, 2 isolines), level count, with values (1), source (S3; 0 corners here)
     vec4 limits; // cutoff, lower limit, upper limit, -
     vec4 below;  // Colors with values: under the lower limit
     vec4 levels[256]; // the level, its half width (logical px)
     vec4 colors[256]; // Bands: per band; Isolines: [0]
+    vec4 range;       // S3 (mesh_locate.frag): the ramp's low, high, log floor, -
+    vec4 above;       // S3: the ramp's above color
+    uvec4 ramp[256];  // S3: the ramp, four packed premultiplied RGBA8 colors a texel
 } field;
 
 layout(binding = 6) uniform sampler2D cornerValues;

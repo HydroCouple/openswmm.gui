@@ -3764,6 +3764,37 @@ qt_add_shaders(test_scene_mesh_locator "test_scene_mesh_locator_shaders"
         ${CMAKE_SOURCE_DIR}/src/scene/shaders/depth_copy.vert
         ${CMAKE_SOURCE_DIR}/src/scene/shaders/depth_copy.frag)
 
+# Scalability S3 (2026-12-12): the 2D results' values on the GPU in the fast-surface regime: the
+# layer publishes its per-vertex and per-cell values with the frame, the locator shades the depth
+# displays from them through a ramp table, a step uploads the values alone, in slices.
+add_swmmvis_gui_test(test_scene_mesh_values
+    test_scene_mesh_values.cpp
+    ${SWMMVIS_TEST_SOURCES}
+    ${SWMMVIS_TEST_EXTRA_SOURCES}
+)
+swmmvis_link_full_app_deps(test_scene_mesh_values)
+target_compile_definitions(test_scene_mesh_values PRIVATE
+    SCENE_TEST_OUTPUT="${CMAKE_SOURCE_DIR}/tests/output/globe3d/scale10m/s3")
+qt_add_shaders(test_scene_mesh_values "test_scene_mesh_values_shaders"
+    GLSL "300es,330"
+    PREFIX "/scene"
+    BASE "${CMAKE_SOURCE_DIR}/src/scene"
+    FILES
+        ${CMAKE_SOURCE_DIR}/src/scene/shaders/globe_tile.vert
+        ${CMAKE_SOURCE_DIR}/src/scene/shaders/globe_tile.frag
+        ${CMAKE_SOURCE_DIR}/src/scene/shaders/globe_tile_decal.vert
+        ${CMAKE_SOURCE_DIR}/src/scene/shaders/globe_tile_decal.frag
+        ${CMAKE_SOURCE_DIR}/src/scene/shaders/globe_sky.vert
+        ${CMAKE_SOURCE_DIR}/src/scene/shaders/globe_sky.frag
+        ${CMAKE_SOURCE_DIR}/src/scene/shaders/mesh_cells.vert
+        ${CMAKE_SOURCE_DIR}/src/scene/shaders/mesh_cells.frag
+        ${CMAKE_SOURCE_DIR}/src/scene/shaders/mesh_cells_decal.frag
+        ${CMAKE_SOURCE_DIR}/src/scene/shaders/mesh_field.frag
+        ${CMAKE_SOURCE_DIR}/src/scene/shaders/mesh_locate.vert
+        ${CMAKE_SOURCE_DIR}/src/scene/shaders/mesh_locate.frag
+        ${CMAKE_SOURCE_DIR}/src/scene/shaders/depth_copy.vert
+        ${CMAKE_SOURCE_DIR}/src/scene/shaders/depth_copy.frag)
+
 # 3D globe viewer P5.7 "true water": the water surface's static snapshot (the display triangles at
 # the bed, one planar frame across chunks) and its per-step levels (wet cells' mean level, one ring
 # out, the velocity).

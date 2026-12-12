@@ -19,6 +19,13 @@
  *            then shades the cell as the prism decal did (mesh_locate.frag): the cost follows the
  *            pixels, not the mesh, and the cell is the true one at every zoom. locateMeshCell()
  *            is the same search on the CPU, for the tests.
+ *            Slice D (owner 2026-12-12, table locality): everything a pixel reads while it
+ *            searches is its leaf's own and contiguous: the records lie in leaf order, one texel
+ *            each, naming their vertices and edges by 16-bit leaf-local ids into the leaf's own
+ *            vertex entries (leafVertexXY) and edge table (leafTables); the candidates are
+ *            leaf-local record indices. A far view's pixels then read a few kilobytes per leaf,
+ *            not 32 bytes scattered over the whole mesh per candidate, and the tables take about
+ *            a quarter less memory.
  * @author    Caleb Buahin <caleb.buahin@gmail.com>
  * @date      2026
  * @copyright Copyright (c) 2026 Caleb Buahin. All rights reserved.
@@ -69,8 +76,15 @@ struct MeshLocatorLeaf {
     std::array<double, 9> toWorld{};   ///< Column-major: columns are world per x, y, h.
     std::array<double, 9> fromWorld{}; ///< Row-major rows of the inverse.
     quint32 firstBin = 0;              ///< Its first (offset, count) bin in bins.
-    quint32 firstTriangle = 0;         ///< Its first entry in order.
+    quint32 firstTriangle = 0;         ///< Its first record (triangleWords, leafTables).
     quint32 triangleCount = 0;
+    quint32 firstVertex = 0; ///< Slice D: its first vertex entry in leafVertexXY.
+    quint32 vertexCount = 0;
+    quint32 firstEdge = 0; ///< Slice D: its edge table's first entry in leafTables.
+    quint32 edgeCount = 0;
+    /// S3 (2026-12-12): where its vertex entries' topology vertex ids start in leafTables (one
+    /// per entry, from its firstVertex): the vertex depths' index on the GPU.
+    quint32 firstVertexId = 0;
 };
 
 /*!
@@ -82,27 +96,37 @@ struct MeshLocatorSnapshot {
     static constexpr int kLeafTriangles = 1024;  ///< Most triangles in a leaf.
     static constexpr double kLeafExtent = 300.0; ///< Widest leaf box, scene units.
     static constexpr quint32 kNoTriangle = 0xffffffffu;
-    static constexpr quint32 kMaxCells = 0xffffffu; ///< The cell's 24 bits in a triangle word.
-    static constexpr int kTexelsPerLeaf = 16;       ///< RGBA32F texels per leaf on the GPU.
-    static constexpr int kWordsPerTriangle = 8;     ///< Two RGBA32UI texels per triangle.
+    static constexpr quint32 kMaxCells = 0xffffffu;  ///< The cell's 24 bits in a triangle word.
+    static constexpr int kTexelsPerLeaf = 16;        ///< RGBA32F texels per leaf on the GPU.
+    static constexpr int kWordsPerTriangle = 4;      ///< One RGBA32UI texel per record (Slice D).
+    static constexpr quint32 kNoLocalEdge = 0xffffu; ///< A record's edge slot with no edge.
+    static constexpr quint32 kMaxLeafEntries = 0xffffu; ///< Leaf-local ids are 16 bits.
 
     quint64 revision = 0;
     quint64 geomRevision = 0;
     int cellCount = 0;
-    std::size_t triangles = 0; ///< The topology's display triangles (the tables' index).
+    std::size_t triangles = 0; ///< The topology's display triangles (MeshPass::locatorFitsMesh).
     double originX = 0.0;      ///< Scene coordinates minus this are the tables' x.
     double originY = 0.0;
     Vec3d anchor; ///< World the leaves' anchors are given from on the GPU.
-    std::vector<float>
-        vertexXY; ///< Two per vertex, scene minus the origin; padded to an even count.
-    /// kWordsPerTriangle per triangle: v0, v1, v2, cell | mask << 26; then the edges opposite
-    /// each corner in the topology's wireframe order (MeshColorsSnapshot::edgeColors' index;
-    /// kNoMeshEdge for none, a quad's diagonal), 0.
+    /// Slice D: the leaves' own vertex entries, two floats each (scene minus the origin), each
+    /// leaf's from its firstVertex; padded to an even count (two entries per RGBA32F texel).
+    std::vector<float> leafVertexXY;
+    /// Slice D: one record per located triangle, in leaf order (records()), kWordsPerTriangle
+    /// words: v0 | v1 << 16, v2 | e0 << 16, e1 | e2 << 16, cell | diagonal mask << 24. v is a
+    /// leaf-local vertex entry, e a leaf-local edge (kNoLocalEdge for none: a quad's diagonal)
+    /// opposite the corner, resolved to the topology's wireframe edge index
+    /// (MeshColorsSnapshot::edgeColors') through the leaf's edge table in leafTables.
     std::vector<quint32> triangleWords;
     std::vector<MeshLocatorLeaf> leaves;
-    std::vector<quint32> order;      ///< The triangles in leaf order (CPU; the GPU reads bins).
-    std::vector<quint32> bins;       ///< Two per bin: offset into candidates, count.
-    std::vector<quint32> candidates; ///< Triangle indices.
+    /// Slice D: [0, records()) the topology's triangle index of each record (the fields'
+    /// textures keep the topology's order); then each leaf's edge table from its firstEdge;
+    /// S3: then each leaf's vertex entries' topology vertex ids from its firstVertexId.
+    std::vector<quint32> leafTables;
+    std::vector<quint32> bins; ///< Two per bin: offset into candidates, count.
+    /// Leaf-local record indices (the record is the leaf's firstTriangle plus it); padded to
+    /// an even count (two per R32UI texel).
+    std::vector<quint16> candidates;
     /// CPU: a grid over the mesh's box naming the leaves whose boxes touch each cell, for
     /// locateMeshCell(); leafGridBins are (offset, count) into leafGridLeaves.
     int leafGridSize = 0;
@@ -115,6 +139,13 @@ struct MeshLocatorSnapshot {
 
     /*! \brief The bytes the GPU tables take (the textures' texels, unpadded). */
     [[nodiscard]] std::size_t gpuBytes() const;
+    /*! \brief The records: the located triangles, in leaf order. */
+    [[nodiscard]] std::size_t records() const
+    {
+        return triangleWords.size() / std::size_t(kWordsPerTriangle);
+    }
+    /*! \brief The topology's triangle index of record \p record. */
+    [[nodiscard]] quint32 topologyTriangle(std::size_t record) const { return leafTables[record]; }
 };
 
 /*!

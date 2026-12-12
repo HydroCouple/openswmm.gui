@@ -91,6 +91,7 @@ struct MeshLocatorBands;
 struct MeshLocatorSnapshot;
 struct MeshSelectionSnapshot;
 struct MeshSnapshot;
+struct MeshValuesSnapshot; // S3
 struct MeshVerticesSnapshot;
 struct MeshViewSampling;
 struct NetworkSnapshot;
@@ -194,6 +195,12 @@ public:
     [[nodiscard]] std::shared_ptr<const MeshFieldsSnapshot> meshFields() const
     {
         return m_meshFields;
+    }
+    /*! \brief S3 (2026-12-12): the results' values of the step on the GPU (buildMeshValues): held
+     *  while the mesh is on the ground and the layer's frame is a fast surface; null otherwise. */
+    [[nodiscard]] std::shared_ptr<const MeshValuesSnapshot> meshValues() const
+    {
+        return m_meshValues;
     }
     /*! \brief Phase D, D4: the 2D results' value labels at the step; null for none. */
     [[nodiscard]] std::shared_ptr<const MeshLabelsSnapshot> meshLabels() const
@@ -446,6 +453,11 @@ private:
     void invalidateMeshPlacement();
     /*! \brief P5.3: the 2D results stepped or restyled: the cell colors are rebuilt. */
     void invalidateMeshColors();
+    /*! \brief S3 (2026-12-12): the 2D results stepped (currentTimeChanged): with the values on
+     *  the GPU and cell colors that hold nothing of the step, the values and the fields are
+     *  refreshed and the colors kept; otherwise the colors are rebuilt as before. The layer's
+     *  repaintRequested that follows a step in the same call is the step's, not a restyle. */
+    void invalidateMeshStep();
     /*! \brief P5.3: the 2D results' highlighted cells changed: the selection flags are rebuilt. */
     void invalidateMeshSelection();
     /*! \brief P5.3: hands the item the mesh, color and selection snapshots of mesh2DLayer(). */
@@ -607,6 +619,11 @@ private:
     /// invalidateMeshPlacement, which re-places the vertices only, does not).
     bool m_meshRecolor = true;
     bool m_meshColorsDirty = true;
+    bool m_meshStepDirty = false; ///< S3: the results stepped (invalidateMeshStep).
+    /// S3: repaintRequested signals still to come from the step's own publish (the layer emits
+    /// currentTimeChanged, then repaintRequested, in one call); cleared when control returns to
+    /// the event loop, so a later repaint is a restyle.
+    int m_meshStepRepaints = 0;
     bool m_imageryOnTheBed = false; ///< I3: what the mesh colors were last built for
     /// I3b: the Ground the imagery layers' surfaces were last resolved against (syncImagery);
     /// syncMeshBedGround schedules a sync when it changes.
@@ -641,6 +658,7 @@ private:
     std::shared_ptr<const MeshColorsSnapshot> m_meshColors;
     std::shared_ptr<const MeshSelectionSnapshot> m_meshSelection;
     std::shared_ptr<const MeshFieldsSnapshot> m_meshFields;     ///< Phase D.
+    std::shared_ptr<const MeshValuesSnapshot> m_meshValues;     ///< S3: the step's values.
     /// S2: the locator of m_meshSnapshot on the ground and the relief it was built with
     /// (exaggeration, base height, meters per unit); kept with a parked geometry.
     std::shared_ptr<const MeshLocatorSnapshot> m_meshLocator;

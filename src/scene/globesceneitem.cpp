@@ -147,6 +147,7 @@ public:
                              item->m_meshColors ? item->m_meshColors->edgeColor : QColor());
         m_mesh->setSelection(item->m_meshSelection);
         m_mesh->setFields(item->m_meshFields);
+        m_mesh->setValues(item->m_meshValues);             // S3
         m_mesh->setLocator(item->m_meshLocator);           // S2
         m_mesh->setLocatorBands(item->m_meshLocatorBands); // S2
         m_catchments->setMesh(item->m_catchments);
@@ -206,8 +207,10 @@ public:
                     << s.tilesSelected << " (own " << s.tilesOwnImage << ", ancestor "
                     << s.tilesAncestor << ", bare " << s.tilesBare << ")"
                     << (s.groundDecal ? ", imagery on the mesh bed" : "")
-                    << (s.pending ? ", pending" : "");
-            if (s.pending)
+                    << (s.pending ? ", pending" : "")
+                    << (m_mesh->stats().uploadsPending ? ", values uploading" : "");
+            // S3: a step's values go up over frames: the next frame is asked for until whole.
+            if (s.pending || m_mesh->stats().uploadsPending)
                 update();
         }
     }
@@ -465,6 +468,14 @@ void GlobeSceneItem::setMeshFields(std::shared_ptr<const MeshFieldsSnapshot> fie
     if (fields == m_meshFields)
         return;
     m_meshFields = std::move(fields);
+    update();
+}
+
+void GlobeSceneItem::setMeshValues(std::shared_ptr<const MeshValuesSnapshot> values)
+{
+    if (values == m_meshValues)
+        return;
+    m_meshValues = std::move(values);
     update();
 }
 

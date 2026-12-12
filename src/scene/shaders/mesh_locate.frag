@@ -16,6 +16,22 @@
 // The ground's depth goes back by the drape margin under the cells. With more than two field
 // layers, later draws (locate.stage.x 0) add their fields and the last draws the edges and the
 // selection (locate.stage.z).
+// Slice D (table locality): everything the search reads is the leaf's own and contiguous. The
+// leaf's texels 9 and 10 give its first record, first vertex entry and first edge table entry
+// (16 bits a float). A candidate is a leaf-local record index; a record names its vertices and
+// edges by leaf-local 16-bit ids into the leaf's vertex entries and its edge table (leafTables,
+// which also holds each record's topology triangle for the fields' textures). Edge ids are read
+// only when a stroke or the selection needs them.
+// S3 (2026-12-12, values on the GPU): a field layer may read the results' values instead of
+// per-triangle arrays (its Field block's mode.w): VertexDepth (1) the depth at the triangle's
+// three vertices (leafTables' third section maps the record's leaf-local vertices to vertex ids;
+// the depths are the layer's slot 12, the cells' words its slot 13), drawn where the cell is
+// shown and a corner is above the cutoff; CellDepth (2) the cell's depth at every corner (its
+// slot 12), drawn where it is above the cutoff. A cell's word (R32F bits): the sign bit set
+// where the cell is hidden, the magnitude its depth or +infinity for none; read as bits, never
+// through isnan (Metal's fast math may fold it). A Colors layer of either shades each corner
+// from the block's ramp table (1,024 premultiplied colors over the sampler's range, linearly
+// filtered) and mixes them as the corner colors. locate.stage.w says the values are up.
 
 layout(location = 0) in vec3 eyePosition;
 layout(location = 1) flat in vec3 faceNormal;
@@ -39,16 +55,19 @@ layout(std140, binding = 0) uniform Locate {
     vec4 decal;         // -, -, 1 when clip depth runs 0 to 1, 1 when the rows run against clip y
     vec4 drape;         // the ground's push-back: meters, a share of the distance, ortho per meter
     vec4 grid;          // bins along a leaf's edge, texels per leaf, -, -
-    vec4 stage;         // draw the cells (1), field layers in this draw (0..2), draw the edges and the selection (1), -
+    vec4 stage;         // draw the cells (1), field layers in this draw (0..2), draw the edges and the selection (1), the values are up (1; S3)
 } locate;
 
 // mesh_field.frag's Field block, for each of the draw's two field layers.
 layout(std140, binding = 16) uniform FieldA {
-    vec4 mode;   // kind (0 colors, 1 bands, 2 isolines), level count, with values (1), -
+    vec4 mode;   // kind (0 colors, 1 bands, 2 isolines), level count, with values (1), source (0 corners, 1 vertex depths, 2 cell depths)
     vec4 limits; // cutoff, lower limit, upper limit, -
     vec4 below;  // Colors with values: under the lower limit
     vec4 levels[256]; // the level, its half width (logical px)
     vec4 colors[256]; // Bands: per band; Isolines: [0]
+    vec4 range;       // S3: the ramp's low, high, log floor (0: linear), -
+    vec4 above;       // S3: the ramp's above color over high, premultiplied (a 0: none)
+    uvec4 ramp[256];  // S3: the ramp, four packed premultiplied RGBA8 colors a texel (red low)
 } fieldA;
 
 layout(std140, binding = 17) uniform FieldB {
@@ -57,25 +76,30 @@ layout(std140, binding = 17) uniform FieldB {
     vec4 below;
     vec4 levels[256];
     vec4 colors[256];
+    vec4 range;
+    vec4 above;
+    uvec4 ramp[256];
 } fieldB;
 
 layout(binding = 1) uniform sampler2D cellColors;  // one RGBA8 per cell, 2,048 wide
 layout(binding = 2) uniform sampler2D cellFlags;   // one R8 per cell: 1 selected
-layout(binding = 3) uniform sampler2D vertices;    // RGBA32F: two vertices' scene x, y (origin-relative)
-layout(binding = 4) uniform usampler2D triangles;  // RGBA32UI, two per triangle: v0, v1, v2, cell|mask; e0, e1, e2, -
+layout(binding = 3) uniform sampler2D vertices;    // RGBA32F: two leaf vertex entries' scene x, y (origin-relative)
+layout(binding = 4) uniform usampler2D triangles;  // RGBA32UI, one per record: v0|v1<<16, v2|e0<<16, e1|e2<<16, cell|mask<<24
 layout(binding = 5) uniform usampler2D bins;       // RG32UI per bin: offset, count
 layout(binding = 6) uniform sampler2D leaves;      // RGBA32F, 16 per leaf (mesh_locate.vert)
-layout(binding = 7) uniform usampler2D candidates; // R32UI: triangle indices
+layout(binding = 7) uniform usampler2D candidates; // R32UI: two 16-bit leaf-local record indices
 layout(binding = 8) uniform sampler2D edgeColors;  // C6b: one straight RGBA per edge, 2,048 wide
 layout(binding = 9) uniform sampler2D terrainDepth;
 layout(binding = 10) uniform sampler2D edgeWidths; // C6b: one width (logical px) per edge
 layout(binding = 11) uniform sampler2D edgeFlags;  // 1 where the edge is selected
-layout(binding = 12) uniform sampler2D fieldValuesA; // RGBA32F per triangle: its corners, w 1 if set, 2,048 wide
-layout(binding = 13) uniform sampler2D fieldColorsA; // RGBA8, three per triangle (Colors), 4,096 wide
+layout(binding = 12) uniform sampler2D fieldValuesA; // RGBA32F per triangle: its corners, w 1 if set, 2,048 wide; S3: the vertex depths (VertexDepth) or the cells' words (CellDepth), R32F
+layout(binding = 13) uniform sampler2D fieldColorsA; // RGBA8, three per triangle (Colors), 4,096 wide; S3: the cells' words (VertexDepth)
 layout(binding = 14) uniform sampler2D fieldValuesB;
 layout(binding = 15) uniform sampler2D fieldColorsB;
+layout(binding = 18) uniform usampler2D leafTables; // R32UI: each record's topology triangle, then the leaves' edge tables
 
 const uint kNone = 0xffffffffu;
+const uint kNoLocalEdge = 0xffffu;
 const float kInsideEps = 1.0e-5;
 
 vec4 leafTexel(int leaf, int k)
@@ -94,11 +118,30 @@ ivec2 narrow(uint index)
     return ivec2(int(index % 2048u), int(index / 2048u));
 }
 
-// Two vertices per RGBA32F texel: the even one in xy, the odd one in zw.
-vec2 vertexAt(uint v)
+// Two vertex entries per RGBA32F texel: the even one in xy, the odd one in zw.
+vec2 vertexAt(uint entry)
 {
-    vec4 pair = texelFetch(vertices, wide(v >> 1u), 0);
-    return (v & 1u) == 0u ? pair.xy : pair.zw;
+    vec4 pair = texelFetch(vertices, wide(entry >> 1u), 0);
+    return (entry & 1u) == 0u ? pair.xy : pair.zw;
+}
+
+// Two leaf-local candidates per R32UI texel: the even one in the low half.
+uint candidateAt(uint index)
+{
+    uint pair = texelFetch(candidates, wide(index >> 1u), 0).r;
+    return (index & 1u) == 0u ? (pair & 0xffffu) : (pair >> 16u);
+}
+
+// The wireframe edge index of a record's leaf-local edge, kNone for none (a quad's diagonal).
+uint edgeIdAt(uint firstEdge, uint local)
+{
+    return local == kNoLocalEdge ? kNone : texelFetch(leafTables, wide(firstEdge + local), 0).r;
+}
+
+// A float carrying 16 bits, two to an offset (mesh_locate's leaf texels 9 and 10).
+uint offsetOf(vec2 halves)
+{
+    return uint(halves.x) | (uint(halves.y) << 16u);
 }
 
 // Premultiplied top over premultiplied under.
@@ -119,19 +162,94 @@ bool edgeSelected(uint id)
     return id != kNone && texelFetch(edgeFlags, narrow(id), 0).r * 255.0 >= 0.5;
 }
 
+// S3: a NaN by its bits (fast math may fold isnan): an exponent of ones and a mantissa.
+bool nanBits(float x)
+{
+    return (floatBitsToUint(x) & 0x7fffffffu) > 0x7f800000u;
+}
+
+// S3: one of the ramp's 1,024 colors, premultiplied.
+vec4 rampTexel(int which, int i)
+{
+    uvec4 four = which == 0 ? fieldA.ramp[i >> 2] : fieldB.ramp[i >> 2];
+    uint w = four[i & 3];
+    return vec4(float(w & 0xffu), float((w >> 8u) & 0xffu), float((w >> 16u) & 0xffu),
+                float(w >> 24u)) / 255.0;
+}
+
+// S3: the ramp's color at depth d (fieldRampColor's rule): the above color over high when there
+// is one; else the table at d's position (the sampler's: linear, or logarithmic from the log
+// floor) clamped to [0, 1], linearly filtered between its two neighbors.
+vec4 rampColor(int which, float d)
+{
+    vec4 range = which == 0 ? fieldA.range : fieldB.range;
+    vec4 above = which == 0 ? fieldA.above : fieldB.above;
+    if (d > range.y && above.a > 0.0)
+        return above;
+    float f;
+    if (range.z > 0.0)
+        f = d > 0.0 ? log(d / range.z) / log(range.y / range.z) : -1.0;
+    else
+        f = range.y > range.x ? (d - range.x) / (range.y - range.x) : 0.0;
+    f = clamp(f, 0.0, 1.0);
+    float x = f * 1023.0;
+    int i0 = int(floor(x));
+    int i1 = min(i0 + 1, 1023);
+    return mix(rampTexel(which, i0), rampTexel(which, i1), x - float(i0));
+}
+
+// S3: the values texture of layer `which` at `index` (its slot 12), one float.
+float valueAt(int which, uint index)
+{
+    return which == 0 ? texelFetch(fieldValuesA, narrow(index), 0).r
+                      : texelFetch(fieldValuesB, narrow(index), 0).r;
+}
+
 // mesh_field.frag's display of field layer `which` (0 A, 1 B) of this draw over the cell at
 // `tri`: premultiplied, alpha 0 where it draws nothing. `grad` maps a corner's weight to its
 // change per device pixel across and down the screen (the triangle's barycentric gradients along
-// the ground point's change), `lit` the sun's factor on the ground.
-vec4 fieldColor(int which, uint tri, vec3 bary, mat3x2 grad, float lit)
+// the ground point's change), `lit` the sun's factor on the ground. S3: `cell` and `vertexIds`
+// (the record's three topology vertices) for a layer read from the values.
+vec4 fieldColor(int which, uint tri, uint cell, uvec3 vertexIds, vec3 bary, mat3x2 grad,
+                float lit)
 {
-    vec4 corners = which == 0 ? texelFetch(fieldValuesA, narrow(tri), 0)
-                              : texelFetch(fieldValuesB, narrow(tri), 0);
     vec4 mode = which == 0 ? fieldA.mode : fieldB.mode;
     vec4 limits = which == 0 ? fieldA.limits : fieldB.limits;
-    float value = dot(bary, corners.xyz);
     int kind = int(mode.x + 0.5);
     int count = int(mode.y + 0.5);
+    int source = int(mode.w + 0.5);
+    vec4 corners;
+    if (source == 0) {
+        corners = which == 0 ? texelFetch(fieldValuesA, narrow(tri), 0)
+                             : texelFetch(fieldValuesB, narrow(tri), 0);
+    } else {
+        if (locate.stage.w < 0.5)
+            return vec4(0.0); // no step is whole yet
+        // The cell's word: hidden in the sign bit, the depth (or +infinity: none) in the rest.
+        uint word = floatBitsToUint(
+            source == 1 ? (which == 0 ? texelFetch(fieldColorsA, narrow(cell), 0).r
+                                      : texelFetch(fieldColorsB, narrow(cell), 0).r)
+                        : valueAt(which, cell));
+        if (source == 1) {
+            if ((word & 0x80000000u) != 0u)
+                return vec4(0.0); // hidden
+            vec3 d = vec3(valueAt(which, vertexIds.x), valueAt(which, vertexIds.y),
+                          valueAt(which, vertexIds.z));
+            if (nanBits(d.x) || nanBits(d.y) || nanBits(d.z) ||
+                max(d.x, max(d.y, d.z)) <= limits.x)
+                return vec4(0.0);
+            corners = vec4(d, 1.0);
+        } else {
+            uint magnitude = word & 0x7fffffffu;
+            if (magnitude >= 0x7f800000u)
+                return vec4(0.0); // no depth
+            float d = uintBitsToFloat(magnitude);
+            if (d <= limits.x)
+                return vec4(0.0);
+            corners = vec4(d, d, d, 1.0);
+        }
+    }
+    float value = dot(bary, corners.xyz);
     if (kind == 0) {
         if (mode.z > 0.5) {
             if (corners.w < 0.5 || value <= limits.x)
@@ -141,13 +259,20 @@ vec4 fieldColor(int which, uint tri, vec3 bary, mat3x2 grad, float lit)
                 return below.a <= 0.0 ? vec4(0.0) : vec4(below.rgb * lit, below.a);
             }
         }
-        uint first = tri * 3u;
-        vec4 color = which == 0 ? bary.x * texelFetch(fieldColorsA, wide(first), 0) +
-                                      bary.y * texelFetch(fieldColorsA, wide(first + 1u), 0) +
-                                      bary.z * texelFetch(fieldColorsA, wide(first + 2u), 0)
-                                : bary.x * texelFetch(fieldColorsB, wide(first), 0) +
-                                      bary.y * texelFetch(fieldColorsB, wide(first + 1u), 0) +
-                                      bary.z * texelFetch(fieldColorsB, wide(first + 2u), 0);
+        vec4 color;
+        if (source == 0) {
+            uint first = tri * 3u;
+            color = which == 0 ? bary.x * texelFetch(fieldColorsA, wide(first), 0) +
+                                     bary.y * texelFetch(fieldColorsA, wide(first + 1u), 0) +
+                                     bary.z * texelFetch(fieldColorsA, wide(first + 2u), 0)
+                               : bary.x * texelFetch(fieldColorsB, wide(first), 0) +
+                                     bary.y * texelFetch(fieldColorsB, wide(first + 1u), 0) +
+                                     bary.z * texelFetch(fieldColorsB, wide(first + 2u), 0);
+        } else {
+            // S3: the corners' colors from the ramp, mixed as the corner colors are.
+            color = bary.x * rampColor(which, corners.x) + bary.y * rampColor(which, corners.y) +
+                    bary.z * rampColor(which, corners.z);
+        }
         return color.a <= 0.0 ? vec4(0.0) : vec4(color.rgb * lit, color.a);
     }
     if (corners.w < 0.5)
@@ -204,6 +329,10 @@ void main()
     vec3 r2 = leafTexel(leaf, 6).xyz;
     vec4 box = leafTexel(leaf, 7);
     vec4 heights = leafTexel(leaf, 8);
+    vec4 offsets = leafTexel(leaf, 9);
+    uint firstTriangle = offsetOf(offsets.xy);
+    uint firstVertex = offsetOf(offsets.zw);
+    uint firstEdge = offsetOf(leafTexel(leaf, 10).xy);
     vec3 p = world - anchorBin.xyz;
     vec3 local = vec3(dot(r0, p), dot(r1, p), dot(r2, p));
     vec2 xy = box.xy + local.xy;
@@ -226,17 +355,17 @@ void main()
     uint bin = uint(anchorBin.w) + uint(g.y * G + g.x);
     uvec2 range = texelFetch(bins, wide(bin), 0).rg;
     uint found = kNone;
-    uint word = 0u;
+    uvec4 record = uvec4(0u);
     vec3 bary = vec3(0.0);
     vec2 e1 = vec2(0.0);
     vec2 e2 = vec2(0.0);
     float det = 1.0;
     for (uint i = 0u; i < range.y && i < 4096u; ++i) {
-        uint t = texelFetch(candidates, wide(range.x + i), 0).r;
-        uvec4 tri = texelFetch(triangles, wide(2u * t), 0);
-        vec2 a = vertexAt(tri.x);
-        vec2 ea = vertexAt(tri.y) - a;
-        vec2 eb = vertexAt(tri.z) - a;
+        uint t = firstTriangle + candidateAt(range.x + i);
+        uvec4 tri = texelFetch(triangles, wide(t), 0);
+        vec2 a = vertexAt(firstVertex + (tri.x & 0xffffu));
+        vec2 ea = vertexAt(firstVertex + (tri.x >> 16u)) - a;
+        vec2 eb = vertexAt(firstVertex + (tri.y & 0xffffu)) - a;
         vec2 q = xy - a;
         float d = ea.x * eb.y - ea.y * eb.x;
         if (abs(d) < 1e-30)
@@ -246,7 +375,7 @@ void main()
         float l0 = 1.0 - l1 - l2;
         if (l0 >= -kInsideEps && l1 >= -kInsideEps && l2 >= -kInsideEps) {
             found = t;
-            word = tri.w;
+            record = tri;
             bary = vec3(l0, l1, l2);
             e1 = ea;
             e2 = eb;
@@ -256,7 +385,8 @@ void main()
     }
     if (found == kNone)
         discard;
-    uvec3 edgeIds = texelFetch(triangles, wide(2u * found + 1u), 0).xyz;
+    uint word = record.w;
+    uvec3 edgeLocals = uvec3(record.y >> 16u, record.z & 0xffffu, record.z >> 16u);
 
     // The barycentric coordinates' change per device pixel: their gradients in the scene (constant
     // over the triangle) along the ground point's change across and down the screen.
@@ -269,7 +399,7 @@ void main()
                           abs(grad[2].x) + abs(grad[2].y)),
                      vec3(1e-6));
     uint cell = word & 0xffffffu;
-    uint diagonalMask = (word >> 26u) & 7u;
+    uint diagonalMask = (word >> 24u) & 7u;
 
     ivec2 texel = narrow(cell);
     bool cells = locate.stage.x > 0.5;
@@ -303,19 +433,29 @@ void main()
     lit *= locate.exposure.x;
     color = vec4(color.rgb * lit * color.a, color.a); // premultiplied from here on
 
-    // Phase D: the fields of this draw over the cells, from the bottom up.
+    // Phase D: the fields of this draw over the cells, from the bottom up; their textures are
+    // in the topology's triangle order (Slice D: the record's topology triangle, read here only).
+    // S3: with the values up, the record's three vertex ids for the layers read from them.
+    uint topology = fieldCount > 0 ? texelFetch(leafTables, wide(found), 0).r : 0u;
+    uvec3 vertexIds = uvec3(0u);
+    if (fieldCount > 0 && locate.stage.w > 0.5) {
+        uint firstVertexId = offsetOf(leafTexel(leaf, 10).zw);
+        vertexIds = uvec3(texelFetch(leafTables, wide(firstVertexId + (record.x & 0xffffu)), 0).r,
+                          texelFetch(leafTables, wide(firstVertexId + (record.x >> 16u)), 0).r,
+                          texelFetch(leafTables, wide(firstVertexId + (record.y & 0xffffu)), 0).r);
+    }
     if (fieldCount > 0)
-        color = over(fieldColor(0, found, bary, grad, lit), color);
+        color = over(fieldColor(0, topology, cell, vertexIds, bary, grad, lit), color);
     if (fieldCount > 1)
-        color = over(fieldColor(1, found, bary, grad, lit), color);
+        color = over(fieldColor(1, topology, cell, vertexIds, bary, grad, lit), color);
 
     // C6b: the nearest edge's own stroke when the colors carry one per edge.
     vec4 edgeColor = locate.edgeColor;
     float edgeHalf = locate.edge.x;
     if (edges && locate.edge.w > 0.5) {
-        uint id = distance.x <= distance.y && distance.x <= distance.z
-                      ? edgeIds.x
-                      : (distance.y <= distance.z ? edgeIds.y : edgeIds.z);
+        uint id = edgeIdAt(firstEdge, distance.x <= distance.y && distance.x <= distance.z
+                                          ? edgeLocals.x
+                                          : (distance.y <= distance.z ? edgeLocals.y : edgeLocals.z));
         if (id != kNone) {
             edgeColor = texelFetch(edgeColors, narrow(id), 0);
             edgeHalf = 0.5 * texelFetch(edgeWidths, narrow(id), 0).r * locate.viewport.z;
@@ -334,11 +474,11 @@ void main()
         // The nearest selected edge of the triangle's (a diagonal is none), in 2D's cyan stroke
         // (MeshPass::kSelectedEdge), not faded.
         float selectedDistance = 1e9;
-        if (edgeSelected(edgeIds.x))
+        if (edgeSelected(edgeIdAt(firstEdge, edgeLocals.x)))
             selectedDistance = min(selectedDistance, distance.x);
-        if (edgeSelected(edgeIds.y))
+        if (edgeSelected(edgeIdAt(firstEdge, edgeLocals.y)))
             selectedDistance = min(selectedDistance, distance.y);
-        if (edgeSelected(edgeIds.z))
+        if (edgeSelected(edgeIdAt(firstEdge, edgeLocals.z)))
             selectedDistance = min(selectedDistance, distance.z);
         float stroke = 1.0 - smoothstep(locate.exposure.z - 0.5, locate.exposure.z + 0.5,
                                         selectedDistance);

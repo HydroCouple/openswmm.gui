@@ -31,8 +31,15 @@ constexpr quint32 kVertexBytes = sizeof(MeshVertex);
 /// mesh_cells.vert's Mesh block; owner 2026-12-10 (M5): two more matrices and three vectors for
 /// the ground decal.
 constexpr quint32 kUniformBytes = 2 * 64 + 9 * 16 + 2 * 64 + 3 * 16;
-/// Phase D: mesh_field.frag's Field block: mode, limits, below, then the levels and the colors.
-constexpr quint32 kFieldBytes = (3 + 2 * MeshPass::kMaxFieldLevels) * 16;
+/// Phase D: mesh_field.frag's Field block: mode, limits, below, then the levels and the colors;
+/// S3: then the ramp's range and above color, and the ramp as 256 uvec4 of four packed colors.
+constexpr quint32 kFieldBytes =
+    (5 + 2 * MeshPass::kMaxFieldLevels) * 16 + MeshFieldRamp::kTexels * 4;
+static_assert(MeshFieldRamp::kTexels == 1024, "mesh_locate.frag's ramp[256] holds 1,024 colors");
+/// S3: the Field block's float offsets of the ramp's range, above color and packed colors.
+constexpr std::size_t kFieldRangeAt = (3 + 2 * MeshPass::kMaxFieldLevels) * 4;
+constexpr std::size_t kFieldAboveAt = kFieldRangeAt + 4;
+constexpr std::size_t kFieldRampAt = kFieldAboveAt + 4;
 static_assert(offsetof(MeshVertex, triangle) == 28, "mesh_cells.vert reads the triangle at 28");
 /// Phase D: the field limits stay finite (a shader built for fast math may take no infinity).
 constexpr double kFieldLimit = 1.0e30;
@@ -239,6 +246,16 @@ void MeshPass::setLocatorBands(std::shared_ptr<const MeshLocatorBands> bands)
     m_bands = std::move(bands);
 }
 
+void MeshPass::setValues(std::shared_ptr<const MeshValuesSnapshot> values)
+{
+    m_values = std::move(values);
+}
+
+void MeshPass::setUploadBudget(qint64 bytes)
+{
+    m_uploadBudget = std::max<qint64>(bytes, 1);
+}
+
 void MeshPass::setEdgeStyle(double widthPixels, const QColor &color)
 {
     m_edgeWidth = std::max(0.0, widthPixels);
@@ -254,6 +271,15 @@ void MeshPass::release()
     m_fieldColorPlaceholder.reset();
     m_fieldValuePlaceholder.reset();
     m_locatorLeaves.reset();
+    m_locatorTables.reset();
+    m_cellValues.reset(); // S3
+    m_vertexDepth.reset();
+    m_cellValuesBack.reset();
+    m_vertexDepthBack.reset();
+    m_valuesRevision = 0;
+    m_valuesUploading = 0;
+    m_valuesCursor = 0;
+    m_valuesBytes = 0;
     m_locatorCandidates.reset();
     m_locatorBins.reset();
     m_locatorTriangles.reset();
@@ -376,8 +402,8 @@ bool MeshPass::prepare(QRhi *rhi, QRhiResourceUpdateBatch *updates, const FrameC
         return true;
     }
     if (!ensureTextures(rhi, updates) || !ensureUniforms(rhi) || !ensureFields(rhi, updates) ||
-        (m_locate && (!ensureLocator(rhi, updates) || !ensureLocatorBindings(rhi) ||
-                      !ensureLocatorPipeline(rhi, frame))) ||
+        (m_locate && (!ensureValues(rhi, updates) || !ensureLocator(rhi, updates) ||
+                      !ensureLocatorBindings(rhi) || !ensureLocatorPipeline(rhi, frame))) ||
         !ensurePipeline(rhi, frame) || !ensureFieldPipeline(rhi, frame) ||
         !ensureDecalPipelines(rhi, frame) || !ensureGroundPipeline(rhi, frame))
         return false;
@@ -405,6 +431,8 @@ bool MeshPass::texturesFit(QRhi *rhi) const
     qint64 narrow = std::max<qint64>(m_mesh->cellCount, qint64(m_mesh->edgeSlopes.size()));
     if (m_drawFields)
         narrow = std::max(narrow, triangles);
+    if (m_values)
+        narrow = std::max(narrow, qint64(m_values->vertexCount)); // S3: the vertex depths
     // The decal's corners and a field's corner colors, three per triangle.
     const bool wide = (m_mesh->onGround && triangles > 0) || m_drawFields;
     return rows(narrow, kCellTextureWidth) <= limit &&
@@ -420,9 +448,9 @@ qint64 MeshPass::ownedBytes() const
     bytes += row * m_edgeTextureRows * 9; // the edges' colors, widths (R32F) and flags
     bytes += qint64(kCornerTextureWidth) * m_cornerRows * 16; // M5: the corners (RGBA32F)
     for (const FieldGpu &field : m_fieldGpu)
-        bytes += row * std::max(field.valueRows, 1) * 16 +
+        bytes += (field.valueRows > 0 ? row * field.valueRows * 16 : 16) +
                  qint64(kCornerTextureWidth) * field.colorRows * 4;
-    return bytes + m_locatorBytes; // S2: the locator's tables
+    return bytes + m_locatorBytes + m_valuesBytes; // S2: the locator's tables; S3: the values
 }
 
 bool MeshPass::wantsDecal() const
@@ -732,9 +760,17 @@ bool MeshPass::ensureFields(QRhi *rhi, QRhiResourceUpdateBatch *updates)
     for (std::size_t l = 0; l < fields.layers.size(); ++l) {
         const MeshFieldLayer &layer = fields.layers[l];
         FieldGpu &gpu = m_fieldGpu[l];
+        // S3: a layer read from the values (VertexDepth, CellDepth) has no per-triangle
+        // textures: 1 x 1 stand-ins keep its bindings; the locator binds the values textures.
+        const bool corners = layer.source == MeshFieldLayer::Source::Corners;
         const bool colored = layer.kind == MeshFieldLayer::Kind::Colors;
-        const int wantColorRows = colored ? colorRows : 0;
+        const int wantValueRows = corners ? valueRows : 0;
+        const int wantColorRows = colored && corners ? colorRows : 0;
         bool made = false;
+        if (gpu.source != layer.source) {
+            gpu.source = layer.source;
+            ++m_fieldObjectsMade; // the locator's slots for the layer change
+        }
         if (!gpu.block) {
             gpu.block.reset(
                 rhi->newBuffer(QRhiBuffer::Dynamic, QRhiBuffer::UniformBuffer, kFieldBytes));
@@ -742,12 +778,13 @@ bool MeshPass::ensureFields(QRhi *rhi, QRhiResourceUpdateBatch *updates)
                 return false;
             made = true;
         }
-        if (!gpu.values || gpu.valueRows != valueRows) {
-            gpu.values.reset(rhi->newTexture(QRhiTexture::RGBA32F,
-                                             QSize(kCellTextureWidth, std::max(valueRows, 1))));
+        if (!gpu.values || gpu.valueRows != wantValueRows) {
+            gpu.values.reset(rhi->newTexture(
+                QRhiTexture::RGBA32F,
+                wantValueRows > 0 ? QSize(kCellTextureWidth, wantValueRows) : QSize(1, 1)));
             if (!gpu.values->create())
                 return false;
-            gpu.valueRows = valueRows;
+            gpu.valueRows = wantValueRows;
             made = true;
         }
         if (!gpu.colors || gpu.colorRows != wantColorRows) {
@@ -763,8 +800,10 @@ bool MeshPass::ensureFields(QRhi *rhi, QRhiResourceUpdateBatch *updates)
             ++m_fieldObjectsMade;
         if (changed || made) {
             // The corners' values, w 1 where all three are set (a NaN corner draws nothing).
-            std::vector<float> values(width * std::size_t(std::max(valueRows, 1)) * 4, 0.0f);
-            for (std::size_t t = 0; t < std::min(triangles, layer.values.size()); ++t) {
+            // S3: a layer read from the values uploads none (its stand-ins stay as made).
+            std::vector<float> values(
+                corners ? width * std::size_t(std::max(valueRows, 1)) * 4 : std::size_t(4), 0.0f);
+            for (std::size_t t = 0; corners && t < std::min(triangles, layer.values.size()); ++t) {
                 const std::array<float, 3> &v = layer.values[t];
                 if (!std::isfinite(v[0]) || !std::isfinite(v[1]) || !std::isfinite(v[2]))
                     continue;
@@ -772,37 +811,42 @@ bool MeshPass::ensureFields(QRhi *rhi, QRhiResourceUpdateBatch *updates)
                 std::copy(v.begin(), v.end(), texel);
                 texel[3] = 1.0f;
             }
-            updates->uploadTexture(
-                gpu.values.get(),
-                QRhiTextureUploadEntry(0, 0,
-                                       QRhiTextureSubresourceUploadDescription(
-                                           values.data(), quint32(values.size() * sizeof(float)))));
+            if (corners)
+                updates->uploadTexture(
+                    gpu.values.get(),
+                    QRhiTextureUploadEntry(
+                        0, 0,
+                        QRhiTextureSubresourceUploadDescription(
+                            values.data(), quint32(values.size() * sizeof(float)))));
             // Colors: the corners' premultiplied colors as RGBA8, three texels per triangle.
             std::vector<quint32> colors(wantColorRows > 0 ? std::size_t(kCornerTextureWidth) *
                                                                 std::size_t(wantColorRows)
                                                           : std::size_t(1),
                                         0u);
-            if (colored)
+            if (colored && corners)
                 for (std::size_t t = 0; t < std::min(triangles, layer.colors.size()); ++t)
                     for (std::size_t k = 0; k < 3; ++k) {
                         const QRgb c = layer.colors[t][k];
                         colors[3 * t + k] = quint32(qRed(c)) | quint32(qGreen(c)) << 8 |
                                             quint32(qBlue(c)) << 16 | quint32(qAlpha(c)) << 24;
                     }
-            updates->uploadTexture(
-                gpu.colors.get(),
-                QRhiTextureUploadEntry(
-                    0, 0,
-                    QRhiTextureSubresourceUploadDescription(
-                        colors.data(), quint32(colors.size() * sizeof(quint32)))));
-            // The Field block: mode, limits, below, levels (and half widths), colors.
+            if (corners)
+                updates->uploadTexture(
+                    gpu.colors.get(),
+                    QRhiTextureUploadEntry(
+                        0, 0,
+                        QRhiTextureSubresourceUploadDescription(
+                            colors.data(), quint32(colors.size() * sizeof(quint32)))));
+            // The Field block: mode, limits, below, levels (and half widths), colors; S3: the
+            // ramp's range and above color, its colors packed four to a uvec4.
             std::vector<float> block(kFieldBytes / sizeof(float), 0.0f);
             const bool bands = layer.kind == MeshFieldLayer::Kind::Bands;
             const std::size_t count = std::min(
                 layer.levels.size(), std::size_t(bands ? kMaxFieldLevels - 1 : kMaxFieldLevels));
             block[0] = float(int(layer.kind));
             block[1] = float(count);
-            block[2] = layer.values.empty() ? 0.0f : 1.0f;
+            block[2] = layer.values.empty() && corners ? 0.0f : 1.0f;
+            block[3] = float(int(layer.source));
             block[4] = fieldLimit(layer.cutoff);
             block[5] = fieldLimit(layer.lowerLimit);
             block[6] = fieldLimit(layer.upperLimit);
@@ -817,10 +861,27 @@ bool MeshPass::ensureFields(QRhi *rhi, QRhiResourceUpdateBatch *updates)
                 for (std::size_t i = 0; i <= count && i < std::size_t(kMaxFieldLevels); ++i)
                     putPremultiplied(levelColors + 4 * i,
                                      layer.levelColors[std::min(i, layer.levelColors.size() - 1)]);
+            if (!layer.ramp.colors.empty()) {
+                const MeshFieldRamp &ramp = layer.ramp;
+                block[kFieldRangeAt] = fieldLimit(ramp.low);
+                block[kFieldRangeAt + 1] = fieldLimit(ramp.high);
+                block[kFieldRangeAt + 2] = fieldLimit(ramp.logFloor);
+                block[kFieldRangeAt + 3] = 0.0f; // unused
+                putPremultiplied(block.data() + kFieldAboveAt, ramp.above);
+                std::vector<quint32> words(std::size_t(MeshFieldRamp::kTexels), 0u);
+                for (std::size_t i = 0; i < words.size() && i < ramp.colors.size(); ++i) {
+                    const QRgb c = ramp.colors[i];
+                    words[i] = quint32(qRed(c)) | quint32(qGreen(c)) << 8 |
+                               quint32(qBlue(c)) << 16 | quint32(qAlpha(c)) << 24;
+                }
+                std::memcpy(block.data() + kFieldRampAt, words.data(),
+                            words.size() * sizeof(quint32));
+            }
             updates->updateDynamicBuffer(gpu.block.get(), 0, kFieldBytes, block.data());
             m_stats.uploadedFields = true;
-            m_stats.uploadedBytes +=
-                qint64(values.size() * sizeof(float) + colors.size() * sizeof(quint32));
+            if (corners)
+                m_stats.uploadedBytes +=
+                    qint64(values.size() * sizeof(float) + colors.size() * sizeof(quint32));
         }
         if (!gpu.bindings || made || rebind) {
             gpu.bindings.reset(rhi->newShaderResourceBindings());
@@ -976,6 +1037,134 @@ int MeshPass::locatorDraws() const
     return std::max(1, (layers + kLocatorFieldsPerDraw - 1) / kLocatorFieldsPerDraw);
 }
 
+bool MeshPass::ensureValues(QRhi *rhi, QRhiResourceUpdateBatch *updates)
+{
+    const std::size_t width = std::size_t(kCellTextureWidth);
+    const bool fit = m_values && m_values->values && m_values->cellCount == m_mesh->cellCount &&
+                     m_values->values->cellDepth.size() == std::size_t(m_values->cellCount) &&
+                     m_values->values->shown.size() == std::size_t(m_values->cellCount) &&
+                     m_values->values->vertexDepth.size() == std::size_t(m_values->vertexCount);
+    const quint64 want = fit ? m_values->revision : 0;
+    if (want == 0) {
+        // Nothing to show: the layers read from the values draw none (locate.stage.w).
+        if (m_cellValues || m_vertexDepth || m_valuesUploading) {
+            m_cellValues.reset();
+            m_vertexDepth.reset();
+            m_cellValuesBack.reset();
+            m_vertexDepthBack.reset();
+            m_valuesBytes = 0;
+            m_valuesUploading = 0;
+            ++m_fieldObjectsMade; // the locator's bindings held the textures
+        }
+        m_valuesRevision = 0;
+        return true;
+    }
+    if (want == m_valuesRevision) {
+        m_valuesUploading = 0; // a step that went back to what is shown drops its slices
+        return true;
+    }
+    const FastSurfaceValues &values = *m_values->values;
+    const int cellRows = std::max(1, int((std::size_t(m_values->cellCount) + width - 1) / width));
+    const int vertexRows =
+        std::max(1, int((std::size_t(m_values->vertexCount) + width - 1) / width));
+    const auto sized = [&](const std::unique_ptr<QRhiTexture> &texture, int rows) {
+        return texture && texture->pixelSize() == QSize(kCellTextureWidth, rows);
+    };
+    if (want != m_valuesUploading) {
+        // A new step: into the back pair, from its first row (a newer step restarts: it wins).
+        if (!sized(m_cellValuesBack, cellRows)) {
+            m_cellValuesBack.reset(
+                rhi->newTexture(QRhiTexture::R32F, QSize(kCellTextureWidth, cellRows)));
+            if (!m_cellValuesBack->create())
+                return false;
+        }
+        if (!sized(m_vertexDepthBack, vertexRows)) {
+            m_vertexDepthBack.reset(
+                rhi->newTexture(QRhiTexture::R32F, QSize(kCellTextureWidth, vertexRows)));
+            if (!m_vertexDepthBack->create())
+                return false;
+        }
+        m_valuesUploading = want;
+        m_valuesCursor = 0;
+    }
+    // Whole rows within the budget, one at least: the cells' rows, then the vertices'.
+    const qint64 rowBytes = qint64(width) * 4;
+    const int total = cellRows + vertexRows;
+    const int rows = int(std::clamp<qint64>(std::max<qint64>(m_uploadBudget, rowBytes) / rowBytes,
+                                            1, total - m_valuesCursor));
+    const auto upload = [&](QRhiTexture *texture, int first, int count,
+                            const std::vector<float> &texels) {
+        QRhiTextureSubresourceUploadDescription run(texels.data(),
+                                                    quint32(texels.size() * sizeof(float)));
+        run.setDestinationTopLeft(QPoint(0, first));
+        run.setSourceSize(QSize(kCellTextureWidth, count));
+        updates->uploadTexture(texture, QRhiTextureUploadEntry(0, 0, run));
+        m_stats.uploadedBytes += qint64(texels.size() * sizeof(float));
+    };
+    constexpr quint32 kHidden = 0x80000000u;
+    constexpr quint32 kNoDepth = 0x7f800000u; // +infinity: no depth
+    int cursor = m_valuesCursor;
+    const int end = cursor + rows;
+    if (cursor < cellRows) {
+        const int first = cursor;
+        const int count = std::min(end, cellRows) - first;
+        std::vector<float> texels(std::size_t(count) * width);
+        const std::size_t cells = values.cellDepth.size();
+        for (std::size_t i = 0; i < texels.size(); ++i) {
+            const std::size_t c = std::size_t(first) * width + i;
+            quint32 word = kHidden | kNoDepth; // past the cells: hidden, no depth
+            if (c < cells) {
+                const float d = values.cellDepth[c];
+                word = values.shown[c] ? 0u : kHidden;
+                if (std::isfinite(d)) {
+                    const float clamped = std::max(d, 0.0f); // dry under every cutoff anyway
+                    quint32 bits = 0;
+                    std::memcpy(&bits, &clamped, sizeof(bits));
+                    word |= bits;
+                } else {
+                    word |= kNoDepth;
+                }
+            }
+            std::memcpy(&texels[i], &word, sizeof(float));
+        }
+        upload(m_cellValuesBack.get(), first, count, texels);
+        cursor += count;
+    }
+    if (cursor < end) {
+        const int first = cursor - cellRows;
+        const int count = end - cursor;
+        std::vector<float> texels(std::size_t(count) * width,
+                                  std::numeric_limits<float>::quiet_NaN());
+        const std::size_t begin = std::size_t(first) * width;
+        const std::size_t available =
+            begin < values.vertexDepth.size() ? values.vertexDepth.size() - begin : 0;
+        std::copy_n(values.vertexDepth.cbegin() + std::ptrdiff_t(begin),
+                    std::min(texels.size(), available), texels.begin());
+        upload(m_vertexDepthBack.get(), first, count, texels);
+        cursor += count;
+    }
+    m_valuesCursor = cursor;
+    m_stats.uploadedValues = true;
+    if (cursor < total) {
+        m_stats.uploadsPending = true;
+        return true;
+    }
+    // Whole: the back pair is shown from this frame; the pair shown takes the next step.
+    std::swap(m_cellValues, m_cellValuesBack);
+    std::swap(m_vertexDepth, m_vertexDepthBack);
+    m_valuesRevision = want;
+    m_valuesUploading = 0;
+    m_valuesCursor = 0;
+    m_valuesBytes = 0;
+    for (const std::unique_ptr<QRhiTexture> *texture :
+         {&m_cellValues, &m_vertexDepth, &m_cellValuesBack, &m_vertexDepthBack})
+        if (*texture)
+            m_valuesBytes +=
+                qint64((*texture)->pixelSize().width()) * (*texture)->pixelSize().height() * 4;
+    ++m_fieldObjectsMade; // the locator's bindings take the front pair
+    return true;
+}
+
 bool MeshPass::ensureLocator(QRhi *rhi, QRhiResourceUpdateBatch *updates)
 {
     // The stand-ins for a draw's empty field slots: a 1 x 1 texture each and an empty block.
@@ -1045,10 +1234,12 @@ bool MeshPass::ensureLocator(QRhi *rhi, QRhiResourceUpdateBatch *updates)
         bytes += uploaded;
         return true;
     };
-    // Two vertices per RGBA32F texel (QRhi has no RG32F); the builder pads to an even count.
-    // Two RGBA32UI texels per triangle: its vertices and cell, then its edges.
+    // Slice D: two leaf vertex entries per RGBA32F texel (QRhi has no RG32F) and two 16-bit
+    // leaf-local candidates per R32UI texel (no R16UI): the builder pads both to an even count.
+    // One RGBA32UI texel per record; R32UI leafTables (the records' topology triangles, the
+    // leaves' edge tables).
     if (!add(uploadTable(rhi, updates, m_locatorVertices, QRhiTexture::RGBA32F,
-                         locator.vertexXY.data(), locator.vertexXY.size() / 4, 16,
+                         locator.leafVertexXY.data(), locator.leafVertexXY.size() / 4, 16,
                          kLocatorTableWidth)) ||
         !add(uploadTable(rhi, updates, m_locatorTriangles, QRhiTexture::RGBA32UI,
                          locator.triangleWords.data(), locator.triangleWords.size() / 4, 16,
@@ -1056,7 +1247,10 @@ bool MeshPass::ensureLocator(QRhi *rhi, QRhiResourceUpdateBatch *updates)
         !add(uploadTable(rhi, updates, m_locatorBins, QRhiTexture::RG32UI, locator.bins.data(),
                          locator.bins.size() / 2, 8, kLocatorTableWidth)) ||
         !add(uploadTable(rhi, updates, m_locatorCandidates, QRhiTexture::R32UI,
-                         locator.candidates.data(), locator.candidates.size(), 4,
+                         locator.candidates.data(), locator.candidates.size() / 2, 4,
+                         kLocatorTableWidth)) ||
+        !add(uploadTable(rhi, updates, m_locatorTables, QRhiTexture::R32UI,
+                         locator.leafTables.data(), locator.leafTables.size(), 4,
                          kLocatorTableWidth)))
         return false;
     // The leaves: anchor and first bin; the frame's columns; the inverse's rows; the box; the
@@ -1082,6 +1276,15 @@ bool MeshPass::ensureLocator(QRhi *rhi, QRhiResourceUpdateBatch *updates)
         t[29] = float(leaf.centerY);
         t[30] = float(leaf.halfX);
         t[31] = float(leaf.halfY);
+        // Slice D: the leaf's table offsets, 16 bits a float (exact), texels 9 and 10.
+        t[36] = float(leaf.firstTriangle & 0xffffu);
+        t[37] = float(leaf.firstTriangle >> 16);
+        t[38] = float(leaf.firstVertex & 0xffffu);
+        t[39] = float(leaf.firstVertex >> 16);
+        t[40] = float(leaf.firstEdge & 0xffffu);
+        t[41] = float(leaf.firstEdge >> 16);
+        t[42] = float(leaf.firstVertexId & 0xffffu); // S3: the vertex depths' ids
+        t[43] = float(leaf.firstVertexId >> 16);
     }
     writeBands();
     if (!add(uploadTable(rhi, updates, m_locatorLeaves, QRhiTexture::RGBA32F, m_leafTexels.data(),
@@ -1114,17 +1317,49 @@ bool MeshPass::ensureLocatorBindings(QRhi *rhi)
         m_locatorFieldObjects == m_fieldObjectsMade && m_locatorBoundLayers == layers &&
         m_locatorBoundDepth == m_boundDepth)
         return true;
-    m_locatorBindings.clear();
+    // S3: the same layout every time (the binding points and types never change): existing
+    // bindings take their new resources in place (a step swaps the values textures), the
+    // pipeline stays; only a new count makes them, and the pipeline, anew.
+    const bool make = int(m_locatorBindings.size()) != draws;
+    if (make)
+        m_locatorBindings.clear();
     const auto both =
         QRhiShaderResourceBinding::VertexStage | QRhiShaderResourceBinding::FragmentStage;
     const auto fragment = QRhiShaderResourceBinding::FragmentStage;
     const auto field = [&](int index) {
         return index < layers ? &m_fieldGpu[std::size_t(index)] : nullptr;
     };
+    // S3: slot 12 (the values) and 13 (the colors) of a layer: its own textures for a Corners
+    // layer; the vertex depths and the cells' words for VertexDepth; the cells' words and the
+    // 1 x 1 stand-in for CellDepth; the stand-ins while no step is whole (locate.stage.w 0).
+    const auto valuesOf = [&](const FieldGpu *g) -> QRhiTexture * {
+        if (!g)
+            return m_fieldValuePlaceholder.get();
+        switch (g->source) {
+        case MeshFieldLayer::Source::VertexDepth:
+            return m_vertexDepth ? m_vertexDepth.get() : m_fieldValuePlaceholder.get();
+        case MeshFieldLayer::Source::CellDepth:
+            return m_cellValues ? m_cellValues.get() : m_fieldValuePlaceholder.get();
+        case MeshFieldLayer::Source::Corners:
+            break;
+        }
+        return g->values.get();
+    };
+    const auto colorsOf = [&](const FieldGpu *g) -> QRhiTexture * {
+        if (!g)
+            return m_fieldColorPlaceholder.get();
+        if (g->source == MeshFieldLayer::Source::VertexDepth)
+            return m_cellValues ? m_cellValues.get() : m_fieldColorPlaceholder.get();
+        return g->colors.get();
+    };
     for (int d = 0; d < draws; ++d) {
         const FieldGpu *a = field(d * kLocatorFieldsPerDraw);
         const FieldGpu *b = field(d * kLocatorFieldsPerDraw + 1);
-        std::unique_ptr<QRhiShaderResourceBindings> bindings(rhi->newShaderResourceBindings());
+        std::unique_ptr<QRhiShaderResourceBindings> made;
+        if (make)
+            made.reset(rhi->newShaderResourceBindings());
+        QRhiShaderResourceBindings *bindings =
+            make ? made.get() : m_locatorBindings[std::size_t(d)].get();
         bindings->setBindings(
             {QRhiShaderResourceBinding::uniformBufferWithDynamicOffset(
                  0, both, m_locatorUniforms.get(), kLocateBytes),
@@ -1151,31 +1386,30 @@ bool MeshPass::ensureLocatorBindings(QRhi *rhi)
                                                        m_sampler.get()),
              QRhiShaderResourceBinding::sampledTexture(11, fragment, m_edgeFlagTexture.get(),
                                                        m_sampler.get()),
-             QRhiShaderResourceBinding::sampledTexture(
-                 12, fragment, a ? a->values.get() : m_fieldValuePlaceholder.get(),
-                 m_sampler.get()),
-             QRhiShaderResourceBinding::sampledTexture(
-                 13, fragment, a ? a->colors.get() : m_fieldColorPlaceholder.get(),
-                 m_sampler.get()),
-             QRhiShaderResourceBinding::sampledTexture(
-                 14, fragment, b ? b->values.get() : m_fieldValuePlaceholder.get(),
-                 m_sampler.get()),
-             QRhiShaderResourceBinding::sampledTexture(
-                 15, fragment, b ? b->colors.get() : m_fieldColorPlaceholder.get(),
-                 m_sampler.get()),
+             QRhiShaderResourceBinding::sampledTexture(12, fragment, valuesOf(a), m_sampler.get()),
+             QRhiShaderResourceBinding::sampledTexture(13, fragment, colorsOf(a), m_sampler.get()),
+             QRhiShaderResourceBinding::sampledTexture(14, fragment, valuesOf(b), m_sampler.get()),
+             QRhiShaderResourceBinding::sampledTexture(15, fragment, colorsOf(b), m_sampler.get()),
              QRhiShaderResourceBinding::uniformBuffer(
                  16, fragment, a ? a->block.get() : m_fieldBlockPlaceholder.get()),
              QRhiShaderResourceBinding::uniformBuffer(
-                 17, fragment, b ? b->block.get() : m_fieldBlockPlaceholder.get())});
-        if (!bindings->create())
-            return false;
-        m_locatorBindings.push_back(std::move(bindings));
+                 17, fragment, b ? b->block.get() : m_fieldBlockPlaceholder.get()),
+             QRhiShaderResourceBinding::sampledTexture(18, fragment, m_locatorTables.get(),
+                                                       m_sampler.get())});
+        if (make) {
+            if (!bindings->create())
+                return false;
+            m_locatorBindings.push_back(std::move(made));
+        } else {
+            bindings->updateResources();
+        }
     }
     m_locatorBindingsMade = m_bindingsMade;
     m_locatorFieldObjects = m_fieldObjectsMade;
     m_locatorBoundLayers = layers;
     m_locatorBoundDepth = m_boundDepth;
-    m_locatorPipeline.reset(); // built against the bindings' layout
+    if (make)
+        m_locatorPipeline.reset(); // built against the bindings' layout
     return true;
 }
 
@@ -1286,6 +1520,7 @@ void MeshPass::writeLocatorUniforms(QRhi *rhi, QRhiResourceUpdateBatch *updates,
         block[109] =
             float(std::clamp(layers - d * kLocatorFieldsPerDraw, 0, kLocatorFieldsPerDraw));
         block[110] = d == draws - 1 ? 1.0f : 0.0f;
+        block[111] = m_cellValues && m_vertexDepth ? 1.0f : 0.0f; // S3: a step's values are up
         updates->updateDynamicBuffer(m_locatorUniforms.get(), quint32(d) * m_locatorUniformStride,
                                      kLocateBytes, block);
     }

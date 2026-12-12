@@ -118,9 +118,13 @@ using MeshLabelVisibility = std::function<bool(const QPointF &scene)>;
  *        triangles whose corners are \p corners (scene coordinates, parallel to lines.values):
  *        marched per triangle (marchingTriangles; a triangle with a NaN corner draws none) and
  *        chained per level (chainIsoSegments, 2D's quantum). Levels without lines are left out.
+ * \param values S3 (2026-12-12): the corner values to march in place of lines.values (a
+ *        VertexDepth layer carries none; the layer's fastSceneCorners() are them); null, the
+ *        layer's own.
  */
 [[nodiscard]] std::vector<MeshLevelChains>
-chainIsolines(const MeshFieldLayer &lines, const std::vector<std::array<QPointF, 3>> &corners);
+chainIsolines(const MeshFieldLayer &lines, const std::vector<std::array<QPointF, 3>> &corners,
+              const std::vector<std::array<float, 3>> *values = nullptr);
 
 /*!
  * \brief \p layer's labels at its current time as 2D draws them: the depth isoline row's along

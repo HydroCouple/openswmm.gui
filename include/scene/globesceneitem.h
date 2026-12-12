@@ -148,6 +148,13 @@ public:
     {
         return m_meshFields;
     }
+    /*! \brief S3 (2026-12-12): the results' values of the step the locator's field layers read
+     *         (MeshPass::setValues); null for none. */
+    void setMeshValues(std::shared_ptr<const MeshValuesSnapshot> values);
+    [[nodiscard]] std::shared_ptr<const MeshValuesSnapshot> meshValues() const
+    {
+        return m_meshValues;
+    }
     /*! \brief P5.7d: the water surface over the mesh, or null for none (the water pass's). */
     void setWater(std::shared_ptr<const WaterSnapshot> water);
     /*! \brief P5.7d: the water's levels at the current step; null draws no water. */
@@ -257,6 +264,7 @@ private:
     std::shared_ptr<const MeshColorsSnapshot> m_meshColors;
     std::shared_ptr<const MeshSelectionSnapshot> m_meshSelection;
     std::shared_ptr<const MeshFieldsSnapshot> m_meshFields; ///< Phase D.
+    std::shared_ptr<const MeshValuesSnapshot> m_meshValues; ///< S3.
     std::shared_ptr<const MeshLocatorSnapshot> m_meshLocator;   ///< S2.
     std::shared_ptr<const MeshLocatorBands> m_meshLocatorBands; ///< S2.
     std::shared_ptr<const WaterSnapshot> m_water;

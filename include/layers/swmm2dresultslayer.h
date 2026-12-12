@@ -25,6 +25,7 @@
 #define OPENSWMMVIS_LAYERS_SWMM2DRESULTSLAYER_H
 
 #include "io/mesh2dscalarframe.h"
+#include "layers/fastsurfacevalues.h"
 #include "render/resultscalargeometry.h"
 #include "io/mesh2dlivevariables.h"
 #include "io/mesh2dh5reader.h" // openswmmvis::io::CoordinateReference
@@ -1829,6 +1830,18 @@ public:
                    ? &fast_scene_corners_
                    : nullptr;
     }
+    /*! \brief Scalability S3 (2026-12-12): what the fast surface's worker computes for a frame,
+     *         published with it so the 3D view uploads values, not corners (fastsurfacevalues.h). */
+    using FastSurfaceValues = ::FastSurfaceValues;
+    /*! \brief S3: the displayed frame's values; null unless it is a fast surface of the current
+     *         geometry (as fastSceneCorners()). Shared with the frame cache: never changed. */
+    [[nodiscard]] std::shared_ptr<const FastSurfaceValues> fastSurfaceValues() const noexcept
+    {
+        return fastSceneCorners() ? fast_values_ : nullptr;
+    }
+    /*! \brief S3, for tests: the cell count above which new full-domain frames take the fast
+     *         surface (kFastSurfaceCells by default), so a small fixture reaches the regime. */
+    void setFastSurfaceCellsForTests(size_t cells);
     /*! Whether m_sceneTris' depth and dv0..2 lag the displayed frame. A fast publish leaves
      *  them out of the triangle records (writing every record cost about 6 ms per 6M-cell
      *  frame): its corner depths are in fastSceneCorners() and its cell depths in
@@ -2837,6 +2850,7 @@ private:
         double sceneCornerPeak = 0;                                // largest finite corner depth
         float depthPeak = std::numeric_limits<float>::quiet_NaN(); // max_element of depths
         double readMs = 0, fitMs = 0;                              // worker cost of this fit
+        std::shared_ptr<const FastSurfaceValues> values;           // S3: a fast fit's values
     };
     /**
      * @return True when new full-domain frames use the fast display surface: meshes above
@@ -2844,6 +2858,7 @@ private:
      */
     [[nodiscard]] bool fastSurface_() const;
     static constexpr size_t kFastSurfaceCells = 250000;
+    size_t fast_surface_cells_ = kFastSurfaceCells; // S3: setFastSurfaceCellsForTests
     /**
      * @brief Fast display surface for zoomed-out views of large meshes: each wet cell's stage
      *   averaged onto its vertices (VertexDepthReconstruct::reconstructVertexSignedDepths, the
@@ -3037,6 +3052,7 @@ private:
     std::shared_ptr<const SurfaceJob> envelope_newest_; // newest frame; never frozen
     SurfaceKey published_key_, requested_key_;
     std::vector<std::array<float, 3>> fast_scene_corners_; // see fastSceneCorners()
+    std::shared_ptr<const FastSurfaceValues> fast_values_; // S3: see fastSurfaceValues()
     bool scene_tri_depths_deferred_ = false;               // see sceneTriangleDepthsDeferred()
     quint64 policy_revision_ = 0, request_seq_ = 0, published_seq_ = 0, surface_epoch_ = 0;
     int requested_time_idx_ = -1, surface_fit_count_ = 0, live_min_fit_interval_ms_ = 1000;

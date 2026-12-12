@@ -19,7 +19,8 @@
 #ifndef OPENSWMMVIS_SCENE_MESHSNAPSHOT_H
 #define OPENSWMMVIS_SCENE_MESHSNAPSHOT_H
 
-#include "scene/networksnapshot.h" // NetworkMarker
+#include "layers/fastsurfacevalues.h" // S3: the values on the GPU
+#include "scene/networksnapshot.h"    // NetworkMarker
 #include "scene/scenemath.h"
 
 #include <QColor>
@@ -37,6 +38,11 @@
 
 class SWMM2DMeshLayer;
 class SWMM2DResultsLayer;
+
+namespace OpenSWMM::Render
+{
+class ClassificationColorSampler;
+}
 
 namespace OpenSWMM::Render
 {
@@ -193,6 +199,11 @@ struct MeshColorsSnapshot {
     int time = -1;               ///< The results' current time index when built; -1 for a mesh.
     quint64 frameRevision = 0;   ///< SWMM2DResultsLayer::frameRevision when built.
     quint64 revision = 0;        ///< New for every build.
+    /// S3 (2026-12-12): a flat pass of the results (the cell depth fill, the flat contour bands,
+    /// a scalar row's cells) was painted in: the colors change with the step. False when every
+    /// per-step display is drawn from the values on the GPU (buildMeshColors's valuesOnGpu), so
+    /// a step leaves them as they are.
+    bool stepsWithTime = false;
     /*!
      * \brief P5.5: the mesh edges over the cells, from the topmost visible edge row (the
      *        results layer's, else the mesh layer's): its line width in logical pixels, 0 when
@@ -379,11 +390,15 @@ buildWaterLevels(const SWMM2DResultsLayer &layer);
  * \param imageryOnTheBed Owner 2026-12-11 (I3): the Ground is the mesh bed and the view paints
  *        imagery on it; the mesh layer's flat fill (a row whose color no scheme drives) is left
  *        to the imagery, its ramp and category colors kept.
+ * \param valuesOnGpu S3 (2026-12-12): the view draws the depth passes from the values on the GPU
+ *        (buildMeshFields(layer, true), the fast surface's FastSurfaceValues): the flat depth
+ *        passes are left out of the colors too, which then step with nothing (stepsWithTime);
+ *        taken only while the layer's frame is a fast surface (fastSurfaceValues()).
  */
 [[nodiscard]] std::shared_ptr<const MeshColorsSnapshot>
 buildMeshColors(const SWMM2DResultsLayer &layer, const SWMM2DMeshLayer *terrain = nullptr,
                 const MeshSnapshot *geometry = nullptr, bool fieldsApart = false,
-                bool imageryOnTheBed = false);
+                bool imageryOnTheBed = false, bool valuesOnGpu = false);
 
 /*!
  * \brief P5.5 (R2): the colors of a 2D mesh layer drawn without results: its visible cell rows in
@@ -513,6 +528,26 @@ struct MeshTopology {
 [[nodiscard]] MeshTopology meshTopology(const SWMM2DMeshLayer &layer, double metersPerUnit);
 
 /*!
+ * \struct MeshFieldRamp
+ * \brief S3 (2026-12-12): a continuous ramp as a table the GPU shades a VertexDepth or CellDepth
+ *        Colors layer with (mesh_locate.frag's Field block): kTexels premultiplied colors (the
+ *        row's opacity and the scheme's inversion in) at positions 0..1 of the sampler's range,
+ *        read with linear filtering between neighbors (buildFieldRamp, fieldRampColor); the range,
+ *        so a value's position is ClassificationColorSampler::position()'s (linear over [low,
+ *        high], or logarithmic from logFloor when it is positive; a position under 0 reads the
+ *        first color, the sampler's at its lowerBound(), under which the layer draws its below
+ *        color); above (0: none) over high. Empty for a Corners layer.
+ */
+struct MeshFieldRamp {
+    static constexpr int kTexels = 1024; ///< mesh_locate.frag's ramp[256] of four packed colors.
+    std::vector<QRgb> colors;
+    double low = 0.0;
+    double high = 1.0;
+    double logFloor = 0.0;
+    QRgb above = 0;
+};
+
+/*!
  * \struct MeshFieldLayer
  * \brief Phase D (owner 2026-12-09, "Paint into drape"): one display of a 2D results row over
  *        the display triangles (MeshTopology's order), shaded per pixel by shadeMeshField() as
@@ -530,6 +565,14 @@ struct MeshTopology {
 struct MeshFieldLayer {
     enum class Kind { Colors, Bands, Isolines };
     Kind kind = Kind::Colors;
+    /*! \brief S3 (2026-12-12): where the layer's values come from. Corners: its per-triangle
+     *  arrays (values, colors). VertexDepth / CellDepth: the results' values on the GPU
+     *  (MeshValuesSnapshot, the fast surface's): the depth at the triangle's three vertices (drawn
+     *  where the cell is shown and a corner is above cutoff), or the cell's depth at every corner
+     *  (drawn where it is above cutoff); no arrays; a Colors layer then shades through ramp.
+     *  meshFieldAsCorners() expands one to a Corners layer. */
+    enum class Source { Corners, VertexDepth, CellDepth };
+    Source source = Source::Corners;
     QString rowId; ///< The row's ISublayer::id.
     /// Colors: per triangle, its corners' premultiplied colors (QImage::Format_ARGB32_Premultiplied
     /// pixels); all 0 where the triangle draws nothing.
@@ -546,6 +589,7 @@ struct MeshFieldLayer {
     double cutoff = -std::numeric_limits<double>::infinity();
     double lowerLimit = -std::numeric_limits<double>::infinity();
     double upperLimit = std::numeric_limits<double>::infinity();
+    MeshFieldRamp ramp; ///< S3: VertexDepth / CellDepth Colors: the ramp the GPU shades with.
 };
 
 /*!
@@ -562,6 +606,34 @@ struct MeshFieldsSnapshot {
     quint64 geomRevision = 0;  ///< SWMM2DResultsLayer::geomRevision when built.
     quint64 revision = 0;      ///< New for every build.
 };
+
+/*!
+ * \struct MeshValuesSnapshot
+ * \brief S3 (2026-12-12): the results' values of one step for the GPU (MeshPass::setValues): the
+ *        fast surface's per-cell depths and shown flags and per-vertex signed depths
+ *        (FastSurfaceValues, shared with the layer, never copied). One per step; the pass uploads
+ *        it in slices over frames and shows it once whole, the latest step winning.
+ */
+struct MeshValuesSnapshot {
+    std::shared_ptr<const FastSurfaceValues> values;
+    int cellCount = 0;         ///< values->cellDepth.size() (the mesh's cells).
+    int vertexCount = 0;       ///< values->vertexDepth.size() (the topology's vertices).
+    int time = -1;             ///< The frame the values are of.
+    quint64 frameRevision = 0; ///< SWMM2DResultsLayer::frameRevision when built.
+    quint64 geomRevision = 0;  ///< SWMM2DResultsLayer::geomRevision when built.
+    quint64 revision = 0;      ///< New for every build.
+};
+
+/*!
+ * \brief S3: \p layer's values of the displayed frame for the GPU; null unless the frame is a fast
+ *        surface (fastSurfaceValues()) over the layer's cells. GUI thread.
+ */
+[[nodiscard]] std::shared_ptr<const MeshValuesSnapshot>
+buildMeshValues(const SWMM2DResultsLayer &layer);
+
+/*! \brief S3: whether two values snapshots hold the same values (the same FastSurfaceValues
+ *         object over the same counts; null equals null only). */
+[[nodiscard]] bool sameMeshValues(const MeshValuesSnapshot *a, const MeshValuesSnapshot *b);
 
 /*!
  * \brief Phase D: the color \p layer paints at \p at in display triangle \p triangle whose
@@ -591,15 +663,50 @@ struct MeshFieldsSnapshot {
  *          bandStyling over the vertex values (nothing outside the first and last level);
  *          contour lines, Isolines at contourLevels with every indexEvery-th line indexWidthPx
  *          wide. Null when no display is drawn per pixel.
+ * \param valuesOnGpu S3 (2026-12-12): while the layer's frame is a fast surface
+ *          (fastSurfaceValues()), every depth pass is a layer the GPU shades from the values
+ *          (MeshFieldLayer::Source): the smooth fill and the isolines VertexDepth, the flat cell
+ *          fill and the flat contour bands CellDepth (the first drawn per pixel then; the colors
+ *          of buildMeshColors(..., valuesOnGpu) hold none of them); no per-triangle array, a
+ *          continuous fill's ramp as a table. The scalar rows' displays stay Corners layers.
  */
 [[nodiscard]] std::shared_ptr<const MeshFieldsSnapshot>
-buildMeshFields(const SWMM2DResultsLayer &layer);
+buildMeshFields(const SWMM2DResultsLayer &layer, bool valuesOnGpu = false);
 
 /*!
  * \brief Owner 2026-12-10: whether two fields snapshots draw alike (every field but revision, a
  *        NaN equal to the same NaN; null equals null only); see sameMeshColors().
  */
 [[nodiscard]] bool sameMeshFields(const MeshFieldsSnapshot *a, const MeshFieldsSnapshot *b);
+
+/*!
+ * \brief S3 (2026-12-12): \p colors' continuous ramp as the table the GPU shades with: kTexels
+ *        colors at positions 0..1 (rampColor, inversion in), each at \p opacity, premultiplied;
+ *        the range (valueAt(0), valueAt(1)), the log floor under a log scale, where the ramp starts
+ *        (lowerBound()), the above color (faded; 0 when the scheme has none). Any thread.
+ */
+[[nodiscard]] MeshFieldRamp
+buildFieldRamp(const OpenSWMM::Render::ClassificationColorSampler &colors, double opacity);
+
+/*!
+ * \brief S3: the color \p ramp gives \p value, as mesh_locate.frag reads it: the above color over
+ *        high when there is one; else the table at the value's position clamped to [0, 1],
+ *        linearly filtered between its two neighbors (each channel rounded). Premultiplied; 0
+ *        for a non-finite value. Within two levels of the sampler's valueColor() over its range.
+ */
+[[nodiscard]] QRgb fieldRampColor(const MeshFieldRamp &ramp, double value);
+
+/*!
+ * \brief S3: \p layer expanded to a Corners layer over \p topology's display triangles from
+ *        \p values, as the GPU draws it (the CPU oracle; a Corners layer is returned as is):
+ *        VertexDepth: the three vertex depths where the cell is shown and the highest is above
+ *        cutoff (NaN corners elsewhere), a Colors layer's corner colors the ramp's at each depth
+ *        raised to lowerLimit; CellDepth: the cell's depth at every corner where it is finite and
+ *        above cutoff, one ramp color. The expanded layer carries no ramp. Any thread.
+ */
+[[nodiscard]] MeshFieldLayer meshFieldAsCorners(const MeshFieldLayer &layer,
+                                                const FastSurfaceValues &values,
+                                                const MeshTopology &topology);
 
 /*!
  * \brief P5.5 (R2): the snapshot of a 2D mesh layer drawn without results: its scene vertices

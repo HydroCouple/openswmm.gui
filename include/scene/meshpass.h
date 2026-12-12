@@ -97,6 +97,10 @@ public:
     /// Scalability S2: field layers one locator draw shades (mesh_locate.frag's FieldA, FieldB);
     /// more take further draws.
     static constexpr int kLocatorFieldsPerDraw = 2;
+    /// S3 (2026-12-12): the most bytes of a step's values one frame uploads (whole rows of
+    /// kCellTextureWidth texels, one at least): a step goes up over frames into back textures and
+    /// shows once whole (setUploadBudget lowers it for tests).
+    static constexpr qint64 kUploadBudgetBytes = 16 * 1024 * 1024;
     /// Of the depth, toward the eye: the cells (and the water on them) win over a terrain at the
     /// same heights (owner 2026-12-08: the mesh on the terrain). Half MeshOverlayPass's, whose
     /// markers and arrows draw over the cells.
@@ -153,6 +157,10 @@ public:
         int leaves = 0;               ///< S2: the locator's leaves drawn.
         bool uploadedLocator = false; ///< S2: the locator's tables were written this frame.
         bool uploadedBands = false;   ///< S2: the leaves' height bands were written this frame.
+        /// S3: rows of the values (setValues) were written this frame; pending while a step's
+        /// values are not all up yet (the frame before is shown; another frame is needed).
+        bool uploadedValues = false;
+        bool uploadsPending = false;
     };
 
     MeshPass();
@@ -175,6 +183,16 @@ public:
      *        (the bed's). A new revision rewrites the leaves alone, never the tables.
      */
     void setLocatorBands(std::shared_ptr<const MeshLocatorBands> bands);
+    /*!
+     * \brief S3 (2026-12-12): the results' values of the step (buildMeshValues), read by the
+     *        locator's VertexDepth and CellDepth field layers; null, or another cell count's,
+     *        draws those layers nothing. A new revision is uploaded over frames (kUploadBudgetBytes
+     *        a frame) into back textures and shown once whole; a newer one arriving meanwhile
+     *        starts over: the latest step wins.
+     */
+    void setValues(std::shared_ptr<const MeshValuesSnapshot> values);
+    /*! \brief S3: the most bytes of values a frame uploads (kUploadBudgetBytes). For tests. */
+    void setUploadBudget(qint64 bytes);
     /*! \brief The cells' colors; null, or another cell count's colors, draws no cell. */
     void setColors(std::shared_ptr<const MeshColorsSnapshot> colors);
     /*! \brief Which cells are highlighted; null, or another cell count's flags, selects nothing. */
@@ -226,8 +244,11 @@ private:
         std::unique_ptr<QRhiTexture> values; ///< RGBA32F per triangle: its corners, w 1 if set.
         std::unique_ptr<QRhiTexture> colors; ///< RGBA8, three per triangle (Colors; else 1 x 1).
         std::unique_ptr<QRhiShaderResourceBindings> bindings;
-        int valueRows = 0;
+        int valueRows = 0; ///< 0: the 1 x 1 placeholder (S3: a layer read from the values).
         int colorRows = 0; ///< 0: the 1 x 1 placeholder.
+        /// S3: what the locator's slots 12 and 13 hold for the layer (its own textures for
+        /// Corners; the values textures otherwise).
+        MeshFieldLayer::Source source = MeshFieldLayer::Source::Corners;
     };
 
     /*! \brief Scalability S0: the bytes of the vertex buffer and the textures the pass holds. */
@@ -249,6 +270,9 @@ private:
     bool ensureTextures(QRhi *rhi, QRhiResourceUpdateBatch *updates);
     bool ensureUniforms(QRhi *rhi);
     bool ensureFields(QRhi *rhi, QRhiResourceUpdateBatch *updates);
+    /*! \brief S3: the values textures: rows of the pending step within the budget into the back
+     *         textures, swapped to the front once whole (then the locator rebinds). */
+    bool ensureValues(QRhi *rhi, QRhiResourceUpdateBatch *updates);
     bool ensurePipeline(QRhi *rhi, const FrameContext &frame);
     bool ensureFieldPipeline(QRhi *rhi, const FrameContext &frame);
     bool ensureDecalPipelines(QRhi *rhi, const FrameContext &frame);
@@ -277,6 +301,8 @@ private:
     std::shared_ptr<const MeshFieldsSnapshot> m_fields;
     std::shared_ptr<const MeshLocatorSnapshot> m_locator; ///< S2: the per-pixel cell locator.
     std::shared_ptr<const MeshLocatorBands> m_bands;      ///< S2: the leaves' ground bands.
+    std::shared_ptr<const MeshValuesSnapshot> m_values;   ///< S3: the step's values.
+    qint64 m_uploadBudget = kUploadBudgetBytes;           ///< S3: bytes of values a frame.
     bool m_prismOnly = false; ///< S2: SWMMVIS_MESH_GROUND=prism keeps the prism decal.
     double m_edgeWidth = kDefaultEdgeWidth;
     QColor m_edgeColor{0, 0, 0, 90};
@@ -322,10 +348,11 @@ private:
     int m_cornerRows = 0;                ///< M5: rows of m_cornerTexture (0: the placeholder).
     float m_longestEdge = 0.0f;          ///< M5: of the display triangles, anchor-relative.
     bool m_decal = false;                ///< M5: this frame the cells draw as the decal.
-    /// Scalability S2: the locator's tables (two vertices per RGBA32F texel; two RGBA32UI texels
-    /// per triangle; RG32UI bins; R32UI candidates; 16 RGBA32F texels per leaf), its uniform
-    /// slots (one Locate block per draw), its bindings per draw and its pipeline; placeholders
-    /// for the field slots a draw leaves empty.
+    /// Scalability S2: the locator's tables (Slice D: two leaf vertex entries per RGBA32F texel;
+    /// one RGBA32UI texel per record; RG32UI bins; two leaf-local candidates per R32UI texel;
+    /// R32UI leafTables; 16 RGBA32F texels per leaf), its uniform slots (one Locate block per
+    /// draw), its bindings per draw and its pipeline; placeholders for the field slots a draw
+    /// leaves empty.
     bool m_locate = false;             ///< S2: this frame the decal is the locator's.
     quint64 m_locatorRevision = 0;     ///< S2: the locator revision whose tables are uploaded.
     qint64 m_locatorBytes = 0;         ///< S2: the tables' bytes.
@@ -341,6 +368,21 @@ private:
     std::unique_ptr<QRhiTexture> m_locatorBins;
     std::unique_ptr<QRhiTexture> m_locatorCandidates;
     std::unique_ptr<QRhiTexture> m_locatorLeaves;
+    std::unique_ptr<QRhiTexture> m_locatorTables; ///< Slice D: MeshLocatorSnapshot::leafTables.
+    /// S3: the values on the GPU, kCellTextureWidth wide. The cells: one R32F word per cell, the
+    /// sign bit set where the cell is hidden, the magnitude its depth (at least 0) or +infinity
+    /// for none (never a NaN: Metal's fast math may fold isnan; the shader reads the bits). The
+    /// vertices: one R32F depth per vertex (a NaN where the surface has none). The front pair is
+    /// what the locator binds (null until a step is whole); the back pair takes the pending
+    /// step's rows.
+    std::unique_ptr<QRhiTexture> m_cellValues;
+    std::unique_ptr<QRhiTexture> m_vertexDepth;
+    std::unique_ptr<QRhiTexture> m_cellValuesBack;
+    std::unique_ptr<QRhiTexture> m_vertexDepthBack;
+    quint64 m_valuesRevision = 0;  ///< S3: the values revision the front pair holds (0: none).
+    quint64 m_valuesUploading = 0; ///< S3: the revision going into the back pair (0: none).
+    int m_valuesCursor = 0;   ///< S3: rows of it uploaded so far (cells' rows, then vertices').
+    qint64 m_valuesBytes = 0; ///< S3: the four textures' bytes.
     std::unique_ptr<QRhiTexture> m_fieldValuePlaceholder; ///< S2: RGBA32F 1 x 1.
     std::unique_ptr<QRhiTexture> m_fieldColorPlaceholder; ///< S2: RGBA8 1 x 1.
     std::unique_ptr<QRhiBuffer> m_fieldBlockPlaceholder;  ///< S2: an empty Field block.

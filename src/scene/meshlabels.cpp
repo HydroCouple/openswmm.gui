@@ -102,10 +102,12 @@ QSizeF meshLabelSize(const QString &text, double fontPt)
 }
 
 std::vector<MeshLevelChains> chainIsolines(const MeshFieldLayer &lines,
-                                           const std::vector<std::array<QPointF, 3>> &corners)
+                                           const std::vector<std::array<QPointF, 3>> &corners,
+                                           const std::vector<std::array<float, 3>> *values)
 {
     std::vector<MeshLevelChains> out;
-    const std::size_t count = std::min(corners.size(), lines.values.size());
+    const std::vector<std::array<float, 3>> &marched = values ? *values : lines.values;
+    const std::size_t count = std::min(corners.size(), marched.size());
     if (lines.kind != MeshFieldLayer::Kind::Isolines || count == 0 || lines.levels.empty())
         return out;
     std::vector<std::size_t> triangles(count);
@@ -128,9 +130,9 @@ std::vector<MeshLevelChains> chainIsolines(const MeshFieldLayer &lines,
                                                  p0 = corners[t][0];
                                                  p1 = corners[t][1];
                                                  p2 = corners[t][2];
-                                                 v0 = double(lines.values[t][0]);
-                                                 v1 = double(lines.values[t][1]);
-                                                 v2 = double(lines.values[t][2]);
+                                                 v0 = double(marched[t][0]);
+                                                 v1 = double(marched[t][1]);
+                                                 v2 = double(marched[t][2]);
                                              });
     std::map<double, QVector<QLineF>> byLevel;
     for (const OpenSWMM::Contour::IsoLineSegment &segment : segments)
@@ -179,7 +181,12 @@ std::shared_ptr<const MeshLabelsSnapshot> buildMeshLabels(const SWMM2DResultsLay
         MeshLabelSet set;
         set.kind = MeshLabelSet::Kind::AlongLines;
         set.rowId = row->id();
-        set.levels = chainIsolines(*field, corners);
+        // S3: a layer read from the vertex depths on the GPU carries no values: the fast
+        // surface's corners are them (its invariant).
+        set.levels = chainIsolines(*field, corners,
+                                   field->source == MeshFieldLayer::Source::VertexDepth
+                                       ? layer.fastSceneCorners()
+                                       : nullptr);
         if (set.levels.empty())
             return;
         const IsolineStyle *style = row->isolineStyle();

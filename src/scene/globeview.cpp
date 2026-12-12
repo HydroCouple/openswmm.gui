@@ -477,7 +477,7 @@ void GlobeView::watchLayer(OpenSWMMVisLayer *layer)
         connect(results2D, &OpenSWMMVisLayer::opacityChanged, this,
                 &GlobeView::invalidateMeshSource, Qt::UniqueConnection);
         connect(results2D, &SWMM2DResultsLayer::currentTimeChanged, this,
-                &GlobeView::invalidateMeshColors, Qt::UniqueConnection);
+                &GlobeView::invalidateMeshStep, Qt::UniqueConnection); // S3
         connect(results2D, &SWMM2DResultsLayer::resultSublayersChanged, this,
                 &GlobeView::invalidateMeshColors, Qt::UniqueConnection);
         connect(results2D, &SWMM2DResultsLayer::rendererChanged, this,
@@ -634,7 +634,22 @@ void GlobeView::invalidateMeshPlacement()
 
 void GlobeView::invalidateMeshColors()
 {
+    // S3: the repaint the layer emits right after a step's currentTimeChanged is the step's own
+    // (the same publish), not a restyle: the step path decides whether the colors are rebuilt.
+    if (m_meshStepRepaints > 0) {
+        --m_meshStepRepaints;
+        m_meshTimer->start();
+        return;
+    }
     m_meshColorsDirty = true;
+    m_meshTimer->start();
+}
+
+void GlobeView::invalidateMeshStep()
+{
+    m_meshStepDirty = true;
+    ++m_meshStepRepaints;
+    QMetaObject::invokeMethod(this, [this] { m_meshStepRepaints = 0; }, Qt::QueuedConnection);
     m_meshTimer->start();
 }
 
@@ -701,6 +716,7 @@ void GlobeView::rebuildMesh()
             m_meshSnapshot.reset();
             m_meshColors.reset();
             m_meshFields.reset();
+            m_meshValues.reset(); // S3
             m_meshLabels.reset();
             m_meshSelection.reset();
             m_meshVertices.reset();
@@ -713,6 +729,7 @@ void GlobeView::rebuildMesh()
             m_item->setMeshColors(nullptr);
             m_item->setMeshSelection(nullptr);
             m_item->setMeshFields(nullptr);
+            m_item->setMeshValues(nullptr); // S3
             m_item->setMeshVertices(nullptr);
             m_item->setMeshArrows(nullptr);
             m_item->setMeshStreaks(nullptr);
@@ -732,6 +749,7 @@ void GlobeView::rebuildMesh()
         m_meshBed.clear(); // Datum: no mesh, no bed under the network
         syncReference();
         m_meshDirty = m_meshColorsDirty = m_meshSelectionDirty = m_meshOverlaysDirty = false;
+        m_meshStepDirty = false;
         m_streakTimer->stop();
         publishWater(nullptr);
         publishParticles(); // on the terrain, without a mesh
@@ -810,11 +828,36 @@ void GlobeView::rebuildMesh()
         m_item->setMesh(m_meshSnapshot);
         rebuildMeshLocator(results, mesh, key.metersPerUnit);
     }
+    // S3 (2026-12-12): with the mesh on the ground in the fast regime the depth displays are
+    // drawn from the values on the GPU (buildMeshValues, buildMeshFields(valuesOnGpu)); a step
+    // then refreshes the values and the fields (no arrays) and leaves cell colors that hold
+    // nothing of the step as they are (the same object, no build). Elsewhere a step recolors.
+    const bool valuesOnGpu = results && m_meshSnapshot && m_meshSnapshot->onGround &&
+                             results->fastSurfaceValues() != nullptr;
+    const bool stepOnly = m_meshStepDirty && !m_meshColorsDirty && valuesOnGpu && m_meshColors &&
+                          !m_meshColors->stepsWithTime;
+    if (m_meshStepDirty && !stepOnly)
+        m_meshColorsDirty = true;
+    m_meshStepDirty = false;
+    const auto adoptFields = [&](std::shared_ptr<const MeshFieldsSnapshot> fields) {
+        if (!sameMeshFields(m_meshFields.get(), fields.get())) {
+            m_meshFields = std::move(fields);
+            m_item->setMeshFields(m_meshFields);
+        }
+        // D4: the value labels 2D draws at the step, the isolines' along the lines drawn.
+        const bool labeled = m_meshLabels != nullptr;
+        m_meshLabels =
+            m_meshSnapshot && results ? buildMeshLabels(*results, m_meshFields.get()) : nullptr;
+        if (labeled || m_meshLabels)
+            m_overlay->update();
+    };
     // P5.8: the vertex and vector rows restyle and step with the colors (the same layer signals)
     // and follow the view.
-    if (m_meshColorsDirty)
+    if (m_meshColorsDirty || stepOnly)
         m_meshOverlaysDirty = true;
-    if (m_meshColorsDirty) {
+    if (stepOnly) {
+        adoptFields(buildMeshFields(*results, true));
+    } else if (m_meshColorsDirty) {
         ++m_meshColorBuilds;
         // C6b: with the snapshot, the colors carry the edge row's per-edge strokes. Phase D
         // (owner 2026-12-09, "Paint into drape"): the displays 2D draws per pixel are drawn
@@ -827,25 +870,24 @@ void GlobeView::rebuildMesh()
         std::shared_ptr<const MeshColorsSnapshot> colors =
             !m_meshSnapshot ? nullptr
             : results       ? buildMeshColors(*results, meshLayer2D(), m_meshSnapshot.get(), true,
-                                              m_imageryOnTheBed)
+                                              m_imageryOnTheBed, valuesOnGpu)
                             : buildMeshColors(*mesh, m_meshSnapshot.get(), m_imageryOnTheBed);
         std::shared_ptr<const MeshFieldsSnapshot> fields =
-            m_meshSnapshot && results ? buildMeshFields(*results) : nullptr;
+            m_meshSnapshot && results ? buildMeshFields(*results, valuesOnGpu) : nullptr;
         m_meshColorsDirty = false;
         if (!sameMeshColors(m_meshColors.get(), colors.get())) {
             m_meshColors = std::move(colors);
             m_item->setMeshColors(m_meshColors);
         }
-        if (!sameMeshFields(m_meshFields.get(), fields.get())) {
-            m_meshFields = std::move(fields);
-            m_item->setMeshFields(m_meshFields);
-        }
-        // D4: the value labels 2D draws at the step, the isolines' along the lines drawn.
-        const bool labeled = m_meshLabels != nullptr;
-        m_meshLabels =
-            m_meshSnapshot && results ? buildMeshLabels(*results, m_meshFields.get()) : nullptr;
-        if (labeled || m_meshLabels)
-            m_overlay->update();
+        adoptFields(std::move(fields));
+    }
+    // S3: the values of the step for the GPU, while they are drawn from; the same values (the
+    // layer's object) are kept, so a restyle uploads none.
+    std::shared_ptr<const MeshValuesSnapshot> values =
+        valuesOnGpu && m_meshSnapshot ? buildMeshValues(*results) : nullptr;
+    if (!sameMeshValues(m_meshValues.get(), values.get())) {
+        m_meshValues = std::move(values);
+        m_item->setMeshValues(m_meshValues);
     }
     if (m_meshSelectionDirty) {
         // Owner 2026-12-10: the shown mesh layer's picked edges and vertices too, mapped onto the
@@ -1169,6 +1211,7 @@ void GlobeView::setWaterOverTerrain(bool over)
 {
     m_item->setMeshColors(over ? nullptr : m_meshColors);
     m_item->setMeshFields(over ? nullptr : m_meshFields); // Phase D: with the cells
+    m_item->setMeshValues(over ? nullptr : m_meshValues); // S3: likewise
 }
 
 void GlobeView::updateWaterClock()
