@@ -286,10 +286,12 @@ signals:
      * @param steps      cumulative marcher substeps so far
      * @param tierCells  rebuild-sampled cells per LTS tier (empty until the
      *                   first rebuild)
+     * @param scheme     ORDER2_TIME_SCHEME (RK2 or HANCOCK) for FULL_SWE at order 2;
+     *                   empty otherwise or when the engine lacks the key
      * @param[in] jobId Stable run correlation ID.
      */
     void twoDSolverStats(int jobId, QString backend, int momentum, int ltsTiers, qint64 steps,
-                         QVector<qint64> tierCells);
+                         QVector<qint64> tierCells, QString scheme);
 
     // ── Slice CF.MVP — 2D inundation viz hooks ─────────────────────────────
     //

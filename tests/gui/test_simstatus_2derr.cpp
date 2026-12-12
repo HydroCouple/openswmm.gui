@@ -26,6 +26,9 @@
 #include "simulation/simulationrunner.h"
 #include "simulation/simulationstatusmodel.h"
 
+#include <openswmm/engine/openswmm_engine.h>
+#include <openswmm/engine/openswmm_model.h>
+
 namespace
 {
 
@@ -231,6 +234,74 @@ private slots:
             model.index(0, SimulationStatusModel::ColLtsTiers).data(Qt::DisplayRole).toString();
         QVERIFY2(tiersCell.contains(QStringLiteral("tiers")), qPrintable(tiersCell));
         QVERIFY2(tiersCell.contains(QStringLiteral("%")), qPrintable(tiersCell));
+    }
+
+    /** @brief The "2D Solver" cell names the order-2 time scheme: through the model's slot,
+     *  and from a real FULL_SWE order-2 HANCOCK run of the same two-cell model (that part is
+     *  skipped on an engine without ORDER2_TIME_SCHEME). Files go to output_simstatus2derr/. */
+    void order2SchemeShowsInSolverCell()
+    {
+        const auto cell = [](const SimulationStatusModel &m) {
+            return m.index(0, SimulationStatusModel::Col2DBackend).data(Qt::DisplayRole).toString();
+        };
+        {
+            SimulationStatusModel model;
+            const int job = model.addJob(QStringLiteral("scheme"), QStringLiteral("scheme.inp"));
+            const QString cpu = QStringLiteral("cpu (explicit marcher)");
+            model.updateTwoDSolverStats(job, cpu, 1, 1, 10, {});
+            QCOMPARE(cell(model), QStringLiteral("cpu · FULL_SWE"));
+            model.updateTwoDSolverStats(job, cpu, 1, 1, 10, {}, QStringLiteral("HANCOCK"));
+            QCOMPARE(cell(model), QStringLiteral("cpu · FULL_SWE · HANCOCK"));
+        }
+
+        const QString inp = QDir(outputDir()).filePath(QStringLiteral("mini_2d_hancock.inp"));
+        {
+            QFile f(inp);
+            QVERIFY(f.open(QIODevice::WriteOnly | QIODevice::Text));
+            f.write("[OPTIONS]\nFLOW_UNITS CMS\nINFILTRATION HORTON\nFLOW_ROUTING DYNWAVE\n"
+                    "START_DATE 01/01/2026\nSTART_TIME 00:00:00\nEND_DATE 01/01/2026\n"
+                    "END_TIME 01:00:00\nREPORT_STEP 0:05:00\nROUTING_STEP 5\n\n"
+                    "[JUNCTIONS]\nJ1 10 3 0 0 0\n\n[OUTFALLS]\nO1 9 FREE NO\n\n"
+                    "[CONDUITS]\nC1 J1 O1 100 0.013 0 0 0\n\n[XSECTIONS]\nC1 CIRCULAR 1 0 0 0 1\n\n"
+                    "[2D_OPTIONS]\nMOMENTUM_EQUATION FULL_SWE\nRECONSTRUCTION_ORDER 2\n"
+                    "ORDER2_TIME_SCHEME HANCOCK\nMAX_TIMESTEP 5\nDRY_DEPTH 0.002\n"
+                    "COUPLING_CD 0.7\nREPORT_2D NO\n\n"
+                    "[2D_VERTICES]\n0 0 10\n10 0 10.5\n10 10 11\n0 10 11.5\n\n"
+                    "[2D_TRIANGLES]\n0 1 2 0.03\n0 2 3 0.045\n\n"
+                    "[2D_VERTEX_NODE_MAP]\n0 J1 0.7 2.5\n");
+        }
+        const QString rpt = QDir(outputDir()).filePath(QStringLiteral("mini_2d_hancock.rpt"));
+        const QString out = QDir(outputDir()).filePath(QStringLiteral("mini_2d_hancock.out"));
+        {
+            SWMM_Engine probe = swmm_engine_create();
+            char value[32]{};
+            const bool known =
+                swmm_engine_open(probe, inp.toUtf8().constData(), rpt.toUtf8().constData(),
+                                 out.toUtf8().constData(), nullptr) == SWMM_OK &&
+                swmm_options_get_ext(probe, "ORDER2_TIME_SCHEME", value, sizeof value) == SWMM_OK &&
+                QByteArray(value) == "HANCOCK";
+            swmm_engine_close(probe);
+            swmm_engine_destroy(probe);
+            if (!known)
+                QSKIP("The linked engine predates ORDER2_TIME_SCHEME.");
+        }
+
+        SimulationStatusModel model;
+        const int jobId = model.addJob(QStringLiteral("mini_2d_hancock.inp"), inp);
+        auto *runner = new SimulationRunner(jobId, QStringLiteral("mini_2d_hancock.inp"), inp, rpt,
+                                            out, QStringLiteral("6.0.0"), this);
+        connect(runner, &SimulationRunner::twoDSolverStats, &model,
+                &SimulationStatusModel::updateTwoDSolverStats);
+        qputenv("OPENSWMM_2D_BACKEND", "cpu");
+        QSignalSpy finishedSpy(runner, &SimulationRunner::finished);
+        runner->start();
+        QVERIFY2(finishedSpy.count() > 0 || finishedSpy.wait(60000),
+                 "no finished signal within 60 s");
+        QVERIFY2(finishedSpy.last().at(1).toBool(),
+                 qPrintable(
+                     QStringLiteral("2D run failed: %1").arg(finishedSpy.last().at(3).toString())));
+        QTRY_VERIFY(cell(model).contains(QStringLiteral("FULL_SWE · HANCOCK")));
+        QVERIFY2(cell(model).startsWith(QStringLiteral("cpu")), qPrintable(cell(model)));
     }
 
     /** @brief Require a real 1D-only CMS run to finish with NaN 2D error and an em dash status cell.

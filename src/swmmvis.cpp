@@ -11892,9 +11892,11 @@ void SWMMVis::runSimulationForGeneration(const QUuid &requestedSessionId,
     // 2D backend / momentum closure / LTS tier occupancy columns.
     connect(runner, &SimulationRunner::twoDSolverStats, mSimStatusModel,
             [this, attemptCurrent](int row, const QString &backend, int momentum, int tiers,
-                qint64 steps, const QVector<qint64> &cells) {
+                                   qint64 steps, const QVector<qint64> &cells,
+                                   const QString &scheme) {
                 if (attemptCurrent())
-                    mSimStatusModel->updateTwoDSolverStats(row, backend, momentum, tiers, steps, cells);
+                    mSimStatusModel->updateTwoDSolverStats(row, backend, momentum, tiers, steps,
+                                                           cells, scheme);
             });
 
     // Also feed the bottom status-bar progress bar (show min across

@@ -206,10 +206,18 @@ void emitTwoDSolverStats(SimulationRunner *self, int jobId, SWMM_Engine eng)
     const int momentum = st.momentum;
     const int ltsTiers = st.lts_tiers;
     const qint64 steps = st.steps;
+    // FULL_SWE at order 2 names its time scheme; an engine without the key reports none.
+    QString scheme;
+    char value[32]{};
+    if (momentum == 1 &&
+        swmm_options_get_ext(eng, "RECONSTRUCTION_ORDER", value, sizeof value) == SWMM_OK &&
+        QByteArray(value).trimmed() == "2" &&
+        swmm_options_get_ext(eng, "ORDER2_TIME_SCHEME", value, sizeof value) == SWMM_OK)
+        scheme = QString::fromLatin1(value).trimmed().toUpper();
     QMetaObject::invokeMethod(
         self,
-        [self, jobId, backend, momentum, ltsTiers, steps, tiers]() {
-            emit self->twoDSolverStats(jobId, backend, momentum, ltsTiers, steps, tiers);
+        [self, jobId, backend, momentum, ltsTiers, steps, tiers, scheme]() {
+            emit self->twoDSolverStats(jobId, backend, momentum, ltsTiers, steps, tiers, scheme);
         },
         Qt::QueuedConnection);
 }
