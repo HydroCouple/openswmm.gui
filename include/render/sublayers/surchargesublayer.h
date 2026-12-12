@@ -3,8 +3,8 @@
  * @brief     The 1D results layer's surcharge row: drawn by the 3D view only.
  * @details   3D globe viewer P5 sub-plan, R40 (owner 2026-12-08: "a red 3d conical indicator for
  *            surcharged nodes"). The row shows or hides the cones the 3D view stands on the nodes
- *            SWMM counts surcharged at the results' step, at the row's opacity; its visibility and
- *            opacity are saved with the layer's other rows. The 2D renderers draw nothing for it.
+ *            surcharged at the results' step (the profile plot's rule, owner 2026-12-12), at the
+ *            row's opacity; its visibility and opacity are saved with the layer's other rows. The 2D renderers draw nothing for it.
  *            R40b (owner 2026-12-09: "Proceed with style of cone"): the row's style sets the
  *            cones' color, their base and height on the screen, and which nodes they mark.
  * @author    Caleb Buahin <caleb.buahin@gmail.com>
@@ -37,7 +37,7 @@ class SurchargeStyle : public SublayerStyle
 public:
     /*! \brief Which nodes carry a cone at the results' step. */
     enum Rule {
-        Surcharged, ///< SWMM's: the head at or over the node's crown (flooding included).
+        Surcharged, ///< The profile plot's: the head at or over the rim plus the surcharge depth.
         Flooding    ///< The .out's overflow (the flooding rate) over 0.
     };
     Q_ENUM(Rule)

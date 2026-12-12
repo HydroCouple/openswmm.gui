@@ -656,7 +656,7 @@ private slots:
     void everyMarkerShapeDrawsItself();
     void inletConnectorsRunDashedToTheirCaptureNodes();
     void gageShapeOverridesReachThe3DView();
-    void surchargeFollowsTheCrownRule();
+    void surchargeFollowsTheProfilesRimRule();
     void surchargeConesSitOnTheRimOrTheSurface();
     void surchargeConesFollowTheStep();
     void surchargeConesPointDownAtTheNode();
@@ -2301,11 +2301,15 @@ constexpr Place kSurchargeNodes[] = {{"J1", 1161000.0, 7430000.0},
                                      {"O1", 1161500.0, 7430000.0},
                                      {"O2", 1161400.0, 7430100.0},
                                      {"SU1", 1161000.0, 7430150.0}};
-/// R40, by hand: J1's crown is C3's end there, 10 + 0.5 + 1 (over C1's 11); J2's is W1's, 9 + its
-/// crest 0.8 + its 0.4 opening (over the conduits' 10). Meters (the fixture is CMS).
-constexpr double kCrownJ1 = 11.5;
-constexpr double kCrownJ2 = 10.2;
-constexpr double kFudge = 0.0001 * 0.3048; ///< SWMM's FUDGE, 0.0001 ft, in meters.
+/// R40, owner 2026-12-12 (the cones show "when surcharged as is shown in the 1d profiles"): a
+/// node's cone stands at or over the profile plot's flooding head, its invert + max depth +
+/// surcharge depth: J1 10 + 3, J2 9 + 3, SU1 11 + 3. Meters (the fixture is CMS). The crowns the
+/// engine's surcharge statistic uses (J1's 11.5 at C3's end, J2's 10.2 at W1's crest) no longer
+/// count.
+constexpr double kRimJ1 = 13.0;
+constexpr double kRimJ2 = 12.0;
+constexpr double kRimSU1 = 14.0;
+constexpr double kFudge = 0.0001 * 0.3048; ///< SWMM's FUDGE, 0.0001 ft, in meters: the tolerance.
 
 /*! \brief R40: scene_network_surcharge.inp copied to outputDir()/surcharge and run by the engine. */
 struct SurchargeRun {
@@ -2618,22 +2622,38 @@ void TestSceneNetwork::gageShapeOverridesReachThe3DView()
     QCOMPARE(int(after->shape), int(MarkerShape::Star));
 }
 
-void TestSceneNetwork::surchargeFollowsTheCrownRule()
+void TestSceneNetwork::surchargeFollowsTheProfilesRimRule()
 {
-    // R40 (owner 2026-12-08: "a red 3d conical indicator for surcharged nodes"; "Proceed" took
-    // SWMM's rule): each node's station carries the head at which the engine counts it
-    // surcharged: its crown, the highest of its invert and each link end's invert + offset (a
-    // weir's crest height) + full depth, less FUDGE. The engine's own report on this fixture
-    // agrees (J1 1.50 m over its crown at the rim of 13). Outfalls never surcharge; a storage unit
-    // only with a surcharge depth; only under dynamic wave.
+    // R40 (owner 2026-12-08: "a red 3d conical indicator for surcharged nodes"), owner 2026-12-12
+    // ("they only need to be shown when surcharged as is shown in the 1d profiles"): each node's
+    // station carries the head at or over which the 3D view stands a cone on it, the Profile
+    // Plot's flooding test: the invert + the max depth + the surcharge depth, less FUDGE, for
+    // every node but an outfall, whatever the routing. The crown rule the engine's surcharge
+    // statistic uses (the highest link end's invert + offset + full depth, dynamic wave only, a
+    // storage unit only with a surcharge depth) marked most of a surcharged sewer's nodes.
 
-    // scene_network.inp routes by kinematic wave: no node can surcharge.
+    // scene_network.inp routes by kinematic wave: its nodes count too, outfalls never.
     {
         const auto network = buildNetworkSnapshot(*m_layer, *m_frame);
         QCOMPARE(network->stations.size(), std::size(kNodes));
-        for (const NetworkStation &s : network->stations)
-            QVERIFY2(std::isnan(s.surchargeHead),
-                     qPrintable(featureName(*m_layer, network->features[s.feature])));
+        SWMM_Engine engine = m_layer->engine();
+        QVERIFY(engine);
+        for (const NetworkStation &s : network->stations) {
+            const QString name = featureName(*m_layer, network->features[s.feature]);
+            const int node = swmm_node_index(engine, name.toUtf8().constData());
+            QVERIFY2(node >= 0, qPrintable(name));
+            int type = -1;
+            swmm_node_get_type(engine, node, &type);
+            if (type == SWMM_NODE_OUTFALL) {
+                QVERIFY2(std::isnan(s.surchargeHead), qPrintable(name));
+                continue;
+            }
+            double invert = 0.0, depth = 0.0;
+            swmm_node_get_invert_elev(engine, node, &invert);
+            swmm_node_get_max_depth(engine, node, &depth);
+            QVERIFY2(std::abs(s.surchargeHead - (invert + depth - kFudge)) < 1e-6,
+                     qPrintable(name));
+        }
     }
 
     auto window = std::make_unique<SWMMVisProjectWindow>(
@@ -2661,43 +2681,48 @@ void TestSceneNetwork::surchargeFollowsTheCrownRule()
                      0.01,
                  node.name);
     }
-    QVERIFY(std::abs(stations["J1"].surchargeHead - (kCrownJ1 - kFudge)) < 1e-6);
-    QVERIFY(std::abs(stations["J2"].surchargeHead - (kCrownJ2 - kFudge)) < 1e-6);
-    QVERIFY(std::isnan(stations["O1"].surchargeHead));
-    QVERIFY(std::isnan(stations["O2"].surchargeHead));
-    QVERIFY(std::isnan(stations["SU1"].surchargeHead));
+    const auto headOf = [&](const char *name) {
+        return stations[QLatin1String(name)].surchargeHead;
+    };
+    QVERIFY(std::abs(headOf("J1") - (kRimJ1 - kFudge)) < 1e-6);
+    QVERIFY(std::abs(headOf("J2") - (kRimJ2 - kFudge)) < 1e-6);
+    QVERIFY(std::isnan(headOf("O1")));
+    QVERIFY(std::isnan(headOf("O2")));
+    // A storage unit counts as a junction does, with or without a surcharge depth.
+    QVERIFY(std::abs(headOf("SU1") - (kRimSU1 - kFudge)) < 1e-6);
 
-    // With a surcharge depth the storage unit counts: its crown is C3's end there, 11 + 0 + 1.
+    // A surcharge depth raises the head the node floods at, as it does the profile's glyph.
     SWMM_Engine engine = layer->engine();
+    const int j1 = swmm_node_index(engine, "J1");
     const int su1 = swmm_node_index(engine, "SU1");
-    QVERIFY(su1 >= 0);
+    QVERIFY(j1 >= 0 && su1 >= 0);
+    QCOMPARE(swmm_node_set_surcharge_depth(engine, j1, 0.75), 0);
     QCOMPARE(swmm_node_set_surcharge_depth(engine, su1, 0.5), 0);
     stations = stationsOf(*buildNetworkSnapshot(*layer, *m_frame));
+    QCOMPARE(swmm_node_set_surcharge_depth(engine, j1, 0.0), 0);
     QCOMPARE(swmm_node_set_surcharge_depth(engine, su1, 0.0), 0);
-    QVERIFY(std::abs(stations["SU1"].surchargeHead - (12.0 - kFudge)) < 1e-6);
+    QVERIFY2(std::abs(headOf("J1") - (kRimJ1 + 0.75 - kFudge)) < 1e-6,
+             qPrintable(QString::number(headOf("J1"), 'f', 6)));
+    QVERIFY2(std::abs(headOf("SU1") - (kRimSU1 + 0.5 - kFudge)) < 1e-6,
+             qPrintable(QString::number(headOf("SU1"), 'f', 6)));
 
-    // The highest end counts, not the last: with W1's crest lowered to 0.1 its top there (9.5)
-    // is under the conduits' (10), so J2's crown is theirs.
+    // The links' crowns no longer enter: W1's crest lowered leaves J2's head where it was.
     const int w1 = swmm_link_index(engine, "W1");
     QVERIFY(w1 >= 0);
     QCOMPARE(swmm_link_set_offset_up(engine, w1, 0.1), 0);
     stations = stationsOf(*buildNetworkSnapshot(*layer, *m_frame));
     QCOMPARE(swmm_link_set_offset_up(engine, w1, 0.8), 0);
-    QVERIFY2(std::abs(stations["J2"].surchargeHead - (10.0 - kFudge)) < 1e-6,
-             qPrintable(QString::number(stations["J2"].surchargeHead, 'f', 6)));
+    QVERIFY2(std::abs(headOf("J2") - (kRimJ2 - kFudge)) < 1e-6,
+             qPrintable(QString::number(headOf("J2"), 'f', 6)));
 
-    // Owner 2026-12-09 (Bellinge routes by FV: "The surcharging cones are not rendering"): the
-    // finite-volume routing pressurizes as dynamic wave does, so its nodes surcharge at the same
-    // crowns; steady flow (as kinematic wave) never does.
-    QVERIFY(layer->setOption(QByteArrayLiteral("FLOW_ROUTING"), QStringLiteral("FV")));
-    stations = stationsOf(*buildNetworkSnapshot(*layer, *m_frame));
-    QVERIFY(std::abs(stations["J1"].surchargeHead - (kCrownJ1 - kFudge)) < 1e-6);
-    QVERIFY(std::abs(stations["J2"].surchargeHead - (kCrownJ2 - kFudge)) < 1e-6);
-    QVERIFY(std::isnan(stations["O1"].surchargeHead));
-    QVERIFY(layer->setOption(QByteArrayLiteral("FLOW_ROUTING"), QStringLiteral("STEADY")));
-    stations = stationsOf(*buildNetworkSnapshot(*layer, *m_frame));
-    QVERIFY(std::isnan(stations["J1"].surchargeHead));
-    QVERIFY(layer->setOption(QByteArrayLiteral("FLOW_ROUTING"), QStringLiteral("DYNWAVE")));
+    // Nor does the routing: the profile's glyph has no routing test either.
+    for (const char *routing : {"FV", "STEADY", "KINWAVE", "DYNWAVE"}) {
+        QVERIFY(layer->setOption(QByteArrayLiteral("FLOW_ROUTING"), QLatin1String(routing)));
+        stations = stationsOf(*buildNetworkSnapshot(*layer, *m_frame));
+        QVERIFY2(std::abs(headOf("J1") - (kRimJ1 - kFudge)) < 1e-6, routing);
+        QVERIFY2(std::abs(headOf("J2") - (kRimJ2 - kFudge)) < 1e-6, routing);
+        QVERIFY2(std::isnan(headOf("O1")), routing);
+    }
 }
 
 void TestSceneNetwork::surchargeConesSitOnTheRimOrTheSurface()
@@ -2706,7 +2731,7 @@ void TestSceneNetwork::surchargeConesSitOnTheRimOrTheSurface()
     // node invert plus max depth or surface whichever is higher"): with a terrain, a node's
     // station (where its cone's apex is) is at the higher of its rim (the top of its body, invert
     // plus max depth; an outfall has no body, so its invert) and the terrain under it, both as
-    // displayed. Without a terrain it is where the glyph is (surchargeFollowsTheCrownRule).
+    // displayed. Without a terrain it is where the glyph is (surchargeFollowsTheProfilesRimRule).
     auto window = std::make_unique<SWMMVisProjectWindow>(
         m_ws, fixture(QStringLiteral("scene_network_surcharge.inp")), nullptr);
     QList<QString> warnings, errors;
@@ -2755,20 +2780,26 @@ void TestSceneNetwork::surchargeConesSitOnTheRimOrTheSurface()
 void TestSceneNetwork::surchargeConesFollowTheStep()
 {
     // R40: at each of the results' steps a cone stands on each node the .out's head (read here
-    // with the engine's reader) puts at or over its crown (worked out by hand), on the node's
-    // glyph, along its local up, red at the row's and the layer's opacity. The fixture's J1 is
-    // surcharged at periods 2 to 6 (flooding at 2: the same cone); at 7 its head is between C1's
-    // crown and C3's (not surcharged: the highest counts); J2 rises over the conduits' crown but
-    // never the weir's. Without the row or the layer shown there are none.
+    // with the engine's reader) puts at or over its rim (the profile plot's flooding head, worked
+    // out by hand; owner 2026-12-12), on the node's glyph, along its local up, red at the row's and
+    // the layer's opacity. The fixture's J1 floods at period 2 (its head at the rim of 13) and
+    // stands under it otherwise, though over its crown at 3 to 6: no cone there, as the profile
+    // draws no glyph there; J2 and SU1 never reach theirs. Without the row or the layer shown
+    // there are none.
     SurchargeRun run;
     QVERIFY(run.run());
     const std::map<QString, std::vector<double>> heads = headsByNode(run.out);
-    QVERIFY(heads.count(QStringLiteral("J1")) && heads.count(QStringLiteral("J2")));
+    QVERIFY(heads.count(QStringLiteral("J1")) && heads.count(QStringLiteral("J2")) &&
+            heads.count(QStringLiteral("SU1")));
     const std::vector<double> &j1 = heads.at(QStringLiteral("J1"));
     const std::vector<double> &j2 = heads.at(QStringLiteral("J2"));
-    QVERIFY(j1.size() >= 10 && j2.size() == j1.size());
-    QVERIFY(std::any_of(j1.cbegin(), j1.cend(), [](double h) { return h > 11.0 && h < 11.5; }));
-    QVERIFY(std::any_of(j2.cbegin(), j2.cend(), [](double h) { return h > 10.0 && h < 10.2; }));
+    const std::vector<double> &su1 = heads.at(QStringLiteral("SU1"));
+    QVERIFY(j1.size() >= 10 && j2.size() == j1.size() && su1.size() == j1.size());
+    // Heads over a pipe crown (J1's C3 end at 11.5, J2's conduits at 10) but under the rim: the
+    // crown rule's cones, no longer drawn.
+    QVERIFY(std::any_of(j1.cbegin(), j1.cend(), [](double h) { return h > 11.5 && h < 13.0; }));
+    QVERIFY(std::any_of(j2.cbegin(), j2.cend(), [](double h) { return h > 10.0 && h < 12.0; }));
+    QVERIFY(std::any_of(j1.cbegin(), j1.cend(), [](double h) { return h + kFudge >= kRimJ1; }));
 
     auto window = std::make_unique<SWMMVisProjectWindow>(m_ws, run.inp, nullptr);
     QList<QString> warnings, errors;
@@ -2795,10 +2826,12 @@ void TestSceneNetwork::surchargeConesFollowTheStep()
         QVERIFY2(surcharge, qPrintable(QStringLiteral("period %1").arg(p)));
         QCOMPARE(surcharge->networkRevision, network->revision);
         std::set<QString> expected;
-        if (j1[std::size_t(p)] + kFudge >= kCrownJ1)
+        if (j1[std::size_t(p)] + kFudge >= kRimJ1)
             expected.insert(QStringLiteral("J1"));
-        if (j2[std::size_t(p)] + kFudge >= kCrownJ2)
+        if (j2[std::size_t(p)] + kFudge >= kRimJ2)
             expected.insert(QStringLiteral("J2"));
+        if (su1[std::size_t(p)] + kFudge >= kRimSU1)
+            expected.insert(QStringLiteral("SU1"));
         std::set<QString> cones;
         int count = 0;
         for (const SurchargeChunk &chunk : surcharge->chunks) {
@@ -2828,10 +2861,10 @@ void TestSceneNetwork::surchargeConesFollowTheStep()
                                 .arg(names(cones), names(expected))));
         ++(expected.empty() ? periodsWithout : periodsWith);
     }
-    QVERIFY(periodsWith >= 3 && periodsWithout >= 3);
+    QVERIFY(periodsWith >= 1 && periodsWithout >= 3);
 
-    // At the row's and the layer's opacity.
-    results->setCurrentTimeStep(3);
+    // At the row's and the layer's opacity (period 2: J1 at its rim).
+    results->setCurrentTimeStep(2);
     results->surchargeSublayer()->setOpacity(0.5);
     results->setOpacity(0.8);
     {
@@ -3118,8 +3151,8 @@ void TestSceneNetwork::surchargeConesPointDownAtTheNode()
 void TestSceneNetwork::surchargeConesFollowTheStyle()
 {
     // R40b (owner 2026-12-09: "Proceed with style of cone"): the row's style sets the cones'
-    // color, their base and height on the screen, and the rule: Surcharged (SWMM's crown, R40) or
-    // Flooding (the .out's overflow over 0 at the step). It is saved with the row; a row saved
+    // color, their base and height on the screen, and the rule: Surcharged (the profile plot's rim
+    // rule, R40, owner 2026-12-12) or Flooding (the .out's overflow over 0 at the step). It is saved with the row; a row saved
     // without one keeps the defaults; an edit repaints the layer, which the 3D view rebuilds on.
     using OpenSWMM::Render::ISublayerHost;
     using OpenSWMM::Render::SurchargeStyle;
@@ -3174,9 +3207,10 @@ void TestSceneNetwork::surchargeConesFollowTheStyle()
     style->setHeight(48.0);
     QVERIFY(repaint.count() >= 3);
 
-    // The color (its alpha times the row's and the layer's opacity) and the sizes.
+    // The color (its alpha times the row's and the layer's opacity) and the sizes, at period 2,
+    // where J1's head is at its rim.
     const auto network = buildNetworkSnapshot(*layer, *m_frame);
-    results->setCurrentTimeStep(3);
+    results->setCurrentTimeStep(2);
     {
         const auto surcharge = buildSurcharge(*results, *network, *m_frame);
         QVERIFY(surcharge && surcharge->count == 1);
@@ -3195,8 +3229,8 @@ void TestSceneNetwork::surchargeConesFollowTheStyle()
     }
     row->setOpacity(1.0);
 
-    // Flooding: per period, cones exactly where the .out's overflow is over 0; J1 is surcharged
-    // longer than it floods.
+    // Flooding: per period, cones exactly where the .out's overflow is over 0; J1's head stands
+    // over its crown (the engine's surcharge) longer than it floods, and neither rule marks that.
     style->setRule(SurchargeStyle::Flooding);
     QCOMPARE(style->rule(), SurchargeStyle::Flooding);
     int flooded = 0;
@@ -3222,11 +3256,11 @@ void TestSceneNetwork::surchargeConesFollowTheStyle()
                                 .arg(names(cones), names(expected))));
         if (!expected.empty())
             ++flooded;
-        else if (j1[std::size_t(p)] + kFudge >= kCrownJ1)
+        else if (j1[std::size_t(p)] > 11.5)
             ++surchargedOnly;
     }
     QVERIFY(flooded >= 1 && surchargedOnly >= 1);
-    // Under any routing: a station without a crown (a kinematic wave model's) floods too.
+    // A station without a rim (an outfall's) floods too.
     {
         NetworkSnapshot noCrowns = *network;
         for (NetworkStation &s : noCrowns.stations)

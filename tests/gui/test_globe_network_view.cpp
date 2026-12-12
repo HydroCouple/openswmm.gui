@@ -2387,9 +2387,10 @@ void TestGlobeNetworkView::profilePicksShowInThe3DView()
 void TestGlobeNetworkView::surchargeConesFollowTheResults()
 {
     // R40: with the results of scene_network_surcharge.inp shown, the 3D view stands a cone on J1
-    // while the step surcharges it (periods 2 to 6) and none otherwise, and hands the cones to
-    // its scene item; the results layer's "Surcharge (3D)" row hides them and is saved with the
-    // layer's other rows.
+    // while the step holds its head at its rim (period 2, as the profile plot's flooding glyph;
+    // owner 2026-12-12) and none otherwise (at 3 to 6 its head is over its crown and under its
+    // rim: the engine's surcharge, no cone), and hands the cones to its scene item; the results
+    // layer's "Surcharge (3D)" row hides them and is saved with the layer's other rows.
     const QString folder = outputDir() + QStringLiteral("/surcharge");
     QVERIFY(QDir().mkpath(folder));
     const QString inp = folder + QStringLiteral("/scene_network_surcharge.inp");
@@ -2432,21 +2433,23 @@ void TestGlobeNetworkView::surchargeConesFollowTheResults()
         names.sort();
         return names.join(QLatin1Char(','));
     };
-    results->setCurrentTimeStep(3);
+    results->setCurrentTimeStep(2);
     QVERIFY2(QTest::qWaitFor([&] { return conesOn() == QLatin1String("J1"); }, 5000),
              qPrintable(conesOn()));
+    results->setCurrentTimeStep(5);
+    QVERIFY2(QTest::qWaitFor([&] { return conesOn().isEmpty(); }, 5000), qPrintable(conesOn()));
     results->setCurrentTimeStep(12);
     QVERIFY2(QTest::qWaitFor([&] { return conesOn().isEmpty(); }, 5000), qPrintable(conesOn()));
-    results->setCurrentTimeStep(5);
+    results->setCurrentTimeStep(2);
     QVERIFY2(QTest::qWaitFor([&] { return conesOn() == QLatin1String("J1"); }, 5000),
              qPrintable(conesOn()));
 
-    // R40b: the row's style rebuilds them. Flooding: J1 floods at step 2 only (at 5 it is
-    // surcharged, not flooding); the color follows.
+    // R40b: the row's style rebuilds them. Flooding: J1 floods at step 2 only; the color follows.
     auto *style = row->surchargeStyle();
     QVERIFY(style);
-    style->setRule(OpenSWMM::Render::SurchargeStyle::Flooding);
+    results->setCurrentTimeStep(5);
     QVERIFY2(QTest::qWaitFor([&] { return conesOn().isEmpty(); }, 5000), qPrintable(conesOn()));
+    style->setRule(OpenSWMM::Render::SurchargeStyle::Flooding);
     results->setCurrentTimeStep(2);
     QVERIFY2(QTest::qWaitFor([&] { return conesOn() == QLatin1String("J1"); }, 5000),
              qPrintable(conesOn()));
@@ -2460,7 +2463,7 @@ void TestGlobeNetworkView::surchargeConesFollowTheResults()
         5000));
     style->setRule(OpenSWMM::Render::SurchargeStyle::Surcharged);
     style->setColor(surchargeConeColor());
-    results->setCurrentTimeStep(5);
+    results->setCurrentTimeStep(2);
     QVERIFY2(QTest::qWaitFor([&] { return conesOn() == QLatin1String("J1"); }, 5000),
              qPrintable(conesOn()));
 

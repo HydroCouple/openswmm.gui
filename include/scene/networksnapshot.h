@@ -168,20 +168,20 @@ struct NetworkChunk {
 
 /*!
  * \struct NetworkStation
- * \brief R40: a node the snapshot draws, where it meets the surface, and the head at which SWMM
- *        counts it surcharged.
- * \details The rule is the engine's (SWMMEngine::initGeometry and its node statistics): the crown
- *          is the highest of the node's invert and, for each link end there, the invert plus the
- *          end's offset (a weir's or an outlet's crest height at its from-node) plus the link's
- *          full depth (none for a pump, a tiny one for an outlet or a dummy section); the node is
- *          surcharged while its head + FUDGE reaches it, under dynamic wave only, never an outfall
- *          and a storage unit only with a surcharge depth.
+ * \brief R40: a node the snapshot draws, where it meets the surface, and the head at or over
+ *        which the 3D view stands a surcharge cone on it.
+ * \details The rule is the Profile Plot's flooding glyph's (owner 2026-12-12: the cones show
+ *          "when surcharged as is shown in the 1d profiles"): the node's invert plus its max depth
+ *          (a virtual junction's rim depth) plus its surcharge depth, less SWMM's FUDGE, for every
+ *          node but an outfall, under any routing. Until then it was the engine's surcharge
+ *          statistic's crown rule, which marked every node whose head stood over its highest pipe
+ *          crown.
  */
 struct NetworkStation {
     quint32 feature = 0; ///< The node's NetworkSnapshot::features entry.
     Vec3d ground;        ///< Where its glyph sits (on the terrain, or the ellipsoid), world.
-    /// Surcharged at or over this head (the crown less SWMM's FUDGE), project length units; NaN:
-    /// never.
+    /// A cone at or over this head (the rim plus the surcharge depth, less SWMM's FUDGE), project
+    /// length units; NaN: never (an outfall).
     double surchargeHead = std::numeric_limits<double>::quiet_NaN();
 };
 

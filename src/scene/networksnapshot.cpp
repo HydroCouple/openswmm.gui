@@ -163,8 +163,7 @@ int rowMarkerShape(OpenSWMM::Render::PointFeatureSublayerStyle::MarkerShape shap
     return int(shape);
 }
 constexpr double kMinGlyphSize = 8.0; ///< R20: node and gage glyphs drawn at least this across, px.
-constexpr double kFudgeFeet = 0.0001; ///< R40: SWMM's FUDGE on the surcharge test, feet.
-constexpr double kTinyDepth = 1.0e-6; ///< R40: an outlet's or a dummy section's full depth.
+constexpr double kFudgeFeet = 0.0001; ///< R40: SWMM's FUDGE, the surcharge test's tolerance, feet.
 /// Pipe fullness: the water's radius over the tube's, so the wall shows a rim at the water line.
 constexpr double kFillShare = 0.97;
 
@@ -557,58 +556,36 @@ NetworkLayerAccess::build(const SWMMModelLayer &layer, const GeoFrame &frame,
         swmm_node_get_invert_elev(engine, node, &invert);
         return heights->relief((invert + offset) * metersPerLength);
     };
-    // R40: the head (project length units) at which each node is surcharged, by the engine's rule
-    // (NetworkStation). The engine sets its own crowns only when a run initializes, and the GUI's
-    // engine stays opened, so they are worked out here as SWMMEngine::initGeometry does.
+    // R40: the head (project length units) at or over which each node carries a surcharge cone
+    // (NetworkStation). Owner 2026-12-12 ("they only need to be shown when surcharged as is shown
+    // in the 1d profiles"): the Profile Plot's flooding test, invert + max depth + surcharge depth
+    // (ProfilePlotWidget; a virtual junction's rim depth stands in for its max depth, as the
+    // profile's renderRimDepth), for every node but an outfall, under any routing. The crown rule
+    // the engine's surcharge statistic uses stood a cone on every node whose head was over its
+    // highest pipe crown, which in a surcharged sewer is most of them.
     std::vector<double> surchargeHead(std::size_t(layer.m_nodes.size()),
                                       std::numeric_limits<double>::quiet_NaN());
-    // Owner 2026-12-09: under the finite-volume routing too, which pressurizes as dynamic wave
-    // does (the engine's statistics count dynamic wave only).
-    const QString routing =
-        layer.getOption(QByteArrayLiteral("FLOW_ROUTING"), QStringLiteral("KINWAVE")).toUpper();
-    if (engine && (routing == QLatin1String("DYNWAVE") || routing == QLatin1String("FV"))) {
+    if (engine) {
         const auto &nodes = layer.m_nodes;
-        std::vector<double> crown(std::size_t(nodes.size()), 0.0);
-        for (int n = 0; n < nodes.size(); ++n)
-            swmm_node_get_invert_elev(engine, n, &crown[std::size_t(n)]);
-        const auto &links = layer.m_links;
-        for (int i = 0; i < links.size(); ++i) {
-            const int ends[2] = {links[i].fromNodeIdx, links[i].toNodeIdx};
-            if (ends[0] < 0 || ends[1] < 0 || ends[0] >= nodes.size() || ends[1] >= nodes.size())
-                continue;
-            // A pump's offsets and full depth are 0: its ends raise nothing.
-            if (links[i].linkType == 1)
-                continue;
-            double offsets[2] = {0.0, 0.0}; // From-node: a weir's or an outlet's crest height.
-            swmm_link_get_offset_up(engine, i, &offsets[0]);
-            swmm_link_get_offset_dn(engine, i, &offsets[1]);
-            int shape = SWMM_XSECT_DUMMY;
-            double g1 = 0.0, g2 = 0.0, g3 = 0.0, g4 = 0.0;
-            double depth = 0.0;
-            if (links[i].linkType != 4 &&
-                swmm_link_get_xsect(engine, i, &shape, &g1, &g2, &g3, &g4) == SWMM_OK &&
-                shape != SWMM_XSECT_DUMMY)
-                depth = openswmmvis::sectionview::linkFullDepth(engine, i, shape, g1, g2, g3, g4,
-                                                                metersPerLength == 1.0);
-            if (!std::isfinite(depth) || !(depth > 0.0))
-                depth = kTinyDepth; // An outlet's or a dummy section's.
-            for (int end = 0; end < 2; ++end) {
-                double invert = 0.0;
-                swmm_node_get_invert_elev(engine, ends[end], &invert);
-                double &top = crown[std::size_t(ends[end])];
-                top = std::max(top, invert + offsets[end] + depth);
-            }
-        }
         const double fudge = kFudgeFeet * (metersPerLength == 1.0 ? core::units::kFtToM : 1.0);
         for (int n = 0; n < nodes.size(); ++n) {
             if (nodes[n].nodeType == 1)
-                continue; // An outfall is never surcharged.
-            double surchargeDepth = 0.0;
-            if (nodes[n].nodeType == 2 &&
-                (swmm_node_get_surcharge_depth(engine, n, &surchargeDepth) != SWMM_OK ||
-                 !(surchargeDepth > 0.0)))
-                continue; // A storage unit only with a surcharge depth.
-            surchargeHead[std::size_t(n)] = crown[std::size_t(n)] - fudge;
+                continue; // An outfall is never surcharged (an open boundary).
+            double invert = 0.0, maxDepth = 0.0, surchargeDepth = 0.0, rimDepth = 0.0;
+            int isVirtual = 0;
+            swmm_node_get_invert_elev(engine, n, &invert);
+            swmm_node_get_max_depth(engine, n, &maxDepth);
+            swmm_node_get_surcharge_depth(engine, n, &surchargeDepth);
+            swmm_node_is_virtual(engine, n, &isVirtual);
+            swmm_node_get_rim_depth(engine, n, &rimDepth);
+            const double rim = (isVirtual != 0 && rimDepth > 0.0) ? rimDepth : maxDepth;
+            if (!std::isfinite(invert) || !std::isfinite(rim))
+                continue;
+            // Less SWMM's FUDGE, so a head the engine holds at the rim (a flooding node under
+            // kinematic wave) counts, as the profile's "at or over" does.
+            surchargeHead[std::size_t(n)] =
+                invert + rim + std::max(0.0, std::isfinite(surchargeDepth) ? surchargeDepth : 0.0) -
+                fudge;
         }
     }
 

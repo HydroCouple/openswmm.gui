@@ -474,11 +474,12 @@ void KindTreeSymbologyPanel::mountSurchargeEditor()
     auto *ruleForm = new QFormLayout(ruleBox);
     auto *rule = new QComboBox(ruleBox);
     rule->setObjectName(QStringLiteral("surchargeConeRule"));
-    rule->addItem(tr("Surcharged (head at or over the crown)"), int(SurchargeStyle::Surcharged));
+    rule->addItem(tr("Surcharged (head at or over the rim)"), int(SurchargeStyle::Surcharged));
     rule->addItem(tr("Flooding (water leaving the node)"), int(SurchargeStyle::Flooding));
     rule->setMinimumWidth(kComboMinWidthPx);
-    rule->setToolTip(tr("Surcharged follows SWMM's rule (dynamic wave only; flooding nodes are "
-                        "surcharged too). Flooding marks the nodes whose overflow is over zero."));
+    rule->setToolTip(tr("Surcharged follows the profile plot's flooding glyph: the head at or over "
+                        "the node's invert plus its max depth plus its surcharge depth (outfalls "
+                        "never). Flooding marks the nodes whose overflow is over zero."));
     bindCombo(rule, st, &SurchargeStyle::rule, &SurchargeStyle::setRule);
     ruleForm->addRow(tr("&Mark nodes:"), rule);
     lay->addWidget(ruleBox);

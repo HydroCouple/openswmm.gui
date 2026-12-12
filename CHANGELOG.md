@@ -107,6 +107,12 @@ and `6.0.0-alpha.4` covers everything from that bump onward. No
 
 ### Fixed
 
+- **The 3D view's surcharge cones follow the profile plot.** A cone stands on a node only while
+  its head is at or over its rim plus its surcharge depth (the profile plot's flooding glyph), for
+  any node but an outfall and under any routing. They followed the engine's surcharge statistic,
+  the head over the highest pipe crown, which in a surcharged sewer marked most nodes. The style's
+  rule reads "Surcharged (head at or over the rim)".
+
 - **An imagery layer above the 2D mesh in the Layers panel paints over the mesh in 3D.** A basemap,
   WMTS/WMS, raster (a DEM's symbology included) or drawn GIS layer placed above the mesh used to be
   drawn under the mesh's cells whatever the tree said; it now covers them at its layer opacity, and
