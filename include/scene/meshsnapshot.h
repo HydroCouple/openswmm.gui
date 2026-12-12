@@ -774,7 +774,9 @@ struct MeshVertexMark {
 
 /*!
  * \struct MeshVertexMarkGroup
- * \brief One layer's shown vertex rows, with the inputs of 2D's LOD gate (meshMarksPass).
+ * \brief One layer's shown vertex rows, with the inputs of 2D's LOD gate (meshMarksPass); or
+ *        the mesh layer's blown-out lids and groundwater markers, which 2D draws at every
+ *        zoom (never gated).
  */
 struct MeshVertexMarkGroup {
     /// Rows in paint order, then vertices; a hidden category gives no mark.
@@ -790,6 +792,11 @@ struct MeshVertexMarkGroup {
  *        buildMeshVertices draws them: \p results' group first, then \p mesh's, each only with a
  *        shown row (a hidden layer's rows are not); each marker in its row's color (the mesh
  *        layer's by its attribute keys, C6a), outline, size and shape at the row's opacity.
+ *        Owner 2026-12-12, as 2D's passes 5b and 5c: \p mesh's coupled vertices after its
+ *        rows, which then skip them, in the coupled row's color and size with the first
+ *        row's shape (its group kept without a row while a vertex is coupled); then a group
+ *        never gated of its blown-out lids and groundwater sources (squares) and node beds
+ *        (diamonds), each at the mesh's bed under it (NaN off the mesh).
  * \param meshMetersPerUnit The mesh layer's meters per elevation unit (buildMeshSnapshot's).
  * \param within Keeps only the markers inside this scene box; null: all.
  * \param pixelsPerUnit Above 0, applies 2D's LOD gate at this scale (meshMarksPass).

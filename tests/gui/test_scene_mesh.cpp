@@ -40,8 +40,10 @@
  * @license   GPL-3.0-or-later
  */
 
+#include "layers/groundwatermapmarkers.h"
 #include "layers/swmm2dmeshlayer.h"
 #include "layers/swmm2dresultslayer.h"
+#include "layers/swmmmodellayer.h"
 #include "map/spatialreferencesystem.h"
 #include "mesh/meshcellgeom.h"
 #include "render/classificationcolorsampler.h"
@@ -52,7 +54,9 @@
 #include "render/qsgpremultiply.h"
 #include "render/resultscalargeometry.h"
 #include "render/sublayers/contourbandsublayer.h"
+#include "render/sublayers/couplednodesublayer.h"
 #include "render/sublayers/flowstreaksublayer.h"
+#include "render/sublayers/groundwatermarkersublayer.h"
 #include "render/sublayers/isolinesublayer.h"
 #include "render/sublayers/meshedgesublayer.h"
 #include "render/sublayers/meshfillsublayer.h"
@@ -76,6 +80,7 @@
 
 #include <QDateTime>
 #include <QDir>
+#include <QFile>
 #include <QImage>
 #include <QOffscreenSurface>
 #include <QRegularExpression>
@@ -1126,6 +1131,8 @@ private slots:
     // Mesh drape (owner 2026-12-09)
     void meshTopologyIsTheWireframe();
     void vertexMarksCarryTheRowsLook();
+    void coupledVerticesTakeTheCoupledStyle();
+    void lidsAndGroundwaterMarkersStandAtEveryZoom();
     void theMeshTakesItsPlacement();
     void arrowsRideTheWaterInEveryPlacement();
     // Phase D (owner 2026-12-09, "Paint into drape"): the displays drawn per pixel.
@@ -5522,6 +5529,310 @@ void TestSceneMesh::vertexMarksCarryTheRowsLook()
     resultsRow->setVisible(false);
     row->setVisible(false);
     QVERIFY(meshVertexMarks(&layer, &meshLayer, 1.0).empty());
+}
+
+void TestSceneMesh::coupledVerticesTakeTheCoupledStyle()
+{
+    // Owner 2026-12-12 (the coupled nodes were not drawn in 3D): a coupled vertex is marked as
+    // 2D's pass 5b draws it, after the rows, which skip it: in the coupled row's color at its
+    // opacity and the layer's, its size, no outline, the first vertex row's shape, at the
+    // vertex's bed; behind the mesh layer's vertex gate, as in 2D; none with its row hidden.
+    SpatialReferenceSystem srs(QStringLiteral("EPSG"), 32632);
+    GeoFrame frame(&srs);
+    std::unique_ptr<FakeSource> source = squaresPlusQuad();
+    mesh::MeshResult result = meshResultOf(*source);
+    result.vertices[4].coupledNode = QStringLiteral("J1");
+    result.vertices[9].coupledNode = QStringLiteral("J2");
+    SWMM2DMeshLayer meshLayer(result);
+    QVERIFY(meshLayer.m_sceneNodes[4].tagged && meshLayer.m_sceneNodes[9].tagged);
+    auto *row = meshLayer.meshNodeSublayer();
+    QVERIFY(row);
+    row->setVisible(true);
+    row->nodeStyle()->setShape(OpenSWMM::Render::MeshNodeStyle::Square);
+    auto *coupled = meshLayer.coupledNodeSublayer();
+    QVERIFY(coupled && coupled->isVisible() && coupled->coupledStyle());
+    coupled->setOpacity(0.5);
+    const QColor coupledColor(20, 120, 220, 200);
+    coupled->coupledStyle()->setColor(coupledColor);
+    coupled->coupledStyle()->setMarkerSizePx(7.0);
+    meshLayer.setOpacity(0.8);
+
+    const std::vector<MeshVertexMarkGroup> groups = meshVertexMarks(nullptr, &meshLayer, 1.0);
+    QCOMPARE(groups.size(), std::size_t(1));
+    const std::vector<MeshVertexMark> &marks = groups[0].marks;
+    QCOMPARE(marks.size(), std::size_t(11)); // the row's nine, then the two coupled
+    for (std::size_t i = 0; i < 9; ++i) {
+        QVERIFY(marks[i].scene != meshLayer.m_sceneNodes[4].pt);
+        QVERIFY(marks[i].scene != meshLayer.m_sceneNodes[9].pt);
+        QVERIFY(unpack(marks[i].fill).rgb() != coupledColor.rgb());
+    }
+    const std::array<int, 2> coupledVertices = {4, 9};
+    for (std::size_t k = 0; k < coupledVertices.size(); ++k) {
+        const int v = coupledVertices[k];
+        const MeshVertexMark &mark = marks[9 + k];
+        QCOMPARE(mark.scene, meshLayer.m_sceneNodes[v].pt);
+        QCOMPARE(mark.bed, double(meshLayer.mesh().vertices[v].z));
+        QCOMPARE(unpack(mark.fill).rgb(), coupledColor.rgb());
+        QCOMPARE(unpack(mark.fill).alpha(), 80); // 200 at the row's 0.5 and the layer's 0.8
+        QCOMPARE(unpack(mark.outline).alpha(), 0);
+        QCOMPARE(mark.outlineWidthPx, 0.0f);
+        QCOMPARE(mark.sizePx, 7.0f);
+        QCOMPARE(mark.shape, int(OpenSWMM::Render::MeshNodeStyle::Square));
+    }
+
+    // The row hidden: the coupled markers alone, behind the mesh layer's gate.
+    row->setVisible(false);
+    const std::vector<MeshVertexMarkGroup> alone = meshVertexMarks(nullptr, &meshLayer, 1.0);
+    QCOMPARE(alone.size(), std::size_t(1));
+    QCOMPARE(alone[0].marks.size(), std::size_t(2));
+    QCOMPARE(alone[0].minCellAreaPx, meshLayer.vertexMinCellAreaPx());
+    constexpr double kFar = 1e-3;
+    QVERIFY(!meshMarksPass(alone[0], kFar));
+    const std::vector<MeshVertexMarkGroup> far =
+        meshVertexMarks(nullptr, &meshLayer, 1.0, nullptr, kFar);
+    QCOMPARE(far.size(), std::size_t(1));
+    QVERIFY(far[0].gated);
+    QVERIFY(far[0].marks.empty());
+
+    // Raised in 3D: the two, in the coupled look.
+    const MeshViewSampling view{meshLayer.m_sceneBBox.adjusted(-1.0, -1.0, 1.0, 1.0), 7.0};
+    QVERIFY(meshMarksPass(alone[0], view.pixelsPerUnit));
+    const auto vertices = buildMeshVertices(nullptr, &meshLayer, 1.0, view, frame, nullptr);
+    QVERIFY(vertices);
+    const auto drawn = markersOf(*vertices);
+    QCOMPARE(drawn.size(), std::size_t(2));
+    for (const auto &[world, marker] : drawn) {
+        Q_UNUSED(world);
+        QCOMPARE(marker.fill, alone[0].marks[0].fill);
+        QCOMPARE(marker.size, 7.0f);
+    }
+
+    // The coupled row hidden: the row marks every vertex, the coupled ones too.
+    row->setVisible(true);
+    coupled->setVisible(false);
+    const std::vector<MeshVertexMarkGroup> rowsOnly = meshVertexMarks(nullptr, &meshLayer, 1.0);
+    QCOMPARE(rowsOnly.size(), std::size_t(1));
+    QCOMPARE(rowsOnly[0].marks.size(), std::size_t(11));
+    for (const MeshVertexMark &mark : rowsOnly[0].marks)
+        QVERIFY(unpack(mark.fill).rgb() != coupledColor.rgb());
+
+    // Nothing coupled, no row shown: no group (2D draws nothing), the coupled row shown or not.
+    coupled->setVisible(true);
+    row->setVisible(false);
+    QVERIFY(meshLayer.applyMeshVertexCoupledNode(4, QString()));
+    QVERIFY(meshLayer.applyMeshVertexCoupledNode(9, QString()));
+    QVERIFY(meshVertexMarks(nullptr, &meshLayer, 1.0).empty());
+    QVERIFY(meshVertexMarks(nullptr, &meshLayer, 1.0, nullptr, kFar).empty()); // far too
+}
+
+namespace
+{
+
+/*!
+ * \brief Phase 4A's groundwater deck (test_gwmapmarkers.cpp) on a bed 10 + 0.1 x + 0.2 y: two
+ *        located sources (Well in cell 3, one-based; Spot at (2, 8)), two scoped ones (no
+ *        marker) and two node beds, J1 at (5, 5) and O1 at (15, 5) with exchange off.
+ */
+const char *kGroundwaterDeck = R"INP([TITLE]
+3D groundwater and coupled markers
+
+[OPTIONS]
+FLOW_UNITS CMS
+FLOW_ROUTING DYNWAVE
+START_DATE 01/01/2026
+START_TIME 00:00:00
+END_DATE 01/01/2026
+END_TIME 01:00:00
+
+[JUNCTIONS]
+J1 8 3 0 0 0
+
+[OUTFALLS]
+O1 7 FREE NO
+
+[CONDUITS]
+C1 J1 O1 30 0.013 0 0 0
+
+[XSECTIONS]
+C1 CIRCULAR 0.5 0 0 0 1
+
+[COORDINATES]
+J1 5 5
+O1 15 5
+
+[POLLUTANTS]
+Tracer MG/L 0 0 0 0 NO * 0 0 0
+
+[2D_OPTIONS]
+MAX_TIMESTEP 5
+REPORT_2D NO
+
+[2D_VERTICES]
+0 0 10
+10 0 11
+20 0 12
+20 10 14
+10 10 13
+0 10 12
+
+[2D_TRIANGLES]
+0 1 4 0.03 0 PAD
+0 4 5 0.03 0 PAD
+1 2 3 0.03 0 LAWN
+1 3 4 0.03 0
+
+[2D_AQUIFER_OPTIONS]
+NODE_ENROLMENT ROWS
+
+[2D_AQUIFER]
+* 10 5 0.40 0.05 2
+
+[2D_AQUIFER_NODE]
+J1 AUTO
+O1 AUTO EXCHANGE NO
+
+[GW_TRANSPORT_OPTIONS]
+TRANSPORT_POLLUTANTS YES
+
+[GW_SOURCES]
+Well  CELL 3  FLOW 0.0005  Tracer CONC 100
+Spot  XY 2 8  FLOW 0.0001
+All   *       FLOW 0.0001
+Pad   TAG PAD FLOW 0.0001
+)INP";
+
+/*! \brief kGroundwaterDeck's mesh as the layer reads it, its vertex 4 (10, 10) coupled to J1. */
+mesh::MeshResult groundwaterMesh()
+{
+    mesh::MeshResult m;
+    for (auto p : {QPointF(0, 0), QPointF(10, 0), QPointF(20, 0), QPointF(20, 10), QPointF(10, 10),
+                   QPointF(0, 10)})
+        m.vertices.append({p, 10.0 + 0.1 * p.x() + 0.2 * p.y()});
+    m.triangles = {{0, 1, 4}, {0, 4, 5}, {1, 2, 3}, {1, 3, 4}};
+    m.vertices[4].coupledNode = QStringLiteral("J1");
+    return m;
+}
+
+} // namespace
+
+void TestSceneMesh::lidsAndGroundwaterMarkersStandAtEveryZoom()
+{
+    // Owner 2026-12-12 (the groundwater markers were not drawn in 3D): the blown-out lids and the
+    // groundwater sources and node beds are marked as 2D's passes 5b and 5c draw them, at every
+    // zoom (their own group, never gated), each at the bed under it (the mesh's planar
+    // interpolation): a lid in the blown-out color and size with its light ring, in the shape
+    // apart from the coupled markers'; a source a square, a bed a diamond, in their colors at the
+    // markers' size; each at its row's opacity and the layer's. The deck is written under
+    // tests/output/globe3d/p5/coupled_groundwater_marks.
+    const QString dir = QStringLiteral(SCENE_TEST_OUTPUT "/coupled_groundwater_marks/") +
+                        QString::fromLatin1(QTest::currentTestFunction());
+    QVERIFY(QDir().mkpath(dir));
+    QFile deck(dir + QStringLiteral("/model.inp"));
+    QVERIFY(deck.open(QIODevice::WriteOnly | QIODevice::Truncate));
+    QCOMPARE(deck.write(kGroundwaterDeck), qint64(qstrlen(kGroundwaterDeck)));
+    deck.close();
+    SWMMModelLayer model{QString()};
+    model.setModelFilePath(deck.fileName());
+    QList<QString> warnings;
+    QList<QString> errors;
+    QVERIFY2(model.loadModel(warnings, errors), qPrintable(errors.join(QLatin1Char('\n'))));
+
+    SpatialReferenceSystem srs(QStringLiteral("EPSG"), 32632);
+    GeoFrame frame(&srs);
+    SWMM2DMeshLayer meshLayer(groundwaterMesh(), QStringLiteral("marks.2dm"));
+    meshLayer.setInfiltrationModel(&model);
+    meshLayer.setBlownOutNodes({QStringLiteral("J1")}, true);
+    QCOMPARE(meshLayer.groundwaterSceneMarkers().size(), 4);
+    QCOMPARE(meshLayer.blownOutMarkerPoints().size(), 1);
+    auto *coupled = meshLayer.coupledNodeSublayer();
+    auto *groundwater = meshLayer.groundwaterMarkerSublayer();
+    QVERIFY(coupled && coupled->isVisible() && groundwater && groundwater->isVisible());
+    meshLayer.meshNodeSublayer()->setVisible(false); // no vertex row: the coupled alone
+    coupled->setOpacity(0.8);
+    groundwater->setOpacity(0.8);
+    groundwater->markerStyle()->setMarkerSizePx(11.0);
+    meshLayer.setOpacity(0.5);
+    const OpenSWMM::Render::CoupledNodeStyle &lid = *coupled->coupledStyle();
+    const OpenSWMM::Render::GroundwaterMarkerStyle &gw = *groundwater->markerStyle();
+
+    const auto alphaOf = [](const QColor &color) {
+        return int(std::lround(color.alpha() * 0.8 * 0.5));
+    };
+    const auto check = [&](const MeshVertexMark &mark, const QPointF &scene, double bed,
+                           const QColor &fill, int shape, float sizePx, const char *what) {
+        QVERIFY2(mark.scene == scene, what);
+        QVERIFY2(std::abs(mark.bed - bed) < 1e-4,
+                 qPrintable(QStringLiteral("%1: bed %2, not %3").arg(what).arg(mark.bed).arg(bed)));
+        QVERIFY2(unpack(mark.fill).rgb() == fill.rgb(), what);
+        QVERIFY2(unpack(mark.fill).alpha() == alphaOf(fill), what);
+        QVERIFY2(mark.shape == shape, what);
+        QVERIFY2(mark.sizePx == sizePx, what);
+    };
+    const auto checkEveryZoom = [&](const MeshVertexMarkGroup &group) {
+        QVERIFY(!group.gated);
+        QCOMPARE(group.marks.size(), std::size_t(5)); // the lid, then the four in their order
+        const int coupledShape = int(meshLayer.meshNodeSublayer()->nodeStyle()->shape());
+        const MeshVertexMark &blown = group.marks[0];
+        check(blown, QPointF(10, -10), 13.0, lid.blownOutColor(),
+              OpenSWMM::Render::CoupledNodeStyle::blownOutShape(coupledShape),
+              float(lid.blownOutSizePx()), "the lid");
+        QCOMPARE(unpack(blown.outline).rgb(), QColor(255, 255, 255).rgb());
+        QCOMPARE(unpack(blown.outline).alpha(), alphaOf(QColor(255, 255, 255, 230)));
+        QCOMPARE(blown.outlineWidthPx, 0.75f);
+        const int square = int(OpenSWMM::Render::MarkerShape::Square);
+        const int diamond = int(OpenSWMM::Render::MarkerShape::Diamond);
+        const auto &scene = meshLayer.groundwaterSceneMarkers();
+        check(group.marks[1], scene[0].pt, 10.0 + 0.1 * 50.0 / 3.0 + 0.2 * 10.0 / 3.0,
+              gw.sourceColor(), square, 11.0f, "Well, at its cell's centroid");
+        check(group.marks[2], QPointF(2, -8), 11.8, gw.sourceColor(), square, 11.0f, "Spot");
+        check(group.marks[3], QPointF(5, -5), 11.5, gw.bedColor(), diamond, 11.0f, "J1's bed");
+        check(group.marks[4], QPointF(15, -5), 12.5, gw.noExchangeColor(), diamond, 11.0f,
+              "O1's bed, exchange off");
+        for (std::size_t i = 1; i < group.marks.size(); ++i) {
+            QCOMPARE(unpack(group.marks[i].outline).alpha(), 0);
+            QCOMPARE(group.marks[i].outlineWidthPx, 0.0f);
+        }
+    };
+
+    // Near: the coupled vertex's group (behind the gate), then the every-zoom group.
+    const std::vector<MeshVertexMarkGroup> near = meshVertexMarks(nullptr, &meshLayer, 1.0);
+    QCOMPARE(near.size(), std::size_t(2));
+    QCOMPARE(near[0].marks.size(), std::size_t(1));
+    QCOMPARE(near[0].marks[0].scene, QPointF(10, -10));
+    checkEveryZoom(near[1]);
+    if (QTest::currentTestFailed())
+        return;
+
+    // Far: the coupled vertex waits for the zoom; the lid and the groundwater markers do not.
+    constexpr double kFar = 1e-3;
+    const std::vector<MeshVertexMarkGroup> far =
+        meshVertexMarks(nullptr, &meshLayer, 1.0, nullptr, kFar);
+    QCOMPARE(far.size(), std::size_t(2));
+    QVERIFY(far[0].gated);
+    QVERIFY(far[0].marks.empty());
+    checkEveryZoom(far[1]);
+    if (QTest::currentTestFailed())
+        return;
+    const MeshViewSampling view{meshLayer.m_sceneBBox.adjusted(-1.0, -1.0, 1.0, 1.0), kFar};
+    const auto vertices = buildMeshVertices(nullptr, &meshLayer, 1.0, view, frame, nullptr);
+    QVERIFY(vertices);
+    QCOMPARE(markersOf(*vertices).size(), std::size_t(5));
+
+    // Each row hides its own: the groundwater row its four, the coupled row the lid.
+    groundwater->setVisible(false);
+    const std::vector<MeshVertexMarkGroup> lidOnly =
+        meshVertexMarks(nullptr, &meshLayer, 1.0, nullptr, kFar);
+    QCOMPARE(lidOnly.size(), std::size_t(2));
+    QCOMPARE(lidOnly[1].marks.size(), std::size_t(1));
+    QCOMPARE(lidOnly[1].marks[0].scene, QPointF(10, -10));
+    coupled->setVisible(false);
+    QVERIFY(meshVertexMarks(nullptr, &meshLayer, 1.0, nullptr, kFar).empty());
+
+    // A hidden layer: none.
+    coupled->setVisible(true);
+    groundwater->setVisible(true);
+    meshLayer.setVisible(false);
+    QVERIFY(meshVertexMarks(nullptr, &meshLayer, 1.0).empty());
 }
 
 void TestSceneMesh::theMeshTakesItsPlacement()

@@ -24,7 +24,9 @@
 #include "render/qsgpremultiply.h"
 #include "render/resultscalargeometry.h"
 #include "render/sublayers/contourbandsublayer.h"
+#include "render/sublayers/couplednodesublayer.h"
 #include "render/sublayers/flowstreaksublayer.h"
+#include "render/sublayers/groundwatermarkersublayer.h"
 #include "render/sublayers/isolinesublayer.h"
 #include "render/sublayers/meshedgesublayer.h"
 #include "render/sublayers/meshfillsublayer.h"
@@ -2739,10 +2741,25 @@ std::vector<MeshVertexMarkGroup> meshVertexMarks(const SWMM2DResultsLayer *resul
         shown(results->meshNodeSublayer()))
         resultRows.append(results->meshNodeSublayer());
     QList<const MeshNodeSublayer *> meshRows;
-    if (mesh && mesh->isVisible() && mesh->opacity() > 0.0)
+    const bool meshShown = mesh && mesh->isVisible() && mesh->opacity() > 0.0;
+    if (meshShown)
         for (const MeshNodeSublayer *row : mesh->vertexRows())
             if (shown(row))
                 meshRows.append(row);
+    // Owner 2026-12-12: the coupled vertices, the blown-out lids and the groundwater markers, as
+    // 2D's passes 5b and 5c draw them.
+    const OpenSWMM::Render::CoupledNodeSublayer *coupled =
+        meshShown ? mesh->coupledNodeSublayer() : nullptr;
+    if (coupled && !coupled->isVisible())
+        coupled = nullptr;
+    const OpenSWMM::Render::GroundwaterMarkerSublayer *groundwater =
+        meshShown ? mesh->groundwaterMarkerSublayer() : nullptr;
+    if (groundwater && (!groundwater->isVisible() || !groundwater->markerStyle()))
+        groundwater = nullptr;
+    // The coupled markers take the first vertex row's shape, as in 2D; the lids another.
+    const MeshNodeSublayer *firstRow = meshShown ? mesh->meshNodeSublayer() : nullptr;
+    const int coupledShape =
+        firstRow && firstRow->nodeStyle() ? int(firstRow->nodeStyle()->shape()) : 0;
     std::vector<MeshVertexMarkGroup> groups;
     groups.reserve(2);
     const auto mark = [&](MeshVertexMarkGroup &group, const QPointF &scene, double bed,
@@ -2785,10 +2802,14 @@ std::vector<MeshVertexMarkGroup> meshVertexMarks(const SWMM2DResultsLayer *resul
                     mark(group, scene[v], bed[std::size_t(v)], *row, VertexLook{}, v, layerOpacity);
         }
     }
-    if (!meshRows.isEmpty()) {
+    if (!meshRows.isEmpty() || coupled) {
         MeshVertexMarkGroup &group = open(mesh->m_sceneBBox, std::size_t(mesh->m_sceneTris.size()),
                                           mesh->vertexMinCellAreaPx());
-        if (!group.gated) {
+        const auto &nodes = mesh->m_sceneNodes;
+        if (meshRows.isEmpty() &&
+            std::none_of(nodes.begin(), nodes.end(), [](const auto &node) { return node.tagged; }))
+            groups.pop_back(); // nothing coupled, no row: no group at any zoom, as with no row
+        else if (!group.gated) {
             const auto &vertices = mesh->mesh().vertices;
             const int n = std::min(int(vertices.size()), int(mesh->m_sceneNodes.size()));
             const double layerOpacity = layerFactor(*mesh);
@@ -2796,8 +2817,67 @@ std::vector<MeshVertexMarkGroup> meshVertexMarks(const SWMM2DResultsLayer *resul
                 // C6a: colored and sized by the row's attribute keys, as 2D draws it.
                 const VertexLook look = vertexLookOf(*row->nodeStyle(), *mesh);
                 for (int v = 0; v < n; ++v)
-                    mark(group, mesh->m_sceneNodes[v].pt, vertices[v].z * meshMetersPerUnit, *row,
-                         look, v, layerOpacity);
+                    if (!coupled || !mesh->m_sceneNodes[v].tagged) // the coupled row draws it
+                        mark(group, mesh->m_sceneNodes[v].pt, vertices[v].z * meshMetersPerUnit,
+                             *row, look, v, layerOpacity);
+            }
+            if (coupled) {
+                // 2D's pass 5b: over the rows, in the coupled color at the row's opacity, its
+                // size, no outline.
+                const OpenSWMM::Render::CoupledNodeStyle *style = coupled->coupledStyle();
+                const quint32 fill =
+                    packWithOpacity(style ? style->color() : QColor(0xff, 0x8c, 0, 235),
+                                    coupled->opacity() * layerOpacity);
+                const float sizePx = style ? float(style->markerSizePx()) : 5.0f;
+                for (int v = 0; v < n; ++v) {
+                    const QPointF &scene = mesh->m_sceneNodes[v].pt;
+                    if (mesh->m_sceneNodes[v].tagged && (!within || within->contains(scene)))
+                        group.marks.push_back({scene, vertices[v].z * meshMetersPerUnit, fill, 0u,
+                                               sizePx, 0.0f, coupledShape});
+                }
+            }
+        }
+    }
+    // At every zoom, as 2D draws them (no vertex gate): the blown-out lids, then the groundwater
+    // sources (squares) and node beds (diamonds), each at the bed under it (none off the mesh).
+    const QVector<QPointF> lids =
+        coupled && coupled->coupledStyle() ? mesh->blownOutMarkerPoints() : QVector<QPointF>();
+    if (!lids.isEmpty() || (groundwater && !mesh->groundwaterSceneMarkers().isEmpty())) {
+        MeshVertexMarkGroup &group = groups.emplace_back(); // never gated
+        group.sceneBox = mesh->m_sceneBBox;
+        group.triangles = std::size_t(mesh->m_sceneTris.size());
+        const double layerOpacity = layerFactor(*mesh);
+        const auto add = [&](const QPointF &scene, quint32 fill, quint32 outline, double sizePx,
+                             double outlineWidthPx, int shape) {
+            if (!within || within->contains(scene))
+                group.marks.push_back({scene,
+                                       mesh->sampleZAt(scene.x(), scene.y()) * meshMetersPerUnit,
+                                       fill, outline, float(sizePx), float(outlineWidthPx), shape});
+        };
+        if (!lids.isEmpty()) {
+            // 2D's pass 5b: in the blown-out color and size, a light ring, apart in shape.
+            const OpenSWMM::Render::CoupledNodeStyle &style = *coupled->coupledStyle();
+            const double opacity = coupled->opacity() * layerOpacity;
+            const quint32 fill = packWithOpacity(style.blownOutColor(), opacity);
+            const quint32 ring = packWithOpacity(QColor(255, 255, 255, 230), opacity);
+            const int shape = OpenSWMM::Render::CoupledNodeStyle::blownOutShape(coupledShape);
+            for (const QPointF &lid : lids)
+                add(lid, fill, ring, style.blownOutSizePx(), 0.75, shape);
+        }
+        if (groundwater) {
+            // 2D's pass 5c: a source a square, a bed a diamond (gray with its exchange off).
+            using Kind = OpenSWMMVis::Groundwater::GroundwaterMapMarker::Kind;
+            using OpenSWMM::Render::MarkerShape;
+            const OpenSWMM::Render::GroundwaterMarkerStyle &style = *groundwater->markerStyle();
+            const double opacity = groundwater->opacity() * layerOpacity;
+            for (const auto &marker : mesh->groundwaterSceneMarkers()) {
+                const QColor color = marker.kind == Kind::Source    ? style.sourceColor()
+                                     : marker.kind == Kind::NodeBed ? style.bedColor()
+                                                                    : style.noExchangeColor();
+                const MarkerShape shape =
+                    marker.kind == Kind::Source ? MarkerShape::Square : MarkerShape::Diamond;
+                add(marker.pt, packWithOpacity(color, opacity), 0u, style.markerSizePx(), 0.0,
+                    int(shape));
             }
         }
     }
