@@ -66,7 +66,7 @@ layout(binding = 9) uniform sampler2D terrainDepth;    // M5: the terrain's dept
 
 vec3 cornerAt(uint index)
 {
-    return texelFetch(triangleCorners, ivec2(int(index % 2048u), int(index / 2048u)), 0).xyz;
+    return texelFetch(triangleCorners, ivec2(int(index % 4096u), int(index / 4096u)), 0).xyz;
 }
 
 // Straight-alpha compositing of top over under.

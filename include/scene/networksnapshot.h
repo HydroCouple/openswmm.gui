@@ -303,15 +303,15 @@ struct ResultColorsSnapshot {
  *          (owner 2026-12-09): the ground is the terrain or the 2D mesh's bed
  *          (HeightField::groundAt); where there is none, over the datum plane, a node's glyph
  *          stands on its top (its rim, or its invert without a body) with no stem and no ground
- *          ring; without any ground the network draws on top, at its inverts under Automatic (the
- *          default) and the invert placements, flat on the plane under On surface.
+ *          ring; without any ground the network draws on top, at its inverts under the invert
+ *          placements, flat on the plane under On surface.
  * \param layer The model layer; its scene cache must be current (the 2D renderers read the same).
  * \param frame The scene's frame for the canvas CRS.
  * \param heights The displayed surface (P3): terrain, mesh bed or datum plane; null for the
  *        ellipsoid, flat.
- * \param placement Where the ground puts the network: Automatic drapes it on a ground and stands
- *        it at its inverts over the plane alone; On surface never elevates it (flat on the plane
- *        without a ground); see-through elevates it but draws it on top.
+ * \param placement Where the network goes: On surface never elevates it (flat on the plane
+ *        without a ground); At inverts stands it at the model's elevations; see-through elevates
+ *        it but draws it on top.
  * \param resultsOnly R34: the network for a results layer shown over the hidden model, as 2D
  *        draws it: built whatever the layer's visibility, every model color transparent, so only
  *        the result colors (ResultColorsSnapshot) show.
@@ -490,25 +490,6 @@ struct PipeFullnessSnapshot {
 [[nodiscard]] std::shared_ptr<const PipeFullnessSnapshot>
 buildPipeFullness(const SWMMResultsLayer &results, const NetworkSnapshot &network,
                   const GeoFrame &frame, const HeightField *heights);
-
-/*!
- * \struct SubcatchmentFills
- * \brief What the globe drapes for the model's subcatchments (P3.5): the visible polygons in scene
- *        coordinates (y down; rings as the layer stores them, holes after the exterior) and the
- *        kind's fill color at the kind's opacity.
- */
-struct SubcatchmentFills {
-    QList<QVector<QPointF>> polygons;
-    QColor color;
-    QList<QColor> colors; ///< C4: per polygon, the shown results row's color; invalid: \c color.
-};
-
-/*! \brief The fills of \p layer; no polygons when the layer or the kind is hidden. GUI thread.
- *  \param results C4: \p layer's shown results layer, or null. When its Subcatchments row is shown,
- *    \c colors holds, per polygon, the color 2D paints it with (displayedColors, at the layer's
- *    opacity); the kind's \c color is the fallback. */
-[[nodiscard]] SubcatchmentFills subcatchmentFills(const SWMMModelLayer &layer,
-                                                  SWMMResultsLayer *results = nullptr);
 
 /*!
  * \struct NetworkPick

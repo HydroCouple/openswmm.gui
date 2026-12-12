@@ -2463,6 +2463,10 @@ public:
     /*! Point-location index over m_sceneTris bboxes (parallel indices). Built in
      *  rebuildSceneGeometry_; accelerates pickCellAt from O(n) to O(cell). */
     MeshSpatialGrid m_triGrid;
+    /// Owner 2026-12-11 (the 3D view locking up over the mesh bed): the point-location grid for
+    /// pickCellAt, its cells two median diagonals wide (a few dozen candidates a query), beside
+    /// m_triGrid's coarse cells that the culling and the flow particles' residency are built on.
+    MeshSpatialGrid m_pickGrid;
 
     /*! Deduplicated mesh edges in scene space (Issue 3). Each undirected edge is
      *  stored exactly once — mirrors SWMM2DMeshLayer's pushEdge — so the

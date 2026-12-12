@@ -65,10 +65,18 @@ struct TileImage {
      *        lies under a 2D mesh and the terrain is not drawn; null where nothing is masked.
      */
     QImage mask;
+    /*!
+     * \brief I3b (owner 2026-12-11): the mesh bed's image, the ground decal's (globe_tile_decal
+     *        .frag), as a mip chain like levels; empty where it is the tiles' image. A layer
+     *        draped on the bed alone, or on the plane or a terrain alone, makes them differ
+     *        (BasemapTileSource::Layer::onTiles, onBed).
+     */
+    std::vector<QImage> bedLevels;
 
-    /*! \brief The mip chain of \p image, scaled to 256 x 256 first; \p mask scaled the same. */
-    static std::shared_ptr<const TileImage> fromImage(const QImage &image,
-                                                      const QImage &mask = QImage());
+    /*! \brief The mip chain of \p image, scaled to 256 x 256 first; \p mask scaled the same;
+     *         \p bed, when not null, the bed's chain (bedLevels). */
+    static std::shared_ptr<const TileImage>
+    fromImage(const QImage &image, const QImage &mask = QImage(), const QImage &bed = QImage());
 };
 
 /*!
@@ -201,6 +209,13 @@ public:
         /// R38: a factor on what the sun lights (the relief and the mesh while the hillshade is
         /// on, the network's solids always); 1 as R30 drew it.
         double sunBrightness = 1.0;
+        /// Owner 2026-12-10 (imagery on the Ground): the Ground is the 2D mesh bed, so the tiles
+        /// stand on the flat plane under the mesh and each tile paints the ground's color and its
+        /// imagery onto the ground under every pixel instead (globe_tile_decal.frag), the mesh at
+        /// its bed and its skirt included (the skirt is ground then: the cells' colors leave it);
+        /// meshBedTop is the bed's highest displayed point (meters), the decal's reach.
+        bool meshBedGround = false;
+        double meshBedTop = 0.0;
     };
 
     /*!
@@ -225,6 +240,9 @@ public:
                                  ///< (QSG_RHI_PROFILE=1); 0 without them.
         qint64 finishedAtNs = 0; ///< When recording finished: std::chrono::steady_clock, ns.
         bool decal = false;      ///< Owner 2026-12-10 (M5): the frame drew the ground decal pass.
+        /// Owner 2026-12-10: the tiles painted the ground's color and imagery onto the ground as
+        /// a decal (FrameInput::meshBedGround, on the globe).
+        bool groundDecal = false;
     };
 
     GlobeRenderer();
@@ -272,6 +290,18 @@ private:
      *        it; remade when the color or its size changes.
      */
     bool ensureDecalTarget(QRhiTexture *color, QRhiTexture *depth);
+    /*!
+     * \brief Owner 2026-12-10 (imagery on the Ground): the pipeline that paints each tile's
+     *        imagery onto the ground under every pixel (globe_tile_decal.vert/frag) in the decal
+     *        target, reading \p depth (the terrain's); remade when the depth or the target changes.
+     */
+    bool ensureGroundDecal(QRhiTexture *depth);
+    /*!
+     * \brief I3b: the bed images' array (m_bedImagery), made the first frame the ground decal
+     *        is wanted: every slot is dropped then, so each tile uploads again with its bed
+     *        image, and the decal's bindings are remade over it.
+     */
+    bool ensureBedImagery(QRhi *rhi, QRhiResourceUpdateBatch *updates);
     int slotFor(const TileId &tile) const;
     int allocateSlot(const TileId &tile);
     int heightSlotFor(const TileId &tile) const;
@@ -316,6 +346,9 @@ private:
     std::unique_ptr<QRhiSampler> m_heightSampler;
     std::unique_ptr<QRhiTexture> m_masks; ///< P5.3: R8 array parallel to m_imagery's slots.
     std::unique_ptr<QRhiSampler> m_maskSampler;
+    /// I3b: the mesh bed's images (TileImage::bedLevels), an RGBA8 array parallel to m_imagery's
+    /// slots that the ground decal reads at its binding 2; null until the decal is first wanted.
+    std::unique_ptr<QRhiTexture> m_bedImagery;
     std::unique_ptr<QRhiShaderResourceBindings> m_tileBindings;
     std::unique_ptr<QRhiShaderResourceBindings> m_skyBindings;
     std::unique_ptr<QRhiGraphicsPipeline> m_tilePipeline;
@@ -331,6 +364,12 @@ private:
     std::unique_ptr<QRhiGraphicsPipeline> m_depthCopyPipeline;
     QRhiTexture *m_decalColor = nullptr;  ///< The frame's color the decal target was made over.
     QRhiTexture *m_decalSource = nullptr; ///< The terrain depth the copy's bindings read.
+    /// Owner 2026-12-10 (imagery on the Ground): the imagery decal's bindings (the tile and frame
+    /// blocks, the imagery, the terrain's depth) and pipeline, against the decal target.
+    std::unique_ptr<QRhiShaderResourceBindings> m_groundDecalBindings;
+    std::unique_ptr<QRhiGraphicsPipeline> m_groundDecalPipeline;
+    QRhiTexture *m_groundDecalDepth = nullptr;
+    QRhiRenderPassDescriptor *m_groundDecalDescriptor = nullptr;
     quint32 m_gridIndexCount = 0;
     quint32 m_tileStride = 0;
     quint32 m_skyStride = 0;

@@ -228,6 +228,8 @@ QString BasemapTileSource::urlFor(const Layer &layer, const TileId &tile)
     QString url = layer.urlTemplate;
     url.replace(QStringLiteral("{s}"), QLatin1String(subdomains[m_subdomain++ % 3]));
     url.replace(QStringLiteral("{z}"), QString::number(tile.z));
+    if (!layer.zoomIds.isEmpty()) // I1: a WMTS matrix's identifier
+        url.replace(QStringLiteral("{m}"), layer.zoomIds.value(tile.z));
     const bool swap = layer.axisOrder == TileAxisOrder::ZYX;
     url.replace(QStringLiteral("{x}"), QString::number(swap ? tile.y : tile.x));
     url.replace(QStringLiteral("{y}"), QString::number(swap ? tile.x : tile.y));
@@ -268,7 +270,7 @@ void BasemapTileSource::startRequest(const TileId &tile)
         QNetworkRequest get(QUrl(urlFor(layer, ancestorAt(tile, layer.maxZoom))));
         get.setAttribute(QNetworkRequest::CacheLoadControlAttribute, QNetworkRequest::PreferCache);
         get.setTransferTimeout(kTransferTimeoutMs);
-        get.setRawHeader("User-Agent", "OpenSWMMVis/1.0 (github.com/calebbuahin/openswmm.gui)");
+        get.setRawHeader("User-Agent", kUserAgent);
         for (auto it = layer.headers.cbegin(); it != layer.headers.cend(); ++it) {
             if (it.key().compare(QStringLiteral("referer"), Qt::CaseInsensitive) == 0)
                 get.setRawHeader("Referer", it.value().toUtf8());
@@ -334,16 +336,35 @@ void BasemapTileSource::compose(const TileId &tile, quint64 revision, QList<Laye
     QImage out(kTileSize, kTileSize, QImage::Format_RGBA8888_Premultiplied);
     out.fill(Qt::transparent);
     QImage mask; // P5.3: gray where a mask layer draws; null while none does.
+    // I3b: the mesh bed's own image, when some layer lies on one surface alone; else the one
+    // image serves both (TileImage::bedLevels empty).
+    const bool split = std::any_of(layers.cbegin(), layers.cend(), [](const Layer &layer) {
+        return !layer.mask && layer.onTiles != layer.onBed;
+    });
+    QImage bed;
+    if (split) {
+        bed = QImage(kTileSize, kTileSize, QImage::Format_RGBA8888_Premultiplied);
+        bed.fill(Qt::transparent);
+    }
     {
         QPainter painter(&out);
         painter.setRenderHint(QPainter::SmoothPixmapTransform);
+        QPainter bedPainter;
+        if (split) {
+            bedPainter.begin(&bed);
+            bedPainter.setRenderHint(QPainter::SmoothPixmapTransform);
+        }
         const QRectF whole(0, 0, kTileSize, kTileSize);
-        // R23: the bundled world only when it is on; a change drops this job's revision.
+        // R23: the bundled world only when it is on; a change drops this job's revision. The
+        // world follows the Ground: it lies on both surfaces.
         if (m_world.load()) {
             const TileId world = ancestorAt(tile, kBundledMaxZoom);
             const QImage bundled = bundledImage(world);
-            if (!bundled.isNull())
+            if (!bundled.isNull()) {
                 painter.drawImage(whole, bundled, cropOf(tile, world, bundled.size()));
+                if (split)
+                    bedPainter.drawImage(whole, bundled, cropOf(tile, world, bundled.size()));
+            }
         }
         for (int i = 0; i < int(layers.size()); ++i) {
             const Layer &layer = layers[i];
@@ -375,11 +396,17 @@ void BasemapTileSource::compose(const TileId &tile, quint64 revision, QList<Laye
                 maskPainter.drawImage(whole, image, part);
                 continue;
             }
-            painter.setOpacity(std::clamp(layer.opacity, 0.0, 1.0));
-            painter.drawImage(whole, image, part);
+            if (layer.onTiles) {
+                painter.setOpacity(std::clamp(layer.opacity, 0.0, 1.0));
+                painter.drawImage(whole, image, part);
+            }
+            if (split && layer.onBed) {
+                bedPainter.setOpacity(std::clamp(layer.opacity, 0.0, 1.0));
+                bedPainter.drawImage(whole, image, part);
+            }
         }
     }
-    store(tile, revision, TileImage::fromImage(out, mask));
+    store(tile, revision, TileImage::fromImage(out, mask, bed));
 }
 
 void BasemapTileSource::store(const TileId &tile, quint64 revision,
@@ -394,8 +421,8 @@ void BasemapTileSource::store(const TileId &tile, quint64 revision,
         Entry &entry = m_cache[tile];
         if (entry.image)
             m_cacheBytes -= entry.bytes;
+        entry.bytes = kImageBytes * (image->bedLevels.empty() ? 1 : 2); // I3b: two chains
         entry.image = std::move(image);
-        entry.bytes = kImageBytes;
         entry.lastUse = ++m_useClock;
         m_cacheBytes += entry.bytes;
         ++m_counters.composed;

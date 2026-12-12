@@ -613,7 +613,7 @@ void TestSceneFullness::pipeFullnessEditorEditsTheRow()
     auto *fillBrush = page->findChild<QComboBox *>(QStringLiteral("pipeFullnessFillBrush"));
     auto *hatch = page->findChild<ColorButton *>(QStringLiteral("pipeFullnessHatchColor"));
     QVERIFY2(hglPattern && fillBrush && hatch, "no dash pattern, fill style or hatch color");
-    QVERIFY(note->text().contains(QStringLiteral("At inverts")));
+    QVERIFY(note->text().contains(QStringLiteral("At invert elevations")));
     QCheckBox *show = nullptr;
     for (QCheckBox *box : page->findChildren<QCheckBox *>())
         if (box->text() == QStringLiteral("Show how full each pipe is in the 3D view"))

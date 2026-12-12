@@ -290,7 +290,8 @@ void appendTriangle(MeshChunk &chunk, const Vec3d &a, const Vec3d &b, const Vec3
  *        wireframe order (C6b), the snapshot each edge's relative slope.
  */
 std::shared_ptr<const MeshSnapshot> buildFromFan(const MeshTopology &topology,
-                                                 const GeoFrame &frame, const HeightField *relief)
+                                                 const GeoFrame &frame, const HeightField *relief,
+                                                 MeshGroundGeometry geometry)
 {
     const QVector<QPointF> &scene = topology.scene;
     const std::vector<double> &bed = topology.bed;
@@ -306,12 +307,30 @@ std::shared_ptr<const MeshSnapshot> buildFromFan(const MeshTopology &topology,
         triCell.size() != fan.size() || cellTri0.size() != std::size_t(cellCount) + 1)
         return nullptr;
 
+    // Scalability S2: a Locator geometry on the ground carries no placement and no triangles
+    // (the locator finds the cells per pixel), so a terrain tile under the mesh rebuilds nothing
+    // here; its mean height (the pick's reference) is sampled.
+    const bool bare = meshBuiltWithoutTriangles(frame, relief, geometry);
     // Every vertex placed once, at its bed (exaggerated as the terrain is).
-    std::vector<Vec3d> world(static_cast<std::size_t>(vertexCount));
+    std::vector<Vec3d> world(bare ? 0 : static_cast<std::size_t>(vertexCount));
     std::vector<char> vertexOk(std::size_t(vertexCount), 0);
     double heightSum = 0.0;
     int placed = 0;
-    for (int v = 0; v < vertexCount; ++v) {
+    if (bare) {
+        constexpr int kHeightSamples = 4096;
+        const int stride = std::max(1, vertexCount / kHeightSamples);
+        for (int v = 0; v < vertexCount; ++v) {
+            const double z = bed[std::size_t(v)];
+            if (!std::isfinite(z))
+                continue;
+            vertexOk[std::size_t(v)] = 1;
+            if (v % stride == 0) {
+                heightSum += meshDisplayedHeight(scene[v], z, frame, relief);
+                ++placed;
+            }
+        }
+    }
+    for (int v = 0; !bare && v < vertexCount; ++v) {
         const double z = bed[std::size_t(v)];
         Vec3d w;
         if (placeAtBed(scene[v], z, frame, relief, w)) {
@@ -389,7 +408,7 @@ std::shared_ptr<const MeshSnapshot> buildFromFan(const MeshTopology &topology,
     // another with the same anchor. Each carries its edges' indices, none for a diagonal.
     const double span = anchorSpan(frame);
     std::map<std::array<long long, 3>, std::size_t> openChunk;
-    for (std::size_t t = 0; t < fan.size(); ++t) {
+    for (std::size_t t = 0; !bare && t < fan.size(); ++t) {
         if (!triangleOk[t])
             continue;
         const auto &tri = fan[t];
@@ -415,7 +434,8 @@ std::shared_ptr<const MeshSnapshot> buildFromFan(const MeshTopology &topology,
         points.reserve(loop.vertices.size());
         canvas.reserve(loop.vertices.size());
         for (int v : loop.vertices) {
-            points.push_back(world[std::size_t(v)]);
+            if (!bare)
+                points.push_back(world[std::size_t(v)]);
             canvas.emplace_back(scene[v].x(), -scene[v].y());
         }
         for (std::size_t i = 0; !out->onGround && i < loop.triangles.size(); ++i) {
@@ -433,7 +453,8 @@ std::shared_ptr<const MeshSnapshot> buildFromFan(const MeshTopology &topology,
             appendTriangle(chunk, topA, topB, baseB, cell, 7u, kNoEdges);
             appendTriangle(chunk, topA, baseB, baseA, cell, 7u, kNoEdges);
         }
-        out->boundaryLoops.push_back(std::move(points));
+        if (!bare)
+            out->boundaryLoops.push_back(std::move(points));
         out->boundaryLoopsCanvas.push_back(std::move(canvas));
     }
     // Owner 2026-12-10: where every vertex stands and each cell's edges by the mesh layer's edge
@@ -454,6 +475,13 @@ std::shared_ptr<const MeshSnapshot> buildFromFan(const MeshTopology &topology,
 }
 
 } // namespace
+
+bool meshBuiltWithoutTriangles(const GeoFrame &frame, const HeightField *relief,
+                               MeshGroundGeometry geometry)
+{
+    return geometry == MeshGroundGeometry::Locator && meshOnGround(frame, relief) &&
+           relief->kind() != HeightField::SurfaceKind::Mesh;
+}
 
 double meshDisplayedHeight(const QPointF &scene, double bed, const GeoFrame &frame,
                            const HeightField *relief)
@@ -564,18 +592,19 @@ MeshTopology meshTopology(const SWMM2DMeshLayer &layer, double metersPerUnit)
     return topology;
 }
 
-std::shared_ptr<const MeshSnapshot>
-buildMeshSnapshot(const SWMM2DResultsLayer &layer, const GeoFrame &frame, const HeightField *relief)
-{
-    return buildFromFan(meshTopology(layer), frame, relief);
-}
-
-std::shared_ptr<const MeshSnapshot> buildMeshSnapshot(const SWMM2DMeshLayer &layer,
+std::shared_ptr<const MeshSnapshot> buildMeshSnapshot(const SWMM2DResultsLayer &layer,
                                                       const GeoFrame &frame,
                                                       const HeightField *relief,
-                                                      double metersPerUnit)
+                                                      MeshGroundGeometry geometry)
 {
-    return buildFromFan(meshTopology(layer, metersPerUnit), frame, relief);
+    return buildFromFan(meshTopology(layer), frame, relief, geometry);
+}
+
+std::shared_ptr<const MeshSnapshot>
+buildMeshSnapshot(const SWMM2DMeshLayer &layer, const GeoFrame &frame, const HeightField *relief,
+                  double metersPerUnit, MeshGroundGeometry geometry)
+{
+    return buildFromFan(meshTopology(layer, metersPerUnit), frame, relief, geometry);
 }
 
 namespace
@@ -802,10 +831,12 @@ quint32 packRgb(const QColor &rgb, quint8 alpha)
  *        row's opacity, as nothing is under the footprint in 3D; no 2D hillshade.
  * \param elevation The cells' beds in the layer's units, and the bed's range.
  * \param attribute The values of a cell attribute key.
+ * \param imageryOnTheBed Owner 2026-12-11 (I3): the ground decal paints imagery on the bed; the
+ *        flat fill is left to it (the ramp and category colors are the row's own display).
  */
 void paintCellRow(const OpenSWMM::Render::MeshFillSublayer &row, const CellValues &elevation,
                   const std::function<CellValues(const QByteArray &)> &attribute,
-                  std::vector<quint32> &out)
+                  std::vector<quint32> &out, bool imageryOnTheBed)
 {
     using OpenSWMM::Render::ClassificationScheme;
     const OpenSWMM::Render::MeshFillStyle *style = row.fillStyle();
@@ -817,6 +848,8 @@ void paintCellRow(const OpenSWMM::Render::MeshFillSublayer &row, const CellValue
     const bool catMode = attrMode && style->colorsByCategory();
     const bool hasElevation = elevation.hasData && elevation.max > elevation.min;
     if (!(hasElevation || attrMode) || !useRamp) {
+        if (imageryOnTheBed) // I3: the imagery is the bed's flat fill
+            return;
         const quint32 flat = packRgb(style->fillColor(), alpha);
         for (quint32 &cell : out)
             cell = overColor(flat, cell);
@@ -1118,24 +1151,20 @@ CellValues meshLayerAttribute(const SWMM2DMeshLayer &layer, const QByteArray &ke
     return out;
 }
 
-/*!
- * \brief Paints every cell row of a mesh layer over \p out, in paint order.
- * \return Whether the rows colored every cell (owner 2026-12-08: the terrain may be cut out).
- */
-bool paintMeshLayerRows(const SWMM2DMeshLayer &layer, std::vector<quint32> &out)
+/*! \brief Paints every cell row of a mesh layer over \p out, in paint order. */
+void paintMeshLayerRows(const SWMM2DMeshLayer &layer, std::vector<quint32> &out,
+                        bool imageryOnTheBed)
 {
     const QList<OpenSWMM::Render::MeshFillSublayer *> rows = layer.cellRows();
     if (rows.isEmpty())
-        return false;
+        return;
     const CellValues beds = meshLayerBeds(layer);
     const auto attribute = [&layer](const QByteArray &key) {
         return meshLayerAttribute(layer, key);
     };
     for (const OpenSWMM::Render::MeshFillSublayer *row : rows)
         if (row)
-            paintCellRow(*row, beds, attribute, out);
-    return !out.empty() &&
-           std::all_of(out.cbegin(), out.cend(), [](quint32 c) { return (c >> 24) != 0u; });
+            paintCellRow(*row, beds, attribute, out, imageryOnTheBed);
 }
 
 /*!
@@ -1278,8 +1307,8 @@ void paintFlatPass(const SWMM2DResultsLayer &layer, const CellPass &pass, std::v
 
 } // namespace
 
-std::shared_ptr<const MeshColorsSnapshot> buildMeshColors(const SWMM2DMeshLayer &layer,
-                                                          const MeshSnapshot *geometry)
+std::shared_ptr<const MeshColorsSnapshot>
+buildMeshColors(const SWMM2DMeshLayer &layer, const MeshSnapshot *geometry, bool imageryOnTheBed)
 {
     const int cellCount = int(layer.mesh().triangles.size());
     if (cellCount <= 0)
@@ -1288,7 +1317,7 @@ std::shared_ptr<const MeshColorsSnapshot> buildMeshColors(const SWMM2DMeshLayer 
     out->colors.assign(std::size_t(cellCount), 0u);
     out->cellCount = cellCount;
     out->revision = ++g_revision;
-    out->coversTerrain = paintMeshLayerRows(layer, out->colors);
+    paintMeshLayerRows(layer, out->colors, imageryOnTheBed);
     if (const auto *row = meshLayerEdges(layer, *out); row && geometry)
         edgeStrokesOf(*row, *geometry, &layer, *out);
     return out;
@@ -1311,7 +1340,8 @@ constexpr double kSelectedVertexSpan = 1000.0;
  *        position in vertexWorld, marked as 2D highlights it.
  */
 void selectMeshEdgesAndVertices(const SWMM2DMeshLayer &mesh, const MeshSnapshot *geometry,
-                                MeshSelectionSnapshot &out)
+                                MeshSelectionSnapshot &out, const GeoFrame *frame,
+                                const HeightField *relief)
 {
     if (!geometry || geometry->cellCount != out.cellCount)
         return;
@@ -1328,12 +1358,28 @@ void selectMeshEdgesAndVertices(const SWMM2DMeshLayer &mesh, const MeshSnapshot 
         ++out.selectedEdges;
     }
     std::map<std::array<long long, 3>, std::size_t> chunkOf;
+    // S2: a Locator geometry on the ground holds no positions: the few highlighted vertices are
+    // placed here, on the ground under them.
+    const bool placed = !geometry->vertexWorld.empty();
     for (int v : mesh.highlightedVertices()) {
-        if (v < 0 || std::size_t(v) >= geometry->vertexWorld.size() ||
-            std::size_t(v) >= geometry->vertexPlaced.size() ||
+        if (v < 0 || std::size_t(v) >= geometry->vertexPlaced.size() ||
             !geometry->vertexPlaced[std::size_t(v)])
             continue;
-        const Vec3d &world = geometry->vertexWorld[std::size_t(v)];
+        Vec3d world;
+        if (placed) {
+            if (std::size_t(v) >= geometry->vertexWorld.size())
+                continue;
+            world = geometry->vertexWorld[std::size_t(v)];
+        } else {
+            if (!frame || v >= mesh.m_sceneNodes.size() ||
+                std::size_t(v) >= mesh.mesh().vertices.size())
+                continue;
+            const QPointF &scene = mesh.m_sceneNodes[v].pt;
+            if (!placeAt(scene,
+                         meshDisplayedHeight(scene, mesh.mesh().vertices[v].z, *frame, relief),
+                         *frame, world))
+                continue;
+        }
         const std::array<long long, 3> key = {(long long)std::floor(world.x / kSelectedVertexSpan),
                                               (long long)std::floor(world.y / kSelectedVertexSpan),
                                               (long long)std::floor(world.z / kSelectedVertexSpan)};
@@ -1364,7 +1410,9 @@ void selectMeshEdgesAndVertices(const SWMM2DMeshLayer &mesh, const MeshSnapshot 
 } // namespace
 
 std::shared_ptr<const MeshSelectionSnapshot> buildMeshSelection(const SWMM2DMeshLayer &layer,
-                                                                const MeshSnapshot *geometry)
+                                                                const MeshSnapshot *geometry,
+                                                                const GeoFrame *frame,
+                                                                const HeightField *relief)
 {
     const int cellCount = int(layer.mesh().triangles.size());
     if (cellCount <= 0)
@@ -1379,14 +1427,14 @@ std::shared_ptr<const MeshSelectionSnapshot> buildMeshSelection(const SWMM2DMesh
         out->flags[std::size_t(cell)] = 1u;
         ++out->selectedCount;
     }
-    selectMeshEdgesAndVertices(layer, geometry, *out);
+    selectMeshEdgesAndVertices(layer, geometry, *out, frame, relief);
     return out;
 }
 
 std::shared_ptr<const MeshColorsSnapshot> buildMeshColors(const SWMM2DResultsLayer &layer,
                                                           const SWMM2DMeshLayer *terrain,
                                                           const MeshSnapshot *geometry,
-                                                          bool fieldsApart)
+                                                          bool fieldsApart, bool imageryOnTheBed)
 {
     const int cellCount = layer.cellCount();
     if (cellCount <= 0 || !layer.source())
@@ -1403,7 +1451,7 @@ std::shared_ptr<const MeshColorsSnapshot> buildMeshColors(const SWMM2DResultsLay
     const bool terrainShown = terrain && terrain->isVisible() && terrain->opacity() > 0.0 &&
                               int(terrain->mesh().triangles.size()) == cellCount;
     if (terrainShown)
-        out->coversTerrain = paintMeshLayerRows(*terrain, out->colors);
+        paintMeshLayerRows(*terrain, out->colors, imageryOnTheBed);
     // C6b: the drawing row's per-edge strokes over the layer's geometry; the terrain's row
     // reads its attribute values by that geometry's edge order (its cells are the layer's).
     if (edgeStyleOf(layer.meshEdgeSublayer(), out->edgeWidth, out->edgeColor)) {
@@ -1445,9 +1493,9 @@ std::shared_ptr<const MeshColorsSnapshot> buildMeshColors(const SWMM2DResultsLay
     return out;
 }
 
-std::shared_ptr<const MeshSelectionSnapshot> buildMeshSelection(const SWMM2DResultsLayer &layer,
-                                                                const SWMM2DMeshLayer *meshRows,
-                                                                const MeshSnapshot *geometry)
+std::shared_ptr<const MeshSelectionSnapshot>
+buildMeshSelection(const SWMM2DResultsLayer &layer, const SWMM2DMeshLayer *meshRows,
+                   const MeshSnapshot *geometry, const GeoFrame *frame, const HeightField *relief)
 {
     const int cellCount = layer.cellCount();
     if (cellCount <= 0)
@@ -1465,7 +1513,7 @@ std::shared_ptr<const MeshSelectionSnapshot> buildMeshSelection(const SWMM2DResu
     // Owner 2026-12-10: the mesh layer's picked edges and vertices show with the results too; its
     // cells and vertices are numbered as the results' (as the cells' colors assume).
     if (meshRows && int(meshRows->mesh().triangles.size()) == cellCount)
-        selectMeshEdgesAndVertices(*meshRows, geometry, *out);
+        selectMeshEdgesAndVertices(*meshRows, geometry, *out, frame, relief);
     return out;
 }
 
@@ -1843,8 +1891,8 @@ bool sameMeshColors(const MeshColorsSnapshot *a, const MeshColorsSnapshot *b)
     if (!a || !b)
         return a == b;
     return a->cellCount == b->cellCount && a->time == b->time &&
-           a->frameRevision == b->frameRevision && a->coversTerrain == b->coversTerrain &&
-           a->edgeWidth == b->edgeWidth && a->edgeColor == b->edgeColor && a->colors == b->colors &&
+           a->frameRevision == b->frameRevision && a->edgeWidth == b->edgeWidth &&
+           a->edgeColor == b->edgeColor && a->colors == b->colors &&
            a->edgeColors == b->edgeColors && sameBits(a->edgeWidths, b->edgeWidths);
 }
 

@@ -59,6 +59,9 @@ class SwmmElementSymbolAdapter : public QObject
     Q_PROPERTY(double groundOutlineWidth READ groundOutlineWidth WRITE setGroundOutlineWidth NOTIFY
                    symbolChanged)
     Q_PROPERTY(double groundOpacity READ groundOpacity WRITE setGroundOpacity NOTIFY symbolChanged)
+    // T1 (owner 2026-12-10): the Storage Units' 3D body.
+    Q_PROPERTY(double bodyScale READ bodyScale WRITE setBodyScale NOTIFY symbolChanged)
+    Q_PROPERTY(QColor bodyColor READ bodyColor WRITE setBodyColor NOTIFY symbolChanged)
     // 3D globe viewer (owner 2026-12-09): the Subcatchments' extrusion (source and transform as
     // ints: 0 Attribute, 1 Result; 0 Linear, 1 Sqrt, 2 Log).
     Q_PROPERTY(
@@ -100,6 +103,8 @@ class SwmmElementSymbolAdapter : public QObject
     Q_CLASSINFO("group:groundOutlineColor", "Ground marker (3D)")
     Q_CLASSINFO("group:groundOutlineWidth", "Ground marker (3D)")
     Q_CLASSINFO("group:groundOpacity", "Ground marker (3D)")
+    Q_CLASSINFO("group:bodyScale", "Body (3D)")
+    Q_CLASSINFO("group:bodyColor", "Body (3D)")
     Q_CLASSINFO("group:extrusionEnabled", "Extrusion (3D)")
     Q_CLASSINFO("group:extrusionSource", "Extrusion (3D)")
     Q_CLASSINFO("group:extrusionAttribute", "Extrusion (3D)")
@@ -130,6 +135,7 @@ public:
         bool arrows = false;       ///< Flow direction arrows: the link kinds.
         bool groundMarker = false; ///< R39: the node kinds meet the ground in 3D.
         bool extrusion = false;    ///< The Subcatchments rise to a value in 3D (2026-12-09).
+        bool body = false;         ///< T1: the Storage Units' 3D body has its own size and color.
     };
 
     /**
@@ -442,6 +448,25 @@ public:
     /*! Whether the kind is the Subcatchments, which can rise to a value in the 3D view; the editor
      *  shows the extrusion's group only then. */
     [[nodiscard]] bool hasExtrusion() const { return m_traits.extrusion; }
+
+    /*! T1: the Storage Units' 3D body (SWMMElementSymbol::bodyScale, bodyColor); setters as
+     *  the others. */
+    [[nodiscard]] double bodyScale() const { return m_sym.bodyScale; }
+    [[nodiscard]] QColor bodyColor() const { return m_sym.bodyColor; }
+    void setBodyScale(double v)
+    {
+        if (qFuzzyCompare(m_sym.bodyScale, v))
+            return;
+        m_sym.bodyScale = v;
+        commit();
+    }
+    void setBodyColor(const QColor &v)
+    {
+        if (m_sym.bodyColor == v)
+            return;
+        m_sym.bodyColor = v;
+        commit();
+    }
 
     [[nodiscard]] bool extrusionEnabled() const { return m_sym.extrusionEnabled; }
     [[nodiscard]] int extrusionSource() const { return m_sym.extrusionSource; }

@@ -357,22 +357,21 @@ void TestTerrainPick::terrainFeathersToTheBase()
 }
 
 /*! \brief Mesh drape (owner 2026-12-09): whether the mesh and what lies on it take the ground's
- *  height (meshOnGround) or their bed. Automatic: on a terrain, at the bed without one (a mesh bed
- *  alone is no terrain); Draped: always; At bed: never. */
+ *  height (meshOnGround) or their bed. Explicit (owner 2026-12-10): Draped always, At bed never,
+ *  a terrain or not; an untouched height field is At bed. */
 void TestTerrainPick::meshPlacementPutsTheMeshOnTheGround()
 {
     HeightField field;
-    QVERIFY(field.meshPlacement() == MeshPlacement::Automatic);
-    QVERIFY2(!field.meshOnGround(), "Automatic without a terrain: at the bed");
+    QVERIFY(field.meshPlacement() == MeshPlacement::AtBed);
+    QVERIFY2(!field.meshOnGround(), "untouched, without a terrain: at the bed");
     const PlateauBed bed(120.0, 10.49, 10.51, 50.49, 50.51);
     field.setMeshBed(&bed);
-    QVERIFY2(!field.meshOnGround(), "a mesh bed is no terrain");
+    QVERIFY2(!field.meshOnGround(), "a mesh bed does not move the mesh");
     field.setMeshPlacement(MeshPlacement::Draped);
     QVERIFY2(field.meshOnGround(), "Draped without a terrain: on the plane");
     AnalyticHeights heights;
     field.setProvider(&heights);
-    field.setMeshPlacement(MeshPlacement::Automatic);
-    QVERIFY2(field.meshOnGround(), "Automatic on a terrain: draped");
+    QVERIFY2(field.meshOnGround(), "Draped on a terrain: on it");
     field.setMeshPlacement(MeshPlacement::AtBed);
     QVERIFY2(!field.meshOnGround(), "At bed on a terrain: at the bed");
 }

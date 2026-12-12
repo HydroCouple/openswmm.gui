@@ -12,8 +12,8 @@
  *                 lowest, the lift the value's height (proportional, fixed, sqrt, log; exaggerated
  *                 with the relief); a result at the step over the run's range.
  *            EX4. the cap at its height in its exact fill color, the wall shaded (offscreen).
- *            EX5. on, the network leaves out the ground outline and the drape the fill; the
- *                 outlet line stays.
+ *            EX5. on, the subcatchments' ground decal (fill and ring, W) is left out; the outlet
+ *                 line stays.
  *            EX6. the prism under a pixel.
  *            Rendering needs a device with texture arrays (Metal on macOS); without one the
  *            offscreen case skips.
@@ -32,6 +32,7 @@
 #include "render/subcatchmentgeometry.h"
 #include "render/sublayers/feature/featuresublayer.h"
 #include "render/sublayers/feature/featuresublayerstyle.h"
+#include "scene/catchmentsnapshot.h"
 #include "scene/extrusionpass.h"
 #include "scene/extrusionsnapshot.h"
 #include "scene/geoframe.h"
@@ -1000,9 +1001,10 @@ void TestSceneExtrusion::extrusionIsPickedUnderThePixel()
 
 void TestSceneExtrusion::extrusionHidesTheGroundOutline()
 {
-    // EX5: with the extrusion on, the network leaves out S1's ground outline (the prism draws its
-    // rim; on the surface the outline would show through the prism) and the drape its fill (the
-    // cap carries the color); S1's outlet line to J1 (R12) stays. Off, both are back.
+    // EX5: with the extrusion on, the subcatchments' ground decal (W: S1's fill and its ring in
+    // one geometry, test_scene_catchments) is left out: the prism draws the cap in the fill and
+    // its rim in the outline. The network never carries S1's ring now, on or off; S1's outlet
+    // line to J1 (R12) stays either way. Off, the decal is back.
     const SWMMElementSymbol symbol = m_layer->subcatchmentSymbol();
     const auto restore = qScopeGuard([&] { m_layer->setSubcatchmentSymbol(symbol); });
     // The outline pen's width, unlike the outlet line's 3 px: it tells the two apart.
@@ -1031,9 +1033,9 @@ void TestSceneExtrusion::extrusionHidesTheGroundOutline()
     off.outlineWidth = kEdgeWidth;
     m_layer->setSubcatchmentSymbol(off);
     const Pieces flat = s1Pieces();
-    QVERIFY2(flat.edges >= 4, qPrintable(QString::number(flat.edges)));
+    QCOMPARE(flat.edges, 0); // the ring is the decal's
     QVERIFY2(flat.other >= 1, "S1's outlet line");
-    QCOMPARE(subcatchmentFills(*m_layer).polygons.size(), 1);
+    QVERIFY(buildCatchmentDecal(*m_layer, *m_frame, nullptr));
 
     SWMMElementSymbol on = off;
     on.extrusionEnabled = true;
@@ -1041,11 +1043,11 @@ void TestSceneExtrusion::extrusionHidesTheGroundOutline()
     const Pieces extruded = s1Pieces();
     QCOMPARE(extruded.edges, 0);
     QCOMPARE(extruded.other, flat.other);
-    QVERIFY(subcatchmentFills(*m_layer).polygons.isEmpty());
+    QVERIFY(!buildCatchmentDecal(*m_layer, *m_frame, nullptr));
 
     m_layer->setSubcatchmentSymbol(off);
-    QCOMPARE(s1Pieces().edges, flat.edges);
-    QCOMPARE(subcatchmentFills(*m_layer).polygons.size(), 1);
+    QCOMPARE(s1Pieces().edges, 0);
+    QVERIFY(buildCatchmentDecal(*m_layer, *m_frame, nullptr));
 }
 
 QTEST_MAIN(TestSceneExtrusion)

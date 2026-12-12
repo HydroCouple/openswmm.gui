@@ -1538,6 +1538,9 @@ public:
     // that header for storage layout and threading contract.
     MeshSpatialGrid m_triGrid;
     MeshSpatialGrid m_edgeGrid;
+    /// Point picks (locateSceneTriAt): cells two diagonals wide, a few dozen candidates a
+    /// query, where the culling grids' sixteen-diagonal cells hold about a thousand.
+    MeshSpatialGrid m_pickGrid;
     QVector<QRectF> m_triBBoxes;  ///< parallel to m_sceneTris
     QVector<QRectF> m_edgeBBoxes; ///< parallel to m_sceneEdges
 

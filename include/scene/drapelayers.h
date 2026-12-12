@@ -15,6 +15,12 @@
  *              in tile pixels).
  *            - The model layer's subcatchment fills: the kind's fill color at the kind's opacity
  *              (the outlines are the network's, P4a).
+ *            - I1 (owner 2026-12-11): a WMTSLayer and a WMSLayer. A WMTS set on the Web Mercator
+ *              pyramid is fetched by the globe itself (a URL layer whose {m} is the set's matrix
+ *              identifier of each zoom); any other set, and every WMS, is drawn on the worker:
+ *              the service's images that cover the tile are fetched there (a QNetworkAccessManager
+ *              a worker, a bounded cache a drape) and resampled through the service's CRS on a
+ *              16-pixel grid of PROJ transforms.
  *            Geometry is converted once, on the GUI thread, to longitude and Mercator y through the
  *            document's GeoFrame; a tile is then an affine map of that plane. The GlobeView builds
  *            a drape when the layer first appears and again after its style or geometry changes,
@@ -37,6 +43,8 @@ class GISVectorLayer;
 class MapExtent;
 class SWMMModelLayer;
 class SWMMResultsLayer;
+class WMSLayer;
+class WMTSLayer;
 
 namespace openswmmvis::scene
 {
@@ -55,20 +63,23 @@ drapeRaster(const GISRasterLayer &layer, const MapExtent &extent, const GeoFrame
 [[nodiscard]] std::optional<BasemapTileSource::Layer> drapePolygons(const GISVectorLayer &layer,
                                                                     const GeoFrame &frame);
 
-/*! \brief The model's subcatchment fills; nothing when the kind is hidden or there are none.
- *  \param results C4: \p layer's shown results layer, or null; its shown Subcatchments row colors
- *    each polygon as 2D paints it (subcatchmentFills), the kind's fill where it paints none. */
-[[nodiscard]] std::optional<BasemapTileSource::Layer>
-drapeSubcatchments(const SWMMModelLayer &layer, const GeoFrame &frame,
-                   SWMMResultsLayer *results = nullptr);
+/*!
+ * \brief I1: the WMTS layer's drape: a Web Mercator set (EPSG:3857 and its aliases, 256-pixel tiles
+ *        on the standard pyramid) as the globe's own URL tiles; any other set drawn from the
+ *        tiles that cover each globe tile at the level whose pixel matches its texel. Nothing
+ *        before the capabilities, without an active layer, or for a CRS not understood.
+ * \param latitudeDeg The model's latitude, for the drawn layer's maxZoom (the zoom whose texel is
+ *        the finest level's pixel).
+ */
+[[nodiscard]] std::optional<BasemapTileSource::Layer> drapeWmts(const WMTSLayer &layer,
+                                                                double latitudeDeg);
 
 /*!
- * \brief P5.3 (R1): the terrain mask of a 2D mesh: a mask layer (BasemapTileSource::Layer::mask)
- *        that fills the footprint inside \p mesh's boundary loops (holes left out), with
- *        renderRevision the snapshot's revision. Nothing when the mesh has no boundary.
+ * \brief I1: the WMS layer's drape: one GetMap a globe tile, in Web Mercator when the service
+ *        offers it (the tile's own extent), else in longitude and latitude or the first CRS
+ *        offered, resampled to the tile. Nothing without an active layer or a CRS understood.
  */
-[[nodiscard]] std::optional<BasemapTileSource::Layer> drapeMeshMask(const MeshSnapshot &mesh,
-                                                                    const GeoFrame &frame);
+[[nodiscard]] std::optional<BasemapTileSource::Layer> drapeWms(const WMSLayer &layer);
 
 } // namespace openswmmvis::scene
 

@@ -66,7 +66,7 @@
 #include "render/sublayers/surchargesublayer.h"
 #include "render/symbollayer.h"
 #include "render/symbolstyle.h"
-#include "scene/drapelayers.h"
+#include "scene/catchmentsnapshot.h"
 #include "scene/extrusionsnapshot.h"
 #include "scene/geoframe.h"
 #include "scene/globesceneitem.h"
@@ -490,24 +490,25 @@ quint64 hashOfLabels(SceneOverlayWidget *overlay)
 }
 
 /*!
- * \brief The subcatchment drape (P3.5) as the imagery composes it: one tile over the model's
- *        south at zoom 17 (about 1.2 m a pixel); 0 without a drape.
+ * \brief W (owner 2026-12-10): the subcatchments' ground decal as the view holds it: its cells'
+ *        colors and strokes over its geometry's size; 0 without a decal.
  */
-quint64 hashOfDrape(const SWMMModelLayer &model, const GeoFrame &frame,
-                    SWMMResultsLayer *results = nullptr)
+quint64 hashOfCatchments(const GlobeView &globe)
 {
-    const std::optional<BasemapTileSource::Layer> drape = drapeSubcatchments(model, frame, results);
-    if (!drape || !drape->render)
+    const std::shared_ptr<const CatchmentDecal> decal = globe.catchments();
+    const std::shared_ptr<const MeshColorsSnapshot> colors = globe.catchmentColors();
+    if (!decal || !decal->mesh || !colors)
         return 0;
-    double lon = 0.0;
-    double lat = 0.0;
-    if (!frame.canvasToGeodetic(kC2X, kC2Y - 90.0, lon, lat))
-        return 0;
-    const QImage image = drape->render(TilePyramid::bounds(TilePyramid::tileAt(lon, lat, 17)), 256);
-    if (image.isNull())
-        return 1;
-    return quint64(qHashBits(image.constBits(), std::size_t(image.sizeInBytes()))) ^
-           quint64(drape->opacity * 1000.0);
+    quint64 hash = 1469598103934665603ull ^ quint64(decal->mesh->vertexCount());
+    for (quint32 color : colors->colors)
+        hash = (hash ^ color) * 1099511628211ull;
+    hash = (hash ^ quint64(qRound(colors->edgeWidth * 16.0) + 1024)) * 1099511628211ull;
+    hash = (hash ^ quint64(colors->edgeColor.rgba())) * 1099511628211ull;
+    for (quint32 color : colors->edgeColors)
+        hash = (hash ^ color) * 1099511628211ull;
+    for (float width : colors->edgeWidths)
+        hash = (hash ^ quint64(qRound(width * 16.0f) + 1024)) * 1099511628211ull;
+    return hash;
 }
 
 /*!
@@ -535,6 +536,8 @@ QString allowedReason(const SwmmElementSymbolAdapter::KindTraits &traits, const 
     if ((name == QLatin1String("showGroundMarker") || name.startsWith(QLatin1String("ground"))) &&
         !traits.groundMarker)
         return QStringLiteral("no ground marker: not a node kind (R39)");
+    if (name.startsWith(QLatin1String("body")) && !traits.body)
+        return QStringLiteral("the 3D body's size and color are a storage unit's (T1)");
     if (name.startsWith(QLatin1String("extrusion")))
         return traits.extrusion
                    ? QStringLiteral("the Subcatchments' extrusion pass (test_scene_extrusion)")
@@ -1636,9 +1639,9 @@ void TestGlobeNetworkView::resultRowLabelsReachThe3DView()
 
 void TestGlobeNetworkView::resultRowColorsReachTheDrape()
 {
-    // C4: the results' Subcatchments row colors the subcatchment drape as 2D paints the polygons
-    // (displayedColors, at the results layer's opacity), step by step; the kind's fill where the
-    // row paints none, and again once the results layer hides.
+    // C4 (W, owner 2026-12-10): the results' Subcatchments row colors the subcatchments' ground
+    // decal as 2D paints the polygons (displayedColors, at the results layer's opacity), step by
+    // step; the kind's fill where the row paints none, and again once the results layer hides.
     const QString folder = outputDir() + QStringLiteral("/drape-colors");
     QVERIFY(QDir().mkpath(folder));
     const QString inp = folder + QStringLiteral("/scene_network.inp");
@@ -1679,71 +1682,37 @@ void TestGlobeNetworkView::resultRowColorsReachTheDrape()
     int s1Row = -1;
     QVERIFY(model->findObjectLocation(QStringLiteral("S1"), &s1Category, &s1Row));
 
-    // The fills: S1 (the fixture's one subcatchment) takes the color 2D paints it with.
-    const SubcatchmentFills fills = subcatchmentFills(*model, results);
-    QCOMPARE(fills.polygons.size(), 1);
-    QCOMPARE(fills.colors.size(), 1);
-    const QColor shown = results->displayedColors(s1Category).value(s1Row);
-    QVERIFY2(shown.isValid(), "2D paints no color for S1");
-    QCOMPARE(fills.colors.first().rgb(), shown.rgb());
-    QVERIFY(!subcatchmentFills(*model).colors.value(0).isValid());
-
-    // The drape: the tile over S1 is painted in that color (its most frequent opaque pixel).
-    const auto dominant = [&](const std::optional<BasemapTileSource::Layer> &drape) -> QColor {
-        if (!drape || !drape->render)
+    // The decal's color of S1 (the fixture's one subcatchment): what 2D paints it with.
+    const auto colorOf = [](const std::shared_ptr<const MeshColorsSnapshot> &colors) -> QColor {
+        if (!colors || colors->colors.empty())
             return QColor();
-        QPointF center;
-        for (const QPointF &p : fills.polygons.first())
-            center += p;
-        center /= fills.polygons.first().size();
-        double lon = 0.0;
-        double lat = 0.0;
-        if (!frame.canvasToGeodetic(center.x(), -center.y(), lon, lat))
-            return QColor();
-        const QImage image =
-            drape->render(TilePyramid::bounds(TilePyramid::tileAt(lon, lat, 17)), 256);
-        QHash<QRgb, int> counts;
-        for (int y = 0; y < image.height(); ++y)
-            for (int x = 0; x < image.width(); ++x) {
-                const QRgb rgb = qUnpremultiply(image.pixel(x, y));
-                if (qAlpha(rgb) > 0)
-                    ++counts[rgb];
-            }
-        QRgb best = 0;
-        int most = 0;
-        for (auto it = counts.cbegin(); it != counts.cend(); ++it)
-            if (it.value() > most) {
-                most = it.value();
-                best = it.key();
-            }
-        return most > 0 ? QColor::fromRgba(best) : QColor();
+        const quint32 c = colors->colors.front();
+        return QColor(int(c & 0xff), int((c >> 8) & 0xff), int((c >> 16) & 0xff), int(c >> 24));
     };
     const auto near = [](const QColor &a, const QColor &b) {
         return a.isValid() && b.isValid() && std::abs(a.red() - b.red()) <= 3 &&
                std::abs(a.green() - b.green()) <= 3 && std::abs(a.blue() - b.blue()) <= 3;
     };
-    const QColor painted = dominant(drapeSubcatchments(*model, frame, results));
+    QTRY_VERIFY(h.globe->catchments() && h.globe->catchments()->rows.size() == 1);
+    const std::shared_ptr<const CatchmentDecal> decal = h.globe->catchments();
+    const QColor shown = results->displayedColors(s1Category).value(s1Row);
+    QVERIFY2(shown.isValid(), "2D paints no color for S1");
+    const QColor built = colorOf(buildCatchmentColors(*model, results, *decal));
     QVERIFY2(
-        near(painted, shown),
+        near(built, shown),
         qPrintable(
-            QStringLiteral("the drape paints %1, 2D %2").arg(describe(painted), describe(shown))));
+            QStringLiteral("the decal paints %1, 2D %2").arg(describe(built), describe(shown))));
+    QCOMPARE(built.alpha(), int(std::lround(shown.alpha() * results->opacity())));
     const QColor modelFill = model->subcatchmentSymbol().fillColor;
-    QVERIFY2(near(dominant(drapeSubcatchments(*model, frame)), modelFill),
-             "without the results the drape leaves the kind's fill");
+    QVERIFY2(near(colorOf(buildCatchmentColors(*model, nullptr, *decal)), modelFill),
+             "without the results the decal leaves the kind's fill");
+    QVERIFY(!near(modelFill, shown));
 
-    // The globe's own drape follows the steps: a later step with another color hands the imagery
-    // a drawn layer with a new revision.
-    const auto drawnRevisions = [&]() {
-        QSet<quint64> revisions;
-        const QList<BasemapTileSource::Layer> layers = h.globe->imagery()->layers();
-        for (const BasemapTileSource::Layer &layer : layers)
-            if (layer.render && !layer.mask)
-                revisions.insert(layer.renderRevision);
-        return revisions;
-    };
-    QVERIFY2(QTest::qWaitFor([&] { return !drawnRevisions().isEmpty(); }, 5000),
-             "the globe drapes nothing");
-    const QSet<quint64> before = drawnRevisions();
+    // The globe's own decal follows the steps: the view's colors are the step's.
+    QTRY_VERIFY2(
+        near(colorOf(h.globe->catchmentColors()), shown),
+        qPrintable(QStringLiteral("the view's decal paints %1, 2D %2")
+                       .arg(describe(colorOf(h.globe->catchmentColors())), describe(shown))));
     QColor later;
     for (int step = 3; step < results->totalTimeSteps() && !later.isValid(); ++step) {
         results->setCurrentTimeStep(step);
@@ -1752,22 +1721,21 @@ void TestGlobeNetworkView::resultRowColorsReachTheDrape()
             later = at;
     }
     QVERIFY2(later.isValid(), "no later step recolors S1");
-    QVERIFY2(QTest::qWaitFor([&] { return drawnRevisions() != before; }, 5000),
-             "the globe's drape keeps the earlier step's revision");
-    // The step's classification may settle after the call (the layer's pool): the drape must
+    // The step's classification may settle after the call (the layer's pool): the decal must
     // paint what 2D paints once both are still.
     QVERIFY2(QTest::qWaitFor(
                  [&] {
                      later = results->displayedColors(s1Category).value(s1Row);
                      return later.isValid() && later.rgb() != shown.rgb() &&
-                            near(dominant(drapeSubcatchments(*model, frame, results)), later);
+                            near(colorOf(h.globe->catchmentColors()), later);
                  },
                  5000),
-             qPrintable(describe(dominant(drapeSubcatchments(*model, frame, results)))));
+             qPrintable(describe(colorOf(h.globe->catchmentColors()))));
 
     // Hidden, the results layer leaves the kind's fill.
     results->setVisible(false);
-    QVERIFY(near(dominant(drapeSubcatchments(*model, frame, results)), modelFill));
+    QTRY_VERIFY2(near(colorOf(h.globe->catchmentColors()), modelFill),
+                 qPrintable(describe(colorOf(h.globe->catchmentColors()))));
 }
 
 void TestGlobeNetworkView::zoomInThenSelectInThe3DView()
@@ -1946,15 +1914,13 @@ void TestGlobeNetworkView::theNetworkStandsOnTheDatumWithoutATerrain()
     display->setExaggeration(1.0);
     QTRY_VERIFY(glyphAt(*h.globe, j2Rim));
 
-    // At inverts over the plane alone (On surface is the default, proved above): still at the
-    // inverts, on top.
-    const quint64 before = h.globe->network()->revision;
-    display->setNetworkPlacement(NetworkPlacement::AtInverts);
-    QTRY_VERIFY(h.globe->network() && h.globe->network()->revision != before);
+    // At inverts is the plane's own placement (owner 2026-12-10: explicit): at the inverts, on
+    // top.
+    QVERIFY(display->networkPlacement() == NetworkPlacement::AtInverts);
     QVERIFY(h.globe->network()->elevated && h.globe->network()->onTop);
     QVERIFY(glyphAt(*h.globe, j2Rim));
 
-    // On surface, chosen: flat on the plane as 2D draws it (Automatic, the default, stood it up).
+    // On surface: flat on the plane as 2D draws it (the plane's default, At inverts, stood it up).
     const quint64 upright = h.globe->network()->revision;
     display->setNetworkPlacement(NetworkPlacement::OnSurface);
     QTRY_VERIFY(h.globe->network() && h.globe->network()->revision != upright);
@@ -2015,8 +1981,9 @@ void TestGlobeNetworkView::theTerrainTakesOverTheDatum()
 
 void TestGlobeNetworkView::theSurfaceComboForcesTheKind()
 {
-    // Datum: the View tab's Surface combo. "Reference plane" leaves the terrain out (the plane at
-    // the lowest invert, the network on top); "Automatic" brings it back.
+    // Datum: the View tab's Ground combo. The flat plane leaves the terrain out (the plane at
+    // the lowest invert, the network at its inverts on top); the terrain brings it back, with a
+    // terrain's default placement (owner 2026-12-10): the network on the ground.
     Harness h;
     QVERIFY(h.open());
     TerrainDisplayModel *display = h.window->terrainDisplay();
@@ -2033,9 +2000,14 @@ void TestGlobeNetworkView::theSurfaceComboForcesTheKind()
     QTRY_VERIFY(h.globe->network() && h.globe->network()->elevated && h.globe->network()->onTop);
     QVERIFY(!h.globe->heightField().hasTerrain());
 
-    display->setHeightSource(HeightSource::Automatic);
+    QVERIFY(display->networkPlacement() == NetworkPlacement::AtInverts); // the plane's default
+
+    display->setHeightSource(HeightSource::Terrain);
     QTRY_COMPARE_WITH_TIMEOUT(display->surfaceKind(), HeightField::SurfaceKind::Terrain, 15000);
     QTRY_COMPARE(display->baseHeight(), kGround);
+    QVERIFY(display->networkPlacement() == NetworkPlacement::OnSurface);
+    QTRY_VERIFY(h.globe->network() && !h.globe->network()->elevated);
+    display->setNetworkPlacement(NetworkPlacement::AtInverts);
     QTRY_VERIFY(h.globe->network() && h.globe->network()->elevated && !h.globe->network()->onTop);
 }
 
@@ -2049,11 +2021,15 @@ void TestGlobeNetworkView::theMeshBedIsTheSurfaceWithoutATerrain()
     QVERIFY(h.open());
     TerrainDisplayModel *display = h.window->terrainDisplay();
     QTRY_COMPARE(display->baseHeight(), 8.0);
-    display->setNetworkPlacement(NetworkPlacement::AtInverts);
 
     SWMM2DMeshLayer *meshLayer = addQuadMesh(h, kJ2X, kC2Y, 15.0);
     QTRY_COMPARE(display->surfaceKind(), HeightField::SurfaceKind::Mesh);
     QCOMPARE(display->baseHeight(), 8.0);
+    // The document's first mesh is its Ground, the network on it (a mesh bed's default); this
+    // case is about the network at its inverts under the bed.
+    QVERIFY(display->heightSource() == HeightSource::MeshBed);
+    QVERIFY(display->networkPlacement() == NetworkPlacement::OnSurface);
+    display->setNetworkPlacement(NetworkPlacement::AtInverts);
     QTRY_VERIFY(h.globe->network() && h.globe->network()->elevated && !h.globe->network()->onTop);
 
     const GeoFrame &frame = *h.globe->frame();
@@ -2105,7 +2081,7 @@ void TestGlobeNetworkView::aMeshBelowTheInvertsSetsTheDatum()
     QVERIFY2(!field.groundAt(lon, lat), "the bed is still the ground over the mesh");
     QCOMPARE(field.heightAt(lon, lat), 3.0);
 
-    display->setHeightSource(HeightSource::Automatic);
+    display->setHeightSource(HeightSource::MeshBed);
     QTRY_COMPARE(display->surfaceKind(), HeightField::SurfaceKind::Mesh);
     QTRY_VERIFY(field.groundAt(lon, lat));
 }
@@ -2113,21 +2089,21 @@ void TestGlobeNetworkView::aMeshBelowTheInvertsSetsTheDatum()
 void TestGlobeNetworkView::aMeshOnTheGroundIsDrawnAsGeometry()
 {
     // Owner 2026-12-10 (the painted drape was blurred): wherever the mesh is placed, its cells
-    // are drawn in 3D and nothing of it is painted into the imagery. On the ground (Draped, or
-    // Automatic on a terrain) its vertices stand on the displayed terrain without a skirt, and
-    // the terrain keeps no mask under the footprint (MeshPass paints the cells onto it per pixel,
-    // owner 2026-12-10 M5); At bed elevations, and Automatic
-    // without a terrain, draw it at its bed with the skirt, the terrain cut out under cells that
-    // color every cell. The vertex markers stay 3D throughout.
+    // are drawn in 3D and nothing of it is painted into the imagery. On the ground (Draped, a
+    // terrain's default) its vertices stand on the displayed terrain without a skirt, and the
+    // terrain keeps no mask under the footprint (MeshPass paints the cells onto it per pixel,
+    // owner 2026-12-10 M5); At bed elevations (the default without a terrain) draws it at its
+    // bed with the skirt, the terrain cut out under cells that color every cell. The vertex
+    // markers stay 3D throughout.
     Harness h;
     QVERIFY(h.open());
     TerrainDisplayModel *display = h.window->terrainDisplay();
     QVERIFY(addQuadMesh(h, kFreeX, kFreeY, 3.0));
     QTRY_VERIFY(h.globe->mesh() && h.globe->meshColors() && !h.globe->meshColors()->colors.empty());
-    QVERIFY2(!h.globe->heightField().meshOnGround(),
-             "Automatic without a terrain is on the ground");
-    QVERIFY2(!h.globe->mesh()->onGround,
-             "Automatic without a terrain puts the snapshot on the ground");
+    QVERIFY(display->heightSource() == HeightSource::MeshBed); // the document's first mesh
+    QVERIFY(display->meshPlacement() == MeshPlacement::AtBed);
+    QVERIFY2(!h.globe->heightField().meshOnGround(), "without a terrain the mesh is on the ground");
+    QVERIFY2(!h.globe->mesh()->onGround, "without a terrain the snapshot is on the ground");
     const quint32 packed = h.globe->meshColors()->colors.front();
     QVERIFY2((packed >> 24) != 0u, "the mesh layer colors no cell");
     const QColor cell(int(packed & 0xffu), int((packed >> 8) & 0xffu), int((packed >> 16) & 0xffu));
@@ -2155,8 +2131,9 @@ void TestGlobeNetworkView::aMeshOnTheGroundIsDrawnAsGeometry()
         }
         return false;
     };
-    // The terrain's mask under the footprint: full under cells that color every cell at the bed,
-    // half under the others; none on the ground (owner 2026-12-10 M5: the decal pushes it back).
+    // No terrain mask in any placement: at the bed the terrain stays where it is, so where the
+    // bed differs from it the difference shows (owner 2026-12-10); on the ground the decal paints
+    // the cells onto it (M5).
     const auto maskOpacity = [&] {
         const QList<BasemapTileSource::Layer> layers = h.globe->imagery()->layers();
         for (const BasemapTileSource::Layer &layer : layers)
@@ -2164,8 +2141,8 @@ void TestGlobeNetworkView::aMeshOnTheGroundIsDrawnAsGeometry()
                 return layer.opacity;
         return -1.0;
     };
-    const double cutOut = h.globe->meshColors()->coversTerrain ? 1.0 : 0.5;
-    QTRY_COMPARE(maskOpacity(), cutOut);
+    QTest::qWait(50); // the imagery sync runs on a zero timer
+    QCOMPARE(maskOpacity(), -1.0);
     QVERIFY2(!paintsTheCell(), "the imagery paints the 3D mesh's cell");
     QVERIFY2(h.globe->sceneItem()->mesh() == h.globe->mesh(), "the cells are not drawn in 3D");
     QVERIFY2(!h.globe->mesh()->skirt.empty(), "no skirt at the bed");
@@ -2194,14 +2171,15 @@ void TestGlobeNetworkView::aMeshOnTheGroundIsDrawnAsGeometry()
                  "At bed elevations keeps the mesh on the ground");
     QTRY_VERIFY2(h.globe->mesh() && !h.globe->mesh()->onGround,
                  "At bed elevations keeps the snapshot on the ground");
-    QTRY_COMPARE(maskOpacity(), cutOut);
+    QTest::qWait(50);
+    QCOMPARE(maskOpacity(), -1.0);
     QVERIFY2(!paintsTheCell(), "the imagery paints the cell at the bed");
     QVERIFY2(h.globe->sceneItem()->mesh() == h.globe->mesh(), "At bed elevations draws no 3D cell");
     QVERIFY2(!h.globe->mesh()->skirt.empty(), "no skirt at the bed");
 
     // A terrain arrives whose minimum is the datum already (the bed's 3 m): only the surface's
-    // kind changes, and Automatic must put the mesh on it.
-    display->setMeshPlacement(MeshPlacement::Automatic);
+    // kind changes, and the document's first terrain, now its ground, must take the mesh on it.
+    display->setMeshPlacement(MeshPlacement::AtBed);
     QTRY_VERIFY(!h.globe->heightField().meshOnGround());
     const double datum = h.globe->heightField().baseHeight();
     QCOMPARE(datum, 3.0);
@@ -2214,10 +2192,11 @@ void TestGlobeNetworkView::aMeshOnTheGroundIsDrawnAsGeometry()
     QTRY_VERIFY2(h.globe->heightField().kind() == HeightField::SurfaceKind::Terrain,
                  "the DEM never became the surface");
     QCOMPARE(h.globe->heightField().baseHeight(), datum);
-    QTRY_VERIFY2(h.globe->heightField().meshOnGround(),
-                 "Automatic on a terrain is not on the ground");
+    QVERIFY(display->heightSource() == HeightSource::Terrain);
+    QVERIFY(display->meshPlacement() == MeshPlacement::Draped);
+    QTRY_VERIFY2(h.globe->heightField().meshOnGround(), "the mesh is not on the first terrain");
     QTRY_VERIFY2(h.globe->mesh() && h.globe->mesh()->onGround,
-                 "Automatic on a terrain does not put the snapshot on it");
+                 "the first terrain does not take the snapshot on it");
     QTRY_COMPARE(maskOpacity(), -1.0); // M5: no mask on the ground
     QVERIFY2(!paintsTheCell(), "the imagery paints the cell on the terrain");
     QVERIFY2(h.globe->sceneItem()->mesh() == h.globe->mesh(),
@@ -2906,8 +2885,7 @@ void TestGlobeNetworkView::everyStylePropertyReachesThe3DView()
     const auto signature = [&]() -> Signature {
         h.loadDeepestTiles(); // the labels' visibility reads the cached height tiles
         const std::shared_ptr<const NetworkSnapshot> network = h.globe->network();
-        return {network ? hashOf(*network) : 0, hashOfLabels(overlay),
-                hashOfDrape(*model, *h.globe->frame())};
+        return {network ? hashOf(*network) : 0, hashOfLabels(overlay), hashOfCatchments(*h.globe)};
     };
     // Writes through the adapter and waits for the rebuild the edit announces (B1).
     const auto rebuildAfter = [&](const std::function<void()> &edit) {
@@ -3165,7 +3143,7 @@ void TestGlobeNetworkView::everyResultRowPropertyReachesThe3DView()
         h.loadDeepestTiles(); // the labels' visibility reads the cached height tiles
         const std::shared_ptr<const NetworkSnapshot> network = h.globe->network();
         return {network ? hashOf(*network) : 0, hashOfColors(h.globe->resultColors()),
-                hashOfLabels(overlay), hashOfDrape(*model, *h.globe->frame(), results)};
+                hashOfLabels(overlay), hashOfCatchments(*h.globe)};
     };
     // Every row change rebuilds the network (C2's connect) and a renderer swap recolors it: wait
     // for either.
@@ -3563,7 +3541,7 @@ void TestGlobeNetworkView::groundMarkerEditsReachTheViewWithResults()
     openswmmvis::ui::SwmmElementSymbolEditor editor(adapter);
     auto *group = editor.findChild<QGroupBox *>(QStringLiteral("groundMarkerGroup"));
     QVERIFY(group);
-    QVERIFY2(group->toolTip().contains(QStringLiteral("At inverts")) &&
+    QVERIFY2(group->toolTip().contains(QStringLiteral("at invert elevations")) &&
                  group->toolTip().contains(QStringLiteral("over results")),
              qPrintable(group->toolTip()));
 }
@@ -4240,21 +4218,14 @@ void TestGlobeNetworkView::resultChannelsReachThe3DView()
 
 void TestGlobeNetworkView::aSymbolEditRepaintsOnlyTheDrapeItChanges()
 {
-    // Owner 2026-12-09: a kind's symbol edit rebuilds the network (B1); the subcatchment drape
-    // repaints for the subcatchments' symbol only, the one kind it paints.
+    // Owner 2026-12-09 (W, 2026-12-10): a kind's symbol edit rebuilds the network (B1); the
+    // subcatchments' ground decal (its colors are rebuilt with the network) changes for the
+    // subcatchments' symbol only, the one kind it paints.
     Harness h;
     QVERIFY(h.open());
     SWMMModelLayer *model = h.window->modelLayer();
     QVERIFY(model->showSubcatchments());
-    const auto drawnRevisions = [&]() {
-        QSet<quint64> revisions;
-        const QList<BasemapTileSource::Layer> layers = h.globe->imagery()->layers();
-        for (const BasemapTileSource::Layer &layer : layers)
-            if (layer.render && !layer.mask)
-                revisions.insert(layer.renderRevision);
-        return revisions;
-    };
-    QVERIFY2(QTest::qWaitFor([&] { return !drawnRevisions().isEmpty(); }, 5000),
+    QVERIFY2(QTest::qWaitFor([&] { return hashOfCatchments(*h.globe) != 0; }, 5000),
              "the globe drapes nothing");
     const auto rebuildAfter = [&](const std::function<void()> &edit) {
         const std::shared_ptr<const NetworkSnapshot> before = h.globe->network();
@@ -4267,9 +4238,9 @@ void TestGlobeNetworkView::aSymbolEditRepaintsOnlyTheDrapeItChanges()
             },
             3000);
     };
-    const QSet<quint64> before = drawnRevisions();
+    const quint64 before = hashOfCatchments(*h.globe);
 
-    // Other kinds' symbols and a link kind's arrows: the network rebuilds, the drape stays.
+    // Other kinds' symbols and a link kind's arrows: the network rebuilds, the decal stays.
     SWMMElementSymbol junction = model->junctionSymbol();
     junction.size += 2.0;
     QVERIFY2(rebuildAfter([&] { model->setJunctionSymbol(junction); }),
@@ -4282,16 +4253,16 @@ void TestGlobeNetworkView::aSymbolEditRepaintsOnlyTheDrapeItChanges()
     QVERIFY2(
         rebuildAfter([&] { model->setLinkArrowsEnabled(SWMMModelLayer::CatConduits, !arrows); }),
         "the conduits' arrows rebuilt no network");
-    QTest::qWait(100); // the imagery syncs at the loop's next turn
-    QVERIFY2(drawnRevisions() == before, "another kind's symbol repainted the subcatchment drape");
+    QVERIFY2(hashOfCatchments(*h.globe) == before,
+             "another kind's symbol recolored the subcatchments' decal");
 
-    // The subcatchments' fill: the drape repaints.
+    // The subcatchments' fill: the decal recolors.
     SWMMElementSymbol subcatchment = model->subcatchmentSymbol();
     subcatchment.fillColor = QColor(230, 40, 40);
     QVERIFY2(rebuildAfter([&] { model->setSubcatchmentSymbol(subcatchment); }),
              "the subcatchments' symbol rebuilt no network");
-    QVERIFY2(QTest::qWaitFor([&] { return drawnRevisions() != before; }, 5000),
-             "the subcatchments' fill repainted no drape");
+    QVERIFY2(QTest::qWaitFor([&] { return hashOfCatchments(*h.globe) != before; }, 5000),
+             "the subcatchments' fill recolored no decal");
 }
 
 QTEST_MAIN(TestGlobeNetworkView)

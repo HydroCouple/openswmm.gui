@@ -70,6 +70,36 @@ public:
     }
 };
 
+/*! \brief A tile service that keeps each request's target and answers 404 Not Found. */
+class RecordingServer : public QTcpServer
+{
+public:
+    QStringList targets;
+
+    RecordingServer()
+    {
+        listen(QHostAddress::LocalHost);
+        connect(this, &QTcpServer::newConnection, this, [this] {
+            while (QTcpSocket *socket = nextPendingConnection()) {
+                connect(socket, &QTcpSocket::readyRead, socket, [this, socket] {
+                    const QByteArray request = socket->readAll();
+                    if (socket->property("answered").toBool())
+                        return;
+                    socket->setProperty("answered", true);
+                    const QList<QByteArray> words =
+                        request.left(request.indexOf("\r\n")).split(' ');
+                    if (words.size() >= 2)
+                        targets.append(QString::fromUtf8(words[1]));
+                    socket->write("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n"
+                                  "Connection: close\r\n\r\n");
+                    socket->disconnectFromHost();
+                });
+                connect(socket, &QTcpSocket::disconnected, socket, &QObject::deleteLater);
+            }
+        });
+    }
+};
+
 /*! \brief One XYZ layer served by \p server. */
 BasemapTileSource::Layer layerOn(const QTcpServer &server)
 {
@@ -126,6 +156,8 @@ private slots:
     void aDrawnLayerNeedsNoNetwork();
     void aDrawnLayersRevisionDropsTheImages();
     void theWorldCanBeSwitchedOff();
+    void aMatrixIdPerZoomNamesTheTile();
+    void aLayerChoosesItsSurfaces();
 };
 
 void TestBasemapTileSource::newestFrameDecidesTheQueue()
@@ -303,6 +335,88 @@ void TestBasemapTileSource::theWorldCanBeSwitchedOff()
     frame(source, {tile});
     QTRY_VERIFY_WITH_TIMEOUT((image = source.tileImage(tile, false)) != nullptr, 10000);
     QVERIFY(opaquePixels(image->levels[0]) > 100);
+}
+
+void TestBasemapTileSource::aMatrixIdPerZoomNamesTheTile()
+{
+    // I1 (owner 2026-12-11): a WMTS layer's KVP GetTile names the tile matrix by the service's
+    // identifier of the zoom, not by the zoom number: {m} is the layer's zoomIds entry of the
+    // tile's zoom, and the ids tell two layers apart.
+    RecordingServer server;
+    QVERIFY(server.isListening());
+    BasemapTileSource source;
+    BasemapTileSource::Layer layer;
+    layer.urlTemplate =
+        QStringLiteral("http://127.0.0.1:%1/wmts?TILEMATRIX={m}&TILECOL={x}&TILEROW={y}")
+            .arg(server.serverPort());
+    layer.maxZoom = 12;
+    for (int z = 0; z <= 12; ++z)
+        layer.zoomIds.append(QStringLiteral("L%1").arg(z));
+    BasemapTileSource::Layer other = layer;
+    other.zoomIds[12] = QStringLiteral("M12");
+    QVERIFY(!(layer == other));
+    source.setLayers({layer});
+    frame(source, {TileId{12, 5, 7}, TileId{3, 1, 2}});
+    QTRY_COMPARE_WITH_TIMEOUT(server.targets.size(), 2, 5000);
+    const QString all = server.targets.join(QLatin1Char(' '));
+    QVERIFY2(server.targets.contains(QStringLiteral("/wmts?TILEMATRIX=L12&TILECOL=5&TILEROW=7")),
+             qPrintable(all));
+    QVERIFY2(server.targets.contains(QStringLiteral("/wmts?TILEMATRIX=L3&TILECOL=1&TILEROW=2")),
+             qPrintable(all));
+}
+
+void TestBasemapTileSource::aLayerChoosesItsSurfaces()
+{
+    // I3b (owner 2026-12-11, "the aerial image should be draped on the mesh"): a layer's surfaces
+    // (Layer::onTiles, Layer::onBed) say which of a tile's two images it joins: the tiles' (the
+    // terrain or the flat plane) and the mesh bed's (the ground decal's). Layers on both make
+    // one image (bedLevels empty: the same); a layer on one side alone splits them: red on the
+    // tiles only and green on the bed only, the world off, give a red tile image and a green bed
+    // image; a bed nothing lies on is clear (the decal paints the ground's color alone). The
+    // flags are part of the snapshot: a change drops the images as any other does.
+    BasemapTileSource source;
+    source.setWorldBasemap(false);
+    source.setLayers({drawnLayer(Qt::red, 1)});
+    frame(source, {TileId{10, 0, 5}});
+    std::shared_ptr<const TileImage> image;
+    QTRY_VERIFY_WITH_TIMEOUT((image = source.tileImage(TileId{10, 0, 5}, false)) != nullptr, 10000);
+    QVERIFY2(image->bedLevels.empty(), "a layer on both surfaces split the tile's images");
+
+    BasemapTileSource::Layer tilesOnly = drawnLayer(Qt::red, 1);
+    tilesOnly.onBed = false;
+    BasemapTileSource::Layer bedOnly = drawnLayer(Qt::green, 2);
+    bedOnly.onTiles = false;
+    const quint64 before = source.revision();
+    source.setLayers({tilesOnly, bedOnly});
+    QVERIFY2(source.revision() != before, "the surfaces changed and the images stayed");
+    frame(source, {TileId{10, 0, 5}});
+    QTRY_VERIFY_WITH_TIMEOUT((image = source.tileImage(TileId{10, 0, 5}, false)) != nullptr, 10000);
+    QCOMPARE(image->bedLevels.size(), image->levels.size());
+    const QColor tiles = image->levels[0].pixelColor(128, 128);
+    const QColor bed = image->bedLevels[0].pixelColor(128, 128);
+    QVERIFY2(tiles.red() > 200 && tiles.green() < 40 && tiles.blue() < 40,
+             qPrintable(QStringLiteral("the tiles' image shows %1").arg(tiles.name())));
+    QVERIFY2(bed.green() > 200 && bed.red() < 40 && bed.blue() < 40,
+             qPrintable(QStringLiteral("the bed's image shows %1").arg(bed.name())));
+
+    // The same two layers, the red one now on both surfaces: a change of the flags alone drops
+    // the images, and the bed shows the green painted over the red.
+    BasemapTileSource::Layer both = drawnLayer(Qt::red, 1);
+    const quint64 split = source.revision();
+    source.setLayers({both, bedOnly});
+    QVERIFY2(source.revision() != split, "the surfaces alone changed and the images stayed");
+    frame(source, {TileId{10, 0, 5}});
+    QTRY_VERIFY_WITH_TIMEOUT((image = source.tileImage(TileId{10, 0, 5}, false)) != nullptr, 10000);
+    QCOMPARE(image->bedLevels.size(), image->levels.size());
+    QVERIFY(image->bedLevels[0].pixelColor(128, 128).green() > 200);
+    QVERIFY(image->levels[0].pixelColor(128, 128).red() > 200);
+
+    source.setLayers({tilesOnly});
+    frame(source, {TileId{10, 0, 5}});
+    QTRY_VERIFY_WITH_TIMEOUT((image = source.tileImage(TileId{10, 0, 5}, false)) != nullptr, 10000);
+    QCOMPARE(image->bedLevels.size(), image->levels.size());
+    QCOMPARE(image->bedLevels[0].pixelColor(128, 128).alpha(), 0);
+    QVERIFY(image->levels[0].pixelColor(128, 128).red() > 200);
 }
 
 QTEST_MAIN(TestBasemapTileSource)

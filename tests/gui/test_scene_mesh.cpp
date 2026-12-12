@@ -18,9 +18,9 @@
  *            own geometry, its cell row's elevation classes, a flat fill, its edge row's color and
  *            visibility; under results, a dry cell shows the mesh layer's fill.
  *            Owner 2026-12-08 (the mesh representation would not turn off): the mesh layer's rows
- *            alone draw it, never the results layer's own mesh row (in no tree, as in 2D); the
- *            terrain is cut out only while they color every cell (coversTerrain); edges draw over
- *            cells that show no color.
+ *            alone draw it, never the results layer's own mesh row (in no tree, as in 2D); edges
+ *            draw over cells that show no color. Owner 2026-12-10: at its bed the mesh stands
+ *            against the terrain as it is, so where the bed differs from it the difference shows.
  *            P5.8a: the mesh vertices (the results layer's "Mesh Vertices" row and the mesh
  *            layer's vertex rows) as markers at the bed, in their rows' color, size, shape and
  *            outline, culled to the view's footprint, held back while the cells are small on the
@@ -72,11 +72,13 @@
 #include "scene/meshpick.h"
 #include "scene/meshsnapshot.h"
 #include "scene/scenecameramodel.h"
+#include "scene/tilepyramid.h"
 
 #include <QDateTime>
 #include <QDir>
 #include <QImage>
 #include <QOffscreenSurface>
+#include <QRegularExpression>
 #include <QTest>
 #include <QTimeZone>
 
@@ -522,6 +524,39 @@ struct Offscreen {
         }
         return image;
     }
+};
+
+/*!
+ * \brief Owner 2026-12-10 (imagery on the Ground): half-transparent imagery, red west of a
+ *        meridian and blue east of it, the same picture on every tile at every zoom.
+ */
+class SplitImagery : public TileImageProvider
+{
+public:
+    explicit SplitImagery(double splitLon) : m_splitLon(splitLon) {}
+    std::shared_ptr<const TileImage> tileImage(const TileId &tile, bool) override
+    {
+        auto it = m_images.find(tile);
+        if (it != m_images.end())
+            return it.value();
+        const TileBounds b = TilePyramid::bounds(tile);
+        QImage image(256, 256, QImage::Format_RGBA8888_Premultiplied);
+        for (int x = 0; x < 256; ++x) {
+            const double lon = b.west + (x + 0.5) / 256.0 * (b.east - b.west);
+            const QColor color = lon < m_splitLon ? QColor(255, 0, 0, 128) : QColor(0, 0, 255, 128);
+            for (int y = 0; y < 256; ++y)
+                image.setPixelColor(x, y, color);
+        }
+        auto made = TileImage::fromImage(image);
+        m_images.insert(tile, made);
+        return made;
+    }
+    int maxDataZoom() const override { return 18; }
+    quint64 revision() const override { return 1; }
+
+private:
+    double m_splitLon;
+    QHash<TileId, std::shared_ptr<const TileImage>> m_images;
 };
 
 /*! \brief A terrain at one height everywhere (test_scene_network's), for the mask (P5.3). */
@@ -1034,15 +1069,21 @@ private slots:
     void aStepChangesColorsOnly();
     // Owner 2026-12-10: a selection change uploads the flags alone (GlobeView keeps the rest)
     void aSelectionChangeUploadsTheFlagsOnly();
+    void aSelectionChangeUploadsItsRowsOnly();
+    void theDecalReadsCornersPastTheFirstRow();
+    void aMeshPastTheTextureLimitIsNotDrawn();
     void selectedVerticesAndEdgesShowIn3D();
     void selectedCellsAreOutlined();
     void theSunShadesTheSlope();
     void brightnessScalesTheSunlitCells();
-    // P5.3
-    void theTerrainIsMaskedUnderTheMesh();
+    // P5.3; owner 2026-12-10: no terrain mask at the bed
+    void atTheBedTheTerrainShowsTheDifference();
     void theSkirtClosesTheEdge();
     // Owner 2026-12-10: the mesh on the ground is drawn as geometry, without a skirt
     void noSkirtOnTheGround();
+    // Scalability S2 (B3, 2026-12-11): a Locator geometry on the ground carries no triangles
+    void onGroundLocatorSnapshotHasNoGeometry();
+    void highlightedVerticesArePlacedWithoutTheGeometry();
     // P5.5
     void meshFillFollowsItsStyle();
     void dryCellsShowTheMeshFill();
@@ -1104,6 +1145,13 @@ private slots:
     void onGroundCellsDrawSharpAtEveryZoom();
     void fieldsFollowTheTerrainOnTheGround();
     void aTranslucentCellIsNeverDoubled();
+    void imageryDrapesOnTheMeshBed();
+    // Owner 2026-12-10: with the mesh bed the Ground, the skirt is ground, treated as the terrain
+    void theSkirtIsGroundUnderTheMeshBed();
+    // Owner 2026-12-11 (I3, "the aerial image should be draped on the mesh")
+    void aColorlessCellIsGroundToo();
+    void theBedWearsTheBedsImagery();
+    void imageryOnTheBedReplacesTheFlatFill();
 };
 
 void TestSceneMesh::snapshotPlacesEveryVertex()
@@ -1520,6 +1568,278 @@ void TestSceneMesh::aStepChangesColorsOnly()
     renderer.release();
 }
 
+void TestSceneMesh::theDecalReadsCornersPastTheFirstRow()
+{
+    // Scalability S1 (2026-12-10): the decal's corners are three texels per display triangle in a
+    // texture MeshPass and the shaders index alike: the same cells numbered from triangle 3,000
+    // on (texel 9,000: the third row at 4,096 a row) draw the same picture.
+    Device device = openDevice();
+    if (!device.rhi)
+        QSKIP("No QRhi device with texture arrays");
+    SpatialReferenceSystem srs(QStringLiteral("EPSG"), 32632);
+    GeoFrame frame(&srs);
+    constexpr float kTerrain = 30.0f;
+    constexpr quint32 kShift = 3000;
+    PlateauHeights plateau(kTerrain);
+    HeightField relief;
+    relief.setProvider(&plateau);
+    relief.setMeshPlacement(MeshPlacement::Draped); // a terrain's default placement
+    SWMM2DResultsLayer layer;
+    showDepthFill(layer, squaresPlusQuad(), {std::vector<float>(9, 1.0f)});
+    const auto colors = buildMeshColors(layer);
+    const auto mesh = buildMeshSnapshot(layer, frame, &relief);
+    QVERIFY(mesh && colors);
+    QVERIFY(mesh->onGround && mesh->triangles > 0);
+    Vec3d center;
+    QVERIFY(frame.canvasToWorld(kX0 + 15.0, kY0 + 10.0, kTerrain, center));
+    SceneCameraModel camera;
+    camera.setFrame(&frame);
+    camera.setViewportSize({400, 300});
+    camera.setMode(SceneCameraModel::Mode::Plan);
+    camera.lookAt(center, 45.0, 0.0, 0.0);
+    const GlobeRenderer::FrameInput input = inputFor(camera);
+    Offscreen offscreen(*device.rhi, {400, 300});
+    QVERIFY(offscreen.ok);
+    const auto drawn = [&](const std::shared_ptr<const MeshSnapshot> &cells,
+                           const std::shared_ptr<const MeshColorsSnapshot> &cellColors,
+                           const std::shared_ptr<const MeshFieldsSnapshot> &fields, bool *decal) {
+        GlobeRenderer renderer;
+        renderer.setHeightProvider(&plateau);
+        auto ownedPass = std::make_unique<MeshPass>();
+        MeshPass *pass = ownedPass.get();
+        renderer.addPass(std::move(ownedPass));
+        pass->setMesh(cells);
+        pass->setColors(cellColors);
+        pass->setFields(fields);
+        pass->setEdgeStyle(1.0, QColor(0, 0, 0));
+        const QImage image = offscreen.draw(renderer, input);
+        *decal = pass->stats().decal && (!fields || pass->stats().fieldLayers > 0);
+        renderer.release();
+        return image;
+    };
+    const auto shiftedMesh = [&](const MeshSnapshot &from) {
+        auto out = std::make_shared<MeshSnapshot>(from);
+        for (MeshChunk &chunk : out->chunks)
+            for (MeshVertex &vertex : chunk.vertices)
+                if (vertex.triangle != kNoMeshTriangle)
+                    vertex.triangle += kShift;
+        out->triangles += kShift;
+        ++out->revision;
+        return out;
+    };
+    bool decal = false;
+    const QImage first = drawn(mesh, colors, nullptr, &decal);
+    QVERIFY(!first.isNull() && decal);
+    const QImage later = drawn(shiftedMesh(*mesh), colors, nullptr, &decal);
+    QVERIFY(!later.isNull() && decal);
+    later.save(outputDir() + QStringLiteral("/decal-corners-past-the-first-row.png"));
+    int cellPixels = 0;
+    GlobeRenderer plain; // the terrain alone: the cells must show against it
+    plain.setHeightProvider(&plateau);
+    const QImage terrain = offscreen.draw(plain, input);
+    plain.release();
+    for (int y = 0; y < first.height(); ++y)
+        for (int x = 0; x < first.width(); ++x)
+            if (first.pixel(x, y) != terrain.pixel(x, y))
+                ++cellPixels;
+    QVERIFY2(cellPixels > 2000, qPrintable(QStringLiteral("%1 pixels of cells").arg(cellPixels)));
+    QCOMPARE(later, first);
+    // The displays drawn per pixel over the cells (Phase D) read the same corners, and their
+    // corner colors from a texture as wide: their triangles renumbered alike draw the same.
+    SWMM2DResultsLayer fieldLayer;
+    showFields(fieldLayer, QStringLiteral("smooth depth"));
+    fieldLayer.smoothDepthFillSublayer()->setOpacity(1.0);
+    const auto under = buildMeshColors(fieldLayer, nullptr, nullptr, true);
+    const auto fields = buildMeshFields(fieldLayer);
+    const auto fieldMesh = buildMeshSnapshot(fieldLayer, frame, &relief);
+    QVERIFY(under && fields && fieldMesh && fieldMesh->onGround);
+    auto shiftedFields = std::make_shared<MeshFieldsSnapshot>(*fields);
+    bool cornerColors = false;
+    for (MeshFieldLayer &fieldLayerRow : shiftedFields->layers) {
+        if (!fieldLayerRow.values.empty())
+            fieldLayerRow.values.insert(fieldLayerRow.values.begin(), kShift, {});
+        if (!fieldLayerRow.colors.empty())
+            fieldLayerRow.colors.insert(fieldLayerRow.colors.begin(), kShift, {});
+        cornerColors = cornerColors || fieldLayerRow.kind == MeshFieldLayer::Kind::Colors;
+    }
+    QVERIFY2(cornerColors, "no layer of corner colors among the fields");
+    shiftedFields->triangles += kShift;
+    ++shiftedFields->revision;
+    const QImage firstFields = drawn(fieldMesh, under, fields, &decal);
+    QVERIFY(!firstFields.isNull() && decal);
+    const QImage laterFields = drawn(shiftedMesh(*fieldMesh), under, shiftedFields, &decal);
+    QVERIFY(!laterFields.isNull() && decal);
+    laterFields.save(outputDir() + QStringLiteral("/decal-fields-past-the-first-row.png"));
+    int fieldPixels = 0;
+    for (int y = 0; y < firstFields.height(); ++y)
+        for (int x = 0; x < firstFields.width(); ++x)
+            if (firstFields.pixel(x, y) != terrain.pixel(x, y))
+                ++fieldPixels;
+    QVERIFY2(fieldPixels > 2000,
+             qPrintable(QStringLiteral("%1 pixels of fields").arg(fieldPixels)));
+    QCOMPARE(laterFields, firstFields);
+}
+
+void TestSceneMesh::aMeshPastTheTextureLimitIsNotDrawn()
+{
+    // Scalability S1 (2026-12-10): a mesh whose per-triangle textures would pass the device's
+    // texture size is left out with a warning and stats().oversize, the frame still drawn (Metal
+    // aborts the process on a texture past its limit: 10M quads on a terrain did, at 2,048 wide).
+    // One real triangle of a mesh that claims 45 million on the ground.
+    Device device = openDevice();
+    if (!device.rhi)
+        QSKIP("No QRhi device with texture arrays");
+    // Ten million quads (twenty million display triangles) fit a 16,384-row texture.
+    static_assert(MeshPass::cornerTextureRows(20000000) <= 16384);
+    static_assert(MeshPass::cornerTextureRows(MeshPass::kCornerTextureWidth) == 3 &&
+                  MeshPass::cornerTextureRows(1) == 1);
+    const int limit = device.rhi->resourceLimit(QRhi::TextureSizeMax);
+    constexpr quint32 kTriangles = 45000000;
+    if (MeshPass::cornerTextureRows(kTriangles) <= limit)
+        QSKIP("This device's textures hold the mesh");
+    SpatialReferenceSystem srs(QStringLiteral("EPSG"), 32632);
+    GeoFrame frame(&srs);
+    auto mesh = std::make_shared<MeshSnapshot>();
+    MeshChunk chunk;
+    QVERIFY(frame.canvasToWorld(kX0, kY0, 0.0, chunk.anchor));
+    for (quint32 corner = 0; corner < 3; ++corner) {
+        MeshVertex vertex;
+        vertex.position[0] = corner == 1 ? 5.0f : 0.0f;
+        vertex.position[1] = corner == 2 ? 5.0f : 0.0f;
+        vertex.packed = packMeshVertex(0, corner, 0);
+        vertex.triangle = 0;
+        chunk.vertices.push_back(vertex);
+    }
+    mesh->chunks.push_back(chunk);
+    mesh->cellCount = 1;
+    mesh->triangles = kTriangles;
+    mesh->onGround = true;
+    mesh->revision = 1;
+    SceneCameraModel camera;
+    lookDown(camera, frame);
+    const GlobeRenderer::FrameInput input = inputFor(camera);
+    Offscreen offscreen(*device.rhi, {400, 300});
+    QVERIFY(offscreen.ok);
+    GlobeRenderer renderer;
+    auto ownedPass = std::make_unique<MeshPass>();
+    MeshPass *pass = ownedPass.get();
+    renderer.addPass(std::move(ownedPass));
+    pass->setMesh(mesh);
+    QTest::ignoreMessage(QtWarningMsg, QRegularExpression(QStringLiteral("3D view: the 2D mesh")));
+    QVERIFY(!offscreen.draw(renderer, input).isNull());
+    QVERIFY(pass->stats().oversize);
+    QCOMPARE(pass->stats().draws, 0);
+    // The mesh as it is (one triangle) draws.
+    auto small = std::make_shared<MeshSnapshot>(*mesh);
+    small->triangles = 1;
+    small->onGround = false;
+    small->revision = 2;
+    pass->setMesh(small);
+    QVERIFY(!offscreen.draw(renderer, input).isNull());
+    QVERIFY(!pass->stats().oversize);
+    QVERIFY(pass->stats().draws > 0);
+    renderer.release();
+}
+
+void TestSceneMesh::aSelectionChangeUploadsItsRowsOnly()
+{
+    // Scalability S1 (2026-12-10): of the flags texture (one byte per cell, 2,048 a row), a
+    // selection change uploads only the rows whose flags changed: a click in a ten-million-cell
+    // mesh writes one row, not ten megabytes. A mesh of three rows of cells: one triangle drawn,
+    // a cell of the third row, so the picture tells where the row was written.
+    Device device = openDevice();
+    if (!device.rhi)
+        QSKIP("No QRhi device with texture arrays");
+    constexpr int kRow = MeshPass::kCellTextureWidth;
+    constexpr int kMeshCells = 3 * kRow;
+    constexpr int kDrawn = 2 * kRow + 7;
+    SpatialReferenceSystem srs(QStringLiteral("EPSG"), 32632);
+    GeoFrame frame(&srs);
+    auto mesh = std::make_shared<MeshSnapshot>();
+    MeshChunk chunk;
+    QVERIFY(frame.canvasToWorld(kX0, kY0, 0.0, chunk.anchor));
+    for (quint32 corner = 0; corner < 3; ++corner) {
+        MeshVertex vertex;
+        vertex.position[0] = corner == 1 ? 5.0f : 0.0f;
+        vertex.position[1] = corner == 2 ? 5.0f : 0.0f;
+        vertex.packed = packMeshVertex(quint32(kDrawn), corner, 0);
+        vertex.triangle = 0;
+        chunk.vertices.push_back(vertex);
+    }
+    mesh->chunks.push_back(chunk);
+    mesh->cellCount = kMeshCells;
+    mesh->triangles = 1;
+    mesh->revision = 1;
+    const auto selectionOf = [&](std::initializer_list<int> cells, quint64 revision) {
+        auto out = std::make_shared<MeshSelectionSnapshot>();
+        out->flags.assign(std::size_t(kMeshCells), 0);
+        for (int cell : cells)
+            out->flags[std::size_t(cell)] = 1;
+        out->cellCount = kMeshCells;
+        out->selectedCount = int(cells.size());
+        out->revision = revision;
+        return out;
+    };
+    SceneCameraModel camera;
+    lookDown(camera, frame);
+    const GlobeRenderer::FrameInput input = inputFor(camera);
+    Offscreen offscreen(*device.rhi, {400, 300});
+    QVERIFY(offscreen.ok);
+    GlobeRenderer renderer;
+    auto ownedPass = std::make_unique<MeshPass>();
+    MeshPass *pass = ownedPass.get();
+    renderer.addPass(std::move(ownedPass));
+    pass->setMesh(mesh);
+    pass->setEdgeStyle(0.0, Qt::transparent);
+    auto colors = std::make_shared<MeshColorsSnapshot>(); // on the GPU once: only the flags count
+    colors->colors.assign(std::size_t(kMeshCells), 0xff3366ffu);
+    colors->cellCount = kMeshCells;
+    colors->revision = 1;
+    pass->setColors(colors);
+    pass->setSelection(selectionOf({10}, 1));
+    const QImage plain = offscreen.draw(renderer, input);
+    QVERIFY(!plain.isNull());
+    QCOMPARE(pass->stats().selected, 1);
+    // One more cell, the drawn one in the third row: that row alone, and the cell shows it.
+    pass->setSelection(selectionOf({10, kDrawn}, 2));
+    const QImage selected = offscreen.drawOnce(renderer, input);
+    QVERIFY(!selected.isNull());
+    QVERIFY(pass->stats().uploadedSelection);
+    QCOMPARE(pass->stats().uploadedBytes, qint64(kRow));
+    QCOMPARE(pass->stats().selected, 2);
+    QVERIFY2(selected != plain, "the drawn cell does not show its selection");
+    // Cleared: the first and the third row, not the one between.
+    pass->setSelection(selectionOf({}, 3));
+    QCOMPARE(offscreen.drawOnce(renderer, input), plain);
+    QCOMPARE(pass->stats().uploadedBytes, qint64(2 * kRow));
+    // Two rows next to each other: both.
+    pass->setSelection(selectionOf({5, kRow + 3}, 30));
+    QVERIFY(!offscreen.drawOnce(renderer, input).isNull());
+    QCOMPARE(pass->stats().uploadedBytes, qint64(2 * kRow));
+    pass->setSelection(selectionOf({}, 31));
+    QVERIFY(!offscreen.drawOnce(renderer, input).isNull());
+    QCOMPARE(pass->stats().uploadedBytes, qint64(2 * kRow));
+    // The same flags again under a new revision: nothing to write.
+    pass->setSelection(selectionOf({}, 4));
+    QVERIFY(!offscreen.drawOnce(renderer, input).isNull());
+    QCOMPARE(pass->stats().uploadedBytes, qint64(0));
+    QVERIFY(!pass->stats().uploadedSelection);
+    // A mesh of other cells takes new textures: their flags are written, equal or not to the
+    // ones the old texture held.
+    auto other = std::make_shared<MeshSnapshot>(*mesh);
+    other->cellCount = kMeshCells - 1;
+    other->revision = 2;
+    auto none = std::make_shared<MeshSelectionSnapshot>();
+    none->flags.assign(std::size_t(kMeshCells - 1), 0);
+    none->cellCount = kMeshCells - 1;
+    none->revision = 5;
+    pass->setMesh(other);
+    pass->setSelection(none);
+    QVERIFY(!offscreen.drawOnce(renderer, input).isNull());
+    QVERIFY(pass->stats().uploadedSelection);
+    renderer.release();
+}
+
 void TestSceneMesh::aSelectionChangeUploadsTheFlagsOnly()
 {
     // Owner 2026-12-10 (selection lag): the pass uploads a buffer only when its snapshot
@@ -1755,103 +2075,105 @@ void TestSceneMesh::brightnessScalesTheSunlitCells()
     renderer.release();
 }
 
-void TestSceneMesh::theTerrainIsMaskedUnderTheMesh()
+void TestSceneMesh::atTheBedTheTerrainShowsTheDifference()
 {
-    // R1: a terrain above the bed is cut out inside the footprint, so the cells show; a dry
-    // cell shows the mesh layer's fill under the results (owner 2026-12-08: the mesh layer's,
-    // which covers every cell); outside the footprint the terrain stays.
+    // Owner 2026-12-10: at its bed elevations the mesh stands at its own bed against the terrain
+    // as it is (P5.3's cut-out under the footprint and the 2026-12-09 push-back are gone), so
+    // where the bed differs from the terrain the difference shows: a terrain over the whole bed
+    // covers the cells; one under it leaves them in view; outside the footprint the terrain is
+    // untouched either way.
     Device device = openDevice();
     if (!device.rhi)
         QSKIP("No QRhi device with texture arrays");
     SpatialReferenceSystem srs(QStringLiteral("EPSG"), 32632);
     GeoFrame frame(&srs);
+    // Opaque cells: the depth class over a mesh layer's flat fill, as 2D composes them.
     std::unique_ptr<FakeSource> source = squaresPlusQuad();
     SWMM2DMeshLayer meshLayer(meshResultOf(*source));
     SWMM2DResultsLayer layer;
-    std::vector<float> depths(9, 1.0f);
-    depths[8] = 0.0f; // the quad is dry
-    showDepthFill(layer, std::move(source), {depths});
-    const QColor bedColor(150, 120, 90);
-    auto *meshFill = meshLayer.meshFillSublayer()->fillStyle();
-    meshFill->setUseElevationRamp(false); // a flat bed: the row classifies it (P5.5)
-    meshFill->setFillColor(bedColor);
+    showDepthFill(layer, std::move(source), {std::vector<float>(9, 1.0f)});
+    meshLayer.meshFillSublayer()->fillStyle()->setUseElevationRamp(false);
+    meshLayer.meshFillSublayer()->fillStyle()->setFillColor(QColor(150, 120, 90));
     const auto colors = buildMeshColors(layer, &meshLayer);
     QVERIFY(colors);
-    QVERIFY2(colors->coversTerrain, "the mesh fill colors every cell, yet does not cover");
-    QCOMPARE(unpack(colors->colors[8]).rgba(), bedColor.rgba());
+    const QColor cell0 = unpack(colors->colors[0]);
+    QCOMPARE(cell0.alpha(), 255);
+    const auto mesh = buildMeshSnapshot(layer, frame, nullptr);
+    QVERIFY(mesh);
+    QVERIFY2(!mesh->onGround, "the mesh is on the ground");
 
     SceneCameraModel camera;
     lookDown(camera, frame);
     const GlobeRenderer::FrameInput input = inputFor(camera);
-    PlateauHeights plateau(float(kBaseHeight + 30.0)); // above the whole bed (20-24 m)
     Offscreen offscreen(*device.rhi, {400, 300});
     QVERIFY(offscreen.ok);
     const QPoint center0 = pixelOf(camera, cellCenter(layer, frame, 0));
-    const QPoint center8 = pixelOf(camera, cellCenter(layer, frame, 8));
-    Vec3d west;
-    QVERIFY(frame.canvasToWorld(kX0 - 8.0, kY0 + 10.0, kBaseHeight + 30.0, west));
-    const QPoint outside = pixelOf(camera, west);
+    // The bed runs 20 to 24 m: a plateau 30 m over it, then one 10 m under it.
+    for (const double height : {kBaseHeight + 30.0, kBaseHeight - 10.0}) {
+        const bool above = height > kBaseHeight;
+        PlateauHeights plateau{float(height)};
+        Vec3d west;
+        QVERIFY(frame.canvasToWorld(kX0 - 8.0, kY0 + 10.0, height, west));
+        const QPoint outside = pixelOf(camera, west);
 
-    // The terrain alone (no imagery, so no mask): the plateau covers the cells.
-    GlobeRenderer plain;
-    plain.setHeightProvider(&plateau);
-    const QImage ground = offscreen.draw(plain, input);
-    QVERIFY(!ground.isNull());
-    plain.release();
-    const QColor terrain = ground.pixelColor(center0);
+        GlobeRenderer plain;
+        plain.setHeightProvider(&plateau);
+        const QImage ground = offscreen.draw(plain, input);
+        QVERIFY(!ground.isNull());
+        plain.release();
+        const QColor terrain = ground.pixelColor(center0);
+        QVERIFY2(colorDistance(terrain, cell0) > 20, "the terrain looks like cell 0");
 
-    const auto mesh = buildMeshSnapshot(layer, frame, nullptr);
-    QVERIFY(mesh);
-    const std::optional<BasemapTileSource::Layer> mask = drapeMeshMask(*mesh, frame);
-    QVERIFY(mask);
-    QVERIFY(mask->mask);
-    QCOMPARE(mask->renderRevision, mesh->revision);
-    BasemapTileSource imagery;
-    imagery.setWorldBasemap(false);
-    imagery.setLayers({*mask});
-    GlobeRenderer renderer;
-    renderer.setHeightProvider(&plateau);
-    renderer.setImageProvider(&imagery);
-    auto ownedPass = std::make_unique<MeshPass>();
-    MeshPass *pass = ownedPass.get();
-    renderer.addPass(std::move(ownedPass));
-    pass->setMesh(mesh);
-    pass->setColors(colors);
-    pass->setEdgeStyle(0.0, Qt::transparent);
-    const QImage image = drawWithTiles(offscreen, renderer, input);
-    QVERIFY(!image.isNull());
-    ground.save(outputDir() + QStringLiteral("/mask-terrain.png"));
-    image.save(outputDir() + QStringLiteral("/mask-with.png"));
-    QVERIFY(imagery.counters().composed > 0);
+        GlobeRenderer renderer;
+        renderer.setHeightProvider(&plateau);
+        auto ownedPass = std::make_unique<MeshPass>();
+        MeshPass *pass = ownedPass.get();
+        renderer.addPass(std::move(ownedPass));
+        pass->setMesh(mesh);
+        pass->setColors(colors);
+        pass->setEdgeStyle(0.0, Qt::transparent);
+        const QImage image = offscreen.draw(renderer, input);
+        QVERIFY(!image.isNull());
+        image.save(
+            outputDir() +
+            QStringLiteral("/bed-%1-terrain.png").arg(QLatin1String(above ? "under" : "over")));
+        QVERIFY2(pass->stats().triangles > 0 && !pass->stats().decal, "the cells did not draw");
 
-    const QColor shown0 = image.pixelColor(center0);
-    QVERIFY2(colorDistance(shown0, unpack(colors->colors[0])) <= 8,
-             qPrintable(QStringLiteral("cell 0 shows %1, its color %2, the terrain %3")
-                            .arg(shown0.name(), unpack(colors->colors[0]).name(), terrain.name())));
-    QVERIFY2(colorDistance(shown0, terrain) > 20, "the terrain still covers cell 0");
-    const QColor shown8 = image.pixelColor(center8);
-    QVERIFY2(colorDistance(shown8, bedColor) <= 8,
-             qPrintable(QStringLiteral("the dry quad shows %1, the bed %2")
-                            .arg(shown8.name(), bedColor.name())));
-    QVERIFY2(
-        colorDistance(image.pixelColor(outside), ground.pixelColor(outside)) <= 2,
-        qPrintable(QStringLiteral("outside the footprint %1, the terrain %2")
-                       .arg(image.pixelColor(outside).name(), ground.pixelColor(outside).name())));
-    renderer.release();
+        const QColor shown0 = image.pixelColor(center0);
+        const QColor expected = above ? terrain : cell0;
+        QVERIFY2(colorDistance(shown0, expected) <= 8,
+                 qPrintable(QStringLiteral("terrain %1 the bed: cell 0 shows %2, expected %3 "
+                                           "(the terrain %4, the cell %5)")
+                                .arg(above ? "over" : "under", shown0.name(), expected.name(),
+                                     terrain.name(), cell0.name())));
+        QVERIFY2(colorDistance(image.pixelColor(outside), ground.pixelColor(outside)) <= 2,
+                 qPrintable(QStringLiteral("outside the footprint %1, the terrain %2")
+                                .arg(image.pixelColor(outside).name(),
+                                     ground.pixelColor(outside).name())));
+        renderer.release();
+    }
 }
 
 void TestSceneMesh::theSkirtClosesTheEdge()
 {
     // R1: the mesh stands 20 m over the ellipsoid; seen from the south at a tilt, the wall from
-    // its south edge down to the ground shows the edge's cell, not what lies under the mesh.
+    // its south edge down to the ground shows the edge's cell, not what lies under the mesh
+    // (owner 2026-12-10: without a terrain mask; the ground is the bare ellipsoid here).
     Device device = openDevice();
     if (!device.rhi)
         QSKIP("No QRhi device with texture arrays");
     SpatialReferenceSystem srs(QStringLiteral("EPSG"), 32632);
     GeoFrame frame(&srs);
+    // Opaque cells (the depth class over a mesh layer's flat fill): the wall's color is then
+    // its cell's, whatever lies behind the wall.
+    std::unique_ptr<FakeSource> source = squaresPlusQuad();
+    SWMM2DMeshLayer meshLayer(meshResultOf(*source));
     SWMM2DResultsLayer layer;
-    showDepthFill(layer, squaresPlusQuad(), {std::vector<float>(9, 1.0f)});
-    const auto colors = buildMeshColors(layer);
+    showDepthFill(layer, std::move(source), {std::vector<float>(9, 1.0f)});
+    meshLayer.meshFillSublayer()->fillStyle()->setUseElevationRamp(false);
+    meshLayer.meshFillSublayer()->fillStyle()->setFillColor(QColor(150, 120, 90));
+    const auto colors = buildMeshColors(layer, &meshLayer);
+    QCOMPARE(unpack(colors->colors[0]).alpha(), 255);
     const auto mesh = buildMeshSnapshot(layer, frame, nullptr);
     QVERIFY(mesh);
     QVERIFY2(!mesh->skirt.empty(), "no skirt");
@@ -1875,13 +2197,7 @@ void TestSceneMesh::theSkirtClosesTheEdge()
     QVERIFY(frame.worldToCanvas(camera.view().eye, eyeX, eyeY, eyeHeight));
     QVERIFY2(eyeY < kY0, qPrintable(QStringLiteral("eye at y %1").arg(eyeY - kY0)));
 
-    const std::optional<BasemapTileSource::Layer> mask = drapeMeshMask(*mesh, frame);
-    QVERIFY(mask);
-    BasemapTileSource imagery;
-    imagery.setWorldBasemap(false);
-    imagery.setLayers({*mask});
     GlobeRenderer renderer;
-    renderer.setImageProvider(&imagery);
     auto ownedPass = std::make_unique<MeshPass>();
     MeshPass *pass = ownedPass.get();
     renderer.addPass(std::move(ownedPass));
@@ -1890,7 +2206,7 @@ void TestSceneMesh::theSkirtClosesTheEdge()
     pass->setEdgeStyle(0.0, Qt::transparent);
     Offscreen offscreen(*device.rhi, {400, 300});
     QVERIFY(offscreen.ok);
-    const QImage image = drawWithTiles(offscreen, renderer, inputFor(camera));
+    const QImage image = offscreen.draw(renderer, inputFor(camera));
     QVERIFY(!image.isNull());
     image.save(outputDir() + QStringLiteral("/skirt.png"));
     QCOMPARE(pass->stats().skirtTriangles, 2 * 10); // 10 boundary edges, two triangles each
@@ -1912,7 +2228,7 @@ void TestSceneMesh::noSkirtOnTheGround()
     // Owner 2026-12-10 (the mesh drawn as geometry on the ground, the painted drape retired): on
     // the ground (HeightField::meshOnGround) the vertices stand on the displayed terrain, so
     // there is no gap to close: no skirt, the boundary loops kept (the terrain mask needs them).
-    // At the bed, and Automatic without a terrain, the skirt closes the gap as before.
+    // At the bed (a height field's own default), the skirt closes the gap as before.
     SpatialReferenceSystem srs(QStringLiteral("EPSG"), 32632);
     GeoFrame frame(&srs);
     SWMM2DResultsLayer layer;
@@ -1935,12 +2251,12 @@ void TestSceneMesh::noSkirtOnTheGround()
     QVERIFY2(!atBed->skirt.empty(), "no skirt at the bed");
     QCOMPARE(atBed->boundaryLoops.size(), std::size_t(1));
 
-    relief.setMeshPlacement(MeshPlacement::Automatic);
-    QVERIFY(!relief.meshOnGround());
-    const auto automatic = buildMeshSnapshot(layer, frame, &relief);
-    QVERIFY(automatic);
-    QVERIFY(!automatic->onGround);
-    QVERIFY2(!automatic->skirt.empty(), "Automatic without a terrain builds no skirt");
+    HeightField untouched; // explicit (owner 2026-12-10): a height field starts at the bed
+    QVERIFY(!untouched.meshOnGround());
+    const auto byDefault = buildMeshSnapshot(layer, frame, &untouched);
+    QVERIFY(byDefault);
+    QVERIFY(!byDefault->onGround);
+    QVERIFY2(!byDefault->skirt.empty(), "an untouched height field builds no skirt");
 
     // A flat frame (a local CRS, no earth) has no ground to stand on: Draped stays at the bed.
     std::unique_ptr<SpatialReferenceSystem> local(
@@ -1953,6 +2269,150 @@ void TestSceneMesh::noSkirtOnTheGround()
     QVERIFY(plane);
     QVERIFY2(!plane->onGround, "a flat frame puts the mesh on the ground");
     QVERIFY2(!plane->skirt.empty(), "no skirt on a flat frame");
+}
+
+namespace
+{
+
+/*! \brief S2 (B3): a mesh bed the Ground: one level bed everywhere (HeightField kind Mesh). */
+class LevelBed : public MeshBedProvider
+{
+public:
+    explicit LevelBed(double bed) : m_bed(bed) {}
+    std::optional<double> bedAt(double, double) const override { return m_bed; }
+    double minBed() const override { return m_bed; }
+    double maxBed() const override { return m_bed; }
+    double cellMeters() const override { return 10.0; }
+
+private:
+    double m_bed;
+};
+
+} // namespace
+
+void TestSceneMesh::onGroundLocatorSnapshotHasNoGeometry()
+{
+    // Scalability S2 (B3, 2026-12-11): on the ground the cells are found per pixel by the
+    // locator, so the geometry built for it (MeshGroundGeometry::Locator) carries no triangles,
+    // no skirt and no vertex positions: placing every vertex on the terrain was the cost a tile
+    // burst paid, and the reason the mesh had to be rebuilt. It keeps what the pass, the
+    // selection and the pick read: the counts, the edges, the boundary in canvas coordinates,
+    // the mean displayed height. At the bed, and with the mesh bed the Ground (the cells are
+    // the ground there), the geometry is built whole, as before.
+    SpatialReferenceSystem srs(QStringLiteral("EPSG"), 32632);
+    GeoFrame frame(&srs);
+    constexpr float kTerrain = 30.0f;
+    PlateauHeights plateau(kTerrain);
+    HeightField relief;
+    relief.setProvider(&plateau);
+    relief.setMeshPlacement(MeshPlacement::Draped);
+    QCOMPARE(relief.kind(), HeightField::SurfaceKind::Terrain);
+    SWMM2DResultsLayer layer;
+    showDepthFill(layer, squaresPlusQuad(), {std::vector<float>(9, 1.0f)});
+    const auto prism = buildMeshSnapshot(layer, frame, &relief);
+    const auto bare = buildMeshSnapshot(layer, frame, &relief, MeshGroundGeometry::Locator);
+    QVERIFY(prism && bare);
+    QVERIFY(prism->onGround && bare->onGround);
+    QVERIFY2(bare->chunks.empty(),
+             qPrintable(QStringLiteral("a Locator geometry on the ground carries %1 chunks")
+                            .arg(bare->chunks.size())));
+    QVERIFY2(bare->skirt.empty(), "a Locator geometry on the ground carries a skirt");
+    QVERIFY2(bare->vertexWorld.empty(), "a Locator geometry on the ground places its vertices");
+    QVERIFY(bare->boundaryLoops.empty());
+    QCOMPARE(bare->vertexCount(), std::size_t(0));
+    // What is kept, as the prism geometry has it.
+    QVERIFY(!prism->chunks.empty() && !prism->vertexWorld.empty());
+    QCOMPARE(bare->cellCount, prism->cellCount);
+    QCOMPARE(bare->triangles, prism->triangles);
+    QCOMPARE(bare->geomRevision, prism->geomRevision);
+    QVERIFY(bare->edgeSlopes == prism->edgeSlopes && !bare->edgeSlopes.empty());
+    QVERIFY(bare->cellEdges == prism->cellEdges && !bare->cellEdges.empty());
+    QVERIFY(bare->boundaryLoopsCanvas == prism->boundaryLoopsCanvas &&
+            bare->boundaryLoopsCanvas.size() == 1);
+    QVERIFY(bare->vertexPlaced == prism->vertexPlaced && bare->vertexPlaced.size() == 11);
+    QVERIFY2(std::abs(bare->meanHeight - kTerrain) < 1e-6,
+             qPrintable(QStringLiteral("mean height %1, the terrain at %2")
+                            .arg(bare->meanHeight)
+                            .arg(kTerrain)));
+    QVERIFY(std::abs(prism->meanHeight - kTerrain) < 1e-6);
+
+    // At the bed the choice does not apply: the cells are geometry there.
+    relief.setMeshPlacement(MeshPlacement::AtBed);
+    const auto atBed = buildMeshSnapshot(layer, frame, &relief, MeshGroundGeometry::Locator);
+    QVERIFY(atBed && !atBed->onGround);
+    QVERIFY(!atBed->chunks.empty() && !atBed->skirt.empty() && !atBed->vertexWorld.empty());
+
+    // With the mesh bed the Ground, the cells on it are the ground itself: built whole.
+    LevelBed bed(12.0);
+    HeightField onBed;
+    onBed.setMeshBed(&bed);
+    onBed.setMeshPlacement(MeshPlacement::Draped);
+    QCOMPARE(onBed.kind(), HeightField::SurfaceKind::Mesh);
+    const auto onTheBed = buildMeshSnapshot(layer, frame, &onBed, MeshGroundGeometry::Locator);
+    QVERIFY(onTheBed && onTheBed->onGround);
+    QVERIFY2(!onTheBed->chunks.empty() && !onTheBed->vertexWorld.empty(),
+             "with the mesh bed the Ground the Locator geometry dropped the cells");
+}
+
+void TestSceneMesh::highlightedVerticesArePlacedWithoutTheGeometry()
+{
+    // S2 (B3): the mesh layer's highlighted vertices show as markers on the ground. A Locator
+    // geometry holds no positions, so the selection places the few highlighted ones itself, on
+    // the ground under them, when it is given the frame and the relief: where the prism geometry
+    // stood them. Without the frame there is nothing to place them with: no marker, the edges
+    // still flagged. A geometry with positions is still read for them.
+    SpatialReferenceSystem srs(QStringLiteral("EPSG"), 32632);
+    GeoFrame frame(&srs);
+    constexpr float kTerrain = 30.0f;
+    PlateauHeights plateau(kTerrain);
+    HeightField relief;
+    relief.setProvider(&plateau);
+    relief.setMeshPlacement(MeshPlacement::Draped);
+    std::unique_ptr<FakeSource> source = squaresPlusQuad();
+    SWMM2DMeshLayer meshLayer(meshResultOf(*source));
+    const auto prism = buildMeshSnapshot(meshLayer, frame, &relief, 1.0);
+    const auto bare =
+        buildMeshSnapshot(meshLayer, frame, &relief, 1.0, MeshGroundGeometry::Locator);
+    QVERIFY(prism && bare && bare->onGround);
+    QCOMPARE(prism->vertexWorld.size(), std::size_t(11));
+    QVERIFY2(bare->vertexWorld.empty(), "a Locator geometry on the ground places its vertices");
+    meshLayer.setHighlightedEdges({mesh::edgeSlot(3, 1)});
+    meshLayer.setHighlightedVertices({4});
+    const auto placed = buildMeshSelection(meshLayer, bare.get(), &frame, &relief);
+    QVERIFY(placed);
+    QCOMPARE(placed->selectedEdges, 1);
+    QCOMPARE(placed->selectedVertices, 1);
+    QCOMPARE(placed->vertexMarkers.size(), std::size_t(1));
+    QCOMPARE(placed->vertexMarkers[0].markers.size(), std::size_t(1));
+    const NetworkMarker &marker = placed->vertexMarkers[0].markers[0];
+    const Vec3d at = placed->vertexMarkers[0].anchor +
+                     Vec3d(marker.position[0], marker.position[1], marker.position[2]);
+    Vec3d onTerrain;
+    QVERIFY(frame.canvasToWorld(kX0 + 10.0, kY0 + 10.0, kTerrain, onTerrain));
+    QVERIFY2((at - onTerrain).length() < 1e-3,
+             qPrintable(QStringLiteral("the marker stands %1 m from vertex 4 on the terrain")
+                            .arg((at - onTerrain).length())));
+    QVERIFY((at - prism->vertexWorld[4]).length() < 1e-3);
+    QCOMPARE(int(marker.shape + 0.5f), int(OpenSWMM::Render::MarkerShape::Diamond));
+    // Without the frame nothing places them.
+    const auto unplaced = buildMeshSelection(meshLayer, bare.get());
+    QVERIFY(unplaced);
+    QCOMPARE(unplaced->selectedEdges, 1);
+    QCOMPARE(unplaced->selectedVertices, 0);
+    // The prism geometry's own positions, with or without the frame.
+    const auto fromGeometry = buildMeshSelection(meshLayer, prism.get(), &frame, &relief);
+    QVERIFY(fromGeometry && fromGeometry->selectedVertices == 1);
+    // The results' overload carries the mesh layer's vertex over a Locator geometry too.
+    SWMM2DResultsLayer reference;
+    reference.setSource(std::move(source));
+    const auto resultsBare =
+        buildMeshSnapshot(reference, frame, &relief, MeshGroundGeometry::Locator);
+    QVERIFY(resultsBare && resultsBare->vertexWorld.empty());
+    const auto withResults =
+        buildMeshSelection(reference, &meshLayer, resultsBare.get(), &frame, &relief);
+    QVERIFY(withResults);
+    QCOMPARE(withResults->selectedEdges, 1);
+    QCOMPARE(withResults->selectedVertices, 1);
 }
 
 void TestSceneMesh::meshFillFollowsItsStyle()
@@ -2137,7 +2597,6 @@ void TestSceneMesh::dryCellsShowTheMeshFill()
 
     const auto colors = buildMeshColors(layer, &meshLayer);
     QVERIFY(colors);
-    QVERIFY2(colors->coversTerrain, "the mesh fill colors every cell, yet does not cover");
     QVERIFY2(unpack(colors->colors[8]).rgba() == terrain.rgba(),
              qPrintable(QStringLiteral("the dry quad shows %1, the mesh fill %2")
                             .arg(unpack(colors->colors[8]).name(QColor::HexArgb),
@@ -2162,16 +2621,12 @@ void TestSceneMesh::dryCellsShowTheMeshFill()
     resultsEdges->setVisible(false);
     QCOMPARE(buildMeshColors(layer, &meshLayer)->edgeWidth, 1.5);
 
-    // The mesh layer's cell row hidden (its edges alone): the dry quad shows nothing, and
-    // nothing covers the terrain, with results or without.
+    // The mesh layer's cell row hidden (its edges alone): the dry quad shows nothing.
     meshLayer.meshFillSublayer()->setVisible(false);
     const auto edgesOnly = buildMeshColors(layer, &meshLayer);
     QVERIFY(edgesOnly);
     QCOMPARE(edgesOnly->colors[8] >> 24, 0u);
-    QVERIFY(!edgesOnly->coversTerrain);
-    QVERIFY(!buildMeshColors(meshLayer)->coversTerrain);
     meshLayer.meshFillSublayer()->setVisible(true);
-    QVERIFY(buildMeshColors(meshLayer)->coversTerrain);
 
     // A hidden mesh layer: the dry quad shows nothing; a wet cell its depth class alone...
     meshLayer.setVisible(false);
@@ -2179,7 +2634,6 @@ void TestSceneMesh::dryCellsShowTheMeshFill()
     QVERIFY(hidden);
     QCOMPARE(hidden->colors[8] >> 24, 0u);
     QCOMPARE(hidden->edgeWidth, 0.0);
-    QVERIFY(!hidden->coversTerrain);
     QVERIFY2(colorDistance(unpack(hidden->colors[0]), expectedDepthColor(layer, 1.0)) <= 1,
              qPrintable(QStringLiteral("wet cell 0 shows %1, its depth class %2")
                             .arg(unpack(hidden->colors[0]).name(QColor::HexArgb),
@@ -2192,8 +2646,6 @@ void TestSceneMesh::dryCellsShowTheMeshFill()
     QVERIFY2((own->colors[8] >> 24) == 0u,
              qPrintable(QStringLiteral("the dry quad shows %1 from the results' own mesh row")
                             .arg(unpack(own->colors[8]).name(QColor::HexArgb))));
-    QVERIFY(!own->coversTerrain);
-    QVERIFY(!buildMeshColors(layer)->coversTerrain);
 
     // A shown mesh layer of other cells is not this mesh's terrain.
     std::unique_ptr<FakeSource> other = grid(2);
@@ -2203,7 +2655,6 @@ void TestSceneMesh::dryCellsShowTheMeshFill()
     otherLayer.meshFillSublayer()->fillStyle()->setFillColor(terrain);
     const auto others = buildMeshColors(layer, &otherLayer);
     QCOMPARE(others->colors[8] >> 24, 0u);
-    QVERIFY(!others->coversTerrain);
 }
 
 void TestSceneMesh::edgesDrawOverCellsWithoutColor()
@@ -3044,6 +3495,7 @@ void TestSceneMesh::theCellsSitOnTheTerrainAndTheWaterAtItsLevel()
     RampHeights ramp;
     HeightField relief;
     relief.setProvider(&ramp);
+    relief.setMeshPlacement(MeshPlacement::Draped); // a terrain's default placement
     relief.setRelief(kExaggeration, 100.0);
     QVERIFY(relief.hasTerrain());
     const auto terrainUnder = [&](const Vec3d &world) {
@@ -3087,8 +3539,7 @@ void TestSceneMesh::theCellsSitOnTheTerrainAndTheWaterAtItsLevel()
 
     // The water's base: its bed through the relief, whatever the placement.
     const std::vector<double> &beds = layer.vertexBedElevations();
-    for (const MeshPlacement placement :
-         {MeshPlacement::Automatic, MeshPlacement::Draped, MeshPlacement::AtBed}) {
+    for (const MeshPlacement placement : {MeshPlacement::Draped, MeshPlacement::AtBed}) {
         relief.setMeshPlacement(placement);
         const auto water = buildWaterSnapshot(layer, frame, &relief);
         QVERIFY(water);
@@ -3111,7 +3562,7 @@ void TestSceneMesh::theCellsSitOnTheTerrainAndTheWaterAtItsLevel()
             }
         QVERIFY(waterCorners > 0);
     }
-    relief.setMeshPlacement(MeshPlacement::Automatic);
+    relief.setMeshPlacement(MeshPlacement::Draped);
 
     // The vertex markers.
     const auto markers = buildMeshVertices(&layer, nullptr, 1.0, wholeMesh(layer), frame, &relief);
@@ -3154,6 +3605,7 @@ void TestSceneMesh::thePickMeetsTheDrapedMesh()
     PlateauHeights plateau(27.0f);
     HeightField relief;
     relief.setProvider(&plateau);
+    relief.setMeshPlacement(MeshPlacement::Draped); // a terrain's default placement
     QVERIFY(relief.hasTerrain());
     SWMM2DResultsLayer layer;
     layer.setSource(squaresPlusQuad());
@@ -3200,6 +3652,7 @@ void TestSceneMesh::theDrapedCellsCoverTheirTerrain()
     PlateauHeights plateau(kTerrain);
     HeightField relief;
     relief.setProvider(&plateau);
+    relief.setMeshPlacement(MeshPlacement::Draped); // a terrain's default placement
     QVERIFY(relief.hasTerrain());
     SWMM2DResultsLayer layer;
     showDepthFill(layer, squaresPlusQuad(), {std::vector<float>(9, 1.0f)});
@@ -3773,6 +4226,7 @@ void TestSceneMesh::streaksSitOnTheDrapedTerrain()
     RampHeights ramp;
     HeightField relief;
     relief.setProvider(&ramp);
+    relief.setMeshPlacement(MeshPlacement::Draped); // a terrain's default placement
     relief.setRelief(2.0, 100.0);
     QVERIFY(relief.hasTerrain());
     SWMM2DResultsLayer layer;
@@ -3846,8 +4300,7 @@ void TestSceneMesh::streaksRideTheWaterOverTheTerrain()
     OpenSWMM::Render::FlowStreakStyle style;
     styleStreaks(style);
     const std::vector<QPointF> history = eastward(25);
-    for (const MeshPlacement placement :
-         {MeshPlacement::Automatic, MeshPlacement::Draped, MeshPlacement::AtBed}) {
+    for (const MeshPlacement placement : {MeshPlacement::Draped, MeshPlacement::AtBed}) {
         relief.setMeshPlacement(placement);
         const auto streaks =
             buildMeshStreaks(layer, {{particleFrame(layer, {history}, 0.1), &style, 1.0, 1.0}},
@@ -3903,6 +4356,7 @@ void TestSceneMesh::onGroundCellsFollowTheTerrainBetweenTheirCorners()
     BumpHeights bumps(30.0, 0.4, 4.0, lon0, lat0, 2.0, 20.0);
     HeightField relief;
     relief.setProvider(&bumps);
+    relief.setMeshPlacement(MeshPlacement::Draped); // a terrain's default placement
     QVERIFY(relief.hasTerrain());
     const auto mesh = buildMeshSnapshot(layer, frame, &relief);
     const auto colors = buildMeshColors(layer);
@@ -5070,10 +5524,10 @@ void TestSceneMesh::vertexMarksCarryTheRowsLook()
 
 void TestSceneMesh::theMeshTakesItsPlacement()
 {
-    // Mesh drape (owner 2026-12-09, the Mesh combo on View > 3D Display): Automatic stands a
-    // vertex on the terrain where there is one and at its bed without one; Draped on the ground
-    // either way (the terrain, else the plane at the base height); At bed elevations at its bed
-    // even over a terrain. A bed of 22 m, a terrain at 27 m, both twice about 10 m.
+    // Mesh drape (owner 2026-12-09, the 2D mesh combo on View > 3D Display; explicit since
+    // 2026-12-10): On the ground stands a vertex on the ground (the terrain, else the plane at
+    // the base height); At its bed elevations at its bed, a terrain or not, which is where an
+    // untouched height field puts it. A bed of 22 m, a terrain at 27 m, both twice about 10 m.
     SpatialReferenceSystem srs(QStringLiteral("EPSG"), 32632);
     GeoFrame frame(&srs);
     QVERIFY(frame.isGlobe());
@@ -5083,19 +5537,18 @@ void TestSceneMesh::theMeshTakesItsPlacement()
     constexpr double kOnTerrain = 10.0 + (27.0 - 10.0) * 2.0; // 44 m
     HeightField relief;
     relief.setRelief(2.0, 10.0);
-    QCOMPARE(relief.meshPlacement(), MeshPlacement::Automatic);
+    QCOMPARE(relief.meshPlacement(), MeshPlacement::AtBed);
+    QCOMPARE(meshDisplayedHeight(scene, kBed, frame, &relief), kAtBed);
     const auto height = [&](MeshPlacement placement) {
         relief.setMeshPlacement(placement);
         return meshDisplayedHeight(scene, kBed, frame, &relief);
     };
     QVERIFY(!relief.hasTerrain());
-    QCOMPARE(height(MeshPlacement::Automatic), kAtBed);
     QCOMPARE(height(MeshPlacement::Draped), 10.0);
     QCOMPARE(height(MeshPlacement::AtBed), kAtBed);
     PlateauHeights plateau(27.0f);
     relief.setProvider(&plateau);
     QVERIFY(relief.hasTerrain());
-    QCOMPARE(height(MeshPlacement::Automatic), kOnTerrain);
     QCOMPARE(height(MeshPlacement::Draped), kOnTerrain);
     QCOMPARE(height(MeshPlacement::AtBed), kAtBed);
     QCOMPARE(meshDisplayedHeight(scene, kBed, frame, nullptr), kBed); // no relief: the bed as is
@@ -5161,8 +5614,7 @@ void TestSceneMesh::arrowsRideTheWaterInEveryPlacement()
     HeightField relief;
     relief.setProvider(&ramp);
     relief.setRelief(kExaggeration, kBase);
-    for (const MeshPlacement placement :
-         {MeshPlacement::Automatic, MeshPlacement::Draped, MeshPlacement::AtBed}) {
+    for (const MeshPlacement placement : {MeshPlacement::Draped, MeshPlacement::AtBed}) {
         relief.setMeshPlacement(placement);
         const QString failure = check(relief);
         QVERIFY2(failure.isEmpty(),
@@ -5983,6 +6435,7 @@ void TestSceneMesh::onGroundCellsDrawSharpAtEveryZoom()
     PlateauHeights plateau(kTerrain);
     HeightField relief;
     relief.setProvider(&plateau);
+    relief.setMeshPlacement(MeshPlacement::Draped); // a terrain's default placement
     QVERIFY(relief.hasTerrain());
     SWMM2DResultsLayer layer;
     showDepthFill(layer, squaresPlusQuad(), {std::vector<float>(9, 1.0f)});
@@ -6072,6 +6525,7 @@ void TestSceneMesh::fieldsFollowTheTerrainOnTheGround()
     BumpHeights bumps(30.0, 3.0, 4.0, lon0, lat0);
     HeightField relief;
     relief.setProvider(&bumps);
+    relief.setMeshPlacement(MeshPlacement::Draped); // a terrain's default placement
     QVERIFY(relief.hasTerrain());
     const auto onGround = buildMeshSnapshot(layer, frame, &relief);
     const auto atBed = buildMeshSnapshot(layer, frame, nullptr);
@@ -6162,6 +6616,7 @@ void TestSceneMesh::aTranslucentCellIsNeverDoubled()
     PlateauHeights plateau(kTerrain);
     HeightField relief;
     relief.setProvider(&plateau);
+    relief.setMeshPlacement(MeshPlacement::Draped); // a terrain's default placement
     QVERIFY(relief.hasTerrain());
     SWMM2DResultsLayer layer;
     showDepthFill(layer, squaresPlusQuad(), {std::vector<float>(9, 1.0f)});
@@ -6228,6 +6683,658 @@ void TestSceneMesh::aTranslucentCellIsNeverDoubled()
                  qPrintable(QStringLiteral("%1: the cells did not draw as a decal").arg(name)));
         renderer.release();
     }
+}
+
+void TestSceneMesh::imageryDrapesOnTheMeshBed()
+{
+    // Owner 2026-12-10 ("imagery should drape over terrain or 2D mesh, whichever is selected as
+    // ground"): with the Ground the 2D mesh bed the tiles stand on the flat plane under the mesh,
+    // and the imagery stayed there, hidden under the cells. FrameInput::meshBedGround paints each
+    // tile's imagery onto the ground under every pixel instead, the mesh at its bed included. One
+    // quad cell 60 m over the plane, half-transparent black, seen from the west at a 60 degree
+    // tilt: the imagery (half transparent, over a white surface) is red west of a meridian 50 m
+    // east of the cell's center and blue beyond it, so the cell's own ground point is red while
+    // the plane point behind it along the view (104 m farther east) is blue. With the flag the
+    // center shows the cell over red; without, over the plane's blue. Away from the cell the
+    // plane keeps the imagery its tiles drew, painted once: no pixel outside the cell changes
+    // (half-transparent imagery painted twice would darken).
+    Device device = openDevice();
+    if (!device.rhi)
+        QSKIP("No QRhi device with texture arrays");
+    SpatialReferenceSystem srs(QStringLiteral("EPSG"), 32632);
+    GeoFrame frame(&srs);
+    constexpr double kBed = 60.0;
+    constexpr double kSide = 40.0;
+    const double cx[4] = {kX0, kX0 + kSide, kX0 + kSide, kX0};
+    const double cy[4] = {kY0, kY0, kY0 + kSide, kY0 + kSide};
+    auto bed = std::make_shared<MeshSnapshot>();
+    bed->revision = 1;
+    bed->cellCount = 1;
+    bed->triangles = 2;
+    bed->onGround = false;
+    MeshChunk chunk;
+    Vec3d corners[4];
+    for (int k = 0; k < 4; ++k) {
+        QVERIFY(frame.canvasToWorld(cx[k], cy[k], kBed, corners[k]));
+        chunk.anchor = chunk.anchor + corners[k] / 4.0;
+    }
+    const int fan[2][3] = {{0, 1, 2}, {0, 2, 3}};
+    const quint32 masks[2] = {2u, 4u}; // the diagonal: opposite corner 1, then corner 2
+    for (int t = 0; t < 2; ++t)
+        for (int k = 0; k < 3; ++k) {
+            MeshVertex v;
+            const Vec3d rel = corners[fan[t][k]] - chunk.anchor;
+            v.position[0] = float(rel.x);
+            v.position[1] = float(rel.y);
+            v.position[2] = float(rel.z);
+            v.packed = packMeshVertex(0, quint32(k), masks[t]);
+            v.triangle = quint32(t);
+            chunk.vertices.push_back(v);
+        }
+    bed->chunks.push_back(std::move(chunk));
+    auto colors = std::make_shared<MeshColorsSnapshot>();
+    colors->colors = {0x80000000u}; // black, alpha 128
+    colors->cellCount = 1;
+    colors->revision = 1;
+
+    Vec3d center;
+    QVERIFY(frame.canvasToWorld(kX0 + 0.5 * kSide, kY0 + 0.5 * kSide, kBed, center));
+    const GeoPoint at = GeoFrame::geodeticFromEcef(center);
+    const double metersPerDegree = kDegree * GeoFrame::kSemiMajor * std::cos(at.lat * kDegree);
+    SplitImagery imagery(at.lon + 50.0 / metersPerDegree);
+
+    SceneCameraModel camera;
+    camera.setFrame(&frame);
+    camera.setViewportSize({400, 300});
+    camera.setMode(SceneCameraModel::Mode::Perspective);
+    camera.lookAt(center, 80.0, 90.0, 60.0);
+    double eyeX = 0.0;
+    double eyeY = 0.0;
+    double eyeHeight = 0.0;
+    QVERIFY(frame.worldToCanvas(camera.view().eye, eyeX, eyeY, eyeHeight));
+    if (eyeX > kX0 + 0.5 * kSide) // the heading names where the camera looks: stand to the west
+        camera.lookAt(center, 80.0, 270.0, 60.0);
+    QVERIFY(frame.worldToCanvas(camera.view().eye, eyeX, eyeY, eyeHeight));
+    QVERIFY2(eyeX < kX0, qPrintable(QStringLiteral("eye at x %1").arg(eyeX - kX0)));
+    GlobeRenderer::FrameInput input = inputFor(camera);
+    input.worldBasemap = false; // a white surface under the half-transparent imagery
+    input.surfaceColor = Qt::white;
+    const QPoint pixel = pixelOf(camera, center);
+    QVERIFY(QRect(0, 0, 400, 300).contains(pixel));
+    Offscreen offscreen(*device.rhi, {400, 300});
+    QVERIFY(offscreen.ok);
+
+    const auto drawn = [&](bool onMesh, double opacity, bool *groundDecal, bool *meshDecal) {
+        GlobeRenderer renderer;
+        renderer.setImageProvider(&imagery);
+        MeshPass *pass = nullptr;
+        if (opacity > 0.0) {
+            auto owned = std::make_unique<MeshPass>();
+            pass = owned.get();
+            renderer.addPass(std::move(owned));
+            pass->setMesh(bed);
+            pass->setColors(colors);
+            pass->setEdgeStyle(0.0, Qt::transparent);
+        }
+        GlobeRenderer::FrameInput in = input;
+        in.meshBedGround = onMesh;
+        in.meshBedTop = kBed;
+        in.opacity = opacity;
+        const QImage image = offscreen.draw(renderer, in);
+        *groundDecal = renderer.stats().groundDecal;
+        *meshDecal = pass && pass->stats().decal;
+        renderer.release();
+        return image;
+    };
+    bool groundDecal = false;
+    bool meshDecal = false;
+    const QImage plain = drawn(false, 1.0, &groundDecal, &meshDecal);
+    QVERIFY(!plain.isNull());
+    QVERIFY(!groundDecal && !meshDecal);
+    plain.save(outputDir() + QStringLiteral("/imagery-under-the-bed.png"));
+    const QImage draped = drawn(true, 1.0, &groundDecal, &meshDecal);
+    QVERIFY(!draped.isNull());
+    draped.save(outputDir() + QStringLiteral("/imagery-on-the-bed.png"));
+    QVERIFY2(groundDecal, "the imagery did not draw as the ground decal");
+    QVERIFY2(!meshDecal, "the mesh at its bed drew as a decal");
+
+    // The cell's center: half-transparent black over the plane's blue (half blue over white),
+    // then over the bed's red.
+    const QColor overPlane(64, 64, 128);
+    const QColor overBed(128, 64, 64);
+    QVERIFY2(colorDistance(plain.pixelColor(pixel), overPlane) <= 12,
+             qPrintable(QStringLiteral("without the flag the center shows %1, expected %2")
+                            .arg(plain.pixelColor(pixel).name(), overPlane.name())));
+    QVERIFY2(colorDistance(draped.pixelColor(pixel), overBed) <= 12,
+             qPrintable(QStringLiteral("with the flag the center shows %1, expected %2")
+                            .arg(draped.pixelColor(pixel).name(), overBed.name())));
+
+    // Outside the cell nothing changes: the plane keeps the imagery its tiles drew.
+    QRect box;
+    for (const Vec3d &corner : corners)
+        box |= QRect(pixelOf(camera, corner), QSize(1, 1));
+    box.adjust(-3, -3, 3, 3);
+    const auto changedOutside = [&](const QImage &a, const QImage &b) {
+        int changed = 0;
+        for (int y = 0; y < a.height(); ++y)
+            for (int x = 0; x < a.width(); ++x)
+                if (!box.contains(x, y) &&
+                    colorDistance(a.pixelColor(x, y), b.pixelColor(x, y)) > 2)
+                    ++changed;
+        return changed;
+    };
+    QCOMPARE(changedOutside(plain, draped), 0);
+
+    // At full opacity the decal's pixel is opaque, so painting it twice, or over colors drawn
+    // before it, would not show. At half opacity the surface (the tiles and the decal alike) is
+    // half over the sky: the decal painted once over the half-transparent plane gives the center
+    // one value, computed here from the sky under it (the surface at opacity 0, no mesh), and
+    // the plane outside the cell keeps its single coat.
+    const QImage sky = drawn(false, 0.0, &groundDecal, &meshDecal);
+    QVERIFY(!sky.isNull());
+    const QImage plainHalf = drawn(false, 0.5, &groundDecal, &meshDecal);
+    const QImage drapedHalf = drawn(true, 0.5, &groundDecal, &meshDecal);
+    QVERIFY(!plainHalf.isNull() && !drapedHalf.isNull());
+    QVERIFY(groundDecal);
+    drapedHalf.save(outputDir() + QStringLiteral("/imagery-on-the-bed-half-opacity.png"));
+    const QColor skyAt = sky.pixelColor(pixel);
+    const auto half = [](double a, double b) { return int(std::lround(0.5 * (a + b))); };
+    // The plane under the cell: half blue over white, half over the sky; the cell half black over.
+    const QColor planeHalf(half(128, skyAt.red()), half(128, skyAt.green()),
+                           half(255, skyAt.blue()));
+    const QColor overPlaneHalf(planeHalf.red() / 2, planeHalf.green() / 2, planeHalf.blue() / 2);
+    // The decal once over that plane pixel: half (red over white) over it; the cell over that.
+    const QColor decalHalf(half(255, planeHalf.red()), half(128, planeHalf.green()),
+                           half(128, planeHalf.blue()));
+    const QColor overBedHalf(decalHalf.red() / 2, decalHalf.green() / 2, decalHalf.blue() / 2);
+    QVERIFY2(colorDistance(plainHalf.pixelColor(pixel), overPlaneHalf) <= 12,
+             qPrintable(QStringLiteral("at half opacity without the flag the center shows %1, "
+                                       "expected %2")
+                            .arg(plainHalf.pixelColor(pixel).name(), overPlaneHalf.name())));
+    QVERIFY2(colorDistance(drapedHalf.pixelColor(pixel), overBedHalf) <= 12,
+             qPrintable(QStringLiteral("at half opacity with the flag the center shows %1, "
+                                       "expected %2 (the decal once over the plane's pixel)")
+                            .arg(drapedHalf.pixelColor(pixel).name(), overBedHalf.name())));
+    QCOMPARE(changedOutside(plainHalf, drapedHalf), 0);
+}
+
+void TestSceneMesh::theSkirtIsGroundUnderTheMeshBed()
+{
+    // Owner 2026-12-10 ("the skirt walls just like the terrain is treated now"): with the Ground
+    // the 2D mesh bed, the skirt from the mesh's boundary down to the plane is ground, not mesh:
+    // the ground decal paints it in the ground's color with the imagery draped over it, and the
+    // cells' colors leave it out; the decal runs without an imagery provider too, so the walls
+    // wear the surface color then. The quad cell of imageryDrapesOnTheMeshBed, with a skirt under
+    // its west edge, seen from the west; the imagery is red west of a meridian 10 m west of the
+    // cell's center (the wall) and blue east of it (the plane behind the wall along the view, the
+    // cell's own ground). No hillshade: a wall and the plane take the same light.
+    Device device = openDevice();
+    if (!device.rhi)
+        QSKIP("No QRhi device with texture arrays");
+    SpatialReferenceSystem srs(QStringLiteral("EPSG"), 32632);
+    GeoFrame frame(&srs);
+    constexpr double kBed = 60.0;
+    constexpr double kSide = 40.0;
+    const double cx[4] = {kX0, kX0 + kSide, kX0 + kSide, kX0};
+    const double cy[4] = {kY0, kY0, kY0 + kSide, kY0 + kSide};
+    auto bed = std::make_shared<MeshSnapshot>();
+    bed->revision = 1;
+    bed->cellCount = 1;
+    bed->triangles = 2;
+    bed->onGround = false;
+    MeshChunk chunk;
+    Vec3d corners[4];
+    Vec3d feet[4];
+    for (int k = 0; k < 4; ++k) {
+        QVERIFY(frame.canvasToWorld(cx[k], cy[k], kBed, corners[k]));
+        QVERIFY(frame.canvasToWorld(cx[k], cy[k], 0.0, feet[k]));
+        chunk.anchor = chunk.anchor + corners[k] / 4.0;
+    }
+    const int fan[2][3] = {{0, 1, 2}, {0, 2, 3}};
+    const quint32 masks[2] = {2u, 4u};
+    for (int t = 0; t < 2; ++t)
+        for (int k = 0; k < 3; ++k) {
+            MeshVertex v;
+            const Vec3d rel = corners[fan[t][k]] - chunk.anchor;
+            v.position[0] = float(rel.x);
+            v.position[1] = float(rel.y);
+            v.position[2] = float(rel.z);
+            v.packed = packMeshVertex(0, quint32(k), masks[t]);
+            v.triangle = quint32(t);
+            chunk.vertices.push_back(v);
+        }
+    bed->chunks.push_back(std::move(chunk));
+    // The skirt under the west edge (corner 3 to corner 0), as buildMeshSnapshot builds it: the
+    // cell's number, every edge masked, no triangle.
+    MeshChunk skirt;
+    skirt.anchor = bed->chunks.front().anchor;
+    const Vec3d wall[2][3] = {{corners[3], corners[0], feet[0]}, {corners[3], feet[0], feet[3]}};
+    for (int t = 0; t < 2; ++t)
+        for (int k = 0; k < 3; ++k) {
+            MeshVertex v;
+            const Vec3d rel = wall[t][k] - skirt.anchor;
+            v.position[0] = float(rel.x);
+            v.position[1] = float(rel.y);
+            v.position[2] = float(rel.z);
+            v.packed = packMeshVertex(0, quint32(k), 7u);
+            skirt.vertices.push_back(v);
+        }
+    bed->skirt.push_back(std::move(skirt));
+    auto colors = std::make_shared<MeshColorsSnapshot>();
+    colors->colors = {0x80000000u}; // black, alpha 128
+    colors->cellCount = 1;
+    colors->revision = 1;
+
+    Vec3d center;
+    QVERIFY(frame.canvasToWorld(kX0 + 0.5 * kSide, kY0 + 0.5 * kSide, kBed, center));
+    Vec3d onWall; // 10 m under the wall's top edge, half way along it
+    QVERIFY(frame.canvasToWorld(kX0, kY0 + 0.5 * kSide, kBed - 10.0, onWall));
+    const GeoPoint at = GeoFrame::geodeticFromEcef(center);
+    const double metersPerDegree = kDegree * GeoFrame::kSemiMajor * std::cos(at.lat * kDegree);
+    SplitImagery imagery(at.lon - 10.0 / metersPerDegree);
+
+    SceneCameraModel camera;
+    camera.setFrame(&frame);
+    camera.setViewportSize({400, 300});
+    camera.setMode(SceneCameraModel::Mode::Perspective);
+    camera.lookAt(center, 80.0, 90.0, 60.0);
+    double eyeX = 0.0;
+    double eyeY = 0.0;
+    double eyeHeight = 0.0;
+    QVERIFY(frame.worldToCanvas(camera.view().eye, eyeX, eyeY, eyeHeight));
+    if (eyeX > kX0 + 0.5 * kSide)
+        camera.lookAt(center, 80.0, 270.0, 60.0);
+    QVERIFY(frame.worldToCanvas(camera.view().eye, eyeX, eyeY, eyeHeight));
+    QVERIFY2(eyeX < kX0, qPrintable(QStringLiteral("eye at x %1").arg(eyeX - kX0)));
+    GlobeRenderer::FrameInput input = inputFor(camera);
+    input.worldBasemap = false;
+    input.surfaceColor = Qt::white;
+    input.hillshade = false;
+    const QPoint wallPixel = pixelOf(camera, onWall);
+    const QPoint centerPixel = pixelOf(camera, center);
+    QVERIFY(QRect(0, 0, 400, 300).contains(wallPixel));
+    QVERIFY(QRect(0, 0, 400, 300).contains(centerPixel));
+    Offscreen offscreen(*device.rhi, {400, 300});
+    QVERIFY(offscreen.ok);
+
+    const auto drawn = [&](bool meshBedGround, bool withImagery, double opacity, bool *groundDecal,
+                           bool *meshDecal) {
+        GlobeRenderer renderer;
+        if (withImagery)
+            renderer.setImageProvider(&imagery);
+        MeshPass *pass = nullptr;
+        if (opacity > 0.0) {
+            auto owned = std::make_unique<MeshPass>();
+            pass = owned.get();
+            renderer.addPass(std::move(owned));
+            pass->setMesh(bed);
+            pass->setColors(colors);
+            pass->setEdgeStyle(0.0, Qt::transparent);
+        }
+        GlobeRenderer::FrameInput in = input;
+        in.meshBedGround = meshBedGround;
+        in.meshBedTop = kBed;
+        in.opacity = opacity;
+        const QImage image = offscreen.draw(renderer, in);
+        *groundDecal = renderer.stats().groundDecal;
+        *meshDecal = pass && pass->stats().decal;
+        renderer.release();
+        return image;
+    };
+    const auto expect = [&](const QImage &image, const QPoint &pixel, const QColor &color,
+                            const char *what) {
+        QVERIFY2(colorDistance(image.pixelColor(pixel), color) <= 12,
+                 qPrintable(
+                     QStringLiteral("%1 shows %2, expected %3")
+                         .arg(QLatin1String(what), image.pixelColor(pixel).name(), color.name())));
+    };
+    bool groundDecal = false;
+    bool meshDecal = false;
+
+    // The mesh at its bed with another Ground: the wall is mesh, the cell's color over the plane
+    // behind it (half blue over white).
+    const QImage meshWall = drawn(false, true, 1.0, &groundDecal, &meshDecal);
+    QVERIFY(!meshWall.isNull());
+    QVERIFY(!groundDecal && !meshDecal);
+    meshWall.save(outputDir() + QStringLiteral("/skirt-as-mesh.png"));
+    expect(meshWall, wallPixel, QColor(64, 64, 128), "the wall under another Ground");
+
+    // The mesh bed the Ground: the wall is ground, the imagery (half red over white) on it, the
+    // cell's color not; the cell itself keeps its color over its own ground (blue).
+    const QImage groundWall = drawn(true, true, 1.0, &groundDecal, &meshDecal);
+    QVERIFY(!groundWall.isNull());
+    QVERIFY2(groundDecal, "the ground decal did not draw");
+    QVERIFY2(!meshDecal, "the mesh at its bed drew as a decal");
+    groundWall.save(outputDir() + QStringLiteral("/skirt-as-ground.png"));
+    expect(groundWall, wallPixel, QColor(255, 128, 128), "the wall under the mesh bed Ground");
+    expect(groundWall, centerPixel, QColor(64, 64, 128), "the cell under the mesh bed Ground");
+
+    // Without a basemap the ground decal still paints the wall: the surface color, as the plane.
+    const QImage bareWall = drawn(true, false, 1.0, &groundDecal, &meshDecal);
+    QVERIFY(!bareWall.isNull());
+    QVERIFY2(groundDecal, "the ground decal did not draw without imagery");
+    bareWall.save(outputDir() + QStringLiteral("/skirt-as-ground-no-imagery.png"));
+    expect(bareWall, wallPixel, QColor(255, 255, 255), "the wall without imagery");
+    const QImage bareMeshWall = drawn(false, false, 1.0, &groundDecal, &meshDecal);
+    QVERIFY(!bareMeshWall.isNull() && !groundDecal);
+    expect(bareMeshWall, wallPixel, QColor(128, 128, 128),
+           "the wall under another Ground without imagery");
+    // At full opacity the plane behind the wall is white too, so a wall the decal left alone
+    // would pass. At half opacity the plane's tile is half white over the sky, and the decal's
+    // coat on the wall is half white over that pixel.
+    const QImage sky = drawn(false, false, 0.0, &groundDecal, &meshDecal);
+    const QImage bareHalf = drawn(true, false, 0.5, &groundDecal, &meshDecal);
+    QVERIFY(!sky.isNull() && !bareHalf.isNull());
+    QVERIFY(groundDecal);
+    const QColor skyAt = sky.pixelColor(wallPixel);
+    const auto half = [](double a, double b) { return int(std::lround(0.5 * (a + b))); };
+    const QColor planeHalf(half(255, skyAt.red()), half(255, skyAt.green()),
+                           half(255, skyAt.blue()));
+    expect(bareHalf, wallPixel,
+           QColor(half(255, planeHalf.red()), half(255, planeHalf.green()),
+                  half(255, planeHalf.blue())),
+           "the wall without imagery at half opacity");
+}
+
+namespace
+{
+/*! \brief Owner 2026-12-11 (I3): one quad cell of side \p side meters from (kX0, kY0), flat at
+ *         \p height, as a mesh snapshot at its bed (imageryDrapesOnTheMeshBed's quad); \p center
+ *         its middle on the bed. Null when the frame places none of it. */
+std::shared_ptr<MeshSnapshot> oneQuadBed(const GeoFrame &frame, double height, double side,
+                                         Vec3d *center)
+{
+    const double cx[4] = {kX0, kX0 + side, kX0 + side, kX0};
+    const double cy[4] = {kY0, kY0, kY0 + side, kY0 + side};
+    auto bed = std::make_shared<MeshSnapshot>();
+    bed->revision = 1;
+    bed->cellCount = 1;
+    bed->triangles = 2;
+    bed->onGround = false;
+    MeshChunk chunk;
+    Vec3d corners[4];
+    for (int k = 0; k < 4; ++k) {
+        if (!frame.canvasToWorld(cx[k], cy[k], height, corners[k]))
+            return nullptr;
+        chunk.anchor = chunk.anchor + corners[k] / 4.0;
+    }
+    const int fan[2][3] = {{0, 1, 2}, {0, 2, 3}};
+    const quint32 masks[2] = {2u, 4u}; // the diagonal: opposite corner 1, then corner 2
+    for (int t = 0; t < 2; ++t)
+        for (int k = 0; k < 3; ++k) {
+            MeshVertex v;
+            const Vec3d rel = corners[fan[t][k]] - chunk.anchor;
+            v.position[0] = float(rel.x);
+            v.position[1] = float(rel.y);
+            v.position[2] = float(rel.z);
+            v.packed = packMeshVertex(0, quint32(k), masks[t]);
+            v.triangle = quint32(t);
+            chunk.vertices.push_back(v);
+        }
+    bed->chunks.push_back(std::move(chunk));
+    if (!frame.canvasToWorld(kX0 + 0.5 * side, kY0 + 0.5 * side, height, *center))
+        return nullptr;
+    return bed;
+}
+} // namespace
+
+void TestSceneMesh::aColorlessCellIsGroundToo()
+{
+    // Owner 2026-12-11 ("the aerial image should be draped on the mesh"): with the mesh bed the
+    // Ground the imagery reached only the cells that showed a color, since the ground draw ran
+    // the cells' shader, which draws nothing for a colorless cell: a dry cell, or a mesh whose
+    // cell row is off, showed the plane's imagery through its bed (the owner's Bellinge look).
+    // The ground draw writes every cell's depth, colored or not: imageryDrapesOnTheMeshBed's
+    // quad 60 m over the plane, colorless, shows at its center the red imagery of its own ground
+    // point, not the blue of the plane behind it along the view; without the flag, the blue.
+    Device device = openDevice();
+    if (!device.rhi)
+        QSKIP("No QRhi device with texture arrays");
+    SpatialReferenceSystem srs(QStringLiteral("EPSG"), 32632);
+    GeoFrame frame(&srs);
+    constexpr double kBed = 60.0;
+    constexpr double kSide = 40.0;
+    Vec3d center;
+    const std::shared_ptr<MeshSnapshot> bed = oneQuadBed(frame, kBed, kSide, &center);
+    QVERIFY(bed);
+    auto colors = std::make_shared<MeshColorsSnapshot>();
+    colors->colors = {0u}; // no color at all: a dry cell, or the cell row off
+    colors->cellCount = 1;
+    colors->revision = 1;
+    const GeoPoint at = GeoFrame::geodeticFromEcef(center);
+    const double metersPerDegree = kDegree * GeoFrame::kSemiMajor * std::cos(at.lat * kDegree);
+    SplitImagery imagery(at.lon + 50.0 / metersPerDegree);
+
+    SceneCameraModel camera;
+    camera.setFrame(&frame);
+    camera.setViewportSize({400, 300});
+    camera.setMode(SceneCameraModel::Mode::Perspective);
+    camera.lookAt(center, 80.0, 90.0, 60.0);
+    double eyeX = 0.0;
+    double eyeY = 0.0;
+    double eyeHeight = 0.0;
+    QVERIFY(frame.worldToCanvas(camera.view().eye, eyeX, eyeY, eyeHeight));
+    if (eyeX > kX0 + 0.5 * kSide) // the heading names where the camera looks: stand to the west
+        camera.lookAt(center, 80.0, 270.0, 60.0);
+    QVERIFY(frame.worldToCanvas(camera.view().eye, eyeX, eyeY, eyeHeight));
+    QVERIFY2(eyeX < kX0, qPrintable(QStringLiteral("eye at x %1").arg(eyeX - kX0)));
+    GlobeRenderer::FrameInput input = inputFor(camera);
+    input.worldBasemap = false; // a white surface under the half-transparent imagery
+    input.surfaceColor = Qt::white;
+    const QPoint pixel = pixelOf(camera, center);
+    QVERIFY(QRect(0, 0, 400, 300).contains(pixel));
+    Offscreen offscreen(*device.rhi, {400, 300});
+    QVERIFY(offscreen.ok);
+
+    const auto drawn = [&](bool onMesh, bool *groundDecal) {
+        GlobeRenderer renderer;
+        renderer.setImageProvider(&imagery);
+        auto owned = std::make_unique<MeshPass>();
+        MeshPass *pass = owned.get();
+        renderer.addPass(std::move(owned));
+        pass->setMesh(bed);
+        pass->setColors(colors);
+        pass->setEdgeStyle(0.0, Qt::transparent);
+        GlobeRenderer::FrameInput in = input;
+        in.meshBedGround = onMesh;
+        in.meshBedTop = kBed;
+        const QImage image = offscreen.draw(renderer, in);
+        *groundDecal = renderer.stats().groundDecal;
+        renderer.release();
+        return image;
+    };
+    bool groundDecal = false;
+    const QImage plain = drawn(false, &groundDecal);
+    QVERIFY(!plain.isNull());
+    QVERIFY(!groundDecal);
+    plain.save(outputDir() + QStringLiteral("/colorless-cell-under-another-ground.png"));
+    const QImage draped = drawn(true, &groundDecal);
+    QVERIFY(!draped.isNull());
+    QVERIFY2(groundDecal, "the ground decal did not draw");
+    draped.save(outputDir() + QStringLiteral("/colorless-cell-is-ground.png"));
+
+    const QColor plane(128, 128, 255);  // half blue over white: the plane behind the cell
+    const QColor ground(255, 128, 128); // half red over white: the cell's own ground point
+    QVERIFY2(colorDistance(plain.pixelColor(pixel), plane) <= 12,
+             qPrintable(QStringLiteral("under another Ground the colorless cell shows %1, the "
+                                       "plane behind it is %2")
+                            .arg(plain.pixelColor(pixel).name(), plane.name())));
+    QVERIFY2(colorDistance(draped.pixelColor(pixel), ground) <= 12,
+             qPrintable(QStringLiteral("with the mesh bed the Ground the colorless cell shows "
+                                       "%1, its own ground point's imagery is %2")
+                            .arg(draped.pixelColor(pixel).name(), ground.name())));
+}
+
+/*!
+ * \brief I3b: SplitImagery's tiles (red west, blue east) with a bed image of their own: half
+ *        transparent green everywhere (TileImage::bedLevels, the ground decal's).
+ */
+class BedImagery : public TileImageProvider
+{
+public:
+    explicit BedImagery(double splitLon) : m_tiles(splitLon) {}
+    std::shared_ptr<const TileImage> tileImage(const TileId &tile, bool request) override
+    {
+        auto it = m_images.find(tile);
+        if (it != m_images.end())
+            return it.value();
+        auto made = std::make_shared<TileImage>(*m_tiles.tileImage(tile, request));
+        QImage green(256, 256, QImage::Format_RGBA8888_Premultiplied);
+        green.fill(QColor(0, 255, 0, 128));
+        made->bedLevels = TileImage::fromImage(green)->levels;
+        m_images.insert(tile, made);
+        return made;
+    }
+    int maxDataZoom() const override { return 18; }
+    quint64 revision() const override { return 1; }
+
+private:
+    SplitImagery m_tiles;
+    QHash<TileId, std::shared_ptr<const TileImage>> m_images;
+};
+
+void TestSceneMesh::theBedWearsTheBedsImagery()
+{
+    // I3b (owner 2026-12-11): a tile carries two images, the tiles' (the plane or the terrain)
+    // and the mesh bed's, so an imagery layer draped on one surface alone stays off the other.
+    // The ground decal paints the bed's image: imageryDrapesOnTheMeshBed's quad, half-
+    // transparent black, over tiles red west of the meridian and blue east of it whose bed image
+    // is half-transparent green. Without the flag the center shows the cell over the plane's
+    // blue; with it, over the bed's green, not the tiles' red of its ground point. Outside the
+    // cell the plane keeps the tiles' image: no pixel changes.
+    Device device = openDevice();
+    if (!device.rhi)
+        QSKIP("No QRhi device with texture arrays");
+    SpatialReferenceSystem srs(QStringLiteral("EPSG"), 32632);
+    GeoFrame frame(&srs);
+    constexpr double kBed = 60.0;
+    constexpr double kSide = 40.0;
+    Vec3d center;
+    const std::shared_ptr<MeshSnapshot> bed = oneQuadBed(frame, kBed, kSide, &center);
+    QVERIFY(bed);
+    auto colors = std::make_shared<MeshColorsSnapshot>();
+    colors->colors = {0x80000000u}; // black, alpha 128
+    colors->cellCount = 1;
+    colors->revision = 1;
+    const GeoPoint at = GeoFrame::geodeticFromEcef(center);
+    const double metersPerDegree = kDegree * GeoFrame::kSemiMajor * std::cos(at.lat * kDegree);
+    BedImagery imagery(at.lon + 50.0 / metersPerDegree);
+
+    SceneCameraModel camera;
+    camera.setFrame(&frame);
+    camera.setViewportSize({400, 300});
+    camera.setMode(SceneCameraModel::Mode::Perspective);
+    camera.lookAt(center, 80.0, 90.0, 60.0);
+    double eyeX = 0.0;
+    double eyeY = 0.0;
+    double eyeHeight = 0.0;
+    QVERIFY(frame.worldToCanvas(camera.view().eye, eyeX, eyeY, eyeHeight));
+    if (eyeX > kX0 + 0.5 * kSide) // the heading names where the camera looks: stand to the west
+        camera.lookAt(center, 80.0, 270.0, 60.0);
+    QVERIFY(frame.worldToCanvas(camera.view().eye, eyeX, eyeY, eyeHeight));
+    QVERIFY2(eyeX < kX0, qPrintable(QStringLiteral("eye at x %1").arg(eyeX - kX0)));
+    GlobeRenderer::FrameInput input = inputFor(camera);
+    input.worldBasemap = false; // a white surface under the half-transparent imagery
+    input.surfaceColor = Qt::white;
+    const QPoint pixel = pixelOf(camera, center);
+    QVERIFY(QRect(0, 0, 400, 300).contains(pixel));
+    Offscreen offscreen(*device.rhi, {400, 300});
+    QVERIFY(offscreen.ok);
+
+    const auto drawn = [&](bool onMesh, bool *groundDecal) {
+        GlobeRenderer renderer;
+        renderer.setImageProvider(&imagery);
+        auto owned = std::make_unique<MeshPass>();
+        MeshPass *pass = owned.get();
+        renderer.addPass(std::move(owned));
+        pass->setMesh(bed);
+        pass->setColors(colors);
+        pass->setEdgeStyle(0.0, Qt::transparent);
+        GlobeRenderer::FrameInput in = input;
+        in.meshBedGround = onMesh;
+        in.meshBedTop = kBed;
+        const QImage image = offscreen.draw(renderer, in);
+        *groundDecal = renderer.stats().groundDecal;
+        renderer.release();
+        return image;
+    };
+    bool groundDecal = false;
+    const QImage plain = drawn(false, &groundDecal);
+    QVERIFY(!plain.isNull());
+    QVERIFY(!groundDecal);
+    plain.save(outputDir() + QStringLiteral("/bed-imagery-under-another-ground.png"));
+    const QImage draped = drawn(true, &groundDecal);
+    QVERIFY(!draped.isNull());
+    QVERIFY2(groundDecal, "the ground decal did not draw");
+    draped.save(outputDir() + QStringLiteral("/bed-imagery-on-the-bed.png"));
+
+    const QColor overPlane(64, 64, 128); // the cell over half blue over white
+    const QColor overBed(64, 128, 64);   // the cell over the bed's half green over white
+    QVERIFY2(colorDistance(plain.pixelColor(pixel), overPlane) <= 12,
+             qPrintable(QStringLiteral("under another Ground the center shows %1, expected %2")
+                            .arg(plain.pixelColor(pixel).name(), overPlane.name())));
+    QVERIFY2(colorDistance(draped.pixelColor(pixel), overBed) <= 12,
+             qPrintable(QStringLiteral("with the mesh bed the Ground the center shows %1, the "
+                                       "bed's own imagery gives %2")
+                            .arg(draped.pixelColor(pixel).name(), overBed.name())));
+    // The plane outside the cell keeps the tiles' image.
+    QRect box;
+    const double cx[4] = {kX0, kX0 + kSide, kX0 + kSide, kX0};
+    const double cy[4] = {kY0, kY0, kY0 + kSide, kY0 + kSide};
+    for (int k = 0; k < 4; ++k) {
+        Vec3d corner;
+        QVERIFY(frame.canvasToWorld(cx[k], cy[k], kBed, corner));
+        box |= QRect(pixelOf(camera, corner), QSize(1, 1));
+    }
+    box.adjust(-3, -3, 3, 3);
+    int changed = 0;
+    for (int y = 0; y < plain.height(); ++y)
+        for (int x = 0; x < plain.width(); ++x)
+            if (!box.contains(x, y) &&
+                colorDistance(plain.pixelColor(x, y), draped.pixelColor(x, y)) > 2)
+                ++changed;
+    QCOMPARE(changed, 0);
+}
+
+void TestSceneMesh::imageryOnTheBedReplacesTheFlatFill()
+{
+    // Owner 2026-12-11 ("replace the bed's flat fill with the imagery"): with the mesh bed the
+    // Ground and imagery painted on it, the mesh layer's flat cell fill (the khaki over the
+    // owner's Bellinge imagery) is left to the imagery: under the results and alone, the dry
+    // quad shows nothing of its own and a wet cell its depth class alone. A ramp or category
+    // color is the row's own display and stays. Without imagery the flat fill paints as before.
+    std::unique_ptr<FakeSource> source = squaresPlusQuad();
+    SWMM2DMeshLayer meshLayer(meshResultOf(*source));
+    SWMM2DResultsLayer layer;
+    std::vector<float> depths(9, 1.0f);
+    depths[8] = 0.0f; // the quad is dry
+    showDepthFill(layer, std::move(source), {depths});
+    const QColor khaki(190, 180, 150);
+    auto *fill = meshLayer.meshFillSublayer()->fillStyle();
+    fill->setUseElevationRamp(false);
+    fill->setFillColor(khaki);
+
+    const auto painted = buildMeshColors(layer, &meshLayer);
+    QVERIFY(painted);
+    QCOMPARE(unpack(painted->colors[8]).rgba(), khaki.rgba());
+    const auto imagery = buildMeshColors(layer, &meshLayer, nullptr, false, true);
+    QVERIFY(imagery);
+    QVERIFY2((imagery->colors[8] >> 24) == 0u,
+             qPrintable(QStringLiteral("with imagery on the bed the dry quad shows %1")
+                            .arg(unpack(imagery->colors[8]).name(QColor::HexArgb))));
+    QVERIFY2(colorDistance(unpack(imagery->colors[0]), expectedDepthColor(layer, 1.0)) <= 1,
+             qPrintable(QStringLiteral("wet cell 0 shows %1, its depth class alone is %2")
+                            .arg(unpack(imagery->colors[0]).name(QColor::HexArgb),
+                                 expectedDepthColor(layer, 1.0).name())));
+    // The mesh layer alone: the same.
+    QCOMPARE(unpack(buildMeshColors(meshLayer)->colors[8]).rgba(), khaki.rgba());
+    QCOMPARE(buildMeshColors(meshLayer, nullptr, true)->colors[8] >> 24, 0u);
+    // The elevation ramp (the bed rises to the east and north): the row's own colors stay.
+    fill->setUseElevationRamp(true);
+    const auto ramp = buildMeshColors(meshLayer, nullptr, true);
+    QVERIFY(ramp);
+    QCOMPARE(ramp->colors[8] >> 24, 255u);
+    QVERIFY2(unpack(ramp->colors[8]).rgb() != khaki.rgb(), "the ramp painted the flat color");
 }
 
 QTEST_MAIN(TestSceneMesh)

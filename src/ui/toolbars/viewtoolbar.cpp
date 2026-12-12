@@ -20,7 +20,11 @@
 #include <QMenu>
 #include <QPainter>
 #include <QSizePolicy>
+#include <QStandardItemModel>
 #include <QToolButton>
+
+#include <algorithm>
+#include <utility>
 
 namespace openswmmvis::ui
 {
@@ -40,6 +44,19 @@ QIcon surfaceSwatch(const QColor &color)
     painter.setBrush(color.isValid() ? color : QColor(Qt::white));
     painter.drawRoundedRect(QRectF(4, 4, 24, 24), 5, 5);
     return QIcon(pixmap);
+}
+
+constexpr int kTerrainPathRole =
+    Qt::UserRole + 1; ///< A Ground row's terrain file; empty otherwise.
+
+/*! \brief Grays \p row of \p combo with \p reason as its tooltip, or makes it selectable again
+ *  with \p tip. */
+void setRowApplies(QComboBox *combo, int row, const QString &reason, const QString &tip = {})
+{
+    if (auto *items = qobject_cast<QStandardItemModel *>(combo->model()))
+        if (QStandardItem *item = items->item(row))
+            item->setEnabled(reason.isEmpty());
+    combo->setItemData(row, reason.isEmpty() ? tip : reason, Qt::ToolTipRole);
 }
 
 } // namespace
@@ -73,27 +90,25 @@ ViewToolbar::ViewToolbar(const QString &title, QWidget *parent) : QToolBar(title
     m_surfaceCombo = new QComboBox(this);
     m_surfaceCombo->setObjectName(QStringLiteral("viewSurfaceCombo"));
     m_surfaceCombo->setToolTip(
-        tr("Where the 3D view takes the ground from. Automatic: the active terrain, else a 2D "
-           "mesh's bed, else a reference plane at the lowest elevation of the model. Mesh bed and "
-           "Reference plane force that choice; the terrain is then not used."));
-    m_surfaceCombo->addItem(tr("Automatic"));
-    m_surfaceCombo->addItem(tr("Mesh bed"));
-    m_surfaceCombo->addItem(tr("Reference plane"));
+        tr("The ground of the 3D view: a terrain of the project, the bed of its 2D mesh, or a "
+           "flat plane at the lowest elevation of the model. Choosing a terrain also makes it the "
+           "active terrain. A change of the ground's kind resets Network and 2D mesh to that "
+           "ground's usual placements."));
+    m_surfaceCombo->setSizeAdjustPolicy(QComboBox::AdjustToContents);
     m_surfaceCombo->setFixedHeight(kRibbonStackRowHeight);
-    m_groupDisplay->addLabeledWidget(tr("Surface"), m_surfaceCombo);
+    m_groupDisplay->addLabeledWidget(tr("Ground"), m_surfaceCombo);
 
     // P4.7 (R17): where a ground puts the network.
     m_networkCombo = new QComboBox(this);
     m_networkCombo->setObjectName(QStringLiteral("terrainNetworkPlacementCombo"));
     m_networkCombo->setToolTip(
-        tr("How the 3D view draws the network. Automatic drapes it on the ground (a terrain or a "
-           "2D mesh) and stands it at its inverts over the reference plane. On surface drapes it "
-           "with the 2D symbols, or lays it flat on the plane. At inverts stands it at the "
-           "model's elevations, what the ground hides ghosted; see-through draws it on top."));
-    m_networkCombo->addItem(tr("Automatic"));
-    m_networkCombo->addItem(tr("On surface"));
-    m_networkCombo->addItem(tr("At inverts"));
-    m_networkCombo->addItem(tr("At inverts, see-through"));
+        tr("Where the 3D view draws the network. On the ground drapes it with the 2D symbols, "
+           "flat on the plane when that is the ground. At invert elevations stands it at the "
+           "model's elevations, what the ground hides ghosted; with the ground see-through it is "
+           "drawn on top."));
+    m_networkCombo->addItem(tr("On the ground"));
+    m_networkCombo->addItem(tr("At invert elevations"));
+    m_networkCombo->addItem(tr("At invert elevations, ground see-through"));
     m_networkCombo->setFixedHeight(kRibbonStackRowHeight);
     m_groupDisplay->addLabeledWidget(tr("Network"), m_networkCombo);
 
@@ -101,16 +116,15 @@ ViewToolbar::ViewToolbar(const QString &title, QWidget *parent) : QToolBar(title
     m_meshCombo = new QComboBox(this);
     m_meshCombo->setObjectName(QStringLiteral("viewMeshPlacementCombo"));
     m_meshCombo->setToolTip(
-        tr("How the 3D view draws a 2D mesh and its results. Automatic drapes them on the "
-           "terrain and stands them at the mesh's bed without one. Draped paints the cells, the "
-           "edges and the vertices onto the ground, so its bumps never cut them; arrows, streaks "
-           "and particles follow the ground. At bed elevations stands the mesh at its own bed, "
-           "a terrain or not."));
-    m_meshCombo->addItem(tr("Automatic"));
-    m_meshCombo->addItem(tr("Draped"));
-    m_meshCombo->addItem(tr("At bed elevations"));
+        tr("Where the 3D view draws a 2D mesh and its results. On the ground paints the cells, "
+           "the edges and the vertices onto the ground, so its bumps never cut them; arrows, "
+           "streaks and particles follow the ground. At its bed elevations stands the mesh at its "
+           "own bed, a terrain or not: where the bed differs from the terrain, the difference "
+           "shows."));
+    m_meshCombo->addItem(tr("On the ground"));
+    m_meshCombo->addItem(tr("At its bed elevations"));
     m_meshCombo->setFixedHeight(kRibbonStackRowHeight);
-    m_groupDisplay->addLabeledWidget(tr("Mesh"), m_meshCombo);
+    m_groupDisplay->addLabeledWidget(tr("2D mesh"), m_meshCombo);
 
     // P4.7 (R23): the bundled world under the 3D imagery (off by default) and the surface color
     // shown without it.
@@ -152,8 +166,14 @@ ViewToolbar::ViewToolbar(const QString &title, QWidget *parent) : QToolBar(title
             m_displayModel->setExaggeration(value);
     });
     connect(m_surfaceCombo, &QComboBox::currentIndexChanged, this, [this](int index) {
-        if (!m_syncingDisplay && m_displayModel && index >= 0)
-            m_displayModel->setHeightSource(HeightSource(index));
+        if (m_syncingDisplay || !m_displayModel || index < 0)
+            return;
+        const auto kind = HeightSource(m_surfaceCombo->itemData(index).toInt());
+        if (kind == HeightSource::Terrain)
+            m_displayModel->chooseTerrain(
+                m_surfaceCombo->itemData(index, kTerrainPathRole).toString());
+        else
+            m_displayModel->setHeightSource(kind);
     });
     connect(m_networkCombo, &QComboBox::currentIndexChanged, this, [this](int index) {
         if (!m_syncingDisplay && m_displayModel && index >= 0)
@@ -207,6 +227,10 @@ void ViewToolbar::setDisplayModel(scene::TerrainDisplayModel *model)
     if (model) {
         connect(model, &scene::TerrainDisplayModel::displayChanged, this,
                 &ViewToolbar::syncDisplayFromModel);
+        connect(model, &scene::TerrainDisplayModel::sourceChanged, this,
+                &ViewToolbar::syncDisplayFromModel);
+        connect(model, &scene::TerrainDisplayModel::groundChoicesChanged, this,
+                &ViewToolbar::syncDisplayFromModel);
         syncDisplayFromModel();
     }
     m_groupDisplay->setEnabled(model != nullptr);
@@ -218,13 +242,59 @@ void ViewToolbar::syncDisplayFromModel()
         return;
     m_syncingDisplay = true;
     m_exaggerationSpin->setValue(m_displayModel->exaggeration());
-    m_surfaceCombo->setCurrentIndex(int(m_displayModel->heightSource()));
+    rebuildGroundRows();
     m_networkCombo->setCurrentIndex(int(m_displayModel->networkPlacement()));
     m_meshCombo->setCurrentIndex(int(m_displayModel->meshPlacement()));
+    // The mesh on a ground that is its own bed is the mesh at its bed.
+    setRowApplies(m_meshCombo, int(scene::MeshPlacement::Draped),
+                  m_displayModel->heightSource() == scene::HeightSource::MeshBed
+                      ? tr("The 2D mesh's bed is the ground: the mesh is drawn at its bed.")
+                      : QString());
     m_worldAction->setChecked(m_displayModel->worldBasemap());
     m_surfaceAction->setIcon(surfaceSwatch(m_displayModel->surfaceColor()));
     m_followMapAction->setChecked(!m_displayModel->surfaceColor().isValid());
     m_syncingDisplay = false;
+}
+
+void ViewToolbar::rebuildGroundRows()
+{
+    using scene::HeightSource;
+    const HeightSource ground = m_displayModel->heightSource();
+    // The document's terrains, with the active one when the document has not listed it.
+    QList<scene::TerrainChoice> terrains = m_displayModel->terrainChoices();
+    const scene::TerrainSource &active = m_displayModel->source();
+    const auto isActive = [&](const scene::TerrainChoice &t) { return t.path == active.path; };
+    if (m_displayModel->hasTerrain() && std::none_of(terrains.cbegin(), terrains.cend(), isActive))
+        terrains.append({active.name, active.path});
+
+    m_surfaceCombo->clear();
+    int current = -1;
+    for (const scene::TerrainChoice &terrain : std::as_const(terrains)) {
+        m_surfaceCombo->addItem(tr("Terrain: %1").arg(terrain.name), int(HeightSource::Terrain));
+        const int row = m_surfaceCombo->count() - 1;
+        m_surfaceCombo->setItemData(row, terrain.path, kTerrainPathRole);
+        if (ground == HeightSource::Terrain && (current < 0 || isActive(terrain)))
+            current = row;
+    }
+    if (terrains.isEmpty()) {
+        m_surfaceCombo->addItem(tr("Terrain"), int(HeightSource::Terrain));
+        setRowApplies(m_surfaceCombo, 0,
+                      tr("The project has no terrain. Add an elevation raster to the map to use "
+                         "it as the ground."));
+        if (ground == HeightSource::Terrain)
+            current = 0;
+    }
+    m_surfaceCombo->addItem(tr("2D mesh bed"), int(HeightSource::MeshBed));
+    setRowApplies(m_surfaceCombo, m_surfaceCombo->count() - 1,
+                  m_displayModel->meshAvailable() ? QString() : tr("The project has no 2D mesh."),
+                  tr("The bed of the 2D mesh; the flat plane outside the mesh."));
+    if (ground == HeightSource::MeshBed)
+        current = m_surfaceCombo->count() - 1;
+    m_surfaceCombo->addItem(tr("Flat plane (lowest model elevation)"),
+                            int(HeightSource::ReferencePlane));
+    if (ground == HeightSource::ReferencePlane)
+        current = m_surfaceCombo->count() - 1;
+    m_surfaceCombo->setCurrentIndex(current);
 }
 
 } // namespace openswmmvis::ui

@@ -602,10 +602,8 @@ void WMSLayer::onGetMapReply(QNetworkReply *reply)
 // Private helpers
 // ---------------------------------------------------------------------------
 
-QUrl WMSLayer::buildGetMapUrl(const MapExtent &ext, const SpatialReferenceSystem *srs, int w,
-                              int h) const
+QUrlQuery WMSLayer::getMapQuery() const
 {
-    QUrl url = m_serviceUrl;
     // Strip all OGC params from service URL (case-insensitive) to avoid
     // duplicates when the user pastes a GetCapabilities URL as the endpoint.
     static const QStringList kGetMapKeys = {
@@ -613,7 +611,7 @@ QUrl WMSLayer::buildGetMapUrl(const MapExtent &ext, const SpatialReferenceSystem
         QStringLiteral("LAYERS"),      QStringLiteral("STYLES"),  QStringLiteral("FORMAT"),
         QStringLiteral("TRANSPARENT"), QStringLiteral("WIDTH"),   QStringLiteral("HEIGHT"),
         QStringLiteral("CRS"),         QStringLiteral("SRS"),     QStringLiteral("BBOX")};
-    QUrlQuery query = stripOgcParams(url, kGetMapKeys);
+    QUrlQuery query = stripOgcParams(m_serviceUrl, kGetMapKeys);
     query.addQueryItem(QStringLiteral("SERVICE"), QStringLiteral("WMS"));
     query.addQueryItem(QStringLiteral("REQUEST"), QStringLiteral("GetMap"));
     query.addQueryItem(QStringLiteral("VERSION"), m_wmsVersion);
@@ -621,6 +619,28 @@ QUrl WMSLayer::buildGetMapUrl(const MapExtent &ext, const SpatialReferenceSystem
     query.addQueryItem(QStringLiteral("STYLES"), m_activeStyle);
     query.addQueryItem(QStringLiteral("FORMAT"), m_imageFormat);
     query.addQueryItem(QStringLiteral("TRANSPARENT"), m_transparent ? "TRUE" : "FALSE");
+    return query;
+}
+
+QString WMSLayer::getMapUrlTemplate(const QString &crs) const
+{
+    QUrl url = m_serviceUrl;
+    QUrlQuery query = getMapQuery();
+    query.addQueryItem(m_wmsVersion == QLatin1String("1.3.0") ? QStringLiteral("CRS")
+                                                              : QStringLiteral("SRS"),
+                       crs);
+    for (auto it = m_extraParams.constBegin(); it != m_extraParams.constEnd(); ++it)
+        query.addQueryItem(it.key(), it.value());
+    url.setQuery(query);
+    return url.toString(QUrl::FullyEncoded) +
+           QStringLiteral("&WIDTH={width}&HEIGHT={height}&BBOX={bbox}");
+}
+
+QUrl WMSLayer::buildGetMapUrl(const MapExtent &ext, const SpatialReferenceSystem *srs, int w,
+                              int h) const
+{
+    QUrl url = m_serviceUrl;
+    QUrlQuery query = getMapQuery();
     query.addQueryItem(QStringLiteral("WIDTH"), QString::number(w));
     query.addQueryItem(QStringLiteral("HEIGHT"), QString::number(h));
 

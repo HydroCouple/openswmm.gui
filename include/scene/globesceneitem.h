@@ -36,6 +36,8 @@ class SceneCameraModel;
  * \brief Hosts GlobeRenderer in the scene graph; redraws when the camera or imagery changes.
  */
 struct MeshColorsSnapshot;
+struct MeshLocatorBands;
+struct MeshLocatorSnapshot;
 struct MeshSelectionSnapshot;
 struct MeshSnapshot;
 struct NetworkSnapshot;
@@ -80,6 +82,15 @@ public:
         }
     };
     void setLighting(const Lighting &lighting);
+    /*!
+     * \brief Owner 2026-12-10 (imagery on the Ground): \p on while the Ground is the 2D mesh bed,
+     *        so the renderer paints the ground's color and the tiles' imagery onto the mesh at its
+     *        bed and its skirt (GlobeRenderer::FrameInput::meshBedGround); \p top the bed's
+     *        highest displayed point.
+     */
+    void setMeshBedGround(bool on, double top);
+    [[nodiscard]] bool meshBedGround() const { return m_meshBedGround; }
+    [[nodiscard]] double meshBedTop() const { return m_meshBedTop; }
     [[nodiscard]] const Lighting &lighting() const { return m_lighting; }
     /*! \brief Flat frame grid spacing in canvas units; 0 draws none. */
     void setGridStep(double step);
@@ -104,6 +115,11 @@ public:
     void setExtrusion(std::shared_ptr<const ExtrusionSnapshot> extrusion);
     /*! \brief The prisms' heights and colors at the current step; null draws no prism. */
     void setExtrusionValues(std::shared_ptr<const ExtrusionValuesSnapshot> values);
+    /*! \brief Owner 2026-12-10 (W): the subcatchments' ground decal (catchmentsnapshot.h), a
+     *         mesh on the ground drawn by a MeshPass of its own; null for none. */
+    void setCatchments(std::shared_ptr<const MeshSnapshot> catchments);
+    /*! \brief W: the decal's fill colors and ring strokes; null draws none. */
+    void setCatchmentColors(std::shared_ptr<const MeshColorsSnapshot> colors);
     /*! \brief P5.3: the 2D mesh to draw, or null for none; handed to the mesh pass in synchronize(). */
     void setMesh(std::shared_ptr<const MeshSnapshot> mesh);
     /*! \brief The mesh drawn in 3D, or null (none, or painted into the imagery: Mesh drape). */
@@ -112,6 +128,20 @@ public:
     void setMeshColors(std::shared_ptr<const MeshColorsSnapshot> colors);
     /*! \brief P5.3: which of the mesh's cells are highlighted; null for none. */
     void setMeshSelection(std::shared_ptr<const MeshSelectionSnapshot> selection);
+    /*! \brief Scalability S2: the mesh's per-pixel cell locator (MeshPass::setLocator), drawing
+     *         the cells on the ground; null leaves the prism. */
+    void setMeshLocator(std::shared_ptr<const MeshLocatorSnapshot> locator);
+    [[nodiscard]] std::shared_ptr<const MeshLocatorSnapshot> meshLocator() const
+    {
+        return m_meshLocator;
+    }
+    /*! \brief S2: the ground's height band under each of the locator's leaves; null for the
+     *         leaves' own (MeshPass::setLocatorBands). */
+    void setMeshLocatorBands(std::shared_ptr<const MeshLocatorBands> bands);
+    [[nodiscard]] std::shared_ptr<const MeshLocatorBands> meshLocatorBands() const
+    {
+        return m_meshLocatorBands;
+    }
     /*! \brief Phase D: the displays drawn per pixel over the mesh's cells; null for none. */
     void setMeshFields(std::shared_ptr<const MeshFieldsSnapshot> fields);
     [[nodiscard]] std::shared_ptr<const MeshFieldsSnapshot> meshFields() const
@@ -168,6 +198,13 @@ public:
     {
         return m_extrusionValues;
     }
+    /*! \brief W: what setCatchments() last gave. */
+    [[nodiscard]] std::shared_ptr<const MeshSnapshot> catchments() const { return m_catchments; }
+    /*! \brief W: what setCatchmentColors() last gave. */
+    [[nodiscard]] std::shared_ptr<const MeshColorsSnapshot> catchmentColors() const
+    {
+        return m_catchmentColors;
+    }
     [[nodiscard]] std::shared_ptr<const WaterLevelsSnapshot> waterLevels() const
     {
         return m_waterLevels;
@@ -203,6 +240,8 @@ private:
     TerrainDisplayModel::Display m_display;
     Lighting m_lighting;
     double m_baseHeight = 0.0;
+    bool m_meshBedGround = false; ///< Owner 2026-12-10: the Ground is the 2D mesh bed.
+    double m_meshBedTop = 0.0;    ///< The bed's highest displayed point, meters.
     double m_gridStep = 0.0;
     std::shared_ptr<const NetworkSnapshot> m_network;
     std::shared_ptr<const SelectionSnapshot> m_selection;
@@ -212,10 +251,14 @@ private:
     std::shared_ptr<const PipeFullnessSnapshot> m_fullness;
     std::shared_ptr<const ExtrusionSnapshot> m_extrusion;
     std::shared_ptr<const ExtrusionValuesSnapshot> m_extrusionValues;
+    std::shared_ptr<const MeshSnapshot> m_catchments;            ///< W
+    std::shared_ptr<const MeshColorsSnapshot> m_catchmentColors; ///< W
     std::shared_ptr<const MeshSnapshot> m_mesh;
     std::shared_ptr<const MeshColorsSnapshot> m_meshColors;
     std::shared_ptr<const MeshSelectionSnapshot> m_meshSelection;
     std::shared_ptr<const MeshFieldsSnapshot> m_meshFields; ///< Phase D.
+    std::shared_ptr<const MeshLocatorSnapshot> m_meshLocator;   ///< S2.
+    std::shared_ptr<const MeshLocatorBands> m_meshLocatorBands; ///< S2.
     std::shared_ptr<const WaterSnapshot> m_water;
     std::shared_ptr<const WaterLevelsSnapshot> m_waterLevels;
     WaterLook m_waterLook;

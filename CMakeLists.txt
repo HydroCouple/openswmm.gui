@@ -460,6 +460,7 @@ set(
 
         # ── Layers ───────────────────────────────────────────────────────────
         include/layers/openswmmvislayer.h
+        include/layers/scenesurface.h
         include/layers/tilepyramidlayer.h
         include/layers/gisvectorlayer.h
         include/layers/timeserieslayer.h
@@ -824,6 +825,8 @@ set(
         include/ui/panels/legenddock.h
         # Slice Z.18 — always-open layer-styling editor dock.
         include/ui/panels/layerstylingdock.h
+        # I2 — an imagery layer's Symbology: where it is draped in 3D.
+        include/ui/panels/imagerysymbologypanel.h
 
         # ── UI models (Slice BB Phase 8.6.16) ────────────────────────────────
         include/ui/models/legendlayertreemodel.h
@@ -1439,10 +1442,12 @@ set(
         src/scene/globerenderer.cpp
         src/scene/networksnapshot.cpp
         src/scene/extrusionsnapshot.cpp
+        src/scene/catchmentsnapshot.cpp
         src/scene/meshsnapshot.cpp
         src/scene/particlesnapshot.cpp
         src/scene/meshpick.cpp
         src/scene/meshpass.cpp
+        src/scene/meshlocator.cpp
         src/scene/extrusionpass.cpp
         src/scene/meshoverlaypass.cpp
         src/scene/particlepass.cpp
@@ -1784,6 +1789,8 @@ set(
         src/ui/panels/legenddock.cpp
         # Slice Z.18 — always-open layer-styling editor dock.
         src/ui/panels/layerstylingdock.cpp
+        # I2 — an imagery layer's Symbology: where it is draped in 3D.
+        src/ui/panels/imagerysymbologypanel.cpp
 
         # UI models (Slice BB Phase 8.6.16 — legend layer tree).
         src/ui/models/legendlayertreemodel.cpp
@@ -2106,6 +2113,8 @@ if(${QT_VERSION_MAJOR} GREATER_EQUAL 6)
         FILES
             src/scene/shaders/globe_tile.vert
             src/scene/shaders/globe_tile.frag
+            src/scene/shaders/globe_tile_decal.vert
+            src/scene/shaders/globe_tile_decal.frag
             src/scene/shaders/globe_sky.vert
             src/scene/shaders/globe_sky.frag
             src/scene/shaders/network_line.vert
@@ -2121,6 +2130,8 @@ if(${QT_VERSION_MAJOR} GREATER_EQUAL 6)
             src/scene/shaders/mesh_cells.vert
             src/scene/shaders/mesh_cells.frag
             src/scene/shaders/mesh_cells_decal.frag
+            src/scene/shaders/mesh_locate.vert
+            src/scene/shaders/mesh_locate.frag
             src/scene/shaders/mesh_field.frag
             src/scene/shaders/depth_copy.vert
             src/scene/shaders/depth_copy.frag

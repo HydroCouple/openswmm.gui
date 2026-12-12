@@ -38,6 +38,8 @@
 #include "scene/heightfield.h"
 #include "scene/meshbed.h"
 #include "scene/meshpick.h"
+
+#include <QFutureWatcher>
 #include "scene/terraindisplaymodel.h" // QPointer<TerrainDisplayModel> needs the complete type
 
 #include <QElapsedTimer>
@@ -85,6 +87,8 @@ struct MeshStreaksSnapshot;
 struct MeshColorsSnapshot;
 struct MeshFieldsSnapshot;
 struct MeshLabelsSnapshot;
+struct MeshLocatorBands;
+struct MeshLocatorSnapshot;
 struct MeshSelectionSnapshot;
 struct MeshSnapshot;
 struct MeshVerticesSnapshot;
@@ -96,6 +100,7 @@ struct ResultColorsSnapshot;
 struct SurchargeSnapshot;
 struct ExtrusionSnapshot;
 struct ExtrusionValuesSnapshot;
+struct CatchmentDecal;
 struct PipeFullnessSnapshot;
 struct WaterLevelsSnapshot;
 struct WaterSnapshot;
@@ -146,6 +151,39 @@ public:
     /*! \brief Owner 2026-12-10: how many times the cells' colors were rebuilt (a row's repaint, a
      *  step); terrain tiles landing under the mesh re-place its vertices without one. For tests. */
     [[nodiscard]] quint64 meshColorBuilds() const { return m_meshColorBuilds; }
+    /*! \brief Scalability S1 (2026-12-10): how many times the mesh's geometry was built. A
+     *  layer's opacity, a layer hidden and shown again, and another layer removed or reordered
+     *  build none; a burst of terrain tiles under the mesh builds one. For tests. */
+    [[nodiscard]] quint64 meshGeometryBuilds() const { return m_meshGeometryBuilds; }
+    /*! \brief Scalability S2 (2026-12-11): the per-pixel cell locator drawing the cells on the
+     *  ground (meshlocator.h), built once per geometry and relief, never per terrain tile; null
+     *  at the bed or without a mesh. */
+    [[nodiscard]] std::shared_ptr<const MeshLocatorSnapshot> meshLocator() const
+    {
+        return m_meshLocator;
+    }
+    /*! \brief S2: the ground's height band under each of the locator's leaves, rebuilt as the
+     *  terrain tiles under the mesh land; null without a locator. */
+    [[nodiscard]] std::shared_ptr<const MeshLocatorBands> meshLocatorBands() const
+    {
+        return m_meshBands;
+    }
+    /*! \brief S2: how many times the locator was built (a geometry, a relief); a burst of
+     *  terrain tiles under the mesh builds none. For tests. */
+    [[nodiscard]] quint64 meshLocatorBuilds() const { return m_meshLocatorBuilds; }
+    /*! \brief S2: how many times the bands were built; a burst of tiles builds one. For tests. */
+    [[nodiscard]] quint64 meshBandsBuilds() const { return m_meshBandsBuilds; }
+    /*! \brief S2 (B3): a locator build is running off the GUI thread. For tests. */
+    [[nodiscard]] bool meshLocatorPending() const { return m_meshLocatorPending; }
+    /*! \brief S2 (B3): the last adopted locator was built off the GUI thread. For tests. */
+    [[nodiscard]] bool meshLocatorBuiltOffGuiThread() const { return m_meshLocatorOffGui; }
+    /*! \brief S2 (Slice C): a bands build is running off the GUI thread. For tests. */
+    [[nodiscard]] bool meshBandsPending() const { return m_meshBandsPending; }
+    /*! \brief S2 (Slice C): the last adopted bands were built off the GUI thread. For tests. */
+    [[nodiscard]] bool meshBandsBuiltOffGuiThread() const { return m_meshBandsOffGui; }
+    /*! \brief S2 (Slice C): the last adopted locator came with its bands (built in its job, under
+     *  a terrain). For tests. */
+    [[nodiscard]] bool meshLocatorCameWithBands() const { return m_meshBandsWithLocator; }
     /*! \brief P5.3: which of the mesh's cells are highlighted; null without a mesh. */
     [[nodiscard]] std::shared_ptr<const MeshSelectionSnapshot> meshSelection() const
     {
@@ -205,6 +243,14 @@ public:
     [[nodiscard]] std::shared_ptr<const ExtrusionValuesSnapshot> extrusionValues() const
     {
         return m_extrusionValues;
+    }
+    /*! \brief Owner 2026-12-10 (W): the subcatchments' ground decal; null while the kind is
+     *         hidden or extruded. */
+    [[nodiscard]] std::shared_ptr<const CatchmentDecal> catchments() const { return m_catchments; }
+    /*! \brief W: the decal's colors at the step; null without the decal. */
+    [[nodiscard]] std::shared_ptr<const MeshColorsSnapshot> catchmentColors() const
+    {
+        return m_catchmentColors;
     }
     /*! \brief The world frame. */
     [[nodiscard]] const GeoFrame *frame() const { return m_frame.get(); }
@@ -356,17 +402,14 @@ private slots:
     /*! \brief P3.5: a draped layer (the sender) changed its style, source or geometry. */
     void onDrapedLayerChanged();
     /*! \brief Owner 2026-12-09: a model kind's symbol changed (SWMMModelLayer::kindSymbolChanged):
-     *         the network rebuilds; the drape repaints for the subcatchments only. */
+     *         the network rebuilds (W: the subcatchments' decal with it). */
     void onModelSymbolChanged(const QString &routingId);
-    /*! \brief C4: the results layer stepped, showed, hid or changed opacity: the model's drape
-     *         takes (or drops) its Subcatchments row's colors; nothing when no row ever colored it. */
-    void invalidateModelDrape();
 
 private:
     void rebuildFrame();
     void syncImagery();
-    /*! \brief P3.5: the drape of a raster, GIS polygon or model layer, built at first sight and
-     *  after invalidateDrape(); nothing for other layers or when there is nothing to draw. */
+    /*! \brief P3.5: the drape of a raster or GIS polygon layer, built at first sight and after
+     *  invalidateDrape(); nothing for other layers or when there is nothing to draw. */
     std::optional<BasemapTileSource::Layer> drapeOf(OpenSWMMVisLayer *layer);
     /*! \brief P3.5: the layer's drape is rebuilt at the next sync, which drops the imagery. */
     void invalidateDrape(const OpenSWMMVisLayer *layer);
@@ -380,11 +423,24 @@ private:
      *        bed and the network's inverts; 0 with neither. A kind change rebuilds the network.
      */
     void syncReference();
+    /*!
+     * \brief Owner 2026-12-10 (imagery on the Ground): tells the item whether the imagery drapes
+     *        onto the mesh at its bed (the Ground is the mesh bed) and the bed's highest point.
+     */
+    void syncMeshBedGround();
+    /*! \brief I3: the ground decal paints imagery on the mesh bed (the Ground the mesh bed, on
+     *         the globe, with the bundled world or a draped layer): the mesh layer's flat fill
+     *         yields to it. */
+    [[nodiscard]] bool imageryOnTheBed() const;
     /*! \brief P4.9 (R30): hands the item the sun from the preferences. */
     void syncLighting();
     void watchLayer(OpenSWMMVisLayer *layer);
     /*! \brief P5.3: the 2D mesh's geometry, layer or frame changed: rebuilt at the next turn. */
     void invalidateMesh();
+    /*! \brief Scalability S1: which layer draws the mesh may have changed (a visibility, an
+     *  opacity, the layers' order): the colors and the flags are rebuilt, and the geometry only
+     *  when rebuildMesh() finds another layer or another placement. */
+    void invalidateMeshSource();
     /*! \brief Owner 2026-12-10 (M2): the terrain under the mesh, the relief or the surface kind
      *  moved it: its vertices are re-placed at the next turn; the same cells keep their colors. */
     void invalidateMeshPlacement();
@@ -394,6 +450,29 @@ private:
     void invalidateMeshSelection();
     /*! \brief P5.3: hands the item the mesh, color and selection snapshots of mesh2DLayer(). */
     void rebuildMesh();
+    /*! \brief Scalability S2: after the geometry, the locator of the mesh on the ground (kept
+     *  while the geometry and the relief are the same) and its bands (Slice C: the job's under
+     *  a terrain, then fresh ones for the tiles landed meanwhile); none at the bed. */
+    void rebuildMeshLocator(SWMM2DResultsLayer *results, SWMM2DMeshLayer *mesh,
+                            double metersPerUnit);
+    /*! \brief S2 (B3): the worker's locator came back: adopted when the geometry and relief
+     *  are still the ones it was built for, else built again for the current ones. */
+    void onMeshLocatorReady();
+    /*! \brief S2 (B3): a burst of terrain tiles under the mesh settled (the drape timer): with a
+     *  Locator geometry the leaves' bands are rebuilt and the markers re-placed, nothing else;
+     *  with the prism geometry the mesh is re-placed as before. */
+    void onDrapeSettled();
+    /*! \brief S2 (B3): rebuilds the locator's bands from the terrain tiles now cached
+     *  (Slice C: on the worker; invokable, so a test can ask while a build runs). */
+    Q_INVOKABLE void invalidateMeshBands();
+    /*! \brief S2 (Slice C): the locator's bands: under a terrain built off the GUI thread (they
+     *  read the cached tiles: 385 ms at 6M cells with a lidar DEM's tiles), one build at a time,
+     *  a request during one kept for the next; on the plane or the bed (the base, the leaves'
+     *  own) built in place. Nothing without a locator. */
+    void rebuildMeshBands();
+    /*! \brief S2 (Slice C): the worker's bands came back: adopted while the locator is the one
+     *  they belong to (another's job brings its own); a request kept meanwhile runs now. */
+    void onMeshBandsReady();
     /*!
      * \brief P5.7d: hands the item \p results' water while its row is shown over the mesh the
      *        results draw (null: none): the surface follows the mesh's builds, a step rebuilds
@@ -421,8 +500,8 @@ private:
     /*! \brief P5.7d: hands the item the water's time now. */
     void advanceWaterClock();
     /*!
-     * \brief P5.7e (option B): with \p over, the item draws no cells and the terrain loses its
-     *        mask, so the DEM and its imagery show under the water; else the cells' colors.
+     * \brief P5.7e (option B): with \p over, the item draws no cells, so the DEM and its imagery
+     *        show under the water; else the cells' colors.
      */
     void setWaterOverTerrain(bool over);
     /*! \brief P5.3: the topmost visible 2D results layer, whose mesh the scene draws. */
@@ -509,6 +588,8 @@ private:
     std::shared_ptr<const PipeFullnessSnapshot> m_fullness; ///< Built with the result colors.
     std::shared_ptr<const ExtrusionSnapshot> m_extrusion;   ///< Built with the network.
     std::shared_ptr<const ExtrusionValuesSnapshot> m_extrusionValues; ///< Every rebuildNetwork().
+    std::shared_ptr<const CatchmentDecal> m_catchments;          ///< W: built with the network.
+    std::shared_ptr<const MeshColorsSnapshot> m_catchmentColors; ///< W: every rebuildNetwork().
     // P5.3: the 2D mesh, its colors and its selection, rebuilt by rebuildMesh().
     QTimer *m_meshTimer = nullptr;   ///< Coalesces mesh, color and selection changes to one build.
     QTimer *m_streakTimer = nullptr; ///< P5.8c: 2D's 16 ms streak clock, while shown.
@@ -526,22 +607,85 @@ private:
     /// invalidateMeshPlacement, which re-places the vertices only, does not).
     bool m_meshRecolor = true;
     bool m_meshColorsDirty = true;
+    bool m_imageryOnTheBed = false; ///< I3: what the mesh colors were last built for
+    /// I3b: the Ground the imagery layers' surfaces were last resolved against (syncImagery);
+    /// syncMeshBedGround schedules a sync when it changes.
+    HeightField::SurfaceKind m_imageryGround = HeightField::SurfaceKind::Reference;
+    QString m_imageryTerrain;      ///< I3b: the active terrain's path at that resolution.
     quint64 m_meshColorBuilds = 0; ///< Owner 2026-12-10: runs of the colors branch.
+    quint64 m_meshGeometryBuilds = 0; ///< Scalability S1: buildMeshSnapshot() runs.
+    quint64 m_meshLocatorBuilds = 0;  ///< Scalability S2: buildMeshLocator() runs.
+    quint64 m_meshBandsBuilds = 0;    ///< S2: bands builds asked for (a job's start, or in place).
     bool m_meshSelectionDirty = true;
     /// P5.8: the vertex markers and the arrows; also set when the camera settles (the footprint
     /// and the scale may have moved).
     bool m_meshOverlaysDirty = true;
     std::shared_ptr<const MeshSnapshot> m_meshSnapshot;
     QPointer<QObject> m_meshSource; ///< The layer m_meshSnapshot was built from (P5.5).
+    /*! Scalability S1: what places the mesh's vertices besides its own geometry. */
+    struct MeshPlacementKey {
+        int kind = -1; ///< HeightField::SurfaceKind.
+        bool onGround = false;
+        double exaggeration = 1.0;
+        double baseHeight = 0.0;
+        double metersPerUnit = 1.0;
+        quint64 terrainRevision = 0;
+        bool operator==(const MeshPlacementKey &) const = default;
+    };
+    [[nodiscard]] MeshPlacementKey meshPlacementKey(double metersPerUnit) const;
+    MeshPlacementKey m_meshKey; ///< Of m_meshSnapshot, or of m_meshParked while there is one.
+    /// Scalability S1: the geometry of a layer that is hidden, not gone, kept for its return under
+    /// the same placement (a build is seconds at millions of cells), until another layer's is built.
+    std::shared_ptr<const MeshSnapshot> m_meshParked;
+    QPointer<QObject> m_meshParkedSource;
     std::shared_ptr<const MeshColorsSnapshot> m_meshColors;
     std::shared_ptr<const MeshSelectionSnapshot> m_meshSelection;
     std::shared_ptr<const MeshFieldsSnapshot> m_meshFields;     ///< Phase D.
+    /// S2: the locator of m_meshSnapshot on the ground and the relief it was built with
+    /// (exaggeration, base height, meters per unit); kept with a parked geometry.
+    std::shared_ptr<const MeshLocatorSnapshot> m_meshLocator;
+    std::shared_ptr<const MeshLocatorBands> m_meshBands;
+    double m_meshLocatorExaggeration = 1.0;
+    double m_meshLocatorBaseHeight = 0.0;
+    double m_meshLocatorMetersPerUnit = 1.0;
+    /// S2 (B3): the locator is built off the GUI thread (a worker-owned GeoFrame: PROJ is per
+    /// thread). The job's identity: its result is adopted only if the geometry and relief still
+    /// match; the watcher; whether the adopted build ran off the GUI thread (tests).
+    struct MeshLocatorResult {
+        std::shared_ptr<const MeshLocatorSnapshot> locator;
+        std::shared_ptr<const MeshLocatorBands> bands; ///< Slice C: under a terrain, its bands.
+        bool offGui = false;
+    };
+    struct MeshLocatorJob {
+        quint64 geomRevision = 0;
+        double exaggeration = 1.0;
+        double baseHeight = 0.0;
+        double metersPerUnit = 1.0;
+    };
+    MeshLocatorJob m_meshLocatorJob;
+    QPointer<QObject> m_meshLocatorJobSource;
+    QFutureWatcher<MeshLocatorResult> *m_meshLocatorWatcher = nullptr;
+    bool m_meshLocatorPending = false;
+    bool m_meshLocatorOffGui = false;
+    /// S2 (Slice C): under a terrain the bands are built off the GUI thread, one build at a
+    /// time; a request during a build is kept for one more after it.
+    struct MeshBandsResult {
+        std::shared_ptr<const MeshLocatorBands> bands;
+        bool offGui = false;
+    };
+    QFutureWatcher<MeshBandsResult> *m_meshBandsWatcher = nullptr;
+    bool m_meshBandsPending = false;
+    bool m_meshBandsAgain = false;
+    bool m_meshBandsOffGui = false;
+    bool m_meshBandsWithLocator = false;
+    /// S2: SWMMVIS_MESH_GROUND=prism keeps the prism geometry on the ground (MeshPass keeps the
+    /// prism decal with it); else the mesh on the ground carries no triangles (MeshGroundGeometry).
+    bool m_prismGround = false;
     std::shared_ptr<const MeshLabelsSnapshot> m_meshLabels;     ///< Phase D, D4.
     std::shared_ptr<const MeshVerticesSnapshot> m_meshVertices; ///< P5.8a.
     std::shared_ptr<const MeshArrowsSnapshot> m_meshArrows;     ///< P5.8b.
     std::shared_ptr<const MeshStreaksSnapshot> m_meshStreaks;   ///< P5.8c.
     std::shared_ptr<const ParticlesSnapshot> m_particles;       ///< Particle Tracer.
-    std::optional<BasemapTileSource::Layer> m_meshMask; ///< The terrain mask of m_meshSnapshot.
     // P5.7d: the water over the 2D results, published by publishWater().
     std::shared_ptr<const WaterSnapshot> m_waterSnapshot;
     std::shared_ptr<const WaterLevelsSnapshot> m_waterLevels;
@@ -552,7 +696,6 @@ private:
     QElapsedTimer m_waterClock;      ///< Since the clock last started.
     double m_waterTimeBase = 0.0;    ///< The water's time when m_waterClock started.
     double m_waterTime = 0.0;        ///< Seconds on the ripples' clock.
-    bool m_waterOverTerrain = false; ///< P5.7e: the water is drawn over the terrain, no cells.
     bool m_resultColorsDirty = true;
     ui::ViewReadout *m_readout = nullptr;
     ui::PlanLockChip *m_lockChip = nullptr;
@@ -564,7 +707,6 @@ private:
     struct Drape {
         quint64 revision = 0;                          ///< Handed out when built.
         std::optional<BasemapTileSource::Layer> layer; ///< Empty: nothing to draw.
-        bool resultColors = false;                     ///< C4: a results row colored it.
     };
     QHash<const OpenSWMMVisLayer *, Drape> m_drapes; ///< P3.5: the draped layers' snapshots.
     quint64 m_drapeClock = 0;                        ///< Drape revisions handed out.

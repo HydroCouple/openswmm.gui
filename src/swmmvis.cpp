@@ -3102,6 +3102,9 @@ void SWMMVis::initializeLayersDockWidget()
                 openswmmvis::ui::LayerStyleDialog dlg(layer, routingId, this,
                                                       activeCanvas() ? activeCanvas()->undoStack()
                                                                      : nullptr); // #36
+                dlg.setTerrainDisplay(activeProjectWindow()
+                                          ? activeProjectWindow()->terrainDisplay()
+                                          : nullptr); // I2
                 dlg.exec();
                 if (auto *c = activeCanvas())
                     c->invalidate(MapCanvas::Raster | MapCanvas::Scene,
@@ -3154,6 +3157,9 @@ void SWMMVis::initializeLayersDockWidget()
                 openswmmvis::ui::LayerStyleDialog dlg(layer, QString(), this,
                                                       activeCanvas() ? activeCanvas()->undoStack()
                                                                      : nullptr); // #36
+                dlg.setTerrainDisplay(activeProjectWindow()
+                                          ? activeProjectWindow()->terrainDisplay()
+                                          : nullptr); // I2
                 dlg.exec();
                 if (auto *c = activeCanvas())
                     c->invalidate(MapCanvas::Raster | MapCanvas::Scene,
@@ -3536,6 +3542,8 @@ void SWMMVis::onLayerKindStyleRequested(OpenSWMMVisLayer *layer, int kindOrdinal
     openswmmvis::ui::LayerStyleDialog dlg(layer, kindRoutingId, this,
                                           activeCanvas() ? activeCanvas()->undoStack()
                                                          : nullptr); // #36
+    dlg.setTerrainDisplay(activeProjectWindow() ? activeProjectWindow()->terrainDisplay()
+                                                : nullptr); // I2
     dlg.exec();
     if (auto *cv = activeCanvas())
         cv->invalidate(MapCanvas::Scene, QStringLiteral("layer-style-apply"));
@@ -5451,6 +5459,8 @@ void SWMMVis::initializeMenus()
         openswmmvis::ui::LayerStyleDialog dlg(target, QString(), this,
                                               activeCanvas() ? activeCanvas()->undoStack()
                                                              : nullptr); // #36
+        dlg.setTerrainDisplay(activeProjectWindow() ? activeProjectWindow()->terrainDisplay()
+                                                    : nullptr); // I2
         dlg.exec();
         if (auto *c = activeCanvas())
             c->invalidate(MapCanvas::Raster | MapCanvas::Scene,
@@ -8319,6 +8329,14 @@ void SWMMVis::onActiveSubWindowChanged(QMdiSubWindow *window)
             [this, pw](GISRasterLayer *layer) {
                 if (pw == mActiveProjectWindow && mLayerTreePanel)
                     mLayerTreePanel->setActiveTerrain(layer);
+                // The 3D view's Ground combo chose it (owner 2026-12-10): the Terrain tab follows.
+                if (pw == mActiveProjectWindow && mTerrainToolbar &&
+                    mTerrainToolbar->activeTerrain() != layer) {
+                    const QSignalBlocker block(mTerrainToolbar);
+                    mTerrainToolbar->restoreState(pw->activeTerrainLayerPath(),
+                                                  pw->terrainNodeOffset(), pw->terrainLinkOffset(),
+                                                  pw->terrainVerticalUnit());
+                }
             });
 
     // Loading / closing a 1D results layer changes the available choices and
@@ -8815,6 +8833,8 @@ void SWMMVis::onActiveSubWindowChanged(QMdiSubWindow *window)
         // The 3D Display group edits this document's terrain display (P3).
         mTerrainToolbar->setDisplayModel(pw->terrainDisplay());
         mViewToolbar->setDisplayModel(pw->terrainDisplay());
+        if (mLayerStylingDock)
+            mLayerStylingDock->setTerrainDisplay(pw->terrainDisplay()); // I2
 
         QObject::disconnect(mTerrainToolbar, &TerrainToolbar::activeTerrainChanged, this, nullptr);
         QObject::disconnect(mTerrainToolbar, &TerrainToolbar::nodeOffsetChanged, this, nullptr);

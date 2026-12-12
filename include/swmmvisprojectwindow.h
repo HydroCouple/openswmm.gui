@@ -1316,6 +1316,12 @@ private:
     void refreshActive2DCellHighlight();
     /*! \brief Writes the active terrain (path, band 1, unit, name) to mTerrainDisplay (P3). */
     void syncTerrainDisplaySource();
+    /*! \brief Writes what the 3D view's Ground can be to mTerrainDisplay: the canvas's rasters
+     *  and whether it has a 2D mesh (a mesh layer or 2D results). */
+    void syncGroundChoices();
+    /*! \brief The Ground combo chose the terrain at \p path (TerrainDisplayModel::terrainRequested):
+     *  that raster becomes the active terrain, in its detected vertical unit. */
+    void chooseTerrainByPath(const QString &path);
 
     OpenSWMMVisWorkspace *mWorkspace = nullptr;
     MapCanvas *mCanvas = nullptr;

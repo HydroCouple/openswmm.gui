@@ -64,6 +64,7 @@ public:
 
     /*! \brief Where the height tiles come from; null for no terrain. Not owned. */
     void setProvider(HeightTileProvider *provider) { m_provider = provider; }
+    [[nodiscard]] HeightTileProvider *provider() const { return m_provider; }
     /*! \brief The 2D mesh's bed, the ground when no terrain is set; null for none. Not owned. */
     void setMeshBed(const MeshBedProvider *bed) { m_meshBed = bed; }
     /*! \brief Mesh drape (owner 2026-12-09): where the 2D mesh goes; see meshOnGround(). */
@@ -71,13 +72,9 @@ public:
     [[nodiscard]] MeshPlacement meshPlacement() const { return m_meshPlacement; }
     /*!
      * \brief The 2D mesh and what lies on it take the ground's height (heightAt: the terrain,
-     *        else the plane) rather than their bed: Draped, or Automatic on a terrain.
+     *        else the plane) rather than their bed: Draped.
      */
-    [[nodiscard]] bool meshOnGround() const
-    {
-        return m_meshPlacement == MeshPlacement::Draped ||
-               (m_meshPlacement == MeshPlacement::Automatic && hasTerrain());
-    }
+    [[nodiscard]] bool meshOnGround() const { return m_meshPlacement == MeshPlacement::Draped; }
     /*! \brief The display's exaggeration about the base height (R6). */
     void setRelief(double exaggeration, double baseHeight);
     [[nodiscard]] double exaggeration() const { return m_exaggeration; }
@@ -122,7 +119,7 @@ public:
 private:
     HeightTileProvider *m_provider = nullptr;
     const MeshBedProvider *m_meshBed = nullptr;
-    MeshPlacement m_meshPlacement = MeshPlacement::Automatic;
+    MeshPlacement m_meshPlacement = MeshPlacement::AtBed;
     double m_exaggeration = 1.0;
     double m_baseHeight = 0.0;
 };

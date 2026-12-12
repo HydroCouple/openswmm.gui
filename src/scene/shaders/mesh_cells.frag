@@ -17,6 +17,12 @@
 // mesh_cells_decal.frag, this shader's twin that paints the ground under each pixel and writes
 // its depth; at the bed this one writes no depth (the rasterizer's), which the fields over the
 // cells (mesh_field.frag, GreaterOrEqual) must meet bit for bit.
+//
+// Owner 2026-12-11 (I3, "the aerial image should be draped on the mesh"): with the mesh bed the
+// Ground, the ground draw (MeshPass::recordGround, mesh.exposure.y 3, the color masked off)
+// writes every cell's depth, colored or not: the bed is ground whether or not its cell shows a
+// color, so the imagery decal paints the whole bed and a dry cell no longer shows the plane
+// through it.
 
 layout(location = 0) in vec3 eyePosition;
 layout(location = 1) in vec3 barycentric;
@@ -71,13 +77,15 @@ void main()
     vec3 slopeY = dFdy(eyeAt);
 
     ivec2 texel = ivec2(int(cell % 2048u), int(cell / 2048u));
-    int draw = int(mesh.exposure.y + 0.5); // Phase D: 0 all, 1 the cells alone, 2 the rest
+    // Phase D: 0 all, 1 the cells alone, 2 the rest; I3: 3 the ground draw (every cell's depth).
+    int draw = int(mesh.exposure.y + 0.5);
+    bool ground = draw == 3;
     vec4 color = draw == 2 ? vec4(0.0) : texelFetch(cellColors, texel, 0);
     bool selected = draw != 1 && texelFetch(cellFlags, texel, 0).r * 255.0 >= 0.5;
     // Owner 2026-12-08: edges draw over cells that show no color, as in 2D.
     bool edges = draw != 1 && mesh.edgeColor.a > 0.0 && mesh.edge.x > 0.0;
     bool edgeSelection = draw != 1 && mesh.exposure.z > 0.0; // Owner 2026-12-10
-    if (color.a <= 0.0 && !selected && !edges && !edgeSelection)
+    if (color.a <= 0.0 && !selected && !edges && !edgeSelection && !ground)
         discard;
 
     // Device pixels from each edge; a quad's diagonal is no edge.
@@ -148,7 +156,7 @@ void main()
             1.0 - smoothstep(mesh.exposure.z - 0.5, mesh.exposure.z + 0.5, selectedDistance);
         color = over(vec4(0.0, 0.784, 1.0, 0.922 * stroke), color);
     }
-    if (color.a <= 0.0)
+    if (color.a <= 0.0 && !ground)
         discard;
     fragColor = vec4(color.rgb * color.a, color.a);
 }

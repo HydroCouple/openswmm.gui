@@ -100,6 +100,11 @@ private:
     QDoubleSpinBox *m_groundOutlineWSpin = nullptr;
     QSpinBox *m_groundOpacitySpin = nullptr; ///< Percent
 
+    // T1 (owner 2026-12-10): the 3D body (Storage Units only)
+    QGroupBox *m_bodyBox = nullptr;
+    QDoubleSpinBox *m_bodyScaleSpin = nullptr;
+    ColorButton *m_bodyColorBtn = nullptr;
+
     // 3D globe viewer (2026-12-09): the extrusion (Subcatchments only)
     QGroupBox *m_extrusionBox = nullptr;
     QCheckBox *m_extrusionShowBox = nullptr;

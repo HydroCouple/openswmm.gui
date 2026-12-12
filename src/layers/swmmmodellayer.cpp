@@ -430,6 +430,11 @@ SymbolStyle styleFromElementSymbol(const SWMMElementSymbol &s, SWMMModelLayer::C
         layer.props.insert(QStringLiteral("groundMarkerOutlineWidth"), s.groundOutlineWidth);
         layer.props.insert(QStringLiteral("groundMarkerOpacity"), s.groundOpacity);
     }
+    // T1 (owner 2026-12-10): the Storage Units' 3D body.
+    if (c == SWMMModelLayer::CatStorage) {
+        layer.props.insert(QStringLiteral("bodyScale"), s.bodyScale);
+        layer.props.insert(QStringLiteral("bodyColor"), QVariant::fromValue(s.bodyColor));
+    }
     // 3D globe viewer (2026-12-09): the Subcatchments' extrusion, lossless as the ground marker.
     if (c == SWMMModelLayer::CatSubcatchments) {
         layer.props.insert(QStringLiteral("extrusionEnabled"), s.extrusionEnabled);
@@ -566,6 +571,11 @@ SWMMElementSymbol elementSymbolFromStyle(const SymbolStyle &style,
             layer.props.value(QStringLiteral("groundMarkerOutlineWidth")).toDouble();
     if (layer.props.contains(QStringLiteral("groundMarkerOpacity")))
         out.groundOpacity = layer.props.value(QStringLiteral("groundMarkerOpacity")).toDouble();
+    // T1: absent in projects written before the storage body: the fallback's (seeded) values.
+    if (layer.props.contains(QStringLiteral("bodyScale")))
+        out.bodyScale = std::max(1.0, layer.props.value(QStringLiteral("bodyScale")).toDouble());
+    if (const QColor c = propColor(layer.props, "bodyColor"); c.isValid())
+        out.bodyColor = c;
     // Absent in projects written before the extrusion: the fallback's (default) values.
     if (layer.props.contains(QStringLiteral("extrusionEnabled")))
         out.extrusionEnabled = layer.props.value(QStringLiteral("extrusionEnabled")).toBool();
@@ -666,6 +676,7 @@ SWMMModelLayer::SWMMModelLayer(const QString &modelFilePath, OpenSWMMVisWorkspac
     m_storageSym.fillColor = QColor(180, 60, 200);
     m_storageSym.size = 12.0;
     m_storageSym.markerShape = Marker::Square;
+    m_storageSym.bodyColor = m_storageSym.fillColor; // T1: its 3D body, styled apart from the glyph
     m_dividerSym.fillColor = Qt::green;
     m_dividerSym.size = 8.0;
     m_dividerSym.markerShape = Marker::Diamond;
@@ -3249,6 +3260,7 @@ SwmmElementSymbolAdapter::KindTraits kindTraitsFor(const QString &routingId)
         t.groundMarker = true;
     } else if (routingId != QLatin1String("model.raingages")) {
         t.groundMarker = true; // R39: junctions, outfalls, storage, dividers meet the ground
+        t.body = routingId == QLatin1String("model.storage"); // T1
     }
     return t;
 }

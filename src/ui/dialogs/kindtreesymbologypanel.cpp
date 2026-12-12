@@ -510,8 +510,7 @@ void KindTreeSymbologyPanel::mountPipeFullnessEditor()
     auto *lay = new QVBoxLayout(page);
     lay->addWidget(passHeader(page, row, tr("Show how full each pipe is in the 3D view")));
     auto *note = new QLabel(tr("Pipes fill only when the network stands at its inverts: on the "
-                               "View tab, set Network to At inverts (either one), or leave it "
-                               "Automatic with no terrain or 2D mesh bed."),
+                               "View tab, set Network to At invert elevations (either one)."),
                             page);
     note->setObjectName(QStringLiteral("pipeFullnessNote"));
     note->setWordWrap(true);

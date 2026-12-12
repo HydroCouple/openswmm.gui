@@ -29,7 +29,6 @@
 #include "render/sublayers/surchargesublayer.h"
 #include "scene/geoframe.h"
 #include "scene/scenecameramodel.h"
-#include "ui/sectionview/sectionmodelbuilders.h" // storageSurfaceArea (N2)
 #include "ui/sectionview/xsectsampler.h" // linkFullDepth, linkSectionExtent (N1), as the Profile Plot
 
 #include <openswmm/engine/openswmm_links.h>
@@ -60,7 +59,6 @@ namespace
 
 constexpr int kMaxPiecesPerSegment = 64; ///< Pieces one straight segment is split into, at most.
 constexpr double kMinLinkWidth = 3.0;    ///< Thinnest link, logical pixels (R20).
-constexpr double kSelectedOutlineWidth = 3.0; ///< Selected subcatchment edge (selEdgeHW 1.5 in 2D).
 constexpr double kMinNodeRadius = 1.0;        ///< Smaller glyphs are not drawn (kMinPx in 2D).
 constexpr double kStemWidth = 2.0;            ///< Node stem (R4, R20), logical pixels.
 constexpr double kSelectedStemWidth = 3.0;    ///< Selected node stem, logical pixels.
@@ -479,7 +477,6 @@ struct NetworkLayerAccess {
           NetworkPlacement placement, bool resultsOnly, const SWMMResultsLayer *results);
     static std::shared_ptr<const SelectionSnapshot> selection(const SWMMModelLayer &layer,
                                                               const NetworkSnapshot &network);
-    static SubcatchmentFills fills(const SWMMModelLayer &layer, SWMMResultsLayer *results);
     static QString name(const SWMMModelLayer &layer, const NetworkFeature &feature);
     static std::optional<double> lowestElevation(const SWMMModelLayer &layer);
 };
@@ -541,12 +538,10 @@ NetworkLayerAccess::build(const SWMMModelLayer &layer, const GeoFrame &frame,
     SWMM_Engine engine = layer.engine();
     // P4.7 (R17): On surface keeps every point on the ground (no stems, no tubes); see-through
     // elevates the network but draws it on top of the ground. Datum (owner, 2026-12-09): the
-    // ground is the terrain or the 2D mesh's bed; Automatic drapes the network on a ground and
-    // stands it at its inverts over the datum plane alone, where On surface lays it flat on the
-    // plane; over the plane everything draws on top: nothing can hide it.
+    // ground is the terrain or the 2D mesh's bed; over the datum plane alone On surface lays the
+    // network flat on the plane and everything draws on top: nothing can hide it. The placement
+    // is explicit (owner 2026-12-10): a Ground's default comes from the display model.
     const bool ground = heights && heights->hasSurface();
-    if (placement == NetworkPlacement::Automatic)
-        placement = ground ? NetworkPlacement::OnSurface : NetworkPlacement::AtInverts;
     out->elevated =
         heights && frame.isGlobe() && engine && placement != NetworkPlacement::OnSurface;
     out->onTop = !out->elevated || !ground || placement == NetworkPlacement::AtInvertsSeeThrough;
@@ -617,36 +612,11 @@ NetworkLayerAccess::build(const SWMMModelLayer &layer, const GeoFrame &frame,
         }
     }
 
-    // Subcatchment outlines: the kind's outline color and width; selected, the selection pen.
+    // Subcatchments: the fill and the outline are the ground decal's (catchmentsnapshot.h, owner
+    // 2026-12-10, W); extruded, the prism's (ExtrusionPass). The network keeps the outlet lines.
     if (layer.showSubcatchments()) {
-        const SWMMElementSymbol symbol = layer.subcatchmentSymbol();
-        const double kindOpacity = layer.categoryOpacity(SWMMModelLayer::CatSubcatchments);
-        NetworkSegment style;
-        style.width = float(std::max(0.0, symbol.outlineWidth));
-        style.color =
-            style.width > 0.0f ? packColor(symbol.outlineColor, kindOpacity * layerOpacity) : 0;
-        style.selectedColor = packColor(selectionPenColor("subcatchment"), layerOpacity);
-        style.selectedWidth = float(kSelectedOutlineWidth);
-        style.onSurface = 1.0f;
         const auto &hidden = layer.m_catchHiddenFlag;
-        const auto &polygons = layer.m_catchScenePts;
-        std::vector<int> features(std::size_t(polygons.size()), -1);
-        for (int i = 0; i < polygons.size(); ++i) {
-            if (size_t(i) < hidden.size() && hidden[size_t(i)])
-                continue;
-            const QVector<QPointF> &polygon = polygons[i];
-            if (polygon.size() < 3)
-                continue;
-            const quint32 feature = accumulator.feature(NetworkFeature::Subcatchment, i);
-            features[std::size_t(i)] = int(feature);
-            if (symbol.extrusionEnabled)
-                continue; // Owner 2026-12-09: the prism draws its rim (ExtrusionPass).
-            for (const auto &ring : OpenSWMM::Render::SubcatchmentGeometry::rings(polygon))
-                for (int j = 0; j < ring.count; ++j)
-                    accumulator.segment(canvasOf(polygon[ring.first + j]),
-                                        canvasOf(polygon[ring.first + (j + 1) % ring.count]),
-                                        feature, style, true);
-        }
+        std::vector<int> features(std::size_t(layer.m_catchScenePts.size()), -1);
         // R12: each one's outlet line, from inside it to its outlet, among the outlines in the 2D
         // outlet-line pens (solid: the line pipeline draws no dashes).
         NetworkSegment outlet;
@@ -1052,14 +1022,12 @@ NetworkLayerAccess::build(const SWMMModelLayer &layer, const GeoFrame &frame,
                     body.caps = kBodyCaps;
                     double across = std::max(kMinBodyDiameter, kBodyOverSection * widest);
                     if (type == SWMM_NODE_STORAGE) {
-                        // N2: a storage unit is a cylinder of its surface area at its full depth
-                        // (the engine's relation), or R25's width where that is wider.
-                        double full = 0.0;
-                        swmm_node_get_max_depth(engine, i, &full);
-                        const double area =
-                            openswmmvis::sectionview::storageSurfaceArea(engine, i, full) *
-                            metersPerLength * metersPerLength;
-                        across = std::max(across, 2.0 * std::sqrt(area / M_PI));
+                        // T1 (owner 2026-12-10): a storage unit without a footprint is a cylinder
+                        // a little wider than a junction's body there (the symbol's bodyScale),
+                        // in the symbol's body color; its surface area no longer sizes it.
+                        across *= std::max(1.0, symbol.bodyScale);
+                        if (!colorOverride.isValid() && symbol.bodyColor.isValid())
+                            body.color = packColor(symbol.bodyColor, kindOpacity * layerOpacity);
                     }
                     body.tube = float(across);
                     accumulator.segment(at, at, feature, body, false, displayedInvert(i, 0.0), rim);
@@ -1235,50 +1203,6 @@ std::shared_ptr<const SelectionSnapshot> buildSelectionSnapshot(const SWMMModelL
     return NetworkLayerAccess::selection(layer, network);
 }
 
-SubcatchmentFills NetworkLayerAccess::fills(const SWMMModelLayer &layer, SWMMResultsLayer *results)
-{
-    SubcatchmentFills out;
-    // Owner 2026-12-09: an extruded subcatchment's cap carries its color (ExtrusionPass).
-    if (!layer.isVisible() || !layer.showSubcatchments() ||
-        layer.subcatchmentSymbol().extrusionEnabled)
-        return out;
-    out.color = layer.subcatchmentSymbol().fillColor;
-    out.color.setAlphaF(
-        out.color.alphaF() *
-        std::clamp<double>(layer.categoryOpacity(SWMMModelLayer::CatSubcatchments), 0.0, 1.0));
-    const auto &hidden = layer.m_catchHiddenFlag;
-    const auto &polygons = layer.m_catchScenePts;
-    // C4: the shown Subcatchments results row colors the polygons as 2D paints them.
-    QVector<QColor> rowColors;
-    if (results && results->isVisible() && results->opacity() > 0.0 &&
-        results->modelLayer() == &layer) {
-        const OpenSWMM::Render::FeatureSublayer *row =
-            results->featureSublayer(SWMMModelLayer::CatSubcatchments);
-        if (row && row->isVisible() && row->opacity() > 0.0) {
-            const QVector<QColor> displayed =
-                results->displayedColors(SWMMModelLayer::CatSubcatchments);
-            rowColors.resize(polygons.size());
-            for (int r = 0; r < displayed.size(); ++r) {
-                const int soa = layer.soaIndexAt(SWMMModelLayer::CatSubcatchments, r);
-                if (soa < 0 || soa >= rowColors.size() || !displayed[r].isValid())
-                    continue;
-                QColor color = displayed[r];
-                color.setAlphaF(color.alphaF() * std::clamp(results->opacity(), 0.0, 1.0));
-                rowColors[soa] = color;
-            }
-        }
-    }
-    for (int i = 0; i < polygons.size(); ++i) {
-        if (size_t(i) < hidden.size() && hidden[size_t(i)])
-            continue;
-        if (polygons[i].size() >= 3) {
-            out.polygons.append(polygons[i]);
-            out.colors.append(rowColors.value(i)); // invalid without a shown row
-        }
-    }
-    return out;
-}
-
 namespace
 {
 /*!
@@ -1382,8 +1306,8 @@ std::shared_ptr<const ResultColorsSnapshot> buildResultColors(SWMMResultsLayer &
     const QList<OpenSWMM::Render::ISublayer *> order = results.sublayers();
     std::vector<int> rowPlace(network.features.size(), -1);
     // Four node kinds, five link kinds, then the rain gages (C1: their row has no result feed,
-    // so 2D paints every gage in the row's color; 3D follows). Subcatchment rows color the drape
-    // (drapeSubcatchments), not the outlines (R11).
+    // so 2D paints every gage in the row's color; 3D follows). Subcatchment rows color the ground
+    // decal (catchmentsnapshot.h, W), not the outlet lines (R11).
     static constexpr std::array<SWMMModelLayer::Category, 10> kKinds = {
         SWMMModelLayer::CatJunctions, SWMMModelLayer::CatOutfalls, SWMMModelLayer::CatStorage,
         SWMMModelLayer::CatDividers,  SWMMModelLayer::CatConduits, SWMMModelLayer::CatPumps,
@@ -1668,11 +1592,6 @@ std::shared_ptr<const PipeFullnessSnapshot> buildPipeFullness(const SWMMResultsL
         }
     }
     return out;
-}
-
-SubcatchmentFills subcatchmentFills(const SWMMModelLayer &layer, SWMMResultsLayer *results)
-{
-    return NetworkLayerAccess::fills(layer, results);
 }
 
 NetworkChunkBounds networkChunkBounds(const NetworkChunk &chunk)

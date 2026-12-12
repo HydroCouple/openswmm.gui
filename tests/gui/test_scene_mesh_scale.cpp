@@ -17,6 +17,15 @@
  *            view <= 16 ms, 6M any zoom <= 33 ms, step + frame <= 33 ms at 1M and <= 100 ms at
  *            6M, selection restyle <= 16 ms with no rebuild, about 1 GB at 6M) are read against
  *            the JSON. Apart from test_scene_mesh so the measurement builds on its own.
+ *            Scalability S0 (2026-12-10, workplans/3D_SCALABILITY_DISPLAY_STORAGE_2026-12-10.md):
+ *            also a tilted orbit (every frame a camera move); the step as the app takes it (the
+ *            async surface: the worker's read and fit, and what the GUI thread pays); the same
+ *            mesh on a level terrain, where the cells draw as M5's ground decal (overview,
+ *            street, orbit), with what a terrain tile landing under the mesh costs (the
+ *            placement rebuild) and what a layer opacity change costs (the full rebuild); per
+ *            view the mesh pass's draw calls, triangles submitted and bytes held. GLOBE_SCALE_OUT
+ *            names the output folder, GLOBE_SCALE_SIZE the frame size (WIDTHxHEIGHT); the report
+ *            is measure-<folder>-<width>x<height>.json.
  *            Also R9 (planViewMatchesThe2DRenderer): the 3D plan view against the 2D map's own
  *            renderer, drawn through QQuickRenderControl into the same QRhi (the scene graph's
  *            rhi backend is chosen for the whole process in initTestCase, which is why R9 lives
@@ -36,6 +45,7 @@
 #include "render/sublayers/meshedgesublayer.h"
 #include "scene/geoframe.h"
 #include "scene/globerenderer.h"
+#include "scene/heightfield.h"
 #include "scene/meshpass.h"
 #include "scene/meshsnapshot.h"
 #include "scene/scenecameramodel.h"
@@ -286,6 +296,43 @@ struct QuickTarget {
     }
 };
 
+/*! \brief Scalability S0: a terrain at one height everywhere (test_scene_mesh.cpp's), so the
+ *         mesh lies on the ground and draws as M5's decal. */
+class PlateauHeights : public HeightTileProvider
+{
+public:
+    explicit PlateauHeights(float height) : m_height(height)
+    {
+        m_tile = std::make_shared<HeightTile>();
+        auto &t = *m_tile;
+        t.texels.assign(size_t(HeightTile::kSize * HeightTile::kSize * HeightTile::kChannels),
+                        0.0f);
+        for (int k = 0; k < HeightTile::kSize * HeightTile::kSize; ++k) {
+            t.texels[size_t(k * HeightTile::kChannels)] = height;
+            t.texels[size_t(k * HeightTile::kChannels + 1)] = 1.0f;
+        }
+        t.minHeight = t.maxHeight = height;
+        t.anyValid = true;
+    }
+    std::shared_ptr<const HeightTile> heightTile(const TileId &, bool) override { return m_tile; }
+    int maxDataZoom() const override { return 10; }
+    double maxCachedHeight() const override { return m_height; }
+    quint64 revision() const override { return 1; }
+
+private:
+    float m_height;
+    std::shared_ptr<HeightTile> m_tile;
+};
+
+/*! \brief Scalability S0: the frame size, GLOBE_SCALE_SIZE as WIDTHxHEIGHT (1280x800 without). */
+QSize frameSize()
+{
+    const QStringList parts = qEnvironmentVariable("GLOBE_SCALE_SIZE").split(QLatin1Char('x'));
+    const int width = parts.size() == 2 ? parts[0].toInt() : 0;
+    const int height = parts.size() == 2 ? parts[1].toInt() : 0;
+    return width > 0 && height > 0 ? QSize(width, height) : QSize(1280, 800);
+}
+
 /*! \brief The model of a 2D results file: the .inp named as the file without ".2d.h5", or
  *         GLOBE_MESH_INP. */
 QString modelFor(const QString &h5)
@@ -337,6 +384,12 @@ void TestSceneMeshScale::scaleMeasurement()
     report.insert(QStringLiteral("inp"), inp);
     report.insert(QStringLiteral("backend"), QString::fromUtf8(rhi.backendName()));
     report.insert(QStringLiteral("timestamps"), rhi.isFeatureSupported(QRhi::Timestamps));
+    report.insert(QStringLiteral("adapter"), QString::fromUtf8(rhi.driverInfo().deviceName));
+    report.insert(QStringLiteral("adapterType"), int(rhi.driverInfo().deviceType));
+    report.insert(QStringLiteral("textureSizeMax"), rhi.resourceLimit(QRhi::TextureSizeMax));
+    const QSize size = frameSize();
+    report.insert(QStringLiteral("frameWidth"), size.width());
+    report.insert(QStringLiteral("frameHeight"), size.height());
 
     // The model and its results, as the app adds them (test_globe_mesh_view.cpp's Harness).
     const qint64 footprintStart = footprintBytes();
@@ -378,7 +431,7 @@ void TestSceneMeshScale::scaleMeasurement()
     // fields apart, the fields, the selection.
     qint64 footprintBefore = footprintBytes();
     clock.restart();
-    const std::shared_ptr<const MeshSnapshot> mesh = buildMeshSnapshot(*results, frame);
+    std::shared_ptr<const MeshSnapshot> mesh = buildMeshSnapshot(*results, frame);
     report.insert(QStringLiteral("snapshotMs"), msSince(clock));
     report.insert(QStringLiteral("snapshotFootprintMiB"), mib(footprintBytes() - footprintBefore));
     QVERIFY(mesh);
@@ -410,10 +463,16 @@ void TestSceneMeshScale::scaleMeasurement()
                                        [](quint32 c) { return (c >> 24) != 0; })));
     report.insert(QStringLiteral("fields"), fields != nullptr);
 
-    const QString dir = QStringLiteral(SCENE_TEST_OUTPUT) + QStringLiteral("/scale");
+    // Scalability S0: GLOBE_SCALE_OUT names another folder for the report and the pictures.
+    const QString dir = qEnvironmentVariable("GLOBE_SCALE_OUT", QStringLiteral(SCENE_TEST_OUTPUT) +
+                                                                    QStringLiteral("/scale"));
     QDir().mkpath(dir);
     const QString name = QFileInfo(h5).dir().dirName();
 
+    // Scalability S0: the terrain of the on-ground case, declared before the renderer that
+    // reads it: level, at the synthetic bed's mean height.
+    PlateauHeights plateau(10.0f);
+    HeightField relief;
     GlobeRenderer renderer;
     auto ownedPass = std::make_unique<MeshPass>();
     MeshPass *pass = ownedPass.get();
@@ -424,7 +483,7 @@ void TestSceneMeshScale::scaleMeasurement()
     pass->setFields(fields);
     pass->setSelection(selection);
     const auto release = qScopeGuard([&] { renderer.release(); });
-    Target target(rhi, {1280, 800});
+    Target target(rhi, size);
     QVERIFY(target.ok);
 
     const MapExtent extent = window->canvas()->layerExtentInCanvasCRS(results);
@@ -435,16 +494,45 @@ void TestSceneMeshScale::scaleMeasurement()
         std::hypot(extent.xMax() - extent.xMin(), extent.yMax() - extent.yMin());
     SceneCameraModel camera;
     camera.setFrame(&frame);
-    camera.setViewportSize({1280, 800});
+    camera.setViewportSize(size);
 
     // Twenty frames of one view: the first carries the uploads; the medians leave it out.
     saveFootprintSummary(dir + QStringLiteral("/%1-footprint-before-frames.txt").arg(name));
     footprintBefore = footprintBytes();
+    // Scalability S0: the medians without the first frame, and what the mesh pass drew.
+    const auto summary = [&](const std::vector<double> &wall, const std::vector<double> &gpu,
+                             const std::vector<double> &record) {
+        QJsonObject out;
+        out.insert(QStringLiteral("firstFrameMs"), wall.front());
+        out.insert(QStringLiteral("wallMedianMs"),
+                   median(std::vector<double>(wall.begin() + 1, wall.end())));
+        out.insert(QStringLiteral("wallMaxMs"), *std::max_element(wall.begin() + 1, wall.end()));
+        out.insert(QStringLiteral("gpuMedianMs"),
+                   median(std::vector<double>(gpu.begin() + 1, gpu.end())));
+        out.insert(QStringLiteral("recordMedianMs"),
+                   median(std::vector<double>(record.begin() + 1, record.end())));
+        out.insert(QStringLiteral("chunksDrawn"), pass->stats().chunks);
+        out.insert(QStringLiteral("trianglesDrawn"), pass->stats().triangles);
+        out.insert(QStringLiteral("draws"), pass->stats().draws);
+        out.insert(QStringLiteral("trianglesSubmitted"), pass->stats().trianglesSubmitted);
+        out.insert(QStringLiteral("decal"), pass->stats().decal);
+        out.insert(QStringLiteral("fieldLayers"), pass->stats().fieldLayers);
+        out.insert(QStringLiteral("passOwnedMiB"), mib(pass->stats().ownedBytes));
+        out.insert(QStringLiteral("eyeAltitudeM"), camera.eyeAltitude());
+        out.insert(QStringLiteral("rangeM"), camera.range());
+        return out;
+    };
     const auto frames = [&](const char *view) {
         const GlobeRenderer::FrameInput input = inputFor(camera);
         constexpr int kFrames = 20;
         std::vector<double> wall, gpu, record;
         QImage image;
+        // The terrain's tiles land over a few frames (the upload budget): those first.
+        for (int i = 0; i < 60; ++i) {
+            QVERIFY(target.frame(renderer, input) >= 0.0);
+            if (!renderer.stats().pending)
+                break;
+        }
         for (int i = 0; i < kFrames; ++i) {
             const double ms = target.frame(renderer, input, i == kFrames - 1 ? &image : nullptr);
             QVERIFY(ms >= 0.0);
@@ -453,23 +541,30 @@ void TestSceneMeshScale::scaleMeasurement()
             record.push_back(renderer.stats().recordMs);
         }
         image.save(dir + QStringLiteral("/%1-%2.png").arg(name, QLatin1String(view)));
-        QJsonObject out;
-        out.insert(QStringLiteral("firstFrameMs"), wall.front());
-        out.insert(QStringLiteral("wallMedianMs"),
-                   median(std::vector<double>(wall.begin() + 1, wall.end())));
-        out.insert(QStringLiteral("gpuMedianMs"),
-                   median(std::vector<double>(gpu.begin() + 1, gpu.end())));
-        out.insert(QStringLiteral("recordMedianMs"),
-                   median(std::vector<double>(record.begin() + 1, record.end())));
-        out.insert(QStringLiteral("chunksDrawn"), pass->stats().chunks);
-        out.insert(QStringLiteral("trianglesDrawn"), pass->stats().triangles);
-        out.insert(QStringLiteral("eyeAltitudeM"), camera.eyeAltitude());
-        out.insert(QStringLiteral("rangeM"), camera.range());
-        report.insert(QLatin1String(view), out);
+        report.insert(QLatin1String(view), summary(wall, gpu, record));
     };
 
     Vec3d center;
     QVERIFY(frame.canvasToWorld(cx, cy, 0.0, center));
+    // Scalability S0: a tilted orbit about the mesh's center, every frame a camera move (what
+    // navigating costs): 24 headings 15 degrees apart at a 60 degree tilt.
+    const auto orbit = [&](const char *view, double range) {
+        constexpr int kFrames = 24;
+        std::vector<double> wall, gpu, record;
+        QImage image;
+        camera.setMode(Mode::Perspective);
+        for (int i = 0; i <= kFrames; ++i) {
+            camera.lookAt(center, range, 15.0 * i, 60.0);
+            const double ms =
+                target.frame(renderer, inputFor(camera), i == kFrames ? &image : nullptr);
+            QVERIFY(ms >= 0.0);
+            wall.push_back(ms);
+            gpu.push_back(renderer.stats().gpuMs);
+            record.push_back(renderer.stats().recordMs);
+        }
+        image.save(dir + QStringLiteral("/%1-%2.png").arg(name, QLatin1String(view)));
+        report.insert(QLatin1String(view), summary(wall, gpu, record));
+    };
     camera.setMode(Mode::Plan);
     camera.lookAt(center, 0.7 * diagonal, 0.0, 0.0);
     frames("overview");
@@ -550,12 +645,188 @@ void TestSceneMeshScale::scaleMeasurement()
     frames("street");
     if (QTest::currentTestFailed())
         return;
+    orbit("orbit", 0.25 * diagonal);
+    if (QTest::currentTestFailed())
+        return;
+
+    // Scalability S0: the step as the app takes it (SWMMVis turns the async surface on): the fit
+    // runs on the layer's worker; the GUI thread pays the request, the publication, the 3D
+    // colors, fields and water levels, and the frame.
+    {
+        camera.setMode(Mode::Plan);
+        camera.lookAt(center, 0.7 * diagonal, 0.0, 0.0);
+        const GlobeRenderer::FrameInput input = inputFor(camera);
+        const int fitsBefore = results->surfaceFitCount();
+        results->setAsyncSurface(true);
+        std::vector<double> request, published, read, fit, publish, colorsMs, fieldsMs, waterMs,
+            frameMs, gui;
+        for (int i = 0; i < 7; ++i) {
+            const int want = (results->currentTimeIndex() + 1) % 2;
+            QElapsedTimer all;
+            all.start();
+            results->setCurrentTimeIndex(want);
+            const double requestMs = msSince(all);
+            QVERIFY(QTest::qWaitFor(
+                [&] { return results->currentTimeIndex() == want && !results->surfaceBusy(); },
+                600000));
+            const double publishedMs = msSince(all);
+            const SWMM2DResultsLayer::SurfaceTiming timing = results->lastSurfaceTiming();
+            QElapsedTimer part;
+            part.start();
+            colors = buildMeshColors(*results, nullptr, mesh.get(), true);
+            const double c = msSince(part);
+            part.restart();
+            fields = buildMeshFields(*results);
+            const double f = msSince(part);
+            part.restart();
+            const std::shared_ptr<const WaterLevelsSnapshot> levels = buildWaterLevels(*results);
+            const double w = msSince(part);
+            pass->setColors(colors);
+            pass->setFields(fields);
+            const double drawn = target.frame(renderer, input);
+            QVERIFY(drawn >= 0.0);
+            if (i == 0)
+                continue; // the first fit after the switch bootstraps on the caller's thread
+            request.push_back(requestMs);
+            published.push_back(publishedMs);
+            read.push_back(timing.readMs);
+            fit.push_back(timing.fitMs);
+            publish.push_back(timing.publishMs);
+            colorsMs.push_back(c);
+            fieldsMs.push_back(f);
+            waterMs.push_back(w);
+            frameMs.push_back(drawn);
+            gui.push_back(requestMs + timing.publishMs + c + f + w + drawn);
+        }
+        QJsonObject out;
+        out.insert(QStringLiteral("requestMedianMs"), median(request));
+        out.insert(QStringLiteral("requestToPublishedMedianMs"), median(published));
+        out.insert(QStringLiteral("workerReadMedianMs"), median(read));
+        out.insert(QStringLiteral("workerFitMedianMs"), median(fit));
+        out.insert(QStringLiteral("publishMedianMs"), median(publish));
+        out.insert(QStringLiteral("colorsMedianMs"), median(colorsMs));
+        out.insert(QStringLiteral("fieldsMedianMs"), median(fieldsMs));
+        out.insert(QStringLiteral("waterLevelsMedianMs"), median(waterMs));
+        out.insert(QStringLiteral("frameMedianMs"), median(frameMs));
+        out.insert(QStringLiteral("guiThreadMedianMs"), median(gui));
+        out.insert(QStringLiteral("guiThreadMaxMs"), *std::max_element(gui.begin(), gui.end()));
+        out.insert(QStringLiteral("workerFits"), results->surfaceFitCount() - fitsBefore);
+        out.insert(QStringLiteral("uploadedMiB"), mib(pass->stats().uploadedBytes));
+        report.insert(QStringLiteral("stepAsync"), out);
+    }
+
+    const auto save = [&] {
+        QFile out(dir + QStringLiteral("/measure-%1-%2x%3.json")
+                            .arg(name)
+                            .arg(size.width())
+                            .arg(size.height()));
+        if (!out.open(QIODevice::WriteOnly | QIODevice::Truncate))
+            return false;
+        out.write(QJsonDocument(report).toJson());
+        qInfo().noquote() << QJsonDocument(report).toJson(QJsonDocument::Compact);
+        return true;
+    };
+    // Scalability S0: the same mesh on a terrain, where the cells draw as M5's ground decal (the
+    // app's default once a terrain is active). The bed's geometry goes first: one mesh at a time.
+    // A view that fails here (a mesh past a texture's size limit) leaves the report so far, with
+    // the view named in groundFailedAt; the report is written first, for the device that aborts.
+    QVERIFY(save());
+    {
+        pass->setMesh(nullptr);
+        mesh.reset();
+        relief.setProvider(&plateau);
+        relief.setMeshPlacement(MeshPlacement::Draped); // U: a terrain Ground's default placement
+        QVERIFY(relief.hasTerrain());
+        clock.restart();
+        std::shared_ptr<const MeshSnapshot> ground = buildMeshSnapshot(*results, frame, &relief);
+        report.insert(QStringLiteral("groundSnapshotMs"), msSince(clock));
+        QVERIFY(ground && ground->onGround);
+        colors = buildMeshColors(*results, nullptr, ground.get(), true);
+        fields = buildMeshFields(*results);
+        renderer.setHeightProvider(&plateau);
+        const auto done = qScopeGuard([&] {
+            pass->setMesh(nullptr);
+            renderer.setHeightProvider(nullptr);
+        });
+        pass->setMesh(ground);
+        pass->setColors(colors);
+        pass->setFields(fields);
+        camera.setMode(Mode::Plan);
+        camera.lookAt(center, 0.7 * diagonal, 0.0, 0.0);
+        frames("groundOverview");
+        if (QTest::currentTestFailed()) {
+            report.insert(QStringLiteral("groundFailedAt"), QStringLiteral("groundOverview"));
+            save();
+            return;
+        }
+        camera.setMode(Mode::Perspective);
+        camera.lookAt(corner, 60.0, 35.0, 70.0);
+        frames("groundStreet");
+        if (QTest::currentTestFailed()) {
+            report.insert(QStringLiteral("groundFailedAt"), QStringLiteral("groundStreet"));
+            save();
+            return;
+        }
+        orbit("groundOrbit", 0.25 * diagonal);
+        if (QTest::currentTestFailed()) {
+            report.insert(QStringLiteral("groundFailedAt"), QStringLiteral("groundOrbit"));
+            save();
+            return;
+        }
+
+        camera.setMode(Mode::Plan);
+        camera.lookAt(center, 0.7 * diagonal, 0.0, 0.0);
+        const GlobeRenderer::FrameInput input = inputFor(camera);
+        // What a terrain tile landing under the mesh costs today (GlobeView::onTerrainTileReady,
+        // then invalidateMeshPlacement): the snapshot again, its upload and the frame.
+        {
+            std::vector<double> build, total;
+            qint64 uploaded = 0;
+            for (int i = 0; i < 3; ++i) {
+                QElapsedTimer all;
+                all.start();
+                ground = buildMeshSnapshot(*results, frame, &relief);
+                build.push_back(msSince(all));
+                pass->setMesh(ground);
+                QVERIFY(target.frame(renderer, input) >= 0.0);
+                total.push_back(msSince(all));
+                uploaded = pass->stats().uploadedBytes;
+            }
+            QJsonObject out;
+            out.insert(QStringLiteral("snapshotMedianMs"), median(build));
+            out.insert(QStringLiteral("rebuildPlusFrameMedianMs"), median(total));
+            out.insert(QStringLiteral("uploadedMiB"), mib(uploaded));
+            report.insert(QStringLiteral("groundPlacementRebuild"), out);
+        }
+        // What a layer opacity or visibility change costs today (GlobeView::invalidateMesh): the
+        // snapshot, the colors, the fields and the selection again, their uploads and the frame.
+        {
+            std::vector<double> total;
+            qint64 uploaded = 0;
+            for (int i = 0; i < 3; ++i) {
+                QElapsedTimer all;
+                all.start();
+                ground = buildMeshSnapshot(*results, frame, &relief);
+                colors = buildMeshColors(*results, nullptr, ground.get(), true);
+                fields = buildMeshFields(*results);
+                selection = buildMeshSelection(*results);
+                pass->setMesh(ground);
+                pass->setColors(colors);
+                pass->setFields(fields);
+                pass->setSelection(selection);
+                QVERIFY(target.frame(renderer, input) >= 0.0);
+                total.push_back(msSince(all));
+                uploaded = pass->stats().uploadedBytes;
+            }
+            QJsonObject out;
+            out.insert(QStringLiteral("rebuildPlusFrameMedianMs"), median(total));
+            out.insert(QStringLiteral("uploadedMiB"), mib(uploaded));
+            report.insert(QStringLiteral("groundFullRebuild"), out);
+        }
+    }
     report.insert(QStringLiteral("footprintEndMiB"), mib(footprintBytes() - footprintStart));
 
-    QFile out(dir + QStringLiteral("/measure-%1.json").arg(name));
-    QVERIFY(out.open(QIODevice::WriteOnly | QIODevice::Truncate));
-    out.write(QJsonDocument(report).toJson());
-    qInfo().noquote() << QJsonDocument(report).toJson(QJsonDocument::Compact);
+    QVERIFY(save());
 }
 
 void TestSceneMeshScale::planViewMatchesThe2DRenderer_data()

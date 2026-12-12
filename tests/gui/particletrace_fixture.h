@@ -51,12 +51,12 @@ struct Fixture {
     std::vector<double> days;
 };
 
-/** @brief nx by ny unit quads from @p origin on a flat bed at @p bed (m), uniform flow @p u (m/s)
- * with depth 1 m, @p frames frames @p stepSeconds apart, open boundaries. Edge e of a cell joins
- * v[(e+1)%4], v[(e+2)%4]. Written as @p dir / @p name. */
+/** @brief nx by ny square quads of side @p cell (m) from @p origin on a flat bed at @p bed (m),
+ * uniform flow @p u (m/s) with depth 1 m, @p frames frames @p stepSeconds apart, open boundaries.
+ * Edge e of a cell joins v[(e+1)%4], v[(e+2)%4]. Written as @p dir / @p name. */
 inline Fixture writeResults(const QString &dir, const QString &name, int nx, int ny, QPointF u,
                             int frames, double stepSeconds, bool withEdgeFlux = true,
-                            QPointF origin = QPointF(), double bed = 0.0)
+                            QPointF origin = QPointF(), double bed = 0.0, double cell = 1.0)
 {
     Fixture f;
     f.nx = nx;
@@ -67,8 +67,8 @@ inline Fixture writeResults(const QString &dir, const QString &name, int nx, int
     std::vector<double> x, y, z;
     for (int j = 0; j <= ny; ++j)
         for (int i = 0; i <= nx; ++i) {
-            x.push_back(origin.x() + i);
-            y.push_back(origin.y() + j);
+            x.push_back(origin.x() + i * cell);
+            y.push_back(origin.y() + j * cell);
             z.push_back(bed);
         }
     const hsize_t nv = x.size(), nc = hsize_t(nx) * ny;
@@ -83,7 +83,7 @@ inline Fixture writeResults(const QString &dir, const QString &name, int nx, int
         for (int i = 0; i < nx; ++i) {
             const int v[4] = {id(i, j), id(i + 1, j), id(i + 1, j + 1), id(i, j + 1)};
             nodes.insert(nodes.end(), v, v + 4);
-            const QPointF centroid(origin.x() + i + .5, origin.y() + j + .5);
+            const QPointF centroid(origin.x() + (i + .5) * cell, origin.y() + (j + .5) * cell);
             for (int e = 0; e < 4; ++e) {
                 const QPointF a(x[size_t(v[(e + 1) % 4])], y[size_t(v[(e + 1) % 4])]),
                     b(x[size_t(v[(e + 2) % 4])], y[size_t(v[(e + 2) % 4])]);

@@ -215,6 +215,16 @@ SWMMVisProjectWindow::SWMMVisProjectWindow(OpenSWMMVisWorkspace *workspace, cons
             observe();
         }
     });
+    // 3D view (owner 2026-12-10): the Ground combo lists the document's terrains and its mesh.
+    connect(mCanvas, &MapCanvas::layerAdded, this, [this](OpenSWMMVisLayer *layer) {
+        if (qobject_cast<GISRasterLayer *>(layer))
+            connect(layer, &OpenSWMMVisLayer::nameChanged, this, [this] { syncGroundChoices(); });
+        syncGroundChoices();
+    });
+    // The canvas has already dropped the layer from layers() when this fires.
+    connect(mCanvas, &MapCanvas::layerRemoved, this, [this] { syncGroundChoices(); });
+    connect(mTerrainDisplay, &openswmmvis::scene::TerrainDisplayModel::terrainRequested, this,
+            &SWMMVisProjectWindow::chooseTerrainByPath);
     connect(mCanvas, &MapCanvas::layerAdded, this, [this](OpenSWMMVisLayer *layer) {
         if (auto *text = qobject_cast<OpenSWMMVisAnnotationLayer *>(layer)) {
             connect(text, &OpenSWMMVisAnnotationLayer::annotationsChanged, this,
@@ -3794,6 +3804,34 @@ void SWMMVisProjectWindow::syncTerrainDisplaySource()
         source.name = mActiveTerrain->name();
     }
     mTerrainDisplay->setSource(source);
+}
+
+void SWMMVisProjectWindow::syncGroundChoices()
+{
+    QList<openswmmvis::scene::TerrainChoice> terrains;
+    bool mesh = false;
+    for (const OpenSWMMVisLayer *layer : mCanvas->layers()) {
+        if (const auto *raster = qobject_cast<const GISRasterLayer *>(layer))
+            terrains.append({raster->name(), raster->filePath()});
+        else if (qobject_cast<const SWMM2DMeshLayer *>(layer) ||
+                 qobject_cast<const SWMM2DResultsLayer *>(layer))
+            mesh = true;
+    }
+    mTerrainDisplay->setTerrainChoices(terrains);
+    mTerrainDisplay->setMeshAvailable(mesh);
+}
+
+void SWMMVisProjectWindow::chooseTerrainByPath(const QString &path)
+{
+    for (OpenSWMMVisLayer *layer : mCanvas->layers()) {
+        auto *raster = qobject_cast<GISRasterLayer *>(layer);
+        if (!raster || raster->filePath() != path)
+            continue;
+        // The unit first: the Terrain tab then follows the new terrain with its unit in place.
+        setTerrainVerticalUnit(raster->detectVerticalUnit());
+        setActiveTerrain(raster);
+        return;
+    }
 }
 
 void SWMMVisProjectWindow::restoreTerrainState(const QString &absoluteLayerPath, double nodeOffset,

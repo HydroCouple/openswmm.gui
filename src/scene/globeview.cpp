@@ -17,6 +17,8 @@
 #include "layers/swmm2dresultslayer.h"
 #include "layers/swmmmodellayer.h"
 #include "layers/swmmresultslayer.h"
+#include "layers/wmslayer.h"
+#include "layers/wmtslayer.h"
 #include "layers/xyztilelayer.h"
 #include "render/flowparticles.h"
 #include "render/sublayers/resultvectorsublayer.h"
@@ -26,12 +28,14 @@
 #include "map/tools/maptool.h"
 #include "map/tools/maptoolpan.h"
 #include "scene/basemaptilesource.h"
+#include "scene/catchmentsnapshot.h"
 #include "scene/drapelayers.h"
 #include "scene/extrusionsnapshot.h"
 #include "scene/geoframe.h"
 #include "scene/globesceneitem.h"
 #include "scene/meshlabels.h"
 #include "scene/meshpick.h"
+#include "scene/meshlocator.h"
 #include "scene/meshsnapshot.h"
 #include "scene/modelmarker.h"
 #include "scene/networksnapshot.h"
@@ -48,8 +52,12 @@
 #include "ui/widgets/viewcontrolsoverlay.h"
 #include "ui/widgets/viewreadout.h"
 
+#include "map/spatialreferencesystem.h"
+
 #include <QApplication>
 #include <QKeyEvent>
+#include <QThread>
+#include <QtConcurrent/QtConcurrentRun>
 #include <QLineF>
 #include <QMouseEvent>
 #include <QQuickItem>
@@ -233,7 +241,14 @@ GlobeView::GlobeView(MapCanvas *canvas) : QWidget(canvas), m_canvas(canvas)
     m_drapeTimer = new QTimer(this);
     m_drapeTimer->setSingleShot(true);
     m_drapeTimer->setInterval(kDrapeSettleMs);
-    connect(m_drapeTimer, &QTimer::timeout, this, &GlobeView::invalidateMeshPlacement);
+    connect(m_drapeTimer, &QTimer::timeout, this, &GlobeView::onDrapeSettled);
+    // Scalability S2 (B3): the locator comes from a worker; the prism stays on request.
+    m_prismGround = qEnvironmentVariable("SWMMVIS_MESH_GROUND") == QLatin1String("prism");
+    m_meshLocatorWatcher = new QFutureWatcher<MeshLocatorResult>(this);
+    connect(m_meshLocatorWatcher, &QFutureWatcherBase::finished, this,
+            &GlobeView::onMeshLocatorReady);
+    m_meshBandsWatcher = new QFutureWatcher<MeshBandsResult>(this);
+    connect(m_meshBandsWatcher, &QFutureWatcherBase::finished, this, &GlobeView::onMeshBandsReady);
     m_waterTimer = new QTimer(this);
     m_waterTimer->setInterval(16); // P5.7d: the ripples at 60 Hz (F7)
     connect(m_waterTimer, &QTimer::timeout, this, &GlobeView::advanceWaterClock);
@@ -259,11 +274,11 @@ GlobeView::GlobeView(MapCanvas *canvas) : QWidget(canvas), m_canvas(canvas)
             [this](OpenSWMMVisLayer *layer) { m_drapes.remove(layer); });
     connect(canvas, &MapCanvas::layerRemoved, this, &GlobeView::scheduleImagerySync);
     connect(canvas, &MapCanvas::layerRemoved, this, &GlobeView::invalidateNetwork);
-    connect(canvas, &MapCanvas::layerRemoved, this, &GlobeView::invalidateMesh);
+    connect(canvas, &MapCanvas::layerRemoved, this, &GlobeView::invalidateMeshSource);
     connect(canvas, &MapCanvas::layerRemoved, this, &GlobeView::invalidateParticles);
     connect(canvas, &MapCanvas::layerOrderChanged, this, &GlobeView::scheduleImagerySync);
     connect(canvas, &MapCanvas::layerOrderChanged, this, &GlobeView::invalidateResultColors);
-    connect(canvas, &MapCanvas::layerOrderChanged, this, &GlobeView::invalidateMesh);
+    connect(canvas, &MapCanvas::layerOrderChanged, this, &GlobeView::invalidateMeshSource);
     connect(canvas, &MapCanvas::extentChanged, this, [this] {
         if (!m_cameraOwned)
             followCanvas();
@@ -299,6 +314,14 @@ GlobeView::~GlobeView()
         disconnect(m_camera, nullptr, overlay, nullptr);
         disconnect(this, nullptr, overlay, nullptr);
     }
+    // S2 (B3): a locator build still running finishes on its own (it holds copies only); its
+    // result is not wanted.
+    disconnect(m_meshLocatorWatcher, nullptr, this, nullptr);
+    if (m_meshLocatorPending)
+        m_meshLocatorWatcher->waitForFinished();
+    disconnect(m_meshBandsWatcher, nullptr, this, nullptr);
+    if (m_meshBandsPending)
+        m_meshBandsWatcher->waitForFinished();
     // Tools outlive the view only if the canvas does; point them back at it.
     detachTools();
     if (m_canvas->focusProxy() == this)
@@ -322,8 +345,7 @@ void GlobeView::rebuildFrame()
     m_lastMapX = m_lastMapY = 0.0;
     m_modelExtent.reset();
     m_extent.reset();
-    m_drapes.clear(); // P3.5: built against the frame
-    m_meshMask.reset();
+    m_drapes.clear();  // P3.5: built against the frame
     m_meshBed.clear(); // Datum: the sampler converts through the frame; rebuildMesh re-sets it
     followCanvas();
     invalidateNetwork();
@@ -338,6 +360,9 @@ void GlobeView::watchLayer(OpenSWMMVisLayer *layer)
             Qt::UniqueConnection);
     connect(layer, &OpenSWMMVisLayer::opacityChanged, this, &GlobeView::scheduleImagerySync,
             Qt::UniqueConnection);
+    // I2: an imagery layer's surface (not shown in 3D leaves the imagery).
+    connect(layer, &OpenSWMMVisLayer::sceneSurfaceChanged, this, &GlobeView::scheduleImagerySync,
+            Qt::UniqueConnection);
     // The model's extent arrives after the layer (and the canvas's CRS): the marker re-reads it.
     connect(layer, &OpenSWMMVisLayer::extentChanged, this, [this] {
         m_modelExtent.reset();
@@ -346,6 +371,33 @@ void GlobeView::watchLayer(OpenSWMMVisLayer *layer)
     if (auto *tiles = qobject_cast<XYZTileLayer *>(layer))
         connect(tiles, &XYZTileLayer::basemapRenderParamsChanged, this,
                 &GlobeView::scheduleImagerySync, Qt::UniqueConnection);
+    // I1: a WMTS or WMS layer's drape follows its service choices.
+    if (auto *wmts = qobject_cast<WMTSLayer *>(layer)) {
+        connect(wmts, &WMTSLayer::capabilitiesFetched, this, &GlobeView::onDrapedLayerChanged,
+                Qt::UniqueConnection);
+        connect(wmts, &WMTSLayer::activeLayerIdChanged, this, &GlobeView::onDrapedLayerChanged,
+                Qt::UniqueConnection);
+        connect(wmts, &WMTSLayer::activeTileMatrixSetChanged, this,
+                &GlobeView::onDrapedLayerChanged, Qt::UniqueConnection);
+        connect(wmts, &WMTSLayer::activeStyleChanged, this, &GlobeView::onDrapedLayerChanged,
+                Qt::UniqueConnection);
+        connect(wmts, &WMTSLayer::imageFormatChanged, this, &GlobeView::onDrapedLayerChanged,
+                Qt::UniqueConnection);
+    }
+    if (auto *wms = qobject_cast<WMSLayer *>(layer)) {
+        connect(wms, &WMSLayer::capabilitiesFetched, this, &GlobeView::onDrapedLayerChanged,
+                Qt::UniqueConnection);
+        connect(wms, &WMSLayer::activeLayerNameChanged, this, &GlobeView::onDrapedLayerChanged,
+                Qt::UniqueConnection);
+        connect(wms, &WMSLayer::activeStyleChanged, this, &GlobeView::onDrapedLayerChanged,
+                Qt::UniqueConnection);
+        connect(wms, &WMSLayer::imageFormatChanged, this, &GlobeView::onDrapedLayerChanged,
+                Qt::UniqueConnection);
+        connect(wms, &WMSLayer::transparentChanged, this, &GlobeView::onDrapedLayerChanged,
+                Qt::UniqueConnection);
+        connect(wms, &WMSLayer::wmsVersionChanged, this, &GlobeView::onDrapedLayerChanged,
+                Qt::UniqueConnection);
+    }
     // P3.5: a drape follows the layer's style, source and open. The raster's hillshade setters
     // emit only repaintRequested, which its 2D tile warps emit too: they wait for the next change.
     if (auto *raster = qobject_cast<GISRasterLayer *>(layer)) {
@@ -412,15 +464,6 @@ void GlobeView::watchLayer(OpenSWMMVisLayer *layer)
                 Qt::UniqueConnection);
         connect(results, &OpenSWMMVisLayer::opacityChanged, this, &GlobeView::invalidateNetwork,
                 Qt::UniqueConnection);
-        // C4: the drape takes the Subcatchments row's colors each step, and drops them when the
-        // layer hides.
-        connect(results, &OpenSWMMVisLayer::repaintRequested, this,
-                &GlobeView::invalidateModelDrape, Qt::UniqueConnection);
-        connect(results, &OpenSWMMVisLayer::visibilityChanged, this,
-                &GlobeView::invalidateModelDrape, Qt::UniqueConnection);
-        connect(results, &OpenSWMMVisLayer::opacityChanged, this, &GlobeView::invalidateModelDrape,
-                Qt::UniqueConnection);
-        invalidateModelDrape();
         invalidateNetwork();
         invalidateResultColors();
     }
@@ -429,10 +472,10 @@ void GlobeView::watchLayer(OpenSWMMVisLayer *layer)
         // step, a row or style change (repaintRequested) recolors; the highlights reflag.
         connect(results2D, &SWMM2DResultsLayer::sourceChanged, this, &GlobeView::invalidateMesh,
                 Qt::UniqueConnection);
-        connect(results2D, &OpenSWMMVisLayer::visibilityChanged, this, &GlobeView::invalidateMesh,
-                Qt::UniqueConnection);
-        connect(results2D, &OpenSWMMVisLayer::opacityChanged, this, &GlobeView::invalidateMesh,
-                Qt::UniqueConnection);
+        connect(results2D, &OpenSWMMVisLayer::visibilityChanged, this,
+                &GlobeView::invalidateMeshSource, Qt::UniqueConnection);
+        connect(results2D, &OpenSWMMVisLayer::opacityChanged, this,
+                &GlobeView::invalidateMeshSource, Qt::UniqueConnection);
         connect(results2D, &SWMM2DResultsLayer::currentTimeChanged, this,
                 &GlobeView::invalidateMeshColors, Qt::UniqueConnection);
         connect(results2D, &SWMM2DResultsLayer::resultSublayersChanged, this,
@@ -464,9 +507,9 @@ void GlobeView::watchLayer(OpenSWMMVisLayer *layer)
         // change (repaintRequested) recolors and reflags.
         connect(mesh, &SWMM2DMeshLayer::sceneGeometryReady, this, &GlobeView::invalidateMesh,
                 Qt::UniqueConnection);
-        connect(mesh, &OpenSWMMVisLayer::visibilityChanged, this, &GlobeView::invalidateMesh,
+        connect(mesh, &OpenSWMMVisLayer::visibilityChanged, this, &GlobeView::invalidateMeshSource,
                 Qt::UniqueConnection);
-        connect(mesh, &OpenSWMMVisLayer::opacityChanged, this, &GlobeView::invalidateMesh,
+        connect(mesh, &OpenSWMMVisLayer::opacityChanged, this, &GlobeView::invalidateMeshSource,
                 Qt::UniqueConnection);
         connect(mesh, &OpenSWMMVisLayer::srsChanged, this, &GlobeView::invalidateMesh,
                 Qt::UniqueConnection);
@@ -496,17 +539,16 @@ void GlobeView::watchLayer(OpenSWMMVisLayer *layer)
                 Qt::UniqueConnection);
         connect(model, &SWMMModelLayer::showSubcatchmentsChanged, this,
                 &GlobeView::invalidateNetwork, Qt::UniqueConnection);
-        // P3.5: the subcatchment fills follow the same changes.
-        connect(model, &SWMMModelLayer::modelLoaded, this, &GlobeView::onDrapedLayerChanged,
+        // Owner 2026-12-10 (W): the subcatchments' ground decal is built with the network, so
+        // the fills' changes (geometry, thematic colors) reach it through the rebuild.
+        connect(model, &SWMMModelLayer::modelLoaded, this, &GlobeView::invalidateNetwork,
                 Qt::UniqueConnection);
-        connect(model, &SWMMModelLayer::geometryChanged, this, &GlobeView::onDrapedLayerChanged,
+        connect(model, &SWMMModelLayer::geometryChanged, this, &GlobeView::invalidateNetwork,
                 Qt::UniqueConnection);
-        connect(model, &SWMMModelLayer::rendererChanged, this, &GlobeView::onDrapedLayerChanged,
+        connect(model, &SWMMModelLayer::rendererChanged, this, &GlobeView::invalidateNetwork,
                 Qt::UniqueConnection);
-        connect(model, &SWMMModelLayer::presentationChanged, this, &GlobeView::onDrapedLayerChanged,
+        connect(model, &SWMMModelLayer::presentationChanged, this, &GlobeView::invalidateNetwork,
                 Qt::UniqueConnection);
-        connect(model, &SWMMModelLayer::showSubcatchmentsChanged, this,
-                &GlobeView::onDrapedLayerChanged, Qt::UniqueConnection);
         connect(model, &OpenSWMMVisLayer::visibilityChanged, this, &GlobeView::invalidateNetwork,
                 Qt::UniqueConnection);
         connect(model, &OpenSWMMVisLayer::opacityChanged, this, &GlobeView::invalidateNetwork,
@@ -560,7 +602,28 @@ void GlobeView::invalidateMesh()
 {
     m_meshDirty = true;
     m_meshRecolor = true; // a layer, its visibility or its source may change the colors
+    m_meshParked.reset(); // Scalability S1: a kept geometry is not the layer's anymore
+    m_meshParkedSource = nullptr;
     m_meshTimer->start();
+}
+
+void GlobeView::invalidateMeshSource()
+{
+    m_meshColorsDirty = true; // the rows under the results follow the mesh layer's showing
+    m_meshSelectionDirty = true;
+    m_meshTimer->start();
+}
+
+GlobeView::MeshPlacementKey GlobeView::meshPlacementKey(double metersPerUnit) const
+{
+    MeshPlacementKey key;
+    key.kind = int(m_heightField.kind());
+    key.onGround = m_heightField.meshOnGround();
+    key.exaggeration = m_heightField.exaggeration();
+    key.baseHeight = m_heightField.baseHeight();
+    key.metersPerUnit = metersPerUnit;
+    key.terrainRevision = m_terrain->drapeRevision();
+    return key;
 }
 
 void GlobeView::invalidateMeshPlacement()
@@ -630,6 +693,11 @@ void GlobeView::rebuildMesh()
     if (!source || !m_frame) {
         if (m_meshSnapshot || m_meshColors || m_meshSelection || m_meshVertices || m_meshArrows ||
             m_meshStreaks) {
+            // Scalability S1: the layer may be hidden only; its geometry waits for its return.
+            if (m_meshSnapshot && m_meshSource) {
+                m_meshParked = m_meshSnapshot;
+                m_meshParkedSource = m_meshSource;
+            }
             m_meshSnapshot.reset();
             m_meshColors.reset();
             m_meshFields.reset();
@@ -638,8 +706,10 @@ void GlobeView::rebuildMesh()
             m_meshVertices.reset();
             m_meshArrows.reset();
             m_meshStreaks.reset();
-            m_meshMask.reset();
             m_item->setMesh(nullptr);
+            m_item->setMeshLocator(nullptr); // S2: kept with the parked geometry
+            m_item->setMeshLocatorBands(nullptr);
+            m_meshBands.reset();
             m_item->setMeshColors(nullptr);
             m_item->setMeshSelection(nullptr);
             m_item->setMeshFields(nullptr);
@@ -649,7 +719,15 @@ void GlobeView::rebuildMesh()
             scheduleImagerySync(); // the terrain mask goes with the mesh
             m_overlay->update();   // D4: the labels go with it
         }
-        m_terrain->setDrapeExtent(std::nullopt);
+        // The kept geometry goes with its layer; while it waits the terrain still counts the
+        // tiles stored under it (drapeRevision, part of its placement).
+        auto *parked = qobject_cast<OpenSWMMVisLayer *>(m_meshParkedSource.data());
+        if (!m_frame || !parked || !m_canvas->layers().contains(parked)) {
+            m_meshParked.reset();
+            m_meshParkedSource = nullptr;
+            m_meshLocator.reset();
+            m_terrain->setDrapeExtent(std::nullopt);
+        }
         m_meshSource = nullptr;
         m_meshBed.clear(); // Datum: no mesh, no bed under the network
         syncReference();
@@ -660,7 +738,7 @@ void GlobeView::rebuildMesh()
         return;
     }
     // Owner 2026-12-10: the cells are drawn in 3D wherever the mesh is placed. On the ground
-    // (Draped, or Automatic on a terrain) their vertices stand on the displayed terrain
+    // (Draped) their vertices stand on the displayed terrain
     // (MeshSnapshot::onGround; the drape painted into the imagery blurred them), else at the bed.
     // The layer's geometry can land after the layer (an async source): the revision tells.
     const quint64 geomRevision = results ? results->geomRevision() : mesh->geomRevision();
@@ -685,10 +763,31 @@ void GlobeView::rebuildMesh()
         syncReference();
         if (bedChanged)
             invalidateNetwork();
-        m_meshTerrainRevision = m_terrain->drapeRevision();
-        std::shared_ptr<const MeshSnapshot> fresh =
-            results ? buildMeshSnapshot(*results, *m_frame, &m_heightField)
-                    : buildMeshSnapshot(*mesh, *m_frame, &m_heightField, meshMetersPerUnit(*mesh));
+        MeshPlacementKey key = meshPlacementKey(mesh ? meshMetersPerUnit(*mesh) : 1.0);
+        m_meshTerrainRevision = key.terrainRevision;
+        // S2 (B3): on the ground the geometry is the locator's unless the environment keeps the
+        // prism (SWMMVIS_MESH_GROUND=prism).
+        const MeshGroundGeometry geometry =
+            m_prismGround ? MeshGroundGeometry::Prism : MeshGroundGeometry::Locator;
+        // Built without triangles, the geometry holds nothing the terrain places: the tiles
+        // stored are no part of its placement (a layer shown again keeps it across them).
+        if (meshBuiltWithoutTriangles(*m_frame, &m_heightField, geometry))
+            key.terrainRevision = 0;
+        // Scalability S1: a layer shown again as it was hidden takes its kept geometry back.
+        std::shared_ptr<const MeshSnapshot> fresh;
+        const bool reused = m_meshParked && m_meshParkedSource == source &&
+                            m_meshParked->geomRevision == geomRevision && key == m_meshKey;
+        if (reused) {
+            fresh = std::move(m_meshParked);
+        } else {
+            ++m_meshGeometryBuilds;
+            fresh = results ? buildMeshSnapshot(*results, *m_frame, &m_heightField, geometry)
+                            : buildMeshSnapshot(*mesh, *m_frame, &m_heightField, key.metersPerUnit,
+                                                geometry);
+        }
+        m_meshParked.reset();
+        m_meshParkedSource = nullptr;
+        m_meshKey = key;
         // Owner 2026-12-10: terrain tiles landing under the mesh re-place its vertices only. The
         // same cells (the source, its geometry revision, the cell and edge counts) keep their
         // colors, fields and labels; the selection's markers and the overlays move with them.
@@ -698,6 +797,10 @@ void GlobeView::rebuildMesh()
                                m_meshSnapshot->geomRevision == fresh->geomRevision &&
                                m_meshSnapshot->edgeSlopes.size() == fresh->edgeSlopes.size();
         m_meshRecolor = false;
+        // S2: another layer's geometry drops the locator; a kept geometry returning to its
+        // layer (m_meshSource is null while it is hidden) keeps it, as it keeps the geometry.
+        if (m_meshSource != source && !reused)
+            m_meshLocator.reset();
         m_meshSnapshot = std::move(fresh);
         m_meshSource = source;
         m_meshDirty = false;
@@ -705,7 +808,7 @@ void GlobeView::rebuildMesh()
             m_meshColorsDirty = true;
         m_meshSelectionDirty = m_meshOverlaysDirty = true;
         m_item->setMesh(m_meshSnapshot);
-        scheduleImagerySync(); // the terrain mask follows the footprint
+        rebuildMeshLocator(results, mesh, key.metersPerUnit);
     }
     // P5.8: the vertex and vector rows restyle and step with the colors (the same layer signals)
     // and follow the view.
@@ -713,16 +816,19 @@ void GlobeView::rebuildMesh()
         m_meshOverlaysDirty = true;
     if (m_meshColorsDirty) {
         ++m_meshColorBuilds;
-        const bool covered = m_meshColors && m_meshColors->coversTerrain;
         // C6b: with the snapshot, the colors carry the edge row's per-edge strokes. Phase D
         // (owner 2026-12-09, "Paint into drape"): the displays 2D draws per pixel are drawn
         // over the cells (MeshPass); the cells carry only the rows under them.
         // Owner 2026-12-10 (selection lag): a highlight change asks for a repaint too; colors
         // and fields equal to the current ones are not adopted, so the item keeps its buffers.
+        // Owner 2026-12-11 (I3): with the mesh bed the Ground and imagery painted on it, the
+        // mesh layer's flat fill yields to the imagery (the ground decal paints every cell).
+        m_imageryOnTheBed = imageryOnTheBed();
         std::shared_ptr<const MeshColorsSnapshot> colors =
             !m_meshSnapshot ? nullptr
-            : results       ? buildMeshColors(*results, meshLayer2D(), m_meshSnapshot.get(), true)
-                            : buildMeshColors(*mesh, m_meshSnapshot.get());
+            : results       ? buildMeshColors(*results, meshLayer2D(), m_meshSnapshot.get(), true,
+                                              m_imageryOnTheBed)
+                            : buildMeshColors(*mesh, m_meshSnapshot.get(), m_imageryOnTheBed);
         std::shared_ptr<const MeshFieldsSnapshot> fields =
             m_meshSnapshot && results ? buildMeshFields(*results) : nullptr;
         m_meshColorsDirty = false;
@@ -734,8 +840,6 @@ void GlobeView::rebuildMesh()
             m_meshFields = std::move(fields);
             m_item->setMeshFields(m_meshFields);
         }
-        if ((m_meshColors && m_meshColors->coversTerrain) != covered)
-            scheduleImagerySync(); // the terrain mask follows what covers it
         // D4: the value labels 2D draws at the step, the isolines' along the lines drawn.
         const bool labeled = m_meshLabels != nullptr;
         m_meshLabels =
@@ -747,10 +851,12 @@ void GlobeView::rebuildMesh()
         // Owner 2026-12-10: the shown mesh layer's picked edges and vertices too, mapped onto the
         // geometry (with the results as well); its vertex markers join the rows' below (every
         // signal that reflags also marks the overlays dirty).
-        m_meshSelection = !m_meshSnapshot ? nullptr
-                          : results
-                              ? buildMeshSelection(*results, meshLayer2D(), m_meshSnapshot.get())
-                              : buildMeshSelection(*mesh, m_meshSnapshot.get());
+        m_meshSelection =
+            !m_meshSnapshot ? nullptr
+            : results
+                ? buildMeshSelection(*results, meshLayer2D(), m_meshSnapshot.get(), m_frame.get(),
+                                     &m_heightField)
+                : buildMeshSelection(*mesh, m_meshSnapshot.get(), m_frame.get(), &m_heightField);
         m_meshSelectionDirty = false;
         m_item->setMeshSelection(m_meshSelection);
     }
@@ -770,6 +876,177 @@ void GlobeView::rebuildMesh()
     publishWater(results);
     stepStreaks(); // P5.8c: a row or the layer turned on or off, a step, a style
     publishParticles();
+}
+
+void GlobeView::rebuildMeshLocator(SWMM2DResultsLayer *results, SWMM2DMeshLayer *mesh,
+                                   double metersPerUnit)
+{
+    // Scalability S2: on the ground the cells are found per pixel by the locator, built from the
+    // same topology as the geometry, once per geometry and relief (its tables never read the
+    // terrain); the ground's height band under each leaf follows the terrain tiles instead.
+    if (!m_meshSnapshot || !m_meshSnapshot->onGround || !m_frame || !m_frame->isGlobe()) {
+        m_meshLocator.reset();
+        m_meshBands.reset();
+        m_item->setMeshLocator(nullptr);
+        m_item->setMeshLocatorBands(nullptr);
+        return;
+    }
+    const double exaggeration = m_heightField.exaggeration();
+    const double baseHeight = m_heightField.baseHeight();
+    const quint64 geomRevision = m_meshSnapshot->geomRevision;
+    if (!m_meshLocator || m_meshLocator->geomRevision != geomRevision ||
+        m_meshLocatorExaggeration != exaggeration || m_meshLocatorBaseHeight != baseHeight ||
+        m_meshLocatorMetersPerUnit != metersPerUnit) {
+        // B3: built off the GUI thread (a build is seconds at millions of cells). Until it comes
+        // the item draws no locator (a Locator geometry shows nothing for that moment). A job for
+        // this very geometry and relief is left running.
+        m_meshLocator.reset();
+        m_meshBands.reset();
+        m_item->setMeshLocator(nullptr);
+        m_item->setMeshLocatorBands(nullptr);
+        if (m_meshLocatorPending && m_meshLocatorJobSource == m_meshSource &&
+            m_meshLocatorJob.geomRevision == geomRevision &&
+            m_meshLocatorJob.exaggeration == exaggeration &&
+            m_meshLocatorJob.baseHeight == baseHeight &&
+            m_meshLocatorJob.metersPerUnit == metersPerUnit)
+            return;
+        ++m_meshLocatorBuilds;
+        m_meshLocatorJob = {geomRevision, exaggeration, baseHeight, metersPerUnit};
+        m_meshLocatorJobSource = m_meshSource;
+        m_meshLocatorPending = true;
+        // The worker owns its frame (PROJ is per thread) from a copy of the canvas CRS, and
+        // reads the relief's exaggeration and base alone (the tables never read the terrain).
+        MeshTopology topology =
+            results ? meshTopology(*results) : meshTopology(*mesh, metersPerUnit);
+        auto srs = std::make_shared<SpatialReferenceSystem>(*m_canvas->canvasSRS());
+        HeightField relief;
+        relief.setRelief(exaggeration, baseHeight);
+        relief.setMeshPlacement(MeshPlacement::Draped);
+        // Slice C: under a terrain the job builds the bands too (they read the cached tiles,
+        // thread-safe with the provider): the locator comes with them.
+        if (m_heightField.kind() == HeightField::SurfaceKind::Terrain) {
+            relief.setProvider(m_heightField.provider());
+            ++m_meshBandsBuilds;
+        }
+        QThread *gui = QThread::currentThread();
+        m_meshLocatorWatcher->setFuture(
+            QtConcurrent::run([topology = std::move(topology), srs, relief, gui]() {
+                GeoFrame frame(srs.get());
+                MeshLocatorResult result;
+                result.locator = buildMeshLocator(topology, frame, &relief);
+                if (result.locator && relief.provider())
+                    result.bands = buildMeshLocatorBands(*result.locator, relief);
+                result.offGui = QThread::currentThread() != gui;
+                return result;
+            }));
+        return;
+    }
+    m_item->setMeshLocator(m_meshLocator);
+    // Slice C: the item takes the bands there are (the job's, right after it) and fresh ones are
+    // asked for: tiles may have landed under the job, or while the layer was hidden.
+    m_item->setMeshLocatorBands(m_meshBands);
+    rebuildMeshBands();
+}
+
+void GlobeView::onMeshLocatorReady()
+{
+    if (!m_meshLocatorPending)
+        return;
+    m_meshLocatorPending = false;
+    const MeshLocatorResult result = m_meshLocatorWatcher->result();
+    SWMM2DResultsLayer *results = mesh2DLayer();
+    SWMM2DMeshLayer *mesh = results ? nullptr : meshLayer2D();
+    QObject *source = results ? static_cast<QObject *>(results) : mesh;
+    const double metersPerUnit = mesh ? meshMetersPerUnit(*mesh) : 1.0;
+    const bool wanted = m_meshSnapshot && m_meshSnapshot->onGround && source &&
+                        source == m_meshSource && m_meshLocatorJobSource == source &&
+                        m_meshSnapshot->geomRevision == m_meshLocatorJob.geomRevision &&
+                        m_heightField.exaggeration() == m_meshLocatorJob.exaggeration &&
+                        m_heightField.baseHeight() == m_meshLocatorJob.baseHeight &&
+                        metersPerUnit == m_meshLocatorJob.metersPerUnit;
+    if (wanted) {
+        m_meshLocator = result.locator;
+        m_meshBands = result.bands; // Slice C: the job's under a terrain; else built after
+        m_meshBandsOffGui = result.bands && result.offGui;
+        m_meshBandsWithLocator = result.bands != nullptr;
+        m_meshLocatorOffGui = result.offGui;
+        m_meshLocatorExaggeration = m_meshLocatorJob.exaggeration;
+        m_meshLocatorBaseHeight = m_meshLocatorJob.baseHeight;
+        m_meshLocatorMetersPerUnit = m_meshLocatorJob.metersPerUnit;
+    }
+    // Adopted, this hands it on with its bands; stale, this starts the build for what is shown.
+    if (m_meshSnapshot && source == m_meshSource)
+        rebuildMeshLocator(results, mesh, metersPerUnit);
+}
+
+void GlobeView::onDrapeSettled()
+{
+    if (m_meshSnapshot && m_meshSnapshot->onGround && m_meshSnapshot->chunks.empty()) {
+        invalidateMeshBands();
+        return;
+    }
+    invalidateMeshPlacement();
+}
+
+void GlobeView::invalidateMeshBands()
+{
+    m_meshTerrainRevision = m_terrain->drapeRevision();
+    rebuildMeshBands();
+    // The markers standing on the terrain (the vertex rows', the selection's) move with it.
+    m_meshSelectionDirty = m_meshOverlaysDirty = true;
+    m_meshTimer->start();
+}
+
+void GlobeView::rebuildMeshBands()
+{
+    if (!m_meshLocator)
+        return;
+    if (m_heightField.kind() != HeightField::SurfaceKind::Terrain) {
+        // On the plane or the bed the bands are the base or the leaves' own: built in place.
+        ++m_meshBandsBuilds;
+        m_meshBands = buildMeshLocatorBands(*m_meshLocator, m_heightField);
+        m_meshBandsOffGui = false;
+        m_item->setMeshLocatorBands(m_meshBands);
+        return;
+    }
+    if (m_meshBandsPending) {
+        m_meshBandsAgain = true; // the tiles this asks for are read once this build is done
+        return;
+    }
+    ++m_meshBandsBuilds;
+    m_meshBandsPending = true;
+    // The worker reads the provider's cached tiles (heightTile is thread-safe) through its own
+    // relief: the terrain, the display's exaggeration and base, the mesh on the ground.
+    HeightField relief;
+    relief.setProvider(m_heightField.provider());
+    relief.setRelief(m_heightField.exaggeration(), m_heightField.baseHeight());
+    relief.setMeshPlacement(MeshPlacement::Draped);
+    QThread *gui = QThread::currentThread();
+    m_meshBandsWatcher->setFuture(QtConcurrent::run([locator = m_meshLocator, relief, gui]() {
+        MeshBandsResult result;
+        result.bands = buildMeshLocatorBands(*locator, relief);
+        result.offGui = QThread::currentThread() != gui;
+        return result;
+    }));
+}
+
+void GlobeView::onMeshBandsReady()
+{
+    if (!m_meshBandsPending)
+        return;
+    m_meshBandsPending = false;
+    const MeshBandsResult result = m_meshBandsWatcher->result();
+    // Its locator's still: adopted (a hidden layer keeps them for its return); another's: that
+    // locator's job brings its own.
+    if (m_meshLocator && result.bands && result.bands->locatorRevision == m_meshLocator->revision) {
+        m_meshBands = result.bands;
+        m_meshBandsOffGui = result.offGui;
+        m_item->setMeshLocatorBands(m_meshBands);
+    }
+    if (m_meshBandsAgain) {
+        m_meshBandsAgain = false;
+        rebuildMeshBands();
+    }
 }
 
 void GlobeView::invalidateParticles()
@@ -892,10 +1169,6 @@ void GlobeView::setWaterOverTerrain(bool over)
 {
     m_item->setMeshColors(over ? nullptr : m_meshColors);
     m_item->setMeshFields(over ? nullptr : m_meshFields); // Phase D: with the cells
-    if (over == m_waterOverTerrain)
-        return;
-    m_waterOverTerrain = over;
-    scheduleImagerySync(); // the terrain mask goes, or comes back
 }
 
 void GlobeView::updateWaterClock()
@@ -935,8 +1208,9 @@ void GlobeView::onTerrainTileReady()
 {
     if (m_terrain->modelRevision() != m_networkTerrainRevision)
         invalidateNetwork();
-    if (m_meshSnapshot && m_terrain->drapeRevision() != m_meshTerrainRevision &&
-        !m_drapeTimer->isActive())
+    // Scalability S1: every tile restarts the wait, so a burst (a camera move, the terrain
+    // loading) re-places the mesh once, kDrapeSettleMs after its last tile.
+    if (m_meshSnapshot && m_terrain->drapeRevision() != m_meshTerrainRevision)
         m_drapeTimer->start();
 }
 
@@ -953,6 +1227,10 @@ void GlobeView::rebuildNetwork()
         m_fullness.reset();
         m_extrusion.reset();
         m_extrusionValues.reset();
+        m_catchments.reset();
+        m_catchmentColors.reset();
+        m_item->setCatchments(nullptr);
+        m_item->setCatchmentColors(nullptr);
         m_item->setNetwork(nullptr);
         m_item->setSelection(nullptr);
         m_item->setResultColors(nullptr);
@@ -974,7 +1252,8 @@ void GlobeView::rebuildNetwork()
         m_networkTerrainRevision = m_terrain->modelRevision(); // Before the build: a tile stored
         m_networkSnapshot = buildNetworkSnapshot(              // meanwhile rebuilds.
             *layer, *m_frame, &m_heightField,
-            m_terrainDisplay ? m_terrainDisplay->networkPlacement() : NetworkPlacement::Automatic,
+            m_terrainDisplay ? m_terrainDisplay->networkPlacement()
+                             : defaultNetworkPlacement(TerrainDisplayModel::Display{}.heightSource),
             resultsOnly, resultsLayer()); // C2: the shown rows' static styles
         m_networkResultsOnly = resultsOnly;
         m_networkDirty = false;
@@ -983,6 +1262,9 @@ void GlobeView::rebuildNetwork()
         // Owner 2026-12-09: the prisms are placed with the network (style, terrain, relief).
         m_extrusion = buildExtrusionSnapshot(*layer, *m_frame, &m_heightField);
         m_item->setExtrusion(m_extrusion);
+        // Owner 2026-12-10 (W): the subcatchments' ground decal, placed with the network too.
+        m_catchments = buildCatchmentDecal(*layer, *m_frame, &m_heightField);
+        m_item->setCatchments(m_catchments ? m_catchments->mesh : nullptr);
     }
     // Owner 2026-12-10 (R2): the model's selection shows with the results alone too (the results
     // layer selects for the hidden model, as 2D draws its selection through the results layer).
@@ -1006,6 +1288,10 @@ void GlobeView::rebuildNetwork()
                                                            *m_frame, &m_heightField)
                                     : nullptr;
     m_item->setExtrusionValues(m_extrusionValues);
+    // W: the decal's fill colors and ring strokes follow the step, the results and the selection.
+    m_catchmentColors =
+        m_catchments ? buildCatchmentColors(*layer, resultsLayer(), *m_catchments) : nullptr;
+    m_item->setCatchmentColors(m_catchmentColors);
     m_overlay->update(); // P4.3: the labels follow the network.
 }
 
@@ -1022,9 +1308,38 @@ void GlobeView::syncImagery()
     // shows no imagery.
     QList<BasemapTileSource::Layer> layers;
     QStringList names;
+    // I3b (owner 2026-12-11): a layer's "Drape on" against the Ground gives the surfaces its
+    // tiles are composed for. Every shown layer lies on the tiles (the terrain, or the flat
+    // plane: everywhere, hidden under a raised bed); it lies on the mesh bed too when it follows
+    // a Ground that is the mesh bed, or names the mesh bed itself (the Ground combo's surface:
+    // the bed inside the mesh, the plane outside). A named terrain shows while it is the Ground,
+    // the mesh bed while the Ground is the mesh bed, else nowhere; the flat plane is the tiles
+    // alone, so with the mesh bed the Ground it stays off the mesh.
+    m_imageryGround = m_heightField.kind();
+    m_imageryTerrain = m_terrainDisplay ? m_terrainDisplay->source().path : QString();
+    const auto surfacesOf = [&](const SceneSurface &surface, BasemapTileSource::Layer *out) {
+        using Kind = SceneSurface::Kind;
+        using Ground = HeightField::SurfaceKind;
+        out->onTiles = true;
+        out->onBed = surface.kind == Kind::MeshBed ||
+                     (surface.kind == Kind::FollowGround && m_imageryGround == Ground::Mesh);
+        switch (surface.kind) {
+        case Kind::Terrain:
+            return m_imageryGround == Ground::Terrain && surface.terrainPath == m_imageryTerrain;
+        case Kind::MeshBed:
+            return m_imageryGround == Ground::Mesh;
+        case Kind::Hidden:
+            return false;
+        case Kind::FollowGround:
+        case Kind::FlatPlane:
+            break;
+        }
+        return true;
+    };
     if (m_frame && m_frame->isGlobe()) {
         for (OpenSWMMVisLayer *layer : m_canvas->layers()) {
-            if (!layer->isVisible() || layer->opacity() <= 0.0)
+            if (!layer->isVisible() || layer->opacity() <= 0.0 ||
+                layer->sceneSurface().kind == SceneSurface::Kind::Hidden)
                 continue;
             if (auto *tiles = qobject_cast<XYZTileLayer *>(layer)) {
                 if (tiles->urlTemplate().isEmpty())
@@ -1034,34 +1349,26 @@ void GlobeView::syncImagery()
                 snapshot.axisOrder = tiles->axisOrder();
                 snapshot.headers = tiles->httpHeaders();
                 snapshot.opacity = tiles->opacity();
+                if (!surfacesOf(tiles->sceneSurface(), &snapshot))
+                    continue;
                 layers.append(snapshot);
                 names.append(tiles->name());
-            } else if (const auto drape = drapeOf(layer)) {
+            } else if (auto drape = drapeOf(layer)) {
+                if (!surfacesOf(layer->sceneSurface(), &*drape))
+                    continue;
                 layers.append(*drape);
             }
         }
-        // P5.3 (R1): the terrain is cut out under the 2D mesh at the bed; the mask follows the
-        // snapshot. P5.7e: not while the water is drawn over the terrain. Owner 2026-12-08: only
-        // while a mesh layer's cells cover every cell; else the terrain shows under them, as in
-        // 2D. Owner 2026-12-09 (the cells cut by the terrain): then it stays but goes back from
-        // the eye under the footprint (a half mask), so the cells, flat between their corners,
-        // and what lies on them stay over its finer bumps. Owner 2026-12-10 (M5): on the ground
-        // the cells are painted onto the terrain per pixel (MeshPass's decal), which pushes it
-        // back under them itself: no mask.
-        if (m_meshSnapshot && !m_meshSnapshot->onGround &&
-            !m_meshSnapshot->boundaryLoopsCanvas.empty() && !m_waterOverTerrain) {
-            if (!m_meshMask || m_meshMask->renderRevision != m_meshSnapshot->revision)
-                m_meshMask = drapeMeshMask(*m_meshSnapshot, *m_frame);
-            if (m_meshMask) {
-                BasemapTileSource::Layer mask = *m_meshMask;
-                mask.opacity = m_meshColors && m_meshColors->coversTerrain ? 1.0 : 0.5;
-                layers.append(mask);
-            }
-        }
+        // Owner 2026-12-10: no terrain mask under the 2D mesh. At its bed elevations the mesh
+        // stands against the terrain as it is (P5.3's cut-out and the 2026-12-09 push-back are
+        // gone), so where the bed differs from the terrain the difference shows; on the ground
+        // the cells are painted onto the terrain per pixel (MeshPass's decal, M5).
     }
     m_imageryNames = names;
     if (layers != m_imagery->layers())
         m_imagery->setLayers(layers);
+    if (m_imageryOnTheBed != imageryOnTheBed())
+        invalidateMeshColors(); // I3: the flat fill comes or goes with the imagery
     syncTerrain();
     updateMarker();
     emit viewChanged();
@@ -1071,23 +1378,25 @@ std::optional<BasemapTileSource::Layer> GlobeView::drapeOf(OpenSWMMVisLayer *lay
 {
     auto *raster = qobject_cast<GISRasterLayer *>(layer);
     auto *vector = raster ? nullptr : qobject_cast<GISVectorLayer *>(layer);
-    auto *model = raster || vector ? nullptr : qobject_cast<SWMMModelLayer *>(layer);
-    if (!raster && !vector && !model)
-        return std::nullopt;
+    auto *wmts = qobject_cast<WMTSLayer *>(layer);
+    auto *wms = qobject_cast<WMSLayer *>(layer);
+    if (!raster && !vector && !wmts && !wms)
+        return std::nullopt; // W: the model's subcatchments are the catchment decal's
     Drape &drape = m_drapes[layer];
     if (drape.revision == 0) {
         drape.revision = ++m_drapeClock;
-        if (raster)
+        if (raster) {
             drape.layer = drapeRaster(*raster, m_canvas->layerExtentInCanvasCRS(raster), *m_frame);
-        else if (vector)
+        } else if (vector) {
             drape.layer = drapePolygons(*vector, *m_frame);
-        else {
-            // C4: the shown results layer's Subcatchments row colors the drape.
-            SWMMResultsLayer *results = resultsLayer();
-            const OpenSWMM::Render::FeatureSublayer *row =
-                results ? results->featureSublayer(SWMMModelLayer::CatSubcatchments) : nullptr;
-            drape.resultColors = row && row->isVisible() && row->opacity() > 0.0;
-            drape.layer = drapeSubcatchments(*model, *m_frame, results);
+        } else if (wmts) {
+            // I1: the drawn set's maxZoom is taken at the model's latitude.
+            double latitude = 0.0;
+            if (const auto bounds = geodeticBounds(modelExtent(), *m_frame))
+                latitude = (bounds->south + bounds->north) / 2.0;
+            drape.layer = drapeWmts(*wmts, latitude);
+        } else {
+            drape.layer = drapeWms(*wms);
         }
         if (drape.layer)
             drape.layer->renderRevision = drape.revision;
@@ -1113,27 +1422,8 @@ void GlobeView::onDrapedLayerChanged()
 
 void GlobeView::onModelSymbolChanged(const QString &routingId)
 {
+    Q_UNUSED(routingId); // W: the subcatchments' decal is built with the network
     invalidateNetwork();
-    // The drape paints the subcatchments' fills only (drapeSubcatchments): another kind's symbol
-    // leaves it as it is.
-    if (routingId == QLatin1String("model.subcatchments"))
-        if (const auto *layer = qobject_cast<const OpenSWMMVisLayer *>(sender()))
-            invalidateDrape(layer);
-}
-
-void GlobeView::invalidateModelDrape()
-{
-    const OpenSWMMVisLayer *model = modelLayer();
-    if (!model)
-        return;
-    SWMMResultsLayer *results = resultsLayer();
-    const OpenSWMM::Render::FeatureSublayer *row =
-        results ? results->featureSublayer(SWMMModelLayer::CatSubcatchments) : nullptr;
-    const bool shown = row && row->isVisible() && row->opacity() > 0.0;
-    const auto it = m_drapes.constFind(model);
-    if (!shown && it != m_drapes.cend() && !it->resultColors)
-        return; // The row never colored this drape: a step changes nothing on it.
-    invalidateDrape(model);
 }
 
 void GlobeView::syncTerrain()
@@ -1145,9 +1435,9 @@ void GlobeView::syncTerrain()
     if (m_frame && m_frame->isGlobe()) {
         if (m_terrainDisplay)
             source = m_terrainDisplay->source();
-        // Datum: the Surface combo set to the mesh bed or the reference plane leaves the terrain
-        // out, as Active Terrain "(none)" does.
-        if (m_terrainDisplay && m_terrainDisplay->heightSource() != HeightSource::Automatic)
+        // Datum: a Ground of the mesh bed or the flat plane leaves the terrain out, as Active
+        // Terrain "(none)" does.
+        if (m_terrainDisplay && m_terrainDisplay->heightSource() != HeightSource::Terrain)
             source = TerrainSource{};
         extent = geodeticBounds(modelExtent(), *m_frame);
     }
@@ -1168,7 +1458,7 @@ void GlobeView::syncRelief()
     if (!display.surfaceColor.isValid())
         display.surfaceColor = m_canvas->backgroundColor();
     m_imagery->setWorldBasemap(display.worldBasemap);
-    // Datum (owner 2026-12-09): the Surface combo chooses the ground (the terrain goes through
+    // Datum (owner 2026-12-09): the Ground combo chooses the ground (the terrain goes through
     // syncTerrain); the kind and the datum follow, then the relief.
     m_heightField.setMeshBed(display.heightSource == HeightSource::ReferencePlane ? nullptr
                                                                                   : &m_meshBed);
@@ -1179,8 +1469,37 @@ void GlobeView::syncRelief()
         m_terrainDisplay ? m_terrainDisplay->baseHeight() : m_heightField.baseHeight();
     m_item->setDisplay(display, base);
     m_heightField.setRelief(m_terrainDisplay ? m_terrainDisplay->exaggeration() : 1.0, base);
+    syncMeshBedGround();
     invalidateNetwork();
     invalidateMeshPlacement(); // P5.3: the bed and skirt follow the exaggeration and base height
+}
+
+void GlobeView::syncMeshBedGround()
+{
+    // Owner 2026-12-10 ("imagery should drape over terrain or 2D mesh, whichever is selected as
+    // ground"): with the mesh bed the ground, the tiles stand on the plane under it and the
+    // renderer paints their imagery onto the mesh at its bed instead.
+    m_item->setMeshBedGround(m_heightField.kind() == HeightField::SurfaceKind::Mesh,
+                             m_heightField.maxHeight());
+    if (m_imageryOnTheBed != imageryOnTheBed())
+        invalidateMeshColors(); // I3: the flat fill comes or goes with the Ground and the world
+    // I3b: the layers' surfaces follow the Ground (a terrain becomes the Ground once probed).
+    if (m_imageryGround != m_heightField.kind() ||
+        m_imageryTerrain != (m_terrainDisplay ? m_terrainDisplay->source().path : QString()))
+        scheduleImagerySync();
+}
+
+bool GlobeView::imageryOnTheBed() const
+{
+    // I3: the ground decal (GlobeRenderer::FrameInput::meshBedGround, on the globe) paints the
+    // imagery composite on the bed when there is any: the bundled world or a draped layer.
+    // I3b: a layer lies on the bed only when its surfaces say so.
+    const QList<BasemapTileSource::Layer> layers = m_imagery->layers();
+    return m_frame && m_frame->isGlobe() &&
+           m_heightField.kind() == HeightField::SurfaceKind::Mesh &&
+           (m_imagery->worldBasemap() ||
+            std::any_of(layers.cbegin(), layers.cend(),
+                        [](const BasemapTileSource::Layer &layer) { return layer.onBed; }));
 }
 
 void GlobeView::syncReference()
@@ -1200,7 +1519,7 @@ void GlobeView::syncReference()
     if (kind != m_surfaceKind) {
         m_surfaceKind = kind;
         invalidateNetwork(); // the stems, the rings and the glyphs meet a different ground
-        invalidateMeshPlacement(); // Automatic: the mesh on a terrain only (MeshSnapshot::onGround)
+        invalidateMeshPlacement(); // the mesh on the ground meets a different one
     }
     if (m_terrainDisplay) {
         m_terrainDisplay->setSurfaceKind(kind);
@@ -1208,6 +1527,7 @@ void GlobeView::syncReference()
     } else {
         m_heightField.setRelief(m_heightField.exaggeration(), base);
     }
+    syncMeshBedGround(); // the bed's top moves with the bed, the kind with the Ground
 }
 
 void GlobeView::syncLighting()

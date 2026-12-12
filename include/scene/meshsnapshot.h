@@ -212,12 +212,6 @@ struct MeshColorsSnapshot {
      */
     std::vector<quint32> edgeColors;
     std::vector<float> edgeWidths;
-    /*!
-     * \brief Owner 2026-12-08: a shown 2D mesh layer's cell rows color every cell, so the 3D
-     *        terrain is cut out under the mesh (R1) and no cell leaves a hole. False otherwise:
-     *        the terrain stays whole under the cells, as the basemap shows under them in 2D.
-     */
-    bool coversTerrain = false;
 };
 
 /*!
@@ -371,8 +365,8 @@ buildWaterLevels(const SWMM2DResultsLayer &layer);
  *          against the band levels (the band row's smooth bands are P5.6); every other
  *          ResultScalarSublayer with the cell fill on through its cellColors. The depth row's own
  *          fills are those passes, as in 2D. Under them (P5.5, R2) the terrain as 2D draws it:
- *          \p terrain's visible cell rows when it is shown and has the layer's cell count,
- *          coversTerrain when they color every cell; else nothing (owner 2026-12-08: the results
+ *          \p terrain's visible cell rows when it is shown and has the layer's cell count; else
+ *          nothing (owner 2026-12-08: the results
  *          layer's own mesh row is in no tree and 2D never draws it). The edges are the layer's
  *          edge row, else \p terrain's; with \p geometry, the row's per-edge strokes (C6b):
  *          \p terrain's attribute values are read by \p geometry's edge order, the same when
@@ -382,21 +376,26 @@ buildWaterLevels(const SWMM2DResultsLayer &layer);
  * \param fieldsApart Phase D: the rows in 2D's paint order (the depth passes at the depth row)
  *        up to the first display buildMeshFields() draws per pixel, which draws the rest; a
  *        view that draws the fields passes true.
+ * \param imageryOnTheBed Owner 2026-12-11 (I3): the Ground is the mesh bed and the view paints
+ *        imagery on it; the mesh layer's flat fill (a row whose color no scheme drives) is left
+ *        to the imagery, its ramp and category colors kept.
  */
 [[nodiscard]] std::shared_ptr<const MeshColorsSnapshot>
 buildMeshColors(const SWMM2DResultsLayer &layer, const SWMM2DMeshLayer *terrain = nullptr,
-                const MeshSnapshot *geometry = nullptr, bool fieldsApart = false);
+                const MeshSnapshot *geometry = nullptr, bool fieldsApart = false,
+                bool imageryOnTheBed = false);
 
 /*!
  * \brief P5.5 (R2): the colors of a 2D mesh layer drawn without results: its visible cell rows in
  *        paint order, each over the ones under it, by SWMM2DMeshQSGRenderer's fill rules (flat,
  *        or the row's attribute through its scheme or categories), one color per cell at the
  *        row's opacity; its topmost visible edge row's edges, with \p geometry (the layer's
- *        snapshot) that row's per-edge strokes (C6b); coversTerrain when the rows color every
- *        cell. GUI thread. Null without cells.
+ *        snapshot) that row's per-edge strokes (C6b). GUI thread. Null without cells.
+ * \param imageryOnTheBed Owner 2026-12-11 (I3): as above, the flat fill left to the imagery.
  */
 [[nodiscard]] std::shared_ptr<const MeshColorsSnapshot>
-buildMeshColors(const SWMM2DMeshLayer &layer, const MeshSnapshot *geometry = nullptr);
+buildMeshColors(const SWMM2DMeshLayer &layer, const MeshSnapshot *geometry = nullptr,
+                bool imageryOnTheBed = false);
 
 /*!
  * \brief Owner 2026-12-10 (selection lag): whether two colors snapshots color the mesh alike
@@ -413,23 +412,27 @@ buildMeshColors(const SWMM2DMeshLayer &layer, const MeshSnapshot *geometry = nul
  */
 [[nodiscard]] std::shared_ptr<const MeshSelectionSnapshot>
 buildMeshSelection(const SWMM2DResultsLayer &layer, const SWMM2DMeshLayer *meshRows = nullptr,
-                   const MeshSnapshot *geometry = nullptr);
+                   const MeshSnapshot *geometry = nullptr, const GeoFrame *frame = nullptr,
+                   const HeightField *relief = nullptr);
 
 /*!
  * \brief P5.5: a 2D mesh layer's highlighted triangles (cells) as flags. Null without cells.
  *        Owner 2026-12-10: with \p geometry (the layer's snapshot), its highlighted edges as flags
  *        on the geometry's edges (cellEdges, by the slot's cell and local edge) and its
  *        highlighted vertices as markers at the geometry's vertex positions, in 2D's highlight
- *        look (SWMM2DMeshQSGRenderer's cyan diamond, 10 px).
+ *        look (SWMM2DMeshQSGRenderer's cyan diamond, 10 px). S2: a Locator geometry on the
+ *        ground carries no positions; with \p frame (and \p relief) the highlighted vertices
+ *        are placed here, on the ground.
  */
 [[nodiscard]] std::shared_ptr<const MeshSelectionSnapshot>
-buildMeshSelection(const SWMM2DMeshLayer &layer, const MeshSnapshot *geometry = nullptr);
+buildMeshSelection(const SWMM2DMeshLayer &layer, const MeshSnapshot *geometry = nullptr,
+                   const GeoFrame *frame = nullptr, const HeightField *relief = nullptr);
 
 /*!
  * \brief Owner 2026-12-08 (the mesh on the terrain, option 1) and 2026-12-09 (the mesh drape):
  *        the height a mesh vertex is drawn at, meters over the ellipsoid. In the globe frame
- *        while the mesh lies on the ground (HeightField::meshOnGround: Draped, or Automatic over
- *        a terrain), the ground under it (HeightField::heightAt: the displayed terrain, or the
+ *        while the mesh lies on the ground (HeightField::meshOnGround: Draped), the ground under
+ *        it (HeightField::heightAt: the displayed terrain, or the
  *        plane without one), whatever its bed; otherwise its bed, exaggerated about the base
  *        height when \p relief is given (as the terrain and the network are drawn).
  * \param scene The vertex in the canvas CRS, y down.
@@ -451,9 +454,29 @@ buildMeshSelection(const SWMM2DMeshLayer &layer, const MeshSnapshot *geometry = 
  * \param frame The scene's frame for the canvas CRS.
  * \param relief The displayed terrain's exaggeration and base height; null for the bed as it is.
  */
+/*!
+ * \enum MeshGroundGeometry
+ * \brief Scalability S2 (2026-12-11): what a mesh on the ground carries. Prism: every vertex
+ *        placed on the ground and the prism triangles (M5's decal; the fallback). Locator: no
+ *        placement and no triangles (chunks, skirt, vertexWorld empty), the cells drawn per pixel
+ *        by the locator (meshlocator.h), so a terrain tile under the mesh never rebuilds it. At
+ *        the bed both build the geometry.
+ */
+enum class MeshGroundGeometry : int { Prism = 0, Locator = 1 };
+
+/*!
+ * \brief S2: whether buildMeshSnapshot with \p geometry builds the cells on the ground without
+ *        triangles: a Locator geometry while the mesh lies on the ground of a terrain or of the
+ *        plane. With the mesh bed the Ground the cells are the ground itself, so they are built
+ *        whole there, as at the bed. GlobeView keys the placement on the same rule.
+ */
+[[nodiscard]] bool meshBuiltWithoutTriangles(const GeoFrame &frame, const HeightField *relief,
+                                             MeshGroundGeometry geometry);
+
 [[nodiscard]] std::shared_ptr<const MeshSnapshot>
 buildMeshSnapshot(const SWMM2DResultsLayer &layer, const GeoFrame &frame,
-                  const HeightField *relief = nullptr);
+                  const HeightField *relief = nullptr,
+                  MeshGroundGeometry geometry = MeshGroundGeometry::Prism);
 
 /*!
  * \struct MeshTopology
@@ -588,7 +611,8 @@ buildMeshFields(const SWMM2DResultsLayer &layer);
  */
 [[nodiscard]] std::shared_ptr<const MeshSnapshot>
 buildMeshSnapshot(const SWMM2DMeshLayer &layer, const GeoFrame &frame,
-                  const HeightField *relief = nullptr, double metersPerUnit = 1.0);
+                  const HeightField *relief = nullptr, double metersPerUnit = 1.0,
+                  MeshGroundGeometry geometry = MeshGroundGeometry::Prism);
 
 /*!
  * \struct MeshViewSampling

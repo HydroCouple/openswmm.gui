@@ -3574,6 +3574,8 @@ qt_add_shaders(test_globe_renderer "test_globe_renderer_shaders"
     FILES
         ${CMAKE_SOURCE_DIR}/src/scene/shaders/globe_tile.vert
         ${CMAKE_SOURCE_DIR}/src/scene/shaders/globe_tile.frag
+        ${CMAKE_SOURCE_DIR}/src/scene/shaders/globe_tile_decal.vert
+        ${CMAKE_SOURCE_DIR}/src/scene/shaders/globe_tile_decal.frag
         ${CMAKE_SOURCE_DIR}/src/scene/shaders/globe_sky.vert
         ${CMAKE_SOURCE_DIR}/src/scene/shaders/globe_sky.frag)
 
@@ -3638,6 +3640,8 @@ qt_add_shaders(test_scene_network "test_scene_network_shaders"
     FILES
         ${CMAKE_SOURCE_DIR}/src/scene/shaders/globe_tile.vert
         ${CMAKE_SOURCE_DIR}/src/scene/shaders/globe_tile.frag
+        ${CMAKE_SOURCE_DIR}/src/scene/shaders/globe_tile_decal.vert
+        ${CMAKE_SOURCE_DIR}/src/scene/shaders/globe_tile_decal.frag
         ${CMAKE_SOURCE_DIR}/src/scene/shaders/globe_sky.vert
         ${CMAKE_SOURCE_DIR}/src/scene/shaders/globe_sky.frag
         ${CMAKE_SOURCE_DIR}/src/scene/shaders/network_line.vert
@@ -3670,6 +3674,8 @@ qt_add_shaders(test_scene_mesh "test_scene_mesh_shaders"
     FILES
         ${CMAKE_SOURCE_DIR}/src/scene/shaders/globe_tile.vert
         ${CMAKE_SOURCE_DIR}/src/scene/shaders/globe_tile.frag
+        ${CMAKE_SOURCE_DIR}/src/scene/shaders/globe_tile_decal.vert
+        ${CMAKE_SOURCE_DIR}/src/scene/shaders/globe_tile_decal.frag
         ${CMAKE_SOURCE_DIR}/src/scene/shaders/globe_sky.vert
         ${CMAKE_SOURCE_DIR}/src/scene/shaders/globe_sky.frag
         ${CMAKE_SOURCE_DIR}/src/scene/shaders/mesh_cells.vert
@@ -3702,6 +3708,8 @@ qt_add_shaders(test_scene_mesh_scale "test_scene_mesh_scale_shaders"
     FILES
         ${CMAKE_SOURCE_DIR}/src/scene/shaders/globe_tile.vert
         ${CMAKE_SOURCE_DIR}/src/scene/shaders/globe_tile.frag
+        ${CMAKE_SOURCE_DIR}/src/scene/shaders/globe_tile_decal.vert
+        ${CMAKE_SOURCE_DIR}/src/scene/shaders/globe_tile_decal.frag
         ${CMAKE_SOURCE_DIR}/src/scene/shaders/globe_sky.vert
         ${CMAKE_SOURCE_DIR}/src/scene/shaders/globe_sky.frag
         ${CMAKE_SOURCE_DIR}/src/scene/shaders/mesh_cells.vert
@@ -3723,6 +3731,39 @@ qt_add_shaders(test_scene_mesh_scale "test_scene_mesh_scale_map_shaders"
         ${CMAKE_SOURCE_DIR}/resources/shaders/flowparticle.frag
         ${CMAKE_SOURCE_DIR}/resources/shaders/mapmask.frag)
 
+# Scalability S2: the per-pixel cell locator (MeshPass::setLocator) against the M5 prism decal:
+# the locator's cells against the layer's pick, its leaf frames on the globe, its pictures against
+# the decal's (cells, strokes, fields, selected edges), the prism switch, and (gated:
+# GLOBE_MESH_H5) the frame cost of both at the scale fixtures; writes
+# tests/output/globe3d/scale10m/s2/.
+add_swmmvis_gui_test(test_scene_mesh_locator
+    test_scene_mesh_locator.cpp
+    ${SWMMVIS_TEST_SOURCES}
+    ${SWMMVIS_TEST_EXTRA_SOURCES}
+)
+swmmvis_link_full_app_deps(test_scene_mesh_locator)
+target_compile_definitions(test_scene_mesh_locator PRIVATE
+    SCENE_TEST_OUTPUT="${CMAKE_SOURCE_DIR}/tests/output/globe3d/scale10m/s2")
+qt_add_shaders(test_scene_mesh_locator "test_scene_mesh_locator_shaders"
+    GLSL "300es,330"
+    PREFIX "/scene"
+    BASE "${CMAKE_SOURCE_DIR}/src/scene"
+    FILES
+        ${CMAKE_SOURCE_DIR}/src/scene/shaders/globe_tile.vert
+        ${CMAKE_SOURCE_DIR}/src/scene/shaders/globe_tile.frag
+        ${CMAKE_SOURCE_DIR}/src/scene/shaders/globe_tile_decal.vert
+        ${CMAKE_SOURCE_DIR}/src/scene/shaders/globe_tile_decal.frag
+        ${CMAKE_SOURCE_DIR}/src/scene/shaders/globe_sky.vert
+        ${CMAKE_SOURCE_DIR}/src/scene/shaders/globe_sky.frag
+        ${CMAKE_SOURCE_DIR}/src/scene/shaders/mesh_cells.vert
+        ${CMAKE_SOURCE_DIR}/src/scene/shaders/mesh_cells.frag
+        ${CMAKE_SOURCE_DIR}/src/scene/shaders/mesh_cells_decal.frag
+        ${CMAKE_SOURCE_DIR}/src/scene/shaders/mesh_field.frag
+        ${CMAKE_SOURCE_DIR}/src/scene/shaders/mesh_locate.vert
+        ${CMAKE_SOURCE_DIR}/src/scene/shaders/mesh_locate.frag
+        ${CMAKE_SOURCE_DIR}/src/scene/shaders/depth_copy.vert
+        ${CMAKE_SOURCE_DIR}/src/scene/shaders/depth_copy.frag)
+
 # 3D globe viewer P5.7 "true water": the water surface's static snapshot (the display triangles at
 # the bed, one planar frame across chunks) and its per-step levels (wet cells' mean level, one ring
 # out, the velocity).
@@ -3741,6 +3782,8 @@ qt_add_shaders(test_scene_water "test_scene_water_shaders"
     FILES
         ${CMAKE_SOURCE_DIR}/src/scene/shaders/globe_tile.vert
         ${CMAKE_SOURCE_DIR}/src/scene/shaders/globe_tile.frag
+        ${CMAKE_SOURCE_DIR}/src/scene/shaders/globe_tile_decal.vert
+        ${CMAKE_SOURCE_DIR}/src/scene/shaders/globe_tile_decal.frag
         ${CMAKE_SOURCE_DIR}/src/scene/shaders/globe_sky.vert
         ${CMAKE_SOURCE_DIR}/src/scene/shaders/globe_sky.frag
         ${CMAKE_SOURCE_DIR}/src/scene/shaders/mesh_cells.vert
@@ -3769,6 +3812,8 @@ qt_add_shaders(test_scene_fullness "test_scene_fullness_shaders"
     FILES
         ${CMAKE_SOURCE_DIR}/src/scene/shaders/globe_tile.vert
         ${CMAKE_SOURCE_DIR}/src/scene/shaders/globe_tile.frag
+        ${CMAKE_SOURCE_DIR}/src/scene/shaders/globe_tile_decal.vert
+        ${CMAKE_SOURCE_DIR}/src/scene/shaders/globe_tile_decal.frag
         ${CMAKE_SOURCE_DIR}/src/scene/shaders/globe_sky.vert
         ${CMAKE_SOURCE_DIR}/src/scene/shaders/globe_sky.frag
         ${CMAKE_SOURCE_DIR}/src/scene/shaders/network_line.vert
@@ -3802,10 +3847,41 @@ qt_add_shaders(test_scene_extrusion "test_scene_extrusion_shaders"
     FILES
         ${CMAKE_SOURCE_DIR}/src/scene/shaders/globe_tile.vert
         ${CMAKE_SOURCE_DIR}/src/scene/shaders/globe_tile.frag
+        ${CMAKE_SOURCE_DIR}/src/scene/shaders/globe_tile_decal.vert
+        ${CMAKE_SOURCE_DIR}/src/scene/shaders/globe_tile_decal.frag
         ${CMAKE_SOURCE_DIR}/src/scene/shaders/globe_sky.vert
         ${CMAKE_SOURCE_DIR}/src/scene/shaders/globe_sky.frag
         ${CMAKE_SOURCE_DIR}/src/scene/shaders/extrusion.vert
         ${CMAKE_SOURCE_DIR}/src/scene/shaders/extrusion.frag)
+
+# 3D globe viewer, owner 2026-12-10 (workplans/3D_SCALABILITY_DISPLAY_STORAGE_2026-12-10.md, stream
+# W): the subcatchments draped on the ground as a per-pixel decal, fill and outline from one
+# geometry (catchmentsnapshot.h), painted on the terrain, the 2D mesh at its bed, or the plane.
+add_swmmvis_gui_test(test_scene_catchments
+    test_scene_catchments.cpp
+    ${SWMMVIS_TEST_SOURCES}
+    ${SWMMVIS_TEST_EXTRA_SOURCES}
+)
+swmmvis_link_full_app_deps(test_scene_catchments)
+target_compile_definitions(test_scene_catchments PRIVATE
+    SCENE_TEST_OUTPUT="${CMAKE_SOURCE_DIR}/tests/output/globe3d/w")
+qt_add_shaders(test_scene_catchments "test_scene_catchments_shaders"
+    GLSL "300es,330"
+    PREFIX "/scene"
+    BASE "${CMAKE_SOURCE_DIR}/src/scene"
+    FILES
+        ${CMAKE_SOURCE_DIR}/src/scene/shaders/globe_tile.vert
+        ${CMAKE_SOURCE_DIR}/src/scene/shaders/globe_tile.frag
+        ${CMAKE_SOURCE_DIR}/src/scene/shaders/globe_tile_decal.vert
+        ${CMAKE_SOURCE_DIR}/src/scene/shaders/globe_tile_decal.frag
+        ${CMAKE_SOURCE_DIR}/src/scene/shaders/globe_sky.vert
+        ${CMAKE_SOURCE_DIR}/src/scene/shaders/globe_sky.frag
+        ${CMAKE_SOURCE_DIR}/src/scene/shaders/mesh_cells.vert
+        ${CMAKE_SOURCE_DIR}/src/scene/shaders/mesh_cells.frag
+        ${CMAKE_SOURCE_DIR}/src/scene/shaders/mesh_cells_decal.frag
+        ${CMAKE_SOURCE_DIR}/src/scene/shaders/mesh_field.frag
+        ${CMAKE_SOURCE_DIR}/src/scene/shaders/depth_copy.vert
+        ${CMAKE_SOURCE_DIR}/src/scene/shaders/depth_copy.frag)
 
 # 3D globe viewer, datum round (owner 2026-12-09, workplans/3D_GLOBE_VIEWER_VIEW_TAB_AND_DATUM_
 # 2026-12-09.md, A5): LayerMeshBed, the 2D mesh's bed as the HeightField's ground without a terrain,
@@ -3854,6 +3930,8 @@ qt_add_shaders(test_terrain_tiles "test_terrain_tiles_shaders"
     FILES
         ${CMAKE_SOURCE_DIR}/src/scene/shaders/globe_tile.vert
         ${CMAKE_SOURCE_DIR}/src/scene/shaders/globe_tile.frag
+        ${CMAKE_SOURCE_DIR}/src/scene/shaders/globe_tile_decal.vert
+        ${CMAKE_SOURCE_DIR}/src/scene/shaders/globe_tile_decal.frag
         ${CMAKE_SOURCE_DIR}/src/scene/shaders/globe_sky.vert
         ${CMAKE_SOURCE_DIR}/src/scene/shaders/globe_sky.frag)
 
@@ -3944,6 +4022,8 @@ qt_add_shaders(test_globe_particle_view "test_globe_particle_view_shaders"
     FILES
         ${CMAKE_SOURCE_DIR}/src/scene/shaders/globe_tile.vert
         ${CMAKE_SOURCE_DIR}/src/scene/shaders/globe_tile.frag
+        ${CMAKE_SOURCE_DIR}/src/scene/shaders/globe_tile_decal.vert
+        ${CMAKE_SOURCE_DIR}/src/scene/shaders/globe_tile_decal.frag
         ${CMAKE_SOURCE_DIR}/src/scene/shaders/globe_sky.vert
         ${CMAKE_SOURCE_DIR}/src/scene/shaders/globe_sky.frag
         ${CMAKE_SOURCE_DIR}/src/scene/shaders/mesh_vertex.vert
@@ -3995,6 +4075,8 @@ foreach(capture globe3d_fidelity_capture globe3d_measure)
         FILES
             ${CMAKE_SOURCE_DIR}/src/scene/shaders/globe_tile.vert
             ${CMAKE_SOURCE_DIR}/src/scene/shaders/globe_tile.frag
+            ${CMAKE_SOURCE_DIR}/src/scene/shaders/globe_tile_decal.vert
+            ${CMAKE_SOURCE_DIR}/src/scene/shaders/globe_tile_decal.frag
             ${CMAKE_SOURCE_DIR}/src/scene/shaders/globe_sky.vert
             ${CMAKE_SOURCE_DIR}/src/scene/shaders/globe_sky.frag
             ${CMAKE_SOURCE_DIR}/src/scene/shaders/network_line.vert
@@ -6210,6 +6292,20 @@ add_swmmvis_gui_test(test_dataobject_reference_follow
     ${SWMMVIS_TEST_EXTRA_SOURCES}
 )
 swmmvis_link_full_app_deps(test_dataobject_reference_follow)
+
+# Stream I2 (owner 2026-12-11): an imagery layer's surface in the 3D view (SceneSurface on the
+# layer; the "Drape on" drop-down in the Symbology tab and the Layer Styling dock for XYZ, WMTS
+# and WMS layers; the project file; a layer not shown in 3D leaves the globe). Project files go
+# to tests/output/globe3d/imagery_surface.
+add_swmmvis_gui_test(test_imagery_surface
+    test_imagery_surface.cpp
+    ${CMAKE_SOURCE_DIR}/resources/swmmvis.qrc
+    ${SWMMVIS_TEST_SOURCES}
+    ${SWMMVIS_TEST_EXTRA_SOURCES}
+)
+swmmvis_link_full_app_deps(test_imagery_surface)
+target_compile_definitions(test_imagery_surface PRIVATE
+    SWMMVIS_GLOBE_TEST_OUTPUT="${CMAKE_SOURCE_DIR}/tests/output/globe3d/imagery_surface")
 
 # Axis label checks (tests/gui/chart_axis_labels.h) write each chart's tick labels and a grab
 # here for review.

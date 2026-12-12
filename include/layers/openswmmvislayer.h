@@ -33,6 +33,7 @@
 #include "render/temporalspec.h"
 
 #include "render/labelconfig.h" // VS.10 — base-class label configuration
+#include "layers/scenesurface.h" // I2 — an imagery layer's surface in the 3D view
 // Slice Z.14-attach — per-layer polygon clip mask.
 #include "render/maskspec.h"
 // Slice Z.15-attach — per-layer auxiliary-storage (manual overrides DB).
@@ -278,6 +279,13 @@ public:
      * @note qFuzzyCompare equality suppresses an edit. Otherwise stores and emits opacityChanged() then repaintRequested(); base does not paint or apply painter opacity itself.
      */
     void setOpacity(double opacity);
+
+    /*! \brief Stream I2 (owner 2026-12-11): where an imagery layer (XYZ, WMTS, WMS) is draped in
+     *         the 3D view; the 3D Display's Ground unless chosen otherwise. Other kinds keep the
+     *         default. */
+    [[nodiscard]] const SceneSurface &sceneSurface() const { return m_sceneSurface; }
+    /*! \brief Sets the surface; a change emits sceneSurfaceChanged(). */
+    void setSceneSurface(const SceneSurface &surface);
 
     // ----- Spatial reference & extent -------------------------------------
 
@@ -798,6 +806,8 @@ signals:
      * @param[in] visible New local visibility before repaintRequested().
      */
     void visibilityChanged(bool visible);
+    /*! \brief I2: the surface the layer is draped on in 3D changed (sceneSurface()). */
+    void sceneSurfaceChanged();
     /**
      * @brief Notify a layer property edit.
      * @param[in] opacity New clamped alpha fraction before repaintRequested().
@@ -889,6 +899,7 @@ private:
     OpenSWMMVisLayerType mLayerType = SWMMDefaultLayer;
     bool m_visible = true;
     double m_opacity = 1.0;
+    SceneSurface m_sceneSurface; ///< I2: imagery kinds only; the default for the rest.
     SpatialReferenceSystem *m_srs = nullptr;
     bool m_ownsSRS = false;
     MapExtent m_extent;

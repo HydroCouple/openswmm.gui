@@ -132,9 +132,10 @@ SwmmElementSymbolEditor::SwmmElementSymbolEditor(SwmmElementSymbolAdapter *adapt
     // ── 3D globe viewer R39: the ground marker, node kinds only ─────────
     m_groundBox = new QGroupBox(tr("Ground marker (3D)"), this);
     m_groundBox->setObjectName(QStringLiteral("groundMarkerGroup"));
-    m_groundBox->setToolTip(tr("Where a node meets the ground (a terrain or a 2D mesh's bed) in "
-                               "the 3D view, with Network At inverts (View tab); a ring keeps its "
-                               "own style over results"));
+    m_groundBox->setToolTip(
+        tr("Where a node meets the ground (a terrain or a 2D mesh's bed) in "
+           "the 3D view, with Network at invert elevations (View tab); a ring keeps its "
+           "own style over results"));
     auto *groundForm = new QFormLayout(m_groundBox);
 
     m_groundShowBox = new QCheckBox(tr("Show ground marker"), this);
@@ -183,6 +184,31 @@ SwmmElementSymbolEditor::SwmmElementSymbolEditor(SwmmElementSymbolAdapter *adapt
 
     m_groundBox->setVisible(traits.groundMarker);
     root->addWidget(m_groundBox);
+
+    // ── T1 (owner 2026-12-10): the 3D body, Storage Units only ──────────
+    m_bodyBox = new QGroupBox(tr("Body (3D)"), this);
+    m_bodyBox->setObjectName(QStringLiteral("bodyGroup"));
+    m_bodyBox->setToolTip(
+        tr("A storage unit in the 3D view, with Network at invert elevations (View tab): "
+           "a cylinder from its invert to its rim"));
+    auto *bodyForm = new QFormLayout(m_bodyBox);
+
+    m_bodyScaleSpin = new QDoubleSpinBox(this);
+    m_bodyScaleSpin->setObjectName(QStringLiteral("bodyScale"));
+    m_bodyScaleSpin->setRange(1.0, 50.0);
+    m_bodyScaleSpin->setDecimals(2);
+    m_bodyScaleSpin->setSingleStep(0.25);
+    m_bodyScaleSpin->setSuffix(tr(" × a junction's body"));
+    m_bodyScaleSpin->setToolTip(tr("The cylinder's width, in bodies of a junction at the same "
+                                   "place (1.2 m, or 1.25 times the widest link that joins it)"));
+    bodyForm->addRow(tr("&Width:"), m_bodyScaleSpin);
+
+    m_bodyColorBtn = new ColorButton(this);
+    m_bodyColorBtn->setObjectName(QStringLiteral("bodyColor"));
+    bodyForm->addRow(tr("&Color:"), m_bodyColorBtn);
+
+    m_bodyBox->setVisible(traits.body);
+    root->addWidget(m_bodyBox);
 
     // ── 3D globe viewer (2026-12-09): the extrusion, Subcatchments only ──
     m_extrusionBox = new QGroupBox(tr("Extrusion (3D)"), this);
@@ -306,6 +332,11 @@ SwmmElementSymbolEditor::SwmmElementSymbolEditor(SwmmElementSymbolAdapter *adapt
     connect(m_groundOpacitySpin, qOverload<int>(&QSpinBox::valueChanged), this,
             [this](int v) { m_adapter->setGroundOpacity(v / 100.0); });
 
+    connect(m_bodyScaleSpin, qOverload<double>(&QDoubleSpinBox::valueChanged), this,
+            [this](double v) { m_adapter->setBodyScale(v); });
+    connect(m_bodyColorBtn, &ColorButton::colorChanged, this,
+            [this](const QColor &c) { m_adapter->setBodyColor(c); });
+
     connect(m_extrusionShowBox, &QCheckBox::toggled, this,
             [this](bool v) { m_adapter->setExtrusionEnabled(v); });
     connect(m_extrusionSourceCombo, qOverload<int>(&QComboBox::currentIndexChanged), this,
@@ -368,6 +399,9 @@ void SwmmElementSymbolEditor::refreshFromModel()
     m_groundOutlineBtn->setColor(m_adapter->groundOutlineColor());
     m_groundOutlineWSpin->setValue(m_adapter->groundOutlineWidth());
     m_groundOpacitySpin->setValue(int(std::lround(m_adapter->groundOpacity() * 100.0)));
+
+    m_bodyScaleSpin->setValue(m_adapter->bodyScale());
+    m_bodyColorBtn->setColor(m_adapter->bodyColor());
 
     m_extrusionShowBox->setChecked(m_adapter->extrusionEnabled());
     m_extrusionSourceCombo->setCurrentIndex(m_adapter->extrusionSource() == 1 ? 1 : 0);

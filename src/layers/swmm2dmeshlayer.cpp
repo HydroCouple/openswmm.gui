@@ -1476,6 +1476,7 @@ struct MeshHeavyGeom {
     QVector<QRectF> edgeBBoxes;
     MeshSpatialGrid triGrid;
     MeshSpatialGrid edgeGrid;
+    MeshSpatialGrid pickGrid; ///< point picks (locateSceneTriAt): cells two diagonals wide
     float maxSlope = 0.0f;
 };
 
@@ -1647,6 +1648,7 @@ MeshHeavyGeom buildMeshHeavyGeom(const mesh::MeshResult &meshData, const QVector
     }
     out.triGrid.rebuild(out.triBBoxes);
     out.edgeGrid.rebuild(out.edgeBBoxes);
+    out.pickGrid.rebuild(out.triBBoxes, 2.0); // point picks: a few dozen candidates a query
     return out;
 }
 
@@ -1753,6 +1755,7 @@ void SWMM2DMeshLayer::rebuildSceneGeometry()
     m_edgeBBoxes.clear();
     m_triGrid.clear();
     m_edgeGrid.clear();
+    m_pickGrid.clear();
     m_sceneBBox = QRectF();
     m_zMin = std::numeric_limits<double>::max();
     m_zMax = std::numeric_limits<double>::lowest();
@@ -1835,6 +1838,7 @@ void SWMM2DMeshLayer::rebuildSceneGeometry()
     m_edgeBBoxes = std::move(heavy.edgeBBoxes);
     m_triGrid = std::move(heavy.triGrid);
     m_edgeGrid = std::move(heavy.edgeGrid);
+    m_pickGrid = std::move(heavy.pickGrid);
     m_maxSlope = heavy.maxSlope;
 
     // ── LOD overview for far-zoom rendering ──────────────────────────────────
@@ -1866,6 +1870,7 @@ void SWMM2DMeshLayer::rebuildSceneGeometryLight()
     m_edgeBBoxes.clear();
     m_triGrid.clear();
     m_edgeGrid.clear();
+    m_pickGrid.clear();
     m_sceneBBox = QRectF();
     m_zMin = std::numeric_limits<double>::max();
     m_zMax = std::numeric_limits<double>::lowest();
@@ -2022,6 +2027,7 @@ void SWMM2DMeshLayer::finishSceneGeometryAsync()
         m_edgeBBoxes = std::move(d->heavy.edgeBBoxes);
         m_triGrid = std::move(d->heavy.triGrid);
         m_edgeGrid = std::move(d->heavy.edgeGrid);
+        m_pickGrid = std::move(d->heavy.pickGrid);
         m_maxSlope = d->heavy.maxSlope;
         m_vertTriPtr = std::move(d->vertTriPtr);
         m_vertTriIdx = std::move(d->vertTriIdx);
@@ -3361,12 +3367,13 @@ int SWMM2DMeshLayer::locateSceneTriAt(double sx, double sy) const
     // index (a quad is hit through either of its two sub-triangles).
     auto hits = [&](int t) -> bool { return pointInSceneTri(m_sceneTris[t], sx, sy); };
 
-    // Fast path: the spatial grid (already built for paint culling) narrows the
-    // search to the one cell containing the point — O(candidates) instead of a
-    // full O(n) scan. The containing triangle is guaranteed to be in that cell.
-    if (!m_triGrid.isEmpty()) {
+    // Fast path: the pick grid (cells two diagonals wide, unlike the culling grid's sixteen)
+    // narrows the search to the one cell containing the point — a few dozen candidates
+    // instead of a full O(n) scan or the culling grid's thousand (owner 2026-12-11: the 3D
+    // view's ray march picks per step). The containing triangle is in that cell.
+    if (!m_pickGrid.isEmpty()) {
         const int *b = nullptr, *e = nullptr;
-        m_triGrid.candidatesAtPoint(sx, sy, b, e);
+        m_pickGrid.candidatesAtPoint(sx, sy, b, e);
         for (const int *p = b; p < e; ++p)
             if (hits(*p))
                 return *p;

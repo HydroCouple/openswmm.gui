@@ -67,6 +67,8 @@ def main():
     parser.add_argument("--side", type=int, default=20, help="squares per side; cells = 2*side^2")
     parser.add_argument("--frames", type=int, default=3)
     parser.add_argument("--spacing", type=float, default=2.0, help="square size in meters")
+    parser.add_argument("--quads", action="store_true",
+                        help="one quadrilateral cell per square (cells = side^2), not two triangles")
     args = parser.parse_args()
 
     os.makedirs(args.directory, exist_ok=True)
@@ -74,7 +76,7 @@ def main():
     x0, y0 = 500000.0, 6100000.0
     inp = INP.format(
         side=args.side,
-        cells=2 * args.side * args.side,
+        cells=(1 if args.quads else 2) * args.side * args.side,
         length=round(extent, 1),
         j1x=round(x0 - 10.0, 1),
         j1y=round(y0 + 0.5 * extent, 1),
@@ -87,7 +89,8 @@ def main():
                              "make_synthetic_2d_results_h5.py")
     subprocess.run(
         [sys.executable, generator, "--side", str(args.side), "--frames", str(args.frames),
-         "--spacing", str(args.spacing), os.path.join(args.directory, "mesh2d.2d.h5")],
+         "--spacing", str(args.spacing), *(["--quads"] if args.quads else []),
+         os.path.join(args.directory, "mesh2d.2d.h5")],
         check=True,
     )
 

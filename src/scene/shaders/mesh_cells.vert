@@ -59,7 +59,7 @@ out gl_PerVertex { vec4 gl_Position; };
 
 vec3 cornerAt(uint index)
 {
-    return texelFetch(triangleCorners, ivec2(int(index % 2048u), int(index / 2048u)), 0).xyz;
+    return texelFetch(triangleCorners, ivec2(int(index % 4096u), int(index / 4096u)), 0).xyz;
 }
 
 void main()

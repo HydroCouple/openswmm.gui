@@ -26,7 +26,13 @@
  *            read back from the frame's depth (FrameContext::terrainDepth), as the cell's color,
  *            edges, selection and fields there, pushing the terrain's depth back under the cells
  *            as the half mask did. The terrain is then never a tile image under the mesh, nor
- *            does it cut the cells between their corners.
+ *            does it cut the cells between their corners. Scalability S2 (2026-12-11): given the
+ *            geometry's per-pixel cell locator (setLocator, meshlocator.h) the decal is drawn
+ *            instead as one instanced box per leaf of the locator, each fragment finding its cell
+ *            under the ground point by the leaf's tables and shading it by the same rules in one
+ *            pass (mesh_locate.vert/frag: cells, up to two field layers per draw, edges and their
+ *            strokes, selection, selected edges): the frame's cost follows the pixels, not the
+ *            mesh. The prism remains the fallback (no locator; SWMMVIS_MESH_GROUND=prism).
  * @author    Caleb Buahin <caleb.buahin@gmail.com>
  * @date      2026
  * @copyright Copyright (c) 2026 Caleb Buahin. All rights reserved.
@@ -36,6 +42,7 @@
 #ifndef OPENSWMMVIS_SCENE_MESHPASS_H
 #define OPENSWMMVIS_SCENE_MESHPASS_H
 
+#include "scene/meshlocator.h"
 #include "scene/meshsnapshot.h"
 #include "scene/scenepass.h"
 
@@ -67,6 +74,17 @@ class MeshPass : public ScenePass
 {
 public:
     static constexpr int kCellTextureWidth = 2048;     ///< Cells per row of the cell textures.
+    /// Scalability S1: texels per row of the textures that hold three per display triangle (the
+    /// decal's corners, a field's corner colors), so twenty million triangles (ten million quads)
+    /// fit under a 16,384-row limit; mesh_cells.vert, mesh_cells_decal.frag and mesh_field.frag
+    /// divide by it. Measured 2026-12-10: 4,096 draws as fast as 2,048; 8,192 cost 13 percent of
+    /// the far view's frame at six million triangles.
+    static constexpr int kCornerTextureWidth = 4096;
+    /*! \brief Rows of a kCornerTextureWidth-wide texture of three texels per triangle. */
+    [[nodiscard]] static constexpr int cornerTextureRows(std::size_t triangles)
+    {
+        return int((3 * triangles + kCornerTextureWidth - 1) / kCornerTextureWidth);
+    }
     static constexpr double kDefaultEdgeWidth = 1.0;   ///< Logical pixels.
     static constexpr double kSelectionEdgeWidth = 2.0; ///< The 2D highlight outline, logical px.
     /// Owner 2026-12-10: 2D's edge highlight stroke (SWMM2DMeshQSGRenderer's kSelEdgeHW), in
@@ -74,6 +92,11 @@ public:
     static constexpr double kSelectedEdgeWidth = 3.2;
     static constexpr double kEdgeFadePixels = 6.0; ///< Edges fade out as cells shrink below this.
     static constexpr int kMaxFieldLevels = 256; ///< Phase D: mesh_field.frag's levels and colors.
+    /// Scalability S2: texels per row of the locator's tables (mesh_locate.frag divides by it).
+    static constexpr int kLocatorTableWidth = kCornerTextureWidth;
+    /// Scalability S2: field layers one locator draw shades (mesh_locate.frag's FieldA, FieldB);
+    /// more take further draws.
+    static constexpr int kLocatorFieldsPerDraw = 2;
     /// Of the depth, toward the eye: the cells (and the water on them) win over a terrain at the
     /// same heights (owner 2026-12-08: the mesh on the terrain). Half MeshOverlayPass's, whose
     /// markers and arrows draw over the cells.
@@ -117,6 +140,19 @@ public:
         int fieldLayers = 0; ///< Phase D: field layers drawn over the cells.
         bool uploadedFields = false; ///< Phase D: their textures and blocks were written.
         bool decal = false;          ///< Owner 2026-12-10 (M5): the cells drew as the ground decal.
+        /// Scalability S0 (2026-12-10): what the frame cost, for the scale measurement.
+        int draws = 0;                 ///< Draw calls recorded this frame.
+        qint64 trianglesSubmitted = 0; ///< Triangles those draws submit, every instance counted.
+        qint64 uploadedBytes = 0;      ///< Bytes written to the vertex buffer and the textures.
+        qint64 ownedBytes = 0;         ///< Bytes of the pass's vertex buffer and textures.
+        /// Scalability S1: the mesh needs a texture past the device's size limit: not drawn.
+        bool oversize = false;
+        /// Scalability S2: the decal was drawn by the per-pixel cell locator (setLocator), one
+        /// box per leaf, instead of the prism around each triangle.
+        bool locator = false;
+        int leaves = 0;               ///< S2: the locator's leaves drawn.
+        bool uploadedLocator = false; ///< S2: the locator's tables were written this frame.
+        bool uploadedBands = false;   ///< S2: the leaves' height bands were written this frame.
     };
 
     MeshPass();
@@ -126,6 +162,19 @@ public:
 
     /*! \brief What to draw; null draws nothing. */
     void setMesh(std::shared_ptr<const MeshSnapshot> mesh);
+    /*!
+     * \brief Scalability S2: on the ground the cells are found per pixel by this locator
+     *        (meshlocator.h, built from the same topology as the mesh), one instanced box per
+     *        leaf in place of the prism around each triangle; null, or another geometry's, leaves
+     *        the prism. SWMMVIS_MESH_GROUND=prism in the environment keeps the prism as well.
+     */
+    void setLocator(std::shared_ptr<const MeshLocatorSnapshot> locator);
+    /*!
+     * \brief Scalability S2: the ground's height band under each of the locator's leaves
+     *        (buildMeshLocatorBands); null, or another locator's, leaves the leaves' own bands
+     *        (the bed's). A new revision rewrites the leaves alone, never the tables.
+     */
+    void setLocatorBands(std::shared_ptr<const MeshLocatorBands> bands);
     /*! \brief The cells' colors; null, or another cell count's colors, draws no cell. */
     void setColors(std::shared_ptr<const MeshColorsSnapshot> colors);
     /*! \brief Which cells are highlighted; null, or another cell count's flags, selects nothing. */
@@ -140,6 +189,10 @@ public:
      * \param widthPixels Logical pixels; 0, or a transparent color, draws none.
      */
     void setEdgeStyle(double widthPixels, const QColor &color);
+    /*! \brief Owner 2026-12-10 (W): whether the edges fade out as the triangles shrink on the
+     *         screen (kEdgeFadePixels; the mesh's default). The subcatchments' decal turns it
+     *         off: a slab triangle of a polygon can be thin while its ring edge must not fade. */
+    void setEdgeFade(bool fade) { m_edgeFade = fade; }
     [[nodiscard]] double edgeWidth() const { return m_edgeWidth; }
     [[nodiscard]] QColor edgeColor() const { return m_edgeColor; }
 
@@ -148,7 +201,12 @@ public:
     /*! \brief Owner 2026-12-10 (M5): on the ground the cells ask for the decal. */
     [[nodiscard]] bool wantsDecal() const override;
     [[nodiscard]] bool drawsDecal() const override { return m_draw && m_decal; }
+    /*! \brief Owner 2026-12-10 (W): at the bed the cells are part of the ground the decals paint
+     *         onto (the subcatchments on the mesh bed). */
+    [[nodiscard]] bool drawsUnderDecal() const override { return m_draw && !m_decal; }
     void recordDecal(QRhiCommandBuffer *commands, const FrameContext &frame) override;
+    /*! \brief Owner 2026-12-10 (imagery on the Ground): the cells' depth alone, unbiased. */
+    void recordGround(QRhiCommandBuffer *commands, const FrameContext &frame) override;
     void release() override;
 
     /*! \brief What the last prepare() found. */
@@ -172,14 +230,39 @@ private:
         int colorRows = 0; ///< 0: the 1 x 1 placeholder.
     };
 
+    /*! \brief Scalability S0: the bytes of the vertex buffer and the textures the pass holds. */
+    [[nodiscard]] qint64 ownedBytes() const;
+    /*! \brief S2: the locator's tables on the GPU, uploaded once per locator revision. */
+    bool ensureLocator(QRhi *rhi, QRhiResourceUpdateBatch *updates);
+    /*! \brief S2: one set of bindings per locator draw (two field layers each). */
+    bool ensureLocatorBindings(QRhi *rhi);
+    bool ensureLocatorPipeline(QRhi *rhi, const FrameContext &frame);
+    void writeLocatorUniforms(QRhi *rhi, QRhiResourceUpdateBatch *updates,
+                              const FrameContext &frame);
+    /*! \brief S2: the locator draws this frame: one, plus one per two field layers past two. */
+    [[nodiscard]] int locatorDraws() const;
+    /*! \brief S2: the locator set is this mesh's (same cells and triangles, some leaves). */
+    [[nodiscard]] bool locatorFitsMesh() const;
     bool ensureGeometry(QRhi *rhi, QRhiResourceUpdateBatch *updates);
+    /*! \brief Scalability S1: every texture the mesh needs is within the device's size limit. */
+    [[nodiscard]] bool texturesFit(QRhi *rhi) const;
     bool ensureTextures(QRhi *rhi, QRhiResourceUpdateBatch *updates);
     bool ensureUniforms(QRhi *rhi);
     bool ensureFields(QRhi *rhi, QRhiResourceUpdateBatch *updates);
     bool ensurePipeline(QRhi *rhi, const FrameContext &frame);
     bool ensureFieldPipeline(QRhi *rhi, const FrameContext &frame);
     bool ensureDecalPipelines(QRhi *rhi, const FrameContext &frame);
+    /*! \brief Owner 2026-12-10 (imagery on the Ground): the depth-only pipeline recordGround uses. */
+    bool ensureGroundPipeline(QRhi *rhi, const FrameContext &frame);
     void writeUniforms(QRhi *rhi, QRhiResourceUpdateBatch *updates, const FrameContext &frame);
+    /*! \brief The first uniform slot of the ground draw's chunks (unbiased depth). */
+    [[nodiscard]] quint32 groundSlot() const
+    {
+        return quint32(m_ranges.size()) * (m_drawFields ? 2u : 1u);
+    }
+    /*! \brief Draws \p count chunks from \p firstSlot with the pipeline and viewport set. */
+    void drawRanges(QRhiCommandBuffer *commands, QRhiShaderResourceBindings *bindings,
+                    quint32 firstSlot, std::size_t count, quint32 instances);
     /*!
      * \brief The draws with \p cells and \p fields: the cells, under fields the fields and then
      *        the edges and the selection, \p instances per triangle, the first \p ranges chunks.
@@ -192,13 +275,18 @@ private:
     std::shared_ptr<const MeshColorsSnapshot> m_colors;
     std::shared_ptr<const MeshSelectionSnapshot> m_selection;
     std::shared_ptr<const MeshFieldsSnapshot> m_fields;
+    std::shared_ptr<const MeshLocatorSnapshot> m_locator; ///< S2: the per-pixel cell locator.
+    std::shared_ptr<const MeshLocatorBands> m_bands;      ///< S2: the leaves' ground bands.
+    bool m_prismOnly = false; ///< S2: SWMMVIS_MESH_GROUND=prism keeps the prism decal.
     double m_edgeWidth = kDefaultEdgeWidth;
     QColor m_edgeColor{0, 0, 0, 90};
+    bool m_edgeFade = true; ///< W: the edges fade under kEdgeFadePixels.
 
     quint64 m_geometryRevision = 0;  ///< Mesh revision whose vertices are on the GPU.
     quint64 m_colorsRevision = 0;    ///< Colors revision on the GPU (0: none).
     quint64 m_selectionRevision = 0; ///< Selection revision on the GPU (0: none).
     quint64 m_fieldsRevision = 0;    ///< Phase D: fields revision on the GPU (0: none).
+    quint64 m_oversizeRevision = 0;  ///< Scalability S1: the mesh revision warned about.
 
     QRhi *m_rhi = nullptr;
     QRhiRenderPassDescriptor *m_descriptor = nullptr;
@@ -216,6 +304,9 @@ private:
     std::unique_ptr<QRhiShaderResourceBindings> m_bindings;
     std::unique_ptr<QRhiGraphicsPipeline> m_pipeline;
     std::unique_ptr<QRhiGraphicsPipeline> m_fieldPipeline; ///< Phase D: mesh_field.frag.
+    /// Owner 2026-12-10 (imagery on the Ground): the cells' depth alone (mesh_cells.frag, no
+    /// color written), under the imagery decal.
+    std::unique_ptr<QRhiGraphicsPipeline> m_groundPipeline;
     std::vector<FieldGpu> m_fieldGpu;                      ///< Phase D: per field layer.
     /// Owner 2026-12-10 (M5): the decal: the corners of each display triangle (RGBA32F, three
     /// texels per triangle, anchor-relative; 1 x 1 off the ground), a 1 x 1 stand-in for the
@@ -231,12 +322,46 @@ private:
     int m_cornerRows = 0;                ///< M5: rows of m_cornerTexture (0: the placeholder).
     float m_longestEdge = 0.0f;          ///< M5: of the display triangles, anchor-relative.
     bool m_decal = false;                ///< M5: this frame the cells draw as the decal.
+    /// Scalability S2: the locator's tables (two vertices per RGBA32F texel; two RGBA32UI texels
+    /// per triangle; RG32UI bins; R32UI candidates; 16 RGBA32F texels per leaf), its uniform
+    /// slots (one Locate block per draw), its bindings per draw and its pipeline; placeholders
+    /// for the field slots a draw leaves empty.
+    bool m_locate = false;             ///< S2: this frame the decal is the locator's.
+    quint64 m_locatorRevision = 0;     ///< S2: the locator revision whose tables are uploaded.
+    qint64 m_locatorBytes = 0;         ///< S2: the tables' bytes.
+    quint64 m_bandsRevision = 0;       ///< S2: the bands revision the leaves hold (0: their own).
+    std::vector<float> m_leafTexels;   ///< S2: the leaves' texels as uploaded.
+    quint64 m_locatorBindingsMade = 0; ///< S2: m_bindingsMade the locator bindings follow.
+    quint64 m_fieldObjectsMade = 0;    ///< S2: counts the field textures' and blocks' remakes.
+    quint64 m_locatorFieldObjects = 0; ///< S2: m_fieldObjectsMade the locator bindings hold.
+    int m_locatorBoundLayers = -1;     ///< S2: the field layers the locator bindings hold.
+    QRhiTexture *m_locatorBoundDepth = nullptr; ///< S2: the depth they hold.
+    std::unique_ptr<QRhiTexture> m_locatorVertices;
+    std::unique_ptr<QRhiTexture> m_locatorTriangles;
+    std::unique_ptr<QRhiTexture> m_locatorBins;
+    std::unique_ptr<QRhiTexture> m_locatorCandidates;
+    std::unique_ptr<QRhiTexture> m_locatorLeaves;
+    std::unique_ptr<QRhiTexture> m_fieldValuePlaceholder; ///< S2: RGBA32F 1 x 1.
+    std::unique_ptr<QRhiTexture> m_fieldColorPlaceholder; ///< S2: RGBA8 1 x 1.
+    std::unique_ptr<QRhiBuffer> m_fieldBlockPlaceholder;  ///< S2: an empty Field block.
+    std::unique_ptr<QRhiBuffer> m_locatorUniforms;
+    quint32 m_locatorUniformStride = 0;
+    quint32 m_locatorUniformSlots = 0;
+    std::vector<std::unique_ptr<QRhiShaderResourceBindings>> m_locatorBindings;
+    std::unique_ptr<QRhiGraphicsPipeline> m_locatorPipeline;
+    QRhiRenderPassDescriptor *m_locatorDescriptor = nullptr;
+    std::vector<quint32> m_locatorDescriptorFormat;
+    int m_locatorSampleCount = 0;
     int m_textureRows = 0;
     int m_textureCells = 0;
     int m_edgeTextureRows = 0;  ///< C6b: rows of the edge textures.
     int m_edgeTextureEdges = 0; ///< C6b: the edges they were sized for.
     bool m_perEdge = false;     ///< C6b: the uploaded colors carry per-edge strokes.
     bool m_edgesSelected = false; ///< Owner 2026-12-10: the uploaded selection flags edges.
+    /// Scalability S1: what the flag textures hold (empty: nothing written yet), so a selection
+    /// change writes only the rows it changed.
+    std::vector<quint8> m_uploadedFlags;
+    std::vector<quint8> m_uploadedEdgeFlags;
     quint32 m_uniformStride = 0;
     quint32 m_uniformSlots = 0;
     bool m_bindingsChanged = false;

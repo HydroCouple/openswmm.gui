@@ -45,6 +45,7 @@
 #include <QObject>
 #include <QSet>
 #include <QString>
+#include <QStringList>
 
 #include <atomic>
 #include <deque>
@@ -68,6 +69,8 @@ class BasemapTileSource : public QObject, public TileImageProvider
 
 public:
     static constexpr int kBundledMaxZoom = 3;          ///< Deepest bundled level.
+    /*! \brief The User-Agent of every request the globe's imagery makes (I1: the drapes' too). */
+    static constexpr char kUserAgent[] = "OpenSWMMVis/1.0 (github.com/calebbuahin/openswmm.gui)";
     static constexpr qint64 kCacheBytes = 192ll << 20; ///< Composed images held in memory.
     static constexpr int kMaxInFlight = 16;            ///< Tiles requested at once.
     static constexpr int kRetryAfterMs = 5000;         ///< First retry after a failure.
@@ -83,6 +86,9 @@ public:
         BasemapHttpHeaders headers;                   ///< Extra request headers.
         double opacity = 1.0;                         ///< 0-1.
         int maxZoom = 19;                             ///< Deepest level the service (or data) has.
+        /*! \brief I1: a WMTS layer's tile matrix identifier per zoom; {m} in the template is the
+         *  entry of the tile's zoom (an empty list leaves {m} alone). */
+        QStringList zoomIds;
         /*!
          * \brief P3.5: a layer the view draws itself (a raster warp, polygon fills). Set, the URL
          *        fields are unused: compose() calls it on a worker with the tile's bounds in
@@ -102,13 +108,23 @@ public:
          *        its finer bumps.
          */
         bool mask = false;
+        /*!
+         * \brief I3b (owner 2026-12-11): the surfaces the layer is composed for. A tile has two
+         *        images: the tiles' (the terrain or the flat plane, Pass 3) and the mesh bed's
+         *        (the ground decal's, TileImage::bedLevels). The view resolves a layer's "Drape
+         *        on" (SceneSurface) against the Ground into these; on both (the default) the
+         *        images are one.
+         */
+        bool onTiles = true;
+        bool onBed = true;
 
         bool operator==(const Layer &o) const
         {
             return urlTemplate == o.urlTemplate && axisOrder == o.axisOrder &&
                    headers == o.headers && opacity == o.opacity && maxZoom == o.maxZoom &&
-                   bool(render) == bool(o.render) && renderRevision == o.renderRevision &&
-                   mask == o.mask;
+                   zoomIds == o.zoomIds && bool(render) == bool(o.render) &&
+                   renderRevision == o.renderRevision && mask == o.mask && onTiles == o.onTiles &&
+                   onBed == o.onBed;
         }
     };
 

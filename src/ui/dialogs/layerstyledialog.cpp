@@ -42,6 +42,7 @@
 #include "layers/wmslayer.h"
 #include "layers/wmtslayer.h"
 #include "layers/xyztilelayer.h"
+#include "ui/panels/imagerysymbologypanel.h"
 #include "render/basemaprenderparams.h"
 #include "map/spatialreferencesystem.h"
 
@@ -527,8 +528,8 @@ LayerCapabilities layerCapabilities(OpenSWMMVisLayer *layer)
         break;
     }
 
-    // Symbology — every layer kind except basemap-only types (WMTS/WMS/XYZ
-    // imagery have no client-side symbology; styling lives on the server).
+    // Symbology — every layer kind. The imagery kinds (WMTS/WMS/XYZ) are styled on the server,
+    // so their Symbology is where they are draped in 3D (I2, ImagerySymbologyPanel).
     switch (t) {
     case L::SWMMModelLayer:
     case L::SWMMResultsLayer:
@@ -539,6 +540,9 @@ LayerCapabilities layerCapabilities(OpenSWMMVisLayer *layer)
     case L::SWMM2DMeshLayer:
     case L::SWMM2DResultsLayer:
     case L::SWMMParticleTraceLayer:
+    case L::SWMMImageryLayer:
+    case L::SWMMWMTSLayer:
+    case L::SWMMWMSLayer:
         caps |= LayerCapability::Symbology;
         break;
     default:
@@ -759,6 +763,13 @@ void LayerStyleDialog::buildSourceTab()
                    style()->standardIcon(QStyle::SP_DriveHDIcon), tr("S&ource"));
 }
 
+void LayerStyleDialog::setTerrainDisplay(scene::TerrainDisplayModel *model)
+{
+    m_terrainDisplay = model;
+    if (m_imageryPanel)
+        m_imageryPanel->setTerrainDisplay(model);
+}
+
 void LayerStyleDialog::buildSymbologyTab()
 {
     // Slice X.2 + X.5 — the Symbology tab content depends on the layer:
@@ -783,6 +794,18 @@ void LayerStyleDialog::buildSymbologyTab()
     auto *page = new QWidget(m_tabs);
     auto *root = new QVBoxLayout(page);
     root->setContentsMargins(8, 8, 8, 8);
+
+    // I2 (owner 2026-12-11): an imagery layer's symbology is the surface it is draped on in 3D.
+    if (qobject_cast<XYZTileLayer *>(m_layer.data()) || qobject_cast<WMTSLayer *>(m_layer.data()) ||
+        qobject_cast<WMSLayer *>(m_layer.data())) {
+        auto *panel = new ImagerySymbologyPanel(m_layer.data(), page);
+        panel->setTerrainDisplay(m_terrainDisplay);
+        m_imageryPanel = panel;
+        root->addWidget(panel, 1);
+        m_tabs->addTab(page, style()->standardIcon(QStyle::SP_FileDialogContentsView),
+                       tr("S&ymbology"));
+        return;
+    }
 
     // The QGIS-style "rules list" editor (RuleSymbologyTab) was retired — for
     // a SWMM layer the rules are a fixed per-kind taxonomy, so the kind /

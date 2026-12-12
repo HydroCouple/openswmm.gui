@@ -1,0 +1,68 @@
+#version 440
+
+// Scalability S2: the 2D mesh on the ground by a per-pixel cell locator (meshlocator.h).
+// One box per leaf of the locator, instanced (gl_InstanceIndex names the leaf, gl_VertexIndex
+// one of 36 corners: six faces of two triangles), from the leaf texture (binding 6, RGBA32F,
+// 16 texels per leaf): its anchor relative to the locator's anchor, its frame's columns (world
+// per scene x, per scene y, per meter of height), its box (center, half extents) and its height
+// band. The fragment shader (mesh_locate.frag) keeps the faces turned away from the eye and
+// paints the ground under each of their pixels.
+
+layout(location = 0) out vec3 eyePosition;
+layout(location = 1) flat out vec3 faceNormal; // outward, eye space
+layout(location = 2) flat out int leafIndex;
+
+layout(std140, binding = 0) uniform Locate {
+    mat4 viewFromAnchor; // eye space from the locator's anchor frame
+    mat4 projection;     // clip from eye space, with the backend's corrections
+    mat4 anchorFromEye;  // the inverse of viewFromAnchor
+    mat4 eyeFromClip;    // the inverse of projection
+    vec4 viewport;       // device width, device height, device pixel ratio, orthographic (1)
+    vec4 up;             // the zenith in eye space
+    vec4 light;          // the sun in eye space (xyz), shading strength (0: unlit)
+    vec4 edge;           // edge half width, selection outline half width, fade size (device px), -
+    vec4 edgeColor;      // straight RGBA
+    vec4 selectionFill;  // straight RGBA, over a selected cell
+    vec4 selectionEdge;  // straight RGBA, along a selected cell's edges
+    vec4 exposure;       // the sun's brightness on the lit face (1 unlit), -, -, -
+    vec4 decal;          // -, -, 1 when clip depth runs 0 to 1, 1 when the rows run against clip y
+    vec4 drape;          // the ground's push-back: meters, a share of the distance, ortho per meter
+    vec4 grid;           // bins along a leaf's edge, texels per leaf, -, -
+    vec4 stage;          // draw the cells, field layers in this draw, draw the edges and selection, -
+} locate;
+
+layout(binding = 6) uniform sampler2D leaves;
+
+out gl_PerVertex { vec4 gl_Position; };
+
+vec4 leafTexel(int leaf, int k)
+{
+    int i = leaf * int(locate.grid.y) + k;
+    return texelFetch(leaves, ivec2(i % 4096, i / 4096), 0);
+}
+
+// Corner bits: 1 +x, 2 +y, 4 +h. Faces: bottom, top, west, east, south, north.
+const int kCorners[36] = int[36](0, 1, 3, 0, 3, 2, 4, 5, 7, 4, 7, 6, 0, 2, 6, 0, 6, 4, 1, 3, 7, 1,
+                                 7, 5, 0, 1, 5, 0, 5, 4, 2, 3, 7, 2, 7, 6);
+
+void main()
+{
+    int leaf = gl_InstanceIndex;
+    vec3 anchor = leafTexel(leaf, 0).xyz;
+    vec3 mx = leafTexel(leaf, 1).xyz;
+    vec3 my = leafTexel(leaf, 2).xyz;
+    vec3 mh = leafTexel(leaf, 3).xyz;
+    vec4 box = leafTexel(leaf, 7);     // center x, center y, half x, half y
+    vec4 heights = leafTexel(leaf, 8); // min, max about the mid height
+    int c = kCorners[gl_VertexIndex];
+    vec3 local = vec3((c & 1) != 0 ? box.z : -box.z, (c & 2) != 0 ? box.w : -box.w,
+                      (c & 4) != 0 ? heights.y : heights.x);
+    vec3 p = anchor + mx * local.x + my * local.y + mh * local.z;
+    int face = gl_VertexIndex / 6;
+    vec3 n = face == 0 ? -mh : (face == 1 ? mh : (face == 2 ? -mx : (face == 3 ? mx : (face == 4 ? -my : my))));
+    faceNormal = mat3(locate.viewFromAnchor) * normalize(n);
+    vec4 eye = locate.viewFromAnchor * vec4(p, 1.0);
+    eyePosition = eye.xyz;
+    gl_Position = locate.projection * eye;
+    leafIndex = leaf;
+}

@@ -7,9 +7,10 @@
  *            the scene does not render, so the cases read what the view hands the scene item:
  *            - the mesh appears: the view builds the mesh snapshot (800 cells, a skirt), its
  *              colors at the layer's current time; owner 2026-12-08: alone the results color
- *              their wet cells only and the terrain stays whole; a mesh layer's fill under them
- *              covers every cell and puts the terrain mask among the imagery layers (P5.3,
- *              sub-plan R1 and R2); its cell row hidden, the mask goes;
+ *              their wet cells only; a mesh layer's fill under them colors every cell (P5.5,
+ *              R2); its cell row hidden, the dry cells show nothing again. Owner 2026-12-10: no
+ *              terrain mask under the mesh in any placement (at its bed the terrain stays as it
+ *              is, so the bed's differences from it show);
  *            - a step recolors: a change of the current time replaces the colors and keeps the
  *              mesh snapshot (R3);
  *            - hiding the layer removes the mesh and its colors; showing it brings them back;
@@ -21,7 +22,7 @@
  *            - P5.5 (R2): a 2D mesh layer of the same cells alone is drawn from its own geometry,
  *              cell row and edge row; results over it take the mesh with its fill under their
  *              dry cells; hiding the results brings the mesh layer back; hiding it removes the
- *              mesh and the mask.
+ *              mesh.
  *            - Owner 2026-12-08 ("I want an exhaustive check to make sure each rendered layer can be
  *              toggled on or off"): every checkable row of the layer tree (categories, layers,
  *              kinds, sublayer rows, display rows), toggled and back, changes what the 2D map's
@@ -43,9 +44,11 @@
  * @license   GPL-3.0-or-later
  */
 
+#include "layers/scenesurface.h"
 #include "layers/swmm2dmeshlayer.h"
 #include "layers/swmm2dresultslayer.h"
 #include "layers/swmmmodellayer.h"
+#include "layers/xyztilelayer.h"
 #include "map/imapsurface.h"
 #include "map/mapcanvas.h"
 #include "map/flowparticlenode.h"
@@ -60,6 +63,7 @@
 #include "map/tools/maptoolpick2dcells.h"
 #include "mesh/meshcellgeom.h"
 #include "mesh/meshobjectref.h"
+#include "particletrace_fixture.h"
 #include "project/openswmmvisworkspace.h"
 #include "render/isublayer.h"
 #include "render/sublayers/isolinesublayer.h"
@@ -77,6 +81,7 @@
 #include "scene/basemaptilesource.h"
 #include "scene/geoframe.h"
 #include "scene/globesceneitem.h"
+#include "scene/heightfield.h"
 #include "scene/globeview.h"
 #include "scene/meshlabels.h"
 #include "scene/meshsnapshot.h"
@@ -84,16 +89,19 @@
 #include "scene/scenecameramodel.h"
 #include "scene/sceneoverlaywidget.h"
 #include "scene/terraindisplaymodel.h"
+#include "scene/meshlocator.h"
 #include "scene/terraintilesource.h"
 #include "scene/tilepyramid.h"
 #include "selection/selectionmanager.h"
 #include "ui/panels/layertreepanel.h"
 #include "swmmvisprojectwindow.h"
 
+#include <QCoreApplication>
 #include <QDir>
 #include <cpl_conv.h>
 #include <gdal_priv.h>
 #include <ogr_spatialref.h>
+#include <QDeadlineTimer>
 #include <QElapsedTimer>
 #include <QFile>
 #include <QFileInfo>
@@ -133,24 +141,14 @@ QString fixture(const QString &name)
         .filePath(QStringLiteral("globe3d_mesh/") + name);
 }
 
-/*! \brief Whether the imagery holds the mesh's terrain mask that cuts the terrain out (a full
- *         mask; owner 2026-12-09: a half one only pushes it back, hasHalfMask). */
+/*! \brief Owner 2026-12-10: the imagery never holds a terrain mask for the mesh: at its bed the
+ *         terrain stays as it is (the bed's differences from it show); on the ground the decal
+ *         paints the cells onto it. */
 bool hasMask(const GlobeView &globe)
 {
     const QList<BasemapTileSource::Layer> layers = globe.imagery()->layers();
-    return std::any_of(layers.cbegin(), layers.cend(), [](const BasemapTileSource::Layer &layer) {
-        return layer.mask && layer.opacity > 0.75;
-    });
-}
-
-/*! \brief Owner 2026-12-09: whether the imagery holds a half mask: the terrain under the mesh
- *         stays, pushed back from the eye. */
-bool hasHalfMask(const GlobeView &globe)
-{
-    const QList<BasemapTileSource::Layer> layers = globe.imagery()->layers();
-    return std::any_of(layers.cbegin(), layers.cend(), [](const BasemapTileSource::Layer &layer) {
-        return layer.mask && layer.opacity > 0.25 && layer.opacity <= 0.75;
-    });
+    return std::any_of(layers.cbegin(), layers.cend(),
+                       [](const BasemapTileSource::Layer &layer) { return layer.mask; });
 }
 
 /*! \brief A shown project window on mesh2d.inp with the 3D Scene and its 2D results layer. */
@@ -182,10 +180,13 @@ struct Harness {
     }
 
     /*! \brief Adds the results file as the app does (SI project: no coordinate scaling). */
-    bool addResults()
+    bool addResults() { return addResultsFile(fixture(QStringLiteral("mesh2d.2d.h5")), kCells); }
+
+    /*! \brief Adds the 2D results file \p path of \p cells cells as the app does. */
+    bool addResultsFile(const QString &path, int cells)
     {
         auto source = std::make_unique<HDF5Mesh2DSource>();
-        if (!source->open(fixture(QStringLiteral("mesh2d.2d.h5"))))
+        if (!source->open(path))
             return false;
         results = new SWMM2DResultsLayer(QStringLiteral("2D Results"), nullptr);
         results->setFallbackCoordinateScale(1.0);
@@ -194,7 +195,7 @@ struct Harness {
             results->setSRS(new SpatialReferenceSystem(*window->modelLayer()->srs(), results),
                             true);
         canvas->addLayer(results, false);
-        return QTest::qWaitFor([&] { return results->cellCount() == kCells; }, 10000);
+        return QTest::qWaitFor([&] { return results->cellCount() == cells; }, 10000);
     }
 
     /*! \brief Adds the results file's cells as a 2D mesh layer, as the app adds an .inp's mesh
@@ -1158,6 +1159,7 @@ private slots:
     void aTiltedPickMeetsTheBed();
     void aMeshLayerAloneIsPicked();
     void meshToolsPickTheBedUnderATerrain();
+    void imageryFollowsTheGroundToTheMeshBed();
     void identifyNamesTheCell();
     void aMeshLayerAloneIsDrawn();
     // P5.7d
@@ -1184,6 +1186,21 @@ private slots:
     void terrainRefinementMovesTheMesh();
     // Owner 2026-12-10: a selection change keeps the colors and the fields (no upload)
     void selectionChangesKeepTheColorsAndFields();
+    // Scalability S1 (2026-12-10): what is no part of the geometry builds none
+    void anOpacityChangeKeepsTheGeometry();
+    void hidingAndShowingKeepsTheGeometry();
+    void aBurstOfTilesRebuildsOnlyTheBands();
+    void onGroundMeshHasALocator();
+    void aBurstOfTilesRebuildsTheBandsAlone();
+    // Scalability S2 (B3, 2026-12-11): the locator is built off the GUI thread
+    void theLocatorBuildsOffTheGuiThread();
+    void theBandsBuildOffTheGuiThread();
+    void zoomingOutOverATallMeshStaysResponsive();
+    void raysToTheResultsBedStayAGridLookup();
+    void raysToTheMeshLayersBedStayAGridLookup();
+    // Owner 2026-12-11 (I3): the mesh layer's flat fill yields to imagery on the mesh bed
+    void theFlatFillYieldsToImageryOnTheBed();
+    void imageryLayersLandOnTheirSurfaces();
     void selectedVerticesAndEdgesReachThe3DView();
     // Phase D (owner 2026-12-09, "Paint into drape"; 2026-12-10: drawn over the cells)
     void aSmoothFillDrawsOverTheCellsOnTheGround();
@@ -1225,32 +1242,29 @@ void TestGlobeMeshView::theMeshAppearsInTheScene()
     QVERIFY2(wet > 0, "no cell is drawn at the current time");
 
     // Owner 2026-12-08 (the mesh representation would not turn off): alone, the results color
-    // their wet cells only, as in 2D (the results layer's own mesh row is in no tree), so the
-    // terrain is not cut out under cells that show nothing.
+    // their wet cells only, as in 2D (the results layer's own mesh row is in no tree).
     QVERIFY(h.showTime(kWetTime));
-    const auto alone = h.globe->meshColors();
     const std::vector<bool> shownAlone = h.drawnCells();
     const int dry = int(std::count(shownAlone.begin(), shownAlone.end(), false));
     QVERIFY2(dry > 0, "every cell is drawn at a time when 30 % of them are dry");
-    QVERIFY(!alone->coversTerrain);
     QTest::qWait(100); // the imagery sync runs on a zero timer
-    QVERIFY2(!hasMask(*h.globe), "the terrain is cut out under cells that show nothing");
-    // Owner 2026-12-09 (the cells cut by the terrain): a half mask keeps it, pushed back from the
-    // eye under the footprint.
-    QVERIFY2(hasHalfMask(*h.globe), "no half mask under cells that do not cover the terrain");
-    // The mesh layer's fill under them covers every cell: the terrain is cut out (R1).
+    QVERIFY2(!hasMask(*h.globe), "a terrain mask under the mesh");
+    // The mesh layer's fill under them colors every cell (R2); no mask either way.
     QVERIFY(h.addMeshLayer());
-    QVERIFY2(QTest::qWaitFor([&] { return hasMask(*h.globe); }, 5000),
-             "the imagery holds no terrain mask under the mesh layer's fill");
-    QVERIFY(h.globe->meshColors()->coversTerrain);
-    // Its cell row hidden, the terrain comes back; shown, it is cut out again.
+    const auto everyCell = [&] {
+        const std::vector<bool> shown = h.drawnCells();
+        return !shown.empty() && std::all_of(shown.begin(), shown.end(), [](bool s) { return s; });
+    };
+    QVERIFY2(QTest::qWaitFor(everyCell, 5000), "the mesh layer's fill colors not every cell");
+    QVERIFY2(!hasMask(*h.globe), "a terrain mask under the mesh layer's fill");
+    // Its cell row hidden, the dry cells show nothing again; shown, every cell again.
     h.meshLayer->meshFillSublayer()->setVisible(false);
-    QVERIFY2(QTest::qWaitFor([&] { return !hasMask(*h.globe); }, 5000),
-             "the mask stayed with the mesh layer's cells hidden");
-    QVERIFY2(hasHalfMask(*h.globe), "no half mask with the mesh layer's cells hidden");
+    QVERIFY2(QTest::qWaitFor([&] { return !everyCell(); }, 5000),
+             "the dry cells stayed colored with the mesh layer's cells hidden");
+    QVERIFY2(!hasMask(*h.globe), "a terrain mask with the mesh layer's cells hidden");
     h.meshLayer->meshFillSublayer()->setVisible(true);
-    QVERIFY2(QTest::qWaitFor([&] { return hasMask(*h.globe); }, 5000),
-             "the mask did not come back with the mesh layer's cells");
+    QVERIFY2(QTest::qWaitFor(everyCell, 5000),
+             "the dry cells did not come back with the mesh layer's cells");
 }
 
 void TestGlobeMeshView::aStepRecolors()
@@ -1288,8 +1302,6 @@ void TestGlobeMeshView::hidingTheLayerRemovesIt()
     QVERIFY(!h.globe->meshColors());
     h.results->setVisible(true);
     QVERIFY2(h.waitForMesh(), "the mesh did not come back");
-    // The mask going with the mesh: aMeshLayerAloneIsDrawn (owner 2026-12-08: only a mesh
-    // layer's fill cuts the terrain out).
 }
 
 void TestGlobeMeshView::theSelectToolLeavesTheMesh()
@@ -1368,6 +1380,49 @@ void TestGlobeMeshView::theSelectToolLeavesTheMesh()
     h.clickAt(h.canvas->rect().center());
     QTRY_COMPARE(model->selectedElementNames(), QStringList{QStringLiteral("C1")});
 }
+
+namespace
+{
+
+/*!
+ * \brief S2 (Slice C): event-loop passes one at a time (what a pass posts waits for the next)
+ *        until \p done holds or \p ms pass; true when it held. What the last pass left is then
+ *        seen before anything it started (a worker's result) can land.
+ */
+template <typename Done> bool passesUntil(const Done &done, int ms)
+{
+    QDeadlineTimer deadline(ms);
+    while (!deadline.hasExpired()) {
+        QCoreApplication::processEvents();
+        if (done())
+            return true;
+        QTest::qSleep(1);
+    }
+    return done();
+}
+
+/*!
+ * \brief S2 (B3): the view's mesh is on the ground without triangles (the locator draws it) and
+ *        its locator's band under every leaf holds \p ground: the mesh stands on that terrain.
+ */
+bool bandsHold(const GlobeView &globe, double ground)
+{
+    const auto mesh = globe.mesh();
+    const auto locator = globe.meshLocator();
+    const auto bands = globe.meshLocatorBands();
+    if (!mesh || !mesh->onGround || !mesh->chunks.empty() || !locator || !bands ||
+        bands->minMax.size() != locator->leaves.size() * 2 || locator->leaves.empty())
+        return false;
+    for (std::size_t l = 0; l < locator->leaves.size(); ++l) {
+        const double lo = locator->leaves[l].midHeight + bands->minMax[2 * l];
+        const double hi = locator->leaves[l].midHeight + bands->minMax[2 * l + 1];
+        if (!(lo <= ground && ground <= hi))
+            return false;
+    }
+    return true;
+}
+
+} // namespace
 
 void TestGlobeMeshView::aBuriedPipeUnderTheMeshIsPicked()
 {
@@ -1459,23 +1514,11 @@ void TestGlobeMeshView::aBuriedPipeUnderTheMeshIsPicked()
                  },
                  20000),
              "the terrain never reached the 3D view");
-    // The mesh on the terrain, the network at its inverts.
-    QVERIFY2(QTest::qWaitFor(
-                 [&] {
-                     const auto mesh = h.globe->mesh();
-                     if (!mesh || mesh->chunks.empty() || mesh->chunks.front().vertices.empty())
-                         return false;
-                     const MeshChunk &chunk = mesh->chunks.front();
-                     const MeshVertex &vertex = chunk.vertices.front();
-                     return std::abs(
-                                GeoFrame::geodeticFromEcef(chunk.anchor + Vec3d(vertex.position[0],
-                                                                                vertex.position[1],
-                                                                                vertex.position[2]))
-                                    .height -
-                                kGround) < 0.05;
-                 },
-                 5000),
-             "the mesh never stood on the terrain");
+    // The mesh on the terrain (S2 B3: without triangles, its locator's bands holding the
+    // terrain), the network at its inverts.
+    QVERIFY2(QTest::qWaitFor([&] { return bandsHold(*h.globe, kGround); }, 5000),
+             "the mesh never stood on the terrain by its locator's bands (or it still carries "
+             "triangles)");
     // The fixture's two nodes share a row, so the model's extent is a line (MapExtent rejects it)
     // and no stored tile re-places the network: it is placed at its inverts once the tiles are in.
     // Its nodes' rings then lie on the terrain.
@@ -1602,11 +1645,12 @@ void TestGlobeMeshView::meshToolsPickTheBedUnderATerrain()
         writeFlatDem(*h.globe, center, QStringLiteral("mesh-tools-flat-20m.tif"), kGround);
     QVERIFY(!dem.isEmpty());
     TerrainDisplayModel *display = h.window->terrainDisplay();
-    display->setMeshPlacement(MeshPlacement::AtBed);
     TerrainSource source;
     source.path = dem;
     source.name = QStringLiteral("flat");
     display->setSource(source);
+    // After the terrain: the document's first one takes the mesh on it (a terrain's default).
+    display->setMeshPlacement(MeshPlacement::AtBed);
     TerrainTileSource *terrain = h.globe->terrain();
     QVERIFY(terrain);
     QVERIFY2(QTest::qWaitFor([&] { return terrain->probe().ok; }, 10000), "no probe");
@@ -1750,6 +1794,28 @@ void TestGlobeMeshView::meshToolsPickTheBedUnderATerrain()
                             .arg(a)
                             .arg(b)
                             .arg(cell)));
+}
+
+void TestGlobeMeshView::imageryFollowsTheGroundToTheMeshBed()
+{
+    // Owner 2026-12-10 ("imagery should drape over terrain or 2D mesh, whichever is selected as
+    // ground"): with the 2D mesh bed the Ground, the scene item tells the renderer to paint the
+    // imagery onto the mesh at its bed (GlobeRenderer::FrameInput::meshBedGround), up to the bed's
+    // highest displayed point; with the flat plane the tiles keep it.
+    Harness h;
+    QVERIFY(h.open());
+    QVERIFY(h.addResults());
+    TerrainDisplayModel *display = h.window->terrainDisplay();
+    QTRY_VERIFY(display->heightSource() == HeightSource::MeshBed);
+    GlobeSceneItem *item = h.globe->sceneItem();
+    QTRY_VERIFY2(item->meshBedGround(), "the mesh bed is the Ground, the imagery stays under it");
+    const HeightField &field = h.globe->heightField();
+    QCOMPARE(item->meshBedTop(), field.maxHeight());
+    QVERIFY(item->meshBedTop() > display->baseHeight());
+    display->setHeightSource(HeightSource::ReferencePlane);
+    QTRY_VERIFY2(!item->meshBedGround(), "the plane is the Ground, the imagery still drapes");
+    display->setHeightSource(HeightSource::MeshBed);
+    QTRY_VERIFY(item->meshBedGround());
 }
 
 void TestGlobeMeshView::aTiltedPickMeetsTheBed()
@@ -1941,6 +2007,476 @@ void TestGlobeMeshView::identifyNamesTheCell()
     h.canvas->setActiveTool(nullptr);
 }
 
+void TestGlobeMeshView::zoomingOutOverATallMeshStaysResponsive()
+{
+    // Owner 2026-12-11 ("sometimes when I zoom in it locks up when I try to zoom out"): the
+    // Ground the 2D mesh bed of a mesh layer alone (a GeoPackage mesh, no 2D results), 11.5x, the
+    // eye 461 m up and tilted 68 degrees. The view's extent (asked every 50 ms of a gesture) and
+    // the zoom-out animation must not stall the GUI thread: each ray the camera casts marches the
+    // bed in cell steps, and the bed's lookup must stay a grid lookup, never a scan of the cells.
+    Harness h;
+    QVERIFY(h.open());
+    const MapExtent model = h.window->modelLayer()->extent();
+    const double cx = 0.5 * (model.xMin() + model.xMax());
+    const double cy = 0.5 * (model.yMin() + model.yMax());
+    constexpr int kSide = 250; // 62,500 quads of 10 m around the model
+    constexpr double kCell = 10.0;
+    mesh::MeshResult result;
+    for (int j = 0; j <= kSide; ++j)
+        for (int i = 0; i <= kSide; ++i) {
+            mesh::MeshVertex vertex;
+            vertex.xy = QPointF(cx + (i - kSide / 2.0) * kCell, cy + (j - kSide / 2.0) * kCell);
+            vertex.z = 40.0 + 10.0 * std::sin(i / 30.0) * std::cos(j / 30.0);
+            result.vertices.append(vertex);
+        }
+    for (int j = 0; j < kSide; ++j)
+        for (int i = 0; i < kSide; ++i) {
+            mesh::MeshTriangle quad;
+            quad.v0 = j * (kSide + 1) + i;
+            quad.v1 = quad.v0 + 1;
+            quad.v2 = quad.v1 + kSide + 1;
+            quad.v3 = quad.v0 + kSide + 1;
+            result.triangles.append(quad);
+        }
+    h.meshLayer = new SWMM2DMeshLayer(std::move(result), QString(), nullptr);
+    h.meshLayer->setSRS(new SpatialReferenceSystem(*h.window->modelLayer()->srs(), h.meshLayer),
+                        true);
+    h.canvas->addLayer(h.meshLayer, false);
+    QCOMPARE(h.meshLayer->triangleCount(), kSide * kSide);
+    TerrainDisplayModel *display = h.window->terrainDisplay();
+    QTRY_VERIFY(display->meshAvailable());
+    display->setHeightSource(HeightSource::MeshBed);
+    display->setMeshPlacement(MeshPlacement::AtBed);
+    display->setExaggeration(11.5);
+    QVERIFY2(h.waitForMesh(), "the view built no mesh for the mesh layer");
+    QCOMPARE(h.globe->heightField().kind(), HeightField::SurfaceKind::Mesh);
+
+    // The owner's camera over the mesh.
+    Vec3d target;
+    QVERIFY(h.globe->frame()->canvasToWorld(cx, cy, h.shown(40.0), target));
+    h.globe->camera()->setMode(SceneCameraModel::Mode::Perspective);
+    h.globe->camera()->lookAt(target, 461.0, 299.0, 68.0);
+    QTest::qWait(200);
+
+    // The extent after a camera change, in one frame's budget.
+    h.globe->camera()->lookAt(target, 461.0, 300.0, 68.0); // drops the cached extent
+    QElapsedTimer clock;
+    clock.start();
+    const MapExtent seen = h.globe->extent();
+    const qint64 extentMs = clock.elapsed();
+    qInfo() << "extent() ms" << extentMs << "extent" << seen.xMin() << seen.yMin() << seen.xMax()
+            << seen.yMax();
+
+    // Owner 2026-12-11 (the samples of the lock-up): every hover, mesh label and streak point
+    // marches a ray to the bed, a cell pick per step. 300 rays across the view, well under a
+    // frame each (the owner's Bellinge mesh had a pick scanning a thousand triangles a step).
+    const QRectF viewport(h.globe->rect());
+    int hits = 0;
+    clock.restart();
+    for (int i = 0; i < 300; ++i) {
+        const QPointF pixel(viewport.left() + viewport.width() * ((i % 20) + 0.5) / 20.0,
+                            viewport.top() + viewport.height() * ((i / 20) + 0.5) / 15.0);
+        hits += h.globe->camera()->worldAt(pixel).has_value() ? 1 : 0;
+    }
+    const qint64 marchMs = clock.elapsed();
+    qInfo() << "300 rays to the bed ms" << marchMs << "hits" << hits;
+
+    // The zoom-out animation: the longest gap the event loop saw.
+    qint64 worstGapMs = 0;
+    QElapsedTimer tick;
+    tick.start();
+    QTimer pulse;
+    pulse.setInterval(5);
+    QObject::connect(&pulse, &QTimer::timeout, &pulse,
+                     [&] { worstGapMs = std::max<qint64>(worstGapMs, tick.restart()); });
+    pulse.start();
+    h.globe->zoomOut(2.0);
+    QTest::qWait(1500);
+    pulse.stop();
+    qInfo() << "worst event-loop gap during the zoom-out ms" << worstGapMs;
+    QVERIFY2(extentMs < 100, qPrintable(QStringLiteral("extent() took %1 ms").arg(extentMs)));
+    QVERIFY2(hits > 100, qPrintable(QStringLiteral("%1 of 300 rays met the bed").arg(hits)));
+    QVERIFY2(marchMs < 150,
+             qPrintable(QStringLiteral("300 rays to the bed took %1 ms").arg(marchMs)));
+    QVERIFY2(worstGapMs < 150,
+             qPrintable(QStringLiteral("the zoom-out stalled the GUI for %1 ms").arg(worstGapMs)));
+}
+
+namespace
+{
+// Owner 2026-12-11 (the samples of the lock-up): the mesh bed under a ray is read a cell pick per
+// march step, for every mesh label, streak point, hover and extent() of a gesture; the pick must
+// stay a grid lookup built for points. A 200 x 200 mesh of 25 m cells (40,000 cells, 80,000
+// triangles) centered on the model shows the cost: a pick that scans the cells, or one that walks
+// the culling grid's thousand candidates a cell, takes many times the budgets below.
+constexpr int kBedSide = 200;
+constexpr double kBedCell = 25.0;
+constexpr double kBedZ = 12.0;
+constexpr int kBedCells = kBedSide * kBedSide;
+constexpr int kLatticeSide = 447;     ///< 447 x 447 = 199,809 picks across the bed
+constexpr qint64 kRayBudgetMs = 1500; ///< 1,000 rays from the owner's camera
+constexpr qint64 kPickBudgetMs = 400; ///< the lattice of direct picks
+constexpr int kPickCandidates = 64;   ///< the most triangles a pick grid cell holds
+
+/*! \brief The synthetic bed's south-west corner: the mesh centered on the model. */
+QPointF bedOrigin(const Harness &h)
+{
+    const MapExtent model = h.window->modelLayer()->extent();
+    return QPointF(0.5 * (model.xMin() + model.xMax()) - 0.5 * kBedSide * kBedCell,
+                   0.5 * (model.yMin() + model.yMax()) - 0.5 * kBedSide * kBedCell);
+}
+
+/*! \brief The synthetic bed as a 2D results file (one frame, every cell wet) under the test
+ *         output, where a reviewer finds it. */
+QString writeBedResults(const Harness &h)
+{
+    const QString dir = QStringLiteral(SWMMVIS_GLOBE_TEST_OUTPUT) + QStringLiteral("/ray_picks");
+    QDir().mkpath(dir);
+    return particletrace_fixture::writeResults(dir, QStringLiteral("bed200.2d.h5"), kBedSide,
+                                               kBedSide, QPointF(), 1, 60.0, false, bedOrigin(h),
+                                               kBedZ, kBedCell)
+        .path;
+}
+
+/*! \brief The synthetic bed as a 2D mesh layer's cells (flat at kBedZ). */
+mesh::MeshResult bedMesh(const Harness &h)
+{
+    const QPointF origin = bedOrigin(h);
+    mesh::MeshResult result;
+    for (int j = 0; j <= kBedSide; ++j)
+        for (int i = 0; i <= kBedSide; ++i) {
+            mesh::MeshVertex vertex;
+            vertex.xy = QPointF(origin.x() + i * kBedCell, origin.y() + j * kBedCell);
+            vertex.z = kBedZ;
+            result.vertices.append(vertex);
+        }
+    for (int j = 0; j < kBedSide; ++j)
+        for (int i = 0; i < kBedSide; ++i) {
+            mesh::MeshTriangle quad;
+            quad.v0 = j * (kBedSide + 1) + i;
+            quad.v1 = quad.v0 + 1;
+            quad.v2 = quad.v1 + kBedSide + 1;
+            quad.v3 = quad.v0 + kBedSide + 1;
+            result.triangles.append(quad);
+        }
+    return result;
+}
+
+/*! \brief The Ground the mesh bed, the mesh at its bed. */
+void groundOnTheBed(Harness &h)
+{
+    TerrainDisplayModel *display = h.window->terrainDisplay();
+    QTRY_VERIFY(display->meshAvailable());
+    display->setHeightSource(HeightSource::MeshBed);
+    display->setMeshPlacement(MeshPlacement::AtBed);
+}
+
+struct RayCost {
+    int hits = 0;
+    qint64 ms = 0;
+};
+
+/*! \brief 1,000 rays over the view to the bed, the camera tilted as the owner's 2.5 km from the
+ *         bed's middle. */
+RayCost thousandRays(Harness &h)
+{
+    const QPointF origin = bedOrigin(h);
+    const QPointF center = origin + QPointF(0.5 * kBedSide * kBedCell, 0.5 * kBedSide * kBedCell);
+    Vec3d target;
+    if (!h.globe->frame()->canvasToWorld(center.x(), center.y(), h.shown(kBedZ), target))
+        return {};
+    h.globe->camera()->setMode(SceneCameraModel::Mode::Perspective);
+    h.globe->camera()->lookAt(target, 40.0, 2500.0, 68.0);
+    QTest::qWait(100);
+    const QRectF viewport(h.globe->rect());
+    RayCost cost;
+    QElapsedTimer clock;
+    clock.start();
+    for (int i = 0; i < 1000; ++i) {
+        const QPointF pixel(viewport.left() + viewport.width() * ((i % 40) + 0.5) / 40.0,
+                            viewport.top() + viewport.height() * ((i / 40) + 0.5) / 25.0);
+        cost.hits += h.globe->camera()->worldAt(pixel).has_value() ? 1 : 0;
+    }
+    cost.ms = clock.elapsed();
+    return cost;
+}
+
+/*! \brief Visits a lattice of points strictly inside the bed's cells (never on an edge) with the
+ *         cell each lies in. */
+template <typename Visit> void forEachLatticePoint(const QPointF &origin, Visit visit)
+{
+    for (int j = 0; j < kLatticeSide; ++j)
+        for (int i = 0; i < kLatticeSide; ++i) {
+            const double u = (i + 0.37) * kBedSide / kLatticeSide;
+            const double v = (j + 0.61) * kBedSide / kLatticeSide;
+            const int cell = int(v) * kBedSide + int(u);
+            visit(QPointF(origin.x() + u * kBedCell, origin.y() + v * kBedCell), cell);
+        }
+}
+} // namespace
+
+void TestGlobeMeshView::raysToTheResultsBedStayAGridLookup()
+{
+    // With 2D RESULTS the bed is read through SWMM2DResultsLayer::pickCellAt (LayerMeshBed).
+    Harness h;
+    QVERIFY(h.open());
+    QVERIFY(h.addResultsFile(writeBedResults(h), kBedCells));
+    groundOnTheBed(h);
+    QVERIFY2(h.waitForMesh(), "the view built no mesh for the results layer");
+    QCOMPARE(h.globe->heightField().kind(), HeightField::SurfaceKind::Mesh); // the results' bed
+
+    const RayCost rays = thousandRays(h);
+    qInfo() << "1000 rays to the results bed ms" << rays.ms << "hits" << rays.hits;
+    QVERIFY2(rays.hits > 300,
+             qPrintable(QStringLiteral("%1 of 1000 rays met the bed").arg(rays.hits)));
+    QVERIFY2(rays.ms < kRayBudgetMs,
+             qPrintable(QStringLiteral("1000 rays to the bed took %1 ms").arg(rays.ms)));
+
+    // The pick itself, in the layer's scene coordinates (the canvas CRS, y down): five points
+    // inside every cell (its corners' mean, and from there toward each corner) find their own
+    // cell, the true cell and never a neighbor, at a rate only a grid built for points gives.
+    std::vector<std::pair<QPointF, int>> probes;
+    probes.reserve(std::size_t(kBedCells) * 5);
+    const auto &cellVertices = h.results->cellVertexIndices();
+    const QVector<QPointF> &sceneVertices = h.results->m_sceneVerts;
+    for (int cell = 0; cell < kBedCells; ++cell) {
+        QPointF mean;
+        int n = 0;
+        for (int v : cellVertices[std::size_t(cell)])
+            if (v >= 0) {
+                mean += sceneVertices[v];
+                ++n;
+            }
+        mean /= double(n);
+        probes.emplace_back(mean, cell);
+        for (int v : cellVertices[std::size_t(cell)])
+            if (v >= 0)
+                probes.emplace_back(mean * 0.4 + sceneVertices[v] * 0.6, cell);
+    }
+    int wrong = 0;
+    QElapsedTimer clock;
+    clock.start();
+    for (const auto &[scene, cell] : probes)
+        wrong += h.results->pickCellAt(scene) == cell ? 0 : 1;
+    const qint64 pickMs = clock.elapsed();
+    qInfo() << probes.size() << "picks on the results bed ms" << pickMs;
+    QCOMPARE(wrong, 0);
+    QVERIFY2(pickMs < kPickBudgetMs,
+             qPrintable(QStringLiteral("the lattice of picks took %1 ms").arg(pickMs)));
+    // What a pick scans, whatever the machine's speed: the pick grid's cells hold a few dozen
+    // triangles at most (the culling grid's, sixteen diagonals wide, about a thousand).
+    int worst = 0;
+    for (const auto &[scene, cell] : probes) {
+        const int *b = nullptr;
+        const int *e = nullptr;
+        h.results->m_pickGrid.candidatesAtPoint(scene.x(), scene.y(), b, e);
+        worst = std::max(worst, int(e - b));
+    }
+    qInfo() << "most candidates a results pick scans" << worst;
+    QVERIFY2(worst <= kPickCandidates,
+             qPrintable(QStringLiteral("a pick scanned %1 candidates").arg(worst)));
+}
+
+void TestGlobeMeshView::raysToTheMeshLayersBedStayAGridLookup()
+{
+    // With a 2D MESH LAYER alone (a GeoPackage mesh, no results) the bed is read through
+    // SWMM2DMeshLayer::sampleZAt -> locateSceneTriAt.
+    Harness h;
+    QVERIFY(h.open());
+    h.meshLayer = new SWMM2DMeshLayer(bedMesh(h), QString(), nullptr);
+    h.meshLayer->setSRS(new SpatialReferenceSystem(*h.window->modelLayer()->srs(), h.meshLayer),
+                        true);
+    h.canvas->addLayer(h.meshLayer, false);
+    QCOMPARE(h.meshLayer->triangleCount(), kBedCells);
+    groundOnTheBed(h);
+    QVERIFY2(h.waitForMesh(), "the view built no mesh for the mesh layer");
+    QCOMPARE(h.globe->heightField().kind(), HeightField::SurfaceKind::Mesh); // the layer's bed
+
+    const RayCost rays = thousandRays(h);
+    qInfo() << "1000 rays to the mesh layer's bed ms" << rays.ms << "hits" << rays.hits;
+    QVERIFY2(rays.hits > 300,
+             qPrintable(QStringLiteral("%1 of 1000 rays met the bed").arg(rays.hits)));
+    QVERIFY2(rays.ms < kRayBudgetMs,
+             qPrintable(QStringLiteral("1000 rays to the bed took %1 ms").arg(rays.ms)));
+
+    // The lattice in the model's CRS, carried into the layer's scene coordinates (the canvas
+    // CRS, y down) before the clock starts.
+    OGRSpatialReference modelSrs;
+    OGRSpatialReference canvasSrs;
+    QCOMPARE(modelSrs.importFromWkt(h.window->modelLayer()->srs()->toWkt().toUtf8().constData()),
+             OGRERR_NONE);
+    QCOMPARE(canvasSrs.importFromWkt(h.canvas->canvasSRS()->toWkt().toUtf8().constData()),
+             OGRERR_NONE);
+    modelSrs.SetAxisMappingStrategy(OAMS_TRADITIONAL_GIS_ORDER);
+    canvasSrs.SetAxisMappingStrategy(OAMS_TRADITIONAL_GIS_ORDER);
+    std::unique_ptr<OGRCoordinateTransformation> toCanvas(
+        OGRCreateCoordinateTransformation(&modelSrs, &canvasSrs));
+    QVERIFY(toCanvas);
+    std::vector<QPointF> probes;
+    probes.reserve(std::size_t(kLatticeSide) * kLatticeSide);
+    forEachLatticePoint(bedOrigin(h), [&](const QPointF &model, int) {
+        double x = model.x();
+        double y = model.y();
+        if (toCanvas->Transform(1, &x, &y))
+            probes.emplace_back(x, -y);
+    });
+    QCOMPARE(int(probes.size()), kLatticeSide * kLatticeSide);
+    int wrong = 0;
+    QElapsedTimer clock;
+    clock.start();
+    for (const QPointF &scene : probes)
+        wrong += std::abs(h.meshLayer->sampleZAt(scene.x(), scene.y()) - kBedZ) < 1e-3 ? 0 : 1;
+    const qint64 pickMs = clock.elapsed();
+    qInfo() << probes.size() << "picks on the mesh layer's bed ms" << pickMs;
+    QCOMPARE(wrong, 0);
+    QVERIFY2(pickMs < kPickBudgetMs,
+             qPrintable(QStringLiteral("the lattice of picks took %1 ms").arg(pickMs)));
+    int worst = 0;
+    for (const QPointF &scene : probes) {
+        const int *b = nullptr;
+        const int *e = nullptr;
+        h.meshLayer->m_pickGrid.candidatesAtPoint(scene.x(), scene.y(), b, e);
+        worst = std::max(worst, int(e - b));
+    }
+    qInfo() << "most candidates a mesh layer pick scans" << worst;
+    QVERIFY2(worst <= kPickCandidates,
+             qPrintable(QStringLiteral("a pick scanned %1 candidates").arg(worst)));
+}
+
+void TestGlobeMeshView::theFlatFillYieldsToImageryOnTheBed()
+{
+    // Owner 2026-12-11 ("replace the bed's flat fill with the imagery"): with the mesh bed the
+    // Ground and imagery to paint on it (the bundled world, or an imagery layer draped on the
+    // Ground), the view builds the mesh layer's colors without its flat fill, so the ground
+    // decal's imagery shows on every cell (meshsnapshot's rule, imageryOnTheBedReplacesTheFlatFill);
+    // without imagery, or with another Ground, the flat fill paints as before, and a ramp always.
+    Harness h;
+    QVERIFY(h.open());
+    QVERIFY(h.addMeshLayer());
+    auto *fill = h.meshLayer->meshFillSublayer()->fillStyle();
+    fill->setUseElevationRamp(false);
+    fill->setFillColor(QColor(190, 180, 150));
+    TerrainDisplayModel *display = h.window->terrainDisplay();
+    display->setWorldBasemap(false);
+    QTRY_VERIFY(display->meshAvailable());
+    display->setHeightSource(HeightSource::MeshBed);
+    display->setMeshPlacement(MeshPlacement::AtBed);
+    QVERIFY2(h.waitForMesh(), "the view built no mesh for the mesh layer");
+    const auto filled = [&] {
+        const std::vector<bool> shown = h.drawnCells();
+        return !shown.empty() && std::all_of(shown.begin(), shown.end(), [](bool s) { return s; });
+    };
+    const auto bare = [&] {
+        const std::vector<bool> shown = h.drawnCells();
+        return !shown.empty() && std::none_of(shown.begin(), shown.end(), [](bool s) { return s; });
+    };
+    QTRY_VERIFY2(filled(), "without imagery the flat fill colors not every cell");
+    display->setWorldBasemap(true);
+    QTRY_VERIFY2(bare(), "with the world on the bed the flat fill still paints");
+    display->setWorldBasemap(false);
+    QTRY_VERIFY2(filled(), "the world off, the flat fill did not come back");
+    auto *tiles = new XYZTileLayer(QStringLiteral("http://127.0.0.1:9/bed/{z}/{x}/{y}.png"));
+    h.canvas->addLayer(tiles, false);
+    QTRY_VERIFY2(bare(), "with an imagery layer on the bed the flat fill still paints");
+    display->setHeightSource(HeightSource::ReferencePlane);
+    QTRY_VERIFY2(filled(), "with the plane the Ground the flat fill did not come back");
+    display->setHeightSource(HeightSource::MeshBed);
+    QTRY_VERIFY2(bare(), "the mesh bed the Ground again, the flat fill still paints");
+    tiles->setVisible(false);
+    QTRY_VERIFY2(filled(), "the imagery layer hidden, the flat fill did not come back");
+    tiles->setVisible(true);
+    QTRY_VERIFY2(bare(), "the imagery layer shown again, the flat fill still paints");
+    fill->setUseElevationRamp(true); // the row's own colors stay over the imagery
+    QTRY_VERIFY2(filled(), "the elevation ramp did not color the cells over the imagery");
+}
+
+void TestGlobeMeshView::imageryLayersLandOnTheirSurfaces()
+{
+    // I3b (owner 2026-12-11): a layer's "Drape on" is resolved against the Ground into the
+    // surfaces its tiles are composed for (BasemapTileSource::Layer::onTiles / onBed): following
+    // the Ground, a layer lies on the tiles, and on the bed too when the Ground is the mesh bed;
+    // "2D mesh bed" is that same surface (the bed inside the mesh, the plane outside: its
+    // tooltip); "Flat plane" the tiles alone (nothing on the bed); "Terrain: X" the tiles while
+    // X is the Ground, else nowhere; and with the plane or a terrain the Ground a layer on the
+    // mesh bed lies nowhere. The mesh layer's flat fill follows the bed's set
+    // (theFlatFillYieldsToImageryOnTheBed).
+    Harness h;
+    QVERIFY(h.open());
+    QVERIFY(h.addMeshLayer());
+    auto *fill = h.meshLayer->meshFillSublayer()->fillStyle();
+    fill->setUseElevationRamp(false);
+    fill->setFillColor(QColor(190, 180, 150));
+    TerrainDisplayModel *display = h.window->terrainDisplay();
+    display->setWorldBasemap(false);
+    groundOnTheBed(h);
+    QVERIFY2(h.waitForMesh(), "the view built no mesh for the mesh layer");
+    const QString url = QStringLiteral("http://127.0.0.1:9/surfaces/{z}/{x}/{y}.png");
+    auto *tiles = new XYZTileLayer(url);
+    h.canvas->addLayer(tiles, false);
+    enum Surfaces { Absent = -1, Tiles = 1, Bed = 2, Both = 3 };
+    const auto surfaces = [&]() -> int {
+        for (const BasemapTileSource::Layer &layer : h.globe->imagery()->layers())
+            if (layer.urlTemplate == url)
+                return (layer.onTiles ? Tiles : 0) | (layer.onBed ? Bed : 0);
+        return Absent;
+    };
+    const auto filled = [&] {
+        const std::vector<bool> shown = h.drawnCells();
+        return !shown.empty() && std::all_of(shown.begin(), shown.end(), [](bool s) { return s; });
+    };
+    const auto bare = [&] {
+        const std::vector<bool> shown = h.drawnCells();
+        return !shown.empty() && std::none_of(shown.begin(), shown.end(), [](bool s) { return s; });
+    };
+    using Kind = SceneSurface::Kind;
+    QTRY_COMPARE(surfaces(), int(Both));
+    QTRY_VERIFY2(bare(), "following the Ground onto the bed, the flat fill still paints");
+    tiles->setSceneSurface(SceneSurface{Kind::MeshBed});
+    QTRY_COMPARE(surfaces(), int(Both));
+    QTRY_VERIFY2(bare(), "on the mesh bed, the flat fill still paints");
+    tiles->setSceneSurface(SceneSurface{Kind::FlatPlane});
+    QTRY_COMPARE(surfaces(), int(Tiles));
+    QTRY_VERIFY2(filled(), "on the flat plane alone, the flat fill did not come back to the bed");
+    tiles->setSceneSurface(SceneSurface{Kind::Terrain, QStringLiteral("/dem/elsewhere.tif")});
+    QTRY_COMPARE(surfaces(), int(Absent));
+    QTRY_VERIFY2(filled(), "on a terrain that is not the Ground, the flat fill did not come back");
+
+    // The plane the Ground: a follower lies on the tiles alone; the bed is no surface.
+    tiles->setSceneSurface(SceneSurface{});
+    display->setHeightSource(HeightSource::ReferencePlane);
+    QTRY_COMPARE(surfaces(), int(Tiles));
+    tiles->setSceneSurface(SceneSurface{Kind::MeshBed});
+    QTRY_COMPARE(surfaces(), int(Absent));
+
+    // A terrain the Ground: the layer names it before the terrain is probed (until then the
+    // Ground is still the plane: nowhere), and lies on the tiles once the probe makes the terrain
+    // the Ground, with nothing else changed to resync the imagery (syncMeshBedGround's own
+    // reschedule). A follower lies on the tiles too; a layer on another terrain, or on the mesh
+    // bed, nowhere.
+    const MapExtent model = h.window->modelLayer()->extent(); // no results: the model's center
+    const QString dem = writeFlatDem(
+        *h.globe, QPointF(0.5 * (model.xMin() + model.xMax()), 0.5 * (model.yMin() + model.yMax())),
+        QStringLiteral("imagery-surfaces-flat-20m.tif"), 20.0);
+    QVERIFY2(!dem.isEmpty(), "no flat DEM written");
+    tiles->setSceneSurface(SceneSurface{Kind::Terrain, dem});
+    QTRY_COMPARE(surfaces(), int(Absent));
+    TerrainSource source;
+    source.path = dem;
+    source.name = QStringLiteral("flat");
+    display->setSource(source);
+    display->setHeightSource(HeightSource::Terrain);
+    QVERIFY2(QTest::qWaitFor([&] { return h.globe->terrain()->probe().ok; }, 10000), "no probe");
+    QTRY_COMPARE(surfaces(), int(Tiles));
+    tiles->setSceneSurface(SceneSurface{});
+    QTRY_COMPARE(surfaces(), int(Tiles));
+    tiles->setSceneSurface(SceneSurface{Kind::Terrain, QStringLiteral("/dem/elsewhere.tif")});
+    QTRY_COMPARE(surfaces(), int(Absent));
+    tiles->setSceneSurface(SceneSurface{Kind::MeshBed});
+    QTRY_COMPARE(surfaces(), int(Absent));
+    tiles->setSceneSurface(SceneSurface{Kind::FlatPlane});
+    QTRY_COMPARE(surfaces(), int(Tiles));
+}
+
 void TestGlobeMeshView::aMeshLayerAloneIsDrawn()
 {
     // P5.5 (R2): a 2D mesh layer without results shows its own cells in its cell row's colors
@@ -1962,8 +2498,6 @@ void TestGlobeMeshView::aMeshLayerAloneIsDrawn()
     QVERIFY2(std::all_of(aloneColors->colors.cbegin(), aloneColors->colors.cend(),
                          [](quint32 c) { return (c >> 24) == 255u; }),
              "a cell of the mesh fill is not drawn");
-    QVERIFY2(QTest::qWaitFor([&] { return hasMask(*h.globe); }, 5000),
-             "the imagery holds no terrain mask");
 
     // Its edges follow its edge row.
     auto *edges = h.meshLayer->meshEdgeSublayer();
@@ -2021,20 +2555,19 @@ void TestGlobeMeshView::aMeshLayerAloneIsDrawn()
                  5000),
              "the mesh layer did not come back");
     QCOMPARE(h.globe->mesh()->cellCount, kCells);
-    QVERIFY(QTest::qWaitFor([&] { return hasMask(*h.globe); }, 5000));
     h.meshLayer->setVisible(false);
     QVERIFY2(QTest::qWaitFor([&] { return !h.globe->mesh(); }, 5000), "the mesh stayed");
     QVERIFY(!h.globe->meshColors());
-    QVERIFY2(QTest::qWaitFor([&] { return !hasMask(*h.globe); }, 5000), "the mask stayed");
 }
 
 void TestGlobeMeshView::aTileUnderTheMeshReplacesIt()
 {
     // Owner 2026-12-08 (the mesh on the terrain, D4): with a terrain chosen, a height tile stored
-    // under the mesh re-places it: every vertex of a flat 50 m raster's mesh goes to 50 m (its
-    // beds are about 10 m) once a tile over the mesh is in the cache, as a frame would ask for it.
-    // The tiles are asked for only once the probed terrain has put the mesh on the ellipsoid, so
-    // the tile's arrival, not the probe's, is what lifts it.
+    // under the mesh re-places it on the terrain: a flat 50 m raster's mesh (its beds are about
+    // 10 m) stands at 50 m before any tile (the datum, the DEM's minimum) and once a tile over the
+    // mesh is in the cache, as a frame would ask for it. S2 (B3): the geometry on the ground
+    // carries no vertices; the tile re-places the locator's bands, which hold 50 m under every
+    // leaf.
     constexpr double kGround = 50.0;
     Harness h;
     QVERIFY(h.open());
@@ -2084,34 +2617,13 @@ void TestGlobeMeshView::aTileUnderTheMeshReplacesIt()
     TerrainTileSource *terrain = h.globe->terrain();
     QVERIFY(terrain);
     QVERIFY2(QTest::qWaitFor([&] { return terrain->probe().ok; }, 10000), "no probe");
-    double lowest = INFINITY;
-    double highest = -INFINITY;
-    const auto standsAt = [&](double ground) {
-        const auto mesh = h.globe->mesh();
-        if (!mesh)
-            return false;
-        lowest = INFINITY;
-        highest = -INFINITY;
-        for (const MeshChunk &chunk : mesh->chunks) // the cells (the skirt is apart)
-            for (const MeshVertex &vertex : chunk.vertices) {
-                const double height =
-                    GeoFrame::geodeticFromEcef(chunk.anchor + Vec3d(vertex.position[0],
-                                                                    vertex.position[1],
-                                                                    vertex.position[2]))
-                        .height;
-                lowest = std::min(lowest, height);
-                highest = std::max(highest, height);
-            }
-        return std::abs(lowest - ground) <= 0.05 && std::abs(highest - ground) <= 0.05;
-    };
+    const auto standsAt = [&](double ground) { return bandsHold(*h.globe, ground); };
     // The terrain is known and no tile of it is cached yet: the mesh follows the displayed
     // surface, now the datum plane at the DEM's minimum (D1 + datum, owner 2026-12-09),
     // kGround for a flat raster; the tile stored from now on keeps it there.
     QVERIFY2(QTest::qWaitFor([&] { return standsAt(kGround); }, 5000),
-             qPrintable(QStringLiteral("before any tile the mesh stands from %1 to %2 m, not at "
-                                       "the datum %3 m")
-                            .arg(lowest, 0, 'f', 3)
-                            .arg(highest, 0, 'f', 3)
+             qPrintable(QStringLiteral("before any tile the mesh does not stand at the datum %1 m "
+                                       "by its locator's bands (or it still carries triangles)")
                             .arg(kGround)));
     const int zoom = terrain->maxDataZoom();
     QVERIFY(zoom >= 0);
@@ -2132,9 +2644,8 @@ void TestGlobeMeshView::aTileUnderTheMeshReplacesIt()
              "the tiles over the mesh never came");
     const auto onTheGround = [&] { return standsAt(kGround); };
     QVERIFY2(QTest::qWaitFor(onTheGround, 5000),
-             qPrintable(QStringLiteral("the mesh stands from %1 to %2 m, the terrain at %3 m")
-                            .arg(lowest, 0, 'f', 3)
-                            .arg(highest, 0, 'f', 3)
+             qPrintable(QStringLiteral("with its tiles in, the mesh does not stand on the terrain "
+                                       "at %1 m by its locator's bands")
                             .arg(kGround)));
 }
 
@@ -2576,16 +3087,14 @@ void TestGlobeMeshView::animateRunsTheWaterClock()
 
 void TestGlobeMeshView::drawOverTerrainShowsTheTerrainUnderTheWater()
 {
-    // P5.7e (option B, an illustration): the cells give way to the terrain, unmasked, so the DEM
-    // and its imagery show under the water and cut it; the water keeps the mesh bed's depths.
-    // The mesh layer's fill is under the results, so the terrain is cut out (owner 2026-12-08).
+    // P5.7e (option B, an illustration): the cells give way to the terrain, so the DEM and its
+    // imagery show under the water and cut it; the water keeps the mesh bed's depths.
     Harness h;
     QVERIFY(h.open());
     QVERIFY(h.addMeshLayer());
     QVERIFY(h.addResults());
     QVERIFY(h.waitForMesh());
     QVERIFY(h.waitForWater());
-    QVERIFY(QTest::qWaitFor([&] { return hasMask(*h.globe); }, 5000));
     GlobeSceneItem *item = h.globe->sceneItem();
     QVERIFY(item->meshColors() == h.globe->meshColors());
     const auto water = h.globe->water();
@@ -2595,8 +3104,6 @@ void TestGlobeMeshView::drawOverTerrainShowsTheTerrainUnderTheWater()
 
     row->waterStyle()->setDrawOverTerrain(true);
     QVERIFY2(QTest::qWaitFor([&] { return !item->meshColors(); }, 5000), "the cells still draw");
-    QVERIFY2(QTest::qWaitFor([&] { return !hasMask(*h.globe); }, 5000),
-             "the terrain is still masked");
     QVERIFY(h.globe->water() == water && item->water() == water);
     QVERIFY(h.globe->waterLevels() == levels && item->waterLevels() == levels);
     // The view keeps the cells (picking and Identify read them).
@@ -2605,18 +3112,13 @@ void TestGlobeMeshView::drawOverTerrainShowsTheTerrainUnderTheWater()
     row->waterStyle()->setDrawOverTerrain(false);
     QVERIFY2(QTest::qWaitFor([&] { return item->meshColors() == h.globe->meshColors(); }, 5000),
              "the cells did not come back");
-    QVERIFY2(QTest::qWaitFor([&] { return hasMask(*h.globe); }, 5000),
-             "the mask did not come back");
 
     // Without the water there is nothing to illustrate: the cells draw.
     row->waterStyle()->setDrawOverTerrain(true);
     QVERIFY(QTest::qWaitFor([&] { return !item->meshColors(); }, 5000));
     row->setVisible(false);
     QVERIFY2(QTest::qWaitFor(
-                 [&] {
-                     return item->meshColors() && item->meshColors() == h.globe->meshColors() &&
-                            hasMask(*h.globe);
-                 },
+                 [&] { return item->meshColors() && item->meshColors() == h.globe->meshColors(); },
                  5000),
              "with the water hidden the cells stayed hidden");
 }
@@ -3020,7 +3522,7 @@ void TestGlobeMeshView::nothingDrawsWithoutARow()
 void TestGlobeMeshView::onGroundMeshDrawsAsGeometry()
 {
     // Owner 2026-12-10 ("rendered as an image, a tiled one, blurry edges"): on the ground
-    // (Draped, or Automatic on a terrain) the cells are drawn in 3D as at the bed, their vertices
+    // (Draped; a document's first terrain chooses it) the cells are drawn in 3D as at the bed, their vertices
     // on the displayed terrain and without a skirt; nothing of the mesh is painted into the
     // imagery.
     Harness h;
@@ -3046,8 +3548,8 @@ void TestGlobeMeshView::onGroundMeshDrawsAsGeometry()
     QVERIFY2(h.globe->mesh()->skirt.empty(), "a skirt on the ground");
     QCOMPARE(drawnImageryLayers(*h.globe), drawn); // nothing of the mesh painted into the imagery
 
-    // Automatic on a flat terrain: on the ground too.
-    display->setMeshPlacement(MeshPlacement::Automatic);
+    // The document's first terrain, a flat one, becomes its ground and takes the mesh on it.
+    display->setMeshPlacement(MeshPlacement::AtBed);
     QTRY_VERIFY(!h.globe->heightField().meshOnGround());
     QTRY_VERIFY(h.globe->mesh() && !h.globe->mesh()->onGround);
     const QString dem = writeFlatDem(*h.globe, h.centerOf(kCells / 2),
@@ -3083,7 +3585,7 @@ void TestGlobeMeshView::terrainRefinementMovesTheMesh()
     row->setVisible(true);
     QTRY_VERIFY2(h.globe->meshVertices(), "no vertex markers");
     TerrainDisplayModel *display = h.window->terrainDisplay();
-    display->setMeshPlacement(MeshPlacement::Automatic);
+    QVERIFY(display->meshPlacement() == MeshPlacement::AtBed); // no terrain yet
     const int a = h.wetCellFrom(0);
     QVERIFY(a >= 0);
     h.results->highlightCells({a});
@@ -3124,6 +3626,529 @@ void TestGlobeMeshView::terrainRefinementMovesTheMesh()
     h.results->setCurrentTimeIndex(to);
     QTRY_VERIFY(h.globe->meshColors() && h.globe->meshColors()->time == to);
     QVERIFY(h.globe->meshColorBuilds() > builds);
+}
+
+void TestGlobeMeshView::anOpacityChangeKeepsTheGeometry()
+{
+    // Scalability S1 (2026-12-10): a layer's opacity is no part of the mesh's geometry (3D reads
+    // only whether it is zero, to choose the layer drawn), and neither is the layers' order: a
+    // change of either keeps the snapshot and builds none (a full build is 3 s at 6M cells).
+    Harness h;
+    QVERIFY(h.open());
+    QVERIFY(h.addResults());
+    QVERIFY(h.waitForMesh());
+    QTest::qWait(300);
+    const auto before = h.globe->mesh();
+    QVERIFY(before);
+    const quint64 builds = h.globe->meshGeometryBuilds();
+    h.results->setOpacity(0.5);
+    QTest::qWait(300);
+    QCOMPARE(h.globe->mesh(), before);
+    QVERIFY2(h.globe->meshGeometryBuilds() == builds,
+             qPrintable(QStringLiteral("the opacity change built the geometry %1 times")
+                            .arg(h.globe->meshGeometryBuilds() - builds)));
+    QVERIFY(h.globe->meshColors());
+    // The order may change the rows under the results: the colors are rebuilt, at once.
+    const quint64 colorBuilds = h.globe->meshColorBuilds();
+    emit h.canvas->layerOrderChanged();
+    QTest::qWait(300);
+    QVERIFY2(h.globe->meshColorBuilds() > colorBuilds, "the order change left the colors");
+    QCOMPARE(h.globe->mesh(), before);
+    QVERIFY2(h.globe->meshGeometryBuilds() == builds,
+             qPrintable(QStringLiteral("the layer order change built the geometry %1 times")
+                            .arg(h.globe->meshGeometryBuilds() - builds)));
+    // Faded out, the layer is not drawn; back, its geometry is the one it had.
+    h.results->setOpacity(0.0);
+    QVERIFY2(QTest::qWaitFor([&] { return !h.globe->mesh(); }, 5000), "the mesh stayed");
+    h.results->setOpacity(1.0);
+    QVERIFY2(h.waitForMesh(), "the mesh did not come back");
+    QCOMPARE(h.globe->mesh(), before);
+    QCOMPARE(h.globe->meshGeometryBuilds(), builds);
+}
+
+void TestGlobeMeshView::hidingAndShowingKeepsTheGeometry()
+{
+    // Scalability S1 (2026-12-10): a layer hidden keeps its geometry for its return: shown
+    // again under the same placement it is the same snapshot (the pass keeps its buffer), with
+    // its colors rebuilt. A step while hidden does not cost the geometry either.
+    Harness h;
+    QVERIFY(h.open());
+    QVERIFY(h.addResults());
+    QVERIFY(h.waitForMesh());
+    QTest::qWait(300);
+    const auto before = h.globe->mesh();
+    QVERIFY(before);
+    const quint64 builds = h.globe->meshGeometryBuilds();
+    h.results->setVisible(false);
+    QVERIFY2(QTest::qWaitFor([&] { return !h.globe->mesh(); }, 5000), "the mesh stayed");
+    QVERIFY(!h.globe->sceneItem()->mesh());
+    h.results->setCurrentTimeIndex(h.results->currentTimeIndex() == 0 ? 1 : 0);
+    QTest::qWait(200);
+    h.results->setVisible(true);
+    QVERIFY2(h.waitForMesh(), "the mesh did not come back");
+    QCOMPARE(h.globe->mesh(), before);
+    QCOMPARE(h.globe->sceneItem()->mesh(), before);
+    QVERIFY2(h.globe->meshGeometryBuilds() == builds,
+             qPrintable(QStringLiteral("hiding and showing built the geometry %1 times")
+                            .arg(h.globe->meshGeometryBuilds() - builds)));
+    QVERIFY(h.globe->meshColors() && h.globe->meshColors()->time == h.results->currentTimeIndex());
+    // A change of the placement while hidden is not missed: the geometry is built for it.
+    h.results->setVisible(false);
+    QVERIFY2(QTest::qWaitFor([&] { return !h.globe->mesh(); }, 5000), "the mesh stayed");
+    h.window->terrainDisplay()->setExaggeration(h.window->terrainDisplay()->display().exaggeration +
+                                                1.0);
+    QTest::qWait(200);
+    h.results->setVisible(true);
+    QVERIFY2(h.waitForMesh(), "the mesh did not come back");
+    QVERIFY2(h.globe->mesh() != before, "the exaggeration changed and the old geometry returned");
+    QVERIFY(h.globe->meshGeometryBuilds() > builds);
+}
+
+void TestGlobeMeshView::aBurstOfTilesRebuildsOnlyTheBands()
+{
+    // Scalability S1 (2026-12-10): terrain tiles landing under the mesh one after another (a
+    // camera move, the terrain loading) re-place the mesh once, after the last (kDrapeSettleMs
+    // of quiet), not once per 150 ms of the burst. S2 (B3, 2026-12-11): the geometry on the
+    // ground carries no vertices the tiles would place, so the burst builds no geometry and no
+    // locator at all: the leaves' height bands alone, once. Four batches 60 ms apart, each a zoom
+    // level's tiles over the mesh, are one bands build. Tiles landing while the layer is hidden
+    // are no part of its kept geometry either: shown again, it is the same snapshot.
+    constexpr double kGround = 50.0;
+    Harness h;
+    QVERIFY(h.open());
+    QVERIFY(h.addResults());
+    QVERIFY(h.waitForMesh());
+    const GeoFrame &frame = *h.globe->frame();
+    const QString dem = writeFlatDem(*h.globe, h.centerOf(kCells / 2),
+                                     QStringLiteral("burst-flat-50m.tif"), kGround);
+    QVERIFY(!dem.isEmpty());
+    TerrainSource source;
+    source.path = dem;
+    source.name = QStringLiteral("flat");
+    h.window->terrainDisplay()->setSource(source);
+    TerrainTileSource *terrain = h.globe->terrain();
+    QVERIFY(terrain);
+    QVERIFY2(QTest::qWaitFor([&] { return terrain->probe().ok; }, 10000), "no probe");
+    QTRY_VERIFY2(h.globe->mesh() && h.globe->mesh()->onGround, "the mesh is not on the ground");
+    QTest::qWait(600); // the probe's and the first tiles' re-placements
+    std::vector<std::pair<double, double>> lonLat;
+    for (const QPointF &p : h.results->m_sceneVerts) {
+        double lon = 0.0;
+        double lat = 0.0;
+        QVERIFY(frame.canvasToGeodetic(p.x(), -p.y(), lon, lat));
+        lonLat.emplace_back(lon, lat);
+    }
+    const int zoom = terrain->maxDataZoom();
+    QVERIFY2(zoom >= 5, "the burst needs five zoom levels");
+    // Levels not cached yet, the deepest kept for the hidden phase: each batch stores new tiles
+    // under the mesh.
+    const auto uncached = [&](int z) {
+        QSet<TileId> tiles;
+        for (const auto &[lon, lat] : lonLat) {
+            const TileId tile = TilePyramid::tileAt(lon, lat, z);
+            if (!terrain->heightTile(tile, false))
+                tiles.insert(tile);
+        }
+        return tiles;
+    };
+    std::vector<QSet<TileId>> batches;
+    for (int z = zoom - 4; z < zoom; ++z) {
+        const QSet<TileId> tiles = uncached(z);
+        if (!tiles.isEmpty())
+            batches.push_back(tiles);
+    }
+    QVERIFY2(batches.size() >= 3,
+             qPrintable(QStringLiteral("only %1 zoom levels were not cached").arg(batches.size())));
+    const auto landed = [&](const std::vector<QSet<TileId>> &sets) {
+        return QTest::qWaitFor(
+            [&] {
+                for (const QSet<TileId> &tiles : sets)
+                    for (const TileId &tile : tiles)
+                        if (!terrain->heightTile(tile, false))
+                            return false;
+                return true;
+            },
+            10000);
+    };
+    QTRY_VERIFY2(h.globe->meshLocator() && h.globe->meshLocatorBands(), "no locator");
+    const auto before = h.globe->mesh();
+    QVERIFY2(before->chunks.empty(), "the geometry on the terrain still carries triangles");
+    const auto locator = h.globe->meshLocator();
+    const auto bands = h.globe->meshLocatorBands();
+    const quint64 builds = h.globe->meshGeometryBuilds();
+    const quint64 locatorBuilds = h.globe->meshLocatorBuilds();
+    const quint64 bandsBuilds = h.globe->meshBandsBuilds();
+    const quint64 revision = terrain->drapeRevision();
+    for (const QSet<TileId> &tiles : batches) {
+        for (const TileId &tile : tiles)
+            terrain->heightTile(tile, true);
+        terrain->endFrame();
+        QTest::qWait(60);
+    }
+    QVERIFY2(landed(batches), "the tiles over the mesh never came");
+    QVERIFY(terrain->drapeRevision() > revision);
+    QTest::qWait(600);
+    QVERIFY2(h.globe->meshGeometryBuilds() == builds,
+             qPrintable(QStringLiteral("the burst built the geometry %1 times, not 0")
+                            .arg(h.globe->meshGeometryBuilds() - builds)));
+    QCOMPARE(h.globe->mesh(), before);
+    QVERIFY2(h.globe->meshLocatorBuilds() == locatorBuilds,
+             qPrintable(QStringLiteral("the burst built the locator %1 times")
+                            .arg(h.globe->meshLocatorBuilds() - locatorBuilds)));
+    QCOMPARE(h.globe->meshLocator(), locator);
+    QVERIFY2(h.globe->meshBandsBuilds() - bandsBuilds == 1,
+             qPrintable(QStringLiteral("the burst built the bands %1 times, not once")
+                            .arg(h.globe->meshBandsBuilds() - bandsBuilds)));
+    QVERIFY2(h.globe->meshLocatorBands() != bands, "the bands were not rebuilt");
+    QVERIFY(h.globe->sceneItem()->meshLocatorBands() == h.globe->meshLocatorBands());
+    QVERIFY(h.globe->mesh()->onGround);
+
+    // Hidden, the layer keeps its geometry (S1); the deepest level's tiles land meanwhile.
+    // Shown again, the geometry is the one it had (the tiles are no part of it), its bands new.
+    const QSet<TileId> deepest = uncached(zoom);
+    QVERIFY2(!deepest.isEmpty(), "the deepest zoom level is cached already");
+    const auto bandsAfterBurst = h.globe->meshLocatorBands();
+    h.results->setVisible(false);
+    QVERIFY2(QTest::qWaitFor([&] { return !h.globe->mesh(); }, 5000), "the mesh stayed");
+    for (const TileId &tile : deepest)
+        terrain->heightTile(tile, true);
+    terrain->endFrame();
+    QVERIFY2(landed({deepest}), "the deepest tiles never came");
+    QTest::qWait(600);
+    h.results->setVisible(true);
+    // One pass at a time: the pass that brings the mesh back starts the bands' build for the
+    // tiles that landed meanwhile (the worker's; a later pass brings its result).
+    QVERIFY2(passesUntil([&] { return h.globe->mesh() != nullptr; }, 10000),
+             "the mesh did not come back");
+    QCOMPARE(h.globe->mesh(), before);
+    QVERIFY2(h.globe->meshBandsPending() || h.globe->meshLocatorBands() != bandsAfterBurst,
+             "no bands build for the tiles that landed while hidden");
+    QVERIFY2(h.globe->meshGeometryBuilds() == builds,
+             qPrintable(QStringLiteral("tiles landing while hidden built the geometry %1 times")
+                            .arg(h.globe->meshGeometryBuilds() - builds)));
+    QTRY_VERIFY2(h.globe->meshLocatorBands() && h.globe->meshLocatorBands() != bandsAfterBurst,
+                 "the bands were not rebuilt for the tiles that landed while hidden");
+    QTRY_VERIFY2(bandsHold(*h.globe, kGround), "the layer shown again is off the terrain");
+    QCOMPARE(h.globe->meshLocator(), locator);
+}
+
+void TestGlobeMeshView::theLocatorBuildsOffTheGuiThread()
+{
+    // S2 (B3): the locator of a mesh on the ground is built on a worker (seconds at millions of
+    // cells): right after the geometry the view has none and says a build is pending; the result
+    // is adopted when it comes, built off the GUI thread. A result for a layer no longer shown
+    // is dropped: hidden before the worker is done, the layer gets no locator; shown again, a
+    // new build serves it.
+    constexpr double kGround = 50.0;
+    Harness h;
+    QVERIFY(h.open());
+    QVERIFY(h.addResults());
+    QVERIFY(h.waitForMesh());
+    TerrainDisplayModel *display = h.window->terrainDisplay();
+    // A terrain: the document's first puts the mesh on the ground with the locator's geometry.
+    const QString dem = writeFlatDem(*h.globe, h.centerOf(kCells / 2),
+                                     QStringLiteral("worker-flat-50m.tif"), kGround);
+    QVERIFY(!dem.isEmpty());
+    TerrainSource source;
+    source.path = dem;
+    source.name = QStringLiteral("flat");
+    display->setSource(source);
+    QVERIFY2(QTest::qWaitFor([&] { return h.globe->terrain()->probe().ok; }, 10000), "no probe");
+    QTRY_VERIFY2(h.globe->mesh() && h.globe->mesh()->onGround, "the mesh is not on the terrain");
+    QTRY_VERIFY2(h.globe->meshLocator(), "no locator on the terrain");
+    QVERIFY2(h.globe->meshLocatorBuiltOffGuiThread(), "the locator was built on the GUI thread");
+    QVERIFY(!h.globe->meshLocatorPending());
+    QTest::qWait(600); // the first tiles' bands
+
+    // At the bed and back on the ground: a new build, pending right after the geometry.
+    display->setMeshPlacement(MeshPlacement::AtBed);
+    QTRY_VERIFY(h.globe->mesh() && !h.globe->mesh()->onGround);
+    QTRY_VERIFY2(!h.globe->meshLocator(), "a locator at the bed");
+    QVERIFY(!h.globe->meshLocatorPending());
+    const quint64 builds = h.globe->meshLocatorBuilds();
+    display->setMeshPlacement(MeshPlacement::Draped);
+    // One event-loop pass at a time: the geometry builds and the job starts in one, its result
+    // can only land in a later one.
+    bool pending = false;
+    for (int i = 0; i < 200 && !pending && !h.globe->meshLocator(); ++i) {
+        QCoreApplication::processEvents();
+        pending = h.globe->meshLocatorPending();
+    }
+    QVERIFY2(pending, "the locator was never pending: built with the geometry on the GUI thread");
+    QVERIFY2(!h.globe->meshLocator(), "a locator before the worker was done");
+    QVERIFY(h.globe->mesh() && h.globe->mesh()->onGround);
+    QCOMPARE(h.globe->meshLocatorBuilds(), builds + 1);
+    // Hidden before the result comes: the result is dropped, nothing adopted for a hidden layer.
+    h.results->setVisible(false);
+    QVERIFY2(QTest::qWaitFor([&] { return !h.globe->mesh(); }, 5000), "the mesh stayed");
+    QTRY_VERIFY2(!h.globe->meshLocatorPending(), "the build never ended");
+    QTest::qWait(200);
+    QVERIFY2(!h.globe->meshLocator(), "a locator was adopted for a hidden layer");
+    QVERIFY(!h.globe->sceneItem()->meshLocator());
+    // Shown again: a build for it, adopted, off the GUI thread.
+    h.results->setVisible(true);
+    QVERIFY2(h.waitForMesh(), "the mesh did not come back");
+    QTRY_VERIFY2(h.globe->meshLocator(), "no locator back on the terrain");
+    QVERIFY(h.globe->meshLocatorBuiltOffGuiThread());
+    QVERIFY(!h.globe->meshLocatorPending());
+    QCOMPARE(h.globe->meshLocatorBuilds(), builds + 2);
+    QTRY_VERIFY(h.globe->sceneItem()->meshLocator() == h.globe->meshLocator());
+    QVERIFY(h.globe->meshLocatorBands() &&
+            h.globe->sceneItem()->meshLocatorBands() == h.globe->meshLocatorBands());
+}
+
+void TestGlobeMeshView::theBandsBuildOffTheGuiThread()
+{
+    // S2 Slice C (2026-12-11): under a terrain the leaves' bands read the cached tiles (385 ms at
+    // 6M cells with every tile under the mesh cached at a lidar DEM's zoom): they are built off
+    // the GUI thread, first in the locator's job, then one build at a time per burst of tiles, a
+    // request during a build kept for one more after it (the tiles it brought). The view says a
+    // build is pending in between; the item takes each result.
+    constexpr double kGround = 50.0;
+    Harness h;
+    QVERIFY(h.open());
+    QVERIFY(h.addResults());
+    QVERIFY(h.waitForMesh());
+    const GeoFrame &frame = *h.globe->frame();
+    const QString dem = writeFlatDem(*h.globe, h.centerOf(kCells / 2),
+                                     QStringLiteral("bands-worker-flat-50m.tif"), kGround);
+    QVERIFY(!dem.isEmpty());
+    TerrainSource source;
+    source.path = dem;
+    source.name = QStringLiteral("flat");
+    h.window->terrainDisplay()->setSource(source);
+    TerrainTileSource *terrain = h.globe->terrain();
+    QVERIFY(terrain);
+    // One event-loop pass at a time, so what the locator's adoption pass leaves is seen before
+    // the next: the locator comes with its bands, both the worker's (one build, counted when its
+    // job started), and the adoption asks for fresh ones (tiles may have landed under the job).
+    quint64 bandsAtJobStart = 0;
+    bool jobSeen = false;
+    QVERIFY2(passesUntil(
+                 [&] {
+                     if (!jobSeen && h.globe->meshLocatorPending()) {
+                         jobSeen = true;
+                         bandsAtJobStart = h.globe->meshBandsBuilds();
+                     }
+                     return h.globe->meshLocator() != nullptr;
+                 },
+                 15000),
+             "no locator on the terrain");
+    QVERIFY2(jobSeen, "the locator was never pending: built with the geometry on the GUI thread");
+    QVERIFY(h.globe->mesh() && h.globe->mesh()->onGround);
+    QVERIFY2(h.globe->meshLocatorBands(), "the locator came without its bands");
+    QVERIFY2(h.globe->meshBandsBuiltOffGuiThread(), "the first bands were built on the GUI thread");
+    QVERIFY2(h.globe->meshLocatorCameWithBands(), "the bands were built apart from the locator");
+    QVERIFY2(h.globe->meshBandsBuilds() == bandsAtJobStart + 1,
+             "the adoption did not ask for fresh bands");
+    QTRY_VERIFY2(bandsHold(*h.globe, kGround), "the bands do not hold the terrain");
+    QTest::qWait(600); // the first tiles' bands
+    QTRY_VERIFY(!h.globe->meshBandsPending());
+    QVERIFY(h.globe->sceneItem()->meshLocatorBands() == h.globe->meshLocatorBands());
+
+    // A rebuild asked for (a burst settled): pending until the worker's result lands; one asked
+    // for meanwhile is kept, and runs once after it.
+    const auto before = h.globe->meshLocatorBands();
+    const quint64 builds = h.globe->meshBandsBuilds();
+    QVERIFY(QMetaObject::invokeMethod(h.globe, "invalidateMeshBands"));
+    QVERIFY2(h.globe->meshBandsPending(), "the bands were built in place, on the GUI thread");
+    QCOMPARE(h.globe->meshLocatorBands(), before); // the result needs an event-loop pass
+    QCOMPARE(h.globe->meshBandsBuilds(), builds + 1);
+    QVERIFY(QMetaObject::invokeMethod(h.globe, "invalidateMeshBands"));
+    QCOMPARE(h.globe->meshBandsBuilds(), builds + 1); // kept, not started
+    QTRY_COMPARE(h.globe->meshBandsBuilds(), builds + 2);
+    QTRY_VERIFY(!h.globe->meshBandsPending());
+    QVERIFY2(h.globe->meshLocatorBands() != before, "the bands were not rebuilt");
+    QVERIFY2(h.globe->meshBandsBuiltOffGuiThread(), "the rebuilt bands came from the GUI thread");
+    QVERIFY(h.globe->sceneItem()->meshLocatorBands() == h.globe->meshLocatorBands());
+    QVERIFY(bandsHold(*h.globe, kGround));
+    QCOMPARE(h.globe->meshLocatorBands()->terrainRevision, terrain->revision());
+
+    // A real burst: a zoom level's tiles over the mesh, not cached yet, land; the bands follow.
+    std::vector<std::pair<double, double>> lonLat;
+    for (const QPointF &p : h.results->m_sceneVerts) {
+        double lon = 0.0;
+        double lat = 0.0;
+        QVERIFY(frame.canvasToGeodetic(p.x(), -p.y(), lon, lat));
+        lonLat.emplace_back(lon, lat);
+    }
+    QSet<TileId> tiles;
+    for (int z = terrain->maxDataZoom(); z >= 0 && tiles.isEmpty(); --z)
+        for (const auto &[lon, lat] : lonLat) {
+            const TileId tile = TilePyramid::tileAt(lon, lat, z);
+            if (!terrain->heightTile(tile, false))
+                tiles.insert(tile);
+        }
+    QVERIFY2(!tiles.isEmpty(), "every zoom level over the mesh is cached already");
+    const auto asked = h.globe->meshLocatorBands();
+    for (const TileId &tile : tiles)
+        terrain->heightTile(tile, true);
+    terrain->endFrame();
+    QVERIFY2(QTest::qWaitFor(
+                 [&] {
+                     for (const TileId &tile : tiles)
+                         if (!terrain->heightTile(tile, false))
+                             return false;
+                     return true;
+                 },
+                 10000),
+             "the tiles over the mesh never came");
+    QTRY_VERIFY2(h.globe->meshLocatorBands() != asked, "the burst did not rebuild the bands");
+    QTRY_VERIFY(!h.globe->meshBandsPending());
+    QVERIFY2(h.globe->meshBandsBuiltOffGuiThread(), "the burst's bands came from the GUI thread");
+    QVERIFY(h.globe->sceneItem()->meshLocatorBands() == h.globe->meshLocatorBands());
+    QVERIFY(bandsHold(*h.globe, kGround));
+}
+
+void TestGlobeMeshView::onGroundMeshHasALocator()
+{
+    // Scalability S2 (2026-12-11): on the ground (the bed as the ground, or a terrain) the cells
+    // are found per pixel by a locator built from the mesh's topology, with the ground's height
+    // band under each of its leaves; the scene item holds both. At the bed there is none.
+    Harness h;
+    QVERIFY(h.open());
+    QVERIFY(h.addResults());
+    QVERIFY(h.waitForMesh());
+    TerrainDisplayModel *display = h.window->terrainDisplay();
+    display->setMeshPlacement(MeshPlacement::Draped);
+    QTRY_VERIFY2(h.globe->mesh() && h.globe->mesh()->onGround, "the mesh is not on the ground");
+    // One pass at a time: the pass that adopts the locator leaves its bands built in place (no
+    // tiles to read at the bed: nothing for the worker).
+    QVERIFY2(passesUntil([&] { return h.globe->meshLocator() != nullptr; }, 10000),
+             "no locator on the ground");
+    QVERIFY2(h.globe->meshLocatorBands() && !h.globe->meshBandsPending() &&
+                 !h.globe->meshBandsBuiltOffGuiThread(),
+             "the bands at the bed were not built in place with the locator");
+    QCOMPARE(h.globe->meshLocator()->geomRevision, h.globe->mesh()->geomRevision);
+    QCOMPARE(h.globe->meshLocator()->cellCount, h.globe->mesh()->cellCount);
+    QVERIFY2(h.globe->meshLocatorBands(), "no bands");
+    QCOMPARE(h.globe->meshLocatorBands()->locatorRevision, h.globe->meshLocator()->revision);
+    QCOMPARE(h.globe->meshLocatorBands()->terrainRevision, quint64(0)); // the bed, no terrain
+    QTest::qWait(100);
+    QVERIFY2(h.globe->sceneItem()->meshLocator() == h.globe->meshLocator(),
+             "the item does not hold the locator");
+    QVERIFY2(h.globe->sceneItem()->meshLocatorBands() == h.globe->meshLocatorBands(),
+             "the item does not hold the bands");
+    const quint64 builds = h.globe->meshLocatorBuilds();
+    QVERIFY(builds >= 1);
+
+    // At the bed: no locator (the cells are geometry there).
+    display->setMeshPlacement(MeshPlacement::AtBed);
+    QTRY_VERIFY(h.globe->mesh() && !h.globe->mesh()->onGround);
+    QTRY_VERIFY2(!h.globe->meshLocator(), "a locator at the bed");
+    QTest::qWait(100);
+    QVERIFY(!h.globe->sceneItem()->meshLocator() && !h.globe->sceneItem()->meshLocatorBands());
+
+    // A terrain (the document's first: the mesh goes on it): the locator again, its bands from
+    // the terrain's tiles.
+    const QString dem = writeFlatDem(*h.globe, h.centerOf(kCells / 2),
+                                     QStringLiteral("locator-flat-50m.tif"), 50.0);
+    QVERIFY(!dem.isEmpty());
+    TerrainSource source;
+    source.path = dem;
+    source.name = QStringLiteral("flat");
+    display->setSource(source);
+    QVERIFY2(QTest::qWaitFor([&] { return h.globe->terrain()->probe().ok; }, 10000), "no probe");
+    QTRY_VERIFY2(h.globe->mesh() && h.globe->mesh()->onGround, "the mesh is not on the terrain");
+    QTRY_VERIFY2(h.globe->meshLocator() && h.globe->meshLocatorBands() &&
+                     h.globe->meshLocatorBands()->terrainRevision > 0,
+                 "no locator with bands from the terrain");
+    QTest::qWait(600); // the first tiles' re-placements
+    QVERIFY(h.globe->sceneItem()->meshLocator() == h.globe->meshLocator());
+    QVERIFY(h.globe->sceneItem()->meshLocatorBands() == h.globe->meshLocatorBands());
+    // The leaves' bands hold the terrain, 50 m up, about the bed's mid heights.
+    const auto locator = h.globe->meshLocator();
+    const auto bands = h.globe->meshLocatorBands();
+    QCOMPARE(bands->minMax.size(), locator->leaves.size() * 2);
+    for (std::size_t l = 0; l < locator->leaves.size(); ++l) {
+        const double lo = locator->leaves[l].midHeight + bands->minMax[2 * l];
+        const double hi = locator->leaves[l].midHeight + bands->minMax[2 * l + 1];
+        QVERIFY2(lo <= 50.0 && 50.0 <= hi,
+                 qPrintable(QStringLiteral("leaf %1: the band %2..%3 misses the terrain at 50 m")
+                                .arg(l)
+                                .arg(lo)
+                                .arg(hi)));
+    }
+}
+
+void TestGlobeMeshView::aBurstOfTilesRebuildsTheBandsAlone()
+{
+    // Scalability S2 (2026-12-11): terrain tiles landing under the mesh rebuild the leaves'
+    // height bands once per burst and never the locator (its tables depend on the geometry and
+    // the relief alone).
+    constexpr double kGround = 50.0;
+    Harness h;
+    QVERIFY(h.open());
+    QVERIFY(h.addResults());
+    QVERIFY(h.waitForMesh());
+    const GeoFrame &frame = *h.globe->frame();
+    const QString dem = writeFlatDem(*h.globe, h.centerOf(kCells / 2),
+                                     QStringLiteral("bands-flat-50m.tif"), kGround);
+    QVERIFY(!dem.isEmpty());
+    TerrainSource source;
+    source.path = dem;
+    source.name = QStringLiteral("flat");
+    h.window->terrainDisplay()->setSource(source);
+    TerrainTileSource *terrain = h.globe->terrain();
+    QVERIFY(terrain);
+    QVERIFY2(QTest::qWaitFor([&] { return terrain->probe().ok; }, 10000), "no probe");
+    QTRY_VERIFY2(h.globe->mesh() && h.globe->mesh()->onGround, "the mesh is not on the ground");
+    QTRY_VERIFY2(h.globe->meshLocator() && h.globe->meshLocatorBands(), "no locator");
+    QTest::qWait(600); // the probe's and the first tiles' re-placements
+    std::vector<std::pair<double, double>> lonLat;
+    for (const QPointF &p : h.results->m_sceneVerts) {
+        double lon = 0.0;
+        double lat = 0.0;
+        QVERIFY(frame.canvasToGeodetic(p.x(), -p.y(), lon, lat));
+        lonLat.emplace_back(lon, lat);
+    }
+    const int zoom = terrain->maxDataZoom();
+    QVERIFY2(zoom >= 5, "the burst needs five zoom levels");
+    std::vector<QSet<TileId>> batches;
+    for (int z = zoom - 4; z <= zoom; ++z) {
+        QSet<TileId> tiles;
+        for (const auto &[lon, lat] : lonLat) {
+            const TileId tile = TilePyramid::tileAt(lon, lat, z);
+            if (!terrain->heightTile(tile, false))
+                tiles.insert(tile);
+        }
+        if (!tiles.isEmpty())
+            batches.push_back(tiles);
+    }
+    QVERIFY2(batches.size() >= 4,
+             qPrintable(QStringLiteral("only %1 zoom levels were not cached").arg(batches.size())));
+    const auto locator = h.globe->meshLocator();
+    const auto bands = h.globe->meshLocatorBands();
+    const quint64 locatorBuilds = h.globe->meshLocatorBuilds();
+    const quint64 bandsBuilds = h.globe->meshBandsBuilds();
+    const quint64 revision = terrain->drapeRevision();
+    for (const QSet<TileId> &tiles : batches) {
+        for (const TileId &tile : tiles)
+            terrain->heightTile(tile, true);
+        terrain->endFrame();
+        QTest::qWait(60);
+    }
+    QVERIFY2(QTest::qWaitFor(
+                 [&] {
+                     for (const QSet<TileId> &tiles : batches)
+                         for (const TileId &tile : tiles)
+                             if (!terrain->heightTile(tile, false))
+                                 return false;
+                     return true;
+                 },
+                 10000),
+             "the tiles over the mesh never came");
+    QVERIFY(terrain->drapeRevision() > revision);
+    QTest::qWait(600);
+    QVERIFY2(h.globe->meshBandsBuilds() - bandsBuilds == 1,
+             qPrintable(QStringLiteral("the burst built the bands %1 times, not once")
+                            .arg(h.globe->meshBandsBuilds() - bandsBuilds)));
+    QVERIFY2(h.globe->meshLocatorBuilds() == locatorBuilds,
+             qPrintable(QStringLiteral("the burst built the locator %1 times")
+                            .arg(h.globe->meshLocatorBuilds() - locatorBuilds)));
+    QCOMPARE(h.globe->meshLocator(), locator);
+    QVERIFY2(h.globe->meshLocatorBands() != bands, "the bands were not rebuilt");
+    QVERIFY(h.globe->sceneItem()->meshLocatorBands() == h.globe->meshLocatorBands());
 }
 
 void TestGlobeMeshView::selectionChangesKeepTheColorsAndFields()

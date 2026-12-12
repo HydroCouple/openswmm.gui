@@ -57,6 +57,12 @@ public:
         auto mesh = std::make_unique<MeshPass>();
         m_mesh = mesh.get();
         m_renderer.addPass(std::move(mesh));
+        // Owner 2026-12-10 (W): the subcatchments painted onto the ground (the terrain, the
+        // cells at their bed, the plane), over the cells, under the water and the network.
+        auto catchments = std::make_unique<MeshPass>();
+        catchments->setEdgeFade(false); // a polygon's slab triangle can be thin; its ring is not
+        m_catchments = catchments.get();
+        m_renderer.addPass(std::move(catchments));
         // P5.7d: the water over the cells, under the network.
         auto water = std::make_unique<WaterPass>();
         m_water = water.get();
@@ -97,6 +103,21 @@ public:
             m_renderer.release();
             m_rhi = rhi();
             m_color = nullptr;
+            // Scalability S0 (2026-12-10): which adapter draws the 3D view. A software adapter
+            // (a remote desktop, a virtual machine, a missing driver) is slow whatever the scene.
+            if (m_rhi) {
+                const QRhiDriverInfo info = m_rhi->driverInfo();
+                if (info.deviceType == QRhiDriverInfo::CpuDevice)
+                    qCWarning(lcRenderPerf).nospace()
+                        << "3D view: software graphics adapter \"" << info.deviceName.constData()
+                        << "\" (" << m_rhi->backendName() << "); rendering will be slow";
+                else if (renderPerf())
+                    qCInfo(lcRenderPerf).nospace()
+                        << "globe adapter: \"" << info.deviceName.constData() << "\", type "
+                        << int(info.deviceType) << " (1 integrated, 2 discrete, 5 cpu), backend "
+                        << m_rhi->backendName() << ", max texture "
+                        << m_rhi->resourceLimit(QRhi::TextureSizeMax);
+            }
         }
     }
 
@@ -126,6 +147,13 @@ public:
                              item->m_meshColors ? item->m_meshColors->edgeColor : QColor());
         m_mesh->setSelection(item->m_meshSelection);
         m_mesh->setFields(item->m_meshFields);
+        m_mesh->setLocator(item->m_meshLocator);           // S2
+        m_mesh->setLocatorBands(item->m_meshLocatorBands); // S2
+        m_catchments->setMesh(item->m_catchments);
+        m_catchments->setColors(item->m_catchmentColors);
+        m_catchments->setEdgeStyle(
+            item->m_catchmentColors ? item->m_catchmentColors->edgeWidth : 0.0,
+            item->m_catchmentColors ? item->m_catchmentColors->edgeColor : QColor());
         m_water->setWater(item->m_water);
         m_water->setLevels(item->m_waterLevels);
         m_water->setLook(item->m_waterLook);
@@ -158,6 +186,8 @@ public:
         m_input.sunAltitude = item->m_lighting.sunAltitude;
         m_input.shadingStrength = item->m_lighting.shadingStrength;
         m_input.sunBrightness = item->m_lighting.brightness;
+        m_input.meshBedGround = item->m_meshBedGround;
+        m_input.meshBedTop = item->m_meshBedTop;
         m_valid = true;
     }
 
@@ -175,6 +205,7 @@ public:
                     << " ms, uploads " << s.uploads << " (" << s.uploadBytes << " B), tiles "
                     << s.tilesSelected << " (own " << s.tilesOwnImage << ", ancestor "
                     << s.tilesAncestor << ", bare " << s.tilesBare << ")"
+                    << (s.groundDecal ? ", imagery on the mesh bed" : "")
                     << (s.pending ? ", pending" : "");
             if (s.pending)
                 update();
@@ -224,6 +255,7 @@ private:
     MeshOverlayPass *m_overlay = nullptr; ///< Owned by m_renderer (P5.8).
     ParticlePass *m_particles = nullptr;  ///< Owned by m_renderer (Particle Tracer).
     ExtrusionPass *m_extrusion = nullptr; ///< Owned by m_renderer (owner 2026-12-09).
+    MeshPass *m_catchments = nullptr;     ///< Owned by m_renderer (owner 2026-12-10, W).
     NetworkPass *m_vectors = nullptr;     ///< P4.6d, owned by m_renderer.
     NetworkPass *m_network = nullptr; ///< Owned by m_renderer.
     SurchargePass *m_surcharge = nullptr; ///< R40, owned by m_renderer.
@@ -280,6 +312,15 @@ void GlobeSceneItem::setDisplay(const TerrainDisplayModel::Display &display, dou
         return;
     m_display = display;
     m_baseHeight = baseHeight;
+    update();
+}
+
+void GlobeSceneItem::setMeshBedGround(bool on, double top)
+{
+    if (on == m_meshBedGround && top == m_meshBedTop)
+        return;
+    m_meshBedGround = on;
+    m_meshBedTop = top;
     update();
 }
 
@@ -363,6 +404,22 @@ void GlobeSceneItem::setExtrusionValues(std::shared_ptr<const ExtrusionValuesSna
     update();
 }
 
+void GlobeSceneItem::setCatchments(std::shared_ptr<const MeshSnapshot> catchments)
+{
+    if (catchments == m_catchments)
+        return;
+    m_catchments = std::move(catchments);
+    update();
+}
+
+void GlobeSceneItem::setCatchmentColors(std::shared_ptr<const MeshColorsSnapshot> colors)
+{
+    if (colors == m_catchmentColors)
+        return;
+    m_catchmentColors = std::move(colors);
+    update();
+}
+
 void GlobeSceneItem::setMesh(std::shared_ptr<const MeshSnapshot> mesh)
 {
     if (mesh == m_mesh)
@@ -384,6 +441,22 @@ void GlobeSceneItem::setMeshSelection(std::shared_ptr<const MeshSelectionSnapsho
     if (selection == m_meshSelection)
         return;
     m_meshSelection = std::move(selection);
+    update();
+}
+
+void GlobeSceneItem::setMeshLocator(std::shared_ptr<const MeshLocatorSnapshot> locator)
+{
+    if (locator == m_meshLocator)
+        return;
+    m_meshLocator = std::move(locator);
+    update();
+}
+
+void GlobeSceneItem::setMeshLocatorBands(std::shared_ptr<const MeshLocatorBands> bands)
+{
+    if (bands == m_meshLocatorBands)
+        return;
+    m_meshLocatorBands = std::move(bands);
     update();
 }
 

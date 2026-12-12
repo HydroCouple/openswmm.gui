@@ -34,6 +34,17 @@ TerrainDisplayModel::Display clamped(TerrainDisplayModel::Display d)
     return d;
 }
 
+/*! \brief \p d on a Ground of \p kind: a change of kind takes the kind's default placements. */
+TerrainDisplayModel::Display onGround(TerrainDisplayModel::Display d, HeightSource kind)
+{
+    if (kind == d.heightSource)
+        return d;
+    d.heightSource = kind;
+    d.networkPlacement = defaultNetworkPlacement(kind);
+    d.meshPlacement = defaultMeshPlacement(kind);
+    return d;
+}
+
 } // namespace
 
 TerrainDisplayModel::TerrainDisplayModel(QObject *parent) : QObject(parent) {}
@@ -89,9 +100,14 @@ void TerrainDisplayModel::setNetworkPlacement(NetworkPlacement placement)
 
 void TerrainDisplayModel::setHeightSource(HeightSource source)
 {
-    Display d = m_display;
-    d.heightSource = source;
-    setDisplay(d);
+    setDisplay(onGround(m_display, source));
+}
+
+void TerrainDisplayModel::chooseTerrain(const QString &path)
+{
+    if (!path.isEmpty() && path != m_source.path)
+        emit terrainRequested(path); // the document answers with setSource()
+    setHeightSource(HeightSource::Terrain);
 }
 
 void TerrainDisplayModel::setMeshPlacement(MeshPlacement placement)
@@ -111,7 +127,10 @@ void TerrainDisplayModel::setSurfaceKind(SurfaceKind kind)
 
 void TerrainDisplayModel::setDisplay(const Display &display)
 {
-    const Display d = clamped(display);
+    Display d = clamped(display);
+    // What is on offer now was on offer when these choices were made.
+    d.terrainSeen = d.terrainSeen || hasTerrain();
+    d.meshSeen = d.meshSeen || m_meshAvailable;
     if (d == m_display)
         return;
     m_display = d;
@@ -122,8 +141,40 @@ void TerrainDisplayModel::setSource(const TerrainSource &source)
 {
     if (source == m_source)
         return;
+    const bool had = hasTerrain();
     m_source = source;
+    Display d = m_display;
+    if (hasTerrain() && !d.terrainSeen)
+        d = onGround(d, HeightSource::Terrain); // the document's first terrain is its Ground
+    else if (had && !hasTerrain() && d.heightSource == HeightSource::Terrain)
+        d = onGround(d, m_meshAvailable ? HeightSource::MeshBed : HeightSource::ReferencePlane);
+    if (had || hasTerrain())
+        d.terrainSeen = hasTerrain();
+    setDisplay(d);
     emit sourceChanged();
+}
+
+void TerrainDisplayModel::setTerrainChoices(const QList<TerrainChoice> &choices)
+{
+    if (choices == m_terrainChoices)
+        return;
+    m_terrainChoices = choices;
+    emit groundChoicesChanged();
+}
+
+void TerrainDisplayModel::setMeshAvailable(bool available)
+{
+    if (available == m_meshAvailable)
+        return;
+    m_meshAvailable = available;
+    Display d = m_display;
+    if (available && !d.meshSeen && d.heightSource == HeightSource::ReferencePlane && !hasTerrain())
+        d = onGround(d, HeightSource::MeshBed); // the first mesh of a document on the plane
+    else if (!available && d.heightSource == HeightSource::MeshBed)
+        d = onGround(d, hasTerrain() ? HeightSource::Terrain : HeightSource::ReferencePlane);
+    d.meshSeen = available;
+    setDisplay(d);
+    emit groundChoicesChanged();
 }
 
 void TerrainDisplayModel::setBaseHeight(double height)

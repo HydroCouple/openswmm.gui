@@ -1,0 +1,354 @@
+#version 440
+
+// Scalability S2: the 2D mesh on the ground by a per-pixel cell locator (meshlocator.h), the rules
+// of mesh_cells_decal.frag and mesh_field.frag drawn another way. The fragment is a face of a
+// leaf's box turned away from the eye (mesh_locate.vert). The ground under its pixel is read back
+// from the terrain's depth (binding 9), taken through the projection and the view into the
+// locator's anchor frame, then into the leaf's frame (scene x, y about the leaf's center, height
+// about its mid height). Inside the leaf's box and height band, the point's bin names the
+// candidate triangles; the first that contains the point (barycentric coordinates, in float about
+// the triangle's first vertex) is the cell's. The cell then draws as at the bed, in one pass: its
+// color; the fields of this draw over it (up to two, locate.stage.y; mesh_field.frag's rules, the
+// value's change per pixel from the triangle's own gradients); its edges (the barycentric distance
+// in device pixels; a quad's diagonal is no edge; fading as the cells shrink; the nearest edge's
+// own stroke when the colors carry one per edge, locate.edge.w); the selection's fill and
+// outline; the selected edges' stroke (locate.exposure.z). The sun lights the ground's own slope.
+// The ground's depth goes back by the drape margin under the cells. With more than two field
+// layers, later draws (locate.stage.x 0) add their fields and the last draws the edges and the
+// selection (locate.stage.z).
+
+layout(location = 0) in vec3 eyePosition;
+layout(location = 1) flat in vec3 faceNormal;
+layout(location = 2) flat in int leafIndex;
+
+layout(location = 0) out vec4 fragColor;
+
+layout(std140, binding = 0) uniform Locate {
+    mat4 viewFromAnchor;
+    mat4 projection;
+    mat4 anchorFromEye;
+    mat4 eyeFromClip;
+    vec4 viewport;      // device width, device height, device pixel ratio, orthographic (1)
+    vec4 up;            // the zenith in eye space
+    vec4 light;         // the sun in eye space (xyz), shading strength (0: unlit)
+    vec4 edge;          // edge half width, selection outline half width, fade size (device px), strokes per edge (1)
+    vec4 edgeColor;     // straight RGBA
+    vec4 selectionFill; // straight RGBA, over a selected cell
+    vec4 selectionEdge; // straight RGBA, along a selected cell's edges
+    vec4 exposure;      // the sun's brightness on the lit face (1 unlit), -, selected edge stroke half width (0 none), -
+    vec4 decal;         // -, -, 1 when clip depth runs 0 to 1, 1 when the rows run against clip y
+    vec4 drape;         // the ground's push-back: meters, a share of the distance, ortho per meter
+    vec4 grid;          // bins along a leaf's edge, texels per leaf, -, -
+    vec4 stage;         // draw the cells (1), field layers in this draw (0..2), draw the edges and the selection (1), -
+} locate;
+
+// mesh_field.frag's Field block, for each of the draw's two field layers.
+layout(std140, binding = 16) uniform FieldA {
+    vec4 mode;   // kind (0 colors, 1 bands, 2 isolines), level count, with values (1), -
+    vec4 limits; // cutoff, lower limit, upper limit, -
+    vec4 below;  // Colors with values: under the lower limit
+    vec4 levels[256]; // the level, its half width (logical px)
+    vec4 colors[256]; // Bands: per band; Isolines: [0]
+} fieldA;
+
+layout(std140, binding = 17) uniform FieldB {
+    vec4 mode;
+    vec4 limits;
+    vec4 below;
+    vec4 levels[256];
+    vec4 colors[256];
+} fieldB;
+
+layout(binding = 1) uniform sampler2D cellColors;  // one RGBA8 per cell, 2,048 wide
+layout(binding = 2) uniform sampler2D cellFlags;   // one R8 per cell: 1 selected
+layout(binding = 3) uniform sampler2D vertices;    // RGBA32F: two vertices' scene x, y (origin-relative)
+layout(binding = 4) uniform usampler2D triangles;  // RGBA32UI, two per triangle: v0, v1, v2, cell|mask; e0, e1, e2, -
+layout(binding = 5) uniform usampler2D bins;       // RG32UI per bin: offset, count
+layout(binding = 6) uniform sampler2D leaves;      // RGBA32F, 16 per leaf (mesh_locate.vert)
+layout(binding = 7) uniform usampler2D candidates; // R32UI: triangle indices
+layout(binding = 8) uniform sampler2D edgeColors;  // C6b: one straight RGBA per edge, 2,048 wide
+layout(binding = 9) uniform sampler2D terrainDepth;
+layout(binding = 10) uniform sampler2D edgeWidths; // C6b: one width (logical px) per edge
+layout(binding = 11) uniform sampler2D edgeFlags;  // 1 where the edge is selected
+layout(binding = 12) uniform sampler2D fieldValuesA; // RGBA32F per triangle: its corners, w 1 if set, 2,048 wide
+layout(binding = 13) uniform sampler2D fieldColorsA; // RGBA8, three per triangle (Colors), 4,096 wide
+layout(binding = 14) uniform sampler2D fieldValuesB;
+layout(binding = 15) uniform sampler2D fieldColorsB;
+
+const uint kNone = 0xffffffffu;
+const float kInsideEps = 1.0e-5;
+
+vec4 leafTexel(int leaf, int k)
+{
+    int i = leaf * int(locate.grid.y) + k;
+    return texelFetch(leaves, ivec2(i % 4096, i / 4096), 0);
+}
+
+ivec2 wide(uint index)
+{
+    return ivec2(int(index % 4096u), int(index / 4096u));
+}
+
+ivec2 narrow(uint index)
+{
+    return ivec2(int(index % 2048u), int(index / 2048u));
+}
+
+// Two vertices per RGBA32F texel: the even one in xy, the odd one in zw.
+vec2 vertexAt(uint v)
+{
+    vec4 pair = texelFetch(vertices, wide(v >> 1u), 0);
+    return (v & 1u) == 0u ? pair.xy : pair.zw;
+}
+
+// Premultiplied top over premultiplied under.
+vec4 over(vec4 top, vec4 under)
+{
+    return top + under * (1.0 - top.a);
+}
+
+// A straight color at coverage c, premultiplied.
+vec4 premultiplied(vec4 straight, float c)
+{
+    float a = straight.a * c;
+    return vec4(straight.rgb * a, a);
+}
+
+bool edgeSelected(uint id)
+{
+    return id != kNone && texelFetch(edgeFlags, narrow(id), 0).r * 255.0 >= 0.5;
+}
+
+// mesh_field.frag's display of field layer `which` (0 A, 1 B) of this draw over the cell at
+// `tri`: premultiplied, alpha 0 where it draws nothing. `grad` maps a corner's weight to its
+// change per device pixel across and down the screen (the triangle's barycentric gradients along
+// the ground point's change), `lit` the sun's factor on the ground.
+vec4 fieldColor(int which, uint tri, vec3 bary, mat3x2 grad, float lit)
+{
+    vec4 corners = which == 0 ? texelFetch(fieldValuesA, narrow(tri), 0)
+                              : texelFetch(fieldValuesB, narrow(tri), 0);
+    vec4 mode = which == 0 ? fieldA.mode : fieldB.mode;
+    vec4 limits = which == 0 ? fieldA.limits : fieldB.limits;
+    float value = dot(bary, corners.xyz);
+    int kind = int(mode.x + 0.5);
+    int count = int(mode.y + 0.5);
+    if (kind == 0) {
+        if (mode.z > 0.5) {
+            if (corners.w < 0.5 || value <= limits.x)
+                return vec4(0.0);
+            if (value < limits.y) {
+                vec4 below = which == 0 ? fieldA.below : fieldB.below;
+                return below.a <= 0.0 ? vec4(0.0) : vec4(below.rgb * lit, below.a);
+            }
+        }
+        uint first = tri * 3u;
+        vec4 color = which == 0 ? bary.x * texelFetch(fieldColorsA, wide(first), 0) +
+                                      bary.y * texelFetch(fieldColorsA, wide(first + 1u), 0) +
+                                      bary.z * texelFetch(fieldColorsA, wide(first + 2u), 0)
+                                : bary.x * texelFetch(fieldColorsB, wide(first), 0) +
+                                      bary.y * texelFetch(fieldColorsB, wide(first + 1u), 0) +
+                                      bary.z * texelFetch(fieldColorsB, wide(first + 2u), 0);
+        return color.a <= 0.0 ? vec4(0.0) : vec4(color.rgb * lit, color.a);
+    }
+    if (corners.w < 0.5)
+        return vec4(0.0);
+    if (kind == 2) {
+        // The value's change per device pixel: its gradient over the triangle along the screen.
+        vec2 change = grad * corners.xyz;
+        float perPixel = max(length(change), 1e-20);
+        float coverage = 0.0;
+        for (int i = 0; i < 256; ++i) {
+            if (i >= count)
+                break;
+            vec4 level = which == 0 ? fieldA.levels[i] : fieldB.levels[i];
+            float distancePx = abs(value - level.x) / perPixel;
+            float halfWidth = level.y * locate.viewport.z;
+            coverage = max(coverage, clamp(halfWidth + 0.5 - distancePx, 0.0, 1.0));
+        }
+        if (coverage <= 0.0)
+            return vec4(0.0);
+        return (which == 0 ? fieldA.colors[0] : fieldB.colors[0]) * coverage;
+    }
+    if (value < limits.y || value <= limits.x || value > limits.z)
+        return vec4(0.0);
+    int band = 0;
+    for (int i = 0; i < 255; ++i) {
+        if (i >= count)
+            break;
+        float level = which == 0 ? fieldA.levels[i].x : fieldB.levels[i].x;
+        if (level <= value)
+            band = i + 1;
+    }
+    vec4 color = which == 0 ? fieldA.colors[band] : fieldB.colors[band];
+    return vec4(color.rgb * lit, color.a);
+}
+
+void main()
+{
+    bool orthographic = locate.viewport.w > 0.5;
+    bool front = (orthographic ? faceNormal.z : -dot(faceNormal, eyePosition)) > 0.0;
+    // The ground under this pixel, back through the projection and the view.
+    float groundDepth = texelFetch(terrainDepth, ivec2(gl_FragCoord.xy), 0).r;
+    vec2 ndc = gl_FragCoord.xy / locate.viewport.xy * 2.0 - 1.0;
+    if (locate.decal.w > 0.5)
+        ndc.y = -ndc.y;
+    float z = locate.decal.z > 0.5 ? groundDepth : groundDepth * 2.0 - 1.0;
+    vec4 eyeH = locate.eyeFromClip * vec4(ndc, z, 1.0);
+    vec3 eyeAt = eyeH.xyz / eyeH.w;
+    vec3 world = (locate.anchorFromEye * vec4(eyeAt, 1.0)).xyz;
+    // Into the leaf's frame.
+    int leaf = leafIndex;
+    vec4 anchorBin = leafTexel(leaf, 0);
+    vec3 r0 = leafTexel(leaf, 4).xyz;
+    vec3 r1 = leafTexel(leaf, 5).xyz;
+    vec3 r2 = leafTexel(leaf, 6).xyz;
+    vec4 box = leafTexel(leaf, 7);
+    vec4 heights = leafTexel(leaf, 8);
+    vec3 p = world - anchorBin.xyz;
+    vec3 local = vec3(dot(r0, p), dot(r1, p), dot(r2, p));
+    vec2 xy = box.xy + local.xy;
+    // Before any discard: the derivatives need the whole quad.
+    vec2 dxdx = dFdx(xy);
+    vec2 dxdy = dFdy(xy);
+    vec3 slopeX = dFdx(eyeAt);
+    vec3 slopeY = dFdy(eyeAt);
+    // The box with a millimeter to spare: a ground point on the mesh's boundary is the
+    // triangle's by its tolerance, as the prism decal has it.
+    const float kBoxEps = 1.0e-3;
+    bool inside = !front && groundDepth > 0.0 && abs(local.x) <= box.z + kBoxEps &&
+                  abs(local.y) <= box.w + kBoxEps && local.z >= heights.x && local.z <= heights.y;
+    if (!inside)
+        discard;
+
+    // The bin's candidates: the first triangle that contains the point.
+    int G = int(locate.grid.x);
+    ivec2 g = clamp(ivec2((local.xy + box.zw) / (2.0 * box.zw) * float(G)), ivec2(0), ivec2(G - 1));
+    uint bin = uint(anchorBin.w) + uint(g.y * G + g.x);
+    uvec2 range = texelFetch(bins, wide(bin), 0).rg;
+    uint found = kNone;
+    uint word = 0u;
+    vec3 bary = vec3(0.0);
+    vec2 e1 = vec2(0.0);
+    vec2 e2 = vec2(0.0);
+    float det = 1.0;
+    for (uint i = 0u; i < range.y && i < 4096u; ++i) {
+        uint t = texelFetch(candidates, wide(range.x + i), 0).r;
+        uvec4 tri = texelFetch(triangles, wide(2u * t), 0);
+        vec2 a = vertexAt(tri.x);
+        vec2 ea = vertexAt(tri.y) - a;
+        vec2 eb = vertexAt(tri.z) - a;
+        vec2 q = xy - a;
+        float d = ea.x * eb.y - ea.y * eb.x;
+        if (abs(d) < 1e-30)
+            continue;
+        float l1 = (q.x * eb.y - q.y * eb.x) / d;
+        float l2 = (ea.x * q.y - ea.y * q.x) / d;
+        float l0 = 1.0 - l1 - l2;
+        if (l0 >= -kInsideEps && l1 >= -kInsideEps && l2 >= -kInsideEps) {
+            found = t;
+            word = tri.w;
+            bary = vec3(l0, l1, l2);
+            e1 = ea;
+            e2 = eb;
+            det = d;
+            break;
+        }
+    }
+    if (found == kNone)
+        discard;
+    uvec3 edgeIds = texelFetch(triangles, wide(2u * found + 1u), 0).xyz;
+
+    // The barycentric coordinates' change per device pixel: their gradients in the scene (constant
+    // over the triangle) along the ground point's change across and down the screen.
+    vec2 g1 = vec2(e2.y, -e2.x) / det;
+    vec2 g2 = vec2(-e1.y, e1.x) / det;
+    vec2 g0 = -g1 - g2;
+    mat3x2 grad = mat3x2(vec2(dot(g0, dxdx), dot(g0, dxdy)), vec2(dot(g1, dxdx), dot(g1, dxdy)),
+                         vec2(dot(g2, dxdx), dot(g2, dxdy)));
+    vec3 width = max(vec3(abs(grad[0].x) + abs(grad[0].y), abs(grad[1].x) + abs(grad[1].y),
+                          abs(grad[2].x) + abs(grad[2].y)),
+                     vec3(1e-6));
+    uint cell = word & 0xffffffu;
+    uint diagonalMask = (word >> 26u) & 7u;
+
+    ivec2 texel = narrow(cell);
+    bool cells = locate.stage.x > 0.5;
+    bool rest = locate.stage.z > 0.5;
+    int fieldCount = int(locate.stage.y + 0.5);
+    vec4 color = cells ? texelFetch(cellColors, texel, 0) : vec4(0.0);
+    bool selected = rest && texelFetch(cellFlags, texel, 0).r * 255.0 >= 0.5;
+    bool edges = rest && locate.edgeColor.a > 0.0 && locate.edge.x > 0.0;
+    bool edgeSelection = rest && locate.exposure.z > 0.0;
+
+    // Device pixels from each edge; a quad's diagonal is no edge.
+    vec3 distance = bary / width;
+    if ((diagonalMask & 1u) != 0u)
+        distance.x = 1e9;
+    if ((diagonalMask & 2u) != 0u)
+        distance.y = 1e9;
+    if ((diagonalMask & 4u) != 0u)
+        distance.z = 1e9;
+    float nearest = min(distance.x, min(distance.y, distance.z));
+    float extent = 1.0 / max(max(width.x, width.y), width.z);
+    float fade = clamp(extent / max(locate.edge.z, 1e-3) - 0.5, 0.0, 1.0);
+
+    // The sun on the ground's slope, normalized so level ground keeps its color.
+    vec3 normal = normalize(cross(slopeX, slopeY));
+    vec3 toEye = orthographic ? vec3(0.0, 0.0, 1.0) : normalize(-eyeAt);
+    if (dot(normal, toEye) < 0.0)
+        normal = -normal;
+    float s = locate.light.w;
+    float lit = ((1.0 - s) + s * max(dot(normal, locate.light.xyz), 0.0)) /
+                max((1.0 - s) + s * max(dot(locate.up.xyz, locate.light.xyz), 0.0), 1e-3);
+    lit *= locate.exposure.x;
+    color = vec4(color.rgb * lit * color.a, color.a); // premultiplied from here on
+
+    // Phase D: the fields of this draw over the cells, from the bottom up.
+    if (fieldCount > 0)
+        color = over(fieldColor(0, found, bary, grad, lit), color);
+    if (fieldCount > 1)
+        color = over(fieldColor(1, found, bary, grad, lit), color);
+
+    // C6b: the nearest edge's own stroke when the colors carry one per edge.
+    vec4 edgeColor = locate.edgeColor;
+    float edgeHalf = locate.edge.x;
+    if (edges && locate.edge.w > 0.5) {
+        uint id = distance.x <= distance.y && distance.x <= distance.z
+                      ? edgeIds.x
+                      : (distance.y <= distance.z ? edgeIds.y : edgeIds.z);
+        if (id != kNone) {
+            edgeColor = texelFetch(edgeColors, narrow(id), 0);
+            edgeHalf = 0.5 * texelFetch(edgeWidths, narrow(id), 0).r * locate.viewport.z;
+        }
+    }
+    if (edges && edgeColor.a > 0.0 && edgeHalf > 0.0) {
+        float edgeMix = (1.0 - smoothstep(edgeHalf - 0.5, edgeHalf + 0.5, nearest)) * fade;
+        color = over(premultiplied(edgeColor, edgeMix), color);
+    }
+    if (selected) {
+        color = over(premultiplied(locate.selectionFill, 1.0), color);
+        float outline = 1.0 - smoothstep(locate.edge.y - 0.5, locate.edge.y + 0.5, nearest);
+        color = over(premultiplied(locate.selectionEdge, outline), color);
+    }
+    if (edgeSelection) {
+        // The nearest selected edge of the triangle's (a diagonal is none), in 2D's cyan stroke
+        // (MeshPass::kSelectedEdge), not faded.
+        float selectedDistance = 1e9;
+        if (edgeSelected(edgeIds.x))
+            selectedDistance = min(selectedDistance, distance.x);
+        if (edgeSelected(edgeIds.y))
+            selectedDistance = min(selectedDistance, distance.y);
+        if (edgeSelected(edgeIds.z))
+            selectedDistance = min(selectedDistance, distance.z);
+        float stroke = 1.0 - smoothstep(locate.exposure.z - 0.5, locate.exposure.z + 0.5,
+                                        selectedDistance);
+        color = over(premultiplied(vec4(0.0, 0.784, 1.0, 0.922), stroke), color);
+    }
+    fragColor = color.a > 0.0 ? color : vec4(0.0);
+    // The ground goes back from the eye by the drape margin under the cells (the decal's rule),
+    // under a cell that paints nothing there as well.
+    float range2 = length(eyeAt);
+    float margin = locate.drape.x + locate.drape.y * range2;
+    gl_FragDepth = locate.drape.z > 0.0 ? groundDepth - margin * locate.drape.z
+                                        : groundDepth * range2 / (range2 + margin);
+}

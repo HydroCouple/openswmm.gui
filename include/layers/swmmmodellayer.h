@@ -87,7 +87,8 @@ class SwmmElementSymbolAdapter;
 namespace openswmmvis::scene
 {
 struct NetworkLayerAccess; // 3D network snapshot builder (include/scene/networksnapshot.h)
-struct ExtrusionLayerAccess; // 3D subcatchment prisms (include/scene/extrusionsnapshot.h)
+struct ExtrusionLayerAccess;
+struct CatchmentLayerAccess; // 3D subcatchment prisms (include/scene/extrusionsnapshot.h)
 }
 
 /*!
@@ -148,6 +149,13 @@ struct SWMMElementSymbol {
     double groundOutlineWidth = 2.0; /*!< Pixels. */
     double groundOpacity = 1.0;      /*!< Multiplies both colors' alpha. Range [0,1]. */
 
+    // T1 (owner 2026-12-10): the Storage Units' body in the 3D view, a cylinder from the invert
+    // to the rim where the unit has no footprint; ignored for the other kinds.
+    /*! Its width, in bodies of a junction at the same place (the wider of 1.2 m and 1.25 times
+     *  the widest section that joins it): "slightly larger than a node". At least 1. */
+    double bodyScale = 1.5;
+    QColor bodyColor; /*!< Seeded with the fill color in the SWMMModelLayer constructor. */
+
     // 3D globe viewer (owner 2026-12-09): subcatchments rise in the 3D view to a height that
     // encodes an attribute or the shown results' variable at the step. Subcatchments only.
     bool extrusionEnabled = false;
@@ -190,6 +198,8 @@ class SWMMModelLayer : public OpenSWMMVisLayer,
     friend struct openswmmvis::scene::NetworkLayerAccess;
     // 3D globe viewer (2026-12-09): the subcatchment prisms read the same scene cache.
     friend struct openswmmvis::scene::ExtrusionLayerAccess;
+    // 3D globe viewer (2026-12-10, W): the subcatchments' ground decal reads it too.
+    friend struct openswmmvis::scene::CatchmentLayerAccess;
 
 public:
     /*!

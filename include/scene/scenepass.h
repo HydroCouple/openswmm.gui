@@ -54,6 +54,13 @@ struct FrameContext {
     /*! \brief With terrainDepth: build the decal pipelines against this (the decal target: the
      *         frame's color kept, a depth of its own). */
     QRhiRenderPassDescriptor *decalDescriptor = nullptr;
+    /*!
+     * \brief Owner 2026-12-10 (imagery on the Ground): with terrainDepth, the tiles paint the
+     *        ground's color and imagery onto the ground as a decal after the depth copy, so a pass
+     *        that is part of the ground (drawsUnderDecal) records its depth alone before the copy
+     *        (recordGround) and its colors after the decal (record).
+     */
+    bool groundDecal = false;
 };
 
 /*!
@@ -95,6 +102,22 @@ public:
     [[nodiscard]] virtual bool wantsDecal() const { return false; }
     /*! \brief Whether recordDecal() has something to draw (after a true prepare()). */
     [[nodiscard]] virtual bool drawsDecal() const { return false; }
+    /*!
+     * \brief Owner 2026-12-10 (W): whether record() draws part of the ground this frame (the 2D
+     *        mesh at its bed). With a decal target the renderer records it before the terrain's
+     *        depth is copied, so the decals (the subcatchments) paint onto it as onto the terrain.
+     */
+    [[nodiscard]] virtual bool drawsUnderDecal() const { return false; }
+    /*!
+     * \brief Owner 2026-12-10 (imagery on the Ground): the depth of what record() draws, the color
+     *        left alone, for a pass that drawsUnderDecal() while FrameContext::groundDecal: the
+     *        ground decal then paints onto it, and record() draws the colors over the ground.
+     */
+    virtual void recordGround(QRhiCommandBuffer *commands, const FrameContext &frame)
+    {
+        Q_UNUSED(commands);
+        Q_UNUSED(frame);
+    }
     /*!
      * \brief Owner 2026-12-10 (M5): in the decal target's render pass, after the terrain's depth
      *        was copied into it and before the passes' record(): paint the ground under each

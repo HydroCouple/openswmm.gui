@@ -2,12 +2,15 @@
  * @file      terraindisplaymodel.h
  * @brief     3D globe viewer P3: the one terrain-display model of a document (plan section 4.2).
  * @details   What the relief looks like (exaggeration, opacity, hillshade, elevation tint), where
- *            the heights come from (the active terrain chosen on the Terrain tab, and the height
- *            source: terrain, mesh bed or the reference plane) and where the network sits. The
- *            terrain popover, the View tab's 3D Display group and the Terrain tab's Terrain Display
- *            group edit it; the globe view and its height tile source read it, and the view reports
- *            back the datum (baseHeight) and the resolved surface kind. The display values are
- *            saved per document beside the camera.
+ *            the heights come from (the active terrain chosen on the Terrain tab, and the Ground:
+ *            that terrain, a 2D mesh's bed or the flat plane) and where the network and the 2D
+ *            mesh sit. Every choice is explicit (owner 2026-12-10): the model applies a Ground's
+ *            default placements when the Ground's kind changes, and chooses the first terrain or
+ *            mesh a document gets as its Ground. The terrain popover, the View tab's 3D Display
+ *            group and the Terrain tab's Terrain Display group edit it; the globe view and its
+ *            height tile source read it, and the view reports back the datum (baseHeight) and the
+ *            surface kind that is really there. The display values are saved per document beside
+ *            the camera.
  * @author    Caleb Buahin <caleb.buahin@gmail.com>
  * @date      2026
  * @copyright Copyright (c) 2026 Caleb Buahin. All rights reserved.
@@ -20,6 +23,7 @@
 #include "scene/surfacekind.h"
 
 #include <QColor>
+#include <QList>
 #include <QObject>
 #include <QString>
 
@@ -41,32 +45,54 @@ struct TerrainSource {
     bool operator!=(const TerrainSource &o) const { return !(*this == o); }
 };
 
+/*! \brief A terrain the Ground can be: a raster of the document (the Terrain tab's list). */
+struct TerrainChoice {
+    QString name; ///< The layer's name.
+    QString path; ///< The raster's file; what chooseTerrain() takes.
+
+    bool operator==(const TerrainChoice &) const = default;
+};
+
 /*!
  * \enum NetworkPlacement
- * \brief P4.7 (R17): where the ground (a terrain or a 2D mesh's bed) puts the model's network in
- *        3D. Owner 2026-12-09: Automatic, the default, drapes it on a ground and stands it at its
- *        inverts over the reference plane; the choice is always selectable.
+ * \brief P4.7 (R17): where the model's network goes in 3D (the View tab's Network combo).
+ *        Explicit (owner 2026-12-10); always selectable (owner 2026-12-09).
  */
 enum class NetworkPlacement : int {
-    Automatic = 0,           ///< On surface over a ground; at inverts over the reference plane.
-    OnSurface = 1,           ///< On the ground, the 2D symbols, drawn on top; flat on the plane.
-    AtInverts = 2,           ///< At the model's elevations; what the ground hides is ghosted.
-    AtInvertsSeeThrough = 3, ///< At the model's elevations, drawn on top of the ground.
+    OnSurface = 0,           ///< On the ground, the 2D symbols, drawn on top; flat on the plane.
+    AtInverts = 1,           ///< At the model's elevations; what the ground hides is ghosted.
+    AtInvertsSeeThrough = 2, ///< At the model's elevations, drawn on top of the ground.
 };
 
 /*!
  * \enum HeightSource
- * \brief Where the 3D view takes the ground from (the View tab's Surface combo).
+ * \brief The Ground: where the 3D view takes the ground from (the View tab's Ground combo).
+ *        Explicit (owner 2026-12-10).
  */
 enum class HeightSource : int {
-    Automatic = 0,      ///< The terrain when one is active, else a 2D mesh's bed, else the plane.
-    MeshBed = 1,        ///< A 2D mesh's bed, else the plane; the terrain is not used.
-    ReferencePlane = 2, ///< The reference plane at the datum; no ground.
+    Terrain = 0,        ///< The active terrain (TerrainDisplayModel::source).
+    MeshBed = 1,        ///< A 2D mesh's bed, the plane outside it; the terrain is not used.
+    ReferencePlane = 2, ///< The flat plane at the datum (the lowest model elevation).
 };
+
+/*! \brief Where a Ground of kind \p ground puts the network until the user says otherwise: on a
+ *         terrain or a mesh bed, at its inverts over the flat plane. */
+[[nodiscard]] constexpr NetworkPlacement defaultNetworkPlacement(HeightSource ground)
+{
+    return ground == HeightSource::ReferencePlane ? NetworkPlacement::AtInverts
+                                                  : NetworkPlacement::OnSurface;
+}
+
+/*! \brief Where a Ground of kind \p ground puts the 2D mesh until the user says otherwise: on a
+ *         terrain, else at its bed. */
+[[nodiscard]] constexpr MeshPlacement defaultMeshPlacement(HeightSource ground)
+{
+    return ground == HeightSource::Terrain ? MeshPlacement::Draped : MeshPlacement::AtBed;
+}
 
 /*!
  * \class TerrainDisplayModel
- * \brief The terrain display of one document: four display values and the height source.
+ * \brief The terrain display of one document: its display values, its Ground and placements.
  */
 class TerrainDisplayModel : public QObject
 {
@@ -91,12 +117,17 @@ public:
         /// R23: the 3D surface's color without the world; invalid: the 2D map's background.
         /// Opaque.
         QColor surfaceColor;
-        /// P4.7 (R17): where a terrain puts the network.
-        NetworkPlacement networkPlacement = NetworkPlacement::Automatic;
-        /// Where the ground comes from: terrain, then mesh bed, then the plane, unless forced.
-        HeightSource heightSource = HeightSource::Automatic;
+        /// P4.7 (R17): where the network goes.
+        NetworkPlacement networkPlacement = NetworkPlacement::AtInverts;
+        /// The Ground. A document with no terrain and no 2D mesh has the flat plane.
+        HeightSource heightSource = HeightSource::ReferencePlane;
         /// Mesh drape (owner 2026-12-09): where the 2D mesh and its results go.
-        MeshPlacement meshPlacement = MeshPlacement::Automatic;
+        MeshPlacement meshPlacement = MeshPlacement::AtBed;
+        /// A terrain was on offer when these choices were settled: its arrival (a project's
+        /// rasters load after its display) then changes nothing. Saved with the choices.
+        bool terrainSeen = false;
+        /// The same for a 2D mesh.
+        bool meshSeen = false;
 
         bool operator==(const Display &o) const
         {
@@ -104,7 +135,8 @@ public:
                    hillshade == o.hillshade && elevationTint == o.elevationTint &&
                    worldBasemap == o.worldBasemap && surfaceColor == o.surfaceColor &&
                    networkPlacement == o.networkPlacement && heightSource == o.heightSource &&
-                   meshPlacement == o.meshPlacement;
+                   meshPlacement == o.meshPlacement && terrainSeen == o.terrainSeen &&
+                   meshSeen == o.meshSeen;
         }
         bool operator!=(const Display &o) const { return !(*this == o); }
     };
@@ -127,17 +159,40 @@ public:
     [[nodiscard]] NetworkPlacement networkPlacement() const { return m_display.networkPlacement; }
     void setNetworkPlacement(NetworkPlacement placement);
     [[nodiscard]] HeightSource heightSource() const { return m_display.heightSource; }
+    /*! \brief Chooses the Ground. A change of its kind applies that kind's default placements
+     *         (defaultNetworkPlacement, defaultMeshPlacement) in the same displayChanged. */
     void setHeightSource(HeightSource source);
+    /*! \brief Chooses the terrain at \p path as the Ground: asks the document to make it the
+     *         active terrain (terrainRequested) when it is not, then setHeightSource(Terrain). */
+    void chooseTerrain(const QString &path);
     [[nodiscard]] MeshPlacement meshPlacement() const { return m_display.meshPlacement; }
     void setMeshPlacement(MeshPlacement placement);
     [[nodiscard]] const Display &display() const { return m_display; }
-    /*! \brief Sets every display value at once (clamped); one displayChanged. */
+    /*! \brief Sets every display value at once (clamped), the choices as given: no default
+     *         placements. One displayChanged. */
     void setDisplay(const Display &display);
     [[nodiscard]] bool isDefaultDisplay() const { return m_display == Display(); }
 
     [[nodiscard]] const TerrainSource &source() const { return m_source; }
+    /*!
+     * \brief The active terrain; the document sets it. The first terrain a document gets becomes
+     *        its Ground, with a terrain's default placements; another terrain in its place keeps
+     *        the choices; the terrain going away hands a Ground of Terrain to the mesh bed, else
+     *        the flat plane, with that kind's defaults.
+     */
     void setSource(const TerrainSource &source);
     [[nodiscard]] bool hasTerrain() const { return !m_source.path.isEmpty(); }
+
+    /*! \brief The terrains the Ground can be; the document sets them (its rasters). */
+    [[nodiscard]] const QList<TerrainChoice> &terrainChoices() const { return m_terrainChoices; }
+    void setTerrainChoices(const QList<TerrainChoice> &choices);
+    /*!
+     * \brief The document has a 2D mesh (a mesh layer or 2D results); the document sets it. The
+     *        first mesh of a document on the flat plane, without a terrain, becomes its Ground;
+     *        the last one going away hands a Ground of MeshBed to the terrain, else the plane.
+     */
+    [[nodiscard]] bool meshAvailable() const { return m_meshAvailable; }
+    void setMeshAvailable(bool available);
 
     /*!
      * \brief The datum: the height the exaggeration works about and the plane the model rests on
@@ -146,8 +201,8 @@ public:
      */
     [[nodiscard]] double baseHeight() const { return m_baseHeight; }
     void setBaseHeight(double height);
-    /*! \brief The ground the view resolved from the height source and the document; the view sets
-     *         it. Not a display value: never saved. */
+    /*! \brief The ground that is really there (the chosen one may be hidden or still loading);
+     *         the view sets it. Not a display value: never saved. */
     [[nodiscard]] SurfaceKind surfaceKind() const { return m_surfaceKind; }
     void setSurfaceKind(SurfaceKind kind);
 
@@ -156,10 +211,16 @@ signals:
     void sourceChanged();
     void baseHeightChanged();
     void surfaceKindChanged();
+    /*! \brief terrainChoices() or meshAvailable() changed. */
+    void groundChoicesChanged();
+    /*! \brief chooseTerrain(): the document makes the raster at \p path its active terrain. */
+    void terrainRequested(const QString &path);
 
 private:
     Display m_display;
     TerrainSource m_source;
+    QList<TerrainChoice> m_terrainChoices;
+    bool m_meshAvailable = false;
     double m_baseHeight = 0.0;
     SurfaceKind m_surfaceKind = SurfaceKind::Reference;
 };

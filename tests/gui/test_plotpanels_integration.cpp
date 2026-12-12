@@ -47,6 +47,7 @@
 #include "ui/dialogs/rasterprofileplotdialog.h"
 #include "ui/panels/plotdock.h"
 #include "ui/toolbars/terraintoolbar.h"
+#include "ui/toolbars/viewtoolbar.h"
 #include <openswmm/engine/openswmm_engine.h>
 #include <openswmm/engine/openswmm_nodes.h>
 #include <openswmm/engine/openswmm_links.h>
@@ -1547,6 +1548,61 @@ private slots:
         QVERIFY(b->close());
         QTRY_COMPARE(dock->tabs()->count(), 0);
         QTRY_VERIFY(third.isNull());
+    }
+
+    /** @brief Owner 2026-12-10: the View tab's Ground combo and the Terrain tab's terrain combo
+     *  are one choice in the real window, whichever of them the user changes. */
+    void groundComboAndTerrainTabStayInStep()
+    {
+        using openswmmvis::scene::HeightSource;
+        PlotTestWindow app;
+        app.show();
+        auto *a = open(app, "first.inp");
+        QVERIFY(a);
+        auto *raster = terrain(a);
+        auto *other = terrain(a, "other-terrain.asc");
+        QVERIFY(raster && other);
+        auto *toolbar = app.findChild<TerrainToolbar *>();
+        auto *view = app.findChild<openswmmvis::ui::ViewToolbar *>();
+        QVERIFY(toolbar && view);
+        QComboBox *ground = view->surfaceCombo();
+        QVERIFY(ground);
+        const auto rowOf = [&](GISRasterLayer *layer) {
+            return ground->findText(QStringLiteral("Terrain: ") + layer->name());
+        };
+        // The first raster added is the active terrain (the Terrain tab) and so the Ground.
+        QCOMPARE(toolbar->activeTerrain(), raster);
+        QCOMPARE(a->activeTerrain(), raster);
+        QVERIFY(a->terrainDisplay()->heightSource() == HeightSource::Terrain);
+        QVERIFY(rowOf(raster) >= 0 && rowOf(other) >= 0 && rowOf(raster) != rowOf(other));
+        QCOMPARE(ground->currentIndex(), rowOf(raster));
+        // The Ground combo chooses the other terrain: the Terrain tab follows.
+        ground->setCurrentIndex(rowOf(other));
+        QCOMPARE(a->activeTerrain(), other);
+        QCOMPARE(toolbar->activeTerrain(), other);
+        QCOMPARE(ground->currentIndex(), rowOf(other));
+        // The Terrain tab chooses the first one back: the Ground combo follows.
+        QComboBox *selector = nullptr;
+        const QVariant rasterId = QVariant::fromValue<quintptr>(reinterpret_cast<quintptr>(raster));
+        for (auto *combo : toolbar->findChildren<QComboBox *>())
+            if (combo->findData(rasterId) >= 0)
+                selector = combo;
+        QVERIFY(selector);
+        selector->setCurrentIndex(selector->findData(rasterId));
+        QCOMPARE(a->activeTerrain(), raster);
+        QCOMPARE(ground->currentIndex(), rowOf(raster));
+        // "(none)" on the Terrain tab: no terrain, so the Ground is the flat plane, the last row.
+        selector->setCurrentIndex(0);
+        QCOMPARE(a->activeTerrain(), nullptr);
+        QVERIFY(a->terrainDisplay()->heightSource() == HeightSource::ReferencePlane);
+        QCOMPARE(ground->currentIndex(), ground->count() - 1);
+        // A terrain's row again: the Terrain tab leaves "(none)".
+        ground->setCurrentIndex(rowOf(other));
+        QCOMPARE(a->activeTerrain(), other);
+        QCOMPARE(toolbar->activeTerrain(), other);
+        QVERIFY(a->terrainDisplay()->heightSource() == HeightSource::Terrain);
+        a->setHasChanges(false);
+        QVERIFY(a->close());
     }
 
     /** @brief Real dock clicks retain the selected document; profile tabs can leave Welcome. */

@@ -4295,9 +4295,9 @@ int SWMM2DResultsLayer::pickDisplayTriAt_(const QPointF &scenePt) const
     // Fast path: the spatial grid narrows the search to the one cell containing
     // the point — O(candidates) instead of an O(n) scan over all cells. The
     // containing triangle is guaranteed to be registered in that cell.
-    if (!m_triGrid.isEmpty()) {
+    if (!m_pickGrid.isEmpty()) {
         const int *b = nullptr, *e = nullptr;
-        m_triGrid.candidatesAtPoint(scenePt.x(), scenePt.y(), b, e);
+        m_pickGrid.candidatesAtPoint(scenePt.x(), scenePt.y(), b, e);
         for (const int *p = b; p < e; ++p) {
             const auto &t = m_sceneTris[*p];
             if (pointInTriangle(scenePt, t.a, t.b, t.c))
@@ -4897,6 +4897,7 @@ void SWMM2DResultsLayer::rebuildSceneGeometry_()
     m_sceneTris.clear();
     m_triGrid.clear(); // drop the stale index; every early-return path below
                        // leaves an empty grid so pickCellAt falls back safely.
+    m_pickGrid.clear();
     tris_.clear();
     triCell_.clear();
     cellTri0_.clear();
@@ -5196,6 +5197,7 @@ void SWMM2DResultsLayer::rebuildSceneGeometry_()
         triBBoxes[i] = QRectF(QPointF(bMinX, bMinY), QPointF(bMaxX, bMaxY));
     }
     m_triGrid.rebuild(triBBoxes);
+    m_pickGrid.rebuild(triBBoxes, 2.0); // point picks: a few dozen candidates a query
 
     cellSurfaces_.resize(cells_.size());
 
