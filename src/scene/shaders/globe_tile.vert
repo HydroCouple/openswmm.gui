@@ -101,9 +101,9 @@ float atanSmall(float t)
 void main()
 {
     imageUv = tile.tex.xy + grid.xy * tile.tex.zw;
-    // The skirt hides cracks between zoom levels; translucent (P3.3, R7) it would show through the
-    // neighbors as a line along every tile edge, so it collapses onto the edge.
-    float height = frame.relief.w < 0.999 ? 0.0 : -grid.z * tile.misc.y;
+    // The skirt hides cracks between zoom levels. Owner 2026-12-12: the ground is solid at every
+    // opacity (the opacity is how much it hides what lies under it), so the skirt always hangs.
+    float height = -grid.z * tile.misc.y;
     vec3 p;
     vec3 n;
     terrain = vec3(sunBrightness(), 0.0, 0.0);

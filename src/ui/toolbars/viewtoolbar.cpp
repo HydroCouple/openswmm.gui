@@ -17,9 +17,12 @@
 #include <QColorDialog>
 #include <QComboBox>
 #include <QDoubleSpinBox>
+#include <QHBoxLayout>
+#include <QLabel>
 #include <QMenu>
 #include <QPainter>
 #include <QSizePolicy>
+#include <QSlider>
 #include <QStandardItemModel>
 #include <QToolButton>
 
@@ -72,7 +75,7 @@ ViewToolbar::ViewToolbar(const QString &title, QWidget *parent) : QToolBar(title
 
     // ── 3D Display: the settings that apply with or without a terrain. Second in the row so it
     //    folds late (trailing groups fold first); folded, it lists World Basemap and Surface Color
-    //    while the exaggeration stays in the 3D view's popover.
+    //    while the exaggeration and the ground opacity stay in the 3D view's popover.
     m_groupDisplay = new RibbonGroup(tr("3D Display"), this);
     m_exaggerationSpin = new QDoubleSpinBox(this);
     m_exaggerationSpin->setObjectName(QStringLiteral("terrainDisplayExaggerationSpin"));
@@ -97,6 +100,32 @@ ViewToolbar::ViewToolbar(const QString &title, QWidget *parent) : QToolBar(title
     m_surfaceCombo->setSizeAdjustPolicy(QComboBox::AdjustToContents);
     m_surfaceCombo->setFixedHeight(kRibbonStackRowHeight);
     m_groupDisplay->addLabeledWidget(tr("Ground"), m_surfaceCombo);
+
+    // Owner 2026-12-12: how much the ground hides what lies under it; NetworkPass draws the hidden
+    // network at 1 - it. The Terrain tab's slider edits the same value.
+    auto *opacityBox = new QWidget(this);
+    auto *opacityRow = new QHBoxLayout(opacityBox);
+    opacityRow->setContentsMargins(0, 0, 0, 0);
+    opacityRow->setSpacing(6);
+    m_opacitySlider = new QSlider(Qt::Horizontal, opacityBox);
+    m_opacitySlider->setObjectName(QStringLiteral("viewGroundOpacitySlider"));
+    m_opacitySlider->setToolTip(tr("How much the ground hides what lies under it: at 100 % the "
+                                   "network below the ground is hidden; lower values show it "
+                                   "through."));
+    m_opacitySlider->setRange(0, 100);
+    m_opacitySlider->setValue(40); // the model's default
+    m_opacitySlider->setFixedWidth(96);
+    // The value keeps the widest text's width, so the group's row never re-lays out (jitters)
+    // while the slider moves (owner 2026-12-12).
+    m_opacityValue = new QLabel(QStringLiteral("100 %"), opacityBox);
+    m_opacityValue->setObjectName(QStringLiteral("viewGroundOpacityValue"));
+    m_opacityValue->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+    m_opacityValue->setFixedWidth(m_opacityValue->sizeHint().width());
+    m_opacityValue->setText(QStringLiteral("40 %"));
+    opacityRow->addWidget(m_opacitySlider, 0, Qt::AlignVCenter);
+    opacityRow->addWidget(m_opacityValue, 0, Qt::AlignVCenter);
+    opacityBox->setFixedHeight(kRibbonStackRowHeight);
+    m_groupDisplay->addLabeledWidget(tr("Ground opacity"), opacityBox);
 
     // P4.7 (R17): where a ground puts the network.
     m_networkCombo = new QComboBox(this);
@@ -164,6 +193,11 @@ ViewToolbar::ViewToolbar(const QString &title, QWidget *parent) : QToolBar(title
     connect(m_exaggerationSpin, &QDoubleSpinBox::valueChanged, this, [this](double value) {
         if (!m_syncingDisplay && m_displayModel)
             m_displayModel->setExaggeration(value);
+    });
+    connect(m_opacitySlider, &QSlider::valueChanged, this, [this](int value) {
+        m_opacityValue->setText(QStringLiteral("%1 %").arg(value));
+        if (!m_syncingDisplay && m_displayModel)
+            m_displayModel->setOpacity(value / 100.0);
     });
     connect(m_surfaceCombo, &QComboBox::currentIndexChanged, this, [this](int index) {
         if (m_syncingDisplay || !m_displayModel || index < 0)
@@ -242,6 +276,7 @@ void ViewToolbar::syncDisplayFromModel()
         return;
     m_syncingDisplay = true;
     m_exaggerationSpin->setValue(m_displayModel->exaggeration());
+    m_opacitySlider->setValue(qRound(m_displayModel->opacity() * 100.0));
     rebuildGroundRows();
     m_networkCombo->setCurrentIndex(int(m_displayModel->networkPlacement()));
     m_meshCombo->setCurrentIndex(int(m_displayModel->meshPlacement()));

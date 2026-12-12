@@ -9,8 +9,10 @@
  *              reach the model and the model's changes show; Esc, a press outside and the button
  *              close it.
  *            - The View tab's 3D Display group (exaggeration, surface, network, world basemap,
- *              surface color; owner 2026-12-09) and the Terrain tab's Terrain Display group
- *              (opacity, hillshade, elevation tint) edit the same model as the popover.
+ *              surface color; owner 2026-12-09; the ground opacity, owner 2026-12-12) and the
+ *              Terrain tab's Terrain Display group (ground opacity, hillshade, elevation tint)
+ *              edit the same model as the popover. The ground opacity (default 0.4) is how much
+ *              the ground hides what lies under it; the ground itself stays solid.
  *            - The Layers dock tags the active terrain's row "terrain"; the document's model
  *              source follows the active terrain and its vertical unit.
  *            - The display values survive save and reopen; defaults are not written.
@@ -225,7 +227,7 @@ void TestTerrainDisplay::modelClampsAndSignals()
 {
     TerrainDisplayModel model;
     QCOMPARE(model.exaggeration(), 1.0);
-    QCOMPARE(model.opacity(), 1.0);
+    QCOMPARE(model.opacity(), 0.4); // owner 2026-12-12: what the ground hides shows at 0.6
     QVERIFY(model.hillshade());
     QVERIFY(!model.elevationTint());
     QVERIFY(model.isDefaultDisplay());
@@ -331,7 +333,7 @@ void TestTerrainDisplay::popoverPerSpec()
     QCOMPARE(popover->labelText(TerrainPopover::Hillshade), QStringLiteral("Hillshade"));
     QCOMPARE(popover->sourceText(), QStringLiteral("(none)"));
     QCOMPARE(popover->valueText(TerrainPopover::Exaggeration), QString::fromUtf8("1.0×"));
-    QCOMPARE(popover->valueText(TerrainPopover::Opacity), QStringLiteral("100 %"));
+    QCOMPARE(popover->valueText(TerrainPopover::Opacity), QStringLiteral("40 %"));
     // Slider rows: an 86 label, the slider, a 40 value; the toggle is 30 x 16 at the row's end.
     const QRect r1 = popover->rowRect(TerrainPopover::Exaggeration);
     QCOMPARE(popover->exaggerationSlider()->geometry().left(), r1.left() + 86 + 8);
@@ -416,7 +418,20 @@ void TestTerrainDisplay::tabGroupAndPopoverShareTheModel()
     // Spec section 8: a 74 x 26 spin box with the times suffix, a 96-wide slider, two checkable rows.
     QDoubleSpinBox *spin = view.exaggerationSpin();
     QSlider *slider = toolbar.opacitySlider();
-    QVERIFY(spin && slider && toolbar.hillshadeAction() && toolbar.elevationTintAction());
+    // Owner 2026-12-12: the ground opacity (how much the ground hides what lies under it) also
+    // sits on the View tab, beside the Ground; both sliders edit the one model.
+    QSlider *ground = view.groundOpacitySlider();
+    auto *groundValue = view.findChild<QLabel *>(QStringLiteral("viewGroundOpacityValue"));
+    auto *hint = toolbar.findChild<QLabel *>(QStringLiteral("terrainDisplayOpacityHint"));
+    QVERIFY(spin && slider && ground && groundValue && hint && toolbar.hillshadeAction() &&
+            toolbar.elevationTintAction());
+    QCOMPARE(ground->objectName(), QStringLiteral("viewGroundOpacitySlider"));
+    QCOMPARE(ground->width(), 96);
+    QCOMPARE(ground->value(), 40);
+    QCOMPARE(groundValue->text(), QStringLiteral("40 %"));
+    QCOMPARE(hint->text(), QStringLiteral("Ground opacity"));
+    QVERIFY(ground->toolTip().contains(QStringLiteral("hides what lies under it")));
+    QVERIFY(slider->toolTip().contains(QStringLiteral("hides what lies under it")));
     QVERIFY(!toolbar.findChild<QDoubleSpinBox *>(QStringLiteral("terrainDisplayExaggerationSpin")));
     QCOMPARE(spin->size(), QSize(74, 26));
     QCOMPARE(spin->suffix(), QString::fromUtf8("×"));
@@ -424,7 +439,7 @@ void TestTerrainDisplay::tabGroupAndPopoverShareTheModel()
     QCOMPARE(spin->maximum(), TerrainDisplayModel::kMaxExaggeration);
     QCOMPARE(spin->value(), 1.0);
     QCOMPARE(slider->width(), 96);
-    QCOMPARE(slider->value(), 100);
+    QCOMPARE(slider->value(), 40);
     QCOMPARE(toolbar.hillshadeAction()->text(), QStringLiteral("Hillshade"));
     QCOMPARE(toolbar.elevationTintAction()->text(), QStringLiteral("Elevation Tint"));
     QVERIFY(toolbar.hillshadeAction()->isCheckable() && toolbar.hillshadeAction()->isChecked());
@@ -437,8 +452,14 @@ void TestTerrainDisplay::tabGroupAndPopoverShareTheModel()
     QCOMPARE(model.exaggeration(), 2.5);
     model.setOpacity(0.3);
     QCOMPARE(slider->value(), 30);
+    QCOMPARE(ground->value(), 30);
+    QCOMPARE(groundValue->text(), QStringLiteral("30 %"));
     slider->setValue(70);
     QCOMPARE(model.opacity(), 0.7);
+    QCOMPARE(ground->value(), 70);
+    ground->setValue(55);
+    QCOMPARE(model.opacity(), 0.55);
+    QCOMPARE(slider->value(), 55);
     toolbar.hillshadeAction()->trigger();
     QVERIFY(!model.hillshade());
     toolbar.elevationTintAction()->trigger();
@@ -951,6 +972,7 @@ void TestTerrainDisplay::displaySurvivesSaveAndReopen()
              QStringLiteral("inverts"));
     QCOMPARE(saved(plain, QStringLiteral("meshPlacement")).toString(), QStringLiteral("bed"));
     QCOMPARE(saved(plain, QStringLiteral("terrainSeen")), QVariant(false));
+    QCOMPARE(saved(plain, QStringLiteral("opacity")).toDouble(), 0.4); // owner 2026-12-12
     {
         Harness h;
         QVERIFY(h.open());

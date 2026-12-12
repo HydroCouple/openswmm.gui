@@ -939,6 +939,43 @@ void paintCellRow(const OpenSWMM::Render::MeshFillSublayer &row, const CellValue
 }
 
 /*!
+ * \brief Owner 2026-12-12: a layer's own opacity (the layer tree's column) over what its rows
+ *        painted, as 2D's layer item scales its rows' pixels (3D read only whether it was zero).
+ */
+double layerFactor(const OpenSWMMVisLayer &layer)
+{
+    return std::clamp<double>(layer.opacity(), 0.0, 1.0);
+}
+
+/*! \brief Each straight RGBA8 color's alpha times \p factor (1 leaves them). */
+void fadeColors(std::vector<quint32> &colors, double factor)
+{
+    if (factor >= 1.0)
+        return;
+    for (quint32 &color : colors)
+        if (color >> 24)
+            color = (color & 0x00ffffffu) |
+                    (quint32(std::lround(double(color >> 24) * factor)) << 24);
+}
+
+/*! \brief A premultiplied pixel's four channels times \p factor. */
+QRgb fadePremultiplied(QRgb color, double factor)
+{
+    return qRgba(int(std::lround(qRed(color) * factor)), int(std::lround(qGreen(color) * factor)),
+                 int(std::lround(qBlue(color) * factor)), int(std::lround(qAlpha(color) * factor)));
+}
+
+/*! \brief The layer's opacity over the edges a snapshot carries: the color and the strokes. */
+void fadeEdges(MeshColorsSnapshot &out, double factor)
+{
+    if (factor >= 1.0)
+        return;
+    if (out.edgeColor.isValid())
+        out.edgeColor.setAlphaF(float(out.edgeColor.alphaF() * factor));
+    fadeColors(out.edgeColors, factor);
+}
+
+/*!
  * \brief The edges a row draws over the cells (the 2D wireframe's base stroke): its width (at
  *        least 0.1 px) and its color at the row's opacity; false when it draws none (hidden,
  *        transparent or no pen).
@@ -1328,6 +1365,10 @@ buildMeshColors(const SWMM2DMeshLayer &layer, const MeshSnapshot *geometry, bool
     paintMeshLayerRows(layer, out->colors, imageryOnTheBed);
     if (const auto *row = meshLayerEdges(layer, *out); row && geometry)
         edgeStrokesOf(*row, *geometry, &layer, *out);
+    // Owner 2026-12-12: the layer's own opacity over its rows, as in 2D.
+    const double factor = layerFactor(layer);
+    fadeColors(out->colors, factor);
+    fadeEdges(*out, factor);
     return out;
 }
 
@@ -1459,17 +1500,37 @@ std::shared_ptr<const MeshColorsSnapshot> buildMeshColors(const SWMM2DResultsLay
     // the mesh representation turns off with the mesh layer's rows.
     const bool terrainShown = terrain && terrain->isVisible() && terrain->opacity() > 0.0 &&
                               int(terrain->mesh().triangles.size()) == cellCount;
-    if (terrainShown)
+    if (terrainShown) {
         paintMeshLayerRows(*terrain, out->colors, imageryOnTheBed);
+        fadeColors(out->colors, layerFactor(*terrain)); // owner 2026-12-12: the mesh layer's own
+    }
     // C6b: the drawing row's per-edge strokes over the layer's geometry; the terrain's row
     // reads its attribute values by that geometry's edge order (its cells are the layer's).
     if (edgeStyleOf(layer.meshEdgeSublayer(), out->edgeWidth, out->edgeColor)) {
         if (geometry)
             edgeStrokesOf(*layer.meshEdgeSublayer(), *geometry, nullptr, *out);
+        fadeEdges(*out, layerFactor(layer));
     } else if (terrainShown) {
         if (const auto *row = meshLayerEdges(*terrain, *out); row && geometry)
             edgeStrokesOf(*row, *geometry, terrain, *out);
+        fadeEdges(*out, layerFactor(*terrain));
     }
+    // Owner 2026-12-12: the results layer's own opacity over its own rows alone, those then over
+    // the mesh layer's (2D composites the two layer items); at 1 the rows paint into place.
+    const double factor = layerFactor(layer);
+    std::vector<quint32> own;
+    if (factor < 1.0)
+        own.assign(std::size_t(cellCount), 0u);
+    std::vector<quint32> &paint = factor < 1.0 ? own : out->colors;
+    const auto finish = [&] {
+        if (factor < 1.0) {
+            fadeColors(own, factor);
+            for (std::size_t c = 0; c < own.size(); ++c)
+                if (own[c] >> 24)
+                    out->colors[c] = overColor(own[c], out->colors[c]);
+        }
+        return out;
+    };
     // S3: with the values on the GPU (the fast surface drawn by the locator) every depth pass is
     // drawn from them, the flat ones too (buildMeshFields): the cells carry nothing of the step.
     const bool onGpu = valuesOnGpu && layer.fastSurfaceValues() != nullptr;
@@ -1478,10 +1539,10 @@ std::shared_ptr<const MeshColorsSnapshot> buildMeshColors(const SWMM2DResultsLay
         for (const CellPass &pass : cellPassesOf(layer)) {
             if (pass.field || (onGpu && depthPass(pass.kind)))
                 break;
-            paintFlatPass(layer, pass, out->colors);
+            paintFlatPass(layer, pass, paint);
             out->stepsWithTime = true;
         }
-        return out;
+        return finish();
     }
     const OpenSWMM::Render::ResultScalarSublayer *depthRow = layer.depthResultSublayer();
     for (OpenSWMM::Render::ISublayer *base : layer.sublayers()) {
@@ -1492,22 +1553,22 @@ std::shared_ptr<const MeshColorsSnapshot> buildMeshColors(const SWMM2DResultsLay
         } else if (auto *fill = qobject_cast<OpenSWMM::Render::CellDepthFillSublayer *>(base)) {
             if (fill->fillStyle()) {
                 depthFillColors(layer, *fill->fillStyle(),
-                                std::clamp<double>(fill->opacity(), 0, 1), out->colors);
+                                std::clamp<double>(fill->opacity(), 0, 1), paint);
                 out->stepsWithTime = true;
             }
         } else if (auto *bands = qobject_cast<OpenSWMM::Render::ContourBandSublayer *>(base)) {
-            bandColors(layer, *bands, out->colors);
+            bandColors(layer, *bands, paint);
             out->stepsWithTime = true;
         } else if (auto *row = qobject_cast<OpenSWMM::Render::ResultScalarSublayer *>(base)) {
             // The depth row's fills are the depth passes above, as in 2D; smooth fills are P5.6.
             const OpenSWMM::Render::ResultScalarStyle *style = row->fillStyle();
             if (row == depthRow || !style || !style->cellFill() || style->smoothFill())
                 continue;
-            paintRowCells(layer, *row, out->colors);
+            paintRowCells(layer, *row, paint);
             out->stepsWithTime = true;
         }
     }
-    return out;
+    return finish();
 }
 
 std::shared_ptr<const MeshSelectionSnapshot>
@@ -2204,6 +2265,19 @@ std::shared_ptr<const MeshFieldsSnapshot> buildMeshFields(const SWMM2DResultsLay
     }
     if (out->layers.empty())
         return nullptr;
+    // Owner 2026-12-12: the layer's own opacity over every field, as 2D's layer item.
+    if (const double factor = layerFactor(layer); factor < 1.0)
+        for (MeshFieldLayer &field : out->layers) {
+            for (std::array<QRgb, 3> &corners : field.colors)
+                for (QRgb &corner : corners)
+                    corner = fadePremultiplied(corner, factor);
+            for (QRgb &color : field.levelColors)
+                color = fadePremultiplied(color, factor);
+            field.belowColor = fadePremultiplied(field.belowColor, factor);
+            for (QRgb &color : field.ramp.colors) // S3: the table the GPU shades with
+                color = fadePremultiplied(color, factor);
+            field.ramp.above = fadePremultiplied(field.ramp.above, factor);
+        }
     return out;
 }
 
@@ -2523,7 +2597,8 @@ WaterLook buildWaterLook(const SWMM2DResultsLayer &layer)
     look.edgeWidth = style->edgeWidth();
     look.edgeColor = style->edgeColor();
     look.minimumOpacity = style->minimumOpacity();
-    look.opacity = std::clamp<double>(row->opacity(), 0.0, 1.0);
+    // Owner 2026-12-12: the row's opacity times the layer's own.
+    look.opacity = std::clamp<double>(row->opacity(), 0.0, 1.0) * layerFactor(layer);
     return look;
 }
 
@@ -2671,15 +2746,17 @@ std::vector<MeshVertexMarkGroup> meshVertexMarks(const SWMM2DResultsLayer *resul
     std::vector<MeshVertexMarkGroup> groups;
     groups.reserve(2);
     const auto mark = [&](MeshVertexMarkGroup &group, const QPointF &scene, double bed,
-                          const MeshNodeSublayer &row, const VertexLook &look, int v) {
+                          const MeshNodeSublayer &row, const VertexLook &look, int v,
+                          double layerOpacity) {
         if (within && !within->contains(scene))
             return;
         const OpenSWMM::Render::MeshNodeStyle &style = *row.nodeStyle();
         QColor fill;
         if (!vertexFill(style, look, v, fill))
             return; // C6a: a hidden category is not drawn
-        group.marks.push_back({scene, bed, packWithOpacity(fill, row.opacity()),
-                               packWithOpacity(style.outlineColor(), row.opacity()),
+        const double opacity = row.opacity() * layerOpacity; // owner 2026-12-12: the layer's too
+        group.marks.push_back({scene, bed, packWithOpacity(fill, opacity),
+                               packWithOpacity(style.outlineColor(), opacity),
                                float(vertexSizePx(style, look, v)), float(style.outlineWidthPx()),
                                int(style.shape())});
     };
@@ -2702,9 +2779,10 @@ std::vector<MeshVertexMarkGroup> meshVertexMarks(const SWMM2DResultsLayer *resul
             const std::vector<double> &bed = results->vertexBedElevations();
             const int n = std::min(int(scene.size()), int(bed.size()));
             // The results layer's row is uniform (2D draws it so: it has no mesh attributes).
+            const double layerOpacity = layerFactor(*results);
             for (const MeshNodeSublayer *row : resultRows)
                 for (int v = 0; v < n; ++v)
-                    mark(group, scene[v], bed[std::size_t(v)], *row, VertexLook{}, v);
+                    mark(group, scene[v], bed[std::size_t(v)], *row, VertexLook{}, v, layerOpacity);
         }
     }
     if (!meshRows.isEmpty()) {
@@ -2713,12 +2791,13 @@ std::vector<MeshVertexMarkGroup> meshVertexMarks(const SWMM2DResultsLayer *resul
         if (!group.gated) {
             const auto &vertices = mesh->mesh().vertices;
             const int n = std::min(int(vertices.size()), int(mesh->m_sceneNodes.size()));
+            const double layerOpacity = layerFactor(*mesh);
             for (const MeshNodeSublayer *row : meshRows) {
                 // C6a: colored and sized by the row's attribute keys, as 2D draws it.
                 const VertexLook look = vertexLookOf(*row->nodeStyle(), *mesh);
                 for (int v = 0; v < n; ++v)
                     mark(group, mesh->m_sceneNodes[v].pt, vertices[v].z * meshMetersPerUnit, *row,
-                         look, v);
+                         look, v, layerOpacity);
             }
         }
     }
@@ -2834,7 +2913,8 @@ SceneArrows flowVelocityGlyphs(const SWMM2DResultsLayer &results,
     const QRectF seen = view.footprint.intersected(box);
     if (seen.isEmpty())
         return out;
-    const double opacity = std::clamp<double>(row.opacity(), 0.0, 1.0);
+    // Owner 2026-12-12: the row's opacity times the layer's own.
+    const double opacity = std::clamp<double>(row.opacity(), 0.0, 1.0) * layerFactor(results);
     const double skip = std::max(std::max(results.maxVelocity(), 1e-6) * 1e-4, 1e-9);
     const auto glyph = [&](const QPointF &at, double vx, double vy, double speed) {
         const double length = style.glyphLengthPxForSpeed(speed) / view.pixelsPerUnit;

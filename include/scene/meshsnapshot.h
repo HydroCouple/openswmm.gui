@@ -167,6 +167,12 @@ struct MeshSnapshot {
     /*! \brief Owner 2026-12-10: the mesh lies on the ground (HeightField::meshOnGround in the
      *         globe frame): its vertices stand on the displayed terrain, and it has no skirt. */
     bool onGround = false;
+    /*! \brief S4 (2026-12-12): built without triangles (meshBuiltWithoutTriangles) where the
+     *         ground under the cells is the mesh's own bed (at its bed under any Ground, or
+     *         draped on the mesh-bed Ground): the pass draws the bed's depth from the locator's
+     *         tables (mesh_bed.vert) and the locator paints the cells on it. False on the ground
+     *         of a terrain or the plane, whose depth the tiles draw. */
+    bool ownDepth = false;
     /*!
      * \brief Owner 2026-12-10 (selected vertices and edges in 3D): every vertex of the topology
      *        where the cells stand (vertexPlaced: it could be placed; an unplaced one keeps
@@ -192,6 +198,8 @@ struct MeshSnapshot {
  *        lowest byte, alpha 0 where nothing is drawn (dry, below the range without a below color,
  *        or no visible fill row). Resolved on the GUI thread by the 2D renderer's rules for every
  *        visible fill row in paint order, so a step changes this snapshot only, never the geometry.
+ *        Owner 2026-12-12: a layer's own opacity (the layer tree's column) scales what its rows
+ *        painted, as 2D's layer item does; the results layer's rows over the mesh layer's.
  */
 struct MeshColorsSnapshot {
     std::vector<quint32> colors; ///< One per cell of the MeshSnapshot with the same cellCount.
@@ -362,7 +370,7 @@ buildWaterLevels(const SWMM2DResultsLayer &layer);
 
 /*!
  * \brief P5.7d: the look of \p layer's water surface row for the water pass: its style and its
- *        opacity (the cells take their rows' opacity alone, as here). The GUI thread.
+ *        opacity, the row's times the layer's (owner 2026-12-12, as every row). The GUI thread.
  */
 [[nodiscard]] WaterLook buildWaterLook(const SWMM2DResultsLayer &layer);
 
@@ -381,7 +389,9 @@ buildWaterLevels(const SWMM2DResultsLayer &layer);
  *          layer's own mesh row is in no tree and 2D never draws it). The edges are the layer's
  *          edge row, else \p terrain's; with \p geometry, the row's per-edge strokes (C6b):
  *          \p terrain's attribute values are read by \p geometry's edge order, the same when
- *          its cells are the layer's. Null when the layer has no cells or no source.
+ *          its cells are the layer's. Null when the layer has no cells or no source. Owner
+ *          2026-12-12: each layer's own opacity scales what its rows painted, the results'
+ *          rows then over \p terrain's, as 2D composites the two layer items.
  * \param terrain The topmost 2D mesh layer, or null.
  * \param geometry The layer's mesh snapshot, for the per-edge strokes; null for none.
  * \param fieldsApart Phase D: the rows in 2D's paint order (the depth passes at the depth row)
@@ -404,7 +414,8 @@ buildMeshColors(const SWMM2DResultsLayer &layer, const SWMM2DMeshLayer *terrain 
  * \brief P5.5 (R2): the colors of a 2D mesh layer drawn without results: its visible cell rows in
  *        paint order, each over the ones under it, by SWMM2DMeshQSGRenderer's fill rules (flat,
  *        or the row's attribute through its scheme or categories), one color per cell at the
- *        row's opacity; its topmost visible edge row's edges, with \p geometry (the layer's
+ *        row's opacity, the layer's own opacity over all of it (owner 2026-12-12, as 2D's layer
+ *        item); its topmost visible edge row's edges, with \p geometry (the layer's
  *        snapshot) that row's per-edge strokes (C6b). GUI thread. Null without cells.
  * \param imageryOnTheBed Owner 2026-12-11 (I3): as above, the flat fill left to the imagery.
  */
@@ -917,7 +928,9 @@ struct MeshStreaksSnapshot {
 struct MeshStreakInput {
     std::shared_ptr<const OpenSWMM::Render::FlowParticleFrame> frame;
     const OpenSWMM::Render::FlowStreakStyle *style = nullptr;
-    double opacity = 1.0; ///< SWMM2DResultsLayer::flowStreakOpacity: the row's, its reveal fade.
+    /// SWMM2DResultsLayer::flowStreakOpacity (the row's, its reveal fade) times the layer's own
+    /// opacity (owner 2026-12-12).
+    double opacity = 1.0;
     double interpolation = 1.0; ///< Between the frame's two clocks (flowParticleInterpolation).
 };
 

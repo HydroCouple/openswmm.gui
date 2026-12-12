@@ -6,8 +6,9 @@
  *            The action groups are filled by the main window with its own commands (the idiom of
  *            TerrainToolbar's Profile group). The 3D Display group's controls edit the active
  *            document's TerrainDisplayModel, the model the 3D view's terrain popover and the
- *            Terrain tab's Terrain Display group edit too: vertical exaggeration, the Ground,
- *            the network and 2D mesh placements, the world basemap and the surface color. They
+ *            Terrain tab's Terrain Display group edit too: vertical exaggeration, the Ground and
+ *            its opacity (owner 2026-12-12: how much it hides what lies under it), the network
+ *            and 2D mesh placements, the world basemap and the surface color. They
  *            apply with or without a terrain, which is why they left the contextual Terrain tab.
  *            Every choice is explicit (owner 2026-12-10): the Ground lists each terrain by name,
  *            the 2D mesh bed and the flat plane; a choice that cannot apply is grayed, the reason
@@ -29,6 +30,8 @@
 class QAction;
 class QComboBox;
 class QDoubleSpinBox;
+class QLabel;
+class QSlider;
 
 namespace openswmmvis::ui
 {
@@ -63,6 +66,10 @@ public:
     /*! \brief The Ground: one row per terrain of the document ("Terrain: <name>"), then the 2D
      *  mesh bed and the flat plane. A row's kind (HeightSource) is its item data. */
     [[nodiscard]] QComboBox *surfaceCombo() const { return m_surfaceCombo; }
+    /*! \brief Owner 2026-12-12: the ground opacity, 0-100: how much the ground hides what lies
+     *  under it (the network below it draws at 1 - it). The Terrain tab's slider edits the same
+     *  value. */
+    [[nodiscard]] QSlider *groundOpacitySlider() const { return m_opacitySlider; }
     /*! \brief P4.7 (R17): where the network goes (on the ground, at invert elevations, the same
      *  with the ground see-through), in NetworkPlacement's order. */
     [[nodiscard]] QComboBox *networkPlacementCombo() const { return m_networkCombo; }
@@ -88,6 +95,8 @@ private:
     RibbonGroup *m_groupWindow = nullptr;
     QDoubleSpinBox *m_exaggerationSpin = nullptr;
     QComboBox *m_surfaceCombo = nullptr;
+    QSlider *m_opacitySlider = nullptr;
+    QLabel *m_opacityValue = nullptr;
     QComboBox *m_networkCombo = nullptr;
     QComboBox *m_meshCombo = nullptr;
     QAction *m_worldAction = nullptr;

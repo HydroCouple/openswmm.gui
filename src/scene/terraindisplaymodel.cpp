@@ -23,7 +23,7 @@ TerrainDisplayModel::Display clamped(TerrainDisplayModel::Display d)
     if (!std::isfinite(d.exaggeration))
         d.exaggeration = 1.0;
     if (!std::isfinite(d.opacity))
-        d.opacity = 1.0;
+        d.opacity = TerrainDisplayModel::Display{}.opacity;
     d.exaggeration = std::clamp(d.exaggeration, TerrainDisplayModel::kMinExaggeration,
                                 TerrainDisplayModel::kMaxExaggeration);
     d.opacity = std::clamp(d.opacity, 0.0, 1.0);

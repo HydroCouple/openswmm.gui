@@ -1156,9 +1156,11 @@ void GlobeView::stepStreaks()
             last = frame;
         else
             frame = last;
-        if (frame)
-            inputs.push_back({frame, results->flowStreakStyle(row), results->flowStreakOpacity(row),
-                              results->flowParticleInterpolation(row, frame)});
+        if (frame) // owner 2026-12-12: the row's opacity times the layer's own, as 2D's layer item
+            inputs.push_back(
+                {frame, results->flowStreakStyle(row),
+                 results->flowStreakOpacity(row) * std::clamp(results->opacity(), 0.0, 1.0),
+                 results->flowParticleInterpolation(row, frame)});
     };
     if (native)
         add(nullptr);

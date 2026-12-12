@@ -313,7 +313,8 @@ bool GlobeRenderer::ensureResources(QRhiRenderPassDescriptor *descriptor)
     m_tilePipeline->setDepthTest(true);
     m_tilePipeline->setDepthWrite(true);
     m_tilePipeline->setDepthOp(QRhiGraphicsPipeline::Greater);
-    // P3 (R7): the surface, premultiplied by the display's opacity, over the sky.
+    // P3 (R7): the surface over the sky, premultiplied. Owner 2026-12-12: the tiles are solid;
+    // the display's opacity is NetworkPass's ghost alpha (1 - it), not a fade.
     QRhiGraphicsPipeline::TargetBlend surfaceBlend;
     surfaceBlend.enable = true;
     surfaceBlend.srcColor = QRhiGraphicsPipeline::One;

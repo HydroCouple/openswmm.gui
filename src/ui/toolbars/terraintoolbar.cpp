@@ -151,7 +151,8 @@ TerrainToolbar::TerrainToolbar(const QString &title, QWidget *parent) : QToolBar
     m_groupProfile = new RibbonGroup(tr("Profile"), this);
 
     // ── Terrain Display group (3D globe viewer P3, design spec section 8; owner 2026-12-09) ──
-    // Opacity, hillshade and elevation tint of the 3D terrain. The controls edit the active
+    // The ground opacity (how much the ground hides what lies under it; owner 2026-12-12),
+    // hillshade and elevation tint of the 3D terrain. The controls edit the active
     // document's TerrainDisplayModel, the one the 3D view's terrain popover and the View tab's
     // 3D Display group (exaggeration, surface, network, world basemap, surface color) edit too;
     // disabled until setDisplayModel() binds one.
@@ -174,15 +175,22 @@ TerrainToolbar::TerrainToolbar(const QString &title, QWidget *parent) : QToolBar
     };
     m_opacitySlider = new QSlider(Qt::Horizontal, column);
     m_opacitySlider->setObjectName(QStringLiteral("terrainDisplayOpacitySlider"));
-    m_opacitySlider->setToolTip(tr("Opacity of the 3D terrain surface."));
+    m_opacitySlider->setToolTip(tr("How much the ground hides what lies under it: at 100 % the "
+                                   "network below the ground is hidden; lower values show it "
+                                   "through."));
     m_opacitySlider->setRange(0, 100);
-    m_opacitySlider->setValue(100);
+    m_opacitySlider->setValue(40); // the model's default (owner 2026-12-12)
     m_opacitySlider->setFixedWidth(96);
+    // The value keeps the widest text's width, so the row never re-lays out while the slider
+    // moves (owner 2026-12-12).
     m_opacityValue = new QLabel(QStringLiteral("100 %"), column);
     m_opacityValue->setObjectName(QStringLiteral("terrainDisplayOpacityValue"));
-    m_opacityValue->setMinimumWidth(
-        m_opacityValue->fontMetrics().horizontalAdvance(QStringLiteral("100 %")));
-    rows->addWidget(hintLabel(tr("Terrain opacity")), 0, 0);
+    m_opacityValue->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+    m_opacityValue->setFixedWidth(m_opacityValue->sizeHint().width());
+    m_opacityValue->setText(QStringLiteral("40 %"));
+    QLabel *opacityHint = hintLabel(tr("Ground opacity")); // owner 2026-12-12
+    opacityHint->setObjectName(QStringLiteral("terrainDisplayOpacityHint"));
+    rows->addWidget(opacityHint, 0, 0);
     rows->addWidget(m_opacitySlider, 0, 1, Qt::AlignLeft | Qt::AlignVCenter);
     rows->addWidget(m_opacityValue, 0, 2, Qt::AlignLeft | Qt::AlignVCenter);
     rows->setRowMinimumHeight(0, openswmmvis::ui::kRibbonStackRowHeight);

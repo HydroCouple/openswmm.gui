@@ -312,6 +312,8 @@ private slots:
             QStringLiteral("terrainDisplayExaggerationSpin")));
         QVERIFY(!terrain->findChild<QComboBox *>(QStringLiteral("terrainNetworkPlacementCombo")));
         QVERIFY(terrain->findChild<QSlider *>(QStringLiteral("terrainDisplayOpacitySlider")));
+        // Owner 2026-12-12: the ground opacity also sits on View, beside the Ground.
+        QVERIFY(view->findChild<QSlider *>(QStringLiteral("viewGroundOpacitySlider")));
         const QStringList homeNames = namesOf(home);
         for (const char *name :
              {"actionView3DLighting", "actionPanelsMenu", "actionLayerStylingDock",

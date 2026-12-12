@@ -62,8 +62,6 @@ public:
     static constexpr float kContrastCasingWidth = 1.0f;
     static constexpr float kContrastCasingAlpha = 0.75f;
     static constexpr double kDepthBias = 1.0e-4; ///< Of the depth, toward the eye.
-    static constexpr double kGhostAlpha =
-        0.6; ///< R5, R18: what the surface hides, at full opacity.
     static constexpr double kMaxTanTilt = 8.0; ///< R6: the slope bias stops growing past this.
     /// R33: device pixels the screen cannot show a node's body or stem under, nor an arrowhead's
     /// link shorter than its head by.
@@ -258,6 +256,9 @@ private:
     int m_resultWidenedCount = 0; ///< C3: link pieces with a result width or dash.
     bool m_draw = false;          ///< prepare() left something to record.
     bool m_onTop = true; ///< The snapshot prepare() uploaded draws on top (R17), not depth-tested.
+    /// R5; owner 2026-12-12: what the ground hides draws at 1 - the ground's opacity
+    /// (FrameInput::opacity), set by prepare(); at 0 the ghost draws are skipped.
+    float m_ghostAlpha = 0.6f;
     Stats m_stats;
 };
 

@@ -2498,6 +2498,21 @@ void TestGlobeMeshView::aMeshLayerAloneIsDrawn()
     QVERIFY2(std::all_of(aloneColors->colors.cbegin(), aloneColors->colors.cend(),
                          [](quint32 c) { return (c >> 24) == 255u; }),
              "a cell of the mesh fill is not drawn");
+    // Owner 2026-12-12: the layer's opacity scales the cells' alpha as it does in 2D (3D read
+    // only whether it was zero); the geometry stays.
+    const auto everyAlpha = [&](int alpha) {
+        const auto colors = h.globe->meshColors();
+        return colors && colors->cellCount == kCells &&
+               std::all_of(colors->colors.cbegin(), colors->colors.cend(),
+                           [alpha](quint32 c) { return int(c >> 24) == alpha; });
+    };
+    h.meshLayer->setOpacity(0.5);
+    QVERIFY2(QTest::qWaitFor([&] { return everyAlpha(128); }, 5000),
+             "the mesh layer's opacity left the cells' alpha");
+    QCOMPARE(h.globe->mesh(), alone);
+    h.meshLayer->setOpacity(1.0);
+    QVERIFY2(QTest::qWaitFor([&] { return everyAlpha(255); }, 5000),
+             "the cells did not come back whole");
 
     // Its edges follow its edge row.
     auto *edges = h.meshLayer->meshEdgeSublayer();
@@ -3630,24 +3645,67 @@ void TestGlobeMeshView::terrainRefinementMovesTheMesh()
 
 void TestGlobeMeshView::anOpacityChangeKeepsTheGeometry()
 {
-    // Scalability S1 (2026-12-10): a layer's opacity is no part of the mesh's geometry (3D reads
-    // only whether it is zero, to choose the layer drawn), and neither is the layers' order: a
-    // change of either keeps the snapshot and builds none (a full build is 3 s at 6M cells).
+    // Scalability S1 (2026-12-10): a layer's opacity is no part of the mesh's geometry (owner
+    // 2026-12-12: it scales the colors, as in 2D), and neither is the layers' order: a change of
+    // either keeps the snapshot and builds none (a full build is 3 s at 6M cells).
     Harness h;
     QVERIFY(h.open());
     QVERIFY(h.addResults());
     QVERIFY(h.waitForMesh());
     QTest::qWait(300);
+    QVERIFY(h.showTime(kWetTime)); // wet cells: the layer's own display, a per-pixel field here
     const auto before = h.globe->mesh();
     QVERIFY(before);
     const quint64 builds = h.globe->meshGeometryBuilds();
+    const auto whole = h.globe->meshColors();
+    const auto wholeFields = h.globe->meshFields();
+    QVERIFY(whole && wholeFields && !wholeFields->layers.empty());
+    // Every alpha a field carries, in one order: its corners' (Colors), its levels' (Bands,
+    // Isolines) and the color under its lower limit.
+    const auto alphas = [](const MeshFieldsSnapshot &fields) {
+        std::vector<int> out;
+        for (const MeshFieldLayer &layer : fields.layers) {
+            for (const std::array<QRgb, 3> &corners : layer.colors)
+                for (QRgb rgb : corners)
+                    out.push_back(qAlpha(rgb));
+            for (QRgb rgb : layer.levelColors)
+                out.push_back(qAlpha(rgb));
+            out.push_back(qAlpha(layer.belowColor));
+        }
+        return out;
+    };
+    const std::vector<int> wholeAlphas = alphas(*wholeFields);
+    QVERIFY2(std::any_of(wholeAlphas.cbegin(), wholeAlphas.cend(), [](int a) { return a != 0; }),
+             "no field color is painted at a wet step");
+    const quint64 wholeBuilds = h.globe->meshColorBuilds();
     h.results->setOpacity(0.5);
     QTest::qWait(300);
     QCOMPARE(h.globe->mesh(), before);
     QVERIFY2(h.globe->meshGeometryBuilds() == builds,
              qPrintable(QStringLiteral("the opacity change built the geometry %1 times")
                             .arg(h.globe->meshGeometryBuilds() - builds)));
-    QVERIFY(h.globe->meshColors());
+    // The colors and fields are rebuilt, every alpha halved (the cells' and the field corners').
+    QVERIFY2(QTest::qWaitFor([&] { return h.globe->meshColorBuilds() > wholeBuilds; }, 5000),
+             "the opacity change left the colors");
+    const auto half = h.globe->meshColors();
+    QVERIFY(half && half->cellCount == whole->cellCount);
+    for (quint32 c = 0; c < half->cellCount; ++c) {
+        const int was = int(whole->colors[c] >> 24);
+        const int now = int(half->colors[c] >> 24);
+        QVERIFY2(std::abs(now - std::lround(0.5 * was)) <= 1,
+                 qPrintable(
+                     QStringLiteral("cell %1: alpha %2 at 0.5, %3 at 1").arg(c).arg(now).arg(was)));
+    }
+    const auto halfFields = h.globe->meshFields();
+    QVERIFY(halfFields && halfFields->layers.size() == wholeFields->layers.size());
+    const std::vector<int> halfAlphas = alphas(*halfFields);
+    QCOMPARE(halfAlphas.size(), wholeAlphas.size());
+    for (std::size_t i = 0; i < halfAlphas.size(); ++i)
+        QVERIFY2(std::abs(halfAlphas[i] - std::lround(0.5 * wholeAlphas[i])) <= 1,
+                 qPrintable(QStringLiteral("field color %1: alpha %2 at 0.5, %3 at 1")
+                                .arg(i)
+                                .arg(halfAlphas[i])
+                                .arg(wholeAlphas[i])));
     // The order may change the rows under the results: the colors are rebuilt, at once.
     const quint64 colorBuilds = h.globe->meshColorBuilds();
     emit h.canvas->layerOrderChanged();

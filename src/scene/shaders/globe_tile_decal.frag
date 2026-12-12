@@ -198,5 +198,7 @@ void main()
         float fog = frame.shading.y * smoothstep(frame.shading.z, frame.shading.w, length(eyeAt));
         color = mix(color, HAZE, fog);
     }
-    fragColor = vec4(color, 1.0) * frame.relief.w;
+    // Owner 2026-12-12: the ground is solid (globe_tile.frag); the display's opacity now sets
+    // how much it hides what lies under it (NetworkPass), not a fade over the sky.
+    fragColor = vec4(color, 1.0);
 }

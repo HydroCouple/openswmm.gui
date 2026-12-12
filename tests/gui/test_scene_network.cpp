@@ -17,8 +17,9 @@
  *               terrain; glyphs and outlines stay on the terrain; (P4.4) on their axes, half the
  *               full depth over the inverts, as tubes of that diameter (none without a terrain);
  *            9. US units: engine lengths in feet become meters, tube diameters too;
- *            10. offscreen, a buried pipe is ghosted at full surface opacity and whole at none, a
- *                pipe above the ground whole; a glyph on the terrain in a tilted view is not cut.
+ *            10. offscreen, a buried pipe is hidden at full ground opacity, ghosted at 1 - the
+ *                opacity below it (0.6 at the document's default 0.4) and whole at none, a pipe
+ *                above the ground whole; a glyph on the terrain in a tilted view is not cut.
  *            P4.2 (R10, CPU pick): 11. the pixel of a buried pipe picks it at its point under the
  *                pixel, a glyph's pixel its node, an empty pixel nothing.
  *            P4.4: 12. offscreen, a tube is as wide as its diameter at its distance, darker at its
@@ -438,6 +439,8 @@ GlobeRenderer::FrameInput inputFor(const SceneCameraModel &camera)
     input.target = camera.target();
     input.zenith = camera.frame()->upAt(input.view.eye);
     input.devicePixelRatio = 1.0;
+    // Owner 2026-12-12: the document's default ground opacity; what the ground hides shows at 0.6.
+    input.opacity = 0.4;
     return input;
 }
 
@@ -1520,10 +1523,12 @@ void TestSceneNetwork::usUnitsBecomeMeters()
 
 void TestSceneNetwork::buriedPipesAreGhosted()
 {
-    // D9, R5, R18: with a terrain, what the surface hides draws at alpha 0.6 at full surface opacity
-    // and whole at none; a pipe above the ground draws whole. C2's middle is straight under the
-    // camera, so its pixel is the view's center whatever its depth. The conduits are drawn 8 px
-    // wide so the pixel is fully covered.
+    // D9, R5, R18; owner 2026-12-12: with a terrain, what the ground hides draws at alpha 1 - the
+    // ground opacity: nothing at full opacity, 0.6 at the document's default 0.4, whole at none;
+    // the ground itself stays solid at every opacity (the plain render's pixel is the same). A
+    // pipe above the ground draws whole. C2's middle is straight under the camera, so its pixel is
+    // the view's center whatever its depth. The conduits are drawn 8 px wide so the pixel is fully
+    // covered.
     Device device = openDevice();
     if (!device.rhi)
         QSKIP("No QRhi device with texture arrays");
@@ -1539,9 +1544,11 @@ void TestSceneNetwork::buriedPipesAreGhosted()
         double alpha;
         const char *name;
     };
-    const Case cases[] = {{1000.0f, 1.0, 0.6, "ghost_opaque"}, // R18 (2026-12-07): 0.3 -> 0.6
+    const Case cases[] = {{1000.0f, 1.0, 0.0, "ghost_hidden"},
+                          {1000.0f, 0.4, 0.6, "ghost_default"}, // R18 (2026-12-07): 0.3 -> 0.6
                           {1000.0f, 0.0, 1.0, "ghost_clear"},
                           {0.0f, 1.0, 1.0, "above_ground"}};
+    QColor solidGround; // the plain render's pixel on the plateau, the same at every opacity
     for (const Case &c : cases) {
         PlateauHeights plateau(c.ground);
         HeightField field;
@@ -1578,6 +1585,15 @@ void TestSceneNetwork::buriedPipesAreGhosted()
         with.save(outputDir() + QStringLiteral("/%1.png").arg(QLatin1String(c.name)));
 
         const QColor background = without.pixelColor(pixel);
+        if (c.ground > 0.0f) {
+            if (!solidGround.isValid())
+                solidGround = background;
+            QVERIFY2(colorDistance(background, solidGround) <= 2,
+                     qPrintable(QStringLiteral("%1: the ground is %2 at opacity %3, %4 before")
+                                    .arg(QLatin1String(c.name), background.name())
+                                    .arg(c.opacity)
+                                    .arg(solidGround.name())));
+        }
         QColor seen = color;
         seen.setAlphaF(float(color.alphaF() * c.alpha));
         QVERIFY2(colorDistance(background, color) > 40, "the conduit color matches the ground");
@@ -1652,7 +1668,7 @@ void TestSceneNetwork::glyphsOnTheTerrainAreWhole()
     QVERIFY(stem);
     const QPoint stemPixel(int(std::floor(stem->x())), int(std::floor(stem->y())));
     QColor ghost = fill;
-    ghost.setAlphaF(float(fill.alphaF() * NetworkPass::kGhostAlpha));
+    ghost.setAlphaF(float(fill.alphaF() * (1.0 - input.opacity))); // owner 2026-12-12
     // P4.8 (R27): the stem is in the network's layer, its casing outside its edge.
     QVERIFY2(
         colorDistance(with.pixelColor(stemPixel), over(ghost, without.pixelColor(stemPixel))) <= 8,

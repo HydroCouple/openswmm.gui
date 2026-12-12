@@ -6825,37 +6825,24 @@ void TestSceneMesh::imageryDrapesOnTheMeshBed()
     };
     QCOMPARE(changedOutside(plain, draped), 0);
 
-    // At full opacity the decal's pixel is opaque, so painting it twice, or over colors drawn
-    // before it, would not show. At half opacity the surface (the tiles and the decal alike) is
-    // half over the sky: the decal painted once over the half-transparent plane gives the center
-    // one value, computed here from the sky under it (the surface at opacity 0, no mesh), and
-    // the plane outside the cell keeps its single coat.
-    const QImage sky = drawn(false, 0.0, &groundDecal, &meshDecal);
-    QVERIFY(!sky.isNull());
+    // Owner 2026-12-12: the ground is solid at every opacity (the opacity is how much the ground
+    // hides what lies under it, NetworkPass's ghost), so the plane and the decal draw the same at
+    // half opacity as at full (test_terrain_tiles::tintAndOpacity for the tiles).
     const QImage plainHalf = drawn(false, 0.5, &groundDecal, &meshDecal);
     const QImage drapedHalf = drawn(true, 0.5, &groundDecal, &meshDecal);
     QVERIFY(!plainHalf.isNull() && !drapedHalf.isNull());
     QVERIFY(groundDecal);
     drapedHalf.save(outputDir() + QStringLiteral("/imagery-on-the-bed-half-opacity.png"));
-    const QColor skyAt = sky.pixelColor(pixel);
-    const auto half = [](double a, double b) { return int(std::lround(0.5 * (a + b))); };
-    // The plane under the cell: half blue over white, half over the sky; the cell half black over.
-    const QColor planeHalf(half(128, skyAt.red()), half(128, skyAt.green()),
-                           half(255, skyAt.blue()));
-    const QColor overPlaneHalf(planeHalf.red() / 2, planeHalf.green() / 2, planeHalf.blue() / 2);
-    // The decal once over that plane pixel: half (red over white) over it; the cell over that.
-    const QColor decalHalf(half(255, planeHalf.red()), half(128, planeHalf.green()),
-                           half(128, planeHalf.blue()));
-    const QColor overBedHalf(decalHalf.red() / 2, decalHalf.green() / 2, decalHalf.blue() / 2);
-    QVERIFY2(colorDistance(plainHalf.pixelColor(pixel), overPlaneHalf) <= 12,
-             qPrintable(QStringLiteral("at half opacity without the flag the center shows %1, "
-                                       "expected %2")
-                            .arg(plainHalf.pixelColor(pixel).name(), overPlaneHalf.name())));
-    QVERIFY2(colorDistance(drapedHalf.pixelColor(pixel), overBedHalf) <= 12,
-             qPrintable(QStringLiteral("at half opacity with the flag the center shows %1, "
-                                       "expected %2 (the decal once over the plane's pixel)")
-                            .arg(drapedHalf.pixelColor(pixel).name(), overBedHalf.name())));
-    QCOMPARE(changedOutside(plainHalf, drapedHalf), 0);
+    const auto changedAnywhere = [&](const QImage &a, const QImage &b) {
+        int changed = 0;
+        for (int y = 0; y < a.height(); ++y)
+            for (int x = 0; x < a.width(); ++x)
+                if (colorDistance(a.pixelColor(x, y), b.pixelColor(x, y)) > 2)
+                    ++changed;
+        return changed;
+    };
+    QCOMPARE(changedAnywhere(plain, plainHalf), 0);
+    QCOMPARE(changedAnywhere(draped, drapedHalf), 0);
 }
 
 void TestSceneMesh::theSkirtIsGroundUnderTheMeshBed()

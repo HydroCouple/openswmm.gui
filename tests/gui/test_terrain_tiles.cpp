@@ -995,8 +995,8 @@ void TestTerrainTiles::tintAndOpacity()
 {
     if (!m_device.rhi)
         QSKIP("No device with texture arrays.");
-    // A level 2,000 m plateau in mid red: the elevation tint whitens it at 35 %; opacity 0.5
-    // shows the sky through it.
+    // A level 2,000 m plateau in mid red: the elevation tint whitens it at 35 %; the ground stays
+    // solid at every opacity (owner 2026-12-12).
     const Scene scene = sceneOver(m_globe.get());
     QVERIFY(scene.mark.z >= 0);
     MarkedTiles imagery(TilePyramid::kMaxZoom);
@@ -1026,29 +1026,34 @@ void TestTerrainTiles::tintAndOpacity()
     QVERIFY2(green > 70.0 && green < 110.0, qPrintable(QStringLiteral("green %1").arg(green)));
     QVERIFY2(red > 170.0, qPrintable(QStringLiteral("red %1").arg(red)));
 
-    // Opacity, on a level tile: the plateau's cliff is its skirt, which a translucent surface
-    // drops (it would show through the neighbors as a line along every tile edge). Opacity 0
-    // leaves the sky alone; 0.5 is halfway between it and the surface.
-    FixedHeights level(scene.mark.z);
-    level.plateau(scene.mark, 0.0f);
-    const QImage full = draw(level, input, QStringLiteral("opacity_full"));
-    const QVector<QPoint> top = tilePixels(full);
-    QVERIFY(top.size() > 500);
-    GlobeRenderer::FrameInput none = input;
-    none.opacity = 0.0;
-    const QImage sky = draw(level, none, QStringLiteral("opacity_zero"));
-    QVERIFY(tilePixels(sky).isEmpty());
-    GlobeRenderer::FrameInput half = input;
-    half.opacity = 0.5;
-    const QImage seeThrough = draw(level, half, QStringLiteral("opacity_half"));
-    for (int channel = 0; channel < 3; ++channel) {
-        const double expected =
-            0.5 * (meanChannel(full, top, channel) + meanChannel(sky, top, channel));
-        const double got = meanChannel(seeThrough, top, channel);
-        QVERIFY2(
-            std::abs(got - expected) < 3.0,
-            qPrintable(
-                QStringLiteral("channel %1: %2, expected %3").arg(channel).arg(got).arg(expected)));
+    // Owner 2026-12-12: the ground opacity is how much the ground hides what lies under it
+    // (NetworkPass draws the hidden pieces at 1 - it); the ground itself stays solid against the
+    // sky at every opacity, and its skirt (the plateau's cliff, which a translucent surface once
+    // dropped) hangs at every opacity, or cracks would open between zoom levels at the default
+    // 0.4. The plateau's image at opacity 0.4 and at 0 is the one at 1, pixel for pixel.
+    const auto same = [](const QImage &a, const QImage &b) {
+        if (a.size() != b.size())
+            return false;
+        for (int y = 0; y < a.height(); ++y)
+            for (int x = 0; x < a.width(); ++x) {
+                const QRgb p = a.pixel(x, y);
+                const QRgb q = b.pixel(x, y);
+                if (std::abs(qRed(p) - qRed(q)) > 2 || std::abs(qGreen(p) - qGreen(q)) > 2 ||
+                    std::abs(qBlue(p) - qBlue(q)) > 2) {
+                    qWarning("pixel %d,%d is %08x, expected %08x", x, y, p, q);
+                    return false;
+                }
+            }
+        return true;
+    };
+    for (const double opacity : {0.4, 0.0}) {
+        GlobeRenderer::FrameInput faded = input;
+        faded.opacity = opacity;
+        const QImage image =
+            draw(heights, faded, QStringLiteral("opacity_%1").arg(int(100.0 * opacity)));
+        QVERIFY2(same(image, plain),
+                 qPrintable(QStringLiteral("the ground is not solid at opacity %1").arg(opacity)));
+        QCOMPARE(tilePixels(image).size(), at.size()); // the skirt hangs
     }
 }
 

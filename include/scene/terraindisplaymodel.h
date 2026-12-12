@@ -108,7 +108,9 @@ public:
     /*! \brief The display values, as the project file stores them. */
     struct Display {
         double exaggeration = 1.0; ///< kMinExaggeration to kMaxExaggeration.
-        double opacity = 1.0;      ///< 0 to 1.
+        /// 0 to 1: how much the ground hides what lies under it (owner 2026-12-12); the network
+        /// below the ground draws at 1 - this. The ground itself is solid.
+        double opacity = 0.4;
         bool hillshade = true;
         bool elevationTint = false;
         /// P4.7 (R23): the bundled world (Natural Earth land over the ocean shading) under the

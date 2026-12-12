@@ -720,9 +720,10 @@ void NetworkPass::writeUniforms(QRhi *rhi, QRhiResourceUpdateBatch *updates,
     block[36] = float(north.x);
     block[37] = float(north.y);
     block[38] = float(north.z);
-    // R5: what the surface hides shows more as the surface fades.
-    const float ghostAlpha =
-        float(kGhostAlpha + (1.0 - kGhostAlpha) * (1.0 - std::clamp(input.opacity, 0.0, 1.0)));
+    // R5; owner 2026-12-12: what the ground hides draws at 1 - the ground's opacity (the ground
+    // itself is solid): nothing at full opacity, whole at none.
+    m_ghostAlpha = float(1.0 - std::clamp(input.opacity, 0.0, 1.0));
+    const float ghostAlpha = m_ghostAlpha;
     // R32: a chunk the view does not see is left out: beyond the horizon (drawn on top it would
     // show through the globe) or outside the frustum, its glyphs' and lines' pixels counted. A
     // section is drawn taller with the exaggeration.
@@ -1015,10 +1016,9 @@ void NetworkPass::writeLayerUniforms(QRhi *rhi, QRhiResourceUpdateBatch *updates
                                          kSolidUniformBytes, block);
         }
     }
-    // R5: what the surface hides shows more as the surface fades.
-    const float alphas[2] = {
-        1.0f,
-        float(kGhostAlpha + (1.0 - kGhostAlpha) * (1.0 - std::clamp(input.opacity, 0.0, 1.0)))};
+    // R5; owner 2026-12-12: what the ground hides draws at 1 - the ground's opacity
+    // (m_ghostAlpha, set by writeUniforms() just before).
+    const float alphas[2] = {1.0f, m_ghostAlpha};
     // A casing pixel lies within the casing's width and a pixel of antialiasing of its solid.
     const float reach = float(std::clamp(
         std::ceil(std::max(kCasingWidth, kContrastCasingWidth) * input.devicePixelRatio) + 1.0, 1.0,
@@ -1092,9 +1092,12 @@ void NetworkPass::record(QRhiCommandBuffer *commands, const FrameContext &frame)
                                 float(frame.pixelSize.height()));
     // The 2D renderer's order: outlines, then links and their arrowheads, then nodes, each with its
     // selection over it. D14: on top without a terrain; with one, what the surface hides
-    // (ghosted), then the rest; P4.7 (R17): on top when the placement says so.
-    const std::vector<DepthMode> modes =
-        m_onTop ? std::vector<DepthMode>{OnTop} : std::vector<DepthMode>{Ghost, Visible};
+    // (ghosted; owner 2026-12-12: not drawn at all at full ground opacity), then the rest; P4.7
+    // (R17): on top when the placement says so.
+    const std::vector<DepthMode> modes = m_onTop ? std::vector<DepthMode>{OnTop}
+                                         : m_ghostAlpha > 0.0f
+                                             ? std::vector<DepthMode>{Ghost, Visible}
+                                             : std::vector<DepthMode>{Visible};
     for (const bool outlines : {true, false}) {
         if (!outlines && m_solid) {
             // P4.8 (R27): the layer over the scene, by the tiles' depth; then the arrowheads.

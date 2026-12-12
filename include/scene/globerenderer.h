@@ -194,7 +194,9 @@ public:
         double baseHeight = 0.0;       ///< P3: the height exaggeration works about (R6), meters.
         bool hillshade = true;      ///< P3: light the relief (sun at 315 degrees, 45 degrees up).
         bool elevationTint = false; ///< P3: the hypsometric tint under the imagery's alpha.
-        double opacity = 1.0;       ///< P3: the surface over the sky, 0-1 (R7).
+        /// The ground's opacity, 0-1: how much it hides what lies under it (owner 2026-12-12).
+        /// The tiles are solid; NetworkPass draws the hidden pieces at 1 - this.
+        double opacity = 1.0;
         /// P4.7 (R23): the world's look under the imagery (the globe's ocean shading, the flat
         /// frame's ground); false: surfaceColor. The app passes its document's setting (off by
         /// default); the renderer's own default keeps the world.
