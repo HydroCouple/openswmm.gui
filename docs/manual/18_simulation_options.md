@@ -583,8 +583,9 @@ Compute backends**.
 | --- | --- | --- |
 | **Max timestep** | Upper bound on the marcher's CFL substeps and on the 1D↔2D co-advance batch | `MAX_TIMESTEP` |
 
-**Explicit marcher** — the local-inertial marcher is the only 2D integrator in
-this engine, so there is no solver selector and these settings are always live.
+**Explicit marcher** — the explicit marcher is the only 2D integrator in this
+engine, so there is no solver selector; its momentum equation (local inertial,
+full shallow-water or diffusive wave) chooses the face law.
 
 | Control | Meaning | Writes |
 | --- | --- | --- |
@@ -594,6 +595,8 @@ this engine, so there is no solver selector and these settings are always live.
 | **LTS tiers** | Local-timestepping tiers; cells march at power-of-two multiples of the finest step. 1 = a global timestep | `LTS_TIERS` |
 | **Held-source landing** | Every step / At rebuilds and refreshes: when the rain, evaporation and infiltration held for inactive cells land as depth | `LAZY_SOURCE_LANDING` |
 | **Movement threshold** | Cells shallower than this exchange no flow with their neighbors; rain, infiltration and evaporation still act on them, so thin films cost nothing until water must move. A cell starts moving water a little above the threshold and stops a little below it | `H_MOVE` |
+| **Reconstruction order** | Full shallow-water only: 1 = first-order Godunov; 2 = MUSCL (Barth–Jespersen) reconstruction, which runs at one global timestep | `RECONSTRUCTION_ORDER` |
+| **Order-2 time scheme** | Full shallow-water at order 2 only. **Two-stage (SSP-RK2)** is the default. **Single-stage (MUSCL-Hancock)** solves each face once per step instead of twice; it runs on the CPU marcher (an accelerated backend falls back to it), and groundwater, live exchange and checkpoints treat it as single-stage, as at order 1. The control is disabled for the other equations and at order 1, and hidden when the selected engine predates it. Only the single-stage choice is written | `ORDER2_TIME_SCHEME` |
 | **Max Froude number** | Froude cap on face discharge — the supercritical guard | `FROUDE_MAX` |
 | **Convective momentum flux (ADVECTION)** | Local inertial only: optionally include convective momentum flux at interior faces (Stelling–Duinmeijer staggered upwind). Full shallow-water includes it automatically; diffusive wave omits it. The checkbox is replaced by an explanatory message for those equations. | `ADVECTION` |
 
