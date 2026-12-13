@@ -648,6 +648,8 @@ void TestSceneMeshLocator::aSharedCornerHasOnePlace()
     // covers how far its frame, as the GPU takes it (the anchor a float about the locator's),
     // puts any seam point from its own entry, and stays under a centimeter; every triangle is a
     // candidate of the bins at its box's corners grown by the slack (mesh_locate.frag's bin rule).
+    // S5c (2026-12-12): the place is its first leaf's (the first using the vertex), by that
+    // leaf's frame, whichever leaf is built first.
     QFETCH(int, epsg);
     QFETCH(QPointF, center);
     SpatialReferenceSystem srs(QStringLiteral("EPSG"), epsg);
@@ -674,6 +676,27 @@ void TestSceneMeshLocator::aSharedCornerHasOnePlace()
     const int G = MeshLocatorSnapshot::kGrid;
     double worstTruth = 0.0;
     double worstSlack = 0.0;
+    // A leaf's place for vertex v, its entry's x and y as the tables carry them, cast to float
+    // as the build does; the same as another's to a float's last bit or so.
+    const auto placeBy = [&](const MeshLocatorLeaf &by, quint32 v, float x, float y) {
+        const double lx = double(x) - by.centerX;
+        const double ly = double(y) - by.centerY;
+        const double lh = topology.bed[v] - by.midHeight;
+        const std::array<double, 9> &m = by.toWorld;
+        const Vec3d place =
+            (by.anchor - locator->anchor) + Vec3d{m[0] * lx + m[3] * ly + m[6] * lh,
+                                                  m[1] * lx + m[4] * ly + m[7] * lh,
+                                                  m[2] * lx + m[5] * ly + m[8] * lh};
+        return std::array<float, 3>{float(place.x), float(place.y), float(place.z)};
+    };
+    const auto near = [](const std::array<float, 3> &a, const float *b) {
+        for (int c = 0; c < 3; ++c)
+            if (std::abs(a[std::size_t(c)] - b[c]) >
+                2.0f * std::numeric_limits<float>::epsilon() * std::abs(b[c]))
+                return false;
+        return true;
+    };
+    int otherwise = 0; // seams another user leaf would have put elsewhere
     for (std::size_t l = 0; l < leaves.size(); ++l) {
         const MeshLocatorLeaf &leaf = leaves[l];
         const QString where = QStringLiteral("leaf %1").arg(l);
@@ -701,6 +724,18 @@ void TestSceneMeshLocator::aSharedCornerHasOnePlace()
             const auto [it, fresh] = placeOf.try_emplace(v, std::array<float, 3>{s[0], s[1], s[2]});
             QVERIFY2(fresh || std::memcmp(it->second.data(), s, 3 * sizeof(float)) == 0,
                      qPrintable(where + QStringLiteral(": vertex %1 has another place").arg(v)));
+            if (fresh) {
+                const std::size_t own = 2 * (std::size_t(leaf.firstVertex) + k);
+                const float x = locator->leafVertexXY[own];
+                const float y = locator->leafVertexXY[own + 1];
+                const std::size_t first = *users[v].cbegin();
+                QVERIFY2(near(placeBy(leaves[first], v, x, y), s),
+                         qPrintable(where + QStringLiteral(": vertex %1 is not where its first "
+                                                           "leaf %2 puts it")
+                                                .arg(v)
+                                                .arg(first)));
+                otherwise += near(placeBy(leaves[*users[v].crbegin()], v, x, y), s) ? 0 : 1;
+            }
             Vec3d exact;
             QVERIFY(frame.canvasToWorld(topology.scene[int(v)].x(), -topology.scene[int(v)].y(),
                                         topology.bed[v], exact));
@@ -759,6 +794,8 @@ void TestSceneMeshLocator::aSharedCornerHasOnePlace()
     qInfo("%zu leaves, %zu shared vertices: worst %.4f m from the geo frame, slack up to %.4f m",
           leaves.size(), shared, worstTruth, worstSlack);
     QCOMPARE(placeOf.size(), shared);
+    QVERIFY2(otherwise > 0, "every seam's last leaf puts it where its first does: the owner "
+                            "is not tested");
     QVERIFY2(worstTruth < 0.01,
              qPrintable(QStringLiteral("a seam point %1 m off").arg(worstTruth)));
     QVERIFY2(worstSlack < 0.01, qPrintable(QStringLiteral("a slack of %1 m").arg(worstSlack)));
@@ -883,10 +920,10 @@ void TestSceneMeshLocator::theTablesDoNotDependOnTheThreads_data()
 
 void TestSceneMeshLocator::theTablesDoNotDependOnTheThreads()
 {
-    // S5c (2026-12-12): the far grids, most of a 10M-cell build, are built across the pool,
-    // each leaf's as if alone. The tables built with one pool thread and with all of them are
-    // the same, bit for bit; their hash is printed, so a build before the change can be
-    // compared with one after.
+    // S5c (2026-12-12): the far grids, most of a 10M-cell build, and the leaves' entries, bins
+    // and records are built across the pool, each leaf's as if alone. The tables built with one
+    // pool thread and with all of them are the same, bit for bit; their hash and the leaves'
+    // are printed, so a build before a change can be compared with one after.
     QFETCH(int, epsg);
     QFETCH(QPointF, center);
     QFETCH(int, side);
@@ -946,10 +983,23 @@ void TestSceneMeshLocator::theTablesDoNotDependOnTheThreads()
     hash = hashOf(all->leafVertexXY, hash);
     hash = hashOf(all->seamPoints, hash);
     hash = hashOf(all->meetingLeaves, hash);
-    quint64 leafHash = 14695981039346656037ull; // the grids' leaf fields (all compared below)
-    for (const MeshLocatorLeaf &leaf : all->leaves)
-        for (const double d : {leaf.minHeight, leaf.gridTolerance, leaf.depthTolerance})
+    quint64 leafHash = 14695981039346656037ull; // every leaf field (all compared below)
+    for (const MeshLocatorLeaf &leaf : all->leaves) {
+        for (const double d :
+             {leaf.centerX, leaf.centerY, leaf.halfX, leaf.halfY, leaf.midHeight, leaf.minHeight,
+              leaf.maxHeight, leaf.slab, leaf.lonMin, leaf.lonMax, leaf.latMin, leaf.latMax,
+              leaf.anchor.x, leaf.anchor.y, leaf.anchor.z, leaf.longestEdge, leaf.gridTolerance,
+              leaf.depthTolerance, leaf.seamSlack})
             leafHash = fnv(&d, sizeof d, leafHash);
+        leafHash = fnv(leaf.toWorld.data(), sizeof leaf.toWorld, leafHash);
+        leafHash = fnv(leaf.fromWorld.data(), sizeof leaf.fromWorld, leafHash);
+        for (const quint32 w :
+             {leaf.firstBin, leaf.firstTriangle, leaf.triangleCount, leaf.firstVertex,
+              leaf.vertexCount, leaf.firstEdge, leaf.edgeCount, leaf.firstVertexId,
+              leaf.firstHeight, leaf.firstGrid, leaf.firstMeeting, leaf.meetingCount,
+              leaf.firstSeam, leaf.seamCount})
+            leafHash = fnv(&w, sizeof w, leafHash);
+    }
     qInfo("%zu leaves, %d far grids, %d threads: tables %llx, leaves %llx", all->leaves.size(),
           grids, threads, (unsigned long long)hash, (unsigned long long)leafHash);
     const auto same = [](const auto &a, const auto &b) {

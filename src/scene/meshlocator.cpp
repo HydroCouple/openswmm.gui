@@ -117,6 +117,68 @@ bool barycentric(double x, double y, const float *a, const float *b, const float
 }
 
 /*!
+ * \brief S5c (2026-12-12): \p work(first, last) over the leaves in ranges of 16 across the global
+ *        pool; the calling thread works too, so a pool held elsewhere cannot deadlock it.
+ */
+template <typename Work> void forEachLeafRange(std::size_t leaves, const Work &work)
+{
+    constexpr std::size_t kLeavesPerTask = 16;
+    std::vector<std::pair<std::size_t, std::size_t>> ranges;
+    for (std::size_t first = 0; first < leaves; first += kLeavesPerTask)
+        ranges.emplace_back(first, std::min(first + kLeavesPerTask, leaves));
+    QtConcurrent::blockingMap(ranges, [&](const std::pair<std::size_t, std::size_t> &range) {
+        work(range.first, range.second);
+    });
+}
+
+/*!
+ * \brief S5 (2026-12-13): a leaf's ids local to it by their global ids (its vertices or its
+ *        edges, at most three per triangle): open addressing, emptied by the slots it filled,
+ *        so one serves a task's leaves one after another.
+ */
+class LocalIds
+{
+public:
+    static constexpr quint32 kNone = 0xffffffffu;
+    /// The local id of \p key, or kNone.
+    [[nodiscard]] quint32 find(quint32 key) const
+    {
+        for (quint32 s = slot(key);; s = (s + 1) & kMask) {
+            if (m_keys[s] == key)
+                return m_values[s];
+            if (m_keys[s] == kNone)
+                return kNone;
+        }
+    }
+    /// Gives \p key, not yet here, the local id \p value.
+    void insert(quint32 key, quint32 value)
+    {
+        quint32 s = slot(key);
+        while (m_keys[s] != kNone)
+            s = (s + 1) & kMask;
+        m_keys[s] = key;
+        m_values[s] = value;
+        m_used.push_back(s);
+    }
+    void clear()
+    {
+        for (quint32 s : m_used)
+            m_keys[s] = kNone;
+        m_used.clear();
+    }
+
+private:
+    static constexpr int kBits = 13;
+    static constexpr quint32 kSlots = 1u << kBits;
+    static constexpr quint32 kMask = kSlots - 1;
+    static_assert(kSlots >= 2 * 3 * quint32(MeshLocatorSnapshot::kLeafTriangles));
+    static quint32 slot(quint32 key) { return (key * 2654435761u) >> (32 - kBits); }
+    std::vector<quint32> m_keys = std::vector<quint32>(kSlots, kNone);
+    std::vector<quint32> m_values = std::vector<quint32>(kSlots, 0u);
+    std::vector<quint32> m_used;
+};
+
+/*!
  * \brief S4c (2026-12-12, the far level of detail at the bed): each leaf's far grid, the tables'
  *        fifth section (MeshLocatorLeaf::firstGrid, gridTolerance): kFarGrid x kFarGrid nodes over
  *        its box, each the displayed bed under it (the locator's own search) about the leaf's
@@ -313,12 +375,8 @@ void buildFarGrids(MeshLocatorSnapshot &out, const std::vector<std::array<int, 3
         }
         leaf.minHeight = std::min(leaf.minHeight, lowest);
     };
-    constexpr std::size_t kLeavesPerTask = 16;
-    std::vector<std::pair<std::size_t, std::size_t>> ranges;
-    for (std::size_t first = 0; first < out.leaves.size(); first += kLeavesPerTask)
-        ranges.emplace_back(first, std::min(first + kLeavesPerTask, out.leaves.size()));
-    QtConcurrent::blockingMap(ranges, [&](const std::pair<std::size_t, std::size_t> &range) {
-        for (std::size_t l = range.first; l < range.second; ++l)
+    forEachLeafRange(out.leaves.size(), [&](std::size_t first, std::size_t last) {
+        for (std::size_t l = first; l < last; ++l)
             farGrid(l);
     });
     // A leaf's depth tolerance: the largest grid tolerance among its meeting leaves; the box the
@@ -506,24 +564,15 @@ buildMeshLocator(const MeshTopology &topology, const GeoFrame &frame, const Heig
     const double exaggeration = relief ? std::max(relief->exaggeration(), 1.0) : 1.0;
     const int G = MeshLocatorSnapshot::kGrid;
     out->leaves.reserve(runs.size());
-    out->bins.reserve(runs.size() * std::size_t(G * G) * 2);
-    out->candidates.reserve(order.size() * 2);
-    std::vector<std::vector<quint16>> binLists(std::size_t(G * G));
     // Slice D: each leaf's own vertex entries and edge table, by 16-bit local ids (a leaf of
     // kLeafTriangles triangles has at most three times as many of either).
     static_assert(3 * MeshLocatorSnapshot::kLeafTriangles <=
                   int(MeshLocatorSnapshot::kMaxLeafEntries));
     constexpr quint32 kUnmapped = MeshLocatorSnapshot::kNoTriangle;
-    std::vector<quint32> localVertex(std::size_t(vertexCount), kUnmapped);
-    std::vector<quint32> localEdge(edgeIndex.size(), kUnmapped);
-    std::vector<int> touchedVertices;
-    std::vector<quint32> touchedEdges;
     std::vector<quint32> recordTopology; // the topology's triangle of each record
     std::vector<quint32> leafEdges;      // the leaves' edge tables, one after another
     std::vector<quint32> vertexIds;      // S3: the leaves' vertex entries' topology vertex ids
     std::vector<quint32> heightWords;    // S4: the entries' displayed heights about the leaf's mid
-    recordTopology.reserve(order.size());
-    out->triangleWords.reserve(order.size() * std::size_t(MeshLocatorSnapshot::kWordsPerTriangle));
     Vec3d anchorSum;
     std::vector<quint32> leafRun; // seams: each leaf's run
     for (std::size_t r = 0; r < runs.size(); ++r) {
@@ -603,138 +652,232 @@ buildMeshLocator(const MeshTopology &topology, const GeoFrame &frame, const Heig
     // linearization about its center, puts its copy of such a vertex up to millimeters from its
     // neighbor's, and the bed cracked along their seam; each now has one place (seamPoints).
     std::vector<quint32> sharedIndex(std::size_t(vertexCount), kUnmapped);
+    std::vector<quint32> firstLeaf(std::size_t(vertexCount), kUnmapped); // S5: its owner
     quint32 sharedCount = 0;
-    {
-        std::vector<quint32> firstLeaf(std::size_t(vertexCount), kUnmapped);
-        for (std::size_t l = 0; l < leafRun.size(); ++l) {
+    for (std::size_t l = 0; l < leafRun.size(); ++l) {
+        const LeafRun &run = runs[leafRun[l]];
+        for (quint32 i = run.first; i < run.first + run.count; ++i)
+            for (int v : fan[order[i]]) {
+                quint32 &first = firstLeaf[std::size_t(v)];
+                if (first == kUnmapped)
+                    first = quint32(l);
+                else if (first != quint32(l) && sharedIndex[std::size_t(v)] == kUnmapped)
+                    sharedIndex[std::size_t(v)] = sharedCount++;
+            }
+    }
+    // S5 (2026-12-13): the leaves' entries, bins and records are built across the pool below,
+    // each leaf alone. A seam's one place is its first leaf's (the first using the vertex), by
+    // that leaf's frame about the anchor, cast to float once: placed here first, so each leaf
+    // reads its seams' places in any order.
+    std::vector<std::array<float, 3>> sharedPoint(sharedCount);
+    forEachLeafRange(out->leaves.size(), [&](std::size_t firstOfRange, std::size_t last) {
+        for (std::size_t l = firstOfRange; l < last; ++l) {
+            const MeshLocatorLeaf &leaf = out->leaves[l];
             const LeafRun &run = runs[leafRun[l]];
+            const Vec3d rel = leaf.anchor - out->anchor;
+            const std::array<double, 9> &m = leaf.toWorld;
             for (quint32 i = run.first; i < run.first + run.count; ++i)
                 for (int v : fan[order[i]]) {
-                    quint32 &first = firstLeaf[std::size_t(v)];
-                    if (first == kUnmapped)
-                        first = quint32(l);
-                    else if (first != quint32(l) && sharedIndex[std::size_t(v)] == kUnmapped)
-                        sharedIndex[std::size_t(v)] = sharedCount++;
+                    const quint32 shared = sharedIndex[std::size_t(v)];
+                    if (shared == kUnmapped || firstLeaf[std::size_t(v)] != quint32(l))
+                        continue;
+                    const double lx = double(xy[std::size_t(v) * 2]) - leaf.centerX;
+                    const double ly = double(xy[std::size_t(v) * 2 + 1]) - leaf.centerY;
+                    const double lh = height[std::size_t(v)] - leaf.midHeight;
+                    const Vec3d place = rel + Vec3d{m[0] * lx + m[3] * ly + m[6] * lh,
+                                                    m[1] * lx + m[4] * ly + m[7] * lh,
+                                                    m[2] * lx + m[5] * ly + m[8] * lh};
+                    sharedPoint[shared] = {float(place.x), float(place.y), float(place.z)};
                 }
         }
-    }
-    constexpr float kNoPlace = std::numeric_limits<float>::quiet_NaN();
-    std::vector<std::array<float, 3>> sharedPoint(sharedCount, {kNoPlace, kNoPlace, kNoPlace});
-    // Slice D: a vertex's entry in the leaf (its next local id); S3 its topology id; S4 its
-    // displayed height about the leaf's mid height, from which the bed's own depth draw
-    // (mesh_bed.vert) places the entry.
-    const auto addEntry = [&](MeshLocatorLeaf &leaf, int v) {
-        localVertex[std::size_t(v)] = leaf.vertexCount++;
-        touchedVertices.push_back(v);
-        out->leafVertexXY.push_back(xy[std::size_t(v) * 2]);
-        out->leafVertexXY.push_back(xy[std::size_t(v) * 2 + 1]);
-        vertexIds.push_back(quint32(v));
-        const float about = float(height[std::size_t(v)] - leaf.midHeight);
-        quint32 bits = 0;
-        std::memcpy(&bits, &about, sizeof bits);
-        heightWords.push_back(bits);
-    };
-    for (std::size_t l = 0; l < out->leaves.size(); ++l) {
+    });
+    std::vector<quint32>().swap(firstLeaf);
+    // S5: a leaf's walk, twice: first counting (its entries, seams with their slack, edges and
+    // candidates), then, each leaf's place in the tables known (the counts before it), writing
+    // there. The walk is the same both times, so are the local ids.
+    std::vector<quint32> leafCandidates(out->leaves.size(), 0); // the first walk's
+    std::vector<quint32> firstCandidate(out->leaves.size(), 0);
+    std::vector<quint8> leafEdgeUses; // S4c: each table edge's valid triangles in its leaf (<= 2)
+    const auto walkLeaf = [&](std::size_t l, LocalIds &localVertex, LocalIds &localEdge,
+                              std::vector<std::vector<quint16>> &binLists, bool write) {
         MeshLocatorLeaf &leaf = out->leaves[l];
         const LeafRun &run = runs[leafRun[l]];
+        // Slice D: a vertex's entry in the leaf (its next local id); S3 its topology id; S4 its
+        // displayed height about the leaf's mid height, from which the bed's own depth draw
+        // (mesh_bed.vert) places the entry.
+        quint32 entries = 0;
+        const auto addEntry = [&](int v) {
+            const quint32 local = entries++;
+            localVertex.insert(quint32(v), local);
+            if (!write)
+                return local;
+            const std::size_t at = std::size_t(leaf.firstVertex) + local;
+            out->leafVertexXY[at * 2] = xy[std::size_t(v) * 2];
+            out->leafVertexXY[at * 2 + 1] = xy[std::size_t(v) * 2 + 1];
+            vertexIds[at] = quint32(v);
+            const float about = float(height[std::size_t(v)] - leaf.midHeight);
+            std::memcpy(&heightWords[at], &about, sizeof(float));
+            return local;
+        };
         // Slice D: the leaf's records in the run's order (a candidate is its index in the run),
-        // its vertex entries and its edge table, the ids local to the leaf.
-        leaf.firstTriangle = quint32(recordTopology.size());
-        leaf.firstVertex = quint32(out->leafVertexXY.size() / 2);
-        leaf.firstEdge = quint32(leafEdges.size());     // made absolute once the records are known
-        leaf.firstVertexId = quint32(vertexIds.size()); // S3: likewise, after the edge tables
-        leaf.firstHeight = quint32(heightWords.size()); // S4: likewise, after the vertex ids
-        // Seams: its shared vertices' entries first, each with its one place: the first leaf
-        // using the vertex places it by its frame, about the anchor, cast to float once. The
-        // slack: the farthest this leaf's frame, its anchor a float about the locator's as the
-        // GPU has it (MeshPass), puts one from the entry's own x or y.
-        leaf.firstSeam = quint32(out->seamPoints.size() / 4);
+        // its vertex entries and its edge table, the ids local to the leaf. Seams: its shared
+        // vertices' entries first, each with its one place. The slack: the farthest this leaf's
+        // frame, its anchor a float about the locator's as the GPU has it (MeshPass), puts one
+        // from the entry's own x or y.
         const Vec3d rel = leaf.anchor - out->anchor;
         const Vec3d anchorF{double(float(rel.x)), double(float(rel.y)), double(float(rel.z))};
-        const std::array<double, 9> &m = leaf.toWorld;
         const std::array<double, 9> &back = leaf.fromWorld;
         double slack = 0.0;
         for (quint32 i = run.first; i < run.first + run.count; ++i)
             for (int v : fan[order[i]]) {
                 const quint32 shared = sharedIndex[std::size_t(v)];
-                if (shared == kUnmapped || localVertex[std::size_t(v)] != kUnmapped)
+                if (shared == kUnmapped || localVertex.find(quint32(v)) != LocalIds::kNone)
                     continue;
-                addEntry(leaf, v);
+                const quint32 seam = addEntry(v);
+                const std::array<float, 3> &point = sharedPoint[shared];
+                if (write) {
+                    float *to = &out->seamPoints[(std::size_t(leaf.firstSeam) + seam) * 4];
+                    to[0] = point[0];
+                    to[1] = point[1];
+                    to[2] = point[2];
+                    to[3] = 0.0f;
+                    continue;
+                }
                 const double lx = double(xy[std::size_t(v) * 2]) - leaf.centerX;
                 const double ly = double(xy[std::size_t(v) * 2 + 1]) - leaf.centerY;
-                std::array<float, 3> &point = sharedPoint[shared];
-                if (std::isnan(point[0])) {
-                    const double lh = height[std::size_t(v)] - leaf.midHeight;
-                    const Vec3d place = rel + Vec3d{m[0] * lx + m[3] * ly + m[6] * lh,
-                                                    m[1] * lx + m[4] * ly + m[7] * lh,
-                                                    m[2] * lx + m[5] * ly + m[8] * lh};
-                    point = {float(place.x), float(place.y), float(place.z)};
-                }
                 const Vec3d d = Vec3d{point[0], point[1], point[2]} - anchorF;
                 slack =
                     std::max({slack, std::abs(back[0] * d.x + back[1] * d.y + back[2] * d.z - lx),
                               std::abs(back[3] * d.x + back[4] * d.y + back[5] * d.z - ly)});
-                out->seamPoints.insert(out->seamPoints.end(), {point[0], point[1], point[2], 0.0f});
             }
-        leaf.seamCount = leaf.vertexCount;
-        leaf.seamSlack = slack;
+        if (!write) {
+            leaf.seamCount = entries;
+            leaf.seamSlack = slack;
+        }
         // The bins: each triangle in every bin its box, grown by the slack, touches.
         for (auto &list : binLists)
             list.clear();
         const double stepX = 2.0 * leaf.halfX / G;
         const double stepY = 2.0 * leaf.halfY / G;
         for (quint32 i = run.first; i < run.first + run.count; ++i) {
-            const quint32 t = order[i];
-            const Box box = triangleBox(t);
-            const int x0 = std::clamp(int((box.minX - slack - run.box.minX) / stepX), 0, G - 1);
-            const int x1 = std::clamp(int((box.maxX + slack - run.box.minX) / stepX), 0, G - 1);
-            const int y0 = std::clamp(int((box.minY - slack - run.box.minY) / stepY), 0, G - 1);
-            const int y1 = std::clamp(int((box.maxY + slack - run.box.minY) / stepY), 0, G - 1);
+            const Box box = triangleBox(order[i]);
+            const double grow = leaf.seamSlack;
+            const int x0 = std::clamp(int((box.minX - grow - run.box.minX) / stepX), 0, G - 1);
+            const int x1 = std::clamp(int((box.maxX + grow - run.box.minX) / stepX), 0, G - 1);
+            const int y0 = std::clamp(int((box.minY - grow - run.box.minY) / stepY), 0, G - 1);
+            const int y1 = std::clamp(int((box.maxY + grow - run.box.minY) / stepY), 0, G - 1);
             for (int y = y0; y <= y1; ++y)
                 for (int x = x0; x <= x1; ++x)
                     binLists[std::size_t(y * G + x)].push_back(quint16(i - run.first));
         }
-        leaf.firstBin = quint32(out->bins.size() / 2);
-        for (const auto &list : binLists) {
-            out->bins.push_back(quint32(out->candidates.size()));
-            out->bins.push_back(quint32(list.size()));
-            out->candidates.insert(out->candidates.end(), list.cbegin(), list.cend());
+        quint32 candidate = firstCandidate[l];
+        for (std::size_t b = 0; b < binLists.size(); ++b) {
+            const auto &list = binLists[b];
+            if (write) {
+                const std::size_t at = (std::size_t(leaf.firstBin) + b) * 2;
+                out->bins[at] = candidate;
+                out->bins[at + 1] = quint32(list.size());
+                std::copy(list.cbegin(), list.cend(), out->candidates.begin() + candidate);
+            }
+            candidate += quint32(list.size());
         }
+        if (!write)
+            leafCandidates[l] = candidate;
+        quint32 edges = 0;
         for (quint32 i = run.first; i < run.first + run.count; ++i) {
             const quint32 t = order[i];
             std::array<quint32, 3> lv{};
             std::array<quint32, 3> le{};
             for (std::size_t k = 0; k < 3; ++k) {
                 const int v = fan[t][k];
-                if (localVertex[std::size_t(v)] == kUnmapped)
-                    addEntry(leaf, v);
-                lv[k] = localVertex[std::size_t(v)];
+                lv[k] = localVertex.find(quint32(v));
+                if (lv[k] == LocalIds::kNone)
+                    lv[k] = addEntry(v);
                 const quint32 e = edgeAt(fan[t][(k + 1) % 3], fan[t][(k + 2) % 3]);
                 if (e == kNoMeshEdge) {
                     le[k] = MeshLocatorSnapshot::kNoLocalEdge;
                     continue;
                 }
-                if (edgeUses[e] < 2)
-                    ++edgeUses[e]; // S4c
-                if (localEdge[e] == kUnmapped) {
-                    localEdge[e] = leaf.edgeCount++;
-                    touchedEdges.push_back(e);
-                    leafEdges.push_back(e);
+                le[k] = localEdge.find(e);
+                if (le[k] == LocalIds::kNone) {
+                    le[k] = edges++;
+                    localEdge.insert(e, le[k]);
+                    if (write)
+                        leafEdges[std::size_t(leaf.firstEdge) + le[k]] = e;
                 }
-                le[k] = localEdge[e];
+                if (write) {
+                    quint8 &uses = leafEdgeUses[std::size_t(leaf.firstEdge) + le[k]];
+                    if (uses < 2)
+                        ++uses; // S4c
+                }
             }
-            out->triangleWords.push_back(lv[0] | (lv[1] << 16));
-            out->triangleWords.push_back(lv[2] | (le[0] << 16));
-            out->triangleWords.push_back(le[1] | (le[2] << 16));
-            out->triangleWords.push_back(quint32(triCell[t]) | (quint32(diagonalMask[t]) << 24));
-            recordTopology.push_back(t);
+            if (write) {
+                const std::size_t at = std::size_t(leaf.firstTriangle) + (i - run.first);
+                quint32 *words = &out->triangleWords[at * MeshLocatorSnapshot::kWordsPerTriangle];
+                words[0] = lv[0] | (lv[1] << 16);
+                words[1] = lv[2] | (le[0] << 16);
+                words[2] = le[1] | (le[2] << 16);
+                words[3] = quint32(triCell[t]) | (quint32(diagonalMask[t]) << 24);
+                recordTopology[at] = t;
+            }
         }
-        for (int v : touchedVertices)
-            localVertex[std::size_t(v)] = kUnmapped;
-        for (quint32 e : touchedEdges)
-            localEdge[e] = kUnmapped;
-        touchedVertices.clear();
-        touchedEdges.clear();
+        if (!write) {
+            leaf.vertexCount = entries;
+            leaf.edgeCount = edges;
+        }
+        localVertex.clear();
+        localEdge.clear();
+    };
+    const auto walkLeaves = [&](bool write) {
+        forEachLeafRange(out->leaves.size(), [&](std::size_t first, std::size_t last) {
+            LocalIds localVertex;
+            LocalIds localEdge;
+            std::vector<std::vector<quint16>> binLists(std::size_t(G * G));
+            for (std::size_t l = first; l < last; ++l)
+                walkLeaf(l, localVertex, localEdge, binLists, write);
+        });
+    };
+    walkLeaves(false);
+    {
+        // Each leaf's place in the tables: the counts of the leaves before it.
+        quint32 records = 0;
+        quint32 entries = 0;
+        quint32 edges = 0;
+        quint32 seams = 0;
+        quint32 candidates = 0;
+        for (std::size_t l = 0; l < out->leaves.size(); ++l) {
+            MeshLocatorLeaf &leaf = out->leaves[l];
+            leaf.firstTriangle = records;
+            leaf.firstVertex = entries;
+            leaf.firstEdge = edges;       // made absolute once the records are known
+            leaf.firstVertexId = entries; // S3: likewise, after the edge tables
+            leaf.firstHeight = entries;   // S4: likewise, after the vertex ids
+            leaf.firstSeam = seams;
+            leaf.firstBin = quint32(l * std::size_t(G * G));
+            firstCandidate[l] = candidates;
+            records += leaf.triangleCount;
+            entries += leaf.vertexCount;
+            edges += leaf.edgeCount;
+            seams += leaf.seamCount;
+            candidates += leafCandidates[l];
+        }
+        out->leafVertexXY.resize(std::size_t(entries) * 2);
+        vertexIds.resize(entries);
+        heightWords.resize(entries);
+        out->seamPoints.resize(std::size_t(seams) * 4);
+        out->bins.resize(out->leaves.size() * std::size_t(G * G) * 2);
+        out->candidates.resize(candidates);
+        out->triangleWords.resize(std::size_t(records) *
+                                  std::size_t(MeshLocatorSnapshot::kWordsPerTriangle));
+        recordTopology.resize(records);
+        leafEdges.resize(edges);
+        leafEdgeUses.assign(edges, 0);
+    }
+    walkLeaves(true);
+    // S4c: how many valid triangles have each edge (two at most), the leaves' counts summed.
+    for (std::size_t k = 0; k < leafEdges.size(); ++k) {
+        quint8 &uses = edgeUses[leafEdges[k]];
+        uses = quint8(std::min(2, uses + leafEdgeUses[k]));
     }
     // S4c: the leaves with a cell on the mesh's rim (an edge of theirs no other valid triangle
     // has; a quad's diagonal is no mesh edge).
