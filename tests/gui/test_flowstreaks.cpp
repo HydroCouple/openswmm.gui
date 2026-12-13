@@ -83,6 +83,13 @@
 #include <QTemporaryDir>
 #include <cstring>
 #include "core/swmmdatetime.h"
+#include "scene/globeview.h"
+#include "scene/meshsnapshot.h"
+#include "scene/terraindisplaymodel.h"
+#include "scene/geoframe.h"
+#include "scene/terraintilesource.h"
+#include <gdal_priv.h>
+#include <ogr_spatialref.h>
 #include <cmath>
 #include <map>
 #include <limits>
@@ -1374,6 +1381,257 @@ private slots:
         second.refreshTimeRange();
         QTRY_COMPARE(second.currentTimeIndex(), 5);
         animation.setFallback2DLayer(nullptr);
+    }
+
+    void liveFramesStepThe3DWater_data()
+    {
+        QTest::addColumn<bool>("reused");
+        QTest::addColumn<bool>("switchMidRun");
+        QTest::addColumn<bool>("burst");
+        QTest::addColumn<bool>("oneDDrives");
+        QTest::addColumn<bool>("draped");
+        QTest::addColumn<bool>("terrain");
+        QTest::newRow("fresh-layer") << false << false << false << false << false << false;
+        // A rerun takes over the saved results' layer.
+        QTest::newRow("reused-layer") << true << false << false << false << false << false;
+        QTest::newRow("switch-to-3d-mid-run") << true << true << false << false << false << false;
+        QTest::newRow("burst-with-flux") << true << false << true << false << false << false;
+        QTest::newRow("1d-drives") << true << false << false << true << false << false;
+        QTest::newRow("all") << true << true << true << true << false << false;
+        // Owner 2026-12-12: the mesh on the terrain (Draped).
+        QTest::newRow("draped-fresh") << false << false << false << false << true << false;
+        QTest::newRow("draped-burst") << false << false << true << false << true << false;
+        QTest::newRow("draped-all") << true << true << true << true << true << false;
+        // A terrain raster as the Ground, as the owner's Bellinge SRTM.
+        QTest::newRow("terrain-fresh") << false << false << false << false << true << true;
+        QTest::newRow("terrain-burst") << false << false << true << false << true << true;
+        QTest::newRow("terrain-reused") << true << false << false << false << true << true;
+    }
+
+    /*! Owner 2026-12-12: during a live run the 3D view's water must step with the live frames,
+     *  as the 2D map's does. */
+    void liveFramesStepThe3DWater()
+    {
+        QFETCH(bool, reused);
+        QFETCH(bool, switchMidRun);
+        QFETCH(bool, burst);
+        QFETCH(bool, oneDDrives);
+        QFETCH(bool, draped);
+        QFETCH(bool, terrain);
+        const QDir data(qEnvironmentVariable("SWMMVIS_GUI_TEST_DATA"));
+        const QDir dir(data.filePath(QStringLiteral("globe3d_mesh")));
+        HDF5Mesh2DSource file;
+        QVERIFY(file.open(dir.filePath(QStringLiteral("mesh2d.2d.h5"))));
+        std::vector<double> vx, vy, vz;
+        std::vector<std::array<int, 4>> cells;
+        QVERIFY(file.readCells(vx, vy, vz, cells));
+        const int frames = file.timeCount();
+        QVERIFY(frames >= 3);
+
+        // 1D: a completed .out replayed as the run writes it; the 2D frames take its times.
+        QByteArray bytes;
+        qint64 start = 0, stride = 0, written = 0;
+        QFile writing;
+        std::unique_ptr<SWMMResultsLayer> oneD;
+        QVector<QDateTime> times;
+        if (oneDDrives) {
+            const auto path = qEnvironmentVariable("FLOW_STREAK_LIVE_OUT");
+            if (path.isEmpty())
+                QSKIP("Set FLOW_STREAK_LIVE_OUT to a completed SWMM output for append replay");
+            QFile original(path);
+            QVERIFY(original.open(QIODevice::ReadOnly));
+            bytes = original.readAll();
+            qint32 footer[6];
+            std::memcpy(footer, bytes.constData() + bytes.size() - 24, 24);
+            start = footer[2];
+            const qint64 count = footer[3];
+            QVERIFY(count >= frames);
+            stride = (bytes.size() - 24 - start) / count;
+            for (int i = 0; i < frames; ++i) {
+                double julian;
+                std::memcpy(&julian, bytes.constData() + start + i * stride, 8);
+                times.append(openswmmvis::core::swmmReportDateTimeToQDateTime(julian));
+            }
+            const QString out = data.filePath(QStringLiteral("output_live_3d_water"));
+            QVERIFY(QDir().mkpath(out));
+            writing.setFileName(QDir(out).filePath(QStringLiteral("live.out")));
+            QVERIFY(writing.open(QIODevice::WriteOnly | QIODevice::Truncate));
+            QCOMPARE(writing.write(bytes.constData(), start), start);
+            QVERIFY(writing.flush());
+            oneD = std::make_unique<SWMMResultsLayer>(writing.fileName(), nullptr);
+            QList<QString> openErrors;
+            QVERIFY2(oneD->openResultsLive(openErrors), qPrintable(openErrors.join("\n")));
+        } else {
+            for (int i = 0; i < frames; ++i)
+                times.append(file.simTimeAt(i));
+        }
+
+        auto *ws = OpenSWMMVisWorkspace::newInstance(QString(), nullptr);
+        auto *window =
+            new SWMMVisProjectWindow(ws, dir.filePath(QStringLiteral("mesh2d.inp")), nullptr);
+        QList<QString> warnings, errors;
+        QVERIFY(window->loadModel(warnings, errors));
+        window->resize(900, 700);
+        window->show();
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+        // The 3D view is made on the first switch to it.
+        const auto globe = [window] { return window->globeView(); };
+        // The mesh on the ground, once the view (made on the first switch to it) follows.
+        const auto drape = [&] {
+            if (!draped)
+                return;
+            window->terrainDisplay()->setMeshPlacement(openswmmvis::scene::MeshPlacement::Draped);
+            QTRY_VERIFY(globe()->heightField().meshOnGround());
+            QVERIFY2(globe()->frame() && globe()->frame()->isGlobe(), "not the globe frame");
+            if (terrain) { // a flat 2 m DEM about the mesh, in EPSG:4326
+                double lon = 0.0, lat = 0.0;
+                QVERIFY(globe()->frame()->canvasToGeodetic(500020.0, 6100020.0, lon, lat));
+                const QString out = data.filePath(QStringLiteral("output_live_3d_water"));
+                QVERIFY(QDir().mkpath(out));
+                const QString dem = QDir(out).filePath(QStringLiteral("flat-2m.tif"));
+                GDALAllRegister();
+                GDALDriver *driver = GetGDALDriverManager()->GetDriverByName("GTiff");
+                QVERIFY(driver);
+                constexpr int kPixels = 400;
+                GDALDataset *ds = driver->Create(dem.toUtf8().constData(), kPixels, kPixels, 1,
+                                                 GDT_Float32, nullptr);
+                QVERIFY(ds);
+                double transform[6] = {std::floor(lon) - 0.5, 2.0 / kPixels, 0.0,
+                                       std::ceil(lat) + 0.5,  0.0,           -2.0 / kPixels};
+                ds->SetGeoTransform(transform);
+                OGRSpatialReference wgs84;
+                wgs84.importFromEPSG(4326);
+                char *wkt = nullptr;
+                wgs84.exportToWkt(&wkt);
+                ds->SetProjection(wkt);
+                CPLFree(wkt);
+                std::vector<float> heights(std::size_t(kPixels) * kPixels, 2.0f);
+                QCOMPARE(ds->GetRasterBand(1)->RasterIO(GF_Write, 0, 0, kPixels, kPixels,
+                                                        heights.data(), kPixels, kPixels,
+                                                        GDT_Float32, 0, 0),
+                         CE_None);
+                GDALClose(ds);
+                openswmmvis::scene::TerrainSource source;
+                source.path = dem;
+                source.name = QStringLiteral("flat");
+                window->terrainDisplay()->setSource(source);
+                QVERIFY(globe()->terrain());
+                QVERIFY2(QTest::qWaitFor([&] { return globe()->terrain()->probe().ok; }, 10000),
+                         "no terrain probe");
+                window->terrainDisplay()->setMeshPlacement(
+                    openswmmvis::scene::MeshPlacement::Draped);
+                QTRY_VERIFY(globe()->heightField().meshOnGround());
+                QTRY_VERIFY2(globe()->heightField().hasTerrain(), "no terrain in the view");
+            }
+        };
+        if (!switchMidRun) {
+            window->setMapRenderer(SWMMVisProjectWindow::MapRenderer::Scene3D);
+            QVERIFY(globe());
+        }
+        auto *layer = new SWMM2DResultsLayer(QStringLiteral("2D Results"), nullptr);
+        layer->setFallbackCoordinateScale(1.0);
+        layer->setAsyncSurface(true);
+        if (window->modelLayer() && window->modelLayer()->srs())
+            layer->setSRS(new SpatialReferenceSystem(*window->modelLayer()->srs(), layer), true);
+        AnimationController animation;
+        auto live = std::make_unique<EngineMesh2DSource>(vx, vy, vz, cells);
+        auto *stream = live.get();
+        if (reused) {
+            auto saved = std::make_unique<HDF5Mesh2DSource>();
+            QVERIFY(saved->open(dir.filePath(QStringLiteral("mesh2d.2d.h5"))));
+            layer->setSource(std::move(saved));
+            window->canvas()->addLayer(layer, false);
+            // The placement is chosen once the results are in (a new mesh resets it).
+            if (!switchMidRun)
+                drape();
+            if (!switchMidRun)
+                QTRY_VERIFY_WITH_TIMEOUT(globe()->waterLevels() && globe()->meshColors(), 10000);
+            layer->setSource(std::move(live));
+        } else {
+            layer->setSource(std::move(live));
+            window->canvas()->addLayer(layer, false);
+            if (!switchMidRun)
+                drape();
+        }
+        if (oneDDrives)
+            animation.setPrimaryLayer(oneD.get());
+        animation.setFallback2DLayer(layer);
+        animation.setLiveRenderingEnabled(true);
+
+        // One runner tick: the 1D .out grows, then the 2D depths and flux arrive.
+        auto tick = [&](int t) {
+            if (oneDDrives) {
+                const qint64 size = (t + 1 - written) * stride;
+                QCOMPARE(writing.write(bytes.constData() + start + written * stride, size), size);
+                QVERIFY(writing.flush());
+                written = t + 1;
+                QCOMPARE(oneD->refreshLive(), t + 1);
+            }
+            std::vector<float> depths;
+            QVERIFY(file.readDepthsAt(t, depths));
+            stream->pushDepths(std::move(depths), times[t], 60.0 * t);
+            layer->refreshTimeRange();
+            if (burst) {
+                stream->pushFlux({}, times[t], 60.0 * t);
+                layer->refreshTimeRange();
+                layer->refreshCurrentFrame();
+            }
+        };
+        // Whether the 3D view shows the layer's current frame.
+        auto shows = [&] {
+            const auto w = globe()->waterLevels();
+            const auto c = globe()->meshColors();
+            const auto f = globe()->meshFields();
+            return w && c && w->time == layer->currentTimeIndex() &&
+                   w->frameRevision == layer->frameRevision() &&
+                   c->frameRevision == layer->frameRevision() &&
+                   (!f || (f->time == layer->currentTimeIndex() &&
+                           f->frameRevision == layer->frameRevision())) &&
+                   (!draped || (globe()->mesh() && globe()->mesh()->onGround));
+        };
+        auto report = [&](int t, bool ok) {
+            const auto w = globe()->waterLevels();
+            const auto c = globe()->meshColors();
+            const auto f = globe()->meshFields();
+            qInfo("frame %d: layer time %d rev %llu; 3D %s: levels time %d rev %llu, colors time "
+                  "%d rev %llu, fields time %d rev %llu, on ground %d (placement %d, globe %d, "
+                  "geometry builds %llu, mesh rev %llu)",
+                  t, layer->currentTimeIndex(), (unsigned long long)layer->frameRevision(),
+                  ok ? "shows it" : "STUCK", w ? w->time : -2,
+                  w ? (unsigned long long)w->frameRevision : 0ull, c ? c->time : -2,
+                  c ? (unsigned long long)c->frameRevision : 0ull, f ? f->time : -2,
+                  f ? (unsigned long long)f->frameRevision : 0ull,
+                  globe()->mesh() ? int(globe()->mesh()->onGround) : -1,
+                  int(globe()->heightField().meshOnGround()),
+                  globe()->frame() ? int(globe()->frame()->isGlobe()) : -1,
+                  (unsigned long long)globe()->meshGeometryBuilds(),
+                  globe()->mesh() ? (unsigned long long)globe()->mesh()->revision : 0ull);
+        };
+        const int switchAt = switchMidRun ? 2 : 0;
+        int stuck = 0;
+        for (int t = 0; t < frames; ++t) {
+            if (switchMidRun && t == switchAt) {
+                window->setMapRenderer(SWMMVisProjectWindow::MapRenderer::Scene3D);
+                QVERIFY(globe());
+                drape();
+            }
+            tick(t);
+            if (burst && t + 1 < frames) {
+                QTest::qWait(5); // the next tick lands before most fits finish
+                continue;
+            }
+            QTRY_COMPARE(layer->currentTimeIndex(), t);
+            if (t < switchAt)
+                continue;
+            const bool ok = QTest::qWaitFor(shows, 5000);
+            report(t, ok);
+            stuck += ok ? 0 : 1;
+        }
+        QCOMPARE(stuck, 0);
+        animation.setFallback2DLayer(nullptr);
+        animation.setPrimaryLayer(nullptr);
+        delete window;
+        delete ws;
     }
 
     void mixedLiveResultsShareOneCursor_data()

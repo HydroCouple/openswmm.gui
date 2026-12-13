@@ -323,6 +323,8 @@ private slots:
     void aStepUploadsTheValuesOnly();
     void uploadsAreSlicedAndTheLatestStepWins();
     void aDepthStepLeavesTheCellColorsAlone();
+    void aCornerStepRedrawsOnTheTerrain_data();
+    void aCornerStepRedrawsOnTheTerrain();
 };
 
 void TestSceneMeshValues::initTestCase()
@@ -1088,6 +1090,96 @@ void TestSceneMeshValues::aDepthStepLeavesTheCellColorsAlone()
             QVERIFY2(field.source != Source::Corners && field.values.empty(),
                      qPrintable(field.rowId + QStringLiteral(" is a corners layer at the bed")));
     delete window;
+}
+
+void TestSceneMeshValues::aCornerStepRedrawsOnTheTerrain_data()
+{
+    QTest::addColumn<double>("opacity");
+    QTest::addColumn<bool>("tint");
+    QTest::newRow("solid ground") << 1.0 << false;
+    // The owner's Bellinge display: a see-through ground, hillshade and the elevation tint.
+    QTest::newRow("see-through tinted ground") << 0.45 << true;
+}
+
+void TestSceneMeshValues::aCornerStepRedrawsOnTheTerrain()
+{
+    QFETCH(double, opacity);
+    QFETCH(bool, tint);
+    // Owner 2026-12-12 (live run, mesh Draped on a terrain, below the fast regime): the 3D time
+    // advanced while the depth stayed. A step there is new cell colors and new corner fields
+    // (the arrays) on the pass that drew the last step: the picture must be the step's, as a
+    // fresh pass draws it.
+    Scene scene;
+    QString error;
+    const bool opened = scene.open(&error);
+    if (!opened && error.isEmpty())
+        QSKIP("no device or fixture");
+    QVERIFY2(opened, qPrintable(error));
+    SWMM2DResultsLayer &results = *scene.loaded.results;
+    const auto stepTo = [&](int time) {
+        results.setCurrentTimeIndex(time);
+        return QTest::qWaitFor(
+            [&] { return results.currentTimeIndex() == time && !results.surfaceBusy(); }, 30000);
+    };
+    struct Step {
+        std::shared_ptr<const MeshColorsSnapshot> colors;
+        std::shared_ptr<const MeshFieldsSnapshot> fields;
+    };
+    const auto stepAt = [&](int time) {
+        Step step;
+        if (!stepTo(time))
+            return step;
+        step.colors = scene.plainColors(true);
+        step.fields = buildMeshFields(results, false);
+        return step;
+    };
+    const Step before = stepAt(kWetTime - 1);
+    const Step after = stepAt(kWetTime);
+    QVERIFY2(before.colors && before.fields && after.colors && after.fields, "no step");
+    QVERIFY2(!after.fields->layers.empty(), "no field at the wet step");
+    for (const MeshFieldLayer &field : after.fields->layers)
+        QVERIFY2(field.source == Source::Corners,
+                 qPrintable(field.rowId + QStringLiteral(" is not a corners layer")));
+    scene.camera.setMode(Mode::Plan);
+    scene.camera.lookAt(scene.center, 0.7 * scene.diagonal, 0.0, 0.0);
+    GlobeRenderer::FrameInput input = inputFor(scene.camera);
+    input.opacity = opacity;
+    input.hillshade = true;
+    input.elevationTint = tint;
+    const auto drawn = [&](Session &session, const Step &step, QImage *image) {
+        session.mesh->setColors(step.colors);
+        session.mesh->setEdgeStyle(step.colors->edgeWidth, step.colors->edgeColor);
+        session.mesh->setFields(step.fields);
+        return session.settle(input, 60) && session.frame(input, image, nullptr);
+    };
+    QImage fresh;
+    QImage first;
+    QImage stepped;
+    {
+        scene.colors = after.colors;
+        Session session(scene);
+        QVERIFY2(drawn(session, after, &fresh), "the fresh pass drew nothing");
+        QVERIFY2(session.mesh->stats().locator, "not drawn by the locator");
+    }
+    {
+        scene.colors = before.colors;
+        Session session(scene);
+        QVERIFY2(drawn(session, before, &first), "the first step drew nothing");
+        QVERIFY2(drawn(session, after, &stepped), "the step drew nothing");
+    }
+    const QString dir =
+        QStringLiteral(SCENE_TEST_OUTPUT) + QStringLiteral("/corner_step/") +
+        QString::fromLatin1(QTest::currentDataTag()).replace(QLatin1Char(' '), QLatin1Char('_'));
+    QDir().mkpath(dir);
+    fresh.save(dir + QStringLiteral("/fresh.png"));
+    first.save(dir + QStringLiteral("/first.png"));
+    stepped.save(dir + QStringLiteral("/stepped.png"));
+    const int shown = differing(first, fresh, 2);
+    const int stale = differing(stepped, fresh, 2);
+    qInfo("the step changes %d pixels; the stepped pass differs from a fresh one at %d", shown,
+          stale);
+    QVERIFY2(shown > 200, "the two steps look alike: no test");
+    QVERIFY2(stale == 0, "the pass that drew the last step does not show this one");
 }
 
 QTEST_MAIN(TestSceneMeshValues)
