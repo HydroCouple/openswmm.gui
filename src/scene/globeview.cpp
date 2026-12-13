@@ -1098,7 +1098,9 @@ void GlobeView::onMeshLocatorReady()
         m_meshLocatorMetersPerUnit = m_meshLocatorJob.metersPerUnit;
     }
     // Adopted, this hands it on with its bands; stale, this starts the build for what is shown.
-    if (m_meshSnapshot && source == m_meshSource)
+    // Owner 2026-12-12: none while the shown layer is gone (a rerun deletes its results layer
+    // before the timer rebuilds; both are then null).
+    if (m_meshSnapshot && source && source == m_meshSource)
         rebuildMeshLocator(results, mesh, metersPerUnit);
 }
 
