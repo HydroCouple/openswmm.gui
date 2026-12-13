@@ -38,7 +38,9 @@
 #include "ui/theme/themetokens.h"
 #include "core/preferencesmanager.h"
 #include "ui/dialogs/preferencesdialog.h"
+#include "plugins/extensionmanager.h"
 #include "plugins/extensionpreferences.h"
+#include "ui/dialogs/pluginsdialog.h"
 #include "ui/dialogs/simoptions/performancepage.h"
 #include "ui/dialogs/simoptions/simoptionscontext.h"
 #include "simulation/gpudevicepolicy.h"
@@ -142,6 +144,10 @@ private slots:
     void gpuDeviceIsAComputerPreferenceTheEngineFollows();
     void plotDefaultsUseFormatDecimalsAndCustomRows();
     void keyboardPageShowsTheCommandColumn();
+    void lockPlanWhileEditingPersists();
+    void lightingPersists();
+    void installedExtensionsWaitForApply();
+    void pluginsSwitchWritesAfterTheClick();
 };
 
 /** @brief Redirect INI settings to retained artifacts before preference singleton creation and clear/synchronize the test store. */
@@ -220,13 +226,16 @@ void TestPreferencesDialogRoundtrip::structure()
         QStringLiteral("Simulation Defaults"),
         QStringLiteral("Object Defaults"),
         QStringLiteral("Map Display"),
+        QStringLiteral("3D View"), // P4.5 (3D globe viewer P4 sub-plan R8)
         QStringLiteral("Measure Tool"),
         QStringLiteral("Plots"),
         QStringLiteral("Naming"),
         QStringLiteral("Appearance"),
         QStringLiteral("Keyboard"),
-        // A section header, then the offline switch's page (0191a03f8); extension pages follow it.
+        // A section header, the installed extensions' enable switches, then the offline
+        // switch's page (0191a03f8); extension pages follow it.
         QStringLiteral("Extensions"),
+        QStringLiteral("Installed"),
         QStringLiteral("Network"),
     };
     QStringList actual;
@@ -307,7 +316,8 @@ void TestPreferencesDialogRoundtrip::extensionsSection()
     QVERIFY2(header > 0, qPrintable(rows.join(QStringLiteral(" | "))));
     QCOMPARE(rows.mid(header - 1),
              (QStringList{QStringLiteral("Keyboard"), QStringLiteral("Extensions"),
-                          QStringLiteral("Network"), QStringLiteral("Data sources")}));
+                          QStringLiteral("Installed"), QStringLiteral("Network"),
+                          QStringLiteral("Data sources")}));
     QCOMPARE(cats->item(header)->flags() & (Qt::ItemIsSelectable | Qt::ItemIsEnabled),
              Qt::ItemFlags{});
 
@@ -317,9 +327,11 @@ void TestPreferencesDialogRoundtrip::extensionsSection()
     };
     cats->setCurrentRow(header + 1);
     QCOMPARE(pages->currentWidget(), pages->widget(header + 1));
-    QVERIFY(pageOf(header + 1)->findChild<QCheckBox *>(QStringLiteral("extensionNetworkOffline")));
+    QVERIFY(pageOf(header + 1)->findChild<QTreeWidget *>(QStringLiteral("installedExtensions")));
     cats->setCurrentRow(header + 2);
-    QCOMPARE(pageOf(header + 2)->objectName(), QStringLiteral("ext.test.sources"));
+    QVERIFY(pageOf(header + 2)->findChild<QCheckBox *>(QStringLiteral("extensionNetworkOffline")));
+    cats->setCurrentRow(header + 3);
+    QCOMPARE(pageOf(header + 3)->objectName(), QStringLiteral("ext.test.sources"));
 
     // The keyboard steps over the header, and asking for it by name selects nothing new.
     dlg.show();
@@ -723,6 +735,228 @@ void TestPreferencesDialogRoundtrip::plotDefaultsUseFormatDecimalsAndCustomRows(
     prefs->setPlotYAxisFormatMode(5);
     prefs->setPlotYAxisPrecision(2);
     prefs->setPlotYAxisCustomFormat(QStringLiteral("%g"));
+}
+
+/** @brief 3D globe viewer P4.5 (P4 sub-plan R8): 3D View › Lock plan view while editing, off by
+ *  default, reaches PreferencesManager on Apply and shows again on reopen. */
+void TestPreferencesDialogRoundtrip::lockPlanWhileEditingPersists()
+{
+    PreferencesManager *prefs = PreferencesManager::instance();
+    QVERIFY(!prefs->lockPlanWhileEditing());
+    PreferencesDialog dialog(nullptr);
+    auto *box = dialog.findChild<QCheckBox *>(QStringLiteral("lockPlanWhileEditing"));
+    QVERIFY(box);
+    QCOMPARE(box->text(), QStringLiteral("Lock plan view while editing"));
+    QVERIFY(!box->isChecked());
+    box->setChecked(true);
+    QVERIFY(QMetaObject::invokeMethod(&dialog, "onApply", Qt::DirectConnection));
+    QVERIFY(prefs->lockPlanWhileEditing());
+    PreferencesDialog reopened(nullptr);
+    auto *again = reopened.findChild<QCheckBox *>(QStringLiteral("lockPlanWhileEditing"));
+    QVERIFY(again && again->isChecked());
+    again->setChecked(false);
+    QVERIFY(QMetaObject::invokeMethod(&reopened, "onApply", Qt::DirectConnection));
+    QVERIFY(!prefs->lockPlanWhileEditing());
+}
+
+/*! 3D globe viewer P4 sub-plan R30: the sun's azimuth, altitude and the shading strength live on
+ *  the 3D View page, default 315 / 45 / 65 %, and round-trip through Apply and Reset. R38 (owner
+ *  2026-12-08): the sun's brightness joins them, 50-150 %, default 100 %. */
+void TestPreferencesDialogRoundtrip::lightingPersists()
+{
+    PreferencesManager *prefs = PreferencesManager::instance();
+    QCOMPARE(prefs->sunAzimuth(), 315.0);
+    QCOMPARE(prefs->sunAltitude(), 45.0);
+    QCOMPARE(prefs->shadingStrength(), 0.65);
+    QCOMPARE(prefs->sunBrightness(), 1.0);
+    PreferencesDialog dialog(nullptr);
+    auto *azimuth = dialog.findChild<QDoubleSpinBox *>(QStringLiteral("sunAzimuth"));
+    auto *altitude = dialog.findChild<QDoubleSpinBox *>(QStringLiteral("sunAltitude"));
+    auto *strength = dialog.findChild<QSpinBox *>(QStringLiteral("shadingStrength"));
+    auto *brightness = dialog.findChild<QSpinBox *>(QStringLiteral("sunBrightness"));
+    QVERIFY(azimuth && altitude && strength && brightness);
+    // All four sit on the 3D View page, in a "Lighting" group.
+    auto *group = qobject_cast<QGroupBox *>(azimuth->parentWidget());
+    QVERIFY(group);
+    QCOMPARE(group->title(), QStringLiteral("Lighting"));
+    QCOMPARE(altitude->parentWidget(), group);
+    QCOMPARE(strength->parentWidget(), group);
+    QCOMPARE(brightness->parentWidget(), group);
+    QCOMPARE(azimuth->value(), 315.0);
+    QCOMPARE(altitude->value(), 45.0);
+    QCOMPARE(strength->value(), 65);
+    QCOMPARE(brightness->value(), 100);
+    QCOMPARE(azimuth->maximum(), 360.0);
+    QCOMPARE(altitude->maximum(), 90.0);
+    QCOMPARE(strength->maximum(), 100);
+    QCOMPARE(brightness->minimum(), 50);
+    QCOMPARE(brightness->maximum(), 150);
+    QCOMPARE(brightness->suffix(), QStringLiteral(" %"));
+
+    int changes = 0;
+    connect(prefs, &PreferencesManager::preferenceChanged, this,
+            [&](const QString &group, const QString &key) {
+                if (group == QLatin1String("View3D") && key.startsWith(QLatin1String("Sun")))
+                    ++changes;
+                if (group == QLatin1String("View3D") && key == QLatin1String("ShadingStrength"))
+                    ++changes;
+            });
+    azimuth->setValue(90.0);
+    altitude->setValue(20.0);
+    strength->setValue(100);
+    brightness->setValue(130);
+    QVERIFY(QMetaObject::invokeMethod(&dialog, "onApply", Qt::DirectConnection));
+    QCOMPARE(prefs->sunAzimuth(), 90.0);
+    QCOMPARE(prefs->sunAltitude(), 20.0);
+    QCOMPARE(prefs->shadingStrength(), 1.0);
+    QCOMPARE(prefs->sunBrightness(), 1.3);
+    QCOMPARE(changes, 4);
+
+    PreferencesDialog reopened(nullptr);
+    auto *again = reopened.findChild<QDoubleSpinBox *>(QStringLiteral("sunAzimuth"));
+    QVERIFY(again);
+    QCOMPARE(again->value(), 90.0);
+    QCOMPARE(reopened.findChild<QDoubleSpinBox *>(QStringLiteral("sunAltitude"))->value(), 20.0);
+    QCOMPARE(reopened.findChild<QSpinBox *>(QStringLiteral("shadingStrength"))->value(), 100);
+    QCOMPARE(reopened.findChild<QSpinBox *>(QStringLiteral("sunBrightness"))->value(), 130);
+    QVERIFY(QMetaObject::invokeMethod(&reopened, "onResetToDefaults", Qt::DirectConnection));
+    QCOMPARE(again->value(), 315.0);
+    QCOMPARE(reopened.findChild<QSpinBox *>(QStringLiteral("sunBrightness"))->value(), 100);
+    QVERIFY(QMetaObject::invokeMethod(&reopened, "onApply", Qt::DirectConnection));
+    QCOMPARE(prefs->sunAzimuth(), 315.0);
+    QCOMPARE(prefs->sunAltitude(), 45.0);
+    QCOMPARE(prefs->shadingStrength(), 0.65);
+    QCOMPARE(prefs->sunBrightness(), 1.0);
+    // Out-of-range values are clamped by the manager, not stored.
+    prefs->setSunAltitude(120.0);
+    QCOMPARE(prefs->sunAltitude(), 90.0);
+    prefs->setShadingStrength(-1.0);
+    QCOMPARE(prefs->shadingStrength(), 0.0);
+    prefs->setSunBrightness(3.0);
+    QCOMPARE(prefs->sunBrightness(), 1.5);
+    prefs->setSunBrightness(0.1);
+    QCOMPARE(prefs->sunBrightness(), 0.5);
+    // R38: the sun popover's Reset puts all four back at once.
+    prefs->setSunAzimuth(10.0);
+    prefs->resetLighting();
+    QCOMPARE(prefs->sunAzimuth(), 315.0);
+    QCOMPARE(prefs->sunAltitude(), 45.0);
+    QCOMPARE(prefs->shadingStrength(), 0.65);
+    QCOMPARE(prefs->sunBrightness(), 1.0);
+}
+
+/** @brief Preferences → Extensions → Installed writes an extension's enable switch on Apply only,
+ *  and it and Tools → Plugins… show the same switch either way. The conformance fixture is
+ *  found through SWMMVIS_GUI_EXTENSION_PATH, so the store keeps no extension directory. */
+void TestPreferencesDialogRoundtrip::installedExtensionsWaitForApply()
+{
+    auto *manager = openswmmvis::ExtensionManager::instance();
+    qputenv("SWMMVIS_GUI_EXTENSION_PATH", QByteArray(SDK_CONFORMANCE_DIRECTORY));
+    const auto restore = qScopeGuard([manager] {
+        qunsetenv("SWMMVIS_GUI_EXTENSION_PATH");
+        QSettings().remove(QStringLiteral("extensions/enabled"));
+        manager->rescan();
+    });
+    manager->rescan();
+    const QString id = QStringLiteral("org.openswmm.conformance");
+    const QString key = QStringLiteral("extensions/enabled/") + id;
+    const auto rowOf = [&id](QTreeWidget *tree) -> QTreeWidgetItem * {
+        if (!tree)
+            return nullptr;
+        QList<QTreeWidgetItem *> pending;
+        for (int i = 0; i < tree->topLevelItemCount(); ++i)
+            pending << tree->topLevelItem(i);
+        while (!pending.isEmpty()) {
+            auto *item = pending.takeFirst();
+            if (item->data(0, Qt::UserRole).toString() == id)
+                return item;
+            for (int i = 0; i < item->childCount(); ++i)
+                pending << item->child(i);
+        }
+        return nullptr;
+    };
+    PluginsDialog plugins(nullptr);
+    auto *pluginsTree = plugins.findChild<QTreeWidget *>(QStringLiteral("pluginsTree"));
+    QVERIFY(rowOf(pluginsTree));
+
+    {
+        PreferencesDialog cancelled(nullptr);
+        auto *row =
+            rowOf(cancelled.findChild<QTreeWidget *>(QStringLiteral("installedExtensions")));
+        QVERIFY(row);
+        QCOMPARE(row->text(0), QStringLiteral("SDK conformance"));
+        QCOMPARE(row->checkState(0), Qt::Checked);
+        row->setCheckState(0, Qt::Unchecked);
+        QVERIFY(!QSettings().contains(key));
+        cancelled.reject();
+    }
+    QVERIFY(!QSettings().contains(key));
+    QVERIFY(rowOf(pluginsTree));
+    QCOMPARE(rowOf(pluginsTree)->checkState(0), Qt::Checked);
+
+    PreferencesDialog dialog(nullptr);
+    auto *installed = dialog.findChild<QTreeWidget *>(QStringLiteral("installedExtensions"));
+    QVERIFY(rowOf(installed));
+    rowOf(installed)->setCheckState(0, Qt::Unchecked);
+    QVERIFY(QMetaObject::invokeMethod(&dialog, "onApply", Qt::DirectConnection));
+    QCOMPARE(QSettings().value(key).toBool(), false);
+    QVERIFY(rowOf(installed) && rowOf(pluginsTree));
+    QCOMPARE(rowOf(installed)->checkState(0), Qt::Unchecked);
+    QCOMPARE(rowOf(installed)->text(3), QStringLiteral("Disabled"));
+    QCOMPARE(rowOf(pluginsTree)->checkState(0), Qt::Unchecked);
+
+    // What the Plugins dialog's checkbox calls; the open Installed page follows.
+    manager->setEnabled(id, true);
+    QCOMPARE(QSettings().value(key).toBool(), true);
+    QVERIFY(rowOf(installed) && rowOf(pluginsTree));
+    QCOMPARE(rowOf(installed)->checkState(0), Qt::Checked);
+    QCOMPARE(rowOf(pluginsTree)->checkState(0), Qt::Checked);
+}
+
+/** @brief Tools → Plugins…'s switch writes the setting after the click, not inside it. Writing
+ *  rescans the extensions, and the rescan rebuilds the dialog's tree: done inside itemChanged,
+ *  that deleted the row whose QTreeWidgetItem::setData was still running (a use after free).
+ *  The test's own slot runs after the dialog's in the same emission and reads only settings. */
+void TestPreferencesDialogRoundtrip::pluginsSwitchWritesAfterTheClick()
+{
+    auto *manager = openswmmvis::ExtensionManager::instance();
+    qputenv("SWMMVIS_GUI_EXTENSION_PATH", QByteArray(SDK_CONFORMANCE_DIRECTORY));
+    const auto restore = qScopeGuard([manager] {
+        qunsetenv("SWMMVIS_GUI_EXTENSION_PATH");
+        QSettings().remove(QStringLiteral("extensions/enabled"));
+        manager->rescan();
+    });
+    manager->rescan();
+    const QString id = QStringLiteral("org.openswmm.conformance");
+    const QString key = QStringLiteral("extensions/enabled/") + id;
+    const auto rowOf = [&id](QTreeWidget *tree) -> QTreeWidgetItem * {
+        if (!tree)
+            return nullptr;
+        QList<QTreeWidgetItem *> pending;
+        for (int i = 0; i < tree->topLevelItemCount(); ++i)
+            pending << tree->topLevelItem(i);
+        while (!pending.isEmpty()) {
+            auto *item = pending.takeFirst();
+            if (item->data(0, Qt::UserRole).toString() == id)
+                return item;
+            for (int i = 0; i < item->childCount(); ++i)
+                pending << item->child(i);
+        }
+        return nullptr;
+    };
+    PluginsDialog plugins(nullptr);
+    auto *tree = plugins.findChild<QTreeWidget *>(QStringLiteral("pluginsTree"));
+    QVERIFY(rowOf(tree));
+    QCOMPARE(rowOf(tree)->checkState(0), Qt::Checked);
+    bool writtenInsideTheClick = true;
+    connect(tree, &QTreeWidget::itemChanged, &plugins,
+            [&] { writtenInsideTheClick = QSettings().contains(key); });
+    rowOf(tree)->setCheckState(0, Qt::Unchecked);
+    QVERIFY(!writtenInsideTheClick);
+    QTRY_VERIFY(QSettings().contains(key));
+    QCOMPARE(QSettings().value(key).toBool(), false);
+    QVERIFY(rowOf(tree));
+    QCOMPARE(rowOf(tree)->checkState(0), Qt::Unchecked);
 }
 
 QTEST_MAIN(TestPreferencesDialogRoundtrip)

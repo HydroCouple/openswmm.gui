@@ -21,7 +21,7 @@
 #include "snowpack/snowpackregistry.h"
 #include "layers/swmmmodellayer.h"
 #include "layers/swmm2dmeshlayer.h"
-#include "map/mapcanvas.h"
+#include "map/imapsurface.h"
 #include "map/mapundostack.h"
 #include "mesh/meshobjectref.h"
 #include "selection/selectionmanager.h"
@@ -191,7 +191,7 @@ public:
     }
 };
 }
-MeshSnowDialog::MeshSnowDialog(SWMMModelLayer *model, SWMM2DMeshLayer *mesh, MapCanvas *canvas,
+MeshSnowDialog::MeshSnowDialog(SWMMModelLayer *model, SWMM2DMeshLayer *mesh, IMapSurface *canvas,
                                SelectionManager *selection, QWidget *parent)
     : QDialog(parent), model_(model), mesh_(mesh), canvas_(canvas), selection_(selection),
       engine_(model ? model->engine() : nullptr), geometry_(mesh ? mesh->geomRevision() : 0)

@@ -14,9 +14,9 @@
 #include "assignment/surfaceownership.h"
 #include <QDialog>
 #include <QPointer>
+#include "map/imapsurface.h"
 class SWMMModelLayer;
 class SWMM2DMeshLayer;
-class MapCanvas;
 class SelectionManager;
 class QComboBox;
 class QCheckBox;
@@ -48,7 +48,7 @@ public:
      *   construction; model edit/close/geometry and mesh edit signals invalidate draft,
      *   selection/CRS changes have no dedicated subscription here.
      */
-    SurfaceOwnershipDialog(SWMMModelLayer *model, SWMM2DMeshLayer *mesh, MapCanvas *canvas,
+    SurfaceOwnershipDialog(SWMMModelLayer *model, SWMM2DMeshLayer *mesh, IMapSurface *canvas,
                            SelectionManager *selection, QWidget *parent = nullptr);
 public slots:
     /**
@@ -159,7 +159,7 @@ private:
     QVector<int> scope(const assignment::SurfaceOwnershipReview &review) const;
     QPointer<SWMMModelLayer> m_model;
     QPointer<SWMM2DMeshLayer> m_mesh;
-    QPointer<MapCanvas> m_canvas;
+    MapSurfacePointer m_canvas;
     QPointer<SelectionManager> m_selection;
     SWMM_Engine m_engine = nullptr;
     assignment::SurfaceOwnershipReview m_review;

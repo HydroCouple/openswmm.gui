@@ -65,6 +65,7 @@ void AnimationController::setPrimaryLayer(SWMMResultsLayer *layer)
 
     emit primaryLayerChanged(m_primaryLayer);
     syncFallbackToPrimary();
+    setLiveHeld(false); // A new driver, such as a new run's results, is not held.
     followLatestLiveFrame();
 }
 
@@ -149,6 +150,8 @@ void AnimationController::setFallback2DLayer(SWMM2DResultsLayer *layer)
         }
     }
     syncFallbackToPrimary();
+    if (!primaryDrives())
+        setLiveHeld(false); // A new driver, such as a new run's results, is not held.
     followLatestLiveFrame();
 }
 
@@ -368,8 +371,17 @@ void AnimationController::updateTimerInterval()
 // Playback control slots
 // ---------------------------------------------------------------------------
 
+void AnimationController::setLiveHeld(bool held)
+{
+    if (m_liveHeld == held)
+        return;
+    m_liveHeld = held;
+    emit liveHeldChanged(held);
+}
+
 void AnimationController::setLiveRenderingEnabled(bool enabled)
 {
+    setLiveHeld(false); // Any Live rendering choice ends a timeline drag's hold.
     if (m_liveRendering == enabled)
         return;
     m_liveRendering = enabled;
@@ -392,7 +404,7 @@ void AnimationController::setLiveRenderingEnabled(bool enabled)
 
 void AnimationController::followLatestLiveFrame()
 {
-    if (m_liveRendering && driverIsLive() && driverTotalSteps() > 0)
+    if (m_liveRendering && !m_liveHeld && driverIsLive() && driverTotalSteps() > 0)
         driverSetStep(driverTotalSteps() - 1);
 }
 
@@ -411,6 +423,13 @@ void AnimationController::play()
 
     if (m_playing)
         return;
+
+    // Play during a live run follows it again, as after a timeline drag held the map.
+    if (m_liveRendering && driverIsLive()) {
+        setLiveHeld(false);
+        followLatestLiveFrame();
+        return;
+    }
 
     setLiveRenderingEnabled(false);
 
@@ -525,6 +544,36 @@ void AnimationController::seekToTime(const QDateTime &dt)
         m_fallback2D->setCurrentSimTime(dt); // nearest frame; re-emits via fallback slots
         m_fallback2D->setFollowLive(false);
     }
+}
+
+void AnimationController::beginScrub()
+{
+    // A live run keeps live rendering on, so results keep streaming during the drag.
+    if (m_liveRendering && driverIsLive())
+        setLiveHeld(true);
+    else
+        pause();
+}
+
+void AnimationController::scrubToTime(const QDateTime &dt)
+{
+    if (!dt.isValid())
+        return;
+    if (!m_liveRendering || !driverIsLive()) {
+        pause();
+        seekToTime(dt);
+        return;
+    }
+    if (primaryDrives()) {
+        int rMin = 0, rMax = 0;
+        effectiveStepRange(rMin, rMax);
+        driverSetStep(std::clamp(m_primaryLayer->periodIndexForDateTime(dt), rMin, rMax));
+    } else if (m_fallback2D) {
+        m_fallback2D->setCurrentSimTime(dt); // nearest frame; re-emits via fallback slots
+        m_fallback2D->setFollowLive(false);
+    }
+    // Landing on the newest frame follows live again.
+    setLiveHeld(driverCurrentStep() < driverTotalSteps() - 1);
 }
 
 void AnimationController::effectiveStepRange(int &outMin, int &outMax) const

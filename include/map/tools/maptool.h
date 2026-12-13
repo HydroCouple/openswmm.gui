@@ -18,8 +18,7 @@ class QMouseEvent;
 class QWheelEvent;
 class QKeyEvent;
 class QPainter;
-class QGraphicsScene;
-class MapCanvas;
+class IMapSurface;
 class MapExtent;
 class SpatialReferenceSystem;
 
@@ -57,7 +56,7 @@ public:
      *   repaint signals. Canvas manages activation/deactivation and cursor. Raw canvas pointer is
      *   not deletion-guarded.
      */
-    explicit OpenSWMMVisMapTool(const QString &toolName, MapCanvas *canvas,
+    explicit OpenSWMMVisMapTool(const QString &toolName, IMapSurface *canvas,
                                 QObject *parent = nullptr);
 
     /**
@@ -85,6 +84,13 @@ public:
     [[nodiscard]] virtual QCursor cursor() const;
 
     /*!
+     * \brief Whether the tool places or moves geometry: the 3D view then offers to lock plan view
+     *        (3D globe viewer P4 sub-plan R8).
+     * @return False in the base; the add, draw, edit-vertex and move tools return true.
+     */
+    [[nodiscard]] virtual bool editsGeometry() const { return false; }
+
+    /*!
      * \brief Returns true when this tool is the active tool on its canvas.
      * @return Stored active flag, initially false; may differ from canvas pointer state if
      *   activate/deactivate called directly. No live canvas query.
@@ -94,11 +100,21 @@ public:
     // ----- Canvas access --------------------------------------------------
 
     /*!
-     * \brief Returns the MapCanvas this tool is attached to.
+     * \brief Returns the map view this tool is attached to.
      * @return Borrowed raw canvas or null, with no lifetime guard, ownership transfer or
      *   active-tool check.
      */
-    [[nodiscard]] MapCanvas *canvas() const;
+    [[nodiscard]] IMapSurface *canvas() const;
+
+    /*!
+     * \brief Points the tool at another view of the same document (3D globe viewer P2, R4).
+     * @param[in] canvas The view now showing the document; it shares the layer list and undo
+     *   stack of the view the tool was made for.
+     * @note The view that shows a document retargets its tools when it is shown; connections the
+     *   tool made to the previous view's notifier stay, since both views forward the same document
+     *   signals.
+     */
+    void setCanvas(IMapSurface *canvas) { m_canvas = canvas; }
 
     // ----- Lifecycle hooks ------------------------------------------------
 
@@ -191,13 +207,6 @@ public:
     virtual void paint(QPainter *painter, const MapExtent &canvasExtent,
                        const SpatialReferenceSystem *canvasSRS);
 
-    /*!
-     * \brief Returns the scene this tool's canvas is using.
-     * @return Borrowed canvas mapScene or null without canvas; no ownership transfer, scene
-     *   creation or validity check.
-     */
-    [[nodiscard]] QGraphicsScene *scene() const;
-
     // ----- Helpers provided to subclasses --------------------------------
 
     /*!
@@ -249,7 +258,7 @@ signals:
 
 protected:
     QString m_toolName;
-    MapCanvas *m_canvas = nullptr;
+    IMapSurface *m_canvas = nullptr;
 
 private:
     bool m_active = false;

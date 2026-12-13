@@ -56,6 +56,7 @@
 
 class GISRasterLayer;
 class SWMM2DMeshLayer;
+class IMapSurface;
 class MapCanvas;
 
 /*!
@@ -384,7 +385,7 @@ public:
      * @note Other policies mark geometry 3D, optionally densify in map units, then sample constant/raster/mesh and multiply by zScale. Raster resolves selected band and canvas CRS through valueAt(); mesh input is map-to-scene Y-flipped without a CRS transform here. Missing source/coverage yields NaN. Only NaN is counted, not infinity; caller should supply finite scale/spacing/constants.
      * @note Edits the passed value only, without store writes, signals or consulting resampleOnEdit/isEditing(); callers enforce those policies.
      */
-    int sampleZ(FeatureGeometry &g, const MapCanvas *canvas, bool densify = true) const;
+    int sampleZ(FeatureGeometry &g, const IMapSurface *canvas, bool densify = true) const;
 
     /*! \brief \ref sampleZ every feature, writing the results back. Returns the
      *         number of features changed. Callers wrap this in a
@@ -467,14 +468,14 @@ private:
      * @param[in] canvas Optional borrowed resolver; lookup uses its top-level layers and exact sourceLayerId.
      * @return Borrowed first ID-matching layer cast to GISRasterLayer, or null for missing canvas/ID/wrong type. No ownership/reprojection is supplied.
      */
-    [[nodiscard]] GISRasterLayer *rasterSource(const MapCanvas *canvas) const;
+    [[nodiscard]] GISRasterLayer *rasterSource(const IMapSurface *canvas) const;
     // Elaborated type specifier: the inherited enumerator
     // OpenSWMMVisLayer::SWMM2DMeshLayer hides the class name in this scope.
     /**
      * @param[in] canvas Optional borrowed resolver; lookup uses its top-level layers and exact sourceLayerId.
      * @return Borrowed first ID-matching layer cast to SWMM2DMeshLayer, or null for missing canvas/ID/wrong type. No ownership/reprojection is supplied.
      */
-    [[nodiscard]] class SWMM2DMeshLayer *meshSource(const MapCanvas *canvas) const;
+    [[nodiscard]] class SWMM2DMeshLayer *meshSource(const IMapSurface *canvas) const;
 
     std::unique_ptr<openswmmvis::feature::FeatureStore> m_store;
     QString m_gpkgPath;

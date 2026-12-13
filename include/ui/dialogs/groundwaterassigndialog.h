@@ -18,9 +18,9 @@
 #include <QPointer>
 #include <QFutureWatcher>
 #include <QJsonObject>
+#include "map/imapsurface.h"
 class SWMMModelLayer;
 class SWMM2DMeshLayer;
-class MapCanvas;
 class SelectionManager;
 class UnitSystem;
 class QComboBox;
@@ -84,7 +84,7 @@ public:
      * infiltration ownership and ET/seepage policy reviews; opening the form does not apply
      * assignments.
      */
-    GroundwaterAssignDialog(SWMMModelLayer *, SWMM2DMeshLayer *, MapCanvas *, SelectionManager *,
+    GroundwaterAssignDialog(SWMMModelLayer *, SWMM2DMeshLayer *, IMapSurface *, SelectionManager *,
                             const UnitSystem *, QWidget *parent = nullptr);
     /**
      * @brief Request cancellation of an outstanding preview or source-verification watcher.
@@ -277,7 +277,7 @@ private:
     QPointer<GroundwaterAssignmentEvents> m_events;
     QPointer<SWMMModelLayer> m_model;
     QPointer<SWMM2DMeshLayer> m_mesh;
-    QPointer<MapCanvas> m_canvas;
+    MapSurfacePointer m_canvas;
     QPointer<SelectionManager> m_selection;
     SWMM_Engine m_engine = nullptr;
     quint64 m_geometry = 0, m_attributes = 0, m_serial = 0;

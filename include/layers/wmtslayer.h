@@ -24,6 +24,7 @@
 #include <QNetworkReply>
 #include <QString>
 #include <QUrl>
+#include <QUrlQuery>
 
 class SpatialReferenceSystem;
 class OpenSWMMVisWorkspace;
@@ -367,6 +368,12 @@ public:
      * @param[in] col,row Valid zero-based tile indices; not checked here.
      * @return Owned WMTS1.0.0 KVP URL preserving unlisted endpoint query pairs after replacing standard OGC keys and using current imageFormat(). Does not expand REST template placeholders or issue requests.
      */
+    /*!
+     * \brief I1 (3D): the active layer's KVP GetTile URL with {m} (TILEMATRIX), {x} (TILECOL) and
+     *        {y} (TILEROW) left as placeholders for the globe's imagery (BasemapTileSource); the
+     *        query is fully encoded. Empty choices stay empty in the URL.
+     */
+    [[nodiscard]] QString tileUrlTemplate() const;
     [[nodiscard]] QUrl buildTileUrlPublic(const QString &layerId, const QString &style,
                                           const QString &tileMatrixSet,
                                           const WMTSTileMatrix &matrix, int col, int row) const;
@@ -427,6 +434,10 @@ private:
     [[nodiscard]] QUrl buildTileUrl(const QString &layerId, const QString &style,
                                     const QString &tileMatrixSet, const WMTSTileMatrix &matrix,
                                     int col, int row) const;
+    /*! \brief The service URL's query without the OGC keys, plus the GetTile keys through
+     *  TILEMATRIXSET (the tile's own keys and FORMAT are the caller's). */
+    [[nodiscard]] QUrlQuery tileQuery(const QString &layerId, const QString &style,
+                                      const QString &tileMatrixSet) const;
 
     /**
      * @param[in] cacheKey Exact identity used for cache/inflight duplicate suppression, normally layer/style/set/matrix/column/row.

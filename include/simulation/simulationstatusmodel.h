@@ -73,6 +73,7 @@ struct SimulationJobRecord {
     int twoDLtsTiers = 0;          ///< configured LTS_TIERS
     qint64 twoDSteps = 0;          ///< cumulative marcher substeps
     QVector<qint64> twoDTierCells; ///< rebuild-sampled cells per LTS tier
+    QString twoDScheme;            ///< ORDER2_TIME_SCHEME at FULL_SWE order 2; empty otherwise
 
     QStringList snowLedger;  ///< SI snow process balance rows, updated from accepted worker state
     QStringList warnings;    ///< "[code] message" entries
@@ -197,9 +198,12 @@ public:
      * @param[in] ltsTiers Configured tier count.
      * @param[in] steps Cumulative marcher substeps.
      * @param[in] tierCells Cell counts sampled at latest LTS rebuild, by tier.
+     * @param[in] scheme Order-2 time scheme (RK2 or HANCOCK) shown after the closure; empty
+     *            shows none.
      */
     void updateTwoDSolverStats(int jobId, const QString &backend, int momentum, int ltsTiers,
-                               qint64 steps, const QVector<qint64> &tierCells);
+                               qint64 steps, const QVector<qint64> &tierCells,
+                               const QString &scheme = {});
 
     /** Set the engine-side simulation start / end dates for a job.
      * @param[in] jobId Existing job ID; unknown ignored.

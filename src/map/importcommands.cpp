@@ -11,7 +11,7 @@
 #include "map/importcommands.h"
 
 #include "layers/swmmmodellayer.h"
-#include "map/mapcanvas.h"
+#include "map/imapsurface.h"
 #include "ui/properties/swmmnodepropertyadapter.h"
 #include "ui/properties/swmmlinkpropertyadapter.h"
 #include "ui/properties/swmmraingagepropertyadapter.h"
@@ -84,7 +84,7 @@ QVariant readXsectShape(SWMM_Engine eng, const QString &name)
 
 SetAdapterPropertiesCommand::SetAdapterPropertiesCommand(SWMMModelLayer *layer, quint8 kind,
                                                          QString name, QVariantMap newValues,
-                                                         QVariantMap oldValues, MapCanvas *canvas,
+                                                         QVariantMap oldValues, IMapSurface *canvas,
                                                          QUndoCommand *parent)
     : MapCommand(QObject::tr("Set Attributes \"%1\"").arg(name), canvas, parent), m_layer(layer),
       m_kind(kind), m_name(std::move(name)), m_newValues(std::move(newValues)),
@@ -214,7 +214,7 @@ void SetAdapterPropertiesCommand::apply(const QVariantMap &values)
     delete adapter;
 
     if (m_canvas)
-        m_canvas->invalidate(MapCanvas::Scene, QStringLiteral("import-set-attributes"));
+        m_canvas->invalidate(IMapSurface::Scene, QStringLiteral("import-set-attributes"));
 }
 
 QVariantMap SetAdapterPropertiesCommand::readValues(SWMMModelLayer *layer, quint8 kind,
@@ -249,9 +249,10 @@ void SetAdapterPropertiesCommand::undo()
 // ImportBatchCommand
 // ===========================================================================
 
-ImportBatchCommand::ImportBatchCommand(SWMMModelLayer *layer, MapCanvas *canvas,
+ImportBatchCommand::ImportBatchCommand(SWMMModelLayer *layer, IMapSurface *canvas,
                                        const QString &text, QUndoCommand *parent)
-    : BulkEditCommand(layer, text, parent), m_model(layer), m_mapCanvas(canvas)
+    : BulkEditCommand(layer, text, parent), m_model(layer), m_canvas(canvas),
+      m_canvasWidget(canvas ? canvas->surfaceWidget() : nullptr)
 {
 }
 
@@ -275,9 +276,9 @@ void ImportBatchCommand::announce()
 {
     if (m_model)
         m_model->markEdited();
-    if (m_mapCanvas)
-        m_mapCanvas->invalidate(MapCanvas::Scene | MapCanvas::Overlay,
-                                QStringLiteral("feature-import"));
+    if (m_canvas && m_canvasWidget)
+        m_canvas->invalidate(IMapSurface::Scene | IMapSurface::Overlay,
+                             QStringLiteral("feature-import"));
 }
 
 // ===========================================================================
@@ -286,7 +287,7 @@ void ImportBatchCommand::announce()
 
 SetLinkVerticesCommand::SetLinkVerticesCommand(SWMMModelLayer *layer, QString linkName,
                                                QVector<QPointF> oldInterior,
-                                               QVector<QPointF> newInterior, MapCanvas *canvas,
+                                               QVector<QPointF> newInterior, IMapSurface *canvas,
                                                QUndoCommand *parent)
     : MapCommand(QObject::tr("Set Link Vertices \"%1\"").arg(linkName), canvas, parent),
       m_layer(layer), m_name(std::move(linkName)), m_oldInterior(std::move(oldInterior)),

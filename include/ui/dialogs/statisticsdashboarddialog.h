@@ -35,6 +35,7 @@
 #include <QHash>
 #include <QPointer>
 #include <QSet>
+#include "map/imapsurface.h"
 
 class QLabel;
 class QLineEdit;
@@ -46,7 +47,6 @@ class QTableView;
 class QStandardItemModel;
 class QChartView;
 class QComboBox;
-class MapCanvas;
 class SWMMModelLayer;
 class SWMMResultsLayer;
 class SWMM2DResultsLayer;
@@ -108,7 +108,7 @@ public:
      *   current table selection. Does not validate model/result identity or subscribe geometry
      *   changes.
  */
-    void setProject(SWMMModelLayer *layer, SelectionManager *selMgr, MapCanvas *canvas);
+    void setProject(SWMMModelLayer *layer, SelectionManager *selMgr, IMapSurface *canvas);
 
 private slots:
     /**
@@ -254,7 +254,7 @@ private:
     QPointer<SWMMResultsLayer> m_layer;
     QPointer<SWMMModelLayer> m_modelLayer;
     QPointer<SelectionManager> m_selMgr;
-    QPointer<MapCanvas> m_canvas;
+    MapSurfacePointer m_canvas;
     bool m_applyingFromBus = false; ///< Reentrancy guard, mirrors AttributeTablePanel.
 
     QTabWidget *m_tabs = nullptr;

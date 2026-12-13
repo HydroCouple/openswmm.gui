@@ -111,14 +111,22 @@ checkout, or `-DSWMMVIS_BUNDLE_DATA_PLUGIN=OFF` to omit the bundled plugin.
 source/revision. SDK-only builds do not fetch or build Data. Embedded Data tests
 are off by default; enable `OPENSWMM_DATA_BUILD_TESTS` to build them with the GUI.
 
-SWMMVis Automation, the Python plugin, is bundled the same way when
-`-DSWMMVIS_OPENSWMM_WHEEL=<wheel>` names the external-engine `openswmm` wheel of this
-build's engine. Build that wheel with openswmm.engine's
-`python/scripts/build_external_engine_wheel.py`.
+SWMMVis Automation, the Python plugin, is bundled the same way. It needs the
+external-engine `openswmm` wheel of this build's engine. `-DSWMMVIS_OPENSWMM_WHEEL=<wheel>`
+names one. Otherwise the configure builds it with openswmm.engine's
+`python/scripts/build_external_engine_wheel.py`, from the engine checkout the install
+came from: `OPENSWMMENGINE_SOURCE_DIR`, by default two folders above
+`OPENSWMMENGINE_INSTALL_DIR`. It uses a Python of the runtime's version (3.13), given by
+`SWMMVIS_OPENSWMM_WHEEL_PYTHON` or found as `python3.13` on `PATH`. The venv, the logs and
+the wheel are in `<build>/openswmm-wheel`. The wheel is reused until the engine install, the
+engine's committed `python/` folder or the script changes. To rebuild it after uncommitted
+changes to the bindings, delete that folder.
 
 `SWMMVIS_BUNDLE_PYTHON_PLUGIN` controls bundling:
-- `AUTO`, the default, bundles the plugin when the wheel is given;
-- `ON` requires the wheel;
+- `AUTO`, the default, bundles the plugin when it has the wheel or can build it, and when
+  this build's Qt is a version the plugin's PySide6 is pinned for. Otherwise it says why
+  in the configure output.
+- `ON` requires the plugin; the CI packages are built with it.
 - `OFF` omits the plugin.
 
 The plugin module goes in `plugins/gui`, and its own CPython runtime (`swmmvis_python/`) goes

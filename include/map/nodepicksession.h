@@ -25,8 +25,8 @@
 #include <QObject>
 #include <QPointer>
 #include <QString>
+#include "map/imapsurface.h"
 
-class MapCanvas;
 class OpenSWMMVisMapTool;
 class OpenSWMMVisMapToolPickNode;
 class SWMMModelLayer;
@@ -46,7 +46,7 @@ public:
      *   without restoring previous; Escape finishes/restores then emits cancelled. Canvas/tool
      *   deletion clears guarded pointers; session must outlive all consumer wait callbacks.
      */
-    explicit NodePickSession(MapCanvas *canvas, QObject *parent = nullptr);
+    explicit NodePickSession(IMapSurface *canvas, QObject *parent = nullptr);
     /**
      * @brief Finish active session/restoring previous tool when appropriate, then destroy owned
      *   tool/connections through QObject.
@@ -89,7 +89,7 @@ signals:
     void cancelled();
 
 private:
-    QPointer<MapCanvas> m_canvas;
+    MapSurfacePointer m_canvas;
     QPointer<OpenSWMMVisMapTool> m_previous;
     QPointer<OpenSWMMVisMapToolPickNode> m_tool;
     bool m_finished = false;

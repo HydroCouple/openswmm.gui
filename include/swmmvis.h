@@ -56,6 +56,7 @@ QT_END_NAMESPACE
 namespace openswmmvis::ui
 {
 class CompactToolbarController;
+class ViewToolbar;
 class MapToolsModel;
 class PlaybackStrip;
 class SelectByLocationDialog;
@@ -147,6 +148,15 @@ namespace openswmmvis::ui
 {
 class LayerStylingDock;
 }
+namespace openswmmvis::particles
+{
+class ParticleTraceDock;
+class ParticleTracePanel;
+}
+namespace openswmmvis::trace
+{
+class TraceController;
+}
 namespace openswmmvis::ui
 {
 class FeatureLayerPanel;
@@ -173,6 +183,7 @@ class SWMMVis : public QMainWindow
     friend class TestExtensionResultsReader; ///< R3 native acceptance of results cursors.
     friend class TestExtensionRunParticipants; ///< R4 native acceptance of run participants.
     friend class TestExtensionModelFiles;      ///< Native acceptance of opening model files.
+    friend class TestTraceJourney; ///< Flow balance / travel time progress in the status bar.
 
 public:
     /**
@@ -1282,6 +1293,18 @@ private slots:
      * Dialog/controller owns source fallback, validation and calculations; no ownership transfer.
      */
     void onTravelTime(bool upstream);
+    /**
+     * @brief Show the project's Particle Tracking panel in its dock, on the selected 2D results
+     * layer. Refused with a log warning while a simulation runs, since it may still be writing
+     * the results file the tracer would read.
+     */
+    void onParticleTracer();
+    /** Wire a new Particle Tracking panel's controller to the status-bar progress bar and the
+     *  message log, once per project. */
+    void watchParticleTracePanel(openswmmvis::particles::ParticleTracePanel *panel);
+    /** Wire a new project's flow balance / travel time controller to the status-bar progress bar,
+     *  its Cancel analysis button and the message log. */
+    void watchTraceController(SWMMVisProjectWindow *window);
 
     /**
      * @brief Run the active model's User Flags manager and mark project dirty when it reports
@@ -1952,6 +1975,7 @@ private:
     QPointer<openswmmvis::ui::TimeOverlay> mActiveTimeOverlay;
     class AnimationController *mAnimationController = nullptr;
     class TerrainToolbar *mTerrainToolbar = nullptr;
+    openswmmvis::ui::ViewToolbar *mViewToolbar = nullptr; // the View tab's bar (owner 2026-12-09)
     class MeshEditingToolbar *mMeshEditingToolbar = nullptr; // Slice §V.VB
 
     // UI redesign P6 — tabbed compact toolbar (strip + per-tab rows).
@@ -2019,6 +2043,8 @@ private:
     openswmmvis::ui::LegendDock *mLegendDock = nullptr;
     // Slice Z.18 — always-open layer-styling editor dock.
     openswmmvis::ui::LayerStylingDock *mLayerStylingDock = nullptr;
+    // Particle Tracer: one panel per project window, the active project's shown.
+    openswmmvis::particles::ParticleTraceDock *mParticleTraceDock = nullptr;
 
     // Live simulation-progress tracker for the status-bar bottom bar.
     // Keyed by SimulationRunner jobId, value is the latest 0.0–1.0
@@ -2227,6 +2253,10 @@ private:
     };
     QHash<QUuid, ExtensionProgressState>
         mExtensionProgress; ///< Independent UUIDs prevent one plugin from clearing another.
+    /*! Running flow balance / travel time analyses, keyed by their mExtensionProgress entry. */
+    QHash<QUuid, QPointer<openswmmvis::trace::TraceController>> mRunningTraceAnalyses;
+    /*! Cancels every running trace analysis; shown only while one runs. */
+    QToolButton *mCancelAnalysisButton = nullptr;
 
     /*! In-flight project opens keyed by open id. The bar shows the MINIMUM
      *  percent across them, matching the min-across-jobs rule the simulation

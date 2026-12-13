@@ -34,12 +34,15 @@
 #include "layers/swmmresultslayer.h"
 #include "layers/swmm2dresultslayer.h"
 #include "layers/swmm2dmeshlayer.h"
+#include "layers/particletracelayer.h"
+#include "ui/dialogs/particletracestylepanel.h"
 #include "ui/dialogs/swmm2dmeshstylepanel.h"
 #include "ui/dialogs/swmm2dresultsstylepanel.h"
 #include "layers/wcslayer.h"
 #include "layers/wmslayer.h"
 #include "layers/wmtslayer.h"
 #include "layers/xyztilelayer.h"
+#include "ui/panels/imagerysymbologypanel.h"
 #include "render/basemaprenderparams.h"
 #include "map/spatialreferencesystem.h"
 
@@ -290,7 +293,8 @@ private:
  * @brief Group the concrete QObject class own properties by inherited group: class-info labels.
  * @param[in] obj Nullable borrowed property object; its metaobject is read only.
  * @return Owned group-to-property-name lists in declaration order; unassigned properties enter
- * General, null yields empty. Uses propertyOffset, excluding inherited properties.
+ * General, null yields empty. Uses propertyOffset, excluding inherited properties. A property
+ * with a Q_CLASSINFO("<property>", "<label>") is listed by that label, as its row shows it.
  */
 QHash<QString, QStringList> groupPropertiesByClassInfo(const QObject *obj)
 {
@@ -311,7 +315,10 @@ QHash<QString, QStringList> groupPropertiesByClassInfo(const QObject *obj)
     for (int p = firstOwn; p < total; ++p) {
         const QMetaProperty mp = mo->property(p);
         const QString name = QString::fromLatin1(mp.name());
-        out[propToGroup.value(name, QStringLiteral("General"))].append(name);
+        const int ci = mo->indexOfClassInfo(mp.name());
+        const QString label = ci >= 0 ? QString::fromUtf8(mo->classInfo(ci).value()) : QString();
+        const QString shown = label.isEmpty() ? name : label;
+        out[propToGroup.value(name, QStringLiteral("General"))].append(shown);
     }
     return out;
 }
@@ -475,6 +482,8 @@ const char *layerTypeLabel(int t)
         return "2D Mesh / TIN";
     case L::SWMM2DResultsLayer:
         return "2D Results";
+    case L::SWMMParticleTraceLayer:
+        return "Particle Trace";
     case L::SWMMDefaultLayer:
     default:
         return "Unknown";
@@ -519,8 +528,8 @@ LayerCapabilities layerCapabilities(OpenSWMMVisLayer *layer)
         break;
     }
 
-    // Symbology — every layer kind except basemap-only types (WMTS/WMS/XYZ
-    // imagery have no client-side symbology; styling lives on the server).
+    // Symbology — every layer kind. The imagery kinds (WMTS/WMS/XYZ) are styled on the server,
+    // so their Symbology is where they are draped in 3D (I2, ImagerySymbologyPanel).
     switch (t) {
     case L::SWMMModelLayer:
     case L::SWMMResultsLayer:
@@ -530,6 +539,10 @@ LayerCapabilities layerCapabilities(OpenSWMMVisLayer *layer)
     case L::SWMMRasterLayer:
     case L::SWMM2DMeshLayer:
     case L::SWMM2DResultsLayer:
+    case L::SWMMParticleTraceLayer:
+    case L::SWMMImageryLayer:
+    case L::SWMMWMTSLayer:
+    case L::SWMMWMSLayer:
         caps |= LayerCapability::Symbology;
         break;
     default:
@@ -750,6 +763,13 @@ void LayerStyleDialog::buildSourceTab()
                    style()->standardIcon(QStyle::SP_DriveHDIcon), tr("S&ource"));
 }
 
+void LayerStyleDialog::setTerrainDisplay(scene::TerrainDisplayModel *model)
+{
+    m_terrainDisplay = model;
+    if (m_imageryPanel)
+        m_imageryPanel->setTerrainDisplay(model);
+}
+
 void LayerStyleDialog::buildSymbologyTab()
 {
     // Slice X.2 + X.5 — the Symbology tab content depends on the layer:
@@ -774,6 +794,18 @@ void LayerStyleDialog::buildSymbologyTab()
     auto *page = new QWidget(m_tabs);
     auto *root = new QVBoxLayout(page);
     root->setContentsMargins(8, 8, 8, 8);
+
+    // I2 (owner 2026-12-11): an imagery layer's symbology is the surface it is draped on in 3D.
+    if (qobject_cast<XYZTileLayer *>(m_layer.data()) || qobject_cast<WMTSLayer *>(m_layer.data()) ||
+        qobject_cast<WMSLayer *>(m_layer.data())) {
+        auto *panel = new ImagerySymbologyPanel(m_layer.data(), page);
+        panel->setTerrainDisplay(m_terrainDisplay);
+        m_imageryPanel = panel;
+        root->addWidget(panel, 1);
+        m_tabs->addTab(page, style()->standardIcon(QStyle::SP_FileDialogContentsView),
+                       tr("S&ymbology"));
+        return;
+    }
 
     // The QGIS-style "rules list" editor (RuleSymbologyTab) was retired — for
     // a SWMM layer the rules are a fixed per-kind taxonomy, so the kind /
@@ -832,6 +864,12 @@ void LayerStyleDialog::buildSymbologyTab()
         // restore through StyleFileIO's raster block.
         root->addWidget(OpenSWMM::Ui::wrapInScrollArea(new RasterSymbologyPanel(ras, page), page),
                         1);
+    } else if (auto *trace =
+                   qobject_cast<openswmmvis::particles::ParticleTraceLayer *>(m_layer.data())) {
+        // Particle Tracer — the trace's rows (Particles, Release geometry, Concentration) beside
+        // the selected row's tabs, as the 2D mesh rows: color by an attribute (graduated or
+        // categorized), marker and line styling, size by a value, the particles' 3D placement.
+        root->addWidget(new ParticleTraceStylePanel(trace, page), 1);
     } else {
         // Single-renderer layers (2D mesh).
         RendererPanelContext ctx;
@@ -1319,6 +1357,9 @@ void LayerStyleDialog::focusInitialSubject()
                     return;
             if (auto *mesh = m_tabs->widget(i)->findChild<Swmm2DMeshStylePanel *>())
                 if (mesh->focusSublayer(m_initialRoutingId))
+                    return;
+            if (auto *trace = m_tabs->widget(i)->findChild<ParticleTraceStylePanel *>())
+                if (trace->focusSublayer(m_initialRoutingId))
                     return;
             // Walk the inner QTabWidget if present.
             auto *inner = m_tabs->widget(i)->findChild<QTabWidget *>();

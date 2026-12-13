@@ -12,7 +12,8 @@
 #include "layers/gisvectorlayer.h"
 #include "layers/swmm2dmeshlayer.h"
 #include "layers/swmmmodellayer.h"
-#include "map/mapcanvas.h"
+#include "map/imapsurface.h"
+#include "map/mapsurfacenotifier.h"
 #include "map/spatialreferencesystem.h"
 #include "mesh/meshobjectref.h"
 #include "selection/selectionmanager.h"
@@ -70,7 +71,7 @@ QString kindLabel(Kind kind)
 
 } // namespace
 
-SelectByLocationDialog::SelectByLocationDialog(MapCanvas *canvas, SelectionManager *selection,
+SelectByLocationDialog::SelectByLocationDialog(IMapSurface *canvas, SelectionManager *selection,
                                                SWMMModelLayer *model, QWidget *parent)
     : QDialog(parent), m_canvas(canvas), m_selection(selection), m_model(model)
 {
@@ -80,9 +81,9 @@ SelectByLocationDialog::SelectByLocationDialog(MapCanvas *canvas, SelectionManag
     buildUi();
     refreshLayers();
     if (m_canvas) {
-        connect(m_canvas, &MapCanvas::layerAdded, this,
+        connect(m_canvas->notifier(), &MapSurfaceNotifier::layerAdded, this,
                 [this](OpenSWMMVisLayer *) { refreshLayers(); });
-        connect(m_canvas, &MapCanvas::layerRemoved, this,
+        connect(m_canvas->notifier(), &MapSurfaceNotifier::layerRemoved, this,
                 [this](OpenSWMMVisLayer *) { refreshLayers(); });
     }
     if (m_selection)

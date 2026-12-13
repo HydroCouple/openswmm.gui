@@ -1482,6 +1482,53 @@ private slots:
     }
 
     /**
+     * @brief Root string attributes read back by name: a file without them reads false and
+     * empty, so older files are unchanged; turbulence_model and order2_time_scheme added to a
+     * copy read back exactly.
+     * @note Writes one fixture copy beside the others (base_<n>_heads_0_start_0.h5).
+     */
+    void rootStringAttributesReadByName()
+    {
+        const QString path = writeFixture();
+        QVERIFY(!path.isEmpty());
+        {
+            Mesh2DH5Reader legacy;
+            QVERIFY2(legacy.open(path), qPrintable(legacy.lastError()));
+            QString value = QStringLiteral("stale");
+            QVERIFY(!legacy.readRootStringAttribute("order2_time_scheme", value));
+            QVERIFY(value.isEmpty());
+        }
+        const hid_t fid = H5Fopen(path.toUtf8().constData(), H5F_ACC_RDWR, H5P_DEFAULT);
+        QVERIFY(fid >= 0);
+        writeStringAttr(fid, "turbulence_model", "NONE");
+        {
+            // As the engine writes it: fixed length with no room for the terminator.
+            const hid_t type = H5Tcopy(H5T_C_S1);
+            H5Tset_size(type, std::strlen("HANCOCK"));
+            H5Tset_strpad(type, H5T_STR_NULLTERM);
+            const hid_t space = H5Screate(H5S_SCALAR);
+            const hid_t attr =
+                H5Acreate2(fid, "order2_time_scheme", type, space, H5P_DEFAULT, H5P_DEFAULT);
+            QVERIFY(attr >= 0);
+            QVERIFY(H5Awrite(attr, type, "HANCOCK") >= 0);
+            H5Aclose(attr);
+            H5Sclose(space);
+            H5Tclose(type);
+        }
+        H5Fclose(fid);
+
+        Mesh2DH5Reader r;
+        QVERIFY2(r.open(path), qPrintable(r.lastError()));
+        QString value;
+        QVERIFY(r.readRootStringAttribute("order2_time_scheme", value));
+        QCOMPARE(value, QStringLiteral("HANCOCK"));
+        QVERIFY(r.readRootStringAttribute("turbulence_model", value));
+        QCOMPARE(value, QStringLiteral("NONE"));
+        QVERIFY(!r.readRootStringAttribute("no_such_attribute", value));
+        QVERIFY(value.isEmpty());
+    }
+
+    /**
      * @brief Verify basic fixture opens and reports four vertices, two file cells and three
      * frames.
      * @note Read-only HDF5 handle owned by local reader, no file writes.

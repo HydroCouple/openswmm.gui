@@ -11,7 +11,7 @@
 #include "map/tools/maptoolfeaturedraw.h"
 
 #include "map/featurecommands.h"
-#include "map/mapcanvas.h"
+#include "map/imapsurface.h"
 #include "map/mapundostack.h"
 #include "map/spatialreferencesystem.h"
 #include "layers/featurelayer.h"
@@ -42,7 +42,7 @@ namespace
  * @return Borrowed FIRST model layer in canvas list, no visibility/opacity/editability filter; used
  *   only for SWMM snapping, never feature-to-feature snap or ownership transfer.
  */
-SWMMModelLayer *activeModelLayer(MapCanvas *canvas)
+SWMMModelLayer *activeModelLayer(IMapSurface *canvas)
 {
     if (!canvas)
         return nullptr;
@@ -59,7 +59,7 @@ SWMMModelLayer *activeModelLayer(MapCanvas *canvas)
 // ---------------------------------------------------------------------------
 
 OpenSWMMVisMapToolFeatureDrawBase::OpenSWMMVisMapToolFeatureDrawBase(const QString &toolName,
-                                                                     MapCanvas *canvas,
+                                                                     IMapSurface *canvas,
                                                                      QObject *parent)
     : OpenSWMMVisMapTool(toolName, canvas, parent)
 {
@@ -130,7 +130,7 @@ void OpenSWMMVisMapToolFeatureDrawBase::mousePressEvent(QMouseEvent *event)
             m_vertices.removeLast();
         else
             cancel();
-        m_canvas->invalidate(MapCanvas::Overlay, QStringLiteral("feature-draw-rubber"));
+        m_canvas->invalidate(IMapSurface::Overlay, QStringLiteral("feature-draw-rubber"));
         return;
     }
     if (event->button() != Qt::LeftButton)
@@ -150,7 +150,7 @@ void OpenSWMMVisMapToolFeatureDrawBase::mousePressEvent(QMouseEvent *event)
     m_vertices << QPointF(px, py);
     m_cursor = QPointF(px, py);
     m_drawing = true;
-    m_canvas->invalidate(MapCanvas::Overlay, QStringLiteral("feature-draw-rubber"));
+    m_canvas->invalidate(IMapSurface::Overlay, QStringLiteral("feature-draw-rubber"));
 }
 
 void OpenSWMMVisMapToolFeatureDrawBase::mouseMoveEvent(QMouseEvent *event)
@@ -169,7 +169,7 @@ void OpenSWMMVisMapToolFeatureDrawBase::mouseMoveEvent(QMouseEvent *event)
     } else {
         m_cursor = QPointF(mx, my);
     }
-    m_canvas->invalidate(MapCanvas::Overlay, QStringLiteral("feature-draw-rubber"));
+    m_canvas->invalidate(IMapSurface::Overlay, QStringLiteral("feature-draw-rubber"));
 }
 
 void OpenSWMMVisMapToolFeatureDrawBase::mouseDoubleClickEvent(QMouseEvent *event)
@@ -262,7 +262,7 @@ void OpenSWMMVisMapToolFeatureDrawBase::cancel()
     m_drawing = false;
     m_snap = {};
     if (m_canvas)
-        m_canvas->invalidate(MapCanvas::Overlay, QStringLiteral("feature-draw-cancel"));
+        m_canvas->invalidate(IMapSurface::Overlay, QStringLiteral("feature-draw-cancel"));
 }
 
 void OpenSWMMVisMapToolFeatureDrawBase::commit()
@@ -314,7 +314,7 @@ void OpenSWMMVisMapToolFeatureDrawBase::commit()
 
     cancel();
     if (m_canvas)
-        m_canvas->invalidate(MapCanvas::Scene | MapCanvas::Overlay,
+        m_canvas->invalidate(IMapSurface::Scene | IMapSurface::Overlay,
                              QStringLiteral("feature-draw-commit"));
 }
 
@@ -322,7 +322,7 @@ void OpenSWMMVisMapToolFeatureDrawBase::commit()
 // Point
 // ---------------------------------------------------------------------------
 
-OpenSWMMVisMapToolDrawPoint::OpenSWMMVisMapToolDrawPoint(MapCanvas *canvas, QObject *parent)
+OpenSWMMVisMapToolDrawPoint::OpenSWMMVisMapToolDrawPoint(IMapSurface *canvas, QObject *parent)
     : OpenSWMMVisMapToolFeatureDrawBase(QStringLiteral("Draw Point"), canvas, parent)
 {
 }
@@ -352,7 +352,7 @@ FeatureGeometry OpenSWMMVisMapToolDrawPoint::buildGeometry(const Ring &ring) con
 // Line
 // ---------------------------------------------------------------------------
 
-OpenSWMMVisMapToolDrawLine::OpenSWMMVisMapToolDrawLine(MapCanvas *canvas, QObject *parent)
+OpenSWMMVisMapToolDrawLine::OpenSWMMVisMapToolDrawLine(IMapSurface *canvas, QObject *parent)
     : OpenSWMMVisMapToolFeatureDrawBase(QStringLiteral("Draw Line"), canvas, parent)
 {
 }
@@ -374,7 +374,7 @@ FeatureGeometry OpenSWMMVisMapToolDrawLine::buildGeometry(const Ring &ring) cons
 // Polygon
 // ---------------------------------------------------------------------------
 
-OpenSWMMVisMapToolDrawPolygon::OpenSWMMVisMapToolDrawPolygon(MapCanvas *canvas, QObject *parent)
+OpenSWMMVisMapToolDrawPolygon::OpenSWMMVisMapToolDrawPolygon(IMapSurface *canvas, QObject *parent)
     : OpenSWMMVisMapToolFeatureDrawBase(QStringLiteral("Draw Polygon"), canvas, parent)
 {
 }

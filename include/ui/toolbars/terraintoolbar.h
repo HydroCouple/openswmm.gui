@@ -11,6 +11,8 @@
 #ifndef TERRAINTOOLBAR_H
 #define TERRAINTOOLBAR_H
 
+#include "scene/terraindisplaymodel.h" // QPointer<TerrainDisplayModel> needs the complete type
+
 #include <QPointer>
 #include <QToolBar>
 
@@ -25,6 +27,7 @@ class QAction;
 class QComboBox;
 class QDoubleSpinBox;
 class QLabel;
+class QSlider;
 
 /*!
  * \class TerrainToolbar
@@ -143,6 +146,17 @@ public:
      */
     void addProfileAction(QAction *action);
 
+    /*! Bind the Terrain Display group (3D globe viewer P3, design spec section 8: ground opacity,
+     *  hillshade, elevation tint) to the active document's terrain display; the group edits the
+     *  same model as the 3D view's terrain popover and the View tab's 3D Display group
+     *  (ViewToolbar). Null leaves the controls as they are and disables the group.
+     * @param[in] model Borrowed; the project window owns it. */
+    void setDisplayModel(openswmmvis::scene::TerrainDisplayModel *model);
+    [[nodiscard]] openswmmvis::ui::RibbonGroup *displayGroup() const { return m_groupDisplay; }
+    [[nodiscard]] QSlider *opacitySlider() const { return m_opacitySlider; }
+    [[nodiscard]] QAction *hillshadeAction() const { return m_hillshadeAction; }
+    [[nodiscard]] QAction *elevationTintAction() const { return m_tintAction; }
+
 signals:
     /*! Emitted when the selected terrain raster changes.  \p layer is nullptr
      *  when "(none)" is selected or when no project is active.
@@ -227,6 +241,10 @@ private:
      */
     void autoDetectVerticalUnit();
 
+    /** @note Copies the bound model's display values into the Terrain Display controls without
+     *   writing them back. */
+    void syncDisplayFromModel();
+
     QComboBox *m_terrainCombo = nullptr;
     QComboBox *m_verticalUnitCombo = nullptr;
     QLabel *m_conversionLabel = nullptr;    // "m → ft" unit arrow
@@ -236,6 +254,13 @@ private:
     QLabel *m_nodeUnitLabel = nullptr;
     QLabel *m_linkUnitLabel = nullptr;
     openswmmvis::ui::RibbonGroup *m_groupProfile = nullptr; // the Profile group
+    openswmmvis::ui::RibbonGroup *m_groupDisplay = nullptr; // the Terrain Display group (P3)
+    QSlider *m_opacitySlider = nullptr;
+    QLabel *m_opacityValue = nullptr;
+    QAction *m_hillshadeAction = nullptr;
+    QAction *m_tintAction = nullptr;
+    QPointer<openswmmvis::scene::TerrainDisplayModel> m_displayModel; // the project window's
+    bool m_syncingDisplay = false;    // syncDisplayFromModel() is writing the controls
     QPointer<MapCanvas> m_canvas;     // canvas dies with its project window; we outlive it
     bool m_userChoseNone = false;     // deliberate "(none)" pick
 };

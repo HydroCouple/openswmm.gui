@@ -8,7 +8,8 @@
  */
 
 #include "map/tools/maptoolmeasure.h"
-#include "map/mapcanvas.h"
+#include "map/imapsurface.h"
+#include "map/mapsurfacenotifier.h"
 #include "map/mapextent.h"
 #include "map/spatialreferencesystem.h"
 #include "core/measurementunitmanager.h"
@@ -28,7 +29,7 @@
 // Construction / destruction
 // ---------------------------------------------------------------------------
 
-OpenSWMMVisMapToolMeasure::OpenSWMMVisMapToolMeasure(MapCanvas *canvas, QObject *parent)
+OpenSWMMVisMapToolMeasure::OpenSWMMVisMapToolMeasure(IMapSurface *canvas, QObject *parent)
     : OpenSWMMVisMapTool(QStringLiteral("Measure"), canvas, parent)
 {
     applyPreferences();
@@ -40,19 +41,20 @@ OpenSWMMVisMapToolMeasure::OpenSWMMVisMapToolMeasure(MapCanvas *canvas, QObject 
                     key.startsWith(QLatin1String("MeasureTool/"))) {
                     applyPreferences();
                     if (m_canvas && !m_vertices.isEmpty())
-                        m_canvas->invalidate(MapCanvas::Overlay, QStringLiteral("measure-tool"));
+                        m_canvas->invalidate(IMapSurface::Overlay, QStringLiteral("measure-tool"));
                 }
             });
 
     if (m_canvas) {
         // Rebuild the WGS-84 transform whenever the canvas CRS changes.
-        connect(m_canvas, &MapCanvas::canvasSRSChanged, this, [this](SpatialReferenceSystem *) {
-            rebuildTransform();
-            if (!m_vertices.isEmpty()) {
-                recalculate();
-                m_canvas->invalidate(MapCanvas::Overlay, QStringLiteral("measure-tool"));
-            }
-        });
+        connect(m_canvas->notifier(), &MapSurfaceNotifier::canvasSRSChanged, this,
+                [this](SpatialReferenceSystem *) {
+                    rebuildTransform();
+                    if (!m_vertices.isEmpty()) {
+                        recalculate();
+                        m_canvas->invalidate(IMapSurface::Overlay, QStringLiteral("measure-tool"));
+                    }
+                });
     }
 }
 
@@ -96,7 +98,7 @@ void OpenSWMMVisMapToolMeasure::setDistanceUnit(MeasurementUnitManager::Distance
         if (m_mode == MeasureMode::Distance) {
             recalculate();
             if (m_canvas)
-                m_canvas->invalidate(MapCanvas::Overlay, QStringLiteral("measure-tool"));
+                m_canvas->invalidate(IMapSurface::Overlay, QStringLiteral("measure-tool"));
         }
         emit distanceUnitChanged(unit);
     }
@@ -114,7 +116,7 @@ void OpenSWMMVisMapToolMeasure::setAreaUnit(MeasurementUnitManager::AreaUnit uni
         if (m_mode == MeasureMode::Area) {
             recalculate();
             if (m_canvas)
-                m_canvas->invalidate(MapCanvas::Overlay, QStringLiteral("measure-tool"));
+                m_canvas->invalidate(IMapSurface::Overlay, QStringLiteral("measure-tool"));
         }
         emit areaUnitChanged(unit);
     }
@@ -134,7 +136,7 @@ void OpenSWMMVisMapToolMeasure::clearMeasurement()
     emit totalChanged(0.0);
     emit measurementCleared();
     if (m_canvas)
-        m_canvas->invalidate(MapCanvas::Overlay, QStringLiteral("measure-tool"));
+        m_canvas->invalidate(IMapSurface::Overlay, QStringLiteral("measure-tool"));
 }
 
 void OpenSWMMVisMapToolMeasure::activate()
@@ -171,7 +173,7 @@ void OpenSWMMVisMapToolMeasure::mousePressEvent(QMouseEvent *event)
     m_vertices.append(QPointF(mx, my));
     recalculate();
     if (m_canvas)
-        m_canvas->invalidate(MapCanvas::Overlay, QStringLiteral("measure-tool"));
+        m_canvas->invalidate(IMapSurface::Overlay, QStringLiteral("measure-tool"));
 }
 
 void OpenSWMMVisMapToolMeasure::mouseMoveEvent(QMouseEvent *event)
@@ -180,7 +182,7 @@ void OpenSWMMVisMapToolMeasure::mouseMoveEvent(QMouseEvent *event)
     toMapCoords(event->pos().x(), event->pos().y(), mx, my);
     m_mousePos = QPointF(mx, my);
     if (!m_vertices.isEmpty() && !m_finalized && m_canvas)
-        m_canvas->invalidate(MapCanvas::Overlay, QStringLiteral("measure-tool"));
+        m_canvas->invalidate(IMapSurface::Overlay, QStringLiteral("measure-tool"));
 }
 
 void OpenSWMMVisMapToolMeasure::mouseDoubleClickEvent(QMouseEvent *event)
@@ -200,7 +202,7 @@ void OpenSWMMVisMapToolMeasure::mouseDoubleClickEvent(QMouseEvent *event)
     m_finalized = true;
     recalculate();
     if (m_canvas)
-        m_canvas->invalidate(MapCanvas::Overlay, QStringLiteral("measure-tool"));
+        m_canvas->invalidate(IMapSurface::Overlay, QStringLiteral("measure-tool"));
 }
 
 void OpenSWMMVisMapToolMeasure::keyPressEvent(QKeyEvent *event)
@@ -213,7 +215,7 @@ void OpenSWMMVisMapToolMeasure::keyPressEvent(QKeyEvent *event)
         m_vertices.removeLast();
         recalculate();
         if (m_canvas)
-            m_canvas->invalidate(MapCanvas::Overlay, QStringLiteral("measure-tool"));
+            m_canvas->invalidate(IMapSurface::Overlay, QStringLiteral("measure-tool"));
     }
 }
 

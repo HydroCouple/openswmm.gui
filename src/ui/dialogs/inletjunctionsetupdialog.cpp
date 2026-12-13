@@ -188,7 +188,7 @@ void InletJunctionSetupDialog::setPickHint(const QString &text)
 
 void InletJunctionSetupDialog::startCaptureNodePick()
 {
-    MapCanvas *canvas = m_layer ? m_layer->editCanvas() : nullptr;
+    IMapSurface *canvas = m_layer ? m_layer->editCanvas() : nullptr;
     if (!canvas)
         return;
     if (m_pick && m_pick->isActive())

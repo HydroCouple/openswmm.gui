@@ -1652,17 +1652,25 @@ bool GuiExtensionHost::registerDockPanelFactory(IDockPanelFactory *factory)
     attached = true;
     if (!usable())
         return discard();
-    owner->mWindow->addDockWidget(area, dock);
+    // A dock the saved window layout places goes back as it was saved (the window state is
+    // restored before extensions load). Restore before addDockWidget: on a dock already added,
+    // Qt finds the dock's own new place and reports it restored.
+    const bool restored = owner->mWindow->restoreDockWidget(dock);
     if (!usable())
         return discard();
-    // An empty name would find any dock (findChild matches every name then).
-    if (auto *other = tabify.isEmpty() ? nullptr : owner->mWindow->findChild<QDockWidget *>(tabify))
-        owner->mWindow->tabifyDockWidget(other, dock);
-    if (!usable())
-        return discard();
-    owner->mWindow->restoreDockWidget(dock);
-    if (!usable())
-        return discard();
+    if (!restored) {
+        // Any other dock starts hidden on its factory's side until it is asked for.
+        owner->mWindow->addDockWidget(area, dock);
+        if (!usable())
+            return discard();
+        // An empty name would find any dock (findChild matches every name then).
+        if (auto *other =
+                tabify.isEmpty() ? nullptr : owner->mWindow->findChild<QDockWidget *>(tabify))
+            owner->mWindow->tabifyDockWidget(other, dock);
+        if (!usable())
+            return discard();
+        dock->hide();
+    }
     if (auto *view = owner->mWindow->findChild<QMenu *>("menuView"))
         view->addAction(dock->toggleViewAction());
     if (!usable())

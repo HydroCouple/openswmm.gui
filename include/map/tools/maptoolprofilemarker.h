@@ -38,7 +38,7 @@ public:
      * @note All methods/events serialized on GUI thread. Construction does not wire result/status
      *   consumers.
      */
-    explicit MapToolProfileMarker(MapCanvas *canvas, QObject *parent = nullptr);
+    explicit MapToolProfileMarker(IMapSurface *canvas, QObject *parent = nullptr);
 
     /*! \brief Bind the overlay this tool drags. Pass null to detach.
      * @param[in] overlay Optional borrowed plain MeshProfileOverlay; owner detaches with null

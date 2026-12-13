@@ -14,7 +14,7 @@
 #include "map/legendclasseditcommands.h"
 #include "map/legendcontent.h"
 #include "map/legendstyleundorecorder.h"
-#include "map/mapcanvas.h"
+#include "map/imapsurface.h"
 #include "render/legenditemtree.h"
 #include "render/legendoverlaystyle.h"
 #include "ui/models/legenditemtreemodel.h"
@@ -87,7 +87,7 @@ QList<QPair<QString, int>> alignmentChoices()
 } // namespace
 
 LegendPropertiesDialog::LegendPropertiesDialog(LegendOverlayStyle *style, QWidget *parent,
-                                               MapCanvas *canvas)
+                                               IMapSurface *canvas)
     : QDialog(parent), m_style(style), m_canvas(canvas)
 {
     setWindowTitle(tr("Legend Properties"));

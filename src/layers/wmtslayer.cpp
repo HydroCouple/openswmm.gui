@@ -1076,11 +1076,9 @@ const WMTSTileMatrix *WMTSLayer::selectTileMatrix(const WMTSTileMatrixSet &tms,
     return best;
 }
 
-QUrl WMTSLayer::buildTileUrl(const QString &layerId, const QString &style,
-                             const QString &tileMatrixSet, const WMTSTileMatrix &matrix, int col,
-                             int row) const
+QUrlQuery WMTSLayer::tileQuery(const QString &layerId, const QString &style,
+                               const QString &tileMatrixSet) const
 {
-    QUrl url = m_serviceUrl;
     // Strip OGC params from service URL case-insensitively (user may have pasted
     // a GetCapabilities URL as the endpoint, which already has service/request params).
     static const QStringList kTileKeys = {
@@ -1088,7 +1086,7 @@ QUrl WMTSLayer::buildTileUrl(const QString &layerId, const QString &style,
         QStringLiteral("LAYER"),      QStringLiteral("STYLE"),   QStringLiteral("TILEMATRIXSET"),
         QStringLiteral("TILEMATRIX"), QStringLiteral("TILECOL"), QStringLiteral("TILEROW"),
         QStringLiteral("FORMAT")};
-    QUrlQuery q = stripOgcParams(url, kTileKeys);
+    QUrlQuery q = stripOgcParams(m_serviceUrl, kTileKeys);
 
     q.addQueryItem(QStringLiteral("SERVICE"), QStringLiteral("WMTS"));
     q.addQueryItem(QStringLiteral("REQUEST"), QStringLiteral("GetTile"));
@@ -1096,6 +1094,25 @@ QUrl WMTSLayer::buildTileUrl(const QString &layerId, const QString &style,
     q.addQueryItem(QStringLiteral("LAYER"), layerId);
     q.addQueryItem(QStringLiteral("STYLE"), style);
     q.addQueryItem(QStringLiteral("TILEMATRIXSET"), tileMatrixSet);
+    return q;
+}
+
+QString WMTSLayer::tileUrlTemplate() const
+{
+    QUrl url = m_serviceUrl;
+    QUrlQuery q = tileQuery(m_activeLayerId, m_activeStyle, m_activeTileMatrixSet);
+    q.addQueryItem(QStringLiteral("FORMAT"), m_imageFormat);
+    url.setQuery(q);
+    return url.toString(QUrl::FullyEncoded) +
+           QStringLiteral("&TILEMATRIX={m}&TILECOL={x}&TILEROW={y}");
+}
+
+QUrl WMTSLayer::buildTileUrl(const QString &layerId, const QString &style,
+                             const QString &tileMatrixSet, const WMTSTileMatrix &matrix, int col,
+                             int row) const
+{
+    QUrl url = m_serviceUrl;
+    QUrlQuery q = tileQuery(layerId, style, tileMatrixSet);
     q.addQueryItem(QStringLiteral("TILEMATRIX"), matrix.identifier);
     q.addQueryItem(QStringLiteral("TILECOL"), QString::number(col));
     q.addQueryItem(QStringLiteral("TILEROW"), QString::number(row));

@@ -155,7 +155,7 @@ Left to right:
 | **Speed** | | Playback multiplier: 0.25×, 0.5×, 1×, 2×, 4×, 8×. The tick interval is the report step divided by the multiplier, floored at ~20 Hz — beyond that, higher speeds advance several frames per tick. Persisted across sessions |
 | **Show Legend** | **View → Show Legend** | Toggles the canvas legend overlay |
 | **Show date/time** | | Shows the animation date and time in a box on the active map (see below) |
-| **Live rendering** | | Follows incoming 1D and 2D results selected in Analysis; turn off or scrub to review history, and turn on to return to the newest live time |
+| **Live rendering** | | Follows incoming 1D and 2D results selected in Analysis; drag the timeline to hold the map while results keep arriving, or turn off to stop them, and turn on to return to the newest live time |
 | **Set Style** | **Animation → Set Style** | Opens layer properties for the selected layer |
 
 The icon buttons stay muted until you point at them; the toggles (Cycle, Show

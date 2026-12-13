@@ -21,6 +21,8 @@
 #include "core/unitsystem.h"
 #include "layers/gwsourcesummary.h"  // G5 — node Groundwater Sources cell
 #include "layers/swmmresultslayer.h" // dynamics columns' output source
+#include "render/sublayers/feature/featuresublayer.h"      // R4: the row's attribute
+#include "render/sublayers/feature/featuresublayerstyle.h" // R4
 #include "ui/models/userflagsmodel.h"
 #include "ui/properties/culvertcodes.h"       // ATTRIBUTE_EDITOR_WIRING Phase 0
 #include "ui/properties/culvertconduit.h"     // the culvert code chooser's conduit
@@ -736,6 +738,11 @@ QList<ColumnSpec> nodeDynamicsBlock()
               QStringLiteral("node_stat_vol_flooded"), UnitKind::Volume),
         roGet(QStringLiteral("Time flooded (hr)"), QStringLiteral("Time Flooded (hr)"),
               QStringLiteral("node_stat_time_flooded")),
+        // Owner 2026-12-10 (R4): the value the run's row colors by at the displayed step; the
+        // header names that attribute (offsetModeLabel) and the step's change repaints it. The
+        // _stat_ tag keeps it in this read-only block (Output Summary).
+        roGet(QStringLiteral("Step value"), QStringLiteral("Step Value"),
+              QStringLiteral("node_stat_step_value")),
     };
 }
 
@@ -759,6 +766,8 @@ QList<ColumnSpec> linkDynamicsBlock()
               QStringLiteral("link_stat_vol_flow"), UnitKind::Volume),
         roGet(QStringLiteral("Surcharge time (hr)"), QStringLiteral("Time Surcharged (hr)"),
               QStringLiteral("link_stat_surcharge_time")),
+        roGet(QStringLiteral("Step value"), QStringLiteral("Step Value"),
+              QStringLiteral("link_stat_step_value")), // R4
     };
 }
 
@@ -803,6 +812,8 @@ QList<ColumnSpec> subcatchDynamicsBlock()
               QStringLiteral("subcatch_stat_runoff_vol"), UnitKind::Volume),
         roGet(QStringLiteral("Peak runoff"), QStringLiteral("Peak Runoff Rate"),
               QStringLiteral("subcatch_stat_max_runoff"), UnitKind::FlowRate),
+        roGet(QStringLiteral("Step value"), QStringLiteral("Step Value"),
+              QStringLiteral("subcatch_stat_step_value")), // R4
     };
 }
 
@@ -3571,7 +3582,24 @@ void SWMMAttributeTableModel::setResultsSource(SWMMResultsLayer *layer)
 {
     if (m_resultsSource == layer)
         return;
+    if (m_resultsSource)
+        disconnect(m_resultsSource, nullptr, this, nullptr);
     m_resultsSource = layer;
+    // Owner 2026-12-10 (R4): the step-value column follows the run's displayed step and its
+    // restyles; its header names the row's attribute, so it changes with the run.
+    if (layer) {
+        const auto refreshStepValues = [this] {
+            for (int c = 0; c < m_columnSpecs.size(); ++c)
+                if (m_columnSpecs[c].setter.endsWith(QLatin1String("_step_value")) &&
+                    rowCount() > 0)
+                    emit dataChanged(index(0, c), index(rowCount() - 1, c),
+                                     {Qt::DisplayRole, openswmmvis::kAttributeValueRole,
+                                      openswmmvis::kAttributeSortRole});
+        };
+        connect(layer, &SWMMResultsLayer::currentTimeStepChanged, this, refreshStepValues);
+        connect(layer, &SWMMResultsLayer::repaintRequested, this, refreshStepValues);
+    }
+    refreshHeaders();
 
     // Only the dynamics columns change, and none of them come from the row
     // cache (they read through a getter tag every paint), so a full reset
@@ -3592,6 +3620,17 @@ QString SWMMAttributeTableModel::offsetModeLabel(const ColumnSpec &spec) const
     // link_offset_dn) and therefore show elevations — label them as such.
     // Resolved at render time, like the unit suffix, so a mode flip only
     // needs a headerDataChanged.
+    // Owner 2026-12-10 (R4): the step-value column is headed by the attribute the bound run's
+    // row colors by (its display name carries the unit), its plain name without a run.
+    if (spec.setter.endsWith(QLatin1String("_step_value"))) {
+        const auto *sub = m_resultsSource ? m_resultsSource->featureSublayer(m_category) : nullptr;
+        if (!sub || !sub->featureStyle())
+            return spec.label;
+        for (const auto &field : m_resultsSource->availableAttributes(m_category))
+            if (field.name == sub->featureStyle()->attribute())
+                return field.displayName;
+        return spec.label;
+    }
     const bool isUp = spec.setter == QLatin1String("link_offset_up");
     const bool isDn = spec.setter == QLatin1String("link_offset_dn");
     if (!isUp && !isDn)
@@ -4726,6 +4765,14 @@ QVariant SWMMAttributeTableModel::data(const QModelIndex &index, int role) const
             const int node = swmm_node_index(m_layer->engine(), objectNameAt(row).toUtf8().constData());
             if (swmm_node_get_outfall_type(m_layer->engine(), node, &type) != SWMM_OK || type != 2)
                 return {};
+        }
+        // Owner 2026-12-10 (R4): the displayed step's value of the attribute the bound run's row
+        // colors by; empty without a run or a value (the editing engine has no steps).
+        if (spec.setter.endsWith(QLatin1String("_step_value"))) {
+            if (!m_resultsSource)
+                return {};
+            const double v = m_resultsSource->displayedValue(m_category, objectNameAt(row));
+            return qIsNaN(v) ? QVariant() : openswmmvis::attributeValue(v);
         }
         // Post-run dynamics: when an output is bound, the value comes from
         // THAT run's .out file, not the editing engine (which never runs a

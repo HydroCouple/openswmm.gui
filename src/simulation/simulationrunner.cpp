@@ -10,6 +10,7 @@
 
 #include "core/swmmunits.h"
 #include "simulation/simulationrunner.h"
+#include "io/containermodeltext.h"
 #include "io/engineinputplugin.h"
 #include "results/summarytables.h"
 #include "simulation/runpathlease.h"
@@ -205,10 +206,18 @@ void emitTwoDSolverStats(SimulationRunner *self, int jobId, SWMM_Engine eng)
     const int momentum = st.momentum;
     const int ltsTiers = st.lts_tiers;
     const qint64 steps = st.steps;
+    // FULL_SWE at order 2 names its time scheme; an engine without the key reports none.
+    QString scheme;
+    char value[32]{};
+    if (momentum == 1 &&
+        swmm_options_get_ext(eng, "RECONSTRUCTION_ORDER", value, sizeof value) == SWMM_OK &&
+        QByteArray(value).trimmed() == "2" &&
+        swmm_options_get_ext(eng, "ORDER2_TIME_SCHEME", value, sizeof value) == SWMM_OK)
+        scheme = QString::fromLatin1(value).trimmed().toUpper();
     QMetaObject::invokeMethod(
         self,
-        [self, jobId, backend, momentum, ltsTiers, steps, tiers]() {
-            emit self->twoDSolverStats(jobId, backend, momentum, ltsTiers, steps, tiers);
+        [self, jobId, backend, momentum, ltsTiers, steps, tiers, scheme]() {
+            emit self->twoDSolverStats(jobId, backend, momentum, ltsTiers, steps, tiers, scheme);
         },
         Qt::QueuedConnection);
 }
@@ -433,13 +442,14 @@ struct RunFileReferences {
 
 /**
  * @brief Scan declared built-in input/output resource slots for path protection.
- * @param[in] inp Model file read as UTF-8, with references resolved relative to its directory.
+ * @param[in] inp Model file read as UTF-8, with references resolved relative to its directory. A
+ * GeoPackage or HDF5 model is read through its .inp text (containerModelText).
  * @return Owning path lists, empty for unreadable input; does not recurse through arbitrary plugin/nested datasource dependencies.
  */
 RunFileReferences knownRunReferences(const QString &inp)
 {
     RunFileReferences references;
-    QFile file(inp);
+    QFile file(openswmmvis::containerModelText(inp));
     if (!file.open(QIODevice::ReadOnly | QIODevice::Text))
         return references;
     const QDir directory = QFileInfo(inp).absoluteDir();
@@ -567,7 +577,8 @@ bool sameRunFile(const QString &left, const QString &right)
 
 QString SimulationRunner::parseTwoDOption(const QString &inpPath, const QString &key)
 {
-    QFile file(inpPath);
+    // A GeoPackage or HDF5 model is read through its .inp text.
+    QFile file(openswmmvis::containerModelText(inpPath));
     if (!file.open(QIODevice::ReadOnly | QIODevice::Text))
         return {};
     bool inOptions = false;
@@ -623,6 +634,11 @@ QStringList SimulationRunner::runOutputPaths(const QString &inp, const QString &
     paths.append(openswmmvis::results::summaryTablesPath(QFileInfo(out).absoluteFilePath()));
     paths.append(knownRunReferences(inp).outputs);
     return paths;
+}
+
+QStringList SimulationRunner::namedOutputPaths(const QString &inp)
+{
+    return knownRunReferences(inp).outputs;
 }
 
 bool SimulationRunner::sameFilePath(const QString &left, const QString &right)

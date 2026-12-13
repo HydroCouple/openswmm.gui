@@ -10,7 +10,7 @@
 #include "ui/dialogs/assignraingagesdialog.h"
 
 #include "layers/swmmmodellayer.h"
-#include "map/mapcanvas.h"
+#include "map/imapsurface.h"
 #include "map/mapundostack.h"
 #include "selection/selectionmanager.h"
 #include "ui/dialogs/dialoglayoutpersistence.h"
@@ -46,7 +46,7 @@ namespace rg = openswmmvis::assignment::raingage;
 // Construction
 // ===========================================================================
 
-AssignRainGagesDialog::AssignRainGagesDialog(SWMMModelLayer *layer, MapCanvas *canvas,
+AssignRainGagesDialog::AssignRainGagesDialog(SWMMModelLayer *layer, IMapSurface *canvas,
                                              SelectionManager *selection, QWidget *parent)
     : QDialog(parent), m_layer(layer), m_canvas(canvas), m_selection(selection)
 {

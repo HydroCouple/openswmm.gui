@@ -8,7 +8,7 @@
  */
 
 #include "map/tools/maptooladdlink.h"
-#include "map/mapcanvas.h"
+#include "map/imapsurface.h"
 #include "map/mapundostack.h"
 #include "map/mapextent.h"
 #include "map/snapengine.h"
@@ -27,7 +27,7 @@
 #include <algorithm>
 #include <cmath>
 
-OpenSWMMVisMapToolAddLink::OpenSWMMVisMapToolAddLink(MapCanvas *canvas, int linkType,
+OpenSWMMVisMapToolAddLink::OpenSWMMVisMapToolAddLink(IMapSurface *canvas, int linkType,
                                                      const QString &elementKind, QObject *parent)
     : OpenSWMMVisMapTool(QStringLiteral("Add Link"), canvas, parent), m_linkType(linkType),
       m_elementKind(elementKind)
@@ -140,7 +140,7 @@ void OpenSWMMVisMapToolAddLink::mousePressEvent(QMouseEvent *event)
     if (event->button() == Qt::RightButton) {
         if (m_state == State::Drawing && !m_vertices.isEmpty()) {
             m_vertices.removeLast();
-            m_canvas->invalidate(MapCanvas::Overlay, QStringLiteral("addlink-rubber"));
+            m_canvas->invalidate(IMapSurface::Overlay, QStringLiteral("addlink-rubber"));
         } else {
             cancel();
         }
@@ -162,7 +162,7 @@ void OpenSWMMVisMapToolAddLink::mousePressEvent(QMouseEvent *event)
         m_snapPt = m_fromPt;
         m_state = State::Drawing;
         m_vertices.clear();
-        m_canvas->invalidate(MapCanvas::Overlay, QStringLiteral("addlink-rubber"));
+        m_canvas->invalidate(IMapSurface::Overlay, QStringLiteral("addlink-rubber"));
         return;
     }
 
@@ -183,7 +183,7 @@ void OpenSWMMVisMapToolAddLink::mousePressEvent(QMouseEvent *event)
     if (m_vertexSnap.snapped)
         layer->transformLayerToCanvas(m_vertexSnap.x, m_vertexSnap.y, vx, vy);
     m_vertices << QPointF(vx, vy);
-    m_canvas->invalidate(MapCanvas::Overlay, QStringLiteral("addlink-rubber"));
+    m_canvas->invalidate(IMapSurface::Overlay, QStringLiteral("addlink-rubber"));
 }
 
 void OpenSWMMVisMapToolAddLink::mouseMoveEvent(QMouseEvent *event)
@@ -210,7 +210,7 @@ void OpenSWMMVisMapToolAddLink::mouseMoveEvent(QMouseEvent *event)
     else
         m_vertexSnap = {};
 
-    m_canvas->invalidate(MapCanvas::Overlay, QStringLiteral("addlink-rubber"));
+    m_canvas->invalidate(IMapSurface::Overlay, QStringLiteral("addlink-rubber"));
 }
 
 void OpenSWMMVisMapToolAddLink::mouseDoubleClickEvent(QMouseEvent *event)
@@ -301,7 +301,7 @@ void OpenSWMMVisMapToolAddLink::cancel()
     m_snapTarget.clear();
     m_vertexSnap = {};
     if (m_canvas)
-        m_canvas->invalidate(MapCanvas::Overlay, QStringLiteral("addlink-cancel"));
+        m_canvas->invalidate(IMapSurface::Overlay, QStringLiteral("addlink-cancel"));
 }
 
 void OpenSWMMVisMapToolAddLink::setTerrain(GISRasterLayer *layer, double offset, double factor)
@@ -399,6 +399,6 @@ void OpenSWMMVisMapToolAddLink::commit(SWMMModelLayer *layer, const QString &toN
         // cached scene/QSG buffers, which is why the new link stayed invisible
         // until a zoom changed the extent and forced both caches to miss.
         // Matches OpenSWMMVisMapToolAddNode's channel choice.
-        m_canvas->invalidate(MapCanvas::Scene | MapCanvas::Overlay,
+        m_canvas->invalidate(IMapSurface::Scene | IMapSurface::Overlay,
                              QStringLiteral("addlink-chain"));
 }

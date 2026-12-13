@@ -24,8 +24,8 @@
 #include <functional>
 #include <memory>
 #include <vector>
+#include "map/imapsurface.h"
 
-class MapCanvas;
 class OpenSWMMVisLayer;
 
 namespace OpenSWMM::Render
@@ -48,7 +48,7 @@ public:
     /** @brief Read the legend tree of @p canvas and @p style.
      * @param canvas Map; borrowed. @param style Legend settings; borrowed.
      * @param parent Optional owner. */
-    LegendItemTreeModel(MapCanvas *canvas, OpenSWMM::Render::LegendOverlayStyle *style,
+    LegendItemTreeModel(IMapSurface *canvas, OpenSWMM::Render::LegendOverlayStyle *style,
                         QObject *parent = nullptr);
     ~LegendItemTreeModel() override;
 
@@ -122,7 +122,7 @@ private:
      *  row. @return Whether any row changed. */
     bool adopt(Node *current, const Node *fresh);
 
-    QPointer<MapCanvas> m_canvas;
+    MapSurfacePointer m_canvas;
     QPointer<OpenSWMM::Render::LegendOverlayStyle> m_style;
     std::unique_ptr<Node> m_root;
     bool m_rebuildPending = false;

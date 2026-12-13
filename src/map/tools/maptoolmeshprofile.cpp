@@ -9,7 +9,7 @@
 
 #include "map/tools/maptoolmeshprofile.h"
 
-#include "map/mapcanvas.h"
+#include "map/imapsurface.h"
 #include "map/mapextent.h"
 
 #include <QKeyEvent>
@@ -17,7 +17,7 @@
 #include <QPainter>
 #include <QPolygon>
 
-MapToolMeshProfile::MapToolMeshProfile(MapCanvas *canvas, QObject *parent)
+MapToolMeshProfile::MapToolMeshProfile(IMapSurface *canvas, QObject *parent)
     : OpenSWMMVisMapTool(QStringLiteral("mesh-profile"), canvas, parent)
 {
 }
@@ -57,7 +57,7 @@ void MapToolMeshProfile::mousePressEvent(QMouseEvent *event)
             m_scenePts.removeLast();
             if (m_scenePts.isEmpty())
                 m_drawing = false;
-            m_canvas->invalidate(MapCanvas::Overlay, QStringLiteral("mesh-profile-undo"));
+            m_canvas->invalidate(IMapSurface::Overlay, QStringLiteral("mesh-profile-undo"));
         }
         return;
     }
@@ -68,7 +68,7 @@ void MapToolMeshProfile::mousePressEvent(QMouseEvent *event)
     m_scenePts.push_back(pixelToScene_(event->pos().x(), event->pos().y()));
     m_drawing = true;
     m_cursorPixel = event->pos();
-    m_canvas->invalidate(MapCanvas::Overlay, QStringLiteral("mesh-profile-vertex"));
+    m_canvas->invalidate(IMapSurface::Overlay, QStringLiteral("mesh-profile-vertex"));
 }
 
 void MapToolMeshProfile::mouseMoveEvent(QMouseEvent *event)
@@ -76,7 +76,7 @@ void MapToolMeshProfile::mouseMoveEvent(QMouseEvent *event)
     if (!m_canvas || !m_drawing)
         return;
     m_cursorPixel = event->pos();
-    m_canvas->invalidate(MapCanvas::Overlay, QStringLiteral("mesh-profile-preview"));
+    m_canvas->invalidate(IMapSurface::Overlay, QStringLiteral("mesh-profile-preview"));
 }
 
 void MapToolMeshProfile::mouseDoubleClickEvent(QMouseEvent *event)
@@ -127,7 +127,7 @@ void MapToolMeshProfile::finishTrace_()
     m_drawing = false;
     m_scenePts.clear();
     if (m_canvas)
-        m_canvas->invalidate(MapCanvas::Overlay, QStringLiteral("mesh-profile-finish"));
+        m_canvas->invalidate(IMapSurface::Overlay, QStringLiteral("mesh-profile-finish"));
     emit profilePathTraced(pts);
 }
 
@@ -137,7 +137,7 @@ void MapToolMeshProfile::cancelTrace_()
     m_drawing = false;
     m_scenePts.clear();
     if (had && m_canvas)
-        m_canvas->invalidate(MapCanvas::Overlay, QStringLiteral("mesh-profile-cancel"));
+        m_canvas->invalidate(IMapSurface::Overlay, QStringLiteral("mesh-profile-cancel"));
 }
 
 void MapToolMeshProfile::paint(QPainter *painter, const MapExtent & /*canvasExtent*/,

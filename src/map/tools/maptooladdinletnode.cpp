@@ -9,7 +9,7 @@
  */
 
 #include "map/tools/maptooladdinletnode.h"
-#include "map/mapcanvas.h"
+#include "map/imapsurface.h"
 #include "map/mapundostack.h"
 #include "layers/swmmmodellayer.h"
 #include "ui/dialogs/inletjunctionsetupdialog.h"
@@ -23,7 +23,7 @@
 
 using ConduitSplitPick::ConduitHit;
 
-OpenSWMMVisMapToolAddInletNode::OpenSWMMVisMapToolAddInletNode(MapCanvas *canvas, QObject *parent)
+OpenSWMMVisMapToolAddInletNode::OpenSWMMVisMapToolAddInletNode(IMapSurface *canvas, QObject *parent)
     : OpenSWMMVisMapTool(QStringLiteral("Add Inlet Junction"), canvas, parent)
 {
 }
@@ -66,7 +66,7 @@ void OpenSWMMVisMapToolAddInletNode::mouseMoveEvent(QMouseEvent *event)
     if (!m_canvas)
         return;
     m_hover = ConduitSplitPick::pickConduit(m_canvas, event->pos());
-    m_canvas->invalidate(MapCanvas::Overlay, QStringLiteral("addij-rubber"));
+    m_canvas->invalidate(IMapSurface::Overlay, QStringLiteral("addij-rubber"));
 }
 
 void OpenSWMMVisMapToolAddInletNode::mousePressEvent(QMouseEvent *event)
@@ -116,14 +116,14 @@ void OpenSWMMVisMapToolAddInletNode::mouseReleaseEvent(QMouseEvent *event)
     // Non-modal floating panel: the user can pick the capture node on the
     // map while it is open. The split runs from accepted(), with the hit
     // re-validated then (the conduit may have been edited meanwhile).
-    auto *canvasWidget = qobject_cast<QWidget *>(m_canvas);
+    auto *canvasWidget = m_canvas ? m_canvas->surfaceWidget() : nullptr;
     QWidget *parentTop = canvasWidget ? canvasWidget->window() : nullptr;
     auto *dlg = new openswmmvis::ui::InletJunctionSetupDialog(hit.layer, exclude, parentTop);
     dlg->setAttribute(Qt::WA_DeleteOnClose);
     m_pendingDialog = dlg;
 
     QPointer<SWMMModelLayer> layer(hit.layer);
-    QPointer<MapCanvas> canvas(m_canvas);
+    MapSurfacePointer canvas(m_canvas);
     const QString splitLink = hit.name;
     const double t = hit.t;
     connect(dlg, &QDialog::accepted, this, [this, dlg, layer, canvas, splitLink, t]() {
@@ -166,7 +166,8 @@ void OpenSWMMVisMapToolAddInletNode::mouseReleaseEvent(QMouseEvent *event)
             emit statusMessageChanged(
                 tr("Could not insert an inlet junction on \"%1\".").arg(splitLink));
         }
-        canvas->invalidate(MapCanvas::Scene | MapCanvas::Overlay, QStringLiteral("addij-commit"));
+        canvas->invalidate(IMapSurface::Scene | IMapSurface::Overlay,
+                           QStringLiteral("addij-commit"));
     });
     connect(dlg, &QDialog::rejected, this,
             [this]() { emit statusMessageChanged(tr("Inlet junction canceled.")); });
@@ -176,7 +177,7 @@ void OpenSWMMVisMapToolAddInletNode::mouseReleaseEvent(QMouseEvent *event)
     dlg->activateWindow();
 
     m_hover = {};
-    m_canvas->invalidate(MapCanvas::Overlay, QStringLiteral("addij-commit"));
+    m_canvas->invalidate(IMapSurface::Overlay, QStringLiteral("addij-commit"));
 }
 
 void OpenSWMMVisMapToolAddInletNode::paint(QPainter *painter, const MapExtent &,

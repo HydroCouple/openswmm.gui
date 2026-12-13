@@ -527,7 +527,10 @@ QVariant SimulationStatusModel::data(const QModelIndex &index, int role) const
             const QString label = rec.twoDBackend.section(QLatin1Char('('), 0, 0).trimmed();
             if (rec.twoDMomentum < 0 || rec.twoDMomentum > 2)
                 return label;
-            return QStringLiteral("%1 · %2").arg(label, QLatin1String(kClosure[rec.twoDMomentum]));
+            const QString closure = QLatin1String(kClosure[rec.twoDMomentum]);
+            if (rec.twoDScheme.isEmpty())
+                return QStringLiteral("%1 · %2").arg(label, closure);
+            return QStringLiteral("%1 · %2 · %3").arg(label, closure, rec.twoDScheme);
         }
         case ColLtsTiers: {
             if (rec.twoDBackend.isEmpty())
@@ -635,7 +638,8 @@ QVariant SimulationStatusModel::headerData(int section, Qt::Orientation orientat
 
 void SimulationStatusModel::updateTwoDSolverStats(int jobId, const QString &backend, int momentum,
                                                   int ltsTiers, qint64 steps,
-                                                  const QVector<qint64> &tierCells)
+                                                  const QVector<qint64> &tierCells,
+                                                  const QString &scheme)
 {
     const int row = jobIndexById(jobId);
     if (row < 0)
@@ -646,6 +650,7 @@ void SimulationStatusModel::updateTwoDSolverStats(int jobId, const QString &back
     rec.twoDLtsTiers = ltsTiers;
     rec.twoDSteps = steps;
     rec.twoDTierCells = tierCells;
+    rec.twoDScheme = scheme;
     const QModelIndex tl = createIndex(row, Col2DBackend, kRootId);
     const QModelIndex br = createIndex(row, ColLtsTiers, kRootId);
     emit dataChanged(tl, br, {Qt::DisplayRole, Qt::ToolTipRole});

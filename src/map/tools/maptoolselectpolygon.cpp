@@ -8,7 +8,7 @@
  */
 
 #include "map/tools/maptoolselectpolygon.h"
-#include "map/mapcanvas.h"
+#include "map/imapsurface.h"
 #include "layers/openswmmvislayer.h"
 #include "layers/gisvectorlayer.h"
 #include "layers/swmmmodellayer.h"
@@ -20,7 +20,8 @@
 #include <QPolygonF>
 #include <QSet>
 
-OpenSWMMVisMapToolSelectPolygon::OpenSWMMVisMapToolSelectPolygon(MapCanvas *canvas, QObject *parent)
+OpenSWMMVisMapToolSelectPolygon::OpenSWMMVisMapToolSelectPolygon(IMapSurface *canvas,
+                                                                 QObject *parent)
     : OpenSWMMVisMapTool(QStringLiteral("SelectByPolygon"), canvas, parent)
 {
 }
@@ -46,7 +47,7 @@ void OpenSWMMVisMapToolSelectPolygon::deactivate()
 void OpenSWMMVisMapToolSelectPolygon::requestRepaint()
 {
     if (m_canvas)
-        m_canvas->invalidate(MapCanvas::Overlay, QStringLiteral("select-polygon"));
+        m_canvas->invalidate(IMapSurface::Overlay, QStringLiteral("select-polygon"));
 }
 
 void OpenSWMMVisMapToolSelectPolygon::cancel()

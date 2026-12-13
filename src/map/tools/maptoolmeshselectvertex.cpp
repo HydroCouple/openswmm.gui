@@ -10,9 +10,10 @@
 
 #include "map/tools/maptoolmeshselectvertex.h"
 
+#include "core/preferencesmanager.h"
 #include "layers/openswmmvislayer.h"
 #include "layers/swmm2dmeshlayer.h"
-#include "map/mapcanvas.h"
+#include "map/imapsurface.h"
 #include "mesh/meshobjectref.h"
 #include "selection/selectionmanager.h"
 #include "ui/widgets/attributepickermenu.h"
@@ -28,7 +29,7 @@
 #include <algorithm>
 #include <cmath>
 
-MapToolMeshSelectVertex::MapToolMeshSelectVertex(MapCanvas *canvas, SelectionManager *selection,
+MapToolMeshSelectVertex::MapToolMeshSelectVertex(IMapSurface *canvas, SelectionManager *selection,
                                                  QObject *parent)
     : OpenSWMMVisMapTool(QStringLiteral("mesh-select-vertex"), canvas, parent),
       m_selection(selection)
@@ -46,7 +47,7 @@ void MapToolMeshSelectVertex::deactivate()
 {
     m_dragging = false;
     if (m_canvas)
-        m_canvas->invalidate(MapCanvas::Overlay, QStringLiteral("mesh-vertex-tool-deactivate"));
+        m_canvas->invalidate(IMapSurface::Overlay, QStringLiteral("mesh-vertex-tool-deactivate"));
     OpenSWMMVisMapTool::deactivate();
 }
 
@@ -76,6 +77,22 @@ QPointF MapToolMeshSelectVertex::pixelToScene_(int px, int py) const
     return QPointF(mx, -my);
 }
 
+double MapToolMeshSelectVertex::pickTolerancePx_() const
+{
+    return std::max(double(PreferencesManager::instance()->clickTolerancePx()), kPickTolPx);
+}
+
+double MapToolMeshSelectVertex::pixelsPerSceneUnitAt_(const QPoint &pixel) const
+{
+    // The larger footprint of one pixel along x and along y (OpenSWMMVisMapToolSelect::selectAtPoint
+    // measures its tolerance the same way): the tolerance is in pixels on the screen.
+    const QPointF sp = pixelToScene_(pixel.x(), pixel.y());
+    const QPointF diagonal = pixelToScene_(pixel.x() + 1, pixel.y() + 1);
+    const double footprint =
+        std::max(std::abs(diagonal.x() - sp.x()), std::abs(diagonal.y() - sp.y()));
+    return footprint > 0.0 ? 1.0 / footprint : 1.0;
+}
+
 void MapToolMeshSelectVertex::mousePressEvent(QMouseEvent *event)
 {
     if (!m_canvas || !m_selection)
@@ -101,16 +118,14 @@ void MapToolMeshSelectVertex::mousePressEvent(QMouseEvent *event)
         }
         if (selected.isEmpty()) {
             const QPointF sp = pixelToScene_(event->pos().x(), event->pos().y());
-            const QPointF spx = pixelToScene_(event->pos().x() + 1, event->pos().y());
-            const double dsx = std::abs(spx.x() - sp.x());
-            const double pxPerSceneUnit = (dsx > 0.0) ? (1.0 / dsx) : 1.0;
-            const int idx = m_target->pickVertexAt(sp.x(), sp.y(), kPickTolPx, pxPerSceneUnit);
+            const int idx = m_target->pickVertexAt(sp.x(), sp.y(), pickTolerancePx_(),
+                                                   pixelsPerSceneUnitAt_(event->pos()));
             if (idx < 0)
                 return;
             m_selection->select(mesh::MeshObjectRef::vertex(m_target->sourcePath(), idx),
                                 SelectionManager::Replace);
             if (m_canvas)
-                m_canvas->invalidate(MapCanvas::Overlay, QStringLiteral("mesh-vertex-rclick"));
+                m_canvas->invalidate(IMapSurface::Overlay, QStringLiteral("mesh-vertex-rclick"));
             selected.push_back(idx);
         }
 
@@ -169,7 +184,7 @@ void MapToolMeshSelectVertex::mouseMoveEvent(QMouseEvent *event)
                 m_dragging = true;
         }
         if (m_dragging)
-            m_canvas->invalidate(MapCanvas::Overlay, QStringLiteral("mesh-vertex-rubberband"));
+            m_canvas->invalidate(IMapSurface::Overlay, QStringLiteral("mesh-vertex-rubberband"));
     }
 }
 
@@ -208,16 +223,12 @@ void MapToolMeshSelectVertex::mouseReleaseEvent(QMouseEvent *event)
                 picked.insert(mesh::MeshObjectRef::vertex(sourcePath, i));
         }
         m_selection->select(picked, mode);
-        m_canvas->invalidate(MapCanvas::Overlay, QStringLiteral("mesh-vertex-rubberband-done"));
+        m_canvas->invalidate(IMapSurface::Overlay, QStringLiteral("mesh-vertex-rubberband-done"));
     } else {
         // Single click: nearest vertex within tolerance.
         const QPointF sp = pixelToScene_(event->pos().x(), event->pos().y());
-        const QPointF spx = pixelToScene_(event->pos().x() + 1, event->pos().y());
-        // 1 pixel along X maps to |spx.x - sp.x| scene units →
-        // pxPerSceneUnit = 1 / |Δscene|.
-        const double dsx = std::abs(spx.x() - sp.x());
-        const double pxPerSceneUnit = (dsx > 0.0) ? (1.0 / dsx) : 1.0;
-        const int idx = m_target->pickVertexAt(sp.x(), sp.y(), kPickTolPx, pxPerSceneUnit);
+        const int idx = m_target->pickVertexAt(sp.x(), sp.y(), pickTolerancePx_(),
+                                               pixelsPerSceneUnitAt_(event->pos()));
         if (idx < 0) {
             if (mode == SelectionManager::Replace)
                 m_selection->clear();
@@ -230,7 +241,7 @@ void MapToolMeshSelectVertex::mouseReleaseEvent(QMouseEvent *event)
     // renders through the cached QSG framebuffer, which only the Scene channel
     // marks dirty. Overlay alone just repaints the widget from stale caches —
     // the selection then appeared only after a zoom changed the extent.
-    m_canvas->invalidate(MapCanvas::Scene | MapCanvas::Overlay,
+    m_canvas->invalidate(IMapSurface::Scene | IMapSurface::Overlay,
                          QStringLiteral("mesh-vertex-select-done"));
 }
 
@@ -242,7 +253,7 @@ void MapToolMeshSelectVertex::keyPressEvent(QKeyEvent *event)
         m_selection->clear();
         m_dragging = false;
         if (m_canvas)
-            m_canvas->invalidate(MapCanvas::Overlay, QStringLiteral("mesh-vertex-escape"));
+            m_canvas->invalidate(IMapSurface::Overlay, QStringLiteral("mesh-vertex-escape"));
     }
 }
 

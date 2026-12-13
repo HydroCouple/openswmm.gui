@@ -63,7 +63,8 @@ public:
      * (`results2d.cellDepthFill`, `smoothDepthFill`, `bands`, `isolines`), shown on the depth row's
      * Fill / Filled contours / Contour lines tab, or `results2d.flowStreaks` / `results2d.velocity`,
      * shown on the velocity row's Streaks / Arrows tab. Without the presenting row a pass id is
-     * looked up as an item.
+     * looked up as an item. "<row id>#<page>" (a layer tree display row, R36b) selects the row
+     * and its tab of that object name.
      * @return True when found and selected/focused; false otherwise, leaving selection unchanged.
      */
     bool focusResult(const QString &id);
@@ -105,6 +106,13 @@ private:
      * @return New parent-owned page; follows waterDisplayPolicyChanged with the page as context.
      */
     [[nodiscard]] QWidget *buildWaterPage(QWidget *parent);
+    /**
+     * @brief 3D globe viewer P5.7: the water surface row's page: its show and opacity controls
+     * over the style's property grid (the generic QPropertyModel editor).
+     * @param[in] parent Optional Qt owner.
+     * @return New parent-owned page; edits are live on the row's style.
+     */
+    [[nodiscard]] QWidget *buildWaterSurfacePage(QWidget *parent);
 
     /**
      * @brief Bring the field list and the page up to date with the layer.

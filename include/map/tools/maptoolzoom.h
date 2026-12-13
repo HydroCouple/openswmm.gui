@@ -39,7 +39,7 @@ public:
      * @note GUI-thread only. Sets identity Zoom, factor2, default zoom-in; drag state false. Setter
      *   does not validate factor.
      */
-    explicit OpenSWMMVisMapToolZoom(MapCanvas *canvas, QObject *parent = nullptr);
+    explicit OpenSWMMVisMapToolZoom(IMapSurface *canvas, QObject *parent = nullptr);
 
     /**
      * @return Crosshair cursor independent of drag/default direction; no widget mutation.

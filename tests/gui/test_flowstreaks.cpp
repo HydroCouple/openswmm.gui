@@ -83,6 +83,13 @@
 #include <QTemporaryDir>
 #include <cstring>
 #include "core/swmmdatetime.h"
+#include "scene/globeview.h"
+#include "scene/meshsnapshot.h"
+#include "scene/terraindisplaymodel.h"
+#include "scene/geoframe.h"
+#include "scene/terraintilesource.h"
+#include <gdal_priv.h>
+#include <ogr_spatialref.h>
 #include <cmath>
 #include <map>
 #include <limits>
@@ -1231,9 +1238,16 @@ private slots:
         auto *animation = app.findChild<AnimationController *>();
         auto *slider = app.findChild<openswmmvis::ui::CursorWindowSlider *>();
         auto *live = app.findChild<QCheckBox *>("liveRendering");
+        auto *play = app.findChild<QAction *>("actionPlay");
         auto *pause = app.findChild<QAction *>("actionPause");
         auto *stop = app.findChild<QAction *>("actionStop");
-        QVERIFY(animation && slider && live && pause && stop);
+        auto *strip = app.findChild<openswmmvis::ui::PlaybackStrip *>();
+        QVERIFY(animation && slider && live && play && pause && stop && strip);
+        QToolButton *transport = nullptr;
+        for (QToolButton *b : strip->findChildren<QToolButton *>())
+            if (b->defaultAction() == play)
+                transport = b;
+        QVERIFY(transport);
         QVERIFY(!app.findChild<QCheckBox *>("flowStreakMotion"));
         for (auto *check : app.findChildren<QCheckBox *>())
             QVERIFY(check->text() != "Live 1D" && check->text() != "Live 2D");
@@ -1249,26 +1263,87 @@ private slots:
         QTRY_COMPARE(layer.currentTimeIndex(), 4);
         QCOMPARE(slider->cursorNorm(), 1.);
         QVERIFY(live->isChecked());
+        QCOMPARE(transport->accessibleName(), QStringLiteral("Pause"));
+        auto arrive = [&]() {
+            stream->depths.push_back(.5f);
+            layer.refreshTimeRange();
+        };
+        // A drag during a live run holds the map but leaves live rendering on, so the run's
+        // results keep streaming in (no liveRenderingChanged reaches the runner).
+        QSignalSpy liveChanges(animation, &AnimationController::liveRenderingChanged);
         slider->resize(400, 24);
         QTest::mousePress(slider, Qt::LeftButton, Qt::NoModifier, QPoint(200, 12));
         const auto dragged = slider->cursorNorm();
-        QVERIFY(!live->isChecked());
-        QVERIFY(pause->isChecked());
-        stream->depths.push_back(.5f);
-        layer.refreshTimeRange();
+        QVERIFY(live->isChecked());
+        QVERIFY(animation->isLiveHeld());
+        QVERIFY(!pause->isChecked());
+        arrive();
         QTest::qWait(80);
         QCOMPARE(slider->cursorNorm(), dragged);
         QTest::mouseRelease(slider, Qt::LeftButton, Qt::NoModifier, QPoint(200, 12));
         QTRY_COMPARE(layer.currentTimeIndex(), 2);
-        stream->depths.push_back(.5f);
-        layer.refreshTimeRange();
+        arrive();
         QTest::qWait(80);
         QCOMPARE(layer.currentTimeIndex(), 2);
+        QVERIFY(live->isChecked());
+        QVERIFY(layer.liveRenderEnabled());
+        // The timeline grows under the held time: frame 2 of frames 0..6.
+        QTRY_COMPARE(slider->cursorNorm(), 2. / 6.);
+        QCOMPARE(transport->accessibleName(), QStringLiteral("Play"));
+        QCOMPARE(liveChanges.count(), 0);
+
+        // Dropping the thumb at the end of the timeline follows live again.
+        QTest::mousePress(slider, Qt::LeftButton, Qt::NoModifier, QPoint(399, 12));
+        QTest::mouseRelease(slider, Qt::LeftButton, Qt::NoModifier, QPoint(399, 12));
+        QTRY_COMPARE(layer.currentTimeIndex(), 6);
+        QVERIFY(!animation->isLiveHeld());
+        QCOMPARE(transport->accessibleName(), QStringLiteral("Pause"));
+        arrive();
+        QTRY_COMPARE(layer.currentTimeIndex(), 7);
+
+        // A frame that arrives after the drag's last seek is still followed on the drop.
+        QTest::mousePress(slider, Qt::LeftButton, Qt::NoModifier, QPoint(200, 12));
+        slider->setCursorNorm(1.); // what the drag to the end does
+        arrive();
+        QTest::qWait(80);
+        QVERIFY(animation->isLiveHeld());
+        QCOMPARE(layer.requestedTimeIndex(), 7);
+        QTest::mouseRelease(slider, Qt::LeftButton, Qt::NoModifier, QPoint(399, 12));
+        QTRY_COMPARE(layer.currentTimeIndex(), 8);
+        QVERIFY(!animation->isLiveHeld());
+
+        // Play after a drag follows live again; it does not start timed playback.
+        QTest::mousePress(slider, Qt::LeftButton, Qt::NoModifier, QPoint(200, 12));
+        QTest::mouseRelease(slider, Qt::LeftButton, Qt::NoModifier, QPoint(200, 12));
+        QTRY_COMPARE(layer.currentTimeIndex(), 4);
+        QVERIFY(animation->isLiveHeld());
+        QCOMPARE(transport->accessibleName(), QStringLiteral("Play"));
+        transport->click();
+        QTRY_COMPARE(layer.currentTimeIndex(), 8);
+        QVERIFY(!animation->isLiveHeld());
+        QVERIFY(!animation->isPlaying());
+        QVERIFY(!play->isChecked());
+        QVERIFY(live->isChecked());
+        QCOMPARE(transport->accessibleName(), QStringLiteral("Pause"));
+        QCOMPARE(liveChanges.count(), 0);
+
+        // Pause still switches live rendering off, held or not, which stops the run's results.
+        QTest::mousePress(slider, Qt::LeftButton, Qt::NoModifier, QPoint(200, 12));
+        QTest::mouseRelease(slider, Qt::LeftButton, Qt::NoModifier, QPoint(200, 12));
+        QTRY_COMPARE(layer.currentTimeIndex(), 4);
+        pause->trigger();
+        QVERIFY(!live->isChecked());
+        QVERIFY(pause->isChecked());
+        QVERIFY(!animation->isLiveHeld());
+        QCOMPARE(liveChanges.count(), 1);
         // Live rendering off closes the layer's own gate too (no live refits or streaks).
         QVERIFY(!layer.liveRenderEnabled());
+        arrive();
+        QTest::qWait(80);
+        QCOMPARE(layer.currentTimeIndex(), 4);
         live->setChecked(true);
         QVERIFY(layer.liveRenderEnabled());
-        QTRY_COMPARE(layer.currentTimeIndex(), 6);
+        QTRY_COMPARE(layer.currentTimeIndex(), 9);
         QVERIFY(!pause->isChecked());
         stop->trigger();
         QVERIFY(!live->isChecked() && !pause->isChecked() && !stop->isChecked());
@@ -1278,6 +1353,285 @@ private slots:
         QTest::qWait(80);
         QCOMPARE(layer.currentTimeIndex(), 0);
         QCOMPARE(slider->cursorNorm(), 0.);
+    }
+
+    void aNewLiveDriverIsNotHeld()
+    {
+        SWMM2DResultsLayer first, second;
+        FlowSource *streams[2] = {};
+        SWMM2DResultsLayer *layers[2] = {&first, &second};
+        for (int i = 0; i < 2; ++i) {
+            auto source = std::make_unique<FlowSource>();
+            streams[i] = source.get();
+            source->live = true;
+            source->depths.assign(5, .5f);
+            layers[i]->setSource(std::move(source));
+        }
+        AnimationController animation;
+        animation.setFallback2DLayer(&first);
+        QTRY_COMPARE(first.currentTimeIndex(), 4);
+        animation.beginScrub();
+        animation.scrubToTime(streams[0]->simTimeAt(1));
+        QTRY_COMPARE(first.currentTimeIndex(), 1);
+        QVERIFY(animation.isLiveHeld());
+        animation.setFallback2DLayer(&second); // such as the next run's results
+        QVERIFY(!animation.isLiveHeld());
+        QVERIFY(animation.isFollowingLive());
+        streams[1]->depths.push_back(.5f);
+        second.refreshTimeRange();
+        QTRY_COMPARE(second.currentTimeIndex(), 5);
+        animation.setFallback2DLayer(nullptr);
+    }
+
+    void liveFramesStepThe3DWater_data()
+    {
+        QTest::addColumn<bool>("reused");
+        QTest::addColumn<bool>("switchMidRun");
+        QTest::addColumn<bool>("burst");
+        QTest::addColumn<bool>("oneDDrives");
+        QTest::addColumn<bool>("draped");
+        QTest::addColumn<bool>("terrain");
+        QTest::newRow("fresh-layer") << false << false << false << false << false << false;
+        // A rerun takes over the saved results' layer.
+        QTest::newRow("reused-layer") << true << false << false << false << false << false;
+        QTest::newRow("switch-to-3d-mid-run") << true << true << false << false << false << false;
+        QTest::newRow("burst-with-flux") << true << false << true << false << false << false;
+        QTest::newRow("1d-drives") << true << false << false << true << false << false;
+        QTest::newRow("all") << true << true << true << true << false << false;
+        // Owner 2026-12-12: the mesh on the terrain (Draped).
+        QTest::newRow("draped-fresh") << false << false << false << false << true << false;
+        QTest::newRow("draped-burst") << false << false << true << false << true << false;
+        QTest::newRow("draped-all") << true << true << true << true << true << false;
+        // A terrain raster as the Ground, as the owner's Bellinge SRTM.
+        QTest::newRow("terrain-fresh") << false << false << false << false << true << true;
+        QTest::newRow("terrain-burst") << false << false << true << false << true << true;
+        QTest::newRow("terrain-reused") << true << false << false << false << true << true;
+    }
+
+    /*! Owner 2026-12-12: during a live run the 3D view's water must step with the live frames,
+     *  as the 2D map's does. */
+    void liveFramesStepThe3DWater()
+    {
+        QFETCH(bool, reused);
+        QFETCH(bool, switchMidRun);
+        QFETCH(bool, burst);
+        QFETCH(bool, oneDDrives);
+        QFETCH(bool, draped);
+        QFETCH(bool, terrain);
+        const QDir data(qEnvironmentVariable("SWMMVIS_GUI_TEST_DATA"));
+        const QDir dir(data.filePath(QStringLiteral("globe3d_mesh")));
+        HDF5Mesh2DSource file;
+        QVERIFY(file.open(dir.filePath(QStringLiteral("mesh2d.2d.h5"))));
+        std::vector<double> vx, vy, vz;
+        std::vector<std::array<int, 4>> cells;
+        QVERIFY(file.readCells(vx, vy, vz, cells));
+        const int frames = file.timeCount();
+        QVERIFY(frames >= 3);
+
+        // 1D: a completed .out replayed as the run writes it; the 2D frames take its times.
+        QByteArray bytes;
+        qint64 start = 0, stride = 0, written = 0;
+        QFile writing;
+        std::unique_ptr<SWMMResultsLayer> oneD;
+        QVector<QDateTime> times;
+        if (oneDDrives) {
+            const auto path = qEnvironmentVariable("FLOW_STREAK_LIVE_OUT");
+            if (path.isEmpty())
+                QSKIP("Set FLOW_STREAK_LIVE_OUT to a completed SWMM output for append replay");
+            QFile original(path);
+            QVERIFY(original.open(QIODevice::ReadOnly));
+            bytes = original.readAll();
+            qint32 footer[6];
+            std::memcpy(footer, bytes.constData() + bytes.size() - 24, 24);
+            start = footer[2];
+            const qint64 count = footer[3];
+            QVERIFY(count >= frames);
+            stride = (bytes.size() - 24 - start) / count;
+            for (int i = 0; i < frames; ++i) {
+                double julian;
+                std::memcpy(&julian, bytes.constData() + start + i * stride, 8);
+                times.append(openswmmvis::core::swmmReportDateTimeToQDateTime(julian));
+            }
+            const QString out = data.filePath(QStringLiteral("output_live_3d_water"));
+            QVERIFY(QDir().mkpath(out));
+            writing.setFileName(QDir(out).filePath(QStringLiteral("live.out")));
+            QVERIFY(writing.open(QIODevice::WriteOnly | QIODevice::Truncate));
+            QCOMPARE(writing.write(bytes.constData(), start), start);
+            QVERIFY(writing.flush());
+            oneD = std::make_unique<SWMMResultsLayer>(writing.fileName(), nullptr);
+            QList<QString> openErrors;
+            QVERIFY2(oneD->openResultsLive(openErrors), qPrintable(openErrors.join("\n")));
+        } else {
+            for (int i = 0; i < frames; ++i)
+                times.append(file.simTimeAt(i));
+        }
+
+        auto *ws = OpenSWMMVisWorkspace::newInstance(QString(), nullptr);
+        auto *window =
+            new SWMMVisProjectWindow(ws, dir.filePath(QStringLiteral("mesh2d.inp")), nullptr);
+        QList<QString> warnings, errors;
+        QVERIFY(window->loadModel(warnings, errors));
+        window->resize(900, 700);
+        window->show();
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+        // The 3D view is made on the first switch to it.
+        const auto globe = [window] { return window->globeView(); };
+        // The mesh on the ground, once the view (made on the first switch to it) follows.
+        const auto drape = [&] {
+            if (!draped)
+                return;
+            window->terrainDisplay()->setMeshPlacement(openswmmvis::scene::MeshPlacement::Draped);
+            QTRY_VERIFY(globe()->heightField().meshOnGround());
+            QVERIFY2(globe()->frame() && globe()->frame()->isGlobe(), "not the globe frame");
+            if (terrain) { // a flat 2 m DEM about the mesh, in EPSG:4326
+                double lon = 0.0, lat = 0.0;
+                QVERIFY(globe()->frame()->canvasToGeodetic(500020.0, 6100020.0, lon, lat));
+                const QString out = data.filePath(QStringLiteral("output_live_3d_water"));
+                QVERIFY(QDir().mkpath(out));
+                const QString dem = QDir(out).filePath(QStringLiteral("flat-2m.tif"));
+                GDALAllRegister();
+                GDALDriver *driver = GetGDALDriverManager()->GetDriverByName("GTiff");
+                QVERIFY(driver);
+                constexpr int kPixels = 400;
+                GDALDataset *ds = driver->Create(dem.toUtf8().constData(), kPixels, kPixels, 1,
+                                                 GDT_Float32, nullptr);
+                QVERIFY(ds);
+                double transform[6] = {std::floor(lon) - 0.5, 2.0 / kPixels, 0.0,
+                                       std::ceil(lat) + 0.5,  0.0,           -2.0 / kPixels};
+                ds->SetGeoTransform(transform);
+                OGRSpatialReference wgs84;
+                wgs84.importFromEPSG(4326);
+                char *wkt = nullptr;
+                wgs84.exportToWkt(&wkt);
+                ds->SetProjection(wkt);
+                CPLFree(wkt);
+                std::vector<float> heights(std::size_t(kPixels) * kPixels, 2.0f);
+                QCOMPARE(ds->GetRasterBand(1)->RasterIO(GF_Write, 0, 0, kPixels, kPixels,
+                                                        heights.data(), kPixels, kPixels,
+                                                        GDT_Float32, 0, 0),
+                         CE_None);
+                GDALClose(ds);
+                openswmmvis::scene::TerrainSource source;
+                source.path = dem;
+                source.name = QStringLiteral("flat");
+                window->terrainDisplay()->setSource(source);
+                QVERIFY(globe()->terrain());
+                QVERIFY2(QTest::qWaitFor([&] { return globe()->terrain()->probe().ok; }, 10000),
+                         "no terrain probe");
+                window->terrainDisplay()->setMeshPlacement(
+                    openswmmvis::scene::MeshPlacement::Draped);
+                QTRY_VERIFY(globe()->heightField().meshOnGround());
+                QTRY_VERIFY2(globe()->heightField().hasTerrain(), "no terrain in the view");
+            }
+        };
+        if (!switchMidRun) {
+            window->setMapRenderer(SWMMVisProjectWindow::MapRenderer::Scene3D);
+            QVERIFY(globe());
+        }
+        auto *layer = new SWMM2DResultsLayer(QStringLiteral("2D Results"), nullptr);
+        layer->setFallbackCoordinateScale(1.0);
+        layer->setAsyncSurface(true);
+        if (window->modelLayer() && window->modelLayer()->srs())
+            layer->setSRS(new SpatialReferenceSystem(*window->modelLayer()->srs(), layer), true);
+        AnimationController animation;
+        auto live = std::make_unique<EngineMesh2DSource>(vx, vy, vz, cells);
+        auto *stream = live.get();
+        if (reused) {
+            auto saved = std::make_unique<HDF5Mesh2DSource>();
+            QVERIFY(saved->open(dir.filePath(QStringLiteral("mesh2d.2d.h5"))));
+            layer->setSource(std::move(saved));
+            window->canvas()->addLayer(layer, false);
+            // The placement is chosen once the results are in (a new mesh resets it).
+            if (!switchMidRun)
+                drape();
+            if (!switchMidRun)
+                QTRY_VERIFY_WITH_TIMEOUT(globe()->waterLevels() && globe()->meshColors(), 10000);
+            layer->setSource(std::move(live));
+        } else {
+            layer->setSource(std::move(live));
+            window->canvas()->addLayer(layer, false);
+            if (!switchMidRun)
+                drape();
+        }
+        if (oneDDrives)
+            animation.setPrimaryLayer(oneD.get());
+        animation.setFallback2DLayer(layer);
+        animation.setLiveRenderingEnabled(true);
+
+        // One runner tick: the 1D .out grows, then the 2D depths and flux arrive.
+        auto tick = [&](int t) {
+            if (oneDDrives) {
+                const qint64 size = (t + 1 - written) * stride;
+                QCOMPARE(writing.write(bytes.constData() + start + written * stride, size), size);
+                QVERIFY(writing.flush());
+                written = t + 1;
+                QCOMPARE(oneD->refreshLive(), t + 1);
+            }
+            std::vector<float> depths;
+            QVERIFY(file.readDepthsAt(t, depths));
+            stream->pushDepths(std::move(depths), times[t], 60.0 * t);
+            layer->refreshTimeRange();
+            if (burst) {
+                stream->pushFlux({}, times[t], 60.0 * t);
+                layer->refreshTimeRange();
+                layer->refreshCurrentFrame();
+            }
+        };
+        // Whether the 3D view shows the layer's current frame.
+        auto shows = [&] {
+            const auto w = globe()->waterLevels();
+            const auto c = globe()->meshColors();
+            const auto f = globe()->meshFields();
+            return w && c && w->time == layer->currentTimeIndex() &&
+                   w->frameRevision == layer->frameRevision() &&
+                   c->frameRevision == layer->frameRevision() &&
+                   (!f || (f->time == layer->currentTimeIndex() &&
+                           f->frameRevision == layer->frameRevision())) &&
+                   (!draped || (globe()->mesh() && globe()->mesh()->onGround));
+        };
+        auto report = [&](int t, bool ok) {
+            const auto w = globe()->waterLevels();
+            const auto c = globe()->meshColors();
+            const auto f = globe()->meshFields();
+            qInfo("frame %d: layer time %d rev %llu; 3D %s: levels time %d rev %llu, colors time "
+                  "%d rev %llu, fields time %d rev %llu, on ground %d (placement %d, globe %d, "
+                  "geometry builds %llu, mesh rev %llu)",
+                  t, layer->currentTimeIndex(), (unsigned long long)layer->frameRevision(),
+                  ok ? "shows it" : "STUCK", w ? w->time : -2,
+                  w ? (unsigned long long)w->frameRevision : 0ull, c ? c->time : -2,
+                  c ? (unsigned long long)c->frameRevision : 0ull, f ? f->time : -2,
+                  f ? (unsigned long long)f->frameRevision : 0ull,
+                  globe()->mesh() ? int(globe()->mesh()->onGround) : -1,
+                  int(globe()->heightField().meshOnGround()),
+                  globe()->frame() ? int(globe()->frame()->isGlobe()) : -1,
+                  (unsigned long long)globe()->meshGeometryBuilds(),
+                  globe()->mesh() ? (unsigned long long)globe()->mesh()->revision : 0ull);
+        };
+        const int switchAt = switchMidRun ? 2 : 0;
+        int stuck = 0;
+        for (int t = 0; t < frames; ++t) {
+            if (switchMidRun && t == switchAt) {
+                window->setMapRenderer(SWMMVisProjectWindow::MapRenderer::Scene3D);
+                QVERIFY(globe());
+                drape();
+            }
+            tick(t);
+            if (burst && t + 1 < frames) {
+                QTest::qWait(5); // the next tick lands before most fits finish
+                continue;
+            }
+            QTRY_COMPARE(layer->currentTimeIndex(), t);
+            if (t < switchAt)
+                continue;
+            const bool ok = QTest::qWaitFor(shows, 5000);
+            report(t, ok);
+            stuck += ok ? 0 : 1;
+        }
+        QCOMPARE(stuck, 0);
+        animation.setFallback2DLayer(nullptr);
+        animation.setPrimaryLayer(nullptr);
+        delete window;
+        delete ws;
     }
 
     void mixedLiveResultsShareOneCursor_data()
@@ -1334,7 +1688,7 @@ private slots:
         for (int i = 0; i < 12; ++i) {
             double julian;
             std::memcpy(&julian, bytes.constData() + start + i * stride, 8);
-            source->times.append(openswmmvis::core::swmmDateTimeToMilliseconds(julian));
+            source->times.append(openswmmvis::core::swmmReportDateTimeToQDateTime(julian));
         }
         SWMM2DResultsLayer twoD;
         twoD.setSource(std::move(source));
@@ -1369,13 +1723,48 @@ private slots:
         animation.setLiveRenderingEnabled(true);
         QCOMPARE(oneD.currentTimeStep(), 6);
         QTRY_COMPARE(twoD.currentTimeIndex(), 6);
+        // A timeline drag holds both outputs at its time while live rendering stays on.
+        animation.beginScrub();
+        animation.scrubToTime(stream->simTimeAt(3));
+        QCOMPARE(oneD.currentTimeStep(), 3);
+        QTRY_COMPARE(twoD.currentTimeIndex(), 3);
+        QVERIFY(animation.liveRenderingEnabled());
+        QVERIFY(animation.isLiveHeld());
+        append(8);
+        stream->depths.resize(8, .5f);
+        twoD.refreshTimeRange();
+        QTest::qWait(80);
+        QCOMPARE(oneD.currentTimeStep(), 3);
+        QCOMPARE(twoD.currentTimeIndex(), 3);
+        animation.scrubToTime(stream->simTimeAt(7)); // The newest frame follows live again.
+        QVERIFY(!animation.isLiveHeld());
+        QCOMPARE(oneD.currentTimeStep(), 7);
+        QTRY_COMPARE(twoD.currentTimeIndex(), 7);
+        animation.scrubToTime(stream->simTimeAt(2));
+        QCOMPARE(oneD.currentTimeStep(), 2);
+        animation.play(); // So does Play.
+        QVERIFY(!animation.isPlaying());
+        QVERIFY(!animation.isLiveHeld());
+        QCOMPARE(oneD.currentTimeStep(), 7);
+        QTRY_COMPARE(twoD.currentTimeIndex(), 7);
+        animation.scrubToTime(stream->simTimeAt(2));
+        QVERIFY(animation.isLiveHeld());
+        SWMMResultsLayer next(writing.fileName(), nullptr);
+        QVERIFY2(next.openResultsLive(errors), qPrintable(errors.join("\n")));
+        QCOMPARE(next.refreshLive(), 8);
+        animation.setPrimaryLayer(&next); // A new 1D driver, such as the next run's, is not held.
+        QVERIFY(!animation.isLiveHeld());
+        QCOMPARE(next.currentTimeStep(), 7);
+        animation.setPrimaryLayer(&oneD);
+        QCOMPARE(oneD.currentTimeStep(), 7);
+        QTRY_COMPARE(twoD.currentTimeIndex(), 7);
         animation.pause();
         append(9);
         stream->depths.resize(9, .5f);
         twoD.refreshTimeRange();
         QTest::qWait(80);
-        QCOMPARE(oneD.currentTimeStep(), 6);
-        QCOMPARE(twoD.currentTimeIndex(), 6);
+        QCOMPARE(oneD.currentTimeStep(), 7);
+        QCOMPARE(twoD.currentTimeIndex(), 7);
         animation.stop();
         QCOMPARE(oneD.currentTimeStep(), 0);
         QTRY_COMPARE(twoD.currentTimeIndex(), 0);
@@ -1966,6 +2355,29 @@ private slots:
         FlowStreakStyle reopened;
         reopened.fromJson(style->toJson());
         QCOMPARE(reopened.toJson(), style->toJson());
+    }
+    /**
+     * @brief 3D globe viewer P5.8c: a canvas CRS change (as a canvas makes when the layer is
+     * added) rebuilds the layer's geometry and reloads the shown frame, so the native streaks
+     * get their field without a step. The shown frame was not reloaded, and asking for it again
+     * loads nothing, so the particles never came (the 3D view's streaks).
+     */
+    void aCanvasCrsChangeKeepsTheStreaks()
+    {
+        SWMM2DResultsLayer layer;
+        layer.setSource(std::make_unique<FlowSource>());
+        // A layer with a CRS (a layer without one is a pass-through, untouched by the canvas).
+        SpatialReferenceSystem utm(QStringLiteral("EPSG"), 32632);
+        layer.setSRS(new SpatialReferenceSystem(utm, &layer), true);
+        const int shown = layer.currentTimeIndex();
+        QVERIFY(shown >= 0);
+        layer.onCanvasCRSChanged(&utm);
+        QCOMPARE(layer.currentTimeIndex(), shown);
+        layer.setCurrentTimeIndex(shown); // the shown frame: nothing to load
+        layer.flowStreakSublayer()->setVisible(true);
+        QVERIFY2(layer.prepareFlowStreaksForCapture(layer.m_sceneBBox, 16),
+                 qPrintable(layer.flowStreakStatus()));
+        QVERIFY(layer.flowParticles(layer.m_sceneBBox, 16, layer.frameRevision()));
     }
     /**
      *

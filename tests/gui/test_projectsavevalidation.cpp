@@ -348,6 +348,36 @@ private slots:
         QVERIFY(!ProjectSaveValidation::validate(out, nullptr, &err, nullptr, 5, 2, 1));
         QVERIFY2(err.contains("vertices") && err.contains("read 0"), qPrintable(err));
     }
+    /** @brief Require the prepared-model writer to run once on the validated engine, only after
+     * every check passes, with its warnings and error reported under final paths. */
+    void writerRunsOnlyAfterEveryCheck()
+    {
+        const QString dir = caseDir("prepared_writer");
+        ProjectSaveOutputs out;
+        const QString stage = out.stage(dir + "/model.inp", ProjectSaveOutputs::Model);
+        QVERIFY(write(stage, deck()));
+        int calls = 0, nodes = -1;
+        const auto writer = [&](SWMM_Engine engine, QString *error, QStringList *warnings) {
+            ++calls;
+            nodes = swmm_node_count(engine);
+            warnings->append(QStringLiteral("wrote from %1").arg(stage));
+            *error = QStringLiteral("refused %1").arg(stage);
+            return calls == 1;
+        };
+        QString err;
+        QStringList warnings;
+        QVERIFY2(ProjectSaveValidation::validate(out, nullptr, &err, &warnings, -1, -1, -1, writer),
+                 qPrintable(err));
+        QCOMPARE(calls, 1);
+        QCOMPARE(nodes, 2);
+        QVERIFY2(warnings.contains(QStringLiteral("wrote from %1").arg(dir + "/model.inp")),
+                 qPrintable(warnings.join('\n')));
+        QVERIFY(!ProjectSaveValidation::validate(out, nullptr, &err, nullptr, -1, -1, -1, writer));
+        QCOMPARE(err, QStringLiteral("refused %1").arg(dir + "/model.inp"));
+        // A count mismatch stops before the writer.
+        QVERIFY(!ProjectSaveValidation::validate(out, nullptr, &err, nullptr, 5, 2, 1, writer));
+        QCOMPARE(calls, 2);
+    }
     /** @brief Require a staged five-vertex mixed mesh to fail an expected-six-vertex validation contract. */
     void countMismatchRefusesPublication()
     {

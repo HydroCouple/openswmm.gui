@@ -10,7 +10,7 @@
 #include "ui/panels/meshaggregateselection.h"
 
 #include "layers/swmm2dmeshlayer.h"
-#include "map/mapcanvas.h"
+#include "map/imapsurface.h"
 #include "map/mapundostack.h"
 #include "ui/properties/dataobjectref.h"
 
@@ -23,7 +23,7 @@ using openswmmvis::ColumnSpec;
 
 MeshAggregateSelection::MeshAggregateSelection(SWMM2DMeshLayer *layer, Kind kind,
                                                const QVector<SWMMObjectRef> &targets,
-                                               MapCanvas *canvas, SWMMModelLayer *model,
+                                               IMapSurface *canvas, SWMMModelLayer *model,
                                                QObject *parent)
     : QObject(parent), m_source(new MeshAttributeTableModel(this)), m_canvas(canvas)
 {

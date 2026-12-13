@@ -18,7 +18,6 @@ class SWMMResultsLayer;
 class QLineEdit;
 class QLabel;
 class QCheckBox;
-class QProgressDialog;
 namespace openswmmvis::trace
 {
 class TraceController;
@@ -39,8 +38,8 @@ public:
      * @brief For the first project argument (nullable), reuse/create its direct-child trace picker,
      *   capture run topology once, then start for seeds or show map/node picker.
      * @return Borrowed project-owned reusable dialog, null only for absent project/model. Busy
-     *   controller raises progress and ignores new request arguments; canceled file chooser or
-     *   unavailable run can return an existing hidden dialog.
+     *   controller posts a Message Log notice and ignores new request arguments; canceled file
+     *   chooser or unavailable run can return an existing hidden dialog.
      * @note File selection opens/adds a new results layer and makes it active; failures warn. Run
      *   must be analyzable. Project, model, canvas and registry must remain live through callbacks;
      *   no ownership transfer for explicit output. GUI thread only.
@@ -79,12 +78,12 @@ public:
      */
     static void showDetails(TraceSublayer *, QWidget *parent);
     /*! Discard the run's saved analysis and recompute its estimates from the
-     *  current output, with the usual progress dialog.
+     *  current output; progress shows in the main window's status bar and Message Log.
      * @param[in] runId Nonempty run identity looked up in project registry; empty no-op.
      * @param[in] p Optional borrowed owning project; null is a no-op.
      * @brief First argument is optional project (null no-op); reuse/create picker and request
      *   full-run saved-analysis recomputation with progress.
-     * @note Busy controller only raises existing progress. No canAnalyze preflight here: failures
+     * @note Busy controller only posts a notice. No canAnalyze preflight here: failures
      *   delegated to controller. Captures current model snapshot only when stored run snapshot
      *   absent. Existing open layers refresh rather than duplicating attached results. No
      *   synchronous result or rollback.
@@ -94,10 +93,9 @@ public:
      * @param[in] p Required owning project retained raw; must outlive dialog callbacks.
      * @brief Required first argument is live owning project with canvas/registry; create reusable
      *   node picker and bind project TraceController, installing application-wide map event filter.
-     * @note Dialog owns editor/completers; project owns progress dialog and controller, so
-     *   destroying picker alone need not destroy progress. Controller progress/results handled only
-     *   during pending session; matching run results attach unless recalculating an already open
-     *   result. Project must outlive all callbacks. Direct construction requires later run/snapshot
+     * @note Dialog owns editor/completers; project owns the controller, whose progress the main
+     *   window shows in its status bar. Controller results handled only during pending session;
+     *   matching run results attach unless recalculating an already open result. Project must outlive all callbacks. Direct construction requires later run/snapshot
      *   setup before starting.
      */
     explicit TraceAnalysisDialog(SWMMVisProjectWindow *);
@@ -140,7 +138,7 @@ protected:
     bool eventFilter(QObject *, QEvent *) override;
     /**
      * @brief Unset project canvas cursor and reject picker. Does not cancel controller or clear
-     *   pending work; progress Cancel is separately connected to controller cancel.
+     *   pending work; the status bar's Cancel analysis button cancels the controller.
      */
     void reject() override;
 
@@ -148,19 +146,20 @@ private:
     /**
      * @brief Split nonempty trimmed comma-separated seeds, hide picker/unset map cursor and save
      *   state property, then request run or one-shot recalculation with captured snapshot.
-     * @note Empty list silently stays open. Does not deduplicate/validate IDs or recheck controller
-     *   busy/analyzability itself. Snapshot is reused unless both local nodes and saved snapshot
-     *   are empty. Shows project-owned progress, resets recalculate checkbox only for
-     *   recalculation; controller completion/error closes progress, failures warn. Computation is
-     *   asynchronous, no dialog acceptance needed.
+     * @note A busy controller only posts a notice. Empty list silently stays open. Does not
+     *   deduplicate/validate IDs or recheck analyzability itself. Snapshot is reused unless both local nodes and saved snapshot
+     *   are empty. Resets recalculate checkbox only for recalculation; failures warn. Computation
+     *   is asynchronous and reports through the main window's status bar, no dialog acceptance
+     *   needed.
      */
     void start();
+    /*! Tell the user, in the Message Log, that a new request waits for the running analysis. */
+    void notifyBusy();
     SWMMVisProjectWindow *m_project;
     TraceController *m_controller;
     QLineEdit *m_nodes;
     QCheckBox *m_recalculate = nullptr;
     QLabel *m_prompt;
-    QProgressDialog *m_progress;
     QString m_runId;
     Snapshot m_snapshot; // captured once per picker session
     bool m_upstream = false, m_travel = false, m_pending = false;

@@ -50,7 +50,7 @@ class QSpinBox;
 class QTableWidget;
 class QToolButton;
 class QWidget;
-class MapCanvas;
+class IMapSurface;
 
 namespace openswmmvis::ui
 {
@@ -71,7 +71,7 @@ public:
      *   layer/table created, GeoPackage/file opened or undo command; caller creates layer from
      *   accepted getters. GUI-thread only.
      */
-    explicit NewFeatureLayerDialog(MapCanvas *canvas, QWidget *parent = nullptr);
+    explicit NewFeatureLayerDialog(IMapSurface *canvas, QWidget *parent = nullptr);
 
     /**
      * @return Trimmed typed name, translated Features fallback if blank, even before acceptance.
@@ -262,7 +262,7 @@ private:
      */
     [[nodiscard]] int rowOf(const QString &name) const;
 
-    MapCanvas *m_canvas = nullptr;
+    IMapSurface *m_canvas = nullptr;
 
     QComboBox *m_roleCombo = nullptr;
     QLabel *m_roleSummary = nullptr;

@@ -44,15 +44,19 @@ inline bool usable(const QRectF &b)
 // and preserve insertion order within a cell.
 // ---------------------------------------------------------------------------
 
-void MeshSpatialGrid::rebuild(const QVector<QRectF> &bboxes)
+void MeshSpatialGrid::rebuild(const QVector<QRectF> &bboxes, double cellsPerDiagonal)
 {
     clear();
     if (bboxes.isEmpty())
         return;
 
     // ── Pick a uniform cell size from the median bbox diagonal ────────
-    // 16x the median diagonal keeps most bboxes inside a single cell while
-    // still giving the index meaningful resolution. Pathologically skewed
+    // The default, 16x the median diagonal, keeps most bboxes inside a
+    // single cell while still giving the index meaningful resolution (the
+    // flow particles' residency rectangles are these cells). A grid for
+    // point queries asks for 2x: a query then scans a few dozen candidates
+    // instead of a thousand (owner 2026-12-11: the 3D view's rays to the
+    // mesh bed, SWMM2DResultsLayer::m_pickGrid). Pathologically skewed
     // bbox distributions (one giant box + many tiny ones) get clamped
     // later by the (cols * rows) cap.
     //
@@ -91,7 +95,7 @@ void MeshSpatialGrid::rebuild(const QVector<QRectF> &bboxes)
 
     std::nth_element(diagonals.begin(), diagonals.begin() + diagonals.size() / 2, diagonals.end());
     const double median = diagonals[diagonals.size() / 2];
-    const double cellSize = std::max(median * 16.0, 1e-6);
+    const double cellSize = std::max(median * std::max(cellsPerDiagonal, 1e-3), 1e-6);
 
     cellW = cellSize;
     cellH = cellSize;

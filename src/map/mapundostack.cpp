@@ -83,12 +83,12 @@ void MapUndoStack::saveSettings() const
 // MapCommand
 // ===========================================================================
 
-MapCommand::MapCommand(const QString &text, MapCanvas *canvas, QUndoCommand *parent)
+MapCommand::MapCommand(const QString &text, IMapSurface *canvas, QUndoCommand *parent)
     : QUndoCommand(text, parent), m_canvas(canvas)
 {
 }
 
-MapCanvas *MapCommand::canvas() const
+IMapSurface *MapCommand::canvas() const
 {
     return m_canvas;
 }
@@ -98,7 +98,7 @@ MapCanvas *MapCommand::canvas() const
 // ===========================================================================
 
 PanZoomCommand::PanZoomCommand(const MapExtent &oldExtent, const MapExtent &newExtent,
-                               MapCanvas *canvas, QUndoCommand *parent)
+                               IMapSurface *canvas, QUndoCommand *parent)
     : MapCommand(QObject::tr("Pan/Zoom"), canvas, parent), m_oldExtent(oldExtent),
       m_newExtent(newExtent)
 {
@@ -132,8 +132,8 @@ bool PanZoomCommand::mergeWith(const QUndoCommand *other)
 
 ChangeCRSCommand::ChangeCRSCommand(const QString &oldAuthCode, const QString &newAuthCode,
                                    MapCanvas *canvas, QUndoCommand *parent)
-    : MapCommand(QObject::tr("Change CRS"), canvas, parent), m_oldAuthCode(oldAuthCode),
-      m_newAuthCode(newAuthCode)
+    : MapCommand(QObject::tr("Change CRS"), canvas, parent), m_layerCanvas(canvas),
+      m_oldAuthCode(oldAuthCode), m_newAuthCode(newAuthCode)
 {
 }
 
@@ -162,7 +162,7 @@ void ChangeCRSCommand::undo()
         return;
     // Use applyCRSInternal to avoid re-pushing to the undo stack (infinite recursion)
     if (SpatialReferenceSystem *srs = srsFromAuthCode(m_oldAuthCode))
-        m_canvas->applyCRSInternal(srs, /*ownsSRS=*/true);
+        m_layerCanvas->applyCRSInternal(srs, /*ownsSRS=*/true);
 }
 
 void ChangeCRSCommand::redo()
@@ -175,7 +175,7 @@ void ChangeCRSCommand::redo()
         return;
     }
     if (SpatialReferenceSystem *srs = srsFromAuthCode(m_newAuthCode))
-        m_canvas->applyCRSInternal(srs, /*ownsSRS=*/true);
+        m_layerCanvas->applyCRSInternal(srs, /*ownsSRS=*/true);
 }
 
 // ===========================================================================
@@ -186,7 +186,7 @@ AddLayerCommand::AddLayerCommand(OpenSWMMVisLayer *layer, int position, MapCanva
                                  QUndoCommand *parent)
     : MapCommand(QObject::tr("Add Layer \"%1\"").arg(layer ? layer->name() : QString()), canvas,
                  parent),
-      m_layer(layer), m_position(position)
+      m_layerCanvas(canvas), m_layer(layer), m_position(position)
 {
 }
 
@@ -197,14 +197,14 @@ void AddLayerCommand::undo()
         const auto &layers = m_canvas->layers();
         int idx = layers.indexOf(m_layer);
         if (idx >= 0)
-            m_canvas->takeLayer(idx, /*pushUndo=*/false);
+            m_layerCanvas->takeLayer(idx, /*pushUndo=*/false);
     }
 }
 
 void AddLayerCommand::redo()
 {
     if (m_canvas && m_layer)
-        m_canvas->insertLayer(m_position, m_layer, /*pushUndo=*/false);
+        m_layerCanvas->insertLayer(m_position, m_layer, /*pushUndo=*/false);
 }
 
 // ===========================================================================
@@ -215,7 +215,7 @@ RemoveLayerCommand::RemoveLayerCommand(OpenSWMMVisLayer *layer, int position, Ma
                                        QUndoCommand *parent)
     : MapCommand(QObject::tr("Remove Layer \"%1\"").arg(layer ? layer->name() : QString()), canvas,
                  parent),
-      m_layer(layer), m_position(position)
+      m_layerCanvas(canvas), m_layer(layer), m_position(position)
 {
 }
 
@@ -231,7 +231,7 @@ RemoveLayerCommand::~RemoveLayerCommand()
 void RemoveLayerCommand::undo()
 {
     if (m_canvas && m_layer) {
-        m_canvas->insertLayer(m_position, m_layer, /*pushUndo=*/false);
+        m_layerCanvas->insertLayer(m_position, m_layer, /*pushUndo=*/false);
         m_removed = false;
     }
 }
@@ -241,7 +241,7 @@ void RemoveLayerCommand::redo()
     if (m_canvas && m_layer) {
         const auto &layers = m_canvas->layers();
         int idx = layers.indexOf(m_layer.data());
-        if (idx >= 0 && m_canvas->takeLayer(idx, /*pushUndo=*/false))
+        if (idx >= 0 && m_layerCanvas->takeLayer(idx, /*pushUndo=*/false))
             m_removed = true;
     }
 }
@@ -292,7 +292,7 @@ void restoreLayerOrder(MapCanvas *canvas, const QList<QPointer<OpenSWMMVisLayer>
 
 MoveLayerCommand::MoveLayerCommand(int oldIndex, int newIndex, MapCanvas *canvas,
                                    QUndoCommand *parent)
-    : MapCommand(QObject::tr("Move Layer"), canvas, parent)
+    : MapCommand(QObject::tr("Move Layer"), canvas, parent), m_layerCanvas(canvas)
 {
     if (!canvas)
         return;
@@ -308,13 +308,13 @@ MoveLayerCommand::MoveLayerCommand(int oldIndex, int newIndex, MapCanvas *canvas
 void MoveLayerCommand::undo()
 {
     if (m_canvas && m_layer && m_canvas->layers().contains(m_layer))
-        restoreLayerOrder(m_canvas, m_oldOrder);
+        restoreLayerOrder(m_layerCanvas, m_oldOrder);
 }
 
 void MoveLayerCommand::redo()
 {
     if (m_canvas && m_layer && m_canvas->layers().contains(m_layer))
-        restoreLayerOrder(m_canvas, m_newOrder);
+        restoreLayerOrder(m_layerCanvas, m_newOrder);
 }
 
 // ===========================================================================
@@ -323,7 +323,7 @@ void MoveLayerCommand::redo()
 
 MoveSublayerCommand::MoveSublayerCommand(OpenSWMMVisLayer *host, int fromIndex, int toIndex,
                                          MapCanvas *canvas, QUndoCommand *parent)
-    : MapCommand(QObject::tr("Move Sublayer"), canvas, parent), m_host(host),
+    : MapCommand(QObject::tr("Move Sublayer"), canvas, parent), m_layerCanvas(canvas), m_host(host),
       m_fromIndex(fromIndex), m_toIndex(toIndex)
 {
 }
@@ -331,13 +331,13 @@ MoveSublayerCommand::MoveSublayerCommand(OpenSWMMVisLayer *host, int fromIndex, 
 void MoveSublayerCommand::undo()
 {
     if (m_canvas && m_host)
-        m_canvas->moveSublayer(m_host, m_toIndex, m_fromIndex, /*pushUndo=*/false);
+        m_layerCanvas->moveSublayer(m_host, m_toIndex, m_fromIndex, /*pushUndo=*/false);
 }
 
 void MoveSublayerCommand::redo()
 {
     if (m_canvas && m_host)
-        m_canvas->moveSublayer(m_host, m_fromIndex, m_toIndex, /*pushUndo=*/false);
+        m_layerCanvas->moveSublayer(m_host, m_fromIndex, m_toIndex, /*pushUndo=*/false);
 }
 
 // ===========================================================================
@@ -379,7 +379,7 @@ int currentIndex(const SWMMModelLayer *layer, EngineIndexFn indexOf, const QStri
 
 MoveNodeCommand::MoveNodeCommand(SWMMModelLayer *layer, int nodeIdx, double oldX, double oldY,
                                  double newX, double newY, QVector<LengthRec> lengthRecs,
-                                 MapCanvas *canvas, QUndoCommand *parent)
+                                 IMapSurface *canvas, QUndoCommand *parent)
     : MapCommand(QObject::tr("Move Node"), canvas, parent), m_layer(layer), m_nodeIdx(nodeIdx),
       m_nodeName(engineIdAt(layer, swmm_node_id, nodeIdx)), m_oldX(oldX), m_oldY(oldY),
       m_newX(newX), m_newY(newY), m_lengthRecs(std::move(lengthRecs))
@@ -411,7 +411,8 @@ void MoveNodeCommand::undo()
 }
 
 MoveGageCommand::MoveGageCommand(SWMMModelLayer *layer, int gageIdx, double oldX, double oldY,
-                                 double newX, double newY, MapCanvas *canvas, QUndoCommand *parent)
+                                 double newX, double newY, IMapSurface *canvas,
+                                 QUndoCommand *parent)
     : MapCommand(QObject::tr("Move Rain Gage"), canvas, parent), m_layer(layer), m_gageIdx(gageIdx),
       m_gageName(engineIdAt(layer, swmm_gage_id, gageIdx)), m_oldX(oldX), m_oldY(oldY),
       m_newX(newX), m_newY(newY)
@@ -485,12 +486,11 @@ bool MoveNodeCommand::mergeWith(const QUndoCommand *other)
 EditVertexCommand::EditVertexCommand(SWMMModelLayer *layer, int linkIdx,
                                      QVector<QPointF> oldInterior, QVector<QPointF> newInterior,
                                      double oldLen, double newLen, bool autoLengthApplied,
-                                     MapCanvas *canvas, QUndoCommand *parent)
+                                     IMapSurface *canvas, QUndoCommand *parent)
     : MapCommand(QObject::tr("Edit Link Vertices"), canvas, parent), m_layer(layer),
       m_linkIdx(linkIdx), m_linkName(engineIdAt(layer, swmm_link_id, linkIdx)),
-      m_oldInterior(std::move(oldInterior)),
-      m_newInterior(std::move(newInterior)), m_oldLen(oldLen), m_newLen(newLen),
-      m_autoLengthApplied(autoLengthApplied)
+      m_oldInterior(std::move(oldInterior)), m_newInterior(std::move(newInterior)),
+      m_oldLen(oldLen), m_newLen(newLen), m_autoLengthApplied(autoLengthApplied)
 {
 }
 
@@ -518,7 +518,7 @@ void EditVertexCommand::undo()
 // FlipLinkCommand
 // ===========================================================================
 
-FlipLinkCommand::FlipLinkCommand(SWMMModelLayer *layer, int linkIdx, MapCanvas *canvas,
+FlipLinkCommand::FlipLinkCommand(SWMMModelLayer *layer, int linkIdx, IMapSurface *canvas,
                                  QUndoCommand *parent)
     : MapCommand(QObject::tr("Flip Link Direction"), canvas, parent), m_layer(layer),
       m_linkIdx(linkIdx), m_linkName(engineIdAt(layer, swmm_link_id, linkIdx))
@@ -547,11 +547,11 @@ void FlipLinkCommand::undo()
 EditSubcatchCommand::EditSubcatchCommand(SWMMModelLayer *layer, int catchIdx,
                                          QVector<QPointF> oldVertices, QVector<QPointF> newVertices,
                                          double oldArea, double newArea, bool applyArea,
-                                         MapCanvas *canvas, QUndoCommand *parent)
+                                         IMapSurface *canvas, QUndoCommand *parent)
     : MapCommand(QObject::tr("Edit Subcatchment Vertices"), canvas, parent), m_layer(layer),
       m_catchIdx(catchIdx), m_catchName(engineIdAt(layer, swmm_subcatch_id, catchIdx)),
-      m_old(std::move(oldVertices)), m_new(std::move(newVertices)),
-      m_oldArea(oldArea), m_newArea(newArea), m_applyArea(applyArea)
+      m_old(std::move(oldVertices)), m_new(std::move(newVertices)), m_oldArea(oldArea),
+      m_newArea(newArea), m_applyArea(applyArea)
 {
 }
 
@@ -580,7 +580,8 @@ void EditSubcatchCommand::undo()
 // ===========================================================================
 
 AddNodeCommand::AddNodeCommand(SWMMModelLayer *layer, QString name, int nodeType, double x,
-                               double y, MapCanvas *canvas, double invertElev, QUndoCommand *parent)
+                               double y, IMapSurface *canvas, double invertElev,
+                               QUndoCommand *parent)
     : MapCommand(QObject::tr("Add Node \"%1\"").arg(name), canvas, parent), m_layer(layer),
       m_name(std::move(name)), m_nodeType(nodeType), m_x(x), m_y(y), m_invertElev(invertElev)
 {
@@ -632,14 +633,14 @@ void AddNodeCommand::undo()
 ReorderLayersCommand::ReorderLayersCommand(QList<OpenSWMMVisLayer *> oldOrder,
                                            QList<OpenSWMMVisLayer *> newOrder, MapCanvas *canvas,
                                            QUndoCommand *parent)
-    : MapCommand(QObject::tr("Reorder Layers"), canvas, parent),
+    : MapCommand(QObject::tr("Reorder Layers"), canvas, parent), m_layerCanvas(canvas),
       m_oldOrder(guardedLayerOrder(oldOrder)), m_newOrder(guardedLayerOrder(newOrder))
 {
 }
 
 void ReorderLayersCommand::undo()
 {
-    restoreLayerOrder(m_canvas, m_oldOrder);
+    restoreLayerOrder(m_layerCanvas, m_oldOrder);
 }
 
 void ReorderLayersCommand::redo()
@@ -648,7 +649,7 @@ void ReorderLayersCommand::redo()
         m_firstRedo = false;
         return;
     } // already applied by caller
-    restoreLayerOrder(m_canvas, m_newOrder);
+    restoreLayerOrder(m_layerCanvas, m_newOrder);
 }
 
 // ===========================================================================
@@ -712,8 +713,9 @@ void ReorderObjectsCommand::redo()
 // ===========================================================================
 
 AddLinkCommand::AddLinkCommand(SWMMModelLayer *layer, QString name, int linkType, QString fromNode,
-                               QString toNode, QVector<QPointF> interiorVertices, MapCanvas *canvas,
-                               double offsetUp, double offsetDn, QUndoCommand *parent)
+                               QString toNode, QVector<QPointF> interiorVertices,
+                               IMapSurface *canvas, double offsetUp, double offsetDn,
+                               QUndoCommand *parent)
     : MapCommand(QObject::tr("Add Link"), canvas, parent), m_layer(layer), m_name(std::move(name)),
       m_linkType(linkType), m_fromNode(std::move(fromNode)), m_toNode(std::move(toNode)),
       m_interiorVertices(std::move(interiorVertices)), m_offsetUp(offsetUp), m_offsetDn(offsetDn)
@@ -731,7 +733,7 @@ void AddLinkCommand::redo()
     // ends on one point) or there is no canvas (headless use).
     if (m_present && m_linkIdx >= 0) {
         double len = 0.0;
-        if (m_canvas && m_canvas->property("autoLength").toBool()) {
+        if (m_canvas && m_canvas->surfaceWidget()->property("autoLength").toBool()) {
             const QVector<QPointF> poly = m_layer->cachedLinkPolyline(m_linkIdx);
             if (poly.size() >= 2)
                 len = m_layer->polylineLengthInModelUnits(poly);
@@ -771,7 +773,7 @@ void AddLinkCommand::undo()
 // ===========================================================================
 
 AddGageCommand::AddGageCommand(SWMMModelLayer *layer, QString name, double x, double y,
-                               MapCanvas *canvas, QUndoCommand *parent)
+                               IMapSurface *canvas, QUndoCommand *parent)
     : MapCommand(QObject::tr("Add Rain Gage"), canvas, parent), m_layer(layer),
       m_name(std::move(name)), m_x(x), m_y(y)
 {
@@ -798,7 +800,7 @@ void AddGageCommand::undo()
 // ===========================================================================
 
 AddSubcatchmentCommand::AddSubcatchmentCommand(SWMMModelLayer *layer, QString name,
-                                               QVector<QPointF> polygon, MapCanvas *canvas,
+                                               QVector<QPointF> polygon, IMapSurface *canvas,
                                                QUndoCommand *parent)
     : MapCommand(QObject::tr("Add Subcatchment"), canvas, parent), m_layer(layer),
       m_name(std::move(name)), m_polygon(std::move(polygon))
@@ -814,9 +816,10 @@ void AddSubcatchmentCommand::redo()
     // creation default applies only when the polygon has no area or there is
     // no canvas (headless use).
     if (m_present && m_subcatchIdx >= 0) {
-        const double sqUnits = m_canvas && m_canvas->property("autoLength").toBool()
-                                   ? EditGeometry::polygonArea(m_polygon)
-                                   : 0.0;
+        const double sqUnits =
+            m_canvas && m_canvas->surfaceWidget()->property("autoLength").toBool()
+                ? EditGeometry::polygonArea(m_polygon)
+                : 0.0;
         ObjectDefaultsApplier::applySubcatchDefaults(m_layer->engine(), m_subcatchIdx,
                                                      /*skipArea*/ sqUnits > 0.0);
         if (sqUnits > 0.0) {
@@ -843,7 +846,7 @@ void AddSubcatchmentCommand::undo()
 AssignSubcatchGagesCommand::AssignSubcatchGagesCommand(SWMMModelLayer *layer,
                                                        QStringList subcatchNames,
                                                        QStringList newGages, QStringList oldGages,
-                                                       const QString &text, MapCanvas *canvas,
+                                                       const QString &text, IMapSurface *canvas,
                                                        QUndoCommand *parent)
     : MapCommand(text, canvas, parent), m_layer(layer), m_subcatchNames(std::move(subcatchNames)),
       m_newGages(std::move(newGages)), m_oldGages(std::move(oldGages))
@@ -916,7 +919,7 @@ ConfigureGageCommand::Config ConfigureGageCommand::capture(SWMMModelLayer *layer
 }
 
 ConfigureGageCommand::ConfigureGageCommand(SWMMModelLayer *layer, QString gageName,
-                                           Config newConfig, Config oldConfig, MapCanvas *canvas,
+                                           Config newConfig, Config oldConfig, IMapSurface *canvas,
                                            QUndoCommand *parent)
     : MapCommand(QObject::tr("Configure Rain Gage"), canvas, parent), m_layer(layer),
       m_gageName(std::move(gageName)), m_new(std::move(newConfig)), m_old(std::move(oldConfig))
@@ -964,7 +967,7 @@ void ConfigureGageCommand::undo()
 // ===========================================================================
 
 DeleteObjectCommand::DeleteObjectCommand(SWMMModelLayer *layer, const QString &name,
-                                         TargetKind kind, MapCanvas *canvas, QUndoCommand *parent)
+                                         TargetKind kind, IMapSurface *canvas, QUndoCommand *parent)
     : MapCommand(QObject::tr("Delete Object"), canvas, parent), m_layer(layer), m_kind(kind)
 {
     // Nothing to snapshot: redo() takes the engine's record of the delete.
@@ -1020,7 +1023,7 @@ void DeleteObjectCommand::restoreFromRecord()
 // ===========================================================================
 
 AddAnnotationCommand::AddAnnotationCommand(OpenSWMMVisAnnotationLayer *layer,
-                                           AnnotationTextItem *item, MapCanvas *canvas,
+                                           AnnotationTextItem *item, IMapSurface *canvas,
                                            QUndoCommand *parent)
     : MapCommand(QObject::tr("Add Text Annotation"), canvas, parent), m_layer(layer), m_item(item),
       m_itemId(item ? item->id() : QString())
@@ -1067,7 +1070,7 @@ void AddAnnotationCommand::undo()
 // ===========================================================================
 
 BatchDeleteCommand::BatchDeleteCommand(SWMMModelLayer *layer, const QList<Target> &targets,
-                                       MapCanvas *canvas, const QString &text)
+                                       IMapSurface *canvas, const QString &text)
     : BulkEditCommand(layer, text), m_layer(layer)
 {
     Q_UNUSED(canvas);
@@ -1198,7 +1201,7 @@ bool DeleteDataObjectCommand::supports(SWMMObjectRef::ObjectType t)
 }
 
 DeleteDataObjectCommand::DeleteDataObjectCommand(SWMMModelLayer *layer, const SWMMObjectRef &ref,
-                                                 MapCanvas *canvas, QUndoCommand *parent)
+                                                 IMapSurface *canvas, QUndoCommand *parent)
     : MapCommand(QObject::tr("Delete \"%1\"").arg(ref.name), canvas, parent), m_layer(layer),
       m_ref(ref)
 {
@@ -1408,7 +1411,7 @@ void DeleteDataObjectCommand::restoreTransect()
 
 InsertVirtualJunctionCommand::InsertVirtualJunctionCommand(SWMMModelLayer *layer, QString linkName,
                                                            double t, QString nodeName,
-                                                           QString newLinkName, MapCanvas *canvas,
+                                                           QString newLinkName, IMapSurface *canvas,
                                                            QUndoCommand *parent)
     : MapCommand(QObject::tr("Insert Virtual Junction \"%1\"").arg(nodeName), canvas, parent),
       m_layer(layer), m_linkName(std::move(linkName)), m_t(t), m_nodeName(std::move(nodeName)),
@@ -1440,7 +1443,7 @@ void InsertVirtualJunctionCommand::undo()
 
 InsertJunctionSplitCommand::InsertJunctionSplitCommand(SWMMModelLayer *layer, QString linkName,
                                                        double t, QString nodeName,
-                                                       QString newLinkName, MapCanvas *canvas,
+                                                       QString newLinkName, IMapSurface *canvas,
                                                        QUndoCommand *parent)
     : MapCommand(QObject::tr("Insert Junction \"%1\"").arg(nodeName), canvas, parent),
       m_layer(layer), m_linkName(std::move(linkName)), m_t(t), m_nodeName(std::move(nodeName)),
@@ -1479,7 +1482,7 @@ constexpr int kNodeTypeJunction = 0; // SWMM_NODE_JUNCTION
 
 InsertNodeSplitCommand::InsertNodeSplitCommand(SWMMModelLayer *layer, QString linkName, double t,
                                                QString nodeName, QString newLinkName, int nodeType,
-                                               MapCanvas *canvas, QUndoCommand *parent)
+                                               IMapSurface *canvas, QUndoCommand *parent)
     : MapCommand(QObject::tr("Insert Node \"%1\" on \"%2\"").arg(nodeName, linkName), canvas,
                  parent),
       m_layer(layer), m_linkName(std::move(linkName)), m_t(t), m_nodeName(std::move(nodeName)),
@@ -1543,7 +1546,7 @@ void InsertNodeSplitCommand::undo()
 
 ConvertNodeTypeCommand::ConvertNodeTypeCommand(SWMMModelLayer *layer, QString nodeName,
                                                int newNodeType, GeneratedOutfallSpec spec,
-                                               MapCanvas *canvas, QUndoCommand *parent)
+                                               IMapSurface *canvas, QUndoCommand *parent)
     : MapCommand(QObject::tr("Convert Node \"%1\"").arg(nodeName), canvas, parent), m_layer(layer),
       m_nodeName(std::move(nodeName)), m_newType(newNodeType), m_spec(std::move(spec))
 {
@@ -1645,7 +1648,7 @@ void ConvertNodeTypeCommand::undo()
 // ===========================================================================
 
 FuseVirtualJunctionCommand::FuseVirtualJunctionCommand(SWMMModelLayer *layer, QString nodeName,
-                                                       MapCanvas *canvas, QUndoCommand *parent)
+                                                       IMapSurface *canvas, QUndoCommand *parent)
     : MapCommand(QObject::tr("Fuse Virtual Junction \"%1\"").arg(nodeName), canvas, parent),
       m_layer(layer), m_nodeName(std::move(nodeName))
 {
@@ -1725,7 +1728,7 @@ void FuseVirtualJunctionCommand::undo()
 InsertInletJunctionCommand::InsertInletJunctionCommand(SWMMModelLayer *layer, QString linkName,
                                                        double t, QString nodeName,
                                                        QString newLinkName, QString inletId,
-                                                       QString captureNode, MapCanvas *canvas,
+                                                       QString captureNode, IMapSurface *canvas,
                                                        QUndoCommand *parent)
     : MapCommand(QObject::tr("Insert Inlet Junction \"%1\"").arg(nodeName), canvas, parent),
       m_layer(layer), m_linkName(std::move(linkName)), m_t(t), m_nodeName(std::move(nodeName)),
@@ -1758,7 +1761,7 @@ void InsertInletJunctionCommand::undo()
 // ===========================================================================
 
 FuseInletJunctionCommand::FuseInletJunctionCommand(SWMMModelLayer *layer, QString nodeName,
-                                                   MapCanvas *canvas, QUndoCommand *parent)
+                                                   IMapSurface *canvas, QUndoCommand *parent)
     : MapCommand(QObject::tr("Fuse Inlet Junction \"%1\"").arg(nodeName), canvas, parent),
       m_layer(layer), m_nodeName(std::move(nodeName))
 {

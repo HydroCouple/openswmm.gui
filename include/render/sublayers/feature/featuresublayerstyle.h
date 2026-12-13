@@ -21,10 +21,13 @@
 
 #include "render/sublayerstyle.h"
 #include "render/labelconfig.h" // L-1 — per-sublayer labels
+#include "render/linkstroke.h"
 #include "render/sizechannel.h"
 
 #include <QColor>
+#include <QJsonArray>
 #include <QJsonObject>
+#include <QList>
 #include <QString>
 #include <Qt>
 
@@ -287,6 +290,8 @@ class LineFeatureSublayerStyle : public FeatureSublayerStyle
     Q_OBJECT
     Q_PROPERTY(double lineWidthPx READ lineWidthPx WRITE setLineWidthPx NOTIFY styleChanged)
     Q_PROPERTY(Qt::PenStyle dashPattern READ dashPattern WRITE setDashPattern NOTIFY styleChanged)
+    Q_PROPERTY(Qt::PenCapStyle capStyle READ capStyle WRITE setCapStyle NOTIFY styleChanged)
+    Q_PROPERTY(QList<qreal> customDash READ customDash WRITE setCustomDash NOTIFY styleChanged)
     Q_PROPERTY(bool showFlowArrows READ showFlowArrows WRITE setShowFlowArrows NOTIFY styleChanged)
     Q_PROPERTY(double arrowLengthPx READ arrowLengthPx WRITE setArrowLengthPx NOTIFY styleChanged)
     Q_PROPERTY(double arrowWidthPx READ arrowWidthPx WRITE setArrowWidthPx NOTIFY styleChanged)
@@ -295,6 +300,8 @@ class LineFeatureSublayerStyle : public FeatureSublayerStyle
 
     Q_CLASSINFO("group:lineWidthPx", "Line")
     Q_CLASSINFO("group:dashPattern", "Line")
+    Q_CLASSINFO("group:capStyle", "Line")
+    Q_CLASSINFO("group:customDash", "Line")
     Q_CLASSINFO("group:renderAsLine", "Line")
     Q_CLASSINFO("group:showFlowArrows", "Flow arrows")
     Q_CLASSINFO("group:arrowLengthPx", "Flow arrows")
@@ -313,6 +320,13 @@ public:
     /** @brief Read the line pen-style enum.
      * @return Stored value. Initially Qt::SolidLine; unchecked enum integers can be retained. */
     [[nodiscard]] Qt::PenStyle dashPattern() const { return m_dashPattern; }
+    /** @brief Read the caps at the line's ends and each dash's (PF9).
+     * @return Stored value. Initially Qt::RoundCap, the 2D results line's look. */
+    [[nodiscard]] Qt::PenCapStyle capStyle() const { return m_capStyle; }
+    /** @brief Read the pattern a Qt::CustomDashLine stroke draws (PF9).
+     * @return Dash and gap lengths in line widths, alternating, 1 to kMaxDashPairs pairs; empty:
+     * none, and a custom stroke draws solid. */
+    [[nodiscard]] QList<qreal> customDash() const { return m_customDash; }
     /** @brief Read the flow-arrow visibility switch.
      * @return Stored value. Initially true, independent of renderAsLine. */
     [[nodiscard]] bool showFlowArrows() const { return m_showFlowArrows; }
@@ -352,6 +366,27 @@ public:
         if (m_dashPattern == v)
             return;
         m_dashPattern = v;
+        setDirty();
+    }
+    /** @brief Replace the caps and notify when they change (PF9).
+     * @param v Flat, square or round; another value gives round, the default. */
+    void setCapStyle(Qt::PenCapStyle v)
+    {
+        if (v != Qt::FlatCap && v != Qt::SquareCap)
+            v = Qt::RoundCap;
+        if (m_capStyle == v)
+            return;
+        m_capStyle = v;
+        setDirty();
+    }
+    /** @brief Replace the custom pattern and notify when it changes (PF9).
+     * @param v A pattern isDrawableDashPattern() accepts, or empty to clear it; another list is
+     * refused, without a change or a notification. */
+    void setCustomDash(const QList<qreal> &v)
+    {
+        if ((!v.isEmpty() && !isDrawableDashPattern(v)) || m_customDash == v)
+            return;
+        m_customDash = v;
         setDirty();
     }
     /** @brief Replace the flow-arrow visibility switch and notify when it changes.
@@ -435,6 +470,11 @@ public:
         QJsonObject j = FeatureSublayerStyle::toJson();
         j[QStringLiteral("lineWidthPx")] = m_lineWidthPx;
         j[QStringLiteral("dashPattern")] = int(m_dashPattern);
+        j[QStringLiteral("capStyle")] = int(m_capStyle);
+        QJsonArray customDash;
+        for (const qreal length : m_customDash)
+            customDash.append(length);
+        j[QStringLiteral("customDash")] = customDash;
         j[QStringLiteral("showFlowArrows")] = m_showFlowArrows;
         j[QStringLiteral("arrowLengthPx")] = m_arrowLengthPx;
         j[QStringLiteral("arrowWidthPx")] = m_arrowWidthPx;
@@ -458,6 +498,19 @@ public:
         if (j.contains(QStringLiteral("dashPattern")))
             m_dashPattern = static_cast<Qt::PenStyle>(
                 j.value(QStringLiteral("dashPattern")).toInt(int(Qt::SolidLine)));
+        // PF9: an unknown cap gives round; a saved list the row cannot draw is ignored.
+        if (j.contains(QStringLiteral("capStyle"))) {
+            const int cap = j.value(QStringLiteral("capStyle")).toInt(int(Qt::RoundCap));
+            m_capStyle =
+                cap == Qt::FlatCap || cap == Qt::SquareCap ? Qt::PenCapStyle(cap) : Qt::RoundCap;
+        }
+        if (j.contains(QStringLiteral("customDash"))) {
+            QList<qreal> list;
+            for (const QJsonValue &length : j.value(QStringLiteral("customDash")).toArray())
+                list.append(length.toDouble(qQNaN()));
+            if (list.isEmpty() || isDrawableDashPattern(list))
+                m_customDash = list;
+        }
         if (j.contains(QStringLiteral("showFlowArrows")))
             m_showFlowArrows = j.value(QStringLiteral("showFlowArrows")).toBool(true);
         if (j.contains(QStringLiteral("arrowLengthPx")))
@@ -480,6 +533,8 @@ public:
 private:
     double m_lineWidthPx = 1.5;
     Qt::PenStyle m_dashPattern = Qt::SolidLine;
+    Qt::PenCapStyle m_capStyle = Qt::RoundCap; // PF9: 2D's link ends, as before the choice
+    QList<qreal> m_customDash;                 // PF9
     // Line sublayers are the link kinds on a results layer, so arrows are
     // on out of the box here too (matches the model layer's per-kind seed).
     bool m_showFlowArrows = true;

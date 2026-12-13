@@ -27,7 +27,7 @@
 #include <QList>
 #include <QPointer>
 
-class MapCanvas;
+class IMapSurface;
 class OpenSWMMVisLayer;
 
 namespace OpenSWMM::Render
@@ -98,7 +98,7 @@ struct LegendTreeItem {
  * @param[in] canvas Map; null gives nothing.
  * @param[in] style Legend settings; null applies none and follows the map.
  * @return Value tree for the legend dialog, the Legend dock and buildEntries(). */
-[[nodiscard]] QList<LegendTreeItem> resolveTree(const MapCanvas *canvas,
+[[nodiscard]] QList<LegendTreeItem> resolveTree(const IMapSurface *canvas,
                                                 const OpenSWMM::Render::LegendOverlayStyle *style);
 
 /*! The legend tree for the current map with every layer and row, in the order the legend shows
@@ -107,7 +107,7 @@ struct LegendTreeItem {
  * @param[in] style Legend settings.
  * @return Full tree. */
 [[nodiscard]] OpenSWMM::Render::LegendItemTree
-currentTree(const MapCanvas *canvas, const OpenSWMM::Render::LegendOverlayStyle *style);
+currentTree(const IMapSurface *canvas, const OpenSWMM::Render::LegendOverlayStyle *style);
 
 /*!
  * \struct LegendRowGroup
@@ -166,7 +166,7 @@ struct LegendCounts {
  *   the copied image) uses this one list.
  */
 [[nodiscard]] QList<OpenSWMM::Render::LegendEntry>
-buildEntries(const MapCanvas *canvas, const OpenSWMM::Render::LegendOverlayStyle *style,
+buildEntries(const IMapSurface *canvas, const OpenSWMM::Render::LegendOverlayStyle *style,
              const LegendCounts *counts = nullptr);
 
 /*! First resolvable swatch color of a symbol (tolerant of both color

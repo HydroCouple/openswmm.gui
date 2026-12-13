@@ -21,6 +21,7 @@
 #include <QNetworkReply>
 #include <QString>
 #include <QUrl>
+#include <QUrlQuery>
 
 class SpatialReferenceSystem;
 class OpenSWMMVisWorkspace;
@@ -211,6 +212,12 @@ public:
      * @return Owned copy of extra query pairs appended after standard GetMap keys; conflicts can create duplicate keys.
      */
     [[nodiscard]] QMap<QString, QString> extraParams() const;
+    /*!
+     * \brief I1 (3D): a GetMap URL in \p crs with {bbox}, {width} and {height} left as
+     *        placeholders for the globe's imagery; the BBOX's axis order is the caller's (WMS
+     *        1.3.0: latitude first for a geographic EPSG CRS). The query is fully encoded.
+     */
+    [[nodiscard]] QString getMapUrlTemplate(const QString &crs) const;
     /**
      * @param[in] params Query pairs appended verbatim after generated parameters; matching standard names can therefore duplicate them.
      * @note Always copies and invalidates cache, including equal maps; no signal/repaint/request cancellation occurs.
@@ -223,6 +230,8 @@ public:
      * @return True, selecting the raster buffer path; no tile fetch is performed.
      */
     [[nodiscard]] bool isRasterLayer() const override { return true; }
+    /*! \brief A basemap, as WMTSLayer: saved with the project's basemaps (I2 found it missing). */
+    [[nodiscard]] bool isBasemapLayer() const override { return true; }
 
     /**
      * @brief Schedule a single viewport GetMap image on the owning network thread.
@@ -356,6 +365,9 @@ private:
      */
     [[nodiscard]] QUrl buildGetMapUrl(const MapExtent &ext, const SpatialReferenceSystem *srs,
                                       int w, int h) const;
+    /*! \brief The service URL's query without the OGC keys, plus the GetMap keys through
+     *  TRANSPARENT (the size, CRS, BBOX and extra parameters are the caller's). */
+    [[nodiscard]] QUrlQuery getMapQuery() const;
 
     /**
      * @param[in] xml Response bytes parsed with a permissive streaming WMS metadata extractor.

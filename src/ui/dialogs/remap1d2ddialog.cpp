@@ -14,7 +14,7 @@
 
 #include "layers/swmm2dmeshlayer.h"
 #include "layers/swmmmodellayer.h"
-#include "map/mapcanvas.h"
+#include "map/imapsurface.h"
 #include "map/meshcommands.h"
 #include "mesh/meshcellgeom.h"
 #include "mesh/meshenginesync.h"
@@ -34,7 +34,7 @@
 
 #include <cmath>
 
-Remap1D2DDialog::Remap1D2DDialog(SWMMModelLayer *model, SWMM2DMeshLayer *mesh, MapCanvas *canvas,
+Remap1D2DDialog::Remap1D2DDialog(SWMMModelLayer *model, SWMM2DMeshLayer *mesh, IMapSurface *canvas,
                                  QVector<QPair<QString, QPointF>> nodes,
                                  const QStringList &mapSelection, const QString &extraInfo,
                                  std::function<void()> ownershipReview, QWidget *parent)

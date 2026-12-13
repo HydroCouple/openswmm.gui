@@ -45,12 +45,14 @@ public:
      *   model/terrain/hover lifetimes and topology coherence remain caller responsibility. Undo
      *   stack required for actual creation; absent stack deletes commands without executing.
      */
-    explicit OpenSWMMVisMapToolAddSubcatchment(MapCanvas *canvas, QObject *parent = nullptr);
+    explicit OpenSWMMVisMapToolAddSubcatchment(IMapSurface *canvas, QObject *parent = nullptr);
 
     /**
      * @return Crosshair independent of current snap or drawing phase; no widget cursor change.
      */
     [[nodiscard]] QCursor cursor() const override;
+    /*! \brief Places or moves geometry: the 3D view offers the plan lock (P4 sub-plan R8). */
+    [[nodiscard]] bool editsGeometry() const override { return true; }
 
     /**
      * @brief Cancel polygon/snap state and invalidate Overlay before base activate; committed

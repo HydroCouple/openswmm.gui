@@ -28,7 +28,7 @@
 #include "layers/annotationlayer.h"
 #include "layers/gisvectorlayer.h"
 #include "layers/swmmmodellayer.h"
-#include "map/mapcanvas.h"
+#include "map/imapsurface.h"
 #include <QPushButton>
 #include <QSpinBox>
 #include <QTreeView>
@@ -75,7 +75,7 @@ public:
 }
 
 AnnotationStyleDialog::AnnotationStyleDialog(AnnotationTextItem *item, QWidget *parent,
-                                             MapCanvas *canvas)
+                                             IMapSurface *canvas)
     : QDialog(parent), m_target(item), m_canvas(canvas)
 {
     m_item = new AnnotationTextItem(this);

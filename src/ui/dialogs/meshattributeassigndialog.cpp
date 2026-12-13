@@ -13,7 +13,7 @@
 #include "layers/gisrasterlayer.h"
 #include "layers/gisvectorlayer.h"
 #include "layers/swmm2dmeshlayer.h"
-#include "map/mapcanvas.h"
+#include "map/imapsurface.h"
 #include "map/mapundostack.h"
 #include "map/meshcommands.h"
 #include "map/spatialreferencesystem.h"
@@ -287,7 +287,8 @@ QString methodChoiceLabel(mesh::InfilMethod m)
 // Construction / UI
 // ===========================================================================
 
-MeshAttributeAssignDialog::MeshAttributeAssignDialog(SWMM2DMeshLayer *meshLayer, MapCanvas *canvas,
+MeshAttributeAssignDialog::MeshAttributeAssignDialog(SWMM2DMeshLayer *meshLayer,
+                                                     IMapSurface *canvas,
                                                      SelectionManager *selection,
                                                      Source initialSource,
                                                      const QString &depthUnitLabel, QWidget *parent)

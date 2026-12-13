@@ -25,10 +25,12 @@
 #include <QDialogButtonBox>
 #include <QDir>
 #include <QDockWidget>
+#include <QFormLayout>
 #include <QFile>
 #include <QGroupBox>
 #include <QHBoxLayout>
 #include <QHeaderView>
+#include <QImage>
 #include <QLabel>
 #include <QLineEdit>
 #include <QListView>
@@ -202,6 +204,7 @@ private slots:
     void ribbonMenuFacesShowTheChevronUnderTheLabel();
     void autoSizedColumnsFitTheirSemiboldHeaders();
     void dockTitleButtonsAndTabsAreVisible();
+    void checkAndRadioIndicatorsAreWhole();
     void writeGallery();
 };
 
@@ -1100,6 +1103,160 @@ void TestChromeStyle::dockTitleButtonsAndTabsAreVisible()
     QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Text));
     file.write(record.join(QLatin1Char('\n')).toUtf8() + '\n');
     QVERIFY2(ok, qPrintable(record.join(QLatin1Char('\n'))));
+}
+
+/** @brief Owner 2026-12-08 ("checkboxes in the properties dialog appear truncated"): a check box
+ *  or radio button in a form's field column, as the style dialogs lay them out, draws its
+ *  indicator whole, focused or not: rendered at 2x, the indicator's left edge is as strong as its
+ *  right edge and its top edge as its bottom edge, all inside the button (the owner's screenshot
+ *  had the right border and no left one; the keyboard focus ring, drawn outside the 14 px box,
+ *  lost its left and top sides the same way). Light and dark, normal and high contrast,
+ *  unchecked and checked. */
+void TestChromeStyle::checkAndRadioIndicatorsAreWhole()
+{
+    using namespace openswmmvis::ui;
+    qApp->setStyle(new ChromeStyle(QStyleFactory::create(QStringLiteral("Fusion"))));
+    auto *theme = ThemeManager::instance();
+    const QString out = QStringLiteral(INDICATOR_TEST_OUTPUT);
+    QVERIFY(QDir().mkpath(out));
+    for (const auto mode : {ThemeManager::Mode::Light, ThemeManager::Mode::Dark}) {
+        for (const bool highContrast : {false, true}) {
+            theme->setMode(mode);
+            theme->setContrastPreference(highContrast ? ThemeManager::Preference::On
+                                                      : ThemeManager::Preference::Off);
+            theme->apply();
+            QWidget host;
+            auto *root = new QVBoxLayout(&host);
+            auto *box = new QGroupBox(QStringLiteral("Classification"), &host);
+            auto *form = new QFormLayout(box);
+            auto *field = new QLineEdit(box);
+            form->addRow(QStringLiteral("Attribute:"), field);
+            auto *check = new QCheckBox(QStringLiteral("Logarithmic scale"), box);
+            form->addRow(QString(), check);
+            auto *radio = new QRadioButton(QStringLiteral("Invert"), box);
+            form->addRow(QStringLiteral("Order:"), radio);
+            root->addWidget(box);
+            host.resize(360, 200);
+            host.show();
+            QVERIFY(QTest::qWaitForWindowExposed(&host));
+            host.activateWindow();
+            QApplication::setActiveWindow(&host);
+            for (const bool on : {false, true}) {
+                check->setChecked(on);
+                radio->setChecked(on);
+                for (QAbstractButton *focused : {static_cast<QAbstractButton *>(nullptr),
+                                                 static_cast<QAbstractButton *>(check),
+                                                 static_cast<QAbstractButton *>(radio)}) {
+                    if (focused)
+                        focused->setFocus(Qt::TabFocusReason);
+                    else
+                        field->setFocus(Qt::TabFocusReason);
+                    QCoreApplication::processEvents();
+                    QVERIFY(!focused || focused->hasFocus());
+                    QImage image(host.size() * 2, QImage::Format_ARGB32_Premultiplied);
+                    image.setDevicePixelRatio(2.0);
+                    image.fill(Qt::transparent);
+                    host.render(&image);
+                    const QString where =
+                        QStringLiteral("%1%2 %3%4")
+                            .arg(mode == ThemeManager::Mode::Light ? QStringLiteral("light")
+                                                                   : QStringLiteral("dark"))
+                            .arg(highContrast ? QStringLiteral(" high-contrast") : QString())
+                            .arg(on ? QStringLiteral("checked") : QStringLiteral("unchecked"))
+                            .arg(focused ? QStringLiteral(" focus-") +
+                                               focused->text().section(QLatin1Char(' '), 0, 0)
+                                         : QString());
+                    image.save(out + QStringLiteral("/%1.png").arg(QString(where).replace(
+                                         QLatin1Char(' '), QLatin1Char('-'))));
+                    for (QAbstractButton *button : {static_cast<QAbstractButton *>(check),
+                                                    static_cast<QAbstractButton *>(radio)}) {
+                        QStyleOptionButton option;
+                        option.initFrom(button);
+                        const QStyle::SubElement element = qobject_cast<QCheckBox *>(button)
+                                                               ? QStyle::SE_CheckBoxIndicator
+                                                               : QStyle::SE_RadioButtonIndicator;
+                        const QRect indicator =
+                            button->style()->subElementRect(element, &option, button);
+                        // In device pixels: the indicator, and the button that clips it.
+                        const QRect drawn(2 * button->mapTo(&host, indicator.topLeft()),
+                                          2 * indicator.size());
+                        const QRect clip(2 * button->mapTo(&host, QPoint(0, 0)),
+                                         2 * button->size());
+                        const QString what =
+                            QStringLiteral("%1, %2 (indicator %3,%4 %5x%6, button %7x%8)")
+                                .arg(where, button->text())
+                                .arg(indicator.x())
+                                .arg(indicator.y())
+                                .arg(indicator.width())
+                                .arg(indicator.height())
+                                .arg(button->width())
+                                .arg(button->height());
+                        // Along a line through the indicator's center, 3 px either side of it:
+                        // the first and last device pixels that differ from the background (the
+                        // first sample), and how far the two outermost pixels at one end are from
+                        // their mirror images at the other (a clipped ring leaves the border on
+                        // one side and the ring on the other).
+                        const auto edges = [&](bool horizontal) -> std::tuple<int, int, int, int> {
+                            const QPoint c = drawn.center() + QPoint(1, 1);
+                            const int from = horizontal ? drawn.left() - 6 : drawn.top() - 6;
+                            const int to = horizontal ? drawn.right() + 6 : drawn.bottom() + 6;
+                            const auto at = [&](int t) {
+                                return horizontal ? QPoint(t, c.y()) : QPoint(c.x(), t);
+                            };
+                            const QColor background = image.pixelColor(at(from));
+                            const auto difference = [&](int t) {
+                                const QColor p = image.pixelColor(at(t));
+                                return std::abs(p.red() - background.red()) +
+                                       std::abs(p.green() - background.green()) +
+                                       std::abs(p.blue() - background.blue());
+                            };
+                            int first = -1;
+                            int last = -1;
+                            for (int t = from; t <= to; ++t)
+                                if (difference(t) > 24) {
+                                    if (first < 0)
+                                        first = t;
+                                    last = t;
+                                }
+                            if (first < 0)
+                                return {-1, -1, 0, 0};
+                            const auto distance = [&](int a, int b) {
+                                const QColor p = image.pixelColor(at(a));
+                                const QColor q = image.pixelColor(at(b));
+                                return std::abs(p.red() - q.red()) +
+                                       std::abs(p.green() - q.green()) +
+                                       std::abs(p.blue() - q.blue());
+                            };
+                            return {first, last, distance(first, last),
+                                    distance(first + 1, last - 1)};
+                        };
+                        for (const bool horizontal : {true, false}) {
+                            const auto [first, last, outer, inner] = edges(horizontal);
+                            const QString side = horizontal ? QStringLiteral("left/right")
+                                                            : QStringLiteral("top/bottom");
+                            QVERIFY2(first >= 0,
+                                     qPrintable(what + QStringLiteral(": no indicator")));
+                            QVERIFY2(first >= (horizontal ? clip.left() : clip.top()) &&
+                                         last <= (horizontal ? clip.right() : clip.bottom()),
+                                     qPrintable(what + QStringLiteral(": %1 edges %2..%3 outside "
+                                                                      "the button")
+                                                           .arg(side)
+                                                           .arg(first)
+                                                           .arg(last)));
+                            QVERIFY2(outer <= 48 && inner <= 48,
+                                     qPrintable(what + QStringLiteral(": the %1 edges differ by %2 "
+                                                                      "and %3 (pixels %4..%5)")
+                                                           .arg(side)
+                                                           .arg(outer)
+                                                           .arg(inner)
+                                                           .arg(first)
+                                                           .arg(last)));
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
 
 /** @brief Writes gallery_<scheme>.png of the shared controls when SWMMVIS_CHROME_GALLERY_OUTPUT

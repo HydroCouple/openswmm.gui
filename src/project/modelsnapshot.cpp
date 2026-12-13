@@ -59,6 +59,10 @@ QString writeModelSnapshot(SWMMVisProjectWindow *window, const QString &purpose,
     } mapper{&outputs, QFileInfo(path).absolutePath() + '/', {}, {}};
     const auto mapOutput = [](void *context, const char *finalPath, int kind) -> const char * {
         auto &mapped = *static_cast<SnapshotMapper *>(context);
+        // A copy of an input file a container restored (kind 3) is refused without an error:
+        // the snapshot keeps naming the container's copy.
+        if (kind == 3)
+            return nullptr;
         const auto destination = QFileInfo(QString::fromUtf8(finalPath)).absoluteFilePath();
         if (kind < ProjectSaveOutputs::Model || kind > ProjectSaveOutputs::Component ||
             !destination.startsWith(mapped.root)) {

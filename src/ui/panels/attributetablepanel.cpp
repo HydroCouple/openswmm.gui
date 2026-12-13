@@ -46,10 +46,12 @@
 #include "layers/tabulardatalayer.h"
 #include "layers/gisobjectref.h"
 #include "layers/gisvectorlayer.h"
+#include "layers/swmmresultslayer.h" // R5: a results layer's table binds its run
 #include "layers/timeserieslayer.h"
 #include "layers/featurelayer.h"
 #include "mesh/meshobjectref.h"
-#include "map/mapcanvas.h"
+#include "map/imapsurface.h"
+#include "map/mapsurfacenotifier.h"
 #include "map/mapextent.h"
 #include "map/mapundostack.h"
 #include "map/featurecommands.h"
@@ -461,7 +463,7 @@ public:
      * @param canvas Optional canvas, not owned; destruction clears the guard. Assignment
      * alone does not reload, emit flagsChanged or change the source edit session.
      */
-    void setCanvas(MapCanvas *canvas) { m_canvas = canvas; }
+    void setCanvas(IMapSurface *canvas) { m_canvas = canvas; }
 
     /**
      * @brief Augment base item flags for non-FID fields in an editable feature session.
@@ -512,7 +514,7 @@ public:
 
 private:
     QPointer<GISVectorLayer> m_layer;
-    QPointer<MapCanvas> m_canvas;
+    MapSurfacePointer m_canvas;
     QStringList m_headers;
     QVector<QVector<QVariant>> m_rows;
     QVector<long long> m_fids;        //!< row → OGR FID
@@ -1427,7 +1429,7 @@ void AttributeTablePanel::buildUi()
 }
 
 void AttributeTablePanel::setProject(SWMMModelLayer *layer, SelectionManager *selMgr,
-                                     MapCanvas *canvas)
+                                     IMapSurface *canvas)
 {
     qCDebug(lcAttrTbl) << "setProject layer=" << layer << "selMgr=" << selMgr
                        << "canvas=" << canvas;
@@ -1453,8 +1455,9 @@ void AttributeTablePanel::setProject(SWMMModelLayer *layer, SelectionManager *se
     // Z.4.3 — also detach canvas layer-add/remove so we don't get
     // stale tabular-layer entries from a closed project.
     if (m_canvas) {
-        QObject::disconnect(m_canvas, &MapCanvas::layerAdded, this, &AttributeTablePanel::refresh);
-        QObject::disconnect(m_canvas, &MapCanvas::layerRemoved, this,
+        QObject::disconnect(m_canvas->notifier(), &MapSurfaceNotifier::layerAdded, this,
+                            &AttributeTablePanel::refresh);
+        QObject::disconnect(m_canvas->notifier(), &MapSurfaceNotifier::layerRemoved, this,
                             &AttributeTablePanel::refresh);
     }
 
@@ -1471,10 +1474,10 @@ void AttributeTablePanel::setProject(SWMMModelLayer *layer, SelectionManager *se
     // immediately surface in the category combo without a tab
     // switch.  refresh() rebuilds the combo entries.
     if (m_canvas) {
-        connect(m_canvas, &MapCanvas::layerAdded, this, &AttributeTablePanel::refresh,
-                Qt::UniqueConnection);
-        connect(m_canvas, &MapCanvas::layerRemoved, this, &AttributeTablePanel::refresh,
-                Qt::UniqueConnection);
+        connect(m_canvas->notifier(), &MapSurfaceNotifier::layerAdded, this,
+                &AttributeTablePanel::refresh, Qt::UniqueConnection);
+        connect(m_canvas->notifier(), &MapSurfaceNotifier::layerRemoved, this,
+                &AttributeTablePanel::refresh, Qt::UniqueConnection);
     }
 
     if (m_layer) {
@@ -1760,6 +1763,13 @@ void AttributeTablePanel::showLayerSource(OpenSWMMVisLayer *layer)
 
     if (auto *series = qobject_cast<TimeSeriesLayer *>(layer)) {
         series->showData(this);
+        return;
+    }
+
+    // Owner 2026-12-10 (R5): a results layer's table is its model's current category with that
+    // run bound (its statistics and step values).
+    if (auto *results = qobject_cast<SWMMResultsLayer *>(layer)) {
+        setResultsSource(results);
         return;
     }
 

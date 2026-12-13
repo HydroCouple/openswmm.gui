@@ -13,7 +13,7 @@
 #include "ui/dialogs/surfaceownershipdialog.h"
 #include "layers/swmmmodellayer.h"
 #include "layers/swmm2dmeshlayer.h"
-#include "map/mapcanvas.h"
+#include "map/imapsurface.h"
 #include "map/mapundostack.h"
 #include "map/spatialreferencesystem.h"
 #include "selection/selectionmanager.h"
@@ -180,7 +180,7 @@ QString number(double value)
 }
 }
 SurfaceOwnershipDialog::SurfaceOwnershipDialog(SWMMModelLayer *model, SWMM2DMeshLayer *mesh,
-                                               MapCanvas *canvas, SelectionManager *selection,
+                                               IMapSurface *canvas, SelectionManager *selection,
                                                QWidget *parent)
     : QDialog(parent), m_model(model), m_mesh(mesh), m_canvas(canvas), m_selection(selection),
       m_engine(model ? model->engine() : nullptr)

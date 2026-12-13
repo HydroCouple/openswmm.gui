@@ -11,10 +11,11 @@
 
 #include "map/nodepicksession.h"
 
-#include "map/mapcanvas.h"
+#include "map/imapsurface.h"
+#include "map/mapsurfacenotifier.h"
 #include "map/tools/maptoolpicknode.h"
 
-NodePickSession::NodePickSession(MapCanvas *canvas, QObject *parent)
+NodePickSession::NodePickSession(IMapSurface *canvas, QObject *parent)
     : QObject(parent), m_canvas(canvas)
 {
     if (!canvas) {
@@ -30,14 +31,15 @@ NodePickSession::NodePickSession(MapCanvas *canvas, QObject *parent)
     });
     // The user reached for another tool mid-pick: nothing to restore, the
     // wait is over.
-    connect(canvas, &MapCanvas::activeToolChanged, this, [this](OpenSWMMVisMapTool *tool) {
-        if (m_finished || tool == m_tool)
-            return;
-        m_finished = true;
-        if (m_tool)
-            m_tool->deleteLater();
-        emit cancelled();
-    });
+    connect(canvas->notifier(), &MapSurfaceNotifier::activeToolChanged, this,
+            [this](OpenSWMMVisMapTool *tool) {
+                if (m_finished || tool == m_tool)
+                    return;
+                m_finished = true;
+                if (m_tool)
+                    m_tool->deleteLater();
+                emit cancelled();
+            });
     canvas->setActiveTool(m_tool);
 }
 

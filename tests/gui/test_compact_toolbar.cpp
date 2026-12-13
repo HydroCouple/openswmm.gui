@@ -301,7 +301,7 @@ void TestCompactToolbar::catalogTabIdsAreMounted()
     QSet<QString> known;
     for (const char *tab : kActionCatalogTabs)
         known.insert(QString::fromLatin1(tab));
-    // The app mounts exactly the catalog's tab vocabulary (home, model, data,
+    // The app mounts exactly the catalog's tab vocabulary (home, view, model, data,
     // terrain, mesh2d, features, analysis) plus the tab strip's right end, the
     // Map tools core and the playback strip — every catalog tab id must be in
     // that set, so no action can be assigned to an unmounted tab.

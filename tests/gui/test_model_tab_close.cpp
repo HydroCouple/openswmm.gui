@@ -1,9 +1,11 @@
 /**
  * @file test_model_tab_close.cpp
- * @brief A model's tab has no close button; File > Close and the tab's right-click menu close it.
+ * @brief A model's tab has a close button, as every tab does; File > Close and the tab's
+ *        right-click menu close it too.
  * @details Opens copies of the extension fixture (J1 -> C1 -> O1) in the main window.
- * - Model tabs have no close button, also after a tab moves; the Welcome tab and other documents
- *   keep theirs.
+ * - Model tabs have a close button, also after a tab moves, and it closes the model (owner
+ *   2026-12-08: "there should be the X close button in the viewer for model instances"; until
+ *   then a model tab had none); the Welcome tab and other documents keep theirs.
  * - File > Close, on the platform's Close key, closes the current tab while several tabs are open.
  * - The right-click menu on a model tab offers Close.
  * - Each document tab's icon shows its kind (the Welcome page, a model).
@@ -20,6 +22,7 @@
 #include "map/swmmlayerqsgrenderer.h"
 #include "map/swmm2dmeshqsgrenderer.h"
 #include "map/swmm2dresultsqsgrenderer.h"
+#include <QAbstractButton>
 #include <QAction>
 #include <QApplication>
 #include <QContextMenuEvent>
@@ -142,9 +145,9 @@ private slots:
         mApp.reset();
     }
 
-    /** @brief Model tabs have no close button, before and after a tab moves; the Welcome tab and
-     * a document an extension opens keep theirs. */
-    void modelTabsHaveNoCloseButton()
+    /** @brief Model tabs have a close button, before and after a tab moves, and it closes the
+     * model; the Welcome tab and a document an extension opens keep theirs. */
+    void modelTabsHaveACloseButton()
     {
         const auto first = copyFixture("first.inp");
         const auto second = copyFixture("second.inp");
@@ -170,12 +173,23 @@ private slots:
                       {"afterMovingSecondFirst", moved},
                       {"secondTabIndex", tabOf(window(second))}});
         for (const auto &state : {before, moved}) {
-            QVERIFY(!state["first"].toBool());
-            QVERIFY(!state["second"].toBool());
+            QVERIFY(state["first"].toBool());
+            QVERIFY(state["second"].toBool());
             QVERIFY(state["welcome"].toBool());
             QVERIFY(state["document"].toBool());
         }
         QCOMPARE(tabOf(window(second)), 0);
+
+        // The X closes the model (no save prompt: nothing changed).
+        window(second)->setHasChanges(false);
+        auto *close = qobject_cast<QAbstractButton *>(
+            tabBar()->tabButton(tabOf(window(second)), QTabBar::RightSide)
+                ? tabBar()->tabButton(tabOf(window(second)), QTabBar::RightSide)
+                : tabBar()->tabButton(tabOf(window(second)), QTabBar::LeftSide));
+        QVERIFY(close);
+        QTest::mouseClick(close, Qt::LeftButton);
+        QVERIFY(QTest::qWaitFor([&] { return !window(second); }, 5000));
+        QVERIFY(window(first));
     }
 
     /** @brief File > Close holds the platform's Close key and closes the current tab while several

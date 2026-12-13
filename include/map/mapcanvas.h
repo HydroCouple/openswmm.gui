@@ -10,6 +10,7 @@
 #ifndef MAPCANVAS_H
 #define MAPCANVAS_H
 
+#include "map/imapsurface.h"
 #include "map/mapextent.h"
 #include "map/mapundostack.h"
 #include "map/scalebarsettings.h"
@@ -37,6 +38,7 @@ class SpatialReferenceSystem;
 class OpenSWMMVisMapTool;
 class MapUndoStack;
 class MapRenderJob;
+class MapOverlay;
 class MeshProfileOverlay;
 class ProfilePathOverlay;
 class SelectionBeaconOverlay;
@@ -67,7 +69,7 @@ struct MapCompositionTiming;
  *  - **Widget/pixel coordinates** = screen pixels (Y-down, X-right).
  *  - toMapCoords / toPixelCoords handle the conversion.
  */
-class MapCanvas : public QWidget
+class MapCanvas : public QWidget, public IMapSurface
 {
     Q_OBJECT
 
@@ -157,7 +159,7 @@ public:
      * @return Current CRS pointer, possibly null on initialization failure; canvas owns only when
      *   ownership flag true. Do not delete or retain beyond CRS replacement.
      */
-    [[nodiscard]] SpatialReferenceSystem *canvasSRS() const;
+    [[nodiscard]] SpatialReferenceSystem *canvasSRS() const override;
 
     /**
      * @param[in] srs Optional incoming CRS; null/current pointer no-op.
@@ -185,7 +187,7 @@ public:
      * @return Current aspect-fitted canvas-map bounds by value, Y upward; may differ from last
      *   requested bounds.
      */
-    [[nodiscard]] MapExtent extent() const;
+    [[nodiscard]] MapExtent extent() const override;
 
     /**
      * @param[in] extent Requested canvas-map bounds; retained before aspect fit, even when
@@ -199,7 +201,7 @@ public:
      *   not panning schedules 50 ms refresh; no immediate tile wait or CRS transform. Resize refits
      *   original request to avoid cumulative expansion.
      */
-    void setExtent(const MapExtent &extent, bool pushUndo = true);
+    void setExtent(const MapExtent &extent, bool pushUndo = true) override;
 
     /*! \p pushUndo false: refit as part of another change (a CRS switch) that
      *  owns the undo step.
@@ -215,13 +217,13 @@ public:
      * @return True after accepting navigation. Adds ten-percent margins; zero-span dimensions
      * use approximately 100 meters in the canvas CRS (100 raw units without usable CRS units).
      * The canvas applies its ordinary aspect fitting and navigation undo. */
-    bool zoomToExtent(const MapExtent &canvasExtent);
+    bool zoomToExtent(const MapExtent &canvasExtent) override;
     /** @brief Frame current selected SWMM objects and GIS features in a common map CRS.
      * @param[in] onlyLayer Optional attached layer restriction; an explicit layer may be hidden.
      * Without a restriction, only visible layers participate. Source filters are not changed.
      * @return True if any finite geometry was resolved and navigation was accepted; false for
      * unavailable/empty selection. Single-point GIS/time-series stations are supported. */
-    bool zoomToSelection(const OpenSWMMVisLayer *onlyLayer = nullptr);
+    bool zoomToSelection(const OpenSWMMVisLayer *onlyLayer = nullptr) override;
     /**
      * @param[in] factor Finite positive zoom factor expected, not locally validated. Reciprocal
      *   extent multiplier, factor 2 halves width/height.
@@ -235,7 +237,7 @@ public:
      * @note Delegates setExtent with default undo, preserving center and aspect fitting.
      *   Invalid/nonfinite/zero factors have no explicit local error channel.
      */
-    void zoomOut(double factor = 2.0);
+    void zoomOut(double factor = 2.0) override;
     /**
      * @param[in] dx Translation in canvas CRS X units, positive east/right.
      * @param[in] dy Translation in canvas CRS Y units, positive north/up.
@@ -288,7 +290,7 @@ public:
      *   immediately. Does not push undo or directly fetch tiles; beginPan/endPan and tool manage
      *   gesture/undo.
      */
-    void translateViewBy(int dx, int dy);
+    void translateViewBy(int dx, int dy) override;
 
     /*! \brief Zoom the view by \p factor anchored at \p viewportPos, then
      *         sync m_extent and schedule a tile refresh.
@@ -300,7 +302,7 @@ public:
      *   extentChanged/scaleChanged and refreshes. Does not push undo itself; transient isZooming
      *   surrounds transform change. Negative/nonfinite factors not explicitly rejected.
      */
-    void zoomAroundCursor(double factor, const QPoint &viewportPos);
+    void zoomAroundCursor(double factor, const QPoint &viewportPos) override;
 
     /*! \brief Recompute m_extent from the current overlay view transform.
      *         Call after translateViewBy() or direct transform manipulation.
@@ -316,7 +318,7 @@ public:
      * @return Borrowed stack ordered bottom-to-top; layers externally owned. Reference invalidated
      *   by list mutation/destruction, no lifetime guards.
      */
-    [[nodiscard]] const QList<OpenSWMMVisLayer *> &layers() const;
+    [[nodiscard]] const QList<OpenSWMMVisLayer *> &layers() const override;
 
     /**
      * @param[in] layer Optional externally owned live layer; null no-op, existing membership not
@@ -486,14 +488,14 @@ public:
      * densification/antimeridian handling; source never mutated.
      */
     [[nodiscard]] MapExtent extentInCanvasCRS(const OpenSWMMVisLayer *layer,
-                                              const MapExtent &nativeExtent) const;
+                                              const MapExtent &nativeExtent) const override;
 
     /*! \brief Convenience overload: reprojects the full extent of \p layer.
      * @param[in] layer Optional borrowed source layer.
      * @return Invalid for null, else extentInCanvasCRS(layer,layer->extent()) with the same
      * missing-CRS fallback and corner-transform limitations.
      */
-    [[nodiscard]] MapExtent layerExtentInCanvasCRS(const OpenSWMMVisLayer *layer) const;
+    [[nodiscard]] MapExtent layerExtentInCanvasCRS(const OpenSWMMVisLayer *layer) const override;
 
     // ----- Active tool ---------------------------------------------------
 
@@ -501,7 +503,7 @@ public:
      * @return Borrowed raw active tool or null. Canvas does not guard deletion or own tool; detach
      *   before destroying it.
      */
-    [[nodiscard]] OpenSWMMVisMapTool *activeTool() const;
+    [[nodiscard]] OpenSWMMVisMapTool *activeTool() const override;
     /**
      * @param[in] tool Optional borrowed raw tool; must outlive active use and reference coherent
      *   canvas. Null clears.
@@ -511,7 +513,7 @@ public:
      *   signals or request overlay redraw itself; host/tool manage those. No rollback if activation
      *   has side effects.
      */
-    void setActiveTool(OpenSWMMVisMapTool *tool);
+    void setActiveTool(OpenSWMMVisMapTool *tool) override;
 
     // ----- Mesh-profile overlay ------------------------------------------
 
@@ -526,13 +528,16 @@ public:
      * @note Pointer transition invalidates Overlay only; no QObject ownership, deletion guard or
      *   signal wiring.
      */
-    void setMeshProfileOverlay(MeshProfileOverlay *overlay);
+    void setMeshProfileOverlay(MeshProfileOverlay *overlay) override;
 
     /*! \brief The currently bound profile overlay, or null. Lets a closing
      *  profile dialog detach only when the binding is still its own.
      * @return Borrowed raw current overlay or null; no lifetime pin.
      */
-    [[nodiscard]] MeshProfileOverlay *meshProfileOverlay() const { return m_meshProfileOverlay; }
+    [[nodiscard]] MeshProfileOverlay *meshProfileOverlay() const override
+    {
+        return m_meshProfileOverlay;
+    }
 
     /*! \brief Bind the 1D profile-path candidate/accepted overlay. Painted
      *  above the QSG result frame so profile paths are not obscured by 1D/2D
@@ -540,7 +545,20 @@ public:
      * @param[in] overlay Optional borrowed raw tool-owned path overlay; detach before deletion.
      * @note Transition invalidates Overlay; no ownership or lifetime guard.
      */
-    void setProfilePathOverlay(ProfilePathOverlay *overlay);
+    void setProfilePathOverlay(ProfilePathOverlay *overlay) override;
+    /*! \brief The bound 1D profile-path overlay; null when none (R35: the 3D view paints it). */
+    [[nodiscard]] ProfilePathOverlay *profilePathOverlay() const { return m_profilePathOverlay; }
+
+    /*! \brief Paint \p overlay (borrowed) over the map after the profile overlays, in the 2D and
+     *  the 3D view, until removeOverlay(). Panels bind what must stay in view whatever tool holds
+     *  the map (the Particle Tracking release geometry). The owner removes it before destroying
+     *  it; binding it twice is a no-op.
+     * @note Each transition invalidates Overlay; no ownership or lifetime guard.
+     */
+    void addOverlay(MapOverlay *overlay);
+    void removeOverlay(MapOverlay *overlay);
+    /*! \brief The bound overlays in binding order (the 3D view paints them too). */
+    [[nodiscard]] const std::vector<MapOverlay *> &overlays() const { return m_overlays; }
 
     /*! \brief Locator for the current selection — flashes on change, then
      *  leaves a fixed-size beacon so a selected feature stays findable at
@@ -564,7 +582,7 @@ public slots:
      *   requiring compatible canvas CRS; no extent zoom/selection mutation. Empty selection clears
      *   locator.
      */
-    void flashSelection();
+    void flashSelection() override;
 
     /*! \brief Drops a standing beacon (a new selection has superseded it).
      * @note Nonempty locator gets empty anchors, stopping standing beacon through its own
@@ -573,12 +591,20 @@ public slots:
     void clearSelectionBeacon();
 
 public:
+    // ----- Map view interface (IMapSurface) ------------------------------
+
+    /*! \brief This canvas, as the view's widget. */
+    [[nodiscard]] QWidget *surfaceWidget() const override;
+    /*! \brief Re-emits this canvas's signals for code that holds it as an IMapSurface; owned by
+     *         this canvas. */
+    [[nodiscard]] MapSurfaceNotifier *notifier() const override;
+
     // ----- Undo ----------------------------------------------------------
 
     /**
      * @return Borrowed canvas-owned undo stack; commands may retain borrowed layer/model pointers.
      */
-    [[nodiscard]] MapUndoStack *undoStack() const;
+    [[nodiscard]] MapUndoStack *undoStack() const override;
     /**
      * @return Current stack logical command limit, delegated to MapUndoStack.
      */
@@ -671,7 +697,7 @@ public:
      * @note Linear current-extent conversion; invalid extent/nonpositive size writes BOTH outputs
      *   0. No clipping, DPR adjustment, source-CRS projection or transform sampling.
      */
-    void toMapCoords(int px, int py, double &mapX, double &mapY) const;
+    void toMapCoords(int px, int py, double &mapX, double &mapY) const override;
     /**
      * @param[in] mapX Finite canvas-CRS X.
      * @param[in] mapY Finite canvas-CRS Y, upward.
@@ -680,24 +706,12 @@ public:
      * @note Invalid extent/nonpositive size gives both 0. No clipping, projection, DPR adjustment,
      *   finite or int-overflow validation.
      */
-    void toPixelCoords(double mapX, double mapY, int &px, int &py) const;
+    void toPixelCoords(double mapX, double mapY, int &px, int &py) const override;
 
     // ----- Refresh -------------------------------------------------------
 
-    /*!
-     * \enum DirtyChannel
-     * \brief Independent redraw channels — see Phase 0.9 in the GUI
-     *        implementation plan. Each channel has a separate debounce
-     *        timer so cheap updates don't pay for expensive ones.
-     */
-    enum DirtyChannel {
-        NoChannel = 0x0,
-        Raster = 0x1,  ///< WMS/WMTS/GIS-raster composite (150 ms debounce)
-        Scene = 0x2,   ///< QGraphicsScene vector items   (50 ms debounce)
-        Overlay = 0x4, ///< Decorations / selection highlights (immediate)
-        Extent = 0x8,  ///< Extent committed (immediate; usually implies Raster|Scene)
-    };
-    Q_DECLARE_FLAGS(DirtyChannels, DirtyChannel)
+    // DirtyChannel / DirtyChannels (Raster, Scene, Overlay, Extent) are inherited from
+    // IMapSurface; MapCanvas::Overlay etc. still resolve.
 
     /*!
      * \brief Single entry point for dirtying one or more rendering channels.
@@ -715,7 +729,7 @@ public:
      *   Scene 50 ms first timer deadline coalesce without restart. Does not cancel timers already
      *   armed by earlier calls.
      */
-    void invalidate(DirtyChannels channels, const QString &reason = QString());
+    void invalidate(DirtyChannels channels, const QString &reason = QString()) override;
 
     /*!
      * \brief Bracket a batch of invalidate() calls so they fire once.
@@ -774,7 +788,7 @@ public:
      * @param style The box's style object.
      * @param title Name to show, e.g. "Legend".
      */
-    void selectOverlayStyle(QObject *style, const QString &title);
+    void selectOverlayStyle(QObject *style, const QString &title) override;
 
     // ----- Pan state (suppresses tile reloads during drag) ----------------
 
@@ -783,13 +797,13 @@ public:
      *   Does not change extent, cursor, undo or emit view signals itself; nested calls overwrite
      *   snapshot.
      */
-    void beginPan();
+    void beginPan() override;
     /**
      * @note Stops drag timer, clears pan/zoom flags, syncs extent from view, emits
      *   extentChanged/scaleChanged and schedules refresh. Does not push navigation undo and runs
      *   even if no pan active; tool supplies undo if desired.
      */
-    void endPan();
+    void endPan() override;
     /**
      * @return Stored pan-gesture flag, not a query of active tool or actual view movement.
      */
@@ -823,6 +837,13 @@ signals:
      *   invalidation; resize itself emits only scaleChanged.
      */
     void extentChanged(const MapExtent &extent);
+    /**
+     * @brief 3D globe viewer (owner 2026-12-09): a zoom command (zoomToExtent, and through it
+     *   zoomToSelection; zoomToFullExtent) framed \p extent; a view shown over the canvas frames
+     *   it too, or the command would move only the hidden map.
+     * @param[in] extent The framed canvas-map bounds, margin included.
+     */
+    void zoomFramed(const MapExtent &extent);
     /**
      * @param[in] scale Current 1:N denominator, scale() semantics.
      * @note May repeat unchanged value; not meters per pixel or GPU completion.
@@ -1215,10 +1236,14 @@ private:
     // Not owned: MeshProfilePlotDialog creates it and clears this pointer
     // (setMeshProfileOverlay(nullptr)) before deleting it.
     MeshProfileOverlay *m_meshProfileOverlay = nullptr;
+    MapSurfaceNotifier *m_surfaceNotifier = nullptr; ///< IMapSurface signals; see the constructor.
 
     // Not owned: MapToolSelectProfile creates it and clears this pointer
     // (setProfilePathOverlay(nullptr)) before deleting it.
     ProfilePathOverlay *m_profilePathOverlay = nullptr;
+
+    // Not owned: panels bind them with addOverlay() and remove them before deleting them.
+    std::vector<MapOverlay *> m_overlays;
 
     // Selection locator. Canvas-owned (unlike the profile overlays, which a
     // dialog/tool binds and unbinds) because selection is always present.
@@ -1393,7 +1418,5 @@ private:
     // ordered scene when a 1D output must appear above the model instead.
     bool m_resultsRequireOrderedScene = false;
 };
-
-Q_DECLARE_OPERATORS_FOR_FLAGS(MapCanvas::DirtyChannels)
 
 #endif // MAPCANVAS_H

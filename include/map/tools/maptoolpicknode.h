@@ -36,7 +36,7 @@ public:
      * @note GUI-thread only. Sets identity Pick Node; no selection/model edit. Owner/session
      *   decides acceptance and tool restoration; tool remains active after picks/cancel signal.
      */
-    explicit OpenSWMMVisMapToolPickNode(MapCanvas *canvas, QObject *parent = nullptr);
+    explicit OpenSWMMVisMapToolPickNode(IMapSurface *canvas, QObject *parent = nullptr);
 
     /**
      * @return Crosshair independent of hit/armed state; no direct canvas cursor mutation.

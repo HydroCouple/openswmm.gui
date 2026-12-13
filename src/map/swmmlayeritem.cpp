@@ -13,6 +13,7 @@
 #include "core/preferencesmanager.h"
 #include "render/selectioncasing.h"
 #include "layers/swmmmodellayer.h"
+#include "layers/swmmresultslayer.h"
 // Labeling overhaul — shared screen-space label painter + scale gating.
 #include "map/mapcanvas.h"
 #include "render/labelpainter.h"
@@ -41,9 +42,11 @@
 #include <ogr_spatialref.h> // OGRCoordinateTransformation
 
 #include <algorithm>
+#include <functional>
 #include <array>
 #include <QMap>
 #include <cmath>
+#include <optional>
 
 namespace
 {
@@ -1250,57 +1253,7 @@ void SWMMLayerItem::paint(QPainter *painter, const QStyleOptionGraphicsItem *opt
     // labels are always CPU-painted, even for kinds whose geometry the QSG
     // overlay owns (the QSG renderer has no text pipeline; see the doc atop
     // swmmlayerqsgrenderer.cpp).
-    const auto &labelCfg = m_layer->labelConfig();
     {
-        using OpenSWMM::Render::LabelConfig;
-        using OpenSWMM::Render::LabelPainter;
-
-        const bool layerOn = labelCfg.enabled || m_layer->m_showLabels;
-
-        auto symForCat = [&](SWMMModelLayer::Category c) -> const SWMMElementSymbol * {
-            switch (c) {
-            case SWMMModelLayer::CatJunctions:
-                return &m_layer->m_junctionSym;
-            case SWMMModelLayer::CatOutfalls:
-                return &m_layer->m_outfallSym;
-            case SWMMModelLayer::CatStorage:
-                return &m_layer->m_storageSym;
-            case SWMMModelLayer::CatDividers:
-                return &m_layer->m_dividerSym;
-            case SWMMModelLayer::CatConduits:
-                return &m_layer->m_conduitSym;
-            case SWMMModelLayer::CatPumps:
-                return &m_layer->m_pumpSym;
-            case SWMMModelLayer::CatOrifices:
-                return &m_layer->m_orificeSym;
-            case SWMMModelLayer::CatWeirs:
-                return &m_layer->m_weirSym;
-            case SWMMModelLayer::CatOutlets:
-                return &m_layer->m_outletSym;
-            case SWMMModelLayer::CatSubcatchments:
-                return &m_layer->m_subcatchSym;
-            case SWMMModelLayer::CatRainGages:
-                return &m_layer->m_gageSym;
-            default:
-                return nullptr;
-            }
-        };
-        // A kind is labeled when the layer-level config is on, or the
-        // kind's own showLabel toggle (Symbology → Labels group) is set.
-        auto kindOn = [&](SWMMModelLayer::Category c) {
-            if (layerOn)
-                return true;
-            const auto *s = symForCat(c);
-            return s && s->showLabel;
-        };
-
-        bool anyOn = false;
-        for (int c = 0; c < SWMMModelLayer::NumCategories && !anyOn; ++c)
-            anyOn = kindOn(static_cast<SWMMModelLayer::Category>(c));
-
-        const qreal m11 = painter->transform().m11();
-        const qreal m11Min = PreferencesManager::instance()->labelLodM11Min();
-
         // Scale-window gate — resolve the owning canvas' scale denominator
         // by walking up from the paint widget (viewport → view → MapCanvas).
         double scaleDen = 0.0;
@@ -1316,7 +1269,121 @@ void SWMMLayerItem::paint(QPainter *painter, const QStyleOptionGraphicsItem *opt
             }
         }
 
-        if (anyOn && m11 >= m11Min && LabelPainter::scaleVisible(labelCfg, scaleDen)) {
+        const QTransform xf = painter->transform();
+        paintLabels(*painter, *m_layer, m_labelCache, xf.m11(), scaleDen,
+                    [&](const QPointF &scenePoint) -> std::optional<QPointF> {
+                        if (!exposed.isNull() && !exposed.contains(scenePoint))
+                            return std::nullopt;
+                        return xf.map(scenePoint);
+                    });
+    }
+
+    // Opt-in (openswmm.render.perf) — this used to log unconditionally on
+    // every scene paint, which itself cost formatting time per frame.
+    qCDebug(lcRenderPerf).noquote()
+        << "[SWMMLayerItem::paint] setup_ms=" << t_setup << " total_ms=" << t_total.elapsed()
+        << " links=" << m_layer->m_links.size() << " grid="
+        << (m_layer->m_linkGrid.isEmpty()
+                ? "n/a"
+                : QString("%1x%2").arg(m_layer->m_linkGrid.cols).arg(m_layer->m_linkGrid.rows))
+        << " nodes=" << m_layer->m_nodes.size() << " selected=" << selected.size()
+        << " exposed=" << exposed;
+
+    // Pair with the painter->save() at the top of paint() that installed
+    // the Z.14-paint mask clip (if any). Always called, mask or no mask.
+    painter->restore();
+}
+
+/*
+ * The model's labels, shared by the 2D map (paint) and the 3D view's overlay (P4 sub-plan R9):
+ * \p toPixel maps a scene-cache point to its device pixel, or to nothing to leave it out.
+ */
+bool SWMMLayerItem::paintLabels(
+    QPainter &painter, const SWMMModelLayer &layer, LabelTextCache &cache, qreal pixelsPerSceneUnit,
+    double scaleDen, const std::function<std::optional<QPointF>(const QPointF &)> &toPixel,
+    const SWMMResultsLayer *results)
+{
+    const auto &nodeHid = layer.m_nodeHiddenFlag;
+    const auto &linkHid = layer.m_linkHiddenFlag;
+    const auto &catchHid = layer.m_catchHiddenFlag;
+    const auto &gageHid = layer.m_gageHiddenFlag;
+    const auto &labelCfg = layer.labelConfig();
+    {
+        using OpenSWMM::Render::LabelConfig;
+        using OpenSWMM::Render::LabelPainter;
+
+        const bool layerOn = labelCfg.enabled || layer.m_showLabels;
+        // C5: a shown results row that labels its kind paints in that kind's place (2D paints the
+        // row's labels as its own items beside the model's; one label per anchor here).
+        std::array<std::optional<SWMMResultsLayer::RowLabels>, SWMMModelLayer::NumCategories>
+            rowLabels;
+        if (results && results->isVisible() && results->opacity() > 0.0 &&
+            results->modelLayer() == &layer)
+            for (int c = 0; c < SWMMModelLayer::NumCategories; ++c)
+                rowLabels[size_t(c)] = results->rowLabels(static_cast<SWMMModelLayer::Category>(c));
+        const bool modelShown = layer.isVisible();
+
+        auto symForCat = [&](SWMMModelLayer::Category c) -> const SWMMElementSymbol * {
+            switch (c) {
+            case SWMMModelLayer::CatJunctions:
+                return &layer.m_junctionSym;
+            case SWMMModelLayer::CatOutfalls:
+                return &layer.m_outfallSym;
+            case SWMMModelLayer::CatStorage:
+                return &layer.m_storageSym;
+            case SWMMModelLayer::CatDividers:
+                return &layer.m_dividerSym;
+            case SWMMModelLayer::CatConduits:
+                return &layer.m_conduitSym;
+            case SWMMModelLayer::CatPumps:
+                return &layer.m_pumpSym;
+            case SWMMModelLayer::CatOrifices:
+                return &layer.m_orificeSym;
+            case SWMMModelLayer::CatWeirs:
+                return &layer.m_weirSym;
+            case SWMMModelLayer::CatOutlets:
+                return &layer.m_outletSym;
+            case SWMMModelLayer::CatSubcatchments:
+                return &layer.m_subcatchSym;
+            case SWMMModelLayer::CatRainGages:
+                return &layer.m_gageSym;
+            default:
+                return nullptr;
+            }
+        };
+        // A kind is labeled when the layer-level config is on, or the
+        // kind's own showLabel toggle (Symbology → Labels group) is set.
+        auto kindOn = [&](SWMMModelLayer::Category c) {
+            if (rowLabels[size_t(c)])
+                return true;
+            if (!modelShown)
+                return false;
+            if (layerOn)
+                return true;
+            const auto *s = symForCat(c);
+            return s && s->showLabel;
+        };
+
+        bool anyOn = false;
+        for (int c = 0; c < SWMMModelLayer::NumCategories && !anyOn; ++c)
+            anyOn = kindOn(static_cast<SWMMModelLayer::Category>(c));
+
+        const qreal m11 = pixelsPerSceneUnit;
+        const qreal m11Min = PreferencesManager::instance()->labelLodM11Min();
+
+        // The scale window: the layer's, or a labeling row's own (C5).
+        const bool layerAtScale = LabelPainter::scaleVisible(labelCfg, scaleDen);
+        auto paints = [&](SWMMModelLayer::Category c) {
+            if (!kindOn(c))
+                return false;
+            const auto &row = rowLabels[size_t(c)];
+            return row ? LabelPainter::scaleVisible(row->config, scaleDen) : layerAtScale;
+        };
+        bool anyAtScale = false;
+        for (int c = 0; c < SWMMModelLayer::NumCategories && !anyAtScale; ++c)
+            anyAtScale = paints(static_cast<SWMMModelLayer::Category>(c));
+
+        if (anyOn && m11 >= m11Min && anyAtScale) {
             // Per-kind effective config: layer LabelConfig with the kind's
             // labelFont / labelColor applied when its showLabel is set
             // (that's the per-kind override contract that makes the
@@ -1325,7 +1392,9 @@ void SWMMLayerItem::paint(QPainter *painter, const QStyleOptionGraphicsItem *opt
             for (int c = 0; c < SWMMModelLayer::NumCategories; ++c) {
                 LabelConfig eff = labelCfg;
                 const auto *s = symForCat(static_cast<SWMMModelLayer::Category>(c));
-                if (s && s->showLabel) {
+                if (const auto &row = rowLabels[size_t(c)]) {
+                    eff = row->config; // C5: the row's config, whole.
+                } else if (s && s->showLabel) {
                     // Every override is opt-in: only a value the user
                     // actually set displaces the layer's LabelConfig.
                     //
@@ -1351,7 +1420,7 @@ void SWMMLayerItem::paint(QPainter *painter, const QStyleOptionGraphicsItem *opt
             // fetch per feature) is only consulted when the config actually
             // references attribute values — an expression using only {name}
             // does not count. Resolved values are cached per feature in
-            // m_labelCache (invalidated on data edits via the layer's
+            // cache (invalidated on data edits via the layer's
             // editRevision, or when the config's text fields change), so
             // pan/zoom repaints don't re-resolve.
             const bool exprNeedsAttrs = !labelCfg.expression.isEmpty() &&
@@ -1393,33 +1462,33 @@ void SWMMLayerItem::paint(QPainter *painter, const QStyleOptionGraphicsItem *opt
             // the config's text-affecting fields; (re)size lazily-filled
             // per-group vectors when stale.
             if (needsAttrs) {
-                if (m_labelCache.editRev != m_layer->editRevision() ||
-                    m_labelCache.expression != labelCfg.expression ||
-                    m_labelCache.fieldName != labelCfg.fieldName ||
-                    m_labelCache.priorityField != labelCfg.priorityField ||
-                    m_labelCache.decimals != labelCfg.decimals
+                if (cache.editRev != layer.editRevision() ||
+                    cache.expression != labelCfg.expression ||
+                    cache.fieldName != labelCfg.fieldName ||
+                    cache.priorityField != labelCfg.priorityField ||
+                    cache.decimals != labelCfg.decimals
                     // SoA size drift (model reload / geometry rebuild paths
                     // that don't emit modelEdited) — indices would shift.
-                    || m_labelCache.text[0].size() != m_layer->m_nodes.size() ||
-                    m_labelCache.text[1].size() != m_layer->m_links.size() ||
-                    m_labelCache.text[2].size() != m_layer->m_catchments.size() ||
-                    m_labelCache.text[3].size() != m_layer->m_gages.size()) {
-                    m_labelCache.clear();
-                    m_labelCache.editRev = m_layer->editRevision();
-                    m_labelCache.expression = labelCfg.expression;
-                    m_labelCache.fieldName = labelCfg.fieldName;
-                    m_labelCache.priorityField = labelCfg.priorityField;
-                    m_labelCache.decimals = labelCfg.decimals;
-                    m_labelCache.text[0].resize(m_layer->m_nodes.size());
-                    m_labelCache.text[1].resize(m_layer->m_links.size());
-                    m_labelCache.text[2].resize(m_layer->m_catchments.size());
-                    m_labelCache.text[3].resize(m_layer->m_gages.size());
-                    for (auto &p : m_labelCache.priority)
+                    || cache.text[0].size() != layer.m_nodes.size() ||
+                    cache.text[1].size() != layer.m_links.size() ||
+                    cache.text[2].size() != layer.m_catchments.size() ||
+                    cache.text[3].size() != layer.m_gages.size()) {
+                    cache.clear();
+                    cache.editRev = layer.editRevision();
+                    cache.expression = labelCfg.expression;
+                    cache.fieldName = labelCfg.fieldName;
+                    cache.priorityField = labelCfg.priorityField;
+                    cache.decimals = labelCfg.decimals;
+                    cache.text[0].resize(layer.m_nodes.size());
+                    cache.text[1].resize(layer.m_links.size());
+                    cache.text[2].resize(layer.m_catchments.size());
+                    cache.text[3].resize(layer.m_gages.size());
+                    for (auto &p : cache.priority)
                         p.clear();
-                    m_labelCache.priority[0].resize(m_layer->m_nodes.size());
-                    m_labelCache.priority[1].resize(m_layer->m_links.size());
-                    m_labelCache.priority[2].resize(m_layer->m_catchments.size());
-                    m_labelCache.priority[3].resize(m_layer->m_gages.size());
+                    cache.priority[0].resize(layer.m_nodes.size());
+                    cache.priority[1].resize(layer.m_links.size());
+                    cache.priority[2].resize(layer.m_catchments.size());
+                    cache.priority[3].resize(layer.m_gages.size());
                 }
             }
 
@@ -1431,22 +1500,31 @@ void SWMMLayerItem::paint(QPainter *painter, const QStyleOptionGraphicsItem *opt
             };
             QVector<PendingLabel> pending;
 
-            const QTransform xf = painter->transform();
             // \p group: 0=node 1=link 2=catch 3=gage; \p soa is the index
             // within that group's SoA (cache slot).
             auto append = [&](SWMMModelLayer::Category c, int group, int soa, const QString &name,
                               const QPointF &sceneAnchor) {
+                const std::optional<QPointF> anchor = toPixel(sceneAnchor);
+                if (!anchor)
+                    return;
                 PendingLabel pl;
                 pl.cat = int(c);
-                pl.anchorDev = xf.map(sceneAnchor);
+                pl.anchorDev = *anchor;
+                if (const auto &row = rowLabels[size_t(c)]) {
+                    // C5: the row's text at the current step (a step changes it: not cached).
+                    pl.text = results->rowLabelText(*row, name);
+                    if (!pl.text.isEmpty())
+                        pending.append(pl);
+                    return;
+                }
                 if (needsAttrs) {
-                    const bool cachable = group >= 0 && group < 4 && soa >= 0 &&
-                                          soa < m_labelCache.text[group].size();
-                    if (cachable && !m_labelCache.text[group][soa].isNull()) {
-                        pl.text = m_labelCache.text[group][soa];
-                        pl.priority = m_labelCache.priority[group][soa];
+                    const bool cachable =
+                        group >= 0 && group < 4 && soa >= 0 && soa < cache.text[group].size();
+                    if (cachable && !cache.text[group][soa].isNull()) {
+                        pl.text = cache.text[group][soa];
+                        pl.priority = cache.priority[group][soa];
                     } else {
-                        const QVariantMap attrs = m_layer->identifyByName(name);
+                        const QVariantMap attrs = layer.identifyByName(name);
                         if (!labelCfg.expression.isEmpty())
                             pl.text = resolveExpression(labelCfg.expression, name, attrs);
                         else if (!labelCfg.fieldName.isEmpty())
@@ -1457,8 +1535,8 @@ void SWMMLayerItem::paint(QPainter *painter, const QStyleOptionGraphicsItem *opt
                         if (!labelCfg.priorityField.isEmpty())
                             pl.priority = attrs.value(labelCfg.priorityField).toDouble();
                         if (cachable) {
-                            m_labelCache.text[group][soa] = pl.text;
-                            m_labelCache.priority[group][soa] = pl.priority;
+                            cache.text[group][soa] = pl.text;
+                            cache.priority[group][soa] = pl.priority;
                         }
                     }
                 } else if (!labelCfg.expression.isEmpty()) {
@@ -1475,10 +1553,10 @@ void SWMMLayerItem::paint(QPainter *painter, const QStyleOptionGraphicsItem *opt
             };
 
             // ── Nodes ──
-            if (m_layer->m_showNodes) {
-                const auto &nps = m_layer->m_nodeScenePts;
-                for (int i = 0; i < m_layer->m_nodes.size(); ++i) {
-                    const auto &n = m_layer->m_nodes[i];
+            if (layer.m_showNodes) {
+                const auto &nps = layer.m_nodeScenePts;
+                for (int i = 0; i < layer.m_nodes.size(); ++i) {
+                    const auto &n = layer.m_nodes[i];
                     if (size_t(i) < nodeHid.size() && nodeHid[i])
                         continue;
                     if (i >= nps.size())
@@ -1486,38 +1564,35 @@ void SWMMLayerItem::paint(QPainter *painter, const QStyleOptionGraphicsItem *opt
                     const int t = (n.nodeType >= 0 && n.nodeType < 4) ? n.nodeType : 0;
                     const auto cat = static_cast<SWMMModelLayer::Category>(
                         int(SWMMModelLayer::CatJunctions) + t);
-                    if (!kindOn(cat))
+                    if (!paints(cat))
                         continue;
                     const QPointF &sp = nps[i];
-                    if (!exposed.isNull() && !exposed.contains(sp))
-                        continue;
                     append(cat, /*group=*/0, i, n.name, sp);
                 }
             }
 
             // ── Links (label at the middle vertex of the polyline) ──
-            if (m_layer->m_showLinks &&
-                m_layer->m_linkVertexCount.size() >= size_t(m_layer->m_links.size()) &&
-                m_layer->m_linkVertexOffset.size() >= size_t(m_layer->m_links.size())) {
+            if (layer.m_showLinks &&
+                layer.m_linkVertexCount.size() >= size_t(layer.m_links.size()) &&
+                layer.m_linkVertexOffset.size() >= size_t(layer.m_links.size())) {
                 static constexpr SWMMModelLayer::Category linkCats[5] = {
                     SWMMModelLayer::CatConduits, SWMMModelLayer::CatPumps,
                     SWMMModelLayer::CatOrifices, SWMMModelLayer::CatWeirs,
                     SWMMModelLayer::CatOutlets};
-                const double *flat = m_layer->m_linkSceneFlat.data();
-                const uint32_t *offsets = m_layer->m_linkVertexOffset.data();
-                const uint32_t *counts = m_layer->m_linkVertexCount.data();
-                for (int i = 0; i < m_layer->m_links.size(); ++i) {
+                const double *flat = layer.m_linkSceneFlat.data();
+                const uint32_t *offsets = layer.m_linkVertexOffset.data();
+                const uint32_t *counts = layer.m_linkVertexCount.data();
+                for (int i = 0; i < layer.m_links.size(); ++i) {
                     if (size_t(i) < linkHid.size() && linkHid[i])
                         continue;
                     const uint32_t cnt = counts[i];
                     if (cnt < 2)
                         continue;
-                    const int t =
-                        (m_layer->m_links[i].linkType >= 0 && m_layer->m_links[i].linkType < 5)
-                            ? m_layer->m_links[i].linkType
-                            : 0;
+                    const int t = (layer.m_links[i].linkType >= 0 && layer.m_links[i].linkType < 5)
+                                      ? layer.m_links[i].linkType
+                                      : 0;
                     const auto cat = linkCats[t];
-                    if (!kindOn(cat))
+                    if (!paints(cat))
                         continue;
                     const double *p = flat + size_t(offsets[i]) * 2;
                     // Midpoint of the middle segment — cheap and close
@@ -1525,41 +1600,34 @@ void SWMMLayerItem::paint(QPainter *painter, const QStyleOptionGraphicsItem *opt
                     const uint32_t m0 = (cnt - 1) / 2, m1 = m0 + 1;
                     const QPointF mid((p[m0 * 2] + p[m1 * 2]) * 0.5,
                                       (p[m0 * 2 + 1] + p[m1 * 2 + 1]) * 0.5);
-                    if (!exposed.isNull() && !exposed.contains(mid))
-                        continue;
-                    append(cat, /*group=*/1, i, m_layer->m_links[i].name, mid);
+                    append(cat, /*group=*/1, i, layer.m_links[i].name, mid);
                 }
             }
 
             // ── Subcatchments (bbox center) ──
-            if (m_layer->m_showSubcatchments && kindOn(SWMMModelLayer::CatSubcatchments)) {
-                const auto &cboxes = m_layer->m_catchSceneBBoxes;
-                for (int i = 0; i < m_layer->m_catchments.size(); ++i) {
+            if (layer.m_showSubcatchments && paints(SWMMModelLayer::CatSubcatchments)) {
+                const auto &cboxes = layer.m_catchSceneBBoxes;
+                for (int i = 0; i < layer.m_catchments.size(); ++i) {
                     if (size_t(i) < catchHid.size() && catchHid[i])
                         continue;
                     if (i >= cboxes.size() || !cboxes[i].isValid())
                         continue;
                     const QPointF ctr = cboxes[i].center();
-                    if (!exposed.isNull() && !exposed.contains(ctr))
-                        continue;
                     append(SWMMModelLayer::CatSubcatchments, /*group=*/2, i,
-                           m_layer->m_catchments[i].name, ctr);
+                           layer.m_catchments[i].name, ctr);
                 }
             }
 
             // ── Rain gages ──
-            if (m_layer->m_showRainGages && kindOn(SWMMModelLayer::CatRainGages)) {
-                const auto &gps = m_layer->m_gageScenePts;
-                for (int i = 0; i < m_layer->m_gages.size(); ++i) {
+            if (layer.m_showRainGages && paints(SWMMModelLayer::CatRainGages)) {
+                const auto &gps = layer.m_gageScenePts;
+                for (int i = 0; i < layer.m_gages.size(); ++i) {
                     if (size_t(i) < gageHid.size() && gageHid[i])
                         continue;
                     if (i >= gps.size())
                         continue;
                     const QPointF &sp = gps[i];
-                    if (!exposed.isNull() && !exposed.contains(sp))
-                        continue;
-                    append(SWMMModelLayer::CatRainGages, /*group=*/3, i, m_layer->m_gages[i].name,
-                           sp);
+                    append(SWMMModelLayer::CatRainGages, /*group=*/3, i, layer.m_gages[i].name, sp);
                 }
             }
 
@@ -1573,8 +1641,9 @@ void SWMMLayerItem::paint(QPainter *painter, const QStyleOptionGraphicsItem *opt
 
             // Greedy screen-space collision pruning + draw (device space,
             // constant point size across zoom).
-            painter->save();
-            painter->resetTransform();
+            painter.save();
+            painter.resetTransform();
+            const qreal modelOpacity = painter.opacity();
             QVector<QRectF> taken;
             taken.reserve(pending.size());
             for (const PendingLabel &pl : pending) {
@@ -1591,24 +1660,12 @@ void SWMMLayerItem::paint(QPainter *painter, const QStyleOptionGraphicsItem *opt
                 if (collides)
                     continue;
                 taken.append(rect);
-                LabelPainter::drawLabelAt(*painter, pl.anchorDev, pl.text, cfg);
+                // C5: 2D paints a row's labels at the results layer's opacity.
+                painter.setOpacity(rowLabels[size_t(pl.cat)] ? results->opacity() : modelOpacity);
+                LabelPainter::drawLabelAt(painter, pl.anchorDev, pl.text, cfg);
             }
-            painter->restore();
+            painter.restore();
         }
+        return anyOn;
     }
-
-    // Opt-in (openswmm.render.perf) — this used to log unconditionally on
-    // every scene paint, which itself cost formatting time per frame.
-    qCDebug(lcRenderPerf).noquote()
-        << "[SWMMLayerItem::paint] setup_ms=" << t_setup << " total_ms=" << t_total.elapsed()
-        << " links=" << m_layer->m_links.size() << " grid="
-        << (m_layer->m_linkGrid.isEmpty()
-                ? "n/a"
-                : QString("%1x%2").arg(m_layer->m_linkGrid.cols).arg(m_layer->m_linkGrid.rows))
-        << " nodes=" << m_layer->m_nodes.size() << " selected=" << selected.size()
-        << " exposed=" << exposed;
-
-    // Pair with the painter->save() at the top of paint() that installed
-    // the Z.14-paint mask clip (if any). Always called, mask or no mask.
-    painter->restore();
 }

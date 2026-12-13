@@ -17,6 +17,8 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <functional>
+#include <optional>
 namespace OpenSWMM::Render
 {
 struct ResultScalarLabel {
@@ -122,4 +124,17 @@ QVector<ResultScalarPlacedLabel> placeResultScalarLabels(const ResultScalarGeome
                                                          const QRectF &viewport, const QFont &font,
                                                          int decimals, const QString &units,
                                                          bool contourLabels, int maximum = 256);
+/// A candidate's scene point to its screen center, or none where it is not drawn.
+using ResultScalarLabelProjector = std::function<std::optional<QPointF>(const QPointF &scene)>;
+/** @brief placeResultScalarLabels() with each candidate's center from @p project (Phase D, D4: the
+ * 3D view's pixel of the point on the mesh as drawn); a candidate it does not project is skipped.
+ * @param shown When set, asked last, only for a candidate whose box fits the viewport and clears
+ * the boxes placed; false skips it, its box not kept (3D: hidden by the terrain, a costly test).
+ * @return As the QTransform overload, which is this one with the transform's map. */
+QVector<ResultScalarPlacedLabel>
+placeResultScalarLabels(const ResultScalarGeometry &geometry,
+                        const ResultScalarLabelProjector &project, const QRectF &viewport,
+                        const QFont &font, int decimals, const QString &units, bool contourLabels,
+                        int maximum = 256,
+                        const std::function<bool(const QPointF &scene)> &shown = {});
 }

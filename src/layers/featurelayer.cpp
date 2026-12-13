@@ -434,7 +434,7 @@ void FeatureLayer::setZPolicy(const ZPolicy &p)
     emit zPolicyChanged();
 }
 
-GISRasterLayer *FeatureLayer::rasterSource(const MapCanvas *canvas) const
+GISRasterLayer *FeatureLayer::rasterSource(const IMapSurface *canvas) const
 {
     if (!canvas || m_zPolicy.sourceLayerId.isEmpty())
         return nullptr;
@@ -444,7 +444,7 @@ GISRasterLayer *FeatureLayer::rasterSource(const MapCanvas *canvas) const
     return nullptr;
 }
 
-SWMM2DMeshLayer *FeatureLayer::meshSource(const MapCanvas *canvas) const
+SWMM2DMeshLayer *FeatureLayer::meshSource(const IMapSurface *canvas) const
 {
     if (!canvas || m_zPolicy.sourceLayerId.isEmpty())
         return nullptr;
@@ -456,7 +456,7 @@ SWMM2DMeshLayer *FeatureLayer::meshSource(const MapCanvas *canvas) const
     return nullptr;
 }
 
-int FeatureLayer::sampleZ(FeatureGeometry &g, const MapCanvas *canvas, bool densify) const
+int FeatureLayer::sampleZ(FeatureGeometry &g, const IMapSurface *canvas, bool densify) const
 {
     if (m_zPolicy.source == ZPolicy::Source::None) {
         g.setHasZ(false);

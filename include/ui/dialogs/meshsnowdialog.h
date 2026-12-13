@@ -15,9 +15,9 @@
 #include <QStringList>
 #include <array>
 #include <openswmm/engine/openswmm_engine.h>
+#include "map/imapsurface.h"
 class SWMMModelLayer;
 class SWMM2DMeshLayer;
-class MapCanvas;
 class SelectionManager;
 class QComboBox;
 class QDoubleSpinBox;
@@ -43,7 +43,7 @@ public:
      * changed. Uses GUI-thread widgets and engine access; assignment changes remain local until
      * apply(), whereas the separate snowpack editor edits its shared registry.
      */
-    MeshSnowDialog(SWMMModelLayer *, SWMM2DMeshLayer *, MapCanvas *, SelectionManager *,
+    MeshSnowDialog(SWMMModelLayer *, SWMM2DMeshLayer *, IMapSurface *, SelectionManager *,
                    QWidget *parent = nullptr);
 
 private:
@@ -110,7 +110,7 @@ private:
     QString contextError() const;
     QPointer<SWMMModelLayer> model_;
     QPointer<SWMM2DMeshLayer> mesh_;
-    QPointer<MapCanvas> canvas_;
+    MapSurfacePointer canvas_;
     QPointer<SelectionManager> selection_;
     SWMM_Engine engine_ = nullptr;
     quint64 geometry_ = 0;

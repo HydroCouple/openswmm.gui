@@ -20,7 +20,9 @@ extensions. GUI extension rows show version, vendor, license, build compatibilit
 load status and failure details. **Add directory…** adds an existing plugin
 directory; **Open plugin folder** opens the user plugin directory.
 
-Enable or disable an extension with its checkbox, then restart SWMMVis. Rescan
+Enable or disable an extension with its checkbox, then restart SWMMVis. The same
+switches are in **Preferences → Extensions → Installed** (see \ref manual_preferences),
+where a change is saved when you press **Apply** or **OK**. Rescan
 updates the inventory; it does not execute newly discovered code. Extensions
 whose Qt, compiler, architecture or SDK version is incompatible remain listed
 with the reason they could not load. An extension that calls the simulation engine

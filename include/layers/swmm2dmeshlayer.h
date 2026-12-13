@@ -568,7 +568,7 @@ public:
      * @param[in] sx,sy Finite scene-map coordinates after canvas reprojection and Y inversion.
      * @param[in] tolPx Nonnegative finite screen-distance tolerance in logical pixels.
      * @param[in] pxPerSceneUnit Positive finite isotropic canvas zoom converting scene units to pixels.
-     * @return Nearest original vertex; equal-distance ties favor later vertex. Minus one for empty geometry/nonpositive zoom/no match. Full linear scan; no visibility/selection filter or grid acceleration.
+     * @return Nearest original vertex; equal-distance ties favor later vertex. Minus one for empty geometry/nonpositive zoom/no match. Owner 2026-12-10 (P1): through the paint grid's triangles once it is built (the vertices of the cells whose boxes meet the tolerance square; a vertex used by no drawn cell is then out of reach), a full linear scan before (a progressive load); no visibility/selection filter.
      */
     [[nodiscard]] int pickVertexAt(double sx, double sy, double tolPx, double pxPerSceneUnit) const;
 
@@ -579,7 +579,7 @@ public:
      * @param[in] tolPx Nonnegative finite screen-distance tolerance in logical pixels.
      * @param[in] pxPerSceneUnit Positive finite isotropic canvas zoom converting scene units to pixels.
      * @param[in] boundaryOnly Whether to restrict to cached boundary flags; incomplete progressive boundary data can return no edges.
-     * @return Nearest stride-four original edge slot; equal-distance ties favor later cell/local slot, so an interior edge can return either half. Minus one for empty geometry/nonpositive zoom/no match. Full linear scan; no visibility/selection filter or grid acceleration.
+     * @return Nearest stride-four original edge slot. Owner 2026-12-10 (P3): an interior edge returns its half in the cell under (sx,sy) once the vertex adjacency is built (findEdgeNeighbour); before that (a progressive load), or outside every cell, equal-distance ties favor the later cell/local slot. Minus one for empty geometry/nonpositive zoom/no match. Owner 2026-12-10 (P1): through the paint grid's edges once it is built (each edge once, under the slot of the first cell that pushed it, so outside every cell an interior edge returns that half; ties favor the later of those slots), a full linear scan before (a progressive load); no visibility/selection filter.
      */
     [[nodiscard]] int pickEdgeAt(double sx, double sy, double tolPx, double pxPerSceneUnit,
                                  bool boundaryOnly) const;
@@ -600,19 +600,31 @@ public:
      */
     [[nodiscard]] int pickCellAt(const QPointF &scenePt) const;
 
-    /*! \brief Triangle indices whose centroid falls inside \p sceneRect.
-     *  Peer of `SWMM2DResultsLayer::pickCellsInRect`.
+    /*! \brief Cell indices overlapping \p sceneRect. Peer of `SWMM2DResultsLayer::pickCellsInRect`
+     *  (which still tests the centroid). Owner 2026-12-10 (P4): a cell is taken when one of its
+     *  display-fan triangles meets the rectangle (a corner inside either, or a crossing of their
+     *  sides), so a box touching a corner or crossing a cell selects it.
      * @param[in] sceneRect Finite scene-map rectangle, null gives empty.
-     * @return Owned original cell indices in mesh order whose display-fan area centroid lies inside. Skips empty fans; tests centroid rather than any geometry intersection. Quads use area-weighted fan centroid, degenerate fan falls back to first triangle centroid.
+     * @return Owned original cell indices ascending. Candidates come from the paint grid when it is built, else from every triangle (a progressive load). A side along a rectangle side does not count as a crossing (QLineF::BoundedIntersection).
      */
     [[nodiscard]] QVector<int> pickCellsInRect(const QRectF &sceneRect) const;
 
-    /*! \brief Triangle indices whose centroid falls inside \p scenePoly.
-     *  Peer of `SWMM2DResultsLayer::pickCellsInPolygon`.
-     * @param[in] scenePoly Finite scene-map polygon; fewer than three vertices gives empty, OddEvenFill containment.
-     * @return Owned original cell indices in mesh order whose display-fan area centroid lies inside. Skips empty fans; tests centroid rather than any geometry intersection. Quads use area-weighted fan centroid, degenerate fan falls back to first triangle centroid.
+    /*! \brief Cell indices overlapping the closed polygon \p scenePoly. Peer of
+     *  `SWMM2DResultsLayer::pickCellsInPolygon` (which still tests the centroid). Owner 2026-12-10
+     *  (P4): a cell is taken when one of its display-fan triangles meets the polygon (a corner of
+     *  either inside the other, OddEvenFill, or a crossing of their sides).
+     * @param[in] scenePoly Finite scene-map polygon; fewer than three vertices gives empty.
+     * @return Owned original cell indices ascending. Candidates come from the paint grid over the polygon's bounding rectangle when it is built, else from every triangle.
      */
     [[nodiscard]] QVector<int> pickCellsInPolygon(const QPolygonF &scenePoly) const;
+
+    /*! \brief Owner 2026-12-10 (P4): the edges meeting \p sceneRect as flat slots
+     *  (`mesh::edgeSlot(cell, edgeLocal)`), both halves of an interior edge. The edge tool's box.
+     * @param[in] sceneRect Finite scene-map rectangle, null gives empty.
+     * @param[in] boundaryOnly Keep the boundary edges only (none while a progressive load has no flags yet).
+     * @return Owned flat slots in cell order: an edge with an end inside the rectangle or crossing one of its sides (a segment along a side does not count). The cells come from pickCellsInRect's candidates.
+     */
+    [[nodiscard]] QVector<int> pickEdgesInRect(const QRectF &sceneRect, bool boundaryOnly) const;
 
     /*! \brief Barycentric Z sample at scene point (sx,sy). Returns NaN
      *  when the point is outside every triangle.
@@ -1526,6 +1538,9 @@ public:
     // that header for storage layout and threading contract.
     MeshSpatialGrid m_triGrid;
     MeshSpatialGrid m_edgeGrid;
+    /// Point picks (locateSceneTriAt): cells two diagonals wide, a few dozen candidates a
+    /// query, where the culling grids' sixteen-diagonal cells hold about a thousand.
+    MeshSpatialGrid m_pickGrid;
     QVector<QRectF> m_triBBoxes;  ///< parallel to m_sceneTris
     QVector<QRectF> m_edgeBBoxes; ///< parallel to m_sceneEdges
 

@@ -11,7 +11,7 @@
 #include "ui/dialogs/infilassigntoselectiondialog.h"
 
 #include "layers/swmm2dmeshlayer.h"
-#include "map/mapcanvas.h"
+#include "map/imapsurface.h"
 #include "map/meshcommands.h"
 #include "mesh/meshcellparams.h"
 #include "mesh/meshobjectref.h"
@@ -36,7 +36,7 @@
 namespace openswmmvis::ui
 {
 
-void InfilAssignToSelectionDialog::showFor(SWMM2DMeshLayer *meshLayer, MapCanvas *canvas,
+void InfilAssignToSelectionDialog::showFor(SWMM2DMeshLayer *meshLayer, IMapSurface *canvas,
                                            SelectionManager *selection,
                                            const QString &depthUnitLabel, QWidget *parent)
 {
@@ -63,7 +63,7 @@ void InfilAssignToSelectionDialog::showFor(SWMM2DMeshLayer *meshLayer, MapCanvas
 }
 
 InfilAssignToSelectionDialog::InfilAssignToSelectionDialog(SWMM2DMeshLayer *meshLayer,
-                                                           MapCanvas *canvas,
+                                                           IMapSurface *canvas,
                                                            SelectionManager *selection,
                                                            const QString &depthUnitLabel,
                                                            QWidget *parent)
@@ -83,7 +83,7 @@ InfilAssignToSelectionDialog::InfilAssignToSelectionDialog(SWMM2DMeshLayer *mesh
     refreshSelectionState();
 }
 
-void InfilAssignToSelectionDialog::rebind(SWMM2DMeshLayer *meshLayer, MapCanvas *canvas,
+void InfilAssignToSelectionDialog::rebind(SWMM2DMeshLayer *meshLayer, IMapSurface *canvas,
                                           SelectionManager *selection,
                                           const QString &depthUnitLabel)
 {

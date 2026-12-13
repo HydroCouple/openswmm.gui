@@ -21,7 +21,7 @@
 #include <QPointF>
 #include <QString>
 
-class MapCanvas;
+class IMapSurface;
 class SWMMModelLayer;
 
 namespace ConduitSplitPick
@@ -63,7 +63,7 @@ struct ConduitHit {
  *   isStreet false if no engine/getter failure. Returned layer pointer borrowed/raw; no selection
  *   or geometry mutation.
  */
-[[nodiscard]] ConduitHit pickConduit(const MapCanvas *canvas, const QPoint &pixel);
+[[nodiscard]] ConduitHit pickConduit(const IMapSurface *canvas, const QPoint &pixel);
 
 /*! prefix1, prefix2, … — first name free in \p layer, where the prefix
  *  is PreferencesManager::elementNamePrefix(\p elementKind).

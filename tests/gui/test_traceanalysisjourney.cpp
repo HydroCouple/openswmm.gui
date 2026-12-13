@@ -24,7 +24,13 @@
 #include "project/openswmmvisworkspace.h"
 #include "project/projectserializer.h"
 #include "render/legendoverlaystyle.h"
+#include "render/markershape.h"
+#include "render/sizechannel.h"
 #include "render/sublayers/feature/featuresublayer.h"
+#include "render/sublayers/feature/featuresublayerstyle.h"
+#include "scene/geoframe.h"
+#include "scene/networksnapshot.h"
+#include "swmmvis.h"
 #include "swmmvisprojectwindow.h"
 #include "ui/dialogs/traceanalysisdialog.h"
 #include "ui/panels/layertreepanel.h"
@@ -43,16 +49,21 @@
 #include <QJsonDocument>
 #include <QLineEdit>
 #include <QMenu>
+#include <QMessageBox>
 #include <QPainter>
+#include <QProgressBar>
+#include <QPushButton>
 #include <QProgressDialog>
 #include <QQmlEngine>
 #include <QResource>
 #include <QSortFilterProxyModel>
 #include <QStandardItemModel>
+#include <QStatusBar>
 #include <QTabWidget>
 #include <QTableView>
 #include <QWheelEvent>
 #include <QTimer>
+#include <QToolButton>
 #include <QTreeView>
 #include <QtTest>
 #include <cmath>
@@ -358,7 +369,8 @@ private slots:
         QSignalSpy failed(controller, &TraceController::failed);
         auto *picker = TraceAnalysisDialog::showFor(&w, false, false, "S");
         QVERIFY(!picker->isVisible());
-        QVERIFY(w.findChild<QProgressDialog *>("traceComputeProgress")->isVisible());
+        // Non-blocking: progress belongs to the main window's status bar, not a modal box.
+        QVERIFY(!w.findChild<QProgressDialog *>());
         QTRY_COMPARE_WITH_TIMEOUT(finish.count(), 1, 15000);
         QCOMPARE(failed.count(), 0);
         const auto package = registry->run(first).packagePath;
@@ -401,6 +413,305 @@ private slots:
         QTRY_COMPARE_WITH_TIMEOUT(finish.count(), 3, 10000);
         QCOMPARE(finish[2][1].toBool(), true);
         QCOMPARE(AnalysisStore::analyses(package, &error).size(), 1);
+        w.setHasChanges(false);
+    }
+    /** @brief A flow balance run leaves the app usable and reports through the main window
+     * (owner, 2026-12-10): while it runs, a status-bar progress entry and a Cancel analysis button
+     * that does not make the status bar taller; message log rows when it starts, finishes, is
+     * cancelled or fails; a second request while one runs is refused with a notice. */
+    void statusBarAndMessageLogReportTheAnalysis()
+    {
+        const auto inp = path("statusbar.inp"), out = path("statusbar.out"),
+                   rpt = path("statusbar.rpt");
+        QFile file(inp);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write(
+            "[TITLE]\nStatus bar analysis test\n[OPTIONS]\nFLOW_UNITS CMS\nFLOW_ROUTING DYNWAVE\n"
+            "START_DATE 10/01/2026\nEND_DATE 10/01/2026\nEND_TIME 01:00:00\nREPORT_STEP 00:05:00\n"
+            "ROUTING_STEP 00:00:05\n[JUNCTIONS]\nS 10 5\n[OUTFALLS]\nO 0 FREE NO\n"
+            "[CONDUITS]\nSO S O 100 0.013 0 0\n[XSECTIONS]\nSO CIRCULAR 2 0 0 0 1\n"
+            "[DWF]\nS FLOW 1\n[COORDINATES]\nS 0 0\nO 100 0\n[REPORT]\nNODES ALL\nLINKS ALL\n");
+        file.close();
+        QCOMPARE(swmm_engine_run(inp.toUtf8().constData(), rpt.toUtf8().constData(),
+                                 out.toUtf8().constData(), nullptr),
+                 0);
+        SWMMVis app;
+        app.resize(1000, 700);
+        app.show();
+        QPointer<SWMMVisProjectWindow> w = app.createProjectWindow(inp);
+        QList<QString> warnings, errors;
+        QVERIFY2(w && w->loadModel(warnings, errors), qPrintable(errors.join('\n')));
+        const auto snapshot = Snapshot::capture(w->modelLayer(), nullptr);
+        auto *registry = w->statsRegistry();
+        const auto runId = registry->beginRun(out, snapshot.toJson(), rpt);
+        registry->finishRun(runId, true, false);
+        auto *output = new SWMMResultsLayer(out, w->modelLayer(), w->modelLayer()->workspace());
+        QVERIFY(output->openResults(warnings, errors));
+        w->canvas()->addLayer(output, false);
+        w->setActiveResultsLayer(output);
+
+        auto *statusBar = app.statusBar();
+        auto *bar = statusBar->findChild<QProgressBar *>(QString(), Qt::FindDirectChildrenOnly);
+        auto *cancel = statusBar->findChild<QToolButton *>("statusBarCancelAnalysis");
+        QVERIFY(bar && cancel);
+        QTRY_VERIFY(bar->isHidden());
+        QVERIFY(cancel->isHidden());
+        auto *log =
+            app.findChild<QAbstractItemView *>(QStringLiteral("treeViewMessageLogs"))->model();
+        const auto rowsFrom = [log](int first) {
+            QStringList rows;
+            for (int r = first; r < log->rowCount(); ++r)
+                rows << log->index(r, 1).data().toString() + ": " +
+                            log->index(r, 2).data().toString();
+            return rows;
+        };
+        auto *controller = TraceController::forProject(w);
+        QSignalSpy finish(controller, &TraceController::finished);
+
+        // A run: the status bar names it and offers Cancel analysis; nothing modal.
+        int first = log->rowCount();
+        TraceAnalysisDialog::showFor(w, false, false, "S");
+        QVERIFY(controller->busy());
+        QVERIFY(!QApplication::activeModalWidget());
+        QVERIFY(!w->findChild<QProgressDialog *>());
+        QVERIFY(!bar->isHidden());
+        QCOMPARE(bar->toolTip(), QStringLiteral("Flow balance / travel time: Starting"));
+        QVERIFY(!cancel->isHidden() && cancel->isEnabled());
+        const int withButton = statusBar->sizeHint().height();
+        cancel->hide();
+        QCOMPARE(statusBar->sizeHint().height(), withButton);
+        cancel->show();
+        QTRY_COMPARE_WITH_TIMEOUT(finish.count(), 1, 15000);
+        QCOMPARE(finish[0][1].toBool(), false);
+        QVERIFY(cancel->isHidden());
+        QTRY_VERIFY(bar->isHidden());
+        auto rows = rowsFrom(first);
+        QVERIFY2(rows.contains("Information: Flow balance / travel time analysis started."),
+                 qPrintable(rows.join('\n')));
+        QVERIFY2(rows.contains("Information: Flow balance / travel time analysis finished: 1 "
+                               "estimate(s) ready."),
+                 qPrintable(rows.join('\n')));
+
+        // A second request while one runs, from the menu or the picker's Create layer, gets a
+        // notice (no box) and leaves the run alone; Cancel analysis stops it.
+        int boxes = 0;
+        QTimer dismiss;
+        dismiss.setInterval(10);
+        connect(&dismiss, &QTimer::timeout, this, [&boxes] {
+            if (auto *box = qobject_cast<QMessageBox *>(QApplication::activeModalWidget())) {
+                ++boxes;
+                box->done(QMessageBox::Ok);
+            }
+        });
+        dismiss.start();
+        first = log->rowCount();
+        TraceAnalysisDialog::recalculate(w, runId);
+        QVERIFY(controller->busy());
+        TraceAnalysisDialog::showFor(w, true, true, "S");
+        auto *picker =
+            w->findChild<TraceAnalysisDialog *>("flowTraceDialog", Qt::FindDirectChildrenOnly);
+        QVERIFY(picker);
+        picker->findChild<QDialogButtonBox *>()->button(QDialogButtonBox::Ok)->click();
+        QVERIFY(controller->busy());
+        cancel->click();
+        QVERIFY(!cancel->isEnabled());
+        QCOMPARE(bar->toolTip(), QStringLiteral("Flow balance / travel time: Cancelling"));
+        QTRY_COMPARE_WITH_TIMEOUT(finish.count(), 2, 15000);
+        QCOMPARE(finish[1][0].toString(), runId);
+        QCOMPARE(finish[1][1].toBool(), true);
+        QVERIFY(cancel->isHidden());
+        QTRY_VERIFY(bar->isHidden());
+        rows = rowsFrom(first);
+        QCOMPARE(rows.count("Warning: Flow balance: An analysis is already running. Wait for "
+                            "it to finish, or cancel it with Cancel analysis in the status bar."),
+                 2);
+        QCOMPARE(boxes, 0);
+        QVERIFY2(rows.filter("failed").isEmpty(), qPrintable(rows.join('\n')));
+        QVERIFY2(rows.contains("Information: Flow balance / travel time analysis cancelled."),
+                 qPrintable(rows.join('\n')));
+        QVERIFY2(rows.filter("analysis finished").isEmpty(), qPrintable(rows.join('\n')));
+
+        // A refused request is an error row; it never showed progress.
+        first = log->rowCount();
+        controller->run(runId, {}, 0, {}, snapshot);
+        QVERIFY(!controller->busy());
+        rows = rowsFrom(first);
+        QCOMPARE(rows.size(), 1);
+        QVERIFY2(rows[0].startsWith("Error: Flow balance / travel time analysis failed: "),
+                 qPrintable(rows[0]));
+        QVERIFY(cancel->isHidden());
+        QVERIFY(bar->isHidden());
+        w->setHasChanges(false);
+    }
+    /** @brief Owner 2026-12-10 ("It renders in 2D but not in the 3D view"; "Color the 3D pipes"):
+     * a shown flow balance row colors the 3D network's links and nodes it reaches as 2D paints
+     * them: the trace's color at the results x row x part opacity, a link's one width doubled (3D's
+     * convention, 3 px at least) and solid, a node's diameter, round. What it does not reach keeps
+     * the results' own; a hidden links part gives the links back; a results row above the trace
+     * keeps its features. */
+    void traceRowsColorThe3DNetwork()
+    {
+        using namespace openswmmvis::scene;
+        const auto inp = path("trace3d.inp"), out = path("trace3d.out"), rpt = path("trace3d.rpt");
+        QFile file(inp);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write(
+            "[TITLE]\nTrace colors in 3D\n[OPTIONS]\nFLOW_UNITS CMS\nFLOW_ROUTING DYNWAVE\n"
+            "START_DATE 10/01/2026\nEND_DATE 10/01/2026\nEND_TIME 01:00:00\nREPORT_STEP 00:05:00\n"
+            "ROUTING_STEP 00:00:05\n[JUNCTIONS]\nS 10 5\nX 10 5\nJ 9 5\n[OUTFALLS]\nO 0 FREE NO\n"
+            "[CONDUITS]\nSJ S J 100 0.013 0 0\nXJ X J 100 0.013 0 0\nJO J O 100 0.013 0 0\n"
+            "[XSECTIONS]\nSJ CIRCULAR 2 0 0 0 1\nXJ CIRCULAR 2 0 0 0 1\nJO CIRCULAR 2 0 0 0 1\n"
+            "[DWF]\nS FLOW 1\nX FLOW 1\n[COORDINATES]\nS 0 0\nX 0 80\nJ 100 0\nO 200 0\n"
+            "[REPORT]\nNODES ALL\nLINKS ALL\n");
+        file.close();
+        QCOMPARE(swmm_engine_run(inp.toUtf8().constData(), rpt.toUtf8().constData(),
+                                 out.toUtf8().constData(), nullptr),
+                 0);
+        std::unique_ptr<OpenSWMMVisWorkspace> workspace(
+            OpenSWMMVisWorkspace::newInstance({}, nullptr));
+        SWMMVisProjectWindow w(workspace.get(), inp);
+        QList<QString> warnings, errors;
+        QVERIFY2(w.loadModel(warnings, errors), qPrintable(errors.join('\n')));
+        const auto snapshot = Snapshot::capture(w.modelLayer(), nullptr);
+        auto *registry = w.statsRegistry();
+        const auto run = registry->beginRun(out, snapshot.toJson(), rpt);
+        registry->finishRun(run, true, false);
+        auto *output = new SWMMResultsLayer(out, w.modelLayer(), workspace.get());
+        QVERIFY(output->openResults(warnings, errors));
+        w.canvas()->addLayer(output, false);
+        w.setActiveResultsLayer(output);
+        QSignalSpy finish(TraceController::forProject(&w), &TraceController::finished);
+        TraceAnalysisDialog::showFor(&w, false, false, "S");
+        QTRY_COMPARE_WITH_TIMEOUT(finish.count(), 1, 15000);
+        QCOMPARE(finish[0][1].toBool(), false);
+        TraceSublayer *row = nullptr;
+        for (auto *sub : output->sublayers())
+            if (auto *trace = dynamic_cast<TraceSublayer *>(sub))
+                row = trace;
+        QVERIFY(row);
+        const TraceAnalysisLayer &trace = *row->layer();
+        const auto parts = trace.sublayers(); // Links, nodes, ...
+        QVERIFY(parts.size() >= 2 && trace.result() && trace.result()->dataset);
+        const auto &traced = trace.result()->dataset->snapshot;
+        const auto indexOf = [](const auto &items, const char *id) {
+            for (int i = 0; i < int(items.size()); ++i)
+                if (items[i].id == QLatin1String(id))
+                    return i;
+            return -1;
+        };
+        const int sNode = indexOf(traced.nodes, "S"), oNode = indexOf(traced.nodes, "O"),
+                  xNode = indexOf(traced.nodes, "X"), sjLink = indexOf(traced.links, "SJ");
+        QVERIFY(sNode >= 0 && oNode >= 0 && sjLink >= 0);
+        QVERIFY(trace.contributes(true, sNode) && trace.contributes(true, oNode) &&
+                trace.contributes(false, sjLink));
+        QVERIFY(xNode < 0 || !trace.contributes(true, xNode));
+
+        GeoFrame frame;
+        const auto network = buildNetworkSnapshot(*w.modelLayer(), frame);
+        QVERIFY(network);
+        QHash<QString, std::size_t> feature;
+        for (std::size_t f = 0; f < network->features.size(); ++f)
+            feature.insert(featureName(*w.modelLayer(), network->features[f]), f);
+        for (const char *name : {"S", "X", "O", "SJ", "XJ"})
+            QVERIFY2(feature.contains(QLatin1String(name)), name);
+        const std::size_t atS = feature["S"], atX = feature["X"], atO = feature["O"],
+                          atSJ = feature["SJ"], atXJ = feature["XJ"];
+        // NetworkSegment's straight RGBA8: red in the lowest byte, the alpha scaled.
+        const auto pack = [](const QColor &color, double scale) {
+            const QColor rgb = color.toRgb();
+            const int alpha = std::clamp(int(std::lround(rgb.alpha() * scale)), 0, 255);
+            return quint32(rgb.red()) | (quint32(rgb.green()) << 8) | (quint32(rgb.blue()) << 16) |
+                   (quint32(alpha) << 24);
+        };
+        const auto colorsNow = [&] { return buildResultColors(*output, *network); };
+        const QVector<QColor> linkColors = trace.colors(false), nodeColors = trace.colors(true);
+        const QVector<double> widths = trace.linkWidths(), sizes = trace.nodeSizes();
+        const double rowOpacity = row->opacity();
+        const double alpha = output->opacity() * rowOpacity;
+
+        row->setVisible(false);
+        const auto own = colorsNow();
+        row->setVisible(true);
+        const auto shown = colorsNow();
+        QVERIFY(own && shown);
+        QCOMPARE(shown->colors[atSJ], pack(linkColors[sjLink], alpha * parts[0]->opacity()));
+        QCOMPARE(shown->widths[atSJ], float(std::max(3.0, 2.0 * std::max(0.5, widths[sjLink]))));
+        QCOMPARE(shown->dashes[atSJ], float(int(Qt::SolidLine)));
+        QCOMPARE(shown->sizes[atSJ], 0.0f);
+        for (const auto &[f, i] : {std::pair{atS, sNode}, std::pair{atO, oNode}}) {
+            QCOMPARE(shown->colors[f], pack(nodeColors[i], alpha * parts[1]->opacity()));
+            QCOMPARE(shown->sizes[f], float(std::max(2.0, sizes[i])));
+            QCOMPARE(shown->shapes[f], float(int(OpenSWMM::Render::MarkerShape::Circle)));
+        }
+        // X and XJ are not on S's way down: the results' own.
+        for (const std::size_t f : {atX, atXJ}) {
+            QCOMPARE(shown->colors[f], own->colors[f]);
+            QCOMPARE(shown->widths[f], own->widths[f]);
+            QCOMPARE(shown->sizes[f], own->sizes[f]);
+        }
+
+        // The links part hidden: the links come back, the nodes stay.
+        parts[0]->setVisible(false);
+        const auto nodesOnly = colorsNow();
+        parts[0]->setVisible(true);
+        QCOMPARE(nodesOnly->colors[atSJ], own->colors[atSJ]);
+        QCOMPARE(nodesOnly->widths[atSJ], own->widths[atSJ]);
+        QCOMPARE(nodesOnly->colors[atS], shown->colors[atS]);
+
+        // The row at half its opacity: half the alpha.
+        row->setOpacity(0.5 * rowOpacity);
+        const auto half = colorsNow();
+        row->setOpacity(rowOpacity);
+        QCOMPARE(half->colors[atSJ], pack(linkColors[sjLink], 0.5 * alpha * parts[0]->opacity()));
+        // The nodes part at half its opacity: half the nodes' alpha, the links' as before.
+        const double nodesOpacity = parts[1]->opacity();
+        parts[1]->setOpacity(0.5 * nodesOpacity);
+        const auto halfNodes = colorsNow();
+        parts[1]->setOpacity(nodesOpacity);
+        QCOMPARE(halfNodes->colors[atS], pack(nodeColors[sNode], 0.5 * alpha * nodesOpacity));
+        QCOMPARE(halfNodes->colors[atSJ], shown->colors[atSJ]);
+
+        // A shown Conduits row keeps SJ when it lies above the trace, not below it.
+        auto *conduits = output->featureSublayer(SWMMModelLayer::CatConduits);
+        QVERIFY(conduits);
+        conduits->setVisible(true);
+        row->setVisible(false);
+        const auto conduitsOnly = colorsNow();
+        row->setVisible(true);
+        QVERIFY(conduitsOnly->colors[atSJ] != 0);
+        QVERIFY(conduitsOnly->colors[atSJ] != shown->colors[atSJ]);
+        const auto order = output->sublayers();
+        const int tracePlace = int(order.indexOf(row)), rowPlace = int(order.indexOf(conduits));
+        QVERIFY(tracePlace > rowPlace);
+        QCOMPARE(colorsNow()->colors[atSJ], shown->colors[atSJ]);
+        QVERIFY(output->moveSublayer(tracePlace, rowPlace));
+        const auto under = colorsNow();
+        QCOMPARE(under->colors[atSJ], conduitsOnly->colors[atSJ]);
+        QCOMPARE(under->widths[atSJ], conduitsOnly->widths[atSJ]);
+        // Junctions paint over Conduits, so that row now lies above the trace too and keeps S.
+        QVERIFY(order.indexOf(output->featureSublayer(SWMMModelLayer::CatJunctions)) > rowPlace);
+        QVERIFY(conduitsOnly->colors[atS] != shown->colors[atS]);
+        QCOMPARE(under->colors[atS], conduitsOnly->colors[atS]);
+
+        // Back on top of a Conduits row drawn as dots (C2; its width channel sizes the dot, C3):
+        // the trace draws SJ as its line, so the dot goes.
+        QVERIFY(output->moveSublayer(rowPlace, tracePlace));
+        OpenSWMM::Render::LineFeatureSublayerStyle *line = conduits->lineStyle();
+        QVERIFY(line);
+        OpenSWMM::Render::SizeChannel sized = line->widthChannel();
+        sized.enabled = true;
+        sized.attribute = line->attribute();
+        sized.rangeMode = OpenSWMM::Render::RangeMode::FixedUser;
+        sized.userMin = 0.0;
+        sized.userMax = 1.0;
+        sized.minPx = 20.0;
+        sized.maxPx = 40.0;
+        line->setRenderAsLine(false);
+        line->setWidthChannel(sized);
+        row->setVisible(false);
+        QTRY_VERIFY(colorsNow()->sizes[atSJ] > 0.0f);
+        row->setVisible(true);
+        QCOMPARE(colorsNow()->sizes[atSJ], 0.0f);
         w.setHasChanges(false);
     }
     /** @brief Verify running/canceled outputs produce marked partial analyses and completion refreshes the same analysis ID in place.

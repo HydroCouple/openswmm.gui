@@ -36,6 +36,7 @@ CategoryId categoryForLayerType(int t)
     case LayerTypeOrdinal::SWMM2DMeshLayer:
         return CatMeshes;
     case LayerTypeOrdinal::SWMM2DResultsLayer:
+    case LayerTypeOrdinal::SWMMParticleTraceLayer:
         return CatSwmm2DOutputs;
 
     case LayerTypeOrdinal::SWMMVectorLayer:

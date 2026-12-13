@@ -277,6 +277,42 @@ private slots:
         QCOMPARE(j.selection.selection(), expected);
         j.canvas.takeLayer(j.canvas.layers().indexOf(&active), false);
     }
+
+    void boxTouchingACornerSelectsTheCell()
+    {
+        // Owner 2026-12-10 (P4): a box takes every cell it overlaps, not the cells whose centroid
+        // it holds: here the corner (10,0) shared by the first triangle and the quad.
+        Journey j;
+        j.box(9.5, -1, 12, 1);
+        QCOMPARE(j.selection.selection(), j.refs({0, 2}));
+    }
+
+    void boxInsideOneTriangleSelectsIt()
+    {
+        Journey j;
+        j.box(1, 0.2, 3, 0.8);
+        QCOMPARE(j.selection.selection(), j.refs({0}));
+    }
+
+    void thinBoxCrossingSelectsTheCrossedCells()
+    {
+        // A thin box across the strip at y = 5 crosses both triangles and the quad; the centroid
+        // rule found the quad alone.
+        Journey j;
+        j.box(-1, 4.9, 31, 5.1);
+        QCOMPARE(j.selection.selection(), j.refs({0, 1, 2}));
+    }
+
+    void thinLassoCrossingSelectsTheCrossedCells()
+    {
+        Journey j;
+        j.tool.setMode(MapToolPick2DCells::Mode::Lasso);
+        j.mouse(QEvent::MouseButtonPress, -1, 4.9);
+        j.mouse(QEvent::MouseButtonPress, 31, 4.9);
+        j.mouse(QEvent::MouseButtonPress, 31, 5.1);
+        j.mouse(QEvent::MouseButtonDblClick, -1, 5.1);
+        QCOMPARE(j.selection.selection(), j.refs({0, 1, 2}));
+    }
 };
 
 QTEST_MAIN(TestMeshSelectionJourney)

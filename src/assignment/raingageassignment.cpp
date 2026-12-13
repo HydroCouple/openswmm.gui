@@ -13,7 +13,7 @@
 #include "core/gageassignment.h"
 #include "core/swmmdatetime.h"
 #include "layers/swmmmodellayer.h"
-#include "map/mapcanvas.h"
+#include "map/imapsurface.h"
 #include "map/mapundostack.h"
 #include "mesh/naturalnbinterpolator.h"
 #include "timeseries/timeseriesseriescommands.h"
@@ -1166,7 +1166,7 @@ Plan computePlan(const Input &in, Progress *progress)
 // Step 3 — apply
 // ===========================================================================
 
-QUndoCommand *makeApplyCommand(SWMMModelLayer *layer, MapCanvas *canvas, const Plan &plan,
+QUndoCommand *makeApplyCommand(SWMMModelLayer *layer, IMapSurface *canvas, const Plan &plan,
                                const QString &text)
 {
     if (!layer || !layer->engine() || !plan.error.isEmpty())

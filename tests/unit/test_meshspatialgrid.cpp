@@ -478,3 +478,38 @@ TEST(MeshSpatialGrid, CandidatesNonFinitePointYieldsEmptyRange)
     EXPECT_EQ(b, nullptr);
     EXPECT_EQ(e, nullptr);
 }
+
+// 16. Owner 2026-12-11 (the 3D view locked up zooming out over the Bellinge mesh): the mesh bed
+//     under a ray is found by a point query per march step (SWMM2DResultsLayer::pickCellAt), so
+//     a grid built for point queries (cells two diagonals wide) must keep a cell's candidate
+//     slice to a few triangles, not the thousand the default sixteen-diagonal cell holds. A
+//     250 x 250 quad mesh of 10 m cells, two triangles a quad: at most 64 candidates at any
+//     point, the point's own two among them.
+TEST(MeshSpatialGrid, PointQueryOverAQuadMeshVisitsFewCandidates)
+{
+    constexpr int kSide = 250;
+    constexpr double kCell = 10.0;
+    QVector<QRectF> boxes;
+    boxes.reserve(2 * kSide * kSide);
+    for (int j = 0; j < kSide; ++j)
+        for (int i = 0; i < kSide; ++i) {
+            const QRectF quad(QPointF(i * kCell, j * kCell), QSizeF(kCell, kCell));
+            boxes.append(quad); // the two triangles of a quad share its bbox
+            boxes.append(quad);
+        }
+    MeshSpatialGrid g;
+    g.rebuild(boxes, 2.0);
+    ASSERT_FALSE(g.isEmpty());
+    int worst = 0;
+    for (double x = 3.7; x < kSide * kCell; x += 97.3)
+        for (double y = 5.1; y < kSide * kCell; y += 89.7) {
+            const int *b = nullptr;
+            const int *e = nullptr;
+            g.candidatesAtPoint(x, y, b, e);
+            const int quad = int(y / kCell) * kSide + int(x / kCell);
+            EXPECT_NE(std::find(b, e, 2 * quad), e) << "(" << x << "," << y << ")";
+            EXPECT_NE(std::find(b, e, 2 * quad + 1), e) << "(" << x << "," << y << ")";
+            worst = std::max(worst, int(e - b));
+        }
+    EXPECT_LE(worst, 64) << "a point query scans " << worst << " candidate triangles";
+}

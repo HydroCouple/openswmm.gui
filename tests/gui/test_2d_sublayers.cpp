@@ -29,6 +29,7 @@
 #include "render/sublayers/meshnodesublayer.h"
 #include "render/sublayers/scalarfillsublayer.h"
 #include "render/sublayers/velocityvectorsublayer.h"
+#include "render/sublayers/watersurfacesublayer.h"
 
 using namespace OpenSWMM::Render;
 
@@ -305,6 +306,14 @@ private slots:
      *
      */
     void all_sublayers_emit_invalidated_on_style_change();
+
+    // 3D globe viewer P5.7: the water surface row (drawn in 3D only)
+    void waterSurface_identity_static();
+    void waterSurface_presetsWriteTheColors();
+    void waterSurface_json_roundTrip();
+    void waterSurface_propertyGridRows();
+    // Owner look R37: the water's boundary and its emphasis
+    void waterSurface_boundaryDefaultsAndBounds();
 };
 
 // ── MeshFill ────────────────────────────────────────────────────────────
@@ -1070,6 +1079,198 @@ void Test2DSublayers::scalarFill_invalid_custom_range_is_explicit()
     QCOMPARE(legend.size(), 1);
     QVERIFY(legend.front().label.contains("Invalid classification"));
     QVERIFY(std::isnan(legend.front().range.first));
+}
+
+// ── WaterSurface (3D globe viewer P5.7) ─────────────────────────────────
+void Test2DSublayers::waterSurface_identity_static()
+{
+    WaterSurfaceSublayer s(QStringLiteral("results2d.waterSurface"));
+    QCOMPARE(s.kind(), ISublayer::FillKind);
+    QCOMPARE(s.isDynamic(), false);
+    QCOMPARE(s.id(), QStringLiteral("results2d.waterSurface"));
+    QCOMPARE(s.displayName(), QStringLiteral("Water surface (3D)"));
+    QVERIFY(s.isVisible());
+    QCOMPARE(s.opacity(), 1.0);
+    QVERIFY(s.waterStyle());
+    QCOMPARE(s.style(), static_cast<SublayerStyle *>(s.waterStyle()));
+    // The 2D renderers draw nothing for it, and the legend has no row.
+    QCOMPARE(s.buildOrUpdateNode(nullptr, SublayerContext{}), nullptr);
+    QVERIFY(s.legendSymbolItems().isEmpty());
+    // A style edit, a visibility and an opacity change each invalidate the row once.
+    QSignalSpy invalidated(&s, &ISublayer::invalidated);
+    s.waterStyle()->setWaves(0.5);
+    s.setVisible(false);
+    s.setOpacity(0.5);
+    QCOMPARE(invalidated.count(), 3);
+}
+
+void Test2DSublayers::waterSurface_presetsWriteTheColors()
+{
+    WaterSurfaceStyle st;
+    QCOMPARE(st.waterType(), WaterSurfaceStyle::River);
+    QCOMPARE(st.shallowColor(), QColor(115, 158, 140));
+    QCOMPARE(st.deepColor(), QColor(13, 51, 64));
+    QCOMPARE(st.clarity(), 1.0);
+    QCOMPARE(st.waves(), 1.0);
+    QCOMPARE(st.glint(), 1.0);
+    QVERIFY(!st.shoreline()); // R37: the foam blurred the edge; off by default
+    QCOMPARE(st.shorelineWidth(), 0.05);
+    QVERIFY(st.animate());
+
+    QSignalSpy changed(&st, &SublayerStyle::styleChanged);
+    st.setWaterType(WaterSurfaceStyle::Floodwater);
+    QCOMPARE(st.waterType(), WaterSurfaceStyle::Floodwater);
+    QCOMPARE(st.shallowColor(), QColor(158, 133, 97));
+    QCOMPARE(st.deepColor(), QColor(77, 56, 31));
+    QCOMPARE(st.clarity(), 0.25);
+    QCOMPARE(changed.count(), 1);
+    st.setWaterType(WaterSurfaceStyle::Clear);
+    QCOMPARE(st.shallowColor(), QColor(140, 217, 217));
+    QCOMPARE(st.deepColor(), QColor(5, 46, 89));
+    QCOMPARE(st.clarity(), 3.0);
+
+    // A preset's own value leaves it; another value makes the water Custom, keeping the rest.
+    st.setDeepColor(QColor(5, 46, 89));
+    QCOMPARE(st.waterType(), WaterSurfaceStyle::Clear);
+    st.setDeepColor(QColor(1, 2, 3));
+    QCOMPARE(st.waterType(), WaterSurfaceStyle::Custom);
+    QCOMPARE(st.shallowColor(), QColor(140, 217, 217));
+    QCOMPARE(st.clarity(), 3.0);
+    st.setWaterType(WaterSurfaceStyle::Custom); // choosing Custom writes nothing
+    QCOMPARE(st.deepColor(), QColor(1, 2, 3));
+    st.setWaterType(WaterSurfaceStyle::River);
+    st.setClarity(2.0);
+    QCOMPARE(st.waterType(), WaterSurfaceStyle::Custom);
+}
+
+void Test2DSublayers::waterSurface_json_roundTrip()
+{
+    WaterSurfaceStyle a;
+    a.setWaterType(WaterSurfaceStyle::Clear);
+    a.setWaves(0.4);
+    a.setGlint(1.6);
+    a.setShoreline(false);
+    a.setShorelineWidth(0.12);
+    a.setAnimate(false);
+    a.setDrawOverTerrain(true);
+    a.setMinimumDepth(0.2);
+    a.setEdgeWidth(3.0);
+    a.setEdgeColor(QColor(200, 10, 20, 128));
+    a.setMinimumOpacity(0.8);
+    WaterSurfaceStyle b;
+    b.fromJson(a.toJson());
+    QCOMPARE(b.waterType(), WaterSurfaceStyle::Clear);
+    QCOMPARE(b.shallowColor(), QColor(140, 217, 217));
+    QCOMPARE(b.deepColor(), QColor(5, 46, 89));
+    QCOMPARE(b.clarity(), 3.0);
+    QCOMPARE(b.waves(), 0.4);
+    QCOMPARE(b.glint(), 1.6);
+    QVERIFY(!b.shoreline());
+    QCOMPARE(b.shorelineWidth(), 0.12);
+    QVERIFY(!b.animate());
+    QVERIFY(b.drawOverTerrain());
+    QCOMPARE(b.minimumDepth(), 0.2);
+    QCOMPARE(b.edgeWidth(), 3.0);
+    QCOMPARE(b.edgeColor(), QColor(200, 10, 20, 128));
+    QCOMPARE(b.minimumOpacity(), 0.8);
+    // A saved shoreline comes back on.
+    WaterSurfaceStyle foamy;
+    foamy.setShoreline(true);
+    WaterSurfaceStyle foamyBack;
+    foamyBack.fromJson(foamy.toJson());
+    QVERIFY(foamyBack.shoreline());
+
+    // A custom color comes back as Custom with the preset's other values.
+    WaterSurfaceStyle c;
+    c.setShallowColor(QColor(10, 200, 30));
+    WaterSurfaceStyle d;
+    d.fromJson(c.toJson());
+    QCOMPARE(d.waterType(), WaterSurfaceStyle::Custom);
+    QCOMPARE(d.shallowColor(), QColor(10, 200, 30));
+    QCOMPARE(d.deepColor(), QColor(13, 51, 64));
+    QCOMPARE(d.clarity(), 1.0);
+
+    // Nothing saved keeps the defaults.
+    WaterSurfaceStyle e;
+    e.fromJson(QJsonObject());
+    QCOMPARE(e.waterType(), WaterSurfaceStyle::River);
+    QCOMPARE(e.shallowColor(), QColor(115, 158, 140));
+    QVERIFY(e.animate());
+    QVERIFY(!e.drawOverTerrain());
+    QCOMPARE(e.minimumDepth(), 0.05);
+    QCOMPARE(e.edgeWidth(), 1.5);
+    QCOMPARE(e.minimumOpacity(), 0.55);
+}
+
+void Test2DSublayers::waterSurface_propertyGridRows()
+{
+    // The generic property grid edits the style: every setting is a row.
+    WaterSurfaceStyle style;
+    QPropertyModel model(&style, nullptr);
+    for (const char *name : {"waterType", "shallowColor", "deepColor", "clarity", "waves", "glint",
+                             "shoreline", "shorelineWidth", "animate", "drawOverTerrain",
+                             "minimumDepth", "edgeWidth", "edgeColor", "minimumOpacity"}) {
+        const QModelIndex row = findPropertyRow(&model, QModelIndex(), QString::fromLatin1(name));
+        QVERIFY2(row.isValid(), name);
+        // Edited in place, or (a bool) through its check box.
+        const Qt::ItemFlags flags = model.index(row.row(), 1, row.parent()).flags();
+        QVERIFY2(flags.testFlag(Qt::ItemIsEditable) || flags.testFlag(Qt::ItemIsUserCheckable),
+                 name);
+    }
+}
+
+void Test2DSublayers::waterSurface_boundaryDefaultsAndBounds()
+{
+    // Owner look R37 (P5 sub-plan): the water draws where it is deeper than minimumDepth (meters;
+    // the owner's 0.05, configurable), a line of edgeColor edgeWidth logical pixels wide marks
+    // that boundary, and the water hides at least minimumOpacity of what is under it.
+    WaterSurfaceStyle st;
+    QCOMPARE(st.minimumDepth(), 0.05);
+    QCOMPARE(st.edgeWidth(), 1.5);
+    QVERIFY(st.edgeColor().isValid());
+    QCOMPARE(st.edgeColor().alpha(), 255);
+    QVERIFY2(st.edgeColor().blue() > st.edgeColor().red() + 60 &&
+                 st.edgeColor().blue() > st.edgeColor().green() + 30 &&
+                 st.edgeColor().lightness() < 128,
+             qPrintable(st.edgeColor().name())); // a strong dark blue
+    QCOMPARE(st.minimumOpacity(), 0.55);
+
+    QSignalSpy changed(&st, &SublayerStyle::styleChanged);
+    st.setMinimumDepth(0.3);
+    st.setEdgeWidth(4.0);
+    st.setEdgeColor(QColor(1, 2, 3));
+    st.setMinimumOpacity(0.25);
+    QCOMPARE(changed.count(), 4);
+    QCOMPARE(st.minimumDepth(), 0.3);
+    QCOMPARE(st.edgeWidth(), 4.0);
+    QCOMPARE(st.edgeColor(), QColor(1, 2, 3));
+    QCOMPARE(st.minimumOpacity(), 0.25);
+    // The same values again, NaN and an invalid color change nothing.
+    st.setMinimumDepth(0.3);
+    st.setEdgeWidth(4.0);
+    st.setEdgeColor(QColor(1, 2, 3));
+    st.setMinimumOpacity(0.25);
+    st.setMinimumDepth(std::nan(""));
+    st.setEdgeWidth(std::nan(""));
+    st.setMinimumOpacity(std::nan(""));
+    st.setEdgeColor(QColor());
+    QCOMPARE(changed.count(), 4);
+    QCOMPARE(st.edgeColor(), QColor(1, 2, 3));
+    // Bounded: depth 0 to 10 m, width 0 (no line) to 8 px, opacity 0 to 1.
+    st.setMinimumDepth(-1.0);
+    QCOMPARE(st.minimumDepth(), 0.0);
+    st.setMinimumDepth(50.0);
+    QCOMPARE(st.minimumDepth(), 10.0);
+    st.setEdgeWidth(-2.0);
+    QCOMPARE(st.edgeWidth(), 0.0);
+    st.setEdgeWidth(20.0);
+    QCOMPARE(st.edgeWidth(), 8.0);
+    st.setMinimumOpacity(-0.5);
+    QCOMPARE(st.minimumOpacity(), 0.0);
+    st.setMinimumOpacity(1.5);
+    QCOMPARE(st.minimumOpacity(), 1.0);
+    // None of them is a preset's value: the water type stays.
+    QCOMPARE(st.waterType(), WaterSurfaceStyle::River);
 }
 
 QTEST_MAIN(Test2DSublayers)

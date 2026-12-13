@@ -32,6 +32,7 @@
 #include <QFileDialog>
 #include "ui/util/fileopendialog.h"
 #include "ui/util/tableclipboard.h"
+#include "ui/util/usernotice.h"
 #include <QFontDialog>
 #include <QFormLayout>
 #include <QGroupBox>
@@ -40,7 +41,6 @@
 #include <QLineEdit>
 #include <QMessageBox>
 #include <QMouseEvent>
-#include <QProgressDialog>
 #include <QPushButton>
 #include <QRegularExpression>
 #include <QSaveFile>
@@ -90,8 +90,7 @@ TraceAnalysisDialog *TraceAnalysisDialog::showFor(SWMMVisProjectWindow *p, bool 
     if (!d)
         d = new TraceAnalysisDialog(p);
     if (d->m_controller->busy()) {
-        d->m_progress->show();
-        d->m_progress->raise();
+        d->notifyBusy();
         return d;
     }
     output = output ? output : p->activeResultsLayer();
@@ -181,21 +180,8 @@ TraceAnalysisDialog::TraceAnalysisDialog(SWMMVisProjectWindow *p)
     connect(buttons, &QDialogButtonBox::accepted, this, &TraceAnalysisDialog::start);
     connect(buttons, &QDialogButtonBox::rejected, this, &TraceAnalysisDialog::reject);
     resize(420, 130);
-    m_progress = new QProgressDialog(tr("Preparing analysis…"), tr("Cancel"), 0, 0, p);
-    m_progress->setObjectName("traceComputeProgress");
-    m_progress->setMinimumDuration(0);
-    m_progress->setAutoClose(false);
-    m_progress->setWindowModality(Qt::WindowModal);
-    m_progress->hide();
-    connect(m_progress, &QProgressDialog::canceled, m_controller, &TraceController::cancel);
-    connect(m_controller, &TraceController::progress, this,
-            [this](int percent, const QString &stage) {
-                if (!m_pending)
-                    return;
-                m_progress->setRange(0, 100);
-                m_progress->setValue(percent);
-                m_progress->setLabelText(stage);
-            });
+    // Progress, cancel and the Message Log rows belong to the main window's status bar
+    // (SWMMVis::watchTraceController), so a running analysis does not block the app.
     connect(m_controller, &TraceController::resultReady, this, [this](std::shared_ptr<Result> r) {
         if (m_pending && r->dataset->runId == m_runId &&
             !(m_recalculating && m_controller->hasOpenLayer(r->id)))
@@ -206,7 +192,6 @@ TraceAnalysisDialog::TraceAnalysisDialog(SWMMVisProjectWindow *p)
             return;
         m_pending = false;
         m_recalculating = false;
-        m_progress->hide();
         QMessageBox::warning(m_project, tr("Analysis could not finish"), message);
     });
     connect(m_controller, &TraceController::finished, this, [this](const QString &id, bool) {
@@ -214,9 +199,14 @@ TraceAnalysisDialog::TraceAnalysisDialog(SWMMVisProjectWindow *p)
             return;
         m_pending = false;
         m_recalculating = false;
-        m_progress->hide();
     });
     qApp->installEventFilter(this);
+}
+void TraceAnalysisDialog::notifyBusy()
+{
+    openswmmvis::ui::notifyUser(this, openswmmvis::ui::NoticeSeverity::Warning,
+                                tr("An analysis is already running. Wait for it to finish, or "
+                                   "cancel it with Cancel analysis in the status bar."));
 }
 void TraceAnalysisDialog::setSeedNodes(const QStringList &nodes)
 {
@@ -243,6 +233,12 @@ void TraceAnalysisDialog::reject()
 }
 void TraceAnalysisDialog::start()
 {
+    // The app stays usable during a run, so the picker can be used again before it ends; a
+    // second request must not take over the running one's pending state.
+    if (m_controller->busy()) {
+        notifyBusy();
+        return;
+    }
     QStringList seeds;
     for (const auto &id : m_nodes->text().split(','))
         if (!id.trimmed().isEmpty())
@@ -253,14 +249,7 @@ void TraceAnalysisDialog::start()
     m_project->canvas()->unsetCursor();
     m_project->setProperty("tracePanelState", state());
     m_pending = true;
-    m_progress->reset();
-    m_progress->setRange(0, 0);
     const auto run = m_project->statsRegistry()->run(m_runId);
-    m_progress->setWindowTitle(m_travel ? tr("Travel time") : tr("Flow balance"));
-    m_progress->setLabelText(run.packagePath.isEmpty()
-                                 ? tr("Preparing average flows for this output…")
-                                 : tr("Using saved flow analysis…"));
-    m_progress->show();
     if (m_snapshot.nodes.isEmpty() && run.snapshot.isEmpty())
         m_snapshot = Snapshot::capture(m_project->modelLayer(), nullptr);
     m_recalculating = m_recalculate->isChecked();
@@ -278,18 +267,12 @@ void TraceAnalysisDialog::recalculate(SWMMVisProjectWindow *p, const QString &ru
     if (!d)
         d = new TraceAnalysisDialog(p);
     if (d->m_controller->busy()) {
-        d->m_progress->show();
-        d->m_progress->raise();
+        d->notifyBusy();
         return;
     }
     d->m_runId = runId;
     d->m_pending = true;
     d->m_recalculating = true;
-    d->m_progress->reset();
-    d->m_progress->setRange(0, 0);
-    d->m_progress->setWindowTitle(tr("Recalculate analysis"));
-    d->m_progress->setLabelText(tr("Rescanning the output and recomputing saved estimates…"));
-    d->m_progress->show();
     const auto run = p->statsRegistry()->run(runId);
     d->m_controller->recalculate(
         runId, {}, 0,

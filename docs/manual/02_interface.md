@@ -12,9 +12,9 @@ The whole main window. Commands live in three places at once:
 
 - the **menu bar**, where every capability has a menu home, including every
   Mesh 2D tab command under **Model → Mesh ▸**;
-- the **ribbon**, a tabbed compact toolbar with captioned groups (Home, Model,
-  Data, Terrain, Mesh 2D, Features, Analysis), with **Undo**, **Redo** and the
-  Command Palette launcher at the right end of the tab strip;
+- the **ribbon**, a tabbed compact toolbar with captioned groups (Home, View,
+  Model, Data, Terrain, Mesh 2D, Features, Analysis), with **Undo**, **Redo**
+  and the Command Palette launcher at the right end of the tab strip;
 - the **tool wheel** on every map: selection and navigation tools on every tab,
   plus the current tab's map modes;
 - the **playback strip** under the map, while the map has results;
@@ -179,10 +179,11 @@ results; check it to bring it back. The choice persists under
 
 | Tab | Groups (left to right) |
 |---|---|
-| **Home** | **Project** (New; Open; Save; stacks: Save As, Export Map; Copy View) · **Navigate** (Zoom In; Zoom Out; Zoom to Selection; Measure) · **Selection** (By Location; Search; stacks: Invert, Upstream; Downstream) · **Import** (stacks: SWMM Output, 2D Results; 2D Mesh, Vector Data; Raster Data, Delimited; Web Layers, WFS; Basemap) · **Run** (Execute; stacks: Pause, Cancel; Simulation Status) · **Window** (Panels ▾ — every dock toggle; stacks: Layer Styling, Styles; Welcome) |
-| **Model** | **Edit** (Edit Network) · **Nodes** (stacks: Junction, Outfall; Storage, Flow Divider; Virtual Junction, Inlet Junction; LID Node) · **Links** (stacks: Conduit, Pump; Orifice, Weir; Outlet) · **Catchment** (stacks: Subcatchment, Rain Gage; Assign Rain Gages, Snowpack; Unit Hydrograph; **Climate ▾** split button over Temperature, Wind, Snow, Evaporation, Solar Radiation and Frozen Ground) · **2D Mesh** (Generate Mesh) |
-| **Data** | **Data Objects** (stacks: Time Series, Curve; Pattern, Transect; Street, Inlet; Aquifer, LID Control; Control Rule) · **Processes** (stacks: Pollutant, Land Use; Reactions, Initial Quality; Water Age, Heat) · **Setup** (Simulation Options; Import Features; stacks: User Flags, Project CRS; Text Layers) |
-| **Terrain** *(contextual)* | **Active Terrain** · **Vertical Units** · **Invert Offsets** · **Profile** |
+| **Home** | **Project** (New; Open; Save; stacks: Save As, Export Map; Copy View) · **Navigate** (Zoom In; Zoom Out; Zoom to Selection; Measure) · **Selection** (By Location; Search; stacks: Invert, Upstream; Downstream) · **Import** (stacks: SWMM Output, 2D Results; 2D Mesh, Vector Data; Raster Data, Delimited; Web Layers, WFS; Basemap) · **Run** (Execute; stacks: Pause, Cancel; Simulation Status) |
+| **View** | **Renderer** (2D Canvas; 3D Scene) · **3D Display** (**Exaggeration** spin; **Ground** picker: one row per terrain of the project (Terrain: *name*; choosing it also makes it the active terrain), 2D mesh bed, Flat plane (lowest model elevation); **Ground opacity** slider: how much the ground hides what lies under it (at 100 % the network below the ground is hidden; the default 40 % shows it through at 60 %); **Network** picker: On the ground, At invert elevations, At invert elevations with the ground see-through; **2D mesh** picker: On the ground (the cells, edges and vertices painted on the ground), At its bed elevations (the mesh at its own bed; where the bed differs from the terrain the difference shows); the Layers panel's order counts between the 2D mesh and the imagery layers (basemaps, WMTS/WMS, rasters, drawn GIS layers): a layer above the mesh paints over its cells in 3D at its layer opacity, one below it shows under them. A choice that cannot apply is grayed, with the reason in its tooltip; a change of the ground's kind resets Network and 2D mesh to that ground's usual placements (a terrain: both on the ground; the mesh bed: the network on the ground; the flat plane: the network at its inverts), and the first terrain added to a project becomes its ground; stack: World Basemap, Surface Color) · **3D View** (Perspective; Orthographic; Plan; stacks: Lock Plan, North Up; View Controls) · **Lighting** (Sun and Lighting) · **Window** (Panels ▾ — every dock toggle; stacks: Layer Styling, Styles; Welcome) — see \ref manual_3d_view |
+| **Model** | **Edit** (Edit Network) · **Nodes** (stacks: Junction, Outfall; Storage, Flow Divider; Virtual Junction, Inlet Junction; LID Node) · **Links** (stacks: Conduit, Pump; Orifice, Weir; Outlet) · **Catchment** (stacks: Subcatchment, Rain Gage; Assign Rain Gages, Snowpack; Unit Hydrograph; **Climate ▾** split button over Temperature, Wind, Snow, Evaporation, Solar Radiation and Frozen Ground) · **2D Mesh** (Generate Mesh) · **Simulation** (Simulation Options) |
+| **Data** | **Data Objects** (stacks: Time Series, Curve; Pattern, Transect; Street, Inlet; Aquifer, LID Control; Control Rule) · **Processes** (stacks: Pollutant, Land Use; Reactions, Initial Quality; Water Age, Heat) · **Setup** (Import Features; stacks: User Flags, Project CRS; Text Layers) |
+| **Terrain** *(contextual)* | **Active Terrain** · **Vertical Units** · **Invert Offsets** · **Profile** · **Terrain Display** (Ground opacity, the View tab's slider; Hillshade; Elevation Tint) |
 | **Mesh 2D** *(contextual)* | **Mesh** (active-mesh picker over Auto-couple Nodes and Remap 1D↔2D; Burn Channels) · **Process** (**Show commands for** picker: Surface Flow, Infiltration, Groundwater, Surface Quality, Snow or Heat) · **Select** (Cells; Edges; Vertices; stack: Clear Selection, Edit in Table) · *the picked process's group* · **Cell Data** (From Raster; From Shapefile) · **Profile** (Mesh Profile) — see \ref manual_2d_mesh |
 | **Features** | **Layer** (New Layer) · **Edit** (Edit Features; Delete) · **Draw** (Point; Line; Polygon) · **Modify** (stacks: Add Part, Add Hole; Edit Vertices, Move) — see \ref manual_feature_layers |
 | **Analysis** | **Results Layers** (the **1D results** and **2D results** pickers) · **Report** (Summarize; Report; Tabular View; Tabular Results) · **Plots** (Time Series; 1D Profile; 2D Profile; stacks: Rainfall Visualization, Saved Profiles; Saved 2D Sections) · **Network** (stacks: Flow Balance Downstream, Flow Balance Upstream; Travel Time Downstream, Travel Time Upstream) · **Export** (Export 2D Results) · **Toolbox** (Analysis Toolbox) |
@@ -226,9 +227,8 @@ button ever loses its label:
 | **Full** | Large faces with the label under each icon, stacks with the label beside each icon; caption shown |
 | **Collapsed** | The whole group becomes one button with the group's icon, its caption and a chevron; clicking it lists the group's commands with their icons and labels |
 
-On the Home tab, **Import** folds first, **Window** next and then **Navigate**;
-**Run** and **Selection** never fold. On the other tabs the trailing groups fold
-first. Groups that host pickers rather than buttons — **Results Layers**, the
+On the Home tab, **Import** folds first and then **Navigate**; **Run** and
+**Selection** never fold. On the other tabs the trailing groups fold first. Groups that host pickers rather than buttons — **Results Layers**, the
 Terrain groups, the Mesh 2D pickers — and groups with a single command never
 fold. Home needs
 about 2200 px to show every group open, so Import is folded in most windows;

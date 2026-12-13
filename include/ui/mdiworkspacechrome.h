@@ -96,19 +96,6 @@ void refreshSubWindowTabToolTips(QMdiArea *area,
                                  const std::function<QString(QMdiSubWindow *)> &pathFor);
 
 /*!
- * \brief Take the close button off \a sub's tab, so the tab bar cannot close it.
- *
- * The button is deleted from both sides of the tab. QTabBar moves a tab's buttons with the tab
- * and adds close buttons only to new tabs, or to all tabs when tabsClosable is switched on, so the
- * tab stays without one. The tab's right-click menu (the sub-window's system menu) still offers
- * Close.
- * @param[in,out] area Optional tabbed MDI area; null, or an area with no QTabBar, is a no-op.
- * @param[in] sub Optional sub-window of \a area; one not in the area is a no-op.
- * @note Tab index is the position in subWindowList(), as setSubWindowTabVisible() assumes.
- */
-void removeSubWindowTabCloseButton(QMdiArea *area, QMdiSubWindow *sub);
-
-/*!
  * \brief Leave the platform's Close key (QKeySequence::Close) to the application: take it off
  *        each sub-window's own Close action in \a area, now and for every sub-window added later.
  *

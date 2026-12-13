@@ -260,6 +260,16 @@ public:
      */
     bool readCoordinateReference(CoordinateReference &out) const;
 
+    /*!
+     * \brief Read one root string attribute of the results file, such as `Conventions`,
+     *        `turbulence_model` or `order2_time_scheme` (written only for HANCOCK).
+     * \returns false when the file is not open or the attribute is absent or not a scalar
+     *          string; \p out is then empty, so older files read as before.
+     * @param[in] name Non-null attribute name on the root group.
+     * @param[out] out Cleared on entry; the trimmed value on success.
+     */
+    bool readRootStringAttribute(const char *name, QString &out) const;
+
     // ----- Time-series queries ---------------------------------------------
 
     /*!

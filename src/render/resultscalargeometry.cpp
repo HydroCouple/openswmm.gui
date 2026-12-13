@@ -178,6 +178,20 @@ QVector<ResultScalarPlacedLabel> placeResultScalarLabels(const ResultScalarGeome
                                                          int decimals, const QString &units,
                                                          bool contours, int maximum)
 {
+    return placeResultScalarLabels(
+        geometry,
+        [&transform](const QPointF &scene) -> std::optional<QPointF> {
+            return transform.map(scene);
+        },
+        viewport, font, decimals, units, contours, maximum);
+}
+
+QVector<ResultScalarPlacedLabel>
+placeResultScalarLabels(const ResultScalarGeometry &geometry,
+                        const ResultScalarLabelProjector &project, const QRectF &viewport,
+                        const QFont &font, int decimals, const QString &units, bool contours,
+                        int maximum, const std::function<bool(const QPointF &scene)> &shown)
+{
     QVector<ResultScalarPlacedLabel> result;
     if (!geometry.error.isEmpty() || maximum <= 0)
         return result;
@@ -187,7 +201,10 @@ QVector<ResultScalarPlacedLabel> placeResultScalarLabels(const ResultScalarGeome
     const auto add = [&](QPointF point, double value) {
         if (result.size() >= maximum)
             return;
-        const auto screen = transform.map(point);
+        const std::optional<QPointF> projected = project(point);
+        if (!projected)
+            return;
+        const QPointF screen = *projected;
         if (!viewport.isNull() && !viewport.contains(screen))
             return;
         const QString text =
@@ -200,6 +217,8 @@ QVector<ResultScalarPlacedLabel> placeResultScalarLabels(const ResultScalarGeome
         for (const auto &placed : result)
             if (placed.rect.adjusted(-6, -4, 6, 4).intersects(rect))
                 return;
+        if (shown && !shown(point))
+            return;
         result.append({text, rect});
     };
     if (contours) {

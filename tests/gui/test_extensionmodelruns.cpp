@@ -10,11 +10,16 @@
  */
 #include "swmmvis.h"
 #include "swmmvisprojectwindow.h"
+#include "animation/animationcontroller.h"
 #include "plugins/extensionstateregistry.h"
 #include "sdk/IModelRuns.hpp"
 #include "simulation/simulationrunner.h"
 #include "simulation/simulationstatusmodel.h"
 #include "layers/swmmresultslayer.h"
+#include "layers/swmm2dresultslayer.h"
+#include "scene/globeview.h"
+#include "scene/meshsnapshot.h"
+#include "scene/terraindisplaymodel.h"
 #include "map/mapcanvas.h"
 #include "map/swmmlayerqsgrenderer.h"
 #include "map/swmm2dmeshqsgrenderer.h"
@@ -24,12 +29,14 @@
 #include <QDebug>
 #include <QDialog>
 #include <QDir>
+#include <QElapsedTimer>
 #include <QFile>
 #include <QFileInfo>
 #include <QMdiArea>
 #include <QMessageBox>
 #include <QQmlEngine>
 #include <QScopeGuard>
+#include <QSet>
 #include <QSettings>
 #include <QStandardPaths>
 #include <QTest>
@@ -167,6 +174,120 @@ class TestExtensionModelRuns final : public QObject
     static bool written(const QString &file)
     {
         return !file.isEmpty() && QFileInfo(file).isFile() && QFileInfo(file).size() > 0;
+    }
+
+    /** @brief The first 2D results layer on the current model's map, or null. */
+    SWMM2DResultsLayer *results2D() const
+    {
+        for (auto *layer : mProject->canvas()->layers())
+            if (auto *results = qobject_cast<SWMM2DResultsLayer *>(layer))
+                return results;
+        return nullptr;
+    }
+    /** @brief Live frames a run's results layer published, and those the 3D view showed. */
+    struct LiveObservation {
+        QSet<quint64> published; ///< The live layer's frame revisions.
+        QSet<quint64> shown;     ///< Those the 3D mesh's colors, fields and water carried.
+        QSet<int> shownTimes;    ///< The times of those.
+        QSet<QString> contents;  ///< The fields' and water's contents shown with them.
+    };
+    /** @brief Watch a run's live 2D results layer against the 3D view until the run settles or
+     * \p limitMs passes; every poll is a row of `observations.csv` in the case folder.
+     * @param[in] run Attempt UUID. @param[in] globe The model's 3D view. @param[in] limitMs Cap.
+     * @return The live frames published and those shown. */
+    LiveObservation observeLive3D(const QUuid &run, scene::GlobeView &globe, qint64 limitMs)
+    {
+        LiveObservation seen;
+        QFile log(path("observations.csv"));
+        if (!log.open(QIODevice::WriteOnly | QIODevice::Truncate))
+            return seen;
+        log.write("ms,source_frames,layer_time,layer_rev,primary_1d,fallback_is_live,following,"
+                  "placement_on_ground,on_ground,colors_time,colors_rev,fields_time,fields_rev,"
+                  "levels_time,levels_rev,shows,colors_hash,fields_hash,levels_hash\n");
+        // The contents, not the tags: a snapshot rebuilt for a frame may hold the last one's.
+        const auto bits = [](const void *p, std::size_t n) {
+            return QString::number(qHashBits(p, n), 16);
+        };
+        QElapsedTimer clock;
+        clock.start();
+        while (!mRegistry->operation(run).isTerminal() && clock.elapsed() < limitMs) {
+            QTest::qWait(2);
+            SWMM2DResultsLayer *live = results2D();
+            if (!live || !live->source() || !live->source()->isLive() ||
+                live->currentTimeIndex() < 0)
+                continue;
+            const int time = live->currentTimeIndex();
+            const quint64 revision = live->frameRevision();
+            const auto colors = globe.meshColors();
+            const auto fields = globe.meshFields();
+            const auto levels = globe.waterLevels();
+            const auto same = [&](const auto &snapshot) {
+                return snapshot->time == time && snapshot->frameRevision == revision;
+            };
+            const bool shows =
+                colors && same(colors) && (!fields || same(fields)) && (!levels || same(levels));
+            size_t fieldsHash = 0;
+            if (fields)
+                for (const auto &layer : fields->layers)
+                    fieldsHash ^= qHashBits(layer.values.data(),
+                                            layer.values.size() * sizeof(layer.values[0])) ^
+                                  qHashBits(layer.colors.data(),
+                                            layer.colors.size() * sizeof(layer.colors[0]));
+            const QString levelsHash =
+                levels ? bits(levels->texels.data(), levels->texels.size() * sizeof(float))
+                       : QString();
+            seen.published.insert(revision);
+            if (shows) {
+                seen.shown.insert(revision);
+                seen.shownTimes.insert(time);
+                seen.contents.insert(QString::number(fieldsHash, 16) + QLatin1Char('/') +
+                                     levelsHash);
+            }
+            const AnimationController *animation = mApp->mAnimationController;
+            log.write(QStringLiteral("%1,%2,%3,%4,%5,%6,%7,%8,%9,%10,%11,%12,%13,%14,%15,%16,%17,"
+                                     "%18,%19\n")
+                          .arg(clock.elapsed())
+                          .arg(live->source()->timeCount())
+                          .arg(time)
+                          .arg(revision)
+                          .arg(int(animation->primaryLayer() != nullptr))
+                          .arg(int(animation->fallback2DLayer() == live))
+                          .arg(int(animation->isFollowingLive()))
+                          .arg(int(globe.heightField().meshOnGround()))
+                          .arg(globe.mesh() ? int(globe.mesh()->onGround) : -1)
+                          .arg(colors ? colors->time : -2)
+                          .arg(colors ? colors->frameRevision : 0)
+                          .arg(fields ? fields->time : -2)
+                          .arg(fields ? fields->frameRevision : 0)
+                          .arg(levels ? levels->time : -2)
+                          .arg(levels ? levels->frameRevision : 0)
+                          .arg(int(shows))
+                          .arg(colors ? bits(colors->colors.data(),
+                                             colors->colors.size() * sizeof(colors->colors[0]))
+                                      : QString())
+                          .arg(QString::number(fieldsHash, 16))
+                          .arg(levelsHash)
+                          .toUtf8());
+        }
+        qInfo("live frames published %lld, shown in 3D %lld (observations in %s)",
+              qlonglong(seen.published.size()), qlonglong(seen.shown.size()),
+              qPrintable(log.fileName()));
+        return seen;
+    }
+    /** @brief The 3D view stepped with the live layer: each frame shows unless the next lands
+     * before the view's rebuild, so most frames, never one; and the frames' times shown bring
+     * their own water (snapshots tagged with a frame may hold an earlier one's arrays). */
+    static void verifyLive3D(const LiveObservation &seen)
+    {
+        QVERIFY2(seen.published.size() >= 5, "the run published too few live frames to judge");
+        QVERIFY2(seen.shown.size() * 2 >= seen.published.size(),
+                 qPrintable(QStringLiteral("the 3D view showed %1 of %2 live frames")
+                                .arg(seen.shown.size())
+                                .arg(seen.published.size())));
+        QVERIFY2(seen.contents.size() * 2 >= seen.shownTimes.size(),
+                 qPrintable(QStringLiteral("the 3D view showed %1 times with %2 different waters")
+                                .arg(seen.shownTimes.size())
+                                .arg(seen.contents.size())));
     }
 
 private slots:
@@ -327,6 +448,96 @@ private slots:
         QVERIFY2(!third.isNull(), qPrintable(error));
         QVERIFY2(mDialogs.isEmpty(), qPrintable(mDialogs.join('\n')));
         QCOMPARE(settle(third).phase, ProcessPhase::Succeeded);
+    }
+    /** @brief Owner 2026-12-12 ("the water surface in 3d does not appear to be animating in live
+     * mode"; "it's on the terrain, and the time keeps advancing"): a rerun over saved 2D results,
+     * the 3D view showing them with the mesh on the ground, steps the 3D mesh with the live frames
+     * as the 2D map does. */
+    void liveRunStepsThe3DMeshOnTheGround()
+    {
+        // The dam break in a projected CRS (the 3D view's globe frame), with more report steps.
+        const auto projected =
+            fixtureCopy("fixture/projected.inp", "THREADS              1",
+                        "THREADS              1\nCRS                  EPSG:32632",
+                        QStringLiteral(SDK_MODEL_RUNS_2D_FIXTURE_PATH));
+        QVERIFY(!projected.isEmpty());
+        const auto longer = fixtureCopy("fixture/longer.inp", "END_TIME             0:00:06",
+                                        "END_TIME             0:05:00", projected);
+        QVERIFY(!longer.isEmpty());
+        QVERIFY(openModel(longer));
+
+        // Saved results first, as the owner's project had.
+        auto options = request();
+        options.overwriteOutputs = true;
+        QString error;
+        const auto first = start(options, &error);
+        QVERIFY2(!first.isNull(), qPrintable(error));
+        QCOMPARE(settle(first).phase, ProcessPhase::Succeeded);
+        QTRY_VERIFY(results2D() && results2D()->source() && !results2D()->source()->isLive());
+
+        // The 3D view showing them, the mesh on the ground.
+        mProject->setMapRenderer(SWMMVisProjectWindow::MapRenderer::Scene3D);
+        scene::GlobeView *globe = mProject->globeView();
+        QVERIFY(globe);
+        mProject->terrainDisplay()->setMeshPlacement(scene::MeshPlacement::Draped);
+        QTRY_VERIFY(globe->mesh() && globe->mesh()->onGround && globe->meshColors());
+
+        // The rerun replaces the saved results' layer with a live one. This model's mesh is its
+        // results' alone: neither layer is there for a moment, and the mesh stays on the ground
+        // (owner 2026-12-13: it went back to its bed).
+        options = request();
+        options.overwriteOutputs = true;
+        const auto second = start(options, &error);
+        QVERIFY2(!second.isNull(), qPrintable(error));
+        QTRY_VERIFY(results2D() && results2D()->source() && results2D()->source()->isLive());
+        QCOMPARE(mProject->terrainDisplay()->display().heightSource, scene::HeightSource::MeshBed);
+        QCOMPARE(mProject->terrainDisplay()->display().meshPlacement, scene::MeshPlacement::Draped);
+        const LiveObservation seen = observeLive3D(second, *globe, 600000);
+        QCOMPARE(settle(second).phase, ProcessPhase::Succeeded);
+        verifyLive3D(seen);
+    }
+    /** @brief Owner 2026-12-12, their own case: the Bellinge project (the terrain its Ground, the
+     * mesh Draped, the saved 2D results in the 3D view) rerun live steps the 3D mesh with the live
+     * layer. Set LIVE_3D_BELLINGE_OSWP to a copy of the project (it is overwritten); the run is
+     * watched for LIVE_3D_SECONDS (default 120) and then cancelled. */
+    void liveBellingeRunStepsThe3DMesh()
+    {
+        const QString oswp = qEnvironmentVariable("LIVE_3D_BELLINGE_OSWP");
+        if (oswp.isEmpty())
+            QSKIP("Set LIVE_3D_BELLINGE_OSWP to a copy of the Bellinge 2D project");
+        mDirectory = QFileInfo(oswp).absolutePath();
+        mApp = std::make_unique<SWMMVis>();
+        mApp->openProjectFile(oswp);
+        QTRY_VERIFY_WITH_TIMEOUT(mApp->activeProjectWindow(), 60000);
+        mProject = mApp->activeProjectWindow();
+        QTRY_VERIFY_WITH_TIMEOUT(mRegistry->session(mProject->extensionSessionId()).status ==
+                                     SessionStatus::Ready,
+                                 120000);
+        QTRY_VERIFY_WITH_TIMEOUT(results2D() && results2D()->source() &&
+                                     !results2D()->source()->isLive() &&
+                                     results2D()->currentTimeIndex() >= 0,
+                                 120000);
+        if (mProject->mapRenderer() != SWMMVisProjectWindow::MapRenderer::Scene3D)
+            mProject->setMapRenderer(SWMMVisProjectWindow::MapRenderer::Scene3D);
+        scene::GlobeView *globe = mProject->globeView();
+        QVERIFY(globe);
+        QCOMPARE(mProject->terrainDisplay()->display().heightSource, scene::HeightSource::Terrain);
+        QCOMPARE(mProject->terrainDisplay()->display().meshPlacement, scene::MeshPlacement::Draped);
+        QTRY_VERIFY_WITH_TIMEOUT(globe->mesh() && globe->mesh()->onGround && globe->meshColors(),
+                                 120000);
+
+        auto options = request();
+        options.overwriteOutputs = true;
+        QString error;
+        const auto run = start(options, &error);
+        QVERIFY2(!run.isNull(), qPrintable(error));
+        const qint64 seconds = qEnvironmentVariableIntValue("LIVE_3D_SECONDS") > 0
+                                   ? qEnvironmentVariableIntValue("LIVE_3D_SECONDS")
+                                   : 120;
+        const LiveObservation seen = observeLive3D(run, *globe, seconds * 1000);
+        QVERIFY(mApp->requestRunCancellation(run, &error));
+        QVERIFY(settle(run).isTerminal());
+        verifyLive3D(seen);
     }
     /** @brief A 2D results file, which outputDirectory cannot move, refuses a repeated run
      * without consent and is replaced with it. */

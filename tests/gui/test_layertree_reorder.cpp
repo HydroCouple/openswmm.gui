@@ -359,7 +359,8 @@ private slots:
                 {"OpenSWMM::Render::FlowArrowSublayer", "FlowArrows"},
                 {"OpenSWMM::Render::DepthColorRampSublayer", "DepthFill"},
                 {"OpenSWMM::Render::CellDepthFillSublayer", "DepthFill"},
-                {"OpenSWMM::Render::SmoothDepthFillSublayer", "DepthFill"}};
+                {"OpenSWMM::Render::SmoothDepthFillSublayer", "DepthFill"},
+                {"OpenSWMM::Render::WaterSurfaceSublayer", "WaterSurface"}};
             return byClass.value(name);
         };
         int checked = 0;

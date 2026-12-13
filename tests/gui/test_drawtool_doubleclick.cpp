@@ -30,14 +30,17 @@
 #include "layers/swmmmodellayer.h"
 #include "map/mapcanvas.h"
 #include "map/tools/maptooladdsubcatchment.h"
+#include "map/tools/maptoolmeasure.h"
 #include "project/openswmmvisworkspace.h"
 #include "swmmvisprojectwindow.h"
+#include "ui/theme/thememanager.h"
 
 #include <QApplication>
 #include <QDate>
 #include <QDateTime>
 #include <QPoint>
 #include <QPointF>
+#include <QPushButton>
 #include <QTime>
 #include <QVector>
 
@@ -52,6 +55,7 @@ private slots:
     void doubleClickKeepsTheClickedVertex();
     void triangleFromThreeGesturesIsCreated();
     void doubleClickInPlaceDoesNotDuplicateAVertex();
+    void measurePanelShowsTheWholeClearButton();
 
 private:
     OpenSWMMVisWorkspace *m_workspace = nullptr;
@@ -202,6 +206,27 @@ void TestDrawToolDoubleClick::doubleClickInPlaceDoesNotDuplicateAVertex()
     QVERIFY2(poly.size() == 3, qPrintable(QStringLiteral("expected 3 distinct vertices, got %1 — "
                                                          "a coincident vertex was kept")
                                               .arg(poly.size())));
+}
+
+/** @brief The measure panel's Clear button is as wide as its label needs under the chrome
+ *  style sheet the application installs. It was pinned to 54 px, which cut "Clear" off. */
+void TestDrawToolDoubleClick::measurePanelShowsTheWholeClearButton()
+{
+    openswmmvis::ui::ThemeManager::instance()->apply();
+    auto *tool = m_window->findChild<OpenSWMMVisMapToolMeasure *>();
+    QVERIFY(tool);
+    m_canvas->setActiveTool(tool);
+    auto *clear = m_window->findChild<QPushButton *>(QStringLiteral("measureClearButton"));
+    QVERIFY(clear);
+    QTRY_VERIFY(clear->isVisible());
+    const int needed = clear->sizeHint().width();
+    const int shown = clear->width();
+    m_canvas->setActiveTool(nullptr);
+    qApp->setStyleSheet(QString());
+    QVERIFY2(
+        shown >= needed,
+        qPrintable(
+            QStringLiteral("Clear is %1 px wide; its label needs %2 px").arg(shown).arg(needed)));
 }
 
 QTEST_MAIN(TestDrawToolDoubleClick)

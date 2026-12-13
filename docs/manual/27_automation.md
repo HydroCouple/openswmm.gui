@@ -23,6 +23,11 @@ its own Python.
 The run commands (**Run Script**, **Run Interactive**, **Run Isolated** and
 **Stop**) are on the editor's toolbar and in the **Workspace** dock.
 
+The Automation docks start hidden. **Panels** → **Workspace** opens the
+Workspace on the right side of the window, and **Python Console** opens the
+console at the bottom with **Output**. SWMMVis keeps each dock where you
+leave it, open or closed, the next time it starts.
+
 ## Step-by-step
 
 ### Installation
@@ -45,8 +50,9 @@ The license texts of that Python and of every package in it are in
 and under the installation's `share` folder on Windows and Linux.
 `THIRD_PARTY_NOTICES.txt` there names each component and its license.
 
-The extension is enabled and disabled like any other, in **Tools → Plugins…**
-(see \ref manual_extensions); **--no-extensions** also leaves it out.
+The extension is enabled and disabled like any other, in **Tools → Plugins…** or
+**Preferences → Extensions → Installed** (see \ref manual_extensions);
+**--no-extensions** also leaves it out.
 
 ### Starting Python
 

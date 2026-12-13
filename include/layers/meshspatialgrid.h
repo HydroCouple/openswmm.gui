@@ -116,10 +116,11 @@ struct MeshSpatialGrid {
      * Complexity: O(B + N) where B = number of bbox–cell memberships and
      * N = total cells. Two linear passes plus a prefix-sum.
      * @param[in] bboxes Owned-by-caller rectangle values in one consistent coordinate system, copied only as occupancy memberships; original vector indices remain the output identities. Finite nonnegative dimensions are accepted, including axis-aligned edges.
-     * @note Clears prior state first. Nonfinite/negative rectangles are skipped; a set consisting only of zero-diagonal points leaves the index empty. Uniform cell size uses sixteen times the upper median positive diagonal with a 1e-6 minimum and a coarse resolution cap. Requires practical coordinate/span magnitudes representable by int cell indices.
+     * @param[in] cellsPerDiagonal The cell size as a multiple of the upper median positive diagonal: 16 (the default) for culling and the flow particles' residency rectangles; 2 for a grid answering point queries (candidatesAtPoint), whose slices then hold a few dozen entries.
+     * @note Clears prior state first. Nonfinite/negative rectangles are skipped; a set consisting only of zero-diagonal points leaves the index empty. Uniform cell size uses \p cellsPerDiagonal times the upper median positive diagonal with a 1e-6 minimum and a coarse resolution cap. Requires practical coordinate/span magnitudes representable by int cell indices.
      * @note No exact rectangle copies are retained, so query() returns candidates rather than exact intersections. Requires exclusive access and invalidates candidate pointers; all public grid arrays must retain the generated invariants.
      */
-    void rebuild(const QVector<QRectF> &bboxes);
+    void rebuild(const QVector<QRectF> &bboxes, double cellsPerDiagonal = 16.0);
 
     /*! \brief Return candidate bbox indices from every grid cell touched by \p rect.
      *

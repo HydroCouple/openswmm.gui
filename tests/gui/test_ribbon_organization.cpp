@@ -3,7 +3,9 @@
  * @brief     Ribbon organization contract on the real main window (process-aware editing plan,
  *            Phase 1, Map tools plan 2026-12-02): one ribbon face per command, Undo, Redo and
  *            the command palette at the right end of the tab strip, the core map tools on the
- *            map tool wheel, no View tab, no Animation tab (the playback strip replaced it),
+ *            map tool wheel, the View tab back after Home for the renderer, 3D display, 3D camera,
+ *            sun and window faces (owner 2026-12-09), no Animation tab (the playback strip
+ *            replaced it),
  *            stacks inside the row budget, catalog tab fields that match the mounted placement,
  *            and every catalog command reachable from a menu or a toolbar.
  *
@@ -76,6 +78,7 @@
 #include <QSet>
 #include <QScopeGuard>
 #include <QSignalSpy>
+#include <QSlider>
 #include <QTabBar>
 #include <QTest>
 #include <QTimer>
@@ -215,15 +218,17 @@ private slots:
                  qPrintable(QStringLiteral("\n  ") + failures.join(QStringLiteral("\n  "))));
     }
 
-    /** @brief Seven tabs in the order Home · Model · Data · Terrain · Mesh 2D · Features ·
-     *  Analysis (Data Objects, Processes and Setup moved from Model to Data, D2-B); View and
-     *  Animation are gone; Terrain, Mesh 2D and the playback strip start hidden. */
+    /** @brief Eight tabs in the order Home · View · Model · Data · Terrain · Mesh 2D · Features ·
+     *  Analysis (Data Objects, Processes and Setup moved from Model to Data, D2-B; View back for
+     *  the renderer, 3D display, 3D camera, sun and window faces, owner 2026-12-09; Simulation
+     *  Options on Model); Animation is gone; Terrain, Mesh 2D and the playback strip start
+     *  hidden. */
     void tabsAreTheOrganizedSet()
     {
         const QStringList ids = m_controller->tabIds();
         int previousIndex = -1;
         for (const char *id :
-             {"home", "model", "data", "terrain", "mesh2d", "features", "analysis"}) {
+             {"home", "view", "model", "data", "terrain", "mesh2d", "features", "analysis"}) {
             const int index = ids.indexOf(QLatin1String(id));
             QVERIFY2(index > previousIndex, qPrintable(ids.join(QStringLiteral(" · "))));
             previousIndex = index;
@@ -235,14 +240,23 @@ private slots:
                     captions << group->caption();
             return captions;
         };
-        QCOMPARE(captionsOf("model"), (QStringList{QStringLiteral("Edit"), QStringLiteral("Nodes"),
-                                                   QStringLiteral("Links"),
-                                                   QStringLiteral("Catchment"),
-                                                   QStringLiteral("2D Mesh")}));
+        QCOMPARE(captionsOf("model"),
+                 (QStringList{QStringLiteral("Edit"), QStringLiteral("Nodes"),
+                              QStringLiteral("Links"), QStringLiteral("Catchment"),
+                              QStringLiteral("2D Mesh"), QStringLiteral("Simulation")}));
         QCOMPARE(captionsOf("data"),
                  (QStringList{QStringLiteral("Data Objects"), QStringLiteral("Processes"),
                               QStringLiteral("Setup")}));
-        QVERIFY2(!ids.contains(QStringLiteral("view")), "the View tab is still mounted");
+        QCOMPARE(captionsOf("view"),
+                 (QStringList{QStringLiteral("Renderer"), QStringLiteral("3D Display"),
+                              QStringLiteral("3D View"), QStringLiteral("Lighting"),
+                              QStringLiteral("Window")}));
+        QCOMPARE(captionsOf("terrain"),
+                 (QStringList{QStringLiteral("Active Terrain"), QStringLiteral("Vertical Units"),
+                              QStringLiteral("Invert Offsets"), QStringLiteral("Profile"),
+                              QStringLiteral("Terrain Display")}));
+        QVERIFY2(m_controller->isTabVisible(QStringLiteral("view")),
+                 "the View tab is not contextual: its faces are reachable before a project opens");
         QVERIFY2(!ids.contains(QStringLiteral("results")), "the Animation tab is still mounted");
         // No project is open, so none of the contextual tabs has content.
         QVERIFY(!m_controller->isTabVisible(QStringLiteral("terrain")));
@@ -251,6 +265,70 @@ private slots:
                  "the playback strip must stay hidden until a results layer exists");
         QVERIFY2(m_win->centralWidget()->isAncestorOf(m_playback),
                  "the playback strip belongs under the map, in the central widget");
+    }
+
+    /** @brief Owner 2026-12-09: the View tab holds the renderer switch, the 3D display settings
+     *  (exaggeration, surface, network placement, world basemap, surface color), the 3D camera
+     *  commands, Lighting and the Window group; Home lost Lighting and Window; the Terrain tab
+     *  keeps only the terrain's own display; Simulation Options sits alone in Model › Simulation
+     *  and left Data › Setup. */
+    void viewTabHoldsTheSceneFaces()
+    {
+        auto *view = m_win->findChild<QToolBar *>(QStringLiteral("toolBarView"));
+        auto *terrain = m_win->findChild<QToolBar *>(QStringLiteral("toolBarTerrain"));
+        auto *home = m_win->findChild<QToolBar *>(QStringLiteral("toolBarHome"));
+        auto *model = m_win->findChild<QToolBar *>(QStringLiteral("toolBarModel"));
+        auto *data = m_win->findChild<QToolBar *>(QStringLiteral("toolBarData"));
+        QVERIFY(view && terrain && home && model && data);
+        const auto namesOf = [](const QToolBar *bar) {
+            QStringList names;
+            for (QAction *face : facesOf(bar))
+                names << face->objectName();
+            return names;
+        };
+        const QStringList viewNames = namesOf(view);
+        // Owner 2026-12-09: every face on View carries an icon and a label, as the other tabs do.
+        for (QAction *face : facesOf(view)) {
+            QVERIFY2(!face->icon().isNull(),
+                     qPrintable(QStringLiteral("%1 has no icon").arg(face->objectName())));
+            QVERIFY2(!face->text().isEmpty(),
+                     qPrintable(QStringLiteral("%1 has no label").arg(face->objectName())));
+        }
+        for (const char *name :
+             {"actionMapRenderer2D", "actionMapRenderer3D", "actionView3DPerspective",
+              "actionView3DOrtho", "actionView3DPlan", "actionView3DLockPlan",
+              "actionView3DNorthUp", "actionShowViewControls", "actionView3DLighting",
+              "actionTerrainWorldBasemap", "actionTerrainSurfaceColor", "actionPanelsMenu",
+              "actionLayerStylingDock", "actionStyleManager", "actionShowWelcome"})
+            QVERIFY2(
+                viewNames.contains(QLatin1String(name)),
+                qPrintable(QStringLiteral("%1 is not on View: %2")
+                               .arg(QLatin1String(name), viewNames.join(QStringLiteral(" ")))));
+        QVERIFY(
+            view->findChild<QDoubleSpinBox *>(QStringLiteral("terrainDisplayExaggerationSpin")));
+        QVERIFY(view->findChild<QComboBox *>(QStringLiteral("viewSurfaceCombo")));
+        QVERIFY(view->findChild<QComboBox *>(QStringLiteral("terrainNetworkPlacementCombo")));
+        QVERIFY(!terrain->findChild<QDoubleSpinBox *>(
+            QStringLiteral("terrainDisplayExaggerationSpin")));
+        QVERIFY(!terrain->findChild<QComboBox *>(QStringLiteral("terrainNetworkPlacementCombo")));
+        QVERIFY(terrain->findChild<QSlider *>(QStringLiteral("terrainDisplayOpacitySlider")));
+        // Owner 2026-12-12: the ground opacity also sits on View, beside the Ground.
+        QVERIFY(view->findChild<QSlider *>(QStringLiteral("viewGroundOpacitySlider")));
+        const QStringList homeNames = namesOf(home);
+        for (const char *name :
+             {"actionView3DLighting", "actionPanelsMenu", "actionLayerStylingDock",
+              "actionStyleManager", "actionShowWelcome"})
+            QVERIFY2(!homeNames.contains(QLatin1String(name)),
+                     qPrintable(QStringLiteral("%1 is still on Home").arg(QLatin1String(name))));
+        RibbonGroup *simulation = nullptr;
+        for (auto *group : model->findChildren<RibbonGroup *>(Qt::FindDirectChildrenOnly))
+            if (group->caption() == QLatin1String("Simulation"))
+                simulation = group;
+        QVERIFY(simulation);
+        QCOMPARE(simulation->groupActions().size(), 1);
+        QCOMPARE(simulation->groupActions().first()->objectName(), QStringLiteral("actionOptions"));
+        QVERIFY2(!namesOf(data).contains(QStringLiteral("actionOptions")),
+                 "Simulation Options is still on Data");
     }
 
     /** @brief Quick Access is gone: Undo, Redo and the palette end the tab strip on every tab,
@@ -503,6 +581,7 @@ private slots:
                                       QStringLiteral("actionZoomOut"),
                                       QStringLiteral("actionZoomExtent"),
                                       QStringLiteral("actionZoomToSelection"),
+                                      QStringLiteral("actionIdentify"),
                                       QStringLiteral("actionMeasure")};
         QCOMPARE(core, expected);
 
@@ -664,8 +743,8 @@ private slots:
      *  1024 to 2560 px, on every tab, no visible ribbon button is icon-only (the bar's overflow
      *  chevron included); a group that does not fit folds into one labeled face whose menu lists
      *  every command of the group with its text; Run and Selection never fold, Import folds before
-     *  any other Home group and Window next, and on the other tabs trailing groups fold first; the
-     *  row height never changes. Set RIBBON_WIDTH_DEBUG for per-group widths and modes. */
+     *  any other Home group, and on the other tabs trailing groups fold first; the row height
+     *  never changes. Set RIBBON_WIDTH_DEBUG for per-group widths and modes. */
     void everyRibbonFaceKeepsItsLabel()
     {
         m_win->show();
@@ -773,19 +852,6 @@ private slots:
                             failures << QStringLiteral("%1: Import is open while another group "
                                                        "folded")
                                             .arg(where);
-                        const bool beyondWindow = [&] {
-                            for (RibbonGroup *group : groups)
-                                if (group->mode() == openswmmvis::ui::RibbonMode::Collapsed &&
-                                    group->caption() != QLatin1String("Import") &&
-                                    group->caption() != QLatin1String("Window"))
-                                    return true;
-                            return false;
-                        }();
-                        if (beyondWindow &&
-                            modeOf("Window") != openswmmvis::ui::RibbonMode::Collapsed)
-                            failures << QStringLiteral("%1: Window is open while a third group "
-                                                       "folded")
-                                            .arg(where);
                     }
                 }
                 if (debug)
@@ -820,15 +886,16 @@ private slots:
     /** @brief The Panels button opens the View → Panels menu, the home of every dock toggle. */
     void panelsButtonOpensThePanelsMenu()
     {
-        auto *home = m_win->findChild<QToolBar *>(QStringLiteral("toolBarHome"));
+        // Owner 2026-12-09: the Window group, Panels with it, moved from Home to the View tab.
+        auto *view = m_win->findChild<QToolBar *>(QStringLiteral("toolBarView"));
         auto *menu = m_win->findChild<QMenu *>(QStringLiteral("menuViewPanels"));
-        QVERIFY(home && menu);
+        QVERIFY(view && menu);
         QToolButton *panels = nullptr;
-        for (QToolButton *button : home->findChildren<QToolButton *>())
+        for (QToolButton *button : view->findChildren<QToolButton *>())
             if (button->defaultAction() &&
                 button->defaultAction()->objectName() == QLatin1String("actionPanelsMenu"))
                 panels = button;
-        QVERIFY2(panels, "no Panels button on the Home tab");
+        QVERIFY2(panels, "no Panels button on the View tab");
         QCOMPARE(panels->defaultAction()->menu(), menu);
         QCOMPARE(panels->popupMode(), QToolButton::InstantPopup);
     }
@@ -1026,7 +1093,8 @@ private slots:
         m_win->show();
         panel->show();
         QTest::qWait(30);
-        // The real map tool's rectangle drives the full Properties route.
+        // The real map tool's rectangle drives the full Properties route: a box along the bottom
+        // that stays clear of the side edges (a box selects every edge whose segment it meets).
         auto *canvas = project->canvas();
         canvas->setExtent(MapExtent(-0.2, -0.2, 2.2, 1.2), false);
         MapToolMeshSelectEdge edgeTool(canvas, project->selectionManager());
@@ -1043,9 +1111,9 @@ private slots:
             if (type == QEvent::MouseMove) edgeTool.mouseMoveEvent(&event);
             if (type == QEvent::MouseButtonRelease) edgeTool.mouseReleaseEvent(&event);
         };
-        mouse(QEvent::MouseButtonPress, -0.1, -0.1);
-        mouse(QEvent::MouseMove, 2.1, 0.1);
-        mouse(QEvent::MouseButtonRelease, 2.1, 0.1);
+        mouse(QEvent::MouseButtonPress, 0.1, -0.1);
+        mouse(QEvent::MouseMove, 1.9, 0.1);
+        mouse(QEvent::MouseButtonRelease, 1.9, 0.1);
         edgeTool.deactivate();
         QCOMPARE(project->selectionManager()->size(), 2);
         QTRY_COMPARE(panel->windowTitle(), QStringLiteral("2D mesh: 2 edges"));
@@ -1232,6 +1300,75 @@ private slots:
         }
 
         project->selectionManager()->clear();
+        closeProjects();
+        QTRY_VERIFY(!project);
+    }
+
+    /** @brief Owner 2026-12-09: Identify has a face on Home > Navigate and on the tool wheel. A
+     *  click names the object under the pointer in Properties through the editor a selection
+     *  opens, within the click tolerance, and selects nothing. */
+    void identifyNamesTheObjectInProperties()
+    {
+        auto *identify = m_win->findChild<QAction *>(QStringLiteral("actionIdentify"));
+        QVERIFY2(identify, "no Identify command");
+        QVERIFY(identify->isCheckable());
+        auto *home = m_win->findChild<QToolBar *>(QStringLiteral("toolBarHome"));
+        QVERIFY(home);
+        RibbonGroup *navigate = nullptr;
+        for (auto *group : home->findChildren<RibbonGroup *>(Qt::FindDirectChildrenOnly))
+            if (group->caption() == QLatin1String("Navigate"))
+                navigate = group;
+        QVERIFY(navigate);
+        QVERIFY2(navigate->groupActions().contains(identify), "Identify is not on Home > Navigate");
+
+        QVERIFY(QMetaObject::invokeMethod(m_win, "onNewProject", Qt::DirectConnection));
+        const auto projects = m_win->findChildren<SWMMVisProjectWindow *>();
+        QCOMPARE(projects.size(), 1);
+        QPointer<SWMMVisProjectWindow> project = projects.first();
+        QTRY_VERIFY(project->modelLayer()->engine());
+        auto *mdi = m_win->findChild<QMdiArea *>();
+        QTRY_COMPARE(mdi->activeSubWindow(), static_cast<QMdiSubWindow *>(project.data()));
+        auto *model = project->modelLayer();
+        QVERIFY(model->applyNodeAdd(QStringLiteral("J1"), SWMM_NODE_JUNCTION, 10.0, 20.0));
+        QCOMPARE(swmm_node_set_invert_elev(model->engine(), swmm_node_index(model->engine(), "J1"),
+                                           123.0),
+                 SWMM_OK);
+        project->selectionManager()->clear();
+
+        m_win->resize(1600, 1000);
+        m_win->show();
+        auto *canvas = project->canvas();
+        canvas->setExtent(MapExtent(0.0, 0.0, 40.0, 40.0), false);
+        QTest::qWait(30);
+
+        identify->trigger();
+        QVERIFY(identify->isChecked());
+        OpenSWMMVisMapTool *tool = canvas->activeTool();
+        QVERIFY(tool);
+        QCOMPARE(project->toolActionKeys().value(tool), QStringLiteral("actionIdentify"));
+
+        auto *panel = m_win->findChild<PropertiesPanel *>();
+        QVERIFY(panel);
+        panel->clear();
+        const auto editorOf = [panel](const QString &name) -> SWMMJunctionPropertyAdapter * {
+            for (auto *adapter : panel->findChildren<SWMMJunctionPropertyAdapter *>())
+                if (adapter->name() == name)
+                    return adapter;
+            return nullptr;
+        };
+        int px = 0, py = 0;
+        tool->toPixelCoords(10.0, 20.0, px, py);
+        // Three pixels beside the node: the click tolerance decides, not the map point alone.
+        const QPointF at(px + 3, py);
+        QMouseEvent press(QEvent::MouseButtonPress, at, at, Qt::LeftButton, Qt::LeftButton,
+                          Qt::NoModifier);
+        tool->mousePressEvent(&press);
+        QTRY_VERIFY2(editorOf(QStringLiteral("J1")), "Identify did not open J1's editor");
+        QCOMPARE(editorOf(QStringLiteral("J1"))->invertElev(), 123.0);
+        QVERIFY2(project->selectionManager()->selection().isEmpty(), "Identify selected the node");
+
+        m_win->findChild<QAction *>(QStringLiteral("actionSelect"))->trigger();
+        QVERIFY(!identify->isChecked());
         closeProjects();
         QTRY_VERIFY(!project);
     }

@@ -173,7 +173,7 @@ and, if you need more, the network activity of the request.
 **Pre-run refusals** you may hit:
 
 - *Open a SWMM project first to run a simulation.*
-- *Save the project before running — Run uses the .inp on disk.* (Or the run
+- *Save the project before running — Run uses the saved model file.* (Or the run
   auto-saves and logs *Auto-saved before running.*)
 - *Run canceled — output overwrite declined.*
 - **2D mesh not found** — a modal warning:

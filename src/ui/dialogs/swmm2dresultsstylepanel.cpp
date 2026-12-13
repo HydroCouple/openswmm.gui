@@ -19,6 +19,7 @@
 #include "layers/swmm2dresultslayer.h"
 #include "render/sublayers/resultscalarsublayer.h"
 #include "render/sublayers/resultvectorsublayer.h"
+#include "render/sublayers/watersurfacesublayer.h"
 #include "io/mesh2dvariableexport.h"
 #include "ui/dialogs/resultvariableexportdialog.h"
 #include "map/spatialreferencesystem.h"
@@ -294,18 +295,24 @@ bool Swmm2DResultsStylePanel::focusResult(const QString &id)
         {"results2d.velocity", true, "resultArrowsTab"},
     };
     QString item = id, tab;
-    for (const auto &route : kRoutes) {
-        if (id != QLatin1String(route.pass))
-            continue;
-        OpenSWMM::Render::ISublayer *row =
-            route.velocity
-                ? static_cast<OpenSWMM::Render::ISublayer *>(m_layer->velocityResultSublayer())
-                : m_layer->depthResultSublayer();
-        if (row) {
-            item = row->id();
-            tab = QLatin1String(route.tab);
+    // A row's display (the layer tree's display rows, R36b): "<row id>#<page>".
+    if (const qsizetype hash = id.indexOf(QLatin1Char('#')); hash > 0) {
+        item = id.left(hash);
+        tab = id.mid(hash + 1);
+    } else {
+        for (const auto &route : kRoutes) {
+            if (id != QLatin1String(route.pass))
+                continue;
+            OpenSWMM::Render::ISublayer *row =
+                route.velocity
+                    ? static_cast<OpenSWMM::Render::ISublayer *>(m_layer->velocityResultSublayer())
+                    : m_layer->depthResultSublayer();
+            if (row) {
+                item = row->id();
+                tab = QLatin1String(route.tab);
+            }
+            break;
         }
-        break;
     }
     if (!selectItem(item))
         return false;
@@ -548,7 +555,8 @@ void Swmm2DResultsStylePanel::rebuildTree()
     layerGroup->appendRow(water);
     for (int i = int(subs.size()) - 1; i >= 0; --i)
         if ((subs[i] == m_layer->meshEdgeSublayer() || subs[i] == m_layer->meshNodeSublayer() ||
-             subs[i] == m_layer->flowStreakSublayer()) &&
+             subs[i] == m_layer->flowStreakSublayer() ||
+             subs[i] == m_layer->waterSurfaceSublayer()) &&
             subs[i] && m_layer->sublayerListed(subs[i]))
             addItem(layerGroup, subs[i], ItemKind::Pass);
     m_resultTree->expandAll();
@@ -680,6 +688,8 @@ void Swmm2DResultsStylePanel::rebuildDetails()
             page = buildMeshNodeTab(m_resultDetailHost);
         else if (m_layer->flowStreakSublayer() && id == m_layer->flowStreakSublayer()->id())
             page = buildFlowStreakTab(m_resultDetailHost, nullptr);
+        else if (m_layer->waterSurfaceSublayer() && id == m_layer->waterSurfaceSublayer()->id())
+            page = buildWaterSurfacePage(m_resultDetailHost);
         if (page)
             host->addWidget(wrapScroll(page, m_resultDetailHost));
         return;
@@ -1904,6 +1914,122 @@ QWidget *Swmm2DResultsStylePanel::buildMeshEdgeTab(QWidget *parent)
 }
 
 // ─── Mesh vertices (Issue 6) ─────────────────────────────────────────────────
+
+QWidget *Swmm2DResultsStylePanel::buildWaterSurfacePage(QWidget *parent)
+{
+    using OpenSWMM::Render::WaterSurfaceStyle;
+    auto *page = new QWidget(parent);
+    auto *lay = new QVBoxLayout(page);
+    auto *sub = m_layer->waterSurfaceSublayer();
+    lay->addWidget(passHeader(page, sub, tr("Show the water surface in the 3D view")));
+    WaterSurfaceStyle *st = sub ? sub->waterStyle() : nullptr;
+    if (st) {
+        // Owner 2026-12-08: a dedicated editor per setting, as the other rows have; the bounds
+        // are the style's own.
+        auto *lookBox = new QGroupBox(tr("Water"), page);
+        auto *lookForm = new QFormLayout(lookBox);
+        auto *type = new QComboBox(lookBox);
+        type->setObjectName(QStringLiteral("waterType"));
+        type->addItem(tr("River"), int(WaterSurfaceStyle::River));
+        type->addItem(tr("Clear"), int(WaterSurfaceStyle::Clear));
+        type->addItem(tr("Floodwater"), int(WaterSurfaceStyle::Floodwater));
+        type->addItem(tr("Custom"), int(WaterSurfaceStyle::Custom));
+        type->setMinimumWidth(kComboMinWidthPx);
+        type->setToolTip(tr("A preset sets the colors and the clarity; changing one of them "
+                            "makes the water Custom."));
+        bindCombo(type, st, &WaterSurfaceStyle::waterType, &WaterSurfaceStyle::setWaterType);
+        lookForm->addRow(tr("&Type:"), type);
+        auto *shallow = bindColor(new ColorButton(lookBox), st, &WaterSurfaceStyle::shallowColor,
+                                  &WaterSurfaceStyle::setShallowColor);
+        shallow->setObjectName(QStringLiteral("waterShallowColor"));
+        lookForm->addRow(tr("&Shallow color:"), shallow);
+        auto *deep = bindColor(new ColorButton(lookBox), st, &WaterSurfaceStyle::deepColor,
+                               &WaterSurfaceStyle::setDeepColor);
+        deep->setObjectName(QStringLiteral("waterDeepColor"));
+        lookForm->addRow(tr("&Deep color:"), deep);
+        auto *clarity = bindDouble(makeDSpin(lookBox, 0.05, 20.0, 0.1, 2, st->clarity(), tr(" m")),
+                                   st, &WaterSurfaceStyle::clarity, &WaterSurfaceStyle::setClarity);
+        clarity->setObjectName(QStringLiteral("waterClarity"));
+        clarity->setToolTip(tr("Depth of water through which what is under it fades to about a "
+                               "third."));
+        lookForm->addRow(tr("C&larity:"), clarity);
+        lay->addWidget(lookBox);
+
+        auto *surfaceBox = new QGroupBox(tr("Surface"), page);
+        auto *surfaceForm = new QFormLayout(surfaceBox);
+        auto *waves = bindDouble(makeDSpin(surfaceBox, 0.0, 2.0, 0.1, 2, st->waves()), st,
+                                 &WaterSurfaceStyle::waves, &WaterSurfaceStyle::setWaves);
+        waves->setObjectName(QStringLiteral("waterWaves"));
+        waves->setToolTip(tr("0 is a mirror, 1 the default ripples, up to 2."));
+        surfaceForm->addRow(tr("&Ripples:"), waves);
+        auto *animate = bindCheck(new QCheckBox(tr("Animate the ripples"), surfaceBox), st,
+                                  &WaterSurfaceStyle::animate, &WaterSurfaceStyle::setAnimate);
+        animate->setObjectName(QStringLiteral("waterAnimate"));
+        surfaceForm->addRow(QString(), animate);
+        auto *glint = bindDouble(makeDSpin(surfaceBox, 0.0, 2.0, 0.1, 2, st->glint()), st,
+                                 &WaterSurfaceStyle::glint, &WaterSurfaceStyle::setGlint);
+        glint->setObjectName(QStringLiteral("waterGlint"));
+        glint->setToolTip(tr("Strength of the sun's highlight on the water, 0 to 2."));
+        surfaceForm->addRow(tr("Sun &glint:"), glint);
+        auto *foam = bindCheck(new QCheckBox(tr("Foam along the shoreline"), surfaceBox), st,
+                               &WaterSurfaceStyle::shoreline, &WaterSurfaceStyle::setShoreline);
+        foam->setObjectName(QStringLiteral("waterShoreline"));
+        surfaceForm->addRow(QString(), foam);
+        auto *foamWidth =
+            bindDouble(makeDSpin(surfaceBox, 0.0, 1.0, 0.01, 2, st->shorelineWidth(), tr(" m")), st,
+                       &WaterSurfaceStyle::shorelineWidth, &WaterSurfaceStyle::setShorelineWidth);
+        foamWidth->setObjectName(QStringLiteral("waterShorelineWidth"));
+        foamWidth->setToolTip(tr("The foam covers water shallower than this, above the minimum "
+                                 "depth."));
+        surfaceForm->addRow(tr("&Foam width:"), foamWidth);
+        // The foam's width matters only with the foam.
+        const auto syncFoam = [st, foamWidth] { foamWidth->setEnabled(st->shoreline()); };
+        syncFoam();
+        connect(st, &OpenSWMM::Render::SublayerStyle::styleChanged, foamWidth, syncFoam);
+        lay->addWidget(surfaceBox);
+
+        auto *edgeBox = new QGroupBox(tr("Boundary"), page);
+        auto *edgeForm = new QFormLayout(edgeBox);
+        auto *minimumDepth =
+            bindDouble(makeDSpin(edgeBox, 0.0, 10.0, 0.01, 3, st->minimumDepth(), tr(" m")), st,
+                       &WaterSurfaceStyle::minimumDepth, &WaterSurfaceStyle::setMinimumDepth);
+        minimumDepth->setObjectName(QStringLiteral("waterMinimumDepth"));
+        minimumDepth->setToolTip(tr("The water draws where it is deeper than this."));
+        edgeForm->addRow(tr("&Minimum depth:"), minimumDepth);
+        auto *edgeWidth =
+            bindDouble(makeDSpin(edgeBox, 0.0, 8.0, 0.25, 2, st->edgeWidth(), tr(" px")), st,
+                       &WaterSurfaceStyle::edgeWidth, &WaterSurfaceStyle::setEdgeWidth);
+        edgeWidth->setObjectName(QStringLiteral("waterEdgeWidth"));
+        edgeWidth->setToolTip(tr("The line along the water's boundary; 0 draws none."));
+        edgeForm->addRow(tr("&Edge width:"), edgeWidth);
+        auto *edgeColor = bindColor(new ColorButton(edgeBox), st, &WaterSurfaceStyle::edgeColor,
+                                    &WaterSurfaceStyle::setEdgeColor);
+        edgeColor->setObjectName(QStringLiteral("waterEdgeColor"));
+        edgeForm->addRow(tr("Edge c&olor:"), edgeColor);
+        auto *minimumOpacity = bindDouble(
+            makeDSpin(edgeBox, 0.0, 100.0, 5.0, 0, 100.0 * st->minimumOpacity(), tr(" %")), st,
+            &WaterSurfaceStyle::minimumOpacity, &WaterSurfaceStyle::setMinimumOpacity, 100.0);
+        minimumOpacity->setObjectName(QStringLiteral("waterMinimumOpacity"));
+        minimumOpacity->setToolTip(tr("The least share of what is under the water that even "
+                                      "shallow water hides."));
+        edgeForm->addRow(tr("Minimum o&pacity:"), minimumOpacity);
+        lay->addWidget(edgeBox);
+
+        auto *displayBox = new QGroupBox(tr("Display"), page);
+        auto *displayForm = new QFormLayout(displayBox);
+        auto *overTerrain =
+            bindCheck(new QCheckBox(tr("Draw over the terrain"), displayBox), st,
+                      &WaterSurfaceStyle::drawOverTerrain, &WaterSurfaceStyle::setDrawOverTerrain);
+        overTerrain->setObjectName(QStringLiteral("waterDrawOverTerrain"));
+        overTerrain->setToolTip(tr("An illustration: the water is drawn over the terrain in place "
+                                   "of the cells, so the terrain and its imagery show under it "
+                                   "and cut it."));
+        displayForm->addRow(QString(), overTerrain);
+        lay->addWidget(displayBox);
+    }
+    lay->addStretch();
+    return page;
+}
 
 QWidget *Swmm2DResultsStylePanel::buildMeshNodeTab(QWidget *parent)
 {

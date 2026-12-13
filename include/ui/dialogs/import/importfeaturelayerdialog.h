@@ -35,7 +35,7 @@ class QRadioButton;
 class QTableView;
 
 class GISVectorLayer;
-class MapCanvas;
+class IMapSurface;
 class SWMMModelLayer;
 class SWMMVisProjectWindow;
 
@@ -231,7 +231,7 @@ private:
     [[nodiscard]] QString presetSettingsGroup() const;
 
     SWMMVisProjectWindow *m_projectWindow = nullptr;
-    MapCanvas *m_canvas = nullptr;
+    IMapSurface *m_canvas = nullptr;
     SWMMModelLayer *m_modelLayer = nullptr;
 
     ImportMappingModel *m_mappingModel = nullptr;

@@ -156,6 +156,13 @@ public:
      */
     static QStringList runOutputPaths(const QString &inp, const QString &rpt, const QString &out);
     /**
+     * @brief List the output files a model names itself: [FILES] SAVE and [RESTART] RECORD_FILE.
+     * @param[in] inp Model scanned as UTF-8; relative names resolve against its folder.
+     * @return Absolute paths, empty for an unreadable model. Excludes [2D_OPTIONS] OUTPUT_FILE
+     *   and the report/binary outputs a run derives from its own paths.
+     */
+    static QStringList namedOutputPaths(const QString &inp);
+    /**
      * @brief Detect equal paths, filesystem identity, and canonical aliases.
      * @param[in] left First file path; empty returns false.
      * @param[in] right Second file path; empty returns false.
@@ -279,10 +286,12 @@ signals:
      * @param steps      cumulative marcher substeps so far
      * @param tierCells  rebuild-sampled cells per LTS tier (empty until the
      *                   first rebuild)
+     * @param scheme     ORDER2_TIME_SCHEME (RK2 or HANCOCK) for FULL_SWE at order 2;
+     *                   empty otherwise or when the engine lacks the key
      * @param[in] jobId Stable run correlation ID.
      */
     void twoDSolverStats(int jobId, QString backend, int momentum, int ltsTiers, qint64 steps,
-                         QVector<qint64> tierCells);
+                         QVector<qint64> tierCells, QString scheme);
 
     // ── Slice CF.MVP — 2D inundation viz hooks ─────────────────────────────
     //

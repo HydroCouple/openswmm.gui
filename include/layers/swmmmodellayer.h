@@ -84,6 +84,13 @@ struct LengthFrame; // lengthFrame() — core/polylinemeasure.h
 // Persistent per-kind symbol adapter set — see elementSymbolAdapter().
 class SwmmElementSymbolAdapter;
 
+namespace openswmmvis::scene
+{
+struct NetworkLayerAccess; // 3D network snapshot builder (include/scene/networksnapshot.h)
+struct ExtrusionLayerAccess;
+struct CatchmentLayerAccess; // 3D subcatchment prisms (include/scene/extrusionsnapshot.h)
+}
+
 /*!
  * \struct SWMMElementSymbol
  * \brief Rendering style for a class of SWMM network elements.
@@ -126,6 +133,40 @@ struct SWMMElementSymbol {
     // independent of whether a sim has run. The flow-positive filter
     // remains opt-in via the Arrows tab → "Only when flow > 0".
     bool arrowOnlyWhenFlowPos = false;
+
+    /*! 3D globe viewer R39: what marks a node where it meets the terrain in the 3D view. */
+    enum class GroundMarker {
+        Ring = 0, ///< A ring lying on the ground in the type's shape, like a cover's rim.
+        Glyph = 1 ///< The 2D glyph, facing the screen.
+    };
+    // R39: node kinds only; ignored for links, areas and gages. Seeded per kind in the
+    // SWMMModelLayer constructor.
+    bool showGroundMarker = true;
+    GroundMarker groundMarker = GroundMarker::Ring;
+    double groundSize = 16.0;        /*!< The ring's outer diameter seen from above, pixels. */
+    QColor groundFillColor;          /*!< Inside the ring. */
+    QColor groundOutlineColor;       /*!< The ring. */
+    double groundOutlineWidth = 2.0; /*!< Pixels. */
+    double groundOpacity = 1.0;      /*!< Multiplies both colors' alpha. Range [0,1]. */
+
+    // T1 (owner 2026-12-10): the Storage Units' body in the 3D view, a cylinder from the invert
+    // to the rim where the unit has no footprint; ignored for the other kinds.
+    /*! Its width, in bodies of a junction at the same place (the wider of 1.2 m and 1.25 times
+     *  the widest section that joins it): "slightly larger than a node". At least 1. */
+    double bodyScale = 1.5;
+    QColor bodyColor; /*!< Seeded with the fill color in the SWMMModelLayer constructor. */
+
+    // 3D globe viewer (owner 2026-12-09): subcatchments rise in the 3D view to a height that
+    // encodes an attribute or the shown results' variable at the step. Subcatchments only.
+    bool extrusionEnabled = false;
+    int extrusionSource = 0; /*!< 0 an attribute, 1 the results layer's subcatchment variable. */
+    QString extrusionAttribute = QStringLiteral("area"); /*!< Key of extrusionsnapshot.h's table. */
+    int extrusionTransform = 0;       /*!< SizeChannel::Transform order: 0 linear, 1 sqrt, 2 log. */
+    double extrusionMinMeters = 0.0;  /*!< Height at the range's low end. */
+    double extrusionMaxMeters = 50.0; /*!< Height at the range's high end. */
+    bool extrusionFixedRange = false; /*!< Use extrusionRangeMin/Max, not the values' span. */
+    double extrusionRangeMin = 0.0;
+    double extrusionRangeMax = 1.0;
 };
 
 /*!
@@ -153,6 +194,12 @@ class SWMMModelLayer : public OpenSWMMVisLayer,
     // Phase B.RHI — the QSG renderer reads the same flat buffers to
     // populate its QSGGeometryNode vertex data on geometry change.
     friend class SWMMLayerQSGRenderer;
+    // 3D globe viewer P4a: the network snapshot builder reads the same scene cache.
+    friend struct openswmmvis::scene::NetworkLayerAccess;
+    // 3D globe viewer (2026-12-09): the subcatchment prisms read the same scene cache.
+    friend struct openswmmvis::scene::ExtrusionLayerAccess;
+    // 3D globe viewer (2026-12-10, W): the subcatchments' ground decal reads it too.
+    friend struct openswmmvis::scene::CatchmentLayerAccess;
 
 public:
     /*!
@@ -4159,6 +4206,15 @@ signals:
      * geometry/label visibility setters change their stored values. This does not
      * announce model-data edits or transient selection/playback redraws. */
     void presentationChanged();
+
+    /*!
+     * \brief A kind's symbol changed: its set*Symbol setter or a link kind's arrow setter stored
+     *        a new one. \p routingId names the kind's symbol adapter (model.junctions,
+     *        model.subcatchments, ...).
+     * \details The 3D view rebuilds its network on it, and repaints the subcatchment drape only
+     *          for model.subcatchments, the one kind the drape paints (owner 2026-12-09).
+     */
+    void kindSymbolChanged(const QString &routingId);
 
     /*!
      * \brief Emitted after any OPTIONS key has been written to the engine

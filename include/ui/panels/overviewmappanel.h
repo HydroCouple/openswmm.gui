@@ -21,8 +21,8 @@
 #include <QPointer>
 #include <QRectF>
 #include <QWidget>
+#include "map/imapsurface.h"
 
-class MapCanvas;
 class SWMMModelLayer;
 
 namespace openswmmvis::ui
@@ -44,7 +44,7 @@ public:
      *   future navigation. Host must wire canvas changes. Does not refresh model extent/cache or
      *   reproject frames.
      */
-    void setCanvas(MapCanvas *canvas);
+    void setCanvas(IMapSurface *canvas);
     /**
      * @param[in] layer Optional borrowed guarded model layer, no ownership.
      * @note Always assign and refresh snapshot bounding extent, no equality guard or
@@ -115,7 +115,7 @@ private:
      */
     QPointF widgetToMap(const QPoint &px) const;
 
-    QPointer<MapCanvas> m_canvas;
+    MapSurfacePointer m_canvas;
     QPointer<SWMMModelLayer> m_modelLayer;
     QRectF m_modelExtent;
     QVector<QPointF> m_nodeCoords;                // map space

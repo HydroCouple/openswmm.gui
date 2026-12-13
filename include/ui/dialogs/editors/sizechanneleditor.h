@@ -18,9 +18,12 @@
 #include "render/iattributeprovider.h"
 #include "render/sizechannel.h"
 
+#include <QPair>
 #include <QPointer>
 #include <QVector>
 #include <QWidget>
+
+#include <functional>
 
 class QCheckBox;
 class QComboBox;
@@ -30,7 +33,8 @@ class QLabel;
 namespace OpenSWMM::Render
 {
 class FeatureSublayerStyle;
-}
+class SublayerStyle;
+} // namespace OpenSWMM::Render
 
 namespace openswmmvis::ui
 {
@@ -55,6 +59,21 @@ public:
     SizeChannelEditor(OpenSWMM::Render::FeatureSublayerStyle *style,
                       const QVector<OpenSWMM::Render::AttributeField> &fields,
                       QWidget *parent = nullptr);
+    /**
+     * @brief Edit any style's size channel through @p get and @p set.
+     * @param style Borrowed style whose styleChanged refreshes the controls.
+     * @param get Returns the channel by value.
+     * @param set Stores a channel; the style then emits styleChanged.
+     * @param attributes The numeric attributes offered, as (key, label) pairs.
+     * @param point True for a marker diameter (area scaled), false for a line width.
+     * @param baseSizePx The static size a channel never switched on starts from (to 3x).
+     * @param parent Optional Qt owner.
+     */
+    SizeChannelEditor(OpenSWMM::Render::SublayerStyle *style,
+                      std::function<OpenSWMM::Render::SizeChannel()> get,
+                      std::function<void(const OpenSWMM::Render::SizeChannel &)> set,
+                      const QVector<QPair<QString, QString>> &attributes, bool point,
+                      std::function<double()> baseSizePx, QWidget *parent = nullptr);
 
     /**
      * @brief Seed controls from the current channel without writing it or reentering refresh.
@@ -67,6 +86,9 @@ public:
     void refreshFromModel();
 
 private:
+    /** Build the controls under @p title, offering @p attributes (key, label), and subscribe to
+     *  the style. */
+    void build(const QString &title, const QVector<QPair<QString, QString>> &attributes);
     /**
      * @brief Read the current point-size or line-width channel by value.
      * @return Owned channel from a live Point/Line style, default SizeChannel otherwise;
@@ -90,7 +112,11 @@ private:
      */
     void updateEnabled();
 
-    QPointer<OpenSWMM::Render::FeatureSublayerStyle> m_style;
+    QPointer<OpenSWMM::Render::SublayerStyle> m_style;
+    std::function<OpenSWMM::Render::SizeChannel()> m_get;
+    std::function<void(const OpenSWMM::Render::SizeChannel &)> m_set;
+    std::function<QString()> m_colorAttribute; ///< seeds the attribute of an unused channel
+    std::function<double()> m_baseSize;        ///< seeds the sizes of an unused channel
     bool m_point = false;
 
     QCheckBox *m_enabled = nullptr;

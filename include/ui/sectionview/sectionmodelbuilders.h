@@ -134,6 +134,16 @@ struct DiagramUnits {
  *   statistics retain explicit SI labels. No new engine run or time advance. Caller supplies valid
  *   finite dimensions including nonnegative max depth.
  */
+/*!
+ * \brief N2 (3D view): a storage unit's surface area at \p depth, both in the project's units
+ *        (length squared and length), by the engine's relation (legacy storage_getSurfArea).
+ * \details A tabular curve is interpolated at the depth clamped to its points (read with
+ *          swmm_table_get_point: a lookup moves the table's cursor); functional c + a·D^b;
+ *          cylindrical, conical, paraboloid and pyramidal from their raw dimensions.
+ * \return 0 for a node without a storage relation or with an unreadable one.
+ */
+[[nodiscard]] double storageSurfaceArea(SWMM_Engine engine, int nodeIdx, double depth);
+
 [[nodiscard]] SectionDiagramModel buildNodeProfile(SWMM_Engine engine, int nodeIdx,
                                                    const DiagramUnits &units, int maxLinks = 8);
 

@@ -8,7 +8,7 @@
  */
 
 #include "map/tools/maptooladdnode.h"
-#include "map/mapcanvas.h"
+#include "map/imapsurface.h"
 #include "map/mapundostack.h"
 #include "map/snapengine.h"
 #include "layers/gisrasterlayer.h"
@@ -26,7 +26,7 @@ constexpr int kNodeStorage = 2; // SWMM_NODE_STORAGE
 constexpr int kNodeDivider = 3; // SWMM_NODE_DIVIDER
 }
 
-OpenSWMMVisMapToolAddNode::OpenSWMMVisMapToolAddNode(MapCanvas *canvas, int nodeType,
+OpenSWMMVisMapToolAddNode::OpenSWMMVisMapToolAddNode(IMapSurface *canvas, int nodeType,
                                                      const QString &elementKind, QObject *parent)
     : OpenSWMMVisMapTool(QStringLiteral("Add Node"), canvas, parent), m_nodeType(nodeType),
       m_elementKind(elementKind)
@@ -116,7 +116,7 @@ void OpenSWMMVisMapToolAddNode::mouseMoveEvent(QMouseEvent *event)
                                            m_snap.kind == SnapEngine::Kind::Gage);
     m_hover = onNode ? ConduitSplitPick::ConduitHit{}
                      : ConduitSplitPick::pickConduit(m_canvas, event->pos());
-    m_canvas->invalidate(MapCanvas::Overlay, QStringLiteral("addnode-rubber"));
+    m_canvas->invalidate(IMapSurface::Overlay, QStringLiteral("addnode-rubber"));
 }
 
 void OpenSWMMVisMapToolAddNode::setTerrain(GISRasterLayer *layer, double offset, double factor)
@@ -169,7 +169,8 @@ void OpenSWMMVisMapToolAddNode::mouseReleaseEvent(QMouseEvent *event)
 
     m_snap = {};
     m_hover = {};
-    m_canvas->invalidate(MapCanvas::Scene | MapCanvas::Overlay, QStringLiteral("addnode-commit"));
+    m_canvas->invalidate(IMapSurface::Scene | IMapSurface::Overlay,
+                         QStringLiteral("addnode-commit"));
 }
 
 void OpenSWMMVisMapToolAddNode::commitFreePlacement(SWMMModelLayer *layer, double mx, double my)

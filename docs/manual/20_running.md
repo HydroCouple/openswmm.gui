@@ -44,7 +44,7 @@ of the following hold:
 | Precondition | What happens if it fails |
 |--------------|--------------------------|
 | A project window is active and its model layer has an open engine handle | Log warning: *Open a SWMM project first to run a simulation.* |
-| The model has a `.inp` path on disk (it has been saved at least once) | Log warning: *Save the project before running — Run uses the .inp on disk.* |
+| The model has a file on disk (`.inp`, `.gpkg` or `.h5`; it has been saved at least once) | Log warning: *Save the project before running — Run uses the saved model file.* |
 | No other in-flight run is already writing the same `.out` | Blocking **Output file in use** message box; the run does not start |
 
 If the project has unsaved edits, SWMMVis **saves it automatically** before
@@ -206,12 +206,17 @@ Both use one time cursor: the 1D output drives when it has frames, and the 2D
 output shows its latest frame at or before that time. A 2D-only run can drive
 the cursor directly, including while the 1D output is still empty.
 
-Drag the timeline slider, press **Pause**, or turn **Live rendering** off to
-review the available history. Incoming results continue to accumulate; they do
-not pull the display back to the newest time. **Play** advances through that
-history at the selected speed. Enable **Live rendering** again to return to
-the newest available time. **Stop** clears Play, Pause and live following,
-then rewinds both selected outputs and the slider to the beginning.
+Drag the timeline slider to review the run while it continues: the map holds
+the time you drag to, and incoming results keep extending the timeline and
+plots without pulling the display back to the newest time. Drag back to the
+right end of the timeline, or press **Play**, to follow the newest time again.
+
+Press **Pause** or turn **Live rendering** off to stop receiving live results,
+which frees the computer's resources for the run. Only the frames already
+received can be reviewed; **Play** then advances through them at the selected
+speed. Enable **Live rendering** again to return to the newest available time.
+**Stop** clears Play, Pause and live following, then rewinds both selected
+outputs and the slider to the beginning.
 
 The `.out` layer grows in place as the run writes it, extending the animation
 range, profile plots and comparison plots. The 2D source retains a bounded

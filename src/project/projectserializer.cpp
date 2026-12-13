@@ -30,6 +30,7 @@
 #include "layers/timeserieslayer.h"
 #include "layers/unavailablelayer.h"
 #include "layers/openswmmvislayer.h"
+#include "layers/particletracelayer.h"
 #include "layers/swmm2dmeshlayer.h"
 #include "layers/swmm2dresultslayer.h"
 #include "layers/swmmmodellayer.h"
@@ -78,6 +79,9 @@
 #include "ui/widgets/legendoverlay.h"
 #include "ui/widgets/timeoverlay.h"
 #include "render/timeoverlaystyle.h"
+#include "scene/globeview.h"
+#include "scene/scenecameramodel.h"
+#include "scene/terraindisplaymodel.h"
 
 #include <QColor>
 #include <QDir>
@@ -93,6 +97,8 @@
 #include <QUuid>
 #include <memory>
 #include <QScopeGuard>
+#include <cmath>
+#include <optional>
 #include <utility>
 
 namespace
@@ -123,6 +129,15 @@ const QString kExtent = QStringLiteral("extent");
 //                     arrive — see MapCanvas::setPendingLayerOrder).
 const QString kLayerGroupOrder = QStringLiteral("layerGroupOrder");
 const QString kLayerOrder = QStringLiteral("layerOrder");
+// 3D globe viewer (plan R6), inside the canvas block and purely additive: the document's map
+// renderer ("2d" or "3d") and the 3D camera once the user has moved it. Files without them open
+// in 3D, in plan view on their extent.
+const QString kMapRenderer = QStringLiteral("renderer");
+const QString kCamera = QStringLiteral("camera");
+// 3D globe viewer (P3, R9): the terrain display (exaggeration, opacity, hillshade, elevationTint;
+// P4.7 R23: worldBasemap, surfaceColor; R17: networkPlacement; heightSource when forced) when it
+// is not the default; inside the canvas block and purely additive.
+const QString kTerrainDisplay = QStringLiteral("terrainDisplay");
 const QString kResultLayers = QStringLiteral("resultLayers");
 // Slice S6.1 (RENDERING_OUTPUT_SUBLAYERS_PLAN.md) — companion to kResultLayers.
 // Object keyed by the same relative path as each entry in kResultLayers;
@@ -213,6 +228,11 @@ const QString kResults2DDryDepth = QStringLiteral("dryDepth");
 const QString kResults2DMaxDepth = QStringLiteral("maxDepth");
 const QString kResults2DMaxVel = QStringLiteral("maxVelocity");
 const QString kResults2DSublayers = QStringLiteral("sublayers");
+// Particle trace layers (PARTICLE_TRACER_PLAN_2026-12-09.md phase 5). Each entry reopens a
+// `.ptrace-<n>.h5` sidecar as a ParticleTraceLayer. The sidecar is self-describing, so the
+// layer is created in applySession itself; it binds to its 2D results layer's frame cursor
+// when that layer appears (SWMMVisProjectWindow's layerAdded hook).
+const QString kParticleTraceLayers = QStringLiteral("particleTraceLayers");
 
 // Slice X.14 — per-kind IFeatureRenderer JSON for SWMMModelLayer /
 // SWMMResultsLayer.  Mapped object keyed by the kind name returned by
@@ -303,6 +323,7 @@ const QString kBmStyle = QStringLiteral("style");
 const QString kBmFormat = QStringLiteral("imageFormat");
 const QString kBmCrs = QStringLiteral("crs");
 const QString kBmTms = QStringLiteral("tileMatrixSet");
+const QString kBmSceneSurface = QStringLiteral("sceneSurface"); // I2: the layer's 3D surface
 const QString kBmDpiMode = QStringLiteral("dpiMode");
 // Local raster basemaps ("localraster")
 const QString kBmPath = QStringLiteral("path"); // relative to the .oswp
@@ -347,6 +368,59 @@ QVector<int> fromJsonInts(const QJsonArray &a)
     for (const QJsonValue &x : a)
         v.append(x.toInt());
     return v;
+}
+
+/**
+ * @brief The 3D camera as the canvas block stores it (plan R6).
+ * @param[in] s Target, range, heading, tilt, mode and plan lock, as SceneCameraModel::state().
+ * @return Object with targetX, targetY, targetHeight, range, heading, tilt, mode
+ *         ("perspective", "ortho" or "plan") and planLocked.
+ */
+QJsonObject cameraToJson(const openswmmvis::scene::SceneCameraModel::State &s)
+{
+    using Mode = openswmmvis::scene::SceneCameraModel::Mode;
+    QJsonObject o;
+    o["targetX"] = s.targetX;
+    o["targetY"] = s.targetY;
+    o["targetHeight"] = s.targetHeight;
+    o["range"] = s.range;
+    o["heading"] = s.heading;
+    o["tilt"] = s.tilt;
+    o["mode"] = s.mode == Mode::Perspective ? QStringLiteral("perspective")
+                : s.mode == Mode::Ortho     ? QStringLiteral("ortho")
+                                            : QStringLiteral("plan");
+    o["planLocked"] = s.planLocked;
+    return o;
+}
+
+/**
+ * @brief Reads cameraToJson()'s object.
+ * @param[in] o The stored object.
+ * @return The state, or nothing when a number is missing or not finite, or the range is not
+ *         positive.
+ */
+std::optional<openswmmvis::scene::SceneCameraModel::State> cameraFromJson(const QJsonObject &o)
+{
+    using Mode = openswmmvis::scene::SceneCameraModel::Mode;
+    openswmmvis::scene::SceneCameraModel::State s;
+    for (const char *key : {"targetX", "targetY", "targetHeight", "range", "heading", "tilt"})
+        if (!o.value(QLatin1String(key)).isDouble() ||
+            !std::isfinite(o.value(QLatin1String(key)).toDouble()))
+            return std::nullopt;
+    s.targetX = o.value("targetX").toDouble();
+    s.targetY = o.value("targetY").toDouble();
+    s.targetHeight = o.value("targetHeight").toDouble();
+    s.range = o.value("range").toDouble();
+    s.heading = o.value("heading").toDouble();
+    s.tilt = o.value("tilt").toDouble();
+    if (!(s.range > 0.0))
+        return std::nullopt;
+    const QString mode = o.value("mode").toString();
+    s.mode = mode == QLatin1String("perspective") ? Mode::Perspective
+             : mode == QLatin1String("ortho")     ? Mode::Ortho
+                                                  : Mode::Plan;
+    s.planLocked = o.value("planLocked").toBool();
+    return s;
 }
 
 } // anonymous
@@ -870,6 +944,22 @@ QJsonObject ProjectSerializer::serializeSession(SWMMVisProjectWindow *pw, const 
         }
         if (!r2dArr.isEmpty())
             obj[kResults2D] = r2dArr;
+
+        QJsonArray particleTraces;
+        for (OpenSWMMVisLayer *l : canvas->layers()) {
+            auto *trace = qobject_cast<openswmmvis::particles::ParticleTraceLayer *>(l);
+            if (!trace || trace->isTemporary() || !QFileInfo::exists(trace->tracePath()))
+                continue;
+            particleTraces.append(
+                QJsonObject{{"path", toRelativePath(trace->tracePath(), oswpFile)},
+                            {"id", trace->layerId()},
+                            {"name", trace->name()},
+                            {"visible", trace->isVisible()},
+                            {"opacity", trace->opacity()},
+                            {"style", trace->savedStyle()}});
+        }
+        if (!particleTraces.isEmpty())
+            obj[kParticleTraceLayers] = particleTraces;
     }
 
     // Slice BB Phase 8.6.16 — on-canvas legend overlay chrome. Persisted
@@ -1378,6 +1468,32 @@ bool ProjectSerializer::applySession(const QJsonObject &sessionObj, SWMMVisProje
             pw->setPending2DResultsRestore(stash);
     }
 
+    for (const QJsonValue &value : sessionObj.value(kParticleTraceLayers).toArray()) {
+        const QJsonObject row = value.toObject();
+        const QString path = resolveStoredPath(row.value("path").toString(), oswpFile);
+        auto *layer = new openswmmvis::particles::ParticleTraceLayer(path);
+        if (!layer->isOpen()) {
+            if (warningsOut)
+                warningsOut->append(QObject::tr("Cannot restore particle trace %1: %2")
+                                        .arg(row.value("name").toString(), layer->error()));
+            delete layer;
+            continue;
+        }
+        layer->restoreLayerId(row.value("id").toString());
+        if (row.contains("name"))
+            layer->setName(row.value("name").toString());
+        layer->setVisible(row.value("visible").toBool(true));
+        layer->setOpacity(row.value("opacity").toDouble(1));
+        layer->restoreStyle(row.value("style").toObject());
+        // Same CRS rule as the 2D auto-load: outputs inherit the model's.
+        if (pw->modelLayer() && pw->modelLayer()->srs())
+            layer->setSRS(new SpatialReferenceSystem(*pw->modelLayer()->srs(), layer), true);
+        if (pw->canvas())
+            pw->canvas()->addLayer(layer, false);
+        else
+            delete layer;
+    }
+
     // Slice BB Phase 8.6.16 — restore on-canvas legend overlay chrome.
     // If no overlay exists yet (user hasn't toggled actionShowLegend in
     // this session), create one so the saved style takes effect the next
@@ -1633,6 +1749,50 @@ bool ProjectSerializer::writeRootJson(const QString &oswpPath,
                 if (!l->isTemporary())
                     layerOrder.append(MapCanvas::layerOrderKey(l));
             canvasObj[kLayerOrder] = layerOrder;
+        }
+        // 3D globe viewer (R6): the renderer, and the camera once the user has moved it (until
+        // then it follows the extent above).
+        canvasObj[kMapRenderer] =
+            owners.front()->mapRenderer() == SWMMVisProjectWindow::MapRenderer::Scene3D
+                ? QStringLiteral("3d")
+                : QStringLiteral("2d");
+        if (auto *globe = owners.front()->globeView(); globe && globe->isCameraOwned())
+            canvasObj[kCamera] = cameraToJson(globe->camera()->state());
+        // 3D globe viewer (P3): the terrain display. Always written (owner 2026-12-10): the
+        // Ground and the placements are explicit choices, a file without them is an older one.
+        if (const auto *terrain = owners.front()->terrainDisplay()) {
+            const auto &d = terrain->display();
+            QJsonObject terrainObj;
+            terrainObj[QStringLiteral("exaggeration")] = d.exaggeration;
+            terrainObj[QStringLiteral("opacity")] = d.opacity;
+            terrainObj[QStringLiteral("hillshade")] = d.hillshade;
+            terrainObj[QStringLiteral("elevationTint")] = d.elevationTint;
+            // P4.7 (R23): the world basemap; the surface color only once one is chosen.
+            terrainObj[QStringLiteral("worldBasemap")] = d.worldBasemap;
+            if (d.surfaceColor.isValid())
+                terrainObj[QStringLiteral("surfaceColor")] = d.surfaceColor.name(QColor::HexRgb);
+            // R17: where the network goes.
+            using openswmmvis::scene::NetworkPlacement;
+            terrainObj[QStringLiteral("networkPlacement")] =
+                d.networkPlacement == NetworkPlacement::OnSurface   ? QStringLiteral("surface")
+                : d.networkPlacement == NetworkPlacement::AtInverts ? QStringLiteral("inverts")
+                                                                    : QStringLiteral("seeThrough");
+            // The Ground.
+            using openswmmvis::scene::HeightSource;
+            terrainObj[QStringLiteral("heightSource")] =
+                d.heightSource == HeightSource::Terrain   ? QStringLiteral("terrain")
+                : d.heightSource == HeightSource::MeshBed ? QStringLiteral("mesh")
+                                                          : QStringLiteral("reference");
+            // Mesh drape: where the 2D mesh goes.
+            using openswmmvis::scene::MeshPlacement;
+            terrainObj[QStringLiteral("meshPlacement")] = d.meshPlacement == MeshPlacement::Draped
+                                                              ? QStringLiteral("draped")
+                                                              : QStringLiteral("bed");
+            // What was on offer when the choices were made: a raster or a mesh that loads after
+            // this block must not be taken for the document's first.
+            terrainObj[QStringLiteral("terrainSeen")] = d.terrainSeen;
+            terrainObj[QStringLiteral("meshSeen")] = d.meshSeen;
+            canvasObj[kTerrainDisplay] = terrainObj;
         }
         if (!canvasObj.isEmpty())
             root[kCanvas] = canvasObj;
@@ -1951,6 +2111,83 @@ bool ProjectSerializer::applyFromFile(const QString &oswpPath, SWMMVisProjectWin
             if (e.isValid())
                 canvas->setExtent(e, /*pushUndo=*/false);
         }
+        // 3D globe viewer (R6): a saved renderer wins over the default; a saved camera replaces
+        // plan view on the extent. Both come after the CRS, which places the 3D frame.
+        const QString renderer = canvasObj.value(kMapRenderer).toString();
+        if (renderer == QLatin1String("2d"))
+            pw->setMapRenderer(SWMMVisProjectWindow::MapRenderer::Canvas2D);
+        else if (renderer == QLatin1String("3d"))
+            pw->setMapRenderer(SWMMVisProjectWindow::MapRenderer::Scene3D);
+        if (auto *globe = pw->globeView();
+            globe && pw->mapRenderer() == SWMMVisProjectWindow::MapRenderer::Scene3D) {
+            if (const auto state = cameraFromJson(canvasObj.value(kCamera).toObject());
+                state && globe->camera()->setState(*state))
+                globe->setCameraOwned();
+        }
+        // 3D globe viewer (P3): the saved terrain display; absent means the default.
+        if (auto *terrain = pw->terrainDisplay(); terrain && canvasObj.contains(kTerrainDisplay)) {
+            const QJsonObject terrainObj = canvasObj.value(kTerrainDisplay).toObject();
+            openswmmvis::scene::TerrainDisplayModel::Display d;
+            // The Ground the document has settled on so far (its mesh is loaded, its rasters are
+            // not): what a file without the choices starts from.
+            const auto &now = terrain->display();
+            d.heightSource = now.heightSource;
+            d.terrainSeen = now.terrainSeen;
+            d.meshSeen = now.meshSeen;
+            d.exaggeration =
+                terrainObj.value(QStringLiteral("exaggeration")).toDouble(d.exaggeration);
+            d.opacity = terrainObj.value(QStringLiteral("opacity")).toDouble(d.opacity);
+            d.hillshade = terrainObj.value(QStringLiteral("hillshade")).toBool(d.hillshade);
+            d.elevationTint =
+                terrainObj.value(QStringLiteral("elevationTint")).toBool(d.elevationTint);
+            d.worldBasemap =
+                terrainObj.value(QStringLiteral("worldBasemap")).toBool(d.worldBasemap);
+            if (const QColor surface(terrainObj.value(QStringLiteral("surfaceColor")).toString());
+                surface.isValid())
+                d.surfaceColor = surface;
+            using openswmmvis::scene::HeightSource;
+            const QString source = terrainObj.value(QStringLiteral("heightSource")).toString();
+            if (terrainObj.contains(QStringLiteral("terrainSeen"))) {
+                d.terrainSeen = terrainObj.value(QStringLiteral("terrainSeen")).toBool();
+                d.meshSeen = terrainObj.value(QStringLiteral("meshSeen")).toBool();
+            } else if (!source.isEmpty()) {
+                // An older file that forced its ground: no raster or mesh loading later moves it.
+                d.terrainSeen = d.meshSeen = true;
+            } else if (!sessionObj.value(kTerrain)
+                            .toObject()
+                            .value(kTerrainLayer)
+                            .toString()
+                            .isEmpty()) {
+                // An older file on Automatic with an active terrain: Automatic chose the terrain.
+                d.heightSource = HeightSource::Terrain;
+                d.terrainSeen = true;
+            }
+            if (source == QLatin1String("terrain"))
+                d.heightSource = HeightSource::Terrain;
+            else if (source == QLatin1String("mesh"))
+                d.heightSource = HeightSource::MeshBed;
+            else if (source == QLatin1String("reference"))
+                d.heightSource = HeightSource::ReferencePlane;
+            // A placement an older file left to Automatic is its Ground's default.
+            using openswmmvis::scene::NetworkPlacement;
+            d.networkPlacement = openswmmvis::scene::defaultNetworkPlacement(d.heightSource);
+            const QString placement =
+                terrainObj.value(QStringLiteral("networkPlacement")).toString();
+            if (placement == QLatin1String("surface"))
+                d.networkPlacement = NetworkPlacement::OnSurface;
+            else if (placement == QLatin1String("inverts"))
+                d.networkPlacement = NetworkPlacement::AtInverts;
+            else if (placement == QLatin1String("seeThrough"))
+                d.networkPlacement = NetworkPlacement::AtInvertsSeeThrough;
+            using openswmmvis::scene::MeshPlacement;
+            d.meshPlacement = openswmmvis::scene::defaultMeshPlacement(d.heightSource);
+            const QString mesh = terrainObj.value(QStringLiteral("meshPlacement")).toString();
+            if (mesh == QLatin1String("draped"))
+                d.meshPlacement = MeshPlacement::Draped;
+            else if (mesh == QLatin1String("bed"))
+                d.meshPlacement = MeshPlacement::AtBed;
+            terrain->setDisplay(d);
+        }
     }
 
     if (canvas && !sessionObj.contains("textLayers") && sessionObj.contains(kAnnotations) &&
@@ -2063,6 +2300,9 @@ QJsonObject ProjectSerializer::serializeBasemapLayer(OpenSWMMVisLayer *layer,
         if (!hdrs.isEmpty())
             obj[kBmHeaders] = hdrs;
     }
+    // I2: where the imagery is draped in 3D, when not the Ground.
+    if (!obj.isEmpty() && layer->sceneSurface().kind != SceneSurface::Kind::FollowGround)
+        obj[kBmSceneSurface] = layer->sceneSurface().toJson();
     return obj;
 }
 
@@ -2080,6 +2320,7 @@ OpenSWMMVisLayer *ProjectSerializer::deserializeBasemapLayer(const QJsonObject &
         layer->setTilePixelRatio(obj.value(kBmTilePixRatio).toInt(0));
         layer->setAxisOrder(static_cast<TileAxisOrder>(obj.value(kBmAxisOrder).toInt(0)));
         layer->setHttpHeaders(headers);
+        layer->setSceneSurface(SceneSurface::fromJson(obj.value(kBmSceneSurface).toObject()));
         return layer;
     }
     if (type == QStringLiteral("wmts")) {
@@ -2090,6 +2331,7 @@ OpenSWMMVisLayer *ProjectSerializer::deserializeBasemapLayer(const QJsonObject &
         layer->setImageFormat(obj.value(kBmFormat).toString());
         layer->setActiveTileMatrixSet(obj.value(kBmTms).toString());
         layer->setHttpHeaders(headers);
+        layer->setSceneSurface(SceneSurface::fromJson(obj.value(kBmSceneSurface).toObject()));
         return layer;
     }
     if (type == QStringLiteral("wms")) {
@@ -2101,6 +2343,7 @@ OpenSWMMVisLayer *ProjectSerializer::deserializeBasemapLayer(const QJsonObject &
         layer->setCrs(obj.value(kBmCrs).toString());
         layer->setDpiMode(obj.value(kBmDpiMode).toInt(7));
         layer->setHttpHeaders(headers);
+        layer->setSceneSurface(SceneSurface::fromJson(obj.value(kBmSceneSurface).toObject()));
         return layer;
     }
     if (type == QStringLiteral("localraster")) {

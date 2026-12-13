@@ -349,6 +349,36 @@ private:
 [[nodiscard]] double linkFullDepth(SWMM_Engine engine, int linkIdx, int shape, double g1, double g2,
                                    double g3, double g4, bool si, bool *outOpenTop = nullptr);
 
+/*! \brief How the 3D view draws a link's section (N1). */
+enum class SectionSolid {
+    Round = 0,   //!< A round tube: circular, filled circular, force main, or unresolved.
+    Box = 1,     //!< A closed rectangle (rectangular, modified basket, rectangular-triangular,
+                 //!< rectangular-round) as wide as its widest point.
+    Trough = 2,  //!< An open channel (linkFullDepth's outOpenTop): open at its top.
+    Elliptic = 3 //!< Another closed shape: an elliptic tube its widest point wide.
+};
+
+/*! \brief A link section's extent across its run (N1), project units. */
+struct SectionExtent {
+    SectionSolid solid = SectionSolid::Round;
+    double depth = 0.0;   //!< Full depth, linkFullDepth's.
+    double top = 0.0;     //!< Widest width (a trough's: at its top); the depth for a round tube.
+    double bottom = 0.0;  //!< A trough's floor width (2·aFull/yFull − top, within [0, top], the
+                          //!< same area's trapezoid); a box's: its width; 0 otherwise.
+    bool openTop = false; //!< linkFullDepth's outOpenTop.
+};
+
+/*!
+ * \brief A link's section as the 3D view draws it (N1): its kind, full depth and widths, from
+ *        one sampler (linkFullDepth's rules for the depth and the open top, so the profile and
+ *        the 3D view agree).
+ * @param engine, linkIdx, shape, g1, g2, g3, g4, si As linkFullDepth().
+ * @return A Round extent of depth 0 when the geometry cannot be resolved; a Round extent of the
+ *   depth when the sampler gives no width.
+ */
+[[nodiscard]] SectionExtent linkSectionExtent(SWMM_Engine engine, int linkIdx, int shape, double g1,
+                                              double g2, double g3, double g4, bool si);
+
 } // namespace openswmmvis::sectionview
 
 #endif // OPENSWMMVIS_SECTIONVIEW_XSECTSAMPLER_H

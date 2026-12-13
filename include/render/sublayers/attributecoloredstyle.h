@@ -60,8 +60,9 @@ public:
         return QString::fromUtf8(m_colorByAttributeKey);
     }
     [[nodiscard]] bool colorsByAttribute() const { return !m_colorByAttributeKey.isEmpty(); }
-    /** @return The catalog entry of the current key in this domain, or nullptr. */
-    [[nodiscard]] const MeshAttribute *attribute() const;
+    /** @return The catalog entry of the current key in this domain, or nullptr. A style with a
+     *  catalog of its own (a particle trace's rows) overrides it. */
+    [[nodiscard]] virtual const MeshAttribute *attribute() const;
     /*! True when the selected attribute is CATEGORICAL in the catalog: features take
      *  categoryColorForValue() instead of the scheme, and the legend lists the present values. */
     [[nodiscard]] bool colorsByCategory() const;

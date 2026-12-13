@@ -177,29 +177,12 @@ int main(int argc, char *argv[])
         std::abort();
     });
 
-    // §QSG-3 — Force the Qt Scene Graph onto the OpenGL RHI backend on
-    // macOS instead of the default Metal. Symptom that drove this:
-    // geometry uploaded to certain QSGGeometryNodes (specifically the
-    // last few children of a QSGTransformNode) didn't actually paint
-    // pixels under Metal, even with correct vertex/material/parent
-    // state (verified via diagnostic dump — vertexCount=24, parent==root,
-    // mode=DrawTriangles, opaque color, valid widget coords, but 0
-    // matching pixels in the grabbed FBO). The OpenGL backend doesn't
-    // exhibit this bug. Must be set BEFORE QGuiApplication is constructed
-    // or the env var has no effect.
-    //
-    // macOS ONLY (perf plan Phase B1, 2026-09-01): applied unconditionally
-    // this workaround forced Windows off Qt's D3D11 default onto desktop
-    // GL — and onto opengl32sw.dll software rasterization on weak-GL boxes
-    // (RDP, VMs, hybrid-GPU laptops), the prime "open is extremely laggy
-    // on Windows" suspect. Shaders ship HLSL 5.0 (qsb defaults) and no
-    // GL-only scenegraph code exists, so other platforms take Qt's native
-    // backend. Respect a pre-set env var so any platform can override for
-    // diagnostics (QSG_INFO=1 prints the active backend).
-#ifdef Q_OS_MACOS
-    if (!qEnvironmentVariableIsSet("QSG_RHI_BACKEND"))
-        qputenv("QSG_RHI_BACKEND", "opengl");
-#endif
+    // §QSG-3 — Every platform takes Qt's native scene graph backend: Metal on
+    // macOS, D3D11 on Windows. macOS was forced onto OpenGL until the 3D globe
+    // viewer (P2.0, 2026-12-07): captures of every map renderer on both
+    // backends showed every feature on Metal, and the thin Metal lines seen in
+    // P0 came from capturing on a dpr 1 screen. A pre-set QSG_RHI_BACKEND still
+    // overrides for diagnostics (QSG_INFO=1 prints the active backend).
 
     // Map renderers synchronize GUI-owned layer state. A native visible map
     // supplies vsync-paced frame swaps while retaining GUI-thread sync. An

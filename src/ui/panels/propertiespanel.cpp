@@ -27,6 +27,7 @@
 #include "ui/panels/attributedelegates.h"
 #include "ui/processlock.h"
 #include "map/mapcanvas.h"
+#include "map/mapsurfacenotifier.h"
 #include "layers/swmmresultslayer.h"    // active-run stats binding
 #include "map/tools/maptoolidentify.h"  // IdentifyResult
 #include "output/outputstatsregistry.h" // Slice QA.2 (full type for QPointer / connect)
@@ -1447,7 +1448,7 @@ void PropertiesPanel::bindDataAggregate(SWMMModelLayer *layer, int category,
 #endif
 }
 
-void PropertiesPanel::showSelection(MapCanvas *canvas, const QList<SWMMObjectRef> &refs)
+void PropertiesPanel::showSelection(IMapSurface *canvas, const QList<SWMMObjectRef> &refs)
 {
     clear();
     struct Scope {
@@ -1651,7 +1652,8 @@ void PropertiesPanel::showSelection(MapCanvas *canvas, const QList<SWMMObjectRef
     m_selectionScope->addItem(tr("%1 objects selected — choose a group to edit").arg(refs.size()));
     for (const auto &scope : choices)
         m_selectionScope->addItem(tr("%1 (%2)").arg(scope.title).arg(scope.refs.size()));
-    const auto bind = [this, canvas = QPointer<MapCanvas>(canvas), choices, refs, total = refs.size()](int index) {
+    const auto bind = [this, canvas = MapSurfacePointer(canvas), choices, refs,
+                       total = refs.size()](int index) {
         if (index <= 0 || index > choices.size()) {
             clear();
             setWindowTitle(tr("%1 objects selected").arg(total));
@@ -1661,10 +1663,19 @@ void PropertiesPanel::showSelection(MapCanvas *canvas, const QList<SWMMObjectRef
                 scope.refs.first().objectType <= SWMMObjectRef::MeshCell) {
                 showMeshSelection(canvas, scope.refs);
             } else if(scope.observedLayer) {
-                clear();auto layer=scope.observedLayer;const auto ids=scope.observedIds;const auto dataset=layer->datasetId();
-                auto *buttons=new QWidget(m_aggregateBar);m_sourceRelationships=buttons;auto *row=new QHBoxLayout(buttons);row->setContentsMargins(0,0,0,0);
+                clear();
+                auto layer = scope.observedLayer;
+                const auto ids = scope.observedIds;
+                const auto dataset = layer->datasetId();
+                auto *buttons = new QWidget(m_aggregateBar);
+                m_sourceRelationships = buttons;
+                auto *row = new QHBoxLayout(buttons);
+                row->setContentsMargins(0, 0, 0, 0);
                 auto *attach=new QPushButton(tr("Attach to selected feature"),buttons),*detach=new QPushButton(tr("Detach features"),buttons),*browse=new QPushButton(tr("Open source series…"),buttons);
-                row->addWidget(attach);row->addWidget(detach);row->addWidget(browse);m_aggregateBar->layout()->addWidget(buttons);
+                row->addWidget(attach);
+                row->addWidget(detach);
+                row->addWidget(browse);
+                m_aggregateBar->layout()->addWidget(buttons);
                 auto refresh=[this,layer,ids,buttons]{if(m_sourceRelationships!=buttons || !layer)return;
 #ifdef HAVE_QPROPERTYMODEL
                     QVariantMap info{{tr("Samples"),tr("Immutable source observations; project relationships are editable below.")}};
@@ -1675,20 +1686,36 @@ void PropertiesPanel::showSelection(MapCanvas *canvas, const QList<SWMMObjectRef
                 connect(attach,&QPushButton::clicked,this,[this,layer,ids,valid,refresh]{QString error;if(!valid())error=tr("The captured collection changed. Select its series again.");else layer->attachToSelectedFeature(ids,&error);showAggregateEditResult(error);refresh();});
                 connect(detach,&QPushButton::clicked,this,[this,layer,ids,valid,refresh]{if(!valid()){showAggregateEditResult(tr("The captured collection changed. Select its series again."));return;}layer->detachFeatures(ids);refresh();});
                 connect(browse,&QPushButton::clicked,this,[this,layer,ids,valid]{if(valid())layer->showData(this,ids.value(0));});
-                if(canvas && canvas->undoStack())connect(canvas->undoStack(),&QUndoStack::indexChanged,buttons,[refresh]{refresh();});
-                m_aggregateSummary->setText(tr("%1 source series · Relationship actions use project Undo; source samples stay immutable.").arg(ids.size()));m_aggregateBar->show();refresh();
+                if (canvas && canvas->undoStack())
+                    connect(canvas->undoStack(), &QUndoStack::indexChanged, buttons,
+                            [refresh] { refresh(); });
+                m_aggregateSummary->setText(
+                    tr("%1 source series · Relationship actions use project Undo; source samples stay immutable.")
+                        .arg(ids.size()));
+                m_aggregateBar->show();
+                refresh();
             } else if(scope.featureLayer) {
                 clear();
 #ifdef HAVE_QPROPERTYMODEL
-                auto *aggregate=new FeatureAggregateSelection(scope.featureLayer,scope.featureIds,canvas,this);m_featureAggregate=aggregate;
-                auto *pm=qobject_cast<QPropertyModel *>(m_model);pm->setData(QVariant::fromValue(aggregate));m_treeView->expandAll();
+                auto *aggregate = new FeatureAggregateSelection(scope.featureLayer,
+                                                                scope.featureIds, canvas, this);
+                m_featureAggregate = aggregate;
+                auto *pm = qobject_cast<QPropertyModel *>(m_model);
+                pm->setData(QVariant::fromValue(aggregate));
+                m_treeView->expandAll();
                 aggregate->finished=[this](const QString &error){showAggregateEditResult(error);};
                 connect(aggregate->source(),&QAbstractItemModel::dataChanged,this,[this,aggregate,pm]{if(m_featureAggregate==aggregate)pm->refreshValues();});
-                m_aggregateSummary->setText(tr("%1 features · Edits require an active feature edit session; each field is one Undo.").arg(scope.featureIds.size()));m_aggregateBar->show();
+                m_aggregateSummary->setText(
+                    tr("%1 features · Edits require an active feature edit session; each field is one Undo.")
+                        .arg(scope.featureIds.size()));
+                m_aggregateBar->show();
 #endif
                 setWindowTitle(tr("%1 — %2 selected").arg(scope.title).arg(scope.refs.size()));
             } else if (scope.dataCategory >= 0) {
-                clear(); QStringList names; for (const auto &ref : scope.refs) names << ref.name;
+                clear();
+                QStringList names;
+                for (const auto &ref : scope.refs)
+                    names << ref.name;
                 bindDataAggregate(m_swmmLayer, scope.dataCategory, names, canvas ? canvas->undoStack() : nullptr);
                 setWindowTitle(tr("%1 — %2 selected").arg(scope.title).arg(scope.refs.size()));
             } else if (!scope.targets.isEmpty()) {
@@ -1736,7 +1763,7 @@ void PropertiesPanel::showSelection(MapCanvas *canvas, const QList<SWMMObjectRef
         bind(0);
 }
 
-void PropertiesPanel::showMeshSelection(MapCanvas *canvas, const QList<SWMMObjectRef> &refs)
+void PropertiesPanel::showMeshSelection(IMapSurface *canvas, const QList<SWMMObjectRef> &refs)
 {
     clear();
     using Kind = MeshAttributeTableModel::Kind;
@@ -1909,7 +1936,7 @@ void PropertiesPanel::showMeshSelection(MapCanvas *canvas, const QList<SWMMObjec
     };
     connect(layer, &QObject::destroyed, aggregate, invalidate);
     connect(layer, &SWMM2DMeshLayer::selectionInvalidated, aggregate, invalidate);
-    connect(canvas, &MapCanvas::layerRemoved, aggregate,
+    connect(canvas->notifier(), &MapSurfaceNotifier::layerRemoved, aggregate,
             [invalidate, layer](OpenSWMMVisLayer *removed) {
                 if (removed == layer)
                     invalidate();
@@ -1919,7 +1946,7 @@ void PropertiesPanel::showMeshSelection(MapCanvas *canvas, const QList<SWMMObjec
 #endif
 }
 
-void PropertiesPanel::showMeshObject(MapCanvas *canvas, const SWMMObjectRef &ref, const QString &)
+void PropertiesPanel::showMeshObject(IMapSurface *canvas, const SWMMObjectRef &ref, const QString &)
 {
     clear();
     using Kind = MeshAttributeTableModel::Kind;
@@ -2052,7 +2079,7 @@ void PropertiesPanel::showMeshObject(MapCanvas *canvas, const SWMMObjectRef &ref
     };
     connect(layer, &QObject::destroyed, source, invalidate);
     connect(layer, &SWMM2DMeshLayer::selectionInvalidated, source, invalidate);
-    connect(canvas, &MapCanvas::layerRemoved, source,
+    connect(canvas->notifier(), &MapSurfaceNotifier::layerRemoved, source,
             [invalidate, layer](OpenSWMMVisLayer *removed) {
                 if (removed == layer)
                     invalidate();

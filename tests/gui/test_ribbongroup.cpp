@@ -113,6 +113,7 @@ private slots:
     void foldedGroupMenuListsEveryCommand();
     void groupWidthsShrinkAcrossModes();
     void groupWidgetHostIsRigid();
+    void aWidgetHostFoldsToItsActionsWhenAsked();
     void groupWidthFollowsAHostedWidget();
 
     // iteration 3 — honest widths + left-packing + single-tool faces
@@ -570,6 +571,44 @@ void TestRibbonGroup::groupWidgetHostIsRigid()
     // inside a popup menu.
     group.setMode(RibbonMode::Collapsed);
     QCOMPARE(group.mode(), RibbonMode::Full);
+}
+
+/**
+ * @brief A widget host asked to fold to its actions folds like an action group (Terrain › 3D
+ * Display: its spin box and slider are also in the 3D view's terrain popover, so at narrow widths
+ * the folded face lists Hillshade and Elevation Tint); unasked it stays rigid.
+ */
+void TestRibbonGroup::aWidgetHostFoldsToItsActionsWhenAsked()
+{
+    RibbonGroup group(QStringLiteral("3D Display"));
+    auto *picker = new QComboBox(&group);
+    group.addWidget(picker);
+    QAction *hillshade =
+        makeAction(&group, QStringLiteral("Hillshade"), QStringLiteral("actionTestHillshade"));
+    QAction *tint =
+        makeAction(&group, QStringLiteral("Elevation Tint"), QStringLiteral("actionTestTint"));
+    group.addStack({hillshade, tint});
+    QVERIFY(!group.groupWidths().collapsible);
+
+    group.foldToActions();
+    const RibbonGroupWidths widths = group.groupWidths();
+    QVERIFY(widths.collapsible);
+    QVERIFY(widths.collapsed < widths.full);
+
+    group.setMode(RibbonMode::Collapsed);
+    QCOMPARE(group.mode(), RibbonMode::Collapsed);
+    QVERIFY(!picker->isVisibleTo(&group));
+    QToolButton *face = nullptr;
+    for (QToolButton *button : group.findChildren<QToolButton *>())
+        if (button->isVisibleTo(&group))
+            face = button;
+    QVERIFY(face);
+    QCOMPARE(face->text(), QStringLiteral("3D Display"));
+    QVERIFY(face->menu());
+    QCOMPARE(face->menu()->actions(), (QList<QAction *>{hillshade, tint}));
+
+    group.setMode(RibbonMode::Full);
+    QVERIFY(picker->isVisibleTo(&group));
 }
 
 /**

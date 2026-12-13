@@ -116,6 +116,14 @@ void OpenSWMMVisLayer::setOpacity(double opacity)
     }
 }
 
+void OpenSWMMVisLayer::setSceneSurface(const SceneSurface &surface)
+{
+    if (m_sceneSurface == surface)
+        return;
+    m_sceneSurface = surface;
+    emit sceneSurfaceChanged();
+}
+
 // ---------------------------------------------------------------------------
 // Temporal animation (Slice Z.13-attach)
 // ---------------------------------------------------------------------------

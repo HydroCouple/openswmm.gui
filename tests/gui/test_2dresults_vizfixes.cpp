@@ -61,6 +61,10 @@
 #include <QTest>
 #include <QSignalSpy>
 #include <QScopeGuard>
+#include <QThread>
+#include <QtConcurrent/QtConcurrentRun>
+
+#include <atomic>
 #include <QThreadPool>
 
 #include <array>
@@ -855,6 +859,8 @@ private slots:
      * reported through the test framework.
      */
     void edgesAreDeduplicated();
+    // Scalability S5b (2026-12-12): a worker reading the geometry holds it
+    void aGeometryChangeWaitsForAHeldReader();
     /**
      * @brief Verify seeking a live source to an earlier timestamp clears follow-live and
      * subsequent time-range refresh preserves the user-selected frame.
@@ -4173,6 +4179,42 @@ void Test2DResultsVizFixes::edgesAreDeduplicated()
     SWMM2DResultsLayer layer;
     layer.setSource(std::make_unique<FakeSource>(false, std::vector<float>{0.5f}));
     QCOMPARE(layer.m_sceneEdges.size(), 5);
+}
+
+// Scalability S5b (2026-12-12): the 3D view reads the layer's topology on a worker (holdGeometryFor);
+// closing the source (a geometry change) and destroying the layer wait for that read, as they wait
+// for the surface fit, so the worker never reads freed or rebuilt arrays.
+void Test2DResultsVizFixes::aGeometryChangeWaitsForAHeldReader()
+{
+    const auto heldRead = [](std::atomic<bool> &done) {
+        return QtConcurrent::run([&done] {
+            QThread::msleep(300);
+            done = true;
+        });
+    };
+    {
+        SWMM2DResultsLayer layer;
+        layer.setSource(std::make_unique<FakeSource>(false, std::vector<float>{0.5f}));
+        std::atomic<bool> done{false};
+        QFuture<void> reader = heldRead(done);
+        layer.holdGeometryFor(reader);
+        // A reader held after it that is already done prunes only the finished ones.
+        QFuture<void> instant = QtConcurrent::run([] {});
+        instant.waitForFinished();
+        layer.holdGeometryFor(instant);
+        layer.closeSource();
+        QVERIFY2(done, "closeSource returned while a held reader still read the geometry");
+    }
+    std::atomic<bool> done{false};
+    QFuture<void> reader;
+    {
+        auto layer = std::make_unique<SWMM2DResultsLayer>();
+        layer->setSource(std::make_unique<FakeSource>(false, std::vector<float>{0.5f}));
+        reader = heldRead(done);
+        layer->holdGeometryFor(reader);
+    }
+    QVERIFY2(done, "the layer was destroyed while a held reader still read its geometry");
+    reader.waitForFinished();
 }
 
 // Issue 2 — scrubbing a live source to an earlier frame clears follow-live, so

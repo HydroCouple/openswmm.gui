@@ -11,7 +11,7 @@
 #include "ui/panels/overviewmappanel.h"
 
 #include "layers/swmmmodellayer.h"
-#include "map/mapcanvas.h"
+#include "map/imapsurface.h"
 
 #include <QMouseEvent>
 #include <QPainter>
@@ -30,7 +30,7 @@ OverviewMapWidget::OverviewMapWidget(QWidget *parent) : QWidget(parent)
     setMouseTracking(true);
 }
 
-void OverviewMapWidget::setCanvas(MapCanvas *canvas)
+void OverviewMapWidget::setCanvas(IMapSurface *canvas)
 {
     m_canvas = canvas;
     update();

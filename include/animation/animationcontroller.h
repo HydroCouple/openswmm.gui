@@ -117,11 +117,18 @@ public:
      * @return True while playback timer is running, including waiting at the live tail.
      */
     [[nodiscard]] bool isPlaying() const { return m_playing; }
-    /** Whether frames advance by following a live run: live rendering is on and the driver is
-     *  live. Not timed playback (isPlaying() is false then); pause() ends both. */
-    [[nodiscard]] bool isFollowingLive() const { return m_liveRendering && driverIsLive(); }
+    /** Whether frames advance by following a live run: live rendering is on, the driver is
+     *  live and no timeline drag holds the map. Not timed playback (isPlaying() is false then);
+     *  pause() ends both. */
+    [[nodiscard]] bool isFollowingLive() const
+    {
+        return m_liveRendering && !m_liveHeld && driverIsLive();
+    }
+    /** Whether a timeline drag holds a live run's map while its results keep streaming. */
+    [[nodiscard]] bool isLiveHeld() const { return m_liveHeld; }
     [[nodiscard]] bool isStopped() const { return m_stopped; }
-    /** Whether the selected live results follow incoming frames together. */
+    /** Whether the selected live results stream in and follow incoming frames together; a
+     *  timeline drag can hold the map while they stream (isLiveHeld()). */
     [[nodiscard]] bool liveRenderingEnabled() const { return m_liveRendering; }
     /**
      * @brief Read the stored global playback multiplier.
@@ -199,8 +206,23 @@ public slots:
      */
     void setLiveRenderingEnabled(bool enabled);
     /**
+     * @brief Start or continue a timeline drag.
+     * @details During a live run with live rendering on, holds the map at its current time
+     * while results keep streaming; otherwise pauses like pause().
+     */
+    void beginScrub();
+    /**
+     * @brief Seek for a timeline drag.
+     * @param[in] dt Requested cursor; invalid timestamps are ignored.
+     * @details During a live run with live rendering on, holds the map at the nearest frame
+     * while results keep streaming, and follows live again when that frame is the newest;
+     * otherwise pauses and seeks like seekToTime().
+     */
+    void scrubToTime(const QDateTime &dt);
+    /**
      * @brief Start forward playback when a driver has frames.
-     * @details No-op when already playing or no data. A completed nonlive driver at its final frame first seeks raw frame zero; live drivers retain the tail. Starts the timer and emits playStateChanged(true).
+     * @details During a live run with live rendering on, follows the run again instead (ending
+     * a timeline drag's hold). No-op when already playing or no data. A completed nonlive driver at its final frame first seeks raw frame zero; live drivers retain the tail. Starts the timer and emits playStateChanged(true).
      */
     void play();
     /**
@@ -258,6 +280,11 @@ signals:
      */
     void playStateChanged(bool playing);
     /**
+     * @brief Publish a timeline drag holding a live run's map, or following it again.
+     * @param[in] held True while held; results keep streaming either way.
+     */
+    void liveHeldChanged(bool held);
+    /**
      * @brief Publish an active-driver frame-count update.
      * @param[in] total Number of available periods.
      */
@@ -310,6 +337,7 @@ private slots:
     void onFallback2DRangeChanged(int lo, int hi);
 
 private:
+    void setLiveHeld(bool held);
     void followLatestLiveFrame();
     void syncFallbackToPrimary();
     [[nodiscard]] bool primaryDrives() const;
@@ -388,6 +416,7 @@ private:
     bool m_playing = false;
     bool m_stopped = true;
     bool m_liveRendering = true;
+    bool m_liveHeld = false; ///< a timeline drag holds a live run's map; results keep streaming
     bool m_loop = true; ///< toolbar Cycle checkbox (default on)
     double m_speed = 1.0;
     qint64 m_windowMs = 0; ///< look-back sync window (0 = floor with no band)

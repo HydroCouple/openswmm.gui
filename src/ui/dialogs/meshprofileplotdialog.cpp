@@ -419,7 +419,7 @@ void MeshProfilePlotDialog::setupMapOverlay()
 {
     if (!m_projectWindow || m_scenePolyline.size() < 2)
         return;
-    MapCanvas *canvas = m_projectWindow->canvas();
+    IMapSurface *canvas = m_projectWindow->canvas();
     if (!canvas)
         return;
 
@@ -437,7 +437,7 @@ void MeshProfilePlotDialog::setupMapOverlay()
             return;
         m_overlay->setArrowChainage(chainage);
         if (m_projectWindow && m_projectWindow->canvas())
-            m_projectWindow->canvas()->invalidate(MapCanvas::Overlay,
+            m_projectWindow->canvas()->invalidate(IMapSurface::Overlay,
                                                   QStringLiteral("mesh-profile-marker"));
     });
 
@@ -451,14 +451,14 @@ void MeshProfilePlotDialog::setupMapOverlay()
     const double mid = m_overlay->totalLength() * 0.5;
     m_plot->setCursorChainage(mid);
     m_overlay->setArrowChainage(mid);
-    canvas->invalidate(MapCanvas::Overlay, QStringLiteral("mesh-profile-overlay"));
+    canvas->invalidate(IMapSurface::Overlay, QStringLiteral("mesh-profile-overlay"));
 }
 
 void MeshProfilePlotDialog::setMarkerToolActive(bool on)
 {
     if (!m_projectWindow || !m_markerTool)
         return;
-    MapCanvas *canvas = m_projectWindow->canvas();
+    IMapSurface *canvas = m_projectWindow->canvas();
     if (!canvas)
         return;
     if (on) {
@@ -476,7 +476,7 @@ void MeshProfilePlotDialog::setMarkerToolActive(bool on)
 void MeshProfilePlotDialog::removeOverlay()
 {
     if (m_projectWindow && m_projectWindow->canvas()) {
-        MapCanvas *canvas = m_projectWindow->canvas();
+        IMapSurface *canvas = m_projectWindow->canvas();
         // Restore the canvas tool if we left the marker tool active.
         if (m_markerTool && canvas->activeTool() == m_markerTool)
             canvas->setActiveTool(m_prevTool ? m_prevTool.data() : nullptr);

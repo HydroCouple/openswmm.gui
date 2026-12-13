@@ -14,11 +14,16 @@
 
 #include <QPen>
 #include <QPointF>
+#include <QRegularExpression>
+#include <QString>
+#include <QStringList>
 #include <QVarLengthArray>
+#include <QVector>
 
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <optional>
 
 namespace OpenSWMM::Render
 {
@@ -35,6 +40,63 @@ inline void configureLinkStrokePen(QPen &pen)
     pen.setCapStyle(Qt::RoundCap);
     pen.setJoinStyle(Qt::SvgMiterJoin);
     pen.setMiterLimit(kLinkMiterLimit);
+}
+
+/// PF9 (owner 2026-12-09): a custom dash pattern holds 1 to this many dash and gap pairs, the
+/// bound of the 3D line shader.
+inline constexpr int kMaxDashPairs = 4;
+
+/** @brief Whether @p pattern is a custom dash pattern the 2D and 3D lines draw: dash and gap
+ * lengths in line widths, alternating (QPen::setDashPattern's rule), 1 to kMaxDashPairs pairs,
+ * each finite and above 0. */
+[[nodiscard]] inline bool isDrawableDashPattern(const QVector<qreal> &pattern)
+{
+    if (pattern.isEmpty() || pattern.size() % 2 != 0 || pattern.size() > 2 * kMaxDashPairs)
+        return false;
+    const auto drawable = [](qreal length) { return std::isfinite(length) && length > 0.0; };
+    return std::all_of(pattern.cbegin(), pattern.cend(), drawable);
+}
+
+/** @brief A custom dash pattern typed as "4 2 1 2" (spaces or commas between the lengths).
+ * @return The lengths, or nullopt when the text is not a drawable pattern. */
+[[nodiscard]] inline std::optional<QVector<qreal>> parseDashPattern(const QString &text)
+{
+    QVector<qreal> pattern;
+    const QStringList parts =
+        text.split(QRegularExpression(QStringLiteral("[\\s,]+")), Qt::SkipEmptyParts);
+    for (const QString &part : parts) {
+        bool ok = false;
+        const double length = part.toDouble(&ok);
+        if (!ok)
+            return std::nullopt;
+        pattern.append(length);
+    }
+    if (!isDrawableDashPattern(pattern))
+        return std::nullopt;
+    return pattern;
+}
+
+/** @brief @p pattern as its text field shows it: the lengths, spaces between. */
+[[nodiscard]] inline QString formatDashPattern(const QVector<qreal> &pattern)
+{
+    QStringList parts;
+    for (const qreal length : pattern)
+        parts << QString::number(length, 'g', 6);
+    return parts.join(QLatin1Char(' '));
+}
+
+/** @brief A results link row's pen (PF9): @p style, or under Qt::CustomDashLine @p custom's
+ * pattern (solid when it is not drawable, as the 3D line draws it); the link joins of
+ * configureLinkStrokePen; @p cap at the line's and each dash's ends. */
+inline void applyLinkStroke(QPen &pen, Qt::PenStyle style, Qt::PenCapStyle cap,
+                            const QVector<qreal> &custom)
+{
+    if (style == Qt::CustomDashLine && isDrawableDashPattern(custom))
+        pen.setDashPattern(custom);
+    else
+        pen.setStyle(style == Qt::CustomDashLine ? Qt::SolidLine : style);
+    configureLinkStrokePen(pen);
+    pen.setCapStyle(cap);
 }
 
 // Appends an open link as triangles. Most links fit in stack storage. Compute

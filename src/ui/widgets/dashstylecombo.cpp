@@ -49,6 +49,12 @@ void DashStyleCombo::setPenStyle(Qt::PenStyle s)
     }
 }
 
+void DashStyleCombo::addCustomItem()
+{
+    if (findData(int(Qt::CustomDashLine)) < 0)
+        addItem(iconFor(Qt::CustomDashLine), tr("Custom"), int(Qt::CustomDashLine));
+}
+
 QIcon DashStyleCombo::iconFor(Qt::PenStyle s, int wPx, int hPx)
 {
     QPixmap pm(wPx, hPx);
@@ -57,7 +63,10 @@ QIcon DashStyleCombo::iconFor(Qt::PenStyle s, int wPx, int hPx)
     p.setRenderHint(QPainter::Antialiasing);
     QPen pen(QColor(40, 40, 40));
     pen.setWidthF(1.8);
-    pen.setStyle(s);
+    if (s == Qt::CustomDashLine)
+        pen.setDashPattern({3.0, 1.0, 1.0, 1.0}); // PF9: a pattern of its own kind
+    else
+        pen.setStyle(s);
     p.setPen(pen);
     p.drawLine(4, hPx / 2, wPx - 4, hPx / 2);
     return QIcon(pm);

@@ -46,6 +46,42 @@ class SwmmElementSymbolAdapter : public QObject
     Q_PROPERTY(QColor arrowColor READ arrowColor WRITE setArrowColor NOTIFY symbolChanged)
     Q_PROPERTY(bool arrowOnlyWhenFlowPos READ arrowOnlyWhenFlowPos WRITE setArrowOnlyWhenFlowPos
                    NOTIFY symbolChanged)
+    // 3D globe viewer R39: the node kinds' ground marker (SWMMElementSymbol::GroundMarker as an
+    // int: 0 Ring, 1 Glyph).
+    Q_PROPERTY(
+        bool showGroundMarker READ showGroundMarker WRITE setShowGroundMarker NOTIFY symbolChanged)
+    Q_PROPERTY(int groundMarker READ groundMarker WRITE setGroundMarker NOTIFY symbolChanged)
+    Q_PROPERTY(double groundSize READ groundSize WRITE setGroundSize NOTIFY symbolChanged)
+    Q_PROPERTY(
+        QColor groundFillColor READ groundFillColor WRITE setGroundFillColor NOTIFY symbolChanged)
+    Q_PROPERTY(QColor groundOutlineColor READ groundOutlineColor WRITE setGroundOutlineColor NOTIFY
+                   symbolChanged)
+    Q_PROPERTY(double groundOutlineWidth READ groundOutlineWidth WRITE setGroundOutlineWidth NOTIFY
+                   symbolChanged)
+    Q_PROPERTY(double groundOpacity READ groundOpacity WRITE setGroundOpacity NOTIFY symbolChanged)
+    // T1 (owner 2026-12-10): the Storage Units' 3D body.
+    Q_PROPERTY(double bodyScale READ bodyScale WRITE setBodyScale NOTIFY symbolChanged)
+    Q_PROPERTY(QColor bodyColor READ bodyColor WRITE setBodyColor NOTIFY symbolChanged)
+    // 3D globe viewer (owner 2026-12-09): the Subcatchments' extrusion (source and transform as
+    // ints: 0 Attribute, 1 Result; 0 Linear, 1 Sqrt, 2 Log).
+    Q_PROPERTY(
+        bool extrusionEnabled READ extrusionEnabled WRITE setExtrusionEnabled NOTIFY symbolChanged)
+    Q_PROPERTY(
+        int extrusionSource READ extrusionSource WRITE setExtrusionSource NOTIFY symbolChanged)
+    Q_PROPERTY(QString extrusionAttribute READ extrusionAttribute WRITE setExtrusionAttribute NOTIFY
+                   symbolChanged)
+    Q_PROPERTY(int extrusionTransform READ extrusionTransform WRITE setExtrusionTransform NOTIFY
+                   symbolChanged)
+    Q_PROPERTY(double extrusionMinMeters READ extrusionMinMeters WRITE setExtrusionMinMeters NOTIFY
+                   symbolChanged)
+    Q_PROPERTY(double extrusionMaxMeters READ extrusionMaxMeters WRITE setExtrusionMaxMeters NOTIFY
+                   symbolChanged)
+    Q_PROPERTY(bool extrusionFixedRange READ extrusionFixedRange WRITE setExtrusionFixedRange NOTIFY
+                   symbolChanged)
+    Q_PROPERTY(double extrusionRangeMin READ extrusionRangeMin WRITE setExtrusionRangeMin NOTIFY
+                   symbolChanged)
+    Q_PROPERTY(double extrusionRangeMax READ extrusionRangeMax WRITE setExtrusionRangeMax NOTIFY
+                   symbolChanged)
 
     Q_CLASSINFO("group:fillColor", "Fill")
     Q_CLASSINFO("group:outlineColor", "Outline")
@@ -60,9 +96,47 @@ class SwmmElementSymbolAdapter : public QObject
     Q_CLASSINFO("group:arrowWidth", "Flow arrows")
     Q_CLASSINFO("group:arrowColor", "Flow arrows")
     Q_CLASSINFO("group:arrowOnlyWhenFlowPos", "Flow arrows")
+    Q_CLASSINFO("group:showGroundMarker", "Ground marker (3D)")
+    Q_CLASSINFO("group:groundMarker", "Ground marker (3D)")
+    Q_CLASSINFO("group:groundSize", "Ground marker (3D)")
+    Q_CLASSINFO("group:groundFillColor", "Ground marker (3D)")
+    Q_CLASSINFO("group:groundOutlineColor", "Ground marker (3D)")
+    Q_CLASSINFO("group:groundOutlineWidth", "Ground marker (3D)")
+    Q_CLASSINFO("group:groundOpacity", "Ground marker (3D)")
+    Q_CLASSINFO("group:bodyScale", "Body (3D)")
+    Q_CLASSINFO("group:bodyColor", "Body (3D)")
+    Q_CLASSINFO("group:extrusionEnabled", "Extrusion (3D)")
+    Q_CLASSINFO("group:extrusionSource", "Extrusion (3D)")
+    Q_CLASSINFO("group:extrusionAttribute", "Extrusion (3D)")
+    Q_CLASSINFO("group:extrusionTransform", "Extrusion (3D)")
+    Q_CLASSINFO("group:extrusionMinMeters", "Extrusion (3D)")
+    Q_CLASSINFO("group:extrusionMaxMeters", "Extrusion (3D)")
+    Q_CLASSINFO("group:extrusionFixedRange", "Extrusion (3D)")
+    Q_CLASSINFO("group:extrusionRangeMin", "Extrusion (3D)")
+    Q_CLASSINFO("group:extrusionRangeMax", "Extrusion (3D)")
 
 public:
     using Writer = std::function<void(const SWMMElementSymbol &)>;
+
+    /*!
+     * \struct KindTraits
+     * \brief Which of the symbol's fields the kind draws, in 2D and 3D alike; the layer sets them
+     *        and the symbol editor offers only those controls (owner 2026-12-09: no flow arrows
+     *        on nodes, no outline on links, no size on areas, no fill or size on outlets, whose
+     *        pen is the preferences').
+     */
+    struct KindTraits {
+        bool fill = true;         ///< Fill color; a link's line color.
+        bool outlineColor = true; ///< Outline pen color (points, areas).
+        bool outlineWidth = true; ///< Outline pen width; the inlet connector's line width.
+        bool size = true;         ///< Marker size, or the line width when sizeIsLineWidth.
+        bool sizeIsLineWidth = false;
+        bool labels = true;        ///< The kind has its own label toggle, font and color.
+        bool arrows = false;       ///< Flow direction arrows: the link kinds.
+        bool groundMarker = false; ///< R39: the node kinds meet the ground in 3D.
+        bool extrusion = false;    ///< The Subcatchments rise to a value in 3D (2026-12-09).
+        bool body = false;         ///< T1: the Storage Units' 3D body has its own size and color.
+    };
 
     /**
      * @brief Create a cached property-editing facade with synchronous write-back.
@@ -300,6 +374,180 @@ public:
         commit();
     }
 
+    /*! \brief The kind's traits (the layer sets them; defaults: a point kind without arrows). */
+    [[nodiscard]] const KindTraits &kindTraits() const { return m_traits; }
+    void setKindTraits(const KindTraits &traits) { m_traits = traits; }
+    /*! R39: whether the kind is a node, which meets the ground in the 3D view; the editor shows
+     *  the ground marker's group only then. */
+    [[nodiscard]] bool hasGroundMarker() const { return m_traits.groundMarker; }
+    void setHasGroundMarker(bool v) { m_traits.groundMarker = v; }
+
+    [[nodiscard]] bool showGroundMarker() const { return m_sym.showGroundMarker; }
+    [[nodiscard]] int groundMarker() const { return int(m_sym.groundMarker); }
+    [[nodiscard]] double groundSize() const { return m_sym.groundSize; }
+    [[nodiscard]] QColor groundFillColor() const { return m_sym.groundFillColor; }
+    [[nodiscard]] QColor groundOutlineColor() const { return m_sym.groundOutlineColor; }
+    [[nodiscard]] double groundOutlineWidth() const { return m_sym.groundOutlineWidth; }
+    [[nodiscard]] double groundOpacity() const { return m_sym.groundOpacity; }
+
+    /*! R39 setters, as the others: an unchanged value is a no-op; otherwise write back and emit
+     *  symbolChanged(). */
+    void setShowGroundMarker(bool v)
+    {
+        if (m_sym.showGroundMarker == v)
+            return;
+        m_sym.showGroundMarker = v;
+        commit();
+    }
+    /*! \param v 0 Ring, 1 Glyph; anything else is Ring. */
+    void setGroundMarker(int v)
+    {
+        const auto marker =
+            v == 1 ? SWMMElementSymbol::GroundMarker::Glyph : SWMMElementSymbol::GroundMarker::Ring;
+        if (m_sym.groundMarker == marker)
+            return;
+        m_sym.groundMarker = marker;
+        commit();
+    }
+    void setGroundSize(double v)
+    {
+        if (qFuzzyCompare(m_sym.groundSize, v))
+            return;
+        m_sym.groundSize = v;
+        commit();
+    }
+    void setGroundFillColor(const QColor &v)
+    {
+        if (m_sym.groundFillColor == v)
+            return;
+        m_sym.groundFillColor = v;
+        commit();
+    }
+    void setGroundOutlineColor(const QColor &v)
+    {
+        if (m_sym.groundOutlineColor == v)
+            return;
+        m_sym.groundOutlineColor = v;
+        commit();
+    }
+    void setGroundOutlineWidth(double v)
+    {
+        if (qFuzzyCompare(m_sym.groundOutlineWidth, v))
+            return;
+        m_sym.groundOutlineWidth = v;
+        commit();
+    }
+    void setGroundOpacity(double v)
+    {
+        if (qFuzzyCompare(m_sym.groundOpacity, v))
+            return;
+        m_sym.groundOpacity = v;
+        commit();
+    }
+
+    /*! Whether the kind is the Subcatchments, which can rise to a value in the 3D view; the editor
+     *  shows the extrusion's group only then. */
+    [[nodiscard]] bool hasExtrusion() const { return m_traits.extrusion; }
+
+    /*! T1: the Storage Units' 3D body (SWMMElementSymbol::bodyScale, bodyColor); setters as
+     *  the others. */
+    [[nodiscard]] double bodyScale() const { return m_sym.bodyScale; }
+    [[nodiscard]] QColor bodyColor() const { return m_sym.bodyColor; }
+    void setBodyScale(double v)
+    {
+        if (qFuzzyCompare(m_sym.bodyScale, v))
+            return;
+        m_sym.bodyScale = v;
+        commit();
+    }
+    void setBodyColor(const QColor &v)
+    {
+        if (m_sym.bodyColor == v)
+            return;
+        m_sym.bodyColor = v;
+        commit();
+    }
+
+    [[nodiscard]] bool extrusionEnabled() const { return m_sym.extrusionEnabled; }
+    [[nodiscard]] int extrusionSource() const { return m_sym.extrusionSource; }
+    [[nodiscard]] QString extrusionAttribute() const { return m_sym.extrusionAttribute; }
+    [[nodiscard]] int extrusionTransform() const { return m_sym.extrusionTransform; }
+    [[nodiscard]] double extrusionMinMeters() const { return m_sym.extrusionMinMeters; }
+    [[nodiscard]] double extrusionMaxMeters() const { return m_sym.extrusionMaxMeters; }
+    [[nodiscard]] bool extrusionFixedRange() const { return m_sym.extrusionFixedRange; }
+    [[nodiscard]] double extrusionRangeMin() const { return m_sym.extrusionRangeMin; }
+    [[nodiscard]] double extrusionRangeMax() const { return m_sym.extrusionRangeMax; }
+
+    /*! Extrusion setters, as the others: an unchanged value is a no-op; otherwise write back and
+     *  emit symbolChanged(). */
+    void setExtrusionEnabled(bool v)
+    {
+        if (m_sym.extrusionEnabled == v)
+            return;
+        m_sym.extrusionEnabled = v;
+        commit();
+    }
+    /*! \param v 0 Attribute, 1 Result; anything else is Attribute. */
+    void setExtrusionSource(int v)
+    {
+        v = v == 1 ? 1 : 0;
+        if (m_sym.extrusionSource == v)
+            return;
+        m_sym.extrusionSource = v;
+        commit();
+    }
+    void setExtrusionAttribute(const QString &v)
+    {
+        if (m_sym.extrusionAttribute == v)
+            return;
+        m_sym.extrusionAttribute = v;
+        commit();
+    }
+    /*! \param v 0 Linear, 1 Sqrt, 2 Log; anything else is Linear. */
+    void setExtrusionTransform(int v)
+    {
+        v = v >= 0 && v <= 2 ? v : 0;
+        if (m_sym.extrusionTransform == v)
+            return;
+        m_sym.extrusionTransform = v;
+        commit();
+    }
+    void setExtrusionMinMeters(double v)
+    {
+        if (qFuzzyCompare(m_sym.extrusionMinMeters, v))
+            return;
+        m_sym.extrusionMinMeters = v;
+        commit();
+    }
+    void setExtrusionMaxMeters(double v)
+    {
+        if (qFuzzyCompare(m_sym.extrusionMaxMeters, v))
+            return;
+        m_sym.extrusionMaxMeters = v;
+        commit();
+    }
+    void setExtrusionFixedRange(bool v)
+    {
+        if (m_sym.extrusionFixedRange == v)
+            return;
+        m_sym.extrusionFixedRange = v;
+        commit();
+    }
+    void setExtrusionRangeMin(double v)
+    {
+        if (qFuzzyCompare(m_sym.extrusionRangeMin, v))
+            return;
+        m_sym.extrusionRangeMin = v;
+        commit();
+    }
+    void setExtrusionRangeMax(double v)
+    {
+        if (qFuzzyCompare(m_sym.extrusionRangeMax, v))
+            return;
+        m_sym.extrusionRangeMax = v;
+        commit();
+    }
+
     /**
      * @return Borrowed reference to the cached whole symbol, valid only while the adapter lives and changed by future setters/restore/resync. Copy it to retain an undo snapshot.
      */
@@ -349,6 +597,7 @@ private:
     }
     SWMMElementSymbol m_sym;
     Writer m_writer;
+    KindTraits m_traits;
 };
 
 #endif // OPENSWMMVIS_LAYERS_SWMMELEMENTSYMBOLADAPTER_H

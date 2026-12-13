@@ -15,6 +15,7 @@
 #include "layers/gisvectorlayer.h"
 #include "layers/swmmmodellayer.h"
 #include "map/importcommands.h"
+#include "map/imapsurface.h"
 #include "map/mapcanvas.h"
 #include "map/mapundostack.h"
 #include "map/spatialreferencesystem.h"
@@ -47,7 +48,7 @@ namespace openswmmvis::import
 // ===========================================================================
 
 FeatureLayerImporter::FeatureLayerImporter(GISVectorLayer *source, SWMMModelLayer *target,
-                                           MapCanvas *canvas, ImportMapping mapping,
+                                           IMapSurface *canvas, ImportMapping mapping,
                                            QObject *parent)
     : QObject(parent), m_source(source), m_target(target), m_canvas(canvas),
       m_mapping(std::move(mapping))
@@ -461,7 +462,10 @@ ImportPlan FeatureLayerImporter::execute(const ImportPlan &plan,
     // a close is slow so the rebuilds stay a small share of the run.
     std::optional<SWMMModelLayer::BulkEdit> bulk(std::in_place, m_target);
     ObjectDefaultsApplier::BatchScope defaults;
-    m_canvas->suspendRefresh();
+    // Only the 2D canvas has refresh timers to hold; the 3D surface has none.
+    auto *mapCanvas = qobject_cast<MapCanvas *>(m_canvas->surfaceWidget());
+    if (mapCanvas)
+        mapCanvas->suspendRefresh();
     QElapsedTimer sinceReport;
     sinceReport.start();
     qint64 reportEveryMs = 100;
@@ -603,7 +607,8 @@ ImportPlan FeatureLayerImporter::execute(const ImportPlan &plan,
     }
 
     bulk.reset(); // one cache rebuild + one set of signals for the whole tail of the run
-    m_canvas->resumeRefresh();
+    if (mapCanvas)
+        mapCanvas->resumeRefresh();
 
     if (batch->childCount() == 0 && heatEdits.isEmpty()) {
         delete batch; // nothing applied: no empty undo step
@@ -626,7 +631,8 @@ ImportPlan FeatureLayerImporter::execute(const ImportPlan &plan,
         m_target->markEdited();
     }
 
-    m_canvas->invalidate(MapCanvas::Scene | MapCanvas::Overlay, QStringLiteral("feature-import"));
+    m_canvas->invalidate(IMapSurface::Scene | IMapSurface::Overlay,
+                         QStringLiteral("feature-import"));
 
     result.recount();
     return result;

@@ -44,7 +44,7 @@ public:
      * @note All methods/events serialized on GUI thread. Construction does not wire result/status
      *   consumers.
      */
-    explicit MapToolMeshProfile(MapCanvas *canvas, QObject *parent = nullptr);
+    explicit MapToolMeshProfile(IMapSurface *canvas, QObject *parent = nullptr);
     /**
      * @brief Destroy value trace/base QObject state; does not emit traced/canceled result or
      *   detach itself from canvas.

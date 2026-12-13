@@ -19,6 +19,7 @@
 #include <QPair>
 #include <QPointer>
 #include <QVariantMap>
+#include "map/imapsurface.h"
 
 class SWMM2DMeshLayer;
 class QTreeView;
@@ -28,7 +29,6 @@ class QComboBox;
 class QPushButton;
 class QAbstractItemModel;
 class QAbstractItemDelegate;
-class MapCanvas;
 #ifdef HAVE_QPROPERTYMODEL
 class QPropertyModel; // from QPropertyModel library
 class QPropertyItemDelegate;
@@ -120,7 +120,7 @@ public:
      * @brief Display the selected element of an unambiguous mesh source.
      * @note Uses the mesh attribute schema and canvas undo stack for all element kinds.
      */
-    void showMeshObject(MapCanvas *canvas, const SWMMObjectRef &ref,
+    void showMeshObject(IMapSurface *canvas, const SWMMObjectRef &ref,
                         const QString &depthUnit = QStringLiteral("m"));
 
     /*! Show several mesh elements as one aggregate: common values, "Mixed" where they differ,
@@ -130,9 +130,9 @@ public:
      *   stack receives the field edits.
      * @param[in] refs Selected refs; non-mesh refs are counted in the summary only.
      * @note Committed field edits are retained when the panel shows something else. */
-    void showMeshSelection(MapCanvas *canvas, const QList<SWMMObjectRef> &refs);
+    void showMeshSelection(IMapSurface *canvas, const QList<SWMMObjectRef> &refs);
     /*! Bind the full selection, offering explicit scopes for different object families. */
-    void showSelection(MapCanvas *canvas, const QList<SWMMObjectRef> &refs);
+    void showSelection(IMapSurface *canvas, const QList<SWMMObjectRef> &refs);
 
     /*!
      * \brief Shows the attribute results from an identify operation.
@@ -518,7 +518,7 @@ private:
     QWidget *m_sourceRelationships = nullptr;
     class SWMMAggregateSelection *m_swmmAggregate = nullptr;
     QMetaObject::Connection m_conversionConnection;
-    QPointer<MapCanvas> m_selectionCanvas;
+    MapSurfacePointer m_selectionCanvas;
     QList<SWMMObjectRef> m_displayedSelection;
     QComboBox *m_selectionScope = nullptr;
     QWidget *m_aggregateBar = nullptr;       ///< Selection summary, aggregates only.

@@ -1,0 +1,1551 @@
+/**
+ * @file      test_scene_mesh_bed.cpp
+ * @brief     Scalability S4 (2026-12-12): the 2D mesh at its bed drawn by the cell locator. The
+ *            locator's tables carry every vertex entry's displayed bed height (leafTables' fourth
+ *            section, MeshLocatorLeaf::firstHeight); the bed's depth is drawn from them by one
+ *            instanced draw per run of leaves (mesh_bed.vert: nothing per triangle on the GPU) and
+ *            the locator paints the cells on that depth (mesh_locate.frag's bed mode: a pixel off
+ *            the triangle's own bed plane, a terrain poking through, is left alone); the geometry
+ *            the view builds at the bed is bare (MeshSnapshot::ownDepth: no chunks, the skirt
+ *            alone), so a 10M-cell mesh costs the GUI thread no triangle. The per-triangle bed
+ *            path (MeshGroundGeometry::Prism) stays as the picture oracle.
+ * @details   theLocatorCarriesTheBedHeights: every entry's table height is the displayed bed
+ *            (HeightField::relief) of its topology vertex (the ids' section) about the leaf's mid
+ *            height, within a millimeter, exaggerated or not; the section's size and place.
+ *            theBedGeometryIsBare: at the bed under the plane, a terrain or the mesh-bed Ground
+ *            (its default placement), the Locator geometry has no chunks and owns its depth, with the
+ *            same skirt walls, triangles, cells, edge slopes, cell edges and boundary as the
+ *            Prism build's. theBedDrawsThroughTheLocator: offscreen, those three Grounds, three
+ *            cameras: the pass draws the bed through the locator (Stats::bed, no cell triangle,
+ *            the same skirt) and its picture is the per-triangle path's within S2's rule.
+ *            theTerrainPokingThroughStaysTerrain: bumps crossing the bed under a terrain Ground:
+ *            where the terrain stands above the bed the locator leaves it (the per-triangle
+ *            path's picture is the oracle; without the bed-plane test the bumps would be painted
+ *            as cells). theSkirtStillStands: a wall view under the plane: the walls stand in both
+ *            paths, and taking the skirt away changes the locator's picture. fieldsDrawAtTheBed:
+ *            a bands and an isolines layer at the bed match the per-triangle path's.
+ *            theBedHasNoSeamPinholes (seams): two leaves' triangles meet along their seam, so
+ *            no pixel inside the bed shows what lies under it, Plan or tilted.
+ *            theSeamsHoldUpClose (seams): from a few meters over 300 m leaves, where a seam
+ *            point lies millimeters from a leaf's own frame (UTM, Web Mercator), every cell is
+ *            painted.
+ *            cullingKeepsWhatTheViewSees (S4b): one pass draws the overview then a street, an
+ *            orbit or the overview again: every leaf whose box shows on the screen is drawn, at
+ *            least 30 % of them culled in the street (in the middle of the mesh), and the picture is a new unculled pass's
+ *            to the bit. theDrawsStayConstant: the draws are the same in the street as in the
+ *            overview while the triangles submitted fall. bedScale
+ *            (GLOBE_MESH_H5, GLOBE_SCALE_OUT, GLOBE_SCALE_SIZE; locatorScale's shape): the mesh
+ *            at its bed at scale as the view builds and draws it, under the plane and on the
+ *            mesh-bed Ground: the GUI thread's builds, the locator, the frames at three views
+ *            and along an orbit, the pass's memory; a JSON report and pictures.
+ * @author    Caleb Buahin <caleb.buahin@gmail.com>
+ * @copyright Copyright (c) 2026 Caleb Buahin. All rights reserved.
+ * @license   GPL-3.0-or-later
+ */
+
+#include "mesh_locator_harness.h"
+#include "scene/globeview.h"
+
+#include <QElapsedTimer>
+#include <QEventLoop>
+#include <QFile>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QScopeGuard>
+#include <QTest>
+#include <QTimer>
+
+#include <cmath>
+#include <algorithm>
+#include <cstring>
+#include <memory>
+#include <limits>
+#include <optional>
+
+using namespace mesh_harness;
+using Kind = MeshFieldLayer::Kind;
+
+namespace
+{
+
+/*! \brief Opens the scene or ends the test: a skip without a device, a failure otherwise. */
+#define OPEN_OR_END(scene)                                                                         \
+    do {                                                                                           \
+        QString error;                                                                             \
+        if (!(scene).open(&error)) {                                                               \
+            if (error.isEmpty())                                                                   \
+                QSKIP("No QRhi device with texture arrays");                                       \
+            QFAIL(qPrintable(error));                                                              \
+        }                                                                                          \
+    } while (false)
+
+/*! \brief The Grounds the mesh stands at its bed under or on (the _data rows). */
+enum Ground { PlaneAtBed = 0, TerrainAtBed = 1, MeshBedGround = 2, QuadsPlaneAtBed = 3 };
+
+void groundRows()
+{
+    QTest::addColumn<int>("ground");
+    QTest::addColumn<bool>("onGround");
+    QTest::newRow("at the bed under the plane") << int(PlaneAtBed) << false;
+    QTest::newRow("at the bed under a terrain") << int(TerrainAtBed) << false;
+    QTest::newRow("at the bed on the mesh-bed Ground") << int(MeshBedGround) << false;
+    QTest::newRow("quads in several leaves at the bed under the plane")
+        << int(QuadsPlaneAtBed) << false;
+}
+
+/*! \brief Sets \p scene up for \p ground before open(): the terrain a plateau a meter under
+ *         the bed's lowest point (the fixture's bed runs 10.0 to 10.18 m); the quads row the
+ *         harness's 600 m of 5 m quads on a bumpy bed, in leaves of every fill. */
+void setGround(Scene &scene, int ground)
+{
+    switch (Ground(ground)) {
+    case PlaneAtBed:
+        scene.plane = true;
+        scene.placement = MeshPlacement::AtBed;
+        break;
+    case TerrainAtBed:
+        scene.terrain = std::make_unique<PlateauHeights>(9.0f);
+        scene.placement = MeshPlacement::AtBed;
+        break;
+    case MeshBedGround:
+        scene.meshBed = true;
+        scene.placement = MeshPlacement::AtBed; // the mesh-bed Ground's default placement
+        break;
+    case QuadsPlaneAtBed:
+        // The harness's quads, 120 a side (600 m: leaves cut by their 300 m extent before their
+        // 1,024 triangles, so leaves short of their slots lie between full ones) on a bumpy bed
+        // (a record read past its leaf's count stands off the bed).
+        scene.quads = true;
+        scene.quadsAcross = 120;
+        scene.quadsBedRelief = 2.0;
+        scene.plane = true;
+        scene.placement = MeshPlacement::AtBed;
+        break;
+    }
+}
+
+/*!
+ * \brief S4c: sets \p scene up before open() for the far level of detail: the harness's quads,
+ *        400 a side (2 km of 5 m quads in 320 leaves; the two rings along the rim never draw
+ *        far) at their bed under the plane. \p bumpy: half-meter bumps every 33 m east and 50 m
+ *        north, shown three times as high, which the far grid (its nodes about 14 m apart)
+ *        cannot follow: tolerances of meters, so the tolerance decides; else one gentle 1 m
+ *        wave: tolerances of millimeters, so the edge decides.
+ */
+void setFarQuads(Scene &scene, bool bumpy)
+{
+    scene.quads = true;
+    scene.quadsAcross = 400;
+    scene.quadsBedRelief = bumpy ? 0.5 : 1.0;
+    scene.quadsBedWaves = bumpy ? 20.0 : 1.0;
+    scene.plane = true;
+    scene.placement = MeshPlacement::AtBed;
+    if (bumpy)
+        scene.relief.setRelief(3.0, scene.relief.baseHeight());
+}
+
+/*! \brief S4c: a leaf's spans under the camera and whether the rule draws it far. */
+struct FarRule {
+    double edgePixels = std::numeric_limits<double>::infinity();
+    double tolerancePixels = std::numeric_limits<double>::infinity();
+    bool far = false;
+};
+
+/*!
+ * \brief S4c: whether leaf \p l may draw far: it and every leaf whose box meets its (the
+ *        locator's list) have a far grid, so no leaf without one (off the mesh, or on its rim
+ *        with the true skirt) meets a far leaf, and every near one that does has a backstop.
+ */
+bool mayDrawFar(const MeshLocatorSnapshot &locator, std::size_t l)
+{
+    const MeshLocatorLeaf &leaf = locator.leaves[l];
+    if (leaf.gridTolerance < 0.0)
+        return false;
+    for (quint32 k = 0; k < leaf.meetingCount; ++k)
+        if (locator.leaves[locator.meetingLeaves[leaf.firstMeeting + k]].gridTolerance < 0.0)
+            return false;
+    return true;
+}
+
+/*!
+ * \brief S4c's rule for leaf \p l, from the camera's own primitives (never the pass's code): a
+ *        leaf that may draw far (mayDrawFar) does when its longest edge spans at most one device pixel and
+ *        its depth tolerance at most half of one, both at the nearest depth of the sphere about
+ *        the box the locator draws (its band joined with \p bands'); a sphere reaching the near
+ *        plane is never far.
+ */
+FarRule farRule(const MeshLocatorSnapshot &locator, const MeshLocatorBands *bands, std::size_t l,
+                const CameraView &view, double devicePerLogical)
+{
+    const MeshLocatorLeaf &leaf = locator.leaves[l];
+    double lo = leaf.minHeight;
+    double hi = leaf.maxHeight;
+    if (bands) {
+        lo = std::min(lo, double(bands->minMax[2 * l]));
+        hi = std::max(hi, double(bands->minMax[2 * l + 1]));
+    }
+    const std::array<double, 9> &m = leaf.toWorld;
+    const Vec3d mx{m[0], m[1], m[2]};
+    const Vec3d my{m[3], m[4], m[5]};
+    const Vec3d mh{m[6], m[7], m[8]};
+    const Vec3d center = leaf.anchor + mh * (0.5 * (lo + hi));
+    const double radius =
+        mx.length() * leaf.halfX + my.length() * leaf.halfY + mh.length() * 0.5 * (hi - lo);
+    FarRule rule;
+    double perMeter = 0.0;
+    if (view.orthographic) {
+        perMeter = view.pixelsPerUnitAt(1.0);
+    } else {
+        const double depth = (center - view.eye).dot(view.forward) - radius;
+        if (depth <= view.nearPlane)
+            return rule;
+        perMeter = view.pixelsPerUnitAt(depth);
+    }
+    perMeter *= devicePerLogical;
+    rule.edgePixels = leaf.longestEdge * std::max(mx.length(), my.length()) * perMeter;
+    if (mayDrawFar(locator, l))
+        rule.tolerancePixels = leaf.depthTolerance * mh.length() * perMeter;
+    rule.far = rule.edgePixels <= 1.0 && rule.tolerancePixels <= 0.5;
+    return rule;
+}
+
+float asFloat(quint32 word)
+{
+    float value = 0.0f;
+    std::memcpy(&value, &word, sizeof value);
+    return value;
+}
+
+/*!
+ * \brief Every leaf entry's table height against the displayed bed of its vertex (the ids'
+ *        section names it), and the fourth section's size and place.
+ */
+void checkHeights(const MeshLocatorSnapshot &locator, const MeshTopology &topology,
+                  const HeightField &relief)
+{
+    std::size_t records = 0;
+    std::size_t edges = 0;
+    std::size_t entries = 0;
+    for (const MeshLocatorLeaf &leaf : locator.leaves) {
+        records += leaf.triangleCount;
+        edges += leaf.edgeCount;
+        entries += leaf.vertexCount;
+    }
+    QVERIFY(entries > 0);
+    // S4c: the far grids follow, kFarGrid x kFarGrid words a leaf.
+    QCOMPARE(locator.leafTables.size(), records + edges + 2 * entries +
+                                            std::size_t(MeshLocatorSnapshot::kFarGrid) *
+                                                MeshLocatorSnapshot::kFarGrid *
+                                                locator.leaves.size());
+    double worst = 0.0;
+    for (const MeshLocatorLeaf &leaf : locator.leaves) {
+        QVERIFY2(leaf.firstHeight >= records + edges + entries &&
+                     leaf.firstHeight + leaf.vertexCount <= locator.leafTables.size(),
+                 "a leaf's heights lie outside the tables' fourth section");
+        for (quint32 e = 0; e < leaf.vertexCount; ++e) {
+            const quint32 id = locator.leafTables[leaf.firstVertexId + e];
+            QVERIFY(id < topology.bed.size());
+            const double expected = relief.relief(topology.bed[id]) - leaf.midHeight;
+            worst =
+                std::max(worst, std::abs(double(asFloat(locator.leafTables[leaf.firstHeight + e])) -
+                                         expected));
+        }
+    }
+    QVERIFY2(
+        worst <= 1e-3,
+        qPrintable(
+            QStringLiteral("a table height is %1 m off its vertex's displayed bed").arg(worst)));
+}
+
+/*! \brief Vectors a tolerance apart. */
+bool near(const Vec3d &a, const Vec3d &b, double tolerance)
+{
+    return std::hypot(a.x - b.x, a.y - b.y, a.z - b.z) <= tolerance;
+}
+
+} // namespace
+
+class TestSceneMeshBed : public QObject
+{
+    Q_OBJECT
+
+private slots:
+    void initTestCase();
+    void theLocatorCarriesTheBedHeights();
+    void theBedGeometryIsBare_data();
+    void theBedGeometryIsBare();
+    void theBedDrawsThroughTheLocator_data();
+    void theBedDrawsThroughTheLocator();
+    void theTerrainPokingThroughStaysTerrain();
+    void theSkirtStillStands();
+    void fieldsDrawAtTheBed();
+    // S4b: the leaves out of the view are culled
+    void cullingKeepsWhatTheViewSees_data();
+    void cullingKeepsWhatTheViewSees();
+    void theDrawsStayConstant();
+    // S4c: the leaves whose cells are under a pixel draw a grid of their bed
+    void aFarLeafDrawsItsGrid_data();
+    void aFarLeafDrawsItsGrid();
+    void farMatchesNear_data();
+    void farMatchesNear();
+    void aPlanViewShowsEveryCell_data();
+    void aPlanViewShowsEveryCell();
+    void theBedHasNoSeamPinholes();
+    void theSeamsHoldUpClose_data();
+    void theSeamsHoldUpClose();
+    void bedScale();
+    // Scalability S5b (2026-12-12): the GUI thread at the view's first display, at scale
+    void firstDisplayInTheView();
+};
+
+void TestSceneMeshBed::initTestCase()
+{
+    QDir().mkpath(QStringLiteral(SCENE_TEST_OUTPUT));
+}
+
+void TestSceneMeshBed::theLocatorCarriesTheBedHeights()
+{
+    Scene scene;
+    setGround(scene, PlaneAtBed);
+    OPEN_OR_END(scene);
+    QVERIFY(scene.locator);
+    checkHeights(*scene.locator, scene.topology, scene.relief);
+    if (QTest::currentTestFailed())
+        return;
+    // The displayed bed, not the raw one: exaggerated twice about 5 m the heights follow the
+    // relief (a raw bed would sit 5 m under the exaggerated mid height).
+    scene.relief.setRelief(2.0, 5.0);
+    const std::shared_ptr<const MeshLocatorSnapshot> exaggerated =
+        buildMeshLocator(scene.topology, *scene.frame, &scene.relief);
+    QVERIFY(exaggerated);
+    checkHeights(*exaggerated, scene.topology, scene.relief);
+    if (QTest::currentTestFailed())
+        return;
+    const MeshLocatorLeaf &plain = scene.locator->leaves.front();
+    const MeshLocatorLeaf &raised = exaggerated->leaves.front();
+    QVERIFY2(std::abs(raised.midHeight - (5.0 + 2.0 * (plain.midHeight - 5.0))) < 1e-6,
+             "the exaggerated leaf's mid height is not the plain one's exaggerated");
+}
+
+void TestSceneMeshBed::theBedGeometryIsBare_data()
+{
+    groundRows();
+}
+
+void TestSceneMeshBed::theBedGeometryIsBare()
+{
+    QFETCH(int, ground);
+    QFETCH(bool, onGround);
+    Scene scene;
+    setGround(scene, ground);
+    OPEN_OR_END(scene);
+    const MeshSnapshot &prism = *scene.ground;
+    const MeshSnapshot &bare = *scene.bare;
+    QCOMPARE(prism.onGround, onGround);
+    QCOMPARE(bare.onGround, onGround);
+    QVERIFY2(bare.ownDepth, "the Locator geometry at the bed does not own its depth");
+    QVERIFY2(!prism.ownDepth, "the per-triangle geometry claims its own depth");
+    QVERIFY2(bare.chunks.empty(),
+             qPrintable(QStringLiteral("the Locator geometry at the bed carries %1 chunks")
+                            .arg(bare.chunks.size())));
+    QVERIFY(!prism.chunks.empty());
+    QVERIFY(bare.vertexWorld.empty());
+    // What the colors, the selection, the catchments and the pick read: the Prism build's.
+    QCOMPARE(bare.triangles, prism.triangles);
+    QCOMPARE(bare.cellCount, prism.cellCount);
+    QCOMPARE(bare.geomRevision, prism.geomRevision);
+    QVERIFY(bare.triangles > 0 && bare.cellCount > 0);
+    QVERIFY2(bare.edgeSlopes == prism.edgeSlopes, "the edge slopes differ");
+    QVERIFY2(bare.cellEdges == prism.cellEdges, "the cells' edges differ");
+    QVERIFY2(bare.boundaryLoopsCanvas == prism.boundaryLoopsCanvas, "the boundary differs");
+    QVERIFY2(std::abs(bare.meanHeight - prism.meanHeight) < 1e-6,
+             qPrintable(QStringLiteral("mean height %1 against the Prism build's %2")
+                            .arg(bare.meanHeight)
+                            .arg(prism.meanHeight)));
+    // The skirt: the same walls from the boundary down to the base (none on the ground).
+    QCOMPARE(bare.skirt.size(), prism.skirt.size());
+    QCOMPARE(bare.skirt.empty(), onGround);
+    for (std::size_t c = 0; c < bare.skirt.size(); ++c) {
+        const MeshChunk &a = bare.skirt[c];
+        const MeshChunk &b = prism.skirt[c];
+        QVERIFY2(near(a.anchor, b.anchor, 1e-6), "a skirt chunk's anchor differs");
+        QCOMPARE(a.vertices.size(), b.vertices.size());
+        for (std::size_t i = 0; i < a.vertices.size(); ++i) {
+            const MeshVertex &u = a.vertices[i];
+            const MeshVertex &v = b.vertices[i];
+            QVERIFY2(std::hypot(u.position[0] - v.position[0], u.position[1] - v.position[1],
+                                u.position[2] - v.position[2]) <= 1e-3f,
+                     "a skirt vertex stands elsewhere");
+            QCOMPARE(u.packed, v.packed);
+            QCOMPARE(u.triangle, v.triangle);
+            QVERIFY(u.edges[0] == v.edges[0] && u.edges[1] == v.edges[1] &&
+                    u.edges[2] == v.edges[2]);
+        }
+    }
+}
+
+void TestSceneMeshBed::theBedDrawsThroughTheLocator_data()
+{
+    groundRows();
+}
+
+void TestSceneMeshBed::theBedDrawsThroughTheLocator()
+{
+    QFETCH(int, ground);
+    QFETCH(bool, onGround);
+    Scene scene;
+    setGround(scene, ground);
+    OPEN_OR_END(scene);
+    int skirt = -1; // the per-triangle path's skirt triangles, checked first in each view
+    scene.compareViews(
+        QStringLiteral("bed-") + QString::fromLatin1(QTest::currentDataTag())
+                                     .replace(QLatin1Char(' '), QLatin1Char('_')),
+        [&](const MeshPass::Stats &s, const char *who) {
+            if (std::strcmp(who, "the triangles") == 0) {
+                skirt = s.skirtTriangles;
+                QCOMPARE(s.skirtTriangles > 0, !onGround);
+                return;
+            }
+            QVERIFY2(s.triangles == 0,
+                     qPrintable(QStringLiteral("%1 drew %2 cell triangles at the bed")
+                                    .arg(QLatin1String(who))
+                                    .arg(s.triangles)));
+            QVERIFY2(s.leaves > 0, "the locator drew no leaf");
+            QVERIFY2(s.trianglesSubmitted > 0, "the bed draw submitted nothing");
+            QCOMPARE(s.skirtTriangles, skirt);
+        },
+        3, true);
+}
+
+void TestSceneMeshBed::theTerrainPokingThroughStaysTerrain()
+{
+    // Bumps of half a meter every 15 m about 10.09 m, the middle of the fixture's bed (10.0 to
+    // 10.18 m): the terrain stands above the bed over about half the cells and under it over
+    // the rest. The per-triangle path leaves the terrain where it is nearer by depth; the
+    // locator must leave it by the bed plane of the triangle under the pixel.
+    Scene scene;
+    scene.terrain = std::make_unique<BumpHeights>(10.09, 0.5, 15.0, 9.0, 55.0, 0.0, 1.0);
+    scene.placement = MeshPlacement::AtBed;
+    OPEN_OR_END(scene);
+    int above = 0;
+    int below = 0;
+    for (std::size_t v = 0; v < scene.topology.scene.size(); ++v) {
+        double lon = 0.0;
+        double lat = 0.0;
+        const QPointF &p = scene.topology.scene[v];
+        QVERIFY(scene.frame->canvasToGeodetic(p.x(), -p.y(), lon, lat));
+        const double terrain = scene.relief.heightAt(lon, lat);
+        const double bed = scene.topology.bed[v];
+        if (terrain > bed + 0.02)
+            ++above;
+        else if (terrain < bed - 0.02)
+            ++below;
+    }
+    const int vertices = int(scene.topology.scene.size());
+    qInfo("terrain above the bed at %d of %d vertices, below at %d", above, vertices, below);
+    QVERIFY2(above > vertices / 6 && below > vertices / 6,
+             "the bumps do not cross the bed: the premise of this test");
+    scene.compareViews(
+        QStringLiteral("bed-terrain_poking_through"),
+        [](const MeshPass::Stats &s, const char *who) {
+            if (std::strcmp(who, "the locator") == 0)
+                QVERIFY2(s.triangles == 0, "the locator path drew cell triangles");
+        },
+        3, true);
+}
+
+void TestSceneMeshBed::theSkirtStillStands()
+{
+    // The mesh 10 m over the plane: its walls, seen from the south-west at a shallow tilt, stand
+    // in both paths' pictures, and the locator path without its skirt shows a different picture.
+    Scene scene;
+    setGround(scene, PlaneAtBed);
+    OPEN_OR_END(scene);
+    // The fixture is dry (every cell unfilled): the walls take the cells' colors, so fill them.
+    {
+        auto filled = std::make_shared<MeshColorsSnapshot>(*scene.colors);
+        std::fill(filled->colors.begin(), filled->colors.end(), 0xff4080b0u);
+        filled->revision += 1000;
+        scene.colors = filled;
+    }
+    const QString dir = QStringLiteral(SCENE_TEST_OUTPUT) + QStringLiteral("/bed-skirt");
+    QDir().mkpath(dir);
+    scene.camera.setMode(Mode::Perspective);
+    scene.camera.lookAt(scene.corner, 60.0, 70.0, 70.0);
+    int skirt = -1;
+    scene.compareView(
+        dir, "wall",
+        [&](const MeshPass::Stats &s, const char *who) {
+            if (std::strcmp(who, "the triangles") == 0) {
+                skirt = s.skirtTriangles;
+                QVERIFY2(skirt > 0, "the per-triangle path has no skirt");
+                return;
+            }
+            QCOMPARE(s.skirtTriangles, skirt);
+            QVERIFY2(s.triangles == 0, "the locator path drew cell triangles");
+        },
+        3, true);
+    if (QTest::currentTestFailed())
+        return;
+    const GlobeRenderer::FrameInput input = scene.frameInput();
+    QImage with;
+    QImage without;
+    MeshPass::Stats walls;
+    MeshPass::Stats none;
+    QVERIFY(scene.draw(input, 3, &with, &walls));
+    auto bare = std::make_shared<MeshSnapshot>(*scene.bare);
+    bare->skirt.clear();
+    bare->revision += 1000;
+    const std::shared_ptr<const MeshSnapshot> kept = scene.bare;
+    scene.bare = bare;
+    QVERIFY(scene.draw(input, 3, &without, &none));
+    scene.bare = kept;
+    without.save(dir + QStringLiteral("/wall-no-skirt.png"));
+    QVERIFY(walls.skirtTriangles > 0 && none.skirtTriangles == 0 && none.bed);
+    const int wall = differing(boxBlurred(with), boxBlurred(without), 8);
+    qInfo("the skirt's pixels: %d", wall);
+    QVERIFY2(wall > 500, "taking the skirt away changed the picture by almost nothing");
+}
+
+void TestSceneMeshBed::fieldsDrawAtTheBed()
+{
+    // The fills left to the fields (fieldsApart), the fields synthetic: the fixture is dry.
+    Scene scene;
+    setGround(scene, PlaneAtBed);
+    OPEN_OR_END(scene);
+    scene.colors = scene.plainColors(true);
+    QVERIFY(scene.colors);
+    auto fields = std::make_shared<MeshFieldsSnapshot>();
+    fields->layers.push_back(syntheticField(scene.topology, Kind::Bands));
+    fields->layers.push_back(syntheticField(scene.topology, Kind::Isolines));
+    fields->triangles = scene.topology.triangles.size();
+    fields->geomRevision = scene.ground->geomRevision;
+    fields->revision = 2000u;
+    scene.fields = fields;
+    scene.compareViews(
+        QStringLiteral("bed-fields"),
+        [](const MeshPass::Stats &s, const char *who) {
+            QVERIFY2(s.fieldLayers == 2, qPrintable(QStringLiteral("%1 drew %2 field layers, not 2")
+                                                        .arg(QLatin1String(who))
+                                                        .arg(s.fieldLayers)));
+        },
+        3, true);
+}
+
+void TestSceneMeshBed::cullingKeepsWhatTheViewSees_data()
+{
+    QTest::addColumn<int>("view");
+    QTest::addColumn<int>("leastCulledPercent");
+    QTest::newRow("street") << 1 << 30;
+    QTest::newRow("orbit") << 2 << 0;
+    QTest::newRow("overview") << 0 << 0;
+}
+
+void TestSceneMeshBed::cullingKeepsWhatTheViewSees()
+{
+    // S4b: one pass draws the overview, then the row's view (the leaves drawn follow the
+    // camera); every leaf whose box shows on the screen (sampled 9 x 9 x 3) is drawn; the
+    // picture is the one a new pass draws with culling off, to the bit.
+    QFETCH(int, view);
+    QFETCH(int, leastCulledPercent);
+    Scene scene;
+    setGround(scene, QuadsPlaneAtBed);
+    OPEN_OR_END(scene);
+    const std::size_t leaves = scene.locator->leaves.size();
+    QVERIFY2(leaves >= 8, qPrintable(QStringLiteral("%1 leaves").arg(leaves)));
+    scene.camera.setMode(Mode::Perspective);
+    const auto aim = [&](int which) {
+        if (which == 0)
+            scene.camera.lookAt(scene.center, 0.7 * scene.diagonal, 7.0, 8.0);
+        else if (which == 1) // in the middle at street level: half the mesh lies behind
+            scene.camera.lookAt(scene.center, 60.0, 35.0, 70.0);
+        else
+            scene.camera.lookAt(scene.center, 0.25 * scene.diagonal, 37.0, 60.0);
+    };
+    QImage culled;
+    MeshPass::Stats on;
+    std::vector<quint32> drawn;
+    {
+        GlobeRenderer renderer;
+        renderer.setHeightProvider(scene.provider());
+        auto owned = std::make_unique<MeshPass>();
+        MeshPass *mesh = owned.get();
+        renderer.addPass(std::move(owned));
+        scene.configure(*mesh, 3);
+        aim(0);
+        QVERIFY(scene.settle(renderer, scene.frameInput(), nullptr));
+        aim(view);
+        QVERIFY(scene.settle(renderer, scene.frameInput(), &culled));
+        on = mesh->stats();
+        drawn = mesh->drawnLeavesForTests();
+        renderer.release();
+    }
+    scene.culling = false;
+    QImage whole;
+    MeshPass::Stats off;
+    QVERIFY(scene.draw(scene.frameInput(), 3, &whole, &off));
+    scene.culling = true;
+    const QString dir = QStringLiteral(SCENE_TEST_OUTPUT) + QStringLiteral("/culling-") +
+                        QString::fromLatin1(QTest::currentDataTag());
+    QDir().mkpath(dir);
+    culled.save(dir + QStringLiteral("/culled.png"));
+    whole.save(dir + QStringLiteral("/whole.png"));
+    differenceImage(culled, whole, 0).save(dir + QStringLiteral("/difference.png"));
+    QVERIFY(on.bed && on.locator && off.bed && off.locator);
+    qInfo("%s: %d of %zu leaves drawn, %d culled; %lld triangles submitted (%lld unculled)",
+          QTest::currentDataTag(), on.leaves, leaves, on.leavesCulled,
+          (long long)on.trianglesSubmitted, (long long)off.trianglesSubmitted);
+    QCOMPARE(off.leavesCulled, 0);
+    QCOMPARE(std::size_t(off.leaves), leaves);
+    QCOMPARE(std::size_t(on.leaves) + std::size_t(on.leavesCulled), leaves);
+    QCOMPARE(std::size_t(on.leaves), drawn.size());
+    QVERIFY2(std::adjacent_find(drawn.begin(), drawn.end(),
+                                [](quint32 a, quint32 b) { return a >= b; }) == drawn.end(),
+             "the leaves drawn are not in increasing order");
+    QVERIFY2(on.leavesCulled * 100 >= leastCulledPercent * int(leaves),
+             qPrintable(QStringLiteral("%1 of %2 leaves culled, under %3 %")
+                            .arg(on.leavesCulled)
+                            .arg(leaves)
+                            .arg(leastCulledPercent)));
+    const CameraView camera = scene.frameInput().view;
+    for (std::size_t l = 0; l < leaves; ++l) {
+        if (std::binary_search(drawn.begin(), drawn.end(), quint32(l)))
+            continue;
+        const MeshLocatorLeaf &leaf = scene.locator->leaves[l];
+        const double lo = std::min(leaf.minHeight, double(scene.bands->minMax[2 * l]));
+        const double hi = std::max(leaf.maxHeight, double(scene.bands->minMax[2 * l + 1]));
+        const std::array<double, 9> &m = leaf.toWorld;
+        bool seen = false;
+        for (int i = 0; i < 9 && !seen; ++i)
+            for (int j = 0; j < 9 && !seen; ++j)
+                for (int k = 0; k < 3 && !seen; ++k) {
+                    const double x = leaf.halfX * (i / 4.0 - 1.0);
+                    const double y = leaf.halfY * (j / 4.0 - 1.0);
+                    const double h = lo + (hi - lo) * (k / 2.0);
+                    const Vec3d world = leaf.anchor + Vec3d{m[0] * x + m[3] * y + m[6] * h,
+                                                            m[1] * x + m[4] * y + m[7] * h,
+                                                            m[2] * x + m[5] * y + m[8] * h};
+                    const std::optional<QPointF> pixel = camera.pixelAt(world);
+                    seen = pixel && pixel->x() >= 0.0 && pixel->y() >= 0.0 &&
+                           pixel->x() < camera.viewport.width() &&
+                           pixel->y() < camera.viewport.height();
+                }
+        QVERIFY2(!seen,
+                 qPrintable(QStringLiteral("leaf %1 shows on the screen but was culled").arg(l)));
+    }
+    const int differ = differing(culled, whole, 0);
+    QVERIFY2(differ == 0,
+             qPrintable(QStringLiteral("%1 pixels differ from the unculled picture").arg(differ)));
+}
+
+void TestSceneMeshBed::theDrawsStayConstant()
+{
+    // S4b: the leaves drawn come from one list on the GPU (a leaf index per instance), so the
+    // draws do not grow with what the view culls, and the triangles submitted fall with it.
+    Scene scene;
+    setGround(scene, QuadsPlaneAtBed);
+    OPEN_OR_END(scene);
+    scene.camera.setMode(Mode::Perspective);
+    MeshPass::Stats overview;
+    MeshPass::Stats street;
+    scene.camera.lookAt(scene.center, 0.7 * scene.diagonal, 7.0, 8.0);
+    QVERIFY(scene.draw(scene.frameInput(), 3, nullptr, &overview));
+    scene.camera.lookAt(scene.center, 60.0, 35.0, 70.0); // street level in the middle
+    QVERIFY(scene.draw(scene.frameInput(), 3, nullptr, &street));
+    qInfo("overview: %d draws, %lld triangles, %d leaves; street: %d draws, %lld triangles, %d "
+          "leaves",
+          overview.draws, (long long)overview.trianglesSubmitted, overview.leaves, street.draws,
+          (long long)street.trianglesSubmitted, street.leaves);
+    QVERIFY(overview.bed && street.bed);
+    QCOMPARE(street.draws, overview.draws);
+    QVERIFY2(street.trianglesSubmitted < overview.trianglesSubmitted,
+             "the street view submits as many triangles as the overview");
+}
+
+void TestSceneMeshBed::aFarLeafDrawsItsGrid_data()
+{
+    QTest::addColumn<bool>("bumpy");
+    QTest::newRow("gentle bed") << false;
+    QTest::newRow("bumpy bed") << true;
+}
+
+void TestSceneMeshBed::aFarLeafDrawsItsGrid()
+{
+    // S4c: over a sweep of plan and tilted views drawn by one pass, the leaves drawn by their
+    // far grid are exactly those the rule (recomputed here from the camera) admits, and the bed
+    // draws the grids' triangles for them instead of their own. On the gentle bed the edge
+    // decides: leaves whose edge spans one to two pixels and others half to one both occur, so
+    // a rule twice too loose or too strict shows. On the bumps the tolerance decides: leaves
+    // whose edge is under a pixel but whose grid strays past half of one occur.
+    QFETCH(bool, bumpy);
+    Scene scene;
+    setFarQuads(scene, bumpy);
+    OPEN_OR_END(scene);
+    const MeshLocatorSnapshot &locator = *scene.locator;
+    QVERIFY2(locator.leaves.size() >= 40,
+             qPrintable(QStringLiteral("%1 leaves").arg(locator.leaves.size())));
+    constexpr qint64 kGridTriangles = MeshLocatorSnapshot::kFarGridTriangles;
+    GlobeRenderer renderer;
+    renderer.setHeightProvider(scene.provider());
+    auto owned = std::make_unique<MeshPass>();
+    MeshPass *mesh = owned.get();
+    renderer.addPass(std::move(owned));
+    scene.configure(*mesh, 3);
+    const auto release = qScopeGuard([&] { renderer.release(); });
+    struct View {
+        Mode mode;
+        double distance; // diagonals
+    };
+    const std::vector<View> views = {
+        {Mode::Plan, 1.5},        {Mode::Plan, 2.0},        {Mode::Plan, 3.0},
+        {Mode::Plan, 4.0},        {Mode::Plan, 5.0},        {Mode::Plan, 6.0},
+        {Mode::Plan, 8.0},        {Mode::Plan, 12.0},       {Mode::Perspective, 1.0},
+        {Mode::Perspective, 2.0}, {Mode::Perspective, 3.0}, {Mode::Perspective, 5.0},
+        {Mode::Perspective, 8.0}};
+    int far = 0;
+    int near = 0;
+    int looser = 0;    // a far grid, its tolerance in, its edge over one pixel but within two
+    int stricter = 0;  // a far grid, its tolerance in, its edge within half a pixel to one
+    int strays = 0;    // a far grid, its edge in, its tolerance over half a pixel
+    int backstops = 0; // near leaves drawing a grid under their triangles: a far one meets them
+    for (const View &v : views) {
+        scene.camera.setMode(v.mode);
+        if (v.mode == Mode::Plan)
+            scene.camera.lookAt(scene.center, v.distance * scene.diagonal, 0.0, 0.0);
+        else
+            scene.camera.lookAt(scene.center, v.distance * scene.diagonal, 30.0, 55.0);
+        const GlobeRenderer::FrameInput input = scene.frameInput();
+        QVERIFY(scene.settle(renderer, input, nullptr));
+        const MeshPass::Stats stats = mesh->stats();
+        const QString where =
+            QStringLiteral("%1 at %2 diagonals")
+                .arg(v.mode == Mode::Plan ? QStringLiteral("plan") : QStringLiteral("perspective"))
+                .arg(v.distance);
+        QVERIFY2(stats.bed && stats.locator, qPrintable(where));
+        const std::vector<quint32> drawn = mesh->drawnLeavesForTests();
+        const std::vector<quint32> drawnFar = mesh->farLeavesForTests();
+        QCOMPARE(std::size_t(stats.leavesFar), drawnFar.size());
+        QVERIFY2(std::adjacent_find(drawnFar.begin(), drawnFar.end(),
+                                    [](quint32 a, quint32 b) { return a >= b; }) == drawnFar.end(),
+                 qPrintable(where + QStringLiteral(": the far leaves are not increasing")));
+        QVERIFY2(std::includes(drawn.begin(), drawn.end(), drawnFar.begin(), drawnFar.end()),
+                 qPrintable(where + QStringLiteral(": a far leaf is not drawn")));
+        // The backstops: the drawn near leaves with a grid of their own whose box meets a far
+        // leaf's.
+        std::vector<quint32> backstop;
+        for (quint32 l : drawn) {
+            const MeshLocatorLeaf &leaf = locator.leaves[l];
+            if (leaf.gridTolerance < 0.0 || std::binary_search(drawnFar.begin(), drawnFar.end(), l))
+                continue;
+            for (quint32 k = 0; k < leaf.meetingCount; ++k)
+                if (std::binary_search(drawnFar.begin(), drawnFar.end(),
+                                       locator.meetingLeaves[leaf.firstMeeting + k])) {
+                    backstop.push_back(l);
+                    break;
+                }
+        }
+        QVERIFY2(mesh->backstopLeavesForTests() == backstop,
+                 qPrintable(where + QStringLiteral(": %1 backstop grids drawn, %2 near leaves "
+                                                   "meet a far one")
+                                        .arg(mesh->backstopLeavesForTests().size())
+                                        .arg(backstop.size())));
+        QCOMPARE(std::size_t(stats.leavesBackstop), backstop.size());
+        backstops += int(backstop.size());
+        const double devicePerLogical =
+            double(scene.target->color->pixelSize().height()) / input.view.viewport.height();
+        qint64 triangles = 0;
+        double fewest = std::numeric_limits<double>::infinity();
+        double most = 0.0;
+        double tolerant = 0.0; // the largest tolerance in pixels of an eligible leaf
+        double tolerantMeters = 0.0;
+        for (quint32 l : drawn) {
+            const FarRule rule =
+                farRule(locator, scene.bands.get(), l, input.view, devicePerLogical);
+            const bool asFar = std::binary_search(drawnFar.begin(), drawnFar.end(), l);
+            QVERIFY2(asFar == rule.far,
+                     qPrintable(where +
+                                QStringLiteral(": leaf %1 drawn %2, the rule says %3 "
+                                               "(edge %4 px, tolerance %5 px)")
+                                    .arg(l)
+                                    .arg(asFar ? QStringLiteral("far") : QStringLiteral("near"))
+                                    .arg(rule.far ? QStringLiteral("far") : QStringLiteral("near"))
+                                    .arg(rule.edgePixels)
+                                    .arg(rule.tolerancePixels)));
+            triangles += asFar ? kGridTriangles : qint64(locator.leaves[l].triangleCount);
+            (asFar ? far : near) += 1;
+            fewest = std::min(fewest, rule.edgePixels);
+            most = std::max(most, rule.edgePixels);
+            if (!mayDrawFar(locator, l))
+                continue;
+            tolerant = std::max(tolerant, rule.tolerancePixels);
+            tolerantMeters = std::max(tolerantMeters, locator.leaves[l].depthTolerance);
+            if (rule.tolerancePixels <= 0.5 && rule.edgePixels > 1.0 && rule.edgePixels <= 2.0)
+                ++looser;
+            if (rule.tolerancePixels <= 0.5 && rule.edgePixels > 0.5 && rule.edgePixels <= 1.0)
+                ++stricter;
+            if (rule.edgePixels <= 1.0 && rule.tolerancePixels > 0.5)
+                ++strays;
+        }
+        qInfo("%s: %zu leaves drawn, %zu far; edges %.2f to %.2f px; tolerances up to %.3f m, "
+              "%.2f px; bed %lld triangles",
+              qPrintable(where), drawn.size(), drawnFar.size(), fewest, most, tolerantMeters,
+              tolerant, (long long)stats.bedTriangles);
+        QCOMPARE(stats.bedTriangles, triangles + kGridTriangles * qint64(backstop.size()));
+    }
+    qInfo("over the sweep: %d drawn far, %d near (%d with a backstop); %d one to two pixels, %d "
+          "half to one, %d straying",
+          far, near, backstops, looser, stricter, strays);
+    QVERIFY2(far > 0, "no leaf was drawn far in the whole sweep");
+    QVERIFY2(near > 0, "no leaf was drawn near in the whole sweep");
+    if (bumpy) {
+        // The gentle bed's near leaves leave the mesh, so they never draw a backstop.
+        QVERIFY2(backstops > 0, "no near leaf drew a backstop: the sweep mixes nothing");
+        QVERIFY2(strays > 0, "no leaf strays past half a pixel: the tolerance decides nothing");
+    } else {
+        QVERIFY2(looser > 0, "no leaf's edge spans one to two pixels: a looser rule shows nowhere");
+        QVERIFY2(stricter > 0, "no leaf's edge spans half a pixel to one: a stricter rule shows "
+                               "nowhere");
+    }
+}
+
+void TestSceneMeshBed::farMatchesNear_data()
+{
+    QTest::addColumn<bool>("bumpy");
+    QTest::addColumn<bool>("tilted");
+    QTest::addColumn<double>("distance"); // diagonals
+    QTest::newRow("gentle bed from above") << false << false << 3.0;
+    QTest::newRow("gentle bed tilted") << false << true << 2.0;
+    QTest::newRow("bumps from above") << true << false << 4.0;
+    QTest::newRow("bumps tilted") << true << true << 3.4;
+}
+
+void TestSceneMeshBed::farMatchesNear()
+{
+    // S4c (the plan's gate): the far grids change nothing a pixel shows. The picture with the
+    // far grids and the one with every leaf's true triangles, both under a 3 x 3 box blur,
+    // differ by at most 2/255 in any channel. From above every leaf that may draw far does;
+    // tilted, the near part of the mesh draws its triangles and the far part its grids.
+    QFETCH(bool, bumpy);
+    QFETCH(bool, tilted);
+    QFETCH(double, distance);
+    Scene scene;
+    setFarQuads(scene, bumpy);
+    OPEN_OR_END(scene);
+    scene.camera.setMode(tilted ? Mode::Perspective : Mode::Plan);
+    scene.camera.lookAt(scene.center, distance * scene.diagonal, tilted ? 30.0 : 0.0,
+                        tilted ? 55.0 : 0.0);
+    const GlobeRenderer::FrameInput input = scene.frameInput();
+    QImage ground;
+    QImage withFar;
+    QImage withoutFar;
+    MeshPass::Stats on;
+    MeshPass::Stats off;
+    QVERIFY(scene.draw(input, 0, &ground, nullptr));
+    QVERIFY(scene.draw(input, 3, &withFar, &on));
+    scene.far = false;
+    QVERIFY(scene.draw(input, 3, &withoutFar, &off));
+    scene.far = true;
+    const QImage blurredFar = boxBlurred(withFar);
+    const QImage blurredNear = boxBlurred(withoutFar);
+    const QString dir = QStringLiteral(SCENE_TEST_OUTPUT) + QStringLiteral("/far-") +
+                        QString::fromLatin1(QTest::currentDataTag()).replace(QLatin1Char(' '), '_');
+    QDir().mkpath(dir);
+    withFar.save(dir + QStringLiteral("/far.png"));
+    withoutFar.save(dir + QStringLiteral("/near.png"));
+    differenceImage(blurredFar, blurredNear, 2).save(dir + QStringLiteral("/difference.png"));
+    int largest = 0;
+    for (int y = 0; y < blurredFar.height(); ++y)
+        for (int x = 0; x < blurredFar.width(); ++x) {
+            const QRgb a = blurredFar.pixel(x, y);
+            const QRgb b = blurredNear.pixel(x, y);
+            largest = std::max({largest, std::abs(qRed(a) - qRed(b)),
+                                std::abs(qGreen(a) - qGreen(b)), std::abs(qBlue(a) - qBlue(b))});
+        }
+    const int over = differing(blurredFar, blurredNear, 2);
+    const int shown = differing(withoutFar, ground, 4);
+    qInfo("%s: %d of %d leaves far; bed %lld triangles (%lld without); the mesh on %d px; %d "
+          "blurred px past 2/255, the largest difference %d",
+          QTest::currentDataTag(), on.leavesFar, on.leaves, (long long)on.bedTriangles,
+          (long long)off.bedTriangles, shown, over, largest);
+    QVERIFY(on.bed && off.bed);
+    QCOMPARE(off.leavesFar, 0);
+    QVERIFY2(shown > 2000, "the mesh hardly shows: the view tests nothing");
+    QVERIFY2(on.leavesFar > 0, "no leaf drawn far: the view tests nothing");
+    if (tilted) {
+        // Mixed: leaves that may draw far (a grid of their own) drawn near too, every leaf drawn.
+        int eligible = 0;
+        for (std::size_t l = 0; l < scene.locator->leaves.size(); ++l)
+            eligible += mayDrawFar(*scene.locator, l) ? 1 : 0;
+        QCOMPARE(std::size_t(on.leaves), scene.locator->leaves.size());
+        QVERIFY2(on.leavesFar < eligible,
+                 "every leaf that may draw far does: the view mixes nothing");
+    }
+    QVERIFY2(on.bedTriangles < off.bedTriangles, "the far grids saved no triangles");
+    QVERIFY2(over == 0, qPrintable(QStringLiteral("%1 blurred pixels differ by more than 2/255 "
+                                                  "(the largest by %2)")
+                                       .arg(over)
+                                       .arg(largest)));
+}
+
+void TestSceneMeshBed::aPlanViewShowsEveryCell_data()
+{
+    QTest::addColumn<bool>("bumpy");
+    QTest::newRow("gentle bed") << false;
+    QTest::newRow("bumps") << true;
+}
+
+void TestSceneMeshBed::aPlanViewShowsEveryCell()
+{
+    // S4: in a Plan (orthographic) view the depth range runs to the horizon, so one float32 step
+    // of the stored depth is centimeters there, more than the bed test's millimeter and 1e-5 of
+    // the distance close in, and the bed's depth lands under its own plane by up to about three
+    // steps (the bias and its take-back round too): the bed test takes the step, or the plane
+    // shows through the cells. Every cell filled in one green (alike in either channel order),
+    // no edges; Plan views close in (without the fix 1,322 to 175,679 such pixels a view). A
+    // hole: a pixel inside the triangles' own picture (draw 1, the per-triangle bed path: no bed
+    // test), its eight neighbors too, that the locator leaves showing the plane. Closer still
+    // (0.6 diagonals) the bumps showed a seam pinhole of S4a's, a ray through the sliver between
+    // two leaves' copies of a seam, a separate defect (theBedHasNoSeamPinholes).
+    QFETCH(bool, bumpy);
+    Scene scene;
+    setFarQuads(scene, bumpy);
+    OPEN_OR_END(scene);
+    auto green = std::make_shared<MeshColorsSnapshot>(*scene.colors);
+    std::fill(green->colors.begin(), green->colors.end(), 0xff28e628u);
+    green->edgeWidth = 0.0;
+    green->edgeColor = QColor();
+    scene.colors = green;
+    const auto isCell = [](QRgb c) { return qGreen(c) > std::max(qRed(c), qBlue(c)) + 40; };
+    const QString dir = QStringLiteral(SCENE_TEST_OUTPUT) + QStringLiteral("/plan-") +
+                        QString::fromLatin1(QTest::currentDataTag()).replace(QLatin1Char(' '), '_');
+    QDir().mkpath(dir);
+    int cells = 0;
+    int holes = 0;
+    QString first;
+    for (double distance : {1.0, 1.5}) {
+        scene.camera.setMode(Mode::Plan);
+        scene.camera.lookAt(scene.center, distance * scene.diagonal, 0.0, 0.0);
+        const GlobeRenderer::FrameInput input = scene.frameInput();
+        QImage triangles;
+        QImage located;
+        MeshPass::Stats stats;
+        QVERIFY(scene.draw(input, 1, &triangles, nullptr));
+        QVERIFY(scene.draw(input, 3, &located, &stats));
+        QVERIFY2(stats.bed && stats.locator, "the locator did not draw the bed");
+        int here = 0;
+        int shown = 0;
+        for (int y = 1; y + 1 < triangles.height(); ++y)
+            for (int x = 1; x + 1 < triangles.width(); ++x) {
+                bool inside = true;
+                for (int dy = -1; dy <= 1 && inside; ++dy)
+                    for (int dx = -1; dx <= 1 && inside; ++dx)
+                        inside = isCell(triangles.pixel(x + dx, y + dy));
+                if (!inside)
+                    continue;
+                ++shown;
+                if (isCell(located.pixel(x, y)))
+                    continue;
+                ++here;
+                if (first.isEmpty())
+                    first = QStringLiteral("(%1, %2) at %3 diagonals").arg(x).arg(y).arg(distance);
+            }
+        const QString name = QStringLiteral("/%1").arg(distance);
+        triangles.save(dir + name + QStringLiteral("-triangles.png"));
+        located.save(dir + name + QStringLiteral("-located.png"));
+        qInfo("%s, Plan at %.1f diagonals: %d px inside the cells, %d showing the plane",
+              QTest::currentDataTag(), distance, shown, here);
+        cells += shown;
+        holes += here;
+    }
+    QVERIFY2(cells > 100000, "the cells hardly show: the views test nothing");
+    QVERIFY2(holes == 0, qPrintable(QStringLiteral("%1 pixels inside the cells show the plane, "
+                                                   "the first %2")
+                                        .arg(holes)
+                                        .arg(first)));
+}
+
+void TestSceneMeshBed::theBedHasNoSeamPinholes()
+{
+    // Seams (owner 2026-12-12): each leaf's frame put its own copy of a seam vertex a hair from
+    // its neighbor's (mesh_bed.vert), and a ray through the sliver showed what lies under the
+    // bed: in the bumps' Plan view at 0.6 diagonals, 2 px 4 m and more under it. A shared
+    // vertex now has one place in every leaf (MeshLocatorSnapshot::seamPoints). The bumps,
+    // near leaves only (the far grids off), every cell in one green, no edges; Plan views close
+    // in and tilted ones around. A hole: a pixel inside the triangles' own picture (draw 1, the
+    // per-triangle bed path), its eight neighbors too, that the locator leaves not green.
+    Scene scene;
+    setFarQuads(scene, true);
+    scene.far = false;
+    OPEN_OR_END(scene);
+    auto green = std::make_shared<MeshColorsSnapshot>(*scene.colors);
+    std::fill(green->colors.begin(), green->colors.end(), 0xff28e628u);
+    green->edgeWidth = 0.0;
+    green->edgeColor = QColor();
+    scene.colors = green;
+    const auto isCell = [](QRgb c) { return qGreen(c) > std::max(qRed(c), qBlue(c)) + 40; };
+    const QString dir = QStringLiteral(SCENE_TEST_OUTPUT) + QStringLiteral("/seams");
+    QDir().mkpath(dir);
+    struct View {
+        Mode mode;
+        double distance; // diagonals
+        double heading;
+        double tilt;
+    };
+    const View views[] = {
+        {Mode::Plan, 0.4, 0.0, 0.0},           {Mode::Plan, 0.6, 0.0, 0.0},
+        {Mode::Plan, 0.8, 0.0, 0.0},           {Mode::Perspective, 0.6, 30.0, 55.0},
+        {Mode::Perspective, 1.0, 120.0, 55.0}, {Mode::Perspective, 2.0, 210.0, 55.0},
+        {Mode::Perspective, 1.0, 300.0, 70.0}};
+    int cells = 0;
+    int holes = 0;
+    QString first;
+    for (const View &view : views) {
+        scene.camera.setMode(view.mode);
+        scene.camera.lookAt(scene.center, view.distance * scene.diagonal, view.heading, view.tilt);
+        const GlobeRenderer::FrameInput input = scene.frameInput();
+        QImage triangles;
+        QImage located;
+        MeshPass::Stats stats;
+        QVERIFY(scene.draw(input, 1, &triangles, nullptr));
+        QVERIFY(scene.draw(input, 3, &located, &stats));
+        QVERIFY2(stats.bed && stats.locator, "the locator did not draw the bed");
+        const QString name =
+            QStringLiteral("%1 at %2 diagonals, heading %3, tilt %4")
+                .arg(view.mode == Mode::Plan ? QStringLiteral("Plan") : QStringLiteral("tilted"))
+                .arg(view.distance)
+                .arg(view.heading)
+                .arg(view.tilt);
+        int here = 0;
+        int shown = 0;
+        for (int y = 1; y + 1 < triangles.height(); ++y)
+            for (int x = 1; x + 1 < triangles.width(); ++x) {
+                bool inside = true;
+                for (int dy = -1; dy <= 1 && inside; ++dy)
+                    for (int dx = -1; dx <= 1 && inside; ++dx)
+                        inside = isCell(triangles.pixel(x + dx, y + dy));
+                if (!inside)
+                    continue;
+                ++shown;
+                if (isCell(located.pixel(x, y)))
+                    continue;
+                ++here;
+                if (first.isEmpty())
+                    first = QStringLiteral("(%1, %2), %3").arg(x).arg(y).arg(name);
+            }
+        const QString file = dir + QStringLiteral("/%1-%2-%3")
+                                       .arg(view.mode == Mode::Plan ? QStringLiteral("plan")
+                                                                    : QStringLiteral("tilted"))
+                                       .arg(view.distance)
+                                       .arg(view.heading);
+        triangles.save(file + QStringLiteral("-triangles.png"));
+        located.save(file + QStringLiteral("-located.png"));
+        qInfo("%s: %d px inside the cells, %d not green", qPrintable(name), shown, here);
+        cells += shown;
+        holes += here;
+    }
+    QVERIFY2(cells > 100000, "the cells hardly show: the views test nothing");
+    QVERIFY2(holes == 0, qPrintable(QStringLiteral("%1 pixels inside the cells are not green, "
+                                                   "the first %2")
+                                        .arg(holes)
+                                        .arg(first)));
+}
+
+void TestSceneMeshBed::theSeamsHoldUpClose_data()
+{
+    QTest::addColumn<QString>("model");
+    QTest::addColumn<QPointF>("origin");
+    QTest::newRow("UTM 32 N") << QStringLiteral("globe3d_mesh/mesh2d.inp")
+                              << QPointF(499870.0, 6099870.0);
+    QTest::newRow("Web Mercator") << QStringLiteral("globe3d_mesh/mesh2d_3857.inp")
+                                  << QPointF(1000000.0, 7404000.0);
+}
+
+void TestSceneMeshBed::theSeamsHoldUpClose()
+{
+    // Seams: over 300 m leaves a leaf's frame (a linearization about its center) drops by
+    // millimeters toward its box's edge, so a seam point, placed by its first leaf, lies
+    // millimeters from where a neighbor leaf's own frame puts that corner, more than the bed
+    // test's millimeter up close: the search takes a seam corner at its seam point, its height
+    // the seam point's in the leaf's frame, or cells by the seam go unpainted. A seam point
+    // also lies past its leaf's box now and then, its triangle with it (in Web Mercator, whose
+    // scale changes across a leaf, by millimeters): the box drawn and the box test take the
+    // slack, or that sliver goes unpainted (a Plan view's rays run along the box's walls). 70 x
+    // 70 quads of 30 units on bumps, near leaves only, every cell green, no edges; from two and
+    // four meters, straight down and tilted, over the seam point farthest in height from a
+    // leaf's own frame and the one farthest past its leaf's box, and Plan views over the
+    // latter. A hole: a pixel inside the triangles' own picture (draw 1), its eight neighbors
+    // too, that the locator leaves not green.
+    QFETCH(QString, model);
+    QFETCH(QPointF, origin);
+    Scene scene;
+    scene.model = model;
+    scene.quadsOrigin = origin;
+    scene.quads = true;
+    scene.quadsAcross = 70;
+    scene.quadsStep = 30.0;
+    scene.quadsBedRelief = 2.0;
+    scene.plane = true;
+    scene.placement = MeshPlacement::AtBed;
+    scene.far = false;
+    OPEN_OR_END(scene);
+    auto green = std::make_shared<MeshColorsSnapshot>(*scene.colors);
+    std::fill(green->colors.begin(), green->colors.end(), 0xff28e628u);
+    green->edgeWidth = 0.0;
+    green->edgeColor = QColor();
+    scene.colors = green;
+    // The two seam points, each in a leaf's frame as the GPU has it (the anchor a float about
+    // the locator's).
+    const MeshLocatorSnapshot &locator = *scene.locator;
+    double rise = 0.0;
+    double past = 0.0;
+    Vec3d riseAt;
+    Vec3d pastAt;
+    for (const MeshLocatorLeaf &leaf : locator.leaves) {
+        const Vec3d rel = leaf.anchor - locator.anchor;
+        const Vec3d anchorF{double(float(rel.x)), double(float(rel.y)), double(float(rel.z))};
+        const std::array<double, 9> &r = leaf.fromWorld;
+        for (quint32 k = 0; k < leaf.seamCount; ++k) {
+            const float *s = locator.seamPoints.data() + 4 * (std::size_t(leaf.firstSeam) + k);
+            const Vec3d point{double(s[0]), double(s[1]), double(s[2])};
+            const Vec3d d = point - anchorF;
+            const double lx = r[0] * d.x + r[1] * d.y + r[2] * d.z;
+            const double ly = r[3] * d.x + r[4] * d.y + r[5] * d.z;
+            const double lh = r[6] * d.x + r[7] * d.y + r[8] * d.z;
+            float own = 0.0f;
+            std::memcpy(&own, &locator.leafTables[std::size_t(leaf.firstHeight) + k], sizeof own);
+            if (std::abs(lh - double(own)) > rise) {
+                rise = std::abs(lh - double(own));
+                riseAt = locator.anchor + point;
+            }
+            const double beyond = std::max(std::abs(lx) - leaf.halfX, std::abs(ly) - leaf.halfY);
+            if (beyond > past) {
+                past = beyond;
+                pastAt = locator.anchor + point;
+            }
+        }
+    }
+    qInfo("a seam point %.2f mm in height from a leaf's own frame; one %.3f mm past its box",
+          1000.0 * rise, 1000.0 * past);
+    // The bed test's tolerance from four meters: a millimeter and 1e-5 of the distance; the box
+    // test's: a millimeter.
+    QVERIFY2(rise > 0.0012 || past > 0.001, "every seam point within the bed test's tolerance "
+                                            "of its leaves' frames and within the box test's "
+                                            "of its box: the views test nothing");
+    const auto isCell = [](QRgb c) { return qGreen(c) > std::max(qRed(c), qBlue(c)) + 40; };
+    const QString dir =
+        QStringLiteral(SCENE_TEST_OUTPUT) + QStringLiteral("/seams-close-") +
+        QString::fromLatin1(QTest::currentDataTag()).replace(QLatin1Char(' '), QLatin1Char('_'));
+    QDir().mkpath(dir);
+    int cells = 0;
+    int holes = 0;
+    QString first;
+    for (int target = 0; target < 3; ++target)
+        for (double range : {2.0, 4.0})
+            for (double tilt : {0.0, 40.0}) {
+                if (target == 2 && tilt > 0.0)
+                    continue; // a Plan view looks straight down
+                scene.camera.setMode(target == 2 ? Mode::Plan : Mode::Perspective);
+                scene.camera.lookAt(target == 0 ? riseAt : pastAt, range, 60.0, tilt);
+                const GlobeRenderer::FrameInput input = scene.frameInput();
+                QImage triangles;
+                QImage located;
+                MeshPass::Stats stats;
+                QVERIFY(scene.draw(input, 1, &triangles, nullptr));
+                QVERIFY(scene.draw(input, 3, &located, &stats));
+                QVERIFY2(stats.bed && stats.locator, "the locator did not draw the bed");
+                const QString name = QStringLiteral("%1%2 m over the seam point %3, tilt %4")
+                                         .arg(target == 2 ? QStringLiteral("Plan, ") : QString())
+                                         .arg(range)
+                                         .arg(target == 0 ? QStringLiteral("off in height")
+                                                          : QStringLiteral("past its box"))
+                                         .arg(tilt);
+                int here = 0;
+                int shown = 0;
+                for (int y = 1; y + 1 < triangles.height(); ++y)
+                    for (int x = 1; x + 1 < triangles.width(); ++x) {
+                        bool inside = true;
+                        for (int dy = -1; dy <= 1 && inside; ++dy)
+                            for (int dx = -1; dx <= 1 && inside; ++dx)
+                                inside = isCell(triangles.pixel(x + dx, y + dy));
+                        if (!inside)
+                            continue;
+                        ++shown;
+                        if (isCell(located.pixel(x, y)))
+                            continue;
+                        ++here;
+                        if (first.isEmpty())
+                            first = QStringLiteral("(%1, %2), %3").arg(x).arg(y).arg(name);
+                    }
+                const QString file = dir + QStringLiteral("/%1-%2-%3")
+                                               .arg(target == 0   ? QStringLiteral("height")
+                                                    : target == 1 ? QStringLiteral("past")
+                                                                  : QStringLiteral("plan-past"))
+                                               .arg(range)
+                                               .arg(tilt);
+                triangles.save(file + QStringLiteral("-triangles.png"));
+                located.save(file + QStringLiteral("-located.png"));
+                qInfo("%s: %d px inside the cells, %d not green", qPrintable(name), shown, here);
+                cells += shown;
+                holes += here;
+            }
+    QVERIFY2(cells > 100000, "the cells hardly show: the views test nothing");
+    QVERIFY2(holes == 0, qPrintable(QStringLiteral("%1 pixels inside the cells are not green, "
+                                                   "the first %2")
+                                        .arg(holes)
+                                        .arg(first)));
+}
+
+void TestSceneMeshBed::bedScale()
+{
+    // Scalability S4: the mesh at its bed at scale as the view builds and draws it after S4a:
+    // the bare geometry (GUI thread), the topology copy (GUI), the locator with its heights (the
+    // worker's), the bands, the colors; then the frames at three views and along an orbit under
+    // the plane Ground, and the same views on the mesh-bed Ground (the ground decal on). The S0
+    // bed rows (the per-triangle path) are the comparison.
+    const QString h5 = qEnvironmentVariable("GLOBE_MESH_H5");
+    if (h5.isEmpty())
+        QSKIP("Set GLOBE_MESH_H5 to a 2D results file (tests/tools/make_synthetic_2d_project.py).");
+    const QString inp = modelFor(h5);
+    QVERIFY2(QFileInfo::exists(inp), qPrintable(QStringLiteral("no model at %1").arg(inp)));
+    Device device = openDevice(QRhi::EnableTimestamps);
+    if (!device.rhi)
+        QSKIP("No QRhi device with texture arrays");
+    QRhi &rhi = *device.rhi;
+    const QSize size = frameSize();
+    QJsonObject report;
+    report.insert(QStringLiteral("h5"), h5);
+    report.insert(QStringLiteral("backend"), QString::fromUtf8(rhi.backendName()));
+    report.insert(QStringLiteral("adapter"), QString::fromUtf8(rhi.driverInfo().deviceName));
+    report.insert(QStringLiteral("frameWidth"), size.width());
+    report.insert(QStringLiteral("frameHeight"), size.height());
+
+    const qint64 footprintStart = footprintBytes();
+    QElapsedTimer clock;
+    clock.start();
+    Loaded loaded;
+    QString error;
+    QVERIFY2(loaded.open(inp, h5, &error), qPrintable(error));
+    report.insert(QStringLiteral("loadMs"), msSince(clock));
+    report.insert(QStringLiteral("loadFootprintMiB"), mib(footprintBytes() - footprintStart));
+    SWMM2DResultsLayer *results = loaded.results;
+    report.insert(QStringLiteral("cells"), results->cellCount());
+    GeoFrame frame(loaded.window->canvas()->canvasSRS());
+    QVERIFY(frame.isGlobe());
+
+    // The plane Ground (no terrain), the mesh at its bed: GlobeView::rebuildMesh builds the
+    // geometry bare on the GUI thread.
+    HeightField relief;
+    relief.setMeshPlacement(MeshPlacement::AtBed);
+    LayerMeshBed bedProvider;
+    bedProvider.setResults(results, &frame);
+    const qint64 footprintLoaded = footprintBytes();
+    // S5a (2026-12-12): the topology read once (its edges indexed with it), the bare geometry
+    // and the locator (with the bed heights, S4a; on the worker) both built from it, as
+    // GlobeView::rebuildMesh does. Before S5a bareSnapshotMs held a topology read of its own.
+    clock.restart();
+    const MeshTopology topology = meshTopology(*results);
+    const double topologyMs = msSince(clock);
+    report.insert(QStringLiteral("topologyCopyMs"), topologyMs);
+    // S5b: the layer's arrays alone, as a hand-out to a worker would copy them on the GUI thread
+    // (the scene vertices are an implicitly shared QVector: no copy).
+    clock.restart();
+    {
+        const std::vector<double> bed = results->vertexBedElevations();
+        const std::vector<std::array<int, 3>> triangles = results->triVertexIndices();
+        const std::vector<int> triangleCell = results->triCellMap();
+        const std::vector<int> cellTriangle0 = results->cellTriRange();
+        const std::vector<std::array<int, 4>> cells = results->cellVertexIndices();
+        report.insert(QStringLiteral("arraysCopied"),
+                      qint64(bed.size() + triangles.size() + triangleCell.size() +
+                             cellTriangle0.size() + cells.size()));
+    }
+    report.insert(QStringLiteral("arraysCopyMs"), msSince(clock));
+    clock.restart();
+    const std::shared_ptr<const MeshSnapshot> bare =
+        buildMeshSnapshot(topology, frame, &relief, MeshGroundGeometry::Locator);
+    const double bareMs = msSince(clock);
+    report.insert(QStringLiteral("bareSnapshotMs"), bareMs);
+    QVERIFY(bare && !bare->onGround && bare->ownDepth && bare->chunks.empty());
+    report.insert(QStringLiteral("skirtTriangles"), qint64(bare->skirt.size()));
+    clock.restart();
+    const std::shared_ptr<const MeshLocatorSnapshot> locator =
+        buildMeshLocator(topology, frame, &relief);
+    const double locatorMs = msSince(clock);
+    report.insert(QStringLiteral("locatorBuildMs"), locatorMs);
+    QVERIFY(locator);
+    report.insert(QStringLiteral("locatorLeaves"), qint64(locator->leaves.size()));
+    report.insert(QStringLiteral("locatorTableMiB"), mib(qint64(locator->gpuBytes())));
+    clock.restart();
+    const std::shared_ptr<const MeshLocatorBands> bands = buildMeshLocatorBands(*locator, relief);
+    const double bandsMs = msSince(clock);
+    report.insert(QStringLiteral("bandsBuildMs"), bandsMs);
+    QVERIFY(bands);
+    clock.restart();
+    const std::shared_ptr<const MeshColorsSnapshot> colors =
+        buildMeshColors(*results, nullptr, bare.get(), true);
+    const double colorsMs = msSince(clock);
+    report.insert(QStringLiteral("colorsMs"), colorsMs);
+    clock.restart();
+    const std::shared_ptr<const MeshFieldsSnapshot> fields = buildMeshFields(*results);
+    const double fieldsMs = msSince(clock);
+    report.insert(QStringLiteral("fieldsMs"), fieldsMs);
+    // S5b: the fields as the view builds them with the values on the GPU (S3), when the layer
+    // has them.
+    report.insert(QStringLiteral("fastSurfaceValues"), results->fastSurfaceValues() != nullptr);
+    clock.restart();
+    const std::shared_ptr<const MeshFieldsSnapshot> fieldsOnGpu = buildMeshFields(*results, true);
+    report.insert(QStringLiteral("fieldsOnGpuMs"), msSince(clock));
+    clock.restart();
+    const std::shared_ptr<const MeshSelectionSnapshot> selection =
+        buildMeshSelection(*results, nullptr, bare.get(), &frame, &relief);
+    const double selectionMs = msSince(clock);
+    report.insert(QStringLiteral("selectionMs"), selectionMs);
+    QVERIFY(colors);
+    report.insert(QStringLiteral("filledCells"), filledCells(*colors));
+    report.insert(QStringLiteral("buildsFootprintMiB"), mib(footprintBytes() - footprintLoaded));
+    const double guiMs = bareMs + topologyMs + bandsMs + colorsMs + fieldsMs + selectionMs;
+    report.insert(QStringLiteral("guiBuildMs"), guiMs);
+    qInfo("builds: bare %.0f ms, topology %.0f, locator %.0f (worker), bands %.0f, colors %.0f, "
+          "fields %.0f, selection %.0f; GUI %.0f ms",
+          bareMs, topologyMs, locatorMs, bandsMs, colorsMs, fieldsMs, selectionMs, guiMs);
+
+    Target target(rhi, size);
+    QVERIFY(target.ok);
+    const MapExtent extent = loaded.window->canvas()->layerExtentInCanvasCRS(results);
+    QVERIFY(extent.isValid());
+    const double cx = 0.5 * (extent.xMin() + extent.xMax());
+    const double cy = 0.5 * (extent.yMin() + extent.yMax());
+    const double diagonal =
+        std::hypot(extent.xMax() - extent.xMin(), extent.yMax() - extent.yMin());
+    // The cameras' targets on the bed.
+    const auto onBed = [&](double x, double y, Vec3d &world) {
+        double lon = 0.0;
+        double lat = 0.0;
+        if (!frame.canvasToGeodetic(x, y, lon, lat))
+            return false;
+        const std::optional<double> bed = bedProvider.bedAt(lon, lat);
+        return frame.canvasToWorld(x, y, relief.relief(bed.value_or(bedProvider.maxBed())), world);
+    };
+    Vec3d center;
+    Vec3d corner;
+    QVERIFY(onBed(cx, cy, center));
+    QVERIFY(onBed(extent.xMin() + 40.0, extent.yMin() + 40.0, corner));
+    SceneCameraModel camera;
+    camera.setFrame(&frame);
+    camera.setViewportSize(size);
+    const QString dir = qEnvironmentVariable("GLOBE_SCALE_OUT", QStringLiteral(SCENE_TEST_OUTPUT));
+    QDir().mkpath(dir);
+    const QString name = QFileInfo(QFileInfo(h5).path()).fileName();
+    const QString label = QStringLiteral("%1-%2x%3").arg(name).arg(size.width()).arg(size.height());
+
+    GlobeRenderer renderer;
+    MeshPass *located = nullptr;
+    {
+        auto owned = std::make_unique<MeshPass>();
+        located = owned.get();
+        renderer.addPass(std::move(owned));
+        located->setMesh(bare);
+        located->setLocator(locator);
+        located->setLocatorBands(bands);
+        located->setColors(colors);
+        located->setFields(fields);
+        located->setEdgeStyle(colors->edgeWidth, colors->edgeColor);
+        located->setSelection(selection);
+    }
+    const auto release = qScopeGuard([&] { renderer.release(); });
+    bool meshBedGround = false;
+    const auto frameInput = [&] {
+        GlobeRenderer::FrameInput input = inputFor(camera);
+        if (meshBedGround) {
+            input.meshBedGround = true;
+            input.meshBedTop = relief.relief(bedProvider.maxBed());
+        }
+        return input;
+    };
+    const auto view = [&](QJsonObject &into, const char *which) {
+        const GlobeRenderer::FrameInput input = frameInput();
+        const double first = target.frame(renderer, input);
+        QVERIFY(first >= 0.0);
+        QVERIFY2(located->stats().bed && located->stats().locator,
+                 "the pass did not draw the bed through the locator");
+        for (int i = 0; i < 60 && renderer.stats().pending; ++i)
+            QVERIFY(target.frame(renderer, input) >= 0.0);
+        constexpr int kFrames = 20;
+        std::vector<double> wall, gpu, record;
+        QImage picture;
+        for (int i = 0; i < kFrames; ++i) {
+            const double ms = target.frame(renderer, input, i == kFrames - 1 ? &picture : nullptr);
+            QVERIFY(ms >= 0.0);
+            wall.push_back(ms);
+            gpu.push_back(renderer.stats().gpuMs);
+            record.push_back(renderer.stats().recordMs);
+        }
+        picture.save(dir + QStringLiteral("/bed-%1-%2%3.png")
+                               .arg(label, QLatin1String(which),
+                                    meshBedGround ? QStringLiteral("-meshBedGround") : QString()));
+        const MeshPass::Stats &s = located->stats();
+        QJsonObject out;
+        out.insert(QStringLiteral("firstFrameMs"), first);
+        out.insert(QStringLiteral("wallMedianMs"), median(wall));
+        out.insert(QStringLiteral("wallMaxMs"), *std::max_element(wall.begin(), wall.end()));
+        out.insert(QStringLiteral("gpuMedianMs"), median(gpu));
+        out.insert(QStringLiteral("recordMedianMs"), median(record));
+        out.insert(QStringLiteral("leaves"), s.leaves);
+        out.insert(QStringLiteral("draws"), s.draws);
+        out.insert(QStringLiteral("trianglesSubmitted"), qint64(s.trianglesSubmitted));
+        out.insert(QStringLiteral("skirtTriangles"), s.skirtTriangles);
+        out.insert(QStringLiteral("passOwnedMiB"), mib(s.ownedBytes));
+        out.insert(QStringLiteral("eyeAltitudeM"), camera.eyeAltitude());
+        into.insert(QLatin1String(which), out);
+        qInfo("%s%s: first %.1f ms, then %.1f ms (max %.1f, gpu %.1f, record %.1f), %d leaves, "
+              "%d draws, %lld triangles, %.0f MiB",
+              which, meshBedGround ? " on the mesh-bed Ground" : "", first, median(wall),
+              *std::max_element(wall.begin(), wall.end()), median(gpu), median(record), s.leaves,
+              s.draws, static_cast<long long>(s.trianglesSubmitted), mib(s.ownedBytes));
+    };
+    const auto save = [&] {
+        QFile file(dir + QStringLiteral("/bed-%1.json").arg(label));
+        if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate))
+            return false;
+        file.write(QJsonDocument(report).toJson(QJsonDocument::Indented));
+        return true;
+    };
+    const auto views = [&](QJsonObject &into) {
+        camera.setMode(Mode::Plan);
+        camera.lookAt(center, 0.7 * diagonal, 0.0, 0.0);
+        view(into, "overview");
+        if (QTest::currentTestFailed())
+            return;
+        camera.setMode(Mode::Perspective);
+        camera.lookAt(corner, 60.0, 35.0, 70.0);
+        view(into, "street");
+        if (QTest::currentTestFailed())
+            return;
+        camera.lookAt(center, 0.25 * diagonal, 45.0, 60.0);
+        view(into, "orbit");
+        if (QTest::currentTestFailed())
+            return;
+        // The orbit as navigation: 24 headings, every frame a camera move.
+        std::vector<double> wall;
+        for (int i = 0; i <= 24; ++i) {
+            camera.lookAt(center, 0.25 * diagonal, 15.0 * i, 60.0);
+            const double ms = target.frame(renderer, frameInput());
+            QVERIFY(ms >= 0.0);
+            wall.push_back(ms);
+        }
+        into.insert(QStringLiteral("orbitMedianMs"), median(wall));
+        qInfo("orbit%s: %.1f ms a frame", meshBedGround ? " on the mesh-bed Ground" : "",
+              median(wall));
+    };
+    // (a) Under the plane.
+    views(report);
+    if (QTest::currentTestFailed())
+        return;
+    const double firstFrameMs = report.value(QStringLiteral("overview"))
+                                    .toObject()
+                                    .value(QStringLiteral("firstFrameMs"))
+                                    .toDouble();
+    report.insert(QStringLiteral("firstDisplayMs"), guiMs + locatorMs + firstFrameMs);
+    QVERIFY(save());
+    // (b) On the mesh-bed Ground: the bed is ground (the ground decal paints it; the same
+    // geometry and locator: at its bed the mesh builds the same under either Ground).
+    meshBedGround = true;
+    QJsonObject onBedGround;
+    views(onBedGround);
+    if (QTest::currentTestFailed())
+        return;
+    report.insert(QStringLiteral("meshBedGround"), onBedGround);
+    report.insert(QStringLiteral("framesFootprintMiB"), mib(footprintBytes() - footprintStart));
+    QVERIFY(save());
+}
+
+QTEST_MAIN(TestSceneMeshBed)
+void TestSceneMeshBed::firstDisplayInTheView()
+{
+    // S5b (2026-12-12), a measurement: what the 3D view's first display of a large mesh at its
+    // bed costs the GUI thread, once the layer has loaded on the 2D Canvas (its load is the
+    // layer's). A 1 ms timer on the GUI thread records the longest gap between its ticks (the
+    // longest block) from just before the switch to the 3D Scene until the geometry, its colors
+    // and its locator are there, and the time to each. Offscreen the view draws no frame: the
+    // first frame's uploads are bedScale's.
+    const QString h5 = qEnvironmentVariable("GLOBE_MESH_H5");
+    if (h5.isEmpty())
+        QSKIP("Set GLOBE_MESH_H5 to a 2D results file (tests/tools/make_synthetic_2d_project.py).");
+    const QString inp = modelFor(h5);
+    QVERIFY2(QFileInfo::exists(inp), qPrintable(QStringLiteral("no model at %1").arg(inp)));
+    Loaded loaded;
+    QString error;
+    QVERIFY2(loaded.open(inp, h5, &error), qPrintable(error));
+    QVERIFY(loaded.window->mapRenderer() == SWMMVisProjectWindow::MapRenderer::Canvas2D);
+    QElapsedTimer clock;
+    clock.start();
+    double last = 0.0;
+    double longest = 0.0;
+    double longestAt = 0.0;
+    QTimer probe;
+    probe.setTimerType(Qt::PreciseTimer);
+    probe.setInterval(1);
+    connect(&probe, &QTimer::timeout, this, [&] {
+        const double now = msSince(clock);
+        if (now - last > longest) {
+            longest = now - last;
+            longestAt = last;
+        }
+        last = now;
+    });
+    probe.start();
+    QEventLoop settle;
+    QTimer::singleShot(200, &settle, &QEventLoop::quit);
+    settle.exec();
+    const double idleLongest = longest; // the probe's own floor with nothing to do
+    longest = 0.0;
+    const double switchAt = msSince(clock);
+    loaded.window->setMapRenderer(SWMMVisProjectWindow::MapRenderer::Scene3D);
+    const double switchMs = msSince(clock) - switchAt;
+    GlobeView *globe = loaded.window->globeView();
+    QVERIFY(globe);
+    double geometryMs = -1.0;
+    double colorsMs = -1.0;
+    double locatorMs = -1.0;
+    QEventLoop loop;
+    QTimer check;
+    check.setInterval(2);
+    connect(&check, &QTimer::timeout, this, [&] {
+        const double now = msSince(clock) - switchAt;
+        if (geometryMs < 0.0 && globe->mesh())
+            geometryMs = now;
+        if (colorsMs < 0.0 && globe->mesh() && globe->meshColors())
+            colorsMs = now;
+        if (locatorMs < 0.0 && globe->meshLocator())
+            locatorMs = now;
+        if (geometryMs >= 0.0 && colorsMs >= 0.0 && locatorMs >= 0.0)
+            loop.quit();
+    });
+    check.start();
+    QTimer::singleShot(600000, &loop, &QEventLoop::quit);
+    loop.exec();
+    probe.stop();
+    check.stop();
+    QJsonObject report;
+    report.insert(QStringLiteral("h5"), h5);
+    report.insert(QStringLiteral("cells"), loaded.results->cellCount());
+    report.insert(QStringLiteral("idleLongestMs"), idleLongest);
+    report.insert(QStringLiteral("switchMs"), switchMs);
+    report.insert(QStringLiteral("longestGuiBlockMs"), longest);
+    report.insert(QStringLiteral("longestGuiBlockStartMs"), longestAt - switchAt);
+    report.insert(QStringLiteral("geometryMs"), geometryMs);
+    report.insert(QStringLiteral("colorsMs"), colorsMs);
+    report.insert(QStringLiteral("locatorMs"), locatorMs);
+    report.insert(QStringLiteral("geometryBuilds"), qint64(globe->meshGeometryBuilds()));
+    report.insert(QStringLiteral("locatorBuilds"), qint64(globe->meshLocatorBuilds()));
+    report.insert(QStringLiteral("bare"), globe->mesh() && globe->mesh()->ownDepth);
+    qInfo().noquote() << QJsonDocument(report).toJson(QJsonDocument::Compact);
+    const QString dir = qEnvironmentVariable("GLOBE_SCALE_OUT", QStringLiteral(SCENE_TEST_OUTPUT));
+    QFile file(dir + QStringLiteral("/first-display-%1.json").arg(QFileInfo(h5).dir().dirName()));
+    if (file.open(QIODevice::WriteOnly | QIODevice::Truncate))
+        file.write(QJsonDocument(report).toJson(QJsonDocument::Indented));
+    QVERIFY2(geometryMs >= 0.0 && colorsMs >= 0.0 && locatorMs >= 0.0,
+             "the first display did not complete within 600 s");
+}
+
+#include "test_scene_mesh_bed.moc"

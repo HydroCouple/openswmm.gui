@@ -186,7 +186,10 @@
  * changes. Keep icon resources available for the lifetime of all action/icon copies.
  *
  * A dock factory returns a newly allocated QWidget that becomes owned by
- * the host QDockWidget. Document factories remain borrowed while registered;
+ * the host QDockWidget. A dock the saved window layout places returns there as
+ * saved; any other starts hidden on its factory's defaultArea(), beside the dock
+ * tabifyWith() names, until showDock() or the View menu shows it. Document
+ * factories remain borrowed while registered;
  * their returned widgets become MDI-owned. Preferences factories remain
  * borrowed until unregistered, while each page widget belongs to its dialog.
  * Never delete a returned host-owned widget without coordinating with its

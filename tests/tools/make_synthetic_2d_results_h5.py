@@ -29,6 +29,8 @@ def main():
     parser.add_argument("--side", type=int, default=1732, help="squares per side; cells = 2*side^2")
     parser.add_argument("--frames", type=int, default=6)
     parser.add_argument("--spacing", type=float, default=2.0, help="square size in meters")
+    parser.add_argument("--quads", action="store_true",
+                        help="one quadrilateral cell per square (cells = side^2), not two triangles")
     args = parser.parse_args()
 
     n, h = args.side, args.spacing
@@ -42,23 +44,26 @@ def main():
     sq_i, sq_j = np.meshgrid(np.arange(n), np.arange(n))
     a = (sq_j * (n + 1) + sq_i).ravel()
     b, c, d = a + 1, a + n + 2, a + n + 1
-    tri = np.empty((2 * a.size, 3), dtype=np.int64)
-    tri[0::2] = np.stack([a, b, c], axis=1)
-    tri[1::2] = np.stack([a, c, d], axis=1)
-    faces = tri.shape[0]
+    if args.quads:
+        tri = np.stack([a, b, c, d], axis=1).astype(np.int64)  # one counter-clockwise quad
+    else:
+        tri = np.empty((2 * a.size, 3), dtype=np.int64)
+        tri[0::2] = np.stack([a, b, c], axis=1)
+        tri[1::2] = np.stack([a, c, d], axis=1)
+    faces, nv = tri.shape
     face_nodes = np.full((faces, 4), -1, dtype=np.int32)
-    face_nodes[:, :3] = tri
+    face_nodes[:, :nv] = tri
 
     px, py = nx_[tri], ny_[tri]  # local meters, [face, corner]
     face_xl, face_yl = px.mean(axis=1), py.mean(axis=1)
     face_z = node_z[tri].mean(axis=1)
 
-    # Flux slot k is the edge between corners k+1 and k+2 (opposite corner k).
-    ex = np.stack([px[:, (k + 2) % 3] - px[:, (k + 1) % 3] for k in range(3)], axis=1)
-    ey = np.stack([py[:, (k + 2) % 3] - py[:, (k + 1) % 3] for k in range(3)], axis=1)
+    # Flux slot k is the edge between corners k+1 and k+2 (opposite corner k in a triangle).
+    ex = np.stack([px[:, (k + 2) % nv] - px[:, (k + 1) % nv] for k in range(nv)], axis=1)
+    ey = np.stack([py[:, (k + 2) % nv] - py[:, (k + 1) % nv] for k in range(nv)], axis=1)
     length = np.hypot(ex, ey)
     unit_nx, unit_ny = ey / length, -ex / length  # outward for counter-clockwise faces
-    pad = lambda v: np.concatenate([v, np.zeros((faces, 1))], axis=1)
+    pad = lambda v: np.concatenate([v, np.zeros((faces, 4 - nv))], axis=1)
 
     with h5py.File(args.output, "w") as f:
         attrs(f, Conventions="CF-1.11 UGRID-1.0", compression="4",
@@ -83,7 +88,7 @@ def main():
             ("Mesh2_face_x", x0 + face_xl, dict(openswmm_crs="crs", units="m")),
             ("Mesh2_face_y", y0 + face_yl, dict(openswmm_crs="crs", units="m")),
             ("Mesh2_face_z", face_z, dict(units="m")),
-            ("Mesh2_face_area", np.full(faces, h * h / 2), dict(location="face", long_name="face planimetric area", mesh="Mesh2", units="m2")),
+            ("Mesh2_face_area", np.full(faces, h * h / (nv - 2)), dict(location="face", long_name="face planimetric area", mesh="Mesh2", units="m2")),
             ("Mesh2_edge_length", pad(length), dict(location="edge", long_name="edge length", mesh="Mesh2", units="m")),
             ("Mesh2_edge_nx", pad(unit_nx), dict(location="edge", long_name="edge outward unit normal x component", mesh="Mesh2", units="1")),
             ("Mesh2_edge_ny", pad(unit_ny), dict(location="edge", long_name="edge outward unit normal y component", mesh="Mesh2", units="1")),
@@ -92,7 +97,7 @@ def main():
         nodes = f.create_dataset("Mesh2_face_nodes", data=face_nodes)
         nodes.attrs["_FillValue"] = np.int32(-1)
         attrs(nodes, cf_role="face_node_connectivity", start_index="0")
-        attrs(f.create_dataset("Mesh2_face_nv", data=np.full(faces, 3, dtype=np.int8)),
+        attrs(f.create_dataset("Mesh2_face_nv", data=np.full(faces, nv, dtype=np.int8)),
               location="face", long_name="vertices per face (3 = triangle, 4 = quadrilateral)",
               mesh="Mesh2")
 

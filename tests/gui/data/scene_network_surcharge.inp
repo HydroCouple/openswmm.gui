@@ -1,0 +1,101 @@
+[TITLE]
+R40 surcharge fixture (tests/gui/test_scene_network.cpp, test_globe_network_view.cpp):
+scene_network.inp under dynamic wave, an inflow at J1 that surcharges J1 and J2 and then drains,
+C3 entering J1 0.5 m up (J1's crown 11.5, over C1's 11) and a weir W1 from J2 (crest 0.8, 0.4
+high, to outfall O2: J2's crown 10.2, over the conduits' 10).
+
+[OPTIONS]
+FLOW_UNITS CMS
+INFILTRATION HORTON
+FLOW_ROUTING DYNWAVE
+START_DATE 01/01/2000
+START_TIME 00:00:00
+END_DATE 01/01/2000
+END_TIME 00:20:00
+REPORT_STEP 00:01:00
+WET_STEP 00:01:00
+DRY_STEP 00:01:00
+ROUTING_STEP 0:00:05
+CRS EPSG:3857
+
+[RAINGAGES]
+;;Name Format Interval SCF Source
+G1 INTENSITY 0:05 1.0 TIMESERIES TS1
+
+[SUBCATCHMENTS]
+;;Name RainGage Outlet Area %Imperv Width %Slope CurbLen
+S1 G1 J1 2 50 150 0.5 0
+
+[SUBAREAS]
+;;Subcatch N-Imperv N-Perv S-Imperv S-Perv PctZero RouteTo
+S1 0.01 0.1 0.05 0.05 25 OUTLET
+
+[INFILTRATION]
+;;Subcatch MaxRate MinRate Decay DryTime MaxInfil
+S1 3.0 0.5 4 7 0
+
+[JUNCTIONS]
+;;Name Elev MaxDepth InitDepth SurDepth Aponded
+J1 10 3 0 0 0
+J2 9 3 0 0 0
+
+[OUTFALLS]
+;;Name Elev Type Gated
+O1 8 FREE NO
+O2 8.5 FREE NO
+
+[STORAGE]
+;;Name Elev MaxDepth InitDepth Shape A1 A2 A0 SurDepth Fevap
+SU1 11 3 0 FUNCTIONAL 1000 0 0 0 0
+
+[CONDUITS]
+;;Name From To Length Roughness InOffset OutOffset InitFlow MaxFlow
+C1 J1 J2 200 0.013 0 0 0 0
+C2 J2 O1 150 0.013 0 0 0 0
+C3 SU1 J1 100 0.013 0 0.5 0 0
+
+[WEIRS]
+;;Name From To Type CrestHt Qcoeff Gated EndCon EndCoeff
+W1 J2 O2 TRANSVERSE 0.8 1.84 NO 0 0
+
+[XSECTIONS]
+C1 CIRCULAR 1 0 0 0 1
+C2 CIRCULAR 1 0 0 0 1
+C3 CIRCULAR 1 0 0 0 1
+W1 RECT_OPEN 0.4 2 0 0
+
+[INFLOWS]
+;;Node Constituent Series Type Mfactor Sfactor
+J1 FLOW TS2 FLOW 1.0 1.0
+
+[TIMESERIES]
+TS1 0:00 0
+TS1 0:05 10
+TS1 0:10 0
+TS2 0:00 0
+TS2 0:03 4
+TS2 0:07 4
+TS2 0:09 0
+
+[REPORT]
+NODES ALL
+LINKS ALL
+
+[COORDINATES]
+;;Node X Y
+J1 1161000 7430000
+J2 1161300 7430000
+O1 1161500 7430000
+O2 1161400 7430100
+SU1 1161000 7430150
+
+[VERTICES]
+;;Link X Y
+C1 1161150 7429940
+
+[Polygons]
+;;Subcatch X Y
+S1 1160800 7429800
+S1 1160950 7429800
+S1 1160950 7429950
+S1 1160800 7429950

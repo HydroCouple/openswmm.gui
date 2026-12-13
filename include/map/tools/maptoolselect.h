@@ -63,7 +63,7 @@ public:
      *   layer/engine/topology stable during gesture/menu/undo replay. No automatic installation or
      *   engine write.
      */
-    explicit OpenSWMMVisMapToolSelect(MapCanvas *canvas, QObject *parent = nullptr);
+    explicit OpenSWMMVisMapToolSelect(IMapSurface *canvas, QObject *parent = nullptr);
 
     /**
      * @return Arrow base cursor; mouse hover directly sets canvas PointingHand/SizeAll as context
@@ -310,6 +310,10 @@ private:
      * @param[in] pixel Widget click point.
      * @param[in] mods Shift adds BEFORE Control subtracts; otherwise Replace (other modifiers do
      *   not suppress replace).
+     * @note A surface that names the object drawn under the pixel (IMapSurface::pickFeatureAt,
+     *   the 3D view with the network at its elevations) decides the hit first, with the model's
+     *   topmost visible results layer as the picked output, the model layer shown or (R2) that
+     *   results layer shown for it; otherwise the map search below.
      * @note Tolerance=max(stored radius, visible model marker halfbound+4), converted via max-axis
      *   map delta with integer pixel arguments. Shared results-first network pick can prepend
      *   its preferred output; remaining visible layers are queried topmost first (descending
@@ -319,7 +323,8 @@ private:
      * @note Hit changes only selected layer, emits selectionChanged (and resultsLayerPicked when
      *   output). Miss with no Shift/Control clears nonempty SWMM/GIS selections across ALL layers
      *   including hidden. Editable FeatureLayer inherits GIS picking; mesh/raster are unsupported
-     *   on this click path. No undo/repaint directly here; release caller invalidates.
+     *   on this click path (a cell the surface names is left to the mesh selection tools). No
+     *   undo/repaint directly here; release caller invalidates.
      */
     void selectAtPoint(const QPoint &pixel, Qt::KeyboardModifiers mods);
     /**
@@ -329,7 +334,10 @@ private:
      * @note If BOTH dimensions<=2*dragThreshold, delegates point at center (whose modifier
      *   precedence differs). Larger rect queries every visible model/GIS layer: model node/gage
      *   containment and link/catch BBOX overlap via cached transforms; GIS precise geometry
-     *   rectangle helper without explicit CRS. No editable FeatureLayer/output-only selection path.
+     *   rectangle helper without explicit CRS. No editable FeatureLayer path. Owner 2026-12-10
+     *   (R1): with its model layer hidden, the model's topmost visible results layer selects the
+     *   model objects its shown rows draw (SWMMResultsLayer::elementsInRect), as the model would,
+     *   and becomes the picked output when it hits anything.
      * @note Model setters/signals always invoked, GIS only actual set differences; model query
      *   timings logged. No undo or direct invalidation; normal release handles redraw.
      */

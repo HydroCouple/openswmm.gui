@@ -19,7 +19,7 @@
 #include "layers/swmm2dresultslayer.h"
 #include "layers/swmmmodellayer.h"
 #include "layers/swmmresultslayer.h"
-#include "map/mapcanvas.h"
+#include "map/imapsurface.h"
 #include "plot/mesh2drunlayer.h"
 #include "plot/numberformat.h"
 #include "plot/pollutantload.h"
@@ -624,7 +624,7 @@ void StatisticsDashboardDialog::buildUi()
 }
 
 void StatisticsDashboardDialog::setProject(SWMMModelLayer *layer, SelectionManager *selMgr,
-                                           MapCanvas *canvas)
+                                           IMapSurface *canvas)
 {
     if (m_selMgr)
         disconnect(m_selMgr, nullptr, this, nullptr);

@@ -15,7 +15,7 @@
 #include "core/preferencesmanager.h"
 #include "layers/openswmmvislayer.h"
 #include "layers/swmmmodellayer.h"
-#include "map/mapcanvas.h"
+#include "map/imapsurface.h"
 #include "ui/properties/xsectshapegeom.h" // kXsectStreetId
 
 #include <openswmm/engine/openswmm_links.h>
@@ -26,7 +26,7 @@
 namespace ConduitSplitPick
 {
 
-ConduitHit pickConduit(const MapCanvas *canvas, const QPoint &pixel)
+ConduitHit pickConduit(const IMapSurface *canvas, const QPoint &pixel)
 {
     ConduitHit h;
     if (!canvas)

@@ -10,7 +10,7 @@
 #ifndef OPENSWMM_NETWORK_PLOT_PICK_H
 #define OPENSWMM_NETWORK_PLOT_PICK_H
 
-#include "map/mapcanvas.h"
+#include "map/imapsurface.h"
 #include "layers/swmmresultslayer.h"
 #include "selection/selectionmanager.h"
 
@@ -50,7 +50,7 @@ struct NetworkPlotPick {
  *   model/results are BORROWED; invalid after layer removal/destruction or replacement. Model
  *   fallback results pointer null. Does not change selection/plot or engine.
  */
-inline NetworkPlotPick pickNetworkForPlot(MapCanvas *canvas, double x, double y, double tolerance)
+inline NetworkPlotPick pickNetworkForPlot(IMapSurface *canvas, double x, double y, double tolerance)
 {
     if (!canvas)
         return {};

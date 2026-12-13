@@ -208,8 +208,9 @@ jobs:
         # PrintSupport requires on Linux (its config runs find_package(Cups)).
         # Without it the GUI Configure fails: "Failed to find required Qt
         # component PrintSupport" (PrintSupport is a required component and is
-        # linked in CMakeLists.txt).
-        run: sudo apt-get update && sudo apt-get install -y ninja-build libcups2-dev
+        # linked in CMakeLists.txt). patchelf: SWMMVis Automation's runtime
+        # staging removes the build machine's RUNPATH from the openswmm wheel.
+        run: sudo apt-get update && sudo apt-get install -y ninja-build libcups2-dev patchelf
 
       - name: Install system dependencies (macOS)
         if: runner.os == 'macOS'
@@ -466,7 +467,19 @@ jobs:
         if: runner.os != 'Windows'
         shell: bash
         run: |
-          if [ "${{ runner.os }}" = "macOS" ]; then brew install ccache
+          if [ "${{ runner.os }}" = "macOS" ]; then
+            # Not `brew install ccache`: Homebrew stopped shipping Intel bottles
+            # (September 2026), so on macos-15-intel it built ccache and 24
+            # dependencies (an LLVM among them) from source and ran into the
+            # job's 3 h cap (2026-12-10). The ccache project's release tarball
+            # is a universal x86_64 + arm64 binary; both macOS legs take it.
+            v=4.14.4
+            sha=de1429cbcd37d761c5b01153aa99f6f7df7b9a6796d0bd6661bea72782954c72
+            curl -fsSL -o "$RUNNER_TEMP/ccache.tar.gz" \
+              "https://github.com/ccache/ccache/releases/download/v$v/ccache-$v-darwin.tar.gz"
+            echo "$sha  $RUNNER_TEMP/ccache.tar.gz" | shasum -a 256 -c -
+            tar -xzf "$RUNNER_TEMP/ccache.tar.gz" -C "$RUNNER_TEMP"
+            echo "$RUNNER_TEMP/ccache-$v-darwin" >> "$GITHUB_PATH"
           else sudo apt-get install -y ccache; fi
           echo "CMAKE_COMPILER_LAUNCHER=ccache" >> "$GITHUB_ENV"
           echo "COMPILER_CACHE_DIR=${{ github.workspace }}/.ccache" >> "$GITHUB_ENV"
@@ -543,9 +556,19 @@ jobs:
           # instead of 4 x 500M per commit. ccache's statistics live in the cache directory
           # and were cumulative across runs; they are zeroed below so the stats step
           # reports this run's hit rate.
+          #
+          # 2026-12-09: Windows raised to 4G. sccache never hit on Windows (0 of
+          # 965 in run 48277856008, 0 at 300M, 500M and 1G before), and its cache
+          # was full every time. sccache evicts strictly least-recently-used, and
+          # the restored entries are the oldest, so a build larger than the cap
+          # evicts each restored object before the build reaches it: 0 hits, not
+          # fewer. ccache cleans one subdirectory at a time and degrades gently
+          # instead (Linux: 90.7% at 99.9% of 1G). /GL makes MSVC objects large.
+          # The cap must exceed one whole build; trim it to about 1.25 x a build
+          # once the stats step has shown one.
           if [ "${{ runner.os }}" = "Windows" ]; then
             echo "SCCACHE_DIR=$COMPILER_CACHE_DIR"   >> "$GITHUB_ENV"
-            echo "SCCACHE_CACHE_SIZE=1G"             >> "$GITHUB_ENV"
+            echo "SCCACHE_CACHE_SIZE=4G"             >> "$GITHUB_ENV"
             # sccache keeps stats in the SERVER PROCESS's memory, not on disk, and
             # the server idles out (default 600s). On the first real run the stats
             # step ran ~146 min after the build and reported "Compile requests: 0"
@@ -708,6 +731,16 @@ jobs:
           fi
 
       # ── Build ────────────────────────────────────────────────────────────────
+      # The Python that Configure builds SWMMVis Automation's openswmm wheel with
+      # (cmake/FetchSwmmvisAutomation.cmake), at its runtime's version. Only
+      # Configure is given it, so no other step's python changes.
+      - name: Set up Python for the openswmm wheel
+        id: wheel_python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+          update-environment: false
+
       - name: Configure
         run: |
           EXTRA=""
@@ -716,6 +749,14 @@ jobs:
           # defaults to ad-hoc ("-") signing for local/CI unsigned builds.
           if [ -n "$CODESIGN_IDENTITY" ]; then
             EXTRA="-DCODESIGN_IDENTITY=$CODESIGN_IDENTITY"
+          fi
+          # Windows packages in C:/p. makensis's File /r fails on paths past
+          # about 260 characters, long-path support or not (NSIS bug #1304).
+          # Under build/windows/_CPack_Packages/win64/NSIS/SWMMVis-<version>-win64/
+          # SWMMVis Automation's Python runtime (jedi's typeshed stubs, debugpy's
+          # vendored pydevd) reaches about 280; under C:/p about 240.
+          if [ "${{ runner.os }}" = "Windows" ]; then
+            EXTRA="$EXTRA -DCPACK_PACKAGE_DIRECTORY=C:/p"
           fi
           # TEMPORARY (2026-08-21): tests OFF to get the package build green on
           # all four platforms quickly — skips compiling ~130 test targets and
@@ -727,9 +768,15 @@ jobs:
           # the release build rather than an inherited default — if the default
           # is ever flipped, the packages must still carry it, and the gates
           # below must be the thing that fails, not the shipped .dmg/.exe.
+          #
+          # SWMMVIS_BUNDLE_PYTHON_PLUGIN=ON for the same reason: every package
+          # carries SWMMVis Automation, whose openswmm wheel the configure builds
+          # from the engine checkout beside its install.
           bash scripts/ci_configure_retry.sh cmake --preset=${{ matrix.cmake_preset }} \
             -DSWMMVIS_BUILD_TESTS=OFF \
             -DOPENSWMMENGINE_INSTALL_DIR="${{ github.workspace }}/openswmm.engine/install/${{ matrix.cmake_preset }}" \
+            -DSWMMVIS_BUNDLE_PYTHON_PLUGIN=ON \
+            -DSWMMVIS_OPENSWMM_WHEEL_PYTHON="${{ steps.wheel_python.outputs.python-path }}" \
             -DSWMMVIS_ENABLE_ENGINE_524=ON \
             -DMESHKIT_REQUIRE_PINNED=ON \
             -DFETCHCONTENT_SOURCE_DIR_OPENSWMM_ENGINE_524="${{ github.workspace }}/openswmm.engine.v524" \
@@ -895,11 +942,76 @@ jobs:
           print(f"Bundled Data extension: {plugins[0]}")
           PY
 
+      # The module, its Python runtime with the external-engine openswmm wheel
+      # and the swmmvis package installed, and its license notices. On macOS the
+      # runtime is in Contents/Resources (see the root CMakeLists.txt).
+      - name: Verify bundled SWMMVis Automation
+        shell: bash
+        run: |
+          python - "dist/${{ matrix.build_subdir }}" <<'PY'
+          import pathlib, sys
+          root = pathlib.Path(sys.argv[1])
+          apps = list(root.glob("*.app"))
+          executable_dir = apps[0] / "Contents/MacOS" if apps else root / "bin"
+          plugins = [p for p in (executable_dir / "plugins/gui").glob("*swmmvis_python*")
+                     if p.suffix in (".dll", ".so", ".dylib")]
+          assert len(plugins) == 1, f"Expected one bundled Automation module: {plugins}"
+          runtime = (apps[0] / "Contents/Resources/swmmvis_python" if apps
+                     else executable_dir / "plugins/gui/swmmvis_python")
+          sites = list((runtime / "python").rglob("site-packages"))
+          assert len(sites) == 1, f"Expected one site-packages in {runtime}: {sites}"
+          for name in ("openswmm/_external_engine.py", "swmmvis", "PySide6", "numpy"):
+              assert (sites[0] / name).exists(), f"Missing from the Automation runtime: {name}"
+          notices = (apps[0] / "Contents/Resources/licenses/openswmm.gui.python" if apps
+                     else root / "share/licenses/openswmm.gui.python")
+          for name in ("LICENSE", "NOTICE", "THIRD_PARTY_NOTICES.txt"):
+              assert (notices / name).is_file(), f"Missing Automation notice: {name}"
+          print(f"Bundled SWMMVis Automation: {plugins[0]}, runtime {runtime}")
+          PY
+
       - name: Stage GUI extension SDK
         shell: bash
         run: |
           cmake --install build/${{ matrix.build_subdir }} --config Release --component GuiSdk \
             --prefix "${{ github.workspace }}/dist/gui-sdk/${{ matrix.vcpkg_triplet }}"
+
+      # Request 4h: the bundled SWMMVis Automation in the installed app. The plugin's own test
+      # driver, built against the installed SDK, loads beside it; the plugin's §4 example script
+      # and a sample tool run offscreen (its in-application scenarios section4 and tools-run).
+      # Each run keeps its settings in its own folder and must leave the bundled runtime as it
+      # was, so the package step below still packs what was installed.
+      - name: Smoke the bundled SWMMVis Automation
+        shell: bash
+        timeout-minutes: 25
+        run: |
+          set -euo pipefail
+          DIST="${{ github.workspace }}/dist/${{ matrix.build_subdir }}"
+          case "${{ runner.os }}" in
+            macOS) APP="$DIST/SWMMVis.app/Contents/MacOS/SWMMVis" ;;
+            Windows) APP="$DIST/bin/SWMMVis.exe" ;;
+            # The Linux install keeps its libraries in lib/ and SWMMVis looks only beside itself
+            # ($ORIGIN); the AppImage step below adds lib/ the same way.
+            *) APP="$DIST/bin/SWMMVis"
+               export LD_LIBRARY_PATH="$DIST/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" ;;
+          esac
+          SMOKE="build/automation-smoke-${{ matrix.build_subdir }}"
+          cmake -S tests/ci/automation_smoke -B "$SMOKE" \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_PREFIX_PATH="${{ github.workspace }}/dist/gui-sdk/${{ matrix.vcpkg_triplet }};$QT_ROOT_DIR" \
+            -DCMAKE_OSX_ARCHITECTURES=${{ matrix.cmake_osx_arch }} \
+            -DSWMMVIS_APP="$APP" \
+            -DSWMMVIS_AUTOMATION_SOURCE="${{ github.workspace }}/build/${{ matrix.build_subdir }}/_deps/swmmvisautomation-src" \
+            -DSWMMVIS_QT_PLATFORM_PLUGINS="$QT_ROOT_DIR/plugins/platforms"
+          cmake --build "$SMOKE" --config Release --parallel 2
+          ctest --test-dir "$SMOKE" -C Release --output-on-failure
+
+      - name: Upload the SWMMVis Automation smoke runs (on failure)
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: automation-smoke-${{ matrix.os }}
+          path: build/automation-smoke-${{ matrix.build_subdir }}/evidence
+          if-no-files-found: ignore
 
       - name: Build independent installed-SDK extension
         shell: bash
@@ -1341,9 +1453,17 @@ jobs:
           # real packages/ that was never created, set -e failed the leg, and the
           # upload glob packages/*.exe matched nothing. A relative path keeps
           # bash out of it and matches that glob by construction.
+          # Windows packages in C:/p, as the build step's package target does
+          # (CPACK_PACKAGE_DIRECTORY, set at Configure): staged under packages/,
+          # SWMMVis Automation's longest paths pass makensis's limit. The
+          # installer is copied to packages/ below, for the upload glob.
+          OUT=packages
+          if [ "${{ runner.os }}" = "Windows" ]; then
+            OUT=C:/p
+          fi
           attempt() {
             cpack --config build/${{ matrix.build_subdir }}/CPackConfig.cmake \
-                  -B packages
+                  -B "$OUT"
           }
           n=0; max=3
           until attempt; do
@@ -1365,8 +1485,27 @@ jobs:
           # the _CPack_Packages/ staging tree). This is the ground truth for what
           # the upload glob must match — if the installer is missing here, the
           # problem is packaging, not upload.
+          if [ "$OUT" != packages ]; then
+            mkdir -p packages
+            cp "$OUT"/*.exe packages/
+          fi
           echo "=== packages/ contents ==="
           find packages -maxdepth 1 -type f -print
+
+      # makensis writes its reason to NSISOutput.log, and CPack only names the file
+      # ("Problem compressing the directory"). Print it when the build step's
+      # package target or the Package step failed on Windows.
+      - name: Show the NSIS log (Windows, on failure)
+        if: failure() && runner.os == 'Windows'
+        shell: bash
+        run: |
+          for f in C:/p/_CPack_Packages/win64/NSIS/NSISOutput.log \
+                   "build/${{ matrix.build_subdir }}/_CPack_Packages/win64/NSIS/NSISOutput.log"; do
+            if [ -f "$f" ]; then
+              echo "=== $f"
+              tail -n 80 "$f"
+            fi
+          done
 
       # ── Windows Authenticode signing (commented out — configure secrets to enable) ──
       # To enable: set the following repository secrets:

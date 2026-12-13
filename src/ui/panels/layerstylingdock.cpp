@@ -12,8 +12,12 @@
 #include "ui/theme/themehelpers.h"
 
 #include "layers/openswmmvislayer.h"
+#include "layers/wmslayer.h"
+#include "layers/wmtslayer.h"
+#include "layers/xyztilelayer.h"
 #include "render/rulelist.h"
 #include "ui/dialogs/rulesymbologytab.h"
+#include "ui/panels/imagerysymbologypanel.h"
 
 #include <QLabel>
 #include <QScrollArea>
@@ -104,6 +108,15 @@ void LayerStylingDock::setLayer(OpenSWMMVisLayer *layer)
 
 // ---------------------------------------------------------------------------
 
+void LayerStylingDock::setTerrainDisplay(scene::TerrainDisplayModel *model)
+{
+    if (m_terrainDisplay == model)
+        return;
+    m_terrainDisplay = model;
+    if (m_imagery)
+        m_imagery->setTerrainDisplay(model);
+}
+
 void LayerStylingDock::rebuild()
 {
     // Tear down the prior tab. The QStackedWidget owns its children, so
@@ -114,6 +127,11 @@ void LayerStylingDock::rebuild()
         m_tab->deleteLater();
         m_tab = nullptr;
     }
+    if (m_imagery) {
+        m_stack->removeWidget(m_imagery);
+        m_imagery->deleteLater();
+        m_imagery = nullptr;
+    }
 
     m_header->setText(headerTextForCurrent());
 
@@ -122,11 +140,21 @@ void LayerStylingDock::rebuild()
         return;
     }
 
+    // I2 (owner 2026-12-11): an imagery layer's symbology is where it is draped in 3D, the group
+    // its Symbology tab shows.
+    if (qobject_cast<XYZTileLayer *>(m_layer.data()) || qobject_cast<WMTSLayer *>(m_layer.data()) ||
+        qobject_cast<WMSLayer *>(m_layer.data())) {
+        m_imagery = new ImagerySymbologyPanel(m_layer.data(), m_stack);
+        m_imagery->setTerrainDisplay(m_terrainDisplay);
+        m_stack->addWidget(m_imagery);
+        m_stack->setCurrentWidget(m_imagery);
+        return;
+    }
+
     auto *rl = m_layer->ruleList();
     if (!rl) {
-        // Layer has no Rule Model (e.g. basemap / WMS / WMTS — those
-        // skip Symbology in LayerStyleDialog too). Fall back to the
-        // placeholder rather than mounting an empty editor.
+        // Layer has no Rule Model. Fall back to the placeholder rather than mounting an empty
+        // editor.
         m_stack->setCurrentWidget(m_placeholder);
         return;
     }

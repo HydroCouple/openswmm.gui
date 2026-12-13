@@ -36,7 +36,7 @@ namespace openswmmvis::ui
  */
 inline QList<SWMMResultsLayer *> profileResultSources(AnimationController *anim,
                                                       SWMMVisProjectWindow *projectWindow,
-                                                      MapCanvas *canvas = nullptr)
+                                                      IMapSurface *canvas = nullptr)
 {
     QList<SWMMResultsLayer *> result;
     QSet<SWMMResultsLayer *> seen;
@@ -56,7 +56,7 @@ inline QList<SWMMResultsLayer *> profileResultSources(AnimationController *anim,
     if (projectWindow)
         add(projectWindow->activeResultsLayer());
 
-    MapCanvas *sourceCanvas = canvas;
+    IMapSurface *sourceCanvas = canvas;
     if (!sourceCanvas && projectWindow)
         sourceCanvas = projectWindow->canvas();
 

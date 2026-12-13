@@ -337,6 +337,8 @@ private slots:
         auto *b = f.window.findChild<QDockWidget *>("ext.org.openswmm.ui-first.second");
         QVERIFY(a && b);
         f.window.show();
+        // New docks start hidden (no saved layout here); both are opened as a user would.
+        a->show();
         f.window.tabifyDockWidget(a, b);
         b->show();
         b->raise();
@@ -383,6 +385,45 @@ private slots:
         QCOMPARE(f.window.dockWidgetArea(a), Qt::LeftDockWidgetArea);
         QVERIFY(f.window.tabifiedDockWidgets(a).isEmpty());
         QCOMPARE(f.window.tabifiedDockWidgets(b), QList<QDockWidget *>{native});
+    }
+
+    /** @brief A dock the saved window layout does not place starts hidden, on the side its
+     * factory asks for; a dock the saved layout places keeps its saved side and visibility. */
+    void dockStartsHiddenUnlessTheSavedLayoutPlacesIt()
+    {
+        QByteArray saved;
+        {
+            UiFixture f;
+            DockFactory fresh;
+            fresh.localId = "fresh";
+            QVERIFY(f.host->registerDockPanelFactory(&fresh));
+            auto *dock = f.window.findChild<QDockWidget *>("ext.org.openswmm.ui-first.fresh");
+            QVERIFY(dock);
+            QVERIFY(dock->isHidden());
+            f.window.show();
+            QVERIFY(dock->isHidden());
+            QVERIFY(!dock->toggleViewAction()->isChecked());
+            QCOMPARE(f.window.dockWidgetArea(dock), Qt::RightDockWidgetArea);
+            QVERIFY(!dockState(f.snapshot(), "fresh").open);
+            // Shown and moved by the user, then saved with the window's layout. The bottom
+            // comes after the factory's right in Qt's area order, so the saved place must win
+            // on its own merit.
+            f.window.addDockWidget(Qt::BottomDockWidgetArea, dock);
+            dock->show();
+            QTRY_VERIFY(dock->isVisible());
+            saved = f.window.saveState();
+        }
+        UiFixture f;
+        QVERIFY(f.window.restoreState(saved));
+        DockFactory fresh;
+        fresh.localId = "fresh";
+        QVERIFY(f.host->registerDockPanelFactory(&fresh));
+        auto *dock = f.window.findChild<QDockWidget *>("ext.org.openswmm.ui-first.fresh");
+        QVERIFY(dock);
+        f.window.show();
+        QVERIFY(!dock->isHidden());
+        QCOMPARE(f.window.dockWidgetArea(dock), Qt::BottomDockWidgetArea);
+        QVERIFY(dockState(f.snapshot(), "fresh").open);
     }
 
     /** @brief Actual utility focus stays separate from a cached active model facade. */

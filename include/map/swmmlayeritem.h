@@ -29,11 +29,16 @@
 #define SWMMLAYERITEM_H
 
 #include <QGraphicsItem>
+#include <QPointF>
 #include <QPointer>
 #include <QString>
 #include <QVector>
 
+#include <functional>
+#include <optional>
+
 class SWMMModelLayer;
+class SWMMResultsLayer;
 
 /*! Stable item-type id so callers can dynamic_cast<>/type()-check. Sits
  *  past the existing chrome ids in graphicsitems.h. */
@@ -130,10 +135,6 @@ public:
      */
     SWMMModelLayer *ownerLayer() const { return m_layer.data(); }
 
-private:
-    QPointer<SWMMModelLayer> m_layer;
-    QRectF m_boundingRect; // scene-space, cached
-
     /*! Per-feature label text + priority cache
      *  (LAYER_STYLING_LABELING_PLAN follow-up). Resolving an attribute-
      *  referencing label config costs one identifyByName per feature; this
@@ -161,6 +162,35 @@ private:
                 p.clear();
         }
     };
+    /**
+     * @brief Paint \p layer's labels as paint() does: per-kind enables and overrides, the cached
+     *   text, the LOD and scale-window gates, priority order and greedy collision pruning, in
+     *   device space with the painter's transform reset.
+     * @param[in,out] painter Active painter; its state is restored.
+     * @param[in] layer The model layer (scene cache current).
+     * @param[in,out] cache The caller's text cache (one per view).
+     * @param[in] pixelsPerSceneUnit The LOD gate's scale: the 2D painter's m11, or the 3D view's
+     *   pixels per canvas unit at its target.
+     * @param[in] scaleDen The map scale denominator for LabelConfig's scale window.
+     * @param[in] toPixel A scene-cache point's device pixel, or nothing to leave the label out
+     *   (outside the exposed rect in 2D; beyond the horizon or behind the terrain in 3D).
+     * @param[in] results 3D globe viewer C5: \p layer's shown results layer, or null. A results row
+     *   that labels its kind (SWMMResultsLayer::rowLabels) paints in that kind's place with its
+     *   config and its text at the current step, at its layer's opacity; the model's own labels
+     *   stay out while \p layer is hidden.
+     * @return Whether any kind is labeled (zoom and the scale window aside): the 3D overlay then
+     *   repaints with the camera.
+     * @note GUI thread. The 3D view's overlay calls it (P4 sub-plan R9).
+     */
+    static bool paintLabels(QPainter &painter, const SWMMModelLayer &layer, LabelTextCache &cache,
+                            qreal pixelsPerSceneUnit, double scaleDen,
+                            const std::function<std::optional<QPointF>(const QPointF &)> &toPixel,
+                            const SWMMResultsLayer *results = nullptr);
+
+private:
+    QPointer<SWMMModelLayer> m_layer;
+    QRectF m_boundingRect; // scene-space, cached
+
     LabelTextCache m_labelCache;
 };
 

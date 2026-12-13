@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "ui/panels/featureaggregateselection.h"
 #include "map/featurecommands.h"
-#include "map/mapcanvas.h"
+#include "map/imapsurface.h"
 #include "map/mapundostack.h"
 #include <QSignalBlocker>
 #include <QSet>
@@ -15,14 +15,14 @@ class FeatureBatch final : public QUndoCommand
 {
 public:
     QPointer<FeatureLayer> layer;
-    QPointer<MapCanvas> canvas;
+    MapSurfacePointer canvas;
     Schema schema;
     QString key;
     QVector<qint64> ids;
     QList<QVariant> before, after;
     QObject context;
     bool valid = true, first = true;
-    FeatureBatch(FeatureLayer *l, MapCanvas *c, QString k, QVector<qint64> i, QList<QVariant> b,
+    FeatureBatch(FeatureLayer *l, IMapSurface *c, QString k, QVector<qint64> i, QList<QVariant> b,
                  QList<QVariant> a)
         : layer(l), canvas(c), schema(l->schema()), key(std::move(k)), ids(std::move(i)),
           before(std::move(b)), after(std::move(a))
@@ -95,7 +95,7 @@ public:
 };
 }
 bool applyFeatureAttributeValues(FeatureLayer *layer, const QVector<qint64> &input,
-                                 const QString &key, const QVariant &value, MapCanvas *canvas,
+                                 const QString &key, const QVariant &value, IMapSurface *canvas,
                                  QString *error)
 {
     if (error)
@@ -169,7 +169,7 @@ bool applyFeatureAttributeValues(FeatureLayer *layer, const QVector<qint64> &inp
     canvas->undoStack()->push(command.release());
     return true;
 }
-FeatureAttributeModel::FeatureAttributeModel(FeatureLayer *l, QVector<qint64> i, MapCanvas *c,
+FeatureAttributeModel::FeatureAttributeModel(FeatureLayer *l, QVector<qint64> i, IMapSurface *c,
                                              QObject *parent)
     : QAbstractTableModel(parent), layer(l), ids(std::move(i)), capturedSchema(l->schema()),
       canvas(c)
@@ -271,7 +271,7 @@ bool FeatureAttributeModel::apply(int col, const QVariant &v, QString *error)
                                        error);
 }
 FeatureAggregateSelection::FeatureAggregateSelection(FeatureLayer *l, QVector<qint64> ids,
-                                                     MapCanvas *c, QObject *parent)
+                                                     IMapSurface *c, QObject *parent)
     : QObject(parent), m_source(new FeatureAttributeModel(l, std::move(ids), c, this))
 {
 }

@@ -47,7 +47,7 @@ public:
      *   in widget pixels until finalization, so navigation during capture changes map region
      *   selected.
      */
-    explicit OpenSWMMVisMapToolSelectPolygon(MapCanvas *canvas, QObject *parent = nullptr);
+    explicit OpenSWMMVisMapToolSelectPolygon(IMapSurface *canvas, QObject *parent = nullptr);
 
     /**
      * @return Crosshair independent of polygon vertex count; no widget cursor mutation.
