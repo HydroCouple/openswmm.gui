@@ -731,9 +731,9 @@ private:
     static MeshLocatorResult buildMeshLocatorJob(const MeshTopology &topology,
                                                  const SpatialReferenceSystem &srs,
                                                  const HeightField &relief, const QThread *gui);
-    /*! \brief Owner 2026-12-12: keeps \p job, a locator started beside a geometry, until it is
-     *  done: the destructor waits for every one still running (each may read this view's
-     *  terrain). */
+    /*! \brief Owner 2026-12-12: keeps \p job, a locator started beside a geometry (2026-12-13:
+     *  or one such a locator replaced on the watcher), until it is done: the destructor waits
+     *  for every one still running (each may read this view's terrain). */
     void keepMeshLocatorJob(const QFuture<MeshLocatorResult> &job);
     QList<QFuture<MeshLocatorResult>> m_meshLocatorJobs; ///< keepMeshLocatorJob's, not yet done.
     MeshGeometryJob m_meshGeometryJob;

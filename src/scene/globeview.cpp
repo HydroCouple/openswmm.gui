@@ -889,6 +889,9 @@ void GlobeView::rebuildMesh()
                 m_meshLocatorBaseHeight = key.baseHeight;
                 m_meshLocatorMetersPerUnit = key.metersPerUnit;
             } else if (located.isValid()) {
+                // Owner 2026-12-13: a job it replaces is still waited for at close.
+                if (m_meshLocatorPending)
+                    keepMeshLocatorJob(m_meshLocatorWatcher->future());
                 m_meshLocatorJob = {geomRevision, key.exaggeration, key.baseHeight,
                                     key.metersPerUnit};
                 m_meshLocatorJobSource = source;
@@ -1024,16 +1027,15 @@ void GlobeView::rebuildMeshLocator(SWMM2DResultsLayer *results, SWMM2DMeshLayer 
         m_meshLocatorMetersPerUnit != metersPerUnit) {
         // B3: built off the GUI thread (a build is seconds at millions of cells). Until it comes
         // the item draws no locator (a Locator geometry shows nothing for that moment). A job for
-        // this very geometry and relief is left running.
+        // this very geometry and relief is left running. Owner 2026-12-13: so is one for another
+        // (one at a time, as the geometry's and the bands'; the view waits at close for the job
+        // pending alone): stale when it lands, onMeshLocatorReady starts the build for what is
+        // shown.
         m_meshLocator.reset();
         m_meshBands.reset();
         m_item->setMeshLocator(nullptr);
         m_item->setMeshLocatorBands(nullptr);
-        if (m_meshLocatorPending && m_meshLocatorJobSource == m_meshSource &&
-            m_meshLocatorJob.geomRevision == geomRevision &&
-            m_meshLocatorJob.exaggeration == exaggeration &&
-            m_meshLocatorJob.baseHeight == baseHeight &&
-            m_meshLocatorJob.metersPerUnit == metersPerUnit)
+        if (m_meshLocatorPending)
             return;
         ++m_meshLocatorBuilds;
         m_meshLocatorJob = {geomRevision, exaggeration, baseHeight, metersPerUnit};

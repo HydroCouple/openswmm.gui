@@ -1224,6 +1224,8 @@ private slots:
     // Owner 2026-12-12: a view closed while that locator builds waits for it
     void aClosedViewWaitsForTheLocatorBesideItsGeometry_data();
     void aClosedViewWaitsForTheLocatorBesideItsGeometry();
+    // Owner 2026-12-13: one locator job of the view's own at a time
+    void aNewReliefWaitsForTheLocatorStillBuilding();
     void aStepRecolors();
     void hidingTheLayerRemovesIt();
     void theSelectToolLeavesTheMesh();
@@ -1717,6 +1719,61 @@ void TestGlobeMeshView::aClosedViewWaitsForTheLocatorBesideItsGeometry()
     delete h.window;
     h.window = nullptr;
     QVERIFY2(released.load(), "the view closed before the locator it started had run");
+}
+
+void TestGlobeMeshView::aNewReliefWaitsForTheLocatorStillBuilding()
+{
+    // Owner 2026-12-13: a locator job of the view's own reads the relief (under a terrain, the
+    // view's terrain source). A new relief while one built replaced it on the watcher, and a view
+    // closed then waited for the newer job alone. One job at a time, as the geometry's and the
+    // bands': the build for the new relief starts when the one building lands. The mesh on the
+    // mesh-bed Ground (triangles, built on the GUI thread): each relief's locator is a job of the
+    // view's own; the pool held, the first waits queued.
+    Harness h;
+    QVERIFY(h.open());
+    QVERIFY(h.addResults());
+    QVERIFY(h.waitForMesh());
+    TerrainDisplayModel *display = h.window->terrainDisplay();
+    display->setMeshPlacement(MeshPlacement::Draped);
+    QTRY_VERIFY2(h.globe->mesh() && h.globe->mesh()->onGround && !h.globe->mesh()->chunks.empty(),
+                 "the mesh is not on the mesh-bed Ground with its triangles");
+    QTRY_VERIFY(h.globe->meshLocator() && !h.globe->meshLocatorPending());
+    const auto onTheBed = h.globe->meshLocator();
+    const quint64 builds = h.globe->meshLocatorBuilds();
+    {
+        PoolHold pool;
+        QVERIFY2(pool.hold(), "the pool's threads were not all held");
+        display->setExaggeration(display->display().exaggeration + 1.0);
+        QTRY_VERIFY2(h.globe->meshLocatorBuilds() == builds + 1, "no build started");
+        QVERIFY(h.globe->meshLocatorPending());
+        const auto firstRelief = h.globe->mesh();
+        display->setExaggeration(display->display().exaggeration + 1.0);
+        QTRY_VERIFY2(h.globe->mesh() != firstRelief, "the second relief's geometry never came");
+        QTest::qWait(100);
+        QVERIFY2(h.globe->meshLocatorBuilds() == builds + 1,
+                 "a second locator job started while the first built");
+        QVERIFY(h.globe->meshLocatorPending());
+    }
+    // The first lands stale (the relief moved on): the build for the second starts then.
+    QTRY_VERIFY2(h.globe->meshLocator() && h.globe->meshLocator() != onTheBed &&
+                     !h.globe->meshLocatorPending(),
+                 "no locator for the second relief");
+    QCOMPARE(h.globe->meshLocatorBuilds(), builds + 2);
+    QVERIFY(!h.globe->meshLocatorCameWithGeometry());
+    const auto fresh =
+        buildMeshLocator(meshTopology(*h.results), *h.globe->frame(), &h.globe->heightField());
+    QVERIFY(fresh && !fresh->leaves.empty());
+    const auto shown = h.globe->meshLocator();
+    QCOMPARE(shown->leaves.size(), fresh->leaves.size());
+    for (std::size_t l = 0; l < fresh->leaves.size(); ++l)
+        QVERIFY2(shown->leaves[l].midHeight == fresh->leaves[l].midHeight,
+                 qPrintable(QStringLiteral("leaf %1 stands at %2 m, the second relief's at %3 m")
+                                .arg(l)
+                                .arg(shown->leaves[l].midHeight, 0, 'f', 4)
+                                .arg(fresh->leaves[l].midHeight, 0, 'f', 4)));
+    QVERIFY(shown->leafTables == fresh->leafTables);
+    QTRY_VERIFY2(h.globe->sceneItem()->meshLocator() == shown,
+                 "the item does not hold the locator");
 }
 
 void TestGlobeMeshView::theMeshAppearsInTheScene()
