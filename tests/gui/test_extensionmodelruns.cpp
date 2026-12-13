@@ -483,14 +483,15 @@ private slots:
         QTRY_VERIFY(globe->mesh() && globe->mesh()->onGround && globe->meshColors());
 
         // The rerun replaces the saved results' layer with a live one. This model's mesh is its
-        // results' alone: while neither layer is there the Ground falls back and the placement
-        // takes its default, so the mesh goes back on the ground once the live layer is in.
+        // results' alone: neither layer is there for a moment, and the mesh stays on the ground
+        // (owner 2026-12-13: it went back to its bed).
         options = request();
         options.overwriteOutputs = true;
         const auto second = start(options, &error);
         QVERIFY2(!second.isNull(), qPrintable(error));
         QTRY_VERIFY(results2D() && results2D()->source() && results2D()->source()->isLive());
-        mProject->terrainDisplay()->setMeshPlacement(scene::MeshPlacement::Draped);
+        QCOMPARE(mProject->terrainDisplay()->display().heightSource, scene::HeightSource::MeshBed);
+        QCOMPARE(mProject->terrainDisplay()->display().meshPlacement, scene::MeshPlacement::Draped);
         const LiveObservation seen = observeLive3D(second, *globe, 600000);
         QCOMPARE(settle(second).phase, ProcessPhase::Succeeded);
         verifyLive3D(seen);

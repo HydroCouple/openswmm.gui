@@ -168,10 +168,19 @@ void TerrainDisplayModel::setMeshAvailable(bool available)
         return;
     m_meshAvailable = available;
     Display d = m_display;
-    if (available && !d.meshSeen && d.heightSource == HeightSource::ReferencePlane && !hasTerrain())
+    if (available && !d.meshSeen && d.heightSource == HeightSource::ReferencePlane &&
+        !hasTerrain()) {
         d = onGround(d, HeightSource::MeshBed); // the first mesh of a document on the plane
-    else if (!available && d.heightSource == HeightSource::MeshBed)
+        if (m_meshBedPlacements) { // Owner 2026-12-13: or the last one's back, as it was placed
+            d.networkPlacement = m_meshBedPlacements->first;
+            d.meshPlacement = m_meshBedPlacements->second;
+        }
+    } else if (!available && d.heightSource == HeightSource::MeshBed) {
+        m_meshBedPlacements = std::pair(d.networkPlacement, d.meshPlacement);
         d = onGround(d, hasTerrain() ? HeightSource::Terrain : HeightSource::ReferencePlane);
+    }
+    if (available)
+        m_meshBedPlacements.reset();
     d.meshSeen = available;
     setDisplay(d);
     emit groundChoicesChanged();

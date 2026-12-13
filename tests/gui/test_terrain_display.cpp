@@ -198,6 +198,7 @@ private slots:
     void heightSourceAndSurfaceKind();
     void groundKindAppliesItsDefaults();
     void theFirstTerrainAndMeshBecomeTheGround();
+    void aMeshBackOnThePlaneKeepsItsPlacements();
     void groundComboListsTheChoices();
     void groundComboSetsTheActiveTerrain();
     void olderProjectFilesKeepTheirLook();
@@ -645,6 +646,36 @@ void TestTerrainDisplay::theFirstTerrainAndMeshBecomeTheGround()
         live.setDisplay(TerrainDisplayModel::Display{});
         QVERIFY(live.display().terrainSeen && live.display().meshSeen);
     }
+}
+
+/*! \brief Owner 2026-12-13: a rerun replaces the saved 2D results' layer with a live one, the
+ *  document without a mesh in between. Back on the plane, the mesh bed is the Ground again with
+ *  the placements it had, not its defaults; once (a later return takes the defaults again). */
+void TestTerrainDisplay::aMeshBackOnThePlaneKeepsItsPlacements()
+{
+    using namespace openswmmvis::scene;
+    const auto is = [](const TerrainDisplayModel &m, HeightSource ground, NetworkPlacement network,
+                       MeshPlacement mesh) {
+        return m.heightSource() == ground && m.networkPlacement() == network &&
+               m.meshPlacement() == mesh;
+    };
+    TerrainDisplayModel model;
+    model.setMeshAvailable(true);
+    QVERIFY(is(model, HeightSource::MeshBed, NetworkPlacement::OnSurface, MeshPlacement::AtBed));
+    model.setMeshPlacement(MeshPlacement::Draped);
+    model.setNetworkPlacement(NetworkPlacement::AtInverts);
+    model.setMeshAvailable(false);
+    QVERIFY(
+        is(model, HeightSource::ReferencePlane, NetworkPlacement::AtInverts, MeshPlacement::AtBed));
+    model.setMeshAvailable(true);
+    QVERIFY(is(model, HeightSource::MeshBed, NetworkPlacement::AtInverts, MeshPlacement::Draped));
+    QVERIFY(model.display().meshSeen);
+    // The plane chosen with the mesh there: the mesh going and coming back takes the mesh bed's
+    // defaults (the placements kept were for the last mesh's going alone).
+    model.setHeightSource(HeightSource::ReferencePlane);
+    model.setMeshAvailable(false);
+    model.setMeshAvailable(true);
+    QVERIFY(is(model, HeightSource::MeshBed, NetworkPlacement::OnSurface, MeshPlacement::AtBed));
 }
 
 /*! \brief The View tab's Ground combo: a row per terrain by name, the 2D mesh bed and the flat

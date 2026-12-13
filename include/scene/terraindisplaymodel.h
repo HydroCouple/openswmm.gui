@@ -27,6 +27,9 @@
 #include <QObject>
 #include <QString>
 
+#include <optional>
+#include <utility>
+
 namespace openswmmvis::scene
 {
 
@@ -192,6 +195,7 @@ public:
      * \brief The document has a 2D mesh (a mesh layer or 2D results); the document sets it. The
      *        first mesh of a document on the flat plane, without a terrain, becomes its Ground;
      *        the last one going away hands a Ground of MeshBed to the terrain, else the plane.
+     *        Owner 2026-12-13: back on the plane, the mesh bed takes the placements it had.
      */
     [[nodiscard]] bool meshAvailable() const { return m_meshAvailable; }
     void setMeshAvailable(bool available);
@@ -223,6 +227,10 @@ private:
     TerrainSource m_source;
     QList<TerrainChoice> m_terrainChoices;
     bool m_meshAvailable = false;
+    /*! \brief Owner 2026-12-13: the placements on a Ground of MeshBed when its last mesh went (a
+     *  rerun replaces the saved 2D results' layer with a live one); that mesh's return to the
+     *  plane takes them in place of the defaults. Until a mesh is there again. */
+    std::optional<std::pair<NetworkPlacement, MeshPlacement>> m_meshBedPlacements;
     double m_baseHeight = 0.0;
     SurfaceKind m_surfaceKind = SurfaceKind::Reference;
 };
