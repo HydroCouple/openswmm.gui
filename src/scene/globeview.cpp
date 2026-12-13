@@ -324,11 +324,17 @@ GlobeView::~GlobeView()
     if (m_meshLocatorPending)
         m_meshLocatorWatcher->waitForFinished();
     disconnect(m_meshGeometryWatcher, nullptr, this, nullptr); // S5b: likewise
-    if (m_meshGeometryPending)
+    if (m_meshGeometryPending) {
         m_meshGeometryWatcher->waitForFinished();
+        keepMeshLocatorJob(m_meshGeometryWatcher->result().locator);
+    }
     disconnect(m_meshBandsWatcher, nullptr, this, nullptr);
     if (m_meshBandsPending)
         m_meshBandsWatcher->waitForFinished();
+    // Owner 2026-12-12: and every locator started beside a geometry (the geometry landed, not yet
+    // adopted, or dropped): each reads the relief, which holds this view's terrain.
+    for (QFuture<MeshLocatorResult> &job : m_meshLocatorJobs)
+        job.waitForFinished();
     // Tools outlive the view only if the canvas does; point them back at it.
     detachTools();
     if (m_canvas->focusProxy() == this)
@@ -804,6 +810,7 @@ void GlobeView::rebuildMesh()
         // Scalability S1: a layer shown again as it was hidden takes its kept geometry back.
         std::shared_ptr<const MeshSnapshot> fresh;
         std::shared_ptr<const MeshTopology> topology; // S5a: one read, the cells' and the locator's
+        QFuture<MeshLocatorResult> located; // S5 (2026-12-12): started beside a bare geometry
         const bool reused = m_meshParked && m_meshParkedSource == source &&
                             m_meshParked->geomRevision == geomRevision && key == m_meshKey;
         // S5b (2026-12-12): a bare geometry (the 10M path: 1-2 s of the GUI thread there) is
@@ -816,6 +823,7 @@ void GlobeView::rebuildMesh()
             if (m_meshGeometryDone && m_meshGeometryDoneJob == job) {
                 fresh = std::move(m_meshGeometryDone->snapshot);
                 topology = std::move(m_meshGeometryDone->topology);
+                located = m_meshGeometryDone->locator;
                 m_meshTopologyOffGui = m_meshGeometryDone->topologyOffGui;
                 m_meshGeometryOffGui = m_meshGeometryDone->snapshotOffGui;
             } else {
@@ -866,6 +874,28 @@ void GlobeView::rebuildMesh()
             // layer (m_meshSource is null while it is hidden) keeps it, as it keeps the geometry.
             if (m_meshSource != source && !reused)
                 m_meshLocator.reset();
+            // S5 (2026-12-12): the locator started beside the geometry, for the placement both
+            // were built for (the job's). Done, it comes with the geometry (rebuildMeshLocator
+            // hands it on); else it is the locator job pending (onMeshLocatorReady adopts it).
+            if (located.isValid() && located.isFinished()) {
+                const MeshLocatorResult built = located.result();
+                m_meshLocator = built.locator;
+                m_meshBands = built.bands;
+                m_meshBandsOffGui = built.bands && built.offGui;
+                m_meshBandsWithLocator = built.bands != nullptr;
+                m_meshLocatorOffGui = built.offGui;
+                m_meshLocatorWithGeometry = true;
+                m_meshLocatorExaggeration = key.exaggeration;
+                m_meshLocatorBaseHeight = key.baseHeight;
+                m_meshLocatorMetersPerUnit = key.metersPerUnit;
+            } else if (located.isValid()) {
+                m_meshLocatorJob = {geomRevision, key.exaggeration, key.baseHeight,
+                                    key.metersPerUnit};
+                m_meshLocatorJobSource = source;
+                m_meshLocatorJobWithGeometry = true;
+                m_meshLocatorPending = true;
+                m_meshLocatorWatcher->setFuture(located);
+            }
             m_meshSnapshot = std::move(fresh);
             m_meshSource = source;
             m_meshDirty = false;
@@ -1008,6 +1038,7 @@ void GlobeView::rebuildMeshLocator(SWMM2DResultsLayer *results, SWMM2DMeshLayer 
         ++m_meshLocatorBuilds;
         m_meshLocatorJob = {geomRevision, exaggeration, baseHeight, metersPerUnit};
         m_meshLocatorJobSource = m_meshSource;
+        m_meshLocatorJobWithGeometry = false;
         m_meshLocatorPending = true;
         // The worker owns its frame (PROJ is per thread) from a copy of the canvas CRS, and
         // reads the relief's exaggeration and base alone (the tables never read the terrain).
@@ -1027,13 +1058,7 @@ void GlobeView::rebuildMeshLocator(SWMM2DResultsLayer *results, SWMM2DMeshLayer 
         QThread *gui = QThread::currentThread();
         m_meshLocatorWatcher->setFuture(
             QtConcurrent::run([topology = std::move(topology), srs, relief, gui]() {
-                GeoFrame frame(srs.get());
-                MeshLocatorResult result;
-                result.locator = buildMeshLocator(*topology, frame, &relief);
-                if (result.locator && relief.provider())
-                    result.bands = buildMeshLocatorBands(*result.locator, relief);
-                result.offGui = QThread::currentThread() != gui;
-                return result;
+                return buildMeshLocatorJob(*topology, *srs, relief, gui);
             }));
         return;
     }
@@ -1067,6 +1092,7 @@ void GlobeView::onMeshLocatorReady()
         m_meshBandsOffGui = result.bands && result.offGui;
         m_meshBandsWithLocator = result.bands != nullptr;
         m_meshLocatorOffGui = result.offGui;
+        m_meshLocatorWithGeometry = m_meshLocatorJobWithGeometry;
         m_meshLocatorExaggeration = m_meshLocatorJob.exaggeration;
         m_meshLocatorBaseHeight = m_meshLocatorJob.baseHeight;
         m_meshLocatorMetersPerUnit = m_meshLocatorJob.metersPerUnit;
@@ -1097,10 +1123,26 @@ void GlobeView::startMeshGeometry(SWMM2DResultsLayer *results, SWMM2DMeshLayer *
     }
     auto srs = std::make_shared<SpatialReferenceSystem>(*m_canvas->canvasSRS());
     const HeightField relief = m_heightField.forWorker();
+    // S5 (2026-12-12): a bare geometry always has a locator (on the ground or at its bed, on a
+    // globe), from the same topology and relief: unless the one shown serves it (the same cells,
+    // relief and frame: a placement change), it is built in this job, beside the geometry, and
+    // adopted with it (its own job, started when the geometry landed, came 3-6 s later at 10M
+    // cells).
+    const bool withLocator = !(m_meshLocator && m_meshSource == job.source &&
+                               m_meshLocator->geomRevision == job.geomRevision &&
+                               m_meshLocatorExaggeration == job.key.exaggeration &&
+                               m_meshLocatorBaseHeight == job.key.baseHeight &&
+                               m_meshLocatorMetersPerUnit == job.key.metersPerUnit &&
+                               m_meshKey.frameRevision == job.key.frameRevision);
+    if (withLocator) {
+        ++m_meshLocatorBuilds;
+        if (relief.provider())
+            ++m_meshBandsBuilds;
+    }
     QThread *gui = QThread::currentThread();
     const SWMM2DResultsLayer *layer = results;
-    m_meshGeometryWatcher->setFuture(
-        QtConcurrent::run([layer, read, given = std::move(topology), srs, relief, gui]() {
+    m_meshGeometryWatcher->setFuture(QtConcurrent::run(
+        [layer, read, given = std::move(topology), srs, relief, gui, withLocator]() {
             MeshGeometryResult result;
             result.topology = given;
             if (read) {
@@ -1108,6 +1150,13 @@ void GlobeView::startMeshGeometry(SWMM2DResultsLayer *results, SWMM2DMeshLayer *
                 read->finish(); // the layer may change or go from here on
                 result.topologyOffGui = QThread::currentThread() != gui;
             }
+            // The locator on another worker meanwhile; the geometry does not wait for it (the
+            // view's adoption pass, seconds at 10M cells, runs while it builds).
+            if (withLocator)
+                result.locator =
+                    QtConcurrent::run([topology = result.topology, srs, relief, gui]() {
+                        return buildMeshLocatorJob(*topology, *srs, relief, gui);
+                    });
             GeoFrame frame(srs.get());
             result.snapshot =
                 buildMeshSnapshot(*result.topology, frame, &relief, MeshGroundGeometry::Locator);
@@ -1116,11 +1165,33 @@ void GlobeView::startMeshGeometry(SWMM2DResultsLayer *results, SWMM2DMeshLayer *
         }));
 }
 
+GlobeView::MeshLocatorResult GlobeView::buildMeshLocatorJob(const MeshTopology &topology,
+                                                            const SpatialReferenceSystem &srs,
+                                                            const HeightField &relief,
+                                                            const QThread *gui)
+{
+    GeoFrame frame(&srs);
+    MeshLocatorResult result;
+    result.locator = buildMeshLocator(topology, frame, &relief);
+    if (result.locator && relief.provider())
+        result.bands = buildMeshLocatorBands(*result.locator, relief);
+    result.offGui = QThread::currentThread() != gui;
+    return result;
+}
+
+void GlobeView::keepMeshLocatorJob(const QFuture<MeshLocatorResult> &job)
+{
+    m_meshLocatorJobs.removeIf([](const QFuture<MeshLocatorResult> &f) { return f.isFinished(); });
+    if (job.isValid())
+        m_meshLocatorJobs.append(job);
+}
+
 void GlobeView::onMeshGeometryReady()
 {
     if (!m_meshGeometryPending)
         return;
     m_meshGeometryPending = false;
+    keepMeshLocatorJob(m_meshGeometryWatcher->result().locator); // started in its job
     // S5b: kept while a geometry is wanted: rebuildMesh adopts it if its job is still the one
     // wanted, else starts that one. A geometry adopted meanwhile (built here, or a hidden
     // layer's kept one) leaves it unwanted.

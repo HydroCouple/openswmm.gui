@@ -195,6 +195,9 @@ public:
     /*! \brief S2 (Slice C): the last adopted locator came with its bands (built in its job, under
      *  a terrain). For tests. */
     [[nodiscard]] bool meshLocatorCameWithBands() const { return m_meshBandsWithLocator; }
+    /*! \brief Scalability S5 (2026-12-12): the last adopted locator was started beside its
+     *  bare geometry (by the geometry's job), not after the geometry landed. For tests. */
+    [[nodiscard]] bool meshLocatorCameWithGeometry() const { return m_meshLocatorWithGeometry; }
     /*! \brief P5.3: which of the mesh's cells are highlighted; null without a mesh. */
     [[nodiscard]] std::shared_ptr<const MeshSelectionSnapshot> meshSelection() const
     {
@@ -707,6 +710,9 @@ private:
         std::shared_ptr<const MeshSnapshot> snapshot;
         bool topologyOffGui = false;
         bool snapshotOffGui = false;
+        /// S5 (2026-12-12): its locator, started beside it from its topology (none when the
+        /// one shown serves it); the geometry does not wait for it.
+        QFuture<MeshLocatorResult> locator;
     };
     struct MeshGeometryJob {
         QPointer<QObject> source;
@@ -720,6 +726,16 @@ private:
     /*! \brief S5b: starts the worker build of \p job's bare geometry. */
     void startMeshGeometry(SWMM2DResultsLayer *results, SWMM2DMeshLayer *mesh,
                            const MeshGeometryJob &job);
+    /*! \brief S5 (2026-12-12): a locator job's work, on a worker: the locator of \p topology in
+     *  a frame of its own (PROJ is per thread), with its bands under a terrain. */
+    static MeshLocatorResult buildMeshLocatorJob(const MeshTopology &topology,
+                                                 const SpatialReferenceSystem &srs,
+                                                 const HeightField &relief, const QThread *gui);
+    /*! \brief Owner 2026-12-12: keeps \p job, a locator started beside a geometry, until it is
+     *  done: the destructor waits for every one still running (each may read this view's
+     *  terrain). */
+    void keepMeshLocatorJob(const QFuture<MeshLocatorResult> &job);
+    QList<QFuture<MeshLocatorResult>> m_meshLocatorJobs; ///< keepMeshLocatorJob's, not yet done.
     MeshGeometryJob m_meshGeometryJob;
     QFutureWatcher<MeshGeometryResult> *m_meshGeometryWatcher = nullptr;
     bool m_meshGeometryPending = false;
@@ -729,6 +745,8 @@ private:
     QFutureWatcher<MeshLocatorResult> *m_meshLocatorWatcher = nullptr;
     bool m_meshLocatorPending = false;
     bool m_meshLocatorOffGui = false;
+    bool m_meshLocatorWithGeometry = false;    ///< S5: meshLocatorCameWithGeometry().
+    bool m_meshLocatorJobWithGeometry = false; ///< S5: the pending job is a geometry's.
     bool m_meshGeometryOffGui = false; ///< S5b: meshGeometryBuiltOffGuiThread().
     bool m_meshTopologyOffGui = false; ///< S5b: meshTopologyReadOffGuiThread().
     /// S2 (Slice C): under a terrain the bands are built off the GUI thread, one build at a

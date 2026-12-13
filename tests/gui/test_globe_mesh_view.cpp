@@ -125,6 +125,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <chrono>
 #include <cmath>
 #include <cstring>
 #include <limits>
@@ -1217,6 +1218,12 @@ private slots:
     void aNewSourceMidBuildDropsTheOldCells();
     void aCanvasCrsChangeMidBuildDropsTheOldFrame();
     void aGeometryChangeWaitsForTheViewsRead();
+    // Scalability S5 (2026-12-12): the locator started beside its geometry, not after it
+    void theLocatorComesWithItsGeometry();
+    void aLocatorStillBuildingIsTheOnePending();
+    // Owner 2026-12-12: a view closed while that locator builds waits for it
+    void aClosedViewWaitsForTheLocatorBesideItsGeometry_data();
+    void aClosedViewWaitsForTheLocatorBesideItsGeometry();
     void aStepRecolors();
     void hidingTheLayerRemovesIt();
     void theSelectToolLeavesTheMesh();
@@ -1391,6 +1398,11 @@ void TestGlobeMeshView::aNewSourceMidBuildDropsTheOldCells()
     QVERIFY2(h.waitForMesh(), "the mesh layer's cells never came");
     QCOMPARE(h.globe->mesh()->geomRevision, h.meshLayer->geomRevision());
     QCOMPARE(h.globe->mesh()->cellCount, kCells);
+    // S5 (2026-12-12): its locator was started beside its geometry.
+    QTRY_VERIFY2(h.globe->meshLocator(), "no locator for the mesh layer");
+    QVERIFY2(h.globe->meshLocatorCameWithGeometry(),
+             "the mesh layer's locator was built after its geometry");
+    QCOMPARE(h.globe->meshLocator()->geomRevision, h.meshLayer->geomRevision());
 }
 
 void TestGlobeMeshView::aCanvasCrsChangeMidBuildDropsTheOldFrame()
@@ -1429,6 +1441,11 @@ void TestGlobeMeshView::aCanvasCrsChangeMidBuildDropsTheOldFrame()
     const Vec3d a = shown->skirt.front().anchor;
     const Vec3d b = fresh->skirt.front().anchor;
     QVERIFY2(a.x == b.x && a.y == b.y && a.z == b.z, "the geometry shown is not the new frame's");
+    // S5 (2026-12-12): the new frame's locator was started beside its geometry (the old frame's
+    // was not kept for it).
+    QTRY_VERIFY2(h.globe->meshLocator(), "no locator in the new frame");
+    QVERIFY2(h.globe->meshLocatorCameWithGeometry(),
+             "the new frame's locator was built after its geometry");
 }
 
 void TestGlobeMeshView::aGeometryChangeWaitsForTheViewsRead()
@@ -1461,6 +1478,245 @@ void TestGlobeMeshView::aGeometryChangeWaitsForTheViewsRead()
                                        "(held %2 ms) could run")
                             .arg(waited)
                             .arg(kHeldMs)));
+}
+
+void TestGlobeMeshView::theLocatorComesWithItsGeometry()
+{
+    // Scalability S5 (2026-12-12): a bare geometry's locator had a job of its own, started only
+    // once the geometry landed: at 10M cells the cells waited 3-6 s more for it (a bare geometry
+    // draws nothing without its locator). Both need only the topology and the relief: the
+    // geometry's job starts the locator beside the geometry (which does not wait for it).
+    Harness h;
+    QVERIFY(h.open());
+    QVERIFY(h.addResults());
+    QVERIFY(h.waitForMesh());
+    QTRY_VERIFY(h.globe->meshLocator());
+    QVERIFY2(h.globe->mesh()->ownDepth, "the mesh is not bare at its bed");
+    QVERIFY2(h.globe->meshLocatorCameWithGeometry(),
+             "the first display's locator was built after its geometry");
+    QCOMPARE(h.globe->meshLocatorBuilds(), h.globe->meshGeometryBuilds());
+    const auto first = h.globe->mesh();
+    const auto firstLocator = h.globe->meshLocator();
+    TerrainDisplayModel *display = h.window->terrainDisplay();
+    const quint64 builds = h.globe->meshGeometryBuilds();
+    const quint64 locatorBuilds = h.globe->meshLocatorBuilds();
+    {
+        // A new relief, the pool held (the job waits queued): the locator's build starts with
+        // the geometry's, and the same cells keep both until they land.
+        PoolHold pool;
+        QVERIFY2(pool.hold(), "the pool's threads were not all held");
+        display->setExaggeration(display->display().exaggeration + 2.0);
+        QTRY_VERIFY2(h.globe->meshGeometryBuilds() == builds + 1, "no geometry build started");
+        QVERIFY2(h.globe->meshLocatorBuilds() == locatorBuilds + 1,
+                 "the locator's build waits for its geometry to land");
+        QVERIFY(h.globe->mesh() == first && h.globe->meshLocator() == firstLocator);
+    }
+    // Both were done before the view heard of either (the hold waits for its pool): the pass
+    // that adopts the new geometry adopts its locator (a bare geometry draws nothing without
+    // one). One event-loop pass at a time.
+    QDeadlineTimer deadline(10000);
+    while (!deadline.hasExpired() && h.globe->mesh() == first) {
+        QCoreApplication::processEvents();
+        if (h.globe->mesh() == first)
+            QTest::qSleep(1);
+    }
+    QVERIFY2(h.globe->mesh() != first, "the new relief's geometry never came");
+    QVERIFY2(h.globe->meshLocator() && h.globe->meshLocator() != firstLocator,
+             "the geometry came without its locator, done before it landed");
+    QVERIFY(h.globe->meshLocatorCameWithGeometry());
+    QVERIFY(h.globe->meshLocatorBuiltOffGuiThread());
+    QVERIFY(!h.globe->meshLocatorPending());
+    QVERIFY(h.globe->sceneItem()->mesh() == h.globe->mesh());
+    QTRY_VERIFY2(h.globe->sceneItem()->meshLocator() == h.globe->meshLocator(),
+                 "the item does not hold the locator");
+    // Built for the new relief: a fresh build's tables (the old relief's differ).
+    const auto fresh =
+        buildMeshLocator(meshTopology(*h.results), *h.globe->frame(), &h.globe->heightField());
+    QVERIFY(fresh && !fresh->leaves.empty());
+    const auto shown = h.globe->meshLocator();
+    QVERIFY(firstLocator->leaves.front().midHeight != fresh->leaves.front().midHeight);
+    QCOMPARE(shown->leaves.size(), fresh->leaves.size());
+    for (std::size_t l = 0; l < fresh->leaves.size(); ++l)
+        QVERIFY2(shown->leaves[l].midHeight == fresh->leaves[l].midHeight,
+                 qPrintable(QStringLiteral("leaf %1 stands at %2 m, the new relief's at %3 m")
+                                .arg(l)
+                                .arg(shown->leaves[l].midHeight, 0, 'f', 4)
+                                .arg(fresh->leaves[l].midHeight, 0, 'f', 4)));
+    QVERIFY(shown->leafTables == fresh->leafTables);
+    QTest::qWait(100);
+    QCOMPARE(h.globe->meshLocatorBuilds(), locatorBuilds + 1); // none after it
+    QCOMPARE(h.globe->meshGeometryBuilds(), builds + 1);
+
+    // A geometry with triangles (the mesh on the mesh-bed Ground) is built on the GUI thread; a
+    // new relief's locator still has a job of its own after it.
+    display->setMeshPlacement(MeshPlacement::Draped);
+    QTRY_VERIFY2(h.globe->mesh() && h.globe->mesh()->onGround && !h.globe->mesh()->chunks.empty(),
+                 "the mesh is not on the mesh-bed Ground with its triangles");
+    QTRY_VERIFY(h.globe->meshLocator() && !h.globe->meshLocatorPending());
+    const auto onTheBed = h.globe->meshLocator();
+    display->setExaggeration(display->display().exaggeration + 1.0);
+    QTRY_VERIFY2(h.globe->meshLocator() && h.globe->meshLocator() != onTheBed,
+                 "no locator for the new relief on the mesh-bed Ground");
+    QVERIFY2(!h.globe->meshLocatorCameWithGeometry(),
+             "a triangles geometry's locator says it came with its geometry");
+    QVERIFY(h.globe->meshLocatorBuiltOffGuiThread());
+}
+
+void TestGlobeMeshView::aLocatorStillBuildingIsTheOnePending()
+{
+    // S5 (2026-12-12): the geometry does not wait for the locator started beside it (the view's
+    // adoption pass, seconds at 10M cells, runs while the locator builds). Still building when
+    // the geometry is adopted, that build is the locator job pending: adopted when it lands, no
+    // other started. Every pool thread held; one let go runs the geometry's job, which queues
+    // the locator behind a second hold, so the geometry lands first.
+    Harness h;
+    QVERIFY(h.open());
+    QVERIFY(h.addResults());
+    QVERIFY(h.waitForMesh());
+    QTRY_VERIFY(h.globe->meshLocator() && !h.globe->meshLocatorPending());
+    QVERIFY2(h.globe->mesh()->ownDepth, "the mesh is not bare at its bed");
+    const auto first = h.globe->mesh();
+    const auto firstLocator = h.globe->meshLocator();
+    TerrainDisplayModel *display = h.window->terrainDisplay();
+    const quint64 builds = h.globe->meshGeometryBuilds();
+    const quint64 locatorBuilds = h.globe->meshLocatorBuilds();
+
+    QThreadPool *pool = QThreadPool::globalInstance();
+    const int threads = pool->maxThreadCount();
+    QSemaphore gate;
+    QSemaphore gate2;
+    std::atomic<int> held{0};
+    std::atomic<bool> held2{false};
+    const auto cleanup = qScopeGuard([&] { // every hold let go and done before the gates go
+        gate.release(threads);
+        gate2.release();
+        pool->waitForDone(10000);
+    });
+    for (int i = 0; i < threads; ++i)
+        pool->start([&] {
+            held.fetch_add(1);
+            gate.acquire();
+        });
+    QVERIFY2(QTest::qWaitFor([&] { return held.load() == threads; }, 10000),
+             "the pool's threads were not all held");
+    display->setExaggeration(display->display().exaggeration + 2.0);
+    QTRY_VERIFY2(h.globe->meshGeometryBuilds() == builds + 1, "no geometry build started");
+    QCOMPARE(h.globe->meshLocatorBuilds(), locatorBuilds + 1);
+    pool->start([&] {
+        held2 = true;
+        gate2.acquire();
+    });
+    gate.release(1); // one thread: the geometry's job, then the second hold
+    QTRY_VERIFY2(h.globe->mesh() != first, "the new relief's geometry never came");
+    QTRY_VERIFY2(held2.load(), "the second hold never ran");
+    QVERIFY2(h.globe->meshLocatorPending(), "the locator still building is not the job pending");
+    QVERIFY2(!h.globe->meshLocator(), "the old relief's locator stayed with the new geometry");
+    QCOMPARE(h.globe->meshLocatorBuilds(), locatorBuilds + 1); // none started for it
+    gate.release(threads - 1);
+    gate2.release();
+    QTRY_VERIFY2(h.globe->meshLocator() && h.globe->meshLocator() != firstLocator,
+                 "the locator never landed");
+    QVERIFY(!h.globe->meshLocatorPending());
+    QVERIFY2(h.globe->meshLocatorCameWithGeometry(),
+             "the locator adopted is not the one started beside the geometry");
+    QVERIFY(h.globe->meshLocatorBuiltOffGuiThread());
+    QCOMPARE(h.globe->meshLocatorBuilds(), locatorBuilds + 1);
+    QCOMPARE(h.globe->meshGeometryBuilds(), builds + 1);
+    const auto fresh =
+        buildMeshLocator(meshTopology(*h.results), *h.globe->frame(), &h.globe->heightField());
+    QVERIFY(fresh && fresh->leafTables == h.globe->meshLocator()->leafTables);
+    QTRY_VERIFY2(h.globe->sceneItem()->meshLocator() == h.globe->meshLocator(),
+                 "the item does not hold the locator");
+
+    // A locator job of the view's own after it (the mesh on the mesh-bed Ground: triangles,
+    // built on the GUI thread, then a new relief) says so.
+    display->setMeshPlacement(MeshPlacement::Draped);
+    QTRY_VERIFY2(h.globe->mesh() && h.globe->mesh()->onGround && !h.globe->mesh()->chunks.empty(),
+                 "the mesh is not on the mesh-bed Ground with its triangles");
+    QTRY_VERIFY(h.globe->meshLocator() && !h.globe->meshLocatorPending());
+    const auto onTheBed = h.globe->meshLocator();
+    display->setExaggeration(display->display().exaggeration + 1.0);
+    QTRY_VERIFY2(h.globe->meshLocator() && h.globe->meshLocator() != onTheBed,
+                 "no locator for the new relief on the mesh-bed Ground");
+    QVERIFY2(!h.globe->meshLocatorCameWithGeometry(),
+             "the view's own locator job says it was a geometry's");
+}
+
+void TestGlobeMeshView::aClosedViewWaitsForTheLocatorBesideItsGeometry_data()
+{
+    QTest::addColumn<bool>("dropped");
+    QTest::newRow("geometry-unheard") << false;
+    QTest::newRow("geometry-dropped") << true; // heard, its layer hidden: not adopted
+}
+
+void TestGlobeMeshView::aClosedViewWaitsForTheLocatorBesideItsGeometry()
+{
+    // Owner 2026-12-12 (a Bellinge window closed after a live run crashed on a pool thread): the
+    // locator started beside a geometry reads the relief, and with a terrain that is the view's
+    // own terrain source. A view closed after the geometry landed waited for the geometry alone
+    // (before it heard so) or for nothing (heard, and dropped with its hidden layer): the locator
+    // ran on after the view was gone. Every pool thread held; one let go runs the geometry's job,
+    // which queues the locator behind a second hold; the window closes, and another thread lets
+    // the holds go a moment later.
+    QFETCH(bool, dropped);
+    Harness h;
+    QVERIFY(h.open());
+    QVERIFY(h.addResults());
+    QVERIFY(h.waitForMesh());
+    QTRY_VERIFY(h.globe->meshLocator() && !h.globe->meshLocatorPending());
+    QVERIFY2(h.globe->mesh()->ownDepth, "the mesh is not bare at its bed");
+    TerrainDisplayModel *display = h.window->terrainDisplay();
+    const quint64 builds = h.globe->meshGeometryBuilds();
+    const quint64 locatorBuilds = h.globe->meshLocatorBuilds();
+
+    QThreadPool *pool = QThreadPool::globalInstance();
+    const int threads = pool->maxThreadCount();
+    QSemaphore gate;
+    QSemaphore gate2;
+    std::atomic<int> held{0};
+    std::atomic<bool> held2{false};
+    std::atomic<bool> released{false};
+    std::thread releaser;
+    const auto cleanup = qScopeGuard([&] { // every hold let go and done before the gates go
+        if (releaser.joinable())
+            releaser.join();
+        gate.release(threads);
+        gate2.release();
+        pool->waitForDone(10000);
+    });
+    for (int i = 0; i < threads; ++i)
+        pool->start([&] {
+            held.fetch_add(1);
+            gate.acquire();
+        });
+    QVERIFY2(QTest::qWaitFor([&] { return held.load() == threads; }, 10000),
+             "the pool's threads were not all held");
+    display->setExaggeration(display->display().exaggeration + 2.0);
+    QTRY_VERIFY2(h.globe->meshGeometryBuilds() == builds + 1, "no geometry build started");
+    QCOMPARE(h.globe->meshLocatorBuilds(), locatorBuilds + 1); // in the geometry's job
+    pool->start([&] {
+        held2 = true;
+        gate2.acquire();
+    });
+    gate.release(1); // one thread: the geometry's job, then the second hold
+    // No event processed: the view does not hear the geometry landed.
+    for (int i = 0; i < 10000 && !held2.load(); ++i)
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    QVERIFY2(held2.load(), "the second hold never ran");
+    if (dropped) {
+        h.results->setVisible(false);
+        QTRY_VERIFY2(!h.globe->mesh(), "the hidden layer's mesh stayed");
+        QTest::qWait(300); // the geometry heard, and dropped
+    }
+    releaser = std::thread([&] {
+        std::this_thread::sleep_for(std::chrono::milliseconds(300));
+        released = true;
+        gate.release(threads - 1);
+        gate2.release();
+    });
+    delete h.window;
+    h.window = nullptr;
+    QVERIFY2(released.load(), "the view closed before the locator it started had run");
 }
 
 void TestGlobeMeshView::theMeshAppearsInTheScene()
@@ -4216,10 +4472,10 @@ void TestGlobeMeshView::aBurstOfTilesRebuildsOnlyTheBands()
 void TestGlobeMeshView::theLocatorBuildsOffTheGuiThread()
 {
     // S2 (B3): the locator of a mesh on the ground is built on a worker (seconds at millions of
-    // cells): right after the geometry the view has none and says a build is pending; the result
-    // is adopted when it comes, built off the GUI thread. A result for a layer no longer shown
-    // is dropped: hidden before the worker is done, the layer gets no locator; shown again, a
-    // new build serves it.
+    // cells; S5, 2026-12-12: in the bare geometry's job, beside it); the result is adopted when
+    // it comes, built off the GUI thread. A result for a layer no longer shown is dropped:
+    // hidden before the worker is done, the layer keeps the locator it had; shown again, a new
+    // build serves it.
     constexpr double kGround = 50.0;
     Harness h;
     QVERIFY(h.open());
@@ -4255,36 +4511,39 @@ void TestGlobeMeshView::theLocatorBuildsOffTheGuiThread()
     QTest::qWait(100);
     QVERIFY2(h.globe->meshLocator() == onTheGround && h.globe->meshLocatorBuilds() == builds,
              "the placement rebuilt the locator");
-    // A new relief: a new build, pending right after the geometry.
+    // A new relief: a new build. S5 (2026-12-12): in the geometry's job (the bare geometry's
+    // worker build, S5b), started beside the geometry.
     display->setExaggeration(display->exaggeration() + 1.0);
-    // One event-loop pass at a time (the change reaches the geometry by a timer): the geometry
-    // builds and the job starts in one, its result can only land in a later one.
-    bool pending = false;
-    QDeadlineTimer deadline(10000);
-    while (!deadline.hasExpired() && !pending &&
-           (!h.globe->meshLocator() || h.globe->meshLocator() == onTheGround)) {
-        QCoreApplication::processEvents();
-        pending = h.globe->meshLocatorPending();
-        QTest::qSleep(1);
-    }
-    QVERIFY2(pending, "the locator was never pending: built with the geometry on the GUI thread");
-    QVERIFY2(!h.globe->meshLocator(), "a locator before the worker was done");
+    QTRY_VERIFY2(h.globe->meshLocator() && h.globe->meshLocator() != onTheGround,
+                 "no locator for the new relief");
+    QVERIFY2(h.globe->meshLocatorCameWithGeometry(), "the locator was built after its geometry");
+    QVERIFY2(h.globe->meshLocatorBuiltOffGuiThread(), "the locator was built on the GUI thread");
+    QVERIFY(!h.globe->meshLocatorPending());
     QVERIFY(h.globe->mesh() && h.globe->mesh()->onGround);
     QCOMPARE(h.globe->meshLocatorBuilds(), builds + 1);
-    // Hidden before the result comes: the result is dropped, nothing adopted for a hidden layer.
-    h.results->setVisible(false);
-    QVERIFY2(QTest::qWaitFor([&] { return !h.globe->mesh(); }, 5000), "the mesh stayed");
-    QTRY_VERIFY2(!h.globe->meshLocatorPending(), "the build never ended");
+    const auto newRelief = h.globe->meshLocator();
+    {
+        // Hidden before the next relief's result comes (the pool held: its job waits queued):
+        // the result is dropped, nothing adopted for a hidden layer (it keeps the locator of the
+        // geometry it keeps).
+        PoolHold pool;
+        QVERIFY2(pool.hold(), "the pool's threads were not all held");
+        display->setExaggeration(display->exaggeration() + 1.0);
+        QTRY_VERIFY2(h.globe->meshLocatorBuilds() == builds + 2, "no build started");
+        h.results->setVisible(false);
+        QVERIFY2(QTest::qWaitFor([&] { return !h.globe->mesh(); }, 5000), "the mesh stayed");
+    }
     QTest::qWait(200);
-    QVERIFY2(!h.globe->meshLocator(), "a locator was adopted for a hidden layer");
+    QVERIFY2(h.globe->meshLocator() == newRelief, "a locator was adopted for a hidden layer");
     QVERIFY(!h.globe->sceneItem()->meshLocator());
     // Shown again: a build for it, adopted, off the GUI thread.
     h.results->setVisible(true);
     QVERIFY2(h.waitForMesh(), "the mesh did not come back");
-    QTRY_VERIFY2(h.globe->meshLocator(), "no locator back on the terrain");
+    QTRY_VERIFY2(h.globe->meshLocator() && h.globe->meshLocator() != newRelief,
+                 "no locator back on the terrain");
     QVERIFY(h.globe->meshLocatorBuiltOffGuiThread());
     QVERIFY(!h.globe->meshLocatorPending());
-    QCOMPARE(h.globe->meshLocatorBuilds(), builds + 2);
+    QCOMPARE(h.globe->meshLocatorBuilds(), builds + 3);
     QTRY_VERIFY(h.globe->sceneItem()->meshLocator() == h.globe->meshLocator());
     QVERIFY(h.globe->meshLocatorBands() &&
             h.globe->sceneItem()->meshLocatorBands() == h.globe->meshLocatorBands());
@@ -4294,9 +4553,10 @@ void TestGlobeMeshView::theBandsBuildOffTheGuiThread()
 {
     // S2 Slice C (2026-12-11): under a terrain the leaves' bands read the cached tiles (385 ms at
     // 6M cells with every tile under the mesh cached at a lidar DEM's zoom): they are built off
-    // the GUI thread, first in the locator's job, then one build at a time per burst of tiles, a
-    // request during a build kept for one more after it (the tiles it brought). The view says a
-    // build is pending in between; the item takes each result.
+    // the GUI thread, first in the locator's job (S5, 2026-12-12: the bare geometry's), then one
+    // build at a time per burst of tiles, a request during a build kept for one more after it
+    // (the tiles it brought). The view says a build is pending in between; the item takes each
+    // result.
     constexpr double kGround = 50.0;
     Harness h;
     QVERIFY(h.open());
@@ -4318,11 +4578,12 @@ void TestGlobeMeshView::theBandsBuildOffTheGuiThread()
     // One event-loop pass at a time, so what the locator's adoption pass leaves is seen before
     // the next: the locator comes with its bands, both the worker's (one build, counted when its
     // job started), and the adoption asks for fresh ones (tiles may have landed under the job).
+    const quint64 locatorBuilds = h.globe->meshLocatorBuilds();
     quint64 bandsAtJobStart = 0;
     bool jobSeen = false;
     QVERIFY2(passesUntil(
                  [&] {
-                     if (!jobSeen && h.globe->meshLocatorPending()) {
+                     if (!jobSeen && h.globe->meshLocatorBuilds() > locatorBuilds) {
                          jobSeen = true;
                          bandsAtJobStart = h.globe->meshBandsBuilds();
                      }
@@ -4330,7 +4591,8 @@ void TestGlobeMeshView::theBandsBuildOffTheGuiThread()
                  },
                  15000),
              "no locator on the terrain");
-    QVERIFY2(jobSeen, "the locator was never pending: built with the geometry on the GUI thread");
+    QVERIFY2(jobSeen, "the locator's job was never seen before its adoption");
+    QVERIFY2(h.globe->meshLocatorCameWithGeometry(), "the locator was built after its geometry");
     QVERIFY(h.globe->mesh() && h.globe->mesh()->onGround);
     QVERIFY2(h.globe->meshLocatorBands(), "the locator came without its bands");
     QVERIFY2(h.globe->meshBandsBuiltOffGuiThread(), "the first bands were built on the GUI thread");
