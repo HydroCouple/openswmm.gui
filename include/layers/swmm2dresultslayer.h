@@ -1853,6 +1853,20 @@ public:
     {
         return fastSceneCorners() ? fast_values_ : nullptr;
     }
+    /*! \brief Scalability S5e (2026-12-13): each cell's velocity as its display triangles carry
+     *         it (x and y, scene frame: y down), for the frame shown; null where they carry none
+     *         (all zero). Never changed: the 3D view's water reads it on a worker. */
+    [[nodiscard]] std::shared_ptr<const std::array<std::vector<float>, 2>>
+    cellVelocities() const noexcept
+    {
+        return cell_velocities_;
+    }
+    /*! \brief S5e: each cell's depth in the frame shown, as its display triangles carry it (they
+     *         are written from these); empty before a frame. */
+    [[nodiscard]] const std::vector<float> &currentCellDepths() const noexcept
+    {
+        return current_depths_;
+    }
     /*! \brief S3, for tests: the cell count above which new full-domain frames take the fast
      *         surface (kFastSurfaceCells by default), so a small fixture reaches the regime. */
     void setFastSurfaceCellsForTests(size_t cells);
@@ -3094,6 +3108,9 @@ private:
     // GUI-owned cell x/y/magnitude and vertex weights. Reinitialize each
     // publication; retain storage rather than allocating a full mesh per tick.
     std::array<std::vector<float>, 4> velocity_scratch_;
+    /// S5e: cellVelocities(), the frame's [0] and [1] of velocity_scratch_; its storage comes
+    /// back to the scratch when nothing else holds it.
+    std::shared_ptr<std::array<std::vector<float>, 2>> cell_velocities_;
 
     // CF.2 — per-tick flux + time-invariant edge geometry pulled once from the source.
     std::vector<float> current_flux_; ///< [mesh::edgeSlot(cell, e)], m^3/s.

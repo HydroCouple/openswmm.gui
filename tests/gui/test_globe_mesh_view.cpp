@@ -1241,6 +1241,8 @@ private slots:
     void theWaterComesWithItsGeometry();
     void theGeometryLandsBeforeItsWater();
     void aStepChangesTheWaterLevelsOnly();
+    void aStepsLevelsLandAfterIt();
+    void aReliefChangeKeepsTheLevels();
     void theWaterRowStylesAndHidesIt();
     void animateRunsTheWaterClock();
     // P5.7e
@@ -3822,6 +3824,92 @@ void TestGlobeMeshView::aStepChangesTheWaterLevelsOnly()
         "the style did not reach the scene item");
     QVERIFY2(h.globe->waterLevels() == after, "a style edit rebuilt the levels");
     QVERIFY2(h.globe->water() == water, "a style edit rebuilt the surface");
+}
+
+void TestGlobeMeshView::aStepsLevelsLandAfterIt()
+{
+    // Scalability S5e (2026-12-13): the water's levels (each vertex's depth and velocity, from
+    // the wet cells around it) were built in the view's pass at every step: 0.6 s of the GUI
+    // thread at 10M cells, while animating and in live runs. A worker builds them; the pass
+    // shows the levels it has until the step's land. One job at a time, and nothing dropped
+    // (the Particle Tracking session's live-mode rule): a step while one builds starts none, and
+    // when it lands the last step's levels follow. Every pool thread held, the job waits queued.
+    Harness h;
+    QVERIFY(h.open());
+    QVERIFY(h.addResults());
+    QVERIFY(h.waitForMesh());
+    QVERIFY(h.waitForWater());
+    QTRY_VERIFY(!h.globe->waterPending() && !h.globe->waterLevelsPending());
+    const auto water = h.globe->water();
+    const auto before = h.globe->waterLevels();
+    const int from = before->time;
+    const int to = from == 0 ? 1 : 0;
+    const quint64 jobs = h.globe->waterLevelsJobBuilds();
+
+    QThreadPool *pool = QThreadPool::globalInstance();
+    const int threads = pool->maxThreadCount();
+    QSemaphore gate;
+    std::atomic<int> held{0};
+    const auto cleanup = qScopeGuard([&] { // every hold let go and done before the gate goes
+        gate.release(threads);
+        pool->waitForDone(10000);
+    });
+    for (int i = 0; i < threads; ++i)
+        pool->start([&] {
+            held.fetch_add(1);
+            gate.acquire();
+        });
+    QVERIFY2(QTest::qWaitFor([&] { return held.load() == threads; }, 10000),
+             "the pool's threads were not all held");
+    h.results->setCurrentTimeIndex(to);
+    QTRY_VERIFY2(h.globe->waterLevelsPending() ||
+                     (h.globe->waterLevels() && h.globe->waterLevels()->time == to),
+                 "the step reached no levels");
+    QVERIFY2(h.globe->waterLevelsPending(), "the step's levels were built in the view's pass");
+    QCOMPARE(h.globe->waterLevelsJobBuilds(), jobs + 1);
+    QVERIFY2(h.globe->waterLevels() == before, "the levels shown went before the step's landed");
+    QVERIFY(h.globe->sceneItem()->waterLevels() == before);
+
+    // Back to where it was while the job waits: none started; the last step's levels follow.
+    h.results->setCurrentTimeIndex(from);
+    QTRY_COMPARE(h.results->currentTimeIndex(), from);
+    QTest::qWait(300); // the view's pass for the step
+    QCOMPARE(h.globe->waterLevelsJobBuilds(), jobs + 1);
+    gate.release(threads);
+    QTRY_VERIFY2(!h.globe->waterLevelsPending() && h.globe->waterLevels() &&
+                     h.globe->waterLevels()->time == from && h.globe->waterLevels() != before,
+                 "the last step's levels never landed");
+    QCOMPARE(h.globe->waterLevelsJobBuilds(), jobs + 2);
+    QVERIFY2(sameTexels(*h.globe->waterLevels(), *buildWaterLevels(*h.results)),
+             "the levels that landed are not the step's");
+    QTRY_VERIFY(h.globe->sceneItem()->waterLevels() == h.globe->waterLevels());
+    QVERIFY2(h.globe->water() == water, "a step rebuilt the surface");
+}
+
+void TestGlobeMeshView::aReliefChangeKeepsTheLevels()
+{
+    // Scalability S5e (2026-12-13): the levels are the step's, a vertex each, built on a worker:
+    // a new water of the same cells (here a relief change) keeps them, so the water does not go
+    // while they would be built again; and none is: the step is the same.
+    Harness h;
+    QVERIFY(h.open());
+    QVERIFY(h.addResults());
+    QVERIFY(h.waitForMesh());
+    QVERIFY(h.waitForWater());
+    QTRY_VERIFY(!h.globe->waterPending() && !h.globe->waterLevelsPending());
+    const auto water = h.globe->water();
+    const auto levels = h.globe->waterLevels();
+    const quint64 jobs = h.globe->waterLevelsJobBuilds();
+    TerrainDisplayModel *display = h.window->terrainDisplay();
+    display->setExaggeration(display->display().exaggeration + 2.0);
+    QTRY_VERIFY2(h.globe->water() && h.globe->water() != water && !h.globe->waterPending(),
+                 "the relief change built no water");
+    QVERIFY(h.globe->water()->heightScale != water->heightScale);
+    QVERIFY2(h.globe->waterLevels() == levels, "the relief change dropped the cells' levels");
+    QVERIFY(h.globe->sceneItem()->waterLevels() == levels);
+    QTest::qWait(300); // the view's passes after it
+    QCOMPARE(h.globe->waterLevelsJobBuilds(), jobs);
+    QVERIFY(h.globe->waterLevels() == levels);
 }
 
 void TestGlobeMeshView::theWaterRowStylesAndHidesIt()

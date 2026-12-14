@@ -325,6 +325,8 @@ private slots:
     void aDepthStepLeavesTheCellColorsAlone();
     void aCornerStepRedrawsOnTheTerrain_data();
     void aCornerStepRedrawsOnTheTerrain();
+    void theStepCapturedIsTheLayers_data();
+    void theStepCapturedIsTheLayers();
 };
 
 void TestSceneMeshValues::initTestCase()
@@ -1183,4 +1185,101 @@ void TestSceneMeshValues::aCornerStepRedrawsOnTheTerrain()
 }
 
 QTEST_MAIN(TestSceneMeshValues)
+void TestSceneMeshValues::theStepCapturedIsTheLayers_data()
+{
+    QTest::addColumn<bool>("fast");
+    QTest::newRow("fitted") << false;
+    QTest::newRow("fast") << true;
+}
+
+void TestSceneMeshValues::theStepCapturedIsTheLayers()
+{
+    // Scalability S5e (2026-12-13): the water's levels were built from the layer in the 3D view's
+    // pass at every step (0.6 s of the GUI thread at 10M cells). A worker builds them from what
+    // the step gives, taken on the GUI thread: each cell's depth and velocity as its first
+    // display triangle carries them, bit for bit, in both regimes; a fast surface's depths are
+    // its own, not a copy.
+    QFETCH(bool, fast);
+    Loaded loaded;
+    QString error;
+    const bool opened = loaded.open(fixture(QStringLiteral("mesh2d.inp")),
+                                    fixture(QStringLiteral("mesh2d.2d.h5")), &error);
+    if (!opened && error.isEmpty())
+        QSKIP("no fixture");
+    QVERIFY2(opened, qPrintable(error));
+    SWMM2DResultsLayer &layer = *loaded.results;
+    layer.setAsyncSurface(true);
+    layer.setCurrentTimeIndex(kWetTime);
+    QVERIFY(QTest::qWaitFor(
+        [&] { return layer.currentTimeIndex() == kWetTime && !layer.surfaceBusy(); }, 30000));
+    if (fast) {
+        layer.setFastSurfaceCellsForTests(100);
+        QVERIFY2(showFastFrame(layer, 0), "no fast frame at step 0");
+        QVERIFY2(showFastFrame(layer, kWetTime), "no fast frame at the wet step");
+    } else {
+        QVERIFY2(!layer.fastSurfaceValues(), "the fitted frame is a fast surface");
+    }
+
+    const WaterStep step = captureWaterStep(layer);
+    QCOMPARE(step.time, kWetTime);
+    QCOMPARE(step.frameRevision, layer.frameRevision());
+    QCOMPARE(step.geomRevision, layer.geomRevision());
+    QCOMPARE(step.dryDepth, layer.dryDepth());
+    const int cells = layer.cellCount();
+    QVERIFY2(step.depth && step.depth->size() == std::size_t(cells), "the step has no depths");
+    if (fast)
+        QVERIFY2(step.depth->data() == layer.fastSurfaceValues()->cellDepth.data(),
+                 "the fast surface's depths were copied");
+    const std::vector<int> &range = layer.cellTriRange();
+    int moving = 0;
+    int wet = 0;
+    for (int c = 0; c < cells; ++c) {
+        if (range[std::size_t(c) + 1] <= range[std::size_t(c)])
+            continue; // no triangle: no depth to carry (the levels skip the cell)
+        const int t = range[std::size_t(c)];
+        const SWMM2DResultsLayer::SceneTri &tri = layer.m_sceneTris[t];
+        QVERIFY2(sameBits((*step.depth)[std::size_t(c)], layer.sceneTriangleDepth(t)),
+                 qPrintable(QStringLiteral("cell %1's depth is not its triangle's").arg(c)));
+        const float vx = step.velocity ? (*step.velocity)[0][std::size_t(c)] : 0.0f;
+        const float vy = step.velocity ? (*step.velocity)[1][std::size_t(c)] : 0.0f;
+        QVERIFY2(sameBits(vx, tri.vx) && sameBits(vy, tri.vy),
+                 qPrintable(QStringLiteral("cell %1's velocity is not its triangle's").arg(c)));
+        if (tri.vx != 0.0f || tri.vy != 0.0f)
+            ++moving;
+        if (layer.sceneTriangleDepth(t) > 0.0f)
+            ++wet;
+    }
+    // A fast frame's triangles carry no velocity (its cells have no fitted surface, which the
+    // layer's velocities ask for): there the depths are what is checked.
+    QVERIFY2(wet > 0 && (fast || moving > 0),
+             qPrintable(QStringLiteral("%1 wet and %2 moving cells: nothing was checked")
+                            .arg(wet)
+                            .arg(moving)));
+
+    // Read-only: the next frame computes its own; the step keeps what it was taken with (a
+    // fast frame has no flux: its triangles' velocities are wiped, and the step has none).
+    QVERIFY2(fast || step.velocity, "the flowing step has no velocities");
+    const std::vector<float> depth = *step.depth;
+    const std::array<std::vector<float>, 2> velocity =
+        step.velocity ? *step.velocity : std::array<std::vector<float>, 2>{};
+    if (fast) {
+        QVERIFY2(showFastFrame(layer, 1), "no fast frame at step 1");
+    } else {
+        layer.setCurrentTimeIndex(1);
+        QVERIFY(QTest::qWaitFor(
+            [&] { return layer.currentTimeIndex() == 1 && !layer.surfaceBusy(); }, 30000));
+    }
+    const WaterStep next = captureWaterStep(layer);
+    QVERIFY2(!step.velocity || next.velocity != step.velocity,
+             "the next frame kept the step's velocities");
+    const auto same = [](const std::vector<float> &a, const std::vector<float> &b) {
+        return a.size() == b.size() &&
+               std::memcmp(a.data(), b.data(), a.size() * sizeof(float)) == 0;
+    };
+    QVERIFY2(same(*step.depth, depth), "the next frame changed the step's depths");
+    QVERIFY2(!step.velocity ||
+                 (same((*step.velocity)[0], velocity[0]) && same((*step.velocity)[1], velocity[1])),
+             "the next frame changed the step's velocities");
+}
+
 #include "test_scene_mesh_values.moc"

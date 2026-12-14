@@ -3485,6 +3485,9 @@ size_t SWMM2DResultsLayer::surfaceWorkingBytes() const
     size_t bytes = surface_workspace_bytes_ + surface_buffer_bytes_;
     for (const auto &values : velocity_scratch_)
         bytes += values.capacity() * sizeof(float);
+    if (cell_velocities_) // S5e
+        for (const auto &values : *cell_velocities_)
+            bytes += values.capacity() * sizeof(float);
     return bytes;
 }
 
@@ -3772,6 +3775,7 @@ void SWMM2DResultsLayer::closeSource()
     vvx_.clear();         // V1 — drop the per-vertex velocity field
     vvy_.clear();
     velocity_scratch_ = {};
+    cell_velocities_.reset(); // S5e
     have_velocity_ = false;
     if (graphics_item_)
         graphics_item_->geometryChanged();
@@ -4956,6 +4960,7 @@ void SWMM2DResultsLayer::rebuildSceneGeometry_()
     vvx_.clear();
     vvy_.clear();
     velocity_scratch_ = {};
+    cell_velocities_.reset(); // S5e
     m_sceneEdges.clear();
     m_maxEdgeSlope = 0.0f;
     m_sceneVerts.clear();
@@ -5469,6 +5474,7 @@ void SWMM2DResultsLayer::applyCurrentFlux_(const std::vector<float> *savedVx,
         std::fill(vvx_.begin(), vvx_.end(), 0.0f); // V1 — drop stale vertex field
         std::fill(vvy_.begin(), vvy_.end(), 0.0f);
         scene_velocity_zero_ = true;
+        cell_velocities_.reset(); // S5e
         return;
     }
     scene_velocity_zero_ = false;
@@ -5478,6 +5484,11 @@ void SWMM2DResultsLayer::applyCurrentFlux_(const std::vector<float> *savedVx,
     const double dryEps = dry_depth_;
 
     float running_max = 0.0f;
+    if (cell_velocities_ && cell_velocities_.use_count() == 1) { // S5e: no worker reads it
+        velocity_scratch_[0].swap((*cell_velocities_)[0]);
+        velocity_scratch_[1].swap((*cell_velocities_)[1]);
+    }
+    cell_velocities_.reset();
     auto &cellVx = velocity_scratch_[0];
     cellVx.assign(size_t(nCell), 0.0f);
     auto &cellVy = velocity_scratch_[1];
@@ -5567,6 +5578,12 @@ void SWMM2DResultsLayer::applyCurrentFlux_(const std::vector<float> *savedVx,
                 vvy_[v] /= wsum[v];
             }
     }
+
+    // Scalability S5e (2026-12-13): the cells' velocities the triangles carry, kept read-only for
+    // the 3D water's levels (a worker reads them while the next frame computes its own).
+    cell_velocities_ = std::make_shared<std::array<std::vector<float>, 2>>();
+    (*cell_velocities_)[0].swap(cellVx);
+    (*cell_velocities_)[1].swap(cellVy);
 }
 
 // ---------------------------------------------------------------------------

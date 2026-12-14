@@ -255,6 +255,9 @@ GlobeView::GlobeView(MapCanvas *canvas) : QWidget(canvas), m_canvas(canvas)
     connect(m_meshBandsWatcher, &QFutureWatcherBase::finished, this, &GlobeView::onMeshBandsReady);
     m_waterWatcher = new QFutureWatcher<std::shared_ptr<const WaterSnapshot>>(this); // S5e
     connect(m_waterWatcher, &QFutureWatcherBase::finished, this, &GlobeView::onWaterReady);
+    m_waterLevelsWatcher = new QFutureWatcher<std::shared_ptr<const WaterLevelsSnapshot>>(this);
+    connect(m_waterLevelsWatcher, &QFutureWatcherBase::finished, this,
+            &GlobeView::onWaterLevelsReady);
     m_waterTimer = new QTimer(this);
     m_waterTimer->setInterval(16); // P5.7d: the ripples at 60 Hz (F7)
     connect(m_waterTimer, &QTimer::timeout, this, &GlobeView::advanceWaterClock);
@@ -927,7 +930,7 @@ void GlobeView::rebuildMesh()
                     m_waterSnapshot = std::move(built);
                     m_waterFromJob = true;
                     m_waterMeshRevision = m_meshSnapshot->revision;
-                    m_waterLevels.reset();
+                    keepWaterLevelsFor(*m_waterSnapshot);
                     m_item->setWater(m_waterSnapshot);
                 }
             } else if (water.isValid()) {
@@ -1266,10 +1269,38 @@ void GlobeView::onWaterReady()
         m_waterSnapshot = std::move(built);
         m_waterFromJob = true;
         m_waterMeshRevision = m_meshSnapshot->revision;
-        m_waterLevels.reset();
+        keepWaterLevelsFor(*m_waterSnapshot);
         m_item->setWater(m_waterSnapshot);
     }
     m_meshTimer->start(); // its levels, look and clock, and the streaks on it
+}
+
+void GlobeView::onWaterLevelsReady()
+{
+    m_waterLevelsPending = false;
+    std::shared_ptr<const WaterLevelsSnapshot> built = m_waterLevelsWatcher->result();
+    // A newer step meanwhile: these still show (they keep their own step), and the pass this
+    // runs asks for that one's.
+    if (built && m_waterSnapshot && m_waterLevelsJobOf && m_waterLevelsJobOf == m_meshSource &&
+        built->geomRevision == m_waterSnapshot->geomRevision &&
+        built->vertexCount == m_waterSnapshot->vertexCount) {
+        m_waterLevels = std::move(built);
+        m_waterLevelsOf = m_waterLevelsJobOf;
+        m_item->setWaterLevels(m_waterLevels);
+    }
+    m_meshTimer->start(); // the step shown, and the streaks and particles on the water
+}
+
+void GlobeView::keepWaterLevelsFor(const WaterSnapshot &water)
+{
+    // S5e (2026-12-13): the levels are the step's, a vertex each: a new water of the same results'
+    // cells (a relief or placement change) keeps them while they are built again on a worker.
+    if (m_waterLevels && m_waterLevelsOf && m_waterLevelsOf == m_meshSource &&
+        m_waterLevels->geomRevision == water.geomRevision &&
+        m_waterLevels->vertexCount == water.vertexCount)
+        return;
+    m_waterLevels.reset();
+    m_item->setWaterLevels(nullptr);
 }
 
 void GlobeView::onMeshGeometryReady()
@@ -1460,7 +1491,7 @@ void GlobeView::publishWater(SWMM2DResultsLayer *results)
         ++m_waterGuiBuilds;
         m_waterFromJob = false;
         m_waterMeshRevision = m_meshSnapshot->revision;
-        m_waterLevels.reset();
+        keepWaterLevelsFor(*m_waterSnapshot);
         m_item->setWater(m_waterSnapshot);
     }
     if (!row || !row->isVisible() || row->opacity() <= 0.0 || !m_waterSnapshot) {
@@ -1475,12 +1506,22 @@ void GlobeView::publishWater(SWMM2DResultsLayer *results)
         setWaterOverTerrain(false);
         return;
     }
-    if (!m_waterLevels || m_waterLevels->frameRevision != results->frameRevision() ||
-        m_waterLevels->time != results->currentTimeIndex() ||
-        m_waterDryDepth != results->dryDepth()) {
-        m_waterLevels = buildWaterLevels(*results);
-        m_waterDryDepth = results->dryDepth();
-        m_item->setWaterLevels(m_waterLevels);
+    // Scalability S5e (2026-12-13): a step's levels (0.1-0.6 s at 10M cells) are built on a worker
+    // from the step taken here, reading the layer's geometry under its hold; the levels shown
+    // stay until they land. One job at a time: its landing runs this pass again.
+    if (!m_waterLevelsPending &&
+        (!m_waterLevels || m_waterLevels->frameRevision != results->frameRevision() ||
+         m_waterLevels->time != results->currentTimeIndex() ||
+         m_waterLevels->dryDepth != results->dryDepth())) {
+        QFuture<std::shared_ptr<const WaterLevelsSnapshot>> job =
+            QtConcurrent::run([results, step = captureWaterStep(*results)] {
+                return buildWaterLevels(*results, step);
+            });
+        results->holdGeometryFor(QFuture<void>(job));
+        m_waterLevelsJobOf = results;
+        m_waterLevelsPending = true;
+        ++m_waterLevelsJobBuilds;
+        m_waterLevelsWatcher->setFuture(job);
     }
     m_item->setWaterLook(buildWaterLook(*results));
     m_waterAnimate = row->waterStyle()->animate();

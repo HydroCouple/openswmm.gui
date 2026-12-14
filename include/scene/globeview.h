@@ -250,6 +250,10 @@ public:
     [[nodiscard]] quint64 waterJobBuilds() const { return m_waterJobBuilds; }
     /*! \brief S5e: the waters the view's pass built (on the GUI thread). */
     [[nodiscard]] quint64 waterGuiBuilds() const { return m_waterGuiBuilds; }
+    /*! \brief S5e: the water's levels of a step are being built (off the GUI thread). */
+    [[nodiscard]] bool waterLevelsPending() const { return m_waterLevelsPending; }
+    /*! \brief S5e: the levels jobs started. */
+    [[nodiscard]] quint64 waterLevelsJobBuilds() const { return m_waterLevelsJobBuilds; }
     /*! \brief P5.7d: the water's levels at the layer's current time; null without water. */
     [[nodiscard]] std::shared_ptr<const WaterLevelsSnapshot> waterLevels() const
     {
@@ -499,6 +503,11 @@ private:
     /*! \brief S5e (2026-12-13): the water built beside the geometry shown came back: adopted
      *  while that geometry and the water row are shown, then published by the view's pass. */
     void onWaterReady();
+    /*! \brief S5e (2026-12-13): a step's levels came back: shown with the water of the same
+     *  results' cells; then the view's pass asks for the step shown, if another. */
+    void onWaterLevelsReady();
+    /*! \brief S5e: the levels shown go unless they fit \p water (the same results' cells). */
+    void keepWaterLevelsFor(const WaterSnapshot &water);
     /*! \brief Scalability S5b: the worker's bare geometry came back: kept for rebuildMesh, which
      *  adopts it while it still is what is shown, else asks for the current one. */
     void onMeshGeometryReady();
@@ -759,6 +768,11 @@ private:
     void keepWaterJob(const QFuture<std::shared_ptr<const WaterSnapshot>> &job);
     QList<QFuture<std::shared_ptr<const WaterSnapshot>>> m_waterJobs; ///< keepWaterJob's.
     QFutureWatcher<std::shared_ptr<const WaterSnapshot>> *m_waterWatcher = nullptr; ///< S5e.
+    /// S5e: a step's levels (publishWater); the results layer it reads and the one of the levels
+    /// shown (null when it goes).
+    QFutureWatcher<std::shared_ptr<const WaterLevelsSnapshot>> *m_waterLevelsWatcher = nullptr;
+    QPointer<QObject> m_waterLevelsJobOf;
+    QPointer<QObject> m_waterLevelsOf;
     MeshGeometryJob m_meshGeometryJob;
     QFutureWatcher<MeshGeometryResult> *m_meshGeometryWatcher = nullptr;
     bool m_meshGeometryPending = false;
@@ -799,7 +813,8 @@ private:
     bool m_waterPending = false;     ///< S5e: waterPending().
     quint64 m_waterJobBuilds = 0;    ///< S5e: waterJobBuilds().
     quint64 m_waterGuiBuilds = 0;    ///< S5e: waterGuiBuilds().
-    double m_waterDryDepth = 0.0;    ///< The layer's dry depth m_waterLevels was built with.
+    bool m_waterLevelsPending = false;  ///< S5e: waterLevelsPending().
+    quint64 m_waterLevelsJobBuilds = 0; ///< S5e: waterLevelsJobBuilds().
     bool m_waterAnimate = false;     ///< The row's animate, while the water is published.
     QTimer *m_waterTimer = nullptr;  ///< 30 Hz while the water's clock runs.
     QElapsedTimer m_waterClock;      ///< Since the clock last started.

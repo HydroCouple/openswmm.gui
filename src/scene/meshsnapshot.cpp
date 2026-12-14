@@ -2770,13 +2770,56 @@ buildWaterSnapshot(const MeshTopology &topology, quint64 geomRevision, const Geo
 
 std::shared_ptr<const WaterLevelsSnapshot> buildWaterLevels(const SWMM2DResultsLayer &layer)
 {
+    return buildWaterLevels(layer, captureWaterStep(layer));
+}
+
+WaterStep captureWaterStep(const SWMM2DResultsLayer &layer)
+{
+    WaterStep step;
+    step.time = layer.currentTimeIndex();
+    step.frameRevision = layer.frameRevision();
+    step.geomRevision = layer.geomRevision();
+    step.dryDepth = layer.dryDepth();
+    step.velocity = layer.cellVelocities();
+    const int cells = layer.cellCount();
+    if (cells <= 0)
+        return step;
+    // A fast surface's cell depths are its triangles' (FastSurfaceValues): shared, not copied.
+    if (const std::shared_ptr<const FastSurfaceValues> fast = layer.fastSurfaceValues();
+        fast && fast->cellDepth.size() == std::size_t(cells)) {
+        step.depth = std::shared_ptr<const std::vector<float>>(fast, &fast->cellDepth);
+        return step;
+    }
+    // Else the cells' own: one contiguous copy, not a read through each cell's first triangle.
+    if (const std::vector<float> &depths = layer.currentCellDepths();
+        depths.size() == std::size_t(cells)) {
+        step.depth = std::make_shared<const std::vector<float>>(depths);
+        return step;
+    }
+    auto depth = std::make_shared<std::vector<float>>(std::size_t(cells));
+    for (int c = 0; c < cells; ++c)
+        (*depth)[std::size_t(c)] = cellDepth(layer, c);
+    step.depth = std::move(depth);
+    return step;
+}
+
+std::shared_ptr<const WaterLevelsSnapshot> buildWaterLevels(const SWMM2DResultsLayer &layer,
+                                                            const WaterStep &step)
+{
     const std::vector<std::array<int, 4>> &cells = layer.cellVertexIndices();
     const std::vector<double> &bed = layer.vertexBedElevations();
     const std::vector<int> &range = layer.cellTriRange();
     const int vertexCount = int(bed.size());
     const int cellCount = layer.cellCount();
-    if (cellCount <= 0 || vertexCount == 0 || cells.size() != std::size_t(cellCount))
+    if (cellCount <= 0 || vertexCount == 0 || cells.size() != std::size_t(cellCount) ||
+        !step.depth || step.depth->size() != std::size_t(cellCount))
         return nullptr;
+    // The step's velocities, none when its triangles carry none.
+    const std::array<std::vector<float>, 2> *velocity =
+        step.velocity && (*step.velocity)[0].size() == std::size_t(cellCount) &&
+                (*step.velocity)[1].size() == std::size_t(cellCount)
+            ? step.velocity.get()
+            : nullptr;
     const auto corner = [&](int v) {
         return v >= 0 && v < vertexCount && std::isfinite(bed[std::size_t(v)]);
     };
@@ -2787,9 +2830,13 @@ std::shared_ptr<const WaterLevelsSnapshot> buildWaterLevels(const SWMM2DResultsL
     std::vector<double> eastSum(std::size_t(vertexCount), 0.0);
     std::vector<double> northSum(std::size_t(vertexCount), 0.0);
     std::vector<int> wetAround(std::size_t(vertexCount), 0);
-    const double dryDepth = layer.dryDepth();
+    const double dryDepth = step.dryDepth;
     for (int c = 0; c < cellCount; ++c) {
-        const float depth = cellDepth(layer, c);
+        // Its first display triangle's depth (cellDepth), none without one.
+        if (std::size_t(c) + 1 >= range.size() ||
+            range[std::size_t(c) + 1] <= range[std::size_t(c)])
+            continue;
+        const float depth = (*step.depth)[std::size_t(c)];
         if (!std::isfinite(depth) || depth <= dryDepth)
             continue;
         double bedSum = 0.0;
@@ -2803,14 +2850,14 @@ std::shared_ptr<const WaterLevelsSnapshot> buildWaterLevels(const SWMM2DResultsL
             continue;
         const double level = bedSum / corners + double(depth);
         // The scene keeps y down: north is -vy.
-        const int t = range[std::size_t(c)];
         double east = 0.0;
         double north = 0.0;
-        if (t >= 0 && t < layer.m_sceneTris.size()) {
-            const auto &tri = layer.m_sceneTris[t];
-            if (std::isfinite(tri.vx) && std::isfinite(tri.vy)) {
-                east = tri.vx;
-                north = -tri.vy;
+        if (velocity) {
+            const float vx = (*velocity)[0][std::size_t(c)];
+            const float vy = (*velocity)[1][std::size_t(c)];
+            if (std::isfinite(vx) && std::isfinite(vy)) {
+                east = vx;
+                north = -vy;
             }
         }
         ++out->wetCells;
@@ -2860,9 +2907,11 @@ std::shared_ptr<const WaterLevelsSnapshot> buildWaterLevels(const SWMM2DResultsL
         }
     }
     out->vertexCount = vertexCount;
-    out->time = layer.currentTimeIndex();
-    out->frameRevision = layer.frameRevision();
+    out->time = step.time;
+    out->frameRevision = step.frameRevision;
     out->revision = ++g_revision;
+    out->geomRevision = step.geomRevision;
+    out->dryDepth = step.dryDepth;
     return out;
 }
 

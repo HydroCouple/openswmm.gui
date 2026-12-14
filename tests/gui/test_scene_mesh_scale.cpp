@@ -659,7 +659,7 @@ void TestSceneMeshScale::scaleMeasurement()
         const int fitsBefore = results->surfaceFitCount();
         results->setAsyncSurface(true);
         std::vector<double> request, published, read, fit, publish, colorsMs, fieldsMs, waterMs,
-            frameMs, gui;
+            captureMs, frameMs, gui;
         for (int i = 0; i < 7; ++i) {
             const int want = (results->currentTimeIndex() + 1) % 2;
             QElapsedTimer all;
@@ -679,7 +679,12 @@ void TestSceneMeshScale::scaleMeasurement()
             fields = buildMeshFields(*results);
             const double f = msSince(part);
             part.restart();
-            const std::shared_ptr<const WaterLevelsSnapshot> levels = buildWaterLevels(*results);
+            // S5e (2026-12-13): the view takes the step here and builds its levels on a worker.
+            const WaterStep step = captureWaterStep(*results);
+            const double capture = msSince(part);
+            part.restart();
+            const std::shared_ptr<const WaterLevelsSnapshot> levels =
+                buildWaterLevels(*results, step);
             const double w = msSince(part);
             pass->setColors(colors);
             pass->setFields(fields);
@@ -695,8 +700,9 @@ void TestSceneMeshScale::scaleMeasurement()
             colorsMs.push_back(c);
             fieldsMs.push_back(f);
             waterMs.push_back(w);
+            captureMs.push_back(capture);
             frameMs.push_back(drawn);
-            gui.push_back(requestMs + timing.publishMs + c + f + w + drawn);
+            gui.push_back(requestMs + timing.publishMs + c + f + capture + drawn);
         }
         QJsonObject out;
         out.insert(QStringLiteral("requestMedianMs"), median(request));
@@ -706,7 +712,8 @@ void TestSceneMeshScale::scaleMeasurement()
         out.insert(QStringLiteral("publishMedianMs"), median(publish));
         out.insert(QStringLiteral("colorsMedianMs"), median(colorsMs));
         out.insert(QStringLiteral("fieldsMedianMs"), median(fieldsMs));
-        out.insert(QStringLiteral("waterLevelsMedianMs"), median(waterMs));
+        out.insert(QStringLiteral("waterLevelsMedianMs"), median(waterMs)); // on a worker
+        out.insert(QStringLiteral("waterStepCaptureMedianMs"), median(captureMs));
         out.insert(QStringLiteral("frameMedianMs"), median(frameMs));
         out.insert(QStringLiteral("guiThreadMedianMs"), median(gui));
         out.insert(QStringLiteral("guiThreadMaxMs"), *std::max_element(gui.begin(), gui.end()));

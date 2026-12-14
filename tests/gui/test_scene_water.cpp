@@ -248,6 +248,26 @@ float texel(const WaterLevelsSnapshot &levels, int v, int channel)
 }
 
 /*!
+ * \brief The levels of \p layer's step with the velocities written on its display triangles (each
+ *        cell's first). S5e (2026-12-13): the step takes the layer's own cell velocities, which a
+ *        test that writes the triangles leaves as they were.
+ */
+std::shared_ptr<const WaterLevelsSnapshot>
+levelsWithTriangleVelocities(const SWMM2DResultsLayer &layer)
+{
+    WaterStep step = captureWaterStep(layer);
+    auto velocity = std::make_shared<std::array<std::vector<float>, 2>>();
+    const std::vector<int> &range = layer.cellTriRange();
+    for (int c = 0; c < layer.cellCount(); ++c) {
+        const bool has = range[std::size_t(c) + 1] > range[std::size_t(c)];
+        (*velocity)[0].push_back(has ? layer.m_sceneTris[range[std::size_t(c)]].vx : 0.0f);
+        (*velocity)[1].push_back(has ? layer.m_sceneTris[range[std::size_t(c)]].vy : 0.0f);
+    }
+    step.velocity = std::move(velocity);
+    return buildWaterLevels(layer, step);
+}
+
+/*!
  * \brief The small grid's results layer: cells 0 and 1 (square (0, 0)) wet at 1 and 2 m in frame
  *        0, at 0.5 and 0.5 m in frame 1; every other cell dry.
  */
@@ -767,7 +787,7 @@ void TestSceneWater::theVelocityIsTheWetCellsMean()
     layer.m_sceneTris[range[0]].vy = -2.0f; // 2 m/s north
     layer.m_sceneTris[range[1]].vx = 3.0f;
     layer.m_sceneTris[range[1]].vy = 4.0f; // 4 m/s south
-    const auto levels = buildWaterLevels(layer);
+    const auto levels = levelsWithTriangleVelocities(layer);
     QVERIFY(levels);
     // (0, 0): both cells; (1, 0): cell 0; (0, 1): cell 1; (2, 2): a ring vertex, still water.
     QVERIFY(std::abs(texel(*levels, vid(0, 0), 1) - 2.0f) < 1e-6);
@@ -1292,7 +1312,7 @@ void TestSceneWater::theWavesMoveOnlyWhenOn()
     // A current of 1 m/s east carries them: the same time draws other ripples.
     for (int c = 0; c < scene.layer.cellCount(); ++c)
         scene.layer.m_sceneTris[scene.layer.cellTriRange()[std::size_t(c)]].vx = 1.0f;
-    scene.water->setLevels(buildWaterLevels(scene.layer));
+    scene.water->setLevels(levelsWithTriangleVelocities(scene.layer));
     const QImage flowing = offscreen.draw(scene.renderer, input);
     flowing.save(outputDir() + QStringLiteral("/waves_t1.7_flowing.png"));
     QVERIFY2(differing(flowing, waves1) > 1000,
@@ -1424,7 +1444,7 @@ void flowEast(WaterScene &scene, float speed)
 {
     for (int c = 0; c < scene.layer.cellCount(); ++c)
         scene.layer.m_sceneTris[scene.layer.cellTriRange()[std::size_t(c)]].vx = speed;
-    scene.water->setLevels(buildWaterLevels(scene.layer));
+    scene.water->setLevels(levelsWithTriangleVelocities(scene.layer));
 }
 } // namespace
 

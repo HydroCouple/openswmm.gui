@@ -340,6 +340,25 @@ struct WaterLevelsSnapshot {
     int time = -1;             ///< The results' current time index when built.
     quint64 frameRevision = 0; ///< SWMM2DResultsLayer::frameRevision when built.
     quint64 revision = 0;      ///< New for every build.
+    quint64 geomRevision = 0;  ///< S5e: SWMM2DResultsLayer::geomRevision when built.
+    double dryDepth = 0.0;     ///< S5e: the layer's dry depth it was built with.
+};
+
+/*!
+ * \struct WaterStep
+ * \brief Scalability S5e (2026-12-13): what the water's levels read of a step, taken on the GUI
+ *        thread (captureWaterStep), so a worker builds the levels while the next step comes: each
+ *        cell's depth and velocity as its first display triangle carries them, and the step's
+ *        keys. Shared read-only; with a fast surface the depths are the surface's own (no copy).
+ */
+struct WaterStep {
+    std::shared_ptr<const std::vector<float>> depth; ///< Per cell; null without cells.
+    /// Per cell, x and y (scene frame: y down); null where the triangles carry none (all zero).
+    std::shared_ptr<const std::array<std::vector<float>, 2>> velocity;
+    int time = -1;             ///< The layer's current time index.
+    quint64 frameRevision = 0; ///< SWMM2DResultsLayer::frameRevision.
+    quint64 geomRevision = 0;  ///< SWMM2DResultsLayer::geomRevision.
+    double dryDepth = 0.0;     ///< The layer's dry depth.
 };
 
 /*!
@@ -396,6 +415,17 @@ buildWaterSnapshot(const MeshTopology &topology, quint64 geomRevision, const Geo
  */
 [[nodiscard]] std::shared_ptr<const WaterLevelsSnapshot>
 buildWaterLevels(const SWMM2DResultsLayer &layer);
+
+/*! \brief S5e: the step \p layer shows, for buildWaterLevels on a worker. GUI thread. */
+[[nodiscard]] WaterStep captureWaterStep(const SWMM2DResultsLayer &layer);
+
+/*!
+ * \brief S5e: buildWaterLevels from \p step, captured of \p layer; reads only the layer's
+ *        geometry (its cells, beds and display triangles), so a worker may run it while the
+ *        layer's geometry is held (SWMM2DResultsLayer::holdGeometryFor).
+ */
+[[nodiscard]] std::shared_ptr<const WaterLevelsSnapshot>
+buildWaterLevels(const SWMM2DResultsLayer &layer, const WaterStep &step);
 
 /*!
  * \brief P5.7d: the look of \p layer's water surface row for the water pass: its style and its
