@@ -389,6 +389,26 @@ void appendThickSegment(std::vector<QSGGeometry::Point2D> &out, float ax, float 
     out.push_back(v(ax - nx, ay - ny));
 }
 
+/**
+ * @brief Appends every ring edge of polygon @p poly as a thick segment.
+ * @param[in,out] out Append-only triangle list.
+ * @param[in] poly Scene-space rings as SubcatchmentGeometry::rings() reads them.
+ * @param[in] ox Precision anchor X subtracted before the float narrowing.
+ * @param[in] oy Precision anchor Y.
+ * @param[in] hw Stroke half-width in scene units.
+ */
+void appendRingSegments(std::vector<QSGGeometry::Point2D> &out, const QVector<QPointF> &poly,
+                        double ox, double oy, float hw)
+{
+    for (const auto &ring : OpenSWMM::Render::SubcatchmentGeometry::rings(poly))
+        for (int j = 0; j < ring.count; ++j) {
+            const QPointF &a = poly[ring.first + j];
+            const QPointF &b = poly[ring.first + (j + 1) % ring.count];
+            appendThickSegment(out, float(a.x() - ox), float(a.y() - oy), float(b.x() - ox),
+                               float(b.y() - oy), hw);
+        }
+}
+
 // Emit a dashed line as a run of thick quads (QSG has no native dash on a
 // flat-color material, so we tessellate). dash_on / dash_off are in the same
 // (scene) units as the endpoints — callers scale pixel sizes by invView. This
@@ -989,6 +1009,9 @@ QSGNode *SWMMLayerQSGRenderer::updatePaintNode(QSGNode *oldNode, UpdatePaintNode
     // A-18 two-tone selection: a contrasting casing just under each selection overlay.
     QSGGeometryNode *catchSelEdgeCasing = nullptr, *linesSelCasing = nullptr;
     QSGGeometryNode *gagesSelCasing = nullptr;
+    // Storage footprints ([POLYGONS]): fill, outline and the selection overlays.
+    QSGGeometryNode *footFill = nullptr, *footEdge = nullptr, *footSelFill = nullptr;
+    QSGGeometryNode *footSelEdgeCasing = nullptr, *footSelEdge = nullptr;
 
     if (!root) {
         // Selection style — pens carry outline color, brushes carry
@@ -1055,10 +1078,20 @@ QSGNode *SWMMLayerQSGRenderer::updatePaintNode(QSGNode *oldNode, UpdatePaintNode
         catchSelEdgeCasing = makeFlatColorNode(QSGGeometry::DrawTriangles, OpenSWMM::Render::selectionCasingColor(selPoly));
         linesSelCasing = makeFlatColorNode(QSGGeometry::DrawTriangles, OpenSWMM::Render::selectionCasingColor(selLine));
         gagesSelCasing = makeFlatColorNode(QSGGeometry::DrawTriangles, OpenSWMM::Render::selectionCasingColor(selGage));
+        // Storage footprints: the fill is vertex-colored like the node glyphs (the kind's or the
+        // feature's thematic color); a selected one takes the polygon selection overlays, as a
+        // selected subcatchment does.
+        footFill = makeColoredNode(QSGGeometry::DrawTriangles);
+        footEdge =
+            makeFlatColorNode(QSGGeometry::DrawTriangles, m_layer->storageSymbol().outlineColor);
+        footSelFill = makeFlatColorNode(QSGGeometry::DrawTriangles, selPolyFill);
+        footSelEdgeCasing = makeFlatColorNode(QSGGeometry::DrawTriangles,
+                                              OpenSWMM::Render::selectionCasingColor(selPoly));
+        footSelEdge = makeFlatColorNode(QSGGeometry::DrawTriangles, selPoly);
         // QSG paints children in tree order: earlier siblings draw
         // first (back), later siblings draw on top (front). Layer
         // stacking (back → front):
-        //   1. Subcatchment fill / outline (background)
+        //   1. Subcatchment fill / outline (background), then storage footprints
         //   2. Link lines (above catchments, below nodes)
         //   3. Selected-link halo (above base lines)
         //   4. Node glyphs by kind (above all link geometry)
@@ -1069,10 +1102,12 @@ QSGNode *SWMMLayerQSGRenderer::updatePaintNode(QSGNode *oldNode, UpdatePaintNode
         // standard GIS Z-order bug. The order below matches QGIS /
         // ArcMap conventions for point-over-line.
         // Each casing sits directly under the selection overlay it outlines.
-        for (auto *n : {catchFill, catchSelFill, catchEdge, catchSelEdgeCasing, catchSelEdge,
-                        catchOutletLines, catchOutletLinesSel, lines, linesSelCasing, linesSel,
-                        junctionsBase, outfallsBase, storageBase, dividersBase, gagesBase, nodesSel,
-                        gagesSelCasing, gagesSel})
+        for (auto *n :
+             {catchFill,         catchSelFill,        catchEdge,   catchSelEdgeCasing, catchSelEdge,
+              catchOutletLines,  catchOutletLinesSel, footFill,    footEdge,           footSelFill,
+              footSelEdgeCasing, footSelEdge,         lines,       linesSelCasing,     linesSel,
+              junctionsBase,     outfallsBase,        storageBase, dividersBase,       gagesBase,
+              nodesSel,          gagesSelCasing,      gagesSel})
             root->appendChildNode(n);
     } else {
         auto *c = root->firstChild();
@@ -1089,6 +1124,16 @@ QSGNode *SWMMLayerQSGRenderer::updatePaintNode(QSGNode *oldNode, UpdatePaintNode
         catchOutletLines = static_cast<QSGGeometryNode *>(c);
         c = c->nextSibling();
         catchOutletLinesSel = static_cast<QSGGeometryNode *>(c);
+        c = c->nextSibling();
+        footFill = static_cast<QSGGeometryNode *>(c);
+        c = c->nextSibling();
+        footEdge = static_cast<QSGGeometryNode *>(c);
+        c = c->nextSibling();
+        footSelFill = static_cast<QSGGeometryNode *>(c);
+        c = c->nextSibling();
+        footSelEdgeCasing = static_cast<QSGGeometryNode *>(c);
+        c = c->nextSibling();
+        footSelEdge = static_cast<QSGGeometryNode *>(c);
         c = c->nextSibling();
         lines = static_cast<QSGGeometryNode *>(c);
         c = c->nextSibling();
@@ -1208,6 +1253,17 @@ QSGNode *SWMMLayerQSGRenderer::updatePaintNode(QSGNode *oldNode, UpdatePaintNode
         setNodeColor(catchSelEdgeCasing, OpenSWMM::Render::selectionCasingColor(selPoly));
         setNodeColor(linesSelCasing, OpenSWMM::Render::selectionCasingColor(selLine));
         setNodeColor(gagesSelCasing, OpenSWMM::Render::selectionCasingColor(selGage));
+        // Storage footprint outline, faded by the kind's opacity like the fill.
+        {
+            QColor edge = m_layer->storageSymbol().outlineColor;
+            const qreal kop = m_layer->categoryOpacity(SWMMModelLayer::CatStorage);
+            if (kop < 1.0 && edge.isValid())
+                edge.setAlphaF(edge.alphaF() * kop);
+            setNodeColor(footEdge, edge);
+        }
+        setNodeColor(footSelFill, selPolyFill);
+        setNodeColor(footSelEdgeCasing, OpenSWMM::Render::selectionCasingColor(selPoly));
+        setNodeColor(footSelEdge, selPoly);
 
         // ---- Subcatchments -------------------------------------------------
         // §QSG-1: only render kinds owned by the QSG scope; uploading
@@ -1801,12 +1857,65 @@ QSGNode *SWMMLayerQSGRenderer::updatePaintNode(QSGNode *oldNode, UpdatePaintNode
             // the QSG tree slot stays consistent for the else-branch
             // child lookup but draws nothing.
             uploadColoredVerts(nodesSel, {});
+
+            // Storage footprints, in the glyph's color (the kind's fill or the feature's
+            // thematic color, faded by the kind's opacity) and the storage outline.
+            std::vector<QSGGeometry::ColoredPoint2D> footBase;
+            std::vector<QSGGeometry::Point2D> footLine, footSel, footSelCasing, footSelLine;
+            const float footEdgeHW = 0.5f * float(m_layer->storageSymbol().outlineWidth) * invView;
+            const qreal footKop = m_layer->categoryOpacity(SWMMModelLayer::CatStorage);
+            for (int i = 0; i < nodes.size(); ++i) {
+                const auto &poly = nodes[i].footprintScene;
+                if (poly.size() < 3 || (size_t(i) < nHid.size() && nHid[i]))
+                    continue;
+                const QColor ov = m_layer->featureColor(SWMMModelLayer::CatStorage, i);
+                const QColor fc = ov.isValid() ? ov : m_layer->storageSymbol().fillColor;
+                const uchar fA = uchar(footKop < 1.0 ? fc.alpha() * footKop : fc.alpha());
+                const uchar fR = premul(uchar(fc.red()), fA), fG = premul(uchar(fc.green()), fA),
+                            fB = premul(uchar(fc.blue()), fA);
+                const auto tris = OpenSWMM::Render::SubcatchmentGeometry::triangulate(poly);
+                for (const QPointF &point : tris) {
+                    QSGGeometry::ColoredPoint2D p;
+                    p.x = float(point.x() - ox);
+                    p.y = float(point.y() - oy);
+                    p.r = fR;
+                    p.g = fG;
+                    p.b = fB;
+                    p.a = fA;
+                    footBase.push_back(p);
+                }
+                if (footEdgeHW > 0.0f)
+                    appendRingSegments(footLine, poly, ox, oy, footEdgeHW);
+                if (size_t(i) < nSel.size() && nSel[i]) {
+                    // The polygon selection overlays, as a selected subcatchment draws them.
+                    for (const QPointF &point : tris) {
+                        QSGGeometry::Point2D p;
+                        p.x = float(point.x() - ox);
+                        p.y = float(point.y() - oy);
+                        footSel.push_back(p);
+                    }
+                    const float footSelHW = 1.5f * invView;
+                    appendRingSegments(footSelCasing, poly, ox, oy,
+                                       footSelHW + OpenSWMM::Render::kSelectionCasingPx * invView);
+                    appendRingSegments(footSelLine, poly, ox, oy, footSelHW);
+                }
+            }
+            uploadColoredVerts(footFill, footBase);
+            uploadVerts(footEdge, footLine);
+            uploadVerts(footSelFill, footSel);
+            uploadVerts(footSelEdgeCasing, footSelCasing);
+            uploadVerts(footSelEdge, footSelLine);
         } else {
             uploadColoredVerts(junctionsBase, {});
             uploadColoredVerts(outfallsBase, {});
             uploadColoredVerts(storageBase, {});
             uploadColoredVerts(dividersBase, {});
             uploadColoredVerts(nodesSel, {});
+            uploadColoredVerts(footFill, {});
+            uploadVerts(footEdge, {});
+            uploadVerts(footSelFill, {});
+            uploadVerts(footSelEdgeCasing, {});
+            uploadVerts(footSelEdge, {});
         }
 
         // ---- Gages ---------------------------------------------------------

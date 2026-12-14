@@ -2783,6 +2783,14 @@ public:
         return soaIdx >= 0 && soaIdx < m_nodes.size() && m_nodes[soaIdx].isVirtual != 0;
     }
 
+    /*! \brief Storage node \p soaIdx's footprint polygon, in the model's coordinates.
+     * @param[in] soaIdx Global cached node index.
+     * @return The engine's [POLYGONS] rows for that storage unit, as read (a closing vertex is
+     *   kept), when it has three or more; empty for other node types, an invalid index, or a
+     *   storage unit without a footprint (EPA SWMM 5.2.4 draws none below three vertices).
+     */
+    [[nodiscard]] QVector<QPointF> storageFootprint(int soaIdx) const;
+
     /*!
      * \brief Set or clear a node's virtual-junction flag via
      *        `swmm_node_set_virtual` (full engine validation). On a violated
@@ -4404,6 +4412,12 @@ private:
          *  BEFORE isVirtual. */
         int isInlet = 0;
         QString name;
+        /*! A storage unit's footprint from [POLYGONS], in the model's coordinates, as the engine
+         *  keeps it (rings concatenated, each closed by repeating its first vertex); empty for
+         *  other node types and below three vertices (EPA SWMM 5.2.4 draws none). */
+        QVector<QPointF> footprint;
+        /*! footprint in scene space (m_transform, then y flipped), set with m_nodeScenePts. */
+        QVector<QPointF> footprintScene;
     };
     struct LinkGeom {
         QVector<QPointF> vertices; // interior bend points only (no node endpoints)

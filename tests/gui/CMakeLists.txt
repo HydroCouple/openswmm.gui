@@ -6470,6 +6470,18 @@ foreach(_axis_label_test test_pattern_editor_dialog test_timeseries_edit_chart_v
         AXIS_FORMATS_TEST_OUTPUT="${CMAKE_SOURCE_DIR}/tests/output/axis_formats_2026-12-06")
 endforeach()
 
+# Storage unit footprints from [POLYGONS] (T3a, engine #262): the layer, both 2D map renderers and
+# a CRS reprojection. The fixture is the engine's EPA SWMM 5.2.4 layout fixture; the copy without
+# ST1's footprint and the painter images stay in the output dir for review.
+add_swmmvis_gui_test(test_storagefootprints
+    test_storagefootprints.cpp
+    ${SWMMVIS_TEST_SOURCES}
+    ${SWMMVIS_TEST_EXTRA_SOURCES}
+)
+swmmvis_link_full_app_deps(test_storagefootprints)
+target_compile_definitions(test_storagefootprints PRIVATE
+    STORAGE_FOOTPRINTS_TEST_OUTPUT="${CMAKE_SOURCE_DIR}/tests/output/storage_footprints_2026-12-14")
+
 # 3D globe viewer P2.4 (owner's answer to R1): documents open in the 3D Scene, so every gui test
 # pins the 2D Canvas, which is what they test. A test of the 3D Scene chooses it itself.
 get_property(_swmmvis_gui_tests DIRECTORY PROPERTY TESTS)

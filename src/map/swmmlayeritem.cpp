@@ -559,6 +559,54 @@ void SWMMLayerItem::paint(QPainter *painter, const QStyleOptionGraphicsItem *opt
         }
     }
 
+    // ---------------------------------------------------------------- Storage footprints
+    // Drawn with the node kinds, under the links and the node's own glyph: the glyph's color (the
+    // kind's fill or the feature's thematic color, faded by the kind's opacity) and the storage
+    // outline; a selected one takes the polygon selection brush, pen and casing.
+    if (!qsgNodes && m_layer->m_showNodes) {
+        const auto &sym = m_layer->m_storageSym;
+        const qreal kindOp = m_layer->categoryOpacity(SWMMModelLayer::CatStorage);
+        auto fade = [kindOp](QColor c) {
+            if (kindOp < 1.0 && c.isValid())
+                c.setAlphaF(c.alphaF() * kindOp);
+            return c;
+        };
+        QPen pen(fade(sym.outlineColor), sym.outlineWidth);
+        pen.setCosmetic(true);
+        pen.setJoinStyle(Qt::RoundJoin);
+        for (int i = 0; i < m_layer->m_nodes.size(); ++i) {
+            const auto &poly = m_layer->m_nodes[i].footprintScene;
+            if (poly.size() < 3 || (size_t(i) < nodeHid.size() && nodeHid[i]))
+                continue;
+            if (!exposed.isNull() && !exposed.intersects(QPolygonF(poly).boundingRect()))
+                continue;
+            const auto path = OpenSWMM::Render::SubcatchmentGeometry::path(poly);
+            if (size_t(i) < nodeSel.size() && nodeSel[i]) {
+                const QPen selPen =
+                    PreferencesManager::instance()->selectionPen(QStringLiteral("subcatchment"));
+                QPen casingPen(OpenSWMM::Render::selectionCasingColor(selPen.color()),
+                               selPen.widthF() + 2.0 * OpenSWMM::Render::kSelectionCasingPx);
+                casingPen.setCosmetic(true);
+                QPen outlinePen = selPen;
+                outlinePen.setCosmetic(true);
+                painter->setPen(Qt::NoPen);
+                painter->setBrush(
+                    PreferencesManager::instance()->selectionBrush(QStringLiteral("subcatchment")));
+                painter->drawPath(path);
+                painter->setBrush(Qt::NoBrush);
+                painter->setPen(casingPen);
+                painter->drawPath(path);
+                painter->setPen(outlinePen);
+                painter->drawPath(path);
+                continue;
+            }
+            const QColor ov = m_layer->featureColor(SWMMModelLayer::CatStorage, i);
+            painter->setPen(pen);
+            painter->setBrush(QBrush(fade(ov.isValid() ? ov : sym.fillColor)));
+            painter->drawPath(path);
+        }
+    }
+
     // ---------------------------------------------------------------- Links
     if (!qsgLinks && m_layer->m_showLinks) {
         // Per-link-type pen comes from PreferencesManager so color,

@@ -6105,6 +6105,9 @@ bool SWMMModelLayer::applyNodeConvert(const QString &name, int newNodeType, QStr
     m_nodes[soaIdx].nodeType = newNodeType;
     m_nodes[soaIdx].isVirtual = 0; // engine clears the flag on any conversion
     m_nodes[soaIdx].isInlet = 0;   // …and the inlet flag with it
+    // The engine keeps a footprint across conversions; it shows while the node is a storage unit.
+    m_nodes[soaIdx].footprint = nodeGeomFromEngine(m_engine, idx).footprint;
+    refreshSceneCoordsForNode(soaIdx);
     m_inletConnectorsDirty = true;
     rebuildCategoryIndex();
 
@@ -7841,6 +7844,13 @@ SWMMModelLayer::CatchGeom SWMMModelLayer::catchGeomFromEngine(SWMM_Engine engine
     return g;
 }
 
+QVector<QPointF> SWMMModelLayer::storageFootprint(int soaIdx) const
+{
+    if (soaIdx < 0 || soaIdx >= m_nodes.size())
+        return {};
+    return m_nodes[soaIdx].footprint;
+}
+
 SWMMModelLayer::NodeGeom SWMMModelLayer::nodeGeomFromEngine(SWMM_Engine engine, int i)
 {
     NodeGeom g;
@@ -7855,6 +7865,19 @@ SWMMModelLayer::NodeGeom SWMMModelLayer::nodeGeomFromEngine(SWMM_Engine engine, 
     swmm_spatial_get_node_coord(engine, i, &x, &y);
     g.x = x;
     g.y = y;
+    // A storage unit's footprint; EPA SWMM 5.2.4 draws none below three vertices.
+    int footprintCount = 0;
+    if (g.nodeType == SWMM_NODE_STORAGE &&
+        swmm_spatial_get_storage_polygon_count(engine, i, &footprintCount) == SWMM_OK &&
+        footprintCount >= 3) {
+        QVector<double> fx(footprintCount), fy(footprintCount);
+        if (swmm_spatial_get_storage_polygon(engine, i, fx.data(), fy.data(), footprintCount) ==
+            SWMM_OK) {
+            g.footprint.resize(footprintCount);
+            for (int v = 0; v < footprintCount; ++v)
+                g.footprint[v] = QPointF(fx[v], fy[v]);
+        }
+    }
     return g;
 }
 
@@ -10047,6 +10070,25 @@ void SWMMModelLayer::rebuildSceneCoords()
     for (int i = 0; i < m_nodes.size(); ++i)
         m_nodeScenePts[i] = QPointF(bx[i], -by[i]); // matches toScene() in swmmlayeritem.cpp
 
+    // Storage footprints: one batched projection over every footprint vertex.
+    bx.clear();
+    by.clear();
+    for (const NodeGeom &n : std::as_const(m_nodes))
+        for (const QPointF &v : n.footprint) {
+            bx.push_back(v.x());
+            by.push_back(v.y());
+        }
+    projectAll(bx, by);
+    for (size_t i = 0, rd = 0; i < size_t(m_nodes.size()); ++i) {
+        const int nv = int(std::as_const(m_nodes)[qsizetype(i)].footprint.size());
+        if (nv == 0 && std::as_const(m_nodes)[qsizetype(i)].footprintScene.isEmpty())
+            continue;
+        QVector<QPointF> &scene = m_nodes[qsizetype(i)].footprintScene;
+        scene.resize(nv);
+        for (int v = 0; v < nv; ++v, ++rd)
+            scene[v] = QPointF(bx[rd], -by[rd]);
+    }
+
     m_gageScenePts.resize(m_gages.size());
     bx.resize(m_gages.size());
     by.resize(m_gages.size());
@@ -10262,6 +10304,18 @@ void SWMMModelLayer::refreshSceneCoordsForNode(int nodeIdx)
     if (m_transform)
         m_transform->Transform(1, &x, &y);
     m_nodeScenePts[nodeIdx] = QPointF(x, -y);
+
+    // The footprint takes the same projection; it does not follow the node's moves.
+    NodeGeom &node = m_nodes[nodeIdx];
+    std::vector<double> fx, fy;
+    for (const QPointF &v : node.footprint) {
+        fx.push_back(v.x());
+        fy.push_back(v.y());
+    }
+    CRSReproject::transformPointsInPlace(m_transform, fx.data(), fy.data(), int(fx.size()));
+    node.footprintScene.resize(node.footprint.size());
+    for (int v = 0; v < node.footprintScene.size(); ++v)
+        node.footprintScene[v] = QPointF(fx[size_t(v)], -fy[size_t(v)]);
 }
 
 void SWMMModelLayer::refreshSceneCoordsForLink(int linkIdx)

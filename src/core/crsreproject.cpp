@@ -124,6 +124,25 @@ bool reprojectModel(SWMM_Engine engine, const SpatialReferenceSystem &oldSRS,
         }
     }
 
+    // ---- Storage footprints (per-node, variable length) --------------------
+    // Only a storage unit's footprint can be written back; a node converted away from storage
+    // keeps its old one in the engine, unmoved.
+    {
+        const int n = swmm_node_count(engine);
+        for (int i = 0; i < n; ++i) {
+            int type = -1, vc = 0;
+            if (swmm_node_get_type(engine, i, &type) != 0 || type != SWMM_NODE_STORAGE)
+                continue;
+            if (swmm_spatial_get_storage_polygon_count(engine, i, &vc) != 0 || vc <= 0)
+                continue;
+            std::vector<double> xs(vc), ys(vc);
+            if (swmm_spatial_get_storage_polygon(engine, i, xs.data(), ys.data(), vc) != 0)
+                continue;
+            local.polygonVerts += transformInPlace(xform.get(), xs, ys);
+            swmm_spatial_set_storage_polygon(engine, i, xs.data(), ys.data(), vc);
+        }
+    }
+
     // ---- Write the new CRS string to the engine ----------------------------
     {
         const QString wkt = newSRS.toWkt();
