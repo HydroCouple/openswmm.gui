@@ -46,6 +46,9 @@ SectionGeometryEditor::SectionGeometryEditor(QWidget *parent) : QWidget(parent)
     m_tableView->setObjectName(QStringLiteral("sectionVertexTable"));
     m_tableView->setAccessibleName(tr("Vertices"));
     m_tableView->setModel(m_table);
+    m_tableView->setSelectionBehavior(QAbstractItemView::SelectRows);
+    // One selection for the drawing and the table: row i is vertex i.
+    m_canvas->setSelectionModel(m_tableView->selectionModel());
     m_chart = new ui::SectionPropertiesChartView(this);
     m_chart->setObjectName(QStringLiteral("sectionPropertiesChart"));
     auto *tabs = new QTabWidget(this);

@@ -55,6 +55,7 @@
 #include <QTimer>
 #include <QUndoStack>
 
+#include <algorithm>
 #include <cmath>
 #include <memory>
 
@@ -261,6 +262,7 @@ private slots:
     void dialogAppliesATransectByName();
     void layerFollowsASavedCurve();
     void editorReplacesThePreviewForAPolygon();
+    void editorTableAndDrawingShareTheSelection();
     void editorEditsAreOneApply();
     void editorRefusesAnInvalidBoundary();
     void editorKeepsEachCurvesDraft();
@@ -824,6 +826,44 @@ void TestSectionGeometryLink::editorReplacesThePreviewForAPolygon()
         QCOMPARE(table->rowCount(), 4);
         QCOMPARE(tableValue(table, 3, Column::Y), 2.0);
     }
+}
+
+void TestSectionGeometryLink::editorTableAndDrawingShareTheSelection()
+{
+    using openswmmvis::sectionview::SectionGeometryCanvas;
+    auto layer = openLayer(dataPath(QStringLiteral("polygon_links.inp")));
+    QVERIFY(layer);
+    SWMMLinkPropertyAdapter adapter(layer->engine(), QStringLiteral("C1"));
+    adapter.setModelLayer(layer.get());
+    LinkCompoundEditDialog dlg(adapter.xsectionRef());
+    SectionGeometryEditor *editor = geometryEditor(dlg);
+    QVERIFY(editor);
+    auto *view = editor->findChild<QTableView *>(QStringLiteral("sectionVertexTable"));
+    auto *drawing = editor->findChild<SectionGeometryCanvas *>();
+    QVERIFY(view && drawing);
+    const auto selectedRows = [view] {
+        QVector<int> rows;
+        for (const QModelIndex &i : view->selectionModel()->selectedRows())
+            rows << i.row();
+        std::sort(rows.begin(), rows.end());
+        return rows;
+    };
+
+    // A row picked in the table is the vertex picked in the drawing, and the other way round.
+    QCOMPARE(view->selectionBehavior(), QAbstractItemView::SelectRows);
+    view->selectRow(2);
+    QCOMPARE(drawing->selectedVertices(), QVector<int>{2});
+    drawing->setSelectedVertices({0, 3});
+    QCOMPARE(selectedRows(), (QVector<int>{0, 3}));
+    QCOMPARE(view->currentIndex().row(), 3); // the last one picked
+
+    // Another curve starts with nothing selected in either.
+    dlg.findChild<LabeledPickerCombo *>(QStringLiteral("xsectCurvePicker"))
+        ->setCurrentText(QStringLiteral("PCHAN"));
+    QVERIFY(drawing->selectedVertices().isEmpty());
+    QVERIFY(selectedRows().isEmpty());
+    view->selectRow(1);
+    QCOMPARE(drawing->selectedVertices(), QVector<int>{1});
 }
 
 void TestSectionGeometryLink::editorEditsAreOneApply()

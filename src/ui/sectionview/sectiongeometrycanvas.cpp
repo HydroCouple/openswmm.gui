@@ -16,6 +16,7 @@
 #include "ui/theme/themetokens.h"
 
 #include <QFontMetricsF>
+#include <QItemSelectionModel>
 #include <QKeyEvent>
 #include <QMouseEvent>
 #include <QPainter>
@@ -160,10 +161,7 @@ void SectionGeometryCanvas::setProvider(sg::SectionGeometryProvider *provider)
         connect(m_provider, &sg::SectionGeometryProvider::verticesRemoved, this,
                 &SectionGeometryCanvas::onStructureChanged_);
     }
-    if (!m_selection.isEmpty()) {
-        m_selection.clear();
-        emit selectionChanged();
-    }
+    setSelectedVertices({});
     zoomToExtents();
 }
 
@@ -193,6 +191,53 @@ double SectionGeometryCanvas::waterLevel() const
 
 void SectionGeometryCanvas::setSelectedVertices(QVector<int> indices)
 {
+    if (!m_selectionModel || !m_selectionModel->model()) {
+        storeSelection_(std::move(indices));
+        return;
+    }
+    // The shared model holds the selection; its selectionChanged brings it back here.
+    const QAbstractItemModel *rows = m_selectionModel->model();
+    const int lastColumn = rows->columnCount() - 1;
+    QItemSelection picked;
+    int current = -1;
+    for (int i : std::as_const(indices))
+        if (i >= 0 && i < rows->rowCount() && lastColumn >= 0) {
+            picked.select(rows->index(i, 0), rows->index(i, lastColumn));
+            current = i;
+        }
+    m_selectionModel->select(picked, QItemSelectionModel::ClearAndSelect);
+    if (current >= 0)
+        m_selectionModel->setCurrentIndex(rows->index(current, 0), QItemSelectionModel::NoUpdate);
+}
+
+void SectionGeometryCanvas::setSelectionModel(QItemSelectionModel *selection)
+{
+    if (m_selectionModel)
+        disconnect(m_selectionModel, nullptr, this, nullptr);
+    disconnect(m_selectionReset);
+    m_selectionModel = selection;
+    if (!m_selectionModel)
+        return;
+    connect(m_selectionModel, &QItemSelectionModel::selectionChanged, this,
+            &SectionGeometryCanvas::readSelectionModel_);
+    // A reset empties the selection without selectionChanged.
+    if (const QAbstractItemModel *rows = m_selectionModel->model())
+        m_selectionReset = connect(rows, &QAbstractItemModel::modelReset, this,
+                                   &SectionGeometryCanvas::readSelectionModel_);
+    readSelectionModel_();
+}
+
+void SectionGeometryCanvas::readSelectionModel_()
+{
+    QVector<int> rows;
+    if (m_selectionModel)
+        for (const QModelIndex &index : m_selectionModel->selection().indexes())
+            rows.append(index.row());
+    storeSelection_(std::move(rows));
+}
+
+void SectionGeometryCanvas::storeSelection_(QVector<int> indices)
+{
     const int n = m_provider ? m_provider->vertexCount() : 0;
     indices.erase(
         std::remove_if(indices.begin(), indices.end(), [n](int i) { return i < 0 || i >= n; }),
@@ -213,10 +258,7 @@ void SectionGeometryCanvas::onStructureChanged_()
     m_dragMoved = false;
     m_lastSnap = {};
     m_hoverVertex = m_hoverArc = -1;
-    if (!m_selection.isEmpty()) {
-        m_selection.clear();
-        emit selectionChanged();
-    }
+    setSelectedVertices({});
     update();
 }
 

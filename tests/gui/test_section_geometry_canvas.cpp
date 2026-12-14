@@ -22,10 +22,12 @@
 #include <QDir>
 #include <QDoubleSpinBox>
 #include <QImage>
+#include <QItemSelectionModel>
 #include <QPainter>
 #include <QLabel>
 #include <QSignalSpy>
 #include <QSlider>
+#include <QStandardItemModel>
 #include <QTest>
 #include <QUndoStack>
 #include <QWheelEvent>
@@ -516,6 +518,71 @@ private slots:
         QVERIFY(c.selectedVertices().isEmpty());
         stack.undo();
         QCOMPARE(p.vertexCount(), 4);
+    }
+
+    void sharesItsSelectionWithATable()
+    {
+        SectionGeometryProvider p(QStringLiteral("SQ"));
+        QVERIFY(p.setAllVertices(square()));
+        QUndoStack stack;
+        SectionGeometryCanvas c;
+        setUp(c, &p, &stack);
+        // A vertex table: row i is vertex i.
+        QStandardItemModel rows(4, 5);
+        QItemSelectionModel selection(&rows);
+        c.setSelectionModel(&selection);
+        QSignalSpy changed(&c, &SectionGeometryCanvas::selectionChanged);
+        const auto selectedRows = [&selection] {
+            QVector<int> r;
+            for (const QModelIndex &i : selection.selectedRows())
+                r << i.row();
+            std::sort(r.begin(), r.end());
+            return r;
+        };
+
+        // Rows picked in the table are the selected vertices; one cell picks its vertex.
+        selection.select(QItemSelection(rows.index(1, 0), rows.index(1, 4)),
+                         QItemSelectionModel::ClearAndSelect);
+        QCOMPARE(c.selectedVertices(), QVector<int>{1});
+        QCOMPARE(changed.count(), 1);
+        selection.select(rows.index(3, 2), QItemSelectionModel::Select);
+        QCOMPARE(c.selectedVertices(), (QVector<int>{1, 3}));
+
+        // A vertex picked in the drawing selects its whole row and becomes the current row.
+        click(&c, c.mapFromModel({1, 1}));
+        QCOMPARE(c.selectedVertices(), QVector<int>{2});
+        QCOMPARE(selectedRows(), QVector<int>{2});
+        QCOMPARE(selection.currentIndex().row(), 2);
+        click(&c, c.mapFromModel({0, 0}), Qt::ControlModifier);
+        QCOMPARE(selectedRows(), (QVector<int>{0, 2}));
+        QCOMPARE(selection.currentIndex().row(), 0);
+        c.setSelectedVertices({3, 99});
+        QCOMPARE(selectedRows(), QVector<int>{3});
+        QCOMPARE(selection.currentIndex().row(), 3);
+        click(&c, c.mapFromModel({0.5, 0.5}));
+        QVERIFY(selection.selection().isEmpty());
+        QVERIFY(c.selectedVertices().isEmpty());
+
+        // Deleting from the drawing clears both; a reset of the table clears the drawing's.
+        c.setSelectedVertices({1});
+        QTest::keyClick(&c, Qt::Key_Delete);
+        QCOMPARE(p.vertexCount(), 3);
+        QVERIFY(selection.selection().isEmpty());
+        stack.undo();
+        selection.select(rows.index(2, 0), QItemSelectionModel::Select);
+        QCOMPARE(c.selectedVertices(), QVector<int>{2});
+        rows.clear();
+        QVERIFY(c.selectedVertices().isEmpty());
+
+        // Without a selection model the drawing keeps its own again, and the table's no longer
+        // reaches it.
+        c.setSelectionModel(nullptr);
+        c.setSelectedVertices({1});
+        QCOMPARE(c.selectedVertices(), QVector<int>{1});
+        rows.setRowCount(4);
+        rows.setColumnCount(5);
+        selection.select(rows.index(2, 0), QItemSelectionModel::Select);
+        QCOMPARE(c.selectedVertices(), QVector<int>{1});
     }
 
     void arrowKeysMoveTheSelectionByOneGridStep()

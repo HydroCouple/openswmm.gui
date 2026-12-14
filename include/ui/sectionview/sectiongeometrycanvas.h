@@ -39,6 +39,7 @@
 #include <QVector>
 #include <QWidget>
 
+class QItemSelectionModel;
 class QUndoCommand;
 class QUndoStack;
 
@@ -87,6 +88,11 @@ public:
     QVector<int> selectedVertices() const { return m_selection; }
     /** @brief Select \p indices (out-of-range ones are dropped). */
     void setSelectedVertices(QVector<int> indices);
+    /** @brief Share the selection with \p selection (borrowed; null keeps the canvas's own), as a
+     *  second view of a vertex table: row i of its model is vertex i. A row with any cell
+     *  selected is a selected vertex; vertices picked here select their whole rows, and the last
+     *  one becomes the current row, so a table on the same model scrolls to it. */
+    void setSelectionModel(QItemSelectionModel *selection);
 
     /** @brief Length unit for the dimension text, e.g. "m"; empty for none. */
     void setUnitsSuffix(const QString &suffix);
@@ -135,10 +141,16 @@ private:
     void insertOnElement_(int element, const QPointF &modelPoint);
     void nudgeSelection_(double dx, double dy);
     void onStructureChanged_();
+    /*! Store \p indices as the selection (sorted, unique, in range); repaint and announce. */
+    void storeSelection_(QVector<int> indices);
+    /*! Take the selection from the shared selection model's rows. */
+    void readSelectionModel_();
 
     QPointer<sectiongeometry::SectionGeometryProvider> m_provider;
     QPointer<QUndoStack> m_undo;
-    QVector<int> m_selection;
+    QVector<int> m_selection; ///< sorted; mirrors m_selectionModel's rows when there is one
+    QPointer<QItemSelectionModel> m_selectionModel;
+    QMetaObject::Connection m_selectionReset; ///< the selection model's model was reset
     SectionSnapOptions m_snap;
     SectionSnapResult m_lastSnap; ///< Guides shown while a vertex is dragged.
 
