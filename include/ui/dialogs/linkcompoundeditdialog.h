@@ -32,6 +32,7 @@
 
 class QStackedWidget;
 class QDialogButtonBox;
+class QCheckBox;
 class QComboBox;
 class QDoubleSpinBox;
 class QPushButton;
@@ -238,6 +239,11 @@ private:
  */
     void onStreetPickerClicked();
 
+    /*! Refresh the POLYGON curve picker with the model's XPOLYGON curves and select
+     *  \p selected (none when empty), without applying.
+     * @param[in] selected Curve name to select; empty selects "(none)". */
+    void refreshCurvePickerItems(const QString &selected = {});
+
     // ── Inlet usage page (§2.4, closes BN-LINK-11) ───────────────────────
     //
     // One [INLET_USAGE] row per conduit. The page is populated from the
@@ -357,6 +363,13 @@ private:
     // StreetEditorDialog CRUD modal (`pickStreet`).
     QLabel *m_xsStreetLabel = nullptr;
     LabeledPickerCombo *m_xsStreetPicker = nullptr;
+
+    // POLYGON shape — geom2 is the open flag and geom3 an XPOLYGON curve
+    // *index*: a curve picked by name and a check box, never typed numbers.
+    // geom1 (the scale) keeps its spin box.
+    QLabel *m_xsCurveLabel = nullptr;
+    LabeledPickerCombo *m_xsCurvePicker = nullptr;
+    QCheckBox *m_xsOpenCheck = nullptr;
 
     // Re-entrancy guard: when we populate widgets from engine state
     // on dialog open / page activation, the QSignals fire and would

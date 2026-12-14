@@ -40,6 +40,7 @@
 #include "ui/properties/userflagseditref.h"        // per-object User Flags cell
 #include "ui/properties/storageshapegeom.h"        // storage-shape dimension applicability
 #include "ui/properties/xsectshapegeom.h"          // inline xsect-geom applicability
+#include "sectiongeometry/sectiongeometryregistry.h" // XPOLYGON curve lookup by name
 #include "ui/util/externalcolumnfile.h"            // rain-file column enumeration
 
 #include <QGuiApplication>
@@ -618,6 +619,8 @@ QString xsectSummaryFor(SWMM_Engine eng, int linkIdx)
     if (swmm_link_get_xsect(eng, linkIdx, &shape, &g1, &g2, &g3, &g4) != SWMM_OK)
         return QString();
 
+    if (shape == SWMM_XSECT_POLYGON)
+        return openswmmvis::xsectPolygonSummary(eng, g1, g3);
     const QString shapeName = openswmmvis::xsectShapeName(shape);
     const QString shapeStr = shapeName.isEmpty() ? QStringLiteral("UNKNOWN") : shapeName;
 
@@ -1684,20 +1687,28 @@ int xsectShapeGet(SWMM_Engine engine, int link, int *shape)
 
 bool numericXsectShape(int shape)
 {
-    return !openswmmvis::xsectShapeName(shape).isEmpty() &&
-           shape != SWMM_XSECT_IRREGULAR && shape != SWMM_XSECT_STREET && shape != SWMM_XSECT_CUSTOM;
+    return !openswmmvis::xsectShapeName(shape).isEmpty() && shape != SWMM_XSECT_IRREGULAR &&
+           shape != SWMM_XSECT_STREET && shape != SWMM_XSECT_CUSTOM && shape != SWMM_XSECT_POLYGON;
 }
 
 bool seedNumericXsectGeometry(SWMM_Engine engine, int link, int oldShape, double *geom)
 {
-    if (oldShape != SWMM_XSECT_IRREGULAR && oldShape != SWMM_XSECT_STREET) return true;
+    if (oldShape != SWMM_XSECT_IRREGULAR && oldShape != SWMM_XSECT_STREET &&
+        oldShape != SWMM_XSECT_POLYGON)
+        return true;
     SWMM_XSect section = nullptr;
     if (swmm_link_create_xsect(engine, link, &section) != SWMM_OK) return false;
-    double depth = 0;
-    const int result = swmm_xsect_full_properties(section, &depth, nullptr, nullptr, nullptr, nullptr, nullptr);
+    double depth = 0, width = 0;
+    const int result =
+        swmm_xsect_full_properties(section, &depth, nullptr, nullptr, &width, nullptr, nullptr);
     swmm_xsect_free(section);
     if (result != SWMM_OK || !std::isfinite(depth) || depth <= 0) return false;
     geom[0] = depth; // Use the profile's physical depth in project units, never its registry index.
+    // A polygon's geom2 and geom3 are its open flag and curve index: start from its widest width.
+    if (oldShape == SWMM_XSECT_POLYGON) {
+        geom[1] = std::isfinite(width) ? width : 0.0;
+        geom[2] = geom[3] = 0.0;
+    }
     return true;
 }
 
@@ -4066,7 +4077,8 @@ QVariant SWMMAttributeTableModel::data(const QModelIndex &index, int role) const
 
     if (role == openswmmvis::kDisabledEnumValuesRole &&
         m_columnSpecs[col].setter == QLatin1String("link_xsect_shape"))
-        return QVariantList{int(SWMM_XSECT_IRREGULAR), int(SWMM_XSECT_STREET), int(SWMM_XSECT_CUSTOM)};
+        return QVariantList{int(SWMM_XSECT_IRREGULAR), int(SWMM_XSECT_STREET),
+                            int(SWMM_XSECT_CUSTOM), int(SWMM_XSECT_POLYGON)};
     if (role == openswmmvis::kDisabledEnumValuesRole && m_columnSpecs[col].setter == QLatin1String("node_outfall_type"))
         return QVariantList{3, 4}; // Named tidal curve / stage series pickers.
     if (role == openswmmvis::kDisabledEnumValuesRole && m_columnSpecs[col].setter == QLatin1String("node_storage_shape"))
@@ -5034,11 +5046,30 @@ bool readXsectRecord(SWMM_Engine engine, const QString &name, XsectRecord &recor
         if (!profile) return false;
         record.profileName = QString::fromUtf8(profile);
     }
+    // A polygon keeps its curve by name, so Undo finds it after other curves come and go. A
+    // boundary with no curve could not be restored: refuse it.
+    if (record.shape == SWMM_XSECT_POLYGON) {
+        const double curve = record.geom[2];
+        const char *id = std::isfinite(curve) && curve >= 0
+                             ? swmm_table_id(engine, int(std::lround(curve)))
+                             : nullptr;
+        if (!id)
+            return false;
+        record.profileName = QString::fromUtf8(id);
+    }
     return !openswmmvis::xsectShapeName(record.shape).isEmpty();
 }
 
 bool resolveXsectProfile(SWMM_Engine engine, XsectRecord &record)
 {
+    if (record.shape == SWMM_XSECT_POLYGON) {
+        const int curve = openswmmvis::sectiongeometry::SectionGeometryRegistry::engineCurveIndex(
+            engine, record.profileName);
+        if (curve < 0)
+            return false;
+        record.geom[2] = curve;
+        return true;
+    }
     if (record.shape != SWMM_XSECT_IRREGULAR && record.shape != SWMM_XSECT_STREET) return true;
     const auto name = record.profileName.toUtf8();
     const int index = record.shape == SWMM_XSECT_IRREGULAR

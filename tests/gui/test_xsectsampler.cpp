@@ -29,6 +29,7 @@
 
 #include <QtMath> // guarantees M_PI on MSVC
 
+#include <algorithm>
 #include <cmath>
 
 using openswmmvis::sectionview::XsectFullProps;
@@ -189,6 +190,11 @@ private slots:
     void openTilesDrawTheirInvert();
     /** @brief Register the open shapes with a flat invert and the closed control. */
     void openTilesDrawTheirInvert_data();
+    /**
+     * @brief The POLYGON tile draws a free boundary, not a section mirrored about its
+     * centerline as every engine-sampled tile is, so it reads as "draw your own".
+     */
+    void polygonTileIsAFreeBoundary();
 };
 
 // ---------------------------------------------------------------------------
@@ -247,7 +253,7 @@ void TestXsectSampler::everySurfacedShapeBuilds()
     // geometry and are drawn from their tables, not from geom1..4. DUMMY has
     // no geometry by definition.
     if (shape == SWMM_XSECT_IRREGULAR || shape == SWMM_XSECT_CUSTOM || shape == SWMM_XSECT_STREET ||
-        shape == SWMM_XSECT_DUMMY)
+        shape == SWMM_XSECT_POLYGON || shape == SWMM_XSECT_DUMMY)
         QSKIP("tabulated or geometry-less shape");
 
     double g1 = 0, g2 = 0, g3 = 0, g4 = 0;
@@ -587,6 +593,33 @@ void TestXsectSampler::openTilesDrawTheirInvert()
     };
     QVERIFY2(stroked(bottom, -1), "no line along the invert");
     QCOMPARE(!stroked(top, 1), openTop);
+}
+
+void TestXsectSampler::polygonTileIsAFreeBoundary()
+{
+    const QSize sz(112, 84);
+    const QPalette pal;
+    // Pixels that differ clearly from their mirror image (antialiasing alone differs slightly).
+    const auto asymmetry = [&](int shape) {
+        const QImage tile = openswmmvis::sectionview::xsectShapeIcon(shape, sz, pal)
+                                .pixmap(sz)
+                                .toImage()
+                                .convertToFormat(QImage::Format_ARGB32);
+        const QImage mirror = tile.mirrored(true, false);
+        int count = 0;
+        for (int y = 0; y < tile.height(); ++y)
+            for (int x = 0; x < tile.width(); ++x) {
+                const QRgb a = tile.pixel(x, y), b = mirror.pixel(x, y);
+                count +=
+                    std::max({std::abs(qRed(a) - qRed(b)), std::abs(qGreen(a) - qGreen(b)),
+                              std::abs(qBlue(a) - qBlue(b)), std::abs(qAlpha(a) - qAlpha(b))}) > 96;
+            }
+        return count;
+    };
+    const int polygon = asymmetry(SWMM_XSECT_POLYGON);
+    const int circle = asymmetry(SWMM_XSECT_CIRCULAR); // the control: mirrored by construction
+    QVERIFY2(polygon > 20 * (circle + 1),
+             qPrintable(QStringLiteral("POLYGON %1, CIRCULAR %2 pixels").arg(polygon).arg(circle)));
 }
 
 QTEST_MAIN(TestXsectSampler)

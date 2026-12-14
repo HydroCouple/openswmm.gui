@@ -22,6 +22,7 @@
 #include <QHash>
 #include <QObject>
 #include <QString>
+#include <QStringList>
 #include <QVector>
 
 namespace openswmmvis::sectiongeometry
@@ -70,6 +71,10 @@ public:
 
     /** @return Table index of the XPOLYGON curve \p name in \p engineHandle, or -1. */
     static int engineCurveIndex(void *engineHandle, const QString &name);
+    /** @return Names of the XPOLYGON curves in \p engineHandle, in table order. */
+    static QStringList engineCurveNames(void *engineHandle);
+    /** @return Vertices of the XPOLYGON curve \p name in \p engineHandle; empty when none. */
+    static QVector<SectionVertex> engineCurveVertices(void *engineHandle, const QString &name);
 
 signals:
     void providerAdded(openswmmvis::sectiongeometry::SectionGeometryProvider *provider);

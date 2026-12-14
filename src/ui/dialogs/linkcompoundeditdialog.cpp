@@ -15,6 +15,7 @@
 #include "ui/theme/themehelpers.h"
 
 #include "layers/swmmmodellayer.h"
+#include "sectiongeometry/sectiongeometryregistry.h"
 #include "transect/transectprovider.h"
 #include "transect/transectregistry.h"
 #include "ui/dialogs/transecteditordialog.h"
@@ -40,6 +41,7 @@
 #include <cmath>
 #include <utility>
 
+#include <QCheckBox>
 #include <QComboBox>
 #include <QDialogButtonBox>
 #include <QDoubleSpinBox>
@@ -55,6 +57,7 @@
 #include <QSpinBox>
 #include <QSplitter>
 #include <QStackedWidget>
+#include <QToolButton>
 #include <QVBoxLayout>
 
 namespace
@@ -338,6 +341,18 @@ void LinkCompoundEditDialog::buildXSectionPage()
     m_xsStreetPicker = new LabeledPickerCombo(QString(), paramsPane);
     form->addRow(m_xsStreetLabel, m_xsStreetPicker);
 
+    // POLYGON: the XPOLYGON curve that draws the section, picked by name, and the open flag.
+    // No XPOLYGON curve editor to open from here yet, so the picker has no "..." button.
+    m_xsCurveLabel = new QLabel(tr("Curve"), paramsPane);
+    m_xsCurvePicker = new LabeledPickerCombo(QString(), paramsPane);
+    m_xsCurvePicker->setObjectName(QStringLiteral("xsectCurvePicker"));
+    m_xsCurvePicker->combo()->setAccessibleName(tr("XPOLYGON curve"));
+    m_xsCurvePicker->button()->hide();
+    form->addRow(m_xsCurveLabel, m_xsCurvePicker);
+    m_xsOpenCheck = new QCheckBox(tr("Open channel"), paramsPane);
+    m_xsOpenCheck->setObjectName(QStringLiteral("xsectOpenChannel"));
+    form->addRow(m_xsOpenCheck);
+
     form->addRow(tr("B&arrels"), m_xsBarrelsSpin);
     if (ownedRegulator()) {
         m_xsBarrelsSpin->hide();
@@ -345,6 +360,7 @@ void LinkCompoundEditDialog::buildXSectionPage()
     }
 
     m_xsSummaryLabel = new QLabel(paramsPane);
+    m_xsSummaryLabel->setObjectName(QStringLiteral("xsectSummary"));
     m_xsSummaryLabel->setStyleSheet(openswmmvis::ui::theme::hintStyle());
     form->addRow(QString{}, m_xsSummaryLabel);
 
@@ -434,15 +450,38 @@ void LinkCompoundEditDialog::buildXSectionPage()
         }
         refreshStreetPickerItems(currentStreetName);
 
+        // POLYGON: geom3 is the XPOLYGON curve's index and geom2 the open flag.
+        QString currentCurveName;
+        if (shape == SWMM_XSECT_POLYGON) {
+            if (const char *id = std::isfinite(g3) && g3 >= 0
+                                     ? swmm_table_id(m_ref.engine, int(std::lround(g3)))
+                                     : nullptr)
+                currentCurveName = QString::fromUtf8(id);
+            m_xsOpenCheck->setChecked(g2 != 0.0);
+        }
+        refreshCurvePickerItems(currentCurveName);
+
         m_xsSuppressApply = false;
         updateXsectFieldVisibility();
     }
 
     // Apply-as-you-go: every change triggers an engine write.
     connect(m_xsShapeList, &QListWidget::currentItemChanged, this,
-            [this](QListWidgetItem *cur, QListWidgetItem *) {
+            [this](QListWidgetItem *cur, QListWidgetItem *prev) {
                 if (m_xsSuppressApply || !cur)
                     return;
+                // A polygon starts at scale 1, closed, with no curve: the old diameter is not a
+                // scale, and nothing is written until a curve is picked.
+                const auto polygon = [](QListWidgetItem *item) {
+                    return item && item->data(Qt::UserRole).toInt() == SWMM_XSECT_POLYGON;
+                };
+                if (polygon(cur) && !polygon(prev)) {
+                    m_xsSuppressApply = true;
+                    m_xsGeom1Spin->setValue(1.0);
+                    m_xsOpenCheck->setChecked(false);
+                    m_xsCurvePicker->setCurrentText(QString());
+                    m_xsSuppressApply = false;
+                }
                 updateXsectFieldVisibility();
                 if (ownedRegulator())
                     applyRegulatorField("link_xsect_shape", cur->data(Qt::UserRole));
@@ -511,6 +550,21 @@ void LinkCompoundEditDialog::buildXSectionPage()
             });
     connect(m_xsStreetPicker, &LabeledPickerCombo::pickerClicked, this,
             &LinkCompoundEditDialog::onStreetPickerClicked);
+
+    // POLYGON curve and open flag — same contract: applyXsect() maps the name to the curve index.
+    connect(m_xsCurvePicker, &LabeledPickerCombo::currentTextChanged, this,
+            [this](const QString &) {
+                if (m_xsSuppressApply)
+                    return;
+                applyXsect();
+                refreshXsectPreview();
+            });
+    connect(m_xsOpenCheck, &QCheckBox::toggled, this, [this](bool) {
+        if (m_xsSuppressApply)
+            return;
+        applyXsect();
+        refreshXsectPreview();
+    });
 
     m_xsSummaryLabel->setText(computeXsectSummary());
     refreshXsectPreview();
@@ -610,6 +664,22 @@ void LinkCompoundEditDialog::refreshXsectPreview(int highlightOrdinal)
             prov->backingSlope(), prov->backingRoughness(), units.si);
         m_xsPreview->setModel(
             sv::buildSamplerPreview(s, title, tr("STREET — %1").arg(name), units));
+        return;
+    }
+
+    // POLYGON: the picked curve at the link's scale, from the engine.
+    if (shape == SWMM_XSECT_POLYGON) {
+        const QString name = m_xsCurvePicker ? m_xsCurvePicker->currentText() : QString();
+        auto vertices = openswmmvis::sectiongeometry::SectionGeometryRegistry::engineCurveVertices(
+            m_ref.engine, name);
+        const double scale = m_xsGeom1Spin->value();
+        for (auto &v : vertices) {
+            v.x *= scale;
+            v.y *= scale;
+        }
+        m_xsPreview->setModel(sv::buildBoundaryPreview(
+            vertices, m_xsOpenCheck->isChecked(), title,
+            name.isEmpty() ? QStringLiteral("POLYGON") : tr("POLYGON — %1").arg(name), units));
         return;
     }
 
@@ -717,6 +787,18 @@ void LinkCompoundEditDialog::onStreetPickerClicked()
     refreshXsectPreview();
 }
 
+void LinkCompoundEditDialog::refreshCurvePickerItems(const QString &selected)
+{
+    if (!m_xsCurvePicker)
+        return;
+    const bool wasSuppressed = m_xsSuppressApply;
+    m_xsSuppressApply = true;
+    m_xsCurvePicker->setItems(
+        openswmmvis::sectiongeometry::SectionGeometryRegistry::engineCurveNames(m_ref.engine),
+        selected);
+    m_xsSuppressApply = wasSuppressed;
+}
+
 void LinkCompoundEditDialog::updateXsectFieldVisibility()
 {
     QListWidgetItem *cur = m_xsShapeList ? m_xsShapeList->currentItem() : nullptr;
@@ -724,6 +806,7 @@ void LinkCompoundEditDialog::updateXsectFieldVisibility()
     const ShapeRow *row = findShapeRow(shapeId);
     const bool isIrregular = (shapeId == openswmmvis::kXsectIrregularId);
     const bool isStreet = (shapeId == openswmmvis::kXsectStreetId);
+    const bool isPolygon = (shapeId == SWMM_XSECT_POLYGON);
 
     auto setRow = [](QLabel *lbl, QDoubleSpinBox *spin, const char *text) {
         const bool show = (text && *text);
@@ -742,8 +825,9 @@ void LinkCompoundEditDialog::updateXsectFieldVisibility()
     } else {
         setRow(m_xsGeom1Label, m_xsGeom1Spin, row->geom1Label);
     }
-    setRow(m_xsGeom2Label, m_xsGeom2Spin, row->geom2Label);
-    setRow(m_xsGeom3Label, m_xsGeom3Spin, row->geom3Label);
+    // POLYGON's geom2 and geom3 are the open check box and the curve picker.
+    setRow(m_xsGeom2Label, m_xsGeom2Spin, isPolygon ? "" : row->geom2Label);
+    setRow(m_xsGeom3Label, m_xsGeom3Spin, isPolygon ? "" : row->geom3Label);
     setRow(m_xsGeom4Label, m_xsGeom4Spin, row->geom4Label);
 
     if (m_xsTransectLabel)
@@ -754,6 +838,12 @@ void LinkCompoundEditDialog::updateXsectFieldVisibility()
         m_xsStreetLabel->setVisible(isStreet);
     if (m_xsStreetPicker)
         m_xsStreetPicker->setVisible(isStreet);
+    if (m_xsCurveLabel)
+        m_xsCurveLabel->setVisible(isPolygon);
+    if (m_xsCurvePicker)
+        m_xsCurvePicker->setVisible(isPolygon);
+    if (m_xsOpenCheck)
+        m_xsOpenCheck->setVisible(isPolygon);
 }
 
 QString LinkCompoundEditDialog::computeXsectSummary() const
@@ -765,6 +855,8 @@ QString LinkCompoundEditDialog::computeXsectSummary() const
     double g1 = 0, g2 = 0, g3 = 0, g4 = 0;
     if (swmm_link_get_xsect(m_ref.engine, idx, &shape, &g1, &g2, &g3, &g4) != SWMM_OK)
         return tr("(unknown)");
+    if (shape == SWMM_XSECT_POLYGON)
+        return openswmmvis::xsectPolygonSummary(m_ref.engine, g1, g3);
     const ShapeRow *row = findShapeRow(shape);
     // §S.SC.1.b — the cell label used to resolve IRREGULAR's geom1 to a
     // transect name. It is not reliably an index (see the note in
@@ -849,9 +941,9 @@ void LinkCompoundEditDialog::applyXsect()
         return;
     const int shape = cur->data(Qt::UserRole).toInt();
     double g1 = m_xsGeom1Spin->value();
-    const double g2 = m_xsGeom2Spin->value();
-    const double g3 = m_xsGeom3Spin->value();
-    const double g4 = m_xsGeom4Spin->value();
+    double g2 = m_xsGeom2Spin->value();
+    double g3 = m_xsGeom3Spin->value();
+    double g4 = m_xsGeom4Spin->value();
 
     // §S.SC.1.b — For IRREGULAR the engine expects geom1 = transect
     // index. The user picks transects by name in m_xsTransectPicker;
@@ -880,6 +972,17 @@ void LinkCompoundEditDialog::applyXsect()
         if (sIdx < 0)
             return;
         g1 = static_cast<double>(sIdx);
+    }
+    // POLYGON: geom3 = the picked XPOLYGON curve's index, geom2 = the open flag. Nothing is
+    // written without a curve or with a scale that is not positive.
+    if (shape == SWMM_XSECT_POLYGON) {
+        const int curve = openswmmvis::sectiongeometry::SectionGeometryRegistry::engineCurveIndex(
+            m_ref.engine, m_xsCurvePicker ? m_xsCurvePicker->currentText() : QString());
+        if (curve < 0 || !(g1 > 0.0))
+            return;
+        g2 = m_xsOpenCheck->isChecked() ? 1.0 : 0.0;
+        g3 = static_cast<double>(curve);
+        g4 = 0.0;
     }
 
     bool ok = false;

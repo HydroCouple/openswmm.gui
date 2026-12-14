@@ -9,6 +9,8 @@
 
 #include "ui/sectionview/xsecticonrenderer.h"
 
+#include "sectiongeometry/sectiongeometryprovider.h"
+
 #include "ui/sectionview/sectiondiagram.h"
 #include "ui/sectionview/xsectsampler.h"
 
@@ -213,14 +215,35 @@ QIcon xsectShapeIcon(int shape, const QSize &size, const QPalette &palette)
     // Tabulated shapes have no standalone geometry, so they get a canned but
     // representative table; everything else is built from its nominal geoms.
     // Icons are unit-scale drawings, so the unit system is immaterial; SI
-    // keeps the numbers reading as meters.
-    XsectSampler sampler = tabulatedIconSampler(shape);
-    if (!sampler.isValid()) {
-        double g1 = 0.0, g2 = 0.0, g3 = 0.0, g4 = 0.0;
-        nominalGeomsFor(shape, g1, g2, g3, g4);
-        sampler = XsectSampler::fromShape(shape, g1, g2, g3, g4, /*si=*/true);
+    // keeps the numbers reading as meters. POLYGON is drawn by the user, so its
+    // tile is a free boundary (a lopsided wall, a sloped bed, an arched crown)
+    // with its vertex handles, not a section mirrored about its centerline.
+    QPolygonF outline;
+    QPolygonF handles;
+    bool open = false;
+    if (shape == SWMM_XSECT_POLYGON) {
+        namespace sg = openswmmvis::sectiongeometry;
+        const QVector<sg::SectionVertex> boundary{{-0.55, 0.15, 0.0},
+                                                  {0.1, 0.0, 0.0},
+                                                  {0.6, 0.2, 0.0},
+                                                  {0.6, 0.65, 0.4},
+                                                  {-0.55, 0.9, 0.0}};
+        for (int i = 0; i < boundary.size(); ++i) {
+            outline << sg::sampleElement(boundary[i], boundary[(i + 1) % boundary.size()]);
+            handles << QPointF(boundary[i].x, boundary[i].y);
+        }
+    } else {
+        XsectSampler sampler = tabulatedIconSampler(shape);
+        if (!sampler.isValid()) {
+            double g1 = 0.0, g2 = 0.0, g3 = 0.0, g4 = 0.0;
+            nominalGeomsFor(shape, g1, g2, g3, g4);
+            sampler = XsectSampler::fromShape(shape, g1, g2, g3, g4, /*si=*/true);
+        }
+        if (sampler.isValid()) {
+            outline = sampler.outline(128);
+            open = sampler.fullProps().open;
+        }
     }
-    const QPolygonF outline = sampler.isValid() ? sampler.outline(128) : QPolygonF();
     if (outline.size() < 3)
         return placeholderIcon(sz, palette);
 
@@ -248,7 +271,6 @@ QIcon xsectShapeIcon(int shape, const QSize &size, const QPalette &palette)
         for (const QPointF &m : outline)
             px << QPointF(cx + s * m.x(), cy - s * m.y());
 
-        const bool open = sampler.fullProps().open;
         p.setBrush(diagramFillColor(DiagramRole::Conduit, palette));
         QPen pen(diagramStrokeColor(DiagramRole::Conduit, palette));
         pen.setWidthF(1.4);
@@ -276,6 +298,12 @@ QIcon xsectShapeIcon(int shape, const QSize &size, const QPalette &palette)
             p.setPen(pen);
             p.drawPolygon(px);
         }
+        // Vertex handles, as the section geometry editor draws them.
+        p.setBrush(palette.color(QPalette::Base));
+        pen.setWidthF(1.0);
+        p.setPen(pen);
+        for (const QPointF &m : handles)
+            p.drawRect(QRectF(cx + s * m.x() - 2.5, cy - s * m.y() - 2.5, 5.0, 5.0));
     }
 
     QPixmapCache::insert(key, pm);

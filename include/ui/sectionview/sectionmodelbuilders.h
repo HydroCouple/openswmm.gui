@@ -21,10 +21,16 @@
 #define OPENSWMMVIS_SECTIONVIEW_SECTIONMODELBUILDERS_H
 
 #include <QString>
+#include <QVector>
 
 #include <openswmm/engine/openswmm_engine.h>
 
 #include "ui/sectionview/sectiondiagram.h"
+
+namespace openswmmvis::sectiongeometry
+{
+struct SectionVertex;
+}
 
 namespace openswmmvis::sectionview
 {
@@ -191,6 +197,22 @@ class XsectSampler; // fwd
 [[nodiscard]] SectionDiagramModel buildSamplerPreview(const XsectSampler &sampler,
                                                       const QString &title, const QString &subtitle,
                                                       const DiagramUnits &units);
+
+/*!
+ * \brief Preview of a boundary of lines and arcs: a POLYGON section's XPOLYGON curve.
+ * @param[in] vertices The boundary in project units (the last vertex joins the first), drawn with
+ *   its lowest point at y = 0 and centered on x = 0, arcs sampled.
+ * @param[in] open True for an open channel: the element from the last vertex to the first is left
+ *   unstroked.
+ * @param[in] title Copied title.
+ * @param[in] subtitle Copied secondary caption.
+ * @param[in] units Display label only; no conversion.
+ * @return Uniform-scale model with the boundary and its depth and width dimensions; an empty state
+ *   for fewer than three vertices or a degenerate boundary.
+ */
+[[nodiscard]] SectionDiagramModel
+buildBoundaryPreview(const QVector<sectiongeometry::SectionVertex> &vertices, bool open,
+                     const QString &title, const QString &subtitle, const DiagramUnits &units);
 
 } // namespace openswmmvis::sectionview
 

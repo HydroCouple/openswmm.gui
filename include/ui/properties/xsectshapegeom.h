@@ -24,6 +24,9 @@
 #include <QString>
 
 #include <openswmm/engine/openswmm_links.h>
+#include <openswmm/engine/openswmm_tables.h>
+
+#include <cmath>
 
 namespace openswmmvis
 {
@@ -93,6 +96,9 @@ inline constexpr XsectShapeRow kXsectShapes[] = {
     {"IRREGULAR", SWMM_XSECT_IRREGULAR, "Transect (index)", "", "", ""},
     {"CUSTOM", SWMM_XSECT_CUSTOM, "Max Depth", "Shape Curve (index)", "", ""},
     {"STREET", SWMM_XSECT_STREET, "Street (index)", "", "", ""},
+    // POLYGON is drawn by an XPOLYGON curve (lines and arcs). geom1 scales the curve; the open
+    // flag and the curve index are set in the link editor, never typed as numbers.
+    {"POLYGON", SWMM_XSECT_POLYGON, "Scale", "Open channel", "XPOLYGON curve (index)", ""},
     // DUMMY carries no geometry at all: it exists so a link can be routed
     // without conveyance. No geom is editable.
     {"DUMMY", SWMM_XSECT_DUMMY, "", "", "", ""},
@@ -131,8 +137,8 @@ inline const XsectShapeRow *findXsectShapeRow(int engineId)
 }
 
 //! Shape name for `engineId` ("CIRCULAR", …), or an empty QString when the id
-//! is not one the GUI surfaces. Since Slice SP.3 the table covers all 26
-//! engine shapes, so an empty return now means the id is genuinely unknown
+//! is not one the GUI surfaces. The table covers all 27 engine shapes
+//! (POLYGON included), so an empty return means the id is genuinely unknown
 //! (e.g. a model written by a newer engine). Unlike findXsectShapeRow() this
 //! does NOT fall back to CIRCULAR — display paths must be able to render
 //! "UNKNOWN" instead of confidently naming the wrong shape.
@@ -207,7 +213,8 @@ inline bool xsectGeomApplies(int shapeId, int ordinal)
 
 //! True iff geom `ordinal` holds a PICKER-OWNED INDEX rather than a
 //! dimension: IRREGULAR / STREET geom1 (an index into the transect / street
-//! list) and CUSTOM geom2 (an index into the shape-curve list).
+//! list), CUSTOM geom2 (an index into the shape-curve list), and POLYGON
+//! geom2 and geom3 (its open flag and XPOLYGON curve index, set in the link editor).
 //!
 //! These are the only slots an inline numeric editor must refuse. Typing a
 //! raw number into them re-points the section at an arbitrary transect /
@@ -225,7 +232,28 @@ inline bool xsectGeomIsPickerIndex(int shapeId, int ordinal)
 {
     if (ordinal == 1 && (shapeId == kXsectIrregularId || shapeId == kXsectStreetId))
         return true;
+    if (shapeId == SWMM_XSECT_POLYGON)
+        return ordinal == 2 || ordinal == 3;
     return shapeId == kXsectCustomId && ordinal == 2;
+}
+
+//! Summary of a POLYGON section for the Properties cell, the Attribute Table and the link
+//! editor: "POLYGON (PCIRC)", "POLYGON (PCHAN, scale 0.5)", or "POLYGON (—)" for a boundary
+//! the engine holds without a curve.
+/**
+ * @param[in] engine Engine that holds the curve.
+ * @param[in] scale The link's geom1.
+ * @param[in] curveIndex The link's geom3 (-1 without a curve).
+ */
+inline QString xsectPolygonSummary(SWMM_Engine engine, double scale, double curveIndex)
+{
+    const char *curve = std::isfinite(curveIndex) && curveIndex >= 0
+                            ? swmm_table_id(engine, int(std::lround(curveIndex)))
+                            : nullptr;
+    QString text = curve ? QString::fromUtf8(curve) : QStringLiteral("—");
+    if (scale != 1.0)
+        text += QStringLiteral(", scale %1").arg(scale, 0, 'g', 4);
+    return QStringLiteral("POLYGON (%1)").arg(text);
 }
 
 } // namespace openswmmvis

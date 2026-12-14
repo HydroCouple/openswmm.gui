@@ -240,4 +240,27 @@ int SectionGeometryRegistry::engineCurveIndex(void *engineHandle, const QString 
     return engineHandle ? xpolygonIndex(static_cast<SWMM_Engine>(engineHandle), name) : -1;
 }
 
+QStringList SectionGeometryRegistry::engineCurveNames(void *engineHandle)
+{
+    QStringList names;
+    auto *eng = static_cast<SWMM_Engine>(engineHandle);
+    const int n = eng ? swmm_table_count(eng) : 0;
+    for (int i = 0; i < n; ++i) {
+        int type = -1;
+        const char *id = nullptr;
+        if (swmm_table_get_type(eng, i, &type) == SWMM_OK && type == kTableTypeXpolygon &&
+            (id = swmm_table_id(eng, i)) && *id)
+            names << QString::fromUtf8(id);
+    }
+    return names;
+}
+
+QVector<SectionVertex> SectionGeometryRegistry::engineCurveVertices(void *engineHandle,
+                                                                    const QString &name)
+{
+    const int idx = engineCurveIndex(engineHandle, name);
+    return idx < 0 ? QVector<SectionVertex>{}
+                   : readVertices(static_cast<SWMM_Engine>(engineHandle), idx);
+}
+
 } // namespace openswmmvis::sectiongeometry

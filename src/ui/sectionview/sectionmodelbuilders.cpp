@@ -10,6 +10,8 @@
 
 #include "ui/sectionview/sectionmodelbuilders.h"
 
+#include "sectiongeometry/sectiongeometryprovider.h"
+
 #include "ui/properties/xsectshapegeom.h"
 #include "ui/sectionview/xsectsampler.h"
 
@@ -114,6 +116,84 @@ inline bool isTabulatedShape(int shape)
 // engine resolves the retained name back to an index for each); the earlier
 // note here claiming IRREGULAR reports derived geometry described an older
 // engine and no longer holds.
+
+/*! A boundary of lines and arcs + the two dimensions every section carries, its lowest point at
+ * y = 0 and centered on x = 0 like every sampled outline.
+ * @param[in,out] m Append-only diagram.
+ * @param[in] vertices The boundary (the last vertex joins the first); fewer than three, or one
+ *   with no width or height, adds nothing.
+ * @param[in] open The element from the last vertex to the first is the open top: the ring is
+ *   rotated so it is the seam between the middle two points, the one the diagram leaves unstroked.
+ * @param[in] units Display suffix; no conversion.
+ */
+void addBoundaryGeometry(SectionDiagramModel &m,
+                         const QVector<sectiongeometry::SectionVertex> &vertices, bool open,
+                         const DiagramUnits &units)
+{
+    namespace sg = sectiongeometry;
+    const int n = static_cast<int>(vertices.size());
+    if (n < 3)
+        return;
+    const QRectF b = sg::boundaryBounds(vertices);
+    if (!(b.width() > 0.0) || !(b.height() > 0.0))
+        return;
+    const QPointF shift(-b.center().x(), -b.top());
+
+    QPolygonF ring;
+    for (int i = 0; i < (open ? n - 1 : n); ++i)
+        for (const QPointF &q : sg::sampleElement(vertices[i], vertices[(i + 1) % n]))
+            ring << q + shift;
+    if (open)
+        ring << QPointF(vertices[n - 1].x, vertices[n - 1].y) + shift;
+
+    DiagramPoly body;
+    body.role = DiagramRole::Conduit;
+    body.openTop = open;
+    if (open) {
+        const int count = static_cast<int>(ring.size()), mid = count / 2;
+        body.pts.reserve(count);
+        for (int i = 0; i < count; ++i)
+            body.pts << ring.at((i + count - mid) % count);
+    } else {
+        body.pts = ring;
+    }
+    m.polys << body;
+
+    const double depth = b.height(), width = b.width();
+    DiagramDim depthDim;
+    depthDim.from = QPointF(0.5 * width, 0.0);
+    depthDim.to = QPointF(0.5 * width, depth);
+    depthDim.text = tr_("Depth %1").arg(lenText(depth, units));
+    depthDim.pixelOffset = 34.0;
+    m.dims << depthDim;
+
+    DiagramDim widthDim;
+    widthDim.from = QPointF(-0.5 * width, depth);
+    widthDim.to = QPointF(0.5 * width, depth);
+    widthDim.text = tr_("Width %1").arg(lenText(width, units));
+    widthDim.pixelOffset = -26.0;
+    m.dims << widthDim;
+}
+
+/*! The boundary the engine compiled for a POLYGON link, in project units with its arcs, or
+ * empty when it holds none (a model still being built). */
+QVector<sectiongeometry::SectionVertex> linkBoundary(SWMM_Engine engine, int linkIdx, bool *open)
+{
+    int n = 0, isOpen = 0;
+    if (swmm_link_get_section_boundary(engine, linkIdx, nullptr, nullptr, nullptr, &n, &isOpen) !=
+            SWMM_OK ||
+        n < 3)
+        return {};
+    QVector<double> x(n), y(n), bulge(n);
+    if (swmm_link_get_section_boundary(engine, linkIdx, x.data(), y.data(), bulge.data(), &n,
+                                       &isOpen) != SWMM_OK)
+        return {};
+    QVector<sectiongeometry::SectionVertex> out(n);
+    for (int i = 0; i < n; ++i)
+        out[i] = {x[i], y[i], bulge[i]};
+    *open = isOpen != 0;
+    return out;
+}
 
 /*! Section outline + the two dimensions every section carries.
  * @param[in,out] m Append-only diagram; prior geometry/annotations retained.
@@ -695,6 +775,17 @@ SectionDiagramModel buildLinkSection(SWMM_Engine engine, int linkIdx, const Diag
 
     const XsectSampler sampler = samplerForLink(engine, linkIdx, shape, g1, g2, g3, g4, units.si);
 
+    // POLYGON: draw the boundary the engine compiled, arcs and all, not a width-of-depth outline
+    // mirrored about the centerline.
+    QVector<sectiongeometry::SectionVertex> boundary;
+    bool boundaryOpen = false;
+    if (shape == SWMM_XSECT_POLYGON) {
+        const int curve = std::isfinite(g3) && g3 >= 0 ? static_cast<int>(std::lround(g3)) : -1;
+        if (const char *id = curve >= 0 ? swmm_table_id(engine, curve) : nullptr)
+            m.subtitle = tr_("POLYGON — %1").arg(idOf(id));
+        boundary = linkBoundary(engine, linkIdx, &boundaryOpen);
+    }
+
     // IRREGULAR: draw the surveyed transect itself, which also works before
     // the engine has built its tables.
     double transectDepth = 0.0;
@@ -706,7 +797,8 @@ SectionDiagramModel buildLinkSection(SWMM_Engine engine, int linkIdx, const Diag
     }
 
     if (transectDepth <= 0.0 && !sampler.isValid()) {
-        if (shape == SWMM_XSECT_CUSTOM || shape == SWMM_XSECT_IRREGULAR) {
+        if (shape == SWMM_XSECT_CUSTOM || shape == SWMM_XSECT_IRREGULAR ||
+            shape == SWMM_XSECT_POLYGON) {
             m.emptyText = tr_("%1 geometry comes from a table the engine only "
                               "resolves when the model is validated or run. "
                               "Open the cross-section editor to preview it now.")
@@ -720,7 +812,9 @@ SectionDiagramModel buildLinkSection(SWMM_Engine engine, int linkIdx, const Diag
         return m;
     }
 
-    if (transectDepth <= 0.0)
+    if (!boundary.isEmpty())
+        addBoundaryGeometry(m, boundary, boundaryOpen, units);
+    else if (transectDepth <= 0.0)
         addSectionGeometry(m, sampler, units, /*highlightOrdinal=*/0);
     if (m.polys.isEmpty()) {
         m.emptyText = tr_("Cross-section geometry is degenerate.");
@@ -1904,6 +1998,21 @@ SectionDiagramModel buildSamplerPreview(const XsectSampler &sampler, const QStri
         return m;
     }
     m.footer = sectionFooter(sampler.fullProps(), units, /*barrels=*/1);
+    return m;
+}
+
+SectionDiagramModel buildBoundaryPreview(const QVector<sectiongeometry::SectionVertex> &vertices,
+                                         bool open, const QString &title, const QString &subtitle,
+                                         const DiagramUnits &units)
+{
+    SectionDiagramModel m;
+    m.uniformScale = true;
+    m.title = title;
+    m.subtitle = subtitle;
+    addBoundaryGeometry(m, vertices, open, units);
+    if (m.polys.isEmpty())
+        m.emptyText = vertices.size() < 3 ? tr_("Pick an XPOLYGON curve to preview its section.")
+                                          : tr_("Section geometry is degenerate.");
     return m;
 }
 

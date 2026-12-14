@@ -272,7 +272,8 @@ XsectSampler samplerForLink(SWMM_Engine engine, int linkIdx, int shape, double g
             return s;
         return XsectSampler::fromLink(engine, linkIdx);
     }
-    if (shape == SWMM_XSECT_CUSTOM)
+    // CUSTOM's depth lives on its shape curve, POLYGON's on its XPOLYGON curve (geom1 is a scale).
+    if (shape == SWMM_XSECT_CUSTOM || shape == SWMM_XSECT_POLYGON)
         return XsectSampler::fromLink(engine, linkIdx);
 
     return XsectSampler::fromShape(shape, g1, g2, g3, g4, si);
@@ -281,11 +282,11 @@ XsectSampler samplerForLink(SWMM_Engine engine, int linkIdx, int shape, double g
 double linkFullDepth(SWMM_Engine engine, int linkIdx, int shape, double g1, double g2, double g3,
                      double g4, bool si, bool *outOpenTop)
 {
-    // Shapes whose geom1 is a table index, not a dimension, plus CUSTOM whose
-    // depth lives on the referenced SHAPE curve. Everything else already has
-    // its full depth in g1, so skip building a sampler for the common case.
+    // Shapes whose geom1 is a table index, not a dimension, plus CUSTOM and
+    // POLYGON whose depth lives on the referenced curve. Everything else already
+    // has its full depth in g1, so skip building a sampler for the common case.
     const bool needsSampler = (shape == SWMM_XSECT_STREET) || (shape == SWMM_XSECT_IRREGULAR) ||
-                              (shape == SWMM_XSECT_CUSTOM);
+                              (shape == SWMM_XSECT_CUSTOM) || (shape == SWMM_XSECT_POLYGON);
 
     // The engine calls a STREET open (engine d08a4348, as legacy xsect_isOpen),
     // so the sampler's flag decides; tests/gui/test_xsectsampler.cpp pins it.
@@ -318,9 +319,9 @@ SectionExtent linkSectionExtent(SWMM_Engine engine, int linkIdx, int shape, doub
                                 double g3, double g4, bool si)
 {
     // linkFullDepth's rules: geom1 is the depth except where it is a table index (STREET,
-    // IRREGULAR) or the depth lives on a curve (CUSTOM); a street with no sampler stays open.
+    // IRREGULAR) or the depth lives on a curve (CUSTOM, POLYGON); a street with no sampler stays open.
     const bool needsSampler = (shape == SWMM_XSECT_STREET) || (shape == SWMM_XSECT_IRREGULAR) ||
-                              (shape == SWMM_XSECT_CUSTOM);
+                              (shape == SWMM_XSECT_CUSTOM) || (shape == SWMM_XSECT_POLYGON);
     const XsectSampler s = samplerForLink(engine, linkIdx, shape, g1, g2, g3, g4, si);
     const XsectFullProps p = s.isValid() ? s.fullProps() : XsectFullProps{};
     SectionExtent out;

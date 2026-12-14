@@ -2281,6 +2281,8 @@ add_swmmvis_gui_test(test_xsectsampler
     ${CMAKE_SOURCE_DIR}/src/ui/sectionview/xsectsampler.cpp
     ${CMAKE_SOURCE_DIR}/src/ui/sectionview/xsecticonrenderer.cpp
     ${CMAKE_SOURCE_DIR}/src/ui/sectionview/sectiondiagram.cpp
+    ${CMAKE_SOURCE_DIR}/src/sectiongeometry/sectiongeometryprovider.cpp
+    ${CMAKE_SOURCE_DIR}/include/sectiongeometry/sectiongeometryprovider.h
     ${CMAKE_SOURCE_DIR}/include/ui/sectionview/xsectsampler.h
     ${CMAKE_SOURCE_DIR}/include/ui/sectionview/xsecticonrenderer.h
     ${CMAKE_SOURCE_DIR}/include/ui/properties/xsectshapegeom.h
@@ -2321,6 +2323,8 @@ add_swmmvis_gui_test(test_sectionmodelbuilders
     ${CMAKE_SOURCE_DIR}/src/ui/sectionview/sectionmodelbuilders.cpp
     ${CMAKE_SOURCE_DIR}/src/ui/sectionview/xsectsampler.cpp
     ${CMAKE_SOURCE_DIR}/src/ui/sectionview/sectiondiagram.cpp
+    ${CMAKE_SOURCE_DIR}/src/sectiongeometry/sectiongeometryprovider.cpp
+    ${CMAKE_SOURCE_DIR}/include/sectiongeometry/sectiongeometryprovider.h
     ${CMAKE_SOURCE_DIR}/include/ui/sectionview/sectionmodelbuilders.h
     ${CMAKE_SOURCE_DIR}/include/ui/sectionview/xsectsampler.h
     ${CMAKE_SOURCE_DIR}/include/ui/sectionview/sectiondiagram.h
@@ -4909,6 +4913,15 @@ add_swmmvis_gui_test(test_regulatorbulk
     ${SWMMVIS_TEST_SOURCES}
     ${SWMMVIS_TEST_EXTRA_SOURCES})
 swmmvis_link_full_app_deps(test_regulatorbulk)
+
+# Issue #15 Phase 5a — POLYGON conduits across the GUI: the shape table, the Properties cell,
+# the Attribute Table, the link editor, the Section View, the profile depth and Save. The saved
+# model goes to tests/gui/data/section_geometry/link_saved_out.inp for review.
+add_swmmvis_gui_test(test_section_geometry_link
+    test_section_geometry_link.cpp
+    ${SWMMVIS_TEST_SOURCES}
+    ${SWMMVIS_TEST_EXTRA_SOURCES})
+swmmvis_link_full_app_deps(test_section_geometry_link)
 
 add_swmmvis_gui_test(test_nodestructurebulk
     test_nodestructurebulk.cpp

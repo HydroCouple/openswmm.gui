@@ -1,0 +1,504 @@
+/**
+ * @file      test_section_geometry_link.cpp
+ * @brief     POLYGON conduits across the GUI: the shape table, the Properties cell, the Attribute
+ *            Table, the link editor dialog, the Section View, the profile depth, and Save.
+ * @author    Caleb Buahin <caleb.buahin@gmail.com>
+ * @date      2026
+ * @license   GPL-3.0-or-later
+ *
+ * Issue #15 Phase 5a. Opens tests/gui/data/section_geometry/polygon_links.inp; the Save case
+ * writes section_geometry/link_saved_out.inp under SWMMVIS_GUI_TEST_DATA, for review.
+ * @copyright Copyright (c) 2026 Caleb Buahin. All rights reserved.
+ */
+
+#include "layers/swmmmodellayer.h"
+#include "ui/dialogs/linkcompoundeditdialog.h"
+#include "ui/panels/swmmattributetablemodel.h"
+#include "ui/properties/linkcompoundeditref.h"
+#include "ui/properties/swmmlinkpropertyadapter.h"
+#include "ui/properties/xsectshapegeom.h"
+#include "ui/sectionview/sectionmodelbuilders.h"
+#include "ui/sectionview/sectionpreviewwidget.h"
+#include "ui/sectionview/xsectsampler.h"
+#include "ui/widgets/labeledcontrols.h"
+
+#include <openswmm/engine/openswmm_edit.h>
+#include <openswmm/engine/openswmm_links.h>
+#include <openswmm/engine/openswmm_model.h>
+#include <openswmm/engine/openswmm_tables.h>
+#include <openswmm/engine/openswmm_xsect.h>
+
+#include <QCheckBox>
+#include <QDir>
+#include <QDoubleSpinBox>
+#include <QLabel>
+#include <QListWidget>
+#include <QTest>
+#include <QUndoStack>
+
+#include <cmath>
+#include <memory>
+
+using openswmmvis::sectionview::DiagramDim;
+using openswmmvis::sectionview::DiagramPoly;
+using openswmmvis::sectionview::DiagramRole;
+using openswmmvis::sectionview::DiagramUnits;
+using openswmmvis::sectionview::SectionDiagramModel;
+
+namespace
+{
+
+QString dataPath(const QString &name)
+{
+    const QString dir = qEnvironmentVariable("SWMMVIS_GUI_TEST_DATA", QStringLiteral("."));
+    return QDir(dir).filePath(QStringLiteral("section_geometry/") + name);
+}
+
+std::unique_ptr<SWMMModelLayer> openLayer(const QString &path)
+{
+    auto layer = std::make_unique<SWMMModelLayer>(path);
+    QList<QString> warnings, errors;
+    if (!layer->loadModel(warnings, errors)) {
+        qWarning() << errors;
+        return {};
+    }
+    return layer;
+}
+
+//! A link's section as the engine reports it, with the curve by name.
+struct Section {
+    int shape = -1;
+    double g[4]{};
+    int barrels = 0;
+    QString curve;
+    bool operator==(const Section &o) const
+    {
+        return shape == o.shape && g[0] == o.g[0] && g[1] == o.g[1] && g[3] == o.g[3] &&
+               barrels == o.barrels && curve == o.curve;
+    }
+};
+
+Section section(SWMM_Engine e, const char *link)
+{
+    Section s;
+    const int i = swmm_link_index(e, link);
+    swmm_link_get_xsect(e, i, &s.shape, &s.g[0], &s.g[1], &s.g[2], &s.g[3]);
+    swmm_link_get_barrels(e, i, &s.barrels);
+    if (s.shape == SWMM_XSECT_POLYGON && s.g[2] >= 0)
+        s.curve = QString::fromUtf8(swmm_table_id(e, int(std::lround(s.g[2]))));
+    return s;
+}
+
+QModelIndex field(SWMMAttributeTableModel &model, const QString &name, const QString &setter)
+{
+    const auto specs = model.columnSpecs();
+    for (int c = 0; c < specs.size(); ++c)
+        if (specs[c].setter == setter)
+            return model.index(model.rowForName(name), c);
+    return {};
+}
+
+bool applyField(SWMMAttributeTableModel &model, const QString &name, const QString &setter,
+                const QVariant &value, QUndoStack *undo, QString *error = nullptr)
+{
+    const QModelIndex index = field(model, name, setter);
+    if (!index.isValid())
+        return false;
+    return model.applyScalarEdits({name}, {{model.columnSpecs()[index.column()].key, value}}, undo,
+                                  error);
+}
+
+const DiagramPoly *conduitPoly(const SectionDiagramModel &m)
+{
+    for (const DiagramPoly &p : m.polys)
+        if (p.role == DiagramRole::Conduit)
+            return &p;
+    return nullptr;
+}
+
+bool near(double a, double b, double tol = 1e-9)
+{
+    return std::abs(a - b) <= tol;
+}
+
+bool hasPointNear(const QPolygonF &pts, const QPointF &q)
+{
+    for (const QPointF &p : pts)
+        if (near(p.x(), q.x()) && near(p.y(), q.y()))
+            return true;
+    return false;
+}
+
+double fullDepth(SWMM_Engine e, int link)
+{
+    SWMM_XSect h = nullptr;
+    if (swmm_link_create_xsect(e, link, &h) != SWMM_OK)
+        return -1.0;
+    double y = 0, a = 0, r = 0, w = 0, s = 0, am = 0;
+    swmm_xsect_full_properties(h, &y, &a, &r, &w, &s, &am);
+    swmm_xsect_free(h);
+    return y;
+}
+
+int shapeRow(QListWidget *list, int shape)
+{
+    for (int i = 0; i < list->count(); ++i)
+        if (list->item(i)->data(Qt::UserRole).toInt() == shape)
+            return i;
+    return -1;
+}
+
+} // namespace
+
+class TestSectionGeometryLink : public QObject
+{
+    Q_OBJECT
+
+private slots:
+    void shapeTableKnowsPolygon();
+    void summariesNameTheCurve();
+    void depthComesFromTheSection();
+    void sectionViewDrawsTheBoundary();
+    void tableEditsKeepThePolygon();
+    void dialogShowsAndEditsThePolygon();
+    void dialogSwitchesAConduitToPolygon();
+    void saveAndReopenKeepThePolygons();
+};
+
+void TestSectionGeometryLink::shapeTableKnowsPolygon()
+{
+    using namespace openswmmvis;
+    QCOMPARE(xsectShapeName(SWMM_XSECT_POLYGON), QStringLiteral("POLYGON"));
+    QCOMPARE(xsectGeomLabel(SWMM_XSECT_POLYGON, 1), QStringLiteral("Scale"));
+    QCOMPARE(xsectGeomLabel(SWMM_XSECT_POLYGON, 2), QStringLiteral("Open channel"));
+    QCOMPARE(xsectGeomLabel(SWMM_XSECT_POLYGON, 3), QStringLiteral("XPOLYGON curve (index)"));
+    QVERIFY(xsectGeomLabel(SWMM_XSECT_POLYGON, 4).isEmpty());
+    // The flag and the curve index are set through the editor, never as a typed number.
+    QVERIFY(!xsectGeomIsPickerIndex(SWMM_XSECT_POLYGON, 1));
+    QVERIFY(xsectGeomIsPickerIndex(SWMM_XSECT_POLYGON, 2));
+    QVERIFY(xsectGeomIsPickerIndex(SWMM_XSECT_POLYGON, 3));
+    QVERIFY(regulatorXsectAllowed(SWMM_LINK_CONDUIT, SWMM_XSECT_POLYGON));
+    QVERIFY(!regulatorXsectAllowed(SWMM_LINK_ORIFICE, SWMM_XSECT_POLYGON));
+    QVERIFY(!regulatorXsectAllowed(SWMM_LINK_WEIR, SWMM_XSECT_POLYGON));
+}
+
+void TestSectionGeometryLink::summariesNameTheCurve()
+{
+    auto layer = openLayer(dataPath(QStringLiteral("polygon_links.inp")));
+    QVERIFY(layer);
+    SWMM_Engine e = layer->engine();
+
+    SWMMAttributeTableModel table;
+    table.setSource(layer.get(), SWMMModelLayer::CatConduits);
+    const auto tableSummary = [&](const char *link) {
+        return field(table, QString::fromLatin1(link), QStringLiteral("link_xsect_ref"))
+            .data(Qt::EditRole)
+            .value<LinkCompoundEditRef>()
+            .summary;
+    };
+    const auto cellSummary = [&](const char *link) {
+        SWMMLinkPropertyAdapter adapter(e, QString::fromLatin1(link));
+        adapter.setModelLayer(layer.get());
+        return adapter.xsectionRef().summary;
+    };
+    const auto dialogSummary = [&](const char *link) {
+        SWMMLinkPropertyAdapter adapter(e, QString::fromLatin1(link));
+        adapter.setModelLayer(layer.get());
+        LinkCompoundEditDialog dlg(adapter.xsectionRef());
+        auto *label = dlg.findChild<QLabel *>(QStringLiteral("xsectSummary"));
+        return label ? label->text() : QStringLiteral("(no summary label)");
+    };
+
+    for (const auto &[link, expected] :
+         {std::pair{"C1", "POLYGON (PCIRC)"}, std::pair{"C2", "POLYGON (PCHAN, scale 0.5)"}}) {
+        QCOMPARE(cellSummary(link), QString::fromUtf8(expected));
+        QCOMPARE(tableSummary(link), QString::fromUtf8(expected));
+        QCOMPARE(dialogSummary(link), QString::fromUtf8(expected));
+    }
+
+    // A boundary the engine keeps after its curve is deleted names no curve.
+    QCOMPARE(swmm_table_delete(e, swmm_table_index(e, "PCIRC"), nullptr), SWMM_OK);
+    QCOMPARE(section(e, "C1").shape, int(SWMM_XSECT_POLYGON));
+    QCOMPARE(cellSummary("C1"), QStringLiteral("POLYGON (—)"));
+    QCOMPARE(tableSummary("C1"), QStringLiteral("POLYGON (—)"));
+    QCOMPARE(dialogSummary("C1"), QStringLiteral("POLYGON (—)"));
+}
+
+void TestSectionGeometryLink::depthComesFromTheSection()
+{
+    auto layer = openLayer(dataPath(QStringLiteral("polygon_links.inp")));
+    QVERIFY(layer);
+    SWMM_Engine e = layer->engine();
+    namespace sv = openswmmvis::sectionview;
+
+    // C1: a 1.2 m circle at scale 1; C2: a 4.8 m channel at scale 0.5; C4: 2 m tall.
+    for (const auto &[link, depth, open] :
+         {std::tuple{"C1", 1.2, false}, std::tuple{"C2", 2.4, true},
+          std::tuple{"C4", 2.0, false}}) {
+        const int i = swmm_link_index(e, link);
+        const Section s = section(e, link);
+        QVERIFY2(near(fullDepth(e, i), depth, 1e-9), link);
+
+        bool openTop = !open;
+        const double y =
+            sv::linkFullDepth(e, i, s.shape, s.g[0], s.g[1], s.g[2], s.g[3], true, &openTop);
+        QVERIFY2(near(y, fullDepth(e, i)),
+                 qPrintable(QStringLiteral("%1 depth %2").arg(link).arg(y)));
+        QCOMPARE(openTop, open);
+
+        const sv::SectionExtent ext =
+            sv::linkSectionExtent(e, i, s.shape, s.g[0], s.g[1], s.g[2], s.g[3], true);
+        QVERIFY2(near(ext.depth, fullDepth(e, i)), link);
+        QCOMPARE(ext.openTop, open);
+    }
+}
+
+void TestSectionGeometryLink::sectionViewDrawsTheBoundary()
+{
+    auto layer = openLayer(dataPath(QStringLiteral("polygon_links.inp")));
+    QVERIFY(layer);
+    SWMM_Engine e = layer->engine();
+    DiagramUnits units;
+    units.si = true;
+    units.lengthLabel = QStringLiteral("m");
+
+    for (const auto &[link, curve, width, height, open] :
+         {std::tuple{"C1", "PCIRC", 1.2, 1.2, false}, std::tuple{"C2", "PCHAN", 2.4, 2.4, true},
+          std::tuple{"C4", "PASYM", 2.0, 2.0, false}}) {
+        const SectionDiagramModel m =
+            openswmmvis::sectionview::buildLinkSection(e, swmm_link_index(e, link), units);
+        QVERIFY2(m.emptyText.isEmpty(), qPrintable(m.emptyText));
+        QCOMPARE(m.subtitle, QStringLiteral("POLYGON — %1").arg(QString::fromLatin1(curve)));
+        const DiagramPoly *body = conduitPoly(m);
+        QVERIFY2(body, link);
+        const QRectF b = body->pts.boundingRect();
+        QVERIFY2(near(b.width(), width) && near(b.height(), height),
+                 qPrintable(QStringLiteral("%1 %2 x %3").arg(link).arg(b.width()).arg(b.height())));
+        QVERIFY2(near(b.top(), 0.0) && near(b.center().x(), 0.0), link); // invert at 0, centered
+        QCOMPARE(body->openTop, open);
+
+        bool depthDim = false;
+        for (const DiagramDim &d : m.dims)
+            depthDim |= near(std::abs(d.to.y() - d.from.y()), height) && near(d.from.x(), d.to.x());
+        QVERIFY2(depthDim, link);
+    }
+
+    // The drawing is the boundary itself, not a width-of-depth outline mirrored about the
+    // centerline: PASYM's tall left wall ends at (-1, 2), where a mirrored outline has its apex.
+    const SectionDiagramModel asym =
+        openswmmvis::sectionview::buildLinkSection(e, swmm_link_index(e, "C4"), units);
+    QVERIFY(hasPointNear(conduitPoly(asym)->pts, QPointF(-1.0, 2.0)));
+    QVERIFY(!hasPointNear(conduitPoly(asym)->pts, QPointF(0.0, 2.0)));
+
+    // An open channel's open element is the one the diagram leaves unstroked: the seam between
+    // the middle two points (sectiondiagram.cpp), here PCHAN's two bank tops.
+    const SectionDiagramModel chan =
+        openswmmvis::sectionview::buildLinkSection(e, swmm_link_index(e, "C2"), units);
+    const QPolygonF &pts = conduitPoly(chan)->pts;
+    const int mid = int(pts.size()) / 2;
+    QVERIFY(mid > 0);
+    const QPointF a = pts.at(mid - 1), b = pts.at(mid);
+    QVERIFY2(near(a.y(), 2.4) && near(b.y(), 2.4) && near(std::abs(a.x() - b.x()), 2.4),
+             qPrintable(QStringLiteral("seam (%1, %2) - (%3, %4)")
+                            .arg(a.x())
+                            .arg(a.y())
+                            .arg(b.x())
+                            .arg(b.y())));
+}
+
+void TestSectionGeometryLink::tableEditsKeepThePolygon()
+{
+    auto layer = openLayer(dataPath(QStringLiteral("polygon_links.inp")));
+    QVERIFY(layer);
+    SWMM_Engine e = layer->engine();
+    SWMMAttributeTableModel table;
+    table.setSource(layer.get(), SWMMModelLayer::CatConduits);
+    QUndoStack undo;
+    const Section start = section(e, "C1");
+    QCOMPARE(start.curve, QStringLiteral("PCIRC"));
+
+    QString error;
+    QVERIFY2(applyField(table, "C1", "link_barrels", 2, &undo, &error), qPrintable(error));
+    Section s = section(e, "C1");
+    QCOMPARE(s.barrels, 2);
+    QCOMPARE(s.shape, int(SWMM_XSECT_POLYGON));
+    QCOMPARE(s.curve, QStringLiteral("PCIRC"));
+    undo.undo();
+    QVERIFY(section(e, "C1") == start);
+
+    QVERIFY2(applyField(table, "C1", "link_xsect_geom1", 2.0, &undo, &error), qPrintable(error));
+    s = section(e, "C1");
+    QCOMPARE(s.g[0], 2.0);
+    QCOMPARE(s.curve, QStringLiteral("PCIRC"));
+
+    // Deleting a curve listed before PCIRC moves it down one index; Undo still finds it by name.
+    const int before = swmm_table_index(e, "PCIRC");
+    QCOMPARE(swmm_table_delete(e, swmm_table_index(e, "FIRST"), nullptr), SWMM_OK);
+    QVERIFY(swmm_table_index(e, "PCIRC") != before);
+    undo.undo();
+    s = section(e, "C1");
+    QCOMPARE(s.g[0], 1.0);
+    QCOMPARE(s.curve, QStringLiteral("PCIRC"));
+
+    // The flag and the curve are not typed numbers, and a polygon needs a curve.
+    const Section c1 = section(e, "C1");
+    QVERIFY(!applyField(table, "C1", "link_xsect_geom3", 1.0, &undo, &error));
+    QVERIFY(!applyField(table, "C1", "link_xsect_geom2", 1.0, &undo, &error));
+    QVERIFY(section(e, "C1") == c1);
+    const Section c3 = section(e, "C3");
+    QVERIFY(!applyField(table, "C3", "link_xsect_shape", int(SWMM_XSECT_POLYGON), &undo, &error));
+    QVERIFY2(error.contains(QStringLiteral("cross-section picker")), qPrintable(error));
+    QVERIFY(section(e, "C3") == c3);
+    const QVariantList disabled =
+        field(table, QStringLiteral("C3"), QStringLiteral("link_xsect_shape"))
+            .data(openswmmvis::kDisabledEnumValuesRole)
+            .toList();
+    QVERIFY(disabled.contains(int(SWMM_XSECT_POLYGON)));
+
+    // Leaving POLYGON for a numeric shape starts from the polygon's own depth and width, not
+    // from its scale and open flag; Undo brings the polygon back.
+    QVERIFY2(
+        applyField(table, "C1", "link_xsect_shape", int(SWMM_XSECT_RECT_CLOSED), &undo, &error),
+        qPrintable(error));
+    s = section(e, "C1");
+    QCOMPARE(s.shape, int(SWMM_XSECT_RECT_CLOSED));
+    QVERIFY2(near(s.g[0], 1.2) && near(s.g[1], 1.2) && s.g[2] == 0.0 && s.g[3] == 0.0,
+             qPrintable(QStringLiteral("%1 x %2").arg(s.g[0]).arg(s.g[1])));
+    undo.undo();
+    QVERIFY(section(e, "C1") == c1);
+}
+
+void TestSectionGeometryLink::dialogShowsAndEditsThePolygon()
+{
+    auto layer = openLayer(dataPath(QStringLiteral("polygon_links.inp")));
+    QVERIFY(layer);
+    SWMM_Engine e = layer->engine();
+    SWMMLinkPropertyAdapter adapter(e, QStringLiteral("C1"));
+    adapter.setModelLayer(layer.get());
+    const Section start = section(e, "C1");
+
+    {
+        LinkCompoundEditDialog dlg(adapter.xsectionRef());
+        auto *list = dlg.findChild<QListWidget *>(QStringLiteral("xsectionShapeList"));
+        QVERIFY(list && list->currentItem());
+        QCOMPARE(list->currentItem()->data(Qt::UserRole).toInt(), int(SWMM_XSECT_POLYGON));
+        auto *curve = dlg.findChild<LabeledPickerCombo *>(QStringLiteral("xsectCurvePicker"));
+        QVERIFY(curve);
+        QCOMPARE(curve->currentText(), QStringLiteral("PCIRC"));
+        QVERIFY(curve->isVisibleTo(&dlg));
+        auto *scale = dlg.findChild<QDoubleSpinBox *>(QStringLiteral("xsectGeom1"));
+        QCOMPARE(scale->value(), 1.0);
+        QVERIFY(scale->isVisibleTo(&dlg));
+        auto *open = dlg.findChild<QCheckBox *>(QStringLiteral("xsectOpenChannel"));
+        QVERIFY(open);
+        QVERIFY(!open->isChecked());
+        QVERIFY(open->isVisibleTo(&dlg));
+        for (const char *name : {"xsectGeom2", "xsectGeom3", "xsectGeom4"})
+            QVERIFY2(!dlg.findChild<QDoubleSpinBox *>(QLatin1String(name))->isVisibleTo(&dlg),
+                     name);
+        auto *preview = dlg.findChild<openswmmvis::sectionview::SectionPreviewWidget *>(
+            QStringLiteral("xsectionPreview"));
+        QVERIFY(preview && conduitPoly(preview->model()));
+        QVERIFY(near(conduitPoly(preview->model())->pts.boundingRect().width(), 1.2));
+    }
+    QVERIFY2(section(e, "C1") == start, "opening and closing the editor changed the section");
+
+    LinkCompoundEditDialog dlg(adapter.xsectionRef());
+    auto *scale = dlg.findChild<QDoubleSpinBox *>(QStringLiteral("xsectGeom1"));
+    auto *curve = dlg.findChild<LabeledPickerCombo *>(QStringLiteral("xsectCurvePicker"));
+    auto *open = dlg.findChild<QCheckBox *>(QStringLiteral("xsectOpenChannel"));
+    auto *preview = dlg.findChild<openswmmvis::sectionview::SectionPreviewWidget *>(
+        QStringLiteral("xsectionPreview"));
+
+    scale->setValue(1.5);
+    Section s = section(e, "C1");
+    QCOMPARE(s.shape, int(SWMM_XSECT_POLYGON));
+    QCOMPARE(s.g[0], 1.5);
+    QCOMPARE(s.curve, QStringLiteral("PCIRC"));
+    QVERIFY(near(conduitPoly(preview->model())->pts.boundingRect().width(), 1.8));
+
+    curve->setCurrentText(QStringLiteral("PCHAN"));
+    s = section(e, "C1");
+    QCOMPARE(s.shape, int(SWMM_XSECT_POLYGON));
+    QCOMPARE(s.curve, QStringLiteral("PCHAN"));
+    QCOMPARE(s.g[1], 0.0);
+
+    open->setChecked(true);
+    s = section(e, "C1");
+    QCOMPARE(s.g[1], 1.0);
+    QCOMPARE(s.curve, QStringLiteral("PCHAN"));
+    QCOMPARE(s.g[0], 1.5);
+}
+
+void TestSectionGeometryLink::dialogSwitchesAConduitToPolygon()
+{
+    auto layer = openLayer(dataPath(QStringLiteral("polygon_links.inp")));
+    QVERIFY(layer);
+    SWMM_Engine e = layer->engine();
+    SWMMLinkPropertyAdapter adapter(e, QStringLiteral("C3"));
+    adapter.setModelLayer(layer.get());
+    const Section start = section(e, "C3");
+    QCOMPARE(start.shape, int(SWMM_XSECT_CIRCULAR));
+
+    LinkCompoundEditDialog dlg(adapter.xsectionRef());
+    auto *list = dlg.findChild<QListWidget *>(QStringLiteral("xsectionShapeList"));
+    auto *curve = dlg.findChild<LabeledPickerCombo *>(QStringLiteral("xsectCurvePicker"));
+    auto *scale = dlg.findChild<QDoubleSpinBox *>(QStringLiteral("xsectGeom1"));
+    QVERIFY(list && curve && scale);
+    QVERIFY(!curve->isVisibleTo(&dlg));
+
+    // The POLYGON tile alone writes nothing: a polygon needs its curve. The diameter does not
+    // become the scale.
+    list->setCurrentRow(shapeRow(list, SWMM_XSECT_POLYGON));
+    QVERIFY(curve->isVisibleTo(&dlg));
+    QVERIFY(curve->currentText().isEmpty());
+    QCOMPARE(scale->value(), 1.0);
+    QVERIFY(section(e, "C3") == start);
+
+    curve->setCurrentText(QStringLiteral("PASYM"));
+    const Section s = section(e, "C3");
+    QCOMPARE(s.shape, int(SWMM_XSECT_POLYGON));
+    QCOMPARE(s.g[0], 1.0);
+    QCOMPARE(s.g[1], 0.0);
+    QCOMPARE(s.curve, QStringLiteral("PASYM"));
+    QVERIFY(near(fullDepth(e, swmm_link_index(e, "C3")), 2.0));
+}
+
+void TestSectionGeometryLink::saveAndReopenKeepThePolygons()
+{
+    auto layer = openLayer(dataPath(QStringLiteral("polygon_links.inp")));
+    QVERIFY(layer);
+    SWMM_Engine e = layer->engine();
+    {
+        SWMMLinkPropertyAdapter adapter(e, QStringLiteral("C1"));
+        adapter.setModelLayer(layer.get());
+        LinkCompoundEditDialog dlg(adapter.xsectionRef());
+        dlg.findChild<QDoubleSpinBox *>(QStringLiteral("xsectGeom1"))->setValue(1.25);
+    }
+    const QString out = dataPath(QStringLiteral("link_saved_out.inp"));
+    QFile::remove(out);
+    QCOMPARE(swmm_model_write(e, out.toUtf8().constData()), SWMM_OK);
+
+    auto reopened = openLayer(out);
+    QVERIFY(reopened);
+    SWMM_Engine r = reopened->engine();
+    for (const char *link : {"C1", "C2", "C3", "C4"})
+        QVERIFY2(section(r, link) == section(e, link), link);
+    QCOMPARE(section(r, "C1").g[0], 1.25);
+    for (const char *curve : {"PCIRC", "PCHAN", "PASYM"}) {
+        const int a = swmm_table_index(e, curve), b = swmm_table_index(r, curve);
+        int na = 0, nb = 0;
+        swmm_table_get_point_count(e, a, &na);
+        swmm_table_get_point_count(r, b, &nb);
+        QCOMPARE(nb, na);
+        for (int j = 0; j < na; ++j) {
+            double xa = 0, ya = 0, ba = 0, xb = 0, yb = 0, bb = 0;
+            swmm_curve_get_vertex(e, a, j, &xa, &ya, &ba);
+            swmm_curve_get_vertex(r, b, j, &xb, &yb, &bb);
+            QVERIFY2(xa == xb && ya == yb && ba == bb, curve);
+        }
+    }
+}
+
+QTEST_MAIN(TestSectionGeometryLink)
+#include "test_section_geometry_link.moc"
