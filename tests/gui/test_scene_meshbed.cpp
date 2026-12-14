@@ -159,6 +159,7 @@ private slots:
     void meshBedIsSampledOnItsPlane();
     void theFieldStandsOnTheBed();
     void aGoneLayerLeavesNoBed();
+    void theSameGeometryKeepsItsRange();
 };
 
 void TestSceneMeshBed::resultsBedIsTheCellsMean()
@@ -288,6 +289,54 @@ void TestSceneMeshBed::aGoneLayerLeavesNoBed()
     bed.setResults(&empty, &frame);
     QVERIFY(bed.isEmpty());
     QCOMPARE(field.kind(), HeightField::SurfaceKind::Reference);
+}
+
+void TestSceneMeshBed::theSameGeometryKeepsItsRange()
+{
+    // Scalability S5e (2026-12-14): the 3D view sets its bed on every pass that waits for a
+    // geometry and again when one lands; each read the range from every vertex's bed (7-19 ms a
+    // pass at 10M cells). The same layer's same geometry keeps the range it read, its positions
+    // through the frame given last; another geometry, another layer or a cleared bed read again.
+    SpatialReferenceSystem srs(QStringLiteral("EPSG"), 32632);
+    SpatialReferenceSystem east(QStringLiteral("EPSG"), 32633);
+    GeoFrame frame(&srs);
+    GeoFrame shifted(&east); // the same canvas coordinates 6 degrees east
+    SWMM2DResultsLayer layer;
+    layer.setSource(std::make_unique<PlanarSource>());
+    LayerMeshBed bed;
+    bed.setResults(&layer, &frame);
+    QCOMPARE(bed.rangeReads(), quint64(1));
+    bed.setResults(&layer, &shifted);
+    QCOMPARE(bed.rangeReads(), quint64(1));
+    QCOMPARE(bed.minBed(), kBase);
+    QCOMPARE(bed.maxBed(), kBase + 3.0);
+    QCOMPARE(bed.geomRevision(), layer.geomRevision());
+    const Geo there = geoAt(shifted, kInsideX, kInsideY);
+    const std::optional<double> z = bed.bedAt(there.lon, there.lat);
+    QVERIFY2(z, "no bed through the frame given last");
+    QVERIFY2(std::abs(*z - (20.0 + 21.0 + 21.5) / 3.0) < 1.0e-9,
+             qPrintable(QStringLiteral("%1 m").arg(*z, 0, 'f', 6)));
+    const Geo here = geoAt(frame, kInsideX, kInsideY);
+    QVERIFY2(!bed.bedAt(here.lon, here.lat), "positions still go through the first frame");
+
+    // Another layer at the same geometry revision reads its own.
+    SWMM2DResultsLayer second;
+    second.setSource(std::make_unique<PlanarSource>());
+    QCOMPARE(second.geomRevision(), layer.geomRevision());
+    bed.setResults(&second, &frame);
+    QCOMPARE(bed.rangeReads(), quint64(2));
+    QCOMPARE(bed.source(), static_cast<const QObject *>(&second));
+    // A new geometry (the source set again) reads its range; so does the same one after clear().
+    const quint64 before = second.geomRevision();
+    second.setSource(std::make_unique<PlanarSource>());
+    QVERIFY(second.geomRevision() != before);
+    bed.setResults(&second, &frame);
+    QCOMPARE(bed.rangeReads(), quint64(3));
+    QCOMPARE(bed.geomRevision(), second.geomRevision());
+    bed.clear();
+    bed.setResults(&second, &frame);
+    QCOMPARE(bed.rangeReads(), quint64(4));
+    QVERIFY(!bed.isEmpty());
 }
 
 QTEST_MAIN(TestSceneMeshBed)

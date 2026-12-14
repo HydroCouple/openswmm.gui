@@ -776,6 +776,7 @@ private:
     MeshGeometryJob m_meshGeometryJob;
     QFutureWatcher<MeshGeometryResult> *m_meshGeometryWatcher = nullptr;
     bool m_meshGeometryPending = false;
+    QElapsedTimer m_meshRequestClock; ///< S5e E4: since the pending geometry was asked for.
     std::optional<MeshGeometryResult> m_meshGeometryDone;
     MeshGeometryJob m_meshGeometryDoneJob;
     quint64 m_frameRevision = 0; ///< S5b: rebuildFrame()'s count.
@@ -815,6 +816,7 @@ private:
     quint64 m_waterGuiBuilds = 0;    ///< S5e: waterGuiBuilds().
     bool m_waterLevelsPending = false;  ///< S5e: waterLevelsPending().
     quint64 m_waterLevelsJobBuilds = 0; ///< S5e: waterLevelsJobBuilds().
+    QElapsedTimer m_waterLevelsClock;   ///< S5e E4: since the pending levels were asked for.
     bool m_waterAnimate = false;     ///< The row's animate, while the water is published.
     QTimer *m_waterTimer = nullptr;  ///< 30 Hz while the water's clock runs.
     QElapsedTimer m_waterClock;      ///< Since the clock last started.

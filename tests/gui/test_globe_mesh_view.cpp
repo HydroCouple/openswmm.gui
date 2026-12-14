@@ -110,6 +110,7 @@
 #include <QMetaProperty>
 #include <QMouseEvent>
 #include <QPersistentModelIndex>
+#include <QRegularExpression>
 #include <QSGFlatColorMaterial>
 #include <QSGGeometryNode>
 #include <QSGOpacityNode>
@@ -458,6 +459,60 @@ private:
     QSemaphore m_gate;
     std::atomic<int> m_held{0};
     std::atomic<bool> m_released{false};
+};
+
+/*!
+ * \brief S5e E4 (2026-12-14): the openswmm.render.perf messages logged while it lives (others go
+ *        to the handler before it).
+ */
+class PerfLog
+{
+public:
+    PerfLog()
+    {
+        s_lines = &m_lines;
+        s_previous = qInstallMessageHandler(&PerfLog::handle);
+    }
+    PerfLog(const PerfLog &) = delete;
+    PerfLog &operator=(const PerfLog &) = delete;
+    ~PerfLog()
+    {
+        qInstallMessageHandler(s_previous);
+        s_lines = nullptr;
+    }
+
+    /*! \brief The lines logged so far that \p pattern matches (anchored at both ends). */
+    QList<QRegularExpressionMatch> matching(const QString &pattern) const
+    {
+        const QRegularExpression re(QRegularExpression::anchoredPattern(pattern));
+        QList<QRegularExpressionMatch> out;
+        for (const QString &line : m_lines)
+            if (const QRegularExpressionMatch m = re.match(line); m.hasMatch())
+                out.append(m);
+        return out;
+    }
+    /*! \brief Where the first line \p pattern matches is, -1 for none. */
+    qsizetype indexOf(const QString &pattern) const
+    {
+        const QRegularExpression re(QRegularExpression::anchoredPattern(pattern));
+        for (qsizetype i = 0; i < m_lines.size(); ++i)
+            if (re.match(m_lines[i]).hasMatch())
+                return i;
+        return -1;
+    }
+    const QStringList &lines() const { return m_lines; }
+
+private:
+    static void handle(QtMsgType type, const QMessageLogContext &context, const QString &message)
+    {
+        if (s_lines && context.category && qstrcmp(context.category, "openswmm.render.perf") == 0)
+            s_lines->append(message);
+        else if (s_previous)
+            s_previous(type, context, message);
+    }
+    QStringList m_lines;
+    static inline QStringList *s_lines = nullptr;
+    static inline QtMessageHandler s_previous = nullptr;
 };
 
 // ---- Owner 2026-12-08: every checkbox in the layer tree turns what it draws on and off ------
@@ -1214,6 +1269,7 @@ private slots:
     void aFirstDisplayReadsTheTopologyOnce();
     // Scalability S5b (2026-12-12): nothing of the cells' geometry built on the GUI thread
     void aFirstDisplayBuildsItsGeometryOffTheGuiThread();
+    void theFirstDisplayLogsItsPhases();
     void aPlacementChangedMidBuildIsTheOneShown();
     void aNewSourceMidBuildDropsTheOldCells();
     void aCanvasCrsChangeMidBuildDropsTheOldFrame();
@@ -1339,6 +1395,98 @@ void TestGlobeMeshView::aFirstDisplayBuildsItsGeometryOffTheGuiThread()
     QVERIFY2(h.globe->meshGeometryBuiltOffGuiThread(), "the geometry was built on the GUI thread");
     QVERIFY2(h.globe->meshLocatorBuiltOffGuiThread(), "the locator was built on the GUI thread");
     QCOMPARE(h.globe->meshTopologyBuilds(), h.globe->meshGeometryBuilds());
+}
+
+void TestGlobeMeshView::theFirstDisplayLogsItsPhases()
+{
+    // Scalability S5e E4 (2026-12-14): a log from another machine (S6) says where a first display
+    // or a step spends its time. Under OPENSWMM_RENDER_PERF=1 the view logs when the first
+    // display's geometry, locator and water are shown (from the geometry's request), when a
+    // step's levels are (from their request), and every pass of its GUI thread with its phases;
+    // without the variable, none of these.
+    PerfLog log;
+    {
+        qunsetenv("OPENSWMM_RENDER_PERF");
+        Harness h;
+        QVERIFY(h.open());
+        QVERIFY(h.addResults(true));
+        QVERIFY(h.waitForMesh());
+        QVERIFY(h.waitForWater());
+        QTRY_VERIFY(h.globe->meshLocator());
+        // The fast regime: a step keeps the colors (the values on the GPU); its levels show it.
+        h.results->setCurrentTimeIndex(1);
+        QTRY_VERIFY(h.globe->waterLevels() && h.globe->waterLevels()->time == 1);
+        QTest::qWait(50);
+        QVERIFY2(log.matching(QStringLiteral("globe (view pass|mesh|water).*")).isEmpty(),
+                 qPrintable(QStringLiteral("logged without OPENSWMM_RENDER_PERF: ") +
+                            log.lines().join(QLatin1String(" | "))));
+    }
+    qputenv("OPENSWMM_RENDER_PERF", "1");
+    const auto unset = qScopeGuard([] { qunsetenv("OPENSWMM_RENDER_PERF"); });
+    Harness h;
+    QVERIFY(h.open());
+    QVERIFY(h.addResults(true));
+    QVERIFY(h.waitForMesh());
+    QVERIFY(h.waitForWater());
+    QTRY_VERIFY(h.globe->meshLocator());
+    const QString ms = QStringLiteral("(\\d+\\.\\d{3})");
+    const QString geometryLine = QStringLiteral("globe mesh geometry: (\\d+) cells shown ") + ms +
+                                 QStringLiteral(" ms after its request");
+    const QString locatorLine = QStringLiteral("globe mesh locator: shown ") + ms +
+                                QStringLiteral(" ms after the geometry's request");
+    const QString waterLine = QStringLiteral("globe water: shown ") + ms +
+                              QStringLiteral(" ms after the geometry's request");
+    const QString levelsLine = QStringLiteral("globe water levels: step (\\d+) shown ") + ms +
+                               QStringLiteral(" ms after its request");
+    const QString all = log.lines().join(QLatin1String(" | "));
+    const QList<QRegularExpressionMatch> geometry = log.matching(geometryLine);
+    QVERIFY2(geometry.size() == 1, qPrintable(QStringLiteral("geometry lines: ") + all));
+    QCOMPARE(geometry.front().captured(1).toInt(), kCells);
+    QVERIFY2(log.matching(locatorLine).size() == 1,
+             qPrintable(QStringLiteral("locator lines: ") + all));
+    QTRY_VERIFY2(
+        log.matching(waterLine).size() == 1,
+        qPrintable(QStringLiteral("water lines: ") + log.lines().join(QLatin1String(" | "))));
+    QVERIFY2(log.indexOf(geometryLine) < log.indexOf(locatorLine) &&
+                 log.indexOf(geometryLine) < log.indexOf(waterLine),
+             "the locator or the water was logged before the geometry");
+    // Every pass: its phases sum to at most its time; the passes started and adopted the
+    // geometry and built its colors, and a pass published the water.
+    const QStringList phases{
+        QStringLiteral("bed"),      QStringLiteral("geometry"), QStringLiteral("colors"),
+        QStringLiteral("fields"),   QStringLiteral("values"),   QStringLiteral("selection"),
+        QStringLiteral("overlays"), QStringLiteral("water"),    QStringLiteral("streaks")};
+    QString passLine = QStringLiteral("globe view pass: ") + ms + QStringLiteral(" ms \\(");
+    for (qsizetype i = 0; i < phases.size(); ++i)
+        passLine += (i ? QStringLiteral(", ") : QString()) + phases[i] + QLatin1Char(' ') + ms;
+    passLine += QStringLiteral("\\)");
+    const QList<QRegularExpressionMatch> passes = log.matching(passLine);
+    QVERIFY2(!passes.isEmpty(), qPrintable(QStringLiteral("no pass lines: ") + all));
+    std::vector<double> most(std::size_t(phases.size()), 0.0);
+    for (const QRegularExpressionMatch &pass : passes) {
+        const double total = pass.captured(1).toDouble();
+        double sum = 0.0;
+        for (qsizetype i = 0; i < phases.size(); ++i) {
+            const double part = pass.captured(int(i) + 2).toDouble();
+            sum += part;
+            most[std::size_t(i)] = std::max(most[std::size_t(i)], part);
+        }
+        QVERIFY2(sum <= total + 0.01,
+                 qPrintable(QStringLiteral("the phases (%1 ms) exceed the pass (%2 ms): %3")
+                                .arg(sum)
+                                .arg(total)
+                                .arg(pass.captured(0))));
+    }
+    for (const char *phase : {"geometry", "colors", "water"})
+        QVERIFY2(most[std::size_t(phases.indexOf(QLatin1String(phase)))] > 0.0,
+                 qPrintable(QStringLiteral("no pass spent time in %1: ").arg(QLatin1String(phase)) +
+                            all));
+    // A step: its levels are built on a worker and logged when shown.
+    h.results->setCurrentTimeIndex(1);
+    QTRY_VERIFY2(!log.matching(levelsLine).isEmpty() &&
+                     log.matching(levelsLine).back().captured(1).toInt() == 1,
+                 qPrintable(QStringLiteral("no levels line for step 1: ") +
+                            log.lines().join(QLatin1String(" | "))));
 }
 
 void TestGlobeMeshView::aPlacementChangedMidBuildIsTheOneShown()

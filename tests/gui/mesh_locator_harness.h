@@ -340,7 +340,10 @@ struct Loaded {
         delete window;
         delete ws;
     }
-    bool open(const QString &inp, const QString &h5, QString *error)
+    /*! \brief Opens \p inp with the results \p h5 on the 2D Canvas and shows step 0. With
+     *         \p asyncSurface the layer fits its frames off the GUI thread from the start, as
+     *         the app's does (swmmvis.cpp), so a large mesh's first frame is a fast surface. */
+    bool open(const QString &inp, const QString &h5, QString *error, bool asyncSurface = false)
     {
         ws = OpenSWMMVisWorkspace::newInstance(QString(), nullptr);
         window = new SWMMVisProjectWindow(ws, inp, nullptr);
@@ -360,6 +363,8 @@ struct Loaded {
             return false;
         }
         results = new SWMM2DResultsLayer(QStringLiteral("2D Results"), nullptr);
+        if (asyncSurface)
+            results->setAsyncSurface(true);
         results->setFallbackCoordinateScale(1.0);
         results->setSource(std::move(source));
         results->setSRS(new SpatialReferenceSystem(*model->srs(), results), true);

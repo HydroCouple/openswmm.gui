@@ -35,9 +35,16 @@ double cellSideOf(const MapExtent &extent, int cells, double metersPerUnit)
 
 void LayerMeshBed::setResults(const SWMM2DResultsLayer *layer, const GeoFrame *frame)
 {
+    // S5e (2026-12-14): the same layer's same geometry keeps the range it read (every vertex's
+    // bed: 7-19 ms at 10M cells, on each view pass that waits for a geometry).
+    if (layer && frame && m_results == layer && m_revision == layer->geomRevision()) {
+        m_frame = frame;
+        return;
+    }
     clear();
     if (!layer || !frame || layer->cellCount() <= 0)
         return;
+    ++m_rangeReads;
     const std::vector<double> &bed = layer->vertexBedElevations();
     for (const double z : bed)
         if (std::isfinite(z)) {

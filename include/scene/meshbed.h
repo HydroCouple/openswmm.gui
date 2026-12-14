@@ -59,6 +59,9 @@ public:
     [[nodiscard]] const QObject *source() const;
     /*! \brief The layer's geomRevision() when set; 0 when empty. */
     [[nodiscard]] quint64 geomRevision() const { return m_revision; }
+    /*! \brief S5e (2026-12-14), for tests: how many times setResults() read a layer's bed range
+     *         (every vertex's bed). */
+    [[nodiscard]] quint64 rangeReads() const { return m_rangeReads; }
 
     [[nodiscard]] std::optional<double> bedAt(double lonDeg, double latDeg) const override;
     /*! \brief The lowest bed, meters; +infinity when empty (then minBed() > maxBed()). */
@@ -77,6 +80,7 @@ private:
     QPointer<const SWMM2DMeshLayer> m_mesh;
     const GeoFrame *m_frame = nullptr;
     double m_metersPerUnit = 1.0;
+    quint64 m_rangeReads = 0; ///< rangeReads().
     double m_min = std::numeric_limits<double>::infinity();
     double m_max = -std::numeric_limits<double>::infinity();
     double m_cellMeters = 10.0;

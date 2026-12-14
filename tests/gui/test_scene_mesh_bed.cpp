@@ -1475,7 +1475,8 @@ void TestSceneMeshBed::firstDisplayInTheView()
     QVERIFY2(QFileInfo::exists(inp), qPrintable(QStringLiteral("no model at %1").arg(inp)));
     Loaded loaded;
     QString error;
-    QVERIFY2(loaded.open(inp, h5, &error), qPrintable(error));
+    // S5e E3: the layer fits its frames off the GUI thread, as the app's does.
+    QVERIFY2(loaded.open(inp, h5, &error, true), qPrintable(error));
     QVERIFY(loaded.window->mapRenderer() == SWMMVisProjectWindow::MapRenderer::Canvas2D);
     QElapsedTimer clock;
     clock.start();
@@ -1499,6 +1500,20 @@ void TestSceneMeshBed::firstDisplayInTheView()
     settle.exec();
     const double idleLongest = longest; // the probe's own floor with nothing to do
     longest = 0.0;
+    // S5e E3: which surface the 2D layer shows (fast, regional or neither) at the switch and when
+    // the geometry lands decides whether the fields read the values on the GPU or the corners.
+    const auto regime = [&] {
+        QJsonObject at;
+        at.insert(QStringLiteral("fast"), loaded.results->fastSurfacePublished());
+        at.insert(QStringLiteral("fastValues"), loaded.results->fastSurfaceValues() != nullptr);
+        at.insert(QStringLiteral("regional"), loaded.results->regionalHydraulicsPublished());
+        at.insert(QStringLiteral("regionCells"),
+                  qint64(loaded.results->hydraulicRegionCellCount()));
+        at.insert(QStringLiteral("deferred"), loaded.results->sceneTriangleDepthsDeferred());
+        return at;
+    };
+    const QJsonObject regimeAtSwitch = regime();
+    QJsonObject regimeAtGeometry;
     const double switchAt = msSince(clock);
     loaded.window->setMapRenderer(SWMMVisProjectWindow::MapRenderer::Scene3D);
     const double switchMs = msSince(clock) - switchAt;
@@ -1512,8 +1527,10 @@ void TestSceneMeshBed::firstDisplayInTheView()
     check.setInterval(2);
     connect(&check, &QTimer::timeout, this, [&] {
         const double now = msSince(clock) - switchAt;
-        if (geometryMs < 0.0 && globe->mesh())
+        if (geometryMs < 0.0 && globe->mesh()) {
             geometryMs = now;
+            regimeAtGeometry = regime();
+        }
         if (colorsMs < 0.0 && globe->mesh() && globe->meshColors())
             colorsMs = now;
         if (locatorMs < 0.0 && globe->meshLocator())
@@ -1539,6 +1556,9 @@ void TestSceneMeshBed::firstDisplayInTheView()
     report.insert(QStringLiteral("geometryBuilds"), qint64(globe->meshGeometryBuilds()));
     report.insert(QStringLiteral("locatorBuilds"), qint64(globe->meshLocatorBuilds()));
     report.insert(QStringLiteral("bare"), globe->mesh() && globe->mesh()->ownDepth);
+    report.insert(QStringLiteral("regimeAtSwitch"), regimeAtSwitch);
+    report.insert(QStringLiteral("regimeAtGeometry"), regimeAtGeometry);
+    report.insert(QStringLiteral("regimeAtEnd"), regime());
     qInfo().noquote() << QJsonDocument(report).toJson(QJsonDocument::Compact);
     const QString dir = qEnvironmentVariable("GLOBE_SCALE_OUT", QStringLiteral(SCENE_TEST_OUTPUT));
     QFile file(dir + QStringLiteral("/first-display-%1.json").arg(QFileInfo(h5).dir().dirName()));

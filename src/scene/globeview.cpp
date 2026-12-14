@@ -56,6 +56,7 @@
 
 #include <QApplication>
 #include <QKeyEvent>
+#include <QLoggingCategory>
 #include <QPromise>
 #include <QThread>
 #include <QtConcurrent/QtConcurrentRun>
@@ -72,6 +73,7 @@
 #include <ogrsf_frmts.h>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <limits>
 
@@ -129,6 +131,63 @@ std::optional<TileBounds> geodeticBounds(const MapExtent &e, const GeoFrame &fra
 }
 
 constexpr int kDrapeSettleMs = 150; ///< A burst of terrain tiles under the mesh re-places it once.
+
+Q_LOGGING_CATEGORY(lcViewPerf, "openswmm.render.perf")
+
+/*! \brief S5e E4 (2026-12-14): whether OPENSWMM_RENDER_PERF=1 asks for the view's timing lines;
+ *         read each time it is asked (a few times a pass). */
+bool renderPerf()
+{
+    return qEnvironmentVariableIntValue("OPENSWMM_RENDER_PERF") != 0;
+}
+
+/*! \brief S5e E4: \p clock's time in ms with three decimals, as the timing lines print it. */
+QString msOf(const QElapsedTimer &clock)
+{
+    return QString::number(double(clock.nsecsElapsed()) / 1e6, 'f', 3);
+}
+
+/*!
+ * \brief S5e E4: a view pass's GUI time by phase, for its timing line: to() gives \p phase the
+ *        time since the previous call (or the pass's start).
+ */
+struct PassPhases {
+    enum Phase {
+        Bed,
+        Geometry,
+        Colors,
+        Fields,
+        Values,
+        Selection,
+        Overlays,
+        Water,
+        Streaks,
+        Count
+    };
+    QElapsedTimer clock;
+    qint64 mark = 0;
+    std::array<double, Count> ms{};
+    PassPhases() { clock.start(); }
+    void to(Phase phase)
+    {
+        const qint64 now = clock.nsecsElapsed();
+        ms[phase] += double(now - mark) / 1e6;
+        mark = now;
+    }
+    /*! \brief The pass's time, then each phase's, in ms. */
+    QString line() const
+    {
+        static const char *const names[Count] = {"bed",      "geometry", "colors",
+                                                 "fields",   "values",   "selection",
+                                                 "overlays", "water",    "streaks"};
+        QString out = QStringLiteral("globe view pass: %1 ms (").arg(msOf(clock));
+        for (int p = 0; p < Count; ++p)
+            out += QStringLiteral("%1%2 %3").arg(p ? QStringLiteral(", ") : QString(),
+                                                 QLatin1String(names[p]),
+                                                 QString::number(ms[p], 'f', 3));
+        return out + QLatin1Char(')');
+    }
+};
 
 } // namespace
 
@@ -726,6 +785,7 @@ void GlobeView::rebuildMesh()
 {
     if (!m_shown)
         return; // Built when the view shows (setShownOverCanvas).
+    PassPhases phases; // S5e E4: its timing line under OPENSWMM_RENDER_PERF=1
     // P5.5: the results draw the mesh when shown, over the mesh layer's rows; else the mesh layer.
     SWMM2DResultsLayer *results = mesh2DLayer();
     SWMM2DMeshLayer *mesh = results ? nullptr : meshLayer2D();
@@ -801,10 +861,12 @@ void GlobeView::rebuildMesh()
         // A new bed re-places the network (its stems, rings and glyphs meet the bed).
         const bool bedChanged =
             m_meshBed.source() != source || m_meshBed.geomRevision() != geomRevision;
+        phases.to(PassPhases::Geometry);
         if (results)
             m_meshBed.setResults(results, m_frame.get());
         else
             m_meshBed.setMesh(mesh, meshMetersPerUnit(*mesh), m_frame.get());
+        phases.to(PassPhases::Bed);
         syncReference();
         if (bedChanged)
             invalidateNetwork();
@@ -839,6 +901,12 @@ void GlobeView::rebuildMesh()
                 water = m_meshGeometryDone->water;
                 m_meshTopologyOffGui = m_meshGeometryDone->topologyOffGui;
                 m_meshGeometryOffGui = m_meshGeometryDone->snapshotOffGui;
+                if (renderPerf())
+                    qCInfo(lcViewPerf).noquote()
+                        << QStringLiteral("globe mesh geometry: %1 cells shown %2 ms after its "
+                                          "request")
+                               .arg(fresh ? fresh->cellCount : 0)
+                               .arg(msOf(m_meshRequestClock));
             } else {
                 // One job at a time (the destructor waits for it): another geometry's is asked
                 // for when the running one lands (onMeshGeometryReady).
@@ -906,6 +974,11 @@ void GlobeView::rebuildMesh()
                 m_meshLocatorExaggeration = key.exaggeration;
                 m_meshLocatorBaseHeight = key.baseHeight;
                 m_meshLocatorMetersPerUnit = key.metersPerUnit;
+                if (renderPerf())
+                    qCInfo(lcViewPerf).noquote()
+                        << QStringLiteral("globe mesh locator: shown %1 ms after the geometry's "
+                                          "request")
+                               .arg(msOf(m_meshRequestClock));
             } else if (located.isValid()) {
                 // Owner 2026-12-13: a job it replaces is still waited for at close.
                 if (m_meshLocatorPending)
@@ -932,6 +1005,11 @@ void GlobeView::rebuildMesh()
                     m_waterMeshRevision = m_meshSnapshot->revision;
                     keepWaterLevelsFor(*m_waterSnapshot);
                     m_item->setWater(m_waterSnapshot);
+                    if (renderPerf())
+                        qCInfo(lcViewPerf).noquote()
+                            << QStringLiteral("globe water: shown %1 ms after the geometry's "
+                                              "request")
+                                   .arg(msOf(m_meshRequestClock));
                 }
             } else if (water.isValid()) {
                 m_waterPending = true;
@@ -950,6 +1028,7 @@ void GlobeView::rebuildMesh()
             rebuildMeshLocator(results, mesh, key.metersPerUnit, std::move(topology));
         }
     }
+    phases.to(PassPhases::Geometry);
     // S3 (2026-12-12): with the mesh on the ground in the fast regime the depth displays are
     // drawn from the values on the GPU (buildMeshValues, buildMeshFields(valuesOnGpu)); a step
     // then refreshes the values and the fields (no arrays) and leaves cell colors that hold
@@ -980,6 +1059,7 @@ void GlobeView::rebuildMesh()
         m_meshOverlaysDirty = true;
     if (stepOnly) {
         adoptFields(buildMeshFields(*results, true));
+        phases.to(PassPhases::Fields);
     } else if (m_meshColorsDirty) {
         ++m_meshColorBuilds;
         // C6b: with the snapshot, the colors carry the edge row's per-edge strokes. Phase D
@@ -995,14 +1075,18 @@ void GlobeView::rebuildMesh()
             : results       ? buildMeshColors(*results, meshLayer2D(), m_meshSnapshot.get(), true,
                                               m_imageryOnTheBed, valuesOnGpu)
                             : buildMeshColors(*mesh, m_meshSnapshot.get(), m_imageryOnTheBed);
+        phases.to(PassPhases::Colors);
         std::shared_ptr<const MeshFieldsSnapshot> fields =
             m_meshSnapshot && results ? buildMeshFields(*results, valuesOnGpu) : nullptr;
+        phases.to(PassPhases::Fields);
         m_meshColorsDirty = false;
         if (!sameMeshColors(m_meshColors.get(), colors.get())) {
             m_meshColors = std::move(colors);
             m_item->setMeshColors(m_meshColors);
         }
+        phases.to(PassPhases::Colors);
         adoptFields(std::move(fields));
+        phases.to(PassPhases::Fields);
     }
     // S3: the values of the step for the GPU, while they are drawn from; the same values (the
     // layer's object) are kept, so a restyle uploads none.
@@ -1012,6 +1096,7 @@ void GlobeView::rebuildMesh()
         m_meshValues = std::move(values);
         m_item->setMeshValues(m_meshValues);
     }
+    phases.to(PassPhases::Values);
     if (m_meshSelectionDirty) {
         // Owner 2026-12-10: the shown mesh layer's picked edges and vertices too, mapped onto the
         // geometry (with the results as well); its vertex markers join the rows' below (every
@@ -1025,6 +1110,7 @@ void GlobeView::rebuildMesh()
         m_meshSelectionDirty = false;
         m_item->setMeshSelection(m_meshSelection);
     }
+    phases.to(PassPhases::Selection);
     if (m_meshOverlaysDirty) {
         SWMM2DMeshLayer *meshRows = meshLayer2D();
         const MeshViewSampling sampling = meshSampling();
@@ -1038,9 +1124,14 @@ void GlobeView::rebuildMesh()
         m_item->setMeshVertices(mergeMeshVertices(m_meshVertices, m_meshSelection.get()));
         m_item->setMeshArrows(m_meshArrows);
     }
+    phases.to(PassPhases::Overlays);
     publishWater(results);
+    phases.to(PassPhases::Water);
     stepStreaks(); // P5.8c: a row or the layer turned on or off, a step, a style
     publishParticles();
+    phases.to(PassPhases::Streaks);
+    if (renderPerf())
+        qCInfo(lcViewPerf).noquote() << phases.line();
 }
 
 void GlobeView::rebuildMeshLocator(SWMM2DResultsLayer *results, SWMM2DMeshLayer *mesh,
@@ -1139,6 +1230,10 @@ void GlobeView::onMeshLocatorReady()
         m_meshLocatorExaggeration = m_meshLocatorJob.exaggeration;
         m_meshLocatorBaseHeight = m_meshLocatorJob.baseHeight;
         m_meshLocatorMetersPerUnit = m_meshLocatorJob.metersPerUnit;
+        if (renderPerf() && m_meshLocatorJobWithGeometry)
+            qCInfo(lcViewPerf).noquote()
+                << QStringLiteral("globe mesh locator: shown %1 ms after the geometry's request")
+                       .arg(msOf(m_meshRequestClock));
     }
     // Adopted, this hands it on with its bands; stale, this starts the build for what is shown.
     // Owner 2026-12-12: none while the shown layer is gone (a rerun deletes its results layer
@@ -1157,6 +1252,7 @@ void GlobeView::startMeshGeometry(SWMM2DResultsLayer *results, SWMM2DMeshLayer *
     ++m_meshTopologyBuilds;
     m_meshGeometryJob = job;
     m_meshGeometryPending = true;
+    m_meshRequestClock.start();
     std::shared_ptr<const MeshTopology> topology;
     std::shared_ptr<QPromise<void>> read;
     if (results) {
@@ -1271,6 +1367,10 @@ void GlobeView::onWaterReady()
         m_waterMeshRevision = m_meshSnapshot->revision;
         keepWaterLevelsFor(*m_waterSnapshot);
         m_item->setWater(m_waterSnapshot);
+        if (renderPerf())
+            qCInfo(lcViewPerf).noquote()
+                << QStringLiteral("globe water: shown %1 ms after the geometry's request")
+                       .arg(msOf(m_meshRequestClock));
     }
     m_meshTimer->start(); // its levels, look and clock, and the streaks on it
 }
@@ -1287,6 +1387,11 @@ void GlobeView::onWaterLevelsReady()
         m_waterLevels = std::move(built);
         m_waterLevelsOf = m_waterLevelsJobOf;
         m_item->setWaterLevels(m_waterLevels);
+        if (renderPerf())
+            qCInfo(lcViewPerf).noquote()
+                << QStringLiteral("globe water levels: step %1 shown %2 ms after its request")
+                       .arg(m_waterLevels->time)
+                       .arg(msOf(m_waterLevelsClock));
     }
     m_meshTimer->start(); // the step shown, and the streaks and particles on the water
 }
@@ -1521,6 +1626,7 @@ void GlobeView::publishWater(SWMM2DResultsLayer *results)
         m_waterLevelsJobOf = results;
         m_waterLevelsPending = true;
         ++m_waterLevelsJobBuilds;
+        m_waterLevelsClock.start();
         m_waterLevelsWatcher->setFuture(job);
     }
     m_item->setWaterLook(buildWaterLook(*results));
