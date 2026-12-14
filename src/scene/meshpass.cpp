@@ -33,7 +33,10 @@ constexpr quint32 kVertexBytes = sizeof(MeshVertex);
 /// Owner 2026-12-12: the ring and coupled cells' tail of the Mesh and Locate blocks (putRing):
 /// eight colors, two vectors of widths, the coupled fill and outline, one vector of switches.
 constexpr quint32 kRingBytes = 13 * 16;
-constexpr quint32 kUniformBytes = 2 * 64 + 9 * 16 + 2 * 64 + 3 * 16 + kRingBytes;
+/// S5e E3'(b): then the slope rule's (putSlopeRule): its thin and wide colors, one vector of
+/// the break and the two widths.
+constexpr quint32 kSlopeBytes = 3 * 16;
+constexpr quint32 kUniformBytes = 2 * 64 + 9 * 16 + 2 * 64 + 3 * 16 + kRingBytes + kSlopeBytes;
 /// Phase D: mesh_field.frag's Field block: mode, limits, below, then the levels and the colors;
 /// S3: then the ramp's range and above color, and the ramp as 256 uvec4 of four packed colors.
 constexpr quint32 kFieldBytes =
@@ -48,7 +51,7 @@ static_assert(offsetof(MeshVertex, triangle) == 28, "mesh_cells.vert reads the t
 constexpr double kFieldLimit = 1.0e30;
 /// Scalability S2: mesh_locate.vert's Locate block: four matrices and twelve vectors, then
 /// the ring's tail (mesh_locate.frag; the vertex stages stop before it).
-constexpr quint32 kLocateBytes = 4 * 64 + 12 * 16 + kRingBytes;
+constexpr quint32 kLocateBytes = 4 * 64 + 12 * 16 + kRingBytes + kSlopeBytes;
 
 QShader loadShader(const char *name)
 {
@@ -75,6 +78,19 @@ void putColor(float *dst, const QColor &color)
     dst[1] = float(rgb.greenF());
     dst[2] = float(rgb.blueF());
     dst[3] = float(rgb.alphaF());
+}
+
+/*! \brief S5e E3'(b): \p rule into the blocks' slope tail (kSlopeBytes): the thin and wide
+ *         straight RGBA8 as the edge color texture reads them, then the break and the widths. */
+void putSlopeRule(float *dst, const MeshColorsSnapshot::SlopeStrokes &rule)
+{
+    for (int i = 0; i < 4; ++i) {
+        dst[i] = float((rule.thinColor >> (8 * i)) & 0xffu) / 255.0f;
+        dst[4 + i] = float((rule.wideColor >> (8 * i)) & 0xffu) / 255.0f;
+    }
+    dst[8] = rule.split;
+    dst[9] = rule.thinWidth;
+    dst[10] = rule.wideWidth;
 }
 
 /*!
@@ -266,6 +282,8 @@ MeshPass::~MeshPass()
 
 void MeshPass::setMesh(std::shared_ptr<const MeshSnapshot> mesh)
 {
+    if (mesh != m_mesh)
+        m_slopesUp = false; // S5e E3'(b): another geometry's slopes
     m_mesh = std::move(mesh);
 }
 
@@ -403,6 +421,7 @@ void MeshPass::release()
     m_edgeTextureRows = 0;
     m_edgeTextureEdges = 0;
     m_perEdge = false;
+    m_slopeRule = {};
     m_edgesSelected = false;
     m_ringed = false;
     m_uniformStride = 0;
@@ -623,6 +642,7 @@ bool MeshPass::ensureTextures(QRhi *rhi, QRhiResourceUpdateBatch *updates)
             return false;
         m_edgeTextureRows = edgeRows;
         m_edgeTextureEdges = edges;
+        m_slopesUp = false;
         m_colorsRevision = 0;
         m_selectionRevision = 0;
         m_uploadedEdgeFlags.clear();
@@ -700,11 +720,14 @@ bool MeshPass::ensureTextures(QRhi *rhi, QRhiResourceUpdateBatch *updates)
                                    QRhiTextureSubresourceUploadDescription(
                                        texels.data(), quint32(texels.size() * sizeof(quint32)))));
         // C6b: the edge strokes travel with the colors; without any, the flag goes off (the
-        // textures are rewritten only to clear strokes they held).
+        // textures are rewritten only to clear strokes they held). S5e E3'(b): the slope rule
+        // reads the geometry's edge slopes in the width texture instead (below), so its
+        // restyle uploads no edge data.
         const std::size_t edgeCount = m_mesh->edgeSlopes.size();
         const bool edgesFit = colorsFit && edgeCount > 0 &&
                               m_colors->edgeColors.size() == edgeCount &&
                               m_colors->edgeWidths.size() == edgeCount;
+        const bool slopeRule = colorsFit && edgeCount > 0 && m_colors->slopeStrokes.on;
         if (edgesFit || m_perEdge) {
             const std::size_t edgeTexels =
                 std::size_t(kCellTextureWidth) * std::size_t(m_edgeTextureRows);
@@ -728,13 +751,29 @@ bool MeshPass::ensureTextures(QRhi *rhi, QRhiResourceUpdateBatch *updates)
                         edgeWidths.data(), quint32(edgeWidths.size() * sizeof(float)))));
             m_stats.uploadedEdges = true;
             m_stats.uploadedBytes += qint64(edgeTexels * (sizeof(quint32) + sizeof(float)));
+            m_slopesUp = false; // the width texture holds the strokes' widths
         }
         m_perEdge = edgesFit;
+        m_slopeRule = slopeRule ? m_colors->slopeStrokes : MeshColorsSnapshot::SlopeStrokes{};
         m_colorsRevision = wantColors;
         m_stats.uploadedColors = true;
         m_stats.uploadedBytes += qint64(texels.size() * sizeof(quint32));
     }
-    m_stats.styledEdges = m_perEdge ? int(m_mesh->edgeSlopes.size()) : 0;
+    // S5e E3'(b): the geometry's edge slopes, once, while the slope rule draws.
+    if (m_slopeRule.on && !m_slopesUp) {
+        std::vector<float> slopes(std::size_t(kCellTextureWidth) * std::size_t(m_edgeTextureRows),
+                                  0.0f);
+        std::copy_n(m_mesh->edgeSlopes.cbegin(), m_mesh->edgeSlopes.size(), slopes.begin());
+        updates->uploadTexture(
+            m_edgeWidthTexture.get(),
+            QRhiTextureUploadEntry(0, 0,
+                                   QRhiTextureSubresourceUploadDescription(
+                                       slopes.data(), quint32(slopes.size() * sizeof(float)))));
+        m_slopesUp = true;
+        m_stats.uploadedEdges = true;
+        m_stats.uploadedBytes += qint64(slopes.size() * sizeof(float));
+    }
+    m_stats.styledEdges = m_perEdge || m_slopeRule.on ? int(m_mesh->edgeSlopes.size()) : 0;
     const bool flagsFit = m_selection && m_selection->cellCount == m_mesh->cellCount &&
                           m_selection->flags.size() >= std::size_t(m_mesh->cellCount);
     const quint64 wantFlags = flagsFit ? m_selection->revision : 0;
@@ -1670,7 +1709,7 @@ void MeshPass::writeLocatorUniforms(QRhi *rhi, QRhiResourceUpdateBatch *updates,
     block[76] = float(0.5 * m_edgeWidth * dpr);                   // edge half width, device px
     block[77] = float(0.5 * kSelectionEdgeWidth * dpr);           // selection outline half width
     block[78] = m_edgeFade ? float(kEdgeFadePixels * dpr) : 0.0f; // edges fade under this size
-    block[79] = m_perEdge ? 1.0f : 0.0f;                          // C6b: strokes per edge
+    block[79] = m_perEdge ? 1.0f : (m_slopeRule.on ? 2.0f : 0.0f); // C6b; S5e E3'(b): 2 the rule
     putColor(block + 80, m_edgeColor.isValid() ? m_edgeColor : QColor(Qt::transparent));
     putColor(block + 84, kSelectionFill);
     putColor(block + 88, kSelectionEdge);
@@ -1686,6 +1725,7 @@ void MeshPass::writeLocatorUniforms(QRhi *rhi, QRhiResourceUpdateBatch *updates,
     block[106] = 0.0f;                      // S4b: free (the leaves come from their list)
     block[107] = m_bedLocate ? 1.0f : 0.0f; // S4: bed mode: the point must lie on the bed plane
     putRing(block + 112, m_selectionRevision != 0 ? m_selection.get() : nullptr, m_ringed, dpr);
+    putSlopeRule(block + 164, m_slopeRule); // S5e E3'(b)
     // One slot per draw: the first draws the cells, each its two field layers, the last the
     // edges and the selection over everything.
     const int draws = locatorDraws();
@@ -1766,7 +1806,7 @@ void MeshPass::writeUniforms(QRhi *rhi, QRhiResourceUpdateBatch *updates, const 
     block[44] = float(0.5 * m_edgeWidth * dpr);         // edge half width, device px
     block[45] = float(0.5 * kSelectionEdgeWidth * dpr); // selection outline half width
     block[46] = m_edgeFade ? float(kEdgeFadePixels * dpr) : 0.0f; // edges fade under this size
-    block[47] = m_perEdge ? 1.0f : 0.0f;                // C6b: strokes per edge in the textures
+    block[47] = m_perEdge ? 1.0f : (m_slopeRule.on ? 2.0f : 0.0f); // C6b; S5e E3'(b): 2 the rule
     putColor(block + 48, m_edgeColor);
     putColor(block + 52, kSelectionFill);
     putColor(block + 56, kSelectionEdge);
@@ -1777,6 +1817,7 @@ void MeshPass::writeUniforms(QRhi *rhi, QRhiResourceUpdateBatch *updates, const 
     // Owner 2026-12-10: the selected edges' stroke half width in device px; 0 while none is.
     block[66] = m_edgesSelected ? float(0.5 * kSelectedEdgeWidth * dpr) : 0.0f;
     putRing(block + 112, m_selectionRevision != 0 ? m_selection.get() : nullptr, m_ringed, dpr);
+    putSlopeRule(block + 164, m_slopeRule); // S5e E3'(b)
     const Mat4d viewMatrix = view.viewMatrix();
     const auto writeSlots = [&](quint32 first) {
         for (std::size_t c = 0; c < m_ranges.size(); ++c) {

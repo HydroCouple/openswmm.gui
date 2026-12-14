@@ -5041,9 +5041,11 @@ void TestSceneMesh::steepEdgesDrawWide()
 {
     // C6b: 2D's slope emphasis in 3D: with the results layer's edge row over the slope break
     // 0.7, the east-west edges (0.943 of the steepest) and the diagonals (1) draw 4 px red, the
-    // north-south edges (0.471) 1 px black; the colors carry the strokes per edge, the shader
-    // draws the nearest edge's. With the emphasis off every edge draws the base stroke and the
-    // colors carry none. The results' row ignores attribute keys (2D draws it by slope alone).
+    // north-south edges (0.471) 1 px black; the shader draws the nearest edge's stroke. S5e
+    // E3'(b): the colors carry the rule (slopeStrokes), not a stroke per edge; the edges' slopes
+    // go up with the geometry, so a restyle uploads no edge data. With the emphasis off every
+    // edge draws the base stroke. The results' row ignores attribute keys (2D draws it by slope
+    // alone).
     Device device = openDevice();
     if (!device.rhi)
         QSKIP("No QRhi device with texture arrays");
@@ -5058,22 +5060,24 @@ void TestSceneMesh::steepEdgesDrawWide()
     QVERIFY(colors);
     QCOMPARE(colors->edgeWidth, 1.0);
     QCOMPARE(colors->edgeColor, QColor(0, 0, 0, 220));
-    QCOMPARE(colors->edgeColors.size(), std::size_t(19));
-    QCOMPARE(colors->edgeWidths.size(), std::size_t(19));
-    int wide = 0;
-    for (std::size_t e = 0; e < 19; ++e) {
-        const bool steep = snapshot->edgeSlopes[e] > 0.7f;
-        wide += steep ? 1 : 0;
-        QCOMPARE(double(colors->edgeWidths[e]), steep ? 4.0 : 1.0);
-        QCOMPARE(unpack(colors->edgeColors[e]).rgba(),
-                 steep ? QColor(220, 30, 30).rgba() : QColor(0, 0, 0, 220).rgba());
-    }
+    QVERIFY2(colors->edgeColors.empty() && colors->edgeWidths.empty(),
+             "the slope emphasis built a stroke per edge");
+    const MeshColorsSnapshot::SlopeStrokes &slope = colors->slopeStrokes;
+    QVERIFY2(slope.on, "the colors carry no slope rule");
+    QCOMPARE(slope.split, 0.7f);
+    QCOMPARE(double(slope.thinWidth), 1.0);
+    QCOMPARE(double(slope.wideWidth), 4.0);
+    QCOMPARE(unpack(slope.thinColor).rgba(), QColor(0, 0, 0, 220).rgba());
+    QCOMPARE(unpack(slope.wideColor).rgba(), QColor(220, 30, 30).rgba());
+    const int wide = int(std::count_if(snapshot->edgeSlopes.cbegin(), snapshot->edgeSlopes.cend(),
+                                       [&](float s) { return s > slope.split; }));
     QCOMPARE(wide, 12); // 6 east-west edges, 4 diagonals, the quad's 2 east-west edges
     // Without the colors' geometry, no strokes per edge; the base stroke alone.
     const auto plain = buildMeshColors(layer);
     QVERIFY(plain);
     QVERIFY(plain->edgeColors.empty());
     QVERIFY(plain->edgeWidths.empty());
+    QVERIFY(!plain->slopeStrokes.on);
 
     SceneCameraModel camera;
     lookDown(camera, frame);
@@ -5109,14 +5113,97 @@ void TestSceneMesh::steepEdgesDrawWide()
     QVERIFY(!pass->stats().uploadedEdges);
     QCOMPARE(pass->stats().styledEdges, 19);
 
-    // The emphasis off: every edge the base stroke; the textures are cleared once, then rest.
+    // S5e E3'(b): a restyle (break 0.4: the north-south edges go wide too; wide in blue)
+    // uploads no edge data.
+    style->setSlopeBreak(0.4);
+    style->setWideColor(QColor(30, 30, 220));
+    colors = buildMeshColors(layer, nullptr, snapshot.get());
+    QVERIFY(colors && colors->slopeStrokes.on);
+    pass->setColors(colors);
+    image = offscreen.draw(renderer, input);
+    image.save(outputDir() + QStringLiteral("/edges-slope-restyled.png"));
+    QVERIFY2(!pass->stats().uploadedEdges, "the restyled emphasis uploaded edge data");
+    QCOMPARE(pass->stats().styledEdges, 19);
+    const auto bluish = [](const QColor &c) {
+        return c.blue() > c.red() + 60 && c.blue() > c.green() + 60;
+    };
+    const QColor wideNow = image.pixelColor(pixelOf(camera, edgeMidpoint(layer, frame, 1, 4)));
+    QVERIFY2(
+        bluish(wideNow),
+        qPrintable(QStringLiteral("north-south edge %1 after the restyle").arg(wideNow.name())));
+    // The break exactly at the east-west edges' slope (edge 0 is one; the quad's two share it):
+    // they are not over it (2D's rule) and draw thin; the diagonals (the steepest) still wide.
+    const float eastWestSlope = snapshot->edgeSlopes[0];
+    QCOMPARE(std::count(snapshot->edgeSlopes.cbegin(), snapshot->edgeSlopes.cend(), eastWestSlope),
+             std::ptrdiff_t(8));
+    style->setSlopeBreak(double(eastWestSlope));
+    colors = buildMeshColors(layer, nullptr, snapshot.get());
+    QVERIFY(colors && colors->slopeStrokes.split == eastWestSlope);
+    pass->setColors(colors);
+    image = offscreen.draw(renderer, input);
+    const QColor atBreak = image.pixelColor(pixelOf(camera, edgeMidpoint(layer, frame, 3, 4)));
+    const QColor overBreak = image.pixelColor(pixelOf(camera, edgeMidpoint(layer, frame, 0, 4)));
+    QVERIFY2(!bluish(atBreak) && bluish(overBreak),
+             qPrintable(QStringLiteral("at the break: east-west edge %1, diagonal %2")
+                            .arg(atBreak.name(), overBreak.name())));
+    style->setSlopeBreak(0.7);
+    style->setWideColor(QColor(220, 30, 30));
+
+    // Strokes per edge (a keyed row's: every edge 4 px blue) then the rule again: the edges'
+    // slopes go up again (the width texture held the widths), and the strokes are the rule's.
+    auto keyed = std::make_shared<MeshColorsSnapshot>(*colors);
+    keyed->revision |= quint64(1) << 63; // its own: no build reaches it
+    keyed->slopeStrokes = {};
+    keyed->edgeColors.assign(19, quint32(0xffdc1e1eu)); // ABGR: (30, 30, 220, 255)
+    keyed->edgeWidths.assign(19, 4.0f);
+    pass->setColors(keyed);
+    offscreen.draw(renderer, input);
+    QVERIFY(pass->stats().uploadedEdges);
+    colors = buildMeshColors(layer, nullptr, snapshot.get());
+    QVERIFY(colors && colors->slopeStrokes.on);
+    pass->setColors(colors);
+    image = offscreen.draw(renderer, input);
+    QVERIFY2(pass->stats().uploadedEdges, "the slopes did not go up again after a keyed row");
+    const QColor eastWestAgain =
+        image.pixelColor(pixelOf(camera, edgeMidpoint(layer, frame, 3, 4)));
+    const QColor northSouthAgain =
+        image.pixelColor(pixelOf(camera, edgeMidpoint(layer, frame, 1, 4)));
+    QVERIFY2(reddish(eastWestAgain),
+             qPrintable(QStringLiteral("east-west edge %1").arg(eastWestAgain.name())));
+    QVERIFY2(!reddish(northSouthAgain) && !bluish(northSouthAgain),
+             qPrintable(QStringLiteral("north-south edge %1").arg(northSouthAgain.name())));
+
+    // Another geometry with as many edges (its slopes turned: the north-south edges steepest, the
+    // others level) draws by its own slopes; so does the pass once released.
+    auto turned = std::make_shared<MeshSnapshot>(*snapshot);
+    for (float &s : turned->edgeSlopes)
+        s = s > 0.7f ? 0.0f : 1.0f;
+    pass->setMesh(turned);
+    for (const char *when : {"another geometry", "the pass released"}) {
+        if (std::strcmp(when, "the pass released") == 0)
+            renderer.release();
+        image = offscreen.draw(renderer, input);
+        QVERIFY2(pass->stats().uploadedEdges,
+                 qPrintable(QStringLiteral("%1: no slopes went up").arg(QLatin1String(when))));
+        const QColor eastWest = image.pixelColor(pixelOf(camera, edgeMidpoint(layer, frame, 3, 4)));
+        const QColor northSouth =
+            image.pixelColor(pixelOf(camera, edgeMidpoint(layer, frame, 1, 4)));
+        QVERIFY2(reddish(northSouth) && !reddish(eastWest),
+                 qPrintable(QStringLiteral("%1: north-south edge %2, east-west edge %3")
+                                .arg(QLatin1String(when), northSouth.name(), eastWest.name())));
+    }
+    pass->setMesh(snapshot);
+    offscreen.draw(renderer, input);
+
+    // The emphasis off: every edge the base stroke; the slopes stay up (nothing uploaded).
     style->setUseSlopeDrivenWidth(false);
     colors = buildMeshColors(layer, nullptr, snapshot.get());
     QVERIFY(colors);
     QVERIFY(colors->edgeColors.empty());
+    QVERIFY(!colors->slopeStrokes.on);
     pass->setColors(colors);
     image = offscreen.draw(renderer, input);
-    QVERIFY(pass->stats().uploadedEdges);
+    QVERIFY(!pass->stats().uploadedEdges);
     QCOMPARE(pass->stats().styledEdges, 0);
     const QColor thin = image.pixelColor(pixelOf(camera, edgeMidpoint(layer, frame, 3, 4)));
     QVERIFY2(!reddish(thin), qPrintable(QStringLiteral("east-west edge %1").arg(thin.name())));
@@ -5129,9 +5216,10 @@ void TestSceneMesh::steepEdgesDrawWide()
     style->setWidthByAttributeKey("Length");
     colors = buildMeshColors(layer, nullptr, snapshot.get());
     QVERIFY(colors);
-    QCOMPARE(colors->edgeColors.size(), std::size_t(19));
-    QCOMPARE(double(colors->edgeWidths[0]), 4.0); // (0, 1) east-west: wide
-    QCOMPARE(double(colors->edgeWidths[1]), 1.0); // (1, 4) north-south: thin
+    QVERIFY(colors->edgeColors.empty());
+    QVERIFY(colors->slopeStrokes.on);
+    QCOMPARE(colors->slopeStrokes.split, 0.7f);
+    QCOMPARE(double(colors->slopeStrokes.wideWidth), 4.0);
     renderer.release();
 }
 
@@ -5265,16 +5353,18 @@ void TestSceneMesh::edgesTakeTheirRowsAttributes()
     style->setWideColor(QColor(220, 30, 30));
     colors = buildMeshColors(meshLayer, snapshot.get());
     QVERIFY(colors);
-    QCOMPARE(colors->edgeColors.size(), std::size_t(19));
-    int wide = 0;
-    for (std::size_t e = 0; e < 19; ++e) {
-        const bool steep = snapshot->edgeSlopes[e] > 0.7f;
-        wide += steep ? 1 : 0;
-        QCOMPARE(double(colors->edgeWidths[e]), steep ? 4.0 : 1.0);
-        QCOMPARE(unpack(colors->edgeColors[e]).rgba(),
-                 steep ? QColor(220, 30, 30).rgba() : QColor(0, 0, 0, 220).rgba());
-    }
-    QVERIFY(wide > 0 && wide < 19);
+    QVERIFY(colors->edgeColors.empty() && colors->edgeWidths.empty()); // S5e E3'(b): the rule
+    QVERIFY(colors->slopeStrokes.on);
+    QCOMPARE(colors->slopeStrokes.split, 0.7f);
+    QCOMPARE(double(colors->slopeStrokes.thinWidth), 1.0);
+    QCOMPARE(double(colors->slopeStrokes.wideWidth), 4.0);
+    QCOMPARE(unpack(colors->slopeStrokes.thinColor).rgba(), QColor(0, 0, 0, 220).rgba());
+    QCOMPARE(unpack(colors->slopeStrokes.wideColor).rgba(), QColor(220, 30, 30).rgba());
+    const auto steepEdges = [&] {
+        return int(std::count_if(snapshot->edgeSlopes.cbegin(), snapshot->edgeSlopes.cend(),
+                                 [&](float s) { return s > colors->slopeStrokes.split; }));
+    };
+    QVERIFY(steepEdges() > 0 && steepEdges() < 19);
     scheme = style->scheme();
     scheme.setMode(OpenSWMM::Render::ClassificationScheme::ClassMode::Classified);
     scheme.setMethod(OpenSWMM::Render::BinMethod::EqualInterval);
@@ -5283,10 +5373,13 @@ void TestSceneMesh::edgesTakeTheirRowsAttributes()
     colors = buildMeshColors(meshLayer, snapshot.get());
     QVERIFY(colors);
     const QColor last = style->scheme().colorForClass(2, 3);
-    for (std::size_t e = 0; e < 19; ++e) {
-        QCOMPARE(double(colors->edgeWidths[e]), 4.0);
-        QCOMPARE(unpack(colors->edgeColors[e]).rgba(), last.rgba());
-    }
+    QVERIFY(colors->slopeStrokes.on);
+    QVERIFY(std::abs(double(colors->slopeStrokes.split) - 1.0 / 3.0) < 1e-6);
+    QCOMPARE(unpack(colors->slopeStrokes.thinColor).rgba(),
+             style->scheme().colorForClass(0, 3).rgba());
+    QCOMPARE(unpack(colors->slopeStrokes.wideColor).rgba(), last.rgba());
+    QCOMPARE(double(colors->slopeStrokes.wideWidth), 4.0);
+    QCOMPARE(steepEdges(), 19);
 
     // Under results (the results' geometry, the same cells), the terrain's row reads its values
     // by that geometry's edges: the length colors again.

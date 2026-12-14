@@ -744,6 +744,13 @@ struct Scene3D {
                 f.mix(quint64(qHashBits(colors->edgeColors.data(), colors->edgeColors.size() * 4)));
             if (!colors->edgeWidths.empty())
                 f.mix(quint64(qHashBits(colors->edgeWidths.data(), colors->edgeWidths.size() * 4)));
+            // S5e E3'(b): the slope rule.
+            const MeshColorsSnapshot::SlopeStrokes &slope = colors->slopeStrokes;
+            f.mix(quint64(slope.on));
+            f.mix(double(slope.split));
+            f.mix(quint64(slope.thinColor) << 32 | slope.wideColor);
+            f.mix(double(slope.thinWidth));
+            f.mix(double(slope.wideWidth));
             s.cells = f.h;
         }
         if (const auto fields = item->meshFields())
@@ -1300,6 +1307,7 @@ private slots:
     void aStepsLevelsLandAfterIt();
     void aReliefChangeKeepsTheLevels();
     void aZoomed2DRegionLeavesThe3DWhole();
+    void aSlopeRestyleReachesTheView();
     void theWaterRowStylesAndHidesIt();
     void animateRunsTheWaterClock();
     // P5.7e
@@ -4180,6 +4188,32 @@ void TestGlobeMeshView::aZoomed2DRegionLeavesThe3DWhole()
              qPrintable(QStringLiteral("the 2D Canvas never showed its region's frame again: ") +
                         regionState()));
     QCOMPARE(h.results->hydraulicRegionCellCount(), region);
+}
+
+void TestGlobeMeshView::aSlopeRestyleReachesTheView()
+{
+    // S5e E3'(b) (2026-12-14): the view's colors carry the results' slope emphasis as a rule (no
+    // stroke per edge); a restyle (the wide color) reaches the view, which takes the new rule.
+    Harness h;
+    QVERIFY(h.open());
+    QVERIFY(h.addResults());
+    QVERIFY(h.waitForMesh());
+    const auto colors = h.globe->meshColors();
+    QVERIFY2(colors->slopeStrokes.on && colors->edgeColors.empty(),
+             "the fixture's edges draw no slope rule");
+    const QColor wide(30, 200, 90);
+    const quint32 rgb =
+        quint32(wide.red()) | quint32(wide.green()) << 8 | quint32(wide.blue()) << 16;
+    QVERIFY((colors->slopeStrokes.wideColor & 0xffffffu) != rgb);
+    h.results->meshEdgeSublayer()->edgeStyle()->setWideColor(wide);
+    QVERIFY2(QTest::qWaitFor(
+                 [&] {
+                     const auto now = h.globe->meshColors();
+                     return now && now->slopeStrokes.on &&
+                            (now->slopeStrokes.wideColor & 0xffffffu) == rgb;
+                 },
+                 5000),
+             "the view kept the old slope rule");
 }
 
 void TestGlobeMeshView::theWaterRowStylesAndHidesIt()

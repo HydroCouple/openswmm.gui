@@ -469,6 +469,10 @@ private:
     int m_edgeTextureRows = 0;  ///< C6b: rows of the edge textures.
     int m_edgeTextureEdges = 0; ///< C6b: the edges they were sized for.
     bool m_perEdge = false;     ///< C6b: the uploaded colors carry per-edge strokes.
+    /// S5e E3'(b): the uploaded colors' slope rule (on: the shaders draw it), and whether the
+    /// width texture holds m_mesh's edge slopes (the rule reads them there).
+    MeshColorsSnapshot::SlopeStrokes m_slopeRule;
+    bool m_slopesUp = false;
     bool m_edgesSelected = false; ///< Owner 2026-12-10: the uploaded selection flags edges.
     bool m_ringed = false;        ///< Owner 2026-12-12: the uploaded edge flags carry ring codes.
     /// Scalability S1: what the flag textures hold (empty: nothing written yet), so a selection

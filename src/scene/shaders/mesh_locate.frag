@@ -87,6 +87,12 @@ layout(std140, binding = 0) uniform Locate {
     vec4 coupledFill;    // straight RGBA, over a coupled cell
     vec4 coupledOutline; // straight RGBA, along a coupled cell's edges
     vec4 ring;           // the edge flags carry the ring (1), coupled outline half width (device px)
+    // S5e E3'(b) (MeshPass putSlopeRule): the slope rule (edge.w 2): an edge whose slope (the
+    // edgeWidths texture holds the geometry's) is over slope.x draws slopeWide slope.z px wide,
+    // else slopeThin slope.y px (straight RGBA; logical px).
+    vec4 slopeThin;
+    vec4 slopeWide;
+    vec4 slope;
 } locate;
 
 // mesh_field.frag's Field block, for each of the draw's two field layers.
@@ -600,8 +606,14 @@ void main()
     if (edges && locate.edge.w > 0.5) {
         uint id = nearestEdge;
         if (id != kNone) {
-            edgeColor = texelFetch(edgeColors, narrow(id), 0);
-            edgeHalf = 0.5 * texelFetch(edgeWidths, narrow(id), 0).r * locate.viewport.z;
+            if (locate.edge.w > 1.5) { // S5e E3'(b): the slope rule
+                bool steep = texelFetch(edgeWidths, narrow(id), 0).r > locate.slope.x;
+                edgeColor = steep ? locate.slopeWide : locate.slopeThin;
+                edgeHalf = 0.5 * (steep ? locate.slope.z : locate.slope.y) * locate.viewport.z;
+            } else {
+                edgeColor = texelFetch(edgeColors, narrow(id), 0);
+                edgeHalf = 0.5 * texelFetch(edgeWidths, narrow(id), 0).r * locate.viewport.z;
+            }
         }
     }
     // Owner 2026-12-12: a boundary Wall's wireframe stroke in the Wall color (2D's pass 2b).

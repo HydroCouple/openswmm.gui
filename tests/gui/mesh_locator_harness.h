@@ -755,6 +755,7 @@ struct Scene {
         auto plain = std::make_shared<MeshColorsSnapshot>(*built);
         plain->edgeColors.clear();
         plain->edgeWidths.clear();
+        plain->slopeStrokes = {}; // S5e E3'(b)
         plain->edgeWidth = 1.0;
         plain->edgeColor = QColor(20, 20, 20, 230);
         return plain;

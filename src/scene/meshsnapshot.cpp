@@ -1152,8 +1152,9 @@ const OpenSWMM::Render::MeshEdgeSublayer *meshLayerEdges(const SWMM2DMeshLayer &
  *        the base width without a value, nothing (alpha 0) for a hidden category. Otherwise,
  *        with the slope emphasis on and a sloping mesh, the edges over the slope break (a
  *        share of the steepest edge) take the wide width and color; the mesh layer's row
- *        takes its customized scheme's break and end colors. Leaves \p out's arrays empty
- *        when every edge draws the base stroke.
+ *        takes its customized scheme's break and end colors. S5e E3'(b): that rule goes in
+ *        \p out's slopeStrokes (the shader applies it to the geometry's edge slopes), so
+ *        \p out's arrays stay empty but for a keyed row.
  * \param mesh The mesh layer the row's attribute keys read, or null (the results layer's
  *        row has none; 2D draws it by slope alone).
  */
@@ -1262,17 +1263,12 @@ void edgeStrokesOf(const OpenSWMM::Render::MeshEdgeSublayer &row, const MeshSnap
             wide = scheme.colorForClass(scheme.classCount() - 1, scheme.classCount());
         }
     }
-    const quint32 thinColor = packAt(thin);
-    const quint32 wideColor = packAt(wide);
-    const float thinWidth = float(std::max(0.1, style->lineWidthPx()));
-    const float wideWidth = float(std::max(0.1, style->wideWidthPx()));
-    out.edgeColors.resize(count);
-    out.edgeWidths.resize(count);
-    for (std::size_t e = 0; e < count; ++e) {
-        const bool steep = geometry.edgeSlopes[e] > float(split);
-        out.edgeColors[e] = steep ? wideColor : thinColor;
-        out.edgeWidths[e] = steep ? wideWidth : thinWidth;
-    }
+    out.slopeStrokes.on = true;
+    out.slopeStrokes.split = float(split);
+    out.slopeStrokes.thinColor = packAt(thin);
+    out.slopeStrokes.wideColor = packAt(wide);
+    out.slopeStrokes.thinWidth = float(std::max(0.1, style->lineWidthPx()));
+    out.slopeStrokes.wideWidth = float(std::max(0.1, style->wideWidthPx()));
 }
 
 /*! \brief The mesh layer's cells' corner-mean beds, in its units, and its bed range. */
@@ -2306,7 +2302,13 @@ bool sameMeshColors(const MeshColorsSnapshot *a, const MeshColorsSnapshot *b)
     return a->cellCount == b->cellCount && a->time == b->time &&
            a->frameRevision == b->frameRevision && a->edgeWidth == b->edgeWidth &&
            a->edgeColor == b->edgeColor && a->colors == b->colors &&
-           a->edgeColors == b->edgeColors && sameBits(a->edgeWidths, b->edgeWidths);
+           a->edgeColors == b->edgeColors && sameBits(a->edgeWidths, b->edgeWidths) &&
+           a->slopeStrokes.on == b->slopeStrokes.on &&
+           a->slopeStrokes.split == b->slopeStrokes.split &&
+           a->slopeStrokes.thinColor == b->slopeStrokes.thinColor &&
+           a->slopeStrokes.wideColor == b->slopeStrokes.wideColor &&
+           a->slopeStrokes.thinWidth == b->slopeStrokes.thinWidth &&
+           a->slopeStrokes.wideWidth == b->slopeStrokes.wideWidth;
 }
 
 bool sameMeshFields(const MeshFieldsSnapshot *a, const MeshFieldsSnapshot *b)

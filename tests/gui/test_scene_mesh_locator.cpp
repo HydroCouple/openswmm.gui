@@ -206,6 +206,7 @@ private slots:
     void locatorMatchesTheDecal_data();
     void locatorMatchesTheDecal();
     void locatorStrokesMatchTheDecal();
+    void slopeStrokesDrawAsTheirArrays();
     void locatorFieldsMatchTheDecal_data();
     void locatorFieldsMatchTheDecal();
     void locatorSelectedEdgesMatchTheDecal();
@@ -1392,27 +1393,124 @@ void TestSceneMeshLocator::locatorStrokesMatchTheDecal()
             QSKIP("No QRhi device with texture arrays");
         QFAIL(qPrintable(error));
     }
-    // The fixture's own colors: 2D's slope emphasis gives every edge its own stroke (C6b), drawn
-    // under one edge style that lets edges draw at all.
+    // The fixture's own colors: 2D's slope emphasis gives every edge its own stroke (C6b; S5e
+    // E3'(b): by the rule in slopeStrokes), drawn under one edge style that lets edges draw.
     const std::shared_ptr<const MeshColorsSnapshot> built =
         buildMeshColors(*scene.loaded.results, nullptr, scene.ground.get(), false);
     QVERIFY(built);
     auto styled = std::make_shared<MeshColorsSnapshot>(*built);
     styled->edgeWidth = 1.0;
     styled->edgeColor = QColor(20, 20, 20, 230);
-    QVERIFY2(styled->edgeColors.size() == scene.ground->edgeSlopes.size() &&
-                 styled->edgeWidths.size() == scene.ground->edgeSlopes.size() &&
-                 !styled->edgeColors.empty(),
-             "the fixture's colors carry no stroke per edge");
-    const int stroked = int(std::count_if(styled->edgeColors.begin(), styled->edgeColors.end(),
-                                          [](quint32 c) { return (c >> 24) != 0u; }));
-    qInfo("%d of %zu edges have a stroke of their own", stroked, styled->edgeColors.size());
-    QVERIFY2(stroked > 0, "no edge has a stroke of its own");
+    QVERIFY2(styled->slopeStrokes.on, "the fixture's colors carry no slope rule");
+    const auto &slopes = scene.ground->edgeSlopes;
+    const int steep = int(std::count_if(slopes.cbegin(), slopes.cend(),
+                                        [&](float s) { return s > styled->slopeStrokes.split; }));
+    qInfo("%d of %zu edges are over the slope break", steep, slopes.size());
+    QVERIFY2(steep > 0 && steep < int(slopes.size()), "no edge has a stroke of its own");
     scene.colors = styled;
     scene.compareViews(QStringLiteral("strokes"), [](const MeshPass::Stats &s, const char *who) {
         QVERIFY2(s.styledEdges > 0,
                  qPrintable(QStringLiteral("%1 drew no stroke per edge").arg(QLatin1String(who))));
     });
+}
+
+void TestSceneMeshLocator::slopeStrokesDrawAsTheirArrays()
+{
+    // S5e E3'(b) (2026-12-14): the slope emphasis drawn by the shaders from the edges' slopes
+    // (slopeStrokes) paints what C6b's strokes per edge painted (the same rule expanded into
+    // edgeColors and edgeWidths): the prism decal and the locator, from three cameras.
+    Scene scene;
+    QString error;
+    if (!scene.open(&error)) {
+        if (error.isEmpty())
+            QSKIP("No QRhi device with texture arrays");
+        QFAIL(qPrintable(error));
+    }
+    const std::shared_ptr<const MeshColorsSnapshot> built =
+        buildMeshColors(*scene.loaded.results, nullptr, scene.ground.get(), false);
+    QVERIFY(built);
+    auto rule = std::make_shared<MeshColorsSnapshot>(*built);
+    rule->edgeWidth = 1.0;
+    rule->edgeColor = QColor(20, 20, 20, 230);
+    QVERIFY2(rule->slopeStrokes.on && rule->edgeColors.empty(),
+             "the fixture's colors carry no slope rule");
+    // The break exactly at the slope most edges share (inside 0 to 1): those edges are not over
+    // it and draw thin, as the strokes per edge drew them (2D's rule: over the break).
+    const std::vector<float> &slopes = scene.ground->edgeSlopes;
+    std::map<float, int> shared;
+    for (float s : slopes)
+        if (s > 0.0f && s < 1.0f)
+            ++shared[s];
+    const auto most =
+        std::max_element(shared.cbegin(), shared.cend(),
+                         [](const auto &a, const auto &b) { return a.second < b.second; });
+    QVERIFY(most != shared.cend());
+    rule->slopeStrokes.split = most->first;
+    qInfo("the break at %.9g, the slope of %d edges", double(most->first), most->second);
+    const MeshColorsSnapshot::SlopeStrokes slope = rule->slopeStrokes;
+    QVERIFY(slope.thinColor != slope.wideColor && slope.thinWidth != slope.wideWidth);
+    auto arrays = std::make_shared<MeshColorsSnapshot>(*rule);
+    arrays->slopeStrokes = {};
+    arrays->edgeColors.resize(slopes.size());
+    arrays->edgeWidths.resize(slopes.size());
+    int steep = 0;
+    for (std::size_t e = 0; e < slopes.size(); ++e) {
+        const bool wide = slopes[e] > slope.split;
+        steep += wide ? 1 : 0;
+        arrays->edgeColors[e] = wide ? slope.wideColor : slope.thinColor;
+        arrays->edgeWidths[e] = wide ? slope.wideWidth : slope.thinWidth;
+    }
+    QVERIFY2(steep > 0 && steep < int(slopes.size()), "every edge draws the same stroke");
+    const QString dir = QStringLiteral(SCENE_TEST_OUTPUT) + QStringLiteral("/slope-rule");
+    QDir().mkpath(dir);
+    const struct {
+        const char *name;
+        double range, tilt, heading;
+        bool atCorner;
+    } views[] = {{"overview", 0.7, 7.0, 8.0, false},
+                 {"street", 60.0, 35.0, 70.0, true},
+                 {"orbit", 0.25, 37.0, 60.0, false}};
+    for (int which : {1, 2}) {
+        for (const auto &view : views) {
+            scene.camera.setMode(SceneCameraModel::Mode::Perspective);
+            scene.camera.lookAt(view.atCorner ? scene.corner : scene.center,
+                                view.atCorner ? view.range : view.range * scene.diagonal, view.tilt,
+                                view.heading);
+            const GlobeRenderer::FrameInput input = scene.frameInput();
+            QImage byRule;
+            QImage byArrays;
+            MeshPass::Stats ruleStats;
+            MeshPass::Stats arrayStats;
+            scene.colors = rule;
+            QVERIFY(scene.draw(input, which, &byRule, &ruleStats));
+            scene.colors = arrays;
+            QVERIFY(scene.draw(input, which, &byArrays, &arrayStats));
+            const QString tag = QStringLiteral("%1-%2").arg(which == 1 ? "decal" : "locator",
+                                                            QLatin1String(view.name));
+            byRule.save(dir + QStringLiteral("/rule-") + tag + QStringLiteral(".png"));
+            byArrays.save(dir + QStringLiteral("/arrays-") + tag + QStringLiteral(".png"));
+            QVERIFY2(ruleStats.styledEdges > 0 && arrayStats.styledEdges > 0,
+                     qPrintable(tag + QStringLiteral(": no stroke per edge drawn")));
+            QCOMPARE(byRule.size(), byArrays.size());
+            int differ = 0;
+            int worst = 0;
+            for (int y = 0; y < byRule.height(); ++y)
+                for (int x = 0; x < byRule.width(); ++x) {
+                    const QRgb a = byRule.pixel(x, y);
+                    const QRgb b = byArrays.pixel(x, y);
+                    const int d =
+                        std::max({std::abs(qRed(a) - qRed(b)), std::abs(qGreen(a) - qGreen(b)),
+                                  std::abs(qBlue(a) - qBlue(b)), std::abs(qAlpha(a) - qAlpha(b))});
+                    differ += d > 0 ? 1 : 0;
+                    worst = std::max(worst, d);
+                }
+            qInfo("%s: %d pixels differ, by %d at most", qPrintable(tag), differ, worst);
+            QVERIFY2(worst <= 1, qPrintable(QStringLiteral("%1: %2 pixels differ, by %3 at most")
+                                                .arg(tag)
+                                                .arg(differ)
+                                                .arg(worst)));
+        }
+    }
 }
 
 void TestSceneMeshLocator::locatorFieldsMatchTheDecal_data()
@@ -1711,6 +1809,7 @@ void TestSceneMeshLocator::locatorMeasurement()
             *buildMeshColors(*results, nullptr, ground.get(), false));
         plain->edgeColors.clear();
         plain->edgeWidths.clear();
+        plain->slopeStrokes = {}; // S5e E3'(b)
         plain->edgeWidth = 1.0;
         plain->edgeColor = QColor(20, 20, 20, 230);
         return std::shared_ptr<const MeshColorsSnapshot>(plain);

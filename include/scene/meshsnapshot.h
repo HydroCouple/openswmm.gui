@@ -222,16 +222,30 @@ struct MeshColorsSnapshot {
     QColor edgeColor; ///< The row's straight color with its opacity applied; invalid for none.
     /*!
      * \brief C6b: each edge's own stroke where the row's edges differ along the mesh, as 2D
-     *        draws them: the slope emphasis (edges over the slope break, a share of the
-     *        steepest, take the wide width and color) and the mesh layer's edges colored by an
-     *        attribute (the scheme, the palette, the no-data color) or sized by one (widthMinPx
-     *        to widthMaxPx along the key's range). One straight RGBA8 at the row's opacity and
-     *        one width in logical pixels per edge of the MeshSnapshot the colors were built
-     *        with (buildMeshColors's geometry), alpha 0 for an edge not drawn (a hidden
-     *        category). Empty when every edge draws edgeWidth in edgeColor.
+     *        draws them: the mesh layer's edges colored by an attribute (the scheme, the
+     *        palette, the no-data color) or sized by one (widthMinPx to widthMaxPx along the
+     *        key's range). One straight RGBA8 at the row's opacity and one width in logical
+     *        pixels per edge of the MeshSnapshot the colors were built with (buildMeshColors's
+     *        geometry), alpha 0 for an edge not drawn (a hidden category). Empty when every
+     *        edge draws edgeWidth in edgeColor, or slopeStrokes says how each draws.
      */
     std::vector<quint32> edgeColors;
     std::vector<float> edgeWidths;
+    /*!
+     * \brief S5e E3'(b) (2026-12-14): 2D's slope emphasis, drawn by the shader from the
+     *        geometry's edge slopes (MeshSnapshot::edgeSlopes, uploaded with it) instead of
+     *        edgeColors and edgeWidths: an edge steeper than split (edgeSlopes[e] > split) takes
+     *        wideColor and wideWidth, every other edge thinColor and thinWidth (straight RGBA8
+     *        at the row's opacity; logical pixels). Off where no slope emphasis draws.
+     */
+    struct SlopeStrokes {
+        bool on = false;
+        float split = 0.0f;
+        quint32 thinColor = 0;
+        quint32 wideColor = 0;
+        float thinWidth = 0.0f;
+        float wideWidth = 0.0f;
+    } slopeStrokes;
 };
 
 /*!

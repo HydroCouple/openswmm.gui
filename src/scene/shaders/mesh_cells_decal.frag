@@ -60,6 +60,12 @@ layout(std140, binding = 0) uniform Mesh {
     vec4 coupledFill;    // straight RGBA, over a coupled cell
     vec4 coupledOutline; // straight RGBA, along a coupled cell's edges
     vec4 ring;           // the edge flags carry the ring (1), coupled outline half width (device px)
+    // S5e E3'(b) (MeshPass putSlopeRule): the slope rule (edge.w 2): an edge whose slope (the
+    // edgeWidths texture holds the geometry's) is over slope.x draws slopeWide slope.z px wide,
+    // else slopeThin slope.y px (straight RGBA; logical px).
+    vec4 slopeThin;
+    vec4 slopeWide;
+    vec4 slope;
 } mesh;
 
 layout(binding = 1) uniform sampler2D cellColors;
@@ -192,8 +198,14 @@ void main()
         uint id = nearestEdge;
         if (id != 0xffffffffu) {
             ivec2 at = ivec2(int(id % 2048u), int(id / 2048u));
-            edgeColor = texelFetch(edgeColors, at, 0);
-            edgeHalf = 0.5 * texelFetch(edgeWidths, at, 0).r * mesh.viewport.z;
+            if (mesh.edge.w > 1.5) { // S5e E3'(b): the slope rule
+                bool steep = texelFetch(edgeWidths, at, 0).r > mesh.slope.x;
+                edgeColor = steep ? mesh.slopeWide : mesh.slopeThin;
+                edgeHalf = 0.5 * (steep ? mesh.slope.z : mesh.slope.y) * mesh.viewport.z;
+            } else {
+                edgeColor = texelFetch(edgeColors, at, 0);
+                edgeHalf = 0.5 * texelFetch(edgeWidths, at, 0).r * mesh.viewport.z;
+            }
         }
     }
     // Owner 2026-12-12: a boundary Wall's wireframe stroke in the Wall color (2D's pass 2b).
