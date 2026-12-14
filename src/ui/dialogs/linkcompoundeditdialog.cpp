@@ -16,6 +16,7 @@
 
 #include "layers/swmmmodellayer.h"
 #include "map/mapcanvas.h"
+#include "sectiongeometry/sectionconversion.h"
 #include "sectiongeometry/sectiongeometryregistry.h"
 #include "transect/transectprovider.h"
 #include "transect/transectregistry.h"
@@ -36,10 +37,12 @@
 #include "ui/uiscrollhelpers.h"
 #include "core/unitsystem.h"
 
+#include <openswmm/engine/openswmm_edit.h> // swmm_table_delete
 #include <openswmm/engine/openswmm_engine.h>
 #include <openswmm/engine/openswmm_infrastructure.h>
 #include <openswmm/engine/openswmm_links.h>
 #include <openswmm/engine/openswmm_nodes.h>
+#include <openswmm/engine/openswmm_tables.h>
 
 #include <algorithm>
 #include <cmath>
@@ -126,8 +129,20 @@ bool sameSection(const openswmmvis::XsectRecord &a, const openswmmvis::XsectReco
            std::equal(a.geom, a.geom + 4, b.geom);
 }
 
+//! True when a table of the model (a curve of any type, a time series) is named \p name.
+bool tableNamed(SWMM_Engine engine, const QString &name)
+{
+    for (int i = 0, n = engine ? swmm_table_count(engine) : 0; i < n; ++i)
+        if (const char *id = swmm_table_id(engine, i);
+            id && name.compare(QString::fromUtf8(id), Qt::CaseInsensitive) == 0)
+            return true;
+    return false;
+}
+
 //! Write \p vertices to the XPOLYGON curve \p name and rebuild the links drawn from it: through
 //! the layer's registry when there is a layer (its views follow), a one-curve registry otherwise.
+//! A curve the model does not have is added; no vertices removes the curve (a converted shape's
+//! new curve, undone).
 bool writeCurveVertices(SWMMModelLayer *layer, SWMM_Engine engine, const QString &name,
                         const QVector<openswmmvis::sectiongeometry::SectionVertex> &vertices)
 {
@@ -140,7 +155,18 @@ bool writeCurveVertices(SWMMModelLayer *layer, SWMM_Engine engine, const QString
         if (!reg->findByName(name))
             reg->loadFromEngine(engine); // a curve added since the registry was made
         sg::SectionGeometryProvider *p = reg->findByName(name);
+        if (vertices.isEmpty()) {
+            if (p)
+                reg->remove(p);
+            return sg::SectionGeometryRegistry::engineCurveIndex(engine, name) < 0;
+        }
+        if (!p)
+            p = reg->create(name);
         return p && p->setAllVertices(vertices) && reg->saveToEngine(engine, name) == 1;
+    }
+    if (vertices.isEmpty()) {
+        const int idx = sg::SectionGeometryRegistry::engineCurveIndex(engine, name);
+        return idx < 0 || swmm_table_delete(engine, idx, nullptr) == SWMM_OK;
     }
     sg::SectionGeometryRegistry reg;
     sg::SectionGeometryProvider *p = reg.create(name);
@@ -419,7 +445,20 @@ void LinkCompoundEditDialog::buildXSectionPage()
     // Street picker row (visible only for STREET). Same pattern as transect.
     m_xsStreetLabel = new QLabel(tr("Street"), paramsPane);
     m_xsStreetPicker = new LabeledPickerCombo(QString(), paramsPane);
+    m_xsStreetPicker->setObjectName(QStringLiteral("xsectStreetPicker"));
     form->addRow(m_xsStreetLabel, m_xsStreetPicker);
+
+    // Convert to POLYGON (conduits, which have the geometry editor): the draft's shape becomes a
+    // new XPOLYGON curve to edit vertex by vertex.
+    if (m_ref.kind == LinkCompoundEditRef::XSection && !ownedRegulator()) {
+        m_xsConvertButton = new QPushButton(tr("Convert to POLYGON"), paramsPane);
+        m_xsConvertButton->setObjectName(QStringLiteral("xsectConvertToPolygon"));
+        m_xsConvertButton->setAutoDefault(false);
+        m_xsConvertButton->setToolTip(
+            tr("Freeze this shape into a new XPOLYGON curve that you can edit vertex by vertex. "
+               "Apply adds the curve to the model."));
+        form->addRow(m_xsConvertButton);
+    }
 
     // POLYGON: the XPOLYGON curve that draws the section, picked by name, and the open flag.
     // No XPOLYGON curve editor to open from here yet, so the picker has no "..." button.
@@ -438,6 +477,12 @@ void LinkCompoundEditDialog::buildXSectionPage()
     m_xsCurveUsers->setStyleSheet(openswmmvis::ui::theme::hintStyle());
     m_xsCurveUsers->hide();
     form->addRow(m_xsCurveUsers);
+    m_xsConvertNote = new QLabel(paramsPane);
+    m_xsConvertNote->setObjectName(QStringLiteral("xsectConvertNote"));
+    m_xsConvertNote->setWordWrap(true);
+    m_xsConvertNote->setStyleSheet(openswmmvis::ui::theme::hintStyle());
+    m_xsConvertNote->hide();
+    form->addRow(m_xsConvertNote);
 
     form->addRow(tr("B&arrels"), m_xsBarrelsSpin);
     if (ownedRegulator()) {
@@ -583,6 +628,9 @@ void LinkCompoundEditDialog::buildXSectionPage()
         xsectEdited();
         refreshXsectPreview();
     });
+    if (m_xsConvertButton)
+        connect(m_xsConvertButton, &QPushButton::clicked, this,
+                &LinkCompoundEditDialog::convertToPolygon);
 
     m_stack->addWidget(OpenSWMM::Ui::wrapInScrollArea(page, m_stack));
 }
@@ -809,9 +857,12 @@ void LinkCompoundEditDialog::refreshCurvePickerItems(const QString &selected)
         return;
     const bool wasSuppressed = m_xsSuppressApply;
     m_xsSuppressApply = true;
-    m_xsCurvePicker->setItems(
-        openswmmvis::sectiongeometry::SectionGeometryRegistry::engineCurveNames(m_ref.engine),
-        selected);
+    QStringList names =
+        openswmmvis::sectiongeometry::SectionGeometryRegistry::engineCurveNames(m_ref.engine);
+    for (auto it = m_xsCurveDrafts.cbegin(); it != m_xsCurveDrafts.cend(); ++it)
+        if (it->isNew)
+            names << it.key();
+    m_xsCurvePicker->setItems(names, selected);
     m_xsSuppressApply = wasSuppressed;
 }
 
@@ -949,6 +1000,7 @@ bool LinkCompoundEditDialog::eventFilter(QObject *object, QEvent *event)
 
 void LinkCompoundEditDialog::loadXsectFromEngine()
 {
+    clearCurveDrafts(); // the picked curve is seeded again from the model
     const int idx = linkIdx();
     if (idx >= 0) {
         int shape = 0;
@@ -1024,7 +1076,6 @@ void LinkCompoundEditDialog::loadXsectFromEngine()
         updateXsectFieldVisibility();
     }
     xsectDraft(m_xsBase);
-    clearCurveDrafts(); // the picked curve is seeded again from the model
     if (m_xsSummaryLabel)
         m_xsSummaryLabel->setText(computeXsectSummary());
     refreshXsectPreview();
@@ -1089,10 +1140,18 @@ bool LinkCompoundEditDialog::applyXsectDraft(QString *why)
     curves.sort(Qt::CaseInsensitive);
     for (const QString &curve : std::as_const(curves)) {
         const CurveDraft draftCurve = m_xsCurveDrafts.value(curve);
-        if (draftCurve.provider->vertices() == draftCurve.base)
+        // A new curve is added only when the link is drawn from it.
+        if (draftCurve.isNew ? !linkDraftUses(curve)
+                             : draftCurve.provider->vertices() == draftCurve.base)
             continue;
         if (!draftCurve.provider->validation().ok()) {
             *why = tr("curve %1: %2").arg(curve, draftCurve.provider->validation().message);
+            return false;
+        }
+        if (draftCurve.isNew && tableNamed(engine, curve)) {
+            *why = tr("%1 was added to the model elsewhere after Convert to POLYGON named it; "
+                      "convert again")
+                       .arg(curve);
             return false;
         }
         edits.push_back({[layer, hadLayer, engine, curve,
@@ -1160,13 +1219,23 @@ void LinkCompoundEditDialog::syncXsectEditor()
         return;
     namespace sg = openswmmvis::sectiongeometry;
     QListWidgetItem *cur = m_xsShapeList ? m_xsShapeList->currentItem() : nullptr;
+    const int shape = cur ? cur->data(Qt::UserRole).toInt() : -1;
+    // Convert needs a shape with an outline, and the transect or street it is drawn from.
+    m_xsConvertButton->setVisible(cur && shape != SWMM_XSECT_POLYGON && shape != SWMM_XSECT_DUMMY);
+    m_xsConvertButton->setEnabled(
+        (shape != openswmmvis::kXsectIrregularId || !m_xsTransectPicker->currentText().isEmpty()) &&
+        (shape != openswmmvis::kXsectStreetId || !m_xsStreetPicker->currentText().isEmpty()));
     const QString name = m_xsCurvePicker->currentText();
     const int curve = sg::SectionGeometryRegistry::engineCurveIndex(m_ref.engine, name);
+    const auto known = m_xsCurveDrafts.constFind(name);
+    const bool isNew = known != m_xsCurveDrafts.cend() && known->isNew;
     sg::SectionGeometryProvider *draft =
-        cur && cur->data(Qt::UserRole).toInt() == SWMM_XSECT_POLYGON && curve >= 0
-            ? curveDraft(name)
-            : nullptr;
+        shape == SWMM_XSECT_POLYGON && (curve >= 0 || isNew) ? curveDraft(name) : nullptr;
     m_xsViewStack->setCurrentWidget(draft ? static_cast<QWidget *>(m_xsEditor) : m_xsPreview);
+    // The conversion note stays with the curve it describes.
+    const bool converted = draft && name == m_xsConversion.curve;
+    m_xsConvertNote->setText(converted ? m_xsConversion.note : QString());
+    m_xsConvertNote->setVisible(converted);
     if (!draft) {
         m_xsCurveUsers->hide();
         return;
@@ -1186,7 +1255,7 @@ void LinkCompoundEditDialog::syncXsectEditor()
         for (int i = 0, n = swmm_link_count(m_ref.engine); i < n; ++i) {
             int shape = -1;
             double g[4]{};
-            if (i == self ||
+            if (curve < 0 || i == self ||
                 swmm_link_get_xsect(m_ref.engine, i, &shape, &g[0], &g[1], &g[2], &g[3]) !=
                     SWMM_OK ||
                 shape != SWMM_XSECT_POLYGON || !std::isfinite(g[2]) || std::lround(g[2]) != curve)
@@ -1213,19 +1282,7 @@ LinkCompoundEditDialog::curveDraft(const QString &name)
         sg::SectionGeometryRegistry::engineCurveVertices(m_ref.engine, name);
     auto it = m_xsCurveDrafts.find(name);
     if (it == m_xsCurveDrafts.end()) {
-        auto *provider = new sg::SectionGeometryProvider(name, this);
-        int units = 0;
-        if (swmm_get_unit_system(m_ref.engine, &units) == SWMM_OK)
-            provider->setUnitSystem(units);
-        provider->setAllVertices(vertices);
-        const auto edited = [this] {
-            if (!m_xsSuppressApply)
-                xsectEdited();
-        };
-        connect(provider, &sg::SectionGeometryProvider::verticesChanged, this, edited);
-        connect(provider, &sg::SectionGeometryProvider::verticesInserted, this, edited);
-        connect(provider, &sg::SectionGeometryProvider::verticesRemoved, this, edited);
-        it = m_xsCurveDrafts.insert(name, {provider, vertices});
+        it = m_xsCurveDrafts.insert(name, {makeCurveDraft(name, vertices), vertices});
     } else if (it->provider->vertices() == it->base && it->base != vertices) {
         // Unedited, and the model's curve changed since it was seeded; an edited draft is kept
         // until Apply or Revert.
@@ -1236,6 +1293,25 @@ LinkCompoundEditDialog::curveDraft(const QString &name)
         m_xsSuppressApply = prevSuppress;
     }
     return it->provider;
+}
+
+openswmmvis::sectiongeometry::SectionGeometryProvider *LinkCompoundEditDialog::makeCurveDraft(
+    const QString &name, const QVector<openswmmvis::sectiongeometry::SectionVertex> &vertices)
+{
+    namespace sg = openswmmvis::sectiongeometry;
+    auto *provider = new sg::SectionGeometryProvider(name, this);
+    int units = 0;
+    if (swmm_get_unit_system(m_ref.engine, &units) == SWMM_OK)
+        provider->setUnitSystem(units);
+    provider->setAllVertices(vertices);
+    const auto edited = [this] {
+        if (!m_xsSuppressApply)
+            xsectEdited();
+    };
+    connect(provider, &sg::SectionGeometryProvider::verticesChanged, this, edited);
+    connect(provider, &sg::SectionGeometryProvider::verticesInserted, this, edited);
+    connect(provider, &sg::SectionGeometryProvider::verticesRemoved, this, edited);
+    return provider;
 }
 
 void LinkCompoundEditDialog::clearCurveDrafts()
@@ -1253,9 +1329,121 @@ void LinkCompoundEditDialog::clearCurveDrafts()
 int LinkCompoundEditDialog::editedCurveCount() const
 {
     int edited = 0;
-    for (const CurveDraft &draft : m_xsCurveDrafts)
-        edited += draft.provider->vertices() != draft.base ? 1 : 0;
+    for (auto it = m_xsCurveDrafts.cbegin(); it != m_xsCurveDrafts.cend(); ++it)
+        edited +=
+            (it->isNew ? linkDraftUses(it.key()) : it->provider->vertices() != it->base) ? 1 : 0;
     return edited;
+}
+
+bool LinkCompoundEditDialog::linkDraftUses(const QString &name) const
+{
+    QListWidgetItem *cur = m_xsShapeList ? m_xsShapeList->currentItem() : nullptr;
+    return cur && cur->data(Qt::UserRole).toInt() == SWMM_XSECT_POLYGON &&
+           m_xsCurvePicker->currentText() == name;
+}
+
+void LinkCompoundEditDialog::convertToPolygon()
+{
+    namespace sg = openswmmvis::sectiongeometry;
+    namespace sv = openswmmvis::sectionview;
+    QListWidgetItem *cur = m_xsShapeList->currentItem();
+    if (!cur || !m_xsEditor)
+        return;
+    const int shape = cur->data(Qt::UserRole).toInt();
+    QString from = cur->text();
+
+    // The outline as the preview draws it: a transect's own points, or the engine's section.
+    QVector<sg::SectionVertex> boundary;
+    bool open = true;
+    if (shape == openswmmvis::kXsectIrregularId) {
+        const QString name = m_xsTransectPicker->currentText();
+        auto *reg = m_ref.layer ? qobject_cast<openswmmvis::transect::TransectRegistry *>(
+                                      m_ref.layer->ensureTransectRegistry())
+                                : nullptr;
+        const openswmmvis::transect::TransectProvider *t = reg ? reg->findByName(name) : nullptr;
+        if (!t)
+            return;
+        boundary = sg::transectBoundary(t->allPoints(), t->stationMultiplier());
+        from = tr("%1 (%2)").arg(from, name);
+    } else {
+        const bool si = previewUnits().si;
+        sv::XsectSampler sampler;
+        if (shape == openswmmvis::kXsectStreetId) {
+            const QString name = m_xsStreetPicker->currentText();
+            auto *reg = m_ref.layer ? qobject_cast<openswmmvis::street::StreetRegistry *>(
+                                          m_ref.layer->ensureStreetRegistry())
+                                    : nullptr;
+            const openswmmvis::street::StreetProvider *p = reg ? reg->findByName(name) : nullptr;
+            if (!p)
+                return;
+            sampler = sv::XsectSampler::fromStreet(
+                p->crownWidth(), p->curbHeight(), p->crossSlope(), p->roadRoughness(),
+                p->gutterDepression(), p->gutterWidth(), p->sides(), p->backingWidth(),
+                p->backingSlope(), p->backingRoughness(), si);
+            from = tr("%1 (%2)").arg(from, name);
+        } else {
+            sampler =
+                sv::XsectSampler::fromShape(shape, m_xsGeom1Spin->value(), m_xsGeom2Spin->value(),
+                                            m_xsGeom3Spin->value(), m_xsGeom4Spin->value(), si);
+        }
+        for (const QPointF &p : sampler.outline())
+            boundary.push_back({p.x(), p.y(), 0.0});
+        open = sampler.fullProps().open;
+    }
+
+    const sg::FittedBoundary fit = sg::fitBoundaryToEngine(boundary, open);
+    if (!fit.ok()) {
+        constexpr int kSelfIntersecting = 2; // swmm_xsect_validate_boundary's code
+        m_xsConvertNote->setText(
+            fit.code == kSelfIntersecting
+                ? tr("%1 cannot become a POLYGON: its outline touches itself. A transect does "
+                     "this when a point between its banks is as high as its highest point.")
+                      .arg(from)
+                : tr("%1 cannot become a POLYGON: the engine cannot compile its outline.")
+                      .arg(from));
+        m_xsConvertNote->show();
+        return;
+    }
+
+    // One new curve per draft: a second Convert replaces the first.
+    for (auto it = m_xsCurveDrafts.begin(); it != m_xsCurveDrafts.end();) {
+        if (!it->isNew) {
+            ++it;
+            continue;
+        }
+        if (it.key() == m_xsEditorCurve) {
+            m_xsGeometryUndo->clear();
+            m_xsEditor->setProvider(nullptr);
+            m_xsEditorCurve.clear();
+        }
+        delete it->provider;
+        it = m_xsCurveDrafts.erase(it);
+    }
+    // The engine's own name for a boundary without a curve, suffixed while any table holds it.
+    QString name = m_ref.linkName + QStringLiteral("_XSECT");
+    for (int k = 2; tableNamed(m_ref.engine, name); ++k)
+        name = QStringLiteral("%1_XSECT_%2").arg(m_ref.linkName).arg(k);
+    m_xsCurveDrafts.insert(name, {makeCurveDraft(name, fit.vertices), {}, true});
+    m_xsConversion.curve = name;
+    m_xsConversion.note = tr("Converted from %1.").arg(from);
+    if (fit.simplified())
+        m_xsConversion.note +=
+            QLatin1Char(' ') + tr("Simplified from %1 to %2 vertices to fit the engine's limit.")
+                                   .arg(fit.sourceCount)
+                                   .arg(fit.vertices.size());
+
+    // The draft becomes a POLYGON drawn from the new curve, at scale 1.
+    m_xsSuppressApply = true;
+    for (int i = 0; i < m_xsShapeList->count(); ++i)
+        if (m_xsShapeList->item(i)->data(Qt::UserRole).toInt() == SWMM_XSECT_POLYGON)
+            m_xsShapeList->setCurrentRow(i);
+    m_xsGeom1Spin->setValue(1.0);
+    m_xsOpenCheck->setChecked(open);
+    refreshCurvePickerItems(name);
+    m_xsSuppressApply = false;
+    updateXsectFieldVisibility();
+    xsectEdited();
+    refreshXsectPreview();
 }
 
 // ---------------------------------------------------------------------------

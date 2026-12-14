@@ -4,7 +4,9 @@ curve listed before the polygons, so deleting it moves every polygon curve down 
 C1 is a closed 1.2 m circle (PCIRC, four quarter arcs of bulge tan(pi/8)); C2 an open channel
 drawn at twice its size (PCHAN, scale 0.5); C3 an ordinary 2 m CIRCULAR conduit; C4 a closed
 section whose left wall is twice as tall as its right one (PASYM).
-T1 is a transect for switching a conduit to IRREGULAR in the link editor.
+T1 is a transect for switching a conduit to IRREGULAR in the link editor. Convert to POLYGON:
+T2 is a V whose stations are doubled by its multiplier (X1 Wfactor 2); T3 has a point between
+its banks as high as its highest bank, so its outline touches its own top; S1 is a street.
 
 [OPTIONS]
 FLOW_UNITS           LPS
@@ -60,6 +62,13 @@ PASYM             0     2
 NC .04 .04 .03
 X1 T1 4 0 0 0 0 1 1 0
 GR 3 0 0 2 0 8 3 10
+X1 T2 3 0 0 0 0 1 2 0
+GR 2 0 0 1 2 2
+X1 T3 4 0 0 0 0 1 1 0
+GR 2 0 3 1 0 2 2 3
+
+[STREETS]
+S1 6 0.15 2 0.016 0 0 2 0 0 0
 
 [COORDINATES]
 J1  0    0

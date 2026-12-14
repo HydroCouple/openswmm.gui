@@ -41,6 +41,7 @@
 #include <QAction>
 #include <QApplication>
 #include <QCheckBox>
+#include <QComboBox>
 #include <QDialogButtonBox>
 #include <QDir>
 #include <QDoubleSpinBox>
@@ -48,6 +49,7 @@
 #include <QListWidget>
 #include <QMessageBox>
 #include <QPushButton>
+#include <QRegularExpression>
 #include <QSignalSpy>
 #include <QSpinBox>
 #include <QTableView>
@@ -192,6 +194,31 @@ SectionGeometryEditor *geometryEditor(QWidget &dialog)
 }
 
 //! The editor's vertex table (X, Y, Bulge, ...), or null.
+QPushButton *convertButton(QWidget &dialog)
+{
+    return dialog.findChild<QPushButton *>(QStringLiteral("xsectConvertToPolygon"));
+}
+
+QLabel *convertNote(QWidget &dialog)
+{
+    return dialog.findChild<QLabel *>(QStringLiteral("xsectConvertNote"));
+}
+
+//! Full depth of the section the geometry editor shows, or -1.
+double editorDepth(QWidget &dialog)
+{
+    auto *editor = dialog.findChild<SectionGeometryEditor *>(QStringLiteral("xsectGeometryEditor"));
+    openswmmvis::sectiongeometry::SectionFullProperties full;
+    return editor && editor->provider() && editor->provider()->fullProperties(&full) ? full.depth
+                                                                                     : -1.0;
+}
+
+int currentShape(QWidget &dialog)
+{
+    auto *list = dialog.findChild<QListWidget *>(QStringLiteral("xsectionShapeList"));
+    return list && list->currentItem() ? list->currentItem()->data(Qt::UserRole).toInt() : -1;
+}
+
 QAbstractItemModel *vertexTable(QWidget &dialog)
 {
     auto *view = dialog.findChild<QTableView *>(QStringLiteral("sectionVertexTable"));
@@ -267,6 +294,11 @@ private slots:
     void editorRefusesAnInvalidBoundary();
     void editorKeepsEachCurvesDraft();
     void editorApplyTakesACellBeingTyped();
+    void convertFreezesTheShapeIntoANewCurve();
+    void convertAppliesAsOneUndoStep();
+    void convertNamesAroundTakenNamesAndReverts();
+    void convertTakesTheDraftsTransectOrStreet();
+    void convertSaysWhenTheEngineCannotDrawIt();
     void saveAndReopenKeepThePolygons();
 };
 
@@ -1043,6 +1075,265 @@ void TestSectionGeometryLink::editorApplyTakesACellBeingTyped()
     QVERIFY(applyDraft(dlg));
     QCOMPARE(curveVertex(e, "PCHAN", 0).y(), 9.6);
     QCOMPARE(curveVertex(e, "PCHAN", 3).y(), 9.6);
+}
+
+void TestSectionGeometryLink::convertFreezesTheShapeIntoANewCurve()
+{
+    namespace sg = openswmmvis::sectiongeometry;
+    auto layer = openLayer(dataPath(QStringLiteral("polygon_links.inp")));
+    QVERIFY(layer);
+    SWMM_Engine e = layer->engine();
+    SWMMLinkPropertyAdapter adapter(e, QStringLiteral("C3"));
+    adapter.setModelLayer(layer.get());
+    const Section start = section(e, "C3");
+
+    LinkCompoundEditDialog dlg(adapter.xsectionRef());
+    QPushButton *convert = convertButton(dlg);
+    QVERIFY2(convert, "no Convert to POLYGON button");
+    QVERIFY(convert->isVisibleTo(&dlg) && convert->isEnabled());
+    convert->click();
+
+    // The draft is a POLYGON on a new curve named after the link, at scale 1, closed.
+    auto *curve = dlg.findChild<LabeledPickerCombo *>(QStringLiteral("xsectCurvePicker"));
+    QVERIFY(curve);
+    QCOMPARE(currentShape(dlg), int(SWMM_XSECT_POLYGON));
+    QCOMPARE(curve->currentText(), QStringLiteral("C3_XSECT"));
+    QCOMPARE(dlg.findChild<QDoubleSpinBox *>(QStringLiteral("xsectGeom1"))->value(), 1.0);
+    QVERIFY(!dlg.findChild<QCheckBox *>(QStringLiteral("xsectOpenChannel"))->isChecked());
+    QVERIFY2(!convert->isVisibleTo(&dlg), "a POLYGON has nothing to convert");
+
+    // The editor shows it: the 2 m circle as a boundary the engine compiles, its depth exact.
+    SectionGeometryEditor *editor = geometryEditor(dlg);
+    QVERIFY(editor && editor->isVisibleTo(&dlg));
+    sg::SectionGeometryProvider *drawn = editor->provider();
+    QVERIFY(drawn);
+    QVERIFY2(drawn->validation().ok(), qPrintable(drawn->validation().message));
+    sg::SectionFullProperties full;
+    QVERIFY(drawn->fullProperties(&full));
+    QCOMPARE(full.depth, 2.0);
+    QVERIFY2(std::abs(full.area / M_PI - 1.0) < 0.01, qPrintable(QString::number(full.area)));
+
+    // The note names the source and says the outline was simplified to the engine's limit.
+    QLabel *note = convertNote(dlg);
+    QVERIFY(note && note->isVisibleTo(&dlg));
+    const QRegularExpressionMatch m =
+        QRegularExpression(QStringLiteral("^Converted from CIRCULAR\\. Simplified from (\\d+) to "
+                                          "(\\d+) vertices to fit the engine's limit\\.$"))
+            .match(note->text());
+    QVERIFY2(m.hasMatch(), qPrintable(note->text()));
+    QCOMPARE(m.captured(2).toInt(), drawn->vertexCount());
+    QVERIFY(m.captured(1).toInt() > drawn->vertexCount());
+
+    // Nothing reached the model: a draft of two changes, the new curve and the link.
+    QVERIFY(section(e, "C3") == start);
+    QVERIFY(sg::SectionGeometryRegistry::engineCurveIndex(e, QStringLiteral("C3_XSECT")) < 0);
+    auto *session = dlg.findChild<DataObjectDraftSession *>();
+    QVERIFY(session);
+    QCOMPARE(session->state(), DataObjectDraftSession::State::Unapplied);
+    QVERIFY2(session->message().contains(QStringLiteral("(2 ")), qPrintable(session->message()));
+
+    // Back on the circle tile (now 1 m: geom1 holds the scale), the new curve is out of the draft.
+    auto *list = dlg.findChild<QListWidget *>(QStringLiteral("xsectionShapeList"));
+    list->setCurrentRow(shapeRow(list, SWMM_XSECT_CIRCULAR));
+    QVERIFY2(session->message().contains(QStringLiteral("(1 ")), qPrintable(session->message()));
+    QVERIFY(applyDraft(dlg));
+    QCOMPARE(section(e, "C3").shape, int(SWMM_XSECT_CIRCULAR));
+    QCOMPARE(section(e, "C3").g[0], 1.0);
+    QVERIFY(sg::SectionGeometryRegistry::engineCurveIndex(e, QStringLiteral("C3_XSECT")) < 0);
+}
+
+void TestSectionGeometryLink::convertAppliesAsOneUndoStep()
+{
+    namespace sg = openswmmvis::sectiongeometry;
+    auto layer = openLayer(dataPath(QStringLiteral("polygon_links.inp")));
+    QVERIFY(layer);
+    SWMM_Engine e = layer->engine();
+    MapCanvas canvas;
+    layer->setEditCanvas(&canvas);
+    QUndoStack *undo = canvas.undoStack();
+    SWMMLinkPropertyAdapter adapter(e, QStringLiteral("C3"));
+    adapter.setModelLayer(layer.get());
+    const Section start = section(e, "C3");
+
+    LinkCompoundEditDialog dlg(adapter.xsectionRef());
+    QVERIFY(convertButton(dlg));
+    convertButton(dlg)->click();
+    const QVector<sg::SectionVertex> drawn = geometryEditor(dlg)->provider()->vertices();
+    QVERIFY(drawn.size() >= 3);
+
+    QVERIFY(applyDraft(dlg));
+    QCOMPARE(undo->count(), 1);
+    Section s = section(e, "C3");
+    QCOMPARE(s.shape, int(SWMM_XSECT_POLYGON));
+    QCOMPARE(s.g[0], 1.0);
+    QCOMPARE(s.g[1], 0.0);
+    QCOMPARE(s.curve, QStringLiteral("C3_XSECT"));
+    QCOMPARE(sg::SectionGeometryRegistry::engineCurveVertices(e, QStringLiteral("C3_XSECT")),
+             drawn);
+    QVERIFY(near(fullDepth(e, swmm_link_index(e, "C3")), 2.0));
+    auto *reg = qobject_cast<sg::SectionGeometryRegistry *>(layer->ensureSectionGeometryRegistry());
+    QVERIFY(reg);
+    QVERIFY2(reg->findByName(QStringLiteral("C3_XSECT")), "the layer's views never saw the curve");
+    // The page shows the model again; the note stays with the curve it describes.
+    QCOMPARE(dlg.findChild<LabeledPickerCombo *>(QStringLiteral("xsectCurvePicker"))->currentText(),
+             QStringLiteral("C3_XSECT"));
+    QVERIFY(convertNote(dlg)->isVisibleTo(&dlg));
+
+    // Undo puts the circle back and removes the curve; Redo brings both back.
+    undo->undo();
+    QVERIFY(section(e, "C3") == start);
+    QVERIFY(sg::SectionGeometryRegistry::engineCurveIndex(e, QStringLiteral("C3_XSECT")) < 0);
+    QVERIFY(!reg->findByName(QStringLiteral("C3_XSECT")));
+    QCOMPARE(currentShape(dlg), int(SWMM_XSECT_CIRCULAR));
+    undo->redo();
+    QCOMPARE(section(e, "C3").curve, QStringLiteral("C3_XSECT"));
+    QCOMPARE(sg::SectionGeometryRegistry::engineCurveVertices(e, QStringLiteral("C3_XSECT")),
+             drawn);
+}
+
+void TestSectionGeometryLink::convertNamesAroundTakenNamesAndReverts()
+{
+    namespace sg = openswmmvis::sectiongeometry;
+    auto layer = openLayer(dataPath(QStringLiteral("polygon_links.inp")));
+    QVERIFY(layer);
+    SWMM_Engine e = layer->engine();
+    // Any table holding the name takes it, a storage curve too.
+    QCOMPARE(swmm_curve_add(e, "C3_XSECT", 1), SWMM_OK);
+    SWMMLinkPropertyAdapter adapter(e, QStringLiteral("C3"));
+    adapter.setModelLayer(layer.get());
+
+    LinkCompoundEditDialog dlg(adapter.xsectionRef());
+    auto *curve = dlg.findChild<LabeledPickerCombo *>(QStringLiteral("xsectCurvePicker"));
+    auto *session = dlg.findChild<DataObjectDraftSession *>();
+    QVERIFY(convertButton(dlg) && curve && session);
+    convertButton(dlg)->click();
+    QCOMPARE(curve->currentText(), QStringLiteral("C3_XSECT_2"));
+
+    // Revert drops the new curve with the rest of the draft.
+    draftFooter(dlg)->revertButton()->click();
+    QCOMPARE(currentShape(dlg), int(SWMM_XSECT_CIRCULAR));
+    QCOMPARE(curve->combo()->findText(QStringLiteral("C3_XSECT_2")), -1);
+    QVERIFY(!session->hasDraft());
+    QVERIFY(!convertNote(dlg)->isVisibleTo(&dlg));
+    QVERIFY(sg::SectionGeometryRegistry::engineCurveIndex(e, QStringLiteral("C3_XSECT_2")) < 0);
+
+    // A second Convert replaces the first new curve, and starts from the draft as it is now.
+    convertButton(dlg)->click();
+    auto *list = dlg.findChild<QListWidget *>(QStringLiteral("xsectionShapeList"));
+    list->setCurrentRow(shapeRow(list, SWMM_XSECT_CIRCULAR)); // geom1 is the scale, 1, now
+    convertButton(dlg)->click();
+    QCOMPARE(curve->currentText(), QStringLiteral("C3_XSECT_2"));
+    QCOMPARE(curve->combo()->findText(QStringLiteral("C3_XSECT_3")), -1);
+    QCOMPARE(editorDepth(dlg), 1.0);
+
+    // A curve given the same name elsewhere before Apply is not taken over.
+    QCOMPARE(swmm_curve_add(e, "C3_XSECT_2", 13), SWMM_OK); // an empty XPOLYGON curve
+    QVERIFY(applyDraft(dlg));
+    QCOMPARE(currentShape(dlg), int(SWMM_XSECT_POLYGON)); // the draft is kept
+    QCOMPARE(section(e, "C3").shape, int(SWMM_XSECT_CIRCULAR));
+    QVERIFY(sg::SectionGeometryRegistry::engineCurveVertices(e, QStringLiteral("C3_XSECT_2"))
+                .isEmpty());
+    QVERIFY2(session->message().contains(QStringLiteral("convert again")),
+             qPrintable(session->message()));
+
+    // Converting again finds a free name and drops the new curve it replaces; Apply adds it.
+    list->setCurrentRow(shapeRow(list, SWMM_XSECT_CIRCULAR));
+    convertButton(dlg)->click();
+    QCOMPARE(curve->currentText(), QStringLiteral("C3_XSECT_3"));
+    int listed = 0;
+    for (int i = 0; i < curve->combo()->count(); ++i)
+        listed += curve->combo()->itemText(i) == QStringLiteral("C3_XSECT_2") ? 1 : 0;
+    QCOMPARE(listed, 1); // the model's curve, not also the dropped one
+    QVERIFY(applyDraft(dlg));
+    QCOMPARE(section(e, "C3").curve, QStringLiteral("C3_XSECT_3"));
+    QVERIFY(near(fullDepth(e, swmm_link_index(e, "C3")), 1.0));
+}
+
+void TestSectionGeometryLink::convertTakesTheDraftsTransectOrStreet()
+{
+    namespace sg = openswmmvis::sectiongeometry;
+    auto layer = openLayer(dataPath(QStringLiteral("polygon_links.inp")));
+    QVERIFY(layer);
+    SWMM_Engine e = layer->engine();
+    SWMMLinkPropertyAdapter adapter(e, QStringLiteral("C3"));
+    adapter.setModelLayer(layer.get());
+
+    LinkCompoundEditDialog dlg(adapter.xsectionRef());
+    auto *list = dlg.findChild<QListWidget *>(QStringLiteral("xsectionShapeList"));
+    auto *transect = dlg.findChild<LabeledPickerCombo *>(QStringLiteral("xsectTransectPicker"));
+    auto *street = dlg.findChild<LabeledPickerCombo *>(QStringLiteral("xsectStreetPicker"));
+    auto *open = dlg.findChild<QCheckBox *>(QStringLiteral("xsectOpenChannel"));
+    QVERIFY(list && transect && street && open && convertButton(dlg));
+
+    // IRREGULAR: the transect's own points, stations doubled by T2's multiplier, open.
+    list->setCurrentRow(shapeRow(list, SWMM_XSECT_IRREGULAR));
+    transect->setCurrentText(QStringLiteral("T2"));
+    convertButton(dlg)->click();
+    QCOMPARE(currentShape(dlg), int(SWMM_XSECT_POLYGON));
+    QVERIFY(open->isChecked());
+    const QVector<sg::SectionVertex> vee{{0.0, 2.0, 0.0}, {2.0, 0.0, 0.0}, {4.0, 2.0, 0.0}};
+    QCOMPARE(geometryEditor(dlg)->provider()->vertices(), vee);
+    QCOMPARE(convertNote(dlg)->text(), QStringLiteral("Converted from IRREGULAR (T2)."));
+
+    // STREET: the street's section outline, open, as deep as the street.
+    draftFooter(dlg)->revertButton()->click();
+    list->setCurrentRow(shapeRow(list, SWMM_XSECT_STREET));
+    street->setCurrentText(QStringLiteral("S1"));
+    convertButton(dlg)->click();
+    QCOMPARE(currentShape(dlg), int(SWMM_XSECT_POLYGON));
+    QVERIFY(open->isChecked());
+    QVERIFY2(convertNote(dlg)->text().startsWith(QStringLiteral("Converted from STREET (S1).")),
+             qPrintable(convertNote(dlg)->text()));
+    sg::SectionGeometryProvider *drawn = geometryEditor(dlg)->provider();
+    QVERIFY2(drawn->validation().ok(), qPrintable(drawn->validation().message));
+    sg::SectionFullProperties full;
+    QVERIFY(drawn->fullProperties(&full));
+    const double depth = openswmmvis::sectionview::XsectSampler::fromStreet(
+                             6.0, 0.15, 2.0, 0.016, 0.0, 0.0, 2, 0.0, 0.0, 0.0, true)
+                             .fullProps()
+                             .yFull;
+    QVERIFY(depth > 0.0);
+    QVERIFY2(near(full.depth, depth),
+             qPrintable(QStringLiteral("%1 vs %2").arg(full.depth).arg(depth)));
+}
+
+void TestSectionGeometryLink::convertSaysWhenTheEngineCannotDrawIt()
+{
+    auto layer = openLayer(dataPath(QStringLiteral("polygon_links.inp")));
+    QVERIFY(layer);
+    SWMM_Engine e = layer->engine();
+    SWMMLinkPropertyAdapter adapter(e, QStringLiteral("C3"));
+    adapter.setModelLayer(layer.get());
+
+    LinkCompoundEditDialog dlg(adapter.xsectionRef());
+    auto *list = dlg.findChild<QListWidget *>(QStringLiteral("xsectionShapeList"));
+    auto *transect = dlg.findChild<LabeledPickerCombo *>(QStringLiteral("xsectTransectPicker"));
+    auto *curve = dlg.findChild<LabeledPickerCombo *>(QStringLiteral("xsectCurvePicker"));
+    QPushButton *convert = convertButton(dlg);
+    QVERIFY(list && transect && curve && convert);
+
+    // Nothing to convert: no geometry (DUMMY), or no transect picked yet.
+    QVERIFY(shapeRow(list, SWMM_XSECT_DUMMY) >= 0);
+    list->setCurrentRow(shapeRow(list, SWMM_XSECT_DUMMY));
+    QVERIFY(!convert->isVisibleTo(&dlg));
+    list->setCurrentRow(shapeRow(list, SWMM_XSECT_IRREGULAR));
+    transect->setCurrentText(QString());
+    QVERIFY(convert->isVisibleTo(&dlg));
+    QVERIFY(!convert->isEnabled());
+
+    // T3's middle point is as high as its banks: its outline touches its own top edge.
+    transect->setCurrentText(QStringLiteral("T3"));
+    QVERIFY(convert->isEnabled());
+    convert->click();
+    QCOMPARE(currentShape(dlg), int(SWMM_XSECT_IRREGULAR));
+    QCOMPARE(curve->combo()->findText(QStringLiteral("C3_XSECT")), -1);
+    QVERIFY(convertNote(dlg)->isVisibleTo(&dlg));
+    QVERIFY2(convertNote(dlg)->text().startsWith(QStringLiteral(
+                 "IRREGULAR (T3) cannot become a POLYGON: its outline touches itself")),
+             qPrintable(convertNote(dlg)->text()));
+    // The note goes as soon as the draft changes.
+    transect->setCurrentText(QStringLiteral("T1"));
+    QVERIFY(!convertNote(dlg)->isVisibleTo(&dlg));
 }
 
 void TestSectionGeometryLink::saveAndReopenKeepThePolygons()

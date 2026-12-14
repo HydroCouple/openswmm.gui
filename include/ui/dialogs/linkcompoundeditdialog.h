@@ -192,10 +192,20 @@ private:
     void syncXsectEditor();
     /*! The draft of curve \p name, seeded from the model when it has none or an unedited one. */
     openswmmvis::sectiongeometry::SectionGeometryProvider *curveDraft(const QString &name);
+    /*! A draft provider for curve \p name holding \p vertices, its edits counted as the draft's. */
+    openswmmvis::sectiongeometry::SectionGeometryProvider *
+    makeCurveDraft(const QString &name,
+                   const QVector<openswmmvis::sectiongeometry::SectionVertex> &vertices);
     /*! Drop every curve draft and the editor's Undo; the picked curve is seeded again. */
     void clearCurveDrafts();
-    /*! Curve drafts whose vertices differ from the model's when they were seeded. */
+    /*! Curve drafts whose vertices differ from the model's when they were seeded, and the new
+     *  curve when the link's draft is drawn from it. */
     int editedCurveCount() const;
+    /*! True when the link's draft is a POLYGON drawn from curve \p name. */
+    bool linkDraftUses(const QString &name) const;
+    /*! Convert to POLYGON: freeze the draft's shape into a new XPOLYGON curve (a draft until
+     *  Apply), fitted to the engine's piece budget, and point the draft at it. */
+    void convertToPolygon();
     /*! A cross-section widget changed: recount the draft. */
     void xsectEdited();
     // Owned orifice/weir widgets commit only their edited field through project Undo.
@@ -394,6 +404,7 @@ private:
     struct CurveDraft {
         openswmmvis::sectiongeometry::SectionGeometryProvider *provider = nullptr;
         QVector<openswmmvis::sectiongeometry::SectionVertex> base; ///< the model's, when seeded
+        bool isNew = false; ///< made by Convert to POLYGON; Apply adds it to the model
     };
     QHash<QString, CurveDraft> m_xsCurveDrafts; ///< by curve name
     QString m_xsEditorCurve;                    ///< the curve the editor shows
@@ -420,6 +431,15 @@ private:
     QLabel *m_xsCurveLabel = nullptr;
     LabeledPickerCombo *m_xsCurvePicker = nullptr;
     QCheckBox *m_xsOpenCheck = nullptr;
+    // Convert to POLYGON (conduits): at most one new curve per draft; the note says where it came
+    // from while the editor shows it, or why a shape could not be converted.
+    QPushButton *m_xsConvertButton = nullptr;
+    QLabel *m_xsConvertNote = nullptr;
+    struct Conversion {
+        QString curve; ///< the curve Convert made
+        QString note;  ///< "Converted from CIRCULAR. Simplified from ..."
+    };
+    Conversion m_xsConversion;
 
     // A conduit's section draft: the widgets hold it, m_xsBase is what they showed when it was
     // last loaded from the model, and the session drives Apply / Revert / Close.
