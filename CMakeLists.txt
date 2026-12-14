@@ -663,6 +663,7 @@ set(
         include/sectiongeometry/sectiongeometryprovider.h
         include/sectiongeometry/sectiongeometryregistry.h
         include/sectiongeometry/sectiongeometryundocommands.h
+        include/sectiongeometry/sectionconversion.h
         include/ui/models/sectionvertextablemodel.h
         include/ui/sectionview/sectiongeometrysnap.h
         include/ui/sectionview/sectiongeometrycanvas.h
@@ -1612,6 +1613,7 @@ set(
         src/sectiongeometry/sectiongeometryprovider.cpp
         src/sectiongeometry/sectiongeometryregistry.cpp
         src/sectiongeometry/sectiongeometryundocommands.cpp
+        src/sectiongeometry/sectionconversion.cpp
         src/ui/models/sectionvertextablemodel.cpp
         src/ui/sectionview/sectiongeometrysnap.cpp
         src/ui/sectionview/sectiongeometrycanvas.cpp

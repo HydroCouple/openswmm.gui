@@ -1621,10 +1621,12 @@ add_swmmvis_gui_test(test_section_geometry
     test_section_geometry.cpp
     ${CMAKE_SOURCE_DIR}/include/sectiongeometry/sectiongeometryprovider.h
     ${CMAKE_SOURCE_DIR}/include/sectiongeometry/sectiongeometryregistry.h
+    ${CMAKE_SOURCE_DIR}/include/sectiongeometry/sectionconversion.h
     ${CMAKE_SOURCE_DIR}/include/sectiongeometry/sectiongeometryundocommands.h
     ${CMAKE_SOURCE_DIR}/include/ui/models/sectionvertextablemodel.h
     ${CMAKE_SOURCE_DIR}/src/sectiongeometry/sectiongeometryprovider.cpp
     ${CMAKE_SOURCE_DIR}/src/sectiongeometry/sectiongeometryregistry.cpp
+    ${CMAKE_SOURCE_DIR}/src/sectiongeometry/sectionconversion.cpp
     ${CMAKE_SOURCE_DIR}/src/sectiongeometry/sectiongeometryundocommands.cpp
     ${CMAKE_SOURCE_DIR}/src/ui/models/sectionvertextablemodel.cpp
 )

@@ -12,6 +12,7 @@
  * @copyright Copyright (c) 2026 Caleb Buahin. All rights reserved.
  */
 
+#include "sectiongeometry/sectionconversion.h"
 #include "sectiongeometry/sectiongeometryprovider.h"
 #include "sectiongeometry/sectiongeometryregistry.h"
 #include "sectiongeometry/sectiongeometryundocommands.h"
@@ -152,6 +153,29 @@ double linkFullDepth(SWMM_Engine eng, const char *link)
     swmm_xsect_full_properties(h, &y, &a, &r, &w, &s, &am);
     swmm_xsect_free(h);
     return y;
+}
+
+/*! A circle of radius \p r drawn the way XsectSampler::outline draws a section: \p n
+ *  cosine-spaced depths up the right side, then mirrored down the left, invert at y = 0; the
+ *  invert and the crown come twice (once per side). */
+QVector<SectionVertex> sampledCircle(int n, double r)
+{
+    QVector<SectionVertex> right;
+    for (int k = 0; k <= n; ++k) {
+        const double y = r * (1.0 - std::cos(kPi * k / n));
+        right.push_back({std::sqrt(std::max(0.0, r * r - (y - r) * (y - r))), y, 0.0});
+    }
+    QVector<SectionVertex> ring = right;
+    for (int k = n; k >= 0; --k)
+        ring.push_back({-right[k].x, right[k].y, 0.0});
+    return ring;
+}
+
+/*! True when the engine compiles \p v at scale 1, closed or, with \p open, as a channel. */
+bool compiles(const QVector<SectionVertex> &v, bool open)
+{
+    SectionGeometryProvider p(QStringLiteral("C"));
+    return p.setAllVertices(v) && p.setSectionFlags(1.0, open) && p.validation().ok();
 }
 
 } // namespace
@@ -903,6 +927,131 @@ private slots:
         }
         swmm_engine_close(eng);
         swmm_engine_destroy(eng);
+    }
+
+    // ── Convert to POLYGON (Phase 5c) ───────────────────────────────────────
+
+    void transectBoundaryIsTheEnginesOpenSection()
+    {
+        // The left bank is the highest point, so only the right bank gets a wall up to it.
+        const QVector<QPair<double, double>> pts{{0.0, 10.0}, {2.0, 8.0}, {4.0, 7.0}, {6.0, 9.0}};
+        const QVector<SectionVertex> want{
+            {0.0, 3.0, 0.0}, {4.0, 1.0, 0.0}, {8.0, 0.0, 0.0}, {12.0, 2.0, 0.0}, {12.0, 3.0, 0.0}};
+        QCOMPARE(sg::transectBoundary(pts, 2.0), want);
+        // A multiplier of 0 means 1, as in the engine.
+        const QVector<SectionVertex> vee{
+            {0.0, 2.0, 0.0}, {0.0, 1.0, 0.0}, {1.0, 0.0, 0.0}, {2.0, 2.0, 0.0}};
+        QCOMPARE(sg::transectBoundary({{0.0, 1.0}, {1.0, 0.0}, {2.0, 2.0}}, 0.0), vee);
+
+        // An open channel the engine compiles, as deep as the transect.
+        SectionGeometryProvider p(QStringLiteral("T"));
+        QVERIFY(p.setAllVertices(sg::transectBoundary(pts, 2.0)));
+        QVERIFY(p.setSectionFlags(1.0, true));
+        QVERIFY2(p.validation().ok(), qPrintable(p.validation().message));
+        SectionFullProperties full;
+        QVERIFY(p.fullProperties(&full));
+        QVERIFY(close(full.depth, 3.0));
+
+        // Nothing to draw: one point, or no height.
+        QVERIFY(sg::transectBoundary({{0.0, 1.0}}, 1.0).isEmpty());
+        QVERIFY(sg::transectBoundary({{0.0, 1.0}, {1.0, 1.0}, {2.0, 1.0}}, 1.0).isEmpty());
+    }
+
+    void pointsOnAStraightLineGoFirstAndCostNothing()
+    {
+        // A 4 x 2 box drawn every 0.5 along each side, with its top right corner twice.
+        QVector<SectionVertex> box;
+        for (int i = 0; i < 8; ++i)
+            box.push_back({0.5 * i, 0.0, 0.0});
+        for (int i = 0; i < 4; ++i)
+            box.push_back({4.0, 0.5 * i, 0.0});
+        box.push_back({4.0, 2.0, 0.0});
+        box.push_back({4.0, 2.0, 0.0});
+        for (int i = 1; i < 8; ++i)
+            box.push_back({4.0 - 0.5 * i, 2.0, 0.0});
+        for (int i = 0; i < 4; ++i)
+            box.push_back({0.0, 2.0 - 0.5 * i, 0.0});
+        const QVector<SectionVertex> corners{
+            {0.0, 0.0, 0.0}, {4.0, 0.0, 0.0}, {4.0, 2.0, 0.0}, {0.0, 2.0, 0.0}};
+
+        QCOMPARE(sg::simplifiedBoundary(box, 4), corners);
+        QCOMPARE(sg::simplifiedBoundary(corners, 4), corners); // no more than asked: as it is
+        const sg::FittedBoundary fit = sg::fitBoundaryToEngine(box, false);
+        QCOMPARE(fit.vertices, corners);
+        QCOMPARE(fit.sourceCount, 4);
+        QCOMPARE(fit.code, 0);
+        QVERIFY(!fit.simplified());
+
+        // A trapezoid drawn as the sampler draws it: its sloped sides are straight only to within
+        // rounding, and converting it is still not a simplification.
+        QVector<SectionVertex> right, trapezoid;
+        for (int k = 0; k <= 50; ++k) {
+            const double y = 0.5 * (1.0 - std::cos(kPi * k / 50));
+            right.push_back({1.0 + 0.5 * y, y, 0.0});
+        }
+        trapezoid = right;
+        for (int k = 50; k >= 0; --k)
+            trapezoid.push_back({-right[k].x, right[k].y, 0.0});
+        const sg::FittedBoundary fitted = sg::fitBoundaryToEngine(trapezoid, true);
+        const QVector<SectionVertex> four{
+            {1.0, 0.0, 0.0}, {1.5, 1.0, 0.0}, {-1.5, 1.0, 0.0}, {-1.0, 0.0, 0.0}};
+        QCOMPARE(fitted.vertices, four);
+        QCOMPARE(fitted.sourceCount, 4);
+    }
+
+    void fitKeepsTheMostVerticesTheEngineCompiles()
+    {
+        const double r = 0.6;
+        const QVector<SectionVertex> ring = sampledCircle(240, r); // 482 points, as drawn
+        QVERIFY(!compiles(ring, false)); // far more depths than the engine has pieces
+
+        const sg::FittedBoundary fit = sg::fitBoundaryToEngine(ring, false);
+        QVERIFY(fit.ok());
+        QCOMPARE(fit.sourceCount, 480); // the invert and the crown were each drawn twice
+        QCOMPARE(fit.code, 5);          // PIECES_EXHAUSTED: what simplifying fixes
+        QVERIFY(fit.simplified());
+        const int kept = int(fit.vertices.size());
+        QCOMPARE(fit.vertices, sg::simplifiedBoundary(ring, kept));
+        QVERIFY(compiles(fit.vertices, false));
+        QVERIFY(!compiles(sg::simplifiedBoundary(ring, kept + 1), false)); // one more does not
+
+        // The invert and the crown stay, so the depth is exact; the area stays close.
+        const QVector<SectionVertex> four = sg::simplifiedBoundary(ring, 4);
+        QCOMPARE(four.size(), 4);
+        const auto byY = [](const SectionVertex &a, const SectionVertex &b) { return a.y < b.y; };
+        QCOMPARE(std::min_element(four.begin(), four.end(), byY)->y, 0.0);
+        QCOMPARE(std::max_element(four.begin(), four.end(), byY)->y, 2.0 * r);
+        SectionGeometryProvider p(QStringLiteral("FIT"));
+        QVERIFY(p.setAllVertices(fit.vertices));
+        SectionFullProperties full;
+        QVERIFY(p.fullProperties(&full));
+        QCOMPARE(full.depth, 2.0 * r);
+        QVERIFY2(std::abs(full.area / (kPi * r * r) - 1.0) < 0.01,
+                 qPrintable(QStringLiteral("%1 vertices hold %2 of the circle's area")
+                                .arg(kept)
+                                .arg(full.area / (kPi * r * r))));
+    }
+
+    void fitRefusesWhatCannotCompile()
+    {
+        QVERIFY(!sg::fitBoundaryToEngine({}, false).ok());
+        // Points on one line enclose nothing.
+        QVERIFY(!sg::fitBoundaryToEngine({{0.0, 0.0, 0.0}, {1.0, 1.0, 0.0}, {2.0, 2.0, 0.0}}, false)
+                     .ok());
+        // A crossing is not the piece budget: removing the vertex that crosses would compile, but
+        // it would change what was drawn.
+        const QVector<SectionVertex> spike{
+            {0.0, 0.0, 0.0}, {2.0, 0.0, 0.0}, {-0.5, 1.0, 0.0}, {2.0, 2.0, 0.0}, {0.0, 2.0, 0.0}};
+        QVERIFY(compiles(sg::simplifiedBoundary(spike, 4), false));
+        const sg::FittedBoundary crossing = sg::fitBoundaryToEngine(spike, false);
+        QVERIFY(!crossing.ok());
+        QCOMPARE(crossing.code, 2); // SELF_INTERSECTING
+        // An open transect that fits comes back as it is.
+        const QVector<SectionVertex> vee =
+            sg::transectBoundary({{0.0, 2.0}, {1.0, 0.0}, {2.0, 2.0}}, 1.0);
+        const sg::FittedBoundary fit = sg::fitBoundaryToEngine(vee, true);
+        QCOMPARE(fit.vertices, vee);
+        QVERIFY(!fit.simplified());
     }
 };
 
