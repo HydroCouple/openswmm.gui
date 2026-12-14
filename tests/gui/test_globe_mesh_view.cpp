@@ -1299,6 +1299,7 @@ private slots:
     void aStepChangesTheWaterLevelsOnly();
     void aStepsLevelsLandAfterIt();
     void aReliefChangeKeepsTheLevels();
+    void aZoomed2DRegionLeavesThe3DWhole();
     void theWaterRowStylesAndHidesIt();
     void animateRunsTheWaterClock();
     // P5.7e
@@ -4058,6 +4059,127 @@ void TestGlobeMeshView::aReliefChangeKeepsTheLevels()
     QTest::qWait(300); // the view's passes after it
     QCOMPARE(h.globe->waterLevelsJobBuilds(), jobs);
     QVERIFY(h.globe->waterLevels() == levels);
+}
+
+void TestGlobeMeshView::aZoomed2DRegionLeavesThe3DWhole()
+{
+    // Scalability S5e (2026-12-14): a 2D Canvas zoomed into a large mesh (over 250,000 cells) fits
+    // its frames for the region in view (setHydraulicView, asked by the 2D results renderer each
+    // time it draws); a regional frame clears every cell outside the region. The 3D view shows the
+    // whole mesh: while it shows the layer, it holds the layer's frames whole, and the 2D Canvas
+    // gets its region back when it draws again. OPENSWMM_REGIONAL_SURFACE brings a small fixture
+    // into the regime: a 60 x 60 square mesh (7,200 cells, make_synthetic_2d_project.py --side 60
+    // --frames 6), so a corner's region with its 16-ring halo leaves most of the mesh outside it.
+    const QByteArray previous = qgetenv("OPENSWMM_REGIONAL_SURFACE");
+    qputenv("OPENSWMM_REGIONAL_SURFACE", "1");
+    const auto restore = qScopeGuard([previous] {
+        if (previous.isNull())
+            qunsetenv("OPENSWMM_REGIONAL_SURFACE");
+        else
+            qputenv("OPENSWMM_REGIONAL_SURFACE", previous);
+    });
+    constexpr int kRegionalCells = 7200;
+    Harness h;
+    QVERIFY(h.open());
+    QVERIFY(
+        h.addResultsFile(QDir(qEnvironmentVariable("SWMMVIS_GUI_TEST_DATA", QStringLiteral(".")))
+                             .filePath(QStringLiteral("globe3d_mesh_regional/mesh2d.2d.h5")),
+                         kRegionalCells, true));
+    QVERIFY(h.waitForMesh());
+    QVERIFY(h.waitForWater());
+    const auto levelsAt = [&](int time) {
+        return QTest::qWaitFor(
+            [&] {
+                const auto levels = h.globe->waterLevels();
+                return levels && levels->time == time && !h.globe->waterLevelsPending() &&
+                       h.results->currentTimeIndex() == time && !h.results->surfaceBusy();
+            },
+            10000);
+    };
+    const auto wetCells = [&] {
+        const auto levels = h.globe->waterLevels();
+        return levels ? levels->wetCells : -1;
+    };
+    const auto regionShown = [&] {
+        return QTest::qWaitFor(
+            [&] { return h.results->regionalHydraulicsPublished() && !h.results->surfaceBusy(); },
+            10000);
+    };
+    const auto regionState = [&] {
+        return QStringLiteral("region %1 cells, published %2, %3 rejected fits, last error %4 m")
+            .arg(h.results->hydraulicRegionCellCount())
+            .arg(h.results->regionalHydraulicsPublished())
+            .arg(h.results->regionalSurfaceFallbackCount())
+            .arg(h.results->regionalSurfaceError());
+    };
+    // The wet step's water over the whole mesh.
+    h.results->setCurrentTimeIndex(kWetTime);
+    QVERIFY(levelsAt(kWetTime));
+    const int whole = wetCells();
+    QVERIFY2(whole > 0, "no wet cells at the wet step");
+
+    // The 2D Canvas zoomed into a corner of the mesh: its draws ask for the corner's region.
+    h.window->setMapRenderer(SWMMVisProjectWindow::MapRenderer::Canvas2D);
+    const QRectF box = h.results->m_sceneBBox; // the scene's y is the map's, inverted
+    const QRectF corner(box.topLeft(), QSizeF(box.width() * 0.1, box.height() * 0.1));
+    h.canvas->setExtent(MapExtent(corner.left(), -corner.bottom(), corner.right(), -corner.top()),
+                        false);
+    QVERIFY2(regionShown(),
+             qPrintable(QStringLiteral("the 2D Canvas never showed its region's frame: ") +
+                        regionState()));
+    const std::size_t region = h.results->hydraulicRegionCellCount();
+    QVERIFY2(region > 0 && region < std::size_t(kRegionalCells),
+             qPrintable(QStringLiteral("the zoom took no region (%1 cells of %2)")
+                            .arg(region)
+                            .arg(kRegionalCells)));
+
+    // Back in the 3D view, the wet step's water is the whole mesh's, at once and after a step:
+    // levels built after the switch (the 3D view's, from before, are the whole mesh's already).
+    const auto before = h.globe->waterLevels();
+    h.window->setMapRenderer(SWMMVisProjectWindow::MapRenderer::Scene3D);
+    QVERIFY2(
+        QTest::qWaitFor(
+            [&] {
+                const auto levels = h.globe->waterLevels();
+                return levels && levels != before && levels->time == kWetTime &&
+                       levels->wetCells == whole && !h.globe->waterLevelsPending() &&
+                       !h.results->surfaceBusy();
+            },
+            10000),
+        qPrintable(QStringLiteral("the 3D water of the wet step covers %1 wet cells, the whole "
+                                  "mesh's %2 (the 2D region: %3 cells; regional frame %4)")
+                       .arg(wetCells())
+                       .arg(whole)
+                       .arg(region)
+                       .arg(h.results->regionalHydraulicsPublished())));
+    QVERIFY2(!h.results->regionalSurfaceAllowed(),
+             "the 3D view showing the layer leaves it free to fit regions");
+    // The 2D results renderer may still ask while the 3D view shows: no region.
+    h.results->setHydraulicView(corner, 400.0 / corner.width());
+    QCOMPARE(h.results->hydraulicRegionCellCount(), std::size_t(0));
+    h.results->setCurrentTimeIndex(kWetTime - 1);
+    QVERIFY(levelsAt(kWetTime - 1));
+    h.results->setCurrentTimeIndex(kWetTime);
+    QVERIFY(levelsAt(kWetTime));
+    QCOMPARE(wetCells(), whole);
+    QVERIFY(!h.results->regionalHydraulicsPublished());
+
+    // A results layer the 3D view stops showing is free; shown again, it is held again.
+    h.results->setVisible(false);
+    QVERIFY2(QTest::qWaitFor([&] { return h.results->regionalSurfaceAllowed(); }, 5000),
+             "the 3D view still holds a layer it no longer shows");
+    h.results->setVisible(true);
+    QVERIFY2(QTest::qWaitFor([&] { return !h.results->regionalSurfaceAllowed(); }, 5000),
+             "the 3D view showing the layer again leaves it free to fit regions");
+
+    // Back on the 2D Canvas, its next draw asks for the same corner and gets its region again.
+    h.window->setMapRenderer(SWMMVisProjectWindow::MapRenderer::Canvas2D);
+    QVERIFY2(h.results->regionalSurfaceAllowed(),
+             "the 3D view, hidden, still holds the layer's frames whole");
+    QVERIFY2(regionShown(),
+             qPrintable(QStringLiteral("the 2D Canvas never showed its region's frame again: ") +
+                        regionState()));
+    QCOMPARE(h.results->hydraulicRegionCellCount(), region);
 }
 
 void TestGlobeMeshView::theWaterRowStylesAndHidesIt()

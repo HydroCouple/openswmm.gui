@@ -19,9 +19,20 @@ size_t SWMM2DResultsLayer::hydraulicRegionCellCount() const
     return surface_region_ ? surface_region_->cells.size() : 0;
 }
 
+void SWMM2DResultsLayer::setRegionalSurfaceAllowed(bool allowed)
+{
+    regional_allowed_ = allowed;
+    hydraulic_view_ = {}; // the next view asks afresh
+    if (allowed || !surface_region_)
+        return;
+    surface_region_.reset();
+    if (requested_time_idx_ >= 0)
+        loadFrame_(requested_time_idx_); // the whole mesh's frame
+}
+
 void SWMM2DResultsLayer::setHydraulicView(const QRectF &view, double scale)
 {
-    if (!source_ || (source_->isLive() && !live_render_enabled_) ||
+    if (!regional_allowed_ || !source_ || (source_->isLive() && !live_render_enabled_) ||
         !source_->supportsHydraulicCells() || !view.isValid() || !std::isfinite(scale) ||
         scale <= 0 || surfaceNeighbors_.size() != cells_.size())
         return;

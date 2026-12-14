@@ -1496,6 +1496,15 @@ public:
      */
     size_t hydraulicRegionCellCount() const;
     /**
+     * @param[in] allowed Whether setHydraulicView() may fit this layer's frames for a region.
+     * @note S5e (2026-12-14). False drops a held region (the requested frame is refitted over
+     *   the whole mesh) and ignores every view until true again; each change forgets the last
+     *   view, so the next one asks afresh. A 3D view showing this layer holds it false.
+     */
+    void setRegionalSurfaceAllowed(bool allowed);
+    /** @return Whether setHydraulicView() may fit regions (true unless a 3D view holds it). */
+    [[nodiscard]] bool regionalSurfaceAllowed() const { return regional_allowed_; }
+    /**
      * @return Cumulative rejected regional-fit count, not reset by source/viewport changes.
      */
     int regionalSurfaceFallbackCount() const { return regional_fallbacks_; }
@@ -2825,6 +2834,7 @@ private:
     std::shared_ptr<const SurfaceRegion> surface_region_, published_region_;
     quint64 surface_region_revision_ = 0;
     QRectF hydraulic_view_;
+    bool regional_allowed_ = true; ///< S5e: setRegionalSurfaceAllowed()
     int regional_fallbacks_ = 0;
     double regional_error_ = 0;
     /**

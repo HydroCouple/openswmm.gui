@@ -533,6 +533,12 @@ private:
      */
     void publishWater(SWMM2DResultsLayer *results);
     /*!
+     * \brief S5e (2026-12-14): holds \p results' frames to the whole mesh while the view shows
+     *        them (SWMM2DResultsLayer::setRegionalSurfaceAllowed); the layer held before (null:
+     *        none) fits regions for the 2D Canvas again.
+     */
+    void holdWholeSurface(SWMM2DResultsLayer *results);
+    /*!
      * \brief P5.8c: one tick of the flow streaks: while the results drawing the mesh show
      *        streaks (the velocity row's, every other vector row's with them on), runs their
      *        particles the time since the last tick (when they move) and rebuilds the trails over
@@ -681,6 +687,7 @@ private:
     bool m_meshOverlaysDirty = true;
     std::shared_ptr<const MeshSnapshot> m_meshSnapshot;
     QPointer<QObject> m_meshSource; ///< The layer m_meshSnapshot was built from (P5.5).
+    QPointer<SWMM2DResultsLayer> m_wholeSurface; ///< S5e: holdWholeSurface()'s layer.
     /*! Scalability S1: what places the mesh's vertices besides its own geometry. */
     struct MeshPlacementKey {
         int kind = -1; ///< HeightField::SurfaceKind.

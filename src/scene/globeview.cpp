@@ -788,6 +788,7 @@ void GlobeView::rebuildMesh()
     PassPhases phases; // S5e E4: its timing line under OPENSWMM_RENDER_PERF=1
     // P5.5: the results draw the mesh when shown, over the mesh layer's rows; else the mesh layer.
     SWMM2DResultsLayer *results = mesh2DLayer();
+    holdWholeSurface(results); // S5e: not the region a 2D Canvas zoomed in fits
     SWMM2DMeshLayer *mesh = results ? nullptr : meshLayer2D();
     QObject *source = results ? static_cast<QObject *>(results) : mesh;
     if (!source || !m_frame) {
@@ -1585,6 +1586,17 @@ void GlobeView::stepStreaks()
     m_item->setMeshStreaks(m_meshStreaks);
 }
 
+void GlobeView::holdWholeSurface(SWMM2DResultsLayer *results)
+{
+    if (results == m_wholeSurface)
+        return;
+    if (m_wholeSurface)
+        m_wholeSurface->setRegionalSurfaceAllowed(true);
+    m_wholeSurface = results;
+    if (results)
+        results->setRegionalSurfaceAllowed(false);
+}
+
 void GlobeView::publishWater(SWMM2DResultsLayer *results)
 {
     const OpenSWMM::Render::WaterSurfaceSublayer *row =
@@ -2085,6 +2097,7 @@ void GlobeView::setShownOverCanvas(bool shown)
         detachTools();
         offerPlanLock(nullptr);
         updateWaterClock();    // P5.7d: the ripples stand while hidden
+        holdWholeSurface(nullptr); // S5e: the 2D Canvas fits its regions again
         m_streakTimer->stop(); // P5.8c: the canvas runs the streaks again
         m_streakFrames.clear();
         hide();
