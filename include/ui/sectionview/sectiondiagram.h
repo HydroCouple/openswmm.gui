@@ -33,6 +33,7 @@
 #include <QString>
 #include <QVector>
 
+class QFontMetricsF;
 class QPainter;
 
 namespace openswmmvis::sectionview
@@ -408,6 +409,22 @@ struct SectionDiagramModel {
 void paintSectionDiagram(QPainter &painter, const QRectF &target, const SectionDiagramModel &model,
                          const QPalette &palette, const DiagramViewport &viewport = {},
                          QRectF *fitRectOut = nullptr, double *achievedExaggerationOut = nullptr);
+
+/*! Draw one dimension line the way paintSectionDiagram() draws a DiagramDim, so other views
+ *  (the section geometry editor's canvas) dimension a section the same way.
+ * @param[in,out] p Active painter whose font is the one \p fm measures; its pen and brush are
+ *   left changed.
+ * @param[in] fromPx Measured start point, in screen pixels.
+ * @param[in] toPx Measured end point, in screen pixels; nothing is drawn under 1 pixel apart.
+ * @param[in] text Label drawn along the line, flipped to stay upright and elided; may be empty.
+ * @param[in] pixelOffset Distance of the dimension line from the measured points, in pixels,
+ *   along the left normal of fromPx -> toPx as seen on screen (y down).
+ * @param[in] accent Highlight the dimension (heavier line in the palette's Accent).
+ * @param[in] palette Supplies the ink: Accent for an accent dimension, else Accent darker(115).
+ * @param[in] fm Metrics of the painter's font, for eliding the text. */
+void paintDiagramDimension(QPainter &p, const QPointF &fromPx, const QPointF &toPx,
+                           const QString &text, double pixelOffset, bool accent,
+                           const QPalette &palette, const QFontMetricsF &fm);
 
 /*! Resolve a role to its fill color (exposed for tests + the icon renderer).
  * @param[in] role Semantic role, unknown enum handled by documented fallback.

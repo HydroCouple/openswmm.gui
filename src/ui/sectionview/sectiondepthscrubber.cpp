@@ -41,6 +41,15 @@ SectionDepthScrubber::SectionDepthScrubber(QWidget *parent) : QWidget(parent)
     m_spin->setDecimals(4);
     m_spin->setAccessibleName(tr("Water depth value"));
     depthLabel->setBuddy(m_spin);
+    auto *flowLabel = new QLabel(tr("Flow"), this);
+    m_flow = new QDoubleSpinBox(this);
+    m_flow->setObjectName(QStringLiteral("sectionFlowSpin"));
+    m_flow->setDecimals(4);
+    m_flow->setRange(0.0, 1e9);
+    m_flow->setAccessibleName(tr("Flow for the velocity"));
+    m_flow->setToolTip(tr("A flow through the section; the readout gives its mean velocity at "
+                          "the chosen depth."));
+    flowLabel->setBuddy(m_flow);
     m_readout = new QLabel(this);
     m_readout->setObjectName(QStringLiteral("sectionDepthReadout"));
     m_readout->setTextInteractionFlags(Qt::TextSelectableByMouse);
@@ -50,6 +59,9 @@ SectionDepthScrubber::SectionDepthScrubber(QWidget *parent) : QWidget(parent)
     row->addWidget(depthLabel);
     row->addWidget(m_slider, 1);
     row->addWidget(m_spin);
+    row->addSpacing(12);
+    row->addWidget(flowLabel);
+    row->addWidget(m_flow);
     auto *layout = new QVBoxLayout(this);
     layout->setContentsMargins(0, 0, 0, 0);
     layout->addLayout(row);
@@ -58,6 +70,7 @@ SectionDepthScrubber::SectionDepthScrubber(QWidget *parent) : QWidget(parent)
     connect(m_slider, &QSlider::valueChanged, this,
             [this](int v) { setDepth(m_fullDepth * v / kSliderSteps); });
     connect(m_spin, &QDoubleSpinBox::valueChanged, this, &SectionDepthScrubber::setDepth);
+    connect(m_flow, &QDoubleSpinBox::valueChanged, this, &SectionDepthScrubber::updateReadout_);
 
     refresh_();
 }
@@ -84,6 +97,8 @@ void SectionDepthScrubber::setUnitsSuffix(const QString &suffix)
 {
     m_units = suffix;
     m_spin->setSuffix(m_units.isEmpty() ? QString() : QStringLiteral(" ") + m_units);
+    m_flow->setSuffix(m_units.isEmpty() ? QString()
+                                        : QStringLiteral(" ") + m_units + QStringLiteral("³/s"));
     updateReadout_();
 }
 
@@ -149,8 +164,18 @@ void SectionDepthScrubber::updateReadout_()
     const QString len = m_units.isEmpty() ? QString() : QStringLiteral(" ") + m_units;
     const QString area = m_units.isEmpty() ? QString() : len + QStringLiteral("²");
     const auto num = [](double v) { return QString::number(v, 'g', 6); };
-    m_readout->setText(tr("Area %1%2 · Top width %3%4 · Hydraulic radius %5%4")
-                           .arg(num(at.area), area, num(at.width), len, num(at.hydraulicRadius)));
+    // The engine has no perimeter call: A / R is the perimeter it implies (none at an empty depth).
+    const QString perimeter =
+        at.hydraulicRadius > 0.0 ? num(at.area / at.hydraulicRadius) + len : QStringLiteral("—");
+    QString text =
+        tr("Area %1%2 · Top width %3%4 · Hydraulic radius %5%4 · Wetted perimeter %6")
+            .arg(num(at.area), area, num(at.width), len, num(at.hydraulicRadius), perimeter);
+    if (const double q = m_flow->value(); q > 0.0) {
+        const QString speed = m_units.isEmpty() ? QString() : len + QStringLiteral("/s");
+        text += tr(" · Velocity %1")
+                    .arg(at.area > 0.0 ? num(q / at.area) + speed : QStringLiteral("—"));
+    }
+    m_readout->setText(text);
 }
 
 } // namespace openswmmvis::sectionview

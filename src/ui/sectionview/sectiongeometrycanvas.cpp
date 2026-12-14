@@ -12,6 +12,8 @@
 #include "sectiongeometry/sectiongeometryprovider.h"
 #include "sectiongeometry/sectiongeometryundocommands.h"
 #include "ui/sectionview/sectiondiagram.h"
+#include "ui/theme/thememanager.h"
+#include "ui/theme/themetokens.h"
 
 #include <QFontMetricsF>
 #include <QKeyEvent>
@@ -36,7 +38,9 @@ constexpr double kHitPx = 8.0;          ///< Pick radius; also the snap capture 
 constexpr double kVertexHandlePx = 8.0; ///< Side of a vertex square.
 constexpr double kArcHandleRadiusPx = 4.5;
 constexpr double kDragThresholdPx = 3.0; ///< Movement that turns a press into a drag.
-constexpr double kFitMarginPx = 32.0;
+constexpr double kFitMarginPx = 48.0;    ///< Room for the dimension lines and their text.
+constexpr double kDimOffsetPx = 22.0;    ///< Dimension lines stand this far off the section.
+constexpr int kSelfIntersecting = 2;     ///< swmm_xsect_validate_boundary's crossing code.
 constexpr double kMinGridPx = 24.0;
 constexpr double kWheelZoomStep = 1.15;
 constexpr double kMinZoom = 0.05; ///< Relative to the last fit.
@@ -58,6 +62,71 @@ QString gridLabel(double v, double step)
     return QString::number(v, 'g', 6);
 }
 } // namespace
+
+QVector<DiagramDim> sectionDimensions(const QVector<sg::SectionVertex> &vertices, bool open,
+                                      double scale, const QString &units)
+{
+    QVector<DiagramDim> dims;
+    const int n = int(vertices.size());
+    const QRectF b = sg::boundaryBounds(vertices);
+    if (n < 2)
+        return dims;
+    const double tol = 1e-9 * std::max(b.width(), b.height());
+    const auto label = [&](double extent) {
+        QString text = QString::number(extent * scale, 'g', 4);
+        if (!units.isEmpty())
+            text += QStringLiteral(" ") + units;
+        return text;
+    };
+    // Model y is up, so b.top() is the lowest point and b.bottom() the highest. The offsets act
+    // on screen (y down): the height runs top to bottom with the line to its left, the width and
+    // bed run left to right with the line above and below.
+    if (b.height() > tol) {
+        DiagramDim height;
+        height.from = QPointF(b.left(), b.bottom());
+        height.to = QPointF(b.left(), b.top());
+        height.text = label(b.height());
+        height.pixelOffset = kDimOffsetPx;
+        dims.append(height);
+    }
+    if (b.width() > tol) {
+        DiagramDim width;
+        width.from = QPointF(b.left(), b.bottom());
+        width.to = QPointF(b.right(), b.bottom());
+        width.text = label(b.width());
+        width.pixelOffset = -kDimOffsetPx;
+        dims.append(width);
+    }
+    // The bed: the longest straight horizontal element at the lowest point, when narrower than
+    // the section (a rectangle's bed is its width, already given).
+    double bedFrom = 0.0, bedTo = 0.0;
+    const int elements = open ? n - 1 : n;
+    for (int i = 0; i < elements; ++i) {
+        const sg::SectionVertex &a = vertices[i];
+        const sg::SectionVertex &c = vertices[(i + 1) % n];
+        if (a.bulge != 0.0 || std::abs(a.y - b.top()) > tol || std::abs(c.y - b.top()) > tol)
+            continue;
+        if (std::abs(c.x - a.x) > bedTo - bedFrom) {
+            bedFrom = std::min(a.x, c.x);
+            bedTo = std::max(a.x, c.x);
+        }
+    }
+    if (bedTo - bedFrom > tol && bedTo - bedFrom < b.width() - tol) {
+        DiagramDim bed;
+        bed.from = QPointF(bedFrom, b.top());
+        bed.to = QPointF(bedTo, b.top());
+        bed.text = label(bedTo - bedFrom);
+        bed.pixelOffset = kDimOffsetPx;
+        dims.append(bed);
+    }
+    return dims;
+}
+
+void SectionGeometryCanvas::setUnitsSuffix(const QString &suffix)
+{
+    m_units = suffix;
+    update();
+}
 
 SectionGeometryCanvas::SectionGeometryCanvas(QWidget *parent) : QWidget(parent)
 {
@@ -658,19 +727,38 @@ void SectionGeometryCanvas::paintEvent(QPaintEvent *)
         }
     }
 
-    // Boundary stroke; an open section's closing element is its free top, drawn dashed.
+    // Boundary stroke; an open section's closing element is its free top, drawn dashed. A
+    // boundary the engine refuses is drawn in the error color: the two crossing segments when it
+    // names them, the whole outline otherwise.
     const int editable = editableElements(*m_provider);
+    const sg::SectionValidation &verdict = m_provider->validation();
+    const bool crossing = verdict.code == kSelfIntersecting && verdict.element >= 0;
+    const bool allBad = !verdict.ok() && !crossing;
     QPen wall(diagramStrokeColor(DiagramRole::Conduit, pal), 1.6);
     wall.setJoinStyle(Qt::RoundJoin);
+    QPen bad(ui::ThemeManager::instance()->colors().error, 2.4);
+    bad.setJoinStyle(Qt::RoundJoin);
+    bad.setCapStyle(Qt::RoundCap);
     p.setBrush(Qt::NoBrush);
     for (int i = 0; i < n; ++i) {
+        const bool flagged = allBad || (crossing && (i == verdict.element || i == verdict.partner));
         if (i >= editable) {
-            QPen top(pal.color(QPalette::Mid), 1.0, Qt::DashLine);
+            QPen top(flagged ? bad.color() : pal.color(QPalette::Mid), 1.0, Qt::DashLine);
             p.setPen(top);
         } else {
-            p.setPen(wall);
+            p.setPen(flagged ? bad : wall);
         }
         p.drawPolyline(elements[i]);
+    }
+
+    // Dimension lines, as the Section View draws them.
+    {
+        const QFontMetricsF dimMetrics(font());
+        p.setFont(font());
+        for (const DiagramDim &d :
+             sectionDimensions(vs, m_provider->isOpen(), m_provider->scale(), m_units))
+            paintDiagramDimension(p, mapFromModel(d.from), mapFromModel(d.to), d.text,
+                                  d.pixelOffset, d.accent, pal, dimMetrics);
     }
 
     // Snap guides while a vertex is dragged.

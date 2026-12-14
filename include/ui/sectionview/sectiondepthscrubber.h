@@ -6,7 +6,9 @@
  * @brief     Issue #15 — depth slider, spin box and readout for the section geometry editor.
  *
  * Chooses a depth in [0, full depth] of one SectionGeometryProvider's section and reads the
- * engine's area, top width and hydraulic radius at that depth. It emits the depth; the host
+ * engine's area, top width and hydraulic radius at that depth, with the wetted perimeter they
+ * imply (A / R) and, for a flow typed in the length unit cubed per second, the mean velocity
+ * Q / A. It emits the depth; the host
  * passes it to the canvas (water fill) and the properties chart (marker). Disabled while the
  * provider has no section.
  * @copyright Copyright (c) 2026 Caleb Buahin. All rights reserved.
@@ -64,6 +66,7 @@ private:
     QPointer<sectiongeometry::SectionGeometryProvider> m_provider;
     QSlider *m_slider = nullptr;
     QDoubleSpinBox *m_spin = nullptr;
+    QDoubleSpinBox *m_flow = nullptr; ///< Flow for the velocity, in units³/s.
     QLabel *m_readout = nullptr;
     QString m_units;
     double m_depth = 0.0;

@@ -592,6 +592,58 @@ QRectF SectionDiagramModel::computeBounds() const
 // Painting
 // ---------------------------------------------------------------------------
 
+void paintDiagramDimension(QPainter &p, const QPointF &a, const QPointF &c, const QString &text,
+                           double pixelOffset, bool accent, const QPalette &palette,
+                           const QFontMetricsF &fm)
+{
+    const double dx = c.x() - a.x(), dy = c.y() - a.y();
+    const double len = std::hypot(dx, dy);
+    if (len < 1.0)
+        return;
+
+    // Unit perpendicular, offset the dimension line off the feature.
+    const QPointF n(-dy / len, dx / len);
+    const QPointF off = n * pixelOffset;
+    const QPointF a2 = a + off, c2 = c + off;
+
+    const QColor col =
+        accent ? palette.color(QPalette::Accent) : palette.color(QPalette::Accent).darker(115);
+
+    QPen ext(col.lighter(135));
+    ext.setWidthF(0.7);
+    p.setPen(ext);
+    p.setBrush(Qt::NoBrush);
+    p.drawLine(a, a2);
+    p.drawLine(c, c2);
+
+    QPen line(col);
+    line.setWidthF(accent ? 1.4 : 1.0);
+    p.setPen(line);
+    p.drawLine(a2, c2);
+
+    const double ang = std::atan2(c2.y() - a2.y(), c2.x() - a2.x());
+    drawArrowHead(p, a2, ang + M_PI, col);
+    drawArrowHead(p, c2, ang, col);
+
+    if (text.isEmpty())
+        return;
+
+    // Text runs along the dimension line, flipped when it would read
+    // upside down.
+    p.save();
+    const QPointF midPt = (a2 + c2) * 0.5;
+    double deg = ang * 180.0 / M_PI;
+    if (deg > 90.0 || deg < -90.0)
+        deg += 180.0;
+    p.translate(midPt);
+    p.rotate(deg);
+    p.setPen(col);
+    const QString txt = fm.elidedText(text, Qt::ElideRight, len + 60.0);
+    const QRectF tr(-0.5 * (len + 60.0), -fm.height() - 2.0, len + 60.0, fm.height());
+    p.drawText(tr, Qt::AlignCenter, txt);
+    p.restore();
+}
+
 void paintSectionDiagram(QPainter &p, const QRectF &target, const SectionDiagramModel &model,
                          const QPalette &palette, const DiagramViewport &viewport,
                          QRectF *fitRectOut, double *achievedExaggerationOut)
@@ -603,7 +655,6 @@ void paintSectionDiagram(QPainter &p, const QRectF &target, const SectionDiagram
     const QColor inkColor = palette.color(QPalette::WindowText);
     const QColor mutedColor = palette.color(QPalette::Mid);
     const QColor dimColor = palette.color(QPalette::Accent).darker(115);
-    const QColor accentColor = palette.color(QPalette::Accent);
 
     const QFont baseFont = p.font();
     const QFontMetricsF fm(baseFont);
@@ -1122,55 +1173,9 @@ void paintSectionDiagram(QPainter &p, const QRectF &target, const SectionDiagram
 
     // ── Dimension lines ────────────────────────────────────────────────────
     if (showDims) {
-        for (const DiagramDim &d : model.dims) {
-            const QPointF a = toPx(d.from);
-            const QPointF c = toPx(d.to);
-            const double dx = c.x() - a.x(), dy = c.y() - a.y();
-            const double len = std::hypot(dx, dy);
-            if (len < 1.0)
-                continue;
-
-            // Unit perpendicular, offset the dimension line off the feature.
-            const QPointF n(-dy / len, dx / len);
-            const QPointF off = n * d.pixelOffset;
-            const QPointF a2 = a + off, c2 = c + off;
-
-            const QColor col = d.accent ? accentColor : dimColor;
-
-            QPen ext(col.lighter(135));
-            ext.setWidthF(0.7);
-            p.setPen(ext);
-            p.setBrush(Qt::NoBrush);
-            p.drawLine(a, a2);
-            p.drawLine(c, c2);
-
-            QPen line(col);
-            line.setWidthF(d.accent ? 1.4 : 1.0);
-            p.setPen(line);
-            p.drawLine(a2, c2);
-
-            const double ang = std::atan2(c2.y() - a2.y(), c2.x() - a2.x());
-            drawArrowHead(p, a2, ang + M_PI, col);
-            drawArrowHead(p, c2, ang, col);
-
-            if (d.text.isEmpty())
-                continue;
-
-            // Text runs along the dimension line, flipped when it would read
-            // upside down.
-            p.save();
-            const QPointF midPt = (a2 + c2) * 0.5;
-            double deg = ang * 180.0 / M_PI;
-            if (deg > 90.0 || deg < -90.0)
-                deg += 180.0;
-            p.translate(midPt);
-            p.rotate(deg);
-            p.setPen(col);
-            const QString txt = fm.elidedText(d.text, Qt::ElideRight, len + 60.0);
-            const QRectF tr(-0.5 * (len + 60.0), -fm.height() - 2.0, len + 60.0, fm.height());
-            p.drawText(tr, Qt::AlignCenter, txt);
-            p.restore();
-        }
+        for (const DiagramDim &d : model.dims)
+            paintDiagramDimension(p, toPx(d.from), toPx(d.to), d.text, d.pixelOffset, d.accent,
+                                  palette, fm);
     }
 
     // ── Leader lines ───────────────────────────────────────────────────────

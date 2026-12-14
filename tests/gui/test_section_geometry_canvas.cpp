@@ -16,10 +16,13 @@
 #include "ui/sectionview/sectiondiagram.h"
 #include "ui/sectionview/sectiongeometrycanvas.h"
 #include "ui/sectionview/sectiongeometrysnap.h"
+#include "ui/theme/thememanager.h"
+#include "ui/theme/themetokens.h"
 
 #include <QDir>
 #include <QDoubleSpinBox>
 #include <QImage>
+#include <QPainter>
 #include <QLabel>
 #include <QSignalSpy>
 #include <QSlider>
@@ -122,6 +125,43 @@ void setUp(SectionGeometryCanvas &c, SectionGeometryProvider *p, QUndoStack *sta
     c.setSnapToAngles(snapping);
     c.show();
     c.zoomToExtents();
+}
+
+/*! True when some pixel within \p radius of \p at (widget pixels) is within \p tol levels of
+ *  \p want on every channel: antialiased strokes rarely land on a color exactly. */
+bool colorNear(const QImage &img, const QPointF &at, const QColor &want, int radius = 1,
+               int tol = 40)
+{
+    const qreal dpr = img.devicePixelRatio();
+    const QPoint c = (at * dpr).toPoint();
+    for (int dy = -radius; dy <= radius; ++dy)
+        for (int dx = -radius; dx <= radius; ++dx) {
+            const QPoint q = c + QPoint(dx, dy);
+            if (!img.rect().contains(q))
+                continue;
+            const QColor got = img.pixelColor(q);
+            if (std::abs(got.red() - want.red()) <= tol &&
+                std::abs(got.green() - want.green()) <= tol &&
+                std::abs(got.blue() - want.blue()) <= tol)
+                return true;
+        }
+    return false;
+}
+
+/*! Pixels in \p region (widget pixels) within \p tol levels of \p want on every channel. */
+int countNear(const QImage &img, const QRectF &region, const QColor &want, int tol = 40)
+{
+    const qreal dpr = img.devicePixelRatio();
+    const QRect r = QRectF(region.topLeft() * dpr, region.size() * dpr).toRect() & img.rect();
+    int count = 0;
+    for (int y = r.top(); y <= r.bottom(); ++y)
+        for (int x = r.left(); x <= r.right(); ++x) {
+            const QColor got = img.pixelColor(x, y);
+            count += std::abs(got.red() - want.red()) <= tol &&
+                     std::abs(got.green() - want.green()) <= tol &&
+                     std::abs(got.blue() - want.blue()) <= tol;
+        }
+    return count;
 }
 
 QString outDir()
@@ -582,6 +622,58 @@ private slots:
         QVERIFY(c.grab().save(QDir(dir).filePath(QStringLiteral("crossing_boundary.png"))));
     }
 
+    // ── Section View dimensions (the painter the canvas shares) ─────────────
+
+    void sectionDiagramDrawsItsDimensions()
+    {
+        using namespace openswmmvis::sectionview;
+        SectionDiagramModel model;
+        DiagramPoly box;
+        box.pts << QPointF(0, 0) << QPointF(2, 0) << QPointF(2, 1) << QPointF(0, 1);
+        model.polys << box;
+        DiagramDim width;
+        width.from = {0, 0};
+        width.to = {2, 0};
+        width.text = QStringLiteral("2 m");
+        DiagramDim height;
+        height.from = {0, 1};
+        height.to = {0, 0};
+        height.text = QStringLiteral("1 m");
+        height.accent = true;
+        model.dims << width << height;
+
+        QPalette pal;
+        QImage img(480, 360, QImage::Format_ARGB32_Premultiplied);
+        img.fill(pal.color(QPalette::Base));
+        {
+            QPainter p(&img);
+            p.setRenderHint(QPainter::Antialiasing);
+            paintSectionDiagram(p, QRectF(img.rect()), model, pal);
+        }
+        // The dimension ink (and the accent for the accented one) is on the image; antialiased
+        // lines rarely hit a color exactly, so count pixels within a few levels of it.
+        const QColor ink = pal.color(QPalette::Accent).darker(115);
+        const QColor accent = pal.color(QPalette::Accent);
+        const auto near = [](QRgb c, const QColor &want) {
+            return std::abs(qRed(c) - want.red()) <= 24 &&
+                   std::abs(qGreen(c) - want.green()) <= 24 &&
+                   std::abs(qBlue(c) - want.blue()) <= 24;
+        };
+        int inkPixels = 0, accentPixels = 0;
+        for (int y = 0; y < img.height(); ++y)
+            for (int x = 0; x < img.width(); ++x) {
+                const QRgb c = img.pixel(x, y);
+                inkPixels += near(c, ink);
+                accentPixels += near(c, accent);
+            }
+        if (const QString dir = outDir(); !dir.isEmpty()) {
+            QDir().mkpath(dir);
+            QVERIFY(img.save(QDir(dir).filePath(QStringLiteral("section_diagram_dimensions.png"))));
+        }
+        QVERIFY(inkPixels > 20);
+        QVERIFY(accentPixels > 20);
+    }
+
     // ── Depth scrubber ──────────────────────────────────────────────────────
 
     void scrubberReadsTheEngineAtTheChosenDepth()
@@ -648,6 +740,139 @@ private slots:
         QVERIFY(p.setAllVertices(square(0.4)));
         QVERIFY(s.isEnabled());
         QVERIFY(s.depth() <= 0.8 + 1e-9); // clamped to the new full depth (0.4 * scale 2)
+    }
+
+    // ── Phase 4: dimensions ─────────────────────────────────────────────────
+
+    void dimensionsGiveHeightWidthAndBed()
+    {
+        using openswmmvis::sectionview::sectionDimensions;
+        // A square: height and width; its bed is the whole width, so no bed dimension.
+        auto dims = sectionDimensions(square(), false, 2.0, QStringLiteral("m"));
+        QCOMPARE(dims.size(), 2);
+        QCOMPARE(dims[0].from, QPointF(0, 1)); // height, drawn on the left, top to bottom
+        QCOMPARE(dims[0].to, QPointF(0, 0));
+        QCOMPARE(dims[0].text, QStringLiteral("2 m"));
+        QCOMPARE(dims[1].from, QPointF(0, 1)); // width, along the top
+        QCOMPARE(dims[1].to, QPointF(1, 1));
+        QCOMPARE(dims[1].text, QStringLiteral("2 m"));
+        QVERIFY(dims[1].pixelOffset < 0.0); // above the section (screen y is down)
+        QVERIFY(dims[0].pixelOffset > 0.0); // left of it
+
+        // An open trapezoid: the bed is narrower than the top, so it is dimensioned below.
+        const QVector<SectionVertex> trap{{-2, 2, 0}, {-1, 0, 0}, {1, 0, 0}, {2, 2, 0}};
+        dims = sectionDimensions(trap, true, 1.0, QString());
+        QCOMPARE(dims.size(), 3);
+        QCOMPARE(dims[2].from, QPointF(-1, 0));
+        QCOMPARE(dims[2].to, QPointF(1, 0));
+        QCOMPARE(dims[2].text, QStringLiteral("2"));
+        QVERIFY(dims[2].pixelOffset > 0.0); // below
+        QCOMPARE(dims[1].text, QStringLiteral("4"));
+
+        // Arcs count in the extents; four significant digits.
+        dims = sectionDimensions(circle4(0.6), false, 1.0, QStringLiteral("m"));
+        QCOMPARE(dims.size(), 2);
+        QCOMPARE(dims[0].text, QStringLiteral("1.2 m"));
+        dims = sectionDimensions(channel(), true, 0.123456, QStringLiteral("ft"));
+        QCOMPARE(dims[0].text, QStringLiteral("0.5926 ft"));
+
+        QVERIFY(sectionDimensions({}, false, 1.0, QString()).isEmpty());
+    }
+
+    void canvasDrawsItsDimensions()
+    {
+        SectionGeometryProvider p(QStringLiteral("SQ"));
+        QVERIFY(p.setAllVertices(square()));
+        SectionGeometryCanvas c;
+        setUp(c, &p, nullptr);
+        c.setUnitsSuffix(QStringLiteral("m"));
+        const QImage img = c.grab().toImage();
+        const QColor ink = c.palette().color(QPalette::Accent).darker(115);
+        // The width dimension (line, arrowheads, text) is in the band above the top edge, the
+        // height one in the band left of the left edge; nothing of it sits below the bottom.
+        const QPointF topMid = c.mapFromModel({0.5, 1.0});
+        const QPointF leftMid = c.mapFromModel({0.0, 0.5});
+        const QPointF bottomMid = c.mapFromModel({0.5, 0.0});
+        QVERIFY(countNear(img, QRectF(topMid - QPointF(60, 44), QSizeF(120, 40)), ink) > 10);
+        QVERIFY(countNear(img, QRectF(leftMid - QPointF(44, 60), QSizeF(40, 120)), ink) > 10);
+        QCOMPARE(countNear(img, QRectF(bottomMid + QPointF(-60, 6), QSizeF(120, 30)), ink), 0);
+        if (const QString dir = outDir(); !dir.isEmpty()) {
+            QDir().mkpath(dir);
+            QVERIFY(img.save(QDir(dir).filePath(QStringLiteral("square_dimensions.png"))));
+        }
+    }
+
+    // ── Phase 4: validation display ─────────────────────────────────────────
+
+    void crossingSegmentsAreDrawnInTheErrorColor()
+    {
+        SectionGeometryProvider p(QStringLiteral("BAD"));
+        QVERIFY(p.setAllVertices(bowTie()));
+        QCOMPARE(p.validation().codeName, QStringLiteral("SELF_INTERSECTING"));
+        const int a = p.validation().element, b = p.validation().partner;
+        QVERIFY((a == 0 && b == 2) || (a == 2 && b == 0));
+        SectionGeometryCanvas c;
+        setUp(c, &p, nullptr);
+        const QImage img = c.grab().toImage();
+        const QColor error = openswmmvis::ui::ThemeManager::instance()->colors().error;
+        const QColor ink = c.palette().color(QPalette::WindowText);
+        QVERIFY(colorNear(img, c.mapFromModel({0.25, 0.25}), error));    // segment 0
+        QVERIFY(colorNear(img, c.mapFromModel({0.75, 0.25}), error));    // segment 2
+        QVERIFY(colorNear(img, c.mapFromModel({1.0, 0.3}), ink, 1, 80)); // segment 1 is fine
+        QVERIFY(!colorNear(img, c.mapFromModel({1.0, 0.3}), error));
+        if (const QString dir = outDir(); !dir.isEmpty()) {
+            QDir().mkpath(dir);
+            QVERIFY(img.save(QDir(dir).filePath(QStringLiteral("crossing_segments_red.png"))));
+        }
+    }
+
+    void aRefusalWithoutASegmentColorsTheWholeOutline()
+    {
+        SectionGeometryProvider p(QStringLiteral("TWO"));
+        QVERIFY(p.setAllVertices({{0, 0, 0}, {1, 0, 0}}));
+        QCOMPARE(p.validation().codeName, QStringLiteral("TOO_FEW_POINTS"));
+        SectionGeometryCanvas c;
+        setUp(c, &p, nullptr);
+        const QColor error = openswmmvis::ui::ThemeManager::instance()->colors().error;
+        QVERIFY(colorNear(c.grab().toImage(), c.mapFromModel({0.25, 0.0}), error));
+
+        QVERIFY(p.setAllVertices(square())); // valid again: the ordinary ink
+        const QImage ok = c.grab().toImage();
+        QVERIFY(!colorNear(ok, c.mapFromModel({0.25, 0.0}), error));
+        QVERIFY(colorNear(ok, c.mapFromModel({0.25, 0.0}), c.palette().color(QPalette::WindowText),
+                          1, 80));
+    }
+
+    // ── Phase 4: perimeter and velocity in the readout ──────────────────────
+
+    void readoutAddsPerimeterAndVelocity()
+    {
+        SectionGeometryProvider p(QStringLiteral("SQ"));
+        QVERIFY(p.setAllVertices(square()));
+        SectionDepthScrubber s;
+        s.setUnitsSuffix(QStringLiteral("m"));
+        s.setProvider(&p);
+        auto *flow = s.findChild<QDoubleSpinBox *>(QStringLiteral("sectionFlowSpin"));
+        QVERIFY(flow);
+        QVERIFY(!flow->accessibleName().isEmpty());
+        QCOMPARE(flow->suffix(), QStringLiteral(" m³/s"));
+
+        sg::SectionDepthProperties at;
+        QVERIFY(p.propertiesAtDepth(s.depth(), &at));
+        const QString perimeter = QString::number(at.area / at.hydraulicRadius, 'g', 6);
+        QVERIFY2(s.readoutText().contains(QStringLiteral("Wetted perimeter ") + perimeter +
+                                          QStringLiteral(" m")),
+                 qPrintable(s.readoutText()));
+        QVERIFY(!s.readoutText().contains(QStringLiteral("Velocity"))); // no flow typed yet
+
+        flow->setValue(0.25);
+        const QString velocity = QString::number(0.25 / at.area, 'g', 6);
+        QVERIFY2(s.readoutText().contains(QStringLiteral("Velocity ") + velocity +
+                                          QStringLiteral(" m/s")),
+                 qPrintable(s.readoutText()));
+        s.setDepth(0.25); // the velocity follows the depth
+        QVERIFY(p.propertiesAtDepth(0.25, &at));
+        QVERIFY(s.readoutText().contains(QString::number(0.25 / at.area, 'g', 6)));
     }
 };
 

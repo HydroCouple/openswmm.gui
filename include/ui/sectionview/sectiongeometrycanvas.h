@@ -18,6 +18,10 @@
  * - Scroll to zoom, hold the middle button to pan, double-click it to zoom to extents. The view
  *   is not re-fitted when the boundary changes, so the picture stays put while editing.
  *
+ * Dimension lines give the section's overall height and width and its bed width, drawn as the
+ * Section View draws them. A boundary the engine refuses is drawn in the theme's error color:
+ * the two crossing segments when they cross, the whole outline otherwise.
+ *
  * With an undo stack set, each edit is one command on it; without one, edits go straight to the
  * provider. Nothing is computed here that the engine computes: the water level comes from the
  * depth the host passes in.
@@ -27,6 +31,7 @@
 #ifndef OPENSWMMVIS_SECTIONVIEW_SECTIONGEOMETRYCANVAS_H
 #define OPENSWMMVIS_SECTIONVIEW_SECTIONGEOMETRYCANVAS_H
 
+#include "ui/sectionview/sectiondiagram.h"
 #include "ui/sectionview/sectiongeometrysnap.h"
 
 #include <QPointF>
@@ -44,6 +49,18 @@ class SectionGeometryProvider;
 
 namespace openswmmvis::sectionview
 {
+
+/*! \brief The canvas's dimension lines for a boundary, in the curve's coordinates: overall height
+ *  (left), overall width (top) and, when the lowest part of the boundary is a straight horizontal
+ *  segment narrower than the section, its bed width (below).
+ * @param[in] vertices The boundary.
+ * @param[in] open True when the closing segment is the section's open top (never a bed).
+ * @param[in] scale The section's scale; the text gives the scaled size.
+ * @param[in] units Length unit appended to the text, e.g. "m"; empty for none.
+ * @return Dimensions with text such as "1.2 m" (4 significant digits); none for an empty or
+ *         degenerate boundary. */
+QVector<DiagramDim> sectionDimensions(const QVector<sectiongeometry::SectionVertex> &vertices,
+                                      bool open, double scale, const QString &units);
 
 class SectionGeometryCanvas : public QWidget
 {
@@ -70,6 +87,9 @@ public:
     QVector<int> selectedVertices() const { return m_selection; }
     /** @brief Select \p indices (out-of-range ones are dropped). */
     void setSelectedVertices(QVector<int> indices);
+
+    /** @brief Length unit for the dimension text, e.g. "m"; empty for none. */
+    void setUnitsSuffix(const QString &suffix);
 
     void setSnapToGrid(bool on) { m_snap.grid = on; }
     void setSnapToVertices(bool on) { m_snap.vertices = on; }
@@ -138,6 +158,7 @@ private:
     int m_hoverArc = -1;
 
     double m_waterDepth = -1.0;
+    QString m_units;
 };
 
 } // namespace openswmmvis::sectionview

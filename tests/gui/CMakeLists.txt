@@ -1646,9 +1646,42 @@ add_swmmvis_gui_test(test_section_geometry_canvas
     ${CMAKE_SOURCE_DIR}/src/ui/sectionview/sectiongeometrysnap.cpp
     ${CMAKE_SOURCE_DIR}/src/ui/sectionview/sectiongeometrycanvas.cpp
     ${CMAKE_SOURCE_DIR}/src/ui/sectionview/sectiondepthscrubber.cpp
+    # Phase 4: the theme's error color for a boundary the engine refuses.
+    ${CMAKE_SOURCE_DIR}/include/ui/theme/thememanager.h
+    ${CMAKE_SOURCE_DIR}/src/ui/theme/thememanager.cpp
 )
 target_compile_definitions(test_section_geometry_canvas PRIVATE
     SECTION_CANVAS_OUT="${CMAKE_SOURCE_DIR}/tests/output/section_geometry_canvas")
+
+# Issue #15 Phase 4 — the section geometry editor's hydraulic properties chart and
+# status strip, compared with the engine's numbers; rendered PNGs go to
+# tests/output/section_geometry_views for review.
+add_swmmvis_gui_test(test_section_geometry_views
+    test_section_geometry_views.cpp
+    ${CMAKE_SOURCE_DIR}/include/sectiongeometry/sectiongeometryprovider.h
+    ${CMAKE_SOURCE_DIR}/src/sectiongeometry/sectiongeometryprovider.cpp
+    ${CMAKE_SOURCE_DIR}/include/ui/sectionview/sectionstatusstrip.h
+    ${CMAKE_SOURCE_DIR}/src/ui/sectionview/sectionstatusstrip.cpp
+    ${CMAKE_SOURCE_DIR}/include/ui/widgets/sectionpropertieschartview.h
+    ${CMAKE_SOURCE_DIR}/src/ui/widgets/sectionpropertieschartview.cpp
+    ${CMAKE_SOURCE_DIR}/include/ui/widgets/interactivechartview.h
+    ${CMAKE_SOURCE_DIR}/src/ui/widgets/interactivechartview.cpp
+    ${CMAKE_SOURCE_DIR}/src/ui/accessibility/chartaccessible.cpp
+    ${CMAKE_SOURCE_DIR}/include/ui/accessibility/customaccessible.h
+    ${CMAKE_SOURCE_DIR}/src/core/preferencesmanager.cpp
+    ${CMAKE_SOURCE_DIR}/include/core/preferencesmanager.h
+    ${CMAKE_SOURCE_DIR}/src/render/colorramp.cpp
+    ${CMAKE_SOURCE_DIR}/include/render/colorramp.h
+    ${CMAKE_SOURCE_DIR}/src/plot/numberformat.cpp
+    ${CMAKE_SOURCE_DIR}/include/plot/numberformat.h
+    ${CMAKE_SOURCE_DIR}/src/plot/utctimeaxis.cpp
+    ${CMAKE_SOURCE_DIR}/include/plot/utctimeaxis.h
+    ${CMAKE_SOURCE_DIR}/include/ui/theme/thememanager.h
+    ${CMAKE_SOURCE_DIR}/src/ui/theme/thememanager.cpp
+)
+target_link_libraries(test_section_geometry_views PRIVATE Qt6::Charts)
+target_compile_definitions(test_section_geometry_views PRIVATE
+    SECTION_VIEWS_OUT="${CMAKE_SOURCE_DIR}/tests/output/section_geometry_views")
 
 # SWMM DateTime Consolidation Phase 1 (workplans/
 # SWMM_DATETIME_CONSOLIDATION_PLAN_2026-07-10.md) — golden round-trip for
