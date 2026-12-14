@@ -659,6 +659,12 @@ set(
         include/ui/dialogs/transectpropertybag.h
         include/ui/dialogs/transecteditordialog.h
 
+        # ── Section geometry editor (issue #15) ─────────────────────────────
+        include/sectiongeometry/sectiongeometryprovider.h
+        include/sectiongeometry/sectiongeometryregistry.h
+        include/sectiongeometry/sectiongeometryundocommands.h
+        include/ui/models/sectionvertextablemodel.h
+
         # ── Street ([STREETS] parametric cross-sections) ─────────────────────
         include/street/streetprovider.h
         include/street/streetregistry.h
@@ -1594,6 +1600,12 @@ set(
         src/ui/widgets/transectchartview.cpp
         src/ui/dialogs/transectpropertybag.cpp
         src/ui/dialogs/transecteditordialog.cpp
+
+        # ── Section geometry editor (issue #15) ─────────────────────────────
+        src/sectiongeometry/sectiongeometryprovider.cpp
+        src/sectiongeometry/sectiongeometryregistry.cpp
+        src/sectiongeometry/sectiongeometryundocommands.cpp
+        src/ui/models/sectionvertextablemodel.cpp
 
         # ── Street ([STREETS] parametric cross-sections) ─────────────────────
         src/street/streetprovider.cpp

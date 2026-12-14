@@ -1614,6 +1614,22 @@ add_swmmvis_gui_test(test_dataobject_engine_delete
     ${CMAKE_SOURCE_DIR}/include/core/unitsystem.h
 )
 
+# Issue #15 Phase 2 (workplans/XSECT_GEOMETRY_EDITOR_PHASE2_2026-12-13.md) — the
+# section geometry editor's model: provider (engine-computed section, validation),
+# undo commands, vertex table model, and the XPOLYGON curve registry against a
+# real engine (fixture and written model under data/section_geometry/).
+add_swmmvis_gui_test(test_section_geometry
+    test_section_geometry.cpp
+    ${CMAKE_SOURCE_DIR}/include/sectiongeometry/sectiongeometryprovider.h
+    ${CMAKE_SOURCE_DIR}/include/sectiongeometry/sectiongeometryregistry.h
+    ${CMAKE_SOURCE_DIR}/include/sectiongeometry/sectiongeometryundocommands.h
+    ${CMAKE_SOURCE_DIR}/include/ui/models/sectionvertextablemodel.h
+    ${CMAKE_SOURCE_DIR}/src/sectiongeometry/sectiongeometryprovider.cpp
+    ${CMAKE_SOURCE_DIR}/src/sectiongeometry/sectiongeometryregistry.cpp
+    ${CMAKE_SOURCE_DIR}/src/sectiongeometry/sectiongeometryundocommands.cpp
+    ${CMAKE_SOURCE_DIR}/src/ui/models/sectionvertextablemodel.cpp
+)
+
 # SWMM DateTime Consolidation Phase 1 (workplans/
 # SWMM_DATETIME_CONSOLIDATION_PLAN_2026-07-10.md) — golden round-trip for
 # the time-series minute-truncation fix (GH #1) against a real fixture
