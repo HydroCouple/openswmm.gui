@@ -814,7 +814,7 @@ FeatureGeometry FeatureGeometry::fromOGR(const OGRGeometry *g)
     return out;
 }
 
-OGRGeometry *FeatureGeometry::toOGR(OGRSpatialReference *srs) const
+OGRGeometry *FeatureGeometry::toOGR(const OGRSpatialReference *srs) const
 {
     if (m_type == GeometryType::None || m_parts.isEmpty())
         return nullptr;

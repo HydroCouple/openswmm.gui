@@ -27,8 +27,8 @@ concurrency:
 env:
   # ── vcpkg binary caching ────────────────────────────────────────────────
   # The previous value here was "clear;x-gha,readwrite", which was worse than
-  # useless. vcpkg REMOVED the `x-gha` backend in 2025.10.17 (the pinned ref
-  # below), so every run logged:
+  # useless. vcpkg REMOVED the `x-gha` backend in 2025.10.17, so every run
+  # logged:
   #     warning: The 'x-gha' binary caching backend has been removed.
   # That made `x-gha` a silent no-op, AND the leading `clear` *also* disabled
   # vcpkg's default local `files` cache. Net result: zero binary caching, so
@@ -48,8 +48,10 @@ env:
   VCPKG_BINARY_SOURCES: "clear;files,${{ github.workspace }}/vcpkg-bincache,readwrite"
   VCPKG_ROOT: ${{ github.workspace }}/vcpkg
   # The vcpkg release both jobs check out. Its scripts are part of every archive's ABI hash, so the
-  # seed-vcpkg job's archives serve the build job only while they use the same release.
-  VCPKG_REF: "2025.10.17"
+  # seed-vcpkg job's archives serve the build job only while they use the same release. Keep it at
+  # the release of vcpkg.json's builtin-baseline (also the engine's baseline), so the port scripts
+  # and the vcpkg tool come from the release the ports do.
+  VCPKG_REF: "2026.07.29"
   # The engine's vcpkg features, for the same reason: the build job's engine build and the
   # seed-vcpkg job must request the same set.
   OPENSWMM_ENGINE_VCPKG_FEATURES: "2d;gpu"

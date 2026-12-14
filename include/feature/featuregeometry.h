@@ -446,7 +446,7 @@ public:
      * \returns    nullptr when this geometry is empty or of type None.
      * @details Uses stored kind/parts and adds explicit polygon closure in OGR. Does not run validate() first; callers own validity checks. Assigning a non-null SRS uses OGR reference-count semantics.
      */
-    [[nodiscard]] OGRGeometry *toOGR(OGRSpatialReference *srs = nullptr) const;
+    [[nodiscard]] OGRGeometry *toOGR(const OGRSpatialReference *srs = nullptr) const;
 
     /*! The OGR well-known-binary type constant for \p t, with the 25D flag set
      *  when \p withZ. Used when creating the GeoPackage table.

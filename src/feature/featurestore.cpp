@@ -764,7 +764,7 @@ QVariantMap FeatureStore::readAttributes(const OGRFeature *feat) const
     // GetFieldCount / GetFieldDefnRef are non-const in older GDAL headers;
     // the cast keeps this callable from a const method across versions.
     auto *f = const_cast<OGRFeature *>(feat);
-    OGRFeatureDefn *defn = f->GetDefnRef();
+    const OGRFeatureDefn *defn = f->GetDefnRef();
     if (!defn)
         return m;
 
@@ -838,7 +838,7 @@ void FeatureStore::applyAttributes(OGRFeature *feat, const QVariantMap &attrs) c
 {
     if (!feat)
         return;
-    OGRFeatureDefn *defn = feat->GetDefnRef();
+    const OGRFeatureDefn *defn = feat->GetDefnRef();
     if (!defn)
         return;
 
