@@ -30,9 +30,9 @@ own enumerations — do not edit it by hand.
 | | |
 |---|---|
 | Source | `openswmm.engine` `src/engine/core/ErrorCodes.hpp` |
-| Engine revision | `swmm6_rel` @ `86c1d842` |
-| Generated | 2026-12-01 |
-| Codes | 128 Engine errors · 24 Engine warnings · 15 API error codes · 7 API warning codes |
+| Engine revision | `swmm6_rel` @ `94c5bb9` |
+| Generated | 2026-12-13 |
+| Codes | 128 Engine errors · 25 Engine warnings · 15 API error codes · 7 API warning codes |
 
 `scripts/gen_error_catalogue.py --check` fails when the engine has gained a
 code this page does not list; it runs in CI against the engine checkout that
@@ -203,6 +203,7 @@ The run continues. Warnings are worth reading — several of them mean the engin
 | 108 | `WARN_FV_SLOT_CAP` | slot width cap (5% of top width) overrides FV_SLOT_CELERITY for %s |
 | 109 | `WARN_REPORT_OBJECT_UNDEFINED` | undefined object %s in [REPORT] was ignored |
 | 110 | `WARN_COVERAGE_OVER_100` | land use coverages of Subcatchment %s exceed 100 percent |
+| 111 | `WARN_XSECT_EXACT_FALLBACK` | Conduit %s was not compiled under EXACT; LEGACY tables |
 
 ### API error codes
 
