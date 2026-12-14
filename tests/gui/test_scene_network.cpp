@@ -4482,9 +4482,10 @@ void TestSceneNetwork::nodesHaveBodiesFromInvertToRim()
     };
     // W: PU1 has no section. A: P1 (1 m). B: P1, P2. C: P2 (0.6), P3 (0.8), OR1 (0.5). D: P3,
     // OR1, WR1 (1 m), P4. E: WR1, P4, P5 (1 m). OUT1: OL1 (none). OUT2: P5. F, OUT3: X1 (0.8).
-    // T1 (owner 2026-12-10): W, a storage unit, is 1.5 times a junction's body there: 1.8 m.
+    // T1 (owner 2026-12-10; twice since 2026-12-14): W, a storage unit, is 2 times a junction's
+    // body there: 2.4 m.
     // N1: a body holds its widest joining section: C P3's 1.6 m span, D WR1's 2 m, E P5's 3 m top.
-    const Body bodies[] = {{"W", 4.0, 12.0, 1.8},   {"A", 10.0, 13.0, 1.25}, {"B", 9.0, 13.0, 1.25},
+    const Body bodies[] = {{"W", 4.0, 12.0, 2.4},   {"A", 10.0, 13.0, 1.25}, {"B", 9.0, 13.0, 1.25},
                            {"C", 8.5, 12.5, 2.0},   {"D", 8.2, 12.2, 2.5},   {"E", 7.6, 11.6, 3.75},
                            {"OUT1", 7.0, 7.0, 0.0}, {"OUT2", 6.8, 6.8, 0.0}, {"F", 5.0, 7.0, 1.2},
                            {"OUT3", 4.8, 4.8, 0.0}};
@@ -6676,10 +6677,11 @@ void TestSceneNetwork::storageIsACylinderItsSymbolSizes()
     // T1 (owner 2026-12-10: "storages bases using the base area ... make them larger than they
     // are supposed to"; "a cylinder that is sizeable and styleable and slightly larger than a
     // node and colored differently"): a storage unit without a footprint is a cylinder from its
-    // invert to its rim, the symbol's bodyScale (1.5) times the body a junction would have there
-    // (R25: the wider of 1.2 m and 1.25 times the widest section that joins it), in the symbol's
-    // bodyColor; its surface area no longer sizes it. scene_network_sections.inp's six storage
-    // units (50 m2 to 25 pi m2 at their full depth) each join one 0.5 m pipe: 1.8 m across.
+    // invert to its rim, the symbol's bodyScale (2, owner 2026-12-14) times the body a junction
+    // would have there (R25: the wider of 1.2 m and 1.25 times the widest section that joins it),
+    // in the symbol's bodyColor; its surface area no longer sizes it. scene_network_sections.inp's
+    // six storage units (50 m2 to 25 pi m2 at their full depth) each join one 0.5 m pipe: 2.4 m
+    // across.
     auto window = std::make_unique<SWMMVisProjectWindow>(
         m_ws, fixture(QStringLiteral("scene_network_sections.inp")), nullptr);
     QList<QString> warnings, errors;
@@ -6702,7 +6704,7 @@ void TestSceneNetwork::storageIsACylinderItsSymbolSizes()
         0.0);
 
     const SWMMElementSymbol seeded = layer->storageSymbol();
-    QCOMPARE(seeded.bodyScale, 1.5);
+    QCOMPARE(seeded.bodyScale, 2.0);
     QCOMPARE(seeded.bodyColor.rgba(), seeded.fillColor.rgba());
     QVERIFY(seeded.fillColor.rgba() != layer->junctionSymbol().fillColor.rgba());
 
@@ -6756,7 +6758,7 @@ void TestSceneNetwork::storageIsACylinderItsSymbolSizes()
                  qPrintable(QStringLiteral("A: %1 m across").arg(body.segment.tube)));
         QCOMPARE(unpack(body.segment.color).rgba(), layer->junctionSymbol().fillColor.rgba());
     };
-    check(1.5, seeded.fillColor);
+    check(2.0, seeded.fillColor);
     if (QTest::currentTestFailed())
         return;
     // Sized and colored by its symbol.
@@ -6800,7 +6802,7 @@ void TestSceneNetwork::storageBodySurvivesTheProject()
     auto window = std::make_unique<SWMMVisProjectWindow>(m_ws, path, nullptr);
     QList<QString> warnings, errors;
     QVERIFY2(window->loadModel(warnings, errors), qPrintable(errors.join(QLatin1Char('\n'))));
-    QCOMPARE(window->modelLayer()->storageSymbol().bodyScale, 1.5); // the default before
+    QCOMPARE(window->modelLayer()->storageSymbol().bodyScale, 2.0); // the default before
     QVERIFY2(ProjectSerializer::applyFromFile(oswp, window.get(), &error), qPrintable(error));
     const SWMMElementSymbol back = window->modelLayer()->storageSymbol();
     QCOMPARE(back.bodyScale, 2.75);
@@ -6827,7 +6829,7 @@ void TestSceneNetwork::storageBodyEditorEditsTheLayer()
     QCOMPARE(scale->minimum(), 1.0);
     QVERIFY(!scale->toolTip().isEmpty());
     // The layer's values.
-    QCOMPARE(scale->value(), 1.5);
+    QCOMPARE(scale->value(), 2.0);
     QCOMPARE(color->color().rgba(), storage.bodyColor.rgba());
     // Edits reach the layer.
     scale->setValue(2.5);
