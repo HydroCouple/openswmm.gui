@@ -39,6 +39,7 @@
 #include "ui/properties/subcatchcompoundeditref.h" // Phase 3 compound cells
 #include "ui/properties/userflagseditref.h"        // per-object User Flags cell
 #include "ui/properties/storageshapegeom.h"        // storage-shape dimension applicability
+#include "ui/properties/xsectrecord.h"             // whole-section Undo record
 #include "ui/properties/xsectshapegeom.h"          // inline xsect-geom applicability
 #include "sectiongeometry/sectiongeometryregistry.h" // XPOLYGON curve lookup by name
 #include "ui/util/externalcolumnfile.h"            // rain-file column enumeration
@@ -5013,15 +5014,7 @@ Qt::ItemFlags SWMMAttributeTableModel::flags(const QModelIndex &index) const
 namespace
 {
 
-// The engine retains all four authored geometry slots. Named profile identities must
-// be resolved again during replay because registry positions can change.
-struct XsectRecord {
-    int linkType = -1, regulatorType = -1;
-    int shape = -1;
-    double geom[4]{};
-    int barrels = 1;
-    QString profileName;
-};
+using openswmmvis::XsectRecord;
 
 bool readXsectRecord(SWMM_Engine engine, const QString &name, XsectRecord &record)
 {
@@ -5739,6 +5732,19 @@ private:
 };
 
 } // anonymous
+
+namespace openswmmvis
+{
+bool readLinkXsectRecord(SWMM_Engine engine, const QString &link, XsectRecord &record)
+{
+    return readXsectRecord(engine, link, record);
+}
+
+bool writeLinkXsectRecord(SWMM_Engine engine, const QString &link, const XsectRecord &record)
+{
+    return writeXsectRecord(engine, link, record);
+}
+} // namespace openswmmvis
 
 bool SWMMAttributeTableModel::applyScalarEdits(
     const QStringList &names, const QMap<QString, QVariant> &edits, QUndoStack *undo, QString *error)

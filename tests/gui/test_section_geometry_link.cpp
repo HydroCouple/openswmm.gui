@@ -1,17 +1,20 @@
 /**
  * @file      test_section_geometry_link.cpp
  * @brief     POLYGON conduits across the GUI: the shape table, the Properties cell, the Attribute
- *            Table, the link editor dialog, the Section View, the profile depth, and Save.
+ *            Table, the link editor dialog, the Section View, the profile depth, and Save; and the
+ *            link editor's cross-section draft (Apply, Revert, Close, one Undo step per Apply).
  * @author    Caleb Buahin <caleb.buahin@gmail.com>
  * @date      2026
  * @license   GPL-3.0-or-later
  *
- * Issue #15 Phase 5a. Opens tests/gui/data/section_geometry/polygon_links.inp; the Save case
+ * Issue #15 Phase 5a and 5b. Opens tests/gui/data/section_geometry/polygon_links.inp; the Save case
  * writes section_geometry/link_saved_out.inp under SWMMVIS_GUI_TEST_DATA, for review.
  * @copyright Copyright (c) 2026 Caleb Buahin. All rights reserved.
  */
 
 #include "layers/swmmmodellayer.h"
+#include "map/mapcanvas.h"
+#include "ui/editors/dataobjectdraftsession.h"
 #include "ui/dialogs/linkcompoundeditdialog.h"
 #include "ui/panels/swmmattributetablemodel.h"
 #include "ui/properties/linkcompoundeditref.h"
@@ -23,17 +26,24 @@
 #include "ui/widgets/labeledcontrols.h"
 
 #include <openswmm/engine/openswmm_edit.h>
+#include <openswmm/engine/openswmm_infrastructure.h>
 #include <openswmm/engine/openswmm_links.h>
 #include <openswmm/engine/openswmm_model.h>
 #include <openswmm/engine/openswmm_tables.h>
 #include <openswmm/engine/openswmm_xsect.h>
 
+#include <QApplication>
 #include <QCheckBox>
+#include <QDialogButtonBox>
 #include <QDir>
 #include <QDoubleSpinBox>
 #include <QLabel>
 #include <QListWidget>
+#include <QMessageBox>
+#include <QPushButton>
+#include <QSpinBox>
 #include <QTest>
+#include <QTimer>
 #include <QUndoStack>
 
 #include <cmath>
@@ -44,6 +54,8 @@ using openswmmvis::sectionview::DiagramPoly;
 using openswmmvis::sectionview::DiagramRole;
 using openswmmvis::sectionview::DiagramUnits;
 using openswmmvis::sectionview::SectionDiagramModel;
+using openswmmvis::ui::DataObjectDraftFooter;
+using openswmmvis::ui::DataObjectDraftSession;
 
 namespace
 {
@@ -148,6 +160,38 @@ int shapeRow(QListWidget *list, int shape)
     return -1;
 }
 
+DataObjectDraftFooter *draftFooter(QWidget &dialog)
+{
+    return dialog.findChild<DataObjectDraftFooter *>(QStringLiteral("xsectDraftFooter"));
+}
+
+//! Press the editor's Apply. False when there is no footer or nothing to apply.
+bool applyDraft(QWidget &dialog)
+{
+    DataObjectDraftFooter *footer = draftFooter(dialog);
+    if (!footer || !footer->applyButton()->isEnabled())
+        return false;
+    footer->applyButton()->click();
+    return true;
+}
+
+//! Answer the next message box with the button labeled \p buttonText; \p seen says it came.
+void answerNextPrompt(const QString &buttonText, bool *seen)
+{
+    QTimer::singleShot(0, [buttonText, seen] {
+        auto *box = qobject_cast<QMessageBox *>(QApplication::activeModalWidget());
+        if (!box)
+            return;
+        for (auto *button : box->buttons())
+            if (button->text().remove(QLatin1Char('&')) == buttonText) {
+                *seen = true;
+                button->click();
+                return;
+            }
+        box->reject();
+    });
+}
+
 } // namespace
 
 class TestSectionGeometryLink : public QObject
@@ -162,6 +206,9 @@ private slots:
     void tableEditsKeepThePolygon();
     void dialogShowsAndEditsThePolygon();
     void dialogSwitchesAConduitToPolygon();
+    void dialogHoldsTheSectionUntilApply();
+    void dialogApplyKeepsValuesNotEdited();
+    void dialogAppliesATransectByName();
     void saveAndReopenKeepThePolygons();
 };
 
@@ -403,6 +450,11 @@ void TestSectionGeometryLink::dialogShowsAndEditsThePolygon()
     }
     QVERIFY2(section(e, "C1") == start, "opening and closing the editor changed the section");
 
+    // Scale, curve and open flag are one draft: the preview follows it, the model does not
+    // until Apply, and Apply is one Undo step.
+    MapCanvas canvas;
+    layer->setEditCanvas(&canvas);
+    QUndoStack *undo = canvas.undoStack();
     LinkCompoundEditDialog dlg(adapter.xsectionRef());
     auto *scale = dlg.findChild<QDoubleSpinBox *>(QStringLiteral("xsectGeom1"));
     auto *curve = dlg.findChild<LabeledPickerCombo *>(QStringLiteral("xsectCurvePicker"));
@@ -411,23 +463,24 @@ void TestSectionGeometryLink::dialogShowsAndEditsThePolygon()
         QStringLiteral("xsectionPreview"));
 
     scale->setValue(1.5);
+    QVERIFY(near(conduitPoly(preview->model())->pts.boundingRect().width(), 1.8));
+    curve->setCurrentText(QStringLiteral("PCHAN"));
+    open->setChecked(true);
+    QVERIFY2(section(e, "C1") == start, "an edit reached the model before Apply");
+
+    QVERIFY(applyDraft(dlg));
     Section s = section(e, "C1");
     QCOMPARE(s.shape, int(SWMM_XSECT_POLYGON));
     QCOMPARE(s.g[0], 1.5);
-    QCOMPARE(s.curve, QStringLiteral("PCIRC"));
-    QVERIFY(near(conduitPoly(preview->model())->pts.boundingRect().width(), 1.8));
-
-    curve->setCurrentText(QStringLiteral("PCHAN"));
-    s = section(e, "C1");
-    QCOMPARE(s.shape, int(SWMM_XSECT_POLYGON));
-    QCOMPARE(s.curve, QStringLiteral("PCHAN"));
-    QCOMPARE(s.g[1], 0.0);
-
-    open->setChecked(true);
-    s = section(e, "C1");
     QCOMPARE(s.g[1], 1.0);
     QCOMPARE(s.curve, QStringLiteral("PCHAN"));
-    QCOMPARE(s.g[0], 1.5);
+    QCOMPARE(undo->count(), 1);
+
+    undo->undo();
+    QVERIFY(section(e, "C1") == start);
+    QCOMPARE(curve->currentText(), QStringLiteral("PCIRC"));
+    QVERIFY(!open->isChecked());
+    QCOMPARE(scale->value(), 1.0);
 }
 
 void TestSectionGeometryLink::dialogSwitchesAConduitToPolygon()
@@ -455,13 +508,169 @@ void TestSectionGeometryLink::dialogSwitchesAConduitToPolygon()
     QCOMPARE(scale->value(), 1.0);
     QVERIFY(section(e, "C3") == start);
 
+    // Without a curve, Apply is refused with the reason, and the draft is kept.
+    auto *session = dlg.findChild<DataObjectDraftSession *>();
+    QVERIFY(session);
+    QVERIFY(applyDraft(dlg));
+    QCOMPARE(session->state(), DataObjectDraftSession::State::Rejected);
+    QVERIFY2(session->message().contains(QStringLiteral("curve")), qPrintable(session->message()));
+    QVERIFY(session->hasDraft());
+    QVERIFY(section(e, "C3") == start);
+
     curve->setCurrentText(QStringLiteral("PASYM"));
+    QVERIFY(section(e, "C3") == start);
+    QVERIFY(applyDraft(dlg));
     const Section s = section(e, "C3");
     QCOMPARE(s.shape, int(SWMM_XSECT_POLYGON));
     QCOMPARE(s.g[0], 1.0);
     QCOMPARE(s.g[1], 0.0);
     QCOMPARE(s.curve, QStringLiteral("PASYM"));
     QVERIFY(near(fullDepth(e, swmm_link_index(e, "C3")), 2.0));
+}
+
+void TestSectionGeometryLink::dialogHoldsTheSectionUntilApply()
+{
+    auto layer = openLayer(dataPath(QStringLiteral("polygon_links.inp")));
+    QVERIFY(layer);
+    SWMM_Engine e = layer->engine();
+    MapCanvas canvas;
+    layer->setEditCanvas(&canvas);
+    QUndoStack *undo = canvas.undoStack();
+    SWMMLinkPropertyAdapter adapter(e, QStringLiteral("C3"));
+    adapter.setModelLayer(layer.get());
+    const Section start = section(e, "C3");
+
+    LinkCompoundEditDialog dlg(adapter.xsectionRef());
+    DataObjectDraftFooter *footer = draftFooter(dlg);
+    QVERIFY2(footer, "a conduit's cross-section page has no Apply / Revert / Close footer");
+    QVERIFY(!dlg.findChild<QDialogButtonBox *>());
+    auto *session = dlg.findChild<DataObjectDraftSession *>();
+    auto *diameter = dlg.findChild<QDoubleSpinBox *>(QStringLiteral("xsectGeom1"));
+    auto *barrels = dlg.findChild<QSpinBox *>(QStringLiteral("xsectBarrels"));
+    auto *preview = dlg.findChild<openswmmvis::sectionview::SectionPreviewWidget *>(
+        QStringLiteral("xsectionPreview"));
+    QVERIFY(session && diameter && barrels && preview);
+    QVERIFY(!session->hasDraft());
+
+    diameter->setValue(2.5);
+    barrels->setValue(3);
+    QVERIFY2(section(e, "C3") == start, "an edit reached the model before Apply");
+    QCOMPARE(session->state(), DataObjectDraftSession::State::Unapplied);
+    QVERIFY(near(conduitPoly(preview->model())->pts.boundingRect().width(), 2.5, 0.05));
+    QCOMPARE(undo->count(), 0);
+
+    QVERIFY(applyDraft(dlg));
+    Section s = section(e, "C3");
+    QCOMPARE(s.shape, int(SWMM_XSECT_CIRCULAR));
+    QCOMPARE(s.g[0], 2.5);
+    QCOMPARE(s.barrels, 3);
+    QCOMPARE(undo->count(), 1);
+    QCOMPARE(session->state(), DataObjectDraftSession::State::Applied);
+    QVERIFY2(dlg.updatedSummary().contains(QStringLiteral("2.5")),
+             qPrintable(dlg.updatedSummary()));
+
+    // Undo takes both fields back in one step, and the page shows the model again.
+    undo->undo();
+    QVERIFY(section(e, "C3") == start);
+    QCOMPARE(diameter->value(), 2.0);
+    QCOMPARE(barrels->value(), 1);
+    QVERIFY(!session->hasDraft());
+    undo->redo();
+    QCOMPARE(section(e, "C3").g[0], 2.5);
+    QCOMPARE(diameter->value(), 2.5);
+
+    // Revert drops the draft.
+    diameter->setValue(4.0);
+    QVERIFY(session->hasDraft());
+    footer->revertButton()->click();
+    QCOMPARE(diameter->value(), 2.5);
+    QVERIFY(!session->hasDraft());
+    QCOMPARE(section(e, "C3").g[0], 2.5);
+
+    // A change made elsewhere while a draft is open is flagged, and the draft is kept.
+    diameter->setValue(3.0);
+    SWMMAttributeTableModel table;
+    table.setSource(layer.get(), SWMMModelLayer::CatConduits);
+    QString error;
+    QVERIFY2(applyField(table, "C3", "link_barrels", 4, undo, &error), qPrintable(error));
+    QCOMPARE(session->state(), DataObjectDraftSession::State::Conflict);
+    QCOMPARE(diameter->value(), 3.0);
+    footer->revertButton()->click();
+    QCOMPARE(barrels->value(), 4);
+    QCOMPARE(diameter->value(), 2.5);
+
+    // Closing with a draft asks; Discard leaves the model as it was.
+    diameter->setValue(5.0);
+    bool asked = false;
+    answerNextPrompt(QStringLiteral("Discard"), &asked);
+    dlg.reject();
+    QVERIFY2(asked, "closing with unapplied changes did not ask");
+    QCOMPARE(section(e, "C3").g[0], 2.5);
+    QCOMPARE(undo->count(), 2);
+}
+
+void TestSectionGeometryLink::dialogApplyKeepsValuesNotEdited()
+{
+    auto layer = openLayer(dataPath(QStringLiteral("polygon_links.inp")));
+    QVERIFY(layer);
+    SWMM_Engine e = layer->engine();
+    // More decimals than the editor's spin boxes show.
+    QCOMPARE(swmm_link_set_xsect(e, swmm_link_index(e, "C3"), SWMM_XSECT_RECT_CLOSED, 1.234567,
+                                 2.345678, 0, 0),
+             SWMM_OK);
+    SWMMLinkPropertyAdapter adapter(e, QStringLiteral("C3"));
+    adapter.setModelLayer(layer.get());
+
+    LinkCompoundEditDialog dlg(adapter.xsectionRef());
+    auto *session = dlg.findChild<DataObjectDraftSession *>();
+    auto *height = dlg.findChild<QDoubleSpinBox *>(QStringLiteral("xsectGeom1"));
+    auto *barrels = dlg.findChild<QSpinBox *>(QStringLiteral("xsectBarrels"));
+    QVERIFY(session && height && barrels);
+    QVERIFY2(!session->hasDraft(), "the rounded display counted as an edit");
+
+    barrels->setValue(2);
+    QVERIFY(applyDraft(dlg));
+    Section s = section(e, "C3");
+    QCOMPARE(s.barrels, 2);
+    QCOMPARE(s.g[0], 1.234567);
+    QCOMPARE(s.g[1], 2.345678);
+
+    height->setValue(1.5);
+    QVERIFY(applyDraft(dlg));
+    s = section(e, "C3");
+    QCOMPARE(s.g[0], 1.5);
+    QCOMPARE(s.g[1], 2.345678);
+}
+
+void TestSectionGeometryLink::dialogAppliesATransectByName()
+{
+    auto layer = openLayer(dataPath(QStringLiteral("polygon_links.inp")));
+    QVERIFY(layer);
+    SWMM_Engine e = layer->engine();
+    MapCanvas canvas;
+    layer->setEditCanvas(&canvas);
+    SWMMLinkPropertyAdapter adapter(e, QStringLiteral("C3"));
+    adapter.setModelLayer(layer.get());
+    const Section start = section(e, "C3");
+
+    LinkCompoundEditDialog dlg(adapter.xsectionRef());
+    auto *list = dlg.findChild<QListWidget *>(QStringLiteral("xsectionShapeList"));
+    auto *transect = dlg.findChild<LabeledPickerCombo *>(QStringLiteral("xsectTransectPicker"));
+    QVERIFY(list && transect);
+    list->setCurrentRow(shapeRow(list, SWMM_XSECT_IRREGULAR));
+    transect->setCurrentText(QStringLiteral("T1"));
+    QVERIFY(section(e, "C3") == start);
+
+    QVERIFY(applyDraft(dlg));
+    const int link = swmm_link_index(e, "C3");
+    int shape = -1;
+    double g[4]{};
+    QCOMPARE(swmm_link_get_xsect(e, link, &shape, &g[0], &g[1], &g[2], &g[3]), SWMM_OK);
+    QCOMPARE(shape, int(SWMM_XSECT_IRREGULAR));
+    QCOMPARE(QString::fromUtf8(swmm_transect_id(e, int(std::lround(g[0])))), QStringLiteral("T1"));
+    QCOMPARE(canvas.undoStack()->count(), 1);
+    canvas.undoStack()->undo();
+    QVERIFY(section(e, "C3") == start);
 }
 
 void TestSectionGeometryLink::saveAndReopenKeepThePolygons()
@@ -474,6 +683,7 @@ void TestSectionGeometryLink::saveAndReopenKeepThePolygons()
         adapter.setModelLayer(layer.get());
         LinkCompoundEditDialog dlg(adapter.xsectionRef());
         dlg.findChild<QDoubleSpinBox *>(QStringLiteral("xsectGeom1"))->setValue(1.25);
+        QVERIFY(applyDraft(dlg));
     }
     const QString out = dataPath(QStringLiteral("link_saved_out.inp"));
     QFile::remove(out);

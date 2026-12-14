@@ -15,6 +15,7 @@
 #include "ui/theme/themehelpers.h"
 
 #include "layers/swmmmodellayer.h"
+#include "map/mapcanvas.h"
 #include "sectiongeometry/sectiongeometryregistry.h"
 #include "transect/transectprovider.h"
 #include "transect/transectregistry.h"
@@ -24,6 +25,7 @@
 #include "ui/dialogs/streeteditordialog.h"
 #include "inlet/inletregistry.h"
 #include "ui/dialogs/inleteditordialog.h"
+#include "ui/editors/dataobjectdraftsession.h"
 #include "ui/properties/xsectshapegeom.h" // shared shape/geom metadata
 #include "ui/sectionview/sectionmodelbuilders.h"
 #include "ui/sectionview/sectionpreviewwidget.h"
@@ -38,6 +40,7 @@
 #include <openswmm/engine/openswmm_links.h>
 #include <openswmm/engine/openswmm_nodes.h>
 
+#include <algorithm>
 #include <cmath>
 #include <utility>
 
@@ -51,6 +54,7 @@
 #include <QLabel>
 #include <QListWidget>
 #include <QPalette>
+#include <QPointer>
 #include <QPushButton>
 #include <QScrollBar>
 #include <QSignalBlocker>
@@ -113,6 +117,13 @@ openswmmvis::sectionview::DiagramUnits previewUnits()
     return u;
 }
 
+//! Two drafts describe the same section (exact values: both are read from the same widgets).
+bool sameSection(const openswmmvis::XsectRecord &a, const openswmmvis::XsectRecord &b)
+{
+    return a.shape == b.shape && a.barrels == b.barrels && a.profileName == b.profileName &&
+           std::equal(a.geom, a.geom + 4, b.geom);
+}
+
 } // namespace
 
 LinkCompoundEditDialog::LinkCompoundEditDialog(LinkCompoundEditRef ref, QWidget *parent)
@@ -143,13 +154,45 @@ LinkCompoundEditDialog::LinkCompoundEditDialog(LinkCompoundEditRef ref, QWidget 
         break;
     }
 
-    m_buttons = new QDialogButtonBox(QDialogButtonBox::Close, this);
-    connect(m_buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
-    connect(m_buttons, &QDialogButtonBox::accepted, this, &QDialog::accept);
-
     auto *root = new QVBoxLayout(this);
     root->addWidget(m_stack);
-    root->addWidget(m_buttons);
+    if (m_ref.kind == LinkCompoundEditRef::XSection && !ownedRegulator()) {
+        // A conduit's section is a draft: Apply writes it as one Undo step.
+        using openswmmvis::ui::DataObjectDraftFooter;
+        using openswmmvis::ui::DataObjectDraftSession;
+        m_xsSession =
+            new DataObjectDraftSession({{},
+                                        [this] {
+                                            openswmmvis::XsectRecord draft;
+                                            xsectDraft(draft);
+                                            return sameSection(draft, m_xsBase) ? 0 : 1;
+                                        },
+                                        [this](QString *why) { return applyXsectDraft(why); },
+                                        [this] { loadXsectFromEngine(); }},
+                                       this);
+        m_xsSession->setModel(m_ref.layer); // Save / Run ask about an unapplied section
+        auto *footer = new DataObjectDraftFooter(m_xsSession, this);
+        footer->setObjectName(QStringLiteral("xsectDraftFooter"));
+        connect(footer, &DataObjectDraftFooter::closeRequested, this, &QDialog::close);
+        root->addWidget(footer);
+        // The link changed elsewhere (Undo after Apply, the Attribute Table): follow the model,
+        // or flag the draft so Apply asks before overwriting.
+        if (m_ref.layer)
+            connect(m_ref.layer, &SWMMModelLayer::attributeChanged, this,
+                    [this](const QString &name) {
+                        if (m_xsApplying || !m_ref.engine || name != m_ref.linkName)
+                            return;
+                        if (m_xsSession->hasDraft())
+                            m_xsSession->noteExternalChange();
+                        else
+                            loadXsectFromEngine();
+                    });
+    } else {
+        m_buttons = new QDialogButtonBox(QDialogButtonBox::Close, this);
+        connect(m_buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
+        connect(m_buttons, &QDialogButtonBox::accepted, this, &QDialog::accept);
+        root->addWidget(m_buttons);
+    }
     // The cross-section page's scroll area caps its size hint, so the dialog opened at about
     // 530x370 with the page scrolling. Open as wide as the page's panes ask (three columns of
     // shape tiles, the dimensions, the preview); a size the user picks is restored instead.
@@ -158,7 +201,9 @@ LinkCompoundEditDialog::LinkCompoundEditDialog(LinkCompoundEditRef ref, QWidget 
         resize(m_xsPanesWidth + margins.left() + margins.right(), 720);
     }
     setAccessibleDescription(
-        tr("Changes are applied immediately. Closing this editor does not undo changes."));
+        m_xsSession
+            ? tr("Changes are held until Apply; each Apply is one step of Undo.")
+            : tr("Changes are applied immediately. Closing this editor does not undo changes."));
     if (ownedRegulator()) {
         m_linkCount = swmm_link_count(m_ref.engine);
         swmm_link_get_type(m_ref.engine, linkIdx(), &m_linkType);
@@ -175,6 +220,13 @@ LinkCompoundEditDialog::LinkCompoundEditDialog(LinkCompoundEditRef ref, QWidget 
         connect(m_ref.layer, SIGNAL(engineAboutToClose()), this, SLOT(invalidateContext()));
         connect(m_ref.layer, SIGNAL(geometryChanged()), this, SLOT(checkContext()));
     }
+}
+
+void LinkCompoundEditDialog::done(int result)
+{
+    if (m_xsSession && m_ref.engine && !m_xsSession->resolveBeforeClose())
+        return;
+    QDialog::done(result);
 }
 
 void LinkCompoundEditDialog::invalidateContext()
@@ -317,6 +369,7 @@ void LinkCompoundEditDialog::buildXSectionPage()
         }
     }
     m_xsBarrelsSpin = new QSpinBox(paramsPane);
+    m_xsBarrelsSpin->setObjectName(QStringLiteral("xsectBarrels"));
     m_xsBarrelsSpin->setRange(1, 100);
 
     m_xsGeom1Label = new QLabel(tr("Geom 1"), paramsPane);
@@ -334,6 +387,7 @@ void LinkCompoundEditDialog::buildXSectionPage()
     // for its name, matching the rest of the rows.
     m_xsTransectLabel = new QLabel(tr("Transect"), paramsPane);
     m_xsTransectPicker = new LabeledPickerCombo(QString(), paramsPane);
+    m_xsTransectPicker->setObjectName(QStringLiteral("xsectTransectPicker"));
     form->addRow(m_xsTransectLabel, m_xsTransectPicker);
 
     // Street picker row (visible only for STREET). Same pattern as transect.
@@ -389,83 +443,10 @@ void LinkCompoundEditDialog::buildXSectionPage()
     pageLay->setContentsMargins(0, 0, 0, 0);
     pageLay->addWidget(m_xsSplitter);
 
-    // Populate from engine state.
-    const int idx = linkIdx();
-    if (idx >= 0) {
-        int shape = 0;
-        double g1 = 0, g2 = 0, g3 = 0, g4 = 0;
-        swmm_link_get_xsect(m_ref.engine, idx, &shape, &g1, &g2, &g3, &g4);
-        int barrels = 1;
-        swmm_link_get_barrels(m_ref.engine, idx, &barrels);
+    loadXsectFromEngine();
 
-        m_xsSuppressApply = true;
-        int listRow = 0;
-        for (int i = 0; i < m_xsShapeList->count(); ++i) {
-            if (m_xsShapeList->item(i)->data(Qt::UserRole).toInt() == shape) {
-                listRow = i;
-                break;
-            }
-        }
-        m_xsShapeList->setCurrentRow(listRow);
-        m_xsGeom1Spin->setValue(g1);
-        m_xsGeom2Spin->setValue(g2);
-        m_xsGeom3Spin->setValue(g3);
-        m_xsGeom4Spin->setValue(g4);
-        m_xsBarrelsSpin->setValue(std::max(1, barrels));
-
-        // §S.SC.1.b — Populate the transect picker. For IRREGULAR shape
-        // geom1 carries the transect index; translate that to the name
-        // via the engine API. For other shapes we still seed the items
-        // so the picker is ready the moment the user switches shape.
-        QString currentTransectName;
-        // Slice SP.3 BUGFIX — this compared against a stale literal 19, which
-        // is VERT_ELLIPSE under the 6.0 numbering; SWMM_XSECT_IRREGULAR is 21.
-        // The effect was that opening the dialog on an irregular conduit never
-        // populated (nor showed) the transect picker. Exactly the drift the
-        // XsectShapeRow comment warns about — hence the named constants here
-        // and at every other former literal in this file.
-        //
-        // For IRREGULAR geom1 carries the transect index (the engine's
-        // swmm_link_get_xsect resolves the retained transect name back to an
-        // index, mirroring STREET below); -1 means unresolved, which leaves
-        // the picker unselected.
-        if (shape == openswmmvis::kXsectIrregularId) {
-            const int tIdx = static_cast<int>(std::lround(g1));
-            if (m_ref.engine && tIdx >= 0 && tIdx < swmm_transect_count(m_ref.engine)) {
-                if (const char *id = swmm_transect_id(m_ref.engine, tIdx))
-                    currentTransectName = QString::fromUtf8(id);
-            }
-        }
-        refreshTransectPickerItems(currentTransectName);
-
-        // Populate the street picker. For STREET shape geom1 carries the
-        // street index; translate to the name via the engine API.
-        QString currentStreetName;
-        if (shape == openswmmvis::kXsectStreetId) {
-            const int sIdx = static_cast<int>(std::lround(g1));
-            if (m_ref.engine && sIdx >= 0 && sIdx < swmm_street_count(m_ref.engine)) {
-                if (const char *id = swmm_street_id(m_ref.engine, sIdx))
-                    currentStreetName = QString::fromUtf8(id);
-            }
-        }
-        refreshStreetPickerItems(currentStreetName);
-
-        // POLYGON: geom3 is the XPOLYGON curve's index and geom2 the open flag.
-        QString currentCurveName;
-        if (shape == SWMM_XSECT_POLYGON) {
-            if (const char *id = std::isfinite(g3) && g3 >= 0
-                                     ? swmm_table_id(m_ref.engine, int(std::lround(g3)))
-                                     : nullptr)
-                currentCurveName = QString::fromUtf8(id);
-            m_xsOpenCheck->setChecked(g2 != 0.0);
-        }
-        refreshCurvePickerItems(currentCurveName);
-
-        m_xsSuppressApply = false;
-        updateXsectFieldVisibility();
-    }
-
-    // Apply-as-you-go: every change triggers an engine write.
+    // Conduit edits go to the draft (Apply writes it); regulator fields commit through their
+    // checked path.
     connect(m_xsShapeList, &QListWidget::currentItemChanged, this,
             [this](QListWidgetItem *cur, QListWidgetItem *prev) {
                 if (m_xsSuppressApply || !cur)
@@ -485,7 +466,8 @@ void LinkCompoundEditDialog::buildXSectionPage()
                 updateXsectFieldVisibility();
                 if (ownedRegulator())
                     applyRegulatorField("link_xsect_shape", cur->data(Qt::UserRole));
-                else applyXsect();
+                else
+                    xsectEdited();
                 refreshXsectPreview();
                 // A different shape is a different drawing; geom edits below
                 // deliberately keep whatever zoom the user has set.
@@ -503,7 +485,8 @@ void LinkCompoundEditDialog::buildXSectionPage()
                 const auto *spin = ordinal == 1 ? m_xsGeom1Spin : ordinal == 2 ? m_xsGeom2Spin :
                                    ordinal == 3 ? m_xsGeom3Spin : m_xsGeom4Spin;
                 applyRegulatorField(QStringLiteral("link_xsect_geom%1").arg(ordinal), spin->value());
-            } else applyXsect();
+            } else
+                xsectEdited();
             refreshXsectPreview(ordinal);
         };
     };
@@ -511,63 +494,52 @@ void LinkCompoundEditDialog::buildXSectionPage()
     connect(m_xsGeom2Spin, &QDoubleSpinBox::valueChanged, this, applyOnChange(2));
     connect(m_xsGeom3Spin, &QDoubleSpinBox::valueChanged, this, applyOnChange(3));
     connect(m_xsGeom4Spin, &QDoubleSpinBox::valueChanged, this, applyOnChange(4));
-    connect(m_xsBarrelsSpin, QOverload<int>::of(&QSpinBox::valueChanged), this, [this](int v) {
-        if (m_xsSuppressApply)
-            return;
-        const int idx = linkIdx();
-        if (idx < 0 || v < 1)
-            return;
-        if (m_ref.layer) {
-            m_ref.layer->applyLinkBarrels(idx, v);
-        } else {
-            swmm_link_set_barrels(m_ref.engine, idx, v);
-        }
+    connect(m_xsBarrelsSpin, QOverload<int>::of(&QSpinBox::valueChanged), this, [this](int) {
+        if (!m_xsSuppressApply)
+            xsectEdited();
     });
 
     // §S.SC.1.b — Transect picker wiring. The combo's name selection
-    // round-trips back to the engine via applyXsect() (which maps the
-    // name → index for IRREGULAR shape). The "..." button opens the
+    // goes to the draft, which Apply writes (the name is mapped to the
+    // transect's index then). The "..." button opens the
     // TransectEditorDialog CRUD modal so the user can create / edit /
     // delete transects without leaving the cross-section dialog.
     connect(m_xsTransectPicker, &LabeledPickerCombo::currentTextChanged, this,
             [this](const QString &) {
                 if (m_xsSuppressApply)
                     return;
-                applyXsect();
+                xsectEdited();
                 refreshXsectPreview();
             });
     connect(m_xsTransectPicker, &LabeledPickerCombo::pickerClicked, this,
             &LinkCompoundEditDialog::onTransectPickerClicked);
 
-    // Street picker wiring — same contract as the transect picker, mapping
-    // name → street index for STREET shape via applyXsect().
+    // Street picker wiring — same contract as the transect picker.
     connect(m_xsStreetPicker, &LabeledPickerCombo::currentTextChanged, this,
             [this](const QString &) {
                 if (m_xsSuppressApply)
                     return;
-                applyXsect();
+                xsectEdited();
                 refreshXsectPreview();
             });
     connect(m_xsStreetPicker, &LabeledPickerCombo::pickerClicked, this,
             &LinkCompoundEditDialog::onStreetPickerClicked);
 
-    // POLYGON curve and open flag — same contract: applyXsect() maps the name to the curve index.
+    // POLYGON curve and open flag — same contract: Apply maps the name to the curve index.
     connect(m_xsCurvePicker, &LabeledPickerCombo::currentTextChanged, this,
             [this](const QString &) {
                 if (m_xsSuppressApply)
                     return;
-                applyXsect();
+                xsectEdited();
                 refreshXsectPreview();
             });
     connect(m_xsOpenCheck, &QCheckBox::toggled, this, [this](bool) {
         if (m_xsSuppressApply)
             return;
-        applyXsect();
+        xsectEdited();
         refreshXsectPreview();
     });
 
-    m_xsSummaryLabel->setText(computeXsectSummary());
-    refreshXsectPreview();
     m_stack->addWidget(OpenSWMM::Ui::wrapInScrollArea(page, m_stack));
 }
 
@@ -710,8 +682,8 @@ void LinkCompoundEditDialog::refreshTransectPickerItems(const QString &selected)
         }
     }
 
-    // Suppress the resulting currentTextChanged → applyXsect bounce
-    // while we repopulate; applyXsect runs on user action only.
+    // Suppress the resulting currentTextChanged while we repopulate:
+    // only a user's pick is an edit of the draft.
     const bool prevSuppress = m_xsSuppressApply;
     m_xsSuppressApply = true;
     m_xsTransectPicker->setItems(names, selected);
@@ -738,9 +710,8 @@ void LinkCompoundEditDialog::onTransectPickerClicked()
     }
 
     refreshTransectPickerItems(chosen);
-    // refreshTransectPickerItems suppressed the applyXsect bounce; commit
-    // the picked name explicitly so the engine receives the new index.
-    applyXsect();
+    // refreshTransectPickerItems suppressed the change signal; count the picked name explicitly.
+    xsectEdited();
     refreshXsectPreview();
 }
 
@@ -783,7 +754,7 @@ void LinkCompoundEditDialog::onStreetPickerClicked()
     }
 
     refreshStreetPickerItems(chosen);
-    applyXsect();
+    xsectEdited();
     refreshXsectPreview();
 }
 
@@ -931,75 +902,180 @@ bool LinkCompoundEditDialog::eventFilter(QObject *object, QEvent *event)
     return QDialog::eventFilter(object, event);
 }
 
-void LinkCompoundEditDialog::applyXsect()
+void LinkCompoundEditDialog::loadXsectFromEngine()
 {
     const int idx = linkIdx();
-    if (idx < 0)
-        return;
-    QListWidgetItem *cur = m_xsShapeList ? m_xsShapeList->currentItem() : nullptr;
-    if (!cur)
-        return;
-    const int shape = cur->data(Qt::UserRole).toInt();
-    double g1 = m_xsGeom1Spin->value();
-    double g2 = m_xsGeom2Spin->value();
-    double g3 = m_xsGeom3Spin->value();
-    double g4 = m_xsGeom4Spin->value();
+    if (idx >= 0) {
+        int shape = 0;
+        double g1 = 0, g2 = 0, g3 = 0, g4 = 0;
+        swmm_link_get_xsect(m_ref.engine, idx, &shape, &g1, &g2, &g3, &g4);
+        int barrels = 1;
+        swmm_link_get_barrels(m_ref.engine, idx, &barrels);
 
-    // §S.SC.1.b — For IRREGULAR the engine expects geom1 = transect
-    // index. The user picks transects by name in m_xsTransectPicker;
-    // resolve the name → index here. Bail (without writing) when no
-    // name is selected so the user doesn't accidentally apply a stale
-    // numeric geom1 to an irregular shape.
-    if (shape == openswmmvis::kXsectIrregularId) {
-        if (!m_xsTransectPicker || !m_ref.engine)
-            return;
-        const QString name = m_xsTransectPicker->currentText();
-        if (name.isEmpty())
-            return;
-        const int tIdx = swmm_transect_index(m_ref.engine, name.toUtf8().constData());
-        if (tIdx < 0)
-            return;
-        g1 = static_cast<double>(tIdx);
-    }
-    // STREET: geom1 = street index, picked by name in m_xsStreetPicker.
-    if (shape == openswmmvis::kXsectStreetId) {
-        if (!m_xsStreetPicker || !m_ref.engine)
-            return;
-        const QString name = m_xsStreetPicker->currentText();
-        if (name.isEmpty())
-            return;
-        const int sIdx = swmm_street_index(m_ref.engine, name.toUtf8().constData());
-        if (sIdx < 0)
-            return;
-        g1 = static_cast<double>(sIdx);
-    }
-    // POLYGON: geom3 = the picked XPOLYGON curve's index, geom2 = the open flag. Nothing is
-    // written without a curve or with a scale that is not positive.
-    if (shape == SWMM_XSECT_POLYGON) {
-        const int curve = openswmmvis::sectiongeometry::SectionGeometryRegistry::engineCurveIndex(
-            m_ref.engine, m_xsCurvePicker ? m_xsCurvePicker->currentText() : QString());
-        if (curve < 0 || !(g1 > 0.0))
-            return;
-        g2 = m_xsOpenCheck->isChecked() ? 1.0 : 0.0;
-        g3 = static_cast<double>(curve);
-        g4 = 0.0;
-    }
+        m_xsSuppressApply = true;
+        int listRow = 0;
+        for (int i = 0; i < m_xsShapeList->count(); ++i) {
+            if (m_xsShapeList->item(i)->data(Qt::UserRole).toInt() == shape) {
+                listRow = i;
+                break;
+            }
+        }
+        m_xsShapeList->setCurrentRow(listRow);
+        m_xsGeom1Spin->setValue(g1);
+        m_xsGeom2Spin->setValue(g2);
+        m_xsGeom3Spin->setValue(g3);
+        m_xsGeom4Spin->setValue(g4);
+        m_xsBarrelsSpin->setValue(std::max(1, barrels));
 
-    bool ok = false;
-    if (m_ref.layer) {
-        // MVC path: model layer emits attributeChanged so the Property
-        // Browser, Attribute Table, and Map repaint in one tick.
-        ok = m_ref.layer->applyLinkXsect(idx, shape, g1, g2, g3, g4);
-    } else {
-        // Test / standalone path: direct engine call.
-        ok = (swmm_link_set_xsect(m_ref.engine, idx, shape, g1, g2, g3, g4) == SWMM_OK);
-    }
-    if (!ok)
-        return;
+        // §S.SC.1.b — Populate the transect picker. For IRREGULAR shape
+        // geom1 carries the transect index; translate that to the name
+        // via the engine API. For other shapes we still seed the items
+        // so the picker is ready the moment the user switches shape.
+        QString currentTransectName;
+        // Slice SP.3 BUGFIX — this compared against a stale literal 19, which
+        // is VERT_ELLIPSE under the 6.0 numbering; SWMM_XSECT_IRREGULAR is 21.
+        // The effect was that opening the dialog on an irregular conduit never
+        // populated (nor showed) the transect picker. Exactly the drift the
+        // XsectShapeRow comment warns about — hence the named constants here
+        // and at every other former literal in this file.
+        //
+        // For IRREGULAR geom1 carries the transect index (the engine's
+        // swmm_link_get_xsect resolves the retained transect name back to an
+        // index, mirroring STREET below); -1 means unresolved, which leaves
+        // the picker unselected.
+        if (shape == openswmmvis::kXsectIrregularId) {
+            const int tIdx = static_cast<int>(std::lround(g1));
+            if (m_ref.engine && tIdx >= 0 && tIdx < swmm_transect_count(m_ref.engine)) {
+                if (const char *id = swmm_transect_id(m_ref.engine, tIdx))
+                    currentTransectName = QString::fromUtf8(id);
+            }
+        }
+        refreshTransectPickerItems(currentTransectName);
 
-    m_ref.summary = computeXsectSummary();
+        // Populate the street picker. For STREET shape geom1 carries the
+        // street index; translate to the name via the engine API.
+        QString currentStreetName;
+        if (shape == openswmmvis::kXsectStreetId) {
+            const int sIdx = static_cast<int>(std::lround(g1));
+            if (m_ref.engine && sIdx >= 0 && sIdx < swmm_street_count(m_ref.engine)) {
+                if (const char *id = swmm_street_id(m_ref.engine, sIdx))
+                    currentStreetName = QString::fromUtf8(id);
+            }
+        }
+        refreshStreetPickerItems(currentStreetName);
+
+        // POLYGON: geom3 is the XPOLYGON curve's index and geom2 the open flag.
+        QString currentCurveName;
+        if (shape == SWMM_XSECT_POLYGON) {
+            if (const char *id = std::isfinite(g3) && g3 >= 0
+                                     ? swmm_table_id(m_ref.engine, int(std::lround(g3)))
+                                     : nullptr)
+                currentCurveName = QString::fromUtf8(id);
+            m_xsOpenCheck->setChecked(g2 != 0.0);
+        }
+        refreshCurvePickerItems(currentCurveName);
+
+        m_xsSuppressApply = false;
+        updateXsectFieldVisibility();
+    }
+    xsectDraft(m_xsBase);
     if (m_xsSummaryLabel)
-        m_xsSummaryLabel->setText(m_ref.summary);
+        m_xsSummaryLabel->setText(computeXsectSummary());
+    refreshXsectPreview();
+}
+
+bool LinkCompoundEditDialog::xsectDraft(openswmmvis::XsectRecord &record, QString *why) const
+{
+    const auto incomplete = [why](const QString &reason) {
+        if (why)
+            *why = reason;
+        return false;
+    };
+    QListWidgetItem *cur = m_xsShapeList ? m_xsShapeList->currentItem() : nullptr;
+    record.shape = cur ? cur->data(Qt::UserRole).toInt() : -1;
+    record.geom[0] = m_xsGeom1Spin->value();
+    record.geom[1] = m_xsGeom2Spin->value();
+    record.geom[2] = m_xsGeom3Spin->value();
+    record.geom[3] = m_xsGeom4Spin->value();
+    record.barrels = m_xsBarrelsSpin->value();
+    record.profileName.clear();
+    if (!cur)
+        return incomplete(tr("pick a shape"));
+    // A named profile is kept by name; its index is resolved when the section is written.
+    if (record.shape == openswmmvis::kXsectIrregularId) {
+        record.profileName = m_xsTransectPicker->currentText();
+        if (record.profileName.isEmpty())
+            return incomplete(tr("pick a transect for the IRREGULAR section"));
+    } else if (record.shape == openswmmvis::kXsectStreetId) {
+        record.profileName = m_xsStreetPicker->currentText();
+        if (record.profileName.isEmpty())
+            return incomplete(tr("pick a street for the STREET section"));
+    } else if (record.shape == SWMM_XSECT_POLYGON) {
+        // geom1 is the scale, geom2 the open flag, geom3 the curve, geom4 unused.
+        record.profileName = m_xsCurvePicker->currentText();
+        record.geom[1] = m_xsOpenCheck->isChecked() ? 1.0 : 0.0;
+        record.geom[2] = record.geom[3] = 0.0;
+        if (record.profileName.isEmpty())
+            return incomplete(tr("pick an XPOLYGON curve for the POLYGON section"));
+        if (!(record.geom[0] > 0.0))
+            return incomplete(tr("the scale must be greater than zero"));
+    }
+    return true;
+}
+
+bool LinkCompoundEditDialog::applyXsectDraft(QString *why)
+{
+    using openswmmvis::XsectRecord;
+    using openswmmvis::ui::DataObjectDraftSession;
+    XsectRecord draft, before;
+    if (!xsectDraft(draft, why))
+        return false;
+    if (!m_ref.engine || !openswmmvis::readLinkXsectRecord(m_ref.engine, m_ref.linkName, before)) {
+        *why = tr("the section of %1 cannot be read for Undo").arg(m_ref.linkName);
+        return false;
+    }
+    // The spin boxes show four decimals: a slot the user did not change keeps the model's value.
+    XsectRecord after = before;
+    after.shape = draft.shape;
+    after.barrels = draft.barrels;
+    after.profileName = draft.profileName;
+    for (int i = 0; i < 4; ++i)
+        if (draft.geom[i] != m_xsBase.geom[i])
+            after.geom[i] = draft.geom[i];
+
+    // Replayed by Undo after this dialog may have closed: values and guarded pointers only.
+    const DataObjectDraftSession::Edit edit{
+        [layer = QPointer<SWMMModelLayer>(m_ref.layer), hadLayer = m_ref.layer != nullptr,
+         engine = m_ref.engine, name = m_ref.linkName, before, after](bool forward) {
+            if (hadLayer && (!layer || layer->engine() != engine))
+                return false;
+            if (!openswmmvis::writeLinkXsectRecord(engine, name, forward ? after : before))
+                return false;
+            if (layer) {
+                emit layer->attributeChanged(name);
+                layer->markEdited();
+            }
+            return true;
+        }};
+    MapCanvas *canvas = m_ref.layer ? m_ref.layer->editCanvas() : nullptr;
+    m_xsApplying = true;
+    const bool ok =
+        DataObjectDraftSession::commit({edit}, canvas ? canvas->undoStack() : nullptr,
+                                       tr("Edit cross section of %1").arg(m_ref.linkName));
+    m_xsApplying = false;
+    if (!ok) {
+        *why = tr("the model did not accept this section; nothing was changed");
+        return false;
+    }
+    m_ref.summary = computeXsectSummary();
+    loadXsectFromEngine(); // show what the model kept
+    return true;
+}
+
+void LinkCompoundEditDialog::xsectEdited()
+{
+    if (m_xsSession)
+        m_xsSession->noteEdited();
 }
 
 // ---------------------------------------------------------------------------

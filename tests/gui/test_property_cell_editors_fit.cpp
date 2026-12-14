@@ -9,6 +9,7 @@
 #include "ui/dialogs/dialoglayoutpersistence.h"
 #include "ui/dialogs/dialoglayoutwatcher.h"
 #include "ui/dialogs/linkcompoundeditdialog.h"
+#include "ui/editors/dataobjectdraftsession.h"
 #include "ui/panels/attributetablepanel.h"
 #include "ui/panels/propertiespanel.h"
 #include "ui/properties/linkcompoundeditref.h"
@@ -529,8 +530,9 @@ private slots:
 
         QStringList problems;
         openFromCell([&](LinkCompoundEditDialog *dialog) {
-            auto *box = dialog->findChild<QDialogButtonBox *>();
-            QPushButton *close = box ? box->button(QDialogButtonBox::Close) : nullptr;
+            // A conduit's section is a draft: its Close is the Apply / Revert / Close footer's.
+            auto *footer = dialog->findChild<openswmmvis::ui::DataObjectDraftFooter *>();
+            QPushButton *close = footer ? footer->closeButton() : nullptr;
             if (!close)
                 problems << QStringLiteral("no Close button");
             else if (close->height() != closeHeight)

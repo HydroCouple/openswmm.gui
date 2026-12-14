@@ -11,10 +11,12 @@
  * Culvert Code page moved to its own cell, `CulvertCodeEditButton`, per
  * docs/ATTRIBUTE_EDITOR_WIRING_PLAN_2026-06-04.md Phase 0.
  *
- * Apply-as-you-go: each page commits changes to the engine via the
- * model layer's `applyLink*` helpers as the user edits. The dialog's
- * `updatedSummary()` reflects the final state on close so the cell
- * widget can refresh its label without re-querying the engine.
+ * A conduit's cross-section page is a draft: nothing reaches the model until
+ * Apply, and each Apply is one project Undo step (Revert drops the draft;
+ * closing with one asks). Orifice and weir sections commit each field through
+ * the checked, undoable regulator path; the inlet page commits as the user
+ * edits. The dialog's `updatedSummary()` reflects the applied state on close
+ * so the cell widget can refresh its label without re-querying the engine.
  *
  * Slice BN Phase 6.4.4 replaces the XSection page's inner body with
  * the rich multi-pane 26-shape live-preview editor (per §S.11); the
@@ -29,6 +31,7 @@
 #include <QDialog>
 
 #include "ui/properties/linkcompoundeditref.h"
+#include "ui/properties/xsectrecord.h"
 
 class QStackedWidget;
 class QDialogButtonBox;
@@ -46,6 +49,10 @@ namespace openswmmvis::sectionview
 {
 class SectionPreviewWidget;
 }
+namespace openswmmvis::ui
+{
+class DataObjectDraftSession;
+}
 
 class LinkCompoundEditDialog : public QDialog
 {
@@ -59,9 +66,10 @@ public:
      *   modal exec.
      * @brief Build both cross-section and inlet pages from current source, then display requested
      *   kind.
-     * @note Xsection/barrels write directly per widget change (layer attribute notifications when
-     *   bound), without undo; inlet changes use model edit-stack command when available, otherwise
-     *   direct apply. Close never reverses prior edits. Layer destruction/engine-close invalidates,
+     * @note A conduit's section and barrels are a draft written on Apply as one Undo step of the
+     *   layer's edit canvas (no Undo without one); regulator fields go through the checked
+     *   regulator path; inlet changes use model edit-stack command when available, otherwise
+     *   direct apply. Close asks about an unapplied section draft and never reverses applied edits. Layer destruction/engine-close invalidates,
      *   geometryChanged rechecks copied name; unbound engine callers must invalidate before
      *   closure. No general running-state/read-only UI gate or source ownership.
      */
@@ -70,13 +78,17 @@ public:
 
     /*! Refreshed summary string after the dialog closes. Equal to the
      *  constructor's `ref.summary` until a summary-changing apply/read.
-     * @return Copied cached summary. Xsection cache updates only on successful applyXsect (initial
+     * @return Copied cached summary. Xsection cache updates only on a successful Apply (initial
      *   label read does not replace ref.summary); InletUsage kind updates from initial/load usage,
      *   and successful inlet edit updates it. No fresh query or accepted/mutation-success flag.
  */
     [[nodiscard]] QString updatedSummary() const { return m_ref.summary; }
 
 public slots:
+    /*! Ask about an unapplied cross-section draft first (Apply / Discard / Cancel); a dialog
+     *  whose context was invalidated closes without asking. */
+    void done(int result) override;
+
     /*! Disable editing before the project engine or owning layer is released.
      * @brief Forget borrowed engine/layer, disable entire dialog and reject without closing source
      *   or rolling back previously applied changes.
@@ -145,22 +157,27 @@ private:
      * @brief Set geometry labels/visibility from current palette metadata, substituting name picker
      *   for IRREGULAR/STREET geom1.
      * @note Unknown/no selection uses circular fallback; hidden geometry values retained and still
-     *   submitted by applyXsect, not zeroed. No automatic unit suffix/range change, source write or
+     *   part of the draft, not zeroed. No automatic unit suffix/range change, source write or
      *   picker repopulation.
  */
     void updateXsectFieldVisibility();
 
-    /*! Apply the current shape+geom1..4 to the engine via
-     *  `SWMMModelLayer::applyLinkXsect` and refresh the summary.
-     * @brief For current resolved link/palette item, submit raw four geom values, resolving
-     *   IRREGULAR/STREET picker name to current engine geom1 index first.
-     * @note Missing/unresolved name or target is silent no-op. Bound layer applyLinkXsect emits
-     *   attributeChanged on success; standalone calls C API directly. Rejection silent and leaves
-     *   widgets/draft preview differing from saved state; success updates cached summary/label
-     *   only. No undo, model dirty call, readback normalization or suppression check INSIDE helper;
-     *   callbacks check suppression.
- */
-    void applyXsect();
+    /*! Show the link's section as the model holds it (shape, geometry, profile names, barrels)
+     *  and make that the draft's base. Signals are suppressed while the widgets fill. */
+    void loadXsectFromEngine();
+    /*! The section the widgets describe, profiles by name.
+     * @param[out] record Shape, the four geometry slots, barrels and profile name; a POLYGON's
+     *   open flag in geom2 and its curve index left at zero (resolved by name when written).
+     * @param[out] why Optional reason when the draft is incomplete.
+     * @return False when it could not be applied: no shape, IRREGULAR or STREET without a
+     *   profile, POLYGON without a curve or with a scale that is not positive. */
+    bool xsectDraft(openswmmvis::XsectRecord &record, QString *why = nullptr) const;
+    /*! Write the draft as one Undo step: the model's own values stay in every geometry slot the
+     *  user did not change, so values with more decimals than the spin boxes show survive.
+     * @return False with \p why set when the draft is incomplete or the model refused it. */
+    bool applyXsectDraft(QString *why);
+    /*! A cross-section widget changed: recount the draft. */
+    void xsectEdited();
     // Owned orifice/weir widgets commit only their edited field through project Undo.
     bool ownedRegulator() const;
     void applyRegulatorField(const QString &key, const QVariant &value);
@@ -201,12 +218,12 @@ private:
     void refreshTransectPickerItems(const QString &selected = {});
 
     /*! Open `TransectEditorDialog::pickTransect` modally and, on a
-     *  non-empty return, update the picker selection + commit the new
-     *  transect index to the engine via `applyXsect`. Triggered by the
+     *  non-empty return, update the picker selection + count the new
+     *  transect in the draft. Triggered by the
      *  picker's "..." button.
      * @brief For available bound registry, run child transect picker with current name, refresh
-     *   choices after exit and explicitly apply/repreview nonempty selection.
-     * @note Empty result still refreshes requesting original name, without apply/repreview.
+     *   choices after exit and explicitly draft/repreview nonempty selection.
+     * @note Empty result still refreshes requesting original name, without draft/repreview.
      *   Transect picker receives null undo stack. Nested registry edits can survive regardless of
      *   result; raw dialog/layer/picker lifetime must remain valid through modal loop, no enclosing
      *   rollback.
@@ -227,12 +244,12 @@ private:
     void refreshStreetPickerItems(const QString &selected = {});
 
     /*! Open `StreetEditorDialog::pickStreet` modally and, on a non-empty
-     *  return, update the picker selection + commit the new street index
-     *  to the engine via `applyXsect`. Triggered by the street picker's
+     *  return, update the picker selection + count the new street in
+     *  the draft. Triggered by the street picker's
      *  "..." button.
      * @brief For available bound registry, run child street picker with current name, refresh
-     *   choices after exit and explicitly apply/repreview nonempty selection.
-     * @note Empty result still refreshes requesting original name, without apply/repreview. Street
+     *   choices after exit and explicitly draft/repreview nonempty selection.
+     * @note Empty result still refreshes requesting original name, without draft/repreview. Street
      *   picker owns its own edit semantics. Nested registry edits can survive regardless of result;
      *   raw dialog/layer/picker lifetime must remain valid through modal loop, no enclosing
      *   rollback.
@@ -371,9 +388,15 @@ private:
     LabeledPickerCombo *m_xsCurvePicker = nullptr;
     QCheckBox *m_xsOpenCheck = nullptr;
 
+    // A conduit's section draft: the widgets hold it, m_xsBase is what they showed when it was
+    // last loaded from the model, and the session drives Apply / Revert / Close.
+    openswmmvis::ui::DataObjectDraftSession *m_xsSession = nullptr;
+    openswmmvis::XsectRecord m_xsBase;
+    bool m_xsApplying = false; ///< true while Apply writes, so its own notification is not news
+
     // Re-entrancy guard: when we populate widgets from engine state
     // on dialog open / page activation, the QSignals fire and would
-    // otherwise bounce right back through `applyXsect()`. Set true
+    // otherwise count as edits of the draft. Set true
     // while populating; the slot bails when set.
     bool m_xsSuppressApply = false;
 

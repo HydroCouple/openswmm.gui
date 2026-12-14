@@ -850,6 +850,7 @@ set(
 
         # ── UI property adapters (Slice Z.5.3 / AG.3) ────────────────────────
         include/ui/properties/xsectshapegeom.h               # shared shape/geom metadata
+        include/ui/properties/xsectrecord.h                  # whole-section Undo record
         include/ui/properties/swmmlinkpropertyadapter.h
         include/ui/properties/swmmnodepropertyadapter.h
         include/ui/properties/swmmsubcatchpropertyadapter.h
