@@ -1,0 +1,137 @@
+/**
+ * @file      sectiongeometryeditor.cpp
+ * @author    Caleb Buahin <caleb.buahin@gmail.com>
+ * @date      2026
+ * @license   GPL-3.0-or-later
+ * @brief     Issue #15 — the section geometry editor: canvas, depth scrubber, vertex table,
+ *            properties chart and status strip on one provider and one undo stack.
+ * @copyright Copyright (c) 2026 Caleb Buahin. All rights reserved.
+ */
+
+#include "ui/sectionview/sectiongeometryeditor.h"
+
+#include "sectiongeometry/sectiongeometryprovider.h"
+#include "ui/models/sectionvertextablemodel.h"
+#include "ui/sectionview/sectiondepthscrubber.h"
+#include "ui/sectionview/sectiongeometrycanvas.h"
+#include "ui/sectionview/sectionstatusstrip.h"
+#include "ui/widgets/sectionpropertieschartview.h"
+
+#include <QAction>
+#include <QItemSelectionModel>
+#include <QKeySequence>
+#include <QSplitter>
+#include <QTabWidget>
+#include <QTableView>
+#include <QUndoStack>
+#include <QVBoxLayout>
+
+namespace openswmmvis::sectionview
+{
+
+SectionGeometryEditor::SectionGeometryEditor(QWidget *parent) : QWidget(parent)
+{
+    m_canvas = new SectionGeometryCanvas(this);
+    m_canvas->setObjectName(QStringLiteral("sectionGeometryCanvas"));
+    m_scrubber = new SectionDepthScrubber(this);
+    m_scrubber->setObjectName(QStringLiteral("sectionDepthScrubber"));
+    auto *drawing = new QWidget(this);
+    auto *drawingLayout = new QVBoxLayout(drawing);
+    drawingLayout->setContentsMargins(0, 0, 0, 0);
+    drawingLayout->addWidget(m_canvas, 1);
+    drawingLayout->addWidget(m_scrubber);
+
+    m_table = new ui::SectionVertexTableModel(this);
+    m_tableView = new QTableView(this);
+    m_tableView->setObjectName(QStringLiteral("sectionVertexTable"));
+    m_tableView->setAccessibleName(tr("Vertices"));
+    m_tableView->setModel(m_table);
+    m_chart = new ui::SectionPropertiesChartView(this);
+    m_chart->setObjectName(QStringLiteral("sectionPropertiesChart"));
+    auto *tabs = new QTabWidget(this);
+    tabs->setObjectName(QStringLiteral("sectionGeometryTabs"));
+    tabs->addTab(m_tableView, tr("Vertices"));
+    tabs->addTab(m_chart, tr("Properties"));
+
+    auto *split = new QSplitter(Qt::Vertical, this);
+    split->setChildrenCollapsible(false);
+    split->addWidget(drawing);
+    split->addWidget(tabs);
+    split->setStretchFactor(0, 3);
+    split->setStretchFactor(1, 2);
+
+    m_strip = new SectionStatusStrip(this);
+    m_strip->setObjectName(QStringLiteral("sectionStatusStrip"));
+
+    auto *layout = new QVBoxLayout(this);
+    layout->setContentsMargins(0, 0, 0, 0);
+    layout->addWidget(split, 1);
+    layout->addWidget(m_strip);
+
+    // The depth the scrubber sets fills the canvas with water and marks the chart.
+    connect(m_scrubber, &SectionDepthScrubber::depthChanged, this, [this](double depth) {
+        m_canvas->setWaterDepth(depth);
+        m_chart->setDepth(depth);
+    });
+}
+
+SectionGeometryEditor::~SectionGeometryEditor() = default;
+
+void SectionGeometryEditor::setProvider(sectiongeometry::SectionGeometryProvider *provider)
+{
+    m_provider = provider;
+    m_canvas->setProvider(provider);
+    m_scrubber->setProvider(provider);
+    m_table->setProvider(provider);
+    m_chart->setProvider(provider);
+    m_strip->setProvider(provider);
+    m_canvas->zoomToExtents();
+}
+
+sectiongeometry::SectionGeometryProvider *SectionGeometryEditor::provider() const
+{
+    return m_provider.data();
+}
+
+void SectionGeometryEditor::setUndoStack(QUndoStack *stack)
+{
+    m_canvas->setUndoStack(stack);
+    m_table->setUndoStack(stack);
+    delete m_undo;
+    delete m_redo;
+    m_undo = m_redo = nullptr;
+    if (!stack)
+        return;
+    m_undo = stack->createUndoAction(this);
+    m_undo->setObjectName(QStringLiteral("sectionUndoAction"));
+    m_undo->setShortcuts(QKeySequence::Undo);
+    m_redo = stack->createRedoAction(this);
+    m_redo->setObjectName(QStringLiteral("sectionRedoAction"));
+    m_redo->setShortcuts(QKeySequence::Redo);
+    for (QAction *action : {m_undo, m_redo}) {
+        action->setShortcutContext(Qt::WidgetWithChildrenShortcut);
+        addAction(action);
+    }
+}
+
+void SectionGeometryEditor::setUnitsSuffix(const QString &suffix)
+{
+    m_canvas->setUnitsSuffix(suffix);
+    m_scrubber->setUnitsSuffix(suffix);
+    m_chart->setUnitsSuffix(suffix);
+    m_strip->setUnitsSuffix(suffix);
+    m_table->setUnitsSuffix(suffix.isEmpty() ? QString() : QStringLiteral("(%1)").arg(suffix));
+}
+
+void SectionGeometryEditor::commitOpenEditor()
+{
+    // Leaving the current cell commits its editor; the selection is kept.
+    QItemSelectionModel *selection = m_tableView->selectionModel();
+    const QModelIndex current = selection->currentIndex();
+    if (!current.isValid())
+        return;
+    selection->setCurrentIndex(QModelIndex(), QItemSelectionModel::NoUpdate);
+    selection->setCurrentIndex(current, QItemSelectionModel::NoUpdate);
+}
+
+} // namespace openswmmvis::sectionview

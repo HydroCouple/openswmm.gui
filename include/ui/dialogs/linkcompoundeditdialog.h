@@ -13,7 +13,10 @@
  *
  * A conduit's cross-section page is a draft: nothing reaches the model until
  * Apply, and each Apply is one project Undo step (Revert drops the draft;
- * closing with one asks). Orifice and weir sections commit each field through
+ * closing with one asks). A POLYGON conduit's curve is edited in the section
+ * geometry editor beside the fields, on a draft copy of each curve touched; one
+ * Apply writes the curves, the links drawn from them and the link's record.
+ * Orifice and weir sections commit each field through
  * the checked, undoable regulator path; the inlet page commits as the user
  * edits. The dialog's `updatedSummary()` reflects the applied state on close
  * so the cell widget can refresh its label without re-querying the engine.
@@ -29,7 +32,10 @@
 #define LINKCOMPOUNDEDITDIALOG_H
 
 #include <QDialog>
+#include <QHash>
+#include <QVector>
 
+#include "sectiongeometry/sectiongeometryprovider.h"
 #include "ui/properties/linkcompoundeditref.h"
 #include "ui/properties/xsectrecord.h"
 
@@ -43,12 +49,14 @@ class QSpinBox;
 class QLabel;
 class QListWidget;
 class QSplitter;
+class QUndoStack;
 class LabeledPickerCombo;
 
 namespace openswmmvis::sectionview
 {
+class SectionGeometryEditor;
 class SectionPreviewWidget;
-}
+} // namespace openswmmvis::sectionview
 namespace openswmmvis::ui
 {
 class DataObjectDraftSession;
@@ -172,10 +180,22 @@ private:
      * @return False when it could not be applied: no shape, IRREGULAR or STREET without a
      *   profile, POLYGON without a curve or with a scale that is not positive. */
     bool xsectDraft(openswmmvis::XsectRecord &record, QString *why = nullptr) const;
-    /*! Write the draft as one Undo step: the model's own values stay in every geometry slot the
-     *  user did not change, so values with more decimals than the spin boxes show survive.
-     * @return False with \p why set when the draft is incomplete or the model refused it. */
+    /*! Write the draft as one Undo step: each edited curve (with the links drawn from it), then
+     *  the link's record. The model's own values stay in every geometry slot the user did not
+     *  change, so values with more decimals than the spin boxes show survive.
+     * @return False with \p why set when the draft is incomplete, an edited curve is not a valid
+     *   boundary, or the model refused it. */
     bool applyXsectDraft(QString *why);
+    /*! Show the geometry editor on the picked curve's draft for a POLYGON conduit with a curve,
+     *  and the preview otherwise; the draft follows the link's scale and open flag. A different
+     *  curve starts the editor's own Undo over. */
+    void syncXsectEditor();
+    /*! The draft of curve \p name, seeded from the model when it has none or an unedited one. */
+    openswmmvis::sectiongeometry::SectionGeometryProvider *curveDraft(const QString &name);
+    /*! Drop every curve draft and the editor's Undo; the picked curve is seeded again. */
+    void clearCurveDrafts();
+    /*! Curve drafts whose vertices differ from the model's when they were seeded. */
+    int editedCurveCount() const;
     /*! A cross-section widget changed: recount the draft. */
     void xsectEdited();
     // Owned orifice/weir widgets commit only their edited field through project Undo.
@@ -364,6 +384,19 @@ private:
     /*! Slice SP.3 — third splitter pane: engine-accurate live section
      *  drawing with labeled dimensions. */
     openswmmvis::sectionview::SectionPreviewWidget *m_xsPreview = nullptr;
+    // A POLYGON conduit with a curve shows the geometry editor in the preview's place, on a draft
+    // copy of the curve. Each curve touched keeps its draft until Apply or Revert; the editor's
+    // own Undo covers the picked curve only.
+    QStackedWidget *m_xsViewStack = nullptr;
+    openswmmvis::sectionview::SectionGeometryEditor *m_xsEditor = nullptr;
+    QUndoStack *m_xsGeometryUndo = nullptr;
+    QLabel *m_xsCurveUsers = nullptr; ///< "Also used by ..." for the other links on the curve
+    struct CurveDraft {
+        openswmmvis::sectiongeometry::SectionGeometryProvider *provider = nullptr;
+        QVector<openswmmvis::sectiongeometry::SectionVertex> base; ///< the model's, when seeded
+    };
+    QHash<QString, CurveDraft> m_xsCurveDrafts; ///< by curve name
+    QString m_xsEditorCurve;                    ///< the curve the editor shows
 
     // §S.SC.1.b (2026-05-25) — When the user picks IRREGULAR the engine
     // expects geom1 to be a transect *index*. Bare numeric input is

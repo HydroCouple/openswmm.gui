@@ -27,6 +27,7 @@
 #include "ui/dialogs/inleteditordialog.h"
 #include "ui/editors/dataobjectdraftsession.h"
 #include "ui/properties/xsectshapegeom.h" // shared shape/geom metadata
+#include "ui/sectionview/sectiongeometryeditor.h"
 #include "ui/sectionview/sectionmodelbuilders.h"
 #include "ui/sectionview/sectionpreviewwidget.h"
 #include "ui/sectionview/xsecticonrenderer.h"
@@ -62,6 +63,7 @@
 #include <QSplitter>
 #include <QStackedWidget>
 #include <QToolButton>
+#include <QUndoStack>
 #include <QVBoxLayout>
 
 namespace
@@ -124,6 +126,27 @@ bool sameSection(const openswmmvis::XsectRecord &a, const openswmmvis::XsectReco
            std::equal(a.geom, a.geom + 4, b.geom);
 }
 
+//! Write \p vertices to the XPOLYGON curve \p name and rebuild the links drawn from it: through
+//! the layer's registry when there is a layer (its views follow), a one-curve registry otherwise.
+bool writeCurveVertices(SWMMModelLayer *layer, SWMM_Engine engine, const QString &name,
+                        const QVector<openswmmvis::sectiongeometry::SectionVertex> &vertices)
+{
+    namespace sg = openswmmvis::sectiongeometry;
+    if (layer) {
+        auto *reg =
+            qobject_cast<sg::SectionGeometryRegistry *>(layer->ensureSectionGeometryRegistry());
+        if (!reg)
+            return false;
+        if (!reg->findByName(name))
+            reg->loadFromEngine(engine); // a curve added since the registry was made
+        sg::SectionGeometryProvider *p = reg->findByName(name);
+        return p && p->setAllVertices(vertices) && reg->saveToEngine(engine, name) == 1;
+    }
+    sg::SectionGeometryRegistry reg;
+    sg::SectionGeometryProvider *p = reg.create(name);
+    return p && p->setAllVertices(vertices) && reg.saveToEngine(engine, name) == 1;
+}
+
 } // namespace
 
 LinkCompoundEditDialog::LinkCompoundEditDialog(LinkCompoundEditRef ref, QWidget *parent)
@@ -160,16 +183,19 @@ LinkCompoundEditDialog::LinkCompoundEditDialog(LinkCompoundEditRef ref, QWidget 
         // A conduit's section is a draft: Apply writes it as one Undo step.
         using openswmmvis::ui::DataObjectDraftFooter;
         using openswmmvis::ui::DataObjectDraftSession;
-        m_xsSession =
-            new DataObjectDraftSession({{},
-                                        [this] {
-                                            openswmmvis::XsectRecord draft;
-                                            xsectDraft(draft);
-                                            return sameSection(draft, m_xsBase) ? 0 : 1;
-                                        },
-                                        [this](QString *why) { return applyXsectDraft(why); },
-                                        [this] { loadXsectFromEngine(); }},
-                                       this);
+        m_xsSession = new DataObjectDraftSession(
+            {[this] {
+                 if (m_xsEditor)
+                     m_xsEditor->commitOpenEditor();
+             },
+             [this] {
+                 openswmmvis::XsectRecord draft;
+                 xsectDraft(draft);
+                 return (sameSection(draft, m_xsBase) ? 0 : 1) + editedCurveCount();
+             },
+             [this](QString *why) { return applyXsectDraft(why); },
+             [this] { loadXsectFromEngine(); }},
+            this);
         m_xsSession->setModel(m_ref.layer); // Save / Run ask about an unapplied section
         auto *footer = new DataObjectDraftFooter(m_xsSession, this);
         footer->setObjectName(QStringLiteral("xsectDraftFooter"));
@@ -406,6 +432,12 @@ void LinkCompoundEditDialog::buildXSectionPage()
     m_xsOpenCheck = new QCheckBox(tr("Open channel"), paramsPane);
     m_xsOpenCheck->setObjectName(QStringLiteral("xsectOpenChannel"));
     form->addRow(m_xsOpenCheck);
+    m_xsCurveUsers = new QLabel(paramsPane);
+    m_xsCurveUsers->setObjectName(QStringLiteral("xsectCurveUsers"));
+    m_xsCurveUsers->setWordWrap(true);
+    m_xsCurveUsers->setStyleSheet(openswmmvis::ui::theme::hintStyle());
+    m_xsCurveUsers->hide();
+    form->addRow(m_xsCurveUsers);
 
     form->addRow(tr("B&arrels"), m_xsBarrelsSpin);
     if (ownedRegulator()) {
@@ -422,13 +454,25 @@ void LinkCompoundEditDialog::buildXSectionPage()
     // Slice SP.3 — the section is drawn from the same engine geometry the
     // solver uses (sampled via swmm_xsect_width_of_depth), so what the user
     // sees while typing IS the section they are about to store.
-    m_xsPreview = new openswmmvis::sectionview::SectionPreviewWidget(m_xsSplitter);
+    m_xsViewStack = new QStackedWidget(m_xsSplitter);
+    m_xsPreview = new openswmmvis::sectionview::SectionPreviewWidget(m_xsViewStack);
     m_xsPreview->setObjectName(QStringLiteral("xsectionPreview"));
     m_xsPreview->setPlaceholderText(tr("Pick a shape to preview its section."));
+    m_xsViewStack->addWidget(m_xsPreview);
+    // A POLYGON conduit's curve is edited here, on a draft copy, with its own Undo until Apply.
+    if (m_ref.kind == LinkCompoundEditRef::XSection && !ownedRegulator()) {
+        m_xsGeometryUndo = new QUndoStack(this);
+        m_xsGeometryUndo->setObjectName(QStringLiteral("xsectGeometryUndo"));
+        m_xsEditor = new openswmmvis::sectionview::SectionGeometryEditor(m_xsViewStack);
+        m_xsEditor->setObjectName(QStringLiteral("xsectGeometryEditor"));
+        m_xsEditor->setUndoStack(m_xsGeometryUndo);
+        m_xsEditor->setUnitsSuffix(previewUnits().lengthLabel);
+        m_xsViewStack->addWidget(m_xsEditor);
+    }
 
     m_xsSplitter->addWidget(m_xsShapeList);
     m_xsSplitter->addWidget(paramsPane);
-    m_xsSplitter->addWidget(m_xsPreview);
+    m_xsSplitter->addWidget(m_xsViewStack);
     m_xsSplitter->setStretchFactor(0, 1);
     m_xsSplitter->setStretchFactor(1, 1);
     m_xsSplitter->setStretchFactor(2, 2);
@@ -548,6 +592,7 @@ void LinkCompoundEditDialog::refreshXsectPreview(int highlightOrdinal)
 {
     if (!m_xsPreview)
         return;
+    syncXsectEditor();
 
     namespace sv = openswmmvis::sectionview;
 
@@ -979,6 +1024,7 @@ void LinkCompoundEditDialog::loadXsectFromEngine()
         updateXsectFieldVisibility();
     }
     xsectDraft(m_xsBase);
+    clearCurveDrafts(); // the picked curve is seeded again from the model
     if (m_xsSummaryLabel)
         m_xsSummaryLabel->setText(computeXsectSummary());
     refreshXsectPreview();
@@ -1025,42 +1071,72 @@ bool LinkCompoundEditDialog::xsectDraft(openswmmvis::XsectRecord &record, QStrin
 
 bool LinkCompoundEditDialog::applyXsectDraft(QString *why)
 {
+    namespace sg = openswmmvis::sectiongeometry;
     using openswmmvis::XsectRecord;
     using openswmmvis::ui::DataObjectDraftSession;
-    XsectRecord draft, before;
+    XsectRecord draft;
     if (!xsectDraft(draft, why))
         return false;
-    if (!m_ref.engine || !openswmmvis::readLinkXsectRecord(m_ref.engine, m_ref.linkName, before)) {
-        *why = tr("the section of %1 cannot be read for Undo").arg(m_ref.linkName);
-        return false;
-    }
-    // The spin boxes show four decimals: a slot the user did not change keeps the model's value.
-    XsectRecord after = before;
-    after.shape = draft.shape;
-    after.barrels = draft.barrels;
-    after.profileName = draft.profileName;
-    for (int i = 0; i < 4; ++i)
-        if (draft.geom[i] != m_xsBase.geom[i])
-            after.geom[i] = draft.geom[i];
-
     // Replayed by Undo after this dialog may have closed: values and guarded pointers only.
-    const DataObjectDraftSession::Edit edit{
-        [layer = QPointer<SWMMModelLayer>(m_ref.layer), hadLayer = m_ref.layer != nullptr,
-         engine = m_ref.engine, name = m_ref.linkName, before, after](bool forward) {
+    const QPointer<SWMMModelLayer> layer(m_ref.layer);
+    const bool hadLayer = m_ref.layer != nullptr;
+    const SWMM_Engine engine = m_ref.engine;
+    QVector<DataObjectDraftSession::Edit> edits;
+
+    // Edited curves first, each with the links drawn from it; a link moving onto one is then set
+    // by its own record below.
+    QStringList curves = m_xsCurveDrafts.keys();
+    curves.sort(Qt::CaseInsensitive);
+    for (const QString &curve : std::as_const(curves)) {
+        const CurveDraft draftCurve = m_xsCurveDrafts.value(curve);
+        if (draftCurve.provider->vertices() == draftCurve.base)
+            continue;
+        if (!draftCurve.provider->validation().ok()) {
+            *why = tr("curve %1: %2").arg(curve, draftCurve.provider->validation().message);
+            return false;
+        }
+        edits.push_back({[layer, hadLayer, engine, curve,
+                          before = sg::SectionGeometryRegistry::engineCurveVertices(engine, curve),
+                          after = draftCurve.provider->vertices()](bool forward) {
             if (hadLayer && (!layer || layer->engine() != engine))
                 return false;
-            if (!openswmmvis::writeLinkXsectRecord(engine, name, forward ? after : before))
-                return false;
-            if (layer) {
-                emit layer->attributeChanged(name);
-                layer->markEdited();
-            }
-            return true;
-        }};
+            return writeCurveVertices(layer, engine, curve, forward ? after : before);
+        }});
+    }
+
+    if (!sameSection(draft, m_xsBase)) {
+        XsectRecord before;
+        if (!engine || !openswmmvis::readLinkXsectRecord(engine, m_ref.linkName, before)) {
+            *why = tr("the section of %1 cannot be read for Undo").arg(m_ref.linkName);
+            return false;
+        }
+        // The spin boxes show four decimals: a slot the user did not change keeps the model's
+        // value.
+        XsectRecord after = before;
+        after.shape = draft.shape;
+        after.barrels = draft.barrels;
+        after.profileName = draft.profileName;
+        for (int i = 0; i < 4; ++i)
+            if (draft.geom[i] != m_xsBase.geom[i])
+                after.geom[i] = draft.geom[i];
+        edits.push_back(
+            {[layer, hadLayer, engine, name = m_ref.linkName, before, after](bool forward) {
+                if (hadLayer && (!layer || layer->engine() != engine))
+                    return false;
+                if (!openswmmvis::writeLinkXsectRecord(engine, name, forward ? after : before))
+                    return false;
+                if (layer) {
+                    emit layer->attributeChanged(name);
+                    layer->markEdited();
+                }
+                return true;
+            }});
+    }
+
     MapCanvas *canvas = m_ref.layer ? m_ref.layer->editCanvas() : nullptr;
     m_xsApplying = true;
     const bool ok =
-        DataObjectDraftSession::commit({edit}, canvas ? canvas->undoStack() : nullptr,
+        DataObjectDraftSession::commit(edits, canvas ? canvas->undoStack() : nullptr,
                                        tr("Edit cross section of %1").arg(m_ref.linkName));
     m_xsApplying = false;
     if (!ok) {
@@ -1076,6 +1152,110 @@ void LinkCompoundEditDialog::xsectEdited()
 {
     if (m_xsSession)
         m_xsSession->noteEdited();
+}
+
+void LinkCompoundEditDialog::syncXsectEditor()
+{
+    if (!m_xsEditor)
+        return;
+    namespace sg = openswmmvis::sectiongeometry;
+    QListWidgetItem *cur = m_xsShapeList ? m_xsShapeList->currentItem() : nullptr;
+    const QString name = m_xsCurvePicker->currentText();
+    const int curve = sg::SectionGeometryRegistry::engineCurveIndex(m_ref.engine, name);
+    sg::SectionGeometryProvider *draft =
+        cur && cur->data(Qt::UserRole).toInt() == SWMM_XSECT_POLYGON && curve >= 0
+            ? curveDraft(name)
+            : nullptr;
+    m_xsViewStack->setCurrentWidget(draft ? static_cast<QWidget *>(m_xsEditor) : m_xsPreview);
+    if (!draft) {
+        m_xsCurveUsers->hide();
+        return;
+    }
+    // The link's scale and open flag shape the section; the curve's vertices stay as drawn.
+    const double scale = m_xsGeom1Spin->value();
+    const bool open = m_xsOpenCheck->isChecked();
+    if (scale > 0.0 && (draft->scale() != scale || draft->isOpen() != open))
+        draft->setSectionFlags(scale, open);
+    if (name != m_xsEditorCurve) {
+        m_xsGeometryUndo->clear(); // its steps edit the curve shown before
+        m_xsEditorCurve = name;
+        m_xsEditor->setProvider(draft);
+        // Every other POLYGON link drawn from this curve changes with it on Apply.
+        QStringList users;
+        const int self = linkIdx();
+        for (int i = 0, n = swmm_link_count(m_ref.engine); i < n; ++i) {
+            int shape = -1;
+            double g[4]{};
+            if (i == self ||
+                swmm_link_get_xsect(m_ref.engine, i, &shape, &g[0], &g[1], &g[2], &g[3]) !=
+                    SWMM_OK ||
+                shape != SWMM_XSECT_POLYGON || !std::isfinite(g[2]) || std::lround(g[2]) != curve)
+                continue;
+            if (const char *id = swmm_link_id(m_ref.engine, i))
+                users << QString::fromUtf8(id);
+        }
+        constexpr int kNamed = 5;
+        QString list = users.mid(0, kNamed).join(QStringLiteral(", "));
+        if (users.size() > kNamed)
+            list = tr("%1 and %n more", nullptr, int(users.size()) - kNamed).arg(list);
+        m_xsCurveUsers->setText(
+            users.isEmpty() ? QString()
+                            : tr("Also used by %1: Apply changes their sections too.").arg(list));
+    }
+    m_xsCurveUsers->setVisible(!m_xsCurveUsers->text().isEmpty());
+}
+
+openswmmvis::sectiongeometry::SectionGeometryProvider *
+LinkCompoundEditDialog::curveDraft(const QString &name)
+{
+    namespace sg = openswmmvis::sectiongeometry;
+    const QVector<sg::SectionVertex> vertices =
+        sg::SectionGeometryRegistry::engineCurveVertices(m_ref.engine, name);
+    auto it = m_xsCurveDrafts.find(name);
+    if (it == m_xsCurveDrafts.end()) {
+        auto *provider = new sg::SectionGeometryProvider(name, this);
+        int units = 0;
+        if (swmm_get_unit_system(m_ref.engine, &units) == SWMM_OK)
+            provider->setUnitSystem(units);
+        provider->setAllVertices(vertices);
+        const auto edited = [this] {
+            if (!m_xsSuppressApply)
+                xsectEdited();
+        };
+        connect(provider, &sg::SectionGeometryProvider::verticesChanged, this, edited);
+        connect(provider, &sg::SectionGeometryProvider::verticesInserted, this, edited);
+        connect(provider, &sg::SectionGeometryProvider::verticesRemoved, this, edited);
+        it = m_xsCurveDrafts.insert(name, {provider, vertices});
+    } else if (it->provider->vertices() == it->base && it->base != vertices) {
+        // Unedited, and the model's curve changed since it was seeded; an edited draft is kept
+        // until Apply or Revert.
+        it->base = vertices;
+        const bool prevSuppress = m_xsSuppressApply;
+        m_xsSuppressApply = true;
+        it->provider->setAllVertices(vertices);
+        m_xsSuppressApply = prevSuppress;
+    }
+    return it->provider;
+}
+
+void LinkCompoundEditDialog::clearCurveDrafts()
+{
+    if (!m_xsEditor)
+        return;
+    m_xsGeometryUndo->clear();
+    m_xsEditor->setProvider(nullptr);
+    m_xsEditorCurve.clear();
+    for (const CurveDraft &draft : std::as_const(m_xsCurveDrafts))
+        delete draft.provider;
+    m_xsCurveDrafts.clear();
+}
+
+int LinkCompoundEditDialog::editedCurveCount() const
+{
+    int edited = 0;
+    for (const CurveDraft &draft : m_xsCurveDrafts)
+        edited += draft.provider->vertices() != draft.base ? 1 : 0;
+    return edited;
 }
 
 // ---------------------------------------------------------------------------

@@ -17,11 +17,15 @@
 #include "sectiongeometry/sectiongeometryprovider.h"
 #include "sectiongeometry/sectiongeometryregistry.h"
 #include "ui/editors/dataobjectdraftsession.h"
+#include "ui/models/sectionvertextablemodel.h"
 #include "ui/dialogs/linkcompoundeditdialog.h"
 #include "ui/panels/swmmattributetablemodel.h"
 #include "ui/properties/linkcompoundeditref.h"
 #include "ui/properties/swmmlinkpropertyadapter.h"
 #include "ui/properties/xsectshapegeom.h"
+#include "ui/sectionview/sectiondepthscrubber.h"
+#include "ui/sectionview/sectiongeometrycanvas.h"
+#include "ui/sectionview/sectiongeometryeditor.h"
 #include "ui/sectionview/sectionmodelbuilders.h"
 #include "ui/sectionview/sectionpreviewwidget.h"
 #include "ui/sectionview/xsectsampler.h"
@@ -34,6 +38,7 @@
 #include <openswmm/engine/openswmm_tables.h>
 #include <openswmm/engine/openswmm_xsect.h>
 
+#include <QAction>
 #include <QApplication>
 #include <QCheckBox>
 #include <QDialogButtonBox>
@@ -45,6 +50,7 @@
 #include <QPushButton>
 #include <QSignalSpy>
 #include <QSpinBox>
+#include <QTableView>
 #include <QTest>
 #include <QTimer>
 #include <QUndoStack>
@@ -57,6 +63,7 @@ using openswmmvis::sectionview::DiagramPoly;
 using openswmmvis::sectionview::DiagramRole;
 using openswmmvis::sectionview::DiagramUnits;
 using openswmmvis::sectionview::SectionDiagramModel;
+using openswmmvis::sectionview::SectionGeometryEditor;
 using openswmmvis::ui::DataObjectDraftFooter;
 using openswmmvis::ui::DataObjectDraftSession;
 
@@ -178,6 +185,46 @@ bool applyDraft(QWidget &dialog)
     return true;
 }
 
+SectionGeometryEditor *geometryEditor(QWidget &dialog)
+{
+    return dialog.findChild<SectionGeometryEditor *>(QStringLiteral("xsectGeometryEditor"));
+}
+
+//! The editor's vertex table (X, Y, Bulge, ...), or null.
+QAbstractItemModel *vertexTable(QWidget &dialog)
+{
+    auto *view = dialog.findChild<QTableView *>(QStringLiteral("sectionVertexTable"));
+    return view ? view->model() : nullptr;
+}
+
+double tableValue(QAbstractItemModel *table, int row, int column)
+{
+    return table->index(row, column).data(Qt::EditRole).toDouble();
+}
+
+//! Vertex \p i of curve \p curve as the engine holds it.
+QPointF curveVertex(SWMM_Engine e, const char *curve, int i)
+{
+    double x = 0, y = 0, b = 0;
+    swmm_curve_get_vertex(e, swmm_table_index(e, curve), i, &x, &y, &b);
+    return {x, y};
+}
+
+//! Move vertex \p i of curve \p curve in the engine alone: a change made elsewhere, unannounced.
+bool moveCurveVertex(SWMM_Engine e, const char *curve, int i, double x, double y)
+{
+    const int idx = swmm_table_index(e, curve);
+    int n = 0;
+    if (swmm_table_get_point_count(e, idx, &n) != SWMM_OK || i < 0 || i >= n)
+        return false;
+    QVector<double> xs(n), ys(n), bs(n);
+    for (int j = 0; j < n; ++j)
+        swmm_curve_get_vertex(e, idx, j, &xs[j], &ys[j], &bs[j]);
+    xs[i] = x;
+    ys[i] = y;
+    return swmm_curve_set_vertices(e, idx, xs.data(), ys.data(), bs.data(), n) == SWMM_OK;
+}
+
 //! Answer the next message box with the button labeled \p buttonText; \p seen says it came.
 void answerNextPrompt(const QString &buttonText, bool *seen)
 {
@@ -213,6 +260,11 @@ private slots:
     void dialogApplyKeepsValuesNotEdited();
     void dialogAppliesATransectByName();
     void layerFollowsASavedCurve();
+    void editorReplacesThePreviewForAPolygon();
+    void editorEditsAreOneApply();
+    void editorRefusesAnInvalidBoundary();
+    void editorKeepsEachCurvesDraft();
+    void editorApplyTakesACellBeingTyped();
     void saveAndReopenKeepThePolygons();
 };
 
@@ -710,6 +762,247 @@ void TestSectionGeometryLink::layerFollowsASavedCurve()
 
     QVERIFY(reg->create(QStringLiteral("PNEW")));
     QVERIFY(objects.count() >= 1);
+}
+
+void TestSectionGeometryLink::editorReplacesThePreviewForAPolygon()
+{
+    using Column = openswmmvis::ui::SectionVertexTableModel::Column;
+    auto layer = openLayer(dataPath(QStringLiteral("polygon_links.inp")));
+    QVERIFY(layer);
+    SWMM_Engine e = layer->engine();
+    {
+        SWMMLinkPropertyAdapter adapter(e, QStringLiteral("C1"));
+        adapter.setModelLayer(layer.get());
+        LinkCompoundEditDialog dlg(adapter.xsectionRef());
+        SectionGeometryEditor *editor = geometryEditor(dlg);
+        auto *preview = dlg.findChild<openswmmvis::sectionview::SectionPreviewWidget *>(
+            QStringLiteral("xsectionPreview"));
+        QVERIFY2(editor, "the link editor has no section geometry editor");
+        QVERIFY(editor->isVisibleTo(&dlg));
+        QVERIFY(!preview->isVisibleTo(&dlg));
+        QAbstractItemModel *table = vertexTable(dlg);
+        QVERIFY(table);
+        QCOMPARE(table->rowCount(), 4);
+        QCOMPARE(tableValue(table, 0, Column::X), 0.6);
+        QVERIFY(near(tableValue(table, 0, Column::Bulge), std::tan(M_PI / 8)));
+        auto *users = dlg.findChild<QLabel *>(QStringLiteral("xsectCurveUsers"));
+        QVERIFY(users && !users->isVisibleTo(&dlg));
+        // The depth scrubber fills the drawing with water.
+        auto *scrubber = editor->findChild<openswmmvis::sectionview::SectionDepthScrubber *>();
+        auto *drawing = editor->findChild<openswmmvis::sectionview::SectionGeometryCanvas *>();
+        QVERIFY(scrubber && drawing);
+        scrubber->setDepth(0.5);
+        QCOMPARE(drawing->waterDepth(), 0.5);
+
+        // The link's scale and open flag shape the draft's section, not the curve's vertices.
+        dlg.findChild<QDoubleSpinBox *>(QStringLiteral("xsectGeom1"))->setValue(2.0);
+        dlg.findChild<QCheckBox *>(QStringLiteral("xsectOpenChannel"))->setChecked(true);
+        QCOMPARE(editor->provider()->scale(), 2.0);
+        QVERIFY(editor->provider()->isOpen());
+        QCOMPARE(tableValue(table, 0, Column::X), 0.6);
+    }
+    {
+        SWMMLinkPropertyAdapter adapter(e, QStringLiteral("C3"));
+        adapter.setModelLayer(layer.get());
+        LinkCompoundEditDialog dlg(adapter.xsectionRef());
+        SectionGeometryEditor *editor = geometryEditor(dlg);
+        auto *preview = dlg.findChild<openswmmvis::sectionview::SectionPreviewWidget *>(
+            QStringLiteral("xsectionPreview"));
+        auto *list = dlg.findChild<QListWidget *>(QStringLiteral("xsectionShapeList"));
+        auto *curve = dlg.findChild<LabeledPickerCombo *>(QStringLiteral("xsectCurvePicker"));
+        QVERIFY(editor && preview && list && curve);
+        QVERIFY(!editor->isVisibleTo(&dlg));
+        QVERIFY(preview->isVisibleTo(&dlg));
+        // POLYGON without a curve keeps the preview and its hint; a curve brings the editor.
+        list->setCurrentRow(shapeRow(list, SWMM_XSECT_POLYGON));
+        QVERIFY(!editor->isVisibleTo(&dlg));
+        QVERIFY(preview->isVisibleTo(&dlg));
+        curve->setCurrentText(QStringLiteral("PASYM"));
+        QVERIFY(editor->isVisibleTo(&dlg));
+        QVERIFY(!preview->isVisibleTo(&dlg));
+        QAbstractItemModel *table = vertexTable(dlg);
+        QCOMPARE(table->rowCount(), 4);
+        QCOMPARE(tableValue(table, 3, Column::Y), 2.0);
+    }
+}
+
+void TestSectionGeometryLink::editorEditsAreOneApply()
+{
+    using Column = openswmmvis::ui::SectionVertexTableModel::Column;
+    auto layer = openLayer(dataPath(QStringLiteral("polygon_links.inp")));
+    QVERIFY(layer);
+    SWMM_Engine e = layer->engine();
+    MapCanvas canvas;
+    layer->setEditCanvas(&canvas);
+    QUndoStack *undo = canvas.undoStack();
+    // C3 joins C2 on PCHAN, at scale 1.
+    QCOMPARE(swmm_link_set_xsect(e, swmm_link_index(e, "C3"), SWMM_XSECT_POLYGON, 1.0, 1.0,
+                                 swmm_table_index(e, "PCHAN"), 0.0),
+             SWMM_OK);
+    SWMMLinkPropertyAdapter adapter(e, QStringLiteral("C2"));
+    adapter.setModelLayer(layer.get());
+
+    LinkCompoundEditDialog dlg(adapter.xsectionRef());
+    auto *users = dlg.findChild<QLabel *>(QStringLiteral("xsectCurveUsers"));
+    QVERIFY(users && users->isVisibleTo(&dlg));
+    QVERIFY2(users->text().contains(QStringLiteral("C3")) &&
+                 !users->text().contains(QStringLiteral("C2")),
+             qPrintable(users->text()));
+    QAbstractItemModel *table = vertexTable(dlg);
+    auto *local = dlg.findChild<QUndoStack *>(QStringLiteral("xsectGeometryUndo"));
+    auto *session = dlg.findChild<DataObjectDraftSession *>();
+    QVERIFY(table && local && session);
+
+    // Twice as tall: two table edits, two steps of the dialog's own Undo, nothing in the model.
+    QVERIFY(table->setData(table->index(0, Column::Y), 9.6));
+    QVERIFY(table->setData(table->index(3, Column::Y), 9.6));
+    QCOMPARE(local->count(), 2);
+    QCOMPARE(curveVertex(e, "PCHAN", 0).y(), 4.8);
+    QVERIFY(near(fullDepth(e, swmm_link_index(e, "C2")), 2.4));
+    QCOMPARE(session->state(), DataObjectDraftSession::State::Unapplied);
+    // The editor's Undo and Redo act on that stack, with the standard keys, inside the editor.
+    SectionGeometryEditor *editor = geometryEditor(dlg);
+    QVERIFY(editor);
+    auto *undoAction = editor->findChild<QAction *>(QStringLiteral("sectionUndoAction"));
+    auto *redoAction = editor->findChild<QAction *>(QStringLiteral("sectionRedoAction"));
+    QVERIFY(undoAction && redoAction);
+    QVERIFY(editor->actions().contains(undoAction) && editor->actions().contains(redoAction));
+    QCOMPARE(undoAction->shortcuts(), QKeySequence::keyBindings(QKeySequence::Undo));
+    QCOMPARE(redoAction->shortcuts(), QKeySequence::keyBindings(QKeySequence::Redo));
+    QCOMPARE(undoAction->shortcutContext(), Qt::WidgetWithChildrenShortcut);
+    undoAction->trigger();
+    QCOMPARE(tableValue(table, 3, Column::Y), 4.8);
+    redoAction->trigger();
+    QCOMPARE(tableValue(table, 3, Column::Y), 9.6);
+
+    // Apply: the curve, and both links drawn from it, in one step of the project's Undo.
+    QVERIFY(applyDraft(dlg));
+    QCOMPARE(session->state(), DataObjectDraftSession::State::Applied);
+    QCOMPARE(curveVertex(e, "PCHAN", 0).y(), 9.6);
+    QCOMPARE(curveVertex(e, "PCHAN", 3).y(), 9.6);
+    QVERIFY(near(fullDepth(e, swmm_link_index(e, "C2")), 4.8));
+    QVERIFY(near(fullDepth(e, swmm_link_index(e, "C3")), 9.6));
+    QCOMPARE(undo->count(), 1);
+    QCOMPARE(local->count(), 0);
+
+    undo->undo();
+    QCOMPARE(curveVertex(e, "PCHAN", 0).y(), 4.8);
+    QVERIFY(near(fullDepth(e, swmm_link_index(e, "C2")), 2.4));
+    QVERIFY(near(fullDepth(e, swmm_link_index(e, "C3")), 4.8));
+    QCOMPARE(tableValue(table, 0, Column::Y), 4.8);
+    QVERIFY(!session->hasDraft());
+    undo->redo();
+    QCOMPARE(curveVertex(e, "PCHAN", 0).y(), 9.6);
+    QCOMPARE(tableValue(table, 0, Column::Y), 9.6);
+}
+
+void TestSectionGeometryLink::editorRefusesAnInvalidBoundary()
+{
+    using Column = openswmmvis::ui::SectionVertexTableModel::Column;
+    auto layer = openLayer(dataPath(QStringLiteral("polygon_links.inp")));
+    QVERIFY(layer);
+    SWMM_Engine e = layer->engine();
+    SWMMLinkPropertyAdapter adapter(e, QStringLiteral("C4"));
+    adapter.setModelLayer(layer.get());
+
+    LinkCompoundEditDialog dlg(adapter.xsectionRef());
+    SectionGeometryEditor *editor = geometryEditor(dlg);
+    QAbstractItemModel *table = vertexTable(dlg);
+    auto *session = dlg.findChild<DataObjectDraftSession *>();
+    QVERIFY(editor && table && session);
+    // (2, 1) to (-1, 1): the edge from (2, 0) now crosses the left wall.
+    QVERIFY(table->setData(table->index(2, Column::X), -1.0));
+    QVERIFY(!editor->provider()->validation().ok());
+
+    QVERIFY(applyDraft(dlg));
+    QCOMPARE(session->state(), DataObjectDraftSession::State::Rejected);
+    QVERIFY2(session->message().contains(QStringLiteral("PASYM")) &&
+                 session->message().contains(editor->provider()->validation().message),
+             qPrintable(session->message()));
+    QCOMPARE(curveVertex(e, "PASYM", 2).x(), 2.0);
+    QVERIFY(session->hasDraft());
+
+    // Revert drops the vertex draft and the dialog's own Undo history.
+    draftFooter(dlg)->revertButton()->click();
+    QCOMPARE(tableValue(table, 2, Column::X), 2.0);
+    QCOMPARE(dlg.findChild<QUndoStack *>(QStringLiteral("xsectGeometryUndo"))->count(), 0);
+    QVERIFY(!session->hasDraft());
+}
+
+void TestSectionGeometryLink::editorKeepsEachCurvesDraft()
+{
+    using Column = openswmmvis::ui::SectionVertexTableModel::Column;
+    auto layer = openLayer(dataPath(QStringLiteral("polygon_links.inp")));
+    QVERIFY(layer);
+    SWMM_Engine e = layer->engine();
+    MapCanvas canvas;
+    layer->setEditCanvas(&canvas);
+    SWMMLinkPropertyAdapter adapter(e, QStringLiteral("C1"));
+    adapter.setModelLayer(layer.get());
+    const Section start = section(e, "C1");
+
+    LinkCompoundEditDialog dlg(adapter.xsectionRef());
+    auto *curve = dlg.findChild<LabeledPickerCombo *>(QStringLiteral("xsectCurvePicker"));
+    auto *local = dlg.findChild<QUndoStack *>(QStringLiteral("xsectGeometryUndo"));
+    auto *session = dlg.findChild<DataObjectDraftSession *>();
+    QAbstractItemModel *table = vertexTable(dlg);
+    QVERIFY(curve && local && session && table);
+
+    QVERIFY(table->setData(table->index(1, Column::Y), 0.65));
+    // Another curve: its own vertices, and the dialog's Undo starts over.
+    curve->setCurrentText(QStringLiteral("PCHAN"));
+    QCOMPARE(tableValue(table, 0, Column::X), -2.4);
+    QCOMPARE(local->count(), 0);
+    // Both curves change in the model meanwhile: the edited draft keeps its edit, the unedited
+    // one follows the model.
+    QVERIFY(moveCurveVertex(e, "PCIRC", 2, -0.65, 0.0));
+    QVERIFY(moveCurveVertex(e, "PCHAN", 0, -2.4, 5.0));
+    // Back again: the first curve's draft is still there.
+    curve->setCurrentText(QStringLiteral("PCIRC"));
+    QCOMPARE(tableValue(table, 1, Column::Y), 0.65);
+    QCOMPARE(tableValue(table, 2, Column::X), -0.6);
+    curve->setCurrentText(QStringLiteral("PCHAN"));
+    QCOMPARE(tableValue(table, 0, Column::Y), 5.0);
+    QVERIFY2(session->message().contains(QStringLiteral("(2 ")), qPrintable(session->message()));
+
+    // Apply writes both: PCIRC's vertex and C1 on PCHAN; Undo takes both back.
+    QVERIFY(applyDraft(dlg));
+    QCOMPARE(section(e, "C1").curve, QStringLiteral("PCHAN"));
+    QCOMPARE(curveVertex(e, "PCIRC", 1).y(), 0.65);
+    QCOMPARE(canvas.undoStack()->count(), 1);
+    canvas.undoStack()->undo();
+    QVERIFY(section(e, "C1") == start);
+    QCOMPARE(curveVertex(e, "PCIRC", 1).y(), 0.6);
+}
+
+void TestSectionGeometryLink::editorApplyTakesACellBeingTyped()
+{
+    using Column = openswmmvis::ui::SectionVertexTableModel::Column;
+    auto layer = openLayer(dataPath(QStringLiteral("polygon_links.inp")));
+    QVERIFY(layer);
+    SWMM_Engine e = layer->engine();
+    SWMMLinkPropertyAdapter adapter(e, QStringLiteral("C2"));
+    adapter.setModelLayer(layer.get());
+
+    LinkCompoundEditDialog dlg(adapter.xsectionRef());
+    auto *view = dlg.findChild<QTableView *>(QStringLiteral("sectionVertexTable"));
+    QVERIFY(view);
+    QVERIFY(view->model()->setData(view->model()->index(0, Column::Y), 9.6));
+    // The other wall's top is still in its cell editor when Apply is pressed.
+    const QModelIndex cell = view->model()->index(3, Column::Y);
+    view->setCurrentIndex(cell);
+    view->edit(cell);
+    QWidget *typing = nullptr;
+    for (QWidget *w : view->viewport()->findChildren<QWidget *>(Qt::FindDirectChildrenOnly))
+        if (w->metaObject()->userProperty().isValid())
+            typing = w;
+    QVERIFY2(typing, "the vertex table opened no cell editor");
+    QVERIFY(typing->setProperty(typing->metaObject()->userProperty().name(), 9.6));
+    QCOMPARE(tableValue(view->model(), 3, Column::Y), 4.8);
+
+    QVERIFY(applyDraft(dlg));
+    QCOMPARE(curveVertex(e, "PCHAN", 0).y(), 9.6);
+    QCOMPARE(curveVertex(e, "PCHAN", 3).y(), 9.6);
 }
 
 void TestSectionGeometryLink::saveAndReopenKeepThePolygons()

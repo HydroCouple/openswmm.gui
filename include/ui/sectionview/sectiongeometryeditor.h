@@ -1,0 +1,76 @@
+/**
+ * @file      sectiongeometryeditor.h
+ * @author    Caleb Buahin <caleb.buahin@gmail.com>
+ * @date      2026
+ * @license   GPL-3.0-or-later
+ * @brief     Issue #15 — the section geometry editor: the canvas over the depth scrubber, the
+ *            vertex table and the properties chart, and the status strip, on one provider.
+ *
+ * The host owns the provider (usually a draft copy) and the undo stack; every view shows the one
+ * provider and edits it through the one stack. Undo and Redo act on that stack with the standard
+ * shortcuts while the focus is inside the editor, so a field elsewhere keeps its own Ctrl+Z.
+ * @copyright Copyright (c) 2026 Caleb Buahin. All rights reserved.
+ */
+
+#ifndef OPENSWMMVIS_UI_SECTIONVIEW_SECTIONGEOMETRYEDITOR_H
+#define OPENSWMMVIS_UI_SECTIONVIEW_SECTIONGEOMETRYEDITOR_H
+
+#include <QPointer>
+#include <QWidget>
+
+class QAction;
+class QTableView;
+class QUndoStack;
+
+namespace openswmmvis::sectiongeometry
+{
+class SectionGeometryProvider;
+}
+
+namespace openswmmvis::ui
+{
+class SectionPropertiesChartView;
+class SectionVertexTableModel;
+} // namespace openswmmvis::ui
+
+namespace openswmmvis::sectionview
+{
+
+class SectionDepthScrubber;
+class SectionGeometryCanvas;
+class SectionStatusStrip;
+
+class SectionGeometryEditor : public QWidget
+{
+    Q_OBJECT
+
+public:
+    explicit SectionGeometryEditor(QWidget *parent = nullptr);
+    ~SectionGeometryEditor() override;
+
+    /** @brief Show and edit \p provider (borrowed; null shows nothing). The view is fitted to it. */
+    void setProvider(sectiongeometry::SectionGeometryProvider *provider);
+    sectiongeometry::SectionGeometryProvider *provider() const;
+    /** @brief Edits become commands on \p stack (borrowed; null edits the provider directly), and
+     *  Undo / Redo act on it. */
+    void setUndoStack(QUndoStack *stack);
+    /** @brief Length unit for every label, e.g. "m"; empty for none. */
+    void setUnitsSuffix(const QString &suffix);
+    /** @brief Hand a vertex value still being typed in the table to the provider. */
+    void commitOpenEditor();
+
+private:
+    QPointer<sectiongeometry::SectionGeometryProvider> m_provider;
+    SectionGeometryCanvas *m_canvas = nullptr;
+    SectionDepthScrubber *m_scrubber = nullptr;
+    ui::SectionVertexTableModel *m_table = nullptr;
+    QTableView *m_tableView = nullptr;
+    ui::SectionPropertiesChartView *m_chart = nullptr;
+    SectionStatusStrip *m_strip = nullptr;
+    QAction *m_undo = nullptr;
+    QAction *m_redo = nullptr;
+};
+
+} // namespace openswmmvis::sectionview
+
+#endif // OPENSWMMVIS_UI_SECTIONVIEW_SECTIONGEOMETRYEDITOR_H
