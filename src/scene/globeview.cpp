@@ -253,6 +253,8 @@ GlobeView::GlobeView(MapCanvas *canvas) : QWidget(canvas), m_canvas(canvas)
             &GlobeView::onMeshGeometryReady);
     m_meshBandsWatcher = new QFutureWatcher<MeshBandsResult>(this);
     connect(m_meshBandsWatcher, &QFutureWatcherBase::finished, this, &GlobeView::onMeshBandsReady);
+    m_waterWatcher = new QFutureWatcher<std::shared_ptr<const WaterSnapshot>>(this); // S5e
+    connect(m_waterWatcher, &QFutureWatcherBase::finished, this, &GlobeView::onWaterReady);
     m_waterTimer = new QTimer(this);
     m_waterTimer->setInterval(16); // P5.7d: the ripples at 60 Hz (F7)
     connect(m_waterTimer, &QTimer::timeout, this, &GlobeView::advanceWaterClock);
@@ -327,6 +329,7 @@ GlobeView::~GlobeView()
     if (m_meshGeometryPending) {
         m_meshGeometryWatcher->waitForFinished();
         keepMeshLocatorJob(m_meshGeometryWatcher->result().locator);
+        keepWaterJob(m_meshGeometryWatcher->result().water); // S5e
     }
     disconnect(m_meshBandsWatcher, nullptr, this, nullptr);
     if (m_meshBandsPending)
@@ -334,6 +337,10 @@ GlobeView::~GlobeView()
     // Owner 2026-12-12: and every locator started beside a geometry (the geometry landed, not yet
     // adopted, or dropped): each reads the relief, which holds this view's terrain.
     for (QFuture<MeshLocatorResult> &job : m_meshLocatorJobs)
+        job.waitForFinished();
+    // S5e (2026-12-13): and every water started beside a geometry (pending, or dropped).
+    disconnect(m_waterWatcher, nullptr, this, nullptr);
+    for (QFuture<std::shared_ptr<const WaterSnapshot>> &job : m_waterJobs)
         job.waitForFinished();
     // Tools outlive the view only if the canvas does; point them back at it.
     detachTools();
@@ -762,6 +769,7 @@ void GlobeView::rebuildMesh()
         }
         m_meshSource = nullptr;
         m_meshGeometryDone.reset(); // S5b: a geometry landed for it goes with it
+        m_waterPending = false;     // S5e: and a water landing for it
         m_meshBed.clear(); // Datum: no mesh, no bed under the network
         syncReference();
         m_meshDirty = m_meshColorsDirty = m_meshSelectionDirty = m_meshOverlaysDirty = false;
@@ -811,6 +819,7 @@ void GlobeView::rebuildMesh()
         std::shared_ptr<const MeshSnapshot> fresh;
         std::shared_ptr<const MeshTopology> topology; // S5a: one read, the cells' and the locator's
         QFuture<MeshLocatorResult> located; // S5 (2026-12-12): started beside a bare geometry
+        QFuture<std::shared_ptr<const WaterSnapshot>> water; // S5e (2026-12-13): beside it
         const bool reused = m_meshParked && m_meshParkedSource == source &&
                             m_meshParked->geomRevision == geomRevision && key == m_meshKey;
         // S5b (2026-12-12): a bare geometry (the 10M path: 1-2 s of the GUI thread there) is
@@ -824,6 +833,7 @@ void GlobeView::rebuildMesh()
                 fresh = std::move(m_meshGeometryDone->snapshot);
                 topology = std::move(m_meshGeometryDone->topology);
                 located = m_meshGeometryDone->locator;
+                water = m_meshGeometryDone->water;
                 m_meshTopologyOffGui = m_meshGeometryDone->topologyOffGui;
                 m_meshGeometryOffGui = m_meshGeometryDone->snapshotOffGui;
             } else {
@@ -859,6 +869,11 @@ void GlobeView::rebuildMesh()
             }
             m_meshSource = source;
         } else {
+            // S5e: the same cells in the same frame keep the water they show while the one built
+            // beside the new geometry is pending (a re-placement); other cells' water goes.
+            const bool sameWaterCells = m_waterSnapshot && m_meshSource == source &&
+                                        m_waterSnapshot->geomRevision == geomRevision &&
+                                        m_meshKey.frameRevision == key.frameRevision;
             m_meshKey = key;
             // Owner 2026-12-10: terrain tiles landing under the mesh re-place its vertices only.
             // The same cells (the source, its geometry revision, the cell and edge counts) keep
@@ -902,6 +917,29 @@ void GlobeView::rebuildMesh()
             m_meshSnapshot = std::move(fresh);
             m_meshSource = source;
             m_meshDirty = false;
+            // S5e (2026-12-13): the water built beside it: done, it comes with it (publishWater
+            // finds it current); else it lands later (onWaterReady), and meanwhile publishWater
+            // builds none. Without one, publishWater builds it in this pass, as before. Another
+            // geometry's still pending is not wanted (onMeshGeometryReady keeps it for the close).
+            m_waterPending = false;
+            if (water.isValid() && water.isFinished()) {
+                if (std::shared_ptr<const WaterSnapshot> built = water.result()) {
+                    m_waterSnapshot = std::move(built);
+                    m_waterFromJob = true;
+                    m_waterMeshRevision = m_meshSnapshot->revision;
+                    m_waterLevels.reset();
+                    m_item->setWater(m_waterSnapshot);
+                }
+            } else if (water.isValid()) {
+                m_waterPending = true;
+                m_waterWatcher->setFuture(water);
+                if (!sameWaterCells && (m_waterSnapshot || m_waterLevels)) {
+                    m_waterSnapshot.reset();
+                    m_waterLevels.reset();
+                    m_item->setWater(nullptr);
+                    m_item->setWaterLevels(nullptr);
+                }
+            }
             if (!sameCells)
                 m_meshColorsDirty = true;
             m_meshSelectionDirty = m_meshOverlaysDirty = true;
@@ -1143,10 +1181,19 @@ void GlobeView::startMeshGeometry(SWMM2DResultsLayer *results, SWMM2DMeshLayer *
         if (relief.provider())
             ++m_meshBandsBuilds;
     }
+    // S5e (2026-12-13): the results' water too, its row shown: it needs only the topology and
+    // the relief (built in the view's pass, it was most of that pass at 10M cells).
+    const OpenSWMM::Render::WaterSurfaceSublayer *waterRow =
+        results ? results->waterSurfaceSublayer() : nullptr;
+    const bool withWater = waterRow && waterRow->isVisible() && waterRow->opacity() > 0.0;
+    if (withWater)
+        ++m_waterJobBuilds;
+    const quint64 geomRevision = job.geomRevision;
     QThread *gui = QThread::currentThread();
     const SWMM2DResultsLayer *layer = results;
-    m_meshGeometryWatcher->setFuture(QtConcurrent::run(
-        [layer, read, given = std::move(topology), srs, relief, gui, withLocator]() {
+    m_meshGeometryWatcher->setFuture(
+        QtConcurrent::run([layer, read, given = std::move(topology), srs, relief, gui, withLocator,
+                           withWater, geomRevision]() {
             MeshGeometryResult result;
             result.topology = given;
             if (read) {
@@ -1161,6 +1208,14 @@ void GlobeView::startMeshGeometry(SWMM2DResultsLayer *results, SWMM2DMeshLayer *
                     QtConcurrent::run([topology = result.topology, srs, relief, gui]() {
                         return buildMeshLocatorJob(*topology, *srs, relief, gui);
                     });
+            // The water too (S5e), from the same topology and relief: its vertices placed across
+            // the pool, a part on a frame of its own; the geometry does not wait for it either.
+            if (withWater)
+                result.water = QtConcurrent::run([topology = result.topology, srs, relief,
+                                                  geomRevision]() {
+                    const GeoFrame frame(srs.get());
+                    return buildWaterSnapshot(*topology, geomRevision, frame, &relief, srs.get());
+                });
             GeoFrame frame(srs.get());
             result.snapshot =
                 buildMeshSnapshot(*result.topology, frame, &relief, MeshGroundGeometry::Locator);
@@ -1190,12 +1245,40 @@ void GlobeView::keepMeshLocatorJob(const QFuture<MeshLocatorResult> &job)
         m_meshLocatorJobs.append(job);
 }
 
+void GlobeView::keepWaterJob(const QFuture<std::shared_ptr<const WaterSnapshot>> &job)
+{
+    m_waterJobs.removeIf(
+        [](const QFuture<std::shared_ptr<const WaterSnapshot>> &f) { return f.isFinished(); });
+    if (job.isValid())
+        m_waterJobs.append(job);
+}
+
+void GlobeView::onWaterReady()
+{
+    if (!m_waterPending)
+        return;
+    m_waterPending = false;
+    std::shared_ptr<const WaterSnapshot> built = m_waterWatcher->result();
+    SWMM2DResultsLayer *results = mesh2DLayer();
+    const OpenSWMM::Render::WaterSurfaceSublayer *row =
+        results && m_meshSource == results ? results->waterSurfaceSublayer() : nullptr;
+    if (built && row && row->isVisible() && row->opacity() > 0.0 && m_meshSnapshot) {
+        m_waterSnapshot = std::move(built);
+        m_waterFromJob = true;
+        m_waterMeshRevision = m_meshSnapshot->revision;
+        m_waterLevels.reset();
+        m_item->setWater(m_waterSnapshot);
+    }
+    m_meshTimer->start(); // its levels, look and clock, and the streaks on it
+}
+
 void GlobeView::onMeshGeometryReady()
 {
     if (!m_meshGeometryPending)
         return;
     m_meshGeometryPending = false;
     keepMeshLocatorJob(m_meshGeometryWatcher->result().locator); // started in its job
+    keepWaterJob(m_meshGeometryWatcher->result().water);         // S5e: likewise
     // S5b: kept while a geometry is wanted: rebuildMesh adopts it if its job is still the one
     // wanted, else starts that one. A geometry adopted meanwhile (built here, or a hidden
     // layer's kept one) leaves it unwanted.
@@ -1371,9 +1454,11 @@ void GlobeView::publishWater(SWMM2DResultsLayer *results)
     const OpenSWMM::Render::WaterSurfaceSublayer *row =
         results && m_meshSnapshot && m_meshSource == results ? results->waterSurfaceSublayer()
                                                              : nullptr;
-    if (row && row->isVisible() && row->opacity() > 0.0 &&
+    if (row && row->isVisible() && row->opacity() > 0.0 && !m_waterPending &&
         (!m_waterSnapshot || m_waterMeshRevision != m_meshSnapshot->revision)) {
         m_waterSnapshot = buildWaterSnapshot(*results, *m_frame, &m_heightField);
+        ++m_waterGuiBuilds;
+        m_waterFromJob = false;
         m_waterMeshRevision = m_meshSnapshot->revision;
         m_waterLevels.reset();
         m_item->setWater(m_waterSnapshot);

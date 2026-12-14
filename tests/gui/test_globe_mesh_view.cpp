@@ -1238,6 +1238,8 @@ private slots:
     void aMeshLayerAloneIsDrawn();
     // P5.7d
     void theWaterFollowsTheCells();
+    void theWaterComesWithItsGeometry();
+    void theGeometryLandsBeforeItsWater();
     void aStepChangesTheWaterLevelsOnly();
     void theWaterRowStylesAndHidesIt();
     void animateRunsTheWaterClock();
@@ -3597,6 +3599,31 @@ QTEST_MAIN(TestGlobeMeshView)
 namespace
 {
 
+/*!
+ * \brief Scalability S5e: whether two water surfaces hold the same triangles at the same places,
+ *        bit for bit (their revisions aside: every build has its own).
+ */
+bool sameWater(const WaterSnapshot &a, const WaterSnapshot &b)
+{
+    const auto same = [](const Vec3d &p, const Vec3d &q) {
+        return p.x == q.x && p.y == q.y && p.z == q.z;
+    };
+    if (a.vertexCount != b.vertexCount || a.geomRevision != b.geomRevision ||
+        a.heightScale != b.heightScale || a.metersPerUnit != b.metersPerUnit ||
+        !same(a.east, b.east) || !same(a.north, b.north) || a.chunks.size() != b.chunks.size())
+        return false;
+    for (std::size_t c = 0; c < a.chunks.size(); ++c) {
+        const WaterChunk &p = a.chunks[c];
+        const WaterChunk &q = b.chunks[c];
+        if (!same(p.anchor, q.anchor) || !same(p.up, q.up) || p.planar.x() != q.planar.x() ||
+            p.planar.y() != q.planar.y() || p.vertices.size() != q.vertices.size() ||
+            std::memcmp(p.vertices.data(), q.vertices.data(),
+                        p.vertices.size() * sizeof(WaterVertex)) != 0)
+            return false;
+    }
+    return true;
+}
+
 /*! \brief Whether two levels hold the same bytes (NaN marks no water, so == will not do). */
 bool sameTexels(const WaterLevelsSnapshot &a, const WaterLevelsSnapshot &b)
 {
@@ -3635,6 +3662,131 @@ void TestGlobeMeshView::theWaterFollowsTheCells()
     QVERIFY(item->waterLevels() == levels);
     QVERIFY(item->waterLook() == buildWaterLook(*h.results));
     QCOMPARE(item->waterLook().deep, h.results->waterSurfaceSublayer()->waterStyle()->deepColor());
+}
+
+void TestGlobeMeshView::theWaterComesWithItsGeometry()
+{
+    // Scalability S5e (2026-12-13): the water's surface (every display triangle placed on the
+    // globe, a coordinate transform a vertex) was built on the GUI thread, in the pass that adopts
+    // a geometry: at 10M cells most of that pass, 2-4 s. It needs only the topology and the relief
+    // the geometry's job has: built beside the geometry from them, off the GUI thread, it comes
+    // with the geometry or after it (theGeometryLandsBeforeItsWater).
+    Harness h;
+    QVERIFY(h.open());
+    QVERIFY(h.addResults());
+    QVERIFY(h.waitForMesh());
+    QVERIFY2(h.waitForWater(), "the view published no water");
+    QVERIFY2(h.globe->mesh()->ownDepth, "the mesh is not bare at its bed");
+    QVERIFY2(h.globe->waterFromJob(), "the first display's water was built in the view's pass");
+    QCOMPARE(h.globe->waterGuiBuilds(), quint64(0));
+    QVERIFY2(sameWater(*h.globe->water(),
+                       *buildWaterSnapshot(*h.results, *h.globe->frame(), &h.globe->heightField())),
+             "the job's water is not the one the view's pass builds");
+    QVERIFY(h.globe->sceneItem()->water() == h.globe->water());
+
+    // A new relief: the geometry's job builds the water again, for it; none in the view's pass.
+    TerrainDisplayModel *display = h.window->terrainDisplay();
+    const auto first = h.globe->water();
+    const quint64 jobBuilds = h.globe->waterJobBuilds();
+    display->setExaggeration(display->display().exaggeration + 2.0);
+    QTRY_VERIFY2(h.globe->water() && h.globe->water() != first, "no water for the new relief");
+    QVERIFY(h.globe->waterFromJob());
+    QCOMPARE(h.globe->waterJobBuilds(), jobBuilds + 1);
+    QCOMPARE(h.globe->waterGuiBuilds(), quint64(0));
+    QTRY_VERIFY(!h.globe->waterPending());
+    QVERIFY(h.globe->water()->heightScale != first->heightScale);
+    QVERIFY2(sameWater(*h.globe->water(),
+                       *buildWaterSnapshot(*h.results, *h.globe->frame(), &h.globe->heightField())),
+             "the new relief's water is not the one the view's pass builds");
+    QTRY_VERIFY(h.globe->sceneItem()->water() == h.globe->water());
+
+    // The row hidden: a geometry's job builds none. Shown again, the view's pass builds it.
+    OpenSWMM::Render::WaterSurfaceSublayer *row = h.results->waterSurfaceSublayer();
+    row->setVisible(false);
+    QTRY_VERIFY(!h.globe->water());
+    const auto shown = h.globe->mesh();
+    const quint64 builds = h.globe->meshGeometryBuilds();
+    display->setExaggeration(display->display().exaggeration + 1.0);
+    QTRY_VERIFY2(h.globe->meshGeometryBuilds() == builds + 1 && h.globe->mesh() != shown,
+                 "no geometry for the new relief");
+    QCOMPARE(h.globe->waterJobBuilds(), jobBuilds + 1);
+    QVERIFY(!h.globe->water() && !h.globe->waterFromJob() && !h.globe->waterPending());
+    row->setVisible(true);
+    QTRY_VERIFY2(h.globe->water(), "the row shown again has no water");
+    QCOMPARE(h.globe->waterGuiBuilds(), quint64(1));
+    QVERIFY(!h.globe->waterFromJob());
+    QVERIFY(sameWater(*h.globe->water(),
+                      *buildWaterSnapshot(*h.results, *h.globe->frame(), &h.globe->heightField())));
+}
+
+void TestGlobeMeshView::theGeometryLandsBeforeItsWater()
+{
+    // Scalability S5e (2026-12-13): built in the geometry's job after the geometry, the water
+    // (a coordinate transform a vertex, seconds at 10M cells) held the geometry back: at 10M quads
+    // it landed 3-8 s later than without the water. Built beside it, as the locator, it does not:
+    // every pool thread held, one let go runs the geometry's job, which queues the locator and the
+    // water behind a second hold. The view adopts the geometry with its water pending, the same
+    // cells keeping the water they show, and builds none itself; let go, the water lands.
+    Harness h;
+    QVERIFY(h.open());
+    QVERIFY(h.addResults());
+    QVERIFY(h.waitForMesh());
+    QVERIFY2(h.waitForWater(), "the view published no water");
+    QTRY_VERIFY(h.globe->meshLocator() && !h.globe->meshLocatorPending() &&
+                !h.globe->waterPending());
+    QVERIFY2(h.globe->mesh()->ownDepth, "the mesh is not bare at its bed");
+    TerrainDisplayModel *display = h.window->terrainDisplay();
+    const auto shown = h.globe->mesh();
+    const auto water = h.globe->water();
+    const quint64 builds = h.globe->meshGeometryBuilds();
+    const quint64 waterBuilds = h.globe->waterJobBuilds();
+
+    QThreadPool *pool = QThreadPool::globalInstance();
+    const int threads = pool->maxThreadCount();
+    QSemaphore gate;
+    QSemaphore gate2;
+    std::atomic<int> held{0};
+    std::atomic<bool> held2{false};
+    const auto cleanup = qScopeGuard([&] { // every hold let go and done before the gates go
+        gate.release(threads);
+        gate2.release();
+        pool->waitForDone(10000);
+    });
+    for (int i = 0; i < threads; ++i)
+        pool->start([&] {
+            held.fetch_add(1);
+            gate.acquire();
+        });
+    QVERIFY2(QTest::qWaitFor([&] { return held.load() == threads; }, 10000),
+             "the pool's threads were not all held");
+    display->setExaggeration(display->display().exaggeration + 2.0);
+    QTRY_VERIFY2(h.globe->meshGeometryBuilds() == builds + 1, "no geometry build started");
+    QCOMPARE(h.globe->waterJobBuilds(), waterBuilds + 1);
+    pool->start([&] {
+        held2 = true;
+        gate2.acquire();
+    });
+    gate.release(1); // one thread: the geometry's job, then the second hold
+    QTRY_VERIFY2(held2.load(), "the second hold never ran");
+    QTRY_VERIFY2(h.globe->mesh() && h.globe->mesh() != shown, "the geometry never landed");
+    QVERIFY2(h.globe->waterPending(), "the geometry waited for its water");
+    QVERIFY2(h.globe->water() == water, "the same cells lost the water they showed");
+    QCOMPARE(h.globe->waterGuiBuilds(), quint64(0));
+
+    gate.release(threads - 1);
+    gate2.release();
+    QTRY_VERIFY2(!h.globe->waterPending() && h.globe->water() != water,
+                 "the water built beside the geometry never landed");
+    QVERIFY(h.globe->waterFromJob());
+    QCOMPARE(h.globe->waterGuiBuilds(), quint64(0));
+    QVERIFY(h.globe->water()->heightScale != water->heightScale);
+    QVERIFY2(sameWater(*h.globe->water(),
+                       *buildWaterSnapshot(*h.results, *h.globe->frame(), &h.globe->heightField())),
+             "the water that landed is not the one the view's pass builds");
+    QTRY_VERIFY(h.globe->sceneItem()->water() == h.globe->water());
+    QTRY_VERIFY2(h.globe->waterLevels() &&
+                     h.globe->sceneItem()->waterLevels() == h.globe->waterLevels(),
+                 "the water that landed has no levels");
 }
 
 void TestGlobeMeshView::aStepChangesTheWaterLevelsOnly()

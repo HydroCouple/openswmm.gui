@@ -42,6 +42,8 @@
 #include "scene/heightfield.h"
 
 #include <QColor>
+#include <QSemaphore>
+#include <QThreadPool>
 
 #include <algorithm>
 #include <array>
@@ -2647,13 +2649,22 @@ bool sameMeshValues(const MeshValuesSnapshot *a, const MeshValuesSnapshot *b)
            a->vertexCount == b->vertexCount && a->geomRevision == b->geomRevision;
 }
 
-std::shared_ptr<const WaterSnapshot> buildWaterSnapshot(const SWMM2DResultsLayer &layer,
-                                                        const GeoFrame &frame,
-                                                        const HeightField *relief)
+namespace
 {
-    const QVector<QPointF> &scene = layer.m_sceneVerts;
-    const std::vector<double> &bed = layer.vertexBedElevations();
-    const std::vector<std::array<int, 3>> &fan = layer.triVertexIndices();
+
+/*!
+ * \brief P5.7: the water's triangles from a mesh's scene, beds and display fan (the layer's
+ *        arrays, or the topology read from them). Scalability S5e (2026-12-13): with \p srs, the
+ *        vertices are placed across the global thread pool, \p range at a time, each range on a
+ *        frame of its own.
+ */
+std::shared_ptr<const WaterSnapshot> waterSnapshotFrom(const QVector<QPointF> &scene,
+                                                       const std::vector<double> &bed,
+                                                       const std::vector<std::array<int, 3>> &fan,
+                                                       quint64 geomRevision, const GeoFrame &frame,
+                                                       const HeightField *relief,
+                                                       const SpatialReferenceSystem *srs, int range)
+{
     const int vertexCount = scene.size();
     if (vertexCount == 0 || fan.empty() || bed.size() != std::size_t(vertexCount))
         return nullptr;
@@ -2663,17 +2674,43 @@ std::shared_ptr<const WaterSnapshot> buildWaterSnapshot(const SWMM2DResultsLayer
     // Owner 2026-12-09 ("3d water surface must be at correct elevations"): the water's base is
     // its bed through the relief whatever the mesh's placement, so mesh_water.vert raises it to
     // its level (the bed plus the depth, exaggerated alike).
-    for (int v = 0; v < vertexCount; ++v)
-        vertexOk[std::size_t(v)] = std::isfinite(bed[std::size_t(v)]) &&
-                                           placeAt(scene[v], bedHeight(bed[std::size_t(v)], relief),
-                                                   frame, world[std::size_t(v)])
-                                       ? 1
-                                       : 0;
+    const auto place = [&](const GeoFrame &on, int first, int last) {
+        for (int v = first; v < last; ++v)
+            vertexOk[std::size_t(v)] =
+                std::isfinite(bed[std::size_t(v)]) &&
+                        placeAt(scene[v], bedHeight(bed[std::size_t(v)], relief), on,
+                                world[std::size_t(v)])
+                    ? 1
+                    : 0;
+    };
+    if (srs && range > 0 && vertexCount > range) {
+        // The calling thread places ranges itself and lends some to pool threads free right now
+        // (tryStart never queues: the locator's work, started beside, may hold the others), so a
+        // busy pool costs it time, never a wait for a queued task.
+        const int ranges = (vertexCount + range - 1) / range;
+        std::atomic<int> next{0};
+        const auto work = [&](const GeoFrame &on) {
+            for (int r = next.fetch_add(1); r < ranges; r = next.fetch_add(1))
+                place(on, r * range, std::min(vertexCount, (r + 1) * range));
+        };
+        QThreadPool *pool = QThreadPool::globalInstance();
+        QSemaphore done;
+        int helpers = 0;
+        while (helpers < ranges - 1 && pool->tryStart([&]() {
+            work(GeoFrame(srs));
+            done.release();
+        }))
+            ++helpers;
+        work(frame);
+        done.acquire(helpers);
+    } else {
+        place(frame, 0, vertexCount);
+    }
 
     auto out = std::make_shared<WaterSnapshot>();
     out->vertexCount = vertexCount;
     out->revision = ++g_revision;
-    out->geomRevision = layer.geomRevision();
+    out->geomRevision = geomRevision;
     out->heightScale = relief ? relief->exaggeration() : 1.0;
     out->metersPerUnit = frame.isGlobe() ? 1.0 : frame.metersPerUnit();
 
@@ -2710,6 +2747,25 @@ std::shared_ptr<const WaterSnapshot> buildWaterSnapshot(const SWMM2DResultsLayer
         }
     }
     return out;
+}
+
+} // namespace
+
+std::shared_ptr<const WaterSnapshot> buildWaterSnapshot(const SWMM2DResultsLayer &layer,
+                                                        const GeoFrame &frame,
+                                                        const HeightField *relief)
+{
+    return waterSnapshotFrom(layer.m_sceneVerts, layer.vertexBedElevations(),
+                             layer.triVertexIndices(), layer.geomRevision(), frame, relief, nullptr,
+                             0);
+}
+
+std::shared_ptr<const WaterSnapshot>
+buildWaterSnapshot(const MeshTopology &topology, quint64 geomRevision, const GeoFrame &frame,
+                   const HeightField *relief, const SpatialReferenceSystem *srs, int range)
+{
+    return waterSnapshotFrom(topology.scene, topology.bed, topology.triangles, geomRevision, frame,
+                             relief, srs, range);
 }
 
 std::shared_ptr<const WaterLevelsSnapshot> buildWaterLevels(const SWMM2DResultsLayer &layer)

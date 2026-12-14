@@ -1120,6 +1120,8 @@ private slots:
     void flowVelocityGlyphsFollowTheirStyle();
     // Owner 2026-12-08: the mesh on the terrain (option 1)
     void theCellsSitOnTheTerrainAndTheWaterAtItsLevel();
+    void theWaterFromTheTopologyIsTheLayers();
+    void aLargeWaterPlacedInPartsIsTheSerialOne();
     void thePickMeetsTheDrapedMesh();
     void theDrapedCellsCoverTheirTerrain();
     void arrowsStayOverTheCells();
@@ -3147,6 +3149,31 @@ namespace
  *        arrows in one color, one per 10 m at 7 px per meter, 60 px long, a 16 px head on a
  *        3 px shaft.
  */
+/*!
+ * \brief Scalability S5e: whether two water surfaces hold the same triangles at the same places,
+ *        bit for bit (their revisions aside: every build has its own).
+ */
+bool sameWater(const WaterSnapshot &a, const WaterSnapshot &b)
+{
+    const auto same = [](const Vec3d &p, const Vec3d &q) {
+        return p.x == q.x && p.y == q.y && p.z == q.z;
+    };
+    if (a.vertexCount != b.vertexCount || a.geomRevision != b.geomRevision ||
+        a.heightScale != b.heightScale || a.metersPerUnit != b.metersPerUnit ||
+        !same(a.east, b.east) || !same(a.north, b.north) || a.chunks.size() != b.chunks.size())
+        return false;
+    for (std::size_t c = 0; c < a.chunks.size(); ++c) {
+        const WaterChunk &p = a.chunks[c];
+        const WaterChunk &q = b.chunks[c];
+        if (!same(p.anchor, q.anchor) || !same(p.up, q.up) || p.planar.x() != q.planar.x() ||
+            p.planar.y() != q.planar.y() || p.vertices.size() != q.vertices.size() ||
+            std::memcmp(p.vertices.data(), q.vertices.data(),
+                        p.vertices.size() * sizeof(WaterVertex)) != 0)
+            return false;
+    }
+    return true;
+}
+
 OpenSWMM::Render::ResultVectorSublayer *showArrows(SWMM2DResultsLayer &layer, float depth = 1.0f)
 {
     auto source = squaresPlusQuad();
@@ -3496,6 +3523,92 @@ void TestSceneMesh::anArrowIsDrawn()
     QCOMPARE(pass->stats().arrows, 0);
     QVERIFY(!cleared.isNull());
     renderer.release();
+}
+
+void TestSceneMesh::theWaterFromTheTopologyIsTheLayers()
+{
+    // Scalability S5e (2026-12-13): the geometry's job builds the water from the topology it read
+    // (the layer's own scene, beds and display triangles), its vertices placed across the pool a
+    // range at a time, each range on a frame of its own (a frame's PROJ objects are per thread):
+    // the very surface the layer's arrays give on the view's frame, whatever the ranges.
+    SpatialReferenceSystem srs(QStringLiteral("EPSG"), 32632);
+    GeoFrame frame(&srs);
+    HeightField relief;
+    relief.setRelief(3.0, 7.5);
+    SWMM2DResultsLayer layer;
+    QVERIFY(showArrows(layer));
+    const auto fromLayer = buildWaterSnapshot(layer, frame, &relief);
+    QVERIFY(fromLayer && !fromLayer->chunks.empty());
+    QCOMPARE(fromLayer->heightScale, 3.0);
+    const MeshTopology topology = meshTopology(layer);
+    const auto whole = buildWaterSnapshot(topology, layer.geomRevision(), frame, &relief);
+    QVERIFY2(whole && sameWater(*whole, *fromLayer),
+             "the topology's water on the view's frame is not the layer's");
+    for (const int range : {1, 2, 3, 5, 1 << 18}) {
+        const auto split =
+            buildWaterSnapshot(topology, layer.geomRevision(), frame, &relief, &srs, range);
+        QVERIFY2(split && sameWater(*split, *fromLayer),
+                 qPrintable(QStringLiteral("placed %1 vertices at a time, the water is not the "
+                                           "layer's")
+                                .arg(range)));
+    }
+}
+
+void TestSceneMesh::aLargeWaterPlacedInPartsIsTheSerialOne()
+{
+    // S5e (2026-12-13): the parts are placed by the calling thread and by pool threads it lends
+    // them to, and the chunks are filed only once every part is placed. A few vertices are placed
+    // before anyone reads them; tens of thousands in two or three parts take as long as each other,
+    // and the filing, faster than the placing, would overtake a part still being placed. In both
+    // triangle orders, so that whichever part a pool thread places is read first.
+    SpatialReferenceSystem srs(QStringLiteral("EPSG"), 32632);
+    GeoFrame frame(&srs);
+    HeightField relief;
+    relief.setRelief(3.0, 7.5);
+    SWMM2DResultsLayer layer;
+    QVERIFY(showArrows(layer));
+    const MeshTopology tile = meshTopology(layer);
+    QVERIFY(!tile.scene.isEmpty() && !tile.triangles.empty());
+    double minX = std::numeric_limits<double>::infinity(), maxX = -minX;
+    double minY = minX, maxY = -minX;
+    for (const QPointF &p : tile.scene) {
+        minX = std::min(minX, p.x());
+        maxX = std::max(maxX, p.x());
+        minY = std::min(minY, p.y());
+        maxY = std::max(maxY, p.y());
+    }
+    const double dx = 1.5 * (maxX - minX);
+    const double dy = 1.5 * (maxY - minY);
+    MeshTopology large;
+    constexpr int kTiles = 80; // 80 x 80 copies of the fixture's cells
+    for (int i = 0; i < kTiles; ++i)
+        for (int j = 0; j < kTiles; ++j) {
+            const int base = large.scene.size();
+            for (const QPointF &p : tile.scene)
+                large.scene.append(p + QPointF(i * dx, j * dy));
+            large.bed.insert(large.bed.end(), tile.bed.begin(), tile.bed.end());
+            for (const auto &tri : tile.triangles)
+                large.triangles.push_back({tri[0] + base, tri[1] + base, tri[2] + base});
+        }
+    const int vertices = large.scene.size();
+    QVERIFY(vertices > 30000);
+    for (const bool reversed : {false, true}) {
+        if (reversed)
+            std::reverse(large.triangles.begin(), large.triangles.end());
+        const auto serial = buildWaterSnapshot(large, 7, frame, &relief);
+        QVERIFY(serial && !serial->chunks.empty());
+        for (const int parts : {2, 3})
+            for (int round = 0; round < 3; ++round) {
+                const auto split = buildWaterSnapshot(large, 7, frame, &relief, &srs,
+                                                      (vertices + parts - 1) / parts);
+                QVERIFY2(split && sameWater(*split, *serial),
+                         qPrintable(QStringLiteral("placed in %1 parts (triangles %2, round %3), "
+                                                   "the water is not the serial one")
+                                        .arg(parts)
+                                        .arg(reversed ? "reversed" : "in order")
+                                        .arg(round)));
+            }
+    }
 }
 
 void TestSceneMesh::theCellsSitOnTheTerrainAndTheWaterAtItsLevel()

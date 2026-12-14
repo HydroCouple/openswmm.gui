@@ -38,6 +38,7 @@
 
 class SWMM2DMeshLayer;
 class SWMM2DResultsLayer;
+class SpatialReferenceSystem;
 
 namespace OpenSWMM::Render
 {
@@ -55,6 +56,7 @@ namespace openswmmvis::scene
 
 class GeoFrame;
 class HeightField;
+struct MeshTopology;
 
 /*! \brief Most vertices in one chunk: one upload and one draw each. */
 inline constexpr std::size_t kMaxMeshChunkVertices = 65536;
@@ -370,6 +372,18 @@ struct WaterLook {
 [[nodiscard]] std::shared_ptr<const WaterSnapshot>
 buildWaterSnapshot(const SWMM2DResultsLayer &layer, const GeoFrame &frame,
                    const HeightField *relief = nullptr);
+
+/*!
+ * \brief Scalability S5e (2026-12-13): the same water from \p topology (the layer's scene, beds
+ *        and display triangles, read once by the geometry's job) and \p geomRevision, for a
+ *        worker. With \p srs, the vertices are placed across the global thread pool, \p range at
+ *        a time, each range on a frame of its own made from \p srs (a frame's PROJ objects are per
+ *        thread); \p frame places the rest (the chunks' anchors and the planar frame).
+ */
+[[nodiscard]] std::shared_ptr<const WaterSnapshot>
+buildWaterSnapshot(const MeshTopology &topology, quint64 geomRevision, const GeoFrame &frame,
+                   const HeightField *relief = nullptr, const SpatialReferenceSystem *srs = nullptr,
+                   int range = 1 << 18);
 
 /*!
  * \brief P5.7: the water at the layer's current time. GUI thread. Null without cells.

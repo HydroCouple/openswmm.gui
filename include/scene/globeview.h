@@ -239,6 +239,17 @@ public:
     [[nodiscard]] std::shared_ptr<const ParticlesSnapshot> particles() const { return m_particles; }
     /*! \brief P5.7d: the water over the 2D results' cells; null without its row shown. */
     [[nodiscard]] std::shared_ptr<const WaterSnapshot> water() const { return m_waterSnapshot; }
+    /*!
+     * \brief Scalability S5e (2026-12-13): the water shown was built beside its geometry, from
+     *        the geometry job's topology (off the GUI thread), not in the view's pass.
+     */
+    [[nodiscard]] bool waterFromJob() const { return m_waterSnapshot && m_waterFromJob; }
+    /*! \brief S5e: the water built beside the geometry shown has not landed yet. */
+    [[nodiscard]] bool waterPending() const { return m_waterPending; }
+    /*! \brief S5e: the waters geometry jobs were started to build. */
+    [[nodiscard]] quint64 waterJobBuilds() const { return m_waterJobBuilds; }
+    /*! \brief S5e: the waters the view's pass built (on the GUI thread). */
+    [[nodiscard]] quint64 waterGuiBuilds() const { return m_waterGuiBuilds; }
     /*! \brief P5.7d: the water's levels at the layer's current time; null without water. */
     [[nodiscard]] std::shared_ptr<const WaterLevelsSnapshot> waterLevels() const
     {
@@ -485,6 +496,9 @@ private:
     /*! \brief S2 (B3): the worker's locator came back: adopted when the geometry and relief
      *  are still the ones it was built for, else built again for the current ones. */
     void onMeshLocatorReady();
+    /*! \brief S5e (2026-12-13): the water built beside the geometry shown came back: adopted
+     *  while that geometry and the water row are shown, then published by the view's pass. */
+    void onWaterReady();
     /*! \brief Scalability S5b: the worker's bare geometry came back: kept for rebuildMesh, which
      *  adopts it while it still is what is shown, else asks for the current one. */
     void onMeshGeometryReady();
@@ -713,6 +727,10 @@ private:
         /// S5 (2026-12-12): its locator, started beside it from its topology (none when the
         /// one shown serves it); the geometry does not wait for it.
         QFuture<MeshLocatorResult> locator;
+        /// S5e (2026-12-13): its water, started beside it from the same topology and relief
+        /// (none when the results' water row was hidden at the job's start); the geometry does
+        /// not wait for it.
+        QFuture<std::shared_ptr<const WaterSnapshot>> water;
     };
     struct MeshGeometryJob {
         QPointer<QObject> source;
@@ -736,6 +754,11 @@ private:
      *  for every one still running (each may read this view's terrain). */
     void keepMeshLocatorJob(const QFuture<MeshLocatorResult> &job);
     QList<QFuture<MeshLocatorResult>> m_meshLocatorJobs; ///< keepMeshLocatorJob's, not yet done.
+    /*! \brief S5e (2026-12-13): keeps \p job, a water started beside a geometry, until it is
+     *  done: the destructor waits for every one still running (each reads the relief). */
+    void keepWaterJob(const QFuture<std::shared_ptr<const WaterSnapshot>> &job);
+    QList<QFuture<std::shared_ptr<const WaterSnapshot>>> m_waterJobs; ///< keepWaterJob's.
+    QFutureWatcher<std::shared_ptr<const WaterSnapshot>> *m_waterWatcher = nullptr; ///< S5e.
     MeshGeometryJob m_meshGeometryJob;
     QFutureWatcher<MeshGeometryResult> *m_meshGeometryWatcher = nullptr;
     bool m_meshGeometryPending = false;
@@ -772,6 +795,10 @@ private:
     std::shared_ptr<const WaterSnapshot> m_waterSnapshot;
     std::shared_ptr<const WaterLevelsSnapshot> m_waterLevels;
     quint64 m_waterMeshRevision = 0; ///< The mesh snapshot's revision m_waterSnapshot follows.
+    bool m_waterFromJob = false;     ///< S5e: waterFromJob().
+    bool m_waterPending = false;     ///< S5e: waterPending().
+    quint64 m_waterJobBuilds = 0;    ///< S5e: waterJobBuilds().
+    quint64 m_waterGuiBuilds = 0;    ///< S5e: waterGuiBuilds().
     double m_waterDryDepth = 0.0;    ///< The layer's dry depth m_waterLevels was built with.
     bool m_waterAnimate = false;     ///< The row's animate, while the water is published.
     QTimer *m_waterTimer = nullptr;  ///< 30 Hz while the water's clock runs.
