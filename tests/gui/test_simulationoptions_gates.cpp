@@ -241,6 +241,10 @@ private slots:
      *  is enabled only for full shallow-water at order 2, keeps its value while disabled and
      *  applies HANCOCK through the engine API. */
     void order2TimeSchemeGatesAndAppliesWhenTheEngineKnowsIt();
+    /** @brief XSECT_GEOMETRY's combo on the Routing tab is enabled under every routing model
+     *  when the attached engine knows the key, reads LEGACY, and applies EXACT to the opened
+     *  model and LEGACY back again (GUI issue #15). */
+    void xsectGeometryAppliesUnderEveryRoutingWhenTheEngineKnowsIt();
     /** @brief Review G-02: the ARD transport table models offer the model's nodes, conduits
      *  and reaction species, refuse each bad row by name, and write the rows they validate. */
     void ardTransportRowsAreCheckedBeforeApply();
@@ -2175,6 +2179,45 @@ int ardCount(SWMM_Engine e, int (*count)(SWMM_Engine, int *))
     return count(e, &n) == SWMM_OK ? n : -1;
 }
 } // namespace
+
+void TestSimulationOptionsGates::xsectGeometryAppliesUnderEveryRoutingWhenTheEngineKnowsIt()
+{
+    auto layer = openLayer(fixture(QStringLiteral("typed_selection_fixture.inp")));
+    QVERIFY2(layer, "typed_selection_fixture.inp failed to load");
+    SWMM_Engine e = layer->engine();
+    SimulationOptionsDialog dlg(e, layer.get(), QStringLiteral("6.0.0"), nullptr, nullptr);
+    QComboBox *geometry = nullptr;
+    for (auto *w : dlg.findChildren<QComboBox *>())
+        if (w->property("optionKey").toString() == QLatin1String("XSECT_GEOMETRY"))
+            geometry = w;
+    QVERIFY2(geometry, "no editor is tagged XSECT_GEOMETRY");
+    char buf[32] = {};
+    const bool known = swmm_options_get(e, "XSECT_GEOMETRY", buf, sizeof buf) == 0;
+    QCOMPARE(geometry->isEnabled(), known);
+    if (!known)
+        QSKIP("The attached engine predates XSECT_GEOMETRY: the editor stays disabled and is not "
+              "written.");
+    QCOMPARE(geometry->currentData().toString(), QStringLiteral("LEGACY"));
+    // The option selects how every circular section is evaluated, full values included, so no
+    // routing model makes it moot.
+    for (const char *routing : {"STEADY", "KINWAVE", "DYNWAVE", "FV"}) {
+        setRouting(dlg, routing);
+        QVERIFY2(geometry->isEnabled(),
+                 qPrintable(QStringLiteral("disabled under %1").arg(QLatin1String(routing))));
+    }
+    setRouting(dlg, "DYNWAVE");
+
+    // The model is open, so the engine compiles its circles on the spot; an engine that refused
+    // the change would leave LEGACY here.
+    geometry->setCurrentIndex(geometry->findData(QStringLiteral("EXACT")));
+    QVERIFY(QMetaObject::invokeMethod(&dlg, "onApply", Qt::DirectConnection));
+    QCOMPARE(swmm_options_get(e, "XSECT_GEOMETRY", buf, sizeof buf), 0);
+    QCOMPARE(QString::fromLatin1(buf), QStringLiteral("EXACT"));
+    geometry->setCurrentIndex(geometry->findData(QStringLiteral("LEGACY")));
+    QVERIFY(QMetaObject::invokeMethod(&dlg, "onApply", Qt::DirectConnection));
+    QCOMPARE(swmm_options_get(e, "XSECT_GEOMETRY", buf, sizeof buf), 0);
+    QCOMPARE(QString::fromLatin1(buf), QStringLiteral("LEGACY"));
+}
 
 void TestSimulationOptionsGates::ardTransportRowsAreCheckedBeforeApply()
 {

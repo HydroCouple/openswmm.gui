@@ -526,6 +526,25 @@ void HydraulicsPage::buildUi()
     m_forceMainCombo->setToolTip(tr("Force-main friction equation (FORCE_MAIN_EQUATION)."));
     condForm->addRow(tr("Force-main equation:"), m_forceMainCombo);
 
+    // Every routing model reads the full values this choice sets, so it is never gated off.
+    m_xsectGeometryCombo = new QComboBox(condGroup);
+    m_xsectGeometryCombo->addItem(tr("Legacy tables"), QStringLiteral("LEGACY"));
+    m_xsectGeometryCombo->addItem(tr("Exact circles (experimental)"), QStringLiteral("EXACT"));
+    m_xsectGeometryCombo->setItemData(
+        0, tr("EPA SWMM's interpolated lookup tables; results match EPA SWMM 5.2.4."),
+        Qt::ToolTipRole);
+    m_xsectGeometryCombo->setItemData(
+        1,
+        tr("CIRCULAR and FORCE_MAIN sections are compiled as a true circle when the model "
+           "loads; other shapes keep their tables. Results differ from EPA SWMM."),
+        Qt::ToolTipRole);
+    m_xsectGeometryCombo->setToolTip(
+        tr("How cross-section geometry is evaluated (XSECT_GEOMETRY). Exact takes the area, "
+           "width, hydraulic radius and full values of circular and force-main sections from "
+           "the circle itself instead of EPA SWMM's tables; the report names the geometry "
+           "used."));
+    condForm->addRow(tr("Cross-section geometry:"), m_xsectGeometryCombo);
+
     m_normalFlowCombo = new QComboBox(condGroup);
     m_normalFlowCombo->addItem(tr("Slope"), QStringLiteral("SLOPE"));
     m_normalFlowCombo->addItem(tr("Froude"), QStringLiteral("FROUDE"));
@@ -618,6 +637,7 @@ void HydraulicsPage::tagWidgets()
     tagOption(m_nodeContinuityCombo, "NODE_CONTINUITY");
     tagOption(m_andersonAccelBox, "ANDERSON_ACCEL");
     tagOption(m_forceMainCombo, "FORCE_MAIN_EQUATION");
+    tagOption(m_xsectGeometryCombo, "XSECT_GEOMETRY");
     tagOption(m_normalFlowCombo, "NORMAL_FLOW_LIMITED");
     tagOption(m_inertialDampCombo, "INERTIAL_DAMPING");
     tagOption(m_lengtheningSpin, "LENGTHENING_STEP");
@@ -682,6 +702,7 @@ void HydraulicsPage::read()
     selectComboByData(m_surchargeCombo, ctx_.option("SURCHARGE_METHOD", sim.surchargeMethod));
     selectComboByData(m_nodeContinuityCombo, ctx_.option("NODE_CONTINUITY", sim.nodeContinuity));
     selectComboByData(m_forceMainCombo, ctx_.option("FORCE_MAIN_EQUATION", sim.forceMainEquation));
+    selectComboByData(m_xsectGeometryCombo, ctx_.option("XSECT_GEOMETRY", sim.xsectGeometry));
     selectComboByData(m_normalFlowCombo, ctx_.option("NORMAL_FLOW_LIMITED", sim.normalFlowLimited));
     selectComboByData(m_inertialDampCombo, ctx_.option("INERTIAL_DAMPING", sim.inertialDamping));
     m_andersonAccelBox->setChecked(SimulationOptionsDialog::parseEngineBool(ctx_.option(
@@ -802,6 +823,9 @@ int HydraulicsPage::write()
     n += writeOption("ANDERSON_ACCEL", SimulationOptionsDialog::engineBoolString(
                                                    m_andersonAccelBox->isChecked()));
     n += writeOption("FORCE_MAIN_EQUATION", m_forceMainCombo->currentData().toString());
+    // An engine without the key would refuse the write; its editor is disabled.
+    if (ctx_.caps().xsectGeometry)
+        n += writeOption("XSECT_GEOMETRY", m_xsectGeometryCombo->currentData().toString());
     n += writeOption("NORMAL_FLOW_LIMITED", m_normalFlowCombo->currentData().toString());
     n += writeOption("INERTIAL_DAMPING", m_inertialDampCombo->currentData().toString());
     n += writeOption("LENGTHENING_STEP",
@@ -1098,6 +1122,13 @@ void HydraulicsPage::applyCapabilities()
     }
     if (!c.uf && m_ufGroup)
         m_ufGroup->setToolTip(mixedFlowTip);
+    if (!c.xsectGeometry && m_xsectGeometryCombo) {
+        m_xsectGeometryCombo->setEnabled(false);
+        m_xsectGeometryCombo->setToolTip(
+            c.legacy ? legacyTip
+                     : tr("This engine build predates the cross-section geometry option "
+                          "(XSECT_GEOMETRY)."));
+    }
     if (!c.dynSlot)
         disableItem(m_surchargeCombo, "DYNAMIC_SLOT", legacyTip, 0);
     if (!c.semiImplicit)

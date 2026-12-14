@@ -306,10 +306,10 @@
     "notes": "Interface modernization V7 recapture with the refreshed chrome; compared side by side with the previously published image for the same content and state, and checked against the caption. Not a claim of complete workflow or numerical validation."
   },
   "18_routing_hydraulics.png": {
-    "reviewedAt": "2026-12-06T15:18:55.060321+00:00",
-    "sha256": "fc510becec7403594cc65a75587bbe6c65e4dac15a8e173d03e0a8288401c9a7",
-    "baseline": "ui-modernization-v7/offscreen-ui-modernization-v7_offscreen-transport-transport_demo-transport_demo",
-    "notes": "Interface modernization V7 recapture with the refreshed chrome; compared side by side with the previously published image for the same content and state, and checked against the caption. Not a claim of complete workflow or numerical validation."
+    "reviewedAt": "2026-12-14T01:31:13.094311+00:00",
+    "sha256": "ae9f5ccc469530bfe52ab7d4418f74c7f90ec41dde7558e2591d3b50f2df4542",
+    "baseline": "xsect-geometry-option-2026-12-13",
+    "notes": "Recaptured offscreen on the transport_demo working copy for GUI issue #15: the Conduit / channel group gains the Cross-section geometry row (Legacy tables, the default) under Force-main equation. Compared side by side with the previous image: same model, page, tab, size and values; only the new row differs. Not a claim of workflow or numerical validation."
   },
   "18_performance.png": {
     "reviewedAt": "2026-12-06T15:18:55.060321+00:00",

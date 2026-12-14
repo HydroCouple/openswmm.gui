@@ -1316,6 +1316,9 @@ SWMM_Engine SWMMModelLayer::createBlankEngine(const NewProjectSpec &spec, QStrin
             set("UNSTEADY_FRICTION", d.unsteadyFriction);
             set("UF_K3", QString::number(d.ufK3, 'g', 6));
         }
+        // Same rule for XSECT_GEOMETRY (GUI issue #15): LEGACY is the engine default.
+        if (d.xsectGeometry != QLatin1String("LEGACY"))
+            set("XSECT_GEOMETRY", d.xsectGeometry);
     }
 
     // [2D_OPTIONS] seed — warn-don't-fail: an engine built without the 2D

@@ -385,6 +385,7 @@ private:
     QCheckBox *m_simAndersonAccelBox = nullptr;
     QSpinBox *m_simThreadsSpin = nullptr;
     QComboBox *m_simUnsteadyFrictionCombo = nullptr; // UNSTEADY_FRICTION
+    QComboBox *m_simXsectGeometryCombo = nullptr;    // XSECT_GEOMETRY
     QDoubleSpinBox *m_simUfK3Spin = nullptr;         // UF_K3 (0–0.05)
 
     // Simulation Defaults > 2D tabs — [2D_OPTIONS] solver keys plus the

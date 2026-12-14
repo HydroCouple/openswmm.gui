@@ -180,6 +180,7 @@ private:
     QDoubleSpinBox *m_dpsCelerSpin = nullptr;
     QDoubleSpinBox *m_dpsDecaySpin = nullptr;
     QComboBox *m_forceMainCombo = nullptr;
+    QComboBox *m_xsectGeometryCombo = nullptr; // XSECT_GEOMETRY (LEGACY|EXACT)
     QComboBox *m_fvBackendCombo = nullptr;
     QLabel *m_fvBackendNote = nullptr;
     QDoubleSpinBox *m_fvCellLengthSpin = nullptr; // project length units; 0 = minimum cell count

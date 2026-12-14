@@ -819,6 +819,52 @@ private slots:
         }
     }
 
+    /** @brief XSECT_GEOMETRY: EXACT chosen in the dialog survives a save and reopen into a new
+     *  dialog (simulations run from the saved file), and LEGACY chosen back saves no line, as
+     *  models did before the option existed. Skipped when the attached engine predates the key. */
+    void xsectGeometryEditPersists()
+    {
+        auto layer = openLayer(fixture(QStringLiteral("typed_selection_fixture.inp")));
+        QVERIFY(layer);
+        if (layer->getOption("XSECT_GEOMETRY").isEmpty())
+            QSKIP("The attached engine predates XSECT_GEOMETRY: the editor stays disabled and is "
+                  "not written.");
+        auto editor = [](QWidget *parent) -> QComboBox * {
+            for (auto *w : parent->findChildren<QComboBox *>())
+                if (w->property("optionKey").toString() == QLatin1String("XSECT_GEOMETRY"))
+                    return w;
+            return nullptr;
+        };
+        SimulationOptionsDialog dlg(layer->engine(), layer.get(), QStringLiteral("6.0.0"), nullptr,
+                                    nullptr);
+        auto *geometry = editor(&dlg);
+        QVERIFY(geometry);
+        geometry->setCurrentIndex(geometry->findData(QStringLiteral("EXACT")));
+        QVERIFY(QMetaObject::invokeMethod(&dlg, "onApply", Qt::DirectConnection));
+        QVERIFY(dlg.wroteAnyChanges());
+        QCOMPARE(layer->getOption("XSECT_GEOMETRY"), QStringLiteral("EXACT"));
+
+        const QString path = fixture(QStringLiteral("xsect_geometry_saved.inp"));
+        QCOMPARE(swmm_model_write(layer->engine(), path.toUtf8().constData()), 0);
+        auto restored = openLayer(path);
+        QVERIFY(restored);
+        QCOMPARE(restored->getOption("XSECT_GEOMETRY"), QStringLiteral("EXACT"));
+        {
+            SimulationOptionsDialog reopened(restored->engine(), restored.get(),
+                                             QStringLiteral("6.0.0"), nullptr, nullptr);
+            auto *reread = editor(&reopened);
+            QVERIFY(reread);
+            QCOMPARE(reread->currentData().toString(), QStringLiteral("EXACT"));
+            reread->setCurrentIndex(reread->findData(QStringLiteral("LEGACY")));
+            QVERIFY(QMetaObject::invokeMethod(&reopened, "onApply", Qt::DirectConnection));
+        }
+        roundTrip(path, QStringLiteral("xsect_geometry_saved"));
+        const QString legacy = fixture(QStringLiteral("xsect_geometry_saved_legacy.inp"));
+        QCOMPARE(swmm_model_write(restored->engine(), legacy.toUtf8().constData()), 0);
+        QVERIFY2(!readAll(legacy).contains(QStringLiteral("XSECT_GEOMETRY")),
+                 "a LEGACY model saved an XSECT_GEOMETRY line");
+    }
+
     /** @brief FV_LTS_CROWN_TIER: the checkbox reads the engine default (YES), is enabled only under
      * FV routing with local time stepping on, writes NO through Apply, and NO survives a save and
      * reopen into a new dialog. Skipped when the attached engine predates the key. */

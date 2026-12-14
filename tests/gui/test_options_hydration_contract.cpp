@@ -143,6 +143,10 @@ private slots:
     void mixedFlowOptions_engineRoundTripsValues();
     void mixedFlowOptions_rejectBadEnumTokens();
 
+    // XSECT_GEOMETRY (engine PR #157; GUI issue #15). The Routing tab's
+    // cross-section geometry combo hydrates and writes through this key.
+    void xsectGeometry_engineRoundTripsValue();
+
     // §M.3 sanity — controls explicitly out of scope must not appear in the
     // audit list (canary against future drift).
     void auditList_excludesOutOfScopeWidgets();
@@ -935,6 +939,29 @@ void TestOptionsHydrationContract::mixedFlowOptions_rejectBadEnumTokens()
     QVERIFY(swmm_options_set(e, "SURCHARGE_METHOD", "PIPE") != 0);
     QCOMPARE(getOptionString(e, "SURCHARGE_METHOD"), QStringLiteral("TPA"));
 
+    swmm_engine_destroy(e);
+}
+
+/** @brief Require XSECT_GEOMETRY to default to LEGACY, round-trip both combo tokens and refuse
+ * an unknown token without disturbing the stored value. Skips on an engine without the key. */
+void TestOptionsHydrationContract::xsectGeometry_engineRoundTripsValue()
+{
+    SWMM_Engine e = swmm_engine_new();
+    QVERIFY(e != nullptr);
+    char buf[32] = {};
+    if (swmm_options_get(e, "XSECT_GEOMETRY", buf, sizeof(buf)) != 0) {
+        swmm_engine_destroy(e);
+        QSKIP("The attached engine predates XSECT_GEOMETRY.");
+    }
+    // The fallback readFromEngine() passes for this key.
+    QCOMPARE(getOptionString(e, "XSECT_GEOMETRY"), QStringLiteral("LEGACY"));
+    for (const char *token : {"EXACT", "LEGACY"}) {
+        QVERIFY2(swmm_options_set(e, "XSECT_GEOMETRY", token) == 0, token);
+        QCOMPARE(getOptionString(e, "XSECT_GEOMETRY"), QString::fromLatin1(token));
+    }
+    QCOMPARE(swmm_options_set(e, "XSECT_GEOMETRY", "EXACT"), 0);
+    QVERIFY(swmm_options_set(e, "XSECT_GEOMETRY", "CHEBYSHEV") != 0);
+    QCOMPARE(getOptionString(e, "XSECT_GEOMETRY"), QStringLiteral("EXACT"));
     swmm_engine_destroy(e);
 }
 

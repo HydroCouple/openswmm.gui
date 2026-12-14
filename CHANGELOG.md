@@ -104,6 +104,12 @@ and `6.0.0-alpha.4` covers everything from that bump onward. No
   interval. A restart source is protected from being overwritten by a run. The file is read in
   the background. A run that continues a saved state with binary results keeps the previous
   `.out` beside the new one, as native implicit runs do.
+- **Cross-section geometry option** (GUI issue #15). Simulation Options → Routing & Hydraulics →
+  Routing gains *Cross-section geometry* for the engine's `XSECT_GEOMETRY`: *Legacy tables*, EPA
+  SWMM's lookup tables, or *Exact circles (experimental)*, which compiles circular and force-main
+  sections as a true circle. The choice is saved with the model, so a run uses it, and
+  Preferences → Simulation Defaults sets it for new projects. The editor is disabled on an engine
+  without the option.
 
 ### Fixed
 

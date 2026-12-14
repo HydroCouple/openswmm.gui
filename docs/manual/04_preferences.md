@@ -173,7 +173,7 @@ values of the mesh generator (the former *2D Defaults* row — see
 
 | Group | Controls | Writes |
 |---|---|---|
-| **Conduit / channel** | **Inertial terms** (None; Dampen; Ignore) · **Normal flow criterion** (Slope; Froude; Slope and Froude; Neither) · **Force-main equation** (Hazen-Williams; Darcy-Weisbach) · **Surcharge method** (EXTRAN (legacy); SLOT (Preissmann); DYNAMIC_SLOT; TPA (experimental)) · **Unsteady friction** (None; Vitkovsky) · **Unsteady friction k3** | `INERTIAL_DAMPING`; `NORMAL_FLOW_LIMITED`; `FORCE_MAIN_EQUATION`; `SURCHARGE_METHOD`; `UNSTEADY_FRICTION`; `UF_K3` |
+| **Conduit / channel** | **Inertial terms** (None; Dampen; Ignore) · **Normal flow criterion** (Slope; Froude; Slope and Froude; Neither) · **Force-main equation** (Hazen-Williams; Darcy-Weisbach) · **Cross-section geometry** (Legacy tables; Exact circles (experimental)) · **Surcharge method** (EXTRAN (legacy); SLOT (Preissmann); DYNAMIC_SLOT; TPA (experimental)) · **Unsteady friction** (None; Vitkovsky) · **Unsteady friction k3** | `INERTIAL_DAMPING`; `NORMAL_FLOW_LIMITED`; `FORCE_MAIN_EQUATION`; `XSECT_GEOMETRY`; `SURCHARGE_METHOD`; `UNSTEADY_FRICTION`; `UF_K3` |
 | **Variable timestep** | **Use variable timestep** · **Timestep relaxation** (0–1) · **Minimum variable timestep** · **Conduit lengthening** | `VARIABLE_STEP`; `MINIMUM_STEP`; `LENGTHENING_STEP` |
 | **Solver** | **Head convergence** · **Node continuity** (Explicit (legacy); Semi-implicit (new)) · **Anderson acceleration** · **Worker threads** | `HEAD_TOLERANCE`; `NODE_CONTINUITY`; `ANDERSON_ACCEL`; `THREADS` |
 

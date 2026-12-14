@@ -781,6 +781,53 @@ private slots:
         QFile::remove(outPath);
     }
 
+    /** @brief Verify File → New seeds XSECT_GEOMETRY from the preferences and that an EXACT seed
+     * survives the first save. LEGACY, the engine default, is not written, so an engine without
+     * the key still creates blank projects; EXACT is skipped on such an engine. */
+    void blankEngineSeedsXsectGeometry()
+    {
+        for (const QString &mode : {QStringLiteral("LEGACY"), QStringLiteral("EXACT")}) {
+            SWMMModelLayer::NewProjectSpec spec;
+            spec.name = QStringLiteral("Untitled");
+            spec.forNewEngine = true;
+            spec.startDateTime = QDateTime(QDate(2026, 12, 13), QTime(0, 0));
+            spec.endDateTime = spec.startDateTime.addSecs(3600);
+            spec.sim = PreferencesManager::SimulationDefaults{};
+            QCOMPARE(spec.sim.xsectGeometry, QStringLiteral("LEGACY"));
+            spec.sim.xsectGeometry = mode;
+            spec.twoD = PreferencesManager::TwoDDefaults{};
+
+            QString detail;
+            // An engine without the key refuses the EXACT seed, so it creates nothing.
+            SWMM_Engine probe = swmm_engine_new();
+            char buf[32] = {};
+            const bool known = swmm_options_get(probe, "XSECT_GEOMETRY", buf, sizeof buf) == 0;
+            swmm_engine_destroy(probe);
+            if (mode == QLatin1String("EXACT") && !known)
+                QSKIP("The attached engine predates XSECT_GEOMETRY.");
+            SWMM_Engine eng = SWMMModelLayer::createBlankEngine(spec, &detail);
+            QVERIFY2(eng != nullptr, qPrintable(detail));
+            if (!known) {
+                swmm_engine_destroy(eng);
+                continue;
+            }
+            QCOMPARE(swmm_options_get(eng, "XSECT_GEOMETRY", buf, sizeof buf), 0);
+            QCOMPARE(QString::fromLatin1(buf), mode);
+
+            // Kept in the working directory (build tree) for review.
+            const QString outPath = QDir::current().filePath(
+                QStringLiteral("blank_new_engine_xsect_%1.inp").arg(mode.toLower()));
+            QCOMPARE(swmm_model_write(eng, outPath.toUtf8().constData()), 0);
+            swmm_engine_destroy(eng);
+            QString openDetail;
+            SWMM_Engine reopened = SWMMModelLayer::openEngineForPath(outPath, &openDetail);
+            QVERIFY2(reopened != nullptr, qPrintable(openDetail));
+            QCOMPARE(swmm_options_get(reopened, "XSECT_GEOMETRY", buf, sizeof buf), 0);
+            QCOMPARE(QString::fromLatin1(buf), mode);
+            swmm_engine_destroy(reopened);
+        }
+    }
+
     // 7. adoptNewEngine on a pathless layer: keeps the "Untitled" name, and
     //    the CRS derives Local (ft)/(m) from the flow units — proving the
     //    CRS-picker modal can never fire on File → New.

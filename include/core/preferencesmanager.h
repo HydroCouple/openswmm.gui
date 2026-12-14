@@ -1121,6 +1121,10 @@ public:
         QString unsteadyFriction = QStringLiteral("NONE"); ///< UNSTEADY_FRICTION
         double ufK3 = 0.015;                               ///< UF_K3 (Vitkovsky k3)
 
+        /// XSECT_GEOMETRY (engine PR #157; GUI issue #15): LEGACY or EXACT. New-engine only,
+        /// and seeded only when not LEGACY, the engine default.
+        QString xsectGeometry = QStringLiteral("LEGACY");
+
         /*! THREADS option. 0 = let the engine auto-pick (default in INP). The
          *  GUI defaults the live value to QThread::idealThreadCount() so a
          *  fresh project starts maxed out, but the persisted preference is 0

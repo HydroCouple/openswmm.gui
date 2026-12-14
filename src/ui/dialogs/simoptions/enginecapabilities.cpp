@@ -76,6 +76,7 @@ EngineCapabilities probeEngineCapabilities(SWMM_Engine e, const QString &version
     c.fvPressure = !probe(e, "FV_PRESSURE_CLOSURE").isEmpty();
     c.uf = !probe(e, "UNSTEADY_FRICTION").isEmpty();
     c.signedHeads = !probe(e, "REPORT_SIGNED_HEADS").isEmpty();
+    c.xsectGeometry = !probe(e, "XSECT_GEOMETRY").isEmpty();
 
     // The four legacy-only blocks: available on any non-legacy engine.
     c.dynSlot = true;

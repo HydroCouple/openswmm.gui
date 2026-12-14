@@ -54,6 +54,7 @@ struct EngineCapabilities {
     bool fvPressure = false;  ///< probe FV_PRESSURE_CLOSURE (FV pressure-closure combo)
     bool uf = false;          ///< probe UNSTEADY_FRICTION   (was: m_ufSupported)
     bool signedHeads = false; ///< probe REPORT_SIGNED_HEADS (signed-heads check)
+    bool xsectGeometry = false; ///< probe XSECT_GEOMETRY    (cross-section geometry combo)
 
     // ---- legacy-only blocks: false on a 5.x engine, true otherwise ----
     bool dynSlot = false;       ///< SURCHARGE_METHOD DYNAMIC_SLOT item

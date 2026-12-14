@@ -969,6 +969,16 @@ void PreferencesDialog::addDynamicWaveDefaultGroups(QVBoxLayout *stepsLay, QVBox
     m_simForceMainCombo->addItem(tr("Darcy-Weisbach"), QStringLiteral("D-W"));
     condForm->addRow(tr("Force-main equation"), m_simForceMainCombo);
 
+    m_simXsectGeometryCombo = new QComboBox(condGroup);
+    m_simXsectGeometryCombo->setObjectName(QStringLiteral("simXsectGeometryCombo"));
+    m_simXsectGeometryCombo->addItem(tr("Legacy tables"), QStringLiteral("LEGACY"));
+    m_simXsectGeometryCombo->addItem(tr("Exact circles (experimental)"), QStringLiteral("EXACT"));
+    m_simXsectGeometryCombo->setToolTip(
+        tr("XSECT_GEOMETRY for new projects. Legacy matches EPA SWMM 5.2.4; Exact compiles "
+           "circular and force-main sections as a true circle; requires the refactored "
+           "engine."));
+    condForm->addRow(tr("Cross-section geometry"), m_simXsectGeometryCombo);
+
     m_simSurchargeCombo = new QComboBox(condGroup);
     m_simSurchargeCombo->addItem(tr("EXTRAN (legacy)"), QStringLiteral("EXTRAN"));
     m_simSurchargeCombo->addItem(tr("SLOT (Preissmann)"), QStringLiteral("SLOT"));
@@ -2090,6 +2100,7 @@ void PreferencesDialog::readFromManager()
         selData(m_simForceMainCombo, d.forceMainEquation);
         selData(m_simSurchargeCombo, d.surchargeMethod);
         selData(m_simUnsteadyFrictionCombo, d.unsteadyFriction);
+        selData(m_simXsectGeometryCombo, d.xsectGeometry);
         m_simUfK3Spin->setValue(d.ufK3);
 
         m_simVariableStepBox->setChecked(d.variableStepOn);
@@ -2330,6 +2341,7 @@ void PreferencesDialog::writeToManager()
         d.forceMainEquation = m_simForceMainCombo->currentData().toString();
         d.surchargeMethod = m_simSurchargeCombo->currentData().toString();
         d.unsteadyFriction = m_simUnsteadyFrictionCombo->currentData().toString();
+        d.xsectGeometry = m_simXsectGeometryCombo->currentData().toString();
         d.ufK3 = m_simUfK3Spin->value();
         d.variableStepOn = m_simVariableStepBox->isChecked();
         d.variableStepFactor = m_simVariableStepFactorSpin->value();
@@ -2652,6 +2664,7 @@ void PreferencesDialog::onResetToDefaults()
         sel(m_simForceMainCombo, d.forceMainEquation);
         sel(m_simSurchargeCombo, d.surchargeMethod);
         sel(m_simUnsteadyFrictionCombo, d.unsteadyFriction);
+        sel(m_simXsectGeometryCombo, d.xsectGeometry);
         m_simUfK3Spin->setValue(d.ufK3);
 
         m_simVariableStepBox->setChecked(d.variableStepOn);

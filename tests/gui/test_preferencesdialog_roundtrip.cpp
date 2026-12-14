@@ -145,6 +145,7 @@ private slots:
     void plotDefaultsUseFormatDecimalsAndCustomRows();
     void keyboardPageShowsTheCommandColumn();
     void lockPlanWhileEditingPersists();
+    void xsectGeometryDefaultPersists();
     void lightingPersists();
     void installedExtensionsWaitForApply();
     void pluginsSwitchWritesAfterTheClick();
@@ -757,6 +758,28 @@ void TestPreferencesDialogRoundtrip::lockPlanWhileEditingPersists()
     again->setChecked(false);
     QVERIFY(QMetaObject::invokeMethod(&reopened, "onApply", Qt::DirectConnection));
     QVERIFY(!prefs->lockPlanWhileEditing());
+}
+
+/*! GUI issue #15: the new-project XSECT_GEOMETRY default, LEGACY, is a Simulation Defaults
+ *  choice that persists through Apply and a reopened dialog. */
+void TestPreferencesDialogRoundtrip::xsectGeometryDefaultPersists()
+{
+    PreferencesManager *prefs = PreferencesManager::instance();
+    QCOMPARE(prefs->simulationDefaults().xsectGeometry, QStringLiteral("LEGACY"));
+    PreferencesDialog dialog(nullptr);
+    auto *combo = dialog.findChild<QComboBox *>(QStringLiteral("simXsectGeometryCombo"));
+    QVERIFY(combo);
+    QCOMPARE(combo->currentData().toString(), QStringLiteral("LEGACY"));
+    combo->setCurrentIndex(combo->findData(QStringLiteral("EXACT")));
+    QVERIFY(QMetaObject::invokeMethod(&dialog, "onApply", Qt::DirectConnection));
+    QCOMPARE(prefs->simulationDefaults().xsectGeometry, QStringLiteral("EXACT"));
+    PreferencesDialog reopened(nullptr);
+    auto *again = reopened.findChild<QComboBox *>(QStringLiteral("simXsectGeometryCombo"));
+    QVERIFY(again);
+    QCOMPARE(again->currentData().toString(), QStringLiteral("EXACT"));
+    again->setCurrentIndex(again->findData(QStringLiteral("LEGACY")));
+    QVERIFY(QMetaObject::invokeMethod(&reopened, "onApply", Qt::DirectConnection));
+    QCOMPARE(prefs->simulationDefaults().xsectGeometry, QStringLiteral("LEGACY"));
 }
 
 /*! 3D globe viewer P4 sub-plan R30: the sun's azimuth, altitude and the shading strength live on

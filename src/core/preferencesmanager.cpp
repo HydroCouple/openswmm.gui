@@ -2021,6 +2021,7 @@ PreferencesManager::SimulationDefaults PreferencesManager::simulationDefaults() 
     d.unsteadyFriction =
         readSetting<QString>(s, QStringLiteral("UnsteadyFriction"), d.unsteadyFriction);
     d.ufK3 = readSetting<double>(s, QStringLiteral("UfK3"), d.ufK3);
+    d.xsectGeometry = readSetting<QString>(s, QStringLiteral("XsectGeometry"), d.xsectGeometry);
 
     d.threads = readSetting<int>(s, QStringLiteral("Threads"), d.threads);
 
@@ -2076,6 +2077,7 @@ void PreferencesManager::setSimulationDefaults(const SimulationDefaults &d)
     put(QStringLiteral("AndersonAccel"), d.andersonAccel);
     put(QStringLiteral("UnsteadyFriction"), d.unsteadyFriction);
     put(QStringLiteral("UfK3"), d.ufK3);
+    put(QStringLiteral("XsectGeometry"), d.xsectGeometry);
 
     put(QStringLiteral("Threads"), d.threads);
 

@@ -227,6 +227,7 @@ The tab that applies under every solver.
 | Control | Options | Writes |
 | --- | --- | --- |
 | **Force-main equation** | Hazen-Williams (H-W) or Darcy-Weisbach (D-W) | `FORCE_MAIN_EQUATION` |
+| **Cross-section geometry** | Legacy tables (LEGACY): EPA SWMM's lookup tables, results match EPA SWMM 5.2.4. Exact circles, experimental (EXACT): CIRCULAR and FORCE_MAIN sections of conduits, orifices and weirs are compiled as a true circle when the model loads, and their area, width, hydraulic radius and full values come from it; other shapes keep their tables, and results differ from EPA SWMM. The report names the geometry used. Saved with the model only when Exact. Disabled on an engine without the option | `XSECT_GEOMETRY` |
 | **Normal-flow criterion** | Slope / Froude / Both / Neither | `NORMAL_FLOW_LIMITED` |
 | **Inertial damping** | None / Partial / Full — dynamic-wave routing only | `INERTIAL_DAMPING` |
 | **Minimum Nodal Surface Area** | Minimum area used to compute changes in node depth. Enter ft² for US units or m² for SI units. Zero uses 12.566 ft² (1.167 m²). For 1D surface ponding, enable **Allow ponding at nodes** and set a positive **Ponded Area** on the junction | `MIN_SURFAREA` |
