@@ -11,10 +11,13 @@
 
 #include <openswmm/engine/openswmm_edit.h> // swmm_table_delete
 #include <openswmm/engine/openswmm_engine.h>
+#include <openswmm/engine/openswmm_links.h>
 #include <openswmm/engine/openswmm_tables.h>
 
 #include <QDebug>
+#include <QHash>
 
+#include <cmath>
 #include <utility>
 
 namespace openswmmvis::sectiongeometry
@@ -76,6 +79,37 @@ void readInto(SWMM_Engine eng, int idx, SectionGeometryProvider *p)
     QString reason;
     if (!p->setAllVertices(readVertices(eng, idx), &reason))
         qWarning().noquote() << "[section-geometry-load]" << p->name() << reason;
+}
+
+/*! POLYGON links of \p eng by the index of the curve they are drawn from, in link order. */
+QHash<int, QVector<int>> polygonLinksByCurve(SWMM_Engine eng)
+{
+    QHash<int, QVector<int>> links;
+    const int n = swmm_link_count(eng);
+    for (int i = 0; i < n; ++i) {
+        int shape = -1;
+        double g[4]{};
+        if (swmm_link_get_xsect(eng, i, &shape, &g[0], &g[1], &g[2], &g[3]) == SWMM_OK &&
+            shape == SWMM_XSECT_POLYGON && std::isfinite(g[2]) && g[2] >= 0)
+            links[int(std::lround(g[2]))].append(i);
+    }
+    return links;
+}
+
+/*! Set each link of \p links again with its own scale and open flag: the engine compiles a
+ *  POLYGON link's section when the link is set, not when its curve changes.
+ *  @return Names of the links the engine rebuilt. */
+QStringList rebuildLinks(SWMM_Engine eng, const QVector<int> &links)
+{
+    QStringList rebuilt;
+    for (const int i : links) {
+        int shape = -1;
+        double g[4]{};
+        if (swmm_link_get_xsect(eng, i, &shape, &g[0], &g[1], &g[2], &g[3]) == SWMM_OK &&
+            swmm_link_set_xsect(eng, i, shape, g[0], g[1], g[2], g[3]) == SWMM_OK)
+            rebuilt << QString::fromUtf8(swmm_link_id(eng, i));
+    }
+    return rebuilt;
 }
 } // namespace
 
@@ -203,6 +237,8 @@ int SectionGeometryRegistry::saveToEngine(void *engineHandle, const QString &onl
     m_engineHandle = engineHandle;
 
     int written = 0;
+    QHash<int, QVector<int>> users; // POLYGON links by curve, read once at the first write
+    bool usersRead = false;
     for (SectionGeometryProvider *p : std::as_const(m_providers)) {
         if (!onlyName.isEmpty() && p->name().compare(onlyName, Qt::CaseInsensitive) != 0)
             continue;
@@ -223,9 +259,17 @@ int SectionGeometryRegistry::saveToEngine(void *engineHandle, const QString &onl
             b[i] = p->vertexAt(i).bulge;
         }
         // The engine checks the chain and keeps its curve when it refuses.
-        if (swmm_curve_set_vertices(eng, idx, x.constData(), y.constData(), b.constData(), n) ==
+        if (swmm_curve_set_vertices(eng, idx, x.constData(), y.constData(), b.constData(), n) !=
             SWMM_OK)
-            ++written;
+            continue;
+        ++written;
+        if (!usersRead) {
+            users = polygonLinksByCurve(eng);
+            usersRead = true;
+        }
+        const QStringList rebuilt = rebuildLinks(eng, users.value(idx));
+        if (!rebuilt.isEmpty())
+            emit curveLinksRebuilt(p, rebuilt);
     }
     return written;
 }

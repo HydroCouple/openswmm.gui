@@ -60,8 +60,9 @@ public:
      *  vertices from the engine instead.
      *  @return Providers added; with \p onlyName, 1 when refreshed and 0 otherwise. */
     int loadFromEngine(void *engineHandle, const QString &onlyName = {});
-    /*! \brief Write providers' vertices to \p engineHandle (adding a missing curve), and remember
-     *  the engine. With \p onlyName, write that provider only.
+    /*! \brief Write providers' vertices to \p engineHandle (adding a missing curve), set every
+     *  POLYGON link drawn from a written curve again so its section follows (curveLinksRebuilt),
+     *  and remember the engine. With \p onlyName, write that provider only.
      *  @return Curves the engine accepted. A boundary the engine refuses (invalid, fewer than three
      *          vertices) is not counted and leaves the engine curve as it was. */
     int saveToEngine(void *engineHandle, const QString &onlyName = {});
@@ -83,6 +84,10 @@ signals:
                          const QString &prevName, const QString &newName);
     /** @brief A provider's vertices changed (not yet saved to the engine). */
     void providerVerticesChanged(openswmmvis::sectiongeometry::SectionGeometryProvider *provider);
+    /** @brief saveToEngine() wrote \p provider's curve and set \p links again, the POLYGON
+     *  links drawn from it, in link order. */
+    void curveLinksRebuilt(openswmmvis::sectiongeometry::SectionGeometryProvider *provider,
+                           const QStringList &links);
 
 private:
     void wireProvider_(SectionGeometryProvider *p);

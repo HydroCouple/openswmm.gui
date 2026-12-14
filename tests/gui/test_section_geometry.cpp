@@ -1,7 +1,8 @@
 /**
  * @file      test_section_geometry.cpp
  * @brief     Section geometry editor model (issue #15, Phase 2): provider, undo commands,
- *            vertex table model and registry, with every computed number from the engine.
+ *            vertex table model and registry, with every computed number from the engine; and
+ *            (Phase 5b) a saved curve rebuilds the links drawn from it.
  * @author    Caleb Buahin <caleb.buahin@gmail.com>
  * @date      2026
  * @license   GPL-3.0-or-later
@@ -18,6 +19,7 @@
 
 #include <openswmm/engine/openswmm_edit.h>
 #include <openswmm/engine/openswmm_engine.h>
+#include <openswmm/engine/openswmm_links.h>
 #include <openswmm/engine/openswmm_model.h>
 #include <openswmm/engine/openswmm_tables.h>
 #include <openswmm/engine/openswmm_xsect.h>
@@ -139,6 +141,18 @@ int tableIndexOfType(SWMM_Engine eng, const char *name, int type)
 }
 
 constexpr int kXpolygonType = 13;
+
+/*! Full depth of link \p link's compiled section in \p eng, or -1. */
+double linkFullDepth(SWMM_Engine eng, const char *link)
+{
+    SWMM_XSect h = nullptr;
+    if (swmm_link_create_xsect(eng, swmm_link_index(eng, link), &h) != SWMM_OK)
+        return -1.0;
+    double y = 0, a = 0, r = 0, w = 0, s = 0, am = 0;
+    swmm_xsect_full_properties(h, &y, &a, &r, &w, &s, &am);
+    swmm_xsect_free(h);
+    return y;
+}
 
 } // namespace
 
@@ -812,6 +826,45 @@ private slots:
         QCOMPARE(aboutToRemove.count(), 1);
         QCOMPARE(reg.providerCount(), 2);
         QVERIFY(tableIndexOfType(f.eng, "NEWPOLY2", kXpolygonType) < 0);
+    }
+
+    void registrySaveRebuildsTheLinksDrawnFromTheCurve()
+    {
+        FixtureEngine f;
+        QVERIFY(f.eng);
+        // C3 joins C2 on PCHAN at scale 1; C1 stays on PCIRC.
+        const int pchan = SectionGeometryRegistry::engineCurveIndex(f.eng, QStringLiteral("PCHAN"));
+        QCOMPARE(swmm_link_set_xsect(f.eng, swmm_link_index(f.eng, "C3"), SWMM_XSECT_POLYGON, 1.0,
+                                     1.0, pchan, 0.0),
+                 SWMM_OK);
+        QVERIFY(close(linkFullDepth(f.eng, "C2"), 2.4));
+        QVERIFY(close(linkFullDepth(f.eng, "C3"), 4.8));
+        QVERIFY(close(linkFullDepth(f.eng, "C1"), 1.2));
+
+        SectionGeometryRegistry reg;
+        reg.loadFromEngine(f.eng);
+        QSignalSpy rebuilt(&reg, &SectionGeometryRegistry::curveLinksRebuilt);
+        auto *ch = reg.findByName(QStringLiteral("PCHAN"));
+        QVERIFY(ch->setVertexAt(0, -2.4, 9.6));
+        QVERIFY(ch->setVertexAt(3, 2.4, 9.6));
+        QCOMPARE(reg.saveToEngine(f.eng, QStringLiteral("PCHAN")), 1);
+
+        // Twice as tall at each link's own scale; the scale, open flag and curve stay.
+        QVERIFY2(close(linkFullDepth(f.eng, "C2"), 4.8),
+                 qPrintable(QString::number(linkFullDepth(f.eng, "C2"))));
+        QVERIFY(close(linkFullDepth(f.eng, "C3"), 9.6));
+        QVERIFY(close(linkFullDepth(f.eng, "C1"), 1.2));
+        int shape = -1;
+        double g[4]{};
+        QCOMPARE(swmm_link_get_xsect(f.eng, swmm_link_index(f.eng, "C2"), &shape, &g[0], &g[1],
+                                     &g[2], &g[3]),
+                 SWMM_OK);
+        QCOMPARE(shape, int(SWMM_XSECT_POLYGON));
+        QCOMPARE(g[0], 0.5);
+        QCOMPARE(g[1], 1.0);
+        QCOMPARE(int(std::lround(g[2])), pchan);
+        QCOMPARE(rebuilt.count(), 1);
+        QCOMPARE(rebuilt.at(0).at(1).toStringList(), (QStringList{"C2", "C3"}));
     }
 
     void registryWrittenModelReopensWithTheSameVertices()

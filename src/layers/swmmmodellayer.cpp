@@ -28,6 +28,7 @@
 #include "pollutant/pollutantregistry.h"
 #include "snowpack/snowpackregistry.h"
 #include "street/streetregistry.h"
+#include "sectiongeometry/sectiongeometryregistry.h"
 #include "ui/models/userflagsmodel.h"
 #include "transect/transectprovider.h"
 #include "timeseries/timeseriesprovider.h"
@@ -8993,6 +8994,38 @@ QObject *SWMMModelLayer::ensureStreetRegistry()
         // flush-time signal would dirty an untouched project and force a full
         // .inp rewrite on the next run.
         connect(reg, &StreetRegistry::providerParamsChanged, this, &SWMMModelLayer::markEdited);
+    }
+    return reg;
+}
+
+QObject *SWMMModelLayer::ensureSectionGeometryRegistry()
+{
+    using openswmmvis::sectiongeometry::SectionGeometryProvider;
+    using openswmmvis::sectiongeometry::SectionGeometryRegistry;
+    SWMM_Engine eng = engine();
+    if (!eng)
+        return nullptr;
+
+    auto *reg = qobject_cast<SectionGeometryRegistry *>(m_sectionGeometryRegistry);
+    if (!reg || m_sectionGeometryRegistryEngineHandle != eng) {
+        if (m_sectionGeometryRegistry)
+            m_sectionGeometryRegistry->deleteLater();
+        reg = new SectionGeometryRegistry(this);
+        m_sectionGeometryRegistry = reg;
+        m_sectionGeometryRegistryEngineHandle = eng;
+        reg->loadFromEngine(eng);
+        auto onMutated = [this] { emit dataObjectsChanged(); };
+        connect(reg, &SectionGeometryRegistry::providerAdded, this, onMutated);
+        connect(reg, &SectionGeometryRegistry::providerAboutToBeRemoved, this, onMutated);
+        connect(reg, &SectionGeometryRegistry::providerRenamed, this, onMutated);
+        connect(reg, &SectionGeometryRegistry::providerVerticesChanged, this,
+                &SWMMModelLayer::markEdited);
+        // A saved curve rebuilt the links drawn from it: their depth, width and drawing changed.
+        connect(reg, &SectionGeometryRegistry::curveLinksRebuilt, this,
+                [this](SectionGeometryProvider *, const QStringList &links) {
+                    for (const QString &link : links)
+                        emit attributeChanged(link);
+                });
     }
     return reg;
 }

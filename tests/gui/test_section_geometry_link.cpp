@@ -14,6 +14,8 @@
 
 #include "layers/swmmmodellayer.h"
 #include "map/mapcanvas.h"
+#include "sectiongeometry/sectiongeometryprovider.h"
+#include "sectiongeometry/sectiongeometryregistry.h"
 #include "ui/editors/dataobjectdraftsession.h"
 #include "ui/dialogs/linkcompoundeditdialog.h"
 #include "ui/panels/swmmattributetablemodel.h"
@@ -41,6 +43,7 @@
 #include <QListWidget>
 #include <QMessageBox>
 #include <QPushButton>
+#include <QSignalSpy>
 #include <QSpinBox>
 #include <QTest>
 #include <QTimer>
@@ -209,6 +212,7 @@ private slots:
     void dialogHoldsTheSectionUntilApply();
     void dialogApplyKeepsValuesNotEdited();
     void dialogAppliesATransectByName();
+    void layerFollowsASavedCurve();
     void saveAndReopenKeepThePolygons();
 };
 
@@ -671,6 +675,41 @@ void TestSectionGeometryLink::dialogAppliesATransectByName()
     QCOMPARE(canvas.undoStack()->count(), 1);
     canvas.undoStack()->undo();
     QVERIFY(section(e, "C3") == start);
+}
+
+void TestSectionGeometryLink::layerFollowsASavedCurve()
+{
+    using openswmmvis::sectiongeometry::SectionGeometryRegistry;
+    auto layer = openLayer(dataPath(QStringLiteral("polygon_links.inp")));
+    QVERIFY(layer);
+    SWMM_Engine e = layer->engine();
+    auto *reg = qobject_cast<SectionGeometryRegistry *>(layer->ensureSectionGeometryRegistry());
+    QVERIFY(reg);
+    QCOMPARE(layer->ensureSectionGeometryRegistry(), reg);
+    QCOMPARE(reg->providerCount(), 3);
+
+    QSignalSpy changed(layer.get(), &SWMMModelLayer::attributeChanged);
+    QSignalSpy edited(layer.get(), &SWMMModelLayer::modelEdited);
+    QSignalSpy objects(layer.get(), &SWMMModelLayer::dataObjectsChanged);
+    auto *pchan = reg->findByName(QStringLiteral("PCHAN"));
+    QVERIFY(pchan->setVertexAt(0, -2.4, 9.6));
+    QVERIFY(pchan->setVertexAt(3, 2.4, 9.6));
+    QVERIFY(edited.count() >= 1);
+
+    // C2 is drawn from PCHAN at scale 0.5: the views hear about C2, and only C2.
+    QCOMPARE(reg->saveToEngine(e, QStringLiteral("PCHAN")), 1);
+    QStringList names;
+    for (const auto &args : changed)
+        names << args.at(0).toString();
+    QCOMPARE(names, QStringList{QStringLiteral("C2")});
+    QVERIFY(near(fullDepth(e, swmm_link_index(e, "C2")), 4.8));
+    const Section c2 = section(e, "C2");
+    QVERIFY(near(openswmmvis::sectionview::linkFullDepth(e, swmm_link_index(e, "C2"), c2.shape,
+                                                         c2.g[0], c2.g[1], c2.g[2], c2.g[3], true),
+                 4.8));
+
+    QVERIFY(reg->create(QStringLiteral("PNEW")));
+    QVERIFY(objects.count() >= 1);
 }
 
 void TestSectionGeometryLink::saveAndReopenKeepThePolygons()

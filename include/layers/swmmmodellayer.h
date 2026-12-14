@@ -4031,6 +4031,16 @@ public:
      */
     QObject *ensureStreetRegistry();
 
+    /*! \brief Lazy accessor for the project-scoped SectionGeometryRegistry (XPOLYGON curves).
+     * @return Borrowed registry exposed as QObject, or null without engine. Reuses only matching
+     *   engine identity; otherwise schedules old child deleteLater and creates/loads replacement
+     *   before wiring notifications.
+     * @note Membership/rename changes emit dataObjectsChanged; vertex changes invoke markEdited at
+     *   edit time; each link rebuilt from a saved curve emits attributeChanged, since its depth,
+     *   width and drawing changed. GUI-thread only.
+     */
+    QObject *ensureSectionGeometryRegistry();
+
     /*! \brief Lazy accessor for the project-scoped PollutantRegistry.
      * @return Borrowed Pollutant registry exposed as QObject, or null without engine. Reuses only
      *   matching engine identity; otherwise schedules old child deleteLater and creates/loads
@@ -5274,6 +5284,10 @@ private:
     // Street registry mirror (parametric [STREETS] cross-sections).
     QObject *m_streetRegistry = nullptr;
     void *m_streetRegistryEngineHandle = nullptr;
+
+    // Section geometry registry mirror (XPOLYGON curves of POLYGON links).
+    QObject *m_sectionGeometryRegistry = nullptr;
+    void *m_sectionGeometryRegistryEngineHandle = nullptr;
 
     // Pollutant registry mirror ([POLLUTANTS]).
     QObject *m_pollutantRegistry = nullptr;
