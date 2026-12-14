@@ -87,6 +87,161 @@ bool bulgeForRadius(double chord, double radius, double sign, double *bulge)
     return true;
 }
 
+namespace
+{
+constexpr double kTwoPi = 6.28318530717958647692;
+
+/*! The circle an arc element lies on. */
+struct ArcGeometry {
+    QPointF center;
+    double radius = 0.0;
+    double start = 0.0; ///< Angle of the start vertex seen from the center.
+    double sweep = 0.0; ///< Signed: positive turns counter-clockwise.
+};
+
+/*! The arc from \p a to \p b; false when the element is straight or has no length. */
+bool arcOf(const SectionVertex &a, const SectionVertex &b, ArcGeometry *arc)
+{
+    const double c = chordLength(a, b);
+    if (a.bulge == 0.0 || !(c > 0.0))
+        return false;
+    arc->sweep = 4.0 * std::atan(a.bulge);
+    // The center lies to the left of the chord for a counter-clockwise arc, at
+    // (c/2)/tan(sweep/2) from its midpoint (on the chord for a half circle).
+    const double offset = 0.5 * c / std::tan(0.5 * arc->sweep);
+    const double nx = -(b.y - a.y) / c, ny = (b.x - a.x) / c; // left normal
+    arc->center = QPointF(0.5 * (a.x + b.x) + nx * offset, 0.5 * (a.y + b.y) + ny * offset);
+    arc->radius = arcRadius(a, b);
+    arc->start = std::atan2(a.y - arc->center.y(), a.x - arc->center.x());
+    return true;
+}
+
+/*! How far along \p arc's sweep the angle \p angle lies: 0 at the start, 1 at the end, > 1 past
+ *  the end (wrapping round the rest of the circle). */
+double sweepFraction(const ArcGeometry &arc, double angle)
+{
+    double turned = arc.sweep > 0.0 ? angle - arc.start : arc.start - angle;
+    turned = std::fmod(turned, kTwoPi);
+    if (turned < 0.0)
+        turned += kTwoPi;
+    return turned / std::abs(arc.sweep);
+}
+
+QPointF pointOnArc(const ArcGeometry &arc, double fraction)
+{
+    const double t = arc.start + arc.sweep * fraction;
+    return arc.center + arc.radius * QPointF(std::cos(t), std::sin(t));
+}
+} // namespace
+
+QPointF elementMidpoint(const SectionVertex &a, const SectionVertex &b)
+{
+    const QPointF mid(0.5 * (a.x + b.x), 0.5 * (a.y + b.y));
+    const double c = chordLength(a, b);
+    if (a.bulge == 0.0 || !(c > 0.0))
+        return mid;
+    const double sagitta = 0.5 * a.bulge * c;
+    return mid + QPointF((b.y - a.y) / c, -(b.x - a.x) / c) * sagitta; // right normal
+}
+
+double bulgeThroughPoint(const SectionVertex &a, const SectionVertex &b, const QPointF &p)
+{
+    const double c = chordLength(a, b);
+    if (!(c > 0.0) || !std::isfinite(c))
+        return 0.0;
+    const QPointF d = p - QPointF(0.5 * (a.x + b.x), 0.5 * (a.y + b.y));
+    const double sagitta =
+        (d.x() * (b.y - a.y) - d.y() * (b.x - a.x)) / c; // along the right normal
+    return std::clamp(2.0 * sagitta / c, -1.0, 1.0);
+}
+
+bool splitElement(const SectionVertex &a, const SectionVertex &b, const QPointF &p, QPointF *at,
+                  double *bulgeFirst, double *bulgeSecond)
+{
+    const double c = chordLength(a, b);
+    if (!(c > 0.0))
+        return false;
+    ArcGeometry arc;
+    if (!arcOf(a, b, &arc)) {
+        const double t = ((p.x() - a.x) * (b.x - a.x) + (p.y() - a.y) * (b.y - a.y)) / (c * c);
+        if (!(t > 0.0 && t < 1.0))
+            return false;
+        *at = QPointF(a.x + t * (b.x - a.x), a.y + t * (b.y - a.y));
+        *bulgeFirst = *bulgeSecond = 0.0;
+        return true;
+    }
+    const double f = sweepFraction(arc, std::atan2(p.y() - arc.center.y(), p.x() - arc.center.x()));
+    if (!(f > 0.0 && f < 1.0))
+        return false;
+    *at = pointOnArc(arc, f);
+    *bulgeFirst = std::tan(0.25 * arc.sweep * f);
+    *bulgeSecond = std::tan(0.25 * arc.sweep * (1.0 - f));
+    return true;
+}
+
+double distanceToElement(const SectionVertex &a, const SectionVertex &b, const QPointF &p)
+{
+    const double toA = std::hypot(p.x() - a.x, p.y() - a.y);
+    const double toB = std::hypot(p.x() - b.x, p.y() - b.y);
+    ArcGeometry arc;
+    if (!arcOf(a, b, &arc)) {
+        const double c2 = (b.x - a.x) * (b.x - a.x) + (b.y - a.y) * (b.y - a.y);
+        if (!(c2 > 0.0))
+            return toA;
+        const double t = ((p.x() - a.x) * (b.x - a.x) + (p.y() - a.y) * (b.y - a.y)) / c2;
+        if (t <= 0.0)
+            return toA;
+        if (t >= 1.0)
+            return toB;
+        return std::hypot(p.x() - (a.x + t * (b.x - a.x)), p.y() - (a.y + t * (b.y - a.y)));
+    }
+    const QPointF r = p - arc.center;
+    if (sweepFraction(arc, std::atan2(r.y(), r.x())) <= 1.0)
+        return std::abs(std::hypot(r.x(), r.y()) - arc.radius);
+    return std::min(toA, toB);
+}
+
+QVector<QPointF> sampleElement(const SectionVertex &a, const SectionVertex &b,
+                               double maxStepRadians)
+{
+    ArcGeometry arc;
+    if (!arcOf(a, b, &arc) || !(maxStepRadians > 0.0))
+        return {QPointF(a.x, a.y)};
+    const int n = std::max(1, int(std::ceil(std::abs(arc.sweep) / maxStepRadians)));
+    QVector<QPointF> out;
+    out.reserve(n);
+    out.append(QPointF(a.x, a.y));
+    for (int k = 1; k < n; ++k)
+        out.append(pointOnArc(arc, double(k) / n));
+    return out;
+}
+
+QRectF boundaryBounds(const QVector<SectionVertex> &vertices)
+{
+    const int n = int(vertices.size());
+    if (n == 0)
+        return {};
+    double x0 = vertices[0].x, x1 = x0, y0 = vertices[0].y, y1 = y0;
+    const auto add = [&](double x, double y) {
+        x0 = std::min(x0, x);
+        x1 = std::max(x1, x);
+        y0 = std::min(y0, y);
+        y1 = std::max(y1, y);
+    };
+    for (int i = 0; i < n; ++i) {
+        const SectionVertex &a = vertices[i];
+        add(a.x, a.y);
+        ArcGeometry arc;
+        if (!arcOf(a, vertices[(i + 1) % n], &arc))
+            continue;
+        for (int q = 0; q < 4; ++q) // the arc's leftmost, rightmost, lowest and highest points
+            if (sweepFraction(arc, q * 0.25 * kTwoPi) <= 1.0)
+                add(arc.center.x() + arc.radius * std::cos(q * 0.25 * kTwoPi),
+                    arc.center.y() + arc.radius * std::sin(q * 0.25 * kTwoPi));
+    }
+    return QRectF(QPointF(x0, y0), QPointF(x1, y1));
+}
+
 // ── Construction ────────────────────────────────────────────────────────────
 
 SectionGeometryProvider::SectionGeometryProvider(QString name, QObject *parent)

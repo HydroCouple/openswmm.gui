@@ -1,0 +1,721 @@
+/**
+ * @file      sectiongeometrycanvas.cpp
+ * @brief     The section geometry editor's canvas (issue #15).
+ * @author    Caleb Buahin <caleb.buahin@gmail.com>
+ * @date      2026
+ * @license   GPL-3.0-or-later
+ * @copyright Copyright (c) 2026 Caleb Buahin. All rights reserved.
+ */
+
+#include "ui/sectionview/sectiongeometrycanvas.h"
+
+#include "sectiongeometry/sectiongeometryprovider.h"
+#include "sectiongeometry/sectiongeometryundocommands.h"
+#include "ui/sectionview/sectiondiagram.h"
+
+#include <QFontMetricsF>
+#include <QKeyEvent>
+#include <QMouseEvent>
+#include <QPainter>
+#include <QPainterPath>
+#include <QUndoStack>
+#include <QWheelEvent>
+
+#include <algorithm>
+#include <cmath>
+#include <limits>
+
+namespace openswmmvis::sectionview
+{
+
+namespace sg = sectiongeometry;
+
+namespace
+{
+constexpr double kHitPx = 8.0;          ///< Pick radius; also the snap capture distance.
+constexpr double kVertexHandlePx = 8.0; ///< Side of a vertex square.
+constexpr double kArcHandleRadiusPx = 4.5;
+constexpr double kDragThresholdPx = 3.0; ///< Movement that turns a press into a drag.
+constexpr double kFitMarginPx = 32.0;
+constexpr double kMinGridPx = 24.0;
+constexpr double kWheelZoomStep = 1.15;
+constexpr double kMinZoom = 0.05; ///< Relative to the last fit.
+constexpr double kMaxZoom = 200.0;
+
+/*! Elements that can be edited: the closing one is the open top of an open section. */
+int editableElements(const sg::SectionGeometryProvider &p)
+{
+    const int n = p.vertexCount();
+    if (n < 2)
+        return 0;
+    return p.isOpen() ? n - 1 : n;
+}
+
+QString gridLabel(double v, double step)
+{
+    if (std::abs(v) < 1e-9 * step)
+        v = 0.0;
+    return QString::number(v, 'g', 6);
+}
+} // namespace
+
+SectionGeometryCanvas::SectionGeometryCanvas(QWidget *parent) : QWidget(parent)
+{
+    setFocusPolicy(Qt::StrongFocus);
+    setMouseTracking(true);
+    setAccessibleName(tr("Section geometry"));
+    setAccessibleDescription(tr("Drag a square to move a vertex, drag a circle to bend a segment, "
+                                "double-click a segment to add a vertex, Delete removes the "
+                                "selected vertices, arrow keys move them."));
+}
+
+SectionGeometryCanvas::~SectionGeometryCanvas() = default;
+
+// ── Model binding ───────────────────────────────────────────────────────────
+
+void SectionGeometryCanvas::setProvider(sg::SectionGeometryProvider *provider)
+{
+    if (m_provider)
+        disconnect(m_provider, nullptr, this, nullptr);
+    m_provider = provider;
+    m_drag = Drag::None;
+    m_hoverVertex = m_hoverArc = -1;
+    m_lastSnap = {};
+    if (m_provider) {
+        const auto repaint = [this] { update(); };
+        connect(m_provider, &sg::SectionGeometryProvider::verticesChanged, this, repaint);
+        connect(m_provider, &sg::SectionGeometryProvider::flagsChanged, this, repaint);
+        connect(m_provider, &sg::SectionGeometryProvider::sectionChanged, this, repaint);
+        connect(m_provider, &sg::SectionGeometryProvider::verticesInserted, this,
+                &SectionGeometryCanvas::onStructureChanged_);
+        connect(m_provider, &sg::SectionGeometryProvider::verticesRemoved, this,
+                &SectionGeometryCanvas::onStructureChanged_);
+    }
+    if (!m_selection.isEmpty()) {
+        m_selection.clear();
+        emit selectionChanged();
+    }
+    zoomToExtents();
+}
+
+sg::SectionGeometryProvider *SectionGeometryCanvas::provider() const noexcept
+{
+    return m_provider;
+}
+
+void SectionGeometryCanvas::setUndoStack(QUndoStack *stack)
+{
+    m_undo = stack;
+}
+
+void SectionGeometryCanvas::setWaterDepth(double depth)
+{
+    m_waterDepth = std::isfinite(depth) && depth >= 0.0 ? depth : -1.0;
+    update();
+}
+
+double SectionGeometryCanvas::waterLevel() const
+{
+    if (!m_provider || !m_provider->hasSection() || m_waterDepth < 0.0)
+        return std::numeric_limits<double>::quiet_NaN();
+    // The engine measures depth from the lowest point, in the scaled section.
+    return sg::boundaryBounds(m_provider->vertices()).top() + m_waterDepth / m_provider->scale();
+}
+
+void SectionGeometryCanvas::setSelectedVertices(QVector<int> indices)
+{
+    const int n = m_provider ? m_provider->vertexCount() : 0;
+    indices.erase(
+        std::remove_if(indices.begin(), indices.end(), [n](int i) { return i < 0 || i >= n; }),
+        indices.end());
+    std::sort(indices.begin(), indices.end());
+    indices.erase(std::unique(indices.begin(), indices.end()), indices.end());
+    if (indices == m_selection)
+        return;
+    m_selection = std::move(indices);
+    update();
+    emit selectionChanged();
+}
+
+void SectionGeometryCanvas::onStructureChanged_()
+{
+    // Indices moved under any drag or selection: drop both.
+    m_drag = Drag::None;
+    m_dragMoved = false;
+    m_lastSnap = {};
+    m_hoverVertex = m_hoverArc = -1;
+    if (!m_selection.isEmpty()) {
+        m_selection.clear();
+        emit selectionChanged();
+    }
+    update();
+}
+
+// ── View ────────────────────────────────────────────────────────────────────
+
+double SectionGeometryCanvas::gridStep() const
+{
+    const double target = kMinGridPx / m_pixelsPerUnit;
+    const double decade = std::pow(10.0, std::floor(std::log10(target)));
+    for (double m : {1.0, 2.0, 5.0})
+        if (m * decade >= target * (1.0 - 1e-12))
+            return m * decade;
+    return 10.0 * decade;
+}
+
+QPointF SectionGeometryCanvas::mapToModel(const QPointF &px) const
+{
+    return {m_center.x() + (px.x() - 0.5 * width()) / m_pixelsPerUnit,
+            m_center.y() - (px.y() - 0.5 * height()) / m_pixelsPerUnit};
+}
+
+QPointF SectionGeometryCanvas::mapFromModel(const QPointF &model) const
+{
+    return {0.5 * width() + (model.x() - m_center.x()) * m_pixelsPerUnit,
+            0.5 * height() - (model.y() - m_center.y()) * m_pixelsPerUnit};
+}
+
+QSize SectionGeometryCanvas::sizeHint() const
+{
+    return {420, 340};
+}
+
+QSize SectionGeometryCanvas::minimumSizeHint() const
+{
+    return {160, 120};
+}
+
+void SectionGeometryCanvas::zoomToExtents()
+{
+    const QRectF b = m_provider ? sg::boundaryBounds(m_provider->vertices()) : QRectF();
+    const double availW = std::max(1.0, width() - 2.0 * kFitMarginPx);
+    const double availH = std::max(1.0, height() - 2.0 * kFitMarginPx);
+    double s = 100.0;
+    if (b.width() > 0.0 && b.height() > 0.0)
+        s = std::min(availW / b.width(), availH / b.height());
+    else if (b.width() > 0.0)
+        s = availW / b.width();
+    else if (b.height() > 0.0)
+        s = availH / b.height();
+    m_pixelsPerUnit = m_fitPixelsPerUnit = s;
+    m_center = b.isNull() ? QPointF() : b.center();
+    m_viewTouched = false;
+    update();
+}
+
+void SectionGeometryCanvas::zoomBy_(double factor, const QPointF &anchorPx)
+{
+    const QPointF anchor = mapToModel(anchorPx);
+    m_pixelsPerUnit = std::clamp(m_pixelsPerUnit * factor, kMinZoom * m_fitPixelsPerUnit,
+                                 kMaxZoom * m_fitPixelsPerUnit);
+    // Keep the model point under the cursor where it was.
+    m_center = QPointF(anchor.x() - (anchorPx.x() - 0.5 * width()) / m_pixelsPerUnit,
+                       anchor.y() + (anchorPx.y() - 0.5 * height()) / m_pixelsPerUnit);
+    m_viewTouched = true;
+    update();
+}
+
+// ── Hit testing ─────────────────────────────────────────────────────────────
+
+int SectionGeometryCanvas::vertexAt_(const QPointF &px) const
+{
+    if (!m_provider)
+        return -1;
+    int best = -1;
+    double bestD = kHitPx;
+    for (int i = 0; i < m_provider->vertexCount(); ++i) {
+        const sg::SectionVertex &v = m_provider->vertexAt(i);
+        const QPointF d = mapFromModel({v.x, v.y}) - px;
+        const double dist = std::hypot(d.x(), d.y());
+        if (dist <= bestD) {
+            bestD = dist;
+            best = i;
+        }
+    }
+    return best;
+}
+
+int SectionGeometryCanvas::arcHandleAt_(const QPointF &px) const
+{
+    if (!m_provider)
+        return -1;
+    const int n = m_provider->vertexCount();
+    int best = -1;
+    double bestD = kHitPx;
+    for (int i = 0; i < editableElements(*m_provider); ++i) {
+        const QPointF mid =
+            sg::elementMidpoint(m_provider->vertexAt(i), m_provider->vertexAt((i + 1) % n));
+        const QPointF d = mapFromModel(mid) - px;
+        const double dist = std::hypot(d.x(), d.y());
+        if (dist <= bestD) {
+            bestD = dist;
+            best = i;
+        }
+    }
+    return best;
+}
+
+int SectionGeometryCanvas::elementAt_(const QPointF &px) const
+{
+    if (!m_provider)
+        return -1;
+    const int n = m_provider->vertexCount();
+    const QPointF p = mapToModel(px);
+    int best = -1;
+    double bestD = kHitPx / m_pixelsPerUnit;
+    for (int i = 0; i < editableElements(*m_provider); ++i) {
+        const double dist =
+            sg::distanceToElement(m_provider->vertexAt(i), m_provider->vertexAt((i + 1) % n), p);
+        if (dist <= bestD) {
+            bestD = dist;
+            best = i;
+        }
+    }
+    return best;
+}
+
+// ── Edits ───────────────────────────────────────────────────────────────────
+
+void SectionGeometryCanvas::apply_(QUndoCommand *command)
+{
+    if (m_undo) {
+        m_undo->push(command);
+        return;
+    }
+    command->redo();
+    delete command;
+}
+
+void SectionGeometryCanvas::cancelDrag_()
+{
+    if (m_provider && m_dragMoved) {
+        if (m_drag == Drag::Vertex)
+            m_provider->setVertexAt(m_dragIndex, m_dragStart.x(), m_dragStart.y());
+        else if (m_drag == Drag::Arc)
+            m_provider->setBulgeAt(m_dragIndex, m_dragStart.x());
+    }
+    m_drag = Drag::None;
+    m_dragMoved = false;
+    m_lastSnap = {};
+    update();
+}
+
+void SectionGeometryCanvas::insertOnElement_(int element, const QPointF &modelPoint)
+{
+    if (!m_provider || element < 0)
+        return;
+    const int n = m_provider->vertexCount();
+    const sg::SectionVertex a = m_provider->vertexAt(element);
+    const sg::SectionVertex b = m_provider->vertexAt((element + 1) % n);
+    QPointF at;
+    double bulgeFirst = 0.0, bulgeSecond = 0.0;
+    if (!sg::splitElement(a, b, modelPoint, &at, &bulgeFirst, &bulgeSecond))
+        return;
+    const sg::SectionVertex added{at.x(), at.y(), bulgeSecond};
+    if (a.bulge == 0.0) {
+        apply_(new sg::InsertVertexCommand(m_provider, element + 1, added));
+    } else {
+        // An arc is split into two arcs on the same circle: one undo step.
+        auto *split = new QUndoCommand(tr("Insert Vertex"));
+        new sg::SetBulgeCommand(m_provider, element, bulgeFirst, split);
+        new sg::InsertVertexCommand(m_provider, element + 1, added, split);
+        apply_(split);
+    }
+    setSelectedVertices({element + 1});
+}
+
+void SectionGeometryCanvas::nudgeSelection_(double dx, double dy)
+{
+    if (!m_provider || m_selection.isEmpty())
+        return;
+    QVector<sg::SectionVertex> moved = m_provider->vertices();
+    for (int i : std::as_const(m_selection)) {
+        moved[i].x += dx;
+        moved[i].y += dy;
+    }
+    apply_(new sg::BulkSetVerticesCommand(m_provider, std::move(moved), tr("Move Vertices")));
+}
+
+// ── Events ──────────────────────────────────────────────────────────────────
+
+void SectionGeometryCanvas::resizeEvent(QResizeEvent *event)
+{
+    QWidget::resizeEvent(event);
+    if (!m_viewTouched)
+        zoomToExtents();
+}
+
+void SectionGeometryCanvas::mousePressEvent(QMouseEvent *event)
+{
+    const QPointF pos = event->position();
+    m_lastMousePx = m_pressPx = pos;
+    m_dragMoved = false;
+    if (event->button() == Qt::MiddleButton) {
+        m_drag = Drag::Pan;
+        setCursor(Qt::ClosedHandCursor);
+        return;
+    }
+    if (event->button() != Qt::LeftButton || !m_provider)
+        return QWidget::mousePressEvent(event);
+
+    const bool toggle = event->modifiers() & Qt::ControlModifier;
+    if (const int v = vertexAt_(pos); v >= 0) {
+        if (toggle) {
+            QVector<int> s = m_selection;
+            if (s.contains(v))
+                s.removeAll(v);
+            else
+                s.append(v);
+            setSelectedVertices(s);
+            return;
+        }
+        if (!m_selection.contains(v))
+            setSelectedVertices({v});
+        const sg::SectionVertex &vx = m_provider->vertexAt(v);
+        m_drag = Drag::Vertex;
+        m_dragIndex = v;
+        m_dragStart = QPointF(vx.x, vx.y);
+        return;
+    }
+    if (const int a = arcHandleAt_(pos); a >= 0) {
+        m_drag = Drag::Arc;
+        m_dragIndex = a;
+        m_dragStart = QPointF(m_provider->vertexAt(a).bulge, 0.0);
+        return;
+    }
+    if (!toggle)
+        setSelectedVertices({});
+}
+
+void SectionGeometryCanvas::mouseMoveEvent(QMouseEvent *event)
+{
+    const QPointF pos = event->position();
+    if (m_drag == Drag::Pan) {
+        const QPointF d = pos - m_lastMousePx;
+        m_center -= QPointF(d.x() / m_pixelsPerUnit, -d.y() / m_pixelsPerUnit);
+        m_lastMousePx = pos;
+        m_viewTouched = true;
+        update();
+        return;
+    }
+    m_lastMousePx = pos;
+
+    if ((m_drag == Drag::Vertex || m_drag == Drag::Arc) && m_provider &&
+        (event->buttons() & Qt::LeftButton)) {
+        if (!m_dragMoved) {
+            const QPointF d = pos - m_pressPx;
+            if (std::hypot(d.x(), d.y()) < kDragThresholdPx)
+                return;
+            m_dragMoved = true;
+        }
+        const int n = m_provider->vertexCount();
+        if (m_drag == Drag::Arc) {
+            const double bulge =
+                sg::bulgeThroughPoint(m_provider->vertexAt(m_dragIndex),
+                                      m_provider->vertexAt((m_dragIndex + 1) % n), mapToModel(pos));
+            m_provider->setBulgeAt(m_dragIndex, bulge);
+            return;
+        }
+        const Qt::KeyboardModifiers mods = event->modifiers();
+        const bool yOnly = mods & Qt::ShiftModifier;
+        const bool xOnly = mods & Qt::ControlModifier;
+        QPointF raw = mapToModel(pos);
+        if (yOnly)
+            raw.setX(m_dragStart.x());
+        if (xOnly)
+            raw.setY(m_dragStart.y());
+        SectionSnapResult snap;
+        snap.point = raw;
+        if (!(mods & Qt::AltModifier)) {
+            SectionSnapOptions options = m_snap;
+            options.gridStep = gridStep();
+            options.tolerance = kHitPx / m_pixelsPerUnit;
+            options.angles = options.angles && !yOnly && !xOnly; // a diagonal moves both axes
+            snap = snapVertexPosition(raw, m_dragIndex, m_provider->vertices(), options);
+            if (yOnly) {
+                snap.point.setX(m_dragStart.x());
+                snap.alignedXWith = -1;
+                snap.gridX = false;
+            }
+            if (xOnly) {
+                snap.point.setY(m_dragStart.y());
+                snap.alignedYWith = -1;
+                snap.gridY = false;
+            }
+        }
+        m_lastSnap = snap;
+        m_provider->setVertexAt(m_dragIndex, snap.point.x(), snap.point.y());
+        update();
+        return;
+    }
+
+    // Hover feedback.
+    const int hv = m_provider ? vertexAt_(pos) : -1;
+    const int ha = hv < 0 && m_provider ? arcHandleAt_(pos) : -1;
+    if (hv != m_hoverVertex || ha != m_hoverArc) {
+        m_hoverVertex = hv;
+        m_hoverArc = ha;
+        setCursor(hv >= 0 ? Qt::SizeAllCursor : ha >= 0 ? Qt::PointingHandCursor : Qt::ArrowCursor);
+        update();
+    }
+}
+
+void SectionGeometryCanvas::mouseReleaseEvent(QMouseEvent *event)
+{
+    const Drag drag = m_drag;
+    const bool moved = m_dragMoved;
+    m_drag = Drag::None;
+    m_dragMoved = false;
+    m_lastSnap = {};
+    if (drag == Drag::Pan) {
+        unsetCursor();
+        return;
+    }
+    if (!m_provider || !moved || (drag != Drag::Vertex && drag != Drag::Arc)) {
+        update();
+        return QWidget::mouseReleaseEvent(event);
+    }
+    if (drag == Drag::Vertex) {
+        // The provider already holds the new position; the command records the move.
+        const sg::SectionVertex &v = m_provider->vertexAt(m_dragIndex);
+        if (v.x != m_dragStart.x() || v.y != m_dragStart.y())
+            apply_(new sg::MoveVertexCommand(m_provider, m_dragIndex, m_dragStart.x(),
+                                             m_dragStart.y(), v.x, v.y));
+    } else {
+        // SetBulgeCommand reads the old bulge when built: put it back first.
+        const double bulge = m_provider->vertexAt(m_dragIndex).bulge;
+        if (bulge != m_dragStart.x()) {
+            m_provider->setBulgeAt(m_dragIndex, m_dragStart.x());
+            apply_(new sg::SetBulgeCommand(m_provider, m_dragIndex, bulge));
+        }
+    }
+    update();
+}
+
+void SectionGeometryCanvas::mouseDoubleClickEvent(QMouseEvent *event)
+{
+    const QPointF pos = event->position();
+    m_drag = Drag::None;
+    m_dragMoved = false;
+    if (event->button() == Qt::MiddleButton) {
+        zoomToExtents();
+        return;
+    }
+    if (event->button() != Qt::LeftButton || !m_provider)
+        return QWidget::mouseDoubleClickEvent(event);
+    if (vertexAt_(pos) >= 0)
+        return;
+    if (const int a = arcHandleAt_(pos); a >= 0 && m_provider->vertexAt(a).bulge != 0.0) {
+        apply_(new sg::SetBulgeCommand(m_provider, a, 0.0)); // straighten
+        return;
+    }
+    insertOnElement_(elementAt_(pos), mapToModel(pos));
+}
+
+void SectionGeometryCanvas::wheelEvent(QWheelEvent *event)
+{
+    const int steps = event->angleDelta().y();
+    if (steps == 0)
+        return QWidget::wheelEvent(event);
+    zoomBy_(std::pow(kWheelZoomStep, steps / 120.0), event->position());
+    event->accept();
+}
+
+void SectionGeometryCanvas::keyPressEvent(QKeyEvent *event)
+{
+    switch (event->key()) {
+    case Qt::Key_Escape:
+        if (m_drag == Drag::Vertex || m_drag == Drag::Arc) {
+            cancelDrag_();
+            return;
+        }
+        if (!m_selection.isEmpty()) {
+            setSelectedVertices({});
+            return;
+        }
+        break;
+    case Qt::Key_Delete:
+    case Qt::Key_Backspace:
+        if (m_provider && !m_selection.isEmpty() && m_drag == Drag::None) {
+            apply_(new sg::DeleteVerticesCommand(m_provider, m_selection));
+            return;
+        }
+        break;
+    case Qt::Key_Left:
+    case Qt::Key_Right:
+    case Qt::Key_Up:
+    case Qt::Key_Down:
+        if (!m_selection.isEmpty() && m_drag == Drag::None) {
+            const double s = gridStep();
+            const int k = event->key();
+            nudgeSelection_(k == Qt::Key_Left    ? -s
+                            : k == Qt::Key_Right ? s
+                                                 : 0.0,
+                            k == Qt::Key_Down ? -s
+                            : k == Qt::Key_Up ? s
+                                              : 0.0);
+            return;
+        }
+        break;
+    default:
+        break;
+    }
+    QWidget::keyPressEvent(event);
+}
+
+void SectionGeometryCanvas::leaveEvent(QEvent *event)
+{
+    QWidget::leaveEvent(event);
+    if (m_hoverVertex >= 0 || m_hoverArc >= 0) {
+        m_hoverVertex = m_hoverArc = -1;
+        update();
+    }
+}
+
+// ── Painting ────────────────────────────────────────────────────────────────
+
+void SectionGeometryCanvas::paintEvent(QPaintEvent *)
+{
+    QPainter p(this);
+    p.setRenderHint(QPainter::Antialiasing);
+    const QPalette &pal = palette();
+    p.fillRect(rect(), pal.color(QPalette::Base));
+
+    // Grid, with labels along the bottom and left edges.
+    const double step = gridStep();
+    const QPointF lo = mapToModel(QPointF(0.0, height()));
+    const QPointF hi = mapToModel(QPointF(width(), 0.0));
+    QColor minor = pal.color(QPalette::Mid);
+    minor.setAlphaF(0.35);
+    const QColor axis = pal.color(QPalette::Mid);
+    const QColor labelInk = pal.color(QPalette::PlaceholderText);
+    const QFontMetricsF fm(font());
+    const double stepPx = step * m_pixelsPerUnit;
+    // Label every line, or every few when the labels would touch.
+    const long long labelEveryX = std::max(
+        1LL, std::llround(std::ceil((fm.horizontalAdvance(gridLabel(-8.88888 * step, step)) + 8.0) /
+                                    stepPx)));
+    const long long labelEveryY =
+        std::max(1LL, std::llround(std::ceil(1.5 * fm.height() / stepPx)));
+    for (long long k = std::llround(std::ceil(lo.x() / step)); k * step <= hi.x(); ++k) {
+        const double x = mapFromModel({k * step, 0.0}).x();
+        p.setPen(QPen(k == 0 ? axis : minor, 1.0));
+        p.drawLine(QPointF(x, 0.0), QPointF(x, height()));
+        if (k % labelEveryX == 0) {
+            p.setPen(labelInk);
+            p.drawText(QPointF(x + 2.0, height() - 4.0), gridLabel(k * step, step));
+        }
+    }
+    for (long long k = std::llround(std::ceil(lo.y() / step)); k * step <= hi.y(); ++k) {
+        const double y = mapFromModel({0.0, k * step}).y();
+        p.setPen(QPen(k == 0 ? axis : minor, 1.0));
+        p.drawLine(QPointF(0.0, y), QPointF(width(), y));
+        if (k % labelEveryY == 0) {
+            p.setPen(labelInk);
+            p.drawText(QPointF(4.0, y - 3.0), gridLabel(k * step, step));
+        }
+    }
+
+    const int n = m_provider ? m_provider->vertexCount() : 0;
+    if (n == 0) {
+        p.setPen(pal.color(QPalette::PlaceholderText));
+        p.drawText(rect(), Qt::AlignCenter, tr("No vertices"));
+        return;
+    }
+    const QVector<sg::SectionVertex> &vs = m_provider->vertices();
+
+    // Boundary path in pixels.
+    QPainterPath outline;
+    QVector<QPolygonF> elements(n);
+    for (int i = 0; i < n; ++i) {
+        const sg::SectionVertex &a = vs[i];
+        const sg::SectionVertex &b = vs[(i + 1) % n];
+        QPolygonF &poly = elements[i];
+        for (const QPointF &q : sg::sampleElement(a, b))
+            poly << mapFromModel(q);
+        poly << mapFromModel({b.x, b.y});
+        if (i == 0)
+            outline.moveTo(poly.first());
+        for (int k = 1; k < poly.size(); ++k)
+            outline.lineTo(poly[k]);
+    }
+    outline.closeSubpath();
+
+    if (n >= 3) {
+        p.fillPath(outline, diagramFillColor(DiagramRole::Conduit, pal));
+        const double level = waterLevel();
+        if (std::isfinite(level)) {
+            const double y = mapFromModel({0.0, level}).y();
+            QPainterPath below;
+            below.addRect(QRectF(QPointF(0.0, y), QPointF(width(), height())));
+            p.fillPath(outline.intersected(below), diagramFillColor(DiagramRole::Water, pal));
+            // The surface, only where it is inside the section.
+            p.save();
+            p.setClipPath(outline);
+            p.setPen(QPen(diagramStrokeColor(DiagramRole::Accent, pal), 1.2));
+            p.drawLine(QPointF(0.0, y), QPointF(width(), y));
+            p.restore();
+        }
+    }
+
+    // Boundary stroke; an open section's closing element is its free top, drawn dashed.
+    const int editable = editableElements(*m_provider);
+    QPen wall(diagramStrokeColor(DiagramRole::Conduit, pal), 1.6);
+    wall.setJoinStyle(Qt::RoundJoin);
+    p.setBrush(Qt::NoBrush);
+    for (int i = 0; i < n; ++i) {
+        if (i >= editable) {
+            QPen top(pal.color(QPalette::Mid), 1.0, Qt::DashLine);
+            p.setPen(top);
+        } else {
+            p.setPen(wall);
+        }
+        p.drawPolyline(elements[i]);
+    }
+
+    // Snap guides while a vertex is dragged.
+    if (m_drag == Drag::Vertex && m_dragMoved) {
+        QPen guide(pal.color(QPalette::Highlight), 1.0, Qt::DashLine);
+        p.setPen(guide);
+        const QPointF at = mapFromModel(m_lastSnap.point);
+        if (m_lastSnap.alignedXWith >= 0) {
+            const sg::SectionVertex &o = vs[m_lastSnap.alignedXWith];
+            p.drawLine(at, mapFromModel({o.x, o.y}));
+        }
+        if (m_lastSnap.alignedYWith >= 0) {
+            const sg::SectionVertex &o = vs[m_lastSnap.alignedYWith];
+            p.drawLine(at, mapFromModel({o.x, o.y}));
+        }
+        if (m_lastSnap.angleFrom >= 0) {
+            const sg::SectionVertex &o = vs[m_lastSnap.angleFrom];
+            p.drawLine(at, mapFromModel({o.x, o.y}));
+        }
+    }
+
+    // Arc handles, then vertex handles on top.
+    const QColor handleFill = pal.color(QPalette::Base);
+    const QColor highlight = pal.color(QPalette::Highlight);
+    for (int i = 0; i < editable; ++i) {
+        const QPointF c = mapFromModel(sg::elementMidpoint(vs[i], vs[(i + 1) % n]));
+        const bool hot = i == m_hoverArc || (m_drag == Drag::Arc && i == m_dragIndex);
+        p.setPen(QPen(diagramStrokeColor(DiagramRole::Accent, pal), 1.2));
+        p.setBrush(hot ? highlight : handleFill);
+        p.drawEllipse(c, kArcHandleRadiusPx, kArcHandleRadiusPx);
+    }
+    const double h = 0.5 * kVertexHandlePx;
+    for (int i = 0; i < n; ++i) {
+        const QPointF c = mapFromModel({vs[i].x, vs[i].y});
+        const bool selected = m_selection.contains(i);
+        p.setPen(QPen(i == m_hoverVertex ? highlight : pal.color(QPalette::WindowText), 1.2));
+        p.setBrush(selected ? highlight : handleFill);
+        p.drawRect(QRectF(c.x() - h, c.y() - h, kVertexHandlePx, kVertexHandlePx));
+    }
+
+    if (hasFocus()) {
+        p.setPen(QPen(highlight, 1.0));
+        p.setBrush(Qt::NoBrush);
+        p.drawRect(QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5));
+    }
+}
+
+} // namespace openswmmvis::sectionview

@@ -664,6 +664,9 @@ set(
         include/sectiongeometry/sectiongeometryregistry.h
         include/sectiongeometry/sectiongeometryundocommands.h
         include/ui/models/sectionvertextablemodel.h
+        include/ui/sectionview/sectiongeometrysnap.h
+        include/ui/sectionview/sectiongeometrycanvas.h
+        include/ui/sectionview/sectiondepthscrubber.h
 
         # ── Street ([STREETS] parametric cross-sections) ─────────────────────
         include/street/streetprovider.h
@@ -1606,6 +1609,9 @@ set(
         src/sectiongeometry/sectiongeometryregistry.cpp
         src/sectiongeometry/sectiongeometryundocommands.cpp
         src/ui/models/sectionvertextablemodel.cpp
+        src/ui/sectionview/sectiongeometrysnap.cpp
+        src/ui/sectionview/sectiongeometrycanvas.cpp
+        src/ui/sectionview/sectiondepthscrubber.cpp
 
         # ── Street ([STREETS] parametric cross-sections) ─────────────────────
         src/street/streetprovider.cpp

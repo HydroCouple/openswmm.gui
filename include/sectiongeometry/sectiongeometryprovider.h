@@ -28,6 +28,8 @@
 #define OPENSWMMVIS_SECTIONGEOMETRY_SECTIONGEOMETRYPROVIDER_H
 
 #include <QObject>
+#include <QPointF>
+#include <QRectF>
 #include <QString>
 #include <QVector>
 
@@ -100,6 +102,47 @@ double segmentLength(const SectionVertex &a, const SectionVertex &b);
  * @return False when the chord is not positive, a value is not finite, or the radius is shorter
  *         than half the chord. */
 bool bulgeForRadius(double chord, double radius, double sign, double *bulge);
+
+/*! \brief The point halfway along the element from \p a to \p b (the chord's midpoint when
+ *  straight). A positive bulge puts it to the right of the direction of travel.
+ * @param[in] a Start vertex; its bulge shapes the element.
+ * @param[in] b End vertex.
+ * @return The midpoint in the vertices' units. */
+QPointF elementMidpoint(const SectionVertex &a, const SectionVertex &b);
+
+/*! \brief Bulge of the arc from \p a to \p b whose midpoint is offset from the chord as far as
+ *  \p p is (the sagitta), so dragging an arc handle anywhere sets the bulge.
+ * @param[in] a Start vertex (its own bulge is ignored).
+ * @param[in] b End vertex.
+ * @param[in] p Point the arc should bow toward, in the vertices' units.
+ * @return Bulge clamped to [-1, 1]; 0 when the chord has no length. */
+double bulgeThroughPoint(const SectionVertex &a, const SectionVertex &b, const QPointF &p);
+
+/*! \brief Split the element from \p a to \p b at the point on it nearest \p p, keeping its shape.
+ * @param[in] a Start vertex; its bulge shapes the element.
+ * @param[in] b End vertex.
+ * @param[in] p Point near the element.
+ * @param[out] at Receives the split point on the element.
+ * @param[out] bulgeFirst Receives the bulge from \p a to the split point.
+ * @param[out] bulgeSecond Receives the bulge from the split point to \p b.
+ * @return False when the nearest point is an end of the element or the element has no length. */
+bool splitElement(const SectionVertex &a, const SectionVertex &b, const QPointF &p, QPointF *at,
+                  double *bulgeFirst, double *bulgeSecond);
+
+/*! \brief Distance from \p p to the element from \p a to \p b (to the arc itself, not its chord).
+ * @return Distance in the vertices' units. */
+double distanceToElement(const SectionVertex &a, const SectionVertex &b, const QPointF &p);
+
+/*! \brief Points along the element from \p a to \p b, for drawing: \p a first, \p b left out,
+ *  at most \p maxStepRadians of arc apart (a straight element gives \p a alone).
+ * @return Points in the vertices' units. */
+QVector<QPointF> sampleElement(const SectionVertex &a, const SectionVertex &b,
+                               double maxStepRadians = 0.0654498469497873); // pi / 48
+
+/*! \brief Exact bounds of the closed boundary, the extreme points of every arc included.
+ * @param[in] vertices The boundary (the last vertex joins the first).
+ * @return Bounding rectangle in the vertices' units (y up); null for no vertices. */
+QRectF boundaryBounds(const QVector<SectionVertex> &vertices);
 
 class SectionGeometryProvider : public QObject
 {

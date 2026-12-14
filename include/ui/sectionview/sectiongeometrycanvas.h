@@ -1,0 +1,145 @@
+/**
+ * @file      sectiongeometrycanvas.h
+ * @author    Caleb Buahin <caleb.buahin@gmail.com>
+ * @date      2026
+ * @license   GPL-3.0-or-later
+ * @brief     Issue #15 — the section geometry editor's canvas.
+ *
+ * An equal-aspect view of one SectionGeometryProvider's boundary in the curve's own coordinates
+ * (what the vertex table shows), with a labeled grid, the water below the depth scrubber, a square
+ * handle on every vertex and a round handle halfway along every element.
+ *
+ * - Drag a vertex to move it (Shift: Y only, Ctrl: X only, Alt: no snapping, Esc cancels); the
+ *   move is one undo step on release.
+ * - Drag a round handle to bend the element into an arc; double-click it to straighten it.
+ * - Double-click an element elsewhere to insert a vertex there; an arc is split so its shape stays.
+ * - Click selects a vertex, Ctrl/Cmd+click toggles it; Delete removes the selection; the arrow
+ *   keys move it by one grid step.
+ * - Scroll to zoom, hold the middle button to pan, double-click it to zoom to extents. The view
+ *   is not re-fitted when the boundary changes, so the picture stays put while editing.
+ *
+ * With an undo stack set, each edit is one command on it; without one, edits go straight to the
+ * provider. Nothing is computed here that the engine computes: the water level comes from the
+ * depth the host passes in.
+ * @copyright Copyright (c) 2026 Caleb Buahin. All rights reserved.
+ */
+
+#ifndef OPENSWMMVIS_SECTIONVIEW_SECTIONGEOMETRYCANVAS_H
+#define OPENSWMMVIS_SECTIONVIEW_SECTIONGEOMETRYCANVAS_H
+
+#include "ui/sectionview/sectiongeometrysnap.h"
+
+#include <QPointF>
+#include <QPointer>
+#include <QVector>
+#include <QWidget>
+
+class QUndoCommand;
+class QUndoStack;
+
+namespace openswmmvis::sectiongeometry
+{
+class SectionGeometryProvider;
+}
+
+namespace openswmmvis::sectionview
+{
+
+class SectionGeometryCanvas : public QWidget
+{
+    Q_OBJECT
+
+public:
+    explicit SectionGeometryCanvas(QWidget *parent = nullptr);
+    ~SectionGeometryCanvas() override;
+
+    /** @brief Show \p provider (borrowed; null shows nothing), clear the selection and zoom to
+     *  its extents. */
+    void setProvider(sectiongeometry::SectionGeometryProvider *provider);
+    sectiongeometry::SectionGeometryProvider *provider() const noexcept;
+    /** @brief Push edits on \p stack (borrowed; null edits the provider directly). */
+    void setUndoStack(QUndoStack *stack);
+
+    /** @brief Fill the section with water to \p depth, in the engine's section units (measured
+     *  from the lowest point, scale applied). A negative or non-finite depth hides the water. */
+    void setWaterDepth(double depth);
+    double waterDepth() const noexcept { return m_waterDepth; }
+    /** @return The water surface in the curve's coordinates, or NaN when no water is shown. */
+    double waterLevel() const;
+
+    QVector<int> selectedVertices() const { return m_selection; }
+    /** @brief Select \p indices (out-of-range ones are dropped). */
+    void setSelectedVertices(QVector<int> indices);
+
+    void setSnapToGrid(bool on) { m_snap.grid = on; }
+    void setSnapToVertices(bool on) { m_snap.vertices = on; }
+    void setSnapToAngles(bool on) { m_snap.angles = on; }
+
+    /** @return Grid spacing in model units at the current zoom (1, 2 or 5 times a power of 10). */
+    double gridStep() const;
+    /** @return Screen pixels per model unit at the current zoom. */
+    double pixelsPerUnit() const noexcept { return m_pixelsPerUnit; }
+    QPointF mapToModel(const QPointF &px) const;
+    QPointF mapFromModel(const QPointF &model) const;
+
+    QSize sizeHint() const override;
+    QSize minimumSizeHint() const override;
+
+public slots:
+    /** @brief Fit the boundary into the widget. */
+    void zoomToExtents();
+
+signals:
+    void selectionChanged();
+
+protected:
+    void paintEvent(QPaintEvent *event) override;
+    void resizeEvent(QResizeEvent *event) override;
+    void mousePressEvent(QMouseEvent *event) override;
+    void mouseMoveEvent(QMouseEvent *event) override;
+    void mouseReleaseEvent(QMouseEvent *event) override;
+    void mouseDoubleClickEvent(QMouseEvent *event) override;
+    void wheelEvent(QWheelEvent *event) override;
+    void keyPressEvent(QKeyEvent *event) override;
+    void leaveEvent(QEvent *event) override;
+
+private:
+    enum class Drag { None, Vertex, Arc, Pan };
+
+    int vertexAt_(const QPointF &px) const;
+    int arcHandleAt_(const QPointF &px) const;
+    int elementAt_(const QPointF &px) const;
+    void zoomBy_(double factor, const QPointF &anchorPx);
+    void apply_(QUndoCommand *command);
+    void cancelDrag_();
+    void insertOnElement_(int element, const QPointF &modelPoint);
+    void nudgeSelection_(double dx, double dy);
+    void onStructureChanged_();
+
+    QPointer<sectiongeometry::SectionGeometryProvider> m_provider;
+    QPointer<QUndoStack> m_undo;
+    QVector<int> m_selection;
+    SectionSnapOptions m_snap;
+    SectionSnapResult m_lastSnap; ///< Guides shown while a vertex is dragged.
+
+    double m_pixelsPerUnit = 100.0;
+    double m_fitPixelsPerUnit =
+        100.0;                  ///< Zoom of the last fit; zooming stays within a range of it.
+    QPointF m_center;           ///< Model point at the widget's center.
+    bool m_viewTouched = false; ///< Zoomed or panned: a resize no longer re-fits.
+
+    Drag m_drag = Drag::None;
+    int m_dragIndex = -1;
+    QPointF m_dragStart; ///< Vertex position, or (bulge, 0) for an arc, when the drag began.
+    QPointF m_pressPx;
+    bool m_dragMoved = false; ///< The pointer left the press point: the drag edits.
+    QPointF m_lastMousePx;
+    int m_hoverVertex = -1;
+    int m_hoverArc = -1;
+
+    double m_waterDepth = -1.0;
+};
+
+} // namespace openswmmvis::sectionview
+
+#endif // OPENSWMMVIS_SECTIONVIEW_SECTIONGEOMETRYCANVAS_H

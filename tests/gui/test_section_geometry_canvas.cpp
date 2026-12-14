@@ -1,0 +1,655 @@
+/**
+ * @file      test_section_geometry_canvas.cpp
+ * @brief     Section geometry editor canvas (issue #15, Phase 3): geometry helpers, snapping,
+ *            the canvas's view, drags, insert, selection and keys, and the depth scrubber.
+ * @author    Caleb Buahin <caleb.buahin@gmail.com>
+ * @date      2026
+ * @license   GPL-3.0-or-later
+ *
+ * Rendered canvases are written as PNGs to SECTION_CANVAS_OUT (tests/output/section_geometry_canvas)
+ * for review.
+ * @copyright Copyright (c) 2026 Caleb Buahin. All rights reserved.
+ */
+
+#include "sectiongeometry/sectiongeometryprovider.h"
+#include "ui/sectionview/sectiondepthscrubber.h"
+#include "ui/sectionview/sectiondiagram.h"
+#include "ui/sectionview/sectiongeometrycanvas.h"
+#include "ui/sectionview/sectiongeometrysnap.h"
+
+#include <QDir>
+#include <QDoubleSpinBox>
+#include <QImage>
+#include <QLabel>
+#include <QSignalSpy>
+#include <QSlider>
+#include <QTest>
+#include <QUndoStack>
+#include <QWheelEvent>
+
+#include <algorithm>
+#include <cmath>
+#include <limits>
+
+namespace sg = openswmmvis::sectiongeometry;
+using openswmmvis::sectiongeometry::SectionFullProperties;
+using openswmmvis::sectiongeometry::SectionGeometryProvider;
+using openswmmvis::sectiongeometry::SectionVertex;
+using openswmmvis::sectionview::SectionDepthScrubber;
+using openswmmvis::sectionview::SectionGeometryCanvas;
+using openswmmvis::sectionview::SectionSnapOptions;
+using openswmmvis::sectionview::snapVertexPosition;
+
+namespace
+{
+
+constexpr double kPi = 3.14159265358979323846;
+const double kQuarterBulge = std::tan(kPi / 8.0);
+
+QVector<SectionVertex> square(double s = 1.0)
+{
+    return {{0.0, 0.0, 0.0}, {s, 0.0, 0.0}, {s, s, 0.0}, {0.0, s, 0.0}};
+}
+
+QVector<SectionVertex> circle4(double r)
+{
+    return {{r, 0.0, kQuarterBulge},
+            {0.0, r, kQuarterBulge},
+            {-r, 0.0, kQuarterBulge},
+            {0.0, -r, kQuarterBulge}};
+}
+
+QVector<SectionVertex> channel()
+{
+    return {{-2.4, 4.8, 0.0}, {-2.4, 0.0, 0.0}, {2.4, 0.0, 0.0}, {2.4, 4.8, 0.0}};
+}
+
+QVector<SectionVertex> bowTie()
+{
+    return {{0.0, 0.0, 0.0}, {1.0, 1.0, 0.0}, {1.0, 0.0, 0.0}, {0.0, 1.0, 0.0}};
+}
+
+bool close(double a, double b, double tol = 1e-9)
+{
+    return std::abs(a - b) <= tol * std::max({1.0, std::abs(a), std::abs(b)});
+}
+
+bool closePt(const QPointF &a, const QPointF &b, double tol = 1e-9)
+{
+    return close(a.x(), b.x(), tol) && close(a.y(), b.y(), tol);
+}
+
+void mouse(QWidget *w, QEvent::Type type, const QPointF &pos, Qt::MouseButton button,
+           Qt::MouseButtons buttons, Qt::KeyboardModifiers mods = Qt::NoModifier)
+{
+    QMouseEvent ev(type, pos, w->mapToGlobal(pos), button, buttons, mods);
+    QCoreApplication::sendEvent(w, &ev);
+}
+
+/*! Press at \p from (no modifiers), move through the midpoint to \p to with \p mods, release. */
+void dragTo(QWidget *w, const QPointF &from, const QPointF &to,
+            Qt::KeyboardModifiers mods = Qt::NoModifier)
+{
+    mouse(w, QEvent::MouseButtonPress, from, Qt::LeftButton, Qt::LeftButton);
+    mouse(w, QEvent::MouseMove, (from + to) / 2.0, Qt::NoButton, Qt::LeftButton, mods);
+    mouse(w, QEvent::MouseMove, to, Qt::NoButton, Qt::LeftButton, mods);
+    mouse(w, QEvent::MouseButtonRelease, to, Qt::LeftButton, Qt::NoButton, mods);
+}
+
+void click(QWidget *w, const QPointF &at, Qt::KeyboardModifiers mods = Qt::NoModifier)
+{
+    mouse(w, QEvent::MouseButtonPress, at, Qt::LeftButton, Qt::LeftButton, mods);
+    mouse(w, QEvent::MouseButtonRelease, at, Qt::LeftButton, Qt::NoButton, mods);
+}
+
+void doubleClick(QWidget *w, const QPointF &at, Qt::MouseButton b = Qt::LeftButton)
+{
+    mouse(w, QEvent::MouseButtonPress, at, b, b);
+    mouse(w, QEvent::MouseButtonRelease, at, b, Qt::NoButton);
+    mouse(w, QEvent::MouseButtonDblClick, at, b, b);
+    mouse(w, QEvent::MouseButtonRelease, at, b, Qt::NoButton);
+}
+
+/*! A 400 x 400 canvas on \p p, fitted, with every snap off unless asked. */
+void setUp(SectionGeometryCanvas &c, SectionGeometryProvider *p, QUndoStack *stack,
+           bool snapping = false)
+{
+    c.resize(400, 400);
+    c.setProvider(p);
+    c.setUndoStack(stack);
+    c.setSnapToGrid(snapping);
+    c.setSnapToVertices(snapping);
+    c.setSnapToAngles(snapping);
+    c.show();
+    c.zoomToExtents();
+}
+
+QString outDir()
+{
+#ifdef SECTION_CANVAS_OUT
+    return QStringLiteral(SECTION_CANVAS_OUT);
+#else
+    return {};
+#endif
+}
+
+} // namespace
+
+class TestSectionGeometryCanvas : public QObject
+{
+    Q_OBJECT
+
+private slots:
+    // ── Geometry helpers ────────────────────────────────────────────────────
+
+    void elementMidpointAndBulgeThroughPointAgree()
+    {
+        const auto c = circle4(0.6);
+        QVERIFY(closePt(sg::elementMidpoint(c[0], c[1]),
+                        QPointF(0.6 * std::sqrt(0.5), 0.6 * std::sqrt(0.5))));
+        const SectionVertex a{0.0, 0.0, 0.0}, b{1.0, 0.0, 0.0};
+        QVERIFY(closePt(sg::elementMidpoint(a, b), QPointF(0.5, 0.0)));
+
+        for (double bulge : {kQuarterBulge, -0.3, 0.0, 1.0}) {
+            SectionVertex s{0.2, 0.1, bulge};
+            const SectionVertex e{1.3, 0.7, 0.0};
+            QVERIFY2(close(sg::bulgeThroughPoint(s, e, sg::elementMidpoint(s, e)), bulge),
+                     qPrintable(QString::number(bulge)));
+        }
+        // Traveling +x, a positive bulge bows to the right (down).
+        QVERIFY(close(sg::bulgeThroughPoint(a, b, {0.5, -0.25}), 0.5));
+        QCOMPARE(sg::bulgeThroughPoint(a, b, {0.5, -9.0}), 1.0);
+        QCOMPARE(sg::bulgeThroughPoint(a, b, {0.5, 9.0}), -1.0);
+        QCOMPARE(sg::bulgeThroughPoint(a, a, {0.5, 9.0}), 0.0);
+    }
+
+    void splitElementKeepsTheShape()
+    {
+        const auto c = circle4(0.6);
+        const QPointF near(0.66 * std::cos(kPi / 8), 0.66 * std::sin(kPi / 8)); // off the arc
+        QPointF at;
+        double b1 = 0, b2 = 0;
+        QVERIFY(sg::splitElement(c[0], c[1], near, &at, &b1, &b2));
+        QVERIFY(closePt(at, QPointF(0.6 * std::cos(kPi / 8), 0.6 * std::sin(kPi / 8))));
+        QVERIFY(close(b1, std::tan(kPi / 32)));
+        QVERIFY(close(b2, std::tan(3 * kPi / 32)));
+
+        const SectionVertex a{0.0, 0.0, 0.0}, b{1.0, 0.0, 0.0};
+        QVERIFY(sg::splitElement(a, b, {0.25, 0.1}, &at, &b1, &b2));
+        QVERIFY(closePt(at, QPointF(0.25, 0.0)));
+        QCOMPARE(b1, 0.0);
+        QCOMPARE(b2, 0.0);
+        QVERIFY(!sg::splitElement(a, b, {-0.5, 0.0}, &at, &b1, &b2)); // beyond the start
+        QVERIFY(!sg::splitElement(a, a, {0.0, 0.0}, &at, &b1, &b2));  // no length
+    }
+
+    void distanceBoundsAndSampling()
+    {
+        const auto c = circle4(0.6);
+        QVERIFY(close(sg::distanceToElement(c[0], c[1], {0.0, 0.0}), 0.6));
+        QVERIFY(sg::distanceToElement(c[0], c[1], sg::elementMidpoint(c[0], c[1])) < 1e-12);
+        const SectionVertex a{0.0, 0.0, 0.0}, b{1.0, 0.0, 0.0};
+        QVERIFY(close(sg::distanceToElement(a, b, {0.5, 0.3}), 0.3));
+        QVERIFY(close(sg::distanceToElement(a, b, {2.0, 0.0}), 1.0));
+
+        const QRectF cb = sg::boundaryBounds(c);
+        QVERIFY(closePt(cb.topLeft(), QPointF(-0.6, -0.6)));
+        QVERIFY(closePt(cb.bottomRight(), QPointF(0.6, 0.6)));
+        auto sq = square();
+        sq[0].bulge = 1.0; // the bottom becomes a half circle hanging below
+        const QRectF sb = sg::boundaryBounds(sq);
+        QVERIFY(close(sb.top(), -0.5)); // y up: top() is the smallest y
+        QVERIFY(sg::boundaryBounds({}).isNull());
+
+        const auto arc = sg::sampleElement(c[0], c[1]);
+        QVERIFY(arc.size() >= 8);
+        QVERIFY(closePt(arc.first(), QPointF(0.6, 0.0)));
+        for (const QPointF &p : arc)
+            QVERIFY(close(std::hypot(p.x(), p.y()), 0.6));
+        QCOMPARE(sg::sampleElement(a, b).size(), 1);
+    }
+
+    // ── Snapping ────────────────────────────────────────────────────────────
+
+    void snapsToAnotherVertexBeforeTheGrid()
+    {
+        const auto v = square();
+        SectionSnapOptions o;
+        o.grid = false;
+        o.tolerance = 0.05;
+        auto r = snapVertexPosition({1.03, 0.5}, 2, v, o);
+        QCOMPARE(r.point.x(), 1.0);
+        QCOMPARE(r.point.y(), 0.5);
+        QCOMPARE(r.alignedXWith, 1);
+        QCOMPARE(r.alignedYWith, -1);
+
+        o.grid = true;
+        o.gridStep = 0.25;
+        r = snapVertexPosition({1.02, 0.6}, 2, v, o);
+        QCOMPARE(r.point, QPointF(1.0, 0.5));
+        QVERIFY(r.alignedXWith >= 0);
+        QVERIFY(r.gridY);
+        QVERIFY(!r.gridX);
+
+        r = snapVertexPosition({0.66, 0.2}, 2, v, o); // off both diagonals and every vertex
+        QCOMPARE(r.point, QPointF(0.75, 0.25));
+        QVERIFY(r.gridX && r.gridY);
+
+        // The vertex being moved is not a target: it would stick where it was.
+        auto kite = v;
+        kite[2] = {1.3, 1.1, 0.0};
+        o.grid = false;
+        r = snapVertexPosition({1.32, 1.12}, 2, kite, o);
+        QCOMPARE(r.point, QPointF(1.32, 1.12));
+        QCOMPARE(r.alignedXWith, -1);
+        QCOMPARE(r.alignedYWith, -1);
+    }
+
+    void snapsToADiagonalFromANeighbor()
+    {
+        const auto v = square();
+        SectionSnapOptions o;
+        o.grid = false;
+        o.tolerance = 0.05;
+        const auto r = snapVertexPosition({1.52, 0.49}, 2, v, o);
+        QCOMPARE(r.angleFrom, 1);
+        QVERIFY(close(r.point.x() - 1.0, r.point.y())); // on the 45-degree line from (1, 0)
+        QVERIFY(close(r.point.x(), 1.505, 1e-9));
+
+        o.angles = false;
+        o.vertices = false;
+        const auto raw = snapVertexPosition({1.52, 0.49}, 2, v, o);
+        QCOMPARE(raw.point, QPointF(1.52, 0.49));
+        QCOMPARE(raw.angleFrom, -1);
+    }
+
+    // ── Canvas view ─────────────────────────────────────────────────────────
+
+    void viewIsEqualAspectWithYUp()
+    {
+        SectionGeometryProvider p(QStringLiteral("SQ"));
+        QVERIFY(p.setAllVertices(square()));
+        SectionGeometryCanvas c;
+        setUp(c, &p, nullptr);
+        QVERIFY(c.focusPolicy() & Qt::ClickFocus);
+        QVERIFY(!c.accessibleName().isEmpty());
+
+        const QPointF o = c.mapFromModel({0, 0}), x1 = c.mapFromModel({1, 0}),
+                      y1 = c.mapFromModel({0, 1});
+        QVERIFY(c.rect().contains(o.toPoint()));
+        QVERIFY(c.rect().contains(c.mapFromModel({1, 1}).toPoint()));
+        QVERIFY(close(x1.x() - o.x(), o.y() - y1.y())); // same scale on both axes, y up
+        QVERIFY(x1.x() > o.x());
+        QVERIFY(closePt(c.mapToModel(c.mapFromModel({0.3, 0.7})), QPointF(0.3, 0.7)));
+
+        const double step = c.gridStep();
+        QVERIFY(step * c.pixelsPerUnit() >= 24.0);
+        const double mant = step / std::pow(10.0, std::floor(std::log10(step)));
+        QVERIFY(close(mant, 1.0) || close(mant, 2.0) || close(mant, 5.0));
+    }
+
+    void wheelZoomKeepsThePointUnderTheCursor()
+    {
+        SectionGeometryProvider p(QStringLiteral("SQ"));
+        QVERIFY(p.setAllVertices(square()));
+        SectionGeometryCanvas c;
+        setUp(c, &p, nullptr);
+        const QPointF at(130.0, 170.0);
+        const QPointF before = c.mapToModel(at);
+        const double ppu = c.pixelsPerUnit();
+        QWheelEvent wheel(at, c.mapToGlobal(at), QPoint(), QPoint(0, 120), Qt::NoButton,
+                          Qt::NoModifier, Qt::NoScrollPhase, false);
+        QCoreApplication::sendEvent(&c, &wheel);
+        QVERIFY(c.pixelsPerUnit() > ppu);
+        QVERIFY(closePt(c.mapToModel(at), before, 1e-9));
+        doubleClick(&c, at, Qt::MiddleButton);
+        QVERIFY(close(c.pixelsPerUnit(), ppu));
+    }
+
+    // ── Vertex drags ────────────────────────────────────────────────────────
+
+    void draggingAVertexIsOneUndoStep()
+    {
+        SectionGeometryProvider p(QStringLiteral("SQ"));
+        QVERIFY(p.setAllVertices(square()));
+        QUndoStack stack;
+        SectionGeometryCanvas c;
+        setUp(c, &p, &stack);
+        dragTo(&c, c.mapFromModel({1, 1}), c.mapFromModel({1.3, 1.2}));
+        QVERIFY(closePt(QPointF(p.vertexAt(2).x, p.vertexAt(2).y), QPointF(1.3, 1.2)));
+        QCOMPARE(stack.count(), 1);
+        stack.undo();
+        QCOMPARE(p.vertexAt(2).x, 1.0);
+        QCOMPARE(p.vertexAt(2).y, 1.0);
+        stack.redo();
+        QVERIFY(close(p.vertexAt(2).x, 1.3));
+    }
+
+    void shiftAndCtrlLockAnAxis()
+    {
+        SectionGeometryProvider p(QStringLiteral("SQ"));
+        QVERIFY(p.setAllVertices(square()));
+        QUndoStack stack;
+        SectionGeometryCanvas c;
+        setUp(c, &p, &stack);
+        dragTo(&c, c.mapFromModel({1, 1}), c.mapFromModel({1.3, 1.2}), Qt::ShiftModifier);
+        QCOMPARE(p.vertexAt(2).x, 1.0); // Shift: Y only
+        QVERIFY(close(p.vertexAt(2).y, 1.2));
+        dragTo(&c, c.mapFromModel({1, 1.2}), c.mapFromModel({1.4, 1.5}), Qt::ControlModifier);
+        QVERIFY(close(p.vertexAt(2).x, 1.4)); // Ctrl: X only
+        QVERIFY(close(p.vertexAt(2).y, 1.2));
+        QCOMPARE(stack.count(), 2);
+    }
+
+    void escapeCancelsADrag()
+    {
+        SectionGeometryProvider p(QStringLiteral("SQ"));
+        QVERIFY(p.setAllVertices(square()));
+        QUndoStack stack;
+        SectionGeometryCanvas c;
+        setUp(c, &p, &stack);
+        const QPointF from = c.mapFromModel({1, 1}), to = c.mapFromModel({1.3, 1.3});
+        mouse(&c, QEvent::MouseButtonPress, from, Qt::LeftButton, Qt::LeftButton);
+        mouse(&c, QEvent::MouseMove, to, Qt::NoButton, Qt::LeftButton);
+        QVERIFY(close(p.vertexAt(2).x, 1.3));
+        QTest::keyClick(&c, Qt::Key_Escape);
+        mouse(&c, QEvent::MouseButtonRelease, to, Qt::LeftButton, Qt::NoButton);
+        QCOMPARE(p.vertexAt(2).x, 1.0);
+        QCOMPARE(p.vertexAt(2).y, 1.0);
+        QCOMPARE(stack.count(), 0);
+    }
+
+    void dragSnapsUnlessAltIsHeld()
+    {
+        SectionGeometryProvider p(QStringLiteral("SQ"));
+        QVERIFY(p.setAllVertices(square()));
+        QUndoStack stack;
+        SectionGeometryCanvas c;
+        setUp(c, &p, &stack);
+        c.setSnapToVertices(true);
+        const double tol = 8.0 / c.pixelsPerUnit();
+        const double y = 0.75 * tol; // inside the capture distance of y = 0, past the drag start
+
+        dragTo(&c, c.mapFromModel({1, 1}), c.mapFromModel({1.6, y}));
+        QCOMPARE(p.vertexAt(2).y, 0.0); // took vertices 0 and 1's Y
+        QVERIFY(close(p.vertexAt(2).x, 1.6));
+
+        dragTo(&c, c.mapFromModel({1.6, 0.0}), c.mapFromModel({1.6, y}), Qt::AltModifier);
+        QVERIFY(close(p.vertexAt(2).y, y));
+    }
+
+    // ── Arc handles ─────────────────────────────────────────────────────────
+
+    void draggingAnArcHandleSetsTheBulge()
+    {
+        SectionGeometryProvider p(QStringLiteral("SQ"));
+        QVERIFY(p.setAllVertices(square()));
+        QUndoStack stack;
+        SectionGeometryCanvas c;
+        setUp(c, &p, &stack);
+        dragTo(&c, c.mapFromModel({0.5, 0.0}), c.mapFromModel({0.5, -0.25}));
+        QVERIFY(close(p.vertexAt(0).bulge, 0.5));
+        QCOMPARE(stack.count(), 1);
+        stack.undo();
+        QCOMPARE(p.vertexAt(0).bulge, 0.0);
+        stack.redo();
+
+        // Double-click the handle, now on the arc, to straighten the element.
+        doubleClick(&c, c.mapFromModel(sg::elementMidpoint(p.vertexAt(0), p.vertexAt(1))));
+        QCOMPARE(p.vertexAt(0).bulge, 0.0);
+        QCOMPARE(stack.count(), 2);
+        QCOMPARE(p.vertexCount(), 4);
+    }
+
+    // ── Insert ──────────────────────────────────────────────────────────────
+
+    void doubleClickingAStraightElementInsertsAVertex()
+    {
+        SectionGeometryProvider p(QStringLiteral("SQ"));
+        QVERIFY(p.setAllVertices(square()));
+        QUndoStack stack;
+        SectionGeometryCanvas c;
+        setUp(c, &p, &stack);
+        QSignalSpy selection(&c, &SectionGeometryCanvas::selectionChanged);
+        doubleClick(&c, c.mapFromModel({0.25, 0.0}));
+        QCOMPARE(p.vertexCount(), 5);
+        QVERIFY(closePt(QPointF(p.vertexAt(1).x, p.vertexAt(1).y), QPointF(0.25, 0.0)));
+        QCOMPARE(stack.count(), 1);
+        QCOMPARE(c.selectedVertices(), QVector<int>{1});
+        QVERIFY(selection.count() >= 1);
+        stack.undo();
+        QCOMPARE(p.vertexCount(), 4);
+    }
+
+    void insertingOnAnArcKeepsTheSection()
+    {
+        SectionGeometryProvider p(QStringLiteral("CIRC"));
+        QVERIFY(p.setAllVertices(circle4(0.6)));
+        const auto original = p.params();
+        SectionFullProperties before;
+        QVERIFY(p.fullProperties(&before));
+        QUndoStack stack;
+        SectionGeometryCanvas c;
+        setUp(c, &p, &stack);
+
+        doubleClick(&c, c.mapFromModel({0.6 * std::cos(kPi / 8), 0.6 * std::sin(kPi / 8)}));
+        QCOMPARE(p.vertexCount(), 5);
+        QVERIFY(close(std::hypot(p.vertexAt(1).x, p.vertexAt(1).y), 0.6));
+        QVERIFY(close(p.vertexAt(0).bulge, std::tan(kPi / 32), 1e-6));
+        QVERIFY(close(p.vertexAt(1).bulge, std::tan(3 * kPi / 32), 1e-6));
+        SectionFullProperties after;
+        QVERIFY(p.fullProperties(&after));
+        QVERIFY(close(after.area, before.area, 1e-9));
+        QVERIFY(close(after.depth, before.depth, 1e-9));
+        QCOMPARE(stack.count(), 1);
+        stack.undo();
+        QVERIFY(p.params() == original);
+    }
+
+    // ── Selection and keys ──────────────────────────────────────────────────
+
+    void clicksSelectAndDeleteRemovesTheSelection()
+    {
+        SectionGeometryProvider p(QStringLiteral("SQ"));
+        QVERIFY(p.setAllVertices(square()));
+        QUndoStack stack;
+        SectionGeometryCanvas c;
+        setUp(c, &p, &stack);
+        QSignalSpy changed(&c, &SectionGeometryCanvas::selectionChanged);
+
+        click(&c, c.mapFromModel({1, 0}));
+        QCOMPARE(c.selectedVertices(), QVector<int>{1});
+        click(&c, c.mapFromModel({0, 1}), Qt::ControlModifier);
+        QCOMPARE(c.selectedVertices(), (QVector<int>{1, 3}));
+        click(&c, c.mapFromModel({1, 0}), Qt::ControlModifier);
+        QCOMPARE(c.selectedVertices(), QVector<int>{3});
+        click(&c, c.mapFromModel({0.5, 0.5}));
+        QVERIFY(c.selectedVertices().isEmpty());
+        QCOMPARE(changed.count(), 4);
+        QCOMPARE(stack.count(), 0); // clicks move nothing
+
+        c.setSelectedVertices({1, 3, 99});
+        QCOMPARE(c.selectedVertices(), (QVector<int>{1, 3}));
+        QTest::keyClick(&c, Qt::Key_Delete);
+        QCOMPARE(p.vertexCount(), 2);
+        QCOMPARE(stack.count(), 1);
+        QVERIFY(c.selectedVertices().isEmpty());
+        stack.undo();
+        QCOMPARE(p.vertexCount(), 4);
+    }
+
+    void arrowKeysMoveTheSelectionByOneGridStep()
+    {
+        SectionGeometryProvider p(QStringLiteral("SQ"));
+        QVERIFY(p.setAllVertices(square()));
+        QUndoStack stack;
+        SectionGeometryCanvas c;
+        setUp(c, &p, &stack);
+        const double step = c.gridStep();
+        c.setSelectedVertices({0, 1});
+        QTest::keyClick(&c, Qt::Key_Right);
+        QVERIFY(close(p.vertexAt(0).x, step));
+        QVERIFY(close(p.vertexAt(1).x, 1.0 + step));
+        QTest::keyClick(&c, Qt::Key_Up);
+        QVERIFY(close(p.vertexAt(0).y, step));
+        QCOMPARE(stack.count(), 2);
+        stack.undo();
+        stack.undo();
+        QVERIFY(p.params().vertices == square());
+    }
+
+    void editsGoStraightToTheProviderWithoutAStack()
+    {
+        SectionGeometryProvider p(QStringLiteral("SQ"));
+        QVERIFY(p.setAllVertices(square()));
+        SectionGeometryCanvas c;
+        setUp(c, &p, nullptr);
+        dragTo(&c, c.mapFromModel({1, 1}), c.mapFromModel({1.3, 1.2}));
+        QVERIFY(close(p.vertexAt(2).x, 1.3));
+        doubleClick(&c, c.mapFromModel({0.25, 0.0}));
+        QCOMPARE(p.vertexCount(), 5);
+    }
+
+    // ── Water ───────────────────────────────────────────────────────────────
+
+    void waterLevelFollowsDepthAndScale()
+    {
+        SectionGeometryProvider p(QStringLiteral("SQ"));
+        QVERIFY(p.setAllVertices(square()));
+        QVERIFY(p.setSectionFlags(2.0, false));
+        SectionGeometryCanvas c;
+        setUp(c, &p, nullptr);
+        QVERIFY(std::isnan(c.waterLevel())); // none until a depth is given
+        c.setWaterDepth(1.0);
+        QVERIFY(close(c.waterLevel(), 0.5)); // the lowest point + depth / scale
+
+        SectionGeometryProvider circ(QStringLiteral("CIRC"));
+        QVERIFY(circ.setAllVertices(circle4(0.6)));
+        c.setProvider(&circ);
+        c.setWaterDepth(0.6);
+        QVERIFY(close(c.waterLevel(), 0.0));
+        c.setWaterDepth(-1.0);
+        QVERIFY(std::isnan(c.waterLevel()));
+
+        c.setWaterDepth(0.6);
+        QVERIFY(circ.setAllVertices(bowTie()));
+        QVERIFY(std::isnan(c.waterLevel())); // no section, no water
+    }
+
+    void renderedCanvasShowsWaterAndSection()
+    {
+        SectionGeometryProvider p(QStringLiteral("SQ"));
+        QVERIFY(p.setAllVertices(square()));
+        SectionGeometryCanvas c;
+        setUp(c, &p, nullptr);
+        c.setWaterDepth(0.5);
+        const QImage img = c.grab().toImage();
+        const qreal dpr = img.devicePixelRatio();
+        const auto pixel = [&](double x, double y) {
+            const QPointF px = c.mapFromModel({x, y}) * dpr;
+            return img.pixelColor(px.toPoint());
+        };
+        using openswmmvis::sectionview::DiagramRole;
+        using openswmmvis::sectionview::diagramFillColor;
+        // Compared as 8-bit RGB: the painted pixel is 8-bit, the role color is not.
+        QCOMPARE(pixel(0.53, 0.27).rgb(), diagramFillColor(DiagramRole::Water, c.palette()).rgb());
+        QCOMPARE(pixel(0.53, 0.73).rgb(),
+                 diagramFillColor(DiagramRole::Conduit, c.palette()).rgb());
+
+        const QString dir = outDir();
+        if (dir.isEmpty())
+            return;
+        QDir().mkpath(dir);
+        QVERIFY(img.save(QDir(dir).filePath(QStringLiteral("square_half_full.png"))));
+
+        SectionGeometryProvider circ(QStringLiteral("CIRC"));
+        QVERIFY(circ.setAllVertices(circle4(0.6)));
+        c.setProvider(&circ);
+        c.setWaterDepth(0.9);
+        c.setSelectedVertices({1});
+        QVERIFY(c.grab().save(QDir(dir).filePath(QStringLiteral("circle_four_arcs.png"))));
+
+        SectionGeometryProvider chan(QStringLiteral("CHAN"));
+        QVERIFY(chan.setAllVertices(channel()));
+        QVERIFY(chan.setSectionFlags(1.0, true));
+        c.setProvider(&chan);
+        c.setWaterDepth(3.0);
+        QVERIFY(c.grab().save(QDir(dir).filePath(QStringLiteral("open_channel.png"))));
+
+        SectionGeometryProvider bad(QStringLiteral("BAD"));
+        QVERIFY(bad.setAllVertices(bowTie()));
+        c.setProvider(&bad);
+        QVERIFY(c.grab().save(QDir(dir).filePath(QStringLiteral("crossing_boundary.png"))));
+    }
+
+    // ── Depth scrubber ──────────────────────────────────────────────────────
+
+    void scrubberReadsTheEngineAtTheChosenDepth()
+    {
+        SectionGeometryProvider p(QStringLiteral("SQ"));
+        QVERIFY(p.setAllVertices(square()));
+        SectionDepthScrubber s;
+        s.setUnitsSuffix(QStringLiteral("m"));
+        QSignalSpy depth(&s, &SectionDepthScrubber::depthChanged);
+        s.setProvider(&p);
+        auto *slider = s.findChild<QSlider *>(QStringLiteral("sectionDepthSlider"));
+        auto *spin = s.findChild<QDoubleSpinBox *>(QStringLiteral("sectionDepthSpin"));
+        auto *readout = s.findChild<QLabel *>(QStringLiteral("sectionDepthReadout"));
+        QVERIFY(slider && spin && readout);
+        QVERIFY(!slider->accessibleName().isEmpty());
+        QVERIFY(!spin->accessibleName().isEmpty());
+
+        QVERIFY(s.isEnabled());
+        QVERIFY(close(spin->maximum(), 1.0, 1e-6));
+        QVERIFY(close(s.depth(), 0.5, 1e-6)); // half full to start
+        QCOMPARE(depth.count(), 1);
+
+        sg::SectionDepthProperties at;
+        QVERIFY(p.propertiesAtDepth(s.depth(), &at));
+        QVERIFY(s.readoutText().contains(QString::number(at.area, 'g', 6)));
+        QVERIFY(s.readoutText().contains(QString::number(at.hydraulicRadius, 'g', 6)));
+        QVERIFY(s.readoutText().contains(QStringLiteral("m²")));
+        QCOMPARE(readout->text(), s.readoutText());
+
+        s.setDepth(0.25);
+        QCOMPARE(depth.count(), 2);
+        QCOMPARE(depth.last().at(0).toDouble(), 0.25);
+        QCOMPARE(slider->value(), 250);
+        QCOMPARE(spin->value(), 0.25);
+        s.setDepth(0.25); // the same depth: silent
+        QCOMPARE(depth.count(), 2);
+        s.setDepth(5.0);
+        QVERIFY(close(s.depth(), 1.0, 1e-6)); // clamped to full
+
+        spin->setValue(0.75);
+        QVERIFY(close(s.depth(), 0.75, 1e-9));
+        QCOMPARE(slider->value(), 750);
+        slider->setValue(100);
+        QVERIFY(close(s.depth(), 0.1, 1e-9));
+        QVERIFY(close(spin->value(), 0.1, 1e-6));
+    }
+
+    void scrubberFollowsTheSection()
+    {
+        SectionGeometryProvider p(QStringLiteral("SQ"));
+        QVERIFY(p.setAllVertices(square()));
+        SectionDepthScrubber s;
+        s.setProvider(&p);
+        auto *spin = s.findChild<QDoubleSpinBox *>(QStringLiteral("sectionDepthSpin"));
+
+        QVERIFY(p.setSectionFlags(2.0, false));
+        QVERIFY(close(spin->maximum(), 2.0, 1e-6));
+        QVERIFY(close(s.depth(), 0.5, 1e-6)); // kept while it fits
+
+        QVERIFY(p.setAllVertices(bowTie()));
+        QVERIFY(!s.isEnabled());
+        QVERIFY(s.readoutText().contains(p.validation().message));
+
+        QVERIFY(p.setAllVertices(square(0.4)));
+        QVERIFY(s.isEnabled());
+        QVERIFY(s.depth() <= 0.8 + 1e-9); // clamped to the new full depth (0.4 * scale 2)
+    }
+};
+
+QTEST_MAIN(TestSectionGeometryCanvas)
+#include "test_section_geometry_canvas.moc"

@@ -1614,10 +1614,9 @@ add_swmmvis_gui_test(test_dataobject_engine_delete
     ${CMAKE_SOURCE_DIR}/include/core/unitsystem.h
 )
 
-# Issue #15 Phase 2 (workplans/XSECT_GEOMETRY_EDITOR_PHASE2_2026-12-13.md) — the
-# section geometry editor's model: provider (engine-computed section, validation),
-# undo commands, vertex table model, and the XPOLYGON curve registry against a
-# real engine (fixture and written model under data/section_geometry/).
+# Issue #15 Phase 2 — the section geometry editor's model: provider (engine-computed
+# section, validation), undo commands, vertex table model, and the XPOLYGON curve
+# registry against a real engine (fixture and written model under data/section_geometry/).
 add_swmmvis_gui_test(test_section_geometry
     test_section_geometry.cpp
     ${CMAKE_SOURCE_DIR}/include/sectiongeometry/sectiongeometryprovider.h
@@ -1629,6 +1628,27 @@ add_swmmvis_gui_test(test_section_geometry
     ${CMAKE_SOURCE_DIR}/src/sectiongeometry/sectiongeometryundocommands.cpp
     ${CMAKE_SOURCE_DIR}/src/ui/models/sectionvertextablemodel.cpp
 )
+
+# Issue #15 Phase 3 — the section geometry editor's canvas (handles, snapping, drags,
+# insert, keys) and depth scrubber, driven by synthetic mouse and key events; rendered
+# PNGs go to tests/output/section_geometry_canvas for review.
+add_swmmvis_gui_test(test_section_geometry_canvas
+    test_section_geometry_canvas.cpp
+    ${CMAKE_SOURCE_DIR}/include/sectiongeometry/sectiongeometryprovider.h
+    ${CMAKE_SOURCE_DIR}/include/sectiongeometry/sectiongeometryundocommands.h
+    ${CMAKE_SOURCE_DIR}/include/ui/sectionview/sectiondiagram.h
+    ${CMAKE_SOURCE_DIR}/include/ui/sectionview/sectiongeometrysnap.h
+    ${CMAKE_SOURCE_DIR}/include/ui/sectionview/sectiongeometrycanvas.h
+    ${CMAKE_SOURCE_DIR}/include/ui/sectionview/sectiondepthscrubber.h
+    ${CMAKE_SOURCE_DIR}/src/sectiongeometry/sectiongeometryprovider.cpp
+    ${CMAKE_SOURCE_DIR}/src/sectiongeometry/sectiongeometryundocommands.cpp
+    ${CMAKE_SOURCE_DIR}/src/ui/sectionview/sectiondiagram.cpp
+    ${CMAKE_SOURCE_DIR}/src/ui/sectionview/sectiongeometrysnap.cpp
+    ${CMAKE_SOURCE_DIR}/src/ui/sectionview/sectiongeometrycanvas.cpp
+    ${CMAKE_SOURCE_DIR}/src/ui/sectionview/sectiondepthscrubber.cpp
+)
+target_compile_definitions(test_section_geometry_canvas PRIVATE
+    SECTION_CANVAS_OUT="${CMAKE_SOURCE_DIR}/tests/output/section_geometry_canvas")
 
 # SWMM DateTime Consolidation Phase 1 (workplans/
 # SWMM_DATETIME_CONSOLIDATION_PLAN_2026-07-10.md) — golden round-trip for
