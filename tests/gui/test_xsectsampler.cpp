@@ -57,6 +57,11 @@ private slots:
      */
     void circularMatchesClosedForm();
     /**
+     * @brief Verify area, width and hydraulic radius at a depth are the engine's: full values at
+     * the crown, the width ladder's width at mid-depth, and nothing from an invalid sampler.
+     */
+    void propertiesAtDepthAreTheEngines();
+    /**
      * @brief Verify nominal non-tabulated/non-DUMMY shapes build a valid sampler and >=3-point
      * outline; tabulated/geometry-less rows skip.
      * @note Local RAII section sampler handles; numeric geometry in metric model convention, no
@@ -620,6 +625,26 @@ void TestXsectSampler::polygonTileIsAFreeBoundary()
     const int circle = asymmetry(SWMM_XSECT_CIRCULAR); // the control: mirrored by construction
     QVERIFY2(polygon > 20 * (circle + 1),
              qPrintable(QStringLiteral("POLYGON %1, CIRCULAR %2 pixels").arg(polygon).arg(circle)));
+}
+
+void TestXsectSampler::propertiesAtDepthAreTheEngines()
+{
+    constexpr double D = 2.0;
+    XsectSampler s = XsectSampler::fromShape(SWMM_XSECT_CIRCULAR, D, 0, 0, 0, true);
+    QVERIFY(s.isValid());
+    const XsectFullProps p = s.fullProps();
+    double a = -1.0, w = -1.0, r = -1.0;
+    QVERIFY(s.propertiesAtDepth(D, &a, &w, &r));
+    QCOMPARE(a, p.aFull);
+    QCOMPARE(r, p.rFull);
+    QVERIFY(s.propertiesAtDepth(D / 2.0, &a, &w, &r));
+    QCOMPARE(w, s.widthsAtDepths({D / 2.0}).at(0));
+    QVERIFY(std::abs(a - M_PI * D * D / 8.0) < 1.0e-3); // half full
+
+    XsectSampler none;
+    a = 7.0;
+    QVERIFY(!none.propertiesAtDepth(1.0, &a, &w, &r));
+    QCOMPARE(a, 7.0);
 }
 
 QTEST_MAIN(TestXsectSampler)

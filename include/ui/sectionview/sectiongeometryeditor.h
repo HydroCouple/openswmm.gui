@@ -58,6 +58,8 @@ public:
     void setUnitsSuffix(const QString &suffix);
     /** @brief Hand a vertex value still being typed in the table to the provider. */
     void commitOpenEditor();
+    /** @return The properties chart (owned by the editor). */
+    ui::SectionPropertiesChartView *propertiesChart() const noexcept { return m_chart; }
 
 private:
     QPointer<sectiongeometry::SectionGeometryProvider> m_provider;

@@ -11,6 +11,9 @@
  * purpose: area and the lengths have different units, so the chart compares shapes and the
  * readout gives the numbers. Every value is the engine's (the perimeter is the A / R the engine
  * implies), sampled at kIntervals + 1 depths and rebuilt on every sectionChanged().
+ * setReference() overlays another section (the shape a POLYGON replaced), dashed in each
+ * property's color and divided by the CHARTED section's full values, so the two compare in
+ * absolute terms: a reference that holds more area ends above 1.
  * @copyright Copyright (c) 2026 Caleb Buahin. All rights reserved.
  */
 
@@ -20,6 +23,8 @@
 #include "ui/widgets/interactivechartview.h"
 
 #include <QPointer>
+#include <QString>
+#include <QVector>
 
 class QLineSeries;
 class QValueAxis;
@@ -42,6 +47,14 @@ public:
     /** Depth intervals sampled from 0 to the full depth. */
     static constexpr int kIntervals = 100;
 
+    /*! One depth of a section to compare against, in the charted section's length units. */
+    struct ReferenceSample {
+        double depth = 0.0;
+        double area = 0.0;
+        double width = 0.0;
+        double hydraulicRadius = 0.0;
+    };
+
     explicit SectionPropertiesChartView(QWidget *parent = nullptr);
     ~SectionPropertiesChartView() override;
 
@@ -55,6 +68,14 @@ public:
     QLineSeries *series(Property property) const;
     /** @return The depth marker: two points at the marker depth, or none while hidden. */
     QLineSeries *markerSeries() const noexcept { return m_marker; }
+
+    /** @brief Overlay \p samples, ascending in depth, named \p label in the legend; no samples
+     *  remove the overlay. */
+    void setReference(const QString &label, QVector<ReferenceSample> samples);
+    /** @return The overlay's series of \p property (empty without an overlay). */
+    QLineSeries *referenceSeries(Property property) const;
+    /** @return The overlay's one legend entry (no points; its name is the label). */
+    QLineSeries *referenceKey() const noexcept { return m_referenceKey; }
 
 public slots:
     /** @brief Move the marker to \p depth (section units); negative or non-finite hides it. */
@@ -72,6 +93,9 @@ private:
     QPointer<sectiongeometry::SectionGeometryProvider> m_provider;
     QLineSeries *m_series[int(Property::Count)] = {};
     QLineSeries *m_marker = nullptr;
+    QLineSeries *m_reference[int(Property::Count)] = {};
+    QLineSeries *m_referenceKey = nullptr;
+    QVector<ReferenceSample> m_referenceSamples;
     QValueAxis *m_depthAxis = nullptr;
     QValueAxis *m_fractionAxis = nullptr;
     QString m_units;

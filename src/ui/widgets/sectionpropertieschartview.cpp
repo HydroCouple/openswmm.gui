@@ -20,6 +20,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <utility>
 
 namespace openswmmvis::ui
 {
@@ -59,6 +60,16 @@ SectionPropertiesChartView::SectionPropertiesChartView(QWidget *parent)
     c->addAxis(m_depthAxis, Qt::AlignBottom);
     c->addAxis(m_fractionAxis, Qt::AlignLeft);
 
+    // The overlay first, so the section's own lines draw over it; its one legend entry is the
+    // key added after the properties.
+    for (int i = 0; i < int(Property::Count); ++i) {
+        m_reference[i] = new QLineSeries(c);
+        c->addSeries(m_reference[i]);
+        m_reference[i]->attachAxis(m_depthAxis);
+        m_reference[i]->attachAxis(m_fractionAxis);
+        for (QLegendMarker *m : c->legend()->markers(m_reference[i]))
+            m->setVisible(false);
+    }
     const QString names[] = {tr("Area"), tr("Top width"), tr("Hydraulic radius"),
                              tr("Wetted perimeter")};
     for (int i = 0; i < int(Property::Count); ++i) {
@@ -67,6 +78,14 @@ SectionPropertiesChartView::SectionPropertiesChartView(QWidget *parent)
         c->addSeries(m_series[i]);
         m_series[i]->attachAxis(m_depthAxis);
         m_series[i]->attachAxis(m_fractionAxis);
+    }
+    m_referenceKey = new QLineSeries(c);
+    c->addSeries(m_referenceKey);
+    m_referenceKey->attachAxis(m_depthAxis);
+    m_referenceKey->attachAxis(m_fractionAxis);
+    for (QLegendMarker *m : c->legend()->markers(m_referenceKey)) {
+        m->setShape(QLegend::MarkerShapeFromSeries); // a short dashed line, not a swatch
+        m->setVisible(false);
     }
     m_marker = new QLineSeries(c);
     m_marker->setName(tr("Depth"));
@@ -110,6 +129,21 @@ QLineSeries *SectionPropertiesChartView::series(Property property) const
     return m_series[int(property)];
 }
 
+void SectionPropertiesChartView::setReference(const QString &label,
+                                              QVector<ReferenceSample> samples)
+{
+    m_referenceSamples = std::move(samples);
+    m_referenceKey->setName(label);
+    for (QLegendMarker *m : chart()->legend()->markers(m_referenceKey))
+        m->setVisible(!m_referenceSamples.isEmpty());
+    rebuild_();
+}
+
+QLineSeries *SectionPropertiesChartView::referenceSeries(Property property) const
+{
+    return m_reference[int(property)];
+}
+
 void SectionPropertiesChartView::setDepth(double depth)
 {
     m_depth = std::isfinite(depth) && depth >= 0.0 ? depth : -1.0;
@@ -126,10 +160,12 @@ void SectionPropertiesChartView::changeEvent(QEvent *event)
 void SectionPropertiesChartView::rebuild_()
 {
     QList<QPointF> points[int(Property::Count)];
+    QList<QPointF> reference[int(Property::Count)];
     sg::SectionFullProperties full;
     const bool have = m_provider && m_provider->fullProperties(&full) && full.depth > 0.0 &&
                       full.area > 0.0 && full.maxWidth > 0.0 && full.hydraulicRadius > 0.0;
     double top = 1.0;
+    double deepest = have ? full.depth : 1.0;
     if (have) {
         const double perimeterFull = full.area / full.hydraulicRadius;
         for (int k = 0; k <= kIntervals; ++k) {
@@ -150,10 +186,28 @@ void SectionPropertiesChartView::rebuild_()
                 top = std::max(top, pp);
             }
         }
+        // The overlay over the same full values, so the two compare in absolute terms.
+        for (const ReferenceSample &s : std::as_const(m_referenceSamples)) {
+            const double a = s.area / full.area;
+            const double w = s.width / full.maxWidth;
+            const double r = s.hydraulicRadius / full.hydraulicRadius;
+            reference[int(Property::Area)].append({s.depth, a});
+            reference[int(Property::TopWidth)].append({s.depth, w});
+            reference[int(Property::HydraulicRadius)].append({s.depth, r});
+            top = std::max({top, a, w, r});
+            if (s.depth > 0.0 && s.hydraulicRadius > 0.0) {
+                const double pp = s.area / s.hydraulicRadius / perimeterFull;
+                reference[int(Property::WettedPerimeter)].append({s.depth, pp});
+                top = std::max(top, pp);
+            }
+            deepest = std::max(deepest, s.depth);
+        }
     }
-    for (int i = 0; i < int(Property::Count); ++i)
+    for (int i = 0; i < int(Property::Count); ++i) {
         m_series[i]->replace(points[i]);
-    m_depthAxis->setRange(0.0, have ? full.depth : 1.0);
+        m_reference[i]->replace(reference[i]);
+    }
+    m_depthAxis->setRange(0.0, deepest);
     m_fractionAxis->setRange(0.0, std::ceil(top / kFractionStep - 1e-9) * kFractionStep);
     placeMarker_();
 }
@@ -171,9 +225,12 @@ void SectionPropertiesChartView::applyColors_()
 {
     const QPalette &pal = palette();
     const bool dark = pal.color(QPalette::Base).lightnessF() < 0.5;
-    for (int i = 0; i < int(Property::Count); ++i)
-        m_series[i]->setPen(
-            QPen(QColor(QLatin1String(dark ? kDarkSteps[i] : kLightSteps[i])), 2.0));
+    for (int i = 0; i < int(Property::Count); ++i) {
+        const QColor color(QLatin1String(dark ? kDarkSteps[i] : kLightSteps[i]));
+        m_series[i]->setPen(QPen(color, 2.0));
+        m_reference[i]->setPen(QPen(color, 1.5, Qt::DashLine));
+    }
+    m_referenceKey->setPen(QPen(pal.color(QPalette::Text), 1.5, Qt::DashLine));
     m_marker->setPen(QPen(pal.color(QPalette::Text), 1.2, Qt::DashLine));
 
     QChart *c = chart();

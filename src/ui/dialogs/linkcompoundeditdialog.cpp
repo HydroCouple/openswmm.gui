@@ -1249,6 +1249,11 @@ void LinkCompoundEditDialog::syncXsectEditor()
         m_xsGeometryUndo->clear(); // its steps edit the curve shown before
         m_xsEditorCurve = name;
         m_xsEditor->setProvider(draft);
+        // The section Convert replaced, dashed under the curve it made; the note names it.
+        m_xsEditor->propertiesChart()->setReference(
+            converted ? tr("Original") : QString(),
+            converted ? m_xsConversion.reference
+                      : QVector<openswmmvis::ui::SectionPropertiesChartView::ReferenceSample>{});
         // Every other POLYGON link drawn from this curve changes with it on Apply.
         QStringList users;
         const int self = linkIdx();
@@ -1355,6 +1360,8 @@ void LinkCompoundEditDialog::convertToPolygon()
     // The outline as the preview draws it: a transect's own points, or the engine's section.
     QVector<sg::SectionVertex> boundary;
     bool open = true;
+    const bool si = previewUnits().si;
+    sv::XsectSampler source; // the section being replaced, for the chart's dashed reference
     if (shape == openswmmvis::kXsectIrregularId) {
         const QString name = m_xsTransectPicker->currentText();
         auto *reg = m_ref.layer ? qobject_cast<openswmmvis::transect::TransectRegistry *>(
@@ -1364,10 +1371,19 @@ void LinkCompoundEditDialog::convertToPolygon()
         if (!t)
             return;
         boundary = sg::transectBoundary(t->allPoints(), t->stationMultiplier());
+        // The engine's section: stations and banks times the multiplier, 0 meaning 1.
+        const double m = t->stationMultiplier() == 0.0 ? 1.0 : t->stationMultiplier();
+        QVector<double> stations, elevations;
+        for (const auto &pt : t->allPoints()) {
+            stations << pt.first * m;
+            elevations << pt.second;
+        }
+        source = sv::XsectSampler::fromTransect(stations, elevations, t->xLeftBank() * m,
+                                                t->xRightBank() * m, t->nLeftBank(), t->nChannel(),
+                                                t->nRightBank(), t->meanderFactor(), si);
         from = tr("%1 (%2)").arg(from, name);
     } else {
-        const bool si = previewUnits().si;
-        sv::XsectSampler sampler;
+        sv::XsectSampler &sampler = source;
         if (shape == openswmmvis::kXsectStreetId) {
             const QString name = m_xsStreetPicker->currentText();
             auto *reg = m_ref.layer ? qobject_cast<openswmmvis::street::StreetRegistry *>(
@@ -1425,6 +1441,15 @@ void LinkCompoundEditDialog::convertToPolygon()
         name = QStringLiteral("%1_XSECT_%2").arg(m_ref.linkName).arg(k);
     m_xsCurveDrafts.insert(name, {makeCurveDraft(name, fit.vertices), {}, true});
     m_xsConversion.curve = name;
+    m_xsConversion.reference.clear();
+    const double yFull = source.fullProps().yFull;
+    constexpr int kIntervals = openswmmvis::ui::SectionPropertiesChartView::kIntervals;
+    for (int k = 0; yFull > 0.0 && k <= kIntervals; ++k) {
+        const double y = yFull * k / kIntervals;
+        double a = 0.0, w = 0.0, r = 0.0;
+        if (source.propertiesAtDepth(y, &a, &w, &r))
+            m_xsConversion.reference.push_back({y, a, w, r});
+    }
     m_xsConversion.note = tr("Converted from %1.").arg(from);
     if (fit.simplified())
         m_xsConversion.note +=

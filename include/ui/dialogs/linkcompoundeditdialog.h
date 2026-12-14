@@ -38,6 +38,7 @@
 #include "sectiongeometry/sectiongeometryprovider.h"
 #include "ui/properties/linkcompoundeditref.h"
 #include "ui/properties/xsectrecord.h"
+#include "ui/widgets/sectionpropertieschartview.h"
 
 class QStackedWidget;
 class QDialogButtonBox;
@@ -438,6 +439,8 @@ private:
     struct Conversion {
         QString curve; ///< the curve Convert made
         QString note;  ///< "Converted from CIRCULAR. Simplified from ..."
+        /// the replaced shape's properties, dashed in the chart under the new curve's
+        QVector<openswmmvis::ui::SectionPropertiesChartView::ReferenceSample> reference;
     };
     Conversion m_xsConversion;
 

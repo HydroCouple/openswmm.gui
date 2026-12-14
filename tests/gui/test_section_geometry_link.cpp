@@ -16,6 +16,8 @@
 #include "map/mapcanvas.h"
 #include "sectiongeometry/sectiongeometryprovider.h"
 #include "sectiongeometry/sectiongeometryregistry.h"
+#include "transect/transectprovider.h"
+#include "transect/transectregistry.h"
 #include "ui/editors/dataobjectdraftsession.h"
 #include "ui/models/sectionvertextablemodel.h"
 #include "ui/dialogs/linkcompoundeditdialog.h"
@@ -30,6 +32,7 @@
 #include "ui/sectionview/sectionpreviewwidget.h"
 #include "ui/sectionview/xsectsampler.h"
 #include "ui/widgets/labeledcontrols.h"
+#include "ui/widgets/sectionpropertieschartview.h"
 
 #include <openswmm/engine/openswmm_edit.h>
 #include <openswmm/engine/openswmm_infrastructure.h>
@@ -46,6 +49,7 @@
 #include <QDir>
 #include <QDoubleSpinBox>
 #include <QLabel>
+#include <QLineSeries>
 #include <QListWidget>
 #include <QMessageBox>
 #include <QPushButton>
@@ -299,6 +303,7 @@ private slots:
     void convertNamesAroundTakenNamesAndReverts();
     void convertTakesTheDraftsTransectOrStreet();
     void convertSaysWhenTheEngineCannotDrawIt();
+    void convertOverlaysTheReplacedShape();
     void saveAndReopenKeepThePolygons();
 };
 
@@ -1334,6 +1339,68 @@ void TestSectionGeometryLink::convertSaysWhenTheEngineCannotDrawIt()
     // The note goes as soon as the draft changes.
     transect->setCurrentText(QStringLiteral("T1"));
     QVERIFY(!convertNote(dlg)->isVisibleTo(&dlg));
+}
+
+void TestSectionGeometryLink::convertOverlaysTheReplacedShape()
+{
+    using openswmmvis::ui::SectionPropertiesChartView;
+    using Property = SectionPropertiesChartView::Property;
+    auto layer = openLayer(dataPath(QStringLiteral("polygon_links.inp")));
+    QVERIFY(layer);
+    SWMM_Engine e = layer->engine();
+    MapCanvas canvas;
+    layer->setEditCanvas(&canvas);
+    SWMMLinkPropertyAdapter adapter(e, QStringLiteral("C3"));
+    adapter.setModelLayer(layer.get());
+
+    LinkCompoundEditDialog dlg(adapter.xsectionRef());
+    QVERIFY(convertButton(dlg));
+    convertButton(dlg)->click();
+    SectionPropertiesChartView *chart = geometryEditor(dlg)->propertiesChart();
+    QVERIFY(chart);
+    QCOMPARE(chart->referenceKey()->name(), QStringLiteral("Original"));
+    QLineSeries *area = chart->referenceSeries(Property::Area);
+    QCOMPARE(area->count(), SectionPropertiesChartView::kIntervals + 1);
+    // The 2 m circle against the polygon drawn inside it: as deep, and a little more area.
+    const QPointF last = area->at(area->count() - 1);
+    QCOMPARE(last.x(), 2.0);
+    QVERIFY2(last.y() > 1.0 && last.y() < 1.01, qPrintable(QString::number(last.y())));
+
+    // Another curve has no overlay; the converted one has it again, also after Apply.
+    auto *curve = dlg.findChild<LabeledPickerCombo *>(QStringLiteral("xsectCurvePicker"));
+    curve->setCurrentText(QStringLiteral("PCIRC"));
+    QCOMPARE(chart->referenceSeries(Property::Area)->count(), 0);
+    curve->setCurrentText(QStringLiteral("C3_XSECT"));
+    QCOMPARE(chart->referenceSeries(Property::Area)->count(),
+             SectionPropertiesChartView::kIntervals + 1);
+    QVERIFY(applyDraft(dlg));
+    QCOMPARE(chart->referenceSeries(Property::Area)->count(),
+             SectionPropertiesChartView::kIntervals + 1);
+
+    // A transect's reference is the engine's section, stations times the multiplier: T2's 2,
+    // then 0 (an edit can set it; the engine reads 0 as 1). The V is as wide and as large as
+    // its polygon.
+    auto *list = dlg.findChild<QListWidget *>(QStringLiteral("xsectionShapeList"));
+    auto *transect = dlg.findChild<LabeledPickerCombo *>(QStringLiteral("xsectTransectPicker"));
+    auto *transects =
+        qobject_cast<openswmmvis::transect::TransectRegistry *>(layer->ensureTransectRegistry());
+    openswmmvis::transect::TransectProvider *t2 =
+        transects ? transects->findByName(QStringLiteral("T2")) : nullptr;
+    QVERIFY(list && t2);
+    for (const double multiplier : {2.0, 0.0}) {
+        t2->setModifiers(multiplier, t2->elevationOffset(), t2->meanderFactor());
+        list->setCurrentRow(shapeRow(list, SWMM_XSECT_IRREGULAR));
+        transect->setCurrentText(QStringLiteral("T2"));
+        convertButton(dlg)->click();
+        for (const Property property : {Property::TopWidth, Property::Area}) {
+            QLineSeries *s = chart->referenceSeries(property);
+            QCOMPARE(s->count(), SectionPropertiesChartView::kIntervals + 1);
+            const QPointF top = s->at(s->count() - 1);
+            QCOMPARE(top.x(), 2.0);
+            const QString seen = QStringLiteral("x%1: %2").arg(multiplier).arg(top.y());
+            QVERIFY2(qAbs(top.y() - 1.0) < 0.02, qPrintable(seen));
+        }
+    }
 }
 
 void TestSectionGeometryLink::saveAndReopenKeepThePolygons()

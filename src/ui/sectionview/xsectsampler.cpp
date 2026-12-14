@@ -188,6 +188,23 @@ QVector<double> XsectSampler::widthsAtDepths(const QVector<double> &depths) cons
     return widths;
 }
 
+bool XsectSampler::propertiesAtDepth(double depth, double *area, double *width,
+                                     double *hydraulicRadius) const
+{
+    double a = 0.0, w = 0.0, r = 0.0;
+    if (!m_handle || swmm_xsect_area_of_depth(h(m_handle), depth, &a) != SWMM_OK ||
+        swmm_xsect_width_of_depth(h(m_handle), depth, &w) != SWMM_OK ||
+        swmm_xsect_hydrad_of_depth(h(m_handle), depth, &r) != SWMM_OK)
+        return false;
+    if (area)
+        *area = a;
+    if (width)
+        *width = w;
+    if (hydraulicRadius)
+        *hydraulicRadius = r;
+    return true;
+}
+
 QPolygonF XsectSampler::outline(int samples) const
 {
     if (!m_handle)

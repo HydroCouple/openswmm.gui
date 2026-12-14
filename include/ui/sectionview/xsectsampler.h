@@ -218,6 +218,13 @@ public:
      */
     [[nodiscard]] QVector<double> widthsAtDepths(const QVector<double> &depths) const;
 
+    /*! Area, top width and hydraulic radius at one depth, as the engine computes them.
+     * @param[in] depth Finite nonnegative depth in the handle's display length.
+     * @param[out] area,width,hydraulicRadius Receive the values; untouched on failure.
+     * @return False for an invalid sampler or when the engine refuses the depth. */
+    [[nodiscard]] bool propertiesAtDepth(double depth, double *area, double *width,
+                                         double *hydraulicRadius) const;
+
     /*!
      * \brief Closed outline polygon of the section, in section coordinates.
      *

@@ -21,6 +21,7 @@
 #include <QDir>
 #include <QLabel>
 #include <QLegend>
+#include <QLegendMarker>
 #include <QLineSeries>
 #include <QProgressBar>
 #include <QTest>
@@ -193,6 +194,79 @@ private slots:
 
         view.setProvider(nullptr);
         QCOMPARE(view.series(Property::Area)->count(), 0);
+    }
+
+    void referenceIsDashedAndScaledByTheDrawnSection()
+    {
+        // Drawn: a closed unit square. Reference: a box as wide and a quarter deeper.
+        SectionGeometryProvider p(QStringLiteral("SQ"));
+        QVERIFY(p.setAllVertices(square()));
+        sg::SectionFullProperties full;
+        QVERIFY(p.fullProperties(&full));
+        const double perimeterFull = full.area / full.hydraulicRadius;
+        QVector<SectionPropertiesChartView::ReferenceSample> ref;
+        for (int k = 0; k <= 5; ++k) {
+            const double y = 1.25 * k / 5;
+            ref.push_back({y, y, 1.0, y / (1.0 + 2.0 * y)});
+        }
+        SectionPropertiesChartView view;
+        view.setProvider(&p);
+        view.show(); // a legend marker reads as hidden while its chart is not on screen
+        QCOMPARE(view.referenceSeries(Property::Area)->count(), 0);
+        QVERIFY(!view.chart()->legend()->markers(view.referenceKey()).value(0)->isVisible());
+        view.setReference(QStringLiteral("Original"), ref);
+
+        // Each value over the DRAWN section's full value: the deeper box ends above 1.
+        QCOMPARE(view.referenceSeries(Property::Area)->count(), 6);
+        QCOMPARE(view.referenceSeries(Property::Area)->at(5), QPointF(1.25, 1.25 / full.area));
+        QCOMPARE(view.referenceSeries(Property::TopWidth)->at(2).y(), 1.0 / full.maxWidth);
+        QCOMPARE(view.referenceSeries(Property::HydraulicRadius)->at(5).y(),
+                 ref[5].hydraulicRadius / full.hydraulicRadius);
+        QCOMPARE(view.referenceSeries(Property::WettedPerimeter)->count(), 5); // none at depth 0
+        QCOMPARE(view.referenceSeries(Property::WettedPerimeter)->at(4).y(),
+                 ref[5].area / ref[5].hydraulicRadius / perimeterFull);
+        auto *xAxis = qobject_cast<QValueAxis *>(view.chart()->axes(Qt::Horizontal).value(0));
+        auto *yAxis = qobject_cast<QValueAxis *>(view.chart()->axes(Qt::Vertical).value(0));
+        QCOMPARE(xAxis->max(), 1.25);              // both depths fit
+        QVERIFY(yAxis->max() >= 1.25 / full.area); // and both on the one scale, its highest too
+        QVERIFY(yAxis->max() >= view.referenceSeries(Property::HydraulicRadius)->at(5).y());
+
+        // The property's own color, dashed and thinner, in light and dark; one legend entry.
+        QPalette dark = view.palette();
+        dark.setColor(QPalette::Base, QColor(0x19, 0x19, 0x19));
+        dark.setColor(QPalette::Text, QColor(0xef, 0xef, 0xef));
+        for (const QPalette &palette : {view.palette(), dark}) {
+            view.setPalette(palette);
+            for (int i = 0; i < int(Property::Count); ++i) {
+                QLineSeries *s = view.referenceSeries(Property(i));
+                QCOMPARE(s->color(), view.series(Property(i))->color());
+                QCOMPARE(s->pen().style(), Qt::DashLine);
+                QVERIFY(s->pen().widthF() < view.series(Property(i))->pen().widthF());
+                for (QLegendMarker *m : view.chart()->legend()->markers(s))
+                    QVERIFY(!m->isVisible());
+            }
+        }
+        QCOMPARE(view.referenceKey()->name(), QStringLiteral("Original"));
+        QCOMPARE(view.referenceKey()->count(), 0);
+        QLegendMarker *key = view.chart()->legend()->markers(view.referenceKey()).value(0);
+        QVERIFY(key->isVisible());
+        QCOMPARE(key->shape(), QLegend::MarkerShapeFromSeries); // drawn as a dashed line
+        QVERIFY(view.chart()->legend()->markers(view.series(Property::Area)).value(0)->isVisible());
+
+        // The overlay follows the drawn section, and goes with it.
+        QVERIFY(p.setVertexAt(2, 1.0, 2.0)); // a taller drawn section: the reference sits lower
+        QVERIFY(view.referenceSeries(Property::Area)->at(5).y() < 1.25 / full.area);
+        QVERIFY(p.setAllVertices(bowTie()));
+        QCOMPARE(view.referenceSeries(Property::Area)->count(), 0);
+        QVERIFY(p.setAllVertices(square()));
+        QCOMPARE(view.referenceSeries(Property::Area)->count(), 6);
+        view.resize(520, 360);
+        savePng(view, QStringLiteral("properties_chart_reference.png"));
+
+        view.setReference(QString(), {});
+        for (int i = 0; i < int(Property::Count); ++i)
+            QCOMPARE(view.referenceSeries(Property(i))->count(), 0);
+        QVERIFY(!view.chart()->legend()->markers(view.referenceKey()).value(0)->isVisible());
     }
 
     void seriesUseTheValidatedPaletteInLightAndDark()
