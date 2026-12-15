@@ -190,7 +190,8 @@ SwmmElementSymbolEditor::SwmmElementSymbolEditor(SwmmElementSymbolAdapter *adapt
     m_bodyBox->setObjectName(QStringLiteral("bodyGroup"));
     m_bodyBox->setToolTip(
         tr("A storage unit in the 3D view, with Network at invert elevations (View tab): "
-           "a cylinder from its invert to its rim"));
+           "a cylinder from its invert to its rim, or a prism on its footprint when "
+           "[POLYGONS] gives it one"));
     auto *bodyForm = new QFormLayout(m_bodyBox);
 
     m_bodyScaleSpin = new QDoubleSpinBox(this);
@@ -200,7 +201,8 @@ SwmmElementSymbolEditor::SwmmElementSymbolEditor(SwmmElementSymbolAdapter *adapt
     m_bodyScaleSpin->setSingleStep(0.25);
     m_bodyScaleSpin->setSuffix(tr(" × a junction's body"));
     m_bodyScaleSpin->setToolTip(tr("The cylinder's width, in bodies of a junction at the same "
-                                   "place (1.2 m, or 1.25 times the widest link that joins it)"));
+                                   "place (1.2 m, or 1.25 times the widest link that joins it); "
+                                   "a storage unit on its footprint takes the footprint's shape"));
     bodyForm->addRow(tr("&Width:"), m_bodyScaleSpin);
 
     m_bodyColorBtn = new ColorButton(this);
