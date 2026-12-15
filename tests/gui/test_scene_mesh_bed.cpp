@@ -1395,6 +1395,10 @@ void TestSceneMeshBed::bedScale()
         out.insert(QStringLiteral("trianglesSubmitted"), qint64(s.trianglesSubmitted));
         out.insert(QStringLiteral("skirtTriangles"), s.skirtTriangles);
         out.insert(QStringLiteral("passOwnedMiB"), mib(s.ownedBytes));
+        QJsonObject parts; // quads memory: where passOwnedMiB goes
+        for (const auto &[name, bytes] : located->ownedBytesByPart())
+            parts.insert(QLatin1String(name), mib(bytes));
+        out.insert(QStringLiteral("passOwnedPartsMiB"), parts);
         out.insert(QStringLiteral("eyeAltitudeM"), camera.eyeAltitude());
         into.insert(QLatin1String(which), out);
         qInfo("%s%s: first %.1f ms, then %.1f ms (max %.1f, gpu %.1f, record %.1f), %d leaves, "

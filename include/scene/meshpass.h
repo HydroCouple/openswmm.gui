@@ -50,6 +50,7 @@
 #include <QtGlobal>
 
 #include <memory>
+#include <utility>
 #include <vector>
 
 class QRhi;
@@ -262,6 +263,11 @@ public:
 
     /*! \brief What the last prepare() found. */
     [[nodiscard]] const Stats &stats() const { return m_stats; }
+    /*!
+     * \brief Quads memory (2026-12-15): Stats::ownedBytes by part, each read from the buffer or
+     *        texture it names; the parts add up to it.
+     */
+    [[nodiscard]] std::vector<std::pair<const char *, qint64>> ownedBytesByPart() const;
 
 private:
     /*! \brief One chunk's vertices in the shared buffer. */

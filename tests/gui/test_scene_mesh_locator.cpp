@@ -203,6 +203,7 @@ private slots:
     void aLeafsDepthToleranceCoversItsNeighbors();
     void bandsCoverTheGroundUnderEachLeaf();
     void bandsUploadWithoutTheTables();
+    void thePassMemoryAddsUpByPart();
     void locatorMatchesTheDecal_data();
     void locatorMatchesTheDecal();
     void locatorStrokesMatchTheDecal();
@@ -1347,6 +1348,67 @@ void TestSceneMeshLocator::bandsUploadWithoutTheTables()
     renderer.release();
 }
 
+void TestSceneMeshLocator::thePassMemoryAddsUpByPart()
+{
+    // Quads memory (2026-12-15): the bytes a pass holds, by the buffer or texture each part
+    // names, add up to Stats::ownedBytes, the number the 1.2 GB graphics budget is held to, so
+    // a 10M measurement can say where that number goes.
+    Scene scene;
+    QString error;
+    if (!scene.open(&error)) {
+        if (error.isEmpty())
+            QSKIP("No QRhi device with texture arrays");
+        QFAIL(qPrintable(error));
+    }
+    scene.camera.setMode(Mode::Perspective);
+    scene.camera.lookAt(scene.center, 0.7 * scene.diagonal, 7.0, 8.0);
+    const GlobeRenderer::FrameInput input = inputFor(scene.camera);
+    GlobeRenderer renderer;
+    renderer.setHeightProvider(scene.heights());
+    auto owned = std::make_unique<MeshPass>();
+    MeshPass *mesh = owned.get();
+    renderer.addPass(std::move(owned));
+    mesh->setMesh(scene.ground);
+    mesh->setLocator(scene.locator);
+    mesh->setLocatorBands(scene.bands);
+    mesh->setColors(scene.colors);
+    mesh->setFields(scene.fields);
+    mesh->setEdgeStyle(scene.colors->edgeWidth, scene.colors->edgeColor);
+    mesh->setSelection(scene.selection);
+    bool settled = false;
+    for (int i = 0; i < 60 && !settled; ++i) {
+        QVERIFY(scene.target->frame(renderer, input) >= 0.0);
+        settled = !renderer.stats().pending;
+    }
+    QVERIFY2(settled, "the pass never settled");
+    QVERIFY2(mesh->stats().locator, "the locator did not draw");
+    const auto parts = mesh->ownedBytesByPart();
+    qint64 sum = 0;
+    QStringList listed;
+    for (const auto &[name, bytes] : parts) {
+        QVERIFY2(bytes >= 0, name);
+        sum += bytes;
+        listed << QStringLiteral("%1 %2").arg(QLatin1String(name)).arg(bytes);
+    }
+    qInfo("%s", qPrintable(listed.join(QStringLiteral(", "))));
+    QVERIFY2(sum == mesh->stats().ownedBytes,
+             qPrintable(QStringLiteral("the parts add up to %1 bytes, the pass owns %2: %3")
+                            .arg(sum)
+                            .arg(mesh->stats().ownedBytes)
+                            .arg(listed.join(QStringLiteral(", ")))));
+    // Each table the locator draws by, and the strokes and colors it reads, is a part of its own.
+    for (const char *name :
+         {"locatorVertices", "locatorRecords", "locatorBins", "locatorCandidates", "locatorTables",
+          "locatorLeaves", "colors", "edgeColors", "edgeWidths"}) {
+        const auto found = std::find_if(parts.cbegin(), parts.cend(), [name](const auto &part) {
+            return std::strcmp(part.first, name) == 0;
+        });
+        QVERIFY2(found != parts.cend() && found->second > 0,
+                 qPrintable(QStringLiteral("no bytes for %1").arg(QLatin1String(name))));
+    }
+    renderer.release();
+}
+
 void TestSceneMeshLocator::locatorMatchesTheDecal_data()
 {
     QTest::addColumn<bool>("bumps");
@@ -2150,6 +2212,10 @@ void TestSceneMeshLocator::locatorScale()
         out.insert(QStringLiteral("leaves"), located->stats().leaves);
         out.insert(QStringLiteral("draws"), located->stats().draws);
         out.insert(QStringLiteral("passOwnedMiB"), mib(located->stats().ownedBytes));
+        QJsonObject parts; // quads memory: where passOwnedMiB goes
+        for (const auto &[name, bytes] : located->ownedBytesByPart())
+            parts.insert(QLatin1String(name), mib(bytes));
+        out.insert(QStringLiteral("passOwnedPartsMiB"), parts);
         out.insert(QStringLiteral("eyeAltitudeM"), camera.eyeAltitude());
         report.insert(QLatin1String(which), out);
         qInfo("%s: first %.1f ms, then %.1f ms (max %.1f, gpu %.1f), %d leaves, %d draws", which,
@@ -2297,6 +2363,11 @@ void TestSceneMeshLocator::locatorScale()
         out.insert(QStringLiteral("guiThreadMedianMs"), median(gui));
         out.insert(QStringLiteral("uploadedMiBMedian"), median(uploaded));
         out.insert(QStringLiteral("fieldLayers"), int(located->stats().fieldLayers));
+        out.insert(QStringLiteral("passOwnedMiB"), mib(located->stats().ownedBytes));
+        QJsonObject stepParts; // quads memory: the fast regime's (the values on the GPU)
+        for (const auto &[name, bytes] : located->ownedBytesByPart())
+            stepParts.insert(QLatin1String(name), mib(bytes));
+        out.insert(QStringLiteral("passOwnedPartsMiB"), stepParts);
         report.insert(QStringLiteral("stepAsync"), out);
         QVERIFY(save());
         qInfo("S3 step: on screen %.0f ms (max %.0f; published at %.0f), GUI %.0f ms (values %.1f, "

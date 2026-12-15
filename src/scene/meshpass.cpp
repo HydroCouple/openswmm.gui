@@ -206,6 +206,34 @@ qint64 uploadTable(QRhi *rhi, QRhiResourceUpdateBatch *updates,
     return qint64(padded.size());
 }
 
+/*! \brief Quads memory: a texture's bytes by its size and format; 0 without one. */
+qint64 textureBytes(const std::unique_ptr<QRhiTexture> &texture)
+{
+    if (!texture)
+        return 0;
+    qint64 texel = 0;
+    switch (texture->format()) {
+    case QRhiTexture::R8:
+        texel = 1;
+        break;
+    case QRhiTexture::RGBA8:
+    case QRhiTexture::R32F:
+    case QRhiTexture::R32UI:
+        texel = 4;
+        break;
+    case QRhiTexture::RG32UI:
+        texel = 8;
+        break;
+    case QRhiTexture::RGBA32F:
+    case QRhiTexture::RGBA32UI:
+        texel = 16;
+        break;
+    default:
+        break;
+    }
+    return qint64(texture->pixelSize().width()) * texture->pixelSize().height() * texel;
+}
+
 /*! \brief mesh_cells.vert's vertex layout: MeshVertex. */
 QRhiVertexInputLayout vertexLayout()
 {
@@ -547,6 +575,35 @@ qint64 MeshPass::ownedBytes() const
     if (m_leafList)
         bytes += m_leafList->size();               // S4b: the drawn leaves' list
     return bytes + m_locatorBytes + m_valuesBytes; // S2: the locator's tables; S3: the values
+}
+
+std::vector<std::pair<const char *, qint64>> MeshPass::ownedBytesByPart() const
+{
+    // As ownedBytes() counts them: the 1 x 1 stand-ins of the corners and of a field's colors
+    // count nothing, a field's 1 x 1 values texture counts its 16 bytes.
+    qint64 fields = 0;
+    for (const FieldGpu &field : m_fieldGpu)
+        fields +=
+            textureBytes(field.values) + (field.colorRows > 0 ? textureBytes(field.colors) : 0);
+    return {
+        {"vertices", qint64(m_vertexCount) * kVertexBytes},
+        {"colors", textureBytes(m_colorTexture)},
+        {"flags", textureBytes(m_flagTexture)},
+        {"edgeColors", textureBytes(m_edgeColorTexture)},
+        {"edgeWidths", textureBytes(m_edgeWidthTexture)},
+        {"edgeFlags", textureBytes(m_edgeFlagTexture)},
+        {"corners", m_cornerRows > 0 ? textureBytes(m_cornerTexture) : 0},
+        {"fields", fields},
+        {"leafList", m_leafList ? qint64(m_leafList->size()) : 0},
+        {"locatorVertices", textureBytes(m_locatorVertices)},
+        {"locatorRecords", textureBytes(m_locatorTriangles)},
+        {"locatorBins", textureBytes(m_locatorBins)},
+        {"locatorCandidates", textureBytes(m_locatorCandidates)},
+        {"locatorTables", textureBytes(m_locatorTables)},
+        {"locatorLeaves", textureBytes(m_locatorLeaves)},
+        {"cellValues", textureBytes(m_cellValues) + textureBytes(m_cellValuesBack)},
+        {"vertexDepths", textureBytes(m_vertexDepth) + textureBytes(m_vertexDepthBack)},
+    };
 }
 
 bool MeshPass::wantsDecal() const
