@@ -2283,6 +2283,17 @@ add_swmmvis_gui_test(test_culvertcodedialog
     ${CMAKE_SOURCE_DIR}/include/ui/dialogs/dialoglayoutwatcher.h
 )
 
+# Issue #15 Phase 5d-1b — the dimension handles of every parametric section, checked against
+# the engine's own section.
+add_swmmvis_gui_test(test_xsectdimensionhandles
+    test_xsectdimensionhandles.cpp
+    ${CMAKE_SOURCE_DIR}/src/ui/sectionview/xsectdimensionhandles.cpp
+    ${CMAKE_SOURCE_DIR}/src/ui/sectionview/xsectsampler.cpp
+    ${CMAKE_SOURCE_DIR}/include/ui/sectionview/xsectdimensionhandles.h
+    ${CMAKE_SOURCE_DIR}/include/ui/sectionview/xsectsampler.h
+    ${CMAKE_SOURCE_DIR}/include/ui/properties/xsectshapegeom.h
+)
+
 add_swmmvis_gui_test(test_xsectsampler
     test_xsectsampler.cpp
     ${CMAKE_SOURCE_DIR}/src/ui/sectionview/xsectsampler.cpp

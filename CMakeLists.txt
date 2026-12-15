@@ -672,6 +672,7 @@ set(
         include/ui/widgets/sectionpropertieschartview.h
         include/ui/sectionview/sectiongeometryeditor.h
         include/ui/sectionview/parametricsection.h
+        include/ui/sectionview/xsectdimensionhandles.h
 
         # ── Street ([STREETS] parametric cross-sections) ─────────────────────
         include/street/streetprovider.h
@@ -1623,6 +1624,7 @@ set(
         src/ui/widgets/sectionpropertieschartview.cpp
         src/ui/sectionview/sectiongeometryeditor.cpp
         src/ui/sectionview/parametricsection.cpp
+        src/ui/sectionview/xsectdimensionhandles.cpp
 
         # ── Street ([STREETS] parametric cross-sections) ─────────────────────
         src/street/streetprovider.cpp
