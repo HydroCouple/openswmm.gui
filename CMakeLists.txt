@@ -2152,6 +2152,8 @@ if(${QT_VERSION_MAJOR} GREATER_EQUAL 6)
             src/scene/shaders/network_arrow.frag
             src/scene/shaders/network_solid.vert
             src/scene/shaders/network_solid.frag
+            src/scene/shaders/network_prism.vert
+            src/scene/shaders/network_prism.frag
             src/scene/shaders/network_layer.vert
             src/scene/shaders/network_layer.frag
             src/scene/shaders/mesh_cells.vert

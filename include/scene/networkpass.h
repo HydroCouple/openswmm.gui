@@ -92,6 +92,7 @@ public:
         int segmentsDrawn = 0; ///< Line instances in the chunks drawn.
         int markersDrawn = 0;  ///< Marker instances in the chunks drawn.
         int arrowsDrawn = 0;   ///< Arrowheads in the chunks drawn.
+        int prismTriangles = 0; ///< T3b: storage prisms' triangles drawn in the layer.
     };
 
     NetworkPass();
@@ -142,6 +143,8 @@ private:
         quint32 markers = 0;
         quint32 firstArrow = 0;
         quint32 arrows = 0;
+        quint32 firstPrism = 0;    ///< T3b: the chunk's first prism vertex.
+        quint32 prisms = 0;        ///< T3b: its prism vertices, three a triangle.
         NetworkChunkBounds bounds; ///< R32: what the chunk can cover.
     };
 
@@ -225,6 +228,12 @@ private:
     std::unique_ptr<QRhiBuffer> m_fills;    ///< PipeFillPiece instances.
     std::unique_ptr<QRhiBuffer> m_hgl;      ///< The grade line's NetworkSegment instances.
     std::unique_ptr<QRhiBuffer> m_hglFlags; ///< Zero flags beside them.
+    // T3b: the storage units' prisms, solids in the layer, with their selected flags and colors.
+    std::unique_ptr<QRhiGraphicsPipeline> m_prismPipeline;
+    std::unique_ptr<QRhiBuffer> m_prisms;     ///< NetworkPrismVertex vertices.
+    std::unique_ptr<QRhiBuffer> m_prismFlags; ///< One per vertex: selected, result color.
+    quint32 m_prismCount = 0;                 ///< Prism vertices.
+    bool m_prismUnsupported = false; ///< network_prism.* did not load: no prisms, the rest drawn.
     quint32 m_fillCapacity = 0;
     quint32 m_hglCapacity = 0;
     bool m_fillUnsupported = false; ///< network_fill.* did not load: no water, the rest drawn.

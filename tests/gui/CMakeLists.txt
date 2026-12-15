@@ -3727,6 +3727,8 @@ qt_add_shaders(test_scene_network "test_scene_network_shaders"
         ${CMAKE_SOURCE_DIR}/src/scene/shaders/network_arrow.frag
         ${CMAKE_SOURCE_DIR}/src/scene/shaders/network_solid.vert
         ${CMAKE_SOURCE_DIR}/src/scene/shaders/network_solid.frag
+        ${CMAKE_SOURCE_DIR}/src/scene/shaders/network_prism.vert
+        ${CMAKE_SOURCE_DIR}/src/scene/shaders/network_prism.frag
         ${CMAKE_SOURCE_DIR}/src/scene/shaders/network_layer.vert
         ${CMAKE_SOURCE_DIR}/src/scene/shaders/network_layer.frag
         ${CMAKE_SOURCE_DIR}/src/scene/shaders/surcharge_cone.vert
@@ -3971,6 +3973,8 @@ qt_add_shaders(test_scene_fullness "test_scene_fullness_shaders"
         ${CMAKE_SOURCE_DIR}/src/scene/shaders/network_arrow.frag
         ${CMAKE_SOURCE_DIR}/src/scene/shaders/network_solid.vert
         ${CMAKE_SOURCE_DIR}/src/scene/shaders/network_solid.frag
+        ${CMAKE_SOURCE_DIR}/src/scene/shaders/network_prism.vert
+        ${CMAKE_SOURCE_DIR}/src/scene/shaders/network_prism.frag
         ${CMAKE_SOURCE_DIR}/src/scene/shaders/network_fill.vert
         ${CMAKE_SOURCE_DIR}/src/scene/shaders/network_fill.frag
         ${CMAKE_SOURCE_DIR}/src/scene/shaders/network_layer.vert
@@ -4234,6 +4238,8 @@ foreach(capture globe3d_fidelity_capture globe3d_measure)
             ${CMAKE_SOURCE_DIR}/src/scene/shaders/network_arrow.frag
             ${CMAKE_SOURCE_DIR}/src/scene/shaders/network_solid.vert
             ${CMAKE_SOURCE_DIR}/src/scene/shaders/network_solid.frag
+            ${CMAKE_SOURCE_DIR}/src/scene/shaders/network_prism.vert
+            ${CMAKE_SOURCE_DIR}/src/scene/shaders/network_prism.frag
             ${CMAKE_SOURCE_DIR}/src/scene/shaders/network_layer.vert
             ${CMAKE_SOURCE_DIR}/src/scene/shaders/network_layer.frag)
     qt_add_shaders(${capture} "${capture}_map_shaders"

@@ -136,6 +136,20 @@ struct NetworkArrow {
 static_assert(sizeof(NetworkArrow) == 40, "network_arrow.vert reads 40-byte instances");
 
 /*!
+ * \struct NetworkPrismVertex
+ * \brief T3b (owner 2026-12-14): a corner of a storage unit's prism on its footprint (the
+ *        [POLYGONS] vertices of T2/T3a): the cap at its rim, the walls down to its invert, drawn
+ *        among the solids (R27) in place of its cylinder (T1). Three per triangle.
+ * \details Colors as NetworkSegment's. 20 bytes, the vertex layout of network_prism.vert.
+ */
+struct NetworkPrismVertex {
+    float position[3] = {0.0f, 0.0f, 0.0f}; ///< Relative to the chunk anchor.
+    quint32 color = 0;                      ///< Unselected color; transparent draws nothing.
+    quint32 selectedColor = 0;              ///< Color when its feature is selected.
+};
+static_assert(sizeof(NetworkPrismVertex) == 20, "network_prism.vert reads 20-byte vertices");
+
+/*!
  * \struct NetworkFeature
  * \brief A model object the snapshot draws: its kind and its SoA index in SWMMModelLayer.
  * \details P4.6d: a GIS layer's line or point (buildVectorSnapshot) is a Vector, never picked;
@@ -164,6 +178,8 @@ struct NetworkChunk {
     std::vector<NetworkMarker> markers;   ///< Nodes.
     std::vector<quint32> markerFeatures;  ///< Feature table index of each marker.
     std::vector<NetworkArrow> arrows;     ///< P4.6c: links' flow-direction arrowheads.
+    std::vector<NetworkPrismVertex> prisms; ///< T3b: storage units' prisms, three a triangle.
+    std::vector<quint32> prismFeatures;     ///< Feature table index of each prism triangle.
 };
 
 /*!

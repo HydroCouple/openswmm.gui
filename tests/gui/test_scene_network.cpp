@@ -119,6 +119,7 @@
 #include <openswmm/engine/openswmm_output.h>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <functional>
 #include <limits>
@@ -702,6 +703,10 @@ private slots:
     void storageIsACylinderItsSymbolSizes();
     void storageBodySurvivesTheProject();
     void storageBodyEditorEditsTheLayer();
+    // T3b (owner 2026-12-14): a storage unit with a footprint is a prism on it
+    void storageFootprintIsAPrismOnIt();
+    void storagePrismIsPickedOnItsFootprint();
+    void storagePrismIsDrawnAmongTheSolids();
     void sectionsFollowTheEngineShapes();
     void picksAcrossTheWholeSection();
     void boxesAreAsWideAsTheirSpan();
@@ -6849,6 +6854,348 @@ void TestSceneNetwork::storageBodyEditorEditsTheLayer()
         SwmmElementSymbolEditor other(m_layer->elementSymbolAdapter(QLatin1String(id)));
         auto *none = other.findChild<QGroupBox *>(QStringLiteral("bodyGroup"));
         QVERIFY2(!none || none->isHidden(), id);
+    }
+}
+
+namespace
+{
+
+/*! \brief T3b: scene_network_storage_footprint.inp's S1 (invert 10 m, depth 3 m) and its L. */
+constexpr Place kFootprintS1 = {"S1", 1160900.0, 7429900.0};
+constexpr Place kFootprintMiddle = {"middle", 1160810.0, 7429810.0}; ///< The L's bounds' middle.
+constexpr Place kFootprintArm = {"arm", 1160750.0, 7429750.0};       ///< In the L's lower arm.
+constexpr Place kFootprintNotch = {"notch", 1160860.0, 7429750.0};   ///< In the notch: outside.
+constexpr double kFootprintArea = 36400.0;                           ///< Canvas units squared.
+
+/*! \brief A prism triangle of a network snapshot, its corners in world coordinates. */
+struct PrismTriangle {
+    std::array<Vec3d, 3> corner;
+    std::array<NetworkPrismVertex, 3> vertex;
+    quint32 feature = 0;
+};
+
+std::vector<PrismTriangle> prismTrianglesOf(const NetworkSnapshot &network)
+{
+    std::vector<PrismTriangle> out;
+    for (const NetworkChunk &chunk : network.chunks)
+        for (std::size_t t = 0; t < chunk.prismFeatures.size() && 3 * t + 2 < chunk.prisms.size();
+             ++t) {
+            PrismTriangle triangle;
+            triangle.feature = chunk.prismFeatures[t];
+            for (std::size_t k = 0; k < 3; ++k) {
+                triangle.vertex[k] = chunk.prisms[3 * t + k];
+                triangle.corner[k] = toWorld(chunk.anchor, triangle.vertex[k].position);
+            }
+            out.push_back(triangle);
+        }
+    return out;
+}
+
+/*! \brief The network feature of \p network's node \p index, or none. */
+std::optional<quint32> nodeFeature(const NetworkSnapshot &network, int index)
+{
+    for (std::size_t f = 0; f < network.features.size(); ++f)
+        if (network.features[f].kind == NetworkFeature::Node && network.features[f].index == index)
+            return quint32(f);
+    return std::nullopt;
+}
+
+} // namespace
+
+void TestSceneNetwork::storageFootprintIsAPrismOnIt()
+{
+    // T3b (owner 2026-12-14: the footprint "from invert to rim"; the prism in the network's
+    // solid layer): a storage unit with a footprint is a prism on it in 3D, in place of its T1
+    // cylinder: the cap, triangulated as the 2D fill, at its rim; the walls, two triangles per
+    // edge, down to its invert; in the symbol's body color, the selection pen's when selected.
+    // Its stem from the ground to the rim stays. S2 to S6 have no footprint and keep their
+    // cylinders. Under On surface no node has a body, so no prism either.
+    auto window = std::make_unique<SWMMVisProjectWindow>(
+        m_ws, fixture(QStringLiteral("scene_network_storage_footprint.inp")), nullptr);
+    QList<QString> warnings, errors;
+    QVERIFY2(window->loadModel(warnings, errors), qPrintable(errors.join(QLatin1Char('\n'))));
+    SWMMModelLayer *layer = window->modelLayer();
+    QVERIFY(layer);
+    SWMM_Engine engine = layer->engine();
+    QVERIFY(engine);
+    const int s1 = swmm_node_index(engine, "S1");
+    QVERIFY(s1 >= 0);
+    QCOMPARE(layer->storageFootprint(s1).size(), 6); // the six corners, as the file lists them
+    PlateauHeights plateau{14.0f};                   // over the rims (13 m): S1 has a stem
+    HeightField field;
+    field.setProvider(&plateau);
+    const SWMMElementSymbol seeded = layer->storageSymbol();
+    QVERIFY(seeded.bodyColor.isValid());
+
+    // Empty when the snapshot draws S1 as its prism in \p bodyColor; else what is wrong.
+    const auto check = [&](const QColor &bodyColor) -> QString {
+        const auto network = buildNetworkSnapshot(*layer, *m_frame, &field);
+        if (!network->elevated)
+            return QStringLiteral("not elevated");
+        const std::optional<quint32> s1Feature = nodeFeature(*network, s1);
+        if (!s1Feature)
+            return QStringLiteral("S1 is not drawn");
+        const auto pieces = piecesByFeature(*network);
+        int bodies = 0;
+        std::optional<NetworkSegment> stem;
+        if (const auto found = pieces.find(*s1Feature); found != pieces.end())
+            for (const Piece &piece : found->second) {
+                if (piece.segment.caps == kBodyCaps)
+                    ++bodies;
+                else
+                    stem = piece.segment;
+            }
+        if (bodies != 0 || !stem)
+            return QStringLiteral("S1: %1 cylinders, %2 stem").arg(bodies).arg(stem ? 1 : 0);
+        const std::vector<PrismTriangle> triangles = prismTrianglesOf(*network);
+        if (triangles.empty())
+            return QStringLiteral("no prism");
+        double capArea = 0.0;
+        int walls = 0;
+        for (const PrismTriangle &triangle : triangles) {
+            if (triangle.feature != *s1Feature)
+                return QStringLiteral("a prism triangle names feature %1").arg(triangle.feature);
+            std::array<QPointF, 3> canvas;
+            int atRim = 0;
+            int atInvert = 0;
+            for (std::size_t k = 0; k < 3; ++k) {
+                double x = 0.0;
+                double y = 0.0;
+                double height = 0.0;
+                m_frame->worldToCanvas(triangle.corner[k], x, y, height);
+                canvas[k] = QPointF(x, y);
+                atRim += std::abs(height - 13.0) < 0.01 ? 1 : 0;
+                atInvert += std::abs(height - 10.0) < 0.01 ? 1 : 0;
+                if (unpack(triangle.vertex[k].color).rgba() != bodyColor.rgba())
+                    return QStringLiteral("color %1, %2 expected")
+                        .arg(unpack(triangle.vertex[k].color).name(QColor::HexArgb),
+                             bodyColor.name(QColor::HexArgb));
+                if (triangle.vertex[k].selectedColor != stem->selectedColor)
+                    return QStringLiteral("selected color %1, the stem's %2")
+                        .arg(triangle.vertex[k].selectedColor)
+                        .arg(stem->selectedColor);
+            }
+            if (atRim + atInvert != 3 || atRim == 0)
+                return QStringLiteral("a triangle with %1 corners at the rim, %2 at the invert")
+                    .arg(atRim)
+                    .arg(atInvert);
+            if (atRim == 3) {
+                const QPointF u = canvas[1] - canvas[0];
+                const QPointF v = canvas[2] - canvas[0];
+                capArea += 0.5 * std::abs(u.x() * v.y() - u.y() * v.x());
+            } else {
+                ++walls;
+            }
+        }
+        if (std::abs(capArea - kFootprintArea) > 1.0)
+            return QStringLiteral("the cap covers %1, the footprint %2")
+                .arg(capArea)
+                .arg(kFootprintArea);
+        if (walls != 12)
+            return QStringLiteral("%1 wall triangles, 12 expected (six edges)").arg(walls);
+        // R32: a chunk's bounds hold its prism, so the view never leaves out a prism it sees.
+        for (const NetworkChunk &chunk : network->chunks) {
+            const NetworkChunkBounds bounds = networkChunkBounds(chunk);
+            for (const NetworkPrismVertex &vertex : chunk.prisms)
+                if ((toWorld(chunk.anchor, vertex.position) - bounds.center).length() >
+                    bounds.radius + 1e-3)
+                    return QStringLiteral("a prism corner outside its chunk's bounds");
+        }
+        for (const Place &place : kSectionStorage) {
+            if (QLatin1String(place.name) == QLatin1String("S1"))
+                continue;
+            const std::optional<quint32> feature =
+                nodeFeature(*network, swmm_node_index(engine, place.name));
+            const auto found = feature ? pieces.find(*feature) : pieces.end();
+            const bool cylinder =
+                found != pieces.end() &&
+                std::any_of(found->second.cbegin(), found->second.cend(), [](const Piece &p) {
+                    return p.segment.caps == kBodyCaps && std::abs(p.segment.tube - 2.4f) < 1e-4f;
+                });
+            if (!cylinder)
+                return QStringLiteral("%1 has no 2.4 m cylinder").arg(QLatin1String(place.name));
+        }
+        return {};
+    };
+    QString problem = check(seeded.bodyColor);
+    QVERIFY2(problem.isEmpty(), qPrintable(problem));
+    SWMMElementSymbol styled = seeded;
+    styled.bodyColor = QColor(10, 200, 30);
+    layer->setStorageSymbol(styled);
+    problem = check(styled.bodyColor);
+    QVERIFY2(problem.isEmpty(), qPrintable(problem));
+
+    const auto flat = buildNetworkSnapshot(*layer, *m_frame, &field, NetworkPlacement::OnSurface);
+    QVERIFY(!flat->elevated);
+    QVERIFY(prismTrianglesOf(*flat).empty());
+}
+
+void TestSceneNetwork::storagePrismIsPickedOnItsFootprint()
+{
+    // T3b: the prism is picked where it is drawn (pickNetwork, which Select and Identify use in
+    // 3D): a pixel over the L's arm, 120 m from S1's glyph, picks S1 on the cap; a pixel over the
+    // notch, inside the footprint's bounds but outside it, does not. Over a 5 m plateau the
+    // prism (10 m to 13 m) stands whole above the ground.
+    auto window = std::make_unique<SWMMVisProjectWindow>(
+        m_ws, fixture(QStringLiteral("scene_network_storage_footprint.inp")), nullptr);
+    QList<QString> warnings, errors;
+    QVERIFY2(window->loadModel(warnings, errors), qPrintable(errors.join(QLatin1Char('\n'))));
+    SWMMModelLayer *layer = window->modelLayer();
+    QVERIFY(layer);
+    const int s1 = swmm_node_index(layer->engine(), "S1");
+    QVERIFY(s1 >= 0);
+    PlateauHeights plateau{5.0f};
+    HeightField field;
+    field.setProvider(&plateau);
+    const auto network = buildNetworkSnapshot(*layer, *m_frame, &field);
+    QVERIFY(network->elevated);
+
+    SceneCameraModel camera;
+    camera.setFrame(m_frame.get());
+    camera.setViewportSize({400, 300});
+    camera.setMode(Mode::Plan);
+    camera.lookAt(worldAt(*m_frame, kFootprintMiddle, 13.0), 300.0, 0.0, 0.0);
+    const CameraView view = camera.view();
+    const Vec3d arm = worldAt(*m_frame, kFootprintArm, 13.0);
+    const std::optional<QPointF> armPixel = view.pixelAt(arm);
+    const std::optional<QPointF> notchPixel =
+        view.pixelAt(worldAt(*m_frame, kFootprintNotch, 13.0));
+    const std::optional<QPointF> glyphPixel = view.pixelAt(worldAt(*m_frame, kFootprintS1, 13.0));
+    QVERIFY(armPixel && notchPixel && glyphPixel);
+    QVERIFY(QRectF(0, 0, 400, 300).contains(*armPixel));
+    QVERIFY(QRectF(0, 0, 400, 300).contains(*notchPixel));
+    QVERIFY2(QLineF(*armPixel, *glyphPixel).length() > 60.0, "the arm is by S1's glyph");
+
+    const std::optional<NetworkPick> pick =
+        pickNetwork(*network, view, *armPixel, *m_frame, &field);
+    QVERIFY2(pick, "nothing picked over the prism's arm");
+    QCOMPARE(network->features[pick->feature].kind, NetworkFeature::Node);
+    QCOMPARE(network->features[pick->feature].index, s1);
+    QVERIFY2((pick->world - arm).length() < 0.05,
+             qPrintable(QStringLiteral("%1 m from the cap").arg((pick->world - arm).length())));
+    QVERIFY(!pick->hidden);
+
+    const std::optional<NetworkPick> notch =
+        pickNetwork(*network, view, *notchPixel, *m_frame, &field);
+    QVERIFY2(!notch || network->features[notch->feature].kind != NetworkFeature::Node ||
+                 network->features[notch->feature].index != s1,
+             "the notch picks S1");
+}
+
+void TestSceneNetwork::storagePrismIsDrawnAmongTheSolids()
+{
+    // T3b (owner 2026-12-14, "Network layer"): the prism is drawn in the network's solid layer,
+    // so it shows as the cylinder did: whole over the ground; at 1 - the ground's opacity where
+    // the ground hides it (0.6 at the default 0.4); in the selection pen's color when S1 is
+    // selected; in a result color (P4.6a) when the step gives S1 one. Close over the arm, with
+    // S1's glyph 120 m off the screen, the prism's chunk is still drawn (R32: its bounds hold the
+    // prism). The notch shows the ground. Plan view, shading off: the cap's own color.
+    Device device = openDevice();
+    if (!device.rhi)
+        QSKIP("No QRhi device with texture arrays");
+    auto window = std::make_unique<SWMMVisProjectWindow>(
+        m_ws, fixture(QStringLiteral("scene_network_storage_footprint.inp")), nullptr);
+    QList<QString> warnings, errors;
+    QVERIFY2(window->loadModel(warnings, errors), qPrintable(errors.join(QLatin1Char('\n'))));
+    SWMMModelLayer *layer = window->modelLayer();
+    QVERIFY(layer);
+
+    struct Case {
+        float ground;
+        double alpha;
+        bool selected;
+        QColor result; ///< The step's color for S1; invalid: none.
+        double range;  ///< Meters from the camera's target.
+        bool close;    ///< The target is the arm, not the L's middle; no notch in view.
+        const char *name;
+    };
+    const Case cases[] = {
+        {5.0f, 1.0, false, QColor(), 300.0, false, "storage_prism_above"},
+        {14.0f, 0.6, false, QColor(), 300.0, false, "storage_prism_ghost"},
+        {5.0f, 1.0, true, QColor(), 300.0, false, "storage_prism_selected"},
+        {5.0f, 1.0, false, QColor(240, 120, 20), 300.0, false, "storage_prism_result"},
+        {5.0f, 1.0, false, QColor(), 60.0, true, "storage_prism_close"}};
+    for (const Case &c : cases) {
+        PlateauHeights plateau(c.ground);
+        HeightField field;
+        field.setProvider(&plateau);
+        const auto network = buildNetworkSnapshot(*layer, *m_frame, &field);
+        QVERIFY(network->elevated);
+        const std::vector<PrismTriangle> triangles = prismTrianglesOf(*network);
+        QVERIFY2(!triangles.empty(), c.name);
+        std::shared_ptr<const SelectionSnapshot> selection;
+        if (c.selected) {
+            layer->setSelectedElementNames({QStringLiteral("S1")});
+            selection = buildSelectionSnapshot(*layer, *network);
+            layer->setSelectedElementNames({});
+        }
+        std::shared_ptr<ResultColorsSnapshot> results;
+        if (c.result.isValid()) {
+            results = std::make_shared<ResultColorsSnapshot>();
+            results->networkRevision = network->revision;
+            results->revision = 1;
+            results->colors.assign(network->features.size(), 0u);
+            results->colors[triangles.front().feature] = pack(c.result);
+        }
+
+        SceneCameraModel camera;
+        camera.setFrame(m_frame.get());
+        camera.setViewportSize({400, 300});
+        camera.setMode(Mode::Plan);
+        camera.lookAt(worldAt(*m_frame, c.close ? kFootprintArm : kFootprintMiddle, c.ground),
+                      c.range, 0.0, 0.0);
+        GlobeRenderer::FrameInput input = inputFor(camera); // ground opacity 0.4
+        input.shadingStrength = 0.0;
+        const std::optional<QPointF> armAt = camera.pixelAt(worldAt(*m_frame, kFootprintArm, 13.0));
+        const std::optional<QPointF> notchAt =
+            camera.pixelAt(worldAt(*m_frame, kFootprintNotch, 13.0));
+        QVERIFY(armAt && notchAt);
+        if (c.close) {
+            const std::optional<QPointF> glyph =
+                camera.pixelAt(worldAt(*m_frame, kFootprintS1, 13.0));
+            QVERIFY2(!glyph || !QRectF(0, 0, 400, 300).contains(*glyph), "S1 is in view");
+        }
+        const QPoint arm(int(std::floor(armAt->x())), int(std::floor(armAt->y())));
+        const QPoint notch(int(std::floor(notchAt->x())), int(std::floor(notchAt->y())));
+
+        GlobeRenderer plain;
+        plain.setHeightProvider(&plateau);
+        const QImage without = drawOffscreen(*device.rhi, plain, input);
+        QVERIFY(!without.isNull());
+        without.save(outputDir() + QStringLiteral("/%1_without.png").arg(QLatin1String(c.name)));
+        GlobeRenderer renderer;
+        renderer.setHeightProvider(&plateau);
+        auto ownedPass = std::make_unique<NetworkPass>();
+        NetworkPass *pass = ownedPass.get();
+        renderer.addPass(std::move(ownedPass));
+        pass->setNetwork(network);
+        pass->setSelection(selection);
+        pass->setResultColors(results);
+        const QImage with = drawOffscreen(*device.rhi, renderer, input);
+        QVERIFY(!with.isNull());
+        with.save(outputDir() + QStringLiteral("/%1.png").arg(QLatin1String(c.name)));
+        QVERIFY2(pass->stats().prismTriangles == int(triangles.size()),
+                 qPrintable(QStringLiteral("%1: %2 prism triangles drawn, %3 built")
+                                .arg(QLatin1String(c.name))
+                                .arg(pass->stats().prismTriangles)
+                                .arg(triangles.size())));
+
+        const NetworkPrismVertex &vertex = triangles.front().vertex[0];
+        QColor seen = c.result.isValid() ? c.result
+                                         : unpack(c.selected ? vertex.selectedColor : vertex.color);
+        seen.setAlphaF(float(seen.alphaF() * c.alpha));
+        const QColor background = without.pixelColor(arm);
+        QVERIFY2(colorDistance(background, seen) > 40, "the prism's color matches the ground");
+        QVERIFY2(colorDistance(with.pixelColor(arm), over(seen, background)) <= 8,
+                 qPrintable(QStringLiteral("%1: %2 over the arm, expected %3 over %4")
+                                .arg(QLatin1String(c.name), with.pixelColor(arm).name(),
+                                     seen.name(QColor::HexArgb), background.name())));
+        if (c.close)
+            continue;
+        QVERIFY2(colorDistance(with.pixelColor(notch), without.pixelColor(notch)) <= 2,
+                 qPrintable(QStringLiteral("%1: %2 over the notch, the ground is %3")
+                                .arg(QLatin1String(c.name), with.pixelColor(notch).name(),
+                                     without.pixelColor(notch).name())));
     }
 }
 

@@ -344,6 +344,52 @@ public:
     }
 
     /*!
+     * \brief T3b: a storage unit's prism on its footprint \p polygon (canvas): the cap's
+     *        \p triangles (SubcatchmentGeometry::triangulate) at \p top, and two triangles per
+     *        edge of its \p rings from \p top down to \p bottom (heights over the ellipsoid,
+     *        meters), filed with the node at canvas \p at.
+     * \return False, and nothing added, when a corner cannot be placed.
+     */
+    bool prism(const QPointF &at, quint32 feature, const QVector<QPointF> &polygon,
+               const QVector<OpenSWMM::Render::SubcatchmentGeometry::RingRange> &rings,
+               const QVector<QPointF> &triangles, double top, double bottom,
+               const NetworkPrismVertex &style)
+    {
+        Vec3d node;
+        if (!world(at, top, node))
+            return false;
+        std::vector<Vec3d> corners;
+        const auto add = [&](const QPointF &p, double height) {
+            Vec3d w;
+            if (!world(p, height, w))
+                return false;
+            corners.push_back(w);
+            return true;
+        };
+        for (qsizetype t = 0; t + 2 < triangles.size(); t += 3)
+            for (qsizetype k = 0; k < 3; ++k)
+                if (!add(triangles[t + k], top))
+                    return false;
+        for (const auto &ring : rings)
+            for (int j = 0; j < ring.count; ++j) {
+                const QPointF &a = polygon[ring.first + j];
+                const QPointF &b = polygon[ring.first + (j + 1) % ring.count];
+                if (!add(a, top) || !add(b, top) || !add(b, bottom) || !add(a, top) ||
+                    !add(b, bottom) || !add(a, bottom))
+                    return false;
+            }
+        NetworkChunk &chunk = chunkFor(node, at);
+        for (std::size_t v = 0; v < corners.size(); ++v) {
+            NetworkPrismVertex vertex = style;
+            put(vertex.position, corners[v] - chunk.anchor);
+            chunk.prisms.push_back(vertex);
+            if (v % 3 == 0)
+                chunk.prismFeatures.push_back(feature);
+        }
+        return true;
+    }
+
+    /*!
      * \brief R40: a node's station at canvas position \p p, \p height over the ellipsoid (none:
      *        where its glyph sits, on the terrain).
      */
@@ -1007,7 +1053,28 @@ NetworkLayerAccess::build(const SWMMModelLayer &layer, const GeoFrame &frame,
                             body.color = packColor(symbol.bodyColor, kindOpacity * layerOpacity);
                     }
                     body.tube = float(across);
-                    accumulator.segment(at, at, feature, body, false, displayedInvert(i, 0.0), rim);
+                    // T3b (owner 2026-12-14): a storage unit with a footprint is a prism on it
+                    // from its invert to its rim, among the solids in the cylinder's place, in
+                    // the cylinder's colors.
+                    bool prism = false;
+                    if (type == SWMM_NODE_STORAGE && nodes[i].footprintScene.size() >= 3) {
+                        namespace Geometry = OpenSWMM::Render::SubcatchmentGeometry;
+                        QVector<QPointF> polygon;
+                        polygon.reserve(nodes[i].footprintScene.size());
+                        for (const QPointF &p : nodes[i].footprintScene)
+                            polygon.append(canvasOf(p));
+                        const QVector<Geometry::RingRange> rings = Geometry::rings(polygon);
+                        const QVector<QPointF> triangles = Geometry::triangulate(polygon);
+                        NetworkPrismVertex style;
+                        style.color = body.color;
+                        style.selectedColor = body.selectedColor;
+                        prism = !rings.isEmpty() && triangles.size() >= 3 &&
+                                accumulator.prism(at, feature, polygon, rings, triangles, rim,
+                                                  displayedInvert(i, 0.0), style);
+                    }
+                    if (!prism)
+                        accumulator.segment(at, at, feature, body, false, displayedInvert(i, 0.0),
+                                            rim);
                     if (surface && std::abs(*surface - rim) > kStemTolerance)
                         accumulator.segment(at, at, feature, stem, false, surface, rim);
                     top = rim;
@@ -1607,6 +1674,8 @@ NetworkChunkBounds networkChunkBounds(const NetworkChunk &chunk)
         bounds.pixels =
             std::max(bounds.pixels, 0.5 * std::hypot(double(arrow.length), double(arrow.width)));
     }
+    for (const NetworkPrismVertex &vertex : chunk.prisms) // T3b
+        grow(vertex.position);
     if (!(lo.x <= hi.x))
         return bounds; // empty
     bounds.center = chunk.anchor + (lo + hi) * 0.5;
@@ -1656,6 +1725,30 @@ double nearestOnSegment(const Vec3d &a, const Vec3d &b, const Vec3d &origin, con
     if (denominator <= 1e-12 * uu || uu <= 0.0)
         return 0.0;
     return std::clamp((ud * direction.dot(w) - u.dot(w)) / denominator, 0.0, 1.0);
+}
+
+/*! \brief T3b: Moller-Trumbore, the ray's distance to triangle (a, b, c), or NaN (as
+ *         extrusionsnapshot.cpp's). */
+double rayTriangle(const Vec3d &origin, const Vec3d &dir, const Vec3d &a, const Vec3d &b,
+                   const Vec3d &c)
+{
+    constexpr double kNaN = std::numeric_limits<double>::quiet_NaN();
+    const Vec3d ab = b - a;
+    const Vec3d ac = c - a;
+    const Vec3d p = dir.cross(ac);
+    const double det = ab.dot(p);
+    if (std::abs(det) < 1e-18)
+        return kNaN;
+    const double inv = 1.0 / det;
+    const Vec3d s = origin - a;
+    const double u = s.dot(p) * inv;
+    if (u < 0.0 || u > 1.0)
+        return kNaN;
+    const Vec3d q = s.cross(ab);
+    const double v = dir.dot(q) * inv;
+    if (v < 0.0 || u + v > 1.0)
+        return kNaN;
+    return ac.dot(q) * inv;
 }
 
 } // namespace
@@ -1726,6 +1819,25 @@ std::optional<NetworkPick> pickNetwork(const NetworkSnapshot &network, const Cam
                       true);
         }
     }
+    // T3b: a storage unit's prism, where the ray meets it first: the pixel itself.
+    double nearestPrism = std::numeric_limits<double>::infinity();
+    quint32 prismFeature = 0;
+    for (const NetworkChunk &chunk : network.chunks)
+        for (std::size_t t = 0; t < chunk.prismFeatures.size() && 3 * t + 2 < chunk.prisms.size();
+             ++t) {
+            Vec3d corner[3];
+            for (std::size_t k = 0; k < 3; ++k) {
+                const float(&p)[3] = chunk.prisms[3 * t + k].position;
+                corner[k] = chunk.anchor + Vec3d(p[0], p[1], p[2]);
+            }
+            const double along = rayTriangle(origin, direction, corner[0], corner[1], corner[2]);
+            if (std::isfinite(along) && along > 0.0 && along < nearestPrism) {
+                nearestPrism = along;
+                prismFeature = chunk.prismFeatures[t];
+            }
+        }
+    if (std::isfinite(nearestPrism))
+        offer(prismFeature, origin + direction * nearestPrism, pixel, 0.0, false);
     if (!best)
         return std::nullopt;
     return best->pick;

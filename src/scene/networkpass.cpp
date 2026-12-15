@@ -54,9 +54,17 @@ struct MarkerFlags {
     float size = 0.0f;
     float shape = -1.0f;
 };
+/*! \brief T3b: beside each prism vertex: selected (1) and its result color (0: its own). */
+struct PrismFlags {
+    float selected = 0.0f;
+    quint32 color = 0;
+};
 constexpr quint32 kSegmentFlagBytes = sizeof(SegmentFlags);
 constexpr quint32 kMarkerFlagBytes = sizeof(MarkerFlags);
-static_assert(kSegmentFlagBytes == 20 && kMarkerFlagBytes == 20, "the vertex layouts below");
+constexpr quint32 kPrismBytes = sizeof(NetworkPrismVertex);
+constexpr quint32 kPrismFlagBytes = sizeof(PrismFlags);
+static_assert(kSegmentFlagBytes == 20 && kMarkerFlagBytes == 20 && kPrismFlagBytes == 8,
+              "the vertex layouts below");
 /// network_marker.vert's Draw block; the line and arrow shaders read its first 64 + 4 * 16.
 constexpr quint32 kUniformBytes = 64 + 6 * 16;
 constexpr quint32 kSlotsPerChunk = 6; ///< (Paint, selection, line casing) x ghost pass.
@@ -166,6 +174,11 @@ void NetworkPass::release()
     m_fillPipeline.reset();
     m_shellDepthPipeline.reset();
     m_shellPipeline.reset();
+    m_prismPipeline.reset();
+    m_prisms.reset();
+    m_prismFlags.reset();
+    m_prismCount = 0;
+    m_prismUnsupported = false;
     m_fills.reset();
     m_hgl.reset();
     m_hglFlags.reset();
@@ -250,6 +263,10 @@ bool NetworkPass::prepare(QRhi *rhi, QRhiResourceUpdateBatch *updates, const Fra
         m_solid = true;
     }
     m_stats.solid = m_solid;
+    if (m_solid && m_prismPipeline) // T3b: in the chunks the view sees
+        for (std::size_t c = 0; c < m_ranges.size(); ++c)
+            if (c >= m_chunkCulled.size() || !m_chunkCulled[c])
+                m_stats.prismTriangles += int(m_ranges[c].prisms / 3);
     m_stats.fills = m_solid && m_fillPipeline ? int(m_fillCount) : 0;
     m_stats.hglSegments = int(m_hglCount);
     m_stats.walled = m_solid ? m_walledCount : 0;
@@ -281,10 +298,13 @@ bool NetworkPass::ensureGeometry(QRhi *rhi, QRhiResourceUpdateBatch *updates)
     m_arrows.reset();
     m_segmentFlags.reset();
     m_markerFlags.reset();
+    m_prisms.reset();
+    m_prismFlags.reset();
 
     std::vector<NetworkSegment> segments;
     std::vector<NetworkMarker> markers;
     std::vector<NetworkArrow> arrows;
+    std::vector<NetworkPrismVertex> prisms;
     segments.reserve(m_network->segmentCount());
     markers.reserve(m_network->markerCount());
     arrows.reserve(m_network->arrowCount());
@@ -299,15 +319,19 @@ bool NetworkPass::ensureGeometry(QRhi *rhi, QRhiResourceUpdateBatch *updates)
         range.markers = quint32(chunk.markers.size());
         range.firstArrow = quint32(arrows.size());
         range.arrows = quint32(chunk.arrows.size());
+        range.firstPrism = quint32(prisms.size());
+        range.prisms = quint32(std::min(chunk.prisms.size(), 3 * chunk.prismFeatures.size()));
         range.bounds = networkChunkBounds(chunk);
         segments.insert(segments.end(), chunk.segments.cbegin(), chunk.segments.cend());
         markers.insert(markers.end(), chunk.markers.cbegin(), chunk.markers.cend());
         arrows.insert(arrows.end(), chunk.arrows.cbegin(), chunk.arrows.cend());
+        prisms.insert(prisms.end(), chunk.prisms.cbegin(), chunk.prisms.cbegin() + range.prisms);
         m_ranges.push_back(range);
     }
     m_segmentCount = quint32(segments.size());
     m_markerCount = quint32(markers.size());
     m_arrowCount = quint32(arrows.size());
+    m_prismCount = quint32(prisms.size());
 
     if (m_segmentCount > 0) {
         m_segments.reset(rhi->newBuffer(QRhiBuffer::Immutable, QRhiBuffer::VertexBuffer,
@@ -334,6 +358,15 @@ bool NetworkPass::ensureGeometry(QRhi *rhi, QRhiResourceUpdateBatch *updates)
             return false;
         updates->uploadStaticBuffer(m_arrows.get(), arrows.data());
     }
+    if (m_prismCount > 0) {
+        m_prisms.reset(rhi->newBuffer(QRhiBuffer::Immutable, QRhiBuffer::VertexBuffer,
+                                      m_prismCount * kPrismBytes));
+        m_prismFlags.reset(rhi->newBuffer(QRhiBuffer::Static, QRhiBuffer::VertexBuffer,
+                                          m_prismCount * kPrismFlagBytes));
+        if (!m_prisms->create() || !m_prismFlags->create())
+            return false;
+        updates->uploadStaticBuffer(m_prisms.get(), prisms.data());
+    }
     m_geometryRevision = m_network->revision;
     m_stats.uploadedGeometry = true;
     return true;
@@ -353,6 +386,7 @@ void NetworkPass::writeFlags(QRhiResourceUpdateBatch *updates)
         return;
     std::vector<SegmentFlags> segmentFlags(m_segmentCount);
     std::vector<MarkerFlags> markerFlags(m_markerCount);
+    std::vector<PrismFlags> prismFlags(m_prismCount);
     const auto isSelected = [&](quint32 feature) {
         return selection && feature < m_selection->flags.size() && m_selection->flags[feature] != 0;
     };
@@ -382,7 +416,18 @@ void NetworkPass::writeFlags(QRhiResourceUpdateBatch *updates)
     float resultPixels = 0.0f; // R32: how far a result size or width reaches past its point
     std::size_t s = 0;
     std::size_t m = 0;
+    std::size_t p = 0;
     for (const NetworkChunk &chunk : m_network->chunks) {
+        // T3b: a storage unit's prism, selected or result-colored as its node's body was.
+        for (std::size_t t = 0; t < chunk.prismFeatures.size() && 3 * t + 2 < chunk.prisms.size() &&
+                                p + 3 <= prismFlags.size();
+             ++t, p += 3) {
+            const quint32 feature = chunk.prismFeatures[t];
+            const PrismFlags flags{isSelected(feature) ? 1.0f : 0.0f,
+                                   (colorOf(feature) >> 24) != 0 ? colorOf(feature) : 0u};
+            std::fill(prismFlags.begin() + std::ptrdiff_t(p),
+                      prismFlags.begin() + std::ptrdiff_t(p + 3), flags);
+        }
         for (std::size_t i = 0; i < chunk.segmentFeatures.size() && s < segmentFlags.size();
              ++i, ++s) {
             const quint32 feature = chunk.segmentFeatures[i];
@@ -443,6 +488,8 @@ void NetworkPass::writeFlags(QRhiResourceUpdateBatch *updates)
         updates->uploadStaticBuffer(m_segmentFlags.get(), segmentFlags.data());
     if (m_markerFlags)
         updates->uploadStaticBuffer(m_markerFlags.get(), markerFlags.data());
+    if (m_prismFlags)
+        updates->uploadStaticBuffer(m_prismFlags.get(), prismFlags.data());
     m_selectedCount = selected;
     m_resultColoredCount = recolored;
     m_resultSizedCount = sized;
@@ -806,6 +853,7 @@ bool NetworkPass::ensureLayer(QRhi *rhi, const FrameContext &frame)
         m_fillPipeline.reset();
         m_shellDepthPipeline.reset();
         m_shellPipeline.reset();
+        m_prismPipeline.reset();
         m_solidUniforms.reset(rhi->newBuffer(QRhiBuffer::Dynamic, QRhiBuffer::UniformBuffer,
                                              capacity * m_solidStride));
         m_solidSlots = 0;
@@ -903,6 +951,33 @@ bool NetworkPass::ensureLayer(QRhi *rhi, const FrameContext &frame)
             m_fillPipeline = std::move(pipeline);
         else
             m_fillUnsupported = true;
+    }
+    if (!m_prismPipeline && !m_prismUnsupported) {
+        // T3b: the storage units' prisms, opaque solids among the others (the nearest wins each
+        // pixel); without their shaders the rest is still drawn.
+        const QShader vert = loadShader("network_prism.vert");
+        const QShader frag = loadShader("network_prism.frag");
+        QRhiVertexInputLayout layout;
+        layout.setBindings({{kPrismBytes}, {kPrismFlagBytes}});
+        layout.setAttributes({{0, 0, QRhiVertexInputAttribute::Float3, 0},
+                              {0, 1, QRhiVertexInputAttribute::UNormByte4, 12},
+                              {0, 2, QRhiVertexInputAttribute::UNormByte4, 16},
+                              {1, 3, QRhiVertexInputAttribute::Float, 0},
+                              {1, 4, QRhiVertexInputAttribute::UNormByte4, 4}});
+        std::unique_ptr<QRhiGraphicsPipeline> pipeline(rhi->newGraphicsPipeline());
+        pipeline->setShaderStages(
+            {{QRhiShaderStage::Vertex, vert}, {QRhiShaderStage::Fragment, frag}});
+        pipeline->setVertexInputLayout(layout);
+        pipeline->setShaderResourceBindings(m_solidBindings.get());
+        pipeline->setRenderPassDescriptor(m_layerDescriptor.get());
+        pipeline->setDepthTest(true);
+        pipeline->setDepthOp(QRhiGraphicsPipeline::Greater);
+        pipeline->setDepthWrite(true);
+        pipeline->setTargetBlends({premultipliedOver()});
+        if (vert.isValid() && frag.isValid() && pipeline->create())
+            m_prismPipeline = std::move(pipeline);
+        else
+            m_prismUnsupported = true;
     }
 
     // The layer over the scene: against the scene's render pass, so rebuilt with the others
@@ -1077,6 +1152,24 @@ void NetworkPass::recordBefore(QRhiCommandBuffer *commands, const FrameContext &
         }
     };
     drawSolids(m_solidPipeline.get(), 0);
+    // T3b: the storage units' prisms, opaque, before the see-through walls (group 0's blocks).
+    if (m_prismCount > 0 && m_prismPipeline && m_prisms && m_prismFlags) {
+        commands->setGraphicsPipeline(m_prismPipeline.get());
+        commands->setViewport(viewport);
+        for (std::size_t c = 0; c < m_ranges.size(); ++c) {
+            const Range &range = m_ranges[c];
+            if (range.prisms == 0 || behind(c))
+                continue;
+            const QRhiCommandBuffer::DynamicOffset offset(0, quint32(c) * kSolidSlotsPerChunk *
+                                                                 m_solidStride);
+            commands->setShaderResources(m_solidBindings.get(), 1, &offset);
+            const QRhiCommandBuffer::VertexInput inputs[2] = {
+                {m_prisms.get(), range.firstPrism * kPrismBytes},
+                {m_prismFlags.get(), range.firstPrism * kPrismFlagBytes}};
+            commands->setVertexInput(0, 2, inputs);
+            commands->draw(range.prisms);
+        }
+    }
     if (m_walledCount > 0) {
         drawSolids(m_shellDepthPipeline.get(), 1);
         drawSolids(m_shellPipeline.get(), 2);

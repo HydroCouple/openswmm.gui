@@ -653,6 +653,7 @@ private slots:
     void aMeshOnTheGroundIsDrawnAsGeometry();
     void aClickOnThePipeSelectsThePipe();
     void identifyNamesThePipeUnderThePixel();
+    void aClickOnTheStoragePrismSelectsTheStorage();
     void lightingFollowsThePreferences();
     void profilePicksShowInThe3DView();
     void surchargeConesFollowTheResults();
@@ -2293,6 +2294,55 @@ void TestGlobeNetworkView::identifyNamesThePipeUnderThePixel()
     QCOMPARE(feature->value(QStringLiteral("Name")).toString(), QStringLiteral("C2"));
     QVERIFY2(model->selectedElementNames().isEmpty(), "Identify selected the pipe");
     h.canvas->setActiveTool(nullptr);
+}
+
+/*! T3b (owner 2026-12-14): a storage unit with a footprint is a prism on it among the network's
+ *  solids, so a click on the prism selects the storage unit, as a click on a pipe selects the
+ *  pipe (R29): here on the L's arm, 120 m from S1's glyph, beyond any map search around the
+ *  point. S1 (invert 10 m, rim 13 m) lies under the 30 m DEM: the prism is picked through the
+ *  ground as a buried pipe is. */
+void TestGlobeNetworkView::aClickOnTheStoragePrismSelectsTheStorage()
+{
+    constexpr double kArmX = 1160750.0; ///< In the L's lower arm (scene_network_storage_footprint).
+    constexpr double kArmY = 7429750.0;
+    constexpr double kS1X = 1160900.0;
+    constexpr double kS1Y = 7429900.0;
+    Harness h;
+    QVERIFY(h.open(fixture(QStringLiteral("scene_network_storage_footprint.inp"))));
+    const QString dem =
+        writeGround(QStringLiteral("ground_3857.tif"), [](double, double) { return kGround; });
+    QVERIFY(!dem.isEmpty());
+    QVERIFY2(h.loadTerrain(dem, 0.0, 45.0), "the DEM never reached the 3D view");
+    QTRY_VERIFY(h.globe->network() && h.globe->network()->elevated);
+    SWMMModelLayer *model = h.window->modelLayer();
+    auto *select = h.tool<OpenSWMMVisMapToolSelect>();
+    QVERIFY(select);
+    h.window->activateSelectTool();
+    QCOMPARE(h.canvas->activeTool(), static_cast<OpenSWMMVisMapTool *>(select));
+
+    const GeoFrame &frame = *h.globe->frame();
+    SceneCameraModel *camera = h.globe->camera();
+    Vec3d target;
+    QVERIFY(frame.canvasToWorld(0.5 * (kArmX + kS1X), 0.5 * (kArmY + kS1Y), kGround, target));
+    camera->lookAt(target, 500.0, 0.0, 30.0);
+    const CameraView view = camera->view();
+    const auto pixelOf = [&](double x, double y, double height) -> std::optional<QPoint> {
+        Vec3d world;
+        if (!frame.canvasToWorld(x, y, height, world))
+            return std::nullopt;
+        const std::optional<QPointF> p = view.pixelAt(world);
+        if (!p || !h.globe->rect().contains(p->toPoint()))
+            return std::nullopt;
+        return QPoint(int(std::lround(p->x())), int(std::lround(p->y())));
+    };
+    const std::optional<QPoint> onArm = pixelOf(kArmX, kArmY, 13.0);
+    const std::optional<QPoint> onGlyph = pixelOf(kS1X, kS1Y, kGround);
+    QVERIFY(onArm && onGlyph);
+    QVERIFY2(QLineF(*onArm, *onGlyph).length() > 40.0, "the arm is by S1's glyph");
+
+    model->clearSelection();
+    click(select, *onArm);
+    QTRY_COMPARE(model->selectedElementNames(), QStringList{QStringLiteral("S1")});
 }
 
 /*! 3D globe viewer P4 sub-plan R30: the 3D view takes its sun from Preferences > 3D View at
