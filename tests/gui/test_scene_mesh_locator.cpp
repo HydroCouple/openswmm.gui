@@ -204,6 +204,7 @@ private slots:
     void bandsCoverTheGroundUnderEachLeaf();
     void bandsUploadWithoutTheTables();
     void thePassMemoryAddsUpByPart();
+    void theGroundDrawsWithTheGroundShader();
     void locatorMatchesTheDecal_data();
     void locatorMatchesTheDecal();
     void locatorStrokesMatchTheDecal();
@@ -1407,6 +1408,25 @@ void TestSceneMeshLocator::thePassMemoryAddsUpByPart()
                  qPrintable(QStringLiteral("no bytes for %1").arg(QLatin1String(name))));
     }
     renderer.release();
+}
+
+void TestSceneMeshLocator::theGroundDrawsWithTheGroundShader()
+{
+    // 4K quads fps (2026-12-15): on the ground the locator draws with mesh_locate.frag's ground
+    // variant, the bed mode's code left out of it (29 to 35 % of a 4K frame at 10M quads).
+    Scene scene;
+    QString error;
+    if (!scene.open(&error)) {
+        if (error.isEmpty())
+            QSKIP("No QRhi device with texture arrays");
+        QFAIL(qPrintable(error));
+    }
+    scene.camera.setMode(Mode::Perspective);
+    scene.camera.lookAt(scene.center, 0.7 * scene.diagonal, 7.0, 8.0);
+    MeshPass::Stats stats;
+    QVERIFY(scene.draw(scene.frameInput(), 2, nullptr, &stats));
+    QVERIFY2(stats.locator && !stats.bed, "the locator did not draw on the ground");
+    QCOMPARE(stats.locatorShader, 2);
 }
 
 void TestSceneMeshLocator::locatorMatchesTheDecal_data()

@@ -283,6 +283,7 @@ private slots:
     void cullingKeepsWhatTheViewSees_data();
     void cullingKeepsWhatTheViewSees();
     void theDrawsStayConstant();
+    void theBedDrawsWithTheFullShader();
     // S4c: the leaves whose cells are under a pixel draw a grid of their bed
     void aFarLeafDrawsItsGrid_data();
     void aFarLeafDrawsItsGrid();
@@ -636,6 +637,21 @@ void TestSceneMeshBed::cullingKeepsWhatTheViewSees()
     const int differ = differing(culled, whole, 0);
     QVERIFY2(differ == 0,
              qPrintable(QStringLiteral("%1 pixels differ from the unculled picture").arg(differ)));
+}
+
+void TestSceneMeshBed::theBedDrawsWithTheFullShader()
+{
+    // 4K quads fps (2026-12-15): at the bed the locator keeps mesh_locate.frag whole (its ground
+    // variant has no bed mode).
+    Scene scene;
+    setGround(scene, PlaneAtBed);
+    OPEN_OR_END(scene);
+    scene.camera.setMode(Mode::Perspective);
+    scene.camera.lookAt(scene.center, 0.7 * scene.diagonal, 7.0, 8.0);
+    MeshPass::Stats stats;
+    QVERIFY(scene.draw(scene.frameInput(), 3, nullptr, &stats));
+    QVERIFY2(stats.locator && stats.bed, "the locator did not draw at the bed");
+    QCOMPARE(stats.locatorShader, 1);
 }
 
 void TestSceneMeshBed::theDrawsStayConstant()

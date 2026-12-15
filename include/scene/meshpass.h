@@ -176,6 +176,9 @@ public:
         /// (one instanced draw of the leaves' triangles, mesh_bed.vert) and the locator painted
         /// them: nothing per triangle on the GPU.
         bool bed = false;
+        /// 4K quads fps (2026-12-15): the locator's fragment shader: 0 none drawn, 1
+        /// mesh_locate.frag, 2 its ground variant (mesh_locate_ground.frag, no bed mode).
+        int locatorShader = 0;
     };
 
     MeshPass();
@@ -465,6 +468,8 @@ private:
     QRhiRenderPassDescriptor *m_locatorDescriptor = nullptr;
     std::vector<quint32> m_locatorDescriptorFormat;
     int m_locatorSampleCount = 0;
+    bool m_locatorGround = false; ///< 4K quads fps: the pipeline was built for the ground.
+    int m_locatorShader = 0;      ///< Stats::locatorShader of the pipeline built.
     std::unique_ptr<QRhiGraphicsPipeline> m_bedPipeline; ///< S4: mesh_bed.vert, the frame's target.
     std::unique_ptr<QRhiGraphicsPipeline> m_bedFarPipeline; ///< S4c: mesh_bed_far.vert, likewise.
     QRhiRenderPassDescriptor *m_bedDescriptor = nullptr;

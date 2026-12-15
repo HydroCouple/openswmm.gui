@@ -3859,6 +3859,14 @@ qt_add_shaders(test_scene_mesh_locator "test_scene_mesh_locator_shaders"
         ${CMAKE_SOURCE_DIR}/src/scene/shaders/mesh_bed.frag
         ${CMAKE_SOURCE_DIR}/src/scene/shaders/depth_copy.vert
         ${CMAKE_SOURCE_DIR}/src/scene/shaders/depth_copy.frag)
+# 4K quads fps (2026-12-15): the locator's ground variant, mesh_locate.frag without its bed mode
+# (MeshPass draws it on the ground; SWMMVis builds it the same way).
+qt_add_shaders(test_scene_mesh_locator "test_scene_mesh_locator_ground_shader"
+    GLSL "300es,330"
+    PREFIX "/scene"
+    DEFINES LOCATE_GROUND=1
+    FILES ${CMAKE_SOURCE_DIR}/src/scene/shaders/mesh_locate.frag
+    OUTPUTS shaders/mesh_locate_ground.frag.qsb)
 
 # Scalability S3 (2026-12-12): the 2D results' values on the GPU in the fast-surface regime: the
 # layer publishes its per-vertex and per-cell values with the frame, the locator shades the depth
@@ -3893,6 +3901,12 @@ qt_add_shaders(test_scene_mesh_values "test_scene_mesh_values_shaders"
         ${CMAKE_SOURCE_DIR}/src/scene/shaders/mesh_bed.frag
         ${CMAKE_SOURCE_DIR}/src/scene/shaders/depth_copy.vert
         ${CMAKE_SOURCE_DIR}/src/scene/shaders/depth_copy.frag)
+qt_add_shaders(test_scene_mesh_values "test_scene_mesh_values_ground_shader"
+    GLSL "300es,330"
+    PREFIX "/scene"
+    DEFINES LOCATE_GROUND=1
+    FILES ${CMAKE_SOURCE_DIR}/src/scene/shaders/mesh_locate.frag
+    OUTPUTS shaders/mesh_locate_ground.frag.qsb)
 
 # Scalability S4 (2026-12-12): the 2D mesh at its bed drawn by the locator: the bed's depth from
 # the locator's tables (one instanced draw of the leaves' triangles), the cells painted per pixel,
@@ -3928,6 +3942,12 @@ qt_add_shaders(test_scene_mesh_bed "test_scene_mesh_bed_shaders"
         ${CMAKE_SOURCE_DIR}/src/scene/shaders/mesh_bed.frag
         ${CMAKE_SOURCE_DIR}/src/scene/shaders/depth_copy.vert
         ${CMAKE_SOURCE_DIR}/src/scene/shaders/depth_copy.frag)
+qt_add_shaders(test_scene_mesh_bed "test_scene_mesh_bed_ground_shader"
+    GLSL "300es,330"
+    PREFIX "/scene"
+    DEFINES LOCATE_GROUND=1
+    FILES ${CMAKE_SOURCE_DIR}/src/scene/shaders/mesh_locate.frag
+    OUTPUTS shaders/mesh_locate_ground.frag.qsb)
 
 # 3D globe viewer P5.7 "true water": the water surface's static snapshot (the display triangles at
 # the bed, one planar frame across chunks) and its per-step levels (wet cells' mean level, one ring

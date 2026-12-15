@@ -535,6 +535,7 @@ bool MeshPass::prepare(QRhi *rhi, QRhiResourceUpdateBatch *updates, const FrameC
     m_stats.decal = m_decal;
     m_stats.locator = m_locate;
     m_stats.bed = m_bedLocate;
+    m_stats.locatorShader = m_locate ? m_locatorShader : 0;
     m_stats.fieldLayers = m_drawFields ? int(m_fields->layers.size()) : 0;
     m_stats.chunks = int(m_ranges.size());
     m_stats.triangles = int(m_cellVertexCount / 3);
@@ -1686,14 +1687,30 @@ bool MeshPass::ensureLocatorPipeline(QRhi *rhi, const FrameContext &frame)
         return std::vector<quint32>(f.cbegin(), f.cend());
     }();
     const int sampleCount = std::max(1, frame.sampleCount);
+    // 4K quads fps (2026-12-15): on the ground, the shader without its bed mode
+    // (mesh_locate_ground.frag: 29 to 35 % of a 4K frame at 10M quads).
+    const bool ground = !m_bedLocate;
     if (m_locatorPipeline && frame.decalDescriptor == m_locatorDescriptor &&
-        format == m_locatorDescriptorFormat && sampleCount == m_locatorSampleCount)
+        format == m_locatorDescriptorFormat && sampleCount == m_locatorSampleCount &&
+        ground == m_locatorGround)
         return true;
     m_locatorDescriptor = frame.decalDescriptor;
     m_locatorDescriptorFormat = format;
     m_locatorSampleCount = sampleCount;
+    m_locatorGround = ground;
     const QShader vert = loadShader("mesh_locate.vert");
-    const QShader frag = loadShader("mesh_locate.frag");
+    QShader frag = loadShader(ground ? "mesh_locate_ground.frag" : "mesh_locate.frag");
+    m_locatorShader = ground ? 2 : 1;
+    if (ground && !frag.isValid()) { // a build without the variant: the whole shader, slower
+        static bool warned = false;
+        if (!warned) {
+            warned = true;
+            qWarning("3D view: mesh_locate_ground.frag is missing; the 2D mesh draws on the "
+                     "ground with mesh_locate.frag");
+        }
+        frag = loadShader("mesh_locate.frag");
+        m_locatorShader = 1;
+    }
     if (!vert.isValid() || !frag.isValid())
         return false;
     m_locatorPipeline.reset(rhi->newGraphicsPipeline());

@@ -2187,6 +2187,14 @@ if(${QT_VERSION_MAJOR} GREATER_EQUAL 6)
             src/scene/shaders/extrusion.vert
             src/scene/shaders/extrusion.frag
     )
+    # 4K quads fps (2026-12-15): the 2D mesh locator's ground variant, mesh_locate.frag without
+    # its bed mode (MeshPass draws it whenever the mesh is on the ground).
+    qt_add_shaders(SWMMVis "swmmvis_globe_ground_shader"
+        GLSL "300es,330"
+        PREFIX "/scene"
+        DEFINES LOCATE_GROUND=1
+        FILES src/scene/shaders/mesh_locate.frag
+        OUTPUTS shaders/mesh_locate_ground.frag.qsb)
     # Compile translation/*.ts and embed the .qm files under :/i18n, where main.cpp's loader
     # looks; also gives translators the SWMMVis_lupdate / update_translations targets.
     qt_add_translations(SWMMVis

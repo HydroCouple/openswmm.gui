@@ -95,6 +95,10 @@ layout(std140, binding = 0) uniform Locate {
     vec4 slope;
 } locate;
 
+// 4K quads fps (2026-12-15): the ground variant (mesh_locate_ground.frag.qsb, LOCATE_GROUND)
+// never draws at the bed, so the bed mode's code (locate.grid.w: the depth's bias, the seams, the
+// bed-plane test) is left out of it as text, its registers with it.
+
 // mesh_field.frag's Field block, for each of the draw's two field layers.
 layout(std140, binding = 16) uniform FieldA {
     vec4 mode;   // kind (0 colors, 1 bands, 2 isolines), level count, with values (1), source (0 corners, 1 vertex depths, 2 cell depths)
@@ -357,10 +361,12 @@ vec4 fieldColor(int which, uint tri, uint cell, uvec3 vertexIds, vec3 bary, mat3
 vec3 cornerAt(uint firstVertex, uint local, vec4 seams, vec2 center, vec3 anchor, vec3 r0, vec3 r1,
               vec3 r2)
 {
+#ifndef LOCATE_GROUND
     if (float(local) < seams.z) {
         vec3 w = texelFetch(vertices, wide(offsetOf(seams.xy) + local), 0).xyz - anchor;
         return vec3(dot(r0, w), dot(r1, w), dot(r2, w));
     }
+#endif
     return vec3(vertexAt(firstVertex + local) - center, 0.0);
 }
 
@@ -406,8 +412,10 @@ void main()
     // S4 (bed mode): the bed's depth was pushed toward the eye by the triangles' bias
     // (mesh_bed.vert); taken back here, a bed pixel lands on its plane exactly, a terrain or plane
     // pixel that stood a hair above it (and lost there) a hair under it.
+#ifndef LOCATE_GROUND
     if (locate.grid.w > 0.5)
         z = (z - locate.decal.y) / (1.0 + locate.decal.x);
+#endif
     vec4 eyeH = locate.eyeFromClip * vec4(ndc, z, 1.0);
     vec3 eyeAt = eyeH.xyz / eyeH.w;
     vec3 world = (locate.anchorFromEye * vec4(eyeAt, 1.0)).xyz;
@@ -435,7 +443,11 @@ void main()
     // triangle's by its tolerance, as the prism decal has it. Seams: at the bed the leaf's seam
     // points (texel 13: first texel lo, hi, count, slack), and its slack on the box.
     const float kBoxEps = 1.0e-3;
+#ifdef LOCATE_GROUND
+    const vec4 seams = vec4(0.0);
+#else
     vec4 seams = locate.grid.w > 0.5 ? leafTexel(leaf, 13) : vec4(0.0);
+#endif
     bool inside = !front && groundDepth > 0.0 && abs(local.x) <= box.z + kBoxEps + seams.w &&
                   abs(local.y) <= box.w + kBoxEps + seams.w && local.z >= heights.x &&
                   local.z <= heights.y;
@@ -487,6 +499,7 @@ void main()
     }
     if (found == kNone)
         discard;
+#ifndef LOCATE_GROUND
     if (locate.grid.w > 0.5) {
         // S4: on the triangle's own bed plane, or the pixel is the terrain's or the plane's.
         // Seams: a seam corner's height is its seam point's in the leaf's frame.
@@ -529,6 +542,7 @@ void main()
             slopeY = eyeY - eye0;
         }
     }
+#endif
     uint word = record.w;
     uvec3 edgeLocals = uvec3(record.y >> 16u, record.z & 0xffffu, record.z >> 16u);
 
