@@ -676,6 +676,8 @@ LinkCompoundEditRef SWMMLinkPropertyAdapter::xsectionRef() const
                 name = QStringLiteral("UNKNOWN");
             if (shape == SWMM_XSECT_POLYGON)
                 r.summary = openswmmvis::xsectPolygonSummary(m_engine, g1, g3);
+            else if (shape == SWMM_XSECT_CUSTOM)
+                r.summary = openswmmvis::xsectCustomSummary(m_engine, g1, g2);
             else if (g2 > 0.0)
                 r.summary =
                     QStringLiteral("%1 (%2 × %3)").arg(name).arg(g1, 0, 'g', 4).arg(g2, 0, 'g', 4);

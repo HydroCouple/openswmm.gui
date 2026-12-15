@@ -174,11 +174,11 @@ public:
                                                  double gutterWidth, int sides, double backWidth,
                                                  double backSlope, double backRoughness, bool si);
 
-    /*! Custom section from a normalized SHAPE curve (depths and widths are
-     *  y/yFull and w/wMax in [0,1]).
+    /*! Custom section from a normalized SHAPE curve (depths are y/yFull in [0,1], widths
+     *  w/yFull, as a SHAPE curve gives them).
      * @param[in] yFull Finite positive full depth in selected display length.
      * @param[in] normDepths Borrowed finite ascending normalized y/yFull profile, normally [0,1].
-     * @param[in] normWidths Borrowed normalized width/wMax values corresponding to depths; only
+     * @param[in] normWidths Borrowed normalized width/yFull values corresponding to depths; only
      *   min(array sizes) pairs consumed.
      * @param[in] si True meters/CMS, false feet/CFS.
      * @return Independent copied custom-shape sampler or invalid for fewer than 2 paired

@@ -139,6 +139,37 @@ bool tableNamed(SWMM_Engine engine, const QString &name)
     return false;
 }
 
+constexpr int kShapeCurveType = 4; // swmm_table_get_type's CURVE_SHAPE
+
+//! The SHAPE curve named \p name (a curve of another type may share the name), or -1.
+int shapeCurveIndex(SWMM_Engine engine, const QString &name)
+{
+    for (int i = 0, n = engine && !name.isEmpty() ? swmm_table_count(engine) : 0; i < n; ++i) {
+        int type = -1;
+        if (const char *id = swmm_table_id(engine, i);
+            id && name.compare(QString::fromUtf8(id), Qt::CaseInsensitive) == 0 &&
+            swmm_table_get_type(engine, i, &type) == SWMM_OK && type == kShapeCurveType)
+            return i;
+    }
+    return -1;
+}
+
+//! A CUSTOM section \p depth deep drawn from the SHAPE curve \p name (depth / full depth against
+//! width / full depth); invalid when there is no such curve or it cannot form a section.
+openswmmvis::sectionview::XsectSampler customSampler(SWMM_Engine engine, const QString &name,
+                                                     double depth, bool si)
+{
+    const int curve = shapeCurveIndex(engine, name);
+    int n = 0;
+    if (curve < 0 || swmm_table_get_point_count(engine, curve, &n) != SWMM_OK)
+        return {};
+    QVector<double> y(n), w(n);
+    for (int i = 0; i < n; ++i)
+        if (swmm_table_get_point(engine, curve, i, &y[i], &w[i]) != SWMM_OK)
+            return {};
+    return openswmmvis::sectionview::XsectSampler::fromCurve(depth, y, w, si);
+}
+
 //! Write \p vertices to the XPOLYGON curve \p name and rebuild the links drawn from it: through
 //! the layer's registry when there is a layer (its views follow), a one-curve registry otherwise.
 //! A curve the model does not have is added; no vertices removes the curve (a converted shape's
@@ -329,23 +360,16 @@ void LinkCompoundEditDialog::buildXSectionPage()
     // offer the four legal weir cross-sections. Conduits get the full
     // 20-shape list. Look up the link type once and gate via lambdas.
     int linkType = 0; // 0 = Conduit, 2 = Orifice, 3 = Weir
-    int linkShape = -1;
     {
         const int idx = linkIdx();
-        double g[4];
-        if (idx >= 0) {
+        if (idx >= 0)
             swmm_link_get_type(m_ref.engine, idx, &linkType);
-            swmm_link_get_xsect(m_ref.engine, idx, &linkShape, &g[0], &g[1], &g[2], &g[3]);
-        }
     }
     // Slice SP.3 — bare integers replaced with the SWMM_XSECT_* constants.
     // The old literals predated the 6.0 renumbering and were the same class of
     // drift XsectShapeRow warns about (see the IRREGULAR fix below).
-    // A CUSTOM conduit opens on its own tile; no other link can choose CUSTOM until the engine
-    // reads and writes a CUSTOM section's shape curve (HydroCouple/openswmm.engine#297).
-    auto shapeAllowed = [linkType, linkShape](int shape) {
-        return openswmmvis::regulatorXsectAllowed(linkType, shape) &&
-               (shape != SWMM_XSECT_CUSTOM || linkShape == SWMM_XSECT_CUSTOM);
+    auto shapeAllowed = [linkType](int shape) {
+        return openswmmvis::regulatorXsectAllowed(linkType, shape);
     };
 
     // §S.SC.1.a — horizontal QSplitter replaces the single QComboBox.
@@ -454,6 +478,15 @@ void LinkCompoundEditDialog::buildXSectionPage()
     m_xsStreetPicker = new LabeledPickerCombo(QString(), paramsPane);
     m_xsStreetPicker->setObjectName(QStringLiteral("xsectStreetPicker"));
     form->addRow(m_xsStreetLabel, m_xsStreetPicker);
+
+    // CUSTOM: the SHAPE curve that draws the section, picked by name. No curve editor opens from
+    // here yet, so the picker has no "..." button.
+    m_xsShapeCurveLabel = new QLabel(tr("Shape curve"), paramsPane);
+    m_xsShapeCurvePicker = new LabeledPickerCombo(QString(), paramsPane);
+    m_xsShapeCurvePicker->setObjectName(QStringLiteral("xsectShapeCurvePicker"));
+    m_xsShapeCurvePicker->combo()->setAccessibleName(tr("Shape curve"));
+    m_xsShapeCurvePicker->button()->hide();
+    form->addRow(m_xsShapeCurveLabel, m_xsShapeCurvePicker);
 
     // Convert to POLYGON (conduits, which have the geometry editor): the draft's shape becomes a
     // new XPOLYGON curve to edit vertex by vertex.
@@ -621,6 +654,15 @@ void LinkCompoundEditDialog::buildXSectionPage()
     connect(m_xsStreetPicker, &LabeledPickerCombo::pickerClicked, this,
             &LinkCompoundEditDialog::onStreetPickerClicked);
 
+    // CUSTOM shape curve — same contract: Apply maps the name to the curve index.
+    connect(m_xsShapeCurvePicker, &LabeledPickerCombo::currentTextChanged, this,
+            [this](const QString &) {
+                if (m_xsSuppressApply)
+                    return;
+                xsectEdited();
+                refreshXsectPreview();
+            });
+
     // POLYGON curve and open flag — same contract: Apply maps the name to the curve index.
     connect(m_xsCurvePicker, &LabeledPickerCombo::currentTextChanged, this,
             [this](const QString &) {
@@ -755,15 +797,22 @@ void LinkCompoundEditDialog::refreshXsectPreview(int highlightOrdinal)
         return;
     }
 
-    // CUSTOM is drawn from its shape curve, which the engine does not report yet
-    // (HydroCouple/openswmm.engine#297).
+    // CUSTOM: the picked SHAPE curve at the draft's depth, from the engine.
     if (shape == SWMM_XSECT_CUSTOM) {
-        sv::SectionDiagramModel m;
-        m.title = title;
-        m.subtitle = QStringLiteral("CUSTOM");
-        m.emptyText = tr("A CUSTOM section is drawn from its shape curve, which the engine does "
-                         "not report yet.");
-        m_xsPreview->setModel(m);
+        const QString name = m_xsShapeCurvePicker->currentText();
+        const sv::XsectSampler s =
+            customSampler(m_ref.engine, name, m_xsGeom1Spin->value(), units.si);
+        if (!s.isValid()) {
+            sv::SectionDiagramModel m;
+            m.title = title;
+            m.subtitle = QStringLiteral("CUSTOM");
+            m.emptyText = name.isEmpty() ? tr("Pick a shape curve to preview its section.")
+                                         : tr("%1 cannot form a section at this depth.").arg(name);
+            m_xsPreview->setModel(m);
+            return;
+        }
+        m_xsPreview->setModel(
+            sv::buildSamplerPreview(s, title, tr("CUSTOM — %1").arg(name), units));
         return;
     }
 
@@ -885,6 +934,24 @@ void LinkCompoundEditDialog::refreshCurvePickerItems(const QString &selected)
     m_xsSuppressApply = wasSuppressed;
 }
 
+void LinkCompoundEditDialog::refreshShapeCurvePickerItems(const QString &selected)
+{
+    if (!m_xsShapeCurvePicker)
+        return;
+    QStringList names;
+    for (int i = 0, n = m_ref.engine ? swmm_table_count(m_ref.engine) : 0; i < n; ++i) {
+        int type = -1;
+        const char *id = nullptr;
+        if (swmm_table_get_type(m_ref.engine, i, &type) == SWMM_OK && type == kShapeCurveType &&
+            (id = swmm_table_id(m_ref.engine, i)) && *id)
+            names << QString::fromUtf8(id);
+    }
+    const bool wasSuppressed = m_xsSuppressApply;
+    m_xsSuppressApply = true;
+    m_xsShapeCurvePicker->setItems(names, selected);
+    m_xsSuppressApply = wasSuppressed;
+}
+
 void LinkCompoundEditDialog::updateXsectFieldVisibility()
 {
     QListWidgetItem *cur = m_xsShapeList ? m_xsShapeList->currentItem() : nullptr;
@@ -893,6 +960,7 @@ void LinkCompoundEditDialog::updateXsectFieldVisibility()
     const bool isIrregular = (shapeId == openswmmvis::kXsectIrregularId);
     const bool isStreet = (shapeId == openswmmvis::kXsectStreetId);
     const bool isPolygon = (shapeId == SWMM_XSECT_POLYGON);
+    const bool isCustom = (shapeId == SWMM_XSECT_CUSTOM);
 
     auto setRow = [](QLabel *lbl, QDoubleSpinBox *spin, const char *text) {
         const bool show = (text && *text);
@@ -911,10 +979,9 @@ void LinkCompoundEditDialog::updateXsectFieldVisibility()
     } else {
         setRow(m_xsGeom1Label, m_xsGeom1Spin, row->geom1Label);
     }
-    // POLYGON's geom2 and geom3 are the open check box and the curve picker. CUSTOM's geom2 is
-    // its shape curve, which the engine does not report yet (HydroCouple/openswmm.engine#297).
-    setRow(m_xsGeom2Label, m_xsGeom2Spin,
-           isPolygon || shapeId == SWMM_XSECT_CUSTOM ? "" : row->geom2Label);
+    // POLYGON's geom2 and geom3 are the open check box and the curve picker; CUSTOM's geom2 is
+    // the shape-curve picker.
+    setRow(m_xsGeom2Label, m_xsGeom2Spin, isPolygon || isCustom ? "" : row->geom2Label);
     setRow(m_xsGeom3Label, m_xsGeom3Spin, isPolygon ? "" : row->geom3Label);
     setRow(m_xsGeom4Label, m_xsGeom4Spin, row->geom4Label);
 
@@ -926,6 +993,10 @@ void LinkCompoundEditDialog::updateXsectFieldVisibility()
         m_xsStreetLabel->setVisible(isStreet);
     if (m_xsStreetPicker)
         m_xsStreetPicker->setVisible(isStreet);
+    if (m_xsShapeCurveLabel)
+        m_xsShapeCurveLabel->setVisible(isCustom);
+    if (m_xsShapeCurvePicker)
+        m_xsShapeCurvePicker->setVisible(isCustom);
     if (m_xsCurveLabel)
         m_xsCurveLabel->setVisible(isPolygon);
     if (m_xsCurvePicker)
@@ -956,6 +1027,8 @@ QString LinkCompoundEditDialog::computeXsectSummary() const
         return tr("%1 (%2)").arg(QString::fromLatin1(row->name),
                                  picked.isEmpty() ? tr("—") : picked);
     }
+    if (shape == SWMM_XSECT_CUSTOM)
+        return openswmmvis::xsectCustomSummary(m_ref.engine, g1, g2);
     // STREET's geom1 is a street index; resolve to the street name.
     if (shape == openswmmvis::kXsectStreetId) {
         const int sIdx = static_cast<int>(std::lround(g1));
@@ -1093,6 +1166,16 @@ void LinkCompoundEditDialog::loadXsectFromEngine()
         }
         refreshCurvePickerItems(currentCurveName);
 
+        // CUSTOM: geom2 is the SHAPE curve's index.
+        QString currentShapeCurveName;
+        if (shape == SWMM_XSECT_CUSTOM) {
+            if (const char *id = std::isfinite(g2) && g2 >= 0
+                                     ? swmm_table_id(m_ref.engine, int(std::lround(g2)))
+                                     : nullptr)
+                currentShapeCurveName = QString::fromUtf8(id);
+        }
+        refreshShapeCurvePickerItems(currentShapeCurveName);
+
         m_xsSuppressApply = false;
         updateXsectFieldVisibility();
     }
@@ -1137,6 +1220,14 @@ bool LinkCompoundEditDialog::xsectDraft(openswmmvis::XsectRecord &record, QStrin
             return incomplete(tr("pick an XPOLYGON curve for the POLYGON section"));
         if (!(record.geom[0] > 0.0))
             return incomplete(tr("the scale must be greater than zero"));
+    } else if (record.shape == SWMM_XSECT_CUSTOM) {
+        // geom1 is the full depth, geom2 the shape curve, geom3 and geom4 unused.
+        record.profileName = m_xsShapeCurvePicker->currentText();
+        record.geom[1] = record.geom[2] = record.geom[3] = 0.0;
+        if (record.profileName.isEmpty())
+            return incomplete(tr("pick a shape curve for the CUSTOM section"));
+        if (!(record.geom[0] > 0.0))
+            return incomplete(tr("the depth must be greater than zero"));
     }
     return true;
 }
@@ -1199,14 +1290,6 @@ bool LinkCompoundEditDialog::applyXsectDraft(QString *why)
         for (int i = 0; i < 4; ++i)
             if (draft.geom[i] != m_xsBase.geom[i])
                 after.geom[i] = draft.geom[i];
-        // Neither the change nor its Undo could keep the shape curve until the engine writes a
-        // CUSTOM section back (HydroCouple/openswmm.engine#297): only the barrels change.
-        if (before.shape == SWMM_XSECT_CUSTOM &&
-            (after.shape != before.shape || !std::equal(after.geom, after.geom + 4, before.geom))) {
-            *why = tr("the CUSTOM section of %1 cannot be changed yet, only its barrels")
-                       .arg(m_ref.linkName);
-            return false;
-        }
         edits.push_back(
             {[layer, hadLayer, engine, name = m_ref.linkName, before, after](bool forward) {
                 if (hadLayer && (!layer || layer->engine() != engine))
@@ -1249,12 +1332,13 @@ void LinkCompoundEditDialog::syncXsectEditor()
     namespace sg = openswmmvis::sectiongeometry;
     QListWidgetItem *cur = m_xsShapeList ? m_xsShapeList->currentItem() : nullptr;
     const int shape = cur ? cur->data(Qt::UserRole).toInt() : -1;
-    // Convert needs a shape with an outline, and the transect or street it is drawn from.
+    // Convert needs a shape with an outline, and the transect, street or shape curve it is drawn
+    // from.
     m_xsConvertButton->setVisible(cur && shape != SWMM_XSECT_POLYGON && shape != SWMM_XSECT_DUMMY);
     m_xsConvertButton->setEnabled(
-        shape != SWMM_XSECT_CUSTOM && // its section cannot be replaced yet (engine #297)
         (shape != openswmmvis::kXsectIrregularId || !m_xsTransectPicker->currentText().isEmpty()) &&
-        (shape != openswmmvis::kXsectStreetId || !m_xsStreetPicker->currentText().isEmpty()));
+        (shape != openswmmvis::kXsectStreetId || !m_xsStreetPicker->currentText().isEmpty()) &&
+        (shape != SWMM_XSECT_CUSTOM || !m_xsShapeCurvePicker->currentText().isEmpty()));
     const QString name = m_xsCurvePicker->currentText();
     const int curve = sg::SectionGeometryRegistry::engineCurveIndex(m_ref.engine, name);
     const auto known = m_xsCurveDrafts.constFind(name);
@@ -1426,6 +1510,12 @@ void LinkCompoundEditDialog::convertToPolygon()
                 p->crownWidth(), p->curbHeight(), p->crossSlope(), p->roadRoughness(),
                 p->gutterDepression(), p->gutterWidth(), p->sides(), p->backingWidth(),
                 p->backingSlope(), p->backingRoughness(), si);
+            from = tr("%1 (%2)").arg(from, name);
+        } else if (shape == SWMM_XSECT_CUSTOM) {
+            const QString name = m_xsShapeCurvePicker->currentText();
+            sampler = customSampler(m_ref.engine, name, m_xsGeom1Spin->value(), si);
+            if (!sampler.isValid())
+                return;
             from = tr("%1 (%2)").arg(from, name);
         } else {
             sampler =

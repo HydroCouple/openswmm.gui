@@ -6,10 +6,10 @@
  * @date      2026
  * @license   GPL-3.0-or-later
  *
- * A named profile (an IRREGULAR transect, a STREET, a POLYGON's XPOLYGON curve) is kept by name
- * and resolved to its index when written, so an Undo step still finds it after other profiles
- * were added or deleted. Defined beside the Attribute Table's section Undo
- * (swmmattributetablemodel.cpp).
+ * A named profile (an IRREGULAR transect, a STREET, a POLYGON's XPOLYGON curve, a CUSTOM
+ * section's SHAPE curve) is kept by name and resolved to its index when written, so an Undo step
+ * still finds it after other profiles were added or deleted. Defined beside the Attribute Table's
+ * section Undo (swmmattributetablemodel.cpp).
  * @copyright Copyright (c) 2026 Caleb Buahin. All rights reserved.
  */
 

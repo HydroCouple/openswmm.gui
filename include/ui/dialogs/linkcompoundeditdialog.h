@@ -292,6 +292,11 @@ private:
      * @param[in] selected Curve name to select; empty selects "(none)". */
     void refreshCurvePickerItems(const QString &selected = {});
 
+    /*! Refresh the CUSTOM shape-curve picker with the model's SHAPE curves and select
+     *  \p selected (none when empty), without applying.
+     * @param[in] selected Curve name to select; empty selects "(none)". */
+    void refreshShapeCurvePickerItems(const QString &selected = {});
+
     // ── Inlet usage page (§2.4, closes BN-LINK-11) ───────────────────────
     //
     // One [INLET_USAGE] row per conduit. The page is populated from the
@@ -425,6 +430,11 @@ private:
     // StreetEditorDialog CRUD modal (`pickStreet`).
     QLabel *m_xsStreetLabel = nullptr;
     LabeledPickerCombo *m_xsStreetPicker = nullptr;
+
+    // CUSTOM shape — geom2 is a SHAPE curve *index*, picked by name; geom1 (the full depth)
+    // keeps its spin box.
+    QLabel *m_xsShapeCurveLabel = nullptr;
+    LabeledPickerCombo *m_xsShapeCurvePicker = nullptr;
 
     // POLYGON shape — geom2 is the open flag and geom3 an XPOLYGON curve
     // *index*: a curve picked by name and a check box, never typed numbers.

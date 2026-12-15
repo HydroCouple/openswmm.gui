@@ -622,6 +622,8 @@ QString xsectSummaryFor(SWMM_Engine eng, int linkIdx)
 
     if (shape == SWMM_XSECT_POLYGON)
         return openswmmvis::xsectPolygonSummary(eng, g1, g3);
+    if (shape == SWMM_XSECT_CUSTOM)
+        return openswmmvis::xsectCustomSummary(eng, g1, g2);
     const QString shapeName = openswmmvis::xsectShapeName(shape);
     const QString shapeStr = shapeName.isEmpty() ? QStringLiteral("UNKNOWN") : shapeName;
 
@@ -5016,6 +5018,8 @@ namespace
 
 using openswmmvis::XsectRecord;
 
+constexpr int kShapeCurveType = 4; // swmm_table_get_type's CURVE_SHAPE
+
 bool readXsectRecord(SWMM_Engine engine, const QString &name, XsectRecord &record)
 {
     const int link = swmm_link_index(engine, name.toUtf8().constData());
@@ -5050,8 +5054,23 @@ bool readXsectRecord(SWMM_Engine engine, const QString &name, XsectRecord &recor
             return false;
         record.profileName = QString::fromUtf8(id);
     }
+    // CUSTOM keeps its SHAPE curve by name the same way.
+    if (record.shape == SWMM_XSECT_CUSTOM) {
+        const double curve = record.geom[1];
+        const int index = std::isfinite(curve) && curve >= 0 ? int(std::lround(curve)) : -1;
+        int type = -1;
+        const char *id = index >= 0 && swmm_table_get_type(engine, index, &type) == SWMM_OK &&
+                                 type == kShapeCurveType
+                             ? swmm_table_id(engine, index)
+                             : nullptr;
+        if (!id)
+            return false;
+        record.profileName = QString::fromUtf8(id);
+    }
     return !openswmmvis::xsectShapeName(record.shape).isEmpty();
 }
+
+int tableOfType(SWMM_Engine engine, const QString &name, int type);
 
 bool resolveXsectProfile(SWMM_Engine engine, XsectRecord &record)
 {
@@ -5061,6 +5080,13 @@ bool resolveXsectProfile(SWMM_Engine engine, XsectRecord &record)
         if (curve < 0)
             return false;
         record.geom[2] = curve;
+        return true;
+    }
+    if (record.shape == SWMM_XSECT_CUSTOM) {
+        const int curve = tableOfType(engine, record.profileName, kShapeCurveType);
+        if (curve < 0)
+            return false;
+        record.geom[1] = curve;
         return true;
     }
     if (record.shape != SWMM_XSECT_IRREGULAR && record.shape != SWMM_XSECT_STREET) return true;
@@ -6196,12 +6222,6 @@ bool SWMMAttributeTableModel::applyScalarEdits(
                         }
                     }
                     else if (ordinal) {
-                        // A new geom would rebuild the section without its shape curve until the
-                        // engine writes a CUSTOM section back (HydroCouple/openswmm.engine#297).
-                        if (before.shape == SWMM_XSECT_CUSTOM)
-                            return fail(tr("The CUSTOM section of %1 cannot be changed yet, only "
-                                           "its barrels.")
-                                            .arg(name));
                         sectionDimensionShapes.insert(before.shape);
                         regulatorDimensions |= after.linkType != SWMM_LINK_CONDUIT;
                         after.geom[ordinal - 1] = next.toDouble();

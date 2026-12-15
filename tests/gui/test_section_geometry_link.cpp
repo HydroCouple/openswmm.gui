@@ -115,6 +115,8 @@ Section section(SWMM_Engine e, const char *link)
     swmm_link_get_barrels(e, i, &s.barrels);
     if (s.shape == SWMM_XSECT_POLYGON && s.g[2] >= 0)
         s.curve = QString::fromUtf8(swmm_table_id(e, int(std::lround(s.g[2]))));
+    if (s.shape == SWMM_XSECT_CUSTOM && s.g[1] >= 0) // CUSTOM's geom2 is its shape curve
+        s.curve = QString::fromUtf8(swmm_table_id(e, int(std::lround(s.g[1]))));
     return s;
 }
 
@@ -305,8 +307,11 @@ private slots:
     void convertSaysWhenTheEngineCannotDrawIt();
     void convertOverlaysTheReplacedShape();
     void saveAndReopenKeepThePolygons();
-    void dialogKeepsACustomSection();
-    void tableKeepsACustomSection();
+    void customConduitKeepsItsShape();
+    void customConduitFromTheGallery();
+    void trapezoidBecomesCustom();
+    void tableEditsKeepTheShapeCurve();
+    void convertTakesACustomShape();
 };
 
 void TestSectionGeometryLink::shapeTableKnowsPolygon()
@@ -354,7 +359,8 @@ void TestSectionGeometryLink::summariesNameTheCurve()
     };
 
     for (const auto &[link, expected] :
-         {std::pair{"C1", "POLYGON (PCIRC)"}, std::pair{"C2", "POLYGON (PCHAN, scale 0.5)"}}) {
+         {std::pair{"C1", "POLYGON (PCIRC)"}, std::pair{"C2", "POLYGON (PCHAN, scale 0.5)"},
+          std::pair{"C5", "CUSTOM (3, SH1)"}}) {
         QCOMPARE(cellSummary(link), QString::fromUtf8(expected));
         QCOMPARE(tableSummary(link), QString::fromUtf8(expected));
         QCOMPARE(dialogSummary(link), QString::fromUtf8(expected));
@@ -1442,9 +1448,7 @@ void TestSectionGeometryLink::saveAndReopenKeepThePolygons()
     }
 }
 
-// Until the engine reads and writes a CUSTOM section's shape curve
-// (HydroCouple/openswmm.engine#297), a CUSTOM conduit keeps its section: only its barrels change.
-void TestSectionGeometryLink::dialogKeepsACustomSection()
+void TestSectionGeometryLink::customConduitKeepsItsShape()
 {
     using openswmmvis::sectionview::XsectSampler;
     auto layer = openLayer(dataPath(QStringLiteral("polygon_links.inp")));
@@ -1452,112 +1456,174 @@ void TestSectionGeometryLink::dialogKeepsACustomSection()
     SWMM_Engine e = layer->engine();
     MapCanvas canvas;
     layer->setEditCanvas(&canvas);
-    QUndoStack *undo = canvas.undoStack();
-    const int link = swmm_link_index(e, "C5");
-    const Section start = section(e, "C5");
-    const auto full = XsectSampler::fromLink(e, link).fullProps();
-    QCOMPARE(start.shape, int(SWMM_XSECT_CUSTOM));
-    QVERIFY(near(full.yFull, 3.0) && near(full.wMax, 3.0)); // SH1's widest width 1.0 at 3 m
-
-    // Only a CUSTOM conduit shows the CUSTOM tile.
-    {
-        SWMMLinkPropertyAdapter other(e, QStringLiteral("C3"));
-        other.setModelLayer(layer.get());
-        LinkCompoundEditDialog dlg(other.xsectionRef());
-        auto *list = dlg.findChild<QListWidget *>(QStringLiteral("xsectionShapeList"));
-        QVERIFY(list);
-        QCOMPARE(shapeRow(list, SWMM_XSECT_CUSTOM), -1);
-    }
-
     SWMMLinkPropertyAdapter adapter(e, QStringLiteral("C5"));
     adapter.setModelLayer(layer.get());
+    const Section start = section(e, "C5");
+    QCOMPARE(start.shape, int(SWMM_XSECT_CUSTOM));
+    QCOMPARE(start.curve, QStringLiteral("SH1"));
+
+    // The dialog opens on the CUSTOM tile with the depth, and the shape curve picked by name.
     LinkCompoundEditDialog dlg(adapter.xsectionRef());
-    auto *list = dlg.findChild<QListWidget *>(QStringLiteral("xsectionShapeList"));
+    QCOMPARE(currentShape(dlg), int(SWMM_XSECT_CUSTOM));
     auto *depth = dlg.findChild<QDoubleSpinBox *>(QStringLiteral("xsectGeom1"));
     auto *index = dlg.findChild<QDoubleSpinBox *>(QStringLiteral("xsectGeom2"));
-    auto *barrels = dlg.findChild<QSpinBox *>(QStringLiteral("xsectBarrels"));
-    auto *session = dlg.findChild<DataObjectDraftSession *>();
-    QVERIFY(list && depth && index && barrels && session && convertButton(dlg));
-    QCOMPARE(currentShape(dlg), int(SWMM_XSECT_CUSTOM));
+    auto *curve = dlg.findChild<LabeledPickerCombo *>(QStringLiteral("xsectShapeCurvePicker"));
+    QVERIFY(depth && index && curve);
     QCOMPARE(depth->value(), 3.0);
     QVERIFY(depth->isVisibleTo(&dlg));
-    QVERIFY(!index->isVisibleTo(&dlg)); // the engine does not report the curve's index yet
-    QVERIFY(!convertButton(dlg)->isEnabled());
+    QVERIFY(!index->isVisibleTo(&dlg)); // the curve is picked by name, never typed as an index
+    QVERIFY(curve->isVisibleTo(&dlg));
+    QCOMPARE(curve->currentText(), QStringLiteral("SH1"));
+    // SHAPE curves only: not the storage curve or the XPOLYGON curves.
+    QVERIFY(curve->combo()->findText(QStringLiteral("SH1")) >= 0);
+    QCOMPARE(curve->combo()->findText(QStringLiteral("FIRST")), -1);
+    QCOMPARE(curve->combo()->findText(QStringLiteral("PCIRC")), -1);
 
-    // The preview says why it cannot draw the section: its link's section handle answers 0 at
-    // every depth, and its curve is not reported (engine #297).
+    // The preview is the section the engine built for the link.
     auto *preview = dlg.findChild<openswmmvis::sectionview::SectionPreviewWidget *>(
         QStringLiteral("xsectionPreview"));
     QVERIFY(preview);
-    QVERIFY(!conduitPoly(preview->model()));
-    QVERIFY2(preview->model().emptyText.contains(QStringLiteral("shape curve")),
-             qPrintable(preview->model().emptyText));
+    const DiagramPoly *drawn = conduitPoly(preview->model());
+    QVERIFY(drawn);
+    const double wMax = XsectSampler::fromLink(e, swmm_link_index(e, "C5")).fullProps().wMax;
+    QVERIFY(wMax > 0.0);
+    QVERIFY2(
+        near(drawn->pts.boundingRect().width(), wMax, 0.02 * wMax),
+        qPrintable(QStringLiteral("%1 vs %2").arg(drawn->pts.boundingRect().width()).arg(wMax)));
+    QVERIFY2(near(drawn->pts.boundingRect().height(), 3.0, 0.02),
+             qPrintable(QString::number(drawn->pts.boundingRect().height())));
 
-    // Its barrels apply as one Undo step, and the section stays SH1's.
-    barrels->setValue(2);
+    // Another field applies to the CUSTOM conduit as it is.
+    dlg.findChild<QSpinBox *>(QStringLiteral("xsectBarrels"))->setValue(2);
     QVERIFY(applyDraft(dlg));
-    QCOMPARE(session->state(), DataObjectDraftSession::State::Applied);
-    QCOMPARE(undo->count(), 1);
-    for (bool undone : {false, true}) {
-        if (undone)
-            undo->undo();
-        const Section s = section(e, "C5");
-        QCOMPARE(s.shape, int(SWMM_XSECT_CUSTOM));
-        QCOMPARE(s.g[0], 3.0);
-        QCOMPARE(s.barrels, undone ? 1 : 2);
-        const auto now = XsectSampler::fromLink(e, link).fullProps();
-        QCOMPARE(now.aFull, full.aFull);
-        QCOMPARE(now.wMax, full.wMax);
-    }
-
-    // A new depth, or another shape, is refused with the reason; the section is kept.
-    QCOMPARE(currentShape(dlg), int(SWMM_XSECT_CUSTOM));
-    depth->setValue(2.5);
-    QVERIFY(applyDraft(dlg));
-    QCOMPARE(session->state(), DataObjectDraftSession::State::Rejected);
-    QVERIFY2(session->message().contains(QStringLiteral("CUSTOM")), qPrintable(session->message()));
-    QVERIFY(section(e, "C5") == start);
-    depth->setValue(3.0);
-    list->setCurrentRow(shapeRow(list, SWMM_XSECT_CIRCULAR));
-    QVERIFY(applyDraft(dlg));
-    QCOMPARE(session->state(), DataObjectDraftSession::State::Rejected);
-    QVERIFY2(session->message().contains(QStringLiteral("CUSTOM")), qPrintable(session->message()));
-    QVERIFY(section(e, "C5") == start);
-    QCOMPARE(XsectSampler::fromLink(e, link).fullProps().aFull, full.aFull);
-    QCOMPARE(undo->count(), 1); // the barrels step only
+    const Section s = section(e, "C5");
+    QCOMPARE(s.shape, int(SWMM_XSECT_CUSTOM));
+    QCOMPARE(s.g[0], 3.0);
+    QCOMPARE(s.curve, QStringLiteral("SH1"));
+    QCOMPARE(s.barrels, 2);
 }
 
-void TestSectionGeometryLink::tableKeepsACustomSection()
+void TestSectionGeometryLink::customConduitFromTheGallery()
 {
-    using openswmmvis::sectionview::XsectSampler;
+    auto layer = openLayer(dataPath(QStringLiteral("polygon_links.inp")));
+    QVERIFY(layer);
+    SWMM_Engine e = layer->engine();
+    MapCanvas canvas;
+    layer->setEditCanvas(&canvas);
+    QUndoStack *undo = canvas.undoStack();
+    SWMMLinkPropertyAdapter adapter(e, QStringLiteral("C3"));
+    adapter.setModelLayer(layer.get());
+    const Section start = section(e, "C3");
+
+    LinkCompoundEditDialog dlg(adapter.xsectionRef());
+    auto *list = dlg.findChild<QListWidget *>(QStringLiteral("xsectionShapeList"));
+    auto *curve = dlg.findChild<LabeledPickerCombo *>(QStringLiteral("xsectShapeCurvePicker"));
+    auto *session = dlg.findChild<DataObjectDraftSession *>();
+    QVERIFY(list && curve && session && convertButton(dlg));
+    QVERIFY(shapeRow(list, SWMM_XSECT_CUSTOM) >= 0);
+    QVERIFY(!curve->isVisibleTo(&dlg));
+
+    // The CUSTOM tile needs its shape curve: Apply is refused with the reason, Convert is off.
+    list->setCurrentRow(shapeRow(list, SWMM_XSECT_CUSTOM));
+    QVERIFY(curve->isVisibleTo(&dlg));
+    QVERIFY(curve->currentText().isEmpty());
+    QVERIFY(!convertButton(dlg)->isEnabled());
+    QVERIFY(applyDraft(dlg));
+    QCOMPARE(session->state(), DataObjectDraftSession::State::Rejected);
+    QVERIFY2(session->message().contains(QStringLiteral("shape curve")),
+             qPrintable(session->message()));
+    QVERIFY(section(e, "C3") == start);
+
+    // With SH1 the 2 m depth applies as one Undo step.
+    curve->setCurrentText(QStringLiteral("SH1"));
+    QVERIFY(convertButton(dlg)->isEnabled());
+    QVERIFY(applyDraft(dlg));
+    Section s = section(e, "C3");
+    QCOMPARE(s.shape, int(SWMM_XSECT_CUSTOM));
+    QCOMPARE(s.g[0], 2.0);
+    QCOMPARE(s.curve, QStringLiteral("SH1"));
+    undo->undo();
+    QVERIFY(section(e, "C3") == start);
+
+    // Deleting FIRST moves SH1 down one index; Redo still finds it by name.
+    const int before = swmm_table_index(e, "SH1");
+    QCOMPARE(swmm_table_delete(e, swmm_table_index(e, "FIRST"), nullptr), SWMM_OK);
+    QVERIFY(swmm_table_index(e, "SH1") != before);
+    undo->redo();
+    s = section(e, "C3");
+    QCOMPARE(s.shape, int(SWMM_XSECT_CUSTOM));
+    QCOMPARE(s.curve, QStringLiteral("SH1"));
+}
+
+void TestSectionGeometryLink::trapezoidBecomesCustom()
+{
+    auto layer = openLayer(dataPath(QStringLiteral("polygon_links.inp")));
+    QVERIFY(layer);
+    SWMM_Engine e = layer->engine();
+    MapCanvas canvas;
+    layer->setEditCanvas(&canvas);
+    // A trapezoid's side slopes are geom3 and geom4, which a CUSTOM section does not use.
+    QCOMPARE(swmm_link_set_xsect(e, swmm_link_index(e, "C3"), SWMM_XSECT_TRAPEZOIDAL, 2.0, 1.0, 1.0,
+                                 1.0),
+             SWMM_OK);
+    SWMMLinkPropertyAdapter adapter(e, QStringLiteral("C3"));
+    adapter.setModelLayer(layer.get());
+
+    LinkCompoundEditDialog dlg(adapter.xsectionRef());
+    auto *list = dlg.findChild<QListWidget *>(QStringLiteral("xsectionShapeList"));
+    auto *curve = dlg.findChild<LabeledPickerCombo *>(QStringLiteral("xsectShapeCurvePicker"));
+    auto *session = dlg.findChild<DataObjectDraftSession *>();
+    QVERIFY(list && curve && session);
+    QCOMPARE(currentShape(dlg), int(SWMM_XSECT_TRAPEZOIDAL));
+    list->setCurrentRow(shapeRow(list, SWMM_XSECT_CUSTOM));
+    curve->setCurrentText(QStringLiteral("SH1"));
+    QVERIFY(applyDraft(dlg));
+    QVERIFY2(session->state() == DataObjectDraftSession::State::Applied,
+             qPrintable(session->message()));
+    const Section s = section(e, "C3");
+    QCOMPARE(s.shape, int(SWMM_XSECT_CUSTOM));
+    QCOMPARE(s.g[0], 2.0);
+    QCOMPARE(s.curve, QStringLiteral("SH1"));
+    QCOMPARE(s.g[2], 0.0);
+    QCOMPARE(s.g[3], 0.0);
+}
+
+void TestSectionGeometryLink::tableEditsKeepTheShapeCurve()
+{
     auto layer = openLayer(dataPath(QStringLiteral("polygon_links.inp")));
     QVERIFY(layer);
     SWMM_Engine e = layer->engine();
     SWMMAttributeTableModel table;
     table.setSource(layer.get(), SWMMModelLayer::CatConduits);
     QUndoStack undo;
-    const int link = swmm_link_index(e, "C5");
-    const Section start = section(e, "C5");
-    const auto full = XsectSampler::fromLink(e, link).fullProps();
-    QCOMPARE(start.shape, int(SWMM_XSECT_CUSTOM));
 
-    // A depth, or a slot CUSTOM does not use, would rebuild the section without its curve.
-    for (const char *setter : {"link_xsect_geom1", "link_xsect_geom3"}) {
-        QString error;
-        QVERIFY(!applyField(table, "C5", setter, 2.5, &undo, &error));
-        QVERIFY2(error.contains(QStringLiteral("CUSTOM")), qPrintable(error));
-        QVERIFY(section(e, "C5") == start);
-    }
-    QCOMPARE(undo.count(), 0);
-
-    // Its barrels apply without rebuilding the section.
     QString error;
-    QVERIFY2(applyField(table, "C5", "link_barrels", 2, &undo, &error), qPrintable(error));
-    QCOMPARE(section(e, "C5").barrels, 2);
-    QCOMPARE(XsectSampler::fromLink(e, link).fullProps().aFull, full.aFull);
+    QVERIFY2(applyField(table, "C5", "link_xsect_geom1", 2.5, &undo, &error), qPrintable(error));
+    QCOMPARE(section(e, "C5").g[0], 2.5);
+    // Deleting a curve listed before SH1 moves it down one index; Undo still finds it by name.
+    QCOMPARE(swmm_table_delete(e, swmm_table_index(e, "FIRST"), nullptr), SWMM_OK);
     undo.undo();
-    QVERIFY(section(e, "C5") == start);
-    QCOMPARE(XsectSampler::fromLink(e, link).fullProps().wMax, full.wMax);
+    const Section s = section(e, "C5");
+    QCOMPARE(s.shape, int(SWMM_XSECT_CUSTOM));
+    QCOMPARE(s.g[0], 3.0);
+    QCOMPARE(s.curve, QStringLiteral("SH1"));
+}
+
+void TestSectionGeometryLink::convertTakesACustomShape()
+{
+    auto layer = openLayer(dataPath(QStringLiteral("polygon_links.inp")));
+    QVERIFY(layer);
+    SWMM_Engine e = layer->engine();
+    SWMMLinkPropertyAdapter adapter(e, QStringLiteral("C5"));
+    adapter.setModelLayer(layer.get());
+
+    LinkCompoundEditDialog dlg(adapter.xsectionRef());
+    QVERIFY(convertButton(dlg) && convertButton(dlg)->isEnabled());
+    convertButton(dlg)->click();
+    QCOMPARE(currentShape(dlg), int(SWMM_XSECT_POLYGON));
+    QVERIFY2(convertNote(dlg)->text().startsWith(QStringLiteral("Converted from CUSTOM (SH1).")),
+             qPrintable(convertNote(dlg)->text()));
+    QVERIFY2(near(editorDepth(dlg), 3.0, 1e-6), qPrintable(QString::number(editorDepth(dlg))));
 }
 
 QTEST_MAIN(TestSectionGeometryLink)

@@ -256,6 +256,23 @@ inline QString xsectPolygonSummary(SWMM_Engine engine, double scale, double curv
     return QStringLiteral("POLYGON (%1)").arg(text);
 }
 
+//! Summary of a CUSTOM section for the same three places: "CUSTOM (3, SH1)", or "CUSTOM (3, —)"
+//! when its shape curve is not found.
+/**
+ * @param[in] engine Engine that holds the curve.
+ * @param[in] depth The link's geom1 (its full depth).
+ * @param[in] curveIndex The link's geom2 (-1 when the curve is not found).
+ */
+inline QString xsectCustomSummary(SWMM_Engine engine, double depth, double curveIndex)
+{
+    const char *curve = std::isfinite(curveIndex) && curveIndex >= 0
+                            ? swmm_table_id(engine, int(std::lround(curveIndex)))
+                            : nullptr;
+    return QStringLiteral("CUSTOM (%1, %2)")
+        .arg(depth, 0, 'g', 4)
+        .arg(curve ? QString::fromUtf8(curve) : QStringLiteral("—"));
+}
+
 } // namespace openswmmvis
 
 #endif // XSECTSHAPEGEOM_H
