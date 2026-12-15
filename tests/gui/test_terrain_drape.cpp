@@ -387,7 +387,7 @@ private:
         Hit hit;
         hit.query = QUrlQuery(target.query(QUrl::FullyEncoded));
         for (const QByteArray &line : lines)
-            if (line.startsWith("User-Agent:"))
+            if (line.toLower().startsWith("user-agent:")) // Qt 6.9 sends lowercase names
                 hit.userAgent = QString::fromUtf8(line.mid(11).trimmed());
         hits.append(hit);
         QByteArray png;
