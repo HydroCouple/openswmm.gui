@@ -1175,6 +1175,7 @@ private slots:
     void imageryAboveTheMeshPaintsOverIt();
     // Owner 2026-12-15 (one drape on the mesh bed): the decal covers the Bellinge bed
     void theDecalCoversTheBellingeBed();
+    void theDecalLeavesTheBarePlaneAlone();
 };
 
 void TestSceneMesh::snapshotPlacesEveryVertex()
@@ -8745,6 +8746,89 @@ void TestSceneMesh::theDecalCoversTheBellingeBed()
              qPrintable(QStringLiteral("%1 cell pixels show the plane's imagery: the ground decal "
                                        "missed them")
                             .arg(totalMisses)));
+}
+
+void TestSceneMesh::theDecalLeavesTheBarePlaneAlone()
+{
+    // Owner 2026-12-15 (dots of imagery toward the horizon on a bare plane, with the mesh bed
+    // the Ground): the ground decal reads the ground under a pixel back from the depth in single
+    // precision, through the projection, the view and the tile's frame, so far from the eye the
+    // plane's reconstructed height scatters by centimeters, past the slab's fixed tolerance, and
+    // the decal painted the bed's image onto the plane there; the same imagery under it hid the
+    // dots, a bare plane showed them. With the mesh bed the Ground but no mesh in the pass (the
+    // depth holds the plane alone), seen with the horizon in view: a frame with the bed image
+    // green and one with it red, over the same red tiles, are the same picture, since every
+    // pixel the decal paints on the plane is a miss.
+    Device device = openDevice();
+    if (!device.rhi)
+        QSKIP("No QRhi device with texture arrays");
+    SpatialReferenceSystem srs(QStringLiteral("EPSG"), 25832);
+    GeoFrame frame(&srs);
+    QVERIFY(frame.isGlobe());
+    Vec3d target;
+    QVERIFY(frame.canvasToWorld(590000.0, 6135000.0, 7.0, target)); // near Bellinge
+    SolidImagery greenBed(QColor(255, 0, 0), QColor(0, 255, 0));
+    SolidImagery redBed(QColor(255, 0, 0), QColor(255, 0, 0));
+    const QSize size(800, 600);
+    Offscreen offscreen(*device.rhi, size);
+    QVERIFY(offscreen.ok);
+    const auto drawn = [&](const SceneCameraModel &camera, TileImageProvider &imagery,
+                           bool *groundDecal) {
+        GlobeRenderer renderer;
+        renderer.setImageProvider(&imagery);
+        GlobeRenderer::FrameInput input = inputFor(camera);
+        input.worldBasemap = false;
+        input.surfaceColor = Qt::white;
+        input.meshBedGround = true;
+        input.meshBedTop = 54.0; // Bellinge's bed over its lowest point, the datum
+        input.baseHeight = 7.0;
+        const QImage image = offscreen.draw(renderer, input);
+        *groundDecal = renderer.stats().groundDecal;
+        renderer.release();
+        return image;
+    };
+    struct View {
+        const char *name;
+        double range;
+        double heading;
+        double tilt;
+    };
+    const View views[] = {
+        {"horizon-from-5km-up", 30000.0, 0.0, 80.0},
+        {"horizon-from-350m-up", 4000.0, 135.0, 85.0},
+        {"oblique-from-4km-up", 8000.0, 270.0, 60.0},
+    };
+    int totalDots = 0;
+    for (const View &v : views) {
+        SceneCameraModel camera;
+        camera.setFrame(&frame);
+        camera.setViewportSize(size);
+        camera.setMode(SceneCameraModel::Mode::Perspective);
+        camera.lookAt(target, v.range, v.heading, v.tilt);
+        bool decal = false;
+        const QImage green = drawn(camera, greenBed, &decal);
+        QVERIFY2(!green.isNull() && decal,
+                 qPrintable(QStringLiteral("%1: no frame with the ground decal").arg(v.name)));
+        const QImage red = drawn(camera, redBed, &decal);
+        QVERIFY(!red.isNull() && red.size() == green.size());
+        QImage diff(size, QImage::Format_RGB32);
+        diff.fill(Qt::black);
+        int dots = 0;
+        for (int y = 0; y < size.height(); ++y)
+            for (int x = 0; x < size.width(); ++x)
+                if (green.pixel(x, y) != red.pixel(x, y)) {
+                    ++dots;
+                    diff.setPixel(x, y, 0xFFFFFFFFu);
+                }
+        green.save(outputDir() + QStringLiteral("/bare-plane-%1-green.png").arg(v.name));
+        diff.save(outputDir() + QStringLiteral("/bare-plane-%1-diff.png").arg(v.name));
+        qInfo("%s: %d plane pixels wear the bed's image", v.name, dots);
+        totalDots += dots;
+    }
+    QVERIFY2(totalDots == 0,
+             qPrintable(QStringLiteral("%1 plane pixels wear the bed's image: the ground decal "
+                                       "painted the bare plane")
+                            .arg(totalDots)));
 }
 
 QTEST_MAIN(TestSceneMesh)

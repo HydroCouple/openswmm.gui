@@ -9,7 +9,8 @@
 // tile's placement (globe_tile.vert's series, anchor-relative, so float precision holds at every
 // zoom): a tangent-plane estimate, then Newton steps with the forward placement. The ground's
 // own height tells the plane (which keeps the imagery its tile drew) from the mesh over it
-// (tile.slab.x, the plane plus a tolerance); the image texel is the tile's at that longitude and
+// (tile.slab.x, the plane plus a tolerance that grows with the distance to the eye); the image
+// texel is the tile's at that longitude and
 // latitude (the parent's window while the tile's own loads, tile.tex); the color is
 // globe_tile.frag's for a tile without heights (the ground or ocean under the imagery, the sun on
 // the ground's own slope from the eye position's derivatives, the limb shade, the haze, the
@@ -167,7 +168,13 @@ void main()
     // The over mode paints the whole ground, the plane and the terrain included, not the mesh's
     // slab alone.
     bool over = frame.clip.z > 0.5;
-    bool inside = groundDepth > 0.0 && !front && dot(q, q) < 1.0 && (over || h > tile.slab.x) &&
+    // The ground's height comes back through the projection, the view and the tile's frame in
+    // single precision: its error runs to some tens of ulps of the distances to the eye and to
+    // the tile's center, decimeters where coarse tiles meet the horizon (owner 2026-12-15: dots
+    // of the bed's image toward the horizon on a bare plane). The slab begins 4e-6 of those
+    // distances above its tolerance (2e-6 left one limb pixel painted).
+    float slabStart = tile.slab.x + 4.0e-6 * (length(eyeAt) + length(tp));
+    bool inside = groundDepth > 0.0 && !front && dot(q, q) < 1.0 && (over || h > slabStart) &&
                   u >= -eps && u <= 1.0 + eps && v >= -eps && v <= 1.0 + eps;
     if (!inside)
         discard;
