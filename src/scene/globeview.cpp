@@ -1792,20 +1792,23 @@ void GlobeView::syncImagery()
     QList<BasemapTileSource::Layer> layers;
     QStringList names;
     // I3b (owner 2026-12-11): a layer's "Drape on" against the Ground gives the surfaces its
-    // tiles are composed for. Every shown layer lies on the tiles (the terrain, or the flat
-    // plane: everywhere, hidden under a raised bed); it lies on the mesh bed too when it follows
-    // a Ground that is the mesh bed, or names the mesh bed itself (the Ground combo's surface:
-    // the bed inside the mesh, the plane outside). A named terrain shows while it is the Ground,
-    // the mesh bed while the Ground is the mesh bed, else nowhere; the flat plane is the tiles
-    // alone, so with the mesh bed the Ground it stays off the mesh.
+    // tiles are composed for. A shown layer lies on the tiles (the terrain, or the flat plane),
+    // or on the mesh bed alone when it follows a Ground that is the mesh bed, or names the mesh
+    // bed itself. Owner 2026-12-15 ("two drapings, one on the flat surface under the mesh and
+    // one on top of it, offset when zoomed in"): until then such a layer lay on the tiles too,
+    // "hidden under the bed", and showed around the footprint, through holes and at the skirt's
+    // foot as a second copy of the imagery offset from the mesh's; now the plane keeps the
+    // surface color there. A named terrain shows while it is the Ground, the mesh bed while the
+    // Ground is the mesh bed, else nowhere; the flat plane is the tiles alone, so with the mesh
+    // bed the Ground it stays off the mesh (and is the way to lay a layer on the plane).
     m_imageryGround = m_heightField.kind();
     m_imageryTerrain = m_terrainDisplay ? m_terrainDisplay->source().path : QString();
     const auto surfacesOf = [&](const SceneSurface &surface, BasemapTileSource::Layer *out) {
         using Kind = SceneSurface::Kind;
         using Ground = HeightField::SurfaceKind;
-        out->onTiles = true;
         out->onBed = surface.kind == Kind::MeshBed ||
                      (surface.kind == Kind::FollowGround && m_imageryGround == Ground::Mesh);
+        out->onTiles = !out->onBed;
         switch (surface.kind) {
         case Kind::Terrain:
             return m_imageryGround == Ground::Terrain && surface.terrainPath == m_imageryTerrain;

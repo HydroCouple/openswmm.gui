@@ -3118,9 +3118,10 @@ void TestGlobeMeshView::imageryLayersLandOnTheirSurfaces()
 {
     // I3b (owner 2026-12-11): a layer's "Drape on" is resolved against the Ground into the
     // surfaces its tiles are composed for (BasemapTileSource::Layer::onTiles / onBed): following
-    // the Ground, a layer lies on the tiles, and on the bed too when the Ground is the mesh bed;
-    // "2D mesh bed" is that same surface (the bed inside the mesh, the plane outside: its
-    // tooltip); "Flat plane" the tiles alone (nothing on the bed); "Terrain: X" the tiles while
+    // the Ground, a layer lies on the tiles, or on the bed ALONE when the Ground is the mesh bed
+    // (owner 2026-12-15: on both, the plane under and around the mesh showed a second copy of
+    // the imagery, offset from the mesh's when zoomed in); "2D mesh bed" is that same bed-alone
+    // surface; "Flat plane" the tiles alone (nothing on the bed); "Terrain: X" the tiles while
     // X is the Ground, else nowhere; and with the plane or a terrain the Ground a layer on the
     // mesh bed lies nowhere. The mesh layer's flat fill follows the bed's set
     // (theFlatFillYieldsToImageryOnTheBed).
@@ -3156,10 +3157,10 @@ void TestGlobeMeshView::imageryLayersLandOnTheirSurfaces()
         return !shown.empty() && std::none_of(shown.begin(), shown.end(), [](bool s) { return s; });
     };
     using Kind = SceneSurface::Kind;
-    QTRY_COMPARE(surfaces(), int(Both));
+    QTRY_COMPARE(surfaces(), int(Bed));
     QTRY_VERIFY2(bare(), "following the Ground onto the bed, the flat fill still paints");
     tiles->setSceneSurface(SceneSurface{Kind::MeshBed});
-    QTRY_COMPARE(surfaces(), int(Both));
+    QTRY_COMPARE(surfaces(), int(Bed));
     QTRY_VERIFY2(bare(), "on the mesh bed, the flat fill still paints");
     tiles->setSceneSurface(SceneSurface{Kind::FlatPlane});
     QTRY_COMPARE(surfaces(), int(Tiles));

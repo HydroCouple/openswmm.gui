@@ -111,7 +111,8 @@ void ImagerySymbologyPanel::refill()
                "is loaded again."));
     const bool mesh = m_model && m_model->meshAvailable();
     addRow(m_combo, tr("2D mesh bed"), SceneSurface{Kind::MeshBed},
-           tr("The imagery lies on the 2D mesh's bed; outside the mesh, on the flat plane."),
+           tr("The imagery lies on the 2D mesh's bed alone; the flat plane around the mesh keeps "
+              "the surface color."),
            mesh ? QString() : tr("There is no 2D mesh in this project."));
     addRow(m_combo, tr("Flat plane"), SceneSurface{Kind::FlatPlane},
            tr("The imagery lies flat at the model's lowest elevation."));

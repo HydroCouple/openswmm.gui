@@ -1173,6 +1173,8 @@ private slots:
     void imageryOnTheBedReplacesTheFlatFill();
     // Owner 2026-12-12 (the layer tree's order counts): imagery above the mesh paints over it
     void imageryAboveTheMeshPaintsOverIt();
+    // Owner 2026-12-15 (one drape on the mesh bed): the decal covers the Bellinge bed
+    void theDecalCoversTheBellingeBed();
 };
 
 void TestSceneMesh::snapshotPlacesEveryVertex()
@@ -8502,6 +8504,247 @@ void TestSceneMesh::imageryOnTheBedReplacesTheFlatFill()
     QVERIFY(ramp);
     QCOMPARE(ramp->colors[8] >> 24, 255u);
     QVERIFY2(unpack(ramp->colors[8]).rgb() != khaki.rgb(), "the ramp painted the flat color");
+}
+
+namespace
+{
+/*!
+ * \brief Owner 2026-12-15 (one drape on the mesh bed): opaque imagery of one color on every
+ *        tile and a bed image of another (transparent at alpha 0), the same picture at every
+ *        zoom, to tell the plane's copy from the bed's in a frame.
+ */
+class SolidImagery : public TileImageProvider
+{
+public:
+    SolidImagery(const QColor &tiles, const QColor &bed) : m_tiles(tiles), m_bed(bed) {}
+    std::shared_ptr<const TileImage> tileImage(const TileId &, bool) override
+    {
+        if (!m_image) {
+            QImage tiles(256, 256, QImage::Format_RGBA8888_Premultiplied);
+            tiles.fill(m_tiles);
+            auto made = std::make_shared<TileImage>(*TileImage::fromImage(tiles));
+            QImage bed(256, 256, QImage::Format_RGBA8888_Premultiplied);
+            bed.fill(m_bed);
+            made->bedLevels = TileImage::fromImage(bed)->levels;
+            m_image = made;
+        }
+        return m_image;
+    }
+    int maxDataZoom() const override { return 18; }
+    quint64 revision() const override { return 1; }
+
+private:
+    QColor m_tiles;
+    QColor m_bed;
+    std::shared_ptr<const TileImage> m_image;
+};
+
+/*! \brief The bundled Bellinge mesh (examples/bellinge_2d, beside the test data's tree) as a
+ *         mesh result; empty when the file is not there. */
+mesh::MeshResult bellingeMesh()
+{
+    mesh::MeshResult result;
+    QFile file(QDir(qEnvironmentVariable("SWMMVIS_GUI_TEST_DATA"))
+                   .filePath(QStringLiteral(
+                       "../../../examples/bellinge_2d/BellingeSWMM_v021_nopervious.2dm")));
+    if (!file.open(QIODevice::ReadOnly | QIODevice::Text))
+        return result;
+    int section = 0; // 1 vertices, 2 triangles, 3 quads
+    const QRegularExpression blanks(QStringLiteral("\\s+"));
+    while (!file.atEnd()) {
+        const QString line = QString::fromLatin1(file.readLine()).trimmed();
+        if (line.isEmpty() || line.startsWith(QLatin1Char(';')))
+            continue;
+        if (line.startsWith(QLatin1Char('['))) {
+            section = line == QLatin1String("[2D_VERTICES]")    ? 1
+                      : line == QLatin1String("[2D_TRIANGLES]") ? 2
+                      : line == QLatin1String("[2D_QUADS]")     ? 3
+                                                                : 0;
+            continue;
+        }
+        const QStringList parts = line.split(blanks);
+        if (section == 1 && parts.size() >= 3) {
+            mesh::MeshVertex vertex;
+            vertex.xy = QPointF(parts[0].toDouble(), parts[1].toDouble());
+            vertex.z = parts[2].toDouble();
+            result.vertices.append(vertex);
+        } else if ((section == 2 && parts.size() >= 3) || (section == 3 && parts.size() >= 4)) {
+            mesh::MeshTriangle cell;
+            cell.v0 = parts[0].toInt();
+            cell.v1 = parts[1].toInt();
+            cell.v2 = parts[2].toInt();
+            cell.v3 = section == 3 ? parts[3].toInt() : -1;
+            result.triangles.append(cell);
+        }
+    }
+    return result;
+}
+} // namespace
+
+void TestSceneMesh::theDecalCoversTheBellingeBed()
+{
+    // Owner 2026-12-15 ("two drapings, one on the flat surface under the mesh and one on top of
+    // it ... through the mesh cells"): with the mesh bed the Ground, the bed writes its depth
+    // before the ground decal, so a bed pixel's color is the plane's imagery of the point behind
+    // the bed along the view until the decal repaints it with the bed's own; a pixel the decal
+    // missed would keep that offset copy, seen through a bare or translucent cell. The Bellinge
+    // example mesh (27,628 cells, bed 7-54 m over the plane at its lowest bed), the tiles red,
+    // the bed image green, the cells bare, seen from the boundary's highest and lowest points
+    // and from inside at the owner's zoom: no cell pixel (one that is blue in a second frame
+    // with the cells opaque blue, drawn by the mesh pipeline, not the decal) wears the red. A
+    // diagnostic: the counts are logged with the frames.
+    Device device = openDevice();
+    if (!device.rhi)
+        QSKIP("No QRhi device with texture arrays");
+    mesh::MeshResult result = bellingeMesh();
+    if (result.vertices.isEmpty())
+        QSKIP("The Bellinge example mesh is not beside the test data");
+    SpatialReferenceSystem srs(QStringLiteral("EPSG"), 25832);
+    GeoFrame frame(&srs);
+    QVERIFY(frame.isGlobe());
+    SWMM2DMeshLayer meshLayer(std::move(result));
+    const MeshTopology topology = meshTopology(meshLayer, 1.0);
+    QVERIFY(topology.cellCount > 1000);
+    double minBed = std::numeric_limits<double>::infinity();
+    double maxBed = -minBed;
+    for (double z : topology.bed)
+        if (std::isfinite(z)) {
+            minBed = std::min(minBed, z);
+            maxBed = std::max(maxBed, z);
+        }
+    HeightField relief;
+    relief.setMeshPlacement(MeshPlacement::AtBed);
+    relief.setRelief(1.0, minBed); // the datum: the lowest bed, as GlobeView::syncReference
+    const std::shared_ptr<const MeshSnapshot> bed =
+        buildMeshSnapshot(topology, frame, &relief, MeshGroundGeometry::Prism);
+    QVERIFY(bed && !bed->onGround && !bed->chunks.empty() && !bed->boundaryLoops.empty());
+    // The boundary's highest and lowest vertices, and one inside the mesh.
+    Vec3d high;
+    Vec3d low;
+    double highest = -std::numeric_limits<double>::infinity();
+    double lowest = std::numeric_limits<double>::infinity();
+    for (const std::vector<Vec3d> &loop : bed->boundaryLoops)
+        for (const Vec3d &p : loop) {
+            double x = 0.0, y = 0.0, h = 0.0;
+            if (!frame.worldToCanvas(p, x, y, h))
+                continue;
+            if (h > highest) {
+                highest = h;
+                high = p;
+            }
+            if (h < lowest) {
+                lowest = h;
+                low = p;
+            }
+        }
+    Vec3d inside;
+    {
+        const int v = topology.scene.size() / 2;
+        QVERIFY(frame.canvasToWorld(topology.scene[v].x(), -topology.scene[v].y(),
+                                    topology.bed[std::size_t(v)], inside));
+    }
+    qInfo("Bellinge: %d cells, bed %.1f-%.1f m, boundary %.1f-%.1f m", topology.cellCount, minBed,
+          maxBed, lowest, highest);
+
+    const int cells = topology.cellCount;
+    auto bare = std::make_shared<MeshColorsSnapshot>();
+    bare->colors.assign(std::size_t(cells), 0u);
+    bare->cellCount = cells;
+    bare->revision = 1;
+    auto blue = std::make_shared<MeshColorsSnapshot>();
+    blue->colors.assign(std::size_t(cells), 0xFFFF0000u); // opaque blue
+    blue->cellCount = cells;
+    blue->revision = 2;
+    SolidImagery green(QColor(255, 0, 0), QColor(0, 255, 0));
+    SolidImagery clear(QColor(255, 0, 0), QColor(0, 0, 0, 0));
+    const QSize size(800, 600);
+    Offscreen offscreen(*device.rhi, size);
+    QVERIFY(offscreen.ok);
+    const auto drawn = [&](const SceneCameraModel &camera, TileImageProvider &imagery,
+                           const std::shared_ptr<const MeshColorsSnapshot> &colors,
+                           bool *groundDecal) {
+        GlobeRenderer renderer;
+        renderer.setImageProvider(&imagery);
+        auto owned = std::make_unique<MeshPass>();
+        MeshPass *pass = owned.get();
+        renderer.addPass(std::move(owned));
+        pass->setMesh(bed);
+        pass->setColors(colors);
+        pass->setEdgeStyle(0.0, Qt::transparent);
+        GlobeRenderer::FrameInput input = inputFor(camera);
+        input.worldBasemap = false;
+        input.surfaceColor = Qt::white;
+        input.meshBedGround = true;
+        input.meshBedTop = maxBed;
+        input.baseHeight = minBed;
+        const QImage image = offscreen.draw(renderer, input);
+        *groundDecal = renderer.stats().groundDecal;
+        renderer.release();
+        return image;
+    };
+    struct View {
+        const char *name;
+        Vec3d target;
+        double range;
+        double heading;
+        double tilt;
+    };
+    const View views[] = {
+        {"edge-high-look-n", high, 120.0, 0.0, 65.0},
+        {"edge-high-look-e", high, 120.0, 90.0, 65.0},
+        {"edge-high-look-s", high, 120.0, 180.0, 65.0},
+        {"edge-high-look-w", high, 120.0, 270.0, 65.0},
+        {"edge-low-look-n", low, 120.0, 0.0, 65.0},
+        {"edge-low-look-e", low, 120.0, 90.0, 65.0},
+        {"edge-low-look-s", low, 120.0, 180.0, 65.0},
+        {"edge-low-look-w", low, 120.0, 270.0, 65.0},
+        {"inside-far", inside, 250.0, 45.0, 70.0},
+        {"inside-near", inside, 60.0, 225.0, 60.0},
+    };
+    int totalMisses = 0;
+    for (const View &v : views) {
+        SceneCameraModel camera;
+        camera.setFrame(&frame);
+        camera.setViewportSize(size);
+        camera.setMode(SceneCameraModel::Mode::Perspective);
+        camera.lookAt(v.target, v.range, v.heading, v.tilt);
+        bool decal = false;
+        const QImage painted = drawn(camera, green, bare, &decal);
+        QVERIFY2(!painted.isNull() && decal,
+                 qPrintable(QStringLiteral("%1: no frame with the ground decal").arg(v.name)));
+        const QImage silhouette = drawn(camera, clear, blue, &decal);
+        QVERIFY(!silhouette.isNull());
+        painted.save(outputDir() + QStringLiteral("/bellinge-drape-%1-bed.png").arg(v.name));
+        silhouette.save(outputDir() + QStringLiteral("/bellinge-drape-%1-cells.png").arg(v.name));
+        const auto cell = [&](int x, int y) {
+            if (x < 0 || y < 0 || x >= size.width() || y >= size.height())
+                return false;
+            const QColor c = silhouette.pixelColor(x, y);
+            return c.blue() > 180 && c.red() < 80 && c.green() < 80;
+        };
+        int cellPixels = 0;
+        int misses = 0;
+        for (int y = 0; y < size.height(); ++y)
+            for (int x = 0; x < size.width(); ++x) {
+                if (!cell(x, y))
+                    continue;
+                ++cellPixels;
+                // Not at the silhouette's edge: a pixel half plane, half cell is no miss.
+                if (!(cell(x - 1, y) && cell(x + 1, y) && cell(x, y - 1) && cell(x, y + 1)))
+                    continue;
+                const QColor c = painted.pixelColor(x, y);
+                if (c.red() > 180 && c.green() < 80 && c.blue() < 80)
+                    ++misses;
+            }
+        qInfo("%s: %d cell pixels, %d wear the plane's red", v.name, cellPixels, misses);
+        QVERIFY2(cellPixels > 2000,
+                 qPrintable(QStringLiteral("%1: only %2 cell pixels").arg(v.name).arg(cellPixels)));
+        totalMisses += misses;
+    }
+    QVERIFY2(totalMisses == 0,
+             qPrintable(QStringLiteral("%1 cell pixels show the plane's imagery: the ground decal "
+                                       "missed them")
+                            .arg(totalMisses)));
 }
 
 QTEST_MAIN(TestSceneMesh)

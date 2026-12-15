@@ -243,13 +243,18 @@ Each of these layers chooses its own surface. In its symbology, the
 |--------|-------------------|
 | **Follow the 3D Display's Ground** | The Ground chosen in the View tab's 3D Display group (the default) |
 | **Terrain:** *name* | That terrain |
-| **2D mesh bed** | The 2D mesh's bed, and the flat plane outside the mesh; grayed without a mesh |
+| **2D mesh bed** | The 2D mesh's bed alone; the flat plane around the mesh keeps the Surface Color; grayed without a mesh |
 | **Flat plane** | A level plane at the model's lowest elevation |
 | **Not shown in 3D** | Nothing: the layer draws on the 2D map only |
 
 A layer that names a terrain no longer in the project shows
 **Terrain:** *name* **(not in this project)** and follows the Ground until the
 terrain is loaded again.
+
+When the Ground is the 2D mesh bed, a layer that follows it drapes on the mesh
+alone: the flat plane under and around the mesh keeps the Surface Color, so it
+never shows a second copy of the imagery offset from the mesh's. To lay a layer
+on the plane instead, choose **Flat plane**.
 
 ### The 2D mesh and the water surface
 
