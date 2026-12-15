@@ -170,6 +170,22 @@ openswmmvis::sectionview::XsectSampler customSampler(SWMM_Engine engine, const Q
     return openswmmvis::sectionview::XsectSampler::fromCurve(depth, y, w, si);
 }
 
+//! The engine's section for transect \p t: its stations and banks times its station multiplier,
+//! 0 meaning 1, as the engine reads the transect.
+openswmmvis::sectionview::XsectSampler
+transectSampler(const openswmmvis::transect::TransectProvider &t, bool si)
+{
+    const double m = t.stationMultiplier() == 0.0 ? 1.0 : t.stationMultiplier();
+    QVector<double> stations, elevations;
+    for (const auto &pt : t.allPoints()) {
+        stations << pt.first * m;
+        elevations << pt.second;
+    }
+    return openswmmvis::sectionview::XsectSampler::fromTransect(
+        stations, elevations, t.xLeftBank() * m, t.xRightBank() * m, t.nLeftBank(), t.nChannel(),
+        t.nRightBank(), t.meanderFactor(), si);
+}
+
 //! Write \p vertices to the XPOLYGON curve \p name and rebuild the links drawn from it: through
 //! the layer's registry when there is a layer (its views follow), a one-curve registry otherwise.
 //! A curve the model does not have is added; no vertices removes the curve (a converted shape's
@@ -270,6 +286,23 @@ LinkCompoundEditDialog::LinkCompoundEditDialog(LinkCompoundEditRef ref, QWidget 
                         else
                             loadXsectFromEngine();
                     });
+        // Curves added or removed elsewhere join or leave the curve pickers, the pick kept.
+        // Queued: a registry announces a removal before the engine deletes the curve.
+        if (m_ref.layer)
+            connect(
+                m_ref.layer, &SWMMModelLayer::dataObjectsChanged, this,
+                [this] {
+                    if (!m_ref.engine)
+                        return;
+                    const QString polygon = m_xsCurvePicker->currentText();
+                    const QString shape = m_xsShapeCurvePicker->currentText();
+                    refreshCurvePickerItems(polygon);
+                    refreshShapeCurvePickerItems(shape);
+                    if (m_xsCurvePicker->currentText() != polygon ||
+                        m_xsShapeCurvePicker->currentText() != shape)
+                        refreshXsectPreview(); // the picked curve was removed
+                },
+                Qt::QueuedConnection);
     } else {
         m_buttons = new QDialogButtonBox(QDialogButtonBox::Close, this);
         connect(m_buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
@@ -733,20 +766,8 @@ void LinkCompoundEditDialog::refreshXsectPreview(int highlightOrdinal)
             return;
         }
 
-        QVector<double> stations, elevations;
-        const auto pts = prov->allPoints();
-        stations.reserve(pts.size());
-        elevations.reserve(pts.size());
-        for (const auto &pt : pts) {
-            stations << pt.first;
-            elevations << pt.second;
-        }
-
-        sv::XsectSampler s = sv::XsectSampler::fromTransect(
-            stations, elevations, prov->xLeftBank(), prov->xRightBank(), prov->nLeftBank(),
-            prov->nChannel(), prov->nRightBank(), prov->meanderFactor(), units.si);
-        m_xsPreview->setModel(
-            sv::buildSamplerPreview(s, title, tr("IRREGULAR — %1").arg(name), units));
+        m_xsPreview->setModel(sv::buildSamplerPreview(transectSampler(*prov, units.si), title,
+                                                      tr("IRREGULAR — %1").arg(name), units));
         return;
     }
 
@@ -1485,16 +1506,7 @@ void LinkCompoundEditDialog::convertToPolygon()
         if (!t)
             return;
         boundary = sg::transectBoundary(t->allPoints(), t->stationMultiplier());
-        // The engine's section: stations and banks times the multiplier, 0 meaning 1.
-        const double m = t->stationMultiplier() == 0.0 ? 1.0 : t->stationMultiplier();
-        QVector<double> stations, elevations;
-        for (const auto &pt : t->allPoints()) {
-            stations << pt.first * m;
-            elevations << pt.second;
-        }
-        source = sv::XsectSampler::fromTransect(stations, elevations, t->xLeftBank() * m,
-                                                t->xRightBank() * m, t->nLeftBank(), t->nChannel(),
-                                                t->nRightBank(), t->meanderFactor(), si);
+        source = transectSampler(*t, si);
         from = tr("%1 (%2)").arg(from, name);
     } else {
         sv::XsectSampler &sampler = source;

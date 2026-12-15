@@ -12,6 +12,8 @@
  * @copyright Copyright (c) 2026 Caleb Buahin. All rights reserved.
  */
 
+#include "curve/curveprovider.h"
+#include "curve/curveregistry.h"
 #include "layers/swmmmodellayer.h"
 #include "map/mapcanvas.h"
 #include "sectiongeometry/sectiongeometryprovider.h"
@@ -306,12 +308,15 @@ private slots:
     void convertTakesTheDraftsTransectOrStreet();
     void convertSaysWhenTheEngineCannotDrawIt();
     void convertOverlaysTheReplacedShape();
+    void transectPreviewAppliesTheMultiplier();
+    void convertScalesTheTransectsBanks();
     void saveAndReopenKeepThePolygons();
     void customConduitKeepsItsShape();
     void customConduitFromTheGallery();
     void trapezoidBecomesCustom();
     void tableEditsKeepTheShapeCurve();
     void convertTakesACustomShape();
+    void curvePickersFollowTheModel();
 };
 
 void TestSectionGeometryLink::shapeTableKnowsPolygon()
@@ -1411,6 +1416,94 @@ void TestSectionGeometryLink::convertOverlaysTheReplacedShape()
     }
 }
 
+void TestSectionGeometryLink::transectPreviewAppliesTheMultiplier()
+{
+    auto layer = openLayer(dataPath(QStringLiteral("polygon_links.inp")));
+    QVERIFY(layer);
+    SWMMLinkPropertyAdapter adapter(layer->engine(), QStringLiteral("C3"));
+    adapter.setModelLayer(layer.get());
+    auto *transects =
+        qobject_cast<openswmmvis::transect::TransectRegistry *>(layer->ensureTransectRegistry());
+    openswmmvis::transect::TransectProvider *t2 =
+        transects ? transects->findByName(QStringLiteral("T2")) : nullptr;
+    QVERIFY(t2);
+
+    LinkCompoundEditDialog dlg(adapter.xsectionRef());
+    auto *list = dlg.findChild<QListWidget *>(QStringLiteral("xsectionShapeList"));
+    auto *transect = dlg.findChild<LabeledPickerCombo *>(QStringLiteral("xsectTransectPicker"));
+    auto *preview = dlg.findChild<openswmmvis::sectionview::SectionPreviewWidget *>(
+        QStringLiteral("xsectionPreview"));
+    QVERIFY(list && transect && preview);
+    list->setCurrentRow(shapeRow(list, SWMM_XSECT_IRREGULAR));
+    // T2 is a V 2 wide at its top. The engine multiplies its stations by the station multiplier,
+    // reading 0 as 1, and the preview draws the engine's section.
+    for (const auto &[multiplier, width] : {std::pair{2.0, 4.0}, std::pair{0.0, 2.0}}) {
+        t2->setModifiers(multiplier, t2->elevationOffset(), t2->meanderFactor());
+        transect->setCurrentText(QStringLiteral("T1"));
+        transect->setCurrentText(QStringLiteral("T2"));
+        const DiagramPoly *drawn = conduitPoly(preview->model());
+        QVERIFY(drawn);
+        const QRectF box = drawn->pts.boundingRect();
+        const QString seen =
+            QStringLiteral("x%1: %2 x %3").arg(multiplier).arg(box.width()).arg(box.height());
+        QVERIFY2(near(box.width(), width, 0.02 * width), qPrintable(seen));
+        QVERIFY2(near(box.height(), 2.0, 0.02), qPrintable(seen));
+    }
+}
+
+void TestSectionGeometryLink::convertScalesTheTransectsBanks()
+{
+    using openswmmvis::ui::SectionPropertiesChartView;
+    using Property = SectionPropertiesChartView::Property;
+    auto layer = openLayer(dataPath(QStringLiteral("polygon_links.inp")));
+    QVERIFY(layer);
+    MapCanvas canvas;
+    layer->setEditCanvas(&canvas);
+    SWMMLinkPropertyAdapter adapter(layer->engine(), QStringLiteral("C3"));
+    adapter.setModelLayer(layer.get());
+    auto *transects =
+        qobject_cast<openswmmvis::transect::TransectRegistry *>(layer->ensureTransectRegistry());
+    openswmmvis::transect::TransectProvider *t2 =
+        transects ? transects->findByName(QStringLiteral("T2")) : nullptr;
+    QVERIFY(t2);
+    // T2 as a channel with rough overbanks (stations 0 to 4, banks on stations 1 and 3), doubled
+    // by its multiplier; TW is the same channel drawn doubled, at multiplier 1 with its banks on
+    // stations 2 and 6. The engine splits a section only at a bank that sits on a station, so the
+    // two route alike, and their sections' hydraulic radii match, only if the banks are doubled.
+    QVERIFY(t2->setAllPoints({{0.0, 2.0}, {1.0, 1.0}, {2.0, 0.0}, {3.0, 1.0}, {4.0, 2.0}}));
+    t2->setModifiers(2.0, t2->elevationOffset(), t2->meanderFactor());
+    t2->setBankStations(1.0, 3.0);
+    t2->setRoughness(0.1, 0.1, 0.01);
+    openswmmvis::transect::TransectProvider *tw = transects->create(QStringLiteral("TW"));
+    QVERIFY(tw);
+    QVERIFY(tw->setAllPoints({{0.0, 2.0}, {2.0, 1.0}, {4.0, 0.0}, {6.0, 1.0}, {8.0, 2.0}}));
+    tw->setModifiers(1.0, 0.0, t2->meanderFactor());
+    tw->setBankStations(2.0, 6.0);
+    tw->setRoughness(0.1, 0.1, 0.01);
+
+    LinkCompoundEditDialog dlg(adapter.xsectionRef());
+    auto *list = dlg.findChild<QListWidget *>(QStringLiteral("xsectionShapeList"));
+    auto *transect = dlg.findChild<LabeledPickerCombo *>(QStringLiteral("xsectTransectPicker"));
+    QVERIFY(list && transect && convertButton(dlg));
+    QList<QPointF> radius[2];
+    for (int k : {0, 1}) {
+        list->setCurrentRow(shapeRow(list, SWMM_XSECT_IRREGULAR));
+        transect->setCurrentText(k ? QStringLiteral("TW") : QStringLiteral("T2"));
+        convertButton(dlg)->click();
+        SectionPropertiesChartView *chart = geometryEditor(dlg)->propertiesChart();
+        QVERIFY(chart);
+        radius[k] = chart->referenceSeries(Property::HydraulicRadius)->points();
+    }
+    QCOMPARE(radius[0].size(), SectionPropertiesChartView::kIntervals + 1);
+    QCOMPARE(radius[1].size(), radius[0].size());
+    for (int i = 0; i < radius[0].size(); ++i)
+        QVERIFY2(near(radius[0][i].y(), radius[1][i].y(), 1e-9),
+                 qPrintable(QStringLiteral("depth %1: %2 vs %3")
+                                .arg(radius[0][i].x())
+                                .arg(radius[0][i].y())
+                                .arg(radius[1][i].y())));
+}
+
 void TestSectionGeometryLink::saveAndReopenKeepThePolygons()
 {
     auto layer = openLayer(dataPath(QStringLiteral("polygon_links.inp")));
@@ -1624,6 +1717,56 @@ void TestSectionGeometryLink::convertTakesACustomShape()
     QVERIFY2(convertNote(dlg)->text().startsWith(QStringLiteral("Converted from CUSTOM (SH1).")),
              qPrintable(convertNote(dlg)->text()));
     QVERIFY2(near(editorDepth(dlg), 3.0, 1e-6), qPrintable(QString::number(editorDepth(dlg))));
+}
+
+void TestSectionGeometryLink::curvePickersFollowTheModel()
+{
+    auto layer = openLayer(dataPath(QStringLiteral("polygon_links.inp")));
+    QVERIFY(layer);
+    SWMMLinkPropertyAdapter adapter(layer->engine(), QStringLiteral("C5"));
+    adapter.setModelLayer(layer.get());
+    LinkCompoundEditDialog dlg(adapter.xsectionRef());
+    auto *shapeCurve = dlg.findChild<LabeledPickerCombo *>(QStringLiteral("xsectShapeCurvePicker"));
+    auto *curve = dlg.findChild<LabeledPickerCombo *>(QStringLiteral("xsectCurvePicker"));
+    auto *session = dlg.findChild<DataObjectDraftSession *>();
+    QVERIFY(shapeCurve && curve && session);
+    QCOMPARE(shapeCurve->currentText(), QStringLiteral("SH1"));
+
+    // A SHAPE curve and an XPOLYGON curve made elsewhere join their pickers; the pick stays.
+    QVERIFY(layer->createDataObject(SWMMModelLayer::DataCurves, QStringLiteral("SH2"),
+                                    {{QStringLiteral("curveType"), 4}}));
+    QVERIFY(layer->createDataObject(SWMMModelLayer::DataCurves, QStringLiteral("PNEW"),
+                                    {{QStringLiteral("curveType"), 13}}));
+    QTRY_VERIFY(shapeCurve->combo()->findText(QStringLiteral("SH2")) >= 0);
+    QTRY_VERIFY(curve->combo()->findText(QStringLiteral("PNEW")) >= 0);
+    QCOMPARE(shapeCurve->combo()->findText(QStringLiteral("PNEW")), -1);
+    QCOMPARE(curve->combo()->findText(QStringLiteral("SH2")), -1);
+    QCOMPARE(shapeCurve->currentText(), QStringLiteral("SH1"));
+
+    // A curve removed elsewhere leaves its picker. The registry announces the removal before the
+    // engine deletes the curve.
+    auto *curves = qobject_cast<openswmmvis::curve::CurveRegistry *>(layer->ensureCurveRegistry());
+    openswmmvis::curve::CurveProvider *sh2 =
+        curves ? curves->findByName(QStringLiteral("SH2")) : nullptr;
+    QVERIFY(sh2);
+    curves->remove(sh2);
+    QTRY_COMPARE(shapeCurve->combo()->findText(QStringLiteral("SH2")), -1);
+    QCOMPARE(shapeCurve->currentText(), QStringLiteral("SH1"));
+    QVERIFY(!session->hasDraft()); // following the model is not an edit
+
+    // A picked curve removed elsewhere leaves the draft without one, and the preview says so.
+    QVERIFY(layer->createDataObject(SWMMModelLayer::DataCurves, QStringLiteral("SH3"),
+                                    {{QStringLiteral("curveType"), 4}}));
+    QTRY_VERIFY(shapeCurve->combo()->findText(QStringLiteral("SH3")) >= 0);
+    shapeCurve->setCurrentText(QStringLiteral("SH3"));
+    auto *preview = dlg.findChild<openswmmvis::sectionview::SectionPreviewWidget *>(
+        QStringLiteral("xsectionPreview"));
+    openswmmvis::curve::CurveProvider *sh3 = curves->findByName(QStringLiteral("SH3"));
+    QVERIFY(preview && sh3);
+    curves->remove(sh3);
+    QTRY_VERIFY(shapeCurve->currentText().isEmpty());
+    QVERIFY2(preview->model().emptyText.contains(QStringLiteral("Pick a shape curve")),
+             qPrintable(preview->model().emptyText));
 }
 
 QTEST_MAIN(TestSectionGeometryLink)
