@@ -410,4 +410,5 @@ or `Ctrl+C` over the map to copy the current view to the clipboard (see
 - \ref manual_tabular_results — the numbers behind the colors
 - \ref manual_analysis_tools — 2D cell time series and the statistics dashboard
 - \ref manual_2d_mesh — the mesh the 2D results are drawn on
+- \ref manual_3d_view — results in the 3D view: pipe fullness, surcharge cones, the water surface
 - \ref manual_map_navigation — exporting and printing the map view

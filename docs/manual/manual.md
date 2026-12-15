@@ -28,6 +28,7 @@ follows the same pattern: *what you'll do*, *where to find it*, a
 ## Part II — Map, GIS and layers
 
 - \subpage manual_map_navigation — the map canvas: pan, zoom, measure, export and print
+- \subpage manual_3d_view — the 3D view: camera, ground, network and mesh placements, draped layers, 3D styles and results
 - \subpage manual_crs — coordinate reference systems
 - \subpage manual_layers — the Layers panel and every data source (vector, raster, WMS/WMTS/WCS, WFS, XYZ tiles, basemaps, delimited text)
 - \subpage manual_styling — symbology, labeling, color ramps, the Style Manager, legends

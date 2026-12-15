@@ -1517,6 +1517,7 @@ visibility, panel layouts, the active mesh layer — lives in the project's
 - \ref manual_simulation_options — the *Mesh* and *2D Surface Routing* pages
 - \ref manual_running — running a coupled simulation
 - \ref manual_results — 2D results layers and animation
+- \ref manual_3d_view — the mesh on the ground or at its bed in the 3D view
 - \ref manual_profile_plots — mesh and terrain profiles
 - \ref manual_analysis_tools — 2D cell time series and the rainfall visualization
 - \ref manual_performance — large meshes and redraw policy
