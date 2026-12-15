@@ -322,7 +322,7 @@ private slots:
         QCOMPARE(get(reopened.e, "LAZY_SOURCE_LANDING"), "REBUILD");
         QCOMPARE(get(reopened.e, "INFIL_MEMORY"), "OFFER");
     }
-    /** @brief An RK2 save writes no ORDER2_TIME_SCHEME line; HANCOCK, set on the 2D page,
+    /** @brief A first-order save writes no ORDER2_TIME_SCHEME line; HANCOCK, set on the 2D page,
      *  survives a save and reopen as .inp, .gpkg and an .h5 model container, and the page
      *  reads it back each time. Skips on an engine without the key. */
     void order2TimeSchemeSavesAndReopens()

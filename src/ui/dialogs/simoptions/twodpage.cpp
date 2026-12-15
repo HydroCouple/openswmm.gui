@@ -221,13 +221,14 @@ void TwoDPage::buildUi()
 
     m_order2SchemeCombo = new QComboBox(m_marcherGroup);
     m_order2SchemeCombo->setObjectName(QStringLiteral("order2TimeSchemeCombo"));
-    m_order2SchemeCombo->addItem(tr("Two-stage (SSP-RK2); default"), QStringLiteral("RK2"));
-    m_order2SchemeCombo->addItem(tr("Single-stage (MUSCL-Hancock)"), QStringLiteral("HANCOCK"));
+    m_order2SchemeCombo->addItem(tr("Single-stage (MUSCL-Hancock); default"),
+                                 QStringLiteral("HANCOCK"));
+    m_order2SchemeCombo->addItem(tr("Two-stage (SSP-RK2)"), QStringLiteral("RK2"));
     m_order2SchemeCombo->setToolTip(
-        tr("How order 2 advances in time (ORDER2_TIME_SCHEME). Single-stage takes one Riemann "
-           "solve per face per step instead of two. It runs on the CPU marcher; an accelerated "
-           "backend falls back to it. Groundwater, live exchange and checkpoints treat it as "
-           "single-stage, as at order 1."));
+        tr("How order 2 advances in time (ORDER2_TIME_SCHEME). Single-stage, the engine's "
+           "default, takes one Riemann solve per face per step instead of two and runs on every "
+           "backend. Groundwater, live exchange and checkpoints treat it as single-stage, as at "
+           "order 1; two-stage takes their RK2 paths."));
     // The scheme shares the order's row: a row of its own made this page scroll at 1280x800.
     auto *orderRow = new QWidget(m_marcherGroup);
     auto *orderLay = new QHBoxLayout(orderRow);

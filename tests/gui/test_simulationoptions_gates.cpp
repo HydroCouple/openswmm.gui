@@ -2121,7 +2121,8 @@ void TestSimulationOptionsGates::order2TimeSchemeGatesAndAppliesWhenTheEngineKno
         QSKIP("The attached engine predates ORDER2_TIME_SCHEME: the row is hidden and the key "
               "is not written.");
     }
-    QCOMPARE(scheme->currentData().toString(), QStringLiteral("RK2"));
+    // The page shows the engine's default, whichever scheme that engine makes it.
+    QCOMPARE(scheme->currentData().toString(), QString::fromLatin1(buf).trimmed().toUpper());
 
     auto setMomentum = [&](const char *value) {
         momentum->setCurrentIndex(momentum->findData(QLatin1String(value)));

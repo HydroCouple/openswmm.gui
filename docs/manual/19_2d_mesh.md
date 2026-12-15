@@ -1341,14 +1341,15 @@ Runtime rain/quality, evaporation demand and paired infiltration also share the 
 
 **Order-2 time scheme.** With FULL_SWE at reconstruction order 2, **Simulation Options › 2D ›
 Order-2 time scheme** (`ORDER2_TIME_SCHEME`) chooses how the marcher steps in time.
-**Two-stage (SSP-RK2)** is the default and is the scheme the RK2 profiles above describe.
-**Single-stage (MUSCL-Hancock)** advances each face's two traces half a step from their cells'
-limited gradients and then solves every face once per step instead of twice. It runs on the CPU
-marcher only; an accelerated backend falls back to it. Coupled groundwater, live exchange and
-checkpoints treat it as single-stage, so the first-order rules apply rather than the RK2
-profiles, and a single-stage checkpoint restores only into a single-stage model. Its 2D results
-file records the scheme as the root attribute `order2_time_scheme = "HANCOCK"`; two-stage and
-first-order files have no such attribute.
+**Single-stage (MUSCL-Hancock)** is the engine's default: it advances each face's two traces half
+a step from their cells' limited gradients and then solves every face once per step instead of
+twice, on every backend. Coupled groundwater, live exchange and checkpoints treat it as
+single-stage, so the first-order rules apply rather than the RK2 profiles, and a single-stage
+checkpoint restores only into a single-stage model. **Two-stage (SSP-RK2)** is the scheme the RK2
+profiles above describe; an order-2 model saved before the default changed runs single-stage
+unless it names RK2, and a checkpoint it wrote restores only under RK2. The 2D results file
+records the single-stage scheme as the root attribute `order2_time_scheme = "HANCOCK"`;
+two-stage and first-order files have no such attribute.
 
 ### Styling the mesh
 
