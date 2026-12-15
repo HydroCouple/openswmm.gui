@@ -12,6 +12,7 @@
  */
 
 #include "sectiongeometry/sectiongeometryprovider.h"
+#include "ui/sectionview/parametricsection.h"
 #include "ui/sectionview/sectiondepthscrubber.h"
 #include "ui/sectionview/sectiondiagram.h"
 #include "ui/sectionview/sectiongeometrycanvas.h"
@@ -31,6 +32,8 @@
 #include <QTest>
 #include <QUndoStack>
 #include <QWheelEvent>
+
+#include <openswmm/engine/openswmm_links.h>
 
 #include <algorithm>
 #include <cmath>
@@ -940,6 +943,86 @@ private slots:
         s.setDepth(0.25); // the velocity follows the depth
         QVERIFY(p.propertiesAtDepth(0.25, &at));
         QVERIFY(s.readoutText().contains(QString::number(0.25 / at.area, 'g', 6)));
+    }
+
+    // ── A parametric shape (Phase 5d-1) ─────────────────────────────────────
+
+    void parametricShapeShowsTheEngineOutline()
+    {
+        using openswmmvis::sectionview::DiagramDim;
+        using openswmmvis::sectionview::DiagramRole;
+        using openswmmvis::sectionview::diagramFillColor;
+        using openswmmvis::sectionview::ParametricSection;
+        using openswmmvis::sectionview::outlineBoundary;
+        using openswmmvis::sectionview::sectionDimensions;
+        const auto close = [](double a, double b) { return std::abs(a - b) <= 1e-9; };
+
+        // An open trapezoid 1 m deep, its bed 2 m wide and its sides 1 : 1, so 4 m wide at the top.
+        ParametricSection s;
+        s.setGeometry(SWMM_XSECT_TRAPEZOIDAL, 1.0, 2.0, 1.0, 1.0, true);
+        QVERIFY(s.validation().ok());
+        QVERIFY(s.isOpen());
+        const QVector<sg::SectionVertex> vs = outlineBoundary(s.outline());
+        QCOMPARE(vs.size(), s.outline().size());
+        // The closing element is the free top, from the right bank back to the left.
+        QVERIFY(close(vs.first().y, 1.0) && close(vs.last().y, 1.0));
+        QVERIFY(vs.first().x < 0.0 && vs.last().x > 0.0);
+        // So the dimensions give the depth, the top width and the bed.
+        QStringList texts;
+        for (const DiagramDim &d : sectionDimensions(vs, true, 1.0, QStringLiteral("m")))
+            texts << d.text;
+        QCOMPARE(texts, QStringList(
+                            {QStringLiteral("1 m"), QStringLiteral("4 m"), QStringLiteral("2 m")}));
+
+        SectionGeometryCanvas c;
+        c.resize(400, 400);
+        c.setParametricSection(&s);
+        c.show();
+        c.zoomToExtents();
+        QCOMPARE(c.parametricSection(), &s);
+        QVERIFY(!c.provider());
+        const QRectF b = s.outline().boundingRect();
+        // Fitted inside the margins the dimension lines need.
+        const QRectF inside = QRectF(c.rect()).adjusted(40.0, 40.0, -40.0, -40.0);
+        for (const QPointF &corner : {b.topLeft(), b.bottomRight()})
+            QVERIFY(inside.contains(c.mapFromModel(corner)));
+        // The water fills from the invert.
+        c.setWaterDepth(0.5);
+        QVERIFY(close(c.waterLevel(), 0.5));
+        const QImage img = c.grab().toImage();
+        const qreal dpr = img.devicePixelRatio();
+        const auto pixel = [&](double x, double y) {
+            return img.pixelColor((c.mapFromModel({x, y}) * dpr).toPoint());
+        };
+        QCOMPARE(pixel(0.53, 0.27).rgb(), diagramFillColor(DiagramRole::Water, c.palette()).rgb());
+        QCOMPARE(pixel(0.53, 0.73).rgb(),
+                 diagramFillColor(DiagramRole::Conduit, c.palette()).rgb());
+        const QString dir = outDir();
+        if (!dir.isEmpty()) {
+            QDir().mkpath(dir);
+            QVERIFY(img.save(QDir(dir).filePath(QStringLiteral("parametric_trapezoid.png"))));
+            ParametricSection circle;
+            circle.setGeometry(SWMM_XSECT_CIRCULAR, 1.0, 0.0, 0.0, 0.0, true);
+            c.setParametricSection(&circle);
+            c.setWaterDepth(0.6);
+            QVERIFY(c.grab().save(QDir(dir).filePath(QStringLiteral("parametric_circle.png"))));
+            c.setParametricSection(&s);
+        }
+
+        // Values the engine refuses: no water, and the engine's message.
+        s.setGeometry(SWMM_XSECT_TRAPEZOIDAL, 0.0, 2.0, 1.0, 1.0, true);
+        QVERIFY(!s.validation().ok());
+        QVERIFY(s.outline().isEmpty());
+        QVERIFY(std::isnan(c.waterLevel()));
+        if (!dir.isEmpty())
+            QVERIFY(c.grab().save(QDir(dir).filePath(QStringLiteral("parametric_refused.png"))));
+
+        // A provider takes the parametric section's place.
+        SectionGeometryProvider p(QStringLiteral("SQ"));
+        QVERIFY(p.setAllVertices(square()));
+        c.setProvider(&p);
+        QVERIFY(!c.parametricSection());
+        QCOMPARE(c.provider(), &p);
     }
 };
 

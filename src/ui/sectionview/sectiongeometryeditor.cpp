@@ -12,6 +12,7 @@
 
 #include "sectiongeometry/sectiongeometryprovider.h"
 #include "ui/models/sectionvertextablemodel.h"
+#include "ui/sectionview/parametricsection.h"
 #include "ui/sectionview/sectiondepthscrubber.h"
 #include "ui/sectionview/sectiongeometrycanvas.h"
 #include "ui/sectionview/sectionstatusstrip.h"
@@ -51,17 +52,20 @@ SectionGeometryEditor::SectionGeometryEditor(QWidget *parent) : QWidget(parent)
     m_canvas->setSelectionModel(m_tableView->selectionModel());
     m_chart = new ui::SectionPropertiesChartView(this);
     m_chart->setObjectName(QStringLiteral("sectionPropertiesChart"));
-    auto *tabs = new QTabWidget(this);
-    tabs->setObjectName(QStringLiteral("sectionGeometryTabs"));
-    tabs->addTab(m_tableView, tr("Vertices"));
-    tabs->addTab(m_chart, tr("Properties"));
+    m_tabs = new QTabWidget(this);
+    m_tabs->setObjectName(QStringLiteral("sectionGeometryTabs"));
+    m_tabs->addTab(m_tableView, tr("Vertices"));
+    m_tabs->addTab(m_chart, tr("Properties"));
 
     auto *split = new QSplitter(Qt::Vertical, this);
     split->setChildrenCollapsible(false);
     split->addWidget(drawing);
-    split->addWidget(tabs);
+    split->addWidget(m_tabs);
     split->setStretchFactor(0, 3);
     split->setStretchFactor(1, 2);
+    // The stretch factors share only the space beyond the size hints: start at 3 : 2 as well, so
+    // the Properties chart has room for its plot at the dialog's default size.
+    split->setSizes({3000, 2000});
 
     m_strip = new SectionStatusStrip(this);
     m_strip->setObjectName(QStringLiteral("sectionStatusStrip"));
@@ -83,16 +87,37 @@ SectionGeometryEditor::~SectionGeometryEditor() = default;
 void SectionGeometryEditor::setProvider(sectiongeometry::SectionGeometryProvider *provider)
 {
     m_provider = provider;
+    m_parametric = nullptr;
     m_canvas->setProvider(provider);
     m_scrubber->setProvider(provider);
     m_table->setProvider(provider);
     m_chart->setProvider(provider);
     m_strip->setProvider(provider);
+    m_tabs->setTabVisible(m_tabs->indexOf(m_tableView), true);
     m_canvas->zoomToExtents();
 }
 
 sectiongeometry::SectionGeometryProvider *SectionGeometryEditor::provider() const
 {
+    return m_provider.data();
+}
+
+void SectionGeometryEditor::setParametricSection(ParametricSection *section)
+{
+    m_provider = nullptr;
+    m_parametric = section;
+    m_table->setProvider(nullptr);
+    m_canvas->setParametricSection(section);
+    m_scrubber->setProvider(section);
+    m_chart->setProvider(section);
+    m_strip->setProvider(section);
+    m_tabs->setTabVisible(m_tabs->indexOf(m_tableView), false); // Properties comes to the front
+}
+
+sectiongeometry::SectionSource *SectionGeometryEditor::source() const
+{
+    if (m_parametric)
+        return m_parametric.data();
     return m_provider.data();
 }
 

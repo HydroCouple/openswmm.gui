@@ -25,6 +25,9 @@
  * With an undo stack set, each edit is one command on it; without one, edits go straight to the
  * provider. Nothing is computed here that the engine computes: the water level comes from the
  * depth the host passes in.
+ *
+ * A parametric shape (ParametricSection) is shown instead of a provider with its engine outline,
+ * the water and the same dimension lines, and no vertices to edit.
  * @copyright Copyright (c) 2026 Caleb Buahin. All rights reserved.
  */
 
@@ -36,6 +39,7 @@
 
 #include <QPointF>
 #include <QPointer>
+#include <QPolygonF>
 #include <QVector>
 #include <QWidget>
 
@@ -51,6 +55,8 @@ class SectionGeometryProvider;
 namespace openswmmvis::sectionview
 {
 
+class ParametricSection;
+
 /*! \brief The canvas's dimension lines for a boundary, in the curve's coordinates: overall height
  *  (left), overall width (top) and, when the lowest part of the boundary is a straight horizontal
  *  segment narrower than the section, its bed width (below).
@@ -62,6 +68,13 @@ namespace openswmmvis::sectionview
  *         degenerate boundary. */
 QVector<DiagramDim> sectionDimensions(const QVector<sectiongeometry::SectionVertex> &vertices,
                                       bool open, double scale, const QString &units);
+
+/*! \brief A parametric section's engine outline (right half bottom to top, then left half top to
+ *  bottom, as XsectSampler::outline() gives it) as a boundary of straight elements whose closing
+ *  element is the top: the left half first, then the right half.
+ * @param[in] outline The outline, x across the centerline, y up from the invert.
+ * @return The boundary; empty for an empty outline. */
+QVector<sectiongeometry::SectionVertex> outlineBoundary(const QPolygonF &outline);
 
 class SectionGeometryCanvas : public QWidget
 {
@@ -75,6 +88,10 @@ public:
      *  its extents. */
     void setProvider(sectiongeometry::SectionGeometryProvider *provider);
     sectiongeometry::SectionGeometryProvider *provider() const noexcept;
+    /** @brief Show \p section (borrowed; null shows nothing) in place of a provider: its engine
+     *  outline, the water and the dimensions, with nothing to edit; zoom to its extents. */
+    void setParametricSection(ParametricSection *section);
+    ParametricSection *parametricSection() const noexcept;
     /** @brief Push edits on \p stack (borrowed; null edits the provider directly). */
     void setUndoStack(QUndoStack *stack);
 
@@ -145,8 +162,13 @@ private:
     void storeSelection_(QVector<int> indices);
     /*! Take the selection from the shared selection model's rows. */
     void readSelectionModel_();
+    /*! Fill \p outline (pixels) with water below the scrubber's level, and draw its surface. */
+    void paintWater_(QPainter &p, const QPainterPath &outline);
+    /*! Draw the parametric section: outline, water, walls and dimensions. */
+    void paintParametric_(QPainter &p);
 
     QPointer<sectiongeometry::SectionGeometryProvider> m_provider;
+    QPointer<ParametricSection> m_parametric;
     QPointer<QUndoStack> m_undo;
     QVector<int> m_selection; ///< sorted; mirrors m_selectionModel's rows when there is one
     QPointer<QItemSelectionModel> m_selectionModel;

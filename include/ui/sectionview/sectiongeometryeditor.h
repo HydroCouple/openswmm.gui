@@ -9,6 +9,9 @@
  * The host owns the provider (usually a draft copy) and the undo stack; every view shows the one
  * provider and edits it through the one stack. Undo and Redo act on that stack with the standard
  * shortcuts while the focus is inside the editor, so a field elsewhere keeps its own Ctrl+Z.
+ *
+ * A parametric shape (ParametricSection) is shown the same way without the Vertices tab: the
+ * drawing, the depth scrubber, the Properties tab and the status strip.
  * @copyright Copyright (c) 2026 Caleb Buahin. All rights reserved.
  */
 
@@ -20,12 +23,14 @@
 
 class QAction;
 class QTableView;
+class QTabWidget;
 class QUndoStack;
 
 namespace openswmmvis::sectiongeometry
 {
 class SectionGeometryProvider;
-}
+class SectionSource;
+} // namespace openswmmvis::sectiongeometry
 
 namespace openswmmvis::ui
 {
@@ -36,6 +41,7 @@ class SectionVertexTableModel;
 namespace openswmmvis::sectionview
 {
 
+class ParametricSection;
 class SectionDepthScrubber;
 class SectionGeometryCanvas;
 class SectionStatusStrip;
@@ -51,6 +57,11 @@ public:
     /** @brief Show and edit \p provider (borrowed; null shows nothing). The view is fitted to it. */
     void setProvider(sectiongeometry::SectionGeometryProvider *provider);
     sectiongeometry::SectionGeometryProvider *provider() const;
+    /** @brief Show \p section (borrowed; null shows nothing) in place of a provider, without the
+     *  Vertices tab; the Properties tab comes to the front. */
+    void setParametricSection(ParametricSection *section);
+    /** @return The section shown: the provider, or the parametric section, or null. */
+    sectiongeometry::SectionSource *source() const;
     /** @brief Edits become commands on \p stack (borrowed; null edits the provider directly), and
      *  Undo / Redo act on it. */
     void setUndoStack(QUndoStack *stack);
@@ -63,11 +74,13 @@ public:
 
 private:
     QPointer<sectiongeometry::SectionGeometryProvider> m_provider;
+    QPointer<ParametricSection> m_parametric;
     SectionGeometryCanvas *m_canvas = nullptr;
     SectionDepthScrubber *m_scrubber = nullptr;
     ui::SectionVertexTableModel *m_table = nullptr;
     QTableView *m_tableView = nullptr;
     ui::SectionPropertiesChartView *m_chart = nullptr;
+    QTabWidget *m_tabs = nullptr;
     SectionStatusStrip *m_strip = nullptr;
     QAction *m_undo = nullptr;
     QAction *m_redo = nullptr;

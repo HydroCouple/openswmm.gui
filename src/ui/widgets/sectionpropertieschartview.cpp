@@ -102,18 +102,18 @@ SectionPropertiesChartView::SectionPropertiesChartView(QWidget *parent)
 
 SectionPropertiesChartView::~SectionPropertiesChartView() = default;
 
-void SectionPropertiesChartView::setProvider(sg::SectionGeometryProvider *provider)
+void SectionPropertiesChartView::setProvider(sg::SectionSource *provider)
 {
     if (m_provider)
         disconnect(m_provider, nullptr, this, nullptr);
     m_provider = provider;
     if (m_provider)
-        connect(m_provider, &sg::SectionGeometryProvider::sectionChanged, this,
+        connect(m_provider, &sg::SectionSource::sectionChanged, this,
                 &SectionPropertiesChartView::rebuild_);
     rebuild_();
 }
 
-sg::SectionGeometryProvider *SectionPropertiesChartView::provider() const noexcept
+sg::SectionSource *SectionPropertiesChartView::provider() const noexcept
 {
     return m_provider;
 }

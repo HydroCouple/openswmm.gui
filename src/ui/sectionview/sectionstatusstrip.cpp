@@ -65,18 +65,18 @@ SectionStatusStrip::SectionStatusStrip(QWidget *parent) : QWidget(parent)
 
 SectionStatusStrip::~SectionStatusStrip() = default;
 
-void SectionStatusStrip::setProvider(sectiongeometry::SectionGeometryProvider *provider)
+void SectionStatusStrip::setProvider(sectiongeometry::SectionSource *provider)
 {
     if (m_provider)
         disconnect(m_provider, nullptr, this, nullptr);
     m_provider = provider;
     if (m_provider)
-        connect(m_provider, &sectiongeometry::SectionGeometryProvider::sectionChanged, this,
+        connect(m_provider, &sectiongeometry::SectionSource::sectionChanged, this,
                 &SectionStatusStrip::refresh_);
     refresh_();
 }
 
-sectiongeometry::SectionGeometryProvider *SectionStatusStrip::provider() const noexcept
+sectiongeometry::SectionSource *SectionStatusStrip::provider() const noexcept
 {
     return m_provider;
 }
@@ -90,6 +90,8 @@ void SectionStatusStrip::setUnitsSuffix(const QString &suffix)
 void SectionStatusStrip::refresh_()
 {
     if (!m_provider) {
+        m_pieces->show();
+        m_piecesText->show();
         m_pieces->setRange(0, 1);
         m_pieces->setValue(0);
         m_pieces->setFormat(tr("No section"));
@@ -100,6 +102,9 @@ void SectionStatusStrip::refresh_()
         return;
     }
     const sectiongeometry::SectionValidation &v = m_provider->validation();
+    // A section without a piece budget (a parametric shape) shows no meter.
+    m_pieces->setVisible(v.piecesMax > 0);
+    m_piecesText->setVisible(v.piecesMax > 0);
     m_pieces->setRange(0, std::max(1, v.piecesMax));
     if (v.code == kPiecesExhausted) {
         m_pieces->setValue(m_pieces->maximum());

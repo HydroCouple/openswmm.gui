@@ -5,7 +5,7 @@
  * @license   GPL-3.0-or-later
  * @brief     Issue #15 — hydraulic properties of a section against depth.
  *
- * Area, top width, hydraulic radius and wetted perimeter of one SectionGeometryProvider's section,
+ * Area, top width, hydraulic radius and wetted perimeter of one SectionSource's section,
  * each as a fraction of its full-section value (A/A_full, W/W_max, R/R_full, P/P_full), against
  * depth from 0 to full, with a vertical marker at the depth scrubber's depth. One axis on
  * purpose: area and the lengths have different units, so the chart compares shapes and the
@@ -31,7 +31,7 @@ class QValueAxis;
 
 namespace openswmmvis::sectiongeometry
 {
-class SectionGeometryProvider;
+class SectionSource;
 }
 
 namespace openswmmvis::ui
@@ -59,8 +59,8 @@ public:
     ~SectionPropertiesChartView() override;
 
     /** @brief Chart \p provider's section (borrowed; null or no section empties the chart). */
-    void setProvider(sectiongeometry::SectionGeometryProvider *provider);
-    sectiongeometry::SectionGeometryProvider *provider() const noexcept;
+    void setProvider(sectiongeometry::SectionSource *provider);
+    sectiongeometry::SectionSource *provider() const noexcept;
     /** @brief Length unit for the depth axis title, e.g. "m"; empty for none. */
     void setUnitsSuffix(const QString &suffix);
 
@@ -90,7 +90,7 @@ private:
     void placeMarker_();
     void applyColors_();
 
-    QPointer<sectiongeometry::SectionGeometryProvider> m_provider;
+    QPointer<sectiongeometry::SectionSource> m_provider;
     QLineSeries *m_series[int(Property::Count)] = {};
     QLineSeries *m_marker = nullptr;
     QLineSeries *m_reference[int(Property::Count)] = {};

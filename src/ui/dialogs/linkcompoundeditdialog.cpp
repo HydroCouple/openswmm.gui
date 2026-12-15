@@ -28,6 +28,7 @@
 #include "ui/dialogs/inleteditordialog.h"
 #include "ui/editors/dataobjectdraftsession.h"
 #include "ui/properties/xsectshapegeom.h" // shared shape/geom metadata
+#include "ui/sectionview/parametricsection.h"
 #include "ui/sectionview/sectiongeometryeditor.h"
 #include "ui/sectionview/sectionmodelbuilders.h"
 #include "ui/sectionview/sectionpreviewwidget.h"
@@ -184,6 +185,14 @@ transectSampler(const openswmmvis::transect::TransectProvider &t, bool si)
     return openswmmvis::sectionview::XsectSampler::fromTransect(
         stations, elevations, t.xLeftBank() * m, t.xRightBank() * m, t.nLeftBank(), t.nChannel(),
         t.nRightBank(), t.meanderFactor(), si);
+}
+
+//! A shape the engine builds from its four geom values alone, which the editor draws.
+bool isParametricShape(int shape)
+{
+    return shape >= 0 && shape != SWMM_XSECT_POLYGON && shape != SWMM_XSECT_CUSTOM &&
+           shape != SWMM_XSECT_DUMMY && shape != openswmmvis::kXsectIrregularId &&
+           shape != openswmmvis::kXsectStreetId;
 }
 
 //! Write \p vertices to the XPOLYGON curve \p name and rebuild the links drawn from it: through
@@ -577,8 +586,10 @@ void LinkCompoundEditDialog::buildXSectionPage()
     m_xsPreview->setObjectName(QStringLiteral("xsectionPreview"));
     m_xsPreview->setPlaceholderText(tr("Pick a shape to preview its section."));
     m_xsViewStack->addWidget(m_xsPreview);
-    // A POLYGON conduit's curve is edited here, on a draft copy, with its own Undo until Apply.
+    // A POLYGON conduit's curve is edited here, on a draft copy, with its own Undo until Apply;
+    // a parametric shape is drawn here from the geom boxes.
     if (m_ref.kind == LinkCompoundEditRef::XSection && !ownedRegulator()) {
+        m_xsParametric = new openswmmvis::sectionview::ParametricSection(this);
         m_xsGeometryUndo = new QUndoStack(this);
         m_xsGeometryUndo->setObjectName(QStringLiteral("xsectGeometryUndo"));
         m_xsEditor = new openswmmvis::sectionview::SectionGeometryEditor(m_xsViewStack);
@@ -1366,7 +1377,17 @@ void LinkCompoundEditDialog::syncXsectEditor()
     const bool isNew = known != m_xsCurveDrafts.cend() && known->isNew;
     sg::SectionGeometryProvider *draft =
         shape == SWMM_XSECT_POLYGON && (curve >= 0 || isNew) ? curveDraft(name) : nullptr;
-    m_xsViewStack->setCurrentWidget(draft ? static_cast<QWidget *>(m_xsEditor) : m_xsPreview);
+    // A parametric shape is drawn in the editor at the geom boxes' values.
+    const bool parametric = cur && isParametricShape(shape);
+    if (parametric) {
+        m_xsParametric->setGeometry(shape, m_xsGeom1Spin->value(), m_xsGeom2Spin->value(),
+                                    m_xsGeom3Spin->value(), m_xsGeom4Spin->value(),
+                                    previewUnits().si);
+        if (m_xsEditor->source() != m_xsParametric)
+            m_xsEditor->setParametricSection(m_xsParametric);
+    }
+    m_xsViewStack->setCurrentWidget(draft || parametric ? static_cast<QWidget *>(m_xsEditor)
+                                                        : m_xsPreview);
     // The conversion note stays with the curve it describes.
     const bool converted = draft && name == m_xsConversion.curve;
     m_xsConvertNote->setText(converted ? m_xsConversion.note : QString());
@@ -1380,8 +1401,9 @@ void LinkCompoundEditDialog::syncXsectEditor()
     const bool open = m_xsOpenCheck->isChecked();
     if (scale > 0.0 && (draft->scale() != scale || draft->isOpen() != open))
         draft->setSectionFlags(scale, open);
-    if (name != m_xsEditorCurve) {
-        m_xsGeometryUndo->clear(); // its steps edit the curve shown before
+    if (name != m_xsEditorCurve || m_xsEditor->provider() != draft) {
+        if (name != m_xsEditorCurve)
+            m_xsGeometryUndo->clear(); // its steps edit the curve shown before
         m_xsEditorCurve = name;
         m_xsEditor->setProvider(draft);
         // The section Convert replaced, dashed under the curve it made; the note names it.

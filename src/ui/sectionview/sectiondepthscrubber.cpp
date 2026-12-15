@@ -77,18 +77,18 @@ SectionDepthScrubber::SectionDepthScrubber(QWidget *parent) : QWidget(parent)
 
 SectionDepthScrubber::~SectionDepthScrubber() = default;
 
-void SectionDepthScrubber::setProvider(sectiongeometry::SectionGeometryProvider *provider)
+void SectionDepthScrubber::setProvider(sectiongeometry::SectionSource *provider)
 {
     if (m_provider)
         disconnect(m_provider, nullptr, this, nullptr);
     m_provider = provider;
     if (m_provider)
-        connect(m_provider, &sectiongeometry::SectionGeometryProvider::sectionChanged, this,
+        connect(m_provider, &sectiongeometry::SectionSource::sectionChanged, this,
                 &SectionDepthScrubber::refresh_);
     refresh_();
 }
 
-sectiongeometry::SectionGeometryProvider *SectionDepthScrubber::provider() const noexcept
+sectiongeometry::SectionSource *SectionDepthScrubber::provider() const noexcept
 {
     return m_provider;
 }

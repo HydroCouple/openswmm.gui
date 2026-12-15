@@ -5,7 +5,7 @@
  * @license   GPL-3.0-or-later
  * @brief     Issue #15 — depth slider, spin box and readout for the section geometry editor.
  *
- * Chooses a depth in [0, full depth] of one SectionGeometryProvider's section and reads the
+ * Chooses a depth in [0, full depth] of one SectionSource's section and reads the
  * engine's area, top width and hydraulic radius at that depth, with the wetted perimeter they
  * imply (A / R) and, for a flow typed in the length unit cubed per second, the mean velocity
  * Q / A. It emits the depth; the host
@@ -26,7 +26,7 @@ class QSlider;
 
 namespace openswmmvis::sectiongeometry
 {
-class SectionGeometryProvider;
+class SectionSource;
 }
 
 namespace openswmmvis::sectionview
@@ -42,8 +42,8 @@ public:
 
     /** @brief Read \p provider's section (borrowed; null disables). The depth starts at half
      *  the full depth the first time a section is shown. */
-    void setProvider(sectiongeometry::SectionGeometryProvider *provider);
-    sectiongeometry::SectionGeometryProvider *provider() const noexcept;
+    void setProvider(sectiongeometry::SectionSource *provider);
+    sectiongeometry::SectionSource *provider() const noexcept;
     /** @brief Length unit for the spin box and readout, e.g. "m"; empty for none. */
     void setUnitsSuffix(const QString &suffix);
 
@@ -63,7 +63,7 @@ private:
     void syncControls_();
     void updateReadout_();
 
-    QPointer<sectiongeometry::SectionGeometryProvider> m_provider;
+    QPointer<sectiongeometry::SectionSource> m_provider;
     QSlider *m_slider = nullptr;
     QDoubleSpinBox *m_spin = nullptr;
     QDoubleSpinBox *m_flow = nullptr; ///< Flow for the velocity, in units³/s.

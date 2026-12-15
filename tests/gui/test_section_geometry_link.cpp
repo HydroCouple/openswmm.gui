@@ -30,8 +30,10 @@
 #include "ui/sectionview/sectiondepthscrubber.h"
 #include "ui/sectionview/sectiongeometrycanvas.h"
 #include "ui/sectionview/sectiongeometryeditor.h"
+#include "ui/sectionview/parametricsection.h"
 #include "ui/sectionview/sectionmodelbuilders.h"
 #include "ui/sectionview/sectionpreviewwidget.h"
+#include "ui/sectionview/sectionstatusstrip.h"
 #include "ui/sectionview/xsectsampler.h"
 #include "ui/widgets/labeledcontrols.h"
 #include "ui/widgets/sectionpropertieschartview.h"
@@ -54,10 +56,12 @@
 #include <QLineSeries>
 #include <QListWidget>
 #include <QMessageBox>
+#include <QProgressBar>
 #include <QPushButton>
 #include <QRegularExpression>
 #include <QSignalSpy>
 #include <QSpinBox>
+#include <QTabWidget>
 #include <QTableView>
 #include <QTest>
 #include <QTimer>
@@ -217,8 +221,8 @@ double editorDepth(QWidget &dialog)
 {
     auto *editor = dialog.findChild<SectionGeometryEditor *>(QStringLiteral("xsectGeometryEditor"));
     openswmmvis::sectiongeometry::SectionFullProperties full;
-    return editor && editor->provider() && editor->provider()->fullProperties(&full) ? full.depth
-                                                                                     : -1.0;
+    return editor && editor->source() && editor->source()->fullProperties(&full) ? full.depth
+                                                                                 : -1.0;
 }
 
 int currentShape(QWidget &dialog)
@@ -317,6 +321,8 @@ private slots:
     void tableEditsKeepTheShapeCurve();
     void convertTakesACustomShape();
     void curvePickersFollowTheModel();
+    void editorShowsAParametricShape();
+    void propertiesTabHasRoomAtTheDefaultSize();
 };
 
 void TestSectionGeometryLink::shapeTableKnowsPolygon()
@@ -863,8 +869,10 @@ void TestSectionGeometryLink::editorReplacesThePreviewForAPolygon()
         auto *list = dlg.findChild<QListWidget *>(QStringLiteral("xsectionShapeList"));
         auto *curve = dlg.findChild<LabeledPickerCombo *>(QStringLiteral("xsectCurvePicker"));
         QVERIFY(editor && preview && list && curve);
-        QVERIFY(!editor->isVisibleTo(&dlg));
-        QVERIFY(preview->isVisibleTo(&dlg));
+        // A CIRCULAR conduit opens in the editor too, without vertices to edit.
+        QVERIFY(editor->isVisibleTo(&dlg));
+        QVERIFY(!preview->isVisibleTo(&dlg));
+        QVERIFY(!editor->provider());
         // POLYGON without a curve keeps the preview and its hint; a curve brings the editor.
         list->setCurrentRow(shapeRow(list, SWMM_XSECT_POLYGON));
         QVERIFY(!editor->isVisibleTo(&dlg));
@@ -1767,6 +1775,160 @@ void TestSectionGeometryLink::curvePickersFollowTheModel()
     QTRY_VERIFY(shapeCurve->currentText().isEmpty());
     QVERIFY2(preview->model().emptyText.contains(QStringLiteral("Pick a shape curve")),
              qPrintable(preview->model().emptyText));
+}
+
+void TestSectionGeometryLink::editorShowsAParametricShape()
+{
+    namespace sv = openswmmvis::sectionview;
+    namespace sg = openswmmvis::sectiongeometry;
+    using Property = openswmmvis::ui::SectionPropertiesChartView::Property;
+    auto layer = openLayer(dataPath(QStringLiteral("polygon_links.inp")));
+    QVERIFY(layer);
+    SWMM_Engine e = layer->engine();
+    SWMMLinkPropertyAdapter adapter(e, QStringLiteral("C3"));
+    adapter.setModelLayer(layer.get());
+    LinkCompoundEditDialog dlg(adapter.xsectionRef());
+    SectionGeometryEditor *editor = geometryEditor(dlg);
+    auto *preview = dlg.findChild<sv::SectionPreviewWidget *>(QStringLiteral("xsectionPreview"));
+    auto *list = dlg.findChild<QListWidget *>(QStringLiteral("xsectionShapeList"));
+    auto *geom1 = dlg.findChild<QDoubleSpinBox *>(QStringLiteral("xsectGeom1"));
+    auto *geom2 = dlg.findChild<QDoubleSpinBox *>(QStringLiteral("xsectGeom2"));
+    QVERIFY(editor && preview && list && geom1 && geom2);
+
+    // C3, CIRCULAR 2.0, opens in the editor: the drawing, the scrubber and the Properties tab, and
+    // no vertices to edit.
+    QVERIFY(editor->isVisibleTo(&dlg));
+    QVERIFY(!preview->isVisibleTo(&dlg));
+    auto *tabs = editor->findChild<QTabWidget *>(QStringLiteral("sectionGeometryTabs"));
+    auto *vertices = editor->findChild<QTableView *>(QStringLiteral("sectionVertexTable"));
+    QVERIFY(tabs && vertices);
+    QVERIFY(!tabs->isTabVisible(tabs->indexOf(vertices)));
+    QCOMPARE(tabs->currentWidget(), static_cast<QWidget *>(editor->propertiesChart()));
+    auto *section = qobject_cast<sv::ParametricSection *>(editor->source());
+    QVERIFY2(section, "the editor shows no parametric section");
+    QVERIFY(!editor->provider());
+    auto *drawing = editor->findChild<sv::SectionGeometryCanvas *>();
+    QVERIFY(drawing);
+    QCOMPARE(drawing->parametricSection(), section);
+
+    // Its values are the engine's for the link, at every depth the chart samples.
+    const sv::XsectSampler engine = sv::XsectSampler::fromLink(e, swmm_link_index(e, "C3"));
+    QVERIFY(engine.isValid());
+    const sv::XsectFullProps full = engine.fullProps();
+    QVERIFY(near(editorDepth(dlg), 2.0));
+    const QList<QPointF> area = editor->propertiesChart()->series(Property::Area)->points();
+    QCOMPARE(area.size(), openswmmvis::ui::SectionPropertiesChartView::kIntervals + 1);
+    for (const QPointF &pt : area) {
+        double a = 0.0;
+        QVERIFY(engine.propertiesAtDepth(pt.x(), &a, nullptr, nullptr));
+        QVERIFY2(near(pt.y(), a / full.aFull, 1e-12), qPrintable(QString::number(pt.x())));
+    }
+
+    // The scrubber fills the drawing from the invert.
+    auto *scrubber = editor->findChild<sv::SectionDepthScrubber *>();
+    QVERIFY(scrubber);
+    scrubber->setDepth(0.5);
+    QCOMPARE(drawing->waterDepth(), 0.5);
+    QVERIFY(near(drawing->waterLevel(), 0.5));
+
+    // The geom boxes are the model: a new diameter, then a closed rectangle 1.5 high, 2.5 wide.
+    geom1->setValue(3.0);
+    QVERIFY(near(editorDepth(dlg), 3.0));
+    QVERIFY(shapeRow(list, SWMM_XSECT_RECT_CLOSED) >= 0);
+    list->setCurrentRow(shapeRow(list, SWMM_XSECT_RECT_CLOSED));
+    geom1->setValue(1.5);
+    geom2->setValue(2.5);
+    section = qobject_cast<sv::ParametricSection *>(editor->source());
+    QVERIFY(section);
+    QCOMPARE(section->shape(), int(SWMM_XSECT_RECT_CLOSED));
+    sg::SectionFullProperties rect;
+    QVERIFY(section->fullProperties(&rect));
+    QVERIFY(near(rect.depth, 1.5) && near(rect.maxWidth, 2.5) && near(rect.area, 3.75));
+    const QRectF bounds = section->outline().boundingRect();
+    QVERIFY2(near(bounds.width(), 2.5) && near(bounds.height(), 1.5),
+             qPrintable(QStringLiteral("%1 x %2").arg(bounds.width()).arg(bounds.height())));
+    // A shape the engine tabulates has no piece budget.
+    auto *meter = editor->findChild<QProgressBar *>(QStringLiteral("sectionPiecesMeter"));
+    QVERIFY(meter);
+    QVERIFY(!meter->isVisibleTo(&dlg));
+
+    // A geometry the engine refuses says so, and the chart is empty.
+    geom1->setValue(0.0);
+    auto *message = editor->findChild<QLabel *>(QStringLiteral("sectionValidationMessage"));
+    QVERIFY(message);
+    QVERIFY(message->isVisibleTo(&dlg));
+    QVERIFY2(message->text().contains(QStringLiteral("RECT_CLOSED")), qPrintable(message->text()));
+    QVERIFY(editor->propertiesChart()->series(Property::Area)->points().isEmpty());
+
+    // Sections drawn from a transect, a street or a shape curve keep the preview (5d-2), as does
+    // DUMMY.
+    for (int shape : {openswmmvis::kXsectIrregularId, openswmmvis::kXsectStreetId,
+                      int(SWMM_XSECT_CUSTOM), int(SWMM_XSECT_DUMMY)}) {
+        QVERIFY2(shapeRow(list, shape) >= 0, qPrintable(QString::number(shape)));
+        list->setCurrentRow(shapeRow(list, shape));
+        QVERIFY2(preview->isVisibleTo(&dlg), qPrintable(QString::number(shape)));
+        QVERIFY(!editor->isVisibleTo(&dlg));
+    }
+
+    // A POLYGON brings back the vertices and the piece budget.
+    list->setCurrentRow(shapeRow(list, SWMM_XSECT_POLYGON));
+    geom1->setValue(1.0);
+    dlg.findChild<LabeledPickerCombo *>(QStringLiteral("xsectCurvePicker"))
+        ->setCurrentText(QStringLiteral("PASYM"));
+    QVERIFY(editor->isVisibleTo(&dlg));
+    QVERIFY(editor->provider());
+    QVERIFY(tabs->isTabVisible(tabs->indexOf(vertices)));
+    QVERIFY(meter->isVisibleTo(&dlg));
+    QVERIFY(!drawing->parametricSection());
+
+    // Away to a parametric shape and back: a POLYGON starts without a curve, and picking the same
+    // curve again brings back its draft and its steps.
+    using Column = openswmmvis::ui::SectionVertexTableModel::Column;
+    auto *undo = dlg.findChild<QUndoStack *>(QStringLiteral("xsectGeometryUndo"));
+    QAbstractItemModel *table = vertexTable(dlg);
+    QVERIFY(undo && table);
+    QVERIFY(table->setData(table->index(3, int(Column::Y)), 2.5));
+    QCOMPARE(undo->count(), 1);
+    list->setCurrentRow(shapeRow(list, SWMM_XSECT_RECT_CLOSED));
+    QVERIFY(qobject_cast<sv::ParametricSection *>(editor->source()));
+    list->setCurrentRow(shapeRow(list, SWMM_XSECT_POLYGON));
+    QVERIFY(preview->isVisibleTo(&dlg));
+    dlg.findChild<LabeledPickerCombo *>(QStringLiteral("xsectCurvePicker"))
+        ->setCurrentText(QStringLiteral("PASYM"));
+    QVERIFY(editor->isVisibleTo(&dlg));
+    QVERIFY(editor->provider());
+    QCOMPARE(tableValue(vertexTable(dlg), 3, Column::Y), 2.5);
+    QCOMPARE(undo->count(), 1);
+}
+
+void TestSectionGeometryLink::propertiesTabHasRoomAtTheDefaultSize()
+{
+    auto layer = openLayer(dataPath(QStringLiteral("polygon_links.inp")));
+    QVERIFY(layer);
+    SWMMLinkPropertyAdapter adapter(layer->engine(), QStringLiteral("C3"));
+    adapter.setModelLayer(layer.get());
+    LinkCompoundEditDialog dlg(adapter.xsectionRef());
+    dlg.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&dlg));
+    SectionGeometryEditor *editor = geometryEditor(dlg);
+    auto *chart = editor->propertiesChart();
+    QVERIFY(chart && chart->isVisible());
+    const auto high = [editor](const char *name) {
+        auto *w = editor->findChild<QWidget *>(QString::fromLatin1(name));
+        return w ? w->height() : -1;
+    };
+    // Room for the axes, the legend and a plot about 150 px high.
+    QVERIFY2(chart->height() >= 200,
+             qPrintable(QStringLiteral("the chart is %1 px high in a %2 x %3 dialog (editor %4: "
+                                       "drawing %5, scrubber %6, tabs %7, strip %8)")
+                            .arg(chart->height())
+                            .arg(dlg.width())
+                            .arg(dlg.height())
+                            .arg(editor->height())
+                            .arg(high("sectionGeometryCanvas"))
+                            .arg(high("sectionDepthScrubber"))
+                            .arg(high("sectionGeometryTabs"))
+                            .arg(high("sectionStatusStrip"))));
 }
 
 QTEST_MAIN(TestSectionGeometryLink)

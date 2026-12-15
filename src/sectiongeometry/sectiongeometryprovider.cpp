@@ -245,7 +245,7 @@ QRectF boundaryBounds(const QVector<SectionVertex> &vertices)
 // ── Construction ────────────────────────────────────────────────────────────
 
 SectionGeometryProvider::SectionGeometryProvider(QString name, QObject *parent)
-    : QObject(parent), m_name(std::move(name))
+    : SectionSource(parent), m_name(std::move(name))
 {
     recompute_(); // an empty boundary still gets the engine's verdict
 }

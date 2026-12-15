@@ -11,6 +11,7 @@
 
 #include "sectiongeometry/sectiongeometryprovider.h"
 #include "sectiongeometry/sectiongeometryundocommands.h"
+#include "ui/sectionview/parametricsection.h"
 #include "ui/sectionview/sectiondiagram.h"
 #include "ui/theme/thememanager.h"
 #include "ui/theme/themetokens.h"
@@ -63,6 +64,18 @@ QString gridLabel(double v, double step)
     return QString::number(v, 'g', 6);
 }
 } // namespace
+
+QVector<sg::SectionVertex> outlineBoundary(const QPolygonF &outline)
+{
+    QVector<sg::SectionVertex> vs;
+    const int n = int(outline.size());
+    vs.reserve(n);
+    for (int k = 0; k < n; ++k) {
+        const QPointF &q = outline[(k + n / 2) % n];
+        vs.append({q.x(), q.y(), 0.0});
+    }
+    return vs;
+}
 
 QVector<DiagramDim> sectionDimensions(const QVector<sg::SectionVertex> &vertices, bool open,
                                       double scale, const QString &units)
@@ -147,6 +160,9 @@ void SectionGeometryCanvas::setProvider(sg::SectionGeometryProvider *provider)
 {
     if (m_provider)
         disconnect(m_provider, nullptr, this, nullptr);
+    if (m_parametric)
+        disconnect(m_parametric, nullptr, this, nullptr);
+    m_parametric = nullptr;
     m_provider = provider;
     m_drag = Drag::None;
     m_hoverVertex = m_hoverArc = -1;
@@ -170,6 +186,20 @@ sg::SectionGeometryProvider *SectionGeometryCanvas::provider() const noexcept
     return m_provider;
 }
 
+void SectionGeometryCanvas::setParametricSection(ParametricSection *section)
+{
+    setProvider(nullptr);
+    m_parametric = section;
+    if (m_parametric)
+        connect(m_parametric, &sg::SectionSource::sectionChanged, this, [this] { update(); });
+    zoomToExtents();
+}
+
+ParametricSection *SectionGeometryCanvas::parametricSection() const noexcept
+{
+    return m_parametric;
+}
+
 void SectionGeometryCanvas::setUndoStack(QUndoStack *stack)
 {
     m_undo = stack;
@@ -183,6 +213,11 @@ void SectionGeometryCanvas::setWaterDepth(double depth)
 
 double SectionGeometryCanvas::waterLevel() const
 {
+    // A parametric outline starts at the invert.
+    if (m_parametric)
+        return m_parametric->validation().ok() && m_waterDepth >= 0.0
+                   ? m_waterDepth
+                   : std::numeric_limits<double>::quiet_NaN();
     if (!m_provider || !m_provider->hasSection() || m_waterDepth < 0.0)
         return std::numeric_limits<double>::quiet_NaN();
     // The engine measures depth from the lowest point, in the scaled section.
@@ -298,7 +333,9 @@ QSize SectionGeometryCanvas::minimumSizeHint() const
 
 void SectionGeometryCanvas::zoomToExtents()
 {
-    const QRectF b = m_provider ? sg::boundaryBounds(m_provider->vertices()) : QRectF();
+    const QRectF b = m_parametric ? m_parametric->outline().boundingRect()
+                     : m_provider ? sg::boundaryBounds(m_provider->vertices())
+                                  : QRectF();
     const double availW = std::max(1.0, width() - 2.0 * kFitMarginPx);
     const double availH = std::max(1.0, height() - 2.0 * kFitMarginPx);
     double s = 100.0;
@@ -727,6 +764,16 @@ void SectionGeometryCanvas::paintEvent(QPaintEvent *)
         }
     }
 
+    if (m_parametric) {
+        paintParametric_(p);
+        if (hasFocus()) {
+            p.setPen(QPen(pal.color(QPalette::Highlight), 1.0));
+            p.setBrush(Qt::NoBrush);
+            p.drawRect(QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5));
+        }
+        return;
+    }
+
     const int n = m_provider ? m_provider->vertexCount() : 0;
     if (n == 0) {
         p.setPen(pal.color(QPalette::PlaceholderText));
@@ -754,19 +801,7 @@ void SectionGeometryCanvas::paintEvent(QPaintEvent *)
 
     if (n >= 3) {
         p.fillPath(outline, diagramFillColor(DiagramRole::Conduit, pal));
-        const double level = waterLevel();
-        if (std::isfinite(level)) {
-            const double y = mapFromModel({0.0, level}).y();
-            QPainterPath below;
-            below.addRect(QRectF(QPointF(0.0, y), QPointF(width(), height())));
-            p.fillPath(outline.intersected(below), diagramFillColor(DiagramRole::Water, pal));
-            // The surface, only where it is inside the section.
-            p.save();
-            p.setClipPath(outline);
-            p.setPen(QPen(diagramStrokeColor(DiagramRole::Accent, pal), 1.2));
-            p.drawLine(QPointF(0.0, y), QPointF(width(), y));
-            p.restore();
-        }
+        paintWater_(p, outline);
     }
 
     // Boundary stroke; an open section's closing element is its free top, drawn dashed. A
@@ -846,6 +881,58 @@ void SectionGeometryCanvas::paintEvent(QPaintEvent *)
         p.setBrush(Qt::NoBrush);
         p.drawRect(QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5));
     }
+}
+
+void SectionGeometryCanvas::paintWater_(QPainter &p, const QPainterPath &outline)
+{
+    const double level = waterLevel();
+    if (!std::isfinite(level))
+        return;
+    const QPalette &pal = palette();
+    const double y = mapFromModel({0.0, level}).y();
+    QPainterPath below;
+    below.addRect(QRectF(QPointF(0.0, y), QPointF(width(), height())));
+    p.fillPath(outline.intersected(below), diagramFillColor(DiagramRole::Water, pal));
+    // The surface, only where it is inside the section.
+    p.save();
+    p.setClipPath(outline);
+    p.setPen(QPen(diagramStrokeColor(DiagramRole::Accent, pal), 1.2));
+    p.drawLine(QPointF(0.0, y), QPointF(width(), y));
+    p.restore();
+}
+
+void SectionGeometryCanvas::paintParametric_(QPainter &p)
+{
+    const QPalette &pal = palette();
+    const QVector<sg::SectionVertex> vs = outlineBoundary(m_parametric->outline());
+    if (vs.size() < 3) {
+        p.setPen(pal.color(QPalette::PlaceholderText));
+        p.drawText(rect(), Qt::AlignCenter | Qt::TextWordWrap, m_parametric->validation().message);
+        return;
+    }
+    QPolygonF walls; // the left wall down, the bed, the right wall up; the top closes it
+    for (const sg::SectionVertex &v : vs)
+        walls << mapFromModel({v.x, v.y});
+    QPainterPath outline;
+    outline.addPolygon(walls);
+    outline.closeSubpath();
+    p.fillPath(outline, diagramFillColor(DiagramRole::Conduit, pal));
+    paintWater_(p, outline);
+
+    QPen wall(diagramStrokeColor(DiagramRole::Conduit, pal), 1.6);
+    wall.setJoinStyle(Qt::RoundJoin);
+    p.setBrush(Qt::NoBrush);
+    p.setPen(wall);
+    p.drawPolyline(walls);
+    // An open channel's top is its free surface at the full depth, drawn dashed.
+    p.setPen(m_parametric->isOpen() ? QPen(pal.color(QPalette::Mid), 1.0, Qt::DashLine) : wall);
+    p.drawLine(walls.last(), walls.first());
+
+    const QFontMetricsF dimMetrics(font());
+    p.setFont(font());
+    for (const DiagramDim &d : sectionDimensions(vs, m_parametric->isOpen(), 1.0, m_units))
+        paintDiagramDimension(p, mapFromModel(d.from), mapFromModel(d.to), d.text, d.pixelOffset,
+                              d.accent, pal, dimMetrics);
 }
 
 } // namespace openswmmvis::sectionview

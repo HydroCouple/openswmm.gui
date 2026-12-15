@@ -144,7 +144,29 @@ QVector<QPointF> sampleElement(const SectionVertex &a, const SectionVertex &b,
  * @return Bounding rectangle in the vertices' units (y up); null for no vertices. */
 QRectF boundaryBounds(const QVector<SectionVertex> &vertices);
 
-class SectionGeometryProvider : public QObject
+/*! \brief A section the editor's chart, depth scrubber and status strip can show: its
+ *  engine-computed values and verdict, announced through sectionChanged(). A POLYGON boundary
+ *  (SectionGeometryProvider) is one; a parametric shape is another. */
+class SectionSource : public QObject
+{
+    Q_OBJECT
+
+public:
+    using QObject::QObject;
+
+    /** @brief The engine's verdict on the current section. */
+    virtual const SectionValidation &validation() const = 0;
+    /** @brief Full-depth values; false without a section. */
+    virtual bool fullProperties(SectionFullProperties *out) const = 0;
+    /** @brief Area, top width and hydraulic radius at \p depth; false without a section. */
+    virtual bool propertiesAtDepth(double depth, SectionDepthProperties *out) const = 0;
+
+signals:
+    /** @brief The engine recomputed validation() and the section after a change. */
+    void sectionChanged();
+};
+
+class SectionGeometryProvider : public SectionSource
 {
     Q_OBJECT
 
@@ -218,13 +240,13 @@ public:
     // ── Engine-computed state ───────────────────────────────────────────────
 
     /** @brief The engine's verdict on the current boundary. */
-    const SectionValidation &validation() const noexcept { return m_validation; }
+    const SectionValidation &validation() const noexcept override { return m_validation; }
     /** @brief True when the boundary compiled to a section the solver could use. */
     bool hasSection() const noexcept { return m_section != nullptr; }
     /** @brief Full-depth values; false without a section. */
-    bool fullProperties(SectionFullProperties *out) const;
+    bool fullProperties(SectionFullProperties *out) const override;
     /** @brief Area, top width and hydraulic radius at \p depth; false without a section. */
-    bool propertiesAtDepth(double depth, SectionDepthProperties *out) const;
+    bool propertiesAtDepth(double depth, SectionDepthProperties *out) const override;
 
 signals:
     void nameChanged(QString prev, QString now);
@@ -234,8 +256,6 @@ signals:
     void verticesRemoved(int at, int count);
     /** @brief The scale or the open flag changed. */
     void flagsChanged();
-    /** @brief The engine recomputed validation() and the section after a change. */
-    void sectionChanged();
     /** @brief A mutation was refused and nothing changed. */
     void mutationRejected(QString reason);
 

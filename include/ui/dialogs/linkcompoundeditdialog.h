@@ -55,6 +55,7 @@ class LabeledPickerCombo;
 
 namespace openswmmvis::sectionview
 {
+class ParametricSection;
 class SectionGeometryEditor;
 class SectionPreviewWidget;
 } // namespace openswmmvis::sectionview
@@ -405,6 +406,8 @@ private:
     // own Undo covers the picked curve only.
     QStackedWidget *m_xsViewStack = nullptr;
     openswmmvis::sectionview::SectionGeometryEditor *m_xsEditor = nullptr;
+    /// A parametric shape (CIRCULAR, TRAPEZOIDAL, ...) at the geom boxes' values, in the editor.
+    openswmmvis::sectionview::ParametricSection *m_xsParametric = nullptr;
     QUndoStack *m_xsGeometryUndo = nullptr;
     QLabel *m_xsCurveUsers = nullptr; ///< "Also used by ..." for the other links on the curve
     struct CurveDraft {
