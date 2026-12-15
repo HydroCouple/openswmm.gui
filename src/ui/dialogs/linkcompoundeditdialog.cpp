@@ -329,16 +329,23 @@ void LinkCompoundEditDialog::buildXSectionPage()
     // offer the four legal weir cross-sections. Conduits get the full
     // 20-shape list. Look up the link type once and gate via lambdas.
     int linkType = 0; // 0 = Conduit, 2 = Orifice, 3 = Weir
+    int linkShape = -1;
     {
         const int idx = linkIdx();
-        if (idx >= 0)
+        double g[4];
+        if (idx >= 0) {
             swmm_link_get_type(m_ref.engine, idx, &linkType);
+            swmm_link_get_xsect(m_ref.engine, idx, &linkShape, &g[0], &g[1], &g[2], &g[3]);
+        }
     }
     // Slice SP.3 — bare integers replaced with the SWMM_XSECT_* constants.
     // The old literals predated the 6.0 renumbering and were the same class of
     // drift XsectShapeRow warns about (see the IRREGULAR fix below).
-    auto shapeAllowed = [linkType](int shape) {
-        return openswmmvis::regulatorXsectAllowed(linkType, shape) && shape != SWMM_XSECT_CUSTOM;
+    // A CUSTOM conduit opens on its own tile; no other link can choose CUSTOM until the engine
+    // reads and writes a CUSTOM section's shape curve (HydroCouple/openswmm.engine#297).
+    auto shapeAllowed = [linkType, linkShape](int shape) {
+        return openswmmvis::regulatorXsectAllowed(linkType, shape) &&
+               (shape != SWMM_XSECT_CUSTOM || linkShape == SWMM_XSECT_CUSTOM);
     };
 
     // §S.SC.1.a — horizontal QSplitter replaces the single QComboBox.
@@ -748,6 +755,18 @@ void LinkCompoundEditDialog::refreshXsectPreview(int highlightOrdinal)
         return;
     }
 
+    // CUSTOM is drawn from its shape curve, which the engine does not report yet
+    // (HydroCouple/openswmm.engine#297).
+    if (shape == SWMM_XSECT_CUSTOM) {
+        sv::SectionDiagramModel m;
+        m.title = title;
+        m.subtitle = QStringLiteral("CUSTOM");
+        m.emptyText = tr("A CUSTOM section is drawn from its shape curve, which the engine does "
+                         "not report yet.");
+        m_xsPreview->setModel(m);
+        return;
+    }
+
     sv::SectionDiagramModel m = sv::buildXsectEditorPreview(
         shape, m_xsGeom1Spin->value(), m_xsGeom2Spin->value(), m_xsGeom3Spin->value(),
         m_xsGeom4Spin->value(), units, highlightOrdinal);
@@ -892,8 +911,10 @@ void LinkCompoundEditDialog::updateXsectFieldVisibility()
     } else {
         setRow(m_xsGeom1Label, m_xsGeom1Spin, row->geom1Label);
     }
-    // POLYGON's geom2 and geom3 are the open check box and the curve picker.
-    setRow(m_xsGeom2Label, m_xsGeom2Spin, isPolygon ? "" : row->geom2Label);
+    // POLYGON's geom2 and geom3 are the open check box and the curve picker. CUSTOM's geom2 is
+    // its shape curve, which the engine does not report yet (HydroCouple/openswmm.engine#297).
+    setRow(m_xsGeom2Label, m_xsGeom2Spin,
+           isPolygon || shapeId == SWMM_XSECT_CUSTOM ? "" : row->geom2Label);
     setRow(m_xsGeom3Label, m_xsGeom3Spin, isPolygon ? "" : row->geom3Label);
     setRow(m_xsGeom4Label, m_xsGeom4Spin, row->geom4Label);
 
@@ -1178,6 +1199,14 @@ bool LinkCompoundEditDialog::applyXsectDraft(QString *why)
         for (int i = 0; i < 4; ++i)
             if (draft.geom[i] != m_xsBase.geom[i])
                 after.geom[i] = draft.geom[i];
+        // Neither the change nor its Undo could keep the shape curve until the engine writes a
+        // CUSTOM section back (HydroCouple/openswmm.engine#297): only the barrels change.
+        if (before.shape == SWMM_XSECT_CUSTOM &&
+            (after.shape != before.shape || !std::equal(after.geom, after.geom + 4, before.geom))) {
+            *why = tr("the CUSTOM section of %1 cannot be changed yet, only its barrels")
+                       .arg(m_ref.linkName);
+            return false;
+        }
         edits.push_back(
             {[layer, hadLayer, engine, name = m_ref.linkName, before, after](bool forward) {
                 if (hadLayer && (!layer || layer->engine() != engine))
@@ -1223,6 +1252,7 @@ void LinkCompoundEditDialog::syncXsectEditor()
     // Convert needs a shape with an outline, and the transect or street it is drawn from.
     m_xsConvertButton->setVisible(cur && shape != SWMM_XSECT_POLYGON && shape != SWMM_XSECT_DUMMY);
     m_xsConvertButton->setEnabled(
+        shape != SWMM_XSECT_CUSTOM && // its section cannot be replaced yet (engine #297)
         (shape != openswmmvis::kXsectIrregularId || !m_xsTransectPicker->currentText().isEmpty()) &&
         (shape != openswmmvis::kXsectStreetId || !m_xsStreetPicker->currentText().isEmpty()));
     const QString name = m_xsCurvePicker->currentText();

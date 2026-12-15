@@ -6196,6 +6196,12 @@ bool SWMMAttributeTableModel::applyScalarEdits(
                         }
                     }
                     else if (ordinal) {
+                        // A new geom would rebuild the section without its shape curve until the
+                        // engine writes a CUSTOM section back (HydroCouple/openswmm.engine#297).
+                        if (before.shape == SWMM_XSECT_CUSTOM)
+                            return fail(tr("The CUSTOM section of %1 cannot be changed yet, only "
+                                           "its barrels.")
+                                            .arg(name));
                         sectionDimensionShapes.insert(before.shape);
                         regulatorDimensions |= after.linkType != SWMM_LINK_CONDUIT;
                         after.geom[ordinal - 1] = next.toDouble();

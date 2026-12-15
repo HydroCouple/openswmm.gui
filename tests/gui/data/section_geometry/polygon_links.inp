@@ -7,6 +7,8 @@ section whose left wall is twice as tall as its right one (PASYM).
 T1 is a transect for switching a conduit to IRREGULAR in the link editor. Convert to POLYGON:
 T2 is a V whose stations are doubled by its multiplier (X1 Wfactor 2); T3 has a point between
 its banks as high as its highest bank, so its outline touches its own top; S1 is a street.
+C5 is a CUSTOM conduit 3 m deep drawn by the shape curve SH1, listed after FIRST, so deleting
+FIRST moves SH1 down one index too.
 
 [OPTIONS]
 FLOW_UNITS           LPS
@@ -33,6 +35,7 @@ C1      J1    J2  50      0.013      0         0
 C2      J2    O1  50      0.013      0         0
 C3      J1    O1  50      0.013      0         0
 C4      J1    O1  50      0.013      0         0
+C5      J2    O1  50      0.013      0         0
 
 [XSECTIONS]
 ;;Link  Shape     Scale  Open  Geom3  Geom4  Barrels  Curve
@@ -40,6 +43,7 @@ C1      POLYGON   1.0    0     0      0      1        PCIRC
 C2      POLYGON   0.5    1     0      0      1        PCHAN
 C3      CIRCULAR  2.0    0     0      0      1
 C4      POLYGON   1.0    0     0      0      1        PASYM
+C5      CUSTOM    3.0    SH1   0      0      1
 
 [CURVES]
 ;;Name  Type      X     Y    Bulge
@@ -57,6 +61,9 @@ PASYM   XPOLYGON  0     0
 PASYM             2     0
 PASYM             2     1
 PASYM             0     2
+SH1     SHAPE     0     0.4
+SH1               0.5   1.0
+SH1               1.0   0.6
 
 [TRANSECTS]
 NC .04 .04 .03
