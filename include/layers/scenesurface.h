@@ -23,7 +23,7 @@ struct SceneSurface {
     enum class Kind {
         FollowGround, ///< The Ground chosen in the View tab's 3D Display group (the default).
         Terrain,      ///< The terrain at terrainPath.
-        MeshBed,      ///< The 2D mesh's bed alone; the plane around it keeps the surface color.
+        MeshBed,      ///< The 2D mesh's bed; the flat plane outside the mesh.
         FlatPlane,    ///< The flat plane at the model's lowest elevation.
         Hidden        ///< Not shown in 3D.
     };
