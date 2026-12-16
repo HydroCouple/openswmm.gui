@@ -35,6 +35,7 @@
 #include <QHash>
 #include <QVector>
 
+#include "curve/curveprovider.h"
 #include "sectiongeometry/sectiongeometryprovider.h"
 #include "transect/transectprovider.h"
 #include "ui/properties/linkcompoundeditref.h"
@@ -59,10 +60,12 @@ namespace openswmmvis::sectionview
 class ParametricSection;
 class SectionGeometryEditor;
 class SectionPreviewWidget;
+class ShapePoints;
 class TransectPoints;
 } // namespace openswmmvis::sectionview
 namespace openswmmvis::ui
 {
+class CurvePointTableModel;
 class DataObjectDraftSession;
 class TransectStationTableModel;
 } // namespace openswmmvis::ui
@@ -213,8 +216,13 @@ private:
     openswmmvis::sectionview::TransectPoints *transectDraft(const QString &name);
     /*! Drop every transect draft and its Undo; the picked transect is seeded again. */
     void clearTransectDrafts();
+    /*! The draft of SHAPE curve \p name drawn at the draft's depth (null when the model has no
+     *  such curve), seeded from the model when it has none or an unedited one. */
+    openswmmvis::sectionview::ShapePoints *shapeCurveDraft(const QString &name);
+    /*! Drop every shape-curve draft and its Undo; the picked curve is seeded again. */
+    void clearShapeCurveDrafts();
     /*! The shared sources Apply writes: the curves editedCurveCount() counts, and the transect
-     *  drafts that differ from the model's when they were seeded. */
+     *  and shape-curve drafts that differ from the model's when they were seeded. */
     int editedSharedCount() const;
     /*! "Also used by ..." for \p users, the other conduits drawn from the curve or transect shown;
      *  empty for none. */
@@ -444,6 +452,17 @@ private:
     QString m_xsEditorTransect;                       ///< the transect the editor shows
     QUndoStack *m_xsTransectUndo = nullptr;
     openswmmvis::ui::TransectStationTableModel *m_xsStationTable = nullptr;
+    // A CUSTOM conduit's shape curve the same way: its points on the drawing and in the curve's
+    // point table, with its own Undo (the shown curve's only).
+    struct ShapeCurveDraft {
+        openswmmvis::curve::CurveProvider *copy = nullptr;       ///< owned by the dialog
+        openswmmvis::curve::CurveProvider::Params base;          ///< the model's, when seeded
+        openswmmvis::sectionview::ShapePoints *points = nullptr; ///< the copy as drawn
+    };
+    QHash<QString, ShapeCurveDraft> m_xsShapeCurveDrafts; ///< by curve name
+    QString m_xsEditorShapeCurve;                         ///< the shape curve the editor shows
+    QUndoStack *m_xsShapeCurveUndo = nullptr;
+    openswmmvis::ui::CurvePointTableModel *m_xsShapeTable = nullptr;
 
     // §S.SC.1.b (2026-05-25) — When the user picks IRREGULAR the engine
     // expects geom1 to be a transect *index*. Bare numeric input is

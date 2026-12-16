@@ -14,6 +14,7 @@
 #include "ui/panels/usagetablemodel.h"
 #include "ui/theme/themehelpers.h"
 
+#include "curve/curveregistry.h"
 #include "layers/swmmmodellayer.h"
 #include "map/mapcanvas.h"
 #include "sectiongeometry/sectionconversion.h"
@@ -29,12 +30,14 @@
 #include "ui/editors/dataobjectdraftsession.h"
 #include "ui/editors/dataobjectstructureedit.h" // stepTarget
 #include "ui/models/transectstationtablemodel.h"
+#include "ui/panels/curvepointtablemodel.h"
 #include "ui/properties/xsectshapegeom.h" // shared shape/geom metadata
 #include "ui/sectionview/parametricsection.h"
 #include "ui/sectionview/sectiongeometrycanvas.h"
 #include "ui/sectionview/sectiongeometryeditor.h"
 #include "ui/sectionview/sectionmodelbuilders.h"
 #include "ui/sectionview/sectionpreviewwidget.h"
+#include "ui/sectionview/shapepoints.h"
 #include "ui/sectionview/transectpoints.h"
 #include "ui/sectionview/xsectdimensionhandles.h"
 #include "ui/sectionview/xsecticonrenderer.h"
@@ -161,20 +164,55 @@ int shapeCurveIndex(SWMM_Engine engine, const QString &name)
     return -1;
 }
 
-//! A CUSTOM section \p depth deep drawn from the SHAPE curve \p name (depth / full depth against
-//! width / full depth); invalid when there is no such curve or it cannot form a section.
+//! The points of the SHAPE curve at table index \p curve as the engine holds them; none when one
+//! cannot be read.
+QVector<openswmmvis::curve::CurvePoint> shapeCurvePoints(SWMM_Engine engine, int curve)
+{
+    int n = 0;
+    if (curve < 0 || swmm_table_get_point_count(engine, curve, &n) != SWMM_OK)
+        return {};
+    QVector<openswmmvis::curve::CurvePoint> points(n);
+    for (int i = 0; i < n; ++i)
+        if (swmm_table_get_point(engine, curve, i, &points[i].x, &points[i].y) != SWMM_OK)
+            return {};
+    return points;
+}
+
+//! A CUSTOM section \p depth deep drawn from shape-curve \p points (depth / full depth against
+//! width / full depth); invalid when they cannot form a section.
+openswmmvis::sectionview::XsectSampler
+curveSampler(const QVector<openswmmvis::curve::CurvePoint> &points, double depth, bool si)
+{
+    QVector<double> y, w;
+    for (const auto &point : points) {
+        y << point.x;
+        w << point.y;
+    }
+    return openswmmvis::sectionview::XsectSampler::fromCurve(depth, y, w, si);
+}
+
+//! A CUSTOM section \p depth deep drawn from the SHAPE curve \p name; invalid when there is no
+//! such curve or it cannot form a section.
 openswmmvis::sectionview::XsectSampler customSampler(SWMM_Engine engine, const QString &name,
                                                      double depth, bool si)
 {
     const int curve = shapeCurveIndex(engine, name);
-    int n = 0;
-    if (curve < 0 || swmm_table_get_point_count(engine, curve, &n) != SWMM_OK)
-        return {};
-    QVector<double> y(n), w(n);
-    for (int i = 0; i < n; ++i)
-        if (swmm_table_get_point(engine, curve, i, &y[i], &w[i]) != SWMM_OK)
-            return {};
-    return openswmmvis::sectionview::XsectSampler::fromCurve(depth, y, w, si);
+    return curve < 0 ? openswmmvis::sectionview::XsectSampler{}
+                     : curveSampler(shapeCurvePoints(engine, curve), depth, si);
+}
+
+//! The CUSTOM links drawn from the SHAPE curve at table index \p curve.
+QVector<int> customLinksOn(SWMM_Engine engine, int curve)
+{
+    QVector<int> links;
+    for (int i = 0, n = curve >= 0 ? swmm_link_count(engine) : 0; i < n; ++i) {
+        int shape = -1;
+        double g[4]{};
+        if (swmm_link_get_xsect(engine, i, &shape, &g[0], &g[1], &g[2], &g[3]) == SWMM_OK &&
+            shape == SWMM_XSECT_CUSTOM && std::isfinite(g[1]) && std::lround(g[1]) == curve)
+            links << i;
+    }
+    return links;
 }
 
 //! The engine's section for transect \p t: its stations and banks times its station multiplier,
@@ -258,6 +296,44 @@ bool writeCurveVertices(SWMMModelLayer *layer, SWMM_Engine engine, const QString
     sg::SectionGeometryRegistry reg;
     sg::SectionGeometryProvider *p = reg.create(name);
     return p && p->setAllVertices(vertices) && reg.saveToEngine(engine, name) == 1;
+}
+
+//! Write \p points to the SHAPE curve \p name and set each CUSTOM link drawn from it again: the
+//! engine builds a CUSTOM section when its link is set, not when its curve changes. Through the
+//! layer's curve registry when there is a layer (its views follow), to the engine otherwise.
+bool writeShapeCurve(SWMMModelLayer *layer, SWMM_Engine engine, const QString &name,
+                     const QVector<openswmmvis::curve::CurvePoint> &points)
+{
+    using openswmmvis::curve::CurveProvider;
+    using openswmmvis::curve::CurveRegistry;
+    const int curve = shapeCurveIndex(engine, name);
+    if (curve < 0)
+        return false;
+    auto *registry = layer ? qobject_cast<CurveRegistry *>(layer->ensureCurveRegistry()) : nullptr;
+    if (CurveProvider *live = registry ? registry->findByName(name) : nullptr) {
+        // Mirrored to the engine at once.
+        if (!live->setAllPoints(points))
+            return false;
+    } else {
+        QVector<double> x, y;
+        for (const auto &point : points) {
+            x << point.x;
+            y << point.y;
+        }
+        if (swmm_table_replace_points(engine, curve, x.constData(), y.constData(), int(x.size()), 0,
+                                      0.0, nullptr) != SWMM_OK)
+            return false;
+    }
+    for (const int link : customLinksOn(engine, curve)) {
+        int shape = -1;
+        double g[4]{};
+        if (swmm_link_get_xsect(engine, link, &shape, &g[0], &g[1], &g[2], &g[3]) != SWMM_OK ||
+            swmm_link_set_xsect(engine, link, shape, g[0], g[1], g[2], g[3]) != SWMM_OK)
+            return false;
+        if (layer)
+            emit layer->attributeChanged(QString::fromUtf8(swmm_link_id(engine, link)));
+    }
+    return true;
 }
 
 } // namespace
@@ -634,6 +710,12 @@ void LinkCompoundEditDialog::buildXSectionPage()
         const QString length = previewUnits().lengthLabel;
         m_xsStationTable->setUnitsSuffix(length.isEmpty() ? QString()
                                                           : QStringLiteral("(%1)").arg(length));
+        // A CUSTOM conduit's shape curve: its points on the drawing and in this table, each edit
+        // one step of the curve's own Undo.
+        m_xsShapeCurveUndo = new QUndoStack(this);
+        m_xsShapeCurveUndo->setObjectName(QStringLiteral("xsectShapeCurveUndo"));
+        m_xsShapeTable = new openswmmvis::ui::CurvePointTableModel(this);
+        m_xsShapeTable->setUndoStack(m_xsShapeCurveUndo);
         m_xsEditor = new openswmmvis::sectionview::SectionGeometryEditor(m_xsViewStack);
         m_xsEditor->setObjectName(QStringLiteral("xsectGeometryEditor"));
         m_xsEditor->setUndoStack(m_xsGeometryUndo);
@@ -1214,6 +1296,7 @@ void LinkCompoundEditDialog::loadXsectFromEngine()
 {
     clearCurveDrafts(); // the picked curve is seeded again from the model
     clearTransectDrafts();
+    clearShapeCurveDrafts();
     if (m_xsDimensionUndo)
         m_xsDimensionUndo->clear(); // its steps set the boxes the model refills
     const int idx = linkIdx();
@@ -1429,6 +1512,30 @@ bool LinkCompoundEditDialog::applyXsectDraft(QString *why)
             }});
     }
 
+    // Edited shape curves, each with the CUSTOM conduits drawn from it.
+    QStringList shapeCurves = m_xsShapeCurveDrafts.keys();
+    shapeCurves.sort(Qt::CaseInsensitive);
+    for (const QString &name : std::as_const(shapeCurves)) {
+        const ShapeCurveDraft draftCurve = m_xsShapeCurveDrafts.value(name);
+        if (draftCurve.copy->params() == draftCurve.base)
+            continue;
+        if (!draftCurve.points->validation().ok()) {
+            *why = tr("shape curve %1: %2").arg(name, draftCurve.points->validation().message);
+            return false;
+        }
+        const int curve = shapeCurveIndex(engine, name);
+        if (curve < 0) {
+            *why = tr("shape curve %1 was removed from the model elsewhere").arg(name);
+            return false;
+        }
+        edits.push_back({[layer, hadLayer, engine, name, before = shapeCurvePoints(engine, curve),
+                          after = draftCurve.copy->points()](bool forward) {
+            if (hadLayer && (!layer || layer->engine() != engine))
+                return false;
+            return writeShapeCurve(layer, engine, name, forward ? after : before);
+        }});
+    }
+
     if (!sameSection(draft, m_xsBase)) {
         XsectRecord before;
         if (!engine || !openswmmvis::readLinkXsectRecord(engine, m_ref.linkName, before)) {
@@ -1504,6 +1611,11 @@ void LinkCompoundEditDialog::syncXsectEditor()
         shape == openswmmvis::kXsectIrregularId ? m_xsTransectPicker->currentText() : QString();
     openswmmvis::sectionview::TransectPoints *transect =
         transectName.isEmpty() ? nullptr : transectDraft(transectName);
+    // A CUSTOM conduit's picked shape curve too.
+    const QString shapeCurveName =
+        shape == SWMM_XSECT_CUSTOM ? m_xsShapeCurvePicker->currentText() : QString();
+    openswmmvis::sectionview::ShapePoints *shapeCurve =
+        shapeCurveName.isEmpty() ? nullptr : shapeCurveDraft(shapeCurveName);
     // A parametric shape is drawn in the editor at the geom boxes' values.
     const bool parametric = cur && isParametricShape(shape);
     if (parametric) {
@@ -1520,8 +1632,9 @@ void LinkCompoundEditDialog::syncXsectEditor()
             m_xsEditor->canvas()->zoomToExtents();
         }
     }
-    m_xsViewStack->setCurrentWidget(
-        draft || parametric || transect ? static_cast<QWidget *>(m_xsEditor) : m_xsPreview);
+    m_xsViewStack->setCurrentWidget(draft || parametric || transect || shapeCurve
+                                        ? static_cast<QWidget *>(m_xsEditor)
+                                        : m_xsPreview);
     // The conversion note stays with the curve it describes.
     const bool converted = draft && name == m_xsConversion.curve;
     m_xsConvertNote->setText(converted ? m_xsConversion.note : QString());
@@ -1554,6 +1667,31 @@ void LinkCompoundEditDialog::syncXsectEditor()
                     if (const char *link = swmm_link_id(m_ref.engine, i))
                         users << QString::fromUtf8(link);
             }
+            m_xsCurveUsers->setText(alsoUsedBy(users));
+        }
+        m_xsCurveUsers->setVisible(!m_xsCurveUsers->text().isEmpty());
+        return;
+    }
+    if (shapeCurve) {
+        // The conduit's depth draws the curve; the curve's points stay as drawn.
+        const double depth = m_xsGeom1Spin->value();
+        if (depth > 0.0)
+            shapeCurve->setFullDepth(depth);
+        if (shapeCurveName != m_xsEditorShapeCurve || m_xsEditor->source() != shapeCurve) {
+            if (shapeCurveName != m_xsEditorShapeCurve)
+                m_xsShapeCurveUndo->clear(); // its steps edit the curve shown before
+            m_xsEditorShapeCurve = shapeCurveName;
+            m_xsShapeTable->setProvider(shapeCurve->curve());
+            m_xsEditor->setPoints(shapeCurve, m_xsShapeTable, tr("Shape"));
+            m_xsEditor->setUndoStack(m_xsShapeCurveUndo);
+            m_xsEditor->propertiesChart()->setReference(QString(), {});
+            // Every other CUSTOM conduit drawn from this curve changes with it on Apply.
+            QStringList users;
+            const int self = linkIdx();
+            for (const int i :
+                 customLinksOn(m_ref.engine, shapeCurveIndex(m_ref.engine, shapeCurveName)))
+                if (const char *id = i != self ? swmm_link_id(m_ref.engine, i) : nullptr)
+                    users << QString::fromUtf8(id);
             m_xsCurveUsers->setText(alsoUsedBy(users));
         }
         m_xsCurveUsers->setVisible(!m_xsCurveUsers->text().isEmpty());
@@ -1728,10 +1866,62 @@ void LinkCompoundEditDialog::clearTransectDrafts()
     m_xsTransectDrafts.clear();
 }
 
+openswmmvis::sectionview::ShapePoints *LinkCompoundEditDialog::shapeCurveDraft(const QString &name)
+{
+    using openswmmvis::curve::CurveProvider;
+    using openswmmvis::curve::CurveType;
+    const int curve = shapeCurveIndex(m_ref.engine, name);
+    if (curve < 0)
+        return nullptr;
+    const CurveProvider::Params model{CurveType::Shape, shapeCurvePoints(m_ref.engine, curve)};
+    const bool prevSuppress = m_xsSuppressApply;
+    auto it = m_xsShapeCurveDrafts.find(name);
+    if (it == m_xsShapeCurveDrafts.end()) {
+        auto *copy = new CurveProvider(name, CurveType::Shape, this);
+        m_xsSuppressApply = true;
+        copy->setParams(model);
+        m_xsSuppressApply = prevSuppress;
+        auto *points = new openswmmvis::sectionview::ShapePoints(copy, m_xsGeom1Spin->value(),
+                                                                 previewUnits().si, copy);
+        const auto edited = [this] {
+            if (!m_xsSuppressApply)
+                xsectEdited();
+        };
+        connect(copy, &CurveProvider::pointsChanged, this, edited);
+        connect(copy, &CurveProvider::pointsInserted, this, edited);
+        connect(copy, &CurveProvider::pointsRemoved, this, edited);
+        it = m_xsShapeCurveDrafts.insert(name, {copy, model, points});
+    } else if (it->copy->params() == it->base && !(it->base == model)) {
+        // Unedited, and the model's curve changed since it was seeded; an edited draft is kept
+        // until Apply or Revert.
+        it->base = model;
+        m_xsSuppressApply = true;
+        it->copy->setParams(model);
+        m_xsSuppressApply = prevSuppress;
+        if (name == m_xsEditorShapeCurve)
+            m_xsShapeCurveUndo->clear(); // its steps were recorded against the old points
+    }
+    return it->points;
+}
+
+void LinkCompoundEditDialog::clearShapeCurveDrafts()
+{
+    if (!m_xsEditor)
+        return;
+    m_xsShapeCurveUndo->clear(); // the editor is off the drafts: clearCurveDrafts() runs first
+    m_xsShapeTable->setProvider(nullptr);
+    m_xsEditorShapeCurve.clear();
+    for (const ShapeCurveDraft &draft : std::as_const(m_xsShapeCurveDrafts))
+        delete draft.copy; // and its points
+    m_xsShapeCurveDrafts.clear();
+}
+
 int LinkCompoundEditDialog::editedSharedCount() const
 {
     int edited = editedCurveCount();
     for (const TransectDraft &draft : m_xsTransectDrafts)
+        edited += draft.copy->params() == draft.base ? 0 : 1;
+    for (const ShapeCurveDraft &draft : m_xsShapeCurveDrafts)
         edited += draft.copy->params() == draft.base ? 0 : 1;
     return edited;
 }
@@ -1783,7 +1973,11 @@ void LinkCompoundEditDialog::convertToPolygon()
             from = tr("%1 (%2)").arg(from, name);
         } else if (shape == SWMM_XSECT_CUSTOM) {
             const QString name = m_xsShapeCurvePicker->currentText();
-            sampler = customSampler(m_ref.engine, name, m_xsGeom1Spin->value(), si);
+            // The curve as drawn: its draft, edited or not.
+            const auto drawn = m_xsShapeCurveDrafts.constFind(name);
+            sampler = drawn != m_xsShapeCurveDrafts.cend()
+                          ? curveSampler(drawn->copy->points(), m_xsGeom1Spin->value(), si)
+                          : customSampler(m_ref.engine, name, m_xsGeom1Spin->value(), si);
             if (!sampler.isValid())
                 return;
             from = tr("%1 (%2)").arg(from, name);
