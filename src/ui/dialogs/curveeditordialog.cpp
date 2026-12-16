@@ -27,6 +27,8 @@
 #include "ui/editors/dataobjectdraftsession.h"
 #include "ui/editors/dataobjectstructureedit.h"
 #include "ui/util/tableclipboard.h"
+#include "sectiongeometry/sectiongeometryregistry.h"
+#include "ui/sectionview/sectiongeometryeditor.h"
 
 #include <QAction>
 #include <QChart>
@@ -76,6 +78,9 @@ using openswmmvis::curve::CurvePoint;
 using openswmmvis::curve::CurveProvider;
 using openswmmvis::curve::CurveRegistry;
 using openswmmvis::curve::CurveType;
+using openswmmvis::sectiongeometry::SectionGeometryProvider;
+using openswmmvis::sectiongeometry::SectionGeometryRegistry;
+using openswmmvis::sectiongeometry::SectionVertex;
 
 namespace
 {
@@ -109,6 +114,20 @@ std::optional<double> pastedNumber(const QString &text)
     if (!ok || !std::isfinite(v))
         return std::nullopt;
     return v;
+}
+
+constexpr int kXpolygonType = 13; ///< The engine's table type of an XPOLYGON curve (filter role).
+
+/*! The list and New card name of an XPOLYGON curve. */
+QString xpolygonLabel()
+{
+    return QCoreApplication::translate("CurveEditorDialog", "XPolygon (section boundary)");
+}
+
+/*! A new XPOLYGON curve: 1 x 1, invert at 0, valid at once. */
+QVector<SectionVertex> newBoundary()
+{
+    return {{-0.5, 1.0, 0.0}, {-0.5, 0.0, 0.0}, {0.5, 0.0, 0.0}, {0.5, 1.0, 0.0}};
 }
 
 /*! Records an edit already made to the draft as one step of the editor's undo. */
@@ -183,7 +202,12 @@ CurveEditorDialog::CurveEditorDialog(CurveRegistry *registry, QUndoStack *undoSt
         connect(undoStack, &QObject::destroyed, this, &CurveEditorDialog::invalidateContext);
 }
 
-CurveEditorDialog::~CurveEditorDialog() = default;
+CurveEditorDialog::~CurveEditorDialog()
+{
+    // The draft Undo is deleted with the children, after the drafts: its last indexChanged must
+    // not reach the session, which counts them.
+    disconnect(m_draftUndo, nullptr, m_session, nullptr);
+}
 
 void CurveEditorDialog::invalidateContext()
 {
@@ -194,8 +218,12 @@ void CurveEditorDialog::invalidateContext()
     if (m_registry)
         m_registry->disconnect(this);
     m_registry.clear();
+    if (m_sectionRegistry)
+        m_sectionRegistry->disconnect(this);
+    m_sectionRegistry.clear();
     m_undoStack.clear();
     bindProvider_(nullptr);
+    bindSection_(nullptr);
     if (m_chartView)
         m_chartView->setUndoStack(nullptr);
     if (m_listModel)
@@ -257,6 +285,46 @@ void CurveEditorDialog::openForCurve(const QString &name)
     }
 }
 
+void CurveEditorDialog::setSectionRegistry(SectionGeometryRegistry *registry)
+{
+    if (!m_contextValid || !registry || m_sectionRegistry)
+        return; // set once, by the launcher
+    m_sectionRegistry = registry;
+    for (QComboBox *combo : {m_filterCombo, m_createTypeCombo})
+        if (combo)
+            combo->addItem(xpolygonLabel(), kXpolygonType);
+    // The editor of the boundary shown, on its draft; its steps are the dialog's draft Undo.
+    m_sectionEditor = new openswmmvis::sectionview::SectionGeometryEditor(m_splitter);
+    m_sectionEditor->setObjectName(QStringLiteral("curve_sectionEditor"));
+    m_sectionEditor->setUndoStack(m_draftUndo);
+    // Its labels carry the project's length unit, as the cross-section editor's.
+    const auto lengthUnit = [editor = m_sectionEditor] {
+        if (auto *us = UnitSystem::instance())
+            editor->setUnitsSuffix(us->lengthLabel());
+    };
+    lengthUnit();
+    connect(UnitSystem::instance(), &UnitSystem::unitsChanged, m_sectionEditor, lengthUnit);
+    m_sectionEditor->hide();
+    m_splitter->addWidget(m_sectionEditor);
+    m_splitter->setStretchFactor(3, 5);
+    for (SectionGeometryProvider *p : registry->providers())
+        addSectionItem_(p);
+    connect(registry, &SectionGeometryRegistry::providerAdded, this,
+            &CurveEditorDialog::addSectionItem_);
+    connect(registry, &SectionGeometryRegistry::providerAboutToBeRemoved, this,
+            &CurveEditorDialog::onSectionRemoved_);
+    connect(registry, &SectionGeometryRegistry::providerRenamed, this,
+            [this](SectionGeometryProvider *p, const QString &, const QString &now) {
+                for (int r = 0; r < m_listModel->rowCount(); ++r) {
+                    if (sectionAt_(m_listModel->index(r, 0)) != p)
+                        continue;
+                    m_suppressListItemRename = true;
+                    m_listModel->item(r)->setText(now);
+                    m_suppressListItemRename = false;
+                }
+            });
+}
+
 CurveProvider *CurveEditorDialog::currentProvider() const noexcept
 {
     return m_current.data();
@@ -312,6 +380,7 @@ void CurveEditorDialog::buildUi_()
         auto *filterRow = new QHBoxLayout();
         filterRow->addWidget(new QLabel(tr("Filter:"), host));
         m_filterCombo = new QComboBox(host);
+        m_filterCombo->setObjectName(QStringLiteral("curve_filterCombo"));
         m_filterCombo->addItem(tr("All types"), int(-1));
         for (CurveType t : kAllTypes)
             m_filterCombo->addItem(CurveProvider::typeLabel(t), int(t));
@@ -371,6 +440,7 @@ void CurveEditorDialog::buildUi_()
     // ── Center pane: type combo + point table + row controls ────────────────
     {
         auto *host = new QWidget(m_splitter);
+        m_tablePane = host;
         auto *lay = new QVBoxLayout(host);
         lay->setContentsMargins(8, 8, 8, 8);
 
@@ -436,6 +506,7 @@ void CurveEditorDialog::buildUi_()
     // ── Right pane: toolbar + line/scatter chart preview ────────────────────
     {
         auto *host = new QWidget(m_splitter);
+        m_chartPane = host;
         auto *lay = new QVBoxLayout(host);
         lay->setContentsMargins(0, 0, 0, 0);
         lay->setSpacing(0);
@@ -733,6 +804,7 @@ void CurveEditorDialog::buildCreateCard_()
     auto *r2 = new QHBoxLayout();
     r2->addWidget(new QLabel(tr("Type:"), m_createCard));
     m_createTypeCombo = new QComboBox(m_createCard);
+    m_createTypeCombo->setObjectName(QStringLiteral("curve_createTypeCombo"));
     populateTypeCombo_(m_createTypeCombo);
     r2->addWidget(m_createTypeCombo);
     r2->addStretch(1);
@@ -821,6 +893,120 @@ void CurveEditorDialog::onListSelectionChanged_()
             p = reinterpret_cast<CurveProvider *>(item->data(Qt::UserRole + 1).value<quintptr>());
     }
     bindProvider_(p);
+    bindSection_(src.isValid() ? sectionAt_(src) : nullptr);
+}
+
+void CurveEditorDialog::addSectionItem_(SectionGeometryProvider *p)
+{
+    if (!p)
+        return;
+    auto *item = new QStandardItem(p->name());
+    item->setData(kXpolygonType, Qt::UserRole + 2);
+    item->setData(QVariant::fromValue(reinterpret_cast<quintptr>(p)), Qt::UserRole + 3);
+    item->setToolTip(p->name() + tr("  ·  %1").arg(xpolygonLabel()));
+    m_listModel->appendRow(item);
+}
+
+SectionGeometryProvider *CurveEditorDialog::sectionAt_(const QModelIndex &src) const
+{
+    return reinterpret_cast<SectionGeometryProvider *>(
+        src.data(Qt::UserRole + 3).value<quintptr>());
+}
+
+void CurveEditorDialog::selectSectionInList_(SectionGeometryProvider *p)
+{
+    for (int r = 0; r < m_listModel->rowCount(); ++r) {
+        const QModelIndex src = m_listModel->index(r, 0);
+        if (!p || sectionAt_(src) != p)
+            continue;
+        if (!m_listProxy->mapFromSource(src).isValid())
+            m_filterCombo->setCurrentIndex(0);
+        m_listView->setCurrentIndex(m_listProxy->mapFromSource(src));
+        return;
+    }
+}
+
+void CurveEditorDialog::bindSection_(SectionGeometryProvider *live)
+{
+    if (!m_sectionEditor)
+        return;
+    m_currentSection = m_contextValid ? live : nullptr;
+    SectionGeometryProvider *copy = sectionCopyFor_(m_currentSection.data());
+    if (m_sectionEditor->provider() != copy)
+        m_sectionEditor->setProvider(copy);
+    m_sectionEditor->setVisible(copy != nullptr);
+    m_tablePane->setVisible(copy == nullptr);
+    m_chartPane->setVisible(copy == nullptr);
+    if (copy) {
+        m_renameBtn->setEnabled(true);
+        m_deleteBtn->setEnabled(true);
+    }
+}
+
+SectionGeometryProvider *CurveEditorDialog::sectionCopyFor_(SectionGeometryProvider *live)
+{
+    if (!live)
+        return nullptr;
+    for (const auto &d : std::as_const(m_sectionDrafts))
+        if (d.live == live)
+            return d.copy;
+    SectionDraft d;
+    d.live = live;
+    d.base = live->vertices();
+    d.copy = new SectionGeometryProvider(live->name(), this);
+    d.copy->setUnitSystem(live->unitSystem());
+    d.copy->setAllVertices(d.base);
+    m_sectionDrafts.push_back(d);
+
+    // Edits of the copy reach the session through m_draftUndo, the editor's undo stack.
+    for (auto signal :
+         {&SectionGeometryProvider::verticesChanged, &SectionGeometryProvider::verticesInserted,
+          &SectionGeometryProvider::verticesRemoved})
+        connect(live, signal, this, [this, live] { onSectionLiveChanged_(live); });
+    return d.copy;
+}
+
+void CurveEditorDialog::onSectionLiveChanged_(SectionGeometryProvider *live)
+{
+    if (m_applying)
+        return;
+    for (auto &d : m_sectionDrafts) {
+        if (d.live != live)
+            continue;
+        if (d.copy->vertices() != d.base) {
+            m_session->noteExternalChange(); // keep the user's draft; Apply asks
+            return;
+        }
+        d.base = live->vertices();
+        if (d.copy->vertices() != d.base) {
+            d.copy->setAllVertices(d.base); // unedited: follow the model
+            m_draftUndo->clear();           // its steps were recorded against the old vertices
+        }
+        return;
+    }
+}
+
+void CurveEditorDialog::onSectionRemoved_(SectionGeometryProvider *live)
+{
+    for (int r = 0; r < m_listModel->rowCount(); ++r) {
+        if (sectionAt_(m_listModel->index(r, 0)) == live) {
+            m_listModel->removeRow(r);
+            break;
+        }
+    }
+    for (int i = 0; i < m_sectionDrafts.size(); ++i) {
+        if (m_sectionDrafts.at(i).live != live)
+            continue;
+        SectionGeometryProvider *copy = m_sectionDrafts.at(i).copy;
+        m_sectionDrafts.remove(i);
+        live->disconnect(this);
+        if (m_sectionEditor->provider() == copy)
+            bindSection_(nullptr);
+        m_draftUndo->clear(); // steps may refer to the dropped copy
+        copy->deleteLater();
+        m_session->noteEdited();
+        return;
+    }
 }
 
 void CurveEditorDialog::bindProvider_(CurveProvider *p)
@@ -1334,22 +1520,25 @@ void CurveEditorDialog::onListItemRenamed_(QStandardItem *item)
     if (!item || !m_registry || m_suppressListItemRename)
         return;
     auto *p = reinterpret_cast<CurveProvider *>(item->data(Qt::UserRole + 1).value<quintptr>());
-    if (!p)
+    SectionGeometryProvider *section = sectionAt_(item->index());
+    if (!p && !section)
         return;
+    const QString oldName = p ? p->name() : section->name();
     const QString newName = item->text().trimmed();
-    if (newName.isEmpty() || newName == p->name()) {
+    if (newName.isEmpty() || newName == oldName) {
         // Revert any stray whitespace edits.
         m_suppressListItemRename = true;
-        item->setText(p->name());
+        item->setText(oldName);
         m_suppressListItemRename = false;
         return;
     }
-    if (!DataObjectDraftSession::commit({renameObjectEdit(m_registry.data(), p->name(), newName)},
-                                        m_undoStack,
-                                        tr("Rename curve %1 to %2").arg(p->name(), newName))) {
+    if (!DataObjectDraftSession::commit(
+            {p ? renameObjectEdit(m_registry.data(), oldName, newName)
+               : renameObjectEdit(m_sectionRegistry.data(), oldName, newName)},
+            m_undoStack, tr("Rename curve %1 to %2").arg(oldName, newName))) {
         // Revert and notify; do not pop a modal — show inline status.
         m_suppressListItemRename = true;
-        item->setText(p->name());
+        item->setText(oldName);
         m_suppressListItemRename = false;
         notifyUser(this, NoticeSeverity::Warning,
                    tr("A curve named “%1” already exists.").arg(newName),
@@ -1359,6 +1548,12 @@ void CurveEditorDialog::onListItemRenamed_(QStandardItem *item)
 
 bool CurveEditorDialog::renameCurrent(const QString &newName)
 {
+    if (m_currentSection && m_sectionRegistry) {
+        const QString from = m_currentSection->name(), to = newName.trimmed();
+        return DataObjectDraftSession::commit(
+            {renameObjectEdit(m_sectionRegistry.data(), from, to)}, m_undoStack,
+            tr("Rename curve %1 to %2").arg(from, to));
+    }
     if (!m_current || !m_registry)
         return false;
     const QString from = m_current->name(), to = newName.trimmed();
@@ -1368,14 +1563,23 @@ bool CurveEditorDialog::renameCurrent(const QString &newName)
 
 void CurveEditorDialog::onDeleteCurveClicked_()
 {
-    if (!m_current || !m_registry)
+    const bool section = m_currentSection && m_sectionRegistry;
+    if (!section && (!m_current || !m_registry))
         return;
-    const QString name = m_current->name();
+    const QString name = section ? m_currentSection->name() : m_current->name();
     // Plan D8 — say what the engine detaches, and that Undo will not re-attach it.
     QString text = tr("Delete curve “%1”?").arg(name);
-    void *engine = m_registry->engineHandle();
-    const QString uses = dataObjectUses(engine, swmm_table_analyze_impact,
-                                        CurveRegistry::engineTableIndex(engine, name));
+    void *engine = section ? m_sectionRegistry->engineHandle() : m_registry->engineHandle();
+    QString uses;
+    if (!section) {
+        uses = dataObjectUses(engine, swmm_table_analyze_impact,
+                              CurveRegistry::engineTableIndex(engine, name));
+    } else if (const QStringList links = SectionGeometryRegistry::engineCurveLinks(engine, name);
+               !links.isEmpty()) {
+        // The engine's impact report does not see POLYGON links, so they are named here.
+        uses = tr("Used by %n POLYGON link(s): %1.", nullptr, int(links.size()))
+                   .arg(links.join(QStringLiteral(", ")));
+    }
     if (!uses.isEmpty())
         text += QLatin1String("\n\n") + uses + QLatin1Char(' ') +
                 tr("Those uses lose this curve; Undo brings back the curve and its points, but "
@@ -1389,6 +1593,19 @@ void CurveEditorDialog::onDeleteCurveClicked_()
 
 void CurveEditorDialog::deleteCurrentSilently()
 {
+    if (m_currentSection && m_sectionRegistry) {
+        const QString name = m_currentSection->name();
+        DataObjectDraftSession::commit(
+            {deleteObjectEdit(m_sectionRegistry.data(), name,
+                              [registry = m_sectionRegistry,
+                               kept = m_currentSection->vertices()](SectionGeometryProvider *p) {
+                                  return registry && p->setAllVertices(kept) &&
+                                         registry->saveToEngine(registry->engineHandle(),
+                                                                p->name()) == 1;
+                              })},
+            m_undoStack, tr("Delete curve %1").arg(name));
+        return;
+    }
     if (!m_current || !m_registry)
         return;
     const QString name = m_current->name();
@@ -1458,7 +1675,8 @@ void CurveEditorDialog::onCreateNewNameChanged_(const QString &text)
         return;
     }
     const QString why = openswmmvis::swmmIdentifierProblem(trimmed); // feedback C10
-    const bool collides = m_registry && m_registry->hasName(trimmed);
+    const bool collides = (m_registry && m_registry->hasName(trimmed)) ||
+                          (m_sectionRegistry && m_sectionRegistry->hasName(trimmed));
     if (!why.isEmpty() || collides) {
         m_createBtn->setEnabled(false);
         m_nameValidationLabel->setText(
@@ -1477,8 +1695,27 @@ void CurveEditorDialog::onCreateNewSubmit_()
     if (!m_registry || !m_nameEdit)
         return;
     const QString name = m_nameEdit->text().trimmed();
-    if (name.isEmpty() || m_registry->hasName(name) || !openswmmvis::isValidSwmmIdentifier(name))
+    if (name.isEmpty() || m_registry->hasName(name) || !openswmmvis::isValidSwmmIdentifier(name) ||
+        (m_sectionRegistry && m_sectionRegistry->hasName(name)))
         return;
+    if (m_createTypeCombo && m_createTypeCombo->currentData().toInt() == kXpolygonType) {
+        if (!m_sectionRegistry ||
+            !DataObjectDraftSession::commit(
+                {createObjectEdit(m_sectionRegistry.data(), name,
+                                  [registry = m_sectionRegistry](SectionGeometryProvider *p) {
+                                      return registry && p->setAllVertices(newBoundary()) &&
+                                             registry->saveToEngine(registry->engineHandle(),
+                                                                    p->name()) == 1;
+                                  })},
+                m_undoStack, tr("Create curve %1").arg(name)))
+            return;
+        m_mode = Mode::Edit;
+        if (m_createCard)
+            m_createCard->hide();
+        setWindowTitle(tr("Curve Editor — %1").arg(name));
+        selectSectionInList_(m_sectionRegistry->findByName(name));
+        return;
+    }
     const auto type = static_cast<CurveType>(
         m_createTypeCombo ? m_createTypeCombo->currentData().toInt() : int(CurveType::Storage));
 
@@ -1595,6 +1832,9 @@ int CurveEditorDialog::dirtyCount_() const
     for (const auto &d : m_drafts)
         if (d.live && !(d.copy->params() == d.live->params()))
             ++n;
+    for (const auto &d : m_sectionDrafts)
+        if (d.live && d.copy->vertices() != d.live->vertices())
+            ++n;
     return n;
 }
 
@@ -1615,6 +1855,26 @@ bool CurveEditorDialog::applyDrafts_(QString *reason)
                 return false;
             CurveProvider *p = stepTarget(registry.data(), live, name);
             return p && writeCurve(registry.data(), p, forward ? after : before);
+        }});
+    }
+    // Boundaries: a curve and the POLYGON links drawn from it, built again by saveToEngine.
+    void *sectionEngine = m_sectionRegistry ? m_sectionRegistry->engineHandle() : nullptr;
+    for (const auto &d : std::as_const(m_sectionDrafts)) {
+        if (!d.live || d.copy->vertices() == d.live->vertices())
+            continue;
+        if (!d.copy->validation().ok()) {
+            *reason = tr("curve %1: %2").arg(d.live->name(), d.copy->validation().message);
+            return false;
+        }
+        names << d.live->name();
+        edits.append({[registry = m_sectionRegistry, engine = sectionEngine, live = d.live,
+                       name = d.live->name(), before = d.live->vertices(),
+                       after = d.copy->vertices()](bool forward) {
+            if (!registry || registry->engineHandle() != engine)
+                return false;
+            SectionGeometryProvider *p = stepTarget(registry.data(), live, name);
+            return p && p->setAllVertices(forward ? after : before) &&
+                   registry->saveToEngine(engine, name) == 1;
         }});
     }
     if (edits.isEmpty())
@@ -1642,6 +1902,12 @@ void CurveEditorDialog::revertDrafts_()
         d.base = d.live->params();
         d.copy->setParams(d.base);
     }
+    for (auto &d : m_sectionDrafts) {
+        if (!d.live)
+            continue;
+        d.base = d.live->vertices();
+        d.copy->setAllVertices(d.base);
+    }
     m_draftUndo->clear();
     refreshChart_();
     updateStatusBar_();
@@ -1657,10 +1923,14 @@ void CurveEditorDialog::refreshDraftMarks_()
         if (!item)
             continue;
         auto *live = reinterpret_cast<CurveProvider *>(item->data(Qt::UserRole + 1).value<quintptr>());
+        SectionGeometryProvider *section = sectionAt_(item->index());
         bool dirty = false;
         for (const auto &d : std::as_const(m_drafts))
-            if (d.live == live)
+            if (live && d.live == live)
                 dirty = !(d.copy->params() == live->params());
+        for (const auto &d : std::as_const(m_sectionDrafts))
+            if (section && d.live == section)
+                dirty = d.copy->vertices() != section->vertices();
         if (item->font().italic() == dirty)
             continue;
         QFont font = item->font();

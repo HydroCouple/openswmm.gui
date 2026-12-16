@@ -59,6 +59,7 @@ SectionGeometryEditor::SectionGeometryEditor(QWidget *parent) : QWidget(parent)
     m_tabs->addTab(m_chart, tr("Properties"));
 
     auto *split = new QSplitter(Qt::Vertical, this);
+    split->setObjectName(QStringLiteral("sectionGeometrySplit")); // the host dialog keeps its sizes
     split->setChildrenCollapsible(false);
     split->addWidget(drawing);
     split->addWidget(m_tabs);

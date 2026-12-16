@@ -22,8 +22,10 @@
 #include "street/streetregistry.h"
 #include "transect/transectprovider.h"
 #include "transect/transectregistry.h"
+#include "ui/editors/comprehensiveeditorregistry.h"
 #include "ui/editors/dataobjectdraftsession.h"
 #include "ui/models/sectionvertextablemodel.h"
+#include "ui/dialogs/curveeditordialog.h"
 #include "ui/dialogs/linkcompoundeditdialog.h"
 #include "ui/panels/swmmattributetablemodel.h"
 #include "ui/properties/linkcompoundeditref.h"
@@ -404,6 +406,7 @@ private slots:
     void curvesEditorRebuildsCustomConduits();
     void editorEditsTheStreet();
     void streetDraftsFollowTheModelUntilEdited();
+    void curveEditorListsTheBoundaries();
 };
 
 void TestSectionGeometryLink::shapeTableKnowsPolygon()
@@ -2888,6 +2891,40 @@ void TestSectionGeometryLink::streetDraftsFollowTheModelUntilEdited()
     QVERIFY2(session->message().contains(QStringLiteral("S2")) &&
                  session->message().contains(QStringLiteral("removed")),
              qPrintable(session->message()));
+}
+
+void TestSectionGeometryLink::curveEditorListsTheBoundaries()
+{
+    using openswmmvis::ui::CurveEditorDialog;
+    auto layer = openLayer(dataPath(QStringLiteral("polygon_links.inp")));
+    QVERIFY(layer);
+    QUndoStack undo;
+    const ComprehensiveEditorRegistry::Entry *entry =
+        ComprehensiveEditorRegistry::instance().find(SWMMModelLayer::DataCurves);
+    QVERIFY(entry && entry->openBrowse && entry->openCreateNew && entry->openForObject);
+    // Each way into the Curve Editor lists the model's XPOLYGON curves beside its table curves.
+    const auto listsBoundaries = [](const char *how) {
+        CurveEditorDialog *dlg = nullptr;
+        for (QWidget *w : QApplication::topLevelWidgets())
+            if (auto *d = qobject_cast<CurveEditorDialog *>(w); d && d->isVisible())
+                dlg = d;
+        QVERIFY2(dlg, how);
+        QStringList names;
+        for (int r = 0; r < dlg->listView()->model()->rowCount(); ++r)
+            names << dlg->listView()->model()->index(r, 0).data().toString();
+        QVERIFY2(names.contains(QStringLiteral("SH1")) && names.contains(QStringLiteral("PCHAN")),
+                 qPrintable(QStringLiteral("%1: %2").arg(how, names.join(u' '))));
+        QPointer<CurveEditorDialog> closing = dlg;
+        dlg->close();
+        QTRY_VERIFY(!closing);
+    };
+    entry->openBrowse(layer.get(), &undo, nullptr);
+    listsBoundaries("browse");
+    entry->openCreateNew(layer.get(), &undo, nullptr);
+    listsBoundaries("create new");
+    QVERIFY(ComprehensiveEditorRegistry::instance().openForObject(
+        SWMMModelLayer::DataCurves, layer.get(), &undo, QStringLiteral("SH1"), nullptr));
+    listsBoundaries("for an object");
 }
 
 QTEST_MAIN(TestSectionGeometryLink)

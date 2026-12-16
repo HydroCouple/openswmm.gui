@@ -307,4 +307,16 @@ QVector<SectionVertex> SectionGeometryRegistry::engineCurveVertices(void *engine
                    : readVertices(static_cast<SWMM_Engine>(engineHandle), idx);
 }
 
+QStringList SectionGeometryRegistry::engineCurveLinks(void *engineHandle, const QString &name)
+{
+    const int idx = engineCurveIndex(engineHandle, name);
+    if (idx < 0)
+        return {};
+    auto *eng = static_cast<SWMM_Engine>(engineHandle);
+    QStringList links;
+    for (const int i : polygonLinksByCurve(eng).value(idx))
+        links << QString::fromUtf8(swmm_link_id(eng, i));
+    return links;
+}
+
 } // namespace openswmmvis::sectiongeometry

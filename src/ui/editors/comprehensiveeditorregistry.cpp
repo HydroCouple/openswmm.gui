@@ -13,6 +13,7 @@
 
 #include "aquifer/aquiferregistry.h"
 #include "curve/curveregistry.h"
+#include "sectiongeometry/sectiongeometryregistry.h"
 #include "inlet/inletregistry.h"
 #include "landuse/landuseregistry.h"
 #include "lid/lidcontrolregistry.h"
@@ -245,6 +246,13 @@ void openPatternsBrowse(SWMMModelLayer *layer, QUndoStack *stack, QWidget *paren
     dlg->show();
 }
 
+/*! The model's XPOLYGON curves, which the Curve Editor lists with the table curves. */
+openswmmvis::sectiongeometry::SectionGeometryRegistry *sectionCurves(SWMMModelLayer *layer)
+{
+    return qobject_cast<openswmmvis::sectiongeometry::SectionGeometryRegistry *>(
+        layer->ensureSectionGeometryRegistry());
+}
+
 /**
  * @param[in] layer Optional borrowed model; null no-op. Initialized registry/model must stay live
  *   while dialog uses it.
@@ -271,6 +279,7 @@ void openCurvesCreateNew(SWMMModelLayer *layer, QUndoStack *stack, QWidget *pare
     auto *dlg = CurveEditorDialog::createNew(reg, stack, parent);
     if (!dlg)
         return;
+    dlg->setSectionRegistry(sectionCurves(layer));
     dlg->setAttribute(Qt::WA_DeleteOnClose);
     dlg->show();
 }
@@ -299,6 +308,7 @@ void openCurvesBrowse(SWMMModelLayer *layer, QUndoStack *stack, QWidget *parent)
     if (!reg)
         return;
     auto *dlg = new CurveEditorDialog(reg, stack, parent);
+    dlg->setSectionRegistry(sectionCurves(layer));
     dlg->setAttribute(Qt::WA_DeleteOnClose);
     dlg->show();
 }
@@ -846,8 +856,11 @@ void openCurveForObject(SWMMModelLayer *layer, QUndoStack *stack, const QString 
     auto *reg = qobject_cast<CurveRegistry *>(layer->ensureCurveRegistry());
     if (!reg || !reg->findByName(name))
         return;
-    auto *dialog = projectEditor<CurveEditorDialog>(
-        layer, [=] { return new CurveEditorDialog(reg, stack, parent); });
+    auto *dialog = projectEditor<CurveEditorDialog>(layer, [=] {
+        auto *editor = new CurveEditorDialog(reg, stack, parent);
+        editor->setSectionRegistry(sectionCurves(layer));
+        return editor;
+    });
     dialog->openForCurve(name);
 }
 

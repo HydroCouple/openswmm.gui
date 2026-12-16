@@ -1457,63 +1457,6 @@ target_link_libraries(test_pattern_editor_dialog PRIVATE Qt6::Charts Qt6::Svg
     # chartpropertiesdialog.cpp (pulled in via ChartAxisFormatController) uses QPropertyModel.
     $<$<TARGET_EXISTS:QPropertyModel>:QPropertyModel>)
 
-# Slice BQ Phase 6.7.1 — CurveEditorDialog + CurveProvider + CurveRegistry
-# + CurvePointTableModel coverage. Self-contained.
-add_swmmvis_gui_test(test_curve_editor_dialog
-    test_curve_editor_dialog.cpp
-    ${CMAKE_SOURCE_DIR}/include/curve/curveprovider.h
-    ${CMAKE_SOURCE_DIR}/include/curve/curveregistry.h
-    ${CMAKE_SOURCE_DIR}/include/ui/panels/curvepointtablemodel.h
-    ${CMAKE_SOURCE_DIR}/include/ui/dialogs/curveeditordialog.h
-    ${CMAKE_SOURCE_DIR}/include/ui/widgets/interactivechartview.h
-    ${CMAKE_SOURCE_DIR}/src/curve/curveprovider.cpp
-    ${CMAKE_SOURCE_DIR}/src/curve/curveregistry.cpp
-    ${CMAKE_SOURCE_DIR}/src/ui/panels/curvepointtablemodel.cpp
-    ${CMAKE_SOURCE_DIR}/src/ui/dialogs/curveeditordialog.cpp
-    ${CMAKE_SOURCE_DIR}/src/plot/axisnumberformat.cpp
-    # Apply / Revert footer and session (Phase 5 of the Apply/Revert plan).
-    ${CMAKE_SOURCE_DIR}/include/ui/editors/dataobjectdraftsession.h
-    ${CMAKE_SOURCE_DIR}/src/ui/editors/dataobjectdraftsession.cpp
-    ${CMAKE_SOURCE_DIR}/src/core/swmmidentifier.cpp
-    ${CMAKE_SOURCE_DIR}/include/ui/theme/iconfactory.h
-    ${CMAKE_SOURCE_DIR}/src/ui/theme/iconfactory.cpp
-    ${CMAKE_SOURCE_DIR}/include/ui/theme/thememanager.h
-    ${CMAKE_SOURCE_DIR}/src/ui/theme/thememanager.cpp
-    ${CMAKE_SOURCE_DIR}/src/ui/widgets/interactivechartview.cpp
-    # CurveEditorDialog hosts a CurveEditChartView (which pushes curve undo
-    # commands); axis labels via PreferencesManager + NumberFormat.
-    ${CMAKE_SOURCE_DIR}/src/ui/widgets/curveeditchartview.cpp
-    ${CMAKE_SOURCE_DIR}/include/ui/widgets/curveeditchartview.h
-    ${CMAKE_SOURCE_DIR}/src/curve/curveundocommands.cpp
-    ${CMAKE_SOURCE_DIR}/include/curve/curveundocommands.h
-    ${CMAKE_SOURCE_DIR}/src/core/preferencesmanager.cpp
-    ${CMAKE_SOURCE_DIR}/include/core/preferencesmanager.h
-    # PreferencesManager custom color-ramp persistence references RasterColorRamp.
-    ${CMAKE_SOURCE_DIR}/src/render/colorramp.cpp
-    ${CMAKE_SOURCE_DIR}/include/render/colorramp.h
-    # CurveEditorDialog/EditChartView open ChartAxisFormatController.
-    ${CMAKE_SOURCE_DIR}/src/ui/widgets/chartaxisformatcontroller.cpp
-    ${CMAKE_SOURCE_DIR}/include/ui/widgets/chartaxisformatcontroller.h
-    # ChartAxisFormatController opens the shared ChartPropertiesDialog over a ChartProperties.
-    ${CMAKE_SOURCE_DIR}/src/plot/chartproperties.cpp
-    ${CMAKE_SOURCE_DIR}/include/plot/chartproperties.h
-    ${CMAKE_SOURCE_DIR}/src/ui/dialogs/chartpropertiesdialog.cpp
-    ${CMAKE_SOURCE_DIR}/src/ui/delegates/numberformatpropertydelegate.cpp
-    ${CMAKE_SOURCE_DIR}/include/ui/delegates/numberformatpropertydelegate.h
-    ${CMAKE_SOURCE_DIR}/include/ui/dialogs/chartpropertiesdialog.h
-    ${CMAKE_SOURCE_DIR}/src/plot/numberformat.cpp
-    # Issue #11 — UtcTimeAxis: referenced by ChartProperties, ChartAxisFormatController,
-    # InteractiveChartView and TimeseriesEditChartView.
-    ${CMAKE_SOURCE_DIR}/src/plot/utctimeaxis.cpp
-    ${CMAKE_SOURCE_DIR}/include/plot/utctimeaxis.h
-    ${CMAKE_SOURCE_DIR}/include/plot/numberformat.h
-    ${CMAKE_SOURCE_DIR}/src/core/unitsystem.cpp
-    ${CMAKE_SOURCE_DIR}/include/core/unitsystem.h
-)
-target_link_libraries(test_curve_editor_dialog PRIVATE Qt6::Charts Qt6::Svg
-    # chartpropertiesdialog.cpp (pulled in via ChartAxisFormatController) uses QPropertyModel.
-    $<$<TARGET_EXISTS:QPropertyModel>:QPropertyModel>)
-
 # Slice BQ Phase 6.7.4 — TransectEditorDialog + TransectProvider +
 # TransectRegistry + TransectListModel + TransectStationTableModel +
 # TransectChartView + TransectPropertyBag coverage. Self-contained — pulls
@@ -5111,6 +5054,15 @@ add_swmmvis_gui_test(test_section_geometry_link
     ${SWMMVIS_TEST_SOURCES}
     ${SWMMVIS_TEST_EXTRA_SOURCES})
 swmmvis_link_full_app_deps(test_section_geometry_link)
+
+# Slice BQ Phase 6.7.1 — CurveEditorDialog + CurveProvider + CurveRegistry + CurvePointTableModel
+# coverage. Links the app's sources: the dialog hosts the section geometry editor for XPOLYGON
+# curves (issue #15 Phase 6a).
+add_swmmvis_gui_test(test_curve_editor_dialog
+    test_curve_editor_dialog.cpp
+    ${SWMMVIS_TEST_SOURCES}
+    ${SWMMVIS_TEST_EXTRA_SOURCES})
+swmmvis_link_full_app_deps(test_curve_editor_dialog)
 
 add_swmmvis_gui_test(test_nodestructurebulk
     test_nodestructurebulk.cpp

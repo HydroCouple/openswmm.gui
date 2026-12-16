@@ -76,6 +76,9 @@ public:
     static QStringList engineCurveNames(void *engineHandle);
     /** @return Vertices of the XPOLYGON curve \p name in \p engineHandle; empty when none. */
     static QVector<SectionVertex> engineCurveVertices(void *engineHandle, const QString &name);
+    /** @return Names of the POLYGON links of \p engineHandle drawn from the XPOLYGON curve
+     *  \p name, in link order. */
+    static QStringList engineCurveLinks(void *engineHandle, const QString &name);
 
 signals:
     void providerAdded(openswmmvis::sectiongeometry::SectionGeometryProvider *provider);

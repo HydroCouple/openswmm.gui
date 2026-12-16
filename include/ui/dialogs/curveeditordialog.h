@@ -30,7 +30,8 @@
 #ifndef OPENSWMMVIS_UI_DIALOGS_CURVEEDITORDIALOG_H
 #define OPENSWMMVIS_UI_DIALOGS_CURVEEDITORDIALOG_H
 
-#include "curve/curveprovider.h" // Params held per draft
+#include "curve/curveprovider.h"                     // Params held per draft
+#include "sectiongeometry/sectiongeometryprovider.h" // SectionVertex held per draft
 
 #include <QDialog>
 #include <QMetaObject>
@@ -69,6 +70,14 @@ namespace openswmmvis::curve
 {
 class CurveProvider;
 class CurveRegistry;
+}
+namespace openswmmvis::sectiongeometry
+{
+class SectionGeometryRegistry;
+}
+namespace openswmmvis::sectionview
+{
+class SectionGeometryEditor;
 }
 
 namespace openswmmvis::ui
@@ -147,6 +156,13 @@ public:
      * visible. Does not create a curve, validate context again or retain the string.
      */
     void openForCurve(const QString &name);
+
+    /*! \brief List the XPOLYGON curves of \p registry (borrowed, tracked) too, as the type
+     *  "XPolygon (section boundary)", and edit them in the section geometry editor: on a draft
+     *  copy, written by Apply with the table curves, which builds the POLYGON links drawn from
+     *  them again. New, Rename and Delete reach them through \p registry. Null lists table
+     *  curves only. */
+    void setSectionRegistry(openswmmvis::sectiongeometry::SectionGeometryRegistry *registry);
 
     /**
      * @brief Read the current draft/edit mode flag without inspecting context validity.
@@ -491,6 +507,36 @@ private:
     void revertDrafts_();
     /// Italic list rows for curves holding unapplied changes.
     void refreshDraftMarks_();
+
+    // ── XPOLYGON curves (issue #15 Phase 6a), held by the section registry ─────
+    /*! One boundary opened here: the model's provider, the copy the section editor edits, and
+     *  the vertices the copy was seeded with. */
+    struct SectionDraft {
+        QPointer<openswmmvis::sectiongeometry::SectionGeometryProvider> live;
+        openswmmvis::sectiongeometry::SectionGeometryProvider *copy = nullptr;
+        QVector<openswmmvis::sectiongeometry::SectionVertex> base;
+    };
+    /// A list row for \p p: UserRole+3 holds it, UserRole+1 stays empty (no table curve).
+    void addSectionItem_(openswmmvis::sectiongeometry::SectionGeometryProvider *p);
+    /// The boundary of list-model row \p src, or null for a table curve.
+    openswmmvis::sectiongeometry::SectionGeometryProvider *sectionAt_(const QModelIndex &src) const;
+    void selectSectionInList_(openswmmvis::sectiongeometry::SectionGeometryProvider *p);
+    /// Show \p live's draft in the section editor; null shows the table and chart again.
+    void bindSection_(openswmmvis::sectiongeometry::SectionGeometryProvider *live);
+    /// The draft copy of \p live, made on first use; null for null.
+    openswmmvis::sectiongeometry::SectionGeometryProvider *
+    sectionCopyFor_(openswmmvis::sectiongeometry::SectionGeometryProvider *live);
+    /// The model's boundary changed: follow it when unedited, else report the conflict.
+    void onSectionLiveChanged_(openswmmvis::sectiongeometry::SectionGeometryProvider *live);
+    /// The model's boundary is going away: its row and its draft go.
+    void onSectionRemoved_(openswmmvis::sectiongeometry::SectionGeometryProvider *live);
+
+    QPointer<openswmmvis::sectiongeometry::SectionGeometryRegistry> m_sectionRegistry;
+    QPointer<openswmmvis::sectiongeometry::SectionGeometryProvider> m_currentSection;
+    QVector<SectionDraft> m_sectionDrafts;
+    openswmmvis::sectionview::SectionGeometryEditor *m_sectionEditor = nullptr;
+    QWidget *m_tablePane = nullptr; ///< Hidden while a boundary is shown.
+    QWidget *m_chartPane = nullptr; ///< Hidden while a boundary is shown.
 
     QVector<Draft> m_drafts;
     QPointer<openswmmvis::curve::CurveProvider> m_edited; ///< Draft copy of m_current.

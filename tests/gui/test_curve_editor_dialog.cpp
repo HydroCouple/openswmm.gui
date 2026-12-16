@@ -30,19 +30,27 @@
 #include "curve/curveregistry.h"
 #include "dialog_a11y_checks.h"
 #include "ui/dialogs/curveeditordialog.h"
+#include "sectiongeometry/sectiongeometryprovider.h"
+#include "sectiongeometry/sectiongeometryregistry.h"
 #include "ui/editors/dataobjectdraftsession.h"
 #include "ui/panels/curvepointtablemodel.h"
 #include "ui/util/usernotice.h"
+#include "ui/models/sectionvertextablemodel.h"
+#include "ui/sectionview/sectiongeometryeditor.h"
 #include "ui/widgets/curveeditchartview.h"
 
 #include <openswmm/engine/openswmm_engine.h>
+#include <openswmm/engine/openswmm_links.h>
 #include <openswmm/engine/openswmm_model.h>
 #include <openswmm/engine/openswmm_tables.h>
+#include <openswmm/engine/openswmm_xsect.h>
 
 #include <QAccessible>
 #include <QChartView>
 #include <QStatusBar>
 #include <QComboBox>
+#include <QDir>
+#include <QMessageBox>
 #include <QAction>
 #include <QClipboard>
 #include <QFile>
@@ -71,6 +79,10 @@ using openswmmvis::curve::CurveType;
 using openswmmvis::ui::CurveEditorDialog;
 using openswmmvis::ui::CurvePointTableModel;
 using openswmmvis::ui::NoticeSeverity;
+using openswmmvis::sectiongeometry::SectionGeometryProvider;
+using openswmmvis::sectiongeometry::SectionGeometryRegistry;
+using openswmmvis::sectiongeometry::SectionVertex;
+using openswmmvis::sectionview::SectionGeometryEditor;
 
 namespace
 {
@@ -124,6 +136,93 @@ QPushButton *findCreateBtn(CurveEditorDialog *dlg)
             b->parentWidget()->objectName() == QStringLiteral("curveCreateCard"))
             return b;
     return nullptr;
+}
+
+constexpr int kXpolygonType = 13; // the engine's table type of an XPOLYGON curve
+
+/*! Engine opened on section_geometry/polygon_sections.inp (C1 POLYGON on PCIRC, C2 POLYGON on
+ *  PCHAN at scale 0.5, STORE1 a storage curve), destroyed on scope exit. */
+struct PolygonFixture {
+    SWMM_Engine eng = nullptr;
+    PolygonFixture()
+    {
+        const QString dir = qEnvironmentVariable("SWMMVIS_GUI_TEST_DATA", QStringLiteral("."));
+        const QByteArray inp =
+            QDir(dir).filePath(QStringLiteral("section_geometry/polygon_sections.inp")).toUtf8();
+        eng = swmm_engine_create();
+        if (eng && swmm_engine_open(eng, inp.constData(), nullptr, nullptr, nullptr) != SWMM_OK) {
+            swmm_engine_destroy(eng);
+            eng = nullptr;
+        }
+    }
+    ~PolygonFixture()
+    {
+        if (eng) {
+            swmm_engine_close(eng);
+            swmm_engine_destroy(eng);
+        }
+    }
+    PolygonFixture(const PolygonFixture &) = delete;
+    PolygonFixture &operator=(const PolygonFixture &) = delete;
+};
+
+/*! Full depth of link \p link's section in \p eng, or -1. */
+double linkFullDepth(SWMM_Engine eng, const char *link)
+{
+    SWMM_XSect h = nullptr;
+    if (swmm_link_create_xsect(eng, swmm_link_index(eng, link), &h) != SWMM_OK)
+        return -1.0;
+    double y = 0, a = 0, r = 0, w = 0, s = 0, am = 0;
+    swmm_xsect_full_properties(h, &y, &a, &r, &w, &s, &am);
+    swmm_xsect_free(h);
+    return y;
+}
+
+/*! The list row (view model) showing \p name, or an invalid index. */
+QModelIndex listRow(CurveEditorDialog &dlg, const QString &name)
+{
+    QAbstractItemModel *list = dlg.listView()->model();
+    for (int r = 0; r < list->rowCount(); ++r)
+        if (list->index(r, 0).data().toString() == name)
+            return list->index(r, 0);
+    return {};
+}
+
+/*! Show \p name in the editor, as a click in the list does. */
+bool pick(CurveEditorDialog &dlg, const QString &name)
+{
+    const QModelIndex row = listRow(dlg, name);
+    if (!row.isValid())
+        return false;
+    dlg.listView()->setCurrentIndex(row);
+    return true;
+}
+
+/*! The boundary the section editor shows (a draft copy), or null. */
+SectionGeometryProvider *shownSection(CurveEditorDialog &dlg)
+{
+    auto *editor = dlg.findChild<SectionGeometryEditor *>(QStringLiteral("curve_sectionEditor"));
+    return editor ? qobject_cast<SectionGeometryProvider *>(editor->source()) : nullptr;
+}
+
+/*! The section editor's vertex table. */
+QAbstractItemModel *vertexTable(CurveEditorDialog &dlg)
+{
+    auto *view = dlg.findChild<QTableView *>(QStringLiteral("sectionVertexTable"));
+    return view ? view->model() : nullptr;
+}
+
+/*! Index of the curve \p name with table type \p type in \p eng, or -1. */
+int tableIndexOfType(SWMM_Engine eng, const char *name, int type)
+{
+    for (int i = 0, n = swmm_table_count(eng); i < n; ++i) {
+        int t = -1;
+        const char *id = swmm_table_id(eng, i);
+        if (swmm_table_get_type(eng, i, &t) == SWMM_OK && t == type && id &&
+            QString::fromUtf8(id) == QString::fromUtf8(name))
+            return i;
+    }
+    return -1;
 }
 
 } // namespace
@@ -1067,6 +1166,288 @@ private slots:
         QVERIFY(draft->params() == edited);
         QVERIFY(p->params() == applied);
         QCOMPARE(stack.count(), 0);
+    }
+    // Issue #15 Phase 6a: an XPOLYGON curve is listed with the table curves, is a type of the
+    // filter, and is edited in the section geometry editor on a draft copy.
+    void xpolygonCurvesAreListedAndEditedInTheSectionEditor()
+    {
+        using Column = openswmmvis::ui::SectionVertexTableModel::Column;
+        const auto restore = qScopeGuard([] { UnitSystem::setActiveProject(nullptr); });
+        UnitSystem us;
+        us.setFlowUnits(swmm_CFS);
+        UnitSystem::setActiveProject(&us);
+        PolygonFixture f;
+        QVERIFY(f.eng);
+        CurveRegistry curves;
+        SectionGeometryRegistry sections;
+        QVERIFY(curves.loadFromEngine(f.eng) >= 1);
+        QCOMPARE(sections.loadFromEngine(f.eng), 2);
+        QUndoStack stack;
+        CurveEditorDialog dlg(&curves, &stack);
+        dlg.setSectionRegistry(&sections);
+        dlg.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&dlg));
+        QVERIFY(listRow(dlg, QStringLiteral("STORE1")).isValid());
+        QVERIFY(listRow(dlg, QStringLiteral("PCIRC")).isValid());
+        QVERIFY(listRow(dlg, QStringLiteral("PCHAN")).isValid());
+        // The filter's XPOLYGON type keeps the two boundaries.
+        auto *filter = dlg.findChild<QComboBox *>(QStringLiteral("curve_filterCombo"));
+        QVERIFY(filter && filter->findData(kXpolygonType) >= 0);
+        filter->setCurrentIndex(filter->findData(kXpolygonType));
+        QCOMPARE(dlg.listView()->model()->rowCount(), 2);
+
+        // PCHAN is drawn in the section editor, on a copy, in place of the table and chart.
+        QVERIFY(pick(dlg, QStringLiteral("PCHAN")));
+        auto *editor =
+            dlg.findChild<SectionGeometryEditor *>(QStringLiteral("curve_sectionEditor"));
+        QVERIFY(editor && editor->isVisible());
+        QVERIFY(!dlg.pointTable()->isVisible() && !dlg.chartView()->isVisible());
+        SectionGeometryProvider *live = sections.findByName(QStringLiteral("PCHAN"));
+        SectionGeometryProvider *shown = shownSection(dlg);
+        QVERIFY(live && shown && shown != live);
+        QVERIFY(shown->vertices() == live->vertices());
+        QCOMPARE(dlg.currentProvider(), nullptr);
+        swmmvis_test::assertDialogA11y(&dlg);
+        // The vertex table carries the project's length unit.
+        QCOMPARE(vertexTable(dlg)->headerData(Column::X, Qt::Horizontal).toString(),
+                 QStringLiteral("X (ft)"));
+        us.setFlowUnits(swmm_CMS);
+        QCOMPARE(vertexTable(dlg)->headerData(Column::X, Qt::Horizontal).toString(),
+                 QStringLiteral("X (m)"));
+
+        // A table curve brings the table and chart back.
+        filter->setCurrentIndex(0);
+        QVERIFY(pick(dlg, QStringLiteral("STORE1")));
+        QVERIFY(!editor->isVisible() && dlg.pointTable()->isVisible());
+        QCOMPARE(dlg.currentProvider(), curves.findByName(QStringLiteral("STORE1")));
+        // A table curve's type box has no XPOLYGON: a table is not a boundary.
+        auto *type = dlg.findChild<QComboBox *>(QStringLiteral("curve_typeCombo"));
+        QVERIFY(type && type->findData(kXpolygonType) < 0);
+    }
+
+    // Boundary edits stay in the draft (the editor's Undo) until Apply, which writes the curve and
+    // builds the POLYGON links drawn from it again, as one project Undo step without the editor.
+    void xpolygonDraftAppliesAndRebuildsItsLinks()
+    {
+        using Column = openswmmvis::ui::SectionVertexTableModel::Column;
+        PolygonFixture f;
+        QVERIFY(f.eng);
+        CurveRegistry curves;
+        SectionGeometryRegistry sections;
+        curves.loadFromEngine(f.eng);
+        QCOMPARE(sections.loadFromEngine(f.eng), 2);
+        const auto engineY0 = [&f] {
+            const QVector<SectionVertex> v =
+                SectionGeometryRegistry::engineCurveVertices(f.eng, QStringLiteral("PCHAN"));
+            return v.isEmpty() ? -1.0 : v.first().y;
+        };
+        QCOMPARE(engineY0(), 4.8);
+        QVERIFY(qAbs(linkFullDepth(f.eng, "C2") - 2.4) < 1e-9);
+        SectionGeometryProvider *live = sections.findByName(QStringLiteral("PCHAN"));
+        QVERIFY(live);
+
+        QUndoStack stack;
+        QPointer<CurveEditorDialog> dlg = new CurveEditorDialog(&curves, &stack);
+        dlg->setSectionRegistry(&sections);
+        QVERIFY(pick(*dlg, QStringLiteral("PCHAN")));
+        QAbstractItemModel *table = vertexTable(*dlg);
+        QVERIFY(table);
+        // Twice as tall: two steps of the editor's Undo, nothing in the model.
+        QVERIFY(table->setData(table->index(0, Column::Y), 9.6));
+        QVERIFY(table->setData(table->index(3, Column::Y), 9.6));
+        QCOMPARE(dlg->draftUndoStack()->count(), 2);
+        QVERIFY(dlg->draftSession()->hasDraft());
+        QCOMPARE(live->vertices().first().y, 4.8);
+        QCOMPARE(engineY0(), 4.8);
+        QCOMPARE(stack.count(), 0);
+        QVERIFY(listRow(*dlg, QStringLiteral("PCHAN")).data(Qt::FontRole).value<QFont>().italic());
+        // Undo in the editor gives the step back; Redo takes it again.
+        dlg->draftUndoStack()->undo();
+        QCOMPARE(shownSection(*dlg)->vertices().at(3).y, 4.8);
+        dlg->draftUndoStack()->redo();
+
+        // Apply: the curve, and C2 built from it again (scale 0.5: 4.8 deep).
+        QVERIFY(dlg->draftSession()->apply());
+        QCOMPARE(engineY0(), 9.6);
+        QCOMPARE(live->vertices().first().y, 9.6);
+        QVERIFY2(qAbs(linkFullDepth(f.eng, "C2") - 4.8) < 1e-9,
+                 qPrintable(QString::number(linkFullDepth(f.eng, "C2"))));
+        QCOMPARE(stack.count(), 1);
+        QVERIFY(!listRow(*dlg, QStringLiteral("PCHAN")).data(Qt::FontRole).value<QFont>().italic());
+        // With the editor open, project Undo is a change elsewhere: the applied draft follows it.
+        stack.undo();
+        QCOMPARE(shownSection(*dlg)->vertices().first().y, 4.8);
+        QVERIFY(!dlg->draftSession()->hasDraft());
+        stack.redo();
+        QCOMPARE(shownSection(*dlg)->vertices().first().y, 9.6);
+
+        delete dlg; // the step must not need the editor
+        stack.undo();
+        QCOMPARE(engineY0(), 4.8);
+        QCOMPARE(live->vertices().first().y, 4.8);
+        QVERIFY(qAbs(linkFullDepth(f.eng, "C2") - 2.4) < 1e-9);
+        stack.redo();
+        QCOMPARE(engineY0(), 9.6);
+    }
+
+    // A boundary the engine cannot use (crossing chords) is shown but not applied.
+    void xpolygonInvalidBoundaryIsNotApplied()
+    {
+        using Column = openswmmvis::ui::SectionVertexTableModel::Column;
+        PolygonFixture f;
+        QVERIFY(f.eng);
+        CurveRegistry curves;
+        SectionGeometryRegistry sections;
+        curves.loadFromEngine(f.eng);
+        QCOMPARE(sections.loadFromEngine(f.eng), 2);
+        const QVector<SectionVertex> before =
+            SectionGeometryRegistry::engineCurveVertices(f.eng, QStringLiteral("PCHAN"));
+        QUndoStack stack;
+        CurveEditorDialog dlg(&curves, &stack);
+        dlg.setSectionRegistry(&sections);
+        QVERIFY(pick(dlg, QStringLiteral("PCHAN")));
+        QAbstractItemModel *table = vertexTable(dlg);
+        QVERIFY(table);
+        // The top corners swap sides: the walls cross.
+        QVERIFY(table->setData(table->index(0, Column::X), 4.0));
+        QVERIFY(table->setData(table->index(3, Column::X), -4.0));
+        QVERIFY(dlg.draftSession()->hasDraft());
+        const QString why = shownSection(dlg)->validation().message;
+        QVERIFY(!shownSection(dlg)->validation().ok() && !why.isEmpty());
+        QVERIFY(!dlg.draftSession()->apply());
+        QCOMPARE(dlg.draftSession()->state(),
+                 openswmmvis::ui::DataObjectDraftSession::State::Rejected);
+        // The message names the curve and says what is wrong with it.
+        QVERIFY2(dlg.draftSession()->message().contains(QStringLiteral("PCHAN")) &&
+                     dlg.draftSession()->message().contains(why),
+                 qPrintable(dlg.draftSession()->message()));
+        QVERIFY(SectionGeometryRegistry::engineCurveVertices(f.eng, QStringLiteral("PCHAN")) ==
+                before);
+        QVERIFY(sections.findByName(QStringLiteral("PCHAN"))->vertices() == before);
+        QCOMPARE(stack.count(), 0);
+        QCOMPARE(shownSection(dlg)->vertices().first().x, 4.0); // the draft is kept
+    }
+
+    // Not edited, a boundary's draft follows changes made elsewhere; edited, it is kept and the
+    // change elsewhere is reported.
+    void xpolygonDraftFollowsTheModelUntilEdited()
+    {
+        using Column = openswmmvis::ui::SectionVertexTableModel::Column;
+        PolygonFixture f;
+        QVERIFY(f.eng);
+        CurveRegistry curves;
+        SectionGeometryRegistry sections;
+        curves.loadFromEngine(f.eng);
+        QCOMPARE(sections.loadFromEngine(f.eng), 2);
+        SectionGeometryProvider *live = sections.findByName(QStringLiteral("PCHAN"));
+        QVERIFY(live);
+        QUndoStack stack;
+        CurveEditorDialog dlg(&curves, &stack);
+        dlg.setSectionRegistry(&sections);
+        QVERIFY(pick(dlg, QStringLiteral("PCHAN")));
+        QVector<SectionVertex> v = live->vertices();
+        v[0].y = v[3].y = 6.0;
+        QVERIFY(live->setAllVertices(v));
+        QCOMPARE(shownSection(dlg)->vertices().first().y, 6.0);
+        QVERIFY(!dlg.draftSession()->hasDraft());
+
+        QAbstractItemModel *table = vertexTable(dlg);
+        QVERIFY(table && table->setData(table->index(0, Column::Y), 7.0));
+        v[0].y = v[3].y = 5.0;
+        QVERIFY(live->setAllVertices(v));
+        QCOMPARE(shownSection(dlg)->vertices().first().y, 7.0);
+        QCOMPARE(dlg.draftSession()->state(),
+                 openswmmvis::ui::DataObjectDraftSession::State::Conflict);
+
+        // Deleted elsewhere, the curve takes its draft and the draft's Undo steps with it.
+        sections.remove(live);
+        QCOMPARE(dlg.draftUndoStack()->count(), 0);
+        QVERIFY(!dlg.draftSession()->hasDraft());
+    }
+
+    // New with the XPOLYGON type adds a boundary to the engine at once; names of both kinds of
+    // curve are taken; Rename and Delete go through the section registry, Delete says what uses
+    // the curve, and Undo brings it back.
+    void xpolygonCurvesAreCreatedRenamedAndDeleted()
+    {
+        PolygonFixture f;
+        QVERIFY(f.eng);
+        CurveRegistry curves;
+        SectionGeometryRegistry sections;
+        curves.loadFromEngine(f.eng);
+        QCOMPARE(sections.loadFromEngine(f.eng), 2);
+        QUndoStack stack;
+        CurveEditorDialog dlg(&curves, &stack);
+        dlg.setSectionRegistry(&sections);
+
+        dlg.invokeNew();
+        auto *createType = dlg.findChild<QComboBox *>(QStringLiteral("curve_createTypeCombo"));
+        QLineEdit *name = findCreateNameEdit(&dlg);
+        QVERIFY(createType && name && createType->findData(kXpolygonType) >= 0);
+        createType->setCurrentIndex(createType->findData(kXpolygonType));
+        name->setText(QStringLiteral("STORE1"));
+        QVERIFY(!dlg.isCreateEnabled());
+        name->setText(QStringLiteral("PCIRC"));
+        QVERIFY(!dlg.isCreateEnabled());
+        createType->setCurrentIndex(createType->findData(int(CurveType::Storage)));
+        QVERIFY(!dlg.isCreateEnabled()); // a table curve cannot take a boundary's name either
+        createType->setCurrentIndex(createType->findData(kXpolygonType));
+        name->setText(QStringLiteral("PNEW"));
+        QVERIFY(dlg.isCreateEnabled());
+        dlg.submitCreateNew();
+        SectionGeometryProvider *created = sections.findByName(QStringLiteral("PNEW"));
+        QVERIFY(created && created->vertexCount() == 4);
+        QVERIFY(tableIndexOfType(f.eng, "PNEW", kXpolygonType) >= 0);
+        QCOMPARE(SectionGeometryRegistry::engineCurveVertices(f.eng, QStringLiteral("PNEW")).size(),
+                 4);
+        QVERIFY(shownSection(dlg) && shownSection(dlg)->vertices() == created->vertices());
+        QCOMPARE(stack.count(), 1);
+
+        // Rename: the engine curve follows.
+        QVERIFY(pick(dlg, QStringLiteral("PCHAN")));
+        QVERIFY(dlg.renameCurrent(QStringLiteral("PCH2")));
+        QVERIFY(sections.findByName(QStringLiteral("PCH2")));
+        QVERIFY(tableIndexOfType(f.eng, "PCH2", kXpolygonType) >= 0);
+        QVERIFY(listRow(dlg, QStringLiteral("PCH2")).isValid());
+        QCOMPARE(stack.count(), 2);
+        // Renamed in the list itself.
+        QVERIFY(dlg.listView()->model()->setData(listRow(dlg, QStringLiteral("PCH2")),
+                                                 QStringLiteral("PCH3")));
+        QVERIFY(sections.findByName(QStringLiteral("PCH3")));
+        QVERIFY(tableIndexOfType(f.eng, "PCH3", kXpolygonType) >= 0);
+        QCOMPARE(stack.count(), 3);
+
+        // Delete PCIRC, which C1 uses: the question says so; No keeps it.
+        QVERIFY(pick(dlg, QStringLiteral("PCIRC")));
+        QPushButton *del = nullptr;
+        for (QPushButton *b : dlg.findChildren<QPushButton *>())
+            if (b->text() == QStringLiteral("Delete"))
+                del = b;
+        QVERIFY(del && del->isEnabled());
+        QString asked;
+        QTimer::singleShot(0, &dlg, [&asked] {
+            if (auto *box = qobject_cast<QMessageBox *>(QApplication::activeModalWidget())) {
+                asked = box->text();
+                box->button(QMessageBox::No)->click();
+            }
+        });
+        del->click();
+        QVERIFY2(asked.contains(QStringLiteral("C1")), qPrintable(asked));
+        QVERIFY(sections.findByName(QStringLiteral("PCIRC")));
+        const QVector<SectionVertex> kept =
+            SectionGeometryRegistry::engineCurveVertices(f.eng, QStringLiteral("PCIRC"));
+        QCOMPARE(kept.size(), 4);
+        dlg.deleteCurrentSilently();
+        QVERIFY(!sections.findByName(QStringLiteral("PCIRC")));
+        QCOMPARE(tableIndexOfType(f.eng, "PCIRC", kXpolygonType), -1);
+        QVERIFY(!listRow(dlg, QStringLiteral("PCIRC")).isValid());
+        stack.undo();
+        SectionGeometryProvider *back = sections.findByName(QStringLiteral("PCIRC"));
+        QVERIFY(back && back->vertexCount() == 4);
+        QVERIFY(tableIndexOfType(f.eng, "PCIRC", kXpolygonType) >= 0);
+        QVERIFY(SectionGeometryRegistry::engineCurveVertices(f.eng, QStringLiteral("PCIRC")) ==
+                kept);
+        QVERIFY(listRow(dlg, QStringLiteral("PCIRC")).isValid());
     }
 };
 
