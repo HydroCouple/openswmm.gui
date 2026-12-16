@@ -52,6 +52,13 @@ QVector<XsectDimensionHandle> xsectDimensionHandles(int shape, const std::array<
 double xsectDimensionValue(int shape, int slot, const std::array<double, 4> &geom,
                            const QPointF &point, bool si);
 
+/*! \brief \p value (from xsectDimensionValue) rounded to \p decimals places, for a box that
+ *  holds that many: where the rounding takes it past a limit the engine refuses, it steps back
+ *  toward \p geom's value one place at a time, and a length above 0 does not round to 0.
+ * @return The rounded value; \p geom's value when no rounded value near \p value is taken. */
+double xsectDimensionRounded(int shape, int slot, const std::array<double, 4> &geom, double value,
+                             int decimals, bool si);
+
 } // namespace openswmmvis::sectionview
 
 #endif // OPENSWMMVIS_SECTIONVIEW_XSECTDIMENSIONHANDLES_H

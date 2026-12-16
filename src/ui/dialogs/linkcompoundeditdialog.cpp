@@ -29,9 +29,11 @@
 #include "ui/editors/dataobjectdraftsession.h"
 #include "ui/properties/xsectshapegeom.h" // shared shape/geom metadata
 #include "ui/sectionview/parametricsection.h"
+#include "ui/sectionview/sectiongeometrycanvas.h"
 #include "ui/sectionview/sectiongeometryeditor.h"
 #include "ui/sectionview/sectionmodelbuilders.h"
 #include "ui/sectionview/sectionpreviewwidget.h"
+#include "ui/sectionview/xsectdimensionhandles.h"
 #include "ui/sectionview/xsecticonrenderer.h"
 #include "ui/sectionview/xsectsampler.h"
 #include "ui/widgets/labeledcontrols.h"
@@ -49,6 +51,7 @@
 #include <cmath>
 #include <utility>
 
+#include <QApplication>
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDialogButtonBox>
@@ -186,6 +189,31 @@ transectSampler(const openswmmvis::transect::TransectProvider &t, bool si)
         stations, elevations, t.xLeftBank() * m, t.xRightBank() * m, t.nLeftBank(), t.nChannel(),
         t.nRightBank(), t.meanderFactor(), si);
 }
+
+//! One drag of a dimension handle: the geom box it set, from and to.
+class SetGeomBoxCommand : public QUndoCommand
+{
+public:
+    SetGeomBoxCommand(QDoubleSpinBox *box, double from, double to, const QString &text)
+        : QUndoCommand(text), m_box(box), m_from(from), m_to(to)
+    {
+    }
+    void undo() override
+    {
+        if (m_box)
+            m_box->setValue(m_from);
+    }
+    void redo() override
+    {
+        if (m_box)
+            m_box->setValue(m_to);
+    }
+
+private:
+    QPointer<QDoubleSpinBox> m_box;
+    double m_from;
+    double m_to;
+};
 
 //! A shape the engine builds from its four geom values alone, which the editor draws.
 bool isParametricShape(int shape)
@@ -592,11 +620,54 @@ void LinkCompoundEditDialog::buildXSectionPage()
         m_xsParametric = new openswmmvis::sectionview::ParametricSection(this);
         m_xsGeometryUndo = new QUndoStack(this);
         m_xsGeometryUndo->setObjectName(QStringLiteral("xsectGeometryUndo"));
+        m_xsDimensionUndo = new QUndoStack(this);
+        m_xsDimensionUndo->setObjectName(QStringLiteral("xsectDimensionUndo"));
         m_xsEditor = new openswmmvis::sectionview::SectionGeometryEditor(m_xsViewStack);
         m_xsEditor->setObjectName(QStringLiteral("xsectGeometryEditor"));
         m_xsEditor->setUndoStack(m_xsGeometryUndo);
         m_xsEditor->setUnitsSuffix(previewUnits().lengthLabel);
         m_xsViewStack->addWidget(m_xsEditor);
+
+        // A dimension handle dragged on the drawing sets its geom box, the draft; one drag is one
+        // step of the editor's Undo. The focused box accents its handle.
+        const auto box = [this](int slot) {
+            return slot == 1   ? m_xsGeom1Spin
+                   : slot == 2 ? m_xsGeom2Spin
+                   : slot == 3 ? m_xsGeom3Spin
+                               : m_xsGeom4Spin;
+        };
+        const auto label = [this](int slot) {
+            return slot == 1   ? m_xsGeom1Label
+                   : slot == 2 ? m_xsGeom2Label
+                   : slot == 3 ? m_xsGeom3Label
+                               : m_xsGeom4Label;
+        };
+        auto *drawing = m_xsEditor->canvas();
+        connect(drawing, &openswmmvis::sectionview::SectionGeometryCanvas::dimensionDragged, this,
+                [this, box](int slot, double value) {
+                    // The box holds a few places: the nearest value it holds that the engine
+                    // takes.
+                    QDoubleSpinBox *b = box(slot);
+                    b->setValue(openswmmvis::sectionview::xsectDimensionRounded(
+                        m_xsParametric->shape(), slot, m_xsParametric->geometry(), value,
+                        b->decimals(), m_xsParametric->si()));
+                });
+        connect(drawing, &openswmmvis::sectionview::SectionGeometryCanvas::dimensionDragFinished,
+                this, [this, box, label](int slot, double from) {
+                    QDoubleSpinBox *b = box(slot);
+                    if (b->value() != from)
+                        m_xsDimensionUndo->push(new SetGeomBoxCommand(
+                            b, from, b->value(), tr("Change %1").arg(label(slot)->text())));
+                });
+        // The drawing is the context: no focus change reaches it once it is gone.
+        connect(qApp, &QApplication::focusChanged, drawing,
+                [drawing, box](QWidget *, QWidget *now) {
+                    int slot = 0;
+                    for (int i = 1; i <= 4 && now; ++i)
+                        if (box(i) == now || box(i)->isAncestorOf(now))
+                            slot = i;
+                    drawing->setAccentedSlot(slot);
+                });
     }
 
     m_xsSplitter->addWidget(m_xsShapeList);
@@ -624,6 +695,9 @@ void LinkCompoundEditDialog::buildXSectionPage()
             [this](QListWidgetItem *cur, QListWidgetItem *prev) {
                 if (m_xsSuppressApply || !cur)
                     return;
+                // A dimension drag's step sets a box of the shape it was made on.
+                if (m_xsDimensionUndo)
+                    m_xsDimensionUndo->clear();
                 // A polygon starts at scale 1, closed, with no curve: the old diameter is not a
                 // scale, and nothing is written until a curve is picked.
                 const auto polygon = [](QListWidgetItem *item) {
@@ -1127,6 +1201,8 @@ bool LinkCompoundEditDialog::eventFilter(QObject *object, QEvent *event)
 void LinkCompoundEditDialog::loadXsectFromEngine()
 {
     clearCurveDrafts(); // the picked curve is seeded again from the model
+    if (m_xsDimensionUndo)
+        m_xsDimensionUndo->clear(); // its steps set the boxes the model refills
     const int idx = linkIdx();
     if (idx >= 0) {
         int shape = 0;
@@ -1380,11 +1456,18 @@ void LinkCompoundEditDialog::syncXsectEditor()
     // A parametric shape is drawn in the editor at the geom boxes' values.
     const bool parametric = cur && isParametricShape(shape);
     if (parametric) {
+        // Another shape is a new drawing.
+        const bool shown = m_xsEditor->source() == m_xsParametric;
+        const bool newShape = shown && m_xsParametric->shape() != shape;
         m_xsParametric->setGeometry(shape, m_xsGeom1Spin->value(), m_xsGeom2Spin->value(),
                                     m_xsGeom3Spin->value(), m_xsGeom4Spin->value(),
                                     previewUnits().si);
-        if (m_xsEditor->source() != m_xsParametric)
+        if (!shown) {
             m_xsEditor->setParametricSection(m_xsParametric);
+            m_xsEditor->setUndoStack(m_xsDimensionUndo);
+        } else if (newShape) {
+            m_xsEditor->canvas()->zoomToExtents();
+        }
     }
     m_xsViewStack->setCurrentWidget(draft || parametric ? static_cast<QWidget *>(m_xsEditor)
                                                         : m_xsPreview);
@@ -1406,6 +1489,7 @@ void LinkCompoundEditDialog::syncXsectEditor()
             m_xsGeometryUndo->clear(); // its steps edit the curve shown before
         m_xsEditorCurve = name;
         m_xsEditor->setProvider(draft);
+        m_xsEditor->setUndoStack(m_xsGeometryUndo);
         // The section Convert replaced, dashed under the curve it made; the note names it.
         m_xsEditor->propertiesChart()->setReference(
             converted ? tr("Original") : QString(),

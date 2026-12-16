@@ -71,6 +71,8 @@ public:
     void commitOpenEditor();
     /** @return The properties chart (owned by the editor). */
     ui::SectionPropertiesChartView *propertiesChart() const noexcept { return m_chart; }
+    /** @return The drawing (owned by the editor). */
+    SectionGeometryCanvas *canvas() const noexcept { return m_canvas; }
 
 private:
     QPointer<sectiongeometry::SectionGeometryProvider> m_provider;

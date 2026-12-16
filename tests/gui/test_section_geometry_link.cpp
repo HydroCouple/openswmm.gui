@@ -56,6 +56,7 @@
 #include <QLineSeries>
 #include <QListWidget>
 #include <QMessageBox>
+#include <QMouseEvent>
 #include <QProgressBar>
 #include <QPushButton>
 #include <QRegularExpression>
@@ -66,8 +67,10 @@
 #include <QTest>
 #include <QTimer>
 #include <QUndoStack>
+#include <QWheelEvent>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <memory>
 
@@ -282,6 +285,20 @@ void answerNextPrompt(const QString &buttonText, bool *seen)
     });
 }
 
+//! Press \p w's left button at \p from, move through the midpoint to \p to, release.
+void dragOn(QWidget *w, const QPointF &from, const QPointF &to)
+{
+    const auto send = [w](QEvent::Type type, const QPointF &at, Qt::MouseButton button,
+                          Qt::MouseButtons buttons) {
+        QMouseEvent ev(type, at, w->mapToGlobal(at), button, buttons, Qt::NoModifier);
+        QCoreApplication::sendEvent(w, &ev);
+    };
+    send(QEvent::MouseButtonPress, from, Qt::LeftButton, Qt::LeftButton);
+    send(QEvent::MouseMove, (from + to) / 2.0, Qt::NoButton, Qt::LeftButton);
+    send(QEvent::MouseMove, to, Qt::NoButton, Qt::LeftButton);
+    send(QEvent::MouseButtonRelease, to, Qt::LeftButton, Qt::NoButton);
+}
+
 } // namespace
 
 class TestSectionGeometryLink : public QObject
@@ -323,6 +340,7 @@ private slots:
     void curvePickersFollowTheModel();
     void editorShowsAParametricShape();
     void propertiesTabHasRoomAtTheDefaultSize();
+    void editorHandlesDragTheGeomBoxes();
 };
 
 void TestSectionGeometryLink::shapeTableKnowsPolygon()
@@ -1929,6 +1947,137 @@ void TestSectionGeometryLink::propertiesTabHasRoomAtTheDefaultSize()
                             .arg(high("sectionDepthScrubber"))
                             .arg(high("sectionGeometryTabs"))
                             .arg(high("sectionStatusStrip"))));
+}
+
+void TestSectionGeometryLink::editorHandlesDragTheGeomBoxes()
+{
+    namespace sv = openswmmvis::sectionview;
+    auto layer = openLayer(dataPath(QStringLiteral("polygon_links.inp")));
+    QVERIFY(layer);
+    SWMMLinkPropertyAdapter adapter(layer->engine(), QStringLiteral("C3"));
+    adapter.setModelLayer(layer.get());
+    LinkCompoundEditDialog dlg(adapter.xsectionRef());
+    dlg.show();
+    QVERIFY(QTest::qWaitForWindowActive(&dlg));
+    SectionGeometryEditor *editor = geometryEditor(dlg);
+    auto *list = dlg.findChild<QListWidget *>(QStringLiteral("xsectionShapeList"));
+    auto *steps = dlg.findChild<QUndoStack *>(QStringLiteral("xsectDimensionUndo"));
+    auto *curveSteps = dlg.findChild<QUndoStack *>(QStringLiteral("xsectGeometryUndo"));
+    QVector<QDoubleSpinBox *> geom;
+    for (int i = 1; i <= 4; ++i)
+        geom << dlg.findChild<QDoubleSpinBox *>(QStringLiteral("xsectGeom%1").arg(i));
+    QVERIFY(editor && list && steps && curveSteps && !geom.contains(nullptr));
+    sv::SectionGeometryCanvas *drawing = editor->canvas();
+    QVERIFY(drawing && drawing->parametricSection());
+    const auto undoAction = [editor] {
+        return editor->findChild<QAction *>(QStringLiteral("sectionUndoAction"));
+    };
+    const auto redoAction = [editor] {
+        return editor->findChild<QAction *>(QStringLiteral("sectionRedoAction"));
+    };
+    QVERIFY(undoAction() && redoAction());
+    const double pixel = 1.0 / drawing->pixelsPerUnit();
+
+    // C3's crown dragged from 2 m up to 2.5 m: geom 1 follows, the drawing with it, and the drag
+    // is one step of the editor's Undo.
+    dragOn(drawing, drawing->mapFromModel({0.0, 2.0}), drawing->mapFromModel({0.0, 2.5}));
+    const double dragged = geom[0]->value();
+    QVERIFY2(std::abs(dragged - 2.5) <= pixel, qPrintable(QString::number(dragged)));
+    QVERIFY(near(editorDepth(dlg), dragged));
+    QCOMPARE(steps->count(), 1);
+    QVERIFY(draftFooter(dlg)->applyButton()->isEnabled());
+    QVERIFY(undoAction()->isEnabled());
+    undoAction()->trigger();
+    QCOMPARE(geom[0]->value(), 2.0);
+    QVERIFY(near(editorDepth(dlg), 2.0));
+    redoAction()->trigger();
+    QCOMPARE(geom[0]->value(), dragged);
+
+    // Esc during a drag puts the box back, and the release adds no step.
+    const auto send = [drawing](QEvent::Type type, const QPointF &at, Qt::MouseButton button,
+                                Qt::MouseButtons buttons) {
+        QMouseEvent ev(type, at, drawing->mapToGlobal(at), button, buttons, Qt::NoModifier);
+        QCoreApplication::sendEvent(drawing, &ev);
+    };
+    const QPointF crown = drawing->mapFromModel({0.0, dragged});
+    send(QEvent::MouseButtonPress, crown, Qt::LeftButton, Qt::LeftButton);
+    send(QEvent::MouseMove, drawing->mapFromModel({0.0, 2.9}), Qt::NoButton, Qt::LeftButton);
+    QVERIFY(geom[0]->value() > dragged);
+    QTest::keyClick(drawing, Qt::Key_Escape);
+    QCOMPARE(geom[0]->value(), dragged);
+    send(QEvent::MouseButtonRelease, drawing->mapFromModel({0.0, 2.9}), Qt::LeftButton,
+         Qt::NoButton);
+    QCOMPARE(geom[0]->value(), dragged);
+    QCOMPARE(steps->count(), 1);
+    QVERIFY(dlg.isVisible()); // the Esc went to the drag, not the dialog
+
+    // Held below the invert, the crown stays at the least the drag began with, however the
+    // pointer moves.
+    send(QEvent::MouseButtonPress, crown, Qt::LeftButton, Qt::LeftButton);
+    send(QEvent::MouseMove, drawing->mapFromModel({0.0, -1.0}), Qt::NoButton, Qt::LeftButton);
+    const double least = geom[0]->value();
+    QVERIFY2(least > 0.0 && least < 0.01, qPrintable(QString::number(least)));
+    send(QEvent::MouseMove, drawing->mapFromModel({0.0, -1.5}), Qt::NoButton, Qt::LeftButton);
+    QCOMPARE(geom[0]->value(), least);
+    QTest::keyClick(drawing, Qt::Key_Escape);
+    send(QEvent::MouseButtonRelease, drawing->mapFromModel({0.0, -1.5}), Qt::LeftButton,
+         Qt::NoButton);
+    QCOMPARE(geom[0]->value(), dragged);
+    QCOMPARE(steps->count(), 1);
+
+    // A step changes a box of the shape it was made on: another shape starts without steps, and
+    // is fitted into the drawing however it was zoomed.
+    geom[1]->setValue(2.0); // the circle has no use for boxes 2 to 4
+    geom[2]->setValue(1.0);
+    geom[3]->setValue(2.0);
+    const QPointF middle = QRectF(drawing->rect()).center();
+    QWheelEvent wheel(middle, drawing->mapToGlobal(middle), QPoint(), QPoint(0, 480), Qt::NoButton,
+                      Qt::NoModifier, Qt::NoScrollPhase, false);
+    QCoreApplication::sendEvent(drawing, &wheel);
+    const double zoomed = drawing->pixelsPerUnit();
+    list->setCurrentRow(shapeRow(list, SWMM_XSECT_TRAPEZOIDAL));
+    QCOMPARE(steps->count(), 0);
+    QVERIFY(drawing->parametricSection()->validation().ok());
+    const double fitted = drawing->pixelsPerUnit();
+    QVERIFY(fitted != zoomed);
+    drawing->zoomToExtents();
+    QCOMPARE(drawing->pixelsPerUnit(), fitted);
+    geom[0]->setValue(1.0);
+    drawing->zoomToExtents();
+    // Its left top corner, 2.5 m out, dragged to 3 m: the left slope becomes 2.
+    dragOn(drawing, drawing->mapFromModel({-2.5, 1.0}), drawing->mapFromModel({-3.0, 1.0}));
+    QVERIFY2(std::abs(geom[2]->value() - 2.0) <= 2.0 / drawing->pixelsPerUnit(),
+             qPrintable(QString::number(geom[2]->value())));
+    QCOMPARE(geom[3]->value(), 2.0);
+    QCOMPARE(steps->count(), 1);
+    undoAction()->trigger();
+    QCOMPARE(geom[2]->value(), 1.0);
+
+    // A fill dragged past the crown stays where the box can hold it and the engine takes it.
+    list->setCurrentRow(shapeRow(list, SWMM_XSECT_FILLED_CIRCULAR));
+    geom[0]->setValue(2.0);
+    geom[1]->setValue(0.5);
+    drawing->zoomToExtents();
+    dragOn(drawing, drawing->mapFromModel({0.0, 0.5}), drawing->mapFromModel({0.0, 2.5}));
+    QCOMPARE(geom[1]->value(), 1.9999);
+    QVERIFY(drawing->parametricSection()->validation().ok());
+
+    // The focused box accents its handle.
+    geom[1]->setFocus();
+    QTRY_COMPARE(drawing->accentedSlot(), 2);
+    geom[0]->setFocus();
+    QTRY_COMPARE(drawing->accentedSlot(), 1);
+    list->setFocus();
+    QTRY_COMPARE(drawing->accentedSlot(), 0);
+
+    // Revert refills the boxes from the model and drops the steps that set them.
+    QCOMPARE(steps->count(), 1);
+    draftFooter(dlg)->revertButton()->click();
+    QCOMPARE(geom[0]->value(), 2.0);
+    QCOMPARE(steps->count(), 0);
+
+    // None of this touched the curves' own steps.
+    QCOMPARE(curveSteps->count(), 0);
 }
 
 QTEST_MAIN(TestSectionGeometryLink)

@@ -26,6 +26,7 @@ using Geom = std::array<double, 4>;
 constexpr double kInside = 1e-6; ///< Keeps a value inside an open limit, as a fraction.
 constexpr double kShrink = 1e-3; ///< A length shrinks to this fraction of its start at most.
 constexpr int kBisections = 48;  ///< Steps toward the nearest value the engine takes.
+constexpr int kRoundingSteps = 8; ///< Places a rounded value steps back at most.
 
 //! The engine builds a section from \p geom.
 bool accepted(int shape, const Geom &geom, bool si)
@@ -179,6 +180,30 @@ double xsectDimensionValue(int shape, int slot, const Geom &geom, const QPointF 
         (accepted(shape, trial, si) ? good : bad) = trial[slot - 1];
     }
     return good;
+}
+
+double xsectDimensionRounded(int shape, int slot, const Geom &geom, double value, int decimals,
+                             bool si)
+{
+    if (slot < 1 || slot > 4)
+        return 0.0;
+    const double start = geom[slot - 1];
+    if (!std::isfinite(value))
+        return start;
+    // Counted in places, and divided back: k / 10^decimals is the double a box with that many
+    // places holds for the same text.
+    const double places = std::pow(10.0, decimals);
+    const long long from = std::llround(start * places);
+    long long k = std::llround(value * places);
+    if (k == 0 && value > 0.0)
+        k = 1; // a length the rounding would close
+    Geom trial = geom;
+    for (int i = 0; i < kRoundingSteps && k != from; ++i, k += k < from ? 1 : -1) {
+        trial[slot - 1] = double(k) / places;
+        if (accepted(shape, trial, si))
+            return trial[slot - 1];
+    }
+    return start;
 }
 
 } // namespace openswmmvis::sectionview

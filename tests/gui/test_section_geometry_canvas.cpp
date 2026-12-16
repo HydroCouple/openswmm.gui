@@ -36,6 +36,7 @@
 #include <openswmm/engine/openswmm_links.h>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <limits>
 
@@ -1023,6 +1024,170 @@ private slots:
         c.setProvider(&p);
         QVERIFY(!c.parametricSection());
         QCOMPARE(c.provider(), &p);
+    }
+
+    void dimensionHandlesReportDrags()
+    {
+        using openswmmvis::sectionview::ParametricSection;
+        // A circle 2 m across: its handle is the crown.
+        ParametricSection s;
+        s.setGeometry(SWMM_XSECT_CIRCULAR, 2.0, 0.0, 0.0, 0.0, true);
+        SectionGeometryCanvas c;
+        c.resize(400, 400);
+        c.setParametricSection(&s);
+        c.show();
+        c.zoomToExtents();
+        QSignalSpy dragged(&c, &SectionGeometryCanvas::dimensionDragged);
+        QSignalSpy finished(&c, &SectionGeometryCanvas::dimensionDragFinished);
+        const double pixel = 1.0 / c.pixelsPerUnit();
+        const QPointF crown = c.mapFromModel({0.0, 2.0});
+
+        // Hovering the crown offers a vertical drag.
+        mouse(&c, QEvent::MouseMove, crown, Qt::NoButton, Qt::NoButton);
+        QCOMPARE(c.cursor().shape(), Qt::SizeVerCursor);
+
+        // Dragged up to 2.5 m: the canvas reports the diameter there, and leaves the section to
+        // the host.
+        dragTo(&c, crown, c.mapFromModel({0.0, 2.5}));
+        QVERIFY(dragged.size() >= 1);
+        QCOMPARE(dragged.last().at(0).toInt(), 1);
+        QVERIFY2(std::abs(dragged.last().at(1).toDouble() - 2.5) <= pixel,
+                 qPrintable(QString::number(dragged.last().at(1).toDouble())));
+        QCOMPARE(finished.size(), 1);
+        QCOMPARE(finished.last().at(0).toInt(), 1);
+        QCOMPARE(finished.last().at(1).toDouble(), 2.0);
+        QCOMPARE(s.geom(1), 2.0);
+
+        // Esc during a drag reports the start again, and the release finishes nothing.
+        dragged.clear();
+        mouse(&c, QEvent::MouseButtonPress, crown, Qt::LeftButton, Qt::LeftButton);
+        mouse(&c, QEvent::MouseMove, c.mapFromModel({0.0, 2.6}), Qt::NoButton, Qt::LeftButton);
+        QTest::keyClick(&c, Qt::Key_Escape);
+        QCOMPARE(dragged.last().at(0).toInt(), 1);
+        QCOMPARE(dragged.last().at(1).toDouble(), 2.0);
+        mouse(&c, QEvent::MouseButtonRelease, c.mapFromModel({0.0, 2.6}), Qt::LeftButton,
+              Qt::NoButton);
+        QCOMPARE(finished.size(), 1);
+
+        // A press away from the handles drags nothing.
+        dragged.clear();
+        dragTo(&c, c.mapFromModel({0.3, 1.0}), c.mapFromModel({0.6, 1.4}));
+        QVERIFY(dragged.isEmpty());
+
+        // A trapezoid 1 m deep with a 2 m bed and slopes 1 and 2 is 2.5 m from the centerline at
+        // its top: its left corner, dragged out to 3 m, makes the left slope 2.
+        s.setGeometry(SWMM_XSECT_TRAPEZOIDAL, 1.0, 2.0, 1.0, 2.0, true);
+        c.zoomToExtents();
+        const QPointF corner = c.mapFromModel({-2.5, 1.0});
+        mouse(&c, QEvent::MouseMove, corner, Qt::NoButton, Qt::NoButton);
+        QCOMPARE(c.cursor().shape(), Qt::SizeHorCursor);
+        dragTo(&c, corner, c.mapFromModel({-3.0, 1.0}));
+        QCOMPARE(dragged.last().at(0).toInt(), 3);
+        QVERIFY2(std::abs(dragged.last().at(1).toDouble() - 2.0) <= 2.0 / c.pixelsPerUnit(),
+                 qPrintable(QString::number(dragged.last().at(1).toDouble())));
+        QCOMPARE(finished.last().at(0).toInt(), 3);
+        QCOMPARE(finished.last().at(1).toDouble(), 1.0);
+
+        // Values the engine refuses have no handles.
+        s.setGeometry(SWMM_XSECT_CIRCULAR, 0.0, 0.0, 0.0, 0.0, true);
+        dragged.clear();
+        dragTo(&c, crown, c.mapFromModel({0.0, 2.5}));
+        QVERIFY(dragged.isEmpty());
+    }
+
+    void filledPipeIsDrawnFromItsInvert()
+    {
+        using openswmmvis::sectionview::DiagramRole;
+        using openswmmvis::sectionview::diagramFillColor;
+        using openswmmvis::sectionview::ParametricSection;
+        // A pipe 2 m across, filled 0.5 m deep: the engine's depths start at the fill.
+        ParametricSection s;
+        s.setGeometry(SWMM_XSECT_FILLED_CIRCULAR, 2.0, 0.5, 0.0, 0.0, true);
+        QVERIFY(s.validation().ok());
+        QCOMPARE(s.flowInvert(), 0.5);
+        const QRectF flow = s.outline().boundingRect();
+        QVERIFY(close(flow.top(), 0.5) && close(flow.bottom(), 2.0));
+        // The fill below it: the circle up to 0.5, as wide there as the flow area's bed.
+        const QRectF fill = s.fill().boundingRect();
+        QVERIFY(close(fill.top(), 0.0) && close(fill.bottom(), 0.5));
+        QVERIFY2(close(fill.width(), 2.0 * std::sqrt(0.75), 1e-3),
+                 qPrintable(QString::number(fill.width())));
+        ParametricSection plain;
+        plain.setGeometry(SWMM_XSECT_CIRCULAR, 2.0, 0.0, 0.0, 0.0, true);
+        QCOMPARE(plain.flowInvert(), 0.0);
+        QVERIFY(plain.fill().isEmpty());
+
+        SectionGeometryCanvas c;
+        c.resize(400, 400);
+        c.setParametricSection(&s);
+        c.show();
+        c.zoomToExtents();
+        // The whole pipe is in view; the water stands on the fill.
+        const QRectF inside = QRectF(c.rect()).adjusted(40.0, 40.0, -40.0, -40.0);
+        QVERIFY(inside.contains(c.mapFromModel({0.0, 0.0})));
+        QVERIFY(inside.contains(c.mapFromModel({0.0, 2.0})));
+        c.setWaterDepth(0.5);
+        QVERIFY(close(c.waterLevel(), 1.0));
+        const QImage img = c.grab().toImage();
+        const qreal dpr = img.devicePixelRatio();
+        const auto at = [&](const QImage &image, double x, double y) {
+            return image.pixelColor((c.mapFromModel({x, y}) * dpr).toPoint()).rgb();
+        };
+        QCOMPARE(at(img, 0.4, 0.2), diagramFillColor(DiagramRole::Soil, c.palette()).rgb());
+        QCOMPARE(at(img, 0.4, 0.75), diagramFillColor(DiagramRole::Water, c.palette()).rgb());
+        QCOMPARE(at(img, 0.4, 1.5), diagramFillColor(DiagramRole::Conduit, c.palette()).rgb());
+
+        // The fill's handle at its top; a focused box accents it.
+        QCOMPARE(at(img, 0.0, 0.5), c.palette().color(QPalette::Base).rgb());
+        c.setAccentedSlot(2);
+        QCOMPARE(c.accentedSlot(), 2);
+        const QImage accented = c.grab().toImage();
+        QCOMPARE(at(accented, 0.0, 0.5), c.palette().color(QPalette::Highlight).rgb());
+        const QString dir = outDir();
+        if (!dir.isEmpty()) {
+            QDir().mkpath(dir);
+            QVERIFY(img.save(QDir(dir).filePath(QStringLiteral("parametric_filled.png"))));
+            QVERIFY(
+                accented.save(QDir(dir).filePath(QStringLiteral("parametric_filled_fill.png"))));
+            ParametricSection trapezoid;
+            trapezoid.setGeometry(SWMM_XSECT_TRAPEZOIDAL, 1.0, 2.0, 1.0, 2.0, true);
+            c.setParametricSection(&trapezoid);
+            c.setAccentedSlot(1);
+            QVERIFY(c.grab().save(QDir(dir).filePath(QStringLiteral("parametric_handles.png"))));
+        }
+    }
+
+    void aSlotAccentsItsDimension()
+    {
+        using openswmmvis::sectionview::accentSlotDimension;
+        using openswmmvis::sectionview::DiagramDim;
+        using openswmmvis::sectionview::ParametricSection;
+        using openswmmvis::sectionview::outlineBoundary;
+        using openswmmvis::sectionview::sectionDimensions;
+        // The texts of the dimensions \p slot accents.
+        const auto accented = [](int shape, std::array<double, 4> g, int slot) {
+            ParametricSection s;
+            s.setGeometry(shape, g[0], g[1], g[2], g[3], true);
+            QVector<DiagramDim> dims =
+                sectionDimensions(outlineBoundary(s.outline()), s.isOpen(), 1.0, QString());
+            accentSlotDimension(dims, shape, g, slot);
+            QStringList texts;
+            for (const DiagramDim &d : dims)
+                if (d.accent)
+                    texts << d.text;
+            return texts;
+        };
+        // The depth is the height; a rectangle's slot 2 its width; a trapezoid's its bed.
+        QCOMPARE(accented(SWMM_XSECT_RECT_OPEN, {1.5, 2.5, 0, 0}, 1), QStringList{"1.5"});
+        QCOMPARE(accented(SWMM_XSECT_RECT_OPEN, {1.5, 2.5, 0, 0}, 2), QStringList{"2.5"});
+        QCOMPARE(accented(SWMM_XSECT_TRAPEZOIDAL, {1, 2, 1, 2}, 2), QStringList{"2"});
+        // Slopes, a fill and a force main's roughness have no dimension line.
+        QVERIFY(accented(SWMM_XSECT_TRAPEZOIDAL, {1, 2, 1, 2}, 3).isEmpty());
+        QVERIFY(accented(SWMM_XSECT_FILLED_CIRCULAR, {2, 0.5, 0, 0}, 2).isEmpty());
+        // A filled pipe's height is its flow depth, not the diameter its crown sets.
+        QVERIFY(accented(SWMM_XSECT_FILLED_CIRCULAR, {2, 0.5, 0, 0}, 1).isEmpty());
+        QVERIFY(accented(SWMM_XSECT_FORCE_MAIN, {2, 130, 0, 0}, 2).isEmpty());
+        QVERIFY(accented(SWMM_XSECT_RECT_OPEN, {1.5, 2.5, 0, 0}, 0).isEmpty());
     }
 };
 

@@ -24,6 +24,7 @@
 
 using openswmmvis::sectionview::XsectDimensionHandle;
 using openswmmvis::sectionview::xsectDimensionHandles;
+using openswmmvis::sectionview::xsectDimensionRounded;
 using openswmmvis::sectionview::xsectDimensionValue;
 using openswmmvis::sectionview::XsectSampler;
 using Geom = std::array<double, 4>;
@@ -283,6 +284,41 @@ private slots:
         // where its half-circle meets the walls, 1.5 up from the invert or down from the crown.
         QCOMPARE(xsectDimensionHandles(SWMM_XSECT_RECT_ROUND, {2, 3, 1, 0}).at(2).anchor.y(), 1.5);
         QCOMPARE(xsectDimensionHandles(SWMM_XSECT_MOD_BASKET, {2, 3, 1, 0}).at(2).anchor.y(), 0.5);
+    }
+
+    void aValueFitsItsBox()
+    {
+        // The link editor's boxes hold 4 places.
+        QCOMPARE(xsectDimensionRounded(SWMM_XSECT_CIRCULAR, 1, {2, 0, 0, 0}, 2.345678, 4, true),
+                 2.3457);
+        // A fill dragged past the crown stops a millionth of the pipe below it, which 4 places
+        // round onto the crown, where the engine refuses it: one place below.
+        const Geom filled{2, 0.5, 0, 0};
+        QCOMPARE(xsectDimensionRounded(
+                     SWMM_XSECT_FILLED_CIRCULAR, 2, filled,
+                     xsectDimensionValue(SWMM_XSECT_FILLED_CIRCULAR, 2, filled, {0, 9}, true), 4,
+                     true),
+                 1.9999);
+        // A small pipe shrunk to a thousandth of its diameter: one place, not 0.
+        const Geom small{0.01, 0, 0, 0};
+        const double tiny = xsectDimensionValue(SWMM_XSECT_CIRCULAR, 1, small, {0, -5}, true);
+        QCOMPARE(tiny, 1e-5);
+        QCOMPARE(xsectDimensionRounded(SWMM_XSECT_CIRCULAR, 1, small, tiny, 4, true), 1e-4);
+        // An ellipse's span closed to 0 would make the engine read its rise of 2 as a standard
+        // size code: one place, not 0.
+        const Geom ellipse{2, 0.04, 0, 0};
+        const double span = xsectDimensionValue(SWMM_XSECT_HORIZ_ELLIPSE, 2, ellipse, {0, 0}, true);
+        QCOMPARE(span, 4e-5);
+        QCOMPARE(xsectDimensionRounded(SWMM_XSECT_HORIZ_ELLIPSE, 2, ellipse, span, 4, true), 1e-4);
+        // A trapezoid's bottom closed to a triangle stays 0.
+        QCOMPARE(xsectDimensionRounded(SWMM_XSECT_TRAPEZOIDAL, 2, {1, 2, 1, 2}, 0.0, 4, true), 0.0);
+        // RECT_ROUND 1.0001 deep and 3 wide: its smallest bottom radius, about 1.62494, rounds
+        // down to 1.6249, whose arc rises past the crown; 1.625 is taken.
+        const Geom round{1.0001, 3, 2.5, 0};
+        const double radius = xsectDimensionValue(SWMM_XSECT_RECT_ROUND, 3, round, {1.5, 9}, true);
+        QVERIFY2(radius > 1.62490 && radius < 1.62495,
+                 qPrintable(QString::number(radius, 'g', 10)));
+        QCOMPARE(xsectDimensionRounded(SWMM_XSECT_RECT_ROUND, 3, round, radius, 4, true), 1.625);
     }
 };
 

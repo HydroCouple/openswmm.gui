@@ -1651,6 +1651,9 @@ add_swmmvis_gui_test(test_section_geometry_canvas
     # Phase 5d-1: a parametric shape drawn from the engine's outline.
     ${CMAKE_SOURCE_DIR}/include/ui/sectionview/parametricsection.h
     ${CMAKE_SOURCE_DIR}/src/ui/sectionview/parametricsection.cpp
+    # Phase 5d-1c: its dimension handles.
+    ${CMAKE_SOURCE_DIR}/include/ui/sectionview/xsectdimensionhandles.h
+    ${CMAKE_SOURCE_DIR}/src/ui/sectionview/xsectdimensionhandles.cpp
     ${CMAKE_SOURCE_DIR}/include/ui/sectionview/xsectsampler.h
     ${CMAKE_SOURCE_DIR}/src/ui/sectionview/xsectsampler.cpp
     # Phase 4: the theme's error color for a boundary the engine refuses.

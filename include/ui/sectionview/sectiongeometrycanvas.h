@@ -27,7 +27,10 @@
  * depth the host passes in.
  *
  * A parametric shape (ParametricSection) is shown instead of a provider with its engine outline,
- * the water and the same dimension lines, and no vertices to edit.
+ * the water and the same dimension lines, and no vertices to edit: a diamond handle sits on each
+ * dimension the shape has (xsectDimensionHandles). Dragging one reports the value where it is
+ * (dimensionDragged; Esc reports the start again) and its end (dimensionDragFinished); the host
+ * sets the value. A filled pipe is drawn from its own invert, with its fill.
  * @copyright Copyright (c) 2026 Caleb Buahin. All rights reserved.
  */
 
@@ -36,12 +39,15 @@
 
 #include "ui/sectionview/sectiondiagram.h"
 #include "ui/sectionview/sectiongeometrysnap.h"
+#include "ui/sectionview/xsectdimensionhandles.h"
 
 #include <QPointF>
 #include <QPointer>
 #include <QPolygonF>
 #include <QVector>
 #include <QWidget>
+
+#include <array>
 
 class QItemSelectionModel;
 class QUndoCommand;
@@ -75,6 +81,12 @@ QVector<DiagramDim> sectionDimensions(const QVector<sectiongeometry::SectionVert
  * @param[in] outline The outline, x across the centerline, y up from the invert.
  * @return The boundary; empty for an empty outline. */
 QVector<sectiongeometry::SectionVertex> outlineBoundary(const QPolygonF &outline);
+
+/*! \brief Accent the dimension line in \p dims (from sectionDimensions of a parametric section's
+ *  outline) that shows geometry value \p slot of \p shape at \p geom: the height for the depth,
+ *  the width for a width handle, a trapezoid's bed for its bottom width; none for another slot. */
+void accentSlotDimension(QVector<DiagramDim> &dims, int shape, const std::array<double, 4> &geom,
+                         int slot);
 
 class SectionGeometryCanvas : public QWidget
 {
@@ -114,6 +126,11 @@ public:
     /** @brief Length unit for the dimension text, e.g. "m"; empty for none. */
     void setUnitsSuffix(const QString &suffix);
 
+    /** @brief Accent the handle and dimension line of a parametric section's geometry value
+     *  \p slot (1 to 4), for example while its box has the focus; 0 accents none. */
+    void setAccentedSlot(int slot);
+    int accentedSlot() const noexcept { return m_accentSlot; }
+
     void setSnapToGrid(bool on) { m_snap.grid = on; }
     void setSnapToVertices(bool on) { m_snap.vertices = on; }
     void setSnapToAngles(bool on) { m_snap.angles = on; }
@@ -134,6 +151,12 @@ public slots:
 
 signals:
     void selectionChanged();
+    /** @brief A parametric section's dimension handle for geometry value \p slot is dragged to
+     *  where the value is \p value; Esc reports the value the drag started from. The canvas
+     *  changes nothing itself: the host sets the value. */
+    void dimensionDragged(int slot, double value);
+    /** @brief The drag of \p slot's handle ended, started at value \p from. */
+    void dimensionDragFinished(int slot, double from);
 
 protected:
     void paintEvent(QPaintEvent *event) override;
@@ -147,7 +170,7 @@ protected:
     void leaveEvent(QEvent *event) override;
 
 private:
-    enum class Drag { None, Vertex, Arc, Pan };
+    enum class Drag { None, Vertex, Arc, Pan, Dimension };
 
     int vertexAt_(const QPointF &px) const;
     int arcHandleAt_(const QPointF &px) const;
@@ -166,6 +189,10 @@ private:
     void paintWater_(QPainter &p, const QPainterPath &outline);
     /*! Draw the parametric section: outline, water, walls and dimensions. */
     void paintParametric_(QPainter &p);
+    /*! The parametric section's dimension handles; none when the engine refuses its values. */
+    QVector<XsectDimensionHandle> dimensionHandles_() const;
+    /*! Index in \p handles of the one under \p px, or -1. */
+    int dimensionHandleAt_(const QVector<XsectDimensionHandle> &handles, const QPointF &px) const;
 
     QPointer<sectiongeometry::SectionGeometryProvider> m_provider;
     QPointer<ParametricSection> m_parametric;
@@ -190,9 +217,12 @@ private:
     QPointF m_lastMousePx;
     int m_hoverVertex = -1;
     int m_hoverArc = -1;
+    int m_hoverSlot = 0;                ///< The dimension handle under the pointer, by slot.
+    std::array<double, 4> m_dragGeom{}; ///< The parametric section's values when a drag began.
 
     double m_waterDepth = -1.0;
     QString m_units;
+    int m_accentSlot = 0;
 };
 
 } // namespace openswmmvis::sectionview

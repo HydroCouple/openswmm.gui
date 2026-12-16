@@ -11,6 +11,10 @@
 
 #include "ui/properties/xsectshapegeom.h"
 
+#include <openswmm/engine/openswmm_links.h>
+
+#include <cmath>
+
 namespace openswmmvis::sectionview
 {
 
@@ -32,6 +36,9 @@ void ParametricSection::setGeometry(int shape, double geom1, double geom2, doubl
     m_si = si;
     m_sampler = XsectSampler::fromShape(shape, geom1, geom2, geom3, geom4, si);
     m_outline = m_sampler.outline();
+    // The engine measures a filled pipe from its fill; the drawing, from the pipe's invert.
+    if (shape == SWMM_XSECT_FILLED_CIRCULAR)
+        m_outline.translate(0.0, geom2);
     m_open = m_sampler.fullProps().open;
 
     sg::SectionValidation v;
@@ -45,6 +52,32 @@ void ParametricSection::setGeometry(int shape, double geom1, double geom2, doubl
     }
     m_validation = v;
     emit sectionChanged();
+}
+
+double ParametricSection::flowInvert() const noexcept
+{
+    return m_shape == SWMM_XSECT_FILLED_CIRCULAR && m_validation.ok() ? m_geom[1] : 0.0;
+}
+
+QPolygonF ParametricSection::fill() const
+{
+    const double top = flowInvert();
+    if (top <= 0.0)
+        return {};
+    // The circle from its invert up each side to the fill, by angle, so the points crowd where
+    // it curves most.
+    constexpr int kSamples = 32;
+    const double r = 0.5 * m_geom[0];
+    const double reach = std::acos(1.0 - top / r);
+    QPolygonF poly;
+    poly.reserve(2 * kSamples + 1);
+    for (int i = 0; i <= kSamples; ++i) {
+        const double a = reach * i / kSamples;
+        poly << QPointF(r * std::sin(a), r * (1.0 - std::cos(a)));
+    }
+    for (int i = kSamples; i > 0; --i)
+        poly << QPointF(-poly[i].x(), poly[i].y());
+    return poly;
 }
 
 double ParametricSection::geom(int slot) const

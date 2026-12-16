@@ -409,6 +409,8 @@ private:
     /// A parametric shape (CIRCULAR, TRAPEZOIDAL, ...) at the geom boxes' values, in the editor.
     openswmmvis::sectionview::ParametricSection *m_xsParametric = nullptr;
     QUndoStack *m_xsGeometryUndo = nullptr;
+    /// The parametric shape's dimension drags, one step each; cleared when the shape changes.
+    QUndoStack *m_xsDimensionUndo = nullptr;
     QLabel *m_xsCurveUsers = nullptr; ///< "Also used by ..." for the other links on the curve
     struct CurveDraft {
         openswmmvis::sectiongeometry::SectionGeometryProvider *provider = nullptr;

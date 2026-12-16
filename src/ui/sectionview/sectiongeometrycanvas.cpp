@@ -16,6 +16,8 @@
 #include "ui/theme/thememanager.h"
 #include "ui/theme/themetokens.h"
 
+#include <openswmm/engine/openswmm_links.h>
+
 #include <QFontMetricsF>
 #include <QItemSelectionModel>
 #include <QKeyEvent>
@@ -39,6 +41,7 @@ namespace
 constexpr double kHitPx = 8.0;          ///< Pick radius; also the snap capture distance.
 constexpr double kVertexHandlePx = 8.0; ///< Side of a vertex square.
 constexpr double kArcHandleRadiusPx = 4.5;
+constexpr double kDimensionHandlePx = 10.0; ///< Diagonal of a dimension handle's diamond.
 constexpr double kDragThresholdPx = 3.0; ///< Movement that turns a press into a drag.
 constexpr double kFitMarginPx = 48.0;    ///< Room for the dimension lines and their text.
 constexpr double kDimOffsetPx = 22.0;    ///< Dimension lines stand this far off the section.
@@ -136,6 +139,35 @@ QVector<DiagramDim> sectionDimensions(const QVector<sg::SectionVertex> &vertices
     return dims;
 }
 
+void accentSlotDimension(QVector<DiagramDim> &dims, int shape, const std::array<double, 4> &geom,
+                         int slot)
+{
+    const QVector<XsectDimensionHandle> handles = xsectDimensionHandles(shape, geom);
+    const auto handle =
+        std::find_if(handles.cbegin(), handles.cend(),
+                     [slot](const XsectDimensionHandle &h) { return h.slot == slot; });
+    if (handle == handles.cend())
+        return;
+    // sectionDimensions gives the height (vertical), the width (above) and the bed (below). A
+    // filled pipe's height is its flow depth, not its diameter.
+    const bool height = slot == 1 && shape != SWMM_XSECT_FILLED_CIRCULAR;
+    const bool across = slot == 2 && handle->axis == Qt::Horizontal;
+    for (DiagramDim &d : dims) {
+        const bool vertical = d.from.x() == d.to.x();
+        const bool bed = !vertical && d.pixelOffset > 0.0;
+        d.accent = (height && vertical) ||
+                   (across && !vertical && bed == (shape == SWMM_XSECT_TRAPEZOIDAL));
+    }
+}
+
+void SectionGeometryCanvas::setAccentedSlot(int slot)
+{
+    if (slot == m_accentSlot)
+        return;
+    m_accentSlot = slot;
+    update();
+}
+
 void SectionGeometryCanvas::setUnitsSuffix(const QString &suffix)
 {
     m_units = suffix;
@@ -149,7 +181,8 @@ SectionGeometryCanvas::SectionGeometryCanvas(QWidget *parent) : QWidget(parent)
     setAccessibleName(tr("Section geometry"));
     setAccessibleDescription(tr("Drag a square to move a vertex, drag a circle to bend a segment, "
                                 "double-click a segment to add a vertex, Delete removes the "
-                                "selected vertices, arrow keys move them."));
+                                "selected vertices, arrow keys move them. Drag a diamond to "
+                                "change a dimension."));
 }
 
 SectionGeometryCanvas::~SectionGeometryCanvas() = default;
@@ -190,6 +223,7 @@ void SectionGeometryCanvas::setParametricSection(ParametricSection *section)
 {
     setProvider(nullptr);
     m_parametric = section;
+    m_hoverSlot = 0;
     if (m_parametric)
         connect(m_parametric, &sg::SectionSource::sectionChanged, this, [this] { update(); });
     zoomToExtents();
@@ -213,10 +247,10 @@ void SectionGeometryCanvas::setWaterDepth(double depth)
 
 double SectionGeometryCanvas::waterLevel() const
 {
-    // A parametric outline starts at the invert.
+    // A parametric section's depths start at its flow invert: a filled pipe's fill.
     if (m_parametric)
         return m_parametric->validation().ok() && m_waterDepth >= 0.0
-                   ? m_waterDepth
+                   ? m_parametric->flowInvert() + m_waterDepth
                    : std::numeric_limits<double>::quiet_NaN();
     if (!m_provider || !m_provider->hasSection() || m_waterDepth < 0.0)
         return std::numeric_limits<double>::quiet_NaN();
@@ -333,9 +367,11 @@ QSize SectionGeometryCanvas::minimumSizeHint() const
 
 void SectionGeometryCanvas::zoomToExtents()
 {
-    const QRectF b = m_parametric ? m_parametric->outline().boundingRect()
-                     : m_provider ? sg::boundaryBounds(m_provider->vertices())
-                                  : QRectF();
+    const QRectF b =
+        m_parametric
+            ? m_parametric->outline().boundingRect().united(m_parametric->fill().boundingRect())
+        : m_provider ? sg::boundaryBounds(m_provider->vertices())
+                     : QRectF();
     const double availW = std::max(1.0, width() - 2.0 * kFitMarginPx);
     const double availH = std::max(1.0, height() - 2.0 * kFitMarginPx);
     double s = 100.0;
@@ -394,6 +430,29 @@ int SectionGeometryCanvas::arcHandleAt_(const QPointF &px) const
         const QPointF mid =
             sg::elementMidpoint(m_provider->vertexAt(i), m_provider->vertexAt((i + 1) % n));
         const QPointF d = mapFromModel(mid) - px;
+        const double dist = std::hypot(d.x(), d.y());
+        if (dist <= bestD) {
+            bestD = dist;
+            best = i;
+        }
+    }
+    return best;
+}
+
+QVector<XsectDimensionHandle> SectionGeometryCanvas::dimensionHandles_() const
+{
+    if (!m_parametric || m_parametric->outline().isEmpty())
+        return {};
+    return xsectDimensionHandles(m_parametric->shape(), m_parametric->geometry());
+}
+
+int SectionGeometryCanvas::dimensionHandleAt_(const QVector<XsectDimensionHandle> &handles,
+                                              const QPointF &px) const
+{
+    int best = -1;
+    double bestD = kHitPx;
+    for (int i = 0; i < handles.size(); ++i) {
+        const QPointF d = mapFromModel(handles[i].anchor) - px;
         const double dist = std::hypot(d.x(), d.y());
         if (dist <= bestD) {
             bestD = dist;
@@ -503,6 +562,15 @@ void SectionGeometryCanvas::mousePressEvent(QMouseEvent *event)
         setCursor(Qt::ClosedHandCursor);
         return;
     }
+    if (m_parametric && event->button() == Qt::LeftButton) {
+        const QVector<XsectDimensionHandle> handles = dimensionHandles_();
+        if (const int h = dimensionHandleAt_(handles, pos); h >= 0) {
+            m_drag = Drag::Dimension;
+            m_dragIndex = handles[h].slot;
+            m_dragGeom = m_parametric->geometry();
+            return;
+        }
+    }
     if (event->button() != Qt::LeftButton || !m_provider)
         return QWidget::mousePressEvent(event);
 
@@ -547,6 +615,33 @@ void SectionGeometryCanvas::mouseMoveEvent(QMouseEvent *event)
         return;
     }
     m_lastMousePx = pos;
+
+    if (m_drag == Drag::Dimension && m_parametric && (event->buttons() & Qt::LeftButton)) {
+        if (!m_dragMoved) {
+            const QPointF d = pos - m_pressPx;
+            if (std::hypot(d.x(), d.y()) < kDragThresholdPx)
+                return;
+            m_dragMoved = true;
+        }
+        emit dimensionDragged(m_dragIndex,
+                              xsectDimensionValue(m_parametric->shape(), m_dragIndex, m_dragGeom,
+                                                  mapToModel(pos), m_parametric->si()));
+        return;
+    }
+    if (m_parametric) {
+        // Hover feedback: the handle's axis is the way it moves.
+        const QVector<XsectDimensionHandle> handles = dimensionHandles_();
+        const int h = dimensionHandleAt_(handles, pos);
+        const int slot = h >= 0 ? handles[h].slot : 0;
+        if (slot != m_hoverSlot) {
+            m_hoverSlot = slot;
+            setCursor(slot == 0                         ? Qt::ArrowCursor
+                      : handles[h].axis == Qt::Vertical ? Qt::SizeVerCursor
+                                                        : Qt::SizeHorCursor);
+            update();
+        }
+        return;
+    }
 
     if ((m_drag == Drag::Vertex || m_drag == Drag::Arc) && m_provider &&
         (event->buttons() & Qt::LeftButton)) {
@@ -619,6 +714,12 @@ void SectionGeometryCanvas::mouseReleaseEvent(QMouseEvent *event)
         unsetCursor();
         return;
     }
+    if (drag == Drag::Dimension) {
+        if (moved)
+            emit dimensionDragFinished(m_dragIndex, m_dragGeom[m_dragIndex - 1]);
+        update();
+        return;
+    }
     if (!m_provider || !moved || (drag != Drag::Vertex && drag != Drag::Arc)) {
         update();
         return QWidget::mouseReleaseEvent(event);
@@ -677,6 +778,14 @@ void SectionGeometryCanvas::keyPressEvent(QKeyEvent *event)
             cancelDrag_();
             return;
         }
+        if (m_drag == Drag::Dimension) {
+            if (m_dragMoved)
+                emit dimensionDragged(m_dragIndex, m_dragGeom[m_dragIndex - 1]);
+            m_drag = Drag::None;
+            m_dragMoved = false;
+            update();
+            return;
+        }
         if (!m_selection.isEmpty()) {
             setSelectedVertices({});
             return;
@@ -714,8 +823,9 @@ void SectionGeometryCanvas::keyPressEvent(QKeyEvent *event)
 void SectionGeometryCanvas::leaveEvent(QEvent *event)
 {
     QWidget::leaveEvent(event);
-    if (m_hoverVertex >= 0 || m_hoverArc >= 0) {
+    if (m_hoverVertex >= 0 || m_hoverArc >= 0 || m_hoverSlot > 0) {
         m_hoverVertex = m_hoverArc = -1;
+        m_hoverSlot = 0;
         update();
     }
 }
@@ -910,6 +1020,17 @@ void SectionGeometryCanvas::paintParametric_(QPainter &p)
         p.drawText(rect(), Qt::AlignCenter | Qt::TextWordWrap, m_parametric->validation().message);
         return;
     }
+    QPen wall(diagramStrokeColor(DiagramRole::Conduit, pal), 1.6);
+    wall.setJoinStyle(Qt::RoundJoin);
+    // A filled pipe's fill, below the flow area.
+    if (const QPolygonF fill = m_parametric->fill(); !fill.isEmpty()) {
+        QPolygonF px;
+        for (const QPointF &q : fill)
+            px << mapFromModel(q);
+        p.setPen(wall);
+        p.setBrush(diagramFillColor(DiagramRole::Soil, pal));
+        p.drawPolygon(px);
+    }
     QPolygonF walls; // the left wall down, the bed, the right wall up; the top closes it
     for (const sg::SectionVertex &v : vs)
         walls << mapFromModel({v.x, v.y});
@@ -919,8 +1040,6 @@ void SectionGeometryCanvas::paintParametric_(QPainter &p)
     p.fillPath(outline, diagramFillColor(DiagramRole::Conduit, pal));
     paintWater_(p, outline);
 
-    QPen wall(diagramStrokeColor(DiagramRole::Conduit, pal), 1.6);
-    wall.setJoinStyle(Qt::RoundJoin);
     p.setBrush(Qt::NoBrush);
     p.setPen(wall);
     p.drawPolyline(walls);
@@ -928,11 +1047,27 @@ void SectionGeometryCanvas::paintParametric_(QPainter &p)
     p.setPen(m_parametric->isOpen() ? QPen(pal.color(QPalette::Mid), 1.0, Qt::DashLine) : wall);
     p.drawLine(walls.last(), walls.first());
 
+    // The dimension the dragged handle, or else the focused box, sets is accented.
+    const int accent = m_drag == Drag::Dimension && m_dragMoved ? m_dragIndex : m_accentSlot;
+    QVector<DiagramDim> dims = sectionDimensions(vs, m_parametric->isOpen(), 1.0, m_units);
+    accentSlotDimension(dims, m_parametric->shape(), m_parametric->geometry(), accent);
     const QFontMetricsF dimMetrics(font());
     p.setFont(font());
-    for (const DiagramDim &d : sectionDimensions(vs, m_parametric->isOpen(), 1.0, m_units))
+    for (const DiagramDim &d : std::as_const(dims))
         paintDiagramDimension(p, mapFromModel(d.from), mapFromModel(d.to), d.text, d.pixelOffset,
                               d.accent, pal, dimMetrics);
+
+    // A diamond on each dimension handle, filled while hovered, dragged or accented.
+    const double r = 0.5 * kDimensionHandlePx;
+    for (const XsectDimensionHandle &h : dimensionHandles_()) {
+        const QPointF c = mapFromModel(h.anchor);
+        const bool hot = h.slot == m_hoverSlot || h.slot == accent ||
+                         (m_drag == Drag::Dimension && h.slot == m_dragIndex);
+        p.setPen(QPen(diagramStrokeColor(DiagramRole::Accent, pal), 1.2));
+        p.setBrush(pal.color(hot ? QPalette::Highlight : QPalette::Base));
+        p.drawPolygon(QPolygonF({c + QPointF(0.0, -r), c + QPointF(r, 0.0), c + QPointF(0.0, r),
+                                 c + QPointF(-r, 0.0)}));
+    }
 }
 
 } // namespace openswmmvis::sectionview

@@ -40,13 +40,20 @@ public:
     int shape() const noexcept { return m_shape; }
     /** @return Geometry value \p slot, 1 to 4 (0 outside that range). */
     double geom(int slot) const;
+    const std::array<double, 4> &geometry() const noexcept { return m_geom; }
     bool si() const noexcept { return m_si; }
 
-    /** @brief The engine's outline: x across the centerline, y up from the invert; empty when the
-     *  engine refuses the values. */
+    /** @brief The engine's outline: x across the centerline, y up from the conduit's invert (a
+     *  filled pipe's starts at its fill); empty when the engine refuses the values. */
     const QPolygonF &outline() const noexcept { return m_outline; }
     /** @return True for an open channel. */
     bool isOpen() const noexcept { return m_open; }
+    /** @return How far the flow area's invert is above the conduit's: a filled pipe's fill, 0
+     *  otherwise. The engine's depths start there. */
+    double flowInvert() const noexcept;
+    /** @brief The fill below the flow area, in the outline's coordinates: a filled pipe's
+     *  sediment, the pipe's circle up to its fill; empty otherwise. */
+    QPolygonF fill() const;
 
     const sectiongeometry::SectionValidation &validation() const override { return m_validation; }
     bool fullProperties(sectiongeometry::SectionFullProperties *out) const override;
