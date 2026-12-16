@@ -1,0 +1,49 @@
+{
+ "schemaVersion": 5,
+ "canvas": {
+  "crsAuthority": "EPSG",
+  "crsCode": 3857,
+  "extent": [
+   1160600,
+   7429600,
+   1161500,
+   7430400
+  ],
+  "renderer": "3d",
+  "camera": {
+   "targetX": 10.429081122513997,
+   "targetY": 55.348914944668685,
+   "targetHeight": 11.5,
+   "range": 70.0,
+   "heading": 0.0,
+   "tilt": 75.0,
+   "mode": "perspective",
+   "planLocked": false
+  },
+  "terrainDisplay": {
+   "exaggeration": 1.0,
+   "opacity": 1.0,
+   "hillshade": true,
+   "elevationTint": false,
+   "worldBasemap": false,
+   "networkPlacement": "inverts",
+   "heightSource": "reference",
+   "meshPlacement": "draped",
+   "terrainSeen": false,
+   "meshSeen": false
+  }
+ },
+ "sessions": [
+  {
+   "inpPath": "3d_storage_footprint.inp",
+   "engineVersion": "6.0.0",
+   "layer": {
+    "crsAuthority": "EPSG",
+    "crsCode": 3857
+   },
+   "terrain": {
+    "verticalUnit": "m"
+   }
+  }
+ ]
+}

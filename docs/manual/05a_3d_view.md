@@ -30,7 +30,7 @@ results rows named **Surcharge (3D)**, **Pipe fullness (3D)** and
 **Water surface (3D)**. The lighting defaults are on the **3D View** page of
 the Preferences dialog (\ref manual_preferences).
 
-\figtodo{05a_3d_view_overview.png, The 3D view with a terrain; the network at its inverts and the view controls}
+\fig{05a_3d_view_overview.png, The 3D view with a terrain; the network at its inverts and the view controls}
 
 ## Step-by-step
 
@@ -98,7 +98,7 @@ also credits the imagery shown.
 When the whole model is smaller than 24 pixels on the screen, a marker shows
 where it is, with a card and a **Fly to model** button.
 
-\figtodo{05a_view_controls.png, The view controls with the compass; the camera modes and the terrain and sun pop-up buttons}
+\fig{05a_view_controls.png, The view controls with the compass; the camera modes and the terrain and sun pop-up buttons}
 
 #### Editing in 3D
 
@@ -162,7 +162,7 @@ The order in the Layers panel counts between the 2D mesh and the imagery
 layers. A layer above the mesh paints over its cells at its layer opacity; one
 below shows under them.
 
-\figtodo{05a_network_at_inverts.png, The network at its inverts under a terrain at 40 % ground opacity; the buried pipes ghosted}
+\fig{05a_network_at_inverts.png, The network at its inverts under a terrain at 40 % ground opacity; the buried pipes ghosted}
 
 ### Terrain display, sun and lighting
 
@@ -228,7 +228,7 @@ the map.
 | **Minimum height** / **Maximum height** | The heights, in meters, of the smallest and largest values |
 | **Fixed value range**, **Range from**, **Range to** | Map this range to the heights; otherwise the values' own span (a result's over the run) |
 
-\figtodo{05a_storage_on_footprint.png, A storage unit standing on its footprint beside a storage unit drawn as a cylinder}
+\fig{05a_storage_on_footprint.png, A storage unit standing on its footprint beside a storage unit drawn as a cylinder}
 
 ### Imagery and GIS layers on the ground
 
@@ -280,7 +280,7 @@ Particles from **Particle Tracking** (Analysis tab, **2D** group) move in 3D
 too. The **3D** tab of their style sets what they stand on (**Water surface**
 or **Terrain**) and a **Height offset** in meters.
 
-\figtodo{05a_pipe_fullness.png, Pipe fullness and surcharge cones in the 3D view during a run}
+\fig{05a_pipe_fullness.png, Pipe fullness during a run: the water in a pipe at its depth at the current time; seen through the pipe wall}
 
 ### Selecting and identifying in 3D
 

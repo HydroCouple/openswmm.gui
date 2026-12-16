@@ -2854,6 +2854,52 @@
       "_build": "after-fix C10",
       "_model": "docs/manual/tutorials/models/transport_demo.inp",
       "_note": "Two-state capture: refused 'Total Nitrogen' (top) and accepted 'Total_N' (bottom); compose vertically."
+    },
+    {
+      "name": "05a_3d_view_overview.png",
+      "lane": "live",
+      "widget": "globeView",
+      "hostSize": "1600x1000",
+      "settleMs": 3500,
+      "_model": "docs/manual/tutorials/models/3d_view_terrain_bowl.oswp",
+      "_note": "05a (3D View): exported SWMMVIS_MAP_RENDERER=3d; the camera and the 3D display come from the authored .oswp (no map.zoomExtent, which would move the camera)."
+    },
+    {
+      "name": "05a_view_controls.png",
+      "lane": "live",
+      "widget": "viewControlsOverlay",
+      "hostSize": "1600x1000",
+      "settleMs": 3500,
+      "_model": "docs/manual/tutorials/models/3d_view_terrain_bowl.oswp",
+      "_note": "05a (3D View): exported SWMMVIS_MAP_RENDERER=3d; the camera and the 3D display come from the authored .oswp (no map.zoomExtent, which would move the camera). The caption names the terrain and sun buttons, not their pop-ups. The grab is the view's size with the controls in one corner: cropped to its drawn pixels (alpha bounding box, 16 px to spare)."
+    },
+    {
+      "name": "05a_network_at_inverts.png",
+      "lane": "live",
+      "widget": "globeView",
+      "hostSize": "1600x1000",
+      "settleMs": 3500,
+      "_model": "docs/manual/tutorials/models/3d_view_network_at_inverts.oswp",
+      "_note": "05a (3D View): exported SWMMVIS_MAP_RENDERER=3d; the camera and the 3D display come from the authored .oswp (no map.zoomExtent, which would move the camera). Ground opacity 40 %, the network at its inverts."
+    },
+    {
+      "name": "05a_storage_on_footprint.png",
+      "lane": "live",
+      "widget": "globeView",
+      "hostSize": "1600x1000",
+      "settleMs": 3500,
+      "_model": "docs/manual/tutorials/models/3d_storage_footprint.oswp",
+      "_note": "05a (3D View): exported SWMMVIS_MAP_RENDERER=3d; the camera and the 3D display come from the authored .oswp (no map.zoomExtent, which would move the camera). S1 on its L-shaped footprint beside S2, a cylinder, from the south (eye 30 m, tilt 75)."
+    },
+    {
+      "name": "05a_pipe_fullness.png",
+      "lane": "live",
+      "widget": "globeView",
+      "hostSize": "1600x1000",
+      "settleMs": 3500,
+      "cursorNorm": 0.23,
+      "_model": "docs/manual/tutorials/models/3d_view_pipe_fullness.oswp",
+      "_note": "05a (3D View): exported SWMMVIS_MAP_RENDERER=3d; the camera and the 3D display come from the authored .oswp (no map.zoomExtent, which would move the camera). Needs the bowl run's results beside it (scripts/prepare_manual_fixtures.py bowl case); the scrubber at the pipes' peak (00:56 of the 4 h run, 0.27 m in 0.6 m pipes; mid-run they are nearly empty). The bowl run surcharges no node, so no cone shows. The camera looks along the J3-J4 pipe over dry cells: over the bowl's 2D water the default light-blue fill does not stand out. Exaggeration 1, ground opacity 40 %, the network at its inverts, see-through."
     }
   ]
 }
