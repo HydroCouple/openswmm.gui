@@ -10,18 +10,30 @@
 
 #include "ui/sectionview/sectiongeometryeditor.h"
 
+#include "sectiongeometry/sectionboundaryio.h"
 #include "sectiongeometry/sectiongeometryprovider.h"
+#include "sectiongeometry/sectiongeometryundocommands.h"
 #include "ui/models/sectionvertextablemodel.h"
 #include "ui/sectionview/parametricsection.h"
 #include "ui/sectionview/sectiondepthscrubber.h"
 #include "ui/sectionview/sectiongeometrycanvas.h"
 #include "ui/sectionview/sectionpoints.h"
 #include "ui/sectionview/sectionstatusstrip.h"
+#include "ui/util/fileopendialog.h"
 #include "ui/widgets/sectionpropertieschartview.h"
 
 #include <QAction>
+#include <QDir>
+#include <QFile>
+#include <QFileDialog>
+#include <QFileInfo>
+#include <QHBoxLayout>
+#include <QInputDialog>
 #include <QItemSelectionModel>
 #include <QKeySequence>
+#include <QMessageBox>
+#include <QPushButton>
+#include <QSaveFile>
 #include <QSplitter>
 #include <QTabWidget>
 #include <QTableView>
@@ -30,6 +42,16 @@
 
 namespace openswmmvis::sectionview
 {
+
+namespace
+{
+const QString kBoundaryFiles = QStringLiteral("sectionboundaries"); // file dialogs' folder memory
+
+bool isDxf(const QString &path)
+{
+    return path.endsWith(QLatin1String(".dxf"), Qt::CaseInsensitive);
+}
+} // namespace
 
 SectionGeometryEditor::SectionGeometryEditor(QWidget *parent) : QWidget(parent)
 {
@@ -55,7 +77,30 @@ SectionGeometryEditor::SectionGeometryEditor(QWidget *parent) : QWidget(parent)
     m_chart->setObjectName(QStringLiteral("sectionPropertiesChart"));
     m_tabs = new QTabWidget(this);
     m_tabs->setObjectName(QStringLiteral("sectionGeometryTabs"));
-    m_tabs->addTab(m_tableView, tr("Vertices"));
+    // The Vertices page: a boundary's Import and Export buttons over the table.
+    m_verticesPage = new QWidget(this);
+    m_verticesPage->setObjectName(QStringLiteral("sectionVerticesPage"));
+    m_fileButtons = new QWidget(m_verticesPage);
+    auto *buttonsLayout = new QHBoxLayout(m_fileButtons);
+    buttonsLayout->setContentsMargins(0, 0, 0, 0);
+    buttonsLayout->addStretch(1);
+    auto *importButton = new QPushButton(tr("Import…"), m_fileButtons);
+    importButton->setObjectName(QStringLiteral("sectionImportButton"));
+    importButton->setToolTip(tr("Replace the boundary with one from a CSV or DXF file"));
+    auto *exportButton = new QPushButton(tr("Export…"), m_fileButtons);
+    exportButton->setObjectName(QStringLiteral("sectionExportButton"));
+    exportButton->setToolTip(tr("Write the boundary to a CSV or DXF file"));
+    for (QPushButton *button : {importButton, exportButton}) {
+        button->setAutoDefault(false); // Enter in the table must not open a file dialog
+        buttonsLayout->addWidget(button);
+    }
+    connect(importButton, &QPushButton::clicked, this, &SectionGeometryEditor::importFromFile_);
+    connect(exportButton, &QPushButton::clicked, this, &SectionGeometryEditor::exportToFile_);
+    auto *pageLayout = new QVBoxLayout(m_verticesPage);
+    pageLayout->setContentsMargins(0, 0, 0, 0);
+    pageLayout->addWidget(m_fileButtons);
+    pageLayout->addWidget(m_tableView, 1);
+    m_tabs->addTab(m_verticesPage, tr("Vertices"));
     m_tabs->addTab(m_chart, tr("Properties"));
 
     auto *split = new QSplitter(Qt::Vertical, this);
@@ -97,7 +142,8 @@ void SectionGeometryEditor::setProvider(sectiongeometry::SectionGeometryProvider
     m_table->setProvider(provider);
     m_chart->setProvider(provider);
     m_strip->setProvider(provider);
-    m_tabs->setTabVisible(m_tabs->indexOf(m_tableView), true);
+    m_tabs->setTabVisible(m_tabs->indexOf(m_verticesPage), true);
+    m_fileButtons->setVisible(provider != nullptr);
     m_canvas->zoomToExtents();
 }
 
@@ -113,13 +159,14 @@ void SectionGeometryEditor::setPoints(SectionPoints *points, QAbstractItemModel 
     m_scrubber->setProvider(points);
     m_chart->setProvider(points);
     m_strip->setProvider(points);
-    m_tabs->setTabVisible(m_tabs->indexOf(m_tableView), table != nullptr);
+    m_tabs->setTabVisible(m_tabs->indexOf(m_verticesPage), table != nullptr);
+    m_fileButtons->setVisible(false); // the host's table is not a boundary
     m_canvas->zoomToExtents();
 }
 
 void SectionGeometryEditor::showTable_(QAbstractItemModel *model, const QString &title)
 {
-    const int tab = m_tabs->indexOf(m_tableView);
+    const int tab = m_tabs->indexOf(m_verticesPage);
     m_tabs->setTabText(tab, title);
     m_tableView->setAccessibleName(title);
     if (m_tableView->model() == model)
@@ -146,7 +193,7 @@ void SectionGeometryEditor::setParametricSection(ParametricSection *section)
     m_scrubber->setProvider(section);
     m_chart->setProvider(section);
     m_strip->setProvider(section);
-    m_tabs->setTabVisible(m_tabs->indexOf(m_tableView), false); // Properties comes to the front
+    m_tabs->setTabVisible(m_tabs->indexOf(m_verticesPage), false); // Properties comes to the front
 }
 
 sectiongeometry::SectionSource *SectionGeometryEditor::source() const
@@ -160,6 +207,7 @@ sectiongeometry::SectionSource *SectionGeometryEditor::source() const
 
 void SectionGeometryEditor::setUndoStack(QUndoStack *stack)
 {
+    m_undoStack = stack;
     m_canvas->setUndoStack(stack);
     m_table->setUndoStack(stack);
     delete m_undo;
@@ -197,6 +245,104 @@ void SectionGeometryEditor::commitOpenEditor()
         return;
     selection->setCurrentIndex(QModelIndex(), QItemSelectionModel::NoUpdate);
     selection->setCurrentIndex(current, QItemSelectionModel::NoUpdate);
+}
+
+bool SectionGeometryEditor::importBoundary(const QString &path, QString *error)
+{
+    if (!m_provider) {
+        *error = tr("Only a polygon boundary can be imported.");
+        return false;
+    }
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly)) {
+        *error = tr("Cannot open %1: %2").arg(QDir::toNativeSeparators(path), file.errorString());
+        return false;
+    }
+    const QByteArray data = file.readAll();
+    QVector<sectiongeometry::SectionVertex> vertices;
+    if (isDxf(path)) {
+        const QVector<sectiongeometry::DxfPolyline> lines =
+            sectiongeometry::readBoundaryDxf(data, error);
+        if (lines.isEmpty())
+            return false;
+        qsizetype pick = 0;
+        if (lines.size() > 1) {
+            QStringList items;
+            for (qsizetype i = 0; i < lines.size(); ++i)
+                items << tr("%1. Layer %2: %3 vertices, %4")
+                             .arg(QString::number(i + 1), lines.at(i).layer,
+                                  QString::number(lines.at(i).vertices.size()),
+                                  lines.at(i).closed ? tr("closed") : tr("open"));
+            bool ok = false;
+            const QString chosen = QInputDialog::getItem(
+                this, tr("Import Boundary"),
+                tr("%1 has several polylines. Import which?").arg(QFileInfo(path).fileName()),
+                items, 0, false, &ok);
+            if (!ok)
+                return false; // canceled: no reason to give
+            pick = items.indexOf(chosen);
+        }
+        vertices = lines.at(pick).vertices;
+    } else {
+        vertices = sectiongeometry::readBoundaryCsv(QString::fromUtf8(data), error);
+        if (vertices.isEmpty())
+            return false;
+    }
+    if (m_undoStack)
+        m_undoStack->push(new sectiongeometry::BulkSetVerticesCommand(m_provider, vertices,
+                                                                      tr("Import Boundary")));
+    else
+        m_provider->setAllVertices(vertices);
+    m_canvas->zoomToExtents();
+    return true;
+}
+
+bool SectionGeometryEditor::exportBoundary(const QString &path, QString *error)
+{
+    if (!m_provider) {
+        *error = tr("Only a polygon boundary can be exported.");
+        return false;
+    }
+    commitOpenEditor();
+    const QVector<sectiongeometry::SectionVertex> &vertices = m_provider->vertices();
+    const QByteArray bytes = isDxf(path) ? sectiongeometry::writeBoundaryDxf(vertices)
+                                         : sectiongeometry::writeBoundaryCsv(vertices).toUtf8();
+    QSaveFile file(path);
+    if (!file.open(QIODevice::WriteOnly) || file.write(bytes) != bytes.size() || !file.commit()) {
+        *error = tr("Cannot write %1: %2").arg(QDir::toNativeSeparators(path), file.errorString());
+        return false;
+    }
+    return true;
+}
+
+void SectionGeometryEditor::importFromFile_()
+{
+    const QString path =
+        ui::FileOpenDialog::getOpenFileName(kBoundaryFiles, this, tr("Import Boundary"), QString(),
+                                            tr("Boundaries (*.csv *.txt *.dxf);;All files (*)"));
+    QString error;
+    if (!path.isEmpty() && !importBoundary(path, &error) && !error.isEmpty())
+        QMessageBox::warning(this, tr("Import Boundary"), error);
+}
+
+void SectionGeometryEditor::exportToFile_()
+{
+    const QString start =
+        QDir(ui::FileOpenDialog::startDirectory(kBoundaryFiles))
+            .filePath(m_provider ? m_provider->name() + QStringLiteral(".csv") : QString());
+    QString filter;
+    QString path = QFileDialog::getSaveFileName(this, tr("Export Boundary"), start,
+                                                tr("CSV (*.csv);;DXF (*.dxf)"), &filter);
+    if (path.isEmpty())
+        return;
+    if (QFileInfo(path).suffix().isEmpty())
+        path +=
+            filter.contains(QLatin1String("dxf")) ? QStringLiteral(".dxf") : QStringLiteral(".csv");
+    QString error;
+    if (exportBoundary(path, &error))
+        ui::FileOpenDialog::rememberSelection(kBoundaryFiles, {path});
+    else
+        QMessageBox::warning(this, tr("Export Boundary"), error);
 }
 
 } // namespace openswmmvis::sectionview

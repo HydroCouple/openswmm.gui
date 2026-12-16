@@ -1574,6 +1574,18 @@ add_swmmvis_gui_test(test_section_geometry
     ${CMAKE_SOURCE_DIR}/src/ui/models/sectionvertextablemodel.cpp
 )
 
+# Issue #15 Phase 6c — a POLYGON boundary read from and written to CSV and DXF (fixture
+# data/section_geometry/boundary_polylines.dxf; written files under tests/output/section_boundary_io).
+add_swmmvis_gui_test(test_section_boundary_io
+    test_section_boundary_io.cpp
+    ${CMAKE_SOURCE_DIR}/include/sectiongeometry/sectionboundaryio.h
+    ${CMAKE_SOURCE_DIR}/include/sectiongeometry/sectiongeometryprovider.h
+    ${CMAKE_SOURCE_DIR}/src/sectiongeometry/sectionboundaryio.cpp
+    ${CMAKE_SOURCE_DIR}/src/sectiongeometry/sectiongeometryprovider.cpp
+)
+target_compile_definitions(test_section_boundary_io PRIVATE
+    SECTION_BOUNDARY_IO_OUT="${CMAKE_SOURCE_DIR}/tests/output/section_boundary_io")
+
 # Issue #15 Phase 3 — the section geometry editor's canvas (handles, snapping, drags,
 # insert, keys) and depth scrubber, driven by synthetic mouse and key events; rendered
 # PNGs go to tests/output/section_geometry_canvas for review.
@@ -5063,6 +5075,8 @@ add_swmmvis_gui_test(test_curve_editor_dialog
     ${SWMMVIS_TEST_SOURCES}
     ${SWMMVIS_TEST_EXTRA_SOURCES})
 swmmvis_link_full_app_deps(test_curve_editor_dialog)
+target_compile_definitions(test_curve_editor_dialog PRIVATE
+    SECTION_BOUNDARY_IO_OUT="${CMAKE_SOURCE_DIR}/tests/output/section_boundary_io")
 
 add_swmmvis_gui_test(test_nodestructurebulk
     test_nodestructurebulk.cpp

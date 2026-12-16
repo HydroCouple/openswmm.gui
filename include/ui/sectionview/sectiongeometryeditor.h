@@ -10,6 +10,8 @@
  * provider and edits it through the one stack. Undo and Redo act on that stack with the standard
  * shortcuts while the focus is inside the editor, so a field elsewhere keeps its own Ctrl+Z.
  *
+ * A boundary's Vertices tab has Import and Export buttons: a CSV or DXF file (sectionboundaryio.h).
+ *
  * A parametric shape (ParametricSection) is shown the same way without the Vertices tab: the
  * drawing, the depth scrubber, the Properties tab and the status strip.
  *
@@ -79,6 +81,24 @@ public:
     void setUnitsSuffix(const QString &suffix);
     /** @brief Hand a vertex value still being typed in the table to the provider. */
     void commitOpenEditor();
+    /**
+     * @brief Replace the boundary with the one in the file \p path, as one Undo step.
+     *
+     * A name ending in .dxf is read as DXF (the user picks one of several polylines), any other
+     * as CSV; see sectionboundaryio.h. The drawing is fitted to the new boundary.
+     * @param[in] path The file.
+     * @param[out] error Receives the reason when nothing is imported; empty when the user canceled.
+     * @return True when the boundary was replaced; otherwise it is unchanged.
+     */
+    bool importBoundary(const QString &path, QString *error);
+    /**
+     * @brief Write the boundary shown to the file \p path: DXF for a name ending in .dxf, CSV
+     *  otherwise.
+     * @param[in] path The file, replaced when it exists.
+     * @param[out] error Receives the reason when nothing is written.
+     * @return True when the file was written.
+     */
+    bool exportBoundary(const QString &path, QString *error);
     /** @return The properties chart (owned by the editor). */
     ui::SectionPropertiesChartView *propertiesChart() const noexcept { return m_chart; }
     /** @return The drawing (owned by the editor). */
@@ -87,6 +107,10 @@ public:
 private:
     /** @brief The Vertices tab shows \p model under \p title; the drawing shares its selection. */
     void showTable_(QAbstractItemModel *model, const QString &title);
+    /** @brief Ask for a file and import it; a failure is shown in a message box. */
+    void importFromFile_();
+    /** @brief Ask for a file name and export to it; a failure is shown in a message box. */
+    void exportToFile_();
 
     QPointer<sectiongeometry::SectionGeometryProvider> m_provider;
     QPointer<ParametricSection> m_parametric;
@@ -95,6 +119,9 @@ private:
     SectionDepthScrubber *m_scrubber = nullptr;
     ui::SectionVertexTableModel *m_table = nullptr;
     QTableView *m_tableView = nullptr;
+    QWidget *m_verticesPage = nullptr; ///< the Vertices tab: m_fileButtons over m_tableView
+    QWidget *m_fileButtons = nullptr;  ///< Import and Export, shown for a boundary
+    QPointer<QUndoStack> m_undoStack;
     ui::SectionPropertiesChartView *m_chart = nullptr;
     QTabWidget *m_tabs = nullptr;
     SectionStatusStrip *m_strip = nullptr;

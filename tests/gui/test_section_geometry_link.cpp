@@ -1887,8 +1887,8 @@ void TestSectionGeometryLink::editorShowsAParametricShape()
     QVERIFY(editor->isVisibleTo(&dlg));
     QVERIFY(!preview->isVisibleTo(&dlg));
     auto *tabs = editor->findChild<QTabWidget *>(QStringLiteral("sectionGeometryTabs"));
-    auto *vertices = editor->findChild<QTableView *>(QStringLiteral("sectionVertexTable"));
-    QVERIFY(tabs && vertices);
+    auto *vertices = editor->findChild<QWidget *>(QStringLiteral("sectionVerticesPage"));
+    QVERIFY(tabs && vertices && tabs->indexOf(vertices) >= 0);
     QVERIFY(!tabs->isTabVisible(tabs->indexOf(vertices)));
     QCOMPARE(tabs->currentWidget(), static_cast<QWidget *>(editor->propertiesChart()));
     auto *section = qobject_cast<sv::ParametricSection *>(editor->source());

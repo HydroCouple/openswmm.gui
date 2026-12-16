@@ -30,12 +30,14 @@
 #include "curve/curveregistry.h"
 #include "dialog_a11y_checks.h"
 #include "ui/dialogs/curveeditordialog.h"
+#include "sectiongeometry/sectionboundaryio.h"
 #include "sectiongeometry/sectiongeometryprovider.h"
 #include "sectiongeometry/sectiongeometryregistry.h"
 #include "ui/editors/dataobjectdraftsession.h"
 #include "ui/panels/curvepointtablemodel.h"
 #include "ui/util/usernotice.h"
 #include "ui/models/sectionvertextablemodel.h"
+#include "ui/sectionview/sectiongeometrycanvas.h"
 #include "ui/sectionview/sectiongeometryeditor.h"
 #include "ui/widgets/curveeditchartview.h"
 
@@ -56,6 +58,7 @@
 #include <QFile>
 #include <QFont>
 #include <QGuiApplication>
+#include <QInputDialog>
 #include <QLocale>
 #include <QPointer>
 #include <QLineEdit>
@@ -79,6 +82,10 @@ using openswmmvis::curve::CurveType;
 using openswmmvis::ui::CurveEditorDialog;
 using openswmmvis::ui::CurvePointTableModel;
 using openswmmvis::ui::NoticeSeverity;
+using openswmmvis::sectiongeometry::DxfPolyline;
+using openswmmvis::sectiongeometry::readBoundaryCsv;
+using openswmmvis::sectiongeometry::readBoundaryDxf;
+using openswmmvis::sectiongeometry::writeBoundaryCsv;
 using openswmmvis::sectiongeometry::SectionGeometryProvider;
 using openswmmvis::sectiongeometry::SectionGeometryRegistry;
 using openswmmvis::sectiongeometry::SectionVertex;
@@ -1448,6 +1455,199 @@ private slots:
         QVERIFY(SectionGeometryRegistry::engineCurveVertices(f.eng, QStringLiteral("PCIRC")) ==
                 kept);
         QVERIFY(listRow(dlg, QStringLiteral("PCIRC")).isValid());
+    }
+
+    // Issue #15 Phase 6c: Import replaces the boundary shown with a file's, as one step of the
+    // editor's Undo; Export writes the boundary shown. Files go to SECTION_BOUNDARY_IO_OUT/editor.
+    void xpolygonBoundaryIsImportedAndExported()
+    {
+        PolygonFixture f;
+        QVERIFY(f.eng);
+        CurveRegistry curves;
+        SectionGeometryRegistry sections;
+        curves.loadFromEngine(f.eng);
+        QCOMPARE(sections.loadFromEngine(f.eng), 2);
+        QUndoStack stack;
+        CurveEditorDialog dlg(&curves, &stack);
+        dlg.setSectionRegistry(&sections);
+        dlg.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&dlg));
+        QVERIFY(pick(dlg, QStringLiteral("PCHAN")));
+        auto *editor =
+            dlg.findChild<SectionGeometryEditor *>(QStringLiteral("curve_sectionEditor"));
+        auto *importButton = dlg.findChild<QPushButton *>(QStringLiteral("sectionImportButton"));
+        auto *exportButton = dlg.findChild<QPushButton *>(QStringLiteral("sectionExportButton"));
+        QVERIFY(editor && importButton && exportButton);
+        QVERIFY(importButton->isVisible() && exportButton->isVisible());
+        QTRY_VERIFY(editor->canvas()->width() > 0); // laid out, as when a user presses Import
+        SectionGeometryProvider *live = sections.findByName(QStringLiteral("PCHAN"));
+        QVERIFY(live);
+        const QVector<SectionVertex> original = live->vertices();
+
+        const QString dir =
+            QDir(QStringLiteral(SECTION_BOUNDARY_IO_OUT)).filePath(QStringLiteral("editor"));
+        QVERIFY(QDir().mkpath(dir));
+        const auto writeFile = [&dir](const QString &name, const QByteArray &bytes) {
+            QFile file(QDir(dir).filePath(name));
+            if (!file.open(QIODevice::WriteOnly))
+                return QString();
+            file.write(bytes);
+            return file.fileName();
+        };
+
+        // A CSV boundary far from the curve's: one step of the editor's Undo, the drawing fitted
+        // to it; the model waits for Apply.
+        const QVector<SectionVertex> pentagon{
+            {1000, 1000, 0}, {1006, 1000, 0.2}, {1007, 1003, 0}, {1003, 1005, 0}, {999, 1003, 0}};
+        const QString csv =
+            writeFile(QStringLiteral("pentagon.csv"), writeBoundaryCsv(pentagon).toUtf8());
+        QString error;
+        QVERIFY2(editor->importBoundary(csv, &error), qPrintable(error));
+        QVERIFY(shownSection(dlg)->vertices() == pentagon);
+        for (const SectionVertex &p : pentagon) {
+            const QPointF px = editor->canvas()->mapFromModel(QPointF(p.x, p.y));
+            QVERIFY2(editor->canvas()->rect().contains(px.toPoint()),
+                     qPrintable(QStringLiteral("(%1, %2) at (%3, %4) in %5 x %6")
+                                    .arg(p.x)
+                                    .arg(p.y)
+                                    .arg(px.x())
+                                    .arg(px.y())
+                                    .arg(editor->canvas()->width())
+                                    .arg(editor->canvas()->height())));
+        }
+        QCOMPARE(dlg.draftUndoStack()->count(), 1);
+        QCOMPARE(dlg.draftUndoStack()->undoText(), QStringLiteral("Import Boundary"));
+        QVERIFY(live->vertices() == original);
+        QCOMPARE(stack.count(), 0);
+        dlg.draftUndoStack()->undo();
+        QVERIFY(shownSection(dlg)->vertices() == original);
+        dlg.draftUndoStack()->redo();
+        QVERIFY(shownSection(dlg)->vertices() == pentagon);
+
+        // Export writes what is shown, as DXF or CSV by the file's name, with a value still in
+        // its cell editor.
+        auto *view = dlg.findChild<QTableView *>(QStringLiteral("sectionVertexTable"));
+        QVERIFY(view);
+        const QModelIndex cell =
+            view->model()->index(2, openswmmvis::ui::SectionVertexTableModel::Column::Y);
+        view->setCurrentIndex(cell);
+        view->edit(cell);
+        QWidget *typing = nullptr;
+        for (QWidget *w : view->viewport()->findChildren<QWidget *>(Qt::FindDirectChildrenOnly))
+            if (w->metaObject()->userProperty().isValid())
+                typing = w;
+        QVERIFY2(typing, "the vertex table opened no cell editor");
+        QVERIFY(typing->setProperty(typing->metaObject()->userProperty().name(), 1004.0));
+        QVector<SectionVertex> typed = pentagon;
+        typed[2].y = 1004.0;
+        for (const QString &name : {QStringLiteral("shown.csv"), QStringLiteral("shown.DXF")}) {
+            const QString path = QDir(dir).filePath(name);
+            QFile::remove(path);
+            QVERIFY2(editor->exportBoundary(path, &error), qPrintable(error));
+            QFile file(path);
+            QVERIFY(file.open(QIODevice::ReadOnly));
+            const QByteArray bytes = file.readAll();
+            if (name.endsWith(QStringLiteral(".DXF"))) {
+                const QVector<DxfPolyline> lines = readBoundaryDxf(bytes, &error);
+                QVERIFY2(lines.size() == 1 && lines.first().vertices == typed, qPrintable(error));
+            } else {
+                QVERIFY2(readBoundaryCsv(QString::fromUtf8(bytes), &error) == typed,
+                         qPrintable(error));
+            }
+        }
+        QVERIFY(
+            !editor->exportBoundary(QDir(dir).filePath(QStringLiteral("no/such/dir.csv")), &error));
+        QVERIFY(!error.isEmpty());
+
+        // A DXF with several polylines asks which; the one chosen is imported.
+        const QString fixture =
+            QDir(qEnvironmentVariable("SWMMVIS_GUI_TEST_DATA", QStringLiteral(".")))
+                .filePath(QStringLiteral("section_geometry/boundary_polylines.dxf"));
+        QStringList offered;
+        QTimer::singleShot(0, &dlg, [&offered] {
+            auto *ask = qobject_cast<QInputDialog *>(QApplication::activeModalWidget());
+            if (!ask)
+                return;
+            offered = ask->comboBoxItems();
+            ask->setTextValue(offered.value(1));
+            ask->accept();
+        });
+        QVERIFY2(editor->importBoundary(fixture, &error), qPrintable(error));
+        QCOMPARE(offered.size(), 5);
+        QVERIFY2(offered.value(1).contains(QStringLiteral("PIPE")) &&
+                     offered.value(1).contains(QStringLiteral("4 vertices")),
+                 qPrintable(offered.join(QStringLiteral(" | "))));
+        QCOMPARE(shownSection(dlg)->vertexCount(), 4);
+        QCOMPARE(shownSection(dlg)->vertices().at(1).y, -1.0);
+        QCOMPARE(dlg.draftUndoStack()->count(), 3); // import, the typed value, import
+
+        // Canceling the choice imports nothing and gives no reason.
+        QTimer::singleShot(0, &dlg, [] {
+            if (auto *ask = qobject_cast<QInputDialog *>(QApplication::activeModalWidget()))
+                ask->reject();
+        });
+        error = QStringLiteral("unset");
+        QVERIFY(!editor->importBoundary(fixture, &error));
+        QVERIFY(error.isEmpty());
+        QCOMPARE(dlg.draftUndoStack()->count(), 3);
+
+        // A file that is not a boundary changes nothing and says why.
+        const QString bad = writeFile(QStringLiteral("bad.csv"), "x,y\n0,0\n4,zero\n4,3\n");
+        const QVector<SectionVertex> before = shownSection(dlg)->vertices();
+        QVERIFY(!editor->importBoundary(bad, &error));
+        QVERIFY2(error.contains(QStringLiteral("Line 3")), qPrintable(error));
+        QVERIFY(!editor->importBoundary(QDir(dir).filePath(QStringLiteral("missing.csv")), &error));
+        QVERIFY2(error.contains(QStringLiteral("missing.csv")), qPrintable(error));
+        QVERIFY(shownSection(dlg)->vertices() == before);
+        QCOMPARE(dlg.draftUndoStack()->count(), 3);
+
+        // Apply: the imported circle reaches the engine.
+        QVERIFY(dlg.draftSession()->apply());
+        QVERIFY(SectionGeometryRegistry::engineCurveVertices(f.eng, QStringLiteral("PCHAN")) ==
+                before);
+    }
+
+    // Only a boundary is imported or exported: a transect's stations, a parametric shape or no
+    // boundary hide the buttons.
+    void boundaryFileButtonsShowOnlyForABoundary()
+    {
+        SectionGeometryEditor editor;
+        auto *importButton = editor.findChild<QPushButton *>(QStringLiteral("sectionImportButton"));
+        auto *exportButton = editor.findChild<QPushButton *>(QStringLiteral("sectionExportButton"));
+        auto *table = editor.findChild<QTableView *>(QStringLiteral("sectionVertexTable"));
+        QVERIFY(importButton && exportButton && table);
+        SectionGeometryProvider boundary(QStringLiteral("B"));
+        editor.setProvider(&boundary);
+        editor.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&editor));
+        QVERIFY(importButton->isVisible() && exportButton->isVisible() && table->isVisible());
+        editor.setProvider(nullptr);
+        QVERIFY(!importButton->isVisible() && !exportButton->isVisible() && table->isVisible());
+        QString error;
+        QVERIFY(!editor.importBoundary(QStringLiteral("boundary.csv"), &error));
+        QVERIFY(!error.isEmpty());
+        error.clear();
+        QVERIFY(!editor.exportBoundary(QStringLiteral("boundary.csv"), &error));
+        QVERIFY(!error.isEmpty());
+        editor.setProvider(&boundary);
+        QVERIFY(importButton->isVisible());
+        // Without an undo stack, Import sets the boundary itself.
+        const QString dir =
+            QDir(QStringLiteral(SECTION_BOUNDARY_IO_OUT)).filePath(QStringLiteral("editor"));
+        QVERIFY(QDir().mkpath(dir));
+        const QVector<SectionVertex> triangle{{0, 0, 0}, {2, 0, 0}, {1, 2, 0}};
+        QFile csv(QDir(dir).filePath(QStringLiteral("triangle.csv")));
+        QVERIFY(csv.open(QIODevice::WriteOnly));
+        csv.write(writeBoundaryCsv(triangle).toUtf8());
+        csv.close();
+        QVERIFY2(editor.importBoundary(csv.fileName(), &error), qPrintable(error));
+        QVERIFY(boundary.vertices() == triangle);
+        QStandardItemModel stations(3, 2); // the host's own table, shown in the Vertices tab
+        editor.setPoints(nullptr, &stations, QStringLiteral("Stations"));
+        QVERIFY(!importButton->isVisible() && !exportButton->isVisible() && table->isVisible());
+        editor.setProvider(&boundary);
+        editor.setParametricSection(nullptr);
+        QVERIFY(!importButton->isVisible() && !exportButton->isVisible());
     }
 };
 
