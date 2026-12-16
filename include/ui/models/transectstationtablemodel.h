@@ -18,6 +18,8 @@
 #include <QAbstractTableModel>
 #include <QPointer>
 
+class QUndoStack;
+
 namespace openswmmvis::transect
 {
 class TransectProvider;
@@ -62,6 +64,9 @@ public:
      * @return Stored unit label; empty suppresses the suffix.
      */
     QString unitsSuffix() const noexcept { return m_unitsSuffix; }
+    /*! \brief Make each accepted edit an undo step on \p stack (borrowed; null changes the
+     *  transect directly). */
+    void setUndoStack(QUndoStack *stack);
 
     /**
      * @brief Count currently bound transect points.
@@ -129,6 +134,7 @@ private slots:
 private:
     QPointer<openswmmvis::transect::TransectProvider> m_provider;
     QString m_unitsSuffix;
+    QPointer<QUndoStack> m_undo;
 };
 
 } // namespace openswmmvis::ui

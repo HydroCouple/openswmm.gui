@@ -1666,6 +1666,43 @@ add_swmmvis_gui_test(test_section_geometry_canvas
 target_compile_definitions(test_section_geometry_canvas PRIVATE
     SECTION_CANVAS_OUT="${CMAKE_SOURCE_DIR}/tests/output/section_geometry_canvas")
 
+# Issue #15 Phase 5d-2b — a transect's stations as the boundary the canvas edits, checked against
+# the engine's own transect section, and the station table's edits as undo steps.
+add_swmmvis_gui_test(test_transect_points
+    test_transect_points.cpp
+    ${CMAKE_SOURCE_DIR}/include/ui/sectionview/transectpoints.h
+    ${CMAKE_SOURCE_DIR}/src/ui/sectionview/transectpoints.cpp
+    ${CMAKE_SOURCE_DIR}/include/ui/sectionview/sectionpoints.h
+    ${CMAKE_SOURCE_DIR}/src/ui/sectionview/sectionpoints.cpp
+    ${CMAKE_SOURCE_DIR}/include/transect/transectprovider.h
+    ${CMAKE_SOURCE_DIR}/include/transect/transectregistry.h
+    ${CMAKE_SOURCE_DIR}/include/transect/transectundocommands.h
+    ${CMAKE_SOURCE_DIR}/src/transect/transectprovider.cpp
+    ${CMAKE_SOURCE_DIR}/src/transect/transectregistry.cpp
+    ${CMAKE_SOURCE_DIR}/src/transect/transectundocommands.cpp
+    ${CMAKE_SOURCE_DIR}/include/ui/models/transectstationtablemodel.h
+    ${CMAKE_SOURCE_DIR}/src/ui/models/transectstationtablemodel.cpp
+    ${CMAKE_SOURCE_DIR}/src/core/swmmidentifier.cpp
+    ${CMAKE_SOURCE_DIR}/include/sectiongeometry/sectiongeometryprovider.h
+    ${CMAKE_SOURCE_DIR}/include/sectiongeometry/sectiongeometryundocommands.h
+    ${CMAKE_SOURCE_DIR}/src/sectiongeometry/sectiongeometryprovider.cpp
+    ${CMAKE_SOURCE_DIR}/src/sectiongeometry/sectiongeometryundocommands.cpp
+    ${CMAKE_SOURCE_DIR}/include/ui/sectionview/sectiongeometrycanvas.h
+    ${CMAKE_SOURCE_DIR}/src/ui/sectionview/sectiongeometrycanvas.cpp
+    ${CMAKE_SOURCE_DIR}/include/ui/sectionview/sectiondiagram.h
+    ${CMAKE_SOURCE_DIR}/src/ui/sectionview/sectiondiagram.cpp
+    ${CMAKE_SOURCE_DIR}/include/ui/sectionview/sectiongeometrysnap.h
+    ${CMAKE_SOURCE_DIR}/src/ui/sectionview/sectiongeometrysnap.cpp
+    ${CMAKE_SOURCE_DIR}/include/ui/sectionview/parametricsection.h
+    ${CMAKE_SOURCE_DIR}/src/ui/sectionview/parametricsection.cpp
+    ${CMAKE_SOURCE_DIR}/include/ui/sectionview/xsectdimensionhandles.h
+    ${CMAKE_SOURCE_DIR}/src/ui/sectionview/xsectdimensionhandles.cpp
+    ${CMAKE_SOURCE_DIR}/include/ui/sectionview/xsectsampler.h
+    ${CMAKE_SOURCE_DIR}/src/ui/sectionview/xsectsampler.cpp
+    ${CMAKE_SOURCE_DIR}/include/ui/theme/thememanager.h
+    ${CMAKE_SOURCE_DIR}/src/ui/theme/thememanager.cpp
+)
+
 # Issue #15 Phase 4 — the section geometry editor's hydraulic properties chart and
 # status strip, compared with the engine's numbers; rendered PNGs go to
 # tests/output/section_geometry_views for review.

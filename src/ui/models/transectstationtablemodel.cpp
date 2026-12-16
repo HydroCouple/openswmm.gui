@@ -10,6 +10,9 @@
 #include "ui/models/transectstationtablemodel.h"
 
 #include "transect/transectprovider.h"
+#include "transect/transectundocommands.h"
+
+#include <QUndoStack>
 
 namespace openswmmvis::ui
 {
@@ -105,6 +108,11 @@ Qt::ItemFlags TransectStationTableModel::flags(const QModelIndex &index) const
     return Qt::ItemIsEnabled | Qt::ItemIsSelectable | Qt::ItemIsEditable;
 }
 
+void TransectStationTableModel::setUndoStack(QUndoStack *stack)
+{
+    m_undo = stack;
+}
+
 bool TransectStationTableModel::setData(const QModelIndex &index, const QVariant &value, int role)
 {
     if (!m_provider || !index.isValid() || role != Qt::EditRole)
@@ -114,13 +122,18 @@ bool TransectStationTableModel::setData(const QModelIndex &index, const QVariant
     if (!ok)
         return false;
     const int row = index.row(), col = index.column();
-    if (col == 1)
-        return m_provider->setElevationAt(row, v);
-    if (col == 0) {
-        const double curY = m_provider->pointAt(row).elevation;
-        return m_provider->setPointAt(row, v, curY);
-    }
-    return false;
+    if (col != 0 && col != 1)
+        return false;
+    const auto before = m_provider->pointAt(row);
+    const bool accepted = col == 1 ? m_provider->setElevationAt(row, v)
+                                   : m_provider->setPointAt(row, v, before.elevation);
+    if (!accepted || !m_undo)
+        return accepted;
+    const auto after = m_provider->pointAt(row);
+    if (after.station != before.station || after.elevation != before.elevation)
+        m_undo->push(new transect::MoveStationPointCommand(
+            m_provider, row, before.station, before.elevation, after.station, after.elevation));
+    return true;
 }
 
 void TransectStationTableModel::onPointsChanged_(int first, int count)
