@@ -30,6 +30,19 @@ double multiplierOf(const TransectProvider &t)
     return t.stationMultiplier() == 0.0 ? 1.0 : t.stationMultiplier();
 }
 
+/*! Station \p i of \p t as (station, elevation). */
+QPointF pointOf(const TransectProvider &t, int i)
+{
+    const TransectPoint &p = t.pointAt(i);
+    return {p.station, p.elevation};
+}
+
+/*! Exactly equal: QPointF's own comparison allows a little. */
+bool same(const QPointF &a, const QPointF &b)
+{
+    return a.x() == b.x() && a.y() == b.y();
+}
+
 /*! Every station of a transect at once (arrow keys), as one step. */
 class SetStationsCommand : public QUndoCommand
 {
@@ -117,8 +130,20 @@ int TransectPoints::editableElements() const
 
 void TransectPoints::setVertexLive(int i, const QPointF &at)
 {
-    if (m_transect)
-        m_transect->setPointLive(i, at.x() / multiplierOf(*m_transect), at.y());
+    if (!m_transect || i < 0 || i >= m_transect->pointCount())
+        return;
+    const double m = multiplierOf(*m_transect);
+    // A drag begins with another vertex, or with this one moved since by something else.
+    if (i != m_liveIndex || !same(pointOf(*m_transect, i), m_liveAt)) {
+        m_liveIndex = i;
+        m_liveFrom = pointOf(*m_transect, i);
+    }
+    // Back where the drag began (Esc): that station, not its drawing divided by m.
+    if (same(at, {m_liveFrom.x() * m, m_liveFrom.y()}))
+        m_transect->setPointLive(i, m_liveFrom.x(), m_liveFrom.y());
+    else
+        m_transect->setPointLive(i, at.x() / m, at.y());
+    m_liveAt = pointOf(*m_transect, i);
 }
 
 QUndoCommand *TransectPoints::moveCommand(int i, const QPointF &from, const QPointF &to)
@@ -126,8 +151,18 @@ QUndoCommand *TransectPoints::moveCommand(int i, const QPointF &from, const QPoi
     if (!m_transect)
         return nullptr;
     const double m = multiplierOf(*m_transect);
-    return new transect::MoveStationPointCommand(m_transect, i, from.x() / m, from.y(), to.x() / m,
-                                                 to.y());
+    QPointF before(from.x() / m, from.y()), after(to.x() / m, to.y());
+    // The drag that ended here: the stations it began and ended at, exactly.
+    if (i == m_liveIndex && i < m_transect->pointCount() &&
+        same(pointOf(*m_transect, i), m_liveAt) &&
+        same(from, {m_liveFrom.x() * m, m_liveFrom.y()}) &&
+        same(to, {m_liveAt.x() * m, m_liveAt.y()})) {
+        before = m_liveFrom;
+        after = m_liveAt;
+    }
+    m_liveIndex = -1;
+    return new transect::MoveStationPointCommand(m_transect, i, before.x(), before.y(), after.x(),
+                                                 after.y());
 }
 
 QUndoCommand *TransectPoints::nudgeCommand(const QVector<int> &indices, const QPointF &by)

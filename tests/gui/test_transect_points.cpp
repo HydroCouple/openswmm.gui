@@ -61,6 +61,12 @@ XsectSampler byHand(const TransectProvider &t, double m)
                                       t.nChannel(), t.nRightBank(), t.meanderFactor(), true);
 }
 
+/*! Station \p i of \p t in full, for a failure message. */
+QByteArray stationText(const TransectProvider &t, int i)
+{
+    return QByteArray::number(t.pointAt(i).station, 'g', 17);
+}
+
 void run(QUndoCommand *command, QUndoStack &stack)
 {
     QVERIFY(command);
@@ -249,6 +255,67 @@ private slots:
         // The water stands from the lowest station.
         c.setWaterDepth(1.0);
         QVERIFY(close(c.waterLevel(), t.pointAt(2).elevation + 1.0));
+    }
+
+    void dragGivesTheStationBackExactly()
+    {
+        // At a multiplier of 1.5, station 1.9 is drawn at 2.85, which divided by 1.5 is
+        // 1.8999999999999997: a drag must give back the station it began at, not its drawing
+        // divided by the multiplier.
+        TransectProvider t(QStringLiteral("T1"));
+        fill(t);
+        QVERIFY(t.setAllPoints({{0, 10}, {1.9, 8}, {4, 7.5}, {6, 8}, {8, 10}}));
+        const double drawn = 1.9 * 1.5;
+        QVERIFY(drawn / 1.5 != 1.9);
+        TransectPoints points(&t, true);
+        const QPointF start(points.vertices()[1].x, points.vertices()[1].y);
+
+        // Esc: the canvas puts the vertex back at the drawing's start.
+        points.setVertexLive(1, {4.4, 7.0});
+        points.setVertexLive(1, start);
+        QVERIFY2(t.pointAt(1).station == 1.9, stationText(t, 1).constData());
+        QCOMPARE(t.pointAt(1).elevation, 8.0);
+
+        // The undo step gives back the station the drag began at, redo the one it ended at.
+        QUndoStack stack;
+        points.setVertexLive(1, {4.4, 7.0});
+        const double moved = t.pointAt(1).station;
+        run(points.moveCommand(1, start, {points.vertices()[1].x, 7.0}), stack);
+        QVERIFY2(t.pointAt(1).station == moved, stationText(t, 1).constData());
+        stack.undo();
+        QVERIFY2(t.pointAt(1).station == 1.9, stationText(t, 1).constData());
+        stack.redo();
+        QVERIFY2(t.pointAt(1).station == moved, stationText(t, 1).constData());
+        stack.undo();
+
+        // Through the canvas: drags let go of with Esc, one after a change made elsewhere, and a
+        // drag undone.
+        SectionGeometryCanvas c;
+        c.resize(500, 400);
+        c.setPoints(&points);
+        c.setUndoStack(&stack);
+        c.show();
+        c.zoomToExtents();
+        const auto drag = [&c, &points](bool escape) {
+            const QPointF from = c.mapFromModel({points.vertices()[1].x, 8.0});
+            const QPointF to = c.mapFromModel({points.vertices()[1].x + 1.0, 7.0});
+            mouse(&c, QEvent::MouseButtonPress, from, Qt::LeftButton, Qt::LeftButton);
+            mouse(&c, QEvent::MouseMove, (from + to) / 2.0, Qt::NoButton, Qt::LeftButton);
+            mouse(&c, QEvent::MouseMove, to, Qt::NoButton, Qt::LeftButton);
+            if (escape)
+                QTest::keyClick(&c, Qt::Key_Escape);
+            mouse(&c, QEvent::MouseButtonRelease, to, Qt::LeftButton, Qt::NoButton);
+        };
+        drag(true);
+        QVERIFY2(t.pointAt(1).station == 1.9, stationText(t, 1).constData());
+        QVERIFY(t.setPointAt(1, 1.6, 8.0)); // 2.4000000000000004 / 1.5 is 1.6000000000000003
+        drag(true);
+        QVERIFY2(t.pointAt(1).station == 1.6, stationText(t, 1).constData());
+        drag(false);
+        QVERIFY(t.pointAt(1).station > 1.6);
+        stack.undo();
+        QVERIFY2(t.pointAt(1).station == 1.6, stationText(t, 1).constData());
+        QCOMPARE(t.pointAt(1).elevation, 8.0);
     }
 
     void stationTableEditsAreUndoSteps()

@@ -70,6 +70,12 @@ private:
 
     QPointer<transect::TransectProvider> m_transect;
     bool m_si = false;
+    // A vertex drag remembers the station it began at, as (station, elevation), so Esc and the
+    // undo step give it back exactly: the drawing's x divided by the multiplier can differ from
+    // it in the last bit.
+    int m_liveIndex = -1;
+    QPointF m_liveFrom; ///< Vertex m_liveIndex before the drag.
+    QPointF m_liveAt;   ///< Where the last live move left it.
     XsectSampler m_sampler;
     sectiongeometry::SectionValidation m_validation;
 };
