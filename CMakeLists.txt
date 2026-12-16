@@ -2199,6 +2199,18 @@ if(${QT_VERSION_MAJOR} GREATER_EQUAL 6)
         DEFINES LOCATE_GROUND=1
         FILES src/scene/shaders/mesh_locate.frag
         OUTPUTS shaders/mesh_locate_ground.frag.qsb)
+    # Bed fix B-F (2026-12-15): the 2D mesh at its bed paints its near leaves from their own
+    # triangles: mesh_bed.vert and mesh_locate.frag in their forward variant.
+    qt_add_shaders(SWMMVis "swmmvis_globe_forward_shaders"
+        GLSL "300es,330"
+        PREFIX "/scene"
+        DEFINES LOCATE_FORWARD=1
+        FILES
+            src/scene/shaders/mesh_bed.vert
+            src/scene/shaders/mesh_locate.frag
+        OUTPUTS
+            shaders/mesh_bed_forward.vert.qsb
+            shaders/mesh_locate_forward.frag.qsb)
     # Compile translation/*.ts and embed the .qm files under :/i18n, where main.cpp's loader
     # looks; also gives translators the SWMMVis_lupdate / update_translations targets.
     qt_add_translations(SWMMVis

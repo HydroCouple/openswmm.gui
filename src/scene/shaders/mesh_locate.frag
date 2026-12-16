@@ -56,10 +56,24 @@
 // center (the entries less the box's center, exact), where the frame's floats are fine. The box
 // reaches the leaf's seam slack further across, its bins likewise (the builder).
 
+#ifdef LOCATE_FORWARD
+// Bed fix B-F (2026-12-15; mesh_locate_forward.frag.qsb): at the bed, a near leaf's triangles
+// drawn a second time (mesh_bed.vert's LOCATE_FORWARD) after the depth copy; each pixel is its
+// own triangle's, kept where the point the frame's depth shows lies on that triangle's plane by
+// the box's bed test (a millimeter, 1e-5 of the distance and four steps of the stored depth,
+// along the leaf's height axis), and shades as below with no search, the barycentrics and their
+// change per pixel from the rasterizer.
+layout(location = 0) in vec3 eyePosition;
+layout(location = 1) in vec3 barycentric;
+layout(location = 2) flat in int leafIndex;
+layout(location = 3) flat in uint recordIndex;
+#else
 layout(location = 0) in vec3 eyePosition;
 layout(location = 1) flat in vec3 faceNormal;
 layout(location = 2) flat in int leafIndex;
 layout(location = 3) flat in float farTolerance; // S4c
+layout(location = 4) flat in uint gridOnly;       // B-F: a near leaf beside its triangles
+#endif
 
 layout(location = 0) out vec4 fragColor;
 
@@ -401,6 +415,44 @@ vec3 bedNeighbor(vec2 offset, float z, bool orthographic, vec3 anchor, vec3 r0, 
 
 void main()
 {
+#ifdef LOCATE_FORWARD
+    bool orthographic = locate.viewport.w > 0.5;
+    vec3 eyeAt = eyePosition;
+    // Before any discard: the derivatives need the whole quad.
+    vec3 slopeX = dFdx(eyePosition);
+    vec3 slopeY = dFdy(eyePosition);
+    vec3 baryX = dFdx(barycentric);
+    vec3 baryY = dFdy(barycentric);
+    // The point the frame's depth shows here (the locator's unprojection, the bias taken back),
+    // kept where it lies on this triangle's plane by the locator's bed test: a millimeter, 1e-5
+    // of the distance and four steps of the stored depth, in the leaf's heights (its frame's
+    // height column, texel 3, in eye space: the plane's rise per meter of height there).
+    float groundDepth = texelFetch(terrainDepth, ivec2(gl_FragCoord.xy), 0).r;
+    vec2 ndc = gl_FragCoord.xy / locate.viewport.xy * 2.0 - 1.0;
+    if (locate.decal.w > 0.5)
+        ndc.y = -ndc.y;
+    float z = locate.decal.z > 0.5 ? groundDepth : groundDepth * 2.0 - 1.0;
+    z = (z - locate.decal.y) / (1.0 + locate.decal.x);
+    vec4 shownH = locate.eyeFromClip * vec4(ndc, z, 1.0);
+    vec3 shown = shownH.xyz / shownH.w;
+    float zSteps = groundDepth + 4.0 * exp2(floor(log2(groundDepth)) - 23.0);
+    zSteps = locate.decal.z > 0.5 ? zSteps : zSteps * 2.0 - 1.0;
+    zSteps = (zSteps - locate.decal.y) / (1.0 + locate.decal.x);
+    vec4 stepsH = locate.eyeFromClip * vec4(ndc, zSteps, 1.0);
+    vec3 plane = cross(slopeX, slopeY);
+    vec3 heightAxis = mat3(locate.viewFromAnchor) * leafTexel(leafIndex, 3).xyz;
+    float rise = dot(plane, heightAxis);
+    float vertical = max(abs(rise), 1.0e-6 * length(plane) * length(heightAxis));
+    float signedOff = dot(plane, shown - eyeAt) / (rise < 0.0 ? -vertical : vertical);
+    float steps = abs(dot(plane, stepsH.xyz / stepsH.w - shown)) / vertical;
+    if (!(groundDepth > 0.0) || abs(signedOff) > 0.001 + 1.0e-5 * length(eyeAt) + steps)
+        discard;
+    int leaf = leafIndex;
+    uint found = recordIndex;
+    uvec4 record = texelFetch(triangles, wide(found), 0);
+    vec3 bary = barycentric;
+    uint firstEdge = offsetOf(leafTexel(leaf, 10).xy);
+#else
     bool orthographic = locate.viewport.w > 0.5;
     bool front = (orthographic ? faceNormal.z : -dot(faceNormal, eyePosition)) > 0.0;
     // The ground under this pixel, back through the projection and the view.
@@ -521,7 +573,11 @@ void main()
         vec4 eyeSteps = locate.eyeFromClip * vec4(ndc, zSteps, 1.0);
         float depthSteps =
             abs(toLeaf(eyeSteps.xyz / eyeSteps.w, anchorBin.xyz, r0, r1, r2).z - local.z);
-        if (abs(local.z - bedHeight) > 0.001 + 1.0e-5 * length(eyeAt) + farTolerance + depthSteps)
+        float bedTolerance = 0.001 + 1.0e-5 * length(eyeAt) + depthSteps;
+        float offBed = abs(local.z - bedHeight);
+        // Bed fix B-F: a near leaf's box beside its forward-shaded triangles paints only where
+        // they cannot, a grid's depth past the test's own tolerance.
+        if (offBed > bedTolerance + farTolerance || (gridOnly != 0u && offBed <= bedTolerance))
             discard;
         // The derivatives from the bed plane itself (the header says why), this pixel's own
         // ray included, so a depth's last bits never tilt the normal.
@@ -543,16 +599,21 @@ void main()
         }
     }
 #endif
+#endif // LOCATE_FORWARD
     uint word = record.w;
     uvec3 edgeLocals = uvec3(record.y >> 16u, record.z & 0xffffu, record.z >> 16u);
 
     // The barycentric coordinates' change per device pixel: their gradients in the scene (constant
     // over the triangle) along the ground point's change across and down the screen.
+#ifdef LOCATE_FORWARD
+    mat3x2 grad = mat3x2(vec2(baryX.x, baryY.x), vec2(baryX.y, baryY.y), vec2(baryX.z, baryY.z));
+#else
     vec2 g1 = vec2(e2.y, -e2.x) / det;
     vec2 g2 = vec2(-e1.y, e1.x) / det;
     vec2 g0 = -g1 - g2;
     mat3x2 grad = mat3x2(vec2(dot(g0, dxdx), dot(g0, dxdy)), vec2(dot(g1, dxdx), dot(g1, dxdy)),
                          vec2(dot(g2, dxdx), dot(g2, dxdy)));
+#endif
     vec3 width = max(vec3(abs(grad[0].x) + abs(grad[0].y), abs(grad[1].x) + abs(grad[1].y),
                           abs(grad[2].x) + abs(grad[2].y)),
                      vec3(1e-6));

@@ -598,6 +598,9 @@ struct Scene {
     /// S4c: draw() lets the leaves whose cells are under a pixel draw their far grid at the bed
     /// (MeshPass::setFarForTests).
     bool far = true;
+    /// Bed fix B-F: draw() lets the near leaves at their bed paint their own triangles
+    /// (MeshPass::setForwardForTests).
+    bool forward = true;
     LayerMeshBed bedProvider;
     HeightField relief;
     std::shared_ptr<const MeshSnapshot> ground;
@@ -799,6 +802,7 @@ struct Scene {
         mesh.setFields(fields);
         mesh.setCullingForTests(culling);
         mesh.setFarForTests(far);
+        mesh.setForwardForTests(forward);
     }
 
     /*! \brief S4b: frames \p input until nothing is pending (60 at most), then once more into

@@ -10,9 +10,11 @@
 // paints the ground under each of their pixels. S4c: a list entry's top bit says the leaf's box
 // meets a far leaf's (its own included): far grids (mesh_bed_far.vert) may then give the depth
 // over its cells, so its depth tolerance (texel 12) goes to the fragment shader, whose bed-plane
-// test lets that much through. Seams (owner 2026-12-12): at the bed (locate.grid.w) the box
-// reaches the leaf's seam slack (texel 13) further across, as its triangles may with their seam
-// corners at their seam points.
+// test lets that much through. Bed fix B-F (2026-12-15): its second bit says the leaf's own
+// triangles paint its cells (forward-shaded), so its box paints only past that test's own
+// tolerance, where a grid gave the depth. Seams (owner 2026-12-12): at the bed (locate.grid.w)
+// the box reaches the leaf's seam slack (texel 13) further across, as its triangles may with
+// their seam corners at their seam points.
 
 layout(location = 0) in uint drawnLeaf; // S4b: one per instance
 
@@ -20,6 +22,7 @@ layout(location = 0) out vec3 eyePosition;
 layout(location = 1) flat out vec3 faceNormal; // outward, eye space
 layout(location = 2) flat out int leafIndex;
 layout(location = 3) flat out float farTolerance; // S4c: 0 for a leaf no far one meets
+layout(location = 4) flat out uint gridOnly;       // B-F: 1 for a near leaf beside its triangles
 
 layout(std140, binding = 0) uniform Locate {
     mat4 viewFromAnchor; // eye space from the locator's anchor frame
@@ -56,7 +59,7 @@ const int kCorners[36] = int[36](0, 1, 3, 0, 3, 2, 4, 5, 7, 4, 7, 6, 0, 2, 6, 0,
 
 void main()
 {
-    int leaf = int(drawnLeaf & 0x7fffffffu); // S4b: from the drawn leaves' list
+    int leaf = int(drawnLeaf & 0x3fffffffu); // S4b: from the drawn leaves' list
     vec3 anchor = leafTexel(leaf, 0).xyz;
     vec3 mx = leafTexel(leaf, 1).xyz;
     vec3 my = leafTexel(leaf, 2).xyz;
@@ -76,4 +79,5 @@ void main()
     gl_Position = locate.projection * eye;
     leafIndex = leaf;
     farTolerance = (drawnLeaf & 0x80000000u) != 0u ? max(leafTexel(leaf, 12).z, 0.0) : 0.0;
+    gridOnly = (drawnLeaf & 0x40000000u) != 0u ? 1u : 0u;
 }

@@ -36,6 +36,16 @@ layout(std140, binding = 0) uniform Locate {
 
 layout(location = 0) in uint drawnLeaf; // S4b: one per instance
 
+#ifdef LOCATE_FORWARD
+// Bed fix B-F (2026-12-15; mesh_bed_forward.vert.qsb): the near leaves' triangles a second time,
+// after the depth copy, for the forward paint (mesh_locate.frag's LOCATE_FORWARD): the corner in
+// eye space, its barycentric unit vector, the leaf and the record.
+layout(location = 0) out vec3 eyePosition;
+layout(location = 1) out vec3 barycentric;
+layout(location = 2) flat out int leafIndex;
+layout(location = 3) flat out uint recordIndex;
+#endif
+
 layout(binding = 3) uniform sampler2D vertices;   // RGBA32F: two leaf vertex entries' scene x, y
 layout(binding = 4) uniform usampler2D triangles; // RGBA32UI, one per record
 layout(binding = 6) uniform sampler2D leaves;     // RGBA32F, 16 per leaf
@@ -72,6 +82,12 @@ void main()
     uint k = uint(gl_VertexIndex) / 3u;
     if (k >= uint(counts.z + 0.5)) {
         gl_Position = vec4(2.0, 2.0, 2.0, 1.0); // past the leaf's triangles: clipped away
+#ifdef LOCATE_FORWARD
+        eyePosition = vec3(0.0);
+        barycentric = vec3(0.0);
+        leafIndex = leaf;
+        recordIndex = 0u;
+#endif
         return;
     }
     vec4 offsets = leafTexel(leaf, 9);
@@ -97,4 +113,11 @@ void main()
     // the bed loses to the cells here as it does there; mesh_locate.frag takes the bias back.
     clip.z = clip.z * (1.0 + locate.decal.x) + locate.decal.y * clip.w;
     gl_Position = clip;
+#ifdef LOCATE_FORWARD
+    eyePosition = (locate.viewFromAnchor * vec4(p, 1.0)).xyz;
+    barycentric = corner == 0u ? vec3(1.0, 0.0, 0.0)
+                               : (corner == 1u ? vec3(0.0, 1.0, 0.0) : vec3(0.0, 0.0, 1.0));
+    leafIndex = leaf;
+    recordIndex = firstTriangle + k;
+#endif
 }

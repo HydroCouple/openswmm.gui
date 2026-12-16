@@ -163,6 +163,13 @@ public:
         /// S4c: the drawn near leaves whose box meets a far leaf's, their far grid drawn under
         /// their triangles too (a backstop: a ray slipping under their cells meets it).
         int leavesBackstop = 0;
+        /// Bed fix B-F (2026-12-15): at the bed, the drawn leaves that paint their own triangles
+        /// (the near ones: the locator's shading, mesh_locate.frag's forward variant) and those
+        /// whose boxes draw (the far ones, and the near ones meeting a far one: these paint only
+        /// where a grid gave the depth; without the forward paint, every drawn leaf). Both 0 on
+        /// the ground.
+        int forwardLeaves = 0;
+        int boxedLeaves = 0;
         /// S4c: the triangles of the bed's own depth draw: the near leaves' records and the far
         /// leaves' grids (trianglesSubmitted counts these with the boxes and the skirt).
         qint64 bedTriangles = 0;
@@ -217,6 +224,13 @@ public:
     [[nodiscard]] const std::vector<quint32> &backstopLeavesForTests() const
     {
         return m_backstopLeaves;
+    }
+    /*! \brief Bed fix B-F: off, every drawn leaf at its bed keeps its box (the locator's search). */
+    void setForwardForTests(bool on) { m_forwardAllowed = on; }
+    /*! \brief B-F: the drawn leaves the last frame forward-shaded at their bed, increasing. */
+    [[nodiscard]] const std::vector<quint32> &forwardLeavesForTests() const
+    {
+        return m_forwardLeaves;
     }
     /*!
      * \brief S3 (2026-12-12): the results' values of the step (buildMeshValues), read by the
@@ -300,6 +314,9 @@ private:
     /*! \brief S2: one set of bindings per locator draw (two field layers each). */
     bool ensureLocatorBindings(QRhi *rhi);
     bool ensureLocatorPipeline(QRhi *rhi, const FrameContext &frame);
+    /*! \brief Bed fix B-F: the near leaves' forward paint (mesh_bed_forward.vert,
+     *         mesh_locate_forward.frag) with the locator pipeline's state. */
+    bool ensureForwardPipeline(QRhi *rhi, const FrameContext &frame);
     /*! \brief S4: the depth-only pipeline of the bed's own depth (mesh_bed.vert, the locator's
      *         bindings, the frame's own target: color masked off, depth GreaterOrEqual). */
     bool ensureBedPipeline(QRhi *rhi, const FrameContext &frame);
@@ -357,6 +374,8 @@ private:
     bool m_far = true;                     ///< S4c: setFarForTests.
     std::vector<quint32> m_farLeaves;      ///< S4c: the drawn leaves drawn far, increasing.
     std::vector<quint32> m_backstopLeaves; ///< S4c: the near ones with a backstop grid, increasing.
+    bool m_forwardAllowed = true;          ///< B-F: setForwardForTests.
+    std::vector<quint32> m_forwardLeaves;  ///< B-F: the drawn leaves forward-shaded, increasing.
     /// S4c: the list as last uploaded: every drawn leaf (the top bit set for one meeting a far
     /// one, itself included), then the near ones, the far ones and the near backstops.
     std::vector<quint32> m_leafUpload;
@@ -464,6 +483,16 @@ private:
     /// offset change and keeps the last pipeline's texture slots, which mesh_bed_far.vert's differ
     /// from mesh_bed.vert's; other bindings make it bind them anew.
     std::unique_ptr<QRhiShaderResourceBindings> m_bedFarBindings;
+    /// Bed fix B-F: the forward paint's own copies of the locator bindings, one per draw (the
+    /// far grids' reason above: it alternates with the locator's pipeline).
+    std::vector<std::unique_ptr<QRhiShaderResourceBindings>> m_forwardBindings;
+    /// B-F: mesh_bed_forward.vert + mesh_locate_forward.frag, the locator pipeline's state.
+    std::unique_ptr<QRhiGraphicsPipeline> m_forwardPipeline;
+    bool m_forward = false;      ///< B-F: this frame forward-shades its near leaves at the bed.
+    quint32 m_boxedFirst = 0;    ///< B-F: where the list's fifth run (the boxed leaves) starts.
+    quint32 m_boxedCount = 0;    ///< B-F: the fifth run's length.
+    quint32 m_forwardCount = 0;  ///< B-F: the forward leaves: the near ones, the second run.
+    qint64 m_forwardRecords = 0; ///< B-F: the forward leaves' triangles.
     std::unique_ptr<QRhiGraphicsPipeline> m_locatorPipeline;
     QRhiRenderPassDescriptor *m_locatorDescriptor = nullptr;
     std::vector<quint32> m_locatorDescriptorFormat;

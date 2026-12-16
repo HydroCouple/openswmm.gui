@@ -294,6 +294,10 @@ private slots:
     void theBedHasNoSeamPinholes();
     void theSeamsHoldUpClose_data();
     void theSeamsHoldUpClose();
+    // Bed fix B-F (2026-12-15): the near leaves paint their own triangles at their bed
+    void theNearLeavesDrawForward();
+    void forwardMatchesTheBoxes_data();
+    void forwardMatchesTheBoxes();
     void bedScale();
     // Scalability S5b (2026-12-12): the GUI thread at the view's first display, at scale
     void firstDisplayInTheView();
@@ -978,6 +982,218 @@ void TestSceneMeshBed::aPlanViewShowsEveryCell()
                                                    "the first %2")
                                         .arg(holes)
                                         .arg(first)));
+}
+
+void TestSceneMeshBed::theNearLeavesDrawForward()
+{
+    // Bed fix B-F (2026-12-15): at its bed a near leaf paints its own triangles (the locator's
+    // shading at the pixels they cover, kept where the frame's depth lies on their plane) rather
+    // than a box whose every pixel searches the leaf's bins. Boxes draw only where a grid's
+    // depth may show, which only the box's search paints: for the far leaves, and for the near
+    // ones whose box meets a far one's (those paint only past the bed test's own tolerance).
+    // Over a sweep of plan and tilted views drawn by one pass, the forward-shaded leaves are
+    // exactly the drawn near ones, and the boxes those the rule (recomputed here from the pass's
+    // far list and the locator's meeting lists) names; off for tests, none is forward-shaded.
+    Scene scene;
+    setFarQuads(scene, false);
+    OPEN_OR_END(scene);
+    const MeshLocatorSnapshot &locator = *scene.locator;
+    GlobeRenderer renderer;
+    renderer.setHeightProvider(scene.provider());
+    auto owned = std::make_unique<MeshPass>();
+    MeshPass *mesh = owned.get();
+    renderer.addPass(std::move(owned));
+    scene.configure(*mesh, 3);
+    const auto release = qScopeGuard([&] { renderer.release(); });
+    int forward = 0;
+    int boxedNear = 0; // near leaves whose boxes draw too: the rule is exercised
+    for (const auto &[plan, distance] : std::vector<std::pair<bool, double>>{
+             {true, 1.0}, {true, 3.0}, {true, 6.0}, {false, 1.0}, {false, 2.0}, {false, 5.0}}) {
+        scene.camera.setMode(plan ? Mode::Plan : Mode::Perspective);
+        scene.camera.lookAt(scene.center, distance * scene.diagonal, plan ? 0.0 : 30.0,
+                            plan ? 0.0 : 55.0);
+        const GlobeRenderer::FrameInput input = scene.frameInput();
+        QVERIFY(scene.settle(renderer, input, nullptr));
+        const MeshPass::Stats stats = mesh->stats();
+        const QString where =
+            QStringLiteral("%1 at %2 diagonals")
+                .arg(plan ? QStringLiteral("plan") : QStringLiteral("perspective"))
+                .arg(distance);
+        QVERIFY2(stats.bed && stats.locator, qPrintable(where));
+        const std::vector<quint32> drawn = mesh->drawnLeavesForTests();
+        const std::vector<quint32> far = mesh->farLeavesForTests();
+        std::vector<quint32> near;
+        int meetingFar = 0;
+        for (quint32 l : drawn) {
+            if (std::binary_search(far.begin(), far.end(), l))
+                continue;
+            near.push_back(l);
+            const MeshLocatorLeaf &leaf = locator.leaves[l];
+            for (quint32 k = 0; k < leaf.meetingCount; ++k)
+                if (std::binary_search(far.begin(), far.end(),
+                                       locator.meetingLeaves[leaf.firstMeeting + k])) {
+                    ++meetingFar;
+                    break;
+                }
+        }
+        QVERIFY2(mesh->forwardLeavesForTests() == near,
+                 qPrintable(where + QStringLiteral(": %1 leaves forward-shaded, %2 near ones")
+                                        .arg(mesh->forwardLeavesForTests().size())
+                                        .arg(near.size())));
+        QCOMPARE(std::size_t(stats.forwardLeaves), near.size());
+        QCOMPARE(stats.boxedLeaves, int(far.size()) + meetingFar);
+        forward += stats.forwardLeaves;
+        boxedNear += meetingFar;
+    }
+    qInfo("%d leaves forward-shaded over the sweep; %d near ones boxed beside their triangles",
+          forward, boxedNear);
+    QVERIFY2(forward > 0, "no leaf forward-shaded: the near leaves still search their boxes");
+    QVERIFY2(boxedNear > 0, "no near leaf meets a far one: the sweep tests nothing of the rule");
+    mesh->setForwardForTests(false);
+    scene.camera.setMode(Mode::Perspective);
+    scene.camera.lookAt(scene.center, 2.0 * scene.diagonal, 30.0, 55.0);
+    QVERIFY(scene.settle(renderer, scene.frameInput(), nullptr));
+    QCOMPARE(mesh->stats().forwardLeaves, 0);
+    QVERIFY(mesh->forwardLeavesForTests().empty());
+}
+
+void TestSceneMeshBed::forwardMatchesTheBoxes_data()
+{
+    QTest::addColumn<bool>("bumpy");
+    QTest::addColumn<bool>("tilted");
+    QTest::addColumn<double>("distance"); // diagonals
+    QTest::newRow("gentle bed from above, close") << false << false << 1.0;
+    QTest::newRow("gentle bed from above") << false << false << 1.5;
+    QTest::newRow("gentle bed tilted") << false << true << 2.0;
+    QTest::newRow("bumps from above") << true << false << 1.0;
+    QTest::newRow("bumps tilted") << true << true << 1.0;
+    // Far leaves in view: their boxes, and the near ones meeting them boxed beside their
+    // triangles (farMatchesNear's views).
+    QTest::newRow("gentle bed from above, far") << false << false << 3.0;
+    QTest::newRow("bumps tilted, far") << true << true << 3.4;
+}
+
+void TestSceneMeshBed::forwardMatchesTheBoxes()
+{
+    // Bed fix B-F (2026-12-15): the near leaves' triangles paint what the boxes painted, every
+    // pixel once. With the scene's colors and edges, every pixel of the forward picture shows a
+    // color the boxes show at it or beside it (a pixel center on a cell's edge may go to either
+    // cell; at the bumps the boxes' search takes the triangle across an edge at a few pixels,
+    // whose shading then stands out from all eight neighbors). Every cell in one half-clear
+    // green with no edges, no pixel inside the boxes' cells differs by more than 24/255 from
+    // what the boxes painted there once: a hole shows the plane (pixels on a seam between a
+    // forward-shaded leaf and a boxed one did, when only the leaves meeting no far one were
+    // forward-shaded), a pixel painted twice the green over itself. Once: the boxes' own pixel,
+    // or where two boxes both painted it (along a seam between leaves, the green over itself
+    // unlike all its neighbors) the median of its 3 x 3.
+    QFETCH(bool, bumpy);
+    QFETCH(bool, tilted);
+    QFETCH(double, distance);
+    Scene scene;
+    setFarQuads(scene, bumpy);
+    OPEN_OR_END(scene);
+    scene.camera.setMode(tilted ? Mode::Perspective : Mode::Plan);
+    scene.camera.lookAt(scene.center, distance * scene.diagonal, tilted ? 30.0 : 0.0,
+                        tilted ? 55.0 : 0.0);
+    const GlobeRenderer::FrameInput input = scene.frameInput();
+    const QString dir = QStringLiteral(SCENE_TEST_OUTPUT) + QStringLiteral("/forward-") +
+                        QString::fromLatin1(QTest::currentDataTag()).replace(QLatin1Char(' '), '_');
+    QDir().mkpath(dir);
+    const auto pair = [&](QImage *forward, QImage *boxes, MeshPass::Stats *on,
+                          MeshPass::Stats *off) {
+        const bool drew = scene.draw(input, 3, forward, on);
+        scene.forward = false;
+        const bool drewBoxes = scene.draw(input, 3, boxes, off);
+        scene.forward = true;
+        return drew && drewBoxes;
+    };
+    const auto close = [](QRgb a, QRgb b, int levels) {
+        return std::abs(qRed(a) - qRed(b)) <= levels && std::abs(qGreen(a) - qGreen(b)) <= levels &&
+               std::abs(qBlue(a) - qBlue(b)) <= levels;
+    };
+    QImage forward;
+    QImage boxes;
+    MeshPass::Stats on;
+    MeshPass::Stats off;
+    QVERIFY(pair(&forward, &boxes, &on, &off));
+    forward.save(dir + QStringLiteral("/forward.png"));
+    boxes.save(dir + QStringLiteral("/boxes.png"));
+    QVERIFY(on.bed && off.bed);
+    QVERIFY2(on.forwardLeaves > 0, "no leaf forward-shaded: the view tests nothing");
+    QCOMPARE(off.forwardLeaves, 0);
+    int foreign = 0;
+    QString firstForeign;
+    for (int y = 1; y + 1 < forward.height(); ++y)
+        for (int x = 1; x + 1 < forward.width(); ++x) {
+            const QRgb c = forward.pixel(x, y);
+            bool seen = false;
+            for (int dy = -1; dy <= 1 && !seen; ++dy)
+                for (int dx = -1; dx <= 1 && !seen; ++dx)
+                    seen = close(c, boxes.pixel(x + dx, y + dy), 4);
+            if (!seen && foreign++ == 0)
+                firstForeign = QStringLiteral("(%1, %2)").arg(x).arg(y);
+        }
+    // Half-clear green, no edges.
+    auto green = std::make_shared<MeshColorsSnapshot>(*scene.colors);
+    std::fill(green->colors.begin(), green->colors.end(), 0x8028e628u);
+    green->edgeWidth = 0.0;
+    green->edgeColor = QColor();
+    scene.colors = green;
+    QImage greenForward;
+    QImage greenBoxes;
+    QVERIFY(pair(&greenForward, &greenBoxes, nullptr, nullptr));
+    greenForward.save(dir + QStringLiteral("/green-forward.png"));
+    greenBoxes.save(dir + QStringLiteral("/green-boxes.png"));
+    QImage plane;
+    QVERIFY(scene.draw(input, 0, &plane, nullptr));
+    const auto median = [](const QImage &image, int x, int y) {
+        std::array<int, 9> r{}, g{}, b{};
+        int n = 0;
+        for (int dy = -1; dy <= 1; ++dy)
+            for (int dx = -1; dx <= 1; ++dx, ++n) {
+                const QRgb c = image.pixel(x + dx, y + dy);
+                r[n] = qRed(c);
+                g[n] = qGreen(c);
+                b[n] = qBlue(c);
+            }
+        for (auto *channel : {&r, &g, &b})
+            std::nth_element(channel->begin(), channel->begin() + 4, channel->end());
+        return qRgb(r[4], g[4], b[4]);
+    };
+    int cells = 0;
+    int wrong = 0;
+    int twiceByBoxes = 0;
+    QString firstWrong;
+    for (int y = 1; y + 1 < greenBoxes.height(); ++y)
+        for (int x = 1; x + 1 < greenBoxes.width(); ++x) {
+            bool inside = true;
+            for (int dy = -1; dy <= 1 && inside; ++dy)
+                for (int dx = -1; dx <= 1 && inside; ++dx)
+                    inside =
+                        !close(greenBoxes.pixel(x + dx, y + dy), plane.pixel(x + dx, y + dy), 8);
+            if (!inside)
+                continue;
+            ++cells;
+            const QRgb once = median(greenBoxes, x, y);
+            if (!close(greenBoxes.pixel(x, y), once, 24))
+                ++twiceByBoxes;
+            const QRgb c = greenForward.pixel(x, y);
+            if (!close(c, greenBoxes.pixel(x, y), 24) && !close(c, once, 24) && wrong++ == 0)
+                firstWrong = QStringLiteral("(%1, %2)").arg(x).arg(y);
+        }
+    qInfo("%s: %d of %d leaves forward-shaded (%d boxed, %d far); %d foreign px; %d px inside the "
+          "cells, %d painted otherwise (%d the boxes painted twice)",
+          QTest::currentDataTag(), on.forwardLeaves, on.leaves, on.boxedLeaves, on.leavesFar,
+          foreign, cells, wrong, twiceByBoxes);
+    QVERIFY2(cells > 10000, "the cells hardly show: the view tests nothing");
+    QVERIFY2(wrong == 0, qPrintable(QStringLiteral("%1 pixels inside the cells painted otherwise "
+                                                   "(a hole or twice), the first %2")
+                                        .arg(wrong)
+                                        .arg(firstWrong)));
+    QVERIFY2(foreign == 0, qPrintable(QStringLiteral("%1 pixels show a color the boxes show "
+                                                     "nowhere about them, the first %2")
+                                          .arg(foreign)
+                                          .arg(firstForeign)));
 }
 
 void TestSceneMeshBed::theBedHasNoSeamPinholes()
