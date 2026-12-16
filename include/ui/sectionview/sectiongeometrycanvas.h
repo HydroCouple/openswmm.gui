@@ -7,7 +7,9 @@
  *
  * An equal-aspect view of one SectionGeometryProvider's boundary in the curve's own coordinates
  * (what the vertex table shows), with a labeled grid, the water below the depth scrubber, a square
- * handle on every vertex and a round handle halfway along every element.
+ * handle on every vertex and a round handle halfway along every element. Any other boundary (a
+ * transect, a shape curve) is edited the same way through its SectionPoints adapter, with its own
+ * rules and undo commands, and without round handles when its elements cannot be arcs.
  *
  * - Drag a vertex to move it (Shift: Y only, Ctrl: X only, Alt: no snapping, Esc cancels); the
  *   move is one undo step on release.
@@ -48,6 +50,7 @@
 #include <QWidget>
 
 #include <array>
+#include <memory>
 
 class QItemSelectionModel;
 class QUndoCommand;
@@ -62,6 +65,8 @@ namespace openswmmvis::sectionview
 {
 
 class ParametricSection;
+class PolygonPoints;
+class SectionPoints;
 
 /*! \brief The canvas's dimension lines for a boundary, in the curve's coordinates: overall height
  *  (left), overall width (top) and, when the lowest part of the boundary is a straight horizontal
@@ -100,6 +105,11 @@ public:
      *  its extents. */
     void setProvider(sectiongeometry::SectionGeometryProvider *provider);
     sectiongeometry::SectionGeometryProvider *provider() const noexcept;
+    /** @brief Edit \p points (borrowed; null shows nothing): a transect or shape curve through
+     *  its adapter. Clears the selection and zooms to what is drawn. */
+    void setPoints(SectionPoints *points);
+    /** @return The boundary being edited: the adapter of a provider set with setProvider(). */
+    SectionPoints *points() const noexcept;
     /** @brief Show \p section (borrowed; null shows nothing) in place of a provider: its engine
      *  outline, the water and the dimensions, with nothing to edit; zoom to its extents. */
     void setParametricSection(ParametricSection *section);
@@ -194,7 +204,9 @@ private:
     /*! Index in \p handles of the one under \p px, or -1. */
     int dimensionHandleAt_(const QVector<XsectDimensionHandle> &handles, const QPointF &px) const;
 
-    QPointer<sectiongeometry::SectionGeometryProvider> m_provider;
+    QPointer<sectiongeometry::SectionGeometryProvider> m_provider; ///< Shown through m_polygon.
+    std::unique_ptr<PolygonPoints> m_polygon; ///< The adapter of a provider set with setProvider.
+    QPointer<SectionPoints> m_points;         ///< The boundary edited, whatever its source.
     QPointer<ParametricSection> m_parametric;
     QPointer<QUndoStack> m_undo;
     QVector<int> m_selection; ///< sorted; mirrors m_selectionModel's rows when there is one

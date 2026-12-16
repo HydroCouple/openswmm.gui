@@ -17,6 +17,7 @@
 #include "ui/sectionview/sectiondiagram.h"
 #include "ui/sectionview/sectiongeometrycanvas.h"
 #include "ui/sectionview/sectiongeometrysnap.h"
+#include "ui/sectionview/sectionpoints.h"
 #include "ui/theme/thememanager.h"
 #include "ui/theme/themetokens.h"
 
@@ -178,6 +179,102 @@ QString outDir()
     return {};
 #endif
 }
+
+/*! A point source with rules of its own: a wall of three vertices, bottom to top, whose depths
+ *  stay in order (a dragged vertex is held between its neighbors), drawn closed with its mirror
+ *  image, refusing an insert when asked. Its edits are commands named "fake ...". */
+class FakePoints : public openswmmvis::sectionview::SectionPoints
+{
+public:
+    QVector<SectionVertex> pts{{0.5, 0.0, 0.0}, {1.5, 1.0, 0.0}, {2.0, 3.0, 0.0}};
+    bool refuseInsert = false;
+    bool refuseMove = false;
+    int bulgeCalls = 0;
+
+    QVector<SectionVertex> vertices() const override { return pts; }
+    QVector<SectionVertex> boundary() const override
+    {
+        QVector<SectionVertex> b = pts;
+        for (int i = int(pts.size()) - 1; i >= 0; --i)
+            b.append({-pts[i].x, pts[i].y, 0.0});
+        return b;
+    }
+    bool isOpen() const override { return false; }
+    int editableElements() const override { return int(pts.size()) - 1; }
+    void setVertexLive(int i, const QPointF &at) override
+    {
+        const double lo = i > 0 ? pts[i - 1].y + 0.01 : -1e9;
+        const double hi = i + 1 < pts.size() ? pts[i + 1].y - 0.01 : 1e9;
+        pts[i] = {at.x(), std::clamp(at.y(), lo, hi), 0.0};
+        emit pointsChanged();
+    }
+    void setBulgeLive(int, double) override { ++bulgeCalls; }
+    QUndoCommand *moveCommand(int i, const QPointF &from, const QPointF &to) override
+    {
+        if (refuseMove)
+            return nullptr;
+        QVector<SectionVertex> before = pts, after = pts;
+        before[i] = {from.x(), from.y(), 0.0};
+        after[i] = {to.x(), to.y(), 0.0};
+        return command(QStringLiteral("fake move"), before, after, false);
+    }
+    QUndoCommand *nudgeCommand(const QVector<int> &indices, const QPointF &by) override
+    {
+        QVector<SectionVertex> after = pts;
+        for (int i : indices) {
+            after[i].x += by.x();
+            after[i].y += by.y();
+        }
+        return command(QStringLiteral("fake nudge"), pts, after, false);
+    }
+    QUndoCommand *insertCommand(int element, const QPointF &at) override
+    {
+        if (refuseInsert)
+            return nullptr;
+        QVector<SectionVertex> after = pts;
+        after.insert(element + 1, {at.x(), at.y(), 0.0});
+        return command(QStringLiteral("fake insert"), pts, after, true);
+    }
+    QUndoCommand *deleteCommand(const QVector<int> &indices) override
+    {
+        QVector<SectionVertex> after;
+        for (int i = 0; i < pts.size(); ++i)
+            if (!indices.contains(i))
+                after.append(pts[i]);
+        return command(QStringLiteral("fake delete"), pts, after, true);
+    }
+    const sg::SectionValidation &validation() const override { return m_ok; }
+    bool fullProperties(SectionFullProperties *) const override { return false; }
+    bool propertiesAtDepth(double, sg::SectionDepthProperties *) const override { return false; }
+
+    void set(const QVector<SectionVertex> &to, bool restructure)
+    {
+        pts = to;
+        emit restructure ? pointsRestructured() : pointsChanged();
+    }
+
+private:
+    QUndoCommand *command(const QString &text, QVector<SectionVertex> before,
+                          QVector<SectionVertex> after, bool restructure)
+    {
+        struct Command : QUndoCommand {
+            FakePoints *f;
+            QVector<SectionVertex> before, after;
+            bool restructure;
+            void undo() override { f->set(before, restructure); }
+            void redo() override { f->set(after, restructure); }
+        };
+        auto *c = new Command;
+        c->setText(text);
+        c->f = this;
+        c->before = std::move(before);
+        c->after = std::move(after);
+        c->restructure = restructure;
+        return c;
+    }
+
+    sg::SectionValidation m_ok{0};
+};
 
 } // namespace
 
@@ -1188,6 +1285,138 @@ private slots:
         QVERIFY(accented(SWMM_XSECT_FILLED_CIRCULAR, {2, 0.5, 0, 0}, 1).isEmpty());
         QVERIFY(accented(SWMM_XSECT_FORCE_MAIN, {2, 130, 0, 0}, 2).isEmpty());
         QVERIFY(accented(SWMM_XSECT_RECT_OPEN, {1.5, 2.5, 0, 0}, 0).isEmpty());
+    }
+
+    // ── Any point source (Phase 5d-2a) ──────────────────────────────────────
+
+    void canvasEditsAnyPointSource()
+    {
+        FakePoints f;
+        QUndoStack stack;
+        SectionGeometryCanvas c;
+        c.resize(400, 400);
+        SectionGeometryProvider polygon(QStringLiteral("SQ"));
+        QVERIFY(polygon.setAllVertices(square()));
+        c.setProvider(&polygon);
+        QVERIFY(c.points() && c.provider() == &polygon);
+        c.setPoints(&f); // in place of the provider
+        c.setUndoStack(&stack);
+        c.setSnapToGrid(false);
+        c.setSnapToVertices(false);
+        c.setSnapToAngles(false);
+        c.show();
+        c.zoomToExtents();
+        QCOMPARE(c.points(), &f);
+        QVERIFY(!c.provider());
+        // Fitted to what is drawn, the mirrored wall included.
+        QVERIFY(QRectF(c.rect()).contains(c.mapFromModel({-2.0, 3.0})));
+        QVERIFY(c.mapFromModel({-2.0, 3.0}).x() < 0.25 * c.width());
+
+        // A drag past the next vertex is held below it by the source, and is one step of its own.
+        dragTo(&c, c.mapFromModel({1.5, 1.0}), c.mapFromModel({1.0, 5.0}));
+        QVERIFY2(close(f.pts[1].y, 2.99), qPrintable(QString::number(f.pts[1].y)));
+        QCOMPARE(stack.count(), 1);
+        QCOMPARE(stack.text(0), QStringLiteral("fake move"));
+        stack.undo();
+        QVERIFY(closePt({f.pts[1].x, f.pts[1].y}, {1.5, 1.0}));
+        // Esc puts a dragged vertex back, and nothing is pushed.
+        mouse(&c, QEvent::MouseButtonPress, c.mapFromModel({1.5, 1.0}), Qt::LeftButton,
+              Qt::LeftButton);
+        mouse(&c, QEvent::MouseMove, c.mapFromModel({1.5, 2.0}), Qt::NoButton, Qt::LeftButton);
+        QVERIFY(closePt({f.pts[1].x, f.pts[1].y}, {1.5, 2.0}, 1e-2));
+        QTest::keyClick(&c, Qt::Key_Escape);
+        QVERIFY(closePt({f.pts[1].x, f.pts[1].y}, {1.5, 1.0}));
+        mouse(&c, QEvent::MouseButtonRelease, c.mapFromModel({1.5, 2.0}), Qt::LeftButton,
+              Qt::NoButton);
+        QCOMPARE(stack.index(), 0);
+
+        // A move the source refuses is put back.
+        f.refuseMove = true;
+        dragTo(&c, c.mapFromModel({1.5, 1.0}), c.mapFromModel({1.5, 2.0}));
+        QVERIFY(closePt({f.pts[1].x, f.pts[1].y}, {1.5, 1.0}));
+        QCOMPARE(stack.index(), 0);
+        f.refuseMove = false;
+
+        // Only the source's vertices are handles and rows: its mirror image is not.
+        dragTo(&c, c.mapFromModel({-1.5, 1.0}), c.mapFromModel({-1.0, 0.5}));
+        QCOMPARE(stack.index(), 0);
+        QCOMPARE(f.pts.size(), 3);
+        c.setSelectedVertices({1, 4});
+        QCOMPARE(c.selectedVertices(), QVector<int>{1});
+        c.setSelectedVertices({});
+        // The vertices end at the top: the boundary closing back to the first takes no vertex.
+        doubleClick(&c, c.mapFromModel({1.25, 1.5}));
+        QCOMPARE(stack.index(), 0);
+        QCOMPARE(f.pts.size(), 3);
+
+        // No arcs: the middle of an element bends nothing, and a double-click there inserts a
+        // vertex through the source, selected.
+        const QPointF middle = c.mapFromModel({1.0, 0.5});
+        dragTo(&c, middle, middle + QPointF(0.0, 20.0));
+        QCOMPARE(f.bulgeCalls, 0);
+        QCOMPARE(stack.index(), 0);
+        doubleClick(&c, middle);
+        QCOMPARE(f.pts.size(), 4);
+        QCOMPARE(stack.text(stack.index() - 1), QStringLiteral("fake insert"));
+        QCOMPARE(c.selectedVertices(), QVector<int>{1});
+
+        // The arrow keys move the selection by a grid step through the source.
+        const double x = f.pts[1].x;
+        QTest::keyClick(&c, Qt::Key_Right);
+        QCOMPARE(stack.text(stack.index() - 1), QStringLiteral("fake nudge"));
+        QVERIFY(close(f.pts[1].x, x + c.gridStep()));
+
+        // Delete removes the selection through the source; the selection goes with it.
+        QTest::keyClick(&c, Qt::Key_Delete);
+        QCOMPARE(stack.text(stack.index() - 1), QStringLiteral("fake delete"));
+        QCOMPARE(f.pts.size(), 3);
+        QVERIFY(c.selectedVertices().isEmpty());
+
+        // An insert the source refuses changes nothing.
+        f.refuseInsert = true;
+        const int steps = stack.count();
+        doubleClick(&c, middle);
+        QCOMPARE(stack.count(), steps);
+        QCOMPARE(f.pts.size(), 3);
+        QVERIFY(c.selectedVertices().isEmpty());
+
+        // The boundary is drawn and filled, the mirrored wall too; a closed one's bed is a wall,
+        // not a dashed top; no round handle sits halfway along an element.
+        using openswmmvis::sectionview::DiagramRole;
+        using openswmmvis::sectionview::diagramFillColor;
+        using openswmmvis::sectionview::diagramStrokeColor;
+        const QImage img = c.grab().toImage();
+        const qreal dpr = img.devicePixelRatio();
+        const QPointF inMirror = c.mapFromModel({-1.2, 1.8}) * dpr; // off the grid lines
+        QCOMPARE(img.pixelColor(inMirror.toPoint()).rgb(),
+                 diagramFillColor(DiagramRole::Conduit, c.palette()).rgb());
+        QVERIFY(colorNear(img, c.mapFromModel({0.0, 0.0}),
+                          diagramStrokeColor(DiagramRole::Conduit, c.palette())));
+        QVERIFY(img.pixelColor((middle * dpr).toPoint()).rgb() !=
+                c.palette().color(QPalette::Base).rgb());
+        if (const QString dir = outDir(); !dir.isEmpty())
+            QVERIFY(img.save(QDir(dir).filePath(QStringLiteral("point_source.png"))));
+    }
+
+    void aPolygonsOpenTopTakesNoVertexAndOutsideInsertsDropTheSelection()
+    {
+        SectionGeometryProvider chan(QStringLiteral("CH"));
+        QVERIFY(chan.setAllVertices(channel()));
+        QVERIFY(chan.setSectionFlags(1.0, true));
+        QUndoStack stack;
+        SectionGeometryCanvas c;
+        setUp(c, &chan, &stack);
+        // The open top is the free surface: it takes no vertex and does not bend.
+        const QPointF top = c.mapFromModel({0.0, 4.8});
+        doubleClick(&c, top);
+        QCOMPARE(chan.vertexCount(), 4);
+        dragTo(&c, top, top + QPointF(0.0, -30.0));
+        QCOMPARE(chan.vertexAt(3).bulge, 0.0);
+        QCOMPARE(stack.count(), 0);
+        // A vertex added elsewhere (the table) moves the indices: the selection is dropped.
+        c.setSelectedVertices({2});
+        QCOMPARE(chan.insertVertex(1, {-1.0, 0.0, 0.0}), 1);
+        QVERIFY(c.selectedVertices().isEmpty());
     }
 };
 

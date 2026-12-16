@@ -1655,6 +1655,9 @@ add_swmmvis_gui_test(test_section_geometry_canvas
     ${CMAKE_SOURCE_DIR}/include/ui/sectionview/xsectdimensionhandles.h
     ${CMAKE_SOURCE_DIR}/src/ui/sectionview/xsectdimensionhandles.cpp
     ${CMAKE_SOURCE_DIR}/include/ui/sectionview/xsectsampler.h
+    # Phase 5d-2a: the boundary the canvas edits, whatever it is drawn from.
+    ${CMAKE_SOURCE_DIR}/include/ui/sectionview/sectionpoints.h
+    ${CMAKE_SOURCE_DIR}/src/ui/sectionview/sectionpoints.cpp
     ${CMAKE_SOURCE_DIR}/src/ui/sectionview/xsectsampler.cpp
     # Phase 4: the theme's error color for a boundary the engine refuses.
     ${CMAKE_SOURCE_DIR}/include/ui/theme/thememanager.h
