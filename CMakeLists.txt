@@ -2217,6 +2217,20 @@ if(${QT_VERSION_MAJOR} GREATER_EQUAL 6)
         OUTPUTS
             shaders/mesh_bed_forward.vert.qsb
             shaders/mesh_locate_forward.frag.qsb)
+    # Lever B (2026-12-16): the 2D mesh at its bed paints its near leaves from a visibility
+    # buffer: mesh_bed.vert/.frag write each triangle's id, mesh_locate.frag shades from it.
+    qt_add_shaders(SWMMVis "swmmvis_globe_visibility_shaders"
+        GLSL "300es,330"
+        PREFIX "/scene"
+        DEFINES LOCATE_VISIBILITY=1
+        FILES
+            src/scene/shaders/mesh_bed.vert
+            src/scene/shaders/mesh_bed.frag
+            src/scene/shaders/mesh_locate.frag
+        OUTPUTS
+            shaders/mesh_bed_visible.vert.qsb
+            shaders/mesh_bed_visible.frag.qsb
+            shaders/mesh_locate_visible.frag.qsb)
     # Compile translation/*.ts and embed the .qm files under :/i18n, where main.cpp's loader
     # looks; also gives translators the SWMMVis_lupdate / update_translations targets.
     qt_add_translations(SWMMVis

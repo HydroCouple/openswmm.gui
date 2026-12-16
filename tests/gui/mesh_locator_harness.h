@@ -601,6 +601,10 @@ struct Scene {
     /// Bed fix B-F: draw() lets the near leaves at their bed paint their own triangles
     /// (MeshPass::setForwardForTests).
     bool forward = true;
+    /// Lever B (2026-12-16): draw() lets them paint from the visibility buffer instead
+    /// (MeshPass::setVisibilityForTests); unset, the pass's own default, as in the app
+    /// (OPENSWMM_BED_VISIBILITY=0 turns it off for every test).
+    std::optional<bool> visibility;
     LayerMeshBed bedProvider;
     HeightField relief;
     std::shared_ptr<const MeshSnapshot> ground;
@@ -803,6 +807,8 @@ struct Scene {
         mesh.setCullingForTests(culling);
         mesh.setFarForTests(far);
         mesh.setForwardForTests(forward);
+        if (visibility)
+            mesh.setVisibilityForTests(*visibility);
     }
 
     /*! \brief S4b: frames \p input until nothing is pending (60 at most), then once more into

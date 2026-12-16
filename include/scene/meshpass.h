@@ -186,6 +186,11 @@ public:
         /// 4K quads fps (2026-12-15): the locator's fragment shader: 0 none drawn, 1
         /// mesh_locate.frag, 2 its ground variant (mesh_locate_ground.frag, no bed mode).
         int locatorShader = 0;
+        /// Lever B (2026-12-16): at the bed the near leaves painted from the visibility buffer
+        /// (their triangles drawn once, into the pass's own id and depth target, and each pixel
+        /// shaded from its triangle by one full-screen draw) instead of B-F's second
+        /// rasterization of them.
+        bool visibility = false;
     };
 
     MeshPass();
@@ -232,6 +237,10 @@ public:
     {
         return m_forwardLeaves;
     }
+    /*! \brief Lever B (2026-12-16): on, the near leaves at their bed paint from the visibility
+     *         buffer (Stats::visibility); off, by B-F's second rasterization. On by default;
+     *         OPENSWMM_BED_VISIBILITY=0 turns it off. */
+    void setVisibilityForTests(bool on) { m_visibilityAllowed = on; }
     /*!
      * \brief S3 (2026-12-12): the results' values of the step (buildMeshValues), read by the
      *        locator's VertexDepth and CellDepth field layers; null, or another cell count's,
@@ -276,6 +285,10 @@ public:
     void recordDecal(QRhiCommandBuffer *commands, const FrameContext &frame) override;
     /*! \brief Owner 2026-12-10 (imagery on the Ground): the cells' depth alone, unbiased. */
     void recordGround(QRhiCommandBuffer *commands, const FrameContext &frame) override;
+    /*! \brief Lever B (2026-12-16): at the bed with the visibility buffer, the near leaves'
+     *         triangles into the pass's own id and depth target, before the frame's main pass. */
+    [[nodiscard]] bool drawsBefore() const override { return m_draw && m_visible; }
+    void recordBefore(QRhiCommandBuffer *commands, const FrameContext &frame) override;
     void release() override;
 
     /*! \brief What the last prepare() found. */
@@ -317,6 +330,9 @@ private:
     /*! \brief Bed fix B-F: the near leaves' forward paint (mesh_bed_forward.vert,
      *         mesh_locate_forward.frag) with the locator pipeline's state. */
     bool ensureForwardPipeline(QRhi *rhi, const FrameContext &frame);
+    /*! \brief Lever B: the visibility buffer's target (the frame's size), its bindings and its
+     *         three pipelines; without its shaders or R32UI textures, B-F's paint (said once). */
+    bool ensureVisibility(QRhi *rhi, const FrameContext &frame);
     /*! \brief S4: the depth-only pipeline of the bed's own depth (mesh_bed.vert, the locator's
      *         bindings, the frame's own target: color masked off, depth GreaterOrEqual). */
     bool ensureBedPipeline(QRhi *rhi, const FrameContext &frame);
@@ -376,6 +392,7 @@ private:
     std::vector<quint32> m_backstopLeaves; ///< S4c: the near ones with a backstop grid, increasing.
     bool m_forwardAllowed = true;          ///< B-F: setForwardForTests.
     std::vector<quint32> m_forwardLeaves;  ///< B-F: the drawn leaves forward-shaded, increasing.
+    bool m_visibilityAllowed = true;       ///< Lever B: setVisibilityForTests.
     /// S4c: the list as last uploaded: every drawn leaf (the top bit set for one meeting a far
     /// one, itself included), then the near ones, the far ones and the near backstops.
     std::vector<quint32> m_leafUpload;
@@ -493,6 +510,31 @@ private:
     quint32 m_boxedCount = 0;    ///< B-F: the fifth run's length.
     quint32 m_forwardCount = 0;  ///< B-F: the forward leaves: the near ones, the second run.
     qint64 m_forwardRecords = 0; ///< B-F: the forward leaves' triangles.
+    /// Lever B (2026-12-16): the visibility buffer. At the bed (B-F's leaf lists) the near
+    /// leaves' triangles are drawn once, before the frame's main pass, into the pass's own target
+    /// (an R32UI id, leaf * kLeafTriangles + slot + 1, 0 none, and its D32F depth; recordBefore);
+    /// recordBed writes that depth into the frame's with one full-screen draw (depth_copy.frag,
+    /// GreaterOrEqual), and recordDecal paints each pixel from its triangle with another
+    /// (mesh_locate_visible.frag); the far leaves keep their boxes.
+    bool m_visible = false;            ///< Lever B: this frame paints the near leaves so.
+    bool m_visibleUnsupported = false; ///< Lever B: no shaders or textures for it (said once).
+    std::unique_ptr<QRhiTexture> m_visibleIds;   ///< Lever B: R32UI, the frame's size.
+    std::unique_ptr<QRhiTexture> m_visibleDepth; ///< Lever B: its D32F depth.
+    std::unique_ptr<QRhiTextureRenderTarget> m_visibleTarget;
+    std::unique_ptr<QRhiRenderPassDescriptor> m_visibleDescriptor;
+    /// Lever B: mesh_bed_visible.vert/.frag into the own target (the locator's first bindings).
+    std::unique_ptr<QRhiGraphicsPipeline> m_visibleIdPipeline;
+    /// Lever B: depth_copy.vert/.frag into the frame's target, the own depth at slot 0.
+    std::unique_ptr<QRhiShaderResourceBindings> m_visibleDepthBindings;
+    std::unique_ptr<QRhiGraphicsPipeline> m_visibleDepthPipeline;
+    QRhiRenderPassDescriptor *m_visibleDepthDescriptor = nullptr;
+    std::vector<quint32> m_visibleDepthFormat;
+    /// Lever B: the paint's bindings, one per locator draw (its bindings with the ids at 19), and
+    /// its pipeline (depth_copy.vert, mesh_locate_visible.frag).
+    std::vector<std::unique_ptr<QRhiShaderResourceBindings>> m_visibleBindings;
+    std::unique_ptr<QRhiGraphicsPipeline> m_visiblePipeline;
+    quint64 m_locatorBindingsUpdates = 0; ///< Lever B: counts the locator bindings' changes.
+    quint64 m_visibleBindingsSeen = 0;    ///< Lever B: the count the paint's bindings follow.
     std::unique_ptr<QRhiGraphicsPipeline> m_locatorPipeline;
     QRhiRenderPassDescriptor *m_locatorDescriptor = nullptr;
     std::vector<quint32> m_locatorDescriptorFormat;

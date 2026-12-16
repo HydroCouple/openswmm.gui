@@ -45,6 +45,13 @@ layout(location = 1) out vec3 barycentric;
 layout(location = 2) flat out int leafIndex;
 layout(location = 3) flat out uint recordIndex;
 #endif
+#ifdef LOCATE_VISIBILITY
+// Lever B (2026-12-16; mesh_bed_visible.vert.qsb): the near leaves' triangles once, into
+// MeshPass's own target before the frame's main pass: each corner hands on its triangle's id,
+// leaf * kLeafTriangles + slot + 1 (0 for a slot past the leaf's triangles), which mesh_bed.frag
+// writes; the depth is the one this shader always gives.
+layout(location = 0) flat out uint visibleId;
+#endif
 
 layout(binding = 3) uniform sampler2D vertices;   // RGBA32F: two leaf vertex entries' scene x, y
 layout(binding = 4) uniform usampler2D triangles; // RGBA32UI, one per record
@@ -88,6 +95,9 @@ void main()
         leafIndex = leaf;
         recordIndex = 0u;
 #endif
+#ifdef LOCATE_VISIBILITY
+        visibleId = 0u;
+#endif
         return;
     }
     vec4 offsets = leafTexel(leaf, 9);
@@ -119,5 +129,8 @@ void main()
                                : (corner == 1u ? vec3(0.0, 1.0, 0.0) : vec3(0.0, 0.0, 1.0));
     leafIndex = leaf;
     recordIndex = firstTriangle + k;
+#endif
+#ifdef LOCATE_VISIBILITY
+    visibleId = uint(leaf) * 1024u + k + 1u; // MeshLocatorSnapshot::kLeafTriangles a leaf
 #endif
 }

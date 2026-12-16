@@ -220,6 +220,7 @@ qint64 textureBytes(const std::unique_ptr<QRhiTexture> &texture)
     case QRhiTexture::RGBA8:
     case QRhiTexture::R32F:
     case QRhiTexture::R32UI:
+    case QRhiTexture::D32F: // Lever B: the visibility buffer's depth
         texel = 4;
         break;
     case QRhiTexture::RG32UI:
@@ -302,6 +303,8 @@ const QColor MeshPass::kSelectedEdge(0, 200, 255, 235);
 MeshPass::MeshPass()
     : m_prismOnly(qEnvironmentVariable("SWMMVIS_MESH_GROUND") == QLatin1String("prism"))
 {
+    m_visibilityAllowed = !qEnvironmentVariableIsSet("OPENSWMM_BED_VISIBILITY") ||
+                          qEnvironmentVariableIntValue("OPENSWMM_BED_VISIBILITY") != 0; // Lever B
 }
 
 MeshPass::~MeshPass()
@@ -373,6 +376,21 @@ void MeshPass::release()
     m_forward = false;
     m_boxedFirst = m_boxedCount = m_forwardCount = 0;
     m_forwardRecords = 0;
+    m_visible = false; // Lever B
+    m_visibleUnsupported = false;
+    m_visiblePipeline.reset();
+    m_visibleBindings.clear();
+    m_visibleDepthPipeline.reset();
+    m_visibleDepthBindings.reset();
+    m_visibleDepthDescriptor = nullptr;
+    m_visibleDepthFormat.clear();
+    m_visibleIdPipeline.reset();
+    m_visibleTarget.reset();
+    m_visibleDescriptor.reset();
+    m_visibleDepth.reset();
+    m_visibleIds.reset();
+    m_locatorBindingsUpdates = 0;
+    m_visibleBindingsSeen = 0;
     m_locatorUniforms.reset();
     m_fieldBlockPlaceholder.reset();
     m_fieldColorPlaceholder.reset();
@@ -477,6 +495,7 @@ bool MeshPass::prepare(QRhi *rhi, QRhiResourceUpdateBatch *updates, const FrameC
     m_locate = false;
     m_bedLocate = false;
     m_forward = false; // B-F
+    m_visible = false; // Lever B
     if (rhi != m_rhi) {
         release();
         m_rhi = rhi;
@@ -504,6 +523,7 @@ bool MeshPass::prepare(QRhi *rhi, QRhiResourceUpdateBatch *updates, const FrameC
     // the cells found per pixel), unless the environment keeps the prism.
     m_locate = (m_decal && !m_prismOnly && locatorFits) || m_bedLocate;
     m_forward = m_bedLocate && m_forwardAllowed; // Bed fix B-F
+    m_visible = m_forward && m_visibilityAllowed; // Lever B: on B-F's leaf lists
     QRhiTexture *depth = m_decal ? frame.terrainDepth : nullptr;
     if (depth != m_boundDepth) {
         m_boundDepth = depth;
@@ -537,6 +557,9 @@ bool MeshPass::prepare(QRhi *rhi, QRhiResourceUpdateBatch *updates, const FrameC
         return false;
     if (m_forward && !ensureForwardPipeline(rhi, frame))
         return false;
+    m_visible = m_visible && m_forward; // Lever B: without B-F's lists, every leaf's box
+    if (m_visible && !ensureVisibility(rhi, frame))
+        return false;
     if (m_locate && !cullLeaves(rhi, updates, frame))
         return false;
     if (m_locate)
@@ -546,6 +569,7 @@ bool MeshPass::prepare(QRhi *rhi, QRhiResourceUpdateBatch *updates, const FrameC
     m_stats.decal = m_decal;
     m_stats.locator = m_locate;
     m_stats.bed = m_bedLocate;
+    m_stats.visibility = m_visible; // Lever B
     m_stats.locatorShader = m_locate ? m_locatorShader : 0;
     m_stats.fieldLayers = m_drawFields ? int(m_fields->layers.size()) : 0;
     m_stats.chunks = int(m_ranges.size());
@@ -586,6 +610,7 @@ qint64 MeshPass::ownedBytes() const
                  qint64(kCornerTextureWidth) * field.colorRows * 4;
     if (m_leafList)
         bytes += m_leafList->size();               // S4b: the drawn leaves' list
+    bytes += textureBytes(m_visibleIds) + textureBytes(m_visibleDepth); // Lever B: its target
     return bytes + m_locatorBytes + m_valuesBytes; // S2: the locator's tables; S3: the values
 }
 
@@ -615,6 +640,7 @@ std::vector<std::pair<const char *, qint64>> MeshPass::ownedBytesByPart() const
         {"locatorLeaves", textureBytes(m_locatorLeaves)},
         {"cellValues", textureBytes(m_cellValues) + textureBytes(m_cellValuesBack)},
         {"vertexDepths", textureBytes(m_vertexDepth) + textureBytes(m_vertexDepthBack)},
+        {"visibility", textureBytes(m_visibleIds) + textureBytes(m_visibleDepth)}, // Lever B
     };
 }
 
@@ -1651,6 +1677,7 @@ bool MeshPass::ensureLocatorBindings(QRhi *rhi)
             return false;
         m_forwardBindings.push_back(std::move(copy));
     }
+    ++m_locatorBindingsUpdates; // Lever B: the paint's copies follow
     m_locatorBindingsMade = m_bindingsMade;
     m_locatorFieldObjects = m_fieldObjectsMade;
     m_locatorBoundLayers = layers;
@@ -1660,6 +1687,9 @@ bool MeshPass::ensureLocatorBindings(QRhi *rhi)
         m_bedPipeline.reset();     // S4: likewise
         m_bedFarPipeline.reset();  // S4c: likewise
         m_forwardPipeline.reset(); // B-F: likewise
+        m_visibleIdPipeline.reset(); // Lever B: likewise
+        m_visiblePipeline.reset();
+        m_visibleBindings.clear();
     }
     return true;
 }
@@ -1744,6 +1774,7 @@ bool MeshPass::ensureLocatorPipeline(QRhi *rhi, const FrameContext &frame)
     if (!vert.isValid() || !frag.isValid())
         return false;
     m_forwardPipeline.reset(); // B-F: built against the same descriptor
+    m_visiblePipeline.reset(); // Lever B: likewise
     m_locatorPipeline.reset(rhi->newGraphicsPipeline());
     m_locatorPipeline->setShaderStages(
         {{QRhiShaderStage::Vertex, vert}, {QRhiShaderStage::Fragment, frag}});
@@ -1796,6 +1827,160 @@ bool MeshPass::ensureForwardPipeline(QRhi *rhi, const FrameContext &frame)
         return true;
     m_forwardPipeline.reset();
     return false;
+}
+
+bool MeshPass::ensureVisibility(QRhi *rhi, const FrameContext &frame)
+{
+    // Lever B (2026-12-16): without its shaders or R32UI textures, the near leaves keep B-F's
+    // second rasterization (said once).
+    const auto without = [this](const char *why) {
+        static bool said = false;
+        if (!std::exchange(said, true))
+            qWarning("MeshPass: no visibility buffer (%s): the mesh at its bed paints its near "
+                     "leaves' triangles a second time",
+                     why);
+        m_visibleUnsupported = true;
+        m_visible = false;
+        return true;
+    };
+    if (m_visibleUnsupported) {
+        m_visible = false;
+        return true;
+    }
+    if (!rhi->isTextureFormatSupported(QRhiTexture::R32UI))
+        return without("no R32UI textures");
+    // The own target: the triangles' ids and their depth, the frame's size.
+    bool fresh = false;
+    if (!m_visibleIds) {
+        m_visibleIds.reset(
+            rhi->newTexture(QRhiTexture::R32UI, frame.pixelSize, 1, QRhiTexture::RenderTarget));
+        m_visibleDepth.reset(
+            rhi->newTexture(QRhiTexture::D32F, frame.pixelSize, 1, QRhiTexture::RenderTarget));
+        if (!m_visibleIds->create() || !m_visibleDepth->create())
+            return false;
+        QRhiTextureRenderTargetDescription description{QRhiColorAttachment(m_visibleIds.get())};
+        description.setDepthTexture(m_visibleDepth.get());
+        m_visibleTarget.reset(rhi->newTextureRenderTarget(description));
+        m_visibleDescriptor.reset(m_visibleTarget->newCompatibleRenderPassDescriptor());
+        m_visibleTarget->setRenderPassDescriptor(m_visibleDescriptor.get());
+        if (!m_visibleTarget->create())
+            return false;
+        fresh = true;
+    } else if (m_visibleIds->pixelSize() != frame.pixelSize) {
+        m_visibleIds->setPixelSize(frame.pixelSize);
+        m_visibleDepth->setPixelSize(frame.pixelSize);
+        if (!m_visibleIds->create() || !m_visibleDepth->create() || !m_visibleTarget->create())
+            return false;
+    }
+    const auto fragment = QRhiShaderResourceBinding::FragmentStage;
+    if (!m_visibleDepthBindings) {
+        m_visibleDepthBindings.reset(rhi->newShaderResourceBindings());
+        m_visibleDepthBindings->setBindings({QRhiShaderResourceBinding::sampledTexture(
+            0, fragment, m_visibleDepth.get(), m_sampler.get())});
+        if (!m_visibleDepthBindings->create())
+            return false;
+    }
+    // The paint's bindings: each locator draw's, with the ids.
+    const bool remake = fresh || m_visibleBindings.size() != m_locatorBindings.size();
+    if (remake || m_visibleBindingsSeen != m_locatorBindingsUpdates) {
+        if (remake) {
+            m_visibleBindings.clear();
+            m_visiblePipeline.reset();
+        }
+        for (std::size_t d = 0; d < m_locatorBindings.size(); ++d) {
+            const QRhiShaderResourceBindings *source = m_locatorBindings[d].get();
+            std::vector<QRhiShaderResourceBinding> list(source->cbeginBindings(),
+                                                        source->cendBindings());
+            list.push_back(QRhiShaderResourceBinding::sampledTexture(
+                19, fragment, m_visibleIds.get(), m_sampler.get()));
+            if (remake) {
+                std::unique_ptr<QRhiShaderResourceBindings> made(rhi->newShaderResourceBindings());
+                made->setBindings(list.cbegin(), list.cend());
+                if (!made->create())
+                    return false;
+                m_visibleBindings.push_back(std::move(made));
+            } else {
+                m_visibleBindings[d]->setBindings(list.cbegin(), list.cend());
+                m_visibleBindings[d]->updateResources();
+            }
+        }
+        m_visibleBindingsSeen = m_locatorBindingsUpdates;
+    }
+    // The ids and their depth: mesh_bed.vert's depth test and bias, the id written as is.
+    if (!m_visibleIdPipeline) {
+        const QShader vert = loadShader("mesh_bed_visible.vert");
+        const QShader frag = loadShader("mesh_bed_visible.frag");
+        if (!vert.isValid() || !frag.isValid())
+            return without("mesh_bed_visible.vert/.frag missing");
+        std::unique_ptr<QRhiGraphicsPipeline> pipeline(rhi->newGraphicsPipeline());
+        pipeline->setShaderStages(
+            {{QRhiShaderStage::Vertex, vert}, {QRhiShaderStage::Fragment, frag}});
+        pipeline->setVertexInputLayout(leafListLayout());
+        pipeline->setShaderResourceBindings(m_locatorBindings.front().get());
+        pipeline->setRenderPassDescriptor(m_visibleDescriptor.get());
+        pipeline->setDepthTest(true);
+        pipeline->setDepthOp(QRhiGraphicsPipeline::GreaterOrEqual);
+        pipeline->setDepthWrite(true);
+        pipeline->setCullMode(QRhiGraphicsPipeline::None);
+        pipeline->setTargetBlends({QRhiGraphicsPipeline::TargetBlend()}); // no blending
+        if (!pipeline->create())
+            return false;
+        m_visibleIdPipeline = std::move(pipeline);
+    }
+    // The own depth into the frame's, tested against what stands (no color).
+    const std::vector<quint32> format = [&] {
+        const QVector<quint32> f = frame.descriptor->serializedFormat();
+        return std::vector<quint32>(f.cbegin(), f.cend());
+    }();
+    if (!m_visibleDepthPipeline || frame.descriptor != m_visibleDepthDescriptor ||
+        format != m_visibleDepthFormat) {
+        const QShader vert = loadShader("depth_copy.vert");
+        const QShader frag = loadShader("depth_copy.frag");
+        if (!vert.isValid() || !frag.isValid())
+            return without("depth_copy.vert/.frag missing");
+        std::unique_ptr<QRhiGraphicsPipeline> pipeline(rhi->newGraphicsPipeline());
+        pipeline->setShaderStages(
+            {{QRhiShaderStage::Vertex, vert}, {QRhiShaderStage::Fragment, frag}});
+        pipeline->setVertexInputLayout({});
+        pipeline->setShaderResourceBindings(m_visibleDepthBindings.get());
+        pipeline->setRenderPassDescriptor(frame.descriptor);
+        pipeline->setSampleCount(std::max(1, frame.sampleCount));
+        pipeline->setDepthTest(true);
+        pipeline->setDepthOp(QRhiGraphicsPipeline::GreaterOrEqual);
+        pipeline->setDepthWrite(true);
+        pipeline->setCullMode(QRhiGraphicsPipeline::None);
+        QRhiGraphicsPipeline::TargetBlend blend;
+        blend.colorWrite = QRhiGraphicsPipeline::ColorMask();
+        pipeline->setTargetBlends({blend});
+        if (!pipeline->create())
+            return false;
+        m_visibleDepthPipeline = std::move(pipeline);
+        m_visibleDepthDescriptor = frame.descriptor;
+        m_visibleDepthFormat = format;
+    }
+    // The paint, after the depth copy: the locator pipeline's state, one full-screen triangle.
+    if (!m_visiblePipeline) {
+        const QShader vert = loadShader("depth_copy.vert");
+        const QShader frag = loadShader("mesh_locate_visible.frag");
+        if (!vert.isValid() || !frag.isValid())
+            return without("mesh_locate_visible.frag missing");
+        std::unique_ptr<QRhiGraphicsPipeline> pipeline(rhi->newGraphicsPipeline());
+        pipeline->setShaderStages(
+            {{QRhiShaderStage::Vertex, vert}, {QRhiShaderStage::Fragment, frag}});
+        pipeline->setVertexInputLayout({});
+        pipeline->setShaderResourceBindings(m_visibleBindings.front().get());
+        pipeline->setRenderPassDescriptor(frame.decalDescriptor);
+        pipeline->setSampleCount(std::max(1, frame.sampleCount));
+        pipeline->setDepthTest(true);
+        pipeline->setDepthOp(QRhiGraphicsPipeline::Always);
+        pipeline->setDepthWrite(true);
+        pipeline->setCullMode(QRhiGraphicsPipeline::None);
+        pipeline->setTargetBlends({premultipliedOver()});
+        if (!pipeline->create())
+            return false;
+        m_visiblePipeline = std::move(pipeline);
+    }
+    return true;
 }
 
 void MeshPass::writeLocatorUniforms(QRhi *rhi, QRhiResourceUpdateBatch *updates,
@@ -2038,6 +2223,33 @@ void MeshPass::drawCells(QRhiCommandBuffer *commands, const FrameContext &frame,
     drawRanges(commands, m_bindings.get(), quint32(m_ranges.size()), ranges, instances);
 }
 
+void MeshPass::recordBefore(QRhiCommandBuffer *commands, const FrameContext &frame)
+{
+    // Lever B (2026-12-16): the near leaves' triangles once (the list's second run), each
+    // pixel's id and depth into the pass's own target, from the Locate block's bed slot as
+    // recordBed draws them; recordBed then writes the depth into the frame's and recordDecal
+    // paints each pixel from its id.
+    if (!m_draw || !m_visible || !commands)
+        return;
+    commands->beginPass(m_visibleTarget.get(), QColor(0, 0, 0, 0), {0.0f, 0});
+    if (m_forwardCount > 0) {
+        commands->setGraphicsPipeline(m_visibleIdPipeline.get());
+        commands->setViewport(QRhiViewport(0.0f, 0.0f, float(frame.pixelSize.width()),
+                                           float(frame.pixelSize.height())));
+        const QRhiCommandBuffer::DynamicOffset offset(0, quint32(locatorDraws()) *
+                                                             m_locatorUniformStride);
+        commands->setShaderResources(m_locatorBindings.front().get(), 1, &offset);
+        const QRhiCommandBuffer::VertexInput list(
+            m_leafList.get(), quint32(m_drawnLeaves.size() * sizeof(quint32))); // the near run
+        commands->setVertexInput(0, 1, &list);
+        commands->draw(3 * MeshLocatorSnapshot::kLeafTriangles, m_forwardCount);
+        ++m_stats.draws;
+        m_stats.trianglesSubmitted += m_drawnRecords;
+        m_stats.bedTriangles += m_drawnRecords;
+    }
+    commands->endPass();
+}
+
 void MeshPass::recordGround(QRhiCommandBuffer *commands, const FrameContext &frame)
 {
     if (!m_draw || !commands || m_decal)
@@ -2097,7 +2309,18 @@ void MeshPass::recordBed(QRhiCommandBuffer *commands, const FrameContext &frame)
         commands->draw(vertices, count);
         ++m_stats.draws;
     };
-    if (nearCount > 0) {
+    if (nearCount > 0 && m_visible) {
+        // Lever B: the near leaves' depth from the pass's own target (recordBefore drew it), one
+        // full-screen write tested against what stands (where no triangle drew, the cleared
+        // depth cannot win).
+        commands->setGraphicsPipeline(m_visibleDepthPipeline.get());
+        commands->setViewport(QRhiViewport(0.0f, 0.0f, float(frame.pixelSize.width()),
+                                           float(frame.pixelSize.height())));
+        commands->setShaderResources(m_visibleDepthBindings.get());
+        commands->draw(3);
+        ++m_stats.draws;
+        m_stats.trianglesSubmitted += 1;
+    } else if (nearCount > 0) {
         draw(m_bedPipeline.get(), m_locatorBindings.front().get(), quint32(leaves),
              3 * MeshLocatorSnapshot::kLeafTriangles, nearCount);
         m_stats.trianglesSubmitted += m_drawnRecords;
@@ -2294,7 +2517,16 @@ void MeshPass::recordDecal(QRhiCommandBuffer *commands, const FrameContext &fram
             for (std::size_t d = 0; d < m_locatorBindings.size(); ++d) {
                 const QRhiCommandBuffer::DynamicOffset offset(0,
                                                               quint32(d) * m_locatorUniformStride);
-                if (m_forwardCount > 0) {
+                if (m_forwardCount > 0 && m_visible) {
+                    // Lever B: one full-screen draw paints the near triangles' pixels from the
+                    // ids.
+                    commands->setGraphicsPipeline(m_visiblePipeline.get());
+                    commands->setViewport(viewport);
+                    commands->setShaderResources(m_visibleBindings[d].get(), 1, &offset);
+                    commands->draw(3);
+                    ++m_stats.draws;
+                    m_stats.trianglesSubmitted += 1;
+                } else if (m_forwardCount > 0) {
                     commands->setGraphicsPipeline(m_forwardPipeline.get());
                     commands->setViewport(viewport);
                     commands->setShaderResources(m_forwardBindings[d].get(), 1, &offset);

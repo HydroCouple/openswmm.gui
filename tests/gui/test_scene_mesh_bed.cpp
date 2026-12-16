@@ -38,6 +38,14 @@
  *            at its bed at scale as the view builds and draws it, under the plane and on the
  *            mesh-bed Ground: the GUI thread's builds, the locator, the frames at three views
  *            and along an orbit, the pass's memory; a JSON report and pictures.
+ *            Lever B (2026-12-16; OPENSWMM_BED_VISIBILITY=0 runs every test without it):
+ *            theNearLeavesPaintFromTheVisibilityBuffer: the near leaves paint from the pass's
+ *            visibility buffer, B-F's leaf rule kept, their records submitted once instead of
+ *            twice. visibilityMatchesForward: its pictures are B-F's forward paint's, every
+ *            pixel once. theBufferKeepsTheNearestTriangle: likewise where the bed hides
+ *            itself. theBufferFollowsAFieldChange: one pass, a field layer added, paints
+ *            what a new forward pass paints. theBufferIsOnByDefault: a pass the test leaves
+ *            alone paints from the buffer unless OPENSWMM_BED_VISIBILITY is 0.
  * @author    Caleb Buahin <caleb.buahin@gmail.com>
  * @copyright Copyright (c) 2026 Caleb Buahin. All rights reserved.
  * @license   GPL-3.0-or-later
@@ -263,6 +271,111 @@ bool near(const Vec3d &a, const Vec3d &b, double tolerance)
     return std::hypot(a.x - b.x, a.y - b.y, a.z - b.z) <= tolerance;
 }
 
+/*!
+ * \brief Lever B (2026-12-16): draws \p scene's \p input with the visibility buffer and by B-F's
+ *        forward paint (pictures under \p dir) and checks they show the same: every pixel a
+ *        color the forward picture shows at it or beside it, and, every cell in one half-clear
+ *        green with no edges, no pixel inside the cells off by more than 24/255 from the forward
+ *        picture there or its 3 x 3 median (visibilityMatchesForward says why).
+ */
+void compareVisibleWithForward(Scene &scene, const GlobeRenderer::FrameInput &input,
+                               const QString &dir)
+{
+    const auto pair = [&](QImage *visible, QImage *forward, MeshPass::Stats *on,
+                          MeshPass::Stats *off) {
+        scene.visibility = true;
+        const bool drew = scene.draw(input, 3, visible, on);
+        scene.visibility = false;
+        const bool drewForward = scene.draw(input, 3, forward, off);
+        return drew && drewForward;
+    };
+    const auto close = [](QRgb a, QRgb b, int levels) {
+        return std::abs(qRed(a) - qRed(b)) <= levels && std::abs(qGreen(a) - qGreen(b)) <= levels &&
+               std::abs(qBlue(a) - qBlue(b)) <= levels;
+    };
+    QImage visible;
+    QImage forward;
+    MeshPass::Stats on;
+    MeshPass::Stats off;
+    QVERIFY(pair(&visible, &forward, &on, &off));
+    visible.save(dir + QStringLiteral("/visible.png"));
+    forward.save(dir + QStringLiteral("/forward.png"));
+    QVERIFY(on.bed && off.bed);
+    QVERIFY2(on.visibility, "the near leaves did not paint from the visibility buffer");
+    QVERIFY(!off.visibility);
+    QVERIFY2(on.forwardLeaves > 0, "no near leaf: the view tests nothing");
+    int foreign = 0;
+    QString firstForeign;
+    for (int y = 1; y + 1 < visible.height(); ++y)
+        for (int x = 1; x + 1 < visible.width(); ++x) {
+            const QRgb c = visible.pixel(x, y);
+            bool seen = false;
+            for (int dy = -1; dy <= 1 && !seen; ++dy)
+                for (int dx = -1; dx <= 1 && !seen; ++dx)
+                    seen = close(c, forward.pixel(x + dx, y + dy), 4);
+            if (!seen && foreign++ == 0)
+                firstForeign = QStringLiteral("(%1, %2)").arg(x).arg(y);
+        }
+    // Half-clear green, no edges.
+    auto green = std::make_shared<MeshColorsSnapshot>(*scene.colors);
+    std::fill(green->colors.begin(), green->colors.end(), 0x8028e628u);
+    green->edgeWidth = 0.0;
+    green->edgeColor = QColor();
+    scene.colors = green;
+    QImage greenVisible;
+    QImage greenForward;
+    QVERIFY(pair(&greenVisible, &greenForward, nullptr, nullptr));
+    greenVisible.save(dir + QStringLiteral("/green-visible.png"));
+    greenForward.save(dir + QStringLiteral("/green-forward.png"));
+    QImage plane;
+    QVERIFY(scene.draw(input, 0, &plane, nullptr));
+    const auto median = [](const QImage &image, int x, int y) {
+        std::array<int, 9> r{}, g{}, b{};
+        int n = 0;
+        for (int dy = -1; dy <= 1; ++dy)
+            for (int dx = -1; dx <= 1; ++dx, ++n) {
+                const QRgb c = image.pixel(x + dx, y + dy);
+                r[n] = qRed(c);
+                g[n] = qGreen(c);
+                b[n] = qBlue(c);
+            }
+        for (auto *channel : {&r, &g, &b})
+            std::nth_element(channel->begin(), channel->begin() + 4, channel->end());
+        return qRgb(r[4], g[4], b[4]);
+    };
+    int cells = 0;
+    int wrong = 0;
+    QString firstWrong;
+    for (int y = 1; y + 1 < greenForward.height(); ++y)
+        for (int x = 1; x + 1 < greenForward.width(); ++x) {
+            bool inside = true;
+            for (int dy = -1; dy <= 1 && inside; ++dy)
+                for (int dx = -1; dx <= 1 && inside; ++dx)
+                    inside =
+                        !close(greenForward.pixel(x + dx, y + dy), plane.pixel(x + dx, y + dy), 8);
+            if (!inside)
+                continue;
+            ++cells;
+            const QRgb c = greenVisible.pixel(x, y);
+            if (!close(c, greenForward.pixel(x, y), 24) &&
+                !close(c, median(greenForward, x, y), 24) && wrong++ == 0)
+                firstWrong = QStringLiteral("(%1, %2)").arg(x).arg(y);
+        }
+    qInfo("%s: %d of %d leaves paint from the buffer (%d boxed, %d far); %d foreign px; %d px "
+          "inside the cells, %d painted otherwise",
+          qPrintable(QFileInfo(dir).fileName()), on.forwardLeaves, on.leaves, on.boxedLeaves,
+          on.leavesFar, foreign, cells, wrong);
+    QVERIFY2(cells > 10000, "the cells hardly show: the view tests nothing");
+    QVERIFY2(wrong == 0, qPrintable(QStringLiteral("%1 pixels inside the cells painted otherwise "
+                                                   "(a hole or twice), the first %2")
+                                        .arg(wrong)
+                                        .arg(firstWrong)));
+    QVERIFY2(foreign == 0, qPrintable(QStringLiteral("%1 pixels show a color the forward paint "
+                                                     "shows nowhere about them, the first %2")
+                                          .arg(foreign)
+                                          .arg(firstForeign)));
+}
+
 } // namespace
 
 class TestSceneMeshBed : public QObject
@@ -298,6 +411,13 @@ private slots:
     void theNearLeavesDrawForward();
     void forwardMatchesTheBoxes_data();
     void forwardMatchesTheBoxes();
+    // Lever B (2026-12-16): they paint from a visibility buffer, their triangles drawn once
+    void theNearLeavesPaintFromTheVisibilityBuffer();
+    void visibilityMatchesForward_data();
+    void visibilityMatchesForward();
+    void theBufferKeepsTheNearestTriangle();
+    void theBufferFollowsAFieldChange();
+    void theBufferIsOnByDefault();
     void bedScale();
     // Scalability S5b (2026-12-12): the GUI thread at the view's first display, at scale
     void firstDisplayInTheView();
@@ -1196,6 +1316,248 @@ void TestSceneMeshBed::forwardMatchesTheBoxes()
                                           .arg(firstForeign)));
 }
 
+void TestSceneMeshBed::theNearLeavesPaintFromTheVisibilityBuffer()
+{
+    // Lever B (2026-12-16): with the visibility buffer, a near leaf's triangles are drawn once,
+    // into the pass's own id and depth target before the frame's main pass, and one full-screen
+    // draw paints each pixel from its triangle, where B-F rasterized them a second time. Over
+    // theNearLeavesDrawForward's sweep, each view drawn by one pass without the buffer and then
+    // with it: with it the near leaves paint from the buffer (Stats::visibility), B-F's rule
+    // still names the leaves that paint themselves and the boxed ones, the bed's own triangles
+    // are the same, and at least the near leaves' records fewer triangles are submitted (the
+    // second rasterization gone; a full-screen draw is one triangle).
+    Scene scene;
+    setFarQuads(scene, false);
+    OPEN_OR_END(scene);
+    const MeshLocatorSnapshot &locator = *scene.locator;
+    GlobeRenderer renderer;
+    renderer.setHeightProvider(scene.provider());
+    auto owned = std::make_unique<MeshPass>();
+    MeshPass *mesh = owned.get();
+    renderer.addPass(std::move(owned));
+    scene.configure(*mesh, 3);
+    const auto release = qScopeGuard([&] { renderer.release(); });
+    int painted = 0;
+    for (const auto &[plan, distance] : std::vector<std::pair<bool, double>>{
+             {true, 1.0}, {true, 3.0}, {true, 6.0}, {false, 1.0}, {false, 2.0}, {false, 5.0}}) {
+        scene.camera.setMode(plan ? Mode::Plan : Mode::Perspective);
+        scene.camera.lookAt(scene.center, distance * scene.diagonal, plan ? 0.0 : 30.0,
+                            plan ? 0.0 : 55.0);
+        const GlobeRenderer::FrameInput input = scene.frameInput();
+        const QString where =
+            QStringLiteral("%1 at %2 diagonals")
+                .arg(plan ? QStringLiteral("plan") : QStringLiteral("perspective"))
+                .arg(distance);
+        mesh->setVisibilityForTests(false);
+        QVERIFY(scene.settle(renderer, input, nullptr));
+        const MeshPass::Stats forward = mesh->stats();
+        const std::vector<quint32> forwardLeaves = mesh->forwardLeavesForTests();
+        mesh->setVisibilityForTests(true);
+        QVERIFY(scene.settle(renderer, input, nullptr));
+        const MeshPass::Stats stats = mesh->stats();
+        QVERIFY2(stats.bed && stats.locator, qPrintable(where));
+        QVERIFY2(!forward.visibility,
+                 qPrintable(where + QStringLiteral(": off, still the buffer")));
+        QVERIFY2(stats.visibility,
+                 qPrintable(where + QStringLiteral(": the near leaves did not paint from the "
+                                                   "visibility buffer")));
+        QVERIFY2(mesh->forwardLeavesForTests() == forwardLeaves,
+                 qPrintable(where + QStringLiteral(": other leaves paint themselves")));
+        QCOMPARE(stats.forwardLeaves, forward.forwardLeaves);
+        QCOMPARE(stats.boxedLeaves, forward.boxedLeaves);
+        QCOMPARE(stats.bedTriangles, forward.bedTriangles);
+        qint64 nearRecords = 0;
+        for (quint32 l : forwardLeaves)
+            nearRecords += locator.leaves[l].triangleCount;
+        QVERIFY2(forward.trianglesSubmitted - stats.trianglesSubmitted >= nearRecords - 8,
+                 qPrintable(where + QStringLiteral(": %1 triangles submitted with the buffer, %2 "
+                                                   "without; the near leaves hold %3")
+                                        .arg(stats.trianglesSubmitted)
+                                        .arg(forward.trianglesSubmitted)
+                                        .arg(nearRecords)));
+        painted += stats.forwardLeaves;
+    }
+    QVERIFY2(painted > 0, "no near leaf over the sweep: it tests nothing");
+}
+
+void TestSceneMeshBed::visibilityMatchesForward_data()
+{
+    forwardMatchesTheBoxes_data();
+}
+
+void TestSceneMeshBed::visibilityMatchesForward()
+{
+    // Lever B (2026-12-16): the visibility buffer paints what B-F's forward paint painted, every
+    // pixel once, at forwardMatchesTheBoxes' views (near leaves alone, and far ones in view with
+    // their boxes). With the scene's colors and edges, every pixel shows a color the forward
+    // picture shows at it or beside it (a line's anti-aliasing may move by a fraction of a pixel:
+    // the buffer's derivatives are the bed plane's, the forward paint's the rasterizer's). Every
+    // cell in one half-clear green with no edges, no pixel inside the cells differs by more than
+    // 24/255 from the forward picture there or the median of its 3 x 3 (where the boxes paint a
+    // far leaf's seam pixel twice, as B-F does): a hole shows the plane, a pixel painted twice
+    // the green over itself.
+    QFETCH(bool, bumpy);
+    QFETCH(bool, tilted);
+    QFETCH(double, distance);
+    Scene scene;
+    setFarQuads(scene, bumpy);
+    OPEN_OR_END(scene);
+    scene.camera.setMode(tilted ? Mode::Perspective : Mode::Plan);
+    scene.camera.lookAt(scene.center, distance * scene.diagonal, tilted ? 30.0 : 0.0,
+                        tilted ? 55.0 : 0.0);
+    const GlobeRenderer::FrameInput input = scene.frameInput();
+    const QString dir = QStringLiteral(SCENE_TEST_OUTPUT) + QStringLiteral("/visibility-") +
+                        QString::fromLatin1(QTest::currentDataTag()).replace(QLatin1Char(' '), '_');
+    QDir().mkpath(dir);
+    compareVisibleWithForward(scene, input, dir);
+}
+
+void TestSceneMeshBed::theBufferKeepsTheNearestTriangle()
+{
+    // Lever B (2026-12-16): where the bed hides itself (30 m bumps every 100 m, seen from 15
+    // degrees above the horizon), the buffer keeps each pixel's nearest triangle, as B-F's depth
+    // test does: its pictures are the forward paint's.
+    Scene scene;
+    scene.quads = true;
+    scene.quadsBedRelief = 30.0;
+    scene.plane = true;
+    scene.placement = MeshPlacement::AtBed;
+    OPEN_OR_END(scene);
+    scene.camera.setMode(Mode::Perspective);
+    scene.camera.lookAt(scene.center, 1.2 * scene.diagonal, 30.0, 75.0);
+    const QString dir = QStringLiteral(SCENE_TEST_OUTPUT) + QStringLiteral("/visibility-steep");
+    QDir().mkpath(dir);
+    compareVisibleWithForward(scene, scene.frameInput(), dir);
+}
+
+void TestSceneMeshBed::theBufferFollowsAFieldChange()
+{
+    // Lever B (2026-12-16): the paint's bindings follow the locator's. One pass at the bed with
+    // the buffer draws one field layer (bands), then two (bands and isolines: the second layer's
+    // textures and block take their bindings in place); its picture is a new forward pass's of
+    // the two, both ways: every pixel of each a color the other shows at it or beside it (a
+    // missing isoline is a band color where the forward picture shows only the line).
+    Scene scene;
+    setGround(scene, PlaneAtBed);
+    OPEN_OR_END(scene);
+    scene.colors = scene.plainColors(true);
+    QVERIFY(scene.colors);
+    const auto fieldsOf = [&](int layers, quint64 revision) {
+        auto fields = std::make_shared<MeshFieldsSnapshot>();
+        fields->layers.push_back(syntheticField(scene.topology, Kind::Bands));
+        if (layers > 1)
+            fields->layers.push_back(syntheticField(scene.topology, Kind::Isolines));
+        fields->triangles = scene.topology.triangles.size();
+        fields->geomRevision = scene.ground->geomRevision;
+        fields->revision = revision;
+        return fields;
+    };
+    scene.camera.setMode(Mode::Perspective);
+    scene.camera.lookAt(scene.center, 1.0 * scene.diagonal, 30.0, 45.0);
+    const GlobeRenderer::FrameInput input = scene.frameInput();
+    const QString dir = QStringLiteral(SCENE_TEST_OUTPUT) + QStringLiteral("/visibility-fields");
+    QDir().mkpath(dir);
+
+    scene.visibility = true;
+    scene.fields = fieldsOf(1, 3000u);
+    GlobeRenderer renderer;
+    renderer.setHeightProvider(scene.provider());
+    auto owned = std::make_unique<MeshPass>();
+    MeshPass *mesh = owned.get();
+    renderer.addPass(std::move(owned));
+    scene.configure(*mesh, 3); // the Locator geometry, as fieldsDrawAtTheBed
+    QVERIFY(scene.settle(renderer, input, nullptr));
+    QVERIFY2(mesh->stats().visibility && mesh->stats().fieldLayers == 1,
+             "the first frame did not paint one layer from the buffer");
+    scene.fields = fieldsOf(2, 3001u);
+    mesh->setFields(scene.fields);
+    QImage visible;
+    QVERIFY(scene.settle(renderer, input, &visible));
+    const MeshPass::Stats on = mesh->stats();
+    renderer.release();
+    QVERIFY2(on.visibility && on.fieldLayers == 2,
+             "the second frame did not paint two layers from the buffer");
+
+    scene.visibility = false;
+    QImage forward;
+    MeshPass::Stats off;
+    QVERIFY(scene.draw(input, 3, &forward, &off));
+    QVERIFY(!off.visibility && off.fieldLayers == 2);
+    visible.save(dir + QStringLiteral("/visible.png"));
+    forward.save(dir + QStringLiteral("/forward.png"));
+    const auto close = [](QRgb a, QRgb b) {
+        return std::abs(qRed(a) - qRed(b)) <= 4 && std::abs(qGreen(a) - qGreen(b)) <= 4 &&
+               std::abs(qBlue(a) - qBlue(b)) <= 4;
+    };
+    const auto foreignIn = [&](const QImage &a, const QImage &b, QString *first) {
+        int n = 0;
+        for (int y = 1; y + 1 < a.height(); ++y)
+            for (int x = 1; x + 1 < a.width(); ++x) {
+                bool seen = false;
+                for (int dy = -1; dy <= 1 && !seen; ++dy)
+                    for (int dx = -1; dx <= 1 && !seen; ++dx)
+                        seen = close(a.pixel(x, y), b.pixel(x + dx, y + dy));
+                if (!seen && n++ == 0)
+                    *first = QStringLiteral("(%1, %2)").arg(x).arg(y);
+            }
+        return n;
+    };
+    QString firstVisible;
+    QString firstForward;
+    const int inVisible = foreignIn(visible, forward, &firstVisible);
+    const int inForward = foreignIn(forward, visible, &firstForward);
+    qInfo("a field layer added: %d px of the buffer's picture and %d of the forward one show a "
+          "color the other shows nowhere about them",
+          inVisible, inForward);
+    QVERIFY2(inVisible == 0 && inForward == 0,
+             qPrintable(QStringLiteral("%1 px of the buffer's picture (the first %2) and %3 of the "
+                                       "forward one (the first %4) differ")
+                            .arg(inVisible)
+                            .arg(firstVisible)
+                            .arg(inForward)
+                            .arg(firstForward)));
+}
+
+void TestSceneMeshBed::theBufferIsOnByDefault()
+{
+    // Lever B (2026-12-16, on by default by the owner's choice): a pass the test leaves alone
+    // paints the near leaves from the visibility buffer unless OPENSWMM_BED_VISIBILITY, read when
+    // the pass is made, is 0; at 0 they paint forward (B-F).
+    const char *const name = "OPENSWMM_BED_VISIBILITY";
+    const bool wasSet = qEnvironmentVariableIsSet(name);
+    const QByteArray saved = qgetenv(name);
+    const auto restore = qScopeGuard([&] {
+        if (wasSet)
+            qputenv(name, saved);
+        else
+            qunsetenv(name);
+    });
+    Scene scene;
+    setFarQuads(scene, false);
+    OPEN_OR_END(scene);
+    scene.visibility.reset(); // the pass's own default
+    scene.camera.setMode(Mode::Plan);
+    scene.camera.lookAt(scene.center, 1.0 * scene.diagonal, 0.0, 0.0);
+    const GlobeRenderer::FrameInput input = scene.frameInput();
+    for (const auto &[value, on] :
+         std::vector<std::pair<const char *, bool>>{{nullptr, true}, {"1", true}, {"0", false}}) {
+        if (value)
+            qputenv(name, value);
+        else
+            qunsetenv(name);
+        const QString where = QStringLiteral("%1 %2").arg(QString::fromLatin1(name),
+                                                          value ? QString::fromLatin1(value)
+                                                                : QStringLiteral("unset"));
+        MeshPass::Stats stats;
+        QVERIFY2(scene.draw(input, 3, nullptr, &stats), qPrintable(where));
+        QVERIFY2(stats.bed && stats.forwardLeaves > 0,
+                 qPrintable(where + QStringLiteral(": no near leaf paints: it tests nothing")));
+        QVERIFY2(stats.visibility == on,
+                 qPrintable(where + (on ? QStringLiteral(": the buffer is off")
+                                        : QStringLiteral(": the buffer is still on"))));
+    }
+}
+
 void TestSceneMeshBed::theBedHasNoSeamPinholes()
 {
     // Seams (owner 2026-12-12): each leaf's frame put its own copy of a seam vertex a hair from
@@ -1626,6 +1988,7 @@ void TestSceneMeshBed::bedScale()
         out.insert(QStringLiteral("draws"), s.draws);
         out.insert(QStringLiteral("trianglesSubmitted"), qint64(s.trianglesSubmitted));
         out.insert(QStringLiteral("skirtTriangles"), s.skirtTriangles);
+        out.insert(QStringLiteral("visibility"), s.visibility); // lever B: which way it painted
         out.insert(QStringLiteral("passOwnedMiB"), mib(s.ownedBytes));
         QJsonObject parts; // quads memory: where passOwnedMiB goes
         for (const auto &[name, bytes] : located->ownedBytesByPart())

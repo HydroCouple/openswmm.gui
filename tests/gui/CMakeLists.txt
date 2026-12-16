@@ -4048,6 +4048,20 @@ qt_add_shaders(test_scene_mesh_bed "test_scene_mesh_bed_forward_shaders"
     OUTPUTS
         shaders/mesh_bed_forward.vert.qsb
         shaders/mesh_locate_forward.frag.qsb)
+# Lever B (2026-12-16): the visibility buffer's variants (mesh_bed.vert/.frag write each
+# triangle's id, mesh_locate.frag shades from it).
+qt_add_shaders(test_scene_mesh_bed "test_scene_mesh_bed_visibility_shaders"
+    GLSL "300es,330"
+    PREFIX "/scene"
+    DEFINES LOCATE_VISIBILITY=1
+    FILES
+        ${CMAKE_SOURCE_DIR}/src/scene/shaders/mesh_bed.vert
+        ${CMAKE_SOURCE_DIR}/src/scene/shaders/mesh_bed.frag
+        ${CMAKE_SOURCE_DIR}/src/scene/shaders/mesh_locate.frag
+    OUTPUTS
+        shaders/mesh_bed_visible.vert.qsb
+        shaders/mesh_bed_visible.frag.qsb
+        shaders/mesh_locate_visible.frag.qsb)
 
 # 3D globe viewer P5.7 "true water": the water surface's static snapshot (the display triangles at
 # the bed, one planar frame across chunks) and its per-step levels (wet cells' mean level, one ring

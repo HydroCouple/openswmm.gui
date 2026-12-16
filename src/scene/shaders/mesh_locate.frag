@@ -67,6 +67,15 @@ layout(location = 0) in vec3 eyePosition;
 layout(location = 1) in vec3 barycentric;
 layout(location = 2) flat in int leafIndex;
 layout(location = 3) flat in uint recordIndex;
+#elif defined(LOCATE_VISIBILITY)
+// Lever B (2026-12-16; mesh_locate_visible.frag.qsb): at the bed, one full-screen triangle
+// (depth_copy.vert) after the depth copy instead of the near leaves' triangles a second time.
+// Each pixel's triangle comes from MeshPass's own target (binding 19: leaf * kLeafTriangles +
+// slot + 1, 0 none), drawn before the frame's main pass, whose depth the main pass wrote into
+// the frame's. It then shades as a box's pixel does with its found triangle: no search; the bed
+// test (which keeps the pixel, as it keeps a forward triangle's: a far grid's depth a hair
+// nearer at the seam still lies on the triangle's plane) and the bed plane's derivatives as
+// theirs. No input.
 #else
 layout(location = 0) in vec3 eyePosition;
 layout(location = 1) flat in vec3 faceNormal;
@@ -152,6 +161,9 @@ layout(binding = 13) uniform sampler2D fieldColorsA; // RGBA8, three per triangl
 layout(binding = 14) uniform sampler2D fieldValuesB;
 layout(binding = 15) uniform sampler2D fieldColorsB;
 layout(binding = 18) uniform usampler2D leafTables; // R32UI: each record's topology triangle, then the leaves' edge tables
+#ifdef LOCATE_VISIBILITY
+layout(binding = 19) uniform usampler2D visibleIds; // Lever B: R32UI, MeshPass's own target
+#endif
 
 const uint kNone = 0xffffffffu;
 const uint kNoLocalEdge = 0xffffu;
@@ -453,6 +465,54 @@ void main()
     vec3 bary = barycentric;
     uint firstEdge = offsetOf(leafTexel(leaf, 10).xy);
 #else
+#ifdef LOCATE_VISIBILITY
+    bool orthographic = locate.viewport.w > 0.5;
+    ivec2 pixel = ivec2(gl_FragCoord.xy);
+    float groundDepth = texelFetch(terrainDepth, pixel, 0).r;
+    vec2 ndc = gl_FragCoord.xy / locate.viewport.xy * 2.0 - 1.0;
+    if (locate.decal.w > 0.5)
+        ndc.y = -ndc.y;
+    float z = locate.decal.z > 0.5 ? groundDepth : groundDepth * 2.0 - 1.0;
+    z = (z - locate.decal.y) / (1.0 + locate.decal.x); // the bed's bias taken back
+    vec4 eyeH = locate.eyeFromClip * vec4(ndc, z, 1.0);
+    vec3 eyeAt = eyeH.xyz / eyeH.w;
+    // Before any discard: the derivatives need the whole quad (the bed plane's replace them).
+    vec3 slopeX = dFdx(eyeAt);
+    vec3 slopeY = dFdy(eyeAt);
+    uint id = texelFetch(visibleIds, pixel, 0).r;
+    if (id == 0u || !(groundDepth > 0.0))
+        discard;
+    int leaf = int((id - 1u) >> 10u); // MeshLocatorSnapshot::kLeafTriangles a leaf
+    vec4 anchorBin = leafTexel(leaf, 0);
+    vec3 r0 = leafTexel(leaf, 4).xyz;
+    vec3 r1 = leafTexel(leaf, 5).xyz;
+    vec3 r2 = leafTexel(leaf, 6).xyz;
+    vec4 box = leafTexel(leaf, 7);
+    vec4 offsets = leafTexel(leaf, 9);
+    uint firstVertex = offsetOf(offsets.zw);
+    uint firstEdge = offsetOf(leafTexel(leaf, 10).xy);
+    uint found = offsetOf(offsets.xy) + ((id - 1u) & 1023u);
+    uvec4 record = texelFetch(triangles, wide(found), 0);
+    vec3 local = toLeaf(eyeAt, anchorBin.xyz, r0, r1, r2);
+    mat3 toAnchor = mat3(locate.anchorFromEye);
+    vec2 dxdx = vec2(dot(r0, toAnchor * slopeX), dot(r1, toAnchor * slopeX));
+    vec2 dxdy = vec2(dot(r0, toAnchor * slopeY), dot(r1, toAnchor * slopeY));
+    vec4 seams = leafTexel(leaf, 13);
+    vec3 c0 = cornerAt(firstVertex, record.x & 0xffffu, seams, box.xy, anchorBin.xyz, r0, r1, r2);
+    vec3 c1 = cornerAt(firstVertex, record.x >> 16u, seams, box.xy, anchorBin.xyz, r0, r1, r2);
+    vec3 c2 = cornerAt(firstVertex, record.y & 0xffffu, seams, box.xy, anchorBin.xyz, r0, r1, r2);
+    vec2 e1 = c1.xy - c0.xy;
+    vec2 e2 = c2.xy - c0.xy;
+    vec2 q = local.xy - c0.xy;
+    float det = e1.x * e2.y - e1.y * e2.x;
+    if (abs(det) < 1e-30)
+        discard;
+    float l1 = (q.x * e2.y - q.y * e2.x) / det;
+    float l2 = (e1.x * q.y - e1.y * q.x) / det;
+    vec3 bary = vec3(1.0 - l1 - l2, l1, l2);
+    const float farTolerance = 0.0; // the triangle's own depth, never a far grid's
+    const uint gridOnly = 0u;
+#else
     bool orthographic = locate.viewport.w > 0.5;
     bool front = (orthographic ? faceNormal.z : -dot(faceNormal, eyePosition)) > 0.0;
     // The ground under this pixel, back through the projection and the view.
@@ -551,6 +611,7 @@ void main()
     }
     if (found == kNone)
         discard;
+#endif // LOCATE_VISIBILITY
 #ifndef LOCATE_GROUND
     if (locate.grid.w > 0.5) {
         // S4: on the triangle's own bed plane, or the pixel is the terrain's or the plane's.
