@@ -310,20 +310,17 @@ bool writeShapeCurve(SWMMModelLayer *layer, SWMM_Engine engine, const QString &n
     if (curve < 0)
         return false;
     auto *registry = layer ? qobject_cast<CurveRegistry *>(layer->ensureCurveRegistry()) : nullptr;
-    if (CurveProvider *live = registry ? registry->findByName(name) : nullptr) {
-        // Mirrored to the engine at once.
-        if (!live->setAllPoints(points))
-            return false;
-    } else {
-        QVector<double> x, y;
-        for (const auto &point : points) {
-            x << point.x;
-            y << point.y;
-        }
-        if (swmm_table_replace_points(engine, curve, x.constData(), y.constData(), int(x.size()), 0,
-                                      0.0, nullptr) != SWMM_OK)
-            return false;
+    // Mirrored to the engine at once, its CUSTOM conduits built again and announced.
+    if (CurveProvider *live = registry ? registry->findByName(name) : nullptr)
+        return live->setAllPoints(points);
+    QVector<double> x, y;
+    for (const auto &point : points) {
+        x << point.x;
+        y << point.y;
     }
+    if (swmm_table_replace_points(engine, curve, x.constData(), y.constData(), int(x.size()), 0,
+                                  0.0, nullptr) != SWMM_OK)
+        return false;
     for (const int link : customLinksOn(engine, curve)) {
         int shape = -1;
         double g[4]{};

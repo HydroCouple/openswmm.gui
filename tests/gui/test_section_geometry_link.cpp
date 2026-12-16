@@ -389,6 +389,7 @@ private slots:
     void editorDragsTheTransectsBanks();
     void editorEditsTheShapeCurve();
     void shapeCurveDraftsFollowTheModelUntilEdited();
+    void curvesEditorRebuildsCustomConduits();
 };
 
 void TestSectionGeometryLink::shapeTableKnowsPolygon()
@@ -2380,6 +2381,71 @@ void TestSectionGeometryLink::editorDragsTheTransectsBanks()
     QCOMPARE(t1->xLeftBank(), 0.0);
     QCOMPARE(t1->xRightBank(), 8.0);
     QCOMPARE(engineBanks(e, "T1"), std::make_pair(0.0, 8.0));
+}
+
+void TestSectionGeometryLink::curvesEditorRebuildsCustomConduits()
+{
+    using openswmmvis::curve::CurvePoint;
+    using openswmmvis::curve::CurveProvider;
+    using openswmmvis::curve::CurveRegistry;
+    auto layer = openLayer(dataPath(QStringLiteral("polygon_links.inp")));
+    QVERIFY(layer);
+    SWMM_Engine e = layer->engine();
+    auto *curves = qobject_cast<CurveRegistry *>(layer->ensureCurveRegistry());
+    CurveProvider *sh1 = curves ? curves->findByName(QStringLiteral("SH1")) : nullptr;
+    QVERIFY(sh1);
+    // C3 is drawn from SH1 as well, 2 deep.
+    QCOMPARE(swmm_link_set_xsect(e, swmm_link_index(e, "C3"), SWMM_XSECT_CUSTOM, 2.0,
+                                 swmm_table_index(e, "SH1"), 0.0, 0.0),
+             SWMM_OK);
+    // C4 is drawn from another shape curve, SH9, 1 deep.
+    CurveProvider *sh9 =
+        curves->create(QStringLiteral("SH9"), openswmmvis::curve::CurveType::Shape);
+    QVERIFY(sh9 && sh9->setAllPoints({CurvePoint{0.0, 0.5}, CurvePoint{1.0, 0.5}}));
+    QCOMPARE(swmm_link_set_xsect(e, swmm_link_index(e, "C4"), SWMM_XSECT_CUSTOM, 1.0,
+                                 swmm_table_index(e, "SH9"), 0.0, 0.0),
+             SWMM_OK);
+    const double c3Area = fullArea(e, "C3");
+    const double c5Area = fullArea(e, "C5");
+    const double c1Area = fullArea(e, "C1");
+    const double c4Area = fullArea(e, "C4");
+    QVERIFY(c3Area > 0.0 && c5Area > 0.0 && c4Area > 0.0);
+    QSignalSpy changed(layer.get(), &SWMMModelLayer::attributeChanged);
+    const auto announced = [&changed] {
+        QStringList ids;
+        for (const QList<QVariant> &args : std::as_const(changed))
+            ids << args.at(0).toString();
+        changed.clear();
+        return ids;
+    };
+
+    // SH1 twice as wide at every depth, as the Curves editor writes it: both conduits drawn from
+    // it are built again from the new curve and announced; the rest are left alone.
+    QVector<CurvePoint> wider = sh1->points();
+    for (CurvePoint &p : wider)
+        p.y *= 2.0;
+    QVERIFY(sh1->setAllPoints(wider));
+    QVERIFY2(std::abs(fullArea(e, "C3") - 2.0 * c3Area) <= 1e-9 * c3Area,
+             qPrintable(QString::number(fullArea(e, "C3"))));
+    QVERIFY2(std::abs(fullArea(e, "C5") - 2.0 * c5Area) <= 1e-9 * c5Area,
+             qPrintable(QString::number(fullArea(e, "C5"))));
+    QCOMPARE(fullArea(e, "C1"), c1Area);
+    QCOMPARE(fullArea(e, "C4"), c4Area);
+    QStringList ids = announced();
+    ids.sort();
+    QCOMPARE(ids, (QStringList{QStringLiteral("C3"), QStringLiteral("C5")}));
+
+    // One point moved: built again from it too.
+    QVERIFY(sh1->setYAt(1, 2.0 * wider[1].y));
+    QVERIFY(fullArea(e, "C5") > 2.0 * c5Area);
+    QVERIFY(announced().contains(QStringLiteral("C5")));
+
+    // A curve no conduit can be drawn from (one point): the conduits keep the section they had,
+    // and none is announced.
+    const double kept = fullArea(e, "C5");
+    QVERIFY(sh1->setAllPoints({CurvePoint{0.0, 1.0}}));
+    QCOMPARE(fullArea(e, "C5"), kept);
+    QVERIFY(announced().isEmpty());
 }
 
 void TestSectionGeometryLink::editorEditsTheShapeCurve()

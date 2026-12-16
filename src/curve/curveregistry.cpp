@@ -11,8 +11,11 @@
 #include "curve/curveregistry.h"
 
 #include <openswmm/engine/openswmm_engine.h>
+#include <openswmm/engine/openswmm_links.h>
 #include <openswmm/engine/openswmm_tables.h>
 #include <openswmm/engine/openswmm_edit.h> // swmm_table_delete
+
+#include <cmath>
 
 namespace openswmmvis::curve
 {
@@ -108,7 +111,24 @@ void CurveRegistry::pushPoints(CurveProvider *p)
     if(swmm_table_replace_points(eng,idx,xs.constData(),ys.constData(),xs.size(),0,0,nullptr)!=SWMM_OK){
         const QSignalBlocker block(p);QVector<CurvePoint> points;int n=0;swmm_table_get_point_count(eng,idx,&n);
         for(int i=0;i<n;++i){double x=0,y=0;swmm_table_get_point(eng,idx,i,&x,&y);points<<CurvePoint{x,y};}p->setAllPoints(points);
+        return;
     }
+    // The engine builds a CUSTOM conduit's section only when its link is set, not when its shape
+    // curve changes (HydroCouple/openswmm.engine#319): set each one drawn from this curve again.
+    // A link the engine refuses (a curve of one point) keeps the section it had.
+    if (p->type() != CurveType::Shape)
+        return;
+    QStringList rebuilt;
+    for (int i = 0, n = swmm_link_count(eng); i < n; ++i) {
+        int shape = -1;
+        double g[4]{};
+        if (swmm_link_get_xsect(eng, i, &shape, &g[0], &g[1], &g[2], &g[3]) == SWMM_OK &&
+            shape == SWMM_XSECT_CUSTOM && std::isfinite(g[1]) && std::lround(g[1]) == idx &&
+            swmm_link_set_xsect(eng, i, shape, g[0], g[1], g[2], g[3]) == SWMM_OK)
+            rebuilt << QString::fromUtf8(swmm_link_id(eng, i));
+    }
+    if (!rebuilt.isEmpty())
+        emit customSectionsRebuilt(rebuilt);
 }
 
 void CurveRegistry::remove(CurveProvider *p)

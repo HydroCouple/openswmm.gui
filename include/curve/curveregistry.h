@@ -20,6 +20,7 @@
 #include <QHash>
 #include <QObject>
 #include <QString>
+#include <QStringList>
 #include <QVector>
 
 namespace openswmmvis::curve
@@ -145,6 +146,11 @@ signals:
      */
     void providerRenamed(openswmmvis::curve::CurveProvider *provider, const QString &prevName,
                          const QString &newName);
+    /**
+     * @brief Announce the CUSTOM conduits built again from a SHAPE curve whose points changed.
+     * @param[in] links Their names.
+     */
+    void customSectionsRebuilt(const QStringList &links);
 
 private:
     /*! Replace the engine table's points with \p p's (no-op when detached).

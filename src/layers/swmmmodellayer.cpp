@@ -8524,6 +8524,11 @@ QObject *SWMMModelLayer::ensureCurveRegistry()
         for (auto *p : reg->providers())
             watch(p);
         connect(reg, &CurveRegistry::providerAdded, this, watch);
+        // CUSTOM conduits built again from an edited shape curve.
+        connect(reg, &CurveRegistry::customSectionsRebuilt, this, [this](const QStringList &links) {
+            for (const QString &link : links)
+                emit attributeChanged(link);
+        });
 
         // Deliberately NOT wired to the registry's saveToEngine flush: the
         // signals above already fire at edit time, so dirty tracking is
