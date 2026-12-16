@@ -23,6 +23,7 @@
 #include <QPointer>
 #include <QString>
 #include <QVector>
+#include <Qt>
 
 class QUndoCommand;
 
@@ -47,6 +48,16 @@ public:
         QString label;
     };
 
+    /*! \brief A handle the canvas draws on the boundary and lets the user drag along one axis to
+     *  set one of the source's dimensions, such as a street's curb height. */
+    struct Dimension {
+        QPointF at;                          ///< Where it sits, in the drawing's coordinates.
+        Qt::Orientation axis = Qt::Vertical; ///< The way it is dragged.
+        double value = 0.0; ///< In the source's own terms, as restoreDimension() and
+                            ///< dimensionCommand() take it back.
+        QString label;      ///< Its name and value, as the canvas shows them.
+    };
+
     /** @brief The vertices the canvas edits; vertex i is row i of the host's table. */
     virtual QVector<sectiongeometry::SectionVertex> vertices() const = 0;
     /** @brief The boundary drawn and filled: the vertices, unless the source draws more (a shape
@@ -66,6 +77,10 @@ public:
     /** @return The markers, in order across; none unless the source has some. Lines that meet
      *  are told apart by the way a drag leads: to the right takes the last of them. */
     virtual QVector<Marker> markers() const { return {}; }
+    /** @return The dimension handles; none unless the source has some. Handles at one point are
+     *  told apart by the way a drag leads: across takes a horizontal one, up or down a vertical
+     *  one. */
+    virtual QVector<Dimension> dimensions() const { return {}; }
 
     /** @brief Move vertex \p i to \p at while dragging, with no undo step; the source may hold
      *  it within its rules. */
@@ -78,6 +93,12 @@ public:
     /** @brief Put marker \p i back at \p value (its Marker::value when the drag began), with no
      *  undo step. */
     virtual void restoreMarker(int i, double value);
+    /** @brief Move dimension handle \p i toward \p at (drawing coordinates) while dragging, with
+     *  no undo step; the source holds the dimension within its rules. */
+    virtual void setDimensionLive(int i, const QPointF &at);
+    /** @brief Put dimension \p i back at \p value (its Dimension::value when the drag began),
+     *  with no undo step. */
+    virtual void restoreDimension(int i, double value);
 
     // Undo commands for the canvas to push, or null when the source refuses the edit.
 
@@ -93,6 +114,8 @@ public:
     virtual QUndoCommand *bulgeCommand(int i, double from, double to);
     /** @brief Marker \p i moved from \p from (its Marker::value) to where it is now. */
     virtual QUndoCommand *markerCommand(int i, double from);
+    /** @brief Dimension \p i changed from \p from (its Dimension::value) to what it is now. */
+    virtual QUndoCommand *dimensionCommand(int i, double from);
 
 signals:
     /** @brief A vertex moved or the drawing changed. */

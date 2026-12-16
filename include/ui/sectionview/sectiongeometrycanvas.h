@@ -181,13 +181,16 @@ protected:
     void leaveEvent(QEvent *event) override;
 
 private:
-    enum class Drag { None, Vertex, Arc, Pan, Dimension, Marker };
+    enum class Drag { None, Vertex, Arc, Pan, Dimension, Marker, SourceDimension };
 
     int vertexAt_(const QPointF &px) const;
     int arcHandleAt_(const QPointF &px) const;
     /*! The first and last of the markers whose line is nearest \p px, within reach (the
      *  same one unless lines meet), or (-1, -1). */
     std::pair<int, int> markersAt_(const QPointF &px) const;
+    /*! The source's dimension handles at the point of the one nearest \p px, within reach (more
+     *  than one where handles share a point), or none. */
+    QVector<int> sourceDimensionsAt_(const QPointF &px) const;
     int elementAt_(const QPointF &px) const;
     void zoomBy_(double factor, const QPointF &anchorPx);
     void apply_(QUndoCommand *command);
@@ -235,6 +238,8 @@ private:
     int m_hoverArc = -1;
     int m_hoverMarker = -1;
     std::pair<int, int> m_markerTie{-1, -1}; ///< The markers pressed; see markersAt_().
+    QVector<int> m_hoverDimensions;          ///< The source's dimension handles under the pointer.
+    QVector<int> m_dimensionTie;             ///< Those pressed; see sourceDimensionsAt_().
     int m_hoverSlot = 0;                ///< The dimension handle under the pointer, by slot.
     std::array<double, 4> m_dragGeom{}; ///< The parametric section's values when a drag began.
 

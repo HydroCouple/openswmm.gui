@@ -34,6 +34,15 @@ QUndoCommand *SectionPoints::markerCommand(int, double)
     return nullptr;
 }
 
+void SectionPoints::setDimensionLive(int, const QPointF &) {}
+
+void SectionPoints::restoreDimension(int, double) {}
+
+QUndoCommand *SectionPoints::dimensionCommand(int, double)
+{
+    return nullptr;
+}
+
 PolygonPoints::PolygonPoints(sg::SectionGeometryProvider *provider, QObject *parent)
     : SectionPoints(parent), m_provider(provider)
 {
