@@ -14,6 +14,7 @@
 #include "ui/sectionview/transectpoints.h"
 #include "ui/sectionview/xsectsampler.h"
 
+#include <QCursor>
 #include <QSignalSpy>
 #include <QTest>
 #include <QUndoCommand>
@@ -316,6 +317,135 @@ private slots:
         stack.undo();
         QVERIFY2(t.pointAt(1).station == 1.6, stationText(t, 1).constData());
         QCOMPARE(t.pointAt(1).elevation, 8.0);
+    }
+
+    void banksAreMarkersOnStations()
+    {
+        TransectProvider t(QStringLiteral("T1"));
+        fill(t);
+        TransectPoints points(&t, true);
+        // The banks, drawn where the engine reads them: stations 2 and 8, stretched 1.5 times.
+        const auto ms = points.markers();
+        QCOMPARE(ms.size(), 2);
+        QVERIFY(close(ms[0].x, 3.0) && ms[0].value == 2.0);
+        QVERIFY(close(ms[1].x, 12.0) && ms[1].value == 8.0);
+        QCOMPARE(ms[0].label, QStringLiteral("Left bank"));
+        QCOMPARE(ms[1].label, QStringLiteral("Right bank"));
+
+        // A dragged bank lands on the nearest station (the engine splits off an overbank only at
+        // a bank on a station), and stops at the other bank.
+        points.setMarkerLive(1, 9.2); // 6.13 across the transect's own stations
+        QCOMPARE(t.xRightBank(), 6.0);
+        QVERIFY(close(points.markers()[1].x, 9.0));
+        points.setMarkerLive(0, 100.0); // station 8, past the right bank
+        QCOMPARE(t.xLeftBank(), 6.0);
+        points.setMarkerLive(0, 6.0);
+        QCOMPARE(t.xLeftBank(), 4.0);
+        points.setMarkerLive(1, 1.0); // station 0, past the left bank
+        QCOMPARE(t.xRightBank(), 4.0);
+        QCOMPARE(t.xLeftBank(), 4.0);
+
+        // Put back, a bank takes the value it had, on a station or not.
+        points.restoreMarker(1, 7.3);
+        QCOMPARE(t.xRightBank(), 7.3);
+        points.restoreMarker(0, 2.0);
+        QCOMPARE(t.xLeftBank(), 2.0);
+        points.setMarkerLive(2, 3.0);
+        points.restoreMarker(-1, 3.0);
+        QCOMPARE(t.xLeftBank(), 2.0);
+        QCOMPARE(t.xRightBank(), 7.3);
+    }
+
+    void bankMoveIsOneStep()
+    {
+        TransectProvider t(QStringLiteral("T1"));
+        fill(t);
+        TransectPoints points(&t, true);
+        QUndoStack stack;
+        // The canvas moves the bank while dragging, then records the move from where it began.
+        points.setMarkerLive(1, 9.0);
+        QCOMPARE(t.xRightBank(), 6.0);
+        run(points.markerCommand(1, 8.0), stack);
+        QCOMPARE(stack.count(), 1);
+        QCOMPARE(t.xLeftBank(), 2.0);
+        QCOMPARE(t.xRightBank(), 6.0);
+        stack.undo();
+        QCOMPARE(t.xLeftBank(), 2.0);
+        QCOMPARE(t.xRightBank(), 8.0);
+        stack.redo();
+        QCOMPARE(t.xRightBank(), 6.0);
+        // The left bank's step leaves the right one alone.
+        points.setMarkerLive(0, 0.0);
+        run(points.markerCommand(0, 2.0), stack);
+        QCOMPARE(t.xLeftBank(), 0.0);
+        stack.undo();
+        QCOMPARE(t.xLeftBank(), 2.0);
+        QCOMPARE(t.xRightBank(), 6.0);
+        QVERIFY(!points.markerCommand(2, 0.0));
+    }
+
+    void canvasDragsTheBanks()
+    {
+        TransectProvider t(QStringLiteral("T1"));
+        fill(t);
+        TransectPoints points(&t, true);
+        QUndoStack stack;
+        SectionGeometryCanvas c;
+        c.resize(500, 400);
+        c.setPoints(&points);
+        c.setUndoStack(&stack);
+        c.show();
+        c.zoomToExtents();
+        const auto drag = [&c](const QPointF &from, const QPointF &to, bool escape) {
+            mouse(&c, QEvent::MouseButtonPress, from, Qt::LeftButton, Qt::LeftButton);
+            mouse(&c, QEvent::MouseMove, (from + to) / 2.0, Qt::NoButton, Qt::LeftButton);
+            mouse(&c, QEvent::MouseMove, to, Qt::NoButton, Qt::LeftButton);
+            if (escape)
+                QTest::keyClick(&c, Qt::Key_Escape);
+            mouse(&c, QEvent::MouseButtonRelease, to, Qt::LeftButton, Qt::NoButton);
+        };
+
+        // The right bank's line, away from its station, shows it can be dragged sideways.
+        const QPointF line = c.mapFromModel({12.0, 8.75});
+        QVERIFY(c.mapFromModel({12.0, 10.0}).y() < line.y() - 20.0);
+        mouse(&c, QEvent::MouseMove, line, Qt::NoButton, Qt::NoButton);
+        QCOMPARE(c.cursor().shape(), Qt::SizeHorCursor);
+
+        // Dragged to 9.2 across it lands on station 6: one step, and no station moved.
+        drag(line, c.mapFromModel({9.2, 8.75}), false);
+        QCOMPARE(t.xRightBank(), 6.0);
+        QCOMPARE(t.xLeftBank(), 2.0);
+        QCOMPARE(stack.count(), 1);
+        QCOMPARE(t.pointAt(4).station, 8.0);
+        stack.undo();
+        QCOMPARE(t.xRightBank(), 8.0);
+        // Esc puts it back, with no step; nor is a drag that ends on the station it began at.
+        drag(line, c.mapFromModel({9.2, 8.75}), true);
+        QCOMPARE(t.xRightBank(), 8.0);
+        QCOMPARE(stack.index(), 0);
+        drag(line, c.mapFromModel({11.6, 8.75}), false);
+        QCOMPARE(t.xRightBank(), 8.0);
+        QCOMPARE(stack.index(), 0);
+
+        // The station on the line is taken first: the vertex moves, the bank stays.
+        drag(c.mapFromModel({12.0, 10.0}), c.mapFromModel({11.0, 10.0}), false);
+        QCOMPARE(t.xRightBank(), 8.0);
+        QVERIFY(t.pointAt(4).station < 8.0);
+        QCOMPARE(stack.count(), 1);
+        stack.undo();
+        QCOMPARE(t.pointAt(4).station, 8.0);
+
+        // Banks that meet part the way the drag leads: to the right takes the right bank, to the
+        // left the left one.
+        t.setBankStations(4.0, 4.0);
+        const QPointF met = c.mapFromModel({6.0, 9.0});
+        drag(met, c.mapFromModel({9.2, 9.0}), false);
+        QCOMPARE(t.xLeftBank(), 4.0);
+        QCOMPARE(t.xRightBank(), 6.0);
+        t.setBankStations(4.0, 4.0);
+        drag(met, c.mapFromModel({2.8, 9.0}), false);
+        QCOMPARE(t.xLeftBank(), 2.0);
+        QCOMPARE(t.xRightBank(), 4.0);
     }
 
     void stationTableEditsAreUndoSteps()

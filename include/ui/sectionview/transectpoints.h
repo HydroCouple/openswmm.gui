@@ -58,6 +58,13 @@ public:
     QUndoCommand *nudgeCommand(const QVector<int> &indices, const QPointF &by) override;
     QUndoCommand *insertCommand(int element, const QPointF &at) override;
     QUndoCommand *deleteCommand(const QVector<int> &indices) override;
+    /** @return The left and right banks, where the engine reads them. */
+    QVector<Marker> markers() const override;
+    /** @brief A bank dragged lands on the nearest station (the engine splits off an overbank only
+     *  at a bank on a station) and stops at the other bank. */
+    void setMarkerLive(int i, double x) override;
+    void restoreMarker(int i, double value) override;
+    QUndoCommand *markerCommand(int i, double from) override;
 
     const sectiongeometry::SectionValidation &validation() const override { return m_validation; }
     bool fullProperties(sectiongeometry::SectionFullProperties *out) const override;

@@ -21,6 +21,7 @@
 
 #include <QPointF>
 #include <QPointer>
+#include <QString>
 #include <QVector>
 
 class QUndoCommand;
@@ -36,6 +37,15 @@ class SectionPoints : public sectiongeometry::SectionSource
 
 public:
     using SectionSource::SectionSource;
+
+    /*! \brief A line the canvas draws upright across the drawing and lets the user drag sideways,
+     *  such as a transect's bank station. */
+    struct Marker {
+        double x = 0.0;     ///< Across, in the drawing's coordinates.
+        double value = 0.0; ///< In the source's own terms, as restoreMarker() and markerCommand()
+                            ///< take it back.
+        QString label;
+    };
 
     /** @brief The vertices the canvas edits; vertex i is row i of the host's table. */
     virtual QVector<sectiongeometry::SectionVertex> vertices() const = 0;
@@ -53,12 +63,21 @@ public:
     virtual double scale() const { return 1.0; }
     /** @return True while the engine has a section, so the water can be drawn. */
     virtual bool hasSection() const { return validation().ok(); }
+    /** @return The markers, in order across; none unless the source has some. Lines that meet
+     *  are told apart by the way a drag leads: to the right takes the last of them. */
+    virtual QVector<Marker> markers() const { return {}; }
 
     /** @brief Move vertex \p i to \p at while dragging, with no undo step; the source may hold
      *  it within its rules. */
     virtual void setVertexLive(int i, const QPointF &at) = 0;
     /** @brief Bend element \p i to \p bulge while dragging (sources with arcs). */
     virtual void setBulgeLive(int i, double bulge);
+    /** @brief Move marker \p i toward \p x (drawing coordinates) while dragging, with no undo
+     *  step; the source may snap or hold it within its rules. */
+    virtual void setMarkerLive(int i, double x);
+    /** @brief Put marker \p i back at \p value (its Marker::value when the drag began), with no
+     *  undo step. */
+    virtual void restoreMarker(int i, double value);
 
     // Undo commands for the canvas to push, or null when the source refuses the edit.
 
@@ -72,6 +91,8 @@ public:
     virtual QUndoCommand *deleteCommand(const QVector<int> &indices) = 0;
     /** @brief Element \p i bent from \p from to \p to (it may be at \p to already). */
     virtual QUndoCommand *bulgeCommand(int i, double from, double to);
+    /** @brief Marker \p i moved from \p from (its Marker::value) to where it is now. */
+    virtual QUndoCommand *markerCommand(int i, double from);
 
 signals:
     /** @brief A vertex moved or the drawing changed. */

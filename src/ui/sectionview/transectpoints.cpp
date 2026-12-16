@@ -15,6 +15,9 @@
 
 #include <QUndoCommand>
 
+#include <algorithm>
+#include <cmath>
+
 namespace openswmmvis::sectionview
 {
 
@@ -207,6 +210,53 @@ QUndoCommand *TransectPoints::deleteCommand(const QVector<int> &indices)
     if (removed == 0 || m_transect->pointCount() - removed < 2)
         return nullptr; // a transect keeps two stations
     return new transect::DeleteStationsCommand(m_transect, indices);
+}
+
+QVector<SectionPoints::Marker> TransectPoints::markers() const
+{
+    if (!m_transect)
+        return {};
+    const double m = multiplierOf(*m_transect);
+    const double left = m_transect->xLeftBank(), right = m_transect->xRightBank();
+    return {{left * m, left, tr("Left bank")}, {right * m, right, tr("Right bank")}};
+}
+
+void TransectPoints::setMarkerLive(int i, double x)
+{
+    if (!m_transect || m_transect->pointCount() == 0 || (i != 0 && i != 1))
+        return;
+    // The engine splits off an overbank only at a bank on a station: take the nearest.
+    const double at = x / multiplierOf(*m_transect);
+    double bank = m_transect->pointAt(0).station;
+    for (const TransectPoint &p : m_transect->points())
+        if (std::abs(p.station - at) < std::abs(bank - at))
+            bank = p.station;
+    // The banks stay in order: one dragged past the other stops there.
+    const double left = m_transect->xLeftBank(), right = m_transect->xRightBank();
+    if (i == 0)
+        m_transect->setBankStations(std::min(bank, right), right);
+    else
+        m_transect->setBankStations(left, std::max(bank, left));
+}
+
+void TransectPoints::restoreMarker(int i, double value)
+{
+    if (!m_transect)
+        return;
+    if (i == 0)
+        m_transect->setBankStations(value, m_transect->xRightBank());
+    else if (i == 1)
+        m_transect->setBankStations(m_transect->xLeftBank(), value);
+}
+
+QUndoCommand *TransectPoints::markerCommand(int i, double from)
+{
+    if (!m_transect || (i != 0 && i != 1))
+        return nullptr;
+    const double left = m_transect->xLeftBank(), right = m_transect->xRightBank();
+    // The command takes the banks it replaces from the transect: put them back first.
+    restoreMarker(i, from);
+    return new transect::SetBankStationsCommand(m_transect, left, right);
 }
 
 bool TransectPoints::fullProperties(sg::SectionFullProperties *out) const

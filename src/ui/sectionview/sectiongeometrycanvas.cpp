@@ -203,7 +203,7 @@ void SectionGeometryCanvas::setPoints(SectionPoints *points)
         m_provider = nullptr;
     }
     m_drag = Drag::None;
-    m_hoverVertex = m_hoverArc = -1;
+    m_hoverVertex = m_hoverArc = m_hoverMarker = -1;
     m_lastSnap = {};
     if (m_points) {
         const auto repaint = [this] { update(); };
@@ -333,7 +333,7 @@ void SectionGeometryCanvas::onStructureChanged_()
     m_drag = Drag::None;
     m_dragMoved = false;
     m_lastSnap = {};
-    m_hoverVertex = m_hoverArc = -1;
+    m_hoverVertex = m_hoverArc = m_hoverMarker = -1;
     setSelectedVertices({});
     update();
 }
@@ -447,6 +447,29 @@ int SectionGeometryCanvas::arcHandleAt_(const QPointF &px) const
     return best;
 }
 
+std::pair<int, int> SectionGeometryCanvas::markersAt_(const QPointF &px) const
+{
+    const QVector<SectionPoints::Marker> ms =
+        m_points ? m_points->markers() : QVector<SectionPoints::Marker>{};
+    int nearest = -1;
+    double bestD = kHitPx;
+    for (int i = 0; i < ms.size(); ++i) {
+        const double dist = std::abs(mapFromModel({ms[i].x, 0.0}).x() - px.x());
+        if (dist <= bestD) {
+            bestD = dist;
+            nearest = i;
+        }
+    }
+    if (nearest < 0)
+        return {-1, -1};
+    int first = nearest, last = nearest;
+    while (first > 0 && ms[first - 1].x == ms[nearest].x)
+        --first;
+    while (last + 1 < ms.size() && ms[last + 1].x == ms[nearest].x)
+        ++last;
+    return {first, last};
+}
+
 QVector<XsectDimensionHandle> SectionGeometryCanvas::dimensionHandles_() const
 {
     if (!m_parametric || m_parametric->outline().isEmpty())
@@ -508,6 +531,8 @@ void SectionGeometryCanvas::cancelDrag_()
             m_points->setVertexLive(m_dragIndex, m_dragStart);
         else if (m_drag == Drag::Arc)
             m_points->setBulgeLive(m_dragIndex, m_dragStart.x());
+        else if (m_drag == Drag::Marker)
+            m_points->restoreMarker(m_dragIndex, m_dragStart.x());
     }
     m_drag = Drag::None;
     m_dragMoved = false;
@@ -590,6 +615,12 @@ void SectionGeometryCanvas::mousePressEvent(QMouseEvent *event)
         m_dragStart = QPointF(m_points->vertices().at(a).bulge, 0.0);
         return;
     }
+    if (const std::pair<int, int> tie = markersAt_(pos); tie.first >= 0) {
+        m_drag = Drag::Marker; // which one, and where it began, once the drag leads somewhere
+        m_markerTie = tie;
+        m_dragIndex = -1;
+        return;
+    }
     if (!toggle)
         setSelectedVertices({});
 }
@@ -634,13 +665,23 @@ void SectionGeometryCanvas::mouseMoveEvent(QMouseEvent *event)
         return;
     }
 
-    if ((m_drag == Drag::Vertex || m_drag == Drag::Arc) && m_points &&
+    if ((m_drag == Drag::Vertex || m_drag == Drag::Arc || m_drag == Drag::Marker) && m_points &&
         (event->buttons() & Qt::LeftButton)) {
         if (!m_dragMoved) {
             const QPointF d = pos - m_pressPx;
             if (std::hypot(d.x(), d.y()) < kDragThresholdPx)
                 return;
             m_dragMoved = true;
+            if (m_drag == Drag::Marker) {
+                // Lines that meet part the way the drag leads: to the right takes the last.
+                m_dragIndex = pos.x() > m_pressPx.x() ? m_markerTie.second : m_markerTie.first;
+                m_dragStart = QPointF(m_points->markers().value(m_dragIndex).value, 0.0);
+            }
+        }
+        if (m_drag == Drag::Marker) {
+            m_points->setMarkerLive(m_dragIndex, mapToModel(pos).x());
+            update();
+            return;
         }
         const QVector<sg::SectionVertex> vs = m_points->vertices();
         const int n = int(vs.size());
@@ -686,10 +727,15 @@ void SectionGeometryCanvas::mouseMoveEvent(QMouseEvent *event)
     // Hover feedback.
     const int hv = m_points ? vertexAt_(pos) : -1;
     const int ha = hv < 0 && m_points ? arcHandleAt_(pos) : -1;
-    if (hv != m_hoverVertex || ha != m_hoverArc) {
+    const int hm = hv < 0 && ha < 0 ? markersAt_(pos).first : -1;
+    if (hv != m_hoverVertex || ha != m_hoverArc || hm != m_hoverMarker) {
         m_hoverVertex = hv;
         m_hoverArc = ha;
-        setCursor(hv >= 0 ? Qt::SizeAllCursor : ha >= 0 ? Qt::PointingHandCursor : Qt::ArrowCursor);
+        m_hoverMarker = hm;
+        setCursor(hv >= 0   ? Qt::SizeAllCursor
+                  : ha >= 0 ? Qt::PointingHandCursor
+                  : hm >= 0 ? Qt::SizeHorCursor
+                            : Qt::ArrowCursor);
         update();
     }
 }
@@ -711,9 +757,22 @@ void SectionGeometryCanvas::mouseReleaseEvent(QMouseEvent *event)
         update();
         return;
     }
-    if (!m_points || !moved || (drag != Drag::Vertex && drag != Drag::Arc)) {
+    if (!m_points || !moved ||
+        (drag != Drag::Vertex && drag != Drag::Arc && drag != Drag::Marker)) {
         update();
         return QWidget::mouseReleaseEvent(event);
+    }
+    if (drag == Drag::Marker) {
+        // The source already holds the new place; the command records the move.
+        const double from = m_dragStart.x();
+        if (m_points->markers().value(m_dragIndex).value != from) {
+            if (QUndoCommand *shift = m_points->markerCommand(m_dragIndex, from))
+                apply_(shift);
+            else
+                m_points->restoreMarker(m_dragIndex, from); // refused: put it back
+        }
+        update();
+        return;
     }
     const sg::SectionVertex v = m_points->vertices().at(m_dragIndex);
     if (drag == Drag::Vertex) {
@@ -768,7 +827,7 @@ void SectionGeometryCanvas::keyPressEvent(QKeyEvent *event)
 {
     switch (event->key()) {
     case Qt::Key_Escape:
-        if (m_drag == Drag::Vertex || m_drag == Drag::Arc) {
+        if (m_drag == Drag::Vertex || m_drag == Drag::Arc || m_drag == Drag::Marker) {
             cancelDrag_();
             return;
         }
@@ -818,8 +877,8 @@ void SectionGeometryCanvas::keyPressEvent(QKeyEvent *event)
 void SectionGeometryCanvas::leaveEvent(QEvent *event)
 {
     QWidget::leaveEvent(event);
-    if (m_hoverVertex >= 0 || m_hoverArc >= 0 || m_hoverSlot > 0) {
-        m_hoverVertex = m_hoverArc = -1;
+    if (m_hoverVertex >= 0 || m_hoverArc >= 0 || m_hoverMarker >= 0 || m_hoverSlot > 0) {
+        m_hoverVertex = m_hoverArc = m_hoverMarker = -1;
         m_hoverSlot = 0;
         update();
     }
@@ -911,6 +970,27 @@ void SectionGeometryCanvas::paintEvent(QPaintEvent *)
     if (nb >= 3) {
         p.fillPath(outline, diagramFillColor(DiagramRole::Conduit, pal));
         paintWater_(p, outline);
+    }
+
+    // Markers (a transect's banks): dashed upright lines, named along the top; the first half of
+    // them to the left of their lines, the rest to the right, so a pair that meets stays legible.
+    const QVector<SectionPoints::Marker> ms = m_points->markers();
+    const bool markerDragged = m_drag == Drag::Marker && m_dragMoved;
+    for (int i = 0; i < ms.size(); ++i) {
+        const double x = mapFromModel({ms[i].x, 0.0}).x();
+        const bool hot = (markerDragged && i == m_dragIndex) ||
+                         (!markerDragged && m_hoverMarker >= 0 && m_hoverMarker < ms.size() &&
+                          ms[i].x == ms[m_hoverMarker].x);
+        p.setPen(QPen(hot ? pal.color(QPalette::Highlight)
+                          : diagramStrokeColor(DiagramRole::Accent, pal),
+                      hot ? 2.0 : 1.2, Qt::DashLine));
+        p.drawLine(QPointF(x, 0.0), QPointF(x, height()));
+        const double w = fm.horizontalAdvance(ms[i].label);
+        const double at = i < ms.size() / 2 ? x - 4.0 - w : x + 4.0;
+        p.setPen(hot ? pal.color(QPalette::WindowText) : labelInk);
+        p.drawText(
+            QPointF(std::clamp(at, 2.0, std::max(2.0, width() - w - 2.0)), fm.ascent() + 4.0),
+            ms[i].label);
     }
 
     // Boundary stroke; an open section's closing element is its free top, drawn dashed. A

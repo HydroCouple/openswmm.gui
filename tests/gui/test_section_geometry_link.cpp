@@ -74,6 +74,7 @@
 #include <array>
 #include <cmath>
 #include <memory>
+#include <utility>
 
 using openswmmvis::sectionview::DiagramDim;
 using openswmmvis::sectionview::DiagramPoly;
@@ -179,6 +180,16 @@ double fullDepth(SWMM_Engine e, int link)
     swmm_xsect_full_properties(h, &y, &a, &r, &w, &s, &am);
     swmm_xsect_free(h);
     return y;
+}
+
+//! The bank stations of transect \p transect as the engine holds them, or (NaN, NaN).
+std::pair<double, double> engineBanks(SWMM_Engine e, const char *transect)
+{
+    double left = 0.0, right = 0.0;
+    if (swmm_transect_get_bank_stations(e, swmm_transect_index(e, transect), &left, &right) !=
+        SWMM_OK)
+        return {std::nan(""), std::nan("")};
+    return {left, right};
 }
 
 //! The elevation of station \p i of transect \p transect as the engine holds it.
@@ -354,6 +365,7 @@ private slots:
     void editorHandlesDragTheGeomBoxes();
     void editorEditsTheTransect();
     void transectDraftsFollowTheModelUntilEdited();
+    void editorDragsTheTransectsBanks();
 };
 
 void TestSectionGeometryLink::shapeTableKnowsPolygon()
@@ -2298,6 +2310,53 @@ void TestSectionGeometryLink::transectDraftsFollowTheModelUntilEdited()
     QCOMPARE(session->state(), DataObjectDraftSession::State::Rejected);
     QCOMPARE(t1->pointAt(2).elevation, 0.0);
     QCOMPARE(section(e, "C3").shape, int(SWMM_XSECT_CIRCULAR));
+}
+
+void TestSectionGeometryLink::editorDragsTheTransectsBanks()
+{
+    using openswmmvis::transect::TransectProvider;
+    using openswmmvis::transect::TransectRegistry;
+    auto layer = openLayer(dataPath(QStringLiteral("polygon_links.inp")));
+    QVERIFY(layer);
+    SWMM_Engine e = layer->engine();
+    MapCanvas canvas;
+    layer->setEditCanvas(&canvas);
+    auto *transects = qobject_cast<TransectRegistry *>(layer->ensureTransectRegistry());
+    TransectProvider *t1 = transects ? transects->findByName(QStringLiteral("T1")) : nullptr;
+    QVERIFY(t1);
+    SWMMLinkPropertyAdapter adapter(e, QStringLiteral("C3"));
+    adapter.setModelLayer(layer.get());
+    LinkCompoundEditDialog dlg(adapter.xsectionRef());
+    dlg.show();
+    QVERIFY(QTest::qWaitForWindowActive(&dlg));
+    auto *list = dlg.findChild<QListWidget *>(QStringLiteral("xsectionShapeList"));
+    auto *transect = dlg.findChild<LabeledPickerCombo *>(QStringLiteral("xsectTransectPicker"));
+    auto *local = dlg.findChild<QUndoStack *>(QStringLiteral("xsectTransectUndo"));
+    auto *session = dlg.findChild<DataObjectDraftSession *>();
+    QVERIFY(list && transect && local && session);
+    list->setCurrentRow(shapeRow(list, SWMM_XSECT_IRREGULAR));
+    transect->setCurrentText(QStringLiteral("T1"));
+    QVERIFY(applyDraft(dlg));
+    QCOMPARE(local->count(), 0);
+
+    // T1's banks meet at its first station. Dragged right, from well below that station, the right
+    // bank lands on station 8: a step of the dialog's own Undo, nothing in the model.
+    QCOMPARE(t1->xLeftBank(), 0.0);
+    QCOMPARE(t1->xRightBank(), 0.0);
+    openswmmvis::sectionview::SectionGeometryCanvas *drawing = geometryEditor(dlg)->canvas();
+    drawing->zoomToExtents();
+    dragOn(drawing, drawing->mapFromModel({0.0, 1.5}), drawing->mapFromModel({7.6, 1.5}));
+    QCOMPARE(local->count(), 1);
+    QCOMPARE(session->state(), DataObjectDraftSession::State::Unapplied);
+    QCOMPARE(t1->xRightBank(), 0.0);
+    QCOMPARE(engineBanks(e, "T1"), std::make_pair(0.0, 0.0));
+
+    // Apply writes the banks to T1 and the engine.
+    QVERIFY(applyDraft(dlg));
+    QCOMPARE(session->state(), DataObjectDraftSession::State::Applied);
+    QCOMPARE(t1->xLeftBank(), 0.0);
+    QCOMPARE(t1->xRightBank(), 8.0);
+    QCOMPARE(engineBanks(e, "T1"), std::make_pair(0.0, 8.0));
 }
 
 QTEST_MAIN(TestSectionGeometryLink)

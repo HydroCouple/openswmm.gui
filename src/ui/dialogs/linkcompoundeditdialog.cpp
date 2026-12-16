@@ -1701,6 +1701,7 @@ openswmmvis::sectionview::TransectPoints *LinkCompoundEditDialog::transectDraft(
         connect(copy, &TransectProvider::pointsChanged, this, edited);
         connect(copy, &TransectProvider::pointsInserted, this, edited);
         connect(copy, &TransectProvider::pointsRemoved, this, edited);
+        connect(copy, &TransectProvider::bankStationsChanged, this, edited);
         it = m_xsTransectDrafts.insert(name, {copy, live->params(), points});
     } else if (it->copy->params() == it->base && !(it->base == live->params())) {
         // Unedited, and the model's transect changed since it was seeded; an edited draft is kept

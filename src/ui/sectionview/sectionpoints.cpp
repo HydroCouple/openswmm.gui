@@ -25,6 +25,15 @@ QUndoCommand *SectionPoints::bulgeCommand(int, double, double)
     return nullptr;
 }
 
+void SectionPoints::setMarkerLive(int, double) {}
+
+void SectionPoints::restoreMarker(int, double) {}
+
+QUndoCommand *SectionPoints::markerCommand(int, double)
+{
+    return nullptr;
+}
+
 PolygonPoints::PolygonPoints(sg::SectionGeometryProvider *provider, QObject *parent)
     : SectionPoints(parent), m_provider(provider)
 {
