@@ -278,11 +278,16 @@ void CurveEditorDialog::openForCurve(const QString &name)
     if (!m_registry || name.isEmpty())
         return;
     auto *p = m_registry->findByName(name);
-    if (p) {
-        if (m_mode == Mode::CreateNew)
-            onCancelCreateClicked_();
+    SectionGeometryProvider *section =
+        !p && m_sectionRegistry ? m_sectionRegistry->findByName(name) : nullptr;
+    if (!p && !section)
+        return;
+    if (m_mode == Mode::CreateNew)
+        onCancelCreateClicked_();
+    if (p)
         selectProviderInList_(p);
-    }
+    else
+        selectSectionInList_(section);
 }
 
 void CurveEditorDialog::setSectionRegistry(SectionGeometryRegistry *registry)

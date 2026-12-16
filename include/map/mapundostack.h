@@ -1406,6 +1406,8 @@ public:
 private:
     /**
      * @brief Snapshot provider type and ordered XY points; sets captured only when provider exists.
+     *   A name the curve registry lacks is looked up among the XPOLYGON curves (section registry),
+     *   whose vertices (x, y, bulge) are kept instead.
      * @note Lazily ensure model-owned registry; absent model/registry/provider no-op. Values remain
      *   provider unit/time conventions, copied unchanged. Does not remove or flush provider; raw
      *   model lifetime required.
@@ -1413,7 +1415,8 @@ private:
     void snapshotCurve();
     /**
      * @brief Create absent named curve with captured type/XY points and save whole curve registry
-     *   to engine.
+     *   to engine. An XPOLYGON curve is created in the section registry and saved alone, which
+     *   sets the POLYGON links drawn from it again.
      * @note Existing name/absent registry/create failure no-op; curve additionally requires valid
      *   captured type. Provider setters and registry save statuses ignored, so restoration can be
      *   partial. No new preferences, independent transaction or exact engine-row-order guarantee.
@@ -1459,6 +1462,8 @@ private:
     // --- Curve snapshot ---
     int m_curveType = -1;           // openswmmvis::curve::CurveType as int
     QVector<QPointF> m_curvePoints; // (x, y)
+    bool m_sectionCurve = false;    // an XPOLYGON curve, held by the section registry
+    QVector<double> m_boundary;     // x, y, bulge of each vertex
 
     // --- Time series snapshot ---
     QString m_tsUnits, m_tsDescription;

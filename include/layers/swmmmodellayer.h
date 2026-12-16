@@ -5211,6 +5211,7 @@ private:
     // added / removed / renamed, and on every modelLoaded().
     mutable QVector<int> m_curveTableIdx;
     mutable QVector<int> m_tsTableIdx;
+    mutable QVector<int> m_sectionTableIdx; // XPOLYGON curves, listed after the table curves
     mutable bool m_tablePartitionDirty = true;
     /**
      * @brief Rebuild const curve/timeseries engine-index partition when explicitly dirty or engine

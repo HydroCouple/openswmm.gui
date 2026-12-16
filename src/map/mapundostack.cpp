@@ -24,6 +24,8 @@
 
 #include "curve/curveregistry.h"
 #include "curve/curveprovider.h"
+#include "sectiongeometry/sectiongeometryprovider.h"
+#include "sectiongeometry/sectiongeometryregistry.h"
 #include "timeseries/timeseriesregistry.h"
 #include "timeseries/timeseriesprovider.h"
 #include "transect/transectregistry.h"
@@ -1191,6 +1193,13 @@ openswmmvis::transect::TransectRegistry *dd_txReg(SWMMModelLayer *l)
     return l ? qobject_cast<openswmmvis::transect::TransectRegistry *>(l->ensureTransectRegistry())
              : nullptr;
 }
+/** @brief The model's XPOLYGON curves (the CurveRegistry holds table curves only), or null. */
+openswmmvis::sectiongeometry::SectionGeometryRegistry *dd_sectionReg(SWMMModelLayer *l)
+{
+    return l ? qobject_cast<openswmmvis::sectiongeometry::SectionGeometryRegistry *>(
+                   l->ensureSectionGeometryRegistry())
+             : nullptr;
+}
 
 } // namespace
 
@@ -1233,6 +1242,12 @@ void DeleteDataObjectCommand::redo()
         return;
     switch (m_ref.objectType) {
     case SWMMObjectRef::Curve: {
+        if (m_sectionCurve) {
+            auto *sections = dd_sectionReg(m_layer);
+            if (auto *p = sections ? sections->findByName(m_ref.name) : nullptr)
+                sections->remove(p);
+            break;
+        }
         auto *reg = dd_curveReg(m_layer);
         if (!reg)
             return;
@@ -1288,8 +1303,17 @@ void DeleteDataObjectCommand::snapshotCurve()
     if (!reg)
         return;
     auto *p = reg->findByName(m_ref.name);
-    if (!p)
+    if (!p) {
+        // An XPOLYGON curve: its boundary, from the section registry.
+        auto *sections = dd_sectionReg(m_layer);
+        auto *boundary = sections ? sections->findByName(m_ref.name) : nullptr;
+        if (!boundary)
+            return;
+        for (const auto &v : boundary->vertices())
+            m_boundary << v.x << v.y << v.bulge;
+        m_sectionCurve = m_captured = true;
         return;
+    }
     m_curveType = static_cast<int>(p->type());
     m_curvePoints.clear();
     for (const auto &pt : p->points())
@@ -1299,6 +1323,19 @@ void DeleteDataObjectCommand::snapshotCurve()
 
 void DeleteDataObjectCommand::restoreCurve()
 {
+    if (m_sectionCurve) {
+        auto *sections = dd_sectionReg(m_layer);
+        if (!sections || sections->hasName(m_ref.name))
+            return;
+        QVector<openswmmvis::sectiongeometry::SectionVertex> vertices;
+        for (int i = 0; i + 2 < m_boundary.size(); i += 3)
+            vertices.append({m_boundary[i], m_boundary[i + 1], m_boundary[i + 2]});
+        // Saving the curve also sets the POLYGON links drawn from it again.
+        auto *p = sections->create(m_ref.name);
+        if (p && p->setAllVertices(vertices))
+            sections->saveToEngine(m_layer->engine(), m_ref.name);
+        return;
+    }
     auto *reg = dd_curveReg(m_layer);
     if (!reg || m_curveType < 0 || reg->hasName(m_ref.name))
         return;

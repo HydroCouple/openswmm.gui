@@ -16,6 +16,7 @@
 #include "curve/curveregistry.h"
 #include "layers/swmmmodellayer.h"
 #include "map/mapcanvas.h"
+#include "map/mapundostack.h"
 #include "sectiongeometry/sectiongeometryprovider.h"
 #include "sectiongeometry/sectiongeometryregistry.h"
 #include "street/streetprovider.h"
@@ -24,6 +25,7 @@
 #include "transect/transectregistry.h"
 #include "ui/editors/comprehensiveeditorregistry.h"
 #include "ui/editors/dataobjectdraftsession.h"
+#include "ui/panels/swmmobjecttreemodel.h"
 #include "ui/models/sectionvertextablemodel.h"
 #include "ui/dialogs/curveeditordialog.h"
 #include "ui/dialogs/linkcompoundeditdialog.h"
@@ -407,6 +409,7 @@ private slots:
     void editorEditsTheStreet();
     void streetDraftsFollowTheModelUntilEdited();
     void curveEditorListsTheBoundaries();
+    void objectBrowserListsTheBoundaries();
 };
 
 void TestSectionGeometryLink::shapeTableKnowsPolygon()
@@ -2925,6 +2928,91 @@ void TestSectionGeometryLink::curveEditorListsTheBoundaries()
     QVERIFY(ComprehensiveEditorRegistry::instance().openForObject(
         SWMMModelLayer::DataCurves, layer.get(), &undo, QStringLiteral("SH1"), nullptr));
     listsBoundaries("for an object");
+}
+
+// The Object Browser's Curves rows hold the table curves and then the XPOLYGON curves, whichever
+// source answers (the engine before the registries exist, then the registries). Edit opens the
+// Curve Editor on a boundary; Delete removes one as an Undo step.
+void TestSectionGeometryLink::objectBrowserListsTheBoundaries()
+{
+    namespace sg = openswmmvis::sectiongeometry;
+    using openswmmvis::ui::CurveEditorDialog;
+    using sg::SectionGeometryRegistry;
+    using sg::SectionVertex;
+    auto layer = openLayer(dataPath(QStringLiteral("polygon_links.inp")));
+    QVERIFY(layer);
+    SWMM_Engine e = layer->engine();
+    const auto rows = [&layer] {
+        QStringList names;
+        for (int r = 0; r < layer->dataObjectCount(SWMMModelLayer::DataCurves); ++r)
+            names << layer->dataObjectNameAt(SWMMModelLayer::DataCurves, r);
+        return names.join(u' ');
+    };
+    const QString all = QStringLiteral("FIRST SH1 PCIRC PCHAN PASYM");
+    QCOMPARE(rows(), all);
+    QVERIFY(layer->ensureCurveRegistry());
+    QCOMPARE(rows(), all);
+    auto *sections =
+        qobject_cast<SectionGeometryRegistry *>(layer->ensureSectionGeometryRegistry());
+    QVERIFY(sections);
+    QCOMPARE(rows(), all);
+
+    // The tree follows a boundary made elsewhere.
+    SWMMObjectTreeModel tree;
+    tree.setLayer(layer.get());
+    const auto treeRows = [&tree] {
+        const QModelIndex parent =
+            tree.index(tree.topRowForDataCategory(SWMMModelLayer::DataCurves), 0, QModelIndex());
+        QStringList names;
+        for (int r = 0; r < tree.rowCount(parent); ++r)
+            names << tree.index(r, 0, parent).data().toString();
+        return names.join(u' ');
+    };
+    QCOMPARE(treeRows(), all);
+    QVERIFY(sections->create(QStringLiteral("PNEW")));
+    QTRY_COMPARE(treeRows(), all + QStringLiteral(" PNEW"));
+
+    // Edit opens the Curve Editor on the boundary, drawn in the section editor.
+    QUndoStack undo;
+    QVERIFY(ComprehensiveEditorRegistry::instance().openForObject(
+        SWMMModelLayer::DataCurves, layer.get(), &undo, QStringLiteral("PCHAN"), nullptr));
+    CurveEditorDialog *dlg = nullptr;
+    for (QWidget *w : QApplication::topLevelWidgets())
+        if (auto *d = qobject_cast<CurveEditorDialog *>(w); d && d->isVisible())
+            dlg = d;
+    QVERIFY(dlg);
+    QCOMPARE(dlg->listView()->currentIndex().data().toString(), QStringLiteral("PCHAN"));
+    auto *editor = dlg->findChild<SectionGeometryEditor *>(QStringLiteral("curve_sectionEditor"));
+    QVERIFY(editor && editor->isVisible() && editor->provider());
+    QVERIFY(editor->provider()->vertices() ==
+            sections->findByName(QStringLiteral("PCHAN"))->vertices());
+    QPointer<CurveEditorDialog> closing = dlg;
+    dlg->close();
+    QTRY_VERIFY(!closing);
+
+    // Delete, as the browser's menu does it: one Undo step that brings the vertices back.
+    const QVector<SectionVertex> kept =
+        SectionGeometryRegistry::engineCurveVertices(e, QStringLiteral("PASYM"));
+    QCOMPARE(kept.size(), 4);
+    undo.push(new DeleteDataObjectCommand(
+        layer.get(), SWMMObjectRef{SWMMObjectRef::Curve, QStringLiteral("PASYM")}, nullptr));
+    QVERIFY(!sections->findByName(QStringLiteral("PASYM")));
+    QVERIFY(swmm_table_index(e, "PASYM") < 0);
+    QTRY_COMPARE(treeRows(), QStringLiteral("FIRST SH1 PCIRC PCHAN PNEW"));
+    undo.undo();
+    sg::SectionGeometryProvider *back = sections->findByName(QStringLiteral("PASYM"));
+    QVERIFY(back && back->vertices() == kept);
+    QVERIFY(SectionGeometryRegistry::engineCurveVertices(e, QStringLiteral("PASYM")) == kept);
+    QTRY_COMPARE(treeRows(), QStringLiteral("FIRST SH1 PCIRC PCHAN PNEW PASYM")); // back at the end
+    undo.redo();
+    QVERIFY(!sections->findByName(QStringLiteral("PASYM")));
+
+    // A boundary deleted and another made between two refreshes leave the engine's table count as
+    // it was, and the table curve SH1 moves among them in the engine; the rows still follow.
+    QCOMPARE(rows(), QStringLiteral("FIRST SH1 PCIRC PCHAN PNEW"));
+    sections->remove(sections->findByName(QStringLiteral("PCIRC")));
+    QVERIFY(sections->create(QStringLiteral("PTWO")));
+    QCOMPARE(rows(), QStringLiteral("FIRST SH1 PCHAN PNEW PTWO"));
 }
 
 QTEST_MAIN(TestSectionGeometryLink)

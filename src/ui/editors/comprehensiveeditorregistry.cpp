@@ -854,11 +854,12 @@ void openCurveForObject(SWMMModelLayer *layer, QUndoStack *stack, const QString 
                         QWidget *parent)
 {
     auto *reg = qobject_cast<CurveRegistry *>(layer->ensureCurveRegistry());
-    if (!reg || !reg->findByName(name))
+    auto *sections = sectionCurves(layer);
+    if (!reg || !(reg->findByName(name) || (sections && sections->findByName(name))))
         return;
     auto *dialog = projectEditor<CurveEditorDialog>(layer, [=] {
         auto *editor = new CurveEditorDialog(reg, stack, parent);
-        editor->setSectionRegistry(sectionCurves(layer));
+        editor->setSectionRegistry(sections);
         return editor;
     });
     dialog->openForCurve(name);

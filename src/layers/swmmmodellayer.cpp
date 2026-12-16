@@ -2083,6 +2083,7 @@ namespace
 // unified tables array into "time series" vs "curves" for the Object
 // Browser data section.
 constexpr int kTableTypeTimeSeries = 0;
+constexpr int kTableTypeXpolygon = 13;
 
 /*! The typed registry iff it exists AND is bound to \a eng — the single gate
  *  deciding registry-preferred vs engine-fallback reads, so dataObjectCount
@@ -2122,11 +2123,13 @@ void SWMMModelLayer::ensureTablePartition() const
     // (registry imports, comprehensive-editor commits) — saves having to
     // poke every external mutator individually.
     const int engCount = m_engine ? swmm_table_count(m_engine) : 0;
-    if (!m_tablePartitionDirty && engCount == m_curveTableIdx.size() + m_tsTableIdx.size())
+    if (!m_tablePartitionDirty &&
+        engCount == m_curveTableIdx.size() + m_tsTableIdx.size() + m_sectionTableIdx.size())
         return;
 
     m_curveTableIdx.clear();
     m_tsTableIdx.clear();
+    m_sectionTableIdx.clear();
     if (!m_engine) {
         m_tablePartitionDirty = false;
         return;
@@ -2139,6 +2142,8 @@ void SWMMModelLayer::ensureTablePartition() const
             continue;
         if (type == kTableTypeTimeSeries)
             m_tsTableIdx.append(i);
+        else if (type == kTableTypeXpolygon)
+            m_sectionTableIdx.append(i);
         else
             m_curveTableIdx.append(i);
     }
@@ -2153,12 +2158,17 @@ int SWMMModelLayer::dataObjectCount(DataCategory c) const
     // the pre-registry window right after open. Controls and Hydrographs
     // stay engine-sourced — both commit to the engine immediately.
     switch (c) {
-    case DataCurves:
+    case DataCurves: {
+        // XPOLYGON curves follow the table curves (the CurveRegistry holds types 1-11 only). They
+        // come from the engine: SectionGeometryRegistry creates, renames and removes them there
+        // at once, and marks the partition dirty.
+        ensureTablePartition();
+        const int nSections = int(m_sectionTableIdx.size());
         if (auto *r = liveRegistry<openswmmvis::curve::CurveRegistry>(
                 m_curveRegistry, m_curveRegistryEngineHandle, m_engine))
-            return r->providerCount();
-        ensureTablePartition();
-        return m_curveTableIdx.size();
+            return r->providerCount() + nSections;
+        return int(m_curveTableIdx.size()) + nSections;
+    }
     case DataTimeSeries:
         if (auto *r = liveRegistry<openswmmvis::timeseries::TimeseriesRegistry>(
                 m_tsRegistry, m_tsRegistryEngineHandle, m_engine))
@@ -2237,13 +2247,17 @@ QString SWMMModelLayer::dataObjectNameAt(DataCategory c, int row) const
     // on the source or rows and names go out of sync mid-refresh.
     switch (c) {
     case DataCurves: {
-        if (auto *r = liveRegistry<openswmmvis::curve::CurveRegistry>(
-                m_curveRegistry, m_curveRegistryEngineHandle, m_engine))
-            return providerNameAt(r, row);
         ensureTablePartition();
-        if (row >= m_curveTableIdx.size())
+        const auto *curves = liveRegistry<openswmmvis::curve::CurveRegistry>(
+            m_curveRegistry, m_curveRegistryEngineHandle, m_engine);
+        const int nCurves = curves ? curves->providerCount() : int(m_curveTableIdx.size());
+        if (row < nCurves)
+            return curves ? providerNameAt(curves, row)
+                          : nameOrEmpty(swmm_table_id(m_engine, m_curveTableIdx[row]));
+        row -= nCurves; // then the XPOLYGON curves, as dataObjectCount counts them
+        if (row >= m_sectionTableIdx.size())
             return {};
-        return nameOrEmpty(swmm_table_id(m_engine, m_curveTableIdx[row]));
+        return nameOrEmpty(swmm_table_id(m_engine, m_sectionTableIdx[row]));
     }
     case DataTimeSeries: {
         if (auto *r = liveRegistry<openswmmvis::timeseries::TimeseriesRegistry>(
@@ -9048,7 +9062,10 @@ QObject *SWMMModelLayer::ensureSectionGeometryRegistry()
         m_sectionGeometryRegistry = reg;
         m_sectionGeometryRegistryEngineHandle = eng;
         reg->loadFromEngine(eng);
-        auto onMutated = [this] { emit dataObjectsChanged(); };
+        auto onMutated = [this] {
+            m_tablePartitionDirty = true; // the Curves rows read XPOLYGON curves from the engine
+            emit dataObjectsChanged();
+        };
         connect(reg, &SectionGeometryRegistry::providerAdded, this, onMutated);
         connect(reg, &SectionGeometryRegistry::providerAboutToBeRemoved, this, onMutated);
         connect(reg, &SectionGeometryRegistry::providerRenamed, this, onMutated);
