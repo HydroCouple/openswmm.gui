@@ -4445,5 +4445,79 @@
       }
     ],
     "localArtifacts": "tests/output/culvert_editor_2026-12-06/s5-captures/light-2"
+  },
+  "xsect-geometry-editor-6e-2026-12-16/polygon_section_example": {
+    "capturedAt": "2026-12-16T23:15:04.306553+00:00",
+    "application": {
+      "path": "/Users/calebbuahin/Documents/Projects/cbuahin_github/openswmm.gui/build/SWMMVis.app/Contents/MacOS/SWMMVis",
+      "sha256": "b3b4220f664a26dfc79de029e7850bf9dd6743c028b7d99a976783088f5652d3",
+      "bytes": 77973648
+    },
+    "model": {
+      "path": "/Users/calebbuahin/Documents/Projects/cbuahin_github/openswmm.gui/tests/output/xsect_geometry_editor_phase6_2026-12-16/6e/captures/polygon/model/polygon_section_example.inp",
+      "sha256": "c44e62de1b36abff427817c8818a356de38a65f80255fd5b9dcb01034de96567",
+      "bytes": 1681
+    },
+    "guiHead": "ffb2622df52a35d5ec06772a75e979b49c5d7642",
+    "sourceDiffSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "workingTreeHadChanges": true,
+    "platform": "macOS-27.2.1-arm64-arm-64bit-Mach-O",
+    "nativeDisplay": true,
+    "runManifestSha256": "f991cc62742049712d19d6c9a84df61ed33ca0bdb1ade7eb16aed7415a512457",
+    "bundledEngines": [
+      {
+        "path": "/Users/calebbuahin/Documents/Projects/cbuahin_github/openswmm.gui/build/SWMMVis.app/Contents/Frameworks/libopenswmm.engine.6.dylib",
+        "sha256": "4066f867dcde894bf3953e1a557d7fe7086fe6522d2fcaf8572d4d2c9e161a69",
+        "bytes": 14889328
+      },
+      {
+        "path": "/Users/calebbuahin/Documents/Projects/cbuahin_github/openswmm.gui/build/SWMMVis.app/Contents/Frameworks/libopenswmm.legacy.engine.6.dylib",
+        "sha256": "c12968ef90dc7883c85e2be2d738326799f23ec7c935d49d4cf390ed36da78c6",
+        "bytes": 588160
+      },
+      {
+        "path": "/Users/calebbuahin/Documents/Projects/cbuahin_github/openswmm.gui/build/SWMMVis.app/Contents/Frameworks/libopenswmm_gpu_omp.dylib",
+        "sha256": "da03c30c93f768daa66996a67bc2e6caf1f20305821603ec9c9fd359e5402152",
+        "bytes": 1632544
+      }
+    ],
+    "localArtifacts": "tests/output/xsect_geometry_editor_phase6_2026-12-16/6e/captures/polygon/out"
+  },
+  "xsect-geometry-editor-6e-2026-12-16/site_drainage": {
+    "capturedAt": "2026-12-16T23:15:19.917401+00:00",
+    "application": {
+      "path": "/Users/calebbuahin/Documents/Projects/cbuahin_github/openswmm.gui/build/SWMMVis.app/Contents/MacOS/SWMMVis",
+      "sha256": "b3b4220f664a26dfc79de029e7850bf9dd6743c028b7d99a976783088f5652d3",
+      "bytes": 77973648
+    },
+    "model": {
+      "path": "/Users/calebbuahin/Documents/Projects/cbuahin_github/openswmm.gui/tests/output/xsect_geometry_editor_phase6_2026-12-16/6e/captures/site_drainage/model/site_drainage_model.inp",
+      "sha256": "7a78aab1315a83a5dac98b902d55a75a3aece121c4c07dfd4a37287cfb4715db",
+      "bytes": 29206
+    },
+    "guiHead": "ffb2622df52a35d5ec06772a75e979b49c5d7642",
+    "sourceDiffSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "workingTreeHadChanges": true,
+    "platform": "macOS-27.2.1-arm64-arm-64bit-Mach-O",
+    "nativeDisplay": true,
+    "runManifestSha256": "295fa57f0e65983f5c56c4da2883ea048f70c1f4f36f6232f93ebf24656586c9",
+    "bundledEngines": [
+      {
+        "path": "/Users/calebbuahin/Documents/Projects/cbuahin_github/openswmm.gui/build/SWMMVis.app/Contents/Frameworks/libopenswmm.engine.6.dylib",
+        "sha256": "4066f867dcde894bf3953e1a557d7fe7086fe6522d2fcaf8572d4d2c9e161a69",
+        "bytes": 14889328
+      },
+      {
+        "path": "/Users/calebbuahin/Documents/Projects/cbuahin_github/openswmm.gui/build/SWMMVis.app/Contents/Frameworks/libopenswmm.legacy.engine.6.dylib",
+        "sha256": "c12968ef90dc7883c85e2be2d738326799f23ec7c935d49d4cf390ed36da78c6",
+        "bytes": 588160
+      },
+      {
+        "path": "/Users/calebbuahin/Documents/Projects/cbuahin_github/openswmm.gui/build/SWMMVis.app/Contents/Frameworks/libopenswmm_gpu_omp.dylib",
+        "sha256": "da03c30c93f768daa66996a67bc2e6caf1f20305821603ec9c9fd359e5402152",
+        "bytes": 1632544
+      }
+    ],
+    "localArtifacts": "tests/output/xsect_geometry_editor_phase6_2026-12-16/6e/captures/site_drainage/out"
   }
 }

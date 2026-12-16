@@ -256,7 +256,7 @@ conduit's section.
 - In the Object Browser, the **Curves** list shows XPOLYGON curves after the
   table curves; **Edit** opens the Curve Editor on one.
 
-\figtodo{17_curve_editor_xpolygon.png, An XPOLYGON curve in the Curve Editor drawn in the section geometry editor}
+\fig{17_curve_editor_xpolygon.png, An XPOLYGON curve in the Curve Editor drawn in the section geometry editor}
 
 ### The time pattern editor — `[PATTERNS]`
 

@@ -259,13 +259,13 @@ Opened from a link's **Cross-Section** or **Inlets** row.
 
 | Page | Writes | What the page holds |
 |---|---|---|
-| **Cross-Section** | `[XSECTIONS]` | Shape gallery covering the full SWMM shape set, geom1–geom4 spin boxes shown or hidden per shape, barrels, and a live section preview that tracks typing before a value is committed. `IRREGULAR` swaps geom1 for a transect picker and `STREET` for a street picker; both **…** buttons open the matching editor |
+| **Cross-Section** | `[XSECTIONS]` | Shape gallery covering the full SWMM shape set, geom1–geom4 spin boxes shown or hidden per shape, barrels, and the section geometry editor, where the section is drawn and edited; changes are held until **Apply** (see \ref manual_hydraulics). `IRREGULAR` swaps geom1 for a transect picker and `STREET` for a street picker; both **…** buttons open the matching editor. `POLYGON` picks an XPOLYGON curve |
 | **Inlets** | `[INLET_USAGE]` | The conduit's usage row — inlet design, capture node, number of inlets, percent clogged, flow restriction, local depression height and width, placement. Commits as one undoable operation, the same one an inlet junction's property rows push |
 
 The culvert code moved out of this dialog: it has its own row on the conduit,
 whose **Edit…** opens the culvert code chooser (\ref manual_hydraulics).
 
-\fig{10_link_xsection_editor.png, The cross-section page with a live preview of a trapezoidal section}
+\fig{10_link_xsection_editor.png, The cross-section page with the section geometry editor drawing a trapezoidal section}
 
 #### Subcatchment compound editor
 

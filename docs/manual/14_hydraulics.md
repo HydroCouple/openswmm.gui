@@ -988,7 +988,7 @@ itself cannot be converted.
 The **Section View** dock (**View → Panels → Section View**, `Ctrl+9`) draws
 the section of whatever link is selected, without opening a dialog.
 
-\figtodo{14_xsection_polygon_editor.png, A POLYGON conduit in the cross-section editor with its vertices; arc handles and the Vertices table}
+\fig{14_xsection_polygon_editor.png, A POLYGON conduit in the cross-section editor with its vertices; arc handles and the Vertices table}
 
 ### Transect editor
 

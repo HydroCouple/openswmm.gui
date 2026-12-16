@@ -204,16 +204,16 @@
     "notes": "Visually checked against the figure caption. Real application capture; controls and labels visible. Not a claim of complete workflow or numerical validation."
   },
   "14_xsection_editor.png": {
-    "reviewedAt": "2026-12-06T18:02:15.779312+00:00",
-    "sha256": "bf5ffee4637e50f4be705d566a87557c2623d322cbd333f9d11c9da50a0d52a8",
-    "baseline": "cell-editors-xsect-2026-12-06",
-    "notes": "Cross-section editor after the in-cell editor fixes: open shapes draw their invert, every tile name whole in a three-tile palette, the conduit's shape tile in view, full-size Close button, 1180 px wide (the editor's default width) so the preview footer is whole; compared with the previous figure and checked against the caption. Not a claim of complete workflow or numerical validation."
+    "reviewedAt": "2026-12-16T23:17:32.092235+00:00",
+    "sha256": "417278fe322833182a320e3e1b0c3d70c93c5046e4df8f6e829387a051c4e79b",
+    "baseline": "xsect-geometry-editor-6e-2026-12-16/site_drainage",
+    "notes": "Recapture for the section geometry editor: trapezoidal C1 with dimension handles, Convert to POLYGON, V:H 2.5:1, the depth slider at full length with Flow on its own row, the Properties chart with its legend at the right and every name whole; compared with the previous figure (the painted preview) and checked against the caption. Not a claim of complete workflow or numerical validation."
   },
   "10_link_xsection_editor.png": {
-    "reviewedAt": "2026-12-06T18:02:15.779312+00:00",
-    "sha256": "bf5ffee4637e50f4be705d566a87557c2623d322cbd333f9d11c9da50a0d52a8",
-    "baseline": "cell-editors-xsect-2026-12-06",
-    "notes": "Same editor and state as 14_xsection_editor after the in-cell editor fixes; compared with the previous figure and checked against the corrected caption (a trapezoidal section, not an arch). Not a claim of complete workflow or numerical validation."
+    "reviewedAt": "2026-12-16T23:17:32.092235+00:00",
+    "sha256": "417278fe322833182a320e3e1b0c3d70c93c5046e4df8f6e829387a051c4e79b",
+    "baseline": "xsect-geometry-editor-6e-2026-12-16/site_drainage",
+    "notes": "Same editor and state as 14_xsection_editor (a pixel-identical capture); checked against the updated caption. Not a claim of complete workflow or numerical validation."
   },
   "15_wind_tab.png": {
     "reviewedAt": "2026-12-06T15:18:41.489677+00:00",
@@ -1258,5 +1258,17 @@
     "sha256": "33b80013a7d88663db730340a16744d8b74eb74dd1971ae80823ed45726ed108",
     "baseline": "culvert-code-editor-2026-12-06",
     "notes": "New figure: the culvert code chooser opened from the Attribute Table's Culvert Code cell of conduit C3 (CIRCULAR 2.25 ft) with code 2 chosen; tiles under their family headings (secondary text, contrast 6.1:1), details (code, inlet, HDS-5 chart 1 scale 2, barrel) and the three-view preview on the conduit's own section with D 2.25 ft; dark and high-contrast light captures of the same state reviewed too; checked against the caption. Not a claim of complete workflow or numerical validation."
+  },
+  "14_xsection_polygon_editor.png": {
+    "reviewedAt": "2026-12-16T23:17:32.092235+00:00",
+    "sha256": "6c964f5bb4d262ffc7aeebe4a0a8892560c5498f02a3dfe49232fbb3e27fddc2",
+    "baseline": "xsect-geometry-editor-6e-2026-12-16/polygon_section_example",
+    "notes": "POLYGON conduit C1 (PCOMPOUND) in the cross-section editor after the layout fixes: vertices, arc handles, water at 1.25 m, the depth slider at full length with Flow on its own row, the Vertices table with every header whole and Import/Export, 3 of 24 pieces; checked against the caption and the model's vertices. Not a claim of complete workflow or numerical validation."
+  },
+  "17_curve_editor_xpolygon.png": {
+    "reviewedAt": "2026-12-16T23:17:32.092235+00:00",
+    "sha256": "281287298598ad83e7945aa8b06bcecf3e7656a870ab0ab8eb25d3abc7bfa470",
+    "baseline": "xsect-geometry-editor-6e-2026-12-16/polygon_section_example",
+    "notes": "XPOLYGON curve PCOMPOUND in the Curve Editor, drawn in the section geometry editor in place of the grid and chart, every vertex table header whole; checked against the caption. Not a claim of complete workflow or numerical validation."
   }
 }
