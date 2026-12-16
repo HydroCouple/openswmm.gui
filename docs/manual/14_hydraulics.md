@@ -845,12 +845,19 @@ the chosen type. Writes `[OUTLETS]`.
 
 ### Cross-section editor and the Section View
 
-The conduit's **Cross Section** row opens a three-pane editor: a shape gallery
-(one icon per allowed shape), a parameters form whose four rows re-label
-themselves per shape, and a live engine-accurate section drawing with labeled
-dimensions. The drawing tracks the widget values as you type, not the last
-committed value, and highlights the dimension line of the spin box you are
-editing. Changes commit as you make them.
+The conduit's **Cross Section** row opens a three-pane editor:
+
+- **Left**: the shape gallery, with one icon for each shape the link allows.
+- **Middle**: the parameters form. Its rows re-label themselves for the shape,
+  and a picker takes the place of a slot that names a transect, street or curve.
+- **Right**: the section geometry editor, which draws the section the engine
+  computes and lets you edit it on the drawing (described below).
+
+Changes are held until you choose **Apply** in the editor's footer, and each
+Apply is one step of the project's Undo. **Revert** discards the changes not yet
+applied. Closing the editor, saving the model or running it while changes are
+unapplied asks whether to apply them first. If the model refuses the section,
+nothing is changed and the footer gives the reason.
 
 | Shape | Geom 1 | Geom 2 | Geom 3 | Geom 4 |
 |---|---|---|---|---|
@@ -879,22 +886,109 @@ editing. Changes commit as you make them.
 | `IRREGULAR` | *Transect picker* | | | |
 | `CUSTOM` | Max Depth | *Shape-curve picker* | | |
 | `STREET` | *Street picker* | | | |
+| `POLYGON` | Scale | *Open channel check box* | *XPOLYGON curve picker* | |
 | `DUMMY` | — | — | — | — |
 
 For `IRREGULAR` and `STREET` the first geometry slot is an *index* into the
 transect or street list, so the raw spin box is replaced by a name picker whose
 "…" button opens the Transect or Street editor; the picked name is translated
-back to an index on commit. `CUSTOM` keeps Geom 1 as a real dimension and
-replaces only Geom 2 with the shape-curve picker. `FORCE_MAIN`'s second slot is
-the friction-law coefficient (Hazen-Williams C or Darcy-Weisbach roughness
-height), not a dimension. `DUMMY` has no geometry at all — it lets a link be
-routed without conveyance.
+back to an index on Apply. `CUSTOM` keeps Geom 1 as a real dimension and
+replaces only Geom 2 with a picker of the model's shape curves. `POLYGON` draws
+the section from an XPOLYGON curve (see \ref manual_data_objects): Geom 1 scales
+the curve, **Open channel** leaves the top of the section open, and the picker
+names the curve. `FORCE_MAIN`'s second slot is the friction-law coefficient
+(Hazen-Williams C or Darcy-Weisbach roughness height), not a dimension. `DUMMY`
+has no geometry at all — it lets a link be routed without conveyance.
 
-The **Section View** dock (**View → Panels → Section View**, `Ctrl+9`) shows
-the same drawing for whatever link is currently selected, without opening a
-dialog.
+An orifice's or a weir's section is edited in the same gallery and form, beside
+a drawing of the section; there a change is applied as you make it.
 
-\fig{14_xsection_editor.png, The cross-section editor with the shape gallery and the live section preview}
+\fig{14_xsection_editor.png, The cross-section editor: shape gallery; parameters form; section geometry editor}
+
+#### The section geometry editor
+
+The editor has a drawing, a depth scrubber under it, two tabs below, and a
+status strip at the bottom.
+
+- **Drawing**: the section at true scale. A section much wider than it is
+  deep, such as a street, is drawn taller, and the drawing states the ratio,
+  for example "vertical exaggeration V:H 10:1". The mouse wheel zooms, dragging
+  with the middle button pans, and double-clicking with the middle button fits
+  the section to the view.
+- **Depth scrubber**: the **Depth** slider fills the section with water. The
+  readout gives the area, top width, hydraulic radius and wetted perimeter at
+  that depth; enter a **Flow** to read its mean velocity as well.
+- **Points tab**: the table of the points you are editing. It is named for
+  what they are (**Vertices**, **Stations** or **Shape**) and is hidden when the
+  section has no points, as for a standard shape or a street.
+- **Properties tab**: area, top width, hydraulic radius and wetted perimeter
+  against depth, each as a fraction of its full value, with the scrubber's
+  depth marked.
+- **Status strip**: the full depth, full area and maximum width; for a
+  POLYGON, how many of the engine's pieces the section uses; and the engine's
+  message when it cannot use the section.
+
+Every edit on the drawing or in the table is one step of the editor's own Undo
+(`Ctrl+Z` and `Ctrl+Shift+Z` while the editor has the focus) until you choose
+Apply. What you can edit on the drawing depends on the shape:
+
+| Shape | On the drawing | Table |
+|---|---|---|
+| Standard shapes | A diamond handle on each dimension; dragging it sets that row of the form, and the row you are typing in highlights its handle | — |
+| `IRREGULAR` | The transect's stations, drawn at its station multiplier, and its two bank stations | **Stations** |
+| `CUSTOM` | The shape curve's points, drawn at the conduit's depth (each point stands on the right wall and is mirrored on the left) | **Shape** |
+| `STREET` | A handle on each of the street's dimensions: the road's width and cross slope, the curb height, the gutter's width and depression, and the backing's width and slope | — |
+| `POLYGON` | The curve's vertices and arcs | **Vertices** |
+
+A transect, shape curve, street or XPOLYGON curve can be shared by several
+conduits. When it is, the form says "Also used by …: Apply changes their
+sections too."
+
+**Editing points.** A point is a square handle: drag it to move the point, and
+double-click a segment to add a point there. In a POLYGON the middle of each
+segment is also a circle: drag it to bend the segment into an arc, and
+double-click it to straighten the arc again. Click selects a point and
+`Ctrl`+click adds or removes one; **Delete** removes the selected points and
+the arrow keys move them one grid step. While dragging, hold **Shift** to move
+only up and down, **Ctrl** to move only across, or **Alt** to turn snapping off;
+**Esc** puts the point back. A dragged point snaps to another point's X or Y,
+then to a 45-degree line from a neighbor, then to the grid. The drawing and
+the table share one selection, and the source keeps its rules: stations stay
+in order and a transect keeps at least two; shape-curve depths stay between 0
+and 1.
+
+**POLYGON vertices.** The **Vertices** table lists X, Y and **Bulge** for each
+vertex, with the arc's radius and the segment's length. The bulge describes the
+arc from that vertex to the next: 0 is a straight segment, 1 is a half circle,
+and a negative value bends the other way. Typing an **Arc radius** sets the
+bulge. Two buttons above the table move a boundary in and out of a file:
+
+- **Import…** replaces the boundary with one from a CSV or DXF file, as one step
+  of Undo, and fits the drawing to it. CSV rows hold x, y and an optional bulge,
+  separated by tabs, semicolons or commas, under an optional header row. From a
+  DXF file the editor reads the 2D polylines (LWPOLYLINE, and POLYLINE as R12
+  writes it) of its ENTITIES section with their arcs; when there are several, it
+  asks which one by layer and vertex count. An arc of more than half a circle
+  becomes two arcs of the same circle, and a ring that repeats its first point
+  is read without the repeat. A file that cannot be read changes nothing, and
+  the message names the line at fault.
+- **Export…** writes the boundary as CSV, or as an R12 DXF file of one closed
+  polyline, with numbers that read back exactly.
+
+**Convert to POLYGON.** For every shape but `POLYGON` and `DUMMY`,
+**Convert to POLYGON** turns the section into a new XPOLYGON curve that you can
+edit vertex by vertex; an `IRREGULAR`, `CUSTOM` or `STREET` section needs its
+transect, shape curve or street picked first. Apply adds the curve to the
+model. The section it replaces stays on the drawing and in the Properties chart
+as a dashed "Original" for comparison, and a note under the form names it
+("Converted from …"). A shape with more vertices than the engine can compile is
+simplified to fit, and the note says so. A transect whose outline touches
+itself cannot be converted.
+
+The **Section View** dock (**View → Panels → Section View**, `Ctrl+9`) draws
+the section of whatever link is selected, without opening a dialog.
+
+\figtodo{14_xsection_polygon_editor.png, A POLYGON conduit in the cross-section editor with its vertices; arc handles and the Vertices table}
 
 ### Transect editor
 

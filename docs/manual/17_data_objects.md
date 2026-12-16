@@ -227,6 +227,37 @@ the points.
 
 \figtodo{17_curve_type_combo.png, The curve type combo with the eleven SWMM curve types}
 
+#### XPOLYGON curves: section boundaries
+
+An XPOLYGON curve is not a table: it is the boundary a `POLYGON` conduit's
+cross section is drawn from (see \ref manual_hydraulics, "Cross-section editor
+and the Section View"). Each row is a vertex, X across and Y up in the model's
+length unit, with an optional **Bulge** that bends the segment to the next
+vertex into an arc: 0 is straight, 1 is a half circle, and a negative value
+bends the other way.
+
+The Curve Editor lists XPOLYGON curves with the table curves. Their type,
+**XPolygon (section boundary)**, is in the **Filter** combo and in **New**, but
+not in a table curve's **Type** box: a table curve cannot become a boundary.
+Picking an XPOLYGON curve shows it in the section geometry editor in place of
+the grid and the chart: the vertices and arcs on the drawing, the **Vertices**
+table, the depth scrubber, the **Properties** chart, and **Import…** and
+**Export…** for CSV and DXF files. The editing is the same as for a `POLYGON`
+conduit's section.
+
+- Edits are held until **Apply**. Apply writes the curve and rebuilds every
+  `POLYGON` conduit drawn from it, in the same Undo step as the table curves.
+  A boundary the engine cannot use is not applied, and the engine's reason is
+  shown.
+- **New** with the XPOLYGON type adds a 1 × 1 boundary to the model at once.
+- **Delete** names the `POLYGON` conduits that use the curve. They lose the
+  curve, and Undo brings back the curve and its vertices but does not give it
+  back to them.
+- In the Object Browser, the **Curves** list shows XPOLYGON curves after the
+  table curves; **Edit** opens the Curve Editor on one.
+
+\figtodo{17_curve_editor_xpolygon.png, An XPOLYGON curve in the Curve Editor drawn in the section geometry editor}
+
 ### The time pattern editor — `[PATTERNS]`
 
 **Model → Data Objects → Time Patterns…** opens the pattern editor: list,

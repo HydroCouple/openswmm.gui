@@ -509,6 +509,15 @@
       "_model": "docs/manual/tutorials/models/data_objects_example.inp"
     },
     {
+      "name": "17_curve_editor_xpolygon.png",
+      "action": "data.newCurve",
+      "size": "1800x850",
+      "select": "PCOMPOUND",
+      "lane": "live",
+      "_note": "An XPOLYGON curve drawn in the section geometry editor in place of the grid and chart.",
+      "_model": "docs/manual/tutorials/models/polygon_section_example.inp"
+    },
+    {
       "name": "15_climatology_tabs.png",
       "_model": "examples/site_drainage/site_drainage_model.inp",
       "action": "climate.temperature",
@@ -1052,6 +1061,21 @@
       "_model": "examples/site_drainage/site_drainage_model.inp",
       "lane": "live",
       "_note": "The section preview is drawn, so live lane."
+    },
+    {
+      "name": "14_xsection_polygon_editor.png",
+      "action": "view.dock.attributeTable",
+      "widget": "AttributeTablePanel",
+      "page": "Conduits",
+      "hostSelect": "C1",
+      "hostSelectIn": "AttributeTablePanel",
+      "editCell": "Cross Section",
+      "click": "Edit\u2026",
+      "size": "1180x760",
+      "hostSize": "2000x1000",
+      "_model": "docs/manual/tutorials/models/polygon_section_example.inp",
+      "lane": "live",
+      "_note": "C1 is a POLYGON compound channel (PCOMPOUND, an arc at the bottom); the section geometry editor is drawn, so live lane."
     },
     {
       "name": "14_culvert_code_editor.png",
