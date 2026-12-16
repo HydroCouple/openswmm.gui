@@ -187,7 +187,27 @@ void TwoDPage::buildUi()
            "of the finest step (tier k fires every 2^k substeps). 1 = global "
            "timestep (debug/equivalence mode); raise toward 7–8 for meshes "
            "with extreme cell-size disparity (default 4)."));
-    marchForm->addRow(tr("LTS tiers:"), m_ltsTiersSpin);
+    // The window-alignment selector shares the tiers row: the Hydrodynamics tab must not scroll
+    // at 1280x800 (gate noScrollAt1280x800).
+    m_ltsWindowAlignCombo = new QComboBox(m_marcherGroup);
+    m_ltsWindowAlignCombo->setObjectName(QStringLiteral("ltsWindowAlignCombo"));
+    m_ltsWindowAlignCombo->addItem(tr("Yes; default"), QStringLiteral("YES"));
+    m_ltsWindowAlignCombo->addItem(tr("No"), QStringLiteral("NO"));
+    m_ltsWindowAlignCombo->setToolTip(
+        tr("How a routing window shorter than a macro cycle is marched with more than one tier "
+           "(LTS_WINDOW_ALIGN). Yes runs one tiered cycle whose base step divides the window, so "
+           "only the due tiers fire. No runs the global tail steps of earlier releases, which fire "
+           "every active face at every step. First-order models only: order 2, momentum physics "
+           "and groundwater keep the global steps either way."));
+    auto *tiersRow = new QWidget(m_marcherGroup);
+    auto *tiersLay = new QHBoxLayout(tiersRow);
+    tiersLay->setContentsMargins(0, 0, 0, 0);
+    tiersLay->addWidget(m_ltsTiersSpin, 1);
+    auto *alignLabel = new QLabel(tr("Window-aligned:"), tiersRow);
+    alignLabel->setBuddy(m_ltsWindowAlignCombo);
+    tiersLay->addWidget(alignLabel);
+    tiersLay->addWidget(m_ltsWindowAlignCombo, 1);
+    marchForm->addRow(tr("LTS tiers:"), tiersRow);
 
     m_hMoveSpin = new QDoubleSpinBox(m_marcherGroup);
     m_hMoveSpin->setRange(0.0, 1.0);
@@ -1194,6 +1214,7 @@ void TwoDPage::tagWidgets()
     tagOption(m_thetaReferenceStepSpin, "THETA_REFERENCE_STEP");
     tagOption(m_cflNumberSpin, "CFL_NUMBER");
     tagOption(m_ltsTiersSpin, "LTS_TIERS");
+    tagOption(m_ltsWindowAlignCombo, "LTS_WINDOW_ALIGN");
     tagOption(m_hMoveSpin, "H_MOVE");
     tagOption(m_froudeMaxSpin, "FROUDE_MAX");
     tagOption(m_momentum2DCombo, "MOMENTUM_EQUATION");
@@ -1309,6 +1330,9 @@ void TwoDPage::refreshGates()
 
     // The time scheme matters only for full shallow-water at order 2. Like ADVECTION, the
     // authored value is kept while the combo is disabled.
+    // The aligned LTS cycle needs more than one tier and an engine that knows the key.
+    m_ltsWindowAlignCombo->setEnabled(m_ltsWindowAlignCombo->property("engineSupported").toBool() &&
+                                      m_ltsTiersSpin->value() > 1);
     m_order2SchemeCombo->setEnabled(m_order2SchemeCombo->property("engineSupported").toBool() &&
                                     momentum == QLatin1String("FULL_SWE") &&
                                     m_reconOrder2DSpin->value() == 2);
@@ -1604,6 +1628,13 @@ void TwoDPage::read()
     m_thetaReferenceStepSpin->setProperty("originalDisplay", m_thetaReferenceStepSpin->value());
     m_cflNumberSpin->setValue(extDouble("CFL_NUMBER", t.cflNumber));
     m_ltsTiersSpin->setValue(extInt("LTS_TIERS", t.ltsTiers));
+    // An engine that predates LTS_WINDOW_ALIGN reports nothing for it: the editor stays disabled
+    // and the key is not written. The row also needs more than one tier (refreshGates).
+    const QString windowAlign = getExt("LTS_WINDOW_ALIGN", QString());
+    m_ltsWindowAlignCombo->setProperty("engineSupported", !windowAlign.isEmpty());
+    m_ltsWindowAlignCombo->setEnabled(!windowAlign.isEmpty() && m_ltsTiersSpin->value() > 1);
+    selectComboByData(m_ltsWindowAlignCombo,
+                      windowAlign.isEmpty() ? QStringLiteral("YES") : windowAlign.toUpper());
     m_hMoveSpin->setValue(extDouble("H_MOVE", t.hMove));
     m_froudeMaxSpin->setValue(extDouble("FROUDE_MAX", t.froudeMax));
     selectComboByData(m_momentum2DCombo,
@@ -1867,6 +1898,8 @@ int TwoDPage::write()
                            : QString::number(m_thetaReferenceStepSpin->value(), 'g', 17));
     writeIfChanged("CFL_NUMBER", QString::number(m_cflNumberSpin->value(), 'g', 17));
     writeIfChanged("LTS_TIERS", QString::number(m_ltsTiersSpin->value()));
+    if (m_ltsWindowAlignCombo->property("engineSupported").toBool())
+        writeIfChanged("LTS_WINDOW_ALIGN", m_ltsWindowAlignCombo->currentData().toString());
     writeIfChanged("H_MOVE", QString::number(m_hMoveSpin->value(), 'g', 17));
     writeIfChanged("FROUDE_MAX", QString::number(m_froudeMaxSpin->value(), 'g', 17));
     writeIfChanged("MOMENTUM_EQUATION", m_momentum2DCombo->currentData().toString());

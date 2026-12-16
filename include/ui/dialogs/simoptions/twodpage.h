@@ -321,6 +321,7 @@ private:
     QCheckBox *m_couplingAreaAutoBox = nullptr;
     QCheckBox *m_couplingInFloodingBox = nullptr;  ///< COUPLING_IN_FLOODING
     QComboBox *m_frontRebuildCombo = nullptr;      ///< FRONT_REBUILD: AUTO | YES | NO
+    QComboBox *m_ltsWindowAlignCombo = nullptr;    ///< LTS_WINDOW_ALIGN: YES | NO
     QComboBox *m_lazySourceLandingCombo = nullptr; ///< LAZY_SOURCE_LANDING: STEP | REBUILD
     QComboBox *m_heatSurfaceCombo = nullptr;       ///< HEAT_SURFACE_EXCHANGE: AUTO | YES | NO
     QComboBox *m_heatRadiativeCombo = nullptr;     ///< HEAT_RADIATIVE_EXCHANGE: AUTO | YES | NO

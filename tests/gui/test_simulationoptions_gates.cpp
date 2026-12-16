@@ -241,6 +241,10 @@ private slots:
      *  is enabled only for full shallow-water at order 2, keeps its value while disabled and
      *  applies HANCOCK through the engine API. */
     void order2TimeSchemeGatesAndAppliesWhenTheEngineKnowsIt();
+    /** @brief LTS_WINDOW_ALIGN's combo is enabled only when the attached engine knows the key and
+     *  the model has more than one LTS tier, shows the engine's value and applies NO through the
+     *  engine API. */
+    void ltsWindowAlignGatesOnTheEngineAndTheTiers();
     /** @brief XSECT_GEOMETRY's combo on the Routing tab is enabled under every routing model
      *  when the attached engine knows the key, reads LEGACY, and applies EXACT to the opened
      *  model and LEGACY back again (GUI issue #15). */
@@ -2015,7 +2019,7 @@ void TestSimulationOptionsGates::reviewG05G06OptionsHaveEditorsAndApply()
           "HEAT_RADIATIVE_EXCHANGE", "WATER_DENSITY", "WATER_SPECIFIC_HEAT_CAPACITY",
           "WIND_FUNC_COEFF_A", "WIND_FUNC_COEFF_B", "PRESSURE_RATIO", "FV_NODE_FEEDBACK_DT",
           "WRITE_ABSOLUTE_PATHS", "RUNOFF_ODE_SOLVER", "LAZY_SOURCE_LANDING", "INFIL_MEMORY",
-          "ORDER2_TIME_SCHEME"})
+          "ORDER2_TIME_SCHEME", "LTS_WINDOW_ALIGN"})
         QVERIFY2(editorFor(key), key);
 
     auto *flooding = qobject_cast<QCheckBox *>(editorFor("COUPLING_IN_FLOODING"));
@@ -2150,6 +2154,50 @@ void TestSimulationOptionsGates::order2TimeSchemeGatesAndAppliesWhenTheEngineKno
     QCOMPARE(QString::fromLatin1(buf), QStringLiteral("HANCOCK"));
     QCOMPARE(swmm_options_get_ext(e, "RECONSTRUCTION_ORDER", buf, sizeof buf), 0);
     QCOMPARE(QString::fromLatin1(buf), QStringLiteral("2"));
+}
+
+void TestSimulationOptionsGates::ltsWindowAlignGatesOnTheEngineAndTheTiers()
+{
+    auto layer = openLayer(fixture(QStringLiteral("mini_2d.inp")));
+    QVERIFY2(layer, "mini_2d.inp failed to load");
+    SWMM_Engine e = layer->engine();
+    SimulationOptionsDialog dlg(e, layer.get(), QStringLiteral("6.0.0"), nullptr, nullptr);
+    auto editorFor = [&](const char *key) -> QWidget * {
+        for (QWidget *w : dlg.findChildren<QWidget *>())
+            if (w->property("optionKey")
+                    .toString()
+                    .split(QLatin1Char(','))
+                    .contains(QLatin1String(key)))
+                return w;
+        return nullptr;
+    };
+    auto *align = qobject_cast<QComboBox *>(editorFor("LTS_WINDOW_ALIGN"));
+    auto *tiers = qobject_cast<QSpinBox *>(editorFor("LTS_TIERS"));
+    QVERIFY(align && tiers);
+    QCOMPARE(align->objectName(), QStringLiteral("ltsWindowAlignCombo"));
+    char buf[64] = {};
+    const bool known =
+        swmm_options_get_ext(e, "LTS_WINDOW_ALIGN", buf, sizeof buf) == 0 && buf[0] != '\0';
+    QCOMPARE(align->property("engineSupported").toBool(), known);
+    if (!known) {
+        QVERIFY(!align->isEnabled());
+        QSKIP("The attached engine predates LTS_WINDOW_ALIGN: the row is disabled and the key "
+              "is not written.");
+    }
+    // The page shows the engine's value for the model (YES by default since 2026-12-16).
+    QCOMPARE(align->currentData().toString(), QString::fromLatin1(buf).trimmed().toUpper());
+
+    tiers->setValue(1);
+    QVERIFY(!align->isEnabled());
+    tiers->setValue(4);
+    QVERIFY(align->isEnabled());
+
+    align->setCurrentIndex(align->findData(QStringLiteral("NO")));
+    QVERIFY(QMetaObject::invokeMethod(&dlg, "onApply", Qt::DirectConnection));
+    QCOMPARE(swmm_options_get_ext(e, "LTS_WINDOW_ALIGN", buf, sizeof buf), 0);
+    QCOMPARE(QString::fromLatin1(buf), QStringLiteral("NO"));
+    QCOMPARE(swmm_options_get_ext(e, "LTS_TIERS", buf, sizeof buf), 0);
+    QCOMPARE(QString::fromLatin1(buf), QStringLiteral("4"));
 }
 
 namespace
