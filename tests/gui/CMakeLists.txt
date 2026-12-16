@@ -1703,6 +1703,40 @@ add_swmmvis_gui_test(test_transect_points
     ${CMAKE_SOURCE_DIR}/src/ui/theme/thememanager.cpp
 )
 
+# Issue #15 Phase 5d-2c — a SHAPE curve's points as the boundary the canvas edits, checked against
+# the engine's own CUSTOM section.
+add_swmmvis_gui_test(test_shape_points
+    test_shape_points.cpp
+    ${CMAKE_SOURCE_DIR}/include/ui/sectionview/shapepoints.h
+    ${CMAKE_SOURCE_DIR}/src/ui/sectionview/shapepoints.cpp
+    ${CMAKE_SOURCE_DIR}/include/ui/sectionview/sectionpoints.h
+    ${CMAKE_SOURCE_DIR}/src/ui/sectionview/sectionpoints.cpp
+    ${CMAKE_SOURCE_DIR}/include/curve/curveprovider.h
+    ${CMAKE_SOURCE_DIR}/include/curve/curveundocommands.h
+    ${CMAKE_SOURCE_DIR}/src/curve/curveprovider.cpp
+    ${CMAKE_SOURCE_DIR}/src/curve/curveundocommands.cpp
+    ${CMAKE_SOURCE_DIR}/include/core/unitsystem.h
+    ${CMAKE_SOURCE_DIR}/src/core/unitsystem.cpp
+    ${CMAKE_SOURCE_DIR}/include/sectiongeometry/sectiongeometryprovider.h
+    ${CMAKE_SOURCE_DIR}/include/sectiongeometry/sectiongeometryundocommands.h
+    ${CMAKE_SOURCE_DIR}/src/sectiongeometry/sectiongeometryprovider.cpp
+    ${CMAKE_SOURCE_DIR}/src/sectiongeometry/sectiongeometryundocommands.cpp
+    ${CMAKE_SOURCE_DIR}/include/ui/sectionview/sectiongeometrycanvas.h
+    ${CMAKE_SOURCE_DIR}/src/ui/sectionview/sectiongeometrycanvas.cpp
+    ${CMAKE_SOURCE_DIR}/include/ui/sectionview/sectiondiagram.h
+    ${CMAKE_SOURCE_DIR}/src/ui/sectionview/sectiondiagram.cpp
+    ${CMAKE_SOURCE_DIR}/include/ui/sectionview/sectiongeometrysnap.h
+    ${CMAKE_SOURCE_DIR}/src/ui/sectionview/sectiongeometrysnap.cpp
+    ${CMAKE_SOURCE_DIR}/include/ui/sectionview/parametricsection.h
+    ${CMAKE_SOURCE_DIR}/src/ui/sectionview/parametricsection.cpp
+    ${CMAKE_SOURCE_DIR}/include/ui/sectionview/xsectdimensionhandles.h
+    ${CMAKE_SOURCE_DIR}/src/ui/sectionview/xsectdimensionhandles.cpp
+    ${CMAKE_SOURCE_DIR}/include/ui/sectionview/xsectsampler.h
+    ${CMAKE_SOURCE_DIR}/src/ui/sectionview/xsectsampler.cpp
+    ${CMAKE_SOURCE_DIR}/include/ui/theme/thememanager.h
+    ${CMAKE_SOURCE_DIR}/src/ui/theme/thememanager.cpp
+)
+
 # Issue #15 Phase 4 — the section geometry editor's hydraulic properties chart and
 # status strip, compared with the engine's numbers; rendered PNGs go to
 # tests/output/section_geometry_views for review.
