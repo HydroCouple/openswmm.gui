@@ -9022,6 +9022,12 @@ QObject *SWMMModelLayer::ensureStreetRegistry()
         // flush-time signal would dirty an untouched project and force a full
         // .inp rewrite on the next run.
         connect(reg, &StreetRegistry::providerParamsChanged, this, &SWMMModelLayer::markEdited);
+        // STREET conduits built again from a written street.
+        connect(reg, &StreetRegistry::streetSectionsRebuilt, this,
+                [this](const QStringList &links) {
+                    for (const QString &link : links)
+                        emit attributeChanged(link);
+                });
     }
     return reg;
 }

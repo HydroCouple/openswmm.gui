@@ -18,6 +18,8 @@
 #include "map/mapcanvas.h"
 #include "sectiongeometry/sectiongeometryprovider.h"
 #include "sectiongeometry/sectiongeometryregistry.h"
+#include "street/streetprovider.h"
+#include "street/streetregistry.h"
 #include "transect/transectprovider.h"
 #include "transect/transectregistry.h"
 #include "ui/editors/dataobjectdraftsession.h"
@@ -35,6 +37,7 @@
 #include "ui/sectionview/sectionpreviewwidget.h"
 #include "ui/sectionview/sectionstatusstrip.h"
 #include "ui/sectionview/shapepoints.h"
+#include "ui/sectionview/streetsection.h"
 #include "ui/sectionview/transectpoints.h"
 #include "ui/sectionview/xsectsampler.h"
 #include "ui/widgets/labeledcontrols.h"
@@ -212,6 +215,15 @@ QPointF tablePoint(SWMM_Engine e, const char *curve, int i)
 }
 
 //! Full area of link \p link's section as the engine built it, or -1.
+//! The engine's curb height of street \p street.
+double engineCurbHeight(SWMM_Engine e, const char *street)
+{
+    double curb = -1.0;
+    swmm_street_get_params(e, swmm_street_index(e, street), nullptr, &curb, nullptr, nullptr,
+                           nullptr, nullptr, nullptr, nullptr, nullptr, nullptr);
+    return curb;
+}
+
 double fullArea(SWMM_Engine e, const char *link)
 {
     SWMM_XSect h = nullptr;
@@ -390,6 +402,8 @@ private slots:
     void editorEditsTheShapeCurve();
     void shapeCurveDraftsFollowTheModelUntilEdited();
     void curvesEditorRebuildsCustomConduits();
+    void editorEditsTheStreet();
+    void streetDraftsFollowTheModelUntilEdited();
 };
 
 void TestSectionGeometryLink::shapeTableKnowsPolygon()
@@ -2646,6 +2660,232 @@ void TestSectionGeometryLink::shapeCurveDraftsFollowTheModelUntilEdited()
     QVERIFY(applyDraft(dlg));
     QCOMPARE(session->state(), DataObjectDraftSession::State::Rejected);
     QVERIFY2(session->message().contains(QStringLiteral("SH2")) &&
+                 session->message().contains(QStringLiteral("removed")),
+             qPrintable(session->message()));
+}
+
+void TestSectionGeometryLink::editorEditsTheStreet()
+{
+    using openswmmvis::sectionview::StreetSection;
+    using openswmmvis::street::StreetProvider;
+    using openswmmvis::street::StreetRegistry;
+    auto layer = openLayer(dataPath(QStringLiteral("polygon_links.inp")));
+    QVERIFY(layer);
+    SWMM_Engine e = layer->engine();
+    MapCanvas canvas;
+    layer->setEditCanvas(&canvas);
+    QUndoStack *undo = canvas.undoStack();
+    auto *streets = qobject_cast<StreetRegistry *>(layer->ensureStreetRegistry());
+    StreetProvider *s1 = streets ? streets->findByName(QStringLiteral("S1")) : nullptr;
+    QVERIFY(s1);
+    // C3 and C4 are drawn from S1 (a curb 0.15 high, a road 6 wide to the crown).
+    const int s1Index = swmm_street_index(e, "S1");
+    for (const char *link : {"C3", "C4"})
+        QCOMPARE(swmm_link_set_xsect(e, swmm_link_index(e, link), SWMM_XSECT_STREET, s1Index, 0.0,
+                                     0.0, 0.0),
+                 SWMM_OK);
+    const double area = fullArea(e, "C4");
+    QVERIFY(area > 0.0);
+    QCOMPARE(fullArea(e, "C3"), area);
+    // C5 is drawn from another street, S2.
+    StreetProvider *s2 = streets->create(QStringLiteral("S2"));
+    QVERIFY(s2);
+    s2->setCrownWidth(10.0);
+    QCOMPARE(streets->saveToEngine(e, QStringLiteral("S2")), 1);
+    QCOMPARE(swmm_link_set_xsect(e, swmm_link_index(e, "C5"), SWMM_XSECT_STREET,
+                                 swmm_street_index(e, "S2"), 0.0, 0.0, 0.0),
+             SWMM_OK);
+
+    SWMMLinkPropertyAdapter adapter(e, QStringLiteral("C4"));
+    adapter.setModelLayer(layer.get());
+    LinkCompoundEditDialog dlg(adapter.xsectionRef());
+    dlg.show();
+    QVERIFY(QTest::qWaitForWindowActive(&dlg));
+
+    // The editor shows S1 as the engine builds it, without a point table: a street has no points.
+    SectionGeometryEditor *editor = geometryEditor(dlg);
+    QVERIFY(editor && editor->isVisibleTo(&dlg));
+    auto *street = qobject_cast<StreetSection *>(editor->source());
+    QVERIFY(street);
+    QVERIFY(street->street() != s1); // a draft copy
+    QVERIFY(street->street()->params() == s1->params());
+    auto *tabs = editor->findChild<QTabWidget *>(QStringLiteral("sectionGeometryTabs"));
+    QVERIFY(tabs && !tabs->isTabVisible(0) && tabs->currentIndex() != 0);
+    // Every other STREET conduit drawn from S1 changes with it on Apply.
+    auto *users = dlg.findChild<QLabel *>(QStringLiteral("xsectCurveUsers"));
+    QVERIFY(users && users->isVisibleTo(&dlg));
+    QVERIFY2(users->text().contains(QStringLiteral("C3")) &&
+                 !users->text().contains(QStringLiteral("C4")) &&
+                 !users->text().contains(QStringLiteral("C5")),
+             qPrintable(users->text()));
+    auto *local = dlg.findChild<QUndoStack *>(QStringLiteral("xsectStreetUndo"));
+    auto *session = dlg.findChild<DataObjectDraftSession *>();
+    QVERIFY(local && session);
+    QVERIFY(!session->hasDraft());
+
+    // The curb dragged from 0.15 to 0.25 high (the backing width's handle shares the curb's top; a
+    // move up takes the curb): a step of the dialog's own Undo, nothing in the model.
+    openswmmvis::sectionview::SectionGeometryCanvas *drawing = editor->canvas();
+    drawing->setSnapToGrid(false);
+    drawing->zoomToExtents();
+    const auto dragCurb = [&](double from, double to) {
+        dragOn(drawing, drawing->mapFromModel({0.0, from}), drawing->mapFromModel({0.0, to}));
+    };
+    dragCurb(0.15, 0.25);
+    QCOMPARE(local->count(), 1);
+    QVERIFY2(near(street->street()->curbHeight(), 0.25),
+             qPrintable(QString::number(street->street()->curbHeight())));
+    QCOMPARE(s1->curbHeight(), 0.15);
+    QCOMPARE(engineCurbHeight(e, "S1"), 0.15);
+    QCOMPARE(session->state(), DataObjectDraftSession::State::Unapplied);
+    // The editor's Undo gives it back exactly; the drag again stays.
+    auto *undoAction = editor->findChild<QAction *>(QStringLiteral("sectionUndoAction"));
+    QVERIFY(undoAction);
+    undoAction->trigger();
+    QVERIFY(street->street()->curbHeight() == 0.15);
+    dragCurb(0.15, 0.25);
+
+    // Apply: S1 (in the streets and the engine) and the sections the engine builds from it, C4's
+    // and C3's, in one step of the project's Undo, announced.
+    QSignalSpy announced(layer.get(), &SWMMModelLayer::attributeChanged);
+    QVERIFY(applyDraft(dlg));
+    QCOMPARE(session->state(), DataObjectDraftSession::State::Applied);
+    QVERIFY(near(s1->curbHeight(), 0.25));
+    QVERIFY(near(engineCurbHeight(e, "S1"), 0.25));
+    QStringList named;
+    for (const QList<QVariant> &args : std::as_const(announced))
+        named << args.at(0).toString();
+    QVERIFY2(named.contains(QStringLiteral("C3")) && !named.contains(QStringLiteral("C5")),
+             qPrintable(named.join(u' ')));
+    QCOMPARE(undo->count(), 1);
+    QCOMPARE(local->count(), 0);
+    // As a conduit set on S1 now is built: C2, the reference.
+    QCOMPARE(
+        swmm_link_set_xsect(e, swmm_link_index(e, "C2"), SWMM_XSECT_STREET, s1Index, 0.0, 0.0, 0.0),
+        SWMM_OK);
+    const double rebuilt = fullArea(e, "C2");
+    QVERIFY2(rebuilt > 1.2 * area, qPrintable(QStringLiteral("%1 vs %2").arg(rebuilt).arg(area)));
+    QVERIFY(near(fullArea(e, "C4"), rebuilt, 1e-12 * rebuilt));
+    QVERIFY(near(fullArea(e, "C3"), rebuilt, 1e-12 * rebuilt));
+
+    // Undo puts S1 and the sections back, and the dialog shows them.
+    undo->undo();
+    QCOMPARE(s1->curbHeight(), 0.15);
+    QCOMPARE(engineCurbHeight(e, "S1"), 0.15);
+    QVERIFY(near(fullArea(e, "C4"), area, 1e-12 * area));
+    QVERIFY(near(fullArea(e, "C3"), area, 1e-12 * area));
+    auto *shown = qobject_cast<StreetSection *>(geometryEditor(dlg)->source());
+    QVERIFY(shown && shown->street()->curbHeight() == 0.15);
+
+    // A conduit edit with S1 shown but not edited leaves S1 and C3 alone.
+    auto *barrels = dlg.findChild<QSpinBox *>(QStringLiteral("xsectBarrels"));
+    QVERIFY(barrels);
+    barrels->setValue(2);
+    announced.clear();
+    QVERIFY(applyDraft(dlg));
+    QCOMPARE(session->state(), DataObjectDraftSession::State::Applied);
+    named.clear();
+    for (const QList<QVariant> &args : std::as_const(announced))
+        named << args.at(0).toString();
+    QVERIFY2(named.contains(QStringLiteral("C4")) && !named.contains(QStringLiteral("C3")),
+             qPrintable(named.join(u' ')));
+}
+
+void TestSectionGeometryLink::streetDraftsFollowTheModelUntilEdited()
+{
+    using openswmmvis::sectionview::StreetSection;
+    using openswmmvis::street::StreetProvider;
+    using openswmmvis::street::StreetRegistry;
+    auto layer = openLayer(dataPath(QStringLiteral("polygon_links.inp")));
+    QVERIFY(layer);
+    SWMM_Engine e = layer->engine();
+    MapCanvas canvas;
+    layer->setEditCanvas(&canvas);
+    auto *streets = qobject_cast<StreetRegistry *>(layer->ensureStreetRegistry());
+    StreetProvider *s1 = streets ? streets->findByName(QStringLiteral("S1")) : nullptr;
+    QVERIFY(s1);
+    StreetProvider *s2 = streets->create(QStringLiteral("S2"));
+    QVERIFY(s2);
+    s2->setCrownWidth(10.0);
+    QCOMPARE(swmm_link_set_xsect(e, swmm_link_index(e, "C4"), SWMM_XSECT_STREET,
+                                 swmm_street_index(e, "S1"), 0.0, 0.0, 0.0),
+             SWMM_OK);
+    SWMMLinkPropertyAdapter adapter(e, QStringLiteral("C4"));
+    adapter.setModelLayer(layer.get());
+    LinkCompoundEditDialog dlg(adapter.xsectionRef());
+    dlg.show(); // the drawing is dragged
+    QVERIFY(QTest::qWaitForWindowActive(&dlg));
+    auto *picker = dlg.findChild<LabeledPickerCombo *>(QStringLiteral("xsectStreetPicker"));
+    auto *local = dlg.findChild<QUndoStack *>(QStringLiteral("xsectStreetUndo"));
+    auto *session = dlg.findChild<DataObjectDraftSession *>();
+    QVERIFY(picker && local && session);
+    QVERIFY(picker->combo()->findText(QStringLiteral("S2")) >= 0);
+    const auto pick = [&](const char *name) { picker->setCurrentText(QString::fromLatin1(name)); };
+    const auto shown = [&]() -> StreetProvider * {
+        auto *s = qobject_cast<StreetSection *>(geometryEditor(dlg)->source());
+        return s ? s->street() : nullptr;
+    };
+    QVERIFY(shown() && shown()->curbHeight() == 0.15);
+    // No other conduit is drawn from S1.
+    auto *users = dlg.findChild<QLabel *>(QStringLiteral("xsectCurveUsers"));
+    QVERIFY(users && !users->isVisibleTo(&dlg));
+
+    // Not edited, S1's draft follows a change made elsewhere (the Street editor).
+    s1->setCurbHeight(0.3);
+    pick("S2");
+    QCOMPARE(shown()->crownWidth(), 10.0);
+    pick("S1");
+    QCOMPARE(shown()->curbHeight(), 0.3);
+    QVERIFY(!session->hasDraft()); // following the model is not an edit
+
+    // A drag undone leaves the draft as seeded, so it follows the model again; the undone step,
+    // recorded on the street before, cannot be redone. (Another shape and back draws S1 again.)
+    openswmmvis::sectionview::SectionGeometryCanvas *drawing = geometryEditor(dlg)->canvas();
+    drawing->setSnapToGrid(false);
+    drawing->zoomToExtents();
+    dragOn(drawing, drawing->mapFromModel({0.0, 0.3}), drawing->mapFromModel({0.0, 0.4}));
+    local->undo();
+    QCOMPARE(local->count(), 1);
+    s1->setCurbHeight(0.33);
+    auto *list = dlg.findChild<QListWidget *>(QStringLiteral("xsectionShapeList"));
+    QVERIFY(list);
+    list->setCurrentRow(shapeRow(list, SWMM_XSECT_RECT_OPEN));
+    list->setCurrentRow(shapeRow(list, SWMM_XSECT_STREET));
+    QCOMPARE(shown()->curbHeight(), 0.33);
+    QCOMPARE(local->count(), 0);
+
+    // Edited, it is kept until Apply or Revert; another street's steps are a new Undo.
+    drawing->zoomToExtents();
+    dragOn(drawing, drawing->mapFromModel({0.0, 0.33}), drawing->mapFromModel({0.0, 0.4}));
+    QCOMPARE(local->count(), 1);
+    pick("S2");
+    QCOMPARE(local->count(), 0);
+    s1->setCurbHeight(0.2);
+    pick("S1");
+    QVERIFY(near(shown()->curbHeight(), 0.4));
+
+    // Convert to POLYGON takes the street as drawn: 0.4 deep at the curb, not the model's 0.2.
+    QVERIFY(convertButton(dlg) && convertButton(dlg)->isEnabled());
+    convertButton(dlg)->click();
+    QCOMPARE(currentShape(dlg), int(SWMM_XSECT_POLYGON));
+    openswmmvis::sectiongeometry::SectionFullProperties full;
+    QVERIFY(geometryEditor(dlg)->source()->fullProperties(&full));
+    QVERIFY2(near(full.depth, 0.4, 1e-6), qPrintable(QString::number(full.depth)));
+
+    // Revert drops the draft: S1 is the model's again.
+    draftFooter(dlg)->revertButton()->click();
+    QCOMPARE(currentShape(dlg), int(SWMM_XSECT_STREET));
+    QCOMPARE(shown()->curbHeight(), 0.2);
+
+    // A street removed elsewhere while its draft is edited is refused by Apply.
+    pick("S2");
+    drawing->zoomToExtents();
+    dragOn(drawing, drawing->mapFromModel({0.0, 0.5}), drawing->mapFromModel({0.0, 0.6}));
+    QVERIFY(near(shown()->curbHeight(), 0.6));
+    streets->remove(s2);
+    QVERIFY(applyDraft(dlg));
+    QCOMPARE(session->state(), DataObjectDraftSession::State::Rejected);
+    QVERIFY2(session->message().contains(QStringLiteral("S2")) &&
                  session->message().contains(QStringLiteral("removed")),
              qPrintable(session->message()));
 }

@@ -19,6 +19,7 @@
 #include <QHash>
 #include <QObject>
 #include <QString>
+#include <QStringList>
 #include <QVector>
 
 namespace openswmmvis::street
@@ -121,6 +122,24 @@ public:
      * @brief Expose the engine most recently supplied to load/save.
      * @return Borrowed opaque SWMM_Engine, or null before any non-null handle was supplied; registry does not extend engine lifetime.
      */
+    /*! \brief The STREET conduits drawn from street \p name, by name, in link order; none
+     *         without a cached engine handle. */
+    QStringList streetLinks(const QString &name) const;
+
+    /*! \brief Write \p target to \p live and the engine, and build again the STREET conduits
+     *         drawn from it.
+     * @param[in] live A provider of this registry (borrowed, non-null).
+     * @param[in] target The street's settings to write.
+     * @details The engine keeps a street's values as given. It builds a STREET conduit's section
+     *          only when its link is set, not when its street changes
+     *          (HydroCouple/openswmm.engine#319), so each conduit drawn from the street is set
+     *          again (the engine keeps one more section table per conduit until the model is
+     *          reopened) and announced by streetSectionsRebuilt(). Without a cached engine handle
+     *          only \p live changes. Used by Apply of the cross-section dialog and by its Undo /
+     *          Redo.
+     */
+    void writeStreet(StreetProvider *live, const StreetProvider::Params &target);
+
     void *engineHandle() const noexcept { return m_engineHandle; }
 
 signals:
@@ -147,6 +166,9 @@ signals:
      * @param[in] provider Borrowed provider whose authoring values changed.
      */
     void providerParamsChanged(openswmmvis::street::StreetProvider *provider);
+    /*! \brief The STREET conduits writeStreet() built again from their written street.
+     * @param[in] links Their names. */
+    void streetSectionsRebuilt(const QStringList &links);
 
 private:
     /**

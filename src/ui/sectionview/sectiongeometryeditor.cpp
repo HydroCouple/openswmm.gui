@@ -112,7 +112,7 @@ void SectionGeometryEditor::setPoints(SectionPoints *points, QAbstractItemModel 
     m_scrubber->setProvider(points);
     m_chart->setProvider(points);
     m_strip->setProvider(points);
-    m_tabs->setTabVisible(m_tabs->indexOf(m_tableView), true);
+    m_tabs->setTabVisible(m_tabs->indexOf(m_tableView), table != nullptr);
     m_canvas->zoomToExtents();
 }
 

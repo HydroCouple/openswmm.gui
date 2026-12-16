@@ -12,6 +12,9 @@
 #include <openswmm/engine/openswmm_edit.h>
 #include <openswmm/engine/openswmm_engine.h>
 #include <openswmm/engine/openswmm_infrastructure.h>
+#include <openswmm/engine/openswmm_links.h>
+
+#include <cmath>
 
 namespace openswmmvis::street
 {
@@ -151,6 +154,42 @@ int StreetRegistry::loadFromEngine(void *engineHandle, const QString &onlyName)
         ++added;
     }
     return added;
+}
+
+QStringList StreetRegistry::streetLinks(const QString &name) const
+{
+    QStringList links;
+    auto *eng = static_cast<SWMM_Engine>(m_engineHandle);
+    const int street = eng ? swmm_street_index(eng, name.toUtf8().constData()) : -1;
+    for (int i = 0, n = street >= 0 ? swmm_link_count(eng) : 0; i < n; ++i) {
+        int shape = -1;
+        double g[4]{};
+        if (swmm_link_get_xsect(eng, i, &shape, &g[0], &g[1], &g[2], &g[3]) == SWMM_OK &&
+            shape == SWMM_XSECT_STREET && std::isfinite(g[0]) && std::lround(g[0]) == street)
+            links << QString::fromUtf8(swmm_link_id(eng, i));
+    }
+    return links;
+}
+
+void StreetRegistry::writeStreet(StreetProvider *live, const StreetProvider::Params &target)
+{
+    live->setParams(target); // views and the project's edited mark follow its signals
+    if (m_engineHandle) {
+        auto *eng = static_cast<SWMM_Engine>(m_engineHandle);
+        saveToEngine(m_engineHandle, live->name());
+        // The engine builds a STREET conduit's section only when its link is set, not when its
+        // street changes (HydroCouple/openswmm.engine#319): set each one drawn from it again.
+        const QStringList rebuilt = streetLinks(live->name());
+        for (const QString &link : rebuilt) {
+            const int i = swmm_link_index(eng, link.toUtf8().constData());
+            int shape = -1;
+            double g[4]{};
+            swmm_link_get_xsect(eng, i, &shape, &g[0], &g[1], &g[2], &g[3]);
+            swmm_link_set_xsect(eng, i, shape, g[0], g[1], g[2], g[3]);
+        }
+        if (!rebuilt.isEmpty())
+            emit streetSectionsRebuilt(rebuilt);
+    }
 }
 
 int StreetRegistry::saveToEngine()

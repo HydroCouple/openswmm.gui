@@ -38,6 +38,7 @@
 #include "ui/sectionview/sectionmodelbuilders.h"
 #include "ui/sectionview/sectionpreviewwidget.h"
 #include "ui/sectionview/shapepoints.h"
+#include "ui/sectionview/streetsection.h"
 #include "ui/sectionview/transectpoints.h"
 #include "ui/sectionview/xsectdimensionhandles.h"
 #include "ui/sectionview/xsecticonrenderer.h"
@@ -713,6 +714,10 @@ void LinkCompoundEditDialog::buildXSectionPage()
         m_xsShapeCurveUndo->setObjectName(QStringLiteral("xsectShapeCurveUndo"));
         m_xsShapeTable = new openswmmvis::ui::CurvePointTableModel(this);
         m_xsShapeTable->setUndoStack(m_xsShapeCurveUndo);
+        // A STREET conduit's street: its dimensions on the drawing, each drag one step of the
+        // street's own Undo.
+        m_xsStreetUndo = new QUndoStack(this);
+        m_xsStreetUndo->setObjectName(QStringLiteral("xsectStreetUndo"));
         m_xsEditor = new openswmmvis::sectionview::SectionGeometryEditor(m_xsViewStack);
         m_xsEditor->setObjectName(QStringLiteral("xsectGeometryEditor"));
         m_xsEditor->setUndoStack(m_xsGeometryUndo);
@@ -1294,6 +1299,7 @@ void LinkCompoundEditDialog::loadXsectFromEngine()
     clearCurveDrafts(); // the picked curve is seeded again from the model
     clearTransectDrafts();
     clearShapeCurveDrafts();
+    clearStreetDrafts();
     if (m_xsDimensionUndo)
         m_xsDimensionUndo->clear(); // its steps set the boxes the model refills
     const int idx = linkIdx();
@@ -1533,6 +1539,37 @@ bool LinkCompoundEditDialog::applyXsectDraft(QString *why)
         }});
     }
 
+    // Edited streets, each with the STREET conduits drawn from it.
+    using openswmmvis::street::StreetProvider;
+    using openswmmvis::street::StreetRegistry;
+    auto *streets =
+        m_ref.layer ? qobject_cast<StreetRegistry *>(m_ref.layer->ensureStreetRegistry()) : nullptr;
+    QStringList streetNames = m_xsStreetDrafts.keys();
+    streetNames.sort(Qt::CaseInsensitive);
+    for (const QString &name : std::as_const(streetNames)) {
+        const StreetDraft draftStreet = m_xsStreetDrafts.value(name);
+        if (draftStreet.copy->params() == draftStreet.base)
+            continue;
+        StreetProvider *live = streets ? streets->findByName(name) : nullptr;
+        if (!live) {
+            *why = tr("street %1 was removed from the model elsewhere").arg(name);
+            return false;
+        }
+        // The street Apply saw, or the one of that name once Undo brought it back.
+        edits.push_back(
+            {[registry = QPointer<StreetRegistry>(streets), layer, hadLayer,
+              streetEngine = streets->engineHandle(), seen = QPointer<StreetProvider>(live), name,
+              before = live->params(), after = draftStreet.copy->params()](bool forward) {
+                if (!registry || (hadLayer && !layer) || registry->engineHandle() != streetEngine)
+                    return false;
+                StreetProvider *p = openswmmvis::ui::stepTarget(registry.data(), seen, name);
+                if (!p)
+                    return false;
+                registry->writeStreet(p, forward ? after : before);
+                return true;
+            }});
+    }
+
     if (!sameSection(draft, m_xsBase)) {
         XsectRecord before;
         if (!engine || !openswmmvis::readLinkXsectRecord(engine, m_ref.linkName, before)) {
@@ -1613,6 +1650,11 @@ void LinkCompoundEditDialog::syncXsectEditor()
         shape == SWMM_XSECT_CUSTOM ? m_xsShapeCurvePicker->currentText() : QString();
     openswmmvis::sectionview::ShapePoints *shapeCurve =
         shapeCurveName.isEmpty() ? nullptr : shapeCurveDraft(shapeCurveName);
+    // A STREET conduit's picked street too.
+    const QString streetName =
+        shape == openswmmvis::kXsectStreetId ? m_xsStreetPicker->currentText() : QString();
+    openswmmvis::sectionview::StreetSection *street =
+        streetName.isEmpty() ? nullptr : streetDraft(streetName);
     // A parametric shape is drawn in the editor at the geom boxes' values.
     const bool parametric = cur && isParametricShape(shape);
     if (parametric) {
@@ -1629,7 +1671,7 @@ void LinkCompoundEditDialog::syncXsectEditor()
             m_xsEditor->canvas()->zoomToExtents();
         }
     }
-    m_xsViewStack->setCurrentWidget(draft || parametric || transect || shapeCurve
+    m_xsViewStack->setCurrentWidget(draft || parametric || transect || shapeCurve || street
                                         ? static_cast<QWidget *>(m_xsEditor)
                                         : m_xsPreview);
     // The conversion note stays with the curve it describes.
@@ -1689,6 +1731,24 @@ void LinkCompoundEditDialog::syncXsectEditor()
                  customLinksOn(m_ref.engine, shapeCurveIndex(m_ref.engine, shapeCurveName)))
                 if (const char *id = i != self ? swmm_link_id(m_ref.engine, i) : nullptr)
                     users << QString::fromUtf8(id);
+            m_xsCurveUsers->setText(alsoUsedBy(users));
+        }
+        m_xsCurveUsers->setVisible(!m_xsCurveUsers->text().isEmpty());
+        return;
+    }
+    if (street) {
+        if (streetName != m_xsEditorStreet || m_xsEditor->source() != street) {
+            if (streetName != m_xsEditorStreet)
+                m_xsStreetUndo->clear(); // its steps edit the street shown before
+            m_xsEditorStreet = streetName;
+            m_xsEditor->setPoints(street, nullptr, QString());
+            m_xsEditor->setUndoStack(m_xsStreetUndo);
+            m_xsEditor->propertiesChart()->setReference(QString(), {});
+            // Every other STREET conduit drawn from this street changes with it on Apply.
+            QStringList users = qobject_cast<openswmmvis::street::StreetRegistry *>(
+                                    m_ref.layer->ensureStreetRegistry())
+                                    ->streetLinks(streetName);
+            users.removeAll(m_ref.linkName);
             m_xsCurveUsers->setText(alsoUsedBy(users));
         }
         m_xsCurveUsers->setVisible(!m_xsCurveUsers->text().isEmpty());
@@ -1913,12 +1973,60 @@ void LinkCompoundEditDialog::clearShapeCurveDrafts()
     m_xsShapeCurveDrafts.clear();
 }
 
+openswmmvis::sectionview::StreetSection *LinkCompoundEditDialog::streetDraft(const QString &name)
+{
+    using openswmmvis::street::StreetProvider;
+    auto *registry = m_ref.layer ? qobject_cast<openswmmvis::street::StreetRegistry *>(
+                                       m_ref.layer->ensureStreetRegistry())
+                                 : nullptr;
+    const StreetProvider *live = registry ? registry->findByName(name) : nullptr;
+    if (!live)
+        return nullptr;
+    const bool prevSuppress = m_xsSuppressApply;
+    auto it = m_xsStreetDrafts.find(name);
+    if (it == m_xsStreetDrafts.end()) {
+        auto *copy = new StreetProvider(name, this);
+        m_xsSuppressApply = true;
+        copy->setParams(live->params());
+        m_xsSuppressApply = prevSuppress;
+        auto *section = new openswmmvis::sectionview::StreetSection(copy, previewUnits().si, copy);
+        connect(copy, &StreetProvider::paramsChanged, this, [this] {
+            if (!m_xsSuppressApply)
+                xsectEdited();
+        });
+        it = m_xsStreetDrafts.insert(name, {copy, live->params(), section});
+    } else if (it->copy->params() == it->base && !(it->base == live->params())) {
+        // Unedited, and the model's street changed since it was seeded; an edited draft is kept
+        // until Apply or Revert.
+        it->base = live->params();
+        m_xsSuppressApply = true;
+        it->copy->setParams(it->base);
+        m_xsSuppressApply = prevSuppress;
+        if (name == m_xsEditorStreet)
+            m_xsStreetUndo->clear(); // its steps were recorded against the old street
+    }
+    return it->section;
+}
+
+void LinkCompoundEditDialog::clearStreetDrafts()
+{
+    if (!m_xsEditor)
+        return;
+    m_xsStreetUndo->clear(); // the editor is off the drafts: clearCurveDrafts() runs first
+    m_xsEditorStreet.clear();
+    for (const StreetDraft &draft : std::as_const(m_xsStreetDrafts))
+        delete draft.copy; // and its section
+    m_xsStreetDrafts.clear();
+}
+
 int LinkCompoundEditDialog::editedSharedCount() const
 {
     int edited = editedCurveCount();
     for (const TransectDraft &draft : m_xsTransectDrafts)
         edited += draft.copy->params() == draft.base ? 0 : 1;
     for (const ShapeCurveDraft &draft : m_xsShapeCurveDrafts)
+        edited += draft.copy->params() == draft.base ? 0 : 1;
+    for (const StreetDraft &draft : m_xsStreetDrafts)
         edited += draft.copy->params() == draft.base ? 0 : 1;
     return edited;
 }
@@ -1960,7 +2068,11 @@ void LinkCompoundEditDialog::convertToPolygon()
             auto *reg = m_ref.layer ? qobject_cast<openswmmvis::street::StreetRegistry *>(
                                           m_ref.layer->ensureStreetRegistry())
                                     : nullptr;
-            const openswmmvis::street::StreetProvider *p = reg ? reg->findByName(name) : nullptr;
+            // The street as drawn: its draft, edited or not.
+            const auto drawn = m_xsStreetDrafts.constFind(name);
+            const openswmmvis::street::StreetProvider *p =
+                drawn != m_xsStreetDrafts.cend() ? drawn->copy
+                                                 : (reg ? reg->findByName(name) : nullptr);
             if (!p)
                 return;
             sampler = sv::XsectSampler::fromStreet(

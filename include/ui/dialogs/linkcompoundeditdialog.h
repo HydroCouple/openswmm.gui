@@ -37,6 +37,7 @@
 
 #include "curve/curveprovider.h"
 #include "sectiongeometry/sectiongeometryprovider.h"
+#include "street/streetprovider.h"
 #include "transect/transectprovider.h"
 #include "ui/properties/linkcompoundeditref.h"
 #include "ui/properties/xsectrecord.h"
@@ -61,6 +62,7 @@ class ParametricSection;
 class SectionGeometryEditor;
 class SectionPreviewWidget;
 class ShapePoints;
+class StreetSection;
 class TransectPoints;
 } // namespace openswmmvis::sectionview
 namespace openswmmvis::ui
@@ -221,11 +223,16 @@ private:
     openswmmvis::sectionview::ShapePoints *shapeCurveDraft(const QString &name);
     /*! Drop every shape-curve draft and its Undo; the picked curve is seeded again. */
     void clearShapeCurveDrafts();
-    /*! The shared sources Apply writes: the curves editedCurveCount() counts, and the transect
-     *  and shape-curve drafts that differ from the model's when they were seeded. */
+    /*! The draft of street \p name, drawn (null when the model has no such street), seeded from
+     *  the model when it has none or an unedited one. */
+    openswmmvis::sectionview::StreetSection *streetDraft(const QString &name);
+    /*! Drop every street draft and its Undo; the picked street is seeded again. */
+    void clearStreetDrafts();
+    /*! The shared sources Apply writes: the curves editedCurveCount() counts, and the transect,
+     *  shape-curve and street drafts that differ from the model's when they were seeded. */
     int editedSharedCount() const;
-    /*! "Also used by ..." for \p users, the other conduits drawn from the curve or transect shown;
-     *  empty for none. */
+    /*! "Also used by ..." for \p users, the other conduits drawn from the curve, transect or
+     *  street shown; empty for none. */
     QString alsoUsedBy(const QStringList &users) const;
     /*! Convert to POLYGON: freeze the draft's shape into a new XPOLYGON curve (a draft until
      *  Apply), fitted to the engine's piece budget, and point the draft at it. */
@@ -463,6 +470,16 @@ private:
     QString m_xsEditorShapeCurve;                         ///< the shape curve the editor shows
     QUndoStack *m_xsShapeCurveUndo = nullptr;
     openswmmvis::ui::CurvePointTableModel *m_xsShapeTable = nullptr;
+    // A STREET conduit's street the same way: its dimensions on the drawing, with its own Undo
+    // (the shown street's only); a street has no points, so no table.
+    struct StreetDraft {
+        openswmmvis::street::StreetProvider *copy = nullptr;        ///< owned by the dialog
+        openswmmvis::street::StreetProvider::Params base;           ///< the model's, when seeded
+        openswmmvis::sectionview::StreetSection *section = nullptr; ///< the copy as drawn
+    };
+    QHash<QString, StreetDraft> m_xsStreetDrafts; ///< by street name
+    QString m_xsEditorStreet;                     ///< the street the editor shows
+    QUndoStack *m_xsStreetUndo = nullptr;
 
     // §S.SC.1.b (2026-05-25) — When the user picks IRREGULAR the engine
     // expects geom1 to be a transect *index*. Bare numeric input is

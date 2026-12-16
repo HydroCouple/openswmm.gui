@@ -67,7 +67,8 @@ public:
     void setParametricSection(ParametricSection *section);
     /** @brief Show and edit \p points (borrowed; null shows nothing) with \p table (borrowed; row
      *  i is vertex i) in the Vertices tab's place, titled \p title. The host gives \p table its
-     *  undo stack and units. The view is fitted to the points. */
+     *  undo stack and units. A null \p table hides the tab (a street has no points; the
+     *  Properties tab comes to the front). The view is fitted to the points. */
     void setPoints(SectionPoints *points, QAbstractItemModel *table, const QString &title);
     /** @return The section shown: the provider, the parametric section, the points, or null. */
     sectiongeometry::SectionSource *source() const;
