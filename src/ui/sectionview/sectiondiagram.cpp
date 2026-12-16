@@ -251,29 +251,6 @@ void paintTexture(QPainter &p, const QPolygonF &shape, DiagramTexture texture, c
     p.restore();
 }
 
-/*!
- * Round an exaggeration to the nearest conventional value at or below it.
- *
- * Profile sheets are annotated "V:H 10:1", not "V:H 14.7:1" — a ratio that
- * drifts with the pane width tells the reader nothing they can hold on to.
- * Rounding DOWN keeps the drawing no more distorted than the annotation says.
- * @param[in] ve Requested ratio; finite positive normally, no separate validation.
- * @return Greatest conventional 1..100 entry <= request, floored at 1 and capped 100. NaN yields 1,
- *   positive infinity 100. Pure lookup, not nearest-rounding or arbitrary larger-scale extension.
- */
-double snapExaggeration(double ve)
-{
-    static constexpr double kNice[] = {1.0,  1.5,  2.0,  2.5,  3.0,  4.0,  5.0,  7.5,  10.0,
-                                       15.0, 20.0, 25.0, 30.0, 40.0, 50.0, 75.0, 100.0};
-    if (ve <= kNice[0])
-        return kNice[0];
-    double best = kNice[0];
-    for (double n : kNice)
-        if (n <= ve)
-            best = n;
-    return best;
-}
-
 /*! One shrub (a stem with two pairs of leaves) or one grass tuft.
  * @param[in,out] p Active screen painter; changes pen/brush, no save/restore.
  * @param[in] base Finite screen-coordinate root point.
@@ -480,6 +457,19 @@ void paintSymbol(QPainter &p, const QPointF &at, DiagramSymbolKind kind, double 
 }
 
 } // namespace
+
+double snapExaggeration(double ve)
+{
+    static constexpr double kNice[] = {1.0,  1.5,  2.0,  2.5,  3.0,  4.0,  5.0,  7.5,  10.0,
+                                       15.0, 20.0, 25.0, 30.0, 40.0, 50.0, 75.0, 100.0};
+    if (ve <= kNice[0])
+        return kNice[0];
+    double best = kNice[0];
+    for (double n : kNice)
+        if (n <= ve)
+            best = n;
+    return best;
+}
 
 // ---------------------------------------------------------------------------
 // Color roles

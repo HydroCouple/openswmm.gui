@@ -469,6 +469,19 @@ private slots:
         // The water stands from the foot of the curb.
         canvas.setWaterDepth(0.5);
         QVERIFY(close(canvas.waterLevel(), 0.5));
+
+        // A street as streets are (60 across, 0.6 deep) is drawn 25 times taller, so the backing's
+        // and the curb's handles on the curb's face, 0.1 apart, can each be taken.
+        s.setParams(Params{});
+        canvas.zoomToExtents();
+        QCOMPARE(canvas.verticalExaggeration(), 25.0);
+        const QVector<Dimension> ds = street.dimensions();
+        QVERIFY(at(ds[0].at, 0.0, 0.6) && at(ds[1].at, 0.0, 0.5));
+        const double apart = canvas.mapFromModel(ds[1].at).y() - canvas.mapFromModel(ds[0].at).y();
+        QVERIFY2(apart >= 16.0, qPrintable(QString::number(apart)));
+        QCOMPARE(hover(ds[0].at), Qt::SizeHorCursor);
+        QCOMPARE(hover(ds[1].at), Qt::SizeVerCursor);
+        QVERIFY(canvas.grab().save(outDir() + QStringLiteral("/street_default_exaggerated.png")));
     }
 };
 

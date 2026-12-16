@@ -50,6 +50,19 @@ constexpr double kMinGridPx = 24.0;
 constexpr double kWheelZoomStep = 1.15;
 constexpr double kMinZoom = 0.05; ///< Relative to the last fit.
 constexpr double kMaxZoom = 200.0;
+/// Width:height a flat section is drawn at, at most: a street 100 times wider than deep is
+/// drawn 25 times taller.
+constexpr double kFlatDrawnAspect = 4.0;
+
+/*! The grid spacing for lines \p minUnits apart or more: 1, 2 or 5 times a power of 10. */
+double niceGridStep(double minUnits)
+{
+    const double decade = std::pow(10.0, std::floor(std::log10(minUnits)));
+    for (double m : {1.0, 2.0, 5.0})
+        if (m * decade >= minUnits * (1.0 - 1e-12))
+            return m * decade;
+    return 10.0 * decade;
+}
 
 QString gridLabel(double v, double step)
 {
@@ -344,24 +357,24 @@ void SectionGeometryCanvas::onStructureChanged_()
 
 double SectionGeometryCanvas::gridStep() const
 {
-    const double target = kMinGridPx / m_pixelsPerUnit;
-    const double decade = std::pow(10.0, std::floor(std::log10(target)));
-    for (double m : {1.0, 2.0, 5.0})
-        if (m * decade >= target * (1.0 - 1e-12))
-            return m * decade;
-    return 10.0 * decade;
+    return niceGridStep(kMinGridPx / m_pixelsPerUnit);
+}
+
+double SectionGeometryCanvas::gridStepY() const
+{
+    return niceGridStep(kMinGridPx / (m_pixelsPerUnit * m_verticalExaggeration));
 }
 
 QPointF SectionGeometryCanvas::mapToModel(const QPointF &px) const
 {
     return {m_center.x() + (px.x() - 0.5 * width()) / m_pixelsPerUnit,
-            m_center.y() - (px.y() - 0.5 * height()) / m_pixelsPerUnit};
+            m_center.y() - (px.y() - 0.5 * height()) / (m_pixelsPerUnit * m_verticalExaggeration)};
 }
 
 QPointF SectionGeometryCanvas::mapFromModel(const QPointF &model) const
 {
     return {0.5 * width() + (model.x() - m_center.x()) * m_pixelsPerUnit,
-            0.5 * height() - (model.y() - m_center.y()) * m_pixelsPerUnit};
+            0.5 * height() - (model.y() - m_center.y()) * m_pixelsPerUnit * m_verticalExaggeration};
 }
 
 QSize SectionGeometryCanvas::sizeHint() const
@@ -383,9 +396,14 @@ void SectionGeometryCanvas::zoomToExtents()
                    : QRectF();
     const double availW = std::max(1.0, width() - 2.0 * kFitMarginPx);
     const double availH = std::max(1.0, height() - 2.0 * kFitMarginPx);
+    // A flat section is drawn taller, by a ratio from its own proportions (never the pane's, so a
+    // resize does not change it), rounded down to a conventional one, never below 1.
+    m_verticalExaggeration = b.width() > 0.0 && b.height() > 0.0
+                                 ? snapExaggeration(b.width() / b.height() / kFlatDrawnAspect)
+                                 : 1.0;
     double s = 100.0;
     if (b.width() > 0.0 && b.height() > 0.0)
-        s = std::min(availW / b.width(), availH / b.height());
+        s = std::min(availW / b.width(), availH / (b.height() * m_verticalExaggeration));
     else if (b.width() > 0.0)
         s = availW / b.width();
     else if (b.height() > 0.0)
@@ -403,7 +421,8 @@ void SectionGeometryCanvas::zoomBy_(double factor, const QPointF &anchorPx)
                                  kMaxZoom * m_fitPixelsPerUnit);
     // Keep the model point under the cursor where it was.
     m_center = QPointF(anchor.x() - (anchorPx.x() - 0.5 * width()) / m_pixelsPerUnit,
-                       anchor.y() + (anchorPx.y() - 0.5 * height()) / m_pixelsPerUnit);
+                       anchor.y() + (anchorPx.y() - 0.5 * height()) /
+                                        (m_pixelsPerUnit * m_verticalExaggeration));
     m_viewTouched = true;
     update();
 }
@@ -522,14 +541,25 @@ int SectionGeometryCanvas::elementAt_(const QPointF &px) const
         return -1;
     const QVector<sg::SectionVertex> vs = m_points->vertices();
     const int n = int(vs.size());
-    const QPointF p = mapToModel(px);
+    // Measured on the screen, as the element is drawn (taller when the drawing is exaggerated).
     int best = -1;
-    double bestD = kHitPx / m_pixelsPerUnit;
+    double bestD = kHitPx;
     for (int i = 0; i < m_points->editableElements(); ++i) {
-        const double dist = sg::distanceToElement(vs[i], vs[(i + 1) % n], p);
-        if (dist <= bestD) {
-            bestD = dist;
-            best = i;
+        QPolygonF drawn;
+        for (const QPointF &q : sg::sampleElement(vs[i], vs[(i + 1) % n]))
+            drawn << mapFromModel(q);
+        drawn << mapFromModel({vs[(i + 1) % n].x, vs[(i + 1) % n].y});
+        for (int k = 0; k + 1 < drawn.size(); ++k) {
+            const QPointF a = drawn[k], d = drawn[k + 1] - a;
+            const double len2 = QPointF::dotProduct(d, d);
+            const double t =
+                len2 > 0.0 ? std::clamp(QPointF::dotProduct(px - a, d) / len2, 0.0, 1.0) : 0.0;
+            const QPointF off = px - (a + t * d);
+            const double dist = std::hypot(off.x(), off.y());
+            if (dist <= bestD) {
+                bestD = dist;
+                best = i;
+            }
         }
     }
     return best;
@@ -661,7 +691,8 @@ void SectionGeometryCanvas::mouseMoveEvent(QMouseEvent *event)
     const QPointF pos = event->position();
     if (m_drag == Drag::Pan) {
         const QPointF d = pos - m_lastMousePx;
-        m_center -= QPointF(d.x() / m_pixelsPerUnit, -d.y() / m_pixelsPerUnit);
+        m_center -=
+            QPointF(d.x() / m_pixelsPerUnit, -d.y() / (m_pixelsPerUnit * m_verticalExaggeration));
         m_lastMousePx = pos;
         m_viewTouched = true;
         update();
@@ -754,7 +785,9 @@ void SectionGeometryCanvas::mouseMoveEvent(QMouseEvent *event)
         if (!(mods & Qt::AltModifier)) {
             SectionSnapOptions options = m_snap;
             options.gridStep = gridStep();
+            options.gridStepY = gridStepY();
             options.tolerance = kHitPx / m_pixelsPerUnit;
+            options.toleranceY = kHitPx / (m_pixelsPerUnit * m_verticalExaggeration);
             options.angles = options.angles && !yOnly && !xOnly; // a diagonal moves both axes
             snap = snapVertexPosition(raw, m_dragIndex, vs, options);
             if (yOnly) {
@@ -929,13 +962,13 @@ void SectionGeometryCanvas::keyPressEvent(QKeyEvent *event)
     case Qt::Key_Up:
     case Qt::Key_Down:
         if (!m_selection.isEmpty() && m_drag == Drag::None) {
-            const double s = gridStep();
+            const double s = gridStep(), sy = gridStepY();
             const int k = event->key();
             nudgeSelection_(k == Qt::Key_Left    ? -s
                             : k == Qt::Key_Right ? s
                                                  : 0.0,
-                            k == Qt::Key_Down ? -s
-                            : k == Qt::Key_Up ? s
+                            k == Qt::Key_Down ? -sy
+                            : k == Qt::Key_Up ? sy
                                               : 0.0);
             return;
         }
@@ -967,8 +1000,9 @@ void SectionGeometryCanvas::paintEvent(QPaintEvent *)
     const QPalette &pal = palette();
     p.fillRect(rect(), pal.color(QPalette::Base));
 
-    // Grid, with labels along the bottom and left edges.
+    // Grid, with labels along the bottom and left edges; up and down its own when exaggerated.
     const double step = gridStep();
+    const double stepY = gridStepY();
     const QPointF lo = mapToModel(QPointF(0.0, height()));
     const QPointF hi = mapToModel(QPointF(width(), 0.0));
     QColor minor = pal.color(QPalette::Mid);
@@ -977,12 +1011,13 @@ void SectionGeometryCanvas::paintEvent(QPaintEvent *)
     const QColor labelInk = pal.color(QPalette::PlaceholderText);
     const QFontMetricsF fm(font());
     const double stepPx = step * m_pixelsPerUnit;
+    const double stepYPx = stepY * m_pixelsPerUnit * m_verticalExaggeration;
     // Label every line, or every few when the labels would touch.
     const long long labelEveryX = std::max(
         1LL, std::llround(std::ceil((fm.horizontalAdvance(gridLabel(-8.88888 * step, step)) + 8.0) /
                                     stepPx)));
     const long long labelEveryY =
-        std::max(1LL, std::llround(std::ceil(1.5 * fm.height() / stepPx)));
+        std::max(1LL, std::llround(std::ceil(1.5 * fm.height() / stepYPx)));
     for (long long k = std::llround(std::ceil(lo.x() / step)); k * step <= hi.x(); ++k) {
         const double x = mapFromModel({k * step, 0.0}).x();
         p.setPen(QPen(k == 0 ? axis : minor, 1.0));
@@ -992,14 +1027,26 @@ void SectionGeometryCanvas::paintEvent(QPaintEvent *)
             p.drawText(QPointF(x + 2.0, height() - 4.0), gridLabel(k * step, step));
         }
     }
-    for (long long k = std::llround(std::ceil(lo.y() / step)); k * step <= hi.y(); ++k) {
-        const double y = mapFromModel({0.0, k * step}).y();
+    for (long long k = std::llround(std::ceil(lo.y() / stepY)); k * stepY <= hi.y(); ++k) {
+        const double y = mapFromModel({0.0, k * stepY}).y();
         p.setPen(QPen(k == 0 ? axis : minor, 1.0));
         p.drawLine(QPointF(0.0, y), QPointF(width(), y));
         if (k % labelEveryY == 0) {
             p.setPen(labelInk);
-            p.drawText(QPointF(4.0, y - 3.0), gridLabel(k * step, step));
+            p.drawText(QPointF(4.0, y - 3.0), gridLabel(k * stepY, stepY));
         }
+    }
+    // A drawing taller than true says so, as the Section View does.
+    if (m_verticalExaggeration > 1.0) {
+        const QString note =
+            tr("vertical exaggeration V:H %1:1").arg(m_verticalExaggeration, 0, 'g', 3);
+        const double w = fm.horizontalAdvance(note);
+        const QRectF box(width() - w - 10.0, 4.0, w + 6.0, fm.height() + 2.0);
+        QColor back = pal.color(QPalette::Base);
+        back.setAlphaF(0.85);
+        p.fillRect(box, back);
+        p.setPen(labelInk);
+        p.drawText(box, Qt::AlignCenter, note);
     }
 
     if (m_parametric) {

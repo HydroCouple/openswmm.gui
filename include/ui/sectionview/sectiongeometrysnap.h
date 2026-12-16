@@ -26,11 +26,13 @@ namespace openswmmvis::sectionview
 
 /*! \brief What to snap to, in model units. */
 struct SectionSnapOptions {
-    bool grid = true;       ///< Round free axes to the grid.
-    bool vertices = true;   ///< Take another vertex's X or Y.
-    bool angles = true;     ///< Lie on a 45-degree diagonal from a neighbor.
-    double gridStep = 0.0;  ///< Grid spacing (> 0 for grid snapping).
-    double tolerance = 0.0; ///< Capture distance for vertex and angle snapping.
+    bool grid = true;        ///< Round free axes to the grid.
+    bool vertices = true;    ///< Take another vertex's X or Y.
+    bool angles = true;      ///< Lie on a 45-degree diagonal from a neighbor.
+    double gridStep = 0.0;   ///< Grid spacing (> 0 for grid snapping).
+    double tolerance = 0.0;  ///< Capture distance for vertex and angle snapping.
+    double gridStepY = 0.0;  ///< Grid spacing up and down on an exaggerated drawing; 0: gridStep.
+    double toleranceY = 0.0; ///< Capture distance up and down on one; 0: tolerance.
 };
 
 /*! \brief Where the vertex goes, and why (for drawing guides). */

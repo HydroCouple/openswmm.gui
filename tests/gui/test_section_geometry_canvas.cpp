@@ -406,6 +406,65 @@ private slots:
         QCOMPARE(raw.angleFrom, -1);
     }
 
+    void snapsEachAxisToItsOwnGridAndReach()
+    {
+        // As on a drawing exaggerated ten times up and down: the grid and the capture distance
+        // up and down are a tenth of those across.
+        const auto v = square();
+        SectionSnapOptions o;
+        o.angles = false;
+        o.gridStep = 0.5;
+        o.gridStepY = 0.05;
+        o.tolerance = 0.05;
+        o.toleranceY = 0.005;
+        auto r = snapVertexPosition({1.03, 0.43}, 2, v, o);
+        QCOMPARE(r.point.x(), 1.0); // vertex 1's X, within reach across
+        QCOMPARE(r.alignedXWith, 1);
+        QVERIFY(close(r.point.y(), 0.45)); // the grid up and down
+        QVERIFY(r.gridY && !r.gridX);
+
+        o.grid = false;
+        r = snapVertexPosition({0.62, 0.98}, 2, v, o); // 0.02 from vertex 3's Y: out of reach
+        QCOMPARE(r.point, QPointF(0.62, 0.98));
+        QCOMPARE(r.alignedYWith, -1);
+        r = snapVertexPosition({0.62, 0.997}, 2, v, o);
+        QCOMPARE(r.point.y(), 1.0);
+        QCOMPARE(r.alignedYWith, 3);
+
+        // Left at 0, the vertical ones are those across.
+        o.grid = true;
+        o.gridStepY = 0.0;
+        o.toleranceY = 0.0;
+        o.gridStep = 0.25;
+        r = snapVertexPosition({0.66, 0.2}, 2, v, o);
+        QCOMPARE(r.point, QPointF(0.75, 0.25));
+        r = snapVertexPosition({0.62, 0.98}, 2, v, o);
+        QCOMPARE(r.alignedYWith, 3);
+    }
+
+    void snapsToADiagonalWithinItsDrawnReach()
+    {
+        // The diagonal is a true 1:1 slope, drawn ten times steeper; its capture distance is
+        // measured as drawn, square to the line on the screen.
+        const auto v = square();
+        SectionSnapOptions o;
+        o.grid = false;
+        o.vertices = false;
+        o.tolerance = 0.05;
+        // 0.06 off the line up and down: within reach at true scale (0.06 / sqrt 2 = 0.042) ...
+        auto r = snapVertexPosition({1.56, 0.5}, 2, v, o);
+        QCOMPARE(r.angleFrom, 1);
+        // ... but not ten times exaggerated (0.06 / sqrt(1.01) = 0.0597).
+        o.toleranceY = 0.005;
+        r = snapVertexPosition({1.56, 0.5}, 2, v, o);
+        QCOMPARE(r.angleFrom, -1);
+        QCOMPARE(r.point, QPointF(1.56, 0.5));
+        // 0.03 off: within reach either way, and on the 1:1 line from (1, 0).
+        r = snapVertexPosition({1.52, 0.49}, 2, v, o);
+        QCOMPARE(r.angleFrom, 1);
+        QVERIFY(close(r.point.x() - 1.0, r.point.y()));
+    }
+
     // ── Canvas view ─────────────────────────────────────────────────────────
 
     void viewIsEqualAspectWithYUp()
@@ -447,6 +506,141 @@ private slots:
         QVERIFY(closePt(c.mapToModel(at), before, 1e-9));
         doubleClick(&c, at, Qt::MiddleButton);
         QVERIFY(close(c.pixelsPerUnit(), ppu));
+    }
+
+    void flatSectionsAreDrawnTallerByAConventionalRatio()
+    {
+        // 40 across and 1 deep: drawn at 4:1, so ten times taller (V:H 10:1).
+        const QVector<SectionVertex> flat{
+            {0.0, 0.0, 0.0}, {40.0, 0.0, 0.0}, {40.0, 1.0, 0.0}, {0.0, 1.0, 0.0}};
+        SectionGeometryProvider p(QStringLiteral("FLAT"));
+        QVERIFY(p.setAllVertices(flat));
+        SectionGeometryCanvas c;
+        setUp(c, &p, nullptr);
+        QCOMPARE(c.verticalExaggeration(), 10.0);
+        const QPointF o = c.mapFromModel({0, 0}), x1 = c.mapFromModel({1, 0}),
+                      y1 = c.mapFromModel({0, 1});
+        QVERIFY(close(o.y() - y1.y(), 10.0 * (x1.x() - o.x())));
+        QVERIFY(closePt(c.mapToModel(c.mapFromModel({13.3, 0.7})), QPointF(13.3, 0.7)));
+        QVERIFY(c.rect().contains(o.toPoint()));
+        QVERIFY(c.rect().contains(c.mapFromModel({40, 1}).toPoint()));
+        // Its own grid up and down, finer than the one across, lines still 24 px apart or more.
+        QVERIFY(c.gridStepY() < c.gridStep());
+        QVERIFY(c.gridStepY() * c.pixelsPerUnit() * 10.0 >= 24.0);
+        const double mant = c.gridStepY() / std::pow(10.0, std::floor(std::log10(c.gridStepY())));
+        QVERIFY(close(mant, 1.0) || close(mant, 2.0) || close(mant, 5.0));
+        // And drawn there: a line one step above the top edge, none half a step further, seen
+        // between two lines across.
+        {
+            const double gx = c.gridStep(), gy = c.gridStepY();
+            QVERIFY(std::fmod(1.0 + gy, gx) != 0.0);
+            const QImage img = c.grab().toImage();
+            const qreal dpr = img.devicePixelRatio();
+            const QColor base = c.palette().color(QPalette::Base);
+            const auto inked = [&](double y) {
+                const QPointF at = c.mapFromModel({20.0 + 0.5 * gx, y}) * dpr;
+                for (int dy = -1; dy <= 1; ++dy)
+                    if (img.pixelColor(int(at.x()), int(at.y()) + dy) != base)
+                        return true;
+                return false;
+            };
+            QVERIFY(inked(1.0 + gy));
+            QVERIFY(!inked(1.0 + 1.5 * gy));
+        }
+        // The wheel zoom keeps the point under the cursor up and down too.
+        const QPointF at(130.0, 170.0);
+        const QPointF before = c.mapToModel(at);
+        QWheelEvent wheel(at, c.mapToGlobal(at), QPoint(), QPoint(0, 120), Qt::NoButton,
+                          Qt::NoModifier, Qt::NoScrollPhase, false);
+        QCoreApplication::sendEvent(&c, &wheel);
+        QVERIFY(closePt(c.mapToModel(at), before, 1e-9));
+        QCOMPARE(c.verticalExaggeration(), 10.0);
+        // So does a middle-button drag, for the point it grabbed.
+        const QPointF grab(200.0, 200.0), to(225.0, 230.0);
+        const QPointF held = c.mapToModel(grab);
+        mouse(&c, QEvent::MouseButtonPress, grab, Qt::MiddleButton, Qt::MiddleButton);
+        mouse(&c, QEvent::MouseMove, to, Qt::NoButton, Qt::MiddleButton);
+        mouse(&c, QEvent::MouseButtonRelease, to, Qt::MiddleButton, Qt::NoButton);
+        QVERIFY(closePt(c.mapToModel(to), held, 1e-9));
+
+        // Held while the section changes, so nothing moves under the pointer; chosen again when
+        // the view is fitted: 40 x 4 is 10:1, drawn 2.5 times taller.
+        QVERIFY(p.setVertexAt(2, 40.0, 4.0) && p.setVertexAt(3, 0.0, 4.0));
+        QCOMPARE(c.verticalExaggeration(), 10.0);
+        c.zoomToExtents();
+        QCOMPARE(c.verticalExaggeration(), 2.5);
+
+        // Never flattened, and true to shape where the section is not flat: 5:1 rounds down to 1.
+        QVERIFY(p.setAllVertices({{0, 0, 0}, {5, 0, 0}, {5, 1, 0}, {0, 1, 0}}));
+        c.zoomToExtents();
+        QCOMPARE(c.verticalExaggeration(), 1.0);
+        QVERIFY(p.setAllVertices({{0, 0, 0}, {1, 0, 0}, {1, 40, 0}, {0, 40, 0}}));
+        c.zoomToExtents();
+        QCOMPARE(c.verticalExaggeration(), 1.0);
+        QCOMPARE(c.gridStepY(), c.gridStep());
+
+        // A wide, short pane fits the height as drawn, not the true one.
+        QVERIFY(p.setAllVertices(flat));
+        c.resize(800, 160);
+        c.zoomToExtents();
+        QCOMPARE(c.verticalExaggeration(), 10.0);
+        QVERIFY(c.rect().contains(c.mapFromModel({0, 0}).toPoint()));
+        QVERIFY(c.rect().contains(c.mapFromModel({40, 1}).toPoint()));
+    }
+
+    void exaggeratedDrawingsSnapNudgeAndPickAsDrawn()
+    {
+        const QVector<SectionVertex> flat{
+            {0.0, 0.0, 0.0}, {40.0, 0.0, 0.0}, {40.0, 1.0, 0.0}, {0.0, 1.0, 0.0}};
+        SectionGeometryProvider p(QStringLiteral("FLAT"));
+        QVERIFY(p.setAllVertices(flat));
+        QUndoStack stack;
+        SectionGeometryCanvas c;
+        setUp(c, &p, &stack, true);
+        c.setSnapToVertices(false);
+        c.setSnapToAngles(false);
+        QCOMPARE(c.verticalExaggeration(), 10.0);
+        const double gx = c.gridStep(), gy = c.gridStepY();
+
+        // A vertex dragged up lands on the grid drawn up and down, not on the one across.
+        dragTo(&c, c.mapFromModel({40.0, 1.0}), c.mapFromModel({40.0, 1.37}));
+        QVERIFY2(close(p.vertexAt(2).y, std::round(1.37 / gy) * gy),
+                 qPrintable(QString::number(p.vertexAt(2).y)));
+        QVERIFY(std::round(1.37 / gy) * gy != std::round(1.37 / gx) * gx);
+        stack.undo();
+        QVERIFY(p.params().vertices == flat);
+
+        // The arrow keys move by the grid of their own axis.
+        c.setSelectedVertices({2});
+        QTest::keyClick(&c, Qt::Key_Up);
+        QVERIFY(close(p.vertexAt(2).y, 1.0 + gy));
+        QTest::keyClick(&c, Qt::Key_Right);
+        QVERIFY(close(p.vertexAt(2).x, 40.0 + gx));
+        stack.undo();
+        stack.undo();
+        c.setSelectedVertices({});
+
+        // It lines up with another vertex only within reach as drawn: 30 px below vertex 3's
+        // level is out of reach up and down, 4 px is in.
+        c.setSnapToGrid(false);
+        c.setSnapToVertices(true);
+        const double ppuY = c.pixelsPerUnit() * c.verticalExaggeration();
+        dragTo(&c, c.mapFromModel({40.0, 1.0}), c.mapFromModel({30.0, 1.0}) + QPointF(0.0, 30.0));
+        QVERIFY(close(p.vertexAt(2).y, 1.0 - 30.0 / ppuY, 1e-6));
+        stack.undo();
+        dragTo(&c, c.mapFromModel({40.0, 1.0}), c.mapFromModel({30.0, 1.0}) + QPointF(0.0, 4.0));
+        QCOMPARE(p.vertexAt(2).y, 1.0);
+        stack.undo();
+        c.setSnapToVertices(false);
+
+        // A double-click picks the element within reach on the screen: 20 px above the bed is
+        // nothing, 4 px above it is the bed.
+        const QPointF bed = c.mapFromModel({20.0, 0.0});
+        doubleClick(&c, bed - QPointF(0.0, 20.0));
+        QCOMPARE(p.vertexCount(), 4);
+        doubleClick(&c, bed - QPointF(0.0, 4.0));
+        QCOMPARE(p.vertexCount(), 5);
+        QVERIFY(close(p.vertexAt(1).x, 20.0, 1e-6));
     }
 
     // ── Vertex drags ────────────────────────────────────────────────────────

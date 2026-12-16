@@ -444,6 +444,18 @@ void paintDiagramDimension(QPainter &p, const QPointF &fromPx, const QPointF &to
  */
 [[nodiscard]] QColor diagramStrokeColor(DiagramRole role, const QPalette &palette);
 
+/*!
+ * Round an exaggeration to the nearest conventional value at or below it.
+ *
+ * Profile sheets are annotated "V:H 10:1", not "V:H 14.7:1" — a ratio that
+ * drifts with the pane width tells the reader nothing they can hold on to.
+ * Rounding DOWN keeps the drawing no more distorted than the annotation says.
+ * @param[in] ve Requested ratio; finite positive normally, no separate validation.
+ * @return Greatest conventional 1..100 entry <= request, floored at 1 and capped 100. NaN yields 1,
+ *   positive infinity 100. Pure lookup, not nearest-rounding or arbitrary larger-scale extension.
+ */
+[[nodiscard]] double snapExaggeration(double ve);
+
 } // namespace openswmmvis::sectionview
 
 #endif // OPENSWMMVIS_SECTIONVIEW_SECTIONDIAGRAM_H

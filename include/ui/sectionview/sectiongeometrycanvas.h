@@ -146,10 +146,18 @@ public:
     void setSnapToVertices(bool on) { m_snap.vertices = on; }
     void setSnapToAngles(bool on) { m_snap.angles = on; }
 
-    /** @return Grid spacing in model units at the current zoom (1, 2 or 5 times a power of 10). */
+    /** @return Grid spacing across in model units at the current zoom (1, 2 or 5 times a power
+     *  of 10). */
     double gridStep() const;
-    /** @return Screen pixels per model unit at the current zoom. */
+    /** @return Grid spacing up and down: gridStep() unless the drawing is exaggerated. */
+    double gridStepY() const;
+    /** @return Screen pixels per model unit across at the current zoom; up and down it is this
+     *  times verticalExaggeration(). */
     double pixelsPerUnit() const noexcept { return m_pixelsPerUnit; }
+    /** @return How many times taller than wide the drawing is drawn (V:H): 1 for true shape.
+     *  A flat section (a street, a wide channel) is drawn taller, by a conventional ratio taken
+     *  from its own proportions when the view is fitted, and the drawing says so. */
+    double verticalExaggeration() const noexcept { return m_verticalExaggeration; }
     QPointF mapToModel(const QPointF &px) const;
     QPointF mapFromModel(const QPointF &model) const;
 
@@ -223,6 +231,7 @@ private:
     SectionSnapResult m_lastSnap; ///< Guides shown while a vertex is dragged.
 
     double m_pixelsPerUnit = 100.0;
+    double m_verticalExaggeration = 1.0; ///< V:H, chosen when the view is fitted.
     double m_fitPixelsPerUnit =
         100.0;                  ///< Zoom of the last fit; zooming stays within a range of it.
     QPointF m_center;           ///< Model point at the widget's center.
