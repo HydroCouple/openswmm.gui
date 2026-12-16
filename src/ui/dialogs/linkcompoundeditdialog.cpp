@@ -27,12 +27,15 @@
 #include "inlet/inletregistry.h"
 #include "ui/dialogs/inleteditordialog.h"
 #include "ui/editors/dataobjectdraftsession.h"
+#include "ui/editors/dataobjectstructureedit.h" // stepTarget
+#include "ui/models/transectstationtablemodel.h"
 #include "ui/properties/xsectshapegeom.h" // shared shape/geom metadata
 #include "ui/sectionview/parametricsection.h"
 #include "ui/sectionview/sectiongeometrycanvas.h"
 #include "ui/sectionview/sectiongeometryeditor.h"
 #include "ui/sectionview/sectionmodelbuilders.h"
 #include "ui/sectionview/sectionpreviewwidget.h"
+#include "ui/sectionview/transectpoints.h"
 #include "ui/sectionview/xsectdimensionhandles.h"
 #include "ui/sectionview/xsecticonrenderer.h"
 #include "ui/sectionview/xsectsampler.h"
@@ -301,7 +304,7 @@ LinkCompoundEditDialog::LinkCompoundEditDialog(LinkCompoundEditRef ref, QWidget 
              [this] {
                  openswmmvis::XsectRecord draft;
                  xsectDraft(draft);
-                 return (sameSection(draft, m_xsBase) ? 0 : 1) + editedCurveCount();
+                 return (sameSection(draft, m_xsBase) ? 0 : 1) + editedSharedCount();
              },
              [this](QString *why) { return applyXsectDraft(why); },
              [this] { loadXsectFromEngine(); }},
@@ -622,6 +625,15 @@ void LinkCompoundEditDialog::buildXSectionPage()
         m_xsGeometryUndo->setObjectName(QStringLiteral("xsectGeometryUndo"));
         m_xsDimensionUndo = new QUndoStack(this);
         m_xsDimensionUndo->setObjectName(QStringLiteral("xsectDimensionUndo"));
+        // An IRREGULAR conduit's transect: its stations on the drawing and in this table, each
+        // edit one step of the transect's own Undo.
+        m_xsTransectUndo = new QUndoStack(this);
+        m_xsTransectUndo->setObjectName(QStringLiteral("xsectTransectUndo"));
+        m_xsStationTable = new openswmmvis::ui::TransectStationTableModel(this);
+        m_xsStationTable->setUndoStack(m_xsTransectUndo);
+        const QString length = previewUnits().lengthLabel;
+        m_xsStationTable->setUnitsSuffix(length.isEmpty() ? QString()
+                                                          : QStringLiteral("(%1)").arg(length));
         m_xsEditor = new openswmmvis::sectionview::SectionGeometryEditor(m_xsViewStack);
         m_xsEditor->setObjectName(QStringLiteral("xsectGeometryEditor"));
         m_xsEditor->setUndoStack(m_xsGeometryUndo);
@@ -1201,6 +1213,7 @@ bool LinkCompoundEditDialog::eventFilter(QObject *object, QEvent *event)
 void LinkCompoundEditDialog::loadXsectFromEngine()
 {
     clearCurveDrafts(); // the picked curve is seeded again from the model
+    clearTransectDrafts();
     if (m_xsDimensionUndo)
         m_xsDimensionUndo->clear(); // its steps set the boxes the model refills
     const int idx = linkIdx();
@@ -1383,6 +1396,39 @@ bool LinkCompoundEditDialog::applyXsectDraft(QString *why)
         }});
     }
 
+    // Edited transects, each with the conduits drawn from it.
+    using openswmmvis::transect::TransectProvider;
+    using openswmmvis::transect::TransectRegistry;
+    auto *transects = m_ref.layer
+                          ? qobject_cast<TransectRegistry *>(m_ref.layer->ensureTransectRegistry())
+                          : nullptr;
+    QStringList transectNames = m_xsTransectDrafts.keys();
+    transectNames.sort(Qt::CaseInsensitive);
+    for (const QString &name : std::as_const(transectNames)) {
+        const TransectDraft draftTransect = m_xsTransectDrafts.value(name);
+        if (draftTransect.copy->params() == draftTransect.base)
+            continue;
+        if (!draftTransect.points->validation().ok()) {
+            *why = tr("transect %1: %2").arg(name, draftTransect.points->validation().message);
+            return false;
+        }
+        TransectProvider *live = transects ? transects->findByName(name) : nullptr;
+        if (!live) {
+            *why = tr("transect %1 was removed from the model elsewhere").arg(name);
+            return false;
+        }
+        // The transect Apply saw, or the one of that name once Undo brought it back.
+        edits.push_back(
+            {[registry = QPointer<TransectRegistry>(transects), layer, hadLayer,
+              transectEngine = transects->engineHandle(), seen = QPointer<TransectProvider>(live),
+              name, before = live->params(), after = draftTransect.copy->params()](bool forward) {
+                if (!registry || (hadLayer && !layer) || registry->engineHandle() != transectEngine)
+                    return false;
+                TransectProvider *p = openswmmvis::ui::stepTarget(registry.data(), seen, name);
+                return p && registry->writeTransect(p, forward ? after : before);
+            }});
+    }
+
     if (!sameSection(draft, m_xsBase)) {
         XsectRecord before;
         if (!engine || !openswmmvis::readLinkXsectRecord(engine, m_ref.linkName, before)) {
@@ -1453,6 +1499,11 @@ void LinkCompoundEditDialog::syncXsectEditor()
     const bool isNew = known != m_xsCurveDrafts.cend() && known->isNew;
     sg::SectionGeometryProvider *draft =
         shape == SWMM_XSECT_POLYGON && (curve >= 0 || isNew) ? curveDraft(name) : nullptr;
+    // An IRREGULAR conduit's picked transect is drawn from its draft.
+    const QString transectName =
+        shape == openswmmvis::kXsectIrregularId ? m_xsTransectPicker->currentText() : QString();
+    openswmmvis::sectionview::TransectPoints *transect =
+        transectName.isEmpty() ? nullptr : transectDraft(transectName);
     // A parametric shape is drawn in the editor at the geom boxes' values.
     const bool parametric = cur && isParametricShape(shape);
     if (parametric) {
@@ -1469,12 +1520,45 @@ void LinkCompoundEditDialog::syncXsectEditor()
             m_xsEditor->canvas()->zoomToExtents();
         }
     }
-    m_xsViewStack->setCurrentWidget(draft || parametric ? static_cast<QWidget *>(m_xsEditor)
-                                                        : m_xsPreview);
+    m_xsViewStack->setCurrentWidget(
+        draft || parametric || transect ? static_cast<QWidget *>(m_xsEditor) : m_xsPreview);
     // The conversion note stays with the curve it describes.
     const bool converted = draft && name == m_xsConversion.curve;
     m_xsConvertNote->setText(converted ? m_xsConversion.note : QString());
     m_xsConvertNote->setVisible(converted);
+    if (transect) {
+        if (transectName != m_xsEditorTransect || m_xsEditor->source() != transect) {
+            if (transectName != m_xsEditorTransect)
+                m_xsTransectUndo->clear(); // its steps edit the transect shown before
+            m_xsEditorTransect = transectName;
+            m_xsStationTable->setProvider(transect->transect());
+            m_xsEditor->setPoints(transect, m_xsStationTable, tr("Stations"));
+            m_xsEditor->setUndoStack(m_xsTransectUndo);
+            m_xsEditor->propertiesChart()->setReference(QString(), {});
+            // Every other IRREGULAR conduit drawn from this transect changes with it on Apply.
+            QStringList users;
+            const int self = linkIdx();
+            const int transectCount = swmm_transect_count(m_ref.engine);
+            for (int i = 0, n = swmm_link_count(m_ref.engine); i < n; ++i) {
+                int shape = -1;
+                double g[4]{};
+                if (i == self ||
+                    swmm_link_get_xsect(m_ref.engine, i, &shape, &g[0], &g[1], &g[2], &g[3]) !=
+                        SWMM_OK ||
+                    shape != openswmmvis::kXsectIrregularId || !std::isfinite(g[0]))
+                    continue;
+                const long t = std::lround(g[0]);
+                const char *id =
+                    t >= 0 && t < transectCount ? swmm_transect_id(m_ref.engine, int(t)) : nullptr;
+                if (id && QString::fromUtf8(id) == transectName)
+                    if (const char *link = swmm_link_id(m_ref.engine, i))
+                        users << QString::fromUtf8(link);
+            }
+            m_xsCurveUsers->setText(alsoUsedBy(users));
+        }
+        m_xsCurveUsers->setVisible(!m_xsCurveUsers->text().isEmpty());
+        return;
+    }
     if (!draft) {
         m_xsCurveUsers->hide();
         return;
@@ -1509,15 +1593,20 @@ void LinkCompoundEditDialog::syncXsectEditor()
             if (const char *id = swmm_link_id(m_ref.engine, i))
                 users << QString::fromUtf8(id);
         }
-        constexpr int kNamed = 5;
-        QString list = users.mid(0, kNamed).join(QStringLiteral(", "));
-        if (users.size() > kNamed)
-            list = tr("%1 and %n more", nullptr, int(users.size()) - kNamed).arg(list);
-        m_xsCurveUsers->setText(
-            users.isEmpty() ? QString()
-                            : tr("Also used by %1: Apply changes their sections too.").arg(list));
+        m_xsCurveUsers->setText(alsoUsedBy(users));
     }
     m_xsCurveUsers->setVisible(!m_xsCurveUsers->text().isEmpty());
+}
+
+QString LinkCompoundEditDialog::alsoUsedBy(const QStringList &users) const
+{
+    if (users.isEmpty())
+        return {};
+    constexpr int kNamed = 5;
+    QString list = users.mid(0, kNamed).join(QStringLiteral(", "));
+    if (users.size() > kNamed)
+        list = tr("%1 and %n more", nullptr, int(users.size()) - kNamed).arg(list);
+    return tr("Also used by %1: Apply changes their sections too.").arg(list);
 }
 
 openswmmvis::sectiongeometry::SectionGeometryProvider *
@@ -1588,6 +1677,64 @@ bool LinkCompoundEditDialog::linkDraftUses(const QString &name) const
            m_xsCurvePicker->currentText() == name;
 }
 
+openswmmvis::sectionview::TransectPoints *LinkCompoundEditDialog::transectDraft(const QString &name)
+{
+    using openswmmvis::transect::TransectProvider;
+    auto *registry = m_ref.layer ? qobject_cast<openswmmvis::transect::TransectRegistry *>(
+                                       m_ref.layer->ensureTransectRegistry())
+                                 : nullptr;
+    const TransectProvider *live = registry ? registry->findByName(name) : nullptr;
+    if (!live)
+        return nullptr;
+    const bool prevSuppress = m_xsSuppressApply;
+    auto it = m_xsTransectDrafts.find(name);
+    if (it == m_xsTransectDrafts.end()) {
+        auto *copy = new TransectProvider(name, this);
+        m_xsSuppressApply = true;
+        copy->setParams(live->params());
+        m_xsSuppressApply = prevSuppress;
+        auto *points = new openswmmvis::sectionview::TransectPoints(copy, previewUnits().si, copy);
+        const auto edited = [this] {
+            if (!m_xsSuppressApply)
+                xsectEdited();
+        };
+        connect(copy, &TransectProvider::pointsChanged, this, edited);
+        connect(copy, &TransectProvider::pointsInserted, this, edited);
+        connect(copy, &TransectProvider::pointsRemoved, this, edited);
+        it = m_xsTransectDrafts.insert(name, {copy, live->params(), points});
+    } else if (it->copy->params() == it->base && !(it->base == live->params())) {
+        // Unedited, and the model's transect changed since it was seeded; an edited draft is kept
+        // until Apply or Revert.
+        it->base = live->params();
+        m_xsSuppressApply = true;
+        it->copy->setParams(it->base);
+        m_xsSuppressApply = prevSuppress;
+        if (name == m_xsEditorTransect)
+            m_xsTransectUndo->clear(); // its steps were recorded against the old stations
+    }
+    return it->points;
+}
+
+void LinkCompoundEditDialog::clearTransectDrafts()
+{
+    if (!m_xsEditor)
+        return;
+    m_xsTransectUndo->clear(); // the editor is off the drafts: clearCurveDrafts() runs first
+    m_xsStationTable->setProvider(nullptr);
+    m_xsEditorTransect.clear();
+    for (const TransectDraft &draft : std::as_const(m_xsTransectDrafts))
+        delete draft.copy; // and its points
+    m_xsTransectDrafts.clear();
+}
+
+int LinkCompoundEditDialog::editedSharedCount() const
+{
+    int edited = editedCurveCount();
+    for (const TransectDraft &draft : m_xsTransectDrafts)
+        edited += draft.copy->params() == draft.base ? 0 : 1;
+    return edited;
+}
+
 void LinkCompoundEditDialog::convertToPolygon()
 {
     namespace sg = openswmmvis::sectiongeometry;
@@ -1608,7 +1755,11 @@ void LinkCompoundEditDialog::convertToPolygon()
         auto *reg = m_ref.layer ? qobject_cast<openswmmvis::transect::TransectRegistry *>(
                                       m_ref.layer->ensureTransectRegistry())
                                 : nullptr;
-        const openswmmvis::transect::TransectProvider *t = reg ? reg->findByName(name) : nullptr;
+        // The transect as drawn: its draft, edited or not.
+        const auto drawn = m_xsTransectDrafts.constFind(name);
+        const openswmmvis::transect::TransectProvider *t =
+            drawn != m_xsTransectDrafts.cend() ? drawn->copy
+                                               : (reg ? reg->findByName(name) : nullptr);
         if (!t)
             return;
         boundary = sg::transectBoundary(t->allPoints(), t->stationMultiplier());

@@ -128,6 +128,18 @@ public:
      */
     void *engineHandle() const noexcept { return m_engineHandle; }
 
+    /**
+     * @brief Put \p target into \p live and its engine transect, read the engine back, and say
+     *        whether the model kept it.
+     * @param[in] live A provider of this registry (borrowed, non-null).
+     * @param[in] target The transect's settings and stations to write.
+     * @return Whether \p live, as read back from the engine, equals \p target (relative 1e-9).
+     * @details Views and the project's edited mark follow \p live's signals. Without a cached
+     *          engine handle only \p live changes. Used by Apply of the transect editor and of the
+     *          cross-section dialog, and by their Undo / Redo.
+     */
+    bool writeTransect(TransectProvider *live, const TransectProvider::Params &target);
+
 signals:
     /**
      * @brief Announce a provider after registration and signal wiring.

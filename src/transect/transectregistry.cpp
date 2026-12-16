@@ -216,6 +216,16 @@ int TransectRegistry::saveToEngine()
     return saveToEngine(m_engineHandle);
 }
 
+bool TransectRegistry::writeTransect(TransectProvider *live, const TransectProvider::Params &target)
+{
+    live->setParams(target); // views and the project's edited mark follow its signals
+    if (m_engineHandle) {
+        saveToEngine(m_engineHandle, live->name());
+        loadFromEngine(m_engineHandle, live->name()); // what the model holds now
+    }
+    return live->params().sameAs(target, 1e-9);
+}
+
 int TransectRegistry::saveToEngine(void *engineHandle, const QString &onlyName)
 {
     if (!engineHandle)

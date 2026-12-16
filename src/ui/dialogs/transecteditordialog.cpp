@@ -81,20 +81,6 @@ private:
     openswmmvis::transect::TransectProvider::Params m_before, m_after;
 };
 
-/*! Put \p target into \p live and its engine transect, read the engine back
- *  and say whether the model kept it. Used by Apply, its undo / redo, and to
- *  restore a deleted transect's settings when Undo brings it back. */
-bool writeTransect(openswmmvis::transect::TransectRegistry *registry,
-                   openswmmvis::transect::TransectProvider *live,
-                   const openswmmvis::transect::TransectProvider::Params &target)
-{
-    live->setParams(target); // views and the project's edited mark follow its signals
-    if (void *engine = registry->engineHandle()) {
-        registry->saveToEngine(engine, live->name());
-        registry->loadFromEngine(engine, live->name()); // what the model holds now
-    }
-    return live->params().sameAs(target, 1e-9);
-}
 } // namespace
 
 using openswmmvis::transect::TransectProvider;
@@ -878,7 +864,7 @@ void TransectEditorDialog::deleteCurrentSilently()
         return;
     const QString name = m_current->name();
     const auto restore = [registry = m_registry, kept = m_current->params()](TransectProvider *p) {
-        return registry && writeTransect(registry.data(), p, kept);
+        return registry && registry->writeTransect(p, kept);
     };
     if (!DataObjectDraftSession::commit({deleteObjectEdit(m_registry.data(), name, restore)},
                                         m_undoStack, tr("Delete transect %1").arg(name)))
@@ -1304,7 +1290,7 @@ bool TransectEditorDialog::applyDrafts_(QString *reason)
             if (!registry || (hadLayer && !layer) || registry->engineHandle() != engine)
                 return false;
             TransectProvider *p = stepTarget(registry.data(), live, name);
-            return p && writeTransect(registry.data(), p, forward ? after : before);
+            return p && registry->writeTransect(p, forward ? after : before);
         }});
     }
     if (edits.isEmpty())

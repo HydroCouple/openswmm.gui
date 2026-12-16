@@ -15,6 +15,7 @@
 #include "ui/sectionview/parametricsection.h"
 #include "ui/sectionview/sectiondepthscrubber.h"
 #include "ui/sectionview/sectiongeometrycanvas.h"
+#include "ui/sectionview/sectionpoints.h"
 #include "ui/sectionview/sectionstatusstrip.h"
 #include "ui/widgets/sectionpropertieschartview.h"
 
@@ -88,6 +89,8 @@ void SectionGeometryEditor::setProvider(sectiongeometry::SectionGeometryProvider
 {
     m_provider = provider;
     m_parametric = nullptr;
+    m_points = nullptr;
+    showTable_(m_table, tr("Vertices"));
     m_canvas->setProvider(provider);
     m_scrubber->setProvider(provider);
     m_table->setProvider(provider);
@@ -95,6 +98,36 @@ void SectionGeometryEditor::setProvider(sectiongeometry::SectionGeometryProvider
     m_strip->setProvider(provider);
     m_tabs->setTabVisible(m_tabs->indexOf(m_tableView), true);
     m_canvas->zoomToExtents();
+}
+
+void SectionGeometryEditor::setPoints(SectionPoints *points, QAbstractItemModel *table,
+                                      const QString &title)
+{
+    m_provider = nullptr;
+    m_parametric = nullptr;
+    m_points = points;
+    m_table->setProvider(nullptr);
+    showTable_(table, title);
+    m_canvas->setPoints(points);
+    m_scrubber->setProvider(points);
+    m_chart->setProvider(points);
+    m_strip->setProvider(points);
+    m_tabs->setTabVisible(m_tabs->indexOf(m_tableView), true);
+    m_canvas->zoomToExtents();
+}
+
+void SectionGeometryEditor::showTable_(QAbstractItemModel *model, const QString &title)
+{
+    const int tab = m_tabs->indexOf(m_tableView);
+    m_tabs->setTabText(tab, title);
+    m_tableView->setAccessibleName(title);
+    if (m_tableView->model() == model)
+        return;
+    QItemSelectionModel *old = m_tableView->selectionModel();
+    m_tableView->setModel(model);
+    // One selection for the drawing and the table: row i is vertex i.
+    m_canvas->setSelectionModel(m_tableView->selectionModel());
+    delete old; // the view does not delete the selection model it replaces
 }
 
 sectiongeometry::SectionGeometryProvider *SectionGeometryEditor::provider() const
@@ -106,6 +139,7 @@ void SectionGeometryEditor::setParametricSection(ParametricSection *section)
 {
     m_provider = nullptr;
     m_parametric = section;
+    m_points = nullptr;
     m_table->setProvider(nullptr);
     m_canvas->setParametricSection(section);
     m_scrubber->setProvider(section);
@@ -118,6 +152,8 @@ sectiongeometry::SectionSource *SectionGeometryEditor::source() const
 {
     if (m_parametric)
         return m_parametric.data();
+    if (m_points)
+        return m_points.data();
     return m_provider.data();
 }
 

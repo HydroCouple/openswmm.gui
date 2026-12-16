@@ -12,6 +12,9 @@
  *
  * A parametric shape (ParametricSection) is shown the same way without the Vertices tab: the
  * drawing, the depth scrubber, the Properties tab and the status strip.
+ *
+ * Any other point source (SectionPoints, e.g. a transect's stations) is shown with the host's own
+ * table in the Vertices tab's place, under the host's title; row i of that table is vertex i.
  * @copyright Copyright (c) 2026 Caleb Buahin. All rights reserved.
  */
 
@@ -21,6 +24,7 @@
 #include <QPointer>
 #include <QWidget>
 
+class QAbstractItemModel;
 class QAction;
 class QTableView;
 class QTabWidget;
@@ -43,6 +47,7 @@ namespace openswmmvis::sectionview
 
 class ParametricSection;
 class SectionDepthScrubber;
+class SectionPoints;
 class SectionGeometryCanvas;
 class SectionStatusStrip;
 
@@ -60,7 +65,11 @@ public:
     /** @brief Show \p section (borrowed; null shows nothing) in place of a provider, without the
      *  Vertices tab; the Properties tab comes to the front. */
     void setParametricSection(ParametricSection *section);
-    /** @return The section shown: the provider, or the parametric section, or null. */
+    /** @brief Show and edit \p points (borrowed; null shows nothing) with \p table (borrowed; row
+     *  i is vertex i) in the Vertices tab's place, titled \p title. The host gives \p table its
+     *  undo stack and units. The view is fitted to the points. */
+    void setPoints(SectionPoints *points, QAbstractItemModel *table, const QString &title);
+    /** @return The section shown: the provider, the parametric section, the points, or null. */
     sectiongeometry::SectionSource *source() const;
     /** @brief Edits become commands on \p stack (borrowed; null edits the provider directly), and
      *  Undo / Redo act on it. */
@@ -75,8 +84,12 @@ public:
     SectionGeometryCanvas *canvas() const noexcept { return m_canvas; }
 
 private:
+    /** @brief The Vertices tab shows \p model under \p title; the drawing shares its selection. */
+    void showTable_(QAbstractItemModel *model, const QString &title);
+
     QPointer<sectiongeometry::SectionGeometryProvider> m_provider;
     QPointer<ParametricSection> m_parametric;
+    QPointer<SectionPoints> m_points; ///< shown by setPoints()
     SectionGeometryCanvas *m_canvas = nullptr;
     SectionDepthScrubber *m_scrubber = nullptr;
     ui::SectionVertexTableModel *m_table = nullptr;

@@ -34,6 +34,7 @@
 #include "ui/sectionview/sectionmodelbuilders.h"
 #include "ui/sectionview/sectionpreviewwidget.h"
 #include "ui/sectionview/sectionstatusstrip.h"
+#include "ui/sectionview/transectpoints.h"
 #include "ui/sectionview/xsectsampler.h"
 #include "ui/widgets/labeledcontrols.h"
 #include "ui/widgets/sectionpropertieschartview.h"
@@ -178,6 +179,16 @@ double fullDepth(SWMM_Engine e, int link)
     swmm_xsect_full_properties(h, &y, &a, &r, &w, &s, &am);
     swmm_xsect_free(h);
     return y;
+}
+
+//! The elevation of station \p i of transect \p transect as the engine holds it.
+double engineStationElevation(SWMM_Engine e, const char *transect, int i)
+{
+    double station = 0.0, elevation = 0.0;
+    if (swmm_transect_get_station(e, swmm_transect_index(e, transect), i, &station, &elevation) !=
+        SWMM_OK)
+        return std::nan("");
+    return elevation;
 }
 
 int shapeRow(QListWidget *list, int shape)
@@ -341,6 +352,8 @@ private slots:
     void editorShowsAParametricShape();
     void propertiesTabHasRoomAtTheDefaultSize();
     void editorHandlesDragTheGeomBoxes();
+    void editorEditsTheTransect();
+    void transectDraftsFollowTheModelUntilEdited();
 };
 
 void TestSectionGeometryLink::shapeTableKnowsPolygon()
@@ -2078,6 +2091,213 @@ void TestSectionGeometryLink::editorHandlesDragTheGeomBoxes()
 
     // None of this touched the curves' own steps.
     QCOMPARE(curveSteps->count(), 0);
+}
+
+void TestSectionGeometryLink::editorEditsTheTransect()
+{
+    using openswmmvis::transect::TransectProvider;
+    using openswmmvis::transect::TransectRegistry;
+    auto layer = openLayer(dataPath(QStringLiteral("polygon_links.inp")));
+    QVERIFY(layer);
+    SWMM_Engine e = layer->engine();
+    MapCanvas canvas;
+    layer->setEditCanvas(&canvas);
+    QUndoStack *undo = canvas.undoStack();
+    auto *transects = qobject_cast<TransectRegistry *>(layer->ensureTransectRegistry());
+    TransectProvider *t1 = transects ? transects->findByName(QStringLiteral("T1")) : nullptr;
+    QVERIFY(t1);
+    const auto pickT1 = [](LinkCompoundEditDialog &dlg) {
+        auto *list = dlg.findChild<QListWidget *>(QStringLiteral("xsectionShapeList"));
+        auto *transect = dlg.findChild<LabeledPickerCombo *>(QStringLiteral("xsectTransectPicker"));
+        QVERIFY(list && transect);
+        list->setCurrentRow(shapeRow(list, SWMM_XSECT_IRREGULAR));
+        transect->setCurrentText(QStringLiteral("T1"));
+    };
+    // C4 is drawn from T1 as well.
+    {
+        SWMMLinkPropertyAdapter other(e, QStringLiteral("C4"));
+        other.setModelLayer(layer.get());
+        LinkCompoundEditDialog dlg(other.xsectionRef());
+        pickT1(dlg);
+        QVERIFY(applyDraft(dlg));
+    }
+    undo->clear();
+    QCOMPARE(section(e, "C4").shape, int(SWMM_XSECT_IRREGULAR));
+
+    SWMMLinkPropertyAdapter adapter(e, QStringLiteral("C3"));
+    adapter.setModelLayer(layer.get());
+    LinkCompoundEditDialog dlg(adapter.xsectionRef());
+    dlg.show();
+    QVERIFY(QTest::qWaitForWindowActive(&dlg));
+    pickT1(dlg);
+
+    // The editor shows T1's stations, with the station table in the Vertices tab's place.
+    SectionGeometryEditor *editor = geometryEditor(dlg);
+    auto *preview = dlg.findChild<openswmmvis::sectionview::SectionPreviewWidget *>(
+        QStringLiteral("xsectionPreview"));
+    QVERIFY(editor && preview);
+    QVERIFY(editor->isVisibleTo(&dlg) && !preview->isVisibleTo(&dlg));
+    QVERIFY(qobject_cast<openswmmvis::sectionview::TransectPoints *>(editor->source()));
+    auto *tabs = editor->findChild<QTabWidget *>(QStringLiteral("sectionGeometryTabs"));
+    QVERIFY(tabs && tabs->isTabVisible(0));
+    QCOMPARE(tabs->tabText(0), QStringLiteral("Stations"));
+    QAbstractItemModel *table = vertexTable(dlg);
+    QVERIFY(table);
+    QCOMPARE(table->rowCount(), 4);
+    QCOMPARE(table->columnCount(), 2);
+    QVERIFY(near(editorDepth(dlg), 3.0));
+    // Every other conduit drawn from T1 changes with it on Apply.
+    auto *users = dlg.findChild<QLabel *>(QStringLiteral("xsectCurveUsers"));
+    QVERIFY(users && users->isVisibleTo(&dlg));
+    QVERIFY2(users->text().contains(QStringLiteral("C4")) &&
+                 !users->text().contains(QStringLiteral("C3")),
+             qPrintable(users->text()));
+    auto *local = dlg.findChild<QUndoStack *>(QStringLiteral("xsectTransectUndo"));
+    auto *session = dlg.findChild<DataObjectDraftSession *>();
+    QVERIFY(local && session);
+    // The depth scrubber, the chart and the status strip show T1's draft too, and the drawing and
+    // the table share one selection.
+    auto *scrubber = editor->findChild<openswmmvis::sectionview::SectionDepthScrubber *>(
+        QStringLiteral("sectionDepthScrubber"));
+    auto *strip = editor->findChild<openswmmvis::sectionview::SectionStatusStrip *>(
+        QStringLiteral("sectionStatusStrip"));
+    QVERIFY(scrubber && strip);
+    QVERIFY(scrubber->provider() == editor->source() && strip->provider() == editor->source() &&
+            editor->propertiesChart()->provider() == editor->source());
+    auto *view = dlg.findChild<QTableView *>(QStringLiteral("sectionVertexTable"));
+    QVERIFY(view);
+    view->selectRow(2);
+    QCOMPARE(editor->canvas()->selectedVertices(), QVector<int>{2});
+    view->clearSelection();
+
+    // A meter deeper: the bed's two stations lowered in the table, two steps of the dialog's own
+    // Undo, nothing in the model.
+    QVERIFY(table->setData(table->index(1, 1), -1.0));
+    QVERIFY(table->setData(table->index(2, 1), -1.0));
+    QCOMPARE(local->count(), 2);
+    QVERIFY(near(editorDepth(dlg), 4.0));
+    QCOMPARE(t1->pointAt(1).elevation, 0.0);
+    QCOMPARE(engineStationElevation(e, "T1", 1), 0.0);
+    QCOMPARE(session->state(), DataObjectDraftSession::State::Unapplied);
+
+    // A station dragged on the drawing is a third step; the editor's Undo takes it back.
+    openswmmvis::sectionview::SectionGeometryCanvas *drawing = editor->canvas();
+    drawing->setSnapToGrid(false);
+    drawing->zoomToExtents();
+    const double pixel = 1.0 / drawing->pixelsPerUnit();
+    dragOn(drawing, drawing->mapFromModel({8.0, -1.0}), drawing->mapFromModel({7.0, -1.0}));
+    QCOMPARE(local->count(), 3);
+    QVERIFY2(std::abs(tableValue(table, 2, 0) - 7.0) <= 2.0 * pixel,
+             qPrintable(QString::number(tableValue(table, 2, 0))));
+    auto *undoAction = editor->findChild<QAction *>(QStringLiteral("sectionUndoAction"));
+    QVERIFY(undoAction);
+    undoAction->trigger();
+    QCOMPARE(tableValue(table, 2, 0), 8.0);
+
+    // Apply: T1 (in the transects and the engine; the conduits drawn from it read it when the
+    // model is opened to run) and C3 drawn from it, in one step of the project's Undo.
+    QVERIFY(applyDraft(dlg));
+    QCOMPARE(session->state(), DataObjectDraftSession::State::Applied);
+    QCOMPARE(t1->pointAt(1).elevation, -1.0);
+    QCOMPARE(t1->pointAt(2).elevation, -1.0);
+    QCOMPARE(engineStationElevation(e, "T1", 1), -1.0);
+    QCOMPARE(engineStationElevation(e, "T1", 2), -1.0);
+    QCOMPARE(section(e, "C3").shape, int(SWMM_XSECT_IRREGULAR));
+    QCOMPARE(undo->count(), 1);
+    QCOMPARE(local->count(), 0);
+    // The dialog shows what the model kept: C3 drawn from T1, which lists C4 alone. An edit of the
+    // transect alone is a draft too.
+    QVERIFY2(users->text().contains(QStringLiteral("C4")) &&
+                 !users->text().contains(QStringLiteral("C3")),
+             qPrintable(users->text()));
+    table = vertexTable(dlg);
+    QVERIFY(table->setData(table->index(1, 1), -2.0));
+    QCOMPARE(session->state(), DataObjectDraftSession::State::Unapplied);
+    draftFooter(dlg)->revertButton()->click();
+    QCOMPARE(tableValue(vertexTable(dlg), 1, 1), -1.0);
+    undo->undo();
+    QCOMPARE(t1->pointAt(1).elevation, 0.0);
+    QCOMPARE(engineStationElevation(e, "T1", 1), 0.0);
+    QCOMPARE(section(e, "C3").shape, int(SWMM_XSECT_CIRCULAR));
+}
+
+void TestSectionGeometryLink::transectDraftsFollowTheModelUntilEdited()
+{
+    using openswmmvis::transect::TransectProvider;
+    using openswmmvis::transect::TransectRegistry;
+    auto layer = openLayer(dataPath(QStringLiteral("polygon_links.inp")));
+    QVERIFY(layer);
+    SWMM_Engine e = layer->engine();
+    MapCanvas canvas;
+    layer->setEditCanvas(&canvas);
+    auto *transects = qobject_cast<TransectRegistry *>(layer->ensureTransectRegistry());
+    TransectProvider *t1 = transects ? transects->findByName(QStringLiteral("T1")) : nullptr;
+    QVERIFY(t1);
+    SWMMLinkPropertyAdapter adapter(e, QStringLiteral("C3"));
+    adapter.setModelLayer(layer.get());
+    LinkCompoundEditDialog dlg(adapter.xsectionRef());
+    auto *list = dlg.findChild<QListWidget *>(QStringLiteral("xsectionShapeList"));
+    auto *transect = dlg.findChild<LabeledPickerCombo *>(QStringLiteral("xsectTransectPicker"));
+    auto *local = dlg.findChild<QUndoStack *>(QStringLiteral("xsectTransectUndo"));
+    auto *session = dlg.findChild<DataObjectDraftSession *>();
+    QVERIFY(list && transect && local && session);
+    const auto pick = [&](const char *name) {
+        list->setCurrentRow(shapeRow(list, SWMM_XSECT_IRREGULAR));
+        transect->setCurrentText(QString::fromLatin1(name));
+    };
+    pick("T1");
+    QAbstractItemModel *table = vertexTable(dlg);
+    QVERIFY(table);
+    // Picking a transect is no edit of it, and no other conduit is drawn from T1.
+    auto *users = dlg.findChild<QLabel *>(QStringLiteral("xsectCurveUsers"));
+    QVERIFY(users && !users->isVisibleTo(&dlg));
+    QCOMPARE(local->count(), 0);
+
+    // Not edited, T1's draft follows a change made elsewhere (the Transect Editor).
+    QVERIFY(t1->setElevationAt(1, -0.25));
+    pick("T2");
+    pick("T1");
+    QCOMPARE(tableValue(vertexTable(dlg), 1, 1), -0.25);
+
+    // Edited, it is kept until Apply or Revert; another transect's steps are a new Undo.
+    table = vertexTable(dlg);
+    QVERIFY(table->setData(table->index(2, 1), -0.5));
+    QCOMPARE(local->count(), 1);
+    pick("T2");
+    QCOMPARE(local->count(), 0);
+    QCOMPARE(vertexTable(dlg)->rowCount(), 3);
+    QVERIFY(t1->setElevationAt(1, -0.75));
+    pick("T1");
+    QCOMPARE(tableValue(vertexTable(dlg), 1, 1), -0.25);
+    QCOMPARE(tableValue(vertexTable(dlg), 2, 1), -0.5);
+
+    // Convert to POLYGON takes the transect as drawn: 3.5 deep, not the model's 3.75.
+    QVERIFY(convertButton(dlg) && convertButton(dlg)->isEnabled());
+    convertButton(dlg)->click();
+    QCOMPARE(currentShape(dlg), int(SWMM_XSECT_POLYGON));
+    QVERIFY2(near(editorDepth(dlg), 3.5, 1e-6), qPrintable(QString::number(editorDepth(dlg))));
+    // The editor shows the new curve, with its vertex table.
+    SectionGeometryEditor *editor = geometryEditor(dlg);
+    QVERIFY(
+        qobject_cast<openswmmvis::sectiongeometry::SectionGeometryProvider *>(editor->source()));
+    QCOMPARE(editor->findChild<QTabWidget *>(QStringLiteral("sectionGeometryTabs"))->tabText(0),
+             QStringLiteral("Vertices"));
+    QVERIFY(qobject_cast<openswmmvis::ui::SectionVertexTableModel *>(vertexTable(dlg)));
+
+    // Revert drops the draft: T1 is the model's again.
+    draftFooter(dlg)->revertButton()->click();
+    pick("T1");
+    QCOMPARE(tableValue(vertexTable(dlg), 1, 1), -0.75);
+    QCOMPARE(tableValue(vertexTable(dlg), 2, 1), 0.0);
+
+    // A transect the engine builds no section from (flat) is refused by Apply, nothing written.
+    table = vertexTable(dlg);
+    QVERIFY(table->setData(table->index(1, 1), 3.0));
+    QVERIFY(table->setData(table->index(2, 1), 3.0));
+    QVERIFY(applyDraft(dlg));
+    QCOMPARE(session->state(), DataObjectDraftSession::State::Rejected);
+    QCOMPARE(t1->pointAt(2).elevation, 0.0);
+    QCOMPARE(section(e, "C3").shape, int(SWMM_XSECT_CIRCULAR));
 }
 
 QTEST_MAIN(TestSectionGeometryLink)

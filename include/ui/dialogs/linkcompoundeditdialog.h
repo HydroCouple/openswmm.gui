@@ -36,6 +36,7 @@
 #include <QVector>
 
 #include "sectiongeometry/sectiongeometryprovider.h"
+#include "transect/transectprovider.h"
 #include "ui/properties/linkcompoundeditref.h"
 #include "ui/properties/xsectrecord.h"
 #include "ui/widgets/sectionpropertieschartview.h"
@@ -58,11 +59,13 @@ namespace openswmmvis::sectionview
 class ParametricSection;
 class SectionGeometryEditor;
 class SectionPreviewWidget;
+class TransectPoints;
 } // namespace openswmmvis::sectionview
 namespace openswmmvis::ui
 {
 class DataObjectDraftSession;
-}
+class TransectStationTableModel;
+} // namespace openswmmvis::ui
 
 class LinkCompoundEditDialog : public QDialog
 {
@@ -205,6 +208,17 @@ private:
     int editedCurveCount() const;
     /*! True when the link's draft is a POLYGON drawn from curve \p name. */
     bool linkDraftUses(const QString &name) const;
+    /*! The draft of transect \p name, drawn (null when the model has no such transect), seeded
+     *  from the model when it has none or an unedited one. */
+    openswmmvis::sectionview::TransectPoints *transectDraft(const QString &name);
+    /*! Drop every transect draft and its Undo; the picked transect is seeded again. */
+    void clearTransectDrafts();
+    /*! The shared sources Apply writes: the curves editedCurveCount() counts, and the transect
+     *  drafts that differ from the model's when they were seeded. */
+    int editedSharedCount() const;
+    /*! "Also used by ..." for \p users, the other conduits drawn from the curve or transect shown;
+     *  empty for none. */
+    QString alsoUsedBy(const QStringList &users) const;
     /*! Convert to POLYGON: freeze the draft's shape into a new XPOLYGON curve (a draft until
      *  Apply), fitted to the engine's piece budget, and point the draft at it. */
     void convertToPolygon();
@@ -419,6 +433,17 @@ private:
     };
     QHash<QString, CurveDraft> m_xsCurveDrafts; ///< by curve name
     QString m_xsEditorCurve;                    ///< the curve the editor shows
+    // An IRREGULAR conduit's transect is edited the same way, on a draft copy: its stations on the
+    // drawing and in the station table, with its own Undo (the shown transect's only).
+    struct TransectDraft {
+        openswmmvis::transect::TransectProvider *copy = nullptr;    ///< owned by the dialog
+        openswmmvis::transect::TransectProvider::Params base;       ///< the model's, when seeded
+        openswmmvis::sectionview::TransectPoints *points = nullptr; ///< the copy as drawn
+    };
+    QHash<QString, TransectDraft> m_xsTransectDrafts; ///< by transect name
+    QString m_xsEditorTransect;                       ///< the transect the editor shows
+    QUndoStack *m_xsTransectUndo = nullptr;
+    openswmmvis::ui::TransectStationTableModel *m_xsStationTable = nullptr;
 
     // §S.SC.1.b (2026-05-25) — When the user picks IRREGULAR the engine
     // expects geom1 to be a transect *index*. Bare numeric input is
