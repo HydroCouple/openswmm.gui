@@ -89,6 +89,8 @@ private:
     void rebuild_();
     void placeMarker_();
     void applyColors_();
+    /** @brief Hold the legend at the side as wide as its names, so none is cut short. */
+    void fitLegend_();
 
     QPointer<sectiongeometry::SectionSource> m_provider;
     QLineSeries *m_series[int(Property::Count)] = {};

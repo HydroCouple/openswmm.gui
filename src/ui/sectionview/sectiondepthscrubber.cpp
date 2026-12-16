@@ -12,7 +12,7 @@
 #include "sectiongeometry/sectiongeometryprovider.h"
 
 #include <QDoubleSpinBox>
-#include <QHBoxLayout>
+#include <QGridLayout>
 #include <QLabel>
 #include <QSignalBlocker>
 #include <QSlider>
@@ -55,16 +55,18 @@ SectionDepthScrubber::SectionDepthScrubber(QWidget *parent) : QWidget(parent)
     m_readout->setTextInteractionFlags(Qt::TextSelectableByMouse);
     m_readout->setWordWrap(true);
 
-    auto *row = new QHBoxLayout;
-    row->addWidget(depthLabel);
-    row->addWidget(m_slider, 1);
-    row->addWidget(m_spin);
-    row->addSpacing(12);
-    row->addWidget(flowLabel);
-    row->addWidget(m_flow);
+    // Flow has a row of its own: beside the depth boxes it left the slider no length to slide in
+    // an editor of the dialog's default width.
+    auto *rows = new QGridLayout;
+    rows->addWidget(depthLabel, 0, 0);
+    rows->addWidget(m_slider, 0, 1);
+    rows->addWidget(m_spin, 0, 2);
+    rows->addWidget(flowLabel, 1, 0);
+    rows->addWidget(m_flow, 1, 1, 1, 2, Qt::AlignLeft);
+    rows->setColumnStretch(1, 1);
     auto *layout = new QVBoxLayout(this);
     layout->setContentsMargins(0, 0, 0, 0);
-    layout->addLayout(row);
+    layout->addLayout(rows);
     layout->addWidget(m_readout);
 
     connect(m_slider, &QSlider::valueChanged, this,

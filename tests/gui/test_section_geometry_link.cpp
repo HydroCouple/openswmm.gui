@@ -28,6 +28,7 @@
 #include "ui/panels/swmmobjecttreemodel.h"
 #include "ui/models/sectionvertextablemodel.h"
 #include "ui/dialogs/curveeditordialog.h"
+#include "ui/dialogs/dialoglayoutpersistence.h"
 #include "ui/dialogs/linkcompoundeditdialog.h"
 #include "ui/panels/swmmattributetablemodel.h"
 #include "ui/properties/linkcompoundeditref.h"
@@ -56,11 +57,16 @@
 
 #include <QAction>
 #include <QApplication>
+#include <QChartView>
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDialogButtonBox>
 #include <QDir>
 #include <QDoubleSpinBox>
+#include <QGraphicsScene>
+#include <QGraphicsSimpleTextItem>
+#include <QGraphicsTextItem>
+#include <QHeaderView>
 #include <QLabel>
 #include <QLineSeries>
 #include <QListWidget>
@@ -70,6 +76,7 @@
 #include <QPushButton>
 #include <QRegularExpression>
 #include <QSignalSpy>
+#include <QSlider>
 #include <QSpinBox>
 #include <QTabWidget>
 #include <QTableView>
@@ -345,6 +352,40 @@ void answerNextPrompt(const QString &buttonText, bool *seen)
 }
 
 //! Press \p w's left button at \p from, move through the midpoint to \p to, release.
+//! The texts of \p chart that Qt Charts cut short to fit ("..." at the end), as they are drawn.
+QStringList elidedChartText(QChartView *chart)
+{
+    QStringList cut;
+    for (QGraphicsItem *item : chart->scene()->items()) {
+        if (!item->isVisible())
+            continue;
+        QString text;
+        if (auto *rich = dynamic_cast<QGraphicsTextItem *>(item))
+            text = rich->toPlainText();
+        else if (auto *plain = dynamic_cast<QGraphicsSimpleTextItem *>(item))
+            text = plain->text();
+        if (text.endsWith(QStringLiteral("...")) || text.endsWith(QChar(0x2026)))
+            cut << text;
+    }
+    return cut;
+}
+
+//! The columns of \p view narrower than their header's text, as "header: width < hint".
+QStringList narrowColumns(QTableView *view)
+{
+    QStringList narrow;
+    const QHeaderView *header = view->horizontalHeader();
+    for (int i = 0; i < header->count(); ++i) {
+        if (header->isSectionHidden(i) || header->sectionSize(i) >= header->sectionSizeHint(i))
+            continue;
+        narrow << QStringLiteral("%1: %2 < %3")
+                      .arg(view->model()->headerData(i, Qt::Horizontal).toString())
+                      .arg(header->sectionSize(i))
+                      .arg(header->sectionSizeHint(i));
+    }
+    return narrow;
+}
+
 void dragOn(QWidget *w, const QPointF &from, const QPointF &to)
 {
     const auto send = [w](QEvent::Type type, const QPointF &at, Qt::MouseButton button,
@@ -399,6 +440,7 @@ private slots:
     void curvePickersFollowTheModel();
     void editorShowsAParametricShape();
     void propertiesTabHasRoomAtTheDefaultSize();
+    void editorFitsItsTextAtTheDefaultSize();
     void editorHandlesDragTheGeomBoxes();
     void editorEditsTheTransect();
     void transectDraftsFollowTheModelUntilEdited();
@@ -2016,6 +2058,75 @@ void TestSectionGeometryLink::propertiesTabHasRoomAtTheDefaultSize()
                             .arg(high("sectionDepthScrubber"))
                             .arg(high("sectionGeometryTabs"))
                             .arg(high("sectionStatusStrip"))));
+}
+
+void TestSectionGeometryLink::editorFitsItsTextAtTheDefaultSize()
+{
+    // Issue #15 6e: at the dialog's default size the editor squeezes and cuts nothing it shows.
+    auto layer = openLayer(dataPath(QStringLiteral("polygon_links.inp")));
+    QVERIFY(layer);
+    SWMMLinkPropertyAdapter adapter(layer->engine(), QStringLiteral("C3"));
+    adapter.setModelLayer(layer.get());
+    LinkCompoundEditDialog dlg(adapter.xsectionRef());
+    dlg.show();
+    // As the app's dialog layout watcher does on show: every table column becomes Interactive
+    // unless the dialog sized it itself.
+    openswmmvis::ui::restoreDialogLayout(&dlg);
+    QVERIFY(QTest::qWaitForWindowExposed(&dlg));
+    SectionGeometryEditor *editor = geometryEditor(dlg);
+    auto *list = dlg.findChild<QListWidget *>(QStringLiteral("xsectionShapeList"));
+    auto *slider = editor->findChild<QSlider *>(QStringLiteral("sectionDepthSlider"));
+    auto *tabs = editor->findChild<QTabWidget *>(QStringLiteral("sectionGeometryTabs"));
+    auto *points = editor->findChild<QTableView *>(QStringLiteral("sectionVertexTable"));
+    QVERIFY(list && slider && tabs && points);
+    const QString size = QStringLiteral("in a %1 x %2 dialog").arg(dlg.width()).arg(dlg.height());
+
+    // The depth slider keeps room to slide beside the depth and flow boxes.
+    const int slide = 10 * slider->fontMetrics().averageCharWidth();
+    QVERIFY2(
+        slider->width() >= slide,
+        qPrintable(QStringLiteral("the slider is %1 px wide %2").arg(slider->width()).arg(size)));
+
+    // The Properties chart cuts none of its text short: legend names, axis titles, labels.
+    auto *chart = editor->propertiesChart();
+    QVERIFY(chart && chart->isVisible());
+    QTRY_VERIFY(chart->chart()->plotArea().width() > 0);
+    const QGraphicsWidget *legend = chart->chart()->legend();
+    QVERIFY2(elidedChartText(chart).isEmpty(),
+             qPrintable(elidedChartText(chart).join(QStringLiteral(" | ")) +
+                        QStringLiteral(" (chart %1 px wide, legend %2 of the %3 px it asks) ")
+                            .arg(chart->width())
+                            .arg(legend->geometry().width())
+                            .arg(legend->effectiveSizeHint(Qt::PreferredSize).width()) +
+                        size));
+
+    // Every column of the points table is as wide as its header, for a POLYGON's vertices and,
+    // in the same view, an IRREGULAR conduit's stations.
+    list->setCurrentRow(shapeRow(list, SWMM_XSECT_POLYGON));
+    dlg.findChild<LabeledPickerCombo *>(QStringLiteral("xsectCurvePicker"))
+        ->setCurrentText(QStringLiteral("PASYM"));
+    QVERIFY(editor->provider());
+    tabs->setCurrentIndex(0);
+    QTRY_VERIFY2(
+        narrowColumns(points).isEmpty(),
+        qPrintable(narrowColumns(points).join(QStringLiteral(", ")) + QLatin1Char(' ') + size));
+    list->setCurrentRow(shapeRow(list, SWMM_XSECT_IRREGULAR));
+    dlg.findChild<LabeledPickerCombo *>(QStringLiteral("xsectTransectPicker"))
+        ->setCurrentText(QStringLiteral("T1"));
+    QCOMPARE(tabs->tabText(0), QStringLiteral("Stations"));
+    tabs->setCurrentIndex(0);
+    QTRY_VERIFY2(
+        narrowColumns(points).isEmpty(),
+        qPrintable(narrowColumns(points).join(QStringLiteral(", ")) + QLatin1Char(' ') + size));
+    // Back to the vertices: their columns come back to the view after the restore.
+    list->setCurrentRow(shapeRow(list, SWMM_XSECT_POLYGON));
+    dlg.findChild<LabeledPickerCombo *>(QStringLiteral("xsectCurvePicker"))
+        ->setCurrentText(QStringLiteral("PASYM"));
+    QCOMPARE(tabs->tabText(0), QStringLiteral("Vertices"));
+    tabs->setCurrentIndex(0);
+    QTRY_VERIFY2(
+        narrowColumns(points).isEmpty(),
+        qPrintable(narrowColumns(points).join(QStringLiteral(", ")) + QLatin1Char(' ') + size));
 }
 
 void TestSectionGeometryLink::editorHandlesDragTheGeomBoxes()

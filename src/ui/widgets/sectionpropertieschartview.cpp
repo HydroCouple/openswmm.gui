@@ -47,7 +47,9 @@ SectionPropertiesChartView::SectionPropertiesChartView(QWidget *parent)
     c->setMargins(QMargins(4, 4, 4, 4));
     c->setPlotAreaBackgroundVisible(false);
     c->legend()->setVisible(true);
-    c->legend()->setAlignment(Qt::AlignBottom);
+    // At the right, one name to a line: along the bottom, four names cut each other short in an
+    // editor of the dialog's default width.
+    c->legend()->setAlignment(Qt::AlignRight);
 
     m_depthAxis = new QValueAxis(c);
     m_fractionAxis = new QValueAxis(c);
@@ -97,6 +99,7 @@ SectionPropertiesChartView::SectionPropertiesChartView(QWidget *parent)
 
     setUnitsSuffix(QString());
     applyColors_();
+    fitLegend_();
     rebuild_();
 }
 
@@ -136,6 +139,7 @@ void SectionPropertiesChartView::setReference(const QString &label,
     m_referenceKey->setName(label);
     for (QLegendMarker *m : chart()->legend()->markers(m_referenceKey))
         m->setVisible(!m_referenceSamples.isEmpty());
+    fitLegend_();
     rebuild_();
 }
 
@@ -219,6 +223,15 @@ void SectionPropertiesChartView::placeMarker_()
         return;
     }
     m_marker->replace({QPointF(m_depth, 0.0), QPointF(m_depth, m_fractionAxis->max())});
+}
+
+void SectionPropertiesChartView::fitLegend_()
+{
+    // The chart gives a legend at its side only part of its width and cuts the names short beyond
+    // it: hold the legend at the width its names ask, measured afresh as markers come and go.
+    QLegend *legend = chart()->legend();
+    legend->setMinimumWidth(0.0);
+    legend->setMinimumWidth(legend->effectiveSizeHint(Qt::PreferredSize).width());
 }
 
 void SectionPropertiesChartView::applyColors_()

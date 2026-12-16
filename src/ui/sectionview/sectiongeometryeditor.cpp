@@ -28,6 +28,7 @@
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QHBoxLayout>
+#include <QHeaderView>
 #include <QInputDialog>
 #include <QItemSelectionModel>
 #include <QKeySequence>
@@ -70,6 +71,9 @@ SectionGeometryEditor::SectionGeometryEditor(QWidget *parent) : QWidget(parent)
     m_tableView->setObjectName(QStringLiteral("sectionVertexTable"));
     m_tableView->setAccessibleName(tr("Vertices"));
     m_tableView->setModel(m_table);
+    // Each column as wide as its header and values. A dialog's layout restore keeps a column the
+    // dialog sizes itself; any other it makes as wide as Qt's default, cutting "Segment length".
+    m_tableView->horizontalHeader()->setSectionResizeMode(QHeaderView::ResizeToContents);
     m_tableView->setSelectionBehavior(QAbstractItemView::SelectRows);
     // One selection for the drawing and the table: row i is vertex i.
     m_canvas->setSelectionModel(m_tableView->selectionModel());
@@ -173,6 +177,8 @@ void SectionGeometryEditor::showTable_(QAbstractItemModel *model, const QString 
         return;
     QItemSelectionModel *old = m_tableView->selectionModel();
     m_tableView->setModel(model);
+    // Again: the new model's columns take the header's default, which a layout restore resets.
+    m_tableView->horizontalHeader()->setSectionResizeMode(QHeaderView::ResizeToContents);
     // One selection for the drawing and the table: row i is vertex i.
     m_canvas->setSelectionModel(m_tableView->selectionModel());
     delete old; // the view does not delete the selection model it replaces

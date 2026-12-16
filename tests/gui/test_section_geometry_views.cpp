@@ -18,7 +18,11 @@
 #include "ui/widgets/sectionpropertieschartview.h"
 
 #include <QChart>
+#include <QChartView>
 #include <QDir>
+#include <QGraphicsScene>
+#include <QGraphicsSimpleTextItem>
+#include <QGraphicsTextItem>
 #include <QLabel>
 #include <QLegend>
 #include <QLegendMarker>
@@ -83,6 +87,24 @@ void savePng(QWidget &w, const QString &name)
         return;
     QDir().mkpath(dir);
     QVERIFY(w.grab().save(QDir(dir).filePath(name)));
+}
+
+//! The texts of \p view that Qt Charts cut short to fit ("..." at the end), as they are drawn.
+QStringList elidedText(QChartView &view)
+{
+    QStringList cut;
+    for (QGraphicsItem *item : view.scene()->items()) {
+        if (!item->isVisible())
+            continue;
+        QString text;
+        if (auto *rich = dynamic_cast<QGraphicsTextItem *>(item))
+            text = rich->toPlainText();
+        else if (auto *plain = dynamic_cast<QGraphicsSimpleTextItem *>(item))
+            text = plain->text();
+        if (text.endsWith(QStringLiteral("...")) || text.endsWith(QChar(0x2026)))
+            cut << text;
+    }
+    return cut;
 }
 
 QString num(double v)
@@ -267,6 +289,37 @@ private slots:
         for (int i = 0; i < int(Property::Count); ++i)
             QCOMPARE(view.referenceSeries(Property(i))->count(), 0);
         QVERIFY(!view.chart()->legend()->markers(view.referenceKey()).value(0)->isVisible());
+    }
+
+    void legendKeepsEveryNameWhole()
+    {
+        // Issue #15 6e: in a chart as narrow as the editor's Properties tab, the legend at the side
+        // takes the width its names ask (the chart's own share cut "Wetted perimeter"), and gives
+        // it back when a long reference name goes.
+        SectionGeometryProvider p(QStringLiteral("SQ"));
+        QVERIFY(p.setAllVertices(square()));
+        SectionPropertiesChartView view;
+        view.setProvider(&p);
+        view.resize(340, 260);
+        view.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&view));
+        QLegend *legend = view.chart()->legend();
+        QCOMPARE(legend->alignment(), Qt::AlignRight);
+        QTRY_VERIFY(view.chart()->plotArea().width() > 0);
+        QVERIFY2(elidedText(view).isEmpty(),
+                 qPrintable(elidedText(view).join(QStringLiteral(" | "))));
+        const qreal names = legend->minimumWidth();
+        QVERIFY(names > 0.0);
+
+        const QVector<SectionPropertiesChartView::ReferenceSample> ref{{0.0, 0.0, 1.0, 0.0},
+                                                                       {1.0, 1.0, 1.0, 1.0 / 3.0}};
+        view.setReference(QStringLiteral("Original section before the conversion"), ref);
+        QTRY_VERIFY(legend->geometry().width() > names);
+        QVERIFY2(elidedText(view).isEmpty(),
+                 qPrintable(elidedText(view).join(QStringLiteral(" | "))));
+
+        view.setReference(QString(), {});
+        QCOMPARE(legend->minimumWidth(), names);
     }
 
     void seriesUseTheValidatedPaletteInLightAndDark()

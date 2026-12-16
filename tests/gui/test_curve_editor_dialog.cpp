@@ -30,6 +30,7 @@
 #include "curve/curveregistry.h"
 #include "dialog_a11y_checks.h"
 #include "ui/dialogs/curveeditordialog.h"
+#include "ui/dialogs/dialoglayoutpersistence.h"
 #include "sectiongeometry/sectionboundaryio.h"
 #include "sectiongeometry/sectiongeometryprovider.h"
 #include "sectiongeometry/sectiongeometryregistry.h"
@@ -68,6 +69,7 @@
 #include <QScopeGuard>
 #include <QSignalSpy>
 #include <QStandardItemModel>
+#include <QHeaderView>
 #include <QTableView>
 #include <QTest>
 #include <QTimer>
@@ -1193,6 +1195,9 @@ private slots:
         CurveEditorDialog dlg(&curves, &stack);
         dlg.setSectionRegistry(&sections);
         dlg.show();
+        // As the app's dialog layout watcher does on show: every table column becomes Interactive
+        // unless the dialog sized it itself.
+        openswmmvis::ui::restoreDialogLayout(&dlg);
         QVERIFY(QTest::qWaitForWindowExposed(&dlg));
         QVERIFY(listRow(dlg, QStringLiteral("STORE1")).isValid());
         QVERIFY(listRow(dlg, QStringLiteral("PCIRC")).isValid());
@@ -1221,6 +1226,17 @@ private slots:
         us.setFlowUnits(swmm_CMS);
         QCOMPARE(vertexTable(dlg)->headerData(Column::X, Qt::Horizontal).toString(),
                  QStringLiteral("X (m)"));
+        // Issue #15 6e: every column is as wide as its header ("Segment length (m)" was cut).
+        auto *view = editor->findChild<QTableView *>(QStringLiteral("sectionVertexTable"));
+        QVERIFY(view);
+        const QHeaderView *header = view->horizontalHeader();
+        for (int i = 0; i < header->count(); ++i)
+            QTRY_VERIFY2(
+                header->sectionSize(i) >= header->sectionSizeHint(i),
+                qPrintable(QStringLiteral("%1: %2 < %3")
+                               .arg(view->model()->headerData(i, Qt::Horizontal).toString())
+                               .arg(header->sectionSize(i))
+                               .arg(header->sectionSizeHint(i))));
 
         // A table curve brings the table and chart back.
         filter->setCurrentIndex(0);
