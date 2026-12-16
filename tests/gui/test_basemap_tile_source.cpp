@@ -70,6 +70,31 @@ public:
     }
 };
 
+/*! \brief A tile service that answers every request with 503 Service Unavailable: a failure a
+ *         retry may cure, told at once. */
+class UnavailableServer : public QTcpServer
+{
+public:
+    UnavailableServer()
+    {
+        listen(QHostAddress::LocalHost);
+        connect(this, &QTcpServer::newConnection, this, [this] {
+            while (QTcpSocket *socket = nextPendingConnection()) {
+                connect(socket, &QTcpSocket::readyRead, socket, [socket] {
+                    socket->readAll();
+                    if (socket->property("answered").toBool())
+                        return;
+                    socket->setProperty("answered", true);
+                    socket->write("HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\n"
+                                  "Connection: close\r\n\r\n");
+                    socket->disconnectFromHost();
+                });
+                connect(socket, &QTcpSocket::disconnected, socket, &QObject::deleteLater);
+            }
+        });
+    }
+};
+
 /*! \brief A tile service that keeps each request's target and answers 404 Not Found. */
 class RecordingServer : public QTcpServer
 {
@@ -219,15 +244,17 @@ void TestBasemapTileSource::aFailedRequestIsAskedAgainAfterABackoff()
 {
     // A failure a retry may cure (the connection dropped, a timeout, a 5xx, throttling) stores
     // nothing, so the tile never settles as the bundled world: the renderer draws its parent, and
-    // the tile is asked again after kRetryAfterMs.
-    auto server = silentServer();
-    QVERIFY(server->isListening());
+    // the tile is asked again after kRetryAfterMs. The failure here is a 503, told at once: a
+    // service that vanished instead (the silent server destroyed) fails its requests only at the
+    // 15 s transfer timeout on some machines (Qt 6.9.3 on macOS, 2026-12-15), and two such waits
+    // around the backoff overran ctest's 30 s function timeout.
+    UnavailableServer server;
+    QVERIFY(server.isListening());
     BasemapTileSource source;
-    source.setLayers({layerOn(*server)});
+    source.setLayers({layerOn(server)});
     frame(source, row(10, 5, 0, 4));
-    server.reset();
-    QTRY_COMPARE_WITH_TIMEOUT(source.inFlightCount(), 0, 15000);
-    QCOMPARE(source.counters().networkFailures, 4);
+    QTRY_COMPARE_WITH_TIMEOUT(source.counters().networkFailures, 4, 10000);
+    QTRY_COMPARE_WITH_TIMEOUT(source.inFlightCount(), 0, 10000);
     QCOMPARE(source.counters().composed, 0);
     QVERIFY(source.tileImage(TileId{10, 0, 5}, false) == nullptr);
     // Asked again at once, the tiles wait out the backoff...
@@ -238,7 +265,7 @@ void TestBasemapTileSource::aFailedRequestIsAskedAgainAfterABackoff()
     QTest::qWait(BasemapTileSource::kRetryAfterMs + 100);
     frame(source, row(10, 5, 0, 4));
     QCOMPARE(source.counters().networkRequests, 8);
-    QTRY_COMPARE_WITH_TIMEOUT(source.counters().networkFailures, 8, 15000);
+    QTRY_COMPARE_WITH_TIMEOUT(source.counters().networkFailures, 8, 10000);
 }
 
 void TestBasemapTileSource::aTileTheServiceLacksIsTheBundledWorld()
