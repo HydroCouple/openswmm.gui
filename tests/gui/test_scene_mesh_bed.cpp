@@ -22,13 +22,19 @@
  *            where the terrain stands above the bed the locator leaves it (the per-triangle
  *            path's picture is the oracle; without the bed-plane test the bumps would be painted
  *            as cells). theSkirtStillStands: a wall view under the plane: the walls stand in both
- *            paths, and taking the skirt away changes the locator's picture. fieldsDrawAtTheBed:
+ *            paths, and taking the skirt away changes the locator's picture (rim walls off: the
+ *            old skirt). fieldsDrawAtTheBed:
  *            a bands and an isolines layer at the bed match the per-triangle path's.
  *            theBedHasNoSeamPinholes (seams): two leaves' triangles meet along their seam, so
  *            no pixel inside the bed shows what lies under it, Plan or tilted.
  *            theSeamsHoldUpClose (seams): from a few meters over 300 m leaves, where a seam
  *            point lies millimeters from a leaf's own frame (UTM, Web Mercator), every cell is
  *            painted.
+ *            Rim walls (G-D2b R, 2026-12-16): theRimHoldsUpClose: from a few meters over the
+ *            rim, on the plane and on the mesh-bed Ground, no pixel inside the old picture's mesh
+ *            shows the bare ground (a rim vertex has one place, the bed's corner and its wall's
+ *            top). theWallsLookLikeTheSkirt: the locator's rim walls look like the old skirt
+ *            (selected and coupled rim cells, the mesh-bed Ground) but along the rim's lines.
  *            cullingKeepsWhatTheViewSees (S4b): one pass draws the overview then a street, an
  *            orbit or the overview again: every leaf whose box shows on the screen is drawn, at
  *            least 30 % of them culled in the street (in the middle of the mesh), and the picture is a new unculled pass's
@@ -66,13 +72,16 @@
 #include <QScopeGuard>
 #include <QTest>
 #include <QTimer>
+#include <QtMath>
 
 #include <cmath>
 #include <algorithm>
 #include <cstring>
 #include <memory>
 #include <limits>
+#include <map>
 #include <optional>
+#include <set>
 
 using namespace mesh_harness;
 using Kind = MeshFieldLayer::Kind;
@@ -238,14 +247,17 @@ void checkHeights(const MeshLocatorSnapshot &locator, const MeshTopology &topolo
     std::size_t records = 0;
     std::size_t edges = 0;
     std::size_t entries = 0;
+    std::size_t walls = 0;
     for (const MeshLocatorLeaf &leaf : locator.leaves) {
         records += leaf.triangleCount;
         edges += leaf.edgeCount;
         entries += leaf.vertexCount;
+        walls += leaf.wallCount;
     }
     QVERIFY(entries > 0);
-    // S4c: the far grids follow, kFarGrid x kFarGrid words a leaf.
-    QCOMPARE(locator.leafTables.size(), records + edges + 2 * entries +
+    // S4c: the far grids follow (after the rim walls' two words each), kFarGrid x kFarGrid words
+    // a leaf.
+    QCOMPARE(locator.leafTables.size(), records + edges + 2 * entries + 2 * walls +
                                             std::size_t(MeshLocatorSnapshot::kFarGrid) *
                                                 MeshLocatorSnapshot::kFarGrid *
                                                 locator.leaves.size());
@@ -380,6 +392,34 @@ void compareVisibleWithForward(Scene &scene, const GlobeRenderer::FrameInput &in
                                           .arg(firstForeign)));
 }
 
+/*!
+ * \brief Rim walls (G-D2b R, 2026-12-16): how many of \p locator's triangles use each mesh edge
+ *        (a quad's diagonal is none), by its two vertices, the lower first: the rim's edges are
+ *        those one triangle uses.
+ */
+std::map<std::pair<int, int>, int> meshEdgeUses(const MeshTopology &topology,
+                                                const MeshLocatorSnapshot &locator)
+{
+    std::map<std::pair<int, int>, int> uses;
+    for (std::size_t j = 0; j < locator.records(); ++j) {
+        const std::array<int, 3> &t = topology.triangles[locator.topologyTriangle(j)];
+        for (int k = 0; k < 3; ++k) {
+            const int a = t[std::size_t((k + 1) % 3)];
+            const int b = t[std::size_t((k + 2) % 3)];
+            if (topology.edgeIndex.find(a, b) != kNoMeshEdge)
+                ++uses[{std::min(a, b), std::max(a, b)}];
+        }
+    }
+    return uses;
+}
+
+/*! \brief Rim walls: the largest of the three channels' differences between \p a and \p b. */
+int channelsApart(QRgb a, QRgb b)
+{
+    return std::max({std::abs(qRed(a) - qRed(b)), std::abs(qGreen(a) - qGreen(b)),
+                     std::abs(qBlue(a) - qBlue(b))});
+}
+
 } // namespace
 
 class TestSceneMeshBed : public QObject
@@ -411,6 +451,11 @@ private slots:
     void theBedHasNoSeamPinholes();
     void theSeamsHoldUpClose_data();
     void theSeamsHoldUpClose();
+    // Rim walls (G-D2b R, 2026-12-16): the bed's edge and its walls share their corners
+    void theRimHoldsUpClose_data();
+    void theRimHoldsUpClose();
+    void theWallsLookLikeTheSkirt_data();
+    void theWallsLookLikeTheSkirt();
     // Bed fix B-F (2026-12-15): the near leaves paint their own triangles at their bed
     void theNearLeavesDrawForward();
     void forwardMatchesTheBoxes_data();
@@ -591,6 +636,9 @@ void TestSceneMeshBed::theSkirtStillStands()
     // in both paths' pictures, and the locator path without its skirt shows a different picture.
     Scene scene;
     setGround(scene, PlaneAtBed);
+    // Rim walls (G-D2b R, 2026-12-16): the old skirt, as it stands wherever the locator draws no
+    // walls (theWallsLookLikeTheSkirt compares the two).
+    scene.rimWalls = false;
     OPEN_OR_END(scene);
     // The fixture is dry (every cell unfilled): the walls take the cells' colors, so fill them.
     {
@@ -1873,6 +1921,448 @@ void TestSceneMeshBed::theSeamsHoldUpClose()
                                                    "the first %2")
                                         .arg(holes)
                                         .arg(first)));
+}
+
+void TestSceneMeshBed::theRimHoldsUpClose_data()
+{
+    QTest::addColumn<QString>("model");
+    QTest::addColumn<QPointF>("origin");
+    QTest::addColumn<bool>("meshBed");
+    for (const bool meshBed : {false, true}) {
+        const char *ground = meshBed ? "the mesh-bed Ground" : "the plane";
+        QTest::addRow("UTM 32 N, %s", ground)
+            << QStringLiteral("globe3d_mesh/mesh2d.inp") << QPointF(499870.0, 6099870.0) << meshBed;
+        QTest::addRow("Web Mercator, %s", ground) << QStringLiteral("globe3d_mesh/mesh2d_3857.inp")
+                                                  << QPointF(1000000.0, 7404000.0) << meshBed;
+    }
+}
+
+void TestSceneMeshBed::theRimHoldsUpClose()
+{
+    // Rim walls (G-D2b R, 2026-12-16; workplans/G_D2B_RIM_AND_WALLS_DESIGN_2026-12-16.md): the
+    // bed drew a rim corner by its leaf's flat frame, up to millimeters off the exact place where
+    // the skirt's top stood, and up close the background showed through the slit between them
+    // (989 pixels over a west-rim vertex two leaves share, 2 m off at tilt 40). A rim vertex has
+    // its one place now, the bed's corner and its wall's top alike. theSeamsHoldUpClose's fixture
+    // (70 x 70 quads of 30 units on 2 m bumps, near leaves only, no edges), on the plane and on
+    // the mesh-bed Ground, over the rim vertex whose stored place lies farthest from its exact
+    // place and over the west-rim vertex two leaves share that lies farthest past a leaf's box;
+    // from 2 and 4 m, straight down and at tilt 40 toward and away from the mesh. A hole: a pixel
+    // the old picture (cells and skirt, draw 1) shows as mesh, its eight neighbors too (each more
+    // than 8/255 from the bare ground, draw 0), where the locator's (draw 3) shows the bare ground
+    // (within 2/255 of it).
+    QFETCH(QString, model);
+    QFETCH(QPointF, origin);
+    QFETCH(bool, meshBed);
+    Scene scene;
+    scene.model = model;
+    scene.quadsOrigin = origin;
+    scene.quads = true;
+    scene.quadsAcross = 70;
+    scene.quadsStep = 30.0;
+    scene.quadsBedRelief = 2.0;
+    scene.plane = !meshBed;
+    scene.meshBed = meshBed;
+    scene.placement = MeshPlacement::AtBed;
+    scene.far = false;
+    OPEN_OR_END(scene);
+    auto green = std::make_shared<MeshColorsSnapshot>(*scene.colors);
+    std::fill(green->colors.begin(), green->colors.end(), 0xff28e628u);
+    green->edgeWidth = 0.0;
+    green->edgeColor = QColor();
+    scene.colors = green;
+    const MeshLocatorSnapshot &locator = *scene.locator;
+    const MeshTopology &topology = scene.topology;
+    const auto vertices = std::size_t(topology.scene.size());
+    // The rim's vertices: the ends of the mesh edges one located triangle alone has.
+    std::vector<char> onRim(vertices, 0);
+    for (const auto &[edge, count] : meshEdgeUses(topology, locator))
+        if (count == 1)
+            onRim[std::size_t(edge.first)] = onRim[std::size_t(edge.second)] = 1;
+    // Each vertex's first leaf (its stored place is by that leaf's frame, at HEAD and with the
+    // walls) and how many leaves use it.
+    std::vector<int> firstLeafOf(vertices, -1);
+    std::vector<int> leavesOf(vertices, 0);
+    for (int l = 0; l < int(locator.leaves.size()); ++l) {
+        const MeshLocatorLeaf &leaf = locator.leaves[std::size_t(l)];
+        for (quint32 k = 0; k < leaf.vertexCount; ++k) {
+            const auto v = std::size_t(locator.leafTables[std::size_t(leaf.firstVertexId) + k]);
+            if (firstLeafOf[v] < 0)
+                firstLeafOf[v] = l;
+            ++leavesOf[v];
+        }
+    }
+    // Each rim vertex's stored place, as the locator places a seam (its first leaf's frame at
+    // its xy and height), against its exact place.
+    std::map<std::size_t, Vec3d> placeOf;
+    double off = 0.0;
+    Vec3d offAt;
+    QPointF offScene;
+    for (int l = 0; l < int(locator.leaves.size()); ++l) {
+        const MeshLocatorLeaf &leaf = locator.leaves[std::size_t(l)];
+        const std::array<double, 9> &m = leaf.toWorld;
+        for (quint32 k = 0; k < leaf.vertexCount; ++k) {
+            const auto v = std::size_t(locator.leafTables[std::size_t(leaf.firstVertexId) + k]);
+            if (!onRim[v] || firstLeafOf[v] != l)
+                continue;
+            const QPointF q = topology.scene[qsizetype(v)];
+            float own = 0.0f;
+            std::memcpy(&own, &locator.leafTables[std::size_t(leaf.firstHeight) + k], sizeof own);
+            const double lx = double(float(q.x() - locator.originX)) - leaf.centerX;
+            const double ly = double(float(q.y() - locator.originY)) - leaf.centerY;
+            const double lh = double(own);
+            const Vec3d place = leaf.anchor + Vec3d{m[0] * lx + m[3] * ly + m[6] * lh,
+                                                    m[1] * lx + m[4] * ly + m[7] * lh,
+                                                    m[2] * lx + m[5] * ly + m[8] * lh};
+            Vec3d exact;
+            QVERIFY(scene.frame->canvasToWorld(q.x(), -q.y(), leaf.midHeight + lh, exact));
+            placeOf[v] = place;
+            if ((place - exact).length() > off) {
+                off = (place - exact).length();
+                offAt = place;
+                offScene = q;
+            }
+        }
+    }
+    // The west-rim vertex two leaves share farthest past a leaf's box (G2's diagnostic target).
+    double west = std::numeric_limits<double>::max();
+    for (const QPointF &q : topology.scene)
+        west = std::min(west, q.x());
+    double past = -1.0;
+    Vec3d pastAt;
+    QPointF pastScene;
+    for (const MeshLocatorLeaf &leaf : locator.leaves) {
+        const std::array<double, 9> &r = leaf.fromWorld;
+        for (quint32 k = 0; k < leaf.vertexCount; ++k) {
+            const auto v = std::size_t(locator.leafTables[std::size_t(leaf.firstVertexId) + k]);
+            const QPointF q = topology.scene[qsizetype(v)];
+            if (!onRim[v] || leavesOf[v] < 2 || q.x() != west)
+                continue;
+            const Vec3d d = placeOf.at(v) - leaf.anchor;
+            const double lx = r[0] * d.x + r[1] * d.y + r[2] * d.z;
+            const double ly = r[3] * d.x + r[4] * d.y + r[5] * d.z;
+            const double beyond = std::max(std::abs(lx) - leaf.halfX, std::abs(ly) - leaf.halfY);
+            if (beyond > past) {
+                past = beyond;
+                pastAt = placeOf.at(v);
+                pastScene = q;
+            }
+        }
+    }
+    qInfo("a rim vertex's stored place %.2f mm from its exact place; a west-rim vertex two "
+          "leaves share %.3f mm past a leaf's box",
+          1000.0 * off, 1000.0 * past);
+    QVERIFY2(off > 0.0012, "every rim vertex's stored place within the bed test's tolerance of "
+                           "its exact place: the views test nothing");
+    QVERIFY2(past > -1.0, "no west-rim vertex two leaves share");
+    const QString dir = QStringLiteral(SCENE_TEST_OUTPUT) + QStringLiteral("/rim-close-") +
+                        QString::fromLatin1(QTest::currentDataTag())
+                            .replace(QLatin1Char(' '), QLatin1Char('_'))
+                            .remove(QLatin1Char(','));
+    QDir().mkpath(dir);
+    int mesh = 0;
+    int beyond = 0;
+    int holes = 0;
+    bool walled = true;
+    QString first;
+    const struct {
+        Vec3d at;
+        QPointF q;
+        const char *name;
+        const char *file;
+    } targets[] = {{offAt, offScene, "farthest from its exact place", "off"},
+                   {pastAt, pastScene, "on the west rim past a leaf's box", "west"}};
+    for (const auto &target : targets) {
+        // The heading toward the mesh's middle (scene y runs south).
+        const double toward = qRadiansToDegrees(
+            std::atan2(locator.originX - target.q.x(), target.q.y() - locator.originY));
+        for (const double range : {2.0, 4.0})
+            for (int look = 0; look < 3; ++look) { // straight down, toward the mesh, away from it
+                scene.camera.setMode(Mode::Perspective);
+                scene.camera.lookAt(target.at, range, look == 2 ? toward + 180.0 : toward,
+                                    look == 0 ? 0.0 : 40.0);
+                const GlobeRenderer::FrameInput input = scene.frameInput();
+                QImage ground;
+                QImage triangles;
+                QImage located;
+                MeshPass::Stats stats;
+                QVERIFY(scene.draw(input, 0, &ground, nullptr));
+                QVERIFY(scene.draw(input, 1, &triangles, nullptr));
+                QVERIFY(scene.draw(input, 3, &located, &stats));
+                QVERIFY2(stats.bed && stats.locator, "the locator did not draw the bed");
+                walled = walled && stats.wallLeaves > 0 && !stats.skirtDrawn;
+                const QString name =
+                    QStringLiteral("%1 m over the rim vertex %2, %3")
+                        .arg(range)
+                        .arg(QLatin1String(target.name))
+                        .arg(look == 0   ? QStringLiteral("straight down")
+                             : look == 1 ? QStringLiteral("tilt 40 toward the mesh")
+                                         : QStringLiteral("tilt 40 away from it"));
+                int shown = 0;
+                int outside = 0;
+                int here = 0;
+                for (int y = 1; y + 1 < triangles.height(); ++y)
+                    for (int x = 1; x + 1 < triangles.width(); ++x) {
+                        if (channelsApart(triangles.pixel(x, y), ground.pixel(x, y)) <= 8) {
+                            ++outside;
+                            continue;
+                        }
+                        bool inside = true;
+                        for (int dy = -1; dy <= 1 && inside; ++dy)
+                            for (int dx = -1; dx <= 1 && inside; ++dx)
+                                inside = channelsApart(triangles.pixel(x + dx, y + dy),
+                                                       ground.pixel(x + dx, y + dy)) > 8;
+                        if (!inside)
+                            continue;
+                        ++shown;
+                        if (channelsApart(located.pixel(x, y), ground.pixel(x, y)) > 2)
+                            continue;
+                        ++here;
+                        if (first.isEmpty())
+                            first = QStringLiteral("(%1, %2), %3").arg(x).arg(y).arg(name);
+                    }
+                const QString file = dir + QStringLiteral("/%1-%2-%3")
+                                               .arg(QLatin1String(target.file))
+                                               .arg(range)
+                                               .arg(look == 0   ? QStringLiteral("down")
+                                                    : look == 1 ? QStringLiteral("toward")
+                                                                : QStringLiteral("away"));
+                ground.save(file + QStringLiteral("-ground.png"));
+                triangles.save(file + QStringLiteral("-triangles.png"));
+                located.save(file + QStringLiteral("-located.png"));
+                qInfo("%s: %d px inside the mesh, %d past it, %d show the bare ground",
+                      qPrintable(name), shown, outside, here);
+                mesh += shown;
+                beyond += outside;
+                holes += here;
+            }
+    }
+    QVERIFY2(mesh > 100000, "the mesh hardly shows: the views test nothing");
+    QVERIFY2(beyond > 10000, "the ground past the rim hardly shows: the views test nothing");
+    QVERIFY2(holes == 0, qPrintable(QStringLiteral("%1 pixels inside the mesh show the bare "
+                                                   "ground, the first %2")
+                                        .arg(holes)
+                                        .arg(first)));
+    QVERIFY2(walled, "a locator draw drew no wall or still drew the old skirt");
+}
+
+void TestSceneMeshBed::theWallsLookLikeTheSkirt_data()
+{
+    QTest::addColumn<int>("ground");
+    QTest::newRow("the plane") << 0;
+    QTest::newRow("the plane, rim cells selected and coupled") << 1;
+    QTest::newRow("the mesh-bed Ground") << 2;
+}
+
+void TestSceneMeshBed::theWallsLookLikeTheSkirt()
+{
+    // Rim walls (G-D2b R, 2026-12-16): at the bed the locator draws its own walls along the rim
+    // in place of the old skirt, painted by the skirt's rule: the cell's color lit on the wall's
+    // normal, the coupled and selected fills, no edges, fields or ring; on the mesh-bed Ground,
+    // ground (the decal's). The harness's 600 m of 5 m quads on 2 m bumps (several leaves), each
+    // cell its own color, no edges; the overview, then an oblique and a street view from outside
+    // the mesh at its highest rim vertex, walls on against walls off (the old skirt): within 2/255
+    // outside a pixel of the rim's lines (where the mesh or the skirt starts in the old picture: a
+    // top moves by up to millimeters); next to a color change in the old picture (a cell's border)
+    // a pixel may take a neighbor's color.
+    QFETCH(int, ground);
+    Scene scene;
+    scene.quads = true;
+    scene.quadsAcross = 120;
+    scene.quadsBedRelief = 2.0;
+    scene.plane = ground != 2;
+    scene.meshBed = ground == 2;
+    scene.placement = MeshPlacement::AtBed;
+    OPEN_OR_END(scene);
+    auto colors = std::make_shared<MeshColorsSnapshot>(*scene.colors);
+    for (std::size_t c = 0; c < colors->colors.size(); ++c)
+        colors->colors[c] =
+            qRgba(60 + int(c * 37 % 160), 60 + int(c * 91 % 160), 60 + int(c * 53 % 160), 255);
+    colors->edgeWidth = 0.0;
+    colors->edgeColor = QColor();
+    colors->revision += 1000;
+    scene.colors = colors;
+    if (ground == 1) {
+        // The rim cells (a located triangle's mesh edge no other has), every other one selected,
+        // every third coupled (filled 255, 140, 0 at alpha 90).
+        const std::map<std::pair<int, int>, int> uses =
+            meshEdgeUses(scene.topology, *scene.locator);
+        std::set<int> rimCells;
+        for (std::size_t j = 0; j < scene.locator->records(); ++j) {
+            const quint32 t = scene.locator->topologyTriangle(j);
+            const std::array<int, 3> &tri = scene.topology.triangles[t];
+            for (int k = 0; k < 3; ++k) {
+                const auto it = uses.find(
+                    {std::min(tri[std::size_t((k + 1) % 3)], tri[std::size_t((k + 2) % 3)]),
+                     std::max(tri[std::size_t((k + 1) % 3)], tri[std::size_t((k + 2) % 3)])});
+                if (it != uses.end() && it->second == 1)
+                    rimCells.insert(scene.topology.triangleCell[t]);
+            }
+        }
+        auto selection = std::make_shared<MeshSelectionSnapshot>(*scene.selection);
+        const int cells = scene.loaded.results->cellCount();
+        selection->cellCount = cells;
+        selection->flags.assign(std::size_t(cells), 0);
+        selection->selectedCount = 0;
+        selection->coupledCells = 0;
+        selection->coupledFill = 255u | (140u << 8) | (90u << 24);
+        int n = 0;
+        for (const int c : rimCells) {
+            if (n % 2 == 0) {
+                selection->flags[std::size_t(c)] |= 1;
+                ++selection->selectedCount;
+            }
+            if (n % 3 == 0) {
+                selection->flags[std::size_t(c)] |= 2;
+                ++selection->coupledCells;
+            }
+            ++n;
+        }
+        selection->revision += 1000;
+        scene.selection = selection;
+        QVERIFY2(selection->selectedCount > 10 && selection->coupledCells > 10, "few rim cells");
+    }
+    const QString dir = QStringLiteral(SCENE_TEST_OUTPUT) + QStringLiteral("/walls-skirt-") +
+                        QString::fromLatin1(QTest::currentDataTag())
+                            .replace(QLatin1Char(' '), QLatin1Char('_'))
+                            .remove(QLatin1Char(','));
+    QDir().mkpath(dir);
+    // Walls off with the skirt taken away: where the skirt shows.
+    auto noSkirt = std::make_shared<MeshSnapshot>(*scene.bare);
+    noSkirt->skirt.clear();
+    noSkirt->revision += 1000;
+    const std::shared_ptr<const MeshSnapshot> kept = scene.bare;
+    // The views over the rim: the overview, then an oblique and a street view from outside the
+    // mesh at the rim vertex whose bed stands highest (its wall the tallest), looking in toward
+    // the mesh's middle (the harness's corner lies a fifth of the way in, where no wall shows).
+    const MeshTopology &topology = scene.topology;
+    const MeshLocatorSnapshot &locator = *scene.locator;
+    std::vector<char> onRim(std::size_t(topology.scene.size()), 0);
+    for (const auto &[edge, count] : meshEdgeUses(topology, locator))
+        if (count == 1)
+            onRim[std::size_t(edge.first)] = onRim[std::size_t(edge.second)] = 1;
+    double highest = -std::numeric_limits<double>::max();
+    Vec3d rim;
+    QPointF rimScene;
+    for (const MeshLocatorLeaf &leaf : locator.leaves)
+        for (quint32 k = 0; k < leaf.vertexCount; ++k) {
+            const auto v = std::size_t(locator.leafTables[std::size_t(leaf.firstVertexId) + k]);
+            float own = 0.0f;
+            std::memcpy(&own, &locator.leafTables[std::size_t(leaf.firstHeight) + k], sizeof own);
+            const double bed = leaf.midHeight + double(own);
+            const QPointF q = topology.scene[qsizetype(v)];
+            Vec3d at;
+            if (onRim[v] && bed > highest && scene.frame->canvasToWorld(q.x(), -q.y(), bed, at)) {
+                highest = bed;
+                rim = at;
+                rimScene = q;
+            }
+        }
+    QVERIFY2(highest > -std::numeric_limits<double>::max(), "no rim vertex placed");
+    const double toward = qRadiansToDegrees(
+        std::atan2(locator.originX - rimScene.x(), rimScene.y() - locator.originY));
+    const struct {
+        const char *name;
+        Vec3d target;
+        double range;
+        double heading;
+        double tilt;
+    } views[] = {{"overview", scene.center, 0.7 * scene.diagonal, 7.0, 8.0},
+                 {"oblique", rim, 60.0, toward, 70.0},
+                 {"street", rim, 8.0, toward, 75.0}};
+    for (const auto &view : views) {
+        scene.camera.setMode(Mode::Perspective);
+        scene.camera.lookAt(view.target, view.range, view.heading, view.tilt);
+        const GlobeRenderer::FrameInput input = scene.frameInput();
+        QImage bare;
+        QImage on;
+        QImage off;
+        QImage without;
+        MeshPass::Stats onStats;
+        MeshPass::Stats offStats;
+        QVERIFY(scene.draw(input, 0, &bare, nullptr));
+        scene.rimWalls = true;
+        QVERIFY(scene.draw(input, 3, &on, &onStats));
+        scene.rimWalls = false;
+        QVERIFY(scene.draw(input, 3, &off, &offStats));
+        scene.bare = noSkirt;
+        QVERIFY(scene.draw(input, 3, &without, nullptr));
+        scene.bare = kept;
+        scene.rimWalls.reset();
+        const QString file = dir + QLatin1Char('/') + QLatin1String(view.name);
+        bare.save(file + QStringLiteral("-ground.png"));
+        on.save(file + QStringLiteral("-walls.png"));
+        off.save(file + QStringLiteral("-skirt.png"));
+        without.save(file + QStringLiteral("-neither.png"));
+        // The rim's lines: where the old picture's mesh (off from the bare ground) or skirt (off
+        // from the picture without it) starts or ends, a pixel each side.
+        const int w = off.width();
+        const int h = off.height();
+        std::vector<char> isMesh(std::size_t(w) * std::size_t(h), 0);
+        std::vector<char> isSkirt(std::size_t(w) * std::size_t(h), 0);
+        for (int y = 0; y < h; ++y)
+            for (int x = 0; x < w; ++x) {
+                const auto i = std::size_t(y) * std::size_t(w) + std::size_t(x);
+                isMesh[i] = channelsApart(off.pixel(x, y), bare.pixel(x, y)) > 2;
+                isSkirt[i] = channelsApart(off.pixel(x, y), without.pixel(x, y)) > 2;
+            }
+        int worst = 0;
+        int over = 0;
+        int skirtPixels = 0;
+        QPoint worstAt;
+        for (int y = 1; y + 1 < h; ++y)
+            for (int x = 1; x + 1 < w; ++x) {
+                const auto i = std::size_t(y) * std::size_t(w) + std::size_t(x);
+                skirtPixels += isSkirt[i] ? 1 : 0;
+                bool line = false;
+                for (int dy = -1; dy <= 1; ++dy)
+                    for (int dx = -1; dx <= 1; ++dx) {
+                        const auto j = std::size_t(y + dy) * std::size_t(w) + std::size_t(x + dx);
+                        line = line || isMesh[j] != isMesh[i] || isSkirt[j] != isSkirt[i];
+                    }
+                if (line)
+                    continue;
+                int d = channelsApart(on.pixel(x, y), off.pixel(x, y));
+                // Next to a color change in the old picture (a cell's border; on the wall where
+                // a top moves by millimeters) a pixel may take its neighbor's color.
+                bool edge = false;
+                int near = d;
+                for (int dy = -1; dy <= 1; ++dy)
+                    for (int dx = -1; dx <= 1; ++dx) {
+                        edge =
+                            edge || channelsApart(off.pixel(x + dx, y + dy), off.pixel(x, y)) > 2;
+                        near = std::min(near,
+                                        channelsApart(on.pixel(x, y), off.pixel(x + dx, y + dy)));
+                    }
+                if (edge)
+                    d = near;
+                over += d > 2 ? 1 : 0;
+                if (d > worst) {
+                    worst = d;
+                    worstAt = QPoint(x, y);
+                }
+            }
+        qInfo("%s: the skirt shows on %d px; off the rim's lines walls and skirt differ by over "
+              "2/255 on %d px, at most %d/255 at (%d, %d)",
+              view.name, skirtPixels, over, worst, worstAt.x(), worstAt.y());
+        // Under the mesh-bed Ground skirt and walls are ground, the color of the ground they
+        // stand on: no picture tells where they stand (the plane rows' same views show it).
+        if (std::strcmp(view.name, "overview") != 0 && ground != 2)
+            QVERIFY2(skirtPixels > 300, qPrintable(QStringLiteral("%1: the skirt hardly shows: the "
+                                                                  "view tests nothing")
+                                                       .arg(QLatin1String(view.name))));
+        QVERIFY2(worst <= 2, qPrintable(QStringLiteral("%1: walls and skirt differ by %2/255 at "
+                                                       "(%3, %4), %5 px over 2/255")
+                                            .arg(QLatin1String(view.name))
+                                            .arg(worst)
+                                            .arg(worstAt.x())
+                                            .arg(worstAt.y())
+                                            .arg(over)));
+        QVERIFY2(onStats.wallLeaves > 0 && !onStats.skirtDrawn,
+                 "with the walls on the locator drew no wall or still drew the old skirt");
+        QVERIFY2(offStats.wallLeaves == 0 && offStats.skirtDrawn,
+                 "with the walls off the locator drew walls or no skirt");
+    }
 }
 
 void TestSceneMeshBed::bedScale()

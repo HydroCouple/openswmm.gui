@@ -605,6 +605,9 @@ struct Scene {
     /// (MeshPass::setVisibilityForTests); unset, the pass's own default, as in the app
     /// (OPENSWMM_BED_VISIBILITY=0 turns it off for every test).
     std::optional<bool> visibility;
+    /// Rim walls (G-D2b R, 2026-12-16): draw() lets the near leaves at their bed draw their rim
+    /// walls (MeshPass::setRimWallsForTests); unset, the pass's own default.
+    std::optional<bool> rimWalls;
     LayerMeshBed bedProvider;
     HeightField relief;
     std::shared_ptr<const MeshSnapshot> ground;
@@ -809,6 +812,8 @@ struct Scene {
         mesh.setForwardForTests(forward);
         if (visibility)
             mesh.setVisibilityForTests(*visibility);
+        if (rimWalls)
+            mesh.setRimWallsForTests(*rimWalls);
     }
 
     /*! \brief S4b: frames \p input until nothing is pending (60 at most), then once more into

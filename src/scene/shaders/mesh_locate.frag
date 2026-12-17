@@ -55,6 +55,10 @@
 // one drawn and two leaves split their seam as their triangles do. The search runs about the leaf's
 // center (the entries less the box's center, exact), where the frame's floats are fine. The box
 // reaches the leaf's seam slack further across, its bins likewise (the builder).
+// Rim walls (G-D2b R, 2026-12-16): at the bed the near leaves also draw their rim walls
+// (mesh_bed.vert), in place of the old skirt. In the forward and visibility variants a wall's
+// pixel (the record's or the id's bit 31) is painted by paintWall: kept where the frame's depth
+// lies on the wall's plane, shaded by the old skirt's rule, pushed back as the cells are.
 
 #ifdef LOCATE_FORWARD
 // Bed fix B-F (2026-12-15; mesh_locate_forward.frag.qsb): at the bed, a near leaf's triangles
@@ -98,7 +102,7 @@ layout(std140, binding = 0) uniform Locate {
     vec4 edgeColor;     // straight RGBA
     vec4 selectionFill; // straight RGBA, over a selected cell
     vec4 selectionEdge; // straight RGBA, along a selected cell's edges
-    vec4 exposure;      // the sun's brightness on the lit face (1 unlit), -, selected edge stroke half width (0 none), -
+    vec4 exposure;      // the sun's brightness on the lit face (1 unlit), -, selected edge stroke half width (0 none), the walls are ground (1; rim walls)
     vec4 decal;         // S4: the bed depth's relative and additive bias (mesh_bed.vert), 1 when clip depth runs 0 to 1, 1 when the rows run against clip y
     vec4 drape;         // the ground's push-back: meters, a share of the distance, ortho per meter
     vec4 grid;          // bins along a leaf's edge, texels per leaf, - (S4b), bed mode (S4)
@@ -411,6 +415,93 @@ vec3 toLeaf(vec3 eye, vec3 anchor, vec3 r0, vec3 r1, vec3 r2)
     return vec3(dot(r0, w), dot(r1, w), dot(r2, w));
 }
 
+// The ground's depth pushed back from the eye by the drape margin under the cells (the decal's
+// rule): main's, and a rim wall's.
+float pushedBack(float groundDepth, vec3 eyeAt)
+{
+    float range2 = length(eyeAt);
+    float margin = locate.drape.x + locate.drape.y * range2;
+    return locate.drape.z > 0.0 ? groundDepth - margin * locate.drape.z
+                                : groundDepth * range2 / (range2 + margin);
+}
+
+#if defined(LOCATE_FORWARD) || defined(LOCATE_VISIBILITY)
+// Rim walls (G-D2b R, 2026-12-16): wall j of the leaf (texel 14: its walls' first word, two a
+// wall: the ends a | b << 16, seam entries, then the cell; texel 15: their feet's first texel, two
+// a wall, the fourth float its bed side), kept where the point the frame's depth shows (shown;
+// stepped, four steps of the stored depth further) lies on one of its triangles' planes (the
+// tops are the bed's stored places, the feet exact: the quad is twisted by millimeters; a wall
+// whose bed crosses the base height has mesh_bed.vert's other pair) by the
+// bed test's tolerance (a millimeter, 1e-5 of the distance and the steps, along the plane's
+// normal, in the anchor frame's meters), painted by the old skirt's rule (mesh_cells.frag on a
+// skirt triangle: every edge masked, so no stroke; the cell's color lit on the face, then the
+// coupled and selected fills) and pushed back as the cells are. Under the mesh-bed Ground the
+// walls are ground (locate.exposure.w): the ground decal paints them, as it painted the skirt.
+// The forward paint (no depth test) leaves a wall's inner face, seen from its bed's side above
+// both its tops, to the bed that hides it there (else both paint the depth band at the rim).
+void paintWall(int leaf, uint j, vec3 shown, vec3 stepped, float groundDepth, bool orthographic)
+{
+    uint word = offsetOf(leafTexel(leaf, 14).xy) + 2u * j;
+    uint ends = texelFetch(leafTables, wide(word), 0).r;
+    uint cell = texelFetch(leafTables, wide(word + 1u), 0).r;
+    uint seam = offsetOf(leafTexel(leaf, 13).xy);
+    uint foot = offsetOf(leafTexel(leaf, 15).xy) + 2u * j;
+    vec3 topA = texelFetch(vertices, wide(seam + (ends & 0xffffu)), 0).xyz;
+    vec3 topB = texelFetch(vertices, wide(seam + (ends >> 16u)), 0).xyz;
+    vec4 footAndSide = texelFetch(vertices, wide(foot), 0);
+    vec3 footA = footAndSide.xyz;
+    vec3 footB = texelFetch(vertices, wide(foot + 1u), 0).xyz;
+    vec3 at = (locate.anchorFromEye * vec4(shown, 1.0)).xyz;
+    vec3 further = (locate.anchorFromEye * vec4(stepped, 1.0)).xyz;
+    float reach = 0.001 + 1.0e-5 * length(shown);
+    // Its triangles as mesh_bed.vert draws them: top a, top b, foot b; top a, foot b, foot a;
+    // crossing the base height, top a, the crossing, foot a (top a, top b, foot a's plane) and
+    // the crossing, top b, foot b (the first's).
+    vec3 upper = cross(topB - topA, footB - topA);
+    vec3 lower = cross(footB - topA, footA - topA);
+    vec3 crossed = cross(topB - topA, footA - topA);
+    bool onUpper = length(upper) > 0.0 &&
+                   abs(dot(upper, at - topA)) <= reach * length(upper) + abs(dot(upper, further - at));
+    bool onLower = length(lower) > 0.0 &&
+                   abs(dot(lower, at - topA)) <= reach * length(lower) + abs(dot(lower, further - at));
+    bool onCrossed =
+        length(crossed) > 0.0 &&
+        abs(dot(crossed, at - topA)) <= reach * length(crossed) + abs(dot(crossed, further - at));
+    if (locate.exposure.w > 0.5 || !(groundDepth > 0.0) || !(onUpper || onLower || onCrossed))
+        discard;
+    vec3 n = onUpper ? upper : (onLower ? lower : crossed);
+#ifdef LOCATE_FORWARD
+    vec3 towardEye = orthographic ? mat3(locate.anchorFromEye) * vec3(0.0, 0.0, 1.0)
+                              : (locate.anchorFromEye * vec4(0.0, 0.0, 0.0, 1.0)).xyz - topA;
+    vec3 rise = (topA + topB) - (footA + footB);
+    vec3 bedSide = footAndSide.w * cross(topB - topA, -rise);
+    bool aboveTops = dot(rise, towardEye) > 0.0 &&
+                     (orthographic || dot(rise, towardEye + topA - topB) > 0.0);
+    if (dot(bedSide, towardEye) > 0.0 && aboveTops)
+        discard;
+#endif
+    ivec2 texel = narrow(cell);
+    vec4 color = locate.stage.x > 0.5 ? texelFetch(cellColors, texel, 0) : vec4(0.0);
+    uint cellFlag = uint(texelFetch(cellFlags, texel, 0).r * 255.0 + 0.5);
+    bool rest = locate.stage.z > 0.5;
+    vec3 normal = normalize(mat3(locate.viewFromAnchor) * n);
+    vec3 toEye = orthographic ? vec3(0.0, 0.0, 1.0) : normalize(-shown);
+    if (dot(normal, toEye) < 0.0)
+        normal = -normal;
+    float s = locate.light.w;
+    float lit = ((1.0 - s) + s * max(dot(normal, locate.light.xyz), 0.0)) /
+                max((1.0 - s) + s * max(dot(locate.up.xyz, locate.light.xyz), 0.0), 1e-3);
+    lit *= locate.exposure.x;
+    color = vec4(color.rgb * lit * color.a, color.a); // premultiplied from here on
+    if (rest && (cellFlag & 2u) != 0u)
+        color = over(premultiplied(locate.coupledFill, 1.0), color);
+    if (rest && (cellFlag & 1u) != 0u)
+        color = over(premultiplied(locate.selectionFill, 1.0), color);
+    fragColor = color.a > 0.0 ? color : vec4(0.0);
+    gl_FragDepth = pushedBack(groundDepth, shown);
+}
+#endif
+
 // S4 (bed mode): where the ray through the device pixel at gl_FragCoord.xy + offset meets the
 // found triangle's bed plane (through point, normal n, in the leaf's frame), in that frame and
 // (eyePoint) in eye space; z is this pixel's clip depth, ok false where the ray runs along the
@@ -459,6 +550,11 @@ void main()
     zSteps = locate.decal.z > 0.5 ? zSteps : zSteps * 2.0 - 1.0;
     zSteps = (zSteps - locate.decal.y) / (1.0 + locate.decal.x);
     vec4 stepsH = locate.eyeFromClip * vec4(ndc, zSteps, 1.0);
+    if ((recordIndex & 0x80000000u) != 0u) { // rim walls
+        paintWall(leafIndex, recordIndex & 0xfffu, shown, stepsH.xyz / stepsH.w, groundDepth,
+                  orthographic);
+        return;
+    }
     vec3 plane = cross(slopeX, slopeY);
     vec3 heightAxis = mat3(locate.viewFromAnchor) * leafTexel(leafIndex, 3).xyz;
     float rise = dot(plane, heightAxis);
@@ -490,6 +586,15 @@ void main()
     uint id = texelFetch(visibleIds, pixel, 0).r;
     if (id == 0u || !(groundDepth > 0.0))
         discard;
+    if ((id & 0x80000000u) != 0u) { // rim walls: 0x80000000 | leaf << 12 | wall
+        float zSteps = groundDepth + 4.0 * exp2(floor(log2(groundDepth)) - 23.0);
+        zSteps = locate.decal.z > 0.5 ? zSteps : zSteps * 2.0 - 1.0;
+        zSteps = (zSteps - locate.decal.y) / (1.0 + locate.decal.x);
+        vec4 stepsH = locate.eyeFromClip * vec4(ndc, zSteps, 1.0);
+        paintWall(int((id >> 12u) & 0x7ffffu), id & 0xfffu, eyeAt, stepsH.xyz / stepsH.w,
+                  groundDepth, orthographic);
+        return;
+    }
     int leaf = int((id - 1u) >> 10u); // MeshLocatorSnapshot::kLeafTriangles a leaf
     vec4 anchorBin = leafTexel(leaf, 0);
     vec3 r0 = leafTexel(leaf, 4).xyz;
@@ -812,8 +917,5 @@ void main()
     fragColor = color.a > 0.0 ? color : vec4(0.0);
     // The ground goes back from the eye by the drape margin under the cells (the decal's rule),
     // under a cell that paints nothing there as well.
-    float range2 = length(eyeAt);
-    float margin = locate.drape.x + locate.drape.y * range2;
-    gl_FragDepth = locate.drape.z > 0.0 ? groundDepth - margin * locate.drape.z
-                                        : groundDepth * range2 / (range2 + margin);
+    gl_FragDepth = pushedBack(groundDepth, eyeAt);
 }

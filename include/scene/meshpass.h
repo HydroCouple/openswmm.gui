@@ -191,6 +191,11 @@ public:
         /// shaded from its triangle by one full-screen draw) instead of B-F's second
         /// rasterization of them.
         bool visibility = false;
+        /// Rim walls (G-D2b R, 2026-12-16): the near leaves at their bed that drew their rim
+        /// walls (mesh_bed.vert, from the bed's own corners) instead of the old skirt.
+        int wallLeaves = 0;
+        /// Rim walls: the old skirt (MeshSnapshot::skirt) drew this frame, by the mesh pipeline.
+        bool skirtDrawn = false;
     };
 
     MeshPass();
@@ -244,6 +249,9 @@ public:
     /*! \brief Windows readiness (2026-12-16): as if the visibility buffer's paint pipeline did not
      *         build on the device: the pass falls back to B-F's paint and frees the buffer. */
     void setVisibilityFailureForTests(bool fail) { m_visibleFailForTests = fail; }
+    /*! \brief Rim walls (G-D2b R, 2026-12-16): off, the near leaves at their bed leave their rim
+     *         to the old skirt (the mesh pipeline, exact positions). On by default. */
+    void setRimWallsForTests(bool on) { m_rimWallsAllowed = on; }
     /*!
      * \brief S3 (2026-12-12): the results' values of the step (buildMeshValues), read by the
      *        locator's VertexDepth and CellDepth field layers; null, or another cell count's,
@@ -398,6 +406,7 @@ private:
     bool m_forwardAllowed = true;          ///< B-F: setForwardForTests.
     std::vector<quint32> m_forwardLeaves;  ///< B-F: the drawn leaves forward-shaded, increasing.
     bool m_visibilityAllowed = true;       ///< Lever B: setVisibilityForTests.
+    bool m_rimWallsAllowed = true;         ///< Rim walls: setRimWallsForTests.
     /// S4c: the list as last uploaded: every drawn leaf (the top bit set for one meeting a far
     /// one, itself included), then the near ones, the far ones and the near backstops.
     std::vector<quint32> m_leafUpload;
@@ -515,6 +524,14 @@ private:
     quint32 m_boxedCount = 0;    ///< B-F: the fifth run's length.
     quint32 m_forwardCount = 0;  ///< B-F: the forward leaves: the near ones, the second run.
     qint64 m_forwardRecords = 0; ///< B-F: the forward leaves' triangles.
+    /// Rim walls (G-D2b R, 2026-12-16): this frame the near leaves at their bed draw their rim
+    /// walls (mesh_bed.vert; B-F's or Lever B's paint, a wall's id 0x80000000 | leaf << 12 |
+    /// wall) and the old skirt does not draw. The near leaves with walls follow the near run in
+    /// the list (the wall bit set), drawn after the near run, six vertices a wall.
+    bool m_walls = false;
+    quint32 m_wallCount = 0; ///< Rim walls: the near leaves with walls drawn.
+    qint64 m_drawnWalls = 0; ///< Rim walls: their walls.
+    quint32 m_maxWalls = 0;  ///< Rim walls: the most walls one of them has.
     /// Lever B (2026-12-16): the visibility buffer. At the bed (B-F's leaf lists) the near
     /// leaves' triangles are drawn once, before the frame's main pass, into the pass's own target
     /// (an R32UI id, leaf * kLeafTriangles + slot + 1, 0 none, and its D32F depth; recordBefore);
@@ -575,6 +592,8 @@ private:
 
     std::vector<Range> m_ranges;
     std::size_t m_cellRanges = 0;  ///< Phase D: the ranges of the cells (the skirt's follow).
+    /*! \brief Rim walls: whether the first \p ranges of m_ranges hold any of the skirt's. */
+    [[nodiscard]] bool skirtIn(std::size_t ranges) const;
     quint32 m_vertexCount = 0;     ///< Cells and skirt.
     quint32 m_cellVertexCount = 0; ///< The cells alone (P5.3).
     bool m_draw = false;           ///< prepare() left something to record.

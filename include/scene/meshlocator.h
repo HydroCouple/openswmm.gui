@@ -116,6 +116,17 @@ struct MeshLocatorLeaf {
     /// Seams: the farthest its frame (as the GPU takes it) puts a seam point from its own
     /// entry's x or y, scene units: its box and its bins take that much more.
     double seamSlack = 0.0;
+    /// Rim walls (G-D2b R, 2026-12-16): its walls, one per mesh edge on the rim (one valid
+    /// triangle in the whole mesh has it; a quad's diagonal is none) of its triangles, two words
+    /// each in leafTables from firstWall: the edge's two leaf-local entries (a | b << 16, both
+    /// seam entries: a rim vertex has its one place) and the triangle's cell. The near leaves at
+    /// their bed draw them from those places down to their feet (mesh_bed.vert), so the bed's
+    /// edge and its skirt share their corners to the bit.
+    quint32 firstWall = 0;
+    quint32 wallCount = 0;
+    /// Rim walls: its first wall's index among all leaves' walls; wall j's two feet are wallFeet
+    /// entries 2 (firstWallIndex + j) and the next.
+    quint32 firstWallIndex = 0;
 };
 
 /*!
@@ -181,6 +192,13 @@ struct MeshLocatorSnapshot {
     /// cracked along the seam; the first leaf using the vertex places it, cast to float once, so
     /// every leaf draws it at the same bits and their triangles meet.
     std::vector<float> seamPoints;
+    /// Rim walls (G-D2b R): each wall's two feet (its edge's first entry, then its second), four
+    /// floats each (world about the anchor, then the wall's bed side): the rim vertex at the base
+    /// height, the old skirt's foot, placed once per vertex, so walls meeting at a corner share
+    /// their foot. The side: +1 where the bed (the triangle's third vertex) lies along
+    /// cross(top b - top a, feet - tops), -1 opposite (mesh_locate.frag's forward paint leaves a
+    /// wall's inner face to the bed that hides it).
+    std::vector<float> wallFeet;
 
     /*! \brief The bytes the GPU tables take (the textures' texels, unpadded). */
     [[nodiscard]] std::size_t gpuBytes() const;

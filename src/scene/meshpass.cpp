@@ -186,9 +186,10 @@ float fieldLimit(double value)
 qint64 uploadTable(QRhi *rhi, QRhiResourceUpdateBatch *updates,
                    std::unique_ptr<QRhiTexture> &texture, QRhiTexture::Format format,
                    const void *data, std::size_t texels, std::size_t texelBytes, int width,
-                   const void *tail = nullptr, std::size_t tailTexels = 0)
+                   const void *tail = nullptr, std::size_t tailTexels = 0,
+                   const void *tail2 = nullptr, std::size_t tail2Texels = 0)
 {
-    const std::size_t all = texels + tailTexels;
+    const std::size_t all = texels + tailTexels + tail2Texels;
     const int rows = std::max(1, int((all + std::size_t(width) - 1) / std::size_t(width)));
     if (!texture || texture->pixelSize() != QSize(width, rows) || texture->format() != format) {
         texture.reset(rhi->newTexture(format, QSize(width, rows)));
@@ -200,6 +201,9 @@ qint64 uploadTable(QRhi *rhi, QRhiResourceUpdateBatch *updates,
         std::memcpy(padded.data(), data, texels * texelBytes);
     if (tailTexels > 0)
         std::memcpy(padded.data() + texels * texelBytes, tail, tailTexels * texelBytes);
+    if (tail2Texels > 0) // rim walls
+        std::memcpy(padded.data() + (texels + tailTexels) * texelBytes, tail2,
+                    tail2Texels * texelBytes);
     updates->uploadTexture(
         texture.get(),
         QRhiTextureUploadEntry(
@@ -486,6 +490,7 @@ bool MeshPass::prepare(QRhi *rhi, QRhiResourceUpdateBatch *updates, const FrameC
     m_bedLocate = false;
     m_forward = false; // B-F
     m_visible = false; // Lever B
+    m_walls = false;   // Rim walls
     if (rhi != m_rhi) {
         release();
         m_rhi = rhi;
@@ -550,6 +555,8 @@ bool MeshPass::prepare(QRhi *rhi, QRhiResourceUpdateBatch *updates, const FrameC
     m_visible = m_visible && m_forward; // Lever B: without B-F's lists, every leaf's box
     if (m_visible && !ensureVisibility(rhi, frame))
         return false;
+    // Rim walls (G-D2b R, 2026-12-16): drawn on B-F's leaf lists, painted by its paint or Lever B's.
+    m_walls = m_forward && m_rimWallsAllowed && !m_locator->wallFeet.empty();
     if (m_locate && !cullLeaves(rhi, updates, frame))
         return false;
     if (m_locate)
@@ -1450,12 +1457,13 @@ bool MeshPass::ensureLocator(QRhi *rhi, QRhiResourceUpdateBatch *updates)
     // Slice D: two leaf vertex entries per RGBA32F texel (QRhi has no RG32F) and two 16-bit
     // leaf-local candidates per R32UI texel (no R16UI): the builder pads both to an even count.
     // Seams: the seam points after the vertex entries, one texel each (the fragment stage has
-    // no sampler to spare). One RGBA32UI texel per record; R32UI leafTables (the records'
-    // topology triangles, the leaves' edge tables).
-    if (!add(uploadTable(rhi, updates, m_locatorVertices, QRhiTexture::RGBA32F,
-                         locator.leafVertexXY.data(), locator.leafVertexXY.size() / 4, 16,
-                         kLocatorTableWidth, locator.seamPoints.data(),
-                         locator.seamPoints.size() / 4)) ||
+    // no sampler to spare). Rim walls: the walls' feet after the seam points, one texel each.
+    // One RGBA32UI texel per record; R32UI leafTables (the records' topology triangles, the
+    // leaves' edge tables).
+    if (!add(uploadTable(
+            rhi, updates, m_locatorVertices, QRhiTexture::RGBA32F, locator.leafVertexXY.data(),
+            locator.leafVertexXY.size() / 4, 16, kLocatorTableWidth, locator.seamPoints.data(),
+            locator.seamPoints.size() / 4, locator.wallFeet.data(), locator.wallFeet.size() / 4)) ||
         !add(uploadTable(rhi, updates, m_locatorTriangles, QRhiTexture::RGBA32UI,
                          locator.triangleWords.data(), locator.triangleWords.size() / 4, 16,
                          kLocatorTableWidth)) ||
@@ -1514,6 +1522,16 @@ bool MeshPass::ensureLocator(QRhi *rhi, QRhiResourceUpdateBatch *updates)
         t[53] = float(firstSeam >> 16);
         t[54] = float(leaf.seamCount);
         t[55] = float(leaf.seamSlack);
+        // Rim walls: its walls' first word in leafTables and their count, texel 14; their feet's
+        // first texel in the vertices texture (after the seam points, two a wall), texel 15.
+        t[56] = float(leaf.firstWall & 0xffffu);
+        t[57] = float(leaf.firstWall >> 16);
+        t[58] = float(leaf.wallCount);
+        const quint32 firstFoot =
+            quint32((locator.leafVertexXY.size() + locator.seamPoints.size()) / 4) +
+            2 * leaf.firstWallIndex;
+        t[60] = float(firstFoot & 0xffffu);
+        t[61] = float(firstFoot >> 16);
         records += leaf.triangleCount;
     }
     m_locatorRecords = records;
@@ -2050,6 +2068,8 @@ void MeshPass::writeLocatorUniforms(QRhi *rhi, QRhiResourceUpdateBatch *updates,
     block[92] = input.hillshade ? float(std::max(input.sunBrightness, 0.0)) : 1.0f;
     // Owner 2026-12-10: the selected edges' stroke half width in device px; 0 while none is.
     block[94] = m_edgesSelected ? float(0.5 * kSelectedEdgeWidth * dpr) : 0.0f;
+    // Rim walls: under the mesh-bed Ground the walls are ground (the decal paints them).
+    block[95] = frame.groundDecal ? 1.0f : 0.0f;
     putDepthBias(block + 96, input); // S4: the bed's depth biased as the triangles' (mesh_bed.vert)
     block[98] = zeroToOne ? 1.0f : 0.0f;
     block[99] = yUp != rhi->isYUpInFramebuffer() ? 1.0f : 0.0f;
@@ -2251,7 +2271,15 @@ void MeshPass::recordBefore(QRhiCommandBuffer *commands, const FrameContext &fra
         commands->setVertexInput(0, 1, &list);
         commands->draw(3 * MeshLocatorSnapshot::kLeafTriangles, m_forwardCount);
         ++m_stats.draws;
-        m_stats.trianglesSubmitted += m_drawnRecords;
+        if (m_wallCount > 0) { // rim walls: their run after the near one, six vertices a wall
+            const QRhiCommandBuffer::VertexInput walls(
+                m_leafList.get(),
+                quint32((m_drawnLeaves.size() + m_forwardCount) * sizeof(quint32)));
+            commands->setVertexInput(0, 1, &walls);
+            commands->draw(6 * m_maxWalls, m_wallCount);
+            ++m_stats.draws;
+        }
+        m_stats.trianglesSubmitted += m_drawnRecords + 2 * m_drawnWalls;
         m_stats.bedTriangles += m_drawnRecords;
     }
     commands->endPass();
@@ -2268,7 +2296,10 @@ void MeshPass::recordGround(QRhiCommandBuffer *commands, const FrameContext &fra
     commands->setGraphicsPipeline(m_groundPipeline.get());
     commands->setViewport(
         QRhiViewport(0.0f, 0.0f, float(frame.pixelSize.width()), float(frame.pixelSize.height())));
-    drawRanges(commands, m_bindings.get(), groundSlot(), m_ranges.size(), 1);
+    // Rim walls: at the bed the locator's walls stand for the skirt.
+    const std::size_t ranges = m_walls ? m_cellRanges : m_ranges.size();
+    drawRanges(commands, m_bindings.get(), groundSlot(), ranges, 1);
+    m_stats.skirtDrawn = m_stats.skirtDrawn || skirtIn(ranges);
 }
 
 void MeshPass::record(QRhiCommandBuffer *commands, const FrameContext &frame)
@@ -2283,8 +2314,18 @@ void MeshPass::record(QRhiCommandBuffer *commands, const FrameContext &frame)
         recordBed(commands, frame);
     // Owner 2026-12-10: with the mesh bed the Ground the skirt is ground, painted by the ground
     // decal as the terrain is (recordGround drew its depth); the cells' colors leave it out.
-    drawCells(commands, frame, m_pipeline.get(), m_fieldPipeline.get(), 1,
-              frame.groundDecal ? m_cellRanges : m_ranges.size());
+    // Rim walls: at the bed the locator's walls stand for it.
+    const std::size_t ranges = frame.groundDecal || m_walls ? m_cellRanges : m_ranges.size();
+    drawCells(commands, frame, m_pipeline.get(), m_fieldPipeline.get(), 1, ranges);
+    m_stats.skirtDrawn = m_stats.skirtDrawn || skirtIn(ranges);
+}
+
+bool MeshPass::skirtIn(std::size_t ranges) const
+{
+    for (std::size_t c = m_cellRanges; c < ranges && c < m_ranges.size(); ++c)
+        if (m_ranges[c].vertices > 0)
+            return true;
+    return false;
 }
 
 void MeshPass::recordBed(QRhiCommandBuffer *commands, const FrameContext &frame)
@@ -2330,14 +2371,17 @@ void MeshPass::recordBed(QRhiCommandBuffer *commands, const FrameContext &frame)
     } else if (nearCount > 0) {
         draw(m_bedPipeline.get(), m_locatorBindings.front().get(), quint32(leaves),
              3 * MeshLocatorSnapshot::kLeafTriangles, nearCount);
-        m_stats.trianglesSubmitted += m_drawnRecords;
+        if (m_wallCount > 0) // rim walls: their run after the near one, six vertices a wall
+            draw(m_bedPipeline.get(), m_locatorBindings.front().get(), quint32(leaves) + nearCount,
+                 6 * m_maxWalls, m_wallCount);
+        m_stats.trianglesSubmitted += m_drawnRecords + 2 * m_drawnWalls;
         m_stats.bedTriangles += m_drawnRecords;
     }
     if (farCount + backstopCount > 0) {
         constexpr quint32 kGridTriangles = MeshLocatorSnapshot::kFarGridTriangles;
         const quint32 grids = farCount + backstopCount;
-        draw(m_bedFarPipeline.get(), m_bedFarBindings.get(), quint32(leaves) + nearCount,
-             3 * kGridTriangles, grids);
+        draw(m_bedFarPipeline.get(), m_bedFarBindings.get(),
+             quint32(leaves) + nearCount + m_wallCount, 3 * kGridTriangles, grids);
         m_stats.trianglesSubmitted += qint64(kGridTriangles) * grids;
         m_stats.bedTriangles += qint64(kGridTriangles) * grids;
     }
@@ -2361,6 +2405,7 @@ bool MeshPass::cullLeaves(QRhi *rhi, QRhiResourceUpdateBatch *updates, const Fra
     constexpr double kMarginPixels = 2.0;
     constexpr quint32 kFarBit = 0x80000000u;
     constexpr quint32 kGridOnlyBit = 0x40000000u; // B-F: a near leaf's box beside its triangles
+    constexpr quint32 kWallBit = 0x20000000u;     // rim walls: a near leaf's walls
     const MeshLocatorSnapshot &locator = *m_locator;
     const std::size_t per = std::size_t(MeshLocatorSnapshot::kTexelsPerLeaf) * 4;
     const CameraView &view = frame.input.view;
@@ -2437,6 +2482,21 @@ bool MeshPass::cullLeaves(QRhi *rhi, QRhiResourceUpdateBatch *updates, const Fra
             backstop.push_back(l);
     std::vector<quint32> upload = std::move(listed);
     upload.insert(upload.end(), near.cbegin(), near.cend());
+    // Rim walls (G-D2b R, 2026-12-16): the near leaves with walls, the wall bit set, right after
+    // the near run, so the near draws take them too (mesh_bed.vert: six vertices a wall).
+    m_wallCount = 0;
+    m_drawnWalls = 0;
+    m_maxWalls = 0;
+    if (m_walls)
+        for (quint32 l : near) {
+            const quint32 walls = locator.leaves[l].wallCount;
+            if (walls == 0)
+                continue;
+            upload.push_back(l | kWallBit);
+            ++m_wallCount;
+            m_drawnWalls += walls;
+            m_maxWalls = std::max(m_maxWalls, walls);
+        }
     upload.insert(upload.end(), far.cbegin(), far.cend());
     upload.insert(upload.end(), backstop.cbegin(), backstop.cend());
     // Bed fix B-F: the near leaves paint their own triangles (the list's second run, forward-
@@ -2469,8 +2529,8 @@ bool MeshPass::cullLeaves(QRhi *rhi, QRhiResourceUpdateBatch *updates, const Fra
     } else {
         m_forwardLeaves.clear();
     }
-    const quint32 bytes =
-        quint32(std::max<std::size_t>(4 * locator.leaves.size(), 1) * sizeof(quint32));
+    const quint32 bytes = // rim walls: their run makes five a leaf at most
+        quint32(std::max<std::size_t>(5 * locator.leaves.size(), 1) * sizeof(quint32));
     bool fresh = false;
     if (!m_leafList || m_leafList->size() < bytes) {
         m_leafList.reset(rhi->newBuffer(QRhiBuffer::Dynamic, QRhiBuffer::VertexBuffer, bytes));
@@ -2492,6 +2552,7 @@ bool MeshPass::cullLeaves(QRhi *rhi, QRhiResourceUpdateBatch *updates, const Fra
     m_stats.leavesFar = int(m_farLeaves.size());
     m_stats.leavesBackstop = int(m_backstopLeaves.size());
     m_stats.forwardLeaves = int(m_forwardLeaves.size());
+    m_stats.wallLeaves = int(m_wallCount); // rim walls
     m_stats.boxedLeaves =
         !m_bedLocate ? 0 : (m_forward ? int(m_boxedCount) : int(m_drawnLeaves.size()));
     return true;
@@ -2521,6 +2582,9 @@ void MeshPass::recordDecal(QRhiCommandBuffer *commands, const FrameContext &fram
                                                            quint32(m_boxedFirst * sizeof(quint32)));
             const QRhiCommandBuffer::VertexInput forwardList(
                 m_leafList.get(), quint32(m_drawnLeaves.size() * sizeof(quint32))); // the near run
+            const QRhiCommandBuffer::VertexInput wallList(
+                m_leafList.get(),
+                quint32((m_drawnLeaves.size() + m_forwardCount) * sizeof(quint32))); // rim walls
             for (std::size_t d = 0; d < m_locatorBindings.size(); ++d) {
                 const QRhiCommandBuffer::DynamicOffset offset(0,
                                                               quint32(d) * m_locatorUniformStride);
@@ -2540,7 +2604,12 @@ void MeshPass::recordDecal(QRhiCommandBuffer *commands, const FrameContext &fram
                     commands->setVertexInput(0, 1, &forwardList);
                     commands->draw(3 * MeshLocatorSnapshot::kLeafTriangles, m_forwardCount);
                     ++m_stats.draws;
-                    m_stats.trianglesSubmitted += m_forwardRecords;
+                    if (m_wallCount > 0) { // rim walls: their run after the near one
+                        commands->setVertexInput(0, 1, &wallList);
+                        commands->draw(6 * m_maxWalls, m_wallCount);
+                        ++m_stats.draws;
+                    }
+                    m_stats.trianglesSubmitted += m_forwardRecords + 2 * m_drawnWalls;
                 }
                 if (m_boxedCount > 0) {
                     commands->setGraphicsPipeline(m_locatorPipeline.get());
