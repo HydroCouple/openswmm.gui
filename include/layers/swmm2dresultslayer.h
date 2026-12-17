@@ -1523,6 +1523,16 @@ public:
      * @return Revision incremented by setSource()/closeSource(), not source internal updates.
      */
     quint64 sourceRevision() const noexcept { return source_revision_; }
+    /**
+     * @brief Why these results no longer match the model, or empty while they do (plan D9).
+     * @return Text set by a flow-units change; a run that rewrites this layer clears it.
+     */
+    [[nodiscard]] QString staleReason() const { return stale_reason_; }
+    /**
+     * @brief Mark the results out of date, or current again with an empty reason.
+     * @param[in] reason Text the layer tree shows; a change emits staleReasonChanged().
+     */
+    void setStaleReason(const QString &reason);
     /** @brief Inspect source/metadata adoption before its semantic completion signal.
      * @return True while setSource()/closeSource() updates source, frame and geometry metadata. */
     bool sourceLoading() const noexcept { return source_adopting_; }
@@ -2618,6 +2628,8 @@ signals:
      * @details Query sourceRevision/source/currentTimeIndex on the GUI thread. An adopted
      * source can have zero periods and no displayed frame; this does not imply a run finished. */
     void sourceChanged();
+    /** @brief setStaleReason() changed the reason. */
+    void staleReasonChanged();
     void waterDisplayPolicyChanged();
     /**
      * @brief Dynamic scalar sublayer membership or order changed; childrenChanged/repaintRequested
@@ -2789,6 +2801,8 @@ private:
     [[nodiscard]] float depthAtDisplayTriInterp_(int triIdx, const QPointF &scenePt) const;
 
     std::unique_ptr<IMesh2DSource> source_;
+    /// Non-empty while the model's flow units changed after this run (plan D9).
+    QString stale_reason_;
     std::vector<double> vx_, vy_, vz_;
     // Mixed-mesh split (workplans/TRI_QUAD_MESHING_PLAN_2026-09-06.md): the
     // CELLS carry the per-face values; the display FAN (one sub-triangle per

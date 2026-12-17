@@ -1149,6 +1149,21 @@ bool SWMMVisProjectWindow::applyFlowUnitsChange(int flowUnits, OptionChange choi
     if (mCanvas && mCanvas->undoStack())
         mCanvas->undoStack()->clear();
 
+    // Results from an earlier run keep their units and are marked out of date (D9); a second
+    // change keeps the first reason, which names the run's units.
+    const QString stale =
+        tr("The flow units changed from %1 to %2 after this run, so these results "
+           "are out of date. Run the model again to update them.")
+            .arg(flowUnitName(from), flowUnitName(flowUnits));
+    for (OpenSWMMVisLayer *layer : mCanvas ? mCanvas->layers() : QList<OpenSWMMVisLayer *>{}) {
+        if (auto *run = qobject_cast<SWMMResultsLayer *>(layer);
+            run && run->staleReason().isEmpty())
+            run->setStaleReason(stale);
+        else if (auto *run2d = qobject_cast<SWMM2DResultsLayer *>(layer);
+                 run2d && run2d->staleReason().isEmpty())
+            run2d->setStaleReason(stale);
+    }
+
     // The review report beside the model (plan section 2.3, CLAUDE.md section 4.1).
     const QDir dir(isUntitled() || modelFilePath().isEmpty()
                        ? QDir(QStandardPaths::writableLocation(QStandardPaths::AppDataLocation))

@@ -29,7 +29,9 @@ and `6.0.0-alpha.4` covers everything from that bump onward. No
   inputs, empirical coefficients without a proven rule) are left unchanged and listed in a report
   written beside the model. A 2D mesh stored in feet keeps the project in US units. Open dialogs
   close and the undo history is cleared by the change. A model with nothing to convert switches
-  without asking. A change is refused while the project's simulation runs.
+  without asking. A change is refused while the project's simulation runs. Results from an earlier
+  run keep that run's units; the Layers panel marks them with a warning icon whose tooltip says the
+  flow units changed after the run, until a new run rewrites them (2026-12-17).
 - **The link offset switch asks before it switches (2026-12-16).** Depth ↔ Elevation now prompts
   first with **Convert offsets** (pipes stay where they are), **Keep values** (the numbers stay and
   are read the other way, so pipes move) and **Cancel** (the default); the prompt names the links

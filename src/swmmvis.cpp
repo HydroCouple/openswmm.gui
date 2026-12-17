@@ -4469,6 +4469,7 @@ SWMMResultsLayer *SWMMVis::findOrCreateResultsLayer(SWMMVisProjectWindow *pw,
         if (auto *existing = qobject_cast<SWMMResultsLayer *>(l)) {
             if (QFileInfo(existing->resultsFilePath()).absoluteFilePath() == outCanon) {
                 existing->setReportFilePath(rptPath);
+                existing->setStaleReason({}); // this run replaces the out-of-date results (D9)
                 return existing;
             }
         }
@@ -12212,8 +12213,10 @@ void SWMMVis::runSimulationForGeneration(const QUuid &requestedSessionId,
             const auto layerCurrent = [&] {
                 return attemptCurrent() && pwGuard && !pwGuard->isClosing() && layerGuard;
             };
-            if (!freshlyCreated)
+            if (!freshlyCreated) {
                 layer->setName(QStringLiteral("2D Results (live)"));
+                layer->setStaleReason({}); // this run replaces the out-of-date results (D9)
+            }
             if (!layerCurrent())
                 return;
             // Issue #155 — the live engine source hands over the solver's

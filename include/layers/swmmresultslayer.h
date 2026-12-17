@@ -985,6 +985,17 @@ public:
      */
     [[nodiscard]] int flowUnits() const;
 
+    /**
+     * @brief Why these results no longer match the model, or empty while they do (plan D9).
+     * @return Text set by a flow-units change; a run that rewrites this layer clears it.
+     */
+    [[nodiscard]] QString staleReason() const { return m_staleReason; }
+    /**
+     * @brief Mark the results out of date, or current again with an empty reason.
+     * @param[in] reason Text the layer tree shows; a change emits staleReasonChanged().
+     */
+    void setStaleReason(const QString &reason);
+
     // ----- OpenSWMMVisLayer interface -----------------------------------------
 
     /**
@@ -1276,6 +1287,8 @@ signals:
      * @note Emitted for layer renderer replacement and category slot changes. Category change also requests repaint; layer-level setRenderer() does not. Direct per-class color edits and per-frame classifications can update without this signal.
      */
     void rendererChanged();
+    /** @brief setStaleReason() changed the reason. */
+    void staleReasonChanged();
 
 public:
     /*!
@@ -1412,6 +1425,8 @@ private:
     QString m_resultsFilePath;
     QString m_reportFilePath; ///< sibling .rpt of the run (may be empty)
     QString m_scenarioName;
+    /// Non-empty while the model's flow units changed after this run (plan D9).
+    QString m_staleReason;
     QColor m_profileLineColor;
     int m_reportStepSec = 0;
 

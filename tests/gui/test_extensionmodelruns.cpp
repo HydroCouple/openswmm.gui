@@ -10,6 +10,7 @@
  */
 #include "swmmvis.h"
 #include "swmmvisprojectwindow.h"
+#include "core/unitsystem.h"
 #include "animation/animationcontroller.h"
 #include "plugins/extensionstateregistry.h"
 #include "sdk/IModelRuns.hpp"
@@ -24,6 +25,7 @@
 #include "map/swmmlayerqsgrenderer.h"
 #include "map/swmm2dmeshqsgrenderer.h"
 #include "map/swmm2dresultsqsgrenderer.h"
+#include "ui/panels/layertreepanel.h"
 #include <openswmm/engine/openswmm_nodes.h>
 #include <QApplication>
 #include <QDebug>
@@ -32,6 +34,7 @@
 #include <QElapsedTimer>
 #include <QFile>
 #include <QFileInfo>
+#include <QIcon>
 #include <QMdiArea>
 #include <QMessageBox>
 #include <QQmlEngine>
@@ -448,6 +451,53 @@ private slots:
         QVERIFY2(!third.isNull(), qPrintable(error));
         QVERIFY2(mDialogs.isEmpty(), qPrintable(mDialogs.join('\n')));
         QCOMPARE(settle(third).phase, ProcessPhase::Succeeded);
+    }
+    /** @brief Plan D9 (FLOW_UNITS_AND_OFFSET_MODE_CONVERSION_AUDIT_PLAN_2026-12-16): a flow-units
+     * change marks the run's results out of date, the layer tree shows why, and the next run that
+     * rewrites the layer clears the mark. */
+    void rerunClearsResultsMarkedOutOfDate()
+    {
+        QVERIFY(openModel());
+        QString error;
+        const auto first = start(request(), &error);
+        QVERIFY2(!first.isNull(), qPrintable(error));
+        QCOMPARE(settle(first).phase, ProcessPhase::Succeeded);
+        const auto out = path("model.out");
+        QTRY_COMPARE(resultLayers(out), 1);
+        SWMMResultsLayer *results = nullptr;
+        for (auto *layer : mProject->canvas()->layers())
+            if (auto *r = qobject_cast<SWMMResultsLayer *>(layer))
+                results = r;
+        QVERIFY(results);
+        QVERIFY(results->staleReason().isEmpty());
+        LayerTreeModel tree(mProject->canvas());
+        const QModelIndex row = tree.indexForLayer(results);
+        QVERIFY(row.isValid());
+        QVERIFY(tree.data(row, Qt::ToolTipRole).toString().isEmpty());
+
+        QVERIFY2(mProject->applyFlowUnitsChange(
+                     swmm_CFS, SWMMVisProjectWindow::OptionChange::Convert, &error),
+                 qPrintable(error));
+        const QString reason = results->staleReason();
+        QVERIFY2(reason.contains(QStringLiteral("from CMS to CFS")), qPrintable(reason));
+        QCOMPARE(results->flowUnits(), int(swmm_CMS)); // the run keeps its own units
+        QCOMPARE(tree.data(row, Qt::ToolTipRole).toString(), reason);
+        QVERIFY(!tree.data(row, Qt::DecorationRole).value<QIcon>().isNull());
+        // A second change keeps the first reason, which names the run's units.
+        QVERIFY2(mProject->applyFlowUnitsChange(
+                     swmm_GPM, SWMMVisProjectWindow::OptionChange::Convert, &error),
+                 qPrintable(error));
+        QCOMPARE(results->staleReason(), reason);
+
+        auto options = request();
+        options.overwriteOutputs = true;
+        const auto second = start(options, &error);
+        QVERIFY2(!second.isNull(), qPrintable(error));
+        QCOMPARE(settle(second).phase, ProcessPhase::Succeeded);
+        QTRY_COMPARE(resultLayers(out), 1);
+        QVERIFY2(results->staleReason().isEmpty(), qPrintable(results->staleReason()));
+        QVERIFY(tree.data(row, Qt::ToolTipRole).toString().isEmpty());
+        QTRY_COMPARE(results->flowUnits(), int(swmm_GPM));
     }
     /** @brief Owner 2026-12-12 ("the water surface in 3d does not appear to be animating in live
      * mode"; "it's on the terrain, and the time keeps advancing"): a rerun over saved 2D results,

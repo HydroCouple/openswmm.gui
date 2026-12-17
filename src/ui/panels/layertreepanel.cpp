@@ -444,6 +444,16 @@ QIcon themedSublayerIcon(const QString &resource)
     return QIcon(resource);
 }
 
+/** @return Why a 1D or 2D results layer is out of date (plan D9), or empty. */
+QString staleResultsReason(const OpenSWMMVisLayer *layer)
+{
+    if (const auto *run = qobject_cast<const SWMMResultsLayer *>(layer))
+        return run->staleReason();
+    if (const auto *run2d = qobject_cast<const SWMM2DResultsLayer *>(layer))
+        return run2d->staleReason();
+    return {};
+}
+
 // ---------------------------------------------------------------------------
 // LayerOpacityDelegate — inline opacity editor for col 1 of the layer tree.
 //
@@ -703,6 +713,15 @@ void LayerTreeModel::rebuildCategories()
                          [this, layer]() { onLayerDataChanged(layer); });
         QObject::connect(layer, &OpenSWMMVisLayer::nameChanged, this,
                          [this, layer]() { onLayerDataChanged(layer); });
+        if (auto *run = qobject_cast<SWMMResultsLayer *>(layer)) {
+            QObject::disconnect(run, &SWMMResultsLayer::staleReasonChanged, this, nullptr);
+            QObject::connect(run, &SWMMResultsLayer::staleReasonChanged, this,
+                             [this, layer]() { onLayerDataChanged(layer); });
+        } else if (auto *run2d = qobject_cast<SWMM2DResultsLayer *>(layer)) {
+            QObject::disconnect(run2d, &SWMM2DResultsLayer::staleReasonChanged, this, nullptr);
+            QObject::connect(run2d, &SWMM2DResultsLayer::staleReasonChanged, this,
+                             [this, layer]() { onLayerDataChanged(layer); });
+        }
     }
 
     // Slice BI-MK.LT — populate kind sub-rows for any SWMMModelLayer in tree.
@@ -1416,9 +1435,10 @@ QVariant LayerTreeModel::data(const QModelIndex &index, int role) const
             // A saved layer that did not reopen says why (owner, 2026-11-12).
             if (const auto *missing = qobject_cast<const UnavailableLayer *>(layer))
                 return missing->reason();
-            return {};
+            return staleResultsReason(layer);
         case Qt::DecorationRole: {
-            if (qobject_cast<const UnavailableLayer *>(layer))
+            if (qobject_cast<const UnavailableLayer *>(layer) ||
+                !staleResultsReason(layer).isEmpty())
                 return QApplication::style()->standardIcon(QStyle::SP_MessageBoxWarning);
             // Per-layer-type icon from the Qt resource bundle. Aliases live in
             // resources/swmmvis.qrc under the :/swmmvis/ prefix.

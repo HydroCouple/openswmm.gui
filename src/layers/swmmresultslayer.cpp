@@ -1172,6 +1172,14 @@ int SWMMResultsLayer::flowUnits() const
     return m_handle ? swmm_output_get_flow_units(m_handle) : -1;
 }
 
+void SWMMResultsLayer::setStaleReason(const QString &reason)
+{
+    if (reason == m_staleReason)
+        return;
+    m_staleReason = reason;
+    emit staleReasonChanged();
+}
+
 bool SWMMResultsLayer::openResults(QList<QString> &warnings, QList<QString> &errors)
 {
     // Synchronous open — the shared post-open work lives in finishOpen() so the

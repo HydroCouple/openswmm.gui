@@ -2681,6 +2681,14 @@ bool SWMM2DResultsLayer::hasEdgeFluxData() const
     return ok;
 }
 
+void SWMM2DResultsLayer::setStaleReason(const QString &reason)
+{
+    if (reason == stale_reason_)
+        return;
+    stale_reason_ = reason;
+    emit staleReasonChanged();
+}
+
 void SWMM2DResultsLayer::setSource(std::unique_ptr<IMesh2DSource> source)
 {
     const QPointer<SWMM2DResultsLayer> owner(this);
