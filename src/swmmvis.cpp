@@ -8217,6 +8217,8 @@ void SWMMVis::onActiveSubWindowChanged(QMdiSubWindow *window)
             mPropertiesPanel->setActiveResultsLayer(nullptr);
             mPropertiesPanel->clear();
         }
+        if (mSectionViewPanel)
+            mSectionViewPanel->setResultsLayer(nullptr);
         if (mAttributeTablePanel)
             mAttributeTablePanel->setProject(nullptr, nullptr, nullptr);
         if (mFeatureLayerPanel)
@@ -8318,6 +8320,9 @@ void SWMMVis::onActiveSubWindowChanged(QMdiSubWindow *window)
                 // The Property Browser's summary rows follow the same run.
                 if (mPropertiesPanel)
                     mPropertiesPanel->setActiveResultsLayer(layer);
+                // The Section View fills a link's section to the same run's depth.
+                if (mSectionViewPanel)
+                    mSectionViewPanel->setResultsLayer(layer);
                 refreshActiveResultsCombos();
             });
     QObject::disconnect(pw, &SWMMVisProjectWindow::active2DResultsLayerChanged, this, nullptr);
@@ -8681,9 +8686,11 @@ void SWMMVis::onActiveSubWindowChanged(QMdiSubWindow *window)
         mPropertiesPanel->setActiveResultsLayer(pw->activeResultsLayer());
     }
 
-    // Slice SP.4 — same binding for the Section View dock.
-    if (mSectionViewPanel)
+    // Slice SP.4 — same binding for the Section View dock, and its active run (issue #15 7d).
+    if (mSectionViewPanel) {
         mSectionViewPanel->setProject(pw->modelLayer());
+        mSectionViewPanel->setResultsLayer(pw->activeResultsLayer());
+    }
     if (mParticleTraceDock)
         mParticleTraceDock->setProject(pw);
 

@@ -12,6 +12,7 @@
 #include "core/unitsystem.h"
 #include "curve/curveprovider.h"
 #include "layers/swmmmodellayer.h"
+#include "layers/swmmresultslayer.h"
 #include "sectiongeometry/sectiongeometryprovider.h"
 #include "selection/selectionmanager.h"
 #include "street/streetprovider.h"
@@ -44,6 +45,7 @@
 #include <QWidget>
 
 #include <cmath>
+#include <optional>
 #include <utility>
 
 namespace openswmmvis::ui
@@ -153,6 +155,11 @@ void SectionViewPanel::buildUi()
     m_header->setObjectName(QStringLiteral("sectionViewHeader"));
     m_header->setTextFormat(Qt::PlainText);
     m_header->setWordWrap(true);
+    m_resultsLine = new QLabel(m_canvasPage);
+    m_resultsLine->setObjectName(QStringLiteral("sectionViewResults"));
+    m_resultsLine->setTextFormat(Qt::PlainText);
+    m_resultsLine->setWordWrap(true);
+    m_resultsLine->hide();
     m_canvas = new sectionview::SectionGeometryCanvas(m_canvasPage);
     m_canvas->setObjectName(QStringLiteral("sectionViewCanvas"));
     m_canvas->setAccessibleName(tr("Cross-section drawing"));
@@ -163,6 +170,7 @@ void SectionViewPanel::buildUi()
     m_strip = new sectionview::SectionStatusStrip(m_canvasPage);
     m_strip->setObjectName(QStringLiteral("sectionViewStrip"));
     page->addWidget(m_header);
+    page->addWidget(m_resultsLine);
     page->addWidget(m_canvas, 1);
     page->addWidget(m_scrubber);
     page->addWidget(m_strip);
@@ -249,6 +257,25 @@ void SectionViewPanel::setVerticalExaggeration(double ve)
     // state edited through two surfaces has to stay in step (CLAUDE.md §5.1).
     syncVeCombo();
     refresh();
+}
+
+void SectionViewPanel::setResultsLayer(SWMMResultsLayer *layer)
+{
+    if (m_results == layer)
+        return;
+    if (m_results)
+        disconnect(m_results, nullptr, this, nullptr);
+    m_results = layer;
+    if (m_results) {
+        // The slider's time, and a re-run or a live run's last records read into the same layer.
+        connect(m_results, &SWMMResultsLayer::currentTimeStepChanged, this,
+                &SectionViewPanel::showResultsDepth);
+        connect(m_results, &SWMMResultsLayer::resultsOpened, this,
+                &SectionViewPanel::showResultsDepth);
+        connect(m_results, &SWMMResultsLayer::resultsFinalized, this,
+                &SectionViewPanel::showResultsDepth);
+    }
+    showResultsDepth();
 }
 
 void SectionViewPanel::syncVeCombo()
@@ -380,6 +407,7 @@ void SectionViewPanel::refresh()
     }
     }
     m_stack->setCurrentWidget(onCanvas ? m_canvasPage : m_preview);
+    showResultsDepth();
 }
 
 bool SectionViewPanel::showOnCanvas(int linkIdx, const SectionDiagramModel &painted,
@@ -519,6 +547,24 @@ bool SectionViewPanel::showOnCanvas(int linkIdx, const SectionDiagramModel &pain
         header += QLatin1Char('\n') + facts.join(QStringLiteral(" · "));
     m_header->setText(header);
     return true;
+}
+
+void SectionViewPanel::showResultsDepth()
+{
+    // Only a link's section on the canvas has water to fill.
+    const std::optional<double> depth =
+        m_results && m_stack->currentWidget() == m_canvasPage
+            ? m_results->stepValue(1, QStringLiteral("depth"), m_objectName)
+            : std::nullopt;
+    m_resultsLine->setVisible(depth.has_value());
+    if (!depth)
+        return;
+    m_scrubber->setDepth(*depth);
+    m_resultsLine->setText(
+        tr("%1 at %2: depth %3 %4")
+            .arg(m_results->name(),
+                 m_results->currentDateTime().toString(QStringLiteral("yyyy-MM-dd HH:mm:ss")),
+                 QString::number(*depth, 'f', 3), currentUnits().lengthLabel));
 }
 
 void SectionViewPanel::onTransectEdited(transect::TransectProvider *transect)

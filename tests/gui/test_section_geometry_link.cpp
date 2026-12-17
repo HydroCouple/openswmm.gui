@@ -8,7 +8,8 @@
  * @license   GPL-3.0-or-later
  *
  * Issue #15 Phase 5a and 5b. Opens tests/gui/data/section_geometry/polygon_links.inp; the Save case
- * writes section_geometry/link_saved_out.inp under SWMMVIS_GUI_TEST_DATA, for review.
+ * writes section_geometry/link_saved_out.inp under SWMMVIS_GUI_TEST_DATA, for review; the Section
+ * View's results case runs section_view_results.inp into section_view_results_out.rpt / .out there.
  * @copyright Copyright (c) 2026 Caleb Buahin. All rights reserved.
  */
 
@@ -16,6 +17,7 @@
 #include "curve/curveprovider.h"
 #include "curve/curveregistry.h"
 #include "layers/swmmmodellayer.h"
+#include "layers/swmmresultslayer.h"
 #include "map/mapcanvas.h"
 #include "map/mapundostack.h"
 #include "selection/selectionmanager.h"
@@ -52,6 +54,7 @@
 #include "ui/widgets/sectionpropertieschartview.h"
 
 #include <openswmm/engine/openswmm_edit.h>
+#include <openswmm/engine/openswmm_engine.h>
 #include <openswmm/engine/openswmm_infrastructure.h>
 #include <openswmm/engine/openswmm_links.h>
 #include <openswmm/engine/openswmm_model.h>
@@ -79,6 +82,7 @@
 #include <QPushButton>
 #include <QRegularExpression>
 #include <QScopeGuard>
+#include <QSignalBlocker>
 #include <QSignalSpy>
 #include <QSlider>
 #include <QSpinBox>
@@ -459,6 +463,7 @@ private slots:
     void objectBrowserListsTheBoundaries();
     void sectionViewDrawsLinksOnTheReadOnlyCanvas();
     void sectionViewFollowsTheLinkAndItsSource();
+    void sectionViewFillsToTheRunsDepth();
 };
 
 void TestSectionGeometryLink::shapeTableKnowsPolygon()
@@ -3409,6 +3414,102 @@ void TestSectionGeometryLink::sectionViewFollowsTheLinkAndItsSource()
     QCOMPARE(depthSuffix(), QStringLiteral(" ft"));
     dock.showObject(int(SWMMObjectRef::Link), QStringLiteral("C1"));
     QCOMPARE(v.canvas->provider()->unitSystem(), 0); // US
+}
+
+void TestSectionGeometryLink::sectionViewFillsToTheRunsDepth()
+{
+    using openswmmvis::ui::SectionViewPanel;
+    // One run of the model; its report and results stay beside it for review.
+    const QString inp = dataPath(QStringLiteral("section_view_results.inp"));
+    const QString out = dataPath(QStringLiteral("section_view_results_out.out"));
+    QCOMPARE(swmm_engine_run(
+                 inp.toUtf8().constData(),
+                 dataPath(QStringLiteral("section_view_results_out.rpt")).toUtf8().constData(),
+                 out.toUtf8().constData(), nullptr),
+             0);
+    auto layer = openLayer(inp);
+    QVERIFY(layer);
+    const auto detach = qScopeGuard([] { UnitSystem::setActiveProject(nullptr); });
+    UnitSystem units; // the project's, as SWMMVis binds it
+    units.setFlowUnits(swmm_CMS);
+    UnitSystem::setActiveProject(&units);
+    auto results = std::make_unique<SWMMResultsLayer>(out, layer.get());
+    QList<QString> warnings, errors;
+    QVERIFY2(results->openResults(warnings, errors), qPrintable(errors.join('\n')));
+    QVERIFY(results->totalTimeSteps() >= 12);
+
+    SectionViewPanel dock;
+    dock.resize(420, 640);
+    dock.setProject(layer.get());
+    dock.show();
+    const SectionViewParts v = sectionViewParts(dock);
+    QVERIFY(v.ok());
+    auto *line = dock.findChild<QLabel *>(QStringLiteral("sectionViewResults"));
+    QVERIFY(line);
+    const auto depthOf = [&results](const char *link) {
+        return results->stepValue(1, QStringLiteral("depth"), QString::fromLatin1(link))
+            .value_or(-1.0);
+    };
+    const auto showLink = [&dock](const char *name) {
+        dock.showObject(int(SWMMObjectRef::Link), QString::fromLatin1(name));
+    };
+
+    // No run bound: no results line, and the scrubber is the user's.
+    showLink("C1");
+    QVERIFY(line->isHidden());
+
+    // The run's depth at the slider's time fills the section; the line names the run and time.
+    results->setCurrentTimeStep(5); // about the inflow's peak
+    dock.setResultsLayer(results.get());
+    const double peak = depthOf("C1");
+    QVERIFY2(peak > 0.05, qPrintable(QString::number(peak)));
+    QCOMPARE(v.canvas->waterDepth(), peak);
+    QVERIFY(!line->isHidden());
+    const QString when = results->currentDateTime().toString(QStringLiteral("yyyy-MM-dd HH:mm:ss"));
+    QVERIFY2(line->text().contains(results->name()) && line->text().contains(when),
+             qPrintable(line->text()));
+
+    // The slider moves: the depth follows. Another link: its own depth at the same time.
+    results->setCurrentTimeStep(11);
+    QVERIFY(depthOf("C1") != peak);
+    QCOMPARE(v.canvas->waterDepth(), depthOf("C1"));
+    showLink("C2");
+    QCOMPARE(v.canvas->waterDepth(), depthOf("C2"));
+    // The slider moved while the profile was shown: back on the section, the depth is the new one.
+    dock.setMode(SectionViewPanel::Mode::Profile);
+    results->setCurrentTimeStep(5);
+    dock.setMode(SectionViewPanel::Mode::Section);
+    QCOMPARE(v.canvas->waterDepth(), depthOf("C2"));
+    // A re-run read into the same layer, or a live run's last records, say so with no step change:
+    // the depth is read again.
+    for (const int step : {3, 8}) {
+        const double before = v.canvas->waterDepth();
+        {
+            const QSignalBlocker quiet(results.get());
+            results->setCurrentTimeStep(step);
+        }
+        QVERIFY(depthOf("C2") != before);
+        if (step == 3)
+            emit results->resultsOpened();
+        else
+            emit results->resultsFinalized();
+        QCOMPARE(v.canvas->waterDepth(), depthOf("C2"));
+    }
+
+    // Detached: no line, and the slider no longer moves the water.
+    dock.setResultsLayer(nullptr);
+    QVERIFY(line->isHidden());
+    const double kept = v.canvas->waterDepth();
+    results->setCurrentTimeStep(1);
+    QVERIFY(depthOf("C2") != kept);
+    QCOMPARE(v.canvas->waterDepth(), kept);
+
+    // A run closed while bound leaves nothing behind.
+    dock.setResultsLayer(results.get());
+    QVERIFY(!line->isHidden());
+    results.reset();
+    showLink("C1");
+    QVERIFY(line->isHidden());
 }
 
 QTEST_MAIN(TestSectionGeometryLink)

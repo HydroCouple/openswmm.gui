@@ -35,6 +35,7 @@ class QLabel;
 class QStackedWidget;
 class QToolButton;
 class SWMMModelLayer;
+class SWMMResultsLayer;
 
 namespace openswmmvis::curve
 {
@@ -163,6 +164,13 @@ public:
      */
     void setVerticalExaggeration(double ve);
 
+    /*! Fill a link's cross-section to its depth in \p layer, the active run, at the time on the
+     *  results slider, and say under the header which run and time it is; nullptr detaches, and
+     *  the depth scrubber is the user's again.
+     * @note Follows the run's time step and its re-opening or finalizing; profiles and nodes are
+     *   left as they are. Borrowed, guarded: a run closed while bound detaches itself. */
+    void setResultsLayer(SWMMResultsLayer *layer);
+
 public slots:
     /*! Rebuild the current drawing from the engine. Cheap enough to call on
      *  every edit: one engine read plus one section sampling.
@@ -213,13 +221,18 @@ private:
     /*! Redraw when \p transect is the one the shown IRREGULAR link is drawn from: the engine
      *  rebuilds no conduit from a transect edit, so no attribute change says so. */
     void onTransectEdited(openswmmvis::transect::TransectProvider *transect);
+    /*! Set the depth scrubber to the shown link's depth in the bound run at its time step, and
+     *  name the run and time on the results line; the line is hidden when there is none. */
+    void showResultsDepth();
 
     QPointer<SWMMModelLayer> m_layer;
 
     QStackedWidget *m_stack = nullptr; ///< m_preview, or m_canvasPage for a link's section
     sectionview::SectionPreviewWidget *m_preview = nullptr;
     QWidget *m_canvasPage = nullptr;
-    QLabel *m_header = nullptr; ///< the link, its shape and its end elevations
+    QLabel *m_header = nullptr;      ///< the link, its shape and its end elevations
+    QLabel *m_resultsLine = nullptr; ///< the run and time the water is drawn from
+    QPointer<SWMMResultsLayer> m_results;
     sectionview::SectionGeometryCanvas *m_canvas = nullptr;
     sectionview::SectionDepthScrubber *m_scrubber = nullptr;
     sectionview::SectionStatusStrip *m_strip = nullptr;
