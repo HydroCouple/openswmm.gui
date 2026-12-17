@@ -38,9 +38,11 @@ and `6.0.0-alpha.4` covers everything from that bump onward. No
 - **In Elevation offset mode a pipe stays where it is when its node changes (2026-12-16).** Editing
   a node's invert (Attribute Table, bulk edit, Properties panel, node type conversion) or attaching
   a link end to another node keeps every attached conduit, orifice, weir and outlet at its
-  elevation, as EPA SWMM does; before, the pipe moved with the node. An end the new invert rises
-  above is set to 0, as SWMM does at run time. Undo puts the invert and the offsets back. Depth
-  mode is unchanged.
+  elevation, as EPA SWMM does; before, the pipe moved with the node. Reversing an orifice, weir or
+  outlet keeps its crest at its elevation too (2026-12-17); before, the crest kept its height above
+  the from-node, so it moved to the other node's invert. An end the new invert rises above is set
+  to 0, as SWMM does at run time, and the status bar names those links. Undo puts the invert and
+  the offsets back. Depth mode is unchanged.
 - **Unit labels follow the model's units (2026-12-16).** Result plots, the plot pickers and the
   map's Plot Time Series menus name a flow in the run's flow units (GPM, MGD, LPS, MLD; before,
   every flow read ft³/s or m³/s), and the map menus no longer label every run in US units. The

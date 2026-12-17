@@ -6363,8 +6363,10 @@ bool SWMMModelLayer::applyLinkEndpoint(int linkIdx, bool upstream, int nodeIdx)
         from = nodeIdx;
     else
         to = nodeIdx;
+    linkoffsetdisplay::ClampLog clamps;
     if (linkoffsetdisplay::writeLinkNodes(m_engine, linkIdx, from, to) != SWMM_OK)
         return false;
+    reportClampedLinkEnds(clamps.links);
     link.fromNodeIdx = from;
     link.toNodeIdx = to;
     const auto full = cachedLinkPolyline(linkIdx);
@@ -6417,6 +6419,7 @@ bool SWMMModelLayer::applyLinkFlip(int linkIdx)
     // and outlets carry a single crest offset in offset_up and never use
     // offset_dn (see convertLinkOffsets), so swapping would move the real
     // value into a dead slot.
+    linkoffsetdisplay::ClampLog clamps;
     if (isConduit(linkIdx)) {
         double up = 0.0, dn = 0.0;
         if (swmm_link_get_offset_up(m_engine, linkIdx, &up) == SWMM_OK &&
@@ -6428,7 +6431,15 @@ bool SWMMModelLayer::applyLinkFlip(int linkIdx)
         double inlet = 0.0, outlet = 0.0, avg = 0.0;
         if (swmm_link_get_loss_coeff(m_engine, linkIdx, &inlet, &outlet, &avg) == SWMM_OK)
             swmm_link_set_loss_coeff(m_engine, linkIdx, outlet, inlet, avg);
+    } else if (linkoffsetdisplay::elevationMode(m_engine)) {
+        // D4: in ELEVATION mode the crest keeps its elevation, now measured from the new
+        // from-node (clamped at 0, as EPA SWMM does at run time). DEPTH mode keeps the depth.
+        double fromInvert = 0.0, toInvert = 0.0;
+        if (swmm_node_get_invert_elev(m_engine, fromIdx, &fromInvert) == SWMM_OK &&
+            swmm_node_get_invert_elev(m_engine, toIdx, &toInvert) == SWMM_OK)
+            linkoffsetdisplay::shiftEndDepth(m_engine, linkIdx, true, fromInvert - toInvert);
     }
+    reportClampedLinkEnds(clamps.links);
 
     std::swap(m_links[linkIdx].fromNodeIdx, m_links[linkIdx].toNodeIdx);
 
@@ -6451,6 +6462,28 @@ bool SWMMModelLayer::applyLinkFlip(int linkIdx)
 // Virtual junctions — split / fuse / flag
 // (engine-side semantics; see workplans/VIRTUAL_JUNCTION_GUI_PLAN_2026-08-01.md)
 // ---------------------------------------------------------------------------
+
+void SWMMModelLayer::reportClampedLinkEnds(const std::vector<std::string> &links)
+{
+    if (links.empty())
+        return;
+    QStringList names;
+    names.reserve(int(links.size()));
+    for (const std::string &link : links)
+        names << QString::fromStdString(link);
+    emit linkEndsClamped(names);
+}
+
+QString SWMMModelLayer::linkEndsClampedText(const QStringList &links)
+{
+    QStringList unique = links;
+    unique.removeDuplicates();
+    const QStringList first = unique.mid(0, 5);
+    return tr("%n link offset(s) fell below the node invert and were set to 0: %1%2.", nullptr,
+              int(links.size()))
+        .arg(first.join(QStringLiteral(", ")),
+             unique.size() > first.size() ? QStringLiteral(", …") : QString());
+}
 
 QString SWMMModelLayer::virtualJunctionRuleText(int code)
 {

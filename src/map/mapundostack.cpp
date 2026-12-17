@@ -529,17 +529,28 @@ FlipLinkCommand::FlipLinkCommand(SWMMModelLayer *layer, int linkIdx, IMapSurface
 
 // applyLinkFlip is self-inverse — flipping twice restores the original
 // endpoints, vertex order, offsets and loss coefficients — so both directions
-// are the same call.
+// are the same call. The one exception is a crest that ELEVATION offset mode
+// clamped at 0 (D4): the first redo records the link's depths and undo puts
+// them back.
 void FlipLinkCommand::redo()
 {
-    if (m_layer)
-        m_layer->applyLinkFlip(currentIndex(m_layer, swmm_link_index, m_linkName, m_linkIdx));
+    if (!m_layer)
+        return;
+    const int idx = currentIndex(m_layer, swmm_link_index, m_linkName, m_linkIdx);
+    if (!m_linkEnds)
+        m_linkEnds = linkoffsetdisplay::linkEndDepthsOf(m_layer->engine(), idx);
+    m_layer->applyLinkFlip(idx);
 }
 
 void FlipLinkCommand::undo()
 {
-    if (m_layer)
-        m_layer->applyLinkFlip(currentIndex(m_layer, swmm_link_index, m_linkName, m_linkIdx));
+    if (!m_layer)
+        return;
+    const int idx = currentIndex(m_layer, swmm_link_index, m_linkName, m_linkIdx);
+    if (!m_layer->applyLinkFlip(idx) || !m_linkEnds)
+        return;
+    linkoffsetdisplay::restoreLinkEndDepths(m_layer->engine(), *m_linkEnds);
+    emit m_layer->attributeChanged(QString::fromUtf8(swmm_link_id(m_layer->engine(), idx)));
 }
 
 // ===========================================================================
@@ -1626,7 +1637,9 @@ void ConvertNodeTypeCommand::applySpec()
         // recorded depths back.
         if (!m_oldLinkEnds)
             m_oldLinkEnds = linkoffsetdisplay::linkEndDepthsAt(eng, idx);
+        linkoffsetdisplay::ClampLog clamps;
         linkoffsetdisplay::writeNodeInvert(eng, idx, m_spec.invert);
+        m_layer->reportClampedLinkEnds(clamps.links);
     }
     if (m_spec.hasMaxDepth)
         swmm_node_set_max_depth(eng, idx, m_spec.maxDepth);

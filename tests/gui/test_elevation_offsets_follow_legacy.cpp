@@ -9,9 +9,10 @@
  *         or attaching a link end to another node leaves the pipe where it is. The engine here
  *         stores depths above the node; linkoffsetdisplay::writeNodeInvert() and
  *         writeLinkNodes() shift them so every displayed (and saved) elevation is unchanged,
- *         clamping at 0. Undo puts the invert and the depths back exactly. DEPTH mode is
- *         unchanged (workplan FLOW_UNITS_AND_OFFSET_MODE_CONVERSION_AUDIT_PLAN_2026-12-16
- *         section 3.7, P2b).
+ *         clamping at 0 and reporting the clamped ends (SWMMModelLayer::linkEndsClamped, shown
+ *         in the status bar). A flipped orifice, weir or outlet keeps its crest elevation. Undo
+ *         puts the invert and the depths back exactly. DEPTH mode is unchanged (workplan
+ *         FLOW_UNITS_AND_OFFSET_MODE_CONVERSION_AUDIT_PLAN_2026-12-16 section 3.7, P2b).
  *
  *         Fixture: tests/gui/data/elevation_offsets/elevation_mode.inp, copied to
  *         tests/gui/data/out/elevation_offsets/ so each saved file can be reviewed.
@@ -31,6 +32,7 @@
 #include <QDir>
 #include <QFile>
 #include <QScopeGuard>
+#include <QSignalSpy>
 #include <QTextStream>
 #include <QtTest>
 
@@ -208,9 +210,11 @@ private slots:
         Project p = load(QStringLiteral("table_edit.inp"), ok);
         QVERIFY(ok);
         const auto before = snapshot(p.engine());
+        QSignalSpy clamped(p.window->modelLayer(), &SWMMModelLayer::linkEndsClamped);
         QVERIFY(tableEdit(p, QStringLiteral("J1"), 100.3));
         QCOMPARE(invert(p.engine(), "J1"), 100.3);
         QVERIFY(qAbs(raw(p.engine(), kEnds[0]) - 0.7) < 1e-9); // C1 now sits 0.7 above J1
+        QCOMPARE(clamped.count(), 0);                          // nothing below the new invert
         verifyElevationsKept(p, before);
         const QStringList j1 = inpRow(p.inp, QStringLiteral("JUNCTIONS"), QStringLiteral("J1"));
         QVERIFY(j1.size() > 1);
@@ -264,12 +268,87 @@ private slots:
         Project p = load(QStringLiteral("clamp.inp"), ok);
         QVERIFY(ok);
         const auto before = snapshot(p.engine());
+        QSignalSpy clamped(p.window->modelLayer(), &SWMMModelLayer::linkEndsClamped);
         QVERIFY(tableEdit(p, QStringLiteral("J1"), 101.2));
         QCOMPARE(raw(p.engine(), kEnds[0]), 0.0);                      // C1: 101 below 101.2
         QCOMPARE(raw(p.engine(), kEnds[2]), 0.0);                      // OR1: 100.5
         QVERIFY(qAbs(shown(p.engine(), kEnds[3]) - 102.0) < 1e-9);     // W1 stays at 102
         QCOMPARE(raw(p.engine(), kEnds[4]), 0.0);                      // OL1: 100.8
+        // The edit is allowed and says which ends it set to 0 (the status-bar text).
+        QCOMPARE(clamped.count(), 1);
+        const QStringList links = clamped.first().first().toStringList();
+        QCOMPARE(links, (QStringList{"C1", "OR1", "OL1"}));
+        QCOMPARE(SWMMModelLayer::linkEndsClampedText(links),
+                 QStringLiteral("3 link offset(s) fell below the node invert and were set to 0: "
+                                "C1, OR1, OL1."));
         verifyUndoExact(p, 100.0, before);
+        QCOMPARE(clamped.count(), 1); // the undo clamps nothing
+    }
+
+    /** The status-bar text names each link once and at most five. */
+    void clampTextNamesTheFirstFiveLinks()
+    {
+        QCOMPARE(SWMMModelLayer::linkEndsClampedText({"C1", "C1", "C2", "C3", "C4", "C5", "C6"}),
+                 QStringLiteral("7 link offset(s) fell below the node invert and were set to 0: "
+                                "C1, C2, C3, C4, C5, …."));
+    }
+
+    /** A flipped orifice or weir keeps its crest elevation, saves it, and undoes exactly. */
+    void flippedCrestKeepsElevation()
+    {
+        bool ok = false;
+        Project p = load(QStringLiteral("flip.inp"), ok);
+        QVERIFY(ok);
+        auto *layer = p.window->modelLayer();
+        const auto before = snapshot(p.engine());
+        for (const char *name : {"W1", "OR1"})
+            p.undo()->push(new FlipLinkCommand(layer, swmm_link_index(p.engine(), name),
+                                               p.window->canvas()));
+        int from = -1;
+        swmm_link_get_from_node(p.engine(), swmm_link_index(p.engine(), "W1"), &from);
+        QCOMPARE(from, swmm_node_index(p.engine(), "O1"));
+        // Crest elevation unchanged, now 102 - 95 and 100.5 - 95 above O1.
+        QVERIFY(qAbs(shown(p.engine(), kEnds[3]) - 102.0) < 1e-9);
+        QVERIFY(qAbs(raw(p.engine(), kEnds[3]) - 7.0) < 1e-9);
+        QVERIFY(qAbs(shown(p.engine(), kEnds[2]) - 100.5) < 1e-9);
+        QVERIFY(qAbs(raw(p.engine(), kEnds[2]) - 5.5) < 1e-9);
+        QString err;
+        QVERIFY2(p.window->save(&err), qPrintable(err));
+        const QStringList weir = inpRow(p.inp, QStringLiteral("WEIRS"), QStringLiteral("W1"));
+        QVERIFY(weir.size() > 4);
+        QCOMPARE(weir[1], QStringLiteral("O1"));
+        QVERIFY(qAbs(weir[4].toDouble() - 102.0) < 1e-9);
+        const QStringList orifice = inpRow(p.inp, QStringLiteral("ORIFICES"), QStringLiteral("OR1"));
+        QVERIFY(orifice.size() > 4);
+        QVERIFY(qAbs(orifice[4].toDouble() - 100.5) < 1e-9);
+        p.undo()->undo();
+        p.undo()->undo();
+        QVERIFY(layerRawUnchanged(p, before));
+        swmm_link_get_from_node(p.engine(), swmm_link_index(p.engine(), "W1"), &from);
+        QCOMPARE(from, swmm_node_index(p.engine(), "J1"));
+    }
+
+    /** A crest below its new from-node is clamped at 0 and reported; undo restores it exactly. */
+    void flipClampsACrestBelowTheNewFromNode()
+    {
+        bool ok = false;
+        Project p = load(QStringLiteral("flip_clamp.inp"), ok);
+        QVERIFY(ok);
+        auto *layer = p.window->modelLayer();
+        // O1 at 101 puts OL1's crest (100.8) below it; no link end is shifted by this write.
+        QCOMPARE(linkoffsetdisplay::writeNodeInvert(p.engine(), swmm_node_index(p.engine(), "O1"),
+                                                    101.0, false),
+                 SWMM_OK);
+        const auto before = snapshot(p.engine());
+        QSignalSpy clamped(layer, &SWMMModelLayer::linkEndsClamped);
+        p.undo()->push(new FlipLinkCommand(layer, swmm_link_index(p.engine(), "OL1"),
+                                           p.window->canvas()));
+        QCOMPARE(raw(p.engine(), kEnds[4]), 0.0);
+        QCOMPARE(clamped.count(), 1);
+        QCOMPARE(clamped.first().first().toStringList(), QStringList{"OL1"});
+        p.undo()->undo();
+        QVERIFY(layerRawUnchanged(p, before));
+        QCOMPARE(clamped.count(), 1);
     }
 
     /** Re-attaching an end keeps its elevation: depth = elevation - new node invert. */
@@ -313,6 +392,9 @@ private slots:
         QVERIFY(p.window->modelLayer()->pushLinkEndpointEdit(c1, false,
                                                               swmm_node_index(p.engine(), "J3")));
         QVERIFY(layerRawUnchanged(p, before));
+        p.undo()->push(new FlipLinkCommand(p.window->modelLayer(),
+                                           swmm_link_index(p.engine(), "W1"), p.window->canvas()));
+        QVERIFY(layerRawUnchanged(p, before)); // the crest keeps its depth
     }
 
 private:

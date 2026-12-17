@@ -5601,6 +5601,7 @@ public:
             }
             m_linkEnds = std::move(ends);
         }
+        linkoffsetdisplay::ClampLog clamps;
         m_layer->beginBulkEdit();
         int applied = 0;
         for (; applied < m_edits.size(); ++applied) {
@@ -5663,6 +5664,7 @@ public:
                 }
             }
             m_layer->markEdited();
+            m_layer->reportClampedLinkEnds(clamps.links);
         }
         return success;
     }
@@ -5713,11 +5715,11 @@ public:
         }, Qt::QueuedConnection);
         setText(QObject::tr("Edit %1").arg(columnLabel));
     }
-    void redo() override { apply(m_new, false); }
-    void undo() override { apply(m_old, true); }
+    void redo() override { apply(m_new); }
+    void undo() override { apply(m_old); }
 
 private:
-    void apply(const QVariant &v, bool undoing)
+    void apply(const QVariant &v)
     {
         if (!m_valid || !m_model->layer())
             return;
@@ -5725,17 +5727,7 @@ private:
         const int column = m_model->columnKeys().indexOf(m_key);
         if (row < 0 || column < 0) { setObsolete(true); return; }
         const QModelIndex idx = m_model->index(row, column);
-        // D4: an invert edit in ELEVATION mode shifts the attached link depths; the first apply
-        // records them so an undo puts them back exactly.
-        SWMM_Engine engine = m_model->layer()->engine();
-        const bool invert =
-            m_model->columnSpecs().value(column).setter == QLatin1String("node_invert_elev");
-        if (invert && !undoing && !m_linkEnds)
-            m_linkEnds = linkoffsetdisplay::linkEndDepthsAt(
-                engine, swmm_node_index(engine, m_name.toUtf8().constData()));
         if (m_model->commitValueDirect(idx, v)) {
-            if (invert && undoing && m_linkEnds)
-                linkoffsetdisplay::restoreLinkEndDepths(engine, *m_linkEnds);
             emit m_model->layer()->attributeChanged(m_name);
             if (m_model->columnSpecs().value(column).editor != EditorKind::LinkEndpoint)
                 m_model->layer()->markEdited();
@@ -5745,7 +5737,6 @@ private:
     QString m_name, m_key;
     bool m_valid = true;
     QVariant m_old, m_new;
-    std::optional<std::vector<linkoffsetdisplay::LinkEndDepth>> m_linkEnds; ///< D4 undo record
 };
 
 // One undo command per name rename.

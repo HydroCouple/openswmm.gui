@@ -198,6 +198,31 @@ inline std::string linkName(SWMM_Engine e, int link)
 }
 
 /**
+ * @brief Collects, while it is alive, the link ends the writers below set to 0, so the edit that
+ *   caused them can tell the user (SWMMModelLayer::reportClampedLinkEnds). GUI thread only.
+ */
+class ClampLog
+{
+public:
+    ClampLog() : m_outer(current()) { current() = this; }
+    ~ClampLog() { current() = m_outer; }
+    ClampLog(const ClampLog &) = delete;
+    ClampLog &operator=(const ClampLog &) = delete;
+
+    std::vector<std::string> links; ///< The link of each clamped end, in write order.
+
+    /** @brief The innermost live log, or null. */
+    static ClampLog *&current()
+    {
+        static ClampLog *log = nullptr;
+        return log;
+    }
+
+private:
+    ClampLog *m_outer;
+};
+
+/**
  * @brief The getter and setter of one link end's depth, by link type.
  * @return False for a pump, a weir/outlet/orifice downstream end, or an unknown link.
  */
@@ -224,10 +249,10 @@ inline bool endDepthAccess(SWMM_Engine e, int link, bool upstream,
 }
 
 /**
- * @brief Shift one link end's stored depth by @p delta, clamping at 0.
- * @param[in,out] clamped Incremented when the end is clamped; may be null.
+ * @brief Shift one link end's stored depth by @p delta, clamping at 0; a clamped end is added to
+ *   the live ClampLog.
  */
-inline void shiftEndDepth(SWMM_Engine e, int link, bool upstream, double delta, int *clamped)
+inline void shiftEndDepth(SWMM_Engine e, int link, bool upstream, double delta)
 {
     int (*get)(SWMM_Engine, int, double *) = nullptr;
     int (*set)(SWMM_Engine, int, double) = nullptr;
@@ -237,8 +262,8 @@ inline void shiftEndDepth(SWMM_Engine e, int link, bool upstream, double delta, 
     double next = depth + delta;
     if (next < 0.0) {
         next = 0.0;
-        if (clamped)
-            ++*clamped;
+        if (ClampLog *log = ClampLog::current())
+            log->links.push_back(linkName(e, link));
     }
     if (next != depth)
         set(e, link, next);
@@ -298,11 +323,9 @@ inline void restoreLinkEndDepths(SWMM_Engine e, const std::vector<LinkEndDepth> 
  * @brief Write a node invert. In ELEVATION mode, and when @p keepLinkElevations, every attached
  *   link end keeps its elevation: depth' = depth + oldInvert - newInvert, clamped at 0.
  * @param[in] keepLinkElevations False restores a recorded state (an undo), with no shift.
- * @param[out] clamped Number of link ends clamped at 0; may be null.
  * @return The engine status of the invert write.
  */
-inline int writeNodeInvert(SWMM_Engine e, int node, double invert, bool keepLinkElevations = true,
-                           int *clamped = nullptr)
+inline int writeNodeInvert(SWMM_Engine e, int node, double invert, bool keepLinkElevations = true)
 {
     double before = 0.0;
     const bool keep = keepLinkElevations && elevationMode(e) &&
@@ -318,9 +341,9 @@ inline int writeNodeInvert(SWMM_Engine e, int node, double invert, bool keepLink
         swmm_link_get_from_node(e, i, &from);
         swmm_link_get_to_node(e, i, &to);
         if (from == node)
-            shiftEndDepth(e, i, true, before - after, clamped);
+            shiftEndDepth(e, i, true, before - after);
         if (to == node)
-            shiftEndDepth(e, i, false, before - after, clamped);
+            shiftEndDepth(e, i, false, before - after);
     }
     return rc;
 }
@@ -328,10 +351,9 @@ inline int writeNodeInvert(SWMM_Engine e, int node, double invert, bool keepLink
 /**
  * @brief Attach @p link to the nodes @p from and @p to. In ELEVATION mode an end that moves to
  *   another node keeps its elevation: depth' = oldInvert + depth - newInvert, clamped at 0.
- * @param[out] clamped Number of link ends clamped at 0; may be null.
  * @return The engine status of the attach.
  */
-inline int writeLinkNodes(SWMM_Engine e, int link, int from, int to, int *clamped = nullptr)
+inline int writeLinkNodes(SWMM_Engine e, int link, int from, int to)
 {
     int oldFrom = -1, oldTo = -1;
     swmm_link_get_from_node(e, link, &oldFrom);
@@ -348,9 +370,9 @@ inline int writeLinkNodes(SWMM_Engine e, int link, int from, int to, int *clampe
     if (rc != SWMM_OK || !elevationMode(e))
         return rc;
     if (from != oldFrom && oldFrom >= 0)
-        shiftEndDepth(e, link, true, shiftUp, clamped);
+        shiftEndDepth(e, link, true, shiftUp);
     if (to != oldTo && oldTo >= 0)
-        shiftEndDepth(e, link, false, shiftDn, clamped);
+        shiftEndDepth(e, link, false, shiftDn);
     return rc;
 }
 

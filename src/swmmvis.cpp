@@ -8656,6 +8656,12 @@ void SWMMVis::onActiveSubWindowChanged(QMdiSubWindow *window)
                 refreshOffsetModeViews();
             }
         });
+        // D4: an ELEVATION-mode edit that set link offsets to 0 is allowed and says so.
+        QObject::disconnect(layer, &SWMMModelLayer::linkEndsClamped, this, nullptr);
+        connect(layer, &SWMMModelLayer::linkEndsClamped, this, [this, pw](const QStringList &links) {
+            if (pw == mActiveProjectWindow)
+                statusBar()->showMessage(SWMMModelLayer::linkEndsClampedText(links), 8000);
+        });
     }
 
     // Rebind the Layers dock to this project's canvas so visibility toggles,

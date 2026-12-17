@@ -638,8 +638,9 @@ private:
  * \class FlipLinkCommand
  * \brief Reverses a link's direction — upstream node becomes downstream.
  * \details Delegates to SWMMModelLayer::applyLinkFlip(), which is
- *          self-inverse, so redo() and undo() are the same call and no
- *          before/after snapshot is needed.
+ *          self-inverse except where ELEVATION offset mode clamped a crest at
+ *          0, so redo() and undo() are the same call and undo() then puts the
+ *          link's recorded depths back.
  */
 class FlipLinkCommand : public MapCommand
 {
@@ -682,6 +683,7 @@ private:
     SWMMModelLayer *m_layer = nullptr;
     int m_linkIdx = -1;
     QString m_linkName; ///< resolved to the current index on each redo/undo
+    std::optional<std::vector<linkoffsetdisplay::LinkEndDepth>> m_linkEnds; ///< D4 undo record
 };
 
 /*!

@@ -26,6 +26,7 @@
 #include <functional>
 #include <memory>
 #include <optional>
+#include <string>
 #include <vector>
 
 // Forward declaration — nanoflann types are confined to swmmmodellayer.cpp
@@ -2609,9 +2610,10 @@ public:
      */
     bool applyLinkLength(int linkIdx, double length);
 
-    /** Reassign one link endpoint without changing offsets, length or bends.
-     * Validates node eligibility, refreshes cached map geometry and announces
-     * geometry/attribute/model edits. The caller owns any undo command.
+    /** Reassign one link endpoint without changing length or bends. In ELEVATION offset mode
+     * the moved end keeps its elevation (linkoffsetdisplay::writeLinkNodes; a clamped end is
+     * reported through linkEndsClamped). Validates node eligibility, refreshes cached map
+     * geometry and announces geometry/attribute/model edits. The caller owns any undo command.
      */
     bool applyLinkEndpoint(int linkIdx, bool upstream, int nodeIdx);
     /** Apply an endpoint edit through the project's undo stack when attached. */
@@ -2798,10 +2800,13 @@ public:
      *          minus the parse-time-derived `direction` and conduit `slope`
      *          (recomputed on the next engine open, and not exposed by any C
      *          API). Non-conduits carry a single crest offset in offset_up with
-     *          offset_dn unused, so nothing is swapped for them.
+     *          offset_dn unused, so nothing is swapped for them; in ELEVATION
+     *          offset mode that offset keeps its elevation, now measured from
+     *          the new from-node (clamped at 0 and reported through
+     *          linkEndsClamped), and in DEPTH mode it keeps its depth.
      *
-     *          Self-inverse: flipping twice restores the original state, which
-     *          is what lets FlipLinkCommand use one call for redo and undo.
+     *          Self-inverse except where a crest was clamped, so FlipLinkCommand
+     *          records the depths and puts them back on undo.
      *          Emits the applyLinkInteriorVertices() signal set (repaint +
      *          modelEdited) plus attributeChanged() for the From/To cells.
      * @param[in] linkIdx Global cached/engine link index.
@@ -2954,6 +2959,21 @@ public:
      *   Engine error N. Does not probe engine state.
      */
     static QString virtualJunctionRuleText(int engineErrorCode);
+
+    /**
+     * @brief Announce the link ends an edit set to 0 (ELEVATION offset mode, decision D4).
+     * @param[in] links The link of each clamped end (linkoffsetdisplay::ClampLog); empty is a
+     *   no-op.
+     * @note Emits linkEndsClamped once; the main window shows linkEndsClampedText in the status
+     *   bar.
+     */
+    void reportClampedLinkEnds(const std::vector<std::string> &links);
+
+    /**
+     * @brief Status-bar text for linkEndsClamped: the count and the first five links.
+     * @param[in] links The link of each clamped end, possibly repeated (both ends of a conduit).
+     */
+    static QString linkEndsClampedText(const QStringList &links);
 
     // ===== Inlet junctions and inlet usage ================================
     // Engine surface: swmm_node_is_inlet / _inlet_eligible / _set_inlet
@@ -4331,6 +4351,12 @@ signals:
      *   modelEdited.
      */
     void attributeChanged(const QString &objectName);
+    /**
+     * @brief In ELEVATION offset mode an edit left these link ends below their node's invert and
+     *   set their offsets to 0, as EPA SWMM does at run time (reportClampedLinkEnds).
+     * @param[in] links The link of each clamped end, in write order.
+     */
+    void linkEndsClamped(const QStringList &links);
     void typesChanged(const QSet<SWMMObjectRef> &objects);
     /** @brief Refresh extension-derived field metadata or values without editing the model.
      * @param[in] schemaChanged True after registration/removal, false after value invalidation.
