@@ -636,10 +636,10 @@
     "notes": "Native comparison contains only J11 Depth and C11 Flow, with correct units, legends, series controls and statistics. Last x-axis tick clips at the right edge, but the complete time range is visible below the plots. This does not validate pollutant labeling."
   },
   "t02_section_view_street.png": {
-    "reviewedAt": "2026-12-06T15:19:02.354547+00:00",
-    "sha256": "2bdecb941b7fafec3d61b0519aa8492db0a5e899e7ae9be857232dd713709a57",
-    "baseline": "ui-modernization-v7/live-ui-modernization-v7_live-round2-street-accepted-street_inlet_junction-street_inlet_junction",
-    "notes": "Interface modernization V7 recapture with the refreshed chrome; compared side by side with the previously published image for the same content and state, and checked against the caption. Not a claim of complete workflow or numerical validation."
+    "reviewedAt": "2026-12-17T04:06:39.920872+00:00",
+    "sha256": "3bf3d73dde0261a46ef6107edd9347241495c0531b68558b451a7e51e9cd9d18",
+    "baseline": "xsect-geometry-editor-7e-2026-12-16/street_inlet_junction",
+    "notes": "Recapture for the Section View on the section canvas: STREET conduit ST_A at V:H 10:1 (stated on the drawing), the header reading \"STREET \u2014 ST_MAIN\" as the tutorial now says, the depressed gutter and cross slope, the depth scrubber and the status strip; compared with the previous figure (the painted drawing) and checked against the caption. Not a claim of complete workflow or numerical validation."
   },
   "t02_report_street_tables.png": {
     "reviewedAt": "2026-12-06T15:19:02.354547+00:00",
@@ -972,10 +972,10 @@
     "notes": "Interface modernization V7 recapture with the refreshed chrome; compared side by side with the previously published image for the same content and state, and checked against the caption. Not a claim of complete workflow or numerical validation."
   },
   "10_section_view_link.png": {
-    "reviewedAt": "2026-12-06T15:18:42.711654+00:00",
-    "sha256": "352add5d0da005f8e9b84020a3cd7b30a3f64854c89b0d058b3a978a04039436",
-    "baseline": "ui-modernization-v7/live-ui-modernization-v7_live-documentation_2026-10-02_round7_sections-site_drainage_model-site_drainage_model",
-    "notes": "Interface modernization V7 recapture with the refreshed chrome; compared side by side with the previously published image for the same content and state, and checked against the caption. Not a claim of complete workflow or numerical validation."
+    "reviewedAt": "2026-12-17T04:06:39.920872+00:00",
+    "sha256": "7c0f6cec5a8aa8cff2502bab7aae940f816e2a40284b16f37124785895a159e4",
+    "baseline": "xsect-geometry-editor-7e-2026-12-16/site_drainage",
+    "notes": "Recapture for the Section View on the section canvas: trapezoidal C1 read-only at the 1:1 default with its 35 ft and 5 ft dimensions, the header naming C1, TRAPEZOIDAL and both ends' invert and crown elevations, the depth scrubber at its starting 1.5 ft (half the full depth; no run loaded) and the status strip; compared with the previous figure (the painted drawing) and checked against the caption and the ch. 10 text. Not a claim of complete workflow or numerical validation."
   },
   "10_section_view_profile.png": {
     "reviewedAt": "2026-12-06T15:18:42.711654+00:00",

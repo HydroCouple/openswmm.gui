@@ -365,7 +365,9 @@ the run, the time and the depth. Moving the results slider moves the water. The
 at the computed depth.
 
 The blue fill in the profile and node drawings represents the authored
-geometry; it is not a simulated water level. C1 is a trapezoidal open channel 3 ft deep
+geometry; it is not a simulated water level. In the section the water stands
+at the **Depth** slider's starting depth, half the full depth, as no run is
+loaded. C1 is a trapezoidal open channel 3 ft deep
 and 35 ft wide at the crown. Its longitudinal preview runs from J1 to J5.
 
 \fig{10_section_view_link.png, The Section View showing a conduit cross-section at the 1:1 default}
