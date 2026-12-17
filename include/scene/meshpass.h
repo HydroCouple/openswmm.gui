@@ -241,6 +241,9 @@ public:
      *         buffer (Stats::visibility); off, by B-F's second rasterization. On by default;
      *         OPENSWMM_BED_VISIBILITY=0 turns it off. */
     void setVisibilityForTests(bool on) { m_visibilityAllowed = on; }
+    /*! \brief Windows readiness (2026-12-16): as if the visibility buffer's paint pipeline did not
+     *         build on the device: the pass falls back to B-F's paint and frees the buffer. */
+    void setVisibilityFailureForTests(bool fail) { m_visibleFailForTests = fail; }
     /*!
      * \brief S3 (2026-12-12): the results' values of the step (buildMeshValues), read by the
      *        locator's VertexDepth and CellDepth field layers; null, or another cell count's,
@@ -333,6 +336,8 @@ private:
     /*! \brief Lever B: the visibility buffer's target (the frame's size), its bindings and its
      *         three pipelines; without its shaders or R32UI textures, B-F's paint (said once). */
     bool ensureVisibility(QRhi *rhi, const FrameContext &frame);
+    /*! \brief Lever B: its target, bindings and pipelines go (release(), and a failed setup). */
+    void releaseVisibility();
     /*! \brief S4: the depth-only pipeline of the bed's own depth (mesh_bed.vert, the locator's
      *         bindings, the frame's own target: color masked off, depth GreaterOrEqual). */
     bool ensureBedPipeline(QRhi *rhi, const FrameContext &frame);
@@ -518,6 +523,7 @@ private:
     /// (mesh_locate_visible.frag); the far leaves keep their boxes.
     bool m_visible = false;            ///< Lever B: this frame paints the near leaves so.
     bool m_visibleUnsupported = false; ///< Lever B: no shaders or textures for it (said once).
+    bool m_visibleFailForTests = false; ///< Windows readiness: setVisibilityFailureForTests.
     std::unique_ptr<QRhiTexture> m_visibleIds;   ///< Lever B: R32UI, the frame's size.
     std::unique_ptr<QRhiTexture> m_visibleDepth; ///< Lever B: its D32F depth.
     std::unique_ptr<QRhiTextureRenderTarget> m_visibleTarget;

@@ -378,17 +378,7 @@ void MeshPass::release()
     m_forwardRecords = 0;
     m_visible = false; // Lever B
     m_visibleUnsupported = false;
-    m_visiblePipeline.reset();
-    m_visibleBindings.clear();
-    m_visibleDepthPipeline.reset();
-    m_visibleDepthBindings.reset();
-    m_visibleDepthDescriptor = nullptr;
-    m_visibleDepthFormat.clear();
-    m_visibleIdPipeline.reset();
-    m_visibleTarget.reset();
-    m_visibleDescriptor.reset();
-    m_visibleDepth.reset();
-    m_visibleIds.reset();
+    releaseVisibility();
     m_locatorBindingsUpdates = 0;
     m_visibleBindingsSeen = 0;
     m_locatorUniforms.reset();
@@ -1829,11 +1819,28 @@ bool MeshPass::ensureForwardPipeline(QRhi *rhi, const FrameContext &frame)
     return false;
 }
 
+void MeshPass::releaseVisibility()
+{
+    m_visiblePipeline.reset();
+    m_visibleBindings.clear();
+    m_visibleDepthPipeline.reset();
+    m_visibleDepthBindings.reset();
+    m_visibleDepthDescriptor = nullptr;
+    m_visibleDepthFormat.clear();
+    m_visibleIdPipeline.reset();
+    m_visibleTarget.reset();
+    m_visibleDescriptor.reset();
+    m_visibleDepth.reset();
+    m_visibleIds.reset();
+}
+
 bool MeshPass::ensureVisibility(QRhi *rhi, const FrameContext &frame)
 {
-    // Lever B (2026-12-16): without its shaders or R32UI textures, the near leaves keep B-F's
-    // second rasterization (said once).
+    // Lever B (2026-12-16): without its shaders or R32UI textures, or when its target, bindings or
+    // pipelines do not build on the device (Windows readiness: a shader Direct3D's compiler
+    // refuses), the near leaves keep B-F's second rasterization and the buffer goes (said once).
     const auto without = [this](const char *why) {
+        releaseVisibility();
         static bool said = false;
         if (!std::exchange(said, true))
             qWarning("MeshPass: no visibility buffer (%s): the mesh at its bed paints its near "
@@ -1857,20 +1864,20 @@ bool MeshPass::ensureVisibility(QRhi *rhi, const FrameContext &frame)
         m_visibleDepth.reset(
             rhi->newTexture(QRhiTexture::D32F, frame.pixelSize, 1, QRhiTexture::RenderTarget));
         if (!m_visibleIds->create() || !m_visibleDepth->create())
-            return false;
+            return without("its textures did not build");
         QRhiTextureRenderTargetDescription description{QRhiColorAttachment(m_visibleIds.get())};
         description.setDepthTexture(m_visibleDepth.get());
         m_visibleTarget.reset(rhi->newTextureRenderTarget(description));
         m_visibleDescriptor.reset(m_visibleTarget->newCompatibleRenderPassDescriptor());
         m_visibleTarget->setRenderPassDescriptor(m_visibleDescriptor.get());
         if (!m_visibleTarget->create())
-            return false;
+            return without("its target did not build");
         fresh = true;
     } else if (m_visibleIds->pixelSize() != frame.pixelSize) {
         m_visibleIds->setPixelSize(frame.pixelSize);
         m_visibleDepth->setPixelSize(frame.pixelSize);
         if (!m_visibleIds->create() || !m_visibleDepth->create() || !m_visibleTarget->create())
-            return false;
+            return without("its target did not resize");
     }
     const auto fragment = QRhiShaderResourceBinding::FragmentStage;
     if (!m_visibleDepthBindings) {
@@ -1878,7 +1885,7 @@ bool MeshPass::ensureVisibility(QRhi *rhi, const FrameContext &frame)
         m_visibleDepthBindings->setBindings({QRhiShaderResourceBinding::sampledTexture(
             0, fragment, m_visibleDepth.get(), m_sampler.get())});
         if (!m_visibleDepthBindings->create())
-            return false;
+            return without("its depth bindings did not build");
     }
     // The paint's bindings: each locator draw's, with the ids.
     const bool remake = fresh || m_visibleBindings.size() != m_locatorBindings.size();
@@ -1897,7 +1904,7 @@ bool MeshPass::ensureVisibility(QRhi *rhi, const FrameContext &frame)
                 std::unique_ptr<QRhiShaderResourceBindings> made(rhi->newShaderResourceBindings());
                 made->setBindings(list.cbegin(), list.cend());
                 if (!made->create())
-                    return false;
+                    return without("its paint bindings did not build");
                 m_visibleBindings.push_back(std::move(made));
             } else {
                 m_visibleBindings[d]->setBindings(list.cbegin(), list.cend());
@@ -1924,7 +1931,7 @@ bool MeshPass::ensureVisibility(QRhi *rhi, const FrameContext &frame)
         pipeline->setCullMode(QRhiGraphicsPipeline::None);
         pipeline->setTargetBlends({QRhiGraphicsPipeline::TargetBlend()}); // no blending
         if (!pipeline->create())
-            return false;
+            return without("the mesh_bed_visible pipeline did not build");
         m_visibleIdPipeline = std::move(pipeline);
     }
     // The own depth into the frame's, tested against what stands (no color).
@@ -1953,7 +1960,7 @@ bool MeshPass::ensureVisibility(QRhi *rhi, const FrameContext &frame)
         blend.colorWrite = QRhiGraphicsPipeline::ColorMask();
         pipeline->setTargetBlends({blend});
         if (!pipeline->create())
-            return false;
+            return without("its depth pipeline did not build");
         m_visibleDepthPipeline = std::move(pipeline);
         m_visibleDepthDescriptor = frame.descriptor;
         m_visibleDepthFormat = format;
@@ -1976,8 +1983,8 @@ bool MeshPass::ensureVisibility(QRhi *rhi, const FrameContext &frame)
         pipeline->setDepthWrite(true);
         pipeline->setCullMode(QRhiGraphicsPipeline::None);
         pipeline->setTargetBlends({premultipliedOver()});
-        if (!pipeline->create())
-            return false;
+        if (m_visibleFailForTests || !pipeline->create())
+            return without("the mesh_locate_visible pipeline did not build");
         m_visiblePipeline = std::move(pipeline);
     }
     return true;

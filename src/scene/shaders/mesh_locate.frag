@@ -149,9 +149,15 @@ layout(binding = 1) uniform sampler2D cellColors;  // one RGBA8 per cell, 2,048 
 layout(binding = 2) uniform sampler2D cellFlags;   // one R8 per cell: 1 selected
 layout(binding = 3) uniform sampler2D vertices;    // RGBA32F: two leaf vertex entries' scene x, y (origin-relative)
 layout(binding = 4) uniform usampler2D triangles;  // RGBA32UI, one per record: v0|v1<<16, v2|e0<<16, e1|e2<<16, cell|mask<<24
+#ifndef LOCATE_VISIBILITY
+// Windows readiness (2026-12-16): the search tables; the visibility branch never searches, and
+// without them its HLSL keeps to Direct3D 11's 16 sampler slots.
 layout(binding = 5) uniform usampler2D bins;       // RG32UI per bin: offset, count
+#endif
 layout(binding = 6) uniform sampler2D leaves;      // RGBA32F, 16 per leaf (mesh_locate.vert)
+#ifndef LOCATE_VISIBILITY
 layout(binding = 7) uniform usampler2D candidates; // R32UI: two 16-bit leaf-local record indices
+#endif
 layout(binding = 8) uniform sampler2D edgeColors;  // C6b: one straight RGBA per edge, 2,048 wide
 layout(binding = 9) uniform sampler2D terrainDepth;
 layout(binding = 10) uniform sampler2D edgeWidths; // C6b: one width (logical px) per edge
@@ -192,12 +198,14 @@ vec2 vertexAt(uint entry)
     return (entry & 1u) == 0u ? pair.xy : pair.zw;
 }
 
+#ifndef LOCATE_VISIBILITY
 // Two leaf-local candidates per R32UI texel: the even one in the low half.
 uint candidateAt(uint index)
 {
     uint pair = texelFetch(candidates, wide(index >> 1u), 0).r;
     return (index & 1u) == 0u ? (pair & 0xffffu) : (pair >> 16u);
 }
+#endif
 
 // The wireframe edge index of a record's leaf-local edge, kNone for none (a quad's diagonal).
 uint edgeIdAt(uint firstEdge, uint local)

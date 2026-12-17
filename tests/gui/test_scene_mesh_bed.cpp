@@ -46,6 +46,9 @@
  *            itself. theBufferFollowsAFieldChange: one pass, a field layer added, paints
  *            what a new forward pass paints. theBufferIsOnByDefault: a pass the test leaves
  *            alone paints from the buffer unless OPENSWMM_BED_VISIBILITY is 0.
+ *            theShadersFitDirect3D11 (Windows readiness, 2026-12-16): every shader here fits
+ *            Direct3D 11's 16 sampler slots a stage. aFailedBufferFallsBack: a buffer whose
+ *            setup fails on the device paints forward, to the bit, and keeps none of its memory.
  * @author    Caleb Buahin <caleb.buahin@gmail.com>
  * @copyright Copyright (c) 2026 Caleb Buahin. All rights reserved.
  * @license   GPL-3.0-or-later
@@ -54,6 +57,7 @@
 #include "mesh_locator_harness.h"
 #include "scene/globeview.h"
 
+#include <QDirIterator>
 #include <QElapsedTimer>
 #include <QEventLoop>
 #include <QFile>
@@ -418,6 +422,8 @@ private slots:
     void theBufferKeepsTheNearestTriangle();
     void theBufferFollowsAFieldChange();
     void theBufferIsOnByDefault();
+    void theShadersFitDirect3D11();
+    void aFailedBufferFallsBack();
     void bedScale();
     // Scalability S5b (2026-12-12): the GUI thread at the view's first display, at scale
     void firstDisplayInTheView();
@@ -1556,6 +1562,86 @@ void TestSceneMeshBed::theBufferIsOnByDefault()
                  qPrintable(where + (on ? QStringLiteral(": the buffer is off")
                                         : QStringLiteral(": the buffer is still on"))));
     }
+}
+
+void TestSceneMeshBed::theShadersFitDirect3D11()
+{
+    // Windows readiness (2026-12-16): on Windows the view draws with Direct3D 11, which compiles a
+    // shader's HLSL when its pipeline is made and has 16 sampler slots a stage
+    // (D3D11_COMMONSHADER_SAMPLER_SLOT_COUNT). Every shader this test draws with (the mesh's
+    // locator variants among them) asks for at most 16 samplers, in slots 0 to 15: a shader past
+    // them does not build there, or draws without its textures, which no Metal or OpenGL run
+    // shows.
+    const QShaderKey hlsl(QShader::HlslShader, QShaderVersion(50));
+    QDirIterator files(QStringLiteral(":/scene/shaders"), {QStringLiteral("*.qsb")});
+    int checked = 0;
+    QStringList over;
+    while (files.hasNext()) {
+        const QString path = files.next();
+        const QString name = QFileInfo(path).fileName();
+        QFile file(path);
+        QVERIFY2(file.open(QIODevice::ReadOnly), qPrintable(path));
+        const QShader shader = QShader::fromSerialized(file.readAll());
+        QVERIFY2(shader.isValid(), qPrintable(name));
+        QVERIFY2(shader.availableShaders().contains(hlsl), qPrintable(name + ": no HLSL 50"));
+        int samplers = 0;
+        int highest = -1;
+        const QShader::NativeResourceBindingMap map = shader.nativeResourceBindingMap(hlsl);
+        for (auto it = map.cbegin(); it != map.cend(); ++it)
+            if (it.value().second >= 0) {
+                ++samplers;
+                highest = std::max(highest, it.value().second);
+            }
+        if (samplers > 16 || highest > 15)
+            over << QStringLiteral("%1: %2 samplers, the highest in slot %3")
+                        .arg(name)
+                        .arg(samplers)
+                        .arg(highest);
+        ++checked;
+    }
+    QVERIFY2(checked >= 4, "the test's shaders are not in its resources");
+    QVERIFY2(over.isEmpty(), qPrintable(over.join(QStringLiteral("; "))));
+}
+
+void TestSceneMeshBed::aFailedBufferFallsBack()
+{
+    // Windows readiness (2026-12-16): when the visibility buffer cannot be set up on a device (an
+    // R32UI target, a shader Direct3D's compiler refuses, a pipeline that does not build), the pass
+    // paints the near leaves forward (B-F) and keeps none of the buffer's memory. A pass with the
+    // buffer on whose paint pipeline fails draws the forward paint's picture to the bit.
+    Scene scene;
+    setFarQuads(scene, false);
+    OPEN_OR_END(scene);
+    scene.camera.setMode(Mode::Plan);
+    scene.camera.lookAt(scene.center, 1.0 * scene.diagonal, 0.0, 0.0);
+    const GlobeRenderer::FrameInput input = scene.frameInput();
+    scene.visibility = true;
+    GlobeRenderer renderer;
+    renderer.setHeightProvider(scene.provider());
+    auto owned = std::make_unique<MeshPass>();
+    MeshPass *mesh = owned.get();
+    renderer.addPass(std::move(owned));
+    scene.configure(*mesh, 3);
+    mesh->setVisibilityFailureForTests(true);
+    QImage failed;
+    QVERIFY(scene.settle(renderer, input, &failed));
+    const MeshPass::Stats stats = mesh->stats();
+    qint64 kept = 0;
+    for (const auto &[part, bytes] : mesh->ownedBytesByPart())
+        if (std::strcmp(part, "visibility") == 0)
+            kept = bytes;
+    renderer.release();
+    QVERIFY2(stats.bed && stats.forwardLeaves > 0, "no near leaf paints: it tests nothing");
+    QVERIFY2(!stats.visibility, "the failed buffer still paints");
+    QVERIFY2(kept == 0, qPrintable(QStringLiteral("the failed buffer keeps %1 bytes").arg(kept)));
+    scene.visibility = false;
+    QImage forward;
+    QVERIFY(scene.draw(input, 3, &forward, nullptr));
+    const QString dir = QStringLiteral(SCENE_TEST_OUTPUT) + QStringLiteral("/visibility-failed");
+    QDir().mkpath(dir);
+    failed.save(dir + QStringLiteral("/failed.png"));
+    forward.save(dir + QStringLiteral("/forward.png"));
+    QVERIFY2(failed == forward, "the fallback's picture is not the forward paint's");
 }
 
 void TestSceneMeshBed::theBedHasNoSeamPinholes()
