@@ -426,6 +426,65 @@ private slots:
         QCOMPARE(registry()->unitLabel(QStringLiteral("QTS")), QStringLiteral("CFS"));
         expectEditor(QStringLiteral("QTS"), QStringLiteral("CFS"));
     }
+
+    /**
+     * @brief P4 / D12: the prompt's rule preview is what the change writes. Each rule's "after"
+     *        text in Details is in the saved [CONTROLS] section, with the thresholds restated.
+     */
+    void rulePreviewMatchesTheSavedRules()
+    {
+        const auto restore = qScopeGuard([] { UnitSystem::setActiveProject(nullptr); });
+        bool ok = false;
+        Project p = load(QStringLiteral("cms_rules_gui.inp"), ok, QStringLiteral("cms_rules.inp"));
+        QVERIFY(ok);
+        QString text;
+        answerNextBox(QStringLiteral("unitsConvertButton"), &text, nullptr);
+        QVERIFY(p.window->requestFlowUnitsChange(swmm_CFS, nullptr));
+        QString err;
+        QVERIFY2(p.window->save(&err), qPrintable(err));
+
+        // The saved rules, one simplified line each.
+        QFile saved(p.window->modelLayer()->modelFilePath());
+        QVERIFY(saved.open(QIODevice::ReadOnly | QIODevice::Text));
+        QStringList controls;
+        bool inControls = false;
+        for (const QString &line : QString::fromUtf8(saved.readAll()).split('\n')) {
+            if (line.startsWith('['))
+                inControls = line.startsWith(QStringLiteral("[CONTROLS]"));
+            else if (inControls && !line.trimmed().isEmpty() && !line.startsWith(';'))
+                controls << line.simplified();
+        }
+        QVERIFY(!controls.isEmpty());
+
+        // Details: "  RULE name\n    before: ...\n    after:  line\n            line".
+        QStringList previewed;
+        const QStringList lines = text.split('\n');
+        for (int i = 0; i < lines.size(); ++i) {
+            if (!lines[i].trimmed().startsWith(QStringLiteral("after:")))
+                continue;
+            previewed << lines[i].trimmed().mid(6).simplified();
+            while (i + 1 < lines.size() && lines[i + 1].startsWith(QStringLiteral("            ")))
+                previewed << lines[++i].simplified();
+        }
+        QVERIFY2(previewed.size() >= 3, qPrintable(text));
+        for (const QString &line : previewed)
+            QVERIFY2(
+                controls.contains(line),
+                qPrintable(
+                    QStringLiteral("previewed \"%1\" not in\n%2").arg(line, controls.join('\n'))));
+
+        // The thresholds, restated with the engine's factors (D6).
+        const auto threshold = [&](const QString &prefix) {
+            for (const QString &line : controls)
+                if (line.startsWith(prefix))
+                    return line.section(' ', -1).toDouble();
+            return -1.0;
+        };
+        QVERIFY(qAbs(threshold(QStringLiteral("IF NODE J1 DEPTH >")) - 0.5 * kLenSiToUs) < 1e-9);
+        QVERIFY(qAbs(threshold(QStringLiteral("IF LINK C1 FLOW >=")) - 0.2 / 0.02832) < 1e-9);
+        QVERIFY(qAbs(threshold(QStringLiteral("IF GAGE RG1 INTENSITY >")) - 12.7 / 25.4) < 1e-9);
+        QCOMPARE(threshold(QStringLiteral("AND SIMULATION TIME >")), 1.5);
+    }
 };
 
 QTEST_MAIN(TestUnitsChangeValues)
