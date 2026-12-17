@@ -108,14 +108,14 @@ inline constexpr ActionCatalogEntry kActionCatalog[] = {
      NoTags},
 
     // ── Map navigation / tools ──────────────────────────────────────────
-    {"map.pan", "actionPan", "Map", "", "Move", "maptools", "View", NoTags},
+    {"map.pan", "actionPan", "Map", "", "Move", "home", "View", NoTags},
     {"map.zoomIn", "actionZoomIn", "Map", "std:ZoomIn", "ZoomIn", "home", "View", NoTags},
     {"map.zoomOut", "actionZoomOut", "Map", "std:ZoomOut", "ZoomOut", "home", "View", NoTags},
-    {"map.zoomExtent", "actionZoomExtent", "Map", "Ctrl+Shift+F", "Extent", "maptools", "View",
+    {"map.zoomExtent", "actionZoomExtent", "Map", "Ctrl+Shift+F", "Extent", "home", "View",
      NoTags},
     {"map.zoomToSelection", "actionZoomToSelection", "Map", "Ctrl+Shift+J", "ZoomToSelection",
      "home", "View", NoTags},
-    {"map.select", "actionSelect", "Map", "", "Select", "maptools", "Edit", NoTags},
+    {"map.select", "actionSelect", "Map", "", "Select", "home", "Edit", NoTags},
     {"map.selectByPolygon", "actionSelectByPolygon", "Map", "", "SelectByPolygon", "maptools",
      "Edit", NoTags},
     {"map.measure", "actionMeasure", "Map", "Ctrl+Shift+M", "Ruler", "home", "View", NoTags},

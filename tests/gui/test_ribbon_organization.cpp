@@ -1304,6 +1304,24 @@ private slots:
         QTRY_VERIFY(!project);
     }
 
+    /** @brief Owner 2026-12-16: Select, Pan and Full Extent have faces on Home > Navigate, beside
+     *  their mirrors on the tool wheel. */
+    void navigateHoldsSelectPanAndFullExtent()
+    {
+        auto *home = m_win->findChild<QToolBar *>(QStringLiteral("toolBarHome"));
+        QVERIFY(home);
+        RibbonGroup *navigate = nullptr;
+        for (auto *group : home->findChildren<RibbonGroup *>(Qt::FindDirectChildrenOnly))
+            if (group->caption() == QLatin1String("Navigate"))
+                navigate = group;
+        QVERIFY(navigate);
+        for (const char *name : {"actionSelect", "actionPan", "actionZoomExtent"}) {
+            auto *action = m_win->findChild<QAction *>(QLatin1String(name));
+            QVERIFY2(action, name);
+            QVERIFY2(navigate->groupActions().contains(action), name);
+        }
+    }
+
     /** @brief Owner 2026-12-09: Identify has a face on Home > Navigate and on the tool wheel. A
      *  click names the object under the pointer in Properties through the editor a selection
      *  opens, within the click tolerance, and selects nothing. */

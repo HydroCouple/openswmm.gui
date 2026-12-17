@@ -457,13 +457,13 @@ void SWMMVis::initializeCompactToolbar()
         const char *label;
     } kShortLabels[] = {
         // Home — large faces
+        {"actionZoomExtent", QT_TR_NOOP("Full\nExtent")},
         {"actionZoomToSelection", QT_TR_NOOP("Zoom to\nSelection")},
         {"actionInvertSelection", QT_TR_NOOP("Invert")},
         {"actionSelectByLocation", QT_TR_NOOP("By\nLocation")},
         {"actionSelectUpstream", QT_TR_NOOP("Upstream")},
         {"actionSelectDownstream", QT_TR_NOOP("Downstream")},
         // Map tools (icon-only there; the label still names the menu entry)
-        {"actionZoomExtent", QT_TR_NOOP("Full\nExtent")},
         {"actionSelectByPolygon", QT_TR_NOOP("Select by\nPolygon")},
         // Home — stacked rows
         {"actionSaveAs", QT_TR_NOOP("Save As")},
@@ -601,8 +601,8 @@ void SWMMVis::initializeCompactToolbar()
     addStacks(addGroup(mToolBarHome, tr("Project"), {"actionNew", "actionOpen", "actionSave"}),
               {{"actionSaveAs", "actionExportMap"}, {"actionCopy"}});
     addGroup(mToolBarHome, tr("Navigate"),
-             {"actionZoomIn", "actionZoomOut", "actionZoomToSelection", "actionIdentify",
-              "actionMeasure"});
+             {"actionSelect", "actionPan", "actionZoomIn", "actionZoomOut", "actionZoomExtent",
+              "actionZoomToSelection", "actionIdentify", "actionMeasure"});
     // Select by Location and Search keep large faces; the three one-click commands share
     // stacks so the group fits the Home row at common widths.
     {
