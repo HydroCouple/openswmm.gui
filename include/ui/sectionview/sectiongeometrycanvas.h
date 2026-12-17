@@ -117,6 +117,11 @@ public:
     ParametricSection *parametricSection() const noexcept;
     /** @brief Push edits on \p stack (borrowed; null edits the provider directly). */
     void setUndoStack(QUndoStack *stack);
+    /** @brief Show the section without letting it be edited: the vertices are drawn as points, no
+     *  handle is drawn or picked, and no gesture or key changes the source or the selection;
+     *  zoom, pan and fit still work. Turning it on drops the selection. */
+    void setReadOnly(bool on);
+    bool isReadOnly() const noexcept { return m_readOnly; }
 
     /** @brief Fill the section with water to \p depth, in the engine's section units (measured
      *  from the lowest point, scale applied). A negative or non-finite depth hides the water. */
@@ -158,6 +163,9 @@ public:
      *  A flat section (a street, a wide channel) is drawn taller, by a conventional ratio taken
      *  from its own proportions when the view is fitted, and the drawing says so. */
     double verticalExaggeration() const noexcept { return m_verticalExaggeration; }
+    /** @brief Draw the section \p ratio times taller than wide (V:H) whatever its proportions, and
+     *  fit the view; 0, a negative or a non-finite \p ratio goes back to the automatic one. */
+    void setVerticalExaggeration(double ratio);
     QPointF mapToModel(const QPointF &px) const;
     QPointF mapFromModel(const QPointF &model) const;
 
@@ -253,6 +261,8 @@ private:
     std::array<double, 4> m_dragGeom{}; ///< The parametric section's values when a drag began.
 
     double m_waterDepth = -1.0;
+    bool m_readOnly = false;           ///< Shown, not edited: see setReadOnly().
+    double m_pinnedExaggeration = 0.0; ///< V:H held by setVerticalExaggeration(); 0 = automatic.
     QString m_units;
     int m_accentSlot = 0;
 };

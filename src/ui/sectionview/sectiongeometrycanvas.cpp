@@ -42,6 +42,7 @@ constexpr double kHitPx = 8.0;          ///< Pick radius; also the snap capture 
 constexpr double kVertexHandlePx = 8.0; ///< Side of a vertex square.
 constexpr double kArcHandleRadiusPx = 4.5;
 constexpr double kDimensionHandlePx = 10.0; ///< Diagonal of a dimension handle's diamond.
+constexpr double kVertexDotRadiusPx = 3.0;  ///< A vertex drawn read-only: a point, not a handle.
 constexpr double kDragThresholdPx = 3.0; ///< Movement that turns a press into a drag.
 constexpr double kFitMarginPx = 48.0;    ///< Room for the dimension lines and their text.
 constexpr double kDimOffsetPx = 22.0;    ///< Dimension lines stand this far off the section.
@@ -260,6 +261,20 @@ void SectionGeometryCanvas::setUndoStack(QUndoStack *stack)
     m_undo = stack;
 }
 
+void SectionGeometryCanvas::setReadOnly(bool on)
+{
+    m_readOnly = on;
+    if (on)
+        setSelectedVertices({}); // nothing to edit
+    update();
+}
+
+void SectionGeometryCanvas::setVerticalExaggeration(double ratio)
+{
+    m_pinnedExaggeration = ratio; // used only when above 0, so NaN and negatives clear it
+    zoomToExtents();
+}
+
 void SectionGeometryCanvas::setWaterDepth(double depth)
 {
     m_waterDepth = std::isfinite(depth) && depth >= 0.0 ? depth : -1.0;
@@ -397,8 +412,10 @@ void SectionGeometryCanvas::zoomToExtents()
     const double availW = std::max(1.0, width() - 2.0 * kFitMarginPx);
     const double availH = std::max(1.0, height() - 2.0 * kFitMarginPx);
     // A flat section is drawn taller, by a ratio from its own proportions (never the pane's, so a
-    // resize does not change it), rounded down to a conventional one, never below 1.
-    m_verticalExaggeration = b.width() > 0.0 && b.height() > 0.0
+    // resize does not change it), rounded down to a conventional one, never below 1; unless the
+    // host pinned a ratio.
+    m_verticalExaggeration = m_pinnedExaggeration > 0.0 ? m_pinnedExaggeration
+                             : b.width() > 0.0 && b.height() > 0.0
                                  ? snapExaggeration(b.width() / b.height() / kFlatDrawnAspect)
                                  : 1.0;
     double s = 100.0;
@@ -633,6 +650,8 @@ void SectionGeometryCanvas::mousePressEvent(QMouseEvent *event)
         setCursor(Qt::ClosedHandCursor);
         return;
     }
+    if (m_readOnly)
+        return QWidget::mousePressEvent(event);
     if (m_parametric && event->button() == Qt::LeftButton) {
         const QVector<XsectDimensionHandle> handles = dimensionHandles_();
         if (const int h = dimensionHandleAt_(handles, pos); h >= 0) {
@@ -699,6 +718,8 @@ void SectionGeometryCanvas::mouseMoveEvent(QMouseEvent *event)
         return;
     }
     m_lastMousePx = pos;
+    if (m_readOnly)
+        return; // no drag, and no hover feedback offering one
 
     if (m_drag == Drag::Dimension && m_parametric && (event->buttons() & Qt::LeftButton)) {
         if (!m_dragMoved) {
@@ -904,7 +925,7 @@ void SectionGeometryCanvas::mouseDoubleClickEvent(QMouseEvent *event)
         zoomToExtents();
         return;
     }
-    if (event->button() != Qt::LeftButton || !m_points)
+    if (m_readOnly || event->button() != Qt::LeftButton || !m_points)
         return QWidget::mouseDoubleClickEvent(event);
     if (vertexAt_(pos) >= 0)
         return;
@@ -929,6 +950,8 @@ void SectionGeometryCanvas::wheelEvent(QWheelEvent *event)
 
 void SectionGeometryCanvas::keyPressEvent(QKeyEvent *event)
 {
+    if (m_readOnly)
+        return QWidget::keyPressEvent(event);
     switch (event->key()) {
     case Qt::Key_Escape:
         if (m_drag == Drag::Vertex || m_drag == Drag::Arc || m_drag == Drag::Marker ||
@@ -1169,7 +1192,7 @@ void SectionGeometryCanvas::paintEvent(QPaintEvent *)
     // Arc handles, then vertex handles on top.
     const QColor handleFill = pal.color(QPalette::Base);
     const QColor highlight = pal.color(QPalette::Highlight);
-    for (int i = 0; m_points->hasArcs() && i < m_points->editableElements(); ++i) {
+    for (int i = 0; !m_readOnly && m_points->hasArcs() && i < m_points->editableElements(); ++i) {
         const QPointF c = mapFromModel(sg::elementMidpoint(vs[i], vs[(i + 1) % n]));
         const bool hot = i == m_hoverArc || (m_drag == Drag::Arc && i == m_dragIndex);
         p.setPen(QPen(diagramStrokeColor(DiagramRole::Accent, pal), 1.2));
@@ -1179,6 +1202,12 @@ void SectionGeometryCanvas::paintEvent(QPaintEvent *)
     const double h = 0.5 * kVertexHandlePx;
     for (int i = 0; i < n; ++i) {
         const QPointF c = mapFromModel({vs[i].x, vs[i].y});
+        if (m_readOnly) {
+            p.setPen(Qt::NoPen);
+            p.setBrush(diagramStrokeColor(DiagramRole::Conduit, pal));
+            p.drawEllipse(c, kVertexDotRadiusPx, kVertexDotRadiusPx);
+            continue;
+        }
         const bool selected = m_selection.contains(i);
         p.setPen(QPen(i == m_hoverVertex ? highlight : pal.color(QPalette::WindowText), 1.2));
         p.setBrush(selected ? highlight : handleFill);
@@ -1187,7 +1216,8 @@ void SectionGeometryCanvas::paintEvent(QPaintEvent *)
 
     // The source's dimension handles: a diamond at each, filled while hovered or dragged, and
     // the name and value of those under the pointer, or of the one dragged, beside it.
-    const QVector<SectionPoints::Dimension> ds = m_points->dimensions();
+    const QVector<SectionPoints::Dimension> ds =
+        m_readOnly ? QVector<SectionPoints::Dimension>{} : m_points->dimensions();
     const QVector<int> named = m_drag == Drag::SourceDimension && m_dragMoved
                                    ? QVector<int>{m_dragIndex}
                                    : m_hoverDimensions;
@@ -1289,6 +1319,8 @@ void SectionGeometryCanvas::paintParametric_(QPainter &p)
                               d.accent, pal, dimMetrics);
 
     // A diamond on each dimension handle, filled while hovered, dragged or accented.
+    if (m_readOnly)
+        return;
     const double r = 0.5 * kDimensionHandlePx;
     for (const XsectDimensionHandle &h : dimensionHandles_()) {
         const QPointF c = mapFromModel(h.anchor);

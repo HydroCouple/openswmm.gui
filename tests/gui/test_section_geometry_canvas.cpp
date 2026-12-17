@@ -190,8 +190,16 @@ public:
     bool refuseInsert = false;
     bool refuseMove = false;
     int bulgeCalls = 0;
+    QVector<Marker> fakeMarkers; ///< none unless a test gives some
+    QVector<Dimension> fakeDimensions;
+    int markerCalls = 0;
+    int dimensionCalls = 0;
 
     QVector<SectionVertex> vertices() const override { return pts; }
+    QVector<Marker> markers() const override { return fakeMarkers; }
+    QVector<Dimension> dimensions() const override { return fakeDimensions; }
+    void setMarkerLive(int, double) override { ++markerCalls; }
+    void setDimensionLive(int, const QPointF &) override { ++dimensionCalls; }
     QVector<SectionVertex> boundary() const override
     {
         QVector<SectionVertex> b = pts;
@@ -1611,6 +1619,213 @@ private slots:
         c.setSelectedVertices({2});
         QCOMPARE(chan.insertVertex(1, {-1.0, 0.0, 0.0}), 1);
         QVERIFY(c.selectedVertices().isEmpty());
+    }
+
+    // ── Read-only ───────────────────────────────────────────────────────────
+
+    void aReadOnlyCanvasShowsTheVerticesAndEditsNothing()
+    {
+        using openswmmvis::sectionview::DiagramRole;
+        using openswmmvis::sectionview::diagramFillColor;
+        using openswmmvis::sectionview::diagramStrokeColor;
+        SectionGeometryProvider p(QStringLiteral("SQ"));
+        QVERIFY(p.setAllVertices(square()));
+        QUndoStack stack;
+        SectionGeometryCanvas c;
+        setUp(c, &p, &stack);
+        const auto vertices = [&p] {
+            QVector<QPointF> out;
+            for (int i = 0; i < p.vertexCount(); ++i)
+                out << QPointF(p.vertexAt(i).x, p.vertexAt(i).y) << QPointF(p.vertexAt(i).bulge, 0);
+            return out;
+        };
+        const QVector<QPointF> before = vertices();
+        const QPointF bedMiddle = c.mapFromModel({0.5, 0.0});
+        const QPointF corner = c.mapFromModel({1.0, 1.0});
+        // Inside the section, under the bed's round handle and the corner's square handle.
+        const QPointF inArcHandle = bedMiddle + QPointF(2.0, -2.5);
+        const QPointF inCorner = corner + QPointF(-1.8, 1.8);
+        const QImage editable = c.grab().toImage();
+        const qreal dpr = editable.devicePixelRatio();
+        const QRgb base = c.palette().color(QPalette::Base).rgb();
+        QCOMPARE(editable.pixelColor((inArcHandle * dpr).toPoint()).rgb(), base);
+        QCOMPARE(editable.pixelColor((inCorner * dpr).toPoint()).rgb(), base);
+
+        QVERIFY(!c.isReadOnly());
+        c.setSelectedVertices({2});
+        c.setReadOnly(true);
+        QVERIFY(c.isReadOnly());
+        // A selection is for editing: none is left.
+        QVERIFY(c.selectedVertices().isEmpty());
+
+        // No gesture edits: a hover offers nothing, a click selects nothing, a drag moves
+        // nothing, the bed's middle bends nothing, a double-click inserts nothing, and the keys
+        // delete and nudge nothing, even with a selection set from outside.
+        mouse(&c, QEvent::MouseMove, corner, Qt::NoButton, Qt::NoButton);
+        QCOMPARE(c.cursor().shape(), Qt::ArrowCursor);
+        click(&c, corner);
+        QVERIFY(c.selectedVertices().isEmpty());
+        click(&c, corner, Qt::ControlModifier);
+        QVERIFY(c.selectedVertices().isEmpty());
+        dragTo(&c, corner, c.mapFromModel({1.5, 1.5}));
+        dragTo(&c, bedMiddle, c.mapFromModel({0.5, -0.25}));
+        doubleClick(&c, c.mapFromModel({0.25, 0.0}));
+        c.setSelectedVertices({1});
+        QTest::keyClick(&c, Qt::Key_Right);
+        QTest::keyClick(&c, Qt::Key_Up);
+        QTest::keyClick(&c, Qt::Key_Delete);
+        QTest::keyClick(&c, Qt::Key_Backspace);
+        QCOMPARE(vertices(), before);
+        QCOMPARE(stack.count(), 0);
+
+        // The vertices are drawn as points, not handles: no round handle on the bed, a dot at
+        // the corner.
+        c.setSelectedVertices({});
+        const QImage shown = c.grab().toImage();
+        QCOMPARE(shown.pixelColor((inArcHandle * dpr).toPoint()).rgb(),
+                 diagramFillColor(DiagramRole::Conduit, c.palette()).rgb());
+        QVERIFY(countNear(shown, QRectF(corner - QPointF(2.0, 2.0), QSizeF(4.0, 4.0)),
+                          diagramStrokeColor(DiagramRole::Conduit, c.palette())) >= 12);
+        if (const QString dir = outDir(); !dir.isEmpty())
+            QVERIFY(shown.save(QDir(dir).filePath(QStringLiteral("read_only.png"))));
+
+        // The view still zooms, pans and fits.
+        const double fitted = c.pixelsPerUnit();
+        const QPointF origin = c.mapFromModel({0.0, 0.0});
+        QWheelEvent wheel(QPointF(200, 200), c.mapToGlobal(QPointF(200, 200)), QPoint(),
+                          QPoint(0, 120), Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase, false);
+        QCoreApplication::sendEvent(&c, &wheel);
+        QVERIFY(c.pixelsPerUnit() > fitted);
+        const QPointF zoomed = c.mapFromModel({0.0, 0.0});
+        mouse(&c, QEvent::MouseButtonPress, QPointF(100, 100), Qt::MiddleButton, Qt::MiddleButton);
+        mouse(&c, QEvent::MouseMove, QPointF(130, 120), Qt::NoButton, Qt::MiddleButton);
+        mouse(&c, QEvent::MouseButtonRelease, QPointF(130, 120), Qt::MiddleButton, Qt::NoButton);
+        QVERIFY(closePt(c.mapFromModel({0.0, 0.0}), zoomed + QPointF(30.0, 20.0), 1e-6));
+        doubleClick(&c, QPointF(50, 50), Qt::MiddleButton);
+        QVERIFY(closePt(c.mapFromModel({0.0, 0.0}), origin, 1e-6));
+        QCOMPARE(c.pixelsPerUnit(), fitted);
+
+        // Editable again, the same drag moves the corner.
+        c.setReadOnly(false);
+        dragTo(&c, corner, c.mapFromModel({1.5, 1.5}));
+        QCOMPARE(stack.count(), 1);
+    }
+
+    void aReadOnlyCanvasDragsNoDimensionOrMarker()
+    {
+        // A parametric section's dimension handles: no drag is reported, no diamond is drawn.
+        using openswmmvis::sectionview::ParametricSection;
+        ParametricSection s;
+        s.setGeometry(SWMM_XSECT_CIRCULAR, 2.0, 0.0, 0.0, 0.0, true);
+        SectionGeometryCanvas c;
+        c.resize(400, 400);
+        c.setParametricSection(&s);
+        c.show();
+        c.zoomToExtents();
+        QSignalSpy dragged(&c, &SectionGeometryCanvas::dimensionDragged);
+        QSignalSpy finished(&c, &SectionGeometryCanvas::dimensionDragFinished);
+        const QPointF crown = c.mapFromModel({0.0, 2.0});
+        const QPointF inDiamond = crown + QPointF(0.0, 2.0); // inside the pipe
+        const QImage editable = c.grab().toImage();
+        const qreal dpr = editable.devicePixelRatio();
+        const QRgb base = c.palette().color(QPalette::Base).rgb();
+        QCOMPARE(editable.pixelColor((inDiamond * dpr).toPoint()).rgb(), base);
+        c.setReadOnly(true);
+        mouse(&c, QEvent::MouseMove, crown, Qt::NoButton, Qt::NoButton);
+        QCOMPARE(c.cursor().shape(), Qt::ArrowCursor);
+        dragTo(&c, crown, c.mapFromModel({0.0, 2.5}));
+        QVERIFY(dragged.isEmpty());
+        QVERIFY(finished.isEmpty());
+        QVERIFY(c.grab().toImage().pixelColor((inDiamond * dpr).toPoint()).rgb() != base);
+        c.setReadOnly(false);
+        dragTo(&c, crown, c.mapFromModel({0.0, 2.5}));
+        QVERIFY(!dragged.isEmpty());
+
+        // A point source's marker and dimension handle: neither moves, no diamond is drawn.
+        FakePoints f;
+        f.fakeMarkers = {{-1.0, 7.0, QStringLiteral("Left bank")}};
+        f.fakeDimensions = {{QPointF(-1.75, 2.5), Qt::Horizontal, 3.0, QStringLiteral("Width")}};
+        QUndoStack stack;
+        SectionGeometryCanvas pc;
+        pc.resize(400, 400);
+        pc.setPoints(&f);
+        pc.setUndoStack(&stack);
+        pc.show();
+        pc.zoomToExtents();
+        const QPointF bank = pc.mapFromModel({-1.0, 1.5});
+        const QPointF handle = pc.mapFromModel({-1.75, 2.5});
+        pc.setReadOnly(true);
+        mouse(&pc, QEvent::MouseMove, bank, Qt::NoButton, Qt::NoButton);
+        QCOMPARE(pc.cursor().shape(), Qt::ArrowCursor);
+        mouse(&pc, QEvent::MouseMove, handle, Qt::NoButton, Qt::NoButton);
+        QCOMPARE(pc.cursor().shape(), Qt::ArrowCursor);
+        dragTo(&pc, bank, bank + QPointF(30.0, 0.0));
+        dragTo(&pc, handle, handle + QPointF(-30.0, 0.0));
+        QCOMPARE(f.markerCalls, 0);
+        QCOMPARE(f.dimensionCalls, 0);
+        QCOMPARE(stack.count(), 0);
+        const QImage shown = pc.grab().toImage();
+        QVERIFY(shown.pixelColor((handle * shown.devicePixelRatio()).toPoint()).rgb() !=
+                pc.palette().color(QPalette::Base).rgb());
+        pc.setReadOnly(false);
+        dragTo(&pc, bank, bank + QPointF(30.0, 0.0));
+        dragTo(&pc, handle, handle + QPointF(-30.0, 0.0));
+        QVERIFY(f.markerCalls > 0);
+        QVERIFY(f.dimensionCalls > 0);
+    }
+
+    // ── A pinned ratio ──────────────────────────────────────────────────────
+
+    void aPinnedRatioHoldsUntilItIsCleared()
+    {
+        // 40 across and 1 deep: drawn at 10:1 unless a ratio is pinned.
+        const QVector<SectionVertex> flat{
+            {0.0, 0.0, 0.0}, {40.0, 0.0, 0.0}, {40.0, 1.0, 0.0}, {0.0, 1.0, 0.0}};
+        SectionGeometryProvider p(QStringLiteral("FLAT"));
+        QVERIFY(p.setAllVertices(flat));
+        SectionGeometryCanvas c;
+        setUp(c, &p, nullptr);
+        QCOMPARE(c.verticalExaggeration(), 10.0);
+        const auto drawnRatio = [&c] {
+            const QPointF o = c.mapFromModel({0, 0});
+            return (o.y() - c.mapFromModel({0, 1}).y()) / (c.mapFromModel({1, 0}).x() - o.x());
+        };
+
+        // Pinned at 1:1, the true shape, fitted at once: as tall as wide, all of it in view.
+        c.setVerticalExaggeration(1.0);
+        QCOMPARE(c.verticalExaggeration(), 1.0);
+        QVERIFY(close(drawnRatio(), 1.0));
+        QVERIFY(c.rect().contains(c.mapFromModel({0, 0}).toPoint()));
+        QVERIFY(c.rect().contains(c.mapFromModel({40, 1}).toPoint()));
+
+        // Held through a refit, another pane and another section.
+        c.zoomToExtents();
+        QCOMPARE(c.verticalExaggeration(), 1.0);
+        c.resize(600, 300);
+        c.zoomToExtents();
+        QCOMPARE(c.verticalExaggeration(), 1.0);
+        QVERIFY(p.setVertexAt(2, 40.0, 4.0) && p.setVertexAt(3, 0.0, 4.0));
+        c.zoomToExtents();
+        QCOMPARE(c.verticalExaggeration(), 1.0);
+
+        // Any ratio, even on a section that is not flat: fitted as drawn.
+        QVERIFY(p.setAllVertices(square(2.0)));
+        c.setVerticalExaggeration(5.0);
+        QCOMPARE(c.verticalExaggeration(), 5.0);
+        QVERIFY(close(drawnRatio(), 5.0));
+        QVERIFY(c.rect().contains(c.mapFromModel({0, 0}).toPoint()));
+        QVERIFY(c.rect().contains(c.mapFromModel({2, 2}).toPoint()));
+
+        // Cleared by 0, a negative or a non-finite ratio: the section's own again.
+        QVERIFY(p.setAllVertices(flat));
+        c.setVerticalExaggeration(0.0);
+        QCOMPARE(c.verticalExaggeration(), 10.0);
+        c.setVerticalExaggeration(2.0);
+        c.setVerticalExaggeration(-1.0);
+        QCOMPARE(c.verticalExaggeration(), 10.0);
+        c.setVerticalExaggeration(2.0);
+        c.setVerticalExaggeration(std::numeric_limits<double>::quiet_NaN());
+        QCOMPARE(c.verticalExaggeration(), 10.0);
     }
 };
 
