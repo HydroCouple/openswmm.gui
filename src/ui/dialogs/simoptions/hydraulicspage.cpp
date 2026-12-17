@@ -170,7 +170,7 @@ void HydraulicsPage::buildUi()
     m_headTolSpin->setDecimals(6);
     m_headTolSpin->setSpecialValueText(tr("Default (0.005 ft)"));
     m_headTolSpin->setToolTip(tr("Head convergence tolerance (HEAD_TOLERANCE). "
-                                 "0 uses the engine default of 0.005 ft."));
+                                 "0 uses the engine default of 0.005 ft (0.0015 m)."));
     solForm->addRow(tr("Head tolerance:"), m_headTolSpin);
 
     m_lengtheningSpin = new QDoubleSpinBox(solGroup);

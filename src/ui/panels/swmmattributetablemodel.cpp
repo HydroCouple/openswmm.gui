@@ -898,7 +898,7 @@ QList<ColumnSpec> nodeCouplingColumns(SWMMModelLayer::Category cat)
         {"COI", "Positive surface-to-sewer coefficient. Authored mesh-map Cd takes precedence."},
         {"COO", "Positive sewer-to-surface coefficient. Authored mesh-map Cd takes precedence."},
         {"H_EPS", "Positive head below which the WEIR_ORIFICE law's square root bends to a finite "
-                  "slope; default 0.02 m, a field scale. Scale it with the structure on a "
+                  "slope; default 0.02 m / 0.066 ft, a field scale. Scale it with the structure on a "
                   "laboratory rig."},
         {"BLOWOUT_DURATION",
          "How long a blown-out sealed lid (SurDepth > 0) stays open before it is "

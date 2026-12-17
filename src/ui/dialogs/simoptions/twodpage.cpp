@@ -862,7 +862,7 @@ void TwoDPage::buildUi()
     m_gwLinkCombo->addItem(tr("Two way"), "TWO_WAY");
     m_gwLinkCombo->addItem(tr("Off"), "NONE");
     gwForm->addRow(tr("Link seepage:"), m_gwLinkCombo);
-    m_gwWiltingAuto = new QCheckBox(tr("Automatic wilting suction (150 m)"), m_gw2DGroup);
+    m_gwWiltingAuto = new QCheckBox(tr("Automatic wilting suction (150 m / 492 ft)"), m_gw2DGroup);
     m_gwWiltingAuto->setObjectName("gwWiltingAuto");
     gwForm->addRow(m_gwWiltingAuto);
     m_gwWilting = new QDoubleSpinBox(m_gw2DGroup);
@@ -871,7 +871,7 @@ void TwoDPage::buildUi()
     m_gwWilting->setDecimals(9);
     m_gwWilting->setRange(1e-9, 1e9);
     m_gwWilting->setToolTip(tr(
-        "Positive suction-head magnitude in project length units. Soil ET applies stress once at its extraction location. The automatic 150 m value retains the former bulk threshold; select a custom value for the modeled vegetation."));
+        "Positive suction-head magnitude in project length units. Soil ET applies stress once at its extraction location. The automatic 150 m (492 ft) value retains the former bulk threshold; select a custom value for the modeled vegetation."));
     gwForm->addRow(tr("Wilting suction:"), m_gwWilting);
     m_gwEtAllocation = new QLabel(m_gw2DGroup);
     m_gwEtAllocation->setObjectName("gwEtAllocationLabel");

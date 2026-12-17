@@ -6199,6 +6199,17 @@ target_compile_definitions(test_units_change_values PRIVATE
     UNITS_CHANGE_GUI_DATA="${CMAKE_SOURCE_DIR}/tests/gui/data/units_change"
     UNITS_CHANGE_GUI_OUTPUT="${CMAKE_SOURCE_DIR}/tests/gui/data/out/units_audit")
 target_compile_options(test_units_change_values PRIVATE $<$<CXX_COMPILER_ID:Clang,AppleClang,GNU>:-O0>)
+# I5 surface sweep: the main window's surfaces show the project's units after each of the six flow
+# units and both offset modes (scraped strings under tests/gui/data/out/units_audit/sweep/).
+add_swmmvis_gui_test(test_units_surface_sweep
+    test_units_surface_sweep.cpp
+    ${SWMMVIS_TEST_SOURCES}
+    ${SWMMVIS_TEST_EXTRA_SOURCES})
+swmmvis_link_full_app_deps(test_units_surface_sweep)
+target_compile_definitions(test_units_surface_sweep PRIVATE
+    UNITS_CHANGE_GUI_DATA="${CMAKE_SOURCE_DIR}/tests/gui/data/units_change"
+    UNITS_CHANGE_GUI_OUTPUT="${CMAKE_SOURCE_DIR}/tests/gui/data/out/units_audit"
+    UNITS_AUDIT_DATA="${CMAKE_SOURCE_DIR}/tests/gui/data/units_audit")
 # I4 label lint (tests/tools/units_label_lint.py): fails on a hard-coded unit label that is in
 # neither the audit baseline nor the allowlist.
 find_package(Python3 COMPONENTS Interpreter)
