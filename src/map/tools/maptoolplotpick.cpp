@@ -8,6 +8,7 @@
  */
 
 #include "map/tools/maptoolplotpick.h"
+#include "core/unitsystem.h"
 
 #include "layers/swmmmodellayer.h"
 #include "layers/timeserieslayer.h"
@@ -98,10 +99,19 @@ void OpenSWMMVisMapToolPlotPick::mousePressEvent(QMouseEvent *event)
             (hit.results && !resultsGuard)) { event->accept(); return; }
     }
 
+    // Labels follow the run's flow units, or the project's units without a run.
+    const auto *projectWindow =
+        qobject_cast<SWMMVisProjectWindow *>(m_canvas->surfaceWidget()->parent());
+    const auto projectUnits = openswmmvis::plot::unitSystemFromFlowUnits(
+        projectWindow && projectWindow->unitSystem() ? int(projectWindow->unitSystem()->flowUnits())
+                                                     : 0);
+
     // Background hit → offer the system-attribute submenu.
     if (ref.objectType == SWMMObjectRef::Unknown || ref.name.isEmpty()) {
+        const SWMMResultsLayer *run =
+            projectWindow ? projectWindow->activeResultsLayer() : nullptr;
         QMenu *menu = openswmmvis::ui::AttributePickerMenu::createForSystem(
-            openswmmvis::plot::UnitSystem::US, widget);
+            projectUnits, widget, run ? run->flowUnits() : -1);
         if (!menu) {
             event->accept();
             return;
@@ -138,17 +148,15 @@ void OpenSWMMVisMapToolPlotPick::mousePressEvent(QMouseEvent *event)
     }
 
     // V0 / R4: the hit run's species catalog (and node/link loads).
-    const auto *projectWindow =
-        qobject_cast<SWMMVisProjectWindow *>(m_canvas->surfaceWidget()->parent());
     QMenu *menu =
         hit.results
             ? openswmmvis::ui::AttributePickerMenu::createForObjectKind(
-                  kind, openswmmvis::plot::UnitSystem::US, widget,
+                  kind, projectUnits, widget,
                   openswmmvis::ui::AttributePickerMenu::runCatalog(
                       hit.results, projectWindow ? projectWindow->active2DResultsLayer() : nullptr),
                   hit.results->flowUnits())
-            : openswmmvis::ui::AttributePickerMenu::createForObjectKind(
-                  kind, openswmmvis::plot::UnitSystem::US, widget, m_speciesNames);
+            : openswmmvis::ui::AttributePickerMenu::createForObjectKind(kind, projectUnits, widget,
+                                                                        m_speciesNames);
     if (!menu) {
         event->accept();
         return;

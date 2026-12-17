@@ -8,6 +8,11 @@
 #include <openswmm/engine/openswmm_nodes.h>
 #include <QInputDialog>
 #include <QMessageBox>
+#include <QDateTime>
+#include <QRegularExpression>
+#include <QStandardPaths>
+#include "project/modelsnapshot.h"    // Keep values for a model the engine cannot reopen
+#include "ui/dialogs/dialogregistry.h" // open editors closed before a units change
 #include <openswmm/engine/openswmm_infrastructure.h>
 #include "layers/traceanalysislayer.h"
 #include "layers/particletracelayer.h"
@@ -939,6 +944,310 @@ void SWMMVisProjectWindow::convertLinkOffsets(bool toElevation, bool convertValu
         return;
     mModelLayer->convertLinkOffsets(toElevation, convertValues);
     setHasChanges(true);
+}
+
+namespace
+{
+/** Abbreviation of a swmm_FlowUnitsProperty value, or empty when it names none. */
+QString flowUnitName(int units)
+{
+    return units >= swmm_CFS && units <= swmm_MLD
+               ? UnitSystem::flowUnitLabelFor(static_cast<swmm_FlowUnitsProperty>(units))
+               : QString();
+}
+
+bool flowUnitsSi(int units)
+{
+    return units >= swmm_CMS;
+}
+
+/** Plain-text lines of a units-change report (the prompt's Details and the review file). */
+QStringList unitsChangeLines(const SWMMModelLayer::UnitsChangeReport &r)
+{
+    QStringList sections, rules, reviews;
+    for (const auto &row : r.rows) {
+        if (row.kind == 0)
+            sections << QStringLiteral("  [%1]  %2").arg(row.subject).arg(row.count);
+        else if (row.kind == 1)
+            rules << QStringLiteral("  RULE %1\n    before: %2\n    after:  %3")
+                         .arg(row.subject, QString(row.before).replace('\n', QStringLiteral("\n            ")),
+                              QString(row.after).replace('\n', QStringLiteral("\n            ")));
+        else
+            reviews << QStringLiteral("  %1: %2  (%3)").arg(row.subject, row.before, row.after);
+    }
+    QStringList out;
+    if (!sections.isEmpty())
+        out << QObject::tr("Sections (values):") << sections;
+    if (!rules.isEmpty())
+        out << QObject::tr("Control rules:") << rules;
+    if (!reviews.isEmpty())
+        out << QObject::tr("Left unchanged for review:") << reviews;
+    return out;
+}
+} // namespace
+
+bool SWMMVisProjectWindow::requestFlowUnitsChange(int flowUnits, QWidget *dialogParent)
+{
+    SWMM_Engine engine = mModelLayer ? mModelLayer->engine() : nullptr;
+    const int from = mUnits ? static_cast<int>(mUnits->flowUnits()) : -1; // synced from the model
+    if (!engine || from < 0 || flowUnits == from || flowUnitName(flowUnits).isEmpty())
+        return false;
+
+    SWMMModelLayer::UnitsChangeReport convert;
+    mModelLayer->changeFlowUnits(flowUnits, true, true, &convert);
+    const QString fromName = flowUnitName(from), toName = flowUnitName(flowUnits);
+    if (convert.blocked) {
+        QMessageBox::warning(dialogParent, tr("Change Flow Units"),
+                             tr("The 2D mesh is stored in feet, so the project stays in US units "
+                                "(CFS, GPM or MGD). Mesh and map coordinates are never rescaled.\n\n"
+                                "A change within US units is still allowed."));
+        return false;
+    }
+    if (convert.status != SWMM_OK) {
+        QMessageBox::warning(dialogParent, tr("Change Flow Units"),
+                             tr("The engine refused the change (code %1).").arg(convert.status));
+        return false;
+    }
+    // Nothing carries a unit yet: converting and keeping are the same (legacy switches freely).
+    if (convert.valuesChanged == 0 && convert.rulesChanged == 0 && convert.reviewItems == 0) {
+        QString error;
+        const bool ok = applyFlowUnitsChange(flowUnits, OptionChange::Convert, &error);
+        if (!ok && !error.isEmpty())
+            QMessageBox::warning(dialogParent, tr("Change Flow Units"), error);
+        return ok;
+    }
+
+    const bool sameSystem = flowUnitsSi(from) == flowUnitsSi(flowUnits);
+    QStringList info;
+    info << tr("<b>Convert values</b>: %1 values in %2 sections are restated in %3; the model stays "
+               "physically the same.")
+                .arg(convert.valuesChanged)
+                .arg(convert.sectionsChanged)
+                .arg(toName);
+    if (convert.rulesChanged > 0)
+        info << tr("%n control rule(s) get converted thresholds (see Details).", nullptr,
+                   convert.rulesChanged);
+    info << tr("<b>Keep values</b>: the numbers stay and are read in %1, so the model changes "
+               "(use it when the numbers were already in %1).")
+                .arg(toName);
+    if (sameSystem)
+        info << tr("A change within %1 units affects flow values only.")
+                    .arg(flowUnitsSi(from) ? tr("SI") : tr("US"));
+    if (convert.reviewItems > 0)
+        info << tr("%n item(s) cannot be converted safely and are left unchanged for your review "
+                   "(see Details; a report is written beside the model).",
+                   nullptr, convert.reviewItems);
+    info << tr("Open dialogs are closed and the undo history is cleared.");
+
+    QMessageBox box(QMessageBox::Question, tr("Change Flow Units"),
+                    tr("Change flow units from %1 to %2?").arg(fromName, toName), QMessageBox::NoButton,
+                    dialogParent);
+    box.setTextFormat(Qt::RichText);
+    box.setInformativeText(info.join(QStringLiteral("<br><br>")));
+    box.setDetailedText(unitsChangeLines(convert).join('\n'));
+    auto *convertButton = box.addButton(tr("Convert values"), QMessageBox::AcceptRole);
+    convertButton->setObjectName(QStringLiteral("unitsConvertButton"));
+    auto *keepButton = box.addButton(tr("Keep values"), QMessageBox::DestructiveRole);
+    keepButton->setObjectName(QStringLiteral("unitsKeepButton"));
+    auto *cancelButton = box.addButton(QMessageBox::Cancel);
+    box.setDefaultButton(cancelButton);
+    box.setEscapeButton(cancelButton);
+    box.exec();
+
+    const OptionChange choice = box.clickedButton() == convertButton ? OptionChange::Convert
+                                : box.clickedButton() == keepButton  ? OptionChange::Keep
+                                                                     : OptionChange::Cancel;
+    if (choice == OptionChange::Cancel)
+        return false;
+    QString error;
+    const bool ok = applyFlowUnitsChange(flowUnits, choice, &error);
+    if (!ok && !error.isEmpty())
+        QMessageBox::warning(dialogParent, tr("Change Flow Units"), error);
+    return ok;
+}
+
+bool SWMMVisProjectWindow::applyFlowUnitsChange(int flowUnits, OptionChange choice, QString *error)
+{
+    const auto fail = [error](const QString &why) {
+        if (error)
+            *error = why;
+        return false;
+    };
+    if (choice == OptionChange::Cancel)
+        return fail({});
+    SWMM_Engine engine = mModelLayer ? mModelLayer->engine() : nullptr;
+    const int from = mUnits ? static_cast<int>(mUnits->flowUnits()) : -1; // synced from the model
+    if (!engine || from < 0)
+        return fail(tr("No model is open."));
+    if (flowUnits == from || flowUnitName(flowUnits).isEmpty())
+        return fail({});
+
+    // Open editors hold copies of the values that are about to change (plan section 3.6).
+    using openswmmvis::ui::DialogRegistry;
+    for (const auto &dialog : DialogRegistry::instance()->openDialogs())
+        if (dialog && dialog->isVisible())
+            dialog->close();
+    for (const auto &dialog : DialogRegistry::instance()->openDialogs())
+        if (dialog && dialog->isVisible())
+            return fail(tr("Close \"%1\" before changing the flow units.").arg(dialog->windowTitle()));
+    QString flushError;
+    if (!mModelLayer->flushDataObjectRegistries(&flushError))
+        return fail(flushError);
+
+    // The dry run is what the report shows for Convert; Keep reports its own count.
+    SWMMModelLayer::UnitsChangeReport report;
+    const bool convert = choice == OptionChange::Convert;
+    mModelLayer->changeFlowUnits(flowUnits, convert, true, &report);
+    SWMMModelLayer::UnitsChangeReport applied;
+    bool ok = mModelLayer->changeFlowUnits(flowUnits, convert, false, &applied);
+    bool rewritten = false;
+    if (!ok && !convert && applied.status == SWMM_ERR_BADPARAM && !applied.blocked) {
+        // The engine keeps values only for a model it opened from an .inp (engine plan section 4):
+        // write a snapshot with the option line changed and reopen it, as extension edits do.
+        int cells = 0;
+        if (flowUnitsSi(from) != flowUnitsSi(flowUnits) &&
+            swmm_2d_cell_count(engine, &cells) == SWMM_OK && cells > 0)
+            return fail(tr("Keep values on a model with a 2D mesh needs the model saved as an .inp "
+                           "file first."));
+        QString why;
+        const QString path = openswmmvis::project::writeModelSnapshot(
+            this, QStringLiteral("units_keep"), extensionSessionId().toString(QUuid::WithoutBraces),
+            &why);
+        if (path.isEmpty())
+            return fail(why);
+        QFile file(path);
+        if (!file.open(QIODevice::ReadOnly | QIODevice::Text))
+            return fail(tr("Cannot read %1.").arg(path));
+        QString text = QString::fromUtf8(file.readAll());
+        file.close();
+        static const QRegularExpression line(QStringLiteral("^(\\s*FLOW_UNITS\\s+)\\S+"),
+                                             QRegularExpression::MultilineOption |
+                                                 QRegularExpression::CaseInsensitiveOption);
+        const auto match = line.match(text);
+        if (!match.hasMatch())
+            return fail(tr("The model snapshot has no FLOW_UNITS line."));
+        text.replace(match.capturedStart(), match.capturedLength(),
+                     match.captured(1) + flowUnitName(flowUnits));
+        QSaveFile out(path);
+        if (!out.open(QIODevice::WriteOnly | QIODevice::Text) || out.write(text.toUtf8()) < 0 ||
+            !out.commit())
+            return fail(tr("Cannot write %1.").arg(path));
+        SWMM_Engine reopened = SWMMModelLayer::openEngineForPath(path, &why);
+        if (!reopened)
+            return fail(why);
+        mModelLayer->replaceEngineForEdit(reopened);
+        emit mModelLayer->optionsChanged({QStringLiteral("FLOW_UNITS")});
+        ok = rewritten = true;
+    }
+    if (!ok)
+        return fail(applied.blocked ? tr("The 2D mesh is stored in feet, so the project stays in US "
+                                         "units.")
+                                    : tr("The engine refused the change (code %1).")
+                                          .arg(applied.status));
+
+    // Undo commands hold numbers in the old units: the change is an undo barrier (D3).
+    if (mCanvas && mCanvas->undoStack())
+        mCanvas->undoStack()->clear();
+
+    // The review report beside the model (plan section 2.3, CLAUDE.md section 4.1).
+    const QDir dir(isUntitled() || modelFilePath().isEmpty()
+                       ? QDir(QStandardPaths::writableLocation(QStandardPaths::AppDataLocation))
+                             .filePath(QStringLiteral("unsaved/") +
+                                       extensionSessionId().toString(QUuid::WithoutBraces))
+                       : QFileInfo(modelFilePath()).absolutePath());
+    dir.mkpath(QStringLiteral("."));
+    const QString base =
+        modelFilePath().isEmpty() ? QStringLiteral("model") : QFileInfo(modelFilePath()).completeBaseName();
+    QSaveFile reportFile(dir.filePath(base + QStringLiteral(".units_change.txt")));
+    if (reportFile.open(QIODevice::WriteOnly | QIODevice::Text)) {
+        QStringList lines;
+        lines << tr("Flow units changed from %1 to %2 (%3), %4.")
+                     .arg(flowUnitName(from), flowUnitName(flowUnits),
+                          convert ? tr("values converted") : tr("values kept"),
+                          QDateTime::currentDateTime().toString(Qt::ISODate));
+        if (rewritten)
+            lines << tr("Keep values: the model was written with the new FLOW_UNITS line and "
+                        "reopened.");
+        else
+            lines << tr("%1 values in %2 sections; %3 control rules; %4 items left for review.")
+                         .arg(applied.valuesChanged)
+                         .arg(applied.sectionsChanged)
+                         .arg(applied.rulesChanged)
+                         .arg(applied.reviewItems);
+        lines << tr("Results from an earlier run keep the units of that run and are out of date.");
+        if (!rewritten)
+            lines << QString() << unitsChangeLines(convert ? report : applied);
+        reportFile.write(lines.join('\n').toUtf8() + '\n');
+        if (reportFile.commit())
+            mLastUnitsChangeReport = reportFile.fileName();
+    }
+    setHasChanges(true);
+    return true;
+}
+
+bool SWMMVisProjectWindow::requestOffsetModeChange(bool elevation, QWidget *dialogParent)
+{
+    if (!mModelLayer || !mModelLayer->engine() || elevation == mElevationOffsetMode)
+        return false;
+    // No links, nothing to convert: switch without a prompt, as EPA SWMM does.
+    if (swmm_link_count(mModelLayer->engine()) <= 0)
+        return applyOffsetModeChange(elevation, OptionChange::Convert);
+
+    const auto keep = mModelLayer->previewLinkOffsetKeep(elevation);
+    const QString to = elevation ? tr("elevations") : tr("depths");
+    QStringList info;
+    info << tr("<b>Convert offsets</b>: every pipe stays where it is; its %n offset(s) are shown as "
+               "%1.",
+               nullptr, keep.values)
+                .arg(to);
+    info << tr("<b>Keep values</b>: the numbers stay and are read as %1, so the pipes move.")
+                .arg(to);
+    if (keep.clamped > 0) {
+        const QStringList first = keep.clampedLinks.mid(0, 5);
+        info << tr("With Keep values, %n offset(s) fall below their node invert and are set to 0: "
+                   "%1%2.",
+                   nullptr, keep.clamped)
+                    .arg(first.join(QStringLiteral(", ")),
+                         keep.clampedLinks.size() > first.size() ? QStringLiteral(", …") : QString());
+    }
+    info << tr("The undo history is cleared.");
+
+    QMessageBox box(QMessageBox::Question, tr("Change Link Offsets"),
+                    elevation ? tr("Switch link offsets from Depth to Elevation?")
+                              : tr("Switch link offsets from Elevation to Depth?"),
+                    QMessageBox::NoButton, dialogParent);
+    box.setTextFormat(Qt::RichText);
+    box.setInformativeText(info.join(QStringLiteral("<br><br>")));
+    if (!keep.clampedLinks.isEmpty())
+        box.setDetailedText(tr("Offsets set to 0 with Keep values:\n") +
+                            keep.clampedLinks.join('\n'));
+    auto *convertButton = box.addButton(tr("Convert offsets"), QMessageBox::AcceptRole);
+    convertButton->setObjectName(QStringLiteral("offsetsConvertButton"));
+    auto *keepButton = box.addButton(tr("Keep values"), QMessageBox::DestructiveRole);
+    keepButton->setObjectName(QStringLiteral("offsetsKeepButton"));
+    auto *cancelButton = box.addButton(QMessageBox::Cancel);
+    box.setDefaultButton(cancelButton);
+    box.setEscapeButton(cancelButton);
+    box.exec();
+    const OptionChange choice = box.clickedButton() == convertButton ? OptionChange::Convert
+                                : box.clickedButton() == keepButton  ? OptionChange::Keep
+                                                                     : OptionChange::Cancel;
+    return applyOffsetModeChange(elevation, choice);
+}
+
+bool SWMMVisProjectWindow::applyOffsetModeChange(bool elevation, OptionChange choice)
+{
+    if (choice == OptionChange::Cancel || !mModelLayer || !mModelLayer->engine() ||
+        elevation == mElevationOffsetMode)
+        return false;
+    // The depth store holds the same pipes in both modes, so Convert is the option flip alone
+    // and Keep reinterprets the numbers (SWMMModelLayer::convertLinkOffsets).
+    setElevationOffsetMode(elevation);
+    convertLinkOffsets(elevation, choice == OptionChange::Convert);
+    if (mCanvas && mCanvas->undoStack())
+        mCanvas->undoStack()->clear();
+    emit mModelLayer->optionsChanged({QStringLiteral("LINK_OFFSETS")});
+    return true;
 }
 
 namespace

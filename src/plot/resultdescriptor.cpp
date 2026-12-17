@@ -27,7 +27,8 @@ QString ResultDescriptor::label() const
     return labelFor(attr);
 }
 
-QString ResultDescriptor::unitLabel(UnitSystem u, const QString &concentrationUnit) const
+QString ResultDescriptor::unitLabel(UnitSystem u, const QString &concentrationUnit,
+                                    int flowUnits) const
 {
     if (isObservation())
         return observationUnits;
@@ -37,7 +38,7 @@ QString ResultDescriptor::unitLabel(UnitSystem u, const QString &concentrationUn
                    : variableUnits;
     if (isMeshVariable())
         return variableUnits;
-    return unitsFor(attr, u);
+    return unitsFor(attr, u, flowUnits);
 }
 
 QString sdkVariableKey(const ResultDescriptor &descriptor)

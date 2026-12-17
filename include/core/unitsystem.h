@@ -66,11 +66,10 @@ public:
      */
     void syncFromEngine(SWMM_Engine engine);
 
-    /** Write new units to an open engine and emit unitsChanged.     * @param[in] units Valid swmm_FlowUnitsProperty enumerator in the CFS through MLD range.
-     * @param[in] engine Optional borrowed open engine; nullptr changes GUI state only.
-     * @details An unchanged value is a no-op. Otherwise updates stored units, attempts to write FLOW_UNITS when an engine is supplied, and emits unitsChanged; engine write errors are not returned. The detached facade does nothing.
+    /** Set the units this object reports and emit unitsChanged.     * @param[in] units Valid swmm_FlowUnitsProperty enumerator in the CFS through MLD range.
+     * @details An unchanged value is a no-op. GUI state only: a model's FLOW_UNITS changes through SWMMVisProjectWindow::requestFlowUnitsChange, which converts or keeps its values. The detached facade does nothing.
      */
-    void setFlowUnits(swmm_FlowUnitsProperty units, SWMM_Engine engine = nullptr);
+    void setFlowUnits(swmm_FlowUnitsProperty units);
 
     /**
      * @brief Classify the current flow-unit system.
@@ -82,6 +81,12 @@ public:
      * @return FLOW_UNITS abbreviation (CFS, GPM, MGD, CMS, LPS or MLD).
      */
     QString flowUnitLabel() const; // "CFS", "CMS", …
+    /**
+     * @brief FLOW_UNITS abbreviation of any flow units, not only the current ones.
+     * @param[in] units swmm_FlowUnitsProperty value; an unknown value reads as CFS.
+     * @return CFS, GPM, MGD, CMS, LPS or MLD.
+     */
+    static QString flowUnitLabelFor(swmm_FlowUnitsProperty units);
     /**
      * @brief Return the display unit for the current project.
      * @return m for SI or ft for US customary lengths.

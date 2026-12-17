@@ -2640,6 +2640,53 @@ public:
      */
     void convertLinkOffsets(bool toElevation, bool convertValues);
 
+    /** What Keep values would do to the link offsets before a LINK_OFFSETS switch. */
+    struct LinkOffsetKeepPreview {
+        int values = 0;           ///< Offsets and crests that would be rewritten.
+        int clamped = 0;          ///< Of those, how many fall below their node invert (set to 0).
+        QStringList clampedLinks; ///< Names of the links with a clamped value, in link order.
+    };
+    /**
+     * @brief Count what convertLinkOffsets(toElevation, false) would rewrite, changing nothing.
+     * @param[in] toElevation The mode the switch goes to.
+     * @return Zero counts without an engine; pumps carry no offset and are skipped.
+     */
+    LinkOffsetKeepPreview previewLinkOffsetKeep(bool toElevation) const;
+
+    /** One flow-units change (dry run or applied), as swmm_model_change_flow_units reports it. */
+    struct UnitsChangeReport {
+        int status = 0;           ///< 0, or the engine code of a refusal.
+        bool blocked = false;     ///< A 2D mesh stored in feet blocks a change of unit system.
+        int valuesChanged = 0;    ///< Numbers restated (convert) or re-read (keep).
+        int sectionsChanged = 0;  ///< Sections holding at least one of them.
+        int rulesChanged = 0;     ///< Control rules with a converted threshold.
+        int reviewItems = 0;      ///< Items left unchanged for the user to review.
+        bool reloaded = false;    ///< Keep rewrote and reopened the model.
+        struct Row {
+            int kind = 0;         ///< 0 section, 1 rule, 2 review item.
+            int count = 0;        ///< Values of a section.
+            QString subject;      ///< Section, rule or item name.
+            QString before;       ///< Rule text before, or the review item's text.
+            QString after;        ///< Rule text after, or why the item was left.
+        };
+        QVector<Row> rows;
+    };
+    /**
+     * @brief Change FLOW_UNITS through the engine, converting or keeping every stored number.
+     * @param[in] flowUnits swmm_FlowUnitsProperty value.
+     * @param[in] convert True restates the numbers (same physical model); false keeps them.
+     * @param[in] dryRun True fills the report only.
+     * @param[out] report Optional; filled from the engine.
+     * @return True when the engine returned SWMM_OK. An applied change syncs the units, drops the
+     *   data-object registries so they reload from the engine, rebuilds the layer caches and
+     *   emits optionsChanged({"FLOW_UNITS"}) once.
+     * @note Flush the registries before calling: a provider copy would otherwise overwrite the
+     *   converted engine values on the next save.
+     */
+    bool changeFlowUnits(int flowUnits, bool convert, bool dryRun, UnitsChangeReport *report);
+    /** Drop every data-object registry so the next ensure*Registry() reloads it from the engine. */
+    void resetDataObjectRegistries();
+
     /*!
      * \brief Slice SC.1 — Write a cross-section to a link via
      *        `swmm_link_set_xsect`. Emits `attributeChanged(linkName)` on

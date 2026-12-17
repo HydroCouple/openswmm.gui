@@ -314,6 +314,11 @@ public:
      */
     virtual UnitSystem unitSystem() const = 0;
 
+    /*! \brief The source's flow-units code, 0..5 (CFS, GPM, MGD, CMS, LPS, MLD).
+     * @return The code a .out states for its 1D flows, or -1 when the source has none.
+     */
+    virtual int flowUnits() const { return -1; }
+
     /*! \brief Start date of the simulation as SWMM Julian, or NaN if unknown.
      * @return SWMM/OLE-Automation date, not astronomical Julian date; NaN means unknown.
      */

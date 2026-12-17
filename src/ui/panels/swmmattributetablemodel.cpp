@@ -425,6 +425,8 @@ QString unitLabel(UnitKind kind)
         return QStringLiteral("%");
     case UnitKind::Rate:
         return si ? QStringLiteral("mm/hr") : QStringLiteral("in/hr");
+    case UnitKind::Temperature:
+        return si ? QStringLiteral("°C") : QStringLiteral("°F");
     }
     return {};
 }
@@ -2614,6 +2616,12 @@ int nodeMaxDepthSet(SWMM_Engine e, int idx, double v)
                                  : swmm_node_set_max_depth(e, idx, v);
 }
 
+/** Node invert through the D4 writer: in ELEVATION mode the attached links keep their elevation. */
+int nodeInvertSet(SWMM_Engine e, int idx, double v)
+{
+    return linkoffsetdisplay::writeNodeInvert(e, idx, v);
+}
+
 // Storage exfiltration — the [STORAGE] Green-Ampt tail (Psi / Ksat / IMD).
 // The engine reads and writes the triple atomically, so each column
 // read-modify-writes, exactly like the functional (A,B,C) coefficients.
@@ -2873,7 +2881,7 @@ SetterEntry setterForUncached(const QString &tag)
     SetterEntry e;
     // Node — numeric
     if (tag == QStringLiteral("node_invert_elev"))
-        return {EntityKind::Node, &swmm_node_set_invert_elev, &swmm_node_get_invert_elev};
+        return {EntityKind::Node, &nodeInvertSet, &swmm_node_get_invert_elev};
     if (tag == QStringLiteral("node_max_depth"))
         return {EntityKind::Node, &nodeMaxDepthSet, &nodeMaxDepthGet};
     if (tag == QStringLiteral("node_initial_depth"))
@@ -3534,16 +3542,10 @@ SWMMAttributeTableModel::SWMMAttributeTableModel(QObject *parent) : QAbstractTab
 {
     rebuildColumnSchema();
 
-    // Round-4 follow-up 2026-05-12 — refresh the header strip when
-    // the user toggles flow units mid-session.  The header label is
-    // computed at render time from `unitLabel(spec.unit)`, so this
-    // just nudges the view to re-query.
-    if (auto *us = UnitSystem::instance()) {
-        connect(us, &UnitSystem::unitsChanged, this, [this]() {
-            if (columnCount() > 0)
-                emit headerDataChanged(Qt::Horizontal, 0, columnCount() - 1);
-        });
-    }
+    // A flow-units change restates the cell values and the header units
+    // together: drop the cached rows and reset (headers re-query unitLabel()).
+    if (auto *us = UnitSystem::instance())
+        connect(us, &UnitSystem::unitsChanged, this, [this]() { reload(); });
 }
 
 void SWMMAttributeTableModel::setSource(SWMMModelLayer *layer, SWMMModelLayer::Category category)
@@ -5584,6 +5586,21 @@ public:
                 !runoffReferenceValid(m_layer->engine(), value.value<DataObjectRef>(), edit.name)) return false;
             indices.append(index);
         }
+        // D4: an invert edit in ELEVATION mode shifts the attached link depths. They are
+        // recorded on the first apply so an undo, or a refused batch, puts them back exactly.
+        if (forward && !m_linkEnds) {
+            std::vector<linkoffsetdisplay::LinkEndDepth> ends;
+            for (int i = 0; i < m_edits.size(); ++i) {
+                const auto specs = m_models.value(m_edits[i].category)->columnSpecs();
+                if (specs.value(indices[i].column()).setter != QLatin1String("node_invert_elev"))
+                    continue;
+                const auto at = linkoffsetdisplay::linkEndDepthsAt(
+                    m_layer->engine(),
+                    swmm_node_index(m_layer->engine(), m_edits[i].name.toUtf8().constData()));
+                ends.insert(ends.end(), at.begin(), at.end());
+            }
+            m_linkEnds = std::move(ends);
+        }
         m_layer->beginBulkEdit();
         int applied = 0;
         for (; applied < m_edits.size(); ++applied) {
@@ -5634,6 +5651,8 @@ public:
                                                                    forward ? edit.before : edit.after);
             }
         }
+        if (m_linkEnds && forward != success)
+            linkoffsetdisplay::restoreLinkEndDepths(m_layer->engine(), *m_linkEnds);
         m_layer->endBulkEdit();
         if (success) {
             for (const auto &edit : m_edits) {
@@ -5660,6 +5679,7 @@ private:
     QMap<SWMMModelLayer::Category, int> m_counts;
     QPointer<SWMMAttributeTableModel> m_view;
     QList<ScalarEdit> m_edits;
+    std::optional<std::vector<linkoffsetdisplay::LinkEndDepth>> m_linkEnds; ///< D4 undo record
     bool m_valid = true;
     bool m_first = true;
 };
@@ -5693,11 +5713,11 @@ public:
         }, Qt::QueuedConnection);
         setText(QObject::tr("Edit %1").arg(columnLabel));
     }
-    void redo() override { apply(m_new); }
-    void undo() override { apply(m_old); }
+    void redo() override { apply(m_new, false); }
+    void undo() override { apply(m_old, true); }
 
 private:
-    void apply(const QVariant &v)
+    void apply(const QVariant &v, bool undoing)
     {
         if (!m_valid || !m_model->layer())
             return;
@@ -5705,7 +5725,17 @@ private:
         const int column = m_model->columnKeys().indexOf(m_key);
         if (row < 0 || column < 0) { setObsolete(true); return; }
         const QModelIndex idx = m_model->index(row, column);
+        // D4: an invert edit in ELEVATION mode shifts the attached link depths; the first apply
+        // records them so an undo puts them back exactly.
+        SWMM_Engine engine = m_model->layer()->engine();
+        const bool invert =
+            m_model->columnSpecs().value(column).setter == QLatin1String("node_invert_elev");
+        if (invert && !undoing && !m_linkEnds)
+            m_linkEnds = linkoffsetdisplay::linkEndDepthsAt(
+                engine, swmm_node_index(engine, m_name.toUtf8().constData()));
         if (m_model->commitValueDirect(idx, v)) {
+            if (invert && undoing && m_linkEnds)
+                linkoffsetdisplay::restoreLinkEndDepths(engine, *m_linkEnds);
             emit m_model->layer()->attributeChanged(m_name);
             if (m_model->columnSpecs().value(column).editor != EditorKind::LinkEndpoint)
                 m_model->layer()->markEdited();
@@ -5715,6 +5745,7 @@ private:
     QString m_name, m_key;
     bool m_valid = true;
     QVariant m_old, m_new;
+    std::optional<std::vector<linkoffsetdisplay::LinkEndDepth>> m_linkEnds; ///< D4 undo record
 };
 
 // One undo command per name rename.

@@ -622,6 +622,15 @@ private slots:
         // Snowmelt: the same parameter sits on one row, each surface in its own column.
         auto *grid = tabs->widget(0)->findChild<QGridLayout *>(QStringLiteral("snowMeltGrid"));
         QVERIFY(grid);
+        // One unit per label, the project's (US with no project bound), never "in or mm".
+        const auto rowLabel = [grid](int row) {
+            auto *item = grid->itemAtPosition(row, 0);
+            auto *label = item ? qobject_cast<QLabel *>(item->widget()) : nullptr;
+            return label ? label->text() : QString();
+        };
+        QCOMPARE(rowLabel(1), QStringLiteral("Min. Melt Coefficient (in/hr/°F)"));
+        QCOMPARE(rowLabel(3), QStringLiteral("Base Temperature (°F)"));
+        QCOMPARE(rowLabel(5), QStringLiteral("Initial Snow Water Equivalent (in)"));
         const auto cell = [grid](QWidget *w) {
             int row = -1, column = -1, rowSpan = 0, columnSpan = 0;
             const int index = grid->indexOf(w);

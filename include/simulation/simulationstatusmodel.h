@@ -170,6 +170,10 @@ public:
      * @param[in] engineVersion Native engine identity key.
      * @return Existing presentation row ID, or -1 when absent. */
     int existingJobForModel(SWMMVisProjectWindow *model, const QString &engineVersion) const;
+    /** @brief Row IDs of every engine version's row for a model, without inserting anything.
+     * @param[in] model Borrowed model identity key.
+     * @return Existing row IDs; empty when the model was never run. */
+    QList<int> jobsForModel(SWMMVisProjectWindow *model) const;
 
     /**
      * @brief Update progress for a running job.

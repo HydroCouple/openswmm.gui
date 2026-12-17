@@ -18,6 +18,36 @@ and `6.0.0-alpha.4` covers everything from that bump onward. No
 
 ## [Unreleased]
 
+- **Changing the flow units now offers to convert the model's values (2026-12-16).** The
+  status-bar Flow units choice used to change the option only, so a CMS model switched to CFS kept
+  a 0.6 "ft" pipe, a 2 "ac" subcatchment and a 10 "in/hr" rain series while its inverts and lengths
+  were restated. The change now asks first: **Convert values** restates every number in the new
+  units through the engine (the model stays physically the same; control-rule thresholds follow
+  their attribute, shown under Details), **Keep values** keeps the numbers for a model whose
+  values were already in the new units, and **Cancel** (the default) changes nothing. Items that
+  cannot be converted safely (expressions, external files, time series used by different kinds of
+  inputs, empirical coefficients without a proven rule) are left unchanged and listed in a report
+  written beside the model. A 2D mesh stored in feet keeps the project in US units. Open dialogs
+  close and the undo history is cleared by the change. A model with nothing to convert switches
+  without asking. A change is refused while the project's simulation runs.
+- **The link offset switch asks before it switches (2026-12-16).** Depth ↔ Elevation now prompts
+  first with **Convert offsets** (pipes stay where they are), **Keep values** (the numbers stay and
+  are read the other way, so pipes move) and **Cancel** (the default); the prompt names the links
+  whose offsets Keep would set to 0 because they fall below their node invert. Previously the mode
+  switched first and Esc rewrote every offset.
+- **In Elevation offset mode a pipe stays where it is when its node changes (2026-12-16).** Editing
+  a node's invert (Attribute Table, bulk edit, Properties panel, node type conversion) or attaching
+  a link end to another node keeps every attached conduit, orifice, weir and outlet at its
+  elevation, as EPA SWMM does; before, the pipe moved with the node. An end the new invert rises
+  above is set to 0, as SWMM does at run time. Undo puts the invert and the offsets back. Depth
+  mode is unchanged.
+- **Unit labels follow the model's units (2026-12-16).** Result plots, the plot pickers and the
+  map's Plot Time Series menus name a flow in the run's flow units (GPM, MGD, LPS, MLD; before,
+  every flow read ft³/s or m³/s), and the map menus no longer label every run in US units. The
+  style and label field lists name lengths and areas in the project's units (they always read m
+  and ha). The Snow Packs editor shows one unit per field (in/hr/°F or mm/hr/°C, not "in or mm",
+  "deg F or C"). The Attribute Table reloads its values, not only its headers, when the units
+  change.
 - The mesh groundwater ET choice (`GW_ET`) is described as what it now is in the engine (2026-11-29): whether soil ET is taken at the top of the unsaturated column. Capillary rise is part of the recharge law under every choice, so the `CAPILLARY_RISE` item reads "accepted; the same as None" in the simulation options, the mesh groundwater dialog and the groundwater assignment dialog.
 ### Added
 

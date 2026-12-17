@@ -69,7 +69,9 @@ public:
      *  each pollutant carrying a load is followed by its load and cumulative
      *  load (plot/pollutantload.h) when \p flowUnitsCode is known.
      * @param[in] catalog The run's species (SWMMResultsLayer::speciesCatalog).
-     * @param[in] flowUnitsCode `.out` flow-units code; negative omits loads.
+     * @param[in] flowUnitsCode `.out` flow-units code; negative omits loads. A known code
+     *   also labels the fixed node/link/subcatchment and system attributes in the run's units
+     *   (flows by their code, other lengths by its unit system) in place of \p unitSystem.
      * @return As the name-list overload. Species actions carry the NAME;
      *   load actions a {key, label, units} QStringList (\ref descriptorFrom).
      */
@@ -112,10 +114,12 @@ public:
      *  data() carries the `PlotAttribute` value.
      * @param[in] unitSystem Unit system used to label the system attribute catalog.
      * @param[in] parent Optional QWidget menu owner.
+     * @param[in] flowUnitsCode The run's `.out` flow-units code, or -1; a known code labels
+     *   in the run's units in place of \p unitSystem.
      * @return Newly allocated menu without an All sentinel; caller manages lifetime when parent is null.
      */
     static QMenu *createForSystem(openswmmvis::plot::UnitSystem unitSystem,
-                                  QWidget *parent = nullptr);
+                                  QWidget *parent = nullptr, int flowUnitsCode = -1);
 
     /*! \brief V3: append the saved 2D run's groundwater-exchange entries for
      *  node \p node — a "Groundwater exchange (saved 2D results)" section

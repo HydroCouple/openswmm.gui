@@ -134,16 +134,20 @@ QString labelFor(PlotAttribute a);
 /*! \brief Unit string for the given attribute + unit system, for example "m", "ft³/s".
  * @param[in] a Fixed result identifier.
  * @param[in] u Requested display family; only US selects US labels, all other enum values follow SI.
+ * @param[in] flowUnits The run's flow-units code 0..5 (CFS, GPM, MGD, CMS, LPS, MLD), or -1 when
+ * unknown. A 1D flow is stored in these units, so GPM, MGD, LPS and MLD name the flow by its code
+ * and CFS/CMS give ft³/s and m³/s whatever u says; -1 names the flow by u.
  * @return Unit label, empty for dimensionless/unknown attributes. Accepted-clock snow attributes always use their documented SI units, independent of u. This labels values without converting them.
  */
-QString unitsFor(PlotAttribute a, UnitSystem u);
+QString unitsFor(PlotAttribute a, UnitSystem u, int flowUnits = -1);
 
-/*! \brief Concatenation of `labelFor(a)` + "(" + unitsFor(a,u) + ")".
+/*! \brief Concatenation of `labelFor(a)` + "(" + unitsFor(a,u,flowUnits) + ")".
  * @param[in] a Fixed result identifier.
  * @param[in] u Unit family used by unitsFor().
+ * @param[in] flowUnits The run's flow-units code, or -1; see unitsFor().
  * @return Label followed by a space and parenthesized units; empty units omit the suffix entirely.
  */
-QString labelWithUnits(PlotAttribute a, UnitSystem u);
+QString labelWithUnits(PlotAttribute a, UnitSystem u, int flowUnits = -1);
 
 /*! \brief Map an engine `swmm_output_get_flow_units` return value to UnitSystem.
  * @param[in] flowUnits Engine output flow-unit code, conventionally 0..5.

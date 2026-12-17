@@ -128,7 +128,7 @@ void PlotVariablePickerDialog::addAttributeLeaf(QTreeWidgetItem *group, const Ob
                                                 UnitSystem units)
 {
     auto *leaf = new QTreeWidgetItem(group);
-    leaf->setText(0, labelWithUnits(attr, units));
+    leaf->setText(0, labelWithUnits(attr, units, availability ? availability->flowUnits() : -1));
     leaf->setData(0, kRoleAttr, static_cast<int>(attr));
     leaf->setData(0, kRoleKind, static_cast<int>(ref.kind));
     leaf->setData(0, kRoleName, ref.name);

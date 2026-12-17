@@ -94,6 +94,7 @@ enum class UnitKind {
     Depression,   ///< in / mm  (depression storage, rainfall)
     Percent,      ///< % — always
     Rate,         ///< in/hr / mm/hr (infiltration, seepage)
+    Temperature,  ///< °F / °C  (snowmelt temperatures)
 };
 
 /*! Column metadata.  Drives both the read path (identify-map key

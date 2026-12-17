@@ -112,6 +112,8 @@ public:
      * @return Flow-code-derived family or US when the layer is absent/its code is negative. Does not convert returned samples.
      */
     UnitSystem unitSystem() const override;
+    /** @return The .out's flow-units code, or -1 when no file is open. */
+    int flowUnits() const override { return flowUnits_(); }
     /**
      * @brief Read guarded 1D output metadata.
      * @return Engine output start date as SWMM/OLE-Automation days, or NaN when handle/query unavailable.

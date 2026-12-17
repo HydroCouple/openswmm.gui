@@ -111,11 +111,11 @@ void UnitSystem::syncFromEngine(SWMM_Engine engine)
     }
 }
 
-void UnitSystem::setFlowUnits(swmm_FlowUnitsProperty units, SWMM_Engine engine)
+void UnitSystem::setFlowUnits(swmm_FlowUnitsProperty units)
 {
     if (this == instance()) {
         if (g_activeUnits)
-            g_activeUnits->setFlowUnits(units, engine);
+            g_activeUnits->setFlowUnits(units);
         return;
     }
 
@@ -123,12 +123,6 @@ void UnitSystem::setFlowUnits(swmm_FlowUnitsProperty units, SWMM_Engine engine)
         return;
 
     mFlowUnits = units;
-
-    if (engine) {
-        static const char *labels[] = {"CFS", "GPM", "MGD", "CMS", "LPS", "MLD"};
-        swmm_options_set(engine, "FLOW_UNITS", labels[static_cast<int>(units)]);
-    }
-
     emit unitsChanged(mFlowUnits);
 }
 
@@ -140,7 +134,12 @@ bool UnitSystem::isSI() const
 
 QString UnitSystem::flowUnitLabel() const
 {
-    switch (flowUnits()) {
+    return flowUnitLabelFor(flowUnits());
+}
+
+QString UnitSystem::flowUnitLabelFor(swmm_FlowUnitsProperty units)
+{
+    switch (units) {
     case swmm_CFS:
         return QStringLiteral("CFS");
     case swmm_GPM:

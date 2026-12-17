@@ -296,11 +296,12 @@ void ComparisonPlotModel::deriveRows_()
             row.observationKey = spec.observationKey;
             row.observationLabel = spec.observationLabel;
             row.observationUnits = spec.observationUnits;
-            row.unitSystem =
-                (spec.runIndex >= 0 && spec.runIndex < m_runs.size() && m_runs[spec.runIndex].layer)
-                    ? m_runs[spec.runIndex].layer->unitSystem()
-                    : UnitSystem::US;
-            row.unitsLabel = spec.descriptor().unitLabel(row.unitSystem);
+            const bool hasRun =
+                spec.runIndex >= 0 && spec.runIndex < m_runs.size() && m_runs[spec.runIndex].layer;
+            row.unitSystem = hasRun ? m_runs[spec.runIndex].layer->unitSystem() : UnitSystem::US;
+            row.flowUnits = hasRun ? m_runs[spec.runIndex].layer->flowUnits() : -1;
+            row.unitsLabel =
+                spec.descriptor().unitLabel(row.unitSystem, QStringLiteral("mg/L"), row.flowUnits);
             row.ymin = std::numeric_limits<double>::infinity();
             row.ymax = -std::numeric_limits<double>::infinity();
             rows.push_back(std::move(row));

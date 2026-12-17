@@ -142,6 +142,15 @@ int SimulationStatusModel::existingJobForModel(SWMMVisProjectWindow *model,
     return jobIndexById(id) >= 0 ? id : -1;
 }
 
+QList<int> SimulationStatusModel::jobsForModel(SWMMVisProjectWindow *model) const
+{
+    QList<int> ids;
+    for (const int id : m_modelToJobId.value(model))
+        if (jobIndexById(id) >= 0)
+            ids << id;
+    return ids;
+}
+
 void SimulationStatusModel::updateSnowLedger(int jobId, const QStringList &rows)
 {
     const int r = jobIndexById(jobId);

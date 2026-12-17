@@ -14,6 +14,7 @@
 #include "snowpack/snowpackprovider.h"
 #include "snowpack/snowpackregistry.h"
 #include "ui/panels/dataobjectattributetablemodel.h"
+#include "ui/panels/swmmattributetablemodel.h" // columnUnitLabel
 #include "map/mapcanvas.h"
 #include "map/mapundostack.h"
 #include <QScopedValueRollback>
@@ -27,6 +28,7 @@
 #include <openswmm/engine/openswmm_snow.h>
 
 #include <QComboBox>
+#include <QCoreApplication>
 #include <QLabel>
 #include <QDoubleSpinBox>
 #include <QFormLayout>
@@ -71,31 +73,31 @@ struct FieldSpec {
 };
 const FieldSpec kFields[SnowpackProvider::ParamCount] = {
     // PLOWABLE
-    {"Min. Melt Coefficient (in or mm/hr/deg)", 0.0, 1.0e6, 4, 0.01},
-    {"Max. Melt Coefficient (in or mm/hr/deg)", 0.0, 1.0e6, 4, 0.01},
-    {"Base Temperature (deg F or C)", -1.0e6, 1.0e6, 4, 1.0},
+    {"Min. Melt Coefficient (%1/hr/%2)", 0.0, 1.0e6, 4, 0.01},
+    {"Max. Melt Coefficient (%1/hr/%2)", 0.0, 1.0e6, 4, 0.01},
+    {"Base Temperature (%2)", -1.0e6, 1.0e6, 4, 1.0},
     {"Free Water Capacity (fraction of depth)", 0.0, 1.0, 4, 0.01},
-    {"Initial Snow Water Equivalent (in or mm)", 0.0, 1.0e6, 4, 0.1},
-    {"Initial Free Water (in or mm)", 0.0, 1.0e6, 4, 0.1},
+    {"Initial Snow Water Equivalent (%1)", 0.0, 1.0e6, 4, 0.1},
+    {"Initial Free Water (%1)", 0.0, 1.0e6, 4, 0.1},
     {"Fraction of Impervious Area Plowable", 0.0, 1.0, 4, 0.01},
     // IMPERVIOUS
-    {"Min. Melt Coefficient (in or mm/hr/deg)", 0.0, 1.0e6, 4, 0.01},
-    {"Max. Melt Coefficient (in or mm/hr/deg)", 0.0, 1.0e6, 4, 0.01},
-    {"Base Temperature (deg F or C)", -1.0e6, 1.0e6, 4, 1.0},
+    {"Min. Melt Coefficient (%1/hr/%2)", 0.0, 1.0e6, 4, 0.01},
+    {"Max. Melt Coefficient (%1/hr/%2)", 0.0, 1.0e6, 4, 0.01},
+    {"Base Temperature (%2)", -1.0e6, 1.0e6, 4, 1.0},
     {"Free Water Capacity (fraction of depth)", 0.0, 1.0, 4, 0.01},
-    {"Initial Snow Water Equivalent (in or mm)", 0.0, 1.0e6, 4, 0.1},
-    {"Initial Free Water (in or mm)", 0.0, 1.0e6, 4, 0.1},
-    {"Depth at 100% Cover (in or mm)", 0.0, 1.0e6, 4, 0.1},
+    {"Initial Snow Water Equivalent (%1)", 0.0, 1.0e6, 4, 0.1},
+    {"Initial Free Water (%1)", 0.0, 1.0e6, 4, 0.1},
+    {"Depth at 100% Cover (%1)", 0.0, 1.0e6, 4, 0.1},
     // PERVIOUS
-    {"Min. Melt Coefficient (in or mm/hr/deg)", 0.0, 1.0e6, 4, 0.01},
-    {"Max. Melt Coefficient (in or mm/hr/deg)", 0.0, 1.0e6, 4, 0.01},
-    {"Base Temperature (deg F or C)", -1.0e6, 1.0e6, 4, 1.0},
+    {"Min. Melt Coefficient (%1/hr/%2)", 0.0, 1.0e6, 4, 0.01},
+    {"Max. Melt Coefficient (%1/hr/%2)", 0.0, 1.0e6, 4, 0.01},
+    {"Base Temperature (%2)", -1.0e6, 1.0e6, 4, 1.0},
     {"Free Water Capacity (fraction of depth)", 0.0, 1.0, 4, 0.01},
-    {"Initial Snow Water Equivalent (in or mm)", 0.0, 1.0e6, 4, 0.1},
-    {"Initial Free Water (in or mm)", 0.0, 1.0e6, 4, 0.1},
-    {"Depth at 100% Cover (in or mm)", 0.0, 1.0e6, 4, 0.1},
+    {"Initial Snow Water Equivalent (%1)", 0.0, 1.0e6, 4, 0.1},
+    {"Initial Free Water (%1)", 0.0, 1.0e6, 4, 0.1},
+    {"Depth at 100% Cover (%1)", 0.0, 1.0e6, 4, 0.1},
     // REMOVAL
-    {"Depth at Which Removal Begins (in or mm)", 0.0, 1.0e6, 4, 0.1},
+    {"Depth at Which Removal Begins (%1)", 0.0, 1.0e6, 4, 0.1},
     {"Fraction Transferred Out of Watershed", 0.0, 1.0, 4, 0.01},
     {"Fraction Transferred to Impervious Area", 0.0, 1.0, 4, 0.01},
     {"Fraction Transferred to Pervious Area", 0.0, 1.0, 4, 0.01},
@@ -107,6 +109,14 @@ const FieldSpec kFields[SnowpackProvider::ParamCount] = {
     {"Albedo extinction depth (m)", .000001, 100, 6, .01},
     {"Initial snow energy (kJ/m²)", -1e9, 1e9, 6, 100},
 };
+
+/*! A field's label in the project's units: %1 is the snow depth (in or mm), %2 the temperature. */
+QString fieldLabel(int k)
+{
+    return QCoreApplication::translate("openswmmvis::ui::SnowpackEditorDialog", kFields[k].label)
+        .replace(QStringLiteral("%1"), columnUnitLabel(UnitKind::Depression))
+        .replace(QStringLiteral("%2"), columnUnitLabel(UnitKind::Temperature));
+}
 
 } // namespace
 
@@ -310,19 +320,17 @@ void SnowpackEditorDialog::buildUi_()
         QDoubleSpinBox *box = makeSpin(k, meltPage);
         // A grid has no form-label buddy: name each box by its surface and parameter.
         box->setAccessibleName(
-            QStringLiteral("%1: %2").arg(surfaces[surface], tr(kFields[k].label)));
+            QStringLiteral("%1: %2").arg(surfaces[surface], fieldLabel(k)));
         grid->addWidget(box, row, surface + 1);
     };
     for (int p = 0; p < 6; ++p) {
-        grid->addWidget(new QLabel(tr(kFields[p].label), meltPage), p + 1, 0);
+        grid->addWidget(new QLabel(fieldLabel(p), meltPage), p + 1, 0);
         for (int s = 0; s < 3; ++s)
             addCell(p + 1, s, p);
     }
-    grid->addWidget(new QLabel(tr(kFields[SnowpackProvider::PlowableCmin + 6].label), meltPage), 7,
-                    0);
+    grid->addWidget(new QLabel(fieldLabel(SnowpackProvider::PlowableCmin + 6), meltPage), 7, 0);
     addCell(7, 0, 6);
-    grid->addWidget(new QLabel(tr(kFields[SnowpackProvider::ImperviousCmin + 6].label), meltPage),
-                    8, 0);
+    grid->addWidget(new QLabel(fieldLabel(SnowpackProvider::ImperviousCmin + 6), meltPage), 8, 0);
     addCell(8, 1, 6);
     addCell(8, 2, 6);
     grid->setRowStretch(9, 1);
@@ -332,7 +340,7 @@ void SnowpackEditorDialog::buildUi_()
         auto *page = new QWidget;
         auto *form = new QFormLayout(page);
         for (int k = first; k < last; ++k)
-            form->addRow(tr(kFields[k].label), makeSpin(k, page));
+            form->addRow(fieldLabel(k), makeSpin(k, page));
         tabs->addTab(OpenSWMM::Ui::wrapInScrollArea(page, tabs), title);
         return form;
     };

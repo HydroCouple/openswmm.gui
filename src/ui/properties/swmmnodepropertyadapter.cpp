@@ -15,6 +15,7 @@
 #include "layers/swmmresultslayer.h"    // Slice QA.2 — stats dispatch
 #include "output/outputstatsregistry.h" // Slice QA.2
 
+#include "ui/linkoffsetdisplay.h" // writeNodeInvert (D4)
 #include "ui/properties/xsectshapegeom.h" // kXsectStreetId (approachStreet)
 
 #include <algorithm>
@@ -936,6 +937,15 @@ double SWMMNodePropertyAdapter::yCoord() const
     return y;
 }
 
+namespace
+{
+/** Direct invert write through the D4 writer (ELEVATION mode keeps link elevations). */
+int nodeInvertSet(SWMM_Engine e, int idx, double v)
+{
+    return linkoffsetdisplay::writeNodeInvert(e, idx, v);
+}
+} // namespace
+
 // fieldKey: the Attribute Table key the shared edit path writes (review C-01);
 // nullptr where the table has no such field, which stays a direct write.
 #define SETTER(method, fieldKey, engineSet)                                                        \
@@ -950,7 +960,7 @@ double SWMMNodePropertyAdapter::yCoord() const
             emit changed();                                                                        \
     }
 
-SETTER(setInvertElev, "Invert elev", swmm_node_set_invert_elev)
+SETTER(setInvertElev, "Invert elev", nodeInvertSet)
 SETTER(setMaxDepth, "Max depth", swmm_node_set_max_depth)
 SETTER(setRimDepth, nullptr, swmm_node_set_rim_depth) // no table field yet (plan Part A gap)
 SETTER(setInitialDepth, "Init depth", swmm_node_set_initial_depth)

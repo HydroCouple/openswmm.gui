@@ -614,7 +614,7 @@ void AddNodeCommand::redo()
     }
 
     if (m_invertElev != 0.0 && idx >= 0)
-        swmm_node_set_invert_elev(eng, idx, m_invertElev);
+        linkoffsetdisplay::writeNodeInvert(eng, idx, m_invertElev);
 }
 
 void AddNodeCommand::undo()
@@ -1621,8 +1621,13 @@ void ConvertNodeTypeCommand::applySpec()
     if (idx < 0)
         return;
 
-    if (m_spec.hasInvert)
-        swmm_node_set_invert_elev(eng, idx, m_spec.invert);
+    if (m_spec.hasInvert) {
+        // D4: in ELEVATION mode the attached links keep their elevation; undo() puts the
+        // recorded depths back.
+        if (!m_oldLinkEnds)
+            m_oldLinkEnds = linkoffsetdisplay::linkEndDepthsAt(eng, idx);
+        linkoffsetdisplay::writeNodeInvert(eng, idx, m_spec.invert);
+    }
     if (m_spec.hasMaxDepth)
         swmm_node_set_max_depth(eng, idx, m_spec.maxDepth);
     swmm_node_set_outfall_type(eng, idx, m_spec.outfallType);
@@ -1671,7 +1676,9 @@ void ConvertNodeTypeCommand::undo()
     SWMM_Engine eng = m_layer->engine();
     const int idx = eng ? swmm_node_index(eng, m_nodeName.toUtf8().constData()) : -1;
     if (idx >= 0) {
-        swmm_node_set_invert_elev(eng, idx, m_oldInvert);
+        linkoffsetdisplay::writeNodeInvert(eng, idx, m_oldInvert, false);
+        if (m_oldLinkEnds)
+            linkoffsetdisplay::restoreLinkEndDepths(eng, *m_oldLinkEnds);
         swmm_node_set_max_depth(eng, idx, m_oldMaxDepth);
         if (m_oldType == kNodeTypeJunction)
             swmm_node_set_storage_area(eng, idx, m_oldStorageArea);
@@ -1754,7 +1761,8 @@ void FuseVirtualJunctionCommand::undo()
     const int ni = swmm_node_index(eng, m_nodeName.toUtf8().constData());
     if (ni < 0)
         return;
-    swmm_node_set_invert_elev(eng, ni, m_invert);
+    // Restores the recorded state: no D4 shift of the re-split halves.
+    linkoffsetdisplay::writeNodeInvert(eng, ni, m_invert, false);
     m_layer->applyNodeMove(ni, m_x, m_y);
 }
 
@@ -1876,7 +1884,8 @@ void FuseInletJunctionCommand::undo()
         return;
     // Restore the grade-break invert and map coordinate (the split
     // interpolates both), then the full usage row over the split's defaults.
-    swmm_node_set_invert_elev(eng, ni, m_invert);
+    // Restores the recorded state: no D4 shift of the re-split halves.
+    linkoffsetdisplay::writeNodeInvert(eng, ni, m_invert, false);
     m_layer->applyNodeMove(ni, m_x, m_y);
 
     SWMM_InletUsage u = m_usage;

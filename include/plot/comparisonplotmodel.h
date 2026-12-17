@@ -132,6 +132,7 @@ struct AttributeRow {
     double ymin = 0.0;
     double ymax = 1.0;
     UnitSystem unitSystem = UnitSystem::US;
+    int flowUnits = -1; ///< The run's flow-units code (names 1D flows), or -1.
     QString unitsLabel; ///< e.g. "ft", "m/s".
 
     /*! What this row plots (chart title, tab caption, row matching).

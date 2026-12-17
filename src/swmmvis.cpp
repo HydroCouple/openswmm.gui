@@ -2888,36 +2888,13 @@ void SWMMVis::initializeStatusBar()
             updateOffsetModeLabels(on);
             return;
         }
-
-        // Flip the LINK_OFFSETS option first — the switch happens regardless of
-        // the convert choice below (legacy UpdateOffsets parity).
-        pw->setElevationOffsetMode(on);
-        updateOffsetModeLabels(on);
-        refreshOffsetModeViews();
-
-        // Offer to convert existing link offsets, but only when the model has
-        // links to convert (matches EPA SWMM-GUI, which skips the prompt for an
-        // empty network).
-        auto *layer = pw->modelLayer();
-        const int nLinks = (layer && layer->engine()) ? swmm_link_count(layer->engine()) : 0;
-        if (nLinks <= 0)
-            return;
-
-        const QString msg = on ? tr("You have switched from using Depth offsets to Elevation "
-                                    "offsets.\nShould all link offsets be converted to "
-                                    "elevations now?")
-                               : tr("You have switched from using Elevation offsets to Depth "
-                                    "offsets.\nShould all link offsets be converted to depths "
-                                    "now?");
-
-        const auto choice =
-            QMessageBox::question(this, tr("Convert Link Offsets"), msg,
-                                  QMessageBox::Yes | QMessageBox::No, QMessageBox::No);
-
-        // The engine keeps offsets as depths in both modes, so "Yes" (same
-        // physics) needs no value change and "No" (same numbers) reinterprets
-        // them — see SWMMModelLayer::convertLinkOffsets.
-        pw->convertLinkOffsets(on, choice == QMessageBox::Yes);
+        // Prompt first, then switch (plan section 2.2); Cancel leaves the mode as it was. The
+        // optionsChanged listener refreshes the views when the mode changes.
+        pw->requestOffsetModeChange(on, this);
+        const bool elev = pw->isElevationOffsetMode();
+        QSignalBlocker block(mCheckBoxLevelOffsetMode);
+        mCheckBoxLevelOffsetMode->setChecked(elev);
+        updateOffsetModeLabels(elev);
     });
     ui->statusBar->addPermanentWidget(mCheckBoxLevelOffsetMode);
     mLabelOffsetElevation = new QLabel("Elevation", ui->statusBar);
@@ -3352,7 +3329,7 @@ void SWMMVis::onPlotTimeSeriesFromOutputLayer(SWMMResultsLayer *layer)
                               : t == SWMMObjectRef::Link ? RefKind::Link
                                                          : RefKind::Subcatch;
             for (const auto &d : run.resultDescriptorsForKind(kind)) {
-                const QString units = d.unitLabel(openswmmvis::plot::UnitSystem::US);
+                const QString units = d.unitLabel(run.unitSystem());
                 const QString text =
                     units.isEmpty() ? d.label() : QStringLiteral("%1 (%2)").arg(d.label(), units);
                 if (d.isSpecies())
@@ -6775,11 +6752,30 @@ void SWMMVis::onFlowUnitsChanged(int comboIndex)
     auto *pw = activeProjectWindow();
     if (!pw || !pw->unitSystem())
         return;
-    const auto units =
-        static_cast<swmm_FlowUnitsProperty>(mComboBoxFlowUnits->itemData(comboIndex).toInt());
-    SWMM_Engine engine = pw->modelLayer() ? pw->modelLayer()->engine() : nullptr;
-    pw->unitSystem()->setFlowUnits(units, engine);
-    pw->setHasChanges(true);
+    const int units = mComboBoxFlowUnits->itemData(comboIndex).toInt();
+    // The combo shows the model's units again unless the change goes through.
+    const auto restore = [this, pw] {
+        QSignalBlocker block(mComboBoxFlowUnits);
+        const int idx = mComboBoxFlowUnits->findData(static_cast<int>(pw->unitSystem()->flowUnits()));
+        if (idx >= 0)
+            mComboBoxFlowUnits->setCurrentIndex(idx);
+    };
+    if (projectHasActiveRun(pw)) {
+        QMessageBox::information(this, tr("Change Flow Units"),
+                                 tr("Stop the running simulation before changing the flow units."));
+        restore();
+        return;
+    }
+    pw->requestFlowUnitsChange(units, this);
+    restore();
+}
+
+bool SWMMVis::projectHasActiveRun(SWMMVisProjectWindow *pw) const
+{
+    for (const int job : mSimStatusModel ? mSimStatusModel->jobsForModel(pw) : QList<int>{})
+        if (mActiveRunners.contains(job))
+            return true;
+    return false;
 }
 
 void SWMMVis::onOpenProject(const QString &path)

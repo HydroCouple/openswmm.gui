@@ -867,8 +867,8 @@ void ComparisonPlotDialog::onAddSystemSeriesClicked()
     QMenu menu(this);
     QHash<QAction *, PlotAttribute> bind;
     for (PlotAttribute attr : systemPlotAttributes()) {
-        const auto unit = m_model->runSource(runIdx).layer->unitSystem();
-        auto *a = menu.addAction(labelWithUnits(attr, unit));
+        const auto *run = m_model->runSource(runIdx).layer.get();
+        auto *a = menu.addAction(labelWithUnits(attr, run->unitSystem(), run->flowUnits()));
         bind.insert(a, attr);
     }
     QAction *picked = menu.exec(QCursor::pos());
@@ -1639,7 +1639,8 @@ void ComparisonPlotDialog::onAddSeriesClicked()
             runMenu->addSeparator();
             QMenu *sysSub = runMenu->addMenu(tr("(System)"));
             for (PlotAttribute a : systemPlotAttributes()) {
-                QAction *act = sysSub->addAction(labelWithUnits(a, layer->unitSystem()));
+                QAction *act = sysSub->addAction(
+                    labelWithUnits(a, layer->unitSystem(), layer->flowUnits()));
                 // Encode (runIdx, attr, isSystem=true) by reusing the same
                 // QVariantList shape with a 3rd flag.
                 act->setData(QVariantList{r, static_cast<int>(a), true});
@@ -1872,7 +1873,8 @@ void ComparisonPlotDialog::rebuildCharts()
         rw.chart = new QChart;
         const ResultDescriptor rowDesc = row.descriptor();
         rw.descriptor = rowDesc;
-        const QString rowUnits = rowDesc.unitLabel(row.unitSystem);
+        const QString rowUnits =
+            rowDesc.unitLabel(row.unitSystem, QStringLiteral("mg/L"), row.flowUnits);
         const QString rowTitle = rowUnits.isEmpty()
                                      ? rowDesc.label()
                                      : QStringLiteral("%1 (%2)").arg(rowDesc.label(), rowUnits);

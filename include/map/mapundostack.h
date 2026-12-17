@@ -23,6 +23,10 @@
 #include "map/objectdefaultsapplier.h"
 #include "layers/swmmmodellayer.h" // SWMMModelLayer::Category used by ReorderCategoriesCommand below
 #include "selection/selectionmanager.h" // SWMMObjectRef used by DeleteDataObjectCommand below
+#include "ui/linkoffsetdisplay.h"          // LinkEndDepth (D4 undo record)
+
+#include <optional>
+#include <vector>
 
 /*!
  * \class MapUndoStack
@@ -2015,6 +2019,8 @@ private:
     double m_oldMaxDepth = 0.0;
     double m_oldStorageArea = 0.0;
     QString m_oldTag;
+    /// D4: the attached link depths before the spec's invert moved them (ELEVATION mode).
+    std::optional<std::vector<linkoffsetdisplay::LinkEndDepth>> m_oldLinkEnds;
     bool m_haveSnapshot = false;
     bool m_converted = false;
     QStringList m_warnings;

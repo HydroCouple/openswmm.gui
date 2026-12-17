@@ -2056,6 +2056,8 @@ private:
     // Cancel toolbar actions can reach any running runner. Entries are
     // removed on SimulationRunner::finished.
     QHash<int, class SimulationRunner *> mActiveRunners;
+    /** True while a simulation of @p pw runs with any engine (blocks a flow-units change). */
+    bool projectHasActiveRun(SWMMVisProjectWindow *pw) const;
     QHash<int, QUuid> mLatestRunAttempts; ///< Current attempt epoch for each reusable status row.
     QHash<QUuid, QPointer<SWMMVisProjectWindow>> mRunAttemptOwners; ///< Counted run/preparation reservations.
     QHash<QString, QUuid> mPreparingRunAttempts; ///< Session/engine preparations, before runner creation.

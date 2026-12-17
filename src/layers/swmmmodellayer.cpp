@@ -47,6 +47,7 @@
 #include "ui/panels/usagetablemodel.h"
 #include "layers/nodestructureedits.h"
 #include "ui/panels/swmmattributetablemodel.h"
+#include "ui/linkoffsetdisplay.h" // writeLinkNodes (D4)
 #include "render/ifeaturerenderer.h"
 #include "render/multikindrenderer.h"
 #include "render/renderers/categorizedrenderer.h"
@@ -83,6 +84,7 @@
 #include <utility>
 #include <algorithm>
 #include <limits>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -4003,55 +4005,60 @@ SWMMModelLayer::availableAttributes(OpenSWMMVis::SwmmCategory cat) const
 {
     using OpenSWMM::Render::AttributeField;
 
-    auto make = [](const char *name, const char *display, const char *unit,
+    // The engine holds these in the project's units; name them so.
+    const UnitSystem *units = m_units ? m_units.data() : UnitSystem::instance();
+    const QString length = units ? units->lengthLabel() : QString();
+    const QString area = units ? units->areaLabel() : QString();
+    const QString lengthSquared = length + QStringLiteral("²");
+    auto make = [](const char *name, const char *display, const QString &unit,
                    QMetaType::Type type = QMetaType::Double) -> AttributeField {
         AttributeField f;
         f.name = QString::fromLatin1(name);
-        f.displayName = QString::fromLatin1(display);
+        f.displayName = unit.isEmpty() ? QString::fromLatin1(display)
+                                       : QStringLiteral("%1 (%2)").arg(QLatin1String(display), unit);
         f.type = type;
         f.isDynamic = false;
-        f.unit = QString::fromLatin1(unit);
+        f.unit = unit;
         return f;
     };
 
-    int projectUnits = 0;
-    if (m_engine) swmm_get_unit_system(m_engine, &projectUnits);
     QVector<AttributeField> out;
     switch (cat) {
     case CatJunctions:
     case CatOutfalls:
     case CatStorage:
     case CatDividers:
-        out.append(make("invertElev", "invert elevation (m)", "m"));
-        out.append(make("maxDepth", "max depth (m)", "m"));
-        out.append(make("initDepth", "initial depth (m)", "m"));
-        out.append(make("surfaceArea", "surface area (m²)", "m²"));
+        out.append(make("invertElev", "invert elevation", length));
+        out.append(make("maxDepth", "max depth", length));
+        out.append(make("initDepth", "initial depth", length));
+        out.append(make("surfaceArea", "surface area", lengthSquared));
         if (cat == CatJunctions)
-            out.append(make("storageArea", "junction storage area", projectUnits == 1 ? "m2" : "ft2"));
-        out.append(make("tag", "tag", "", QMetaType::QString));
+            out.append(make("storageArea", "junction storage area", lengthSquared));
+        out.append(make("tag", "tag", QString(), QMetaType::QString));
         break;
     case CatConduits:
     case CatPumps:
     case CatOrifices:
     case CatWeirs:
     case CatOutlets:
-        out.append(make("length", "length (m)", "m"));
-        out.append(make("slope", "slope", ""));
-        out.append(make("roughness", "roughness", ""));
-        out.append(make("maxDepth", "max depth (m)", "m"));
-        out.append(make("diameter", "diameter (m)", "m"));
-        out.append(make("inletOffset", "inlet offset (m)", "m"));
-        out.append(make("outletOffset", "outlet offset (m)", "m"));
-        out.append(make("tag", "tag", "", QMetaType::QString));
+        out.append(make("length", "length", length));
+        out.append(make("slope", "slope", QString()));
+        out.append(make("roughness", "roughness", QString()));
+        out.append(make("maxDepth", "max depth", length));
+        out.append(make("diameter", "diameter", length));
+        out.append(make("inletOffset", "inlet offset", length));
+        out.append(make("outletOffset", "outlet offset", length));
+        out.append(make("tag", "tag", QString(), QMetaType::QString));
         break;
     case CatSubcatchments:
-        out.append(make("area", "area (ha)", "ha"));
-        out.append(make("width", "width (m)", "m"));
-        out.append(make("slope", "slope", ""));
-        out.append(make("impervPct", "% impervious", "%"));
-        out.append(make("nImperv", "Manning n (imperv)", ""));
-        out.append(make("nPerv", "Manning n (perv)", ""));
-        out.append(make("tag", "tag", "", QMetaType::QString));
+        out.append(make("area", "area", area));
+        out.append(make("width", "width", length));
+        out.append(make("slope", "slope", QString()));
+        out.append(make("impervPct", "% impervious", QString()));
+        out.back().unit = QStringLiteral("%");
+        out.append(make("nImperv", "Manning n (imperv)", QString()));
+        out.append(make("nPerv", "Manning n (perv)", QString()));
+        out.append(make("tag", "tag", QString(), QMetaType::QString));
         break;
     case CatRainGages:
         // No per-feature engine fields surfaced today.
@@ -5884,6 +5891,117 @@ void SWMMModelLayer::convertLinkOffsets(bool toElevation, bool convertValues)
     emit geometryChanged();
 }
 
+SWMMModelLayer::LinkOffsetKeepPreview SWMMModelLayer::previewLinkOffsetKeep(bool toElevation) const
+{
+    LinkOffsetKeepPreview preview;
+    if (!m_engine)
+        return preview;
+    // Mirrors convertLinkOffsets(toElevation, false): only a move to ELEVATION can clamp.
+    const auto count = [&](int link, double depth, int node) {
+        ++preview.values;
+        double invert = 0.0;
+        if (node >= 0)
+            swmm_node_get_invert_elev(m_engine, node, &invert);
+        if (toElevation && depth - invert < 0.0) {
+            if (preview.clampedLinks.isEmpty() ||
+                preview.clampedLinks.last() != QString::fromUtf8(swmm_link_id(m_engine, link)))
+                preview.clampedLinks << QString::fromUtf8(swmm_link_id(m_engine, link));
+            ++preview.clamped;
+        }
+    };
+    const int n = swmm_link_count(m_engine);
+    for (int i = 0; i < n; ++i) {
+        int type = 0;
+        if (swmm_link_get_type(m_engine, i, &type) != SWMM_OK || type == SWMM_LINK_PUMP)
+            continue;
+        int from = -1, to = -1;
+        swmm_link_get_from_node(m_engine, i, &from);
+        double v = 0.0;
+        if (type == SWMM_LINK_WEIR || type == SWMM_LINK_OUTLET) {
+            if (swmm_link_get_crest_height(m_engine, i, &v) == SWMM_OK)
+                count(i, v, from);
+            continue;
+        }
+        if (swmm_link_get_offset_up(m_engine, i, &v) == SWMM_OK)
+            count(i, v, from);
+        if (type == SWMM_LINK_CONDUIT) {
+            swmm_link_get_to_node(m_engine, i, &to);
+            if (swmm_link_get_offset_dn(m_engine, i, &v) == SWMM_OK)
+                count(i, v, to);
+        }
+    }
+    return preview;
+}
+
+bool SWMMModelLayer::changeFlowUnits(int flowUnits, bool convert, bool dryRun,
+                                     UnitsChangeReport *report)
+{
+    UnitsChangeReport local;
+    UnitsChangeReport &r = report ? *report : local;
+    r = UnitsChangeReport{};
+    if (!m_engine) {
+        r.status = SWMM_ERR_BADHANDLE;
+        return false;
+    }
+    SWMM_UnitsChangeSummary summary{};
+    r.status = swmm_model_change_flow_units(m_engine, flowUnits,
+                                            convert ? SWMM_UNITS_CONVERT_VALUES
+                                                    : SWMM_UNITS_KEEP_VALUES,
+                                            dryRun ? 1 : 0, &summary);
+    r.blocked = summary.blocked != 0;
+    r.valuesChanged = summary.values_changed;
+    r.sectionsChanged = summary.sections_changed;
+    r.rulesChanged = summary.rules_changed;
+    r.reviewItems = summary.review_items;
+    r.reloaded = summary.reloaded != 0;
+    const int rows = swmm_model_units_change_detail_count(m_engine);
+    QByteArray subject(512, '\0'), before(1 << 16, '\0'), after(1 << 16, '\0');
+    for (int i = 0; i < rows; ++i) {
+        UnitsChangeReport::Row row;
+        int rc = SWMM_ERR_BUFSIZE;
+        while (rc == SWMM_ERR_BUFSIZE) {
+            rc = swmm_model_units_change_detail(m_engine, i, &row.kind, &row.count,
+                                                subject.data(), int(subject.size()),
+                                                before.data(), int(before.size()), after.data(),
+                                                int(after.size()));
+            if (rc == SWMM_ERR_BUFSIZE) { // a long rule: grow and read the row again
+                subject.resize(subject.size() * 4);
+                before.resize(before.size() * 4);
+                after.resize(after.size() * 4);
+            }
+        }
+        if (rc != SWMM_OK)
+            continue;
+        row.subject = QString::fromUtf8(subject.constData());
+        row.before = QString::fromUtf8(before.constData());
+        row.after = QString::fromUtf8(after.constData());
+        r.rows << row;
+    }
+    if (r.status != SWMM_OK || dryRun)
+        return r.status == SWMM_OK;
+
+    // Every stored number may have changed (and Keep reopened the model on this handle):
+    // reload the registries and the caches the way an engine replacement does.
+    resetDataObjectRegistries();
+    rebuildFromEngine();
+    emit optionsChanged({QStringLiteral("FLOW_UNITS")});
+    return true;
+}
+
+void SWMMModelLayer::resetDataObjectRegistries()
+{
+    for (void **handle :
+         {&m_tsRegistryEngineHandle, &m_patternRegistryEngineHandle, &m_curveRegistryEngineHandle,
+          &m_controlRuleRegistryEngineHandle, &m_transectRegistryEngineHandle,
+          &m_streetRegistryEngineHandle, &m_sectionGeometryRegistryEngineHandle,
+          &m_pollutantRegistryEngineHandle, &m_landUseRegistryEngineHandle,
+          &m_aquiferRegistryEngineHandle, &m_snowpackRegistryEngineHandle,
+          &m_inletRegistryEngineHandle, &m_lidControlRegistryEngineHandle})
+        *handle = nullptr;
+    m_tablePartitionDirty = true;
+    emit dataObjectsChanged();
+}
+
 bool SWMMModelLayer::applyLinkLength(int linkIdx, double length)
 {
     if (!m_engine || !isConduit(linkIdx))
@@ -6182,24 +6300,31 @@ public:
         setText(upstream ? QObject::tr("Change upstream node")
                          : QObject::tr("Change downstream node"));
     }
-    void redo() override { apply(m_after); }
-    void undo() override { apply(m_before); }
+    void redo() override { apply(m_after, false); }
+    void undo() override { apply(m_before, true); }
 
 private:
-    void apply(const QString &node)
+    void apply(const QString &node, bool undoing)
     {
         if (!m_layer)
             return;
         const auto engine = m_layer->engine();
-        if (!m_layer->applyLinkEndpoint(swmm_link_index(engine, m_link.toUtf8().constData()),
-                                        m_upstream,
+        const int link = swmm_link_index(engine, m_link.toUtf8().constData());
+        // D4: in ELEVATION mode the moved end keeps its elevation; the first apply records the
+        // depths so an undo puts them back exactly.
+        if (!undoing && !m_linkEnds)
+            m_linkEnds = linkoffsetdisplay::linkEndDepthsOf(engine, link);
+        if (!m_layer->applyLinkEndpoint(link, m_upstream,
                                         swmm_node_index(engine, node.toUtf8().constData())))
             setObsolete(true);
+        else if (undoing && m_linkEnds)
+            linkoffsetdisplay::restoreLinkEndDepths(engine, *m_linkEnds);
     }
     QPointer<SWMMModelLayer> m_layer;
     QString m_link;
     bool m_upstream;
     QString m_before, m_after;
+    std::optional<std::vector<linkoffsetdisplay::LinkEndDepth>> m_linkEnds; ///< D4 undo record
 };
 } // namespace
 
@@ -6238,7 +6363,7 @@ bool SWMMModelLayer::applyLinkEndpoint(int linkIdx, bool upstream, int nodeIdx)
         from = nodeIdx;
     else
         to = nodeIdx;
-    if (swmm_link_set_nodes(m_engine, linkIdx, from, to) != SWMM_OK)
+    if (linkoffsetdisplay::writeLinkNodes(m_engine, linkIdx, from, to) != SWMM_OK)
         return false;
     link.fromNodeIdx = from;
     link.toNodeIdx = to;

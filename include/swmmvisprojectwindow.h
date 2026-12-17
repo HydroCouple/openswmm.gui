@@ -216,6 +216,51 @@ public:
  */
     void reloadElevationOffsetModeFromEngine();
 
+    /** Answer to the flow-units and offset-mode prompts (owner decision D2). */
+    enum class OptionChange {
+        Convert, ///< Same physical model, numbers restated.
+        Keep,    ///< Same numbers, read under the new option (the model changes).
+        Cancel   ///< No change.
+    };
+
+    /**
+     * @brief The one path that changes FLOW_UNITS (plan section 3.1): dry run, prompt, apply.
+     * @param[in] flowUnits Target swmm_FlowUnitsProperty value.
+     * @param[in] dialogParent Parent of the prompt and of any refusal message.
+     * @return True when the units changed. A model with nothing to convert switches without a
+     *   prompt; a 2D mesh stored in feet refuses a change of unit system.
+     */
+    bool requestFlowUnitsChange(int flowUnits, QWidget *dialogParent);
+    /**
+     * @brief Apply a flow-units change without a prompt (the prompt's answer, or a test).
+     * @param[in] flowUnits Target swmm_FlowUnitsProperty value.
+     * @param[in] choice Convert or Keep; Cancel changes nothing.
+     * @param[out] error Optional reason when nothing changed.
+     * @return True when the units changed. Open dialogs are closed first (one that stays open
+     *   stops the change), the registries are flushed before and reloaded after, the undo history
+     *   is cleared, and a review report is written beside the model (lastUnitsChangeReportPath()).
+     */
+    bool applyFlowUnitsChange(int flowUnits, OptionChange choice, QString *error = nullptr);
+    /** Review report of the last applied flow-units change, or empty. */
+    QString lastUnitsChangeReportPath() const { return mLastUnitsChangeReport; }
+
+    /**
+     * @brief The one path that changes LINK_OFFSETS: prompt first, then switch (plan section 2.2).
+     * @param[in] elevation True switches to ELEVATION, false to DEPTH.
+     * @param[in] dialogParent Parent of the prompt.
+     * @return True when the mode changed. A model without links switches without a prompt.
+     */
+    bool requestOffsetModeChange(bool elevation, QWidget *dialogParent);
+    /**
+     * @brief Apply an offset-mode change without a prompt.
+     * @param[in] elevation True switches to ELEVATION, false to DEPTH.
+     * @param[in] choice Convert keeps every pipe where it is; Keep keeps the numbers (offsets
+     *   below their node invert become 0); Cancel changes nothing.
+     * @return True when the mode changed. Clears the undo history and emits
+     *   SWMMModelLayer::optionsChanged({"LINK_OFFSETS"}) once.
+     */
+    bool applyOffsetModeChange(bool elevation, OptionChange choice);
+
     /**
      * @param[in] warnings Borrowed output diagnostics forwarded to layer load and completion;
      *   recovery notices appended here.
@@ -1335,6 +1380,7 @@ private:
     bool mHasChanges = false;
     bool mEditSessionActive = false;
     bool mElevationOffsetMode = false;      // OPTIONS LINK_OFFSETS = ELEVATION
+    QString mLastUnitsChangeReport;          // review report of the last flow-units change
     bool mUntitled = false;                 // Slice Y — never saved
     bool mClosePromptActive = false;        // re-entrancy guard for closeEvent's prompt
     bool mClosing = false;                  // see isClosing()

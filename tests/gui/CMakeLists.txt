@@ -6189,6 +6189,40 @@ target_compile_definitions(test_project_units_isolation PRIVATE
     PROJECT_UNITS_ISOLATION_OUTPUT="${CMAKE_SOURCE_DIR}/tests/output/project_units_isolation_2026-11-21")
 target_compile_options(test_project_units_isolation PRIVATE $<$<CXX_COMPILER_ID:Clang,AppleClang,GNU>:-O0>)
 
+# Flow units & offset mode conversion audit (workplans/FLOW_UNITS_AND_OFFSET_MODE_CONVERSION_AUDIT_PLAN_2026-12-16.md).
+add_swmmvis_gui_test(test_units_change_values
+    test_units_change_values.cpp
+    ${SWMMVIS_TEST_SOURCES}
+    ${SWMMVIS_TEST_EXTRA_SOURCES})
+swmmvis_link_full_app_deps(test_units_change_values)
+target_compile_definitions(test_units_change_values PRIVATE
+    UNITS_CHANGE_GUI_DATA="${CMAKE_SOURCE_DIR}/tests/gui/data/units_change"
+    UNITS_CHANGE_GUI_OUTPUT="${CMAKE_SOURCE_DIR}/tests/gui/data/out/units_audit")
+target_compile_options(test_units_change_values PRIVATE $<$<CXX_COMPILER_ID:Clang,AppleClang,GNU>:-O0>)
+# I4 label lint (tests/tools/units_label_lint.py): fails on a hard-coded unit label that is in
+# neither the audit baseline nor the allowlist.
+find_package(Python3 COMPONENTS Interpreter)
+if(Python3_EXECUTABLE)
+    add_test(NAME test_units_label_lint
+        COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_SOURCE_DIR}/tests/tools/units_label_lint.py)
+    # D4 raw-call lint (tests/tools/offset_raw_call_lint.py): every node-invert and link-end write
+    # goes through linkoffsetdisplay::writeNodeInvert / writeLinkNodes.
+    add_test(NAME test_offset_raw_call_lint
+        COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_SOURCE_DIR}/tests/tools/offset_raw_call_lint.py)
+endif()
+
+# D4 (P2b): in ELEVATION mode a link keeps its elevation when its node's invert changes or an
+# end is re-attached; undo restores invert and depths exactly; DEPTH mode is unchanged.
+add_swmmvis_gui_test(test_elevation_offsets_follow_legacy
+    test_elevation_offsets_follow_legacy.cpp
+    ${SWMMVIS_TEST_SOURCES}
+    ${SWMMVIS_TEST_EXTRA_SOURCES}
+)
+swmmvis_link_full_app_deps(test_elevation_offsets_follow_legacy)
+target_compile_definitions(test_elevation_offsets_follow_legacy PRIVATE
+    ELEVATION_OFFSETS_DATA="${CMAKE_SOURCE_DIR}/tests/gui/data/elevation_offsets"
+    ELEVATION_OFFSETS_OUTPUT="${CMAKE_SOURCE_DIR}/tests/gui/data/out/elevation_offsets")
+
 add_swmmvis_gui_test(test_lid_node_layers
     test_lid_node_layers.cpp
     ${CMAKE_SOURCE_DIR}/src/ui/models/lidnodelayermodel.cpp

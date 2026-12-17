@@ -43,6 +43,7 @@ private slots:
     void isSystemAttribute_rejectsNonSystemKinds();
     void labelFor_isPopulatedForAllSystemAttrs();
     void unitsFor_followsUnitSystemAndAttribute();
+    void unitsFor_namesFlowsByTheRunsFlowUnits();
     void variableCode_mapsToEngineSwmmOutSysConstants();
     void variableCode_rejectsNonSystemKindForSystemAttr();
     void variableCode_rejectsSystemKindForNonSystemAttr();
@@ -187,6 +188,26 @@ void TestComparisonPlotSystemAttrs::unitsFor_followsUnitSystemAndAttribute()
     // Temperature — °C vs °F.
     QCOMPARE(unitsFor(PlotAttribute::SystemTemperature, UnitSystem::SI), QStringLiteral("°C"));
     QCOMPARE(unitsFor(PlotAttribute::SystemTemperature, UnitSystem::US), QStringLiteral("°F"));
+}
+
+/**
+ * @brief A .out stores 1D flows in its flow units: GPM, MGD, LPS and MLD name the flow by code,
+ * CFS and CMS keep ft³/s and m³/s whatever the unit system says, -1 falls back to the unit
+ * system, and lengths and 2D edge flows ignore the code.
+ */
+void TestComparisonPlotSystemAttrs::unitsFor_namesFlowsByTheRunsFlowUnits()
+{
+    QCOMPARE(unitsFor(PlotAttribute::LinkFlow, UnitSystem::US, 1), QStringLiteral("GPM"));
+    QCOMPARE(unitsFor(PlotAttribute::NodeTotalInflow, UnitSystem::US, 2), QStringLiteral("MGD"));
+    QCOMPARE(unitsFor(PlotAttribute::SubcatchRunoff, UnitSystem::SI, 4), QStringLiteral("LPS"));
+    QCOMPARE(unitsFor(PlotAttribute::SystemOutflow, UnitSystem::SI, 5), QStringLiteral("MLD"));
+    QCOMPARE(unitsFor(PlotAttribute::LinkFlow, UnitSystem::SI, 0), QStringLiteral("ft³/s"));
+    QCOMPARE(unitsFor(PlotAttribute::LinkFlow, UnitSystem::US, 3), QStringLiteral("m³/s"));
+    QCOMPARE(unitsFor(PlotAttribute::LinkFlow, UnitSystem::SI, -1), QStringLiteral("m³/s"));
+    QCOMPARE(unitsFor(PlotAttribute::NodeDepth, UnitSystem::SI, 1), QStringLiteral("m"));
+    QCOMPARE(unitsFor(PlotAttribute::Mesh2DEdgeFlow, UnitSystem::SI, 4), QStringLiteral("m³/s"));
+    QCOMPARE(labelWithUnits(PlotAttribute::NodeOverflow, UnitSystem::SI, 4),
+             labelFor(PlotAttribute::NodeOverflow) + QStringLiteral(" (LPS)"));
 }
 
 /**

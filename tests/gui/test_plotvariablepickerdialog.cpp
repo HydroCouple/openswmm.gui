@@ -100,6 +100,14 @@ public:
     }
 };
 
+// A run whose .out stores flows in LPS.
+class LpsStubRunLayer : public StubRunLayer
+{
+public:
+    /** @return 4, the LPS flow-units code. */
+    int flowUnits() const override { return 4; }
+};
+
 // Y2b-2 (amendment D-Y4): a run that carries two pollutants + age. The
 // dialog must grow species leaves from the run's descriptor list — and
 // ONLY per-feature groups, never the System group.
@@ -190,6 +198,7 @@ private slots:
     void filterHidesNonMatchingLeaves();
     void nullAvailabilityEnablesEverything();
     void speciesLeavesComeFromTheRun();
+    void flowLeavesNameTheRunsFlowUnits();
     void dialogA11y();
 };
 
@@ -471,6 +480,31 @@ void TestPlotVariablePickerDialog::nullAvailabilityEnablesEverything()
         for (int i = 0; i < group->childCount(); ++i)
             QVERIFY(group->child(i)->flags() & Qt::ItemIsEnabled);
     }
+}
+
+/**
+ * @brief A flow leaf names the run's flow units (LPS), not m³/s; depth still reads metres.
+ */
+void TestPlotVariablePickerDialog::flowLeavesNameTheRunsFlowUnits()
+{
+    LpsStubRunLayer probe;
+    const QVector<ObjectRef> features{ObjectRef::forLink(QStringLiteral("C1"))};
+    PlotVariablePickerDialog dlg(features, &probe, UnitSystem::SI);
+    QTreeWidget *tree = treeOf(dlg);
+    QString flow, depth;
+    for (int g = 0; g < tree->topLevelItemCount(); ++g) {
+        const QTreeWidgetItem *group = tree->topLevelItem(g);
+        for (int i = 0; i < group->childCount(); ++i) {
+            const auto attr =
+                static_cast<PlotAttribute>(group->child(i)->data(0, Qt::UserRole).toInt());
+            if (attr == PlotAttribute::LinkFlow)
+                flow = group->child(i)->text(0);
+            if (attr == PlotAttribute::LinkDepth)
+                depth = group->child(i)->text(0);
+        }
+    }
+    QCOMPARE(flow, labelFor(PlotAttribute::LinkFlow) + QStringLiteral(" (LPS)"));
+    QCOMPARE(depth, labelFor(PlotAttribute::LinkDepth) + QStringLiteral(" (m)"));
 }
 
 /**

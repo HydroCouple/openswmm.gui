@@ -227,7 +227,7 @@ QString labelFor(PlotAttribute a)
     }
 }
 
-QString unitsFor(PlotAttribute a, UnitSystem u)
+QString unitsFor(PlotAttribute a, UnitSystem u, int flowUnits)
 {
     const bool us = (u == UnitSystem::US);
     switch (a) {
@@ -257,7 +257,13 @@ QString unitsFor(PlotAttribute a, UnitSystem u)
     case PlotAttribute::SystemExtInflow:
     case PlotAttribute::SystemLatInflow:
     case PlotAttribute::SystemFlooding:
-    case PlotAttribute::SystemOutflow:
+    case PlotAttribute::SystemOutflow: {
+        // A .out stores 1D flows in the run's flow units.
+        static const char *const named[] = {"ft³/s", "GPM", "MGD", "m³/s", "LPS", "MLD"};
+        if (flowUnits >= 0 && flowUnits <= 5)
+            return QString::fromUtf8(named[flowUnits]);
+        return us ? QStringLiteral("ft³/s") : QStringLiteral("m³/s");
+    }
     case PlotAttribute::Mesh2DEdgeFlow:
         return us ? QStringLiteral("ft³/s") : QStringLiteral("m³/s");
 
@@ -327,9 +333,9 @@ QString unitsFor(PlotAttribute a, UnitSystem u)
     }
 }
 
-QString labelWithUnits(PlotAttribute a, UnitSystem u)
+QString labelWithUnits(PlotAttribute a, UnitSystem u, int flowUnits)
 {
-    const QString units = unitsFor(a, u);
+    const QString units = unitsFor(a, u, flowUnits);
     if (units.isEmpty())
         return labelFor(a);
     return labelFor(a) + QStringLiteral(" (") + units + QStringLiteral(")");

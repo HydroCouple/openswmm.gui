@@ -33,11 +33,13 @@ namespace
  * @param[in,out] menu Required destination menu owning each new action.
  * @param[in] attrs Ordered fixed attributes to append.
  * @param[in] u Unit system used by labelWithUnits().
+ * @param[in] flowUnits The run's flow-units code, or -1 (see labelWithUnits()).
  */
-void addAttrActions(QMenu *menu, const QVector<PlotAttribute> &attrs, UnitSystem u)
+void addAttrActions(QMenu *menu, const QVector<PlotAttribute> &attrs, UnitSystem u,
+                    int flowUnits = -1)
 {
     for (PlotAttribute a : attrs) {
-        QAction *act = menu->addAction(labelWithUnits(a, u));
+        QAction *act = menu->addAction(labelWithUnits(a, u, flowUnits));
         act->setData(static_cast<int>(a));
     }
 }
@@ -70,12 +72,14 @@ QMenu *AttributePickerMenu::createForObjectKind(ObjectRef::Kind kind, UnitSystem
                                                 int flowUnitsCode)
 {
     auto *menu = new QMenu(parent);
+    // A known run labels in the run's own units.
+    const UnitSystem runUnits = flowUnitsCode >= 0 ? unitSystemFromFlowUnits(flowUnitsCode) : u;
 
     switch (kind) {
     case ObjectRef::Kind::Node:
     case ObjectRef::Kind::Link:
     case ObjectRef::Kind::Subcatch:
-        addAttrActions(menu, attributesForKind(kind), u);
+        addAttrActions(menu, attributesForKind(kind), runUnits, flowUnitsCode);
         // Y2b-2 (amendment D-Y4) / V0: the run's species from its catalog,
         // each with its kind badge and the units the run states. Data
         // carries the NAME as a QString — descriptorFrom() tells it apart
@@ -124,7 +128,7 @@ QMenu *AttributePickerMenu::createForObjectKind(ObjectRef::Kind kind, UnitSystem
 
     case ObjectRef::Kind::System:
         delete menu;
-        return createForSystem(u, parent);
+        return createForSystem(u, parent, flowUnitsCode);
 
     default:
         delete menu;
@@ -218,10 +222,11 @@ results::RunSpeciesCatalog AttributePickerMenu::runCatalog(const SWMMResultsLaye
     return results::RunSpeciesCatalog::build({}, meshVariables, {}, mesh != nullptr);
 }
 
-QMenu *AttributePickerMenu::createForSystem(UnitSystem u, QWidget *parent)
+QMenu *AttributePickerMenu::createForSystem(UnitSystem u, QWidget *parent, int flowUnitsCode)
 {
     auto *menu = new QMenu(parent);
-    addAttrActions(menu, systemPlotAttributes(), u);
+    addAttrActions(menu, systemPlotAttributes(),
+                   flowUnitsCode >= 0 ? unitSystemFromFlowUnits(flowUnitsCode) : u, flowUnitsCode);
     return menu;
 }
 

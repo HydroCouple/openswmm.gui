@@ -1637,8 +1637,14 @@ void OpenSWMMVisMapToolSelect::showContextMenu(const QPoint &pixel)
             bgMenu.addSeparator();
         }
 
+        // Labels follow the active run's flow units, or the project's units.
+        const auto *bgWindow =
+            qobject_cast<SWMMVisProjectWindow *>(m_canvas->surfaceWidget()->parent());
+        const SWMMResultsLayer *bgRun = bgWindow ? bgWindow->activeResultsLayer() : nullptr;
         QMenu *sysMenu = openswmmvis::ui::AttributePickerMenu::createForSystem(
-            openswmmvis::plot::UnitSystem::US, &bgMenu);
+            openswmmvis::plot::unitSystemFromFlowUnits(
+                bgWindow && bgWindow->unitSystem() ? int(bgWindow->unitSystem()->flowUnits()) : 0),
+            &bgMenu, bgRun ? bgRun->flowUnits() : -1);
         if (sysMenu) {
             sysMenu->setTitle(QObject::tr("Plot System Variable…"));
             sysMenu->setIcon(openswmmvis::ui::IconFactory::icon(QStringLiteral("Chart")));
@@ -1726,11 +1732,15 @@ void OpenSWMMVisMapToolSelect::showContextMenu(const QPoint &pixel)
     // species marked); R4: node/link loads follow each pollutant.
     const SWMM2DResultsLayer *catalog2D =
         projectWindow ? projectWindow->active2DResultsLayer() : nullptr;
+    // Labels follow each run's flow units, or the project's units without one.
+    const auto projectUnits = openswmmvis::plot::unitSystemFromFlowUnits(
+        projectWindow && projectWindow->unitSystem() ? int(projectWindow->unitSystem()->flowUnits())
+                                                     : 0);
     if (plotKind != PlotKind::Unknown) {
         if (resultsLayers.size() <= 1) {
             SWMMResultsLayer *only = resultsLayers.isEmpty() ? nullptr : resultsLayers.first();
             plotSubmenu = openswmmvis::ui::AttributePickerMenu::createForObjectKind(
-                plotKind, openswmmvis::plot::UnitSystem::US, &menu,
+                plotKind, projectUnits, &menu,
                 openswmmvis::ui::AttributePickerMenu::runCatalog(only, only ? catalog2D : nullptr),
                 only ? only->flowUnits() : -1);
             openswmmvis::ui::AttributePickerMenu::appendGroundwaterExchange(plotSubmenu, active2D,
@@ -1746,7 +1756,7 @@ void OpenSWMMVisMapToolSelect::showContextMenu(const QPoint &pixel)
                              QObject::tr("Plot Time Series"));
             for (SWMMResultsLayer *r : resultsLayers) {
                 QMenu *attrMenu = openswmmvis::ui::AttributePickerMenu::createForObjectKind(
-                    plotKind, openswmmvis::plot::UnitSystem::US, topPlot,
+                    plotKind, projectUnits, topPlot,
                     openswmmvis::ui::AttributePickerMenu::runCatalog(r, catalog2D),
                     r->flowUnits());
                 if (!attrMenu)
