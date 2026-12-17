@@ -14,10 +14,29 @@
 #include <openswmm/engine/openswmm_infrastructure.h>
 #include <openswmm/engine/openswmm_links.h>
 
+#include <QSignalBlocker>
+
+#include <array>
 #include <cmath>
 
 namespace openswmmvis::street
 {
+
+namespace
+{
+
+/*! The engine's values of street \p idx, in swmm_street_get_params order. */
+std::array<double, 10> engineParams(SWMM_Engine eng, int idx)
+{
+    std::array<double, 10> v{};
+    int sides = 0;
+    swmm_street_get_params(eng, idx, &v[0], &v[1], &v[2], &v[3], &v[4], &v[5], &sides, &v[7], &v[8],
+                           &v[9]);
+    v[6] = sides;
+    return v;
+}
+
+} // namespace
 
 StreetRegistry::StreetRegistry(QObject *parent) : QObject(parent) {}
 
@@ -173,23 +192,13 @@ QStringList StreetRegistry::streetLinks(const QString &name) const
 
 void StreetRegistry::writeStreet(StreetProvider *live, const StreetProvider::Params &target)
 {
-    live->setParams(target); // views and the project's edited mark follow its signals
-    if (m_engineHandle) {
-        auto *eng = static_cast<SWMM_Engine>(m_engineHandle);
+    {
+        // Announced once the engine holds it, with the conduits drawn from it built again.
+        const QSignalBlocker quiet(live);
+        live->setParams(target);
         saveToEngine(m_engineHandle, live->name());
-        // The engine builds a STREET conduit's section only when its link is set, not when its
-        // street changes (HydroCouple/openswmm.engine#319): set each one drawn from it again.
-        const QStringList rebuilt = streetLinks(live->name());
-        for (const QString &link : rebuilt) {
-            const int i = swmm_link_index(eng, link.toUtf8().constData());
-            int shape = -1;
-            double g[4]{};
-            swmm_link_get_xsect(eng, i, &shape, &g[0], &g[1], &g[2], &g[3]);
-            swmm_link_set_xsect(eng, i, shape, g[0], g[1], g[2], g[3]);
-        }
-        if (!rebuilt.isEmpty())
-            emit streetSectionsRebuilt(rebuilt);
     }
+    emit live->paramsChanged(); // views, its conduits and the project's edited mark follow
 }
 
 int StreetRegistry::saveToEngine()
@@ -217,11 +226,25 @@ int StreetRegistry::saveToEngine(void *engineHandle, const QString &onlyName)
             if (idx < 0)
                 continue;
         }
+        const std::array<double, 10> before = engineParams(eng, idx);
         swmm_street_set_params(eng, idx, p->crownWidth(), p->curbHeight(), p->crossSlope(),
                                p->roadRoughness(), p->gutterDepression(), p->gutterWidth(),
                                p->sides(), p->backingWidth(), p->backingSlope(),
                                p->backingRoughness());
         ++written;
+        // The engine builds a STREET conduit's section only when its link is set, not when its
+        // street changes (HydroCouple/openswmm.engine#319): set each one drawn from a changed
+        // street again. Each set keeps one more section table until the model is reopened, so
+        // an unchanged street sets none.
+        if (engineParams(eng, idx) == before)
+            continue;
+        for (const QString &link : streetLinks(p->name())) {
+            const int i = swmm_link_index(eng, link.toUtf8().constData());
+            int shape = -1;
+            double g[4]{};
+            swmm_link_get_xsect(eng, i, &shape, &g[0], &g[1], &g[2], &g[3]);
+            swmm_link_set_xsect(eng, i, shape, g[0], g[1], g[2], g[3]);
+        }
     }
     return written;
 }

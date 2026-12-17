@@ -2006,6 +2006,13 @@ public:
             if(category==DC::DataControls) emit layer->controlRulesChanged(nameOf(target.provider,category));
             if (category == DC::DataTransects)
                 emit layer->transectChanged(nameOf(target.provider, category));
+            // The save built again the STREET conduits drawn from the street
+            // (StreetRegistry::saveToEngine); the layer's own announcement was held above.
+            if (category == DC::DataStreets)
+                for (const QString &link :
+                     static_cast<StreetRegistry *>(registryFor(layer, category))
+                         ->streetLinks(nameOf(target.provider, category)))
+                    emit layer->attributeChanged(link);
         }
         if (category == DC::DataLIDControls) {
             QSet<int> controls, assignedNodes;

@@ -9036,10 +9036,12 @@ QObject *SWMMModelLayer::ensureStreetRegistry()
         // flush-time signal would dirty an untouched project and force a full
         // .inp rewrite on the next run.
         connect(reg, &StreetRegistry::providerParamsChanged, this, &SWMMModelLayer::markEdited);
-        // STREET conduits built again from a written street.
-        connect(reg, &StreetRegistry::streetSectionsRebuilt, this,
-                [this](const QStringList &links) {
-                    for (const QString &link : links)
+        // Editors announce a street's parameters after the engine write, which builds again the
+        // STREET conduits drawn from it (StreetRegistry::saveToEngine): announce them. The Data
+        // tab holds this layer's signals then and announces them itself.
+        connect(reg, &StreetRegistry::providerParamsChanged, this,
+                [this, reg](openswmmvis::street::StreetProvider *p) {
+                    for (const QString &link : reg->streetLinks(p->name()))
                         emit attributeChanged(link);
                 });
     }

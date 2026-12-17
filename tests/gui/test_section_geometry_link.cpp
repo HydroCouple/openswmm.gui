@@ -34,6 +34,8 @@
 #include "ui/dialogs/curveeditordialog.h"
 #include "ui/dialogs/dialoglayoutpersistence.h"
 #include "ui/dialogs/linkcompoundeditdialog.h"
+#include "ui/dialogs/streeteditordialog.h"
+#include "ui/panels/dataobjectattributetablemodel.h"
 #include "ui/panels/sectionviewpanel.h"
 #include "ui/panels/swmmattributetablemodel.h"
 #include "ui/properties/linkcompoundeditref.h"
@@ -459,6 +461,9 @@ private slots:
     void curvesEditorRebuildsCustomConduits();
     void editorEditsTheStreet();
     void streetDraftsFollowTheModelUntilEdited();
+    void streetEditorsRebuildTheirConduits_data();
+    void streetEditorsRebuildTheirConduits();
+    void unchangedStreetSetsNoConduitAgain();
     void curveEditorListsTheBoundaries();
     void objectBrowserListsTheBoundaries();
     void sectionViewDrawsLinksOnTheReadOnlyCanvas();
@@ -3017,6 +3022,182 @@ void TestSectionGeometryLink::streetDraftsFollowTheModelUntilEdited()
     QVERIFY2(session->message().contains(QStringLiteral("S2")) &&
                  session->message().contains(QStringLiteral("removed")),
              qPrintable(session->message()));
+}
+
+void TestSectionGeometryLink::streetEditorsRebuildTheirConduits_data()
+{
+    QTest::addColumn<QString>("editor");
+    QTest::newRow("street-editor") << QStringLiteral("street-editor");
+    QTest::newRow("data-table") << QStringLiteral("data-table");
+    QTest::newRow("cross-section-dialog") << QStringLiteral("cross-section-dialog");
+}
+
+void TestSectionGeometryLink::streetEditorsRebuildTheirConduits()
+{
+    using openswmmvis::street::StreetProvider;
+    using openswmmvis::street::StreetRegistry;
+    QFETCH(QString, editor);
+    auto layer = openLayer(dataPath(QStringLiteral("polygon_links.inp")));
+    QVERIFY(layer);
+    SWMM_Engine e = layer->engine();
+    auto *streets = qobject_cast<StreetRegistry *>(layer->ensureStreetRegistry());
+    StreetProvider *s1 = streets ? streets->findByName(QStringLiteral("S1")) : nullptr;
+    QVERIFY(s1);
+    // C3 and C4 are drawn from S1 (a curb 0.15 high); C5 from another street, S2.
+    const int s1Index = swmm_street_index(e, "S1");
+    for (const char *link : {"C3", "C4"})
+        QCOMPARE(swmm_link_set_xsect(e, swmm_link_index(e, link), SWMM_XSECT_STREET, s1Index, 0.0,
+                                     0.0, 0.0),
+                 SWMM_OK);
+    StreetProvider *s2 = streets->create(QStringLiteral("S2"));
+    QVERIFY(s2);
+    s2->setCrownWidth(10.0);
+    QCOMPARE(streets->saveToEngine(e, QStringLiteral("S2")), 1);
+    QCOMPARE(swmm_link_set_xsect(e, swmm_link_index(e, "C5"), SWMM_XSECT_STREET,
+                                 swmm_street_index(e, "S2"), 0.0, 0.0, 0.0),
+             SWMM_OK);
+    const double area = fullArea(e, "C4");
+    const double otherArea = fullArea(e, "C5");
+    QVERIFY(area > 0.0 && otherArea > 0.0);
+    QCOMPARE(fullArea(e, "C3"), area);
+    QSignalSpy changed(layer.get(), &SWMMModelLayer::attributeChanged);
+    const auto announced = [&changed] {
+        QStringList ids;
+        for (const QList<QVariant> &args : std::as_const(changed))
+            ids << args.at(0).toString();
+        changed.clear();
+        return ids;
+    };
+    // What a view reading C3 whenever it is announced sees: announced after the engine write.
+    QList<double> seen;
+    QObject context;
+    connect(layer.get(), &SWMMModelLayer::attributeChanged, &context, [&](const QString &id) {
+        if (id == QStringLiteral("C3"))
+            seen << fullArea(e, "C3");
+    });
+    const auto allSeen = [&seen](double expected) {
+        bool all = !seen.isEmpty();
+        for (double a : std::as_const(seen))
+            all = all && near(a, expected, 1e-12 * expected);
+        seen.clear();
+        return all;
+    };
+
+    // S1's curb raised from 0.15 to 0.25 in the Street editor (Apply), in the Data tab, or as the
+    // cross-section dialog's Apply and Undo write it.
+    const StreetProvider::Params before = s1->params();
+    StreetProvider::Params after = before;
+    after.curbHeight = 0.25;
+    QUndoStack undo;
+    std::unique_ptr<openswmmvis::ui::StreetEditorDialog> dialog;
+    DataObjectAttributeTableModel table;
+    if (editor == QStringLiteral("street-editor")) {
+        dialog = std::make_unique<openswmmvis::ui::StreetEditorDialog>(streets, layer.get());
+        dialog->setUndoStack(&undo);
+        dialog->openForStreet(QStringLiteral("S1"));
+        dialog->show();
+        QDoubleSpinBox *curb = nullptr;
+        for (auto *label : dialog->findChildren<QLabel *>())
+            if (label->text().remove(QLatin1Char('&')) == QStringLiteral("Curb Height"))
+                curb = qobject_cast<QDoubleSpinBox *>(label->buddy());
+        QVERIFY(curb);
+        curb->setValue(0.25);
+        QTRY_VERIFY(dialog->draftSession()->hasDraft());
+        QVERIFY2(dialog->draftSession()->apply(), qPrintable(dialog->draftSession()->message()));
+        QCOMPARE(undo.count(), 1);
+    } else if (editor == QStringLiteral("data-table")) {
+        table.setUndoStack(&undo);
+        table.setSource(layer.get(), SWMMModelLayer::DataStreets);
+        int column = -1;
+        const auto specs = table.columnSpecs();
+        for (int i = 0; i < specs.size(); ++i)
+            if (specs[i].key == QStringLiteral("curbHeight"))
+                column = i;
+        const QModelIndex cell = table.index(table.rowForName(QStringLiteral("S1")), column);
+        QVERIFY(cell.isValid());
+        QVERIFY(table.setData(cell, 0.25));
+        QCOMPARE(undo.count(), 1);
+    } else {
+        streets->writeStreet(s1, after);
+    }
+    QVERIFY(near(engineCurbHeight(e, "S1"), 0.25));
+
+    // C3 and C4 are built from the new S1, as a conduit set on S1 now is (C2, the reference), and
+    // announced; C5 is left alone.
+    QStringList ids = announced();
+    QVERIFY2(ids.contains(QStringLiteral("C3")) && ids.contains(QStringLiteral("C4")) &&
+                 !ids.contains(QStringLiteral("C5")),
+             qPrintable(ids.join(u' ')));
+    QCOMPARE(
+        swmm_link_set_xsect(e, swmm_link_index(e, "C2"), SWMM_XSECT_STREET, s1Index, 0.0, 0.0, 0.0),
+        SWMM_OK);
+    const double rebuilt = fullArea(e, "C2");
+    QVERIFY2(rebuilt > 1.2 * area, qPrintable(QStringLiteral("%1 vs %2").arg(rebuilt).arg(area)));
+    QVERIFY2(near(fullArea(e, "C3"), rebuilt, 1e-12 * rebuilt),
+             qPrintable(QString::number(fullArea(e, "C3"))));
+    QVERIFY2(near(fullArea(e, "C4"), rebuilt, 1e-12 * rebuilt),
+             qPrintable(QString::number(fullArea(e, "C4"))));
+    QCOMPARE(fullArea(e, "C5"), otherArea);
+    QVERIFY(allSeen(rebuilt));
+
+    // Undo gives S1 and its conduits back, announced.
+    announced();
+    if (editor == QStringLiteral("cross-section-dialog"))
+        streets->writeStreet(s1, before);
+    else
+        undo.undo();
+    QVERIFY(near(engineCurbHeight(e, "S1"), 0.15));
+    QVERIFY(near(fullArea(e, "C3"), area, 1e-12 * area));
+    QVERIFY(near(fullArea(e, "C4"), area, 1e-12 * area));
+    QCOMPARE(fullArea(e, "C5"), otherArea);
+    ids = announced();
+    QVERIFY2(ids.contains(QStringLiteral("C3")) && ids.contains(QStringLiteral("C4")) &&
+                 !ids.contains(QStringLiteral("C5")),
+             qPrintable(ids.join(u' ')));
+    QVERIFY(allSeen(area));
+}
+
+void TestSectionGeometryLink::unchangedStreetSetsNoConduitAgain()
+{
+    using openswmmvis::street::StreetProvider;
+    using openswmmvis::street::StreetRegistry;
+    auto layer = openLayer(dataPath(QStringLiteral("polygon_links.inp")));
+    QVERIFY(layer);
+    SWMM_Engine e = layer->engine();
+    auto *streets = qobject_cast<StreetRegistry *>(layer->ensureStreetRegistry());
+    StreetProvider *s1 = streets ? streets->findByName(QStringLiteral("S1")) : nullptr;
+    QVERIFY(s1);
+    const int s1Index = swmm_street_index(e, "S1");
+    QCOMPARE(
+        swmm_link_set_xsect(e, swmm_link_index(e, "C3"), SWMM_XSECT_STREET, s1Index, 0.0, 0.0, 0.0),
+        SWMM_OK);
+    const double area = fullArea(e, "C3");
+    QVERIFY(area > 0.0);
+
+    // The engine's S1 and the registry's both hold a curb 0.25 high, written past the registry,
+    // so C3 keeps the section built from the 0.15 curb (HydroCouple/openswmm.engine#319). A save
+    // that leaves the engine's S1 as it was sets no conduit again: each set keeps one more section
+    // table in the engine until the model is reopened.
+    {
+        const QSignalBlocker quiet(s1);
+        s1->setCurbHeight(0.25);
+    }
+    QCOMPARE(swmm_street_set_params(e, s1Index, s1->crownWidth(), s1->curbHeight(),
+                                    s1->crossSlope(), s1->roadRoughness(), s1->gutterDepression(),
+                                    s1->gutterWidth(), s1->sides(), s1->backingWidth(),
+                                    s1->backingSlope(), s1->backingRoughness()),
+             SWMM_OK);
+    QCOMPARE(fullArea(e, "C3"), area);
+    QCOMPARE(streets->saveToEngine(e, QStringLiteral("S1")), 1);
+    QCOMPARE(fullArea(e, "C3"), area);
+
+    // A save that changes it does.
+    {
+        const QSignalBlocker quiet(s1);
+        s1->setCurbHeight(0.35);
+    }
+    QCOMPARE(streets->saveToEngine(e, QStringLiteral("S1")), 1);
+    QVERIFY2(fullArea(e, "C3") > 1.2 * area, qPrintable(QString::number(fullArea(e, "C3"))));
 }
 
 void TestSectionGeometryLink::curveEditorListsTheBoundaries()

@@ -107,6 +107,11 @@ public:
      * @param[in] engineHandle Valid SWMM_Engine retained for later calls; null is a no-op preserving the previous handle.
      * @return Number of providers whose engine object was found or added and whose setter calls were attempted; not a count of confirmed setter success.
      * @details The combined engine parameter setter return is ignored; a counted provider may have failed to update and prior changes are not rolled back.
+     *          The engine builds a STREET conduit's section only when its link is set, not when
+     *          its street changes (HydroCouple/openswmm.engine#319), so each STREET conduit drawn
+     *          from a street whose engine values changed is set again (the engine keeps one more
+     *          section table per conduit until the model is reopened). Nothing is announced here:
+     *          the callers announce the provider's paramsChanged() after the write.
      * @param[in] onlyName Optional name restricting writes to that provider.
      */
     int saveToEngine(void *engineHandle, const QString &onlyName = {});
@@ -127,16 +132,12 @@ public:
     QStringList streetLinks(const QString &name) const;
 
     /*! \brief Write \p target to \p live and the engine, and build again the STREET conduits
-     *         drawn from it.
+     *         drawn from it (saveToEngine()).
      * @param[in] live A provider of this registry (borrowed, non-null).
      * @param[in] target The street's settings to write.
-     * @details The engine keeps a street's values as given. It builds a STREET conduit's section
-     *          only when its link is set, not when its street changes
-     *          (HydroCouple/openswmm.engine#319), so each conduit drawn from the street is set
-     *          again (the engine keeps one more section table per conduit until the model is
-     *          reopened) and announced by streetSectionsRebuilt(). Without a cached engine handle
-     *          only \p live changes. Used by Apply of the cross-section dialog and by its Undo /
-     *          Redo.
+     * @details \p live announces paramsChanged() after the engine write. Without a cached
+     *          engine handle only \p live changes. Used by Apply of the cross-section dialog and
+     *          by its Undo / Redo.
      */
     void writeStreet(StreetProvider *live, const StreetProvider::Params &target);
 
@@ -166,9 +167,6 @@ signals:
      * @param[in] provider Borrowed provider whose authoring values changed.
      */
     void providerParamsChanged(openswmmvis::street::StreetProvider *provider);
-    /*! \brief The STREET conduits writeStreet() built again from their written street.
-     * @param[in] links Their names. */
-    void streetSectionsRebuilt(const QStringList &links);
 
 private:
     /**
