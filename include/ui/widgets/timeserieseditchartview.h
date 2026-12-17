@@ -40,6 +40,8 @@
 #include <QPointer>
 #include <QVector>
 
+#include <functional>
+
 class QChart;
 class QLineSeries;
 class QScatterSeries;
@@ -104,6 +106,11 @@ public:
      * @note A non-null provider refreshes chart series; unbinding does not clear existing main line/scatter data because the refresh helper returns early. Call outside active drag gestures.
      */
     void setProvider(openswmmvis::timeseries::TimeseriesProvider *p);
+
+    /*! \brief Title the value axis with the bound series' unit: `handler(series name)` returns
+     *  the label (empty for none). Applied now and on every setProvider.
+     */
+    void setUnitLabelHandler(std::function<QString(const QString &)> handler);
 
     /*! \brief Bind the undo stack for committed edits. Null = apply directly.
      * @param[in] stack Optional borrowed stack; it must outlive use by the view and retains commands whose provider-lifetime requirements apply. Null leaves live edits applied directly.
@@ -275,6 +282,10 @@ private:
 
     QPointer<openswmmvis::timeseries::TimeseriesProvider> m_provider;
     QUndoStack *m_undoStack = nullptr;
+    std::function<QString(const QString &)> m_unitLabel;
+
+    /// Set the value axis title from m_unitLabel and the bound provider's name.
+    void refreshValueAxisTitle_();
 
     QLineSeries *m_line = nullptr;
     QScatterSeries *m_scatter = nullptr;

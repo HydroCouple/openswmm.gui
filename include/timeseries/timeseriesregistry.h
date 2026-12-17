@@ -32,6 +32,8 @@
 #include <QTimeZone>
 #include <QVector>
 
+#include <functional>
+
 namespace openswmmvis::timeseries
 {
 
@@ -224,6 +226,23 @@ public:
      * @return Copied display-anchor directory; does not resolve provider paths or perform IO.
      */
     QString projectAnchor() const { return m_projectAnchor; }
+
+    /*! \brief How unitLabel() names a quantity (an SWMM_SeriesQuantity) in the
+     *  project's units. Seeded, like the anchor, by
+     *  SWMMModelLayer::ensureTimeseriesRegistry(); without one unitLabel() is empty.
+     * @param[in] labeler Returns the label for a quantity code, empty for none. */
+    void setQuantityLabeler(std::function<QString(int quantity)> labeler)
+    {
+        m_quantityLabel = std::move(labeler);
+    }
+
+    /*! \brief The unit of the series \p name in the project's units, from the
+     *  inputs that use it (swmm_timeseries_get_quantity): "in/hr" for an
+     *  intensity rain gage, the flow units for an inflow, "mixed" for a series
+     *  used as different quantities, empty for an unused one or one that is
+     *  not in the engine yet.
+     * @param[in] name Series name (curves of the same name never match). */
+    QString unitLabel(const QString &name) const;
     /**
      * @brief Cache the directory used for relative path display.
      * @param[in] dir Directory text copied verbatim; empty requests absolute path display.
@@ -311,6 +330,8 @@ private:
     void *m_engineHandle = nullptr; ///< Cached for the no-arg saveToEngine().
     QString m_projectAnchor;        ///< .inp dir for relative display.
     QDateTime m_simulationStart;    ///< START_DATE+TIME; anchor for relative series.
+
+    std::function<QString(int)> m_quantityLabel; ///< Names a quantity for unitLabel().
 
     /**
      * @brief Reserved private rename-hook declaration; current create() wiring uses an inline signal lambda.

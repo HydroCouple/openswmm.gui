@@ -22,11 +22,17 @@
 #include "layers/swmmmodellayer.h"
 #include "project/openswmmvisworkspace.h"
 #include "swmmvisprojectwindow.h"
+#include "timeseries/timeseriesregistry.h"
+#include "ui/dialogs/timeserieseditordialog.h"
+#include "ui/panels/timeseriestablemodel.h"
+#include "ui/widgets/timeserieseditchartview.h"
 
 #include "map/mapcanvas.h"
 #include "map/mapundostack.h"
 
+#include <QAbstractAxis>
 #include <QAbstractButton>
+#include <QChart>
 #include <QApplication>
 #include <QDir>
 #include <QFile>
@@ -37,6 +43,7 @@
 #include <QTextStream>
 #include <QTimer>
 #include <QUndoCommand>
+#include <QUndoStack>
 #include <QtTest>
 
 #include <memory>
@@ -95,15 +102,14 @@ class TestUnitsChangeValues : public QObject
      * @brief Copy the CMS fixture into the reviewable output folder.
      * @return Absolute path of the working copy.
      */
-    static QString stageFixture(const QString &name = QStringLiteral("cms_half_converted_gui.inp"))
+    static QString stageFixture(const QString &name = QStringLiteral("cms_half_converted_gui.inp"),
+                                const QString &source = QStringLiteral("cms_half_converted.inp"))
     {
         const QString out = QStringLiteral(UNITS_CHANGE_GUI_OUTPUT);
         QDir().mkpath(out);
         const QString dst = QDir(out).filePath(name);
         QFile::remove(dst);
-        if (!QFile::copy(QDir(QStringLiteral(UNITS_CHANGE_GUI_DATA))
-                             .filePath(QStringLiteral("cms_half_converted.inp")),
-                         dst))
+        if (!QFile::copy(QDir(QStringLiteral(UNITS_CHANGE_GUI_DATA)).filePath(source), dst))
             return {};
         QFile(dst).setPermissions(QFile::ReadOwner | QFile::WriteOwner | QFile::ReadGroup |
                                   QFile::ReadOther);
@@ -119,9 +125,10 @@ class TestUnitsChangeValues : public QObject
     }
 
     /** Load a staged copy of the fixture with its units object active. */
-    static Project load(const QString &name, bool &ok)
+    static Project load(const QString &name, bool &ok,
+                        const QString &source = QStringLiteral("cms_half_converted.inp"))
     {
-        const QString inp = stageFixture(name);
+        const QString inp = stageFixture(name, source);
         Project p = makeProject(inp);
         UnitSystem::setActiveProject(p.window->unitSystem());
         QList<QString> warnings, errors;
@@ -359,6 +366,65 @@ private slots:
         QVERIFY(!p.window->isElevationOffsetMode());
         QCOMPARE(swmm_link_get_offset_up(e, 0, &up), SWMM_OK);
         QCOMPARE(up, 13.439);
+    }
+
+    /**
+     * @brief L9: the time series editor names a series' unit from the inputs that use it
+     *        (engine swmm_timeseries_get_quantity), in the project's units after a change.
+     *        Fixture tests/gui/data/units_change/cms_series_units.inp: TS1 feeds a rain gage,
+     *        QTS a junction inflow, SPARE nothing.
+     */
+    void seriesEditorNamesTheUnitFromItsUsers()
+    {
+        const auto restore = qScopeGuard([] { UnitSystem::setActiveProject(nullptr); });
+        bool ok = false;
+        Project p = load(QStringLiteral("cms_series_units_gui.inp"), ok,
+                         QStringLiteral("cms_series_units.inp"));
+        QVERIFY(ok);
+        const auto registry = [&] {
+            return qobject_cast<openswmmvis::timeseries::TimeseriesRegistry *>(
+                p.window->modelLayer()->ensureTimeseriesRegistry());
+        };
+        QVERIFY(registry());
+        QCOMPARE(registry()->unitLabel(QStringLiteral("TS1")), QStringLiteral("mm/hr"));
+        QCOMPARE(registry()->unitLabel(QStringLiteral("QTS")), QStringLiteral("CMS"));
+        QCOMPARE(registry()->unitLabel(QStringLiteral("SPARE")), QString());
+        QCOMPARE(registry()->unitLabel(QStringLiteral("NO_SUCH_SERIES")), QString());
+
+        // Header "NAME (unit)" for display, the bare name for renaming; the value axis title.
+        const auto expectEditor = [&](const QString &series, const QString &unit) {
+            QUndoStack stack;
+            openswmmvis::ui::TimeseriesEditorDialog dialog(registry(), &stack,
+                                                           registry()->findByName(series));
+            QCOMPARE(dialog.tableModel()->headerData(1, Qt::Horizontal, Qt::DisplayRole).toString(),
+                     unit.isEmpty() ? series : QStringLiteral("%1 (%2)").arg(series, unit));
+            QCOMPARE(dialog.tableModel()->headerData(1, Qt::Horizontal, Qt::EditRole).toString(),
+                     series);
+            const auto axes = dialog.chartView()->chart()->axes(Qt::Vertical);
+            QVERIFY(!axes.isEmpty());
+            QCOMPARE(axes.first()->titleText(), unit);
+        };
+        expectEditor(QStringLiteral("QTS"), QStringLiteral("CMS"));
+        expectEditor(QStringLiteral("TS1"), QStringLiteral("mm/hr"));
+        expectEditor(QStringLiteral("SPARE"), QString());
+
+        // Rebinding the chart (a pick in the series list) retitles the axis.
+        {
+            QUndoStack stack;
+            openswmmvis::ui::TimeseriesEditorDialog dialog(
+                registry(), &stack, registry()->findByName(QStringLiteral("QTS")));
+            dialog.chartView()->setProvider(registry()->findByName(QStringLiteral("TS1")));
+            QCOMPARE(dialog.chartView()->chart()->axes(Qt::Vertical).first()->titleText(),
+                     QStringLiteral("mm/hr"));
+        }
+
+        QString err;
+        QVERIFY2(p.window->applyFlowUnitsChange(swmm_CFS,
+                                                SWMMVisProjectWindow::OptionChange::Convert, &err),
+                 qPrintable(err));
+        QCOMPARE(registry()->unitLabel(QStringLiteral("TS1")), QStringLiteral("in/hr"));
+        QCOMPARE(registry()->unitLabel(QStringLiteral("QTS")), QStringLiteral("CFS"));
+        expectEditor(QStringLiteral("QTS"), QStringLiteral("CFS"));
     }
 };
 

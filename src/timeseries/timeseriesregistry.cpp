@@ -144,6 +144,17 @@ int TimeseriesRegistry::engineTableIndex(void *engineHandle, const QString &name
     return engineHandle ? seriesTableIndex(static_cast<SWMM_Engine>(engineHandle), name) : -1;
 }
 
+QString TimeseriesRegistry::unitLabel(const QString &name) const
+{
+    const int idx = engineTableIndex(m_engineHandle, name);
+    int quantity = SWMM_SERIES_UNUSED;
+    if (!m_quantityLabel || idx < 0 ||
+        swmm_timeseries_get_quantity(static_cast<SWMM_Engine>(m_engineHandle), idx, &quantity) !=
+            SWMM_OK)
+        return {};
+    return m_quantityLabel(quantity);
+}
+
 bool TimeseriesRegistry::rename(TimeseriesProvider *p, const QString &newName)
 {
     if (!p || newName.isEmpty())

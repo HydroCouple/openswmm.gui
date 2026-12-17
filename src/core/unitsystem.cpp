@@ -10,6 +10,7 @@
 #include "core/unitsystem.h"
 
 #include <openswmm/engine/openswmm_model.h>
+#include <openswmm/engine/openswmm_tables.h>
 
 #include <QPointer>
 
@@ -179,4 +180,29 @@ QString UnitSystem::areaLabel() const
 QString UnitSystem::volumeLabel() const
 {
     return isSI() ? QStringLiteral("m\u00B3") : QStringLiteral("ft\u00B3");
+}
+
+QString UnitSystem::seriesUnitLabel(int quantity) const
+{
+    const bool si = isSI();
+    switch (quantity) {
+    case SWMM_SERIES_MIXED:
+        return tr("mixed");
+    case SWMM_SERIES_RAINFALL:
+        return si ? QStringLiteral("mm/hr") : QStringLiteral("in/hr");
+    case SWMM_SERIES_RAIN_DEPTH:
+        return si ? QStringLiteral("mm") : QStringLiteral("in");
+    case SWMM_SERIES_FLOW:
+        return flowUnitLabel();
+    case SWMM_SERIES_LENGTH:
+        return lengthLabel();
+    case SWMM_SERIES_EVAPORATION:
+        return si ? QStringLiteral("mm/day") : QStringLiteral("in/day");
+    case SWMM_SERIES_TEMPERATURE:
+        return si ? QStringLiteral("\u00B0C") : QStringLiteral("\u00B0F");
+    case SWMM_SERIES_FLOW_PER_LENGTH: // 2D boundary flow is per metre of edge in either system
+        return flowUnitLabel() + QStringLiteral("/m");
+    default:
+        return {};
+    }
 }

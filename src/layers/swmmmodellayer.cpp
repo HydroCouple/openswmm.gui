@@ -8588,6 +8588,11 @@ QObject *SWMMModelLayer::ensureTimeseriesRegistry()
     reg->setSimulationStart(SimulationOptionsDialog::parseEngineDateTime(
         getOption(QByteArrayLiteral("START_DATE"), QString()),
         getOption(QByteArrayLiteral("START_TIME"), QStringLiteral("00:00:00"))));
+    // The project's units label each series by what uses it (the editor's header and axis).
+    reg->setQuantityLabeler(
+        [units = QPointer<UnitSystem>(m_units ? m_units.data() : UnitSystem::instance())](int q) {
+            return units ? units->seriesUnitLabel(q) : QString();
+        });
     return reg;
 }
 

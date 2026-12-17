@@ -150,6 +150,18 @@ void TimeseriesEditChartView::setProvider(TimeseriesProvider *p)
     }
     clearSelection();
     refreshSeriesFromProvider_();
+    refreshValueAxisTitle_();
+}
+
+void TimeseriesEditChartView::setUnitLabelHandler(std::function<QString(const QString &)> handler)
+{
+    m_unitLabel = std::move(handler);
+    refreshValueAxisTitle_();
+}
+
+void TimeseriesEditChartView::refreshValueAxisTitle_()
+{
+    m_yAxis->setTitleText(m_unitLabel && m_provider ? m_unitLabel(m_provider->name()) : QString());
 }
 
 void TimeseriesEditChartView::setUndoStack(QUndoStack *stack)

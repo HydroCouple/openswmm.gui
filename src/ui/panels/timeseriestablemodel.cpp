@@ -62,7 +62,23 @@ void TimeseriesTableModel::setProviders(QVector<TimeseriesProvider *> providers)
             connectProvider_(p);
     }
     detectLayout_();
+    refreshUnitLabels_();
     endResetModel();
+}
+
+void TimeseriesTableModel::setUnitLabelHandler(std::function<QString(const QString &)> handler)
+{
+    m_unitLabel = std::move(handler);
+    refreshUnitLabels_();
+    if (columnCount() > 1)
+        emit headerDataChanged(Qt::Horizontal, 1, columnCount() - 1);
+}
+
+void TimeseriesTableModel::refreshUnitLabels_()
+{
+    m_unitLabels.clear();
+    for (const auto &p : m_providers)
+        m_unitLabels.push_back(m_unitLabel && p ? m_unitLabel(p->name()) : QString());
 }
 
 void TimeseriesTableModel::detectLayout_()
@@ -269,16 +285,17 @@ QVariant TimeseriesTableModel::headerData(int section, Qt::Orientation orientati
 
     if (section == 0)
         return tr("Time");
-    if (m_layout == LayoutMode::SharedGrid) {
-        const int providerIdx = section - 1;
-        if (providerIdx < 0 || providerIdx >= m_providers.size())
-            return {};
-        auto *p = m_providers.at(providerIdx).data();
-        return p ? p->name() : QVariant{};
-    }
     // Divergent: single value column carries provider 0's name.
-    auto *p = m_providers.first().data();
-    return p ? p->name() : QVariant{};
+    const int providerIdx = (m_layout == LayoutMode::SharedGrid) ? section - 1 : 0;
+    if (providerIdx < 0 || providerIdx >= m_providers.size())
+        return {};
+    auto *p = m_providers.at(providerIdx).data();
+    if (!p)
+        return {};
+    const QString unit = m_unitLabels.value(providerIdx);
+    if (role == Qt::DisplayRole && !unit.isEmpty())
+        return QStringLiteral("%1 (%2)").arg(p->name(), unit);
+    return p->name();
 }
 
 bool TimeseriesTableModel::setHeaderData(int section, Qt::Orientation orientation,

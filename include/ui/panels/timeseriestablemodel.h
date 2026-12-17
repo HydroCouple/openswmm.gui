@@ -36,6 +36,7 @@
 
 #include <QAbstractTableModel>
 #include <QPointer>
+#include <QStringList>
 #include <QVector>
 
 #include <functional>
@@ -114,6 +115,12 @@ public:
     {
         m_rename = std::move(handler);
     }
+
+    /*! \brief Name each value column's unit: `handler(series name)` returns the label (empty
+     *  for none), shown as "NAME (unit)" in the Display header; the Edit header stays the bare
+     *  name. Labels are looked up again on every setProviders.
+     */
+    void setUnitLabelHandler(std::function<QString(const QString &)> handler);
     /**
      * @return Borrowed raw currently assigned stack, possibly null; no liveness check.
      */
@@ -234,6 +241,11 @@ private:
     LayoutMode m_layout = LayoutMode::SharedGrid;
     QUndoStack *m_undoStack = nullptr;
     std::function<bool(openswmmvis::timeseries::TimeseriesProvider *, const QString &)> m_rename;
+    std::function<QString(const QString &)> m_unitLabel;
+    QStringList m_unitLabels; ///< Parallel to m_providers; filled by refreshUnitLabels_().
+
+    /// Look up each bound provider's unit through m_unitLabel (empty without one).
+    void refreshUnitLabels_();
 
     /*! \brief Walks providers; returns true iff all share the same time grid.
      * @brief Store SharedGrid by default, switch Divergent on later missing provider, differing

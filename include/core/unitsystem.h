@@ -112,6 +112,13 @@ public:
      * @return m³ for SI or ft³ for US customary volume.
      */
     QString volumeLabel() const; // "ft³" or "m³"
+    /**
+     * @brief The unit of a time series' values in this project's units.
+     * @param[in] quantity SWMM_SeriesQuantity from swmm_timeseries_get_quantity().
+     * @return in/hr, in, a flow unit, ft, in/day, °F or flow unit/m (or their SI forms); "mixed"
+     *   for a series used as different quantities; empty when unused or outside project units.
+     */
+    QString seriesUnitLabel(int quantity) const;
 
 signals:
     /**

@@ -49,7 +49,10 @@ and `6.0.0-alpha.4` covers everything from that bump onward. No
   style and label field lists name lengths and areas in the project's units (they always read m
   and ha). The Snow Packs editor shows one unit per field (in/hr/°F or mm/hr/°C, not "in or mm",
   "deg F or C"). The Attribute Table reloads its values, not only its headers, when the units
-  change.
+  change. The Time Series Editor names a series' unit in its column header and on the chart's
+  value axis, taken from what uses the series (mm/hr for a rain gage's intensity, the flow units
+  for an inflow, ft or m for an outfall stage; 2026-12-17). A series nothing uses, or one that
+  inputs of different kinds share, shows no unit or "mixed".
 - The mesh groundwater ET choice (`GW_ET`) is described as what it now is in the engine (2026-11-29): whether soil ET is taken at the top of the unsaturated column. Capillary rise is part of the recharge law under every choice, so the `CAPILLARY_RISE` item reads "accepted; the same as None" in the simulation options, the mesh groundwater dialog and the groundwater assignment dialog.
 ### Added
 

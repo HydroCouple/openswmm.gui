@@ -919,6 +919,11 @@ void TimeseriesEditorDialog::buildUi_(const QVector<TimeseriesProvider *> &provi
         // Renames take effect at once (an undoable step); the draft follows.
         return renameSeries(m_registry.data(), m_projectUndo.data(), liveFor_(draft), name);
     });
+    // The engine names a series' unit from the inputs that use it.
+    const auto unitLabel = [this](const QString &name) {
+        return m_registry ? m_registry->unitLabel(name) : QString();
+    };
+    m_tableModel->setUnitLabelHandler(unitLabel);
     m_tableModel->setProviders(providers);
     m_table->setModel(m_tableModel);
     // Column 0 is the time stamp in every layout mode. The default delegate
@@ -950,6 +955,7 @@ void TimeseriesEditorDialog::buildUi_(const QVector<TimeseriesProvider *> &provi
     // Chart (binds to providers[0])
     m_chartView = new TimeseriesEditChartView(providers.value(0, nullptr), m_splitter);
     m_chartView->setUndoStack(m_undoStack);
+    m_chartView->setUnitLabelHandler(unitLabel);
     // Per-chart axis number format (decimals / sig figs / custom printf),
     // reachable via the chart's right-click "Chart Properties…" entry.
     m_axisFmt = new ChartAxisFormatController(m_chartView->chart(), this);
