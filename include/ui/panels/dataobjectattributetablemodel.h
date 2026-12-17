@@ -315,6 +315,7 @@ private:
 
     QPointer<SWMMModelLayer> m_layer;
     QPointer<QObject> m_registry;
+    QPointer<QObject> m_sectionRegistry; ///< Curves: the boundaries' registry (XPOLYGON curves)
     QPointer<QUndoStack> m_undoStack;
     SWMMModelLayer::DataCategory m_category = SWMMModelLayer::NumDataCategories;
 

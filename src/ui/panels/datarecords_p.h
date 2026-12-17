@@ -505,7 +505,14 @@ QList<Field> remainingFields(SWMMModelLayer *layer, DC::DataCategory cat)
                 static_cast<openswmmvis::curve::CurveType>(i));
             values << i;
         }
+        // A boundary (XPOLYGON curve) row shows its own type; its vertices are no table.
+        labels << tr("XPolygon (section boundary)");
+        values << kXpolygonTableType;
         type.spec.enumValues = pairs(labels, values);
+        type.get = [](QObject *p) -> QVariant {
+            return isBoundary(p) ? QVariant(kXpolygonTableType)
+                                 : p->property("bulkAccepted").toMap().value("type");
+        };
         type.set = {};
         type.spec.tooltip = tr(
             "Changing curve axes reinterprets assigned data; keep the individual curve type owner.");
@@ -544,9 +551,33 @@ QList<Field> remainingFields(SWMMModelLayer *layer, DC::DataCategory cat)
         auto n = remainingField("pointCount", tr("Sample count"), EditorKind::ReadOnly);
         n.set = {};
         n.get = [](QObject *p) { return tableXs(p->property("bulkAccepted").toMap()).size(); };
+        n.applies = [](QObject *p) { return !isBoundary(p); };
         f << n;
     }
+    if (cat == DC::DataCurves) {
+        // A boundary's own columns: its vertices and the POLYGON links drawn from it.
+        auto vertices = remainingField("vertexCount", tr("Vertices"), EditorKind::ReadOnly);
+        vertices.set = {};
+        vertices.applies = isBoundary;
+        vertices.get = [](QObject *p) -> QVariant {
+            auto *boundary = qobject_cast<SectionGeometryProvider *>(p);
+            return boundary ? QVariant(boundary->vertexCount()) : QVariant();
+        };
+        f << vertices;
+        auto links = remainingField("links", tr("POLYGON links"), EditorKind::ReadOnly);
+        links.set = {};
+        links.applies = isBoundary;
+        links.get = [layer](QObject *p) -> QVariant {
+            auto *boundary = qobject_cast<SectionGeometryProvider *>(p);
+            if (!boundary || !layer)
+                return {};
+            return SectionGeometryRegistry::engineCurveLinks(layer->engine(), boundary->name())
+                .join(QStringLiteral(", "));
+        };
+        f << links;
+    }
     auto rows = remainingField("records", tr("Detailed properties"), EditorKind::Compound);
+    rows.applies = [](QObject *p) { return !isBoundary(p); };
     rows.get = [layer, cat](QObject *p) -> QVariant {
         DataRecordsRef ref;
         ref.layer = layer;

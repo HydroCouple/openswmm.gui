@@ -3080,7 +3080,11 @@ void AttributeTablePanel::onContextMenuRequested(const QPoint &pos)
         const QList<openswmmvis::ColumnSpec> specs = m_dataModel->columnSpecs();
         const QList<int> selRows = selectedSourceRows();
         if (cellValue.metaType().id() == qMetaTypeId<DataRecordsRef>()) {
-            const auto rows = selRows.contains(srcIdx.row()) ? selRows : QList<int>{srcIdx.row()};
+            // The selected rows the column applies to (a section boundary has no curve record).
+            QList<int> rows;
+            for (int row : selRows.contains(srcIdx.row()) ? selRows : QList<int>{srcIdx.row()})
+                if (m_dataModel->cellApplies(row, col))
+                    rows << row;
             DataRecordsRef ref = cellValue.value<DataRecordsRef>();
             ref.names.clear();
             ref.providers.clear();

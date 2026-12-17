@@ -25,6 +25,8 @@
 #include "ui/dialogs/inletpropertybag.h"
 #include "curve/curveregistry.h"
 #include "curve/curveprovider.h"
+#include "sectiongeometry/sectiongeometryprovider.h"
+#include "sectiongeometry/sectiongeometryregistry.h"
 #include "pattern/patternregistry.h"
 #include "pattern/patternprovider.h"
 #include "transect/transectregistry.h"
@@ -106,6 +108,16 @@ using openswmmvis::lid::LidControlProvider;
 using openswmmvis::lid::LidControlRegistry;
 using openswmmvis::snowpack::SnowpackProvider;
 using openswmmvis::snowpack::SnowpackRegistry;
+using openswmmvis::sectiongeometry::SectionGeometryProvider;
+using openswmmvis::sectiongeometry::SectionGeometryRegistry;
+
+constexpr int kXpolygonTableType = 13; // XPOLYGON curves: section boundaries, not tables
+
+/*! True for a Curves row that is a section boundary (an XPOLYGON curve). */
+bool isBoundary(QObject *p)
+{
+    return qobject_cast<SectionGeometryProvider *>(p) != nullptr;
+}
 
 constexpr double kInf = std::numeric_limits<double>::infinity();
 
@@ -195,7 +207,13 @@ template <class Reg> QList<QObject *> providersOf(QObject *r)
 QList<QObject *> providersOf(QObject *reg, SWMMModelLayer::DataCategory cat)
 {
     switch (cat) {
-    case DC::DataCurves: return providersOf<openswmmvis::curve::CurveRegistry>(reg);
+    case DC::DataCurves: {
+        // Then the section boundaries (XPOLYGON curves), as the Object Browser lists them.
+        QList<QObject *> out = providersOf<openswmmvis::curve::CurveRegistry>(reg);
+        if (auto *layer = reg ? qobject_cast<SWMMModelLayer *>(reg->parent()) : nullptr)
+            out += providersOf<SectionGeometryRegistry>(layer->ensureSectionGeometryRegistry());
+        return out;
+    }
     case DC::DataTimeSeries: return providersOf<openswmmvis::timeseries::TimeseriesRegistry>(reg);
     case DC::DataControls: return providersOf<openswmmvis::controls::ControlRuleRegistry>(reg);
     case DC::DataHydrographs: return hydroProviders(reg);
@@ -230,7 +248,10 @@ QString nameOf(QObject *p, SWMMModelLayer::DataCategory cat)
     if (!p)
         return {};
     switch (cat) {
-    case DC::DataCurves: return static_cast<openswmmvis::curve::CurveProvider *>(p)->name();
+    case DC::DataCurves:
+        if (auto *boundary = qobject_cast<SectionGeometryProvider *>(p))
+            return boundary->name();
+        return static_cast<openswmmvis::curve::CurveProvider *>(p)->name();
     case DC::DataTimeSeries: return static_cast<openswmmvis::timeseries::TimeseriesProvider *>(p)->name();
     case DC::DataControls: return static_cast<openswmmvis::controls::ControlRuleProvider *>(p)->name();
     case DC::DataHydrographs: return p->property("name").toString();
@@ -1437,8 +1458,10 @@ int nativeIndex(SWMM_Engine e, DC::DataCategory cat, const QString &name)
         for (int i = 0; i < swmm_table_count(e); ++i) {
             int type = 0;
             const char *value = swmm_table_id(e, i);
+            // Table curves only: a section boundary's vertices are no table.
             if (value && name.compare(QString::fromUtf8(value), Qt::CaseInsensitive) == 0 &&
-                swmm_table_get_type(e, i, &type) == SWMM_OK && type > 0)
+                swmm_table_get_type(e, i, &type) == SWMM_OK && type > 0 &&
+                type != kXpolygonTableType)
                 return i;
         }
         return -1;
@@ -2259,6 +2282,9 @@ void DataObjectAttributeTableModel::setSource(SWMMModelLayer *layer,
             if (p) disconnect(p, nullptr, this, nullptr);
     if (m_registry)
         disconnect(m_registry, nullptr, this, nullptr);
+    if (m_sectionRegistry)
+        disconnect(m_sectionRegistry, nullptr, this, nullptr);
+    m_sectionRegistry = nullptr;
     if (m_layer) disconnect(m_layer, nullptr, this, nullptr);
     m_layer = supportsCategory(cat) ? layer : nullptr;
     m_category = cat;
@@ -2594,7 +2620,27 @@ void DataObjectAttributeTableModel::connectRegistry()
         auto watch=[this](openswmmvis::curve::CurveProvider *p) {connect(p,&openswmmvis::curve::CurveProvider::pointsChanged,this,[this,p]{onProviderParamsChanged(p);});connect(p,&openswmmvis::curve::CurveProvider::typeChanged,this,[this,p]{onProviderParamsChanged(p);});};
         connect(r,&openswmmvis::curve::CurveRegistry::providerAdded,this,[this,watch](auto *p){watch(p);reload();});
         connect(r,&openswmmvis::curve::CurveRegistry::providerAboutToBeRemoved,this,&DataObjectAttributeTableModel::reload,Qt::QueuedConnection);
-        connect(r,&openswmmvis::curve::CurveRegistry::providerRenamed,this,&DataObjectAttributeTableModel::reload,Qt::QueuedConnection);for(auto *p:r->providers())watch(p);break; }
+        connect(r, &openswmmvis::curve::CurveRegistry::providerRenamed, this,
+                &DataObjectAttributeTableModel::reload, Qt::QueuedConnection);
+        for (auto *p : r->providers())
+            watch(p);
+        // Then the boundaries (the layer reloads the rows when one is added, removed or renamed):
+        // a row follows its vertices, and a link set on a boundary or taken off one changes that
+        // boundary's links.
+        if (auto *sections = qobject_cast<SectionGeometryRegistry *>(
+                m_layer ? m_layer->ensureSectionGeometryRegistry() : nullptr)) {
+            m_sectionRegistry = sections;
+            connect(sections, &SectionGeometryRegistry::providerVerticesChanged, this,
+                    [this](SectionGeometryProvider *p) { onProviderParamsChanged(p); });
+            connect(m_layer, &SWMMModelLayer::attributeChanged, this,
+                    [this, sections = QPointer<SectionGeometryRegistry>(sections)] {
+                        if (sections)
+                            for (SectionGeometryProvider *p : sections->providers())
+                                onProviderParamsChanged(p);
+                    });
+        }
+        break;
+    }
     case DC::DataTimeSeries: {
         auto *r=static_cast<openswmmvis::timeseries::TimeseriesRegistry *>(m_registry.data());
         connect(r, &openswmmvis::timeseries::TimeseriesRegistry::editsPublished, this,
@@ -2729,7 +2775,11 @@ QVariant DataObjectAttributeTableModel::data(const QModelIndex &index, int role)
         return f.spec.editor == EditorKind::Enum ? QVariant(enumLabel(f.spec, v)) : v;
     }
     case Qt::EditRole:
-        if(f.spec.key=="records" && f.get) {auto ref=f.get(p).value<DataRecordsRef>();ref.undo=m_undoStack;return QVariant::fromValue(ref);}
+        if (f.spec.key == "records" && f.get && applies) {
+            auto ref = f.get(p).value<DataRecordsRef>();
+            ref.undo = m_undoStack;
+            return QVariant::fromValue(ref);
+        }
         return applies && f.get ? f.get(p) : QVariant();
     case Qt::ToolTipRole:
         if (m_category == DC::DataLIDControls && static_cast<LidControlProvider *>(p)->dirty())

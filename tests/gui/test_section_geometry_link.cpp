@@ -35,6 +35,7 @@
 #include "ui/dialogs/dialoglayoutpersistence.h"
 #include "ui/dialogs/linkcompoundeditdialog.h"
 #include "ui/dialogs/streeteditordialog.h"
+#include "ui/panels/attributetablepanel.h"
 #include "ui/panels/dataobjectattributetablemodel.h"
 #include "ui/panels/sectionviewpanel.h"
 #include "ui/panels/swmmattributetablemodel.h"
@@ -78,6 +79,7 @@
 #include <QLabel>
 #include <QLineSeries>
 #include <QListWidget>
+#include <QMenu>
 #include <QMessageBox>
 #include <QMouseEvent>
 #include <QProgressBar>
@@ -464,6 +466,8 @@ private slots:
     void streetEditorsRebuildTheirConduits_data();
     void streetEditorsRebuildTheirConduits();
     void unchangedStreetSetsNoConduitAgain();
+    void dataTabListsTheBoundaries();
+    void dataTabDetailsSkipTheBoundaries();
     void curveEditorListsTheBoundaries();
     void objectBrowserListsTheBoundaries();
     void sectionViewDrawsLinksOnTheReadOnlyCanvas();
@@ -3198,6 +3202,202 @@ void TestSectionGeometryLink::unchangedStreetSetsNoConduitAgain()
     }
     QCOMPARE(streets->saveToEngine(e, QStringLiteral("S1")), 1);
     QVERIFY2(fullArea(e, "C3") > 1.2 * area, qPrintable(QString::number(fullArea(e, "C3"))));
+}
+
+void TestSectionGeometryLink::dataTabListsTheBoundaries()
+{
+    namespace sg = openswmmvis::sectiongeometry;
+    using openswmmvis::curve::CurveProvider;
+    using openswmmvis::ui::CurveEditorDialog;
+    using sg::SectionGeometryRegistry;
+    using sg::SectionVertex;
+    auto layer = openLayer(dataPath(QStringLiteral("polygon_links.inp")));
+    QVERIFY(layer);
+    SWMM_Engine e = layer->engine();
+    QUndoStack undo;
+    DataObjectAttributeTableModel table;
+    table.setUndoStack(&undo);
+    table.setSource(layer.get(), SWMMModelLayer::DataCurves);
+    const auto rows = [&table] {
+        QStringList names;
+        for (int r = 0; r < table.rowCount(); ++r)
+            names << table.objectNameAt(r);
+        return names.join(u' ');
+    };
+    const auto listed = [&layer] {
+        QStringList names;
+        for (int r = 0; r < layer->dataObjectCount(SWMMModelLayer::DataCurves); ++r)
+            names << layer->dataObjectNameAt(SWMMModelLayer::DataCurves, r);
+        return names.join(u' ');
+    };
+    const auto column = [&table](const char *key) {
+        const auto specs = table.columnSpecs();
+        for (int c = 0; c < specs.size(); ++c)
+            if (specs[c].key == QLatin1String(key))
+                return c;
+        return -1;
+    };
+    const auto cell = [&table](const char *name, int c) {
+        return table.index(table.rowForName(QString::fromLatin1(name)), c);
+    };
+
+    // The table curves, then the XPOLYGON curves, as the Object Browser lists them.
+    QCOMPARE(rows(), QStringLiteral("FIRST SH1 PCIRC PCHAN PASYM"));
+    QCOMPARE(rows(), listed());
+    const int type = column("type"), samples = column("pointCount"), records = column("records"),
+              vertices = column("vertexCount"), links = column("links");
+    QVERIFY(type >= 0 && samples >= 0 && records >= 0 && vertices >= 0 && links >= 0);
+
+    // A boundary: its type, its vertex count and the POLYGON links drawn from it, read-only; a
+    // table curve's sample count and detailed properties do not apply to it.
+    QCOMPARE(cell("PCIRC", type).data().toString(), QStringLiteral("XPolygon (section boundary)"));
+    QCOMPARE(cell("PCIRC", vertices).data().toInt(), 4);
+    QCOMPARE(cell("PCIRC", links).data().toString(), QStringLiteral("C1"));
+    QCOMPARE(cell("PCHAN", links).data().toString(), QStringLiteral("C2"));
+    for (int c : {type, vertices, links})
+        QVERIFY(!(table.flags(cell("PCIRC", c)) & Qt::ItemIsEditable));
+    QVERIFY(!table.cellApplies(table.rowForName(QStringLiteral("PCIRC")), samples));
+    QVERIFY(!table.cellApplies(table.rowForName(QStringLiteral("PCIRC")), records));
+    QVERIFY(!cell("PCIRC", records).data(Qt::EditRole).isValid());
+    // A table curve as before; the boundary columns do not apply to it.
+    QCOMPARE(cell("SH1", type).data().toString(),
+             CurveProvider::typeLabel(openswmmvis::curve::CurveType::Shape));
+    QCOMPARE(cell("SH1", samples).data().toInt(), 3);
+    QVERIFY(cell("SH1", records).data(Qt::EditRole).isValid());
+    QVERIFY(!table.cellApplies(table.rowForName(QStringLiteral("SH1")), vertices));
+    QVERIFY(!table.cellApplies(table.rowForName(QStringLiteral("SH1")), links));
+
+    // No table-curve record reaches a boundary: none is read, none is written.
+    QVERIFY(DataObjectAttributeTableModel::dataRecord(layer.get(), SWMMModelLayer::DataCurves,
+                                                      QStringLiteral("PCIRC"))
+                .isEmpty());
+    const QVector<SectionVertex> kept =
+        SectionGeometryRegistry::engineCurveVertices(e, QStringLiteral("PCIRC"));
+    QCOMPARE(kept.size(), 4);
+    QString why;
+    QVERIFY(!DataObjectAttributeTableModel::applyRecord(
+        layer.get(), SWMMModelLayer::DataCurves, QStringLiteral("PCIRC"), {},
+        {{QStringLiteral("point/0"), 1.0}}, &undo, &why));
+    QVERIFY(SectionGeometryRegistry::engineCurveVertices(e, QStringLiteral("PCIRC")) == kept);
+    QCOMPARE(undo.count(), 0);
+
+    // The table follows the model: a vertex added to PCHAN, a link drawn from PCIRC, a rename, a
+    // new boundary and a removed one.
+    auto *sections =
+        qobject_cast<SectionGeometryRegistry *>(layer->ensureSectionGeometryRegistry());
+    QVERIFY(sections);
+    QSignalSpy changed(&table, &QAbstractItemModel::dataChanged);
+    const auto changedRow = [&changed](int row) {
+        bool hit = false;
+        for (const QList<QVariant> &args : std::as_const(changed))
+            hit = hit || (args.at(0).toModelIndex().row() <= row &&
+                          args.at(1).toModelIndex().row() >= row);
+        changed.clear();
+        return hit;
+    };
+    sg::SectionGeometryProvider *pchan = sections->findByName(QStringLiteral("PCHAN"));
+    QVERIFY(pchan && pchan->insertVertex(2, SectionVertex{0.0, 0.0, 0.0}) >= 0);
+    QVERIFY(changedRow(table.rowForName(QStringLiteral("PCHAN")))); // the edit, before any save
+    QCOMPARE(cell("PCHAN", vertices).data().toInt(), 5);
+    QCOMPARE(sections->saveToEngine(e, QStringLiteral("PCHAN")), 1);
+    QCOMPARE(swmm_link_set_xsect(
+                 e, swmm_link_index(e, "C3"), SWMM_XSECT_POLYGON, 1.0, 0.0,
+                 SectionGeometryRegistry::engineCurveIndex(e, QStringLiteral("PCIRC")), 0.0),
+             SWMM_OK);
+    emit layer->attributeChanged(QStringLiteral("C3"));
+    QVERIFY(changedRow(table.rowForName(QStringLiteral("PCIRC"))));
+    QCOMPARE(cell("PCIRC", links).data().toString(), QStringLiteral("C1, C3"));
+    QVERIFY(
+        sections->rename(sections->findByName(QStringLiteral("PCIRC")), QStringLiteral("PROUND")));
+    QTRY_COMPARE(rows(), QStringLiteral("FIRST SH1 PROUND PCHAN PASYM"));
+    QCOMPARE(rows(), listed());
+    QCOMPARE(cell("PROUND", links).data().toString(), QStringLiteral("C1, C3"));
+    QVERIFY(sections->create(QStringLiteral("PNEW")));
+    QTRY_COMPARE(rows(), QStringLiteral("FIRST SH1 PROUND PCHAN PASYM PNEW"));
+    QCOMPARE(rows(), listed());
+    sections->remove(sections->findByName(QStringLiteral("PNEW")));
+    QTRY_COMPARE(rows(), QStringLiteral("FIRST SH1 PROUND PCHAN PASYM"));
+
+    // A boundary row opens the Curve Editor on that boundary, as the table's Edit does.
+    QVERIFY(ComprehensiveEditorRegistry::instance().openForObject(
+        SWMMModelLayer::DataCurves, layer.get(), &undo,
+        table.objectNameAt(table.rowForName(QStringLiteral("PASYM"))), nullptr));
+    CurveEditorDialog *dlg = nullptr;
+    for (QWidget *w : QApplication::topLevelWidgets())
+        if (auto *d = qobject_cast<CurveEditorDialog *>(w); d && d->isVisible())
+            dlg = d;
+    QVERIFY(dlg);
+    auto *editor = dlg->findChild<SectionGeometryEditor *>(QStringLiteral("curve_sectionEditor"));
+    QVERIFY(editor && editor->isVisible() && editor->provider());
+    QVERIFY(editor->provider()->vertices() ==
+            sections->findByName(QStringLiteral("PASYM"))->vertices());
+    QPointer<CurveEditorDialog> closing = dlg;
+    dlg->close();
+    QTRY_VERIFY(!closing);
+}
+
+void TestSectionGeometryLink::dataTabDetailsSkipTheBoundaries()
+{
+    auto layer = openLayer(dataPath(QStringLiteral("polygon_links.inp")));
+    QVERIFY(layer);
+    AttributeTablePanel panel;
+    panel.resize(1200, 650);
+    panel.setProject(layer.get(), nullptr);
+    panel.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&panel));
+    panel.showDataCategory(SWMMModelLayer::DataCurves);
+    auto *view = panel.findChild<QTableView *>();
+    QVERIFY(view);
+    QAbstractItemModel *model = view->model();
+    QTRY_COMPARE(model->rowCount(), 5);
+    int records = -1;
+    for (int c = 0; c < model->columnCount(); ++c)
+        if (model->headerData(c, Qt::Horizontal).toString() ==
+            QStringLiteral("Detailed properties"))
+            records = c;
+    QVERIFY(records >= 0);
+    // Columns wider than the panel, whatever widths earlier runs saved: the clicked cell is
+    // scrolled into view.
+    for (int c = 0; c < model->columnCount(); ++c)
+        view->horizontalHeader()->resizeSection(c, 300);
+    const auto rowOf = [&](const QString &name) {
+        for (int r = 0; r < model->rowCount(); ++r)
+            if (model->index(r, 0).data().toString() == name)
+                return r;
+        return -1;
+    };
+    // With every row selected, the detailed properties of the table curves (FIRST, SH1) open, not
+    // of the boundaries; on a boundary row there are none to open.
+    const auto details = [&](const QString &name) {
+        view->selectAll();
+        const QModelIndex clicked = model->index(rowOf(name), records);
+        view->scrollTo(clicked);
+        const QPoint pos = view->visualRect(clicked).center();
+        if (!clicked.isValid() || view->indexAt(pos) != clicked)
+            return QStringLiteral("cell not under the click");
+        QString text;
+        QTimer::singleShot(0, &panel, [&] {
+            auto *menu = qobject_cast<QMenu *>(QApplication::activePopupWidget());
+            if (!menu)
+                return;
+            for (QAction *action : menu->actions())
+                if (action->text().startsWith(QStringLiteral("Edit detailed properties"))) {
+                    text = action->text();
+                    action->trigger();
+                }
+            menu->close();
+        });
+        emit view->customContextMenuRequested(pos);
+        return text;
+    };
+    QCOMPARE(details(QStringLiteral("SH1")),
+             QStringLiteral("Edit detailed properties for 2 objects…"));
+    auto *dialog = panel.findChild<QDialog *>(QStringLiteral("DataRecordsDialog"));
+    QVERIFY(dialog && dialog->isVisible());
+    QCOMPARE(dialog->windowTitle(), QStringLiteral("Properties — 2 selected"));
+    dialog->close();
+    QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+    QVERIFY(details(QStringLiteral("PASYM")).isEmpty());
 }
 
 void TestSectionGeometryLink::curveEditorListsTheBoundaries()
