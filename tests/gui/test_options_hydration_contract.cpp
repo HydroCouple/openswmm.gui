@@ -94,7 +94,7 @@ private slots:
     // §M.1 triggers, exercised against the engine ABI.
     void trigger1_projectOpen_syncsFlowUnitsFromEngine();
     void trigger2_tabActivation_flipsFacadeBetweenProjects();
-    void trigger3_externalMutation_writesEngineAndFiresFacade();
+    void trigger3_externalMutation_firesFacadeWithoutWritingEngine();
 
     // LINK_OFFSETS ABI round-trip — covers the second audit entry at the
     // engine layer. The engine's standard OPTIONS switch did not recognize
@@ -258,11 +258,14 @@ void TestOptionsHydrationContract::trigger2_tabActivation_flipsFacadeBetweenProj
 }
 
 // ---------------------------------------------------------------------------
-// §M.1 — Trigger 3: External mutation propagates engine + facade
+// §M.1 — Trigger 3: External mutation reaches the facade, not the engine
 // ---------------------------------------------------------------------------
 
-/** @brief Require changing flow units through the active facade to update engine/cache and emit exactly one MGD notification. */
-void TestOptionsHydrationContract::trigger3_externalMutation_writesEngineAndFiresFacade()
+/** @brief Require changing flow units through the active facade to update the cache and emit
+ *  exactly one MGD notification, leaving the engine alone: since 2026-12-16 only
+ *  SWMMVisProjectWindow::requestFlowUnitsChange writes FLOW_UNITS (it converts or keeps the
+ *  model's values; workplan FLOW_UNITS_AND_OFFSET_MODE_CONVERSION_AUDIT_PLAN_2026-12-16 §3.1). */
+void TestOptionsHydrationContract::trigger3_externalMutation_firesFacadeWithoutWritingEngine()
 {
     SWMM_Engine eA = makeEngineWithFlowUnits("CFS");
 
@@ -276,13 +279,12 @@ void TestOptionsHydrationContract::trigger3_externalMutation_writesEngineAndFire
     // Drain the rebind-fired unitsChanged so the spy count reflects mutation only.
     facadeSpy.clear();
 
-    // External mutation through the facade: simulates a Simulation Options
-    // dialog Apply or a scripted edit. Must write to the engine AND notify
-    // listeners.
-    UnitSystem::instance()->setFlowUnits(swmm_MGD, eA);
+    // External mutation through the facade: GUI state only. Must notify
+    // listeners and leave the engine to the project window's change path.
+    UnitSystem::instance()->setFlowUnits(swmm_MGD);
 
-    // Engine round-trip — the source-of-truth must have flipped.
-    QCOMPARE(readFlowUnitsFromEngine(eA), QStringLiteral("MGD"));
+    // The engine keeps its FLOW_UNITS.
+    QCOMPARE(readFlowUnitsFromEngine(eA), QStringLiteral("CFS"));
 
     // In-process — facade reflects the new value immediately.
     QCOMPARE(UnitSystem::instance()->flowUnits(), swmm_MGD);
