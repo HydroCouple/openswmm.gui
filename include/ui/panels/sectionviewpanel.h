@@ -16,6 +16,10 @@
  * that drives the property browser, and repaints on the model layer's
  * `attributeChanged` so an edit made anywhere — property grid, attribute
  * table, cross-section dialog — is reflected immediately.
+ *
+ * A link's cross-section is drawn on the section geometry editor's canvas, read-only, with the
+ * depth scrubber and status strip under it (issue #15 Phase 7); profiles, nodes and links with
+ * nothing to draw keep the painted drawing.
  * @copyright Copyright (c) 2026 Caleb Buahin. All rights reserved.
  */
 
@@ -28,13 +32,40 @@
 
 class QComboBox;
 class QLabel;
+class QStackedWidget;
 class QToolButton;
 class SWMMModelLayer;
 
+namespace openswmmvis::curve
+{
+class CurveProvider;
+}
+namespace openswmmvis::sectiongeometry
+{
+class SectionGeometryProvider;
+class SectionSource;
+} // namespace openswmmvis::sectiongeometry
+namespace openswmmvis::street
+{
+class StreetProvider;
+}
+namespace openswmmvis::transect
+{
+class TransectProvider;
+}
 namespace openswmmvis::sectionview
 {
+class ParametricSection;
+class SectionDepthScrubber;
+class SectionGeometryCanvas;
 class SectionPreviewWidget;
-}
+class SectionStatusStrip;
+class ShapePoints;
+class StreetSection;
+class TransectPoints;
+struct DiagramUnits;
+struct SectionDiagramModel;
+} // namespace openswmmvis::sectionview
 
 namespace openswmmvis::ui
 {
@@ -173,10 +204,39 @@ private:
      *   custom value. No setter recursion, engine write or refresh.
      */
     void syncVeCombo();
+    /*! Draw link \p linkIdx on the canvas page from the applied state: the boundary the engine
+     *  compiled, the link's geom values, or the transect, shape curve or street it is drawn from.
+     *  \p painted (its painted drawing) gives the header.
+     * @return False, with the canvas page unchanged, when there is nothing to draw it from. */
+    bool showOnCanvas(int linkIdx, const sectionview::SectionDiagramModel &painted,
+                      const sectionview::DiagramUnits &units);
+    /*! Redraw when \p transect is the one the shown IRREGULAR link is drawn from: the engine
+     *  rebuilds no conduit from a transect edit, so no attribute change says so. */
+    void onTransectEdited(openswmmvis::transect::TransectProvider *transect);
 
     QPointer<SWMMModelLayer> m_layer;
 
+    QStackedWidget *m_stack = nullptr; ///< m_preview, or m_canvasPage for a link's section
     sectionview::SectionPreviewWidget *m_preview = nullptr;
+    QWidget *m_canvasPage = nullptr;
+    QLabel *m_header = nullptr; ///< the link, its shape and its end elevations
+    sectionview::SectionGeometryCanvas *m_canvas = nullptr;
+    sectionview::SectionDepthScrubber *m_scrubber = nullptr;
+    sectionview::SectionStatusStrip *m_strip = nullptr;
+    sectiongeometry::SectionSource *m_source = nullptr; ///< the one of the copies below shown
+
+    /*! The shown link's section, copied from the applied state, one of each kind, updated in place
+     *  so a refresh of the same link keeps the view; made in the units of m_copiesSi. */
+    sectiongeometry::SectionGeometryProvider *m_polygon = nullptr;
+    sectionview::ParametricSection *m_parametric = nullptr;
+    transect::TransectProvider *m_transect = nullptr;
+    sectionview::TransectPoints *m_transectPoints = nullptr;
+    curve::CurveProvider *m_shapeCurve = nullptr;
+    sectionview::ShapePoints *m_shapePoints = nullptr;
+    street::StreetProvider *m_street = nullptr;
+    sectionview::StreetSection *m_streetSection = nullptr;
+    bool m_copiesSi = true;
+    QString m_shownTransect; ///< the transect the shown IRREGULAR link is drawn from
     QToolButton *m_sectionBtn = nullptr;
     QToolButton *m_profileBtn = nullptr;
     QLabel *m_veLabel = nullptr;

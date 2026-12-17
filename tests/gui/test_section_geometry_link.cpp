@@ -12,11 +12,13 @@
  * @copyright Copyright (c) 2026 Caleb Buahin. All rights reserved.
  */
 
+#include "core/unitsystem.h"
 #include "curve/curveprovider.h"
 #include "curve/curveregistry.h"
 #include "layers/swmmmodellayer.h"
 #include "map/mapcanvas.h"
 #include "map/mapundostack.h"
+#include "selection/selectionmanager.h"
 #include "sectiongeometry/sectiongeometryprovider.h"
 #include "sectiongeometry/sectiongeometryregistry.h"
 #include "street/streetprovider.h"
@@ -30,6 +32,7 @@
 #include "ui/dialogs/curveeditordialog.h"
 #include "ui/dialogs/dialoglayoutpersistence.h"
 #include "ui/dialogs/linkcompoundeditdialog.h"
+#include "ui/panels/sectionviewpanel.h"
 #include "ui/panels/swmmattributetablemodel.h"
 #include "ui/properties/linkcompoundeditref.h"
 #include "ui/properties/swmmlinkpropertyadapter.h"
@@ -75,9 +78,11 @@
 #include <QProgressBar>
 #include <QPushButton>
 #include <QRegularExpression>
+#include <QScopeGuard>
 #include <QSignalSpy>
 #include <QSlider>
 #include <QSpinBox>
+#include <QStackedWidget>
 #include <QTabWidget>
 #include <QTableView>
 #include <QTest>
@@ -452,6 +457,8 @@ private slots:
     void streetDraftsFollowTheModelUntilEdited();
     void curveEditorListsTheBoundaries();
     void objectBrowserListsTheBoundaries();
+    void sectionViewDrawsLinksOnTheReadOnlyCanvas();
+    void sectionViewFollowsTheLinkAndItsSource();
 };
 
 void TestSectionGeometryLink::shapeTableKnowsPolygon()
@@ -3124,6 +3131,284 @@ void TestSectionGeometryLink::objectBrowserListsTheBoundaries()
     sections->remove(sections->findByName(QStringLiteral("PCIRC")));
     QVERIFY(sections->create(QStringLiteral("PTWO")));
     QCOMPARE(rows(), QStringLiteral("FIRST SH1 PCHAN PNEW PTWO"));
+}
+
+namespace
+{
+//! The Section View dock's parts, found by name.
+struct SectionViewParts {
+    QStackedWidget *stack = nullptr;
+    QWidget *canvasPage = nullptr;
+    openswmmvis::sectionview::SectionGeometryCanvas *canvas = nullptr;
+    openswmmvis::sectionview::SectionDepthScrubber *scrubber = nullptr;
+    openswmmvis::sectionview::SectionStatusStrip *strip = nullptr;
+    QLabel *header = nullptr;
+    openswmmvis::sectionview::SectionPreviewWidget *preview = nullptr;
+    bool ok() const
+    {
+        return stack && canvasPage && canvas && scrubber && strip && header && preview;
+    }
+};
+
+SectionViewParts sectionViewParts(QWidget &dock)
+{
+    using namespace openswmmvis::sectionview;
+    SectionViewParts p;
+    p.stack = dock.findChild<QStackedWidget *>(QStringLiteral("sectionViewStack"));
+    p.canvasPage = dock.findChild<QWidget *>(QStringLiteral("sectionViewCanvasPage"));
+    p.canvas = dock.findChild<SectionGeometryCanvas *>(QStringLiteral("sectionViewCanvas"));
+    p.scrubber = dock.findChild<SectionDepthScrubber *>(QStringLiteral("sectionViewDepth"));
+    p.strip = dock.findChild<SectionStatusStrip *>(QStringLiteral("sectionViewStrip"));
+    p.header = dock.findChild<QLabel *>(QStringLiteral("sectionViewHeader"));
+    p.preview = dock.findChild<SectionPreviewWidget *>();
+    return p;
+}
+
+//! The provider's vertices as (x, y) and (bulge, 0) pairs: QPointF compares fuzzily, which is
+//! enough to tell two outlines apart.
+QVector<QPointF> verticesOf(const openswmmvis::sectiongeometry::SectionGeometryProvider &p)
+{
+    QVector<QPointF> out;
+    for (int i = 0; i < p.vertexCount(); ++i)
+        out << QPointF(p.vertexAt(i).x, p.vertexAt(i).y) << QPointF(p.vertexAt(i).bulge, 0.0);
+    return out;
+}
+} // namespace
+
+void TestSectionGeometryLink::sectionViewDrawsLinksOnTheReadOnlyCanvas()
+{
+    using namespace openswmmvis::sectionview;
+    using openswmmvis::sectiongeometry::SectionVertex;
+    using openswmmvis::ui::SectionViewPanel;
+    auto layer = openLayer(dataPath(QStringLiteral("section_view_dock.inp")));
+    QVERIFY(layer);
+    SWMM_Engine e = layer->engine();
+    const auto detach = qScopeGuard([] { UnitSystem::setActiveProject(nullptr); });
+    UnitSystem units; // the project's, as SWMMVis binds it
+    units.setFlowUnits(swmm_CMS);
+    UnitSystem::setActiveProject(&units);
+    SectionViewPanel dock;
+    dock.resize(420, 640);
+    dock.setProject(layer.get());
+    dock.show();
+    const SectionViewParts v = sectionViewParts(dock);
+    QVERIFY(v.ok());
+    QVERIFY(v.canvas->isReadOnly());
+    const auto showLink = [&dock](const char *name) {
+        dock.showObject(int(SWMMObjectRef::Link), QString::fromLatin1(name));
+    };
+
+    // POLYGON: the boundary the engine compiled, its arc included, at true size.
+    showLink("C1");
+    QCOMPARE(v.stack->currentWidget(), v.canvasPage);
+    QVERIFY(v.canvas->provider());
+    int n = 0, open = 1;
+    QCOMPARE(swmm_link_get_section_boundary(e, swmm_link_index(e, "C1"), nullptr, nullptr, nullptr,
+                                            &n, &open),
+             SWMM_OK);
+    QCOMPARE(v.canvas->provider()->vertexCount(), n);
+    QCOMPARE(v.canvas->provider()->isOpen(), open != 0);
+    QCOMPARE(v.canvas->provider()->scale(), 1.0);
+    QCOMPARE(v.canvas->provider()->unitSystem(), 1); // built in the project's units, SI
+    bool arc = false;
+    for (int i = 0; i < n; ++i)
+        arc |= v.canvas->provider()->vertexAt(i).bulge != 0.0;
+    QVERIFY(arc);
+    // The header names the link, its shape and curve, and both ends' invert and crown.
+    const QString head = v.header->text();
+    for (const QString &part :
+         {QStringLiteral("C1"), QStringLiteral("POLYGON — PARCH"),
+          QStringLiteral("Invert El. 10.00 / 9.00 m"), QStringLiteral("Crown El. 12.00 / 11.00 m")})
+        QVERIFY2(head.contains(part), qPrintable(head));
+    // The strip has the section's full values; the scrubber fills the drawing.
+    bool full = false;
+    for (const QLabel *label : v.strip->findChildren<QLabel *>())
+        full |= label->text().startsWith(QStringLiteral("Full depth"));
+    QVERIFY(full);
+    v.scrubber->setDepth(0.5);
+    QCOMPARE(v.canvas->waterDepth(), 0.5);
+    // Nothing done on the drawing reaches the section: a drag on a vertex moves nothing.
+    const QVector<QPointF> before = verticesOf(*v.canvas->provider());
+    const SectionVertex corner = v.canvas->provider()->vertexAt(1);
+    const QPointF at = v.canvas->mapFromModel({corner.x, corner.y});
+    QTest::mousePress(v.canvas, Qt::LeftButton, {}, at.toPoint());
+    QTest::mouseMove(v.canvas, (at + QPointF(20, -20)).toPoint());
+    QTest::mouseRelease(v.canvas, Qt::LeftButton, {}, (at + QPointF(20, -20)).toPoint());
+    QCOMPARE(verticesOf(*v.canvas->provider()), before);
+
+    // A standard shape at the link's values; IRREGULAR, CUSTOM and STREET through their
+    // transect, shape curve and street.
+    showLink("C2");
+    QCOMPARE(v.stack->currentWidget(), v.canvasPage);
+    QVERIFY(v.canvas->parametricSection());
+    QCOMPARE(v.canvas->parametricSection()->shape(), int(SWMM_XSECT_CIRCULAR));
+    QCOMPARE(v.canvas->parametricSection()->geom(1), 1.0);
+    QVERIFY(v.header->text().contains(QStringLiteral("C2")));
+    showLink("C3");
+    QCOMPARE(v.stack->currentWidget(), v.canvasPage);
+    QVERIFY(dynamic_cast<TransectPoints *>(v.canvas->points()));
+    QCOMPARE(v.canvas->points()->vertices().size(), 4);
+    showLink("C4");
+    QVERIFY(dynamic_cast<ShapePoints *>(v.canvas->points()));
+    showLink("C5");
+    QVERIFY(dynamic_cast<StreetSection *>(v.canvas->points()));
+
+    // V:H: the true shape by default, even for a flat street; Auto is the canvas's own ratio; a
+    // ratio picked is held; the profile keeps its own.
+    QCOMPARE(v.canvas->verticalExaggeration(), 1.0);
+    dock.setVerticalExaggeration(0.0);
+    QVERIFY(v.canvas->verticalExaggeration() > 1.0);
+    dock.setVerticalExaggeration(5.0);
+    QCOMPARE(v.canvas->verticalExaggeration(), 5.0);
+    dock.setMode(SectionViewPanel::Mode::Profile);
+    QCOMPARE(v.stack->currentWidget(), v.preview);
+    QCOMPARE(dock.verticalExaggeration(), 10.0);
+    dock.setVerticalExaggeration(20.0);
+    QCOMPARE(v.canvas->verticalExaggeration(), 5.0);
+    dock.setMode(SectionViewPanel::Mode::Section);
+    QCOMPARE(v.stack->currentWidget(), v.canvasPage);
+    QCOMPARE(v.canvas->verticalExaggeration(), 5.0);
+
+    // Pumps and DUMMY links keep the painted drawing and its reason; so does a node.
+    showLink("P1");
+    QCOMPARE(v.stack->currentWidget(), v.preview);
+    QCOMPARE(v.preview->model().emptyText, QStringLiteral("Pumps have no cross-section."));
+    showLink("C6");
+    QCOMPARE(v.stack->currentWidget(), v.preview);
+    QCOMPARE(v.preview->model().emptyText, QStringLiteral("DUMMY sections carry no geometry."));
+    dock.showObject(int(SWMMObjectRef::Node), QStringLiteral("J1"));
+    QCOMPARE(v.stack->currentWidget(), v.preview);
+    QVERIFY(!v.preview->model().polys.isEmpty());
+    // Nothing selected: the placeholder, whatever was shown before.
+    showLink("C1");
+    dock.clearSelection();
+    QCOMPARE(v.stack->currentWidget(), v.preview);
+}
+
+void TestSectionGeometryLink::sectionViewFollowsTheLinkAndItsSource()
+{
+    using namespace openswmmvis::sectionview;
+    using openswmmvis::sectiongeometry::SectionVertex;
+    namespace sg = openswmmvis::sectiongeometry;
+    using openswmmvis::ui::SectionViewPanel;
+    auto layer = openLayer(dataPath(QStringLiteral("section_view_dock.inp")));
+    QVERIFY(layer);
+    SWMM_Engine e = layer->engine();
+    const auto detach = qScopeGuard([] { UnitSystem::setActiveProject(nullptr); });
+    UnitSystem units; // the project's, as SWMMVis binds it
+    units.setFlowUnits(swmm_CMS);
+    UnitSystem::setActiveProject(&units);
+    SectionViewPanel dock;
+    dock.resize(420, 640);
+    dock.setProject(layer.get());
+    dock.show();
+    const SectionViewParts v = sectionViewParts(dock);
+    QVERIFY(v.ok());
+    dock.showObject(int(SWMMObjectRef::Link), QStringLiteral("C1"));
+    QVERIFY(v.canvas->provider());
+    const double fitted = v.canvas->pixelsPerUnit();
+    QWheelEvent wheel(QPointF(100, 100), v.canvas->mapToGlobal(QPointF(100, 100)), QPoint(),
+                      QPoint(0, 120), Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase, false);
+    QCoreApplication::sendEvent(v.canvas, &wheel);
+    const double zoomed = v.canvas->pixelsPerUnit();
+    QVERIFY(zoomed > fitted);
+
+    // The curve saved elsewhere (the Curve Editor's Apply) rebuilds C1: the dock draws the new
+    // boundary and keeps the view on the same link.
+    auto *reg = qobject_cast<sg::SectionGeometryRegistry *>(layer->ensureSectionGeometryRegistry());
+    QVERIFY(reg);
+    sg::SectionGeometryProvider *parch = reg->findByName(QStringLiteral("PARCH"));
+    QVERIFY(parch);
+    QVERIFY(parch->setAllVertices(
+        {{-1.0, 0.0, 0.0}, {1.0, 0.0, 0.0}, {1.0, 2.0, 1.0}, {-1.0, 2.0, 0.0}}));
+    QCOMPARE(reg->saveToEngine(e, QStringLiteral("PARCH")), 1);
+    double top = 0.0;
+    for (int i = 0; i < v.canvas->provider()->vertexCount(); ++i)
+        top = std::max(top, v.canvas->provider()->vertexAt(i).y);
+    QVERIFY2(near(top, 2.0), qPrintable(QString::number(top))); // the roof's springing line
+    QCOMPARE(v.canvas->pixelsPerUnit(), zoomed);
+    QVERIFY(v.header->text().contains(QStringLiteral("Crown El. 13.00 / 12.00 m")));
+
+    // Another link is a new drawing, fitted; the same link shown again keeps its view.
+    dock.showObject(int(SWMMObjectRef::Link), QStringLiteral("C2"));
+    dock.showObject(int(SWMMObjectRef::Link), QStringLiteral("C1"));
+    QVERIFY(v.canvas->pixelsPerUnit() != zoomed);
+    const double refitted = v.canvas->pixelsPerUnit();
+    QCoreApplication::sendEvent(v.canvas, &wheel);
+    const double again = v.canvas->pixelsPerUnit();
+    dock.showObject(int(SWMMObjectRef::Link), QStringLiteral("C1"));
+    QCOMPARE(v.canvas->pixelsPerUnit(), again);
+    QVERIFY(again != refitted);
+    // A node shown between: the link is a new drawing again.
+    dock.showObject(int(SWMMObjectRef::Node), QStringLiteral("J1"));
+    dock.showObject(int(SWMMObjectRef::Link), QStringLiteral("C1"));
+    QCOMPARE(v.canvas->pixelsPerUnit(), refitted);
+
+    // An edit of the transect C3 is drawn from reaches the dock too (the engine rebuilds no
+    // conduit from it, so no attribute change says so).
+    dock.showObject(int(SWMMObjectRef::Link), QStringLiteral("C3"));
+    auto *transects =
+        qobject_cast<openswmmvis::transect::TransectRegistry *>(layer->ensureTransectRegistry());
+    QVERIFY(transects);
+    openswmmvis::transect::TransectProvider *t1 = transects->findByName(QStringLiteral("T1"));
+    QVERIFY(t1);
+    const auto span = [&v] { // 3 m from the bed to the banks, 4 m once the bed is 1 m lower
+        double low = 1e9, high = -1e9;
+        for (const SectionVertex &p : v.canvas->points()->vertices()) {
+            low = std::min(low, p.y);
+            high = std::max(high, p.y);
+        }
+        return high - low;
+    };
+    QVERIFY2(near(span(), 3.0), qPrintable(QString::number(span())));
+    QVERIFY(t1->setElevationAt(1, -1.0));
+    QVERIFY2(near(span(), 4.0), qPrintable(QString::number(span())));
+
+    // The link's own values edited (the property grid): a standard shape, and a CUSTOM conduit's
+    // full depth, are drawn at them.
+    const auto setDepth = [e](const char *link, double depth) {
+        const int idx = swmm_link_index(e, link);
+        int shape = -1;
+        double g[4]{};
+        return swmm_link_get_xsect(e, idx, &shape, &g[0], &g[1], &g[2], &g[3]) == SWMM_OK &&
+               swmm_link_set_xsect(e, idx, shape, depth, g[1], g[2], g[3]) == SWMM_OK;
+    };
+    dock.showObject(int(SWMMObjectRef::Link), QStringLiteral("C2"));
+    QVERIFY(setDepth("C2", 1.5));
+    emit layer->attributeChanged(QStringLiteral("C2"));
+    QCOMPARE(v.canvas->parametricSection()->geom(1), 1.5);
+    dock.showObject(int(SWMMObjectRef::Link), QStringLiteral("C4"));
+    QCOMPARE(v.canvas->points()->scale(), 2.0);
+    QVERIFY(setDepth("C4", 3.0));
+    emit layer->attributeChanged(QStringLiteral("C4"));
+    QCOMPARE(v.canvas->points()->scale(), 3.0);
+
+    // Other units (another project, or FLOW_UNITS changed): the section is drawn in them.
+    dock.showObject(int(SWMMObjectRef::Link), QStringLiteral("C5"));
+    const auto labeledIn = [&v](const QString &unit) {
+        for (const SectionPoints::Dimension &d : v.canvas->points()->dimensions())
+            if (d.label.endsWith(unit))
+                return true;
+        return false;
+    };
+    const auto fullValues = [&v] {
+        return v.strip->findChild<QLabel *>(QStringLiteral("sectionFullValues"))->text();
+    };
+    const auto depthSuffix = [&v] {
+        return v.scrubber->findChild<QDoubleSpinBox *>(QStringLiteral("sectionDepthSpin"))
+            ->suffix();
+    };
+    QVERIFY(labeledIn(QStringLiteral(" m")));
+    QVERIFY(!labeledIn(QStringLiteral(" ft")));
+    QVERIFY2(fullValues().contains(QStringLiteral(" m ·")), qPrintable(fullValues()));
+    QCOMPARE(depthSuffix(), QStringLiteral(" m"));
+    units.setFlowUnits(swmm_CFS);
+    dock.refresh();
+    QVERIFY(labeledIn(QStringLiteral(" ft")));
+    QVERIFY2(fullValues().contains(QStringLiteral(" ft ·")), qPrintable(fullValues()));
+    QCOMPARE(depthSuffix(), QStringLiteral(" ft"));
+    dock.showObject(int(SWMMObjectRef::Link), QStringLiteral("C1"));
+    QCOMPARE(v.canvas->provider()->unitSystem(), 0); // US
 }
 
 QTEST_MAIN(TestSectionGeometryLink)

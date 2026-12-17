@@ -45,6 +45,12 @@ namespace openswmmvis::sectionview
  */
 [[nodiscard]] double profileMaxExaggeration() noexcept;
 
+/*! The boundary the engine compiled for POLYGON link \p linkIdx: counter-clockwise, invert at
+ *  y = 0, project units, arcs as bulges; empty when it holds none (a model still being built).
+ *  \p open receives the section's open flag. */
+[[nodiscard]] QVector<sectiongeometry::SectionVertex> linkBoundary(SWMM_Engine engine, int linkIdx,
+                                                                   bool *open);
+
 /*! Unit-presentation context shared by every builder. */
 struct DiagramUnits {
     QString lengthLabel = QStringLiteral("m"); //!< "ft" or "m".

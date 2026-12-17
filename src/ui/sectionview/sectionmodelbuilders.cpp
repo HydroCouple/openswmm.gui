@@ -175,26 +175,6 @@ void addBoundaryGeometry(SectionDiagramModel &m,
     m.dims << widthDim;
 }
 
-/*! The boundary the engine compiled for a POLYGON link, in project units with its arcs, or
- * empty when it holds none (a model still being built). */
-QVector<sectiongeometry::SectionVertex> linkBoundary(SWMM_Engine engine, int linkIdx, bool *open)
-{
-    int n = 0, isOpen = 0;
-    if (swmm_link_get_section_boundary(engine, linkIdx, nullptr, nullptr, nullptr, &n, &isOpen) !=
-            SWMM_OK ||
-        n < 3)
-        return {};
-    QVector<double> x(n), y(n), bulge(n);
-    if (swmm_link_get_section_boundary(engine, linkIdx, x.data(), y.data(), bulge.data(), &n,
-                                       &isOpen) != SWMM_OK)
-        return {};
-    QVector<sectiongeometry::SectionVertex> out(n);
-    for (int i = 0; i < n; ++i)
-        out[i] = {x[i], y[i], bulge[i]};
-    *open = isOpen != 0;
-    return out;
-}
-
 /*! Section outline + the two dimensions every section carries.
  * @param[in,out] m Append-only diagram; prior geometry/annotations retained.
  * @param[in] sampler Borrowed independent sampler, invalid/empty outline no-op.
@@ -652,6 +632,26 @@ QString dividerTypeName(int type)
 }
 
 } // namespace
+
+/*! The boundary the engine compiled for a POLYGON link, in project units with its arcs, or
+ * empty when it holds none (a model still being built). */
+QVector<sectiongeometry::SectionVertex> linkBoundary(SWMM_Engine engine, int linkIdx, bool *open)
+{
+    int n = 0, isOpen = 0;
+    if (swmm_link_get_section_boundary(engine, linkIdx, nullptr, nullptr, nullptr, &n, &isOpen) !=
+            SWMM_OK ||
+        n < 3)
+        return {};
+    QVector<double> x(n), y(n), bulge(n);
+    if (swmm_link_get_section_boundary(engine, linkIdx, x.data(), y.data(), bulge.data(), &n,
+                                       &isOpen) != SWMM_OK)
+        return {};
+    QVector<sectiongeometry::SectionVertex> out(n);
+    for (int i = 0; i < n; ++i)
+        out[i] = {x[i], y[i], bulge[i]};
+    *open = isOpen != 0;
+    return out;
+}
 
 double storageSurfaceArea(SWMM_Engine engine, int nodeIdx, double depth)
 {

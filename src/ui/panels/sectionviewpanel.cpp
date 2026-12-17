@@ -10,22 +10,40 @@
 #include "ui/panels/sectionviewpanel.h"
 
 #include "core/unitsystem.h"
+#include "curve/curveprovider.h"
 #include "layers/swmmmodellayer.h"
+#include "sectiongeometry/sectiongeometryprovider.h"
 #include "selection/selectionmanager.h"
+#include "street/streetprovider.h"
+#include "street/streetregistry.h"
+#include "transect/transectprovider.h"
+#include "transect/transectregistry.h"
+#include "ui/properties/xsectshapegeom.h"
+#include "ui/sectionview/parametricsection.h"
+#include "ui/sectionview/sectiondepthscrubber.h"
+#include "ui/sectionview/sectiongeometrycanvas.h"
 #include "ui/sectionview/sectionmodelbuilders.h"
 #include "ui/sectionview/sectionpreviewwidget.h"
+#include "ui/sectionview/sectionstatusstrip.h"
+#include "ui/sectionview/shapepoints.h"
+#include "ui/sectionview/streetsection.h"
+#include "ui/sectionview/transectpoints.h"
 
+#include <openswmm/engine/openswmm_infrastructure.h>
 #include <openswmm/engine/openswmm_links.h>
 #include <openswmm/engine/openswmm_nodes.h>
+#include <openswmm/engine/openswmm_tables.h>
 
 #include <QComboBox>
 #include <QSignalBlocker>
 #include <QHBoxLayout>
 #include <QLabel>
+#include <QStackedWidget>
 #include <QToolButton>
 #include <QVBoxLayout>
 #include <QWidget>
 
+#include <cmath>
 #include <utility>
 
 namespace openswmmvis::ui
@@ -53,6 +71,8 @@ DiagramUnits currentUnits()
     }
     return u;
 }
+
+constexpr int kShapeCurveType = 4; // swmm_table_get_type's CURVE_SHAPE
 
 } // namespace
 
@@ -121,7 +141,39 @@ void SectionViewPanel::buildUi()
 
     m_preview = new SectionPreviewWidget(central);
     m_preview->setPlaceholderText(tr("Select a node or link on the map to see its section."));
-    vlay->addWidget(m_preview, 1);
+
+    // A link's cross-section: the section geometry editor's canvas, read-only, with the depth
+    // scrubber filling it with water and the status strip's full values.
+    m_canvasPage = new QWidget(central);
+    m_canvasPage->setObjectName(QStringLiteral("sectionViewCanvasPage"));
+    auto *page = new QVBoxLayout(m_canvasPage);
+    page->setContentsMargins(0, 0, 0, 0);
+    page->setSpacing(4);
+    m_header = new QLabel(m_canvasPage);
+    m_header->setObjectName(QStringLiteral("sectionViewHeader"));
+    m_header->setTextFormat(Qt::PlainText);
+    m_header->setWordWrap(true);
+    m_canvas = new sectionview::SectionGeometryCanvas(m_canvasPage);
+    m_canvas->setObjectName(QStringLiteral("sectionViewCanvas"));
+    m_canvas->setAccessibleName(tr("Cross-section drawing"));
+    m_canvas->setReadOnly(true);
+    m_canvas->setVerticalExaggeration(m_sectionVe);
+    m_scrubber = new sectionview::SectionDepthScrubber(m_canvasPage);
+    m_scrubber->setObjectName(QStringLiteral("sectionViewDepth"));
+    m_strip = new sectionview::SectionStatusStrip(m_canvasPage);
+    m_strip->setObjectName(QStringLiteral("sectionViewStrip"));
+    page->addWidget(m_header);
+    page->addWidget(m_canvas, 1);
+    page->addWidget(m_scrubber);
+    page->addWidget(m_strip);
+    connect(m_scrubber, &sectionview::SectionDepthScrubber::depthChanged, m_canvas,
+            &sectionview::SectionGeometryCanvas::setWaterDepth);
+
+    m_stack = new QStackedWidget(central);
+    m_stack->setObjectName(QStringLiteral("sectionViewStack"));
+    m_stack->addWidget(m_preview);
+    m_stack->addWidget(m_canvasPage);
+    vlay->addWidget(m_stack, 1);
 
     setWidget(central);
 
@@ -189,6 +241,9 @@ void SectionViewPanel::setVerticalExaggeration(double ve)
     if (qFuzzyCompare(slot + 1.0, ve + 1.0))
         return;
     slot = ve;
+    // The canvas draws the section only, so it holds the section's ratio (0 = its own).
+    if (m_mode != Mode::Profile)
+        m_canvas->setVerticalExaggeration(ve);
 
     // Keep the combo honest when the value is set programmatically — the same
     // state edited through two surfaces has to stay in step (CLAUDE.md §5.1).
@@ -215,6 +270,7 @@ void SectionViewPanel::clearSelection()
     m_objectName.clear();
     updateModeButtons();
     m_preview->setModel(SectionDiagramModel{});
+    m_stack->setCurrentWidget(m_preview);
 }
 
 void SectionViewPanel::showObject(int objectType, const QString &name)
@@ -229,8 +285,10 @@ void SectionViewPanel::showObject(int objectType, const QString &name)
     // A different object is a different drawing at a different scale, so the
     // previous zoom means nothing. Re-selecting the SAME object (e.g. a
     // selection signal re-fired after an edit) leaves the view alone.
-    if (subjectChanged)
+    if (subjectChanged) {
         m_preview->zoomToExtents();
+        m_canvas->zoomToExtents();
+    }
 }
 
 void SectionViewPanel::onObjectEditedExternally(const QString &name)
@@ -247,10 +305,13 @@ void SectionViewPanel::refresh()
         return;
 
     SWMM_Engine engine = m_layer ? m_layer->engine() : nullptr;
+    m_shownTransect.clear();
     if (!engine || m_objectName.isEmpty() || m_objectType == SWMMObjectRef::Unknown) {
         m_preview->setModel(SectionDiagramModel{});
+        m_stack->setCurrentWidget(m_preview);
         return;
     }
+    bool onCanvas = false;
 
     const DiagramUnits units = currentUnits();
     const QByteArray utf8 = m_objectName.toUtf8();
@@ -279,6 +340,12 @@ void SectionViewPanel::refresh()
             m_preview->setModel(std::move(m));
         } else {
             SectionDiagramModel m = sectionview::buildLinkSection(engine, idx, units);
+            // Drawn on the canvas when there is something to draw it from; the painted drawing
+            // keeps a pump, a DUMMY link and a section the engine has not resolved.
+            if (m.emptyText.isEmpty() && showOnCanvas(idx, m, units)) {
+                onCanvas = true;
+                break;
+            }
             // A cross-section is drawn at 1:1 by default: stretching it to
             // fill a non-square pane misreports the barrel's shape, which is
             // the whole point of the drawing. The combo can still pin another
@@ -312,6 +379,152 @@ void SectionViewPanel::refresh()
         break;
     }
     }
+    m_stack->setCurrentWidget(onCanvas ? m_canvasPage : m_preview);
+}
+
+bool SectionViewPanel::showOnCanvas(int linkIdx, const SectionDiagramModel &painted,
+                                    const DiagramUnits &units)
+{
+    SWMM_Engine engine = m_layer->engine();
+    int shape = -1;
+    double g[4]{};
+    if (swmm_link_get_xsect(engine, linkIdx, &shape, &g[0], &g[1], &g[2], &g[3]) != SWMM_OK)
+        return false;
+
+    // The transect, shape and street copies are drawn in the units they were made in.
+    if (units.si != m_copiesSi) {
+        m_canvas->setPoints(nullptr);
+        m_scrubber->setProvider(nullptr);
+        m_strip->setProvider(nullptr);
+        m_source = nullptr;
+        delete m_transect; // and its points
+        delete m_shapeCurve;
+        delete m_street;
+        m_transect = nullptr;
+        m_transectPoints = nullptr;
+        m_shapeCurve = nullptr;
+        m_shapePoints = nullptr;
+        m_street = nullptr;
+        m_streetSection = nullptr;
+        m_copiesSi = units.si;
+    }
+
+    const auto nameAt = [](const char *id) { return id ? QString::fromUtf8(id) : QString(); };
+    const int ref = std::isfinite(g[0]) ? int(std::lround(g[0])) : -1;
+    sectiongeometry::SectionSource *source = nullptr;
+    if (shape == SWMM_XSECT_POLYGON) {
+        bool open = false;
+        const QVector<sectiongeometry::SectionVertex> boundary =
+            sectionview::linkBoundary(engine, linkIdx, &open);
+        if (boundary.isEmpty())
+            return false;
+        if (!m_polygon)
+            m_polygon = new sectiongeometry::SectionGeometryProvider(QString(), this);
+        m_polygon->setUnitSystem(units.si ? 1 : 0);
+        if (!m_polygon->setParams({boundary, 1.0, open}))
+            return false;
+        if (m_canvas->provider() != m_polygon)
+            m_canvas->setProvider(m_polygon);
+        source = m_polygon;
+    } else if (shape == kXsectIrregularId) {
+        auto *registry =
+            qobject_cast<transect::TransectRegistry *>(m_layer->ensureTransectRegistry());
+        const QString name = ref >= 0 && ref < swmm_transect_count(engine)
+                                 ? nameAt(swmm_transect_id(engine, ref))
+                                 : QString();
+        const transect::TransectProvider *live = registry ? registry->findByName(name) : nullptr;
+        if (!live)
+            return false;
+        if (!m_transect) {
+            m_transect = new transect::TransectProvider(QString(), this);
+            m_transectPoints = new sectionview::TransectPoints(m_transect, units.si, m_transect);
+        }
+        m_transect->setParams(live->params());
+        if (m_canvas->points() != m_transectPoints)
+            m_canvas->setPoints(m_transectPoints);
+        m_shownTransect = name;
+        connect(registry, &transect::TransectRegistry::providerPointsChanged, this,
+                &SectionViewPanel::onTransectEdited, Qt::UniqueConnection);
+        connect(registry, &transect::TransectRegistry::providerMetadataChanged, this,
+                &SectionViewPanel::onTransectEdited, Qt::UniqueConnection);
+        source = m_transectPoints;
+    } else if (shape == kXsectCustomId) {
+        // The SHAPE curve as the engine holds it, at the conduit's full depth (geom1).
+        const int curve = std::isfinite(g[1]) ? int(std::lround(g[1])) : -1;
+        int type = -1, n = 0;
+        if (curve < 0 || swmm_table_get_type(engine, curve, &type) != SWMM_OK ||
+            type != kShapeCurveType || swmm_table_get_point_count(engine, curve, &n) != SWMM_OK ||
+            n < 2)
+            return false;
+        QVector<curve::CurvePoint> points(n);
+        for (int i = 0; i < n; ++i)
+            if (swmm_table_get_point(engine, curve, i, &points[i].x, &points[i].y) != SWMM_OK)
+                return false;
+        if (!m_shapeCurve) {
+            m_shapeCurve = new curve::CurveProvider(QString(), curve::CurveType::Shape, this);
+            m_shapePoints =
+                new sectionview::ShapePoints(m_shapeCurve, g[0], units.si, m_shapeCurve);
+        }
+        if (!m_shapeCurve->setParams({curve::CurveType::Shape, points}))
+            return false;
+        m_shapePoints->setFullDepth(g[0]);
+        if (m_canvas->points() != m_shapePoints)
+            m_canvas->setPoints(m_shapePoints);
+        source = m_shapePoints;
+    } else if (shape == kXsectStreetId) {
+        auto *registry = qobject_cast<street::StreetRegistry *>(m_layer->ensureStreetRegistry());
+        const QString name = ref >= 0 && ref < swmm_street_count(engine)
+                                 ? nameAt(swmm_street_id(engine, ref))
+                                 : QString();
+        const street::StreetProvider *live = registry ? registry->findByName(name) : nullptr;
+        if (!live)
+            return false;
+        if (!m_street) {
+            m_street = new street::StreetProvider(QString(), this);
+            m_streetSection = new sectionview::StreetSection(m_street, units.si, m_street);
+        }
+        m_street->setParams(live->params());
+        if (m_canvas->points() != m_streetSection)
+            m_canvas->setPoints(m_streetSection);
+        source = m_streetSection;
+    } else {
+        if (!m_parametric)
+            m_parametric = new sectionview::ParametricSection(this);
+        m_parametric->setGeometry(shape, g[0], g[1], g[2], g[3], units.si);
+        if (m_canvas->parametricSection() != m_parametric)
+            m_canvas->setParametricSection(m_parametric);
+        source = m_parametric;
+    }
+
+    if (source != m_source) {
+        m_source = source;
+        m_scrubber->setProvider(source);
+        m_strip->setProvider(source);
+    }
+    m_canvas->setUnitsSuffix(units.lengthLabel);
+    m_scrubber->setUnitsSuffix(units.lengthLabel);
+    m_strip->setUnitsSuffix(units.lengthLabel);
+
+    // The painted drawing's words: the link and its shape, then its end elevations.
+    QStringList facts;
+    for (const sectionview::DiagramLeader &leader : painted.leaders)
+        facts << leader.text;
+    int barrels = 1;
+    if (swmm_link_get_barrels(engine, linkIdx, &barrels) == SWMM_OK && barrels > 1)
+        facts << tr("Barrels %1").arg(barrels);
+    QString header = painted.title;
+    if (!painted.subtitle.isEmpty())
+        header += QStringLiteral(" · ") + painted.subtitle;
+    if (!facts.isEmpty())
+        header += QLatin1Char('\n') + facts.join(QStringLiteral(" · "));
+    m_header->setText(header);
+    return true;
+}
+
+void SectionViewPanel::onTransectEdited(transect::TransectProvider *transect)
+{
+    if (transect && !m_shownTransect.isEmpty() && transect->name() == m_shownTransect)
+        refresh();
 }
 
 } // namespace openswmmvis::ui
