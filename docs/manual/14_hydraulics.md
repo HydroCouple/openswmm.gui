@@ -905,7 +905,7 @@ a drawing of the section; there a change is applied as you make it.
 
 \fig{14_xsection_editor.png, The cross-section editor: shape gallery; parameters form; section geometry editor}
 
-#### The section geometry editor
+#### The section geometry editor {#manual_section_geometry_editor}
 
 The editor has a drawing, a depth scrubber under it, two tabs below, and a
 status strip at the bottom.
@@ -986,7 +986,11 @@ simplified to fit, and the note says so. A transect whose outline touches
 itself cannot be converted.
 
 The **Section View** dock (**View → Panels → Section View**, `Ctrl+9`) draws
-the section of whatever link is selected, without opening a dialog.
+the section of whatever link is selected on the same drawing, with its depth
+scrubber and status strip, without opening a dialog. There the drawing is
+read-only: it zooms and pans but edits nothing. With results loaded, the water
+stands at the link's depth at the time on the results slider
+(\ref manual_object_browser).
 
 \fig{14_xsection_polygon_editor.png, A POLYGON conduit in the cross-section editor with its vertices; arc handles and the Vertices table}
 

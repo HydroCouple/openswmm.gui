@@ -67,7 +67,7 @@ ordinary junction or outfall.
 Select conduit `ST_A` on the map and open the **Section View** dock
 (`Ctrl+9`, or **View → Panels → Section View**). With **Section**
 pressed, the panel draws the street cross-section it was built from and the
-subtitle reads `STREET — ST_MAIN`. Set **V:H** to **5:1** or **10:1** to see
+header above the drawing reads `STREET — ST_MAIN`. Set **V:H** to **5:1** or **10:1** to see
 the 4 % cross slope and the depressed gutter more clearly. The supplied
 geometry has a 20 ft half-roadway and a 0.5 ft curb; step 3 explains the
 unusually deep depression in this fixture.

@@ -329,7 +329,7 @@ or the cross-section dialog shows up immediately.
 
 | Selected | What is drawn |
 |---|---|
-| **Link — Section** | True-shape cross-section sampled from the engine, dimensioned for full depth and maximum width, with invert and crown elevations leadered from each end node's invert plus the link's offset there. A sloping run reports both ends; a flat one collapses to a single value |
+| **Link — Section** | The cross-section on the section geometry editor's drawing (\ref manual_section_geometry_editor), read-only, with its depth scrubber and status strip. A header names the link, its shape and its curve, transect or street, and the invert and crown elevations from each end node's invert plus the link's offset there. A sloping run reports both ends; a flat one collapses to a single value. A pump, a `DUMMY` link or a section the engine cannot build shows the reason instead |
 | **Link — Profile** | Longitudinal profile between the two nodes: both structures rim-to-invert, the ground line, the barrel drawn at its true crown and invert elevations including offsets, the upstream offset dimension, and length and slope along the barrel axis |
 | **Node** | Node profile — the structure, rim and invert, every connecting link stubbed at its own invert offset (inbound left, outbound right, ordered by invert like a manhole schedule), plus a plan-view inset of link headings. Up to eight connections are drawn and the footer notes any remainder |
 | Anything else | *"No section view for this object type."* |
@@ -350,8 +350,22 @@ a percent slope is unreadable at true aspect. Both choices persist across
 selections, and whatever ratio is in force is stated on the drawing — `1:1`
 reads *true scale (V:H 1:1)*.
 
-The blue fill in these previews represents the authored cross-section geometry;
-it is not a simulated water level. C1 is a trapezoidal open channel 3 ft deep
+On a link's section the mouse wheel zooms, dragging with the middle button
+pans, and double-clicking with the middle button fits the section to the view.
+Nothing on the drawing edits the section; the **Cross Section** row's editor
+does that. The **Depth** slider fills the section with water and reads off the
+area, top width, hydraulic radius and wetted perimeter at that depth. The
+drawing follows edits of the link and of the curve, transect or street it is
+drawn from, and keeps its zoom while the same link stays selected.
+
+With results loaded, the water stands at the link's computed depth in the
+active run at the time on the results slider, and a line under the header names
+the run, the time and the depth. Moving the results slider moves the water. The
+**Depth** slider can still be dragged; the next time step puts the water back
+at the computed depth.
+
+The blue fill in the profile and node drawings represents the authored
+geometry; it is not a simulated water level. C1 is a trapezoidal open channel 3 ft deep
 and 35 ft wide at the crown. Its longitudinal preview runs from J1 to J5.
 
 \fig{10_section_view_link.png, The Section View showing a conduit cross-section at the 1:1 default}
@@ -369,7 +383,9 @@ All three docks and the map are views onto one model, and they stay in step:
 - A cell edit in the Attribute Table refreshes the same object's rows in the
   Properties panel — and the reverse. A refresh never bounces back as a second
   edit.
-- The Section View redraws whenever an attribute of the selected object changes.
+- The Section View redraws whenever an attribute of the selected object
+  changes, and when the curve, transect or street a selected link's section is
+  drawn from changes.
 - Adding or deleting objects refreshes the Object Browser, so counts and rows
   track the model.
 - Property edits and cell edits go onto the same undo stack as map edits, so
