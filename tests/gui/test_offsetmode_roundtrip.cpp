@@ -24,18 +24,22 @@
  */
 
 #include "layers/swmmmodellayer.h"
+#include "map/swmmlayeritem.h"
 #include "ui/linkoffsetdisplay.h"
 #include "ui/panels/swmmattributetablemodel.h"
 #include "ui/properties/swmmlinkpropertyadapter.h"
 
 #include <QDir>
 #include <QFile>
+#include <QImage>
 #include <QObject>
+#include <QPainter>
 #include <QString>
 #include <QStringList>
 #include <QTest>
 
 #include <memory>
+#include <optional>
 
 #include <openswmm/engine/openswmm_links.h>
 #include <openswmm/engine/openswmm_model.h>
@@ -315,6 +319,40 @@ private slots:
                     .startsWith(QStringLiteral("Upstream Offset")));
         QVERIFY(headerFor(QStringLiteral("link_offset_dn"))
                     .startsWith(QStringLiteral("Downstream Offset")));
+    }
+
+    //! Plan O4: a map label on an offset reads as the attribute table shows it (an elevation in
+    //! ELEVATION mode) and follows a mode change, which edits no stored value. identifyByName
+    //! keeps the stored depth, which theming and plugins read.
+    void mapLabelsShowOffsetsInTheOffsetMode()
+    {
+        auto layer = openLayer(QStringLiteral("offset_authored_fixture.inp"));
+        QVERIFY(layer);
+        auto config = layer->labelConfig();
+        config.enabled = true;
+        config.fieldName = QStringLiteral("inletOffset");
+        layer->setLabelConfig(config);
+
+        const int ok = layer->linkIndex(QStringLiteral("C_OK"));
+        SWMMLayerItem::LabelTextCache cache;
+        const auto label = [&] {
+            QImage image(64, 64, QImage::Format_ARGB32_Premultiplied);
+            QPainter painter(&image);
+            SWMMLayerItem::paintLabels(painter, *layer, cache, 1.0e6, 1.0, [](const QPointF &) {
+                return std::optional<QPointF>(QPointF(32.0, 32.0));
+            });
+            return cache.text[1].value(ok);
+        };
+        QCOMPARE(label(), QStringLiteral("12.5"));
+        QCOMPARE(layer->identifyByName(QStringLiteral("C_OK"))
+                     .value(QStringLiteral("inletOffset"))
+                     .toDouble(),
+                 0.5);
+
+        // Convert to DEPTH: the option flip alone (SWMMVisProjectWindow::applyOffsetModeChange).
+        QCOMPARE(swmm_options_set(layer->engine(), "LINK_OFFSETS", "DEPTH"), 0);
+        layer->convertLinkOffsets(/*toElevation*/ false, /*convertValues*/ true);
+        QCOMPARE(label(), QStringLiteral("0.5"));
     }
 };
 

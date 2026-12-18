@@ -29,6 +29,7 @@
 #include "render/renderperf.h"
 #include "render/symbollayer.h"
 #include "render/symbolstyle.h"
+#include "ui/linkoffsetdisplay.h" // offset labels in the LINK_OFFSETS convention (plan O4)
 
 #include <QDebug>
 #include <QElapsedTimer>
@@ -60,6 +61,23 @@ namespace
 inline QPointF toScene(double mx, double my)
 {
     return QPointF(mx, -my);
+}
+
+/**
+ * @brief Restate a link's "inletOffset" / "outletOffset" in @p attrs as the attribute table shows
+ *   them in ELEVATION mode: the stored depth plus the end node's invert (plan O4). identifyByName
+ *   keeps the depths, which theming and plugins read.
+ */
+void showOffsetsAsElevations(SWMM_Engine engine, const QString &link, QVariantMap &attrs)
+{
+    const int idx = swmm_link_index(engine, link.toUtf8().constData());
+    double v = 0.0;
+    if (attrs.contains(QStringLiteral("inletOffset")) &&
+        linkoffsetdisplay::getOffsetUp(engine, idx, &v) == SWMM_OK)
+        attrs[QStringLiteral("inletOffset")] = v;
+    if (attrs.contains(QStringLiteral("outletOffset")) &&
+        linkoffsetdisplay::getOffsetDn(engine, idx, &v) == SWMM_OK)
+        attrs[QStringLiteral("outletOffset")] = v;
 }
 
 /*! Slice Z.5b-paint — extract the line-symbol-layer offsetPx from a
@@ -1478,6 +1496,10 @@ bool SWMMLayerItem::paintLabels(
                                             .contains(QLatin1Char('{'));
             const bool needsAttrs = exprNeedsAttrs || !labelCfg.fieldName.isEmpty() ||
                                     !labelCfg.priorityField.isEmpty();
+            // Plan O4: link offsets read as elevations in ELEVATION mode, so a mode change
+            // (which edits no data) also invalidates the cache below.
+            const bool elevationOffsets =
+                needsAttrs && layer.engine() && linkoffsetdisplay::elevationMode(layer.engine());
             // Feedback C4 — numeric values go through LabelConfig::formatValue
             // (6 significant digits by default, or the configured decimals)
             // instead of QVariant::toString()'s 17-digit dump.
@@ -1514,7 +1536,8 @@ bool SWMMLayerItem::paintLabels(
                     cache.expression != labelCfg.expression ||
                     cache.fieldName != labelCfg.fieldName ||
                     cache.priorityField != labelCfg.priorityField ||
-                    cache.decimals != labelCfg.decimals
+                    cache.decimals != labelCfg.decimals ||
+                    cache.elevationOffsets != elevationOffsets
                     // SoA size drift (model reload / geometry rebuild paths
                     // that don't emit modelEdited) — indices would shift.
                     || cache.text[0].size() != layer.m_nodes.size() ||
@@ -1527,6 +1550,7 @@ bool SWMMLayerItem::paintLabels(
                     cache.fieldName = labelCfg.fieldName;
                     cache.priorityField = labelCfg.priorityField;
                     cache.decimals = labelCfg.decimals;
+                    cache.elevationOffsets = elevationOffsets;
                     cache.text[0].resize(layer.m_nodes.size());
                     cache.text[1].resize(layer.m_links.size());
                     cache.text[2].resize(layer.m_catchments.size());
@@ -1572,7 +1596,9 @@ bool SWMMLayerItem::paintLabels(
                         pl.text = cache.text[group][soa];
                         pl.priority = cache.priority[group][soa];
                     } else {
-                        const QVariantMap attrs = layer.identifyByName(name);
+                        QVariantMap attrs = layer.identifyByName(name);
+                        if (group == 1 && elevationOffsets)
+                            showOffsetsAsElevations(layer.engine(), name, attrs);
                         if (!labelCfg.expression.isEmpty())
                             pl.text = resolveExpression(labelCfg.expression, name, attrs);
                         else if (!labelCfg.fieldName.isEmpty())

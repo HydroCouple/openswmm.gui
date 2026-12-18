@@ -140,13 +140,14 @@ public:
      *  referencing label config costs one identifyByName per feature; this
      *  caches the resolved (text, priority) per SoA group so pan/zoom
      *  repaints don't re-resolve. Entries are filled lazily (null QString =
-     *  unresolved). Invalidated when the layer's editRevision moves or the
-     *  label config's text-affecting fields change. */
+     *  unresolved). Invalidated when the layer's editRevision moves, the
+     *  label config's text-affecting fields change or LINK_OFFSETS flips. */
     struct LabelTextCache {
         quint64 editRev = ~0ull; // layer epoch at build time
         QString expression, fieldName, priorityField;
-        int decimals = -1;        // feedback C4 — text-affecting
-        QVector<QString> text[4]; // 0=node 1=link 2=catch 3=gage
+        int decimals = -1;             // feedback C4 — text-affecting
+        bool elevationOffsets = false; // plan O4: offsets read as elevations
+        QVector<QString> text[4];      // 0=node 1=link 2=catch 3=gage
         QVector<double> priority[4];
         /**
          * @brief Clear all four text and priority vectors, preserving epoch/config fields for

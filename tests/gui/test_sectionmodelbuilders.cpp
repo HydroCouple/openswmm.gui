@@ -30,6 +30,7 @@
  * @license   GPL-3.0-or-later
  */
 
+#include "ui/linkoffsetdisplay.h"
 #include "ui/sectionview/sectiondiagram.h"
 #include "ui/sectionview/sectionmodelbuilders.h"
 #include "ui/sectionview/xsectsampler.h"
@@ -253,6 +254,12 @@ private slots:
      * Richards/output artifacts. GUI image painting requires QApplication.
      */
     void linkProfileCrownsAreTrueBarrelEnds();
+    /**
+     * @brief Plan O5: the section and profile draw with the stored depths and print elevations,
+     * the numbers the attribute table shows as offsets in ELEVATION mode; the offset dimension is
+     * the drawn distance, a depth. So LINK_OFFSETS changes nothing on either drawing.
+     */
+    void offsetsReadTheSameInBothOffsetModes();
     /**
      * @brief Verify a conduit connection has a real crown label while a pump drawing stub never
      * invents one.
@@ -504,6 +511,37 @@ void TestSectionModelBuilders::linkProfileCrownsAreTrueBarrelEnds()
     QCOMPARE(crowns.size(), 2);
     QCOMPARE(crowns.at(0), QStringLiteral("Crown 101.00"));
     QCOMPARE(crowns.at(1), QStringLiteral("Crown 99.00"));
+
+    swmm_engine_destroy(e);
+}
+
+void TestSectionModelBuilders::offsetsReadTheSameInBothOffsetModes()
+{
+    SWMM_Engine e = buildConduitFixture(100.0, 98.0);
+    QVERIFY(e);
+    const int c1 = swmm_link_index(e, "C1");
+    QCOMPARE(swmm_link_set_offset_up(e, c1, 1.5), SWMM_OK);
+    QCOMPARE(swmm_link_set_offset_dn(e, c1, 0.5), SWMM_OK);
+
+    for (const char *mode : {"DEPTH", "ELEVATION"}) {
+        QCOMPARE(swmm_options_set(e, "LINK_OFFSETS", mode), SWMM_OK);
+        const SectionDiagramModel section = buildLinkSection(e, c1, kUnits);
+        QCOMPARE(leaderStarting(section, QStringLiteral("Invert El.")),
+                 QStringLiteral("Invert El. 101.50 / 98.50 ft"));
+        const SectionDiagramModel profile = buildLinkProfile(e, c1, kUnits);
+        QCOMPARE(countLeadersContaining(profile, QStringLiteral("Inv 101.50")), 1);
+        QCOMPARE(countLeadersContaining(profile, QStringLiteral("Inv 98.50")), 1);
+        QStringList dims;
+        for (const DiagramDim &d : profile.dims)
+            dims << d.text;
+        QVERIFY2(dims.contains(QStringLiteral("Offset 1.50 ft")), qPrintable(dims.join(" | ")));
+    }
+    // The elevations above are what the attribute table shows in ELEVATION mode.
+    double up = 0.0, dn = 0.0;
+    linkoffsetdisplay::getOffsetUp(e, c1, &up);
+    linkoffsetdisplay::getOffsetDn(e, c1, &dn);
+    QCOMPARE(up, 101.5);
+    QCOMPARE(dn, 98.5);
 
     swmm_engine_destroy(e);
 }
