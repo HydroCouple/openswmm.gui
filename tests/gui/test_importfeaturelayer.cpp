@@ -35,6 +35,7 @@
 
 #include <openswmm/engine/openswmm_engine.h>
 #include <openswmm/engine/openswmm_links.h>
+#include <openswmm/engine/openswmm_model.h>
 #include <openswmm/engine/openswmm_nodes.h>
 #include <openswmm/engine/openswmm_tables.h>
 
@@ -49,6 +50,7 @@
 #include <QDoubleSpinBox>
 #include <QElapsedTimer>
 #include <QFile>
+#include <QScopeGuard>
 #include <QTest>
 #include <QTextStream>
 #include <QUndoStack>
@@ -545,6 +547,90 @@ private slots:
         }
         canvas->undoStack()->undo();
         QVERIFY(swmm_node_index(eng, "TERJ0") < 0);
+    }
+
+    /** @brief Plan O4-I: conduits imported over a DEM put each end at terrain + link offset (199
+     *  here), so the stored depth above the end node is the same in DEPTH and ELEVATION mode (the
+     *  derived value is written in the model's LINK_OFFSETS convention, through the mode-aware
+     *  link adapter). */
+    void terrainDerivedOffsetsInBothOffsetModes()
+    {
+        SWMMModelLayer *model = m_window->modelLayer();
+        MapCanvas *canvas = m_window->canvas();
+        SWMM_Engine eng = model->engine();
+        char authored[32] = {};
+        QCOMPARE(swmm_options_get(eng, "LINK_OFFSETS", authored, sizeof(authored)), 0);
+        const auto restoreMode =
+            qScopeGuard([&] { swmm_options_set(eng, "LINK_OFFSETS", authored); });
+
+        const QString dem = outDir().absoluteFilePath(QStringLiteral("terrain_offsets_dem.tif"));
+        QVERIFY(writeDem(dem, 200.0));
+        GISRasterLayer raster(dem);
+        const QString source =
+            outDir().absoluteFilePath(QStringLiteral("terrain_offsets_source.gpkg"));
+        QVERIFY(writeSource(source, 3, QStringLiteral("TOF")));
+
+        TerrainParams params;
+        params.nodeOffset = -2.5; // junction inverts 197.5
+        params.linkOffset = -1.0; // link ends at 199
+        const auto import = [&](TargetKind kind, const char *layer, int expected) {
+            ImportMapping mapping = startMapping(kind, /*hasTerrain*/ true);
+            mapping.ensureBinding(QStringLiteral("name")).sourceField = QStringLiteral("ID");
+            mapping.endpointsSnap = true;
+            mapping.snapToleranceMapUnits = 0.5;
+            FeatureLayerImporter importer(nullptr, model, canvas, mapping);
+            SourceSpec spec;
+            spec.filePath = source;
+            spec.layerName = QLatin1String(layer);
+            QString error;
+            const QVector<SourceFeature> features =
+                FeatureLayerImporter::readSourceFeatures(spec, &error);
+            QVERIFY2(error.isEmpty(), qPrintable(error));
+            const ModelSnapshot snapshot = importer.captureModelSnapshot();
+            ImportPlan plan = buildImportPlan(mapping, snapshot, features);
+            applyTerrainDerivations(plan, kind, snapshot,
+                                    FeatureLayerImporter::terrainSampler(&raster, model), params);
+            const ImportPlan result = importer.execute(plan);
+            QCOMPARE(result.errorCount, 0);
+            QCOMPARE(result.createCount, expected);
+        };
+
+        import(TargetKind::Junction, "junctions", 3);
+        if (QTest::currentTestFailed())
+            return;
+        for (const char *mode : {"DEPTH", "ELEVATION"}) {
+            QCOMPARE(swmm_options_set(eng, "LINK_OFFSETS", mode), 0);
+            import(TargetKind::Conduit, "conduits", 2);
+            if (QTest::currentTestFailed())
+                return;
+            // Each end snaps to the node at its grid point (an earlier slot may have left one
+            // there), so the expected depth is 199 above that node's invert.
+            for (const char *link : {"TOFC0", "TOFC1"}) {
+                const int idx = swmm_link_index(eng, link);
+                QVERIFY2(idx >= 0, link);
+                int from = -1, to = -1;
+                swmm_link_get_from_node(eng, idx, &from);
+                swmm_link_get_to_node(eng, idx, &to);
+                double invFrom = qQNaN(), invTo = qQNaN(), up = qQNaN(), dn = qQNaN();
+                swmm_node_get_invert_elev(eng, from, &invFrom);
+                swmm_node_get_invert_elev(eng, to, &invTo);
+                QCOMPARE(swmm_link_get_offset_up(eng, idx, &up), 0);
+                QCOMPARE(swmm_link_get_offset_dn(eng, idx, &dn), 0);
+                const double wantUp = 199.0 - invFrom, wantDn = 199.0 - invTo;
+                QVERIFY2(wantUp > 0.0 && wantDn > 0.0, link);
+                QVERIFY2(qAbs(up - wantUp) < 1e-9 && qAbs(dn - wantDn) < 1e-9,
+                         qPrintable(QStringLiteral("%1 %2: %3 / %4, want %5 / %6")
+                                        .arg(mode, link)
+                                        .arg(up)
+                                        .arg(dn)
+                                        .arg(wantUp)
+                                        .arg(wantDn)));
+            }
+            canvas->undoStack()->undo();
+            QVERIFY(swmm_link_index(eng, "TOFC0") < 0);
+        }
+        canvas->undoStack()->undo();
+        QVERIFY(swmm_node_index(eng, "TOFJ0") < 0);
     }
 
 private:

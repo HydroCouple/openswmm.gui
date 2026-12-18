@@ -47,7 +47,8 @@ bool modelFeature(SWMMModelLayer *model, const QString &name, int category, Feat
     if (category < 0 || category >= SWMMModelLayer::NumCategories)
         return false;
     const auto cat = static_cast<SWMMModelLayer::Category>(category);
-    f.attributes = model->identifyByName(name, SWMMModelLayer::kindBitForCategory(cat));
+    // Offsets read as the attribute table shows them (plan O4).
+    f.attributes = model->identifyForDisplay(name, SWMMModelLayer::kindBitForCategory(cat));
     if (f.attributes.isEmpty())
         return false;
     f.name = name;

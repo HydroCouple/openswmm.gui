@@ -10,6 +10,7 @@
 
 #include "ui/dialogs/import/featurelayerimporter.h"
 #include "ui/heatpropertyedit.h"
+#include "ui/linkoffsetdisplay.h" // elevationMode (plan O4)
 
 #include "layers/gisrasterlayer.h"
 #include "layers/gisvectorlayer.h"
@@ -110,6 +111,7 @@ ModelSnapshot FeatureLayerImporter::captureModelSnapshot() const
         swmm_node_get_invert_elev(eng, i, &invert);
         snap.nodeInverts.insert(name, invert);
     }
+    snap.elevationOffsets = linkoffsetdisplay::elevationMode(eng);
 
     const int nGages = swmm_gage_count(eng);
     for (int i = 0; i < nGages; ++i) {

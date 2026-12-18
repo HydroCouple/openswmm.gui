@@ -23,8 +23,12 @@
  * @copyright Copyright (c) 2026 Caleb Buahin. All rights reserved.
  */
 
+#include "layers/annotationfeatures.h"
 #include "layers/swmmmodellayer.h"
 #include "map/swmmlayeritem.h"
+#include "render/renderers/graduatedrenderer.h"
+#include "render/symbollayer.h"
+#include "render/symbolstyle.h"
 #include "ui/linkoffsetdisplay.h"
 #include "ui/panels/swmmattributetablemodel.h"
 #include "ui/properties/swmmlinkpropertyadapter.h"
@@ -32,12 +36,14 @@
 #include <QDir>
 #include <QFile>
 #include <QImage>
+#include <QJsonObject>
 #include <QObject>
 #include <QPainter>
 #include <QString>
 #include <QStringList>
 #include <QTest>
 
+#include <algorithm>
 #include <memory>
 #include <optional>
 
@@ -353,6 +359,63 @@ private slots:
         QCOMPARE(swmm_options_set(layer->engine(), "LINK_OFFSETS", "DEPTH"), 0);
         layer->convertLinkOffsets(/*toElevation*/ false, /*convertValues*/ true);
         QCOMPARE(label(), QStringLiteral("0.5"));
+    }
+
+    //! Plan O4-T / O4-R: theming on an offset follows the mode, and a mode switch classifies it
+    //! again. elevation_offsets/elevation_mode.inp: C1, C2, C3 leave J1 (100), J2 (98), J3 (97)
+    //! at inlet elevations 101, 98, 97, stored as depths 1, 0, 0.
+    void offsetThemingFollowsTheOffsetMode()
+    {
+        auto layer = openLayer(QStringLiteral("elevation_offsets/elevation_mode.inp"));
+        QVERIFY(layer);
+        auto graduated = std::make_unique<OpenSWMM::Render::GraduatedRenderer>();
+        graduated->setClassifyAttribute(QStringLiteral("inletOffset"));
+        using namespace OpenSWMM::Render;
+        SymbolLayer line; // the per-feature color is read from the symbol's first layer
+        line.kind = SymbolLayerKind::SimpleLine;
+        SymbolProps::writeColor(line.props, QStringLiteral("color"), Qt::gray);
+        graduated->setBaseSymbol(SymbolStyle{{line}});
+        const OpenSWMM::Render::GraduatedRenderer *g = graduated.get();
+        layer->setKindRenderer(SWMMModelLayer::CatConduits, std::move(graduated));
+
+        const auto topBreak = [g] {
+            const QVector<double> &b = g->lastBreaks();
+            return b.isEmpty() ? qQNaN() : *std::max_element(b.cbegin(), b.cend());
+        };
+        const int c1 = layer->linkIndex(QStringLiteral("C1"));
+        const int c3 = layer->linkIndex(QStringLiteral("C3"));
+        const auto colorsDiffer = [&] {
+            return layer->featureColor(SWMMModelLayer::CatConduits, c1) !=
+                   layer->featureColor(SWMMModelLayer::CatConduits, c3);
+        };
+        QVERIFY2(topBreak() > 90.0, qPrintable(QString::number(topBreak())));
+        QVERIFY(colorsDiffer());
+
+        // Convert to DEPTH: the stored depths stay, the themed values become depths.
+        QCOMPARE(swmm_options_set(layer->engine(), "LINK_OFFSETS", "DEPTH"), 0);
+        layer->convertLinkOffsets(/*toElevation*/ false, /*convertValues*/ true);
+        QVERIFY2(topBreak() < 2.0, qPrintable(QString::number(topBreak())));
+        QVERIFY(colorsDiffer());
+    }
+
+    //! Plan O4-A: a text annotation linked to a link shows its offsets as the table does.
+    void annotationsShowOffsetsInTheOffsetMode()
+    {
+        auto layer = openLayer(QStringLiteral("offset_authored_fixture.inp"));
+        QVERIFY(layer);
+        const QJsonObject ref{{QStringLiteral("name"), QStringLiteral("C_OK")},
+                              {QStringLiteral("category"), int(SWMMModelLayer::CatConduits)}};
+        const auto text = [&] {
+            AnnotationFeatures::Feature f;
+            return AnnotationFeatures::resolve(layer.get(), ref, f)
+                       ? AnnotationFeatures::evaluate(QStringLiteral("{inletOffset}"), f)
+                       : QStringLiteral("unresolved");
+        };
+        QCOMPARE(text(), QStringLiteral("12.5"));
+
+        QCOMPARE(swmm_options_set(layer->engine(), "LINK_OFFSETS", "DEPTH"), 0);
+        layer->convertLinkOffsets(/*toElevation*/ false, /*convertValues*/ true);
+        QCOMPARE(text(), QStringLiteral("0.5"));
     }
 };
 

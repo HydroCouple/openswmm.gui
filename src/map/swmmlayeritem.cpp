@@ -29,7 +29,7 @@
 #include "render/renderperf.h"
 #include "render/symbollayer.h"
 #include "render/symbolstyle.h"
-#include "ui/linkoffsetdisplay.h" // offset labels in the LINK_OFFSETS convention (plan O4)
+#include "ui/linkoffsetdisplay.h" // elevationMode: the label cache follows LINK_OFFSETS (O4)
 
 #include <QDebug>
 #include <QElapsedTimer>
@@ -61,23 +61,6 @@ namespace
 inline QPointF toScene(double mx, double my)
 {
     return QPointF(mx, -my);
-}
-
-/**
- * @brief Restate a link's "inletOffset" / "outletOffset" in @p attrs as the attribute table shows
- *   them in ELEVATION mode: the stored depth plus the end node's invert (plan O4). identifyByName
- *   keeps the depths, which theming and plugins read.
- */
-void showOffsetsAsElevations(SWMM_Engine engine, const QString &link, QVariantMap &attrs)
-{
-    const int idx = swmm_link_index(engine, link.toUtf8().constData());
-    double v = 0.0;
-    if (attrs.contains(QStringLiteral("inletOffset")) &&
-        linkoffsetdisplay::getOffsetUp(engine, idx, &v) == SWMM_OK)
-        attrs[QStringLiteral("inletOffset")] = v;
-    if (attrs.contains(QStringLiteral("outletOffset")) &&
-        linkoffsetdisplay::getOffsetDn(engine, idx, &v) == SWMM_OK)
-        attrs[QStringLiteral("outletOffset")] = v;
 }
 
 /*! Slice Z.5b-paint — extract the line-symbol-layer offsetPx from a
@@ -1596,9 +1579,7 @@ bool SWMMLayerItem::paintLabels(
                         pl.text = cache.text[group][soa];
                         pl.priority = cache.priority[group][soa];
                     } else {
-                        QVariantMap attrs = layer.identifyByName(name);
-                        if (group == 1 && elevationOffsets)
-                            showOffsetsAsElevations(layer.engine(), name, attrs);
+                        const QVariantMap attrs = layer.identifyForDisplay(name);
                         if (!labelCfg.expression.isEmpty())
                             pl.text = resolveExpression(labelCfg.expression, name, attrs);
                         else if (!labelCfg.fieldName.isEmpty())

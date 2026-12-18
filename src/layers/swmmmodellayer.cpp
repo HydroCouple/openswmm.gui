@@ -47,7 +47,7 @@
 #include "ui/panels/usagetablemodel.h"
 #include "layers/nodestructureedits.h"
 #include "ui/panels/swmmattributetablemodel.h"
-#include "ui/linkoffsetdisplay.h" // writeLinkNodes (D4)
+#include "ui/linkoffsetdisplay.h" // writeLinkNodes (D4), identifyForDisplay (O4)
 #include "render/ifeaturerenderer.h"
 #include "render/multikindrenderer.h"
 #include "render/renderers/categorizedrenderer.h"
@@ -4308,16 +4308,16 @@ void SWMMModelLayer::classifyGraduatedIfNeeded(Category c, OpenSWMM::Render::Gra
         return;
 
     // Gather one static attribute across this kind's features. Model fields
-    // are static (invertElev, diameter, length, …); identifyByName returns
-    // them. A dynamic results name (e.g. "depth") simply isn't present here,
-    // so samples stay empty — dynamic classification is the results layer's
-    // job.
+    // are static (invertElev, diameter, length, …); identifyForDisplay returns
+    // them (offsets in the LINK_OFFSETS convention). A dynamic results name
+    // (e.g. "depth") simply isn't present here, so samples stay empty —
+    // dynamic classification is the results layer's job.
     auto sampleAttr = [&](const QString &attr) {
         QVector<double> samples;
         samples.reserve(n);
         for (int i = 0; i < n; ++i) {
             const QVariant v =
-                identifyByName(objectNameAt(c, i), kindBitForCategory(c)).value(attr);
+                identifyForDisplay(objectNameAt(c, i), kindBitForCategory(c)).value(attr);
             bool ok = false;
             const double dv = v.toDouble(&ok);
             if (ok && std::isfinite(dv))
@@ -4459,7 +4459,7 @@ void SWMMModelLayer::rebuildKindFeatureColors(Category c)
             continue;
 
         const QString name = objectNameAt(c, i);
-        const QVariantMap attrs = identifyByName(name, kindBitForCategory(c));
+        const QVariantMap attrs = identifyForDisplay(name, kindBitForCategory(c));
 
         FeatureRef ref;
         ref.layerId = QStringLiteral("swmm_model");
@@ -4888,6 +4888,23 @@ QVariantMap SWMMModelLayer::identifyByName(const QString &name, quint8 kindMask)
         addFlags(QStringLiteral("GAGE"));
         return openswmmvis::extensionAttributeValues(this, CatRainGages, name, m);
     }
+    return m;
+}
+
+QVariantMap SWMMModelLayer::identifyForDisplay(const QString &name, quint8 kindMask) const
+{
+    QVariantMap m = identifyByName(name, kindMask);
+    if (!m_engine || m.value(QStringLiteral("Type")).toString() != QLatin1String("Link") ||
+        !linkoffsetdisplay::elevationMode(m_engine))
+        return m;
+    const int idx = swmm_link_index(m_engine, name.toUtf8().constData());
+    double v = 0.0;
+    if (m.contains(QStringLiteral("inletOffset")) &&
+        linkoffsetdisplay::getOffsetUp(m_engine, idx, &v) == SWMM_OK)
+        m[QStringLiteral("inletOffset")] = v;
+    if (m.contains(QStringLiteral("outletOffset")) &&
+        linkoffsetdisplay::getOffsetDn(m_engine, idx, &v) == SWMM_OK)
+        m[QStringLiteral("outletOffset")] = v;
     return m;
 }
 
@@ -5888,6 +5905,16 @@ void SWMMModelLayer::convertLinkOffsets(bool toElevation, bool convertValues)
         }
     }
 
+    // Plan O4-R: theming reads offsets in the new mode (identifyForDisplay) and Keep changed the
+    // stored depths, so a graduated renderer classified on an offset classifies again and every
+    // kind's feature colors are rebuilt.
+    for (int c = 0; c < NumCategories; ++c)
+        if (auto *g = dynamic_cast<OpenSWMM::Render::GraduatedRenderer *>(
+                kindRenderer(static_cast<Category>(c)));
+            g && (g->classifyAttribute() == QLatin1String("inletOffset") ||
+                  g->classifyAttribute() == QLatin1String("outletOffset")))
+            g->clearBreaks();
+    invalidateDerivedStyleCaches();
     emit geometryChanged();
 }
 

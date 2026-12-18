@@ -65,6 +65,8 @@ struct ModelSnapshot {
     };
     QHash<QString, LinkGeom> linkGeoms;
     QHash<QString, double> nodeInverts; ///< node name → invert elevation (model units)
+    /// LINK_OFFSETS is ELEVATION: a link offset value is an elevation, not a depth (plan O4).
+    bool elevationOffsets = false;
     /// How the model measures link length (CRS kind and units, flow-unit system), for the
     /// derived conduit length.
     openswmmvis::geometry::LengthFrame lengthFrame;

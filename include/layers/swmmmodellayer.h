@@ -1901,6 +1901,16 @@ public:
      */
     [[nodiscard]] QVariantMap identifyByName(const QString &name, quint8 kindMask = kKindAll) const;
 
+    /**
+     * @brief identifyByName() with a link's offsets as the attribute table shows them (plan O4):
+     *   in ELEVATION mode "inletOffset" / "outletOffset" are elevations, the stored depth plus the
+     *   end node's invert (for a weir or outlet "inletOffset" is its crest). For the surfaces that
+     *   show the values: map labels, theming and annotations. identifyByName() keeps the stored
+     *   depths, which plugins read.
+     */
+    [[nodiscard]] QVariantMap identifyForDisplay(const QString &name,
+                                                 quint8 kindMask = kKindAll) const;
+
     /*!
      * \brief Layer-CRS bounding box of a cached object by name.
      * \details

@@ -859,10 +859,13 @@ void applyTerrainDerivations(ImportPlan &plan, TargetKind kind, const ModelSnaps
                     const double a = autoInvert.value(node, nan);
                     invert = std::isfinite(a) ? a : 0.0;
                 }
-                if (const std::optional<double> g = ground(pos))
+                if (const std::optional<double> g = ground(pos)) {
+                    // The value goes through the mode-aware link adapter, so in ELEVATION mode
+                    // it is an elevation (plan O4).
+                    const double depth = std::max(0.0, *g + params.linkOffset - invert);
                     item.attributeValues.insert(key,
-                                                std::max(0.0, *g + params.linkOffset - invert));
-                else
+                                                snapshot.elevationOffsets ? invert + depth : depth);
+                } else
                     fallBack(item, key);
             };
             deriveEnd(offsetUpKey, item.fromNode);

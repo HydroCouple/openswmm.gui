@@ -683,9 +683,10 @@ private:
      * @brief Synchronously scan underlying model identities and rebuild categories from
      * first-seen string values.
      * Requires categorized target, model/results host, category, nonempty key and model rows;
-     * results use their linked model, not per-frame values. Reads identifyByName exact-key
-     * values converted to strings; empty/missing maps to literal (none), conflating it with
-     * that actual string. No decimation/cancellation. Retains payloads for observed matching
+     * results use their linked model, not per-frame values. Reads identifyForDisplay (model
+     * layer) or identifyByName (results layer) exact-key values converted to strings;
+     * empty/missing maps to literal (none), conflating it with that actual string. No
+     * decimation/cancellation. Retains payloads for observed matching
      * values (last old duplicate wins), appends new deterministic colors and drops old values
      * not observed; this is not a union retaining every old category. Sets attribute,
      * mutates/clone-installs and rebuilds; no undo or diagnostic result.
@@ -722,8 +723,11 @@ private:
         ordered.reserve(count);
         for (int row = 0; row < count; ++row) {
             const QString name = model->objectNameAt(cat, row);
-            const QVariantMap attrs =
-                model->identifyByName(name, SWMMModelLayer::kindBitForCategory(cat));
+            // Model theming reads offsets in the LINK_OFFSETS convention (plan O4); a results
+            // layer's categories must match its own stored-value lookup.
+            const quint8 kind = SWMMModelLayer::kindBitForCategory(cat);
+            const QVariantMap attrs = m_modelLayer ? model->identifyForDisplay(name, kind)
+                                                   : model->identifyByName(name, kind);
             const QString v = attrs.value(attr).toString();
             // Treat empty values as "(none)" so categorized still
             // renders something — leaving them out would silently drop

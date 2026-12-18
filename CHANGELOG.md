@@ -45,9 +45,13 @@ and `6.0.0-alpha.4` covers everything from that bump onward. No
   the from-node, so it moved to the other node's invert. An end the new invert rises above is set
   to 0, as SWMM does at run time, and the status bar names those links. Undo puts the invert and
   the offsets back. Depth mode is unchanged.
-- **Map labels on a link offset follow the offset mode (2026-12-17).** A label on Inlet or Outlet
-  Offset shows the elevation in Elevation mode, as the Attribute Table and the Properties panel do,
-  and updates when the mode changes; before, it always showed the depth above the node.
+- **Map labels, theming and annotations on a link offset follow the offset mode (2026-12-17).** A
+  label, a graduated or categorized style or a text annotation on Inlet or Outlet Offset uses the
+  elevation in Elevation mode, as the Attribute Table and the Properties panel do; before, it
+  always used the depth above the node. Changing the mode updates the labels, classifies a style
+  on an offset again and recolors the map (a Keep values change used to leave the old colors).
+  Importing conduits with offsets taken from terrain now gives the same pipe position in both
+  modes; in Elevation mode those offsets used to come out as 0.
 - **Unit labels follow the model's units (2026-12-16).** Result plots, the plot pickers and the
   map's Plot Time Series menus name a flow in the run's flow units (GPM, MGD, LPS, MLD; before,
   every flow read ft³/s or m³/s), and the map menus no longer label every run in US units. The
