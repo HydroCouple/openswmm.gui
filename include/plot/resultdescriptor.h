@@ -128,9 +128,9 @@ struct ResultDescriptor {
      * @param[in] flowUnits The run's flow-units code, or -1; names a fixed 1D flow (see unitsFor()).
      * @return Mesh metadata units verbatim, species units, or unitsFor(attr,u,flowUnits), following the same branch priority as label().
      */
-    [[nodiscard]] QString
-    unitLabel(UnitSystem u, const QString &concentrationUnit = QStringLiteral("mg/L"),
-              int flowUnits = -1) const;
+    [[nodiscard]] QString unitLabel(UnitSystem u,
+                                    const QString &concentrationUnit = QStringLiteral("mg/L"),
+                                    int flowUnits = -1) const;
 
     /**
      * @brief Construct a fixed-result identity without consulting a source.

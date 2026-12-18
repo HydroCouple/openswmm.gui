@@ -78,8 +78,8 @@ struct End {
 
 // Every end on J1, plus C1's far end on J2.
 const End kEnds[] = {
-    {"C1", true, "CONDUITS", 5},  {"C1", false, "CONDUITS", 6}, {"OR1", true, "ORIFICES", 4},
-    {"W1", true, "WEIRS", 4},     {"OL1", true, "OUTLETS", 3},
+    {"C1", true, "CONDUITS", 5}, {"C1", false, "CONDUITS", 6}, {"OR1", true, "ORIFICES", 4},
+    {"W1", true, "WEIRS", 4},    {"OL1", true, "OUTLETS", 3},
 };
 
 double raw(SWMM_Engine e, const End &end)
@@ -95,7 +95,8 @@ double raw(SWMM_Engine e, const End &end)
 
 double shown(SWMM_Engine e, const End &end)
 {
-    return raw(e, end) + linkoffsetdisplay::endInvert(e, swmm_link_index(e, end.link), end.upstream);
+    return raw(e, end) +
+           linkoffsetdisplay::endInvert(e, swmm_link_index(e, end.link), end.upstream);
 }
 
 double invert(SWMM_Engine e, const char *node)
@@ -236,8 +237,8 @@ private slots:
             if (spec.setter == QLatin1String("node_invert_elev"))
                 key = spec.key;
         QVERIFY(!key.isEmpty());
-        QVERIFY2(model.applyScalarEdits({QStringLiteral("J1"), QStringLiteral("J2")},
-                                        {{key, 97.5}}, p.undo(), &err),
+        QVERIFY2(model.applyScalarEdits({QStringLiteral("J1"), QStringLiteral("J2")}, {{key, 97.5}},
+                                        p.undo(), &err),
                  qPrintable(err));
         QCOMPARE(invert(p.engine(), "J2"), 97.5);
         verifyElevationsKept(p, before);
@@ -270,10 +271,10 @@ private slots:
         const auto before = snapshot(p.engine());
         QSignalSpy clamped(p.window->modelLayer(), &SWMMModelLayer::linkEndsClamped);
         QVERIFY(tableEdit(p, QStringLiteral("J1"), 101.2));
-        QCOMPARE(raw(p.engine(), kEnds[0]), 0.0);                      // C1: 101 below 101.2
-        QCOMPARE(raw(p.engine(), kEnds[2]), 0.0);                      // OR1: 100.5
-        QVERIFY(qAbs(shown(p.engine(), kEnds[3]) - 102.0) < 1e-9);     // W1 stays at 102
-        QCOMPARE(raw(p.engine(), kEnds[4]), 0.0);                      // OL1: 100.8
+        QCOMPARE(raw(p.engine(), kEnds[0]), 0.0);                  // C1: 101 below 101.2
+        QCOMPARE(raw(p.engine(), kEnds[2]), 0.0);                  // OR1: 100.5
+        QVERIFY(qAbs(shown(p.engine(), kEnds[3]) - 102.0) < 1e-9); // W1 stays at 102
+        QCOMPARE(raw(p.engine(), kEnds[4]), 0.0);                  // OL1: 100.8
         // The edit is allowed and says which ends it set to 0 (the status-bar text).
         QCOMPARE(clamped.count(), 1);
         const QStringList links = clamped.first().first().toStringList();
@@ -302,8 +303,8 @@ private slots:
         auto *layer = p.window->modelLayer();
         const auto before = snapshot(p.engine());
         for (const char *name : {"W1", "OR1"})
-            p.undo()->push(new FlipLinkCommand(layer, swmm_link_index(p.engine(), name),
-                                               p.window->canvas()));
+            p.undo()->push(
+                new FlipLinkCommand(layer, swmm_link_index(p.engine(), name), p.window->canvas()));
         int from = -1;
         swmm_link_get_from_node(p.engine(), swmm_link_index(p.engine(), "W1"), &from);
         QCOMPARE(from, swmm_node_index(p.engine(), "O1"));
@@ -318,7 +319,8 @@ private slots:
         QVERIFY(weir.size() > 4);
         QCOMPARE(weir[1], QStringLiteral("O1"));
         QVERIFY(qAbs(weir[4].toDouble() - 102.0) < 1e-9);
-        const QStringList orifice = inpRow(p.inp, QStringLiteral("ORIFICES"), QStringLiteral("OR1"));
+        const QStringList orifice =
+            inpRow(p.inp, QStringLiteral("ORIFICES"), QStringLiteral("OR1"));
         QVERIFY(orifice.size() > 4);
         QVERIFY(qAbs(orifice[4].toDouble() - 100.5) < 1e-9);
         p.undo()->undo();
@@ -341,8 +343,8 @@ private slots:
                  SWMM_OK);
         const auto before = snapshot(p.engine());
         QSignalSpy clamped(layer, &SWMMModelLayer::linkEndsClamped);
-        p.undo()->push(new FlipLinkCommand(layer, swmm_link_index(p.engine(), "OL1"),
-                                           p.window->canvas()));
+        p.undo()->push(
+            new FlipLinkCommand(layer, swmm_link_index(p.engine(), "OL1"), p.window->canvas()));
         QCOMPARE(raw(p.engine(), kEnds[4]), 0.0);
         QCOMPARE(clamped.count(), 1);
         QCOMPARE(clamped.first().first().toStringList(), QStringList{"OL1"});
@@ -390,7 +392,7 @@ private slots:
         QVERIFY(layerRawUnchanged(p, before));
         const int c1 = swmm_link_index(p.engine(), "C1");
         QVERIFY(p.window->modelLayer()->pushLinkEndpointEdit(c1, false,
-                                                              swmm_node_index(p.engine(), "J3")));
+                                                             swmm_node_index(p.engine(), "J3")));
         QVERIFY(layerRawUnchanged(p, before));
         p.undo()->push(new FlipLinkCommand(p.window->modelLayer(),
                                            swmm_link_index(p.engine(), "W1"), p.window->canvas()));

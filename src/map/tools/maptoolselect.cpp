@@ -1757,8 +1757,7 @@ void OpenSWMMVisMapToolSelect::showContextMenu(const QPoint &pixel)
             for (SWMMResultsLayer *r : resultsLayers) {
                 QMenu *attrMenu = openswmmvis::ui::AttributePickerMenu::createForObjectKind(
                     plotKind, projectUnits, topPlot,
-                    openswmmvis::ui::AttributePickerMenu::runCatalog(r, catalog2D),
-                    r->flowUnits());
+                    openswmmvis::ui::AttributePickerMenu::runCatalog(r, catalog2D), r->flowUnits());
                 if (!attrMenu)
                     continue;
                 attrMenu->setTitle(r->name());

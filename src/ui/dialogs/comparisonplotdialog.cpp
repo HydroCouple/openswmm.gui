@@ -1639,8 +1639,8 @@ void ComparisonPlotDialog::onAddSeriesClicked()
             runMenu->addSeparator();
             QMenu *sysSub = runMenu->addMenu(tr("(System)"));
             for (PlotAttribute a : systemPlotAttributes()) {
-                QAction *act = sysSub->addAction(
-                    labelWithUnits(a, layer->unitSystem(), layer->flowUnits()));
+                QAction *act =
+                    sysSub->addAction(labelWithUnits(a, layer->unitSystem(), layer->flowUnits()));
                 // Encode (runIdx, attr, isSystem=true) by reusing the same
                 // QVariantList shape with a 3rd flag.
                 act->setData(QVariantList{r, static_cast<int>(a), true});

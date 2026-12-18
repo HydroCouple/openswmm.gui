@@ -4014,8 +4014,9 @@ SWMMModelLayer::availableAttributes(OpenSWMMVis::SwmmCategory cat) const
                    QMetaType::Type type = QMetaType::Double) -> AttributeField {
         AttributeField f;
         f.name = QString::fromLatin1(name);
-        f.displayName = unit.isEmpty() ? QString::fromLatin1(display)
-                                       : QStringLiteral("%1 (%2)").arg(QLatin1String(display), unit);
+        f.displayName = unit.isEmpty()
+                            ? QString::fromLatin1(display)
+                            : QStringLiteral("%1 (%2)").arg(QLatin1String(display), unit);
         f.type = type;
         f.isDynamic = false;
         f.unit = unit;
@@ -5971,10 +5972,9 @@ bool SWMMModelLayer::changeFlowUnits(int flowUnits, bool convert, bool dryRun,
         return false;
     }
     SWMM_UnitsChangeSummary summary{};
-    r.status = swmm_model_change_flow_units(m_engine, flowUnits,
-                                            convert ? SWMM_UNITS_CONVERT_VALUES
-                                                    : SWMM_UNITS_KEEP_VALUES,
-                                            dryRun ? 1 : 0, &summary);
+    r.status = swmm_model_change_flow_units(
+        m_engine, flowUnits, convert ? SWMM_UNITS_CONVERT_VALUES : SWMM_UNITS_KEEP_VALUES,
+        dryRun ? 1 : 0, &summary);
     r.blocked = summary.blocked != 0;
     r.valuesChanged = summary.values_changed;
     r.sectionsChanged = summary.sections_changed;
@@ -5987,10 +5987,9 @@ bool SWMMModelLayer::changeFlowUnits(int flowUnits, bool convert, bool dryRun,
         UnitsChangeReport::Row row;
         int rc = SWMM_ERR_BUFSIZE;
         while (rc == SWMM_ERR_BUFSIZE) {
-            rc = swmm_model_units_change_detail(m_engine, i, &row.kind, &row.count,
-                                                subject.data(), int(subject.size()),
-                                                before.data(), int(before.size()), after.data(),
-                                                int(after.size()));
+            rc = swmm_model_units_change_detail(
+                m_engine, i, &row.kind, &row.count, subject.data(), int(subject.size()),
+                before.data(), int(before.size()), after.data(), int(after.size()));
             if (rc == SWMM_ERR_BUFSIZE) { // a long rule: grow and read the row again
                 subject.resize(subject.size() * 4);
                 before.resize(before.size() * 4);

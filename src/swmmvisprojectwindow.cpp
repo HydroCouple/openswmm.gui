@@ -11,7 +11,7 @@
 #include <QDateTime>
 #include <QRegularExpression>
 #include <QStandardPaths>
-#include "project/modelsnapshot.h"    // Keep values for a model the engine cannot reopen
+#include "project/modelsnapshot.h"     // Keep values for a model the engine cannot reopen
 #include "ui/dialogs/dialogregistry.h" // open editors closed before a units change
 #include <openswmm/engine/openswmm_infrastructure.h>
 #include "layers/traceanalysislayer.h"
@@ -970,7 +970,8 @@ QStringList unitsChangeLines(const SWMMModelLayer::UnitsChangeReport &r)
             sections << QStringLiteral("  [%1]  %2").arg(row.subject).arg(row.count);
         else if (row.kind == 1)
             rules << QStringLiteral("  RULE %1\n    before: %2\n    after:  %3")
-                         .arg(row.subject, QString(row.before).replace('\n', QStringLiteral("\n            ")),
+                         .arg(row.subject,
+                              QString(row.before).replace('\n', QStringLiteral("\n            ")),
                               QString(row.after).replace('\n', QStringLiteral("\n            ")));
         else
             reviews << QStringLiteral("  %1: %2  (%3)").arg(row.subject, row.before, row.after);
@@ -997,10 +998,11 @@ bool SWMMVisProjectWindow::requestFlowUnitsChange(int flowUnits, QWidget *dialog
     mModelLayer->changeFlowUnits(flowUnits, true, true, &convert);
     const QString fromName = flowUnitName(from), toName = flowUnitName(flowUnits);
     if (convert.blocked) {
-        QMessageBox::warning(dialogParent, tr("Change Flow Units"),
-                             tr("The 2D mesh is stored in feet, so the project stays in US units "
-                                "(CFS, GPM or MGD). Mesh and map coordinates are never rescaled.\n\n"
-                                "A change within US units is still allowed."));
+        QMessageBox::warning(
+            dialogParent, tr("Change Flow Units"),
+            tr("The 2D mesh is stored in feet, so the project stays in US units "
+               "(CFS, GPM or MGD). Mesh and map coordinates are never rescaled.\n\n"
+               "A change within US units is still allowed."));
         return false;
     }
     if (convert.status != SWMM_OK) {
@@ -1019,11 +1021,12 @@ bool SWMMVisProjectWindow::requestFlowUnitsChange(int flowUnits, QWidget *dialog
 
     const bool sameSystem = flowUnitsSi(from) == flowUnitsSi(flowUnits);
     QStringList info;
-    info << tr("<b>Convert values</b>: %1 values in %2 sections are restated in %3; the model stays "
-               "physically the same.")
-                .arg(convert.valuesChanged)
-                .arg(convert.sectionsChanged)
-                .arg(toName);
+    info
+        << tr("<b>Convert values</b>: %1 values in %2 sections are restated in %3; the model stays "
+              "physically the same.")
+               .arg(convert.valuesChanged)
+               .arg(convert.sectionsChanged)
+               .arg(toName);
     if (convert.rulesChanged > 0)
         info << tr("%n control rule(s) get converted thresholds (see Details).", nullptr,
                    convert.rulesChanged);
@@ -1040,8 +1043,8 @@ bool SWMMVisProjectWindow::requestFlowUnitsChange(int flowUnits, QWidget *dialog
     info << tr("Open dialogs are closed and the undo history is cleared.");
 
     QMessageBox box(QMessageBox::Question, tr("Change Flow Units"),
-                    tr("Change flow units from %1 to %2?").arg(fromName, toName), QMessageBox::NoButton,
-                    dialogParent);
+                    tr("Change flow units from %1 to %2?").arg(fromName, toName),
+                    QMessageBox::NoButton, dialogParent);
     box.setTextFormat(Qt::RichText);
     box.setInformativeText(info.join(QStringLiteral("<br><br>")));
     box.setDetailedText(unitsChangeLines(convert).join('\n'));
@@ -1089,7 +1092,8 @@ bool SWMMVisProjectWindow::applyFlowUnitsChange(int flowUnits, OptionChange choi
             dialog->close();
     for (const auto &dialog : DialogRegistry::instance()->openDialogs())
         if (dialog && dialog->isVisible())
-            return fail(tr("Close \"%1\" before changing the flow units.").arg(dialog->windowTitle()));
+            return fail(
+                tr("Close \"%1\" before changing the flow units.").arg(dialog->windowTitle()));
     QString flushError;
     if (!mModelLayer->flushDataObjectRegistries(&flushError))
         return fail(flushError);
@@ -1140,10 +1144,10 @@ bool SWMMVisProjectWindow::applyFlowUnitsChange(int flowUnits, OptionChange choi
         ok = rewritten = true;
     }
     if (!ok)
-        return fail(applied.blocked ? tr("The 2D mesh is stored in feet, so the project stays in US "
-                                         "units.")
-                                    : tr("The engine refused the change (code %1).")
-                                          .arg(applied.status));
+        return fail(applied.blocked
+                        ? tr("The 2D mesh is stored in feet, so the project stays in US "
+                             "units.")
+                        : tr("The engine refused the change (code %1).").arg(applied.status));
 
     // Undo commands hold numbers in the old units: the change is an undo barrier (D3).
     if (mCanvas && mCanvas->undoStack())
@@ -1171,8 +1175,8 @@ bool SWMMVisProjectWindow::applyFlowUnitsChange(int flowUnits, OptionChange choi
                                        extensionSessionId().toString(QUuid::WithoutBraces))
                        : QFileInfo(modelFilePath()).absolutePath());
     dir.mkpath(QStringLiteral("."));
-    const QString base =
-        modelFilePath().isEmpty() ? QStringLiteral("model") : QFileInfo(modelFilePath()).completeBaseName();
+    const QString base = modelFilePath().isEmpty() ? QStringLiteral("model")
+                                                   : QFileInfo(modelFilePath()).completeBaseName();
     QSaveFile reportFile(dir.filePath(base + QStringLiteral(".units_change.txt")));
     if (reportFile.open(QIODevice::WriteOnly | QIODevice::Text)) {
         QStringList lines;
@@ -1211,10 +1215,11 @@ bool SWMMVisProjectWindow::requestOffsetModeChange(bool elevation, QWidget *dial
     const auto keep = mModelLayer->previewLinkOffsetKeep(elevation);
     const QString to = elevation ? tr("elevations") : tr("depths");
     QStringList info;
-    info << tr("<b>Convert offsets</b>: every pipe stays where it is; its %n offset(s) are shown as "
-               "%1.",
-               nullptr, keep.values)
-                .arg(to);
+    info
+        << tr("<b>Convert offsets</b>: every pipe stays where it is; its %n offset(s) are shown as "
+              "%1.",
+              nullptr, keep.values)
+               .arg(to);
     info << tr("<b>Keep values</b>: the numbers stay and are read as %1, so the pipes move.")
                 .arg(to);
     if (keep.clamped > 0) {
@@ -1222,8 +1227,9 @@ bool SWMMVisProjectWindow::requestOffsetModeChange(bool elevation, QWidget *dial
         info << tr("With Keep values, %n offset(s) fall below their node invert and are set to 0: "
                    "%1%2.",
                    nullptr, keep.clamped)
-                    .arg(first.join(QStringLiteral(", ")),
-                         keep.clampedLinks.size() > first.size() ? QStringLiteral(", …") : QString());
+                    .arg(first.join(QStringLiteral(", ")), keep.clampedLinks.size() > first.size()
+                                                               ? QStringLiteral(", …")
+                                                               : QString());
     }
     info << tr("The undo history is cleared.");
 

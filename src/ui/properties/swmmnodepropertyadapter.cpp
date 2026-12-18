@@ -15,7 +15,7 @@
 #include "layers/swmmresultslayer.h"    // Slice QA.2 — stats dispatch
 #include "output/outputstatsregistry.h" // Slice QA.2
 
-#include "ui/linkoffsetdisplay.h" // writeNodeInvert (D4)
+#include "ui/linkoffsetdisplay.h"         // writeNodeInvert (D4)
 #include "ui/properties/xsectshapegeom.h" // kXsectStreetId (approachStreet)
 
 #include <algorithm>

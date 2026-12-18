@@ -252,10 +252,10 @@ QList<QDialog *> visibleDialogs()
 }
 
 /** Unit tokens of each family, and the flow-unit names. */
-const QStringList kUsTokens = {"ft", "ft²", "ft2", "ft³", "ft3", "ft/s", "in/hr", "in/day", "(in)",
-                               "ac", "acres", "°F", "deg F", "mph"};
-const QStringList kSiTokens = {"m", "m²", "m2", "m³", "m3", "m/s", "mm", "mm/hr", "mm/day",
-                               "ha", "hectares", "°C", "deg C", "km/hr"};
+const QStringList kUsTokens = {"ft",     "ft²",  "ft2", "ft³",   "ft3", "ft/s",  "in/hr",
+                               "in/day", "(in)", "ac",  "acres", "°F",  "deg F", "mph"};
+const QStringList kSiTokens = {"m",     "m²",     "m2", "m³",       "m3", "m/s",   "mm",
+                               "mm/hr", "mm/day", "ha", "hectares", "°C", "deg C", "km/hr"};
 const QStringList kFlowNames = {"CFS", "GPM", "MGD", "CMS", "LPS", "MLD"};
 
 /** The unit tokens in @p text ("in" only as "(in)" or "in/…", since it is also a word; nothing
@@ -278,7 +278,8 @@ QString offence(const QString &token, int flowUnits)
     const bool si = flowUnits >= swmm_CMS;
     const QString flowName = kFlowNames.value(flowUnits);
     if (kFlowNames.contains(token))
-        return token == flowName ? QString() : QStringLiteral("flow unit %1 under %2").arg(token, flowName);
+        return token == flowName ? QString()
+                                 : QStringLiteral("flow unit %1 under %2").arg(token, flowName);
     if (token == QStringLiteral("ft³/s"))
         return flowUnits == swmm_CFS ? QString() : QStringLiteral("ft³/s under %1").arg(flowName);
     if (token == QStringLiteral("m³/s"))
@@ -367,10 +368,10 @@ class TestUnitsSurfaceSweep : public QObject
         QVERIFY(table);
 
         const QList<QPair<SWMMObjectRef::ObjectType, QString>> objects = {
-            {SWMMObjectRef::Node, "J1"},          {SWMMObjectRef::Node, "O1"},
-            {SWMMObjectRef::Node, "ST1"},         {SWMMObjectRef::Link, "C1"},
-            {SWMMObjectRef::Link, "W1"},          {SWMMObjectRef::Subcatchment, "S1"},
-            {SWMMObjectRef::RainGage, "RG1"},     {SWMMObjectRef::Aquifer, "AQ1"},
+            {SWMMObjectRef::Node, "J1"},       {SWMMObjectRef::Node, "O1"},
+            {SWMMObjectRef::Node, "ST1"},      {SWMMObjectRef::Link, "C1"},
+            {SWMMObjectRef::Link, "W1"},       {SWMMObjectRef::Subcatchment, "S1"},
+            {SWMMObjectRef::RainGage, "RG1"},  {SWMMObjectRef::Aquifer, "AQ1"},
             {SWMMObjectRef::TimeSeries, "TS1"}};
         for (const auto &[type, name] : objects) {
             select(type, name);
@@ -447,7 +448,8 @@ class TestUnitsSurfaceSweep : public QObject
                     return s.surface.startsWith(a.first) && s.text.contains(a.second);
                 });
                 if (!ok)
-                    m_offenders << QStringLiteral("%1\t%2\t%3\t%4").arg(step, s.surface, why, s.text);
+                    m_offenders
+                        << QStringLiteral("%1\t%2\t%3\t%4").arg(step, s.surface, why, s.text);
             }
         }
     }
@@ -485,7 +487,8 @@ private slots:
             QTest::qWait(100);
             sweep(step);
         }
-        QVERIFY(m_project->applyOffsetModeChange(true, SWMMVisProjectWindow::OptionChange::Convert));
+        QVERIFY(
+            m_project->applyOffsetModeChange(true, SWMMVisProjectWindow::OptionChange::Convert));
         QTest::qWait(100);
         sweep(QStringLiteral("08_CMS_ELEVATION"));
         reportOffenders(QStringLiteral("offenders.tsv"));
@@ -519,9 +522,9 @@ private slots:
         };
         activate(b);
         QString err;
-        QVERIFY2(b->applyFlowUnitsChange(swmm_CFS, SWMMVisProjectWindow::OptionChange::Convert,
-                                         &err),
-                 qPrintable(err));
+        QVERIFY2(
+            b->applyFlowUnitsChange(swmm_CFS, SWMMVisProjectWindow::OptionChange::Convert, &err),
+            qPrintable(err));
         QTest::qWait(100);
         sweep(QStringLiteral("09_B_CFS_active"));
         activate(a);

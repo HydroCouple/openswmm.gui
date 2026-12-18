@@ -6757,7 +6757,8 @@ void SWMMVis::onFlowUnitsChanged(int comboIndex)
     // The combo shows the model's units again unless the change goes through.
     const auto restore = [this, pw] {
         QSignalBlocker block(mComboBoxFlowUnits);
-        const int idx = mComboBoxFlowUnits->findData(static_cast<int>(pw->unitSystem()->flowUnits()));
+        const int idx =
+            mComboBoxFlowUnits->findData(static_cast<int>(pw->unitSystem()->flowUnits()));
         if (idx >= 0)
             mComboBoxFlowUnits->setCurrentIndex(idx);
     };
@@ -8659,10 +8660,11 @@ void SWMMVis::onActiveSubWindowChanged(QMdiSubWindow *window)
         });
         // D4: an ELEVATION-mode edit that set link offsets to 0 is allowed and says so.
         QObject::disconnect(layer, &SWMMModelLayer::linkEndsClamped, this, nullptr);
-        connect(layer, &SWMMModelLayer::linkEndsClamped, this, [this, pw](const QStringList &links) {
-            if (pw == mActiveProjectWindow)
-                statusBar()->showMessage(SWMMModelLayer::linkEndsClampedText(links), 8000);
-        });
+        connect(layer, &SWMMModelLayer::linkEndsClamped, this,
+                [this, pw](const QStringList &links) {
+                    if (pw == mActiveProjectWindow)
+                        statusBar()->showMessage(SWMMModelLayer::linkEndsClampedText(links), 8000);
+                });
     }
 
     // Rebind the Layers dock to this project's canvas so visibility toggles,

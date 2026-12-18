@@ -1380,7 +1380,7 @@ private:
     bool mHasChanges = false;
     bool mEditSessionActive = false;
     bool mElevationOffsetMode = false;      // OPTIONS LINK_OFFSETS = ELEVATION
-    QString mLastUnitsChangeReport;          // review report of the last flow-units change
+    QString mLastUnitsChangeReport;         // review report of the last flow-units change
     bool mUntitled = false;                 // Slice Y — never saved
     bool mClosePromptActive = false;        // re-entrancy guard for closeEvent's prompt
     bool mClosing = false;                  // see isClosing()

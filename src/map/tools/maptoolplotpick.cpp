@@ -108,8 +108,7 @@ void OpenSWMMVisMapToolPlotPick::mousePressEvent(QMouseEvent *event)
 
     // Background hit → offer the system-attribute submenu.
     if (ref.objectType == SWMMObjectRef::Unknown || ref.name.isEmpty()) {
-        const SWMMResultsLayer *run =
-            projectWindow ? projectWindow->activeResultsLayer() : nullptr;
+        const SWMMResultsLayer *run = projectWindow ? projectWindow->activeResultsLayer() : nullptr;
         QMenu *menu = openswmmvis::ui::AttributePickerMenu::createForSystem(
             projectUnits, widget, run ? run->flowUnits() : -1);
         if (!menu) {

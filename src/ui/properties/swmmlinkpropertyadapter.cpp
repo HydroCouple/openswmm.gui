@@ -82,9 +82,9 @@ void SWMMLinkPropertyAdapter::setFromNodeRef(const LinkEndpointRef &ref)
     int opposite = -1;
     if (swmm_link_get_to_node(m_engine, link, &opposite) != SWMM_OK)
         return;
-    const bool applied = m_layer ? m_layer->pushLinkEndpointEdit(link, true, node)
-                                 : linkoffsetdisplay::writeLinkNodes(m_engine, link, node,
-                                                                     opposite) == SWMM_OK;
+    const bool applied =
+        m_layer ? m_layer->pushLinkEndpointEdit(link, true, node)
+                : linkoffsetdisplay::writeLinkNodes(m_engine, link, node, opposite) == SWMM_OK;
     if (applied)
         emit changed();
 }
@@ -100,9 +100,9 @@ void SWMMLinkPropertyAdapter::setToNodeRef(const LinkEndpointRef &ref)
     int opposite = -1;
     if (swmm_link_get_from_node(m_engine, link, &opposite) != SWMM_OK)
         return;
-    const bool applied = m_layer ? m_layer->pushLinkEndpointEdit(link, false, node)
-                                 : linkoffsetdisplay::writeLinkNodes(m_engine, link, opposite,
-                                                                     node) == SWMM_OK;
+    const bool applied =
+        m_layer ? m_layer->pushLinkEndpointEdit(link, false, node)
+                : linkoffsetdisplay::writeLinkNodes(m_engine, link, opposite, node) == SWMM_OK;
     if (applied)
         emit changed();
 }

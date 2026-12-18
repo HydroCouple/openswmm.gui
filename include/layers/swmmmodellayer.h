@@ -2667,19 +2667,19 @@ public:
 
     /** One flow-units change (dry run or applied), as swmm_model_change_flow_units reports it. */
     struct UnitsChangeReport {
-        int status = 0;           ///< 0, or the engine code of a refusal.
-        bool blocked = false;     ///< A 2D mesh stored in feet blocks a change of unit system.
-        int valuesChanged = 0;    ///< Numbers restated (convert) or re-read (keep).
-        int sectionsChanged = 0;  ///< Sections holding at least one of them.
-        int rulesChanged = 0;     ///< Control rules with a converted threshold.
-        int reviewItems = 0;      ///< Items left unchanged for the user to review.
-        bool reloaded = false;    ///< Keep rewrote and reopened the model.
+        int status = 0;          ///< 0, or the engine code of a refusal.
+        bool blocked = false;    ///< A 2D mesh stored in feet blocks a change of unit system.
+        int valuesChanged = 0;   ///< Numbers restated (convert) or re-read (keep).
+        int sectionsChanged = 0; ///< Sections holding at least one of them.
+        int rulesChanged = 0;    ///< Control rules with a converted threshold.
+        int reviewItems = 0;     ///< Items left unchanged for the user to review.
+        bool reloaded = false;   ///< Keep rewrote and reopened the model.
         struct Row {
-            int kind = 0;         ///< 0 section, 1 rule, 2 review item.
-            int count = 0;        ///< Values of a section.
-            QString subject;      ///< Section, rule or item name.
-            QString before;       ///< Rule text before, or the review item's text.
-            QString after;        ///< Rule text after, or why the item was left.
+            int kind = 0;    ///< 0 section, 1 rule, 2 review item.
+            int count = 0;   ///< Values of a section.
+            QString subject; ///< Section, rule or item name.
+            QString before;  ///< Rule text before, or the review item's text.
+            QString after;   ///< Rule text after, or why the item was left.
         };
         QVector<Row> rows;
     };

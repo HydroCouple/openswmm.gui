@@ -199,8 +199,8 @@ private slots:
         // The status-bar combo's path, past the prompt (Convert values).
         pushUndoEntry(p.window.get());
         QString err;
-        QVERIFY2(p.window->applyFlowUnitsChange(swmm_CFS, SWMMVisProjectWindow::OptionChange::Convert,
-                                                &err),
+        QVERIFY2(p.window->applyFlowUnitsChange(swmm_CFS,
+                                                SWMMVisProjectWindow::OptionChange::Convert, &err),
                  qPrintable(err));
         QCOMPARE(p.window->unitSystem()->flowUnits(), swmm_CFS);
         QCOMPARE(p.window->canvas()->undoStack()->count(), 0);

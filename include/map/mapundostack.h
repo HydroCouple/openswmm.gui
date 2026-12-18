@@ -23,7 +23,7 @@
 #include "map/objectdefaultsapplier.h"
 #include "layers/swmmmodellayer.h" // SWMMModelLayer::Category used by ReorderCategoriesCommand below
 #include "selection/selectionmanager.h" // SWMMObjectRef used by DeleteDataObjectCommand below
-#include "ui/linkoffsetdisplay.h"          // LinkEndDepth (D4 undo record)
+#include "ui/linkoffsetdisplay.h"       // LinkEndDepth (D4 undo record)
 
 #include <optional>
 #include <vector>

@@ -319,8 +319,7 @@ void SnowpackEditorDialog::buildUi_()
         const int k = firsts[surface] + offset;
         QDoubleSpinBox *box = makeSpin(k, meltPage);
         // A grid has no form-label buddy: name each box by its surface and parameter.
-        box->setAccessibleName(
-            QStringLiteral("%1: %2").arg(surfaces[surface], fieldLabel(k)));
+        box->setAccessibleName(QStringLiteral("%1: %2").arg(surfaces[surface], fieldLabel(k)));
         grid->addWidget(box, row, surface + 1);
     };
     for (int p = 0; p < 6; ++p) {
