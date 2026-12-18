@@ -161,10 +161,14 @@ SectionGeometryProvider *SectionGeometryRegistry::create(const QString &name)
     return p;
 }
 
-void SectionGeometryRegistry::remove(SectionGeometryProvider *p)
+bool SectionGeometryRegistry::remove(SectionGeometryProvider *p)
 {
     if (!p || !m_providers.contains(p))
-        return;
+        return false;
+    // The engine refuses to delete a boundary a POLYGON link still draws from
+    // (HydroCouple/openswmm.engine#325); keep the provider too, so this list and the model agree.
+    if (!engineCurveLinks(m_engineHandle, p->name()).isEmpty())
+        return false;
     emit providerAboutToBeRemoved(p);
     if (auto *eng = static_cast<SWMM_Engine>(m_engineHandle)) {
         const int idx = xpolygonIndex(eng, p->name());
@@ -174,6 +178,7 @@ void SectionGeometryRegistry::remove(SectionGeometryProvider *p)
     m_byLowerName.remove(p->name().toLower());
     m_providers.removeOne(p);
     p->deleteLater();
+    return true;
 }
 
 bool SectionGeometryRegistry::rename(SectionGeometryProvider *p, const QString &newName)

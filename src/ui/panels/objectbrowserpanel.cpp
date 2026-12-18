@@ -12,6 +12,7 @@
 #include "ui/panels/dataobjectattributetablemodel.h"
 #include "ui/editors/comprehensiveeditorregistry.h"
 #include "controls/controlruleregistry.h"
+#include "curve/curveregistry.h"
 #include "layers/swmmmodellayer.h"
 #include "layers/swmmresultslayer.h"
 #include "map/imapsurface.h"
@@ -360,6 +361,19 @@ void ObjectBrowserPanel::onContextMenuRequested(const QPoint &pos)
             editorReg.openForObject(dc, owner, m_canvas ? m_canvas->undoStack() : nullptr,
                                     leafRef.name, this);
         } else if (picked && picked == actDelete && canDelete) {
+            // The engine keeps a curve that a conduit section, pump, outlet, divider or storage
+            // unit still uses (HydroCouple/openswmm.engine#325): say which ones, delete nothing.
+            if (leafRef.objectType == SWMMObjectRef::Curve) {
+                const QStringList users = openswmmvis::curve::CurveRegistry::engineCurveUsers(
+                    m_layer->engine(), leafRef.name);
+                if (!users.isEmpty()) {
+                    QMessageBox::information(
+                        this, tr("Delete Curve"),
+                        tr("Curve “%1” is used by %2. Give them another curve, then delete it.")
+                            .arg(leafRef.name, users.join(QStringLiteral(", "))));
+                    return;
+                }
+            }
             const QString msg = tr("Delete \"%1\"?").arg(leafRef.name);
             if (QMessageBox::question(this, tr("Confirm Delete"), msg,
                                       QMessageBox::Yes | QMessageBox::No,

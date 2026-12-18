@@ -1386,15 +1386,19 @@ private slots:
         QCOMPARE(dlg.draftSession()->state(),
                  openswmmvis::ui::DataObjectDraftSession::State::Conflict);
 
-        // Deleted elsewhere, the curve takes its draft and the draft's Undo steps with it.
-        sections.remove(live);
+        // Deleted elsewhere, the curve takes its draft and the draft's Undo steps with it. C2 gives
+        // up the curve first: a curve a link uses is not deleted.
+        QCOMPARE(swmm_link_set_xsect(f.eng, swmm_link_index(f.eng, "C2"), SWMM_XSECT_CIRCULAR, 1.0,
+                                     0.0, 0.0, 0.0),
+                 SWMM_OK);
+        QVERIFY(sections.remove(live));
         QCOMPARE(dlg.draftUndoStack()->count(), 0);
         QVERIFY(!dlg.draftSession()->hasDraft());
     }
 
     // New with the XPOLYGON type adds a boundary to the engine at once; names of both kinds of
-    // curve are taken; Rename and Delete go through the section registry, Delete says what uses
-    // the curve, and Undo brings it back.
+    // curve are taken; Rename and Delete go through the section registry, Delete refuses a curve
+    // a link uses and names the link, and Undo brings a deleted one back.
     void xpolygonCurvesAreCreatedRenamedAndDeleted()
     {
         PolygonFixture f;
@@ -1444,37 +1448,77 @@ private slots:
         QVERIFY(tableIndexOfType(f.eng, "PCH3", kXpolygonType) >= 0);
         QCOMPARE(stack.count(), 3);
 
-        // Delete PCIRC, which C1 uses: the question says so; No keeps it.
+        // Delete PCIRC, which C1 uses: the engine keeps a curve in use
+        // (HydroCouple/openswmm.engine#325), so Delete says so, naming C1, and deletes nothing;
+        // the silent delete is refused too, with no Undo step.
         QVERIFY(pick(dlg, QStringLiteral("PCIRC")));
         QPushButton *del = nullptr;
         for (QPushButton *b : dlg.findChildren<QPushButton *>())
             if (b->text() == QStringLiteral("Delete"))
                 del = b;
         QVERIFY(del && del->isEnabled());
-        QString asked;
-        QTimer::singleShot(0, &dlg, [&asked] {
+        QString told;
+        QTimer::singleShot(0, &dlg, [&told] {
             if (auto *box = qobject_cast<QMessageBox *>(QApplication::activeModalWidget())) {
-                asked = box->text();
-                box->button(QMessageBox::No)->click();
+                told = box->text();
+                box->button(QMessageBox::Ok)->click();
             }
         });
         del->click();
-        QVERIFY2(asked.contains(QStringLiteral("C1")), qPrintable(asked));
+        QVERIFY2(told.contains(QStringLiteral("C1")), qPrintable(told));
         QVERIFY(sections.findByName(QStringLiteral("PCIRC")));
+        const int steps = stack.count();
+        dlg.deleteCurrentSilently();
+        QVERIFY(sections.findByName(QStringLiteral("PCIRC")));
+        QVERIFY(tableIndexOfType(f.eng, "PCIRC", kXpolygonType) >= 0);
+        QVERIFY(listRow(dlg, QStringLiteral("PCIRC")).isValid());
+        QCOMPARE(stack.count(), steps);
+
+        // Delete PNEW, which nothing uses: it goes, and Undo brings it back.
+        QVERIFY(pick(dlg, QStringLiteral("PNEW")));
         const QVector<SectionVertex> kept =
-            SectionGeometryRegistry::engineCurveVertices(f.eng, QStringLiteral("PCIRC"));
+            SectionGeometryRegistry::engineCurveVertices(f.eng, QStringLiteral("PNEW"));
         QCOMPARE(kept.size(), 4);
         dlg.deleteCurrentSilently();
-        QVERIFY(!sections.findByName(QStringLiteral("PCIRC")));
-        QCOMPARE(tableIndexOfType(f.eng, "PCIRC", kXpolygonType), -1);
-        QVERIFY(!listRow(dlg, QStringLiteral("PCIRC")).isValid());
+        QVERIFY(!sections.findByName(QStringLiteral("PNEW")));
+        QCOMPARE(tableIndexOfType(f.eng, "PNEW", kXpolygonType), -1);
+        QVERIFY(!listRow(dlg, QStringLiteral("PNEW")).isValid());
         stack.undo();
-        SectionGeometryProvider *back = sections.findByName(QStringLiteral("PCIRC"));
+        SectionGeometryProvider *back = sections.findByName(QStringLiteral("PNEW"));
         QVERIFY(back && back->vertexCount() == 4);
-        QVERIFY(tableIndexOfType(f.eng, "PCIRC", kXpolygonType) >= 0);
-        QVERIFY(SectionGeometryRegistry::engineCurveVertices(f.eng, QStringLiteral("PCIRC")) ==
+        QVERIFY(tableIndexOfType(f.eng, "PNEW", kXpolygonType) >= 0);
+        QVERIFY(SectionGeometryRegistry::engineCurveVertices(f.eng, QStringLiteral("PNEW")) ==
                 kept);
-        QVERIFY(listRow(dlg, QStringLiteral("PCIRC")).isValid());
+        QVERIFY(listRow(dlg, QStringLiteral("PNEW")).isValid());
+    }
+
+    // A table curve a conduit's CUSTOM section uses is kept by the engine
+    // (HydroCouple/openswmm.engine#325): engineCurveUsers names the conduit, and remove() keeps
+    // the curve in the registry and the engine until the conduit leaves it.
+    void tableCurveInUseIsNotRemoved()
+    {
+        PolygonFixture f;
+        QVERIFY(f.eng);
+        CurveRegistry curves;
+        curves.loadFromEngine(f.eng);
+        CurveProvider *shape = curves.create(QStringLiteral("SHP"), CurveType::Shape);
+        QVERIFY(shape && shape->setAllPoints({{0.0, 1.0}, {0.5, 0.6}, {1.0, 0.2}}));
+        const int idx = CurveRegistry::engineTableIndex(f.eng, QStringLiteral("SHP"));
+        QVERIFY(idx >= 0);
+        const int c2 = swmm_link_index(f.eng, "C2");
+        QCOMPARE(swmm_link_set_xsect(f.eng, c2, SWMM_XSECT_CUSTOM, 2.0, idx, 0.0, 0.0), SWMM_OK);
+
+        QCOMPARE(CurveRegistry::engineCurveUsers(f.eng, QStringLiteral("SHP")),
+                 QStringList{QStringLiteral("C2")});
+        QVERIFY(!curves.remove(shape));
+        QCOMPARE(curves.findByName(QStringLiteral("SHP")), shape);
+        QVERIFY(CurveRegistry::engineTableIndex(f.eng, QStringLiteral("SHP")) >= 0);
+
+        QCOMPARE(swmm_link_set_xsect(f.eng, c2, SWMM_XSECT_CIRCULAR, 1.0, 0.0, 0.0, 0.0), SWMM_OK);
+        QVERIFY(CurveRegistry::engineCurveUsers(f.eng, QStringLiteral("SHP")).isEmpty());
+        QVERIFY(curves.remove(shape));
+        QVERIFY(!curves.findByName(QStringLiteral("SHP")));
+        QCOMPARE(CurveRegistry::engineTableIndex(f.eng, QStringLiteral("SHP")), -1);
     }
 
     // Issue #15 Phase 6c: Import replaces the boundary shown with a file's, as one step of the

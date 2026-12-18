@@ -48,8 +48,11 @@ public:
      *  @return The provider, or null for an empty name, a name taken here, or a name another
      *          curve of the bound engine holds. */
     SectionGeometryProvider *create(const QString &name);
-    /** @brief Delete the provider and its engine curve. Null or a stranger is ignored. */
-    void remove(SectionGeometryProvider *p);
+    /** @brief Delete the provider and its engine curve.
+     *  @return False, changing nothing, for null or a stranger, or while a POLYGON link of the
+     *          bound engine draws from the curve (engineCurveLinks), whose delete the engine
+     *          refuses (HydroCouple/openswmm.engine#325); true otherwise. */
+    bool remove(SectionGeometryProvider *p);
     /** @brief Rename the engine curve first, then the provider.
      *  @return False for an empty name, a name taken here or by another engine curve, or an
      *          engine refusal; true for a case-only change too. */

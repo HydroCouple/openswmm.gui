@@ -27,6 +27,8 @@
 #include <QPointer>
 #include <QStringList>
 
+#include <type_traits>
+
 #include <openswmm/engine/openswmm_edit.h>
 
 namespace openswmmvis::ui
@@ -92,9 +94,15 @@ DataObjectDraftSession::Edit deleteObjectEditWith(Registry *registry, QString na
             return false;
         if (forward) {
             auto *p = registry->findByName(name);
-            if (p)
+            if (!p)
+                return false;
+            // A registry whose remove() reports a refusal (a curve still in use) fails the edit.
+            if constexpr (std::is_same_v<decltype(registry->remove(p)), bool>) {
+                return registry->remove(p);
+            } else {
                 registry->remove(p);
-            return p != nullptr;
+                return true;
+            }
         }
         if (registry->hasName(name))
             return false; // another object took the name meanwhile

@@ -12,6 +12,7 @@
 
 #include <openswmm/engine/openswmm_engine.h>
 #include <openswmm/engine/openswmm_links.h>
+#include <openswmm/engine/openswmm_nodes.h>
 #include <openswmm/engine/openswmm_tables.h>
 #include <openswmm/engine/openswmm_edit.h> // swmm_table_delete
 
@@ -131,10 +132,15 @@ void CurveRegistry::pushPoints(CurveProvider *p)
         emit customSectionsRebuilt(rebuilt);
 }
 
-void CurveRegistry::remove(CurveProvider *p)
+bool CurveRegistry::remove(CurveProvider *p)
 {
     if (!p || !m_providers.contains(p))
-        return;
+        return false;
+    // The engine refuses to delete a curve that a conduit section, pump, outlet, divider or
+    // storage unit still uses (HydroCouple/openswmm.engine#325); keep the provider too, so this
+    // list and the model agree.
+    if (!engineCurveUsers(m_engineHandle, p->name()).isEmpty())
+        return false;
     emit providerAboutToBeRemoved(p);
 
     // Delete the ENGINE table too (perf-plan Phase A3, and a bug fix: this
@@ -150,6 +156,7 @@ void CurveRegistry::remove(CurveProvider *p)
     m_byLowerName.remove(p->name().toLower());
     m_providers.removeOne(p);
     p->deleteLater();
+    return true;
 }
 
 bool CurveRegistry::rename(CurveProvider *p, const QString &newName)
@@ -247,6 +254,30 @@ int CurveRegistry::loadFromEngine(void *engineHandle, const QString &onlyName)
 int CurveRegistry::engineTableIndex(void *engineHandle, const QString &name)
 {
     return engineHandle ? curveTableIndex(static_cast<SWMM_Engine>(engineHandle), name) : -1;
+}
+
+QStringList CurveRegistry::engineCurveUsers(void *engineHandle, const QString &name)
+{
+    const int idx = engineTableIndex(engineHandle, name);
+    if (idx < 0)
+        return {};
+    auto *eng = static_cast<SWMM_Engine>(engineHandle);
+    SWMM_ImpactReport report{};
+    if (swmm_table_analyze_impact(eng, idx, &report) != SWMM_OK)
+        return {};
+    // The report's other entries (outfalls, gages, inflows, patterns) are cleared by the delete.
+    QStringList users;
+    for (int i = 0; i < report.n_entries; ++i) {
+        const SWMM_ImpactEntry &e = report.entries[i];
+        const QByteArray field(e.field ? e.field : "");
+        if (e.obj_type == SWMM_REF_LINK && (field == "xsect_curve" || field == "pump_curve"))
+            users << QString::fromUtf8(swmm_link_id(eng, e.obj_idx));
+        else if (e.obj_type == SWMM_REF_NODE &&
+                 (field == "storage_curve" || field == "divider_curve"))
+            users << QString::fromUtf8(swmm_node_id(eng, e.obj_idx));
+    }
+    swmm_impact_report_free(&report);
+    return users;
 }
 
 int CurveRegistry::saveToEngine(void *engineHandle)

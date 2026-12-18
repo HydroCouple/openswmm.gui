@@ -533,12 +533,13 @@ void TestSectionGeometryLink::summariesNameTheCurve()
         QCOMPARE(dialogSummary(link), QString::fromUtf8(expected));
     }
 
-    // A boundary the engine keeps after its curve is deleted names no curve.
-    QCOMPARE(swmm_table_delete(e, swmm_table_index(e, "PCIRC"), nullptr), SWMM_OK);
+    // The engine keeps a curve a link uses (HydroCouple/openswmm.engine#325), so C1 still names
+    // its curve after a delete of it.
+    QCOMPARE(swmm_table_delete(e, swmm_table_index(e, "PCIRC"), nullptr), SWMM_ERR_DEPENDENCY);
     QCOMPARE(section(e, "C1").shape, int(SWMM_XSECT_POLYGON));
-    QCOMPARE(cellSummary("C1"), QStringLiteral("POLYGON (—)"));
-    QCOMPARE(tableSummary("C1"), QStringLiteral("POLYGON (—)"));
-    QCOMPARE(dialogSummary("C1"), QStringLiteral("POLYGON (—)"));
+    QCOMPARE(cellSummary("C1"), QStringLiteral("POLYGON (PCIRC)"));
+    QCOMPARE(tableSummary("C1"), QStringLiteral("POLYGON (PCIRC)"));
+    QCOMPARE(dialogSummary("C1"), QStringLiteral("POLYGON (PCIRC)"));
 }
 
 void TestSectionGeometryLink::depthComesFromTheSection()
@@ -3664,6 +3665,13 @@ void TestSectionGeometryLink::objectBrowserListsTheBoundaries()
     dlg->close();
     QTRY_VERIFY(!closing);
 
+    // A boundary a link draws from stays (HydroCouple/openswmm.engine#325): C4 leaves PASYM first.
+    QVERIFY(!sections->remove(sections->findByName(QStringLiteral("PASYM"))));
+    QVERIFY(swmm_table_index(e, "PASYM") >= 0);
+    QCOMPARE(
+        swmm_link_set_xsect(e, swmm_link_index(e, "C4"), SWMM_XSECT_CIRCULAR, 1.0, 0.0, 0.0, 0.0),
+        SWMM_OK);
+
     // Delete, as the browser's menu does it: one Undo step that brings the vertices back.
     const QVector<SectionVertex> kept =
         SectionGeometryRegistry::engineCurveVertices(e, QStringLiteral("PASYM"));
@@ -3682,9 +3690,13 @@ void TestSectionGeometryLink::objectBrowserListsTheBoundaries()
     QVERIFY(!sections->findByName(QStringLiteral("PASYM")));
 
     // A boundary deleted and another made between two refreshes leave the engine's table count as
-    // it was, and the table curve SH1 moves among them in the engine; the rows still follow.
+    // it was, and the table curve SH1 moves among them in the engine; the rows still follow. C1
+    // leaves PCIRC first.
     QCOMPARE(rows(), QStringLiteral("FIRST SH1 PCIRC PCHAN PNEW"));
-    sections->remove(sections->findByName(QStringLiteral("PCIRC")));
+    QCOMPARE(
+        swmm_link_set_xsect(e, swmm_link_index(e, "C1"), SWMM_XSECT_CIRCULAR, 1.2, 0.0, 0.0, 0.0),
+        SWMM_OK);
+    QVERIFY(sections->remove(sections->findByName(QStringLiteral("PCIRC"))));
     QVERIFY(sections->create(QStringLiteral("PTWO")));
     QCOMPARE(rows(), QStringLiteral("FIRST SH1 PCHAN PNEW PTWO"));
 }

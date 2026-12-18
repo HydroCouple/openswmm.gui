@@ -78,11 +78,14 @@ public:
     CurveProvider *create(const QString &name, CurveType type);
 
     /**
-     * @brief Unregister a curve and request engine table/reference cleanup.
+     * @brief Unregister a curve and delete its engine table.
      * @param[in] p Owned provider; null/nonmember is ignored.
-     * @details Emits providerAboutToBeRemoved() before engine deletion, removes local entries, then schedules deleteLater(). Engine delete errors are ignored.
+     * @return False, changing nothing, for null/nonmember or while an object still uses the curve
+     *     in the bound engine (engineCurveUsers), which refuses that delete
+     *     (HydroCouple/openswmm.engine#325); true otherwise.
+     * @details Emits providerAboutToBeRemoved() before engine deletion, removes local entries, then schedules deleteLater().
      */
-    void remove(CurveProvider *p);
+    bool remove(CurveProvider *p);
     /**
      * @brief Rename an owned curve after engine-side rename succeeds when applicable.
      * @param[in] p Non-null provider expected to belong to this registry; membership not checked.
@@ -107,6 +110,11 @@ public:
     /*! Engine table index of the curve \p name, or -1 (a time series of the
      *  same name never matches); used, for example, with swmm_table_analyze_impact. */
     static int engineTableIndex(void *engineHandle, const QString &name);
+
+    /*! IDs of the objects in \p engineHandle that keep the curve \p name from being deleted, in
+     *  the engine's report order: conduits whose CUSTOM or POLYGON section uses it, and pumps,
+     *  outlets, dividers and storage units. Empty when none, or no such curve. */
+    static QStringList engineCurveUsers(void *engineHandle, const QString &name);
 
     /*! The engine this registry mirrors to (set by loadFromEngine / saveToEngine). */
     void *engineHandle() const noexcept { return m_engineHandle; }

@@ -1572,19 +1572,24 @@ void CurveEditorDialog::onDeleteCurveClicked_()
     if (!section && (!m_current || !m_registry))
         return;
     const QString name = section ? m_currentSection->name() : m_current->name();
+    void *engine = section ? m_sectionRegistry->engineHandle() : m_registry->engineHandle();
+    // The engine keeps a curve that a conduit section, pump, outlet, divider or storage unit still
+    // uses (HydroCouple/openswmm.engine#325): say which ones, and delete nothing.
+    if (const QStringList users = section ? SectionGeometryRegistry::engineCurveLinks(engine, name)
+                                          : CurveRegistry::engineCurveUsers(engine, name);
+        !users.isEmpty()) {
+        QMessageBox::information(this, tr("Delete Curve"),
+                                 tr("Curve “%1” is used by %2. Give them another curve, then "
+                                    "delete it.")
+                                     .arg(name, users.join(QStringLiteral(", "))));
+        return;
+    }
     // Plan D8 — say what the engine detaches, and that Undo will not re-attach it.
     QString text = tr("Delete curve “%1”?").arg(name);
-    void *engine = section ? m_sectionRegistry->engineHandle() : m_registry->engineHandle();
     QString uses;
-    if (!section) {
+    if (!section)
         uses = dataObjectUses(engine, swmm_table_analyze_impact,
                               CurveRegistry::engineTableIndex(engine, name));
-    } else if (const QStringList links = SectionGeometryRegistry::engineCurveLinks(engine, name);
-               !links.isEmpty()) {
-        // The engine's impact report does not see POLYGON links, so they are named here.
-        uses = tr("Used by %n POLYGON link(s): %1.", nullptr, int(links.size()))
-                   .arg(links.join(QStringLiteral(", ")));
-    }
     if (!uses.isEmpty())
         text += QLatin1String("\n\n") + uses + QLatin1Char(' ') +
                 tr("Those uses lose this curve; Undo brings back the curve and its points, but "
