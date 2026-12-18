@@ -259,6 +259,21 @@ void HydraulicsPage::buildUi()
     m_fvTimeIntCombo->setToolTip(tr("Substep time integrator (FV_TIME_INTEGRATION)."));
     fvForm->addRow(tr("Time integration:"), m_fvTimeIntCombo);
 
+    // RK2 averages two stages over one shared step, so the engine steps every
+    // cell at the global step and local time stepping does nothing (its report
+    // says so too, WARNING 105).
+    m_fvTimeIntNote = new QLabel(
+        QStringLiteral("<span style=\"color:#D06F00\">&#9888; %1</span>")
+            .arg(tr("RK2 turns off local time stepping: every cell takes the smallest stable "
+                    "step, which can make pressurized runs much slower. Choose Euler to keep "
+                    "local time stepping.")),
+        m_fvGroup);
+    m_fvTimeIntNote->setObjectName(QStringLiteral("fvTimeIntNote"));
+    m_fvTimeIntNote->setTextFormat(Qt::RichText);
+    m_fvTimeIntNote->setWordWrap(true);
+    m_fvTimeIntNote->setVisible(false);
+    fvForm->addRow(QString(), m_fvTimeIntNote);
+
     m_fvSlotCeleritySpin = new QDoubleSpinBox(m_fvGroup);
     m_fvSlotCeleritySpin->setRange(1.0, 10000.0);
     // Two decimals: the engine's default is 100 ft/s, which an SI project
@@ -1059,6 +1074,10 @@ void HydraulicsPage::refreshGates()
     if (m_fvLtsCrownTierBox && m_fvLtsBox)
         m_fvLtsCrownTierBox->setEnabled(m_fvLtsCrownTierBox->property("engineSupported").toBool() &&
                                         m_fvLtsBox->isEnabled() && m_fvLtsBox->isChecked());
+    // Only when local time stepping is asked for: with it off, RK2 takes nothing away.
+    if (m_fvTimeIntNote && m_fvLtsBox)
+        m_fvTimeIntNote->setVisible(m_fvTimeIntCombo->currentData() == QLatin1String("RK2") &&
+                                    m_fvLtsBox->isChecked());
     if (m_ufK3Spin && m_ufMethodCombo)
         m_ufK3Spin->setEnabled(m_ufMethodCombo->currentData().toString() != QLatin1String("NONE"));
 

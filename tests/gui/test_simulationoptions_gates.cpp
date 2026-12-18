@@ -179,6 +179,8 @@ const char *const kLoadBearingNames[] = {
     "fvBackendCombo",
     "fvBackendNote",
     "backend2DCombo",
+    // Routing & Hydraulics › Routing (FV group)
+    "fvTimeIntNote",
     // dialog chrome the gate tests navigate by
     "categories",
     "pages",
@@ -211,6 +213,9 @@ private slots:
     /** @brief The device backend note names every option outside the backend's scope at once,
      *  and asks for Apply while an edit to one of those options is pending. */
     void fvBackendNoteNamesEveryReason();
+    /** @brief The note under Time integration says RK2 turns local time stepping off, and shows
+     *  only while RK2 is chosen with local time stepping checked. */
+    void fvTimeIntNoteSaysRk2TurnsOffLts();
     void aquiferProcessInputsPreserveAutomaticAndConvertUnits();
     void automaticEtFollowsAquiferMode();
     void reportStartFollowsEditedSimulationWindow();
@@ -920,6 +925,45 @@ void TestSimulationOptionsGates::fvBackendNoteNamesEveryReason()
     QVERIFY2(note->text().contains(QStringLiteral("FV_ORDER 2")), qPrintable(note->text()));
     QVERIFY(note->text().contains(QStringLiteral("node feedback")));
     QVERIFY(!note->text().contains(QStringLiteral("Apply to re-check")));
+}
+
+void TestSimulationOptionsGates::fvTimeIntNoteSaysRk2TurnsOffLts()
+{
+    auto layer = openLayer(fixture(QStringLiteral("mini_2d.inp")));
+    QVERIFY2(layer, "mini_2d.inp failed to load");
+    SWMM_Engine e = layer->engine();
+    QCOMPARE(swmm_options_set(e, "FLOW_ROUTING", "FV"), 0);
+    QCOMPARE(swmm_options_set(e, "FV_TIME_INTEGRATION", "RK2"), 0);
+
+    SimulationOptionsDialog dlg(e, layer.get(), QStringLiteral("6.0.0"), nullptr, nullptr);
+    auto *note = dlg.findChild<QLabel *>(QStringLiteral("fvTimeIntNote"));
+    QVERIFY(note);
+    QComboBox *timeInt = nullptr;
+    QCheckBox *lts = nullptr;
+    for (QWidget *w : dlg.findChildren<QWidget *>()) {
+        const QString key = w->property("optionKey").toString();
+        if (key == QLatin1String("FV_TIME_INTEGRATION"))
+            timeInt = qobject_cast<QComboBox *>(w);
+        else if (key == QLatin1String("FV_LTS"))
+            lts = qobject_cast<QCheckBox *>(w);
+    }
+    QVERIFY(timeInt && lts);
+
+    // An applied RK2 model shows the note on open: FV_LTS is on by default.
+    QVERIFY(lts->isChecked());
+    QVERIFY(!note->isHidden());
+    QVERIFY2(note->text().contains(QStringLiteral("RK2 turns off local time stepping")),
+             qPrintable(note->text()));
+
+    // Euler keeps local time stepping.
+    timeInt->setCurrentIndex(timeInt->findData(QStringLiteral("EULER")));
+    QVERIFY(note->isHidden());
+
+    // RK2 again, then local time stepping unchecked: nothing is lost, so no note.
+    timeInt->setCurrentIndex(timeInt->findData(QStringLiteral("RK2")));
+    QVERIFY(!note->isHidden());
+    lts->setChecked(false);
+    QVERIFY(note->isHidden());
 }
 
 void TestSimulationOptionsGates::structure()

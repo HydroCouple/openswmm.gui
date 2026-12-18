@@ -202,6 +202,7 @@ private:
     QDoubleSpinBox *m_fvSlotCeleritySpin = nullptr; // project length units / s
     QComboBox *m_fvStructCouplingCombo = nullptr;
     QComboBox *m_fvTimeIntCombo = nullptr;
+    QLabel *m_fvTimeIntNote = nullptr; // shown when RK2 turns FV_LTS off
     QDoubleSpinBox *m_headTolSpin = nullptr;
     QComboBox *m_inertialDampCombo = nullptr;
     QDoubleSpinBox *m_latFlowTolSpin = nullptr; // percent
