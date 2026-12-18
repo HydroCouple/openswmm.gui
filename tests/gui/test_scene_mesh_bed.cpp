@@ -446,6 +446,12 @@ private slots:
     void aFarLeafDrawsItsGrid();
     void farMatchesNear_data();
     void farMatchesNear();
+    // Step F (2026-12-17): the first paint of each draw takes a pixel (the decal target's stencil)
+    void aPixelIsPaintedOnce_data();
+    void aPixelIsPaintedOnce();
+    void theThirdFieldStillDraws_data();
+    void theThirdFieldStillDraws();
+    void aTargetWithoutAStencilStillPaints();
     void aPlanViewShowsEveryCell_data();
     void aPlanViewShowsEveryCell();
     void theBedHasNoSeamPinholes();
@@ -1079,6 +1085,188 @@ void TestSceneMeshBed::farMatchesNear()
                                                   "(the largest by %2)")
                                        .arg(over)
                                        .arg(largest)));
+}
+
+void TestSceneMeshBed::aPixelIsPaintedOnce_data()
+{
+    farMatchesNear_data();
+}
+
+void TestSceneMeshBed::aPixelIsPaintedOnce()
+{
+    // Step F (owner 2026-12-17, the stencil): a pixel whose center lies on the edge two leaves
+    // share (a north-up plan view lines whole pixel columns up with such edges) was taken by
+    // both: two far boxes, or a far box and a near leaf's own triangles, each inside its
+    // search's tolerance. A translucent cell color went on twice there and showed brighter:
+    // single pixels at today's leaves, a line along compact leaves' straight edges. The decal
+    // target's stencil lets the first paint of each draw take a pixel. farMatchesNear's views,
+    // every cell one green without edges, at alpha 0, 255 and 128: painted once, the half
+    // picture is half the opaque one over the alpha-0 one (what lies under the mesh) within
+    // 3/255 (rounding); painted twice, it is off by a quarter of the green's contrast there.
+    QFETCH(bool, bumpy);
+    QFETCH(bool, tilted);
+    QFETCH(double, distance);
+    Scene scene;
+    setFarQuads(scene, bumpy);
+    OPEN_OR_END(scene);
+    if (!scene.device.rhi->isTextureFormatSupported(QRhiTexture::D32FS8))
+        QSKIP("no D32FS8 depth-stencil texture on this device: paints may overlap there");
+    scene.camera.setMode(tilted ? Mode::Perspective : Mode::Plan);
+    scene.camera.lookAt(scene.center, distance * scene.diagonal, tilted ? 30.0 : 0.0,
+                        tilted ? 55.0 : 0.0);
+    const GlobeRenderer::FrameInput input = scene.frameInput();
+    const auto green = [&](quint32 alpha) {
+        auto colors = std::make_shared<MeshColorsSnapshot>(*scene.colors);
+        std::fill(colors->colors.begin(), colors->colors.end(), (alpha << 24) | 0x0028e628u);
+        colors->edgeWidth = 0.0;
+        colors->edgeColor = QColor();
+        return colors;
+    };
+    QImage under;
+    QImage opaque;
+    QImage half;
+    MeshPass::Stats stats;
+    scene.colors = green(0x00u);
+    QVERIFY(scene.draw(input, 3, &under, nullptr));
+    scene.colors = green(0xffu);
+    QVERIFY(scene.draw(input, 3, &opaque, nullptr));
+    scene.colors = green(0x80u);
+    QVERIFY(scene.draw(input, 3, &half, &stats));
+    const double a = 128.0 / 255.0;
+    const auto blend = [a](int o, int u) { return a * o + (1.0 - a) * u; };
+    int cells = 0;
+    int twice = 0;
+    QString first;
+    for (int y = 0; y < half.height(); ++y)
+        for (int x = 0; x < half.width(); ++x) {
+            const QRgb o = opaque.pixel(x, y);
+            const QRgb u = under.pixel(x, y);
+            if (channelsApart(o, u) <= 8)
+                continue; // no cell here
+            ++cells;
+            const QRgb h = half.pixel(x, y);
+            const double off = std::max({std::abs(qRed(h) - blend(qRed(o), qRed(u))),
+                                         std::abs(qGreen(h) - blend(qGreen(o), qGreen(u))),
+                                         std::abs(qBlue(h) - blend(qBlue(o), qBlue(u)))});
+            if (off > 3.0 && twice++ == 0)
+                first = QStringLiteral("(%1, %2), %3 off").arg(x).arg(y).arg(off, 0, 'f', 1);
+        }
+    const QString dir = QStringLiteral(SCENE_TEST_OUTPUT) + QStringLiteral("/once-") +
+                        QString::fromLatin1(QTest::currentDataTag()).replace(QLatin1Char(' '), '_');
+    QDir().mkpath(dir);
+    under.save(dir + QStringLiteral("/under.png"));
+    opaque.save(dir + QStringLiteral("/opaque.png"));
+    half.save(dir + QStringLiteral("/half.png"));
+    qInfo("%s: %d of %d leaves far; %d px of cells, %d painted twice", QTest::currentDataTag(),
+          stats.leavesFar, stats.leaves, cells, twice);
+    QVERIFY(stats.bed && stats.leavesFar > 0);
+    QVERIFY2(cells > 2000, "the cells hardly show: the view tests nothing");
+    QVERIFY2(twice == 0,
+             qPrintable(
+                 QStringLiteral("%1 pixels painted twice, the first at %2").arg(twice).arg(first)));
+    QVERIFY2(stats.stencil, "the paints ran without the decal target's stencil");
+}
+
+void TestSceneMeshBed::theThirdFieldStillDraws_data()
+{
+    QTest::addColumn<bool>("bed");
+    QTest::newRow("at the bed, near and far") << true;
+    QTest::newRow("on the ground") << false;
+}
+
+void TestSceneMeshBed::theThirdFieldStillDraws()
+{
+    // Step F: the locator paints once per two field layers, each draw a whole repaint over the
+    // last, and the stencil's reference goes up by one a draw, so each draw takes every pixel
+    // again. Three layers (two draws): the third shows over the two.
+    QFETCH(bool, bed);
+    Scene scene;
+    if (bed)
+        setFarQuads(scene, true);
+    OPEN_OR_END(scene);
+    scene.colors = scene.plainColors(true);
+    QVERIFY(scene.colors);
+    const auto layers = [&](int count) {
+        auto fields = std::make_shared<MeshFieldsSnapshot>();
+        fields->layers.push_back(syntheticField(scene.topology, Kind::Bands));
+        fields->layers.push_back(syntheticField(scene.topology, Kind::Isolines));
+        if (count > 2)
+            fields->layers.push_back(syntheticField(scene.topology, Kind::Colors));
+        fields->triangles = scene.topology.triangles.size();
+        fields->geomRevision = scene.ground->geomRevision;
+        fields->revision = 2000u + quint64(count);
+        return fields;
+    };
+    scene.camera.setMode(Mode::Perspective);
+    if (bed) // farMatchesNear's bumps tilted: near and far leaves
+        scene.camera.lookAt(scene.center, 3.4 * scene.diagonal, 30.0, 55.0);
+    else // compareViews' overview
+        scene.camera.lookAt(scene.center, 0.7 * scene.diagonal, 7.0, 8.0);
+    const GlobeRenderer::FrameInput input = scene.frameInput();
+    QImage ground;
+    QImage two;
+    QImage three;
+    MeshPass::Stats stats;
+    QVERIFY(scene.draw(input, 0, &ground, nullptr));
+    scene.fields = layers(2);
+    QVERIFY(scene.draw(input, 3, &two, nullptr));
+    scene.fields = layers(3);
+    QVERIFY(scene.draw(input, 3, &three, &stats));
+    const QString dir = QStringLiteral(SCENE_TEST_OUTPUT) + QStringLiteral("/third-field-") +
+                        QString::fromLatin1(QTest::currentDataTag()).replace(QLatin1Char(' '), '_');
+    QDir().mkpath(dir);
+    two.save(dir + QStringLiteral("/two.png"));
+    three.save(dir + QStringLiteral("/three.png"));
+    const int shown = differing(two, ground, 4);
+    const int changed = differing(three, two, 8);
+    qInfo("%s: the mesh on %d px, the third layer changes %d", QTest::currentDataTag(), shown,
+          changed);
+    QCOMPARE(stats.fieldLayers, 3);
+    QVERIFY2(shown > 2000, "the mesh hardly shows: the view tests nothing");
+    // The third layer repaints the whole mesh; a draw the stencil turned away would change
+    // only the edge lines the last draw paints.
+    QVERIFY2(changed > shown / 2,
+             qPrintable(QStringLiteral("the third field layer changes %1 of the mesh's %2 pixels")
+                            .arg(changed)
+                            .arg(shown)));
+}
+
+void TestSceneMeshBed::aTargetWithoutAStencilStillPaints()
+{
+    // Step F: a device without D32FS8 keeps the decal target's D32F depth and paints as before
+    // the stencil (seam pixels may take two paints there). The renderer told to do without one:
+    // no stencil in the stats, the bed drawn near and far, the picture the stencil's under the
+    // 3 x 3 blur (farMatchesNear's bumps tilted, where no pixel takes two paints).
+    Scene scene;
+    setFarQuads(scene, true);
+    OPEN_OR_END(scene);
+    const bool supported = scene.device.rhi->isTextureFormatSupported(QRhiTexture::D32FS8);
+    scene.camera.setMode(Mode::Perspective);
+    scene.camera.lookAt(scene.center, 3.4 * scene.diagonal, 30.0, 55.0);
+    const GlobeRenderer::FrameInput input = scene.frameInput();
+    QImage ground;
+    QImage with;
+    QImage without;
+    MeshPass::Stats on;
+    MeshPass::Stats off;
+    QVERIFY(scene.draw(input, 0, &ground, nullptr));
+    QVERIFY(scene.draw(input, 3, &with, &on));
+    scene.decalStencil = false;
+    QVERIFY(scene.draw(input, 3, &without, &off));
+    scene.decalStencil.reset();
+    const QString dir = QStringLiteral(SCENE_TEST_OUTPUT) + QStringLiteral("/no-stencil");
+    QDir().mkpath(dir);
+    with.save(dir + QStringLiteral("/with.png"));
+    without.save(dir + QStringLiteral("/without.png"));
+    const int shown = differing(without, ground, 4);
+    const int over = differing(boxBlurred(without), boxBlurred(with), 2);
+    qInfo("the mesh on %d px without the stencil; %d blurred px past 2/255", shown, over);
+    QCOMPARE(on.stencil, supported);
+    QVERIFY2(!off.stencil, "told to do without, the paints still used a stencil");
+    QVERIFY(off.bed && off.leavesFar > 0 && off.leavesFar < off.leaves);
+    QVERIFY2(shown > 2000, "the mesh hardly shows without the stencil");
+    QVERIFY2(over == 0,
+             qPrintable(QStringLiteral("%1 blurred pixels differ by more than 2/255").arg(over)));
 }
 
 void TestSceneMeshBed::aPlanViewShowsEveryCell_data()

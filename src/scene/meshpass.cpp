@@ -72,6 +72,26 @@ QRhiGraphicsPipeline::TargetBlend premultipliedOver()
     return blend;
 }
 
+/*!
+ * \brief Step F (2026-12-17): a paint into the decal target takes a pixel only where no earlier
+ *        paint of the same draw did: the stencil there is under the draw's reference
+ *        (MeshPass::recordDecal sets one more a draw), and a kept fragment sets it to that.
+ */
+void takePixelsOnce(QRhiGraphicsPipeline &pipeline)
+{
+    QRhiGraphicsPipeline::StencilOpState once;
+    once.failOp = QRhiGraphicsPipeline::Keep;
+    once.depthFailOp = QRhiGraphicsPipeline::Keep;
+    once.passOp = QRhiGraphicsPipeline::Replace;
+    once.compareOp = QRhiGraphicsPipeline::Greater; // the reference over the stored value
+    pipeline.setStencilTest(true);
+    pipeline.setStencilFront(once);
+    pipeline.setStencilBack(once);
+    pipeline.setStencilReadMask(0xff);
+    pipeline.setStencilWriteMask(0xff);
+    pipeline.setFlags(pipeline.flags() | QRhiGraphicsPipeline::UsesStencilRef);
+}
+
 void putColor(float *dst, const QColor &color)
 {
     const QColor rgb = color.toRgb();
@@ -1760,12 +1780,13 @@ bool MeshPass::ensureLocatorPipeline(QRhi *rhi, const FrameContext &frame)
     const bool ground = !m_bedLocate;
     if (m_locatorPipeline && frame.decalDescriptor == m_locatorDescriptor &&
         format == m_locatorDescriptorFormat && sampleCount == m_locatorSampleCount &&
-        ground == m_locatorGround)
+        ground == m_locatorGround && frame.decalStencil == m_decalStencil)
         return true;
     m_locatorDescriptor = frame.decalDescriptor;
     m_locatorDescriptorFormat = format;
     m_locatorSampleCount = sampleCount;
     m_locatorGround = ground;
+    m_decalStencil = frame.decalStencil;
     const QShader vert = loadShader("mesh_locate.vert");
     QShader frag = loadShader(ground ? "mesh_locate_ground.frag" : "mesh_locate.frag");
     m_locatorShader = ground ? 2 : 1;
@@ -1797,6 +1818,8 @@ bool MeshPass::ensureLocatorPipeline(QRhi *rhi, const FrameContext &frame)
     m_locatorPipeline->setDepthWrite(true);
     m_locatorPipeline->setCullMode(QRhiGraphicsPipeline::None);
     m_locatorPipeline->setTargetBlends({premultipliedOver()});
+    if (m_decalStencil)
+        takePixelsOnce(*m_locatorPipeline);
     return m_locatorPipeline->create();
 }
 
@@ -1831,6 +1854,8 @@ bool MeshPass::ensureForwardPipeline(QRhi *rhi, const FrameContext &frame)
     m_forwardPipeline->setDepthWrite(true);
     m_forwardPipeline->setCullMode(QRhiGraphicsPipeline::None);
     m_forwardPipeline->setTargetBlends({premultipliedOver()});
+    if (m_decalStencil)
+        takePixelsOnce(*m_forwardPipeline);
     if (m_forwardPipeline->create())
         return true;
     m_forwardPipeline.reset();
@@ -2001,6 +2026,8 @@ bool MeshPass::ensureVisibility(QRhi *rhi, const FrameContext &frame)
         pipeline->setDepthWrite(true);
         pipeline->setCullMode(QRhiGraphicsPipeline::None);
         pipeline->setTargetBlends({premultipliedOver()});
+        if (m_decalStencil)
+            takePixelsOnce(*pipeline);
         if (m_visibleFailForTests || !pipeline->create())
             return without("the mesh_locate_visible pipeline did not build");
         m_visiblePipeline = std::move(pipeline);
@@ -2570,6 +2597,7 @@ void MeshPass::recordDecal(QRhiCommandBuffer *commands, const FrameContext &fram
         m_stats.leaves = leaves;
         if (leaves == 0)
             return;
+        m_stats.stencil = m_decalStencil;
         commands->setGraphicsPipeline(m_locatorPipeline.get());
         commands->setViewport(QRhiViewport(0.0f, 0.0f, float(frame.pixelSize.width()),
                                            float(frame.pixelSize.height())));
@@ -2588,10 +2616,14 @@ void MeshPass::recordDecal(QRhiCommandBuffer *commands, const FrameContext &fram
             for (std::size_t d = 0; d < m_locatorBindings.size(); ++d) {
                 const QRhiCommandBuffer::DynamicOffset offset(0,
                                                               quint32(d) * m_locatorUniformStride);
+                // Step F: the draw's paints take a pixel once, one more reference a draw.
+                const quint32 reference = quint32(d) + 1;
                 if (m_forwardCount > 0 && m_visible) {
                     // Lever B: one full-screen draw paints the near triangles' pixels from the
                     // ids.
                     commands->setGraphicsPipeline(m_visiblePipeline.get());
+                    if (m_decalStencil)
+                        commands->setStencilRef(reference);
                     commands->setViewport(viewport);
                     commands->setShaderResources(m_visibleBindings[d].get(), 1, &offset);
                     commands->draw(3);
@@ -2599,6 +2631,8 @@ void MeshPass::recordDecal(QRhiCommandBuffer *commands, const FrameContext &fram
                     m_stats.trianglesSubmitted += 1;
                 } else if (m_forwardCount > 0) {
                     commands->setGraphicsPipeline(m_forwardPipeline.get());
+                    if (m_decalStencil)
+                        commands->setStencilRef(reference);
                     commands->setViewport(viewport);
                     commands->setShaderResources(m_forwardBindings[d].get(), 1, &offset);
                     commands->setVertexInput(0, 1, &forwardList);
@@ -2613,6 +2647,8 @@ void MeshPass::recordDecal(QRhiCommandBuffer *commands, const FrameContext &fram
                 }
                 if (m_boxedCount > 0) {
                     commands->setGraphicsPipeline(m_locatorPipeline.get());
+                    if (m_decalStencil)
+                        commands->setStencilRef(reference);
                     commands->setViewport(viewport);
                     commands->setShaderResources(m_locatorBindings[d].get(), 1, &offset);
                     commands->setVertexInput(0, 1, &boxedList);
@@ -2626,6 +2662,8 @@ void MeshPass::recordDecal(QRhiCommandBuffer *commands, const FrameContext &fram
         const QRhiCommandBuffer::VertexInput list(m_leafList.get(), 0);
         for (std::size_t d = 0; d < m_locatorBindings.size(); ++d) {
             const QRhiCommandBuffer::DynamicOffset offset(0, quint32(d) * m_locatorUniformStride);
+            if (m_decalStencil) // Step F: the draw's paints take a pixel once
+                commands->setStencilRef(quint32(d) + 1);
             commands->setShaderResources(m_locatorBindings[d].get(), 1, &offset);
             commands->setVertexInput(0, 1, &list);
             commands->draw(36, quint32(leaves));

@@ -196,6 +196,9 @@ public:
         int wallLeaves = 0;
         /// Rim walls: the old skirt (MeshSnapshot::skirt) drew this frame, by the mesh pipeline.
         bool skirtDrawn = false;
+        /// Step F (2026-12-17): the locator's paints ran with the decal target's stencil, the
+        /// first paint of each draw taking a pixel (FrameContext::decalStencil).
+        bool stencil = false;
     };
 
     MeshPass();
@@ -563,6 +566,9 @@ private:
     std::vector<quint32> m_locatorDescriptorFormat;
     int m_locatorSampleCount = 0;
     bool m_locatorGround = false; ///< 4K quads fps: the pipeline was built for the ground.
+    /// Step F (2026-12-17): the locator's paint pipelines were built to take each pixel once
+    /// (the decal target's stencil, FrameContext::decalStencil).
+    bool m_decalStencil = false;
     int m_locatorShader = 0;      ///< Stats::locatorShader of the pipeline built.
     std::unique_ptr<QRhiGraphicsPipeline> m_bedPipeline; ///< S4: mesh_bed.vert, the frame's target.
     std::unique_ptr<QRhiGraphicsPipeline> m_bedFarPipeline; ///< S4c: mesh_bed_far.vert, likewise.

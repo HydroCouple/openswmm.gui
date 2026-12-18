@@ -54,6 +54,9 @@ struct FrameContext {
     /*! \brief With terrainDepth: build the decal pipelines against this (the decal target: the
      *         frame's color kept, a depth of its own). */
     QRhiRenderPassDescriptor *decalDescriptor = nullptr;
+    /*! \brief Step F (2026-12-17): with decalDescriptor, the decal target's depth carries a
+     *         stencil, 0 at the pass's start (a device without D32FS8: none). */
+    bool decalStencil = false;
     /*!
      * \brief Owner 2026-12-10 (imagery on the Ground): with terrainDepth, the tiles paint the
      *        ground's color and imagery onto the ground as a decal after the depth copy, so a pass

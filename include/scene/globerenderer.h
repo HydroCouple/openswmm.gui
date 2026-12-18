@@ -283,6 +283,12 @@ public:
      *        later; null (the default) paints it after every decal pass.
      */
     void setOverImageryAnchor(const ScenePass *pass) { m_overAnchor = pass; }
+    /*!
+     * \brief Step F (2026-12-17), for tests: whether the decal target may take a depth-stencil
+     *        texture (D32FS8, where the device has it) so the mesh's paints each take a pixel
+     *        once; false keeps today's D32F depth. True by default.
+     */
+    void setDecalStencilForTests(bool on) { m_decalStencilWanted = on; }
 
     /*!
      * \brief Records one frame into \p target: begins and ends its render pass.
@@ -409,6 +415,7 @@ private:
     /// same pipeline, and the pass the over imagery is painted after (setOverImageryAnchor).
     std::unique_ptr<QRhiShaderResourceBindings> m_overDecalBindings;
     const ScenePass *m_overAnchor = nullptr;
+    bool m_decalStencilWanted = true; ///< Step F: setDecalStencilForTests.
     quint32 m_gridIndexCount = 0;
     quint32 m_tileStride = 0;
     quint32 m_skyStride = 0;

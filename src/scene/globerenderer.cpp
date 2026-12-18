@@ -692,13 +692,19 @@ bool GlobeRenderer::ensureDecalTarget(QRhiTexture *color, QRhiTexture *depth)
 {
     QRhi *rhi = m_rhi;
     const QSize size = color->pixelSize();
-    if (!m_decalTarget || color != m_decalColor || m_decalDepth->pixelSize() != size) {
+    // Step F (2026-12-17): the depth with a stencil where the device has one, so the 2D mesh's
+    // paints each take a pixel once (MeshPass::recordDecal); else the depth alone, as before.
+    const QRhiTexture::Format depthFormat =
+        m_decalStencilWanted && rhi->isTextureFormatSupported(QRhiTexture::D32FS8)
+            ? QRhiTexture::D32FS8
+            : QRhiTexture::D32F;
+    if (!m_decalTarget || color != m_decalColor || m_decalDepth->pixelSize() != size ||
+        m_decalDepth->format() != depthFormat) {
         m_depthCopyPipeline.reset();
         m_decalTarget.reset();
         m_decalDescriptor.reset();
-        if (!m_decalDepth)
-            m_decalDepth.reset(
-                rhi->newTexture(QRhiTexture::D32F, size, 1, QRhiTexture::RenderTarget));
+        if (!m_decalDepth || m_decalDepth->format() != depthFormat)
+            m_decalDepth.reset(rhi->newTexture(depthFormat, size, 1, QRhiTexture::RenderTarget));
         else
             m_decalDepth->setPixelSize(size);
         if (!m_decalDepth->create())
@@ -1174,6 +1180,7 @@ bool GlobeRenderer::render(QRhi *rhi, QRhiCommandBuffer *commands, QRhiRenderTar
     FrameContext frame{input, target->renderPassDescriptor(), target->sampleCount(), pixels};
     frame.terrainDepth = terrainDepth;
     frame.decalDescriptor = terrainDepth ? m_decalDescriptor.get() : nullptr;
+    frame.decalStencil = terrainDepth && m_decalDepth->format() == QRhiTexture::D32FS8;
     frame.groundDecal = groundDecalWanted && terrainDepth;
     const bool overDecal = overWanted && terrainDepth;
     if ((frame.groundDecal || overDecal) && !ensureGroundDecal(terrainDepth))

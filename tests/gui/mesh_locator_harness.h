@@ -608,6 +608,9 @@ struct Scene {
     /// Rim walls (G-D2b R, 2026-12-16): draw() lets the near leaves at their bed draw their rim
     /// walls (MeshPass::setRimWallsForTests); unset, the pass's own default.
     std::optional<bool> rimWalls;
+    /// Step F (2026-12-17): draw() lets the renderer give the decal target a stencil
+    /// (GlobeRenderer::setDecalStencilForTests); unset, the renderer's own default.
+    std::optional<bool> decalStencil;
     LayerMeshBed bedProvider;
     HeightField relief;
     std::shared_ptr<const MeshSnapshot> ground;
@@ -781,6 +784,8 @@ struct Scene {
     {
         GlobeRenderer renderer;
         renderer.setHeightProvider(provider());
+        if (decalStencil)
+            renderer.setDecalStencilForTests(*decalStencil);
         MeshPass *mesh = nullptr;
         if (which > 0) {
             auto owned = std::make_unique<MeshPass>();
