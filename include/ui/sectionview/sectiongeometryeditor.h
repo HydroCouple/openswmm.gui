@@ -28,6 +28,7 @@
 
 class QAbstractItemModel;
 class QAction;
+class QPushButton;
 class QTableView;
 class QTabWidget;
 class QUndoStack;
@@ -92,8 +93,13 @@ public:
      */
     bool importBoundary(const QString &path, QString *error);
     /**
-     * @brief Write the boundary shown to the file \p path: DXF for a name ending in .dxf, CSV
+     * @brief Write the outline shown to the file \p path: DXF for a name ending in .dxf, CSV
      *  otherwise.
+     *
+     * A boundary is written as its vertices. Any other section is written as drawn, in project
+     * length units, each corner once: a standard shape's engine outline, a transect's stations
+     * times its station multiplier, a shape curve at the conduit's full depth, a street's
+     * cross-section.
      * @param[in] path The file, replaced when it exists.
      * @param[out] error Receives the reason when nothing is written.
      * @return True when the file was written.
@@ -107,6 +113,8 @@ public:
 private:
     /** @brief The Vertices tab shows \p model under \p title; the drawing shares its selection. */
     void showTable_(QAbstractItemModel *model, const QString &title);
+    /** @brief Import for a boundary only, Export for any section; neither without one. */
+    void updateFileButtons_();
     /** @brief Ask for a file and import it; a failure is shown in a message box. */
     void importFromFile_();
     /** @brief Ask for a file name and export to it; a failure is shown in a message box. */
@@ -119,8 +127,9 @@ private:
     SectionDepthScrubber *m_scrubber = nullptr;
     ui::SectionVertexTableModel *m_table = nullptr;
     QTableView *m_tableView = nullptr;
-    QWidget *m_verticesPage = nullptr; ///< the Vertices tab: m_fileButtons over m_tableView
-    QWidget *m_fileButtons = nullptr;  ///< Import and Export, shown for a boundary
+    QWidget *m_verticesPage = nullptr;     ///< the Vertices tab: m_tableView
+    QWidget *m_fileButtons = nullptr;      ///< Import and Export, in the tab bar's corner
+    QPushButton *m_importButton = nullptr; ///< shown for a boundary only
     QPointer<QUndoStack> m_undoStack;
     ui::SectionPropertiesChartView *m_chart = nullptr;
     QTabWidget *m_tabs = nullptr;

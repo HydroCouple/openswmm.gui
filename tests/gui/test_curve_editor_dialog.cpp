@@ -40,6 +40,7 @@
 #include "ui/models/sectionvertextablemodel.h"
 #include "ui/sectionview/sectiongeometrycanvas.h"
 #include "ui/sectionview/sectiongeometryeditor.h"
+#include "ui/sectionview/parametricsection.h"
 #include "ui/widgets/curveeditchartview.h"
 
 #include <openswmm/engine/openswmm_engine.h>
@@ -1623,9 +1624,9 @@ private slots:
                 before);
     }
 
-    // Only a boundary is imported or exported: a transect's stations, a parametric shape or no
-    // boundary hide the buttons.
-    void boundaryFileButtonsShowOnlyForABoundary()
+    // Import is offered for a boundary only, Export for any section (from the tab bar's corner,
+    // so a standard shape, which has no Vertices page, has it too); no section, no buttons.
+    void boundaryFileButtonsFollowTheSource()
     {
         SectionGeometryEditor editor;
         auto *importButton = editor.findChild<QPushButton *>(QStringLiteral("sectionImportButton"));
@@ -1664,6 +1665,14 @@ private slots:
         editor.setProvider(&boundary);
         editor.setParametricSection(nullptr);
         QVERIFY(!importButton->isVisible() && !exportButton->isVisible());
+        openswmmvis::sectionview::ParametricSection circle;
+        circle.setGeometry(SWMM_XSECT_CIRCULAR, 1.0, 0.0, 0.0, 0.0, false);
+        editor.setParametricSection(&circle);
+        QVERIFY(!importButton->isVisible() && exportButton->isVisible() && !table->isVisible());
+        const QString circlePath = QDir(dir).filePath(QStringLiteral("circle.csv"));
+        QFile::remove(circlePath);
+        QVERIFY2(editor.exportBoundary(circlePath, &error), qPrintable(error));
+        QVERIFY(QFile::exists(circlePath));
     }
 };
 

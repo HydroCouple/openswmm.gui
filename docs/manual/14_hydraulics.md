@@ -961,7 +961,8 @@ and 1.
 vertex, with the arc's radius and the segment's length. The bulge describes the
 arc from that vertex to the next: 0 is a straight segment, 1 is a half circle,
 and a negative value bends the other way. Typing an **Arc radius** sets the
-bulge. Two buttons above the table move a boundary in and out of a file:
+bulge. Two buttons at the right end of the tab bar move a boundary in and out of
+a file:
 
 - **Import…** replaces the boundary with one from a CSV or DXF file, as one step
   of Undo, and fits the drawing to it. CSV rows hold x, y and an optional bulge,
@@ -974,6 +975,14 @@ bulge. Two buttons above the table move a boundary in and out of a file:
   the message names the line at fault.
 - **Export…** writes the boundary as CSV, or as an R12 DXF file of one closed
   polyline, with numbers that read back exactly.
+
+**Export…** is there for every section, not only a `POLYGON` boundary: it writes
+the outline the drawing shows, in project length units, each corner once. A
+standard shape is written as the engine's outline, an `IRREGULAR` section as its
+transect's stations times the station multiplier, a `CUSTOM` section as its
+shape curve at the conduit's full depth, and a `STREET` section as the street's
+cross-section. **Import…** is offered for a `POLYGON` boundary only; to edit
+another shape's outline vertex by vertex, use **Convert to POLYGON**.
 
 **Convert to POLYGON.** For every shape but `POLYGON` and `DUMMY`,
 **Convert to POLYGON** turns the section into a new XPOLYGON curve that you can

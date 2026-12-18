@@ -21,6 +21,7 @@
 #include "map/mapcanvas.h"
 #include "map/mapundostack.h"
 #include "selection/selectionmanager.h"
+#include "sectiongeometry/sectionboundaryio.h"
 #include "sectiongeometry/sectiongeometryprovider.h"
 #include "sectiongeometry/sectiongeometryregistry.h"
 #include "street/streetprovider.h"
@@ -71,6 +72,7 @@
 #include <QComboBox>
 #include <QDialogButtonBox>
 #include <QDir>
+#include <QFile>
 #include <QDoubleSpinBox>
 #include <QGraphicsScene>
 #include <QGraphicsSimpleTextItem>
@@ -469,6 +471,7 @@ private slots:
     void dataTabListsTheBoundaries();
     void dataTabDetailsSkipTheBoundaries();
     void curveEditorListsTheBoundaries();
+    void exportWritesEveryOutline();
     void objectBrowserListsTheBoundaries();
     void sectionViewDrawsLinksOnTheReadOnlyCanvas();
     void sectionViewFollowsTheLinkAndItsSource();
@@ -3398,6 +3401,117 @@ void TestSectionGeometryLink::dataTabDetailsSkipTheBoundaries()
     dialog->close();
     QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
     QVERIFY(details(QStringLiteral("PASYM")).isEmpty());
+}
+
+void TestSectionGeometryLink::exportWritesEveryOutline()
+{
+    namespace sg = openswmmvis::sectiongeometry;
+    using namespace openswmmvis::sectionview;
+    auto layer = openLayer(dataPath(QStringLiteral("section_view_dock.inp")));
+    QVERIFY(layer);
+    SWMM_Engine e = layer->engine();
+    MapCanvas canvas;
+    layer->setEditCanvas(&canvas);
+    const QString dir = QDir::cleanPath(
+        QDir(qEnvironmentVariable("SWMMVIS_GUI_TEST_DATA", QStringLiteral(".")))
+            .absoluteFilePath(QStringLiteral("../../output/section_outline_export")));
+    QVERIFY(QDir().mkpath(dir));
+    // The outline the drawing shows, in project units, each corner once.
+    const auto drawn = [](sg::SectionSource *source) -> QVector<sg::SectionVertex> {
+        if (auto *boundary = qobject_cast<sg::SectionGeometryProvider *>(source))
+            return boundary->vertices();
+        QVector<sg::SectionVertex> vs;
+        if (auto *shape = qobject_cast<ParametricSection *>(source))
+            vs = outlineBoundary(shape->outline());
+        else if (auto *points = qobject_cast<SectionPoints *>(source))
+            for (const sg::SectionVertex &v : points->boundary())
+                vs << sg::SectionVertex{v.x * points->scale(), v.y * points->scale(), v.bulge};
+        QVector<sg::SectionVertex> corners;
+        for (const sg::SectionVertex &v : std::as_const(vs)) {
+            if (corners.isEmpty() || corners.back().x != v.x || corners.back().y != v.y)
+                corners << v;
+            else
+                corners.back().bulge = v.bulge;
+        }
+        while (corners.size() > 1 && corners.front().x == corners.back().x &&
+               corners.front().y == corners.back().y)
+            corners.removeLast();
+        return corners;
+    };
+    // One conduit per kind: a POLYGON boundary, a standard shape, a transect, a shape curve (full
+    // depth 2 m, the curve's 1 times geom1) and a street. A closed shape's or a transect's outline
+    // spans the engine's full depth.
+    struct Kind {
+        const char *link;
+        bool boundary;
+        bool spansDepth;
+    };
+    for (const Kind &kind :
+         {Kind{"C1", true, false}, Kind{"C2", false, true}, Kind{"C3", false, true},
+          Kind{"C4", false, true}, Kind{"C5", false, false}}) {
+        const QString link = QString::fromLatin1(kind.link);
+        SWMMLinkPropertyAdapter adapter(e, link);
+        adapter.setModelLayer(layer.get());
+        LinkCompoundEditDialog dlg(adapter.xsectionRef());
+        dlg.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&dlg));
+        SectionGeometryEditor *editor = geometryEditor(dlg);
+        QVERIFY2(editor && editor->source(), kind.link);
+        auto *importButton =
+            editor->findChild<QPushButton *>(QStringLiteral("sectionImportButton"));
+        auto *exportButton =
+            editor->findChild<QPushButton *>(QStringLiteral("sectionExportButton"));
+        QVERIFY(importButton && exportButton);
+        QVERIFY2(exportButton->isVisible(), kind.link);
+        QCOMPARE(importButton->isVisible(), kind.boundary);
+        const QVector<sg::SectionVertex> expected = drawn(editor->source());
+        QVERIFY2(expected.size() >= 3, kind.link);
+        for (const QString &suffix : {QStringLiteral(".csv"), QStringLiteral(".dxf")}) {
+            const QString path = QDir(dir).filePath(link + suffix);
+            QFile::remove(path);
+            QString error;
+            QVERIFY2(editor->exportBoundary(path, &error), qPrintable(error));
+            QFile file(path);
+            QVERIFY(file.open(QIODevice::ReadOnly));
+            const QByteArray bytes = file.readAll();
+            QVector<sg::SectionVertex> read;
+            if (suffix == QStringLiteral(".csv")) {
+                read = sg::readBoundaryCsv(QString::fromUtf8(bytes), &error);
+                // The file itself holds each corner once: the reader would drop a closing repeat.
+                QCOMPARE(
+                    QString::fromUtf8(bytes).split(QLatin1Char('\n'), Qt::SkipEmptyParts).size(),
+                    expected.size() + 1);
+            } else {
+                const QVector<sg::DxfPolyline> lines = sg::readBoundaryDxf(bytes, &error);
+                if (lines.size() == 1)
+                    read = lines.first().vertices;
+            }
+            QVERIFY2(read.size() == expected.size(),
+                     qPrintable(QStringLiteral("%1: %2 vertices read, %3 drawn (%4)")
+                                    .arg(path)
+                                    .arg(read.size())
+                                    .arg(expected.size())
+                                    .arg(error)));
+            for (qsizetype i = 0; i < read.size(); ++i) {
+                QCOMPARE(read[i].x, expected[i].x);
+                QCOMPARE(read[i].y, expected[i].y);
+                QCOMPARE(read[i].bulge, expected[i].bulge);
+            }
+        }
+        if (kind.spansDepth) {
+            double low = expected.first().y, high = low;
+            for (const sg::SectionVertex &v : expected) {
+                low = std::min(low, v.y);
+                high = std::max(high, v.y);
+            }
+            const double depth = editorDepth(dlg);
+            QVERIFY2(std::abs((high - low) - depth) <= 1e-9 * depth,
+                     qPrintable(QStringLiteral("%1: outline height %2, full depth %3")
+                                    .arg(link)
+                                    .arg(high - low)
+                                    .arg(depth)));
+        }
+    }
 }
 
 void TestSectionGeometryLink::curveEditorListsTheBoundaries()

@@ -52,6 +52,40 @@ bool isDxf(const QString &path)
 {
     return path.endsWith(QLatin1String(".dxf"), Qt::CaseInsensitive);
 }
+
+/*! The outline the drawing shows, in project units: a boundary's vertices as they are; a source's
+ *  points at its scale (a shape curve's full depth); a standard shape's engine outline. A derived
+ *  outline holds each corner once: a point equal to the one before it (or, for the last, to the
+ *  first) is dropped, and the element leaving it keeps its bulge. */
+QVector<sectiongeometry::SectionVertex>
+drawnOutline(const sectiongeometry::SectionGeometryProvider *provider,
+             const ParametricSection *parametric, const SectionPoints *points)
+{
+    if (provider)
+        return provider->vertices();
+    QVector<sectiongeometry::SectionVertex> drawn;
+    if (parametric) {
+        drawn = outlineBoundary(parametric->outline());
+    } else if (points) {
+        const double scale = points->scale();
+        for (sectiongeometry::SectionVertex v : points->boundary()) {
+            v.x *= scale;
+            v.y *= scale;
+            drawn << v;
+        }
+    }
+    QVector<sectiongeometry::SectionVertex> corners;
+    for (const sectiongeometry::SectionVertex &v : std::as_const(drawn)) {
+        if (!corners.isEmpty() && corners.back().x == v.x && corners.back().y == v.y)
+            corners.back().bulge = v.bulge;
+        else
+            corners << v;
+    }
+    while (corners.size() > 1 && corners.front().x == corners.back().x &&
+           corners.front().y == corners.back().y)
+        corners.removeLast();
+    return corners;
+}
 } // namespace
 
 SectionGeometryEditor::SectionGeometryEditor(QWidget *parent) : QWidget(parent)
@@ -81,31 +115,33 @@ SectionGeometryEditor::SectionGeometryEditor(QWidget *parent) : QWidget(parent)
     m_chart->setObjectName(QStringLiteral("sectionPropertiesChart"));
     m_tabs = new QTabWidget(this);
     m_tabs->setObjectName(QStringLiteral("sectionGeometryTabs"));
-    // The Vertices page: a boundary's Import and Export buttons over the table.
+    // The Vertices page holds the table. Import (a boundary's) and Export (any section's outline)
+    // sit at the right end of the tab bar, so a standard shape or a street, which have no
+    // Vertices page, can be exported too.
     m_verticesPage = new QWidget(this);
     m_verticesPage->setObjectName(QStringLiteral("sectionVerticesPage"));
-    m_fileButtons = new QWidget(m_verticesPage);
+    m_fileButtons = new QWidget(m_tabs);
     auto *buttonsLayout = new QHBoxLayout(m_fileButtons);
     buttonsLayout->setContentsMargins(0, 0, 0, 0);
-    buttonsLayout->addStretch(1);
-    auto *importButton = new QPushButton(tr("Import…"), m_fileButtons);
-    importButton->setObjectName(QStringLiteral("sectionImportButton"));
-    importButton->setToolTip(tr("Replace the boundary with one from a CSV or DXF file"));
+    m_importButton = new QPushButton(tr("Import…"), m_fileButtons);
+    m_importButton->setObjectName(QStringLiteral("sectionImportButton"));
+    m_importButton->setToolTip(tr("Replace the boundary with one from a CSV or DXF file"));
     auto *exportButton = new QPushButton(tr("Export…"), m_fileButtons);
     exportButton->setObjectName(QStringLiteral("sectionExportButton"));
-    exportButton->setToolTip(tr("Write the boundary to a CSV or DXF file"));
-    for (QPushButton *button : {importButton, exportButton}) {
+    exportButton->setToolTip(tr("Write the section's outline to a CSV or DXF file"));
+    for (QPushButton *button : {m_importButton, exportButton}) {
         button->setAutoDefault(false); // Enter in the table must not open a file dialog
         buttonsLayout->addWidget(button);
     }
-    connect(importButton, &QPushButton::clicked, this, &SectionGeometryEditor::importFromFile_);
+    connect(m_importButton, &QPushButton::clicked, this, &SectionGeometryEditor::importFromFile_);
     connect(exportButton, &QPushButton::clicked, this, &SectionGeometryEditor::exportToFile_);
     auto *pageLayout = new QVBoxLayout(m_verticesPage);
     pageLayout->setContentsMargins(0, 0, 0, 0);
-    pageLayout->addWidget(m_fileButtons);
     pageLayout->addWidget(m_tableView, 1);
     m_tabs->addTab(m_verticesPage, tr("Vertices"));
     m_tabs->addTab(m_chart, tr("Properties"));
+    m_tabs->setCornerWidget(m_fileButtons, Qt::TopRightCorner);
+    updateFileButtons_();
 
     auto *split = new QSplitter(Qt::Vertical, this);
     split->setObjectName(QStringLiteral("sectionGeometrySplit")); // the host dialog keeps its sizes
@@ -147,7 +183,7 @@ void SectionGeometryEditor::setProvider(sectiongeometry::SectionGeometryProvider
     m_chart->setProvider(provider);
     m_strip->setProvider(provider);
     m_tabs->setTabVisible(m_tabs->indexOf(m_verticesPage), true);
-    m_fileButtons->setVisible(provider != nullptr);
+    updateFileButtons_();
     m_canvas->zoomToExtents();
 }
 
@@ -164,7 +200,7 @@ void SectionGeometryEditor::setPoints(SectionPoints *points, QAbstractItemModel 
     m_chart->setProvider(points);
     m_strip->setProvider(points);
     m_tabs->setTabVisible(m_tabs->indexOf(m_verticesPage), table != nullptr);
-    m_fileButtons->setVisible(false); // the host's table is not a boundary
+    updateFileButtons_();
     m_canvas->zoomToExtents();
 }
 
@@ -200,6 +236,14 @@ void SectionGeometryEditor::setParametricSection(ParametricSection *section)
     m_chart->setProvider(section);
     m_strip->setProvider(section);
     m_tabs->setTabVisible(m_tabs->indexOf(m_verticesPage), false); // Properties comes to the front
+    updateFileButtons_();
+}
+
+void SectionGeometryEditor::updateFileButtons_()
+{
+    // Import replaces a boundary's vertices; Export writes the outline of any section.
+    m_importButton->setVisible(m_provider != nullptr);
+    m_fileButtons->setVisible(source() != nullptr);
 }
 
 sectiongeometry::SectionSource *SectionGeometryEditor::source() const
@@ -305,12 +349,17 @@ bool SectionGeometryEditor::importBoundary(const QString &path, QString *error)
 
 bool SectionGeometryEditor::exportBoundary(const QString &path, QString *error)
 {
-    if (!m_provider) {
-        *error = tr("Only a polygon boundary can be exported.");
+    if (!source()) {
+        *error = tr("There is no section to export.");
         return false;
     }
     commitOpenEditor();
-    const QVector<sectiongeometry::SectionVertex> &vertices = m_provider->vertices();
+    const QVector<sectiongeometry::SectionVertex> vertices =
+        drawnOutline(m_provider.data(), m_parametric.data(), m_points.data());
+    if (vertices.size() < 3) {
+        *error = tr("The section has no outline to export.");
+        return false;
+    }
     const QByteArray bytes = isDxf(path) ? sectiongeometry::writeBoundaryDxf(vertices)
                                          : sectiongeometry::writeBoundaryCsv(vertices).toUtf8();
     QSaveFile file(path);
@@ -333,12 +382,13 @@ void SectionGeometryEditor::importFromFile_()
 
 void SectionGeometryEditor::exportToFile_()
 {
+    const QString title = m_provider ? tr("Export Boundary") : tr("Export Outline");
     const QString start =
         QDir(ui::FileOpenDialog::startDirectory(kBoundaryFiles))
             .filePath(m_provider ? m_provider->name() + QStringLiteral(".csv") : QString());
     QString filter;
-    QString path = QFileDialog::getSaveFileName(this, tr("Export Boundary"), start,
-                                                tr("CSV (*.csv);;DXF (*.dxf)"), &filter);
+    QString path =
+        QFileDialog::getSaveFileName(this, title, start, tr("CSV (*.csv);;DXF (*.dxf)"), &filter);
     if (path.isEmpty())
         return;
     if (QFileInfo(path).suffix().isEmpty())
@@ -348,7 +398,7 @@ void SectionGeometryEditor::exportToFile_()
     if (exportBoundary(path, &error))
         ui::FileOpenDialog::rememberSelection(kBoundaryFiles, {path});
     else
-        QMessageBox::warning(this, tr("Export Boundary"), error);
+        QMessageBox::warning(this, title, error);
 }
 
 } // namespace openswmmvis::sectionview
