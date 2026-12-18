@@ -1586,6 +1586,23 @@ add_swmmvis_gui_test(test_section_boundary_io
 target_compile_definitions(test_section_boundary_io PRIVATE
     SECTION_BOUNDARY_IO_OUT="${CMAKE_SOURCE_DIR}/tests/output/section_boundary_io")
 
+# Issue #19 — a section boundary read from the line and polygon features of a GIS file (fixtures
+# data/section_geometry/cut_lines.geojson and section_shapes.geojson; sections.gpkg and written
+# files under tests/output/section_boundary_gis).
+add_swmmvis_gui_test(test_section_boundary_gis
+    test_section_boundary_gis.cpp
+    section_gis_fixture.h
+    ${CMAKE_SOURCE_DIR}/include/sectiongeometry/sectionboundarygis.h
+    ${CMAKE_SOURCE_DIR}/include/sectiongeometry/sectionconversion.h
+    ${CMAKE_SOURCE_DIR}/include/sectiongeometry/sectiongeometryprovider.h
+    ${CMAKE_SOURCE_DIR}/src/sectiongeometry/sectionboundarygis.cpp
+    ${CMAKE_SOURCE_DIR}/src/sectiongeometry/sectionconversion.cpp
+    ${CMAKE_SOURCE_DIR}/src/sectiongeometry/sectiongeometryprovider.cpp
+)
+target_link_libraries(test_section_boundary_gis PRIVATE GDAL::GDAL)
+target_compile_definitions(test_section_boundary_gis PRIVATE
+    SECTION_BOUNDARY_GIS_OUT="${CMAKE_SOURCE_DIR}/tests/output/section_boundary_gis")
+
 # Issue #15 Phase 3 — the section geometry editor's canvas (handles, snapping, drags,
 # insert, keys) and depth scrubber, driven by synthetic mouse and key events; rendered
 # PNGs go to tests/output/section_geometry_canvas for review.

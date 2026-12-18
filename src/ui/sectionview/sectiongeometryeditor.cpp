@@ -10,6 +10,7 @@
 
 #include "ui/sectionview/sectiongeometryeditor.h"
 
+#include "sectiongeometry/sectionboundarygis.h"
 #include "sectiongeometry/sectionboundaryio.h"
 #include "sectiongeometry/sectiongeometryprovider.h"
 #include "sectiongeometry/sectiongeometryundocommands.h"
@@ -17,6 +18,7 @@
 #include "ui/sectionview/parametricsection.h"
 #include "ui/sectionview/sectiondepthscrubber.h"
 #include "ui/sectionview/sectiongeometrycanvas.h"
+#include "ui/sectionview/sectiongisimportdialog.h"
 #include "ui/sectionview/sectionpoints.h"
 #include "ui/sectionview/sectionstatusstrip.h"
 #include "ui/util/fileopendialog.h"
@@ -51,6 +53,16 @@ const QString kBoundaryFiles = QStringLiteral("sectionboundaries"); // file dial
 bool isDxf(const QString &path)
 {
     return path.endsWith(QLatin1String(".dxf"), Qt::CaseInsensitive);
+}
+
+/*! A GIS file GDAL reads features from; anything else that is not DXF is read as CSV. */
+bool isGis(const QString &path)
+{
+    static const QStringList kSuffixes{QStringLiteral("gpkg"),    QStringLiteral("shp"),
+                                       QStringLiteral("geojson"), QStringLiteral("json"),
+                                       QStringLiteral("kml"),     QStringLiteral("gml"),
+                                       QStringLiteral("fgb"),     QStringLiteral("sqlite")};
+    return kSuffixes.contains(QFileInfo(path).suffix(), Qt::CaseInsensitive);
 }
 
 /*! The outline the drawing shows, in project units: a boundary's vertices as they are; a source's
@@ -125,7 +137,9 @@ SectionGeometryEditor::SectionGeometryEditor(QWidget *parent) : QWidget(parent)
     buttonsLayout->setContentsMargins(0, 0, 0, 0);
     m_importButton = new QPushButton(tr("Import…"), m_fileButtons);
     m_importButton->setObjectName(QStringLiteral("sectionImportButton"));
-    m_importButton->setToolTip(tr("Replace the boundary with one from a CSV or DXF file"));
+    m_importButton->setToolTip(
+        tr("Replace the boundary with one from a CSV, DXF or GIS file (GeoPackage, shapefile, "
+           "GeoJSON and others)"));
     auto *exportButton = new QPushButton(tr("Export…"), m_fileButtons);
     exportButton->setObjectName(QStringLiteral("sectionExportButton"));
     exportButton->setToolTip(tr("Write the section's outline to a CSV or DXF file"));
@@ -279,6 +293,7 @@ void SectionGeometryEditor::setUndoStack(QUndoStack *stack)
 
 void SectionGeometryEditor::setUnitsSuffix(const QString &suffix)
 {
+    m_unitsSuffix = suffix;
     m_canvas->setUnitsSuffix(suffix);
     m_scrubber->setUnitsSuffix(suffix);
     m_chart->setUnitsSuffix(suffix);
@@ -303,6 +318,8 @@ bool SectionGeometryEditor::importBoundary(const QString &path, QString *error)
         *error = tr("Only a polygon boundary can be imported.");
         return false;
     }
+    if (isGis(path))
+        return importGisBoundary_(path, error);
     QFile file(path);
     if (!file.open(QIODevice::ReadOnly)) {
         *error = tr("Cannot open %1: %2").arg(QDir::toNativeSeparators(path), file.errorString());
@@ -347,6 +364,34 @@ bool SectionGeometryEditor::importBoundary(const QString &path, QString *error)
     return true;
 }
 
+bool SectionGeometryEditor::importGisBoundary_(const QString &path, QString *error)
+{
+    const QVector<sectiongeometry::GisSectionLayer> layers =
+        sectiongeometry::readBoundaryLayers(path, error);
+    if (layers.isEmpty())
+        return false;
+    SectionGisImportDialog dialog(layers, QFileInfo(path).fileName(), m_provider->isOpen(),
+                                  m_provider->unitSystem(), m_unitsSuffix, this);
+    if (dialog.exec() != QDialog::Accepted || dialog.vertices().isEmpty())
+        return false; // canceled: no reason to give
+    // The vertices and, for a line, the open flag are one step.
+    const bool open = dialog.openChannel();
+    if (m_undoStack) {
+        auto *step = new QUndoCommand(tr("Import Boundary"));
+        new sectiongeometry::BulkSetVerticesCommand(m_provider, dialog.vertices(),
+                                                    tr("Import Boundary"), step);
+        if (open != m_provider->isOpen())
+            new sectiongeometry::SetSectionFlagsCommand(m_provider, m_provider->scale(), open,
+                                                        step);
+        m_undoStack->push(step);
+    } else {
+        m_provider->setAllVertices(dialog.vertices());
+        m_provider->setSectionFlags(m_provider->scale(), open);
+    }
+    m_canvas->zoomToExtents();
+    return true;
+}
+
 bool SectionGeometryEditor::exportBoundary(const QString &path, QString *error)
 {
     if (!source()) {
@@ -372,9 +417,10 @@ bool SectionGeometryEditor::exportBoundary(const QString &path, QString *error)
 
 void SectionGeometryEditor::importFromFile_()
 {
-    const QString path =
-        ui::FileOpenDialog::getOpenFileName(kBoundaryFiles, this, tr("Import Boundary"), QString(),
-                                            tr("Boundaries (*.csv *.txt *.dxf);;All files (*)"));
+    const QString path = ui::FileOpenDialog::getOpenFileName(
+        kBoundaryFiles, this, tr("Import Boundary"), QString(),
+        tr("Boundaries (*.csv *.txt *.dxf *.gpkg *.shp *.geojson "
+           "*.json *.kml *.gml *.fgb *.sqlite);;All files (*)"));
     QString error;
     if (!path.isEmpty() && !importBoundary(path, &error) && !error.isEmpty())
         QMessageBox::warning(this, tr("Import Boundary"), error);

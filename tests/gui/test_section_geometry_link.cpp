@@ -21,6 +21,8 @@
 #include "map/mapcanvas.h"
 #include "map/mapundostack.h"
 #include "selection/selectionmanager.h"
+#include "section_gis_dialog_driver.h"
+#include "section_gis_fixture.h"
 #include "sectiongeometry/sectionboundaryio.h"
 #include "sectiongeometry/sectiongeometryprovider.h"
 #include "sectiongeometry/sectiongeometryregistry.h"
@@ -472,6 +474,7 @@ private slots:
     void dataTabDetailsSkipTheBoundaries();
     void curveEditorListsTheBoundaries();
     void exportWritesEveryOutline();
+    void gisImportOpensTheChannel();
     void objectBrowserListsTheBoundaries();
     void sectionViewDrawsLinksOnTheReadOnlyCanvas();
     void sectionViewFollowsTheLinkAndItsSource();
@@ -3512,6 +3515,59 @@ void TestSectionGeometryLink::exportWritesEveryOutline()
                                     .arg(depth)));
         }
     }
+}
+
+// Issue #19: a line feature of a GIS file imported into a POLYGON conduit opens the channel. The
+// Open channel box follows the import and its Undo, so Apply saves what the editor shows.
+void TestSectionGeometryLink::gisImportOpensTheChannel()
+{
+    namespace sg = openswmmvis::sectiongeometry;
+    const QString gpkg = sectiongisfixture::buildSectionsGpkg(
+        QDir::cleanPath(QDir(qEnvironmentVariable("SWMMVIS_GUI_TEST_DATA", QStringLiteral(".")))
+                            .absoluteFilePath(QStringLiteral("../../output/section_gis_import"))));
+    QVERIFY2(!gpkg.isEmpty(), "sections.gpkg could not be built from the GeoJSON fixtures");
+    auto layer = openLayer(dataPath(QStringLiteral("section_view_dock.inp")));
+    QVERIFY(layer);
+    SWMM_Engine e = layer->engine();
+    MapCanvas canvas;
+    layer->setEditCanvas(&canvas);
+    SWMMLinkPropertyAdapter adapter(e, QStringLiteral("C1"));
+    adapter.setModelLayer(layer.get());
+    LinkCompoundEditDialog dlg(adapter.xsectionRef());
+    dlg.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&dlg));
+    auto *open = dlg.findChild<QCheckBox *>(QStringLiteral("xsectOpenChannel"));
+    auto *undo = dlg.findChild<QUndoStack *>(QStringLiteral("xsectGeometryUndo"));
+    SectionGeometryEditor *editor = geometryEditor(dlg);
+    QVERIFY(open && undo && editor);
+    QVERIFY(!open->isChecked());
+    QTRY_VERIFY(editor->canvas()->width() > 0);
+
+    // PROFILE, a 2D line in section coordinates: read as X and Y, built as a transect.
+    sectiongisfixture::DialogSeen seen;
+    sectiongisfixture::answerGisImport(QStringLiteral("shapes"), 3, true, &seen);
+    QString error;
+    QVERIFY2(editor->importBoundary(gpkg, &error), qPrintable(error));
+    QVERIFY(seen.shown);
+    QCOMPARE(seen.features.value(3), QStringLiteral("PROFILE"));
+    QCOMPARE(seen.axes, int(sg::GisSectionAxes::XY));
+    QVERIFY(!seen.distanceZEnabled);
+    const QVector<sg::SectionVertex> profile{
+        {0, 3, 0}, {2, 0.5, 0}, {4, 0, 0}, {6, 1, 0}, {6, 3, 0}};
+    auto *shown = qobject_cast<sg::SectionGeometryProvider *>(editor->source());
+    QVERIFY(shown && shown->vertices() == profile);
+    QVERIFY(open->isChecked());
+    QCOMPARE(undo->count(), 1);
+    undo->undo();
+    QVERIFY(!open->isChecked());
+    undo->redo();
+    QVERIFY(open->isChecked());
+
+    QVERIFY(applyDraft(dlg));
+    const Section s = section(e, "C1");
+    QCOMPARE(s.shape, int(SWMM_XSECT_POLYGON));
+    QCOMPARE(s.g[1], 1.0);
+    QVERIFY(sg::SectionGeometryRegistry::engineCurveVertices(e, s.curve) == profile);
 }
 
 void TestSectionGeometryLink::curveEditorListsTheBoundaries()

@@ -973,6 +973,25 @@ a file:
   becomes two arcs of the same circle, and a ring that repeats its first point
   is read without the repeat. A file that cannot be read changes nothing, and
   the message names the line at fault.
+- **Import…** also reads the line and polygon features of a GIS file
+  (GeoPackage, shapefile, GeoJSON, KML, GML, FlatGeobuf or SpatiaLite). A dialog
+  lists the file's layers and their features, named by an attribute you choose,
+  and draws the section the picked feature makes. **Coordinates** says how its
+  points become offset and elevation:
+  - *X → offset, Y → elevation*, for a section drawn in section coordinates, as
+    CSV and DXF are read;
+  - *Distance along the line → offset, Z → elevation*, for a surveyed cut line
+    drawn on the map with elevations. It is chosen for a line with Z values.
+
+  A polygon gives its outer ring and keeps the **Open channel** setting. A line
+  becomes an open channel the way a transect does: a vertical wall up to its
+  higher end, closed across the top. **Open channel** is switched on in the
+  same Undo step. Coordinates are used as the file stores them; the dialog
+  shows the layer's unit beside the project's, so convert the file first if
+  they differ. These formats have no arcs, so a curved boundary arrives as many
+  short lines. When it needs more pieces than the engine has, vertices are
+  removed until it fits, and the dialog gives both vertex counts and the
+  engine's budget. **Import** is enabled only when the boundary compiles.
 - **Export…** writes the boundary as CSV, or as an R12 DXF file of one closed
   polyline, with numbers that read back exactly.
 

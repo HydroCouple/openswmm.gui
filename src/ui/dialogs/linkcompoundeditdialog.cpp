@@ -1841,6 +1841,13 @@ openswmmvis::sectiongeometry::SectionGeometryProvider *LinkCompoundEditDialog::m
     connect(provider, &sg::SectionGeometryProvider::verticesChanged, this, edited);
     connect(provider, &sg::SectionGeometryProvider::verticesInserted, this, edited);
     connect(provider, &sg::SectionGeometryProvider::verticesRemoved, this, edited);
+    // The editor can open the channel (importing a line) and Undo can close it again: the box
+    // follows the curve it shows, so Apply saves what is drawn.
+    connect(provider, &sg::SectionGeometryProvider::flagsChanged, this, [this, provider] {
+        if (m_xsEditor && m_xsEditor->provider() == provider &&
+            m_xsOpenCheck->isChecked() != provider->isOpen())
+            m_xsOpenCheck->setChecked(provider->isOpen());
+    });
     return provider;
 }
 

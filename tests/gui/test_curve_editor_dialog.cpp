@@ -31,6 +31,8 @@
 #include "dialog_a11y_checks.h"
 #include "ui/dialogs/curveeditordialog.h"
 #include "ui/dialogs/dialoglayoutpersistence.h"
+#include "section_gis_dialog_driver.h"
+#include "section_gis_fixture.h"
 #include "sectiongeometry/sectionboundaryio.h"
 #include "sectiongeometry/sectiongeometryprovider.h"
 #include "sectiongeometry/sectiongeometryregistry.h"
@@ -86,6 +88,7 @@ using openswmmvis::ui::CurveEditorDialog;
 using openswmmvis::ui::CurvePointTableModel;
 using openswmmvis::ui::NoticeSeverity;
 using openswmmvis::sectiongeometry::DxfPolyline;
+using openswmmvis::sectiongeometry::GisSectionAxes;
 using openswmmvis::sectiongeometry::readBoundaryCsv;
 using openswmmvis::sectiongeometry::readBoundaryDxf;
 using openswmmvis::sectiongeometry::writeBoundaryCsv;
@@ -1673,6 +1676,164 @@ private slots:
         QFile::remove(circlePath);
         QVERIFY2(editor.exportBoundary(circlePath, &error), qPrintable(error));
         QVERIFY(QFile::exists(circlePath));
+    }
+
+    // Issue #19: a GIS file's feature, picked in a dialog with a preview, becomes the boundary. A
+    // surveyed line opens the channel in the same undo step; a ring keeps the open flag; a line
+    // beyond the engine's piece budget is simplified and the dialog names the budget.
+    void gisImportPicksAFeature()
+    {
+        using sectiongisfixture::answerGisImport;
+        using sectiongisfixture::DialogSeen;
+        const QString gpkg = sectiongisfixture::buildSectionsGpkg(
+            QDir(QStringLiteral(SECTION_BOUNDARY_IO_OUT)).filePath(QStringLiteral("gis")));
+        QVERIFY2(!gpkg.isEmpty(), "sections.gpkg could not be built from the GeoJSON fixtures");
+        PolygonFixture f;
+        QVERIFY(f.eng);
+        CurveRegistry curves;
+        SectionGeometryRegistry sections;
+        curves.loadFromEngine(f.eng);
+        QCOMPARE(sections.loadFromEngine(f.eng), 2);
+        QUndoStack stack;
+        CurveEditorDialog dlg(&curves, &stack);
+        dlg.setSectionRegistry(&sections);
+        dlg.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&dlg));
+        QVERIFY(pick(dlg, QStringLiteral("PCHAN")));
+        auto *editor =
+            dlg.findChild<SectionGeometryEditor *>(QStringLiteral("curve_sectionEditor"));
+        QVERIFY(editor);
+        QTRY_VERIFY(editor->canvas()->width() > 0);
+        const QVector<SectionVertex> original = shownSection(dlg)->vertices();
+        QVERIFY(!shownSection(dlg)->isOpen());
+        QUndoStack *undo = dlg.draftUndoStack();
+
+        // XS-200, a surveyed line with z: distance along the line and z are preselected; the
+        // dialog names the layer's unit; Import gives the open channel the line describes.
+        DialogSeen seen;
+        answerGisImport(QStringLiteral("cut_lines"), 1, true, &seen);
+        QString error;
+        QVERIFY2(editor->importBoundary(gpkg, &error), qPrintable(error));
+        QVERIFY(seen.shown);
+        QCOMPARE(seen.layers, (QStringList{QStringLiteral("cut_lines"), QStringLiteral("shapes")}));
+        QCOMPARE(seen.features.size(), 3);
+        QCOMPARE(seen.axes, int(GisSectionAxes::DistanceZ));
+        QVERIFY(seen.distanceZEnabled);
+        QVERIFY2(seen.units.contains(QStringLiteral("metre")), qPrintable(seen.units));
+        QVERIFY(seen.importEnabled);
+        const QVector<SectionVertex> xs200{{0, 4, 0},     {5, 1, 0},  {10, 0, 0},
+                                           {15, 1.25, 0}, {20, 3, 0}, {20, 4, 0}};
+        const auto describe = [](const QVector<SectionVertex> &v) {
+            QStringList rows;
+            for (const SectionVertex &p : v)
+                rows << QStringLiteral("(%1, %2, %3)")
+                            .arg(p.x, 0, 'g', 17)
+                            .arg(p.y, 0, 'g', 17)
+                            .arg(p.bulge, 0, 'g', 17);
+            return rows.join(QLatin1Char(' '));
+        };
+        QVERIFY2(shownSection(dlg)->vertices() == xs200,
+                 qPrintable(describe(shownSection(dlg)->vertices()) + QStringLiteral(" | ") +
+                            seen.message));
+        QVERIFY(shownSection(dlg)->isOpen());
+        QVERIFY(shownSection(dlg)->validation().ok());
+        const int budget = shownSection(dlg)->validation().piecesMax;
+        QVERIFY(budget > 0);
+        QCOMPARE(undo->count(), 1);
+        QCOMPARE(undo->undoText(), QStringLiteral("Import Boundary"));
+        undo->undo();
+        QVERIFY(shownSection(dlg)->vertices() == original);
+        QVERIFY(!shownSection(dlg)->isOpen());
+        undo->redo();
+        QVERIFY(shownSection(dlg)->vertices() == xs200);
+        QVERIFY(shownSection(dlg)->isOpen());
+
+        // XS-DENSE, 61 points: simplified to the most vertices that compile, and the message
+        // names both counts and the engine's budget.
+        seen = {};
+        answerGisImport(QStringLiteral("cut_lines"), 2, true, &seen);
+        QVERIFY2(editor->importBoundary(gpkg, &error), qPrintable(error));
+        const int kept = shownSection(dlg)->vertexCount();
+        QVERIFY2(kept > 3 && kept < 61, qPrintable(QString::number(kept)));
+        QVERIFY(shownSection(dlg)->validation().ok());
+        for (const QString &part :
+             {QStringLiteral("61"), QString::number(kept), QString::number(budget)})
+            QVERIFY2(seen.message.contains(part), qPrintable(seen.message));
+        QCOMPARE(undo->count(), 2);
+
+        // A ring is taken as drawn and keeps the open flag; distance along it means nothing.
+        seen = {};
+        answerGisImport(QStringLiteral("shapes"), 0, true, &seen);
+        QVERIFY2(editor->importBoundary(gpkg, &error), qPrintable(error));
+        QCOMPARE(seen.axes, int(GisSectionAxes::XY));
+        QVERIFY(!seen.distanceZEnabled);
+        QVERIFY(shownSection(dlg)->vertices() ==
+                (QVector<SectionVertex>{{0, 0, 0}, {0, 2, 0}, {3, 2, 0}, {3, 0, 0}}));
+        QVERIFY(shownSection(dlg)->isOpen());
+        QCOMPARE(undo->count(), 3);
+
+        // Canceling imports nothing and gives no reason; a file with no line or polygon says so.
+        seen = {};
+        answerGisImport(QStringLiteral("cut_lines"), 0, false, &seen);
+        error = QStringLiteral("unset");
+        QVERIFY(!editor->importBoundary(gpkg, &error));
+        QVERIFY(seen.shown);
+        QVERIFY(error.isEmpty());
+        QCOMPARE(undo->count(), 3);
+        const QString points = QDir(QStringLiteral(SECTION_BOUNDARY_IO_OUT))
+                                   .filePath(QStringLiteral("gis/points.geojson"));
+        QFile file(points);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write(R"({"type":"FeatureCollection","features":[{"type":"Feature","properties":{},)"
+                   R"("geometry":{"type":"Point","coordinates":[1,1]}}]})");
+        file.close();
+        QVERIFY(!editor->importBoundary(points, &error));
+        QVERIFY2(error.contains(QStringLiteral("points.geojson")), qPrintable(error));
+        QCOMPARE(undo->count(), 3);
+
+        // The dialog meets the shared conventions; its picture is saved for review.
+        const auto layers = openswmmvis::sectiongeometry::readBoundaryLayers(gpkg, &error);
+        QCOMPARE(layers.size(), 2);
+        openswmmvis::sectionview::SectionGisImportDialog picker(
+            layers, QStringLiteral("sections.gpkg"), false, 1, QStringLiteral("m"));
+        picker.resize(960, 540);
+        picker.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&picker));
+        swmmvis_test::assertDialogA11y(&picker);
+        auto *view = picker.findChild<QTableView *>(QStringLiteral("sectionGisFeatures"));
+        QVERIFY(view);
+        view->selectRow(2);
+        QVERIFY(picker.message().contains(QString::number(budget)));
+        QVERIFY(picker.grab().save(QDir(QStringLiteral(SECTION_BOUNDARY_IO_OUT))
+                                       .filePath(QStringLiteral("gis/import_dialog.png"))));
+
+        // Distance along a line in degrees is refused; a ring offers X and Y only, even with z,
+        // and keeps the open flag it is given.
+        auto odd = layers;
+        odd[0].geographic = true;
+        odd[1].features[0].hasZ = true; // PIPE-RING
+        openswmmvis::sectionview::SectionGisImportDialog other(odd, QStringLiteral("odd"), false, 1,
+                                                               QStringLiteral("m"));
+        other.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&other));
+        auto *otherLayers = other.findChild<QComboBox *>(QStringLiteral("sectionGisLayer"));
+        auto *otherView = other.findChild<QTableView *>(QStringLiteral("sectionGisFeatures"));
+        auto *otherAxes = other.findChild<QComboBox *>(QStringLiteral("sectionGisAxes"));
+        auto *otherImport =
+            other.findChild<QPushButton *>(QStringLiteral("sectionGisImportButton"));
+        QVERIFY(otherLayers && otherView && otherAxes && otherImport);
+        otherView->selectRow(1); // XS-200
+        QCOMPARE(otherAxes->currentData().toInt(), int(GisSectionAxes::DistanceZ));
+        QVERIFY2(other.message().contains(QStringLiteral("degrees")), qPrintable(other.message()));
+        QVERIFY(!otherImport->isEnabled());
+        QVERIFY(other.vertices().isEmpty());
+        otherLayers->setCurrentIndex(1);
+        otherView->selectRow(0); // PIPE-RING
+        QCOMPARE(otherAxes->currentData().toInt(), int(GisSectionAxes::XY));
+        const int dz = otherAxes->findData(int(GisSectionAxes::DistanceZ));
+        QVERIFY(dz >= 0 && !(otherAxes->model()->index(dz, 0).flags() & Qt::ItemIsEnabled));
+        QVERIFY(otherImport->isEnabled());
+        QVERIFY(!other.openChannel());
     }
 };
 

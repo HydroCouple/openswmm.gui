@@ -665,6 +665,7 @@ set(
         include/sectiongeometry/sectiongeometryundocommands.h
         include/sectiongeometry/sectionconversion.h
         include/sectiongeometry/sectionboundaryio.h
+        include/sectiongeometry/sectionboundarygis.h
         include/ui/models/sectionvertextablemodel.h
         include/ui/sectionview/sectiongeometrysnap.h
         include/ui/sectionview/sectiongeometrycanvas.h
@@ -672,6 +673,7 @@ set(
         include/ui/sectionview/sectionstatusstrip.h
         include/ui/widgets/sectionpropertieschartview.h
         include/ui/sectionview/sectiongeometryeditor.h
+        include/ui/sectionview/sectiongisimportdialog.h
         include/ui/sectionview/parametricsection.h
         include/ui/sectionview/xsectdimensionhandles.h
         include/ui/sectionview/sectionpoints.h
@@ -1622,6 +1624,7 @@ set(
         src/sectiongeometry/sectiongeometryundocommands.cpp
         src/sectiongeometry/sectionconversion.cpp
         src/sectiongeometry/sectionboundaryio.cpp
+        src/sectiongeometry/sectionboundarygis.cpp
         src/ui/models/sectionvertextablemodel.cpp
         src/ui/sectionview/sectiongeometrysnap.cpp
         src/ui/sectionview/sectiongeometrycanvas.cpp
@@ -1629,6 +1632,7 @@ set(
         src/ui/sectionview/sectionstatusstrip.cpp
         src/ui/widgets/sectionpropertieschartview.cpp
         src/ui/sectionview/sectiongeometryeditor.cpp
+        src/ui/sectionview/sectiongisimportdialog.cpp
         src/ui/sectionview/parametricsection.cpp
         src/ui/sectionview/xsectdimensionhandles.cpp
         src/ui/sectionview/sectionpoints.cpp

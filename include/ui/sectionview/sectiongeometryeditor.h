@@ -85,8 +85,11 @@ public:
     /**
      * @brief Replace the boundary with the one in the file \p path, as one Undo step.
      *
-     * A name ending in .dxf is read as DXF (the user picks one of several polylines), any other
-     * as CSV; see sectionboundaryio.h. The drawing is fitted to the new boundary.
+     * A name ending in .dxf is read as DXF (the user picks one of several polylines); a GIS file
+     * (GeoPackage, shapefile, GeoJSON, KML, GML, FlatGeobuf, SpatiaLite) opens a dialog to pick a
+     * line or polygon feature, fitted to the engine's piece budget, and a line opens the channel
+     * in the same step (see sectionboundarygis.h); any other file is read as CSV (see
+     * sectionboundaryio.h). The drawing is fitted to the new boundary.
      * @param[in] path The file.
      * @param[out] error Receives the reason when nothing is imported; empty when the user canceled.
      * @return True when the boundary was replaced; otherwise it is unchanged.
@@ -119,6 +122,8 @@ private:
     void importFromFile_();
     /** @brief Ask for a file name and export to it; a failure is shown in a message box. */
     void exportToFile_();
+    /** @brief importBoundary() for a GIS file: pick a feature, then one Undo step. */
+    bool importGisBoundary_(const QString &path, QString *error);
 
     QPointer<sectiongeometry::SectionGeometryProvider> m_provider;
     QPointer<ParametricSection> m_parametric;
@@ -131,6 +136,7 @@ private:
     QWidget *m_fileButtons = nullptr;      ///< Import and Export, in the tab bar's corner
     QPushButton *m_importButton = nullptr; ///< shown for a boundary only
     QPointer<QUndoStack> m_undoStack;
+    QString m_unitsSuffix; ///< the project's length unit, as setUnitsSuffix() gave it
     ui::SectionPropertiesChartView *m_chart = nullptr;
     QTabWidget *m_tabs = nullptr;
     SectionStatusStrip *m_strip = nullptr;
