@@ -163,6 +163,103 @@ double farGridAt(const quint32 *words, const MeshLocatorLeaf &leaf, double x, do
     return h00 + fy * (node(i, j + 1) - h00) + fx * (h11 - node(i, j + 1));
 }
 
+/*!
+ * \brief G-D2 (2026-12-16): \p nx x \p ny quads of \p step scene units about \p center (scene
+ *        coordinates, y down), every node moved by up to \p jitter of a square on each axis (a
+ *        fixed seed): a mesh in general position, whose cells never line up with a leaf's bins.
+ */
+MeshTopology jitteredQuads(const QPointF &center, int nx, int ny, double step, double jitter)
+{
+    MeshTopology topology;
+    QRandomGenerator random(20261216);
+    const int columns = nx + 1;
+    for (int j = 0; j <= ny; ++j)
+        for (int i = 0; i <= nx; ++i) {
+            const double x =
+                center.x() + (i - 0.5 * nx + jitter * (2.0 * random.generateDouble() - 1.0)) * step;
+            const double y =
+                center.y() + (j - 0.5 * ny + jitter * (2.0 * random.generateDouble() - 1.0)) * step;
+            topology.scene.push_back(QPointF(x, y));
+            topology.bed.push_back(10.0);
+        }
+    std::set<std::pair<int, int>> seen;
+    const auto edge = [&](int a, int b) {
+        if (seen.insert({std::min(a, b), std::max(a, b)}).second)
+            topology.edges.push_back({a, b});
+    };
+    for (int j = 0; j < ny; ++j)
+        for (int i = 0; i < nx; ++i) {
+            const int v00 = j * columns + i;
+            const int v10 = v00 + 1;
+            const int v01 = v00 + columns;
+            const int v11 = v01 + 1;
+            topology.cellTriangle0.push_back(int(topology.triangles.size()));
+            topology.triangles.push_back({v00, v10, v11});
+            topology.triangles.push_back({v00, v11, v01});
+            topology.triangleCell.push_back(topology.cellCount);
+            topology.triangleCell.push_back(topology.cellCount);
+            topology.cells.push_back({v00, v10, v11, v01});
+            edge(v00, v10);
+            edge(v10, v11);
+            edge(v11, v01);
+            edge(v01, v00);
+            ++topology.cellCount;
+        }
+    topology.cellTriangle0.push_back(int(topology.triangles.size()));
+    topology.geomRevision = 1;
+    topology.edgeIndex = meshEdgeIndex(topology.edges, topology.scene.size());
+    return topology;
+}
+
+/*!
+ * \brief G-D2: the work of the ground shader's search at scene point (\p x, \p y), walked on the
+ *        snapshot's own tables as mesh_locate.frag walks them: every leaf whose box holds the
+ *        point (\p boxes counts them) tests its bin's candidates in order until one contains the
+ *        point, all of them when none does. Returns the point-in-triangle tests.
+ */
+int searchTests(const MeshLocatorSnapshot &locator, double x, double y, int &boxes)
+{
+    const double px = x - locator.originX;
+    const double py = y - locator.originY;
+    const int G = MeshLocatorSnapshot::kGrid;
+    int tests = 0;
+    boxes = 0;
+    for (const MeshLocatorLeaf &leaf : locator.leaves) {
+        const double lx = px - leaf.centerX;
+        const double ly = py - leaf.centerY;
+        if (std::abs(lx) > leaf.halfX + 1.0e-3 || std::abs(ly) > leaf.halfY + 1.0e-3)
+            continue;
+        ++boxes;
+        const int bx = std::clamp(int((lx + leaf.halfX) / (2.0 * leaf.halfX) * G), 0, G - 1);
+        const int by = std::clamp(int((ly + leaf.halfY) / (2.0 * leaf.halfY) * G), 0, G - 1);
+        const std::size_t bin = std::size_t(leaf.firstBin) + std::size_t(by * G + bx);
+        const quint32 offset = locator.bins[bin * 2];
+        const quint32 count = locator.bins[bin * 2 + 1];
+        const float *entries = locator.leafVertexXY.data() + 2 * std::size_t(leaf.firstVertex);
+        for (quint32 c = 0; c < count; ++c) {
+            ++tests;
+            const quint32 *w =
+                locator.triangleWords.data() +
+                std::size_t(MeshLocatorSnapshot::kWordsPerTriangle) *
+                    (std::size_t(leaf.firstTriangle) + locator.candidates[offset + c]);
+            const float *a = entries + 2 * std::size_t(w[0] & 0xffffu);
+            const float *b = entries + 2 * std::size_t(w[0] >> 16);
+            const float *d = entries + 2 * std::size_t(w[1] & 0xffffu);
+            const double ex = double(b[0]) - a[0], ey = double(b[1]) - a[1];
+            const double fx = double(d[0]) - a[0], fy = double(d[1]) - a[1];
+            const double qx = px - a[0], qy = py - a[1];
+            const double det = ex * fy - ey * fx;
+            if (std::abs(det) < 1e-300)
+                continue;
+            const double l1 = (qx * fy - qy * fx) / det;
+            const double l2 = (ex * qy - ey * qx) / det;
+            if (l1 >= -1.0e-5 && l2 >= -1.0e-5 && 1.0 - l1 - l2 >= -1.0e-5)
+                break;
+        }
+    }
+    return tests;
+}
+
 /*! \brief The bed under scene point (\p x, \p y) by the locator's search, NaN off the mesh;
  *         \p triangle the display triangle found. */
 double bedAt(const MeshLocatorSnapshot &locator, const MeshTopology &topology, double x, double y,
@@ -193,7 +290,10 @@ private slots:
     void locatorFindsThePickedCell();
     void leafFramesHoldToACentimeter();
     void locatorTablesIgnoreTheTerrain();
-    void theTablesTakeUnder88BytesAQuadCell();
+    void theTablesTakeUnder90BytesAQuadCell();
+    // 4K ground fps G-D2b (2026-12-17): compact leaves, likeliest candidates first
+    void aGroundPointLiesInFewLeafBoxes();
+    void theSearchTestsFewCandidates();
     void aLeafsTablesAreItsOwn();
     void aSharedCornerHasOnePlace_data();
     void aSharedCornerHasOnePlace();
@@ -463,7 +563,7 @@ void TestSceneMeshLocator::locatorTablesIgnoreTheTerrain()
                                 .arg(bandsB->minMax[i])));
 }
 
-void TestSceneMeshLocator::theTablesTakeUnder88BytesAQuadCell()
+void TestSceneMeshLocator::theTablesTakeUnder90BytesAQuadCell()
 {
     // Slice D (owner 2026-12-12, option (a)): the tables are each leaf's own, contiguous and
     // 16-bit where they index into the leaf, so 10M quads fit the 1.2 GB graphics budget
@@ -475,7 +575,10 @@ void TestSceneMeshLocator::theTablesTakeUnder88BytesAQuadCell()
     // quads, the Morton runs' ragged edges: 5.5 bytes a quad cell): at most 87. Rim walls (G-D2b
     // R, 2026-12-17): plus 40 bytes a rim edge and a 16-byte seam point for each rim vertex that
     // was none; they follow the rim's length, not the cells (0.8 bytes a quad cell here, about
-    // 0.06 at 10M): at most 88.
+    // 0.06 at 10M): at most 88. Compact leaves (G-D2b, 2026-12-17; owner: memory reasonable
+    // on a standard workstation): their bins hold more candidates (+3.6 bytes a quad cell
+    // here) and their straight edges need fewer seam points and shared entries (-1.9):
+    // 87.2 -> 88.8 bytes, at most 90.
     SpatialReferenceSystem srs(QStringLiteral("EPSG"), 32632);
     GeoFrame frame(&srs);
     const MeshTopology topology = gridTopology(QPointF(500000.0, -6100000.0), 300, 2.0);
@@ -485,8 +588,92 @@ void TestSceneMeshLocator::theTablesTakeUnder88BytesAQuadCell()
     const double perCell = double(locator->gpuBytes()) / double(topology.cellCount);
     qInfo("%d quad cells in %zu leaves: %.2f MiB of tables, %.1f bytes a cell", topology.cellCount,
           locator->leaves.size(), double(locator->gpuBytes()) / (1024.0 * 1024.0), perCell);
-    QVERIFY2(perCell <= 88.0,
-             qPrintable(QStringLiteral("%1 bytes a quad cell, over 88").arg(perCell, 0, 'f', 1)));
+    QVERIFY2(perCell <= 90.0,
+             qPrintable(QStringLiteral("%1 bytes a quad cell, over 90").arg(perCell, 0, 'f', 1)));
+}
+
+void TestSceneMeshLocator::aGroundPointLiesInFewLeafBoxes()
+{
+    // G-D2 (2026-12-16): at 4K on a terrain the per-pixel search was 70 % of the frame (G-D1),
+    // and every leaf box holding a ground pixel searches there. Leaves were runs of the Morton
+    // curve, which jump across the mesh: their boxes overlapped (a point lay in about 2.7 of
+    // them) and were mostly empty, so their bins were coarse. Compact leaves (median splits
+    // along the longer side) put a point in about one box, and keep a strip's leaves from
+    // being slivers.
+    SpatialReferenceSystem srs(QStringLiteral("EPSG"), 32632);
+    GeoFrame frame(&srs);
+    const QPointF center(500000.0, -6100000.0);
+    {
+        const std::shared_ptr<const MeshLocatorSnapshot> locator =
+            buildMeshLocator(jitteredQuads(center, 300, 300, 2.0, 0.3), frame, nullptr);
+        QVERIFY(locator);
+        QRandomGenerator random(7);
+        double boxes = 0.0;
+        int points = 0;
+        for (int k = 0; k < 20000; ++k) {
+            const double x = center.x() + (580.0 * random.generateDouble() - 290.0);
+            const double y = center.y() + (580.0 * random.generateDouble() - 290.0);
+            if (locateMeshCell(*locator, x, y) < 0)
+                continue;
+            int holding = 0;
+            searchTests(*locator, x, y, holding);
+            boxes += holding;
+            ++points;
+        }
+        QVERIFY(points > 19000);
+        const double mean = boxes / points;
+        qInfo("jittered quads: %zu leaves, a ground point in %.2f leaf boxes on average",
+              locator->leaves.size(), mean);
+        QVERIFY2(mean <= 1.3, qPrintable(QStringLiteral("a ground point lies in %1 leaf boxes on "
+                                                        "average, over 1.3")
+                                             .arg(mean, 0, 'f', 2)));
+    }
+    {
+        const std::shared_ptr<const MeshLocatorSnapshot> locator =
+            buildMeshLocator(jitteredQuads(center, 1600, 20, 2.0, 0.3), frame, nullptr);
+        QVERIFY(locator);
+        double worst = 0.0;
+        for (const MeshLocatorLeaf &leaf : locator->leaves)
+            if (leaf.triangleCount >= 64)
+                worst = std::max(worst, std::max(leaf.halfX, leaf.halfY) /
+                                            std::min(leaf.halfX, leaf.halfY));
+        qInfo("strip: %zu leaves, the longest %.1f times its width", locator->leaves.size(), worst);
+        QVERIFY2(worst <= 3.0, qPrintable(QStringLiteral("a strip's leaf is %1 times as long as "
+                                                         "it is wide, over 3")
+                                              .arg(worst, 0, 'f', 1)));
+    }
+}
+
+void TestSceneMeshLocator::theSearchTestsFewCandidates()
+{
+    // G-D2: the search's work itself, on the snapshot's own tables (searchTests walks them as
+    // the shader does): a ground point on jittered quads ran about 13 point-in-triangle tests
+    // (CPU model, ground_diag1/model_search.py; 13.39 measured here); compact leaves whose bins
+    // list the triangle covering most of the bin first run about 4.2.
+    SpatialReferenceSystem srs(QStringLiteral("EPSG"), 32632);
+    GeoFrame frame(&srs);
+    const QPointF center(500000.0, -6100000.0);
+    const std::shared_ptr<const MeshLocatorSnapshot> locator =
+        buildMeshLocator(jitteredQuads(center, 300, 300, 2.0, 0.3), frame, nullptr);
+    QVERIFY(locator);
+    QRandomGenerator random(11);
+    double tests = 0.0;
+    int points = 0;
+    for (int k = 0; k < 20000; ++k) {
+        const double x = center.x() + (580.0 * random.generateDouble() - 290.0);
+        const double y = center.y() + (580.0 * random.generateDouble() - 290.0);
+        if (locateMeshCell(*locator, x, y) < 0)
+            continue;
+        int boxes = 0;
+        tests += searchTests(*locator, x, y, boxes);
+        ++points;
+    }
+    QVERIFY(points > 19000);
+    const double mean = tests / points;
+    qInfo("jittered quads: %.2f point-in-triangle tests a ground point", mean);
+    QVERIFY2(mean <= 4.5, qPrintable(QStringLiteral("%1 point-in-triangle tests a ground point, "
+                                                    "over 4.5")
+                                         .arg(mean, 0, 'f', 2)));
 }
 
 void TestSceneMeshLocator::aLeafsTablesAreItsOwn()
@@ -1188,12 +1375,13 @@ void TestSceneMeshLocator::aLeafsDepthToleranceCoversItsNeighbors()
     // walls keep the ray over it inside its box). So the leaf's depth tolerance is the largest
     // grid tolerance among the leaves whose boxes meet its own, its own included, and those
     // leaves are listed (the pass draws a backstop grid under a near leaf meeting a far one).
-    // The bumps of aLeafsGridLiesUnderItsBed, twice as high, with a notch: leaves at the notch
+    // The bumps of aLeafsGridLiesUnderItsBed, four times as high (G-D2b, 2026-12-17: compact
+    // leaves' grids follow twice as high within their slab), with a notch: leaves at the notch
     // have no grid of their own, yet their neighbors' grids may lie under their cells, deeper
     // than the slab the leaf's box keeps.
     SpatialReferenceSystem srs(QStringLiteral("EPSG"), 32632);
     GeoFrame frame(&srs);
-    const MeshTopology topology = bumpyQuads(QPointF(500000.0, -6100000.0), 160, 2.0, 6.0, 37.0,
+    const MeshTopology topology = bumpyQuads(QPointF(500000.0, -6100000.0), 160, 2.0, 12.0, 37.0,
                                              [](int i, int j) { return !(i >= 100 && j >= 100); });
     const std::shared_ptr<const MeshLocatorSnapshot> locator =
         buildMeshLocator(topology, frame, nullptr);

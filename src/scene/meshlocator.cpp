@@ -117,6 +117,48 @@ bool barycentric(double x, double y, const float *a, const float *b, const float
 }
 
 /*!
+ * \brief G-D2 (2026-12-16): the area of triangle \p a, \p b, \p c inside the rectangle
+ *        [\p x0, \p x1] x [\p y0, \p y1]: the triangle clipped by each side in turn.
+ */
+double areaInRect(const float *a, const float *b, const float *c, double x0, double y0, double x1,
+                  double y1)
+{
+    // Each side adds a corner at most: seven after the four.
+    std::array<std::array<double, 2>, 8> poly{{{a[0], a[1]}, {b[0], b[1]}, {c[0], c[1]}}};
+    std::array<std::array<double, 2>, 8> next{};
+    int n = 3;
+    const int axes[4] = {0, 0, 1, 1};
+    const double bounds[4] = {x0, x1, y0, y1};
+    const double inward[4] = {1.0, -1.0, 1.0, -1.0};
+    for (int side = 0; side < 4; ++side) {
+        int m = 0;
+        for (int i = 0; i < n; ++i) {
+            const std::array<double, 2> &p = poly[std::size_t(i)];
+            const std::array<double, 2> &q = poly[std::size_t((i + 1) % n)];
+            const double dp = inward[side] * (p[std::size_t(axes[side])] - bounds[side]);
+            const double dq = inward[side] * (q[std::size_t(axes[side])] - bounds[side]);
+            if (dp >= 0.0)
+                next[std::size_t(m++)] = p;
+            if ((dp >= 0.0) != (dq >= 0.0)) {
+                const double t = dp / (dp - dq);
+                next[std::size_t(m++)] = {p[0] + t * (q[0] - p[0]), p[1] + t * (q[1] - p[1])};
+            }
+        }
+        poly = next;
+        n = m;
+        if (n < 3)
+            return 0.0;
+    }
+    double twice = 0.0;
+    for (int i = 0; i < n; ++i) {
+        const std::array<double, 2> &p = poly[std::size_t(i)];
+        const std::array<double, 2> &q = poly[std::size_t((i + 1) % n)];
+        twice += p[0] * q[1] - q[0] * p[1];
+    }
+    return 0.5 * std::abs(twice);
+}
+
+/*!
  * \brief S5c (2026-12-12): \p work(first, last) over the leaves in ranges of 16 across the global
  *        pool; the calling thread works too, so a pool held elsewhere cannot deadlock it.
  */
@@ -521,7 +563,16 @@ buildMeshLocator(const MeshTopology &topology, const GeoFrame &frame, const Heig
     std::stable_sort(order.begin(), order.end(),
                      [&](quint32 a, quint32 b) { return keys[a] < keys[b]; });
 
-    // Leaves: runs of the order, at most kLeafTriangles, their boxes at most kLeafExtent wide.
+    // Leaves (G-D2, 2026-12-16): compact parts of the order, at most kLeafTriangles, their boxes
+    // at most kLeafExtent wide. A part over either splits across the longer side of its
+    // centroids' bounds, its first share a whole number of full leaves (about half; half when
+    // the part is only too wide), by the centroids' order along that side (ties by the Morton
+    // order: a strict order, so the parts never depend on the sort's implementation); one
+    // triangle is a leaf whatever its size.
+    // Each leaf keeps the Morton order inside, and the order is rewritten leaf by leaf, so a
+    // leaf is still a run of it. Runs of the Morton curve itself jumped across the mesh: their
+    // boxes overlapped (a ground point lay in about 2.7 of them, each searching there) and were
+    // mostly empty, so their bins were coarse.
     const auto triangleBox = [&](quint32 t) {
         Box box;
         for (int v : fan[t])
@@ -535,31 +586,55 @@ buildMeshLocator(const MeshTopology &topology, const GeoFrame &frame, const Heig
     };
     std::vector<LeafRun> runs;
     {
-        LeafRun run;
+        struct Item {
+            float x = 0.0f; // the centroid
+            float y = 0.0f;
+            quint32 rank = 0; // the place in the Morton order
+        };
+        std::vector<Item> items(order.size());
         for (std::size_t i = 0; i < order.size(); ++i) {
-            const Box box = triangleBox(order[i]);
-            Box grown = run.box;
-            grown.add(box);
-            const bool fits = run.count > 0 &&
-                              run.count < quint32(MeshLocatorSnapshot::kLeafTriangles) &&
-                              grown.width() <= MeshLocatorSnapshot::kLeafExtent &&
-                              grown.height() <= MeshLocatorSnapshot::kLeafExtent;
-            if (run.count == 0) {
-                run.first = quint32(i);
-                run.count = 1;
-                run.box = box;
-            } else if (fits) {
-                ++run.count;
-                run.box = grown;
-            } else {
-                runs.push_back(run);
-                run.first = quint32(i);
-                run.count = 1;
-                run.box = box;
-            }
+            double x = 0.0;
+            double y = 0.0;
+            centroid(order[i], x, y);
+            items[i] = {float(x), float(y), quint32(i)};
         }
-        if (run.count > 0)
-            runs.push_back(run);
+        std::vector<std::pair<std::size_t, std::size_t>> parts{{0, order.size()}};
+        while (!parts.empty()) {
+            const auto [first, count] = parts.back();
+            parts.pop_back();
+            const auto begin = items.begin() + std::ptrdiff_t(first);
+            const auto end = begin + std::ptrdiff_t(count);
+            const bool small = count <= std::size_t(MeshLocatorSnapshot::kLeafTriangles);
+            Box box;
+            if (small)
+                for (auto it = begin; it != end; ++it)
+                    box.add(triangleBox(order[it->rank]));
+            if (count == 1 || (small && box.width() <= MeshLocatorSnapshot::kLeafExtent &&
+                               box.height() <= MeshLocatorSnapshot::kLeafExtent)) {
+                std::sort(begin, end, [](const Item &a, const Item &b) { return a.rank < b.rank; });
+                runs.push_back({quint32(first), quint32(count), box});
+                continue;
+            }
+            Box bounds;
+            for (auto it = begin; it != end; ++it)
+                bounds.add(it->x, it->y);
+            const bool alongX = bounds.width() >= bounds.height();
+            // Full leaves: a large part's first share is a whole number of leaves, about half.
+            const std::size_t cap = std::size_t(MeshLocatorSnapshot::kLeafTriangles);
+            const std::size_t share = small ? count / 2 : cap * (((count + cap - 1) / cap) / 2);
+            const auto mid = begin + std::ptrdiff_t(share);
+            std::nth_element(begin, mid, end, [alongX](const Item &a, const Item &b) {
+                const float u = alongX ? a.x : a.y;
+                const float v = alongX ? b.x : b.y;
+                return u < v || (u == v && a.rank < b.rank);
+            });
+            parts.emplace_back(first + share, count - share);
+            parts.emplace_back(first, share);
+        }
+        std::vector<quint32> byLeaf(order.size());
+        for (std::size_t i = 0; i < items.size(); ++i)
+            byLeaf[i] = order[items[i].rank];
+        order.swap(byLeaf);
     }
 
     // The leaves' frames, bins and candidates.
@@ -823,6 +898,30 @@ buildMeshLocator(const MeshTopology &topology, const GeoFrame &frame, const Heig
             for (int y = y0; y <= y1; ++y)
                 for (int x = x0; x <= x1; ++x)
                     binLists[std::size_t(y * G + x)].push_back(quint16(i - run.first));
+        }
+        // G-D2 (2026-12-16): each bin's candidates by the area of their triangle inside the
+        // bin, the most first (ties in the leaf's order), so a pixel's search meets its
+        // triangle soonest; the set is the same.
+        if (write) {
+            std::vector<std::pair<double, quint16>> byArea;
+            for (std::size_t b = 0; b < binLists.size(); ++b) {
+                std::vector<quint16> &list = binLists[b];
+                if (list.size() < 2)
+                    continue;
+                const double x0 = run.box.minX + double(b % std::size_t(G)) * stepX;
+                const double y0 = run.box.minY + double(b / std::size_t(G)) * stepY;
+                byArea.clear();
+                for (const quint16 local : list) {
+                    const std::array<int, 3> &t = fan[order[run.first + local]];
+                    byArea.emplace_back(
+                        -areaInRect(&xy[std::size_t(t[0]) * 2], &xy[std::size_t(t[1]) * 2],
+                                    &xy[std::size_t(t[2]) * 2], x0, y0, x0 + stepX, y0 + stepY),
+                        local);
+                }
+                std::sort(byArea.begin(), byArea.end());
+                for (std::size_t k = 0; k < list.size(); ++k)
+                    list[k] = byArea[k].second;
+            }
         }
         quint32 candidate = firstCandidate[l];
         for (std::size_t b = 0; b < binLists.size(); ++b) {

@@ -1016,7 +1016,9 @@ void TestSceneMeshBed::farMatchesNear_data()
     QTest::newRow("gentle bed from above") << false << false << 3.0;
     QTest::newRow("gentle bed tilted") << false << true << 2.0;
     QTest::newRow("bumps from above") << true << false << 4.0;
-    QTest::newRow("bumps tilted") << true << true << 3.4;
+    // G-D2b (2026-12-17): compact leaves draw every leaf that may draw far from 2.6
+    // diagonals on and none at 1.8; at 2.2 the view mixes the two.
+    QTest::newRow("bumps tilted") << true << true << 2.2;
 }
 
 void TestSceneMeshBed::farMatchesNear()
@@ -1199,7 +1201,7 @@ void TestSceneMeshBed::theThirdFieldStillDraws()
     };
     scene.camera.setMode(Mode::Perspective);
     if (bed) // farMatchesNear's bumps tilted: near and far leaves
-        scene.camera.lookAt(scene.center, 3.4 * scene.diagonal, 30.0, 55.0);
+        scene.camera.lookAt(scene.center, 2.2 * scene.diagonal, 30.0, 55.0);
     else // compareViews' overview
         scene.camera.lookAt(scene.center, 0.7 * scene.diagonal, 7.0, 8.0);
     const GlobeRenderer::FrameInput input = scene.frameInput();
@@ -1242,7 +1244,7 @@ void TestSceneMeshBed::aTargetWithoutAStencilStillPaints()
     OPEN_OR_END(scene);
     const bool supported = scene.device.rhi->isTextureFormatSupported(QRhiTexture::D32FS8);
     scene.camera.setMode(Mode::Perspective);
-    scene.camera.lookAt(scene.center, 3.4 * scene.diagonal, 30.0, 55.0);
+    scene.camera.lookAt(scene.center, 2.2 * scene.diagonal, 30.0, 55.0);
     const GlobeRenderer::FrameInput input = scene.frameInput();
     QImage ground;
     QImage with;
