@@ -240,10 +240,10 @@ private slots:
                     captions << group->caption();
             return captions;
         };
-        QCOMPARE(captionsOf("model"),
-                 (QStringList{QStringLiteral("Edit"), QStringLiteral("Nodes"),
-                              QStringLiteral("Links"), QStringLiteral("Catchment"),
-                              QStringLiteral("2D Mesh"), QStringLiteral("Simulation")}));
+        QCOMPARE(
+            captionsOf("model"),
+            (QStringList{QStringLiteral("Edit"), QStringLiteral("Nodes"), QStringLiteral("Links"),
+                         QStringLiteral("Catchment"), QStringLiteral("2D Mesh")}));
         QCOMPARE(captionsOf("data"),
                  (QStringList{QStringLiteral("Data Objects"), QStringLiteral("Processes"),
                               QStringLiteral("Setup")}));
@@ -320,13 +320,20 @@ private slots:
               "actionStyleManager", "actionShowWelcome"})
             QVERIFY2(!homeNames.contains(QLatin1String(name)),
                      qPrintable(QStringLiteral("%1 is still on Home").arg(QLatin1String(name))));
-        RibbonGroup *simulation = nullptr;
-        for (auto *group : model->findChildren<RibbonGroup *>(Qt::FindDirectChildrenOnly))
-            if (group->caption() == QLatin1String("Simulation"))
-                simulation = group;
-        QVERIFY(simulation);
-        QCOMPARE(simulation->groupActions().size(), 1);
-        QCOMPARE(simulation->groupActions().first()->objectName(), QStringLiteral("actionOptions"));
+        // Owner 2026-12-18: Simulation Options sits in Home's Run group, beside the run it sets up.
+        RibbonGroup *run = nullptr;
+        for (auto *group : home->findChildren<RibbonGroup *>(Qt::FindDirectChildrenOnly))
+            if (group->caption() == QLatin1String("Run"))
+                run = group;
+        QVERIFY(run);
+        QStringList runNames;
+        for (QAction *action : run->groupActions())
+            runNames << action->objectName();
+        QVERIFY2(runNames.contains(QStringLiteral("actionOptions")),
+                 qPrintable(QStringLiteral("Simulation Options is not in Home's Run group: %1")
+                                .arg(runNames.join(QStringLiteral(" ")))));
+        QVERIFY2(!namesOf(model).contains(QStringLiteral("actionOptions")),
+                 "Simulation Options is still on Model");
         QVERIFY2(!namesOf(data).contains(QStringLiteral("actionOptions")),
                  "Simulation Options is still on Data");
     }

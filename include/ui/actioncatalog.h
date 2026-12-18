@@ -157,7 +157,7 @@ inline constexpr ActionCatalogEntry kActionCatalog[] = {
      "Model", NoTags},
     {"model.assignRainGages", "actionAssignRainGages", "Model", "", "AssignRainGages", "model",
      "Model", RequiresProject},
-    {"model.simulationOptions", "actionOptions", "Model", "", "Options", "model", "Model", NoTags},
+    {"model.simulationOptions", "actionOptions", "Model", "", "Options", "home", "Model", NoTags},
     {"model.userFlags", "actionUserFlags", "Model", "", "UserFlags", "data", "Model", NoTags},
     {"model.editReactionSystem", "actionEditReactionSystem", "Model", "", "ReactionSystem", "data",
      "Model", NoTags},

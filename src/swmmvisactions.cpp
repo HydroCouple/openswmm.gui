@@ -481,6 +481,7 @@ void SWMMVis::initializeCompactToolbar()
         {"actionPauseExecution", QT_TR_NOOP("Pause")},
         {"actionCancelExecution", QT_TR_NOOP("Cancel")},
         {"actionToggleDockSimulationStatus", QT_TR_NOOP("Simulation Status")},
+        {"actionOptions", QT_TR_NOOP("Simulation Options")},
         {"actionLayerStylingDock", QT_TR_NOOP("Layer Styling")},
         {"actionStyleManager", QT_TR_NOOP("Styles")},
         {"actionShowWelcome", QT_TR_NOOP("Welcome")},
@@ -500,7 +501,6 @@ void SWMMVis::initializeCompactToolbar()
         {"actionEvaporation", QT_TR_NOOP("Climate")},
         {"actionSolarRadiation", QT_TR_NOOP("Climate")},
         {"actionFrozenGround", QT_TR_NOOP("Climate")},
-        {"actionOptions", QT_TR_NOOP("Simulation\nOptions")},
         {"actionImportFeatureLayer", QT_TR_NOOP("Import\nFeatures")},
         {"actionGenerateMesh", QT_TR_NOOP("Generate\nMesh")},
         // Model — stacked rows
@@ -623,9 +623,11 @@ void SWMMVis::initializeCompactToolbar()
         group->setGroupIcon(IconFactory::icon(QStringLiteral("ImportData")));
     }
     {
+        // Simulation Options sits with Run (owner 2026-12-18): changing the options and running
+        // again is one loop, so neither takes a trip to another tab.
         auto *group = addGroup(mToolBarHome, tr("Run"), {"actionExecute"});
         addStacks(group, {{"actionPauseExecution", "actionCancelExecution"},
-                          {"actionToggleDockSimulationStatus"}});
+                          {"actionToggleDockSimulationStatus", "actionOptions"}});
         group->setFoldPriority(RibbonFoldPriority::Never);
     }
 
@@ -686,9 +688,6 @@ void SWMMVis::initializeCompactToolbar()
     // Generate Mesh lives here, not on the contextual Mesh 2D tab: it is how
     // a project gets its first mesh, before that tab can appear.
     addGroup(mToolBarModel, tr("2D Mesh"), {"actionGenerateMesh"});
-    // Simulation Options edits the model's [OPTIONS], so it sits with the model it configures
-    // (owner 2026-12-09), not with the Data tab's setup commands.
-    addGroup(mToolBarModel, tr("Simulation"), {"actionOptions"});
 
     // ── Data (D2-B): data objects, process definitions and project setup, moved from Model so
     //    both tabs keep every label open at 1440 px.

@@ -14,8 +14,8 @@ Almost every control on this dialog maps to one `[OPTIONS]` key (or one
 
 ## Where to find it
 
-**Model → Simulation Options…**, or *Simulation Options* on the ribbon **Data**
-tab. No default shortcut. The dialog needs an open project.
+**Model → Simulation Options…**, or *Simulation Options* in the **Run** group of
+the ribbon **Home** tab, beside **Run**. No default shortcut. The dialog needs an open project.
 
 The layout is a category list down the left and one page per category on the
 right. Five of those pages carry **inner tabs** that group their controls by
