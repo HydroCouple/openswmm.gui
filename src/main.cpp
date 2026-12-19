@@ -135,6 +135,16 @@ void installFileTeeIfRequested()
 
 } // namespace
 
+#ifdef Q_OS_WIN
+// W3 (2026-12-19): on a laptop with two GPUs, ask the NVIDIA Optimus and AMD PowerXpress drivers
+// to run the app on the dedicated GPU. They read these two variables from the executable itself
+// (not from a DLL); a machine with one GPU, or another vendor's, is unaffected.
+extern "C" {
+__declspec(dllexport) unsigned long NvOptimusEnablement = 0x00000001;
+__declspec(dllexport) int AmdPowerXpressRequestHighPerformance = 1;
+}
+#endif
+
 /*!
  * \brief main
  * \param argc The number of arguments passed to the application.
